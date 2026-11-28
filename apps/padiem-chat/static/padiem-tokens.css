@@ -1021,6 +1021,35 @@
   --styles-sidebar-scrim-bg: rgba(16,16,24,.28);
   --styles-sidebar-shadow: 18px 0 40px rgba(20,20,30,.12);
   --styles-topbar-bg-2: rgba(248,248,251,.94);
+  /* #7811 token-family --admin sha256=beaead6a7c6e2aef128868508abe7790388aa4acfb309173f3000265d619d090 */
+  /* #7811 C6: 관리자 허브 고정 색 역할. 5테마 모두 원래 수치를 유지한다. */
+  --admin-hub-card-shadow: 0 3px 18px #243f6710;
+  --admin-hub-card-hover-edge: #b9cdf3;
+  --admin-hub-card-hover-shadow: 0 7px 24px #2d539515;
+  --admin-hub-tag-bg: #edf3ff;
+  --admin-hub-tag-text: #5177b9;
+  --admin-hub-description-text: #7c8ea5;
+  --admin-hub-arrow-text: #4a77c7;
+  --admin-gate-description-text: #7d8ea4;
+  --admin-gate-button-bg: #fff;
+  --admin-gate-button-text: #3f5f8c;
+  --admin-gate-primary-bg: #3976d7;
+  --admin-gate-primary-text: #fff;
+  --admin-gate-primary-hover-bg: #2c63c7;
+  --admin-capability-row-edge: 1px solid #edf0f5;
+  --admin-capability-row-bg: #fafcfe;
+  --admin-capability-label-text: #51647d;
+  --admin-capability-no-text: #a3b0c1;
+  --admin-policy-list-text: #677992;
+  --admin-policy-link-text: #3d70c9;
+  --admin-notice-error-edge: #f0bec3;
+  --admin-notice-error-bg: #fff2f2;
+  --admin-notice-error-text: #ae454d;
+  --admin-product-link-edge: 1px solid #e9edf4;
+  --admin-product-link-bg: #fafcfe;
+  --admin-product-link-hover-edge: #c3d5f4;
+  --admin-product-link-hover-bg: #f6faff;
+  --admin-product-link-description-text: #8394a9;
   /* #7811 token-family --admin-models sha256=cd95f1204d7182cfee4620a9bc440d343caf90eb73f1b8aadedf8586114eb642 */
   --admin-models--focus: 3px solid #77a7ff;
   --admin-models-side-bg: #fff;
