@@ -250,7 +250,12 @@ def test_bright_theme_assistant_answer_subtree_contrast():
         # !important — checked as a parsed declaration value, not prose.
         head = sheets.rules_with_selector("padiem-themes.css", f"{prefix} {subtree[0]}")
         values = [decl.value for rule in head for decl in rule.decls if decl.important]
-        assert any(token in value for value in values), (theme, token, values)
+        assert "var(--themes-answer-ink) !important" in values, (theme, values)
+        # The same hardcoded expected color now belongs to the token owner.
+        owner = ":root" if theme == "light" else f'html[data-theme="{theme}"]'
+        token_values = [decl.value for rule in sheets.rules_with_selector("padiem-tokens.css", owner)
+                        for decl in rule.decls if decl.prop == "--themes-answer-ink"]
+        assert token_values == [token], (theme, token, token_values)
     # Dark and cinematic must NOT have these descendant overrides — their dark
     # rules remain untouched so they stay visually unchanged.
     for theme in ["dark", "cinematic"]:
