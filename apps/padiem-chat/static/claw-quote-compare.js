@@ -392,7 +392,7 @@
       const activeView = mobileMedia.matches && shell.dataset.state === "claw"
         && (view === "general" || view === "manual") ? view : "";
       if (activeView && activeView !== lastMobileView)
-        shell.dataset.clawComposerCollapsed = activeView === "general" ? "true" : "false";
+        shell.dataset.clawComposerCollapsed = "true";
       if (!activeView) delete shell.dataset.clawComposerCollapsed;
       lastMobileView = activeView;
       const collapsed = shell.dataset.clawComposerCollapsed === "true";

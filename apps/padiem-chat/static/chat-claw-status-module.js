@@ -82,8 +82,19 @@
       }
 
       function setClawAreaState(state) {
-        const { clawResultArea } = deps;
+        const { clawResultArea, clawStatus, clawResultEmpty, clawResultCard, clawResultPreview } = deps;
         if (clawResultArea) clawResultArea.dataset.clawState = state;
+        // 안내는 대화의 결과 카드에 한 번만 둔다. 기존 상태·접근성 알림은
+        // 결과에 같은 문장이 없을 때만 따로 노출한다.
+        if (clawStatus && clawStatus.textContent) {
+          const shownInResult = (clawResultEmpty && !clawResultEmpty.hidden &&
+            clawResultEmpty.textContent === clawStatus.textContent) ||
+            (clawResultCard && !clawResultCard.hidden && clawResultPreview &&
+              clawResultPreview.textContent === clawStatus.textContent);
+          clawStatus.hidden = Boolean(shownInResult);
+        }
+        const hint = document.getElementById("clawExecuteHint");
+        if (hint) hint.hidden = state !== "idle";
       }
 
       function setClawButtonsBusy(busy) {

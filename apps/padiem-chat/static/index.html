@@ -1106,7 +1106,7 @@
           </div>
         </section>
         <section class="claw-result" id="clawResultArea" data-claw-state="idle">
-          <p class="claw-result-empty" id="clawResultEmpty" data-locale-key="claw-preview-empty">요청 원문을 붙여넣은 뒤 초안을 만들 수 있습니다.</p>
+          <p class="claw-result-empty" id="clawResultEmpty" role="status" aria-live="polite" data-locale-key="claw-preview-empty">요청 원문을 붙여넣은 뒤 초안을 만들 수 있습니다.</p>
           <p class="claw-result-hint" id="clawResultHint" data-locale-key="claw-preview-empty-hint">예: “A업체 견적 요청 — 품목 20개, 납기 9월 말”처럼 붙여넣어 보세요.</p>
           <p class="claw-execute-hint" id="clawExecuteHint" data-locale-key="claw-execute-hint">실제 작업은 AI가 서버에서 완성합니다. 견적서·발주서는 문서로 저장해 다운로드할 수 있습니다.</p>
           <article class="claw-result-card" id="clawResultCard" hidden>
@@ -1126,13 +1126,20 @@
             <p class="claw-result-note" data-locale-key="claw-result-note">미리보기는 저장되지 않습니다. 실제 작업 결과에는 문서가 포함될 수 있습니다.</p>
             <p class="claw-result-success-note" id="clawResultSuccessNote" hidden data-locale-key="claw-artifact-ready">문서가 준비되었습니다. 아래에서 다운로드할 수 있습니다.</p>
           </article>
+          <p class="claw-status" id="clawStatus" role="status" aria-live="polite" hidden></p>
+          <p class="claw-wait" id="clawWait" role="timer" aria-live="off" hidden></p>
+          <p class="claw-recovery-hint" id="clawRetryHint" hidden></p>
+          <div class="claw-retry" id="clawRetryBox" hidden>
+            <p class="claw-retry-copy" id="clawRetryCopy"></p>
+            <button type="button" class="claw-retry-button" id="clawRetryButton" data-locale-key="claw-btn-retry" disabled aria-disabled="true">다시 시도</button>
+          </div>
         </section>
         <section class="claw-memory-review" id="clawMemoryReview" data-locale-aria-label="claw-memory-review-aria" aria-label="메모리 저장 검토" hidden></section>
         <details class="claw-disclosure" id="clawApprovedDisclosure" hidden>
-          <summary class="claw-disclosure-summary"><span class="claw-disclosure-caret" aria-hidden="true">▸</span><span class="claw-disclosure-label" data-locale-key="claw-approved-title">허락된 메모리</span></summary>
+          <summary class="claw-disclosure-summary" style="list-style: none"><span class="claw-disclosure-caret" aria-hidden="true">▸</span><span class="claw-disclosure-label" data-locale-key="claw-approved-title">허락된 메모리</span></summary>
         <section class="claw-approved-memory" id="clawApprovedMemory" aria-labelledby="clawApprovedMemoryTitle" hidden>
           <header class="claw-approved-memory-header">
-            <div class="claw-workspace-identity">
+            <div class="claw-workspace-identity" style="display: none">
               <p class="claw-workspace-kicker" data-locale-key="claw-approved-kicker">Padiem Claw</p>
               <h2 class="claw-workspace-title" id="clawApprovedMemoryTitle" data-locale-key="claw-approved-title">허락된 메모리</h2>
             </div>
@@ -1146,10 +1153,10 @@
         </section>
         </details>
         <details class="claw-disclosure" id="clawRunHistoryDisclosure" hidden>
-          <summary class="claw-disclosure-summary"><span class="claw-disclosure-caret" aria-hidden="true">▸</span><span class="claw-disclosure-label" data-locale-key="claw-runs-title">최근 작업 기록</span></summary>
+          <summary class="claw-disclosure-summary" style="list-style: none"><span class="claw-disclosure-caret" aria-hidden="true">▸</span><span class="claw-disclosure-label" data-locale-key="claw-runs-title">최근 작업 기록</span></summary>
         <section class="claw-run-history" id="clawRunHistory" aria-labelledby="clawRunHistoryTitle" hidden>
           <header class="claw-run-history-header">
-            <div class="claw-workspace-identity">
+            <div class="claw-workspace-identity" style="display: none">
               <p class="claw-workspace-kicker" data-locale-key="claw-runs-kicker">Padiem Claw</p>
               <h2 class="claw-workspace-title" id="clawRunHistoryTitle" data-locale-key="claw-runs-title">최근 작업 기록</h2>
             </div>
@@ -1244,13 +1251,6 @@
             <option value="summary" data-locale-key="claw-opt-summary">요청사항 정리</option>
           </select>
           <p class="claw-actions-hint" data-locale-key="claw-actions-hint">미리보기: 저장 없이 바로 확인 · 실제 작업: AI가 완성하고 필요하면 문서로 저장</p>
-          <p class="claw-status" id="clawStatus" role="status" aria-live="polite" hidden></p>
-          <p class="claw-wait" id="clawWait" role="timer" aria-live="off" hidden></p>
-          <p class="claw-recovery-hint" id="clawRetryHint" hidden></p>
-          <div class="claw-retry" id="clawRetryBox" hidden>
-            <p class="claw-retry-copy" id="clawRetryCopy"></p>
-            <button type="button" class="claw-retry-button" id="clawRetryButton" data-locale-key="claw-btn-retry" disabled aria-disabled="true">다시 시도</button>
-          </div>
         </form>
         <form class="composer" id="composerForm">
           <div class="attachment-tray" id="attachmentTray" hidden>
