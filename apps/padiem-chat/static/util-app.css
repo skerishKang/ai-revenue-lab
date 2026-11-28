@@ -88,6 +88,8 @@
 
 .util-card-title {
   grid-area: title;
+  /* The arrow U+2192 must use a symbol-capable family in every theme. */
+  font-family: "Segoe UI Symbol", "Noto Sans Symbols 2", "DejaVu Sans", var(--font-label, system-ui), sans-serif;
   font-size: 15px;
   font-weight: 700;
   line-height: 1.35;
@@ -102,6 +104,7 @@
 
 .util-card-cta {
   grid-area: cta;
+  font-family: "Segoe UI Symbol", "Noto Sans Symbols 2", "DejaVu Sans", system-ui, sans-serif;
   color: var(--muted);
   font-size: 16px;
   transition: transform .12s ease;
@@ -172,6 +175,7 @@
 
 .util-tool-heading {
   margin: 0;
+  font-family: "Segoe UI Symbol", "Noto Sans Symbols 2", "DejaVu Sans", var(--font-label, system-ui), sans-serif;
 }
 
 .util-tool-desc {
@@ -200,6 +204,7 @@
   background: var(--card-bg);
   color: var(--text);
   font: inherit;
+  font-family: "Segoe UI Symbol", "Noto Sans Symbols 2", "DejaVu Sans", var(--font-label, system-ui), sans-serif;
   font-size: 13px;
   font-weight: 650;
   white-space: nowrap;
