@@ -33,7 +33,10 @@ const vocabStatus=(key,fallback)=>{const v=window.PadiemConnectorVocabulary;retu
 const truthText=value=>value==="on"?vocabStatus("connected",message("연결되었습니다","Connected")):value==="off"?vocabStatus("disconnected",message("연결 끔","Off")):vocabStatus("checking",message("연결 확인 필요","Connection needs checking"));
 const cardTruth=(id,value)=>{
  const card=cardEl(id);if(card)card.dataset.connectionPhase=value;
- const el=cardStatus[id];if(el)el.textContent=truthText(value);
+ const el=cardStatus[id];if(el){
+  el.textContent=truthText(value);
+  if(el.style)el.style.color=value==="on"?"var(--success)":"var(--muted)";
+ }
 };
 
 function set(id,value){

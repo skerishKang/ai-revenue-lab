@@ -30,8 +30,10 @@ DECLARATIONS = (
      "var(--pc-connect-flow-note-shadow)", "0 8px 24px rgba(0, 0, 0, .16)"),
     (".pc-connect-popover", "box-shadow",
      "var(--pc-connect-flow-popover-shadow)", "0 12px 32px rgba(0, 0, 0, .18)"),
+    # The compact status chip now uses the theme panel/ink pair for dark contrast;
+    # the full-size install button still uses the accent ink token above.
     (".pc-connect-chip-action", "color",
-     "var(--pc-connect-flow-ink-on-accent)", "#fff"),
+     "var(--text)", "#fff"),
 )
 
 THEMES = ("light", "dark", "padiem-glass", "cinematic", "padiem-home")
