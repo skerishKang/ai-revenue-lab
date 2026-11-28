@@ -133,9 +133,12 @@ def test_expanded_util_submenu_and_history_error_fit_before_account(browser, loc
           const menuRect = menu.getBoundingClientRect(), errorRect = error.getBoundingClientRect();
           const accountRect = account.getBoundingClientRect();
           const toolRect = bottomTools.getBoundingClientRect();
+          const nav = document.getElementById('workspaceNav');
           return {
-            menuScroll: menu.scrollHeight > menu.clientHeight,
+            menuScroll: menu.scrollHeight > menu.clientHeight + 1,
             menuOverflow: getComputedStyle(menu).overflowY,
+            navScrollable: nav.scrollHeight > nav.clientHeight + 1,
+            navOverflow: getComputedStyle(nav).overflowY,
             errorTop: errorRect.top, errorBottom: errorRect.bottom,
             historyTop: history.getBoundingClientRect().top,
             historyBottom: history.getBoundingClientRect().bottom,
@@ -146,21 +149,25 @@ def test_expanded_util_submenu_and_history_error_fit_before_account(browser, loc
             viewportHeight: innerHeight
           };
         }""")
-        assert state["menuScroll"] and state["menuOverflow"] == "auto", state
+        assert not state["menuScroll"] and state["menuOverflow"] != "auto", state
+        assert state["navScrollable"] and state["navOverflow"] == "auto", state
         assert state["errorTop"] >= state["historyTop"], state
         assert state["errorBottom"] <= state["historyBottom"], state
         assert state["historyBottom"] <= state["toolTop"], state
         assert state["toolBottom"] <= state["accountTop"], state
         assert state["accountBottom"] <= state["viewportHeight"], state
         assert not state["sidebarScrollable"], state
-        # Scroll the submenu without scrolling the pinned account container.
+        # The whole workspace menu scrolls, not the six-item submenu itself.
         after = page.evaluate("""() => {
           const menu = document.getElementById('utilSubmenu');
+          const nav = document.getElementById('workspaceNav');
           const sidebar = document.getElementById('sidebar');
-          const prior = sidebar.scrollTop;
-          menu.scrollTop = menu.scrollHeight;
-          return {menuScrollTop:menu.scrollTop, sidebarUnchanged:sidebar.scrollTop === prior};
+          const previous = sidebar.scrollTop;
+          nav.scrollTop = nav.scrollHeight;
+          return {navScrollTop:nav.scrollTop,menuScrollTop:menu.scrollTop,
+                  sidebarUnchanged:sidebar.scrollTop === previous};
         }""")
-        assert after["menuScrollTop"] > 0 and after["sidebarUnchanged"], (state, after)
+        assert after["navScrollTop"] > 0 and after["menuScrollTop"] == 0
+        assert after["sidebarUnchanged"], (state, after)
     finally:
         page.close()

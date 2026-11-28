@@ -257,7 +257,7 @@ html[data-theme="cinematic"] .pdfmd-page-review-flag[data-review="true"] { color
   box-shadow: inset 3px 0 0 var(--accent);
 }
 .side-item .side-chevron { margin-left: auto; color: var(--muted); font-size: 15px; line-height: 1; }
-.util-submenu { display: grid; gap: 2px; padding-left: 30px; max-height: min(20dvh, 160px); overflow-y: auto; overscroll-behavior-y: contain; scrollbar-width: thin; }
+.util-submenu { display: grid; gap: 2px; padding-left: 30px; }
 .util-submenu-item {
   display: flex; align-items: center; min-height: 44px; padding: 0 10px;
   border: none; border-radius: var(--radius-sm); background: transparent;
