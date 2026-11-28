@@ -17,7 +17,7 @@ STANDALONE_CSS = (STATIC / "standalone-views.css").read_bytes().decode("utf-8", 
 CAPABILITY_CSS = (STATIC / "capability-nav.css").read_bytes().decode("utf-8", errors="replace")
 
 MIX = "color-mix(in srgb, var(--text-deep-ink) 50%, transparent)"
-HAIRLINE = "var(--connector-card-hairline, var(--standalone-card-hairline))"
+HAIRLINE = "color-mix(in srgb, var(--connector-card-hairline, var(--text)) 80%, var(--text))"
 # #7811 C2: the dialog mirror's fallback literal moved into a :root token;
 # the view sheet points at its own standalone token. Both resolve to the same .14 ink in
 # every non-glass theme (pinned by the capability-nav token contract).
@@ -37,13 +37,13 @@ def _glass_scoped(rules: list, suffix: str, label: str):
     return matched[0]
 
 
-def test_unselected_standalone_connectors_use_the_theme_neutral_line() -> None:
+def test_unselected_standalone_connectors_keep_the_proven_glass_ink_edge() -> None:
     rules = _rules(STANDALONE_CSS)
     for selector in ("#connectorsViewBody .capability-card",
                      "#connectorsViewBody .connector-retry"):
         matched = [rule for rule in rules if rule.media is None
                    and selector in rule.selectors
-                   and declaration(rule, "border-color") == "var(--line)"]
+                   and declaration(rule, "border-color") == HAIRLINE]
         assert len(matched) == (2 if selector.endswith(".capability-card") else 1), selector
     tile_rules = _rules(sheet("connector-pages.css"))
     highlighted = [rule for rule in tile_rules
@@ -68,13 +68,13 @@ def test_glass_theme_defines_the_hairline_variable() -> None:
     assert f"--connector-card-hairline: {MIX};" in tokens
 
 
-def test_all_standalone_themes_use_their_card_surface_and_neutral_border() -> None:
+def test_standalone_card_surface_retains_glass_hairline_with_theme_fallback() -> None:
     rules = _rules(STANDALONE_CSS)
     card = [rule for rule in rules
             if rule.media is None
             and rule.selectors == ["#connectorsViewBody .capability-card"]]
     assert len(card) == 1
-    assert declaration(card[0], "border-color") == "var(--line)"
+    assert declaration(card[0], "border-color") == HAIRLINE
     assert declaration(card[0], "background") == "var(--card-bg)"
 
 

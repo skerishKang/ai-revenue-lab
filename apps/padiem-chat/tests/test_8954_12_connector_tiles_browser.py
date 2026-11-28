@@ -3,10 +3,13 @@
 No destructive action is clicked. Only navigation is simulated with GET-only APIs.
 """
 from __future__ import annotations
+import io
 import json
+import math
 import threading
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from PIL import Image
 import pytest
 from _support.claw_static import sheet
 from css_rules import parse_rules, declaration
@@ -20,6 +23,34 @@ STATIC=Path(__file__).resolve().parents[1]/"static"
 THEMES=("light","dark","cinematic","padiem-glass","padiem-home")
 AUTH={"ready":True,"authenticated":True,"history_ready":True,
       "user":{"email":"member@example.invalid","name":"Member","picture":""}}
+
+
+def _luminance(pixel):
+    channels=[]
+    for channel in pixel[:3]:
+        value=channel/255
+        channels.append(value/12.92 if value<=0.04045 else ((value+0.055)/1.055)**2.4)
+    return 0.2126*channels[0]+0.7152*channels[1]+0.0722*channels[2]
+
+
+def _pixel_contrast(first, second):
+    bright,dark=sorted((_luminance(first),_luminance(second)),reverse=True)
+    return (bright+0.05)/(dark+0.05)
+
+
+def _painted_card_border_contrast(screenshot, card_rect):
+    """Compare actual top-edge raster with actual outer surface pixels.
+
+    1px CSS borders can land on either raster row due to subpixel placement.
+    Only those two edge rows are sampled; the card interior is excluded.
+    The screenshot is captured after animations have been disabled.
+    """
+    x=round((card_rect["left"]+card_rect["right"])/2)
+    y=math.floor(card_rect["top"])
+    assert 0<=x<screenshot.width and 3<=y<screenshot.height-2
+    outside=screenshot.getpixel((x,y-3))
+    edges=[screenshot.getpixel((x,y+offset)) for offset in (0,1)]
+    return max(_pixel_contrast(edge,outside) for edge in edges)
 
 
 def test_only_preexisting_card_rules_change_and_display_copy_is_untouched():
@@ -37,7 +68,8 @@ def test_only_preexisting_card_rules_change_and_display_copy_is_untouched():
     main=[r for r in standalone if r.selectors==["#connectorsViewBody .capability-card"]]
     assert len(main)==1
     assert declaration(main[0],"background")=="var(--card-bg)"
-    assert declaration(main[0],"border-color")=="var(--line)"
+    assert declaration(main[0],"border-color")==(
+        "color-mix(in srgb, var(--connector-card-hairline, var(--text)) 80%, var(--text))")
     # No new client-side copy/state authority.
     assert 'connectorDetailTitle' in sheet("connector-pages.js")
 
@@ -84,10 +116,12 @@ def test_card_grid_theme_surface_neutral_edges_and_aligned_titles(browser,site,w
         page.evaluate("document.getElementById('connectorsNavButton').click()")
         page.locator("#connectorsView").wait_for(state="visible",timeout=12000)
         page.wait_for_function("() => document.querySelectorAll('#connectorsGrid .connector-tile').length>=7")
+        page.evaluate("async () => await document.fonts.ready")
+        page.screenshot(animations="disabled")  # settle layout before measuring raster coordinates
         details=page.evaluate("""() => {
             const tiles=[...document.querySelectorAll('#connectorsGrid .connector-tile')];
             const probe=document.createElement('span');
-            probe.style.cssText='background:var(--card-bg);border:1px solid var(--line);color:var(--text);';
+            probe.style.cssText='background:var(--card-bg);border:1px solid color-mix(in srgb, var(--connector-card-hairline, var(--text)) 80%, var(--text));color:var(--text);';
             document.body.append(probe);
             const expected={bg:getComputedStyle(probe).backgroundColor,
                 border:getComputedStyle(probe).borderTopColor,ink:getComputedStyle(probe).color};
@@ -108,8 +142,17 @@ def test_card_grid_theme_surface_neutral_edges_and_aligned_titles(browser,site,w
             return {expected,tiles:arr};
         }""")
         assert len(details["tiles"])==7
+        screenshot=Image.open(io.BytesIO(page.screenshot(animations="disabled"))).convert("RGB")
+        ratios=[]
         for tile in details["tiles"]:
+            # Actual raster pixel on the existing unselected card edge vs the
+            # adjacent outside background: not just computed CSS token equality.
+            painted=_painted_card_border_contrast(screenshot,tile["tile"])
+            ratios.append(painted)
+            assert painted>=3.0,(theme,width,tile["name"],painted)
             assert tile["display"]=="grid",(theme,width,tile)
+        assert len(ratios)==7 and min(ratios)>=3.0,(theme,width,ratios)
+        for tile in details["tiles"]:
             assert tile["bg"]==details["expected"]["bg"],(theme,width,tile,details["expected"])
             assert tile["border"]==details["expected"]["border"],(theme,width,tile,details["expected"])
             assert tile["ink"]==tile["titleInk"]==tile["stateInk"]==details["expected"]["ink"],(theme,width,tile)

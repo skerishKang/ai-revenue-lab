@@ -144,13 +144,15 @@ html[data-theme="padiem-glass"] body .app-shell:is(
  * surface instead of the near-white standalone surface in dark/cinematic. */
 #connectorsViewBody .capability-card {
   background: var(--card-bg);
-  border-color: var(--line);
+  border-color: color-mix(in srgb, var(--connector-card-hairline, var(--text)) 80%, var(--text));
 }
-/* #8954-12: the unselected card border is neutral and theme-relative;
- * only the existing tile hover/focus rule supplies an accent highlight. */
+/* #9023 review: glass keeps the #8022 hairline, strengthened by 20% of
+ * its existing --text ink: the original 50% hairline fell just below 3:1
+ * over one actual glass backdrop. Other themes fall back to their own --text.
+ * Hover/focus alone still supplies the accent selection. */
 #connectorsViewBody .capability-card,
 #connectorsViewBody .connector-retry {
-  border-color: var(--line);
+  border-color: color-mix(in srgb, var(--connector-card-hairline, var(--text)) 80%, var(--text));
 }
 #connectorsViewBody .connector-retry {
   background: var(--standalone-card-bg);
