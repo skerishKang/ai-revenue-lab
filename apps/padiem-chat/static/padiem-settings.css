@@ -482,7 +482,8 @@ html[data-theme="padiem-glass"] .glass-variant-option:not([aria-pressed="true"])
 /* from padiem-chat-ui-polish.css */
   #settingsDialog .settings-choice[aria-pressed="true"] {
     background: var(--accent-soft);
-    border-color: var(--accent-soft);
+    border-color: var(--accent-strong);
+    box-shadow: inset 0 0 0 1px var(--accent-strong);
     color: var(--accent-strong);
     font-weight: 750;
   }

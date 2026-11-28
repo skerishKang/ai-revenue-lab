@@ -34,9 +34,11 @@ test('#7838 1280 이상: AI 판이 열리면 본문 무리가 유리판 폭만�
   // (clamp 식) + 오른쪽 12px + 틈 12px를 변수로 채운다 — 새 !important 없음
   assert.match(
     css,
-    /\.reader-layout\{grid-template-columns:44px minmax\(0,1fr\) var\(--sm-ai-col,44px\)!important\}/,
-    '1280 이상 격자 세로 칸이 --sm-ai-col 변수를 따라야 한다',
+    /\.reader-layout\{grid-template-columns:var\(--sm-mem-col,44px\) minmax\(0,1fr\) var\(--sm-ai-col,44px\)!important\}/,
+    '1280 이상 격자는 기억·AI 판의 예약폭 변수를 함께 따라야 한다',
   );
+  assert.match(css, /body\.memory-open \.reader-layout\{--sm-mem-col:calc\(clamp\(320px,calc\(50vw - 482px\),400px\) \+ 24px\)\}/,
+    '기억 판도 유리판 실제 폭과 여유 24px를 예약해야 한다');
   assert.match(
     css,
     /body\.ai-open \.reader-layout\{--sm-ai-col:calc\(clamp\(320px,calc\(50vw - 482px\),400px\) \+ 24px\)\}/,

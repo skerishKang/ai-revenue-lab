@@ -37,7 +37,7 @@
 #connectorsGrid .capability-card.connector-tile > .connector-retry,
 #connectorsGrid .capability-card.connector-tile > .connector-live-status,
 #connectorsGrid .capability-card.connector-tile #pcPairingSection {
-  display: none !important;
+  display: none;
 }
 
 .connector-tile-status {
@@ -230,7 +230,7 @@
 .connector-detail-body .capability-card > .capability-read,
 .connector-detail-body .capability-card > .capability-read-state,
 .connector-detail-body #clawComputerDeviceStatusButton {
-  display: none !important;
+  display: none;
 }
 
 .connector-detail-actions {
@@ -266,7 +266,7 @@
  * switch without any of them sitting on another. */
 @media (max-width: 720px) {
   .app-shell[data-state="claw"] .conversation .claw-home-card .claw-workspace-starter small {
-    display: block !important;
+    display: block;
     font-size: 10px;
     line-height: 1.35;
     opacity: .9;
@@ -305,7 +305,7 @@
     flex-direction: column;
     min-height: 0;
     gap: 0;
-    background: var(--card-bg, #fff);
+    background: var(--card-bg);
     border: 1px solid var(--line);
     border-radius: 12px;
   }
@@ -315,8 +315,8 @@
     border: 0;
     box-shadow: none;
     padding: 10px 12px 2px;
-    height: auto !important;
-    flex: 0 0 auto !important;
+    height: auto;
+    flex: 0 0 auto;
     align-items: flex-start;
   }
   .app-shell[data-state="claw"] .conversation .claw-home-card .claw-workspace-starter small {
@@ -337,7 +337,7 @@
   }
   .app-shell[data-state="claw"] .claw-workspace[data-view="general"] ~ .conversation .claw-home-card > .claw-connection-toggle {
     position: static !important;
-    top: auto !important;
+    top: auto;
     right: auto !important;
     bottom: auto !important;
     order: 3;

@@ -418,7 +418,9 @@
       // next to it (owned by the composer connection status view) already says
       // 확인 중/확인 실패 honestly, and this attribute carries the same word.
       const shown = displayState();
-      action.hidden = shown !== "disconnected";
+      // 두 상태 판독이 서로 다른 시점에 끝나도 연결 확인된 화면에서는
+      // 신규 연결 동작을 함께 보여 주지 않는다.
+      action.hidden = connected || chip.dataset.state === "connected" || shown !== "disconnected";
       if (connected) chip.dataset.pcConnect = "connected";
       else chip.dataset.pcConnect = classifiedState();
       chip.dataset.pcConnectDisplay = shown;
@@ -435,7 +437,21 @@
           checking: t.starterChecking,
           failed: t.starterFailed,
         }[shown];
-        line.textContent = vocabStatus(shown, fallback);
+        const statusText = vocabStatus(shown, fallback);
+        if (shown === "connected" && statusText.startsWith("●")) {
+          // The card has no separate status dot. Paint just the vocabulary's
+          // existing bullet with the same success token as the composer dot.
+          const mark = element("span", "", statusText.slice(0, 1));
+          mark.dataset.pcConnectedMark = "true";
+          mark.setAttribute("aria-hidden", "true");
+          mark.style.color = "var(--success)";
+          mark.style.display = "inline";
+          const words = element("span", "", statusText.slice(1));
+          words.style.display = "inline";
+          line.replaceChildren(mark, words);
+        } else {
+          line.textContent = statusText;
+        }
       }
     }
   }
