@@ -17,7 +17,17 @@ STANDALONE_CSS = (STATIC / "standalone-views.css").read_bytes().decode("utf-8", 
 CAPABILITY_CSS = (STATIC / "capability-nav.css").read_bytes().decode("utf-8", errors="replace")
 
 MIX = "color-mix(in srgb, var(--text-deep-ink) 50%, transparent)"
-HAIRLINE = "color-mix(in srgb, var(--connector-card-hairline, var(--text)) 80%, var(--text))"
+HAIRLINE = """color-mix(in srgb,
+    var(--connector-card-hairline,
+      light-dark(
+        color-mix(in srgb, var(--line) 58%, var(--text)),
+        color(from var(--line) srgb r g b / calc(alpha * 0.8 + 0.2))
+      )) 80%,
+    var(--text))"""
+
+
+def _normalize(value: str) -> str:
+    return "".join(value.split())
 # #7811 C2: the dialog mirror's fallback literal moved into a :root token;
 # the view sheet points at its own standalone token. Both resolve to the same .14 ink in
 # every non-glass theme (pinned by the capability-nav token contract).
@@ -43,14 +53,14 @@ def test_unselected_standalone_connectors_keep_the_proven_glass_ink_edge() -> No
                      "#connectorsViewBody .connector-retry"):
         matched = [rule for rule in rules if rule.media is None
                    and selector in rule.selectors
-                   and declaration(rule, "border-color") == HAIRLINE]
+                   and _normalize(declaration(rule, "border-color") or "") == _normalize(HAIRLINE)]
         assert len(matched) == (2 if selector.endswith(".capability-card") else 1), selector
     tile_rules = _rules(sheet("connector-pages.css"))
     highlighted = [rule for rule in tile_rules
                    if '#connectorsGrid .capability-card.connector-tile:focus-visible' in rule.selectors
                    and '#connectorsGrid .capability-card.connector-tile:hover' in rule.selectors]
     assert len(highlighted) == 1
-    assert declaration(highlighted[0], "border-color") == "var(--accent)"
+    assert declaration(highlighted[0], "border-color") == "var(--accent-strong)"
 
 
 def test_glass_connector_dialog_mirror_matches_the_view() -> None:
@@ -74,7 +84,7 @@ def test_standalone_card_surface_retains_glass_hairline_with_theme_fallback() ->
             if rule.media is None
             and rule.selectors == ["#connectorsViewBody .capability-card"]]
     assert len(card) == 1
-    assert declaration(card[0], "border-color") == HAIRLINE
+    assert _normalize(declaration(card[0], "border-color") or "") == _normalize(HAIRLINE)
     assert declaration(card[0], "background") == "var(--card-bg)"
 
 

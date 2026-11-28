@@ -20,7 +20,7 @@
 
 #connectorsGrid .capability-card.connector-tile:hover,
 #connectorsGrid .capability-card.connector-tile:focus-visible {
-  border-color: var(--accent);
+  border-color: var(--accent-strong);
 }
 
 #connectorsGrid .capability-card.connector-tile:focus-visible {

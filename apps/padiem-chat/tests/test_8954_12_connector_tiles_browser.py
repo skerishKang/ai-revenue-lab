@@ -38,19 +38,25 @@ def _pixel_contrast(first, second):
     return (bright+0.05)/(dark+0.05)
 
 
-def _painted_card_border_contrast(screenshot, card_rect):
-    """Compare actual top-edge raster with actual outer surface pixels.
+def _painted_card_border_pixels(screenshot, card_rect, reference=None):
+    """Return the painted 1px top border, actual exterior and WCAG contrast.
 
-    1px CSS borders can land on either raster row due to subpixel placement.
-    Only those two edge rows are sampled; the card interior is excluded.
-    The screenshot is captured after animations have been disabled.
+    On hover/focus use the unselected image as exterior reference, since
+    focus-visible's outer outline can occupy the outside sample point.
+    Only the two possible raster rows of the CSS border may be sampled.
     """
     x=round((card_rect["left"]+card_rect["right"])/2)
     y=math.floor(card_rect["top"])
     assert 0<=x<screenshot.width and 3<=y<screenshot.height-2
-    outside=screenshot.getpixel((x,y-3))
+    exterior=reference if reference is not None else screenshot
+    outside=exterior.getpixel((x,y-3))
     edges=[screenshot.getpixel((x,y+offset)) for offset in (0,1)]
-    return max(_pixel_contrast(edge,outside) for edge in edges)
+    painted=max(edges,key=lambda edge:_pixel_contrast(edge,outside))
+    return painted,outside,_pixel_contrast(painted,outside)
+
+
+def _painted_card_border_contrast(screenshot, card_rect):
+    return _painted_card_border_pixels(screenshot,card_rect)[2]
 
 
 def test_only_preexisting_card_rules_change_and_display_copy_is_untouched():
@@ -68,8 +74,15 @@ def test_only_preexisting_card_rules_change_and_display_copy_is_untouched():
     main=[r for r in standalone if r.selectors==["#connectorsViewBody .capability-card"]]
     assert len(main)==1
     assert declaration(main[0],"background")=="var(--card-bg)"
-    assert declaration(main[0],"border-color")==(
-        "color-mix(in srgb, var(--connector-card-hairline, var(--text)) 80%, var(--text))")
+    expected_border="""color-mix(in srgb,
+        var(--connector-card-hairline,
+          light-dark(
+            color-mix(in srgb, var(--line) 58%, var(--text)),
+            color(from var(--line) srgb r g b / calc(alpha * 0.8 + 0.2))
+          )) 80%,
+        var(--text))"""
+    assert "".join(declaration(main[0],"border-color").split())==(
+        "".join(expected_border.split()))
     # No new client-side copy/state authority.
     assert 'connectorDetailTitle' in sheet("connector-pages.js")
 
@@ -121,10 +134,10 @@ def test_card_grid_theme_surface_neutral_edges_and_aligned_titles(browser,site,w
         details=page.evaluate("""() => {
             const tiles=[...document.querySelectorAll('#connectorsGrid .connector-tile')];
             const probe=document.createElement('span');
-            probe.style.cssText='background:var(--card-bg);border:1px solid color-mix(in srgb, var(--connector-card-hairline, var(--text)) 80%, var(--text));color:var(--text);';
+            probe.style.cssText='background:var(--card-bg);color:var(--text);';
             document.body.append(probe);
             const expected={bg:getComputedStyle(probe).backgroundColor,
-                border:getComputedStyle(probe).borderTopColor,ink:getComputedStyle(probe).color};
+                ink:getComputedStyle(probe).color};
             probe.remove();
             const arr=tiles.map(tile=>{
                 const style=getComputedStyle(tile),title=tile.querySelector('strong'),
@@ -149,16 +162,36 @@ def test_card_grid_theme_surface_neutral_edges_and_aligned_titles(browser,site,w
             # adjacent outside background: not just computed CSS token equality.
             painted=_painted_card_border_contrast(screenshot,tile["tile"])
             ratios.append(painted)
-            assert painted>=3.0,(theme,width,tile["name"],painted)
+            assert 3.0<=painted<=4.5,(theme,width,tile["name"],painted)
             assert tile["display"]=="grid",(theme,width,tile)
-        assert len(ratios)==7 and min(ratios)>=3.0,(theme,width,ratios)
+        assert len(ratios)==7 and min(ratios)>=3.0 and max(ratios)<=4.5,(theme,width,ratios)
         for tile in details["tiles"]:
             assert tile["bg"]==details["expected"]["bg"],(theme,width,tile,details["expected"])
-            assert tile["border"]==details["expected"]["border"],(theme,width,tile,details["expected"])
+            assert tile["border"]==details["tiles"][0]["border"],(theme,width,tile)
             assert tile["ink"]==tile["titleInk"]==tile["stateInk"]==details["expected"]["ink"],(theme,width,tile)
             assert tile["titleCol"]=="2",(theme,width,tile)
             assert tile["status"]["top"]>=tile["title"]["top"]+tile["title"]["height"],(theme,width,tile)
             assert tile["title"]["left"]>tile["tile"]["left"]+20,(theme,width,tile)
+        assert not writes,writes
+        # A neutral, unselected border must be distinct from both hover and
+        # keyboard :focus-visible. Use the same actually painted raster edge.
+        first=page.locator("#connectorsGrid .connector-tile").first
+        first_rect=details["tiles"][0]["tile"]
+        neutral_rgb,_,neutral_ratio=_painted_card_border_pixels(screenshot,first_rect)
+        first.hover(position={"x":50,"y":30})
+        hover_img=Image.open(io.BytesIO(page.screenshot(animations="disabled"))).convert("RGB")
+        hover_rgb,_,hover_ratio=_painted_card_border_pixels(hover_img,first_rect,screenshot)
+        page.mouse.move(0,0)
+        page.keyboard.press("Tab")
+        first.focus()
+        assert first.evaluate("el=>el.matches(':focus-visible')"),(theme,width)
+        focus_img=Image.open(io.BytesIO(page.screenshot(animations="disabled"))).convert("RGB")
+        focus_rgb,_,focus_ratio=_painted_card_border_pixels(focus_img,first_rect,screenshot)
+        rgb_distance=math.sqrt(sum((hover_rgb[i]-neutral_rgb[i])**2 for i in range(3)))
+        assert hover_ratio-neutral_ratio>=0.5,(theme,width,hover_ratio,neutral_ratio)
+        assert focus_ratio-neutral_ratio>=0.5,(theme,width,focus_ratio,neutral_ratio)
+        assert rgb_distance>=40,(theme,width,rgb_distance)
+        assert abs(focus_ratio-hover_ratio)<0.2,(theme,width,focus_ratio,hover_ratio)
         assert not writes,writes
         if width==1440 and theme=="padiem-glass":
             page.locator("#connectorsGrid .connector-tile").first.click(position={"x":36,"y":25})
