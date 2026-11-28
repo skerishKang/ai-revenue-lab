@@ -111,3 +111,38 @@
 .activity-item .item-title { display: block; }
 .activity-item .item-more { display: flex; align-items: center; min-height: var(--tap); justify-content: flex-start; }
 }
+
+
+/* #9037: Desktop-only reading column and 280px source/actions rail.
+   Keep DOM order title -> metadata -> body -> glossary -> links for screen readers. */
+@media (min-width: 1101px) {
+  .activity-detail {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 280px;
+    grid-template-rows: auto auto min-content min-content min-content minmax(0, 1fr) auto;
+    column-gap: 28px;
+    align-items: start;
+  }
+  .activity-detail > #activityBack,
+  .activity-detail > #detailTitle { grid-column: 1 / -1; }
+  .activity-detail > #activityBack { grid-row: 1; justify-self: start; }
+  .activity-detail > #detailTitle { grid-row: 2; }
+  .activity-detail > #detailDate {
+    grid-column: 2; grid-row: 3; width: 280px;
+  }
+  .activity-detail > #detailBody {
+    grid-column: 1; grid-row: 3 / 7; width: 100%; max-width: 40em; min-width: 0;
+  }
+  .activity-detail > #detailTerms {
+    grid-column: 1; grid-row: 7; width: 100%; max-width: 40em; min-width: 0;
+  }
+  .activity-detail > #detailLink {
+    grid-column: 2; grid-row: 4; width: 280px;
+  }
+  .activity-detail > #activityShare {
+    grid-column: 2; grid-row: 5; width: 280px; margin-left: 0;
+  }
+  .activity-detail > #shareStatus {
+    grid-column: 2; grid-row: 6; width: 280px;
+  }
+}
