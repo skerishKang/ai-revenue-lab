@@ -162,6 +162,9 @@
 .claw-mode-bar {
   display: grid;
   gap: 8px;
+  max-height: min(42dvh, 360px);
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
   margin: 0 0 10px;
   padding: 12px 14px;
   border: 1px solid var(--line);
@@ -189,6 +192,7 @@
   flex: 0 0 auto;
   padding: 8px 18px;
   font-size: 14px;
+  white-space: nowrap;
 }
 .claw-mode-bar .claw-actions-hint {
   margin: 0;
