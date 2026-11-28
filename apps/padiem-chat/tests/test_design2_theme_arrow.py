@@ -17,6 +17,7 @@ def test_arrow_glyph_fallback_covers_cards_chips_and_heading():
                    for rule in find_rules_with_selector(css, label)
                    if declaration(rule, "font-family")]
         assert options, label
-        assert any('"Segoe UI Symbol"' in value and
-                   '"Noto Sans Symbols 2"' in value and
-                   '"DejaVu Sans"' in value for value in options), label
+        assert any(value.startswith('var(--font-label, system-ui), ') and
+                   value.index('"Segoe UI Symbol"') < value.index('"Noto Sans Symbols 2"') and
+                   value.index('"Noto Sans Symbols 2"') < value.index('"DejaVu Sans"')
+                   for value in options), label
