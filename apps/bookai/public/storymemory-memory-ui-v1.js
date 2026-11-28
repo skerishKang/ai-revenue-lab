@@ -438,7 +438,7 @@ function renderMemoryFocus(key){
 
   if(!key){
     __smFocusedMemoryKey=null;
-    host.innerHTML='<div class="memory-focus-empty"><b>기억 흐름</b><span>인물·장소·개념을 누르면 읽은 범위 안에서 언제 등장했고, 어떤 메모와 AI 대화가 연결됐는지 한곳에 모읍니다.</span></div>';
+    host.innerHTML='<div class="memory-focus-empty"><b>기억 흐름</b><span>인물·장소를 누르면 언제 나왔는지와 내 메모·AI 질문을 함께 봅니다.</span></div>';
     document.querySelectorAll('.system-memory').forEach(x=>x.classList.remove('focused'));
     return;
   }

@@ -39,9 +39,9 @@ CHANGED = {
         # padiem-home 값(var(--text-deep-ink))으로 옮겼다(8 → 7). 이어서 시작 카드
         # 제목(.starter strong) 한 줄이 떠났다(7 → 6): 바탕 규칙이 읽는
         # --panel-text-max 의 padiem-home 값(var(--text) = #1a2230)과 같은 값을
-        # 되풀이하던 줄이다.
-        ("color", "var(--text-deep-ink)"): 6,
-        ("color", "var(--text-deep-ink) !important"): 1,
+        # 되풀이하던 줄이다. #7811 후속: 남은 카드 잉크 1곳의 불필요한
+        # !important만 제거해 정상 선언 7곳으로 합쳤다(전체 사용처는 여전히 7곳).
+        ("color", "var(--text-deep-ink)"): 7,
     },
     "padiem-settings.css": {
         ("background", "var(--swatch-deep-ink)"): 1,
