@@ -47,7 +47,7 @@
 }
 
 .app-shell:not([data-state="library"]) .library-view {
-  display: none !important;
+  display: none;
 }
 
 .app-shell[data-state="library"] .conversation,
