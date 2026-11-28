@@ -56,7 +56,7 @@
 /* --- D4: explicit empty state for Memory search (current scope) --- */
 .memory-search-empty{
   margin:8px 0;padding:10px 12px;border:1px dashed var(--line);border-radius:10px;
-  font-family:var(--sans);font-size:11px;line-height:1.6;color:var(--muted);
+  font-family:var(--sans);font-size:13px;line-height:1.6;color:var(--sm-memory-muted,#65594d);
   background:rgba(255,255,255,.6);
 }
-.memory-search-empty b{display:block;font-size:11px;color:var(--ink);margin-bottom:2px}
+.memory-search-empty b{display:block;font-size:13px;color:var(--ink);margin-bottom:2px}
