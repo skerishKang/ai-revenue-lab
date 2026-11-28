@@ -22,7 +22,7 @@
   html body .app-shell .sidebar > :not(#historySection) {
     flex-shrink: 0;
   }
-  html body .app-shell .sidebar #projectsSection {
+  html body .app-shell .sidebar :is(#projectsSection, #workspaceNav) {
     flex: 0 1 auto;
     min-height: 90px;
     /* Long project lists scroll inside the budget shared with history. */
@@ -67,7 +67,9 @@
   html body .app-shell .sidebar .sidebar-bottom {
     flex: 0 0 auto;
     margin-top: auto;
-    /* Keep the account pinned; let the two lists yield height first. */
+    position: static;
+    bottom: auto;
+    /* Account stays in flex flow instead of covering the error row when lists expand. */
   }
 }
 
