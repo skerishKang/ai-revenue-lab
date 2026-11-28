@@ -6119,12 +6119,13 @@ body.smr-theme-dark{
   flex:0 0 74px;min-width:74px;height:118px;padding:0 5px;
 }
 #index .volume b{
-  display:block;font-size:13px;letter-spacing:-.03em;line-height:1.23;
-  white-space:normal;overflow-wrap:anywhere;word-break:normal;
+  display:block;margin-inline:-5px;padding-inline:0;font-size:13px;letter-spacing:-.03em;line-height:1.23;
+  white-space:nowrap;overflow-wrap:normal;word-break:keep-all;
 }
+#index .volume.volume-long-name b{font-size:11px;letter-spacing:-.1em}
 #index .volume small{
-  font-size:13px;line-height:1.35;letter-spacing:0;color:#f4eada;
-  white-space:normal;overflow-wrap:anywhere;
+  margin-inline:-5px;padding-inline:0;font-size:13px;line-height:1.35;letter-spacing:-.05em;color:#f4eada;
+  white-space:nowrap;overflow-wrap:normal;word-break:keep-all;
 }
 #index .volume.on small{color:#f9f1df}
 #index .volume-focus-titleblock small,

@@ -1263,7 +1263,7 @@ function bibleVolumeResumeRecord(v){
 }
 function volumeGridLabel(v,testamentLabel){
  const count=VOLUME_CHAPTERS[v]||'';
- return bibleVolumeResumeRecord(v)?'읽던 책 · '+count+'장':count+'장 · '+testamentLabel;
+ return bibleVolumeResumeRecord(v)?count+'장':count+'장 · '+testamentLabel;
 }
 function volumeFocusText(v){
  const count=VOLUME_CHAPTERS[v]||16;
@@ -1344,7 +1344,7 @@ function renderVolumes(testament=activeTestament,{preserve=true}={}){
  list.forEach(v=>{
    const b=document.createElement('button');
    b.type='button';
-   b.className='volume'+(v===target?' on':'');
+   b.className='volume'+(v===target?' on':'')+(Array.from(v).length>=6?' volume-long-name':'');
    b.dataset.volume=v;
    b.dataset.testament=activeTestament;
    const testamentLabel=activeTestament==='old'?'구약':'신약';

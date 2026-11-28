@@ -138,3 +138,59 @@ test('#8785 재점검: 390 가운데 장 카드 설명은 두 줄 이내이며 �
   await snap(p,'index-preview-390-default');
  }finally{await p.close();}
 });
+
+test('#9028 CTO 후속: 390·1440 신약·구약 모든 책 등 제목과 장·약칭은 각각 한 줄, 이름 11px 이상',async()=>{
+ for(const width of [390,1440]){
+  const page=await visit(width,'index');
+  try{
+   for(const testament of ['new','old']){
+    await page.evaluate(t=>renderVolumes(t,{preserve:false}),testament);
+    await page.waitForTimeout(320);
+    const books=await page.locator('#volumes .volume').evaluateAll(els=>els.map(el=>{
+      const name=el.querySelector('b'),meta=el.querySelector('small');
+      function inspect(e){
+       const style=getComputedStyle(e),r=e.getBoundingClientRect(),range=document.createRange();
+       range.selectNodeContents(e);
+       const lines=[...range.getClientRects()].filter(a=>a.width>0&&a.height>0);
+       return {text:e.textContent.trim(),font:parseFloat(style.fontSize),whiteSpace:style.whiteSpace,break:style.wordBreak,
+        lineCount:lines.length,client:e.clientWidth,scroll:e.scrollWidth,
+        textRight:lines.length?Math.max(...lines.map(a=>a.right)):0,right:r.right};
+      }
+      return {volume:el.dataset.volume,selected:el.classList.contains('on'),name:inspect(name),meta:inspect(meta)};
+    }));
+    assert.ok(books.length>20,width+'/'+testament+' 책 수 부족');
+    for(const book of books){
+     assert.ok(book.name.font>=11,width+'/'+testament+' 책 이름 글자 11px 미만 '+JSON.stringify(book));
+     assert.equal(book.name.lineCount,1,width+'/'+testament+' 이름 음절 갈라짐 '+JSON.stringify(book));
+     assert.equal(book.meta.lineCount,1,width+'/'+testament+' 장·약칭 갈라짐 '+JSON.stringify(book));
+     assert.ok(book.name.scroll<=book.name.client+1,width+'/'+testament+' 이름 잘림 '+JSON.stringify(book));
+     assert.ok(book.meta.scroll<=book.meta.client+1,width+'/'+testament+' 장·약칭 잘림 '+JSON.stringify(book));
+     assert.match(book.meta.text,/^\d+장(?: · (?:신약|구약))?$/,width+'/'+testament+' 장·약칭 형태 '+JSON.stringify(book));
+    }
+    for(const name of ['고린도전서','데살로니가전서','갈라디아서','데살로니가후서']){
+     const row=books.find(b=>b.volume===name);
+     if(testament==='new'){assert.ok(row,'긴 책 이름 누락 '+name);assert.equal(row.name.lineCount,1,width+'/'+name+' 이름 분리');}
+    }
+   }
+  }finally{await page.close();}
+ }
+});
+
+test('#9028 CTO 후속: 읽기 기록이 있는 책도 등 아래 장 수만 한 줄로 표시',async()=>{
+ const page=await visit(390,'index');
+ try{
+  const result=await page.evaluate(()=>{
+   const old=window.bibleVolumeResumeRecord;
+   window.bibleVolumeResumeRecord=(v)=>v==='고린도전서'?{bibleChapter:3}:old(v);
+   try{
+    renderVolumes('new',{preserve:false});
+    const small=document.querySelector('#volumes [data-volume="고린도전서"] small');
+    const s=getComputedStyle(small),range=document.createRange();range.selectNodeContents(small);
+    return {label:small.textContent.trim(),font:parseFloat(s.fontSize),lines:[...range.getClientRects()].filter(r=>r.width>0).length,scroll:small.scrollWidth,client:small.clientWidth};
+   }finally{window.bibleVolumeResumeRecord=old;}
+  });
+  assert.match(result.label,/^\d+장(?: · 신약)?$/,'읽던 책의 등 아래에는 장 번호와 선택적 약칭만 '+JSON.stringify(result));
+  assert.equal(result.lines,1,'읽던 책의 등 아래 줄 분리 '+JSON.stringify(result));
+  assert.ok(result.scroll<=result.client+1,'읽던 책의 등 아래 잘림 '+JSON.stringify(result));
+ }finally{await page.close();}
+});
