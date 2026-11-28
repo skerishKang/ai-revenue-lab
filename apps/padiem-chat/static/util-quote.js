@@ -344,6 +344,7 @@
     againBtn.setAttribute("data-util-regenerate", "");
     const clawBtn = element("button", "util-result-button util-quote-claw", t("clawExecute"));
     clawBtn.type = "button";
+    clawBtn.disabled = true;
     clawBtn.setAttribute("data-util-claw", "");
     resultActions.appendChild(copyBtn);
     resultActions.appendChild(againBtn);
@@ -453,7 +454,7 @@
         copyBtn.disabled = !hasPreview;
         againBtn.disabled = !hasPreview;
         if (refineBtn) refineBtn.disabled = !hasPreview;
-        clawBtn.disabled = false;
+        clawBtn.disabled = !hasPreview;
       }
     }
 

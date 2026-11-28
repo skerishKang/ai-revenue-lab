@@ -7,10 +7,9 @@
   테마를 따라 밝아졌는데 그 잉크는 ``:root`` 값 그대로라 light·padiem-home·
   padiem-glass에서 밝은 판 위 흰 글자가 됐다. ``outputs.css``가 이 창 안에서만
   그 이름들을 판을 따르는 ``--outputs-*`` 토큰으로 되가리킨다.
-* 연결 카드: 카드 판은 다섯 테마 모두 밝게 고정인데 카드 이름은 글자색을
-  지정받지 못해 테마 글자색을 상속했고 상태 줄은 테마 ``--muted``를 읽어,
-  dark·cinematic에서 흰 판 위 밝은 글자가 됐다. ``connector-pages.css``의 타일
-  규칙과 상태 줄 규칙이 판을 따르는 ``--connector-card-*`` 잉크를 읽는다.
+* 연결 카드: #8954-12부터 화면 판은 실제 테마 ``--card-bg``를 읽고,
+  타일 이름·상태 줄도 해당 판의 ``--text``·``--muted``를 읽는다.
+  이전 밝은 고정 판 전용 ``--connector-card-*`` 토큰은 호환용으로 남긴다.
 
 앞쪽 시험은 토큰 값으로 대비를 계산해 브라우저 없이 매 PR에서 돈다. 맨 아래
 시험은 다섯 테마 × 두 폭에서 실제로 칠해진 픽셀로 같은 기준을 다시 잰다
@@ -29,6 +28,8 @@ from pathlib import Path
 import pytest
 
 from _support import contrast_repair_source as source
+from _support.claw_static import sheet
+from css_rules import parse_rules
 
 try:
     from playwright.sync_api import sync_playwright
@@ -160,19 +161,27 @@ def test_dark_themes_give_the_bright_card_its_own_ink() -> None:
         assert themed.get(CARD_MUTED_INK) == "var(--capability-nav-connectors-ink)", theme
 
 
-def test_the_tile_and_its_status_line_read_the_card_inks() -> None:
-    assert source.rule_declaration("connector-pages.css", TILE_SELECTOR, "color") == f"var({CARD_INK})"
+def test_the_tile_and_its_status_line_read_the_active_theme_inks() -> None:
+    assert source.rule_declaration("connector-pages.css", TILE_SELECTOR, "color") == "var(--text)"
     assert source.rule_declaration(
-        "connector-pages.css", ".connector-tile-status", "color") == f"var({CARD_MUTED_INK})"
+        "connector-pages.css", ".connector-tile-status", "color") == "var(--text)"
 
 
 def test_connector_card_text_clears_aa_in_every_theme() -> None:
     surface = source.rule_declaration("standalone-views.css", CARD_SELECTOR, "background")
+    assert surface == "var(--card-bg)"
+    # Glass declares --card-bg in its existing dedicated sheet, not tokens.css.
+    # The browser matrix below also tests its layered backdrop at both widths.
+    glass = [r for r in parse_rules(sheet("padiem-glass.css"))
+             if r.media is None and r.selectors == ['html[data-theme="padiem-glass"]']]
+    assert len(glass) == 1
     measured = {}
     for theme in THEMES:
-        card = source.over(source.resolve(theme, surface), source.resolve(theme, "var(--bg)"))
-        for name in (CARD_INK, CARD_MUTED_INK):
-            measured[(theme, name)] = source.contrast(source.resolve(theme, f"var({name})"), card)
+        fill = (source.resolve(theme, glass[0].declarations["--card-bg"])
+                if theme == "padiem-glass" else source.resolve(theme, surface))
+        card = source.over(fill, source.resolve(theme, "var(--bg)"))
+        for label in ("title", "state"):
+            measured[(theme, label)] = source.contrast(source.resolve(theme, "var(--text)"), card)
     failing = {key: round(value, 2) for key, value in measured.items() if value < TEXT_AA}
     assert not failing, failing
 
@@ -255,8 +264,12 @@ TEXT_BOX = r"""(selector) => Array.from(document.querySelectorAll(selector)).map
              Math.max(...rects.map((r) => r.right)), Math.max(...rects.map((r) => r.bottom))];
     }
   }
+  // A partly clipped last card is not a readable text sample: paint the
+  // fully visible cards here and separately sample the cards after scrolling.
+  const fullyVisible = box[0] >= 0 && box[1] >= 0 &&
+    box[2] <= window.innerWidth && box[3] <= window.innerHeight;
   return {color: style.color, opacity, box, theme: document.documentElement.dataset.theme,
-          shown: rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden'};
+          shown: fullyVisible && rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden'};
 })"""
 
 
@@ -330,13 +343,19 @@ def test_painted_contrast_matrix(site):
                     # 1) 연결 화면의 카드(이름·상태 줄).
                     page.evaluate("document.getElementById('connectorsNavButton').click()")
                     page.wait_for_timeout(900)
-                    cards = _painted_contrast(page, (
+                    targets = (
                         "#connectorsViewBody .capability-card > strong",
                         "#connectorsViewBody .capability-card > .connector-tile-status",
-                    ))
+                    )
+                    cards = _painted_contrast(page, targets)
+                    # Read the bottom-most cards only once they are fully in
+                    # view, rather than counting an occluded text fragment.
+                    page.locator("#connectorsGrid .connector-tile").last.scroll_into_view_if_needed()
+                    bottom = _painted_contrast(page, targets)
                     for selector, ratios in cards.items():
-                        assert len(ratios) >= 3, (theme, width, selector, ratios)
-                        observations.append((theme, width, selector, TEXT_AA, round(min(ratios), 2)))
+                        all_rows = ratios + bottom[selector]
+                        assert len(all_rows) >= 7, (theme, width, selector, all_rows)
+                        observations.append((theme, width, selector, TEXT_AA, round(min(all_rows), 2)))
 
                     # 2) 저장한 답변 창(정상 상태 문구, 그다음 오류 상태 문구).
                     assert page.evaluate(OPEN_SAVED_OUTPUT) is True

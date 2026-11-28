@@ -303,7 +303,10 @@ textarea.util-input {
 }
 
 .util-result-button:disabled {
-  opacity: .55;
+  opacity: .7;
+  background: var(--panel);
+  border-color: var(--line);
+  color: var(--muted);
   cursor: not-allowed;
 }
 
@@ -337,14 +340,16 @@ textarea.util-input {
 .util-result-output strong { font-weight: 750; }
 
 .util-result-actions {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
 
 .util-result-button {
   min-height: 44px;
-  padding: 0 16px;
+  min-width: 0;
+  width: 100%;
+  padding: 0 8px;
   border: 1px solid var(--line);
   border-radius: var(--radius-pill);
   background: var(--panel);

@@ -13,6 +13,7 @@ from __future__ import annotations
 import base64
 import json
 import threading
+import time
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
 
@@ -275,6 +276,12 @@ def run(port: int) -> dict:
             page.evaluate(
                 "window.__factorySession && window.__factorySession.stop('user-stopped')"
             )
+            # The mocked route observes each completed upload independently of
+            # the final callbacks. Under runner load, the second route event can
+            # settle after the callback; await the SAME two-upload contract.
+            deadline = time.monotonic() + 3.5
+            while len(upload_prefixes) - composer_upload_count < 2 and time.monotonic() < deadline:
+                page.wait_for_timeout(50)
         else:
             result["factory_finals"] = []
             result["factory_errors"] = [{"kind": "error", "code": "factory-not-started"}]

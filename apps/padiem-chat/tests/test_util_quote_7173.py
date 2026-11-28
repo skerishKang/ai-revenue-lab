@@ -249,6 +249,8 @@ function tick() { return new Promise((resolve) => setImmediate(resolve)); }
   check("marks_host", host.getAttribute("data-util-mounted") === "form");
   const form = find(host, ".util-form");
   check("form_present", Boolean(form));
+  const resultButtons = findAll(find(host, ".util-result-actions"), "button");
+  check("result_empty_controls_off", resultButtons.length >= 3 && resultButtons.every(b => b.disabled));
   const generate = find(host, ".util-generate");
   check("one_primary_generate", Boolean(generate) && generate.type === "submit");
   const content = find(host, "#utilQuoteField-content");
@@ -290,7 +292,9 @@ function tick() { return new Promise((resolve) => setImmediate(resolve)); }
   const output = find(host, "#utilQuoteOutput");
   const res = find(host, "#utilQuoteResult");
   check("result_visible", res && res.hidden === false);
-  check("result_title", /견적서 초안|Quote draft/.test(text(host)));
+  check("result_controls_stay_enabled", resultButtons.length >= 3 && resultButtons.every(b => !b.disabled)
+    && find(host, ".util-result-actions") === find(res, ".util-result-actions"));
+  check("result_title",  /견적서 초안|Quote draft/.test(text(host)));
   check("md_heading", Boolean(find(output, "h5")));
   check("md_list", Boolean(find(output, "ul")));
   check("md_no_markers_on_screen", text(output).indexOf("##") < 0 && text(output).indexOf("**") < 0);
