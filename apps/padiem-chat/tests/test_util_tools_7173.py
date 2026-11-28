@@ -308,6 +308,8 @@ function tick() { return new Promise((resolve) => setImmediate(resolve)); }
   check("marks_host", host.getAttribute("data-util-mounted") === "form");
   const form = find(host, ".util-form");
   check("form_present", Boolean(form));
+  const resultButtons = findAll(find(host, ".util-result-actions"), "button");
+  check("result_empty_controls_off", resultButtons.length >= 3 && resultButtons.every(b => b.disabled));
   const generate = find(host, ".util-generate");
   check("one_primary_generate", Boolean(generate) && generate.type === "submit");
   const requiredEvent = find(host, "#utilToolField-event") || find(host, "#utilToolField-title");
@@ -369,6 +371,8 @@ function tick() { return new Promise((resolve) => setImmediate(resolve)); }
     }
     const res = find(host, ".util-result");
     check("result_visible", res && res.hidden === false);
+    check("result_controls_stay_enabled", resultButtons.length >= 3 && resultButtons.every(b => !b.disabled)
+      && find(host, ".util-result-actions") === find(res, ".util-result-actions"));
     find(host, "[data-util-copy]").click();
     await tick();
     if (scenario.markdown) {
