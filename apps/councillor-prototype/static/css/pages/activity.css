@@ -118,9 +118,10 @@
 @media (min-width: 1101px) {
   .activity-detail {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 280px;
+    grid-template-columns: minmax(0, 40em) 280px;
     grid-template-rows: auto auto min-content min-content min-content minmax(0, 1fr) auto;
-    column-gap: 28px;
+    column-gap: 56px;
+    justify-content: start;
     align-items: start;
   }
   .activity-detail > #activityBack,
