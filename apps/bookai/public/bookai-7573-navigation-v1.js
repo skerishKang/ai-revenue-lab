@@ -150,6 +150,10 @@ document.addEventListener('keydown',function(e){
   window.animateReaderPageTurn(step);
 });
 
+/* 페이지 넘김과 흐름에서 같은 다음 장·다음 책 문구를 사용한다. */
+function nextChapterButtonLabel(ctx,next){
+  return (ctx.chapter===ctx.count?'다음 책: ':'다음 장: ')+next.volume+' '+next.chapter+'장 →';
+}
 /* ---- 스크롤 보기 본문 끝의 "다음 장" 링크 ---- */
 function syncFlowLink(body){
   if(!body.querySelector('.reader-flow-section'))return;
@@ -164,7 +168,7 @@ function syncFlowLink(body){
     link.addEventListener('click',function(){neighbourAndTurn(1);});
     body.append(link);
   }
-  var label='다음 장 · '+n.volume+' '+n.chapter+'장 →';
+  var label=nextChapterButtonLabel(ctx,n);
   if(link.textContent!==label)link.textContent=label;
 }
 function enablePageButtons(){
@@ -206,7 +210,7 @@ function syncPageBoundaryActions(body){
     link.type='button';link.className='sm7573-next-chapter';
     link.addEventListener('click',function(){neighbourAndTurn(1);});
   }
-  link.textContent=(ctx.chapter===ctx.count?'다음 책: ':'다음 장: ')+next.volume+' '+next.chapter+'장 →';
+  link.textContent=nextChapterButtonLabel(ctx,next);
   var note=body.querySelector(':scope > .sm-verified-source-note');
   if(note)body.insertBefore(link,note);else body.append(link);
 }
@@ -305,13 +309,18 @@ function openGrid(options){
     }(i));
     cells.append(b);
   }
+  var fadeTop=document.createElement('div');
+  fadeTop.className='sm7573-grid-fade-top';
+  fadeTop.setAttribute('aria-hidden','true');
   var fade=document.createElement('div');
   fade.className='sm7573-grid-fade';
   fade.setAttribute('aria-hidden','true');
-  card.append(head,cells,fade);
+  card.append(head,cells,fadeTop,fade);
   ov.append(card);
   ov.addEventListener('click',function(e){if(e.target===ov)closeGrid();});
   document.body.append(ov);
+  /* 화면 폭에 따라 머리줄 높이가 달라져도 격자 위쪽부터 흐림을 표시한다. */
+  fadeTop.style.top=cells.offsetTop+'px';
   /* The grid alone scrolls. On opening, the selected chapter is already visible. */
   var active=cells.querySelector('.sm7573-grid-cell.on');
   if(active){
@@ -319,8 +328,9 @@ function openGrid(options){
     cells.scrollTop+=(target.top+target.height/2)-(visible.top+visible.height/2);
   }
   function syncFade(){
-    fade.style.opacity=cells.scrollHeight>cells.clientHeight+2&&
-      cells.scrollTop+cells.clientHeight<cells.scrollHeight-2?'1':'0';
+    var overflow=cells.scrollHeight>cells.clientHeight+2;
+    fadeTop.style.opacity=overflow&&cells.scrollTop>2?'1':'0';
+    fade.style.opacity=overflow&&cells.scrollTop+cells.clientHeight<cells.scrollHeight-2?'1':'0';
   }
   cells.addEventListener('scroll',syncFade,{passive:true});
   syncFade();

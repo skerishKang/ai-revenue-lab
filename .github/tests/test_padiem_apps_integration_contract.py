@@ -178,6 +178,35 @@ def test_extracted_enrollment_owner_is_scanned_without_widening_platform(tmp_pat
     assert contract.findings() == [], "Enrolled owner routes are not platform-app allowlist entries"
 
 
+def test_extracted_oracle_mesh_owner_is_scanned_without_broadening_platform(tmp_path, monkeypatch) -> None:
+    owner = contract._read(contract.APP_FACTORY_MESH)
+    route = 'Route("/internal/claw/engine-desktop", oracle_mesh_engine_desktop_call, methods=["POST"])'
+    assert route in owner, "the real conditional Mesh registrar owns this route"
+    assert "if oracle_mesh_return_source is not None:" in owner
+    assert tuple(contract._registered_methods("/internal/claw/engine-desktop")) == ("POST",)
+    without = owner.replace(route, 'Route("/removed/mesh", oracle_mesh_engine_desktop_call, methods=["POST"])', 1)
+    assert without != owner
+    swap(monkeypatch, "APP_FACTORY_MESH", without, tmp_path)
+    assert tuple(contract._registered_methods("/internal/claw/engine-desktop")) == ()
+    assert contract.findings() == [], "Mesh is not part of the platform app route allowlist"
+
+
+def test_extracted_shared_auth_comparison_owner_is_scanned_without_broadening_platform(tmp_path, monkeypatch) -> None:
+    owner = contract._read(contract.APP_FACTORY_SHARED_AUTH_COMPARISON)
+    assert "def register_shared_auth_comparison_routes(" in owner
+    assert "if shared_auth_comparison_flow is not None:" in owner
+    assert "routes[0:0] = shared_auth_comparison_flow.routes(enabled=True)" in owner
+    # The injected flow owns its Route objects; probe this source-owner scanner with a synthetic literal.
+    probe = "/__shared_auth_comparison_owner_probe__"
+    literal = 'Route("/__shared_auth_comparison_owner_probe__", test_handler, methods=["GET"])'
+    assert literal not in owner
+    swap(monkeypatch, "APP_FACTORY_SHARED_AUTH_COMPARISON", owner + "\n" + literal + "\n", tmp_path)
+    assert tuple(contract._registered_methods(probe)) == ("GET",)
+    swap(monkeypatch, "APP_FACTORY_SHARED_AUTH_COMPARISON", owner, tmp_path)
+    assert tuple(contract._registered_methods(probe)) == ()
+    assert contract.findings() == [], "Injected comparison routes are not platform-app routes"
+
+
 def test_work_scopes_are_routing_labels_and_an_unknown_one_is_refused(tmp_path, monkeypatch) -> None:
     real = contract._read(contract.REQUEST_CONTRACT)
     assert "grants no identity, tier" in real or "not an authentication input" in real
