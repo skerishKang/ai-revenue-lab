@@ -31,7 +31,7 @@ DECLARATIONS = (
     (".pc-exchange-overlay", "background",
      "var(--pc-file-exchange-overlay-dim)", "rgba(16, 34, 48, 0.42)"),
     (".pc-exchange-dialog", "background",
-     "var(--surface, var(--project-panel-bg))", "var(--surface, rgba(255, 255, 255, 0.94))"),
+     "var(--news-dialog-surface, var(--project-panel-bg))", "var(--surface, rgba(255, 255, 255, 0.94))"),
     (".pc-exchange-dialog", "box-shadow",
      "var(--pc-file-exchange-shadow)", "0 12px 40px rgba(20, 51, 73, 0.16)"),
     (".pc-exchange-scope", "color",
@@ -45,7 +45,7 @@ DECLARATIONS = (
     (".pc-exchange-entry:hover", "background",
      "var(--tint, var(--pc-file-exchange-tint))", "var(--tint, rgba(66, 106, 135, 0.07))"),
     (".pc-exchange-dialog", "background",
-     "var(--surface, var(--pc-file-exchange-dark-panel))", "var(--surface, rgba(22, 33, 43, 0.96))"),
+     "var(--news-dialog-surface, var(--pc-file-exchange-dark-panel))", "var(--surface, rgba(22, 33, 43, 0.96))"),
 )
 
 COLOR_RX = re.compile(r"#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(", re.I)

@@ -178,16 +178,16 @@
 }
 
 .error-box {
-  border-color: var(--surfaces-error-border);
-  background: var(--surfaces-error-bg);
-  color: var(--surfaces-error-text);
-  backdrop-filter: blur(12px);
+  border-color: var(--danger, var(--surfaces-error-border));
+  background: var(--news-dialog-surface, var(--surfaces-error-bg));
+  color: var(--text, var(--surfaces-error-text));
+  backdrop-filter: none;
 }
 
 .retry-button {
-  border-color: var(--surfaces-retry-border);
-  background: var(--surface-veil-soft);
-  color: var(--surfaces-retry-text);
+  border-color: var(--line, var(--surfaces-retry-border));
+  background: var(--news-dialog-surface, var(--surface-veil-soft));
+  color: var(--text, var(--surfaces-retry-text));
 }
 
 .typing i {
