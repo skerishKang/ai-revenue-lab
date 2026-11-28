@@ -67,6 +67,6 @@ export function createBookAIAuth({fetcher=fetch,clock=()=>Date.now()}={}){
     return new Response(upstream.body,{status:upstream.status,headers:{...noStore,'content-type':upstream.headers.get('content-type')||'application/json'}});
    }
    return reply({error:'method_not_allowed'},405);
-  }catch{return reply({error:'service_unavailable'},503);}
+  }catch(error){console.log('bookai_auth_error', path, error && error.message, error && error.status);return reply({error:'service_unavailable'},503);}
  };
 }
