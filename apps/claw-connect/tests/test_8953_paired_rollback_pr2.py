@@ -6,6 +6,7 @@ import sys
 import runpy
 import hashlib
 import json
+import os
 import shutil
 
 import pytest
@@ -98,6 +99,9 @@ def test_real_paired_rollback_in_owned_sandbox(tmp_path, case):
         [POWERSHELL,"-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass",
          "-File",str(driver),"-Source",str(source),"-TestRoot",str(tmp_path),"-Case",case],
         capture_output=True,text=True,timeout=45,
+        # An inherited PowerShell 7 module path hides Windows PowerShell 5.1
+        # built-ins on hosted runners; use the host's native module discovery.
+        env={k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"},
     )
     assert response.returncode == 0,response.stdout+response.stderr
     assert "PAIRED_ROLLBACK_"+case.upper()+"=PASS" in response.stdout

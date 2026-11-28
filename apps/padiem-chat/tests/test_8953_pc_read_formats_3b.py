@@ -286,3 +286,27 @@ def test_paired_parser_existing_office_formats_are_streamed_without_python(tmp_p
     assert row["ok"] is True, row
     assert row["unit"] == "chars" and word in row["text"]
     assert row["partial"] is False and row["eof"] is True
+
+
+@pytest.mark.skipif(not POWERSHELL, reason="Windows PowerShell required")
+def test_missing_paired_parser_refuses_document_content_search_not_empty_success(tmp_path):
+    from app.claw_pc_search_command import pc_search_command
+    (tmp_path / "trial.pdf").write_bytes(pdf_bytes("TEST_TEXT"))
+    ps = pc_search_command(roots=[{"label": "owned", "path": str(tmp_path)}],
+                           query="TEST_TEXT", mode="content")
+    ps = rewrite_test_script(ps, BUNDLE)
+    script_path = tmp_path / "search-owned.ps1"
+    script_path.write_text(ps, encoding="utf-8-sig")
+    exe = BUNDLE / "padiem-document-parser.exe"
+    parked = BUNDLE / "parser-owned.parked"
+    exe.rename(parked)
+    try:
+        run = subprocess.run(
+            [POWERSHELL, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+             "-File", str(script_path)],
+            capture_output=True, timeout=40, check=True,
+        )
+        result = json.loads(run.stdout)
+        assert result == {"ok": False, "error": "parser_unavailable"}, result
+    finally:
+        parked.rename(exe)
