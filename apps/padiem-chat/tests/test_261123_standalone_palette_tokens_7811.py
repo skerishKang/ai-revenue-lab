@@ -1,11 +1,11 @@
 """Style contract for #7811 C2's standalone fixed-palette tokens.
 
-The connectors/automation standalone pages paint white card plates, ink
-hairlines, read-state text and scrollbar colors with the same values in all
-five themes, so ``--standalone-*`` tokens live only in ``:root`` and are
-never redeclared in a theme block.  This test pins that contract and locks
-the values the literals used to carry verbatim, so an accidental theme
-override cannot silently repaint the standalone surfaces.  ``var(--card-bg,
+The standalone palette's legacy fixed values stay pinned in ``:root`` and
+are never redeclared in a theme block. #8954-12 moved only the standalone
+Connectors cards to theme-native surfaces and neutral borders; its former
+fixed card hairline remains defined for compatibility, but must not be read
+by the new connector card rule. Other standalone values remain consumed.
+This test pins the original values and the deliberate exception.  ``var(--card-bg,
 #fafafa)`` lost its fallback because ``--card-bg`` is defined in every theme
 (dark/light/cinematic/padiem-home in the token file, glass in
 ``padiem-glass.css``); ``var(--surface, ...)`` fell back because ``--surface``
@@ -44,8 +44,14 @@ def test_standalone_tokens_defined_once_with_the_literal_values():
 
 def test_standalone_sheet_reads_through_tokens_not_literals():
     rules = standalone_rules()
+    values = [value for rule in rules for value in rule.declarations.values()]
     for name in STANDALONE_TOKENS:
-        assert any(f"var({name})" in value for rule in rules for value in rule.declarations.values()), name
+        if name == "--standalone-card-hairline":
+            # The old near-white Connectors surface cannot set the unselected
+            # border anymore. Keep its token definition, forbid its old usage.
+            assert not any(f"var({name})" in value for value in values), name
+        else:
+            assert any(f"var({name})" in value for value in values), name
     assert unthemed_standalone_literals() == []
 
 
