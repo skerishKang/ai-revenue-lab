@@ -94,8 +94,8 @@
   padding:9px 8px;
   border:1px dashed rgba(91,72,54,.14);
   border-radius:8px;
-  color:#9a9085;
-  font-size:8px;
+  color:var(--sm-memory-muted,#65594d);
+  font-size:13px;
   line-height:1.45;
 }
 .annotation-memory-entry{
@@ -610,18 +610,9 @@
 .memory-filter-hidden{display:none!important}
 .memory-filter-dim{opacity:.34}
 
-.system-memory::after{
-  content:"TIMELINE";
-  position:absolute;
-  right:8px;
-  top:11px;
-  color:#a69688;
-  font:600 5.5px var(--sans);
-  letter-spacing:.12em;
-}
-.system-memory{
+#reader .memory-rail .system-memory{
   position:relative;
-  padding-right:51px!important;
+  padding-right:64px!important;
 }
 .system-memory.focused{
   background:#fff!important;
@@ -857,7 +848,7 @@
   color:#514a44;
   font:400 9px var(--sans);
 }
-.memory-search-wrap input::placeholder{color:#aaa097}
+.memory-search-wrap input::placeholder{color:var(--sm-memory-muted,#65594d)}
 .memory-search-wrap button{
   width:27px;height:27px;
   border:0;background:transparent;color:#a09489;

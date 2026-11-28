@@ -78,7 +78,7 @@
     height: auto !important; max-height: none !important; gap: var(--review-control-gap) !important;
   }
   body.memory-open #reader .memory-filter-nav .pill {
-    min-height: var(--review-target) !important; padding-inline: 12px !important; font-size: 12px !important;
+    min-height: var(--review-target) !important; padding-inline: 12px !important; font-size: 13px !important;
   }
   body.memory-open #reader .memory-rail { overflow-y: auto !important; }
   #reader .native-source-head { grid-template-columns: minmax(0, 1fr); gap: 10px; }
