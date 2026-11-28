@@ -109,11 +109,12 @@ def test_content_search_uses_ripgrep_and_defers_office_documents():
 
 def test_office_documents_are_read_by_the_reviewed_parser_child():
     script = pc_search_command(roots=ROOTS, query="프린터", mode="content")
-    # The existing PC-side parser, not a new one: the reviewed child that
-    # calls Core document_normalization over stdin.
-    assert "Get-Command python" in script
-    assert "-P -m kagent.document_parser_child" in script
-    assert "ConvertTo-Json -Compress" in script and "@{name=$o.item.Name" in script
+    # Only the fixed hash-verified companion EXE, no host Python fallback.
+    assert "Get-Command python" not in script
+    assert "kagent.document_parser_child" not in script
+    assert "Invoke-PadiemDocumentParser" in script
+    assert "Test-OfficeSafePath" in script
+    assert "ConvertTo-Json -Compress" in script and "name=$o.item.Name" in script
     for ext, media in (
         (".docx", "wordprocessingml.document"),
         (".xlsx", "spreadsheetml.sheet"),
@@ -122,11 +123,12 @@ def test_office_documents_are_read_by_the_reviewed_parser_child():
     ):
         assert "'" + ext + "'" in script
         assert media in script
-    # One prefix read per document, and the unread part is reported.
+    # Full binary stream with a hard source bound, never a 16 MiB prefix.
     assert "$prefix=[int64]" + str(PC_SEARCH_OFFICE_PREFIX_BYTES) in script
-    assert "$partial=([int64]$o.item.Length -gt [int64]$len)" in script
-    assert "'prefix_only'" in script
-    assert "'extractor_unavailable'" in script
+    assert "Invoke-PadiemDocumentParser -docHeader $header" in script
+    assert "$o.item.Length -gt 67108864" in script
+    assert "'source_limit_exceeded'" in script
+    assert '"parser_unavailable"' in script
     assert "$maxOffice=" + str(PC_SEARCH_MAX_OFFICE_FILES) in script
 
 

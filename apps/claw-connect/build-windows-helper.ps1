@@ -62,7 +62,10 @@ Write-Host "  log:    $BuildLog"
 if (-not (Test-Path -LiteralPath $VenvPython -PathType Leaf)) {
     Invoke-LoggedNative -FilePath $Python -Arguments @("-m", "venv", $VenvDir) -LogPath $BuildLog -What "build venv creation"
 }
-Invoke-LoggedNative -FilePath $VenvPython -Arguments @("-m", "pip", "install", "--disable-pip-version-check", "--upgrade", "pyinstaller") -LogPath $BuildLog -What "PyInstaller install"
+Invoke-LoggedNative -FilePath $VenvPython -Arguments @("-m", "pip", "install", "--disable-pip-version-check", "-r", (Join-Path $Here "requirements-pc-document-parser-build.txt")) -LogPath $BuildLog -What "Pinned PyInstaller install"
+$env:SOURCE_DATE_EPOCH = [string](& git -C $Here log -1 --format=%ct HEAD)
+$env:PYTHONHASHSEED = '0'
+if ($env:SOURCE_DATE_EPOCH -notmatch '^\d{9,12}$') { throw 'Cannot pin helper build timestamp' }
 
 $DistDir = Join-Path $OutRoot "dist"
 $WorkDir = Join-Path $OutRoot "work"

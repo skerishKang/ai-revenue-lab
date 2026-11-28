@@ -8,10 +8,9 @@ one PowerShell script that answers it:
   never ends inside a multi-byte Korean character; ``next_offset`` is the
   first byte of the next chunk, and repeating the same request after an
   interruption returns exactly the same range;
-* office/PDF/HWPX files are parsed by the existing reviewed parser child
-  (``kagent.document_parser_child`` -> Core ``document_normalization``), never
-  by a new parser, and the extracted text is sliced by characters. A document
-  larger than the prefix bound is parsed from its leading bytes and says so.
+* office/PDF/HWPX files go through the single verified helper-release
+  document-parser EXE, using the canonical Core parser over raw binary stdin.
+  The extracted text is sliced by characters; source bytes over 64 MiB refuse.
 
 Offsets are always server-declared: the caller may name a range, the PC never
 expands it.
@@ -30,6 +29,7 @@ from .claw_pc_line_read import (
     PC_READ_LINE_MAX_COUNT, PC_READ_LINE_MAX_BYTES, pc_read_line_lines,
 )
 from .claw_pc_document_read import pc_document_lines
+from .claw_pc_parser_exe import pc_parser_lines
 PC_READ_OFFICE_EXTENSIONS = (".docx", ".xlsx", ".pdf", ".hwpx")
 PC_READ_OFFICE_MEDIA = {
     ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -37,6 +37,7 @@ PC_READ_OFFICE_MEDIA = {
     ".pdf": "application/pdf",
     ".hwpx": "application/hwp+zip",
 }
+# Historical compatibility constant only; the paired EXE reads a complete 64 MiB-bounded source.
 PC_READ_OFFICE_PREFIX_BYTES = 16 * 1024 * 1024
 
 
@@ -231,45 +232,31 @@ def _text_lines() -> list[str]:
 def _office_lines(file_name: str) -> list[str]:
     media = office_media_type(file_name) or ""
     return [
-        "$py=Get-Command python -ErrorAction SilentlyContinue | Select-Object -First 1",
-        "if($py -eq $null){",
-        '  \'{"ok":false,"error":"extractor_unavailable","size_bytes":\' + $size + \'}\'',
-        "  return",
-        "}",
-        "$prefix=[int64]" + str(PC_READ_OFFICE_PREFIX_BYTES),
-        "$len=[int][Math]::Min($size,$prefix)",
-        "$fs=[IO.File]::OpenRead($path)",
-        "$buf=New-Object byte[] $len",
-        "[void]$fs.Read($buf,0,$len)",
-        "$fs.Close()",
-        "$partial=($size -gt $len)",
-        "$envelope=@{name=" + _ps_literal(file_name) + ";media_type="
-        + _ps_literal(media) + ";base64=[Convert]::ToBase64String($buf)}"
-        " | ConvertTo-Json -Compress",
-        "$report=@($envelope | & $py.Source -P -m kagent.document_parser_child 2>$null)",
+        *pc_parser_lines({"mode": "extract", "name": file_name, "media_type": media}),
         "$parsed=$null",
-        "try { $parsed=(($report -join '') | ConvertFrom-Json) } catch { $parsed=$null }",
-        "if($parsed -eq $null -or $parsed.ok -ne $true -or $parsed.text -isnot [string]){",
-        "  $code=if($parsed -ne $null -and $parsed.code){ ([string]$parsed.code"
-        " -replace '[^a-z0-9_]','') } else { 'read_failed' }",
-        "  if($code.Length -gt 40){ $code=$code.Substring(0,40) }",
-        '  \'{"ok":false,"error":"\' + $code + \'","size_bytes":\' + $size + \'}\'',
+        "try{$parsed=ConvertFrom-Json -InputObject ([string]$parserReply[0])}catch{}",
+        "if($null -eq $parsed -or $parsed.ok -ne $true -or $parsed.text -isnot [string]){",
+        "  $code=if($parsed -ne $null -and $parsed.error){",
+        "     ([string]$parsed.error -replace '[^a-z0-9_]','')",
+        "   }else{'parser_execution_failed'}",
+        "  if($code.Length -gt 40){$code='parser_execution_failed'}",
+        "  [ordered]@{ok=$false;error=$code;size_bytes=$size} | ConvertTo-Json -Compress",
         "  return",
         "}",
         "$text=$parsed.text",
         "$chars=[int64]$text.Length",
         "if($offset -gt $chars){",
-        '  \'{"ok":false,"error":"offset_out_of_range","size_bytes":\' + $size'
-        ' + \',"text_chars":\' + $chars + \'}\'',
+        "  [ordered]@{ok=$false;error='offset_out_of_range';size_bytes=$size;",
+        "   text_chars=$chars} | ConvertTo-Json -Compress",
         "  return",
         "}",
         "$take=[int][Math]::Min($length,$chars-$offset)",
         "$slice=if($take -gt 0){ $text.Substring([int]$offset,$take) } else { '' }",
         "$next=$offset+$take",
-        "$eof=($next -ge $chars) -and (-not $partial)",
+        "$eof=($next -ge $chars)",
         "[ordered]@{ok=$true;unit='chars';size_bytes=$size;text_chars=$chars;"
         "offset=$offset;length_chars=$take;next_offset=$next;eof=$eof;"
-        "partial=$partial;text=$slice} | ConvertTo-Json -Compress -Depth 4",
+        "partial=$false;text=$slice} | ConvertTo-Json -Compress -Depth 4",
     ]
 
 

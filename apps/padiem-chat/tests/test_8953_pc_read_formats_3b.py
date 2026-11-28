@@ -1,4 +1,4 @@
-"""#8953 3b: CGI-only real PowerShell -> bounded PDF/XLSX selection child.
+"""#8953 3c PR2: owned Windows PowerShell -> bundled PDF/XLSX parser EXE.
 
 Pytest temp data never leaves the test-only directory. No real registered PC
 or operator folder is accessed, and the test sets its own PYTHONPATH.
@@ -9,6 +9,7 @@ import json
 import os
 import subprocess
 import shutil
+import sys
 from pathlib import Path
 import pytest
 
@@ -16,10 +17,11 @@ from app.claw_pc_read_command import pc_read_chunk_command
 from app.claw_pc_document_read import (
     PC_DOCUMENT_MAX_BYTES, PC_DOCUMENT_RESPONSE_MAX_BYTES, valid_xlsx_range,
 )
+from _support.pc_paired_parser_fixture import make_bundle, rewrite_test_script
 
 POWERSHELL = shutil.which("powershell.exe") or shutil.which("powershell")
 ROOT = Path(__file__).resolve().parents[3]
-PY = Path(r"D:\padiem-work\claw-general\_venv\Scripts")
+PY = Path(sys.executable).parent
 PY_MODULES = os.pathsep.join((
     str(ROOT / "apps/korean-ai-code-agent/src"),
     str(ROOT / "packages/padiem-ai-core"),
@@ -66,13 +68,22 @@ def workbook_bytes():
     return out.getvalue()
 
 
+@pytest.fixture(scope="module", autouse=True)
+def _paired_bundle(tmp_path_factory):
+    global BUNDLE
+    BUNDLE = make_bundle(tmp_path_factory.mktemp("paired_parser_fixture")) if POWERSHELL else None
+    yield
+
+
 def run_pc(tmp_path, name, content, selector, *, extractor=True):
     assert POWERSHELL, "Windows PowerShell required"
     path=tmp_path/name
     if content is not None:
         path.write_bytes(content)
     script=pc_read_chunk_command(root=str(tmp_path),relative=name,**selector)
-    assert "ReparsePoint" in script and "document_selection_child" in script
+    assert "ReparsePoint" in script and "Invoke-PadiemDocumentParser" in script
+    assert "Get-Command python" not in script
+    script = rewrite_test_script(script, BUNDLE)
     assert "16000000" not in script
     command=tmp_path/"read-document.ps1"
     command.write_text(script,encoding="utf-8-sig")
@@ -80,11 +91,19 @@ def run_pc(tmp_path, name, content, selector, *, extractor=True):
     env["PATH"]=str(PY)+os.pathsep+env.get("PATH","")
     env["PYTHONPATH"]=PY_MODULES if extractor else str(tmp_path)
     env["PYTHONDONTWRITEBYTECODE"]="1"
-    result=subprocess.run(
-       [POWERSHELL,"-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass",
-        "-File",str(command)],
-       env=env,capture_output=True,timeout=90,check=True,
-    )
+    parser = BUNDLE / "padiem-document-parser.exe"
+    parked = BUNDLE / "parser-fixture-only.parked"
+    if not extractor:
+        parser.rename(parked)
+    try:
+        result=subprocess.run(
+           [POWERSHELL,"-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass",
+            "-File",str(command)],
+           env=env,capture_output=True,timeout=90,check=True,
+        )
+    finally:
+        if not extractor:
+            parked.rename(parser)
     output=result.stdout.decode("utf-8-sig")
     payload=[line for line in output.splitlines() if line.strip()]
     assert len(payload)==1,(payload[-4:],result.stderr[-500:])
@@ -133,7 +152,7 @@ def test_pdf_scanned_encrypted_and_missing_parser_are_closed(tmp_path):
         "ok":False,"error":"encrypted"}
     missing=run_pc(tmp_path,"trial.pdf",pdf_bytes("ONE"),
                   {"page":1,"page_count":1},extractor=False)
-    assert missing=={"ok":False,"error":"extractor_unavailable"}
+    assert missing=={"ok":False,"error":"parser_unavailable"}
 
 
 @pytest.mark.skipif(not POWERSHELL,reason="Windows PowerShell required")
@@ -212,3 +231,58 @@ def test_pdf_all_blank_pages_real_pc_child_refuses_ocr_required(tmp_path):
     result = run_pc(tmp_path, "trial.pdf", content, {"page": 1, "page_count": 3})
     assert result == {"ok": False, "error": "ocr_required"}
     assert (tmp_path / "trial.pdf").read_bytes() == content
+
+
+@pytest.mark.skipif(not POWERSHELL, reason="Windows PowerShell required")
+def test_paired_parser_tamper_and_version_mismatch_never_fallback(tmp_path):
+    content = pdf_bytes("TAMPER_TEST")
+    parser = BUNDLE / "padiem-document-parser.exe"
+    old = parser.read_bytes()
+    try:
+        parser.write_bytes(b"tampered")
+        assert run_pc(tmp_path, "trial.pdf", content, {"page": 1, "page_count": 1}) == {
+            "ok": False, "error": "parser_hash_mismatch"
+        }
+    finally:
+        parser.write_bytes(old)
+    status = BUNDLE / "helper-status.json"
+    original = status.read_bytes()
+    try:
+        row = json.loads(original)
+        row["version"] = "0.0.0"
+        status.write_text(json.dumps(row), encoding="utf-8")
+        assert run_pc(tmp_path, "trial.pdf", content, {"page": 1, "page_count": 1}) == {
+            "ok": False, "error": "parser_version_mismatch"
+        }
+    finally:
+        status.write_bytes(original)
+    assert run_pc(tmp_path, "trial.pdf", content, {"page": 1, "page_count": 1})["ok"] is True
+
+
+@pytest.mark.skipif(not POWERSHELL, reason="Windows PowerShell required")
+@pytest.mark.parametrize(("suffix", "word"), (("docx", "TEST_DOCX"), ("hwpx", "TEST_HWPX")))
+def test_paired_parser_existing_office_formats_are_streamed_without_python(tmp_path, suffix, word):
+    import zipfile
+
+    def archive(members):
+        from io import BytesIO
+        stream = BytesIO()
+        with zipfile.ZipFile(stream, "w", compression=zipfile.ZIP_DEFLATED) as out:
+            for name, body in members:
+                out.writestr(name, body)
+        return stream.getvalue()
+
+    if suffix == "docx":
+        content = archive([("word/document.xml",
+            '<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+            '<w:body><w:p><w:r><w:t>TEST_DOCX</w:t></w:r></w:p></w:body></w:document>')])
+    else:
+        content = archive([("mimetype", "application/hwp+zip"),
+                           ("Contents/section0.xml",
+            '<?xml version="1.0"?><hs:sec xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section"'
+            ' xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph">'
+            '<hp:p><hp:r><hp:t>TEST_HWPX</hp:t></hp:r></hp:p></hs:sec>')])
+    row = run_pc(tmp_path, f"example.{suffix}", content, {"offset": 0, "length": 1024})
+    assert row["ok"] is True, row
+    assert row["unit"] == "chars" and word in row["text"]
+    assert row["partial"] is False and row["eof"] is True

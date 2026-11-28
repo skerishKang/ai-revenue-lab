@@ -70,10 +70,12 @@ def test_a_document_range_uses_the_existing_parser_and_slices_text():
     script = pc_read_chunk_command(
         root=ROOT, relative="보고서.docx", offset=0, length=500,
     )
-    assert "Get-Command python" in script
-    assert "-P -m kagent.document_parser_child" in script
-    assert "$partial=($size -gt $len)" in script
-    assert "$prefix=[int64]" + str(PC_READ_OFFICE_PREFIX_BYTES) in script
+    assert "Get-Command python" not in script
+    assert "kagent.document_parser_child" not in script
+    assert "Invoke-PadiemDocumentParser" in script
+    assert "padiem-document-parser.exe" in script
+    assert "Get-FileHash -LiteralPath $parserPath" in script
+    assert "source_limit_exceeded" in script
     assert "$text.Substring([int]$offset,$take)" in script
     assert "unit='chars'" in script
     # Every document format names its real media type; no new parser exists.
