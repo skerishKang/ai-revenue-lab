@@ -131,30 +131,33 @@ def _pdf_selection(payload: bytes, *, start: int, count: int) -> dict:
 
 
 def _range_coordinates(text: str) -> tuple[int, int, int, int, str, str]:
-    from openpyxl.utils.cell import column_index_from_string, get_column_letter
+    """Refuse malformed/oversized rectangles before loading openpyxl."""
     match = _RANGE_RE.fullmatch(text)
     if match is None:
         raise SelectionRefusal("range_invalid")
     c1, r1, c2, r2 = match.groups()
-    try:
-        a, b = column_index_from_string(c1), column_index_from_string(c2)
-        first, last = int(r1), int(r2)
-    except (TypeError, ValueError):
-        raise SelectionRefusal("range_invalid") from None
+    def column_number(column: str) -> int:
+        index = 0
+        for letter in column:
+            index = index * 26 + ord(letter) - 64
+        return index
+
+    a, b = column_number(c1), column_number(c2)
+    first, last = int(r1), int(r2)
     if not (1 <= a <= b <= MAX_EXCEL_COLUMN and 1 <= first <= last <= MAX_EXCEL_ROW):
         raise SelectionRefusal("range_invalid")
     if (b - a + 1) * (last - first + 1) > MAX_XLSX_CELLS:
         raise SelectionRefusal("cell_limit_exceeded")
-    return a, b, first, last, get_column_letter(a), get_column_letter(b)
+    return a, b, first, last, c1, c2
 
 
 def _xlsx_selection(payload: bytes, *, sheet_name: str, selection: str) -> dict:
+    a, b, first, last, start_col, end_col = _range_coordinates(selection)
     try:
         from openpyxl import load_workbook
         from openpyxl.utils.cell import get_column_letter
     except (ImportError, ModuleNotFoundError):
         raise SelectionRefusal("extractor_unavailable") from None
-    a, b, first, last, start_col, end_col = _range_coordinates(selection)
     try:
         validate_ooxml_archive(payload)
         safe = _bounded_ooxml_repackage(payload)

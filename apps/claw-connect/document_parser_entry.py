@@ -17,8 +17,6 @@ import sys
 import threading
 import time
 
-from kagent.pc_document_binary_wire import MAX_WIRE_BYTES, MAX_SELECTION_REPORT_BYTES
-
 TIMEOUT_SECONDS = 120.0
 COPY_CHUNK_BYTES = 1024 * 1024
 
@@ -86,6 +84,9 @@ def supervise(stdin, *, worker_argv: list[str] | None = None,
     worker_argv and timeout_seconds are injection seams for isolated tests;
     the public main() passes neither and rejects all unexpected CLI arguments.
     """
+    # Unknown CLI modes are refused by main() before importing the parser.
+    from kagent.pc_document_binary_wire import MAX_WIRE_BYTES, MAX_SELECTION_REPORT_BYTES
+
     argv = _worker_argv() if worker_argv is None else worker_argv
     started = time.monotonic()
     creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0

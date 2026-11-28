@@ -151,6 +151,29 @@ def test_bad_mode_path_mixed_fields_and_ranges_are_refused(meta,expected):
     }
 
 
+def test_invalid_selectors_refused_without_pdf_or_xlsx_dependencies(monkeypatch):
+    # Simulate a PC where both optional document readers are unavailable.
+    # Refusal codes must reflect the input, not the missing parser package.
+    monkeypatch.setitem(sys.modules, "openpyxl", None)
+    monkeypatch.setitem(sys.modules, "pypdf", None)
+    xlsx = {"mode":"select","name":"a.xlsx","media_type":XLSX,"sheet":"내역"}
+    pdf = {"mode":"select","name":"a.pdf","media_type":PDF,"page":1}
+    for header, reason in (
+        ({**xlsx,"range":"A1:Z100"}, "cell_limit_exceeded"),
+        ({**xlsx,"range":"A0:A3"}, "range_invalid"),
+        ({**xlsx,"range":"XFE1:XFE2"}, "range_invalid"),
+        ({**xlsx,"range":"C10:A1"}, "range_invalid"),
+        ({**pdf,"page_count":11}, "range_invalid"),
+        ({"mode":"unexpected","name":"a.xlsx","media_type":XLSX}, "mode_invalid"),
+    ):
+        assert parse_binary(BytesIO(frame(header,b"not a document"))) == {
+            "ok":False,"error":reason,
+        }
+    assert parse_binary(BytesIO(frame({**xlsx,"range":"A1:B1"},b"not a document"))) == {
+        "ok":False,"error":"extractor_unavailable",
+    }
+
+
 def test_malformed_header_and_64mib_plus_one_source_are_refused():
     assert parse_binary(BytesIO(b"random")) == {"ok":False,"error":"range_invalid"}
     meta = {"mode":"select","name":"a.pdf","media_type":PDF,"page":1,"page_count":1}
@@ -160,7 +183,8 @@ def test_malformed_header_and_64mib_plus_one_source_are_refused():
 
 
 def test_unknown_exe_cli_mode_is_not_an_execution_escape():
-    proc = subprocess.run([sys.executable,str(CONNECT / "document_parser_entry.py"),
+    # -I removes the checkout and PYTHONPATH: a refused mode must not need kagent.
+    proc = subprocess.run([sys.executable,"-I",str(CONNECT / "document_parser_entry.py"),
                            "--unreviewed"],capture_output=True,timeout=6)
     assert proc.returncode == 0
     assert json.loads(proc.stdout) == {"ok":False,"error":"mode_invalid"}
