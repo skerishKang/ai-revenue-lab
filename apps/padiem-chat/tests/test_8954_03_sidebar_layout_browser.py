@@ -95,3 +95,79 @@ def test_desktop_sidebar_history_and_help_do_not_overlap(browser, local_url, the
         page.locator("#helpNavLink").click(trial=True, timeout=3000)
     finally:
         page.close()
+
+
+@pytest.mark.parametrize("theme", THEMES)
+def test_expanded_util_submenu_and_history_error_fit_before_account(browser, local_url, theme):
+    """#8876 판정 4: only the expanded tool rows scroll; account remains reachable."""
+    page = browser.new_page(viewport={"width": 1440, "height": 844})
+    page.route("**/api/auth/status", lambda route: route.fulfill(
+        status=200, content_type="application/json", body=json.dumps(MEMBER)))
+    try:
+        page.goto(local_url + "?theme=" + theme, wait_until="domcontentloaded")
+        page.locator(".sidebar-account[data-account-state='signed_in']").wait_for(timeout=10000)
+        _populate(page)
+        page.evaluate("""() => {
+          const menu = document.getElementById('utilSubmenu');
+          menu.replaceChildren();
+          for (let i = 0; i < 6; i++) {
+            const button = document.createElement('button');
+            button.type = 'button'; button.className = 'util-submenu-item';
+            button.textContent = '도구 ' + i;
+            menu.append(button);
+          }
+          menu.hidden = false;
+          const list = document.getElementById('historyList');
+          list.replaceChildren();
+          const empty = document.getElementById('historyEmpty');
+          empty.textContent = '대화 목록을 불러오지 못했어요';
+          empty.hidden = false;
+        }""")
+        state = page.evaluate("""() => {
+          const menu = document.getElementById('utilSubmenu');
+          const history = document.getElementById('historySection');
+          const error = document.getElementById('historyEmpty');
+          const account = document.querySelector('.sidebar-bottom');
+          const bottomTools = document.querySelector('.sidebar-bottom-tools');
+          const sidebar = document.getElementById('sidebar');
+          const menuRect = menu.getBoundingClientRect(), errorRect = error.getBoundingClientRect();
+          const accountRect = account.getBoundingClientRect();
+          const toolRect = bottomTools.getBoundingClientRect();
+          const nav = document.getElementById('workspaceNav');
+          return {
+            menuScroll: menu.scrollHeight > menu.clientHeight + 1,
+            menuOverflow: getComputedStyle(menu).overflowY,
+            navScrollable: nav.scrollHeight > nav.clientHeight + 1,
+            navOverflow: getComputedStyle(nav).overflowY,
+            errorTop: errorRect.top, errorBottom: errorRect.bottom,
+            historyTop: history.getBoundingClientRect().top,
+            historyBottom: history.getBoundingClientRect().bottom,
+            toolTop: toolRect.top, toolBottom: toolRect.bottom,
+            accountTop: accountRect.top, accountBottom: accountRect.bottom,
+            menuBottom: menuRect.bottom, sidebarScroll: sidebar.scrollTop,
+            sidebarScrollable: sidebar.scrollHeight > sidebar.clientHeight + 1,
+            viewportHeight: innerHeight
+          };
+        }""")
+        assert not state["menuScroll"] and state["menuOverflow"] != "auto", state
+        assert state["navScrollable"] and state["navOverflow"] == "auto", state
+        assert state["errorTop"] >= state["historyTop"], state
+        assert state["errorBottom"] <= state["historyBottom"], state
+        assert state["historyBottom"] <= state["toolTop"], state
+        assert state["toolBottom"] <= state["accountTop"], state
+        assert state["accountBottom"] <= state["viewportHeight"], state
+        assert not state["sidebarScrollable"], state
+        # The whole workspace menu scrolls, not the six-item submenu itself.
+        after = page.evaluate("""() => {
+          const menu = document.getElementById('utilSubmenu');
+          const nav = document.getElementById('workspaceNav');
+          const sidebar = document.getElementById('sidebar');
+          const previous = sidebar.scrollTop;
+          nav.scrollTop = nav.scrollHeight;
+          return {navScrollTop:nav.scrollTop,menuScrollTop:menu.scrollTop,
+                  sidebarUnchanged:sidebar.scrollTop === previous};
+        }""")
+        assert after["navScrollTop"] > 0 and after["menuScrollTop"] == 0
+        assert after["sidebarUnchanged"], (state, after)
+    finally:
+        page.close()
