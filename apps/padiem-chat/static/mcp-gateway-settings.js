@@ -110,7 +110,16 @@
       online.dataset.state = link.online === true ? "online" : "offline";
       detail.append(online);
       const actions = element("div", "mcp-settings-actions");
-      actions.append(actionButton("pc-links-disconnect", () => { void disconnectLink(link); }));
+      const disconnect = actionButton("pc-links-disconnect", () => { void disconnectLink(link); });
+      disconnect.classList.add("settings-action-danger");
+      // The shared action skins fill buttons (especially glass). Keep this
+      // one destructive PC action outline-only, using existing theme tokens.
+      disconnect.style.background = "transparent";
+      disconnect.style.borderColor = "var(--danger)";
+      disconnect.style.color = "var(--danger)";
+      disconnect.style.boxShadow = "none";
+      disconnect.style.borderRadius = "var(--radius-sm)";
+      actions.append(disconnect);
       item.append(detail, actions);
       list.append(item);
     }
@@ -260,6 +269,25 @@
       });
     }
     return Boolean((root.nativeConfirm ?? root.confirm)(message));
+  }
+  async function disconnectLink(link) {
+    if (!state.ready || state.busy || link?.state !== "active" ||
+        typeof link.link_id !== "string" || !link.link_id) return;
+    const message = copy("pc-links-disconnect-confirm");
+    const dialog = root.PadiemConfirmDialog;
+    const fallback = root.nativeConfirm ?? root.confirm;
+    const confirmed = dialog && typeof dialog.confirm === "function"
+      ? await dialog.confirm({ title: copy("pc-links-disconnect"), message,
+          confirmLabel: copy("pc-links-disconnect"), cancelLabel: copy("cancel") })
+      : typeof fallback === "function" ? Boolean(fallback(message)) : false;
+    if (!confirmed || !state.ready || state.busy ||
+        !state.links.some((item) => item.link_id === link.link_id && item.state === "active")) return;
+    await mutate("/api/pc/pairings/" + encodeURIComponent(link.link_id), "DELETE", undefined, (body) => {
+      if (body.revoked !== true) return false;
+      state.links = state.links.filter((item) => item.link_id !== link.link_id);
+      state.status = activeLinks().length ? "mcp-settings-ready" : "mcp-settings-no-pc-help";
+      return true;
+    });
   }
   async function revokeClient(client) {
     const count = Number.isInteger(client.active_grants) ? client.active_grants : 0;
