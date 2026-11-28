@@ -9,7 +9,8 @@ const origin='https://bookai.padiem.net', now=1761960000000, enc=new TextEncoder
 const keys=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']);
 const pub=await crypto.subtle.exportKey('jwk',keys.publicKey);pub.kid='fixture';pub.alg='ES256';pub.use='sig';
 const client=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']);
-const env={BOOKAI_AUTH_CLIENT_PRIVATE_JWK:JSON.stringify(await crypto.subtle.exportKey('jwk',client.privateKey)),
+const clientJwk=await crypto.subtle.exportKey('jwk',client.privateKey);clientJwk.kid='b61-bookai-6affe050'; /* #9024: 합성 키에 등록된 kid 를 표기해 kid 우선 경로를 쓴다 */
+const env={BOOKAI_AUTH_CLIENT_PRIVATE_JWK:JSON.stringify(clientJwk),
   BOOKAI_COM2_SYNC_SECRET:'synthetic-delete-signature'};
 async function token({account='sub_fixture',sid='fixture-session',aud='b61',expiry=900}={}){
   const b64=value=>Buffer.from(value).toString('base64url');
