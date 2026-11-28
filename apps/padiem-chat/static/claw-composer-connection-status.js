@@ -217,6 +217,9 @@
       state = next;
       button.dataset.state = next;
       label.textContent = withoutDotMarker(labelFor(next));
+      const connectAction = button.querySelector(".pc-connect-chip-action");
+      if (connectAction) connectAction.hidden = next === "connected" ||
+        button.dataset.pcConnectDisplay !== "disconnected";
       // #5553: the mark inside the monitor swaps with the state, so the glyph
       // itself — not only the dot colour — names the state.
       const previousMark = icon.querySelector(".composer-pc-status-mark");
