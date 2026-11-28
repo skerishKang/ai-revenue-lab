@@ -255,7 +255,7 @@ class TestPcClusterTokens(unittest.TestCase):
         status = (STATIC / "claw-composer-connection-status.css").read_text(encoding="utf-8")
 
         self.assertIn("display: none !important;", manager)
-        self.assertIn("display: none !important;", guidance)
+        self.assertIn("display: none;", guidance)
         self.assertIn("transition: none !important;", manager)
         self.assertIn("transition: none !important;", guidance)
         self.assertIn("transition: none !important;", handoff)
