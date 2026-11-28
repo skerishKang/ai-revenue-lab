@@ -61,7 +61,7 @@ html[data-theme="padiem-glass"] .app-shell[data-state="claw"] .claw-task-hub {
    * The container chrome is dropped; the option cards keep their glass. */
   width: 100%;
   margin: 0 auto 16px;
-  padding: 0;
+  padding: 10px 0 0;
   border: 0;
   border-radius: 0;
   background: none;
@@ -1046,9 +1046,9 @@ html[data-theme="padiem-glass"] .app-shell[data-state="claw"] #clawAutomation :i
   box-shadow: 0 0 8px rgba(26, 163, 81, .34);
 }
 .app-shell[data-state="claw"] .claw-home-card[data-claw-card="computer"] .claw-connection-toggle[data-pc-paused="true"] .claw-state-off {
-  color: #bd2727;
-  background: rgba(220, 38, 38, .18);
-  box-shadow: 0 0 8px rgba(220, 38, 38, .30);
+  color: var(--muted);
+  background: var(--card-bg);
+  box-shadow: none;
 }
 .app-shell[data-state="claw"] .claw-home-card[data-claw-card="computer"] .claw-connection-toggle[data-pc-paused="false"] .claw-state-off {
   opacity: .55;
@@ -1097,8 +1097,8 @@ html[data-theme="padiem-glass"] .app-shell[data-state="claw"] #clawAutomation :i
   background: rgba(26, 163, 81, .19);
 }
 .app-shell[data-state="claw"] .claw-home-card .claw-connection-toggle[data-connection-state="off"] .claw-state-off {
-  color: #bd2727;
-  background: rgba(220, 38, 38, .18);
+  color: var(--muted);
+  background: var(--card-bg);
 }
 
 
