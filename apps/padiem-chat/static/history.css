@@ -145,7 +145,8 @@
   -webkit-backdrop-filter: blur(10px);
 }
 
-html[data-theme="padiem-glass"] .auth-dialog::backdrop {
+html[data-theme="padiem-glass"] .auth-dialog::backdrop,
+html[data-theme="padiem-glass"] .project-dialog::backdrop {
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
 }

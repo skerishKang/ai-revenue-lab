@@ -289,7 +289,6 @@
   color: var(--text);
 }
 
-.project-dialog::backdrop,
 .saved-output-dialog::backdrop {
   background: var(--surface-ink-deep);
   backdrop-filter: blur(12px);
