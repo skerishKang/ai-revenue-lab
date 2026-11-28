@@ -140,19 +140,32 @@ html[data-theme="padiem-glass"] body .app-shell:is(
   box-shadow: 0 0 12px rgba(121, 188, 231, 0.32);
 }
 
-/* The moved Connectors cards keep the bright-card treatment on the Glass
- * page. These rules are additive mirrors of the #connectorsDialog scoped
- * rules in capability-nav.css, which stay untouched. */
+/* #8954-12: standalone connector cards use the active theme's normal card
+ * surface instead of the near-white standalone surface in dark/cinematic. */
 #connectorsViewBody .capability-card {
-  background: var(--standalone-card-bg);
-  border-color: var(--standalone-card-hairline);
+  background: var(--card-bg);
+  border-color: color-mix(in srgb,
+    var(--connector-card-hairline,
+      light-dark(
+        color-mix(in srgb, var(--line) 58%, var(--text)),
+        color(from var(--line) srgb r g b / calc(alpha * 0.8 + 0.2))
+      )) 80%,
+    var(--text));
 }
-/* #8022: glass 연결 화면의 카드 경계는 잉크 헤어라인을 뚜렷하게 — 기존
-   .14는 흰 판 위에서 사실상 보이지 않았다(감사 261119). 새 리터럴 없이
-   기존 잉크 토큰에서 파생한다. */
+/* #9023 review: glass retains the unchanged #8022 hairline + 20% text;
+ * the other themes use a lighter neutral border based on their colour scheme.
+ * Dark/cinematic derive opacity from existing --line with relative colour,
+ * keeping painted border/background contrast between 3:1 and 4.5:1.
+ * The existing hover/focus rule supplies stronger --accent-strong ink. */
 #connectorsViewBody .capability-card,
 #connectorsViewBody .connector-retry {
-  border-color: var(--connector-card-hairline, var(--standalone-card-hairline));
+  border-color: color-mix(in srgb,
+    var(--connector-card-hairline,
+      light-dark(
+        color-mix(in srgb, var(--line) 58%, var(--text)),
+        color(from var(--line) srgb r g b / calc(alpha * 0.8 + 0.2))
+      )) 80%,
+    var(--text));
 }
 #connectorsViewBody .connector-retry {
   background: var(--standalone-card-bg);

@@ -7,21 +7,20 @@
 }
 
 #connectorsGrid .capability-card.connector-tile {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
   gap: 6px;
   min-height: 84px;
   padding: 14px 16px;
   cursor: pointer;
-  /* 대비 수리(261124): 타일은 다섯 테마 모두 밝은 카드 판 위에 놓이는데 글자색을
-     지정받지 못해 카드 이름이 테마 글자색을 상속했다(dark·cinematic에서 흰 판
-     위 밝은 글자). 판을 따르는 잉크를 타일에 정한다(값은 padiem-tokens.css). */
-  color: var(--connector-card-ink);
+  /* #8954-12: the tile uses its theme's own card surface, not the former
+     bright standalone panel. Keep the title ink matched to that surface. */
+  color: var(--text);
 }
 
 #connectorsGrid .capability-card.connector-tile:hover,
 #connectorsGrid .capability-card.connector-tile:focus-visible {
-  border-color: var(--accent);
+  border-color: var(--accent-strong);
 }
 
 #connectorsGrid .capability-card.connector-tile:focus-visible {
@@ -43,9 +42,9 @@
 .connector-tile-status {
   font-size: 13px;
   line-height: 1.4;
-  /* 대비 수리(261124): 상태 줄도 같은 밝은 판 위다. 테마 --muted를 그대로
-     읽으면 dark·cinematic에서 흰 판 위 밝은 글자가 된다. */
-  color: var(--connector-card-muted-ink);
+  /* #8954-12: the small state label needs readable theme ink even over
+     glass's translucent card; its smaller size and weight keep hierarchy. */
+  color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -84,7 +83,8 @@
 }
 
 .connector-detail-head {
-  display: flex;
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr);
   align-items: center;
   gap: 12px;
 }
