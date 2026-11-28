@@ -23,7 +23,7 @@
   padding: 18px;
   border-radius: var(--radius-md);
   border: 1px solid var(--card-border);
-  background: var(--news-dialog-surface, var(--project-panel-bg));
+  background: var(--pc-file-exchange-dark-panel);
   box-shadow: var(--pc-file-exchange-shadow);
   color: var(--text);
 }
@@ -238,6 +238,6 @@
 
 @media (prefers-color-scheme: dark) {
   .pc-exchange-dialog {
-    background: var(--news-dialog-surface, var(--pc-file-exchange-dark-panel));
+    background: var(--pc-file-exchange-dark-panel);
   }
 }

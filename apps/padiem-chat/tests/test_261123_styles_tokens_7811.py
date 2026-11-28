@@ -74,6 +74,9 @@ def test_tokens_are_theme_invariant() -> None:
         if not rule.selectors[0].startswith("html[data-theme="):
             continue
         for name in ROOT_TOKENS:
+            if name == "--styles-attachment-chip-bg":
+                assert declaration(rule, name) is not None, rule.selectors[0]
+                continue
             assert declaration(rule, name) is None, (rule.selectors[0], name)
 
 

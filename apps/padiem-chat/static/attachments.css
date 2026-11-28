@@ -155,7 +155,7 @@
   padding: 6px 8px;
   border: 1px solid var(--attachments-card-edge);
   border-radius: 12px;
-  background: var(--news-dialog-surface, var(--attachments-card-wash));
+  background: var(--attachments-card-wash);
 }
 
 .attachment-chip-icon {
@@ -165,8 +165,8 @@
   letter-spacing: 0.04em;
   padding: 5px 6px;
   border-radius: var(--radius-xs);
-  background: var(--bg, var(--attachments-icon-bg));
-  color: var(--text, var(--attachments-chip-icon-ink));
+  background: var(--attachments-icon-bg);
+  color: var(--attachments-chip-icon-ink);
 }
 
 .attachment-chip-copy {
@@ -185,21 +185,21 @@
 .attachment-chip-copy strong {
   font-size: 13px;
   font-weight: 650;
-  color: var(--text, var(--attachments-chip-title-ink));
+  color: var(--attachments-chip-title-ink);
 }
 
 .attachment-chip-copy small {
   font-size: 11px;
-  color: var(--muted, var(--attachments-chip-meta-ink));
+  color: var(--attachments-chip-meta-ink);
 }
 
 .attachment-chip-invalid {
-  border-color: var(--danger, var(--attachments-invalid-edge));
-  background: var(--news-dialog-surface, var(--attachments-invalid-wash));
+  border-color: var(--attachments-invalid-edge);
+  background: var(--attachments-invalid-wash);
 }
 
 .attachment-chip-invalid .attachment-chip-copy small {
-  color: var(--danger, var(--attachments-invalid-note-ink));
+  color: var(--attachments-invalid-note-ink);
 }
 
 .attachment-chip .attachment-remove {

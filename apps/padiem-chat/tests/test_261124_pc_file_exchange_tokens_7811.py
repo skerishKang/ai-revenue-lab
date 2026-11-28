@@ -24,14 +24,15 @@ NEW_TOKENS = {
 }
 
 REUSED_TOKENS = frozenset({
-    "--project-panel-bg", "--settings-input-bg", "--calendar-paper",
+    "--settings-input-bg", "--calendar-paper",
 })
+# The chooser owns its surface; a project panel token must not be borrowed.
 
 DECLARATIONS = (
     (".pc-exchange-overlay", "background",
      "var(--pc-file-exchange-overlay-dim)", "rgba(16, 34, 48, 0.42)"),
     (".pc-exchange-dialog", "background",
-     "var(--news-dialog-surface, var(--project-panel-bg))", "var(--surface, rgba(255, 255, 255, 0.94))"),
+     "var(--pc-file-exchange-dark-panel)", "var(--surface, rgba(255, 255, 255, 0.94))"),
     (".pc-exchange-dialog", "box-shadow",
      "var(--pc-file-exchange-shadow)", "0 12px 40px rgba(20, 51, 73, 0.16)"),
     (".pc-exchange-scope", "color",
@@ -45,7 +46,7 @@ DECLARATIONS = (
     (".pc-exchange-entry:hover", "background",
      "var(--tint, var(--pc-file-exchange-tint))", "var(--tint, rgba(66, 106, 135, 0.07))"),
     (".pc-exchange-dialog", "background",
-     "var(--news-dialog-surface, var(--pc-file-exchange-dark-panel))", "var(--surface, rgba(22, 33, 43, 0.96))"),
+     "var(--pc-file-exchange-dark-panel)", "var(--surface, rgba(22, 33, 43, 0.96))"),
 )
 
 COLOR_RX = re.compile(r"#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(", re.I)
@@ -60,7 +61,9 @@ def test_new_tokens_hold_the_pre_change_literals():
     found, overridden = token_values()
     for name, expected in NEW_TOKENS.items():
         assert found.get(name) == expected, f"{name} = {found.get(name)}"
-    assert not (set(NEW_TOKENS) & overridden), "a theme repaints a pc-exchange token"
+    # #9026: only the dialog surface is now intentionally opaque per theme.
+    assert "--pc-file-exchange-dark-panel" in overridden
+    assert not ((set(NEW_TOKENS) - {"--pc-file-exchange-dark-panel"}) & overridden)
 
 
 def test_reused_tokens_are_defined_in_root_and_not_theme_overridden():

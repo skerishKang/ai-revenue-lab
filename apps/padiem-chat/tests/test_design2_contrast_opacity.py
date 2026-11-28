@@ -52,11 +52,11 @@ def _contrast(a, b):
 
 def test_all_theme_dialog_surfaces_are_opaque_with_readable_ink():
     dialog = rule("pc-file-exchange.css", ".pc-exchange-dialog")
-    assert declaration(dialog, "background") == "var(--news-dialog-surface, var(--project-panel-bg))"
+    assert declaration(dialog, "background") == "var(--pc-file-exchange-dark-panel)"
     assert declaration(dialog, "color") == "var(--text)"
     for theme in THEMES:
         t = _theme(theme)
-        bg = _rgb(t["--news-dialog-surface"])
+        bg = _rgb(t["--pc-file-exchange-dark-panel"])
         for role in ("--text", "--muted", "--danger"):
             fg = _rgb(t[role], bg)
             ratio = _contrast(fg, bg)
@@ -83,21 +83,21 @@ def test_calendar_in_month_and_other_month_colors_match_theme():
 
 
 def test_error_card_and_retry_use_readable_theme_surface():
-    assert declaration(rule("padiem-surfaces.css", ".error-box"), "background") == "var(--news-dialog-surface, var(--surfaces-error-bg))"
-    assert declaration(rule("padiem-surfaces.css", ".error-box"), "color") == "var(--text, var(--surfaces-error-text))"
-    assert declaration(rule("padiem-surfaces.css", ".retry-button"), "color") == "var(--text, var(--surfaces-retry-text))"
+    assert declaration(rule("padiem-surfaces.css", ".error-box"), "background") == "var(--surfaces-error-bg)"
+    assert declaration(rule("padiem-surfaces.css", ".error-box"), "color") == "var(--surfaces-error-text)"
+    assert declaration(rule("padiem-surfaces.css", ".retry-button"), "color") == "var(--surfaces-retry-text)"
     assert declaration(rule("padiem-surfaces.css", ".retry-button"), "background") == "var(--surface-veil-soft)"
 
 
 def test_dark_attachment_uses_theme_ink_and_invalid_notice():
     rules = parse_rules(sheet("attachments.css"))
     expected = (
-        (".attachment-chip", "background", "var(--news-dialog-surface, var(--attachments-card-wash))"),
-        (".attachment-chip-copy strong", "color", "var(--text, var(--attachments-chip-title-ink))"),
-        (".attachment-chip-copy small", "color", "var(--muted, var(--attachments-chip-meta-ink))"),
-        (".attachment-chip-invalid .attachment-chip-copy small", "color", "var(--danger, var(--attachments-invalid-note-ink))"),
+        (".attachment-chip", "background", "var(--attachments-card-wash)"),
+        (".attachment-chip-copy strong", "color", "var(--attachments-chip-title-ink)"),
+        (".attachment-chip-copy small", "color", "var(--attachments-chip-meta-ink)"),
+        (".attachment-chip-invalid .attachment-chip-copy small", "color", "var(--attachments-invalid-note-ink)"),
     )
     for selector, prop, value in expected:
         assert any(declaration(item, prop) == value for item in find_rules_with_selector(rules, selector)), selector
     assert declaration(rule("padiem-editorial.css", ".message-attachment-meta"), "opacity") == "1"
-    assert declaration(rule("padiem-editorial.css", ".message-attachment-meta"), "color") == "var(--editorial-bubble-text, var(--editorial-meta-text))"
+    assert declaration(rule("padiem-editorial.css", ".message-attachment-meta"), "color") == "var(--editorial-meta-text)"
