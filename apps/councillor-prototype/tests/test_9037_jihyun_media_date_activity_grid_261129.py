@@ -98,6 +98,27 @@ def test_photo_date_is_same_as_card_and_readable(site):
         }""")
     finally: page.close()
 
+def test_home_meeting_photo_shows_its_existing_date(site):
+    page=make_page(site,"index.html",1440)
+    try:
+        card=page.locator("#homeMedia [data-media-thumb]").first
+        assert "제1차 산업건설위원회" in card.get_attribute("data-media-title")
+        card.click()
+        page.locator("#mediaLightbox[open]").wait_for()
+        field=page.locator("#lightboxDate")
+        assert field.is_visible()
+        assert field.inner_text().strip()=="2026-06-15"
+        assert field.get_attribute("datetime")=="2026-06-15"
+        assert page.evaluate("""() => {
+            const title=document.getElementById('lightboxTitle');
+            const date=document.getElementById('lightboxDate');
+            const source=document.getElementById('lightboxSource');
+            return !!(title.compareDocumentPosition(date)&Node.DOCUMENT_POSITION_FOLLOWING)
+                && !!(date.compareDocumentPosition(source)&Node.DOCUMENT_POSITION_FOLLOWING);
+        }""")
+    finally: page.close()
+
+
 def test_profile_has_no_date(site):
     page=make_page(site,"media.html",1440)
     try:
@@ -114,7 +135,7 @@ def test_desktop_sidebar_280_and_dom_order(site,width,theme):
         assert m["grid"]=="grid",m
         for key in ("detailDate","detailLink","activityShare"):
             assert abs(b[key]["width"]-280)<=1,(key,m)
-            assert b[key]["x"]>b["detailBody"]["right"]+8,(key,m)
+            assert abs(b[key]["x"]-b["detailBody"]["right"]-56)<=2,(key,m)
         assert b["detailBody"]["width"]<=40*m["font"]+1,m
         assert b["para"]["width"]<=40*m["font"]+1,m
         assert b["detailLink"]["bottom"]<=b["activityShare"]["y"]+1,m
