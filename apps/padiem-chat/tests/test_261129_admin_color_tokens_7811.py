@@ -8,10 +8,9 @@ from __future__ import annotations
 import hashlib
 import re
 from collections import Counter
-from pathlib import Path
-
 from _support.calendar_palette import root_token_families, root_declarations, theme_declarations
 from _support.claw_static import sheet
+from _support.pc_command_ops_route_source import admin_html
 from css_rules import parse_rules
 
 EXPECTED_TOKENS = {'--admin-capability-label-text': '#51647d',
@@ -116,5 +115,5 @@ def test_admin_sheet_adds_no_new_raw_color_or_priority():
 
 
 def test_admin_page_consumes_the_token_sheet_before_the_admin_sheet():
-    html = (Path(__file__).resolve().parents[1] / "static" / "admin.html").read_text(encoding="utf-8")
+    html = admin_html()
     assert html.index('href="./padiem-tokens.css"') < html.index('href="./admin.css"')
