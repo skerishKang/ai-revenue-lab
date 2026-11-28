@@ -435,7 +435,21 @@
           checking: t.starterChecking,
           failed: t.starterFailed,
         }[shown];
-        line.textContent = vocabStatus(shown, fallback);
+        const statusText = vocabStatus(shown, fallback);
+        if (shown === "connected" && statusText.startsWith("●")) {
+          // The card has no separate status dot. Paint just the vocabulary's
+          // existing bullet with the same success token as the composer dot.
+          const mark = element("span", "", statusText.slice(0, 1));
+          mark.dataset.pcConnectedMark = "true";
+          mark.setAttribute("aria-hidden", "true");
+          mark.style.color = "var(--success)";
+          mark.style.display = "inline";
+          const words = element("span", "", statusText.slice(1));
+          words.style.display = "inline";
+          line.replaceChildren(mark, words);
+        } else {
+          line.textContent = statusText;
+        }
       }
     }
   }
