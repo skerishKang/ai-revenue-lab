@@ -55,6 +55,11 @@
  * 정의하지 않았다.
  */
 :root {
+  /* #7811 C3: shared components keep the precise light/home painted values. */
+  /* #7811 token-family --themes sha256=c4fda85534c7001968713af828e44fce7e47a7e67675d54847053b04e17d40d0 */
+  --themes-answer-ink: #1e1e22;
+  --themes-card-surface: var(--card-bg);
+  --themes-message-stripe: linear-gradient(to bottom, rgba(101,87,232,.18), rgba(0,0,0,.04), transparent);
   /* #8210: 왼쪽 메뉴의 칸 규격 — 여백·모서리·높이를 한 곳에서 정한다. */
   /* #7811 token-family --sidebar sha256=065efae7ca7a5c1b9a70dd285a484bab255864f98b4dd865334bb2bc6dde848c */
   /* #7811 token-family --sidebar-utility sha256=9842aeb7b9faa4f0acade8a83a5f20be5a10f13cde01b25a1305bc51aef08c11 */
@@ -1534,6 +1539,9 @@ html[data-theme="cinematic"] {
 }
 
 html[data-theme="padiem-home"] {
+  --themes-answer-ink: #1e2a3a;
+  --themes-card-surface: rgba(255,255,255,.62);
+  --themes-message-stripe: linear-gradient(to bottom, rgba(26,34,48,.12), rgba(26,34,48,.04), transparent);
   /* #7811 C3: 입력창. padiem-themes.css의 padiem-home 덮어쓰기가 갖던 값을, 바탕 규칙
      (padiem-surfaces.css · padiem-rich.css)이 읽는 토큰의 테마 값으로 옮겼다. */
   --surfaces-composer-text: var(--text-deep-ink);
