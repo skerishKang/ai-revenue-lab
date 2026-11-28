@@ -6089,39 +6089,42 @@ body.smr-theme-dark{
 #index .index-folio{font-size:12px;color:var(--sm-index-meta-ink)}
 #index .resume-seal{font-size:12px;color:var(--sm-index-meta-ink)}
 #index .sm-volume-rail{
-  position:relative;display:flex;align-items:center;gap:6px;
+  position:relative;display:block;
   min-width:0;
 }
 #index .sm-volume-rail::before,#index .sm-volume-rail::after{
-  content:"";position:absolute;top:4px;bottom:4px;width:13px;
+  content:"";position:absolute;top:4px;bottom:4px;width:36px;
   z-index:4;pointer-events:none;
 }
-#index .sm-volume-rail::before{left:50px;background:linear-gradient(90deg,var(--sm-index-books-bg),transparent)}
-#index .sm-volume-rail::after{right:50px;background:linear-gradient(270deg,var(--sm-index-books-bg),transparent)}
+#index .sm-volume-rail::before{left:0;background:linear-gradient(90deg,var(--sm-index-books-bg),transparent)}
+#index .sm-volume-rail::after{right:0;background:linear-gradient(270deg,var(--sm-index-books-bg),transparent)}
 #index .sm-volume-arrow{
-  position:relative;z-index:5;flex:0 0 44px;width:44px;height:44px;
+  position:absolute;top:50%;transform:translateY(-50%);z-index:5;width:44px;height:44px;
   display:grid;place-items:center;cursor:pointer;
   border:1px solid #9c8b79;border-radius:50%;background:var(--sm-index-header-bg);
   color:var(--sm-index-head-ink);font-size:22px;
 }
+#index #volumePrev{left:-32px}
+#index #volumeNext{right:-32px}
 #index .sm-volume-arrow:focus-visible,#index #chapterNumberPick:focus-visible{
   outline:2px solid #ac6b43;outline-offset:2px;
 }
 #index .volume-grid{
+  display:flex;flex-wrap:nowrap;gap:10px;overflow-x:auto;overflow-y:hidden;
   background:var(--sm-index-books-bg);
-  min-width:0;flex:1;box-sizing:border-box;
-  padding-left:14px;padding-right:14px;
+  min-width:0;width:100%;max-width:1090px;margin-inline:auto;box-sizing:border-box;
+  padding-left:4px;padding-right:4px;
 }
 #index .volume{
-  flex:0 0 126px;min-width:126px;height:118px;padding:0 5px;
+  flex:0 0 74px;min-width:74px;height:118px;padding:0 5px;
 }
 #index .volume b{
-  display:block;font-size:13px;letter-spacing:-.03em;line-height:1.35;
-  white-space:nowrap;overflow:visible;word-break:keep-all;
+  display:block;font-size:13px;letter-spacing:-.03em;line-height:1.23;
+  white-space:normal;overflow-wrap:anywhere;word-break:normal;
 }
 #index .volume small{
   font-size:13px;line-height:1.35;letter-spacing:0;color:#f4eada;
-  white-space:nowrap;overflow:visible;
+  white-space:normal;overflow-wrap:anywhere;
 }
 #index .volume.on small{color:#f9f1df}
 #index .volume-focus-titleblock small,
@@ -6158,22 +6161,23 @@ body.smr-theme-dark{
   line-height:1;
 }
 #index .chapter-stack.on .chapter-preview{
-  transform:translateY(-15px);max-height:37px;overflow:hidden;
+  transform:translateY(-15px);max-height:none;overflow:visible;
   word-break:keep-all;overflow-wrap:normal;
-  display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;
+  display:block;-webkit-line-clamp:unset;
 }
 #index .chapter-stack .chapter-folio{font-size:13px;line-height:1.2;color:#645445;letter-spacing:0}
 #index .chapter-specimen strong{font-size:13px}
 #index .chapter-stack .folio-tab{top:6px;right:5px;border-radius:4px;writing-mode:vertical-rl}
-#index .chapter-track{translate:0 -12px}
-#index .chapter-carousel .chapter-nav{bottom:5px}
+#index .chapter-track{translate:0 9px}
+#index .chapter-carousel .chapter-nav{bottom:-5px}
 @media(max-width:720px){
-  #index .volume{flex-basis:120px;min-width:120px}
+  #index .volume{flex-basis:74px;min-width:74px}
+  #index .volume-grid{width:250px;max-width:100%;margin-inline:auto}
   #index .chapter-title{align-items:center;gap:8px}
   #index .sm-chapter-title-controls{gap:7px}
   #index #chapterNumberPick{padding:0 9px;font-size:12px}
   #index .chapter-stack .folio-tab{left:5px;right:auto}
-  #index .chapter-carousel .chapter-nav{bottom:3px}
+  #index .chapter-carousel .chapter-nav{bottom:-5px}
 }
 /* 장 번호 단추는 카드 상단 오른쪽에 두어 책장 선택 영역을 밀지 않는다. */
 #index .chapter-area{position:relative}
@@ -6184,3 +6188,6 @@ body.smr-theme-dark{
 #index .chapter-title>div:first-child,
 #index .chapter-title .sm-chapter-title-controls>span{display:none}
 #index .chapter-title .sm-chapter-title-controls{pointer-events:auto}
+#index .chapter-dots{left:18px;right:150px;justify-content:flex-start;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
+#index .chapter-dots::-webkit-scrollbar{display:none}
+@media(max-width:720px){#index .chapter-stack.on{width:195px}}

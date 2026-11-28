@@ -86,8 +86,8 @@
   }
   .hero-title{
     margin-top:16px!important;
-    font-size:clamp(30px,8.5vw,39px)!important;
-    line-height:1.48!important;
+    font-size:clamp(39px,10.8vw,46px)!important;
+    line-height:1.1!important;
     letter-spacing:-.062em!important;
     max-width:9.4em!important;
   }
