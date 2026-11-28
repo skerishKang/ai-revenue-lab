@@ -83,6 +83,7 @@ def test_calendar_in_month_and_other_month_colors_match_theme():
 
 
 def test_error_card_and_retry_use_readable_theme_surface():
+    assert declaration(rule("padiem-glass-brand-polish.css", 'html[data-theme="padiem-glass"] body .error-box'), "background-color") == "var(--surfaces-error-bg)"
     assert declaration(rule("padiem-surfaces.css", ".error-box"), "background") == "var(--surfaces-error-bg)"
     assert declaration(rule("padiem-surfaces.css", ".error-box"), "color") == "var(--surfaces-error-text)"
     assert declaration(rule("padiem-surfaces.css", ".retry-button"), "color") == "var(--surfaces-retry-text)"
