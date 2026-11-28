@@ -83,7 +83,7 @@ html[data-theme="light"] .app-shell[data-state="chat"] .assistant-avatar { backg
 html[data-theme="light"] .app-shell[data-state="chat"] .assistant-meta { color: var(--muted); }
 html[data-theme="light"] .app-shell:is([data-state="chat"],[data-state="claw"]) .demo-label { background: var(--accent-soft); border-color: var(--line); color: var(--muted); }
 html[data-theme="light"] .app-shell[data-state="chat"] .assistant-content { color: #1e1e22; }
-html[data-theme="light"] .app-shell[data-state="chat"] .assistant-message::before { background: linear-gradient(to bottom, rgba(101,87,232,.18), rgba(0,0,0,.04), transparent); }
+html[data-theme="light"] .app-shell[data-state="chat"] .assistant-message::before { background: var(--themes-message-stripe); }
 html[data-theme="light"] .app-shell[data-state="chat"] .composer { background: var(--composer-bg); backdrop-filter: none; }
 /* LIGHT refinement — subtle hierarchy, pearl cues */
 html[data-theme="light"] .sidebar { background: linear-gradient(180deg, #f1f1f5 0%, #ececf1 100%); border-right-color: #e0e0e6; }
@@ -102,7 +102,7 @@ html[data-theme="light"] .assistant-content { color: #1e1e22; }
 html[data-theme="light"] .source-card,
 html[data-theme="light"] .rich-block,
 html[data-theme="light"] .output-card {
-  background: #fff !important; border-color: var(--line); color: var(--text);
+  background: var(--themes-card-surface); border-color: var(--line); color: var(--text);
 }
 
 /* ---- DARK — clean neutral charcoal utility mode (#1273) ----
@@ -347,7 +347,7 @@ html[data-theme="padiem-home"] .app-shell[data-state="chat"] .assistant-avatar {
 html[data-theme="padiem-home"] .app-shell[data-state="chat"] .assistant-meta { color: var(--muted); }
 html[data-theme="padiem-home"] .app-shell:is([data-state="chat"],[data-state="claw"]) .demo-label { background: rgba(255,255,255,.62); border-color: rgba(26,34,48,.10); color: var(--muted); }
 html[data-theme="padiem-home"] .app-shell[data-state="chat"] .assistant-content { color: #1e2a3a; }
-html[data-theme="padiem-home"] .app-shell[data-state="chat"] .assistant-message::before { background: linear-gradient(to bottom, rgba(26,34,48,.12), rgba(26,34,48,.04), transparent) !important; }
+html[data-theme="padiem-home"] .app-shell[data-state="chat"] .assistant-message::before { background: var(--themes-message-stripe); }
 html[data-theme="padiem-home"] .app-shell[data-state="chat"] .composer { background: linear-gradient(180deg, rgba(255,255,255,.88), rgba(250,252,255,.78)); }
 /* Bright chat — assistant answer subtree.
    .rich-response (and answer-action / reference-note) hold an
@@ -365,7 +365,7 @@ html[data-theme="light"] .app-shell:is([data-state="chat"],[data-state="claw"]) 
 html[data-theme="light"] .app-shell:is([data-state="chat"],[data-state="claw"]) .assistant-content .rich-response .rich-response-source,
 html[data-theme="light"] .app-shell:is([data-state="chat"],[data-state="claw"]) .assistant-content .rich-response a,
 html[data-theme="light"] .app-shell:is([data-state="chat"],[data-state="claw"]) .answer-action,
-html[data-theme="light"] .app-shell:is([data-state="chat"],[data-state="claw"]) .reference-note { color: #1e1e22 !important; }
+html[data-theme="light"] .app-shell:is([data-state="chat"],[data-state="claw"]) .reference-note { color: var(--themes-answer-ink) !important; }
 html[data-theme="padiem-home"] .app-shell:is([data-state="chat"],[data-state="claw"]) .assistant-content .rich-response,
 html[data-theme="padiem-home"] .app-shell:is([data-state="chat"],[data-state="claw"]) .assistant-content .rich-response .rich-response-paragraph,
 html[data-theme="padiem-home"] .app-shell:is([data-state="chat"],[data-state="claw"]) .assistant-content .rich-response .rich-response-heading,
@@ -374,12 +374,12 @@ html[data-theme="padiem-home"] .app-shell:is([data-state="chat"],[data-state="cl
 html[data-theme="padiem-home"] .app-shell:is([data-state="chat"],[data-state="claw"]) .assistant-content .rich-response .rich-response-source,
 html[data-theme="padiem-home"] .app-shell:is([data-state="chat"],[data-state="claw"]) .assistant-content .rich-response a,
 html[data-theme="padiem-home"] .app-shell:is([data-state="chat"],[data-state="claw"]) .answer-action,
-html[data-theme="padiem-home"] .app-shell:is([data-state="chat"],[data-state="claw"]) .reference-note { color: #1e2a3a !important; }
+html[data-theme="padiem-home"] .app-shell:is([data-state="chat"],[data-state="claw"]) .reference-note { color: var(--themes-answer-ink) !important; }
 html[data-theme="padiem-home"] .composer textarea::placeholder { color: #7a869a; }
 html[data-theme="padiem-home"] .source-card,
 html[data-theme="padiem-home"] .rich-block,
 html[data-theme="padiem-home"] .output-card {
-  background: rgba(255,255,255,.62) !important; border-color: rgba(26,34,48,.10) !important; color: var(--text-deep-ink) !important;
+  background: var(--themes-card-surface); border-color: var(--card-border); color: var(--text-deep-ink);
   backdrop-filter: blur(10px);
 }
 
