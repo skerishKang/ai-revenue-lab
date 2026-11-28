@@ -1,23 +1,28 @@
-"""Theme-independent U+2192 glyph fallback on all utility navigation labels."""
+"""Preserve utility label lettering; only U+2192 uses symbol fallback."""
 from _support.claw_static import sheet
 from css_rules import declaration, find_rules_with_selector, parse_rules
 
 
-def test_pdf_conversion_arrow_is_preserved_in_navigation_content():
+def test_pdf_conversion_strings_are_unchanged():
     source = sheet("util-manifest.js")
-    assert 'PDF → Markdown' in source
-    assert 'PDF→MD' in source
+    assert "PDF → Markdown" in source
+    assert "PDF→MD" in source
 
 
-def test_arrow_glyph_fallback_covers_cards_chips_and_heading():
-    css = parse_rules(sheet("util-app.css"))
-    labels = (".util-card-title", ".util-card-cta", ".util-tool-heading", ".util-tool-chip")
-    for label in labels:
-        options = [declaration(rule, "font-family")
-                   for rule in find_rules_with_selector(css, label)
-                   if declaration(rule, "font-family")]
-        assert options, label
-        assert any(value.startswith('var(--font-label, system-ui), ') and
-                   value.index('"Segoe UI Symbol"') < value.index('"Noto Sans Symbols 2"') and
-                   value.index('"Noto Sans Symbols 2"') < value.index('"DejaVu Sans"')
-                   for value in options), label
+def test_ascii_labels_inherit_original_theme_font():
+    rules = parse_rules(sheet("util-app.css"))
+    for selector in (".util-card-title", ".util-tool-heading", ".util-tool-chip"):
+        matches = find_rules_with_selector(rules, selector)
+        assert matches, selector
+        assert all(declaration(rule, "font-family") is None for rule in matches), selector
+
+
+def test_only_arrow_has_symbol_fallback_after_theme_label_font():
+    source = sheet("util-app.js")
+    assert 'String(text).split("→")' in source
+    assert 'document.createTextNode(part)' in source
+    assert 'font-family:var(--font-label,system-ui),"Segoe UI Symbol"' in source
+    assert 'mark.setAttribute("style"' in source
+    rules = find_rules_with_selector(parse_rules(sheet("util-app.css")), ".util-card-cta")
+    assert any((declaration(rule, "font-family") or "").startswith("var(--font-label, system-ui),")
+               for rule in rules)
