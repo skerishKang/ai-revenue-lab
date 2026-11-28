@@ -135,7 +135,7 @@ DECLARATIONS = (
     (".error-box", "color",
      "var(--text, var(--surfaces-error-text))", "#ffd7d7"),
     (".retry-button", "border-color",
-     "var(--line, var(--surfaces-retry-border))", "rgba(255, 157, 157, .24)"),
+     "var(--surfaces-retry-border)", "rgba(255, 157, 157, .24)"),
     (".retry-button", "color",
      "var(--text, var(--surfaces-retry-text))", "#ffb7b7"),
     (".composer", "border-color",

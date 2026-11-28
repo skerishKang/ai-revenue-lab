@@ -185,8 +185,8 @@
 }
 
 .retry-button {
-  border-color: var(--line, var(--surfaces-retry-border));
-  background: var(--news-dialog-surface, var(--surface-veil-soft));
+  border-color: var(--surfaces-retry-border);
+  background: var(--surface-veil-soft);
   color: var(--text, var(--surfaces-retry-text));
 }
 

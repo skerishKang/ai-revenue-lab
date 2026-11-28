@@ -86,7 +86,7 @@ def test_error_card_and_retry_use_readable_theme_surface():
     assert declaration(rule("padiem-surfaces.css", ".error-box"), "background") == "var(--news-dialog-surface, var(--surfaces-error-bg))"
     assert declaration(rule("padiem-surfaces.css", ".error-box"), "color") == "var(--text, var(--surfaces-error-text))"
     assert declaration(rule("padiem-surfaces.css", ".retry-button"), "color") == "var(--text, var(--surfaces-retry-text))"
-    assert declaration(rule("padiem-surfaces.css", ".retry-button"), "background") == "var(--news-dialog-surface, var(--surface-veil-soft))"
+    assert declaration(rule("padiem-surfaces.css", ".retry-button"), "background") == "var(--surface-veil-soft)"
 
 
 def test_dark_attachment_uses_theme_ink_and_invalid_notice():
