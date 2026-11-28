@@ -8,7 +8,7 @@
 .claw-device-guidance[hidden],
 .claw-device-guidance-panel[hidden],
 .claw-device-guidance-summary[hidden],
-.claw-device-guidance-recovery[hidden] { display: none !important; }
+.claw-device-guidance-recovery[hidden] { display: none; }
 .claw-device-guidance-toggle {
   font: inherit;
   font-size: .82rem;

@@ -1346,6 +1346,19 @@ html[data-theme="light"] {
   --page-bg: #f8f8fb;
   --panel: #ffffff;
   --news-dialog-surface: #ffffff;
+  /* Component-owned opaque surfaces and high-contrast labels, design bundle #9026. */
+  --pc-file-exchange-dark-panel: #ffffff;
+  --surfaces-error-bg: #ffffff;
+  --surfaces-error-text: #19191d;
+  --surfaces-retry-text: #19191d;
+  --attachments-card-wash: #ffffff;
+  --styles-attachment-chip-bg: #ffffff;
+  --attachments-icon-bg: #f8f8fb;
+  --attachments-chip-icon-ink: #19191d;
+  --attachments-chip-title-ink: #19191d;
+  --attachments-chip-meta-ink: #6f7079;
+  --attachments-invalid-wash: #fff1f1;
+  --attachments-invalid-note-ink: #b3261e;
   --sidebar: #f1f1f5;
   --sidebar-text: #19191d;
   --sidebar-solid: #f1f1f5;
@@ -1428,6 +1441,19 @@ html[data-theme="dark"] {
   --page-bg: #10151c;
   --panel: #1a232d;
   --news-dialog-surface: #1a232d;
+  /* Component-owned opaque surfaces and high-contrast labels, design bundle #9026. */
+  --pc-file-exchange-dark-panel: #1a232d;
+  --surfaces-error-bg: #1a232d;
+  --surfaces-error-text: #edf4fa;
+  --surfaces-retry-text: #edf4fa;
+  --attachments-card-wash: #1a232d;
+  --styles-attachment-chip-bg: #1a232d;
+  --attachments-icon-bg: #263545;
+  --attachments-chip-icon-ink: #edf4fa;
+  --attachments-chip-title-ink: #edf4fa;
+  --attachments-chip-meta-ink: #b4c2d0;
+  --attachments-invalid-wash: #27222b;
+  --attachments-invalid-note-ink: #ff9d9d;
   --sidebar: #0e141b;
   --sidebar-solid: #0e141b;
   --sidebar-menu-text: #e5f0f9;
@@ -1489,6 +1515,19 @@ html[data-theme="cinematic"] {
   --page-bg: #04070d;
   --panel: rgba(10,14,22,.72);
   --news-dialog-surface: #0a0e16;
+  /* Component-owned opaque surfaces and high-contrast labels, design bundle #9026. */
+  --pc-file-exchange-dark-panel: #0a0e16;
+  --surfaces-error-bg: #0a0e16;
+  --surfaces-error-text: #f7f8fa;
+  --surfaces-retry-text: #f7f8fa;
+  --attachments-card-wash: #0a0e16;
+  --styles-attachment-chip-bg: #0a0e16;
+  --attachments-icon-bg: #182232;
+  --attachments-chip-icon-ink: #f7f8fa;
+  --attachments-chip-title-ink: #f7f8fa;
+  --attachments-chip-meta-ink: rgba(255,255,255,.68);
+  --attachments-invalid-wash: #1d1723;
+  --attachments-invalid-note-ink: #ff9d9d;
   --sidebar: rgba(6,9,15,.88);
   --sidebar-solid: #0a0e16;
   --sidebar-menu-text: rgba(242, 246, 251, .72);
@@ -1598,6 +1637,19 @@ html[data-theme="padiem-home"] {
   --page-bg: #e6e9ee;
   --panel: rgba(255,255,255,.72);
   --news-dialog-surface: #f2f4f7;
+  /* Component-owned opaque surfaces and high-contrast labels, design bundle #9026. */
+  --pc-file-exchange-dark-panel: #f2f4f7;
+  --surfaces-error-bg: #f2f4f7;
+  --surfaces-error-text: #1a2230;
+  --surfaces-retry-text: #1a2230;
+  --attachments-card-wash: #f2f4f7;
+  --styles-attachment-chip-bg: #f2f4f7;
+  --attachments-icon-bg: #e6e9ee;
+  --attachments-chip-icon-ink: #1a2230;
+  --attachments-chip-title-ink: #1a2230;
+  --attachments-chip-meta-ink: #5a6578;
+  --attachments-invalid-wash: #ffeded;
+  --attachments-invalid-note-ink: #b3261e;
   --sidebar: rgba(255,255,255,.62);
   --sidebar-solid: #f2f4f7;
   --sidebar-menu-text: #1a2230;
@@ -1711,6 +1763,19 @@ html[data-theme="padiem-glass"] {
   --page-bg: #aeb6bf;
   --panel: rgba(235, 239, 242, .46);
   --news-dialog-surface: #f1f3f5;
+  /* Component-owned opaque surfaces and high-contrast labels, design bundle #9026. */
+  --pc-file-exchange-dark-panel: #f1f3f5;
+  --surfaces-error-bg: #f1f3f5;
+  --surfaces-error-text: #17202a;
+  --surfaces-retry-text: #17202a;
+  --attachments-card-wash: #f1f3f5;
+  --styles-attachment-chip-bg: #f1f3f5;
+  --attachments-icon-bg: #e7ebef;
+  --attachments-chip-icon-ink: #17202a;
+  --attachments-chip-title-ink: #17202a;
+  --attachments-chip-meta-ink: #53606c;
+  --attachments-invalid-wash: #f5e8ea;
+  --attachments-invalid-note-ink: #7f1d1d;
   --sidebar: rgba(42, 50, 59, .46);
   --sidebar-text: #f7f9fb;
   --sidebar-solid: #aeb6bf;

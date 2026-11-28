@@ -220,6 +220,7 @@
   padding-top: 7px;
   border-top: 1px solid var(--editorial-meta-edge);
   color: var(--editorial-meta-text);
+  opacity: 1;
   font-family: var(--font-label);
   font-size: 12px;
   line-height: 1.5;
