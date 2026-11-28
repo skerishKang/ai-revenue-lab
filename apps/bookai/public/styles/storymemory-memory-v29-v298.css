@@ -509,6 +509,7 @@
   color:#978c82;
   font:400 8.5px/1.52 var(--serif);
 }
+.memory-focus-empty .memory-flow-joined{display:inline;white-space:nowrap}
 .memory-focus-card{
   padding:11px 11px 12px;
 }

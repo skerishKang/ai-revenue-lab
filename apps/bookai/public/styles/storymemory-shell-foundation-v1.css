@@ -321,7 +321,7 @@ button{cursor:pointer}
 .ask input:focus{border-color:#8e6b57;box-shadow:0 0 0 3px rgba(142,107,87,.08)}
 .send-btn{width:34px;height:34px;border:0;border-radius:50%;background:#24211d;color:white;font-size:14px}
 .send-btn:disabled{opacity:.28}
-.chat-hint{margin-top:6px;padding:0 4px;font-size:8px;color:#948a7f}
+.chat-hint{margin-top:6px;padding:0 4px;font-size:12px;line-height:1.5;color:var(--sm-ai-hint-ink,#635548)}
 .mobile-dock{display:none}
 .sheet-close{display:none}
 .scrim{display:none}
@@ -669,7 +669,7 @@ body{background:#ebe6de}
   height:40px;border-color:rgba(46,35,25,.12);background:rgba(255,255,255,.78)
 }
 .send-btn{width:36px;height:36px;background:#b96f49}
-.chat-hint{color:#a09589}
+.chat-hint{color:var(--sm-ai-hint-ink,#635548)}
 .selection-context-chip{background:#fff8ef;border-color:rgba(185,111,73,.20)}
 
 /* floating selection becomes a tool strip */
