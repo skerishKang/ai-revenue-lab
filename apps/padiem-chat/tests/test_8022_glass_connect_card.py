@@ -10,6 +10,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from css_rules import declaration, parse_rules
+from _support.claw_static import sheet
 
 STATIC = Path(__file__).resolve().parents[1] / "static"
 STANDALONE_CSS = (STATIC / "standalone-views.css").read_bytes().decode("utf-8", errors="replace")
@@ -44,7 +45,7 @@ def test_unselected_standalone_connectors_use_the_theme_neutral_line() -> None:
                    and selector in rule.selectors
                    and declaration(rule, "border-color") == "var(--line)"]
         assert len(matched) == (2 if selector.endswith(".capability-card") else 1), selector
-    tile_rules = _rules((STATIC / "connector-pages.css").read_text(encoding="utf-8"))
+    tile_rules = _rules(sheet("connector-pages.css"))
     highlighted = [rule for rule in tile_rules
                    if '#connectorsGrid .capability-card.connector-tile:focus-visible' in rule.selectors
                    and '#connectorsGrid .capability-card.connector-tile:hover' in rule.selectors]
