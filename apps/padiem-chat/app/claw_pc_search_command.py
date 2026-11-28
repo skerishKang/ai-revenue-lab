@@ -23,6 +23,7 @@ from __future__ import annotations
 import unicodedata
 from typing import Any, Iterable, Mapping
 from padiem_ai_core.powershell_literal import ps_literal, ps_utf8_literal
+from .claw_pc_search_safety import safe_search_gate_lines
 
 PC_SEARCH_MAX_LIMIT = 50
 PC_SEARCH_MAX_QUERY_CHARS = 200
@@ -232,6 +233,7 @@ def pc_search_command(
         "  }",
         "  return $false",
         "}",
+        *safe_search_gate_lines(),
         "function Add-Row([object]$item,[string]$label,[string]$kind,[object]$line,"
         "[string]$text,[string]$reason,[string]$base,[object]$byteOffset){",
         "  if($rows.Count -ge $limit){ $flags.truncated=$true; return }",
@@ -255,7 +257,7 @@ def pc_search_command(
         "        $i=Get-Item -LiteralPath $full -Force -ErrorAction SilentlyContinue",
         # #7974: a folder whose name matches is a result too, not something to
         # drop just because it cannot be opened as a text file.
-        "        if($i -eq $null){ continue }",
+        "        if(-not(Test-SafeSearchItem $i $r.path)){continue}",
         "        $off=(($i.Attributes -band $offlineMask) -ne 0)",
         "        Add-Row $i $r.label $(if($off){'not_downloaded'}else{'name_only'}) $null '' '' $r.path $null",
         "      }",
@@ -264,6 +266,7 @@ def pc_search_command(
         "    foreach($r in $roots){",
         "      $seen=0",
         "      foreach($i in (Get-ChildItem -LiteralPath $r.path -Recurse -Force -ErrorAction SilentlyContinue)){",
+        "        if(-not(Test-SafeSearchItem $i $r.path)){continue}",
         "        $seen++",
         "        if($seen -gt $scan){ $flags.scan=$true; break }",
         "        if($rows.Count -ge $limit){ $flags.truncated=$true; break }",
@@ -285,6 +288,7 @@ def pc_search_command(
         # consume the budget of the folders that come after it.
         "    $seen=0",
         "    foreach($i in (Get-ChildItem -LiteralPath $r.path -Recurse -File -Force -ErrorAction SilentlyContinue)){",
+        "      if(-not(Test-SafeSearchItem $i $r.path)){continue}",
         "      $seen++",
         "      if($seen -gt $scan){ $flags.scan=$true; break }",
         "      if($rows.Count -ge $limit){ $flags.truncated=$true; break }",

@@ -187,6 +187,7 @@ def _pc_files_command(*, op: str, root: str, relative: str,
             "    if($stop){ break };"
             "    foreach($i in @(Get-ChildItem -LiteralPath $f.dir -Force"
             " -ErrorAction SilentlyContinue)){"
+            "      if(($i.Attributes -band $skip) -ne 0){continue};",
             "      $scanned++;"
             "      if($scanned -gt $scan){ $flags.scan=$true; $stop=$true; break };"
             "      $rel=if($f.rel){ $f.rel + [char]92 + $i.Name } else { $i.Name };"
@@ -293,7 +294,7 @@ def _pc_files_command(*, op: str, root: str, relative: str,
     return (
         guard
         + scan
-        + "$s=@($p | Sort-Object -Property @{Expression={-not $_.PSIsContainer}}, Name);"
+        + "$s=@($p | Where-Object {($_.Attributes -band 1030) -eq 0} | Sort-Object -Property @{Expression={-not $_.PSIsContainer}}, Name);"
         "$n=$s.Count;"
         "$pg=@($s | Select-Object -Skip " + str(offset) + " -First " + str(page_size)
         + " | Select-Object Name, Length, "
