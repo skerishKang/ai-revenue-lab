@@ -8,9 +8,9 @@
 .memory-rail .side-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid rgba(46,35,25,.06)}
 .memory-rail .side-head strong{font-family:var(--font-bible);font-weight:700;font-size:14px;letter-spacing:-.02em;color:var(--ink)}
 .memory-rail .side-head small{display:none}
-.memory-rail .memory-section-label{font-family:var(--sans);font-weight:600;font-size:9px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin:12px 0 6px}
+.memory-rail .memory-section-label{font-family:var(--sans);font-weight:600;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--sm-memory-muted);margin:12px 0 6px}
 .memory-rail .memory-filter-nav{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:8px}
-.memory-rail .pill{font-family:var(--sans);font-size:10px;padding:4px 8px;border-radius:999px;border:1px solid var(--line);background:white;color:var(--ink)}
+.memory-rail .pill{font-family:var(--sans);font-size:13px;padding:4px 8px;border-radius:999px;border:1px solid var(--line);background:white;color:var(--ink)}
 .memory-rail .pill.on{background:var(--ink);color:white;border-color:var(--ink)}
 .memory-rail .memory-focus{min-height:40px;margin-bottom:8px}
 .memory-rail .memory-focus-empty b{font-family:var(--sans);font-size:10px;font-weight:600;letter-spacing:.06em;color:#5a534b}
@@ -19,11 +19,11 @@
 .memory-rail .memory-item:hover{background:rgba(177,112,78,.06)}
 .memory-rail .memory-item b{font-family:var(--font-bible);font-weight:600;font-size:13px;color:var(--ink)}
 .memory-rail .memory-item small{font-family:var(--sans);font-size:10px;color:var(--muted);display:block;margin-top:1px}
-.memory-rail .annotation-stat b{font-family:var(--font-bible);font-weight:700;font-size:16px}
-.memory-rail .annotation-stat span{font-family:var(--sans);font-size:9px;color:var(--muted)}
+.memory-rail .annotation-stat b{font-family:var(--font-bible);font-weight:700;font-size:16px;color:var(--sm-memory-muted,#65594d)}
+.memory-rail .annotation-stat span{font-family:var(--sans);font-size:12px;color:var(--sm-memory-muted)}
 .memory-rail .memory-note-composer textarea{font-family:var(--font-bible);font-size:12px;border:1px solid var(--line);border-radius:8px;padding:8px;width:100%;resize:vertical}
 .memory-rail .memory-search-wrap{display:flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:8px;padding:5px 8px;margin-bottom:8px;background:white}
-.memory-rail .memory-search-wrap input{border:0;outline:none;font:400 12px var(--font-bible);flex:1;background:transparent}
+.memory-rail .memory-search-wrap input{border:0;outline:none;font:400 13px var(--font-bible);flex:1;background:transparent}
 .memory-rail .global-memory-overview{display:none}
 
 /* --- CENTER READER: Maximum reading surface --- */
