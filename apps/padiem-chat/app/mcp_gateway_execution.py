@@ -578,6 +578,28 @@ async def _mcp_pc_tool_response(
     return result
 
 
+def _pc_read_chunk_wire_arguments(arguments: Mapping) -> dict:
+    """Preserve the exact closed read selectors on the existing Engine wire.
+
+    The intake already rejects mixed or incomplete ranges. Extracting this
+    projection keeps the public MCP handler below the structure ratchet's
+    300-line function ceiling without widening any caller authority.
+    """
+    if "start_line" in arguments:
+        return {"path": arguments["path"],
+                "start_line": arguments["start_line"], "line_count": arguments["line_count"]}
+    if "page" in arguments:
+        return {"path": arguments["path"],
+                "page": arguments["page"], "page_count": arguments["page_count"]}
+    if "sheet" in arguments:
+        return {"path": arguments["path"],
+                "sheet": arguments["sheet"], "range": arguments["range"]}
+    chunk = {"path": arguments["path"], "offset": arguments.get("offset", 0)}
+    if "length" in arguments:
+        chunk["length"] = arguments["length"]
+    return chunk
+
+
 async def execute_mcp_pc_tool(request, principal, tool_name, arguments, *, approval=None):
     """Called only after PAT verification; an approval is an atomic-store result.
 
@@ -812,20 +834,7 @@ async def execute_mcp_pc_tool(request, principal, tool_name, arguments, *, appro
     if tool_name == "pc_list" and "offset" in arguments:
         wire_arguments = {**wire_arguments, "offset": arguments["offset"]}
     if tool_name == "pc_read" and tool_id == "claw.pc.read_file_chunk":
-        if "start_line" in arguments:
-            wire_arguments = {"path": arguments["path"],
-                "start_line": arguments["start_line"], "line_count": arguments["line_count"]}
-        elif "page" in arguments:
-            wire_arguments = {"path": arguments["path"],
-                "page": arguments["page"], "page_count": arguments["page_count"]}
-        elif "sheet" in arguments:
-            wire_arguments = {"path": arguments["path"],
-                "sheet": arguments["sheet"], "range": arguments["range"]}
-        else:
-            chunk = {"path": arguments["path"], "offset": arguments.get("offset", 0)}
-            if "length" in arguments:
-                chunk["length"] = arguments["length"]
-            wire_arguments = chunk
+        wire_arguments = _pc_read_chunk_wire_arguments(arguments)
     gateway = {"version": 1, "source": "mcp", "token_id": token_id,
         "request_id": "mcp_" + uuid.uuid4().hex, "tool_id": tool_id, "arguments": wire_arguments}
     if browser_context is not None:
