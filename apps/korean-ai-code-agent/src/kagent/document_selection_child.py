@@ -131,30 +131,33 @@ def _pdf_selection(payload: bytes, *, start: int, count: int) -> dict:
 
 
 def _range_coordinates(text: str) -> tuple[int, int, int, int, str, str]:
-    from openpyxl.utils.cell import column_index_from_string, get_column_letter
+    """Refuse malformed/oversized rectangles before loading openpyxl."""
     match = _RANGE_RE.fullmatch(text)
     if match is None:
         raise SelectionRefusal("range_invalid")
     c1, r1, c2, r2 = match.groups()
-    try:
-        a, b = column_index_from_string(c1), column_index_from_string(c2)
-        first, last = int(r1), int(r2)
-    except (TypeError, ValueError):
-        raise SelectionRefusal("range_invalid") from None
+    def column_number(column: str) -> int:
+        index = 0
+        for letter in column:
+            index = index * 26 + ord(letter) - 64
+        return index
+
+    a, b = column_number(c1), column_number(c2)
+    first, last = int(r1), int(r2)
     if not (1 <= a <= b <= MAX_EXCEL_COLUMN and 1 <= first <= last <= MAX_EXCEL_ROW):
         raise SelectionRefusal("range_invalid")
     if (b - a + 1) * (last - first + 1) > MAX_XLSX_CELLS:
         raise SelectionRefusal("cell_limit_exceeded")
-    return a, b, first, last, get_column_letter(a), get_column_letter(b)
+    return a, b, first, last, c1, c2
 
 
 def _xlsx_selection(payload: bytes, *, sheet_name: str, selection: str) -> dict:
+    a, b, first, last, start_col, end_col = _range_coordinates(selection)
     try:
         from openpyxl import load_workbook
         from openpyxl.utils.cell import get_column_letter
     except (ImportError, ModuleNotFoundError):
         raise SelectionRefusal("extractor_unavailable") from None
-    a, b, first, last, start_col, end_col = _range_coordinates(selection)
     try:
         validate_ooxml_archive(payload)
         safe = _bounded_ooxml_repackage(payload)
@@ -237,17 +240,20 @@ def _xlsx_selection(payload: bytes, *, sheet_name: str, selection: str) -> dict:
             values.close()
 
 
-def select_document(request: Mapping) -> dict:
+def select_document(request: Mapping, *, payload: bytes | None = None) -> dict:
+    """Keep the 3b Base64 contract; allow the 3c binary child to pass raw bytes."""
     if not isinstance(request, dict):
         return _error("range_invalid")
-    is_pdf = set(request) == {"name", "media_type", "base64", "page", "page_count"}
-    is_xlsx = set(request) == {"name", "media_type", "base64", "sheet", "range"}
+    keys = {"base64"} if payload is None else set()
+    is_pdf = set(request) == keys | {"name", "media_type", "page", "page_count"}
+    is_xlsx = set(request) == keys | {"name", "media_type", "sheet", "range"}
     if not is_pdf and not is_xlsx:
         return _error("range_invalid")
-    name, media, data = request["name"], request["media_type"], request["base64"]
+    name, media = request["name"], request["media_type"]
     if (not isinstance(name, str) or not 0 < len(name) <= 255
             or "/" in name or "\\" in name or "\x00" in name
-            or not isinstance(data, str)
+            or (payload is None and not isinstance(request["base64"], str))
+            or (payload is not None and not isinstance(payload, bytes))
             or media != (_PDF_MEDIA if is_pdf else _XLSX_MEDIA)):
         return _error("range_invalid")
     if is_pdf:
@@ -265,10 +271,11 @@ def select_document(request: Mapping) -> dict:
                 or any(ord(c) < 32 for c in sheet)
                 or not isinstance(selection, str) or len(selection) > 32):
             return _error("range_invalid")
-    try:
-        payload = base64.b64decode(data, validate=True)
-    except (ValueError, binascii.Error):
-        return _error("invalid_document")
+    if payload is None:
+        try:
+            payload = base64.b64decode(request["base64"], validate=True)
+        except (ValueError, binascii.Error):
+            return _error("invalid_document")
     if len(payload) == 0:
         return _error("invalid_document")
     if len(payload) > MAX_SELECTION_SOURCE_BYTES:
