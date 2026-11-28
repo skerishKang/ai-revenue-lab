@@ -418,7 +418,9 @@
       // next to it (owned by the composer connection status view) already says
       // 확인 중/확인 실패 honestly, and this attribute carries the same word.
       const shown = displayState();
-      action.hidden = shown !== "disconnected";
+      // 두 상태 판독이 서로 다른 시점에 끝나도 연결 확인된 화면에서는
+      // 신규 연결 동작을 함께 보여 주지 않는다.
+      action.hidden = connected || chip.dataset.state === "connected" || shown !== "disconnected";
       if (connected) chip.dataset.pcConnect = "connected";
       else chip.dataset.pcConnect = classifiedState();
       chip.dataset.pcConnectDisplay = shown;

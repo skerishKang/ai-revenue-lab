@@ -44,8 +44,7 @@ CHANGED = {
     "padiem-surfaces.css": {
         # #7811 C2 surfaces 1차: 이 한 줄의 .105는 전용 쓰임새 토큰을 쓴다.
         ("background", "linear-gradient(145deg, var(--surfaces-starter-hover-wash), var(--surface-veil-panel)), var(--surface-card-solid)"): 1,
-        ("box-shadow", "inset 0 1px 0 var(--inset-veil-panel)"): 2,
-        ("box-shadow", "inset 0 1px 0 var(--inset-veil-panel) !important"): 1,
+        ("box-shadow", "inset 0 1px 0 var(--inset-veil-panel)"): 3,
     },
     "padiem-themes.css": {
         ("background", "linear-gradient(145deg, rgba(210,235,255,.14), var(--surface-veil-panel)), rgba(8,12,20,.78)"): 1,

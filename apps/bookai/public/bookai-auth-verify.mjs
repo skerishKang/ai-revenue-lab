@@ -32,7 +32,7 @@ export function createVerifier({ audience, fetcher = fetch, clock = () => Date.n
     if (!await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, key, from64(p[2]), new TextEncoder().encode(`${p[0]}.${p[1]}`))) throw new Error('invalid_signature');
     const now = Math.floor(clock()/1000);
     if (body.iss !== ISSUER || body.aud !== audience || body.token_use !== 'access' ||
-        !Number.isSafeInteger(body.iat) || body.iat > now || !Number.isSafeInteger(body.exp) || body.exp <= now || body.exp > body.iat + 900 ||
+        !Number.isSafeInteger(body.iat) || body.iat > now + 60 || !Number.isSafeInteger(body.exp) || body.exp <= now || body.exp > body.iat + 900 ||
         typeof body.sub !== 'string' || !body.sub || !/^sub_[A-Za-z0-9_-]+$/.test(body.account_id ?? '') || typeof body.sid !== 'string' || !body.sid) throw new Error('invalid_claims');
     return Object.freeze({ subject: body.sub, accountId: body.account_id, sessionId: body.sid, expiresAt: body.exp });
   };
