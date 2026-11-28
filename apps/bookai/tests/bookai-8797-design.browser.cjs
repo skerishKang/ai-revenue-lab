@@ -246,3 +246,59 @@ test('#8797-7 인접 첫 안내 글도 어두운 테마에서 읽기 대비 4.5:
   }finally{await p.close();}
  }
 });
+
+test('#9020 CTO-1 390 느림 말풍선 설명 위·취소 아래, 겹침 0',async()=>{
+ const p=await open(390,'glass');
+ let releaseSlow=null;
+ try{
+  await mockPacket(p);
+  await p.clock.install();
+  await p.route('**/api/storymemory-ai',async route=>{
+   await new Promise(resolve=>{releaseSlow=resolve});
+   try{await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({ok:true,answer:'시험 답변'})});}catch(_){}
+  });
+  await p.locator('#askInput').fill('바울은 누구인가요?');
+  await p.locator('#sendBtn').click();
+  await p.locator('#chatThread .sm-pending').waitFor();
+  await p.clock.fastForward(10050);
+  const x=await p.locator('#chatThread .sm-pending').evaluate(el=>{
+   const label=el.querySelector('.sm-pending-actions>span:not(.sm-pending-actions)');
+   const cancel=el.querySelector('.sm-pending-cancel');
+   if(!label||!cancel)return null;
+   const a=label.getBoundingClientRect(),b=cancel.getBoundingClientRect(),c=el.getBoundingClientRect();
+   return {text:label.textContent.trim(),label:{top:a.top,bottom:a.bottom,left:a.left,right:a.right,scroll:label.scrollWidth,client:label.clientWidth},
+     cancel:{top:b.top,bottom:b.bottom,left:b.left,right:b.right,width:b.width,height:b.height},
+     bubble:{top:c.top,bottom:c.bottom,left:c.left,right:c.right}};
+  });
+  assert.ok(x&&x.text==='조금 더 걸리고 있어요','10초 이상 안내 누락 '+JSON.stringify(x));
+  assert.ok(x.cancel.top>=x.label.bottom+4,'안내 위/취소 아래 두 줄이 아님 '+JSON.stringify(x));
+  assert.ok(x.label.scroll<=x.label.client+1,'안내 글자 잘림 '+JSON.stringify(x));
+  assert.ok(x.label.right<=x.bubble.right+1&&x.cancel.right<=x.bubble.right+1,'말풍선 밖 넘침 '+JSON.stringify(x));
+  assert.ok(x.cancel.height>=44,'취소 단추 44px 미만 '+JSON.stringify(x));
+  await snap(p,'cto-slow-390-glass');
+  await p.locator('#chatThread .sm-pending button').filter({hasText:'취소'}).click();
+  await p.waitForFunction(()=>!document.querySelector('#chatThread .sm-pending'),{timeout:10000});
+ }finally{if(releaseSlow)releaseSlow();await p.close()}
+});
+
+test('#9020 CTO-2 390 첫 안내 추천 질문 칩 13px·대비 4.5:1 (5테마)',async()=>{
+ for(const theme of ['default','light','sepia','glass','dark']){
+  const p=await open(390,theme);
+  try{
+   const data=await p.evaluate(()=>{
+    const rail=document.querySelector('.ai-panel'),parent=getComputedStyle(rail).backgroundColor;
+    return {parent,questions:[...document.querySelectorAll('#companionEmptyState .quick button')].map(el=>{
+      const s=getComputedStyle(el),r=el.getBoundingClientRect();
+      return {text:el.textContent.trim(),size:parseFloat(s.fontSize),fg:s.color,bg:s.backgroundColor,opacity:s.opacity,width:r.width,height:r.height};
+    })};
+   });
+   assert.ok(data.questions.length>=4,'추천 질문 칩 누락 '+theme);
+   const base=theme==='dark'?'rgb(38,33,26)':'rgb(250,247,242)';
+   for(const q of data.questions){
+    assert.ok(q.size>=13,'추천 질문 글자 13px 미만 '+theme+' '+JSON.stringify(q));
+    assert.ok(contrast(q.fg,q.bg,data.parent||base)>=4.5,'추천 질문 대비 4.5:1 미만 '+theme+' '+JSON.stringify(q));
+   }
+   await snap(p,'cto-first-390-'+theme);
+  }finally{await p.close();}
+ }
+});
