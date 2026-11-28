@@ -272,7 +272,7 @@
   }
   .app-shell .main-panel .conversation {
     min-height: 0;
-    overflow-y: auto;
+    overflow-y: auto !important;
     overscroll-behavior-y: contain;
   }
   .app-shell .main-panel > .topbar #mobileMenu {
