@@ -17,12 +17,12 @@ def test_ascii_labels_inherit_original_theme_font():
         assert all(declaration(rule, "font-family") is None for rule in matches), selector
 
 
-def test_only_arrow_has_symbol_fallback_after_theme_label_font():
+def test_text_labels_remain_plain_dom_text_and_arrow_uses_css_fallback():
     source = sheet("util-app.js")
-    assert 'String(text).split("→")' in source
-    assert 'document.createTextNode(part)' in source
-    assert 'font-family:var(--font-label,system-ui),"Segoe UI Symbol"' in source
-    assert 'mark.setAttribute("style"' in source
+    assert "if (text !== undefined) node.textContent = text;" in source
+    assert 'String(text).split("→")' not in source
+    assert 'mark.setAttribute("style"' not in source
     rules = find_rules_with_selector(parse_rules(sheet("util-app.css")), ".util-card-cta")
-    assert any((declaration(rule, "font-family") or "").startswith("var(--font-label, system-ui),")
-               for rule in rules)
+    assert any((declaration(rule, "font-family") or "").startswith(
+        'var(--font-label, system-ui), "Segoe UI Symbol"')
+        for rule in rules)

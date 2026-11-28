@@ -101,9 +101,7 @@
   function element(tagName, className, text) {
     const node = document.createElement(tagName);
     if (className) node.className = className;
-    if (text !== undefined && /^(util-card-title|util-tool-heading|util-tool-chip)$/.test(className) && String(text).includes("→")) {
-      String(text).split("→").forEach((part, i) => { if (i) { const mark = element("span", "", "→"); mark.setAttribute("style", 'font-family:var(--font-label,system-ui),"Segoe UI Symbol","Noto Sans Symbols 2","DejaVu Sans",sans-serif'); node.appendChild(mark); } if (part) node.appendChild(document.createTextNode(part)); });
-    } else if (text !== undefined) node.textContent = text;
+    if (text !== undefined) node.textContent = text;
     return node;
   }
 
