@@ -386,4 +386,12 @@ def _pc_write_command(
     _pc_write_record_statements(
         statements, body=body, link_refusal=link_refusal, append=append, edit=op == "edit",
     )
+    if op == "write" and not append and _ps1_utf8_bom_needed(target, content_b64 or ""):
+        # #17: say it in the account line, so the caller can see the file now
+        # starts with a BOM and why.
+        note = _pc_ps_literal("PowerShell 5.1 호환을 위해 UTF-8 BOM을 붙였습니다.")
+        for index, statement in enumerate(statements):
+            if statement.startswith("$json = ConvertTo-Json"):
+                statements.insert(index, "$account['bom_note'] = " + note)
+                break
     return "; ".join(statements)
