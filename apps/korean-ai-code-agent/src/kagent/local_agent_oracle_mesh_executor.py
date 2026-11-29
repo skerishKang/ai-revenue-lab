@@ -1491,6 +1491,22 @@ class OracleMeshExecutor:
         except Exception:
             pass
 
+    def _trace_persist(
+        self, dispatch: OracleMeshDispatch, started: float,
+        persist_error: Optional[str],
+    ) -> None:
+        """#39: the persist leg's own line, with its closed failure name.
+
+        The result bytes must be durable before the post. When they are not, the
+        operator has to see which OSError it was — the issue asks for the closed
+        reason, never a path or any content. ``persisted`` stays the same phase
+        name the journal already carries; the reason field is added only there.
+        """
+        self._trace_command(
+            dispatch, phases.PERSISTED, started,
+            reason=persist_error if persist_error is not None else None,
+        )
+
     def _pc_reparse_check(
         self, *, granted_root: str, file_path: str, node_ref: str,
     ) -> tuple[bool, str | None, str | None]:
@@ -2621,21 +2637,33 @@ try {@@ARGUMENTS_SOURCE@@
         # base64 expansion of it. Persist the image before any refusal.
 
         self._pending = (dispatch, outcome)
+        persist_started = time.monotonic()
         persist_error = self._persist_pending()
+        # #39: the desktop leg is the same persist-then-post shape as the text
+        # leg, so it carries the same phase names. Without them the journal of a
+        # slow screenshot submit stopped at ``result`` and named no product.
+        self._trace_persist(dispatch, persist_started, persist_error)
+        submit_started = time.monotonic()
+        self._trace_command(dispatch, phases.SUBMIT, submit_started)
         try:
             status, data = self._post(RESULT_PATH, framed)
         except OracleMeshChannelRefused:
+            self._trace_command(
+                dispatch, "submit_retry", submit_started, reason="transport",
+            )
             wait = self._transient_wait_seconds()
             self._transients += 1
             return self._with_persist_warning(
                 {"ok": False, "retryable": True, "resend_pending": True,
                  "wait_seconds": wait}, persist_error)
         if status == 200 and data.get("ok") is True:
+            self._trace_command(dispatch, "submit_ok", submit_started, status=status)
             self._pending = None
             self._rejections = 0
             self._transients = 0
             self._clear_persisted_pending()
             return data
+        self._trace_command(dispatch, "submit_refused", submit_started, status=status)
         return self._submit_refused(status, data, persist_error)
 
     def _submit_refused(
@@ -2721,7 +2749,7 @@ try {@@ARGUMENTS_SOURCE@@
         # The read_ok→submit gap suspects the persist (it owns the fsyncs): one
         # phase line in the existing format names how long it took. It carries
         # no values and no paths — instrumentation only, never a behaviour.
-        self._trace_command(dispatch, phases.PERSISTED, persist_started)
+        self._trace_persist(dispatch, persist_started, persist_error)
         submit_started = time.monotonic()
         self._trace_command(dispatch, phases.SUBMIT, submit_started)
         try:
@@ -2957,9 +2985,15 @@ try {@@ARGUMENTS_SOURCE@@
             # host already has, and the line sweep must not be told a finished PC
             # is busy.
             self._clear_active(dispatch)
+        # #39: the claim stays renewed until the server has the result. Persisting
+        # the bytes (fsyncs) and posting them happen after the console answer, and
+        # a lease that lapsed in that gap settled the row as failed/no_reply for a
+        # PC that had already replied — the PC's answer stayed only in this file.
+        try:
+            return self._with_line_observations(self.submit(dispatch, outcome))
+        finally:
             if renewer is not None:
                 renewer.set()
-        return self._with_line_observations(self.submit(dispatch, outcome))
 
     def _fail_this_dispatch_only(
         self, dispatch: OracleMeshDispatch, exc: Exception, started: float,
