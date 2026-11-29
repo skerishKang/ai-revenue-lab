@@ -324,7 +324,7 @@
 }
 
 .route-details p {
-  margin: 8px 0 0 !important;
+  margin: 8px 0 0;
   color: var(--editorial-route-note);
   line-height: 1.55;
 }
@@ -335,7 +335,7 @@
    sources and export flows read, but an empty marker draws nothing, so the
    user does not see the same waiting state twice. */
 .app-shell:is([data-state="chat"],[data-state="claw"]) .typing:empty {
-  display: none !important;
+  display: none;
 }
 .app-shell:is([data-state="chat"],[data-state="claw"]) .typing {
   min-height: 34px;
