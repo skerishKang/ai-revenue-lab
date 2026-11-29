@@ -4,12 +4,29 @@ pc_shell uses the existing Chat oracle_mesh command lane instead of adding a
 model-driven Engine tool; its owner/device/grant checks still run here first.
 """
 from collections.abc import Mapping
+from datetime import datetime, timezone
 import base64
 import json
 import re
 import uuid
 
 from padiem_ai_core.pc_device_identity import is_pc_device_id
+
+
+async def _connector_conversation(store, *, uid: str, token_id: str):
+    """The account+token's connector conversation for today, when the store has it.
+
+    #21: one conversation per account, token and UTC day instead of one per
+    tool call. Stores that predate this helper keep their old behavior.
+    """
+    ensure = getattr(store, "ensure_chat_pc_drive_conversation", None)
+    if not callable(ensure):
+        return None
+    return await ensure(
+        user_id=uid, scope_key=token_id,
+        day=datetime.now(timezone.utc).strftime("%Y-%m-%d"),
+        title="외부 AI PC 작업",
+    )
 
 from .orchestration_bridge import B62EngineOrchestrationBridge, B62OrchestrationError
 from .mcp_gateway_shell import (
@@ -712,8 +729,12 @@ async def execute_mcp_pc_tool(request, principal, tool_name, arguments, *, appro
                                    cause=denial[0] if denial else None)
         run_id = _new_lane_run_id()
         label = "외부 AI 도구 요청: " + tool_name
+        # #21: reuse this account+token's connector conversation for the UTC
+        # day instead of inserting a new one on every tool call. The call's own
+        # record is still the staged user message and run row below.
+        conversation_id = await _connector_conversation(store, uid=uid, token_id=token_id)
         conversation_id = await store.record_chat_pc_drive_run(user_id=uid, run_id=run_id,
-            workspace_id=workspace_id, user_text=label, conversation_id=None,
+            workspace_id=workspace_id, user_text=label, conversation_id=conversation_id,
             action="pc_files_query", title_prefix="외부 AI PC 작업: ")
         # 2026-11-04: the dispatch session is the connector's own Chat login
         # session (product b62) — the ownership-map lanes' identity RPC admits
@@ -809,9 +830,14 @@ async def execute_mcp_pc_tool(request, principal, tool_name, arguments, *, appro
     # This history label is explicitly an external-tool event; it is never
     # submitted as user intent to the first-stage harness.
     label = "외부 AI 도구 요청: " + tool_name
+    if browser_context:
+        conversation_id = browser_context["conversation_id"]
+    else:
+        # #21: same account+token+UTC day shares one connector conversation.
+        conversation_id = await _connector_conversation(store, uid=uid, token_id=token_id)
     conversation_id = await store.record_chat_pc_drive_run(user_id=uid, run_id=run_id,
         workspace_id=workspace_id, user_text=label,
-        conversation_id=browser_context["conversation_id"] if browser_context else None,
+        conversation_id=conversation_id,
         action="pc_browser_query" if browser else "pc_files_query", title_prefix="외부 AI PC 작업: ")
     # #7065: pc_edit is the one tool whose plan is narrower than its scope, so
     # the plan is chosen by the tool that was asked for. Every other tool keeps
