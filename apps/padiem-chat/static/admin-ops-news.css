@@ -9,3 +9,4 @@ textarea.ops-news-input{resize:vertical}
 .ops-news-title{color:var(--ops-text);font-size:12px;overflow-wrap:anywhere}
 .ops-news-meta{color:var(--ops-muted);font-size:10px;overflow-wrap:anywhere}
 .ops-news-detail{margin:0;color:var(--ops-text);font-size:11px;white-space:pre-wrap;overflow-wrap:anywhere}
+/* PR-B CI CSS-only impact measurement; no runtime change. */
