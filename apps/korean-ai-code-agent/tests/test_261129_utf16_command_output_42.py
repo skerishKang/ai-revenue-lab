@@ -95,6 +95,37 @@ class Utf16CommandResultTests(unittest.TestCase):
         self.assertEqual(payload["content_utf8"], "우분투\r\n")
         self.assertEqual(payload["output_encoding"], "utf-16-le")
 
+    def test_mixed_cp949_and_bomless_utf16le_keep_each_line_and_wire_digest(self):
+        for narrow, wide in (
+            ("디렉터리\r\n", "우분투\r\r\n"),
+            ("한글A\n", "배포판\n"),
+        ):
+            with self.subTest(narrow=narrow, wide=wide):
+                body = narrow.encode("cp949") + wide.encode("utf-16-le")
+                payload = _submit(body)
+                expected = narrow + wide
+                self.assertEqual(payload["content_utf8"], expected)
+                self.assertEqual(payload["output_encoding"], "mixed")
+                self.assertNotIn("output_encoding_lossy", payload)
+                submitted = expected.encode("utf-8")
+                self.assertEqual(payload["content_sha256"], hashlib.sha256(submitted).hexdigest())
+                self.assertEqual(payload["content_bytes"], len(submitted))
+                self.assertEqual(payload["exit_code"], 0)
+
+    def test_mixed_command_keeps_unreadable_bytes_visible(self):
+        narrow = "디렉터리\r\n"
+        wide = "우분투\r\n"
+        body = narrow.encode("cp949") + wide.encode("utf-16-le") + b"note\x00:\xff\r\n"
+        payload = _submit(body, exit_code=1)
+        expected = narrow + wide + "note\\x00:\ufffd\r\n"
+        self.assertEqual(payload["content_utf8"], expected)
+        self.assertEqual(payload["output_encoding"], "mixed")
+        self.assertIs(payload["output_encoding_lossy"], True)
+        self.assertEqual(payload["output_original_bytes"], len(body))
+        self.assertEqual(payload["exit_code"], 1)
+        self.assertEqual(payload["content_bytes"], len(expected.encode("utf-8")))
+        self.assertEqual(payload["content_sha256"], hashlib.sha256(expected.encode("utf-8")).hexdigest())
+
     def test_plain_utf8_output_is_still_sent_unchanged(self):
         body = "정상 UTF-8\r\n".encode("utf-8")
         payload = _submit(body)
