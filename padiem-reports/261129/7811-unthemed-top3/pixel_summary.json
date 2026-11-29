@@ -1,0 +1,28 @@
+{
+  "before_revision": "1fda360e43461bbae0c8050b1a15e101b90281b7",
+  "after_source_commit": "4465c92949408110d79c635e49c21f1643db1541",
+  "before_after": {
+    "phase": "before-after",
+    "combos": 140,
+    "unique_combos": 140,
+    "raw_zero": true,
+    "raw_nonzero": 0,
+    "max_raw_pixel": 0,
+    "noise_zero": true,
+    "noise_nonzero": [],
+    "max_noise_pixel": 0,
+    "state_failures": []
+  },
+  "control": {
+    "phase": "control",
+    "combos": 140,
+    "unique_combos": 140,
+    "raw_zero": true,
+    "raw_nonzero": 0,
+    "max_raw_pixel": 0,
+    "noise_zero": true,
+    "noise_nonzero": [],
+    "max_noise_pixel": 0,
+    "state_failures": []
+  }
+}
