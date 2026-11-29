@@ -8,6 +8,8 @@ from pathlib import Path
 
 import pytest
 
+from _support import theme_sheets
+
 STATIC = Path(__file__).resolve().parents[1] / "static"
 MODULE = STATIC / "chat-automation-module.js"
 
@@ -104,9 +106,19 @@ def test_automation_authority_is_truthful_and_actions_are_safe() -> None:
 
 
 def test_authority_badge_uses_existing_theme_danger_token() -> None:
-    css = (STATIC / "claw-focus-layout.css").read_text(encoding="utf-8")
-    assert ".claw-automation-quarantine" in css
-    assert "color: var(--danger);" in css
+    badges = [
+        rule for rule in theme_sheets.rules("claw-focus-layout.css")
+        if rule.selector.strip() == (
+            '.app-shell[data-state="automation"] '
+            '#clawAutomation .claw-automation-quarantine'
+        )
+    ]
+    assert len(badges) == 1
+    assert any(
+        decl.prop == "color" and decl.value.strip() == "var(--danger)"
+        and not decl.important
+        for decl in badges[0].decls
+    )
 
 
 @pytest.fixture(scope="module")
