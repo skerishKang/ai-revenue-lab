@@ -13,6 +13,10 @@ from pathlib import Path
 import re
 
 from padiem_ai_core.powershell_literal import ps_utf8_literal
+from padiem_ai_core.pc_tool_limits import (
+    SEARCH_PAGE_SECONDS_MEMBER,
+    SEARCH_SESSION_SECONDS_MEMBER,
+)
 from .claw_pc_search_safety import safe_search_gate_lines
 
 _ID = re.compile(r"[A-Za-z0-9_.:@-]{1,128}\Z")
@@ -21,9 +25,9 @@ MAX_PAGE = 50
 MAX_RESULTS = 2000
 MAX_SCAN_PER_PAGE = 5000
 MAX_SCANNED_TOTAL = 100000
-MAX_PAGE_TIME_MS = 60000
-MAX_SESSION_TIME_MS = 600000
-RETENTION_SECONDS = 600
+MAX_PAGE_TIME_MS = SEARCH_PAGE_SECONDS_MEMBER * 1000
+MAX_SESSION_TIME_MS = SEARCH_SESSION_SECONDS_MEMBER * 1000
+RETENTION_SECONDS = SEARCH_SESSION_SECONDS_MEMBER
 
 
 def _checked_id(value: str, field: str) -> str:
@@ -56,8 +60,8 @@ def pc_search_page_command(
     *, root: str, query: str, mode: str, owner_id: str, device_id: str,
     cursor: str | None = None, page_size: int = MAX_PAGE,
     page_scan_cap: int = 4000, total_scan_cap: int = 50000,
-    page_time_ms: int = MAX_PAGE_TIME_MS,
-    session_time_ms: int = MAX_SESSION_TIME_MS,
+    page_time_ms: int | None = MAX_PAGE_TIME_MS,
+    session_time_ms: int | None = MAX_SESSION_TIME_MS,
     allow_share: bool = False,
     test_state_root: str | None = None, test_only: bool = False,
 ) -> str:
@@ -76,10 +80,14 @@ def pc_search_page_command(
         (page_size, 1, MAX_PAGE),
         (page_scan_cap, 1, MAX_SCAN_PER_PAGE),
         (total_scan_cap, 1, MAX_SCANNED_TOTAL),
-        (page_time_ms, 1, MAX_PAGE_TIME_MS),
-        (session_time_ms, 1, MAX_SESSION_TIME_MS),
     ):
         if type(value) is not int or not lo <= value <= hi:
+            raise ValueError("invalid search limits")
+    for value, hi in (
+        (page_time_ms, MAX_PAGE_TIME_MS),
+        (session_time_ms, MAX_SESSION_TIME_MS),
+    ):
+        if value is not None and (type(value) is not int or not 1 <= value <= hi):
             raise ValueError("invalid search limits")
     if test_state_root is not None and (
             not test_only or not isinstance(test_state_root, str)
@@ -103,8 +111,8 @@ def pc_search_page_command(
         "$PageSize=" + str(page_size),
         "$PageScanCap=" + str(page_scan_cap),
         "$TotalScanCap=" + str(total_scan_cap),
-        "$PageTimeMs=" + str(page_time_ms),
-        "$SessionTimeMs=" + str(session_time_ms),
+        "$PageTimeMs=" + ("$null" if page_time_ms is None else str(page_time_ms)),
+        "$SessionTimeMs=" + ("$null" if session_time_ms is None else str(session_time_ms)),
     ]
     script = Path(__file__).with_name("claw_pc_search_pager.ps1").read_text(
         encoding="utf-8"

@@ -506,10 +506,17 @@ async def _engine_pc_files_call_dispatch(
                 # One folder is one paged session on the PC (#8953 4B). The
                 # owner and device are the server's own identity, never the caller's.
                 try:
+                    from .member_grade_access import verified_pc_tool_limits
+
+                    tool_limits = await verified_pc_tool_limits(request, uid)
+                    page_seconds = tool_limits.search_page_seconds
+                    session_seconds = tool_limits.search_session_seconds
                     command = pc_search_page_command(
                         root=search_roots[0]["path"], query=query, mode=search_mode,
                         owner_id=search_identity(uid), device_id=search_identity(selected or ""),
                         cursor=cursor, page_size=payload.get("page_size", PC_SEARCH_MAX_LIMIT),
+                        page_time_ms=None if page_seconds is None else page_seconds * 1000,
+                        session_time_ms=None if session_seconds is None else session_seconds * 1000,
                         allow_share=bool(share_roots_of(search_roots)),
                     )
                 except ValueError:

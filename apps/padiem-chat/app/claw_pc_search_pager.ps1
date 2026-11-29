@@ -60,7 +60,7 @@ function Text-Match([string]$path,[string]$needle){
     $tail=''
     $line=1
     while(($read=$reader.Read($chars,0,$chars.Length)) -gt 0){
-      if($script:Watch.ElapsedMilliseconds -ge $PageTimeMs -or
+      if(($null -ne $PageTimeMs -and $script:Watch.ElapsedMilliseconds -ge $PageTimeMs) -or
          (Test-Path -LiteralPath $script:CancelPath)){
         $script:Interrupted=$true;return $null
       }
@@ -91,8 +91,8 @@ try{
      $PageSize -lt 1 -or $PageSize -gt 50 -or
      $PageScanCap -lt 1 -or $PageScanCap -gt 5000 -or
      $TotalScanCap -lt 1 -or $TotalScanCap -gt 100000 -or
-     $PageTimeMs -lt 1 -or $PageTimeMs -gt 60000 -or
-     $SessionTimeMs -lt 1 -or $SessionTimeMs -gt 600000){
+     ($null -ne $PageTimeMs -and ($PageTimeMs -isnot [int] -or $PageTimeMs -lt 1)) -or
+     ($null -ne $SessionTimeMs -and ($SessionTimeMs -isnot [int] -or $SessionTimeMs -lt 1))){
     Refuse 'search_arguments_invalid';return
   }
   $script:Root=[IO.Path]::GetFullPath($Root).TrimEnd([char]92,[char]47)
@@ -127,6 +127,7 @@ try{
       if(($oldFile.Attributes -band 1024) -ne 0){continue}
       try{
         $oldData=([IO.File]::ReadAllText($oldFile.FullName)|ConvertFrom-Json)
+        if($null -eq $oldData.expires){continue}
         if([DateTime]::UtcNow -ge [DateTime]::Parse($oldData.expires,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind)){
           Remove-Item -LiteralPath $oldFile.FullName -Force
           $oldCancel=Join-Path $StateRoot ('search_'+$oldData.id+'.cancel')
@@ -156,7 +157,8 @@ try{
       Refuse 'search_cursor_owner_mismatch';return
     }
     if($state.status -cne 'running'){Refuse 'search_already_finished';return}
-    if([DateTime]::UtcNow -ge [DateTime]::Parse($state.expires,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind)){
+    if($null -ne $state.expires -and
+       [DateTime]::UtcNow -ge [DateTime]::Parse($state.expires,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind)){
       Refuse 'search_cursor_expired';return
     }
   }else{
@@ -164,7 +166,7 @@ try{
     $state=[pscustomobject]@{
       version=1;id=[guid]::NewGuid().ToString('N')
       owner=$Owner;device=$Device;fingerprint=$fingerprint;constraints=$constraints
-      created=$now.ToString('o');expires=$now.AddMinutes(10).ToString('o')
+      created=$now.ToString('o');expires=$(if($null -eq $SessionTimeMs){$null}else{$now.AddMilliseconds($SessionTimeMs).ToString('o')})
       status='running';scanned=0;matches=0;deferred=0
       stack=@([pscustomobject]@{
         rel='';index=0
@@ -201,10 +203,11 @@ try{
   $office=@('.pdf','.docx','.xlsx','.hwpx')
   while($stack.Count -gt 0){
     if(Test-Path -LiteralPath $script:CancelPath){$status='cancelled';$reason='cancelled';break}
-    if(([DateTime]::UtcNow-$script:CreatedUtc).TotalMilliseconds -ge $SessionTimeMs){
+    if($null -ne $SessionTimeMs -and
+       ([DateTime]::UtcNow-$script:CreatedUtc).TotalMilliseconds -ge $SessionTimeMs){
       $status='truncated';$reason='session_time_limit';break
     }
-    if($script:Watch.ElapsedMilliseconds -ge $PageTimeMs){$reason='page_time_limit';break}
+    if($null -ne $PageTimeMs -and $script:Watch.ElapsedMilliseconds -ge $PageTimeMs){$reason='page_time_limit';break}
     if($scannedPage -ge $PageScanCap){$reason='scan_page_limit';break}
     if([int]$state.scanned -ge $TotalScanCap){
       $status='truncated';$reason='scan_total_limit';break
