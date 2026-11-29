@@ -34,15 +34,16 @@ def test_modern_discovery_and_legacy_initialization_are_sessionless(gateway):
 
 
 @pytest.mark.parametrize("version", [MODERN, LEGACY])
-def test_nineteen_sorted_tools_use_closed_schemas_and_token_bound_device(gateway, version):
+def test_twenty_sorted_tools_use_closed_schemas_and_token_bound_device(gateway, version):
     # #7603 adds pc_mkdir, a one-folder write-lane tool beside the two read-only
-    # additions (#7654) and pc_edit. Each keeps its own name and a closed schema.
+    # additions (#7654) and pc_edit. #40 adds pc_jobs_recent, a read-only job list.
+    # Each keeps its own name and a closed schema.
     response = post(gateway, version=version)
     tools = response.json()["result"]["tools"]
     assert [tool["name"] for tool in tools] == [
         "pc_browser_act", "pc_browser_open", "pc_browser_read", "pc_browser_screenshot",
-        "pc_delete", "pc_devices", "pc_edit", "pc_file_info", "pc_list", "pc_mkdir",
-        "pc_move", "pc_read", "pc_search", "pc_search_contents", "pc_shell",
+        "pc_delete", "pc_devices", "pc_edit", "pc_file_info", "pc_jobs_recent", "pc_list",
+        "pc_mkdir", "pc_move", "pc_read", "pc_search", "pc_search_contents", "pc_shell",
         "pc_shell_read", "pc_shell_start", "pc_shell_stop", "pc_write",
     ]
     for tool in tools:

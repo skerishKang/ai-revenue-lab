@@ -16,7 +16,7 @@ from starlette.responses import JSONResponse, Response
 
 from .mcp_gateway_dispatch import APPROVAL_META_KEY, dispatch_mcp_tool
 from .mcp_gateway_shell import (
-    PC_SHELL_READ_PROPERTIES, PC_SHELL_STOP_PROPERTIES,
+    PC_JOBS_RECENT_PROPERTIES, PC_SHELL_READ_PROPERTIES, PC_SHELL_STOP_PROPERTIES,
     PC_SHELL_TOOL_NAME, PC_SHELL_START_TOOL_NAME, PC_SHELL_READ_TOOL_NAME,
     PC_SHELL_STOP_TOOL_NAME, PC_SHELL_TOOL_NAMES,
     pc_shell_properties, pc_shell_start_properties,
@@ -198,6 +198,11 @@ def _static_tool_definitions(*, shell_user_mode_enabled: bool = False,
         _tool("pc_shell_stop", "PC 명령 중지",
                   "진행 중인 연결 PC 명령을 중지하도록 요청합니다.",
                   stop_properties, mutates=True, required=["job_id"]),
+        _tool("pc_jobs_recent", "최근 PC 작업 목록",
+                  "이 토큰이 시작한 최근 PC 명령 작업을 기기별로 보여 줍니다. 앱이 응답을 끊어 작업 ID를 "
+                  "받지 못했을 때 여기서 다시 찾습니다. 각 행에는 작업 ID·상태(대기·실행 중·완료·실패·중지·만료)·종료 코드·"
+                  "출력 유무와 크기가 담기며, 출력 본문은 주지 않습니다. 출력은 pc_shell_read에 작업 ID를 넣어 읽습니다.",
+                  PC_JOBS_RECENT_PROPERTIES),
         _tool("pc_search_contents", "파일 내용 검색",
                   "지정 폴더의 파일 내용에서 검색어를 찾습니다. 이름이 아니라 내용이며, 텍스트·마크다운·CSV·코드 "
                   "파일만 봅니다. Office·PDF·HWPX 문서는 이름만 대조합니다. "

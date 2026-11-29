@@ -15,7 +15,8 @@ from .orchestration_bridge import B62EngineOrchestrationBridge, B62Orchestration
 from .mcp_gateway_shell import (
     PC_SHELL_READ_TOOL_NAME, PC_SHELL_START_TOOL_NAME, PC_SHELL_STOP_TOOL_NAME,
     PC_SHELL_TOOL_NAME, PC_SHELL_TOOL_NAMES, execute_pc_shell,
-    execute_pc_shell_read, execute_pc_shell_start, execute_pc_shell_stop,
+    execute_pc_jobs_recent, execute_pc_shell_read, execute_pc_shell_start, execute_pc_shell_stop,
+    PC_JOBS_RECENT_TOOL_NAME, normalize_pc_jobs_recent_arguments,
     normalize_pc_shell_arguments, normalize_pc_shell_read_arguments,
     normalize_pc_shell_start_arguments, normalize_pc_shell_stop_arguments,
     validate_shell_tool_arguments,
@@ -283,6 +284,7 @@ _SHELL_TOOLS = {
     PC_SHELL_START_TOOL_NAME: normalize_pc_shell_start_arguments,
     PC_SHELL_READ_TOOL_NAME: normalize_pc_shell_read_arguments,
     PC_SHELL_STOP_TOOL_NAME: normalize_pc_shell_stop_arguments,
+    PC_JOBS_RECENT_TOOL_NAME: normalize_pc_jobs_recent_arguments,
 }
 
 
@@ -678,6 +680,8 @@ async def execute_mcp_pc_tool(request, principal, tool_name, arguments, *, appro
             session=session, subject_id=subject_id, workspace_id=workspace_id)
         if session_result is not None:
             return session_result
+    if shell and tool_name == PC_JOBS_RECENT_TOOL_NAME:
+        return await execute_pc_jobs_recent(request, identity=identity, arguments=arguments)
     if shell and tool_name in {PC_SHELL_READ_TOOL_NAME, PC_SHELL_STOP_TOOL_NAME}:
         if tool_name == PC_SHELL_READ_TOOL_NAME:
             result = await execute_pc_shell_read(
