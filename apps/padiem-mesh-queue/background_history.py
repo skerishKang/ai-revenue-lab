@@ -90,8 +90,13 @@ class QueueHistoryStore(D1HistoryStore):
                 # The durable terminal row lets the poll cleanup retry later.
                 logging.getLogger(__name__).warning("pc_shell_input_cleanup=deferred")
 
-    async def finish_oracle_mesh_dispatch(self, *, dispatch_id, outcome):
-        finished = await super().finish_oracle_mesh_dispatch(dispatch_id=dispatch_id, outcome=outcome)
+    async def finish_oracle_mesh_dispatch(
+        self, *, dispatch_id, outcome, receipt_ref=None, original_message_id=None,
+    ):
+        finished = await super().finish_oracle_mesh_dispatch(
+            dispatch_id=dispatch_id, outcome=outcome,
+            receipt_ref=receipt_ref, original_message_id=original_message_id,
+        )
         if self.shell_inputs is not None:
             row = await self.db.prepare(
                 "SELECT command_text FROM oracle_mesh_dispatch WHERE dispatch_id=? AND state IN ('done','failed')"
