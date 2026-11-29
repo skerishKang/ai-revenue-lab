@@ -115,6 +115,49 @@ def test_lost_input_reply_is_uncertain_and_not_resubmitted(rig, monkeypatch):
     assert sum(op["op"] == "input" for op in rig[2].operations) == 1
 
 
+@pytest.mark.parametrize("tool,fields,operation", [
+    ("pc_shell_start", {"interactive": True}, "start"),
+    ("pc_shell_read", {}, "read"),
+    ("pc_shell_input", {"text": "one line"}, "input"),
+    ("pc_shell_stop", {}, "stop"),
+])
+def test_admin_http_deadline_returns_the_original_session_job(rig, monkeypatch, tool, fields, operation):
+    request, _, helper, _ = rig
+    job = None if tool == "pc_shell_start" else start(rig)["job_id"]
+    args = fields if job is None else {"job_id": job, **fields}
+    read_original = shell._read_original
+
+    async def slow_read(*args, **kwargs):
+        await asyncio.sleep(0.25)
+        return await read_original(*args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(shell, "_read_original", slow_read)
+        request.state = SimpleNamespace(mcp_response_deadline=sessions._NOW() + 0.02)
+        response = call(rig, tool, args)
+    assert response["status"] == "running"
+    session_job = job or response["job_id"]
+    assert response["job_id"] == response["_job_receipt"] == session_job
+    assert [op["op"] for op in helper.operations] == ((["start"] if job else []) + [operation])
+    request.state = SimpleNamespace()
+    result = call(rig, "pc_shell_read", {"job_id": session_job})
+    assert result["ok"] and result["alive"] == (operation != "stop")
+    if operation == "input":
+        assert result["output"].count("one line") == 1
+
+
+def test_pending_capability_check_reports_that_no_input_was_sent(rig):
+    request, history, helper, queue = rig
+    job = start(rig)["job_id"]
+    helper.features.append("secret_mask")
+    request.state = SimpleNamespace(mcp_response_deadline=sessions._NOW() - 1)
+    response = call(rig, "pc_shell_input", {"job_id": job, "text": "sample", "secret": True})
+    assert response["status"] == "running" and response["job_id"] == job
+    assert response["input_sent"] is False and "입력은 전송되지 않았습니다" in response["answer"]
+    assert [op["op"] for op in helper.operations] == ["start", "status"]
+    assert len(history.staged) == 2 and not queue.values and not queue.takes
+
+
 def test_bounds_and_invalid_types_are_rejected():
     job = "dsp_" + "a" * 32
     good = {"job_id": job, "text": "x" * 4000, "wait_ms": 10000, "length": 65536}

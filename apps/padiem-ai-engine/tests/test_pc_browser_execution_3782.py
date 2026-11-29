@@ -99,6 +99,46 @@ def make(pc, tool, *, measured=False):
 
 
 @pytest.mark.asyncio
+async def test_deferred_browser_act_keeps_original_dispatch_identity(scope):
+    pc = BrowserPC()
+    scope["browser_url"] = URL
+    action = {"action": "click", "name": "Continue"}
+    await make(pc, "browser_act")(action)
+    scope.update(unbounded_wait=True, browser_step=0)
+    await make(pc, "browser_act")(action)
+    regular, deferred = [p for p in pc.calls if p["mode"] == "dispatch"]
+    assert deferred.pop("mcp_job_result") is True
+    assert deferred == regular
+
+
+@pytest.mark.asyncio
+async def test_admin_browser_returns_existing_job_when_status_call_is_still_waiting(scope, monkeypatch):
+    from app import pc_mcp_response
+    from app.pc_gateway_action import PcGatewayAction
+
+    class SlowPC(BrowserPC):
+        async def fetch(self, request):
+            if json.loads(request.body)["mode"] == "command_status":
+                await asyncio.Event().wait()
+            return await super().fetch(request)
+
+    monkeypatch.setattr(pc_mcp_response, "MCP_RESPONSE_WAIT_SECONDS", 0.02)
+    scope["unbounded_wait"] = True
+    pc = SlowPC()
+    observation = await asyncio.wait_for(make(pc, "browser_open")({"url": URL}), timeout=1)
+    assert len(pc.rows) == 1 and observation["job_id"] == next(iter(pc.rows))
+    assert observation["status"] == "running" and "browser_url" not in scope
+    tool = "claw.pc.browser_open"
+    action = PcGatewayAction({"version": 1, "source": "mcp", "request_id": "request",
+                              "token_id": "token", "tool_id": tool, "arguments": {"url": URL}})
+    action.decision([])
+    answer = json.loads(action.decision([{"tool_id": tool, "output": observation}])["answer"])
+    assert answer["status"] == "running"
+    assert answer["resume"] == {"tool": "pc_shell_read", "argument": "job_id",
+                                "job_id": observation["job_id"]}
+
+
+@pytest.mark.asyncio
 async def test_open_read_capture_preserves_server_url_and_measures_real_dispatches(scope):
     pc = BrowserPC(pending=25)
     metrics = PcWorkMetricsCollector("pcturn_" + "a" * 64)

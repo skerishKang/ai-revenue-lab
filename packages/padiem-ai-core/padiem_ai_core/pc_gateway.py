@@ -11,6 +11,10 @@ from .web_runtime import normalize_public_url
 from .pc_document_selectors import valid_pdf_selection, valid_xlsx_selection
 
 
+# Leave time for the gateway to record the receipt and return it through the edge.
+# This is an HTTP response window. It is never sent to a PC executor.
+MCP_RESPONSE_WAIT_SECONDS = 70
+
 PC_GATEWAY_TOOLS = {
     # depth (1..3) widens one listing into one bounded deep walk; the value is
     # re-validated at every layer, so only a real integer in range crosses.
@@ -61,7 +65,8 @@ def parse_pc_gateway(value):
         return None
     required = {"version", "source", "token_id", "request_id", "tool_id", "arguments"}
     if (not isinstance(value, Mapping) or not required <= set(value)
-            or set(value) - required - {"approval_id", "search_query", "browser_context", "confirm_writes", "unbounded_wait"}
+            or set(value) - required - {"approval_id", "search_query", "browser_context", "confirm_writes",
+                                        "unbounded_wait", "response_due_ms"}
             or type(value["version"]) is not int or value["version"] != 1
             or value["source"] != "mcp"):
         raise ValueError("Invalid PC gateway provenance")
@@ -69,6 +74,11 @@ def parse_pc_gateway(value):
         raise ValueError("Invalid PC gateway write confirmation policy")
     if "unbounded_wait" in value and type(value["unbounded_wait"]) is not bool:
         raise ValueError("Invalid PC gateway wait policy")
+    if "response_due_ms" in value and (
+        value.get("unbounded_wait") is not True or type(value["response_due_ms"]) is not int
+        or not 0 < value["response_due_ms"] < 2**53
+    ):
+        raise ValueError("Invalid PC gateway response deadline")
     for key in ("token_id", "request_id", "approval_id"):
         if key in value and (not isinstance(value[key], str) or not _ID.fullmatch(value[key])):
             raise ValueError("Invalid PC gateway reference")

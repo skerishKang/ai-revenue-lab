@@ -211,7 +211,7 @@ async def dispatch_mcp_tool(request, principal, tool_name, arguments, *, approva
             # the one-use delivery store, and an uncertain input is not retried.
             outcome = {"status": "unavailable", "code": "pc_session_input_uncertain",
                        "answer": "입력 결과를 확인하지 못했습니다. 출력을 읽어 상태를 확인해 주세요."}
-        elif browser:
+        elif browser or (tool_name == "pc_shell_read" and outcome.get("confirmation_kind") == "conversation"):
             outcome = {**outcome, "confirmation_kind": "conversation",
                        "confirmation_instructions": "PADIEM의 해당 대화에서 질문에 답해 주세요. 답변은 새 요청으로 처리됩니다."}
         else:
