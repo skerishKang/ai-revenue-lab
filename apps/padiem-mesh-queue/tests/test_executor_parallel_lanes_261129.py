@@ -7,9 +7,12 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timedelta, timezone
+import hashlib
 import sqlite3
 from pathlib import Path
 import sys
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 CHAT = ROOT.parents[1] / "apps" / "padiem-chat"
@@ -17,6 +20,7 @@ sys.path.insert(0, str(CHAT))
 sys.path.insert(0, str(ROOT))
 
 from app.d1_sqlite import SqliteD1  # noqa: E402
+from app.history import D1HistoryStore  # noqa: E402
 from background_history import MAX_ACTIVE_PER_DEVICE, QueueHistoryStore  # noqa: E402
 from schema import apply  # noqa: E402
 
@@ -25,15 +29,15 @@ def _iso(moment):
     return moment.isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
-def _store():
+def _store(store_class=QueueHistoryStore, **options):
     db = sqlite3.connect(":memory:", isolation_level=None)
     db.row_factory = sqlite3.Row
     apply(db)
-    return db, QueueHistoryStore(SqliteD1(db))
+    return db, store_class(SqliteD1(db), **options)
 
 
 def _stage(db, number, *, device="device-a", node="node-a", kind="command",
-           read_only=False, seconds_ago=0, ttl_seconds=60):
+           read_only=False, seconds_ago=0, ttl_seconds=60, command_text='echo sample'):
     created = datetime.now(timezone.utc) - timedelta(seconds=seconds_ago)
     expires = created + timedelta(seconds=ttl_seconds)
     dispatch_id = "dsp_" + format(number, "032x")
@@ -47,7 +51,7 @@ def _stage(db, number, *, device="device-a", node="node-a", kind="command",
          "tool-" + str(number), "req-" + str(number), "rev-" + str(number),
          "evid-" + str(number), "fingerprint-" + str(number),
          "acct-a", "ws-a", device, "bind-a", node, "C:", "file.txt",
-         "C:/file.txt", kind, "echo sample" if kind == "command" else None,
+         "C:/file.txt", kind, command_text if kind == "command" else None,
          "pending", _iso(expires), _iso(created), int(read_only)),
     )
     return dispatch_id
@@ -56,11 +60,9 @@ def _stage(db, number, *, device="device-a", node="node-a", kind="command",
 def test_read_only_claim_is_first_while_long_commands_hold_the_lane():
     db, store = _store()
     try:
-        for number in range(1, 7):
-            job = _stage(db, number, device="long-pc", node="node-long",
-                         kind="command")
-            assert asyncio.run(store.claim_oracle_mesh_dispatch(
-                dispatch_id=job, nonce_sha256="active-" + str(number)))
+        job = _stage(db, 1, device="long-pc", node="node-long", kind="command")
+        assert asyncio.run(store.claim_oracle_mesh_dispatch(
+            dispatch_id=job, nonce_sha256="active-command"))
         old = _stage(db, 7, device="other-pc", node="node-other", kind="command")
         read = _stage(db, 8, device="long-pc", node="node-long",
                       kind="command", read_only=True)
@@ -105,7 +107,8 @@ def test_eight_live_claims_per_device_leave_capacity_for_other_devices():
     db, store = _store()
     try:
         for number in range(1, MAX_ACTIVE_PER_DEVICE + 1):
-            job = _stage(db, number, device="busy-pc", node="busy-node", kind="command")
+            job = _stage(db, number, device="busy-pc", node="busy-node",
+                         kind="read", read_only=True)
             assert asyncio.run(store.claim_oracle_mesh_dispatch(
                 dispatch_id=job, nonce_sha256="active-" + str(number)))
         queued = _stage(db, 100, device="busy-pc", node="busy-node", kind="read")
@@ -120,5 +123,110 @@ def test_eight_live_claims_per_device_leave_capacity_for_other_devices():
                    "WHERE dispatch_id=?", ("dsp_" + format(1, "032x"),))
         assert asyncio.run(store.claim_oracle_mesh_dispatch(
             dispatch_id=queued, nonce_sha256="capacity-freed"))
+    finally:
+        db.close()
+
+
+class _Originals(dict):
+    def put(self, key, data, **_metadata):
+        self[key] = data
+
+
+@pytest.mark.parametrize("store_class", [QueueHistoryStore, D1HistoryStore])
+def test_three_overlapping_shell_requests_execute_and_return_each_output(store_class):
+    db, store = _store(store_class, full_context_bucket=_Originals())
+    expected = (b"par-A", b"par-B", b"par-C")
+    starts = [asyncio.Event() for _ in expected]
+    releases = [asyncio.Event() for _ in expected]
+    turns = [asyncio.Event() for _ in expected]
+    running = set()
+    jobs = [
+        _stage(db, index, seconds_ago=100 - index, command_text=output.decode())
+        for index, output in enumerate(expected)
+    ]
+    if store_class is QueueHistoryStore:
+        db.executemany(
+            "INSERT INTO queue_background_dispatch (dispatch_id, background) VALUES (?, 1)",
+            [(job,) for job in jobs],
+        )
+
+    async def worker(index):
+        await turns[index].wait()
+        pending = await store.oldest_pending_oracle_mesh_dispatch()
+        job = jobs[index]
+        assert pending["dispatch_id"] == job
+        nonce = f"claim-{index}"
+        assert await store.claim_oracle_mesh_dispatch(
+            dispatch_id=job, nonce_sha256=hashlib.sha256(nonce.encode()).hexdigest(),
+        )
+
+        # A child waits for input so the two other workers have a real window
+        # to poll and try to claim while this command is still executing.
+        assert not running
+        running.add(job)
+        child = await asyncio.create_subprocess_exec(
+            sys.executable, "-c", "import sys; input(); print(sys.argv[1], end='')",
+            pending["command_text"], stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+        )
+        starts[index].set()
+        try:
+            await releases[index].wait()
+            output, _ = await child.communicate(b"finish\n")
+            assert child.returncode == 0
+        finally:
+            if child.returncode is None:
+                child.kill()
+                await child.wait()
+            running.remove(job)
+
+        result = await store.consume_oracle_mesh_dispatch(
+            dispatch_id=job, nonce=nonce, node_ref="node-a",
+        )
+        assert result["claim"] == "first"
+        digest = hashlib.sha256(output).hexdigest()
+        assert await store.record_oracle_mesh_first_result(
+            dispatch_id=job, content_sha256=digest, content_bytes=len(output),
+            termination="exited", exit_code=0,
+        )
+        scope = dict(user_id="owner-a", dispatch_id=job, conversation_id="chat_" + "a" * 32,
+                     message_id="msg_" + format(index, "032x"))
+        await store.store_oracle_mesh_command_result(
+            **scope, raw=output.decode(), expected_sha256=digest, expected_bytes=len(output),
+        )
+        assert await store.finish_oracle_mesh_dispatch(dispatch_id=job, outcome="done")
+        return (await store.read_oracle_mesh_original(**scope))[0]
+
+    async def run():
+        async with asyncio.TaskGroup() as group:
+            workers = [group.create_task(worker(index)) for index in range(len(jobs))]
+            for index, job in enumerate(jobs):
+                turns[index].set()
+                await asyncio.wait_for(starts[index].wait(), timeout=10)
+                assert running == {job}
+                later_jobs = jobs[index + 1:]
+                if later_jobs:
+                    competing_polls = await asyncio.gather(*(
+                        store.oldest_pending_oracle_mesh_dispatch() for _ in later_jobs
+                    ))
+                    assert competing_polls == [None] * len(later_jobs)
+                    competing_claims = await asyncio.gather(*(
+                        store.claim_oracle_mesh_dispatch(
+                            dispatch_id=later_job, nonce_sha256="competing-claim",
+                        ) for later_job in later_jobs
+                    ))
+                    assert competing_claims == [False] * len(later_jobs)
+                    for later_job in later_jobs:
+                        row = db.execute(
+                            "SELECT state, nonce_sha256 FROM oracle_mesh_dispatch WHERE dispatch_id=?",
+                            (later_job,),
+                        ).fetchone()
+                        assert tuple(row) == ("pending", None)
+                releases[index].set()
+                await workers[index]
+        assert tuple(worker.result() for worker in workers) == expected
+
+    try:
+        asyncio.run(run())
     finally:
         db.close()

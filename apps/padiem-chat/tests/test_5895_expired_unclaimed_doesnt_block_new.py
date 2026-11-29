@@ -33,7 +33,7 @@ def _nonce(label: str) -> str:
     return hashlib.sha256(label.encode("utf-8")).hexdigest()
 
 
-def _staged(store, run_id: str) -> str:
+def _staged(store, run_id: str, **dispatch_overrides) -> str:
     """One pending dispatch of its own run, exactly as the lane stages it."""
 
     asyncio.run(store.record_claw_run(
@@ -42,7 +42,7 @@ def _staged(store, run_id: str) -> str:
         workspace_id="ws-1",
     ))
     row = asyncio.run(store.create_oracle_mesh_dispatch(
-        **_dispatch_kwargs(run_id=run_id)
+        **_dispatch_kwargs(run_id=run_id, **dispatch_overrides)
     ))
     return row["dispatch_id"]
 
@@ -156,7 +156,7 @@ def test_a_result_landing_after_the_dispatch_ttl_is_still_accepted(tmp_path):
 
     store, _bucket = fixture(tmp_path)
     late = _staged(store, "run-late-result")
-    other = _staged(store, "run-foreign-nonce")
+    other = _staged(store, "run-foreign-nonce", device_id="other-dev", node_ref="other-node")
 
     # Two executors hold their claims; then both rows run past their TTL and
     # their lease — a run that kept renewing (#5997) and finished late.

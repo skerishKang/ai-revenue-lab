@@ -82,6 +82,15 @@ ORACLE_MESH_UNREDELIVERABLE_SQL = (
     "OR COALESCE(termination,'')='cancelled')"
 )
 
+#: Used inside the active-claim aggregate by both stores. MeshCentral's
+#: runcommand console drops overlapping commands for the same PC. The
+#: server's read-only operations keep their existing parallel admission.
+ORACLE_MESH_COMMAND_SLOT_SQL = (
+    "(candidate.kind<>'command' OR COALESCE(candidate.read_only,0)=1 "
+    "OR COUNT(CASE WHEN active.kind='command' AND COALESCE(active.read_only,0)=0 "
+    "THEN 1 END)=0)"
+)
+
 
 #: The run actions that are a confirmation card: staged as ``waiting_approval``
 #: and taken exactly once by ``consume_pc_command_confirmation`` (#7566, #7561).

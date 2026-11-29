@@ -128,7 +128,7 @@ async def _append_with_reason(store, **fields):
     return appended, last_append_reason()
 
 
-def test_an_already_completed_multi_command_run_names_its_guard():
+def test_a_late_command_result_is_stored_without_reopening_the_run():
     connection = _database()
     store = D1HistoryStore(_Sqlite(connection))
     _stage(store, connection, action="pc_files_query", run_id=MULTI_RUN)
@@ -140,8 +140,13 @@ def test_an_already_completed_multi_command_run_names_its_guard():
         content=DIRS_TEXT, status="completed", command_scope="cmd_" + "3" * 12,
     ))
 
-    assert appended is False
-    assert reason == APPEND_REASON_ALREADY_COMPLETED == "already_completed"
+    assert (appended, reason) == (True, APPEND_REASON_STORED)
+    run = asyncio.run(store.get_claw_run(OWNER, MULTI_RUN))
+    assert run["status"] == "completed"
+    rows = connection.execute(
+        "SELECT content FROM messages WHERE id=?", ("msg_ltr_" + "2" * 40,),
+    ).fetchall()
+    assert [row[0] for row in rows] == [DIRS_TEXT]
     connection.close()
 
 

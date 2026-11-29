@@ -362,11 +362,12 @@ def _result_body(dispatch_id: str, nonce: str, text: str, **overrides) -> dict:
 
 
 def _stage_and_claim(store, call_ref: str, *, suffix: str, command: str,
-                      nonce: str) -> str:
+                      nonce: str, read_only: bool = False) -> str:
     """Stage one trusted tool call and hand it to the executor."""
 
     staged = asyncio.run(store.create_oracle_mesh_dispatch(
         **_dispatch_arguments(call_ref, suffix=suffix, command=command),
+        read_only=read_only,
     ))
     claimed = asyncio.run(store.claim_oracle_mesh_dispatch(
         dispatch_id=staged["dispatch_id"],
@@ -387,11 +388,11 @@ def test_the_real_result_route_stores_both_commands_of_one_run(monkeypatch):
         read_nonce = "nonce-read-5015"
         list_dispatch = _stage_and_claim(
             store, LIST_CALL, suffix="list",
-            command="Get-ChildItem -LiteralPath .", nonce=list_nonce,
+            command="Get-ChildItem -LiteralPath .", nonce=list_nonce, read_only=True,
         )
         read_dispatch = _stage_and_claim(
             store, READ_CALL, suffix="read",
-            command="Get-Content -LiteralPath notes.txt", nonce=read_nonce,
+            command="Get-Content -LiteralPath notes.txt", nonce=read_nonce, read_only=True,
         )
 
         status, body, _ = _call(routes.oracle_mesh_read_result,

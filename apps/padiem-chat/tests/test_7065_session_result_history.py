@@ -105,7 +105,7 @@ def test_status_public_history_drops_protocol_metadata_and_other_sessions():
     assert "secret_mask" not in public and '"v":' not in public and "f" * 32 not in public
 
 
-def test_ordinary_command_keeps_its_existing_original_storage_boundary(monkeypatch):
+def test_ordinary_command_preserves_original_above_the_old_storage_boundary(monkeypatch):
     from test_4139_mesh_command import _dispatch, _submit, setup_auth
     setup_auth(monkeypatch)
     state = _state()
@@ -114,5 +114,6 @@ def test_ordinary_command_keeps_its_existing_original_storage_boundary(monkeypat
     output = b"x" * 65537
     status, reply, _ = _submit(state, row, termination="exited", exit_code=0, body=output)
     assert status == 200, reply
-    assert row["dispatch_id"] not in state.history_store.originals
+    assert state.history_store.originals[row["dispatch_id"]] == output
+    assert row["result_sha256"] == hashlib.sha256(output).hexdigest()
     assert "명령:" in state.history_store.appended[0]["content"]
