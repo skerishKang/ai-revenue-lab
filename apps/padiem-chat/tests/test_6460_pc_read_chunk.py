@@ -109,10 +109,10 @@ def test_bad_shapes_are_refused_before_a_command_exists():
         pc_read_chunk_command(root="", relative="a.txt", offset=0, length=10)
 
 
-def test_a_range_read_is_the_existing_read_authority():
+def test_range_reads_require_the_range_operation():
     assert "read_chunk" in routes._PC_FILES_OPS
-    assert routes._pc_files_claim_op("read_chunk", None) == "read"
-    assert routes._pc_files_claim_op("read_chunk", "content") == "read"
+    assert routes._pc_files_claim_op("read_chunk", None) == "read_chunk"
+    assert routes._pc_files_claim_op("read_chunk", "content") == "read_chunk"
 
 
 def _run(script: str, tmp_path: Path) -> dict:
@@ -124,6 +124,21 @@ def _run(script: str, tmp_path: Path) -> dict:
     )
     assert run.returncode == 0, run.stderr.decode("utf-8", "replace")[:400]
     return json.loads(run.stdout.decode("utf-8"))
+
+
+@pytest.mark.skipif(not POWERSHELL, reason="the range script runs on the PC's PowerShell")
+@pytest.mark.parametrize("data, offset, length, expected, next_offset", [
+    (b"abcdEFG", 1, 2, "bc", 3),
+    ("a\U0001f499end".encode("utf-8"), 0, 2, "a\U0001f499", 5),
+], ids=["ascii", "utf8-crosses-end"])
+def test_byte_lookahead_only_finishes_a_character_in_the_requested_range(
+    tmp_path, data, offset, length, expected, next_offset,
+):
+    (tmp_path / "sample.txt").write_bytes(data)
+    result = _run(pc_read_chunk_command(root=tmp_path.as_posix(), relative="sample.txt",
+                                        offset=offset, length=length), tmp_path)
+    assert result["ok"] is True and result["text"] == expected
+    assert result["next_offset"] == next_offset and result["eof"] is False
 
 
 def _utf8_sample(size: int) -> bytes:

@@ -109,7 +109,10 @@ def test_a_utf8_bom_is_a_signature_not_the_first_character(tmp_path):
     assert "가" in first["text"]
     # The three signature bytes are consumed, so the next range continues on
     # a character boundary.
-    assert first["next_offset"] >= 3
+    assert first["next_offset"] == 9
+    next_page = _run(_command(tmp_path, "utf8.txt", offset=first["next_offset"], length=9), tmp_path)
+    assert first["text"] + next_page["text"] == data.decode("utf-8-sig")
+    assert next_page["next_offset"] == len(data) and next_page["eof"] is True
 
 
 @pytest.mark.skipif(not POWERSHELL, reason="the range script runs on the PC's PowerShell")

@@ -250,7 +250,8 @@ def _text_lines() -> list[str]:
         "$cut=0",
         "if($n -ge 0){",
         "  $i=0",
-        "  while($i -lt $n){",
+        # The lookahead can finish a character that started inside the page.
+        "  while($i -lt $n -and ($start+$i) -lt $length){",
         "    $b=$buf[$start+$i]",
         "    $need=1",
         "    if(($b -band 0xE0) -eq 0xC0){ $need=2 }",
@@ -267,7 +268,7 @@ def _text_lines() -> list[str]:
         "}",
         "$text=[Text.Encoding]::UTF8.GetString($buf,$start,$cut)",
         # The UTF-8 BOM is a signature, not the file's first character.
-        "if($offset -eq 0 -and $bom -eq 3 -and $text.Length -gt 0 -and $text[0] -eq [char]0xFEFF){ $text=$text.Substring(1); $start=$start+3 }",
+        "if($offset -eq 0 -and $bom -eq 3 -and $text.Length -gt 0 -and $text[0] -eq [char]0xFEFF){ $text=$text.Substring(1) }",
         "$next=$offset+$start+$cut",
         "$eof=($next -ge $size)",
         "if($text.IndexOf([char]0) -ge 0){",
