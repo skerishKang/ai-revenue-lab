@@ -31,6 +31,7 @@ EXCEPTIONS = {
     "locale.js": 1217,                 # 1117 + 100
     "message-lifecycle.js": 1325,      # 1225 + 100
     "product-capabilities.js": 2318,   # 2218 + 100
+    "pc-pairing-card.js": 1007,       # #9057 대표 승인: 화면 수리 우선, 추후 #7216 리팩터링
     "util-pdfmd.js": 1399,             # 1299 + 100
 }
 
