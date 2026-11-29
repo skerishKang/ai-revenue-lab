@@ -49,7 +49,7 @@
   전체 경로로 되돌아간다.
 - `b62_host_pytest_overlap_4070.sh`는 모르는 scope를 `full`로 취급한다.
 - 기존과 동일하게 동일 HEAD 재사용은 COM2 정책 검사에서 이미 구현되어 있다
-  (PR #5351, `COM2 PR Auto Sandbox`).
+  (PR #5351, `PR Full Policy Check (after Policy Guard)`).
 
 ## 근거 테스트
 

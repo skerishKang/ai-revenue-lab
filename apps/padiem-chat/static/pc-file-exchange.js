@@ -478,7 +478,12 @@
     button.type = "button";
     button.dataset.name = item.name;
     button.dataset.kind = item.kind;
-    button.append(element("span", "pc-exchange-mark", item.kind === "folder" ? "▸" : "•"));
+    const selected = item.kind === "file" && state.selection && pathOf(state.selection) === pathOf(item);
+    if (item.kind === "file") button.setAttribute("aria-pressed", selected ? "true" : "false");
+    const marker = element("span", "pc-exchange-mark",
+      item.kind === "folder" ? "📁" : selected ? "✓ 📄" : "📄");
+    marker.setAttribute("aria-hidden", "true");
+    button.append(marker);
     button.append(element("span", "pc-exchange-name", item.name));
     if (item.kind === "file" && Number.isFinite(item.size_bytes)) {
       button.append(element("span", "pc-exchange-size", Math.max(1, Math.round(item.size_bytes / 1024)) + " KB"));
@@ -554,7 +559,7 @@
     nodes.more.textContent = remaining === null || remaining === 0
       ? copy("pc-exchange-more")
       : copy("pc-exchange-more-remaining", { count: remaining });
-    nodes.folderLabel.textContent = state.folderName || copy("pc-exchange-contents");
+    nodes.folderLabel.textContent = state.path === "." ? copy("pc-exchange-contents") : state.path;
     // Every path change lands here: the root disables 이전 폴더, any folder
     // inside re-arms it — in save mode too.
     nodes.back.disabled = state.path === ".";
@@ -562,7 +567,8 @@
       nodes.pick.hidden = false;
       return;
     }
-    nodes.pick.hidden = !(state.selection && state.selection.kind === "file");
+    nodes.pick.hidden = false;
+    nodes.pick.disabled = !(state.selection && state.selection.kind === "file");
     nodes.pick.textContent = state.selection
       ? copy("pc-exchange-open-file", { name: state.selection.name })
       : copy("pc-exchange-open-file", { name: "" });
@@ -682,7 +688,8 @@
     stop.hidden = true;
     const pick = element("button", "pc-exchange-pick", copy("pc-exchange-open-file", { name: "" }));
     pick.type = "button";
-    pick.hidden = true;
+    pick.hidden = mode === "save";
+    pick.disabled = mode !== "save";
     footer.append(cancel, stop, pick);
 
     dialog.append(heading, note, pcs, tools, scope, folderLabel, list, more, searchAll,
