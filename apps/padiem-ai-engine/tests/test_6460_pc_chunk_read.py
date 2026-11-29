@@ -28,7 +28,7 @@ from app.claw_pc_query_step_driver import (
     pc_chunk_bytes,
 )
 from padiem_ai_core.agent_runtime import AgentStepContext
-from padiem_ai_core.tool_runtime import ToolInvocation
+from padiem_ai_core.tool_runtime import ToolHandlerError, ToolInvocation
 
 RUN_ID = "run_6460_chunk"
 SUBJECT = "sub_" + "7" * 32
@@ -188,6 +188,14 @@ def test_malformed_answers_are_refused():
     for answer in cases:
         with pytest.raises(Exception):
             _pc_chunk_projection(answer, offset=0, length=9)
+
+
+@pytest.mark.parametrize("unit", ["bytes", "chars"])
+def test_a_nonterminal_chunk_must_advance_its_cursor(unit):
+    output = chunk_answer(unit=unit, text="", offset=9, next_offset=9, size=10)
+    with pytest.raises(ToolHandlerError) as rejected:
+        _pc_chunk_projection(output, offset=9, length=4)
+    assert rejected.value.code == "pc_chunk_output_invalid"
 
 
 def test_an_error_code_becomes_a_bounded_stage():

@@ -936,6 +936,7 @@ class OrchestrationEngineService:
              ("delete_file", "claw.pc.delete_file")): "files_write",
             # #48: keep edit bound to its own scope through driver attach.
             (("edit_file", "claw.pc.edit_file"),): "files_edit",
+            (("read_chunk", "claw.pc.read_file_chunk"),): "files_chunk",
             # #7603: creating one folder is the same write authority.
             (("mkdir", "claw.pc.mkdir"),): "files_write",
             (("browser_open", "claw.pc.browser_open"),
@@ -962,9 +963,11 @@ class OrchestrationEngineService:
             # The admitted plan fixes the ceiling even when the owner has no
             # explicit device hint. This internal marker is never a target or
             # a grant; owner resolution still uses the original request.
-            tool_arguments = {ceiling: dict(
-                (tool_arguments or {}).get(ceiling, {}),
-            )}
+            hints = tool_arguments or {}
+            hint = hints.get(ceiling)
+            if hint is None and ceiling == "files_chunk":
+                hint = hints.get(shape[0][0])  # Also accepted under the canonical step ID.
+            tool_arguments = {ceiling: dict(hint or {})}
             # The scope's own tool set, not the plan's literal steps: a scope
             # may offer a second step over the same authority (a name search
             # beside a listing, #6460), and the plan shape already fixed which

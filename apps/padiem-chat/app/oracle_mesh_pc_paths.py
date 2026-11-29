@@ -219,10 +219,6 @@ def _pc_files_claim_op(op: Any, search_mode: Any) -> str | None:
     checked against ``search_name`` or ``search_content`` rather than the one
     wire-level word both tools share.
     """
-    if op == "read_chunk":
-        # A range read is the same read authority as read_file; the file is
-        # never sent whole, and the claim's `read` already covers it.
-        return "read"
     if op != "search":
         return op if op in _PC_FILES_OPS else None
     mode = pc_search_mode(search_mode)

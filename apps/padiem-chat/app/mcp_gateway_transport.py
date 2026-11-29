@@ -326,21 +326,20 @@ def validate_tool_arguments(name, arguments, *, user_mode_enabled: bool | None =
         if names == {"job_id"}:
             job_id = arguments.get("job_id")
             return isinstance(job_id, str) and _PC_FILE_JOB_ID.fullmatch(job_id) is not None
-        if name == "pc_list":
-            target_keys = {"path", "offset", "depth"}
-        elif name == "pc_search":
-            target_keys = {"path", "query", "recursive", "cursor", "page_size"}
-        else:
-            target_keys = {"path", "offset", "length"}
         if not names:
             return name == "pc_list"
-        if "path" not in names or not names <= target_keys:
-            return False
-        if name == "pc_search" and "query" not in names:
-            return False
-        depth = arguments.get("depth", 1)
-        if (name == "pc_list" and type(depth) is int and depth > 1
-                and arguments.get("offset", 0) != 0):
+        if name == "pc_read":
+            if names not in ({"path"}, {"path", "offset", "length"},
+                             {"path", "start_line", "line_count"},
+                             {"path", "page", "page_count"}, {"path", "sheet", "range"}):
+                return False
+        elif name == "pc_list":
+            if not {"path"} <= names <= {"path", "offset", "depth"}:
+                return False
+            depth = arguments.get("depth", 1)
+            if type(depth) is int and depth > 1 and arguments.get("offset", 0) != 0:
+                return False
+        elif not {"path", "query"} <= names <= {"path", "query", "recursive", "cursor", "page_size"}:
             return False
     valid = True
     for key, schema in properties.items():

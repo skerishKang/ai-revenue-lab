@@ -296,7 +296,12 @@ async def _engine_pc_files_call(
     if kind == "read" and output.startswith(PC_IMAGE_ENVELOPE_PREFIX):
         output, image_block = _pc_image_projection(output, limits=tool_limits)
     output_ref = None
-    if len(output) > 4096 or requested_mode == "job_output":
+    call_ref = dispatch.get("tool_request_ref")
+    # A range is already one bounded, verified page. Its JSON must arrive
+    # intact for the Engine to check the selector, content and continuation.
+    range_result = (kind == "command" and isinstance(call_ref, str)
+                    and call_ref.startswith(payload["run_id"] + ":read_file_chunk:"))
+    if requested_mode == "job_output" or (len(output) > 4096 and not range_result):
         public_output, output_error = await _engine_pc_public_output(
             history_store, payload=payload, uid=uid, dispatch=dispatch,
             output=output, device_id=device_id, force=True,
@@ -399,13 +404,10 @@ async def _engine_pc_files_call_dispatch(
         op = payload.get("op")
         if op not in _PC_FILES_OPS:
             return _error(422, "oracle_mesh_file_op_invalid"), {}
-        search_mode = None
-        claim_op = op
-        if op == "search":
-            search_mode = pc_search_mode(payload.get("search_mode"))
-            claim_op = _pc_files_claim_op(op, search_mode)
-            if claim_op is None:
-                return _error(422, "oracle_mesh_file_search_invalid"), {}
+        search_mode = pc_search_mode(payload.get("search_mode")) if op == "search" else None
+        claim_op = _pc_files_claim_op(op, search_mode)
+        if claim_op is None:
+            return _error(422, "oracle_mesh_file_search_invalid"), {}
         # The independently signed ceiling is enforced before either dispatch
         # constructor. The existing owner/path/size/idempotency checks follow.
         if scope_claim is not None and claim_op not in scope_claim["ops"]:
