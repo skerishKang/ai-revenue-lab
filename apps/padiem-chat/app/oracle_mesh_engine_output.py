@@ -1,11 +1,13 @@
 """Engine result lookup and image projection."""
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from typing import Any
 from starlette.responses import JSONResponse
-from .history import HistoryForbidden
+from .history import HistoryForbidden, validate_conversation_id
+from .claw_local_task_result_projection import result_message_id
 from .oracle_mesh_http import _error, _response
 from .oracle_mesh_pc_paths import _PC_FILES_SAFE_REF
 from padiem_ai_core.pc_tool_limits import (
@@ -26,26 +28,83 @@ async def _engine_pc_public_output(history_store: Any, *, payload: dict, uid: st
     if not callable(store):
         return None, _error(503, "pc_output_store_unavailable")
     try:
-        if device_id is None:
-            # Legacy drive status/result requests contain no device. Read the
-            # pinned row's device, never guess the owner's current/default PC.
-            reader = getattr(history_store, "get_pc_output_dispatch_for_owner", None)
-            if not callable(reader):
-                raise ValueError("output dispatch authority unavailable")
-            owned = await reader(user_id=uid, dispatch_id=dispatch["dispatch_id"])
-            if not isinstance(owned, dict) or owned.get("run_id") != payload["run_id"]:
-                raise ValueError("output dispatch unavailable")
-            device_id = owned.get("device_id")
-        if not isinstance(device_id, str) or not device_id:
-            raise ValueError("output device unavailable")
+        device_id = await _output_device(history_store, uid=uid, dispatch=dispatch, device_id=device_id,
+                                         run_id=payload["run_id"])
         ref = await store(user_id=uid, subject_id=payload["subject_id"], run_id=payload["run_id"],
                           device_id=device_id, dispatch_id=dispatch["dispatch_id"], content=output)
-        if not isinstance(ref, dict) or not isinstance(ref.get("handle"), str):
-            raise ValueError("output reference unavailable")
-        preview = ref.get("head", "") + ("\n...\n" if ref.get("truncated") else "") + ref.get("tail", "")
+        preview = _output_preview(ref)
         return {"output": preview, "output_ref": ref}, None
     except Exception:
         return None, _error(503, "pc_output_store_unavailable")
+
+
+async def _output_device(history_store, *, uid, dispatch, device_id, run_id):
+    if device_id is None:
+        owned = await history_store.get_pc_output_dispatch_for_owner(
+            user_id=uid, dispatch_id=dispatch["dispatch_id"])
+        if not isinstance(owned, dict) or owned.get("run_id") != run_id:
+            raise ValueError("output dispatch unavailable")
+        device_id = owned.get("device_id")
+    if not isinstance(device_id, str) or not device_id:
+        raise ValueError("output device unavailable")
+    return device_id
+
+
+def _output_preview(ref):
+    if not isinstance(ref, dict) or not isinstance(ref.get("handle"), str):
+        raise ValueError("output reference unavailable")
+    return ref.get("head", "") + ("\n...\n" if ref.get("truncated") else "") + ref.get("tail", "")
+
+
+async def _engine_pc_result_body(history, *, uid, payload, dispatch, run, device_id, mode, limits):
+    call_ref = dispatch.get("tool_request_ref")
+    is_command = dispatch["kind"] == "command"
+    range_result = (is_command and isinstance(call_ref, str)
+                    and call_ref.startswith(payload["run_id"] + ":read_file_chunk:"))
+    force_handle = mode == "job_output"
+    cid = validate_conversation_id((run or {}).get("conversation_id"))
+    if not cid:
+        return None, _error(404, "oracle_mesh_run_unavailable")
+    try:
+        message_id = result_message_id(conversation_id=cid, command_id=dispatch["command_id"],
+                                       revision_ref=dispatch["revision_ref"])
+        reference = getattr(history, "reference_pc_original", None)
+        size = dispatch.get("result_bytes")
+        if (callable(reference) and is_command and not range_result and type(size) is int
+                and (size > 4096 or force_handle)):
+            target = await _output_device(history, uid=uid, dispatch=dispatch, device_id=device_id,
+                                          run_id=payload["run_id"])
+            ref = await reference(user_id=uid, subject_id=payload["subject_id"], run_id=payload["run_id"],
+                                  device_id=target, dispatch=dispatch, conversation_id=cid,
+                                  message_id=message_id)
+            return {"output": _output_preview(ref), "output_ref": ref, "content_bytes": size,
+                    "content_sha256": dispatch["result_sha256"], "image": None}, None
+        stored = await history.read_oracle_mesh_original(
+            user_id=uid, dispatch_id=dispatch["dispatch_id"], conversation_id=cid, message_id=message_id)
+        if stored is None:
+            return None, _error(404, "oracle_mesh_original_unavailable")
+        content, digest = stored
+        if (not isinstance(content, bytes) or hashlib.sha256(content).hexdigest() != digest
+                or digest != dispatch.get("result_sha256")):
+            raise ValueError("invalid stored original")
+        output = content.decode("utf-8")
+    except Exception:
+        return None, _error(503, "oracle_mesh_original_unavailable")
+    image = None
+    if dispatch["kind"] == "read" and output.startswith(PC_IMAGE_ENVELOPE_PREFIX):
+        output, image = _pc_image_projection(output, limits=limits)
+    body = {"output": output}
+    if force_handle or (len(output) > 4096 and not range_result):
+        body, error = await _engine_pc_public_output(
+            history, payload=payload, uid=uid, dispatch=dispatch, output=output,
+            device_id=device_id, force=True,
+        )
+        if error is not None:
+            return None, error
+    if image is not None and "output_ref" not in body:
+        projected = output.encode("utf-8")
+        digest, content = hashlib.sha256(projected).hexdigest(), projected
+    return {**body, "image": image, "content_sha256": digest, "content_bytes": len(content)}, None
 
 
 def _engine_pc_job_response(response: JSONResponse, mode: str) -> JSONResponse:

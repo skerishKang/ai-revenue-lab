@@ -16,6 +16,9 @@ from collections.abc import Mapping
 from padiem_ai_core.pc_shell_input import valid_shell_input_text
 from padiem_ai_core.pc_tool_limits import MEMBER_LIMITS, PcToolLimits
 
+from .mcp_pc_session_output import read_session_original
+from .mcp_pc_session_receipt import has_session_input, session_input_receipt, valid_input_retry_key
+
 PC_SHELL_INPUT_TOOL_NAME = "pc_shell_input"
 MAX_INPUT_CHARS = MEMBER_LIMITS.shell_input_max_chars
 # Read window accepted by the v1 PC helper protocol.
@@ -42,6 +45,8 @@ PC_SHELL_INPUT_PROPERTIES = {
     "secret": {"type": "boolean", "default": False,
                "description": "비밀 입력입니다. 도우미가 출력 가리기를 지원할 때만 전달합니다."},
     "offset": _OFFSET, "length": _LENGTH, "wait_ms": _WAIT,
+    "retry_key": {"type": "string", "pattern": "^[A-Za-z0-9._:-]{1,128}$",
+                  "description": "입력 요청의 고유 키입니다. 응답을 받지 못하면 job_id와 같은 키로 결과를 조회하세요."},
     "device": {"type": "string", "maxLength": 128},
 }
 
@@ -136,10 +141,17 @@ def validate_pc_session_input_arguments(arguments, *, limits: PcToolLimits = MEM
     from .mcp_gateway_shell import _valid_job_id
     if not isinstance(arguments, Mapping) or not set(arguments) <= set(PC_SHELL_INPUT_PROPERTIES):
         return False
+    retry_key = arguments.get("retry_key")
+    if "retry_key" in arguments and not valid_input_retry_key(retry_key):
+        return False
+    if not has_session_input(arguments):
+        return (retry_key is not None and _valid_job_id(arguments.get("job_id"))
+                and set(arguments) <= {"job_id", "device", "retry_key"}
+                and ("device" not in arguments or isinstance(arguments["device"], str)))
     text, key = arguments.get("text"), arguments.get("key")
     if "text" in arguments and not valid_shell_input_text(text, max_chars=limits.shell_input_max_chars):
         return False
-    return (_valid_job_id(arguments.get("job_id")) and ("text" in arguments or key is not None)
+    return (_valid_job_id(arguments.get("job_id"))
             and not (text == "" and arguments.get("enter", True) is False and key is None)
             and (key is None or isinstance(key, str) and key in _KEYS)
             and type(arguments.get("enter", True)) is bool
@@ -371,18 +383,20 @@ def project_session_reply(body, *, op, session_id):
 
 async def _roundtrip(request, *, identity, session, workspace_id, operation,
                      original_job=None, cwd=None, marker=None,
-                     conversation_id=None, history_text=None, record_user_turn=True):
+                     conversation_id=None, history_text=None, record_user_turn=True, input_receipt=None):
     from . import mcp_gateway_shell as shell
     from .oracle_mesh_read_return_routes import dispatch_oracle_mesh_command_intent
     from .mcp_gateway_execution import _new_lane_run_id
     history = request.app.state.history_store
-    run_id = _new_lane_run_id()
+    run_id = input_receipt.run_id if input_receipt is not None else _new_lane_run_id()
     if record_user_turn:
         conversation_id = await history.record_chat_pc_drive_run(
             user_id=identity["user_id"], run_id=run_id, workspace_id=workspace_id,
             user_text=history_text if history_text is not None else "PC 세션 요청: " + operation["op"],
             conversation_id=conversation_id,
-            action="pc_session" if history_text is not None else "pc_files_query", title_prefix="PC 세션: ")
+            action="pc_session" if history_text is not None or input_receipt else "pc_files_query",
+            title_prefix="PC 세션: ",
+            **({"retain_shell_receipt": True} if input_receipt is not None else {}))
     else:
         # A capability probe is not another owner turn. Keep its existing run
         # correlation without invalidating an unanswered confirmation card.
@@ -400,19 +414,32 @@ async def _roundtrip(request, *, identity, session, workspace_id, operation,
         user_mode=True, background=starting,
         job_operation={"op": "session"} if starting else None,
         ttl_seconds=300,
+        **({"session_input_receipt": input_receipt} if input_receipt is not None else {}),
     )
     payload = shell._response_payload(response)
     row = payload.get("dispatch") if isinstance(payload, dict) else None
     dispatch_id = row.get("dispatch_id") if isinstance(row, dict) else None
     if (getattr(response, "status_code", 0) != 200 or not shell._valid_job_id(dispatch_id)
             or row.get("run_id") != run_id or row.get("device_id") != identity["device_id"]):
-        await shell._cancel_run(request, uid=identity["user_id"], run_id=run_id)
+        code = shell._dispatch_refusal_code(payload)
+        if input_receipt is None:
+            await shell._cancel_run(request, uid=identity["user_id"], run_id=run_id)
+        if code == "pc_session_input_retry_conflict":
+            return _failure(code)
         return _failure("pc_session_input_uncertain" if operation["op"] == "input"
-                        else shell._dispatch_refusal_code(payload) or "pc_session_unavailable")
-    job_id = dispatch_id if starting else original_job
+                        else code or "pc_session_unavailable")
+    return await _session_result(
+        request, identity=identity, dispatch_id=dispatch_id, run_id=run_id,
+        job_id=dispatch_id if starting else original_job, conversation_id=conversation_id,
+        op=operation["op"], include_conversation=history_text is not None,
+    )
+
+
+async def _session_result(request, *, identity, dispatch_id, run_id, job_id, conversation_id,
+                          op, include_conversation):
     session_id = job_id.removeprefix("dsp_")
     receipt = {"job_id": job_id, "_job_receipt": job_id, "run_id": run_id}
-    if history_text is not None:
+    if include_conversation:
         receipt["conversation_id"] = conversation_id
     http_deadline = getattr(getattr(request, "state", None), "mcp_response_deadline", None)
     remaining = None if http_deadline is None else max(0, http_deadline - _NOW())
@@ -422,27 +449,29 @@ async def _roundtrip(request, *, identity, session, workspace_id, operation,
     try:
         async with timer:
             if remaining != 0:
-                result = await _wait_session_reply(request, uid=identity["user_id"],
+                result = await _wait_session_reply(request, identity=identity, run_id=run_id,
                     dispatch_id=dispatch_id, conversation_id=conversation_id,
-                    op=operation["op"], session_id=session_id)
+                    op=op, session_id=session_id)
                 return {**result, **receipt}
     except TimeoutError:
         if not timer.expired():
             raise
     answer = ("입력이 접수되었습니다. 입력을 다시 보내기 전에 pc_shell_read로 세션 상태를 확인하세요."
-              if operation["op"] == "input" else
+              if op == "input" else
               "세션 요청의 처리 결과를 기다리고 있습니다. pc_shell_read에 같은 작업 ID를 넣어 확인하세요.")
     return {**receipt, "status": "running", "answer": answer}
 
 
-async def _wait_session_reply(request, *, uid, dispatch_id, conversation_id, op, session_id):
+async def _wait_session_reply(request, *, identity, run_id, dispatch_id, conversation_id, op, session_id):
     from . import mcp_gateway_shell as shell
     deadline = _NOW() + ROUNDTRIP_SECONDS
     while True:
-        dispatch = await shell._dispatch_row(request, uid=uid, dispatch_id=dispatch_id)
+        dispatch = await shell._dispatch_row(request, uid=identity["user_id"], dispatch_id=dispatch_id)
         if isinstance(dispatch, dict) and dispatch.get("state") in {"done", "failed"}:
-            body = await shell._read_original(request, uid=uid, dispatch=dispatch,
-                                              run_row={"conversation_id": conversation_id})
+            if dispatch.get("run_id") != run_id:
+                break
+            body = await read_session_original(request, identity=identity, dispatch=dispatch,
+                                               conversation_id=conversation_id)
             if isinstance(body, str):
                 return project_session_reply(body, op=op, session_id=session_id)
             break
@@ -479,13 +508,57 @@ async def execute_session_tool(request, *, tool_name, arguments, identity,
                     "answer": "지정한 PC가 이 세션을 시작한 PC와 다릅니다."}
         identity = {**identity, "device_id": private["device_id"]}
     result = await execute_authorized_session(
-        request, tool_name=tool_name, arguments=arguments, identity=identity,
-        session=session, workspace_id=workspace_id)
+        request, tool_name=tool_name, arguments=arguments,
+        identity={**identity, "subject_id": subject_id}, session=session, workspace_id=workspace_id)
     if tool_name == "pc_shell_read" and result.get("status") == "running":
         offset = arguments.get("offset", 0)
         return {**result, "offset": offset, "bytes_returned": 0, "next_offset": offset,
                 "committed_bytes": 0, "eof": False}
     return result
+
+
+async def _input_receipt_context(request, *, identity, workspace_id, arguments,
+                                 conversation_id, include_conversation):
+    """Resolve the parent session and recover an accepted input without staging one."""
+    from . import mcp_gateway_shell as shell
+
+    history = request.app.state.history_store
+    uid = identity["user_id"]
+    job_id = arguments["job_id"]
+    try:
+        private = await shell._private_dispatch_row(request, uid=uid, dispatch_id=job_id)
+        if (not isinstance(private, dict) or private.get("job_operation") != {"op": "session"}
+                or private.get("device_id") != identity["device_id"]):
+            return None, None, _failure("pc_session_not_found", status="denied")
+        parent = await history.get_claw_run(uid, private["run_id"])
+        if (not isinstance(parent, dict) or not parent.get("conversation_id")
+                or parent.get("workspace_id") != workspace_id
+                or conversation_id is not None and conversation_id != parent["conversation_id"]):
+            return None, None, _failure("pc_session_not_found", status="denied")
+        cid = parent["conversation_id"]
+        receipt = session_input_receipt(
+            identity=identity, workspace_id=workspace_id, conversation_id=cid, arguments=arguments,
+            settings=request.app.state.settings,
+        )
+        found = await history.get_oracle_mesh_run_command(
+            user_id=uid, run_id=receipt.run_id, command_id=receipt.command_id,
+            **({"request_fingerprint": receipt.fingerprint} if receipt.fingerprint is not None else {}),
+        )
+    except Exception:
+        return None, None, _failure("pc_session_input_uncertain", status="unavailable")
+    if found is None:
+        if receipt.fingerprint is None:
+            return None, None, _failure("pc_session_input_not_found", status="unavailable")
+        return receipt, cid, None
+    if receipt.fingerprint is not None and found.get("receipt_matched") != 1:
+        return None, None, _failure("pc_session_input_retry_conflict")
+    dispatch_id = found.get("dispatch_id")
+    if not shell._valid_job_id(dispatch_id):
+        return None, None, _failure("pc_session_input_uncertain", status="unavailable")
+    return None, None, await _session_result(
+        request, identity=identity, dispatch_id=dispatch_id, run_id=receipt.run_id, job_id=job_id,
+        conversation_id=cid, op="input", include_conversation=include_conversation,
+    )
 
 
 async def execute_authorized_session(request, *, tool_name, arguments, identity,
@@ -502,6 +575,8 @@ async def execute_authorized_session(request, *, tool_name, arguments, identity,
     starting = tool_name == "pc_shell_start" and arguments.get("interactive") is True
     input_op = tool_name == PC_SHELL_INPUT_TOOL_NAME
     job_id = arguments.get("job_id")
+    if "subject_id" not in identity:
+        identity = {**identity, "subject_id": getattr(getattr(session, "subject", None), "subject_id", None)}
     settings = getattr(request.app.state, "settings", None)
     if not (pc_session_enabled(request) and getattr(settings, "mcp_pc_shell_enabled", False)
             and getattr(settings, "mcp_pc_shell_user_mode_enabled", False)):
@@ -510,11 +585,19 @@ async def execute_authorized_session(request, *, tool_name, arguments, identity,
         return _failure("pc_session_user_mode_only", status="denied")
     if starting and not validate_pc_session_start_arguments(arguments):
         return _failure("pc_session_bad_request")
-    input_limits = MEMBER_LIMITS
+    input_receipt = None
     if input_op:
         input_limits = await verified_pc_tool_limits(request, identity["user_id"])
         if not validate_pc_session_input_arguments(arguments, limits=input_limits):
             return _failure("pc_session_bad_request")
+        if "retry_key" in arguments:
+            input_receipt, parent_conversation, result = await _input_receipt_context(
+                request, identity=identity, workspace_id=workspace_id, arguments=arguments,
+                conversation_id=conversation_id, include_conversation=history_text is not None,
+            )
+            if result is not None:
+                return result
+            conversation_id = parent_conversation
     context = await resolve_pc_work_context(
         request, owner_id=identity["user_id"], workspace_id=workspace_id,
         session_id=session.session_id, selected_device_id=identity["device_id"],
@@ -529,6 +612,8 @@ async def execute_authorized_session(request, *, tool_name, arguments, identity,
     if history_text is not None:
         common.update(conversation_id=conversation_id, history_text=history_text,
                       record_user_turn=record_user_turn)
+    if input_receipt is not None:
+        common.update(conversation_id=conversation_id, input_receipt=input_receipt)
     if starting:
         operation = _start_operation(arguments)
         return await _roundtrip(request, operation=operation, cwd=arguments.get("cwd"), **common)
@@ -549,7 +634,9 @@ async def execute_authorized_session(request, *, tool_name, arguments, identity,
     if input_op:
         secret = arguments.get("secret", False)
         if secret:
-            probe = {**common, "record_user_turn": False} if history_text is not None else common
+            probe = {k: v for k, v in common.items() if k != "input_receipt"}
+            if history_text is not None or input_receipt is not None:
+                probe["record_user_turn"] = False
             capabilities = await _roundtrip(request, operation={"v": 1, "op": "status"}, **probe)
             if capabilities.get("status") == "running":
                 return {**capabilities, "input_sent": False,
