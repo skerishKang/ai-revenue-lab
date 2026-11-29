@@ -160,7 +160,8 @@ def test_a_control_choice_outranks_the_scroll_position() -> None:
     assert "document.activeElement === pageInput" in js["early_returns"]
     # Enter commits the typed page; `change` alone waits for a blur.
     assert 'event.key !== "Enter"' in js["early_returns"]
-    assert ("block.scrollIntoView", '{ block: "start", behavior: "auto" }') in js["call_args"]
+    assert js["assignments_full"].get("mdView.scrollTop") == "Math.max(0, distance - 8)"
+    assert not any(name == "block.scrollIntoView" for name, _args in js["call_args"])
 
 
 def test_the_original_pane_shows_a_rendered_page_image() -> None:
@@ -181,7 +182,7 @@ def test_the_original_pane_shows_a_rendered_page_image() -> None:
         assert not any("iframe" in token.lower() for token in vocabulary)
     assert ("window.PadiemPdfMdOriginalPane.create", "el") in module["call_args"]
     css = css_view("util-menu.css")
-    assert ".pdfmd-original-page" in css["selectors"]
+    assert ".pdfmd-original-page:not([hidden])" in css["selectors"]
     assert ("object-fit", "contain") in css["declarations"]
     assert ".pdfmd-iframe" not in css["selectors"]
 

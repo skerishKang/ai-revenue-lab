@@ -627,7 +627,13 @@
       original.show(previewItem, page);
       if (scrollMarkdown) {
         const block = mdView.querySelector('[data-page="' + page + '"]');
-        if (block) block.scrollIntoView({ block: "start", behavior: "auto" });
+        if (block) {
+          // Scroll only the Markdown pane; scrolling the whole page would hide
+          // the comparison title behind the sticky app header.
+          const distance = block.getBoundingClientRect().top
+            - mdView.getBoundingClientRect().top + mdView.scrollTop;
+          mdView.scrollTop = Math.max(0, distance - 8);
+        }
       }
     }
 
@@ -1162,7 +1168,7 @@
           previewBtn.setAttribute("aria-label", item.name + " 원본과 바꾼 결과 비교");
           previewBtn.addEventListener("click", async () => {
             previewWrap.hidden = false;
-            previewWrap.scrollIntoView({ block: "nearest" });
+            previewWrap.scrollIntoView({ block: "start" });
             mdView.replaceChildren(el("p", "pdfmd-preview-loading", "Markdown을 불러오는 중..."));
             previewItem = item;
             original.show(previewItem, 1);
