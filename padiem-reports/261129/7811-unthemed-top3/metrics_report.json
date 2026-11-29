@@ -1,0 +1,29 @@
+{
+  "base_sha": "1fda360e43461bbae0c8050b1a15e101b90281b7",
+  "source_commit": "4465c92949408110d79c635e49c21f1643db1541",
+  "remote_main_checked": "7a2504af3fb530b39486c2df94edc0993edd4417",
+  "target_file_overlap": 0,
+  "open_pr_target_collisions": 0,
+  "merge_tree_conflicts": 0,
+  "targets": {
+    "claw-connection-guide.css": {"before": 4, "after": 1, "retained_fallback": "::backdrop Safari compatibility"},
+    "claw-local-handoff.css": {"before": 4, "after": 0},
+    "sidebar-history-scroll.css": {"before": 4, "after": 0}
+  },
+  "totals": {
+    "css_color_literals": {"before": 696, "after": 685},
+    "css_color_literals_unthemed": {"before": 91, "after": 80},
+    "css_important": {"before": 99, "after": 99},
+    "css_themed_important": {"before": 20, "after": 20},
+    "css_files": {"before": 96, "after": 96},
+    "css_rules": {"before": 4355, "after": 4355}
+  },
+  "tests": {
+    "related_and_structure_ratchet": 215,
+    "pixel_scope_contract": 6,
+    "total_passed": 221,
+    "failed": 0
+  },
+  "computed": {"themes": 5, "comparisons": 85, "differences": 0},
+  "tamper": {"token": "--sidebar-history-scroll-row-active-bg", "pixel": 9728}
+}

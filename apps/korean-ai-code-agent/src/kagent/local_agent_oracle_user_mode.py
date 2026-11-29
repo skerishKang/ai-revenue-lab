@@ -98,7 +98,12 @@ def run_user_mode_command(
     started = time.monotonic()
     self._trace_command(dispatch, phases.START, started)
 
+    seen_phases: list[str] = []
+
     def phase(phase_name: str) -> None:
+        # The port reports a phase once it has the request; a failure after any
+        # phase is a failure after hand-off, so the command may have run (#28).
+        seen_phases.append(phase_name)
         self._trace_command(dispatch, phase_name, started)
 
     try:
@@ -110,11 +115,17 @@ def run_user_mode_command(
         )
     except Exception:
         self._trace_command(dispatch, phases.ERROR, started, error_type="port_failed")
+        handed_over = bool(seen_phases)
         return outcome_type(
             termination="exited", exit_code=1,
-            body=_json.dumps({"ok": False, "error_code": session_transport_failure(mat),
-                              "detail": "helper pipe is not available"},
-                             ensure_ascii=True).encode("utf-8"),
+            body=_json.dumps({
+                "ok": False,
+                "error_code": session_transport_failure(mat, handed_over=handed_over),
+                "detail": ("요청이 PC에 전달된 뒤 응답을 잃었습니다." if handed_over
+                           else "helper pipe is not available"),
+                "execution": "unknown" if handed_over else "not_started",
+                "retry_safe": not handed_over,
+            }, ensure_ascii=True).encode("utf-8"),
         )
     term = getattr(observed, "termination", "no_reply")
     out = getattr(observed, "output", b"") or b""

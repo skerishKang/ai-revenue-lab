@@ -30,13 +30,14 @@ def _run(tmp_path: Path, script: str) -> dict:
 
 
 def _page(root, state, *, cursor=None, owner="owner", device="device", query="NEEDLE",
-          mode="content", include_hidden=False, page_size=10, page_scan_cap=25,
-          time_limit_ms=120000):
+          mode="content", page_size=10, page_scan_cap=25,
+          page_time_ms=60000, session_time_ms=600000):
     return pc_search_page_command(
         root=str(root), query=query, mode=mode, owner_id=owner,
-        device_id=device, cursor=cursor, include_hidden=include_hidden,
+        device_id=device, cursor=cursor,
         page_size=page_size, page_scan_cap=page_scan_cap, total_scan_cap=50000,
-        time_limit_ms=time_limit_ms, test_state_root=str(state), test_only=True,
+        page_time_ms=page_time_ms, session_time_ms=session_time_ms,
+        test_state_root=str(state), test_only=True,
     )
 
 
@@ -73,13 +74,33 @@ def test_cursor_pages_and_owner_device_are_bound(tmp_path):
     assert wrong["error"] == "search_cursor_owner_mismatch"
 
 
-def test_time_limit_interrupts_without_reporting_completion(tmp_path):
+def _many_files(root: Path, count: int) -> None:
+    root.mkdir()
+    for index in range(count):
+        (root / f"item_{index:05}.txt").write_text("nothing\n", encoding="utf-8")
+
+
+def test_page_time_limit_pauses_and_allows_continuation(tmp_path):
     root, state = tmp_path / "root", tmp_path / "state"
-    root.mkdir(); state.mkdir()
-    (root / "sample.txt").write_text("text\n", encoding="utf-8")
-    row = _run(tmp_path, _page(root, state, query="missing", time_limit_ms=1))
-    assert row["status"] == "truncated" and row["truncation_reason"] == "time_limit"
-    assert row["continuation_allowed"] is False and row["has_more"] is True
+    state.mkdir()
+    _many_files(root, 2000)
+    row = _run(tmp_path, _page(root, state, query="missing",
+                               page_scan_cap=5000, page_time_ms=1))
+    assert row["status"] == "running" and row["truncation_reason"] == "page_time_limit"
+    assert row["continuation_allowed"] is True and row["next_cursor"] == row["search_id"]
+    assert row["has_more"] is True
+
+
+def test_session_time_limit_ends_search_as_truncated(tmp_path):
+    root, state = tmp_path / "root", tmp_path / "state"
+    state.mkdir()
+    _many_files(root, 2000)
+    row = _run(tmp_path, _page(root, state, query="missing",
+                               page_scan_cap=5000, session_time_ms=1))
+    assert row["status"] == "truncated"
+    assert row["truncation_reason"] == "session_time_limit"
+    assert row["continuation_allowed"] is False and row["next_cursor"] is None
+    assert row["has_more"] is True
 
 
 def test_cancel_requires_owner_and_stops_next_page(tmp_path):
@@ -109,11 +130,12 @@ def test_untrusted_shapes_are_refused_before_pc_execution(tmp_path):
               owner_id="owner",device_id="device")
     assert MAX_RESULTS == 2000 and RETENTION_SECONDS == 600
     for override in ({"page_size": 51}, {"page_size": 0}, {"cursor": "bad"},
-                     {"include_hidden": "true"}, {"test_state_root": str(tmp_path)}):
+                     {"page_time_ms": 60001}, {"session_time_ms": 600001},
+                     {"test_state_root": str(tmp_path)}):
         with pytest.raises(ValueError):
             pc_search_page_command(**args, **override)
 
-def test_hidden_opt_in_never_includes_system_or_junction(tmp_path):
+def test_hidden_system_or_junction_never_included(tmp_path):
     root, state = tmp_path / "root", tmp_path / "state"
     root.mkdir(); state.mkdir()
     (root / "visible.txt").write_text("NEEDLE", encoding="utf-8")
@@ -128,12 +150,9 @@ def test_hidden_opt_in_never_includes_system_or_junction(tmp_path):
     junction = root / "junction"
     made = subprocess.run(["cmd", "/c", "mklink", "/J", str(junction), str(outside)],
                           capture_output=True, text=True)
-    for hidden, expected in ((False, {"visible.txt"}),
-                             (True, {"visible.txt", "hidden\\sentinel.txt"})):
-        answer = _run(tmp_path, _page(root, state, include_hidden=hidden,
-                                     page_scan_cap=50, query="NEEDLE"))
-        paths = {item["path"] for item in answer["entries"]}
-        assert paths == expected, (paths, made.stderr)
+    answer = _run(tmp_path, _page(root, state, page_scan_cap=50, query="NEEDLE"))
+    paths = {item["path"] for item in answer["entries"]}
+    assert paths == {"visible.txt"}, (paths, made.stderr)
 
 
 def test_legacy_recursive_scan_cap_sets_has_more(tmp_path):
@@ -178,7 +197,7 @@ def test_2400_file_search_collects_all_300_matches(tmp_path):
             root=str(root), query="NEEDLE_8953_4", mode="content",
             owner_id="owner", device_id="device", cursor=cursor,
             page_size=50, page_scan_cap=2000, total_scan_cap=5000,
-            time_limit_ms=120000, test_state_root=str(state), test_only=True,
+            page_time_ms=60000, test_state_root=str(state), test_only=True,
         )
         result = _run(tmp_path, command)
         assert result["ok"] is True, result
@@ -288,7 +307,7 @@ def test_office_file_content_is_deferred_not_falsely_complete(tmp_path):
     assert answer["next_cursor"] is None
 
 
-def test_name_mode_hidden_opt_in_never_exposes_system_or_junction(tmp_path):
+def test_name_mode_never_exposes_hidden_system_or_junction(tmp_path):
     root, state = tmp_path / "root", tmp_path / "state"
     root.mkdir(); state.mkdir()
     (root / "visible_match.txt").write_text("x", encoding="utf-8")
@@ -306,13 +325,8 @@ def test_name_mode_hidden_opt_in_never_exposes_system_or_junction(tmp_path):
                           capture_output=True, text=True)
     if made.returncode:
         pytest.skip("junction unavailable on test runner")
-    for include_hidden, expected in (
-        (False, {"visible_match.txt"}),
-        (True, {"visible_match.txt", "hidden/hidden_match.txt"}),
-    ):
-        answer = _run(tmp_path, _page(root, state, mode="name", query="match",
-                                      include_hidden=include_hidden,
-                                      page_size=50, page_scan_cap=100))
-        assert answer["status"] == "completed"
-        names = {entry["path"].replace("\\", "/") for entry in answer["entries"]}
-        assert names == expected, names
+    answer = _run(tmp_path, _page(root, state, mode="name", query="match",
+                                  page_size=50, page_scan_cap=100))
+    assert answer["status"] == "completed"
+    names = {entry["path"].replace("\\", "/") for entry in answer["entries"]}
+    assert names == {"visible_match.txt"}, names

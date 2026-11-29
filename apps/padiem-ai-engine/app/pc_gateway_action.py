@@ -51,7 +51,7 @@ class PcGatewayAction:
             elif output.get("ok") is False or output.get("error"):
                 status, answer = "failed", "PC 작업을 완료하지 못했습니다."
             elif self.value["tool_id"] in {"claw.pc.write_file", "claw.pc.move_file",
-                                           "claw.pc.delete_file", "claw.pc.mkdir"}:
+                                           "claw.pc.delete_file", "claw.pc.mkdir", "claw.pc.edit_file"}:
                 status, answer = "unavailable", "실제 파일 결과를 확인하지 못했습니다."
             elif output.get("execution_confirmed") is not True:
                 status, answer = "unavailable", "PC 작업 결과를 확인하지 못했습니다."
@@ -145,17 +145,15 @@ class PcGatewayAction:
             from kagent.pc_query_adapter import PC_QUERY_RUN_SCOPE
             return browser_step_question(tool_id, arguments, state=PC_QUERY_RUN_SCOPE.get(), external=True)
         if tool_id not in {"claw.pc.write_file", "claw.pc.move_file",
-                           "claw.pc.delete_file", "claw.pc.mkdir"}:
+                           "claw.pc.delete_file", "claw.pc.mkdir", "claw.pc.edit_file"}:
             return None
         # An exact owner approval is consumed by Chat before this signed wire
         # is built. It cannot come from MCP tool arguments or model output.
-        if self.value.get("approval_id"):
+        if self.value.get("approval_id") or self.value.get("confirm_writes") is False:
             return None
         # No user speech exists for external AI. Only an explicit stored allow
         # can supply delegation; an empty policy must never inherit Chat's
         # normal first-stage pass behavior.
         effective = policy or {"version": 1, "available": False, "rules": []}
-        if not effective.get("rules"):
-            effective = {"version": 1, "available": False, "rules": []}
         return PcActionDelegation(effective).question(tool_id, arguments,
             records=(), device_id=device_id, context=context)

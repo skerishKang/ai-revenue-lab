@@ -13,8 +13,7 @@ function Safe-Path([string]$path,[bool]$directory){
     if(-not $full.StartsWith($script:RootPrefix,[StringComparison]::OrdinalIgnoreCase) -and
        $full -cne $script:Root){return $false}
     $attributes=[IO.File]::GetAttributes($full)
-    if(($attributes -band 1028) -ne 0){return $false} # system, reparse
-    if(-not $script:IncludeHidden -and ($attributes -band 2) -ne 0){return $false}
+    if(($attributes -band $searchDenied) -ne 0){return $false} # hidden, system, reparse
     if($directory -and ($attributes -band 16) -eq 0){return $false}
     return $true
   }catch{return $false}
@@ -61,7 +60,7 @@ function Text-Match([string]$path,[string]$needle){
     $tail=''
     $line=1
     while(($read=$reader.Read($chars,0,$chars.Length)) -gt 0){
-      if($script:Watch.ElapsedMilliseconds -ge $script:TimeLeft -or
+      if(($null -ne $PageTimeMs -and $script:Watch.ElapsedMilliseconds -ge $PageTimeMs) -or
          (Test-Path -LiteralPath $script:CancelPath)){
         $script:Interrupted=$true;return $null
       }
@@ -92,7 +91,8 @@ try{
      $PageSize -lt 1 -or $PageSize -gt 50 -or
      $PageScanCap -lt 1 -or $PageScanCap -gt 5000 -or
      $TotalScanCap -lt 1 -or $TotalScanCap -gt 100000 -or
-     $TimeLimitMs -lt 1 -or $TimeLimitMs -gt 180000){
+     ($null -ne $PageTimeMs -and ($PageTimeMs -isnot [int] -or $PageTimeMs -lt 1)) -or
+     ($null -ne $SessionTimeMs -and ($SessionTimeMs -isnot [int] -or $SessionTimeMs -lt 1))){
     Refuse 'search_arguments_invalid';return
   }
   $script:Root=[IO.Path]::GetFullPath($Root).TrimEnd([char]92,[char]47)
@@ -100,9 +100,18 @@ try{
   $script:RootPrefix=if($script:Root.EndsWith([string][char]92)){
     $script:Root
   }else{$script:Root+[char]92}
-  $script:IncludeHidden=[bool]$IncludeHidden
-  if($script:Root.StartsWith([string]([char]92)+[char]92) -or
-     -not(Test-Root-Ancestors $script:Root) -or
+  $isShare=$script:Root.StartsWith([string]([char]92)+[char]92)
+  $shareOk=$false
+  if($isShare -and $AllowShare){
+    foreach($declared in @($padiemShareTargets)){
+      if(-not($declared -is [string])){continue}
+      $approved=[IO.Path]::GetFullPath($declared).TrimEnd([char]92,[char]47)
+      if($script:Root.Equals($approved,[StringComparison]::OrdinalIgnoreCase) -or
+         $script:Root.StartsWith($approved+[char]92,[StringComparison]::OrdinalIgnoreCase)){$shareOk=$true}
+    }
+  }
+  if(($isShare -and -not $shareOk) -or
+     (-not $isShare -and -not(Test-Root-Ancestors $script:Root)) -or
      -not(Safe-Path $script:Root $true) -or
      -not(Test-Path -LiteralPath $StateRoot -PathType Container)){
     Refuse 'search_root_invalid';return
@@ -110,14 +119,15 @@ try{
   $StateRoot=[IO.Path]::GetFullPath($StateRoot)
   $stateInfo=Get-Item -LiteralPath $StateRoot -Force
   if(($stateInfo.Attributes -band 1024) -ne 0){Refuse 'search_state_invalid';return}
-  $fingerprint=Digest ($script:Root+'|'+$Query+'|'+$Mode+'|'+[string]$IncludeHidden)
-  $constraints=Digest ([string]$PageSize+'|'+$PageScanCap+'|'+$TotalScanCap+'|'+$TimeLimitMs)
+  $fingerprint=Digest ($script:Root+'|'+$Query+'|'+$Mode)
+  $constraints=Digest ([string]$PageSize+'|'+$PageScanCap+'|'+$TotalScanCap+'|'+$SessionTimeMs)
   if(-not $Cursor){
     $existing=@(Get-ChildItem -LiteralPath $StateRoot -Filter 'search_*.json' -File -Force)
     foreach($oldFile in $existing){
       if(($oldFile.Attributes -band 1024) -ne 0){continue}
       try{
         $oldData=([IO.File]::ReadAllText($oldFile.FullName)|ConvertFrom-Json)
+        if($null -eq $oldData.expires){continue}
         if([DateTime]::UtcNow -ge [DateTime]::Parse($oldData.expires,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind)){
           Remove-Item -LiteralPath $oldFile.FullName -Force
           $oldCancel=Join-Path $StateRoot ('search_'+$oldData.id+'.cancel')
@@ -147,7 +157,8 @@ try{
       Refuse 'search_cursor_owner_mismatch';return
     }
     if($state.status -cne 'running'){Refuse 'search_already_finished';return}
-    if([DateTime]::UtcNow -ge [DateTime]::Parse($state.expires,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind)){
+    if($null -ne $state.expires -and
+       [DateTime]::UtcNow -ge [DateTime]::Parse($state.expires,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind)){
       Refuse 'search_cursor_expired';return
     }
   }else{
@@ -155,7 +166,7 @@ try{
     $state=[pscustomobject]@{
       version=1;id=[guid]::NewGuid().ToString('N')
       owner=$Owner;device=$Device;fingerprint=$fingerprint;constraints=$constraints
-      created=$now.ToString('o');expires=$now.AddMinutes(10).ToString('o')
+      created=$now.ToString('o');expires=$(if($null -eq $SessionTimeMs){$null}else{$now.AddMilliseconds($SessionTimeMs).ToString('o')})
       status='running';scanned=0;matches=0;deferred=0
       stack=@([pscustomobject]@{
         rel='';index=0
@@ -175,8 +186,7 @@ try{
   $script:CancelPath=Join-Path $StateRoot ("search_"+$state.id+".cancel")
   $script:DeferredFiles=[int]$state.deferred
   $script:Watch=[Diagnostics.Stopwatch]::StartNew()
-  $budget=$TimeLimitMs-([DateTime]::UtcNow-[DateTime]::Parse($state.created,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind)).TotalMilliseconds
-  $script:TimeLeft=[int][Math]::Max(0,$budget)
+  $script:CreatedUtc=[DateTime]::Parse($state.created,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind)
   $script:Interrupted=$false
   $stack=[Collections.ArrayList]::new()
   foreach($frame in @($state.stack)){
@@ -193,9 +203,11 @@ try{
   $office=@('.pdf','.docx','.xlsx','.hwpx')
   while($stack.Count -gt 0){
     if(Test-Path -LiteralPath $script:CancelPath){$status='cancelled';$reason='cancelled';break}
-    if($script:Watch.ElapsedMilliseconds -ge $script:TimeLeft){
-      $status='truncated';$reason='time_limit';break
+    if($null -ne $SessionTimeMs -and
+       ([DateTime]::UtcNow-$script:CreatedUtc).TotalMilliseconds -ge $SessionTimeMs){
+      $status='truncated';$reason='session_time_limit';break
     }
+    if($null -ne $PageTimeMs -and $script:Watch.ElapsedMilliseconds -ge $PageTimeMs){$reason='page_time_limit';break}
     if($scannedPage -ge $PageScanCap){$reason='scan_page_limit';break}
     if([int]$state.scanned -ge $TotalScanCap){
       $status='truncated';$reason='scan_total_limit';break
@@ -234,8 +246,9 @@ try{
     $state.scanned=[int]$state.scanned+1
     $attr=$null
     try{$attr=[IO.File]::GetAttributes($path)}catch{continue}
-    if(($attr -band 1028) -ne 0){continue}
-    if(-not $script:IncludeHidden -and ($attr -band 2) -ne 0){continue}
+    if(($attr -band $searchDenied) -ne 0){continue}
+    $info=if(($attr -band 16) -ne 0){[IO.DirectoryInfo]::new($path)}else{[IO.FileInfo]::new($path)}
+    if(-not(Test-SafeSearchItem $info $script:Root)){continue}
     # Never follow links. Normal children are already beneath the validated
     # enumerated directory; avoid re-statting every ancestor of every file.
     if(-not $path.StartsWith($script:RootPrefix,
@@ -265,8 +278,11 @@ try{
     }elseif($ext -contains $file.Extension.ToLowerInvariant()){
       $found=Text-Match $path $Query
       if($script:Interrupted){
-        $status=if(Test-Path $script:CancelPath){'cancelled'}else{'truncated'}
-        $reason=if($status -eq 'cancelled'){'cancelled'}else{'time_limit'}
+        # The file was not finished: the next page reads it again from the start.
+        $frame.index=[int]$frame.index-1
+        $state.scanned=[int]$state.scanned-1
+        if(Test-Path -LiteralPath $script:CancelPath){$status='cancelled';$reason='cancelled'}
+        else{$reason='page_time_limit'}
         break
       }
     }elseif($Mode -eq 'content' -and
@@ -296,12 +312,16 @@ try{
   }
   $state.status=$status
   Save-State $state
-  $more=($status -ne 'completed')
+  $more=($status -eq 'running' -or $status -eq 'truncated')
   [ordered]@{
     ok=$true;status=$status;truncation_reason=$reason
     search_id=$state.id;next_cursor=if($status -eq 'running'){$state.id}else{$null}
     continuation_allowed=($status -eq 'running')
-    has_more=$more;scan_truncated=($reason -ne 'none' -and $reason -ne 'page_full')
+    has_more=$more;truncated=($status -eq 'truncated')
+    scan_truncated=(@('scan_total_limit','session_time_limit','directory_changed','result_limit','content_deferred') -contains $reason)
+    engine=$(if($Mode -eq 'name'){'list'}else{'bounded-stream'})
+    office=$(if($script:DeferredFiles -gt 0){'unavailable'}else{'none'})
+    page_size=$PageSize;session_time_ms=$SessionTimeMs
     count=$rows.Count;total_results=[int]$state.matches
     scanned_page=$scannedPage;scanned_total=[int]$state.scanned
     peak_buffer_chars=8192

@@ -138,17 +138,17 @@ def test_delegated_action_executes_once_and_still_verifies_actual_result(monkeyp
 @pytest.mark.parametrize("settings", [None, {"version": 1, "rules": []}], ids=["missing", "empty"])
 def test_an_owner_without_a_stored_rule_is_asked_before_a_deletion(monkeypatch, tmp_path, route, settings):
     execution, pc, _ = run_turn(monkeypatch, tmp_path, route=route, settings=settings)
-    assert "위임 범위 밖" in execution["answer"] and "?" in execution["answer"]
+    assert "이 폴더는 사전 위임 밖" in execution["answer"] and "?" in execution["answer"]
     assert pc.dispatches == [] and pc.ops == []
     assert (tmp_path / PATH).read_bytes() == b"original file"
 
 
 @pytest.mark.parametrize("route", ROUTES)
 @pytest.mark.parametrize("settings,question", [
-    (policy(folder="other"), "위임 범위 밖"),
-    (policy(enabled=False), "위임 범위 밖"),
+    (policy(folder="other"), "이 폴더는 사전 위임 밖"),
+    (policy(enabled=False), "이 폴더는 사전 위임 밖"),
     (policy(mode="ask"), "항상 확인"),
-    (policy(device_id="dev_" + "d" * 32), "위임 범위 밖"),
+    (policy(device_id="dev_" + "d" * 32), "이 폴더는 사전 위임 밖"),
     ({"version": 1, "available": False, "rules": []}, "위임 설정을 확인하지 못"),
 ], ids=["outside", "off", "ask", "different-device", "settings-unavailable"])
 def test_nondelegated_action_ends_with_a_normal_question_and_no_execution(monkeypatch, tmp_path, route, settings, question):
@@ -177,7 +177,7 @@ def test_tool_material_cannot_gain_action_authority_inside_delegated_folder(monk
 def test_move_checks_both_source_and_destination(monkeypatch, tmp_path, route, source, destination):
     execution, pc, _ = run_turn(monkeypatch, tmp_path, route=route, settings=policy(), op="move",
                                path=source, destination=destination)
-    assert "위임 범위 밖" in execution["answer"]
+    assert "이 폴더는 사전 위임 밖" in execution["answer"]
     assert source in execution["answer"] and destination in execution["answer"]
     assert pc.dispatches == [] and (tmp_path / source).exists()
 
@@ -187,7 +187,7 @@ def test_move_checks_both_source_and_destination(monkeypatch, tmp_path, route, s
 def test_user_answer_is_a_new_exact_action_request_without_resume_or_double_question(monkeypatch, tmp_path, route, op):
     settings = policy(folder="other")
     first, pc, _ = run_turn(monkeypatch, tmp_path, route=route, settings=settings, op=op)
-    assert pc.dispatches == [] and "위임 범위 밖" in first["answer"]
+    assert pc.dispatches == [] and "이 폴더는 사전 위임 밖" in first["answer"]
     records = [
         user("파일 작업해줘"), {"role": "assistant", "content": first["answer"]}, user("네"),
     ]

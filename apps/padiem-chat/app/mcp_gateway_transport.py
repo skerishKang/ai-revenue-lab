@@ -17,7 +17,7 @@ from starlette.responses import JSONResponse, Response
 from .mcp_gateway_dispatch import APPROVAL_META_KEY, dispatch_mcp_tool
 from .mcp_gateway_shell import (
     PC_DEVICE_DESCRIPTION,
-    PC_SHELL_READ_PROPERTIES, PC_SHELL_STOP_PROPERTIES,
+    PC_JOBS_RECENT_PROPERTIES, PC_SHELL_READ_PROPERTIES, PC_SHELL_STOP_PROPERTIES,
     PC_SHELL_TOOL_NAME, PC_SHELL_START_TOOL_NAME, PC_SHELL_READ_TOOL_NAME,
     PC_SHELL_STOP_TOOL_NAME, PC_SHELL_TOOL_NAMES,
     pc_shell_properties, pc_shell_start_properties,
@@ -153,10 +153,15 @@ def _static_tool_definitions(*, shell_user_mode_enabled: bool = False,
                   "recursive를 true로 주면 하위 폴더까지 이름을 찾습니다. 이때 최대 2,000개 항목을 훑고 결과는 50건에서 "
                   "끊깁니다(has_more 참), 각 행에는 요청 폴더 기준 상대 경로가 담기고, 숨김·시스템 폴더와 바로가기"
                   "(재분석 지점, 심볼릭 링크)는 따라 들어가지 않습니다. recursive에는 검색어가 필요합니다. "
-                  "먼저 path 없이 pc_list로 등록 폴더와 표시 이름을 확인하세요.",
+                  "먼저 path 없이 pc_list로 등록 폴더와 표시 이름을 확인하세요. recursive 검색의 결과가 더 있으면 "
+                  "응답의 next_cursor를 cursor에 넣고 같은 path로 다시 불러 다음 쪽을 받습니다(한 폴더 기준).",
                   {"path": _PATH, "query": {"type": "string", "minLength": 1},
                    "recursive": {"type": "boolean", "default": False,
                                  "description": "true면 하위 폴더까지 이름을 찾습니다."},
+                   "cursor": {"type": "string", "pattern": "^[0-9a-f]{32}$",
+                              "description": "이전 응답의 next_cursor. recursive 검색에서만 씁니다."},
+                   "page_size": {"type": "integer", "minimum": 1, "maximum": 50,
+                                 "description": "한 쪽의 건수(1~50, 기본 50)."},
                    "job_id": _JOB_ID, "device": _DEVICE},
                   required=[]),
         _tool("pc_read", "파일 읽기",
@@ -200,6 +205,11 @@ def _static_tool_definitions(*, shell_user_mode_enabled: bool = False,
         _tool("pc_shell_stop", "PC 명령 중지",
                   "진행 중인 연결 PC 명령을 중지하도록 요청합니다.",
                   stop_properties, mutates=True, required=["job_id"]),
+        _tool("pc_jobs_recent", "최근 PC 작업 목록",
+                  "이 토큰이 시작한 최근 PC 명령 작업을 기기별로 보여 줍니다. 앱이 응답을 끊어 작업 ID를 "
+                  "받지 못했을 때 여기서 다시 찾습니다. 각 행에는 작업 ID·상태(대기·실행 중·완료·실패·중지·만료)·종료 코드·"
+                  "출력 유무와 크기가 담기며, 출력 본문은 주지 않습니다. 출력은 pc_shell_read에 작업 ID를 넣어 읽습니다.",
+                  PC_JOBS_RECENT_PROPERTIES),
         _tool("pc_search_contents", "파일 내용 검색",
                   "지정 폴더의 파일 내용에서 검색어를 찾습니다. 이름이 아니라 내용이며, 텍스트·마크다운·CSV·코드 "
                   "파일만 봅니다. Office·PDF·HWPX 문서는 이름만 대조합니다. "
@@ -307,7 +317,7 @@ def validate_tool_arguments(name, arguments, *, user_mode_enabled: bool | None =
         if name == "pc_list":
             target_keys = {"path", "offset", "depth"}
         elif name == "pc_search":
-            target_keys = {"path", "query", "recursive"}
+            target_keys = {"path", "query", "recursive", "cursor", "page_size"}
         else:
             target_keys = {"path", "offset", "length"}
         if not names:

@@ -16,7 +16,8 @@ from .orchestration_bridge import B62EngineOrchestrationBridge, B62Orchestration
 from .mcp_gateway_shell import (
     PC_SHELL_READ_TOOL_NAME, PC_SHELL_START_TOOL_NAME, PC_SHELL_STOP_TOOL_NAME,
     PC_SHELL_TOOL_NAME, PC_SHELL_TOOL_NAMES, execute_pc_shell,
-    execute_pc_shell_read, execute_pc_shell_start, execute_pc_shell_stop,
+    execute_pc_jobs_recent, execute_pc_shell_read, execute_pc_shell_start, execute_pc_shell_stop,
+    PC_JOBS_RECENT_TOOL_NAME, normalize_pc_jobs_recent_arguments,
     normalize_pc_shell_arguments, normalize_pc_shell_read_arguments,
     normalize_pc_shell_start_arguments, normalize_pc_shell_stop_arguments,
     validate_shell_tool_arguments,
@@ -28,6 +29,17 @@ from .pc_work_context import resolve_pc_work_context
 
 
 PC_DEVICES_TOOL_NAME = "pc_devices"
+
+
+async def _shell_read_or_stop(request, *, tool_name, identity, subject_id, arguments):
+    """The read and the stop of one owner-scoped job share this dispatch."""
+    if tool_name == PC_SHELL_READ_TOOL_NAME:
+        return await execute_pc_shell_read(
+            request, identity=identity, subject_id=subject_id, arguments=arguments,
+        )
+    return await execute_pc_shell_stop(
+        request, identity=identity, job_id=arguments["job_id"],
+    )
 
 
 def _connector_scope(*, token_id: str) -> dict:
@@ -97,6 +109,8 @@ _PC_ROOT_LIST_TOOLS = frozenset({"pc_list", "pc_search", "pc_search_contents", "
 _PC_EDIT_OPTIONAL_KEYS = frozenset({"path", "old_text", "new_text", "replace_all"})
 #: The only spelling a continuation may name: one common dispatch id.
 _JOB_RECEIPT_ID = re.compile(r"dsp_[0-9a-f]{32}\Z")
+# A page cursor is the PC's search id (#8953 4B): 32 lowercase hex characters.
+_PC_SEARCH_CURSOR = re.compile(r"[0-9a-f]{32}\Z")
 
 
 def _pc_normalize_path(value) -> str:
@@ -304,6 +318,7 @@ _SHELL_TOOLS = {
     PC_SHELL_START_TOOL_NAME: normalize_pc_shell_start_arguments,
     PC_SHELL_READ_TOOL_NAME: normalize_pc_shell_read_arguments,
     PC_SHELL_STOP_TOOL_NAME: normalize_pc_shell_stop_arguments,
+    PC_JOBS_RECENT_TOOL_NAME: normalize_pc_jobs_recent_arguments,
 }
 
 
@@ -388,6 +403,10 @@ async def _mcp_pc_tool_intake(
             # existing name search already does with ".". A continuation
             # names only the dispatch it left running, never a folder.
             arguments["path"] = "."
+        # cursor and page_size belong to a recursive name search only; they are
+        # checked with the other search keys below, not in the call-shape table.
+        checked = {key: value for key, value in arguments.items()
+                   if not (tool_name == "pc_search" and key in ("cursor", "page_size"))}
         if browser:
             from .claw_pc_browser_command import browser_arguments
             arguments = browser_arguments(tool_id.removeprefix("claw.pc."), arguments)
@@ -401,7 +420,7 @@ async def _mcp_pc_tool_intake(
                 {"path", "page", "page_count"}, {"path", "sheet", "range"}):
             # Every accepted selector shape has strict types and bounds below.
             pass
-        elif (set(arguments) not in (keys - {"job_id"}, keys - {"replace_all"},
+        elif (set(checked) not in (keys - {"job_id"}, keys - {"replace_all"},
                                      keys - {"job_id", "mode"},
                                      keys - {"offset"}, keys - {"length"},
                                      keys - {"offset", "length"},
@@ -441,7 +460,7 @@ async def _mcp_pc_tool_intake(
                       or (tool_name == "pc_list" and key == "offset"
                           and type(value) is int and not isinstance(value, bool)
                           and 0 <= value <= 10_000))
-                for key, value in arguments.items()):
+                for key, value in checked.items()):
             # The job id is an alternative to the target path, never an extra
             # field: a new call names the path and nothing else. pc_list alone
             # may name nothing, which asks for the approved folder list.
@@ -511,6 +530,16 @@ async def _mcp_pc_tool_intake(
             and not (isinstance(arguments.get("query"), str)
                      and arguments["query"].strip())):
         raise ValueError("Invalid MCP PC arguments")
+    if tool_name == "pc_search" and ("cursor" in arguments or "page_size" in arguments):
+        # Paging walks one folder: it needs the recursive name search it pages.
+        cursor, size = arguments.get("cursor"), arguments.get("page_size")
+        if (arguments.get("recursive") is not True
+                or ("cursor" in arguments and "job_id" in arguments)
+                or ("cursor" in arguments and not (
+                    isinstance(cursor, str) and _PC_SEARCH_CURSOR.match(cursor)))
+                or ("page_size" in arguments and not (
+                    type(size) is int and not isinstance(size, bool) and 1 <= size <= 50))):
+            raise ValueError("Invalid MCP PC arguments")
     if tool_name == "pc_shell_start" and arguments.get("interactive") is True and arguments.get("mode") != "user":
         return {"status": "denied", "code": "pc_session_user_mode_only",
                 "answer": "대화형 세션은 사용자 모드에서만 실행합니다."}, {}
@@ -699,16 +728,13 @@ async def execute_mcp_pc_tool(request, principal, tool_name, arguments, *, appro
             session=session, subject_id=subject_id, workspace_id=workspace_id)
         if session_result is not None:
             return session_result
+    if shell and tool_name == PC_JOBS_RECENT_TOOL_NAME:
+        return await execute_pc_jobs_recent(request, identity=identity, arguments=arguments)
     if shell and tool_name in {PC_SHELL_READ_TOOL_NAME, PC_SHELL_STOP_TOOL_NAME}:
-        if tool_name == PC_SHELL_READ_TOOL_NAME:
-            result = await execute_pc_shell_read(
-                request, identity=identity, subject_id=subject_id, arguments=arguments,
-            )
-        else:
-            result = await execute_pc_shell_stop(
-                request, identity=identity, job_id=arguments["job_id"],
-            )
-        return result
+        return await _shell_read_or_stop(
+            request, tool_name=tool_name, identity=identity,
+            subject_id=subject_id, arguments=arguments,
+        )
     if shell:
         # #6717 후속: MCP는 토큰에 묶인 PC를 실행 대상으로 확정한다 — 저장된
         # 선택(다른 PC)과 토큰 device가 달라도 이 요청의 PC는 토큰이 증명한
@@ -875,6 +901,8 @@ async def execute_mcp_pc_tool(request, principal, tool_name, arguments, *, appro
         "request_id": "mcp_" + uuid.uuid4().hex, "tool_id": tool_id, "arguments": wire_arguments}
     if browser_context is not None:
         gateway["browser_context"] = {"url": browser_context["url"]}
+    from .member_grade_access import verified_pc_tool_limits
+    gateway["confirm_writes"] = (await verified_pc_tool_limits(request, uid)).confirm_writes
     if approval_id is not None:
         gateway["approval_id"] = approval_id
     if tool_name in ("pc_search", "pc_search_contents"):
@@ -1027,6 +1055,8 @@ async def _resume_pc_files(
     gateway = {"version": 1, "source": "mcp", "token_id": token_id,
         "request_id": "mcp_" + uuid.uuid4().hex, "tool_id": tool_id,
         "arguments": {"job_id": job_id}}
+    from .member_grade_access import verified_pc_tool_limits
+    gateway["confirm_writes"] = (await verified_pc_tool_limits(request, uid)).confirm_writes
     messages = [{"role": "assistant", "content": "External MCP transport request; not user speech."}]
     policy = resolve_model_policy(messages)
     try:

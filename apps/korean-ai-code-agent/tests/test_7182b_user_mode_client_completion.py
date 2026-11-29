@@ -179,8 +179,13 @@ class TheWrappedTranscriptCompletesTheDispatch(unittest.TestCase):
             termination="no_reply", exit_code=None, output=reply.encode("utf-8"))
         outcome = self._executor(observed)._execute_user_mode_command(_dispatch())
         body = json.loads(outcome.body.decode("utf-8"))
-        self.assertEqual(body["error_code"], USER_SESSION_UNAVAILABLE)
-        self.assertEqual(body["detail"], "helper pipe is not available")
+        # #28: the request was handed over before this reply was lost, so the
+        # command may have run. The old code said "unavailable" (retry me),
+        # which is what made a finished push look safe to resend.
+        self.assertEqual(body["error_code"], "user_session_outcome_uncertain")
+        self.assertEqual(body["detail"], "요청이 PC에 전달된 뒤 응답을 잃었습니다.")
+        self.assertEqual(body["execution"], "unknown")
+        self.assertIs(body["retry_safe"], False)
 
 
 class TheClientIsBounded(unittest.TestCase):

@@ -11,9 +11,11 @@ from typing import Any
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from .pc_dispatch_ttl import chat_pc_dispatch_ttl
+from .pc_dispatch_wait import dispatch_expired, pc_wait_block
 from .pc_share_timeout import share_command_prefix, share_roots_of
 from .claw_pc_read_command import pc_read_chunk_command, pc_read_length, pc_read_offset
 from .claw_pc_search_command import PC_SEARCH_MAX_LIMIT, pc_search_command, pc_search_mode, pc_search_query, pc_search_roots
+from .claw_pc_search_pager import pc_search_page_command, search_identity
 from .claw_local_task_result_projection import result_message_id
 from .history import HistoryForbidden, validate_conversation_id
 from .oracle_mesh_http import _response, _error
@@ -180,12 +182,23 @@ async def _engine_pc_files_call(
     if state not in {"pending", "received", "store_failed", "done", "failed"}:
         return _error(503, "oracle_mesh_dispatch_unavailable")
     if requested_mode == "job_status":
-        return _response({"ok": True, "result": {
+        # #25: the wait block is a read-time judgment. An expired pending row was
+        # never handed to a PC, so it is "not executed" and never "still queued".
+        wait = pc_wait_block(dispatch)
+        expired = wait["state"] == "expired"
+        result = {
             "job_id": dispatch_id,
-            "state": "running" if state == "pending" and dispatch.get("claimed") is True else state,
+            "state": "failed" if expired else (
+                "running" if state == "pending" and dispatch.get("claimed") is True else state),
             "kind": kind, "termination": dispatch.get("termination"), "exit_code": dispatch.get("exit_code"),
             **({"operation": dispatch["job_operation"]} if isinstance(dispatch.get("job_operation"), dict) else {}),
-        }})
+            "wait": wait,
+        }
+        if expired:
+            result["code"] = "pc_dispatch_expired"
+            result["answer"] = ("실행되지 않음(만료): 이 작업은 PC에 전달되지 않았습니다. "
+                                "다시 요청해 주세요.")
+        return _response({"ok": True, "result": result})
     if mode == "command_status":
         return _response({
             "ok": True,
@@ -318,6 +331,7 @@ async def _engine_pc_files_call(
             "file_path": dispatch.get("file_path"),
             "content_sha256": content_sha256,
             "content_bytes": content_bytes,
+            "wait": pc_wait_block(dispatch),
             "output": output,
             **({"_pc_image": image_block} if image_block else {}),
             **({"read_unbounded": True} if tool_limits.reads_unbounded else {}),
@@ -538,11 +552,35 @@ async def _engine_pc_files_call_dispatch(
             query = pc_search_query(payload.get("query"))
             if query is None:
                 return _error(422, "oracle_mesh_file_search_invalid"), {}
-            command = pc_search_command(
-                roots=search_roots, query=query, mode=search_mode,
-                limit=PC_SEARCH_MAX_LIMIT,
-                registered_share_roots=share_roots_of(search_roots),
-            )
+            cursor = payload.get("cursor")
+            if len(search_roots) == 1:
+                # One folder is one paged session on the PC (#8953 4B). The
+                # owner and device are the server's own identity, never the caller's.
+                try:
+                    from .member_grade_access import verified_pc_tool_limits
+
+                    tool_limits = await verified_pc_tool_limits(request, uid)
+                    page_seconds = tool_limits.search_page_seconds
+                    session_seconds = tool_limits.search_session_seconds
+                    command = pc_search_page_command(
+                        root=search_roots[0]["path"], query=query, mode=search_mode,
+                        owner_id=search_identity(uid), device_id=search_identity(selected or ""),
+                        cursor=cursor, page_size=payload.get("page_size", PC_SEARCH_MAX_LIMIT),
+                        page_time_ms=None if page_seconds is None else page_seconds * 1000,
+                        session_time_ms=None if session_seconds is None else session_seconds * 1000,
+                        allow_share=bool(share_roots_of(search_roots)),
+                    )
+                except ValueError:
+                    return _error(422, "oracle_mesh_file_search_invalid"), {}
+            elif cursor is None:
+                command = pc_search_command(
+                    roots=search_roots, query=query, mode=search_mode,
+                    limit=PC_SEARCH_MAX_LIMIT,
+                    registered_share_roots=share_roots_of(search_roots),
+                )
+            else:
+                # A cursor belongs to one folder; several folders never page.
+                return _error(422, "oracle_mesh_file_search_invalid"), {}
             return await dispatch_oracle_mesh_command_intent(
                 request, command=share_command_prefix(search_roots) + command,
                 wire={
@@ -648,7 +686,8 @@ async def _engine_pc_files_call_verify(
                         ) else {"offset", "length"})}
         # #7603: a write may name the append spelling. It is its own boolean
         # because `mode` in this body already names the transport leg.
-        optional_fields = {"write": {"append"}}
+        # #8953 4B: a search page names its cursor and size only when it pages.
+        optional_fields = {"write": {"append"}, "search": {"cursor", "page_size"}}
         named = payload.get("op")
         if isinstance(named, str) and named in extra_fields:
             expected = expected | extra_fields[named]

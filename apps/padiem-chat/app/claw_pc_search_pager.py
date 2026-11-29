@@ -1,14 +1,23 @@
-"""#8953 4A: reviewed bounded PC-side search script and checkpoint contract.
+"""#8953 4A/4B: reviewed bounded PC-side search script and checkpoint contract.
 
-This is a staged PC implementation. The public MCP/Engine integration belongs
-to 4B and must not accept caller-supplied owner, device or state directories.
+The PC script enumerates one approved folder per session, one page at a time.
+Callers never choose an owner, device or state directory: the trusted Chat
+server supplies the owner and device, and the state directory is the fixed
+PC-side folder. Hidden, system and reparse items are always excluded by the
+shared safety gate (claw_pc_search_safety), exactly as the legacy search does.
 """
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 import re
 
 from padiem_ai_core.powershell_literal import ps_utf8_literal
+from padiem_ai_core.pc_tool_limits import (
+    SEARCH_PAGE_SECONDS_MEMBER,
+    SEARCH_SESSION_SECONDS_MEMBER,
+)
+from .claw_pc_search_safety import safe_search_gate_lines
 
 _ID = re.compile(r"[A-Za-z0-9_.:@-]{1,128}\Z")
 _CURSOR = re.compile(r"[0-9a-f]{32}\Z")
@@ -16,8 +25,9 @@ MAX_PAGE = 50
 MAX_RESULTS = 2000
 MAX_SCAN_PER_PAGE = 5000
 MAX_SCANNED_TOTAL = 100000
-MAX_WALL_TIME_MS = 180000
-RETENTION_SECONDS = 600
+MAX_PAGE_TIME_MS = SEARCH_PAGE_SECONDS_MEMBER * 1000
+MAX_SESSION_TIME_MS = SEARCH_SESSION_SECONDS_MEMBER * 1000
+RETENTION_SECONDS = SEARCH_SESSION_SECONDS_MEMBER
 
 
 def _checked_id(value: str, field: str) -> str:
@@ -26,21 +36,40 @@ def _checked_id(value: str, field: str) -> str:
     return value
 
 
+def _root_ok(root: object, allow_share: bool) -> bool:
+    if not isinstance(root, str) or not root or len(root) > 2048:
+        return False
+    if any(ord(c) < 32 for c in root):
+        return False
+    if root.startswith(("\\\\", "//")):
+        # A registered share root only; the caller has already matched it
+        # against the #8037 declarations (registered_share_search_path).
+        parts = root.replace("/", "\\").strip("\\").split("\\")
+        return (
+            allow_share and len(parts) >= 2
+            and all(p and p not in (".", "..", "?") for p in parts)
+        )
+    return (
+        len(root) >= 3 and root[0].lower() in "abcdefghijklmnopqrstuvwxyz"
+        and root[1] == ":" and root[2] in "\\/"
+        and ".." not in root.replace("/", "\\").split("\\")
+    )
+
+
 def pc_search_page_command(
     *, root: str, query: str, mode: str, owner_id: str, device_id: str,
-    cursor: str | None = None, include_hidden: bool = False,
-    page_size: int = MAX_PAGE, page_scan_cap: int = 4000,
-    total_scan_cap: int = 50000, time_limit_ms: int = MAX_WALL_TIME_MS,
+    cursor: str | None = None, page_size: int = MAX_PAGE,
+    page_scan_cap: int = 4000, total_scan_cap: int = 50000,
+    page_time_ms: int | None = MAX_PAGE_TIME_MS,
+    session_time_ms: int | None = MAX_SESSION_TIME_MS,
+    allow_share: bool = False,
     test_state_root: str | None = None, test_only: bool = False,
 ) -> str:
     """Render PC PowerShell with trusted validated values and no arbitrary shell."""
-    if (not isinstance(root, str) or not root or len(root) > 2048
-            or len(root) < 3 or root[0].lower() not in "abcdefghijklmnopqrstuvwxyz"
-            or root[1] != ":" or root[2] not in "\\/"
-            or any(ord(c) < 32 for c in root) or root.startswith(("\\", "//"))
+    if (not _root_ok(root, allow_share)
             or not isinstance(query, str) or not 0 < len(query) <= 200
             or any(ord(c) < 32 for c in query) or mode not in ("name", "content")
-            or type(include_hidden) is not bool):
+            or type(allow_share) is not bool):
         raise ValueError("invalid search input")
     _checked_id(owner_id, "owner")
     _checked_id(device_id, "device")
@@ -51,9 +80,14 @@ def pc_search_page_command(
         (page_size, 1, MAX_PAGE),
         (page_scan_cap, 1, MAX_SCAN_PER_PAGE),
         (total_scan_cap, 1, MAX_SCANNED_TOTAL),
-        (time_limit_ms, 1, MAX_WALL_TIME_MS),
     ):
         if type(value) is not int or not lo <= value <= hi:
+            raise ValueError("invalid search limits")
+    for value, hi in (
+        (page_time_ms, MAX_PAGE_TIME_MS),
+        (session_time_ms, MAX_SESSION_TIME_MS),
+    ):
+        if value is not None and (type(value) is not int or not 1 <= value <= hi):
             raise ValueError("invalid search limits")
     if test_state_root is not None and (
             not test_only or not isinstance(test_state_root, str)
@@ -73,16 +107,17 @@ def pc_search_page_command(
         "$Device=" + ps_utf8_literal(device_id),
         "$Cursor=" + ps_utf8_literal(cursor or ""),
         "$StateRoot=" + state_root,
-        "$IncludeHidden=" + ("$true" if include_hidden else "$false"),
+        "$AllowShare=" + ("$true" if allow_share else "$false"),
         "$PageSize=" + str(page_size),
         "$PageScanCap=" + str(page_scan_cap),
         "$TotalScanCap=" + str(total_scan_cap),
-        "$TimeLimitMs=" + str(time_limit_ms),
+        "$PageTimeMs=" + ("$null" if page_time_ms is None else str(page_time_ms)),
+        "$SessionTimeMs=" + ("$null" if session_time_ms is None else str(session_time_ms)),
     ]
     script = Path(__file__).with_name("claw_pc_search_pager.ps1").read_text(
         encoding="utf-8"
     )
-    return "\n".join(assignments) + "\n" + script + "\n"
+    return "\n".join(assignments + safe_search_gate_lines()) + "\n" + script + "\n"
 
 
 def pc_search_cancel_command(
@@ -122,3 +157,8 @@ def pc_search_cancel_command(
         "'{\"ok\":true,\"status\":\"cancellation_requested\"}'",
         "",
     ])
+
+
+def search_identity(value: str) -> str:
+    """Opaque 32-hex owner/device token for the PC state; ids never reach PowerShell."""
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()[:32]
