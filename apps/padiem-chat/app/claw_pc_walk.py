@@ -21,7 +21,7 @@ _SOURCE = Path(__file__).parent
 #: limit on a search: the page ends with `next_cursor` and the caller continues, so a
 #: long recursive search is served in slices and never holds the read-only worker
 #: (or the PC's console turn) for one long stretch.
-PC_WALK_SLICE_MS = 20_000
+PC_WALK_SLICE_MS = 20_000  # tier-limit-keep: 2 console turn slice; the page ends with next_cursor and the walk continues, not a quota
 
 
 def pc_walk_command(

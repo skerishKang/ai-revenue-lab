@@ -101,7 +101,7 @@ ORACLE_MESH_COMMAND_SLOT_SQL = oracle_mesh_command_slot_sql()
 #: that keeps arriving cannot hold an earlier command (or the PC that waits for it)
 #: back for good: once the command is older than the newest read by more than this
 #: head start, the command is handed out first.
-ORACLE_MESH_READ_HEAD_START_SECONDS = 5
+ORACLE_MESH_READ_HEAD_START_SECONDS = 5  # tier-limit-keep: 2 claim-order head start between reads and commands, not a quota
 ORACLE_MESH_FAIR_ORDER_SQL = (
     "julianday(candidate.created_at) - CASE WHEN "
     "COALESCE(candidate.read_only, CASE WHEN candidate.kind='read' THEN 1 ELSE 0 END)=1 "
