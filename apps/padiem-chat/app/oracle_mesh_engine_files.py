@@ -394,11 +394,7 @@ async def _engine_pc_files_call_dispatch(
     scope_claim: dict | None, roots: list, selected: str | None,
     session: Any, uid: str, target: dict,
 ) -> tuple[JSONResponse | None, dict[str, object]]:
-    """디스패치 분기 구간.
-
-    본문은 리팩터 전 `_engine_pc_files_call`의 연속 구간을 글자 그대로 옮긴다.
-    검사 순서·실패 응답·await 순서·디스패치 생성 인자를 그대로 지킨다.
-    """
+    """Authorize the file target and return the durable dispatch receipt."""
     if mode == "dispatch":
         op = payload.get("op")
         if op not in _PC_FILES_OPS:
@@ -439,6 +435,7 @@ async def _engine_pc_files_call_dispatch(
         if not command_workspace:
             return _error(503, "oracle_mesh_workspace_unavailable"), {}
         track_result = requested_mode == "job_start" or payload.get("mcp_job_result") is True
+        retry = {"file_retry_fingerprint": payload["file_retry_fingerprint"]} if "file_retry_fingerprint" in payload else {}
         job_operation = {"op": op, "path": payload["path"]} if track_result else None
         if op in _PC_WRITE_OPS:
             # One write step, one account. The path the PC will change is built
@@ -507,7 +504,7 @@ async def _engine_pc_files_call_dispatch(
                 tool_call_ref=tool_call_ref,
                 files_target=target,
                 background=requested_mode == "job_start",
-                job_operation=job_operation,
+                job_operation=job_operation, **retry,
             )
             return _engine_pc_job_response(response, requested_mode), {}
         if op == "read":
@@ -526,7 +523,7 @@ async def _engine_pc_files_call_dispatch(
                 root=root,
                 relative=relative,
                 background=requested_mode == "job_start",
-                job_operation=job_operation,
+                job_operation=job_operation, **retry,
             )
             return _engine_pc_job_response(response, requested_mode), {}
         if op == "read_chunk":
@@ -589,7 +586,7 @@ async def _engine_pc_files_call_dispatch(
                 files_target=target,
                 read_only=True,
                 share_roots=share_roots_of([root]),
-                job_operation=job_operation,
+                job_operation=job_operation, **retry,
             ), {}
         from .member_grade_access import verified_pc_tool_limits
 
@@ -621,7 +618,7 @@ async def _engine_pc_files_call_dispatch(
                 files_target=target,
                 read_only=True,
                 share_roots=share_roots_of(search_roots),
-                job_operation=job_operation,
+                job_operation=job_operation, **retry,
             ), {}
         if job_operation is not None and "mcp_search_query" in payload:
             job_operation["search_query"] = payload["mcp_search_query"]
@@ -661,7 +658,7 @@ async def _engine_pc_files_call_dispatch(
             read_only=_pc_files_read_only(op),
             share_roots=share_roots_of([root]),
             background=requested_mode == "job_start",
-            job_operation=job_operation,
+            job_operation=job_operation, **retry,
         )
         return _engine_pc_job_response(response, requested_mode), {}
     return None, {}
@@ -736,6 +733,14 @@ async def _engine_pc_files_call_verify(
                 if not isinstance(query, str) or not query.strip():
                     return _error(400, "claw_engine_files_invalid_body"), {}
                 optional = optional | {"mcp_search_query"}
+        if "file_retry_fingerprint" in payload:
+            from padiem_ai_core.pc_file_receipts import valid_file_fingerprint
+
+            if (scope_claim is None or named not in {"read", "read_chunk", "list", "search", "write", "edit"}
+                    or not valid_file_fingerprint(payload["file_retry_fingerprint"])
+                    or (named != "read" and payload.get("mcp_job_result") is not True)):
+                return _error(400, "claw_engine_files_invalid_body"), {}
+            optional = optional | {"file_retry_fingerprint"}
     elif mode == "job_start":
         expected = {"subject_id", "run_id", "device_id", "mode", "operation", "tool_call_ref"}
     elif mode == "job_status":

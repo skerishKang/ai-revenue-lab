@@ -55,7 +55,9 @@ def test_twenty_sorted_tools_use_closed_schemas_and_token_bound_device(gateway, 
     assert "device" not in next(tool for tool in tools if tool["name"] == "pc_devices")["inputSchema"]["properties"]
     write = next(tool for tool in tools if tool["name"] == "pc_write")
     assert write["inputSchema"]["properties"]["mode"]["enum"] == ["overwrite", "append"]
-    assert write["inputSchema"]["required"] == ["path", "content"]
+    assert write["inputSchema"]["required"] == []
+    assert write["inputSchema"]["anyOf"][0]["required"] == ["path", "content"]
+    assert write["inputSchema"]["anyOf"][1]["required"] == ["job_id"]
     mkdir = next(tool for tool in tools if tool["name"] == "pc_mkdir")
     assert mkdir["inputSchema"]["required"] == ["path"]
     assert set(mkdir["inputSchema"]["properties"]) == {"path", "device"}

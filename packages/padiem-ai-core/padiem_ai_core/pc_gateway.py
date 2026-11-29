@@ -9,6 +9,7 @@ import re
 
 from .web_runtime import normalize_public_url
 from .pc_document_selectors import valid_pdf_selection, valid_xlsx_selection
+from .pc_file_receipts import ENGINE_FILE_RECEIPT_TOOLS, valid_file_fingerprint
 from .pc_tool_limits import limits_for_admin
 from .pc_walk_arguments import valid_list_page, valid_search_page
 
@@ -63,7 +64,7 @@ def parse_pc_gateway(value):
     required = {"version", "source", "token_id", "request_id", "tool_id", "arguments"}
     if (not isinstance(value, Mapping) or not required <= set(value)
             or set(value) - required - {"approval_id", "search_query", "browser_context", "confirm_writes",
-                                        "unbounded_wait", "response_due_ms"}
+                                        "unbounded_wait", "response_due_ms", "file_receipt", "file_retry_fingerprint"}
             or type(value["version"]) is not int or value["version"] != 1
             or value["source"] != "mcp"):
         raise ValueError("Invalid PC gateway provenance")
@@ -95,6 +96,15 @@ def parse_pc_gateway(value):
                        or key == "cancel" and type(item) is bool))
                    for key, item in args.items())):
         raise ValueError("Invalid PC gateway tool arguments")
+    if "file_receipt" in value and (
+        value["file_receipt"] is not True or tool not in ENGINE_FILE_RECEIPT_TOOLS
+    ):
+        raise ValueError("Invalid PC file receipt policy")
+    if "file_retry_fingerprint" in value and (
+        value.get("file_receipt") is not True or "job_id" in args
+        or not valid_file_fingerprint(value["file_retry_fingerprint"])
+    ):
+        raise ValueError("Invalid PC file retry fingerprint")
     browser = tool in PC_GATEWAY_BROWSER_TOOLS
     if tool == "claw.pc.browser_act":
         if (not set(args) <= PC_GATEWAY_TOOLS[tool] or args.get("action") not in {"click", "type"}
