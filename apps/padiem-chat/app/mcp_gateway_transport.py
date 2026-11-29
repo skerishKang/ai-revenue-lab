@@ -648,3 +648,4 @@ async def mcp_gateway_endpoint(request):
                                         "code": "pc_tool_execution_failed"}, "isError": True}
         return _result(request_id, result, version)
     return _error(-32601, "Method not found", request_id, status=404 if version == MODERN_PROTOCOL_VERSION else 200)
+# CI path-impact smoke: Python-only change.
