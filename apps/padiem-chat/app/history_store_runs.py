@@ -259,8 +259,13 @@ class RunStore(StoreCore):
         action: str = "pc_drive_query",
         title_prefix: str = "PC 드라이브 조회: ",
         stage_run: bool = True, user_message_id: str | None = None,
+        connector_scope_key: str | None = None, connector_day: str = "",
+        connector_title: str = "",
     ) -> str:
         """Stage a real b62 Chat owner conversation + pending PC tool run.
+
+        With ``conversation_id=None`` and ``connector_scope_key`` set, the
+        account+token+day connector conversation is reused or created here (#21).
 
         Chat-product twin of :meth:`record_txt_pending_run` for the #5015
         model-driven PC lanes: same conversation/user-message/run shape and
@@ -274,6 +279,11 @@ class RunStore(StoreCore):
             raise HistoryError("Chat PC title prefix is required")
         workspace = _safe_identifier("workspace_id", workspace_id)
         content = _bounded_text(user_text, "user_text")
+        if conversation_id is None and connector_scope_key is not None:
+            conversation_id = await _ensure_chat_pc_drive_conversation(
+                self, user_id=user_id, scope_key=connector_scope_key,
+                day=connector_day, title=connector_title,
+            )
         cid = validate_conversation_id(conversation_id)
         creating = cid is None
         project_id = None
@@ -355,42 +365,6 @@ class RunStore(StoreCore):
             now,
             now,
             PRODUCT_SCOPE_CHAT,
-        )
-        return conversation_id
-
-    async def ensure_chat_pc_drive_conversation(
-        self, *, user_id: str, scope_key: str, day: str, title: str,
-    ) -> str:
-        """One connector conversation per account, token and UTC day.
-
-        Before this, every MCP PC tool call inserted its own "external AI PC
-        work" conversation, so a busy lane multiplied conversation rows and
-        writes on the database it shares with Chat (#21). The id is derived
-        from (account, token, day), so a call reuses the conversation it
-        already has — no mapping table — and the next day starts a new one.
-        The token is in the key so two connections of one account never share
-        a visible thread; the day bounds how long one thread grows.
-        """
-        if not isinstance(user_id, str) or not user_id:
-            raise HistoryError("user_id is required")
-        if not isinstance(scope_key, str) or not scope_key:
-            raise HistoryError("scope_key is required")
-        day_ref = day if isinstance(day, str) and len(day) == 10 else ""
-        digest = hashlib.sha256(
-            ("chat-pc-drive-conversation:" + user_id + ":" + scope_key + ":" + day_ref).encode("utf-8")
-        ).hexdigest()
-        conversation_id = validate_conversation_id("chat_" + digest[:32])
-        existing = await self.get_conversation(
-            user_id, conversation_id, product_scope=PRODUCT_SCOPE_CHAT
-        )
-        if existing is not None:
-            return conversation_id
-        now = _now_iso()
-        await self._run(
-            "INSERT OR IGNORE INTO conversations (id, user_id, project_id, title, created_at, updated_at, product_scope) "
-            "VALUES (?, ?, NULL, ?, ?, ?, ?)",
-            conversation_id, user_id, (title or "외부 AI PC 작업")[:MAX_HISTORY_TITLE_CHARS],
-            now, now, PRODUCT_SCOPE_CHAT,
         )
         return conversation_id
 
@@ -883,3 +857,40 @@ class RunStore(StoreCore):
             "answer": answer,
             "answer_source": "model_reply",
         }
+
+
+async def _ensure_chat_pc_drive_conversation(
+    store: "RunStore", *, user_id: str, scope_key: str, day: str, title: str,
+) -> str:
+    """One connector conversation per account, token and UTC day.
+
+    Before this, every MCP PC tool call inserted its own "external AI PC
+    work" conversation, so a busy lane multiplied conversation rows and
+    writes on the database it shares with Chat (#21). The id is derived
+    from (account, token, day), so a call reuses the conversation it
+    already has — no mapping table — and the next day starts a new one.
+    The token is in the key so two connections of one account never share
+    a visible thread; the day bounds how long one thread grows.
+    """
+    if not isinstance(user_id, str) or not user_id:
+        raise HistoryError("user_id is required")
+    if not isinstance(scope_key, str) or not scope_key:
+        raise HistoryError("scope_key is required")
+    day_ref = day if isinstance(day, str) and len(day) == 10 else ""
+    digest = hashlib.sha256(
+        ("chat-pc-drive-conversation:" + user_id + ":" + scope_key + ":" + day_ref).encode("utf-8")
+    ).hexdigest()
+    conversation_id = validate_conversation_id("chat_" + digest[:32])
+    existing = await store.get_conversation(
+        user_id, conversation_id, product_scope=PRODUCT_SCOPE_CHAT
+    )
+    if existing is not None:
+        return conversation_id
+    now = _now_iso()
+    await store._run(
+        "INSERT OR IGNORE INTO conversations (id, user_id, project_id, title, created_at, updated_at, product_scope) "
+        "VALUES (?, ?, NULL, ?, ?, ?, ?)",
+        conversation_id, user_id, (title or "외부 AI PC 작업")[:MAX_HISTORY_TITLE_CHARS],
+        now, now, PRODUCT_SCOPE_CHAT,
+    )
+    return conversation_id
