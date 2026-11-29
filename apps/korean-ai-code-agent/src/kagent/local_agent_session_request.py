@@ -164,13 +164,7 @@ def background_session_error(dispatch) -> str | None:
     return None
 
 
-def session_transport_failure(material: dict, *, handed_over: bool = False) -> str:
-    """The error code for a transport failure, split by whether it was sent.
-
-    ``handed_over`` means the request reached the PC helper before the reply was
-    lost, so the command may already have run: retrying a push could repeat it.
-    Before hand-off nothing ran, and a retry is safe (#28).
-    """
+def session_transport_failure(material: dict) -> str:
     if material.get("shell") == "session":
         try:
             # This is the completed frame, whose input now has text_b64.
@@ -179,4 +173,4 @@ def session_transport_failure(material: dict, *, handed_over: bool = False) -> s
                 return "pc_session_input_uncertain"
         except (ValueError, TypeError):
             pass
-    return "user_session_outcome_uncertain" if handed_over else "user_session_unavailable"
+    return "user_session_unavailable"

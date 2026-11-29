@@ -1944,15 +1944,8 @@ try {@@ARGUMENTS_SOURCE@@
         # literal string "exited" here turned the fix for the missing sentinel
         # into the same "helper pipe is not available" reply.
         if term not in ("exited", "no_exit_code"):
-            # #28: the request was handed over, so the command may have run even
-            # though this reply is not a completed frame. Say so, and never let
-            # a caller read this as "nothing happened".
             return OracleMeshExecutionOutcome(termination="exited", exit_code=1,
-                body=json.dumps({"ok": False,
-                    "error_code": session_transport_failure(mat, handed_over=True),
-                    "detail": "요청이 PC에 전달된 뒤 응답을 잃었습니다.",
-                    "execution": "unknown", "retry_safe": False},
-                    ensure_ascii=True).encode("utf-8"))
+                body=json.dumps({"ok": False, "error_code": session_transport_failure(mat), "detail": "helper pipe is not available"}, ensure_ascii=True).encode("utf-8"))
         return parse_session_helper_outcome(bytes(out), mat, status_scope, req_id) if shell_name == "session" else self._parse_user_helper_outcome(bytes(out))
 
     def _end_user_mode_job(self, dispatch: OracleMeshDispatch,

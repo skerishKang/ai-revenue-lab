@@ -537,14 +537,9 @@ def _terminal_without_output(result: dict, code: str) -> dict:
     "The command finished with exit 1 but its stored output cannot be read" is
     not the same fact as "the PC connection is unavailable". The store path
     (#6830/#6833) keeps small bodies for exited/no_reply, so a missing copy is
-    an output-store problem, reported with its own code. The job itself is
-    still readable by the same id (#29), so the answer says how.
+    an output-store problem, reported with its own code.
     """
     return {**result, "output": "", "output_ref": None, "code": code,
-            "exit_code": result.get("exit_code"), "termination": result.get("termination"),
-            "job_id": result.get("job_id"),
-            "next": ("같은 job_id로 pc_shell_read를 다시 부르면 종료 코드와 상태는 그대로 읽을 수 있습니다. "
-                     "출력 본문은 보관되지 않았을 수 있습니다."),
             "answer": "PC 작업이 끝났지만 출력을 읽지 못했습니다."}
 
 
@@ -683,12 +678,6 @@ async def execute_pc_shell_read(request, *, identity, subject_id, arguments):
     )
 
 
-_STOP_CONFIRM_HINT = (
-    "pc_shell_read(job_id)에서 termination=cancelled가 보이면 실제로 멈춘 것입니다. "
-    "보이지 않으면 같은 job_id로 다시 멈추세요."
-)
-
-
 async def execute_pc_shell_stop(request, *, identity, job_id):
     private = await _authorize_job(request, identity=identity, job_id=job_id)
     if private is None:
@@ -698,8 +687,7 @@ async def execute_pc_shell_stop(request, *, identity, job_id):
         return {"status": "denied", "answer": "이 작업을 중지할 수 없습니다."}
     if dispatch.get("state") != "pending":
         return {"status": "completed", "answer": "이미 끝난 작업입니다.", "job_id": job_id,
-                "step": "already_finished", "stop_confirmed": False,
-                "next": _STOP_CONFIRM_HINT, "_job_receipt": job_id}
+                "_job_receipt": job_id}
     history = getattr(request.app.state, "history_store", None)
     cancel = getattr(history, "cancel_oracle_mesh_dispatches_for_run", None)
     if not callable(cancel):
@@ -709,17 +697,14 @@ async def execute_pc_shell_stop(request, *, identity, job_id):
     except Exception:
         count = 0
     if count:
-        return {"status": "stopping", "stop_confirmed": False, "step": "requested",
+        return {"status": "stopping", "stop_confirmed": False,
                 "answer": "PC 작업 중지 요청을 전달했습니다. PC에서 중지가 확인되기 전까지는 계속 실행 중일 수 있습니다.",
-                "next": _STOP_CONFIRM_HINT,
                 "job_id": job_id, "_job_receipt": job_id}
     latest = await _dispatch_row(request, uid=identity["user_id"], dispatch_id=job_id)
     if isinstance(latest, dict) and latest.get("state") != "pending":
         return {"status": "completed", "answer": "작업이 중지 요청보다 먼저 끝났습니다.",
                 "job_id": job_id, "_job_receipt": job_id}
-    return {"status": "unavailable", "answer": "작업 중지 요청을 확인하지 못했습니다.",
-            "step": "not_confirmed", "stop_confirmed": False,
-            "next": _STOP_CONFIRM_HINT, "job_id": job_id}
+    return {"status": "unavailable", "answer": "작업 중지 요청을 확인하지 못했습니다."}
 
 
 async def _cancel_run(request, *, uid, run_id):
