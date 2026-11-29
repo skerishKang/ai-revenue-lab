@@ -11,7 +11,7 @@ import asyncio
 from types import SimpleNamespace
 
 from app import mcp_gateway_shell as shell
-from tests.test_mcp_pc_shell_261103 import (
+from _support.mcp_pc_shell import (
     DEVICE,
     JOB_ID,
     SUBJECT,
