@@ -148,8 +148,8 @@ body.auth-gate-open .auth-gate-sheet{opacity:1;pointer-events:auto;transform:non
   color:#1f1f1f;font:500 14px/44px var(--sans);letter-spacing:0;
   display:flex;align-items:center;justify-content:center;gap:10px;
 }
-.auth-gate-google-logo{display:inline-flex;width:20px;height:20px;flex:0 0 auto}
-.auth-gate-google-text{display:inline-block;line-height:44px}
+.auth-gate-google-logo{display:inline-flex;width:20px;height:20px;flex:0 0 auto;pointer-events:none}
+.auth-gate-google-text{display:inline-block;line-height:44px;pointer-events:none}
 /* #8804: 백업·복원은 작은 글자 단추. */
 .auth-gate-text{
   width:auto;min-height:0;height:auto;border:0;background:transparent;
