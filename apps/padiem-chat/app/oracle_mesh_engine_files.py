@@ -342,6 +342,14 @@ async def _engine_pc_files_call(
     })
 
 
+async def _admin_can_create_write_parents(request: Request, uid: str) -> bool:
+    from padiem_ai_core.pc_tool_limits import ADMIN_LIMITS
+
+    from .member_grade_access import verified_pc_tool_limits
+
+    return (await verified_pc_tool_limits(request, uid)) is ADMIN_LIMITS
+
+
 async def _engine_pc_files_call_dispatch(
     request: Request, *, payload: dict, requested_mode: str, mode: str,
     scope_claim: dict | None, roots: list, selected: str | None,
@@ -461,6 +469,7 @@ async def _engine_pc_files_call_dispatch(
                 new_text_b64=new_text_b64,
                 append=append,
                 replace_all=bool(payload.get("replace_all")),
+                allow_create_parents=op == "write" and await _admin_can_create_write_parents(request, uid),
             )
             response = await dispatch_oracle_mesh_command_intent(
                 request, command=command,
