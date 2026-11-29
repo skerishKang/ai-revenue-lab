@@ -166,6 +166,43 @@ class QueueHistoryStore(D1HistoryStore):
             return None
         return await self._background_projection({**row, **target}, include_operation=True)
 
+    async def list_recent_pc_command_dispatches(self, *, user_id, device_id, limit):
+        """#40 — the owner's newest command rows on one PC, to find a job id the app never returned.
+
+        Read-only. No output, command text or nonce is selected; the Chat side
+        keeps only the rows its own MCP token started.
+        """
+        if not isinstance(user_id, str) or not user_id:
+            raise HistoryError("user_id is required")
+        if not isinstance(device_id, str) or not device_id:
+            raise HistoryError("device_id is required")
+        # 200은 한 번의 D1 읽기 크기 보호입니다(제품 상한이 아닙니다).
+        # 관리자 목록 요청은 Chat이 회원 상한 없이 그대로 넘기므로 50보다 넓힙니다.
+        if type(limit) is not int or not 1 <= limit <= 200:
+            raise HistoryError("limit must be an integer from 1 to 200")
+        now = _now_iso()
+        rows = await self.db.prepare(
+            "SELECT dispatch_id, device_id, state, termination, exit_code, result_sha256, result_bytes, "
+            "created_at, expires_at, "
+            "CASE WHEN claimed_until IS NOT NULL AND claimed_until>? THEN 1 ELSE 0 END AS claimed, "
+            "CASE WHEN expires_at<=? THEN 1 ELSE 0 END AS expired "
+            "FROM oracle_mesh_dispatch WHERE user_id=? AND device_id=? AND kind='command' "
+            "ORDER BY created_at DESC, dispatch_id DESC LIMIT ?"
+        ).bind(now, now, user_id, device_id, limit).all()
+        return [{
+            "dispatch_id": row["dispatch_id"],
+            "device_id": row["device_id"],
+            "state": row["state"],
+            "termination": row["termination"],
+            "exit_code": row["exit_code"],
+            "has_output": row["result_sha256"] is not None,
+            "result_bytes": row["result_bytes"] if row["result_sha256"] is not None else None,
+            "claimed": bool(row["claimed"]),
+            "expired": bool(row["expired"]),
+            "created_at": row["created_at"],
+            "expires_at": row["expires_at"],
+        } for row in rows]
+
     async def get_oracle_mesh_dispatch_for_owner(self, *, user_id, dispatch_id):
         row = await self._background_projection(
             await super().get_oracle_mesh_dispatch_for_owner(

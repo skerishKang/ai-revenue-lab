@@ -81,7 +81,7 @@ def test_every_surfaced_mcp_tool_text_is_clean(shell_user_mode_enabled):
     tools = _static_tool_definitions(shell_user_mode_enabled=shell_user_mode_enabled)
     # Exact on purpose: #7654 added the two read-only tools and #7603 adds
     # pc_mkdir, so nineteen tools ship copy now.
-    assert len(tools) == 19, [tool["name"] for tool in tools]
+    assert len(tools) == 20, [tool["name"] for tool in tools]
 
     failures = []
     for tool in tools:
