@@ -59,6 +59,14 @@ class PcToolLimits:
     search_page_scan_cap: int | None = field(default=4_000, compare=False)
     search_total_scan_cap: int | None = field(default=50_000, compare=False)
     search_max_content_file_bytes: int | None = field(default=64 * 1024 * 1024, compare=False)
+    legacy_search_seconds: int | None = field(default=180, compare=False)
+    legacy_search_max_office_files: int | None = field(default=8, compare=False)
+    legacy_search_max_results: int | None = field(default=50, compare=False)
+    legacy_search_scan_cap: int | None = field(default=2_000, compare=False)
+    legacy_search_office_prefix_bytes: int | None = field(default=16 * 1024 * 1024, compare=False)
+    list_max_depth: int | None = field(default=3, compare=False)
+    list_max_rows: int | None = field(default=200, compare=False)
+    list_max_offset: int | None = field(default=10_000, compare=False)
 
     @property
     def reads_unbounded(self) -> bool:
@@ -106,6 +114,14 @@ ADMIN_LIMITS = PcToolLimits(
     search_page_scan_cap=None,
     search_total_scan_cap=None,
     search_max_content_file_bytes=None,
+    legacy_search_seconds=None,
+    legacy_search_max_office_files=None,
+    legacy_search_max_results=None,
+    legacy_search_scan_cap=None,
+    legacy_search_office_prefix_bytes=None,
+    list_max_depth=None,
+    list_max_rows=None,
+    list_max_offset=None,
 )
 
 
