@@ -165,7 +165,7 @@ body.smr-en-together #reader #readerPageBody .verse-en{
   min-height:320px;padding:32px 24px;text-align:center;
 }
 .sm-content-failure strong{font:600 20px/1.35 var(--sans);color:var(--ink,#26221d)}
-.sm-content-failure p{margin:0;font:400 14px/1.5 var(--sans);color:var(--muted,#655c52)}
+.sm-content-failure p{margin:0;font:400 14px/1.5 var(--sans);color:var(--muted,#655c52);word-break:keep-all}
 .sm-content-failure-actions{display:flex;flex-direction:column;align-items:center;gap:8px;margin-top:6px}
 .sm-content-failure-retry{
   min-height:44px;padding:0 22px;border:0;border-radius:999px;
