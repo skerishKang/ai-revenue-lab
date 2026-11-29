@@ -55,7 +55,11 @@ def serve_static_site(directory: Path | str | None) -> Iterator[str]:
         def log_message(self, _format: str, *args: object) -> None:
             pass
 
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), QuietStaticHandler)
+    class EphemeralStaticServer(http.server.ThreadingHTTPServer):
+        request_queue_size = 256
+        daemon_threads = True
+
+    server = EphemeralStaticServer(("127.0.0.1", 0), QuietStaticHandler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
