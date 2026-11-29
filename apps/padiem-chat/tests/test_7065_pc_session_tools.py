@@ -38,6 +38,29 @@ def test_start_input_read_stop_use_helper_v1_and_common_receipt(rig):
     assert all(json.loads(s["command"])["shell"] == "session" for s in staged)
 
 
+def test_large_read_uses_helper_pages_and_reports_live_and_terminal_cursors(rig):
+    job = start(rig)["job_id"]
+    helper = rig[2]
+    original = b"x" * 90_001
+    helper.outputs[job[4:]] = original
+    args = {"job_id": job, "length": 90_000, "wait_ms": 0}
+    assert shell.validate_pc_shell_read_arguments(args, session_enabled=True, max_read_bytes=None)
+    assert not shell.validate_pc_shell_read_arguments(args, session_enabled=True)
+
+    first = call(rig, "pc_shell_read", args)
+    assert helper.operations[-1]["length"] == 65_536
+    assert first["alive"] is True and first["eof"] is False
+    assert first["offset"] == 0 and first["bytes_returned"] == first["next_offset"] == 65_536
+    assert first["committed_bytes"] == len(original)
+
+    call(rig, "pc_shell_stop", {"job_id": job})
+    last = call(rig, "pc_shell_read", {**args, "offset": first["next_offset"]})
+    assert last["alive"] is False and last["eof"] is True
+    assert last["offset"] == first["next_offset"] and last["next_offset"] == len(original)
+    assert last["bytes_returned"] == len(original) - last["offset"]
+    assert (first["output"] + last["output"]).encode("utf-8") == original
+
+
 @pytest.mark.parametrize("identity", [
     {**IDENTITY, "token_id": "mcp_" + "d" * 32}, {**IDENTITY, "user_id": "usr_" + "e" * 32}])
 @pytest.mark.parametrize("tool", ["pc_shell_input", "pc_shell_read", "pc_shell_stop"])
@@ -138,6 +161,10 @@ def test_admin_http_deadline_returns_the_original_session_job(rig, monkeypatch, 
     assert response["status"] == "running"
     session_job = job or response["job_id"]
     assert response["job_id"] == response["_job_receipt"] == session_job
+    if operation == "read":
+        assert response["offset"] == response["next_offset"] == 0
+        assert response["bytes_returned"] == response["committed_bytes"] == 0
+        assert response["eof"] is False
     assert [op["op"] for op in helper.operations] == ((["start"] if job else []) + [operation])
     request.state = SimpleNamespace()
     result = call(rig, "pc_shell_read", {"job_id": session_job})

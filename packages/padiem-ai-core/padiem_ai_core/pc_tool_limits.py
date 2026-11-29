@@ -67,6 +67,7 @@ class PcToolLimits:
     list_max_depth: int | None = field(default=3, compare=False)
     list_max_rows: int | None = field(default=200, compare=False)
     list_max_offset: int | None = field(default=10_000, compare=False)
+    shell_read_max_bytes: int | None = field(default=65_536, compare=False)
 
     @property
     def reads_unbounded(self) -> bool:
@@ -122,6 +123,7 @@ ADMIN_LIMITS = PcToolLimits(
     list_max_depth=None,
     list_max_rows=None,
     list_max_offset=None,
+    shell_read_max_bytes=None,
 )
 
 

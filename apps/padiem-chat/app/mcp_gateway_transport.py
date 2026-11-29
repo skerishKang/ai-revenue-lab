@@ -22,10 +22,10 @@ from starlette.responses import JSONResponse, Response
 from .mcp_gateway_dispatch import APPROVAL_META_KEY, dispatch_mcp_tool
 from .mcp_gateway_shell import (
     PC_DEVICE_DESCRIPTION, PC_SHELL_RECEIPT_RESPONSE_SECONDS,
-    PC_JOBS_RECENT_PROPERTIES, PC_SHELL_READ_PROPERTIES, PC_SHELL_STOP_PROPERTIES,
+    PC_JOBS_RECENT_PROPERTIES, PC_SHELL_STOP_PROPERTIES,
     PC_SHELL_TOOL_NAME, PC_SHELL_START_TOOL_NAME, PC_SHELL_READ_TOOL_NAME,
     PC_SHELL_STOP_TOOL_NAME, PC_SHELL_TOOL_NAMES,
-    pc_shell_properties, pc_shell_start_properties,
+    pc_shell_properties, pc_shell_read_properties, pc_shell_start_properties,
 )
 from .mcp_gateway_session import (
     PC_SHELL_INPUT_TOOL_NAME, PC_SHELL_INPUT_PROPERTIES, pc_session_enabled,
@@ -153,7 +153,7 @@ def _static_tool_definitions(*, shell_user_mode_enabled: bool = False,
                              file_limits: PcToolLimits = MEMBER_LIMITS):
     session_enabled = session_enabled and shell_user_mode_enabled
     start_properties = pc_shell_start_properties(user_mode_enabled=shell_user_mode_enabled)
-    read_properties = dict(PC_SHELL_READ_PROPERTIES)
+    read_properties = pc_shell_read_properties(max_read_bytes=file_limits.shell_read_max_bytes)
     stop_properties = dict(PC_SHELL_STOP_PROPERTIES)
     session_tools = []
     if session_enabled:
@@ -230,7 +230,9 @@ def _static_tool_definitions(*, shell_user_mode_enabled: bool = False,
                   "연결 PC에 명령을 접수하고 작업 ID를 곧바로 돌려줍니다. 같은 명령을 다시 요청할 때는 같은 retry_key를 사용하세요.",
                   start_properties, mutates=True, required=["command"]),
         _tool("pc_shell_read", "PC 명령 상태와 출력 읽기",
-                  "Claw 작업 상태를 확인하고 OutputStore의 출력 핸들을 바이트 범위로 읽습니다.",
+                  "Claw 작업 상태와 출력을 바이트 범위로 읽습니다. bytes_returned는 이번에 읽은 원본 바이트 수이고 "
+                  "committed_bytes는 현재 확인된 전체 바이트 수입니다. 다음 범위는 next_offset을 offset에 넣어 "
+                  "읽습니다. eof가 참이면 확정된 출력을 끝까지 읽었습니다.",
                   read_properties, required=["job_id"]),
         _tool("pc_shell_stop", "PC 명령 중지",
                   "진행 중인 연결 PC 명령을 중지하도록 요청합니다.",
@@ -331,7 +333,8 @@ def validate_tool_arguments(name, arguments, *, user_mode_enabled: bool | None =
             return False
         from .mcp_gateway_shell import validate_shell_tool_arguments
         return validate_shell_tool_arguments(name, arguments, user_mode_enabled=user_mode_enabled,
-                                             session_enabled=session_enabled, max_wait_seconds=shell_wait_seconds)
+                                             session_enabled=session_enabled, max_wait_seconds=shell_wait_seconds,
+                                             max_read_bytes=file_limits.shell_read_max_bytes)
     tool = _TOOLS.get(name) if isinstance(name, str) else None
     if tool is None or not isinstance(arguments, dict):
         return False
@@ -351,16 +354,20 @@ def validate_tool_arguments(name, arguments, *, user_mode_enabled: bool | None =
             return name == "pc_list"
         if "job_id" in names:
             return False
-        if name in {"pc_search", "pc_search_contents"}:
+        if name == "pc_read":
+            if names not in ({"path"}, {"path", "offset", "length"},
+                             {"path", "start_line", "line_count"},
+                             {"path", "page", "page_count"}, {"path", "sheet", "range"}):
+                return False
+        elif name == "pc_list":
+            if "path" not in names or not valid_list_page(arguments, file_limits):
+                return False
+        else:
             recursive = name == "pc_search_contents" or arguments.get("recursive") is True
             if ("query" not in names or ("path" not in names and not recursive)
                     or (set(_SEARCH_PAGE_PROPERTIES) & names and not recursive)
                     or not valid_search_page(arguments)):
                 return False
-        elif "path" not in names or name == "pc_list" and not valid_list_page(arguments, file_limits):
-            return False
-        elif name == "pc_read" and not names <= {"path", "offset", "length"}:
-            return False
     valid = True
     for key, schema in properties.items():
         if key not in arguments:
@@ -554,8 +561,7 @@ async def mcp_gateway_endpoint(request):
         limits = await verified_pc_tool_limits(request, principal["owner_id"])
         return _result(request_id, {"tools": _visible_tools(
             request, shell_wait_seconds=limits.shell_wait_seconds, file_limits=limits,
-        )},
-                       version, cacheable=True)
+        )}, version, cacheable=True)
     if method == "tools/call":
         name, arguments = params.get("name"), params.get("arguments", {})
         shell_user_mode = _pc_shell_user_mode_enabled(request)

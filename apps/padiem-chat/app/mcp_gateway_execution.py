@@ -396,14 +396,19 @@ async def _mcp_pc_tool_intake(
     shell_user_enabled = bool(getattr(settings, "mcp_pc_shell_user_mode_enabled", False))
     if shell:
         from .member_grade_access import verified_pc_tool_limits
-        shell_wait = (await verified_pc_tool_limits(request, uid)).shell_wait_seconds
-        if not validate_shell_tool_arguments(tool_name, arguments, max_wait_seconds=shell_wait):
+        limits = await verified_pc_tool_limits(request, uid)
+        shell_wait = limits.shell_wait_seconds
+        if not validate_shell_tool_arguments(
+            tool_name, arguments, max_wait_seconds=shell_wait, max_read_bytes=limits.shell_read_max_bytes,
+        ):
             raise ValueError("Invalid MCP PC arguments")
         if tool_name in {PC_SHELL_TOOL_NAME, PC_SHELL_START_TOOL_NAME}:
             arguments = _SHELL_TOOLS[tool_name](
                 arguments, user_mode_enabled=shell_user_enabled,
                 **({"max_wait_seconds": shell_wait} if tool_name == PC_SHELL_TOOL_NAME else {}),
             )
+        elif tool_name == PC_SHELL_READ_TOOL_NAME:
+            arguments = _SHELL_TOOLS[tool_name](arguments, max_read_bytes=limits.shell_read_max_bytes)
         else:
             arguments = _SHELL_TOOLS[tool_name](arguments)
         scope, tool_id, keys = None, None, set()

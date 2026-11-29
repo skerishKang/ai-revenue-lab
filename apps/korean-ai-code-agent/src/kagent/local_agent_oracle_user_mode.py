@@ -80,6 +80,7 @@ def run_user_mode_command(
             cancel_poll_url=getattr(dispatch, "cancel_poll_url", None),
             cancel_token=getattr(dispatch, "cancel_token", None),
             dispatch_id=getattr(dispatch, "dispatch_id", None),
+            emit_transport_heartbeat=True,
         )
     except Exception:
         return outcome_type(

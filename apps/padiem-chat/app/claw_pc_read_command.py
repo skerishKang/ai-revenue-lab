@@ -198,6 +198,14 @@ def _text_lines() -> list[str]:
         "if($headRead -ge 3 -and $head[0] -eq 239 -and $head[1] -eq 187 -and $head[2] -eq 191){ $bom=3 }",
         "elseif($headRead -ge 2 -and $head[0] -eq 255 -and $head[1] -eq 254){ $bom=-2 }",
         "elseif($headRead -ge 2 -and $head[0] -eq 254 -and $head[1] -eq 255){ $bom=2 }",
+        # Empty files, an exhausted range, and a file containing only its BOM
+        # are valid terminal ranges with no text to decode.
+        "if($offset -eq $size -or ($offset -eq 0 -and $size -eq [Math]::Abs($bom))){",
+        "  [ordered]@{ok=$true;unit='bytes';size_bytes=$size;offset=$offset;"
+        "length_bytes=($size-$offset);next_offset=$size;eof=$true;text=''}"
+        " | ConvertTo-Json -Compress -Depth 4",
+        "  return",
+        "}",
         "if($bom -eq -2 -or $bom -eq 2){",
         # UTF-16 is two bytes per code unit, so a range starts on an even byte,
         # ends on a code unit, and never ends between the two halves of a
@@ -250,7 +258,8 @@ def _text_lines() -> list[str]:
         "$cut=0",
         "if($n -ge 0){",
         "  $i=0",
-        "  while($i -lt $n){",
+        # The lookahead can finish a character that started inside the page.
+        "  while($i -lt $n -and ($start+$i) -lt $length){",
         "    $b=$buf[$start+$i]",
         "    $need=1",
         "    if(($b -band 0xE0) -eq 0xC0){ $need=2 }",
@@ -267,7 +276,7 @@ def _text_lines() -> list[str]:
         "}",
         "$text=[Text.Encoding]::UTF8.GetString($buf,$start,$cut)",
         # The UTF-8 BOM is a signature, not the file's first character.
-        "if($offset -eq 0 -and $bom -eq 3 -and $text.Length -gt 0 -and $text[0] -eq [char]0xFEFF){ $text=$text.Substring(1); $start=$start+3 }",
+        "if($offset -eq 0 -and $bom -eq 3 -and $text.Length -gt 0 -and $text[0] -eq [char]0xFEFF){ $text=$text.Substring(1) }",
         "$next=$offset+$start+$cut",
         "$eof=($next -ge $size)",
         "if($text.IndexOf([char]0) -ge 0){",
