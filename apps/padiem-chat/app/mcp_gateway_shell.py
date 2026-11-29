@@ -17,6 +17,7 @@ from collections.abc import Mapping
 
 from padiem_ai_core.pc_device_identity import is_pc_device_id
 from padiem_ai_core.pc_gateway import MCP_RESPONSE_WAIT_SECONDS
+from padiem_ai_core.pc_tool_limits import MEMBER_LIMITS
 from padiem_ai_core.pc_shell_selection import (
     PC_SHELL_DEFAULT_NAME,
     PC_SHELL_NAMES,
@@ -59,7 +60,6 @@ PC_SHELL_START_TTL_SECONDS = 3600
 PC_SHELL_MAX_COMMAND_CHARS = 50_000
 PC_SHELL_MAX_CWD_CHARS = 2_048
 PC_SHELL_READ_DEFAULT_BYTES = 32_768
-PC_SHELL_READ_MAX_BYTES = 65_536
 PC_SHELL_POLL_SECONDS = 0.5
 _DISPATCH_ID = re.compile(r"dsp_[0-9a-f]{32}\Z")
 _OUTPUT_HANDLE = re.compile(r"[0-9a-f]{64}\Z")
@@ -132,8 +132,8 @@ PC_SHELL_READ_PROPERTIES = {
                "description": "pc_shell 또는 pc_shell_start가 돌려준 Claw 작업 ID입니다."},
     "offset": {"type": "integer", "minimum": 0,
                "description": "출력 핸들의 시작 위치(바이트)입니다."},
-    "length": {"type": "integer", "minimum": 1, "maximum": PC_SHELL_READ_MAX_BYTES,
-               "description": "읽을 최대 바이트입니다."},
+    "length": {"type": "integer", "minimum": 1,
+               "description": "읽을 바이트 수입니다. 응답이 나뉘면 next_offset부터 이어 읽습니다."},
     "device": dict(PC_SHELL_DEVICE_PROPERTY),
 }
 PC_JOBS_RECENT_PROPERTIES = {
@@ -145,6 +145,13 @@ PC_SHELL_STOP_PROPERTIES = {
     "job_id": dict(PC_SHELL_READ_PROPERTIES["job_id"]),
     "device": dict(PC_SHELL_DEVICE_PROPERTY),
 }
+
+
+def pc_shell_read_properties(*, max_read_bytes: int | None = MEMBER_LIMITS.shell_read_max_bytes):
+    length = dict(PC_SHELL_READ_PROPERTIES["length"])
+    if max_read_bytes is not None:
+        length["maximum"] = max_read_bytes
+    return {**PC_SHELL_READ_PROPERTIES, "length": length}
 
 
 def _pc_shell_user_mode_enabled(request_or_settings=None) -> bool:
@@ -228,10 +235,11 @@ def validate_pc_shell_start_arguments(arguments, *, user_mode_enabled: bool | No
     return _mode_argument_valid(arguments, allow_user_mode=True if user_mode_enabled is None else bool(user_mode_enabled))
 
 
-def validate_pc_shell_read_arguments(arguments, *, session_enabled: bool | None = None) -> bool:
+def validate_pc_shell_read_arguments(arguments, *, session_enabled: bool | None = None,
+                                     max_read_bytes: int | None = MEMBER_LIMITS.shell_read_max_bytes) -> bool:
     if isinstance(arguments, Mapping) and set(arguments) & {"wait_ms", "status_only"}:
         from .mcp_gateway_session import _range_valid
-        if (session_enabled is False or not _range_valid(arguments)
+        if (session_enabled is False or not _range_valid(arguments, max_length=max_read_bytes)
                 or type(arguments.get("status_only", False)) is not bool):
             return False
         arguments = {k: v for k, v in arguments.items() if k not in {"wait_ms", "status_only"}}
@@ -243,7 +251,7 @@ def validate_pc_shell_read_arguments(arguments, *, session_enabled: bool | None 
         _valid_job_id(arguments.get("job_id"))
         and isinstance(offset, int) and not isinstance(offset, bool) and offset >= 0
         and isinstance(length, int) and not isinstance(length, bool)
-        and 1 <= length <= PC_SHELL_READ_MAX_BYTES
+        and length >= 1 and (max_read_bytes is None or length <= max_read_bytes)
     )
 
 
@@ -265,14 +273,19 @@ def validate_pc_shell_stop_arguments(arguments, *, session_enabled: bool | None 
     return "job_id" in arguments and _valid_job_id(arguments.get("job_id"))
 
 
-def validate_shell_tool_arguments(tool_name: str, arguments, *, user_mode_enabled: bool | None = None, session_enabled: bool | None = None, max_wait_seconds: int | None = PC_SHELL_MAX_WAIT_SECONDS) -> bool:
+def validate_shell_tool_arguments(
+    tool_name: str, arguments, *, user_mode_enabled: bool | None = None,
+    session_enabled: bool | None = None, max_wait_seconds: int | None = PC_SHELL_MAX_WAIT_SECONDS,
+    max_read_bytes: int | None = MEMBER_LIMITS.shell_read_max_bytes,
+) -> bool:
     if tool_name == PC_SHELL_TOOL_NAME:
         return validate_pc_shell_arguments(arguments, user_mode_enabled=user_mode_enabled,
                                            max_wait_seconds=max_wait_seconds)
     if tool_name == PC_SHELL_START_TOOL_NAME:
         return validate_pc_shell_start_arguments(arguments, user_mode_enabled=user_mode_enabled, session_enabled=session_enabled)
     if tool_name == PC_SHELL_READ_TOOL_NAME:
-        return validate_pc_shell_read_arguments(arguments, session_enabled=session_enabled)
+        return validate_pc_shell_read_arguments(
+            arguments, session_enabled=session_enabled, max_read_bytes=max_read_bytes)
     if tool_name == PC_SHELL_STOP_TOOL_NAME:
         return validate_pc_shell_stop_arguments(arguments, session_enabled=session_enabled)
     if tool_name == PC_JOBS_RECENT_TOOL_NAME:
@@ -315,8 +328,10 @@ def normalize_pc_shell_start_arguments(
             "mode": arguments.get("mode", _pc_shell_default_mode(user_mode_enabled))}
 
 
-def normalize_pc_shell_read_arguments(arguments: Mapping) -> dict:
-    if not validate_pc_shell_read_arguments(arguments):
+def normalize_pc_shell_read_arguments(
+    arguments: Mapping, *, max_read_bytes: int | None = MEMBER_LIMITS.shell_read_max_bytes,
+) -> dict:
+    if not validate_pc_shell_read_arguments(arguments, max_read_bytes=max_read_bytes):
         raise ValueError("Invalid MCP PC shell read arguments")
     return {"job_id": arguments["job_id"],
             "offset": arguments.get("offset", 0),
@@ -750,7 +765,7 @@ def _verified_empty_terminal(dispatch: Mapping) -> bool:
 
 def _terminal_empty_output(result: dict, dispatch: Mapping) -> dict:
     return {
-        **result, "output_ref": None, "next_offset": 0,
+        **result, "output_ref": None, "offset": 0, "next_offset": 0, "eof": True,
         "answer": "출력 없음(0바이트)",
         "audit": {
             "exit_code": dispatch["exit_code"],
@@ -768,9 +783,11 @@ def _truncated_output_hint(ref: Mapping, next_offset: int) -> str:
     """
     if next_offset >= ref["size"] and ref.get("truncated") is not True:
         return ""
-    return (" 출력이 잘렸습니다 — output_ref의 handle(" + str(ref["handle"])
-            + ")과 next_offset(" + str(next_offset)
-            + ")을 pc_shell_read에 넘겨 이어 읽으세요.")
+    hint = " 출력이 잘렸습니다 — output_ref의 handle(" + str(ref["handle"]) + ")에 보관했습니다."
+    if next_offset >= ref["size"]:
+        return hint + " 다른 범위가 필요하면 같은 job_id와 offset으로 pc_shell_read에서 이어 읽으세요."
+    return (hint + " 같은 job_id와 next_offset(" + str(next_offset)
+            + ")을 offset에 넣어 pc_shell_read로 이어 읽으세요.")
 
 
 def _terminal_without_output(result: dict, code: str) -> dict:
@@ -790,6 +807,25 @@ def _terminal_without_output(result: dict, code: str) -> dict:
             "answer": "PC 작업이 끝났지만 출력을 읽지 못했습니다."}
 
 
+def _output_page_fields(page, *, offset: int, length: int, size: int) -> dict | None:
+    if not isinstance(page, dict) or not isinstance(page.get("content"), str):
+        return None
+    start = page.get("offset")
+    count = page.get("bytes_returned")
+    end = page.get("next_offset")
+    committed = page.get("committed_bytes")
+    if any(type(value) is not int for value in (start, count, end, committed)):
+        return None
+    expected_start = min(offset, size)
+    if (committed != size or not expected_start <= start <= min(expected_start + 3, size)
+            or not 0 <= count <= max(4, length) or end != start + count or end > size
+            or bool(page["content"]) != bool(count)
+            or page.get("eof") is not (end == size) or (not count and end < size)):
+        return None
+    return {"output": page["content"], "offset": start, "bytes_returned": count,
+            "next_offset": end, "committed_bytes": committed, "eof": page["eof"]}
+
+
 async def _job_snapshot(request, *, identity, subject_id, job_id, offset, length,
                         require_receipt=True):
     private = await _authorize_job(request, identity=identity, job_id=job_id,
@@ -806,7 +842,8 @@ async def _job_snapshot(request, *, identity, subject_id, job_id, offset, length
     state = _status(dispatch)
     result = {"status": state, "job_id": job_id, "answer": "PC 작업이 실행 중입니다." if state in {"queued", "running"} else "PC 작업이 끝났습니다.",
               "termination": dispatch.get("termination"), "exit_code": dispatch.get("exit_code"),
-              "output": "", "next_offset": offset, "_job_receipt": job_id}
+              "output": "", "offset": offset, "bytes_returned": 0, "next_offset": offset,
+              "committed_bytes": 0, "eof": False, "_job_receipt": job_id}
     if state in {"queued", "running"}:
         return result
     from .mcp_file_mutation_result import read_mcp_file_mutation_result
@@ -867,12 +904,11 @@ async def _job_snapshot(request, *, identity, subject_id, job_id, offset, length
                             handle=ref["handle"], offset=bounded_offset, length=length)
     except Exception:
         return _terminal_without_output(result, "pc_output_read_failed")
-    if not isinstance(page, dict) or not isinstance(page.get("content"), str):
+    page_fields = _output_page_fields(page, offset=bounded_offset, length=length, size=ref["size"])
+    if page_fields is None:
         return _terminal_without_output(result, "pc_output_read_failed")
-    next_offset = min(ref["size"], bounded_offset + len(page["content"].encode("utf-8")))
-    return {**result, "output": page["content"], "next_offset": next_offset,
-            "output_ref": ref,
-            "answer": "PC 작업 출력을 읽었습니다." + _truncated_output_hint(ref, next_offset),
+    return {**result, **page_fields, "output_ref": ref,
+            "answer": "PC 작업 출력을 읽었습니다." + _truncated_output_hint(ref, page_fields["next_offset"]),
             "audit": {"exit_code": (dispatch.get("exit_code")
                                      if isinstance(dispatch.get("exit_code"), int)
                                      and not isinstance(dispatch.get("exit_code"), bool)
