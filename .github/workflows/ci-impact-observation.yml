@@ -21,6 +21,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Validate impact classification and React source ownership
+        run: python -m unittest discover -s .github/tests -p test_ci_impact_observation.py -v
       - name: Observe change impact with existing Chat classifier
         env:
           GITHUB_TOKEN: ${{ github.token }}

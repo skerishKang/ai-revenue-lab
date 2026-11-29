@@ -33,6 +33,8 @@ class ImpactObservationTests(unittest.TestCase):
 
     def test_unexpected_path_runs_full(self):
         self.assertEqual(classify(rows("other/new_product.py"))["kind"], "full")
+        unknown = classify(rows("other/new_product.py"))
+        self.assertEqual(unknown["browser_selected"], unknown["browser_total"])
         self.assertEqual(classify(None)["kind"], "full")
         self.assertEqual(classify(rows("apps/padiem-chat/static/calendar.css",
                                        "other/new_product.py"))["kind"], "full")
@@ -41,6 +43,23 @@ class ImpactObservationTests(unittest.TestCase):
         self.assertEqual(classify([{"filename": "../secret", "status": "modified"}])["kind"], "full")
         self.assertEqual(classify([{"filename": "docs/a.md", "status": "removed"}])["kind"], "full")
         self.assertEqual(classify(rows("docs/a.md", "docs/a.md"))["kind"], "full")
+
+    def test_bundle_boot_skips_css_but_keeps_runtime_sources(self):
+        from fnmatch import fnmatchcase
+        workflow = (ROOT / ".github/workflows/deploy-bundle-boot-test.yml").read_text(encoding="utf-8")
+        body = workflow.split("  pull_request:", 1)[1].split("  workflow_dispatch:", 1)[0]
+        patterns = re.findall(r"^\s*- ['\"]([^'\"]+)['\"]\s*$", body, re.M)
+        self.assertTrue(patterns)
+        def selected(path):
+            active = False
+            for pattern in patterns:
+                if fnmatchcase(path, pattern.lstrip("!")):
+                    active = not pattern.startswith("!")
+            return active
+        self.assertFalse(selected("apps/padiem-chat/static/admin-ops-news.css"))
+        self.assertFalse(selected("apps/padiem-chat/tests/test_example.py"))
+        self.assertTrue(selected("apps/padiem-chat/app/factory.py"))
+        self.assertTrue(selected("apps/padiem-chat/static/app.js"))
 
     def test_react_clone_only_direct_import_owners(self):
         workflow = (ROOT / ".github/workflows/b62-padiem-chat-react-ci.yml").read_text(encoding="utf-8")

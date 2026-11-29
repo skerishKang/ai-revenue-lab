@@ -14,6 +14,10 @@ on:
       - 'apps/korean-ai-platform/**'
       - 'apps/padiem-chat/**'
       - '!apps/padiem-chat/tests/**'
+      # Stylesheet pixels cannot affect the Python host boot, Worker staging
+      # import or Engine venv health probes. Static UI/QA and preview still run.
+      - '!apps/padiem-chat/static/*.css'
+      - '!apps/padiem-chat/static/**/*.css'
       - 'apps/padiem-ai-engine/**'
       - 'apps/korean-ai-code-agent/src/kagent/**'
       - 'apps/b66-quote-adapter/app/extraction_routing.py'
