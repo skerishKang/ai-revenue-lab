@@ -11,6 +11,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Sequence
 
+from .limits import MEMBER_LIMITS, TierLimits, clip
+
 #: The upstream tool name. The upstream runtime and the upstream renderer both
 #: look for exactly this name, so keeping it is what makes the reuse real.
 DESIGNER_TOOL_NAME = "generateSandboxedUi"
@@ -25,19 +27,6 @@ DESIGNER_TOOL_PARAMETERS: tuple[str, ...] = (
     "jsFunctions",
     "jsExpressions",
 )
-
-#: Longest accepted generated HTML.
-MAX_GENERATED_HTML_CHARS = 200_000
-#: Longest accepted generated CSS.
-MAX_GENERATED_CSS_CHARS = 120_000
-#: Longest accepted generated JavaScript.
-MAX_GENERATED_JS_CHARS = 120_000
-#: Longest accepted prompt.
-MAX_PROMPT_CHARS = 8_000
-#: Longest accepted single interaction-state value.
-MAX_STATE_VALUE_CHARS = 4_000
-#: Most interaction-state values one turn may carry.
-MAX_STATE_VALUES = 200
 
 
 class DesignerError(Exception):
@@ -110,11 +99,17 @@ class UiRequest:
     session_id: str = ""
 
     @staticmethod
-    def from_payload(payload: Mapping[str, Any]) -> "UiRequest":
+    def from_payload(
+        payload: Mapping[str, Any], *, limits: TierLimits = MEMBER_LIMITS
+    ) -> "UiRequest":
+        """Read one turn request. A member's prompt, history and state are bounded by
+        the grade row; the administrator row has no bound of ours."""
+
         prompt = payload.get("prompt")
         if not isinstance(prompt, str) or not prompt.strip():
             raise DesignerError(400, "prompt_required", "A prompt is required.")
-        if len(prompt) > MAX_PROMPT_CHARS:
+        prompt_bound = limits.designer_prompt_chars
+        if prompt_bound is not None and len(prompt) > prompt_bound:
             raise DesignerError(413, "prompt_too_long", "The prompt is too long.")
 
         raw_history = payload.get("history") or []
@@ -128,7 +123,7 @@ class UiRequest:
             content = entry.get("content")
             if not isinstance(role, str) or not isinstance(content, str):
                 raise DesignerError(400, "history_invalid", "A history entry needs a role and content.")
-            history.append({"role": role, "content": content[:MAX_PROMPT_CHARS]})
+            history.append({"role": role, "content": clip(content, prompt_bound)})
 
         raw_state = payload.get("interaction_state")
         state = InteractionState()
@@ -136,10 +131,12 @@ class UiRequest:
             raw_values = raw_state.get("values") or {}
             if isinstance(raw_values, Mapping):
                 values: dict[str, str] = {}
-                for key, value in list(raw_values.items())[:MAX_STATE_VALUES]:
+                value_bound = limits.designer_state_values
+                entries = list(raw_values.items())
+                for key, value in entries if value_bound is None else entries[:value_bound]:
                     if not isinstance(key, str) or not isinstance(value, (str, int, float, bool)):
                         continue
-                    values[key[:120]] = str(value)[:MAX_STATE_VALUE_CHARS]
+                    values[key[:120]] = clip(str(value), limits.designer_state_value_chars)
                 state = InteractionState(
                     values=values,
                     prompt=(raw_state.get("prompt") or None)

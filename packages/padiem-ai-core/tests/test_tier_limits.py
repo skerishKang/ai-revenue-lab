@@ -18,3 +18,23 @@ class TierLimitsTests(unittest.TestCase):
                 self.assertIs(row, tier_limits.MEMBER_LIMITS)
                 self.assertEqual(row.custom_request_seconds, 120.0)
                 self.assertEqual((row.custom_answer_chars, row.custom_model_count), (200_000, 500))
+
+    def test_members_keep_the_designer_values_and_admin_has_none_of_them(self):
+        names = (
+            "designer_model_request_seconds",
+            "designer_generated_html_chars",
+            "designer_generated_css_chars",
+            "designer_generated_js_chars",
+            "designer_prompt_chars",
+            "designer_state_value_chars",
+            "designer_state_values",
+        )
+        member = tier_limits.limits_for_admin(False)
+        self.assertEqual(
+            tuple(getattr(member, name) for name in names),
+            (120, 200_000, 120_000, 120_000, 8_000, 4_000, 200),
+        )
+        admin = tier_limits.limits_for_admin(True)
+        for name in names:
+            with self.subTest(name=name):
+                self.assertIsNone(getattr(admin, name))
