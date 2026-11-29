@@ -15,7 +15,8 @@ from collections.abc import Mapping
 
 PC_SHELL_INPUT_TOOL_NAME = "pc_shell_input"
 MAX_INPUT_CHARS = 4000
-MAX_READ_BYTES = 65536
+# Read window accepted by the v1 PC helper protocol.
+MAX_READ_BYTES = 65_536
 MAX_WAIT_MS = 10000
 # Existing helper frame bound applies to the base64 operation, not raw text.
 MAX_OPERATION_CHARS = 50000
@@ -75,9 +76,11 @@ def _integer(value, minimum, maximum):
     return type(value) is int and minimum <= value <= maximum
 
 
-def _range_valid(arguments):
+def _range_valid(arguments, *, max_length=MAX_READ_BYTES):
+    length = arguments.get("length", 32768)
     return (_integer(arguments.get("offset", 0), 0, 2**63 - 1)
-            and _integer(arguments.get("length", 32768), 1, MAX_READ_BYTES)
+            and type(length) is int and length >= 1
+            and (max_length is None or length <= max_length)
             and _integer(arguments.get("wait_ms", 0), 0, MAX_WAIT_MS))
 
 
@@ -270,6 +273,13 @@ def project_session_reply(body, *, op, session_id):
         for key in ("offset", "next_offset", "end_offset", "dropped_bytes", "idle_ms"):
             if key in result and not _integer(result[key], 0, 2**63 - 1):
                 raise ValueError
+        if op == "read" and header["ok"]:
+            start, end, committed = (result.get(k) for k in ("offset", "next_offset", "end_offset"))
+            if None not in (start, end, committed):
+                if not start <= end <= committed:
+                    raise ValueError
+                result.update(bytes_returned=end - start, committed_bytes=committed,
+                              eof=result.get("alive") is False and end == committed)
         return {**result, "status": "completed" if header["ok"] else "failed", "output": output,
                 "answer": "PC 세션 상태와 출력을 읽었습니다."}
     except (TypeError, ValueError, AttributeError):
@@ -385,9 +395,14 @@ async def execute_session_tool(request, *, tool_name, arguments, identity,
             return {"status": "denied", "code": "pc_session_device_mismatch",
                     "answer": "지정한 PC가 이 세션을 시작한 PC와 다릅니다."}
         identity = {**identity, "device_id": private["device_id"]}
-    return await execute_authorized_session(
+    result = await execute_authorized_session(
         request, tool_name=tool_name, arguments=arguments, identity=identity,
         session=session, workspace_id=workspace_id)
+    if tool_name == "pc_shell_read" and result.get("status") == "running":
+        offset = arguments.get("offset", 0)
+        return {**result, "offset": offset, "bytes_returned": 0, "next_offset": offset,
+                "committed_bytes": 0, "eof": False}
+    return result
 
 
 async def execute_authorized_session(request, *, tool_name, arguments, identity,
@@ -437,6 +452,8 @@ async def execute_authorized_session(request, *, tool_name, arguments, identity,
     for key in ("offset", "length") + (("wait_ms",) if op != "stop" else ()):
         if key in arguments:
             operation[key] = arguments[key]
+    if op == "read" and "length" in operation:
+        operation["length"] = min(operation["length"], MAX_READ_BYTES)
     marker = None
     if input_op:
         secret = arguments.get("secret", False)

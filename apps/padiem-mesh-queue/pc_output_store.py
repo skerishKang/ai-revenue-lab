@@ -189,12 +189,15 @@ class PcOutputStore:
     async def read_pc_output(self, *, user_id, subject_id, run_id, device_id,
                              handle, offset, length):
         owner = self._owner(user_id, subject_id, run_id, device_id)
-        if type(length) is not int or not 0 <= length <= _CHUNK_BYTES:
-            raise ValueError("read exceeds context transport budget")
+        if type(length) is not int or length < 0:
+            raise ValueError("invalid output read length")
         with self._account_guard(user_id):
             self._assert_account_active(user_id)
-            content = self.store.read(handle, owner=owner, offset=offset, length=length)
-            return {"handle": handle, "offset": offset, "length": length, "content": content}
+            # Bound each payload to the existing transfer window. The caller
+            # can request a larger range and continue from the returned cursor.
+            page = self.store.read_page(
+                handle, owner=owner, offset=offset, length=min(length, _CHUNK_BYTES))
+            return {"handle": handle, "length": length, **page}
 
     async def search_pc_output(self, *, user_id, subject_id, run_id, device_id,
                                handle, query):

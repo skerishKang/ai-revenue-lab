@@ -59,6 +59,7 @@ class PcToolLimits:
     search_page_scan_cap: int | None = field(default=4_000, compare=False)
     search_total_scan_cap: int | None = field(default=50_000, compare=False)
     search_max_content_file_bytes: int | None = field(default=64 * 1024 * 1024, compare=False)
+    shell_read_max_bytes: int | None = field(default=65_536, compare=False)
 
     @property
     def reads_unbounded(self) -> bool:
@@ -106,6 +107,7 @@ ADMIN_LIMITS = PcToolLimits(
     search_page_scan_cap=None,
     search_total_scan_cap=None,
     search_max_content_file_bytes=None,
+    shell_read_max_bytes=None,
 )
 
 
