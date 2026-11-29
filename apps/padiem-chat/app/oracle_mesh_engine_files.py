@@ -560,14 +560,16 @@ async def _engine_pc_files_call_dispatch(
                     from .member_grade_access import verified_pc_tool_limits
 
                     tool_limits = await verified_pc_tool_limits(request, uid)
-                    page_seconds = tool_limits.search_page_seconds
-                    session_seconds = tool_limits.search_session_seconds
                     command = pc_search_page_command(
                         root=search_roots[0]["path"], query=query, mode=search_mode,
                         owner_id=search_identity(uid), device_id=search_identity(selected or ""),
                         cursor=cursor, page_size=payload.get("page_size", PC_SEARCH_MAX_LIMIT),
-                        page_time_ms=None if page_seconds is None else page_seconds * 1000,
-                        session_time_ms=None if session_seconds is None else session_seconds * 1000,
+                        page_scan_cap=tool_limits.search_page_scan_cap,
+                        total_scan_cap=tool_limits.search_total_scan_cap,
+                        max_results=tool_limits.search_max_results,
+                        max_content_file_bytes=tool_limits.search_max_content_file_bytes,
+                        page_time_ms=(None if tool_limits.search_page_seconds is None else tool_limits.search_page_seconds * 1000),
+                        session_time_ms=(None if tool_limits.search_session_seconds is None else tool_limits.search_session_seconds * 1000),
                         allow_share=bool(share_roots_of(search_roots)),
                     )
                 except ValueError:

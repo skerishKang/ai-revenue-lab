@@ -529,7 +529,8 @@ async def mcp_gateway_endpoint(request):
         name, arguments = params.get("name"), params.get("arguments", {})
         shell_user_mode = _pc_shell_user_mode_enabled(request)
         from .member_grade_access import verified_pc_tool_limits
-        shell_wait = (await verified_pc_tool_limits(request, principal["owner_id"])).shell_wait_seconds if name == PC_SHELL_TOOL_NAME else 150
+        limits = await verified_pc_tool_limits(request, principal["owner_id"])
+        shell_wait = limits.shell_wait_seconds if name == PC_SHELL_TOOL_NAME else 150
         session_enabled = pc_session_enabled(request) and shell_user_mode and _pc_shell_enabled(request)
         if name == PC_SHELL_INPUT_TOOL_NAME and not session_enabled:
             return _error(-32020, "tool_not_enabled: 이 도구는 현재 배포에서 꺼져 있습니다.",
@@ -595,9 +596,13 @@ async def mcp_gateway_endpoint(request):
                     import base64
                     try:
                         image_size = len(base64.b64decode(pc_image.get("data", ""), validate=True))
-                    except (ValueError, TypeError):
-                        image_size = 300001
-                    if image_size > 300000:
+                    except (ValueError, TypeError, binascii.Error):
+                        # An invalid block is always refused, even for admin.
+                        image_size = -1
+                    if image_size < 0 or (
+                        limits.image_byte_cap is not None
+                        and image_size > limits.image_byte_cap
+                    ):
                         outcome["status"] = "failed"
                         outcome["code"] = "pc_image_size_limit_exceeded"
                         outcome["image_info"] = {**image_meta, "result_bytes": image_size}
