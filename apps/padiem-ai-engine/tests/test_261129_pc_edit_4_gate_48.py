@@ -147,4 +147,3 @@ def test_real_chat_to_core_to_engine_attach_to_edit_decision(monkeypatch):
     ]
     assert sent[0][1]["op"] == "edit"
     assert sent[0][1]["old_text"] == "before"
-
