@@ -293,8 +293,12 @@ _PC_FILES_POLL_SECONDS_CAP = 1.0
 _PC_FILES_JOB_ID = re.compile(r"dsp_[0-9a-f]{32}\Z")
 
 
-def _pc_files_wait_seconds() -> float:
-    """The bounded first wait; a deployment may name its own, within limits."""
+def _pc_files_wait_seconds() -> float | None:
+    """Administrator requests have no product deadline; members keep the configured first wait."""
+    state = PC_QUERY_RUN_SCOPE.get()
+    if isinstance(state, dict) and state.get("unbounded_wait") is True:
+        from padiem_ai_core.pc_tool_limits import ADMIN_LIMITS
+        return ADMIN_LIMITS.engine_first_response_seconds
     raw = (os.environ.get(PC_FILES_WAIT_ENV) or "").strip()
     if raw:
         try:
@@ -1280,7 +1284,8 @@ def _make_pc_file_handler(*, tool_id: str, op: str, service, request_factory, se
         # command. A continuation asks at once; a fresh call polls every 2 s.
         # #6919: the deadline is anchored at the handler's entry (see
         # PC_FILES_WAIT_SECONDS); at least one status poll still happens.
-        wait_deadline = handler_started + _pc_files_wait_seconds()
+        wait_limit = _pc_files_wait_seconds()
+        wait_deadline = None if wait_limit is None else handler_started + wait_limit
         first_round = resume_dispatch is not None
         poll_seconds = 0.5
         while True:
@@ -1293,7 +1298,7 @@ def _make_pc_file_handler(*, tool_id: str, op: str, service, request_factory, se
                 # 대표 결정(2026-11-07): the status polls start fast and grow
                 # (0.5 → 1 → 2 → …, capped at 5 s) so a waiting caller stops
                 # hammering the host while the PC keeps running.
-                await asyncio.sleep(max(0.0, min(poll_seconds, wait_deadline - time.monotonic())))
+                await asyncio.sleep(max(0.0, poll_seconds if wait_deadline is None else min(poll_seconds, wait_deadline - time.monotonic())))
                 poll_seconds = min(poll_seconds * 2, _PC_FILES_POLL_SECONDS_CAP)
             observed = await _signed_files_call(
                 service=service, request_factory=request_factory,
@@ -1584,7 +1589,7 @@ def _make_pc_file_handler(*, tool_id: str, op: str, service, request_factory, se
                     "pc_files_result_unknown",
                     "PC file result state unknown; do not replay",
                 )
-            if time.monotonic() >= wait_deadline:
+            if wait_deadline is not None and time.monotonic() >= wait_deadline:
                 return _pc_files_running(dispatch_id, path, tool_id)
 
     return handler
@@ -1880,12 +1885,13 @@ def _make_pc_search_handler(
         # search used to poll forever, holding one /api/mcp request for the whole
         # PC command (230 s → connector 502). After the budget, hand the dispatch
         # back as running with a job_id; the same tool resumes with that id.
-        wait_deadline = handler_started + _pc_files_wait_seconds()
+        wait_limit = _pc_files_wait_seconds()
+        wait_deadline = None if wait_limit is None else handler_started + wait_limit
         import asyncio
 
         poll_seconds = 0.5
         while True:
-            await asyncio.sleep(max(0.0, min(poll_seconds, wait_deadline - time.monotonic())))
+            await asyncio.sleep(max(0.0, poll_seconds if wait_deadline is None else min(poll_seconds, wait_deadline - time.monotonic())))
             poll_seconds = min(poll_seconds * 2, _PC_FILES_POLL_SECONDS_CAP)
             observed = await _signed_files_call(
                 service=service, request_factory=request_factory,
@@ -1978,13 +1984,14 @@ def _make_pc_search_handler(
                     "pc_files_result_unknown",
                     "PC file result state unknown; do not replay",
                 )
-            if time.monotonic() >= wait_deadline:
+            if wait_deadline is not None and time.monotonic() >= wait_deadline:
                 # First call hands back a resumable job_id; a resumed call keeps
                 # waiting with a fresh budget so a polling client still gets its
                 # terminal result instead of an endless job_id loop.
                 if resume_dispatch is None:
                     return _pc_files_running(dispatch_id, search_path, tool_id)
-                wait_deadline = time.monotonic() + _pc_files_wait_seconds()
+                wait_limit = _pc_files_wait_seconds()
+                wait_deadline = None if wait_limit is None else time.monotonic() + wait_limit
 
     return handler
 
@@ -2623,6 +2630,7 @@ class ActionGuardedPCQueryStepDriver(StructuredPCQueryStepDriver):
 
         self._pc_gateway = PcGatewayAction(value) if value is not None else None
         if self._pc_gateway is not None:
+            self.scope_state["unbounded_wait"] = self._pc_gateway.value.get("unbounded_wait") is True
             browser_context = self._pc_gateway.value.get("browser_context")
             if isinstance(browser_context, Mapping):
                 from padiem_ai_core.web_runtime import normalize_public_url

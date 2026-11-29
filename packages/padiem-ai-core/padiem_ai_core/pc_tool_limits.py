@@ -47,6 +47,11 @@ class PcToolLimits:
     search_page_seconds: int | None
     search_session_seconds: int | None
     confirm_writes: bool
+    engine_first_response_seconds: float | None = 21.0
+    chat_engine_seconds: float | None = 30.0
+    chat_engine_stream_seconds: float | None = 600.0
+    handler_seconds: float | None = 300.0
+    shell_wait_seconds: int | None = 150
 
     @property
     def reads_unbounded(self) -> bool:
@@ -81,6 +86,11 @@ ADMIN_LIMITS = PcToolLimits(
     search_page_seconds=None,
     search_session_seconds=None,
     confirm_writes=False,
+    engine_first_response_seconds=None,
+    chat_engine_seconds=None,
+    chat_engine_stream_seconds=None,
+    handler_seconds=None,
+    shell_wait_seconds=None,
 )
 
 
