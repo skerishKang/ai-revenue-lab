@@ -154,6 +154,10 @@ def test_delete_account_pc_data_rpc_is_idempotent_and_preserves_shared_history(t
                 "root-" + suffix, "file.txt", "C:/file.txt", "consumed", later, now,
             ),
         )
+    for nonce in ("a" * 64, "b" * 64):
+        connection.execute("UPDATE oracle_mesh_dispatch SET nonce_sha256=?", (nonce,))
+    attempts = "SELECT user_id, nonce_sha256 FROM oracle_mesh_result_attempts"
+    assert set(map(tuple, connection.execute(attempts))) == {(owner, "a" * 64), (other, "a" * 64)}
     for actor in (owner, other):
         connection.execute(
             "INSERT INTO pc_helper_registration "
@@ -188,6 +192,7 @@ def test_delete_account_pc_data_rpc_is_idempotent_and_preserves_shared_history(t
             f"SELECT COUNT(*) AS n FROM {table} WHERE user_id = ?", (other,)
         ).fetchone()["n"] == 1
 
+    assert list(map(tuple, connection.execute(attempts))) == [(other, "a" * 64)]
     assert [row["actor_user_id"] for row in connection.execute(
         "SELECT actor_user_id FROM pc_helper_registration"
     )] == [other]

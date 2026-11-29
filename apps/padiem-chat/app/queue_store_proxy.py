@@ -491,6 +491,8 @@ class QueueForwardingHistoryStore:
     rewritten to move the PC-lane state.
     """
 
+    _mesh_attempt_receipts = True
+
     def __init__(self, inner: Any, client: QueueStoreClient):
         if inner is None:
             raise QueueUnavailable("a D1 store is required underneath the queue")
