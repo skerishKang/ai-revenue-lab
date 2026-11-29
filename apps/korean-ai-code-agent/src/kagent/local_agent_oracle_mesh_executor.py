@@ -434,6 +434,8 @@ class OracleMeshDispatch:
     #: names no product bound. Only the poll response may set it, and never
     #: beside ``max_bytes``: an older server keeps the historical envelope.
     read_unbounded: bool = False
+    #: The queue may mark list/search as non-mutating even when kind=command.
+    read_only: bool = False
     #: #6460 step 2: the typed value, delivered once by the poll that
     #: claimed this dispatch. Kept off every persisted record here.
     desktop_text: str | None = None
@@ -933,6 +935,8 @@ class OracleMeshExecutor:
             # Retain the authenticated HTTPS request until a queued
             # dispatch is available. Old consumers still get immediate poll.
             **({"X-Oracle-Mesh-Wait": "5"} if path == POLL_PATH else {}),
+            **({"X-Oracle-Mesh-Short-Only": "1"}
+               if path == POLL_PATH and getattr(self, "_short_only", False) else {}),
         }
         if self._chat_reaches_edge and self._leg_for(path) == "chat":
             # The Chat host's edge middleware answers an unsigned loopback request with
@@ -1159,6 +1163,9 @@ class OracleMeshExecutor:
                         "chat channel returned an unbounded read limit", leg=leg,
                     )
                 max_bytes = supplied
+        read_only = dispatch.get("read_only", False)
+        if type(read_only) is not bool or (read_only and kind != "command"):
+            raise OracleMeshChannelRefused("invalid read-only dispatch", leg=leg)
         unbounded = dispatch.get("read_unbounded", False)
         if (type(unbounded) is not bool or (unbounded and kind != "read")
                 or (unbounded and max_bytes is not None)):
@@ -1222,6 +1229,7 @@ class OracleMeshExecutor:
             session_input_text=session_input_text,
             max_bytes=max_bytes,
             read_unbounded=unbounded,
+            read_only=read_only,
             granted_root=granted_root,
             background=background,
             owner_ref=owner_ref,

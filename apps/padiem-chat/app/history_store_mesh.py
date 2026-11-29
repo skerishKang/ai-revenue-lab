@@ -194,11 +194,11 @@ class MeshDispatchStore(StoreCore):
         now = _now_iso()
         if existing is not None:
             same = same_payload(existing)
-            if same and existing.get("state") == "pending" and existing.get("expires_at", "") > now:
+            if same and existing.get("state") == "pending" and (existing.get("nonce_sha256") is None or existing.get("expires_at", "") > now):
                 return {**dict(existing), **({"share_roots": list(share_roots)} if share_roots else {})}
             if same and existing.get("state") in ("done", "failed"):
                 raise HistoryError("oracle mesh run already executed")
-            if not (existing.get("state") == "pending" and existing.get("expires_at", "") <= now):
+            if not (existing.get("state") == "pending" and existing.get("nonce_sha256") is not None and existing.get("expires_at", "") <= now):
                 raise HistoryError("oracle mesh run already dispatched")
             if kind in ("command", "desktop") and (
                 existing.get("nonce_sha256") is not None
@@ -290,7 +290,7 @@ class MeshDispatchStore(StoreCore):
             raise HistoryError("oracle mesh dispatch unavailable")
         return {**dict(created), **({"share_roots": list(share_roots)} if share_roots else {})}
 
-    async def oldest_pending_oracle_mesh_dispatch(self) -> dict[str, Any] | None:
+    async def oldest_pending_oracle_mesh_dispatch(self, *, short_only: bool = False) -> dict[str, Any] | None:
         """#4139 — the single oldest claimable Oracle execution, if any.
 
         Claimable means pending, unexpired and either never handed out or — for a
@@ -307,11 +307,18 @@ class MeshDispatchStore(StoreCore):
             "SELECT dispatch_id, user_id, run_id, kind, command_text, command_id, tool_request_ref, "
             "request_id, revision_ref, evidence_ref, request_fingerprint, account_ref, "
             "workspace_ref, device_id, binding_ref, node_ref, root_ref, path_relative, "
-            "file_path, nonce_sha256, state, expires_at, tool_call_ref, COALESCE(user_mode,0) AS user_mode "
-            "FROM oracle_mesh_dispatch WHERE state=? AND expires_at>? "
+            "file_path, nonce_sha256, state, expires_at, created_at, tool_call_ref, COALESCE(user_mode,0) AS user_mode, "
+            "COALESCE(read_only, CASE WHEN kind='read' THEN 1 ELSE 0 END) AS read_only "
+            "FROM oracle_mesh_dispatch WHERE state=? AND (nonce_sha256 IS NULL OR expires_at>?) "
+            "AND (?=0 OR COALESCE(read_only, CASE WHEN kind='read' THEN 1 ELSE 0 END)=1) "
             f"AND {ORACLE_MESH_CLAIMABLE_SQL} "
-            "ORDER BY created_at ASC LIMIT 1",
-            "pending", now, now,
+            "AND (SELECT COUNT(*) FROM oracle_mesh_dispatch AS active "
+            "WHERE active.dispatch_id<>oracle_mesh_dispatch.dispatch_id AND active.state='pending' "
+            "AND active.nonce_sha256 IS NOT NULL AND active.claimed_until>? "
+            "AND (active.node_ref=oracle_mesh_dispatch.node_ref "
+            "OR active.device_id=oracle_mesh_dispatch.device_id)) < 8 "
+            "ORDER BY CASE WHEN COALESCE(read_only, CASE WHEN kind='read' THEN 1 ELSE 0 END)=1 THEN 0 ELSE 1 END, created_at ASC LIMIT 1",
+            "pending", now, int(short_only is True), now, now,
         )
         return dict(row) if row is not None else None
 
@@ -361,12 +368,22 @@ class MeshDispatchStore(StoreCore):
         moment = datetime.now(timezone.utc)
         now = _iso(moment)
         written = await self._run(
-            "UPDATE oracle_mesh_dispatch SET nonce_sha256=?, claimed_until=? "
-            "WHERE dispatch_id=? AND state=? AND expires_at>? "
-            f"AND {ORACLE_MESH_CLAIMABLE_SQL}",
+            "UPDATE oracle_mesh_dispatch SET nonce_sha256=?, claimed_until=?, "
+            "expires_at=CASE WHEN nonce_sha256 IS NULL AND "
+            "(julianday(expires_at)-julianday(created_at))*86400 <= 3600 THEN "
+            "strftime('%Y-%m-%dT%H:%M:%fZ', julianday(?) + "
+            "max(1.0/86400.0, julianday(expires_at)-julianday(created_at))) "
+            "ELSE expires_at END "
+            "WHERE dispatch_id=? AND state=? AND (nonce_sha256 IS NULL OR expires_at>?) "
+            f"AND {ORACLE_MESH_CLAIMABLE_SQL} "
+            "AND (SELECT COUNT(*) FROM oracle_mesh_dispatch AS active "
+            "WHERE active.dispatch_id<>oracle_mesh_dispatch.dispatch_id AND active.state='pending' "
+            "AND active.nonce_sha256 IS NOT NULL AND active.claimed_until>? "
+            "AND (active.node_ref=oracle_mesh_dispatch.node_ref "
+            "OR active.device_id=oracle_mesh_dispatch.device_id)) < 8",
             nonce_sha256,
             _iso(moment + timedelta(seconds=ORACLE_MESH_CLAIM_LEASE_SECONDS)),
-            dispatch_id, "pending", now, now,
+            now, dispatch_id, "pending", now, now, now,
         )
         return _changed_rows(written) == 1
 
@@ -533,7 +550,7 @@ class MeshDispatchStore(StoreCore):
         now = _iso(moment)
         waiting = await self._first(
             "SELECT COUNT(*) AS n, MIN(created_at) AS oldest FROM oracle_mesh_dispatch "
-            "WHERE state=? AND expires_at>? "
+            "WHERE state=? AND (nonce_sha256 IS NULL OR expires_at>?) "
             "AND (nonce_sha256 IS NULL OR (claimed_until IS NOT NULL AND claimed_until<=?))",
             "pending", now, now,
         )
@@ -554,7 +571,7 @@ class MeshDispatchStore(StoreCore):
             "MIN(CASE WHEN nonce_sha256 IS NULL "
             "OR (claimed_until IS NOT NULL AND claimed_until<=?) THEN created_at "
             "ELSE NULL END) AS waiting_oldest "
-            "FROM oracle_mesh_dispatch WHERE state=? AND expires_at>? "
+            "FROM oracle_mesh_dispatch WHERE state=? AND (nonce_sha256 IS NULL OR expires_at>?) "
             "AND node_ref IS NOT NULL AND node_ref<>'' "
             "GROUP BY node_ref ORDER BY oldest ASC LIMIT ?",
             now, now, "pending", now, node_limit,

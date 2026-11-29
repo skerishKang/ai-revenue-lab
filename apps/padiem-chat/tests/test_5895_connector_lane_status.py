@@ -117,7 +117,7 @@ def test_a_renewed_claim_stays_working_and_keeps_one_age(tmp_path):
     assert after["oldest_seconds"] < ORACLE_MESH_CLAIM_LEASE_SECONDS + 60
 
 
-def test_dispatch_past_its_own_life_is_in_no_bucket(tmp_path):
+def test_unclaimed_dispatch_remains_in_waiting_bucket_after_stage_clock(tmp_path):
     """A dead row must not keep a monitor alerting forever.
 
     The dispatch's own expiry is the lane's outer bound; after it, neither "waiting"
@@ -132,9 +132,9 @@ def test_dispatch_past_its_own_life_is_in_no_bucket(tmp_path):
         STALE, doomed,
     ))
     lane = _lane(store)
-    assert lane["unclaimed"] == {"count": 0, "oldest_seconds": None}
+    assert lane["unclaimed"]["count"] == 1
     assert lane["claimed"]["count"] == 0
-    assert lane["nodes"] == []
+    assert len(lane["nodes"]) == 1
 
 
 def test_per_pc_rows_are_grouped_and_the_oldest_pc_leads(tmp_path):

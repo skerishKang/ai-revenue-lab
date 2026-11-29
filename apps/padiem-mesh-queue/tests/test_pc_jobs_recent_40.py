@@ -111,7 +111,7 @@ def test_rows_expose_state_and_size_but_no_output_command_text_or_nonce(database
     assert row["has_output"] is False and row["result_bytes"] is None
 
 
-def test_expired_flag_follows_expires_at(database):
+def test_unclaimed_pending_does_not_expire_before_first_claim(database):
     store = _store(database)
 
     async def seed():
@@ -121,7 +121,7 @@ def test_expired_flag_follows_expires_at(database):
 
     asyncio.run(seed())
     (row,) = _list(store)
-    assert row["expired"] is True and row["claimed"] is False
+    assert row["expired"] is False and row["claimed"] is False
 
 
 def test_limit_keeps_the_newest_rows_first(database):

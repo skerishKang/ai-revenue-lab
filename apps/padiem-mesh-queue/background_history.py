@@ -39,6 +39,9 @@ def _operation_json(operation):
     return json.dumps(operation, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
 
 
+MAX_ACTIVE_PER_DEVICE = 8  # Half the default 16-worker pool.
+
+
 class QueueHistoryStore(D1HistoryStore):
     """Add a trusted execution-mode bit on the same SQLite transaction as staging."""
 
@@ -105,11 +108,11 @@ class QueueHistoryStore(D1HistoryStore):
             return result
         return row
 
-    async def oldest_pending_oracle_mesh_dispatch(self):
+    async def oldest_pending_oracle_mesh_dispatch(self, *, short_only=False):
         # Do not let one PC's long-running job block polling another PC. All
         # work on the same physical node/device stays serialized, including
         # ordinary foreground dispatches submitted while a job is running.
-        # #7562: the same lease rule as Chat — a row that changes the PC, or one
+        # #7562: the same lease rule as Chat ??a row that changes the PC, or one
         # the owner stopped, is settled rather than handed out again.
         await self.settle_unredeliverable_oracle_mesh_claims()
         now = _now_iso()
@@ -117,17 +120,19 @@ class QueueHistoryStore(D1HistoryStore):
             "SELECT dispatch_id, user_id, run_id, kind, command_text, command_id, tool_request_ref, "
             "request_id, revision_ref, evidence_ref, request_fingerprint, account_ref, "
             "workspace_ref, device_id, binding_ref, node_ref, root_ref, path_relative, "
-            "file_path, nonce_sha256, state, expires_at, COALESCE(user_mode,0) AS user_mode "
+            "file_path, nonce_sha256, state, expires_at, created_at, COALESCE(user_mode,0) AS user_mode, "
+            "COALESCE(read_only, CASE WHEN kind='read' THEN 1 ELSE 0 END) AS read_only "
             "FROM oracle_mesh_dispatch AS candidate "
-            "WHERE state='pending' AND expires_at>? "
+            "WHERE state='pending' AND (nonce_sha256 IS NULL OR expires_at>?) "
+            "AND (?=0 OR COALESCE(candidate.read_only, CASE WHEN candidate.kind='read' THEN 1 ELSE 0 END)=1) "
             f"AND {ORACLE_MESH_CLAIMABLE_SQL} "
-            "AND NOT EXISTS (SELECT 1 FROM oracle_mesh_dispatch AS active "
+            "AND (SELECT COUNT(*) FROM oracle_mesh_dispatch AS active "
             "WHERE active.dispatch_id<>candidate.dispatch_id AND active.state='pending' "
             "AND active.nonce_sha256 IS NOT NULL "
             "AND (active.claimed_until IS NULL OR active.claimed_until>?) "
-            "AND (active.node_ref=candidate.node_ref OR active.device_id=candidate.device_id)) "
-            "ORDER BY created_at ASC LIMIT 1"
-        ).bind(now, now, now).first()
+            "AND (active.node_ref=candidate.node_ref OR active.device_id=candidate.device_id)) < ? "
+            "ORDER BY CASE WHEN COALESCE(candidate.read_only, CASE WHEN candidate.kind='read' THEN 1 ELSE 0 END)=1 THEN 0 ELSE 1 END, candidate.created_at ASC LIMIT 1"
+        ).bind(now, int(short_only is True), now, now, MAX_ACTIVE_PER_DEVICE).first()
         return await self._background_projection(row)
 
     async def claim_oracle_mesh_dispatch(self, *, dispatch_id, nonce_sha256):
@@ -138,17 +143,22 @@ class QueueHistoryStore(D1HistoryStore):
         moment = datetime.now(timezone.utc)
         now = _iso(moment)
         written = await self.db.prepare(
-            "UPDATE oracle_mesh_dispatch AS candidate SET nonce_sha256=?, claimed_until=? "
-            "WHERE dispatch_id=? AND state='pending' AND expires_at>? "
+            "UPDATE oracle_mesh_dispatch AS candidate SET nonce_sha256=?, claimed_until=?, "
+            "expires_at=CASE WHEN nonce_sha256 IS NULL AND "
+            "(julianday(expires_at)-julianday(created_at))*86400 <= 3600 THEN "
+            "strftime('%Y-%m-%dT%H:%M:%fZ', julianday(?) + "
+            "max(1.0/86400.0, julianday(expires_at)-julianday(created_at))) "
+            "ELSE expires_at END "
+            "WHERE dispatch_id=? AND state='pending' AND (nonce_sha256 IS NULL OR expires_at>?) "
             f"AND {ORACLE_MESH_CLAIMABLE_SQL} "
-            "AND NOT EXISTS (SELECT 1 FROM oracle_mesh_dispatch AS active "
+            "AND (SELECT COUNT(*) FROM oracle_mesh_dispatch AS active "
             "WHERE active.dispatch_id<>candidate.dispatch_id AND active.state='pending' "
             "AND active.nonce_sha256 IS NOT NULL "
             "AND (active.claimed_until IS NULL OR active.claimed_until>?) "
-            "AND (active.node_ref=candidate.node_ref OR active.device_id=candidate.device_id))"
+            "AND (active.node_ref=candidate.node_ref OR active.device_id=candidate.device_id)) < ?"
         ).bind(
             nonce_sha256, _iso(moment + timedelta(seconds=ORACLE_MESH_CLAIM_LEASE_SECONDS)),
-            dispatch_id, now, now, now,
+            now, dispatch_id, now, now, now, MAX_ACTIVE_PER_DEVICE,
         ).run()
         return _changed_rows(written) == 1
 
@@ -167,7 +177,7 @@ class QueueHistoryStore(D1HistoryStore):
         return await self._background_projection({**row, **target}, include_operation=True)
 
     async def list_recent_pc_command_dispatches(self, *, user_id, device_id, limit):
-        """#40 — the owner's newest command rows on one PC, to find a job id the app never returned.
+        """#40 ??the owner's newest command rows on one PC, to find a job id the app never returned.
 
         Read-only. No output, command text or nonce is selected; the Chat side
         keeps only the rows its own MCP token started.
@@ -176,8 +186,8 @@ class QueueHistoryStore(D1HistoryStore):
             raise HistoryError("user_id is required")
         if not isinstance(device_id, str) or not device_id:
             raise HistoryError("device_id is required")
-        # 200은 한 번의 D1 읽기 크기 보호입니다(제품 상한이 아닙니다).
-        # 관리자 목록 요청은 Chat이 회원 상한 없이 그대로 넘기므로 50보다 넓힙니다.
+        # 200? ??踰덉쓽 D1 ?쎄린 ?ш린 蹂댄샇?낅땲???쒗뭹 ?곹븳???꾨떃?덈떎).
+        # 愿由ъ옄 紐⑸줉 ?붿껌? Chat???뚯썝 ?곹븳 ?놁씠 洹몃?濡??섍린誘濡?50蹂대떎 ?볧옓?덈떎.
         if type(limit) is not int or not 1 <= limit <= 200:
             raise HistoryError("limit must be an integer from 1 to 200")
         now = _now_iso()
@@ -185,7 +195,8 @@ class QueueHistoryStore(D1HistoryStore):
             "SELECT dispatch_id, device_id, state, termination, exit_code, result_sha256, result_bytes, "
             "created_at, expires_at, "
             "CASE WHEN claimed_until IS NOT NULL AND claimed_until>? THEN 1 ELSE 0 END AS claimed, "
-            "CASE WHEN expires_at<=? THEN 1 ELSE 0 END AS expired "
+            "CASE WHEN state='pending' AND nonce_sha256 IS NULL THEN 0 "
+            "WHEN expires_at<=? THEN 1 ELSE 0 END AS expired "
             "FROM oracle_mesh_dispatch WHERE user_id=? AND device_id=? AND kind='command' "
             "ORDER BY created_at DESC, dispatch_id DESC LIMIT ?"
         ).bind(now, now, user_id, device_id, limit).all()
