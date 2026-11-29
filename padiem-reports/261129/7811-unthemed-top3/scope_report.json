@@ -1,0 +1,36 @@
+{
+  "changed_sheets": [
+    "claw-connection-guide.css",
+    "claw-local-handoff.css",
+    "sidebar-history-scroll.css",
+    "padiem-tokens.css"
+  ],
+  "screens": [
+    "home-logout",
+    "home-login",
+    "conversation",
+    "claw",
+    "util",
+    "meeting-capture",
+    "calendar",
+    "automation",
+    "library",
+    "settings-dialog",
+    "profile-menu",
+    "feedback-dialog",
+    "project-dialog",
+    "auth-dialog"
+  ],
+  "themes": [
+    "light",
+    "dark",
+    "padiem-glass",
+    "cinematic",
+    "padiem-home"
+  ],
+  "viewports": [
+    "1440x950",
+    "390x844"
+  ],
+  "combos": 140
+}

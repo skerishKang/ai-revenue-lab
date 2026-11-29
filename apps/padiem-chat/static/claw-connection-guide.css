@@ -1,17 +1,17 @@
 /* A compact connector guide; does not change the shared Chat cards, composer or hero. */
 .claw-connection-guide {
   color: var(--text);
-  background: var(--card-bg, #101827);
+  background: var(--claw-connection-guide-surface);
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
-  box-shadow: 0 24px 72px rgba(0,0,0,.34);
+  box-shadow: var(--claw-connection-guide-shadow);
   width: min(390px, calc(100vw - 32px));
   max-width: 390px;
   max-height: min(520px, calc(100dvh - 32px));
   padding: 0;
   overflow: auto;
 }
-.claw-connection-guide::backdrop { background: rgba(3,8,18,.64); backdrop-filter: blur(4px); }
+.claw-connection-guide::backdrop { background: var(--claw-connection-guide-backdrop); backdrop-filter: blur(4px); }
 .claw-connection-guide-panel { padding: 24px; }
 .claw-connection-guide-head { display:flex; align-items: flex-start; gap: 12px; }
 .claw-connection-guide-mark {
@@ -40,7 +40,7 @@
   min-height:42px; padding:9px 15px; border-radius:11px; font:inherit; font-size:13px; font-weight:650; cursor:pointer;
 }
 .claw-connection-guide-cancel { color:var(--text); background:transparent; border:1px solid var(--line); }
-.claw-connection-guide-continue { color:#fff; background:var(--accent); border:1px solid transparent; }
+.claw-connection-guide-continue { color:var(--claw-connection-guide-continue-ink); background:var(--accent); border:1px solid transparent; }
 .claw-connection-guide button:focus-visible { outline:3px solid var(--accent); outline-offset:2px; }
 @media (max-width:480px) {
   .claw-connection-guide-panel { padding:20px; }

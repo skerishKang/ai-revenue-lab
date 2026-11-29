@@ -1408,6 +1408,24 @@
   --sidebar-section-polish-row-hover-bg: rgba(255, 255, 255, .16);
   --sidebar-section-polish-row-current-bg: rgba(255, 255, 255, .20);
   --sidebar-section-polish-toggle-hover-bg: rgba(255,255,255,.12);
+
+  /* #7811 token-family --claw-connection-guide sha256=8d7dba4d41c20ecc8934dea68b5603b7a680281a916796d14fc3117ad849182a */
+  --claw-connection-guide-surface: var(--card-bg, #101827);
+  --claw-connection-guide-shadow: 0 24px 72px rgba(0,0,0,.34);
+  --claw-connection-guide-backdrop: rgba(3,8,18,.64);
+  --claw-connection-guide-continue-ink: #fff;
+
+  /* #7811 token-family --claw-local-handoff sha256=081050202575d0821994149836bc5f936f4609360701fb5a6e0521a6ef5b775e */
+  --claw-local-handoff-connected-ink: #0f766e;
+  --claw-local-handoff-pairing-ink: #1d4ed8;
+  --claw-local-handoff-attention-ink: #b45309;
+  --claw-local-handoff-cta-ink: #fff;
+
+  /* #7811 token-family --sidebar-history-scroll sha256=ebd8bfdd614905ebfc0c99471948648962417874e751cd5b6da0fadbb753d6a1 */
+  --sidebar-history-scroll-scrollbar: rgba(237,243,248,.35) transparent;
+  --sidebar-history-scroll-row-hover-bg: rgba(255,255,255,.065);
+  --sidebar-history-scroll-row-active-bg: rgba(255,255,255,.12);
+  --sidebar-history-scroll-section-edge: 1px solid rgba(230, 240, 250, .20);
 }
 
 /* ---- 테마별 값 ---- */
