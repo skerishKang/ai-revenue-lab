@@ -106,7 +106,8 @@ def test_dispatcher_script_has_no_shell_branch_left():
         assert "$env:PADIEM_MCP_SHELL_FILE" in script
         assert "$env:PADIEM_MCP_SHELL_ARGS.Split(' ')" in script
         launch = resolve_shell(name, lane="system")
-        assert ("$start.RedirectStandardError=$true" in script) is launch.encode_command
+        assert "$start.RedirectStandardOutput=$true" in script
+        assert "$start.RedirectStandardError=$true" in script
         assert ("& $file @args" in script) is not launch.encode_command
 
 
@@ -156,20 +157,17 @@ def test_generic_tail_runs_each_launcher_like_the_old_branch():
     script = _script_of(shell.build_pc_shell_command({"command": "echo ok", "shell": "cmd"}))
     assert tail_start in script
     # cmd: 인자 배열 뒤 명령 본문이 위치 순서로 붙는다(변경 전 @('/d','/s','/c',$c)).
-    probe = (
-        "$env:PADIEM_MCP_SHELL_FILE='cmd.exe';"
-        "$env:PADIEM_MCP_SHELL_ARGS='/d /s /c';"
-        "$env:PADIEM_MCP_SHELL_ENC='0';"
-        "$env:PADIEM_MCP_COMMAND_B64='" + base64.b64encode(b"echo 42").decode() + "';"
-        "$c=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:PADIEM_MCP_COMMAND_B64));"
-        + script[script.index("try{$cands="):]
-    )
+    probe = shell.build_pc_shell_command({"command": "echo 42", "shell": "cmd"})
     done = subprocess.run(
         ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", probe],
         capture_output=True, text=True, timeout=60,
     )
     assert done.returncode == 0
-    assert "42" in done.stdout
+    frame = done.stdout.strip()
+    assert frame.startswith(PC_SHELL_STREAMS_PREFIX)
+    stdout, stderr = frame[len(PC_SHELL_STREAMS_PREFIX):].split(":")
+    assert base64.b64decode(stdout, validate=True) == b"42\r\n"
+    assert base64.b64decode(stderr, validate=True) == b""
     # powershell: 인코딩 경로도 같은 argv 모양(-OutputFormat Text -EncodedCommand).
     probe_ps = shell.build_pc_shell_command({"command": "Write-Output 43", "shell": "powershell"})
     done_ps = subprocess.run(
@@ -189,7 +187,7 @@ def test_generic_tail_runs_each_launcher_like_the_old_branch():
         "$env:PADIEM_MCP_SHELL_ENC='0';"
         "$env:PADIEM_MCP_COMMAND_B64='" + base64.b64encode(b"echo 44").decode() + "';"
         "$c=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:PADIEM_MCP_COMMAND_B64));"
-        + script[script.index("try{$cands="):]
+        + script[script.index("try{$cands="):].split("\n'@", 1)[0]
     )
     done_missing = subprocess.run(
         ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", probe_missing],

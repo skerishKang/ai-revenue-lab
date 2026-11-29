@@ -9,6 +9,8 @@ from __future__ import annotations
 import hashlib
 import re
 
+from padiem_ai_core.pc_shell_selection import PC_SHELL_NAMES, SHELL_POWERSHELL
+
 from .local_agent_shell_streams import combine_process_streams, read_system_shell_streams
 
 _UTF16_LE = "utf-16-le"
@@ -135,14 +137,14 @@ def result_payload(dispatch, outcome) -> dict | None:
     lossy = False
     if dispatch.kind == "command":
         command = getattr(dispatch, "command_text", None)
-        if (
-            isinstance(command, str)
-            and command.startswith("$env:PADIEM_MCP_COMMAND_B64=")
-            and ";$env:PADIEM_MCP_SHELL='powershell';" in command
-        ):
-            streams = read_system_shell_streams(body)
+        if isinstance(command, str) and command.startswith("$env:PADIEM_MCP_COMMAND_B64="):
+            shell = next(
+                (name for name in PC_SHELL_NAMES if f";$env:PADIEM_MCP_SHELL='{name}';" in command),
+                None,
+            )
+            streams = read_system_shell_streams(body) if shell is not None else None
             if streams is not None:
-                body = combine_process_streams(*streams)
+                body = combine_process_streams(*streams) if shell == SHELL_POWERSHELL else b"".join(streams)
         text, encoding, lossy = _command_text(body)
     else:
         try:

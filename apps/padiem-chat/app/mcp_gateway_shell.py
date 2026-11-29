@@ -419,12 +419,10 @@ def build_pc_shell_command(arguments: Mapping) -> str:
 $ErrorActionPreference='Continue';$ProgressPreference='SilentlyContinue'
 try{[Console]::OutputEncoding=[Text.Encoding]::UTF8}catch{}
 $d=$null;if($env:PADIEM_MCP_CWD_B64){$d=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:PADIEM_MCP_CWD_B64));if(-not(Test-Path -LiteralPath $d -PathType Container)){[Console]::Error.WriteLine('cwd_invalid');exit 126};Set-Location -LiteralPath $d}
+try {
 """
     if launch.encode_command:
-        # Send child stdout and stderr as an ASCII frame, so the parent shell
-        # does not interpret the byte streams as PowerShell records.
         script += r"""
-try {
   $file=(Get-Command $env:PADIEM_MCP_SHELL_FILE -CommandType Application -ErrorAction SilentlyContinue).Source
   if(-not $file){[Console]::Error.WriteLine('shell_unavailable');exit 127}
   $args=@($env:PADIEM_MCP_SHELL_ARGS.Split(' '))
@@ -439,6 +437,26 @@ if($null -ne $LASTEXITCODE){exit [int]$LASTEXITCODE}
 if(-not $success){exit 1}
 exit 0
 '@
+"""
+    else:
+        # Keep the native launcher's argument handling in a child whose
+        # stdout and stderr are pipes, before the mesh console formats them.
+        script += r"""
+  $file=Join-Path $PSHOME 'powershell.exe'
+  $args=@('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-OutputFormat','Text','-EncodedCommand')
+  $nested=@'
+$ErrorActionPreference='Continue';$ProgressPreference='SilentlyContinue'
+try{[Console]::OutputEncoding=[Text.Encoding]::UTF8}catch{}
+function _padiem_bash_ok($p){if(-not $p){return $false};$p=([string]$p).Replace('/','\');if(-not (Test-Path -LiteralPath $p -PathType Leaf)){return $false};if($p -imatch [regex]::Escape('\windows\system32\')){return $false};if((Split-Path $p -Leaf) -ieq 'wsl.exe'){return $false};return $true}
+$c=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:PADIEM_MCP_COMMAND_B64))
+try{$cands=$env:PADIEM_MCP_SHELL_CANDIDATES;if($cands){$file=$null;foreach($k in 'HKLM:\SOFTWARE\GitForWindows','HKLM:\SOFTWARE\WOW6432Node\GitForWindows','HKCU:\SOFTWARE\GitForWindows'){$ip=(Get-ItemProperty -Path $k -ErrorAction SilentlyContinue).InstallPath;if($ip){$p=Join-Path $ip 'bin\bash.exe';if(_padiem_bash_ok $p){$file=$p;break}}};if(-not $file){$g=Get-Command git.exe -ErrorAction SilentlyContinue;if($g){$d=Split-Path $g.Source;foreach($rel in '..\bin\bash.exe','..\..\bin\bash.exe'){$p=[IO.Path]::GetFullPath((Join-Path $d $rel));if(_padiem_bash_ok $p){$file=$p;break}}}};if(-not $file){foreach($cand in $cands.Split(';')){$p=[Environment]::ExpandEnvironmentVariables($cand);if(_padiem_bash_ok $p){$file=$p;break}}};if(-not $file){[Console]::Error.WriteLine('shell_unavailable');exit 127}}else{$file=$env:PADIEM_MCP_SHELL_FILE;if(-not(Get-Command $file -ErrorAction SilentlyContinue)){[Console]::Error.WriteLine('shell_unavailable');exit 127}};$args=@($env:PADIEM_MCP_SHELL_ARGS.Split(' '))
+$args+=$c;& $file @args;$code=0;if($null -ne $LASTEXITCODE){$code=[int]$LASTEXITCODE};exit $code
+}catch{[Console]::Error.WriteLine($_.Exception.Message);exit 1}
+'@
+"""
+    # The mesh console carries one ASCII record. Preserve both child streams
+    # before the console gets a chance to decode the native output.
+    script += r"""
   $args+=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($nested))
   $start=New-Object Diagnostics.ProcessStartInfo
   $start.FileName=$file
@@ -469,14 +487,6 @@ exit 0
   exit $code
 } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }
 """.replace("@@STREAMS@@", PC_SHELL_STREAMS_PREFIX)
-    else:
-        script += r"""
-function _padiem_bash_ok($p){if(-not $p){return $false};$p=([string]$p).Replace('/','\');if(-not (Test-Path -LiteralPath $p -PathType Leaf)){return $false};if($p -imatch [regex]::Escape('\windows\system32\')){return $false};if((Split-Path $p -Leaf) -ieq 'wsl.exe'){return $false};return $true}
-$c=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:PADIEM_MCP_COMMAND_B64))
-try{$cands=$env:PADIEM_MCP_SHELL_CANDIDATES;if($cands){$file=$null;foreach($k in 'HKLM:\SOFTWARE\GitForWindows','HKLM:\SOFTWARE\WOW6432Node\GitForWindows','HKCU:\SOFTWARE\GitForWindows'){$ip=(Get-ItemProperty -Path $k -ErrorAction SilentlyContinue).InstallPath;if($ip){$p=Join-Path $ip 'bin\bash.exe';if(_padiem_bash_ok $p){$file=$p;break}}};if(-not $file){$g=Get-Command git.exe -ErrorAction SilentlyContinue;if($g){$d=Split-Path $g.Source;foreach($rel in '..\bin\bash.exe','..\..\bin\bash.exe'){$p=[IO.Path]::GetFullPath((Join-Path $d $rel));if(_padiem_bash_ok $p){$file=$p;break}}}};if(-not $file){foreach($cand in $cands.Split(';')){$p=[Environment]::ExpandEnvironmentVariables($cand);if(_padiem_bash_ok $p){$file=$p;break}}};if(-not $file){[Console]::Error.WriteLine('shell_unavailable');exit 127}}else{$file=$env:PADIEM_MCP_SHELL_FILE;if(-not(Get-Command $file -ErrorAction SilentlyContinue)){[Console]::Error.WriteLine('shell_unavailable');exit 127}};$args=@($env:PADIEM_MCP_SHELL_ARGS.Split(' '))
-$args+=$c;& $file @args;$code=0;if($null -ne $LASTEXITCODE){$code=[int]$LASTEXITCODE};exit $code
-}catch{[Console]::Error.WriteLine($_.Exception.Message);exit 1}
-"""
     script_b64 = base64.b64encode(script.strip().encode("utf-16-le")).decode("ascii")
     # PowerShell command text is fixed, and user values are base64 data only.
     # The executor runs this command inside its own PowerShell envelope and
