@@ -288,7 +288,7 @@ def test_the_recursive_command_uses_the_existing_search_constants():
     assert f"$scan={PC_SEARCH_SCAN_MAX_FILES}" in script
     assert "$skip=2 -bor 4 -bor 1024" in script
     assert "relative_path=" in script
-    assert "has_more=$flags.truncated" in script
+    assert "has_more=($flags.truncated -or $flags.scan)" in script
     assert "scan_truncated=$flags.scan" in script
     # 검색어는 와일드카드 패턴이 아니라 글자 그대로의 부분 문자열로만 쓰인다.
     # (-like는 PowerShell 5.1과 7에서 백틱을 다르게 읽으므로 쓰지 않는다.)

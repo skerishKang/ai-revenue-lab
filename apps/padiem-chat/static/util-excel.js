@@ -306,16 +306,34 @@
     fileInput.type = "file";
     fileInput.name = "file";
     fileInput.accept = (fileSpec && fileSpec.accept) || ".xlsx";
+    fileInput.hidden = true;
     fileField.appendChild(fileInput);
+    const filePicker = element("span", "util-input util-excel-file-picker",
+      fieldCopy(fileSpec, "placeholder"));
+    filePicker.setAttribute("role", "button");
+    filePicker.tabIndex = 0;
+    filePicker.addEventListener("click", (event) => {
+      event.preventDefault();
+      fileInput.click();
+    });
+    filePicker.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+      fileInput.click();
+    });
+    fileField.appendChild(filePicker);
     const questionCopy = fieldCopy(fileSpec, "question");
     const questionNote = questionCopy ? element("p", "util-excel-note", questionCopy) : null;
     if (questionNote) fileField.appendChild(questionNote);
     const chosenNote = element("p", "util-excel-note util-excel-file-chosen", "");
-    chosenNote.hidden = true;
     chosenNote.setAttribute("data-util-carried-file", "");
     fileField.appendChild(chosenNote);
     function syncFileFeedback() {
       const picked = readWorkbook();
+      const selected = carriedFile || (fileInput.files && fileInput.files[0]) || null;
+      chosenNote.textContent = selected ? String(selected.name || "") : t("required");
+      chosenNote.hidden = false;
+      submit.disabled = busy || !selected;
       if (questionNote) questionNote.hidden = !picked.error;
       if (fileInput.getAttribute("aria-invalid") === "true") {
         if (picked.error) {
@@ -328,8 +346,17 @@
     }
     fileInput.addEventListener("change", () => {
       carriedFile = null;
-      chosenNote.hidden = true;
-      chosenNote.textContent = "";
+      syncFileFeedback();
+    });
+    filePicker.addEventListener("dragover", (event) => {
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+    });
+    filePicker.addEventListener("drop", (event) => {
+      event.preventDefault();
+      const files = event.dataTransfer && event.dataTransfer.files;
+      if (!files || !files[0]) return;
+      carriedFile = files[0];
       syncFileFeedback();
     });
     form.appendChild(fileField);
@@ -361,6 +388,7 @@
     output.setAttribute("data-empty", "true");
     output.setAttribute("role", "region");
     output.setAttribute("aria-label", t("result"));
+    paintEmptyResult(output);
     resultPane.appendChild(output);
 
     // #7461: conversational intake — same shared seam as the other util tools
@@ -389,8 +417,6 @@
         const list = Array.isArray(incoming.file) ? incoming.file.filter(Boolean) : [];
         const picked = list[0] || null;
         carriedFile = picked;
-        chosenNote.textContent = picked ? String(picked.name || "") : "";
-        chosenNote.hidden = !picked;
         syncFileFeedback();
       }
     }
@@ -433,8 +459,7 @@
             || (carriedFile || (fileInput.files && fileInput.files[0]) || null);
           if (!file) return false;
           carriedFile = file;
-          chosenNote.textContent = String(file.name || "");
-          chosenNote.hidden = false;
+          syncFileFeedback();
           let goalText = String((vals && vals.goal) || "").trim();
           if (note) {
             goalText = goalText
@@ -517,7 +542,7 @@
         return false;
       } finally {
         busy = false;
-        submit.disabled = false;
+        syncFileFeedback();
       }
     }
 
@@ -536,6 +561,7 @@
       if (event && typeof event.preventDefault === "function") event.preventDefault();
       void runReview();
     });
+    syncFileFeedback();
     return wrap;
   }
 

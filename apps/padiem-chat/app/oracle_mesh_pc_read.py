@@ -1,8 +1,11 @@
 """PC read, search and listing command construction."""
 from __future__ import annotations
 
+from typing import Iterable
+
 from padiem_ai_core.powershell_literal import ps_utf8_literal
 from .claw_pc_search_command import PC_SEARCH_MAX_LIMIT, PC_SEARCH_SCAN_MAX_FILES
+from .pc_share_timeout import registered_share_search_path
 from .oracle_mesh_pc_paths import PC_FILES_LIST_PAGE_SIZE
 
 #: One deep pc_list answer carries at most this many rows, whatever the depth.
@@ -47,7 +50,8 @@ def _pc_files_windows_folder(root: str, relative: str) -> str:
 def _pc_files_command(*, op: str, root: str, relative: str,
                       offset: int = 0, page_size: int = PC_FILES_LIST_PAGE_SIZE,
                       filter_term: str | None = None,
-                      recursive: bool = False, depth: int = 1) -> str:
+                      recursive: bool = False, depth: int = 1,
+                      registered_share_roots: Iterable[str] | None = None) -> str:
     """Build the one command this server will execute for a file tool call.
 
     Only ``list`` uses the PowerShell command lane. ``read`` uses the existing
@@ -89,6 +93,9 @@ def _pc_files_command(*, op: str, root: str, relative: str,
         raise ValueError("a deep walk is one bounded answer, not a page")
     if recursive and offset != 0:
         raise ValueError("a recursive search is one bounded answer, not a page")
+    if filter_term is not None and (root.startswith("//") or root.startswith(chr(92)*2)):
+        if registered_share_search_path(root, registered_share_roots) is None:
+            raise ValueError("UNC search root is not registered")
     if recursive and (not isinstance(filter_term, str) or not filter_term):
         # The walk matches this fragment on the PC; without it the caller is
         # asking for an unbounded listing, which stays a depth-1 feature.
@@ -187,6 +194,7 @@ def _pc_files_command(*, op: str, root: str, relative: str,
             "    if($stop){ break };"
             "    foreach($i in @(Get-ChildItem -LiteralPath $f.dir -Force"
             " -ErrorAction SilentlyContinue)){"
+            "      if(($i.Attributes -band $skip) -ne 0){continue};"
             "      $scanned++;"
             "      if($scanned -gt $scan){ $flags.scan=$true; $stop=$true; break };"
             "      $rel=if($f.rel){ $f.rel + [char]92 + $i.Name } else { $i.Name };"
@@ -210,7 +218,7 @@ def _pc_files_command(*, op: str, root: str, relative: str,
             "  $frontier=$next"
             "};"
             "$s=@($rows | Sort-Object -Property @{Expression={$_.relative_path}});"
-            "@{offset=0; total=$s.Count; has_more=$flags.truncated;"
+            "@{offset=0; total=$s.Count; has_more=($flags.truncated -or $flags.scan);"
             " truncated=$flags.truncated; scan_truncated=$flags.scan;"
             " recursive=$true; items=$s}"
             " | ConvertTo-Json -Compress -Depth 3"
@@ -293,6 +301,7 @@ def _pc_files_command(*, op: str, root: str, relative: str,
     return (
         guard
         + scan
+        + ("$p=@($p | Where-Object {($_.Attributes -band 1030) -eq 0});" if filter_term is not None else "")
         + "$s=@($p | Sort-Object -Property @{Expression={-not $_.PSIsContainer}}, Name);"
         "$n=$s.Count;"
         "$pg=@($s | Select-Object -Skip " + str(offset) + " -First " + str(page_size)

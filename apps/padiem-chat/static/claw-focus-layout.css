@@ -707,8 +707,18 @@ html[data-theme="padiem-glass"] .app-shell[data-state="claw"] #clawAutomation .c
   font-size: 12px;
   line-height: 1.5;
 }
-html[data-theme="padiem-glass"] .app-shell[data-state="claw"] #clawAutomation .claw-automation-quarantine {
-  color: #8c4141;
+.app-shell[data-state="automation"] #clawAutomation .claw-automation-quarantine {
+  grid-column: 2 / -1;
+  grid-row: 1;
+  justify-self: end;
+  display: inline-flex;
+  max-width: 100%;
+  padding: 4px 8px;
+  border: 1px solid currentColor;
+  border-radius: var(--radius-pill);
+  color: var(--danger);
+  font-weight: 700;
+  overflow-wrap: anywhere;
 }
 html[data-theme="padiem-glass"] .app-shell[data-state="claw"] #clawAutomation :is(.claw-automation-rule-toggle, .claw-automation-rule-edit) {
   /* #4545: measured 40px under glass against the shared 44px min-height /
