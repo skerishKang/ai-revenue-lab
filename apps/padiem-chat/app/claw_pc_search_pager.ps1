@@ -92,7 +92,7 @@ try{
      $PageSize -lt 1 -or $PageSize -gt 50 -or
      $PageScanCap -lt 1 -or $PageScanCap -gt 5000 -or
      $TotalScanCap -lt 1 -or $TotalScanCap -gt 100000 -or
-     $TimeLimitMs -lt 1 -or $TimeLimitMs -gt 120000){
+     $TimeLimitMs -lt 1 -or $TimeLimitMs -gt 180000){
     Refuse 'search_arguments_invalid';return
   }
   $script:Root=[IO.Path]::GetFullPath($Root).TrimEnd([char]92,[char]47)
@@ -185,6 +185,7 @@ try{
     })
   }
   $iters=@{}
+  $validatedDirs=@{}
   $rows=[Collections.ArrayList]::new()
   $scannedPage=0
   $status='running';$reason='page_full'
@@ -203,8 +204,13 @@ try{
     $depth=$stack.Count-1
     $frame=$stack[$depth]
     $dir=if($frame.rel){Join-Path $script:Root $frame.rel}else{$script:Root}
-    if(-not(Safe-Path $dir $true)){
-      $status='truncated';$reason='directory_changed';break
+    if(-not $validatedDirs.ContainsKey($dir)){
+      # Directory traversal is validated once when opened. Child names are
+      # returned by the filesystem enumerator, not by the untrusted caller.
+      if(-not(Safe-Path $dir $true)){
+        $status='truncated';$reason='directory_changed';break
+      }
+      $validatedDirs[$dir]=$true
     }
     if(-not $iters.ContainsKey($depth)){
       try{
@@ -229,7 +235,10 @@ try{
     try{$attr=[IO.File]::GetAttributes($path)}catch{continue}
     if(($attr -band 1028) -ne 0){continue}
     if(-not $script:IncludeHidden -and ($attr -band 2) -ne 0){continue}
-    if(-not(Safe-Path $path $false)){continue}
+    # Never follow links. Normal children are already beneath the validated
+    # enumerated directory; avoid re-statting every ancestor of every file.
+    if(-not $path.StartsWith($script:RootPrefix,
+                            [StringComparison]::OrdinalIgnoreCase)){continue}
     if(($attr -band 16) -ne 0){
       $rel=$path.Substring($script:RootPrefix.Length)
       [void]$stack.Add([pscustomobject]@{
