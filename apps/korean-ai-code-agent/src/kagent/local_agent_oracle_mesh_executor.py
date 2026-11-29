@@ -49,9 +49,9 @@ from .local_agent_meshcentral_private_reader import (
 from .local_agent_meshcentral_command_port import (
     _MAX_ARGV_ELEMENT_BYTES as _OS_ARGV_ELEMENT_BYTES,
 )
+from .local_agent_mesh_user_heartbeat import USER_HELPER_TRANSPORT_HEARTBEAT_PS
 from .local_agent_oracle_background_shell import run_background_with_console, run_dispatch_command
 from .local_agent_oracle_user_mode import (
-    USER_HELPER_TRANSPORT_HEARTBEAT_PS,
     end_user_mode_job as _end_user_mode_job_impl,
     run_user_mode_command,
 )

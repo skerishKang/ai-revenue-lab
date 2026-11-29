@@ -57,6 +57,9 @@ from .local_agent_mesh_silent_window import (
     dispatch_silent_wait_seconds,
 )
 from . import local_agent_mesh_command_phases as phases
+from .local_agent_mesh_user_heartbeat import (
+    HELPER_HEARTBEAT, runcommand_heartbeat_bootstrap, staged_file_invocation,
+)
 from .local_agent_meshcentral_envelope import (
     ENVELOPE_PREFIX,
     EXIT_SENTINEL,
@@ -881,16 +884,9 @@ def _file_dispatch_console_script(
 ) -> str:
     """The console lines that stage ``inner`` to a temp file and run it with ``-File``.
 
-    Every element of the returned script is a complete statement on its own line and
-    no line opens a block that the next line must close, so the agent's
-    ``powershell -command -`` console executes each line as it arrives and the agent's
-    appended ``exit`` always runs. ``chunk_size`` keeps each ``$__s+='...'`` line far
-    below the 8191-char console input limit; a script up to this module's single-argv
-    ceiling is carried as a handful of such lines.
-
-    The envelope and the exit sentinel are emitted by runtime string joins
-    (``'PADIEM_'+'B64='``), so no line of this script text ever contains the joined
-    marker a transcript is scanned for - the same guard the wrapped lane uses.
+    Keep each statement on one line and each staging chunk below the PowerShell
+    input limit so the agent's appended exit runs. Join reply markers at runtime
+    so an echoed input line cannot be parsed as the reply.
     """
     checked = _checked_dispatch_id(dispatch_id)
     tag = ""
@@ -948,9 +944,7 @@ def _file_dispatch_console_script(
         "[IO.File]::WriteAllText($__fp,[Text.Encoding]::UTF8.GetString("
         "[Convert]::FromBase64String($__s)),$__enc)",
         "$__o=''",
-        "try { $__o=(& ($PSHOME+'\\powershell.exe') -NoProfile -NonInteractive"
-        " -ExecutionPolicy Bypass -File $__fp 2>&1 | Out-String) }"
-        " catch { $__o=($_ | Out-String) }",
+        staged_file_invocation(pid_token),
         "$__ec=$LASTEXITCODE",
         "Remove-Item -LiteralPath $__fp -Force -ErrorAction SilentlyContinue",
         "Remove-Item -LiteralPath $__pp -Force -ErrorAction SilentlyContinue",
@@ -994,8 +988,7 @@ def _read_some(process: Any, timeout_seconds: float) -> bytes:
             events = selector.select(remaining)
             if not events:
                 return b""
-            chunk = stdout.read(65536)
-            return chunk or b""
+            return getattr(stdout, "read1", stdout.read)(65536) or b""
     finally:
         selector.close()
 
@@ -1338,8 +1331,11 @@ class MeshCentralCliCommandPort:
             raise MeshCentralCommandRefused(
                 "the wrapped command exceeds the OS single-argument limit"
             )
+        bootstrap = self._runcommand_bootstrap()
+        if deliver_as_file:
+            bootstrap = runcommand_heartbeat_bootstrap(node_ref.strip(), pid_token) + bootstrap
         argv = [
-            "node", "-e", self._runcommand_bootstrap(),
+            "node", "-e", bootstrap,
             self._meshctrl_js, "runcommand",
             "--url", self._url,
             "--loginuser", self._login_user,
@@ -1529,7 +1525,7 @@ class MeshCentralCliCommandPort:
 
     # ---- streaming execution -------------------------------------------
     def _stream_with_line_selfheal(
-        self, argv: list[str], password: str, timeout_seconds: int | None,
+        self, argv: list[str], password: str | None, timeout_seconds: int | None,
         phase: Callable[[str], None],
         cancelled: Callable[[], bool] | None,
         *,
@@ -1659,7 +1655,7 @@ class MeshCentralCliCommandPort:
             phase(phases.IDLE_REAP_CLEARED)
 
     def _run_streaming(
-        self, argv: list[str], password: str, timeout_seconds: int | None,
+        self, argv: list[str], password: str | None, timeout_seconds: int | None,
         phase: Callable[[str], None],
         cancelled: Callable[[], bool] | None = None,
         *,
@@ -1701,16 +1697,17 @@ class MeshCentralCliCommandPort:
         phase(phases.SPAWN)
         chunks: list[bytes] = []
         recorded_pid: int | None = None
-        #: When an answer-less wait becomes a line that is held by something else.
-        #: Absolute, and pushed forward every time the PC proves the work is running.
+        heartbeat_tail = b""
+        heartbeat_seen = False
         stall_at = time.monotonic() + LINE_STALL_WAIT_SECONDS
         silent_bound = _silent_wait_seconds(silent_wait_seconds)
         #: Total silence so far: any byte from the client restarts this clock.
         last_byte_at = time.monotonic()
         try:
             if process.stdin is not None:
-                process.stdin.write((password + "\n").encode("utf-8"))
-                process.stdin.flush()
+                if password is not None:
+                    process.stdin.write((password + "\n").encode("utf-8"))
+                    process.stdin.flush()
                 process.stdin.close()
             deadline = None if timeout_seconds is None else time.monotonic() + timeout_seconds
             while True:
@@ -1822,19 +1819,21 @@ class MeshCentralCliCommandPort:
                 chunks.append(chunk)
                 if pid_token is not None and recorded_pid is None:
                     recorded_pid = parse_pid_handshake(b"".join(chunks), pid_token)
-                # A byte arrived: the client is talking, the bound restarts.
                 last_byte_at = time.monotonic()
+                if not heartbeat_seen:
+                    heartbeat_tail += chunk
+                    heartbeat_seen = HELPER_HEARTBEAT in heartbeat_tail
+                    heartbeat_tail = heartbeat_tail[-len(HELPER_HEARTBEAT):]
+                    if heartbeat_seen:
+                        phase(phases.HELPER_HEARTBEAT)
+                stall_at = last_byte_at + LINE_STALL_WAIT_SECONDS
         except Exception:
             try:
                 process.kill()
             except Exception:
                 pass
             raise MeshCentralCommandRefused("the official meshcentral client failed") from None
-        raw = b"".join(chunks)
-        # The SYSTEM PowerShell client reports helper liveness outside its
-        # buffered answer. Remove only our private transport marker: heartbeat
-        # bytes must refresh the silence clock, never reach the user's output.
-        raw = raw.replace(b"__PADIEM_USER_HELPER_ALIVE__", b"")
+        raw = b"".join(chunks).replace(HELPER_HEARTBEAT, b"")
         if pid_token is not None:
             raw = strip_pid_handshake(raw, pid_token)
         outcome = self._from_transcript(raw, envelope_tag)

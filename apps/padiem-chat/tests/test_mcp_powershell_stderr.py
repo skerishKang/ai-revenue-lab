@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import re
 import shutil
@@ -48,8 +49,8 @@ def _ps_call(script, *, cwd=None):
     return _windows_call([POWERSHELL, "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded], cwd=cwd)
 
 
-def _system_frame(modules, command, cwd):
-    wrapped = build_pc_shell_command({"command": command, "cwd": str(cwd)})
+def _system_frame(modules, command, cwd, *, shell="powershell"):
+    wrapped = build_pc_shell_command({"command": command, "cwd": str(cwd), "shell": shell})
     result = _ps_call(modules.wrap(wrapped))
     frame = re.search(rb"(?m)^PADIEM_B64=([A-Za-z0-9+/=]*)\r?$", result.stdout)
     code = re.search(rb"(?m)^__PADIEM_EXIT__(-?\d+)\r?$", result.stdout)
@@ -59,8 +60,8 @@ def _system_frame(modules, command, cwd):
     return wrapped, modules.outcome(termination="exited", exit_code=int(code[1]), body=payload)
 
 
-def _user_frame(modules, command, cwd):
-    request = SimpleNamespace(shell="powershell", command=command)
+def _user_frame(modules, command, cwd, *, shell="powershell"):
+    request = SimpleNamespace(shell=shell, command=command)
     process = _windows_call(modules.helper.build_argv(request), cwd=cwd)
     reply = {
         "status": "ok", "exit_code": process.returncode,
@@ -127,3 +128,38 @@ def test_system_frame_preserves_both_raw_streams(execution_modules, tmp_path):
     _, result = _system_frame(modules, command, tmp_path)
     assert result.exit_code == 7
     assert modules.unpack(result.body) == (b"A" * 90_000 + b"\n\0\xff", b"B" * 90_000 + b"\r\n\x80")
+
+
+
+@pytest.mark.parametrize("mode", ["system", "user"])
+@pytest.mark.parametrize("shell", ["powershell", "cmd"])
+def test_native_processes_preserve_mixed_windows_output(execution_modules, tmp_path, mode, shell):
+    modules = execution_modules
+    narrow = "after-\ud55c\uae00\r\n"
+    wide = "WSL-\ubc30\ud3ec\ud310\r\n"
+    (tmp_path / "narrow.bin").write_bytes(narrow.encode("cp949"))
+    expected = narrow.encode("cp949") + wide.encode("utf-16-le")
+
+    # Native TYPE writes the file bytes. A second cmd.exe /u emits UTF-16LE
+    # as WSL does without requiring a WSL distribution on the CI runner.
+    wide_command = "cmd.exe /d /u /s /c echo " + wide.rstrip("\r\n")
+    if shell == "powershell":
+        command = "cmd.exe /d /s /c type narrow.bin; " + wide_command
+    else:
+        command = "type narrow.bin & " + wide_command
+
+    if mode == "system":
+        dispatched, outcome = _system_frame(modules, command, tmp_path, shell=shell)
+        assert modules.unpack(outcome.body) == (expected, b"")
+    else:
+        dispatched, outcome = None, _user_frame(modules, command, tmp_path, shell=shell)
+        assert outcome.body == expected
+
+    dispatch = SimpleNamespace(kind="command", command_text=dispatched, dispatch_id="dispatch-fixture",
+                               nonce="nonce-fixture", node_ref="node-fixture")
+    result = modules.result(dispatch, outcome)
+    assert (result["termination"], result["exit_code"]) == ("exited", 0)
+    assert result["content_utf8"] == narrow + wide
+    assert result["output_encoding"] == "mixed"
+    assert "output_encoding_lossy" not in result
+    assert result["content_sha256"] == hashlib.sha256((narrow + wide).encode("utf-8")).hexdigest()
