@@ -11,9 +11,16 @@ class TierLimits:
     custom_answer_chars: int | None
     custom_model_count: int | None
     custom_request_seconds: float | None
+    model_ops_seconds: float | None = None
+    slot_status_seconds: float | None = None
+    catalog_models: int | None = None
+    preview_targets: int | None = None
 
 
-MEMBER_LIMITS = TierLimits(custom_answer_chars=200_000, custom_model_count=500, custom_request_seconds=120.0)
+MEMBER_LIMITS = TierLimits(
+    custom_answer_chars=200_000, custom_model_count=500, custom_request_seconds=120.0,
+    catalog_models=256, preview_targets=20, model_ops_seconds=20.0, slot_status_seconds=10.0,
+)
 ADMIN_LIMITS = TierLimits(custom_answer_chars=None, custom_model_count=None, custom_request_seconds=None)
 
 

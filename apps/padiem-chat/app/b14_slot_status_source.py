@@ -15,11 +15,11 @@ from __future__ import annotations
 
 from typing import Any
 
+from .model_admin_source_limits import current_limits
 from .b14_service_proof import MIN_PROOF_SECRET_LENGTH, service_proof_headers
 
 B14_SLOT_STATUS_PATH = "/api/pilot/v1/admin/credential-slots"
 MAX_RESPONSE_BYTES = 256 * 1024
-REQUEST_TIMEOUT_SECONDS = 10.0
 
 UNAVAILABLE = "b14_slot_status_unconfigured"
 PROOF_UNCONFIGURED = "b14_slot_status_proof_unconfigured"
@@ -68,14 +68,16 @@ class HttpsSlotStatusSource:
         headers = _proof_headers(self._secret)
         import httpx
 
+        timeout = current_limits.get().slot_status_seconds
         owned = self._client is None
         client = self._client or httpx.AsyncClient(
-            timeout=REQUEST_TIMEOUT_SECONDS, follow_redirects=False,
+            timeout=timeout, follow_redirects=False,
         )
         raw = bytearray()
         try:
             async with client.stream(
                 "GET", self._origin + B14_SLOT_STATUS_PATH, headers=headers,
+                **({"timeout": None} if timeout is None else {}),
             ) as response:
                 if response.status_code != 200:
                     raise SlotStatusUnavailable(REFUSED)

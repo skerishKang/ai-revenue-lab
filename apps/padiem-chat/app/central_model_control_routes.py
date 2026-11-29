@@ -14,6 +14,8 @@ from typing import Any
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
+from padiem_ai_core import tier_limits
+
 from .auth_routes import auth_ready, current_user_id
 from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
 
@@ -26,8 +28,6 @@ _MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}\Z")
 PRODUCTS = ("central", "chat", "claw", "b66", "b14-router")
 TIERS = ("FREE", "PLUS", "PRO", "MAX")
 ACTIONS = ("allow", "block", "inherit")
-MAX_MODELS = 256
-MAX_PREVIEW_TARGETS = 20
 
 
 def _error(status: int, code: str) -> JSONResponse:
@@ -54,7 +54,16 @@ async def _central_admin(request: Request) -> JSONResponse | None:
         return _error(503, "central_admin_authority_unavailable")
     if is_admin is not True:
         return _error(403, "global_model_admin_forbidden")
+    request.state.catalog_limits = tier_limits.limits_for_admin(is_admin)
     return None
+
+
+def _fits(rows, limit):
+    return isinstance(rows, list) and (limit is None or len(rows) <= limit)
+
+
+def _catalog_limits(request):
+    return getattr(request.state, "catalog_limits", tier_limits.MEMBER_LIMITS)
 
 
 async def _catalog(request: Request) -> list[dict[str, str]] | None:
@@ -65,7 +74,7 @@ async def _catalog(request: Request) -> list[dict[str, str]] | None:
     try:
         result = list_fn()
         rows = await result if inspect.isawaitable(result) else result
-        if not isinstance(rows, list) or len(rows) > MAX_MODELS:
+        if not _fits(rows, _catalog_limits(request).catalog_models):
             return None
         found: set[str] = set()
         safe: list[dict[str, str]] = []
@@ -96,7 +105,7 @@ async def _registered_catalog(request: Request) -> list[dict[str, Any]] | None:
     try:
         result = read()
         rows = await result if inspect.isawaitable(result) else result
-        if not isinstance(rows, list) or len(rows) > MAX_MODELS:
+        if not _fits(rows, _catalog_limits(request).catalog_models):
             return None
         safe: list[dict[str, Any]] = []
         seen: set[str] = set()
@@ -218,11 +227,10 @@ async def central_model_admin_snapshot(request: Request) -> JSONResponse:
                     type(revision) is int and revision >= 0
                     and type(active) is bool
                     and isinstance(tiers, dict) and set(tiers) == set(TIERS)
-                    and all(isinstance(tiers[t], list) and
-                            len(tiers[t]) <= MAX_MODELS and
+                    and all(_fits(tiers[t], _catalog_limits(request).catalog_models) and
                             all(isinstance(mid, str) and _MODEL_ID.fullmatch(mid)
                                 for mid in tiers[t]) for t in TIERS)
-                    and isinstance(disabled, list) and len(disabled) <= MAX_MODELS
+                    and _fits(disabled, _catalog_limits(request).catalog_models)
                     and all(isinstance(mid, str) and _MODEL_ID.fullmatch(mid)
                             for mid in disabled)
                 ):
@@ -309,7 +317,7 @@ async def central_model_admin_preview(request: Request) -> JSONResponse:
     model_id, targets = data["model_id"], data["targets"]
     if not isinstance(model_id, str) or _MODEL_ID.fullmatch(model_id) is None:
         return _error(400, "invalid_model_id")
-    if not isinstance(targets, list) or not (1 <= len(targets) <= MAX_PREVIEW_TARGETS):
+    if not targets or not _fits(targets, _catalog_limits(request).preview_targets):
         return _error(400, "invalid_preview_targets")
     unique: set[tuple[str, str]] = set()
     for target in targets:

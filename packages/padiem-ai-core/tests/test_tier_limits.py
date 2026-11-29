@@ -16,5 +16,7 @@ class TierLimitsTests(unittest.TestCase):
             with self.subTest(value=value):
                 row = tier_limits.limits_for_admin(value)
                 self.assertIs(row, tier_limits.MEMBER_LIMITS)
+                self.assertEqual((row.catalog_models, row.preview_targets), (256, 20))
+                self.assertEqual((row.model_ops_seconds, row.slot_status_seconds), (20.0, 10.0))
                 self.assertEqual(row.custom_request_seconds, 120.0)
                 self.assertEqual((row.custom_answer_chars, row.custom_model_count), (200_000, 500))
