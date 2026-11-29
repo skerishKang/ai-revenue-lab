@@ -1,4 +1,4 @@
-name: COM2 PR Auto Sandbox
+name: PR Full Policy Check (after Policy Guard)
 
 # Trusted default-branch workflow. Never execute fork pull requests on COM2.
 on:
