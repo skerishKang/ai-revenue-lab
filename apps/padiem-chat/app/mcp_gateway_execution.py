@@ -399,6 +399,7 @@ async def _mcp_pc_tool_intake(
         shell_wait = limits.shell_wait_seconds
         if not validate_shell_tool_arguments(
             tool_name, arguments, max_wait_seconds=shell_wait, max_read_bytes=limits.shell_read_max_bytes,
+            session_limits=limits,
         ):
             raise ValueError("Invalid MCP PC arguments")
         if tool_name in {PC_SHELL_TOOL_NAME, PC_SHELL_START_TOOL_NAME}:

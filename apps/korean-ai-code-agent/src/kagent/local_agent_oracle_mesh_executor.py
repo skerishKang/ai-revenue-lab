@@ -59,7 +59,7 @@ from .reparse_guard import walk_hits_reparse_point
 from .local_agent_user_helper_outcome import parse_user_helper_outcome, session_refused, parse_session_helper_outcome
 from .local_agent_session_request import (
     SessionRequestRefused, prepare_session_command, session_material,
-    background_session_error, session_enabled as session_enabled_from_env, usable_input_text, session_transport_failure,
+    background_session_error, session_enabled as session_enabled_from_env, valid_polled_session_input, session_transport_failure,
 )
 
 _DEVICE_ID_RAW = re.compile(r"^[A-Za-z0-9_.$:@+\-]{1,256}\Z")
@@ -1207,8 +1207,8 @@ class OracleMeshExecutor:
             raise OracleMeshChannelRefused("invalid user_mode dispatch", leg=leg)
         session_input_text = dispatch.get("session_input_text")
         if session_input_text is not None:
-            if (not user_mode or background or session_material(command_text) is None
-                    or not usable_input_text(session_input_text)):
+            if (not user_mode or background
+                    or not valid_polled_session_input(command_text, session_input_text)):
                 raise OracleMeshChannelRefused("invalid session input projection", leg=leg)
         # #7215: the user-mode stop channel, both fields together or not at all.
         cancel_poll_url = dispatch.get("cancel_poll_url")

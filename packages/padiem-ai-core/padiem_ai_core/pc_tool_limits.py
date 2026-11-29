@@ -34,6 +34,8 @@ DOWNLOAD_MAX_BYTES_MEMBER = 6_000_000
 #: means our clocks do not cut the search.
 SEARCH_PAGE_SECONDS_MEMBER = 60
 SEARCH_SESSION_SECONDS_MEMBER = 600
+SHELL_INPUT_MAX_CHARS_MEMBER = 4_000
+SHELL_INPUT_WAIT_MS_MEMBER = 10_000
 
 
 @dataclass(frozen=True)
@@ -60,6 +62,8 @@ class PcToolLimits:
     search_total_scan_cap: int | None = field(default=50_000, compare=False)
     search_max_content_file_bytes: int | None = field(default=64 * 1024 * 1024, compare=False)
     shell_read_max_bytes: int | None = field(default=65_536, compare=False)
+    shell_input_max_chars: int | None = field(default=SHELL_INPUT_MAX_CHARS_MEMBER, compare=False)
+    shell_input_wait_ms: int | None = field(default=SHELL_INPUT_WAIT_MS_MEMBER, compare=False)
 
     @property
     def reads_unbounded(self) -> bool:
@@ -108,6 +112,8 @@ ADMIN_LIMITS = PcToolLimits(
     search_total_scan_cap=None,
     search_max_content_file_bytes=None,
     shell_read_max_bytes=None,
+    shell_input_max_chars=None,
+    shell_input_wait_ms=None,
 )
 
 

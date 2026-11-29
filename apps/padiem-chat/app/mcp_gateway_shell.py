@@ -287,6 +287,7 @@ def validate_shell_tool_arguments(
     tool_name: str, arguments, *, user_mode_enabled: bool | None = None,
     session_enabled: bool | None = None, max_wait_seconds: int | None = PC_SHELL_MAX_WAIT_SECONDS,
     max_read_bytes: int | None = MEMBER_LIMITS.shell_read_max_bytes,
+    session_limits=MEMBER_LIMITS,
 ) -> bool:
     if tool_name == PC_SHELL_TOOL_NAME:
         return validate_pc_shell_arguments(arguments, user_mode_enabled=user_mode_enabled,
@@ -302,7 +303,7 @@ def validate_shell_tool_arguments(
         return validate_pc_jobs_recent_arguments(arguments)
     if tool_name == PC_SHELL_INPUT_TOOL_NAME:
         from .mcp_gateway_session import validate_pc_session_input_arguments
-        return session_enabled is not False and validate_pc_session_input_arguments(arguments)
+        return session_enabled is not False and validate_pc_session_input_arguments(arguments, limits=session_limits)
     return False
 
 
