@@ -257,6 +257,8 @@ async def oracle_mesh_read_poll(request: Request) -> JSONResponse:
             **({"share_roots": share_roots} if share_roots else {}),
             **({"background": True, "owner_ref": pending["user_id"]}
                if pending.get("background") is True else {}),
+            **({"shell_detached": pending["shell_detached"]}
+               if type(pending.get("shell_detached")) is bool else {}),
             "user_mode": user_mode,
             **cancel_fields,
         },

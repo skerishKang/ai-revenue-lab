@@ -11,7 +11,7 @@ from kagent.local_agent_meshcentral_command_port import (
     MeshCentralCliCommandPort, MeshCentralCommandOutcome,
 )
 from kagent.local_agent_oracle_mesh_executor import OracleMeshExecutionOutcome, OracleMeshExecutor
-from kagent.local_agent_oracle_user_mode import run_user_mode_command
+from kagent.local_agent_oracle_user_mode import UserModeRun, run_user_mode_command
 
 
 HEARTBEAT = b"__PADIEM_USER_HELPER_ALIVE__"
@@ -52,12 +52,10 @@ class UserHelperHeartbeatRegression(unittest.TestCase):
             delivered.append(command)
             return MeshCentralCommandOutcome(termination="exited", exit_code=0, output=b"reply")
 
-        executor = SimpleNamespace(
-            _command_port=SimpleNamespace(run_command=run_command),
-            _cancel_probe=lambda _dispatch: lambda: False,
-            _trace_command=lambda *_args, **_kwargs: None,
-            build_user_helper_pipe_client_ps=OracleMeshExecutor.build_user_helper_pipe_client_ps,
-        )
+        executor = object.__new__(OracleMeshExecutor)
+        executor._command_port = SimpleNamespace(run_command=run_command)
+        executor._cancel_probe = lambda _dispatch: lambda: False
+        executor._trace_command = lambda *_args, **_kwargs: None
         dispatch = SimpleNamespace(
             node_ref="fixture-node", dispatch_id="dsp_" + "1" * 32,
             command_text='{"shell":"powershell","command":"whoami","timeout_seconds":150}',
@@ -66,12 +64,35 @@ class UserHelperHeartbeatRegression(unittest.TestCase):
             executor, dispatch, additional_cancel_probe=None,
             outcome_type=OracleMeshExecutionOutcome, channel_refused=RuntimeError,
         )
+        self.assertIsInstance(result, UserModeRun)
         self.assertEqual(result.output, b"reply")
         script, = delivered
         self.assertIn("OpenStandardOutput()", script)
         self.assertIn(HEARTBEAT.decode("ascii"), script)
         self.assertIn("'started','running','stdout','stderr'", script)
         self.assertNotIn("Write-Output '__PADIEM_USER_HELPER_ALIVE__'", script)
+
+    def test_detached_client_does_not_write_progress_into_its_result(self):
+        executor = object.__new__(OracleMeshExecutor)
+        executor._command_port = SimpleNamespace()
+        executor._cancel_probe = lambda _dispatch: lambda: False
+        executor._trace_command = lambda *_args, **_kwargs: None
+        executor._node_execution_lock = lambda _dispatch: None
+        executor.active_dispatch_ids = lambda: ()
+        dispatch = SimpleNamespace(
+            node_ref="fixture-node", dispatch_id="dsp_" + "1" * 32, nonce="fixture",
+            command_text='{"shell":"powershell","command":"whoami"}', shell_detached=True,
+        )
+        port_result = MeshCentralCommandOutcome(termination="exited", exit_code=0, output=b"reply")
+        with patch("kagent.local_agent_meshcentral_detached.run_detached_shell",
+                   return_value=port_result) as detached:
+            result = run_user_mode_command(
+                executor, dispatch, additional_cancel_probe=None,
+                outcome_type=OracleMeshExecutionOutcome, channel_refused=RuntimeError,
+            )
+        self.assertIsInstance(result, UserModeRun)
+        self.assertEqual(result.output, b"reply")
+        self.assertNotIn(HEARTBEAT.decode("ascii"), detached.call_args.kwargs["command"])
 
     def test_standalone_client_emits_only_its_reply(self):
         script = OracleMeshExecutor.build_user_helper_pipe_client_ps(

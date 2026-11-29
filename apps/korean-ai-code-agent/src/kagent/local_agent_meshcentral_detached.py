@@ -1,0 +1,179 @@
+"""Run one background shell on the PC and use its console for short exchanges."""
+
+from __future__ import annotations
+
+import base64
+import gzip
+import hashlib
+import secrets
+import time
+
+from .local_agent_meshcentral_command_port import (
+    MeshCentralCommandOutcome,
+    _envelope_tag,
+    _wrap,
+    parse_transcript,
+)
+from .local_agent_meshcentral_dispatch_job import checked_dispatch_id, dispatch_job_stop_ps
+from .local_agent_meshcentral_stop import MeshCentralCommandRefused
+
+POLL_INTERVAL_SECONDS = 2
+_STATE_PREFIX = b"PADIEM_DETACHED:"
+
+_FILES = r"""
+$base=[Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)
+if(-not $base){throw 'detached job storage unavailable'}
+$dir=Join-Path $base 'Padiem-Shell-@@ID@@'
+$existing=Get-Item -LiteralPath $dir -Force -ErrorAction SilentlyContinue
+if($existing -and (-not $existing.PSIsContainer -or
+    ($existing.Attributes -band [IO.FileAttributes]::ReparsePoint))){throw 'invalid detached job storage'}
+$receipt=Join-Path $dir 'process.json'
+$stdout=Join-Path $dir 'stdout.txt'
+"""
+
+_START = r"""
+$ErrorActionPreference='Stop'
+if(Test-Path -LiteralPath $receipt){
+  'PADIEM_DETACHED:started'; return
+}
+[void][IO.Directory]::CreateDirectory($dir)
+$claim=Join-Path $dir 'launch'
+try {
+  $reservation=[IO.File]::Open($claim,'CreateNew','Write','None')
+  $reservation.Dispose()
+} catch [IO.IOException] {
+  'PADIEM_DETACHED:unknown'; return
+}
+$worker=Join-Path $dir 'worker.ps1'
+$zip=[IO.MemoryStream]::new([Convert]::FromBase64String('@@BODY@@'))
+$gzip=[IO.Compression.GZipStream]::new($zip,[IO.Compression.CompressionMode]::Decompress)
+$file=[IO.File]::Open($worker,'CreateNew','Write','None')
+try { $gzip.CopyTo($file) } finally { $file.Dispose(); $gzip.Dispose(); $zip.Dispose() }
+$child=Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -WindowStyle Hidden -PassThru -ArgumentList @(
+  '-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',('"'+$worker+'"')
+)
+try {
+  $stamp=$child.StartTime.ToFileTimeUtc()
+  $data=@{pid=$child.Id;created=$stamp} | ConvertTo-Json -Compress
+  $temporary=Join-Path $dir 'process.tmp'
+  [IO.File]::WriteAllText($temporary,$data)
+  [IO.File]::Move($temporary,$receipt)
+} finally { $child.Dispose() }
+'PADIEM_DETACHED:started'
+"""
+
+_OBSERVE = r"""
+if(-not (Test-Path -LiteralPath $receipt)){
+  'PADIEM_DETACHED:missing'; return
+}
+$record=Get-Content -LiteralPath $receipt -Raw | ConvertFrom-Json
+$child=Get-Process -Id ([int]$record.pid) -ErrorAction SilentlyContinue
+if($child -and $child.StartTime.ToFileTimeUtc() -eq [int64]$record.created){
+  @@STOP@@
+  'PADIEM_DETACHED:running'; return
+}
+$stopped=Join-Path $dir 'stopped'
+if(Test-Path -LiteralPath $stopped){ 'PADIEM_DETACHED:stopped' }
+else { 'PADIEM_DETACHED:finished' }
+if(Test-Path -LiteralPath $stdout){ [IO.File]::ReadAllText($stdout,[Text.Encoding]::UTF8) }
+"""
+
+_STOP = r"""
+  @@STOP_JOB@@
+  $ended=$__padiem_jobended
+  if(-not $ended){
+    $same=Get-Process -Id ([int]$record.pid) -ErrorAction SilentlyContinue
+    if($same -and $same.StartTime.ToFileTimeUtc() -eq [int64]$record.created){
+      & (Join-Path $env:SystemRoot 'System32\taskkill.exe') /PID $same.Id /T /F | Out-Null
+      $ended=($LASTEXITCODE -eq 0)
+    }
+  }
+  if($ended -and $child.WaitForExit(1000)){
+    [IO.File]::WriteAllText((Join-Path $dir 'stopped'),'')
+    'PADIEM_DETACHED:stopped'
+    if(Test-Path -LiteralPath $stdout){ [IO.File]::ReadAllText($stdout,[Text.Encoding]::UTF8) }
+    return
+  }
+"""
+
+
+def detached_envelope_tag(dispatch_id: str, nonce: str) -> str:
+    token = hashlib.sha256(("detached:" + nonce).encode("utf-8")).hexdigest()[:32]
+    return _envelope_tag(dispatch_id, token)
+
+
+def detached_launch_script(command: str, dispatch_id: str, *, envelope_tag: str, host_tag=None) -> str:
+    job = checked_dispatch_id(dispatch_id)
+    # ShellExecute launches with its own handles. The worker writes its own
+    # transcript, so the launch console has no redirected pipe to wait for.
+    wrapped = _wrap(command, job, host_tag, envelope_tag=envelope_tag)
+    worker = "$__detachedOutput=(& {\n" + wrapped + "\n} | Out-String)\n" + r"""
+$temporary=Join-Path $PSScriptRoot 'output.tmp'
+[IO.File]::WriteAllText($temporary,$__detachedOutput,[Text.UTF8Encoding]::new($false))
+[IO.File]::Move($temporary,(Join-Path $PSScriptRoot 'stdout.txt'))
+"""
+    data = gzip.compress(worker.encode("utf-8-sig"), mtime=0)
+    payload = base64.b64encode(data).decode("ascii")
+    return _FILES.replace("@@ID@@", job) + _START.replace("@@BODY@@", payload)
+
+
+def detached_status_script(dispatch_id: str, *, stop: bool = False) -> str:
+    job = checked_dispatch_id(dispatch_id)
+    stop_script = _STOP.replace("@@STOP_JOB@@", dispatch_job_stop_ps(job)) if stop else ""
+    return _FILES.replace("@@ID@@", job) + _OBSERVE.replace("@@STOP@@", stop_script)
+
+
+def _observed(outcome: MeshCentralCommandOutcome) -> tuple[bytes, bytes]:
+    if outcome.termination not in ("exited", "no_exit_code"):
+        return b"", b""
+    first, _, transcript = outcome.output.partition(b"\n")
+    if not first.startswith(_STATE_PREFIX):
+        return b"", b""
+    return first[len(_STATE_PREFIX):].rstrip(b"\r"), transcript
+
+
+def run_detached_shell(
+    port, *, node_ref, dispatch_id, nonce, command, console_lock, on_started,
+    cancel_probe, phase_observer, keep_dispatch_ids=(),
+) -> MeshCentralCommandOutcome:
+    """Use the console to start or inspect the process, with no execution deadline."""
+    tag = detached_envelope_tag(dispatch_id, nonce)
+    if cancel_probe():
+        return MeshCentralCommandOutcome("cancelled", None, b"")
+
+    def exchange(script, **options):
+        with console_lock:
+            return port.run_command(
+                node_ref=node_ref, command=script, timeout_seconds=None,
+                phase_observer=phase_observer, keep_dispatch_ids=keep_dispatch_ids, **options,
+            )
+
+    launch = detached_launch_script(command, dispatch_id, envelope_tag=tag,
+                                    host_tag=getattr(port, "_host_tag", None))
+    try:
+        started, _ = _observed(exchange(launch, deliver_as_file=True,
+                                        dispatch_id="dsp_" + secrets.token_hex(16)))
+    except MeshCentralCommandRefused:
+        started = b""
+    acknowledged = False
+    probe = detached_status_script(dispatch_id)
+    stop = detached_status_script(dispatch_id, stop=True)
+    while True:
+        # A transport failure during launch is ambiguous. Inspect the same job
+        # instead of issuing the command a second time.
+        if started == b"started" and not acknowledged:
+            acknowledged = on_started()
+        try:
+            state, transcript = _observed(exchange(stop if cancel_probe() else probe))
+        except MeshCentralCommandRefused:
+            state, transcript = b"", b""
+        if state in (b"finished", b"stopped"):
+            termination, code, output = parse_transcript(transcript, tag)
+            if state == b"stopped" and termination in ("no_reply", "bad_reply"):
+                return MeshCentralCommandOutcome("cancelled", None, b"")
+            return MeshCentralCommandOutcome(termination, code, output)
+        if state == b"missing":
+            return MeshCentralCommandOutcome("no_reply", None, b"")
+        if state == b"running":
+            started = b"started"
+        time.sleep(POLL_INTERVAL_SECONDS)

@@ -80,7 +80,7 @@ def run_user_mode_command(
             cancel_poll_url=getattr(dispatch, "cancel_poll_url", None),
             cancel_token=getattr(dispatch, "cancel_token", None),
             dispatch_id=getattr(dispatch, "dispatch_id", None),
-            emit_transport_heartbeat=True,
+            emit_transport_heartbeat=getattr(dispatch, "shell_detached", None) is not True,
         )
     except Exception:
         return outcome_type(
@@ -108,8 +108,8 @@ def run_user_mode_command(
         self._trace_command(dispatch, phase_name, started)
 
     try:
-        observed = self._command_port.run_command(
-            node_ref=node_ref, command=ps, timeout_seconds=None,
+        observed = self._run_command_port(
+            dispatch, node_ref=node_ref, command=ps, timeout_seconds=None,
             cancel_probe=cancelled, phase_observer=phase,
             dispatch_id=getattr(dispatch, "dispatch_id", None),
             deliver_as_file=True,
