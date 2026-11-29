@@ -320,13 +320,25 @@ def _pc_files_resume_dispatch(arguments) -> str | None:
     return job_id
 
 
-def _pc_files_running(dispatch_id: str, path: str, tool_id: str) -> dict[str, Any]:
+def _pc_files_running(dispatch_id: str, path: str, tool_id: str,
+                      wait: dict[str, Any] | None = None) -> dict[str, Any]:
     """The first answer while the PC is still working on a read-only tool.
 
     Truthful and resumable: the id is the dispatch the PC is running, so the
     next call reads that dispatch instead of staging a second one. Nothing here
     claims the work finished, and no partial listing is presented as a result.
     """
+    if isinstance(wait, dict) and wait.get("state") == "expired":
+        # #25: an expired job was never handed to a PC. There is nothing to
+        # resume, so the answer carries no resume block and says it plainly.
+        return {
+            "status": "failed",
+            "job_id": dispatch_id,
+            "code": "pc_dispatch_expired",
+            "answer": ("실행되지 않음(만료): 이 작업은 PC에 전달되지 않았습니다. "
+                       "다시 요청해 주세요."),
+            "wait": wait,
+        }
     return {
         "status": "running",
         "job_id": dispatch_id,
@@ -334,6 +346,7 @@ def _pc_files_running(dispatch_id: str, path: str, tool_id: str) -> dict[str, An
         "answer": "PC가 아직 목록을 만들고 있습니다. 같은 도구에 job_id를 넣어 다시 부르면 결과를 읽습니다.",
         "resume": {"tool": tool_id, "argument": "job_id", "job_id": dispatch_id},
         "_job_receipt": dispatch_id,
+        **({"wait": wait} if isinstance(wait, dict) else {}),
     }
 #: One whole drive, in any spelling the model repeats back: `C:`, `C:\`, `C:/Users`.
 #: It became a granted root shape when the Owner made a connected PC work over its

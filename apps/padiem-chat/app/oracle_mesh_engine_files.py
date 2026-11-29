@@ -11,6 +11,7 @@ from typing import Any
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from .pc_dispatch_ttl import chat_pc_dispatch_ttl
+from .pc_dispatch_wait import dispatch_expired, pc_wait_block
 from .pc_share_timeout import share_command_prefix, share_roots_of
 from .claw_pc_read_command import pc_read_chunk_command, pc_read_length, pc_read_offset
 from .claw_pc_search_command import PC_SEARCH_MAX_LIMIT, pc_search_command, pc_search_mode, pc_search_query, pc_search_roots
@@ -181,12 +182,23 @@ async def _engine_pc_files_call(
     if state not in {"pending", "received", "store_failed", "done", "failed"}:
         return _error(503, "oracle_mesh_dispatch_unavailable")
     if requested_mode == "job_status":
-        return _response({"ok": True, "result": {
+        # #25: the wait block is a read-time judgment. An expired pending row was
+        # never handed to a PC, so it is "not executed" and never "still queued".
+        wait = pc_wait_block(dispatch)
+        expired = wait["state"] == "expired"
+        result = {
             "job_id": dispatch_id,
-            "state": "running" if state == "pending" and dispatch.get("claimed") is True else state,
+            "state": "failed" if expired else (
+                "running" if state == "pending" and dispatch.get("claimed") is True else state),
             "kind": kind, "termination": dispatch.get("termination"), "exit_code": dispatch.get("exit_code"),
             **({"operation": dispatch["job_operation"]} if isinstance(dispatch.get("job_operation"), dict) else {}),
-        }})
+            "wait": wait,
+        }
+        if expired:
+            result["code"] = "pc_dispatch_expired"
+            result["answer"] = ("실행되지 않음(만료): 이 작업은 PC에 전달되지 않았습니다. "
+                                "다시 요청해 주세요.")
+        return _response({"ok": True, "result": result})
     if mode == "command_status":
         return _response({
             "ok": True,
@@ -319,6 +331,7 @@ async def _engine_pc_files_call(
             "file_path": dispatch.get("file_path"),
             "content_sha256": content_sha256,
             "content_bytes": content_bytes,
+            "wait": pc_wait_block(dispatch),
             "output": output,
             **({"_pc_image": image_block} if image_block else {}),
             **({"read_unbounded": True} if tool_limits.reads_unbounded else {}),
