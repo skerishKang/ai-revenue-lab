@@ -1,8 +1,11 @@
 """PC read, search and listing command construction."""
 from __future__ import annotations
 
+from typing import Iterable
+
 from padiem_ai_core.powershell_literal import ps_utf8_literal
 from .claw_pc_search_command import PC_SEARCH_MAX_LIMIT, PC_SEARCH_SCAN_MAX_FILES
+from .pc_share_timeout import registered_share_search_path
 from .oracle_mesh_pc_paths import PC_FILES_LIST_PAGE_SIZE
 
 #: One deep pc_list answer carries at most this many rows, whatever the depth.
@@ -47,7 +50,8 @@ def _pc_files_windows_folder(root: str, relative: str) -> str:
 def _pc_files_command(*, op: str, root: str, relative: str,
                       offset: int = 0, page_size: int = PC_FILES_LIST_PAGE_SIZE,
                       filter_term: str | None = None,
-                      recursive: bool = False, depth: int = 1) -> str:
+                      recursive: bool = False, depth: int = 1,
+                      registered_share_roots: Iterable[str] | None = None) -> str:
     """Build the one command this server will execute for a file tool call.
 
     Only ``list`` uses the PowerShell command lane. ``read`` uses the existing
@@ -90,7 +94,8 @@ def _pc_files_command(*, op: str, root: str, relative: str,
     if recursive and offset != 0:
         raise ValueError("a recursive search is one bounded answer, not a page")
     if filter_term is not None and (root.startswith("//") or root.startswith(chr(92)*2)):
-        raise ValueError("UNC search is not admitted")
+        if registered_share_search_path(root, registered_share_roots) is None:
+            raise ValueError("UNC search root is not registered")
     if recursive and (not isinstance(filter_term, str) or not filter_term):
         # The walk matches this fragment on the PC; without it the caller is
         # asking for an unbounded listing, which stays a depth-1 feature.
