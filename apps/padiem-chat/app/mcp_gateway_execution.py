@@ -76,6 +76,8 @@ _PC_ROOT_LIST_TOOLS = frozenset({"pc_list", "pc_search", "pc_search_contents", "
 _PC_EDIT_OPTIONAL_KEYS = frozenset({"path", "old_text", "new_text", "replace_all"})
 #: The only spelling a continuation may name: one common dispatch id.
 _JOB_RECEIPT_ID = re.compile(r"dsp_[0-9a-f]{32}\Z")
+# A page cursor is the PC's search id (#8953 4B): 32 lowercase hex characters.
+_PC_SEARCH_CURSOR = re.compile(r"[0-9a-f]{32}\Z")
 
 
 def _pc_normalize_path(value) -> str:
@@ -367,6 +369,10 @@ async def _mcp_pc_tool_intake(
             # existing name search already does with ".". A continuation
             # names only the dispatch it left running, never a folder.
             arguments["path"] = "."
+        # cursor and page_size belong to a recursive name search only; they are
+        # checked with the other search keys below, not in the call-shape table.
+        checked = {key: value for key, value in arguments.items()
+                   if not (tool_name == "pc_search" and key in ("cursor", "page_size"))}
         if browser:
             from .claw_pc_browser_command import browser_arguments
             arguments = browser_arguments(tool_id.removeprefix("claw.pc."), arguments)
@@ -380,7 +386,7 @@ async def _mcp_pc_tool_intake(
                 {"path", "page", "page_count"}, {"path", "sheet", "range"}):
             # Every accepted selector shape has strict types and bounds below.
             pass
-        elif (set(arguments) not in (keys - {"job_id"}, keys - {"replace_all"},
+        elif (set(checked) not in (keys - {"job_id"}, keys - {"replace_all"},
                                      keys - {"job_id", "mode"},
                                      keys - {"offset"}, keys - {"length"},
                                      keys - {"offset", "length"},
@@ -420,7 +426,7 @@ async def _mcp_pc_tool_intake(
                       or (tool_name == "pc_list" and key == "offset"
                           and type(value) is int and not isinstance(value, bool)
                           and 0 <= value <= 10_000))
-                for key, value in arguments.items()):
+                for key, value in checked.items()):
             # The job id is an alternative to the target path, never an extra
             # field: a new call names the path and nothing else. pc_list alone
             # may name nothing, which asks for the approved folder list.
@@ -490,6 +496,16 @@ async def _mcp_pc_tool_intake(
             and not (isinstance(arguments.get("query"), str)
                      and arguments["query"].strip())):
         raise ValueError("Invalid MCP PC arguments")
+    if tool_name == "pc_search" and ("cursor" in arguments or "page_size" in arguments):
+        # Paging walks one folder: it needs the recursive name search it pages.
+        cursor, size = arguments.get("cursor"), arguments.get("page_size")
+        if (arguments.get("recursive") is not True
+                or ("cursor" in arguments and "job_id" in arguments)
+                or ("cursor" in arguments and not (
+                    isinstance(cursor, str) and _PC_SEARCH_CURSOR.match(cursor)))
+                or ("page_size" in arguments and not (
+                    type(size) is int and not isinstance(size, bool) and 1 <= size <= 50))):
+            raise ValueError("Invalid MCP PC arguments")
     if tool_name == "pc_shell_start" and arguments.get("interactive") is True and arguments.get("mode") != "user":
         return {"status": "denied", "code": "pc_session_user_mode_only",
                 "answer": "대화형 세션은 사용자 모드에서만 실행합니다."}, {}
