@@ -1917,7 +1917,7 @@ try {@@ARGUMENTS_SOURCE@@
       $n=$t.Result; if($n -le 0){ throw 'short body' }; $read+=$n
     }
     $text=[System.Text.Encoding]::UTF8.GetString($rbody)
-    $frame=$text | ConvertFrom-Json; $__firstBy=0
+    $frame=$text | ConvertFrom-Json; $__firstBy=0; if($frame.status -in @('started','running','stdout','stderr')){ $hb=[Text.Encoding]::ASCII.GetBytes('__PADIEM_USER_HELPER_ALIVE__'); $out=[Console]::OpenStandardOutput(); $out.Write($hb,0,$hb.Length); $out.Flush() }
     if($frame.status -eq 'started' -or $frame.status -eq 'running'){ continue }
     if($frame.status -eq 'stdout'){
       $stdout.AddRange([byte[]][Convert]::FromBase64String([string]$frame.data_b64)); continue
