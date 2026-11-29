@@ -47,6 +47,12 @@ class PcToolLimits:
     search_page_seconds: int | None
     search_session_seconds: int | None
     confirm_writes: bool
+    # Member document selector ceilings; verified administrators have None.
+    read_chunk_max_bytes: int | None = 1_000_000
+    read_line_max_count: int | None = 1000
+    read_pdf_max_pages: int | None = 10
+    read_xlsx_max_cells: int | None = 2000
+    read_output_max_bytes: int | None = 256 * 1024
 
     @property
     def reads_unbounded(self) -> bool:
@@ -81,6 +87,11 @@ ADMIN_LIMITS = PcToolLimits(
     search_page_seconds=None,
     search_session_seconds=None,
     confirm_writes=False,
+    read_chunk_max_bytes=None,
+    read_line_max_count=None,
+    read_pdf_max_pages=None,
+    read_xlsx_max_cells=None,
+    read_output_max_bytes=None,
 )
 
 

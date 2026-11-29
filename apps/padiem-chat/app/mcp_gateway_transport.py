@@ -174,19 +174,19 @@ def _static_tool_definitions(*, shell_user_mode_enabled: bool = False,
                   "쪽·셀을 읽습니다(응답 최대 256KiB). 서로 다른 범위는 함께 쓸 수 없습니다. "
                   "문서 선택은 앞부분 16MiB만 자르지 않고, 전체 확인이 안 되면 제한 초과로 거절합니다. "
                   "범위를 주지 않으면 파일 전체를 읽습니다. "
-                  "먼저 path 없이 pc_list로 등록 폴더와 표시 이름을 확인하세요.",
+                  "먼저 path 없이 pc_list로 등록 폴더와 표시 이름을 확인하세요." "숫자로 표기한 범위 제한은 회원 기준이며, 검증된 관리자는 제품 한도가 없습니다.",
                   {"path": _PATH,
                    "offset": {"type": "integer", "minimum": 0,
                               "description": "파일 안에서 읽기 시작할 위치(바이트)입니다."},
-                   "length": {"type": "integer", "minimum": 1, "maximum": 1_000_000,
+                   "length": {"type": "integer", "minimum": 1,
                               "description": "읽을 최대 바이트입니다. offset과 함께 줍니다."},
                    "start_line": {"type": "integer", "minimum": 1, "maximum": 1 << 40,
                                   "description": "텍스트 읽기 시작 줄(1부터). line_count와 함께 줍니다."},
-                   "line_count": {"type": "integer", "minimum": 1, "maximum": 1000,
+                   "line_count": {"type": "integer", "minimum": 1,
                                   "description": "읽을 최대 줄 수(1~1000). 바이트 범위와 함께 쓸 수 없습니다."},
                    "page": {"type": "integer", "minimum": 1,
                             "description": "PDF 원래 페이지 번호(1부터). page_count와 함께 줍니다."},
-                   "page_count": {"type": "integer", "minimum": 1, "maximum": 10,
+                   "page_count": {"type": "integer", "minimum": 1,
                                   "description": "PDF 최대 10쪽. 바이트·줄 범위와 혼합 불가."},
                    "sheet": {"type": "string", "minLength": 1, "maxLength": 128,
                              "description": "XLSX 시트 이름(정확하게 일치)."},
@@ -283,7 +283,7 @@ def _visible_tools(request) -> list:
 
 
 def validate_tool_arguments(name, arguments, *, user_mode_enabled: bool | None = None,
-                            session_enabled: bool | None = None):
+                            session_enabled: bool | None = None, read_limits=None):
     """Validate our closed string-only schemas, including unknown keys.
 
     This is intentionally not a general JSON Schema interpreter. The registry
@@ -319,7 +319,13 @@ def validate_tool_arguments(name, arguments, *, user_mode_enabled: bool | None =
         elif name == "pc_search":
             target_keys = {"path", "query", "recursive", "cursor", "page_size"}
         else:
-            target_keys = {"path", "offset", "length"}
+            # The advertised read selectors are the one closed intake vocabulary.
+            target_keys = set(properties) - {"device", "job_id"}
+            supplied = names - {"path"}
+            if supplied not in (set(), {"offset", "length"},
+                                {"start_line", "line_count"},
+                                {"page", "page_count"}, {"sheet", "range"}):
+                return False
         if not names:
             return name == "pc_list"
         if "path" not in names or not names <= target_keys:
@@ -350,6 +356,24 @@ def validate_tool_arguments(name, arguments, *, user_mode_enabled: bool | None =
             valid = False
         if not valid:
             break
+    if valid and name == "pc_read" and "job_id" not in arguments:
+        from padiem_ai_core.pc_tool_limits import MEMBER_LIMITS
+        from padiem_ai_core.pc_document_selectors import (
+            valid_pdf_selection, valid_xlsx_selection)
+        limits = MEMBER_LIMITS if read_limits is None else read_limits
+        for key, cap in (("length", limits.read_chunk_max_bytes),
+                         ("line_count", limits.read_line_max_count),
+                         ("page_count", limits.read_pdf_max_pages)):
+            if cap is not None and key in arguments and arguments[key] > cap:
+                return False
+        if "page" in arguments and not valid_pdf_selection(
+                arguments["page"], arguments["page_count"],
+                max_page_count=limits.read_pdf_max_pages):
+            return False
+        if "sheet" in arguments and not valid_xlsx_selection(
+                arguments["sheet"], arguments["range"],
+                max_cells=limits.read_xlsx_max_cells):
+            return False
     if valid and name.startswith("pc_browser_"):
         try:
             from .claw_pc_browser_command import browser_arguments
@@ -551,8 +575,12 @@ async def mcp_gateway_endpoint(request):
                 # Nothing is dispatched and nothing is written to the PC queue.
                 return _error(-32020, "tool_not_enabled: 이 도구는 현재 배포에서 꺼져 있습니다.",
                               request_id, data={"code": "tool_not_enabled", "tool": name})
+        read_limits = None
+        if name == "pc_read":
+            from .member_grade_access import verified_pc_tool_limits
+            read_limits = await verified_pc_tool_limits(request, principal["owner_id"])
         if not validate_tool_arguments(name, arguments, user_mode_enabled=shell_user_mode,
-                                       session_enabled=session_enabled):
+                                       session_enabled=session_enabled, read_limits=read_limits):
             return _error(-32602, "Unknown tool or invalid arguments", request_id)
         call_meta = params.get("_meta", {})
         if not isinstance(call_meta, dict) or (APPROVAL_META_KEY in call_meta and (not isinstance(call_meta[APPROVAL_META_KEY], str) or not re.fullmatch(r"mcpa_[0-9a-f]{32}", call_meta[APPROVAL_META_KEY]))):

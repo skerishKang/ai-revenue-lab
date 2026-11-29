@@ -484,6 +484,8 @@ async def _mcp_pc_tool_intake(
     # become "offset 0", and a length alone has no start to read from.
     if tool_name == "pc_read":
         from padiem_ai_core.pc_document_selectors import valid_pdf_selection, valid_xlsx_selection
+        from .member_grade_access import verified_pc_tool_limits
+        read_limits = await verified_pc_tool_limits(request, uid)
         fields = set(arguments)
         if fields not in ({"job_id"}, {"path"}, {"path", "offset", "length"},
                           {"path", "start_line", "line_count"},
@@ -493,19 +495,27 @@ async def _mcp_pc_tool_intake(
                 and (type(arguments["offset"]) is not int
                      or not 0 <= arguments["offset"] <= _PC_READ_OFFSET_MAX
                      or type(arguments["length"]) is not int
-                     or not 1 <= arguments["length"] <= _PC_READ_CHUNK_MAX_BYTES)):
+                     or arguments["length"] < 1
+                     or (read_limits.read_chunk_max_bytes is not None
+                         and arguments["length"] > read_limits.read_chunk_max_bytes))):
             raise ValueError("Invalid MCP PC byte range")
         if (fields == {"path", "start_line", "line_count"}
                 and (type(arguments["start_line"]) is not int
                      or not 1 <= arguments["start_line"] <= _PC_READ_OFFSET_MAX
                      or type(arguments["line_count"]) is not int
-                     or not 1 <= arguments["line_count"] <= 1000)):
+                     or arguments["line_count"] < 1
+                     or (read_limits.read_line_max_count is not None
+                         and arguments["line_count"] > read_limits.read_line_max_count))):
             raise ValueError("Invalid MCP PC line range")
         if (fields == {"path", "page", "page_count"}
-                and not valid_pdf_selection(arguments["page"], arguments["page_count"])):
+                and not valid_pdf_selection(
+                    arguments["page"], arguments["page_count"],
+                    max_page_count=read_limits.read_pdf_max_pages)):
             raise ValueError("Invalid MCP PC PDF range")
         if (fields == {"path", "sheet", "range"}
-                and not valid_xlsx_selection(arguments["sheet"], arguments["range"])):
+                and not valid_xlsx_selection(
+                    arguments["sheet"], arguments["range"],
+                    max_cells=read_limits.read_xlsx_max_cells)):
             raise ValueError("Invalid MCP PC XLSX range")
     # A recursive flag is a real boolean and a depth a real in-range integer:
     # the string "true" or "2" is a caller mistake, never a value.

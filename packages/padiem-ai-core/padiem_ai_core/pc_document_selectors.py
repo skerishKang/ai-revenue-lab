@@ -11,9 +11,12 @@ XLSX_MAX_CELLS = 2000
 _RANGE = re.compile(r"([A-Z]{1,3})([1-9][0-9]{0,6}):([A-Z]{1,3})([1-9][0-9]{0,6})\Z")
 
 
-def valid_pdf_selection(page: object, page_count: object) -> bool:
+def valid_pdf_selection(
+    page: object, page_count: object, *, max_page_count: int | None = PDF_MAX_PAGE_COUNT,
+) -> bool:
     return (type(page) is int and type(page_count) is int
-            and 1 <= page <= (1 << 40) and 1 <= page_count <= PDF_MAX_PAGE_COUNT)
+            and 1 <= page <= (1 << 40) and page_count >= 1
+            and (max_page_count is None or page_count <= max_page_count))
 
 
 def _column_number(text: str) -> int:
@@ -23,7 +26,9 @@ def _column_number(text: str) -> int:
     return result
 
 
-def valid_xlsx_selection(sheet: object, cell_range: object) -> bool:
+def valid_xlsx_selection(
+    sheet: object, cell_range: object, *, max_cells: int | None = XLSX_MAX_CELLS,
+) -> bool:
     if (not isinstance(sheet, str) or not 0 < len(sheet) <= 128
             or any(ord(char) < 32 for char in sheet)
             or not isinstance(cell_range, str) or len(cell_range) > 32):
@@ -35,4 +40,4 @@ def valid_xlsx_selection(sheet: object, cell_range: object) -> bool:
     a, b = _column_number(start_col), _column_number(end_col)
     low, high = int(start_row), int(end_row)
     return (1 <= a <= b <= 16384 and 1 <= low <= high <= 1048576
-            and (b - a + 1) * (high - low + 1) <= XLSX_MAX_CELLS)
+            and (max_cells is None or (b - a + 1) * (high - low + 1) <= max_cells))
