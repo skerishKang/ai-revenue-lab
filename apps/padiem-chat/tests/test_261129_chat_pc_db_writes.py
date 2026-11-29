@@ -1,6 +1,6 @@
 """#21 — how many chat DB writes one connector PC tool call costs.
 
-The lane's per-call path is ``ensure/record_chat_pc_drive_run`` (conversation,
+The lane's per-call path is ``record_chat_pc_drive_run`` (conversation,
 staged message, run row) plus the engine-pc-files pin and status writes. This
 test drives the real store against in-memory SQLite and counts every
 INSERT/UPDATE/DELETE, so the reduction is a number, not a claim.
@@ -156,14 +156,12 @@ def test_ten_connector_calls_write_far_less_than_before():
         ).fetchone()["n"]
         counter.reset()
         for index in range(10):
-            conversation_id = asyncio.run(store.ensure_chat_pc_drive_conversation(
-                user_id=OWNER, scope_key="token-1", day="2026-11-29",
-                title="외부 AI PC 작업",
-            ))
             asyncio.run(store.record_chat_pc_drive_run(
                 user_id=OWNER, run_id="run_new_%02d" % index, workspace_id="ws",
-                user_text="외부 AI 도구 요청: pc_read", conversation_id=conversation_id,
+                user_text="외부 AI 도구 요청: pc_read", conversation_id=None,
                 action="pc_files_query", title_prefix="외부 AI PC 작업: ",
+                connector_scope_key="token-1", connector_day="2026-11-29",
+                connector_title="외부 AI PC 작업",
             ))
         after = counter.writes
 
@@ -192,14 +190,12 @@ def test_two_workers_opening_the_same_day_share_one_conversation(tmp_path):
         store, connection = _file_store(path, barrier)
 
         async def run():
-            conversation_id = await store.ensure_chat_pc_drive_conversation(
-                user_id=OWNER, scope_key="token-1", day="2026-11-29",
-                title="외부 AI PC 작업",
-            )
             return await store.record_chat_pc_drive_run(
                 user_id=OWNER, run_id="run_w%d" % index, workspace_id="ws",
-                user_text="외부 AI 도구 요청: pc_read", conversation_id=conversation_id,
+                user_text="외부 AI 도구 요청: pc_read", conversation_id=None,
                 action="pc_files_query", title_prefix="외부 AI PC 작업: ",
+                connector_scope_key="token-1", connector_day="2026-11-29",
+                connector_title="외부 AI PC 작업",
             )
 
         try:
