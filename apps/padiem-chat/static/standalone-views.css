@@ -569,12 +569,24 @@ html[data-theme="padiem-glass"] body .app-shell:is(
 
 /* The rule name and its stored setting are two lines, so a long name never
  * runs into the schedule. */
-.app-shell[data-state="automation"] #clawAutomation .claw-inbox-list .claw-inbox-card > strong {
-  display: block;
-  margin-bottom: 2px;
+.app-shell[data-state="automation"] #clawAutomation .claw-inbox-list .claw-inbox-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--card-bg);
+  overflow-wrap: anywhere;
 }
-.app-shell[data-state="automation"] #clawAutomation .claw-inbox-list .claw-inbox-card > small {
+.app-shell[data-state="automation"] #clawAutomation .claw-inbox-list .claw-inbox-card > small:not(.claw-automation-quarantine) {
   display: block;
+  grid-column: 1 / -1;
+  grid-row: 2;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 /* The stored-setting legend explains the rule rows, so it sits with them
