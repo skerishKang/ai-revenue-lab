@@ -721,6 +721,7 @@ def pc_query_agent_definition(agent_id: str) -> BoundedAgentDefinition:
         output_contract_ref="output:text@1",
         allowed_tool_ids=(PC_DRIVES_CANONICAL_TOOL_ID, PC_LIST_FILES_CANONICAL_TOOL_ID,
                           PC_READ_FILE_CANONICAL_TOOL_ID, PC_WRITE_FILE_CANONICAL_TOOL_ID,
+                          PC_EDIT_FILE_CANONICAL_TOOL_ID,
                           PC_MOVE_FILE_CANONICAL_TOOL_ID, PC_DELETE_FILE_CANONICAL_TOOL_ID,
                           PC_MKDIR_CANONICAL_TOOL_ID,
                           PC_SEARCH_FILES_CANONICAL_TOOL_ID,
