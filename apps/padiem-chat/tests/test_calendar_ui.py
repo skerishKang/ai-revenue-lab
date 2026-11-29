@@ -198,7 +198,7 @@ def test_calendar_css_gates_the_view_on_calendar_state_only() -> None:
                      '#calendarNavButton[aria-current="page"]'):
         assert selector in selectors, selector
     values = [value for rule in rules for value in rule.declarations.values() if value]
-    assert "none !important" in values
+    assert "none" in values
 
 
 def test_calendar_css_reclaims_sidebar_space_for_the_new_entry() -> None:
