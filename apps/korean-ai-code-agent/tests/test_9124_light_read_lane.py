@@ -306,7 +306,7 @@ class ReadPathCheckAndDownloadTests(_NodeCase):
 
     def test_a_path_check_waits_for_the_running_command_but_a_read_without_one_does_not(self):
         class _ReadPort:
-            def read_bytes(self, **_):
+            def read_bytes(self, *, node_ref, file_path, timeout_seconds, max_bytes=1):
                 return b"inside"
 
         executor = self._executor(_ReadPort(), self._clear_port())
