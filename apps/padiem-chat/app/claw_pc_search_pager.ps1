@@ -50,7 +50,7 @@ function Save-State($state){
 }
 function Text-Match([string]$path,[string]$needle){
   # A bounded binary stream, never ReadAllText/Select-String on an entire file.
-  if([IO.FileInfo]::new($path).Length -gt 67108864){
+  if($null -ne $MaxContentBytes -and [IO.FileInfo]::new($path).Length -gt $MaxContentBytes){
     $script:DeferredFiles++;return $null
   }
   $reader=$null
@@ -89,8 +89,10 @@ try{
      $Owner -notmatch '^[A-Za-z0-9_.:@-]{1,128}$' -or
      $Device -notmatch '^[A-Za-z0-9_.:@-]{1,128}$' -or
      $PageSize -lt 1 -or $PageSize -gt 50 -or
-     $PageScanCap -lt 1 -or $PageScanCap -gt 5000 -or
-     $TotalScanCap -lt 1 -or $TotalScanCap -gt 100000 -or
+     ($null -ne $PageScanCap -and ($PageScanCap -isnot [int] -or $PageScanCap -lt 1 -or $PageScanCap -gt 5000)) -or
+     ($null -ne $TotalScanCap -and ($TotalScanCap -isnot [int] -or $TotalScanCap -lt 1 -or $TotalScanCap -gt 100000)) -or
+     ($null -ne $MaxResults -and ($MaxResults -isnot [int] -or $MaxResults -lt 1 -or $MaxResults -gt 2000)) -or
+     ($null -ne $MaxContentBytes -and ($MaxContentBytes -isnot [int64] -and $MaxContentBytes -isnot [int] -or $MaxContentBytes -lt 1 -or $MaxContentBytes -gt 67108864)) -or
      ($null -ne $PageTimeMs -and ($PageTimeMs -isnot [int] -or $PageTimeMs -lt 1)) -or
      ($null -ne $SessionTimeMs -and ($SessionTimeMs -isnot [int] -or $SessionTimeMs -lt 1))){
     Refuse 'search_arguments_invalid';return
@@ -120,7 +122,7 @@ try{
   $stateInfo=Get-Item -LiteralPath $StateRoot -Force
   if(($stateInfo.Attributes -band 1024) -ne 0){Refuse 'search_state_invalid';return}
   $fingerprint=Digest ($script:Root+'|'+$Query+'|'+$Mode)
-  $constraints=Digest ([string]$PageSize+'|'+$PageScanCap+'|'+$TotalScanCap+'|'+$SessionTimeMs)
+  $constraints=Digest ([string]$PageSize+'|'+$PageScanCap+'|'+$TotalScanCap+'|'+$SessionTimeMs+'|'+$MaxResults+'|'+$MaxContentBytes)
   if(-not $Cursor){
     $existing=@(Get-ChildItem -LiteralPath $StateRoot -Filter 'search_*.json' -File -Force)
     foreach($oldFile in $existing){
@@ -208,12 +210,12 @@ try{
       $status='truncated';$reason='session_time_limit';break
     }
     if($null -ne $PageTimeMs -and $script:Watch.ElapsedMilliseconds -ge $PageTimeMs){$reason='page_time_limit';break}
-    if($scannedPage -ge $PageScanCap){$reason='scan_page_limit';break}
-    if([int]$state.scanned -ge $TotalScanCap){
+    if($null -ne $PageScanCap -and $scannedPage -ge $PageScanCap){$reason='scan_page_limit';break}
+    if($null -ne $TotalScanCap -and [int]$state.scanned -ge $TotalScanCap){
       $status='truncated';$reason='scan_total_limit';break
     }
     if($rows.Count -ge $PageSize){$reason='page_full';break}
-    if([int]$state.matches -ge 2000){$status='truncated';$reason='result_limit';break}
+    if($null -ne $MaxResults -and [int]$state.matches -ge $MaxResults){$status='truncated';$reason='result_limit';break}
     $depth=$stack.Count-1
     $frame=$stack[$depth]
     $dir=if($frame.rel){Join-Path $script:Root $frame.rel}else{$script:Root}
@@ -307,7 +309,7 @@ try{
     $status=if($script:DeferredFiles -gt 0){'truncated'}else{'completed'}
     $reason=if($status -eq 'completed'){'none'}else{'content_deferred'}
   }
-  if([int]$state.matches -ge 2000 -and $status -eq 'running'){
+  if($null -ne $MaxResults -and [int]$state.matches -ge $MaxResults -and $status -eq 'running'){
     $status='truncated';$reason='result_limit'
   }
   $state.status=$status

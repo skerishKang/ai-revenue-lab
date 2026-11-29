@@ -52,6 +52,11 @@ class PcToolLimits:
     chat_engine_stream_seconds: float | None = 600.0
     handler_seconds: float | None = 300.0
     shell_wait_seconds: int | None = 150
+    # Search totals are policy caps; the 50-row page stays a receiving unit.
+    search_max_results: int | None = 2_000
+    search_page_scan_cap: int | None = 4_000
+    search_total_scan_cap: int | None = 50_000
+    search_max_content_file_bytes: int | None = 64 * 1024 * 1024
 
     @property
     def reads_unbounded(self) -> bool:
@@ -91,6 +96,10 @@ ADMIN_LIMITS = PcToolLimits(
     chat_engine_stream_seconds=None,
     handler_seconds=None,
     shell_wait_seconds=None,
+    search_max_results=None,
+    search_page_scan_cap=None,
+    search_total_scan_cap=None,
+    search_max_content_file_bytes=None,
 )
 
 
