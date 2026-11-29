@@ -40,6 +40,13 @@ def serve_static_site(directory: Path | str | None) -> Iterator[str]:
         def __init__(self, *args: object, **kwargs: object) -> None:
             super().__init__(*args, directory=str(directory), **kwargs)
 
+        def translate_path(self, path: str) -> str:
+            # Pages supports /activity as an alias for /activity.html.
+            local = super().translate_path(path)
+            if not Path(local).exists() and Path(local + ".html").is_file():
+                return local + ".html"
+            return local
+
         def guess_type(self, path: str) -> str:
             if path.endswith(".html"):
                 return "text/html; charset=utf-8"

@@ -54,3 +54,10 @@ def test_no_browser_test_opens_its_own_http_listener():
         assert "TCPServer(" not in source, path.name
         assert ".serve_forever" not in source, path.name
         assert '127.0.0.1:9443' not in source, path.name
+
+def test_extensionless_route_uses_matching_html_file(tmp_path, monkeypatch):
+    monkeypatch.delenv("IMR_BASE_URL", raising=False)
+    (tmp_path / "activity.html").write_text("의정활동 내용", encoding="utf-8")
+    with static_server.serve_static_site(tmp_path) as base:
+        with urlopen(base + "activity", timeout=5) as response:
+            assert response.read().decode("utf-8") == "의정활동 내용"
