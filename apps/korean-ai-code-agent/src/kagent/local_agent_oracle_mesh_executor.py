@@ -2658,13 +2658,13 @@ try {@@ARGUMENTS_SOURCE@@
                 {"ok": False, "retryable": True, "resend_pending": True,
                  "wait_seconds": wait}, persist_error)
         if status == 200 and data.get("ok") is True:
-            self._trace_command(dispatch, "submit_ok", submit_started, status=status)
+            self._trace_command(dispatch, phases.SUBMIT_OK, submit_started, status=status)
             self._pending = None
             self._rejections = 0
             self._transients = 0
             self._clear_persisted_pending()
             return data
-        self._trace_command(dispatch, "submit_refused", submit_started, status=status)
+        self._trace_command(dispatch, phases.SUBMIT_REFUSED, submit_started, status=status)
         return self._submit_refused(status, data, persist_error)
 
     def _submit_refused(
@@ -2755,7 +2755,7 @@ try {@@ARGUMENTS_SOURCE@@
                  "wait_seconds": wait}, persist_error)
         if status == 200 and data.get("ok") is True:
             self._trace_command(
-                dispatch, "submit_ok", submit_started, status=status,
+                dispatch, phases.SUBMIT_OK, submit_started, status=status,
             )
             self._pending = None
             self._rejections = 0
@@ -2763,7 +2763,7 @@ try {@@ARGUMENTS_SOURCE@@
             self._clear_persisted_pending()
             return data
         self._trace_command(
-            dispatch, "submit_refused", submit_started, status=status,
+            dispatch, phases.SUBMIT_REFUSED, submit_started, status=status,
         )
         return self._submit_refused(status, data, persist_error)
 
