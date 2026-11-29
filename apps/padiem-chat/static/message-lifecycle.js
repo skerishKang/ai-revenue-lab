@@ -739,6 +739,15 @@
     const previousDisclosure = article.querySelector(".capability-kit-disclosure");
     const wasOpen = previousDisclosure ? previousDisclosure.open : null;
     removeExisting(article);
+    // A terminal plain-chat turn with no stages or evidence has no work
+    // details to disclose. Keep its outcome in the existing meta-row badge.
+    if (view.terminal && !view.preview && !view.live && !view.approval
+        && !view.statusLabel && !view.evidenceAvailable
+        && (!Array.isArray(view.stages) || view.stages.length === 0)) {
+      syncBadgeVisibility(article);
+      syncTurnClock(article);
+      return null;
+    }
 
     const body = article.querySelector(".assistant-body") || article;
     const content = article.querySelector(".assistant-content");

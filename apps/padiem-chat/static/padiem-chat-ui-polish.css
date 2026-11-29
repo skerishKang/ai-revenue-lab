@@ -105,6 +105,7 @@ html[data-theme="padiem-glass"] body .app-shell:is([data-state="chat"],[data-sta
   min-height: 32px;
   width: fit-content;
   align-self: flex-start;
+  margin-inline-end: 8px;
   padding: 0 12px;
   border-radius: var(--radius-sm);
   font-size: 13px;
