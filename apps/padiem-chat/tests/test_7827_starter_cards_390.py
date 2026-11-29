@@ -98,7 +98,7 @@ def test_narrow_description_clamps_two_lines_without_ellipsis() -> None:
 
 def test_chip_band_and_card_height_are_untouched() -> None:
     narrow = _media_block(POLISH, NARROW_MEDIA, BAND_SELECTOR)
-    assert "padding-top: 60px !important;" in narrow
+    assert "padding-top: 60px;" in narrow
     shell_rule = _rule_block(VOICE, ".starter-grid .document-formats-toggle")
     assert "position: absolute;" in shell_rule
     assert "top: 10px;" in shell_rule

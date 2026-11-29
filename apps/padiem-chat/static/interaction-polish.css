@@ -265,7 +265,7 @@
      * full-width band that read as heavy on a phone is gone. */
     background: transparent !important;
     border: 0 !important;
-    box-shadow: none !important;
+    box-shadow: none;
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
     z-index: 100;
