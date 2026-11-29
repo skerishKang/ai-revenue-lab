@@ -306,6 +306,10 @@ def _command_header(dispatch: dict[str, Any], wire: dict[str, Any]) -> list[str]
         # where they were. The original byte count is kept on the record.
         lines.append("출력 인코딩: UTF-8이 아니어서 깨진 바이트를 대체 문자(�)로 바꿔 표시 (원본 "
                      + str(wire.get("output_original_bytes")) + "바이트)")
+    elif isinstance(wire.get("output_encoding"), str):
+        # #42: Windows printed UTF-16 (its NULs would fail the control-character
+        # check); the executor converted it, so the text above is the same text.
+        lines.append("출력 인코딩: Windows UTF-16(" + str(wire["output_encoding"]) + ")을 UTF-8로 바꿔 표시")
     return lines
 
 

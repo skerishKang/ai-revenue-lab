@@ -166,7 +166,13 @@ _RESULT_BLOB_KEYS = frozenset({
 #: Set only on a command result whose output was not UTF-8: the executor shows
 #: the undecodable bytes as U+FFFD and reports how many bytes it replaced.
 _RESULT_LOSSY_KEYS = frozenset({"output_encoding_lossy", "output_original_bytes"})
-_RESULT_OPTIONAL_KEYS = _RESULT_BLOB_KEYS | {"node_ref"} | _RESULT_LOSSY_KEYS
+#: Set on a command result whose output arrived as UTF-16 (#42): the executor
+#: sends it as UTF-8 and names the encoding the PC wrote, so the record says why
+#: the text is not the raw console bytes.
+_RESULT_ENCODING_KEYS = frozenset({"output_encoding"})
+_RESULT_OPTIONAL_KEYS = (
+    _RESULT_BLOB_KEYS | {"node_ref"} | _RESULT_LOSSY_KEYS | _RESULT_ENCODING_KEYS
+)
 #: #4139 desktop lane. A desktop dispatch carries its op in the command_text
 #: field (``desktop:<op>`` plus an optional argument line) with the same file
 #: sentinels as a command dispatch, so neither lane can retarget the read
