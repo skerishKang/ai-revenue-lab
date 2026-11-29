@@ -69,7 +69,18 @@
   });
   menu.append(feedback);
 
-  /* 기존 계정·속도·순서 단추를 재사용한다. 네 줄 모두 동일한 목록이 된다. */
+  /* #8804: 서재 ⋯ 메뉴에서도 테마를 바꾼다(읽기 ⋯ 메뉴의 테마와 같은 저장소). */
+  var themeItem=document.createElement('button');
+  themeItem.type='button';themeItem.className='sm-library-menu-item sm-library-theme-item';
+  themeItem.setAttribute('aria-haspopup','true');
+  themeItem.textContent='테마';
+  themeItem.addEventListener('click',function(e){
+    e.stopPropagation();
+    var api=window.__smReaderSettingsV1;
+    if(api&&typeof api.openThemePicker==='function')api.openThemePicker(themeItem);
+  });
+
+  /* 기존 계정·속도·순서 단추를 재사용한다. 메뉴 줄은 같은 모양을 유지한다. */
   var menuTries=0;
   function arrangeMenu(){
     var account=document.getElementById('bookaiAccountMenu');
@@ -81,8 +92,8 @@
     }
     var motionText=motionToggle.querySelector('span');
     if(motionText)motionText.textContent='책장 넘기는 속도';
-    [account,motionToggle,order,feedback].forEach(function(el){el.classList.add('sm-library-menu-item');});
-    menu.append(account,motion,order,feedback);
+    [account,motionToggle,order,themeItem,feedback].forEach(function(el){el.classList.add('sm-library-menu-item');});
+    menu.append(account,motion,order,themeItem,feedback);
     if(typeof storyMemorySyncLibraryOrderControl==='function')storyMemorySyncLibraryOrderControl();
     menu.dataset.ready='1';
   }
