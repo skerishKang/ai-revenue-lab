@@ -35,6 +35,7 @@ import pytest
 from padiem_ai_core.pc_shell_selection import (
     GIT_BASH_CANDIDATES,
     PC_SHELL_DEFAULT_NAME,
+    PC_SHELL_STREAMS_PREFIX,
     SystemShellLaunch,
     UnknownShellName,
     resolve_shell,
@@ -104,7 +105,9 @@ def test_dispatcher_script_has_no_shell_branch_left():
         # 이름 대신 표가 결정한 런처 데이터를 읽는다.
         assert "$env:PADIEM_MCP_SHELL_FILE" in script
         assert "$env:PADIEM_MCP_SHELL_ARGS.Split(' ')" in script
-        assert "$env:PADIEM_MCP_SHELL_ENC -eq '1'" in script
+        launch = resolve_shell(name, lane="system")
+        assert ("$start.RedirectStandardError=$true" in script) is launch.encode_command
+        assert ("& $file @args" in script) is not launch.encode_command
 
 
 def test_system_launch_lines_are_exact_and_ordered():
@@ -168,20 +171,17 @@ def test_generic_tail_runs_each_launcher_like_the_old_branch():
     assert done.returncode == 0
     assert "42" in done.stdout
     # powershell: 인코딩 경로도 같은 argv 모양(-OutputFormat Text -EncodedCommand).
-    probe_ps = (
-        "$env:PADIEM_MCP_SHELL_FILE='powershell.exe';"
-        "$env:PADIEM_MCP_SHELL_ARGS='-NoProfile -NonInteractive -ExecutionPolicy Bypass -OutputFormat Text -EncodedCommand';"
-        "$env:PADIEM_MCP_SHELL_ENC='1';"
-        "$env:PADIEM_MCP_COMMAND_B64='" + base64.b64encode(b"Write-Output 43").decode() + "';"
-        "$c=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:PADIEM_MCP_COMMAND_B64));"
-        + script[script.index("try{$cands="):]
-    )
+    probe_ps = shell.build_pc_shell_command({"command": "Write-Output 43", "shell": "powershell"})
     done_ps = subprocess.run(
         ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", probe_ps],
         capture_output=True, text=True, timeout=60,
     )
     assert done_ps.returncode == 0
-    assert "43" in done_ps.stdout
+    frame = done_ps.stdout.strip()
+    assert frame.startswith(PC_SHELL_STREAMS_PREFIX)
+    stdout, stderr = frame[len(PC_SHELL_STREAMS_PREFIX):].split(":")
+    assert base64.b64decode(stdout, validate=True) == b"43\r\n"
+    assert base64.b64decode(stderr, validate=True) == b""
     # 셸 미발견: 변경 전과 같은 stderr 문자열과 exit 127.
     probe_missing = (
         "$env:PADIEM_MCP_SHELL_FILE='padiem-missing-shell-7188.exe';"

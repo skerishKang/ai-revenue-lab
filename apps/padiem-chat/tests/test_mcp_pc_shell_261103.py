@@ -127,8 +127,12 @@ def test_command_is_encoded_and_uses_the_common_executor_without_mcp_files_or_de
     script_b64 = command.rsplit("-EncodedCommand ", 1)[1]
     script = base64.b64decode(script_b64).decode("utf-16-le")
     assert "$inner" not in script
-    assert "$args+=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($c))" in script
-    assert "& $file @args" in script
+    assert ". ([ScriptBlock]::Create($body))" in script
+    assert "$args+=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($nested))" in script
+    for stream in ("StandardOutput", "StandardError"):
+        assert f"$start.Redirect{stream}=$true" in script
+        assert f"$process.{stream}.BaseStream.CopyToAsync" in script
+    assert "[Diagnostics.Process]::Start($start)" in script
     assert "Start-Process" not in script
     # The executor wraps this command and reads its envelope from the same
     # PowerShell session; an outer exit would end the wrapper first.

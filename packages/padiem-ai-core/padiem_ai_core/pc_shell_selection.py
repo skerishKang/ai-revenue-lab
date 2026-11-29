@@ -23,6 +23,7 @@ SHELL_WHOAMI = "whoami"
 
 #: The tool vocabulary — what ``pc_shell*`` accepts as ``shell``.
 PC_SHELL_NAMES = (SHELL_POWERSHELL, SHELL_CMD, SHELL_BASH)
+PC_SHELL_STREAMS_PREFIX = "PADIEM_SHELL_STREAMS_V1:"
 #: Both lanes default to the same shell when a request omits the name.
 PC_SHELL_DEFAULT_NAME = SHELL_POWERSHELL
 
