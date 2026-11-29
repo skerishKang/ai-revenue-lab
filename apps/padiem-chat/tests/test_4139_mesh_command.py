@@ -935,10 +935,14 @@ def test_large_mcp_shell_input_is_staged_only_for_the_owner_and_redeemed_once(us
             if method == "deposit_shell_input":
                 if self.reject_body:
                     raise QueueUnavailable("fixture queue body limit", status_code=413)
-                assert key not in self.entries and fields["ttl_seconds"] > 0
+                assert key not in self.entries and inputs.shell_input_ref(fields["marker"]) is not None
                 self.entries[key] = fields["material"]
                 return True
-            assert method == "take_shell_input"
+            if method == "discard_shell_input":
+                self.entries.pop(key, None)
+                return None
+            assert method == "take_shell_input" and fields["dispatch_id"] == job_id
+            assert fields["nonce_sha256"] == state.history_store.rows[job_id]["nonce_sha256"]
             return self.entries.pop(key, None)
 
     state = _state_with(_mapping(), public_base="https://chat.example.test")

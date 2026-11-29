@@ -184,3 +184,12 @@ def parse_pc_gateway(value):
     if "browser_context" in result:
         result["browser_context"] = {"url": normalize_public_url(result["browser_context"]["url"])}
     return result
+
+
+def is_pc_shell_job_operation(operation: object) -> bool:
+    return (
+        isinstance(operation, dict)
+        and set(operation) == {"op", "detached"}
+        and operation["op"] == "shell"
+        and type(operation["detached"]) is bool
+    )

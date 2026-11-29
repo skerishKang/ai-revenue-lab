@@ -599,6 +599,8 @@ class _Session:
     input_encoding: str = "utf-8"
     secret_output: SecretOutputFilter = field(default_factory=SecretOutputFilter, repr=False)
     output_lock: threading.RLock = field(default_factory=threading.RLock, repr=False)
+    pending_input: tuple[str, list[str]] | None = field(default=None, repr=False)
+    input_offset: int = 0
     ended: str | None = None
     exit_code: int | None = None
     ended_at: float | None = None
@@ -618,7 +620,8 @@ class _Session:
 _START_KEYS = frozenset({"v", "op", "shell", "command", "terminal", "cols", "rows",
                          "keep_minutes", "input_encoding", "wait_ms"})
 _INPUT_KEYS = frozenset({"v", "op", "session", "text_b64", "enter", "key", "secret",
-                         "offset", "length", "wait_ms"})
+                         "offset", "length", "wait_ms", "transfer", "part", "part_count"})
+_INPUT_PART_KEYS = {"v", "op", "session", "text_b64", "transfer", "part"}
 _READ_KEYS = frozenset({"v", "op", "session", "offset", "length", "wait_ms"})
 _STOP_KEYS = frozenset({"v", "op", "session", "offset", "length"})
 _STATUS_KEYS = frozenset({"v", "op"})
@@ -687,7 +690,7 @@ def _input_text(document: Mapping[str, Any]) -> str | None:
         raise _bad("text_b64 is not Base64 UTF-8") from bad
     if len(text) > MAX_INPUT_CHARS:
         raise _bad("the input text is too long")
-    if "\x00" in text or "\r" in text:
+    if any(ord(char) < 32 and char not in "\t\n" for char in text):
         raise _bad("the input text carries a reserved character")
     return text or None
 
@@ -913,23 +916,23 @@ class SessionManager:
 
     def _input(self, document: Mapping[str, Any]) -> SessionReply:
         session = self._find(_session_id(document))
-        text = _input_text(document)
+        if "part" in document:
+            return self._stage_input(session, document)
         enter = _boolean(document, "enter", True)
         secret = _boolean(document, "secret", False)
         key = document.get("key")
         if key is not None and key not in SESSION_KEYS:
             raise _bad("key is not one a session sends")
-        if text is None and key is None:
-            raise _bad("an input needs text_b64 or key")
         length = _integer(document, "length", READ_DEFAULT_BYTES, 1, READ_MAX_BYTES)
         wait_ms = _integer(document, "wait_ms", WAIT_DEFAULT_MS, 0, WAIT_MAX_MS)
         offset = _integer(document, "offset", None, 0, 2 ** 62)
         if offset is None:
             offset = session.buffer.end_offset
         if not session.alive:
-            code = PC_SESSION_EXPIRED if session.ended == ENDED_EXPIRED else PC_SESSION_ENDED
-            return self._reply(session, OP_INPUT, offset=offset, length=length,
-                               code=code, detail="the program is not running")
+            return self._ended_input(session, offset=offset, length=length)
+        text = self._commit_input(session, document)
+        if text is None and key is None:
+            raise _bad("an input needs text_b64 or key")
         backend = session.backend
         if key is not None and not backend.supports_key(key):
             return self._reply(session, OP_INPUT, offset=offset, length=length,
@@ -937,12 +940,13 @@ class SessionManager:
                                detail="this backend cannot send that key")
 
         def write() -> None:
+            with session.output_lock:
+                session.input_offset = session.buffer.end_offset
+                if text is not None and secret:
+                    session.secret_output.register(
+                        text, terminal=session.backend_name == BACKEND_CONPTY,
+                        encoding=session.input_encoding)
             if text is not None:
-                if secret:
-                    with session.output_lock:
-                        session.secret_output.register(
-                            text, terminal=session.backend_name == BACKEND_CONPTY,
-                            encoding=session.input_encoding)
                 backend.send_text(text, enter)
             if key is not None:
                 backend.send_key(key)
@@ -953,6 +957,49 @@ class SessionManager:
                                code=refusal.code, detail=refusal.detail)
         self._wait_for_output(session, offset, wait_ms)
         return self._reply(session, OP_INPUT, offset=offset, length=length)
+
+    def _ended_input(self, session: _Session, *, offset: int, length: int) -> SessionReply:
+        code = PC_SESSION_EXPIRED if session.ended == ENDED_EXPIRED else PC_SESSION_ENDED
+        return self._reply(session, OP_INPUT, offset=offset, length=length, code=code,
+                           detail="the program is not running")
+
+    def _stage_input(self, session: _Session, document: Mapping[str, Any]) -> SessionReply:
+        transfer, index = document.get("transfer"), document["part"]
+        if (set(document) != _INPUT_PART_KEYS or not isinstance(transfer, str)
+                or _SESSION_ID.fullmatch(transfer) is None or type(index) is not int or index < 0):
+            raise _bad("the input frame is invalid")
+        text = _input_text(document)
+        if text is None:
+            raise _bad("the input frame is empty")
+        # The signed client sends each frame once. Only commit reaches stdin.
+        with session.cond:
+            if session.alive:
+                if index == 0:
+                    session.pending_input = (transfer, [text])
+                else:
+                    pending = session.pending_input
+                    if pending is None or pending[0] != transfer or len(pending[1]) != index:
+                        raise _bad("the input frames are out of order")
+                    pending[1].append(text)
+                return SessionReply(header={"v": SESSION_PROTOCOL_VERSION, "op": OP_INPUT,
+                    "ok": True, "code": None, "session": session.session_id, "alive": True})
+        return self._ended_input(session, offset=session.buffer.end_offset, length=READ_DEFAULT_BYTES)
+
+    def _commit_input(self, session: _Session, document: Mapping[str, Any]) -> str | None:
+        if "transfer" not in document and "part_count" not in document:
+            text = _input_text(document)
+            with session.cond:
+                session.pending_input = None
+            return text
+        transfer, count = document.get("transfer"), document.get("part_count")
+        if "text_b64" in document or not isinstance(transfer, str) or type(count) is not int:
+            raise _bad("the input commit is invalid")
+        with session.cond:
+            pending = session.pending_input
+            if pending is None or pending[0] != transfer or count != len(pending[1]):
+                raise _bad("the complete input is unavailable")
+            session.pending_input = None
+        return "".join(pending[1])
 
     def _read(self, document: Mapping[str, Any]) -> SessionReply:
         session = self._find(_session_id(document))
@@ -1008,6 +1055,7 @@ class SessionManager:
             session.buffer.append(session.secret_output.feed("", final=True))
         with session.cond:
             session.exited = True
+            session.pending_input = None
             session.exit_code = code if isinstance(code, int) and not isinstance(code, bool) else None
             if session.ended is None:
                 session.ended = ENDED_EXITED
@@ -1021,6 +1069,7 @@ class SessionManager:
                 return
             session.ended = reason
             session.ended_at = self._clock()
+            session.pending_input = None
             session.cond.notify_all()
         backend = session.backend
         if backend is not None:
@@ -1103,9 +1152,17 @@ class SessionManager:
         reference = last if last is not None else session.started_real
         return max(0, int((time.monotonic() - reference) * 1000))
 
-    def _prompt_state(self, session: _Session) -> str:
-        end = session.buffer.end_offset
-        tail = session.buffer.read(max(0, end - 1024), 1024).data.decode("utf-8")
+    def _prompt_tail(self, session: _Session) -> str:
+        with session.output_lock:
+            end = session.buffer.end_offset
+            start = max(session.input_offset, end - 1024)
+            if start >= end:
+                return ""
+            return session.buffer.read(start, 1024).data.decode("utf-8")
+
+    def _prompt_state(self, session: _Session, tail: str | None = None) -> str:
+        if tail is None:
+            tail = self._prompt_tail(session)
         return input_state_hint(tail, alive=session.alive,
                                 ends_with_newline=session.buffer.ends_with_newline,
                                 idle_ms=self._idle_ms(session))
@@ -1130,13 +1187,10 @@ class SessionManager:
             "ends_with_newline": session.buffer.ends_with_newline,
             "backend": session.backend_name,
         }
-        end = session.buffer.end_offset
-        tail = session.buffer.read(max(0, end - 1024), 1024).data.decode("utf-8")
+        tail = self._prompt_tail(session)
         header.update(prompt_hints(tail, alive=session.alive,
                                    ends_with_newline=session.buffer.ends_with_newline))
-        header["input_state"] = input_state_hint(
-            tail, alive=session.alive, ends_with_newline=session.buffer.ends_with_newline,
-            idle_ms=header["idle_ms"])
+        header["input_state"] = self._prompt_state(session, tail)
         if detail:
             header["detail"] = detail
         return SessionReply(header=header, output=piece.data)

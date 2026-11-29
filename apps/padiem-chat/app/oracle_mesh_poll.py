@@ -194,24 +194,13 @@ async def oracle_mesh_read_poll(request: Request) -> JSONResponse:
                 desktop_text = await taker(ref=text_ref)
             except Exception:
                 desktop_text = None
-    session_input_text = None
-    from .mcp_gateway_session import pc_session_enabled, session_input_ref
-    session_ref = session_input_ref(pending.get("command_text"))
-    if (pc_session_enabled(request) and user_mode and pending.get("kind") == "command"
-            and pending.get("background") is not True and session_ref is not None):
-        taker = getattr(getattr(request.app.state, "desktop_text_store", None), "take_desktop_text", None)
-        if callable(taker):
-            try:
-                session_input_text = await taker(ref=session_ref)
-            except Exception:
-                session_input_text = None
     from .oracle_mesh_shell_input import shell_input_launch, shell_input_ref
     command_text = pending.get("command_text")
     shell_ref = shell_input_ref(command_text)
     if shell_ref is not None:
         try:
-            command_text = shell_input_launch(request, pending, nonce, mesh_source, shell_ref)
-        except (KeyError, ValueError):
+            command_text = await shell_input_launch(request, pending, nonce, mesh_source, shell_ref)
+        except (KeyError, OSError, ValueError):
             return _error(503, "pc_shell_input_unavailable")
     granted_root = _oracle_mesh_poll_granted_root(pending)
     share_roots = _oracle_mesh_poll_share_roots(pending)
@@ -221,6 +210,12 @@ async def oracle_mesh_read_poll(request: Request) -> JSONResponse:
     from .member_grade_access import verified_pc_tool_limits
     tool_limits = await verified_pc_tool_limits(request, pending.get("user_id"))
     read_unbounded = (pending.get("kind") or "read") == "read" and tool_limits.reads_unbounded
+    session_input_text = None
+    if user_mode and pending.get("kind") == "command" and pending.get("background") is not True:
+        from .mcp_gateway_session import take_session_input
+
+        session_input_text = await take_session_input(request, pending.get("command_text"),
+                                                      limits=tool_limits)
     # #7215: hand the user-mode client a per-dispatch cancel token and the public URL
     # to poll it at, so a stop reaches the command after it has left the queue. Only
     # when a public base is configured; a missing base keeps the exact older response
@@ -265,6 +260,8 @@ async def oracle_mesh_read_poll(request: Request) -> JSONResponse:
             **({"share_roots": share_roots} if share_roots else {}),
             **({"background": True, "owner_ref": pending["user_id"]}
                if pending.get("background") is True else {}),
+            **({"shell_detached": pending["shell_detached"]}
+               if type(pending.get("shell_detached")) is bool else {}),
             "user_mode": user_mode,
             **cancel_fields,
         },

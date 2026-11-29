@@ -3,15 +3,25 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 import json
+import logging
 
 from padiem_ai_core.pc_chunk_result import valid_chunk_selectors
+from padiem_ai_core.pc_gateway import is_pc_shell_job_operation
 from padiem_ai_core.pc_action_verification import FILE_MUTATION_OPERATIONS, valid_mutation_job
 
 from app.history import (
     D1HistoryStore, HistoryError, ORACLE_MESH_CLAIM_LEASE_SECONDS,
     ORACLE_MESH_CLAIMABLE_SQL, _changed_rows, _iso, _now_iso,
 )
-from app.history_constants import ORACLE_MESH_COMMAND_SLOT_SQL
+from app.history_constants import oracle_mesh_command_slot_sql
+
+
+_COMMAND_SLOT_SQL = oracle_mesh_command_slot_sql(
+    active_has_console=(
+        "NOT EXISTS (SELECT 1 FROM queue_background_dispatch AS launch "
+        "WHERE launch.dispatch_id=active.dispatch_id AND launch.console_released=1)"
+    )
+)
 
 
 def _operation_json(operation):
@@ -20,6 +30,10 @@ def _operation_json(operation):
     if not isinstance(operation, dict):
         raise HistoryError("invalid background operation")
     op = operation.get("op")
+    if op == "shell":
+        if not is_pc_shell_job_operation(operation):
+            raise HistoryError("invalid shell execution mode")
+        return json.dumps(operation, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
     if op == "browser_act":
         if set(operation) != {"op", "action"} or operation.get("action") not in ("click", "type"):
             raise HistoryError("invalid browser job operation")
@@ -57,6 +71,36 @@ MAX_ACTIVE_PER_DEVICE = 8  # Half the default 16-worker pool.
 class QueueHistoryStore(D1HistoryStore):
     """Add a trusted execution-mode bit on the same SQLite transaction as staging."""
 
+    shell_inputs = None
+
+    async def _discard_shell_input(self, row):
+        if self.shell_inputs is not None and row is not None:
+            try:
+                await self.shell_inputs.discard_command(row["command_text"])
+            except OSError:
+                # The durable terminal row lets the poll cleanup retry later.
+                logging.getLogger(__name__).warning("pc_shell_input_cleanup=deferred")
+
+    async def finish_oracle_mesh_dispatch(self, *, dispatch_id, outcome):
+        finished = await super().finish_oracle_mesh_dispatch(dispatch_id=dispatch_id, outcome=outcome)
+        if self.shell_inputs is not None:
+            row = await self.db.prepare(
+                "SELECT command_text FROM oracle_mesh_dispatch WHERE dispatch_id=? AND state IN ('done','failed')"
+            ).bind(dispatch_id).first()
+            await self._discard_shell_input(row)
+        return finished
+
+    async def cancel_oracle_mesh_dispatches_for_run(self, *, user_id, run_id):
+        stopped = await super().cancel_oracle_mesh_dispatches_for_run(user_id=user_id, run_id=run_id)
+        if self.shell_inputs is not None:
+            rows = await self.db.prepare(
+                "SELECT command_text FROM oracle_mesh_dispatch "
+                "WHERE user_id=? AND run_id=? AND termination='cancelled'"
+            ).bind(user_id, run_id).all()
+            for row in rows:
+                await self._discard_shell_input(row)
+        return stopped
+
     async def create_oracle_mesh_dispatch(self, *, background=False, job_operation=None, **arguments):
         if type(background) is not bool:
             raise HistoryError("background must be a boolean")
@@ -67,6 +111,10 @@ class QueueHistoryStore(D1HistoryStore):
                 arguments.get("kind") != "command"
                 or job_operation["op"] not in FILE_MUTATION_OPERATIONS | {"read_chunk", "list", "search", "browser_act"}):
             raise HistoryError("invalid foreground job operation")
+        if is_pc_shell_job_operation(job_operation) and (
+            not background or arguments.get("kind") != "command" or arguments.get("read_only") is True
+        ):
+            raise HistoryError("shell metadata requires a background command")
         if job_operation == {"op": "session"} and (
             arguments.get("kind") != "command" or arguments.get("user_mode") is not True
         ):
@@ -93,7 +141,16 @@ class QueueHistoryStore(D1HistoryStore):
                     or metadata is None and row["dispatch_id"] in existing and background):
                 raise HistoryError("oracle mesh dispatch execution mode changed")
             if metadata is not None and metadata["job_operation_json"] != operation_json:
-                raise HistoryError("oracle mesh dispatch operation changed")
+                previous = metadata["job_operation_json"]
+                shell_replay = (
+                    arguments.get("retain_shell_receipt") is True
+                    and row["dispatch_id"] in existing
+                    and is_pc_shell_job_operation(job_operation)
+                    and (previous is None or is_pc_shell_job_operation(json.loads(previous)))
+                )
+                # A keyed retry keeps the console mode of the original job.
+                if not shell_replay:
+                    raise HistoryError("oracle mesh dispatch operation changed")
             await self.db.prepare(
                 "INSERT OR IGNORE INTO queue_background_dispatch"
                 "(dispatch_id, background, job_operation_json) VALUES (?,?,?)"
@@ -118,8 +175,12 @@ class QueueHistoryStore(D1HistoryStore):
             # supply owner_ref independently of the already checked user_id.
             result = {**row, "background": True, "owner_ref": row["user_id"]}
             row = result
-        if include_operation and metadata is not None and metadata["job_operation_json"] is not None:
-            return {**row, "job_operation": json.loads(metadata["job_operation_json"])}
+        if metadata is not None and metadata["job_operation_json"] is not None:
+            operation = json.loads(metadata["job_operation_json"])
+            if metadata["background"] == 1 and is_pc_shell_job_operation(operation):
+                row = {**row, "shell_detached": operation["detached"]}
+            if include_operation:
+                row = {**row, "job_operation": operation}
         return row
 
     async def oldest_pending_oracle_mesh_dispatch(self, *, short_only=False):
@@ -127,7 +188,12 @@ class QueueHistoryStore(D1HistoryStore):
         # is free. Read-only work and commands for other PCs can still run.
         # #7562: the same lease rule as Chat ??a row that changes the PC, or one
         # the owner stopped, is settled rather than handed out again.
-        await self.settle_unredeliverable_oracle_mesh_claims()
+        settled = await self.settle_unredeliverable_oracle_mesh_claims()
+        if self.shell_inputs is not None:
+            try:
+                await self.shell_inputs.prune_abandoned(settled=settled > 0)
+            except OSError:
+                logging.getLogger(__name__).warning("pc_shell_input_cleanup=deferred")
         now = _now_iso()
         row = await self.db.prepare(
             "SELECT dispatch_id, user_id, run_id, kind, command_text, command_id, tool_request_ref, "
@@ -139,7 +205,7 @@ class QueueHistoryStore(D1HistoryStore):
             "WHERE state='pending' AND (nonce_sha256 IS NULL OR expires_at>?) "
             "AND (?=0 OR COALESCE(candidate.read_only, CASE WHEN candidate.kind='read' THEN 1 ELSE 0 END)=1) "
             f"AND {ORACLE_MESH_CLAIMABLE_SQL} "
-            f"AND (SELECT COUNT(*) < ? AND {ORACLE_MESH_COMMAND_SLOT_SQL} "
+            f"AND (SELECT COUNT(*) < ? AND {_COMMAND_SLOT_SQL} "
             "FROM oracle_mesh_dispatch AS active "
             "WHERE active.dispatch_id<>candidate.dispatch_id AND active.state='pending' "
             "AND active.nonce_sha256 IS NOT NULL "
@@ -165,7 +231,7 @@ class QueueHistoryStore(D1HistoryStore):
             "ELSE expires_at END "
             "WHERE dispatch_id=? AND state='pending' AND (nonce_sha256 IS NULL OR expires_at>?) "
             f"AND {ORACLE_MESH_CLAIMABLE_SQL} "
-            f"AND (SELECT COUNT(*) < ? AND {ORACLE_MESH_COMMAND_SLOT_SQL} "
+            f"AND (SELECT COUNT(*) < ? AND {_COMMAND_SLOT_SQL} "
             "FROM oracle_mesh_dispatch AS active "
             "WHERE active.dispatch_id<>candidate.dispatch_id AND active.state='pending' "
             "AND active.nonce_sha256 IS NOT NULL "
@@ -176,6 +242,23 @@ class QueueHistoryStore(D1HistoryStore):
             now, dispatch_id, now, now, MAX_ACTIVE_PER_DEVICE, now,
         ).run()
         return _changed_rows(written) == 1
+
+    async def renew_oracle_mesh_claim(self, *, dispatch_id, nonce_sha256, console_released=False):
+        if console_released is True:
+            written = await self.db.prepare(
+                "UPDATE queue_background_dispatch SET console_released=1 "
+                "WHERE dispatch_id=? AND background=1 "
+                "AND json_extract(job_operation_json,'$.op')='shell' "
+                "AND json_type(job_operation_json,'$.detached')='true' "
+                "AND EXISTS (SELECT 1 FROM oracle_mesh_dispatch AS claimed "
+                "WHERE claimed.dispatch_id=queue_background_dispatch.dispatch_id "
+                "AND claimed.state='pending' AND claimed.nonce_sha256=?)"
+            ).bind(dispatch_id, nonce_sha256).run()
+            if _changed_rows(written) != 1:
+                return None
+        return await super().renew_oracle_mesh_claim(
+            dispatch_id=dispatch_id, nonce_sha256=nonce_sha256,
+        )
 
     async def get_pc_output_dispatch_for_owner(self, *, user_id, dispatch_id):
         """Private local output authority; does not widen the public RPC row."""

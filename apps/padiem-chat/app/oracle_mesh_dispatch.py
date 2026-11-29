@@ -8,6 +8,7 @@ from typing import Any
 
 from starlette.requests import Request
 from starlette.responses import JSONResponse
+from padiem_ai_core.pc_gateway import is_pc_shell_job_operation
 from padiem_ai_core.pc_device_identity import is_pc_device_id
 
 from .auth_routes import current_user_id
@@ -375,10 +376,11 @@ async def dispatch_oracle_mesh_command_intent(
     asking the map.
     """
     if shell_input and (trusted_owner is None or not background or read_only
-                        or job_operation is not None or not ttl_seconds):
+                        or not is_pc_shell_job_operation(job_operation) or not ttl_seconds):
         return _error(422, "oracle_mesh_command_invalid")
     if shell_retry_fingerprint is not None and (
-        trusted_owner is None or not background or read_only or job_operation is not None
+        trusted_owner is None or not background or read_only
+        or (job_operation is not None and not is_pc_shell_job_operation(job_operation))
         or tool_call_ref is not None or not isinstance(shell_retry_fingerprint, str)
         or len(shell_retry_fingerprint) != 64
         or any(char not in "0123456789abcdef" for char in shell_retry_fingerprint)
@@ -534,7 +536,7 @@ async def dispatch_oracle_mesh_command_intent(
             staged_input = await stage_shell_input(
                 request, material=command, owner=uid, run_id=wire["run_id"],
                 device_id=target.get("device_id") or target["node_ref"],
-                user_mode=user_mode, ttl_seconds=ttl_seconds,
+                user_mode=user_mode,
             )
         except QueueUnavailable as exc:
             if exc.status_code == 413:

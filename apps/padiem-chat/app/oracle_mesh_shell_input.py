@@ -62,23 +62,32 @@ def _scope(owner: str, run_id: str, device_id: str, user_mode: bool) -> str:
     return hashlib.sha256(json.dumps([owner, run_id, device_id, user_mode]).encode("utf-8")).hexdigest()
 
 
+def valid_shell_input_url(url) -> bool:
+    if not isinstance(url, str):
+        return False
+    try:
+        parsed = urlsplit(url)
+        return (parsed.scheme == "https" and bool(parsed.hostname)
+                and parsed.username is None and not parsed.query and not parsed.fragment
+                and parsed.path == SHELL_INPUT_PATH)
+    except ValueError:
+        return False
+
+
 def _public_url(request: Request) -> str | None:
     base = getattr(getattr(request.app.state, "settings", None), "public_base_url", None)
-    if not isinstance(base, str):
-        return None
-    try:
-        parsed = urlsplit(base)
-        if parsed.scheme != "https" or not parsed.hostname or parsed.username is not None or parsed.query or parsed.fragment:
-            return None
-    except ValueError:
-        return None
-    return base.rstrip("/") + SHELL_INPUT_PATH
+    if isinstance(base, str):
+        url = base.rstrip("/") + SHELL_INPUT_PATH
+        if valid_shell_input_url(url):
+            return url
+    return None
 
 
 async def stage_shell_input(request: Request, *, material: str, owner: str, run_id: str,
-                            device_id: str, user_mode: bool, ttl_seconds: int) -> ShellInput | None:
+                            device_id: str, user_mode: bool) -> ShellInput | None:
     call = getattr(getattr(request.app.state, "queue_client", None), "call", None)
-    if not callable(call) or not _public_url(request):
+    callback = _public_url(request)
+    if not callable(call) or callback is None:
         return None
     shell = json.loads(material)["shell"]
     if shell not in PC_SHELL_NAMES:
@@ -88,13 +97,13 @@ async def stage_shell_input(request: Request, *, material: str, owner: str, run_
         hashlib.sha256(material.encode("utf-8")).hexdigest(), shell,
     )
     accepted = await call("deposit_shell_input", ref=ref.ref, scope=ref.scope,
-                          material=material, ttl_seconds=ttl_seconds)
+                          marker=ref.marker(), material=material, callback_url=callback)
     return ref if accepted is True else None
 
 
 async def discard_shell_input(request: Request, ref: ShellInput) -> None:
     try:
-        await request.app.state.queue_client.call("take_shell_input", ref=ref.ref, scope=ref.scope)
+        await request.app.state.queue_client.call("discard_shell_input", ref=ref.ref, scope=ref.scope)
     except Exception:
         # The queue expires a value that could not be removed immediately.
         pass
@@ -107,14 +116,20 @@ def _claim(body: dict) -> str:
     )
 
 
-def shell_input_launch(request: Request, dispatch: dict, nonce: str, mesh_source, marker: ShellInput) -> str:
+async def shell_input_launch(request: Request, dispatch: dict, nonce: str, mesh_source, marker: ShellInput) -> str:
     from .mcp_gateway_shell import build_pc_shell_command, build_pc_shell_user_material
 
-    url = _public_url(request)
-    if (url is None or dispatch.get("background") is not True or dispatch.get("kind") != "command"
+    if (dispatch.get("background") is not True or dispatch.get("kind") != "command"
             or marker.scope != _scope(dispatch["user_id"], dispatch["run_id"],
                                      dispatch["device_id"], bool(dispatch["user_mode"]))):
         raise ValueError("shell input scope changed")
+    url = _public_url(request)
+    if url is None:
+        local = getattr(request.app.state, "pc_shell_input_store", None)
+        if local is not None:
+            url = await local.callback_url(ref=marker.ref, scope=marker.scope)
+    if not valid_shell_input_url(url):
+        raise ValueError("shell input callback unavailable")
     expires = int(datetime.fromisoformat(dispatch["expires_at"].replace("Z", "+00:00")).timestamp())
     body = {
         "dispatch_id": dispatch["dispatch_id"], "nonce": nonce,
@@ -153,13 +168,13 @@ async def fetch_shell_input(request: Request) -> Response:
     store = request.app.state.history_store
     dispatch_id = body["dispatch_id"]
     try:
-        lease = await store.renew_oracle_mesh_claim(
-            dispatch_id=dispatch_id, nonce_sha256=hashlib.sha256(body["nonce"].encode("ascii")).hexdigest(),
-        )
+        nonce_sha256 = hashlib.sha256(body["nonce"].encode("ascii")).hexdigest()
+        lease = await store.renew_oracle_mesh_claim(dispatch_id=dispatch_id, nonce_sha256=nonce_sha256)
         if not lease or await store.oracle_mesh_dispatch_cancellation(dispatch_id=dispatch_id):
             return _error(404, "not_found")
         material = await request.app.state.queue_client.call(
             "take_shell_input", ref=marker.ref, scope=marker.scope,
+            dispatch_id=dispatch_id, nonce_sha256=nonce_sha256,
         )
     except Exception:
         return _error(503, "pc_shell_input_unavailable")

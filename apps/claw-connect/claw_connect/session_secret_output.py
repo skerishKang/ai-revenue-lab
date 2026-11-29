@@ -178,6 +178,13 @@ class SecretOutputFilter:
 
 _PYTHON_REPL_PROMPT = re.compile(r"(?:>>>|\.\.\.)[ \t]*\Z")
 _POWERSHELL_PROMPT = re.compile(r"PS[ \t]+[^>\r\n]{1,256}>[ \t]*\Z", re.IGNORECASE)
+_YES_NO = r"(?:y(?:es)?[ \t]*[/,][ \t]*n(?:o)?|n(?:o)?[ \t]*[/,][ \t]*y(?:es)?)"
+_YES_NO_PROMPT = re.compile(
+    rf"(?:\[{_YES_NO}\]|\({_YES_NO}\))[ \t]*[:?]?[ \t]*\Z"
+    rf"|(?<!\w){_YES_NO}[ \t]*[:?][ \t]*\Z"
+    r"|\[Y\][^\r\n]*\[N\][^\r\n]*:[ \t]*\Z",
+    re.IGNORECASE,
+)
 
 
 def input_state_hint(tail: str, *, alive: bool, ends_with_newline: bool,
@@ -194,6 +201,7 @@ def input_state_hint(tail: str, *, alive: bool, ends_with_newline: bool,
     if (len(last_line) <= 512 and (
             _PYTHON_REPL_PROMPT.fullmatch(last_line)
             or _POWERSHELL_PROMPT.fullmatch(last_line)
+            or _YES_NO_PROMPT.search(last_line)
             or _SECRET_PROMPT.search(last_line))):
         return "waiting_likely"
     return "unknown"

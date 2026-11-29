@@ -138,9 +138,8 @@ QUEUE_DRIVE_METHODS = frozenset({
     "load_updater_registration", "reserve_updater_registration", "record_updater_registration",
 })
 #: #6460 step 2 — typed text deposited once and taken once by the executor.
-QUEUE_DESKTOP_TEXT_METHODS = frozenset({
-    "deposit_desktop_text", "take_desktop_text", "deposit_shell_input", "take_shell_input",
-})
+QUEUE_DESKTOP_TEXT_METHODS = frozenset({"deposit_desktop_text", "take_desktop_text"})
+_QUEUE_SHELL_INPUT_METHODS = frozenset({"deposit_shell_input", "take_shell_input", "discard_shell_input"})
 QUEUE_PC_OUTPUT_METHODS = frozenset({
     "begin_pc_output", "append_pc_output", "finish_pc_output",
     "read_pc_output", "search_pc_output",
@@ -308,6 +307,7 @@ class QueueStoreClient:
         safe_method = method if method in (
             QUEUE_DISPATCH_METHODS | QUEUE_PAIRING_METHODS | QUEUE_PRESENCE_METHODS
             | QUEUE_DRIVE_METHODS | QUEUE_PC_OUTPUT_METHODS | QUEUE_DESKTOP_TEXT_METHODS
+            | _QUEUE_SHELL_INPUT_METHODS
         ) else "other"
 
         def record(outcome, reason, exception="none", transport_phase="none"):

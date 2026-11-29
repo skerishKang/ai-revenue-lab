@@ -291,6 +291,7 @@ def validate_shell_tool_arguments(
     tool_name: str, arguments, *, user_mode_enabled: bool | None = None,
     session_enabled: bool | None = None, max_wait_seconds: int | None = PC_SHELL_MAX_WAIT_SECONDS,
     max_read_bytes: int | None = MEMBER_LIMITS.shell_read_max_bytes,
+    session_limits=MEMBER_LIMITS,
 ) -> bool:
     if tool_name == PC_SHELL_TOOL_NAME:
         return validate_pc_shell_arguments(arguments, user_mode_enabled=user_mode_enabled,
@@ -306,7 +307,7 @@ def validate_shell_tool_arguments(
         return validate_pc_jobs_recent_arguments(arguments)
     if tool_name == PC_SHELL_INPUT_TOOL_NAME:
         from .mcp_gateway_session import validate_pc_session_input_arguments
-        return session_enabled is not False and validate_pc_session_input_arguments(arguments)
+        return session_enabled is not False and validate_pc_session_input_arguments(arguments, limits=session_limits)
     return False
 
 
@@ -555,12 +556,14 @@ def build_pc_shell_user_material(arguments: Mapping) -> str:
 
 
 async def _dispatch_command(request, *, command, run_id, device_id, trusted_owner,
-                            user_mode=False, shell_retry_fingerprint=None, shell_input=False):
+                            user_mode=False, detach_console=False, shell_retry_fingerprint=None,
+                            shell_input=False):
     from .oracle_mesh_read_return_routes import dispatch_oracle_mesh_command_intent
     return await dispatch_oracle_mesh_command_intent(
         request, command=command,
         wire={"run_id": run_id, "device_id": device_id, "confirmed": True},
         trusted_owner=trusted_owner, background=True,
+        job_operation={"op": "shell", "detached": detach_console},
         ttl_seconds=PC_SHELL_START_TTL_SECONDS,
         user_mode=user_mode,
         **({"shell_input": True} if shell_input else {}),
@@ -972,7 +975,7 @@ def _dispatch_refusal_code(payload) -> str | None:
 
 
 async def execute_pc_shell_start(request, *, uid, workspace_id, device_id, run_id,
-                                 session, conversation_id, arguments):
+                                 session, conversation_id, arguments, detach_console=True):
     from .oracle_mesh_shell_input import requires_reference
 
     user_mode = arguments.get("mode") == "user"
@@ -990,6 +993,7 @@ async def execute_pc_shell_start(request, *, uid, workspace_id, device_id, run_i
     response = await _dispatch_command(
         request, command=command, run_id=run_id, device_id=device_id,
         trusted_owner=(session, uid, workspace_id), user_mode=user_mode,
+        detach_console=detach_console,
         **({"shell_input": True} if reference else {}),
         **({"shell_retry_fingerprint": _shell_retry_fingerprint(device_id, arguments)} if keyed else {}),
     )
@@ -1027,6 +1031,7 @@ async def execute_pc_shell(request, *, uid, subject_id, workspace_id, device_id,
     started = await execute_pc_shell_start(
         request, uid=uid, workspace_id=workspace_id, device_id=device_id,
         run_id=run_id, session=session, conversation_id=conversation_id,
+        detach_console=False,
         arguments={key: arguments[key] for key in ("command", "cwd", "shell", "mode", "retry_key")
                    if key in arguments},
     )

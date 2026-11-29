@@ -23,7 +23,6 @@ DEFAULT_TTL_SECONDS = 300
 #: the relay sends one unicode pair per character, so a huge value is a stall,
 #: not a feature.
 MAX_TEXT_CHARS = 20000
-_SCOPE = re.compile(r"[0-9a-f]{64}")
 _REF = re.compile(r"\A[0-9a-f]{32}\Z")
 
 
@@ -43,7 +42,6 @@ class DesktopTextStore:
         self._ttl = ttl_seconds
         self._max = max_chars
         self._entries: dict[str, tuple[float, str]] = {}
-        self._shell_entries: dict[tuple[str, str], tuple[float, str]] = {}
         self._lock = threading.Lock()
 
     def _fresh(self, now: float) -> None:
@@ -78,34 +76,6 @@ class DesktopTextStore:
             return None
         return entry[1]
 
-    def _fresh_shell_inputs(self, now: float) -> None:
-        expired = [key for key, (deadline, _) in self._shell_entries.items() if deadline <= now]
-        for key in expired:
-            self._shell_entries.pop(key, None)
-
-    async def deposit_shell_input(self, *, ref: str, scope: str, material: str, ttl_seconds: int) -> bool:
-        if (not isinstance(ref, str) or _REF.fullmatch(ref) is None
-                or not isinstance(scope, str) or _SCOPE.fullmatch(scope) is None
-                or not isinstance(material, str) or not material
-                or type(ttl_seconds) is not int or not 1 <= ttl_seconds <= 3600):
-            raise DesktopTextStoreError("invalid shell input reference")
-        now = time.monotonic()
-        key = (ref, scope)
-        with self._lock:
-            self._fresh_shell_inputs(now)
-            if key in self._shell_entries:
-                return False
-            self._shell_entries[key] = (now + ttl_seconds, material)
-        return True
-
-    async def take_shell_input(self, *, ref: str, scope: str) -> str | None:
-        if (not isinstance(ref, str) or _REF.fullmatch(ref) is None
-                or not isinstance(scope, str) or _SCOPE.fullmatch(scope) is None):
-            return None
-        with self._lock:
-            self._fresh_shell_inputs(time.monotonic())
-            entry = self._shell_entries.pop((ref, scope), None)
-        return entry[1] if entry is not None else None
 
 
 def text_marker(text: str) -> str:
