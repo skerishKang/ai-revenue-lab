@@ -212,7 +212,7 @@ window.addEventListener('error', e => {
                 assert library["background"] == "rgb(238, 232, 223)"
                 assert "rgb(244, 240, 233)" in library["image"]
             else:
-                assert "rgba(201, 154, 104" in library["image"]
+                assert "rgba(255, 255, 255, 0.05)" in library["image"]
 
             page.locator("#openBook").click()
             page.locator("#index.active").wait_for()
