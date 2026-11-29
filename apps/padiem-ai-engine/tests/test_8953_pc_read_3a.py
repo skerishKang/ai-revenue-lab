@@ -118,3 +118,12 @@ def _owner_session_for_chunk_dispatch():
         yield
     finally:
         driver._PC_QUERY_OWNER.reset(token)
+
+
+def test_picture_names_take_the_image_lane_and_have_a_named_cap_refusal():
+    from app.claw_pc_query_step_driver import _pc_image_path, _PC_REFUSAL_HINTS
+    for name in ("shot.png", "a.JPG", "b.jpeg", "c.gif", "d.webp"):
+        assert _pc_image_path(name)
+    for name in ("notes.txt", "sheet.xlsx", "archive.png.txt", None):
+        assert not _pc_image_path(name)
+    assert "pc_image_too_large" in _PC_REFUSAL_HINTS

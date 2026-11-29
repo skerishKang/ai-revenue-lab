@@ -134,6 +134,14 @@ PC_IMAGE_ENVELOPE_PREFIX = "PADIEM_IMAGE_CONTENT:"
 PC_IMAGE_LONG_EDGE_MAX = 2000
 PC_IMAGE_BYTE_CAP = 300_000
 
+#: Picture names the MCP lane can turn into one image block.
+_PC_IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".webp")
+
+
+def _pc_image_path(value) -> bool:
+    return isinstance(value, str) and value.lower().endswith(_PC_IMAGE_SUFFIXES)
+
+
 def _pc_image_projection(output: str) -> tuple[str, dict[str, str] | None]:
     """Turn one image envelope into a bounded note + one MCP image block.
 
@@ -487,6 +495,11 @@ _PC_REFUSAL_HINTS = {
     "pc_file_binary_not_supported": (
         "이미지가 아닌 이진 파일은 pc_read로 읽지 않습니다. "
         "텍스트 파일이나 이미지 파일로 다시 시도하세요."
+    ),
+    "pc_image_too_large": (
+        "그림이 한 번에 읽는 상한을 넘어 텍스트 구간으로 대신 읽지 않습니다. "
+        "그림을 줄이거나 작은 캡처로 다시 시도하세요. "
+        "실행 결과를 추정하거나 같은 작업을 재전송하지 마세요."
     ),
     # #8037: the share command's own 20 s bound closed it. The network share
     # could not be reached; this is not a path-rule violation.
@@ -1205,6 +1218,14 @@ def _make_pc_file_handler(*, tool_id: str, op: str, service, request_factory, se
             )
 
         async def _first_chunk_fallback() -> dict[str, Any]:
+            if _pc_image_path(path):
+                # A picture over the single-read cap must not be answered by
+                # the text range reader: it refuses the bytes and reports only
+                # a size, which looks like a successful metadata reply.
+                raise ToolHandlerError(
+                    "pc_image_too_large",
+                    "Image is over the single-read cap; read a smaller capture",
+                )
             # #6541의 첫 구간 경로를 그대로 쓴다: 첫 구간 + 전체 크기 +
             # next_offset. 새 읽기 방식을 만들지 않는다.
             chunk = await first_chunk({"path": path, "offset": 0})

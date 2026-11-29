@@ -578,6 +578,14 @@ async def _mcp_pc_tool_response(
     return result
 
 
+#: A picture this lane can deliver through the image projection.
+_IMAGE_READ_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".webp")
+
+
+def _is_image_path(value) -> bool:
+    return isinstance(value, str) and value.lower().endswith(_IMAGE_READ_SUFFIXES)
+
+
 def _pc_read_chunk_wire_arguments(arguments: Mapping) -> dict:
     """Preserve the exact closed read selectors on the existing Engine wire.
 
@@ -809,6 +817,12 @@ async def execute_mcp_pc_tool(request, principal, tool_name, arguments, *, appro
     # the plan is chosen by the tool that was asked for. Every other tool keeps
     # the scope's plan exactly as before (files_write still stages the three
     # write steps).
+    if tool_name == "pc_read" and _is_image_path(arguments.get("path")):
+        # A picture has no byte, line, page or sheet range in this lane. The
+        # range reader is text-only: it would refuse the image bytes and answer
+        # with a size, which reads like a successful metadata reply. Ignore the
+        # selectors and read the whole file; delivery bounds apply downstream.
+        arguments = {"path": arguments["path"]}
     plan_key = {"pc_edit": "files_edit", "pc_mkdir": "files_mkdir",
                 "pc_search_contents": "files_search_contents",
                 "pc_file_info": "files_info"}.get(tool_name, scope)
