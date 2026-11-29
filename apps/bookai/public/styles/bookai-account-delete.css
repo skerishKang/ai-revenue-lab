@@ -10,7 +10,11 @@
   margin:auto; padding:28px; border:1px solid #d7d4cf; border-radius:20px;
   background:#fffdf8; color:#292925; font-family:inherit; line-height:1.65;
   overflow-y:auto; overscroll-behavior:contain;
+  word-break:keep-all; overflow-wrap:normal;
 }
+#bookaiDeleteStatus { margin:0 0 4px; }
+#bookaiDeleteStatus.error { color:#9f3037; font-weight:600; }
+#bookaiDeleteStatus.error::before { content:"⚠ "; }
 .bookai-delete-dialog::backdrop { background:rgb(20 24 30 / 55%); }
 .bookai-delete-dialog h2 { margin:16px 0; font-size:1.35rem; line-height:1.4; }
 .bookai-delete-dialog p { margin:12px 0; font-size:.95rem; }
@@ -29,3 +33,6 @@
   .bookai-delete-actions { flex-direction:column-reverse; }
   .bookai-delete-actions button { width:100%; }
 }
+
+/* #8804: 북AI 창에서는 언어 선택칸을 숨긴다(공용 부품). */
+.bookai-delete-dialog .bookai-delete-language { display:none; }

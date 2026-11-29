@@ -1,44 +1,100 @@
-/* #7839 — 북AI 사이트 의견 창구. 색 리터럴·중요도 추가 없음. */
+/* #7839 — 북AI 사이트 의견 창구. 색 리터럴·중요도 추가 없음.
+   #8804: 계정 삭제 창과 같은 창 모양(테마 토큰 바탕·둥근 모서리·제목 18px 굵게·
+   안쪽 여백 24px), × 44px 닫기, 주 단추 보내기(겹침 없는 오른쪽 정렬·390 전체 너비),
+   오류 색 안내. */
 .bookai-feedback-dialog {
-  width: min(100% - 24px, 420px);
-  max-height: min(80vh, 600px);
-  padding: 14px;
-  border: 1px solid currentColor;
-  border-radius: 14px;
-  background: Canvas;
-  color: CanvasText;
-  font: 400 13px/1.5 var(--sans, Arial, sans-serif);
+  box-sizing: border-box;
+  width: min(100% - 24px, 440px);
+  max-height: min(80vh, 640px);
+  padding: 24px;
+  border: 1px solid var(--line, rgba(88,67,50,.18));
+  border-radius: 20px;
+  background: var(--paper, #fffdf8);
+  color: var(--ink, #292925);
+  font: 400 14px/1.55 var(--sans, Arial, sans-serif);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  word-break: keep-all;
+  overflow-wrap: normal;
 }
+.bookai-feedback-dialog::backdrop { background: rgb(20 24 30 / 55%); }
 .bookai-feedback-dialog[hidden],
-.bookai-feedback-done[hidden] { display: none; }
-.bookai-feedback-dialog form { display: grid; gap: 10px; }
+.bookai-feedback-done[hidden],
+.bookai-feedback-dialog form[hidden] { display: none; }
+.bookai-feedback-close {
+  position: absolute; top: 10px; right: 10px;
+  width: 44px; height: 44px; padding: 0;
+  border: 0; border-radius: 10px; background: transparent;
+  color: var(--muted, #78695e); font: 400 20px/44px var(--sans, Arial, sans-serif);
+  cursor: pointer;
+}
+.bookai-feedback-close:hover { color: var(--ink, #292925); }
+.bookai-feedback-dialog form { display: grid; gap: 12px; margin-top: 6px; }
+.bookai-feedback-dialog label {
+  display: block;
+  font: 700 18px/1.35 var(--sans, Arial, sans-serif);
+  color: var(--ink, #292925);
+}
 .bookai-feedback-dialog textarea {
   width: 100%;
   box-sizing: border-box;
-  min-height: 110px;
-  padding: 8px;
-  border: 1px solid currentColor;
-  border-radius: 8px;
-  background: Canvas;
-  color: CanvasText;
+  min-height: 120px;
+  padding: 10px 12px;
+  border: 1px solid var(--line, rgba(88,67,50,.25));
+  border-radius: 10px;
+  background: var(--paper, #fffdf8);
+  color: var(--ink, #292925);
   font: inherit;
   resize: vertical;
 }
-.bookai-feedback-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.bookai-feedback-screen-label {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 8px;
+  align-items: center;
+  font-size: 14px;
+}
+.bookai-feedback-screen-label input { width: 16px; height: 16px; margin: 0; }
+.bookai-feedback-screen-label small {
+  grid-column: 2;
+  color: var(--muted, #78695e);
+  font: 400 12px/1.4 var(--sans, Arial, sans-serif);
+}
+.bookai-feedback-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 .bookai-feedback-actions button {
-  min-height: 40px;
-  padding: 0 12px;
-  border: 1px solid currentColor;
-  border-radius: 8px;
-  background: Canvas;
-  color: CanvasText;
-  font: inherit;
+  min-height: 44px;
+  padding: 0 18px;
+  border: 1px solid var(--line, rgba(88,67,50,.25));
+  border-radius: 10px;
+  background: var(--paper, #fffdf8);
+  color: var(--ink, #292925);
+  font: 600 14px var(--sans, Arial, sans-serif);
   cursor: pointer;
 }
-.bookai-feedback-status { min-height: 1.5em; margin: 0; }
-.bookai-feedback-dialog label { display: block; }
+.bookai-feedback-send {
+  background: var(--sm-app-btn-bg, #302920);
+  border-color: transparent;
+  color: var(--sm-app-btn-ink, #fffdf8);
+}
+.bookai-feedback-send:disabled { opacity: .5; cursor: default; }
+.bookai-feedback-status { min-height: 1.5em; margin: 0; font: 600 14px/1.45 var(--sans, Arial, sans-serif); }
+.bookai-feedback-status.error { color: #a65c50; }
+.bookai-feedback-status.error::before { content: "⚠ "; }
+.bookai-feedback-dialog label.bookai-feedback-screen-label { font-size: 14px; font-weight: 600; }
 .bookai-feedback-trap { position: absolute; left: -9999px; width: 1px; height: 1px; opacity: 0; }
 #bookaiFeedbackOpen[hidden] { display: none; }
+.bookai-feedback-done p { font: 600 15px/1.5 var(--sans, Arial, sans-serif); color: var(--ink, #292925); margin: 0 0 14px; }
+.bookai-feedback-done-actions { display: flex; flex-direction: column; gap: 8px; }
+.bookai-feedback-primary {
+  min-height: 44px; padding: 0 18px; border: 0; border-radius: 10px;
+  background: var(--sm-app-btn-bg, #302920); color: var(--sm-app-btn-ink, #fffdf8);
+  font: 600 14px var(--sans, Arial, sans-serif); cursor: pointer;
+}
+.bookai-feedback-text {
+  min-height: 44px; padding: 0; border: 0; background: transparent;
+  color: var(--muted, #78695e); font: 600 14px var(--sans, Arial, sans-serif);
+  text-decoration: underline; text-underline-offset: 3px; cursor: pointer;
+}
 #libOverflowMenu .bookai-feedback-menu-item {
   width:100%;min-height:44px;text-align:left;padding:10px 12px;
   border:0;border-top:1px solid var(--line);background:transparent;
@@ -55,6 +111,10 @@
 .bookai-today-overflow.open .bookai-today-overflow-menu { display:block; }
 .bookai-today-overflow-menu .bookai-feedback-menu-item { width:100%;min-height:44px;border:0;background:transparent;color:var(--sm-rail-ink,#36302b);text-align:left;padding:9px 12px;font:600 13px/1.4 var(--sm-body-ko);cursor:pointer; }
 .bookai-feedback-menu-item:focus-visible,#bookaiTodayOverflow:focus-visible { outline:2px solid var(--accent);outline-offset:2px; }
+@media (min-width:769px) {
+  .bookai-feedback-actions { justify-content: flex-end; }
+}
 @media (max-width:768px) {
-  .bookai-feedback-dialog { width:calc(100% - 16px);padding:10px; }
+  .bookai-feedback-dialog { width:calc(100% - 16px);padding:20px; }
+  .bookai-feedback-actions .bookai-feedback-send { width:100%; }
 }

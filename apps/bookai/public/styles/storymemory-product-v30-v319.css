@@ -167,6 +167,22 @@ body.auth-gate-open .auth-gate-sheet{opacity:1;pointer-events:auto;transform:non
 .bookai-login-toast.show{opacity:1;transform:translate(-50%,0)}
 /* #8804 CTO 검토: 계정 동그라미는 ⋯ 단추(오른쪽 28px, 32px 원) 왼쪽에 8px 간격으로
    나란히 둔다. 시각 원은 ⋯ 와 같은 32px, 누르는 영역은 44px 이상. */
+/* #8804: 시작 뒤 기록 불러오기 안내(서재 위 작은 줄)과 인터넷 끊김 띠. */
+.bookai-boot-sync-note{
+  position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:98;
+  padding:7px 14px;border-radius:999px;
+  background:rgba(21,23,31,.78);color:rgba(248,240,230,.92);
+  font:600 13px var(--sans);backdrop-filter:blur(10px);
+}
+.bookai-offline-banner[hidden],
+.bookai-boot-sync-note[hidden] { display:none; }
+.bookai-offline-banner{
+  position:fixed;top:0;left:0;right:0;z-index:150;
+  display:flex;align-items:baseline;justify-content:center;gap:10px;
+  padding:7px 12px;background:#a65c50;color:#fff7f0;
+  font:600 13px/1.3 var(--sans);
+}
+.bookai-offline-banner small{font:400 12px var(--sans);opacity:.9}
 .bookai-account-dot{
   position:absolute;top:28px;right:74px;z-index:96;
   width:44px;height:44px;
