@@ -124,8 +124,10 @@ _PC_EDIT_OPTIONAL_KEYS = frozenset({"path", "old_text", "new_text", "replace_all
 #: The only spelling a continuation may name: one common dispatch id.
 _JOB_RECEIPT_ID = re.compile(r"dsp_[0-9a-f]{32}\Z")
 _SEARCH_TOOLS = frozenset({"pc_search", "pc_search_contents"})
-_PAGE_OPTIONS = {name: frozenset({"cursor", "page_size", "cancel"}) for name in _SEARCH_TOOLS}
-_PAGE_OPTIONS["pc_list"] = frozenset({"cursor"})
+_PAGE_OPTIONS = {
+    **dict.fromkeys(_SEARCH_TOOLS, frozenset({"cursor", "page_size", "cancel"})),
+    "pc_list": frozenset({"cursor"}),
+}
 
 
 def _pc_normalize_path(value) -> str:
