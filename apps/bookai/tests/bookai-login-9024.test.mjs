@@ -12,6 +12,7 @@ const b64 = b => Buffer.from(b).toString('base64url');
 const authKey = await crypto.subtle.generateKey({name: 'ECDSA', namedCurve: 'P-256'}, true, ['sign', 'verify']);
 const clientKey = await crypto.subtle.generateKey({name: 'ECDSA', namedCurve: 'P-256'}, true, ['sign', 'verify']);
 const privateJwk = await crypto.subtle.exportKey('jwk', clientKey.privateKey);
+privateJwk.kid = 'b61-bookai-6affe050'; /* #9024 후속: 합성 키에 등록된 kid 를 표기해 kid 우선 경로를 쓴다 */
 const pub = await crypto.subtle.exportKey('jwk', authKey.publicKey);
 pub.kid = 'test-auth'; pub.alg = 'ES256'; pub.use = 'sig';
 
@@ -87,10 +88,12 @@ test('#9024-5 마지막 catch 로그는 오류 이름만 담고 토큰·쿠키·
   assert.equal(refreshResponse.status, 503);
   assert.equal((await refreshResponse.json()).error, 'service_unavailable');
 
-  /* 로그는 오류 이름을 남긴다 */
-  assert.ok(logs.length >= 2, 'catch마다 한 줄 로그');
+  /* 로그는 오류 이름을 남긴다(kid 선택 로그는 오류 줄과 별도) */
+  const errorLogs = logs.filter(l => l.includes('bookai_auth_error'));
+  assert.ok(errorLogs.length >= 2, 'catch마다 한 줄 로그');
   const joined = logs.join('\n');
-  assert.ok(logs.every(l => l.includes('bookai_auth_error')), '로그 접두어');
+  assert.ok(errorLogs.every(l => l.includes('bookai_auth_error')), '로그 접두어');
+  assert.ok(joined.includes('bookai_auth_kid') && logs.filter(l => l.includes('bookai_auth_kid')).length === 1, 'kid 선택 로그는 처음 한 번만');
   assert.ok(joined.includes('/auth/callback') && joined.includes('/auth/refresh'), '경로 표시');
   assert.ok(joined.includes('exchange_failed'), '오류 이름 표시');
   assert.ok(joined.includes('500'), 'exchange 실패 상태 코드 표시');

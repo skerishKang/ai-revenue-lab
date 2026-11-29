@@ -23,10 +23,12 @@ test('#8779-C 어둡게 장 칩의 바탕·글자는 같은 테마 토큰으로 
 });
 
 test('#8781-1 큰 제목 행간·작은 화면 글자 크기는 승인된 수치',()=>{
- assert.match(shelf(),/#library \.hero-title\s*\{[^}]*line-height:1\.48/);
+ assert.match(shelf(),/#library \.hero-title\s*\{[^}]*font-size:clamp\(54px,5\.5vw,88px\);line-height:1\.1/);
  const mobile=read('styles/storymemory-interaction-v28-v282.css');
- assert.match(mobile,/font-size:clamp\(30px,8\.5vw,39px\)!important/);
- assert.match(mobile,/line-height:1\.48!important/);
+ assert.match(mobile,/font-size:clamp\(39px,10\.8vw,46px\)!important/);
+ assert.match(mobile,/line-height:1\.1!important/);
+ assert.match(shelf(),/#library \.cover-copy strong\s*\{[^}]*white-space:normal;[^}]*font-size:clamp\(22px,2vw,30px\)/);
+ assert.doesNotMatch(read('storymemory-b61-library-firstscreen-v1.js'),/fitCoverTitles|--sm-cover-title-size/);
 });
 
 test('#8781-2 한글 책 이름과 자료 서재 안내에 낱말 단위 줄바꿈',()=>{

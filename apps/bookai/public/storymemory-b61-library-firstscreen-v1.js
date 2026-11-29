@@ -111,31 +111,4 @@
   }
   labelCta();
 
-  /* #8781: 좁은 표지에선 글자 크기를 조정하고, 긴 제목은 단어 사이에서만 줄바꿈. */
-  var shelf=document.getElementById('shelfTrack');
-  function fitCoverTitles(){
-    if(!shelf)return;
-    shelf.querySelectorAll('.book-rig:not(.motion-echo) .cover-copy strong').forEach(function(el){
-      var rig=el.closest('.book-rig');
-      if(!rig)return;
-      var text=(el.textContent||'').replace(/\s+/g,' ').trim();
-      var available=Math.max(52,Math.floor(rig.clientWidth*.78));
-      var units=Array.from(text).reduce(function(sum,ch){
-        return sum+(ch===' '?0.45:/[a-zA-Z0-9]/.test(ch)?0.63:1);
-      },0);
-      var font=Math.min(units<=3?28:22,available/Math.max(1,units));
-      var wrap=font<13;
-      if(wrap){
-        var longest=Math.max(1,...text.split(/\s+/).map(function(word){return Array.from(word).length;}));
-        font=Math.max(13,Math.min(17,available/longest));
-      }
-      el.style.setProperty('--sm-cover-title-size',font.toFixed(1)+'px');
-      el.style.maxWidth=available+'px';
-      el.style.whiteSpace=wrap?'normal':'nowrap';
-    });
-  }
-  if(shelf){
-    new MutationObserver(fitCoverTitles).observe(shelf,{childList:true});
-    fitCoverTitles();
-  }
 })();

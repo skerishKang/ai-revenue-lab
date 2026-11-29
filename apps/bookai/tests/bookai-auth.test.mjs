@@ -6,6 +6,7 @@ const b64=b=>Buffer.from(b).toString('base64url');
 const auth=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']);
 const client=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']);
 const privateJwk=await crypto.subtle.exportKey('jwk',client.privateKey), pub=await crypto.subtle.exportKey('jwk',auth.publicKey);pub.kid='test-auth';pub.alg='ES256';pub.use='sig';
+privateJwk.kid='b61-bookai-6affe050'; /* #9024: 합성 키에 등록된 kid 를 표기해 kid 우선 경로를 쓴다 */
 const header=b64(JSON.stringify({alg:'ES256',typ:'JWT',kid:'test-auth'}));
 const payload=b64(JSON.stringify({iss:'https://auth.padiem.net',aud:'b61',token_use:'access',iat:now/1000,exp:now/1000+900,sub:'subject',account_id:'sub_test',sid:'session'}));
 const token=header+'.'+payload+'.'+b64(await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},auth.privateKey,enc.encode(header+'.'+payload)));
