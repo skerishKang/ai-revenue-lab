@@ -94,8 +94,11 @@ def test_a_utf16be_bom_file_reads_as_text(tmp_path):
     assert first["text"] == KOREAN[:len(first["text"])]
     rest = first["text"]
     while not first["eof"]:
-        first = _run(_command(tmp_path, "log.txt", offset=first["next_offset"], length=64), tmp_path)
+        cursor = first["next_offset"]
+        first = _run(_command(tmp_path, "log.txt", offset=cursor, length=64), tmp_path)
+        assert first["ok"] is True and cursor < first["next_offset"] <= len(data)
         rest += first["text"]
+    assert first["next_offset"] == len(data)
     assert rest == KOREAN
 
 

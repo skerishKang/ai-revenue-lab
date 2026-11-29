@@ -141,6 +141,23 @@ def test_byte_lookahead_only_finishes_a_character_in_the_requested_range(
     assert result["next_offset"] == next_offset and result["eof"] is False
 
 
+@pytest.mark.skipif(not POWERSHELL, reason="the range script runs on the PC's PowerShell")
+@pytest.mark.parametrize("data, offset", [
+    pytest.param(b"", 0, id="empty"),
+    pytest.param(b"seed", 4, id="utf8-at-end"),
+    pytest.param(b"\xff\xfe" + "seed".encode("utf-16-le"), 10, id="utf16-at-end"),
+    pytest.param(b"\xff\xfe", 0, id="utf16-signature-only"),
+])
+def test_empty_byte_ranges_return_verified_eof(tmp_path, data, offset):
+    (tmp_path / "sample.txt").write_bytes(data)
+    result = _run(pc_read_chunk_command(root=tmp_path.as_posix(), relative="sample.txt",
+                                        offset=offset, length=12), tmp_path)
+    assert result == {
+        "ok": True, "unit": "bytes", "size_bytes": len(data), "offset": offset,
+        "length_bytes": len(data) - offset, "next_offset": len(data), "eof": True, "text": "",
+    }
+
+
 def _utf8_sample(size: int) -> bytes:
     block = ("가나다라마바사 " * 512).encode("utf-8")
     return (block * (size // len(block) + 1))[:size]

@@ -198,6 +198,14 @@ def _text_lines() -> list[str]:
         "if($headRead -ge 3 -and $head[0] -eq 239 -and $head[1] -eq 187 -and $head[2] -eq 191){ $bom=3 }",
         "elseif($headRead -ge 2 -and $head[0] -eq 255 -and $head[1] -eq 254){ $bom=-2 }",
         "elseif($headRead -ge 2 -and $head[0] -eq 254 -and $head[1] -eq 255){ $bom=2 }",
+        # Empty files, an exhausted range, and a file containing only its BOM
+        # are valid terminal ranges with no text to decode.
+        "if($offset -eq $size -or ($offset -eq 0 -and $size -eq [Math]::Abs($bom))){",
+        "  [ordered]@{ok=$true;unit='bytes';size_bytes=$size;offset=$offset;"
+        "length_bytes=($size-$offset);next_offset=$size;eof=$true;text=''}"
+        " | ConvertTo-Json -Compress -Depth 4",
+        "  return",
+        "}",
         "if($bom -eq -2 -or $bom -eq 2){",
         # UTF-16 is two bytes per code unit, so a range starts on an even byte,
         # ends on a code unit, and never ends between the two halves of a

@@ -204,6 +204,7 @@ def pc_chunk_projection(
         or type(start) is not int or start != offset
         or type(next_offset) is not int or next_offset < offset
         or not isinstance(eof, bool)
+        or (not eof and next_offset == start)
         or not isinstance(text, str)
         or any(ord(ch) < 32 and ch not in "\n\t" for ch in text)
         or (partial is not None and not isinstance(partial, bool))
