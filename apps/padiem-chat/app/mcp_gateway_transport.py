@@ -357,10 +357,19 @@ def _error(code, message, request_id=None, *, status=400, data=None, headers=Non
     return JSONResponse(payload, status_code=status, headers={**_NO_STORE, **(headers or {})})
 
 
-def _result(request_id, result, version):
+#: 2026-07-28 (SEP-2549): a result tagged "complete" from a cacheable
+#: operation must also say how long it may be cached and who may cache it.
+#: The tool set is the token's own grants, so the scope is private and the
+#: hint is zero: this server promises nothing stays fresh. A client that
+#: validates the modern shape rejects the whole answer when either is absent.
+_CACHE_HINTS = {"ttlMs": 0, "cacheScope": "private"}
+
+
+def _result(request_id, result, version, *, cacheable=False):
     if version == MODERN_PROTOCOL_VERSION:
         result = {
             **result, "resultType": "complete",
+            **(_CACHE_HINTS if cacheable else {}),
             "_meta": {_META_PREFIX + "serverInfo": _SERVER_INFO},
         }
     return JSONResponse({"jsonrpc": "2.0", "id": request_id, "result": result}, headers=_NO_STORE)
@@ -470,13 +479,13 @@ async def mcp_gateway_endpoint(request):
             return _error(-32602, "Invalid initialize parameters", request_id)
         return _result(request_id, {"protocolVersion": version, "capabilities": {"tools": {}}, "serverInfo": _SERVER_INFO, "instructions": _INSTRUCTIONS}, version)
     if method == "server/discover" and version == MODERN_PROTOCOL_VERSION:
-        return _result(request_id, {"supportedVersions": list(SUPPORTED_PROTOCOL_VERSIONS), "capabilities": {"tools": {}}, "instructions": _INSTRUCTIONS}, version)
+        return _result(request_id, {"supportedVersions": list(SUPPORTED_PROTOCOL_VERSIONS), "capabilities": {"tools": {}}, "instructions": _INSTRUCTIONS}, version, cacheable=True)
     if method == "ping":
         return _result(request_id, {}, version)
     if method == "tools/list":
         if params.get("cursor") is not None:
             return _error(-32602, "Unknown cursor", request_id)
-        return _result(request_id, {"tools": _visible_tools(request)}, version)
+        return _result(request_id, {"tools": _visible_tools(request)}, version, cacheable=True)
     if method == "tools/call":
         name, arguments = params.get("name"), params.get("arguments", {})
         shell_user_mode = _pc_shell_user_mode_enabled(request)
