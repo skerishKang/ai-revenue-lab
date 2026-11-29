@@ -11,6 +11,7 @@ import hashlib
 import unittest
 from types import SimpleNamespace
 
+from kagent.local_agent_meshcentral_private_reader import MAX_READ_ENVELOPE_BYTES
 from kagent.local_agent_oracle_mesh_executor import (
     OracleMeshDispatch, OracleMeshExecutionOutcome, OracleMeshExecutor,
 )
@@ -24,7 +25,10 @@ PLAIN_KEYS = {
 
 
 class _NoRead:
-    def read_bytes(self, **_kwargs):  # pragma: no cover - never reached
+    def read_bytes(
+        self, *, node_ref: str, file_path: str, timeout_seconds: int,
+        max_bytes: int | None = MAX_READ_ENVELOPE_BYTES,
+    ) -> bytes:  # pragma: no cover - never reached
         raise AssertionError("a submit must not read the PC")
 
 

@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import unittest
 
+from kagent.local_agent_meshcentral_private_reader import MAX_READ_ENVELOPE_BYTES
 from kagent.local_agent_oracle_mesh_executor import (
     OracleMeshDispatch,
     OracleMeshExecutionOutcome,
@@ -24,7 +25,10 @@ NODE = "wYx8HR9Ou4C96Ys63dY8lYktUiTPf7PwRM8lclcOvW3V4KTM1Auk@Dd2cdXxSOwp"
 
 
 class _NoRead:
-    def read_bytes(self, **_kwargs):  # pragma: no cover - a submit must not read
+    def read_bytes(
+        self, *, node_ref: str, file_path: str, timeout_seconds: int,
+        max_bytes: int | None = MAX_READ_ENVELOPE_BYTES,
+    ) -> bytes:  # pragma: no cover - a submit must not read
         raise AssertionError("a submit must not read the PC")
 
 
