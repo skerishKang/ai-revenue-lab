@@ -61,7 +61,7 @@ def test_twenty_sorted_tools_use_closed_schemas_and_token_bound_device(gateway, 
     assert set(mkdir["inputSchema"]["properties"]) == {"path", "device"}
     shell = next(tool for tool in tools if tool["name"] == "pc_shell")
     assert shell["inputSchema"]["required"] == ["command"]
-    assert set(shell["inputSchema"]["properties"]) == {"command", "cwd", "shell", "wait_seconds", "device"}
+    assert set(shell["inputSchema"]["properties"]) == {"command", "cwd", "shell", "wait_seconds", "device", "retry_key"}
     assert shell["inputSchema"]["properties"]["shell"]["enum"] == ["powershell", "cmd", "bash"]
     wait = shell["inputSchema"]["properties"]["wait_seconds"]
     assert wait["type"] == "integer" and wait["minimum"] == 1 and wait["maximum"] == 150
@@ -76,9 +76,10 @@ def test_pc_shell_exposes_mode_only_when_user_mode_switch_is_on(gateway, version
     tools = response.json()["result"]["tools"]
     shell = next(tool for tool in tools if tool["name"] == "pc_shell")
     start = next(tool for tool in tools if tool["name"] == "pc_shell_start")
-    assert set(shell["inputSchema"]["properties"]) == {"command", "cwd", "shell", "wait_seconds", "device", "mode"}
+    assert set(shell["inputSchema"]["properties"]) == {"command", "cwd", "shell", "wait_seconds", "device", "mode", "retry_key"}
     assert shell["inputSchema"]["properties"]["mode"]["enum"] == ["system", "user"]
-    assert "mode" in start["inputSchema"]["properties"]
+    assert start["inputSchema"]["properties"]["mode"] == shell["inputSchema"]["properties"]["mode"]
+    assert start["inputSchema"]["properties"]["retry_key"] == shell["inputSchema"]["properties"]["retry_key"]
     assert gateway.calls == []
 
 

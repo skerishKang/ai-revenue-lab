@@ -398,21 +398,15 @@ def test_pc_shell_stop_accepts_device_and_reaches_the_queued_run(
     assert history.rows[job_id]["termination"] == "cancelled"
 
 
-def test_pc_shell_wait_returns_when_the_consumer_result_arrives(
+def test_pc_shell_hands_back_a_receipt_before_the_consumer_result(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     app, history, _ = _app(monkeypatch, user_mode=True, complete_after=3)
     sleeps: list[float] = []
-    clock = [0.0]
-
-    def now() -> float:
-        return clock[0]
 
     async def recording_sleep(seconds: float) -> None:
         sleeps.append(seconds)
-        clock[0] += seconds
 
-    monkeypatch.setattr(shell, "_NOW", now)
     monkeypatch.setattr(shell.asyncio, "sleep", recording_sleep)
 
     with TestClient(app) as client:
@@ -421,13 +415,23 @@ def test_pc_shell_wait_returns_when_the_consumer_result_arrives(
             "pc_shell",
             {"command": "whoami", "mode": "user", "wait_seconds": 30},
         )
+        assert response.status_code == 200, response.text
+        receipt = response.json()["result"]["structuredContent"]
+        assert receipt["status"] == "queued"
+        job_id = receipt["job_id"]
+        assert history._public_reads == 1 and receipt["output"] == ""
 
-    assert response.status_code == 200, response.text
-    result = response.json()["result"]["structuredContent"]
-    assert result["status"] == "completed"
-    assert result["output"] == OUTPUT
-    assert sleeps == [0.5, 1.0]
-    assert sum(sleeps) < 30
+        pending = _call(client, "pc_shell_read", {"job_id": job_id})
+        assert pending.status_code == 200, pending.text
+        assert pending.json()["result"]["structuredContent"]["status"] == "queued"
+
+        final = _call(client, "pc_shell_read", {"job_id": job_id})
+        assert final.status_code == 200, final.text
+
+    result = final.json()["result"]["structuredContent"]
+    assert (result["status"], result["job_id"], result["output"]) == ("completed", job_id, OUTPUT)
+    assert history._public_reads == 3 and sleeps == []
+    assert len(history.queue) == 1 and history.cancel_calls == []
 
 
 def test_system_mode_runs_for_an_admin_on_a_managed_pc(
@@ -544,6 +548,8 @@ def test_system_default_runs_for_an_admin_on_a_managed_pc_with_user_mode_off(
         response = _call(client, "pc_shell_start", {"command": "whoami"})
 
     assert response.status_code == 200, response.text
-    assert response.json()["result"]["structuredContent"]["status"] == "running"
+    receipt = response.json()["result"]["structuredContent"]
+    assert receipt["status"] == "queued"
     assert len(history.queue) == 1
+    assert history.queue[0]["dispatch_id"] == receipt["job_id"]
     assert history.queue[0]["user_mode"] is False

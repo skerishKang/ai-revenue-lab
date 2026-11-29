@@ -21,7 +21,7 @@ from .mcp_gateway_shell import (
     PC_JOBS_RECENT_TOOL_NAME, normalize_pc_jobs_recent_arguments,
     normalize_pc_shell_arguments, normalize_pc_shell_read_arguments,
     normalize_pc_shell_start_arguments, normalize_pc_shell_stop_arguments,
-    validate_shell_tool_arguments,
+    keyed_shell_run_id, validate_shell_tool_arguments,
 )
 from .claw_pc_read_command import PC_READ_CHUNK_MAX_BYTES as _PC_READ_CHUNK_MAX_BYTES
 from .claw_pc_read_command import PC_READ_OFFSET_MAX as _PC_READ_OFFSET_MAX
@@ -683,6 +683,20 @@ def _pc_read_chunk_wire_arguments(arguments: Mapping) -> dict:
     return chunk
 
 
+async def _stage_mcp_shell_run(
+    store, *, uid, workspace_id, token_id, tool_name, retry_key, new_run_id,
+):
+    keys = _connector_scope(token_id=token_id)
+    label = "외부 AI 도구 요청: " + tool_name
+    run_id = (keyed_shell_run_id(uid=uid, token_id=token_id, retry_key=retry_key)
+              if retry_key is not None else new_run_id())
+    conversation_id = await store.record_chat_pc_drive_run(
+        user_id=uid, run_id=run_id, workspace_id=workspace_id, user_text=label,
+        conversation_id=None, action="pc_files_query", title_prefix="외부 AI PC 작업: ", **keys, **({"retain_shell_receipt": True} if retry_key is not None else {}),
+    )
+    return run_id, conversation_id
+
+
 async def execute_mcp_pc_tool(request, principal, tool_name, arguments, *, approval=None):
     """Called only after PAT verification; an approval is an atomic-store result.
 
@@ -782,12 +796,10 @@ async def execute_mcp_pc_tool(request, principal, tool_name, arguments, *, appro
                                                owner_ref=uid, denied_reason=denial)):
             raise ChatPCDriveError("chat_pc_target_unavailable", "이 토큰의 PC에 접근할 수 없습니다.", 403,
                                    cause=denial[0] if denial else None)
-        run_id = _new_lane_run_id()
-        label = "외부 AI 도구 요청: " + tool_name
-        conversation_id = await store.record_chat_pc_drive_run(user_id=uid, run_id=run_id,
-            workspace_id=workspace_id, user_text=label, conversation_id=None,
-            action="pc_files_query", title_prefix="외부 AI PC 작업: ",
-            **_connector_scope(token_id=token_id))
+        run_id, conversation_id = await _stage_mcp_shell_run(
+            store, uid=uid, workspace_id=workspace_id, token_id=token_id,
+            tool_name=tool_name, retry_key=arguments.get("retry_key"), new_run_id=_new_lane_run_id,
+        )
         # 2026-11-04: the dispatch session is the connector's own Chat login
         # session (product b62) — the ownership-map lanes' identity RPC admits
         # it after the reviewed same-user bridge
@@ -806,7 +818,8 @@ async def execute_mcp_pc_tool(request, principal, tool_name, arguments, *, appro
                 arguments=arguments,
             )
         result = {**result, "run_id": run_id}
-        if result.get("status") not in {"running", "queued", "completed"}:
+        if ("retry_key" not in arguments
+                and result.get("status") not in {"running", "queued", "completed"}):
             await _append_lane_notice(request, store, uid=uid, run_id=run_id,
                 content=str(result.get("answer", "")), status="failed")
         return result
