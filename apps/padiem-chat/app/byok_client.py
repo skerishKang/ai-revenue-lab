@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from typing import Any, AsyncIterator, Callable
 from urllib.parse import quote
 
-from padiem_ai_core import tier_limits
+import padiem_ai_core.tier_limits as tier_limits
 
 from . import httpx_compat as httpx
 from .byok_continuation import ContinuationError, answer_segments, next_list_page
