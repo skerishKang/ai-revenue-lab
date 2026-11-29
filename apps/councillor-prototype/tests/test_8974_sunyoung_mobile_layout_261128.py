@@ -17,6 +17,8 @@ try:
 except ImportError:
     sync_playwright = None
 
+from _support.static_server import (configured_base_url, serve_static_site, serve_built_site)
+
 ROOT = Path(__file__).resolve().parents[1]
 BASELINE = ROOT / "docs" / "design-8974" / "baseline.json"
 CHROME = next((str(p) for p in (os.environ.get("B61_CHROME_PATH"),
@@ -26,24 +28,16 @@ CHROME = next((str(p) for p in (os.environ.get("B61_CHROME_PATH"),
 
 @pytest.fixture(scope="module")
 def site():
-    if sync_playwright is None or CHROME is None:
-        pytest.skip("브라우저가 없는 CI에서는 정적 계약 시험만 실행")
-    assert BASELINE.is_file(), "수정 전 직접 측정한 기준 파일 필요"
-    subprocess.run([sys.executable,str(ROOT/"scripts"/"build-dist")],check=True)
-    class Handler(http.server.SimpleHTTPRequestHandler):
-        def __init__(self,*args,**kwargs):
-            super().__init__(*args,directory=str(ROOT/"dist"),**kwargs)
-        def log_message(self,*args):pass
-    server=http.server.ThreadingHTTPServer(("127.0.0.1",0),Handler)
-    threading.Thread(target=server.serve_forever,daemon=True).start()
-    try:
+    if sync_playwright is None or not CHROME or not Path(CHROME).is_file():
+        pytest.skip("Playwright/Chrome unavailable")
+    assert BASELINE.is_file(), "기준 화면 좌표가 필요합니다"
+    with serve_built_site(ROOT) as site_url:
         with sync_playwright() as pw:
-            browser=pw.chromium.launch(headless=True,executable_path=CHROME)
+            browser = pw.chromium.launch(headless=True, executable_path=str(CHROME))
             try:
-                yield browser,f"http://127.0.0.1:{server.server_port}",json.loads(BASELINE.read_text(encoding="utf-8"))
-            finally:browser.close()
-    finally:
-        server.shutdown();server.server_close()
+                yield browser, site_url.rstrip('/'), json.loads(BASELINE.read_text(encoding='utf-8'))
+            finally:
+                browser.close()
 
 
 def page_at(site,name,width,theme="light"):

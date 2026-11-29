@@ -36,7 +36,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from typing import Any, Callable, Optional
 
@@ -248,7 +248,12 @@ MAX_COMMAND_BYTES: int | None = None
 #: still refused whole, never truncated — and leaves the one-answer size to
 #: the platform that carries the bytes.
 MAX_READ_BYTES_ENVELOPE: int | None = None
-MAX_READ_BYTES = 6_000_000
+#: The member download envelope, from the one connector-limit table. The
+#: administrator lane has no number of ours at all: the poll names
+#: ``read_unbounded`` and this default is not applied.
+from padiem_ai_core.pc_tool_limits import MEMBER_LIMITS as _MEMBER_LIMITS
+
+MAX_READ_BYTES = _MEMBER_LIMITS.download_max_bytes
 #: Existing PC-file error markers the Engine already maps. A read failure is a
 #: truthful body, not an empty success: the executor reports the marker so the
 #: verified result lane can deliver the same outcome the model lane expects.
@@ -395,6 +400,10 @@ class OracleMeshDispatch:
     #: #5015: server-computed read bound. Only the poll response may set it;
     #: a missing value keeps the shared 6 MB read envelope for older servers.
     max_bytes: int | None = None
+    #: 2026-11-29: the server's administrator lane asks for the whole file and
+    #: names no product bound. Only the poll response may set it, and never
+    #: beside ``max_bytes``: an older server keeps the historical envelope.
+    read_unbounded: bool = False
     #: #6460 step 2: the typed value, delivered once by the poll that
     #: claimed this dispatch. Kept off every persisted record here.
     desktop_text: str | None = None
@@ -619,6 +628,21 @@ def _parse_single_roundtrip(raw: bytes) -> tuple[str, bytes | None]:
     return "bytes", payload
 
 
+def _effective_read_bound(dispatch: "OracleMeshDispatch") -> int | None:
+    """The bound one claimed dispatch asks the transport for.
+
+    The server's per-row number wins. A row with neither number keeps the
+    member download envelope; only the administrator lane's explicit
+    ``read_unbounded`` asks for no bound at all (``None``), leaving whatever
+    the transfer and the receiving side do as the only limits.
+    """
+    if isinstance(dispatch.max_bytes, int):
+        return dispatch.max_bytes
+    if dispatch.read_unbounded:
+        return None
+    return MAX_READ_BYTES
+
+
 def _desktop_dispatch_text(dispatch: "OracleMeshDispatch") -> str | None:
     """The typed value for a type op, and only from the claim that carried it.
 
@@ -635,6 +659,29 @@ def _desktop_dispatch_text(dispatch: "OracleMeshDispatch") -> str | None:
         return None
     text = dispatch.desktop_text
     return text if isinstance(text, str) and text else None
+
+
+def _ps_quote_hint(command: Any, outcome: "OracleMeshExecutionOutcome") -> "OracleMeshExecutionOutcome":
+    """Add one hint line when a PS 5.1 command failed with a bash-style backslash-quote.
+
+    #16: Windows PowerShell 5.1 drops the inner quotes of a bash-style escape
+    when it hands arguments to a native program, so a jq filter with one arrives
+    split. Rewriting the command across quoting rules risks changing what the
+    user asked to run, so a failing command gets the correct spelling instead:
+    a backtick-quote or single quotes. Success and unrelated failures are untouched.
+    """
+    if not isinstance(command, str) or '\\"' not in command:
+        return outcome
+    if getattr(outcome, "termination", None) != "exited":
+        return outcome
+    code = getattr(outcome, "exit_code", None)
+    if not isinstance(code, int) or isinstance(code, bool) or code == 0:
+        return outcome
+    body = getattr(outcome, "body", b"") or b""
+    hint = ('\n[힌트] PowerShell 5.1에서는 인자 안의 \\" 대신 `\\" 또는 작은따옴표를 쓰세요.').encode("utf-8")
+    if body.endswith(hint):
+        return outcome
+    return replace(outcome, body=body + hint)
 
 
 class OracleMeshExecutor:
@@ -1082,6 +1129,10 @@ class OracleMeshExecutor:
                         "chat channel returned an unbounded read limit", leg=leg,
                     )
                 max_bytes = supplied
+        unbounded = dispatch.get("read_unbounded", False)
+        if (type(unbounded) is not bool or (unbounded and kind != "read")
+                or (unbounded and max_bytes is not None)):
+            raise OracleMeshChannelRefused("invalid read bound dispatch", leg=leg)
         desktop_text = None
         if kind == "desktop":
             supplied_text = dispatch.get("desktop_text")
@@ -1140,6 +1191,7 @@ class OracleMeshExecutor:
             desktop_text=desktop_text,
             session_input_text=session_input_text,
             max_bytes=max_bytes,
+            read_unbounded=unbounded,
             granted_root=granted_root,
             background=background,
             owner_ref=owner_ref,
@@ -1183,10 +1235,8 @@ class OracleMeshExecutor:
         # complete) refuses the read with the ``link_refused`` marker so not
         # one byte of an outside file crosses the relay. A server that names
         # no root keeps the read exactly as it was before this guard.
-        read_bound = dispatch.max_bytes
-        if read_bound is None:
-            read_bound = MAX_READ_BYTES
-        if MAX_READ_BYTES_ENVELOPE is not None:
+        read_bound = _effective_read_bound(dispatch)
+        if read_bound is not None and MAX_READ_BYTES_ENVELOPE is not None:
             read_bound = max(1, min(read_bound, MAX_READ_BYTES_ENVELOPE))
         guard_started = time.monotonic()
         raw: bytes | None = None
@@ -1200,7 +1250,7 @@ class OracleMeshExecutor:
                 )
             if self._command_port is not None:
                 refused = False
-                if self._read_single_roundtrip:
+                if self._read_single_roundtrip and read_bound is not None:
                     raw, refused = self._read_in_one_roundtrip(
                         dispatch, read_bound, guard_started,
                     )
@@ -1242,9 +1292,10 @@ class OracleMeshExecutor:
             # None that used to travel here refused every read from 2026-10-29 on.
             if self._timeout is not None:
                 call["timeout_seconds"] = self._timeout * 4
-            if dispatch.max_bytes is not None:
-                # Pass the server-computed bound only when the poll supplied one;
-                # older servers keep the port's historical default.
+            if dispatch.max_bytes is not None or dispatch.read_unbounded:
+                # Pass the computed bound only when the poll supplied one (or
+                # named the administrator lane); older servers keep the port's
+                # historical default.
                 call["max_bytes"] = read_bound
             try:
                 body = self._read_port.read_bytes(**call)
@@ -1283,7 +1334,7 @@ class OracleMeshExecutor:
             raw = bytes(body)
             self._trace_read(dispatch, "read_ok", started,
                              path="download", bytes=len(raw))
-        if len(raw) > read_bound:
+        if read_bound is not None and len(raw) > read_bound:
             # Oversize is refused, never truncated.
             self._trace_read(dispatch, "read_too_large", started,
                              error="staged_oversize")
@@ -1918,7 +1969,12 @@ try {@@ARGUMENTS_SOURCE@@
         if term not in ("exited", "no_exit_code"):
             return OracleMeshExecutionOutcome(termination="exited", exit_code=1,
                 body=json.dumps({"ok": False, "error_code": session_transport_failure(mat), "detail": "helper pipe is not available"}, ensure_ascii=True).encode("utf-8"))
-        return parse_session_helper_outcome(bytes(out), mat, status_scope, req_id) if shell_name == "session" else self._parse_user_helper_outcome(bytes(out))
+        if shell_name == "session":
+            return parse_session_helper_outcome(bytes(out), mat, status_scope, req_id)
+        return _ps_quote_hint(
+            getattr(dispatch, "command_text", None),
+            self._parse_user_helper_outcome(bytes(out)),
+        )
 
     def _end_user_mode_job(self, dispatch: OracleMeshDispatch,
                            phase: Callable[[str], None]) -> bool:
@@ -2442,9 +2498,9 @@ try {@@ARGUMENTS_SOURCE@@
                 isinstance(exit_code, bool) or not isinstance(exit_code, int)
             ):
                 raise ValueError("pending exit code is not an integer")
-            if dispatch.kind == "read" and len(body) > (
-                dispatch.max_bytes or MAX_READ_BYTES
-            ):
+            read_bound = _effective_read_bound(dispatch)
+            if (dispatch.kind == "read" and read_bound is not None
+                    and len(body) > read_bound):
                 raise ValueError("pending read body exceeds the requested amount")
             note = meta.get("note", "")
             if not isinstance(note, str):

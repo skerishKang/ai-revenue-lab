@@ -192,6 +192,12 @@ async def oracle_mesh_read_poll(request: Request) -> JSONResponse:
                 session_input_text = None
     granted_root = _oracle_mesh_poll_granted_root(pending)
     share_roots = _oracle_mesh_poll_share_roots(pending)
+    # The one grade table (owner decision 2026-11-29): a proven administrator's
+    # read has no product bound, so the connector is told to read whole. Every
+    # other caller, and any unreadable grade, keeps today's envelope.
+    from .member_grade_access import verified_pc_tool_limits
+    tool_limits = await verified_pc_tool_limits(request, pending.get("user_id"))
+    read_unbounded = (pending.get("kind") or "read") == "read" and tool_limits.reads_unbounded
     # #7215: hand the user-mode client a per-dispatch cancel token and the public URL
     # to poll it at, so a stop reaches the command after it has left the queue. Only
     # when a public base is configured; a missing base keeps the exact older response
@@ -229,7 +235,8 @@ async def oracle_mesh_read_poll(request: Request) -> JSONResponse:
             "command_text": pending.get("command_text"),
             **({"desktop_text": desktop_text} if desktop_text is not None else {}),
             **({"session_input_text": session_input_text} if session_input_text is not None else {}),
-            "max_bytes": _oracle_mesh_poll_max_bytes(pending),
+            "max_bytes": None if read_unbounded else _oracle_mesh_poll_max_bytes(pending),
+            **({"read_unbounded": True} if read_unbounded else {}),
             **({"granted_root": granted_root} if granted_root else {}),
             **({"share_roots": share_roots} if share_roots else {}),
             **({"background": True, "owner_ref": pending["user_id"]}

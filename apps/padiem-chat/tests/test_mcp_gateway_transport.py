@@ -217,6 +217,51 @@ def test_reads_reach_executor_with_only_authenticated_identity(gateway, name, ar
     assert [record["status"] for record in gateway.store.records] == ["requested", "completed"]
 
 
+@pytest.mark.parametrize(("command", "exit_code"), [
+    ("Write-Output 'before'; exit -1", -1),
+    ("exit 1", 1),
+])
+def test_nonzero_command_exit_is_a_result_not_a_tool_error(gateway, command, exit_code):
+    # A command that ran and ended non-zero must reach the model as a regular
+    # result with its output and signed exit code; isError is for requests
+    # that never reached the PC, carried bad arguments, or lost the output.
+    gateway.app.state.settings.mcp_pc_shell_enabled = True
+
+    async def exited_nonzero(request, principal, name, arguments, *, approval=None):
+        return {"status": "failed", "termination": "exited", "exit_code": exit_code,
+                "output": "before", "answer": "PC 작업이 끝났습니다."}
+
+    gateway.app.state.mcp_gateway_executor = exited_nonzero
+    response = post(gateway, "tools/call", params={"name": "pc_shell", "arguments": {"command": command}})
+    result = response.json()["result"]
+    assert result["isError"] is False
+    assert result["structuredContent"]["exit_code"] == exit_code
+    assert result["structuredContent"]["status"] == "failed"
+    assert "before" in result["content"][0]["text"]
+
+
+@pytest.mark.parametrize("outcome", [
+    # A wait timeout ends nothing: there is no command result to deliver.
+    {"status": "failed", "termination": "timed_out", "exit_code": None,
+     "answer": "PC 작업이 실행 중입니다."},
+    # The command ended but its stored output cannot be read (261105 codes):
+    # that must stay a tool error instead of posing as the command's answer.
+    {"status": "failed", "termination": "exited", "exit_code": -1,
+     "output": "", "output_ref": None, "code": "pc_output_unavailable",
+     "answer": "PC 작업이 끝났지만 출력을 읽지 못했습니다."},
+    {"status": "failed", "code": "pc_path_outside_registered_roots", "answer": "등록된 폴더 안의 경로만 다룹니다."},
+    {"status": "unavailable", "code": "pc_tool_execution_failed"},
+    {"status": "denied", "answer": "이 작업을 확인할 수 없습니다."},
+])
+def test_failure_without_a_completed_nonzero_exit_stays_a_tool_error(gateway, outcome):
+    async def failed(request, principal, name, arguments, *, approval=None):
+        return dict(outcome)
+
+    gateway.app.state.mcp_gateway_executor = failed
+    response = post(gateway, "tools/call", params={"name": "pc_read", "arguments": {"path": "docs/a.txt"}})
+    assert response.json()["result"]["isError"] is True
+
+
 @pytest.mark.parametrize("name,args", [
     ("pc_write", {"path": "docs/a.txt", "content": "hello"}),
     ("pc_move", {"path": "docs/a.txt", "destination": "docs/b.txt"}),
