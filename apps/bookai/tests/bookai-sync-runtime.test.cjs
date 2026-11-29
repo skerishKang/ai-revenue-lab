@@ -5,16 +5,23 @@ function record(id, text='', updated=100) {
   return {record_id:id,book_id:'bible-web',locator:'ACT.9.1',kind:'note',
     payload:{body:text},updated_at:updated,deleted:false};
 }
-function harness({remote=[],queued=[],cap=Infinity}={}) {
+function harness({remote=[],queued=[],cap=Infinity,hasDocument=true}={}) {
   const server = new Map(remote.map(row=>[row.record_id,structuredClone(row)]));
   const local = new Map(), queue = new Map(queued.map(row=>[row.record_id,structuredClone(row)]));
   let cursor=0, release, periodic, requests=[], postBytes=[], account='sub_test', owner=null, failed=false;
-  const notice={hidden:true,textContent:''};
+  const notice={hidden:true,textContent:''}, bootNote={hidden:true};
+  const elements=new Map([['todayAccountSyncStatus', notice], ['bookaiBootSyncNote', bootNote]]);
+  let bootNoteTimer;
   const ready = new Promise(resolve=>{release=resolve;});
   const events = new EventTarget();
   const root = {
     BookAIReady:ready,
-    document:{getElementById:id=>id==='todayAccountSyncStatus'?notice:null},
+    ...(hasDocument ? {document:{getElementById:id=>elements.get(id) ?? null}} : {}),
+    setTimeout(callback, delay) {
+      assert.equal(delay,3000);
+      bootNoteTimer=callback;
+      return ++timer;
+    },
     BookAISession:{isAuthenticated:()=>true,getAccountId:()=>account},
     addEventListener:events.addEventListener.bind(events),
     BookAILocalDB:{
@@ -49,7 +56,8 @@ function harness({remote=[],queued=[],cap=Infinity}={}) {
   let timer=0;
   vm.runInNewContext(source,{window:root,navigator:{onLine:true},TextEncoder,AbortController,fetch:fetcher,
     setTimeout:()=>++timer,clearTimeout:()=>{},setInterval:callback=>{periodic=callback;return ++timer;},console});
-  return {root,release,server,local,queue,requests,postBytes,notice,
+  return {root,release,server,local,queue,requests,postBytes,notice,bootNote,
+    runBootNoteTimer:()=>bootNoteTimer(),
     setAccount:value=>{account=value;events.dispatchEvent(new Event('bookai-session'));},
     setFailure:value=>{failed=value;},cursor:()=>cursor,poll:()=>periodic()};
 }
@@ -60,6 +68,17 @@ function harness({remote=[],queued=[],cap=Infinity}={}) {
   paged.release();assert.equal((await waiting).state,'synced');
   assert.equal(paged.local.size,620);assert.equal(paged.cursor(),100);
   assert.ok(paged.requests.some(r=>Number(r.url.searchParams.get('limit'))>500));
+  for (const hasDocument of [false,true]) {
+    const boot=harness({remote:[record('initial-record')],hasDocument});
+    boot.release();
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(boot.bootNote.hidden,true,'the notice starts hidden');
+    boot.runBootNoteTimer();
+    assert.equal(boot.bootNote.hidden,!hasDocument,'only a browser with the notice shows it');
+    assert.equal((await boot.root.BookAISync.syncNow()).state,'synced');
+    assert.ok(boot.local.has('initial-record'));
+    assert.equal(boot.bootNote.hidden,true,'finished sync hides the browser notice');
+  }
   const delayed=harness({remote:[record('newer-online','online',200)]});
   delayed.release();await delayed.root.BookAISync.syncNow();
   assert.equal(delayed.cursor(),200);

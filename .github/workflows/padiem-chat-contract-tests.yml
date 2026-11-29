@@ -8,12 +8,14 @@ name: PADIEM Chat Contract Tests
 # 모두 pinned Playwright 1.55.0 headless-shell + OS 의존성을 설치한다"로 고정하고 있다.
 # 브라우저가 필요 없는 이 계약 잡을 그 집합에 섞으면 잡 개수 계약과 설치 계약이
 # 동시에 깨진다(PR #6747에서 실제로 실패). 그래서 형식은 같은 파일의 다른 product-scoped
-# 워크플로를 따르고 path 필터만 `apps/padiem-chat/**`로 좁힌다.
+# 워크플로를 따르고 path 필터는 Chat과 계약 시험이 직접 실행하는 파일로 좁힌다.
 
 on:
   pull_request:
     paths:
       - "apps/padiem-chat/**"
+      # The BookAI records bridge loads this shipped sync module directly.
+      - "apps/bookai/public/bookai-sync.js"
       # Reverse-dependency rule (test_ci_reverse_dependency_paths): Chat imports
       # packages/padiem-ai-core, so a Core edit must re-run this lane too.
       - "packages/padiem-ai-core/**"
