@@ -8,9 +8,9 @@ const pub=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../public')
 const read=f=>fs.readFileSync(path.join(pub,f),'utf8');
 const shelf=()=>read('styles/storymemory-b61-library-firstscreen-v1.css');
 
-test('#8779-A 읽기 설정 이름만 읽기 화면 테마로 확정',()=>{
+test('#8779-A 읽기 설정 이름은 테마로 확정(#8804)',()=>{
  const js=read('storymemory-reader-settings-v1.js');
- assert.match(js,/lb\.textContent='읽기 화면 테마'/);
+ assert.match(js,/lb\.textContent='테마'/);
  assert.doesNotMatch(js,/lb\.textContent='테마 · 배경'/);
 });
 
@@ -60,9 +60,9 @@ test('#8781-5 서재 통계 줄 여백과 쪽수 표기',()=>{
  assert.match(html,/\$\{page\}\/\$\{pageCount\}쪽/);
 });
 
-test('#8781-6 서재 메뉴는 기존 네 항목을 한 줄 목록으로 제공',()=>{
+test('#8781-6 서재 메뉴는 계정·속도·순서·테마·의견을 한 줄 목록으로 제공(#8804)',()=>{
  const js=read('storymemory-b61-library-firstscreen-v1.js');
- assert.match(js,/menu\.append\(account,motion,order,feedback\)/);
+ assert.match(js,/menu\.append\(account,motion,order,themeItem,feedback\)/);
  assert.match(js,/sm-library-menu-item/);
  assert.match(shelf(),/\.sm-library-menu-item\s*\{[^}]*min-height:44px/);
 });

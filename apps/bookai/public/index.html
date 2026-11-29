@@ -167,6 +167,7 @@
   </main>
 </section>
 
+  <div class="bookai-login-toast" id="bookaiLoginToast" role="status" hidden>로그인했어요</div>
   <div class="auth-gate-scrim" id="authGateScrim"></div>
   <aside class="auth-gate-sheet" id="authGateSheet" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="authGateTitle" aria-describedby="authGateCopy">
     <div class="auth-gate-handle"></div>
@@ -178,13 +179,12 @@
       <i></i>
       <div><b>기기 우선</b><span>지금은 이 기기에만 저장 중</span></div>
     </div>
-    <button type="button" class="auth-gate-primary" id="authGatePrimary">파디엠으로 로그인</button>
-    <button type="button" class="auth-gate-secondary" id="authGateSecondary">지금은 로컬로 계속</button>
+    <button type="button" class="auth-gate-primary auth-gate-google" id="authGatePrimary"><span class="auth-gate-google-logo" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="20" height="20"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg></span><span class="auth-gate-google-text">Google로 로그인</span></button>
     <button type="button" class="auth-gate-secondary" id="bookaiDeleteEntry" hidden>탈퇴</button>
     <div class="auth-gate-backup" aria-label="기기 기록 백업">
-      <button type="button" id="smBackupExport" class="auth-gate-secondary">기록 백업하기</button>
-      <button type="button" id="smBackupImport" class="auth-gate-secondary">백업에서 복원</button>
-      <small>기존 스토리메모리 기록은 백업 파일을 내보낸 뒤 여기에서 불러오세요.</small>
+      <button type="button" id="smBackupExport" class="auth-gate-text">기록 백업하기</button>
+      <button type="button" id="smBackupImport" class="auth-gate-text">백업에서 복원</button>
+      <small>예전 기록은 백업 파일을 내보낸 뒤 여기에서 불러오세요.</small>
       <input type="file" id="smBackupFile" accept=".json,application/json" hidden>
       <small>백업 파일에는 읽기 기록과 메모가 담깁니다. 안전한 곳에 보관해 주세요.</small>
     </div>
@@ -2963,7 +2963,7 @@ function updateAuthGateUI({syncing=false,error=false}={}){
     title.innerHTML='클라우드 연결을<br>다시 확인해주세요.';
     copy.textContent='동기화에 실패해도 현재 기기의 읽기 기록과 기억은 삭제되지 않습니다.';
     primary.textContent='다시 동기화';
-    secondary.textContent='로컬로 계속';
+    if(secondary)secondary.textContent='로컬로 계속';
     return;
   }
   if(syncing){
@@ -2984,7 +2984,7 @@ function updateAuthGateUI({syncing=false,error=false}={}){
     title.innerHTML='이 기기의 기억을<br>클라우드와 이어갑니다.';
     copy.textContent='같은 계정으로 다른 기기에서도 읽기 기록과 기억, 복습을 이어갈 수 있습니다.';
     primary.textContent='지금 동기화';
-    secondary.textContent='로그아웃';
+    if(secondary)    secondary.textContent='로그아웃';
   }else{
     label.textContent='클라우드';
     state.querySelector('b').textContent='기기 우선';
@@ -2993,7 +2993,7 @@ function updateAuthGateUI({syncing=false,error=false}={}){
     copy.textContent='읽기 기록과 기억은 로그인하지 않아도 이 기기에 저장됩니다. 파디엠 계정으로 로그인하면 계정에도 저장되어 다른 기기에서도 이어집니다.';
     primary.textContent=__smAuthBridge.installed?'로그인하고 동기화':'파디엠으로 로그인';
     primary.hidden=!__smAuthBridge.installed;
-    secondary.textContent='지금은 로컬로 계속';
+    if(secondary)    secondary.textContent='지금은 로컬로 계속';
   }
 }
 async function authGatePrimaryAction(){
@@ -3031,7 +3031,8 @@ document.getElementById('todayCloudButton').onclick=openAuthGate;
 document.getElementById('authGateClose').onclick=closeAuthGate;
 document.getElementById('authGateScrim').onclick=closeAuthGate;
 document.getElementById('authGatePrimary').onclick=authGatePrimaryAction;
-document.getElementById('authGateSecondary').onclick=authGateSecondaryAction;
+/* #8804: '닫기' 단추는 ×와 중복해 제거했다(× 가 같은 기록을 남긴다). */
+document.querySelectorAll('#authGateSecondary').forEach(el=>{el.onclick=authGateSecondaryAction;});
 window.installStoryMemoryAuthBridge=installStoryMemoryAuthBridge;
 window.setStoryMemoryAuthSession=setStoryMemoryAuthSession;
 window.openStoryMemoryAuth=openAuthGate;

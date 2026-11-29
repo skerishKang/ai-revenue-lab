@@ -1,4 +1,4 @@
-"""One table for the connector's own read and image bounds, by caller grade.
+"""One table for the connector's own bounds, by caller grade.
 
 The connector's product bounds live here instead of being copied into Chat, the
 Engine and the PC agent. The rule (owner decision 2026-11-29) is the same as the
@@ -8,13 +8,13 @@ receiving side that refuses is reported as its own error, never softened here.
 
 Rows:
 
-* ``ADMIN_LIMITS`` — verified global model admin only: no read bound, no image
-  bound. The original bytes are delivered; nothing is downscaled or re-encoded.
+* ``ADMIN_LIMITS`` — verified global model admin only: no read, image, download
+  or search-time bound. The original bytes are delivered; nothing is downscaled
+  or re-encoded, and a search is not cut by our page/session clocks.
 * ``MEMBER_LIMITS`` — Free, Plus, Pro and Max keep today's numbers. An unknown
   or unreadable grade is this row, never the admin row.
 
-Nothing else on the connector path (wait windows, dispatch TTL, rate, token
-count, local output) is part of this table.
+Rate, token count and local output bounds are not part of this table.
 """
 from __future__ import annotations
 
@@ -30,6 +30,10 @@ IMAGE_LONG_EDGE_MEMBER = 2_000
 #: administrator lane has none: the transfer streams what it is given and a
 #: real refusal (disk, memory, the receiving app) is reported as itself.
 DOWNLOAD_MAX_BYTES_MEMBER = 6_000_000
+#: One paged PC search's time budgets for a member. ``None`` in the admin row
+#: means our clocks do not cut the search.
+SEARCH_PAGE_SECONDS_MEMBER = 60
+SEARCH_SESSION_SECONDS_MEMBER = 600
 
 
 @dataclass(frozen=True)
@@ -40,6 +44,8 @@ class PcToolLimits:
     image_byte_cap: int | None
     image_long_edge: int | None
     download_max_bytes: int | None
+    search_page_seconds: int | None
+    search_session_seconds: int | None
 
     @property
     def reads_unbounded(self) -> bool:
@@ -60,6 +66,8 @@ MEMBER_LIMITS = PcToolLimits(
     image_byte_cap=IMAGE_BYTE_CAP_MEMBER,
     image_long_edge=IMAGE_LONG_EDGE_MEMBER,
     download_max_bytes=DOWNLOAD_MAX_BYTES_MEMBER,
+    search_page_seconds=SEARCH_PAGE_SECONDS_MEMBER,
+    search_session_seconds=SEARCH_SESSION_SECONDS_MEMBER,
 )
 
 #: The verified administrator lane: the receiving side sets the limit.
@@ -68,6 +76,8 @@ ADMIN_LIMITS = PcToolLimits(
     image_byte_cap=None,
     image_long_edge=None,
     download_max_bytes=None,
+    search_page_seconds=None,
+    search_session_seconds=None,
 )
 
 
