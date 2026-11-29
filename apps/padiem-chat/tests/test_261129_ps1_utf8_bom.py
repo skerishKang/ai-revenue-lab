@@ -36,3 +36,13 @@ def test_append_never_inserts_a_bom_in_the_middle_of_a_file():
 def test_content_that_already_has_a_bom_is_left_alone():
     text = "\ufeffWrite-Output '한글'\n"
     assert BOM_EXPR not in _write("C:/work/run.ps1", text)
+
+
+def test_the_account_line_says_the_bom_was_added():
+    command = _write("C:/work/run.ps1", "Write-Output '한글 테스트'\n")
+    assert "PowerShell 5.1 호환을 위해 UTF-8 BOM을 붙였습니다." in command
+    assert "$account['bom_note']" in command
+
+
+def test_no_bom_note_when_no_bom_was_added():
+    assert "$account['bom_note']" not in _write("C:/work/run.ps1", "Write-Output 'ascii'\n")
