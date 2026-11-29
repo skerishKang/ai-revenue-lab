@@ -205,6 +205,14 @@ async def oracle_mesh_read_poll(request: Request) -> JSONResponse:
                 session_input_text = await taker(ref=session_ref)
             except Exception:
                 session_input_text = None
+    from .oracle_mesh_shell_input import shell_input_launch, shell_input_ref
+    command_text = pending.get("command_text")
+    shell_ref = shell_input_ref(command_text)
+    if shell_ref is not None:
+        try:
+            command_text = shell_input_launch(request, pending, nonce, mesh_source, shell_ref)
+        except (KeyError, ValueError):
+            return _error(503, "pc_shell_input_unavailable")
     granted_root = _oracle_mesh_poll_granted_root(pending)
     share_roots = _oracle_mesh_poll_share_roots(pending)
     # The one grade table (owner decision 2026-11-29): a proven administrator's
@@ -248,7 +256,7 @@ async def oracle_mesh_read_poll(request: Request) -> JSONResponse:
             "request_fingerprint": pending["request_fingerprint"],
             "kind": pending.get("kind") or "read",
             **({"read_only": True} if pending.get("kind") == "command" and pending.get("read_only") in (1, True) else {}),
-            "command_text": pending.get("command_text"),
+            "command_text": command_text,
             **({"desktop_text": desktop_text} if desktop_text is not None else {}),
             **({"session_input_text": session_input_text} if session_input_text is not None else {}),
             "max_bytes": None if read_unbounded else _oracle_mesh_poll_max_bytes(pending),

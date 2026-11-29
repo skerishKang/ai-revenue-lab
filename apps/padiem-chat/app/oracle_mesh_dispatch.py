@@ -352,6 +352,7 @@ async def dispatch_oracle_mesh_command_intent(
     helper_update_control: bool = False,
     maintenance_before_write=None,
     shell_retry_fingerprint: str | None = None,
+    shell_input: bool = False,
 ) -> JSONResponse:
     """Owner intent for ONE terminal command on the pinned management PC.
 
@@ -373,6 +374,9 @@ async def dispatch_oracle_mesh_command_intent(
     behaviour is unchanged; the terminal lane passes nothing at all and keeps
     asking the map.
     """
+    if shell_input and (trusted_owner is None or not background or read_only
+                        or job_operation is not None or not ttl_seconds):
+        return _error(422, "oracle_mesh_command_invalid")
     if shell_retry_fingerprint is not None and (
         trusted_owner is None or not background or read_only or job_operation is not None
         or tool_call_ref is not None or not isinstance(shell_retry_fingerprint, str)
@@ -522,6 +526,25 @@ async def dispatch_oracle_mesh_command_intent(
 
     if ttl_seconds is None:
         ttl_seconds = dispatch_ttl_seconds(run_row)
+    from .oracle_mesh_shell_input import discard_shell_input, stage_shell_input
+    from .queue_store_proxy import QueueUnavailable
+    staged_input = None
+    if shell_input:
+        try:
+            staged_input = await stage_shell_input(
+                request, material=command, owner=uid, run_id=wire["run_id"],
+                device_id=target.get("device_id") or target["node_ref"],
+                user_mode=user_mode, ttl_seconds=ttl_seconds,
+            )
+        except QueueUnavailable as exc:
+            if exc.status_code == 413:
+                return _error(413, "pc_shell_input_queue_body_too_large")
+            return _error(503, "pc_shell_input_unavailable")
+        except (TypeError, ValueError):
+            return _error(422, "oracle_mesh_command_invalid")
+        if staged_input is None:
+            return _error(503, "pc_shell_input_unavailable")
+        command = staged_input.marker()
     now = datetime.now(timezone.utc)
     try:
         # A maintenance row is the execution authority. Re-read all host-side
@@ -558,8 +581,12 @@ async def dispatch_oracle_mesh_command_intent(
             **({"retain_shell_receipt": True} if shell_retry_fingerprint is not None else {}),
         )
     except HistoryForbidden:
+        if staged_input is not None:
+            await discard_shell_input(request, staged_input)
         return _error(404, "oracle_mesh_run_unavailable")
     except HistoryError as exc:
+        if staged_input is not None:
+            await discard_shell_input(request, staged_input)
         if str(exc) == "oracle mesh dispatch row exceeds the storage row bound":
             # The command text is a bound parameter, so the limit that binds it
             # is D1's documented 2,000,000-byte row ceiling, checked on the row
@@ -573,6 +600,8 @@ async def dispatch_oracle_mesh_command_intent(
         return _error(409, "oracle_mesh_dispatch_refused")
     except Exception:
         return _error(503, "oracle_mesh_dispatch_unavailable")
+    if staged_input is not None and dispatch.get("command_text", command) != command:
+        await discard_shell_input(request, staged_input)
     if shell_retry_fingerprint is not None and (
         dispatch.get("request_fingerprint") != shell_retry_fingerprint
         or dispatch.get("account_ref") != account_ref

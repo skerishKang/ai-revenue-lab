@@ -138,7 +138,9 @@ QUEUE_DRIVE_METHODS = frozenset({
     "load_updater_registration", "reserve_updater_registration", "record_updater_registration",
 })
 #: #6460 step 2 — typed text deposited once and taken once by the executor.
-QUEUE_DESKTOP_TEXT_METHODS = frozenset({"deposit_desktop_text", "take_desktop_text"})
+QUEUE_DESKTOP_TEXT_METHODS = frozenset({
+    "deposit_desktop_text", "take_desktop_text", "deposit_shell_input", "take_shell_input",
+})
 QUEUE_PC_OUTPUT_METHODS = frozenset({
     "begin_pc_output", "append_pc_output", "finish_pc_output",
     "read_pc_output", "search_pc_output",
@@ -155,6 +157,10 @@ __all__ = [
 
 class QueueUnavailable(RuntimeError):
     """The queue could not answer. Never carries an argument or a response body."""
+
+    def __init__(self, message: str = '', *, status_code: int | None = None):
+        super().__init__(message)
+        self.status_code = status_code
 
 
 def queue_backend(value: Any) -> str:
@@ -335,7 +341,7 @@ class QueueStoreClient:
                     stage, status = "status", response.status_code
                     if status != 200:
                         record("error", "http_status")
-                        raise QueueUnavailable("the queue refused the call")
+                        raise QueueUnavailable("the queue refused the call", status_code=status)
                     stage = "body_read"
                     raw = b"".join([chunk async for chunk in response.aiter_bytes()])
                     stage = "json_decode"

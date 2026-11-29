@@ -887,3 +887,127 @@ def test_dispatch_extraction_preserves_authority_order_and_fingerprint(monkeypat
         assert row["request_fingerprint"] == hashlib.sha256(
             (ACCOUNT + "|" + NODE + "|" + COMMAND).encode("utf-8")).hexdigest()
         assert row["tool_request_ref"] == "call-order-1"
+
+
+@pytest.mark.parametrize("user_mode", [False, True])
+def test_large_mcp_shell_input_is_staged_only_for_the_owner_and_redeemed_once(user_mode):
+    import base64
+    import time
+
+    from app import mcp_gateway_shell as shell
+    from app import oracle_mesh_shell_input as inputs
+    from app.queue_store_proxy import QueueUnavailable
+
+    job_id = "dsp_" + "a" * 32
+
+    class BackgroundHistory(History):
+        stopped = False
+
+        async def create_oracle_mesh_dispatch(self, **fields):
+            if job_id in self.rows:
+                assert fields["retain_shell_receipt"] is True
+                return dict(self.rows[job_id])
+            row = await super().create_oracle_mesh_dispatch(**fields)
+            self.rows.pop(row["dispatch_id"])
+            row["dispatch_id"] = job_id
+            row["created_at"] = datetime.now(timezone.utc).isoformat()
+            self.rows[job_id] = row
+            return dict(row)
+
+        async def renew_oracle_mesh_claim(self, *, dispatch_id, nonce_sha256):
+            row = self.rows.get(dispatch_id)
+            if row and row["state"] == "pending" and row["nonce_sha256"] == nonce_sha256:
+                return row["expires_at"]
+            return None
+
+        async def oracle_mesh_dispatch_cancellation(self, *, dispatch_id):
+            assert dispatch_id == job_id
+            return self.stopped
+
+    class TemporaryStore:
+        reject_body = False
+
+        def __init__(self):
+            self.entries = {}
+
+        async def call(self, method, *, ref, scope, **fields):
+            key = (ref, scope)
+            if method == "deposit_shell_input":
+                if self.reject_body:
+                    raise QueueUnavailable("fixture queue body limit", status_code=413)
+                assert key not in self.entries and fields["ttl_seconds"] > 0
+                self.entries[key] = fields["material"]
+                return True
+            assert method == "take_shell_input"
+            return self.entries.pop(key, None)
+
+    state = _state_with(_mapping(), public_base="https://chat.example.test")
+    state.history_store = BackgroundHistory()
+    state.queue_client = TemporaryStore()
+
+    long_command = "#" + "x" * 50_001 + "\nWrite-Output 'reference-tail'"
+    cwd = "D:/" + "/".join(["long-cwd"] * 400)
+    arguments = {
+        "command": long_command, "cwd": cwd, "shell": "powershell",
+        "mode": "user" if user_mode else "system", "retry_key": "large-receipt",
+    }
+    assert shell.validate_pc_shell_start_arguments(arguments, user_mode_enabled=True)
+    assert "maxLength" not in shell.pc_shell_start_properties()["command"]
+    assert "maxLength" not in shell.pc_shell_start_properties()["cwd"]
+
+    def start(owner=OWNER, args=None):
+        return asyncio.run(shell.execute_pc_shell_start(
+            Request({}, state), uid=owner, workspace_id=TENANT_WS, device_id=DEVICE,
+            run_id=RUN, session=SimpleNamespace(session_id="owner-session", tenant_id="tenant"),
+            conversation_id=CONVERSATION, arguments=arguments if args is None else args,
+        ))
+
+    assert start(owner="foreign-owner")["status"] == "unavailable"
+    assert not state.queue_client.entries and not state.history_store.rows
+    state.queue_client.reject_body = True
+    assert start()["deny_reason"] == "pc_shell_input_queue_body_too_large"
+    assert not state.queue_client.entries and not state.history_store.rows
+    state.queue_client.reject_body = False
+    first = start()
+    assert first["status"] == "queued" and first["job_id"] == job_id
+    row = state.history_store.rows[job_id]
+    marker = inputs.shell_input_ref(row["command_text"])
+    assert marker is not None and len(row["command_text"]) < 256
+    assert long_command not in str(row) and cwd not in str(row)
+    key, = state.queue_client.entries
+    assert start()["job_id"] == job_id
+    assert list(state.queue_client.entries) == [key]
+    assert start(args={**arguments, "command": long_command + "!"})["code"] == "pc_shell_retry_conflict"
+    assert list(state.queue_client.entries) == [key]
+
+    status, reply, _ = call(routes.oracle_mesh_read_poll, Request({}, state, secret=SECRET))
+    assert status == 200
+    dispatch = reply["dispatch"]
+    assert dispatch["user_mode"] is user_mode and len(dispatch["command_text"]) < 20_000
+    if user_mode:
+        script = json.loads(dispatch["command_text"])["command"]
+    else:
+        encoded = dispatch["command_text"].split("'", 2)[1]
+        script = base64.b64decode(encoded).decode("utf-8")
+    assert long_command not in script and cwd not in script and SECRET not in script
+    wire = json.loads(script.splitlines()[1].split("'", 2)[1])
+
+    def fetch(body):
+        return asyncio.run(inputs.fetch_shell_input(Request(body, state)))
+
+    assert fetch({**wire, "nonce": "9" * 32}).status_code == 404
+    expired = {**wire, "expires": int(time.time()) - 1}
+    expired["proof"] = state.oracle_mesh_return_source.shell_input_token(inputs._claim(expired))
+    assert fetch(expired).status_code == 404
+    stored_nonce = row["nonce_sha256"]
+    row["nonce_sha256"] = "0" * 64
+    assert fetch(wire).status_code == 404
+    row["nonce_sha256"] = stored_nonce
+    state.history_store.stopped = True
+    assert fetch(wire).status_code == 404
+    state.history_store.stopped = False
+    assert list(state.queue_client.entries) == [key]
+    content = fetch(wire)
+    assert content.status_code == 200 and content.headers["cache-control"] == "no-store"
+    assert json.loads(content.body) == {"shell": "powershell", "cwd": cwd, "command": long_command}
+    assert fetch(wire).status_code == 404 and not state.queue_client.entries

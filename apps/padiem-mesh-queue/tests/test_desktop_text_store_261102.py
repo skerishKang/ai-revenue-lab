@@ -67,3 +67,34 @@ def test_the_queue_door_answers_the_two_names_from_the_store():
     state = type("State", (), {"desktop_text_store": _store()})()
     assert resolvers["deposit_desktop_text"](state) is state.desktop_text_store
     assert resolvers["take_desktop_text"](state) is state.desktop_text_store
+
+
+def test_shell_material_is_scoped_immutable_and_one_shot():
+    store = _store()
+    material = "x" * 90_000 + "\r\n"
+    ref, scope = "a" * 32, "b" * 64
+    assert asyncio.run(store.deposit_shell_input(ref=ref, scope=scope, material=material, ttl_seconds=30))
+    assert not asyncio.run(store.deposit_shell_input(ref=ref, scope=scope, material="replacement", ttl_seconds=30))
+    assert asyncio.run(store.take_shell_input(ref=ref, scope="c" * 64)) is None
+    assert asyncio.run(store.take_desktop_text(ref=ref)) is None
+    assert asyncio.run(store.take_shell_input(ref=ref, scope=scope)) == material
+    assert asyncio.run(store.take_shell_input(ref=ref, scope=scope)) is None
+
+
+def test_expired_shell_material_is_never_delivered(monkeypatch):
+    store = _store()
+    ref, scope = "a" * 32, "b" * 64
+    now = [100.0]
+    monkeypatch.setattr("desktop_text_store.time.monotonic", lambda: now[0])
+    assert asyncio.run(store.deposit_shell_input(ref=ref, scope=scope, material="data", ttl_seconds=1))
+    now[0] += 1
+    assert asyncio.run(store.take_shell_input(ref=ref, scope=scope)) is None
+
+
+def test_queue_dispatches_temporary_shell_material_to_the_same_private_store():
+    import service
+
+    resolvers = service.store_resolvers()
+    state = type("State", (), {"desktop_text_store": _store()})()
+    assert resolvers["deposit_shell_input"](state) is state.desktop_text_store
+    assert resolvers["take_shell_input"](state) is state.desktop_text_store
