@@ -8,15 +8,16 @@ from __future__ import annotations
 
 import base64
 import binascii
-from io import BytesIO
+from contextlib import ExitStack
+from typing import BinaryIO
 import json
 import re
 import sys
 from collections.abc import Mapping
 
 from padiem_ai_core.document_normalization import (
-    DocumentNormalizationError, _open_pdf_reader, _bounded_ooxml_repackage,
-    validate_ooxml_archive, _cell_text,
+    DocumentNormalizationError, _open_pdf_reader, _sanitized_ooxml_file,
+    validate_ooxml_archive, _cell_text, _document_payload_size, _OOXML_MEMBER_BUDGET,
 )
 
 MAX_SELECTION_SOURCE_BYTES = 64 * 1024 * 1024
@@ -61,7 +62,7 @@ def _core_refusal(exc: DocumentNormalizationError) -> SelectionRefusal:
     }.get(code, "invalid_document"))
 
 
-def _pdf_selection(payload: bytes, *, start: int, count: int) -> dict:
+def _pdf_selection(payload: bytes | BinaryIO, *, size: int, start: int, count: int) -> dict:
     try:
         reader = _open_pdf_reader(payload, recover_broken_structure=True)
     except DocumentNormalizationError as exc:
@@ -92,7 +93,7 @@ def _pdf_selection(payload: bytes, *, start: int, count: int) -> dict:
             more = page_no < total
             text = "\n\n".join(f"[page {p['page']}]\n{p['text']}" for p in candidate)
             item = {
-                "ok": True, "unit": "pages", "size_bytes": len(payload), "total_pages": total,
+                "ok": True, "unit": "pages", "size_bytes": size, "total_pages": total,
                 "page": start, "page_count": len(candidate),
                 "pages": candidate, "text": text,
                 "eof": not more, "partial": False,
@@ -111,7 +112,7 @@ def _pdf_selection(payload: bytes, *, start: int, count: int) -> dict:
         last = entries[-1]["page"]
         more = last < total
         body = {
-            "ok": True, "unit": "pages", "size_bytes": len(payload), "total_pages": total,
+            "ok": True, "unit": "pages", "size_bytes": size, "total_pages": total,
             "page": start, "page_count": len(entries),
             "pages": entries,
             "text": "\n\n".join(f"[page {p['page']}]\n{p['text']}" for p in entries),
@@ -151,24 +152,21 @@ def _range_coordinates(text: str) -> tuple[int, int, int, int, str, str]:
     return a, b, first, last, c1, c2
 
 
-def _xlsx_selection(payload: bytes, *, sheet_name: str, selection: str) -> dict:
+def _xlsx_selection(payload: bytes | BinaryIO, *, size: int, sheet_name: str, selection: str) -> dict:
     a, b, first, last, start_col, end_col = _range_coordinates(selection)
     try:
         from openpyxl import load_workbook
         from openpyxl.utils.cell import get_column_letter
     except (ImportError, ModuleNotFoundError):
         raise SelectionRefusal("extractor_unavailable") from None
+    resources = ExitStack()
     try:
         validate_ooxml_archive(payload)
-        safe = _bounded_ooxml_repackage(payload)
-    except DocumentNormalizationError as exc:
-        raise _core_refusal(exc) from None
-    except Exception:
-        raise SelectionRefusal("invalid_document") from None
-    values = formulas = None
-    try:
-        values = load_workbook(BytesIO(safe), read_only=True, data_only=True, keep_links=False)
-        formulas = load_workbook(BytesIO(safe), read_only=True, data_only=False, keep_links=False)
+        safe = resources.enter_context(_sanitized_ooxml_file(payload))
+        values = load_workbook(safe, read_only=True, data_only=True, keep_links=False)
+        resources.callback(values.close)
+        formulas = load_workbook(safe, read_only=True, data_only=False, keep_links=False)
+        resources.callback(formulas.close)
         if sheet_name not in values.sheetnames or sheet_name not in formulas.sheetnames:
             raise SelectionRefusal("sheet_not_found")
         v_sheet, f_sheet = values[sheet_name], formulas[sheet_name]
@@ -198,7 +196,7 @@ def _xlsx_selection(payload: bytes, *, sheet_name: str, selection: str) -> dict:
             has_more = row_no < last
             next_cursor = f"{start_col}{row_no + 1}:{end_col}{last}" if has_more else None
             frame = {
-                "ok": True, "unit": "cells", "size_bytes": len(payload), "sheet": sheet_name, "range": selection,
+                "ok": True, "unit": "cells", "size_bytes": size, "sheet": sheet_name, "range": selection,
                 "cell_count": len(candidate), "cells": candidate, "text": text,
                 "eof": not has_more, "partial": False, "truncated": has_more,
                 "truncation_reason": "response_bytes_limit" if has_more else None,
@@ -217,7 +215,7 @@ def _xlsx_selection(payload: bytes, *, sheet_name: str, selection: str) -> dict:
         remaining = processed < last - first + 1
         next_row = first + processed
         answer = {
-            "ok": True, "unit": "cells", "size_bytes": len(payload), "sheet": sheet_name, "range": selection,
+            "ok": True, "unit": "cells", "size_bytes": size, "sheet": sheet_name, "range": selection,
             "cell_count": len(chosen), "cells": chosen,
             "text": "\n".join(note_lines), "eof": not remaining, "partial": False,
             "truncated": remaining,
@@ -231,17 +229,31 @@ def _xlsx_selection(payload: bytes, *, sheet_name: str, selection: str) -> dict:
         return answer
     except SelectionRefusal:
         raise
+    except DocumentNormalizationError as exc:
+        raise _core_refusal(exc) from None
     except Exception:
         raise SelectionRefusal("invalid_document") from None
     finally:
-        if formulas is not None:
-            formulas.close()
-        if values is not None:
-            values.close()
+        resources.close()
 
 
 def select_document(request: Mapping, *, payload: bytes | None = None) -> dict:
-    """Keep the 3b Base64 contract; allow the 3c binary child to pass raw bytes."""
+    """Keep the bounded JSON and 3c bytes contracts for existing callers."""
+    if payload is not None and not isinstance(payload, bytes):
+        return _error("range_invalid")
+    return _select_document(request, payload)
+
+
+def select_document_stream(request: Mapping, payload: BinaryIO) -> dict:
+    """Read one private, complete spool from the PC binary worker."""
+    budget = _OOXML_MEMBER_BUDGET.set(None)
+    try:
+        return _select_document(request, payload)
+    finally:
+        _OOXML_MEMBER_BUDGET.reset(budget)
+
+
+def _select_document(request: Mapping, payload: bytes | BinaryIO | None) -> dict:
     if not isinstance(request, dict):
         return _error("range_invalid")
     keys = {"base64"} if payload is None else set()
@@ -253,7 +265,6 @@ def select_document(request: Mapping, *, payload: bytes | None = None) -> dict:
     if (not isinstance(name, str) or not 0 < len(name) <= 255
             or "/" in name or "\\" in name or "\x00" in name
             or (payload is None and not isinstance(request["base64"], str))
-            or (payload is not None and not isinstance(payload, bytes))
             or media != (_PDF_MEDIA if is_pdf else _XLSX_MEDIA)):
         return _error("range_invalid")
     if is_pdf:
@@ -276,13 +287,14 @@ def select_document(request: Mapping, *, payload: bytes | None = None) -> dict:
             payload = base64.b64decode(request["base64"], validate=True)
         except (ValueError, binascii.Error):
             return _error("invalid_document")
-    if len(payload) == 0:
-        return _error("invalid_document")
-    if len(payload) > MAX_SELECTION_SOURCE_BYTES:
-        return _error("source_limit_exceeded")
     try:
-        return (_pdf_selection(payload, start=page, count=count) if is_pdf
-                else _xlsx_selection(payload, sheet_name=sheet, selection=selection))
+        size = _document_payload_size(payload)
+        if not size:
+            return _error("invalid_document")
+        if isinstance(payload, bytes) and size > MAX_SELECTION_SOURCE_BYTES:
+            return _error("source_limit_exceeded")
+        return (_pdf_selection(payload, size=size, start=page, count=count) if is_pdf
+                else _xlsx_selection(payload, size=size, sheet_name=sheet, selection=selection))
     except SelectionRefusal as exc:
         return _error(exc.code)
     except (MemoryError, RecursionError):
