@@ -26,6 +26,10 @@ READ_MAX_BYTES_MEMBER = 20_000_000
 #: One delivered image's wire bound for a member: 300 KB, long edge 2000 px.
 IMAGE_BYTE_CAP_MEMBER = 300_000
 IMAGE_LONG_EDGE_MEMBER = 2_000
+#: The connector's own one-download envelope for a member read (6 MB). The
+#: administrator lane has none: the transfer streams what it is given and a
+#: real refusal (disk, memory, the receiving app) is reported as itself.
+DOWNLOAD_MAX_BYTES_MEMBER = 6_000_000
 
 
 @dataclass(frozen=True)
@@ -35,6 +39,7 @@ class PcToolLimits:
     read_max_bytes: int | None
     image_byte_cap: int | None
     image_long_edge: int | None
+    download_max_bytes: int | None
 
     @property
     def reads_unbounded(self) -> bool:
@@ -44,12 +49,17 @@ class PcToolLimits:
     def images_unbounded(self) -> bool:
         return self.image_byte_cap is None and self.image_long_edge is None
 
+    @property
+    def downloads_unbounded(self) -> bool:
+        return self.download_max_bytes is None
+
 
 #: Free / Plus / Pro / Max — unchanged by the 2026-11-29 decision.
 MEMBER_LIMITS = PcToolLimits(
     read_max_bytes=READ_MAX_BYTES_MEMBER,
     image_byte_cap=IMAGE_BYTE_CAP_MEMBER,
     image_long_edge=IMAGE_LONG_EDGE_MEMBER,
+    download_max_bytes=DOWNLOAD_MAX_BYTES_MEMBER,
 )
 
 #: The verified administrator lane: the receiving side sets the limit.
@@ -57,6 +67,7 @@ ADMIN_LIMITS = PcToolLimits(
     read_max_bytes=None,
     image_byte_cap=None,
     image_long_edge=None,
+    download_max_bytes=None,
 )
 
 

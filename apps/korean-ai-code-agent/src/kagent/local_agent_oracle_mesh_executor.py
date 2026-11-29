@@ -248,13 +248,12 @@ MAX_COMMAND_BYTES: int | None = None
 #: still refused whole, never truncated — and leaves the one-answer size to
 #: the platform that carries the bytes.
 MAX_READ_BYTES_ENVELOPE: int | None = None
-MAX_READ_BYTES = 6_000_000
-#: 2026-11-29: the administrator lane has no product read bound, so the 6 MB
-#: default above never applies to it. A download still needs a transport valve
-#: for memory and disk: a text file past it pages through read_file_chunk, and
-#: a picture past it is reported as the transport refusing the whole read —
-#: never as a product cap. Members keep MAX_READ_BYTES unchanged.
-UNBOUNDED_READ_BYTES = 64_000_000
+#: The member download envelope, from the one connector-limit table. The
+#: administrator lane has no number of ours at all: the poll names
+#: ``read_unbounded`` and this default is not applied.
+from padiem_ai_core.pc_tool_limits import MEMBER_LIMITS as _MEMBER_LIMITS
+
+MAX_READ_BYTES = _MEMBER_LIMITS.download_max_bytes
 #: Existing PC-file error markers the Engine already maps. A read failure is a
 #: truthful body, not an empty success: the executor reports the marker so the
 #: verified result lane can deliver the same outcome the model lane expects.
@@ -629,17 +628,18 @@ def _parse_single_roundtrip(raw: bytes) -> tuple[str, bytes | None]:
     return "bytes", payload
 
 
-def _effective_read_bound(dispatch: "OracleMeshDispatch") -> int:
+def _effective_read_bound(dispatch: "OracleMeshDispatch") -> int | None:
     """The bound one claimed dispatch asks the transport for.
 
     The server's per-row number wins. A row with neither number keeps the
-    historical 6 MB envelope; only the administrator lane's explicit
-    ``read_unbounded`` replaces that default with the transport valve.
+    member download envelope; only the administrator lane's explicit
+    ``read_unbounded`` asks for no bound at all (``None``), leaving whatever
+    the transfer and the receiving side do as the only limits.
     """
     if isinstance(dispatch.max_bytes, int):
         return dispatch.max_bytes
     if dispatch.read_unbounded:
-        return UNBOUNDED_READ_BYTES
+        return None
     return MAX_READ_BYTES
 
 
@@ -1213,7 +1213,7 @@ class OracleMeshExecutor:
         # one byte of an outside file crosses the relay. A server that names
         # no root keeps the read exactly as it was before this guard.
         read_bound = _effective_read_bound(dispatch)
-        if MAX_READ_BYTES_ENVELOPE is not None:
+        if read_bound is not None and MAX_READ_BYTES_ENVELOPE is not None:
             read_bound = max(1, min(read_bound, MAX_READ_BYTES_ENVELOPE))
         guard_started = time.monotonic()
         raw: bytes | None = None
@@ -1227,7 +1227,7 @@ class OracleMeshExecutor:
                 )
             if self._command_port is not None:
                 refused = False
-                if self._read_single_roundtrip and not dispatch.read_unbounded:
+                if self._read_single_roundtrip and read_bound is not None:
                     raw, refused = self._read_in_one_roundtrip(
                         dispatch, read_bound, guard_started,
                     )
@@ -1311,7 +1311,7 @@ class OracleMeshExecutor:
             raw = bytes(body)
             self._trace_read(dispatch, "read_ok", started,
                              path="download", bytes=len(raw))
-        if len(raw) > read_bound:
+        if read_bound is not None and len(raw) > read_bound:
             # Oversize is refused, never truncated.
             self._trace_read(dispatch, "read_too_large", started,
                              error="staged_oversize")
@@ -2471,7 +2471,8 @@ try {@@ARGUMENTS_SOURCE@@
             ):
                 raise ValueError("pending exit code is not an integer")
             read_bound = _effective_read_bound(dispatch)
-            if dispatch.kind == "read" and len(body) > read_bound:
+            if (dispatch.kind == "read" and read_bound is not None
+                    and len(body) > read_bound):
                 raise ValueError("pending read body exceeds the requested amount")
             note = meta.get("note", "")
             if not isinstance(note, str):

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from padiem_ai_core.pc_tool_limits import (
     ADMIN_LIMITS,
+    DOWNLOAD_MAX_BYTES_MEMBER,
     IMAGE_BYTE_CAP_MEMBER,
     IMAGE_LONG_EDGE_MEMBER,
     MEMBER_LIMITS,
@@ -16,13 +17,15 @@ def test_the_member_row_is_todays_value():
     assert (READ_MAX_BYTES_MEMBER, IMAGE_BYTE_CAP_MEMBER, IMAGE_LONG_EDGE_MEMBER) == (
         20_000_000, 300_000, 2_000,
     )
-    assert MEMBER_LIMITS == PcToolLimits(20_000_000, 300_000, 2_000)
+    assert DOWNLOAD_MAX_BYTES_MEMBER == 6_000_000
+    assert MEMBER_LIMITS == PcToolLimits(20_000_000, 300_000, 2_000, 6_000_000)
 
 
 def test_the_admin_row_has_no_bound_of_ours():
-    assert ADMIN_LIMITS == PcToolLimits(None, None, None)
+    assert ADMIN_LIMITS == PcToolLimits(None, None, None, None)
     assert ADMIN_LIMITS.reads_unbounded
     assert ADMIN_LIMITS.images_unbounded
+    assert ADMIN_LIMITS.downloads_unbounded
 
 
 def test_only_a_proven_true_reads_the_admin_row():

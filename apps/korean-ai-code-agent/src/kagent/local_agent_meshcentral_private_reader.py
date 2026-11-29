@@ -258,7 +258,7 @@ def _stderr_note(detail: Any) -> str:
 class MeshCentralFileReadPort(Protocol):
     def read_bytes(
         self, *, node_ref: str, file_path: str, timeout_seconds: int,
-        max_bytes: int = MAX_READ_ENVELOPE_BYTES,
+        max_bytes: int | None = MAX_READ_ENVELOPE_BYTES,
     ) -> bytes: ...
 
 
@@ -345,7 +345,7 @@ class MeshCentralCliFileReadPort:
 
     def _run_monitored_download(
         self, *, argv: list[str], password: str, target: str,
-        max_bytes: int, timeout_seconds: int,
+        max_bytes: int | None, timeout_seconds: int,
     ) -> None:
         """Run the official download while observing the staged target size.
 
@@ -390,7 +390,7 @@ class MeshCentralCliFileReadPort:
                     observed = os.path.getsize(target)
                 except OSError:
                     observed = 0
-                if observed > max_bytes:
+                if max_bytes is not None and observed > max_bytes:
                     raise MeshCentralReadTooLarge(
                         "the read exceeds the bounded size and is refused, "
                         "never truncated"
@@ -420,13 +420,19 @@ class MeshCentralCliFileReadPort:
         #: #4139: the read lane no longer carries a trial-era byte cap. The
         #: caller passes the wire envelope; an oversize read is refused whole
         #: (never truncated) so the caller can report it explicitly.
-        max_bytes: int = MAX_READ_ENVELOPE_BYTES,
+        #: 2026-11-29: ``None`` means the caller named no bound at all (the
+        #: administrator lane). The download is still streamed to a temporary
+        #: file by the official client; only this side's size gate is skipped,
+        #: so a real disk/memory refusal surfaces as itself.
+        max_bytes: int | None = MAX_READ_ENVELOPE_BYTES,
     ) -> bytes:
         request = MeshCentralFileReadRequest(node_ref=node_ref, file_path=file_path)
         if isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, int):
             raise MeshCentralReadRequestRefused("timeout_seconds must be an integer")
-        if isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or max_bytes < 1:
-            raise MeshCentralReadRequestRefused("max_bytes must be a positive integer")
+        if max_bytes is not None and (
+                isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or max_bytes < 1):
+            raise MeshCentralReadRequestRefused(
+                "max_bytes must be a positive integer or None")
         target = os.path.join(
             self._work_dir, f"padiem-mesh-read-{os.getpid()}-{uuid4().hex}.bin"
         )
@@ -486,13 +492,13 @@ class MeshCentralCliFileReadPort:
                     + _stderr_note(getattr(completed, "stderr", None))
                 )
             try:
-                if os.path.getsize(target) > max_bytes:
+                if max_bytes is not None and os.path.getsize(target) > max_bytes:
                     raise MeshCentralReadTooLarge(
                         "the read exceeds the bounded size and is refused, "
                         "never truncated"
                     )
                 with open(target, "rb") as staged:
-                    raw = staged.read(max_bytes + 1)
+                    raw = staged.read() if max_bytes is None else staged.read(max_bytes + 1)
             except FileNotFoundError:
                 raise MeshCentralReadRefused(
                     "the official meshcentral client wrote no staged read"
@@ -502,7 +508,7 @@ class MeshCentralCliFileReadPort:
                 os.remove(target)
             except OSError:
                 pass
-        if len(raw) > max_bytes:
+        if max_bytes is not None and len(raw) > max_bytes:
             raise MeshCentralReadTooLarge(
                 "the read exceeds the bounded size and is refused, never truncated"
             )
