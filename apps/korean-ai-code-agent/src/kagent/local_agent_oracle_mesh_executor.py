@@ -37,6 +37,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from typing import Any, Callable, Optional
@@ -1439,14 +1440,15 @@ class OracleMeshExecutor:
         )
         call_started = time.monotonic()
         try:
-            outcome = self._command_port.run_command(
-                node_ref=dispatch.node_ref,
-                command=script,
-                # The same deadline shape the read lane uses: a deployment that
-                # names a base step gets four of them, and one that names none
-                # keeps the platform's own bound.
-                timeout_seconds=(self._timeout * 4 if self._timeout is not None else None),
-            )
+            with self._console_lock(dispatch.node_ref):
+                outcome = self._command_port.run_command(
+                    node_ref=dispatch.node_ref,
+                    command=script,
+                    # The same deadline shape the read lane uses: a deployment that
+                    # names a base step gets four of them, and one that names none
+                    # keeps the platform's own bound.
+                    timeout_seconds=(self._timeout * 4 if self._timeout is not None else None),
+                )
         except Exception as exc:
             self._trace_read(dispatch, "single_roundtrip_fallback", call_started,
                              error=_safe_error_text(exc))
@@ -1572,9 +1574,10 @@ class OracleMeshExecutor:
             "Write-Output ('PADIEM_PC_REPARSE=' + $encoded);"
         )
         try:
-            outcome = self._command_port.run_command(
-                node_ref=node_ref, command=script, timeout_seconds=30,
-            )
+            with self._console_lock(node_ref):
+                outcome = self._command_port.run_command(
+                    node_ref=node_ref, command=script, timeout_seconds=30,
+                )
             # 11-05: the command port's outcome carries ``output`` — the same
             # field the command lane reads. ``outcome.body`` never existed on
             # MeshCentralCommandOutcome (a frozen slots dataclass), so this
@@ -2883,6 +2886,10 @@ try {@@ARGUMENTS_SOURCE@@
     def _node_execution_lock(self, dispatch):
         with self._active_lock:
             return self._node_execution_locks.setdefault(dispatch.node_ref, threading.Lock())
+
+    def _console_lock(self, node_ref):
+        """The PC's console line (#9124 item 4); the serial loop has one worker and needs none."""
+        return nullcontext()
 
     def _run_command_port(self, dispatch, **options):
         return run_dispatch_command(self, dispatch, renew_path=LEASE_RENEW_PATH, **options)

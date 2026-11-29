@@ -95,6 +95,19 @@ def oracle_mesh_command_slot_sql(*, active_has_console: str = "1") -> str:
 
 ORACLE_MESH_COMMAND_SLOT_SQL = oracle_mesh_command_slot_sql()
 
+#: #9124 item 4 - fair hand-out order. A read-only claim (file read, list, search
+#: page, range read) is served ahead of a command, but only while it is at most this
+#: many seconds younger than that command. Reads stay quick, and a run of searches
+#: that keeps arriving cannot hold an earlier command (or the PC that waits for it)
+#: back for good: once the command is older than the newest read by more than this
+#: head start, the command is handed out first.
+ORACLE_MESH_READ_HEAD_START_SECONDS = 5
+ORACLE_MESH_FAIR_ORDER_SQL = (
+    "julianday(candidate.created_at) - CASE WHEN "
+    "COALESCE(candidate.read_only, CASE WHEN candidate.kind='read' THEN 1 ELSE 0 END)=1 "
+    f"THEN {ORACLE_MESH_READ_HEAD_START_SECONDS}.0/86400.0 ELSE 0.0 END, candidate.created_at ASC"
+)
+
 
 #: The run actions that are a confirmation card: staged as ``waiting_approval``
 #: and taken exactly once by ``consume_pc_command_confirmation`` (#7566, #7561).
