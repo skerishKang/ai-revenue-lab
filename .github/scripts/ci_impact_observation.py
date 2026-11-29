@@ -50,9 +50,16 @@ def classify(files):
         kind = "full"
     if kind == "chat_static" and b62_scope not in ("static_only", "css_token_only"):
         kind = "full"
-    lanes = choose_lanes(set(names), load_paths(),
-                         statuses={r["filename"]: r["status"] for r in files},
-                         expected_files=len(names))
+    owners = load_paths()
+    if kind == "full":
+        # Unknown or mixed ownership expands the observation to every QA owner.
+        lanes = {name: True for name in owners}
+    elif kind == "docs":
+        lanes = {name: False for name in owners}
+    else:
+        lanes = choose_lanes(set(names), owners,
+                             statuses={r["filename"]: r["status"] for r in files},
+                             expected_files=len(names))
     return {"kind": kind, "b62_scope": b62_scope,
             "browser_selected": sum(lanes.values()), "browser_total": len(lanes),
             "reason": "classified", "chat_source": chat_source_changed(files)}
