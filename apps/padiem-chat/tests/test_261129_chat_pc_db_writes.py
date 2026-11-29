@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import sqlite3
+import threading
 import time
 from types import SimpleNamespace
 
@@ -90,6 +91,43 @@ def _store():
     return D1HistoryStore(_CountingDB(connection, counter)), connection, counter
 
 
+_SCHEMA = (
+    "CREATE TABLE conversations (id TEXT PRIMARY KEY, user_id TEXT, project_id TEXT, "
+    "title TEXT, created_at TEXT, updated_at TEXT, product_scope TEXT, deleted_at TEXT);"
+    "CREATE TABLE messages (id TEXT PRIMARY KEY, conversation_id TEXT, role TEXT, content TEXT, "
+    "created_at TEXT, sequence_number INTEGER, UNIQUE(conversation_id, sequence_number));"
+    "CREATE TABLE claw_run_history (id TEXT PRIMARY KEY, user_id TEXT, run_id TEXT, "
+    "channel TEXT, action TEXT, title TEXT, status TEXT, created_at TEXT, updated_at TEXT, "
+    "result_summary TEXT, artifact_document_id TEXT, artifact_filename TEXT, "
+    "artifact_media_type TEXT, conversation_id TEXT, workspace_id TEXT);"
+)
+
+
+class _WaitAfterMissStore(D1HistoryStore):
+    """Two workers that both missed the conversation before either inserted it."""
+
+    def __init__(self, db, barrier: threading.Barrier) -> None:
+        super().__init__(db)
+        self._barrier = barrier
+        self._waited = False
+
+    async def get_conversation(self, *args, **kwargs):
+        result = await super().get_conversation(*args, **kwargs)
+        if not self._waited:
+            self._waited = True
+            self._barrier.wait(timeout=10)
+        return result
+
+
+def _file_store(path, barrier=None):
+    connection = sqlite3.connect(path, timeout=10, check_same_thread=False)
+    connection.row_factory = sqlite3.Row
+    db = _CountingDB(connection, _Counter())
+    if barrier is None:
+        return D1HistoryStore(db), connection
+    return _WaitAfterMissStore(db, barrier), connection
+
+
 def _root_run(connection: sqlite3.Connection, run_id: str, status: str = "pending") -> None:
     connection.execute(
         "INSERT INTO claw_run_history (id, user_id, run_id, action, status, conversation_id) "
@@ -138,6 +176,56 @@ def test_ten_connector_calls_write_far_less_than_before():
         assert after < before
     finally:
         connection.close()
+
+
+def test_two_workers_opening_the_same_day_share_one_conversation(tmp_path):
+    path = str(tmp_path / "chat.sqlite3")
+    setup = sqlite3.connect(path)
+    setup.executescript(_SCHEMA)
+    setup.commit()
+    setup.close()
+
+    barrier = threading.Barrier(2)
+    outcomes: list[tuple] = []
+
+    def worker(index: int) -> None:
+        store, connection = _file_store(path, barrier)
+
+        async def run():
+            conversation_id = await store.ensure_chat_pc_drive_conversation(
+                user_id=OWNER, scope_key="token-1", day="2026-11-29",
+                title="외부 AI PC 작업",
+            )
+            return await store.record_chat_pc_drive_run(
+                user_id=OWNER, run_id="run_w%d" % index, workspace_id="ws",
+                user_text="외부 AI 도구 요청: pc_read", conversation_id=conversation_id,
+                action="pc_files_query", title_prefix="외부 AI PC 작업: ",
+            )
+
+        try:
+            outcomes.append(("ok", asyncio.run(run())))
+        except Exception as exc:  # noqa: BLE001 - the failure itself is the assertion
+            outcomes.append(("error", repr(exc)))
+        finally:
+            connection.close()
+
+    threads = [threading.Thread(target=worker, args=(index,)) for index in (1, 2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+
+    assert [kind for kind, _ in outcomes] == ["ok", "ok"], outcomes
+    assert outcomes[0][1] == outcomes[1][1]
+
+    check = sqlite3.connect(path)
+    check.row_factory = sqlite3.Row
+    try:
+        assert check.execute("SELECT COUNT(*) AS n FROM conversations").fetchone()["n"] == 1
+        assert check.execute("SELECT COUNT(*) AS n FROM messages").fetchone()["n"] == 2
+        assert check.execute("SELECT COUNT(*) AS n FROM claw_run_history").fetchone()["n"] == 2
+    finally:
+        check.close()
 
 
 def test_a_second_pin_of_the_same_claim_is_not_a_write():
