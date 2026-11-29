@@ -1,0 +1,139 @@
+{
+  "detail-1440-light-cto-after": {
+    "root": {
+      "x": 80,
+      "y": 140.640625,
+      "right": 1360,
+      "bottom": 587.21875,
+      "width": 1280,
+      "height": 446.578125
+    },
+    "body": {
+      "x": 109,
+      "y": 306.25,
+      "right": 749,
+      "bottom": 511.03125,
+      "width": 640,
+      "height": 204.78125
+    },
+    "meta": {
+      "x": 805,
+      "y": 306.25,
+      "right": 1085,
+      "bottom": 353.84375,
+      "width": 280,
+      "height": 47.59375
+    },
+    "link": {
+      "x": 805,
+      "y": 383.84375,
+      "right": 1085,
+      "bottom": 429.03125,
+      "width": 280,
+      "height": 45.1875
+    },
+    "share": {
+      "x": 805,
+      "y": 445.03125,
+      "right": 1085,
+      "bottom": 490.21875,
+      "width": 280,
+      "height": 45.1875
+    },
+    "title": {
+      "x": 109,
+      "y": 245.546875,
+      "right": 1085,
+      "bottom": 286.34375,
+      "width": 976,
+      "height": 40.796875
+    },
+    "back": {
+      "x": 109,
+      "y": 169.640625,
+      "right": 182.8125,
+      "bottom": 213.640625,
+      "width": 73.8125,
+      "height": 44
+    },
+    "gapPx": 56,
+    "metaText": "2026-11-04 · 위원회 · 전남광주통합특별시의회 보도자료 (2026-11-05 게시)",
+    "gridColumns": "640px 280px",
+    "gridGap": "56px",
+    "justify": "start",
+    "overflow": 0
+  },
+  "detail-1280-light-cto-after": {
+    "root": {
+      "x": 40,
+      "y": 112.640625,
+      "right": 1240,
+      "bottom": 559.21875,
+      "width": 1200,
+      "height": 446.578125
+    },
+    "body": {
+      "x": 69,
+      "y": 278.25,
+      "right": 709,
+      "bottom": 483.03125,
+      "width": 640,
+      "height": 204.78125
+    },
+    "meta": {
+      "x": 765,
+      "y": 278.25,
+      "right": 1045,
+      "bottom": 325.84375,
+      "width": 280,
+      "height": 47.59375
+    },
+    "link": {
+      "x": 765,
+      "y": 355.84375,
+      "right": 1045,
+      "bottom": 401.03125,
+      "width": 280,
+      "height": 45.1875
+    },
+    "share": {
+      "x": 765,
+      "y": 417.03125,
+      "right": 1045,
+      "bottom": 462.21875,
+      "width": 280,
+      "height": 45.1875
+    },
+    "title": {
+      "x": 69,
+      "y": 217.546875,
+      "right": 1045,
+      "bottom": 258.34375,
+      "width": 976,
+      "height": 40.796875
+    },
+    "back": {
+      "x": 69,
+      "y": 141.640625,
+      "right": 142.8125,
+      "bottom": 185.640625,
+      "width": 73.8125,
+      "height": 44
+    },
+    "gapPx": 56,
+    "metaText": "2026-11-04 · 위원회 · 전남광주통합특별시의회 보도자료 (2026-11-05 게시)",
+    "gridColumns": "640px 280px",
+    "gridGap": "56px",
+    "justify": "start",
+    "overflow": 0
+  },
+  "home-photo-1440-light-cto-after": {
+    "title": "제1차 산업건설위원회",
+    "date": "2026-06-15",
+    "dateTime": "2026-06-15",
+    "source": "사진: 광주광역시의회 사진자료실 · 다른 곳에 쓰실 때는 원문 안내를 확인하세요",
+    "isVisible": true,
+    "inDomOrder": true,
+    "modalOpen": true
+  }
+}
