@@ -101,7 +101,8 @@
 
 /* A control the owner cannot use is also drawn as unusable: at the root there
    is no parent folder to go back to, and the button stops pretending. */
-.pc-exchange-back:disabled {
+.pc-exchange-back:disabled,
+.pc-exchange-pick:disabled {
   opacity: 0.45;
   cursor: default;
 }
@@ -197,18 +198,24 @@
 }
 
 .pc-exchange-entry:hover,
-.pc-exchange-entry:focus-visible {
+.pc-exchange-entry:focus-visible,
+.pc-exchange-entry[aria-pressed="true"] {
   border-color: var(--line);
   background: var(--tint, var(--pc-file-exchange-tint));
 }
 
 .pc-exchange-name {
   flex: 1 1 auto;
-  overflow-wrap: anywhere;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .pc-exchange-mark {
   flex: 0 0 auto;
+  font-size: 18px;
+  line-height: 1;
   color: var(--muted);
 }
 
