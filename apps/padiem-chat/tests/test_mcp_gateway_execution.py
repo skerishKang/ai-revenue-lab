@@ -124,3 +124,30 @@ def test_an_unknown_write_mode_is_refused_before_the_engine(monkeypatch):
             {"path": "notes.txt", "content": "x", "mode": "prepend"},
         ))
     assert not transport.calls
+
+
+@pytest.mark.parametrize("selector", [
+    {"offset": 0, "length": 1000},
+    {"start_line": 1, "line_count": 50},
+    {"page": 1, "page_count": 1},
+    {"sheet": "Sheet1", "range": "A1:B2"},
+])
+def test_image_read_ignores_range_selectors_and_reads_the_whole_file(monkeypatch, selector):
+    # The text range reader refuses picture bytes and answers with a size only,
+    # so an image read keeps the whole-file tool whatever selector it carried.
+    request, transport, _, _ = harness(monkeypatch)
+    result = asyncio.run(execution.execute_mcp_pc_tool(
+        request, PRINCIPAL, "pc_read", {"path": "shot.PNG", **selector}))
+    assert result["status"] == "completed"
+    gateway = json.loads(transport.calls[0]["body"])["pc_gateway"]
+    assert gateway["tool_id"] == "claw.pc.read_file"
+    assert gateway["arguments"] == {"path": "shot.PNG"}
+
+
+def test_text_range_read_keeps_the_chunk_tool(monkeypatch):
+    request, transport, _, _ = harness(monkeypatch)
+    asyncio.run(execution.execute_mcp_pc_tool(
+        request, PRINCIPAL, "pc_read", {"path": "notes.txt", "offset": 0, "length": 1000}))
+    gateway = json.loads(transport.calls[0]["body"])["pc_gateway"]
+    assert gateway["tool_id"] == "claw.pc.read_file_chunk"
+    assert gateway["arguments"] == {"path": "notes.txt", "offset": 0, "length": 1000}

@@ -1050,6 +1050,30 @@
   --admin-product-link-hover-edge: #c3d5f4;
   --admin-product-link-hover-bg: #f6faff;
   --admin-product-link-description-text: #8394a9;
+  /* #7811 token-family --credential-slots sha256=7f6e4620f48935f492bec35520df250dc56526b33c54d08040c25c1ddcbe3ddc */
+  /* #7811 credential slot status board: keep original values for all themes. */
+  --credential-slots-chip-bg: #f6f9fd;
+  --credential-slots-chip-edge: 1px solid #e6ecf4;
+  --credential-slots-chip-text: #5c6f86;
+  --credential-slots-chip-title-text: #1d2d45;
+  --credential-slots-state-good-text: #1d936e;
+  --credential-slots-state-warn-text: #b8731b;
+  --credential-slots-table-shell-edge: 1px solid #e8edf4;
+  --credential-slots-table-row-edge: 1px solid #eef2f7;
+  --credential-slots-table-head-bg: #f8fafd;
+  --credential-slots-table-head-text: #6c7e95;
+  --credential-slots-table-hover-bg: #fafcff;
+  --credential-slots-slot-name-text: #22344c;
+  --credential-slots-slot-name-caption-text: #93a2b5;
+  --credential-slots-provider-tag-bg: #eef3fb;
+  --credential-slots-provider-tag-text: #4a6585;
+  --credential-slots-state-idle-dot: #aab7c7;
+  --credential-slots-state-warn-dot: #d99a3d;
+  --credential-slots-state-bad-text: #bb4f55;
+  --credential-slots-state-muted-text: #8e9bad;
+  --credential-slots-tail-text: #33455f;
+  --credential-slots-dim-text: #9aa9bb;
+  --credential-slots-error-code-text: #9b4a50;
   /* #7811 token-family --admin-models sha256=cd95f1204d7182cfee4620a9bc440d343caf90eb73f1b8aadedf8586114eb642 */
   --admin-models--focus: 3px solid #77a7ff;
   --admin-models-side-bg: #fff;
