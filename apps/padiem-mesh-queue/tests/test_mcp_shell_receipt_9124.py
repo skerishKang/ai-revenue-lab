@@ -28,7 +28,6 @@ from app import oracle_mesh_read_return_routes as mesh
 from app.claw_local_task_result_projection import result_message_id
 from app.d1_sqlite import SqliteD1, connect
 from app.history import D1HistoryStore
-from app.local_cpython import apply_migrations
 from app.local_r2 import LocalDiskR2
 from app.mcp_gateway_store import D1McpGatewayStore
 from app.mcp_gateway_transport import LEGACY_PROTOCOL_VERSION, MCP_GATEWAY_PATH, mcp_gateway_endpoint
@@ -82,7 +81,10 @@ def receipt_system(tmp_path, monkeypatch):
         closing(connect(str(tmp_path / "chat.db"))) as chat_db,
         closing(connect(str(tmp_path / "queue.db"))) as queue_db,
     ):
-        apply_migrations(chat_db)
+        # Use the Chat schema without loading the local server and its crypto adapter.
+        migrations = QUEUE_ROOT.parent / "padiem-chat" / "migrations"
+        for migration in sorted(migrations.glob("*.sql")):
+            chat_db.executescript(migration.read_text(encoding="utf-8"))
         now = "2026-01-01T00:00:00Z"
         chat_db.executemany(
             "INSERT INTO users (id, auth_provider, provider_subject, email, created_at, updated_at) "
