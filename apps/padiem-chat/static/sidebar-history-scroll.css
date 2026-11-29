@@ -9,7 +9,7 @@
        escape and be painted underneath the account stack. #8954-3 budgets
        height for the two lists while preserving the pinned account. */
     overflow: hidden;
-    overflow-y: auto !important;
+    overflow-y: auto;
     display: flex;
     flex-direction: column;
     min-height: 0;

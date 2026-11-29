@@ -6,11 +6,12 @@ from collections.abc import Mapping
 import json
 import logging
 import re
+import time
 
 from .chat_pc_errors import ChatPCDriveError
 from .mcp_device_selection import McpDeviceRefusal, device_id6, resolve_target_device
 from .mcp_gateway_store import mcp_audit_arguments, mcp_request_digest
-from .mcp_gateway_shell import PC_SHELL_TOOL_NAMES
+from .mcp_gateway_shell import PC_SHELL_TOOL_NAMES, _exception_name
 from .same_origin_guard import expected_browser_origin
 
 
@@ -47,12 +48,6 @@ def refusal_code(exc) -> str | None:
         if _SHORT_CODE.fullmatch(token):
             return token
     return None
-
-
-def _exception_name(exc) -> str:
-    """One closed token naming the exception class, never its message."""
-    name = exc.__class__.__name__
-    return name if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", name) else "Exception"
 
 
 def _log_operation(audit, status, *, outcome=None):
@@ -220,6 +215,7 @@ async def dispatch_mcp_tool(request, principal, tool_name, arguments, *, approva
             outcome = {**outcome, "confirmation_kind": "conversation",
                        "confirmation_instructions": "PADIEM의 해당 대화에서 질문에 답해 주세요. 답변은 새 요청으로 처리됩니다."}
         else:
+            approval_started = time.monotonic()
             try:
                 pending = await store.create_approval(identity=identity, tool_name=tool_name, arguments=arguments)
                 outcome = {**outcome, "approval_id": pending["id"], "approval_status": "pending",
@@ -229,7 +225,14 @@ async def dispatch_mcp_tool(request, principal, tool_name, arguments, *, approva
                 if origin:
                     outcome["approval_url"] = origin + "/"
                 audit["approval_id"] = pending["id"]
-            except Exception:
+            except Exception as exc:
+                # 값·경로 원문은 남기지 않고, 예외 종류와 걸린 시간만 한 줄 남긴다.
+                # 지금까지는 mcp_approval_store_failed 응답만 남아 원인을 알 수 없었다.
+                _LOGGER.warning(json.dumps(
+                    {"event": "mcp_operation", "status": "mcp_approval_store_failed",
+                     "stage": "mcp_gateway_dispatch", "exception": _exception_name(exc),
+                     "elapsed_ms": int((time.monotonic() - approval_started) * 1000)},
+                    separators=(",", ":")))
                 outcome = {"status": "unavailable", "code": "mcp_approval_store_failed",
                        "answer": "확인할 작업을 저장하지 못해 실행하지 않았습니다. 잠시 뒤 다시 시도해 주세요."}
     await _record_outcome(request, store, audit, outcome)

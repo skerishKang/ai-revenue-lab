@@ -16,6 +16,7 @@ from starlette.responses import JSONResponse, Response
 
 from .mcp_gateway_dispatch import APPROVAL_META_KEY, dispatch_mcp_tool
 from .mcp_gateway_shell import (
+    PC_DEVICE_DESCRIPTION,
     PC_SHELL_READ_PROPERTIES, PC_SHELL_STOP_PROPERTIES,
     PC_SHELL_TOOL_NAME, PC_SHELL_START_TOOL_NAME, PC_SHELL_READ_TOOL_NAME,
     PC_SHELL_STOP_TOOL_NAME, PC_SHELL_TOOL_NAMES,
@@ -38,10 +39,11 @@ _META_PREFIX = "io.modelcontextprotocol/"
 _SERVER_INFO = {"name": "padiem-pc-gateway", "version": "1.0.0"}
 _NO_STORE = {"Cache-Control": "no-store, max-age=0", "Pragma": "no-cache"}
 _DEVICE = {"type": "string", "maxLength": 128,
-           "description": "대상 PC입니다. pc_devices가 알려 준 표시 이름이나 id6를 씁니다. 비우면 연결의 기본 PC를 씁니다."}
+           "description": PC_DEVICE_DESCRIPTION}
 _INSTRUCTIONS = (
     "pc_devices로 연결된 PC 목록을 볼 수 있고, pc_* 도구의 device 인자에 표시 이름이나 id6를 넣어 대상 PC를 고를 수 있습니다. "
     "device를 비우면 연결의 기본 PC를 씁니다. "
+    "다른 PC는 SSH가 아니라 이 device 인자로 고릅니다. PC 목록은 pc_devices. "
     "토큰에 연결된 PC의 기존 권한과 사전 위임 설정을 따릅니다. "
     "파일 변경 확인은 기존 PADIEM 승인 절차를 따릅니다. "
     "PC 명령은 토큰에 연결된 PC에서 실행하며 별도의 실행 전 승인 영수증을 요구하지 않습니다. "

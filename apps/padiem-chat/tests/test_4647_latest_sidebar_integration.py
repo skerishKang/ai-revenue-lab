@@ -130,7 +130,7 @@ def test_desktop_history_section_can_never_spill_under_the_pinned_account_stack(
         if "html body .app-shell .sidebar" in rule.selectors
     ]
     assert sidebar_rules
-    assert dict(sidebar_rules[0].declarations).get("overflow-y") == "auto !important"
+    assert dict(sidebar_rules[0].declarations).get("overflow-y") == "auto"
     assert any(".sidebar-bottom" in s for r in _desktop_rules() for s in r.selectors)
     assert ("margin-top", "auto") in {
         prop_value for rule in _desktop_rules() for prop_value in rule.declarations.items()

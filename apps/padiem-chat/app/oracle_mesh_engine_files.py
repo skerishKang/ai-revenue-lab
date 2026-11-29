@@ -220,9 +220,14 @@ async def _engine_pc_files_call(request: Request, *, product: str) -> JSONRespon
         output = content.decode("utf-8")
     except UnicodeDecodeError:
         return _error(503, "oracle_mesh_original_unavailable")
+    # One grade decision for this owner (owner decision 2026-11-29): an
+    # administrator's picture travels as the original bytes, with no downscale
+    # and no re-encode; every other caller keeps the member image caps.
+    from .member_grade_access import verified_pc_tool_limits
+    tool_limits = await verified_pc_tool_limits(request, uid)
     image_block = None
     if kind == "read" and output.startswith(PC_IMAGE_ENVELOPE_PREFIX):
-        output, image_block = _pc_image_projection(output)
+        output, image_block = _pc_image_projection(output, limits=tool_limits)
     output_ref = None
     if len(output) > 4096 or requested_mode == "job_output":
         public_output, output_error = await _engine_pc_public_output(
@@ -249,6 +254,7 @@ async def _engine_pc_files_call(request: Request, *, product: str) -> JSONRespon
                 "output_ref": output_ref, "termination": termination, "exit_code": exit_code,
                 **({"operation": dispatch["job_operation"]} if isinstance(dispatch.get("job_operation"), dict) else {}),
                 **({"_pc_image": image_block} if image_block else {}),
+                **({"read_unbounded": True} if tool_limits.reads_unbounded else {}),
             }})
         output = public_output["output"]
     # #7447/#7473: only a projected image read answers with the note as
@@ -277,6 +283,7 @@ async def _engine_pc_files_call(request: Request, *, product: str) -> JSONRespon
             "content_bytes": content_bytes,
             "output": output,
             **({"_pc_image": image_block} if image_block else {}),
+            **({"read_unbounded": True} if tool_limits.reads_unbounded else {}),
             **({"output_ref": output_ref} if output_ref else {}),
             "termination": termination,
             "exit_code": exit_code,

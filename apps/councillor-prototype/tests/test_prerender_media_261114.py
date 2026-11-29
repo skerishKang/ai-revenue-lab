@@ -20,6 +20,8 @@ except ModuleNotFoundError:  # pragma: no cover
 
 pytestmark = pytest.mark.skipif(sync_playwright is None, reason="playwright is not installed")
 
+from _support.static_server import (configured_base_url, serve_static_site, serve_built_site)
+
 ROOT = Path(__file__).resolve().parents[1]
 _spec = importlib.util.spec_from_file_location("prerender", ROOT / "scripts" / "prerender.py")
 prerender = importlib.util.module_from_spec(_spec)
@@ -37,28 +39,8 @@ CHROME = next(
 )
 
 
-class StaticHandler(http.server.SimpleHTTPRequestHandler):
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, directory=str(BUILD_DIR), **kwargs)
-
-    def translate_path(self, path):
-        # Cloudflare Pages serves extensionless HTML URLs in the build.
-        local = super().translate_path(path)
-        if not Path(local).exists() and Path(local + ".html").is_file():
-            return local + ".html"
-        return local
-
-    def guess_type(self, path):
-        value = super().guess_type(path)
-        return "text/html; charset=utf-8" if path.endswith(".html") else value
-
-    def log_message(self, *_args):
-        pass
 
 
-class StaticServer(http.server.ThreadingHTTPServer):
-    request_queue_size = 256
-    daemon_threads = True
 
 
 @pytest.fixture(scope="module")
@@ -79,16 +61,11 @@ BUILD_DIR = None
 
 
 @pytest.fixture(scope="module")
-def base_url(build_dir):
-    global BUILD_DIR
-    BUILD_DIR = build_dir
-    server = StaticServer(("127.0.0.1", 0), StaticHandler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    yield f"http://127.0.0.1:{server.server_port}/"
-    server.shutdown()
-    thread.join(timeout=5)
-    server.server_close()
+def base_url(request):
+    # The override must not build or start a local server.
+    directory = None if configured_base_url() is not None else request.getfixturevalue("build_dir")
+    with serve_static_site(directory) as site_url:
+        yield site_url
 
 
 @pytest.fixture(scope="module")

@@ -30,7 +30,7 @@
 .app-shell:not([data-state="automation"]) .automation-view,
 .app-shell:not([data-state="meeting"]) .meeting-view,
 .app-shell:not([data-state="settings"]) .settings-advanced-view {
-  display: none !important;
+  display: none;
 }
 
 .app-shell[data-state="connectors"] .conversation,
@@ -41,7 +41,7 @@
 .app-shell[data-state="meeting"] .composer-wrap,
 .app-shell[data-state="settings"] .conversation,
 .app-shell[data-state="settings"] .composer-wrap {
-  display: none !important;
+  display: none;
 }
 
 /* #5028: the connectors and automation sidebar entries light up on their own
