@@ -1,0 +1,31 @@
+name: Tier limit guard
+on:
+  pull_request:
+    paths:
+      - 'apps/**'
+      - 'packages/**'
+      - '.github/scripts/tier_limit_*.py'
+      - '.github/tests/test_tier_limit_guard.py'
+      - '.github/ci/tier_limit_allowlist.tsv'
+      - '.github/workflows/tier-limit-guard.yml'
+permissions:
+  contents: read
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Verify classification and enforce the allowlist
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          python -m unittest discover -s .github/tests -p test_tier_limit_guard.py
+          PYTHONPATH=packages/padiem-ai-core python -m unittest discover -s packages/padiem-ai-core/tests -p test_tier_limits.py
+          python .github/scripts/tier_limit_guard.py --base "$BASE_SHA"
