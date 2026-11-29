@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 import json
+import logging
 
 from padiem_ai_core.pc_chunk_result import valid_chunk_selectors
 from padiem_ai_core.pc_gateway import is_pc_shell_job_operation
@@ -69,6 +70,36 @@ MAX_ACTIVE_PER_DEVICE = 8  # Half the default 16-worker pool.
 
 class QueueHistoryStore(D1HistoryStore):
     """Add a trusted execution-mode bit on the same SQLite transaction as staging."""
+
+    shell_inputs = None
+
+    async def _discard_shell_input(self, row):
+        if self.shell_inputs is not None and row is not None:
+            try:
+                await self.shell_inputs.discard_command(row["command_text"])
+            except OSError:
+                # The durable terminal row lets the poll cleanup retry later.
+                logging.getLogger(__name__).warning("pc_shell_input_cleanup=deferred")
+
+    async def finish_oracle_mesh_dispatch(self, *, dispatch_id, outcome):
+        finished = await super().finish_oracle_mesh_dispatch(dispatch_id=dispatch_id, outcome=outcome)
+        if self.shell_inputs is not None:
+            row = await self.db.prepare(
+                "SELECT command_text FROM oracle_mesh_dispatch WHERE dispatch_id=? AND state IN ('done','failed')"
+            ).bind(dispatch_id).first()
+            await self._discard_shell_input(row)
+        return finished
+
+    async def cancel_oracle_mesh_dispatches_for_run(self, *, user_id, run_id):
+        stopped = await super().cancel_oracle_mesh_dispatches_for_run(user_id=user_id, run_id=run_id)
+        if self.shell_inputs is not None:
+            rows = await self.db.prepare(
+                "SELECT command_text FROM oracle_mesh_dispatch "
+                "WHERE user_id=? AND run_id=? AND termination='cancelled'"
+            ).bind(user_id, run_id).all()
+            for row in rows:
+                await self._discard_shell_input(row)
+        return stopped
 
     async def create_oracle_mesh_dispatch(self, *, background=False, job_operation=None, **arguments):
         if type(background) is not bool:
@@ -157,7 +188,12 @@ class QueueHistoryStore(D1HistoryStore):
         # is free. Read-only work and commands for other PCs can still run.
         # #7562: the same lease rule as Chat ??a row that changes the PC, or one
         # the owner stopped, is settled rather than handed out again.
-        await self.settle_unredeliverable_oracle_mesh_claims()
+        settled = await self.settle_unredeliverable_oracle_mesh_claims()
+        if self.shell_inputs is not None:
+            try:
+                await self.shell_inputs.prune_abandoned(settled=settled > 0)
+            except OSError:
+                logging.getLogger(__name__).warning("pc_shell_input_cleanup=deferred")
         now = _now_iso()
         row = await self.db.prepare(
             "SELECT dispatch_id, user_id, run_id, kind, command_text, command_id, tool_request_ref, "

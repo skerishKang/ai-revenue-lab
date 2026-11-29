@@ -49,6 +49,8 @@ def register_oracle_mesh_routes(routes: list, oracle_mesh_return_source) -> None
             ORACLE_MESH_READ_RENEW_PATH,
             oracle_mesh_read_renew,
         )
+        from .oracle_mesh_shell_input import SHELL_INPUT_PATH, fetch_shell_input
+
         routes[-1:-1] = [
             Route(ORACLE_MESH_READ_REQUEST_PATH, oracle_mesh_read_request, methods=["POST"]),
             Route("/internal/claw/engine-desktop", oracle_mesh_engine_desktop_call, methods=["POST"]),
@@ -66,5 +68,6 @@ def register_oracle_mesh_routes(routes: list, oracle_mesh_return_source) -> None
             Route(ORACLE_MESH_READ_BUSY_PATH, oracle_mesh_read_busy_check, methods=["POST"]),
             Route(ORACLE_MESH_READ_LANE_STATUS_PATH, oracle_mesh_read_lane_status, methods=["POST"]),
             Route(ORACLE_MESH_READ_RENEW_PATH, oracle_mesh_read_renew, methods=["POST"]),
+            Route(SHELL_INPUT_PATH, fetch_shell_input, methods=["POST"]),
             Route(ORACLE_MESH_READ_ORIGINAL_PATH, oracle_mesh_read_original, methods=["GET"]),
         ]
