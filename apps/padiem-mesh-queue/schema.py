@@ -327,6 +327,36 @@ def _ensure_background_metadata(connection) -> None:
         _settle(connection)
 
 
+def _ensure_command_admission_order(connection) -> None:
+    # An AUTOINCREMENT key is never reused after an account or dispatch is
+    # deleted. Older jobs keep the order the legacy recent list used.
+    table = "queue_command_admission"
+    connection.execute("SAVEPOINT queue_command_admission_schema")
+    try:
+        if table not in _table_names(connection):
+            connection.execute(
+                "CREATE TABLE queue_command_admission ("
+                "admission_id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                "dispatch_id TEXT NOT NULL UNIQUE "
+                "REFERENCES oracle_mesh_dispatch(dispatch_id) ON DELETE CASCADE)"
+            )
+            connection.execute(
+                "INSERT INTO queue_command_admission(dispatch_id) "
+                "SELECT dispatch_id FROM oracle_mesh_dispatch WHERE kind='command' "
+                "ORDER BY created_at ASC, dispatch_id ASC"
+            )
+        connection.execute(
+            "CREATE TRIGGER IF NOT EXISTS queue_record_command_admission "
+            "AFTER INSERT ON oracle_mesh_dispatch WHEN NEW.kind='command' BEGIN "
+            "INSERT INTO queue_command_admission(dispatch_id) VALUES (NEW.dispatch_id); END"
+        )
+    except BaseException:
+        connection.execute("ROLLBACK TO SAVEPOINT queue_command_admission_schema")
+        connection.execute("RELEASE SAVEPOINT queue_command_admission_schema")
+        raise
+    connection.execute("RELEASE SAVEPOINT queue_command_admission_schema")
+
+
 def apply(connection, *, migrations: tuple[str, ...] = QUEUE_MIGRATIONS) -> None:
     texts: dict[str, str] = {}
     for name in migrations:
@@ -387,6 +417,7 @@ def apply(connection, *, migrations: tuple[str, ...] = QUEUE_MIGRATIONS) -> None
 
     _ensure_background_metadata(connection)
     _require_shape(connection)
+    _ensure_command_admission_order(connection)
 
 
 def open_queue(path: str):

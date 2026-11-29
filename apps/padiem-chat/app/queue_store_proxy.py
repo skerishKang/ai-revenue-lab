@@ -67,6 +67,7 @@ QUEUE_USER_AGENT = "PadiemChat-Queue/1.0"
 QUEUE_DISPATCH_METHODS = frozenset({
     "get_pc_output_dispatch_for_owner",
     "list_recent_pc_command_dispatches",
+    "page_recent_pc_command_dispatches",
     "get_oracle_mesh_dispatch_pin",
     "get_oracle_mesh_run_correlation",
     "get_oracle_mesh_run_command",

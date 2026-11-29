@@ -159,3 +159,141 @@ def test_accepts_the_technical_bound_of_two_hundred(database):
 def test_rejects_bad_arguments_before_querying(database, kwargs):
     with pytest.raises(HistoryError):
         _list(_store(database), **kwargs)
+
+
+def test_legacy_commands_get_admission_order_once(database):
+    # Model a queue file written by the previous release before applying the
+    # new schema. Only this test database contains these tables.
+    database.execute("DROP TRIGGER queue_record_command_admission")
+    database.execute("DROP TABLE queue_command_admission")
+    store = _store(database)
+
+    async def seed():
+        first = await store.create_oracle_mesh_dispatch(**_arguments(n=1))
+        second = await store.create_oracle_mesh_dispatch(**_arguments(n=2))
+        await store.create_oracle_mesh_dispatch(**_arguments(n=3, kind="read"))
+        database.execute("UPDATE oracle_mesh_dispatch SET created_at=? WHERE dispatch_id=?",
+                         ("2026-11-02T00:00:00.000Z", first["dispatch_id"]))
+        database.execute("UPDATE oracle_mesh_dispatch SET created_at=? WHERE dispatch_id=?",
+                         ("2026-11-01T00:00:00.000Z", second["dispatch_id"]))
+        return first["dispatch_id"], second["dispatch_id"]
+
+    ids = asyncio.run(seed())
+    schema.apply(database)
+    schema.apply(database)
+    result = asyncio.run(store.page_recent_pc_command_dispatches(
+        user_id=USER, device_id=DEVICE, limit=10,
+    ))
+    assert [row["dispatch_id"] for row in result["rows"]] == list(ids)
+    assert result["has_more"] is False
+    assert database.execute("SELECT count(*) FROM queue_command_admission").fetchone()[0] == 2
+
+
+def test_admin_follows_cursor_past_200_while_same_time_jobs_arrive(database, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    import httpx
+
+    from app.mcp_gateway_shell import execute_pc_jobs_recent, normalize_pc_jobs_recent_arguments
+    from app.queue_store_proxy import QueueForwardingHistoryStore, QueueStoreClient
+    from service import create_app
+
+    async def admin(*, user_id):
+        return user_id == USER
+
+    monkeypatch.setattr("app.platform_admin_authority.platform_authority_for",
+                        lambda request: SimpleNamespace(is_global_model_admin=admin))
+
+    queue = create_app(
+        connection=database, channel_secret="fixture-mesh-channel-proof",
+        service_secret="fixture-queue-service-proof", legacy_map_lane=False,
+        output_directory=str(tmp_path / "outputs"),
+    )
+    client = QueueStoreClient(
+        origin="https://queue.invalid", service_secret="fixture-queue-service-proof",
+        client_factory=lambda **kwargs: httpx.AsyncClient(transport=httpx.ASGITransport(app=queue), **kwargs),
+    )
+    store = queue.state.history_store
+    history = QueueForwardingHistoryStore(store, client)
+    identity = {"user_id": USER, "device_id": DEVICE, "token_id": "fixture-token"}
+    owned = set()
+
+    async def owns(*, identity: dict, job_id: str):
+        assert identity["token_id"] == "fixture-token"
+        assert identity["user_id"] == USER and identity["device_id"] == DEVICE
+        return job_id in owned
+
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(
+        history_store=history, mcp_gateway_store=SimpleNamespace(owns_job_receipt=owns),
+    )))
+
+    async def job(n, **scope):
+        created = await store.create_oracle_mesh_dispatch(**_arguments(n=n, **scope))
+        job_id = created["dispatch_id"]
+        database.execute("UPDATE oracle_mesh_dispatch SET created_at=? WHERE dispatch_id=?",
+                         ("2026-11-01T00:00:00.000Z", job_id))
+        return job_id
+
+    async def run():
+        async with asyncio.timeout(35):
+            originals = [await job(n) for n in range(1, 431)]
+            hidden = set(originals[::19])
+            owned.update(set(originals) - hidden)
+            # The receipt set cannot override the queue's scope predicate.
+            owned.add(await job(431, user_id=OTHER_USER))
+            owned.add(await job(432, device_id=OTHER_DEVICE))
+
+            async def page(cursor=None):
+                arguments = {"limit": 500}
+                if cursor is not None:
+                    arguments["cursor"] = cursor
+                return await execute_pc_jobs_recent(
+                    request, identity=identity, arguments=normalize_pc_jobs_recent_arguments(arguments),
+                )
+
+            first = await page()
+            assert first["status"] == "completed" and first["eof"] is False
+            assert 0 < len(first["jobs"]) <= 200
+            received = [row["job_id"] for row in first["jobs"]]
+            newer = await job(433)
+            owned.add(newer)
+            cursor = first["next_cursor"]
+            for _ in range(4):
+                next_page = await page(cursor)
+                assert next_page["status"] == "completed"
+                received.extend(row["job_id"] for row in next_page["jobs"])
+                if next_page["eof"]:
+                    assert next_page["next_cursor"] is None
+                    break
+                assert next_page["next_cursor"] != cursor
+                cursor = next_page["next_cursor"]
+            else:
+                pytest.fail("recent job pagination never reached EOF")
+
+            assert len(received) > 200 and len(received) == len(set(received))
+            assert received == [job_id for job_id in reversed(originals) if job_id not in hidden]
+            assert (await page())["jobs"][0]["job_id"] == newer
+
+    asyncio.run(run())
+
+
+def test_new_admissions_do_not_reuse_deleted_order(database):
+    store = _store(database)
+
+    async def run():
+        oldest = await store.create_oracle_mesh_dispatch(**_arguments(n=1))
+        newest = await store.create_oracle_mesh_dispatch(**_arguments(n=2))
+        first = await store.page_recent_pc_command_dispatches(user_id=USER, device_id=DEVICE, limit=1)
+        assert first["has_more"] and first["rows"][0]["dispatch_id"] == newest["dispatch_id"]
+        before = first["rows"][0]["admission_id"]
+        database.execute("DELETE FROM oracle_mesh_dispatch WHERE dispatch_id=?", (newest["dispatch_id"],))
+        newer = await store.create_oracle_mesh_dispatch(**_arguments(n=3))
+        fresh = await store.page_recent_pc_command_dispatches(user_id=USER, device_id=DEVICE, limit=1)
+        assert fresh["rows"][0]["dispatch_id"] == newer["dispatch_id"]
+        assert fresh["rows"][0]["admission_id"] > before
+        rest = await store.page_recent_pc_command_dispatches(
+            user_id=USER, device_id=DEVICE, limit=1, before=before,
+        )
+        assert rest["rows"][0]["dispatch_id"] == oldest["dispatch_id"] and rest["has_more"] is False
+
+    asyncio.run(run())
