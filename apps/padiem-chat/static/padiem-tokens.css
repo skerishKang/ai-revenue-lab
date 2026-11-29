@@ -1097,6 +1097,21 @@
   --admin-model-ext-status-warn-text: #b8731b;
   --admin-model-ext-status-bad-text: #bb4f55;
   --admin-model-ext-value-text: #8e9bad;
+  /* #7811 token-family --history sha256=a6e97d048ea5fea776125fac986ec3a2ed6bee6ecaa500a28a0b5702de596a6c */
+  /* #7811 sidebar / history and authentication status fixed colors; fallback is exempt. */
+  --history-account-name-ink: #5f6368;
+  --history-sidebar-muted-ink: #8a8f98;
+  --history-delete-hover-surface: rgba(255, 255, 255, 0.08);
+  --history-delete-hover-ink: #f0c0c0;
+  --history-neutral-field-edge: 1px solid rgba(127, 127, 127, 0.3);
+  --history-auth-panel-shadow: 0 24px 80px rgba(0, 0, 0, 0.28);
+  --history-auth-secondary-edge: 1px solid rgba(127, 127, 127, 0.28);
+  --history-auth-divider-edge: 1px solid rgba(127, 127, 127, 0.2);
+  --history-auth-status-success-ink: #067647;
+  --history-auth-error-ink: #b42318;
+  --history-skeleton-shimmer: linear-gradient(90deg, rgba(255, 255, 255, .10) 25%, rgba(255, 255, 255, .22) 45%, rgba(255, 255, 255, .10) 65%);
+  --history-rename-invalid-edge: #b3261e;
+  --history-actions-popup-shadow: 0 10px 26px rgba(13, 21, 28, .18);
   /* #7811 token-family --admin-models sha256=cd95f1204d7182cfee4620a9bc440d343caf90eb73f1b8aadedf8586114eb642 */
   --admin-models--focus: 3px solid #77a7ff;
   --admin-models-side-bg: #fff;
