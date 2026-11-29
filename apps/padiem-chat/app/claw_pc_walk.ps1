@@ -113,6 +113,8 @@ function Invoke-Page($state) {
     $scanned = 0
     $documents = 0
     $bytes = 0
+    $sliceMs = if ($null -ne $config.slice_ms) { [long]$config.slice_ms } else { 20000 }
+    $clock = [Diagnostics.Stopwatch]::StartNew()
     try {
         while ($state.root_index -lt $config.roots.Count -and -not [IO.File]::Exists($cancelFile)) {
             $root = $config.roots[$state.root_index]
@@ -151,6 +153,9 @@ function Invoke-Page($state) {
             # still at frame.index and will be visited by the next command.
             if ($page.rows.Count -ge $state.page_size) { break }
             if ($scanned -ge 2000) { $page.reason = 'scan_page_limit'; break }
+            # A slice of time, not a cap: the page ends with a cursor. One entry is
+            # always visited first, so every page makes progress.
+            if ($scanned -gt 0 -and $clock.ElapsedMilliseconds -ge $sliceMs) { $page.reason = 'page_time_limit'; break }
             $entry = $iterator.Current
             $relative = $entry.FullName.Substring($prefix.Length)
             $attributes = [IO.File]::GetAttributes($entry.FullName)

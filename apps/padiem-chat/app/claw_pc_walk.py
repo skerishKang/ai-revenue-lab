@@ -17,13 +17,19 @@ from .pc_share_timeout import registered_share_search_path, share_roots_of
 
 _SOURCE = Path(__file__).parent
 
+#: One walk command's wall-clock share of the console (#9124 item 4). It is not a
+#: limit on a search: the page ends with `next_cursor` and the caller continues, so a
+#: long recursive search is served in slices and never holds the read-only worker
+#: (or the PC's console turn) for one long stretch.
+PC_WALK_SLICE_MS = 20_000  # tier-limit-keep: 2 console turn slice; the page ends with next_cursor and the walk continues, not a quota
+
 
 def pc_walk_command(
     *, roots: list[tuple[str, str]], mode: str, owner: str, device: str,
     request_ref: str, cursor: str | None = None, query: str = "",
     depth: int = 1, page_size: int = SEARCH_PAGE_ROWS, cancel: bool = False,
     registered_share_roots: list[str] | None = None,
-    test_state_root: str | None = None,
+    test_state_root: str | None = None, slice_ms: int = PC_WALK_SLICE_MS,
 ) -> str:
     """The roots and identities come from the signed server-side PC grant."""
     if (mode not in {"list", "name", "content"} or not roots
@@ -31,7 +37,8 @@ def pc_walk_command(
             or (mode == "list" and cancel)
             or (mode != "list" and not pc_search_query(query))
             or (cursor is not None and WALK_CURSOR.fullmatch(cursor) is None)
-            or (cancel and cursor is None)):
+            or (cancel and cursor is None)
+            or type(slice_ms) is not int or not 1 <= slice_ms <= 600_000):
         raise ValueError("invalid PC walk")
     shares = (
         share_roots_of(path for _, path in roots)
@@ -60,6 +67,7 @@ def pc_walk_command(
             (fingerprint + "\n" + request_ref).encode("utf-8"),
         ).hexdigest()[:32],
         "page_size": page_size, "cancel": cancel, "test_state_root": test_state_root,
+        "slice_ms": slice_ms,
     }
     setup = "$config=" + ps_utf8_literal(json.dumps(config)) + "|ConvertFrom-Json"
     snippets = []
