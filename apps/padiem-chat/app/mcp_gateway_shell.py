@@ -73,9 +73,13 @@ def _log_store_failure(status: str, exc, started: float) -> None:
         separators=(",", ":")))
 _NOW = time.monotonic
 
+PC_DEVICE_DESCRIPTION = (
+    "대상 PC입니다. pc_devices가 알려 준 표시 이름이나 id6를 씁니다. 비우면 연결의 기본 PC를 씁니다. "
+    "다른 PC는 SSH가 아니라 이 device 인자로 고릅니다. 목록은 pc_devices."
+)
 PC_SHELL_DEVICE_PROPERTY = {
     "type": "string", "maxLength": 128,
-    "description": "대상 PC입니다. pc_devices가 알려 준 표시 이름이나 id6를 씁니다. 비우면 연결의 기본 PC를 씁니다.",
+    "description": PC_DEVICE_DESCRIPTION,
 }
 PC_SHELL_MODES = ("system", "user")
 PC_SHELL_MODE_PROPERTY = {
