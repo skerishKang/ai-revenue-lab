@@ -19,6 +19,8 @@ try:
 except ImportError:
     sync_playwright = None
 
+from _support.static_server import (configured_base_url, serve_static_site, serve_built_site)
+
 ROOT = Path(__file__).resolve().parents[1]
 CHROME = next((
     Path(value) for value in (
@@ -41,26 +43,17 @@ def dist():
 
 
 @pytest.fixture(scope="module")
-def site(dist):
-    if sync_playwright is None or CHROME is None:
-        pytest.skip("계약 CI는 정적 검증, Chrome이 있는 브라우저 환경에서 동작 검증")
-    class QuietHandler(http.server.SimpleHTTPRequestHandler):
-        def __init__(self, *args, **kwargs):
-            super().__init__(*args, directory=str(dist), **kwargs)
-        def log_message(self, *args):
-            pass
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), QuietHandler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    try:
+def site(request):
+    if sync_playwright is None or not CHROME or not Path(CHROME).is_file():
+        pytest.skip("Playwright/Chrome unavailable")
+    directory = None if configured_base_url() is not None else request.getfixturevalue("dist")
+    with serve_static_site(directory) as site_url:
         with sync_playwright() as pw:
             browser = pw.chromium.launch(headless=True, executable_path=str(CHROME))
             try:
-                yield browser, f"http://127.0.0.1:{server.server_port}/"
+                yield browser, site_url
             finally:
                 browser.close()
-    finally:
-        server.shutdown()
-        server.server_close()
 
 
 def open_page(site, name, width=1440, height=900, javascript=True):

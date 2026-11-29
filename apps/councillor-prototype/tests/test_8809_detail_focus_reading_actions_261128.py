@@ -17,32 +17,23 @@ try:
 except ImportError:
     sync_playwright = None
 
+from _support.static_server import (configured_base_url, serve_static_site, serve_built_site)
+
 ROOT = Path(__file__).resolve().parents[1]
 CHROME = next((p for p in (os.environ.get("B61_CHROME_PATH"),
     r"C:\Program Files\Google\Chrome\Application\chrome.exe") if p and Path(p).is_file()), None)
 
 @pytest.fixture(scope="module")
 def site():
-    if sync_playwright is None or CHROME is None:
+    if sync_playwright is None or not CHROME or not Path(CHROME).is_file():
         pytest.skip("Playwright/Chrome unavailable")
-    subprocess.run([sys.executable, str(ROOT / "scripts" / "build-dist")], check=True)
-    class Handler(http.server.SimpleHTTPRequestHandler):
-        def __init__(self, *args, **kwargs):
-            super().__init__(*args, directory=str(ROOT / "dist"), **kwargs)
-        def log_message(self, *args):
-            pass
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    try:
+    with serve_built_site(ROOT) as site_url:
         with sync_playwright() as pw:
-            browser = pw.chromium.launch(headless=True, executable_path=CHROME)
+            browser = pw.chromium.launch(headless=True, executable_path=str(CHROME))
             try:
-                yield browser, f"http://127.0.0.1:{server.server_port}/activity.html"
+                yield browser, site_url + 'activity.html'
             finally:
                 browser.close()
-    finally:
-        server.shutdown()
-        server.server_close()
 
 
 def open_detail(site, width=1440, theme="light"):
@@ -148,8 +139,14 @@ def test_detail_actions_same_border_rounding_weight_height_and_spacing(site,them
         assert link["decoration"]=="none",state
         assert link["box"]["height"]>=44 and share["box"]["height"]>=44,state
         assert abs(link["box"]["height"]-share["box"]["height"])<=1,state
-        gap=share["box"]["x"]-link["box"]["right"]
-        assert 10 <= gap <=14,(theme,width,gap,state)
+        if width >= 1101:
+            # #9037 puts source and share buttons in the 280px vertical sidebar.
+            assert abs(share["box"]["x"]-link["box"]["x"])<=1,state
+            gap=share["box"]["y"]-link["box"]["bottom"]
+            assert 8 <= gap <=24,(theme,width,gap,state)
+        else:
+            gap=share["box"]["x"]-link["box"]["right"]
+            assert 10 <= gap <=14,(theme,width,gap,state)
         assert state["overflow"]<=0,state
     finally:
         page.close()

@@ -62,7 +62,8 @@ STATEFUL_GLOBALS = {
     ("document_convert_routes.py", "_BACKGROUND_RUNS"),
     ("identity_cache_metrics.py", "_counts"),
     ("identity_cache_metrics.py", "_rpc_counts"),
-    # #9053: the 60 s connector-grade memory, deliberately per worker.
+    # #9053: the 60 s connector-grade memory, deliberately per worker (a stale
+    # answer only lasts one minute and no cross-worker write is added for it).
     ("member_grade_access.py", "_PC_TOOL_LIMITS_CACHE"),
     ("ops_pc_self_heal.py", "_reports"),
     ("owner_model_preview_routes.py", "_ROSTER_CACHE"),

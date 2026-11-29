@@ -17,8 +17,10 @@
   color: var(--danger);
 }
 
-.util-excel-status[data-tone="busy"] {
-  color: var(--muted);
+.util-excel-file-picker {
+  display: flex;
+  align-items: center;
+  cursor: pointer;
 }
 
 .util-excel-note {

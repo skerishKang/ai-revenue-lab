@@ -17,4 +17,4 @@ NONE = "none"
 HIDDEN = "hidden"
 ROLE_STATUS = 'role="status"'
 ARIA_LIVE = 'aria-live="polite"'
-HIDDEN_RULE = ".feedback-notice[hidden] { display: none !important; }"
+HIDDEN_RULE = ".feedback-notice[hidden] { display: none; }"

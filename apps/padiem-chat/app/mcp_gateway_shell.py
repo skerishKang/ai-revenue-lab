@@ -10,6 +10,7 @@ import asyncio
 import base64
 import hashlib
 import json
+import logging
 import re
 import time
 from collections.abc import Mapping
@@ -50,11 +51,35 @@ PC_SHELL_READ_MAX_BYTES = 65_536
 PC_SHELL_POLL_SECONDS = 0.5
 _DISPATCH_ID = re.compile(r"dsp_[0-9a-f]{32}\Z")
 _OUTPUT_HANDLE = re.compile(r"[0-9a-f]{64}\Z")
+_LOGGER = logging.getLogger("padiem_chat.request")
+
+
+def _exception_name(exc) -> str:
+    """One closed token naming the exception class, never its message."""
+    name = exc.__class__.__name__
+    return name if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", name) else "Exception"
+
+
+def _log_store_failure(status: str, exc, started: float) -> None:
+    """One line for a swallowed store/reader exception, in the dispatch style.
+
+    The class name and elapsed time only: never the exception message, file
+    content or any token-bearing value.
+    """
+    _LOGGER.warning(json.dumps(
+        {"event": "mcp_operation", "status": status, "stage": "mcp_gateway_shell",
+         "exception": _exception_name(exc),
+         "elapsed_ms": int((time.monotonic() - started) * 1000)},
+        separators=(",", ":")))
 _NOW = time.monotonic
 
+PC_DEVICE_DESCRIPTION = (
+    "대상 PC입니다. pc_devices가 알려 준 표시 이름이나 id6를 씁니다. 비우면 연결의 기본 PC를 씁니다. "
+    "다른 PC는 SSH가 아니라 이 device 인자로 고릅니다. 목록은 pc_devices."
+)
 PC_SHELL_DEVICE_PROPERTY = {
     "type": "string", "maxLength": 128,
-    "description": "대상 PC입니다. pc_devices가 알려 준 표시 이름이나 id6를 씁니다. 비우면 연결의 기본 PC를 씁니다.",
+    "description": PC_DEVICE_DESCRIPTION,
 }
 PC_SHELL_MODES = ("system", "user")
 PC_SHELL_MODE_PROPERTY = {
@@ -429,6 +454,7 @@ async def _read_original(request, *, uid, dispatch, run_row):
     reader = getattr(store, "read_oracle_mesh_original", None)
     if not callable(reader):
         return None
+    started = time.monotonic()
     try:
         conversation_id = validate_conversation_id(run_row.get("conversation_id"))
         if not conversation_id:
@@ -439,7 +465,8 @@ async def _read_original(request, *, uid, dispatch, run_row):
         )
         stored = await reader(user_id=uid, dispatch_id=dispatch["dispatch_id"],
                               conversation_id=conversation_id, message_id=message_id)
-    except Exception:
+    except Exception as exc:
+        _log_store_failure("pc_output_unavailable", exc, started)
         return None
     if not isinstance(stored, tuple) or len(stored) != 2:
         return None
@@ -517,13 +544,15 @@ async def _output_reference(request, *, identity, subject_id, dispatch, private,
     writer = getattr(store, "store_pc_output", None)
     if not callable(writer):
         return None
+    started = time.monotonic()
     try:
         ref = await writer(
             user_id=uid, subject_id=subject_id, run_id=run_id,
             device_id=private["device_id"], dispatch_id=dispatch["dispatch_id"],
             source="mcp_shell", content=output,
         )
-    except Exception:
+    except Exception as exc:
+        _log_store_failure("pc_output_unavailable", exc, started)
         return None
     if (not isinstance(ref, dict) or not _OUTPUT_HANDLE.fullmatch(str(ref.get("handle", "")))
             or type(ref.get("size")) is not int or ref["size"] < 0):

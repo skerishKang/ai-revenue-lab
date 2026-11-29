@@ -1,4 +1,4 @@
-#chatPcSessionPanel[hidden] { display: none !important; }
+#chatPcSessionPanel[hidden] { display: none; }
 #chatPcSessionPanel { display: grid; gap: 16px; width: min(100%, 820px); margin: 16px auto; }
 .pc-session-card { padding: 18px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); color: var(--text); font-size: 14px; }
 .pc-session-card h3 { margin: 0 0 10px; font-size: 1rem; }

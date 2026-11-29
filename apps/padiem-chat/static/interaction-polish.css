@@ -9,7 +9,7 @@
 
 .composer[data-interaction-phase]:not([data-interaction-phase="idle"]) {
   border-color: color-mix(in srgb, var(--accent) 46%, var(--line));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 10%, transparent), var(--shadow-soft, 0 8px 30px rgba(0,0,0,.08));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 10%, transparent), var(--shadow-soft, var(--interaction-polish-soft-shadow));
 }
 
 .composer[data-interaction-phase="attachment_loading"] .tool-button,
@@ -40,11 +40,11 @@
   align-items: center;
   justify-content: center;
   transform: translateX(-50%);
-  border: 1px solid rgba(45, 69, 87, .18);
+  border: 1px solid var(--interaction-polish-jump-edge);
   border-radius: var(--radius-circle);
   background: var(--surface-veil-haze);
-  color: #25333e;
-  box-shadow: 0 8px 22px rgba(28, 38, 49, .16), inset 0 1px 0 rgba(255, 255, 255, .82);
+  color: var(--interaction-polish-jump-ink);
+  box-shadow: var(--interaction-polish-jump-shadow);
   backdrop-filter: blur(16px) saturate(106%);
   -webkit-backdrop-filter: blur(16px) saturate(106%);
   font-size: 17px;
@@ -58,11 +58,11 @@
 }
 
 .conversation-jump:hover {
-  background: rgba(255, 255, 255, .92);
+  background: var(--interaction-polish-jump-hover-bg);
 }
 
 .conversation-jump:focus-visible {
-  outline: 3px solid rgba(79, 134, 173, .55);
+  outline: 3px solid var(--interaction-polish-jump-focus-edge);
   outline-offset: 2px;
 }
 

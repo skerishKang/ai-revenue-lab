@@ -1074,6 +1074,44 @@
   --credential-slots-tail-text: #33455f;
   --credential-slots-dim-text: #9aa9bb;
   --credential-slots-error-code-text: #9b4a50;
+  /* #7811 token-family --admin-model-ext sha256=2ffee9afe6c8628115859a2336b611942c08e0fd74b959b222abd049c0c2f462 */
+  /* #7811 model management write tabs: preserve the original pinned palette in all themes. */
+  --admin-model-ext-tabs-bg: #eef3fa;
+  --admin-model-ext-tabs-edge: 1px solid #e2e9f3;
+  --admin-model-ext-tab-text: #5c7188;
+  --admin-model-ext-tab-hover-bg: #e2eaf6;
+  --admin-model-ext-tab-hover-text: #2f4b6d;
+  --admin-model-ext-tab-selected-text: #1d2d45;
+  --admin-model-ext-tab-selected-shadow: 0 2px 8px #243f6714;
+  --admin-model-ext-tab-focus-ring: 2px solid #3976d7;
+  --admin-model-ext-subhead-text: #465c76;
+  --admin-model-ext-form-label-text: #73849b;
+  --admin-model-ext-field-edge: 1px solid #dee5ef;
+  --admin-model-ext-field-bg: #fff;
+  --admin-model-ext-field-text: #243b59;
+  --admin-model-ext-field-focus-edge: #8cabec;
+  --admin-model-ext-field-focus-shadow: 0 0 0 3px #eaf0ff;
+  --admin-model-ext-scroll-edge: 1px solid #e8edf4;
+  --admin-model-ext-status-text: #7d8ea3;
+  --admin-model-ext-status-good-text: #1d936e;
+  --admin-model-ext-status-warn-text: #b8731b;
+  --admin-model-ext-status-bad-text: #bb4f55;
+  --admin-model-ext-value-text: #8e9bad;
+  /* #7811 token-family --history sha256=a6e97d048ea5fea776125fac986ec3a2ed6bee6ecaa500a28a0b5702de596a6c */
+  /* #7811 sidebar / history and authentication status fixed colors; fallback is exempt. */
+  --history-account-name-ink: #5f6368;
+  --history-sidebar-muted-ink: #8a8f98;
+  --history-delete-hover-surface: rgba(255, 255, 255, 0.08);
+  --history-delete-hover-ink: #f0c0c0;
+  --history-neutral-field-edge: 1px solid rgba(127, 127, 127, 0.3);
+  --history-auth-panel-shadow: 0 24px 80px rgba(0, 0, 0, 0.28);
+  --history-auth-secondary-edge: 1px solid rgba(127, 127, 127, 0.28);
+  --history-auth-divider-edge: 1px solid rgba(127, 127, 127, 0.2);
+  --history-auth-status-success-ink: #067647;
+  --history-auth-error-ink: #b42318;
+  --history-skeleton-shimmer: linear-gradient(90deg, rgba(255, 255, 255, .10) 25%, rgba(255, 255, 255, .22) 45%, rgba(255, 255, 255, .10) 65%);
+  --history-rename-invalid-edge: #b3261e;
+  --history-actions-popup-shadow: 0 10px 26px rgba(13, 21, 28, .18);
   /* #7811 token-family --admin-models sha256=cd95f1204d7182cfee4620a9bc440d343caf90eb73f1b8aadedf8586114eb642 */
   --admin-models--focus: 3px solid #77a7ff;
   --admin-models-side-bg: #fff;
@@ -1336,6 +1374,40 @@
   --shared-six-panel-frame-narrow-edge: rgba(255, 255, 255, .58);
   /* #7811 token-family --glass-portrait sha256=cde5dcf0ef2e53ce5626830e8a25e28035899b8a364b792e674018138f447990 */
   --glass-portrait-answer-action-ink: #53606c;
+  /* #7811 mode-presentation.css(261129): pill·패널 그림자·상태 배지·사용자 키
+     입력칸·저장·위험 글자. 값은 치환 전 사용처 리터럴 그대로이고 :root에만
+     둔다 — 다른 부품(--control-wash-* 등)과 같은 값이라도 빌려 쓰지 않고
+     이 시트의 전용 토큰으로만 읽는다. :root만 둔다. */
+  /* #7811 token-family --mode-presentation sha256=e70a641036031883e8e5c0e757f1417b329b07a8dbd6a2a22515914ff6c6bf8d */
+  --mode-presentation-pill-bg: rgba(255, 255, 255, .68);
+  --mode-presentation-panel-shadow: 0 20px 60px rgba(0, 0, 0, .18);
+  --mode-presentation-state-neutral-bg: rgba(127, 127, 127, .12);
+  --mode-presentation-state-available-bg: rgba(79, 134, 173, .14);
+  --mode-presentation-state-muted-bg: rgba(127, 127, 127, .08);
+  --mode-presentation-option-hover-shadow: 0 4px 12px rgba(0, 0, 0, .08);
+  --mode-presentation-credential-bg: rgba(127, 127, 127, .06);
+  --mode-presentation-field-bg: rgba(255, 255, 255, .8);
+  --mode-presentation-save-ink: #fff;
+  --mode-presentation-danger-ink: #b3261e;
+  /* #7811 interaction-polish.css(261129): composer 진행 그림자 폴백과 최신
+     메시지 점프 단추의 테두리·잉크·그림자·호버·포커스. 값은 치환 전 사용처
+     리터럴 그대로이고 :root에만 둔다. --shadow-soft는 앱 어디에도 정의되지
+     않아 폴백이 항상 선택되므로, 그 폴백 자리를 이 시트 전용 토큰으로 둔다. */
+  /* #7811 token-family --interaction-polish sha256=54050fa4f71d64168452f0d03d56f68b0970012acf459f81e1bc9e02c026282d */
+  --interaction-polish-soft-shadow: 0 8px 30px rgba(0,0,0,.08);
+  --interaction-polish-jump-edge: rgba(45, 69, 87, .18);
+  --interaction-polish-jump-ink: #25333e;
+  --interaction-polish-jump-shadow: 0 8px 22px rgba(28, 38, 49, .16), inset 0 1px 0 rgba(255, 255, 255, .82);
+  --interaction-polish-jump-hover-bg: rgba(255, 255, 255, .92);
+  --interaction-polish-jump-focus-edge: rgba(79, 134, 173, .55);
+  /* #7811 sidebar-section-polish.css(261129): 프로젝트·히스토리 행과 섹션
+     토글의 흰 베일 스케일. 값은 치환 전 사용처 리터럴 그대로이고 :root에만
+     둔다. */
+  /* #7811 token-family --sidebar-section-polish sha256=ff22687a507305b7f1c0559baf5ef499ba01e42d10e314960cee2c181846bb8b */
+  --sidebar-section-polish-row-bg: rgba(255, 255, 255, .10);
+  --sidebar-section-polish-row-hover-bg: rgba(255, 255, 255, .16);
+  --sidebar-section-polish-row-current-bg: rgba(255, 255, 255, .20);
+  --sidebar-section-polish-toggle-hover-bg: rgba(255,255,255,.12);
 }
 
 /* ---- 테마별 값 ---- */

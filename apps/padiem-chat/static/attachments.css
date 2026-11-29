@@ -15,10 +15,10 @@
  * reserved until mounted. Search controls are model-selected and no longer
  * occupy a placeholder or change the composer geometry. */
 #composerForm .composer-tools .model-pill {
-  /* padiem-first-use.css owns `.model-pill { display: none !important; }`,
-     and the tier control is installed a frame before its own stylesheet is
-     applied. The pill keeps its slot through both. */
-  display: inline-flex !important;
+  /* padiem-first-use.css owns `.model-pill { display: none; }`, and the tier
+     control is installed a frame before its own stylesheet is applied. This
+     selector out-specifies that rule, so the pill keeps its slot through both. */
+  display: inline-flex;
   visibility: hidden;
   /* Keep the first-screen tier slot stable until the model selector is ready. */
   width: 116px;

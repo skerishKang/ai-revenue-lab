@@ -18,6 +18,8 @@ except ModuleNotFoundError:  # pragma: no cover
 
 pytestmark = pytest.mark.skipif(sync_playwright is None, reason="playwright is not installed")
 
+from _support.static_server import (configured_base_url, serve_static_site, serve_built_site)
+
 ROOT = Path(__file__).resolve().parents[1]
 CHROME = next(
     (
@@ -33,21 +35,8 @@ CHROME = next(
 FAIL_GUIDE = "급한 일은 의원실 전화(062-613-5133)·이메일로 연락해 주세요"
 
 
-class StaticHandler(http.server.SimpleHTTPRequestHandler):
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, directory=str(BUILD_DIR), **kwargs)
-
-    def guess_type(self, path):
-        value = super().guess_type(path)
-        return "text/html; charset=utf-8" if path.endswith(".html") else value
-
-    def log_message(self, *_args):
-        pass
 
 
-class StaticServer(http.server.ThreadingHTTPServer):
-    request_queue_size = 256
-    daemon_threads = True
 
 
 BUILD_DIR = None
@@ -68,16 +57,11 @@ def build_dir(tmp_path_factory):
 
 
 @pytest.fixture(scope="module")
-def base_url(build_dir):
-    global BUILD_DIR
-    BUILD_DIR = build_dir
-    server = StaticServer(("127.0.0.1", 0), StaticHandler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    yield f"http://127.0.0.1:{server.server_port}/"
-    server.shutdown()
-    thread.join(timeout=5)
-    server.server_close()
+def base_url(request):
+    # The override must not build or start a local server.
+    directory = None if configured_base_url() is not None else request.getfixturevalue("build_dir")
+    with serve_static_site(directory) as site_url:
+        yield site_url
 
 
 @pytest.fixture(scope="module")

@@ -15,32 +15,23 @@ except ModuleNotFoundError:
 
 pytestmark = pytest.mark.skipif(sync_playwright is None, reason="playwright is not installed")
 
+from _support.static_server import (configured_base_url, serve_static_site, serve_built_site)
+
 ROOT = Path(__file__).resolve().parents[1]
 CHROME = os.environ.get("B61_CHROME_PATH", r"C:\Program Files\Google\Chrome\Application\chrome.exe")
 
 
 @pytest.fixture(scope="module")
-def site(tmp_path_factory):
-    if not Path(CHROME).is_file():
-        pytest.skip("Chrome unavailable")
-    out = tmp_path_factory.mktemp("8817-dist")
-    subprocess.run([sys.executable, "scripts/build-dist", "--out", str(out)],
-                   cwd=ROOT, check=True)
-    class Handler(http.server.SimpleHTTPRequestHandler):
-        def __init__(self, *args, **kwargs):
-            super().__init__(*args, directory=str(out), **kwargs)
-        def log_message(self, *_args):
-            pass
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    with sync_playwright() as pw:
-        browser = pw.chromium.launch(headless=True, executable_path=CHROME)
-        try:
-            yield browser, f"http://127.0.0.1:{server.server_port}/"
-        finally:
-            browser.close()
-            server.shutdown()
-            server.server_close()
+def site():
+    if sync_playwright is None or not CHROME or not Path(CHROME).is_file():
+        pytest.skip("Playwright/Chrome unavailable")
+    with serve_built_site(ROOT) as site_url:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(headless=True, executable_path=str(CHROME))
+            try:
+                yield browser, site_url
+            finally:
+                browser.close()
 
 
 def open_feedback(site, width=390, theme="light", capture=None):
