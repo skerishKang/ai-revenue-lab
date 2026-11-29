@@ -25,7 +25,7 @@ from .native_calendar_adapter import NativeCalendarAdapterError
 from .chat_connector_tools import GOOGLE_CALENDAR_CONNECT_NOTE, google_calendar_named, calendar_read_reachable, CALENDAR_READ_TOOL_NAME, CONNECTOR_UNAVAILABLE_NOTE, google_connector_intent, google_connector_turn_for_text, is_connector_tool_name
 from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
 from .b14_client import B14Client, ChatRuntimeError
-from .byok_client import CustomProviderError, complete_owner_custom
+from .byok_client import CustomProviderError, complete_request_custom
 from .byok_credentials import CustomProviderSelectionError
 from .chat_pc_note import PC_TOOLS_ABSENT_NOTE, PC_TOOLS_CONNECTED_NOTE, PC_TOOLS_PRESENT_NOTE, pc_note_applies, pc_turn_note
 from .chat_stream_timing import ChatStreamTiming
@@ -530,8 +530,8 @@ async def _complete_custom_chat(
     conversation_id: str | None = None,
 ) -> dict[str, Any]:
     """Route an owner's key directly to the explicitly selected provider."""
-    return await complete_owner_custom(
-        request.app.state,
+    return await complete_request_custom(
+        request,
         uid=uid,
         selection=selection,
         messages=messages,
