@@ -11,9 +11,10 @@ from types import SimpleNamespace
 
 import pytest
 
+from padiem_ai_core.pc_gateway import PC_JOBS_RECENT_PAGE_SIZE
+
 from app.mcp_gateway_shell import (
     PC_JOBS_RECENT_DEFAULT_LIMIT,
-    PC_JOBS_RECENT_HARD_LIMIT,
     PC_JOBS_RECENT_MAX_LIMIT,
     PC_JOBS_RECENT_TOOL_NAME,
     PC_SHELL_TOOL_NAMES,
@@ -86,7 +87,7 @@ def _run(reader, owns, arguments=None):
 def test_tool_is_a_shell_tool_with_closed_arguments():
     assert PC_JOBS_RECENT_TOOL_NAME in PC_SHELL_TOOL_NAMES
     assert PC_JOBS_RECENT_DEFAULT_LIMIT == 10 and PC_JOBS_RECENT_MAX_LIMIT == 20
-    assert PC_JOBS_RECENT_HARD_LIMIT == 200
+    assert PC_JOBS_RECENT_PAGE_SIZE == 200
     assert normalize_pc_jobs_recent_arguments({}) == {"limit": 10}
     assert normalize_pc_jobs_recent_arguments({"device": DEVICE, "limit": 3}) == {"limit": 3}
     assert validate_shell_tool_arguments(PC_JOBS_RECENT_TOOL_NAME, {"limit": 20})
@@ -103,6 +104,10 @@ def test_tool_is_a_shell_tool_with_closed_arguments():
     {"limit": 2.0},
     {"device": 5},
     {"cwd": "C:/"},
+    {"cursor": "broken"},
+    {"cursor": "A" * 54},
+    {"cursor": "A" * 2000},
+    {"cursor": None},
     ["limit"],
 ])
 def test_closed_arguments_refuse_everything_else(arguments):
@@ -199,7 +204,7 @@ def test_admin_keeps_the_requested_count_up_to_the_queue_bound(monkeypatch):
     # 기술 상한(200)은 관리자에게도 그대로 남는다 — 한 번의 읽기 크기 보호.
     reader = _Reader(rows)
     assert len(_run(reader, owns, {"limit": 500})["jobs"]) == 150
-    assert reader.calls[0]["limit"] == PC_JOBS_RECENT_HARD_LIMIT
+    assert reader.calls[0]["limit"] == PC_JOBS_RECENT_PAGE_SIZE
 
 
 def test_admin_lookup_failure_falls_back_to_the_member_cap(monkeypatch):
@@ -258,3 +263,71 @@ def test_non_list_queue_answer_is_unavailable():
             return {"unexpected": True}
 
     assert _run(_Odd(), _Owns([]))["status"] == "unavailable"
+
+
+def test_admin_cursor_resumes_after_last_visited_queue_row(monkeypatch):
+    async def admin(*, user_id):
+        return True
+
+    monkeypatch.setattr("app.platform_admin_authority.platform_authority_for",
+                        lambda request: SimpleNamespace(is_global_model_admin=admin))
+
+    class Paged(_Reader):
+        async def page_recent_pc_command_dispatches(self, *, user_id, device_id, before, limit):
+            assert (user_id, device_id) == (USER, DEVICE)
+            matching = [row for row in self.rows if before is None or row["admission_id"] < before]
+            return {"rows": matching[:limit], "has_more": len(matching) > limit}
+
+    reader = Paged([_row(n, admission_id=n) for n in range(9, 0, -1)])
+    owns = _Owns({_job(9), _job(6), _job(4), _job(3), _job(1)})
+    first = _run(reader, owns, {"limit": 2})
+    assert [job["job_id"] for job in first["jobs"]] == [_job(9), _job(6)]
+    assert first["eof"] is False
+    args = normalize_pc_jobs_recent_arguments({"limit": 2, "cursor": first["next_cursor"]})
+    assert args["cursor"] == first["next_cursor"]
+    second = _run(reader, owns, args)
+    assert [job["job_id"] for job in second["jobs"]] == [_job(4), _job(3)]
+    assert second["eof"] is False and first["next_cursor"] != second["next_cursor"]
+    last = _run(reader, owns, {"limit": 2, "cursor": second["next_cursor"]})
+    assert [job["job_id"] for job in last["jobs"]] == [_job(1)]
+    assert last["eof"] is True and last["next_cursor"] is None
+
+    sparse = _Owns({_job(1)})
+    page = _run(reader, sparse, {"limit": 2})
+    assert page["jobs"] == [] and page["eof"] is False
+    page = _run(reader, sparse, {"limit": 2, "cursor": page["next_cursor"]})
+    assert page["jobs"] == [] and page["eof"] is False
+    page = _run(reader, sparse, {"limit": 2, "cursor": page["next_cursor"]})
+    assert [row["job_id"] for row in page["jobs"]] == [_job(1)]
+    assert page["eof"] and page["next_cursor"] is None
+
+
+@pytest.mark.parametrize("field", ["user_id", "device_id", "token_id"])
+def test_another_scope_cannot_reuse_the_recent_cursor(monkeypatch, field):
+    from app.pc_jobs_cursor import encode_recent_jobs_cursor
+
+    async def admin(*, user_id):
+        return True
+
+    monkeypatch.setattr("app.platform_admin_authority.platform_authority_for",
+                        lambda request: SimpleNamespace(is_global_model_admin=admin))
+
+    class Paged(_Reader):
+        async def page_recent_pc_command_dispatches(self, **kwargs):
+            pytest.fail("a foreign cursor must never reach the queue")
+
+    request = _request(Paged(), _Owns([]))
+    denied = asyncio.run(execute_pc_jobs_recent(
+        request, identity={**IDENTITY, field: "different"},
+        arguments={"cursor": encode_recent_jobs_cursor(3, IDENTITY)},
+    ))
+    assert denied["status"] == "denied" and denied["code"] == "pc_jobs_cursor_invalid"
+
+
+def test_uncertain_grade_cannot_use_admin_cursor():
+    from app.pc_jobs_cursor import encode_recent_jobs_cursor
+
+    reader = _Reader([])
+    denied = _run(reader, _Owns([]), {"cursor": encode_recent_jobs_cursor(3, IDENTITY)})
+    assert denied["status"] == "denied" and denied["code"] == "pc_jobs_cursor_admin_required"
+    assert not reader.calls
