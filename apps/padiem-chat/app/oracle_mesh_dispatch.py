@@ -9,6 +9,7 @@ from typing import Any
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from padiem_ai_core.pc_device_identity import is_pc_device_id
+from padiem_ai_core.pc_helper_attempt import shell_retry_receipt_matches
 
 from .auth_routes import current_user_id
 from .claw_connector_enrollment_routes import _verified_owner_request
@@ -573,12 +574,10 @@ async def dispatch_oracle_mesh_command_intent(
         return _error(409, "oracle_mesh_dispatch_refused")
     except Exception:
         return _error(503, "oracle_mesh_dispatch_unavailable")
-    if shell_retry_fingerprint is not None and (
-        dispatch.get("request_fingerprint") != shell_retry_fingerprint
-        or dispatch.get("account_ref") != account_ref
-        or dispatch.get("workspace_ref") != connector_workspace_ref
-        or dispatch.get("device_id") != (target.get("device_id") or target["node_ref"])
-        or dispatch.get("user_mode") != user_mode
+    if shell_retry_fingerprint is not None and not shell_retry_receipt_matches(
+        dispatch, request_fingerprint=shell_retry_fingerprint, account_ref=account_ref,
+        workspace_ref=connector_workspace_ref, device_id=target.get("device_id") or target["node_ref"],
+        user_mode=user_mode,
     ):
         return _error(409, "pc_shell_retry_conflict")
     return _response({
