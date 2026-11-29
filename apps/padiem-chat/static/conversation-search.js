@@ -150,6 +150,26 @@
     }
   }
 
+  // Literal match emphasis: text nodes only, never interpret titles as markup.
+  // A body-only search can also highlight its snippet without inventing words.
+  function appendHighlightedText(node, value, query) {
+    const content = String(value || "");
+    const needle = String(query || "").toLocaleLowerCase();
+    if (!needle) { node.textContent = content; return; }
+    const lower = content.toLocaleLowerCase();
+    let offset = 0;
+    let match = lower.indexOf(needle, offset);
+    while (match !== -1) {
+      if (match > offset) node.appendChild(document.createTextNode(content.slice(offset, match)));
+      const emphasized = document.createElement("strong");
+      emphasized.textContent = content.slice(match, match + needle.length);
+      node.appendChild(emphasized);
+      offset = match + needle.length;
+      match = lower.indexOf(needle, offset);
+    }
+    if (offset < content.length) node.appendChild(document.createTextNode(content.slice(offset)));
+  }
+
   function renderResults(conversations, query) {
     results.replaceChildren();
     if (!conversations.length) {
@@ -165,12 +185,12 @@
       row.dataset.conversationId = conversation.id;
       const title = document.createElement("span");
       title.className = "conversation-search-title";
-      title.textContent = conversation.title;
+      appendHighlightedText(title, conversation.title, query);
       row.appendChild(title);
       if (typeof conversation.snippet === "string" && conversation.snippet) {
         const snippet = document.createElement("span");
         snippet.className = "conversation-search-snippet";
-        snippet.textContent = conversation.snippet;
+        appendHighlightedText(snippet, conversation.snippet, query);
         row.appendChild(snippet);
       }
       row.addEventListener("click", () => openHit(conversation.id));
