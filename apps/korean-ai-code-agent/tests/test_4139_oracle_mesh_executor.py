@@ -864,7 +864,9 @@ class ReadDeadlineRegressionTests(unittest.TestCase):
         class _Binary:
             def read_bytes(self, *, node_ref, file_path, timeout_seconds=60, max_bytes=None):
                 del node_ref, file_path, timeout_seconds, max_bytes
-                return b"\xff\xfe\x00b\x00a\x00d"
+                # A UTF-16LE BOM then an unpaired surrogate: not decodable text
+                # (#30 decodes valid BOM-led UTF-16), not UTF-8, not an image.
+                return b"\xff\xfe\x00\xd8"
 
         executor = OracleMeshExecutor(
             chat_origin="https://chat.padiem.net", channel_secret=SECRET,
@@ -873,7 +875,7 @@ class ReadDeadlineRegressionTests(unittest.TestCase):
         stderr = io.StringIO()
         with contextlib.redirect_stderr(stderr):
             outcome = executor._execute_read(self._dispatch())
-        # #7447: UTF-16 bytes are not a known image and not UTF-8 — the binary
+        # #7447: bytes that are neither text nor a known image — the binary
         # refusal names itself, and the trace never quotes the file bytes.
         self.assertEqual(
             outcome.body, b"PADIEM_PC_FILE_ERROR:binary_not_supported")

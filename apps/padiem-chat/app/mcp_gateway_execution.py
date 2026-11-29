@@ -4,6 +4,7 @@ pc_shell uses the existing Chat oracle_mesh command lane instead of adding a
 model-driven Engine tool; its owner/device/grant checks still run here first.
 """
 from collections.abc import Mapping
+from datetime import datetime, timezone
 import base64
 import json
 import re
@@ -27,6 +28,26 @@ from .pc_work_context import resolve_pc_work_context
 
 
 PC_DEVICES_TOOL_NAME = "pc_devices"
+
+
+def _connector_scope(*, token_id: str) -> dict:
+    """#21: connector conversation scope for ``record_chat_pc_drive_run``.
+
+    One conversation per account, token and UTC day instead of one per tool
+    call. The store reuses or creates it inside the record call.
+    """
+    return {
+        "connector_scope_key": token_id,
+        "connector_day": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
+        "connector_title": "외부 AI PC 작업",
+    }
+
+
+def _connector_record_args(browser_context, *, token_id: str) -> dict:
+    """A call that continues a browser conversation keeps that conversation."""
+    if browser_context:
+        return {"conversation_id": browser_context["conversation_id"]}
+    return {"conversation_id": None, **_connector_scope(token_id=token_id)}
 
 
 # The interactive PC lane is resolved on first use (PEP 562), so importing
@@ -730,7 +751,8 @@ async def execute_mcp_pc_tool(request, principal, tool_name, arguments, *, appro
         label = "외부 AI 도구 요청: " + tool_name
         conversation_id = await store.record_chat_pc_drive_run(user_id=uid, run_id=run_id,
             workspace_id=workspace_id, user_text=label, conversation_id=None,
-            action="pc_files_query", title_prefix="외부 AI PC 작업: ")
+            action="pc_files_query", title_prefix="외부 AI PC 작업: ",
+            **_connector_scope(token_id=token_id))
         # 2026-11-04: the dispatch session is the connector's own Chat login
         # session (product b62) — the ownership-map lanes' identity RPC admits
         # it after the reviewed same-user bridge
@@ -827,8 +849,8 @@ async def execute_mcp_pc_tool(request, principal, tool_name, arguments, *, appro
     label = "외부 AI 도구 요청: " + tool_name
     conversation_id = await store.record_chat_pc_drive_run(user_id=uid, run_id=run_id,
         workspace_id=workspace_id, user_text=label,
-        conversation_id=browser_context["conversation_id"] if browser_context else None,
-        action="pc_browser_query" if browser else "pc_files_query", title_prefix="외부 AI PC 작업: ")
+        action="pc_browser_query" if browser else "pc_files_query", title_prefix="외부 AI PC 작업: ",
+        **_connector_record_args(browser_context, token_id=token_id))
     # #7065: pc_edit is the one tool whose plan is narrower than its scope, so
     # the plan is chosen by the tool that was asked for. Every other tool keeps
     # the scope's plan exactly as before (files_write still stages the three
