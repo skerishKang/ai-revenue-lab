@@ -8,10 +8,8 @@ one PowerShell script that answers it:
   never ends inside a multi-byte Korean character; ``next_offset`` is the
   first byte of the next chunk, and repeating the same request after an
   interruption returns exactly the same range;
-* office/PDF/HWPX files are parsed by the existing reviewed parser child
-  (``kagent.document_parser_child`` -> Core ``document_normalization``), never
-  by a new parser, and the extracted text is sliced by characters. A document
-  larger than the prefix bound is parsed from its leading bytes and says so.
+* office/PDF/HWPX files are supplied to the existing Core parser in blocks.
+  The range is sliced from extracted text after reading the complete source.
 
 Offsets are always server-declared: the caller may name a range, the PC never
 expands it.
@@ -20,6 +18,7 @@ expands it.
 from __future__ import annotations
 
 from typing import Any
+from padiem_ai_core.pc_tool_limits import MEMBER_LIMITS
 from padiem_ai_core.powershell_literal import ps_literal
 
 #: One answer carries at most this many bytes/characters. The Engine sends an
@@ -29,7 +28,7 @@ PC_READ_OFFSET_MAX = 1 << 40
 from .claw_pc_line_read import (
     PC_READ_LINE_MAX_COUNT, PC_READ_LINE_MAX_BYTES, pc_read_line_lines,
 )
-from .claw_pc_document_read import pc_document_lines
+from .claw_pc_document_read import pc_document_lines, pc_office_text_lines
 PC_READ_OFFICE_EXTENSIONS = (".docx", ".xlsx", ".pdf", ".hwpx")
 PC_READ_OFFICE_MEDIA = {
     ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -37,7 +36,6 @@ PC_READ_OFFICE_MEDIA = {
     ".pdf": "application/pdf",
     ".hwpx": "application/hwp+zip",
 }
-PC_READ_OFFICE_PREFIX_BYTES = 16 * 1024 * 1024
 
 
 def pc_read_offset(value: Any) -> int | None:
@@ -92,6 +90,7 @@ def pc_read_chunk_command(
     line_count: int | None = None, page: int | None = None,
     page_count: int | None = None, sheet: str | None = None,
     cell_range: str | None = None,
+    source_max_bytes: int | None = MEMBER_LIMITS.read_max_bytes,
 ) -> str:
     """Build the one range-read script for ``root/relative``.
 
@@ -128,7 +127,7 @@ def pc_read_chunk_command(
     # Fail before building any PC command when an input selector is malformed.
     selector_lines = (pc_document_lines(
         name=file_name, page=page, page_count=page_count,
-        sheet=sheet, cell_range=cell_range,
+        sheet=sheet, cell_range=cell_range, source_max_bytes=source_max_bytes,
     ) if document_mode else None)
     lines = [
         "$ErrorActionPreference='SilentlyContinue'",
@@ -174,7 +173,10 @@ def pc_read_chunk_command(
     elif line_mode:
         lines.extend(pc_read_line_lines())
     elif office:
-        lines.extend(_office_lines(file_name))
+        lines.extend(pc_office_text_lines(
+            name=file_name, media_type=office_media_type(file_name) or "",
+            source_max_bytes=source_max_bytes,
+        ))
     else:
         lines.extend(_text_lines())
     return "\n".join(lines)
@@ -288,50 +290,6 @@ def _text_lines() -> list[str]:
         " | ConvertTo-Json -Compress -Depth 4",
     ]
 
-def _office_lines(file_name: str) -> list[str]:
-    media = office_media_type(file_name) or ""
-    return [
-        "$py=Get-Command python -ErrorAction SilentlyContinue | Select-Object -First 1",
-        "if($py -eq $null){",
-        '  \'{"ok":false,"error":"extractor_unavailable","size_bytes":\' + $size + \'}\'',
-        "  return",
-        "}",
-        "$prefix=[int64]" + str(PC_READ_OFFICE_PREFIX_BYTES),
-        "$len=[int][Math]::Min($size,$prefix)",
-        "$fs=[IO.File]::OpenRead($path)",
-        "$buf=New-Object byte[] $len",
-        "[void]$fs.Read($buf,0,$len)",
-        "$fs.Close()",
-        "$partial=($size -gt $len)",
-        "$envelope=@{name=" + _ps_literal(file_name) + ";media_type="
-        + _ps_literal(media) + ";base64=[Convert]::ToBase64String($buf)}"
-        " | ConvertTo-Json -Compress",
-        "$report=@($envelope | & $py.Source -P -m kagent.document_parser_child 2>$null)",
-        "$parsed=$null",
-        "try { $parsed=(($report -join '') | ConvertFrom-Json) } catch { $parsed=$null }",
-        "if($parsed -eq $null -or $parsed.ok -ne $true -or $parsed.text -isnot [string]){",
-        "  $code=if($parsed -ne $null -and $parsed.code){ ([string]$parsed.code"
-        " -replace '[^a-z0-9_]','') } else { 'read_failed' }",
-        "  if($code.Length -gt 40){ $code=$code.Substring(0,40) }",
-        '  \'{"ok":false,"error":"\' + $code + \'","size_bytes":\' + $size + \'}\'',
-        "  return",
-        "}",
-        "$text=$parsed.text",
-        "$chars=[int64]$text.Length",
-        "if($offset -gt $chars){",
-        '  \'{"ok":false,"error":"offset_out_of_range","size_bytes":\' + $size'
-        ' + \',"text_chars":\' + $chars + \'}\'',
-        "  return",
-        "}",
-        "$take=[int][Math]::Min($length,$chars-$offset)",
-        "$slice=if($take -gt 0){ $text.Substring([int]$offset,$take) } else { '' }",
-        "$next=$offset+$take",
-        "$eof=($next -ge $chars) -and (-not $partial)",
-        "[ordered]@{ok=$true;unit='chars';size_bytes=$size;text_chars=$chars;"
-        "offset=$offset;length_chars=$take;next_offset=$next;eof=$eof;"
-        "partial=$partial;text=$slice} | ConvertTo-Json -Compress -Depth 4",
-    ]
-
 
 __all__ = [
     "PC_READ_CHUNK_MAX_BYTES",
@@ -339,7 +297,6 @@ __all__ = [
     "PC_READ_LINE_MAX_COUNT",
     "PC_READ_OFFICE_EXTENSIONS",
     "PC_READ_OFFICE_MEDIA",
-    "PC_READ_OFFICE_PREFIX_BYTES",
     "PC_READ_OFFSET_MAX",
     "is_office_name",
     "office_media_type",
