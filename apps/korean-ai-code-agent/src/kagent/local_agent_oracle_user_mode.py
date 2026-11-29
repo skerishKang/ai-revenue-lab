@@ -14,9 +14,12 @@ from . import local_agent_mesh_command_phases as phases
 from .local_agent_user_helper_guards import USER_SESSION_UNAVAILABLE
 from .local_agent_session_request import (
     SessionRequestRefused,
+    input_has_parts,
     prepare_session_command,
+    session_input_parts,
     session_transport_failure,
 )
+from .local_agent_user_helper_outcome import parse_session_helper_outcome
 
 
 # The Mesh console relay treats these process stdout bytes as transport activity.
@@ -48,21 +51,20 @@ def run_user_mode_command(
     self = executor
     if self._command_port is None:
         raise channel_refused("command execution is not configured")
-    import json as _json
-    node_ref = dispatch.node_ref
     raw = getattr(dispatch, "command_text", "") or ""
     try:
-        mat = _json.loads(raw)
+        mat = json.loads(raw)
         if not isinstance(mat, dict):
             raise ValueError("not object")
     except Exception:
         return outcome_type(
             termination="not_executed", exit_code=None,
-            body=_json.dumps({"ok": False, "error_code": USER_SESSION_UNAVAILABLE,
+            body=json.dumps({"ok": False, "error_code": USER_SESSION_UNAVAILABLE,
                               "detail": "user mode request unavailable"},
                              ensure_ascii=True).encode("utf-8"),
         )
     status_scope = mat.get("session_scope") if mat.get("shell") == "session" else None
+    has_parts = mat.get("shell") == "session" and input_has_parts(mat)
     if mat.get("shell") == "session":
         if not getattr(self, "_session_enabled", False):
             return self._session_refused("pc_session_unsupported")
@@ -77,6 +79,32 @@ def run_user_mode_command(
                if key not in {"session_input", "session_scope"}}
         mat["command"] = command
     req_id = f"req_{dispatch.dispatch_id.replace('dsp_', '')[:32].ljust(32, '0')}"
+    if has_parts:
+        for part_id, part in session_input_parts(
+            mat["command"], dispatch_id=dispatch.dispatch_id, text=dispatch.session_input_text,
+        ):
+            staged = _run_pipe_client(
+                self, dispatch, material={**mat, "command": part}, req_id=part_id,
+                status_scope=None, additional_cancel_probe=additional_cancel_probe,
+                outcome_type=outcome_type,
+            )
+            if not isinstance(staged, UserModeRun) or staged.termination not in {"exited", "no_exit_code"}:
+                return staged
+            checked = parse_session_helper_outcome(staged.output, staged.material, None, part_id)
+            if checked.termination != "exited" or checked.exit_code != 0:
+                return checked
+            if checked.body.partition(b"\n")[2]:
+                return self._session_refused("pc_session_input_uncertain")
+    return _run_pipe_client(
+        self, dispatch, material=mat, req_id=req_id, status_scope=status_scope,
+        additional_cancel_probe=additional_cancel_probe, outcome_type=outcome_type,
+    )
+
+
+def _run_pipe_client(self, dispatch, *, material, req_id, status_scope,
+                     additional_cancel_probe, outcome_type):
+    mat = material
+    node_ref = dispatch.node_ref
     shell_name = mat.get("shell") if isinstance(mat.get("shell"), str) else "whoami"
     cmd = mat.get("command") if isinstance(mat.get("command"), str) else ""
     cwd = mat.get("cwd") if isinstance(mat.get("cwd"), str) else None
@@ -96,7 +124,7 @@ def run_user_mode_command(
     except Exception:
         return outcome_type(
             termination="not_executed", exit_code=None,
-            body=_json.dumps({"ok": False, "error_code": USER_SESSION_UNAVAILABLE,
+            body=json.dumps({"ok": False, "error_code": USER_SESSION_UNAVAILABLE,
                               "detail": "user mode client unavailable"},
                              ensure_ascii=True).encode("utf-8"),
         )
@@ -130,7 +158,7 @@ def run_user_mode_command(
         handed_over = bool(seen_phases)
         return outcome_type(
             termination="exited", exit_code=1,
-            body=_json.dumps({
+            body=json.dumps({
                 "ok": False,
                 "error_code": session_transport_failure(mat, handed_over=handed_over),
                 "detail": ("요청이 PC에 전달된 뒤 응답을 잃었습니다." if handed_over

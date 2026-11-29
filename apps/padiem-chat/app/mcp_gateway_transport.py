@@ -24,13 +24,13 @@ from .mcp_gateway_shell import (
     pc_shell_properties, pc_shell_read_properties, pc_shell_start_properties,
 )
 from .mcp_gateway_session import (
-    PC_SHELL_INPUT_TOOL_NAME, PC_SHELL_INPUT_PROPERTIES, pc_session_enabled,
+    PC_SHELL_INPUT_TOOL_NAME, pc_session_enabled, session_input_properties,
     session_start_properties, session_read_properties, session_stop_properties,
     validate_pc_session_input_arguments,
 )
 from .mcp_oauth_metadata import authorization_challenge
 from .same_origin_guard import expected_browser_origin
-from padiem_ai_core.pc_tool_limits import MEMBER_LIMITS
+from padiem_ai_core.pc_tool_limits import MEMBER_LIMITS, PcToolLimits
 
 
 MCP_GATEWAY_PATH = "/api/mcp"
@@ -119,7 +119,8 @@ def _browser_tool_definitions():
 def _static_tool_definitions(*, shell_user_mode_enabled: bool = False,
                              session_enabled: bool = False,
                              shell_wait_seconds: int | None = 150,
-                             shell_read_max_bytes: int | None = MEMBER_LIMITS.shell_read_max_bytes):
+                             shell_read_max_bytes: int | None = MEMBER_LIMITS.shell_read_max_bytes,
+                             session_limits: PcToolLimits = MEMBER_LIMITS):
     session_enabled = session_enabled and shell_user_mode_enabled
     start_properties = pc_shell_start_properties(user_mode_enabled=shell_user_mode_enabled)
     read_properties = pc_shell_read_properties(max_read_bytes=shell_read_max_bytes)
@@ -131,9 +132,11 @@ def _static_tool_definitions(*, shell_user_mode_enabled: bool = False,
         stop_properties.update(session_stop_properties())
         session_tools.append(_tool(
             PC_SHELL_INPUT_TOOL_NAME, "PC 프로그램에 입력 보내기",
-            "이 연결에서 시작한 대화형 프로그램에 글자나 키를 보내고 새 출력을 읽습니다. "
-            "입력 결과가 불확실하면 다시 보내기 전에 pc_shell_read로 확인하세요.",
-            PC_SHELL_INPUT_PROPERTIES, mutates=True, required=["job_id"]))
+            "pc_shell_start에서 interactive=true로 시작한 프로그램에 text를 보내고 Enter를 누릅니다. "
+            "enter=false면 글자만 보냅니다. "
+            "program_state는 입력 대기(waiting_input), 실행 중(running), 종료(ended)를 알려 줍니다. "
+            "출력이 더 있거나 입력 결과가 불확실하면 pc_shell_read로 확인하세요.",
+            session_input_properties(session_limits), mutates=True, required=["job_id"]))
     return sorted([
         *_browser_tool_definitions(),
         *session_tools,
@@ -282,19 +285,21 @@ def _pc_shell_user_mode_enabled(request) -> bool:
 
 
 def _visible_tools(request, *, shell_wait_seconds: int | None = 150,
-                   shell_read_max_bytes: int | None = MEMBER_LIMITS.shell_read_max_bytes) -> list:
+                   shell_read_max_bytes: int | None = MEMBER_LIMITS.shell_read_max_bytes,
+                   session_limits: PcToolLimits = MEMBER_LIMITS) -> list:
     if _pc_shell_enabled(request):
         return _static_tool_definitions(
             shell_user_mode_enabled=_pc_shell_user_mode_enabled(request),
             session_enabled=pc_session_enabled(request), shell_wait_seconds=shell_wait_seconds,
-            shell_read_max_bytes=shell_read_max_bytes)
+            shell_read_max_bytes=shell_read_max_bytes, session_limits=session_limits)
     return [tool for tool in _static_tool_definitions(shell_user_mode_enabled=_pc_shell_user_mode_enabled(request)) if tool["name"] not in PC_SHELL_TOOL_NAMES]
 
 
 def validate_tool_arguments(name, arguments, *, user_mode_enabled: bool | None = None,
                             session_enabled: bool | None = None,
                             shell_wait_seconds: int | None = 150,
-                            shell_read_max_bytes: int | None = MEMBER_LIMITS.shell_read_max_bytes):
+                            shell_read_max_bytes: int | None = MEMBER_LIMITS.shell_read_max_bytes,
+                            session_limits: PcToolLimits = MEMBER_LIMITS):
     """Validate our closed string-only schemas, including unknown keys.
 
     This is intentionally not a general JSON Schema interpreter. The registry
@@ -303,7 +308,7 @@ def validate_tool_arguments(name, arguments, *, user_mode_enabled: bool | None =
     """
     if name == PC_SHELL_INPUT_TOOL_NAME:
         return bool(session_enabled and user_mode_enabled
-                    and validate_pc_session_input_arguments(arguments))
+                    and validate_pc_session_input_arguments(arguments, limits=session_limits))
     if isinstance(name, str) and name in PC_SHELL_TOOL_NAMES:
         if not isinstance(arguments, dict):
             return False
@@ -534,13 +539,13 @@ async def mcp_gateway_endpoint(request):
         limits = await verified_pc_tool_limits(request, principal["owner_id"])
         return _result(request_id, {"tools": _visible_tools(
             request, shell_wait_seconds=limits.shell_wait_seconds,
-            shell_read_max_bytes=limits.shell_read_max_bytes)}, version, cacheable=True)
+            shell_read_max_bytes=limits.shell_read_max_bytes, session_limits=limits)}, version, cacheable=True)
     if method == "tools/call":
         name, arguments = params.get("name"), params.get("arguments", {})
         shell_user_mode = _pc_shell_user_mode_enabled(request)
         from .member_grade_access import verified_pc_tool_limits
         limits = await verified_pc_tool_limits(request, principal["owner_id"])
-        if name == PC_SHELL_TOOL_NAME:
+        if name in (PC_SHELL_TOOL_NAME, PC_SHELL_INPUT_TOOL_NAME):
             request.state.mcp_response_deadline = request_started + PC_SHELL_RECEIPT_RESPONSE_SECONDS
         elif limits.shell_wait_seconds is None:
             from padiem_ai_core.pc_gateway import MCP_RESPONSE_WAIT_SECONDS
@@ -577,7 +582,7 @@ async def mcp_gateway_endpoint(request):
                               request_id, data={"code": "tool_not_enabled", "tool": name})
         if not validate_tool_arguments(name, arguments, user_mode_enabled=shell_user_mode,
                                        session_enabled=session_enabled, shell_wait_seconds=shell_wait,
-                                       shell_read_max_bytes=limits.shell_read_max_bytes):
+                                       shell_read_max_bytes=limits.shell_read_max_bytes, session_limits=limits):
             return _error(-32602, "Unknown tool or invalid arguments", request_id)
         call_meta = params.get("_meta", {})
         if not isinstance(call_meta, dict) or (APPROVAL_META_KEY in call_meta and (not isinstance(call_meta[APPROVAL_META_KEY], str) or not re.fullmatch(r"mcpa_[0-9a-f]{32}", call_meta[APPROVAL_META_KEY]))):
