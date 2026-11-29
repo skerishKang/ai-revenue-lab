@@ -26,7 +26,7 @@ from kagent.windows_local_executor import (  # noqa: E402
     WindowsExecutableProfile,
     WindowsSubprocessLocalAgentRuntime,
 )
-from padiem_ai_core import output_store  # noqa: E402
+import padiem_ai_core.output_store as output_store  # noqa: E402
 
 
 pytestmark = pytest.mark.skipif(os.name != "nt", reason="requires a real Windows Job Object")
