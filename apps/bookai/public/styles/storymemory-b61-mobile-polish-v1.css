@@ -237,7 +237,7 @@ body.smr-theme-dark .memory-rail .sheet-close:hover { color: #fffdf8 !important;
   }
   #index .chapter-dots {
     left: 12px !important;
-    right: 12px !important;
+    right: 150px !important;
     width: auto !important;
     max-width: none !important;
     min-height: 44px !important;
