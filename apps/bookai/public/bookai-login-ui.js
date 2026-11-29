@@ -72,9 +72,9 @@
   primary.addEventListener('click',async event=>{
     event.stopImmediatePropagation();event.preventDefault();
     if(!authenticated){
-      /* #8804: 로그인은 bookai.padiem.net 에서만 동작한다. pages.dev 등 다른 주소에서는 그쪽으로 보낸다. */
+      /* #8804: 로그인은 bookai.padiem.net 에서만 동작한다. pages.dev 미리보기 주소에서는 그쪽으로 보낸다. */
       try{sessionStorage.setItem('bookaiLoginStarted','1');}catch(_){}
-      if(location.hostname!=='bookai.padiem.net')location.assign(LOGIN_ORIGIN);
+      if(/(^|\.)pages\.dev$/.test(location.hostname))location.assign(LOGIN_ORIGIN);
       else location.assign('/auth/login');
       return;
     }

@@ -97,7 +97,7 @@ async function enterReader(page){
   assert.equal(shortPosition,'고린도전서 1장 · 2/3쪽','읽기 기록 쪽수 표기');
   await enterReader(page);
   const theme=await page.locator('#srsg-label-theme').innerText();
-  assert.equal(theme,'읽기 화면 테마','읽기 설정 테마 범위');
+  assert.equal(theme,'테마','읽기 설정 테마 범위');
   const pos=await page.evaluate(()=>{
    const r=s=>document.querySelector(s).getBoundingClientRect();
    const body=r('#readerPageBody .verse'),source=r('#readerPageBody>.sm-verified-source-note');
