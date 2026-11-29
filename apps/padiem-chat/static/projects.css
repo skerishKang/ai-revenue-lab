@@ -131,7 +131,9 @@
 }
 
 .project-dialog::backdrop {
-  background: var(--project-dim);
+  background: var(--dialog-dim, var(--project-dim));
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
 }
 
 .project-form {

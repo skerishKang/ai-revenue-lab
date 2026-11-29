@@ -2,23 +2,55 @@ import { createVerifier } from './bookai-auth-verify.mjs';
 import { bookaiSignedHeaders } from './bookai-com2-signature.mjs';
 import { ACCOUNT_DELETE_PATH, deleteBookAIAccount } from './bookai-account-delete.mjs';
 const ORIGIN='https://bookai.padiem.net', AUTH='https://auth.padiem.net', CALLBACK=ORIGIN+'/auth/callback';
-const CLIENT='b61', KID='b61-bookai-6affe050', enc=new TextEncoder(), dec=new TextDecoder();
+const CLIENT='b61', enc=new TextEncoder(), dec=new TextDecoder();
 const b64=b=>btoa(String.fromCharCode(...new Uint8Array(b))).replace(/=/g,'').replace(/\+/g,'-').replace(/\//g,'_');
 const un64=s=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/').padEnd(Math.ceil(s.length/4)*4,'=')),c=>c.charCodeAt(0));
 const random=()=>b64(crypto.getRandomValues(new Uint8Array(32)));
+/* #9024: auth 서버는 client_assertion 의 kid 로 공개키를 고르므로, 고정 kid 대신
+   비밀 JWK 의 공개 부분(x||y 64바이트) SHA-256 앞 16자(대문자) 지문으로 kid 를 고른다. */
+const CLIENT_KIDS={'1C67C8CE532E871B':'b61-bookai-9b409057','A8C6889BC067F7EE':'b61-bookai-6affe050'};
+async function clientKeyFingerprint(jwk){
+ const bytes=new Uint8Array(64);bytes.set(un64(jwk.x),0);bytes.set(un64(jwk.y),32);
+ const digest=new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
+ return Array.from(digest.slice(0,8),b=>b.toString(16).padStart(2,'0')).join('').toUpperCase();
+}
+async function resolveClientKid(jwk,table=CLIENT_KIDS){
+ if(typeof jwk.kid==='string'&&Object.values(table).includes(jwk.kid))return jwk.kid;
+ const kid=table[await clientKeyFingerprint(jwk)];
+ if(!kid)throw Error('unknown_client_key');
+ return kid;
+}
+export {clientKeyFingerprint,resolveClientKid};
 const cookie=(name,value,age,path='/')=>`${name}=${value}; Path=${path}; Max-Age=${age}; HttpOnly; Secure; SameSite=Lax`;
 function cookies(request){const out={};for(const part of (request.headers.get('cookie')||'').split(';')){const i=part.indexOf('=');if(i>0){const k=part.slice(0,i).trim();if(Object.hasOwn(out,k))throw Error('duplicate_cookie');out[k]=part.slice(i+1).trim();}}return out;}
 function keyMaterial(env){const v=env?.BOOKAI_AUTH_CLIENT_PRIVATE_JWK;if(typeof v!=='string'||!v)throw Error('auth_not_configured');return v;}
 async function stateKey(env){const material=await crypto.subtle.digest('SHA-256',enc.encode('bookai-oauth-state-v1\0'+keyMaterial(env)));return crypto.subtle.importKey('raw',material,'AES-GCM',false,['encrypt','decrypt']);}
 async function seal(env,data){const iv=crypto.getRandomValues(new Uint8Array(12));const cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv},await stateKey(env),enc.encode(JSON.stringify(data)));return b64(iv)+'.'+b64(cipher);}
 async function unseal(env,value){const p=(value||'').split('.');if(p.length!==2)throw Error('bad_state');return JSON.parse(dec.decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:un64(p[0])},await stateKey(env),un64(p[1]))));}
-async function assertion(env,now){const jwk=JSON.parse(keyMaterial(env));const key=await crypto.subtle.importKey('jwk',jwk,{name:'ECDSA',namedCurve:'P-256'},false,['sign']);const h=b64(enc.encode(JSON.stringify({alg:'ES256',typ:'JWT',kid:KID})));const b=b64(enc.encode(JSON.stringify({iss:CLIENT,sub:CLIENT,aud:AUTH+'/token',iat:now,exp:now+120,jti:random()})));return h+'.'+b+'.'+b64(await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},key,enc.encode(h+'.'+b)));}
 const noStore={'cache-control':'no-store','referrer-policy':'no-referrer'};
 function reply(body,status=200,headers={}){return Response.json(body,{status,headers:{...noStore,...headers}});}
 function sameOrigin(req){return req.headers.get('origin')===ORIGIN;}
 function withCookies(response,values){for(const v of values)response.headers.append('set-cookie',v);return response;}
-export function createBookAIAuth({fetcher=fetch,clock=()=>Date.now()}={}){
+export function createBookAIAuth({fetcher=fetch,clock=()=>Date.now(),clientKids=CLIENT_KIDS}={}){
  const verify=createVerifier({audience:CLIENT,fetcher,clock});
+ /* kid 계산은 성공 시 인스턴스당 한 번만 하고 캐시한다(매 요청 재계산 없음).
+    실패는 캐시하지 않아 매 요청 catch 로그에 오류 이름이 남는다. */
+ let kidPromise=null;
+ function clientKid(env){
+  if(!kidPromise){
+   kidPromise=(async()=>{const kid=await resolveClientKid(JSON.parse(keyMaterial(env)),clientKids);console.log('bookai_auth_kid',kid);return kid;})();
+   kidPromise.catch(()=>{kidPromise=null;});
+  }
+  return kidPromise;
+ }
+ async function assertion(env,now){
+  const jwk=JSON.parse(keyMaterial(env));
+  const key=await crypto.subtle.importKey('jwk',jwk,{name:'ECDSA',namedCurve:'P-256'},false,['sign']);
+  const kid=await clientKid(env);
+  const h=b64(enc.encode(JSON.stringify({alg:'ES256',typ:'JWT',kid})));
+  const b=b64(enc.encode(JSON.stringify({iss:CLIENT,sub:CLIENT,aud:AUTH+'/token',iat:now,exp:now+120,jti:random()})));
+  return h+'.'+b+'.'+b64(await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},key,enc.encode(h+'.'+b)));
+ }
  async function exchange(env,fields){const now=Math.floor(clock()/1000);const params=new URLSearchParams({client_id:CLIENT,client_assertion_type:'urn:ietf:params:oauth:client-assertion-type:jwt-bearer',client_assertion:await assertion(env,now),...fields});const response=await fetcher(AUTH+'/token',{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:params,redirect:'manual'});if(!response.ok){const error=Error('exchange_failed');error.status=response.status;throw error;}const data=await response.json();if(typeof data.access_token!=='string'||typeof data.refresh_token!=='string')throw Error('invalid_tokens');await verify(data.access_token);return data;}
  async function identity(req){const token=cookies(req).__Host_bookai_session;if(!token)return null;try{return await verify(token);}catch{return null;}}
  function sessionCookies(tokens){return [cookie('__Host_bookai_session',tokens.access_token,900),cookie('__Host_bookai_refresh',tokens.refresh_token,2592000)];}

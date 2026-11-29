@@ -314,7 +314,7 @@
       <section class="memory-focus" id="memoryFocus" aria-live="polite">
         <div class="memory-focus-empty">
           <b>기억 흐름</b>
-          <span>인물·장소를 누르면 언제 나왔는지와 내 메모·AI 질문을 함께 봅니다.</span>
+          <span>인물·장소를 누르면 언제 나왔는지와 내 <span class="memory-flow-joined">메모·AI</span> 질문을 함께 봅니다.</span>
         </div>
       </section>
       <div class="memory-section-label">내 표시</div><div class="annotation-counts"><div class="annotation-stat"><b id="highlightCount">0</b><span>형광펜</span></div><div class="annotation-stat"><b id="underlineCount">0</b><span>밑줄</span></div></div>
@@ -428,18 +428,16 @@
       <div class="curl-hint">페이지 가장자리를 드래그 · 종이 넘김</div>
     </main>
 
-    <aside class="ai-panel" aria-label="AI 도우미 패널">
+    <aside class="ai-panel" aria-label="AI 질문 패널">
       <button type="button" class="panel-rail-tab rail-tab-ai" id="aiRailTab" aria-expanded="false" aria-label="AI 질문 패널 열기"><span>AI 질문</span></button>
-      <div class="ai-folio">R</div><div class="ai-rule-label">읽기 동반자</div><div class="side-head ai-head-compact"><strong class="ai-t-desk">AI 질문</strong><strong class="ai-t-mob">AI 질문</strong><div class="ai-head-actions"><small>읽기 동행</small><button id="aiOverflowBtn" class="ai-overflow-btn" type="button" aria-expanded="true" aria-controls="chatThread" aria-label="보조 정보 접기/펼치기">⋯</button><button class="sheet-close" data-close-sheet type="button" aria-label="패널 닫기">×</button></div></div>
+      <div class="side-head ai-head-compact"><strong class="ai-t-desk">AI 질문</strong><strong class="ai-t-mob">AI 질문</strong><div class="ai-head-actions"><button id="aiOverflowBtn" class="ai-overflow-btn" type="button" aria-expanded="true" aria-controls="chatThread" aria-label="보조 정보 접기/펼치기">⋯</button><button class="sheet-close" data-close-sheet type="button" aria-label="패널 닫기">×</button></div></div>
       <div class="chat-thread" id="chatThread">
         <div class="context-card ai-context-runtime" aria-live="polite"></div>
-        <section class="companion-empty-state" id="companionEmptyState" aria-label="AI 읽기 동행 시작 안내">
-          <div class="companion-empty-kicker">AI 도우미</div>
+        <section class="companion-empty-state" id="companionEmptyState" aria-label="AI 질문 시작 안내">
           <h3>지금 읽는 내용에 대해 물어보세요.</h3>
           <p>지금 읽는 책의 내용과 저장한 기억을 함께 사용해 답합니다.</p>
           <div class="companion-empty-context">
             <span id="aiReadingContext">현재 읽는 범위</span>
-            <span class="context-rule"><span>지금 불러온 확인된 원문·번역만 AI에 보냅니다</span></span>
           </div>
           <div class="quick">
             <button data-q="바울">바울은 누구인가요?</button>
@@ -452,7 +450,7 @@
       </div>
       <div class="ask">
         <div class="selection-context-chip" id="selectionChip"><button class="x" id="clearSelectionContext" type="button" aria-label="선택 문맥 지우기">×</button><span id="selectionChipText"></span><small id="selectionChipMeta"></small></div>
-        <div class="chat-compose"><input id="askInput" aria-label="AI 도우미 질문 입력" placeholder="현재 본문에 대해 물어보세요"/><button class="send-btn" id="sendBtn" aria-label="전송">↑</button></div>
+        <div class="chat-compose"><input id="askInput" aria-label="AI 질문 입력" placeholder="현재 본문에 대해 물어보세요"/><button class="send-btn" id="sendBtn" aria-label="전송">↑</button></div>
         <div class="chat-hint">엔터 전송 · 선택한 본문은 자동으로 함께 전달</div>
       </div>
     </aside>
@@ -1263,7 +1261,7 @@ function bibleVolumeResumeRecord(v){
 }
 function volumeGridLabel(v,testamentLabel){
  const count=VOLUME_CHAPTERS[v]||'';
- return bibleVolumeResumeRecord(v)?'읽던 책 · '+count+'장':count+'장 · '+testamentLabel;
+ return bibleVolumeResumeRecord(v)?count+'장':count+'장 · '+testamentLabel;
 }
 function volumeFocusText(v){
  const count=VOLUME_CHAPTERS[v]||16;
@@ -1344,7 +1342,7 @@ function renderVolumes(testament=activeTestament,{preserve=true}={}){
  list.forEach(v=>{
    const b=document.createElement('button');
    b.type='button';
-   b.className='volume'+(v===target?' on':'');
+   b.className='volume'+(v===target?' on':'')+(Array.from(v).length>=6?' volume-long-name':'');
    b.dataset.volume=v;
    b.dataset.testament=activeTestament;
    const testamentLabel=activeTestament==='old'?'구약':'신약';
@@ -4423,7 +4421,18 @@ function appendAIMessage(title,body,source='현재 본문 · DB 우선',meta={})
  const route=meta.route||'KNOWN_FACT';
  const routeClass=route.toLowerCase().replace('_','-');
  const spoiler=meta.spoilerBlocked?'<span class="spoiler-badge blocked">스포일러 숨김</span>':'<span class="spoiler-badge safe">읽은 범위 내</span>';
- d.innerHTML=`<div class="verified">${escapeHtml(__smRouteLabel(route))}</div><div class="answer-contract"><span class="route-badge route-${escapeHtml(routeClass)}" title="${escapeHtml(route)}">${escapeHtml(__smRouteBadgeKo[route]||route)}</span>${spoiler}</div><h3>${escapeHtml(title)}${meta.liveCompanion?'<span class="ai-persona-chip">AI 읽기 동행</span>':''}</h3><div class="md-body">${storyMemoryRenderCompanionMarkdownV1(body)}</div><div class="source">출처 · ${escapeHtml(source)}<br>${meta.spoilerBlocked?'현재 위치 이후의 claim은 숨김':'현재 읽은 범위까지만 표시'}</div><button type="button" class="save-ai-memory" aria-label="이 답변을 기억에 저장">＋ 기억에 저장</button>`;
+ const live=meta.liveCompanion===true;
+ const bible=typeof __smCurrentReaderKind==='string'&&__smCurrentReaderKind==='bible';
+ let firstRead=false;
+ try{
+   const rc=window.storyMemoryGetReaderContextV1?window.storyMemoryGetReaderContextV1():null;
+   const wk=rc&&rc.current_work_key||'bible-web';
+   firstRead=bible&&window.storyMemoryGetReadingModeV1?.(wk)==='first_read';
+ }catch(_){}
+ const edition=bible?'개역한글(1961)':String(source||'');
+ const heading=live?'':`<h3>${escapeHtml(title)}</h3>`;
+ const preamble=live?'<div class="answer-contract"></div>':`<div class="verified">${escapeHtml(__smRouteLabel(route))}</div><div class="answer-contract"><span class="route-badge route-${escapeHtml(routeClass)}" title="${escapeHtml(route)}">${escapeHtml(__smRouteBadgeKo[route]||route)}</span>${spoiler}</div>`;
+ d.innerHTML=`${preamble}${heading}<div class="md-body">${storyMemoryRenderCompanionMarkdownV1(body)}</div><div class="source">출처 · ${escapeHtml(edition)}${firstRead?'<span class="companion-read-limit">읽은 곳까지만 답합니다</span>':''}</div><button type="button" class="save-ai-memory" aria-label="이 답변을 기억에 저장">＋ 기억에 저장</button>`;
  const save=d.querySelector('.save-ai-memory');
  save.onclick=()=>saveAIResponseToMemory({title,body,source,question:meta.question||'',packet:meta.packet||null,route},save);
  if(meta.needsDisambiguation&&Array.isArray(meta.candidates)){
@@ -4532,7 +4541,7 @@ function setReaderContext(ctx={}){
     aiContext.textContent=__smCurrentReaderLabel;
     ambient.textContent=ch2;
     folioMark.textContent=ch2;
-    contextRule.textContent='지금 선택한 구절과 현재 장만 AI에 보냅니다';
+    if(contextRule)contextRule.textContent='지금 선택한 구절과 현재 장만 AI에 보냅니다';
 
     if(volume==='고린도전서' && chapter===3){
       READER_PAGES=[...BIBLE_DEMO_PAGES];
@@ -4568,7 +4577,7 @@ function setReaderContext(ctx={}){
     aiContext.textContent=book;
     ambient.textContent='기억';
     folioMark.textContent='기억';
-    contextRule.textContent='지금 책의 표시와 기억만 AI에 보냅니다';
+    if(contextRule)contextRule.textContent='지금 책의 표시와 기억만 AI에 보냅니다';
 
     READER_PAGES=[
       `<p class="verse opening-verse"><span class="dropcap">${escapeHtml(book.slice(0,1))}</span>${escapeHtml(book)}의 본문을 현재 이용할 수 없습니다.</p>
@@ -8085,7 +8094,7 @@ window.storyMemoryStaticWorkKeys=STORYMEMORY_STATIC_WORK_KEYS;
 /* B61 #1823 Companion evidence strip / state badges */
 .sm-ev-strip{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:10px 0 6px}
 .sm-ev-cap{font:700 8px var(--sans);letter-spacing:.08em;color:var(--muted)}
-.sm-ev-chip{display:inline-flex;align-items:center;gap:4px;min-height:32px;padding:4px 10px;border-radius:999px;font:600 10px var(--sans);line-height:1.4;border:1px solid rgba(66,53,42,.14);background:#f4eee7;color:#5f554b;cursor:pointer;max-width:180px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sm-ev-chip{display:inline-flex;align-items:center;gap:4px;min-height:44px;padding:7px 10px;border-radius:999px;font:600 13px var(--sans);line-height:1.4;border:1px solid rgba(66,53,42,.14);background:#f4eee7;color:#5f554b;cursor:pointer;max-width:min(240px,100%);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sm-ev-chip .sm-ev-kind{font-size:8px;font-weight:700;letter-spacing:.06em;color:#8a7d70}
 .sm-ev-chip.prior{background:#f0f3f0;color:#4f6a58;border-color:rgba(83,112,91,.18)}
 .sm-ev-chip.user{background:#fff;border-style:dashed;border-color:rgba(139,106,67,.35);color:#8b6a43}
@@ -8093,8 +8102,8 @@ window.storyMemoryStaticWorkKeys=STORYMEMORY_STATIC_WORK_KEYS;
 .sm-ev-more{font:600 9px var(--sans);color:var(--muted);white-space:nowrap}
 .sm-ev-chip:focus-visible{outline:2px solid #b1704e;outline-offset:2px}
 @media(hover:hover){.sm-ev-chip:hover{background:#ece4d9}.sm-ev-chip.prior:hover{background:#e6ece7}.sm-ev-chip.user:hover{background:#faf6f0}.sm-ev-chip.sel:hover{background:#efe8f4}}
-@media(max-width:480px){.sm-ev-chip{min-height:36px;font-size:11px;max-width:150px}.sm-ev-strip{gap:5px}}
-.sm-ev-badge{display:inline-flex;align-items:center;min-height:18px;padding:2px 8px;border-radius:999px;font:700 8px var(--sans);letter-spacing:.05em;border:1px solid rgba(66,53,42,.12)}
+@media(max-width:480px){.sm-ev-chip{min-height:44px;font-size:13px;max-width:210px}.sm-ev-strip{gap:5px}}
+.sm-ev-badge{display:inline-flex;align-items:center;min-height:30px;padding:5px 10px;border-radius:999px;font:700 13px var(--sans);letter-spacing:.05em;border:1px solid rgba(66,53,42,.12)}
 .sm-ev-badge.grounded{background:#edf4ee;color:#53705b;border-color:rgba(83,112,91,.18)}
 .sm-ev-badge.norelevant{background:#f7f1e7;color:#8b6a43;border-color:rgba(139,106,67,.2)}
 .sm-ev-badge.future{background:#fff1e7;color:#a45e38;border-color:rgba(164,94,56,.2)}
@@ -8102,7 +8111,7 @@ window.storyMemoryStaticWorkKeys=STORYMEMORY_STATIC_WORK_KEYS;
 .sm-ev-badge.backend{background:#f2eeee;color:#846565;border-color:rgba(132,101,101,.2)}
 .sm-ev-badge.retryable{background:#edf2f6;color:#536b7d;border-color:rgba(83,107,125,.22);border-style:dashed}
 .sm-ev-retry{display:flex;margin:8px 0 4px}
-.sm-ev-retry button{font:700 10px var(--sans);letter-spacing:.06em;padding:6px 14px;border-radius:999px;border:1px solid rgba(164,94,56,.25);background:#fff1e7;color:#a45e38;cursor:pointer;min-height:32px}
+.sm-ev-retry button{font:700 13px var(--sans);letter-spacing:.02em;padding:9px 16px;border-radius:999px;border:1px solid rgba(164,94,56,.25);background:#fff1e7;color:#834624;cursor:pointer;min-height:44px}
 /* 261106 · 접힘 응답·읽은 범위 밖 참고 한 줄·전송 대기 말풍선 */
 .sm-spoiler-folds{display:flex;flex-direction:column;gap:6px;margin:10px 0 4px}
 .sm-spoiler-fold{display:flex}
@@ -8110,8 +8119,13 @@ window.storyMemoryStaticWorkKeys=STORYMEMORY_STATIC_WORK_KEYS;
 .sm-spoiler-fold-btn:focus-visible{outline:2px solid #b1704e;outline-offset:2px}
 .sm-fold-revealed{margin:6px 0 2px;padding:8px 10px;border-left:2px solid rgba(66,53,42,.2)}
 .sm-outside-note{font:600 10px var(--sans);letter-spacing:.03em;color:#8a7d70;margin:10px 0 4px}
-.msg.ai.sm-pending{opacity:.75}
+.msg.ai.sm-pending{opacity:1}
 .msg.ai.sm-pending::after{content:'…'}
+.msg.ai.sm-pending:has(.sm-pending-cancel)::after{content:none}
+.sm-pending-actions{display:flex;flex-direction:column;align-items:flex-start;gap:8px;max-width:100%}
+.sm-pending-actions>span{display:block;font:400 13px/1.5 var(--sm-body-ko);color:var(--sm-ai-answer-ink);word-break:keep-all;white-space:normal}
+.sm-pending-cancel{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;min-height:44px;min-width:44px;margin:9px 0 0;padding:9px 16px;border:1px solid rgba(164,94,56,.3);border-radius:999px;background:#fff1e7;color:#834624;font:700 13px/1.3 var(--sans);cursor:pointer}
+.sm-pending-cancel:focus-visible{outline:2px solid #b1704e;outline-offset:2px}
 .sm-ev-retry button:focus-visible{outline:2px solid #b1704e;outline-offset:2px}
 .sm-ev-retry button[disabled]{opacity:.55;cursor:default}
 .sm-ev-target{outline:2px solid rgba(177,112,78,.85);outline-offset:3px;background:rgba(177,112,78,.08)}
@@ -8200,7 +8214,7 @@ body.smr-theme-dark .sm-verified-source-note .sm-source-full b{color:#c9956d}
   /* Scope D: empty-state breathing room is kept compact; dismissal logic untouched. */
   .ai-panel .companion-empty-state{min-height:0!important;padding-top:6px!important}
   /* Scope E: status is plain passive text; only real buttons look like buttons. */
-  .ai-panel .companion-empty-context>span{border:0!important;background:transparent!important;padding:0!important;box-shadow:none!important;font-weight:500!important;color:var(--muted)!important;cursor:default!important}
+  .ai-panel .companion-empty-context>span{border:0!important;background:transparent!important;padding:0!important;box-shadow:none!important;font-weight:500!important;color:var(--sm-ai-hint-ink,#635548)!important;cursor:default!important}
   .ai-panel .companion-empty-context>span::before{content:"·";margin-right:6px;color:#b1704e;font-weight:700}
   .ai-panel .quick button{cursor:pointer!important}
   /* Scope F: 16px composer kills iOS focus-zoom; 44px send target; safe-area respected. */
@@ -8563,26 +8577,15 @@ function decorateLive(node,meta,answerText){
     var b=document.createElement('span');
     b.className='sm-ev-badge '+badge.cls;
     b.title=badge.title;
-    b.textContent=badge.text;
+    b.textContent=cls.state==='GROUNDED'?'근거':badge.text;
     contract.append(b);
-    var sp=document.createElement('span');
-    sp.className='spoiler-badge '+(cls.state==='HARD_NO_FUTURE'?'blocked':'safe');
-    sp.textContent=badge.spoiler;
-    contract.append(sp);
-  }
-  if(cls.state!=='GROUNDED'){
-    var srcLine=node.querySelector('.source');
-    if(srcLine){
-      var override=STATE_SOURCE[cls.state];
-      if(override)srcLine.innerHTML='출처 · '+escapeHtml(override)+'<br>읽은 범위를 지나는 내용은 표시하지 않습니다';
-    }
   }
   if(cls.state==='RETRYABLE_FAILURE'||cls.state==='BACKEND_UNAVAILABLE'){
     var retryWrap=document.createElement('div');
     retryWrap.className='sm-ev-retry';
     var rb=document.createElement('button');
     rb.type='button';
-    rb.textContent='다시 시도';
+    rb.textContent='다시 묻기';
     rb.setAttribute('aria-label','같은 질문을 다시 시도합니다');
     rb.onclick=function(){
       if(rb.disabled)return;
@@ -8644,31 +8647,11 @@ function decorateLive(node,meta,answerText){
     /* ev·hasChips 는 위 배지 결정에서 계산됨. The packet is candidate context,
        not proof that every passage grounded this answer. Without an explicit
        answer citation, render no verse chip. */
-    if(!packet){
-      var generalBadge=STATE_BADGE.GENERAL_CHAT;
-      var gbContract=node.querySelector('.answer-contract');
-      if(gbContract){
-        gbContract.innerHTML='';
-        var gb=document.createElement('span');
-        gb.className='sm-ev-badge '+generalBadge.cls;
-        gb.title=generalBadge.title;
-        gb.textContent=generalBadge.text;
-        gbContract.append(gb);
-      }
-      var gbSrc=node.querySelector('.source');
-      if(gbSrc)gbSrc.innerHTML='출처 · 일반 대화 · 본문 근거 미사용<br>북AI 본문 근거를 사용하지 않았습니다';
-      return;
-    }
+    if(!packet)return;
     if(!hasChips)return;
     var strip=document.createElement('div');
     strip.className='sm-ev-strip';
     strip.setAttribute('role','group');
-    if(hasChips){
-      var cap=document.createElement('span');
-      cap.className='sm-ev-cap';
-      cap.textContent='근거';
-      strip.append(cap);
-    }
     if(hasChips){
       ev.chips.forEach(function(c){
         var chip=document.createElement('button');

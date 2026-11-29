@@ -364,6 +364,8 @@ html[data-theme="padiem-glass"] body .app-shell:is([data-state="chat"],[data-sta
   }
 
   html[data-theme="padiem-glass"] .conversation {
+    /* #8954-13: keep the glass panel's rounded top below the 44px menu. */
+    margin-top: 44px;
     border-radius: var(--radius-lg);
     padding-left: 14px;
     padding-right: 14px;
