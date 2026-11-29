@@ -1578,7 +1578,14 @@ def _make_pc_file_handler(*, tool_id: str, op: str, service, request_factory, se
 
 
 #: The closed row vocabulary of one PC search answer (#6460).
-PC_SEARCH_ENGINES = frozenset({"everything", "ripgrep", "select-string", "list"})
+PC_SEARCH_ENGINES = frozenset({"everything", "ripgrep", "select-string", "list", "bounded-stream"})
+PC_SEARCH_STATUSES = frozenset({"running", "completed", "truncated", "cancelled"})
+PC_SEARCH_REASONS = frozenset({
+    "none", "page_full", "page_time_limit", "scan_page_limit", "scan_total_limit",
+    "session_time_limit", "result_limit", "directory_changed", "content_deferred",
+    "cancelled",
+})
+_PC_SEARCH_CURSOR = re.compile(r"[0-9a-f]{32}\Z")
 PC_SEARCH_CONTENT_STATES = frozenset(
     {"matched", "name_only", "deferred", "not_downloaded", "partial"}
 )
@@ -1590,11 +1597,16 @@ PC_SEARCH_INSTALL_HINT = (
 PC_SEARCH_MAX_ROWS = 50
 
 
-def _pc_search_query(arguments) -> tuple[str, str]:
-    """The search text and the folder to search ("" for every approved root)."""
+def _pc_search_query(arguments) -> tuple[str, str, str | None, int | None]:
+    """The search text, the folder ("" for every approved root), and paging.
+
+    ``cursor`` continues an earlier page of the same folder (#8953 4B);
+    ``page_size`` bounds one page. Both are absent on a plain search.
+    """
     if (
         not isinstance(arguments, Mapping)
-        or set(arguments) - {"query", "path"} or "query" not in arguments
+        or set(arguments) - {"query", "path", "cursor", "page_size"}
+        or "query" not in arguments
     ):
         raise ToolHandlerError(
             "pc_search_arguments_invalid", "A search text is required",
@@ -1615,10 +1627,24 @@ def _pc_search_query(arguments) -> tuple[str, str]:
         raise ToolHandlerError(
             "pc_search_arguments_invalid", "A search folder is invalid",
         )
+    cursor = arguments.get("cursor")
+    if cursor is not None and (
+        not isinstance(cursor, str) or not _PC_SEARCH_CURSOR.match(cursor)
+    ):
+        raise ToolHandlerError(
+            "pc_search_arguments_invalid", "A search cursor is invalid",
+        )
+    page_size = arguments.get("page_size")
+    if page_size is not None and (
+        type(page_size) is not int or not 1 <= page_size <= PC_SEARCH_MAX_ROWS
+    ):
+        raise ToolHandlerError(
+            "pc_search_arguments_invalid", "A search page size is invalid",
+        )
     path = path.strip()
     if path in ("", "."):
         path = ""
-    return query.strip(), path
+    return query.strip(), path, cursor, page_size
 
 
 def _pc_search_projection(output: str, *, query: str, mode: str) -> dict[str, Any]:
@@ -1707,6 +1733,23 @@ def _pc_search_projection(output: str, *, query: str, mode: str) -> dict[str, An
         echoed = parsed.get("query")
         query = (echoed if isinstance(echoed, str) and 0 < len(echoed) <= 512
                  and not any(ord(ch) < 32 for ch in echoed) else "")
+    # #8953 4B: a paged PC answer names its own state. A running page carries
+    # next_cursor and continuation_allowed; a finished or cut search does not.
+    status = parsed.get("status")
+    paged = status is not None
+    next_cursor = parsed.get("next_cursor")
+    if paged and (
+        status not in PC_SEARCH_STATUSES
+        or parsed.get("truncation_reason") not in PC_SEARCH_REASONS
+        or not isinstance(parsed.get("has_more"), bool)
+        or not isinstance(parsed.get("continuation_allowed"), bool)
+        or (next_cursor is not None and (
+            not isinstance(next_cursor, str) or not _PC_SEARCH_CURSOR.match(next_cursor)))
+        or parsed.get("continuation_allowed") != (next_cursor is not None)
+    ):
+        raise ToolHandlerError(
+            "pc_search_output_invalid", "PC search paging shape is invalid",
+        )
     result = {
         "ok": True, "query": query, "mode": mode, "engine": engine,
         "office": office,
@@ -1715,10 +1758,16 @@ def _pc_search_projection(output: str, *, query: str, mode: str) -> dict[str, An
         "scan_truncated": parsed.get("scan_truncated") is True,
         # The row or scan cut is the caller's has_more: more matching rows
         # exist on the PC than this bounded answer carried.
-        "has_more": (parsed.get("truncated") is True
-                     or parsed.get("scan_truncated") is True),
+        "has_more": (parsed.get("has_more") is True if paged else (
+            parsed.get("truncated") is True or parsed.get("scan_truncated") is True)),
         "entries": rows,
     }
+    if paged:
+        result["status"] = status
+        result["truncation_reason"] = parsed.get("truncation_reason")
+        result["continuation_allowed"] = parsed.get("continuation_allowed")
+        if next_cursor is not None:
+            result["next_cursor"] = next_cursor
     if mode == "name" and engine == "list":
         # Measured fallback: a full folder walk without Everything. The model
         # may relay this one line; nothing else about the PC changes.
@@ -1750,7 +1799,7 @@ def _make_pc_search_handler(
         resume_dispatch = _pc_files_resume_dispatch(arguments)
         if resume_dispatch is None:
             try:
-                query, search_path = _pc_search_query(arguments)
+                query, search_path, cursor, page_size = _pc_search_query(arguments)
             except ToolHandlerError:
                 print("pc_files_chat_call mode=arguments stage=pc_search_arguments_invalid",
                       flush=True)
@@ -1772,16 +1821,23 @@ def _make_pc_search_handler(
                 raise ToolHandlerError(
                     "pc_files_path_invalid", "A registered relative path is required",
                 )
-            tool_call_ref = _pc_file_call_ref(
-                owner[1], tool_id, search_mode + "\n" + query,
-            )
+            # Each page is its own dispatch: the call ref keys the cursor and
+            # size too, so a retry of one page replays it and the next page is new.
+            call_key = search_mode + "\n" + query
+            payload = {
+                "op": "search", "path": search_path or ".", "query": query,
+                "search_mode": search_mode,
+            }
+            if cursor is not None or page_size is not None:
+                call_key += "\n" + (cursor or "") + "\n" + str(page_size or "")
+                if cursor is not None:
+                    payload["cursor"] = cursor
+                if page_size is not None:
+                    payload["page_size"] = page_size
+            payload["tool_call_ref"] = _pc_file_call_ref(owner[1], tool_id, call_key)
             dispatched = await _signed_files_call(
                 service=service, request_factory=request_factory, secret=secret,
-                owner=owner, mode="dispatch",
-                payload={
-                    "op": "search", "path": search_path or ".", "query": query,
-                    "search_mode": search_mode, "tool_call_ref": tool_call_ref,
-                },
+                owner=owner, mode="dispatch", payload=payload,
             )
             dispatch = dispatched.get("dispatch")
             if (

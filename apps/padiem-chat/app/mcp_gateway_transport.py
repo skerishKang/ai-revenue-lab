@@ -153,10 +153,15 @@ def _static_tool_definitions(*, shell_user_mode_enabled: bool = False,
                   "recursive를 true로 주면 하위 폴더까지 이름을 찾습니다. 이때 최대 2,000개 항목을 훑고 결과는 50건에서 "
                   "끊깁니다(has_more 참), 각 행에는 요청 폴더 기준 상대 경로가 담기고, 숨김·시스템 폴더와 바로가기"
                   "(재분석 지점, 심볼릭 링크)는 따라 들어가지 않습니다. recursive에는 검색어가 필요합니다. "
-                  "먼저 path 없이 pc_list로 등록 폴더와 표시 이름을 확인하세요.",
+                  "먼저 path 없이 pc_list로 등록 폴더와 표시 이름을 확인하세요. recursive 검색의 결과가 더 있으면 "
+                  "응답의 next_cursor를 cursor에 넣고 같은 path로 다시 불러 다음 쪽을 받습니다(한 폴더 기준).",
                   {"path": _PATH, "query": {"type": "string", "minLength": 1},
                    "recursive": {"type": "boolean", "default": False,
                                  "description": "true면 하위 폴더까지 이름을 찾습니다."},
+                   "cursor": {"type": "string", "pattern": "^[0-9a-f]{32}$",
+                              "description": "이전 응답의 next_cursor. recursive 검색에서만 씁니다."},
+                   "page_size": {"type": "integer", "minimum": 1, "maximum": 50,
+                                 "description": "한 쪽의 건수(1~50, 기본 50)."},
                    "job_id": _JOB_ID, "device": _DEVICE},
                   required=[]),
         _tool("pc_read", "파일 읽기",
@@ -312,7 +317,7 @@ def validate_tool_arguments(name, arguments, *, user_mode_enabled: bool | None =
         if name == "pc_list":
             target_keys = {"path", "offset", "depth"}
         elif name == "pc_search":
-            target_keys = {"path", "query", "recursive"}
+            target_keys = {"path", "query", "recursive", "cursor", "page_size"}
         else:
             target_keys = {"path", "offset", "length"}
         if not names:
