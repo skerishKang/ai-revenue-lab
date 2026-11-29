@@ -212,8 +212,8 @@ def _validated_headers(raw: object) -> dict[str, str]:
 def _validated_retired(raw: object, registered: set[str]) -> frozenset[str]:
     if raw is None:
         return frozenset()
-    if not isinstance(raw, list) or len(raw) > 512:
-        raise ModelRegistryError("retired_models must be a bounded list")
+    if not isinstance(raw, list):
+        raise ModelRegistryError("retired_models must be a list")
     retired: set[str] = set()
     for model_id in raw:
         if not isinstance(model_id, str) or not _ID.fullmatch(model_id):
@@ -293,8 +293,6 @@ def merge_overlay(base: dict, overlay: dict) -> dict:
         raise ModelRegistryError("overlay: retired_models must be a list of ids")
     retired = set(base.get("retired_models") or []) | set(overlay_retired)
     retired = [model_id for model_id in dict.fromkeys(retired) if isinstance(model_id, str)]
-    if len(retired) > 512:
-        raise ModelRegistryError("overlay: retired_models too long")
     merged["models"] = [rows[model_id] for model_id in order if model_id not in retired]
     if retired:
         merged["retired_models"] = sorted(retired)
