@@ -336,6 +336,15 @@
     deps.updateComposer();
   }
   function renderAttachmentChips() {
+    if (deps.attachmentButton) {
+      const hasFiles = deps.selectedAttachments.length > 0;
+      if (hasFiles) {
+        deps.attachmentButton.dataset.padiemTooltipMuted = "true";
+        window.PadiemSharedTooltip?.hide?.();
+      } else {
+        delete deps.attachmentButton.dataset.padiemTooltipMuted;
+      }
+    }
     if (!attachmentChipList) return;
     attachmentChipList.replaceChildren();
     if (!deps.selectedAttachments.length) {
