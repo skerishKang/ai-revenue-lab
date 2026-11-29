@@ -670,6 +670,29 @@ async def _output_reference(request, *, identity, subject_id, dispatch, private,
     return {"handle": ref["handle"], "size": ref["size"], "truncated": ref.get("truncated") is True}
 
 
+def _verified_empty_terminal(dispatch: Mapping) -> bool:
+    return (
+        dispatch.get("state") in {"done", "failed"}
+        and dispatch.get("termination") == "exited"
+        and type(dispatch.get("exit_code")) is int
+        and type(dispatch.get("result_bytes")) is int
+        and dispatch["result_bytes"] == 0
+        and dispatch.get("result_sha256") == hashlib.sha256(b"").hexdigest()
+    )
+
+
+def _terminal_empty_output(result: dict, dispatch: Mapping) -> dict:
+    return {
+        **result, "output_ref": None, "next_offset": 0,
+        "answer": "출력 없음(0바이트)",
+        "audit": {
+            "exit_code": dispatch["exit_code"],
+            "output_bytes": 0,
+            "output_truncated": False,
+        },
+    }
+
+
 def _terminal_without_output(result: dict, code: str) -> dict:
     """A finished job keeps its status and exit code when only bytes are missing.
 
@@ -697,6 +720,8 @@ async def _job_snapshot(request, *, identity, subject_id, job_id, offset, length
               "output": "", "next_offset": offset, "_job_receipt": job_id}
     if state in {"queued", "running"}:
         return result
+    if _verified_empty_terminal(dispatch):
+        return _terminal_empty_output(result, dispatch)
     history = getattr(request.app.state, "history_store", None)
     run_reader = getattr(history, "get_claw_run", None)
     if not callable(run_reader):
