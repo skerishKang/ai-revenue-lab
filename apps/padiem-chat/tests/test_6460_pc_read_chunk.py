@@ -17,7 +17,6 @@ from app import oracle_mesh_read_return_routes as routes
 from app.claw_pc_read_command import (
     PC_READ_CHUNK_MAX_BYTES,
     PC_READ_OFFICE_MEDIA,
-    PC_READ_OFFICE_PREFIX_BYTES,
     is_office_name,
     office_media_type,
     pc_read_chunk_command,
@@ -71,11 +70,10 @@ def test_a_document_range_uses_the_existing_parser_and_slices_text():
         root=ROOT, relative="보고서.docx", offset=0, length=500,
     )
     assert "Get-Command python" in script
-    assert "-P -m kagent.document_parser_child" in script
-    assert "$partial=($size -gt $len)" in script
-    assert "$prefix=[int64]" + str(PC_READ_OFFICE_PREFIX_BYTES) in script
-    assert "$text.Substring([int]$offset,$take)" in script
-    assert "unit='chars'" in script
+    assert "-P -m kagent.pc_document_binary_wire" in script
+    assert "$source.CopyTo($pipe,65536)" in script
+    assert "mode='extract'" in script and ";offset=$offset;length=$length" in script
+    assert "ReadAllBytes" not in script and "ToBase64String" not in script
     # Every document format names its real media type; no new parser exists.
     for name, media in (
         ("a.docx", PC_READ_OFFICE_MEDIA[".docx"]),

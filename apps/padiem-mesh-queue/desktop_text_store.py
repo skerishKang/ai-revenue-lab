@@ -77,7 +77,6 @@ class DesktopTextStore:
         return entry[1]
 
 
-
 def text_marker(text: str) -> str:
     """What the audit row may say about one typed value.
 

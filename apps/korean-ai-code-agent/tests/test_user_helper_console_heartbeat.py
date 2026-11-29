@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import json
 import os
 import queue
 import shutil
@@ -21,8 +22,41 @@ from kagent.local_agent_meshcentral_command_port import (
     _read_some,
 )
 
+from kagent.local_agent_user_helper_outcome import (
+    parse_session_helper_outcome,
+    parse_user_helper_outcome,
+)
+
 TOKEN = "1" * 16
 NODE = "node/domain/right"
+
+
+def test_helper_progress_only_affects_the_wire_prefix():
+    reply = {
+        "request_id": "req_" + "1" * 32, "status": "ok", "exit_code": 0,
+        "stdout_b64": base64.b64encode(HELPER_HEARTBEAT).decode("ascii"),
+    }
+    output = parse_user_helper_outcome(HELPER_HEARTBEAT * 3 + json.dumps(reply).encode())
+    assert output.exit_code == 0
+    assert output.body == HELPER_HEARTBEAT
+    assert parse_user_helper_outcome(HELPER_HEARTBEAT * 3).termination == "no_reply"
+
+
+def test_session_reply_keeps_request_and_protocol_checks_after_progress():
+    session = "1" * 32
+    request_id = "req_" + session
+    content = json.dumps({"v": 1, "ok": True, "op": "start", "session": session})
+    frame = {
+        "request_id": request_id, "status": "ok", "exit_code": 0,
+        "stdout_b64": base64.b64encode(content.encode() + b"\n").decode(),
+    }
+    request = {"command": base64.b64encode(b'{"op":"start"}').decode()}
+    raw = HELPER_HEARTBEAT * 3 + json.dumps(frame).encode()
+    output = parse_session_helper_outcome(raw, request, None, request_id)
+    assert output.exit_code == 0
+    assert json.loads(output.body)["session"] == session
+    refused = parse_session_helper_outcome(raw, request, None, "req_" + "2" * 32)
+    assert refused.termination == "not_executed"
 
 
 def test_meshctrl_forwards_only_fresh_progress_from_this_node(tmp_path):
