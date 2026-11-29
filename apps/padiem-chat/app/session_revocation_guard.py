@@ -837,8 +837,10 @@ class SessionRevocationGuardMiddleware:
             _run_shadow(scope, verdict)
         except Exception:
             pass
+        from .model_request_tier import run_model_request
+
         if verdict is None:
-            await self.app(scope, receive, send)
+            await run_model_request(self.app, scope, receive, send)
             return
         if verdict.reason == "unavailable":
             await _error(
@@ -857,7 +859,7 @@ class SessionRevocationGuardMiddleware:
                 state["padiem_shared_user_id"] = verdict.user_id
             else:
                 state.pop("padiem_shared_user_id", None)
-        await self.app(scope, receive, send)
+        await run_model_request(self.app, scope, receive, send)
 
 
 __all__ = [
