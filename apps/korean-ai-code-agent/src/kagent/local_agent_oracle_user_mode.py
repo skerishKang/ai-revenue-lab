@@ -19,6 +19,17 @@ from .local_agent_session_request import (
 )
 
 
+# The Mesh console relay treats these process stdout bytes as transport activity.
+# The standalone pipe client emits one reply for callers that parse its stdout.
+USER_HELPER_TRANSPORT_HEARTBEAT_PS = """
+    if($frame.status -in @('started','running','stdout','stderr')){
+      $heartbeat=[Text.Encoding]::ASCII.GetBytes('__PADIEM_USER_HELPER_ALIVE__')
+      $output=[Console]::OpenStandardOutput()
+      $output.Write($heartbeat,0,$heartbeat.Length)
+      $output.Flush()
+    }"""
+
+
 @dataclass(frozen=True, slots=True)
 class UserModeRun:
     material: dict
@@ -80,6 +91,7 @@ def run_user_mode_command(
             cancel_poll_url=getattr(dispatch, "cancel_poll_url", None),
             cancel_token=getattr(dispatch, "cancel_token", None),
             dispatch_id=getattr(dispatch, "dispatch_id", None),
+            emit_transport_heartbeat=True,
         )
     except Exception:
         return outcome_type(

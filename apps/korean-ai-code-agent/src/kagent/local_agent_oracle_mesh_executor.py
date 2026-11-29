@@ -50,6 +50,7 @@ from .local_agent_meshcentral_command_port import (
     _MAX_ARGV_ELEMENT_BYTES as _OS_ARGV_ELEMENT_BYTES,
 )
 from .local_agent_oracle_user_mode import (
+    USER_HELPER_TRANSPORT_HEARTBEAT_PS,
     end_user_mode_job as _end_user_mode_job_impl,
     run_user_mode_command,
 )
@@ -1708,7 +1709,8 @@ class OracleMeshExecutor:
                                          task_name: str = USER_HELPER_TASK_NAME,
                                          cancel_poll_url: str | None = None,
                                          cancel_token: str | None = None,
-                                         dispatch_id: str | None = None) -> str:
+                                         dispatch_id: str | None = None,
+                                         emit_transport_heartbeat: bool = False) -> str:
         """#7076c/#7105: PS pipe client sent via runcommand (SYSTEM) to the PC.
 
         The script runs on the target PC as SYSTEM. It reads the registered
@@ -1917,7 +1919,7 @@ try {@@ARGUMENTS_SOURCE@@
       $n=$t.Result; if($n -le 0){ throw 'short body' }; $read+=$n
     }
     $text=[System.Text.Encoding]::UTF8.GetString($rbody)
-    $frame=$text | ConvertFrom-Json; $__firstBy=0; if($frame.status -in @('started','running','stdout','stderr')){ $hb=[Text.Encoding]::ASCII.GetBytes('__PADIEM_USER_HELPER_ALIVE__'); $out=[Console]::OpenStandardOutput(); $out.Write($hb,0,$hb.Length); $out.Flush() }
+    $frame=$text | ConvertFrom-Json; $__firstBy=0@@TRANSPORT_HEARTBEAT@@
     if($frame.status -eq 'started' -or $frame.status -eq 'running'){ continue }
     if($frame.status -eq 'stdout'){
       $stdout.AddRange([byte[]][Convert]::FromBase64String([string]$frame.data_b64)); continue
@@ -1988,6 +1990,7 @@ try {@@ARGUMENTS_SOURCE@@
             .replace("@@PIPE_GUARD@@", USER_HELPER_PIPE_GUARD_PS)
             .replace("@@SECRET_GUARD@@", secret_guard)
             .replace("@@PIPE_SERVER_CHECK@@", pipe_server_check)
+            .replace("@@TRANSPORT_HEARTBEAT@@", USER_HELPER_TRANSPORT_HEARTBEAT_PS if emit_transport_heartbeat else "")
         )
         # The staged console delivery carries this body as base64 chunk lines
         # inside the OS single-argument ceiling ``run_command`` enforces; refuse

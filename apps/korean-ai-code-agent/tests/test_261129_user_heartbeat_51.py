@@ -3,13 +3,15 @@ from __future__ import annotations
 
 import io
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from kagent import local_agent_meshcentral_command_port as port_module
 from kagent.local_agent_meshcentral_command_port import (
     MeshCentralCliCommandPort, MeshCentralCommandOutcome,
 )
-from kagent.local_agent_oracle_mesh_executor import OracleMeshExecutor
+from kagent.local_agent_oracle_mesh_executor import OracleMeshExecutionOutcome, OracleMeshExecutor
+from kagent.local_agent_oracle_user_mode import run_user_mode_command
 
 
 HEARTBEAT = b"__PADIEM_USER_HELPER_ALIVE__"
@@ -43,14 +45,40 @@ def _port(process):
 
 class UserHelperHeartbeatRegression(unittest.TestCase):
     def test_client_emits_transport_progress_not_user_stdout(self):
-        script = OracleMeshExecutor.build_user_helper_pipe_client_ps(
-            request_id="req_" + "0" * 32, shell="powershell",
-            command="whoami", cwd=None, timeout_seconds=150, distro=None,
+        delivered = []
+
+        def run_command(*, command, deliver_as_file, **_kwargs):
+            self.assertTrue(deliver_as_file)
+            delivered.append(command)
+            return MeshCentralCommandOutcome(termination="exited", exit_code=0, output=b"reply")
+
+        executor = SimpleNamespace(
+            _command_port=SimpleNamespace(run_command=run_command),
+            _cancel_probe=lambda _dispatch: lambda: False,
+            _trace_command=lambda *_args, **_kwargs: None,
+            build_user_helper_pipe_client_ps=OracleMeshExecutor.build_user_helper_pipe_client_ps,
         )
+        dispatch = SimpleNamespace(
+            node_ref="fixture-node", dispatch_id="dsp_" + "1" * 32,
+            command_text='{"shell":"powershell","command":"whoami","timeout_seconds":150}',
+        )
+        result = run_user_mode_command(
+            executor, dispatch, additional_cancel_probe=None,
+            outcome_type=OracleMeshExecutionOutcome, channel_refused=RuntimeError,
+        )
+        self.assertEqual(result.output, b"reply")
+        script, = delivered
         self.assertIn("OpenStandardOutput()", script)
         self.assertIn(HEARTBEAT.decode("ascii"), script)
         self.assertIn("'started','running','stdout','stderr'", script)
         self.assertNotIn("Write-Output '__PADIEM_USER_HELPER_ALIVE__'", script)
+
+    def test_standalone_client_emits_only_its_reply(self):
+        script = OracleMeshExecutor.build_user_helper_pipe_client_ps(
+            request_id="req_" + "0" * 32, shell="powershell",
+            command="whoami", cwd=None, timeout_seconds=150, distro=None,
+        )
+        self.assertNotIn(HEARTBEAT.decode("ascii"), script)
 
     def test_two_minutes_without_command_output_survives_heartbeat(self):
         process = _FakeProcess()
