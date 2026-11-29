@@ -22,7 +22,7 @@
       scope:'이 파디엠 계정과 연결된 모든 서비스의 계정과 데이터가 삭제됩니다. 북AI 읽기 기록·메모·하이라이트·대화와 이 계정에 연결된 현재 기기의 기록도 삭제됩니다.',
       warning:'삭제한 데이터는 복구할 수 없습니다. 필요한 기록은 먼저 계정 메뉴에서 백업해 주세요.',
       confirm:'삭제 대상을 확인했으며 모든 서비스에서 탈퇴합니다.',submit:'모두 삭제하고 탈퇴',cancel:'취소',
-      busy:'계정과 데이터를 삭제하고 있습니다. 잠시 기다려 주세요.',
+      busy:'삭제하는 중…',
       unavailable:'지금은 탈퇴를 완료할 수 없습니다. 이 화면에서는 기기 기록을 삭제하지 않았습니다. 잠시 후 다시 시도해 주세요.',
       auth:'로그인 상태를 확인할 수 없습니다. 계정 메뉴에서 로그인 상태를 확인한 뒤 다시 시도해 주세요.',
       admin:'관리자 권한이 있는 계정은 이 화면에서 탈퇴할 수 없습니다. 계정과 기록은 유지됩니다.',
@@ -33,7 +33,7 @@
       scope:'Your account and data across all services linked to this PADIEM account will be deleted. This includes BookAI reading history, notes, highlights, conversations, and records on this device linked to the account.',
       warning:'Deleted data cannot be recovered. Back up any records you need from the account menu first.',
       confirm:'I understand what will be deleted and want to leave all services.',submit:'Delete all and leave',cancel:'Cancel',
-      busy:'Deleting your account and data. Please wait.',
+      busy:'Deleting…',
       unavailable:'Account deletion could not be completed now. This screen has not deleted device records. Please try again later.',
       auth:'Your login could not be verified. Check your login in the account menu and try again.',
       admin:'Accounts with administrator access cannot be deleted from this screen. Your account and records are unchanged.',
@@ -50,7 +50,9 @@
     entry.textContent=t.entry;entry.hidden=!root.BookAISession?.isAuthenticated();
     for(const [id,key] of [['Title','title'],['Scope','scope'],['Warning','warning'],['ConfirmText','confirm'],['LanguageLabel','language']])
       byId('bookaiDelete'+id).textContent=t[key];
-    status.textContent=t[notice]||'';
+    const errorNotice=notice==='unavailable'||notice==='auth';
+    status.textContent=notice==='busy'?(language==='en'?'Deleting…':'삭제하는 중…'):(t[notice]||'');
+    if(status.classList&&typeof status.classList.toggle==='function')status.classList.toggle('error',errorNotice);
     submit.textContent=t[deleted?'retry':'submit'];
     submit.disabled=busy||(!deleted&&!confirm.checked);submit.hidden=finished;
     cancel.textContent=t[finished?'continue':'cancel'];cancel.disabled=busy||deleted&&!finished;

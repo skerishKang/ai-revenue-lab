@@ -10,13 +10,28 @@
   const status = document.getElementById("bookaiFeedbackStatus");
   const done = document.getElementById("bookaiFeedbackDone");
   const again = document.getElementById("bookaiFeedbackAgain");
+  const closeDone = document.getElementById("bookaiFeedbackCloseDone");
+  const closeX = document.getElementById("bookaiFeedbackClose");
   const send = form.querySelector(".bookai-feedback-send");
   const ENDPOINT = "https://chat.padiem.net/api/site-feedback";
   const SITE = "bookai";
   const MAX = 2000;
   let renderedAt = 0;
+  let hadError = false;
 
-  const setStatus = (text) => { if (status) status.textContent = text || ""; };
+  /* #8804: 오류는 오류 색·아이콘으로 눈에 띄게, 평문은 그대로 둔다. */
+  const setStatus = (text, { error = false } = {}) => {
+    if (!status) return;
+    status.textContent = text ? (error ? "⚠ " + text : text) : "";
+    status.classList.toggle("error", Boolean(text && error));
+  };
+  const closeDialog = () => {
+    if (typeof dialog.close === "function") { if (dialog.open) dialog.close(); }
+    dialog.hidden = true;
+    if (done) done.hidden = true;
+    form.hidden = false;
+    setStatus("");
+  };
   const showForm = () => {
     dialog.hidden = false;
     if (typeof dialog.showModal === "function" && !dialog.open) dialog.showModal();
@@ -24,9 +39,23 @@
     form.hidden = false;
     renderedAt = Date.now();
     setStatus("");
+    if (send) send.textContent = hadError ? "다시 보내기" : "보내기";
     if (body) body.focus();
   };
   openButton.addEventListener("click", showForm);
+  if (closeX) closeX.addEventListener("click", closeDialog);
+  if (closeDone) closeDone.addEventListener("click", closeDialog);
+  /* #8804: 바깥(뒷배경)을 누르면 닫는다. */
+  dialog.addEventListener("click", (event) => {
+    if (event.target === dialog) closeDialog();
+  });
+  /* #8804: 글이 비어 있으면 보내기 단추를 비활성으로 둔다. */
+  const syncSendEnabled = () => {
+    if (!send || !body) return;
+    const empty = !body.value.trim();
+    send.disabled = empty || send.dataset.sending === "1";
+  };
+  if (body) body.addEventListener("input", syncSendEnabled);
 
   // 오늘 화면도 서재·읽기와 같은 ⋯ 메뉴를 사용한다.
   const todayActions=document.querySelector("#today .today-top-actions");
@@ -64,13 +93,13 @@
     document.addEventListener("keydown",(event)=>{if(event.key==="Escape"&&wrap.classList.contains("open")){close();toggle.focus();}});
     wrap.append(toggle,menu);todayActions.append(wrap);
   }
-  if (again) again.addEventListener("click", showForm);
+  if (again) again.addEventListener("click", () => { hadError = false; showForm(); });
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const text = body ? body.value.trim() : "";
-    if (!text) { setStatus("내용을 적어 주세요."); if (body) body.focus(); return; }
-    if (Array.from(text).length > MAX) { setStatus(`${MAX}자까지 적을 수 있습니다.`); return; }
-    if (trap && trap.value) { setStatus("보내지 못했습니다. 잠시 후 다시 시도해 주세요."); return; }
+    if (!text) { setStatus("내용을 적어 주세요.", { error: true }); if (body) body.focus(); return; }
+    if (Array.from(text).length > MAX) { setStatus(`${MAX}자까지 적을 수 있습니다.`, { error: true }); return; }
+    if (trap && trap.value) { setStatus("보내지 못했습니다. 잠시 후 다시 시도해 주세요.", { error: true }); return; }
     const value = {
       site: SITE,
       body: text,
@@ -84,8 +113,8 @@
         height: Math.round(window.innerHeight)
       };
     }
-    if (send) send.disabled = true;
-    setStatus("보내는 중입니다.");
+    if (send) { send.disabled = true; send.dataset.sending = "1"; send.textContent = "보내는 중…"; }
+    setStatus("");
     try {
       const response = await fetch(ENDPOINT, {
         method: "POST",
@@ -97,25 +126,33 @@
       if (response.status === 201) {
         form.reset();
         setStatus("");
+        hadError = false;
         form.hidden = true;
+        if (send) { send.dataset.sending = "0"; send.textContent = "보내기"; }
         if (done) {
           done.hidden = false;
-          if (again) again.focus();
+          if (closeDone) closeDone.focus(); else if (again) again.focus();
         }
       } else if (response.status === 429) {
-        setStatus("오늘은 더 이상 보낼 수 없습니다. 내일 다시 시도해 주세요.");
+        hadError = true;
+        setStatus("오늘은 더 이상 보낼 수 없습니다. 내일 다시 시도해 주세요.", { error: true });
       } else if (response.status === 413) {
-        setStatus(`${MAX}자까지 적을 수 있습니다.`);
+        hadError = true;
+        setStatus(`${MAX}자까지 적을 수 있습니다.`, { error: true });
       } else {
-        setStatus("보내지 못했습니다. 잠시 후 다시 시도해 주세요.");
+        hadError = true;
+        setStatus("보내지 못했습니다. 잠시 후 다시 시도해 주세요.", { error: true });
       }
     } catch (_) {
-      setStatus("보내지 못했습니다. 잠시 후 다시 시도해 주세요.");
+      hadError = true;
+      setStatus("보내지 못했습니다. 잠시 후 다시 시도해 주세요.", { error: true });
     } finally {
-      if (send) send.disabled = false;
+      if (send) { send.disabled = !text; send.dataset.sending = "0"; send.textContent = hadError ? "다시 보내기" : "보내기"; }
+      syncSendEnabled();
     }
   });
   dialog.hidden = true;
   form.hidden = false;
   if (done) done.hidden = true;
+  syncSendEnabled();
 })();

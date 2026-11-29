@@ -158,3 +158,45 @@ body.smr-theme-glass{--sm-reader-en-ink:#51473d}
 body.smr-en-together #reader #readerPageBody .verse-en{
   color:var(--sm-reader-en-ink);opacity:1;
 }
+
+/* #8804: 본문 불러오기 실패 안내 — 빈 장 대신 원인과 다시 시도를 보인다. */
+.sm-content-failure{
+  display:grid;place-content:center;gap:10px;
+  min-height:320px;padding:32px 24px;text-align:center;
+}
+.sm-content-failure strong{font:600 20px/1.35 var(--sans);color:var(--ink,#26221d)}
+.sm-content-failure p{margin:0;font:400 14px/1.5 var(--sans);color:var(--muted,#655c52)}
+.sm-content-failure-actions{display:flex;flex-direction:column;align-items:center;gap:8px;margin-top:6px}
+.sm-content-failure-retry{
+  min-height:44px;padding:0 22px;border:0;border-radius:999px;
+  background:var(--ink,#26221d);color:var(--paper,#fffdf8);
+  font:600 14px var(--sans);cursor:pointer;
+}
+.sm-content-failure-library{
+  min-height:44px;padding:0;border:0;background:transparent;
+  color:var(--muted,#655c52);font:600 14px var(--sans);
+  text-decoration:underline;text-underline-offset:3px;cursor:pointer;
+}
+
+/* #8804: glass error copy is on the light reader paper; use dark ink there. */
+body.smr-theme-glass #reader .sm-content-failure{
+  background:#faf7f2;color:#29251f;border-radius:12px;
+}
+body.smr-theme-glass #reader .sm-content-failure strong{color:#29251f}
+body.smr-theme-glass #reader .sm-content-failure p,
+body.smr-theme-glass #reader .sm-content-failure-library{color:#51473d}
+body.smr-theme-glass #reader .sm-content-failure-retry{
+  background:#29251f;color:#faf7f2;
+}
+body.smr-theme-dark #reader .sm-content-failure strong{color:#f2eadc}
+body.smr-theme-dark #reader .sm-content-failure p,
+body.smr-theme-dark #reader .sm-content-failure-library{color:#d8cbb6}
+body.smr-theme-dark #reader .sm-content-failure-retry{
+  background:#f2eadc;color:#211c16;
+}
+
+/* #9108 normal-paper and sepia load-failure description and navigation contrast. */
+body:not(.smr-theme-light):not(.smr-theme-sepia):not(.smr-theme-dark):not(.smr-theme-glass) #reader .sm-content-failure p,
+body:not(.smr-theme-light):not(.smr-theme-sepia):not(.smr-theme-dark):not(.smr-theme-glass) #reader .sm-content-failure-library{color:#554b40}
+body.smr-theme-sepia #reader .sm-content-failure p,
+body.smr-theme-sepia #reader .sm-content-failure-library{color:#594638}

@@ -27,7 +27,9 @@
     try{var raw=BookAIStorage.getItem(KEY);if(!raw)return null;return sanitize(JSON.parse(raw));}
     catch(e){try{BookAIStorage.removeItem(KEY);}catch(e2){}return null;}
   }
-  function save(){try{BookAIStorage.setItem(KEY,JSON.stringify(state));}catch(e){}}
+  function save(){try{BookAIStorage.setItem(KEY,JSON.stringify(state));}catch(e){}
+    try{localStorage.setItem('bookai.bootTheme.v1',state.theme);}catch(e){}
+  }
   // #7836: a Korean first visit starts with 한글만; English screens keep the
   // previous compact default. A stored choice always wins over either default.
   function uiLanguage(){
@@ -58,6 +60,7 @@
     body.classList.toggle('smr-vn-hide',state.verseNumbers===false);
     body.classList.remove('smr-theme-light','smr-theme-sepia','smr-theme-dark','smr-theme-glass');
     if(state.theme!=='default')body.classList.add('smr-theme-'+state.theme);
+    try{localStorage.setItem('bookai.bootTheme.v1',state.theme);}catch(e){}
     var paper=PAPERS[state.theme];
     if(paper)root.style.setProperty('--reader-paper',paper);
     else root.style.removeProperty('--reader-paper');

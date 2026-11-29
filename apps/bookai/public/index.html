@@ -168,6 +168,8 @@
 </section>
 
   <div class="bookai-login-toast" id="bookaiLoginToast" role="status" hidden>로그인했어요</div>
+  <div class="bookai-boot-sync-note" id="bookaiBootSyncNote" role="status" hidden>기록은 뒤에서 불러오고 있어요</div>
+  <div class="bookai-offline-banner" id="bookaiOfflineBanner" role="status" hidden><span>인터넷 연결이 끊겼어요</span><small>읽던 곳은 이 기기에 저장됩니다</small></div>
   <div class="auth-gate-scrim" id="authGateScrim"></div>
   <aside class="auth-gate-sheet" id="authGateSheet" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="authGateTitle" aria-describedby="authGateCopy">
     <div class="auth-gate-handle"></div>
@@ -1127,6 +1129,12 @@ showScreen=function(id){
  if(id==='index')requestAnimationFrame(()=>__smAnchorChapterNavToView());
  return result;
 }
+var __smTransitionToOrig=transitionTo;
+transitionTo=function(id){
+ const r=__smTransitionToOrig(id);
+ if(id==='reader')setTimeout(()=>storyMemoryRenderContentFailureIfEmpty(),700);
+ return r;
+};
 function transitionTo(id){
  const c=document.getElementById('curtain');c.classList.add('go');
  setTimeout(()=>{
@@ -3521,6 +3529,19 @@ function restoreSessionFromUnifiedStore({navigate=false}={}){
   return true;
 }
 window.addEventListener('beforeunload',()=>{try{persistUnifiedStore()}catch(_){}});
+/* #8804: 인터넷이 끊기면 머리줄 아래 얇은 띠로 알리고, 다시 연결되면 숨긴다. */
+(function(){
+  const banner=document.getElementById('bookaiOfflineBanner');
+  if(!banner)return;
+  const small=banner.querySelector('small');
+  const sync=(off)=>{
+    banner.hidden=!off;
+    if(small)small.hidden=!off;
+  };
+  window.addEventListener('online',()=>sync(false));
+  window.addEventListener('offline',()=>sync(true));
+  sync(!navigator.onLine);
+})();
 
 
 /* ===== v2.9.2 persistent user Memory ===== */
@@ -4639,6 +4660,8 @@ function flowSectionMarkup(html,index){return window.StoryMemoryReaderViewRuntim
 function renderFlowReader({restoreRatio=null,focusPage=null}={}){return window.StoryMemoryReaderViewRuntimeV1.renderFlowReader.apply(this,arguments);}
 function updateFlowProgress(){return window.StoryMemoryReaderViewRuntimeV1.updateFlowProgress.apply(this,arguments);}
 function applyReaderViewMode(mode,{restore=false}={}){return window.StoryMemoryReaderViewRuntimeV1.applyReaderViewMode.apply(this,arguments);}
+const __smApplyReaderViewModeOrig=applyReaderViewMode;
+applyReaderViewMode=function(mode,options){const r=__smApplyReaderViewModeOrig.apply(this,arguments);if(document.querySelector('.screen.active')?.id==='reader')storyMemoryRenderContentFailureIfEmpty();return r;};
 document.querySelectorAll('[data-reader-view]').forEach(b=>b.onclick=()=>applyReaderViewMode(b.dataset.readerView));
 
 const __smPaperInner=document.querySelector('.paper-inner');
@@ -4745,6 +4768,30 @@ function restoreCurrentAnnotations(){
 }
 
 function renderReaderPage(direction=0){return window.StoryMemoryReaderViewRuntimeV1.renderReaderPage.apply(this,arguments);}
+function renderFlowReader(arguments_){return window.StoryMemoryReaderViewRuntimeV1.renderFlowReader.apply(this,arguments_);}
+/* #8804: 본문을 불러오지 못했을 때 빈 장 대신 안내·다시 시도·서재로를 보인다. */
+var __smLastReaderCtx=null;
+const __smSetReaderCtxForFailure=setReaderContext;
+setReaderContext=function(ctx={}){if(ctx&&ctx.kind)__smLastReaderCtx=ctx;return __smSetReaderCtxForFailure(ctx);};
+function storyMemoryRenderContentFailureIfEmpty(){
+  const body=document.getElementById('readerPageBody');
+  if(!body)return false;
+  if(Array.isArray(READER_PAGES)&&READER_PAGES.length>0)return false;
+  if(!__smLastReaderCtx)return false;
+  body.innerHTML='<div class="sm-content-failure" role="status"><strong>본문을 불러오지 못했어요</strong><p>네트워크 상태를 확인한 뒤 다시 시도해 주세요.</p><div class="sm-content-failure-actions"><button type="button" class="sm-content-failure-retry">다시 시도</button><button type="button" class="sm-content-failure-library">서재로</button></div></div>';
+  body.querySelector('.sm-content-failure-retry').addEventListener('click',()=>{
+    const ctx=__smLastReaderCtx;
+    body.innerHTML='';
+    setReaderContext(ctx);
+    applyReaderViewMode(readerViewMode,{restore:false});
+  });
+  body.querySelector('.sm-content-failure-library').addEventListener('click',()=>transitionTo('library'));
+  return true;
+}
+const __smRenderReaderPageOrig=renderReaderPage;
+renderReaderPage=function(direction=0){if(storyMemoryRenderContentFailureIfEmpty())return;return __smRenderReaderPageOrig.apply(this,arguments);};
+const __smRenderFlowReaderOrig=renderFlowReader;
+renderFlowReader=function(args){if(storyMemoryRenderContentFailureIfEmpty())return;return __smRenderFlowReaderOrig.apply(this,arguments);};
 function changeReaderPage(step){return window.StoryMemoryReaderViewRuntimeV1.changeReaderPage.apply(this,arguments);}
 document.getElementById('pageTurnPrev').onclick=()=>animateReaderPageTurn(-1);
 document.getElementById('pageTurnNext').onclick=()=>animateReaderPageTurn(1);
@@ -8786,20 +8833,24 @@ body.smr-theme-dark .bible-search-panel{background:rgba(38,33,26,.97);border-col
 <script src="./bookai-7573-layout-v1.js"></script>
 <link rel="stylesheet" href="./styles/bookai-7839-feedback.css">
 <button id="bookaiFeedbackOpen" type="button" hidden>의견 보내기</button>
-<dialog class="bookai-feedback-dialog" id="bookaiFeedbackDialog" aria-label="북AI 의견 보내기" hidden>
+<dialog class="bookai-feedback-dialog" id="bookaiFeedbackDialog" aria-label="의견 보내기" hidden>
+  <button type="button" class="bookai-feedback-close" id="bookaiFeedbackClose" aria-label="의견 보내기 닫기">×</button>
   <form class="bookai-feedback-form" id="bookaiFeedbackForm">
-    <label for="bookaiFeedbackBody">북AI 의견</label>
-    <textarea id="bookaiFeedbackBody" name="body" rows="4" maxlength="2000" required></textarea>
+    <label for="bookaiFeedbackBody">의견 보내기</label>
+    <textarea id="bookaiFeedbackBody" name="body" rows="4" maxlength="2000" required placeholder="불편한 점이나 바라는 점을 적어 주세요"></textarea>
     <input class="bookai-feedback-trap" id="bookaiFeedbackTrap" type="text" tabindex="-1" autocomplete="off" aria-hidden="true">
-    <label><input id="bookaiFeedbackScreen" type="checkbox"> 화면 정보 함께 보내기</label>
+    <label class="bookai-feedback-screen-label"><input id="bookaiFeedbackScreen" type="checkbox"><span class="bookai-feedback-screen-text">화면 정보 함께 보내기</span><small>페이지 주소와 창 크기를 함께 보냅니다</small></label>
     <div class="bookai-feedback-actions">
       <button class="bookai-feedback-send" type="submit">보내기</button>
     </div>
     <p class="bookai-feedback-status" id="bookaiFeedbackStatus" role="status"></p>
   </form>
   <div class="bookai-feedback-done" id="bookaiFeedbackDone" role="status" aria-live="polite" hidden>
-    <p>받았어요. 보내 주신 의견은 확인 뒤 쓰입니다.</p>
-    <button id="bookaiFeedbackAgain" type="button">의견 다시 보내기</button>
+    <p>받았어요. 보내 주신 의견은 확인 뒤 씁니다.</p>
+    <div class="bookai-feedback-done-actions">
+      <button id="bookaiFeedbackCloseDone" type="button" class="bookai-feedback-primary">닫기</button>
+      <button id="bookaiFeedbackAgain" type="button" class="bookai-feedback-text">하나 더 보내기</button>
+    </div>
   </div>
 </dialog>
 <script src="./bookai-site-feedback.js"></script>
