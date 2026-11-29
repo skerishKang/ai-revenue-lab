@@ -2600,7 +2600,7 @@ def _scope_allowed_tool_ids(tool_arguments: Any) -> frozenset[str] | None:
     key = next(iter(keys))
     # #3782: the browser scope carries its own four-tool ceiling, so a
     # `browser` hint admits exactly the browser tools and no file tool.
-    if key not in ("files_list", "files", "query_drives", "browser"):
+    if key not in ("files_list", "files", "files_edit", "query_drives", "browser"):
         return None
     # One table owns which tools each admitted scope offers, so the ceiling the
     # Engine enforces and the one the product advertises cannot drift apart.
