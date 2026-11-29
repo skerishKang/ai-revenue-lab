@@ -195,7 +195,7 @@ class BackgroundJobs:
                 job.terminate_tree()
                 process.wait(timeout=5)
                 if is_helper_attempt_id(job_id) and not tree_ended:
-                    tree_ended = job.wait_for_empty(timeout_seconds=5)
+                    tree_ended = job.wait_for_empty(timeout_seconds=5)  # tier-limit-keep: 4 종료 요청 뒤 프로세스 트리 정리 대기(사용자 작업 시간 상한 아님)
             except Exception:
                 pass
             failure = True
