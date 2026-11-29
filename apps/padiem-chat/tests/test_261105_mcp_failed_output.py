@@ -71,6 +71,34 @@ def test_nonzero_exit_without_stored_output_is_not_a_connection_failure(monkeypa
     assert "PC 작업이 끝났지만" in result["answer"]
 
 
+def test_zero_byte_clean_exit_is_normal_empty_output(monkeypatch):
+    history = CommonHistory()
+    history.state, history.exit_code, history.termination = "done", 0, "exited"
+    history.output = ""
+    result = _read(history, monkeypatch, None)
+    assert result["status"] == "completed"
+    assert result["exit_code"] == 0
+    assert result["output"] == ""
+    assert result["output_ref"] is None
+    assert result.get("code") is None
+    assert result["answer"] == "출력 없음(0바이트)"
+    assert result["audit"] == {"exit_code": 0, "output_bytes": 0, "output_truncated": False}
+
+
+def test_zero_byte_failed_exit_keeps_failure_without_claiming_output_loss(monkeypatch):
+    history = CommonHistory()
+    history.state, history.exit_code, history.termination = "failed", 1, "exited"
+    history.output = ""
+    result = _read(history, monkeypatch, None)
+    assert result["status"] == "failed"
+    assert result["exit_code"] == 1
+    assert result["output"] == ""
+    assert result["output_ref"] is None
+    assert result.get("code") is None
+    assert result["answer"] == "출력 없음(0바이트)"
+    assert result["audit"] == {"exit_code": 1, "output_bytes": 0, "output_truncated": False}
+
+
 def test_output_read_failure_has_its_own_code(monkeypatch):
     history = CommonHistory()
     history.state, history.exit_code, history.termination = "failed", 1, "exited"
