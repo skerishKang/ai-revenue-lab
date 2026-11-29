@@ -8,8 +8,6 @@ from pathlib import Path
 
 import pytest
 
-sync_playwright = pytest.importorskip("playwright.sync_api").sync_playwright
-
 STATIC = Path(__file__).resolve().parents[1] / "static"
 AUTH = {"ready": True, "authenticated": True, "history_ready": True,
         "user": {"email": "calendar-fixture@example.com", "name": "Fixture", "picture": ""}}
@@ -40,6 +38,7 @@ def calendar_site():
 
 @pytest.fixture(scope="module")
 def calendar_browser():
+    sync_playwright = pytest.importorskip("playwright.sync_api").sync_playwright
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True)
         try:
