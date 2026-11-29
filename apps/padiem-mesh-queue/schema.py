@@ -111,6 +111,7 @@ QUEUE_MIGRATIONS = (
     # #7147/#7153 follow-up: the managed (contract) mark the pairing store
     # reads and writes through the queue path.
     "103_pc_managed_links.sql",
+    "144_oracle_mesh_result_attempts.sql",
 )
 
 QUEUE_TABLES = (
@@ -124,6 +125,7 @@ QUEUE_TABLES = (
     "pc_helper_rollout",
     "pc_helper_rollout_outcomes",
     "pc_helper_registration",
+    "oracle_mesh_result_attempts",
 )
 
 #: The ledger itself, plus the columns the queue's own SQL reads. A database that lacks any
@@ -138,6 +140,10 @@ REQUIRED_COLUMNS = {
         "exit_code",
         "tool_call_ref",
         "claimed_until",
+    ),
+    "oracle_mesh_result_attempts": (
+        "dispatch_id", "nonce_sha256", "receipt_kind", "user_id", "node_ref", "device_id",
+        "fingerprint", "receipt_ref", "disposition", "original_message_id", "finished_at",
     ),
     "mesh_device_presence": (
         "device_id", "connected", "received_at", "source", "last_connected_at",

@@ -2890,10 +2890,10 @@ try {@@ARGUMENTS_SOURCE@@
     def _run_background_dispatch(self, payload, *, cancel_probe):
         return run_background_with_console(self, OracleMeshDispatch(**payload), cancel_probe=cancel_probe)
 
-    def _ack_background_delivery(self, dispatch):
+    def _ack_background_delivery(self, dispatch, report):
         if dispatch.background and self._pending is None:
             self._background_manager().acknowledge(
-                dispatch.dispatch_id, owner=self._background_owner(dispatch)
+                dispatch.dispatch_id, owner=self._background_owner(dispatch), delivered=report.get("ok") is True,
             )
 
     def _completed_background(self):
@@ -2917,14 +2917,14 @@ try {@@ARGUMENTS_SOURCE@@
             self.last_round = ROUND_SKIPPED
             dispatch = self._pending[0]
             report = self.resend_pending_result()
-            self._ack_background_delivery(dispatch)
+            self._ack_background_delivery(dispatch, report)
             return report
         completed = self._completed_background()
         if completed is not None:
             self.last_round = ROUND_WORKED
             dispatch, outcome = completed
             report = self._with_line_observations(self.submit(dispatch, outcome))
-            self._ack_background_delivery(dispatch)
+            self._ack_background_delivery(dispatch, report)
             return report
         # #5462: a held result is still resent while this host is not the
         # active one — the bytes the PC really produced must reach the
