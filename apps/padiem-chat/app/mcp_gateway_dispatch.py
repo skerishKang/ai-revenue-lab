@@ -255,16 +255,21 @@ async def _record_outcome(request, store, audit, outcome):
         # mark the missing final audit explicitly, and never retry the action.
         outcome["audit_status"] = "unavailable"
         if isinstance(job_receipt, str) and isinstance(outcome.get("run_id"), str):
-            history = getattr(request.app.state, "history_store", None)
-            cancel = getattr(history, "cancel_oracle_mesh_dispatches_for_run", None)
-            if callable(cancel):
-                try:
-                    await cancel(user_id=audit["identity"]["user_id"],
-                                 run_id=outcome["run_id"])
-                except Exception:
-                    pass
-            outcome.update({"status": "unavailable", "code": "mcp_audit_final_failed",
-                            "answer": "작업 기록을 저장하지 못해 PC 작업 중지를 요청했습니다."})
+            # A repeated keyed shell could already be running on the PC.
+            # Keep its durable acceptance and recover the audit on retry.
+            if audit["tool_name"] in {"pc_shell", "pc_shell_start"} and "retry_key" in audit["arguments"]:
+                answer = "작업 기록을 저장하지 못했습니다. 같은 retry_key로 다시 요청해 작업 ID를 확인하세요."
+            else:
+                history = getattr(request.app.state, "history_store", None)
+                cancel = getattr(history, "cancel_oracle_mesh_dispatches_for_run", None)
+                if callable(cancel):
+                    try:
+                        await cancel(user_id=audit["identity"]["user_id"],
+                                     run_id=outcome["run_id"])
+                    except Exception:
+                        pass
+                answer = "작업 기록을 저장하지 못해 PC 작업 중지를 요청했습니다."
+            outcome.update({"status": "unavailable", "code": "mcp_audit_final_failed", "answer": answer})
             for key in ("job_id", "output", "output_ref", "next_offset"):
                 outcome.pop(key, None)
     _log_operation(audit, outcome["status"], outcome=outcome)

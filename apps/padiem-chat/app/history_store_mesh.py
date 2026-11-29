@@ -53,6 +53,7 @@ class MeshDispatchStore(StoreCore):
         user_mode: bool = False,
         read_only: bool | None = None,
         share_roots: list[str] | None = None,
+        retain_shell_receipt: bool = False,
     ) -> dict[str, Any]:
         """#4139 — stage one Oracle management-host execution for one run.
 
@@ -84,6 +85,10 @@ class MeshDispatchStore(StoreCore):
         Broker-minted evidence, and this table stores NULL for both rather than
         inventing a reference that would read as one.
         """
+        if type(retain_shell_receipt) is not bool or (
+            retain_shell_receipt and (kind != "command" or tool_call_ref is not None or read_only or share_roots)
+        ):
+            raise HistoryError("a retained shell receipt requires a shell command")
         if read_only is not None and type(read_only) is not bool:
             raise HistoryError("read_only must be a boolean or null")
         read_only_flag = None if read_only is None else (1 if read_only else 0)
@@ -196,6 +201,10 @@ class MeshDispatchStore(StoreCore):
 
         now = _now_iso()
         if existing is not None:
+            if retain_shell_receipt:
+                # Return the original correlation even after settlement. The
+                # trusted caller verifies that its normalized request matches.
+                return dict(existing)
             same = same_payload(existing)
             if same and existing.get("state") == "pending" and (existing.get("nonce_sha256") is None or existing.get("expires_at", "") > now):
                 return {**dict(existing), **({"share_roots": list(share_roots)} if share_roots else {})}
@@ -273,6 +282,8 @@ class MeshDispatchStore(StoreCore):
             )
             if raced is None:
                 raise
+            if retain_shell_receipt:
+                return dict(raced)
             if (
                 same_payload(raced)
                 and raced.get("state") == "pending"
