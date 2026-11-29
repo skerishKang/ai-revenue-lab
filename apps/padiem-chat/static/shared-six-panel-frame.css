@@ -512,7 +512,7 @@ html[data-theme="padiem-glass"] body .app-shell[data-state="claw"] .claw-workspa
 
 /* Intro memory/run disclosures are not first-use cards. Data, approvals and
    lists remain available in authorized Claw workbench surfaces. */
-html[data-theme="padiem-glass"] body .app-shell[data-state="claw"] .claw-workspace[data-view="general"] ~ .conversation .empty-state:not([hidden]) ~ :is(#clawApprovedDisclosure,#clawRunHistoryDisclosure,#clawApprovedMemory,#clawRunHistory) {
+html[data-theme="padiem-glass"] body .app-shell[data-state="claw"] .claw-workspace[data-view="general"] ~ .conversation .empty-state:not([hidden]) ~ :is(#clawApprovedDisclosure,#clawApprovedMemory) {
   display: none;
 }
 
