@@ -72,13 +72,13 @@ _ENGINE_PC_FILES_SCOPE_OPS = {
     # A name search is a listing that filters; a content search reads the same
     # files a `files` grant may already read, one match line at a time.
     "files_list": ["list", "search_name"],
-    "files": ["list", "read", "search_name", "search_content"],
+    "files": ["list", "read", "search_name", "search_content", "read_chunk"],
     "files_write": ["write", "edit", "move", "delete", "mkdir"],
     "files_edit": ["edit"],
     "query_drives": ["drives"], "none": [],
     "files_search": ["search_name"],
     "files_search_contents": ["search_content"],
-    "files_chunk": [],
+    "files_chunk": ["read_chunk"],
 }
 
 

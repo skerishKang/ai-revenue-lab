@@ -1831,6 +1831,10 @@ class MeshCentralCliCommandPort:
                 pass
             raise MeshCentralCommandRefused("the official meshcentral client failed") from None
         raw = b"".join(chunks)
+        # The SYSTEM PowerShell client reports helper liveness outside its
+        # buffered answer. Remove only our private transport marker: heartbeat
+        # bytes must refresh the silence clock, never reach the user's output.
+        raw = raw.replace(b"__PADIEM_USER_HELPER_ALIVE__", b"")
         if pid_token is not None:
             raw = strip_pid_handshake(raw, pid_token)
         outcome = self._from_transcript(raw, envelope_tag)

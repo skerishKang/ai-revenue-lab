@@ -115,6 +115,29 @@ def _verified_file_preview(path: Path, *, size: int, sha256: str, preview_chars:
             "tail": tail if truncated else "", "truncated": truncated}
 
 
+def _utf8_page_start(stream, offset: int) -> int:
+    """Advance over a valid character containing an explicitly unaligned offset."""
+    if offset == 0:
+        return 0
+    start = max(0, offset - 3)
+    stream.seek(start)
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+    decoder.decode(stream.read(offset - start), final=False)
+    partial = decoder.getstate()[0]
+    if partial:
+        for skipped in range(1, 4):
+            following = stream.read(1)
+            if not following or following[0] & 0xC0 != 0x80:
+                break
+            partial += following
+            try:
+                partial.decode("utf-8")
+            except UnicodeDecodeError:
+                continue
+            return offset + skipped
+    return offset
+
+
 class OutputStore:
     def __init__(self, directory, *, retention_seconds=DEFAULT_RETENTION_SECONDS,
                  preview_chars=4096, clock=time.time):
@@ -224,6 +247,35 @@ class OutputStore:
         # final=False buffers a partial character at the end of this range.
         decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
         return decoder.decode(data, final=False)
+
+    def read_page(self, handle: str, *, owner: str, offset: int, length: int) -> dict:
+        """Read an immutable output page and report positions in stored bytes."""
+        if type(offset) is not int or type(length) is not int or offset < 0 or length < 0:
+            raise ValueError("offset and length must be non-negative integers")
+        self.cleanup()
+        with self._path(handle, owner).open("rb") as stream:
+            size = os.fstat(stream.fileno()).st_size
+            start = min(offset, size)
+            text, consumed = "", 0
+            if length and start < size:
+                start = _utf8_page_start(stream, start)
+                stream.seek(start)
+                data = stream.read(min(length, size - start))
+                decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+                text = decoder.decode(data, final=stream.tell() == size)
+                count = len(data)
+                # If even the first character does not fit, finish that one
+                # character so a small positive request can always advance.
+                while count and not text and stream.tell() < size:
+                    following = stream.read(1)
+                    if not following:
+                        break
+                    count += len(following)
+                    text = decoder.decode(following, final=stream.tell() == size)
+                consumed = count - len(decoder.getstate()[0])
+        end = start + consumed
+        return {"content": text, "offset": start, "bytes_returned": consumed,
+                "next_offset": end, "committed_bytes": size, "eof": end == size}
 
     def search(self, handle: str, *, owner: str, pattern: str, max_hits: int):
         """Literal UTF-8 search; offsets are the byte positions of matches."""

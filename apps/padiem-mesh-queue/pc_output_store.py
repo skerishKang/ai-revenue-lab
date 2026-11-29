@@ -263,11 +263,14 @@ class PcOutputStore:
     async def read_pc_output(self, *, user_id, subject_id, run_id, device_id,
                              handle, offset, length):
         owner = self._owner(user_id, subject_id, run_id, device_id)
-        if type(length) is not int or not 0 <= length <= _CHUNK_BYTES:
-            raise ValueError("read exceeds context transport budget")
-        content = await asyncio.to_thread(
-            self._account_io, user_id, self.store.read, handle, owner=owner, offset=offset, length=length)
-        return {"handle": handle, "offset": offset, "length": length, "content": content}
+        if type(length) is not int or length < 0:
+            raise ValueError("invalid output read length")
+        # The transfer window bounds this page. The cursor covers larger reads.
+        page = await asyncio.to_thread(
+            self._account_io, user_id, self.store.read_page, handle,
+            owner=owner, offset=offset, length=min(length, _CHUNK_BYTES),
+        )
+        return {"handle": handle, "length": length, **page}
 
     async def search_pc_output(self, *, user_id, subject_id, run_id, device_id,
                                handle, query):

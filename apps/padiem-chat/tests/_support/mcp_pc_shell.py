@@ -68,8 +68,12 @@ class CommonHistory:
     async def read_pc_output(self, **kwargs):
         self.read_calls.append(dict(kwargs))
         raw = self.output.encode("utf-8")
-        data = raw[kwargs["offset"]:kwargs["offset"] + kwargs["length"]]
-        return {"handle": kwargs["handle"], "content": data.decode("utf-8")}
+        start = kwargs["offset"]
+        data = raw[start:start + kwargs["length"]]
+        end = start + len(data)
+        return {"handle": kwargs["handle"], "content": data.decode("utf-8"),
+                "offset": start, "bytes_returned": len(data), "next_offset": end,
+                "committed_bytes": len(raw), "eof": end == len(raw)}
 
     async def cancel_oracle_mesh_dispatches_for_run(self, *, user_id, run_id):
         self.cancelled_runs.append((user_id, run_id))

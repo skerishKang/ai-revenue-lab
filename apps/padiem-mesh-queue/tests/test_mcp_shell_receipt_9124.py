@@ -1,0 +1,307 @@
+"""MCP receipt and replay through the HTTP gateway and durable queue."""
+from __future__ import annotations
+
+import asyncio
+from contextlib import closing
+import hashlib
+import json
+import os
+from pathlib import Path
+import sys
+import time
+from types import SimpleNamespace
+
+import httpx
+import pytest
+from starlette.applications import Starlette
+from starlette.routing import Route
+
+QUEUE_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(QUEUE_ROOT))
+
+import schema
+from service import create_app
+
+from app import mcp_gateway_execution as execution
+from app import member_grade_access
+from app import oracle_mesh_read_return_routes as mesh
+from app.claw_local_task_result_projection import result_message_id
+from app.d1_sqlite import SqliteD1, connect
+from app.history import D1HistoryStore
+from app.local_r2 import LocalDiskR2
+from app.mcp_gateway_store import D1McpGatewayStore
+from app.mcp_gateway_transport import LEGACY_PROTOCOL_VERSION, MCP_GATEWAY_PATH, mcp_gateway_endpoint
+from app.queue_store_proxy import QueueForwardingHistoryStore, QueueStoreClient
+
+OWNER = "usr_" + "a" * 32
+OTHER = "usr_" + "b" * 32
+DEVICE = "node//receipt-fixture"
+WORKSPACE = "fixture-workspace"
+SERVICE_PROOF = "fixture-queue-service-proof"
+CHANNEL_PROOF = "fixture-mesh-channel-proof"
+COMMAND = "Start-Sleep -Seconds 130; Write-Output 'receipt-complete'"
+EXPECTED_OUTPUT = "receipt-complete"
+
+
+class _Pairing:
+    async def link_for(self, *, user_id, mesh_node_id):
+        if user_id in {OWNER, OTHER} and mesh_node_id == DEVICE:
+            return {"mesh_node_id": DEVICE}
+        return None
+
+
+class _Identity:
+    async def resolve_connector_owner_scope(self, *, session_id):
+        assert session_id == "fixture-session"
+        return {"account_ref": OWNER, "workspace_ref": WORKSPACE}
+
+
+@pytest.fixture
+def receipt_system(tmp_path, monkeypatch):
+    async def admin(_request, _uid):
+        return True
+
+    async def owner(_request, uid):
+        return SimpleNamespace(session_id="fixture-session", tenant_id="fixture-tenant"), uid, WORKSPACE
+
+    async def context(_request, **kwargs):
+        assert kwargs["selected_device_id"] == kwargs["execution_device_id"] == DEVICE
+        return SimpleNamespace(selection_offline=False, selected_device_id=DEVICE,
+                               selected_confirmed=True, tool_available=True, execution_device_id=DEVICE)
+
+    async def grant(_request, _session, *, device_id, owner_ref, denied_reason):
+        return device_id == DEVICE and owner_ref == OWNER
+
+    monkeypatch.setattr(member_grade_access, "is_model_admin", admin)
+    monkeypatch.setattr(execution, "_resolve_chat_owner", owner)
+    monkeypatch.setattr(execution, "resolve_pc_work_context", context)
+    monkeypatch.setattr(execution, "_check_mesh_grant", grant)
+
+    with (
+        closing(connect(str(tmp_path / "chat.db"))) as chat_db,
+        closing(connect(str(tmp_path / "queue.db"))) as queue_db,
+    ):
+        # Use the Chat schema without loading the local server and its crypto adapter.
+        migrations = QUEUE_ROOT.parent / "padiem-chat" / "migrations"
+        for migration in sorted(migrations.glob("*.sql")):
+            chat_db.executescript(migration.read_text(encoding="utf-8"))
+        now = "2026-01-01T00:00:00Z"
+        chat_db.executemany(
+            "INSERT INTO users (id, auth_provider, provider_subject, email, created_at, updated_at) "
+            "VALUES (?, 'google', ?, ?, ?, ?)",
+            [(uid, uid, "owner@example.invalid", now, now) for uid in (OWNER, OTHER)],
+        )
+        schema.apply(queue_db)
+        ownership = [{
+            "account_ref": OWNER, "device_id": DEVICE, "node_ref": DEVICE,
+            "root_ref": "fixture-root", "path_relative": "fixture.txt",
+            "file_path": "C:/fixture/fixture.txt", "command_exec": True,
+        }]
+        queue = create_app(
+            connection=queue_db, channel_secret=CHANNEL_PROOF, ownership_map=json.dumps(ownership),
+            service_secret=SERVICE_PROOF, output_directory=str(tmp_path / "outputs"),
+        )
+        queue_client = QueueStoreClient(
+            origin="https://queue.invalid", service_secret=SERVICE_PROOF,
+            client_factory=lambda **kwargs: httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=queue), **kwargs),
+        )
+        db = SqliteD1(chat_db)
+        history = D1HistoryStore(db, full_context_bucket=LocalDiskR2(tmp_path / "originals"))
+        chat = Starlette(routes=[Route(MCP_GATEWAY_PATH, mcp_gateway_endpoint, methods=["POST"])])
+        chat.state.settings = SimpleNamespace(mcp_pc_shell_enabled=True, mcp_pc_shell_user_mode_enabled=True)
+        chat.state.history_store = QueueForwardingHistoryStore(history, queue_client)
+        chat.state.mcp_gateway_store = D1McpGatewayStore(db)
+        chat.state.mcp_gateway_executor = execution.execute_mcp_pc_tool
+        chat.state.pc_device_pairing_store = _Pairing()
+        chat.state.control_plane_identity_authority = _Identity()
+        chat.state.oracle_mesh_return_source = queue.state.oracle_mesh_return_source
+        yield SimpleNamespace(chat=chat, queue=queue, chat_db=chat_db, queue_db=queue_db, history=history)
+
+
+async def _call(client, token, name, arguments, request_id):
+    response = await client.post(MCP_GATEWAY_PATH, headers={
+        "authorization": "Bearer " + token,
+        "mcp-protocol-version": LEGACY_PROTOCOL_VERSION,
+        "accept": "application/json, text/event-stream",
+    }, json={
+        "jsonrpc": "2.0", "method": "tools/call", "id": request_id,
+        "params": {"name": name, "arguments": arguments},
+    })
+    assert response.status_code == 200, response.json()
+    return response.json()["result"]["structuredContent"]
+
+
+async def _claim(client):
+    response = await client.post(mesh.ORACLE_MESH_READ_POLL_PATH,
+                                 headers={mesh.ORACLE_MESH_CHANNEL_HEADER: CHANNEL_PROOF}, json={})
+    assert response.status_code == 200, response.json()
+    return response.json()["dispatch"]
+
+
+async def _renew_while_running(queue_store, claim):
+    while True:
+        await asyncio.sleep(25)
+        assert await queue_store.renew_oracle_mesh_claim(
+            dispatch_id=claim["dispatch_id"],
+            nonce_sha256=hashlib.sha256(claim["nonce"].encode()).hexdigest(),
+        )
+
+
+async def _run_command(queue_store, claim, material, released, record_property):
+    if os.environ.get("PADIEM_SHELL_RECEIPT_RUN_COMMAND") != "1":
+        # Keep the executor active during the replay in the fast CI test.
+        await released.wait()
+        return EXPECTED_OUTPUT
+
+    # The CGI end-to-end timing run executes the delivered, silent command.
+    started = time.monotonic()
+    process = await asyncio.create_subprocess_exec(
+        "powershell", "-NoProfile", "-NonInteractive", "-Command", material["command"],
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+    )
+    process_output = asyncio.create_task(process.communicate())
+    renewal = asyncio.create_task(_renew_while_running(queue_store, claim))
+    try:
+        async with asyncio.timeout(160):
+            finished, _ = await asyncio.wait({process_output, renewal}, return_when=asyncio.FIRST_COMPLETED)
+            if renewal in finished:
+                renewal.result()
+            stdout, stderr = process_output.result()
+        assert process.returncode == 0 and not stderr
+        elapsed = time.monotonic() - started
+        assert elapsed >= 130
+        record_property("silent_command_seconds", round(elapsed, 3))
+        return stdout.decode().strip()
+    finally:
+        renewal.cancel()
+        await asyncio.gather(renewal, return_exceptions=True)
+        if process.returncode is None:
+            process.kill()
+        await process_output
+
+
+async def _settle(system, claim, output):
+    queue = system.queue.state.history_store
+    job_id = claim["dispatch_id"]
+    accepted = await queue.consume_oracle_mesh_dispatch(dispatch_id=job_id, nonce=claim["nonce"])
+    assert accepted["claim"] == "first"
+    raw = output.encode("utf-8")
+    digest = hashlib.sha256(raw).hexdigest()
+    assert await queue.record_oracle_mesh_first_result(
+        dispatch_id=job_id, content_sha256=digest, content_bytes=len(raw), termination="exited", exit_code=0,
+    )
+    run = await system.history.get_claw_run(OWNER, claim["run_id"])
+    message_id = result_message_id(
+        conversation_id=run["conversation_id"], command_id=claim["command_id"], revision_ref=claim["revision_ref"],
+    )
+    await system.history.store_oracle_mesh_command_result(
+        user_id=OWNER, dispatch_id=job_id, conversation_id=run["conversation_id"], message_id=message_id,
+        raw=output, expected_sha256=digest, expected_bytes=len(raw),
+    )
+    assert await queue.finish_oracle_mesh_dispatch(dispatch_id=job_id, outcome="done")
+    await system.history.record_claw_run(
+        OWNER, claim["run_id"], "web", "pc_files_query", "Fixture command", "completed",
+    )
+
+
+def test_silent_shell_keeps_one_dispatch_after_lost_receipt(receipt_system, monkeypatch, record_property):
+    system = receipt_system
+
+    async def run():
+        store = system.chat.state.mcp_gateway_store
+        token = (await store.issue_token(user_id=OWNER, device_id=DEVICE, name="Primary"))["token"]
+        other_token = (await store.issue_token(user_id=OTHER, device_id=DEVICE, name="Other owner"))["token"]
+        second_token = (await store.issue_token(user_id=OWNER, device_id=DEVICE, name="Other connection"))["token"]
+        first_acceptance = asyncio.Event()
+        original_audit = store.audit
+        reject_final_audit = False
+
+        async def interrupt_first_receipt(**fields):
+            if fields.get("job_receipt_id"):
+                if not first_acceptance.is_set():
+                    first_acceptance.set()
+                    await asyncio.Future()
+                if reject_final_audit:
+                    raise OSError("final audit temporarily unavailable")
+            return await original_audit(**fields)
+
+        monkeypatch.setattr(store, "audit", interrupt_first_receipt)
+        arguments = {"command": COMMAND, "mode": "user", "retry_key": "silent-command"}
+        async with (
+            httpx.AsyncClient(transport=httpx.ASGITransport(app=system.chat), base_url="https://chat.invalid") as chat,
+            httpx.AsyncClient(transport=httpx.ASGITransport(app=system.queue), base_url="https://queue.invalid") as queue,
+        ):
+            started = time.monotonic()
+            first = asyncio.create_task(_call(chat, token, "pc_shell", {**arguments, "wait_seconds": 600}, 1))
+            try:
+                await asyncio.wait_for(first_acceptance.wait(), timeout=25)
+                record_property("initial_receipt_ready_seconds", round(time.monotonic() - started, 3))
+            finally:
+                first.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await first
+
+            claim = await _claim(queue)
+            assert claim["background"] is True and claim["device_id"] == DEVICE
+            material = json.loads(claim["command_text"])
+            assert material["command"] == COMMAND and material["timeout_seconds"] == 0
+            release = asyncio.Event()
+            worker = asyncio.create_task(_run_command(
+                system.queue.state.history_store, claim, material, release, record_property,
+            ))
+            try:
+                started = time.monotonic()
+                reply, concurrent = await asyncio.wait_for(asyncio.gather(
+                    _call(chat, token, "pc_shell", {**arguments, "wait_seconds": 600}, 2),
+                    _call(chat, token, "pc_shell_start", arguments, 3),
+                ), timeout=25)
+                record_property("retried_receipt_seconds", round(time.monotonic() - started, 3))
+                job_id = claim["dispatch_id"]
+                assert (reply["status"], reply["job_id"]) == ("queued", job_id)
+                assert (concurrent["status"], concurrent["job_id"]) == ("queued", job_id)
+                assert not worker.done()
+                assert await _claim(queue) is None
+
+                owner_read = await _call(chat, token, "pc_shell_read", {"job_id": job_id}, 4)
+                assert (owner_read["status"], owner_read["output"]) == ("running", "")
+                for index, stranger in enumerate((other_token, second_token), start=5):
+                    refused = await _call(chat, stranger, "pc_shell_read", {"job_id": job_id}, index)
+                    assert refused["status"] == "denied" and "output" not in refused
+                conflict = await _call(
+                    chat, token, "pc_shell_start", {**arguments, "command": "Write-Output 'different'"}, 7,
+                )
+                assert (conflict["status"], conflict["code"]) == ("denied", "pc_shell_retry_conflict")
+                assert "job_id" not in conflict
+
+                reject_final_audit = True
+                unsettled = await _call(chat, token, "pc_shell_start", arguments, 11)
+                reject_final_audit = False
+                assert unsettled["code"] == "mcp_audit_final_failed" and "job_id" not in unsettled
+                still_running = await _call(chat, token, "pc_shell_read", {"job_id": job_id}, 12)
+                assert still_running["status"] == "running"
+            finally:
+                release.set()
+                output = await worker
+
+            await _settle(system, claim, output)
+            final = await _call(chat, token, "pc_shell_read", {"job_id": job_id}, 8)
+            assert (final["status"], final["job_id"], final["output"]) == ("completed", job_id, EXPECTED_OUTPUT)
+            repeated = await _call(chat, token, "pc_shell", arguments, 9)
+            assert (repeated["status"], repeated["job_id"], repeated["output"]) == (
+                "completed", job_id, EXPECTED_OUTPUT,
+            )
+            assert await _claim(queue) is None
+            assert system.queue_db.execute("SELECT COUNT(*) FROM oracle_mesh_dispatch").fetchone()[0] == 1
+            assert system.chat_db.execute("SELECT COUNT(*) FROM messages WHERE role='user'").fetchone()[0] == 1
+            assert (await system.history.get_claw_run(OWNER, claim["run_id"]))["status"] == "completed"
+
+            started = time.monotonic()
+            fresh = await asyncio.wait_for(_call(
+                chat, token, "pc_shell", {**arguments, "retry_key": "fresh-command"}, 10,
+            ), timeout=25)
+            record_property("fresh_receipt_seconds", round(time.monotonic() - started, 3))
+            assert fresh["status"] == "queued" and fresh["job_id"] != job_id
+            assert (await _claim(queue))["dispatch_id"] == fresh["job_id"]
+
+    asyncio.run(run())
