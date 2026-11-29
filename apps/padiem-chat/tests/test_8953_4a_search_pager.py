@@ -251,3 +251,68 @@ def test_cursor_refuses_changed_directory_between_pages(tmp_path):
                                   cursor=first["search_id"], page_scan_cap=2))
     assert second["ok"] is False
     assert second["error"] == "search_directory_changed"
+
+
+def test_name_mode_returns_matching_folder_and_file_names(tmp_path):
+    root, state = tmp_path / "root", tmp_path / "state"
+    root.mkdir(); state.mkdir()
+    matching = root / "match_folder"
+    matching.mkdir()
+    (matching / "match_file.txt").write_text("content", encoding="utf-8")
+    ordinary = root / "ordinary"
+    ordinary.mkdir()
+    (ordinary / "match_extra.txt").write_text("content", encoding="utf-8")
+    answer = _run(tmp_path, _page(root, state, query="match", mode="name",
+                                  page_size=50, page_scan_cap=100))
+    assert answer["ok"] is True
+    assert answer["status"] == "completed"
+    assert {item["path"].replace("\\", "/") for item in answer["entries"]} == {
+        "match_folder", "match_folder/match_file.txt", "ordinary/match_extra.txt",
+    }
+    assert all(item["content_state"] == "name_only" for item in answer["entries"])
+
+
+def test_office_file_content_is_deferred_not_falsely_complete(tmp_path):
+    root, state = tmp_path / "root", tmp_path / "state"
+    root.mkdir(); state.mkdir()
+    (root / "document.pdf").write_bytes(b"%PDF-1.4 test-only")
+    (root / "sheet.xlsx").write_bytes(b"not a real workbook")
+    answer = _run(tmp_path, _page(root, state, query="absent",
+                                  mode="content", page_scan_cap=100))
+    assert answer["ok"] is True
+    assert answer["status"] == "truncated"
+    assert answer["truncation_reason"] == "content_deferred"
+    assert answer["deferred_files"] == 2
+    assert answer["count"] == 0
+    assert answer["has_more"] is True
+    assert answer["next_cursor"] is None
+
+
+def test_name_mode_hidden_opt_in_never_exposes_system_or_junction(tmp_path):
+    root, state = tmp_path / "root", tmp_path / "state"
+    root.mkdir(); state.mkdir()
+    (root / "visible_match.txt").write_text("x", encoding="utf-8")
+    hidden, system = root / "hidden", root / "system"
+    hidden.mkdir(); system.mkdir()
+    (hidden / "hidden_match.txt").write_text("x", encoding="utf-8")
+    (system / "system_match.txt").write_text("x", encoding="utf-8")
+    subprocess.run(["attrib", "+h", str(hidden)], check=True)
+    subprocess.run(["attrib", "+s", str(system)], check=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "outside_match.txt").write_text("x", encoding="utf-8")
+    junction = root / "link"
+    made = subprocess.run(["cmd", "/c", "mklink", "/J", str(junction), str(outside)],
+                          capture_output=True, text=True)
+    if made.returncode:
+        pytest.skip("junction unavailable on test runner")
+    for include_hidden, expected in (
+        (False, {"visible_match.txt"}),
+        (True, {"visible_match.txt", "hidden/hidden_match.txt"}),
+    ):
+        answer = _run(tmp_path, _page(root, state, mode="name", query="match",
+                                      include_hidden=include_hidden,
+                                      page_size=50, page_scan_cap=100))
+        assert answer["status"] == "completed"
+        names = {entry["path"].replace("\\", "/") for entry in answer["entries"]}
+        assert names == expected, names

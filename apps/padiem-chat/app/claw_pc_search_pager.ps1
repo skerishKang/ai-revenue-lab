@@ -190,6 +190,7 @@ try{
   $scannedPage=0
   $status='running';$reason='page_full'
   $ext=@('.txt','.md','.csv','.log','.json','.xml','.yml','.yaml','.html','.css','.js','.ts','.py','.ps1','.sql','.ini','.cfg','.bat','.sh')
+  $office=@('.pdf','.docx','.xlsx','.hwpx')
   while($stack.Count -gt 0){
     if(Test-Path -LiteralPath $script:CancelPath){$status='cancelled';$reason='cancelled';break}
     if($script:Watch.ElapsedMilliseconds -ge $script:TimeLeft){
@@ -241,6 +242,15 @@ try{
                             [StringComparison]::OrdinalIgnoreCase)){continue}
     if(($attr -band 16) -ne 0){
       $rel=$path.Substring($script:RootPrefix.Length)
+      if($Mode -eq 'name' -and
+         [IO.Path]::GetFileName($path).IndexOf($Query,[StringComparison]::OrdinalIgnoreCase) -ge 0){
+        [void]$rows.Add([ordered]@{
+          path=$rel;size_bytes=[int64]0
+          modified_utc=[IO.Directory]::GetLastWriteTimeUtc($path).ToString('o')
+          content_state='name_only';line=$null;snippet=''
+        })
+        $state.matches=[int]$state.matches+1
+      }
       [void]$stack.Add([pscustomobject]@{
         rel=$rel;index=0;stamp=[IO.Directory]::GetLastWriteTimeUtc($path).ToString('o')
       })
@@ -259,13 +269,17 @@ try{
         $reason=if($status -eq 'cancelled'){'cancelled'}else{'time_limit'}
         break
       }
+    }elseif($Mode -eq 'content' -and
+            $office -contains $file.Extension.ToLowerInvariant()){
+      $script:DeferredFiles++
     }
     if($null -ne $found){
       [void]$rows.Add([ordered]@{
         path=$path.Substring($script:RootPrefix.Length)
         size_bytes=[int64]$file.Length
         modified_utc=$file.LastWriteTimeUtc.ToString('o')
-        content_state='matched';line=$found.line;snippet=$found.snippet
+        content_state=$(if($Mode -eq 'name'){'name_only'}else{'matched'})
+        line=$found.line;snippet=$found.snippet
       })
       $state.matches=[int]$state.matches+1
     }
@@ -275,7 +289,7 @@ try{
   $state.deferred=$script:DeferredFiles
   if($stack.Count -eq 0 -and $status -eq 'running'){
     $status=if($script:DeferredFiles -gt 0){'truncated'}else{'completed'}
-    $reason=if($status -eq 'completed'){'none'}else{'file_size_or_io'}
+    $reason=if($status -eq 'completed'){'none'}else{'content_deferred'}
   }
   if([int]$state.matches -ge 2000 -and $status -eq 'running'){
     $status='truncated';$reason='result_limit'
