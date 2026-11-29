@@ -90,7 +90,9 @@ async def test_admin_receives_the_original_job_even_when_a_status_fetch_blocks(
     scope = driver.PC_QUERY_RUN_SCOPE.set({"unbounded_wait": True})
     try:
         result = await _handler(operation)(arguments)
-        assert now[0] - start == pc_mcp_response.MCP_RESPONSE_WAIT_SECONDS < 80
+        elapsed = now[0] - start
+        assert elapsed == pytest.approx(pc_mcp_response.MCP_RESPONSE_WAIT_SECONDS, rel=0, abs=1e-6)
+        assert elapsed < 80
         assert result["status"] == "running"
         assert result["job_id"] == JOB
         assert result["resume"] == {"tool": resume, "argument": "job_id", "job_id": JOB}
