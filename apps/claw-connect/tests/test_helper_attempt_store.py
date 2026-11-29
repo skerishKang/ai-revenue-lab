@@ -11,15 +11,22 @@ import time
 
 import pytest
 
-from claw_connect import background_jobs
-from claw_connect.background_jobs import BackgroundJobs
-from kagent.local_agent import LocalAgentDeviceProfile, LocalAgentPlatform, LocalCommandRequest, LocalRoot
-from kagent.windows_local_executor import (
+APP_ROOT = Path(__file__).resolve().parents[1]
+REPO_ROOT = APP_ROOT.parents[1]
+for source in (APP_ROOT, REPO_ROOT / "apps" / "korean-ai-code-agent" / "src",
+               REPO_ROOT / "packages" / "padiem-ai-core"):
+    if source.is_dir() and str(source) not in sys.path:
+        sys.path.insert(0, str(source))
+
+from claw_connect import background_jobs  # noqa: E402
+from claw_connect.background_jobs import BackgroundJobs  # noqa: E402
+from kagent.local_agent import LocalAgentDeviceProfile, LocalAgentPlatform, LocalCommandRequest, LocalRoot  # noqa: E402
+from kagent.windows_local_executor import (  # noqa: E402
     DeterministicFakeWindowsExecutionAuthorizationPort,
     WindowsExecutableProfile,
     WindowsSubprocessLocalAgentRuntime,
 )
-from padiem_ai_core import output_store
+from padiem_ai_core import output_store  # noqa: E402
 
 
 pytestmark = pytest.mark.skipif(os.name != "nt", reason="requires a real Windows Job Object")
@@ -130,12 +137,8 @@ def _crash_worker(root, stage):
     ("after-start-record", "uncertain", "uncertain", True),
 ])
 def test_hard_exit_during_admission_or_launch(tmp_path, stage, before_retry, after_retry, marker_present):
-    worker_path = os.pathsep.join(filter(None, (
-        str(Path(__file__).resolve().parents[1]), os.environ.get("PYTHONPATH"),
-    )))
     crashed = subprocess.run(
-        [sys.executable, __file__, str(tmp_path), stage], capture_output=True, text=True,
-        env={**os.environ, "PYTHONPATH": worker_path}, timeout=15,
+        [sys.executable, __file__, str(tmp_path), stage], capture_output=True, text=True, timeout=15,
     )
     assert crashed.returncode == CRASHED, crashed.stderr
     manager = _manager(tmp_path)
