@@ -314,6 +314,7 @@ html[data-text-size="large"] .icon-text-large { display: none; }
   outline: 2px solid var(--outlined-control-contrast); outline-offset: 2px;
 }
 
+.lightbox-date:not([hidden]) { display: block; margin: 0 auto 4px; color: rgba(245, 241, 232, .86); font-size: var(--fs-label); line-height: 1.5; }
 .lightbox-source { max-width: 720px; margin: 4px auto 6px; color: rgba(245, 241, 232, .86); font-size: var(--fs-body); line-height: 1.6; }
 
 @media (max-width: 900px) {
