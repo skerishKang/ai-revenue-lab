@@ -15,6 +15,9 @@ from .pc_document_selectors import valid_pdf_selection, valid_xlsx_selection
 # This is an HTTP response window. It is never sent to a PC executor.
 MCP_RESPONSE_WAIT_SECONDS = 70
 
+#: Rows per queue RPC, independent of the caller's complete history length.
+PC_JOBS_RECENT_PAGE_SIZE = 200
+
 PC_GATEWAY_TOOLS = {
     # depth (1..3) widens one listing into one bounded deep walk; the value is
     # re-validated at every layer, so only a real integer in range crosses.
