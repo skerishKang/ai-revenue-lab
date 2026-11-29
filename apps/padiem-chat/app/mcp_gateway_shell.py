@@ -98,7 +98,7 @@ PC_SHELL_MODE_PROPERTY = {
 }
 
 
-def _shell_base_properties():
+def _shell_base_properties(*, max_wait_seconds: int | None = PC_SHELL_MAX_WAIT_SECONDS):
     return {
         "device": dict(PC_SHELL_DEVICE_PROPERTY),
         "command": {
@@ -114,7 +114,8 @@ def _shell_base_properties():
             "description": "사용할 셸입니다. 기본값은 powershell입니다.",
         },
         "wait_seconds": {
-            "type": "integer", "minimum": 1, "maximum": PC_SHELL_MAX_WAIT_SECONDS,
+            "type": "integer", "minimum": 1,
+            **({"maximum": max_wait_seconds} if max_wait_seconds is not None else {}),
             "description": "응답에서 기다릴 시간입니다. 이 시간이 지나도 PC 작업은 계속 실행됩니다.",
         },
     }
@@ -155,8 +156,9 @@ def _pc_shell_user_mode_enabled(request_or_settings=None) -> bool:
     return bool(getattr(settings, "mcp_pc_shell_user_mode_enabled", False))
 
 
-def pc_shell_properties(*, user_mode_enabled: bool = False):
-    props = _shell_base_properties()
+def pc_shell_properties(*, user_mode_enabled: bool = False,
+                        max_wait_seconds: int | None = PC_SHELL_MAX_WAIT_SECONDS):
+    props = _shell_base_properties(max_wait_seconds=max_wait_seconds)
     if user_mode_enabled:
         props["mode"] = dict(PC_SHELL_MODE_PROPERTY)
     return props
@@ -194,7 +196,8 @@ def _mode_argument_valid(arguments: Mapping, *, allow_user_mode: bool) -> bool:
     return allow_user_mode or mode == "system"
 
 
-def validate_pc_shell_arguments(arguments, *, user_mode_enabled: bool | None = None) -> bool:
+def validate_pc_shell_arguments(arguments, *, user_mode_enabled: bool | None = None,
+                                max_wait_seconds: int | None = PC_SHELL_MAX_WAIT_SECONDS) -> bool:
     allowed = set(pc_shell_properties(user_mode_enabled=True if user_mode_enabled is None else bool(user_mode_enabled)))
     if not isinstance(arguments, Mapping) or not set(arguments) <= allowed:
         return False
@@ -203,7 +206,8 @@ def validate_pc_shell_arguments(arguments, *, user_mode_enabled: bool | None = N
     if not _mode_argument_valid(arguments, allow_user_mode=True if user_mode_enabled is None else bool(user_mode_enabled)):
         return False
     wait = arguments.get("wait_seconds", PC_SHELL_DEFAULT_WAIT_SECONDS)
-    return isinstance(wait, int) and not isinstance(wait, bool) and 1 <= wait <= PC_SHELL_MAX_WAIT_SECONDS
+    return (type(wait) is int and wait >= 1 and
+            (max_wait_seconds is None or wait <= max_wait_seconds))
 
 
 def validate_pc_shell_start_arguments(arguments, *, user_mode_enabled: bool | None = None,
@@ -259,9 +263,10 @@ def validate_pc_shell_stop_arguments(arguments, *, session_enabled: bool | None 
     return "job_id" in arguments and _valid_job_id(arguments.get("job_id"))
 
 
-def validate_shell_tool_arguments(tool_name: str, arguments, *, user_mode_enabled: bool | None = None, session_enabled: bool | None = None) -> bool:
+def validate_shell_tool_arguments(tool_name: str, arguments, *, user_mode_enabled: bool | None = None, session_enabled: bool | None = None, max_wait_seconds: int | None = PC_SHELL_MAX_WAIT_SECONDS) -> bool:
     if tool_name == PC_SHELL_TOOL_NAME:
-        return validate_pc_shell_arguments(arguments, user_mode_enabled=user_mode_enabled)
+        return validate_pc_shell_arguments(arguments, user_mode_enabled=user_mode_enabled,
+                                           max_wait_seconds=max_wait_seconds)
     if tool_name == PC_SHELL_START_TOOL_NAME:
         return validate_pc_shell_start_arguments(arguments, user_mode_enabled=user_mode_enabled, session_enabled=session_enabled)
     if tool_name == PC_SHELL_READ_TOOL_NAME:
@@ -283,8 +288,9 @@ def _pc_shell_default_mode(user_mode_enabled: bool) -> str:
 
 def normalize_pc_shell_arguments(
     arguments: Mapping, *, user_mode_enabled: bool = False,
+    max_wait_seconds: int | None = PC_SHELL_MAX_WAIT_SECONDS,
 ) -> dict:
-    if not validate_pc_shell_arguments(arguments):
+    if not validate_pc_shell_arguments(arguments, max_wait_seconds=max_wait_seconds):
         raise ValueError("Invalid MCP PC shell arguments")
     return {"command": arguments["command"], "cwd": arguments.get("cwd"),
             "shell": arguments.get("shell", PC_SHELL_DEFAULT_NAME),

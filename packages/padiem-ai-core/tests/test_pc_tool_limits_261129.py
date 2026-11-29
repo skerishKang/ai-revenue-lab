@@ -25,7 +25,7 @@ def test_the_member_row_is_todays_value():
 
 
 def test_the_admin_row_has_no_bound_of_ours():
-    assert ADMIN_LIMITS == PcToolLimits(None, None, None, None, None, None, False)
+    assert ADMIN_LIMITS == PcToolLimits(None, None, None, None, None, None, False, None, None, None, None, None)
     assert ADMIN_LIMITS.reads_unbounded
     assert ADMIN_LIMITS.images_unbounded
     assert ADMIN_LIMITS.downloads_unbounded

@@ -382,11 +382,14 @@ async def _mcp_pc_tool_intake(
     shell_enabled = bool(getattr(settings, "mcp_pc_shell_enabled", False))
     shell_user_enabled = bool(getattr(settings, "mcp_pc_shell_user_mode_enabled", False))
     if shell:
-        if not validate_shell_tool_arguments(tool_name, arguments):
+        from .member_grade_access import verified_pc_tool_limits
+        shell_wait = (await verified_pc_tool_limits(request, uid)).shell_wait_seconds
+        if not validate_shell_tool_arguments(tool_name, arguments, max_wait_seconds=shell_wait):
             raise ValueError("Invalid MCP PC arguments")
         if tool_name in {PC_SHELL_TOOL_NAME, PC_SHELL_START_TOOL_NAME}:
             arguments = _SHELL_TOOLS[tool_name](
                 arguments, user_mode_enabled=shell_user_enabled,
+                **({"max_wait_seconds": shell_wait} if tool_name == PC_SHELL_TOOL_NAME else {}),
             )
         else:
             arguments = _SHELL_TOOLS[tool_name](arguments)
@@ -902,7 +905,9 @@ async def execute_mcp_pc_tool(request, principal, tool_name, arguments, *, appro
     if browser_context is not None:
         gateway["browser_context"] = {"url": browser_context["url"]}
     from .member_grade_access import verified_pc_tool_limits
-    gateway["confirm_writes"] = (await verified_pc_tool_limits(request, uid)).confirm_writes
+    grade_limits = await verified_pc_tool_limits(request, uid)
+    gateway["confirm_writes"] = grade_limits.confirm_writes
+    gateway["unbounded_wait"] = grade_limits.engine_first_response_seconds is None
     if approval_id is not None:
         gateway["approval_id"] = approval_id
     if tool_name in ("pc_search", "pc_search_contents"):
@@ -1056,7 +1061,9 @@ async def _resume_pc_files(
         "request_id": "mcp_" + uuid.uuid4().hex, "tool_id": tool_id,
         "arguments": {"job_id": job_id}}
     from .member_grade_access import verified_pc_tool_limits
-    gateway["confirm_writes"] = (await verified_pc_tool_limits(request, uid)).confirm_writes
+    grade_limits = await verified_pc_tool_limits(request, uid)
+    gateway["confirm_writes"] = grade_limits.confirm_writes
+    gateway["unbounded_wait"] = grade_limits.engine_first_response_seconds is None
     messages = [{"role": "assistant", "content": "External MCP transport request; not user speech."}]
     policy = resolve_model_policy(messages)
     try:

@@ -115,7 +115,8 @@ def _browser_tool_definitions():
 
 
 def _static_tool_definitions(*, shell_user_mode_enabled: bool = False,
-                             session_enabled: bool = False):
+                             session_enabled: bool = False,
+                             shell_wait_seconds: int | None = 150):
     session_enabled = session_enabled and shell_user_mode_enabled
     start_properties = pc_shell_start_properties(user_mode_enabled=shell_user_mode_enabled)
     read_properties = dict(PC_SHELL_READ_PROPERTIES)
@@ -195,7 +196,8 @@ def _static_tool_definitions(*, shell_user_mode_enabled: bool = False,
                    "job_id": _JOB_ID, "device": _DEVICE}, required=[]),
         _tool("pc_shell", "PC 명령 실행",
                   "연결 PC에서 명령을 실행합니다. 응답 대기 시간이 끝나도 PC 작업은 계속 실행되며, 돌려준 작업 ID로 상태와 출력을 읽거나 중지할 수 있습니다.",
-                  pc_shell_properties(user_mode_enabled=shell_user_mode_enabled), mutates=True, required=["command"]),
+                  pc_shell_properties(user_mode_enabled=shell_user_mode_enabled,
+                                      max_wait_seconds=shell_wait_seconds), mutates=True, required=["command"]),
         _tool("pc_shell_start", "PC 명령 시작",
                   "연결 PC에서 시간 제한 없이 명령을 시작하고 Claw 작업 ID를 돌려줍니다.",
                   start_properties, mutates=True, required=["command"]),
@@ -274,16 +276,17 @@ def _pc_shell_user_mode_enabled(request) -> bool:
     return bool(getattr(getattr(request.app.state, "settings", None), "mcp_pc_shell_user_mode_enabled", False))
 
 
-def _visible_tools(request) -> list:
+def _visible_tools(request, *, shell_wait_seconds: int | None = 150) -> list:
     if _pc_shell_enabled(request):
         return _static_tool_definitions(
             shell_user_mode_enabled=_pc_shell_user_mode_enabled(request),
-            session_enabled=pc_session_enabled(request))
+            session_enabled=pc_session_enabled(request), shell_wait_seconds=shell_wait_seconds)
     return [tool for tool in _static_tool_definitions(shell_user_mode_enabled=_pc_shell_user_mode_enabled(request)) if tool["name"] not in PC_SHELL_TOOL_NAMES]
 
 
 def validate_tool_arguments(name, arguments, *, user_mode_enabled: bool | None = None,
-                            session_enabled: bool | None = None):
+                            session_enabled: bool | None = None,
+                            shell_wait_seconds: int | None = 150):
     """Validate our closed string-only schemas, including unknown keys.
 
     This is intentionally not a general JSON Schema interpreter. The registry
@@ -298,7 +301,7 @@ def validate_tool_arguments(name, arguments, *, user_mode_enabled: bool | None =
             return False
         from .mcp_gateway_shell import validate_shell_tool_arguments
         return validate_shell_tool_arguments(name, arguments, user_mode_enabled=user_mode_enabled,
-                                             session_enabled=session_enabled)
+                                             session_enabled=session_enabled, max_wait_seconds=shell_wait_seconds)
     tool = _TOOLS.get(name) if isinstance(name, str) else None
     if tool is None or not isinstance(arguments, dict):
         return False
@@ -518,10 +521,15 @@ async def mcp_gateway_endpoint(request):
     if method == "tools/list":
         if params.get("cursor") is not None:
             return _error(-32602, "Unknown cursor", request_id)
-        return _result(request_id, {"tools": _visible_tools(request)}, version, cacheable=True)
+        from .member_grade_access import verified_pc_tool_limits
+        limits = await verified_pc_tool_limits(request, principal["owner_id"])
+        return _result(request_id, {"tools": _visible_tools(request, shell_wait_seconds=limits.shell_wait_seconds)},
+                       version, cacheable=True)
     if method == "tools/call":
         name, arguments = params.get("name"), params.get("arguments", {})
         shell_user_mode = _pc_shell_user_mode_enabled(request)
+        from .member_grade_access import verified_pc_tool_limits
+        shell_wait = (await verified_pc_tool_limits(request, principal["owner_id"])).shell_wait_seconds if name == PC_SHELL_TOOL_NAME else 150
         session_enabled = pc_session_enabled(request) and shell_user_mode and _pc_shell_enabled(request)
         if name == PC_SHELL_INPUT_TOOL_NAME and not session_enabled:
             return _error(-32020, "tool_not_enabled: 이 도구는 현재 배포에서 꺼져 있습니다.",
@@ -529,7 +537,7 @@ async def mcp_gateway_endpoint(request):
         if isinstance(name, str) and name in PC_SHELL_TOOL_NAMES and not _pc_shell_enabled(request):
             if name == PC_SHELL_STOP_TOOL_NAME:
                 if not validate_tool_arguments(name, arguments, user_mode_enabled=shell_user_mode,
-                                               session_enabled=session_enabled):
+                                               session_enabled=session_enabled, shell_wait_seconds=shell_wait):
                     return _error(-32020, "tool_not_enabled: 이 도구는 현재 배포에서 꺼져 있습니다.",
                                   request_id, data={"code": "tool_not_enabled", "tool": name})
                 from .mcp_gateway_shell import is_active_job_for_identity
@@ -552,7 +560,7 @@ async def mcp_gateway_endpoint(request):
                 return _error(-32020, "tool_not_enabled: 이 도구는 현재 배포에서 꺼져 있습니다.",
                               request_id, data={"code": "tool_not_enabled", "tool": name})
         if not validate_tool_arguments(name, arguments, user_mode_enabled=shell_user_mode,
-                                       session_enabled=session_enabled):
+                                       session_enabled=session_enabled, shell_wait_seconds=shell_wait):
             return _error(-32602, "Unknown tool or invalid arguments", request_id)
         call_meta = params.get("_meta", {})
         if not isinstance(call_meta, dict) or (APPROVAL_META_KEY in call_meta and (not isinstance(call_meta[APPROVAL_META_KEY], str) or not re.fullmatch(r"mcpa_[0-9a-f]{32}", call_meta[APPROVAL_META_KEY]))):
