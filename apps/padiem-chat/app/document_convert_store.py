@@ -392,6 +392,7 @@ class ConvertJobRecord:
     #: the per-outcome counts to say "1개 완료 · 1개 실패"; the rolled-up status
     #: alone cannot express it. Absent (an older reader) means "not counted".
     outcomes: dict[str, int] | None = None
+    first_item_name: str | None = None
 
     def public_dict(self) -> dict[str, Any]:
         # #7865: the #7842 timeout code stops here no longer. The job list
@@ -410,6 +411,8 @@ class ConvertJobRecord:
         }
         if self.outcomes is not None:
             payload["outcomes"] = dict(self.outcomes)
+        if self.first_item_name:
+            payload["first_item_name"] = self.first_item_name
         return payload
 
 
@@ -593,20 +596,24 @@ class D1DocumentConvertStore:
         wanted = [job.id for job in jobs]
         marks = ", ".join("?" for _ in wanted)
         rows = await self._all(
-            "SELECT job_id, status, updated_at FROM document_convert_items "
-            f"WHERE user_id = ? AND job_id IN ({marks})",
+            "SELECT job_id, name, status, updated_at FROM document_convert_items "
+            f"WHERE user_id = ? AND job_id IN ({marks}) ORDER BY rowid",
             user_id,
             *wanted,
         )
         grouped: dict[str, list[Any]] = {}
+        first_names: dict[str, str] = {}
         for row in rows:
             job_id = str(row.get("job_id", ""))
             if job_id in wanted:
                 grouped.setdefault(job_id, []).append(
                     _OutcomeRow(str(row.get("status", "")), row.get("updated_at"))
                 )
+                if job_id not in first_names and row.get("name"):
+                    first_names[job_id] = str(row["name"])
         return [
-            replace(job, outcomes=job_outcome_counts(grouped[job.id]))
+            replace(job, outcomes=job_outcome_counts(grouped[job.id]),
+                    first_item_name=first_names.get(job.id))
             if job.id in grouped
             else job
             for job in jobs

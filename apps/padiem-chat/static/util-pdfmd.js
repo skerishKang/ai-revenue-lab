@@ -1349,8 +1349,25 @@
         }
         historyJobs = (data.jobs || []).slice().sort(
           (a, b) => String(b.created_at || "").localeCompare(String(a.created_at || "")));
+        // The first filename comes from the same owner-scoped history read;
+        // preserve the full list when a user has already opened a job.
+        historyJobs.forEach((job) => {
+          if (!itemNames.has(job.id) && typeof job.first_item_name === "string" && job.first_item_name) {
+            itemNames.set(job.id, [job.first_item_name]);
+          }
+        });
         syncHistoryFold();
         renderHistory();
+        // Reopen only a previously finished owner job on first entry. A fresh
+        // queued/working job is never auto-run or selected on a history read.
+        if (!currentJobId) {
+          const recent = historyJobs.find((job) =>
+            job && (job.status === "done" || job.status === "reviewed" || job.status === "failed"));
+          if (recent) {
+            setJobId(recent.id);
+            await loadJob();
+          }
+        }
         historyJobs.forEach((job) => {
           if (job.status === "working") pollWorkingItemsOfJob(job.id);
         });

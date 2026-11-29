@@ -347,7 +347,8 @@ html[data-theme="padiem-glass"] .side-item .side-chevron { color: rgba(255, 255,
   display: none; position: absolute; right: 0; top: calc(100% + 4px);
   min-width: 200px; padding: 6px; z-index: 30;
   border: 1px solid var(--line); border-radius: 12px;
-  background: var(--panel); color: var(--text);
+  /* This menu must be opaque even over Glass artwork. */
+  background: var(--bg); color: var(--text);
   box-shadow: var(--shadow);
 }
 .pdfmd-more[open] .pdfmd-more-menu { display: grid; gap: 2px; }
@@ -358,6 +359,9 @@ html[data-theme="padiem-glass"] .side-item .side-chevron { color: rgba(255, 255,
 .pdfmd-menu-danger { color: var(--danger); }
 
 /* 지난 변환: 접힌 한 줄, 펼치면 날짜·파일 이름·배지 */
-.pdfmd-history-fold { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 6px; }
+.pdfmd-history-fold {
+  margin-top: 18px; border-top: 1px solid var(--line); padding-top: 6px;
+  max-height: min(65dvh, 620px); overflow-y: auto; overscroll-behavior-y: contain;
+}
 .pdfmd-history-summary::after { content: "▾"; margin-left: auto; color: var(--muted); }
 .pdfmd-history-fold[open] .pdfmd-history-summary::after { content: "▴"; }

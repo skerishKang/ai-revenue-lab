@@ -154,9 +154,11 @@ def test_the_com2_ledger_counts_only_the_owners_own_items(tmp_path) -> None:
     assert [job.public_dict()["outcomes"] for job in mine] == [
         {"done": 1, "working": 0, "failed": 1}
     ]
+    assert [job.public_dict().get("first_item_name") for job in mine] == ["성공.pdf"]
     assert [job.public_dict()["outcomes"] for job in theirs] == [
         {"done": 1, "working": 0, "failed": 0}
     ]
+    assert [job.public_dict().get("first_item_name") for job in theirs] == ["남의것.pdf"]
 
 
 def test_the_d1_ledger_counts_a_split_batch_too(tmp_path) -> None:
@@ -212,6 +214,8 @@ def test_the_d1_ledger_counts_a_split_batch_too(tmp_path) -> None:
     assert [job.public_dict()["outcomes"] for job in jobs] == [
         {"done": 1, "working": 0, "failed": 1}
     ]
+    # #8818: the initial history list must show the first filename without opening a job.
+    assert [job.public_dict().get("first_item_name") for job in jobs] == ["성공.pdf"]
 
 
 def test_an_empty_batch_carries_no_counts(tmp_path) -> None:
@@ -321,6 +325,7 @@ def test_a_non_numeric_count_is_not_printed() -> None:
 _BAND_HTML = """<!DOCTYPE html>
 <html lang="ko" data-theme="padiem-home"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="./padiem-tokens.css">
 <link rel="stylesheet" href="./padiem-themes.css">
 <link rel="stylesheet" href="./sidebar-utility.css">
 <link rel="stylesheet" href="./standalone-views.css">
@@ -353,7 +358,7 @@ _BAND_HTML = """<!DOCTYPE html>
 _STAMP = "2026-11-19T09:00:00Z"
 _BAND_JOBS = [
     {"id": "job_split", "mode": "fast", "status": "failed", "item_count": 2,
-     "created_at": _STAMP, "updated_at": _STAMP,
+     "created_at": _STAMP, "updated_at": _STAMP, "first_item_name": "성공.pdf",
      "outcomes": {"done": 1, "working": 0, "failed": 1}},
     {"id": "job_plain", "mode": "fast", "status": "failed", "item_count": 1,
      "created_at": _STAMP, "updated_at": _STAMP},
@@ -382,6 +387,14 @@ class _BandHandler(http.server.SimpleHTTPRequestHandler):
             return
         if path == "/api/document-conversions":
             self._json({"jobs": _BAND_JOBS, "limit": 50, "new_work_enabled": True})
+            return
+        if path == "/api/document-conversions/job_split":
+            self._json({"items": [
+                {"id": "dci_fixture_done", "name": "성공.pdf", "status": "done",
+                 "has_markdown": True, "page_count": 1, "character_count": 14},
+                {"id": "dci_fixture_failed", "name": "실패.pdf", "status": "failed",
+                 "error_code": "convert_failed", "has_markdown": False},
+            ]})
             return
         if path.startswith("/api/"):
             self._json({})
@@ -412,8 +425,23 @@ def test_the_history_row_prints_the_split_result_in_a_real_browser(band_url) -> 
                 body=_BAND_HTML))
             page.goto(band_url, wait_until="domcontentloaded")
             page.wait_for_selector(".pdfmd-history-fold summary", state="visible", timeout=8000)
-            page.locator(".pdfmd-history-fold summary").click()
+            # The current screen opens the history by default: toggling it here
+            # would close the list and make a perfectly valid row appear hidden.
+            if page.locator(".pdfmd-history-fold").get_attribute("open") is None:
+                page.locator(".pdfmd-history-fold summary").click()
             page.locator(".pdfmd-history-item").first.wait_for(state="visible", timeout=8000)
+            page.locator(".pdfmd-item-title").first.wait_for(state="visible", timeout=8000)
+            assert "성공.pdf" in page.locator(".pdfmd-item-title").first.inner_text()
+            metrics = page.evaluate("""() => {
+              const fold=document.querySelector('.pdfmd-history-fold');
+              const menu=document.querySelector('.pdfmd-more-menu');
+              const bg=getComputedStyle(menu).backgroundColor;
+              return {max:getComputedStyle(fold).maxHeight,
+                      bg, body:getComputedStyle(document.body).backgroundColor};
+            }""")
+            assert metrics["max"] not in ("none", "auto"), metrics
+            assert not metrics["bg"].startswith("rgba("), metrics
+            assert metrics["bg"] != "rgba(0, 0, 0, 0)", metrics
             rows = page.evaluate(
                 """() => Array.from(document.querySelectorAll('.pdfmd-history-item')).map(
                      (row) => ({
@@ -421,6 +449,7 @@ def test_the_history_row_prints_the_split_result_in_a_real_browser(band_url) -> 
                        chip: row.querySelector('.pdfmd-status-chip').textContent,
                        state: row.querySelector('.pdfmd-status-chip').dataset.status,
                        aria: row.getAttribute('aria-label'),
+                       name: row.querySelector('.pdfmd-history-name')?.textContent || '',
                      }))"""
             )
         finally:
@@ -430,6 +459,7 @@ def test_the_history_row_prints_the_split_result_in_a_real_browser(band_url) -> 
     plain = next(row for row in rows if row["id"] == "job_plain")
 
     assert counted["chip"] == "1개 완료 · 1개 실패"
+    assert counted["name"] == "성공.pdf"
     assert counted["state"] == "failed"
     assert counted["chip"] in counted["aria"]
     # An answer without counts keeps the single badge it always had.
