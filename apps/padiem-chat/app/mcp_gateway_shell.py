@@ -55,9 +55,8 @@ PC_SHELL_DEFAULT_WAIT_SECONDS = 120
 # Member request validation. The transport's handoff and the PC process have
 # separate lifetimes.
 PC_SHELL_MAX_WAIT_SECONDS = 150
+PC_SHELL_MAX_CWD_CHARS = 2_048  # Interactive session framing only.
 PC_SHELL_START_TTL_SECONDS = 3600
-PC_SHELL_MAX_COMMAND_CHARS = 50_000
-PC_SHELL_MAX_CWD_CHARS = 2_048
 PC_SHELL_READ_DEFAULT_BYTES = 32_768
 # Only an optional readback rides the receipt response. Execution is separate.
 PC_SHELL_RECEIPT_RESPONSE_SECONDS = 25
@@ -111,11 +110,11 @@ def _shell_base_properties(*, max_wait_seconds: int | None = PC_SHELL_MAX_WAIT_S
             "description": "새 명령마다 새 키를 쓰고, 응답을 잃어 같은 명령을 다시 요청할 때는 같은 키를 쓰세요. 대화형 세션에는 사용할 수 없습니다.",
         },
         "command": {
-            "type": "string", "minLength": 1, "maxLength": PC_SHELL_MAX_COMMAND_CHARS,
+            "type": "string", "minLength": 1,
             "description": "연결된 PC에서 실행할 명령입니다. 실행 시간 제한은 없습니다.",
         },
         "cwd": {
-            "type": "string", "minLength": 1, "maxLength": PC_SHELL_MAX_CWD_CHARS,
+            "type": "string", "minLength": 1,
             "description": "실행 폴더입니다. 생략하면 PC의 기본 작업 폴더를 씁니다.",
         },
         "shell": {
@@ -190,13 +189,18 @@ def _command_material(arguments: Mapping) -> bool:
     if "retry_key" in arguments and (not isinstance(key, str) or not _RETRY_KEY.fullmatch(key)):
         return False
     command = arguments.get("command")
-    if (not isinstance(command, str) or not command or "\x00" in command
-            or len(command) > PC_SHELL_MAX_COMMAND_CHARS):
+    if (not isinstance(command, str) or not command
+            or any(ord(char) < 32 and char not in "\t\r\n" for char in command)):
         return False
     cwd = arguments.get("cwd")
     if cwd is not None and (
-            not isinstance(cwd, str) or not cwd or len(cwd) > PC_SHELL_MAX_CWD_CHARS
-            or any(ord(char) < 32 for char in cwd)):
+            not isinstance(cwd, str) or not cwd or any(ord(char) < 32 for char in cwd)):
+        return False
+    try:
+        command.encode("utf-8")
+        if cwd is not None:
+            cwd.encode("utf-8")
+    except UnicodeEncodeError:
         return False
     shell = arguments.get("shell", PC_SHELL_DEFAULT_NAME)
     return isinstance(shell, str) and shell in PC_SHELL_SHELLS
@@ -393,7 +397,7 @@ def _b64(value: str) -> str:
     return base64.b64encode(value.encode("utf-8")).decode("ascii")
 
 
-def build_pc_shell_command(arguments: Mapping) -> str:
+def build_pc_shell_command(arguments: Mapping, *, output_shell: str | None = None) -> str:
     """Encode command material into a static PowerShell dispatcher command.
 
     The command remains a parameter to the common Claw executor. Long-running
@@ -410,7 +414,7 @@ def build_pc_shell_command(arguments: Mapping) -> str:
     first, which measured as a failed run on COM1 (#7266 manual check). No
     hit means the same ``shell_unavailable`` exit 127, with no PATH fallback.
     """
-    if not _command_material(arguments):
+    if not _command_material(arguments) or (output_shell is not None and output_shell not in PC_SHELL_SHELLS):
         raise ValueError("Invalid MCP PC shell arguments")
     command_b64 = _b64(arguments["command"])
     cwd_b64 = _b64(arguments["cwd"]) if arguments.get("cwd") else ""
@@ -499,7 +503,7 @@ $args+=$c;& $file @args;$code=0;if($null -ne $LASTEXITCODE){$code=[int]$LASTEXIT
     return (
         "$env:PADIEM_MCP_COMMAND_B64='" + command_b64 + "';"
         "$env:PADIEM_MCP_CWD_B64='" + cwd_b64 + "';"
-        "$env:PADIEM_MCP_SHELL='" + shell + "';"
+        "$env:PADIEM_MCP_SHELL='" + (output_shell or shell) + "';"
         + system_launch_env_lines(launch)
         + "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand "
         + script_b64
@@ -552,7 +556,8 @@ def build_pc_shell_user_material(arguments: Mapping) -> str:
 
 
 async def _dispatch_command(request, *, command, run_id, device_id, trusted_owner,
-                            user_mode=False, detach_console=False, shell_retry_fingerprint=None):
+                            user_mode=False, detach_console=False, shell_retry_fingerprint=None,
+                            shell_input=False):
     from .oracle_mesh_read_return_routes import dispatch_oracle_mesh_command_intent
     return await dispatch_oracle_mesh_command_intent(
         request, command=command,
@@ -561,6 +566,7 @@ async def _dispatch_command(request, *, command, run_id, device_id, trusted_owne
         job_operation={"op": "shell", "detached": detach_console},
         ttl_seconds=PC_SHELL_START_TTL_SECONDS,
         user_mode=user_mode,
+        **({"shell_input": True} if shell_input else {}),
         **({"shell_retry_fingerprint": shell_retry_fingerprint} if shell_retry_fingerprint else {}),
     )
 
@@ -970,18 +976,25 @@ def _dispatch_refusal_code(payload) -> str | None:
 
 async def execute_pc_shell_start(request, *, uid, workspace_id, device_id, run_id,
                                  session, conversation_id, arguments, detach_console=True):
-    # The normalizer owns the default mode; this lane only consumes its result.
+    from .oracle_mesh_shell_input import requires_reference
+
     user_mode = arguments.get("mode") == "user"
-    # #7076d: a user-mode dispatch carries the helper's request material, which
-    # is the one shape the executor and the #7065 helper both speak. The SYSTEM
-    # lane keeps its PowerShell dispatcher unchanged.
-    command = (build_pc_shell_user_material(arguments) if user_mode
-               else build_pc_shell_command(arguments))
+    reference = requires_reference(arguments)
+    if reference:
+        command = json.dumps(
+            {"shell": arguments.get("shell", PC_SHELL_DEFAULT_NAME),
+             "command": arguments["command"], "cwd": arguments.get("cwd")},
+            ensure_ascii=False, separators=(",", ":"),
+        )
+    else:
+        command = (build_pc_shell_user_material(arguments) if user_mode
+                   else build_pc_shell_command(arguments))
     keyed = "retry_key" in arguments
     response = await _dispatch_command(
         request, command=command, run_id=run_id, device_id=device_id,
         trusted_owner=(session, uid, workspace_id), user_mode=user_mode,
         detach_console=detach_console,
+        **({"shell_input": True} if reference else {}),
         **({"shell_retry_fingerprint": _shell_retry_fingerprint(device_id, arguments)} if keyed else {}),
     )
     payload = _response_payload(response)
