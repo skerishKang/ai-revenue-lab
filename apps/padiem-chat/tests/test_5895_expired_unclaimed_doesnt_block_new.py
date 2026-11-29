@@ -83,7 +83,7 @@ def _row(store, dispatch_id: str, columns: str = "state, nonce_sha256, terminati
     ))
 
 
-def test_an_expired_unclaimed_row_does_not_block_a_new_dispatch(tmp_path):
+def test_old_unclaimed_row_stays_claimable_until_owner_stops_it(tmp_path):
     store, _bucket = fixture(tmp_path)
     old = _staged(store, "run-old-blocker")
     new = _staged(store, "run-new-immediate")
@@ -94,28 +94,22 @@ def test_an_expired_unclaimed_row_does_not_block_a_new_dispatch(tmp_path):
     handed = asyncio.run(store.oldest_pending_oracle_mesh_dispatch())
     assert handed["dispatch_id"] == old
 
-    # The TTL runs out with no claim ever taken. The row stops being work the
-    # lane may hand out, and the next command becomes the oldest claimable.
+    # Expiring the original staging clock never removes an unclaimed dispatch.
     _expire(store, old)
     handed = asyncio.run(store.oldest_pending_oracle_mesh_dispatch())
-    assert handed["dispatch_id"] == new
+    assert handed["dispatch_id"] == old
 
-    nonce = _nonce("poll-new")
+    nonce = _nonce("poll-old")
     assert asyncio.run(store.claim_oracle_mesh_dispatch(
-        dispatch_id=new, nonce_sha256=nonce,
+        dispatch_id=old, nonce_sha256=nonce,
     )) is True
     accepted = asyncio.run(store.consume_oracle_mesh_dispatch(
-        dispatch_id=new, nonce="poll-new",
+        dispatch_id=old, nonce="poll-old",
     ))
     assert accepted is not None and accepted["claim"] == "first"
 
-    # The new command went through whole; nothing is left to hand out.
-    assert asyncio.run(store.oldest_pending_oracle_mesh_dispatch()) is None
-    # The stale row sits untouched — still pending, never claimed, never
-    # handed out a second time — until its own reconciliation clears it.
-    assert _row(store, old) == {
-        "state": "pending", "nonce_sha256": None, "termination": None,
-    }
+    # A distinct newer command is still available after the first completes.
+    assert asyncio.run(store.oldest_pending_oracle_mesh_dispatch())["dispatch_id"] == new
 
 
 def test_the_owner_cancel_clears_stale_work_from_the_queue(tmp_path):

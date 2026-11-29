@@ -105,8 +105,8 @@ def test_the_scope_resets_even_when_the_turn_raises():
     assert chat_pc_dispatch_ttl_scope() is False
 
 
-def test_a_short_ttl_row_is_not_claimable_after_it_expires(tmp_path):
-    """The short row is work only while its own answer window is open."""
+def test_a_short_ttl_row_stays_claimable_until_first_claim(tmp_path):
+    """The short budget starts at claim, not during queue congestion."""
 
     store, _bucket = fixture(tmp_path)
     dispatch_id = _staged(
@@ -114,11 +114,10 @@ def test_a_short_ttl_row_is_not_claimable_after_it_expires(tmp_path):
         expires_at=_iso(datetime.now(timezone.utc) - timedelta(seconds=1)),
     )
 
-    assert asyncio.run(store.oldest_pending_oracle_mesh_dispatch()) is None
+    assert asyncio.run(store.oldest_pending_oracle_mesh_dispatch())["dispatch_id"] == dispatch_id
     assert asyncio.run(store.claim_oracle_mesh_dispatch(
-        dispatch_id=dispatch_id,
-        nonce_sha256="a" * 64,
-    )) is False
+        dispatch_id=dispatch_id, nonce_sha256="a" * 64,
+    )) is True
 
 
 def test_the_confirmation_click_writes_a_fresh_updated_at(tmp_path):
