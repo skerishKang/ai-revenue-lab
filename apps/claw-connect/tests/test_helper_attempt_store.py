@@ -1,4 +1,4 @@
-"""Crash and replay tests against a real Windows child and a private database."""
+"""Crash and replay tests against a real Windows child and private receipts."""
 from concurrent.futures import Future
 from dataclasses import replace
 from datetime import datetime, timezone
@@ -19,6 +19,7 @@ from kagent.windows_local_executor import (
     WindowsExecutableProfile,
     WindowsSubprocessLocalAgentRuntime,
 )
+from padiem_ai_core import output_store
 
 
 pytestmark = pytest.mark.skipif(os.name != "nt", reason="requires a real Windows Job Object")
@@ -78,12 +79,21 @@ def _effect(root):
 
 def _crash_worker(root, stage):
     manager = _manager(root)
-    if stage in {"before-admit", "after-admit"}:
+    if stage == "before-admit":
+        replace_record = output_store.os.replace
+
+        def interrupt_publish(source, destination):
+            if Path(destination).name == DISPATCH + ".attempt.json":
+                # Crash with the temporary receipt written and the lock held.
+                os._exit(CRASHED)
+            return replace_record(source, destination)
+
+        output_store.os.replace = interrupt_publish
+    elif stage == "after-admit":
         admit = manager._attempts.admit
 
         def interrupt_admission(*args, **kwargs):
-            if stage == "after-admit":
-                admit(*args, **kwargs)
+            admit(*args, **kwargs)
             os._exit(CRASHED)
 
         manager._attempts.admit = interrupt_admission
@@ -120,8 +130,12 @@ def _crash_worker(root, stage):
     ("after-start-record", "uncertain", "uncertain", True),
 ])
 def test_hard_exit_during_admission_or_launch(tmp_path, stage, before_retry, after_retry, marker_present):
+    worker_path = os.pathsep.join(filter(None, (
+        str(Path(__file__).resolve().parents[1]), os.environ.get("PYTHONPATH"),
+    )))
     crashed = subprocess.run(
-        [sys.executable, __file__, str(tmp_path), stage], capture_output=True, text=True, timeout=15,
+        [sys.executable, __file__, str(tmp_path), stage], capture_output=True, text=True,
+        env={**os.environ, "PYTHONPATH": worker_path}, timeout=15,
     )
     assert crashed.returncode == CRASHED, crashed.stderr
     manager = _manager(tmp_path)
@@ -140,6 +154,7 @@ def test_hard_exit_during_admission_or_launch(tmp_path, stage, before_retry, aft
     reopened = _manager(tmp_path)
     assert _start(reopened)["state"] == after_retry
     assert [row["job_id"] for row in reopened.list(OWNER)] == [DISPATCH]
+    assert [p.name for p in (tmp_path / "jobs").glob("*.attempt.json")] == [DISPATCH + ".attempt.json"]
     assert _effect(tmp_path) == (b"executed\n" if marker_present or after_retry == "done" else b"")
     if after_retry == "done":
         assert reopened.status(DISPATCH)["exit_code"] == 0

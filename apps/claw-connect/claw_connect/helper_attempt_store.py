@@ -6,16 +6,20 @@ dispatch can only be observed or settled, even if the child never replied.
 """
 from __future__ import annotations
 
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 import hashlib
+import json
 import re
-import sqlite3
 import time
+
+from padiem_ai_core.output_store import exclusive_file_lock, write_output_state
 
 
 _DISPATCH_ID = re.compile(r"dsp_[0-9a-f]{32}")
 _NONCE = re.compile(r"[0-9a-f]{16,128}")
-_RECEIPT_FIELDS = "job_id, request_id, state, accepted_at, started_at, finished_at, exit_code"
+_SUFFIX = ".attempt.json"
+_RECEIPT_FIELDS = ("job_id", "request_id", "state", "accepted_at", "started_at", "finished_at", "exit_code")
+_STATES = {"accepted", "starting", "running", "done", "failed", "killed"}
 
 
 def is_helper_attempt_id(value):
@@ -30,92 +34,91 @@ class HelperAttemptStore:
     """One row and one irreversible start fence per server dispatch ID."""
 
     def __init__(self, directory):
-        self.path = directory / "helper-attempts.sqlite3"
+        self.directory = directory
 
     @contextmanager
-    def _database(self):
-        if self.path.is_symlink():
-            raise ValueError("private helper attempt database required")
-        with closing(sqlite3.connect(self.path, isolation_level="IMMEDIATE")) as db, db:
-            db.row_factory = sqlite3.Row
-            db.execute("PRAGMA synchronous=FULL")
-            db.execute("""
-                CREATE TABLE IF NOT EXISTS helper_attempts (
-                    job_id TEXT PRIMARY KEY,
-                    owner_digest TEXT NOT NULL,
-                    nonce_digest TEXT NOT NULL,
-                    request_id TEXT NOT NULL,
-                    request_fingerprint TEXT NOT NULL,
-                    state TEXT NOT NULL,
-                    accepted_at REAL NOT NULL,
-                    started_at REAL,
-                    finished_at REAL,
-                    exit_code INTEGER
-                )
-            """)
-            yield db
+    def _locked_path(self, job_id):
+        if not is_helper_attempt_id(job_id):
+            raise ValueError("invalid helper dispatch ID")
+        path = self.directory / (job_id + _SUFFIX)
+        lock = path.with_suffix(".lock")
+        if any(entry.is_symlink() for entry in (path, lock, path.with_suffix(path.suffix + ".tmp"))):
+            raise ValueError("private helper attempt files required")
+        with exclusive_file_lock(lock):
+            yield path
+
+    @staticmethod
+    def _read(path, job_id):
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return None
+        if (not isinstance(record, dict) or record.get("job_id") != job_id
+                or not isinstance(record.get("state"), str) or record["state"] not in _STATES
+                or not set(_RECEIPT_FIELDS) <= record.keys()):
+            raise ValueError("invalid helper attempt record")
+        return record
+
+    @staticmethod
+    def _receipt(record):
+        return {field: record[field] for field in _RECEIPT_FIELDS}
 
     def admit(self, dispatch_id, *, nonce, owner, request_id, request_fingerprint, cwd):
-        if not is_helper_attempt_id(dispatch_id):
-            raise ValueError("invalid helper dispatch ID")
         if not isinstance(nonce, str) or _NONCE.fullmatch(nonce) is None:
             raise ValueError("invalid helper claim nonce")
-        identity = (_digest(owner), _digest(nonce), _digest(request_fingerprint + "\0" + cwd))
-        with self._database() as db:
-            db.execute("""
-                INSERT INTO helper_attempts
-                    (job_id, owner_digest, nonce_digest, request_fingerprint,
-                     request_id, state, accepted_at)
-                VALUES (?, ?, ?, ?, ?, 'accepted', ?)
-                ON CONFLICT(job_id) DO NOTHING
-            """, (dispatch_id, *identity, request_id, time.time()))
-            row = db.execute(f"""
-                SELECT {_RECEIPT_FIELDS}, owner_digest, nonce_digest, request_fingerprint
-                FROM helper_attempts WHERE job_id=?
-            """, (dispatch_id,)).fetchone()
-            if tuple(row[key] for key in ("owner_digest", "nonce_digest", "request_fingerprint")) != identity:
+        identity = {
+            "owner_digest": _digest(owner), "nonce_digest": _digest(nonce),
+            "request_fingerprint": _digest(request_fingerprint + "\0" + cwd),
+        }
+        with self._locked_path(dispatch_id) as path:
+            record = self._read(path, dispatch_id)
+            if record is None:
+                record = {**identity, "job_id": dispatch_id, "request_id": request_id,
+                          "state": "accepted", "accepted_at": time.time(), "started_at": None,
+                          "finished_at": None, "exit_code": None}
+                write_output_state(path, record)
+            elif any(record.get(key) != value for key, value in identity.items()):
                 raise ValueError("helper attempt identity mismatch")
-            receipt = dict(row)
-            for field in ("owner_digest", "nonce_digest", "request_fingerprint"):
-                del receipt[field]
-            return receipt
+            return self._receipt(record)
+
+    def _transition(self, job_id, previous_state, **changes):
+        with self._locked_path(job_id) as path:
+            record = self._read(path, job_id)
+            if record is None or record["state"] != previous_state:
+                return False
+            write_output_state(path, {**record, **changes})
+            return True
 
     def fence_start(self, job_id):
         """Commit before calling the process launcher, across helper processes."""
-        with self._database() as db:
-            return db.execute("""
-                UPDATE helper_attempts SET state='starting'
-                WHERE job_id=? AND state='accepted'
-            """, (job_id,)).rowcount == 1
+        return self._transition(job_id, "accepted", state="starting")
 
     def record_started(self, job_id):
-        with self._database() as db:
-            if db.execute("""
-                UPDATE helper_attempts SET state='running', started_at=?
-                WHERE job_id=? AND state='starting'
-            """, (time.time(), job_id)).rowcount != 1:
-                raise RuntimeError("helper start fence is missing")
+        if not self._transition(job_id, "starting", state="running", started_at=time.time()):
+            raise RuntimeError("helper start fence is missing")
 
     def finish(self, job_id, *, state, exit_code):
-        with self._database() as db:
-            db.execute("""
-                UPDATE helper_attempts SET state=?, exit_code=?, finished_at=?
-                WHERE job_id=? AND state='running'
-            """, (state, exit_code, time.time(), job_id))
+        self._transition(job_id, "running", state=state, exit_code=exit_code, finished_at=time.time())
 
     def get(self, job_id):
-        if self.path.exists():
-            with self._database() as db:
-                row = db.execute(f"SELECT {_RECEIPT_FIELDS} FROM helper_attempts WHERE job_id=?",
-                                 (job_id,)).fetchone()
-                if row is not None:
-                    return dict(row)
+        with self._locked_path(job_id) as path:
+            record = self._read(path, job_id)
+            if record is not None:
+                return self._receipt(record)
         raise KeyError("unknown job")
 
     def for_owner(self, owner):
-        if not isinstance(owner, str) or not self.path.exists():
+        if not isinstance(owner, str):
             return []
-        with self._database() as db:
-            return [dict(row) for row in db.execute(
-                f"SELECT {_RECEIPT_FIELDS} FROM helper_attempts WHERE owner_digest=?",
-                (_digest(owner),))]
+        owner_digest = _digest(owner)
+        receipts = []
+        for candidate in self.directory.glob("dsp_*" + _SUFFIX):
+            job_id = candidate.name.removesuffix(_SUFFIX)
+            try:
+                with self._locked_path(job_id) as path:
+                    record = self._read(path, job_id)
+                    if record is not None and record.get("owner_digest") == owner_digest:
+                        receipts.append(self._receipt(record))
+            except (OSError, ValueError):
+                continue
+        return receipts
