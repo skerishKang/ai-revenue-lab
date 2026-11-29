@@ -20,6 +20,7 @@ from padiem_ai_core.pc_gateway import MCP_RESPONSE_WAIT_SECONDS
 from padiem_ai_core.pc_shell_selection import (
     PC_SHELL_DEFAULT_NAME,
     PC_SHELL_NAMES,
+    PC_SHELL_STREAMS_PREFIX,
     SHELL_BASH,
     SHELL_WHOAMI,
     resolve_shell,
@@ -360,7 +361,7 @@ def build_pc_shell_command(arguments: Mapping) -> str:
     #7188 R4 ② — the script no longer branches on ``$env:PADIEM_MCP_SHELL``.
     The shared table (``padiem_ai_core.pc_shell_selection.resolve_shell``)
     resolves the tool's shell name once, and the resolved launcher travels as
-    three env assignments the generic tail executes. The name itself still
+    env assignments for the selected runner. The name itself still
     rides in the command text so a dispatch row says which shell was chosen.
     #7188 R4 ③ — when the table carries candidates (bash: the Git Bash
     roots), the tail probes them in order instead of trusting the PATH: the
@@ -376,17 +377,67 @@ def build_pc_shell_command(arguments: Mapping) -> str:
     launch = resolve_shell(shell, lane="system")
     script = r"""
 $ErrorActionPreference='Continue';$ProgressPreference='SilentlyContinue'
-# #7068: a Korean-locale console hands the nested process's bytes back in its
-# code page, and this host's reader then fails to parse them as CliXml
-# (ProcessStreamReader_CliXmlError). The console is pinned to UTF-8 so the bytes
-# round-trip, and the nested call below asks for Text output explicitly.
 try{[Console]::OutputEncoding=[Text.Encoding]::UTF8}catch{}
+$d=$null;if($env:PADIEM_MCP_CWD_B64){$d=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:PADIEM_MCP_CWD_B64));if(-not(Test-Path -LiteralPath $d -PathType Container)){[Console]::Error.WriteLine('cwd_invalid');exit 126};Set-Location -LiteralPath $d}
+"""
+    if launch.encode_command:
+        # Send child stdout and stderr as an ASCII frame, so the parent shell
+        # does not interpret the byte streams as PowerShell records.
+        script += r"""
+try {
+  $file=(Get-Command $env:PADIEM_MCP_SHELL_FILE -CommandType Application -ErrorAction SilentlyContinue).Source
+  if(-not $file){[Console]::Error.WriteLine('shell_unavailable');exit 127}
+  $args=@($env:PADIEM_MCP_SHELL_ARGS.Split(' '))
+  $nested=@'
+$ErrorActionPreference='Continue'
+$ProgressPreference='SilentlyContinue'
+try{[Console]::OutputEncoding=[Text.Encoding]::UTF8}catch{}
+$body=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:PADIEM_MCP_COMMAND_B64))
+. ([ScriptBlock]::Create($body))
+$success=$?
+if($null -ne $LASTEXITCODE){exit [int]$LASTEXITCODE}
+if(-not $success){exit 1}
+exit 0
+'@
+  $args+=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($nested))
+  $start=New-Object Diagnostics.ProcessStartInfo
+  $start.FileName=$file
+  $start.WorkingDirectory=(Get-Location).ProviderPath
+  $start.Arguments=$args -join ' '
+  $start.UseShellExecute=$false
+  $start.CreateNoWindow=$true
+  $start.RedirectStandardOutput=$true
+  $start.RedirectStandardError=$true
+  $out=New-Object IO.MemoryStream
+  $err=New-Object IO.MemoryStream
+  $process=[Diagnostics.Process]::Start($start)
+  try {
+    $copyOut=$process.StandardOutput.BaseStream.CopyToAsync($out)
+    $copyErr=$process.StandardError.BaseStream.CopyToAsync($err)
+    $process.WaitForExit()
+    [void]$copyOut.GetAwaiter().GetResult()
+    [void]$copyErr.GetAwaiter().GetResult()
+    $code=$process.ExitCode
+    $stdout=[Convert]::ToBase64String($out.ToArray())
+    $stderr=[Convert]::ToBase64String($err.ToArray())
+    Write-Output ('@@STREAMS@@'+$stdout+':'+$stderr)
+  } finally {
+    $process.Dispose()
+    $out.Dispose()
+    $err.Dispose()
+  }
+  exit $code
+} catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }
+""".replace("@@STREAMS@@", PC_SHELL_STREAMS_PREFIX)
+    else:
+        script += r"""
 function _padiem_bash_ok($p){if(-not $p){return $false};$p=([string]$p).Replace('/','\');if(-not (Test-Path -LiteralPath $p -PathType Leaf)){return $false};if($p -imatch [regex]::Escape('\windows\system32\')){return $false};if((Split-Path $p -Leaf) -ieq 'wsl.exe'){return $false};return $true}
 $c=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:PADIEM_MCP_COMMAND_B64))
-$d=$null;if($env:PADIEM_MCP_CWD_B64){$d=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:PADIEM_MCP_CWD_B64));if(-not(Test-Path -LiteralPath $d -PathType Container)){[Console]::Error.WriteLine('cwd_invalid');exit 126};Set-Location -LiteralPath $d}
-try{$cands=$env:PADIEM_MCP_SHELL_CANDIDATES;if($cands){$file=$null;foreach($k in 'HKLM:\SOFTWARE\GitForWindows','HKLM:\SOFTWARE\WOW6432Node\GitForWindows','HKCU:\SOFTWARE\GitForWindows'){$ip=(Get-ItemProperty -Path $k -ErrorAction SilentlyContinue).InstallPath;if($ip){$p=Join-Path $ip 'bin\bash.exe';if(_padiem_bash_ok $p){$file=$p;break}}};if(-not $file){$g=Get-Command git.exe -ErrorAction SilentlyContinue;if($g){$d=Split-Path $g.Source;foreach($rel in '..\bin\bash.exe','..\..\bin\bash.exe'){$p=[IO.Path]::GetFullPath((Join-Path $d $rel));if(_padiem_bash_ok $p){$file=$p;break}}}};if(-not $file){foreach($cand in $cands.Split(';')){$p=[Environment]::ExpandEnvironmentVariables($cand);if(_padiem_bash_ok $p){$file=$p;break}}};if(-not $file){[Console]::Error.WriteLine('shell_unavailable');exit 127}}else{$file=$env:PADIEM_MCP_SHELL_FILE;if(-not(Get-Command $file -ErrorAction SilentlyContinue)){[Console]::Error.WriteLine('shell_unavailable');exit 127}};$args=@($env:PADIEM_MCP_SHELL_ARGS.Split(' '));if($env:PADIEM_MCP_SHELL_ENC -eq '1'){$args+=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($c))}else{$args+=$c};& $file @args;$code=0;if($null -ne $LASTEXITCODE){$code=[int]$LASTEXITCODE};exit $code}catch{[Console]::Error.WriteLine($_.Exception.Message);exit 1}
-""".strip()
-    script_b64 = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
+try{$cands=$env:PADIEM_MCP_SHELL_CANDIDATES;if($cands){$file=$null;foreach($k in 'HKLM:\SOFTWARE\GitForWindows','HKLM:\SOFTWARE\WOW6432Node\GitForWindows','HKCU:\SOFTWARE\GitForWindows'){$ip=(Get-ItemProperty -Path $k -ErrorAction SilentlyContinue).InstallPath;if($ip){$p=Join-Path $ip 'bin\bash.exe';if(_padiem_bash_ok $p){$file=$p;break}}};if(-not $file){$g=Get-Command git.exe -ErrorAction SilentlyContinue;if($g){$d=Split-Path $g.Source;foreach($rel in '..\bin\bash.exe','..\..\bin\bash.exe'){$p=[IO.Path]::GetFullPath((Join-Path $d $rel));if(_padiem_bash_ok $p){$file=$p;break}}}};if(-not $file){foreach($cand in $cands.Split(';')){$p=[Environment]::ExpandEnvironmentVariables($cand);if(_padiem_bash_ok $p){$file=$p;break}}};if(-not $file){[Console]::Error.WriteLine('shell_unavailable');exit 127}}else{$file=$env:PADIEM_MCP_SHELL_FILE;if(-not(Get-Command $file -ErrorAction SilentlyContinue)){[Console]::Error.WriteLine('shell_unavailable');exit 127}};$args=@($env:PADIEM_MCP_SHELL_ARGS.Split(' '))
+$args+=$c;& $file @args;$code=0;if($null -ne $LASTEXITCODE){$code=[int]$LASTEXITCODE};exit $code
+}catch{[Console]::Error.WriteLine($_.Exception.Message);exit 1}
+"""
+    script_b64 = base64.b64encode(script.strip().encode("utf-16-le")).decode("ascii")
     # PowerShell command text is fixed, and user values are base64 data only.
     # The executor runs this command inside its own PowerShell envelope and
     # reads the reply marker from that wrapper. An outer exit here would end
