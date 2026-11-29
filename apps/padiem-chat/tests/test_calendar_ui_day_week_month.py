@@ -269,3 +269,39 @@ def test_real_calendar_module_drives_range_navigation_states_and_bounded_month_g
     assert result["unauthorized"] is True
     assert result["unavailable"] is True
     assert result["monthGrouped"] is True
+
+
+def test_cto_8871_month_event_titles_and_remaining_count_keep_navigation():
+    from css_rules import declaration, find_rules_with_selector, parse_rules
+
+    css = parse_rules((STATIC / "calendar.css").read_text(encoding="utf-8"))
+    mobile_css = (STATIC / "calendar.css").read_text(encoding="utf-8")
+    assert "min-width: 560px;" in mobile_css
+    assert "grid-template-columns: repeat(7, minmax(80px, 1fr));" in mobile_css
+    month = find_rules_with_selector(css, '.app-shell[data-state="calendar"] .calendar-month-grid')
+    assert any(declaration(rule, "grid-auto-rows") == "minmax(110px, auto)" for rule in month)
+    event = find_rules_with_selector(css, ".calendar-visual-event")
+    assert any(declaration(rule, "white-space") == "nowrap" and
+               declaration(rule, "text-overflow") == "ellipsis" for rule in event)
+    script = CALENDAR_JS_PATH.read_text(encoding="utf-8")
+    assert 'more.setAttribute("role", "button")' in script
+    assert 'more.setAttribute("tabindex", "0")' in script
+    assert 'more.addEventListener("click", showDay)' in script
+    assert 'rangeAnchorDate = date;' in script and 'selectTab("day");' in script
+
+
+def test_cto_8871_full_width_error_row_and_today_circle_without_new_copy():
+    from css_rules import declaration, find_rules_with_selector, parse_rules
+
+    css = parse_rules((STATIC / "calendar.css").read_text(encoding="utf-8"))
+    err = find_rules_with_selector(css, '.app-shell[data-state="calendar"] .calendar-view-header > div > .calendar-error')
+    assert any(declaration(rule, "width") == "100%" and
+               declaration(rule, "flex-basis") == "100%" for rule in err)
+    copy = find_rules_with_selector(css, '.app-shell[data-state="calendar"] .calendar-error-copy')
+    assert any(declaration(rule, "white-space") == "normal" and
+               declaration(rule, "text-overflow") == "clip" for rule in copy)
+    today = find_rules_with_selector(css, ".calendar-visual-day.is-today .calendar-visual-date")
+    assert any(declaration(rule, "border-radius") == "999px" and
+               declaration(rule, "background") == "var(--accent-soft)" for rule in today)
+    html = INDEX_PATH.read_text(encoding="utf-8")
+    assert 'id="calendarErrorBox"' in html and 'id="calendarRetry"' in html
