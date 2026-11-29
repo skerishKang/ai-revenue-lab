@@ -342,6 +342,14 @@ async def _engine_pc_files_call(
     })
 
 
+async def _admin_can_create_write_parents(request: Request, uid: str) -> bool:
+    from padiem_ai_core.pc_tool_limits import ADMIN_LIMITS
+
+    from .member_grade_access import verified_pc_tool_limits
+
+    return (await verified_pc_tool_limits(request, uid)) is ADMIN_LIMITS
+
+
 async def _engine_pc_files_call_dispatch(
     request: Request, *, payload: dict, requested_mode: str, mode: str,
     scope_claim: dict | None, roots: list, selected: str | None,
@@ -427,7 +435,7 @@ async def _engine_pc_files_call_dispatch(
                 if not old_text:
                     return _error(422, "oracle_mesh_file_edit_invalid"), {}
                 replace_all = payload.get("replace_all")
-                if replace_all is not None and not isinstance(replace_all, bool):
+                if not isinstance(replace_all, bool):
                     return _error(422, "oracle_mesh_file_edit_invalid"), {}
                 if job_operation is not None:
                     job_operation["edit"] = True
@@ -461,6 +469,7 @@ async def _engine_pc_files_call_dispatch(
                 new_text_b64=new_text_b64,
                 append=append,
                 replace_all=bool(payload.get("replace_all")),
+                allow_create_parents=op == "write" and await _admin_can_create_write_parents(request, uid),
             )
             response = await dispatch_oracle_mesh_command_intent(
                 request, command=command,
@@ -560,14 +569,16 @@ async def _engine_pc_files_call_dispatch(
                     from .member_grade_access import verified_pc_tool_limits
 
                     tool_limits = await verified_pc_tool_limits(request, uid)
-                    page_seconds = tool_limits.search_page_seconds
-                    session_seconds = tool_limits.search_session_seconds
                     command = pc_search_page_command(
                         root=search_roots[0]["path"], query=query, mode=search_mode,
                         owner_id=search_identity(uid), device_id=search_identity(selected or ""),
                         cursor=cursor, page_size=payload.get("page_size", PC_SEARCH_MAX_LIMIT),
-                        page_time_ms=None if page_seconds is None else page_seconds * 1000,
-                        session_time_ms=None if session_seconds is None else session_seconds * 1000,
+                        page_scan_cap=tool_limits.search_page_scan_cap,
+                        total_scan_cap=tool_limits.search_total_scan_cap,
+                        max_results=tool_limits.search_max_results,
+                        max_content_file_bytes=tool_limits.search_max_content_file_bytes,
+                        page_time_ms=(None if tool_limits.search_page_seconds is None else tool_limits.search_page_seconds * 1000),
+                        session_time_ms=(None if tool_limits.search_session_seconds is None else tool_limits.search_session_seconds * 1000),
                         allow_share=bool(share_roots_of(search_roots)),
                     )
                 except ValueError:
@@ -676,6 +687,7 @@ async def _engine_pc_files_call_verify(
         # else may add a field, and the operation itself is validated below.
         # A search names its query and which side of the file it looks at.
         extra_fields = {"write": {"content"}, "move": {"destination"},
+                        "edit": {"old_text", "new_text", "replace_all"},
                         "search": {"query", "search_mode"},
                         "read_chunk": ({"page", "page_count"} if (
                             "page" in payload or "page_count" in payload

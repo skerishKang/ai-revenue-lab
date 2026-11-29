@@ -18,6 +18,7 @@
   const MAX = 2000;
   let renderedAt = 0;
   let hadError = false;
+  let returnFocus = null;
 
   /* #8804: 오류는 오류 색·아이콘으로 눈에 띄게, 평문은 그대로 둔다. */
   const setStatus = (text, { error = false } = {}) => {
@@ -31,8 +32,13 @@
     if (done) done.hidden = true;
     form.hidden = false;
     setStatus("");
+    const fallback = document.getElementById('smalOverflowBtn') || document.getElementById('libOverflow');
+    const target = returnFocus?.isConnected && returnFocus.getClientRects().length ? returnFocus : fallback;
+    if (target?.isConnected) target.focus();
   };
   const showForm = () => {
+    const active = document.activeElement;
+    returnFocus = active && active !== document.body && active !== openButton ? active : document.getElementById('smalOverflowBtn');
     dialog.hidden = false;
     if (typeof dialog.showModal === "function" && !dialog.open) dialog.showModal();
     if (done) done.hidden = true;
@@ -45,6 +51,8 @@
   openButton.addEventListener("click", showForm);
   if (closeX) closeX.addEventListener("click", closeDialog);
   if (closeDone) closeDone.addEventListener("click", closeDialog);
+  /* Escape is a cancel event on native dialogs; run the same cleanup as ×. */
+  dialog.addEventListener('cancel', event => { event.preventDefault(); closeDialog(); });
   /* #8804: 바깥(뒷배경)을 누르면 닫는다. */
   dialog.addEventListener("click", (event) => {
     if (event.target === dialog) closeDialog();

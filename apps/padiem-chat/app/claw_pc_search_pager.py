@@ -59,9 +59,11 @@ def _root_ok(root: object, allow_share: bool) -> bool:
 def pc_search_page_command(
     *, root: str, query: str, mode: str, owner_id: str, device_id: str,
     cursor: str | None = None, page_size: int = MAX_PAGE,
-    page_scan_cap: int = 4000, total_scan_cap: int = 50000,
+    page_scan_cap: int | None = 4000, total_scan_cap: int | None = 50000,
     page_time_ms: int | None = MAX_PAGE_TIME_MS,
     session_time_ms: int | None = MAX_SESSION_TIME_MS,
+    max_results: int | None = MAX_RESULTS,
+    max_content_file_bytes: int | None = 64 * 1024 * 1024,
     allow_share: bool = False,
     test_state_root: str | None = None, test_only: bool = False,
 ) -> str:
@@ -76,12 +78,15 @@ def pc_search_page_command(
     if cursor is not None and (
             not isinstance(cursor, str) or _CURSOR.fullmatch(cursor) is None):
         raise ValueError("invalid cursor")
-    for value, lo, hi in (
-        (page_size, 1, MAX_PAGE),
-        (page_scan_cap, 1, MAX_SCAN_PER_PAGE),
-        (total_scan_cap, 1, MAX_SCANNED_TOTAL),
+    if type(page_size) is not int or not 1 <= page_size <= MAX_PAGE:
+        raise ValueError("invalid search limits")
+    for value, hi in (
+        (page_scan_cap, MAX_SCAN_PER_PAGE),
+        (total_scan_cap, MAX_SCANNED_TOTAL),
+        (max_results, MAX_RESULTS),
+        (max_content_file_bytes, 64 * 1024 * 1024),
     ):
-        if type(value) is not int or not lo <= value <= hi:
+        if value is not None and (type(value) is not int or not 1 <= value <= hi):
             raise ValueError("invalid search limits")
     for value, hi in (
         (page_time_ms, MAX_PAGE_TIME_MS),
@@ -109,8 +114,10 @@ def pc_search_page_command(
         "$StateRoot=" + state_root,
         "$AllowShare=" + ("$true" if allow_share else "$false"),
         "$PageSize=" + str(page_size),
-        "$PageScanCap=" + str(page_scan_cap),
-        "$TotalScanCap=" + str(total_scan_cap),
+        "$PageScanCap=" + ("$null" if page_scan_cap is None else str(page_scan_cap)),
+        "$TotalScanCap=" + ("$null" if total_scan_cap is None else str(total_scan_cap)),
+        "$MaxResults=" + ("$null" if max_results is None else str(max_results)),
+        "$MaxContentBytes=" + ("$null" if max_content_file_bytes is None else str(max_content_file_bytes)),
         "$PageTimeMs=" + ("$null" if page_time_ms is None else str(page_time_ms)),
         "$SessionTimeMs=" + ("$null" if session_time_ms is None else str(session_time_ms)),
     ]

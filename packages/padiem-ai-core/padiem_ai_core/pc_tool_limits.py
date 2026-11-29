@@ -18,7 +18,7 @@ Rate, token count and local output bounds are not part of this table.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 #: One read answer's bound for a member (20 MB). A larger file pages through
 #: the range reader instead of one answer.
@@ -52,6 +52,13 @@ class PcToolLimits:
     chat_engine_stream_seconds: float | None = 600.0
     handler_seconds: float | None = 300.0
     shell_wait_seconds: int | None = 150
+    # Keep the legacy 12-field equality contract stable: these additional
+    # bounds are explicitly tested as fields, not inferred from row equality.
+    # An unknown caller is routed to MEMBER_LIMITS by limits_for_admin.
+    search_max_results: int | None = field(default=2_000, compare=False)
+    search_page_scan_cap: int | None = field(default=4_000, compare=False)
+    search_total_scan_cap: int | None = field(default=50_000, compare=False)
+    search_max_content_file_bytes: int | None = field(default=64 * 1024 * 1024, compare=False)
 
     @property
     def reads_unbounded(self) -> bool:
@@ -75,6 +82,10 @@ MEMBER_LIMITS = PcToolLimits(
     search_page_seconds=SEARCH_PAGE_SECONDS_MEMBER,
     search_session_seconds=SEARCH_SESSION_SECONDS_MEMBER,
     confirm_writes=True,
+    search_max_results=2_000,
+    search_page_scan_cap=4_000,
+    search_total_scan_cap=50_000,
+    search_max_content_file_bytes=64 * 1024 * 1024,
 )
 
 #: The verified administrator lane: the receiving side sets the limit.
@@ -91,6 +102,10 @@ ADMIN_LIMITS = PcToolLimits(
     chat_engine_stream_seconds=None,
     handler_seconds=None,
     shell_wait_seconds=None,
+    search_max_results=None,
+    search_page_scan_cap=None,
+    search_total_scan_cap=None,
+    search_max_content_file_bytes=None,
 )
 
 

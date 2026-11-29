@@ -538,6 +538,8 @@ def test_timeout_is_stored_without_an_exit_code(monkeypatch):
     assert "확인되지 않음" in appended["content"]
     assert "종료 코드: 0" not in appended["content"]
     assert state.history_store.finished[-1][1] == "failed"
+    code, raw, _ = _retrieve(state, row["dispatch_id"])
+    assert (code, raw) == (200, b"partial output")
 
 
 def test_output_too_large_is_an_explicit_result(monkeypatch):
@@ -599,7 +601,7 @@ def test_a_large_output_is_split_into_several_messages(monkeypatch):
     _, created, _ = _dispatch(state)
     row = state.history_store.rows[created["dispatch"]["dispatch_id"]]
     lines = []
-    for index in range(1500):
+    for index in range(3500):
         lines.append("line-%04d" % index + "x" * 12)
     big = ("\n".join(lines) + "\n").encode("utf-8")
     status, body, _ = _submit(state, row, termination="exited", exit_code=0, body=big)
@@ -622,6 +624,8 @@ def test_a_large_output_is_split_into_several_messages(monkeypatch):
     assert hashlib.sha256(rebuilt.encode("utf-8")).hexdigest() == (
         state.history_store.rows[row["dispatch_id"]]["result_sha256"]
     )
+    code, raw, _ = _retrieve(state, row["dispatch_id"])
+    assert (code, raw) == (200, big)
 
 
 def test_a_long_txt_read_is_split_and_preserved(monkeypatch):

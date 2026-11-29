@@ -138,8 +138,8 @@ class VisualLeafSmokeContract(unittest.TestCase):
         self.assertIn("SKIPPED_PROVEN_UNCHANGED", self.source)
 
     def test_workflow_requires_exact_fail_closed_planner_authority(self):
-        browser = self.workflow.split("\n  browser-qa:\n", 1)[1].split(
-            "\n  conversation-delete-browser-qa:\n", 1)[0]
+        browser = self.workflow.split("\n  qa-shell-visual:\n", 1)[1].split(
+            "\n  qa-session-conversation:\n", 1)[0]
         authority = "needs.plan.outputs.glass_visual_tail_required == 'false'"
         self.assertIn(authority, browser)
         self.assertIn("B62_QA_VISUAL_SCOPE:", browser)

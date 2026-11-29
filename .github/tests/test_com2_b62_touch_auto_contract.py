@@ -55,15 +55,13 @@ class TouchAutoCanaryContract(unittest.TestCase):
         self.assertIn("if-no-files-found: ignore", self.auto)
 
     def test_hosted_mobile_fallback_kept(self):
-        self.assertRegex(self.hosted, r"(?m)^  mobile-touch-target-qa:$")
-        # After the CI runner split every browser QA lane uses the pinned hosted
-        # 24.04 image. The fallback must stay pinned and must not float to ubuntu-latest.
-        mobile = self.hosted.split("\n  mobile-touch-target-qa:\n", 1)[1].split(
-            "\n  project-delete-browser-qa:\n", 1
-        )[0]
-        self.assertIn("runs-on: ubuntu-24.04\n", mobile)
-        self.assertNotIn("ubuntu-latest", mobile)
-        self.assertIn("Verify 390x844 mobile touch targets", mobile)
+        self.assertRegex(self.hosted,r"(?m)^  qa-a11y-contract:$")
+        mobile=self.hosted.split("\n  qa-a11y-contract:\n",1)[1]
+        self.assertIn("runs-on: ubuntu-24.04",mobile)
+        self.assertNotIn("ubuntu-latest",mobile)
+        self.assertIn("Verify 390x844 mobile touch targets",mobile)
+        self.assertIn("Record scenario: mobile-touch-target-qa",mobile)
+        self.assertIn("needs.plan.outputs.mobile_touch_target_qa",mobile)
 
     def test_failed_touch_dispatch_is_scoped_and_does_not_hide_failure(self):
         self.assertIn('actions: write', self.auto)
