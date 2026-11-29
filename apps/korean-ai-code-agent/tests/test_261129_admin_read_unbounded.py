@@ -12,8 +12,12 @@ from unittest import mock
 import pytest
 
 from kagent.local_agent_oracle_mesh_executor import (
+    MAX_READ_BYTES,
+    UNBOUNDED_READ_BYTES,
     OracleMeshChannelRefused,
+    OracleMeshDispatch,
     OracleMeshExecutor,
+    _effective_read_bound,
 )
 
 OURS = "dsp_" + "a" * 32
@@ -41,6 +45,23 @@ def _read_row(**extra):
     }
     row.update(extra)
     return row
+
+
+def _dispatch(**extra):
+    values = {
+        "dispatch_id": OURS, "nonce": "n" * 16, "node_ref": "node//X",
+        "file_path": "C:/x", "command_id": "cmd_x",
+        "run_id": "chat_pcq_" + "a" * 20, "kind": "read",
+    }
+    values.update(extra)
+    return OracleMeshDispatch(**values)
+
+
+def test_the_transport_bound_ignores_the_6mb_default_only_for_the_admin_lane():
+    assert _effective_read_bound(_dispatch()) == MAX_READ_BYTES
+    assert _effective_read_bound(_dispatch(max_bytes=20_000_000)) == 20_000_000
+    assert _effective_read_bound(_dispatch(read_unbounded=True)) == UNBOUNDED_READ_BYTES
+    assert UNBOUNDED_READ_BYTES > MAX_READ_BYTES
 
 
 def test_an_unbounded_read_is_accepted_without_a_byte_bound():

@@ -142,6 +142,14 @@ PC_IMAGE_ENVELOPE_PREFIX = "PADIEM_IMAGE_CONTENT:"
 PC_IMAGE_LONG_EDGE_MAX = IMAGE_LONG_EDGE_MEMBER
 PC_IMAGE_BYTE_CAP = IMAGE_BYTE_CAP_MEMBER
 
+#: Picture names the MCP lane can turn into one image block.
+_PC_IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".webp")
+
+
+def _pc_image_path(value) -> bool:
+    return isinstance(value, str) and value.lower().endswith(_PC_IMAGE_SUFFIXES)
+
+
 def _pc_image_projection(
     output: str, limits: PcToolLimits | None = None,
 ) -> tuple[str, dict[str, str] | None]:
@@ -504,6 +512,11 @@ _PC_REFUSAL_HINTS = {
     "pc_file_binary_not_supported": (
         "이미지가 아닌 이진 파일은 pc_read로 읽지 않습니다. "
         "텍스트 파일이나 이미지 파일로 다시 시도하세요."
+    ),
+    "pc_image_too_large": (
+        "그림이 한 번에 읽는 상한을 넘어 텍스트 구간으로 대신 읽지 않습니다. "
+        "그림을 줄이거나 작은 캡처로 다시 시도하세요. "
+        "실행 결과를 추정하거나 같은 작업을 재전송하지 마세요."
     ),
     # #8037: the share command's own 20 s bound closed it. The network share
     # could not be reached; this is not a path-rule violation.
@@ -1208,6 +1221,10 @@ def _make_pc_file_handler(*, tool_id: str, op: str, service, request_factory, se
                 )
             return final
 
+        #: Set from the Chat result of the read being finished: the verified
+        #: administrator lane has no product read/image cap of ours.
+        admin_read = False
+
         def _raise_read_failure(output: str):
             """Surface the existing marker, or the generic bounded failure."""
             code = _pc_read_marker(output)
@@ -1222,6 +1239,22 @@ def _make_pc_file_handler(*, tool_id: str, op: str, service, request_factory, se
             )
 
         async def _first_chunk_fallback() -> dict[str, Any]:
+            if _pc_image_path(path):
+                # A picture over the single-read cap must not be answered by
+                # the text range reader: it refuses the bytes and reports only
+                # a size, which looks like a successful metadata reply.
+                if admin_read:
+                    # The administrator lane has no 20 MB image cap of ours.
+                    # What is left is the transport's own refusal, and that is
+                    # reported as itself — never as our cap.
+                    raise ToolHandlerError(
+                        "pc_file_too_large",
+                        "PC transport refused the whole image read",
+                    )
+                raise ToolHandlerError(
+                    "pc_image_too_large",
+                    "Image is over the single-read cap; read a smaller capture",
+                )
             # #6541의 첫 구간 경로를 그대로 쓴다: 첫 구간 + 전체 크기 +
             # next_offset. 새 읽기 방식을 만들지 않는다.
             chunk = await first_chunk({"path": path, "offset": 0})
@@ -1304,6 +1337,7 @@ def _make_pc_file_handler(*, tool_id: str, op: str, service, request_factory, se
                             "pc_files_execution_failed",
                             "PC executor reported failure",
                         ) from None
+                    admin_read = final.get("read_unbounded") is True
                     if _pc_read_marker(final["output"]) == "too_large" and first_chunk is not None:
                         emit_progress("result")
                         return await _first_chunk_fallback()
@@ -1314,6 +1348,7 @@ def _make_pc_file_handler(*, tool_id: str, op: str, service, request_factory, se
                 )
             if row.get("state") == "done":
                 final = await _final_result()
+                admin_read = final.get("read_unbounded") is True
                 termination = final.get("termination")
                 exit_code = final.get("exit_code")
                 output = final["output"]
