@@ -36,7 +36,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from typing import Any, Callable, Optional
 
@@ -635,6 +635,29 @@ def _desktop_dispatch_text(dispatch: "OracleMeshDispatch") -> str | None:
         return None
     text = dispatch.desktop_text
     return text if isinstance(text, str) and text else None
+
+
+def _ps_quote_hint(command: Any, outcome: "OracleMeshExecutionOutcome") -> "OracleMeshExecutionOutcome":
+    """Add one hint line when a PS 5.1 command failed with a bash-style backslash-quote.
+
+    #16: Windows PowerShell 5.1 drops the inner quotes of a bash-style escape
+    when it hands arguments to a native program, so a jq filter with one arrives
+    split. Rewriting the command across quoting rules risks changing what the
+    user asked to run, so a failing command gets the correct spelling instead:
+    a backtick-quote or single quotes. Success and unrelated failures are untouched.
+    """
+    if not isinstance(command, str) or '\\"' not in command:
+        return outcome
+    if getattr(outcome, "termination", None) != "exited":
+        return outcome
+    code = getattr(outcome, "exit_code", None)
+    if not isinstance(code, int) or isinstance(code, bool) or code == 0:
+        return outcome
+    body = getattr(outcome, "body", b"") or b""
+    hint = ('\n[힌트] PowerShell 5.1에서는 인자 안의 \\" 대신 `\\" 또는 작은따옴표를 쓰세요.').encode("utf-8")
+    if body.endswith(hint):
+        return outcome
+    return replace(outcome, body=body + hint)
 
 
 class OracleMeshExecutor:
@@ -1918,7 +1941,12 @@ try {@@ARGUMENTS_SOURCE@@
         if term not in ("exited", "no_exit_code"):
             return OracleMeshExecutionOutcome(termination="exited", exit_code=1,
                 body=json.dumps({"ok": False, "error_code": session_transport_failure(mat), "detail": "helper pipe is not available"}, ensure_ascii=True).encode("utf-8"))
-        return parse_session_helper_outcome(bytes(out), mat, status_scope, req_id) if shell_name == "session" else self._parse_user_helper_outcome(bytes(out))
+        if shell_name == "session":
+            return parse_session_helper_outcome(bytes(out), mat, status_scope, req_id)
+        return _ps_quote_hint(
+            getattr(dispatch, "command_text", None),
+            self._parse_user_helper_outcome(bytes(out)),
+        )
 
     def _end_user_mode_job(self, dispatch: OracleMeshDispatch,
                            phase: Callable[[str], None]) -> bool:

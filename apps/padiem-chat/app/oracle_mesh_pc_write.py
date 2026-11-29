@@ -1,6 +1,8 @@
 """PC write command construction (unchanged PowerShell payload)."""
 from __future__ import annotations
 
+import base64
+
 from padiem_ai_core.powershell_literal import ps_literal
 from .oracle_mesh_pc_paths import _pc_files_powershell_literal
 
@@ -44,7 +46,7 @@ def _pc_write_backup_fragments(*, relative: str) -> tuple[str, str]:
 def _pc_write_input_statements(
     *, op: str, target: str, backup_dir: str, content_b64: str | None = None,
     old_text_b64: str | None = None, new_text_b64: str | None = None,
-    destination: str | None = None,
+    destination: str | None = None, append: bool = False,
 ) -> list[str]:
     """입력 검증 단계: 초기 문장과 관찰 대상을 같은 순서로 만든다."""
     statements = [
@@ -60,9 +62,12 @@ def _pc_write_input_statements(
         "([Guid]::NewGuid().ToString('N')).Substring(0,8)",
     ]
     if content_b64 is not None:
-        statements.append(
-            "$payload = [Convert]::FromBase64String(" + ps_literal(content_b64) + ")"
-        )
+        payload_expr = "[Convert]::FromBase64String(" + ps_literal(content_b64) + ")"
+        if op == "write" and not append and _ps1_utf8_bom_needed(target, content_b64):
+            # #17: read back exactly the same text, but with the BOM that makes
+            # PowerShell 5.1 parse it as UTF-8.
+            payload_expr = "[byte[]](0xEF,0xBB,0xBF) + " + payload_expr
+        statements.append("$payload = " + payload_expr)
     if old_text_b64 is not None:
         statements.append(
             "$oldText = [Convert]::FromBase64String(" + ps_literal(old_text_b64) + ")"
@@ -297,6 +302,27 @@ def _pc_write_record_statements(
     ])
 
 
+def _ps1_utf8_bom_needed(target: str, content_b64: str) -> bool:
+    """A new .ps1 with non-ASCII text and no BOM, written as UTF-8.
+
+    Windows PowerShell 5.1 reads a BOM-less script with the system ANSI code
+    page (CP949 here), so Korean text arrives mangled and its broken quotes can
+    stop the whole script with a parser error (#17). The file's text is not
+    changed: only the three BOM bytes are prepended, and only for a fresh
+    whole-file write of a .ps1 that carries non-ASCII. Append and edit steps
+    never touch the existing bytes' encoding.
+    """
+    if not isinstance(target, str) or not target.lower().endswith(".ps1"):
+        return False
+    try:
+        raw = base64.b64decode(content_b64, validate=True)
+    except Exception:
+        return False
+    if tuple(raw[:3]) == (0xEF, 0xBB, 0xBF):
+        return False
+    return any(byte > 0x7F for byte in raw)
+
+
 def _pc_write_command(
     *, op: str, root: str, target: str, backup_dir: str, relative: str,
     destination: str | None = None, content_b64: str | None = None,
@@ -347,6 +373,7 @@ def _pc_write_command(
         old_text_b64=old_text_b64,
         new_text_b64=new_text_b64,
         destination=destination,
+        append=append,
     )
     link_refusal = _pc_write_scope_guard(statements, root=root)
     body = _pc_write_operation_body(
