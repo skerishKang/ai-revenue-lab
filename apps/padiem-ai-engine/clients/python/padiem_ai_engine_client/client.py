@@ -668,7 +668,8 @@ _PC_GATEWAY_TOOLS = {
     "claw.pc.mkdir": {"path"},
     # Read-only additions: the Engine's own recursive name search, content
     # search and range read.
-    "claw.pc.search_files": {"path"},
+    # #8953 4B: a page cursor and a page size are the only other inputs.
+    "claw.pc.search_files": {"path", "cursor", "page_size"},
     "claw.pc.search_contents": {"path"},
     "claw.pc.read_file_chunk": {"path", "offset", "length", "start_line", "line_count", "page", "page_count", "sheet", "range"},
     "claw.pc.browser_open": {"url"},
@@ -690,6 +691,8 @@ _PC_GATEWAY_SEARCH_TOOLS = frozenset({"claw.pc.list_files", "claw.pc.search_cont
                                      "claw.pc.search_files"})
 _PC_GATEWAY_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$")
 _PC_GATEWAY_JOB_ID = re.compile(r"dsp_[0-9a-f]{32}\Z")
+# #8953 4B: a page cursor is the PC's search id, 32 lowercase hex digits.
+_PC_GATEWAY_CURSOR = re.compile(r"[0-9a-f]{32}\Z")
 
 
 def _parse_pc_gateway(value):
@@ -715,6 +718,8 @@ def _parse_pc_gateway(value):
                             and type(item) is int)
                    and not (tool == "claw.pc.list_files" and key in {"depth", "offset"}
                             and type(item) is int)
+                   and not (tool == "claw.pc.search_files" and key == "page_size"
+                            and type(item) is int)
                    for key, item in args.items())):
         raise ValueError("Invalid PC gateway tool arguments")
     browser = tool in _PC_GATEWAY_BROWSER_TOOLS
@@ -735,7 +740,7 @@ def _parse_pc_gateway(value):
             # numbers entirely, which is the whole-file read it always was. A
             # listing may carry its depth the same way: the key set only grows
             # toward the admitted keys, and every value is re-checked below.
-            tool in ("claw.pc.read_file_chunk", "claw.pc.list_files")
+            tool in ("claw.pc.read_file_chunk", "claw.pc.list_files", "claw.pc.search_files")
             and {"path"} <= set(args)
             and set(args) <= _PC_GATEWAY_TOOLS[tool]):
         raise ValueError("Invalid PC gateway tool arguments")
@@ -743,6 +748,10 @@ def _parse_pc_gateway(value):
             "depth" in args and (type(args["depth"]) is not int
                                  or isinstance(args["depth"], bool)
                                  or not 1 <= args["depth"] <= 3)):
+        raise ValueError("Invalid PC gateway tool arguments")
+    if tool == "claw.pc.search_files" and (
+            ("cursor" in args and _PC_GATEWAY_CURSOR.fullmatch(args["cursor"]) is None)
+            or ("page_size" in args and not 1 <= args["page_size"] <= 50)):
         raise ValueError("Invalid PC gateway tool arguments")
     if tool == "claw.pc.list_files" and (
             "offset" in args and (type(args["offset"]) is not int
