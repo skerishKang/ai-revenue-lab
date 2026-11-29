@@ -46,6 +46,7 @@ class PcToolLimits:
     download_max_bytes: int | None
     search_page_seconds: int | None
     search_session_seconds: int | None
+    confirm_writes: bool
 
     @property
     def reads_unbounded(self) -> bool:
@@ -68,6 +69,7 @@ MEMBER_LIMITS = PcToolLimits(
     download_max_bytes=DOWNLOAD_MAX_BYTES_MEMBER,
     search_page_seconds=SEARCH_PAGE_SECONDS_MEMBER,
     search_session_seconds=SEARCH_SESSION_SECONDS_MEMBER,
+    confirm_writes=True,
 )
 
 #: The verified administrator lane: the receiving side sets the limit.
@@ -78,6 +80,7 @@ ADMIN_LIMITS = PcToolLimits(
     download_max_bytes=None,
     search_page_seconds=None,
     search_session_seconds=None,
+    confirm_writes=False,
 )
 
 
