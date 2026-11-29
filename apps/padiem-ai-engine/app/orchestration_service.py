@@ -800,9 +800,9 @@ class OrchestrationEngineService:
             # one account, and no step may name a device of its own.
             step_ids = {"files_write"}
         elif shape == (("edit_file", "claw.pc.edit_file"),):
-            # #7065: an edit is the same lane with a narrower input: one PC, one
-            # account, and the same backup. It adds no scope of its own.
-            step_ids = {"files_write"}
+            # #48: the Chat producer sends files_edit. This target-only hint
+            # grants exactly the edit step, not arbitrary file writes.
+            step_ids = {"files_edit"}
         elif shape == (("mkdir", "claw.pc.mkdir"),):
             # #7603: one folder, same write scope, no original to back up. Its
             # tool-arguments key is its own so the closed hint stays exact.

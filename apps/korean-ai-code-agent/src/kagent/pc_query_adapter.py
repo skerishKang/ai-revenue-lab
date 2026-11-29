@@ -224,6 +224,7 @@ PC_REQUEST_SCOPE_TOOLS = {
     "files_search_contents": frozenset({PC_SEARCH_CONTENT_TOOL_ID}),
     "files_chunk": frozenset({PC_READ_CHUNK_TOOL_ID}),
     "files_write": PC_FILE_WRITE_TOOL_IDS,
+    "files_edit": PC_FILE_EDIT_TOOL_IDS,
     "query_drives": frozenset({PC_DRIVES_TOOL_ID}),
     # #3782: one public page opened, read and captured in the dedicated work
     # profile. Opening, reading and capturing are reads; `browser_act` is the
@@ -737,6 +738,7 @@ def pc_query_agent_policy() -> TrustedAgentRuntimePolicy:
             ToolRuntimeBinding(canonical_tool_id=PC_LIST_FILES_CANONICAL_TOOL_ID, runtime_tool_id=PC_LIST_FILES_TOOL_ID),
             ToolRuntimeBinding(canonical_tool_id=PC_READ_FILE_CANONICAL_TOOL_ID, runtime_tool_id=PC_READ_FILE_TOOL_ID),
             ToolRuntimeBinding(canonical_tool_id=PC_WRITE_FILE_CANONICAL_TOOL_ID, runtime_tool_id=PC_WRITE_FILE_TOOL_ID),
+            ToolRuntimeBinding(canonical_tool_id=PC_EDIT_FILE_CANONICAL_TOOL_ID, runtime_tool_id=PC_EDIT_FILE_TOOL_ID),
             ToolRuntimeBinding(canonical_tool_id=PC_MOVE_FILE_CANONICAL_TOOL_ID, runtime_tool_id=PC_MOVE_FILE_TOOL_ID),
             ToolRuntimeBinding(canonical_tool_id=PC_DELETE_FILE_CANONICAL_TOOL_ID, runtime_tool_id=PC_DELETE_FILE_TOOL_ID),
             ToolRuntimeBinding(canonical_tool_id=PC_MKDIR_CANONICAL_TOOL_ID, runtime_tool_id=PC_MKDIR_TOOL_ID),
@@ -753,6 +755,7 @@ def pc_query_authorization(app_id: str, compiled: CompiledAgentProfile) -> ToolA
     return ToolAuthorizationContext(app_id=app_id, agent_id=compiled.runtime_profile.id,
         granted_auth_scopes=(PC_QUERY_SCOPE, PC_LIST_FILES_SCOPE, PC_READ_FILE_SCOPE,
             PC_WRITE_FILE_SCOPE, PC_MOVE_FILE_SCOPE, PC_DELETE_FILE_SCOPE,
+            PC_EDIT_FILE_TOOL_ID,
             # #7603: admission intersects the trusted plan with these strings,
             # and for this lane the scope string of a file tool is its own tool
             # id. A folder tool that shares the write scope string would be
@@ -939,6 +942,7 @@ class StructuredPCQueryStepDriver:
                 PC_READ_FILE_TOOL_ID: "files",
                 PC_DRIVES_TOOL_ID: "query_drives",
                 PC_WRITE_FILE_TOOL_ID: "files_write",
+                PC_EDIT_FILE_TOOL_ID: "files_edit",
                 PC_MOVE_FILE_TOOL_ID: "files_write",
                 PC_DELETE_FILE_TOOL_ID: "files_write",
                 PC_MKDIR_TOOL_ID: "files_write",
@@ -963,7 +967,8 @@ class StructuredPCQueryStepDriver:
             "source": source,
             "ops": [op for op, tool in (("list", PC_LIST_FILES_TOOL_ID),
                     ("read", PC_READ_FILE_TOOL_ID), ("drives", PC_DRIVES_TOOL_ID),
-                    ("write", PC_WRITE_FILE_TOOL_ID), ("move", PC_MOVE_FILE_TOOL_ID),
+                    ("write", PC_WRITE_FILE_TOOL_ID), ("edit", PC_EDIT_FILE_TOOL_ID),
+                    ("move", PC_MOVE_FILE_TOOL_ID),
                     ("delete", PC_DELETE_FILE_TOOL_ID),
                     ("mkdir", PC_MKDIR_TOOL_ID),
                     ("search_name", PC_SEARCH_FILES_TOOL_ID),
@@ -1138,6 +1143,7 @@ class StructuredPCQueryStepDriver:
                 return AgentStepDecision.use_tool(invocation)
             if (
                 tool_id in PC_FILE_TOOL_IDS or tool_id in PC_FILE_WRITE_TOOL_IDS
+                or tool_id in PC_FILE_EDIT_TOOL_IDS
             ) and isinstance(arguments, Mapping):
                 # The remote wrappers compare their closed operation shape
                 # with exact equality, so the shared table stays narrow. This
@@ -1189,7 +1195,8 @@ class StructuredPCQueryStepDriver:
                         detail="tool_scope_denied",
                     )
                 step_arguments = {"path": path}
-                for name in ("content", "destination", "mode", "depth", "offset"):
+                for name in ("content", "destination", "mode", "depth", "offset",
+                             "old_text", "new_text", "replace_all"):
                     if name in arguments:
                         step_arguments[name] = arguments[name]
                 if pc_file_arguments_acceptable(tool_id, step_arguments):
