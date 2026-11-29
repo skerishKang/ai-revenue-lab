@@ -18,3 +18,30 @@ class TierLimitsTests(unittest.TestCase):
                 self.assertIs(row, tier_limits.MEMBER_LIMITS)
                 self.assertEqual(row.custom_request_seconds, 120.0)
                 self.assertEqual((row.custom_answer_chars, row.custom_model_count), (200_000, 500))
+
+    def test_members_keep_the_item_master_values_and_admin_has_none_of_them(self):
+        member = tier_limits.limits_for_admin(False)
+        self.assertEqual(
+            (
+                member.item_master_text_chars,
+                member.item_master_code_chars,
+                member.item_master_price_chars,
+                member.item_master_source_rows,
+                member.item_master_source_columns,
+                member.item_master_header_search_rows,
+                member.item_master_duplicate_block_size,
+            ),
+            (500, 64, 40, 50_000, 64, 12, 400),
+        )
+        admin = tier_limits.limits_for_admin(True)
+        for name in (
+            "item_master_text_chars",
+            "item_master_code_chars",
+            "item_master_price_chars",
+            "item_master_source_rows",
+            "item_master_source_columns",
+            "item_master_header_search_rows",
+            "item_master_duplicate_block_size",
+        ):
+            with self.subTest(name=name):
+                self.assertIsNone(getattr(admin, name))

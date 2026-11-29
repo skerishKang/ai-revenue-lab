@@ -33,6 +33,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Mapping, Sequence
 
+from padiem_ai_core.tier_limits import MEMBER_LIMITS, TierLimits
+
 from .contracts import CANONICAL_FIELDS, REQUIRED_FIELDS, ConfirmationStatus
 from .erp_profile import ErpImportProfile, ImportColumn
 
@@ -78,9 +80,6 @@ TEMPLATE_HEADER_CANDIDATES: Mapping[str, tuple[str, ...]] = {
         "salesprice", "sales price", "outprice",
     ),
 }
-
-#: How many leading rows of a template sheet are inspected for the header row.
-MAX_HEADER_SEARCH_ROWS = 12
 
 #: The binding report header, in order.
 BINDING_REPORT_HEADERS: tuple[str, ...] = (
@@ -187,19 +186,24 @@ def _sheet_rows(headers: Sequence[str], rows: Sequence[Sequence[str]]) -> tuple[
     return tuple(combined)
 
 
-def _find_header_row(rows: Sequence[Sequence[str]]) -> int | None:
+def _find_header_row(
+    rows: Sequence[Sequence[str]], limits: TierLimits = MEMBER_LIMITS
+) -> int | None:
     """Find the row that is the template's header row.
 
     Vendor templates often put a title and an instruction row above the real
     header. The header row is the first row that matches at least one
     canonical field, preferring the row that matches the most.
 
-    The returned index counts the sheet's non-empty rows from zero.
+    The returned index counts the sheet's non-empty rows from zero. A member's
+    search covers the row's leading rows; the administrator row looks at every row.
     """
 
     best_index: int | None = None
     best_score = 0
-    for index, row in enumerate(rows[:MAX_HEADER_SEARCH_ROWS]):
+    search_bound = limits.item_master_header_search_rows
+    searched = rows if search_bound is None else rows[:search_bound]
+    for index, row in enumerate(searched):
         matched = _match_fields(row)
         if len(matched) > best_score:
             best_score = len(matched)
@@ -209,7 +213,9 @@ def _find_header_row(rows: Sequence[Sequence[str]]) -> int | None:
     return best_index
 
 
-def bind_template(template_path: str | Path) -> TemplateBinding:
+def bind_template(
+    template_path: str | Path, *, limits: TierLimits = MEMBER_LIMITS
+) -> TemplateBinding:
     """Read one real template file and bind it to the canonical fields."""
 
     path = Path(template_path)
@@ -237,7 +243,7 @@ def bind_template(template_path: str | Path) -> TemplateBinding:
     except DocumentNormalizationError as exc:
         raise TemplateBindingError("template_unreadable", exc.message) from exc
 
-    header_index = _find_header_row(_sheet_rows(table.headers, table.rows))
+    header_index = _find_header_row(_sheet_rows(table.headers, table.rows), limits)
     if header_index is None:
         raise TemplateBindingError(
             "template_header_not_found",

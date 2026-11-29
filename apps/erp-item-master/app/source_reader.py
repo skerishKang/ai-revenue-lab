@@ -13,6 +13,8 @@ import re
 from pathlib import Path
 from typing import Iterable, Mapping, Sequence
 
+from padiem_ai_core.tier_limits import MEMBER_LIMITS, TierLimits
+
 from .contracts import CANONICAL_FIELDS, ItemMasterError, SourceRow, SourceTable
 from .normalization import normalize_text
 
@@ -68,12 +70,8 @@ MEMO_ALIASES: tuple[str, ...] = (
 #: Header keys are compared after this normalization.
 _HEADER_NOISE = re.compile(r"[\s_\-/()\[\].:]+")
 
-MAX_SOURCE_ROWS = 50_000
-MAX_SOURCE_COLUMNS = 64
-
-
-def _header_key(header: object) -> str:
-    text = normalize_text(header).lower()
+def _header_key(header: object, limits: TierLimits = MEMBER_LIMITS) -> str:
+    text = normalize_text(header, limits=limits).lower()
     return _HEADER_NOISE.sub("", text)
 
 
@@ -87,7 +85,9 @@ _MEMO_INDEX: dict[str, str] = {
 }
 
 
-def map_headers(headers: Sequence[str]) -> tuple[dict[str, int], tuple[str, ...], int | None]:
+def map_headers(
+    headers: Sequence[str], *, limits: TierLimits = MEMBER_LIMITS
+) -> tuple[dict[str, int], tuple[str, ...], int | None]:
     """Map physical headers onto canonical fields.
 
     Returns the column index per canonical field, the headers that matched no
@@ -100,7 +100,7 @@ def map_headers(headers: Sequence[str]) -> tuple[dict[str, int], tuple[str, ...]
     unmapped: list[str] = []
     memo_index: int | None = None
     for index, header in enumerate(headers):
-        key = _header_key(header)
+        key = _header_key(header, limits)
         if not key:
             unmapped.append(header)
             continue
@@ -118,7 +118,9 @@ def map_headers(headers: Sequence[str]) -> tuple[dict[str, int], tuple[str, ...]
     return column_by_field, tuple(unmapped), memo_index
 
 
-def _rows_from_csv(path: Path) -> tuple[tuple[str, ...], list[tuple[int, list[str]]]]:
+def _rows_from_csv(
+    path: Path, limits: TierLimits = MEMBER_LIMITS
+) -> tuple[tuple[str, ...], list[tuple[int, list[str]]]]:
     with path.open("r", encoding="utf-8-sig", newline="") as handle:
         reader = csv.reader(handle)
         try:
@@ -127,10 +129,11 @@ def _rows_from_csv(path: Path) -> tuple[tuple[str, ...], list[tuple[int, list[st
             raise ItemMasterError("empty_source", "The source file has no header row.") from exc
         headers = tuple(str(cell) for cell in header_row)
         body: list[tuple[int, list[str]]] = []
+        row_bound = limits.item_master_source_rows
         for source_row, row in enumerate(reader, start=2):
             if not any(str(cell).strip() for cell in row):
                 continue
-            if len(body) >= MAX_SOURCE_ROWS:
+            if row_bound is not None and len(body) >= row_bound:
                 break
             body.append((source_row, [str(cell) for cell in row]))
     return headers, body
@@ -163,8 +166,12 @@ def _rows_from_xlsx(path: Path) -> tuple[tuple[str, ...], list[tuple[int, list[s
     return table.headers, body, table.sheet_title, table.truncated
 
 
-def read_source(path: str | Path) -> SourceTable:
-    """Read one supplier catalog into a bounded, column-mapped source table."""
+def read_source(path: str | Path, *, limits: TierLimits = MEMBER_LIMITS) -> SourceTable:
+    """Read one supplier catalog into a column-mapped source table.
+
+    A member's table is bounded by the row's row and column counts; the
+    administrator row has no such bound of ours.
+    """
 
     source_path = Path(path)
     if not source_path.is_file():
@@ -174,7 +181,7 @@ def read_source(path: str | Path) -> SourceTable:
     sheet_title: str | None = None
     truncated = False
     if suffix == ".csv":
-        headers, body = _rows_from_csv(source_path)
+        headers, body = _rows_from_csv(source_path, limits)
         origin_kind = "csv"
     elif suffix == ".xlsx":
         headers, body, sheet_title, truncated = _rows_from_xlsx(source_path)
@@ -185,13 +192,14 @@ def read_source(path: str | Path) -> SourceTable:
             "Only .csv and .xlsx sources are supported.",
         )
 
-    if len(headers) > MAX_SOURCE_COLUMNS:
+    column_bound = limits.item_master_source_columns
+    if column_bound is not None and len(headers) > column_bound:
         raise ItemMasterError(
             "too_many_columns",
             "The source table has more columns than the supported bound.",
         )
 
-    column_by_field, unmapped, memo_index = map_headers(headers)
+    column_by_field, unmapped, memo_index = map_headers(headers, limits=limits)
     if not column_by_field:
         raise ItemMasterError(
             "no_mappable_columns",
