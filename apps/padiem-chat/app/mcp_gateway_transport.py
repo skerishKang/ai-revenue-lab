@@ -28,7 +28,7 @@ from .mcp_gateway_shell import (
     pc_shell_properties, pc_shell_read_properties, pc_shell_start_properties,
 )
 from .mcp_gateway_session import (
-    PC_SHELL_INPUT_TOOL_NAME, PC_SHELL_INPUT_PROPERTIES, pc_session_enabled,
+    PC_SHELL_INPUT_TOOL_NAME, pc_session_enabled, session_input_properties,
     session_start_properties, session_read_properties, session_stop_properties,
     validate_pc_session_input_arguments,
 )
@@ -162,9 +162,11 @@ def _static_tool_definitions(*, shell_user_mode_enabled: bool = False,
         stop_properties.update(session_stop_properties())
         session_tools.append(_tool(
             PC_SHELL_INPUT_TOOL_NAME, "PC 프로그램에 입력 보내기",
-            "이 연결에서 시작한 대화형 프로그램에 글자나 키를 보내고 새 출력을 읽습니다. "
-            "입력 결과가 불확실하면 다시 보내기 전에 pc_shell_read로 확인하세요.",
-            PC_SHELL_INPUT_PROPERTIES, mutates=True, required=["job_id"]))
+            "pc_shell_start에서 interactive=true로 시작한 프로그램에 text를 보내고 Enter를 누릅니다. "
+            "enter=false면 글자만 보냅니다. "
+            "program_state는 입력 대기(waiting_input), 실행 중(running), 종료(ended)를 알려 줍니다. "
+            "출력이 더 있거나 입력 결과가 불확실하면 pc_shell_read로 확인하세요.",
+            session_input_properties(file_limits), mutates=True, required=["job_id"]))
     return sorted([
         *_browser_tool_definitions(),
         *session_tools,
@@ -327,7 +329,7 @@ def validate_tool_arguments(name, arguments, *, user_mode_enabled: bool | None =
     """
     if name == PC_SHELL_INPUT_TOOL_NAME:
         return bool(session_enabled and user_mode_enabled
-                    and validate_pc_session_input_arguments(arguments))
+                    and validate_pc_session_input_arguments(arguments, limits=file_limits))
     if isinstance(name, str) and name in PC_SHELL_TOOL_NAMES:
         if not isinstance(arguments, dict):
             return False
@@ -567,7 +569,7 @@ async def mcp_gateway_endpoint(request):
         shell_user_mode = _pc_shell_user_mode_enabled(request)
         from .member_grade_access import verified_pc_tool_limits
         limits = await verified_pc_tool_limits(request, principal["owner_id"])
-        if name == PC_SHELL_TOOL_NAME:
+        if name in (PC_SHELL_TOOL_NAME, PC_SHELL_INPUT_TOOL_NAME):
             request.state.mcp_response_deadline = request_started + PC_SHELL_RECEIPT_RESPONSE_SECONDS
         elif limits.shell_wait_seconds is None:
             from padiem_ai_core.pc_gateway import MCP_RESPONSE_WAIT_SECONDS

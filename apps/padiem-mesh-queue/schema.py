@@ -319,6 +319,12 @@ def _ensure_background_metadata(connection) -> None:
             "(json_valid(job_operation_json) AND json_type(job_operation_json)='object'))"
         )
         _settle(connection)
+    if "console_released" not in columns:
+        connection.execute(
+            "ALTER TABLE queue_background_dispatch ADD COLUMN console_released "
+            "INTEGER NOT NULL DEFAULT 0 CHECK(console_released IN (0,1))"
+        )
+        _settle(connection)
 
 
 def apply(connection, *, migrations: tuple[str, ...] = QUEUE_MIGRATIONS) -> None:

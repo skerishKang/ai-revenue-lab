@@ -174,6 +174,56 @@ def test_an_input_is_answered_with_the_output_it_caused(manager):
     assert reply.header["offset"] == first.header["end_offset"]
 
 
+def test_python_repl_accepts_two_sequential_lines_and_exits(manager):
+    target = manager(settle_ms=350, argv_builder=lambda *_args, **_kwargs: [
+        sys.executable, "-X", "utf8", "-u", "-i", "-q",
+    ])
+    ready = start(target, terminal=False)
+    assert text_of(ready) == ">>> " and ready.header["input_state"] == "waiting_likely"
+    first = target.handle(doc("input", session=sid(1), text_b64=b64("value = 6 * 7"),
+                              wait_ms=3000), request_id=rid(2))
+    assert first.ok and first.header["input_state"] == "waiting_likely"
+    assert text_of(first) == ">>> "
+    second = target.handle(doc("input", session=sid(1), text_b64=b64("print(value)"),
+                               wait_ms=3000), request_id=rid(3))
+    assert second.ok and text_of(second) == "42\n>>> "
+    target.handle(doc("input", session=sid(1), text_b64=b64("exit()"), wait_ms=0), request_id=rid(4))
+    ended = wait_ended(target, 1, timeout=5)
+    assert ended.header["ended"] == "exited" and ended.header["exit_code"] == 0
+    refused = target.handle(doc("input", session=sid(1), text_b64=b64("print('late')")),
+                            request_id=rid(5))
+    assert not refused.ok and refused.header["code"] == "pc_session_ended"
+    assert refused.header["alive"] is False and refused.output == b""
+
+
+def test_yes_no_prompt_clears_on_input_and_process_finishes(manager, tmp_path):
+    release_file = tmp_path / "release"
+    script = (
+        "import pathlib, time\n"
+        'answer = input("Continue? [y/N] ")\n'
+        "deadline = time.monotonic() + 6\n"
+        f"while not pathlib.Path({str(release_file)!r}).exists():\n"
+        "    if time.monotonic() > deadline: raise SystemExit(2)\n"
+        "    time.sleep(0.02)\n"
+        'print("accepted:" + answer)\n'
+    )
+    target = manager(script, settle_ms=350)
+    waiting = start(target, terminal=False)
+    assert text_of(waiting) == "Continue? [y/N] "
+    assert waiting.header["input_state"] == "waiting_likely"
+    try:
+        sent = target.handle(doc("input", session=sid(1), text_b64=b64("y"), wait_ms=0),
+                             request_id=rid(2))
+        assert sent.ok and sent.header["alive"] is True and sent.header["input_state"] == "unknown"
+        assert "waiting_hint" not in sent.header
+        status = target.handle(doc("status"), request_id=rid(3))
+        assert status.header["sessions"][0]["input_state"] == "unknown"
+    finally:
+        release_file.touch()
+    ended = wait_ended(target, 1, timeout=5)
+    assert ended.header["exit_code"] == 0 and "accepted:y\n" in text_of(ended)
+
+
 def test_text_without_enter_waits_for_the_enter_key(manager):
     target = manager()
     start(target)
@@ -436,6 +486,25 @@ def test_text_goes_first_and_the_key_second(fake):
                         request_id=rid(2))
     assert reply.ok
     assert fake.created[0].sent == [("text", "y", True), ("key", "tab")]
+
+
+def test_committing_incomplete_or_replayed_input_does_not_write(fake):
+    start(fake, wait_ms=0)
+    transfer = sid(10)
+    frame = doc("input", session=sid(1), transfer=transfer)
+    part = "가" * 3000
+    assert fake.handle({**frame, "part": 0, "text_b64": b64(part)}, request_id=rid(2)).ok
+    commit = {**frame, "part_count": 2, "wait_ms": 0}
+    missing = fake.handle(commit, request_id=rid(3))
+    assert missing.header["code"] == "pc_session_bad_request"
+    assert fake.created[0].sent == []
+    assert fake.handle({**frame, "part": 1, "text_b64": b64(part)}, request_id=rid(4)).ok
+    assert fake.handle(commit, request_id=rid(5)).ok
+    replay = fake.handle(commit, request_id=rid(6))
+    assert replay.header["code"] == "pc_session_bad_request"
+    assert fake.created[0].sent == [("text", part + part, True)]
+    stopped = fake.handle(doc("stop", session=sid(1)), request_id=rid(7))
+    assert stopped.ok and stopped.header["alive"] is False
 
 
 def test_a_key_the_backend_cannot_send_writes_nothing(fake):
@@ -776,6 +845,12 @@ def test_bash_without_git_bash_and_an_unknown_shell_are_refused(monkeypatch):
     ("Password: ", 350, True, False, "waiting_likely"),
     ("PIN: ", 350, True, False, "waiting_likely"),
     ("비밀번호: ", 350, True, False, "waiting_likely"),
+    ("Proceed (yes/no)? ", 350, True, False, "waiting_likely"),
+    ("Continue? y/N: ", 350, True, False, "waiting_likely"),
+    ("Continue? [Y,N]? ", 350, True, False, "waiting_likely"),
+    ('[Y] Yes [N] No (default is "N"): ', 350, True, False, "waiting_likely"),
+    ("Continue? [y/n] ", 350, True, True, "unknown"),
+    ("Continue? [y/y] ", 350, True, False, "unknown"),
     ("progress 41%", 1000, True, False, "unknown"),
     (">>> ", 1000, False, False, "unknown"),
     (">>> ", 1000, True, True, "unknown"),

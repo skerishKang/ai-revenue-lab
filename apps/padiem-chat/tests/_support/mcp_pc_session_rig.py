@@ -127,7 +127,11 @@ def rig(monkeypatch):
         op = json.loads(base64.b64decode(material["command"]))
         marker = material.get("session_input")
         if marker:
-            text = await queue.take_desktop_text(ref=marker["ref"])
+            from app.member_grade_access import verified_pc_tool_limits
+
+            limits = await verified_pc_tool_limits(_request, UID)
+            text = await sessions.take_session_input(_request, kwargs["command"], limits=limits)
+            assert text is not None
             op["text_b64"] = base64.b64encode(text.encode()).decode()
         body = helper.handle(op, did).encode()
         row = {"dispatch_id": did, "user_id": UID, "device_id": DEVICE, "kind": "command",

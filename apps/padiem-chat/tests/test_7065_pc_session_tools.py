@@ -11,6 +11,7 @@ import pytest
 
 from app import mcp_gateway_session as sessions
 from app import mcp_gateway_shell as shell
+from padiem_ai_core.pc_tool_limits import ADMIN_LIMITS, MEMBER_LIMITS
 from _support.mcp_pc_session_rig import (
     DEVICE,
     IDENTITY,
@@ -27,10 +28,12 @@ def test_start_input_read_stop_use_helper_v1_and_common_receipt(rig):
     assert opened["session"] == job[4:]
     typed = call(rig, "pc_shell_input", {"job_id": job, "text": "한글", "wait_ms": 10})
     assert typed["output"] == "한글\n" and typed["offset"] == opened["end_offset"]
+    assert typed["program_state"] == "running"
     read = call(rig, "pc_shell_read", {"job_id": job, "offset": typed["offset"], "length": 7})
     assert read["output"] == "한글\n" and read["next_offset"] == typed["next_offset"]
     ended = call(rig, "pc_shell_stop", {"job_id": job})
     assert ended["alive"] is False and ended["ended"] == "stopped"
+    assert ended["program_state"] == "ended"
     staged = rig[1].staged
     assert [s["background"] for s in staged] == [True, False, False, False]
     assert staged[0]["job_operation"] == {"op": "session"}
@@ -189,7 +192,7 @@ def test_bounds_and_invalid_types_are_rejected():
     job = "dsp_" + "a" * 32
     good = {"job_id": job, "text": "x" * 4000, "wait_ms": 10000, "length": 65536}
     assert sessions.validate_pc_session_input_arguments(good)
-    for bad in ({"text": "x" * 4001}, {"text": "\r"}, {"text": "\x00"}, {"wait_ms": 10001},
+    for bad in ({"text": "x" * 4001}, {"text": "\r"}, {"text": "\x00"}, {"text": "\x1b"}, {"wait_ms": 10001},
                 {"wait_ms": True}, {"length": 65537}, {"offset": -1}, {"secret": 1}, {"key": []}):
         assert not sessions.validate_pc_session_input_arguments({**good, **bad})
     assert shell.validate_pc_shell_start_arguments({"interactive": True, "command": ""})
@@ -302,6 +305,40 @@ def test_multiline_input_up_to_4000_chars_is_one_dispatch(rig):
         {"job_id": job, "text": script + "x"})
 
 
+def test_verified_admin_input_crosses_storage_windows_as_one_line(rig, monkeypatch):
+    from app import member_grade_access
+
+    job = start(rig)["job_id"]
+    owner_limits = MEMBER_LIMITS
+
+    async def limits_for_owner(_request, _uid):
+        return owner_limits
+
+    monkeypatch.setattr(member_grade_access, "verified_pc_tool_limits", limits_for_owner)
+    script = "가" * 20000 + "tail"
+    args = {"job_id": job, "text": script}
+    refused = call(rig, "pc_shell_input", args)
+    assert refused["code"] == "pc_session_bad_request"
+    assert len(rig[1].staged) == 1 and not rig[3].values and not rig[3].takes
+
+    owner_limits = ADMIN_LIMITS
+    sent = call(rig, "pc_shell_input", {**args, "length": 66000, "wait_ms": 12000})
+    assert sent["ok"] and sent["output"] == script + "\n"
+    assert sent["program_state"] == "running"
+    assert rig[2].operations[-1]["length"] == 65536
+    assert rig[2].operations[-1]["wait_ms"] == 10000
+    assert len(rig[1].staged) == 2 and len(rig[3].takes) == 2 and not rig[3].values
+    queued = rig[1].staged[-1]["command"]
+    marker = json.loads(queued)["session_input"]
+    assert marker["parts"] == rig[3].takes
+    assert sessions.session_input_refs(queued) == ()
+    assert sessions.session_input_refs(queued, allow_parts=True) == tuple(marker["parts"])
+    assert script not in queued and base64.b64encode(script.encode()).decode() not in queued
+
+    replay = asyncio.run(sessions.take_session_input(rig[0], queued, limits=ADMIN_LIMITS))
+    assert replay is None
+
+
 def test_prompt_state_projection_is_closed_and_keeps_existing_hint():
     sid = "a" * 32
     base = {"v": 1, "ok": True, "op": "read", "session": sid,
@@ -311,6 +348,7 @@ def test_prompt_state_projection_is_closed_and_keeps_existing_hint():
     result = sessions.project_session_reply(json.dumps(base) + "\nPassword: ",
                                             op="read", session_id=sid)
     assert result["input_state"] == "waiting_likely"
+    assert result["program_state"] == "waiting_input"
     assert result["waiting_hint"] == "input"
     assert result["prompt_kind"] == "secret"
     for invalid in ("waiting", "confirmed", "connected", "", 1, True):
@@ -326,6 +364,7 @@ def test_older_helper_without_prompt_state_fails_closed_to_unknown():
     reply = sessions.project_session_reply(
         json.dumps(legacy) + "\n>>> ", op="read", session_id=sid)
     assert reply["input_state"] == "unknown"
+    assert reply["program_state"] == "running"
     assert reply["waiting_hint"] == "input"
     status = {"v": 1, "ok": True, "op": "status", "features": ["pipe"],
               "sessions": [{"session": sid, "alive": True, "backend": "pipe",
@@ -333,4 +372,4 @@ def test_older_helper_without_prompt_state_fails_closed_to_unknown():
     state = sessions.project_session_reply(json.dumps(status), op="status", session_id=sid)
     assert state["sessions"] == [{"session": sid, "alive": True, "backend": "pipe",
                                   "end_offset": 4, "idle_ms": 800,
-                                  "input_state": "unknown"}]
+                                  "input_state": "unknown", "program_state": "running"}]

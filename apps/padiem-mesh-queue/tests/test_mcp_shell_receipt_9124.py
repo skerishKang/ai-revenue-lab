@@ -31,6 +31,7 @@ from app.history import D1HistoryStore
 from app.local_r2 import LocalDiskR2
 from app.mcp_gateway_store import D1McpGatewayStore
 from app.mcp_gateway_transport import LEGACY_PROTOCOL_VERSION, MCP_GATEWAY_PATH, mcp_gateway_endpoint
+from app.oracle_mesh_lease_renew_routes import ORACLE_MESH_READ_RENEW_PATH
 from app.queue_store_proxy import QueueForwardingHistoryStore, QueueStoreClient
 
 OWNER = "usr_" + "a" * 32
@@ -44,6 +45,9 @@ EXPECTED_OUTPUT = "receipt-complete"
 
 
 class _Pairing:
+    async def is_managed_link(self, *, user_id, mesh_node_id):
+        return user_id == OWNER and mesh_node_id == DEVICE
+
     async def link_for(self, *, user_id, mesh_node_id):
         if user_id in {OWNER, OTHER} and mesh_node_id == DEVICE:
             return {"mesh_node_id": DEVICE}
@@ -61,6 +65,9 @@ def receipt_system(tmp_path, monkeypatch):
     async def admin(_request, _uid):
         return True
 
+    async def system_admin(*, user_id):
+        return user_id == OWNER
+
     async def owner(_request, uid):
         return SimpleNamespace(session_id="fixture-session", tenant_id="fixture-tenant"), uid, WORKSPACE
 
@@ -73,6 +80,7 @@ def receipt_system(tmp_path, monkeypatch):
         return device_id == DEVICE and owner_ref == OWNER
 
     monkeypatch.setattr(member_grade_access, "is_model_admin", admin)
+    monkeypatch.setattr(member_grade_access, "_PC_TOOL_LIMITS_CACHE", {})
     monkeypatch.setattr(execution, "_resolve_chat_owner", owner)
     monkeypatch.setattr(execution, "resolve_pc_work_context", context)
     monkeypatch.setattr(execution, "_check_mesh_grant", grant)
@@ -114,6 +122,7 @@ def receipt_system(tmp_path, monkeypatch):
         chat.state.mcp_gateway_store = D1McpGatewayStore(db)
         chat.state.mcp_gateway_executor = execution.execute_mcp_pc_tool
         chat.state.pc_device_pairing_store = _Pairing()
+        chat.state.central_model_admin_authorizer = SimpleNamespace(is_global_model_admin=system_admin)
         chat.state.control_plane_identity_authority = _Identity()
         chat.state.oracle_mesh_return_source = queue.state.oracle_mesh_return_source
         yield SimpleNamespace(chat=chat, queue=queue, chat_db=chat_db, queue_db=queue_db, history=history)
@@ -181,7 +190,7 @@ async def _run_command(queue_store, claim, material, released, record_property):
         await process_output
 
 
-async def _settle(system, claim, output):
+async def _settle(system, claim, output, *, exit_code=0):
     queue = system.queue.state.history_store
     job_id = claim["dispatch_id"]
     accepted = await queue.consume_oracle_mesh_dispatch(dispatch_id=job_id, nonce=claim["nonce"])
@@ -189,7 +198,7 @@ async def _settle(system, claim, output):
     raw = output.encode("utf-8")
     digest = hashlib.sha256(raw).hexdigest()
     assert await queue.record_oracle_mesh_first_result(
-        dispatch_id=job_id, content_sha256=digest, content_bytes=len(raw), termination="exited", exit_code=0,
+        dispatch_id=job_id, content_sha256=digest, content_bytes=len(raw), termination="exited", exit_code=exit_code,
     )
     run = await system.history.get_claw_run(OWNER, claim["run_id"])
     message_id = result_message_id(
@@ -199,9 +208,11 @@ async def _settle(system, claim, output):
         user_id=OWNER, dispatch_id=job_id, conversation_id=run["conversation_id"], message_id=message_id,
         raw=output, expected_sha256=digest, expected_bytes=len(raw),
     )
-    assert await queue.finish_oracle_mesh_dispatch(dispatch_id=job_id, outcome="done")
+    outcome = "failed" if exit_code else "done"
+    assert await queue.finish_oracle_mesh_dispatch(dispatch_id=job_id, outcome=outcome)
     await system.history.record_claw_run(
-        OWNER, claim["run_id"], "web", "pc_files_query", "Fixture command", "completed",
+        OWNER, claim["run_id"], "web", "pc_files_query", "Fixture command",
+        "failed" if exit_code else "completed",
     )
 
 
@@ -303,5 +314,70 @@ def test_silent_shell_keeps_one_dispatch_after_lost_receipt(receipt_system, monk
             record_property("fresh_receipt_seconds", round(time.monotonic() - started, 3))
             assert fresh["status"] == "queued" and fresh["job_id"] != job_id
             assert (await _claim(queue))["dispatch_id"] == fresh["job_id"]
+
+    asyncio.run(run())
+
+
+async def _release_shell_console(client, claim, *, nonce=None):
+    return await client.post(
+        ORACLE_MESH_READ_RENEW_PATH,
+        headers={mesh.ORACLE_MESH_CHANNEL_HEADER: CHANNEL_PROOF},
+        json={"dispatch_id": claim["dispatch_id"], "nonce": nonce or claim["nonce"],
+              "console_released": True},
+    )
+
+
+@pytest.mark.parametrize("mode", ["system", "user"])
+def test_verified_detach_admits_three_short_shells_and_keeps_the_original_result(receipt_system, mode):
+    system = receipt_system
+
+    async def run():
+        token = (await system.chat.state.mcp_gateway_store.issue_token(
+            user_id=OWNER, device_id=DEVICE, name="Detached shell fixture",
+        ))["token"]
+        async with (
+            httpx.AsyncClient(transport=httpx.ASGITransport(app=system.chat), base_url="https://chat.invalid") as chat,
+            httpx.AsyncClient(transport=httpx.ASGITransport(app=system.queue), base_url="https://queue.invalid") as queue,
+        ):
+            accepted = await _call(chat, token, "pc_shell_start", {"command": COMMAND, "mode": mode}, 1)
+            assert accepted["status"] == "queued"
+            background = await _claim(queue)
+            assert background["dispatch_id"] == accepted["job_id"]
+            assert background["shell_detached"] is True
+
+            jobs = []
+            for index in range(3):
+                reply = await _call(chat, token, "pc_shell", {
+                    "command": "Write-Output short", "mode": mode, "wait_seconds": 1,
+                }, index + 2)
+                assert reply["status"] == "queued"
+                jobs.append(reply["job_id"])
+            assert len(set(jobs)) == 3
+            assert await _claim(queue) is None
+
+            wrong_nonce = ("0" if background["nonce"][0] != "0" else "1") + background["nonce"][1:]
+            denied = await _release_shell_console(queue, background, nonce=wrong_nonce)
+            assert denied.status_code == 409 and await _claim(queue) is None
+            for _ in range(2):
+                released = await _release_shell_console(queue, background)
+                assert released.status_code == 200 and released.json()["console_released"] is True
+
+            for index, job_id in enumerate(jobs):
+                short = await _claim(queue)
+                assert short["dispatch_id"] == job_id and short["shell_detached"] is False
+                assert (await _release_shell_console(queue, short)).status_code == 409
+                assert await _claim(queue) is None
+                output = "short fixture " + str(index)
+                await _settle(system, short, output)
+                answer = await _call(chat, token, "pc_shell_read", {"job_id": job_id}, 10 + index)
+                assert (answer["status"], answer["output"], answer["exit_code"]) == ("completed", output, 0)
+            during = await _call(chat, token, "pc_shell_read", {"job_id": accepted["job_id"]}, 20)
+            assert (during["status"], during["output"]) == ("running", "")
+
+            await _settle(system, background, EXPECTED_OUTPUT, exit_code=7)
+            final = await _call(chat, token, "pc_shell_read", {"job_id": accepted["job_id"]}, 21)
+            assert (final["status"], final["output"], final["exit_code"]) == ("failed", EXPECTED_OUTPUT, 7)
+            assert final["termination"] == "exited"
+            assert await _claim(queue) is None
 
     asyncio.run(run())
