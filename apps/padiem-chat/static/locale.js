@@ -206,7 +206,7 @@
       const primary = instructionLabel.querySelector("[data-project-instructions-label]");
       const optional = instructionLabel.querySelector("[data-project-instructions-optional]");
       if (primary) primary.textContent = text("project-instructions", lang);
-      if (optional) optional.textContent = text("optional", lang);
+      if (optional) optional.textContent = lang === "ko" ? "(" + text("optional", lang) + ")" : text("optional", lang);
     }
     setText(".project-form-note", "project-instructions-note", lang);
     [

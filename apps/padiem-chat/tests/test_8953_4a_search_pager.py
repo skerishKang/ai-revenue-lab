@@ -1,0 +1,318 @@
+"""#8953 4A: staged Windows cursor, access, cancellation and cap contracts."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+import pytest
+
+from app.claw_pc_search_pager import (
+    pc_search_page_command, pc_search_cancel_command,
+    MAX_PAGE, MAX_RESULTS, RETENTION_SECONDS,
+)
+
+PS = shutil.which("powershell.exe")
+pytestmark = pytest.mark.skipif(sys.platform != "win32" or not PS, reason="Windows PowerShell")
+
+
+def _run(tmp_path: Path, script: str) -> dict:
+    target = tmp_path / "pager-test.ps1"
+    target.write_text(script, encoding="utf-8-sig")
+    result = subprocess.run(
+        [PS, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(target)],
+        capture_output=True, text=True, timeout=35,
+    )
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout.strip())
+
+
+def _page(root, state, *, cursor=None, owner="owner", device="device", query="NEEDLE",
+          mode="content", include_hidden=False, page_size=10, page_scan_cap=25,
+          time_limit_ms=120000):
+    return pc_search_page_command(
+        root=str(root), query=query, mode=mode, owner_id=owner,
+        device_id=device, cursor=cursor, include_hidden=include_hidden,
+        page_size=page_size, page_scan_cap=page_scan_cap, total_scan_cap=50000,
+        time_limit_ms=time_limit_ms, test_state_root=str(state), test_only=True,
+    )
+
+
+def test_cursor_pages_and_owner_device_are_bound(tmp_path):
+    root, state = tmp_path / "root", tmp_path / "state"
+    root.mkdir(); state.mkdir()
+    for folder_id in range(3):
+        directory = root / ("folder_" + str(folder_id))
+        directory.mkdir()
+        for item in range(40):
+            (directory / f"item_{item:03}.txt").write_text(
+                ("NEEDLE" if item % 3 == 0 else "other") + "\n", encoding="utf-8"
+            )
+    cursor = None
+    paths = set()
+    for _ in range(12):
+        result = _run(tmp_path, _page(root, state, cursor=cursor))
+        assert result["ok"] is True, result
+        assert result["count"] <= MAX_PAGE
+        for row in result["entries"]:
+            assert row["path"] not in paths
+            paths.add(row["path"])
+        if result["status"] == "completed":
+            assert result["next_cursor"] is None
+            break
+        assert result["has_more"] is True
+        assert result["next_cursor"] is not None
+        assert result["truncation_reason"] in ("scan_page_limit", "page_full")
+        cursor = result["next_cursor"]
+    else:
+        pytest.fail("search never completed")
+    assert len(paths) == 42
+    wrong = _run(tmp_path, _page(root, state, cursor=result["search_id"], owner="other"))
+    assert wrong["error"] == "search_cursor_owner_mismatch"
+
+
+def test_time_limit_interrupts_without_reporting_completion(tmp_path):
+    root, state = tmp_path / "root", tmp_path / "state"
+    root.mkdir(); state.mkdir()
+    (root / "sample.txt").write_text("text\n", encoding="utf-8")
+    row = _run(tmp_path, _page(root, state, query="missing", time_limit_ms=1))
+    assert row["status"] == "truncated" and row["truncation_reason"] == "time_limit"
+    assert row["continuation_allowed"] is False and row["has_more"] is True
+
+
+def test_cancel_requires_owner_and_stops_next_page(tmp_path):
+    root, state = tmp_path / "root", tmp_path / "state"
+    root.mkdir(); state.mkdir()
+    for i in range(100):
+        (root / f"item_{i}.txt").write_text("nothing\n", encoding="utf-8")
+    first = _run(tmp_path, _page(root, state, query="missing", page_scan_cap=3))
+    assert first["status"] == "running"
+    search_id = first["search_id"]
+    denied = _run(tmp_path, pc_search_cancel_command(
+        search_id=search_id, owner_id="other", device_id="device",
+        test_only=True, test_state_root=str(state)))
+    assert denied["error"] == "search_cursor_owner_mismatch"
+    allowed = _run(tmp_path, pc_search_cancel_command(
+        search_id=search_id, owner_id="owner", device_id="device",
+        test_only=True, test_state_root=str(state)))
+    assert allowed["status"] == "cancellation_requested"
+    stopped = _run(tmp_path, _page(root, state, cursor=search_id, query="missing", page_scan_cap=3))
+    assert stopped["status"] == "cancelled"
+    assert stopped["truncation_reason"] == "cancelled"
+    assert stopped["next_cursor"] is None
+
+
+def test_untrusted_shapes_are_refused_before_pc_execution(tmp_path):
+    args=dict(root=str(tmp_path),query="needle",mode="content",
+              owner_id="owner",device_id="device")
+    assert MAX_RESULTS == 2000 and RETENTION_SECONDS == 600
+    for override in ({"page_size": 51}, {"page_size": 0}, {"cursor": "bad"},
+                     {"include_hidden": "true"}, {"test_state_root": str(tmp_path)}):
+        with pytest.raises(ValueError):
+            pc_search_page_command(**args, **override)
+
+def test_hidden_opt_in_never_includes_system_or_junction(tmp_path):
+    root, state = tmp_path / "root", tmp_path / "state"
+    root.mkdir(); state.mkdir()
+    (root / "visible.txt").write_text("NEEDLE", encoding="utf-8")
+    for name, kind in (("hidden", "+h"), ("system", "+s")):
+        directory = root / name
+        directory.mkdir()
+        (directory / "sentinel.txt").write_text("NEEDLE", encoding="utf-8")
+        subprocess.run(["attrib", kind, str(directory)], check=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "sentinel.txt").write_text("NEEDLE", encoding="utf-8")
+    junction = root / "junction"
+    made = subprocess.run(["cmd", "/c", "mklink", "/J", str(junction), str(outside)],
+                          capture_output=True, text=True)
+    for hidden, expected in ((False, {"visible.txt"}),
+                             (True, {"visible.txt", "hidden\\sentinel.txt"})):
+        answer = _run(tmp_path, _page(root, state, include_hidden=hidden,
+                                     page_scan_cap=50, query="NEEDLE"))
+        paths = {item["path"] for item in answer["entries"]}
+        assert paths == expected, (paths, made.stderr)
+
+
+def test_legacy_recursive_scan_cap_sets_has_more(tmp_path):
+    from app.oracle_mesh_pc_read import _pc_files_command
+    folder = tmp_path / "owned"
+    folder.mkdir()
+    for index in range(2100):
+        (folder / f"{index:05}.txt").write_text("x", encoding="utf-8")
+    command = _pc_files_command(op="list", root=str(folder), relative="",
+                                recursive=True, filter_term="NO_MATCH",
+                                offset=0, page_size=50, depth=1)
+    answer = _run(tmp_path, command)
+    assert answer["scan_truncated"] is True
+    assert answer["has_more"] is True
+    assert answer["items"] == []
+
+
+def test_unc_source_is_never_admitted():
+    with pytest.raises(ValueError):
+        pc_search_page_command(root=r"\\server\share", query="needle", mode="content",
+                               owner_id="owner", device_id="device")
+
+
+def test_2400_file_search_collects_all_300_matches(tmp_path):
+    import time
+    root, state = tmp_path / "root", tmp_path / "state"
+    root.mkdir(); state.mkdir()
+    for directory_number in range(12):
+        folder = root / f"dir_{directory_number:02}"
+        folder.mkdir()
+        for number in range(200):
+            index = directory_number * 200 + number
+            (folder / f"doc_{index:05}.txt").write_text(
+                "NEEDLE_8953_4\n" if index % 8 == 0 else "other\n", encoding="utf-8")
+    cursor = None
+    unique = set()
+    pages = 0
+    max_memory_bytes = 0
+    started = time.monotonic()
+    while True:
+        command = pc_search_page_command(
+            root=str(root), query="NEEDLE_8953_4", mode="content",
+            owner_id="owner", device_id="device", cursor=cursor,
+            page_size=50, page_scan_cap=2000, total_scan_cap=5000,
+            time_limit_ms=120000, test_state_root=str(state), test_only=True,
+        )
+        result = _run(tmp_path, command)
+        assert result["ok"] is True, result
+        pages += 1
+        assert result["count"] <= 50
+        max_memory_bytes = max(max_memory_bytes, result["peak_working_set_bytes"])
+        for item in result["entries"]:
+            assert item["path"] not in unique
+            unique.add(item["path"])
+        if result["status"] == "completed":
+            assert result["truncation_reason"] == "none"
+            assert result["has_more"] is False
+            break
+        assert result["status"] == "running"
+        assert result["has_more"] is True and result["next_cursor"]
+        cursor = result["next_cursor"]
+        assert pages < 12, result
+    assert len(unique) == 300
+    assert pages >= 6
+    assert max_memory_bytes < 350 * 1024 * 1024
+    assert time.monotonic() - started < 120
+
+
+def test_junction_root_is_rejected_before_scanning(tmp_path):
+    outside = tmp_path / "target"
+    outside.mkdir()
+    (outside / "secret.txt").write_text("SECRET_NEEDLE", encoding="utf-8")
+    link = tmp_path / "junction"
+    created = subprocess.run(
+        ["cmd", "/c", "mklink", "/J", str(link), str(outside)],
+        capture_output=True, text=True)
+    if created.returncode:
+        pytest.skip("junction creation not supported")
+    state = tmp_path / "state"
+    state.mkdir()
+    result = _run(tmp_path, _page(link, state, query="SECRET_NEEDLE"))
+    assert result["ok"] is False
+    assert result["error"] == "search_root_invalid"
+
+
+def test_cursor_is_bound_to_device_and_time_budget(tmp_path):
+    root, state = tmp_path / "root", tmp_path / "state"
+    root.mkdir(); state.mkdir()
+    for index in range(100):
+        (root / f"item_{index}.txt").write_text("nothing", encoding="utf-8")
+    first = _run(tmp_path, _page(root, state, query="absent", page_scan_cap=5))
+    assert first["status"] == "running"
+    token = first["search_id"]
+    denied = _run(tmp_path, _page(root, state, query="absent", cursor=token,
+                                  device="other", page_scan_cap=5))
+    assert denied["error"] == "search_cursor_owner_mismatch"
+    with pytest.raises(ValueError):
+        _page(root, state, query="absent", cursor=token, page_size=51)
+
+
+def test_cursor_refuses_changed_directory_between_pages(tmp_path):
+    import os
+    import time
+    root, state = tmp_path / "root", tmp_path / "state"
+    root.mkdir(); state.mkdir()
+    for index in range(12):
+        (root / f"file_{index}.txt").write_text("no match", encoding="utf-8")
+    first = _run(tmp_path, _page(root, state, query="missing",
+                                 page_scan_cap=2))
+    assert first["status"] == "running"
+    (root / "added.txt").write_text("new file", encoding="utf-8")
+    future = time.time() + 3
+    os.utime(root, (future, future))
+    second = _run(tmp_path, _page(root, state, query="missing",
+                                  cursor=first["search_id"], page_scan_cap=2))
+    assert second["ok"] is False
+    assert second["error"] == "search_directory_changed"
+
+
+def test_name_mode_returns_matching_folder_and_file_names(tmp_path):
+    root, state = tmp_path / "root", tmp_path / "state"
+    root.mkdir(); state.mkdir()
+    matching = root / "match_folder"
+    matching.mkdir()
+    (matching / "match_file.txt").write_text("content", encoding="utf-8")
+    ordinary = root / "ordinary"
+    ordinary.mkdir()
+    (ordinary / "match_extra.txt").write_text("content", encoding="utf-8")
+    answer = _run(tmp_path, _page(root, state, query="match", mode="name",
+                                  page_size=50, page_scan_cap=100))
+    assert answer["ok"] is True
+    assert answer["status"] == "completed"
+    assert {item["path"].replace("\\", "/") for item in answer["entries"]} == {
+        "match_folder", "match_folder/match_file.txt", "ordinary/match_extra.txt",
+    }
+    assert all(item["content_state"] == "name_only" for item in answer["entries"])
+
+
+def test_office_file_content_is_deferred_not_falsely_complete(tmp_path):
+    root, state = tmp_path / "root", tmp_path / "state"
+    root.mkdir(); state.mkdir()
+    (root / "document.pdf").write_bytes(b"%PDF-1.4 test-only")
+    (root / "sheet.xlsx").write_bytes(b"not a real workbook")
+    answer = _run(tmp_path, _page(root, state, query="absent",
+                                  mode="content", page_scan_cap=100))
+    assert answer["ok"] is True
+    assert answer["status"] == "truncated"
+    assert answer["truncation_reason"] == "content_deferred"
+    assert answer["deferred_files"] == 2
+    assert answer["count"] == 0
+    assert answer["has_more"] is True
+    assert answer["next_cursor"] is None
+
+
+def test_name_mode_hidden_opt_in_never_exposes_system_or_junction(tmp_path):
+    root, state = tmp_path / "root", tmp_path / "state"
+    root.mkdir(); state.mkdir()
+    (root / "visible_match.txt").write_text("x", encoding="utf-8")
+    hidden, system = root / "hidden", root / "system"
+    hidden.mkdir(); system.mkdir()
+    (hidden / "hidden_match.txt").write_text("x", encoding="utf-8")
+    (system / "system_match.txt").write_text("x", encoding="utf-8")
+    subprocess.run(["attrib", "+h", str(hidden)], check=True)
+    subprocess.run(["attrib", "+s", str(system)], check=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "outside_match.txt").write_text("x", encoding="utf-8")
+    junction = root / "link"
+    made = subprocess.run(["cmd", "/c", "mklink", "/J", str(junction), str(outside)],
+                          capture_output=True, text=True)
+    if made.returncode:
+        pytest.skip("junction unavailable on test runner")
+    for include_hidden, expected in (
+        (False, {"visible_match.txt"}),
+        (True, {"visible_match.txt", "hidden/hidden_match.txt"}),
+    ):
+        answer = _run(tmp_path, _page(root, state, mode="name", query="match",
+                                      include_hidden=include_hidden,
+                                      page_size=50, page_scan_cap=100))
+        assert answer["status"] == "completed"
+        names = {entry["path"].replace("\\", "/") for entry in answer["entries"]}
+        assert names == expected, names

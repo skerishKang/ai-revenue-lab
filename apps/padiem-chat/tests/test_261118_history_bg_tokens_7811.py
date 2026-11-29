@@ -139,7 +139,7 @@ def test_glass_backdrop_rule_keeps_only_the_blur() -> None:
 
 
 def test_left_out_backgrounds_stay_literal() -> None:
-    """이번에 안 바꾼 바탕 색은 그대로다(다음 라운드가 이 고정을 갱신한다).
+    """이전 바탕 색은 전용 토큰으로 옮기고, 원래 색 수치와 중요도까지 검증한다.
 
     유일한 예외: .auth-dialog::backdrop의 대체값 리터럴. ::backdrop은 옛
     브라우저(Safari 17.4 미만 등)에서 html의 변수를 이어받지 않아 대체값이
@@ -156,7 +156,7 @@ def test_left_out_backgrounds_stay_literal() -> None:
         if r.media is None
     ]
     assert len(delete_hover) == 1
-    assert declaration(delete_hover[0], "background") == "rgba(255, 255, 255, 0.08)"
+    assert declaration(delete_hover[0], "background") == "var(--history-delete-hover-surface)"
     # skeleton: 이미 !important와 사유 주석이 있는 지역 결정(베일 라운드 소재).
     skeleton = [
         r for r in find_rules_with_selector(
@@ -165,8 +165,13 @@ def test_left_out_backgrounds_stay_literal() -> None:
     ]
     assert len(skeleton) == 1
     skeleton_bg = declaration(skeleton[0], "background")
-    assert skeleton_bg.startswith("linear-gradient(90deg, rgba(255, 255, 255, .10)")
-    assert skeleton_bg.endswith("!important")
+    assert skeleton_bg == "var(--history-skeleton-shimmer) !important"
+    root = next(r for r in parse_rules(tokens_css()) if r.selectors == [":root"] and r.media is None)
+    assert declaration(root, "--history-delete-hover-surface") == "rgba(255, 255, 255, 0.08)"
+    assert declaration(root, "--history-skeleton-shimmer") == (
+        "linear-gradient(90deg, rgba(255, 255, 255, .10) 25%, "
+        "rgba(255, 255, 255, .22) 45%, rgba(255, 255, 255, .10) 65%)"
+    )
 
 
 def test_history_consumers_load_the_token_file() -> None:

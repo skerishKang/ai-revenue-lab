@@ -35,6 +35,7 @@
       disconnected: "컴퓨터 미연결",
       check: "상태 확인 불가",
       preparing: "준비 중",
+      guest: "로그인하면 쓸 수 있어요",
       connectHint: "컴퓨터가 연결되어 있지 않습니다. 클릭하면 컴퓨터 연결 안내를 엽니다.",
       connectedHint: "컴퓨터가 연결되어 있습니다. 클릭하면 연결된 컴퓨터 정보를 확인합니다.",
       offlineHint: "PC 연결 기록은 있지만 지금 오프라인입니다. PC를 켜거나 에이전트를 확인한 뒤 클릭하면 상태를 다시 확인합니다.",
@@ -51,6 +52,7 @@
       disconnected: "PC not connected",
       check: "Status unavailable",
       preparing: "Coming soon",
+      guest: "Sign in to use",
       connectHint: "No computer is connected. Click to open the computer connection guide.",
       connectedHint: "A computer is connected. Click to review the connected computer.",
       offlineHint: "The PC has a pairing record but is offline right now. Click to check the state again after powering it on.",
@@ -214,18 +216,19 @@
     }
 
     function paint(next) {
-      state = next;
-      button.dataset.state = next;
-      label.textContent = withoutDotMarker(labelFor(next));
+      const signedOut = window.PadiemAuthGate?.authenticated?.() === false;
+      state = signedOut ? "unavailable" : next;
+      button.dataset.state = state;
+      label.textContent = signedOut ? locale().guest : withoutDotMarker(labelFor(state));
       const connectAction = button.querySelector(".pc-connect-chip-action");
-      if (connectAction) connectAction.hidden = next === "connected" ||
+      if (connectAction) connectAction.hidden = signedOut || state === "connected" ||
         button.dataset.pcConnectDisplay !== "disconnected";
       // #5553: the mark inside the monitor swaps with the state, so the glyph
       // itself — not only the dot colour — names the state.
       const previousMark = icon.querySelector(".composer-pc-status-mark");
       if (previousMark) previousMark.remove();
-      icon.append(stateMark(next));
-      const hint = hintFor(next);
+      icon.append(stateMark(state));
+      const hint = signedOut ? locale().guest : hintFor(state);
       button.setAttribute("aria-label", hint);
       // The shared product tooltip replaces the native popup, so the owner
       // never sees two hints at once.
@@ -383,6 +386,9 @@
       if (!detail || detail.read !== "ok" || typeof detail.state !== "string") return;
       paint(detail.state);
     });
+    // Signed-out pages do not show a PC-check state: the approved login hint
+    // replaces it whenever the existing auth gate changes.
+    window.addEventListener("padiem:auth-state", () => paint(state));
     new MutationObserver(() => paint(state)).observe(document.documentElement, {
       attributes: true,
       attributeFilter: ["lang"],

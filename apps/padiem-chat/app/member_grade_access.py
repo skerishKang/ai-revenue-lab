@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import time
+
 from starlette.responses import JSONResponse
 
 from .model_policy import ClawExecutionGrade
@@ -8,6 +10,33 @@ from .platform_model_authority import is_model_admin
 
 GRADES = ("free", "plus", "pro", "max")
 
+#: How long one account's connector-grade determination is reused, in this
+#: process only. The engine-pc-files route runs on the same database as Chat
+#: (#21), so its per-request admin lookup must not repeat for every poll or
+#: result call. A failed or unknown determination is never stored, so the next
+#: request asks again; a real answer (admin or member) is reused for the TTL.
+PC_TOOL_LIMITS_CACHE_SECONDS = 60.0
+_PC_TOOL_LIMITS_CACHE: dict[str, tuple[float, object]] = {}
+_PC_TOOL_LIMITS_CACHE_MAX = 1024
+
+
+def _cached_pc_tool_limits(user_id: str, now: float):
+    entry = _PC_TOOL_LIMITS_CACHE.get(user_id)
+    if entry is None:
+        return None
+    if 0.0 <= now - entry[0] < PC_TOOL_LIMITS_CACHE_SECONDS:
+        return entry[1]
+    _PC_TOOL_LIMITS_CACHE.pop(user_id, None)
+    return None
+
+
+def _remember_pc_tool_limits(user_id: str, limits, now: float) -> None:
+    if len(_PC_TOOL_LIMITS_CACHE) >= _PC_TOOL_LIMITS_CACHE_MAX:
+        for key, (stamp, _limits) in list(_PC_TOOL_LIMITS_CACHE.items()):
+            if not 0.0 <= now - stamp < PC_TOOL_LIMITS_CACHE_SECONDS:
+                _PC_TOOL_LIMITS_CACHE.pop(key, None)
+    _PC_TOOL_LIMITS_CACHE[user_id] = (now, limits)
+
 
 def _known_grade(access):
     if isinstance(access, dict) and access.get("status") == "approved":
@@ -15,6 +44,39 @@ def _known_grade(access):
         if isinstance(tier, str) and tier.lower() in GRADES:
             return tier.lower()
     return None
+
+
+async def verified_pc_tool_limits(request, user_id):
+    """The one connector-grade decision: proven admin, else the member row.
+
+    An unreadable or unknown authority is never the admin row (owner decision
+    2026-11-29). The read/image bounds themselves live in one table.
+
+    The answer is reused per account for :data:`PC_TOOL_LIMITS_CACHE_SECONDS`
+    in this process only, because this decision runs on the connector request
+    path that shares Chat's database (#21). A failed or unknown lookup is not
+    stored: the caller gets the member row and the next request asks again.
+    """
+    from padiem_ai_core.pc_tool_limits import limits_for_admin
+
+    key = user_id if isinstance(user_id, str) and user_id else None
+    now = time.monotonic()
+    if key is not None:
+        cached = _cached_pc_tool_limits(key, now)
+        if cached is not None:
+            return cached
+    try:
+        admin = await is_model_admin(request, key) if key is not None else None
+    except Exception:
+        admin = None
+    if admin is None:
+        # Unknown principal or unreadable authority: never the admin row and
+        # never remembered, so the next request re-checks.
+        return limits_for_admin(False)
+    limits = limits_for_admin(admin is True)
+    if key is not None:
+        _remember_pc_tool_limits(key, limits, now)
+    return limits
 
 
 async def verified_member_grade(request, user_id, access=None):

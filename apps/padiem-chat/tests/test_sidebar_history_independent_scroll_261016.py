@@ -33,7 +33,7 @@ def test_desktop_scrollport_and_nonoverlapping_account_are_explicit():
     # itself when it cannot, so history rows are not covered by the pinned stack.
     declarations = facts["declarations"]
     assert ("overflow", "hidden") in declarations
-    assert ("overflow-y", "auto !important") in declarations
+    assert ("overflow-y", "auto") in declarations
     assert _has_selector(facts, "#historySection:not([hidden])")
     assert ("flex", "1 1 auto") in declarations
     # The smaller desktop history floor shares height with the help/account stack.
@@ -49,7 +49,7 @@ def test_mobile_drawer_can_scroll_both_level_and_recent_history():
     facts = css_facts()
     assert MEDIA_MOBILE in facts["media"]
     declarations = facts["declarations"]
-    assert ("overflow-y", "auto !important") in declarations
+    assert ("overflow-y", "auto") in declarations
     assert ("max-height", "100dvh") in declarations
     assert ("max-height", "min(44dvh, 360px)") in declarations
     assert ("overscroll-behavior-y", "contain") in declarations
