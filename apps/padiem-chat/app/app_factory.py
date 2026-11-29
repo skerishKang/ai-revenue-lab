@@ -636,6 +636,8 @@ def install_middleware(
     # the innermost of the three layers: the same-origin guard refuses a
     # cross-origin mutation before any canonical authority read happens, and
     # the telemetry layer stays outermost so it still records guard rejections.
+    from .model_request_tier import ModelRequestLimitsMiddleware
+    app.add_middleware(ModelRequestLimitsMiddleware)
     app.add_middleware(SessionRevocationGuardMiddleware)
     if shared_login_flow is not None:
         from .shared_session_middleware import SharedSessionMiddleware
