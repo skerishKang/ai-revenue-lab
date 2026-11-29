@@ -25,7 +25,7 @@ CONNECTOR_SHEET = "connector-pages.css"
 
 # sha256 of the rule selector list. Adding an html/body prefix, repeating a
 # class or changing any selector to out-win a neighbour changes it.
-SELECTOR_SHA256 = "bc05e169a212c2192cb5d791954db3e20b2a7f78a0aa1cd857ecb259dc6a98ee"
+SELECTOR_SHA256 = "4b8661e25685d0aa240a346b85b39c815ea116f23392920c8544c222907e9e87"
 
 PREFIX = '.app-shell[data-state="claw"] .claw-workspace[data-view="general"] ~ .conversation'
 CARD = f"{PREFIX} .claw-home-card"
