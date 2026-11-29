@@ -31,6 +31,6 @@
 
 @media (max-width: 920px) and (prefers-reduced-motion: reduce) {
   .app-shell .main-panel > .topbar {
-    transition: none;
+    transition: none !important;
   }
 }

@@ -87,7 +87,7 @@ def test_collapse_toggle_reads_only_visible_primary_surfaces() -> None:
 
 
 def test_reduced_motion_disables_the_collapse_animation() -> None:
-    assert declaration(_rule(COLLAPSE, TOPBAR, REDUCED), "transition") == "none"
+    assert declaration(_rule(COLLAPSE, TOPBAR, REDUCED), "transition") == "none !important"
 
 
 def test_the_sheet_and_mirror_are_loaded_on_the_page() -> None:
