@@ -18,7 +18,7 @@
 .news-source { display: inline-block; margin-inline-start: 6px; padding: 1px 5px; border: 1px solid var(--line); border-radius: var(--radius-pill); font-size: 11px; white-space: normal; }
 .news-status-line { min-height: 1.5em; margin: 16px 0 0; overflow-wrap: anywhere; }
 .news-status-line:empty { margin: 0; }
-.news-dialog [hidden], .news-dot[hidden] { display: none !important; }
+.news-dialog [hidden], .news-dot[hidden] { display: none; }
 /* 사이드바 '새 소식' 입구의 작은 표시 */
 #newsButton { position: relative; }
 .news-dot { position: absolute; top: 8px; right: 10px; width: 8px; height: 8px; border-radius: var(--radius-pill); background: currentColor; }

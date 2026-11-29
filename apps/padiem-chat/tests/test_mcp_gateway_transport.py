@@ -402,3 +402,49 @@ def test_existing_request_log_contains_only_bounded_operation_metadata(gateway, 
     assert events[-1]["approval_id"] == APPROVAL and len(events[-1]["request_digest"]) == 64
     for excluded in (TOKEN, OWNER, DEVICE, "private-file", "private document content"):
         assert excluded not in caplog.text
+
+
+#: 2026-07-28 (SEP-2549): tools/list and server/discover are cacheable
+#: operations, so a "complete" answer must also carry ttlMs and cacheScope.
+#: A client that validates the modern shape rejects the whole result when
+#: either field is missing — the reported `path ["ttlMs"]` failure.
+def test_modern_cacheable_results_carry_ttl_and_private_scope(gateway):
+    for method in ("server/discover", "tools/list"):
+        result = post(gateway, method).json()["result"]
+        assert result["resultType"] == "complete"
+        assert result["ttlMs"] == 0
+        assert result["cacheScope"] == "private"
+
+
+def test_legacy_and_tool_calls_carry_no_cache_hints(gateway):
+    legacy = post(gateway, "tools/list", version=LEGACY).json()["result"]
+    assert "ttlMs" not in legacy and "cacheScope" not in legacy
+    call = post(gateway, "tools/call", params={
+        "name": "pc_list", "arguments": {}}).json()["result"]
+    assert "ttlMs" not in call and "cacheScope" not in call
+
+
+def test_modern_discovery_then_tools_list_answers_in_the_modern_shape(gateway):
+    # Auto/latest: the stateless bootstrap is server/discover, not initialize.
+    discovery = post(gateway, "server/discover").json()["result"]
+    assert discovery["supportedVersions"][0] == MODERN
+    listed = post(gateway, "tools/list").json()["result"]
+    assert listed["resultType"] == "complete"
+    assert listed["ttlMs"] == 0 and listed["cacheScope"] == "private"
+
+
+def test_legacy_initialize_then_tools_list_keeps_the_legacy_shape(gateway):
+    init = post(gateway, "initialize", version=LEGACY, params={
+        "protocolVersion": LEGACY, "capabilities": {},
+        "clientInfo": {"name": "fixture", "version": "1"}}).json()["result"]
+    assert init["protocolVersion"] == LEGACY
+    listed = post(gateway, "tools/list", version=LEGACY).json()["result"]
+    assert "resultType" not in listed
+    assert "ttlMs" not in listed and "cacheScope" not in listed
+
+
+def test_unsupported_newer_version_is_answered_with_a_supported_one(gateway):
+    init = post(gateway, "initialize", version=None, params={
+        "protocolVersion": "2027-01-01", "capabilities": {},
+        "clientInfo": {"name": "fixture", "version": "1"}}).json()["result"]
+    assert init["protocolVersion"] == LEGACY

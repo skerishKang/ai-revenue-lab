@@ -1,0 +1,269 @@
+{
+  "1100": {
+    "boxes": {
+      "activityDetail": {
+        "x": 28,
+        "y": 17.375,
+        "right": 1072,
+        "bottom": 558.9375,
+        "width": 1044,
+        "height": 541.5625
+      },
+      "detailTitle": {
+        "x": 57,
+        "y": 122.28125,
+        "right": 1043,
+        "bottom": 163.078125,
+        "width": 986,
+        "height": 40.796875
+      },
+      "detailDate": {
+        "x": 57,
+        "y": 182.984375,
+        "right": 617,
+        "bottom": 206.78125,
+        "width": 560,
+        "height": 23.796875
+      },
+      "detailBody": {
+        "x": 57,
+        "y": 220.78125,
+        "right": 1043,
+        "bottom": 425.5625,
+        "width": 986,
+        "height": 204.78125
+      },
+      "detailTerms": {
+        "x": 57,
+        "y": 437.5625,
+        "right": 697,
+        "bottom": 464.75,
+        "width": 640,
+        "height": 27.1875
+      },
+      "detailLink": {
+        "x": 57,
+        "y": 484.75,
+        "right": 214.640625,
+        "bottom": 529.9375,
+        "width": 157.640625,
+        "height": 45.1875
+      },
+      "activityShare": {
+        "x": 226.65625,
+        "y": 484.75,
+        "right": 319.96875,
+        "bottom": 529.9375,
+        "width": 93.3125,
+        "height": 45.1875
+      },
+      "shareStatus": {
+        "x": 0,
+        "y": 0,
+        "right": 0,
+        "bottom": 0,
+        "width": 0,
+        "height": 0
+      },
+      "para": {
+        "x": 57,
+        "y": 220.78125,
+        "right": 697,
+        "bottom": 278.375,
+        "width": 640,
+        "height": 57.59375
+      }
+    },
+    "grid": "block",
+    "order": [
+      "activityBack",
+      "detailTitle",
+      "detailDate",
+      "detailBody",
+      "detailTerms",
+      "detailLink",
+      "activityShare",
+      "shareStatus"
+    ],
+    "font": 16,
+    "overflow": 0
+  },
+  "820": {
+    "boxes": {
+      "activityDetail": {
+        "x": 28,
+        "y": 0.4375,
+        "right": 792,
+        "bottom": 542,
+        "width": 764,
+        "height": 541.5625
+      },
+      "detailTitle": {
+        "x": 57,
+        "y": 105.34375,
+        "right": 763,
+        "bottom": 146.140625,
+        "width": 706,
+        "height": 40.796875
+      },
+      "detailDate": {
+        "x": 57,
+        "y": 166.046875,
+        "right": 617,
+        "bottom": 189.84375,
+        "width": 560,
+        "height": 23.796875
+      },
+      "detailBody": {
+        "x": 57,
+        "y": 203.84375,
+        "right": 763,
+        "bottom": 408.625,
+        "width": 706,
+        "height": 204.78125
+      },
+      "detailTerms": {
+        "x": 57,
+        "y": 420.625,
+        "right": 697,
+        "bottom": 447.8125,
+        "width": 640,
+        "height": 27.1875
+      },
+      "detailLink": {
+        "x": 57,
+        "y": 467.8125,
+        "right": 214.640625,
+        "bottom": 513,
+        "width": 157.640625,
+        "height": 45.1875
+      },
+      "activityShare": {
+        "x": 226.65625,
+        "y": 467.8125,
+        "right": 319.96875,
+        "bottom": 513,
+        "width": 93.3125,
+        "height": 45.1875
+      },
+      "shareStatus": {
+        "x": 0,
+        "y": 0,
+        "right": 0,
+        "bottom": 0,
+        "width": 0,
+        "height": 0
+      },
+      "para": {
+        "x": 57,
+        "y": 203.84375,
+        "right": 697,
+        "bottom": 261.4375,
+        "width": 640,
+        "height": 57.59375
+      }
+    },
+    "grid": "block",
+    "order": [
+      "activityBack",
+      "detailTitle",
+      "detailDate",
+      "detailBody",
+      "detailTerms",
+      "detailLink",
+      "activityShare",
+      "shareStatus"
+    ],
+    "font": 16,
+    "overflow": 0
+  },
+  "390": {
+    "boxes": {
+      "activityDetail": {
+        "x": 20,
+        "y": 0.4375,
+        "right": 370,
+        "bottom": 847.359375,
+        "width": 350,
+        "height": 846.921875
+      },
+      "detailTitle": {
+        "x": 49,
+        "y": 105.34375,
+        "right": 341,
+        "bottom": 227.734375,
+        "width": 292,
+        "height": 122.390625
+      },
+      "detailDate": {
+        "x": 49,
+        "y": 247.640625,
+        "right": 341,
+        "bottom": 295.234375,
+        "width": 292,
+        "height": 47.59375
+      },
+      "detailBody": {
+        "x": 49,
+        "y": 309.234375,
+        "right": 341,
+        "bottom": 686.796875,
+        "width": 292,
+        "height": 377.5625
+      },
+      "detailTerms": {
+        "x": 49,
+        "y": 698.796875,
+        "right": 341,
+        "bottom": 753.171875,
+        "width": 292,
+        "height": 54.375
+      },
+      "detailLink": {
+        "x": 49,
+        "y": 773.171875,
+        "right": 206.640625,
+        "bottom": 818.359375,
+        "width": 157.640625,
+        "height": 45.1875
+      },
+      "activityShare": {
+        "x": 218.65625,
+        "y": 773.171875,
+        "right": 311.96875,
+        "bottom": 818.359375,
+        "width": 93.3125,
+        "height": 45.1875
+      },
+      "shareStatus": {
+        "x": 0,
+        "y": 0,
+        "right": 0,
+        "bottom": 0,
+        "width": 0,
+        "height": 0
+      },
+      "para": {
+        "x": 49,
+        "y": 309.234375,
+        "right": 341,
+        "bottom": 424.421875,
+        "width": 292,
+        "height": 115.1875
+      }
+    },
+    "grid": "block",
+    "order": [
+      "activityBack",
+      "detailTitle",
+      "detailDate",
+      "detailBody",
+      "detailTerms",
+      "detailLink",
+      "activityShare",
+      "shareStatus"
+    ],
+    "font": 16,
+    "overflow": 0
+  }
+}
