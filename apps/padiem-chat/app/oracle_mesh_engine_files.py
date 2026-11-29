@@ -496,6 +496,7 @@ async def _engine_pc_files_call_dispatch(
             command = pc_search_command(
                 roots=search_roots, query=query, mode=search_mode,
                 limit=PC_SEARCH_MAX_LIMIT,
+                registered_share_roots=share_roots_of(search_roots),
             )
             return await dispatch_oracle_mesh_command_intent(
                 request, command=share_command_prefix(search_roots) + command,
