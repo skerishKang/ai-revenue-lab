@@ -531,6 +531,9 @@ async def _engine_pc_files_call_dispatch(
             )
             return _engine_pc_job_response(response, requested_mode), {}
         if op == "read_chunk":
+            from .member_grade_access import verified_pc_tool_limits
+
+            source_max_bytes = (await verified_pc_tool_limits(request, uid)).read_max_bytes
             if job_operation is not None:
                 job_operation["selectors"] = {key: payload[key] for key in (
                     "offset", "length", "start_line", "line_count", "page", "page_count", "sheet", "range",
@@ -550,7 +553,7 @@ async def _engine_pc_files_call_dispatch(
                     return _error(422, "oracle_mesh_file_range_invalid"), {}
                 try:
                     command = pc_read_chunk_command(
-                        root=root, relative=relative,
+                        root=root, relative=relative, source_max_bytes=source_max_bytes,
                         **({"page": payload["page"], "page_count": payload["page_count"]}
                            if pdf_mode else {"sheet": payload["sheet"], "cell_range": payload["range"]}))
                 except ValueError:
@@ -573,6 +576,7 @@ async def _engine_pc_files_call_dispatch(
                     return _error(422, "oracle_mesh_file_range_invalid"), {}
                 command = pc_read_chunk_command(
                     root=root, relative=relative, offset=offset, length=length,
+                    source_max_bytes=source_max_bytes,
                 )
             return await dispatch_oracle_mesh_command_intent(
                 request, command=share_command_prefix([root]) + command,

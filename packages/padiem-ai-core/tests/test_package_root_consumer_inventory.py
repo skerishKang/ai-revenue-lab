@@ -285,6 +285,14 @@ EXPECTED_RUNTIME_ROOT_IMPORTS = {
 }
 
 
+# Python also permits importing an owning submodule by name from the package.
+# Track those consumers separately from the symbols in the public root API.
+EXPECTED_ROOT_SUBMODULE_IMPORTS = {
+    ("packages/padiem-ai-core/tests/test_tier_limits.py", "pc_tool_limits"),
+    ("packages/padiem-ai-core/tests/test_tier_limits.py", "tier_limits"),
+}
+
+
 def _iter_python_files() -> list[Path]:
     files: list[Path] = []
     for path in REPO_ROOT.rglob("*.py"):
@@ -464,13 +472,16 @@ def test_all_direct_root_imports_reference_declared_exports() -> None:
     assert direct_imports
     assert all("*" not in item["names"] for item in direct_imports)
 
-    undeclared = {
-        str(name)
+    non_export_imports = {
+        (str(item["path"]), str(name))
         for item in direct_imports
         for name in item["names"]
         if str(name) not in exported
     }
-    assert undeclared == set()
+    assert non_export_imports == EXPECTED_ROOT_SUBMODULE_IMPORTS
+    package_dir = Path(__file__).resolve().parents[1] / "padiem_ai_core"
+    for _, module in non_export_imports:
+        assert (package_dir / f"{module}.py").is_file()
 
 
 def test_root_module_attribute_access_is_declared_or_audited_private_surface() -> None:

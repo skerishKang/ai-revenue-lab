@@ -156,6 +156,23 @@ class TheWrappedTranscriptCompletesTheDispatch(unittest.TestCase):
         self.assertEqual(outcome.exit_code, 0)
         self.assertEqual(outcome.body, b"padiem-command-\\limone\r\n")
 
+    def test_progress_before_the_final_json_is_not_command_output(self):
+        marker = "__PADIEM_USER_HELPER_ALIVE__"
+        expected = b"hello-user\r\n"
+        reply = json.dumps({
+            "request_id": REQ_ID, "status": "ok", "exit_code": 0,
+            "stdout_b64": base64.b64encode(expected).decode("ascii"),
+            "stderr_b64": "", "truncated": False, "error_code": None,
+        }, separators=(",", ":"))
+        prefixes = ("", marker, marker * 3, marker + ":" + "a" * 16 + ":1\r\n")
+        for prefix in prefixes:
+            with self.subTest(prefix=prefix):
+                _, observed = _observed(prefix + reply)
+                outcome = self._executor(observed)._execute_user_mode_command(_dispatch())
+                self.assertEqual(outcome.termination, "exited")
+                self.assertEqual(outcome.exit_code, 0)
+                self.assertEqual(outcome.body, expected)
+
     def test_a_measured_silent_helper_is_a_completed_failure_not_silence(self):
         # 헬퍼가 없을 때 컴1 실측: 5.4초(연결 상한 5초) 안에 이 봉투가 인쇄된다.
         # 대기 상한 안에서 실패로 반환되고, 침묵(no_reply)이 아니다.
