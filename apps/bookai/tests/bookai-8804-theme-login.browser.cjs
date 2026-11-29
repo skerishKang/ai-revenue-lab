@@ -1,0 +1,142 @@
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {chromium}=require(process.env.BOOKAI_PLAYWRIGHT||'playwright');
+const BASE=process.env.BOOKAI_BASE_URL||'http://127.0.0.1:9407/';
+let browser;
+test.before(async()=>{browser=await chromium.launch({headless:true,executablePath:process.env.BOOKAI_CHROME_PATH||undefined});});
+test.after(async()=>{await browser?.close();});
+async function open(width,routeBlock){
+ const page=await browser.newPage({viewport:{width,height:width===390?844:900},reducedMotion:'reduce'});
+ if(routeBlock)await page.route('**/*',routeBlock);
+ await page.goto(BASE,{waitUntil:'domcontentloaded',timeout:30000});
+ await page.locator('#library.active').waitFor({timeout:20000});
+ await page.waitForTimeout(1500);
+ return page;
+}
+const THEMES=['default','light','sepia','dark','glass'];
+
+test('#8804 테마 5개가 서재·오늘·읽기 모두에 적용된다',async()=>{
+ const page=await open(1440);
+ try{
+  const seen={};
+  for(const t of THEMES){
+   await page.evaluate(name=>{window.__smReaderSettingsV1.setTheme(name);},t);
+   await page.waitForTimeout(300);
+   seen['library-'+t]=await page.evaluate(()=>{
+    const ink=getComputedStyle(document.querySelector('#library .hero-title')).color;
+    const chip=getComputedStyle(document.querySelector('#library .today-entry')).backgroundColor;
+    return ink+' / '+chip;
+   });
+  }
+  const libInks=new Set(Object.entries(seen).filter(([k])=>k.startsWith('library')).map(([,v])=>v.split(' / ')[0]));
+  assert.ok(libInks.size>=4,'서재 글자색이 테마마다 바뀌지 않는다 '+JSON.stringify(seen));
+  await page.locator('#todayEntry').click();
+  await page.waitForSelector('#today.active',{timeout:10000});
+  for(const t of THEMES){
+   await page.evaluate(name=>{window.__smReaderSettingsV1.setTheme(name);},t);
+   await page.waitForTimeout(300);
+   seen['today-'+t]=await page.evaluate(()=>getComputedStyle(document.querySelector('#today')).backgroundColor);
+  }
+  const todayBgs=new Set(Object.entries(seen).filter(([k])=>k.startsWith('today')).map(([,v])=>v));
+  assert.ok(todayBgs.size>=3,'오늘 바탕이 테마마다 바뀌지 않는다 '+JSON.stringify(seen));
+  await page.evaluate(()=>document.getElementById('todayBack').click());
+  await page.waitForSelector('#library.active',{timeout:10000});
+  await page.locator('#openBook').click();
+  await page.waitForSelector('#index.active',{timeout:15000});
+  await page.locator('#openChapter').click();
+  await page.waitForSelector('#reader.active',{timeout:15000});
+  await page.waitForTimeout(1500);
+  const papers={};
+  for(const t of ['default','light','sepia','dark','glass']){
+   await page.evaluate(name=>{window.__smReaderSettingsV1.setTheme(name);},t);
+   await page.waitForTimeout(300);
+   papers[t]=await page.evaluate(()=>getComputedStyle(document.getElementById('paper')).backgroundColor);
+  }
+  assert.ok(new Set(Object.values(papers)).size>=4,'읽기 종이가 테마마다 바뀌지 않는다 '+JSON.stringify(papers));
+ }finally{await page.close();}
+});
+
+test('#8804 서재·오늘 ⋯ 메뉴에 테마 항목이 있고 읽기 ⋯ 메뉴는 의견 보내기 하나·AI 질문이다',async()=>{
+ const page=await open(1440);
+ try{
+  await page.locator('#libOverflow').click();
+  await page.waitForTimeout(300);
+  const libItems=await page.evaluate(()=>[...document.querySelectorAll('#libOverflowMenu > *')].map(e=>(e.textContent||'').trim()));
+  assert.ok(libItems.some(t=>t==='테마'),'서재 메뉴에 테마 없음 '+JSON.stringify(libItems));
+  assert.equal(libItems.filter(t=>t.includes('의견 보내기')).length,1,'서재 메뉴 의견 보내기 중복');
+  await page.locator('#libOverflowMenu .sm-library-theme-item').click();
+  await page.waitForTimeout(250);
+  const picked=await page.evaluate(()=>{
+   const p=document.getElementById('smThemePicker');if(!p)return null;
+   const before=document.querySelector('#library .hero-title').textContent;
+   [...p.querySelectorAll('button')].find(b=>b.textContent.trim()==='어둡게')?.click();
+   return {before,applied:document.body.classList.contains('smr-theme-dark')};
+  });
+  assert.ok(picked&&picked.applied,'테마 선택 팝이 적용되지 않는다 '+JSON.stringify(picked));
+  await page.evaluate(()=>{document.getElementById('todayEntry')?.click();});
+  await page.waitForSelector('#today.active',{timeout:10000});
+  await page.waitForTimeout(400);
+  await page.locator('#bookaiTodayOverflow').click();
+  await page.waitForTimeout(250);
+  const todayItems=await page.evaluate(()=>[...document.querySelectorAll('#bookaiTodayOverflowMenu > button')].map(e=>(e.textContent||'').trim()));
+  assert.ok(todayItems.some(t=>t==='테마'),'오늘 메뉴에 테마 없음 '+JSON.stringify(todayItems));
+  await page.evaluate(()=>{document.getElementById('todayBack')?.click();});
+  await page.waitForSelector('#library.active',{timeout:10000});
+  await page.locator('#openBook').click();
+  await page.waitForSelector('#index.active',{timeout:15000});
+  await page.locator('#openChapter').click();
+  await page.waitForSelector('#reader.active',{timeout:15000});
+  await page.waitForTimeout(1500);
+  await page.locator('#smalOverflowBtn').click();
+  await page.waitForTimeout(300);
+  const readerItems=await page.evaluate(()=>[...document.querySelectorAll('#smalOverflowMenu > button')].map(e=>(e.textContent||'').trim()));
+  assert.equal(readerItems.filter(t=>t.includes('의견 보내기')).length,1,'읽기 메뉴 의견 보내기 중복 '+JSON.stringify(readerItems));
+  assert.ok(readerItems.some(t=>t.includes('AI 질문')),'읽기 메뉴 이름이 AI 질문이 아니다 '+JSON.stringify(readerItems));
+  assert.ok(!readerItems.some(t=>t.includes('AI 도우미')),'옛 이름 AI 도우미가 남아 있다');
+ }finally{await page.close();}
+});
+
+test('#8804 로그인 창: Google 공식 단추·닫기 제거·백업·복원 작은 글자 단추·옛 이름 문장 제거',async()=>{
+ const page=await open(1440);
+ try{
+  await page.evaluate(()=>window.openStoryMemoryAuth());
+  await page.waitForTimeout(400);
+  const s=await page.evaluate(()=>{
+   const g=s=>{const e=document.querySelector(s);if(!e)return null;const c=getComputedStyle(e);return {text:(e.textContent||'').trim().replace(/\s+/g,' '),fs:parseFloat(c.fontSize),h:parseFloat(c.height),bg:c.backgroundColor,border:c.borderColor,underline:c.textDecorationLine};};
+   return {
+    primary:g('#authGatePrimary'),
+    closeX:!!document.getElementById('authGateClose'),
+    secondaryGone:!document.getElementById('authGateSecondary'),
+    backup:g('#smBackupExport'),
+    restore:g('#smBackupImport'),
+    themeLabel:(document.getElementById('srsg-label-theme')||{textContent:''}).textContent,
+    oldNameGone:!document.body.innerHTML.includes('스토리메모리'),
+    dot:!!document.getElementById('bookaiAccountDot'),
+    toast:!!document.getElementById('bookaiLoginToast'),
+   };
+  });
+  assert.ok(s.primary&&s.primary.text==='Google로 로그인','단추 문구 '+JSON.stringify(s.primary));
+  assert.equal(s.primary.bg,'rgb(255, 255, 255)','Google 단추 흰 바탕 '+JSON.stringify(s.primary));
+  assert.equal(s.primary.border,'rgb(116, 119, 117)','Google 단추 공식 테두리 '+JSON.stringify(s.primary));
+  assert.ok(s.primary.fs>=14&&s.primary.h>=40,'Google 단추 크기 '+JSON.stringify(s.primary));
+  assert.ok(s.primary.text.includes('Google로 로그인'));
+  assert.ok(s.closeX,'× 단추 없음');
+  assert.ok(s.secondaryGone,'닫기 단추가 남아 있다');
+  assert.ok(s.backup&&s.backup.fs>=14&&s.backup.underline.includes('underline'),'백업 단추는 작은 글자 단추 '+JSON.stringify(s.backup));
+  assert.ok(s.restore&&s.restore.fs>=14,'복원 단추 글자 '+JSON.stringify(s.restore));
+  assert.ok(s.oldNameGone,'옛 이름 문장이 남아 있다');
+  assert.equal(s.themeLabel,'테마','설정 이름 '+s.themeLabel);
+  assert.ok(s.dot&&s.toast,'알림·계정 동그라미 요소 없음 '+JSON.stringify({dot:s.dot,toast:s.toast}));
+ }finally{await page.close();}
+});
+
+test('#8804 로그인 단추는 pages.dev 에서 bookai.padiem.net 으로 보낸다',async()=>{
+ const page=await open(1440,url=>{const h=new URL(url.request().url()).hostname;return ['127.0.0.1','localhost'].includes(h)?url.continue():url.fulfill({status:200,contentType:'text/html',body:'<html><body>redirect-target</body></html>'});});
+ try{
+  await page.evaluate(()=>window.openStoryMemoryAuth());
+  await page.waitForTimeout(300);
+  await page.evaluate(()=>document.getElementById('authGatePrimary')?.click());
+  await page.waitForTimeout(2000);
+  assert.ok(page.url().startsWith('https://bookai.padiem.net'),'bookai.padiem.net 으로 이동하지 않았다 '+page.url());
+ }finally{await page.close();}
+});

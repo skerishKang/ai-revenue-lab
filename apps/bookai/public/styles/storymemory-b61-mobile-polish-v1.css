@@ -1,82 +1,148 @@
 /* B61 mobile touch targets and reader theme surface completion. */
 
-/* Keep persisted Light and Dark choices in one palette across the app screens.
-   The `default` setting remains untouched and keeps the existing appearance. */
-body.smr-theme-light {
-  --night: #f2eee7 !important;
-  --night2: #e6dfd4 !important;
-  --ivory: #26221d !important;
-  --paper: #fffdf8 !important;
-  --ink: #26221d !important;
-  --muted: #655c52 !important;
-  --line: rgba(38, 34, 29, .18) !important;
-  --reader-paper: #fffdf8 !important;
-  background: #eee8df !important;
-  color: #26221d;
+/* Keep persisted theme choices in one palette across the app screens.
+   The `default` setting remains untouched and keeps the existing appearance.
+   #8804: 서재·오늘·읽기가 같은 토큰을 따른다 — 테마마다 토큰 값만 바뀌고
+   화면별 고정 색은 없다(덮어쓰기 시트·!important 없음). */
+body{
+  --sm-app-ink:#f7f2ea;
+  --sm-app-muted:rgba(247,242,234,.66);
+  --sm-app-soft:rgba(247,242,234,.84);
+  --sm-app-note:rgba(247,242,234,.58);
+  --sm-app-accent:#ead7c5;
+  --sm-app-line:rgba(246,240,232,.18);
+  --sm-app-ghost:rgba(247,242,234,.18);
+  --sm-app-chip-bg:rgba(255,255,255,.08);
+  --sm-app-chip-line:rgba(255,255,255,.12);
+  --sm-app-chip-ink:rgba(247,242,234,.7);
+  --sm-app-btn-bg:rgb(244,236,223);
+  --sm-app-btn-ink:rgb(30,27,24);
+  --sm-app-round-bg:rgba(255,255,255,.04);
+  --sm-app-round-line:rgb(165,155,141);
+  --sm-today-bg:radial-gradient(circle at 78% 12%,rgba(213,171,137,.18),transparent 30%),radial-gradient(circle at 8% 88%,rgba(159,137,120,.10),transparent 32%),#f4eee7;
+  --sm-today-top-bg:rgba(244,238,231,.92);
+  --sm-today-line:rgba(89,68,51,.08);
+  --sm-today-ink:#292723;
+  --sm-today-h1:#302c28;
+  --sm-today-card:rgba(255,250,244,.76);
+  --sm-today-btn-bg:rgb(244,233,220);
+  --sm-today-btn-ink:rgb(59,48,41);
+  --sm-today-label-ink:#664f3b;
+  --sm-today-copy-ink:#62564a;
+  --sm-today-dark-ink:#efdfcf;
+  --sm-today-title-ink:#ad7657;
 }
 
-body.smr-theme-dark {
-  --night: #171512 !important;
-  --night2: #211c16 !important;
-  --ivory: #f2eadc !important;
-  --paper: #26211a !important;
-  --ink: #f2eadc !important;
-  --muted: #c1b49f !important;
-  --line: rgba(233, 225, 210, .2) !important;
-  --reader-paper: #262019 !important;
-  background: #171512 !important;
-  color: #f2eadc;
+body.smr-theme-light{
+  --night:#f2eee7;--night2:#e6dfd4;--ivory:#26221d;--paper:#fffdf8;--ink:#26221d;--muted:#655c52;--line:rgba(38,34,29,.18);--reader-paper:#fffdf8;
+  background:#eee8df;color:#26221d;
+  --sm-library-bg:radial-gradient(circle at 50% 12%,rgba(255,255,255,.92),transparent 38%),linear-gradient(180deg,#f4f0e9 0%,#e9e2d7 58%,#ded5c8 100%);
+  --sm-app-ink:#26221d;--sm-app-muted:#5e554b;--sm-app-soft:#5c5349;--sm-app-note:#655c52;--sm-app-accent:#75543b;
+  --sm-app-line:rgba(76,62,47,.2);--sm-app-ghost:rgba(38,34,29,.24);
+  --sm-app-chip-bg:rgba(255,253,248,.92);--sm-app-chip-line:rgba(66,54,42,.22);--sm-app-chip-ink:#302920;
+  --sm-app-btn-bg:#302920;--sm-app-btn-ink:#fffdf8;
+  --sm-app-round-bg:rgba(66,54,42,.08);--sm-app-round-line:rgba(66,54,42,.28);
+  --sm-today-bg:radial-gradient(circle at 78% 12%,rgba(213,171,137,.14),transparent 30%),radial-gradient(circle at 8% 88%,rgba(159,137,120,.08),transparent 32%),#fbf8f3;
+  --sm-today-top-bg:rgba(251,248,243,.92);
+  --sm-today-line:rgba(89,68,51,.08);
+  --sm-today-ink:#292723;--sm-today-h1:#302c28;--sm-today-card:rgba(255,253,248,.82);
+  --sm-today-btn-bg:#302920;--sm-today-btn-ink:#fffdf8;
+  --sm-today-label-ink:#664f3b;--sm-today-copy-ink:#62564a;--sm-today-dark-ink:#efdfcf;--sm-today-title-ink:#ad7657;
 }
 
-/* The library's original gradient was fixed to the dark palette, so the
-   settings class could not change its first screen. */
-body.smr-theme-light #library {
-  color: #26221d !important;
-  background-image:
-    radial-gradient(circle at 50% 12%, rgba(255,255,255,.92), transparent 38%),
-    linear-gradient(180deg, #f4f0e9 0%, #e9e2d7 58%, #ded5c8 100%) !important;
+body.smr-theme-dark{
+  --night:#171512;--night2:#211c16;--ivory:#f2eadc;--paper:#26211a;--ink:#f2eadc;--muted:#c1b49f;--line:rgba(233,225,210,.2);--reader-paper:#262019;
+  background:#171512;color:#f2eadc;
+  --sm-library-bg:radial-gradient(circle at 50% 12%,rgba(201,154,104,.14),transparent 38%),linear-gradient(180deg,#211c16 0%,#171512 58%,#12100c 100%);
+  --sm-app-ink:#f2eadc;--sm-app-muted:#c1b49f;--sm-app-soft:#c1b49f;--sm-app-note:#a3947f;--sm-app-accent:#c89b72;
+  --sm-app-line:rgba(233,225,210,.2);--sm-app-ghost:rgba(242,234,220,.18);
+  --sm-app-chip-bg:rgba(242,234,220,.06);--sm-app-chip-line:rgba(233,225,210,.18);--sm-app-chip-ink:#f2eadc;
+  --sm-app-btn-bg:#f2eadc;--sm-app-btn-ink:#262019;
+  --sm-app-round-bg:rgba(242,234,220,.06);--sm-app-round-line:rgba(233,225,210,.24);
+  --sm-today-bg:radial-gradient(circle at 78% 12%,rgba(201,154,104,.12),transparent 30%),radial-gradient(circle at 8% 88%,rgba(159,137,120,.08),transparent 32%),#171512;
+  --sm-today-top-bg:rgba(23,21,18,.92);
+  --sm-today-line:rgba(233,225,210,.12);
+  --sm-today-ink:#f2eadc;--sm-today-h1:#f2eadc;--sm-today-card:rgba(38,33,26,.78);
+  --sm-today-btn-bg:#f2eadc;--sm-today-btn-ink:#262019;
+  --sm-today-label-ink:#c1b49f;--sm-today-copy-ink:#d8cbb6;--sm-today-dark-ink:#efdfcf;--sm-today-title-ink:#c89b72;
 }
-body.smr-theme-light #library .lib-frame { border-color: rgba(76, 62, 47, .2) !important; }
-body.smr-theme-light #library .kicker,
-body.smr-theme-light #library .lib-copy { color: #5e554b !important; }
-body.smr-theme-light #library .lib-copy strong,
-body.smr-theme-light #library .hero-title { color: #26221d !important; }
-body.smr-theme-light #library .hero-title em { color: #75543b !important; }
-body.smr-theme-light #library .library-shelf-toolbar::before { color: #655c52 !important; }
-body.smr-theme-light #library .library-reading-summary { color: #5c5349 !important; }
-body.smr-theme-light #library .today-entry,
-body.smr-theme-light #library #libOverflow,
-body.smr-theme-light #library .source-mode-switch,
-body.smr-theme-light #library .library-shelf-toolbar button {
-  border-color: rgba(66, 54, 42, .22) !important;
-  background-color: rgba(255, 253, 248, .92) !important;
-  color: #302920 !important;
+
+body.smr-theme-sepia{
+  --night:#f2e8d5;--night2:#e8dcc4;--ivory:#3d3428;--paper:#f6ecd9;--ink:#3d3428;--muted:#7a6a52;--line:rgba(122,106,82,.25);--reader-paper:#f6ecd9;
+  background:#e8dcc4;color:#3d3428;
+  --sm-library-bg:radial-gradient(circle at 50% 12%,rgba(255,251,240,.9),transparent 38%),linear-gradient(180deg,#f2e8d5 0%,#eadbc0 58%,#dfcfab 100%);
+  --sm-app-ink:#3d3428;--sm-app-muted:#7a6a52;--sm-app-soft:#6b5c44;--sm-app-note:#7a6a52;--sm-app-accent:#a0682f;
+  --sm-app-line:rgba(122,106,82,.25);--sm-app-ghost:rgba(61,52,40,.22);
+  --sm-app-chip-bg:rgba(251,244,228,.92);--sm-app-chip-line:rgba(122,106,82,.3);--sm-app-chip-ink:#4a3f30;
+  --sm-app-btn-bg:#4a3f30;--sm-app-btn-ink:#f6ecd9;
+  --sm-app-round-bg:rgba(122,106,82,.1);--sm-app-round-line:rgba(122,106,82,.35);
+  --sm-today-bg:radial-gradient(circle at 78% 12%,rgba(160,104,47,.14),transparent 30%),radial-gradient(circle at 8% 88%,rgba(122,106,82,.1),transparent 32%),#f2e8d5;
+  --sm-today-top-bg:rgba(242,232,213,.92);
+  --sm-today-line:rgba(122,106,82,.14);
+  --sm-today-ink:#3d3428;--sm-today-h1:#3d3428;--sm-today-card:rgba(251,244,228,.8);
+  --sm-today-btn-bg:#4a3f30;--sm-today-btn-ink:#f6ecd9;
+  --sm-today-label-ink:#7a6a52;--sm-today-copy-ink:#6b5c44;--sm-today-dark-ink:#f6ecd9;--sm-today-title-ink:#a0682f;
 }
-body.smr-theme-light #library .source-mode-switch button.on {
-  background: #302920 !important;
-  color: #fffdf8 !important;
+
+body.smr-theme-glass{
+  --night:#171512;--night2:#211c16;--ivory:#f2eadc;--paper:rgba(250,247,242,.93);--ink:#f2eadc;--muted:#c1b49f;--line:rgba(233,225,210,.2);--reader-paper:rgba(250,247,242,.93);
+  background:#171512;color:#f2eadc;
+  --sm-library-bg:radial-gradient(circle at 50% 12%,rgba(201,154,104,.16),transparent 38%),linear-gradient(180deg,#1d1915 0%,#171512 58%,#100e0b 100%);
+  --sm-app-ink:#f2eadc;--sm-app-muted:#c1b49f;--sm-app-soft:#c1b49f;--sm-app-note:#a3947f;--sm-app-accent:#c89b72;
+  --sm-app-line:rgba(250,247,242,.2);--sm-app-ghost:rgba(242,234,220,.18);
+  --sm-app-chip-bg:rgba(250,247,242,.1);--sm-app-chip-line:rgba(250,247,242,.22);--sm-app-chip-ink:#f2eadc;
+  --sm-app-btn-bg:rgba(250,247,242,.92);--sm-app-btn-ink:#241f19;
+  --sm-app-round-bg:rgba(250,247,242,.08);--sm-app-round-line:rgba(250,247,242,.26);
+  --sm-today-bg:radial-gradient(circle at 78% 12%,rgba(201,154,104,.12),transparent 30%),radial-gradient(circle at 8% 88%,rgba(159,137,120,.08),transparent 32%),#171512;
+  --sm-today-top-bg:rgba(23,21,18,.9);
+  --sm-today-line:rgba(250,247,242,.12);
+  --sm-today-ink:#f2eadc;--sm-today-h1:#f2eadc;--sm-today-card:rgba(250,247,242,.08);
+  --sm-today-btn-bg:rgba(250,247,242,.92);--sm-today-btn-ink:#241f19;
+  --sm-today-label-ink:#c1b49f;--sm-today-copy-ink:#d8cbb6;--sm-today-dark-ink:#efdfcf;--sm-today-title-ink:#c89b72;
 }
-body.smr-theme-light #library .open-btn {
-  border-color: transparent !important;
-  background: #302920 !important;
-  color: #fffdf8 !important;
+
+/* Library and today surfaces consume the app tokens above — one set of rules
+   for every theme, no per-theme colour copies. */
+#library{color:var(--sm-app-ink)}
+#library .hero-title{color:var(--sm-app-ink)}
+#library .hero-title em{color:var(--sm-app-accent)}
+#library .kicker,#library .lib-copy{color:var(--sm-app-muted)}
+#library .lib-copy strong{color:var(--sm-app-ink)}
+#library .lib-frame{border-color:var(--sm-app-line)}
+#library .today-entry,
+#library #libOverflow,
+#library .source-mode-switch,
+#library .library-shelf-toolbar button{
+  background-color:var(--sm-app-chip-bg);
+  border-color:var(--sm-app-chip-line);
+  color:var(--sm-app-chip-ink);
 }
-body.smr-theme-light #library .lib-actions .round {
-  border-color: rgba(66, 54, 42, .28) !important;
-  color: #302920 !important;
-}
-body.smr-theme-light #library .lib-bottom { color: #302920 !important; }
-body.smr-theme-light #library .counter,
-body.smr-theme-light #library .sel-note,
-body.smr-theme-light #library .sel-progress,
-body.smr-theme-light #library .selected-edition,
-body.smr-theme-light #library .material-note,
-body.smr-theme-light #library .object-plate,
-body.smr-theme-light #library .finish-note,
-body.smr-theme-light #library .edition-slip { color: #655c52 !important; }
-body.smr-theme-light #library .sel-title { color: #26221d !important; }
-body.smr-theme-light #library .sel-ghost { color: rgba(38, 34, 29, .24) !important; }
-body.smr-theme-light #library .lib-bottom::before { background: linear-gradient(90deg, rgba(66,54,42,.2), transparent 55%) !important; }
+#library .source-mode-switch button.on{background:var(--sm-app-btn-bg);color:var(--sm-app-btn-ink)}
+#library .open-btn{background:var(--sm-app-btn-bg);color:var(--sm-app-btn-ink);border-color:transparent}
+#library .lib-actions .round{background:var(--sm-app-round-bg);border-color:var(--sm-app-round-line);color:var(--sm-app-ink)}
+#library .lib-bottom{color:var(--sm-app-ink)}
+#library .counter{color:var(--sm-app-note)}
+#library .sel-note{color:var(--sm-app-muted)}
+#library .sel-progress{color:var(--sm-app-muted)}
+#library .selected-edition b,
+#library .material-note,
+#library .object-plate b,
+#library .finish-note b,
+#library .edition-slip{color:var(--sm-app-note)}
+#library .sel-title{color:var(--sm-app-ink)}
+#library .sel-ghost{color:var(--sm-app-ghost)}
+#library .library-shelf-toolbar::before{color:var(--sm-app-muted)}
+#library .library-reading-summary{color:var(--sm-app-soft)}
+#library .lib-bottom::before{background:linear-gradient(90deg,var(--sm-app-line),transparent 55%)}
+
+.today-screen{color:var(--sm-today-ink);background:var(--sm-today-bg)}
+.today-screen .today-top{background:var(--sm-today-top-bg);border-bottom-color:var(--sm-today-line)}
+#today{--today-review-label-ink:var(--sm-today-label-ink);--today-review-copy-ink:var(--sm-today-copy-ink);--today-review-dark-ink:var(--sm-today-dark-ink);--sm-today-review-title-ink:var(--sm-today-title-ink);--today-review-title-ink:var(--sm-today-title-ink)}
+#today .today-panel{background:var(--sm-today-card)}
+#today .today-intro h1{color:var(--sm-today-h1)}
+#today .today-primary{background:var(--sm-today-btn-bg);color:var(--sm-today-btn-ink)}
+#today .today-recall-preview,#today .today-thread-card{background:var(--sm-today-card)}
+
 
 /* Dark surfaces for the index and reading shell. The paper artwork stays a
    paper surface, while the app chrome follows the selected theme. */

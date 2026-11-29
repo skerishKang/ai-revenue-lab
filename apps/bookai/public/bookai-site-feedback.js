@@ -39,10 +39,19 @@
     toggle.setAttribute("aria-expanded","false");toggle.setAttribute("aria-haspopup","true");
     const menu=document.createElement("div");
     menu.id="bookaiTodayOverflowMenu";menu.className="bookai-today-overflow-menu";
+    const themeItem=document.createElement("button");
+    themeItem.type="button";themeItem.textContent="테마";
+    themeItem.className="bookai-feedback-menu-item sm-library-theme-item";
+    themeItem.setAttribute("aria-haspopup","true");
+    themeItem.addEventListener("click",(event)=>{
+      event.stopPropagation();
+      const api=window.__smReaderSettingsV1;
+      if(api&&typeof api.openThemePicker==="function")api.openThemePicker(themeItem);
+    });
     const item=document.createElement("button");
     item.type="button";item.textContent="의견 보내기";
     item.className="bookai-feedback-menu-item";
-    menu.append(item);
+    menu.append(themeItem,item);
     const close=()=>{wrap.classList.remove("open");toggle.setAttribute("aria-expanded","false");};
     toggle.addEventListener("click",(event)=>{
       event.stopPropagation();
