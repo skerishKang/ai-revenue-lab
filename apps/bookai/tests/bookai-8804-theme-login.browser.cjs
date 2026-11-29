@@ -126,8 +126,38 @@ test('#8804 로그인 창: Google 공식 단추·닫기 제거·백업·복원 �
   assert.ok(s.restore&&s.restore.fs>=14,'복원 단추 글자 '+JSON.stringify(s.restore));
   assert.ok(s.oldNameGone,'옛 이름 문장이 남아 있다');
   assert.equal(s.themeLabel,'테마','설정 이름 '+s.themeLabel);
-  assert.ok(s.dot&&s.toast,'알림·계정 동그라미 요소 없음 '+JSON.stringify({dot:s.dot,toast:s.toast}));
+  assert.ok(s.toast,'알림 요소 없음');
+  assert.ok(!s.dot,'로그아웃 상태에서 계정 동그라미가 그려진다');
  }finally{await page.close();}
+});
+
+test('#8804 로그인 상태에서만 계정 동그라미가 ⋯ 왼쪽에 8px 간격으로 겹침 0으로 있다',async()=>{
+ for(const width of [1440,390]){
+  const page=await open(width);
+  try{
+   await page.route('**/auth/session*',r=>r.fulfill({status:200,contentType:'application/json',body:JSON.stringify({authenticated:true,account_id:'sub_lane'})}));
+   await page.route('**/auth/refresh',r=>r.fulfill({status:401,body:''}));
+   await page.evaluate(()=>window.BookAISession.refresh());
+   await page.waitForFunction("() => !!document.getElementById('bookaiAccountDot')",null,{timeout:8000});
+   const m=await page.evaluate(()=>{
+    const dot=document.getElementById('bookaiAccountDot'),ov=document.getElementById('libOverflow');
+    const r=e=>e.getBoundingClientRect();
+    const a=r(dot),b=r(ov);
+    const overlap=Math.max(0,Math.min(a.right,b.right)-Math.max(a.left,b.left))*Math.max(0,Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top));
+    /* 시각 원은 44px 영역 안에 32px로 중앙 정렬(여백 6px) — 원 사이 간격이 8px. */
+    const visualGap=Math.round(b.left-(a.right-6));
+    const visualTop=Math.round(a.top+6),visualBottom=Math.round(a.bottom-6);
+    return {overlap:Math.round(overlap),visualGap,dotW:Math.round(a.width),dotH:Math.round(a.height),visualH:visualBottom-visualTop,ovW:Math.round(b.width)};
+   });
+   assert.equal(m.overlap,0,'동그라미와 ⋯ 단추가 겹친다 '+JSON.stringify(m));
+   assert.ok(m.visualGap>=6&&m.visualGap<=10,'⋯ 왼쪽 8px 간격 아님 '+JSON.stringify(m));
+   assert.ok(m.dotH>=44,'누르는 영역 44px 미만 '+JSON.stringify(m));
+   assert.equal(m.visualH,32,'시각 원 크기는 ⋯ 단추와 같게 '+JSON.stringify(m));
+   // 로그아웃하면 요소가 없어진다
+   await page.evaluate(()=>window.BookAISession.deleted());
+   await page.waitForFunction("() => !document.getElementById('bookaiAccountDot')",null,{timeout:8000});
+  }finally{await page.close();}
+ }
 });
 
 test('#8804 로그인 단추는 pages.dev 주소에서 bookai.padiem.net 으로 보낸다(계약)',async()=>{

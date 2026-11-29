@@ -40,9 +40,20 @@
     requestAnimationFrame(()=>toast.classList.add('show'));
     setTimeout(()=>{toast.classList.remove('show');toast.hidden=true;},2600);
   }
+  /* #8804 CTO 검토: 계정 동그라미는 로그인 상태에서만 존재한다(로그아웃이면
+     요소 자체를 두지 않는다). ⋯ 단추 왼쪽에 8px 간격으로 나란히 둔다. */
   function updateAccountDot(){
-    const dot=document.getElementById('bookaiAccountDot');
-    if(dot)dot.hidden=!authenticated;
+    const existing=document.getElementById('bookaiAccountDot');
+    if(!authenticated){existing?.remove();return;}
+    if(existing)return;
+    const libOverflow=document.getElementById('libOverflow');
+    const parent=(libOverflow&&libOverflow.parentNode)||document.getElementById('library')||document.body;
+    const dot=document.createElement('span');
+    dot.id='bookaiAccountDot';
+    dot.className='bookai-account-dot';
+    dot.setAttribute('role','img');
+    dot.title='파디엠 계정으로 로그인됨';
+    parent.insertBefore(dot,libOverflow||null);
   }
   function maybeCelebrateLogin(){
     try{

@@ -165,12 +165,21 @@ body.auth-gate-open .auth-gate-sheet{opacity:1;pointer-events:auto;transform:non
   opacity:0;transition:opacity .18s ease,transform .18s ease;pointer-events:none;
 }
 .bookai-login-toast.show{opacity:1;transform:translate(-50%,0)}
+/* #8804 CTO 검토: 계정 동그라미는 ⋯ 단추(오른쪽 28px, 32px 원) 왼쪽에 8px 간격으로
+   나란히 둔다. 시각 원은 ⋯ 와 같은 32px, 누르는 영역은 44px 이상. */
 .bookai-account-dot{
-  position:fixed;top:12px;right:14px;z-index:120;
-  width:30px;height:30px;border-radius:50%;
-  background:#718d72;color:#fffaf3;
-  display:inline-flex;align-items:center;justify-content:center;
-  font:700 12px var(--sans);
+  position:absolute;top:28px;right:74px;z-index:96;
+  width:44px;height:44px;
+  display:flex;align-items:center;justify-content:center;
+}
+@media(max-width:900px){
+  /* ≤900 에서는 ⋯ 단추가 top/right 20px 이므로 같은 중심선에 8px 간격으로 둔다. */
+  .bookai-account-dot{top:20px;right:66px}
+}
+.bookai-account-dot::before{
+  content:'';width:32px;height:32px;border-radius:50%;
+  background:#718d72;border:1px solid rgba(248,240,230,.3);
+  box-shadow:0 8px 24px rgba(0,0,0,.14);
 }
 /* #8804: 서재·오늘 ⋯ 메뉴의 테마 선택 팝(읽기 설정과 같은 저장소). */
 .sm-theme-picker{

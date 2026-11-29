@@ -53,12 +53,12 @@ body.smr-theme-light{
 body.smr-theme-dark{
   --night:#171512;--night2:#211c16;--ivory:#f2eadc;--paper:#26211a;--ink:#f2eadc;--muted:#c1b49f;--line:rgba(233,225,210,.2);--reader-paper:#262019;
   background:#171512;color:#f2eadc;
-  --sm-library-bg:radial-gradient(circle at 50% 12%,rgba(201,154,104,.14),transparent 38%),linear-gradient(180deg,#211c16 0%,#171512 58%,#12100c 100%);
-  --sm-app-ink:#f2eadc;--sm-app-muted:#c1b49f;--sm-app-soft:#c1b49f;--sm-app-note:#a3947f;--sm-app-accent:#c89b72;
-  --sm-app-line:rgba(233,225,210,.2);--sm-app-ghost:rgba(242,234,220,.18);
-  --sm-app-chip-bg:rgba(242,234,220,.06);--sm-app-chip-line:rgba(233,225,210,.18);--sm-app-chip-ink:#f2eadc;
-  --sm-app-btn-bg:#f2eadc;--sm-app-btn-ink:#262019;
-  --sm-app-round-bg:rgba(242,234,220,.06);--sm-app-round-line:rgba(233,225,210,.24);
+  --sm-library-bg:radial-gradient(circle at 50% 12%,rgba(255,255,255,.05),transparent 38%),linear-gradient(180deg,#262626 0%,#1b1b1b 58%,#131313 100%);
+  --sm-app-ink:#f5f5f5;--sm-app-muted:#b5b5b5;--sm-app-soft:#b5b5b5;--sm-app-note:#9c9c9c;--sm-app-accent:#e0a06c;
+  --sm-app-line:rgba(255,255,255,.16);--sm-app-ghost:rgba(245,245,245,.18);
+  --sm-app-chip-bg:rgba(255,255,255,.06);--sm-app-chip-line:rgba(255,255,255,.16);--sm-app-chip-ink:#f5f5f5;
+  --sm-app-btn-bg:#f5f5f5;--sm-app-btn-ink:#1c1c1c;
+  --sm-app-round-bg:rgba(255,255,255,.06);--sm-app-round-line:rgba(255,255,255,.22);
   --sm-today-bg:radial-gradient(circle at 78% 12%,rgba(201,154,104,.12),transparent 30%),radial-gradient(circle at 8% 88%,rgba(159,137,120,.08),transparent 32%),#171512;
   --sm-today-top-bg:rgba(23,21,18,.92);
   --sm-today-line:rgba(233,225,210,.12);
