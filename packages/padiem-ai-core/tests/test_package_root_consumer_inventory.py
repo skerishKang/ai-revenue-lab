@@ -278,6 +278,7 @@ EXPECTED_RUNTIME_ROOT_IMPORTS = {
             "StreamingExecutionRuntime",
         }
     ),
+    "apps/padiem-chat/app/byok_client.py": frozenset({"tier_limits"}),
     "apps/padiem-chat/app/evidence.py": frozenset({"Evidence"}),
     "apps/padiem-chat/app/grounding.py": frozenset({"Evidence"}),
     "apps/padiem-chat/app/task_modes.py": frozenset({"AgentProfile"}),
@@ -288,6 +289,7 @@ EXPECTED_RUNTIME_ROOT_IMPORTS = {
 # Python also permits importing an owning submodule by name from the package.
 # Track those consumers separately from the symbols in the public root API.
 EXPECTED_ROOT_SUBMODULE_IMPORTS = {
+    ("apps/padiem-chat/app/byok_client.py", "tier_limits"),
     ("packages/padiem-ai-core/tests/test_tier_limits.py", "pc_tool_limits"),
     ("packages/padiem-ai-core/tests/test_tier_limits.py", "tier_limits"),
 }

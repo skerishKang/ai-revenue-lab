@@ -28,6 +28,8 @@ from .claw_pc_read_command import PC_READ_OFFSET_MAX as _PC_READ_OFFSET_MAX
 from .pc_delegation_routes import load_pc_delegation
 from .pc_work_context import resolve_pc_work_context
 from .mcp_gateway_store import PC_ENGINE_JOB_TOOLS
+from padiem_ai_core.pc_tool_limits import MEMBER_LIMITS
+from padiem_ai_core.pc_walk_arguments import valid_list_page, valid_search_page
 
 
 PC_DEVICES_TOOL_NAME = "pc_devices"
@@ -121,8 +123,11 @@ _PC_ROOT_LIST_TOOLS = frozenset({"pc_list", "pc_search", "pc_search_contents", "
 _PC_EDIT_OPTIONAL_KEYS = frozenset({"path", "old_text", "new_text", "replace_all"})
 #: The only spelling a continuation may name: one common dispatch id.
 _JOB_RECEIPT_ID = re.compile(r"dsp_[0-9a-f]{32}\Z")
-# A page cursor is the PC's search id (#8953 4B): 32 lowercase hex characters.
-_PC_SEARCH_CURSOR = re.compile(r"[0-9a-f]{32}\Z")
+_SEARCH_TOOLS = frozenset({"pc_search", "pc_search_contents"})
+_PAGE_OPTIONS = {
+    **dict.fromkeys(_SEARCH_TOOLS, frozenset({"cursor", "page_size", "cancel"})),
+    "pc_list": frozenset({"cursor"}),
+}
 
 
 def _pc_normalize_path(value) -> str:
@@ -290,8 +295,6 @@ async def _registered_pc_folders(request, *, session, user_id, device_id) -> lis
 
 
 _TOOLS = {
-    # depth is a pc_list-only integer (1..3): a deeper walk is one bounded
-    # answer, never a page, and no other tool accepts the key.
     "pc_list": ("files_list", "claw.pc.list_files", {"path", "job_id", "depth", "offset"}),
     # recursive is a pc_search-only boolean that switches the staged Engine
     # tool to the recursive name search; no other tool accepts the key.
@@ -300,7 +303,7 @@ _TOOLS = {
     "pc_read": ("files", "claw.pc.read_file", {"path", "job_id", "offset", "length", "start_line", "line_count", "page", "page_count", "sheet", "range"}),
     # Read-only additions. Each reuses the Engine tool that already does the
     # work; nothing here widens what those tools may touch.
-    "pc_search_contents": ("files_list", "claw.pc.search_contents", {"path", "query"}),
+    "pc_search_contents": ("files_list", "claw.pc.search_contents", {"path", "query", "job_id"}),
     # A one-row listing is the listing tool itself, and the Engine refuses a
     # gateway tool that is not one of the plan's steps, so the plan carries it.
     "pc_file_info": ("files_list", "claw.pc.list_files", {"path"}),
@@ -418,16 +421,15 @@ async def _mcp_pc_tool_intake(
         browser = scope == "browser"
         arguments = dict(arguments)
         arguments.pop("device", None)
-        if (tool_name in ("pc_search", "pc_search_contents")
+        if (tool_name in _SEARCH_TOOLS
                 and "path" not in arguments and "job_id" not in arguments):
             # No folder named means every approved folder, which is what the
             # existing name search already does with ".". A continuation
             # names only the dispatch it left running, never a folder.
             arguments["path"] = "."
-        # cursor and page_size belong to a recursive name search only; they are
-        # checked with the other search keys below, not in the call-shape table.
+        # The page options have operation-specific validation below.
         checked = {key: value for key, value in arguments.items()
-                   if not (tool_name == "pc_search" and key in ("cursor", "page_size"))}
+                   if key not in _PAGE_OPTIONS.get(tool_name, ())}
         if browser:
             from .claw_pc_browser_command import browser_arguments
             arguments = browser_arguments(tool_id.removeprefix("claw.pc."), arguments)
@@ -435,6 +437,8 @@ async def _mcp_pc_tool_intake(
             # A continuation names the dispatch that is already running. It
             # stages nothing; ownership is checked against that dispatch below.
             pass
+        elif "job_id" in keys and "job_id" in arguments:
+            raise ValueError("Invalid MCP PC arguments")
         elif tool_name == "pc_read" and set(arguments) in (
                 {"path"}, {"path", "offset", "length"},
                 {"path", "start_line", "line_count"},
@@ -476,11 +480,9 @@ async def _mcp_pc_tool_intake(
                      or (tool_name == "pc_search" and key == "recursive"
                          and isinstance(value, bool))
                       or (tool_name == "pc_list" and key == "depth"
-                          and type(value) is int and not isinstance(value, bool)
-                          and 1 <= value <= 3)
+                           and type(value) is int and value >= 1)
                       or (tool_name == "pc_list" and key == "offset"
-                          and type(value) is int and not isinstance(value, bool)
-                          and 0 <= value <= 10_000))
+                           and type(value) is int and value >= 0))
                 for key, value in checked.items()):
             # The job id is an alternative to the target path, never an extra
             # field: a new call names the path and nothing else. pc_list alone
@@ -528,38 +530,25 @@ async def _mcp_pc_tool_intake(
         if (fields == {"path", "sheet", "range"}
                 and not valid_xlsx_selection(arguments["sheet"], arguments["range"])):
             raise ValueError("Invalid MCP PC XLSX range")
-    # A recursive flag is a real boolean and a depth a real in-range integer:
-    # the string "true" or "2" is a caller mistake, never a value.
     if tool_name == "pc_search" and "recursive" in arguments and (
             not isinstance(arguments["recursive"], bool)):
         raise ValueError("Invalid MCP PC arguments")
-    if tool_name == "pc_list" and "depth" in arguments and (
-            type(arguments["depth"]) is not int or isinstance(arguments["depth"], bool)
-            or not 1 <= arguments["depth"] <= 3):
-        raise ValueError("Invalid MCP PC arguments")
-    if tool_name == "pc_list" and "offset" in arguments and (
-            type(arguments["offset"]) is not int or isinstance(arguments["offset"], bool)
-            or not 0 <= arguments["offset"] <= 10_000):
-        raise ValueError("Invalid MCP PC arguments")
-    if (tool_name == "pc_list" and arguments.get("depth", 1) > 1
-            and arguments.get("offset", 0) != 0):
-        # A deep walk is one bounded answer: it cannot also be a page.
-        raise ValueError("Invalid MCP PC arguments")
+    if tool_name == "pc_list" and not valid_list_page(arguments, MEMBER_LIMITS):
+        from .member_grade_access import verified_pc_tool_limits
+
+        if ("job_id" in arguments or "path" not in arguments
+                or not valid_list_page(arguments, await verified_pc_tool_limits(request, uid))):
+            raise ValueError("Invalid MCP PC arguments")
     # A recursive name search is a search: the Engine's tool needs the text to
     # match. An absent text is a listing request, which stays non-recursive.
     if (tool_name == "pc_search" and arguments.get("recursive") is True
             and not (isinstance(arguments.get("query"), str)
                      and arguments["query"].strip())):
         raise ValueError("Invalid MCP PC arguments")
-    if tool_name == "pc_search" and ("cursor" in arguments or "page_size" in arguments):
-        # Paging walks one folder: it needs the recursive name search it pages.
-        cursor, size = arguments.get("cursor"), arguments.get("page_size")
-        if (arguments.get("recursive") is not True
-                or ("cursor" in arguments and "job_id" in arguments)
-                or ("cursor" in arguments and not (
-                    isinstance(cursor, str) and _PC_SEARCH_CURSOR.match(cursor)))
-                or ("page_size" in arguments and not (
-                    type(size) is int and not isinstance(size, bool) and 1 <= size <= 50))):
+    if tool_name in _SEARCH_TOOLS and _PAGE_OPTIONS[tool_name].intersection(arguments):
+        if ("job_id" in arguments
+                or tool_name == "pc_search" and arguments.get("recursive") is not True
+                or not valid_search_page(arguments)):
             raise ValueError("Invalid MCP PC arguments")
     if tool_name == "pc_shell_start" and arguments.get("interactive") is True and arguments.get("mode") != "user":
         return {"status": "denied", "code": "pc_session_user_mode_only",
@@ -625,6 +614,8 @@ async def _mcp_pc_tool_response(
                 return {"status": "unavailable", "code": "pc_job_not_owned",
                         "answer": "이 요청의 PC 작업 ID를 확인하지 못했습니다."}
         result["_job_receipt"] = receipt
+        if tool_name in _PC_FILE_JOB_TOOLS | _SEARCH_TOOLS:
+            result["resume"] = {"tool": tool_name, "argument": "job_id", "job_id": receipt}
     if browser:
         result["conversation_id"] = conversation_id
         if result["status"] == "confirmation_required":
@@ -858,6 +849,8 @@ async def execute_mcp_pc_tool(request, principal, tool_name, arguments, *, appro
         # No path and "/" name no folder at all; "." names one only when the
         # account has a single grant. Anything else would be a guess.
         if text in _PC_ROOT_LIST_PATHS or (text == "." and len(folders) > 1):
+            if "cursor" in arguments:
+                raise ValueError("A listing cursor requires its original folder")
             return _registered_folders_answer(folders)
     if folders:
         for key in ("path", "destination"):
@@ -927,10 +920,8 @@ async def execute_mcp_pc_tool(request, principal, tool_name, arguments, *, appro
         # arguments this stays exactly the whole-file read it always was.
         plan_key, tool_id = "files_chunk", "claw.pc.read_file_chunk"
     if tool_name == "pc_search" and arguments.get("recursive") is True:
-        # A recursive name search is the Engine's own recursive search tool:
-        # it walks subfolders with its own scan (2,000) and result (50) caps
-        # and reports relative paths. Without the flag this stays the
-        # immediate-folder listing it always was.
+        # The recursive search tool accepts every grant when no path is named.
+        # Without the flag this remains an immediate-folder name filter.
         plan_key, tool_id = "files_search", "claw.pc.search_files"
     plan = chat_pc_plan_for_tool(plan_key)
     wire_arguments = {key: value for key, value in arguments.items()
@@ -950,7 +941,7 @@ async def execute_mcp_pc_tool(request, principal, tool_name, arguments, *, appro
     _bind_gateway_limits(request, gateway, grade_limits)
     if approval_id is not None:
         gateway["approval_id"] = approval_id
-    if tool_name in ("pc_search", "pc_search_contents"):
+    if tool_name in _SEARCH_TOOLS:
         # The gateway admits a search only with the query beside the tool id;
         # the query itself never travels as a path argument.
         gateway["search_query"] = arguments["query"]
@@ -1144,4 +1135,6 @@ async def _resume_pc_files(
         "completed", "running", "queued", "failed", "unavailable",
     }:
         return unavailable
+    if result["status"] in {"running", "queued"} and result.get("job_id") == job_id:
+        result["resume"] = {"tool": tool_name, "argument": "job_id", "job_id": job_id}
     return result

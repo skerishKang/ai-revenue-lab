@@ -50,8 +50,11 @@ def test_pc_search_gained_one_optional_boolean():
     schema = MCP_TOOLS["pc_search"]["inputSchema"]["properties"]
     # #8953 4B adds the paging inputs (cursor, page_size) on top of the 4A set.
     assert {"path", "query", "recursive", "job_id", "device",
-            "cursor", "page_size"} == set(schema)
-    assert schema["cursor"]["pattern"] == "^[0-9a-f]{32}$"
+            "cursor", "page_size", "cancel"} == set(schema)
+    assert re.fullmatch(schema["cursor"]["pattern"], "a" * 32)
+    assert re.fullmatch(schema["cursor"]["pattern"], "walk_" + "a" * 32)
+    assert not re.fullmatch(schema["cursor"]["pattern"], "../" + "a" * 32)
+    assert schema["cancel"]["type"] == "boolean"
     assert schema["page_size"]["minimum"] == 1 and schema["page_size"]["maximum"] == 50
     recursive = schema["recursive"]
     assert recursive["type"] == "boolean"
@@ -410,10 +413,14 @@ def test_a_cursor_cannot_be_combined_with_a_job_continuation(monkeypatch):
     assert transport.calls == []
 
 
-def test_paging_inputs_are_refused_on_the_other_tool(monkeypatch):
+def test_content_search_passes_its_cursor_to_the_engine(monkeypatch):
     request, transport, _, _ = harness(monkeypatch)
-    with pytest.raises(ValueError):
-        asyncio.run(execution.execute_mcp_pc_tool(
-            request, PRINCIPAL, "pc_search_contents",
-            {"path": "docs", "query": "예산", "cursor": _CURSOR}))
-    assert transport.calls == []
+    cursor = "walk_" + _CURSOR
+    result = asyncio.run(execution.execute_mcp_pc_tool(
+        request, PRINCIPAL, "pc_search_contents",
+        {"query": "예산", "cursor": cursor, "cancel": True}))
+    assert result["status"] == "completed"
+    gateway = gateway_of(transport)
+    assert gateway["arguments"] == {"path": ".", "cursor": cursor, "cancel": True}
+    assert gateway["search_query"] == "예산"
+    assert plan_of(transport) == ["claw.pc.search_contents"]
