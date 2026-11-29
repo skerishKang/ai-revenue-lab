@@ -541,12 +541,13 @@ def build_pc_shell_user_material(arguments: Mapping) -> str:
 
 
 async def _dispatch_command(request, *, command, run_id, device_id, trusted_owner,
-                            user_mode=False, shell_retry_fingerprint=None):
+                            user_mode=False, detach_console=False, shell_retry_fingerprint=None):
     from .oracle_mesh_read_return_routes import dispatch_oracle_mesh_command_intent
     return await dispatch_oracle_mesh_command_intent(
         request, command=command,
         wire={"run_id": run_id, "device_id": device_id, "confirmed": True},
         trusted_owner=trusted_owner, background=True,
+        job_operation={"op": "shell", "detached": detach_console},
         ttl_seconds=PC_SHELL_START_TTL_SECONDS,
         user_mode=user_mode,
         **({"shell_retry_fingerprint": shell_retry_fingerprint} if shell_retry_fingerprint else {}),
@@ -957,7 +958,7 @@ def _dispatch_refusal_code(payload) -> str | None:
 
 
 async def execute_pc_shell_start(request, *, uid, workspace_id, device_id, run_id,
-                                 session, conversation_id, arguments):
+                                 session, conversation_id, arguments, detach_console=True):
     # The normalizer owns the default mode; this lane only consumes its result.
     user_mode = arguments.get("mode") == "user"
     # #7076d: a user-mode dispatch carries the helper's request material, which
@@ -969,6 +970,7 @@ async def execute_pc_shell_start(request, *, uid, workspace_id, device_id, run_i
     response = await _dispatch_command(
         request, command=command, run_id=run_id, device_id=device_id,
         trusted_owner=(session, uid, workspace_id), user_mode=user_mode,
+        detach_console=detach_console,
         **({"shell_retry_fingerprint": _shell_retry_fingerprint(device_id, arguments)} if keyed else {}),
     )
     payload = _response_payload(response)
@@ -1005,6 +1007,7 @@ async def execute_pc_shell(request, *, uid, subject_id, workspace_id, device_id,
     started = await execute_pc_shell_start(
         request, uid=uid, workspace_id=workspace_id, device_id=device_id,
         run_id=run_id, session=session, conversation_id=conversation_id,
+        detach_console=False,
         arguments={key: arguments[key] for key in ("command", "cwd", "shell", "mode", "retry_key")
                    if key in arguments},
     )

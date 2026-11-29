@@ -48,13 +48,17 @@ async def oracle_mesh_read_renew(request: Request) -> JSONResponse:
     renew = getattr(history_store, "renew_oracle_mesh_claim", None)
     if not callable(renew):
         return _error(503, "oracle_mesh_unconfigured")
-    body = await _read_body(request, frozenset({"dispatch_id", "nonce"}))
+    body = await _read_body(
+        request, frozenset({"dispatch_id", "nonce"}), optional=frozenset({"console_released"}),
+    )
     if body is None:
         return _error(400, "oracle_mesh_renew_invalid")
     dispatch_id = body.get("dispatch_id")
     nonce = body.get("nonce")
+    console_released = body.get("console_released", False)
     if (
-        not isinstance(dispatch_id, str) or _DISPATCH.fullmatch(dispatch_id) is None
+        type(console_released) is not bool
+        or not isinstance(dispatch_id, str) or _DISPATCH.fullmatch(dispatch_id) is None
         or not isinstance(nonce, str) or _NONCE.fullmatch(nonce) is None
     ):
         return _error(400, "oracle_mesh_renew_invalid")
@@ -62,6 +66,7 @@ async def oracle_mesh_read_renew(request: Request) -> JSONResponse:
         claimed_until = await renew(
             dispatch_id=dispatch_id,
             nonce_sha256=hashlib.sha256(nonce.encode("utf-8")).hexdigest(),
+            **({"console_released": True} if console_released else {}),
         )
     except Exception:
         return _error(503, "oracle_mesh_dispatch_unavailable")
@@ -69,4 +74,5 @@ async def oracle_mesh_read_renew(request: Request) -> JSONResponse:
         # The claim is no longer this executor's: it expired and another poll won it,
         # or the command already ended. Renewing must not take it back.
         return _error(409, "oracle_mesh_claim_lost")
-    return _response({"ok": True, "claimed_until": claimed_until})
+    return _response({"ok": True, "claimed_until": claimed_until,
+                      **({"console_released": True} if console_released else {})})

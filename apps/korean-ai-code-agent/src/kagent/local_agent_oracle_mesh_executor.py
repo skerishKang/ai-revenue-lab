@@ -49,6 +49,7 @@ from .local_agent_meshcentral_private_reader import (
 from .local_agent_meshcentral_command_port import (
     _MAX_ARGV_ELEMENT_BYTES as _OS_ARGV_ELEMENT_BYTES,
 )
+from .local_agent_oracle_background_shell import run_background_with_console, run_dispatch_command
 from .local_agent_oracle_user_mode import (
     USER_HELPER_TRANSPORT_HEARTBEAT_PS,
     end_user_mode_job as _end_user_mode_job_impl,
@@ -448,6 +449,7 @@ class OracleMeshDispatch:
     granted_root: str | None = None
     # Only the authenticated queue projection may set these fields.
     background: bool = False
+    shell_detached: bool | None = None
     owner_ref: str | None = None
     # #7076c: route command through the PC logged-in user helper (pipe).
     user_mode: bool = False
@@ -1185,6 +1187,10 @@ class OracleMeshExecutor:
         background = dispatch.get("background", False)
         if type(background) is not bool or (background and kind not in ("read", "command")):
             raise OracleMeshChannelRefused("invalid background dispatch", leg=leg)
+        shell_detached = dispatch.get("shell_detached")
+        if shell_detached is not None and (type(shell_detached) is not bool
+                                           or not background or kind != "command"):
+            raise OracleMeshChannelRefused("invalid shell execution mode", leg=leg)
         owner_ref = dispatch.get("owner_ref")
         if background:
             owner_ref = _require_text(owner_ref, "owner_ref")
@@ -1233,6 +1239,7 @@ class OracleMeshExecutor:
             read_only=read_only,
             granted_root=granted_root,
             background=background,
+            shell_detached=shell_detached,
             owner_ref=owner_ref,
             user_mode=user_mode,
             device_id=_require_text(dispatch.get("device_id"), "device_id") if dispatch.get("device_id") is not None else None,
@@ -2088,6 +2095,7 @@ try {@@ARGUMENTS_SOURCE@@
         try:
             observed, share_deadline = run_share_bounded_command(
                 port=self._command_port, dispatch=dispatch,
+                run_command=lambda **options: self._run_command_port(dispatch, **options),
                 share_seconds=share_bound_seconds(dispatch),
                 clock=getattr(self, "_share_clock", None),
                 stop_on_pc=stop_share_command, phase=phase, cancel_probe=cancelled,
@@ -2317,6 +2325,7 @@ try {@@ARGUMENTS_SOURCE@@
             "command_text": dispatch.command_text,
             "max_bytes": dispatch.max_bytes,
             "background": dispatch.background,
+            "shell_detached": dispatch.shell_detached,
             "owner_ref": dispatch.owner_ref,
             "termination": outcome.termination,
             "exit_code": outcome.exit_code,
@@ -2543,6 +2552,7 @@ try {@@ARGUMENTS_SOURCE@@
                 command_text=meta.get("command_text"),
                 max_bytes=meta.get("max_bytes"),
                 background=meta.get("background", False),
+                shell_detached=meta.get("shell_detached"),
                 owner_ref=meta.get("owner_ref"),
             )
             if dispatch.kind not in ("read", "command", "desktop"):
@@ -2874,41 +2884,11 @@ try {@@ARGUMENTS_SOURCE@@
         with self._active_lock:
             return self._node_execution_locks.setdefault(dispatch.node_ref, threading.Lock())
 
+    def _run_command_port(self, dispatch, **options):
+        return run_dispatch_command(self, dispatch, renew_path=LEASE_RENEW_PATH, **options)
+
     def _run_background_dispatch(self, payload, *, cancel_probe):
-        dispatch = OracleMeshDispatch(**payload)
-        renewer = self.start_lease_renewal(dispatch)
-        # #7107: a user-mode command runs in the logged-in user's session, not
-        # on the SYSTEM console, so it must not hold the per-node console lock.
-        # A long user command would otherwise block the next SYSTEM dispatch
-        # even though the two lanes cannot collide.
-        # Session starts only hold the helper call open briefly. Serialize that
-        # console exchange with ordinary commands on this same PC.
-        is_session = session_material(dispatch.command_text) is not None
-        lock = (None if getattr(dispatch, "user_mode", False) and not is_session
-                else self._node_execution_lock(dispatch))
-        acquired = lock is None
-        try:
-            # Keep this claim alive while another command owns the same PC.
-            # Other PCs have independent locks and can continue executing.
-            while not acquired:
-                acquired = lock.acquire(timeout=0.2)
-                if not acquired and (cancel_probe() or self._cancel_probe(dispatch)()):
-                    return {"termination": "cancelled", "exit_code": None, "body": b""}
-            if cancel_probe() or self._cancel_probe(dispatch)():
-                return {"termination": "cancelled", "exit_code": None, "body": b""}
-            self._mark_active(dispatch)
-            if dispatch.kind == "command":
-                outcome = self._execute_command(dispatch, additional_cancel_probe=cancel_probe)
-            else:
-                outcome = self._execute_read(dispatch)
-            return {"termination": outcome.termination, "exit_code": outcome.exit_code,
-                    "body": outcome.body}
-        finally:
-            self._clear_active(dispatch)
-            if acquired and lock is not None:
-                lock.release()
-            if renewer is not None:
-                renewer.set()
+        return run_background_with_console(self, OracleMeshDispatch(**payload), cancel_probe=cancel_probe)
 
     def _ack_background_delivery(self, dispatch):
         if dispatch.background and self._pending is None:
@@ -2972,6 +2952,8 @@ try {@@ARGUMENTS_SOURCE@@
             from dataclasses import asdict
             payload = asdict(dispatch)
             payload.pop("session_input_text", None)
+            if dispatch.shell_detached is None:
+                payload.pop("shell_detached", None)
             started = self._background_manager().start(
                 payload, owner=self._background_owner(dispatch)
             )
