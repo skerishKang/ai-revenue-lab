@@ -901,6 +901,8 @@ async def execute_mcp_pc_tool(request, principal, tool_name, arguments, *, appro
         "request_id": "mcp_" + uuid.uuid4().hex, "tool_id": tool_id, "arguments": wire_arguments}
     if browser_context is not None:
         gateway["browser_context"] = {"url": browser_context["url"]}
+    from .member_grade_access import verified_pc_tool_limits
+    gateway["confirm_writes"] = (await verified_pc_tool_limits(request, uid)).confirm_writes
     if approval_id is not None:
         gateway["approval_id"] = approval_id
     if tool_name in ("pc_search", "pc_search_contents"):
@@ -1053,6 +1055,8 @@ async def _resume_pc_files(
     gateway = {"version": 1, "source": "mcp", "token_id": token_id,
         "request_id": "mcp_" + uuid.uuid4().hex, "tool_id": tool_id,
         "arguments": {"job_id": job_id}}
+    from .member_grade_access import verified_pc_tool_limits
+    gateway["confirm_writes"] = (await verified_pc_tool_limits(request, uid)).confirm_writes
     messages = [{"role": "assistant", "content": "External MCP transport request; not user speech."}]
     policy = resolve_model_policy(messages)
     try:

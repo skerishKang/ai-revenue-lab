@@ -52,8 +52,8 @@ def _envelope(raw: bytes) -> str:
 
 
 def test_the_table_holds_the_two_rows_the_owner_decided():
-    assert MEMBER_LIMITS == PcToolLimits(20_000_000, 300_000, 2_000, 6_000_000, 60, 600)
-    assert ADMIN_LIMITS == PcToolLimits(None, None, None, None, None, None)
+    assert MEMBER_LIMITS == PcToolLimits(20_000_000, 300_000, 2_000, 6_000_000, 60, 600, True)
+    assert ADMIN_LIMITS == PcToolLimits(None, None, None, None, None, None, False)
     assert MEMBER_LIMITS.reads_unbounded is False
     assert ADMIN_LIMITS.reads_unbounded is True
     assert ADMIN_LIMITS.images_unbounded is True

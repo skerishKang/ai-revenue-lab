@@ -21,11 +21,11 @@ def test_the_member_row_is_todays_value():
     )
     assert DOWNLOAD_MAX_BYTES_MEMBER == 6_000_000
     assert (SEARCH_PAGE_SECONDS_MEMBER, SEARCH_SESSION_SECONDS_MEMBER) == (60, 600)
-    assert MEMBER_LIMITS == PcToolLimits(20_000_000, 300_000, 2_000, 6_000_000, 60, 600)
+    assert MEMBER_LIMITS == PcToolLimits(20_000_000, 300_000, 2_000, 6_000_000, 60, 600, True)
 
 
 def test_the_admin_row_has_no_bound_of_ours():
-    assert ADMIN_LIMITS == PcToolLimits(None, None, None, None, None, None)
+    assert ADMIN_LIMITS == PcToolLimits(None, None, None, None, None, None, False)
     assert ADMIN_LIMITS.reads_unbounded
     assert ADMIN_LIMITS.images_unbounded
     assert ADMIN_LIMITS.downloads_unbounded
