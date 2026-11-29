@@ -301,7 +301,37 @@ def prerender_news(data: dict) -> str:
     )
 
 
+def prerender_intro_video(data: dict) -> str:
+    """The existing introduction video must occupy space at first paint."""
+    feature = data.get("feature") or {}
+    sources = feature.get("sources") or []
+    if not sources:
+        return ""
+    src = _href(sources[0])
+    if not src:
+        return ""
+    hero = data.get("hero") or {}
+    poster = _href(hero.get("poster")) if hero.get("poster") else ""
+    poster_attr = f' poster="{_e(poster)}"' if poster else ""
+    result = ('<video controls preload="metadata"' + poster_attr + '>'
+              + '<source src="' + _e(src) + '" type="video/mp4" />'
+              + '</video>'
+              + '<p class="intro-video-title">' + _e(feature.get("kind") or "소개 영상") + '</p>')
+    if feature.get("title"):
+        result += ('<p class="source-note">'
+                   + _e(feature["title"]) + " · " + _e(hero.get("credit") or "") + '</p>')
+    return result
+
+
 def inject(out_dir: Path, data: dict) -> None:
+    about_path = out_dir / "about.html"
+    intro = prerender_intro_video(data)
+    if intro and about_path.is_file():
+        html = about_path.read_text(encoding="utf-8")
+        slot = '<div class="intro-video" id="introVideo" hidden></div>'
+        assert html.count(slot) == 1, "The introduction video slot changed"
+        html = html.replace(slot, '<div class="intro-video" id="introVideo">' + intro + '</div>', 1)
+        about_path.write_text(html, encoding="utf-8")
     news_path = out_dir / "news.html"
     if news_path.is_file():
         html = news_path.read_text(encoding="utf-8")

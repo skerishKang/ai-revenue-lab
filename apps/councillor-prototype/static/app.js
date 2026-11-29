@@ -407,6 +407,9 @@ function renderIntroVideo(data) {
   if (!host || !feature || !Array.isArray(feature.sources) || feature.sources.length === 0) return;
   const src = safeHref(feature.sources[0]);
   if (!src) return;
+  // The build has already rendered the identical video before first paint.
+  // Keep the source-only preview's client rendering when the slot is empty.
+  if (host.querySelector("video")) return;
   const poster = data.hero && data.hero.poster ? safeHref(data.hero.poster) : "";
   host.innerHTML =
     '<video controls preload="metadata"' + (poster ? ' poster="' + escapeHtml(poster) + '"' : "") + ">" +
