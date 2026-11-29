@@ -6,6 +6,7 @@ import base64
 import re
 from dataclasses import replace
 
+from .local_agent_mesh_user_heartbeat import strip_helper_reply_progress
 from .local_agent_shell_streams import combine_process_streams
 from .local_agent_user_helper_guards import USER_SESSION_UNAVAILABLE
 
@@ -22,6 +23,8 @@ def _helper_stream_bytes(encoded) -> bytes:
 def parse_user_helper_outcome(raw: bytes) -> OracleMeshExecutionOutcome:
     from .local_agent_oracle_mesh_executor import OracleMeshExecutionOutcome
     import json as _json
+    if isinstance(raw, (bytes, bytearray)):
+        raw = strip_helper_reply_progress(raw)
     text = raw.decode("utf-8", errors="replace").strip() if isinstance(raw, (bytes, bytearray)) else str(raw).strip()
     if not text:
         return OracleMeshExecutionOutcome(termination="no_reply", exit_code=None, body=b"")
@@ -69,6 +72,7 @@ def parse_session_helper_outcome(raw: bytes, material: dict, scope: str | None, 
     from .local_agent_oracle_mesh_executor import OracleMeshExecutionOutcome
     from .local_agent_session_request import session_transport_failure
     refused = session_refused(session_transport_failure(material))
+    raw = strip_helper_reply_progress(raw)
     if raw.strip().startswith(b"user_session_unavailable:"):
         return session_refused("user_session_unavailable")
     try:

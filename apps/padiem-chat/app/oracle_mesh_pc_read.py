@@ -3,13 +3,14 @@ from __future__ import annotations
 
 from typing import Iterable
 
+from padiem_ai_core.pc_tool_limits import MEMBER_LIMITS
 from padiem_ai_core.powershell_literal import ps_utf8_literal
 from .claw_pc_search_command import PC_SEARCH_MAX_LIMIT, PC_SEARCH_SCAN_MAX_FILES
 from .pc_share_timeout import registered_share_search_path
 from .oracle_mesh_pc_paths import PC_FILES_LIST_PAGE_SIZE
 
 #: One deep pc_list answer carries at most this many rows, whatever the depth.
-_PC_LIST_DEPTH_ROW_CAP = 200
+_PC_LIST_DEPTH_ROW_CAP = MEMBER_LIMITS.list_max_rows
 
 
 
@@ -87,7 +88,7 @@ def _pc_files_command(*, op: str, root: str, relative: str,
         raise ValueError("a paging offset and a page size are required")
     if type(recursive) is not bool or type(depth) is not int or isinstance(depth, bool):
         raise ValueError("a depth and a recursive flag are validated booleans and integers")
-    if not 1 <= depth <= 3 or (recursive and depth > 1):
+    if not 1 <= depth <= MEMBER_LIMITS.list_max_depth or (recursive and depth > 1):
         raise ValueError("depth is 1..3 and cannot combine with a recursive name search")
     if depth > 1 and (offset != 0 or filter_term is not None):
         raise ValueError("a deep walk is one bounded answer, not a page")

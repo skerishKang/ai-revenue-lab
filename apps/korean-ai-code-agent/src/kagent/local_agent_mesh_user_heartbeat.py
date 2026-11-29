@@ -2,9 +2,19 @@
 from __future__ import annotations
 
 import json
+import re
 
 HELPER_HEARTBEAT = b"__PADIEM_USER_HELPER_ALIVE__"
 _PREFIX = HELPER_HEARTBEAT.decode("ascii") + ":"
+_REPLY_PROGRESS = re.compile(
+    rb"(?:[ \t\r\n]*" + HELPER_HEARTBEAT + rb"(?::[0-9a-f]{16}:[1-9][0-9]{0,11}\r?\n)?)+"
+)
+
+
+def strip_helper_reply_progress(raw: bytes) -> bytes:
+    """Remove only complete progress markers before the helper's final reply."""
+    prefix = _REPLY_PROGRESS.match(raw)
+    return raw[prefix.end():] if prefix else raw
 
 USER_HELPER_TRANSPORT_HEARTBEAT_PS = r"""
     if($frame.status -in @('started','running','stdout','stderr') -and
