@@ -23,6 +23,8 @@ from __future__ import annotations
 import unicodedata
 from typing import Any, Iterable, Mapping
 from padiem_ai_core.powershell_literal import ps_literal, ps_utf8_literal
+from .claw_pc_search_safety import safe_search_gate_lines
+from .pc_share_timeout import registered_share_search_path
 
 PC_SEARCH_MAX_LIMIT = 50
 PC_SEARCH_MAX_QUERY_CHARS = 200
@@ -145,6 +147,7 @@ def pc_search_command(
     limit: int = PC_SEARCH_MAX_LIMIT,
     dispatch_id: str | None = None,
     time_limit_seconds: int = PC_SEARCH_TIME_LIMIT_SECONDS,
+    registered_share_roots: Iterable[str] | None = None,
 ) -> str:
     """Build the search script for the approved roots.
 
@@ -175,12 +178,21 @@ def pc_search_command(
     parsed_roots = pc_search_roots(roots)
     if parsed_roots is None:
         raise ValueError("approved roots are not usable")
+    selected_roots = []
+    for label, path in parsed_roots:
+        if path.startswith("//") or path.startswith(chr(92)*2):
+            approved = registered_share_search_path(path, registered_share_roots)
+            if approved is None:
+                raise ValueError("UNC search root is not registered")
+            selected_roots.append((label, approved))
+        else:
+            selected_roots.append((label, path))
     # #7973/#7974: labels, paths and the query are base64 of their UTF-8 bytes
     # so the command text stays ASCII and a Korean console code page cannot
     # change what the PC receives. The scope check above is unchanged.
     root_literals = ",".join(
         "@{label=(" + ps_utf8_literal(label) + ");path=(" + ps_utf8_literal(path) + ")}"
-        for label, path in parsed_roots
+        for label, path in selected_roots
     )
     media_literals = ";".join(
         ps_literal(ext) + "=" + ps_literal(media)
@@ -232,6 +244,7 @@ def pc_search_command(
         "  }",
         "  return $false",
         "}",
+        *safe_search_gate_lines(),
         "function Add-Row([object]$item,[string]$label,[string]$kind,[object]$line,"
         "[string]$text,[string]$reason,[string]$base,[object]$byteOffset){",
         "  if($rows.Count -ge $limit){ $flags.truncated=$true; return }",
@@ -255,7 +268,7 @@ def pc_search_command(
         "        $i=Get-Item -LiteralPath $full -Force -ErrorAction SilentlyContinue",
         # #7974: a folder whose name matches is a result too, not something to
         # drop just because it cannot be opened as a text file.
-        "        if($i -eq $null){ continue }",
+        "        if(-not(Test-SafeSearchItem $i $r.path)){continue}",
         "        $off=(($i.Attributes -band $offlineMask) -ne 0)",
         "        Add-Row $i $r.label $(if($off){'not_downloaded'}else{'name_only'}) $null '' '' $r.path $null",
         "      }",
@@ -264,6 +277,7 @@ def pc_search_command(
         "    foreach($r in $roots){",
         "      $seen=0",
         "      foreach($i in (Get-ChildItem -LiteralPath $r.path -Recurse -Force -ErrorAction SilentlyContinue)){",
+        "        if(-not(Test-SafeSearchItem $i $r.path)){continue}",
         "        $seen++",
         "        if($seen -gt $scan){ $flags.scan=$true; break }",
         "        if($rows.Count -ge $limit){ $flags.truncated=$true; break }",
@@ -285,6 +299,7 @@ def pc_search_command(
         # consume the budget of the folders that come after it.
         "    $seen=0",
         "    foreach($i in (Get-ChildItem -LiteralPath $r.path -Recurse -File -Force -ErrorAction SilentlyContinue)){",
+        "      if(-not(Test-SafeSearchItem $i $r.path)){continue}",
         "      $seen++",
         "      if($seen -gt $scan){ $flags.scan=$true; break }",
         "      if($rows.Count -ge $limit){ $flags.truncated=$true; break }",

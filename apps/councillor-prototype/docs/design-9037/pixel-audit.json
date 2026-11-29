@@ -1,0 +1,22 @@
+{
+  "detail-1440-light": {
+    "unchangedTopPixels": true,
+    "topPx": 43,
+    "diffBoundingBox": null
+  },
+  "detail-1440-dark": {
+    "unchangedTopPixels": true,
+    "topPx": 43,
+    "diffBoundingBox": null
+  },
+  "detail-1280-light": {
+    "unchangedTopPixels": true,
+    "topPx": 15,
+    "diffBoundingBox": null
+  },
+  "photo-1440-light": {
+    "unchangedTopPixels": true,
+    "topPx": 34,
+    "diffBoundingBox": null
+  }
+}

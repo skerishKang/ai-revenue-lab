@@ -130,11 +130,13 @@ async def _engine_pc_files_call(
     # only: no result_summary is ever passed, so a step in flight cannot be
     # mistaken for the run's answer, and the guarded write leaves a completed
     # run untouched. A lost projection must not fail the step that is running.
-    # #21: a run already at running needs no second status write. The row was
-    # just read for this call, so the skip costs nothing.
+    # #21: a dispatch on a run already at running needs no second status write.
+    # A status poll always projects running, so the running step is never lost
+    # even when the dispatch leg already wrote it.
     already_running = isinstance(run_row, dict) and run_row.get("status") == "running"
+    skip_running = already_running and mode == "dispatch"
     mark_running = getattr(history_store, "update_claw_run_status", None)
-    if callable(mark_running) and not already_running:
+    if callable(mark_running) and not skip_running:
         try:
             await mark_running(uid, payload["run_id"], "running")
         except Exception:
@@ -552,6 +554,7 @@ async def _engine_pc_files_call_dispatch(
             command = pc_search_command(
                 roots=search_roots, query=query, mode=search_mode,
                 limit=PC_SEARCH_MAX_LIMIT,
+                registered_share_roots=share_roots_of(search_roots),
             )
             return await dispatch_oracle_mesh_command_intent(
                 request, command=share_command_prefix(search_roots) + command,

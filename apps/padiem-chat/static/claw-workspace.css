@@ -1265,10 +1265,10 @@
 .claw-automation-rule-toggle {
   min-height: 44px;
   min-width: 44px;
-  margin-top: 8px;
-  padding: 10px 16px;
+  margin: 0;
+  padding: 10px 14px;
   border: 1px solid var(--border, var(--workspace-canvas-field-edge));
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-pill);
   background: transparent;
   color: inherit;
   font: inherit;
@@ -1282,14 +1282,14 @@
   outline-offset: 2px;
 }
 @media (max-width: 920px) {
-  .claw-automation-rule-toggle { width: 100%; }
+  .claw-automation-rule-toggle { width: auto; }
 }
 
 /* #3270 — bounded edit control + form on canonical rule rows */
 .claw-automation-rule-edit {
   min-height: 44px;
   min-width: 44px;
-  margin: 8px 0 0 8px;
+  margin: 0;
   padding: 10px 16px;
   border: 1px solid var(--border, var(--workspace-canvas-field-edge));
   border-radius: var(--radius-sm);
@@ -1310,7 +1310,7 @@
   font-size: 14px;
 }
 @media (max-width: 920px) {
-  .claw-automation-rule-edit { width: 100%; margin: 8px 0 0 0; }
+  .claw-automation-rule-edit { width: auto; margin: 0; }
 }
 
 /* #3932 Real PDF bytes only: visible action is conditional on server receipt. */

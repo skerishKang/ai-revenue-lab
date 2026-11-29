@@ -12,19 +12,6 @@ import uuid
 
 from padiem_ai_core.pc_device_identity import is_pc_device_id
 
-
-def _connector_scope(*, token_id: str) -> dict:
-    """Connector conversation scope passed to ``record_chat_pc_drive_run``.
-
-    #21: one conversation per account, token and UTC day instead of one per
-    tool call. The store reuses or creates it inside the record call.
-    """
-    return {
-        "connector_scope_key": token_id,
-        "connector_day": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
-        "connector_title": "외부 AI PC 작업",
-    }
-
 from .orchestration_bridge import B62EngineOrchestrationBridge, B62OrchestrationError
 from .mcp_gateway_shell import (
     PC_SHELL_READ_TOOL_NAME, PC_SHELL_START_TOOL_NAME, PC_SHELL_STOP_TOOL_NAME,
@@ -41,6 +28,26 @@ from .pc_work_context import resolve_pc_work_context
 
 
 PC_DEVICES_TOOL_NAME = "pc_devices"
+
+
+def _connector_scope(*, token_id: str) -> dict:
+    """#21: connector conversation scope for ``record_chat_pc_drive_run``.
+
+    One conversation per account, token and UTC day instead of one per tool
+    call. The store reuses or creates it inside the record call.
+    """
+    return {
+        "connector_scope_key": token_id,
+        "connector_day": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
+        "connector_title": "외부 AI PC 작업",
+    }
+
+
+def _connector_record_args(browser_context, *, token_id: str) -> dict:
+    """A call that continues a browser conversation keeps that conversation."""
+    if browser_context:
+        return {"conversation_id": browser_context["conversation_id"]}
+    return {"conversation_id": None, **_connector_scope(token_id=token_id)}
 
 
 # The interactive PC lane is resolved on first use (PEP 562), so importing
@@ -726,9 +733,6 @@ async def execute_mcp_pc_tool(request, principal, tool_name, arguments, *, appro
                                    cause=denial[0] if denial else None)
         run_id = _new_lane_run_id()
         label = "외부 AI 도구 요청: " + tool_name
-        # #21: reuse this account+token's connector conversation for the UTC
-        # day instead of inserting a new one on every tool call. The call's own
-        # record is still the staged user message and run row below.
         conversation_id = await store.record_chat_pc_drive_run(user_id=uid, run_id=run_id,
             workspace_id=workspace_id, user_text=label, conversation_id=None,
             action="pc_files_query", title_prefix="외부 AI PC 작업: ",
@@ -827,17 +831,10 @@ async def execute_mcp_pc_tool(request, principal, tool_name, arguments, *, appro
     # This history label is explicitly an external-tool event; it is never
     # submitted as user intent to the first-stage harness.
     label = "외부 AI 도구 요청: " + tool_name
-    # #21: same account+token+UTC day shares one connector conversation, unless
-    # the call continues an existing browser conversation.
-    if browser_context:
-        conversation_id, connector_scope = browser_context["conversation_id"], {}
-    else:
-        conversation_id, connector_scope = None, _connector_scope(token_id=token_id)
     conversation_id = await store.record_chat_pc_drive_run(user_id=uid, run_id=run_id,
         workspace_id=workspace_id, user_text=label,
-        conversation_id=conversation_id,
         action="pc_browser_query" if browser else "pc_files_query", title_prefix="외부 AI PC 작업: ",
-        **connector_scope)
+        **_connector_record_args(browser_context, token_id=token_id))
     # #7065: pc_edit is the one tool whose plan is narrower than its scope, so
     # the plan is chosen by the tool that was asked for. Every other tool keeps
     # the scope's plan exactly as before (files_write still stages the three

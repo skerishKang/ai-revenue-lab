@@ -63,7 +63,7 @@
 
 .util-chat-intake[hidden],
 .util-form[hidden] {
-  display: none !important;
+  display: none;
 }
 
 .util-chat-summary {

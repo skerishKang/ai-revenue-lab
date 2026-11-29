@@ -16,6 +16,8 @@ try:
 except ImportError:
     sync_playwright = None
 
+from _support.static_server import (configured_base_url, serve_static_site, serve_built_site)
+
 ROOT = Path(__file__).resolve().parents[1]
 CHROME = next((p for p in (
     os.environ.get("B61_CHROME_PATH"),
@@ -24,30 +26,16 @@ CHROME = next((p for p in (
 
 
 @pytest.fixture(scope="module")
-def site(tmp_path_factory):
-    if sync_playwright is None or CHROME is None:
+def site():
+    if sync_playwright is None or not CHROME or not Path(CHROME).is_file():
         pytest.skip("Playwright/Chrome unavailable")
-    out = tmp_path_factory.mktemp("8815-dist")
-    result = subprocess.run([sys.executable, "scripts/build-dist", "--out", str(out)],
-                            cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
-    assert result.returncode == 0, result.stderr
-    class Handler(http.server.SimpleHTTPRequestHandler):
-        def __init__(self, *args, **kwargs):
-            super().__init__(*args, directory=str(out), **kwargs)
-        def log_message(self, *_args):
-            pass
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    try:
+    with serve_built_site(ROOT) as site_url:
         with sync_playwright() as pw:
-            browser = pw.chromium.launch(headless=True, executable_path=CHROME)
+            browser = pw.chromium.launch(headless=True, executable_path=str(CHROME))
             try:
-                yield browser, f"http://127.0.0.1:{server.server_port}/"
+                yield browser, site_url
             finally:
                 browser.close()
-    finally:
-        server.shutdown()
-        server.server_close()
 
 
 def open_page(site, name, width=1440, theme="light", large=False):
