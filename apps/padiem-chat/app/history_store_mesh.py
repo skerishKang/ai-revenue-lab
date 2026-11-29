@@ -13,7 +13,10 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from .history_constants import ORACLE_MESH_CLAIMABLE_SQL, ORACLE_MESH_CLAIM_LEASE_SECONDS, ORACLE_MESH_UNREDELIVERABLE_SQL
+from .history_constants import (
+    ORACLE_MESH_CLAIMABLE_SQL, ORACLE_MESH_CLAIM_LEASE_SECONDS,
+    ORACLE_MESH_COMMAND_SLOT_SQL, ORACLE_MESH_UNREDELIVERABLE_SQL,
+)
 from .history_errors import HistoryError, HistoryForbidden
 from .history_mesh_original import MAX_MESH_PATH_CHARS, MAX_MESH_REFERENCE_CHARS, MAX_MESH_ROW_BYTES, ORACLE_MESH_ORIGINAL_MAX_BYTES, _MESH_PATH_FIELDS, _oracle_mesh_original_max_bytes
 from .history_rows import _changed_rows, _tagged
@@ -309,14 +312,15 @@ class MeshDispatchStore(StoreCore):
             "workspace_ref, device_id, binding_ref, node_ref, root_ref, path_relative, "
             "file_path, nonce_sha256, state, expires_at, created_at, tool_call_ref, COALESCE(user_mode,0) AS user_mode, "
             "COALESCE(read_only, CASE WHEN kind='read' THEN 1 ELSE 0 END) AS read_only "
-            "FROM oracle_mesh_dispatch WHERE state=? AND (nonce_sha256 IS NULL OR expires_at>?) "
+            "FROM oracle_mesh_dispatch AS candidate WHERE state=? AND (nonce_sha256 IS NULL OR expires_at>?) "
             "AND (?=0 OR COALESCE(read_only, CASE WHEN kind='read' THEN 1 ELSE 0 END)=1) "
             f"AND {ORACLE_MESH_CLAIMABLE_SQL} "
-            "AND (SELECT COUNT(*) FROM oracle_mesh_dispatch AS active "
-            "WHERE active.dispatch_id<>oracle_mesh_dispatch.dispatch_id AND active.state='pending' "
+            f"AND (SELECT COUNT(*) < 8 AND {ORACLE_MESH_COMMAND_SLOT_SQL} "
+            "FROM oracle_mesh_dispatch AS active "
+            "WHERE active.dispatch_id<>candidate.dispatch_id AND active.state='pending' "
             "AND active.nonce_sha256 IS NOT NULL AND active.claimed_until>? "
-            "AND (active.node_ref=oracle_mesh_dispatch.node_ref "
-            "OR active.device_id=oracle_mesh_dispatch.device_id)) < 8 "
+            "AND (active.node_ref=candidate.node_ref "
+            "OR active.device_id=candidate.device_id)) "
             "ORDER BY CASE WHEN COALESCE(read_only, CASE WHEN kind='read' THEN 1 ELSE 0 END)=1 THEN 0 ELSE 1 END, created_at ASC LIMIT 1",
             "pending", now, int(short_only is True), now, now,
         )
@@ -368,7 +372,7 @@ class MeshDispatchStore(StoreCore):
         moment = datetime.now(timezone.utc)
         now = _iso(moment)
         written = await self._run(
-            "UPDATE oracle_mesh_dispatch SET nonce_sha256=?, claimed_until=?, "
+            "UPDATE oracle_mesh_dispatch AS candidate SET nonce_sha256=?, claimed_until=?, "
             "expires_at=CASE WHEN nonce_sha256 IS NULL AND "
             "(julianday(expires_at)-julianday(created_at))*86400 <= 3600 THEN "
             "strftime('%Y-%m-%dT%H:%M:%fZ', julianday(?) + "
@@ -376,11 +380,12 @@ class MeshDispatchStore(StoreCore):
             "ELSE expires_at END "
             "WHERE dispatch_id=? AND state=? AND (nonce_sha256 IS NULL OR expires_at>?) "
             f"AND {ORACLE_MESH_CLAIMABLE_SQL} "
-            "AND (SELECT COUNT(*) FROM oracle_mesh_dispatch AS active "
-            "WHERE active.dispatch_id<>oracle_mesh_dispatch.dispatch_id AND active.state='pending' "
+            f"AND (SELECT COUNT(*) < 8 AND {ORACLE_MESH_COMMAND_SLOT_SQL} "
+            "FROM oracle_mesh_dispatch AS active "
+            "WHERE active.dispatch_id<>candidate.dispatch_id AND active.state='pending' "
             "AND active.nonce_sha256 IS NOT NULL AND active.claimed_until>? "
-            "AND (active.node_ref=oracle_mesh_dispatch.node_ref "
-            "OR active.device_id=oracle_mesh_dispatch.device_id)) < 8",
+            "AND (active.node_ref=candidate.node_ref "
+            "OR active.device_id=candidate.device_id))",
             nonce_sha256,
             _iso(moment + timedelta(seconds=ORACLE_MESH_CLAIM_LEASE_SECONDS)),
             now, dispatch_id, "pending", now, now, now,

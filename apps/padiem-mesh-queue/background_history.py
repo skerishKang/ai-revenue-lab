@@ -11,6 +11,7 @@ from app.history import (
     D1HistoryStore, HistoryError, ORACLE_MESH_CLAIM_LEASE_SECONDS,
     ORACLE_MESH_CLAIMABLE_SQL, _changed_rows, _iso, _now_iso,
 )
+from app.history_constants import ORACLE_MESH_COMMAND_SLOT_SQL
 
 
 def _operation_json(operation):
@@ -122,9 +123,8 @@ class QueueHistoryStore(D1HistoryStore):
         return row
 
     async def oldest_pending_oracle_mesh_dispatch(self, *, short_only=False):
-        # Do not let one PC's long-running job block polling another PC. All
-        # work on the same physical node/device stays serialized, including
-        # ordinary foreground dispatches submitted while a job is running.
+        # Keep later shell commands for this PC unclaimed until the console
+        # is free. Read-only work and commands for other PCs can still run.
         # #7562: the same lease rule as Chat ??a row that changes the PC, or one
         # the owner stopped, is settled rather than handed out again.
         await self.settle_unredeliverable_oracle_mesh_claims()
@@ -139,13 +139,14 @@ class QueueHistoryStore(D1HistoryStore):
             "WHERE state='pending' AND (nonce_sha256 IS NULL OR expires_at>?) "
             "AND (?=0 OR COALESCE(candidate.read_only, CASE WHEN candidate.kind='read' THEN 1 ELSE 0 END)=1) "
             f"AND {ORACLE_MESH_CLAIMABLE_SQL} "
-            "AND (SELECT COUNT(*) FROM oracle_mesh_dispatch AS active "
+            f"AND (SELECT COUNT(*) < ? AND {ORACLE_MESH_COMMAND_SLOT_SQL} "
+            "FROM oracle_mesh_dispatch AS active "
             "WHERE active.dispatch_id<>candidate.dispatch_id AND active.state='pending' "
             "AND active.nonce_sha256 IS NOT NULL "
             "AND (active.claimed_until IS NULL OR active.claimed_until>?) "
-            "AND (active.node_ref=candidate.node_ref OR active.device_id=candidate.device_id)) < ? "
+            "AND (active.node_ref=candidate.node_ref OR active.device_id=candidate.device_id)) "
             "ORDER BY CASE WHEN COALESCE(candidate.read_only, CASE WHEN candidate.kind='read' THEN 1 ELSE 0 END)=1 THEN 0 ELSE 1 END, candidate.created_at ASC LIMIT 1"
-        ).bind(now, int(short_only is True), now, now, MAX_ACTIVE_PER_DEVICE).first()
+        ).bind(now, int(short_only is True), now, MAX_ACTIVE_PER_DEVICE, now).first()
         return await self._background_projection(row)
 
     async def claim_oracle_mesh_dispatch(self, *, dispatch_id, nonce_sha256):
@@ -164,14 +165,15 @@ class QueueHistoryStore(D1HistoryStore):
             "ELSE expires_at END "
             "WHERE dispatch_id=? AND state='pending' AND (nonce_sha256 IS NULL OR expires_at>?) "
             f"AND {ORACLE_MESH_CLAIMABLE_SQL} "
-            "AND (SELECT COUNT(*) FROM oracle_mesh_dispatch AS active "
+            f"AND (SELECT COUNT(*) < ? AND {ORACLE_MESH_COMMAND_SLOT_SQL} "
+            "FROM oracle_mesh_dispatch AS active "
             "WHERE active.dispatch_id<>candidate.dispatch_id AND active.state='pending' "
             "AND active.nonce_sha256 IS NOT NULL "
             "AND (active.claimed_until IS NULL OR active.claimed_until>?) "
-            "AND (active.node_ref=candidate.node_ref OR active.device_id=candidate.device_id)) < ?"
+            "AND (active.node_ref=candidate.node_ref OR active.device_id=candidate.device_id))"
         ).bind(
             nonce_sha256, _iso(moment + timedelta(seconds=ORACLE_MESH_CLAIM_LEASE_SECONDS)),
-            now, dispatch_id, now, now, now, MAX_ACTIVE_PER_DEVICE,
+            now, dispatch_id, now, now, MAX_ACTIVE_PER_DEVICE, now,
         ).run()
         return _changed_rows(written) == 1
 

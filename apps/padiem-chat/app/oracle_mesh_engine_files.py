@@ -377,6 +377,14 @@ def _file_write_content(payload, job_operation):
     return base64.b64encode(raw).decode("ascii"), append, None
 
 
+async def _admin_can_create_write_parents(request: Request, uid: str) -> bool:
+    from padiem_ai_core.pc_tool_limits import ADMIN_LIMITS
+
+    from .member_grade_access import verified_pc_tool_limits
+
+    return (await verified_pc_tool_limits(request, uid)) is ADMIN_LIMITS
+
+
 async def _engine_pc_files_call_dispatch(
     request: Request, *, payload: dict, requested_mode: str, mode: str,
     scope_claim: dict | None, roots: list, selected: str | None,
@@ -451,7 +459,7 @@ async def _engine_pc_files_call_dispatch(
                 if not old_text:
                     return _error(422, "oracle_mesh_file_edit_invalid"), {}
                 replace_all = payload.get("replace_all")
-                if replace_all is not None and not isinstance(replace_all, bool):
+                if not isinstance(replace_all, bool):
                     return _error(422, "oracle_mesh_file_edit_invalid"), {}
                 if job_operation is not None:
                     job_operation["edit"] = True
@@ -485,6 +493,7 @@ async def _engine_pc_files_call_dispatch(
                 new_text_b64=new_text_b64,
                 append=append,
                 replace_all=bool(payload.get("replace_all")),
+                allow_create_parents=op == "write" and await _admin_can_create_write_parents(request, uid),
             )
             response = await dispatch_oracle_mesh_command_intent(
                 request, command=command,
@@ -712,6 +721,7 @@ async def _engine_pc_files_call_verify(
         # else may add a field, and the operation itself is validated below.
         # A search names its query and which side of the file it looks at.
         extra_fields = {"write": {"content"}, "move": {"destination"},
+                        "edit": {"old_text", "new_text", "replace_all"},
                         "search": {"query", "search_mode"},
                         "read_chunk": ({"page", "page_count"} if (
                             "page" in payload or "page_count" in payload

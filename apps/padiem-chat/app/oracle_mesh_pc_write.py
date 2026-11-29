@@ -127,17 +127,42 @@ def _pc_write_scope_guard(statements: list[str], *, root: str) -> str:
     return link_refusal
 
 
+def _pc_write_missing_parent(*, allow_create_parents: bool) -> str:
+    if not allow_create_parents:
+        return " $reason = 'path_invalid'; throw 'padiem parent missing'"
+    # The existing scope guard runs first. Walk only beneath its approved
+    # root, checking attributes on existing and newly created directories.
+    # GetAttributes also sees reparse points whose targets are missing.
+    return (
+        " $parent = [IO.Path]::GetDirectoryName($full);"
+        " if (-not $parent.StartsWith($guardRoot, [StringComparison]::OrdinalIgnoreCase)"
+        " -or -not (Test-Path -LiteralPath $guardRoot -PathType Container))"
+        " { throw 'padiem parent outside root' };"
+        " $walk = $guardRoot;"
+        r" foreach ($folder in ($parent.Substring($guardRoot.Length) -split '\\')) {"
+        " $walk = [IO.Path]::Combine($walk, $folder);"
+        " try { $attrs = [IO.File]::GetAttributes($walk) }"
+        " catch [IO.FileNotFoundException] {"
+        " [void][IO.Directory]::CreateDirectory($walk);"
+        " $attrs = [IO.File]::GetAttributes($walk) };"
+        " if (($attrs -band [IO.FileAttributes]::ReparsePoint) -or"
+        " -not ($attrs -band [IO.FileAttributes]::Directory))"
+        " { throw 'padiem unsafe parent' } }"
+    )
+
+
 def _pc_write_operation_body(
     *, op: str, append: bool, replace_all: bool, backup_step: str,
-    target_missing: str,
+    target_missing: str, allow_create_parents: bool,
 ) -> str:
     """분기 단계: 덮어쓰기·추가·편집·폴더·이동·삭제 중 하나를 고른다."""
+    if op == "write":
+        missing_parent = _pc_write_missing_parent(allow_create_parents=allow_create_parents)
     if op == "write" and append:
         # #7603: append keeps every existing byte and adds the caller's bytes at
         # the end. A file that is not valid UTF-8 is refused exactly like pc_edit
         # because an append is still a text-file edit; a missing file is created
-        # through the same atomic temp+Move-Item step as an overwrite, and its
-        # parent must already exist.
+        # through the same atomic temp+Move-Item step as an overwrite.
         body = (
             "try {"
             " if (Test-Path -LiteralPath $target -PathType Leaf) {"
@@ -152,7 +177,9 @@ def _pc_write_operation_body(
             " $payload = [byte[]]($before + $payload)"
             " } elseif (-not (Test-Path -LiteralPath "
             "([IO.Path]::GetDirectoryName($target)))) {"
-            " $reason = 'path_invalid'; throw 'padiem parent missing' } else { $appendLength = $payload.Length };"
+            + missing_parent
+            + ("; $appendLength = $payload.Length" if allow_create_parents else "")
+            + " } else { $appendLength = $payload.Length };"
             " $temp = $target + '.padiem-write';"
             " [IO.File]::WriteAllBytes($temp, $payload);"
             " Move-Item -LiteralPath $temp -Destination $target -Force;"
@@ -167,7 +194,7 @@ def _pc_write_operation_body(
             " $source_to_keep = $target; " + backup_step +
             " } elseif (-not (Test-Path -LiteralPath "
             "([IO.Path]::GetDirectoryName($target)))) {"
-            " $reason = 'path_invalid'; throw 'padiem parent missing' };"
+            + missing_parent + " };"
             " $temp = $target + '.padiem-write';"
             " [IO.File]::WriteAllBytes($temp, $payload);"
             " Move-Item -LiteralPath $temp -Destination $target -Force;"
@@ -328,6 +355,7 @@ def _pc_write_command(
     destination: str | None = None, content_b64: str | None = None,
     old_text_b64: str | None = None, new_text_b64: str | None = None,
     append: bool = False, replace_all: bool = False,
+    allow_create_parents: bool = False,
 ) -> str:
     """Build one write, move or delete step for the paired PC.
 
@@ -375,6 +403,9 @@ def _pc_write_command(
         destination=destination,
         append=append,
     )
+    if allow_create_parents and op == "write":
+        # The command guard compares against Windows' GetFullPath result.
+        root = root.replace("/", "\\")
     link_refusal = _pc_write_scope_guard(statements, root=root)
     body = _pc_write_operation_body(
         op=op,
@@ -382,6 +413,7 @@ def _pc_write_command(
         replace_all=replace_all,
         backup_step=backup_step,
         target_missing=target_missing,
+        allow_create_parents=allow_create_parents,
     )
     _pc_write_record_statements(
         statements, body=body, link_refusal=link_refusal, append=append, edit=op == "edit",
