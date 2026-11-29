@@ -2,11 +2,9 @@
 """#9078: reserve photo dimensions and render the existing introduction video before paint."""
 from __future__ import annotations
 
-import http.server
 from pathlib import Path
 import subprocess
 import sys
-import threading
 
 import pytest
 
@@ -14,6 +12,8 @@ try:
     from playwright.sync_api import sync_playwright
 except ImportError:
     sync_playwright = None
+
+from _support.static_server import serve_static_site
 
 ROOT = Path(__file__).resolve().parents[1]
 CHROME = Path(r"C:\Program Files\Google\Chrome\Application\chrome.exe")
@@ -63,23 +63,13 @@ def test_photo_intrinsic_size_and_video_prerender(dist):
 def site(dist):
     if sync_playwright is None or not CHROME.is_file():
         pytest.skip("Headless Playwright/Chrome unavailable")
-    class Handler(http.server.SimpleHTTPRequestHandler):
-        def __init__(self,*args,**kwargs):
-            super().__init__(*args,directory=str(dist),**kwargs)
-        def log_message(self,*args):
-            pass
-    server = http.server.ThreadingHTTPServer(("127.0.0.1",0),Handler)
-    threading.Thread(target=server.serve_forever,daemon=True).start()
-    try:
+    with serve_static_site(dist) as site_url:
         with sync_playwright() as pw:
             browser = pw.chromium.launch(headless=True,executable_path=str(CHROME))
             try:
-                yield browser, f"http://127.0.0.1:{server.server_address[1]}/about.html"
+                yield browser, site_url + "about.html"
             finally:
                 browser.close()
-    finally:
-        server.shutdown()
-        server.server_close()
 
 
 @pytest.mark.parametrize("width,height",[(820,1180),(390,844),(1440,900)])
