@@ -147,7 +147,7 @@ function makeDom(responses, options = {}) {
     // The poll cadence is a test seam in the module; one millisecond makes the
     // wait run on node's own timers within a settle window.
     PADIEM_PC_PAIRING_POLL_MS: 1,
-    confirm: () => confirmState.value,
+    PadiemConfirmDialog: { confirm: async () => confirmState.value },
   };
   let objectUrls = 0;
   const { URL: NodeURL } = require("node:url");
