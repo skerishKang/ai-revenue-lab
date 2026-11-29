@@ -183,7 +183,57 @@ def pc_read_chunk_command(
 def _text_lines() -> list[str]:
     return [
         "if($offset -gt $size){",
-        '  \'{"ok":false,"error":"offset_out_of_range","size_bytes":\' + $size + \'}\'',
+        "  '{\"ok\":false,\"error\":\"offset_out_of_range\",\"size_bytes\":' + $size + '}'",
+        "  return",
+        "}",
+        # #30: Windows PowerShell 5.1 writes `>`/Out-File output as UTF-16LE, so
+        # a log or build file that starts with a text BOM is text, not binary.
+        # The BOM picks the encoding; a file without one keeps the unchanged
+        # UTF-8 rule below, and a real binary with no BOM is still refused.
+        "$probe=[IO.File]::OpenRead($path)",
+        "$head=New-Object byte[] 3",
+        "$headRead=$probe.Read($head,0,3)",
+        "$probe.Close()",
+        "$bom=0",
+        "if($headRead -ge 3 -and $head[0] -eq 239 -and $head[1] -eq 187 -and $head[2] -eq 191){ $bom=3 }",
+        "elseif($headRead -ge 2 -and $head[0] -eq 255 -and $head[1] -eq 254){ $bom=-2 }",
+        "elseif($headRead -ge 2 -and $head[0] -eq 254 -and $head[1] -eq 255){ $bom=2 }",
+        "if($bom -eq -2 -or $bom -eq 2){",
+        # UTF-16 is two bytes per code unit, so a range starts on an even byte,
+        # ends on a code unit, and never ends between the two halves of a
+        # surrogate pair. The answer is still UTF-8 text with byte offsets.
+        "  if(($offset % 2) -ne 0){",
+        "    '{\"ok\":false,\"error\":\"utf16_offset_unaligned\",\"message\":\"UTF-16 파일은 짝수 바이트 위치에서만 나눠 읽습니다.\"}'",
+        "    return",
+        "  }",
+        "  $start=[int64]$offset",
+        "  if($start -lt 2){ $start=2 }",
+        "  $want=[int][Math]::Min($length,$size-$start)",
+        "  $want=$want-($want % 2)",
+        "  if($want -le 0){",
+        "    '{\"ok\":false,\"error\":\"no_complete_character\",\"size_bytes\":' + $size + '}'",
+        "    return",
+        "  }",
+        "  $ufs=[IO.File]::OpenRead($path)",
+        "  $buf=New-Object byte[] $want",
+        "  [void]$ufs.Seek($start,[IO.SeekOrigin]::Begin)",
+        "  [void]$ufs.Read($buf,0,$want)",
+        "  $ufs.Close()",
+        "  $enc=if($bom -eq -2){[Text.Encoding]::Unicode}else{[Text.Encoding]::BigEndianUnicode}",
+        "  $text=$enc.GetString($buf,0,$want)",
+        "  if($text.Length -gt 0 -and [char]::IsHighSurrogate($text[$text.Length-1])){",
+        "    $text=$text.Substring(0,$text.Length-1); $want=$want-2",
+        "  }",
+        "  $next=[int64]($start+$want)",
+        "  $eof=($next -ge $size)",
+        "  if($text.IndexOf([char]0) -ge 0){",
+        "    '{\"ok\":false,\"error\":\"binary_text_rejected\",\"size_bytes\":' + $size + '}'",
+        "    return",
+        "  }",
+        "  [ordered]@{ok=$true;unit='bytes';"
+        "encoding=$(if($bom -eq -2){'utf-16-le'}else{'utf-16-be'});"
+        "size_bytes=$size;offset=$offset;length_bytes=$want;next_offset=$next;eof=$eof;text=$text}"
+        " | ConvertTo-Json -Compress -Depth 4",
         "  return",
         "}",
         "$fs=[IO.File]::OpenRead($path)",
@@ -212,21 +262,22 @@ def _text_lines() -> list[str]:
         "  $cut=$i",
         "}",
         "if($cut -le 0){",
-        '  \'{"ok":false,"error":"no_complete_character","size_bytes":\' + $size + \'}\'',
+        "  '{\"ok\":false,\"error\":\"no_complete_character\",\"size_bytes\":' + $size + '}'",
         "  return",
         "}",
         "$text=[Text.Encoding]::UTF8.GetString($buf,$start,$cut)",
+        # The UTF-8 BOM is a signature, not the file's first character.
+        "if($offset -eq 0 -and $bom -eq 3 -and $text.Length -gt 0 -and $text[0] -eq [char]0xFEFF){ $text=$text.Substring(1); $start=$start+3 }",
         "$next=$offset+$start+$cut",
         "$eof=($next -ge $size)",
         "if($text.IndexOf([char]0) -ge 0){",
-        '  \'{"ok":false,"error":"binary_text_rejected","size_bytes":\' + $size + \'}\'',
+        "  '{\"ok\":false,\"error\":\"binary_text_rejected\",\"size_bytes\":' + $size + '}'",
         "  return",
         "}",
         "[ordered]@{ok=$true;unit='bytes';size_bytes=$size;offset=$offset;"
         "length_bytes=($start+$cut);next_offset=$next;eof=$eof;text=$text}"
         " | ConvertTo-Json -Compress -Depth 4",
     ]
-
 
 def _office_lines(file_name: str) -> list[str]:
     media = office_media_type(file_name) or ""

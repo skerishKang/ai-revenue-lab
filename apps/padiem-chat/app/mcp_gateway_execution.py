@@ -16,7 +16,8 @@ from .orchestration_bridge import B62EngineOrchestrationBridge, B62Orchestration
 from .mcp_gateway_shell import (
     PC_SHELL_READ_TOOL_NAME, PC_SHELL_START_TOOL_NAME, PC_SHELL_STOP_TOOL_NAME,
     PC_SHELL_TOOL_NAME, PC_SHELL_TOOL_NAMES, execute_pc_shell,
-    execute_pc_shell_read, execute_pc_shell_start, execute_pc_shell_stop,
+    execute_pc_jobs_recent, execute_pc_shell_read, execute_pc_shell_start, execute_pc_shell_stop,
+    PC_JOBS_RECENT_TOOL_NAME, normalize_pc_jobs_recent_arguments,
     normalize_pc_shell_arguments, normalize_pc_shell_read_arguments,
     normalize_pc_shell_start_arguments, normalize_pc_shell_stop_arguments,
     validate_shell_tool_arguments,
@@ -28,6 +29,17 @@ from .pc_work_context import resolve_pc_work_context
 
 
 PC_DEVICES_TOOL_NAME = "pc_devices"
+
+
+async def _shell_read_or_stop(request, *, tool_name, identity, subject_id, arguments):
+    """The read and the stop of one owner-scoped job share this dispatch."""
+    if tool_name == PC_SHELL_READ_TOOL_NAME:
+        return await execute_pc_shell_read(
+            request, identity=identity, subject_id=subject_id, arguments=arguments,
+        )
+    return await execute_pc_shell_stop(
+        request, identity=identity, job_id=arguments["job_id"],
+    )
 
 
 def _connector_scope(*, token_id: str) -> dict:
@@ -304,6 +316,7 @@ _SHELL_TOOLS = {
     PC_SHELL_START_TOOL_NAME: normalize_pc_shell_start_arguments,
     PC_SHELL_READ_TOOL_NAME: normalize_pc_shell_read_arguments,
     PC_SHELL_STOP_TOOL_NAME: normalize_pc_shell_stop_arguments,
+    PC_JOBS_RECENT_TOOL_NAME: normalize_pc_jobs_recent_arguments,
 }
 
 
@@ -699,16 +712,13 @@ async def execute_mcp_pc_tool(request, principal, tool_name, arguments, *, appro
             session=session, subject_id=subject_id, workspace_id=workspace_id)
         if session_result is not None:
             return session_result
+    if shell and tool_name == PC_JOBS_RECENT_TOOL_NAME:
+        return await execute_pc_jobs_recent(request, identity=identity, arguments=arguments)
     if shell and tool_name in {PC_SHELL_READ_TOOL_NAME, PC_SHELL_STOP_TOOL_NAME}:
-        if tool_name == PC_SHELL_READ_TOOL_NAME:
-            result = await execute_pc_shell_read(
-                request, identity=identity, subject_id=subject_id, arguments=arguments,
-            )
-        else:
-            result = await execute_pc_shell_stop(
-                request, identity=identity, job_id=arguments["job_id"],
-            )
-        return result
+        return await _shell_read_or_stop(
+            request, tool_name=tool_name, identity=identity,
+            subject_id=subject_id, arguments=arguments,
+        )
     if shell:
         # #6717 후속: MCP는 토큰에 묶인 PC를 실행 대상으로 확정한다 — 저장된
         # 선택(다른 PC)과 토큰 device가 달라도 이 요청의 PC는 토큰이 증명한

@@ -278,6 +278,35 @@ _IMAGE_MAGIC: tuple[tuple[bytes, str], ...] = (
 )
 
 
+_BOM_TEXT_ENCODINGS: tuple[tuple[bytes, str], ...] = (
+    (b"\xef\xbb\xbf", "utf-8"),
+    (b"\xff\xfe", "utf-16-le"),
+    (b"\xfe\xff", "utf-16-be"),
+)
+
+
+def _bom_decoded_text(raw: bytes) -> tuple[bytes, str] | None:
+    """#30: a BOM names the text encoding, so the answer is UTF-8 text.
+
+    Windows PowerShell 5.1 writes ``>`` and ``Out-File`` output as UTF-16LE, so a
+    log or build file is text that does not decode as UTF-8 and used to be
+    refused as binary. A file that starts with any of the three text BOMs is
+    decoded with that encoding's own codec and re-encoded as UTF-8 without the
+    BOM; ``None`` means "no BOM, keep the existing judgement". A BOM that does
+    not decode (an odd-length UTF-16 file) is not text either, and returns
+    ``None`` so the existing refusal keeps its wording.
+    """
+    for bom, codec in _BOM_TEXT_ENCODINGS:
+        if not raw.startswith(bom):
+            continue
+        try:
+            text = raw[len(bom):].decode(codec)
+        except UnicodeDecodeError:
+            return None
+        return text.encode("utf-8"), codec
+    return None
+
+
 def _sniff_image_mime(raw: bytes) -> str | None:
     """The image wire format these bytes declare, or ``None`` for anything else.
 
@@ -1341,6 +1370,14 @@ class OracleMeshExecutor:
             return OracleMeshExecutionOutcome(
                 termination="exited", exit_code=1,
                 body=PC_FILE_TOO_LARGE_MARKER.encode("utf-8"),
+            )
+        bom_text = _bom_decoded_text(raw)
+        if bom_text is not None:
+            body, encoding = bom_text
+            self._trace_read(dispatch, "read_ok_text", started,
+                             encoding=encoding, bytes=len(body))
+            return OracleMeshExecutionOutcome(
+                termination="exited", exit_code=0, body=body,
             )
         try:
             raw.decode("utf-8")
