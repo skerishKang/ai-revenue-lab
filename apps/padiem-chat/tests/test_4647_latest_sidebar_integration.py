@@ -104,7 +104,7 @@ def test_meeting_interception_does_not_fork_the_shared_composer_submit():
 def test_single_divider_only_between_project_and_history_preserves_scroll():
     sheet_css = css_facts("sidebar-history-scroll.css")
     assert any("#historySection:not([hidden])" in s for s in sheet_css["selectors"])
-    assert ("border-top", "1px solid rgba(230, 240, 250, .20)") in sheet_css["declarations"]
+    assert ("border-top", "var(--sidebar-history-scroll-section-edge)") in sheet_css["declarations"]
     assert any("#historyList" in s for s in sheet_css["selectors"])
     assert ("overflow-y", "auto") in sheet_css["declarations"]
     assert any(".sidebar-bottom" in s for s in sheet_css["selectors"])

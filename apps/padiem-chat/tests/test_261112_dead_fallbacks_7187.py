@@ -88,12 +88,14 @@ KEPT = (
 #: glass의 --card-bg는 padiem-glass-portrait.css가 로드 순서상 소유한다(5차 예외).
 GLASS_CARD_BG_EXCEPTION = "--card-bg"
 
-#: #7811 C2 후속(#7963, CTO 조건 1): .auth-dialog::backdrop의 --dialog-dim
-#: fallback은 죽은 값이 아니라 옛 브라우저(Safari 17.4 미만 등)용 대체값이다 —
-#: ::backdrop은 html의 변수를 이어받지 않아 대체값이 없으면 딤이 사라진다.
-#: fallback 리터럴이 토큰의 :root 값과 같을 때만 건너뛴다(값이 어긋나면
-#: fallback이 실제 덮어쓰기가 되므로 이 시험이 다시 잡는다).
-BACKDROP_FALLBACK_EXCEPTION = "--dialog-dim"
+#: #7811 C2 후속(#7963, CTO 조건 1): dialog ::backdrop은 구형 Safari에서
+#: html의 변수를 이어받지 못할 수 있어 대체값이 필요하다. fallback 리터럴이
+#: 토큰의 :root 값과 같을 때만 건너뛴다(값이 어긋나면 fallback이 실제
+#: 덮어쓰기가 되므로 이 시험이 다시 잡는다).
+BACKDROP_FALLBACK_SHEETS = {
+    "--dialog-dim": "history.css",
+    "--claw-connection-guide-backdrop": "claw-connection-guide.css",
+}
 
 #: 7차: 값이 하나로 모여 다섯 테마 모두에 정의한 토큰.
 ROUND7_FILLED = ("--radius-md", "--glass")
@@ -142,9 +144,10 @@ class TestDeadFallbacks(unittest.TestCase):
             for theme in THEMES
         }
         cls.safe = cls.root | set.intersection(*cls.theme_names.values())
-        cls.backdrop_fallback_literal = _root_value(
-            cls.tokens, BACKDROP_FALLBACK_EXCEPTION
-        )
+        cls.backdrop_fallback_literals = {
+            token: _root_value(cls.tokens, token)
+            for token in BACKDROP_FALLBACK_SHEETS
+        }
 
     def test_the_safe_set_really_covers_every_theme(self) -> None:
         self.assertTrue(self.safe)
@@ -154,22 +157,25 @@ class TestDeadFallbacks(unittest.TestCase):
                     continue
                 self.assertIn(token, names, f"{token} missing in {theme}")
 
-    def test_backdrop_fallback_tracks_the_token_root_value(self) -> None:
-        history = (STATIC / "history.css").read_text(encoding="utf-8")
-        match = next(
-            m for m in VAR.finditer(history)
-            if m.group(1) == BACKDROP_FALLBACK_EXCEPTION
-        )
-        depth, index = 1, match.end()
-        while depth and index < len(history):
-            if history[index] == "(":
-                depth += 1
-            elif history[index] == ")":
-                depth -= 1
-            index += 1
-        self.assertEqual(
-            history[match.end():index - 1].strip(), self.backdrop_fallback_literal
-        )
+    def test_backdrop_fallback_tracks_the_token_root_value(self):
+        for token, sheet_name in BACKDROP_FALLBACK_SHEETS.items():
+            source = (STATIC / sheet_name).read_text(encoding="utf-8")
+            match = next(
+                m for m in VAR.finditer(source)
+                if m.group(1) == token
+            )
+            depth, index = 1, match.end()
+            while depth and index < len(source):
+                if source[index] == "(":
+                    depth += 1
+                elif source[index] == ")":
+                    depth -= 1
+                index += 1
+            self.assertEqual(
+                source[match.end():index - 1].strip(),
+                self.backdrop_fallback_literals[token],
+                (sheet_name, token),
+            )
 
     def test_edited_sheets_do_not_keep_safe_literal_fallbacks(self) -> None:
         offenders = []
@@ -191,8 +197,8 @@ class TestDeadFallbacks(unittest.TestCase):
                 if "var(" in fallback:
                     continue
                 if (
-                    token == BACKDROP_FALLBACK_EXCEPTION
-                    and fallback.strip() == self.backdrop_fallback_literal
+                    token in self.backdrop_fallback_literals
+                    and fallback.strip() == self.backdrop_fallback_literals[token]
                 ):
                     continue
                 line = text.count("\n", 0, match.start()) + 1
