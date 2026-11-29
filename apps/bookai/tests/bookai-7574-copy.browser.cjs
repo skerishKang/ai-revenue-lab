@@ -1,4 +1,5 @@
-const {chromium}=require('playwright');const assert=require('node:assert/strict');
+const {chromium}=require(process.env.BOOKAI_PLAYWRIGHT||'playwright');const assert=require('node:assert/strict');
+const BASE=process.env.BOOKAI_BASE_URL||'http://127.0.0.1:18779/';
 // #7574 — 화면 문구·표시 다듬기 검증 (항목 1·2·3·4·7)
 // 1. 이슈가 지적한 영어·내부 용어가 화면 글자에서 사라졌고, 바꾼 한국어 문구가 보인다.
 // 2. 새 사용자 상태에서 기억 숫자가 0이다(예시 기억 미집계).
@@ -8,7 +9,7 @@ const {chromium}=require('playwright');const assert=require('node:assert/strict'
 // 7. 서재의 '자료/＋' 스위치가 보이지 않는다.
 (async()=>{const b=await chromium.launch({headless:true,executablePath:process.env.B61_CHROME_PATH});try{
 for(const width of [390,1440]){const p=await b.newPage({viewport:{width,height:844}});
-await p.goto('http://127.0.0.1:18779/?view=today',{waitUntil:'load'});
+await p.goto(BASE+'?view=today',{waitUntil:'load'});
 await p.evaluate(()=>window.BookAIReady);
 await p.evaluate(()=>{renderTodayHome();transitionTo('today');});
 await p.waitForTimeout(500);
@@ -75,16 +76,17 @@ assert.equal(boxVisible,false,'AI 시트 맨 위 빈 흰 상자가 보이면 안
 
 // 4 · AI 오류 말풍선
 const err=await p.evaluate(()=>{const n=appendAIMessage('일시적인 기술 문제입니다.','다시 시도해 주세요.','현재 본문 · DB 우선',{liveCompanion:true,error:'network_failed',retryable:true,question:'오류 시험'});
-  return {verified:!!n.querySelector('.verified'),source:!!n.querySelector('.source'),save:!!n.querySelector('.save-ai-memory'),chip:!!n.querySelector('.ai-persona-chip'),retry:!!n.querySelector('.sm-ev-retry button')};});
+  return {verified:!!n.querySelector('.verified'),source:!!n.querySelector('.source'),save:!!n.querySelector('.save-ai-memory'),chip:!!n.querySelector('.ai-persona-chip'),retry:n.querySelector('.sm-ev-retry button')?.textContent};});
 assert.equal(err.verified,false,'오류 말풍선에 확인 배지가 붙음');
 assert.equal(err.source,false,'오류 말풍선에 출처 줄이 붙음');
 assert.equal(err.save,false,'오류 말풍선에 저장 버튼이 붙음');
 assert.equal(err.chip,false,'오류 말풍선에 AI 읽기 동행 칩이 붙음');
-assert.equal(err.retry,true,'오류 말풍선에 다시 시도가 없음');
-// 정상 답변에는 저장 버튼과 확인 배지가 그대로 있다
+assert.equal(err.retry,'다시 묻기','오류 말풍선의 다시 묻기 단추가 없음');
+// 정상 답변에는 저장 버튼과 단일 근거 배지만 남는다
 const ok=await p.evaluate(()=>{const n=appendAIMessage('확인된 기억','정상 답변 본문입니다.','현재 본문 · DB 우선',{liveCompanion:true,question:'정상 시험'});
-  return {verified:!!n.querySelector('.verified'),save:!!n.querySelector('.save-ai-memory')};});
-assert.equal(ok.verified,true,'정상 답변 확인 배지 사라짐');
+  return {verified:!!n.querySelector('.verified'),save:!!n.querySelector('.save-ai-memory'),badge:n.querySelector('.answer-contract .sm-ev-badge')?.textContent};});
+assert.equal(ok.verified,false,'정상 답변 위의 중복 확인 배지가 남아 있음');
+assert.equal(ok.badge,'근거','정상 답변에 단일 근거 표가 없음');
 assert.equal(ok.save,true,'정상 답변 저장 버튼 사라짐');
 
 await p.close();}

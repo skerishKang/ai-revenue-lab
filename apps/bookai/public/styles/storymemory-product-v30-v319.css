@@ -388,7 +388,7 @@ body.reader-mode .skip-reader-link{display:block}
 .entity-context-sync>b{min-width:0;flex:1;color:#4b4037;font:600 9px var(--sans);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .entity-context-sync button{border:1px solid rgba(66,49,36,.10);border-radius:999px;background:#fff;padding:5px 8px;color:#7b5b46;font:700 7px var(--sans)}
 .ai-entity-links{display:flex;flex-wrap:wrap;gap:5px;margin:9px 0 1px}
-.ai-entity-link{border:1px solid rgba(185,111,73,.18);border-radius:999px;background:#fff8ef;padding:5px 8px;color:#8b5f45;font:700 7px var(--sans)}
+.ai-entity-link{border:1px solid rgba(185,111,73,.18);border-radius:999px;background:#fff8ef;padding:7px 10px;min-height:44px;color:#765039;font:700 13px/1.4 var(--sans)}
 .ai-entity-link:hover,.ai-entity-link:focus-visible{background:#f5eadf;outline:none}
 @media(max-width:720px){
   .sm-entity-peek{max-width:min(260px,calc(100vw - 24px))}
