@@ -973,7 +973,25 @@
           cell.append(el("span", "calendar-visual-date", String(Number(date.slice(-2)))));
           const dayItems = byDate.get(date) || [];
           dayItems.slice(0, 2).forEach((item) => cell.append(pill(item)));
-          if (dayItems.length > 2) cell.append(el("span", "calendar-visual-more", "+" + (dayItems.length - 2)));
+          if (dayItems.length > 2) {
+            const more = el("span", "calendar-visual-more", "+" + (dayItems.length - 2));
+            more.setAttribute("role", "button");
+            more.setAttribute("tabindex", "0");
+            more.setAttribute("aria-label", "+" + (dayItems.length - 2));
+            const showDay = (event) => {
+              event.stopPropagation();
+              rangeAnchorDate = date;
+              selectTab("day");
+            };
+            more.addEventListener("click", showDay);
+            more.addEventListener("keydown", (event) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                showDay(event);
+              }
+            });
+            cell.append(more);
+          }
           cell.addEventListener("click", () => selectDate(date));
           grid.append(cell);
         }

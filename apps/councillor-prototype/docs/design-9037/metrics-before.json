@@ -1,0 +1,288 @@
+{
+  "detail-1440-light": {
+    "boxes": {
+      "activityDetail": {
+        "x": 80,
+        "y": 45.640625,
+        "right": 1360,
+        "bottom": 587.203125,
+        "width": 1280,
+        "height": 541.5625
+      },
+      "detailTitle": {
+        "x": 109,
+        "y": 150.546875,
+        "right": 1331,
+        "bottom": 191.34375,
+        "width": 1222,
+        "height": 40.796875
+      },
+      "detailDate": {
+        "x": 109,
+        "y": 211.25,
+        "right": 669,
+        "bottom": 235.046875,
+        "width": 560,
+        "height": 23.796875
+      },
+      "detailBody": {
+        "x": 109,
+        "y": 249.046875,
+        "right": 1331,
+        "bottom": 453.828125,
+        "width": 1222,
+        "height": 204.78125
+      },
+      "detailTerms": {
+        "x": 109,
+        "y": 465.828125,
+        "right": 749,
+        "bottom": 493.015625,
+        "width": 640,
+        "height": 27.1875
+      },
+      "detailLink": {
+        "x": 109,
+        "y": 513.015625,
+        "right": 266.640625,
+        "bottom": 558.203125,
+        "width": 157.640625,
+        "height": 45.1875
+      },
+      "activityShare": {
+        "x": 278.65625,
+        "y": 513.015625,
+        "right": 371.96875,
+        "bottom": 558.203125,
+        "width": 93.3125,
+        "height": 45.1875
+      },
+      "shareStatus": {
+        "x": 0,
+        "y": 0,
+        "right": 0,
+        "bottom": 0,
+        "width": 0,
+        "height": 0
+      },
+      "para": {
+        "x": 109,
+        "y": 249.046875,
+        "right": 749,
+        "bottom": 306.640625,
+        "width": 640,
+        "height": 57.59375
+      }
+    },
+    "grid": "block",
+    "order": [
+      "activityBack",
+      "detailTitle",
+      "detailDate",
+      "detailBody",
+      "detailTerms",
+      "detailLink",
+      "activityShare",
+      "shareStatus"
+    ],
+    "font": 16,
+    "overflow": 0
+  },
+  "detail-1440-dark": {
+    "boxes": {
+      "activityDetail": {
+        "x": 80,
+        "y": 45.640625,
+        "right": 1360,
+        "bottom": 587.203125,
+        "width": 1280,
+        "height": 541.5625
+      },
+      "detailTitle": {
+        "x": 109,
+        "y": 150.546875,
+        "right": 1331,
+        "bottom": 191.34375,
+        "width": 1222,
+        "height": 40.796875
+      },
+      "detailDate": {
+        "x": 109,
+        "y": 211.25,
+        "right": 669,
+        "bottom": 235.046875,
+        "width": 560,
+        "height": 23.796875
+      },
+      "detailBody": {
+        "x": 109,
+        "y": 249.046875,
+        "right": 1331,
+        "bottom": 453.828125,
+        "width": 1222,
+        "height": 204.78125
+      },
+      "detailTerms": {
+        "x": 109,
+        "y": 465.828125,
+        "right": 749,
+        "bottom": 493.015625,
+        "width": 640,
+        "height": 27.1875
+      },
+      "detailLink": {
+        "x": 109,
+        "y": 513.015625,
+        "right": 266.640625,
+        "bottom": 558.203125,
+        "width": 157.640625,
+        "height": 45.1875
+      },
+      "activityShare": {
+        "x": 278.65625,
+        "y": 513.015625,
+        "right": 371.96875,
+        "bottom": 558.203125,
+        "width": 93.3125,
+        "height": 45.1875
+      },
+      "shareStatus": {
+        "x": 0,
+        "y": 0,
+        "right": 0,
+        "bottom": 0,
+        "width": 0,
+        "height": 0
+      },
+      "para": {
+        "x": 109,
+        "y": 249.046875,
+        "right": 749,
+        "bottom": 306.640625,
+        "width": 640,
+        "height": 57.59375
+      }
+    },
+    "grid": "block",
+    "order": [
+      "activityBack",
+      "detailTitle",
+      "detailDate",
+      "detailBody",
+      "detailTerms",
+      "detailLink",
+      "activityShare",
+      "shareStatus"
+    ],
+    "font": 16,
+    "overflow": 0
+  },
+  "detail-1280-light": {
+    "boxes": {
+      "activityDetail": {
+        "x": 40,
+        "y": 17.640625,
+        "right": 1240,
+        "bottom": 559.203125,
+        "width": 1200,
+        "height": 541.5625
+      },
+      "detailTitle": {
+        "x": 69,
+        "y": 122.546875,
+        "right": 1211,
+        "bottom": 163.34375,
+        "width": 1142,
+        "height": 40.796875
+      },
+      "detailDate": {
+        "x": 69,
+        "y": 183.25,
+        "right": 629,
+        "bottom": 207.046875,
+        "width": 560,
+        "height": 23.796875
+      },
+      "detailBody": {
+        "x": 69,
+        "y": 221.046875,
+        "right": 1211,
+        "bottom": 425.828125,
+        "width": 1142,
+        "height": 204.78125
+      },
+      "detailTerms": {
+        "x": 69,
+        "y": 437.828125,
+        "right": 709,
+        "bottom": 465.015625,
+        "width": 640,
+        "height": 27.1875
+      },
+      "detailLink": {
+        "x": 69,
+        "y": 485.015625,
+        "right": 226.640625,
+        "bottom": 530.203125,
+        "width": 157.640625,
+        "height": 45.1875
+      },
+      "activityShare": {
+        "x": 238.65625,
+        "y": 485.015625,
+        "right": 331.96875,
+        "bottom": 530.203125,
+        "width": 93.3125,
+        "height": 45.1875
+      },
+      "shareStatus": {
+        "x": 0,
+        "y": 0,
+        "right": 0,
+        "bottom": 0,
+        "width": 0,
+        "height": 0
+      },
+      "para": {
+        "x": 69,
+        "y": 221.046875,
+        "right": 709,
+        "bottom": 278.640625,
+        "width": 640,
+        "height": 57.59375
+      }
+    },
+    "grid": "block",
+    "order": [
+      "activityBack",
+      "detailTitle",
+      "detailDate",
+      "detailBody",
+      "detailTerms",
+      "detailLink",
+      "activityShare",
+      "shareStatus"
+    ],
+    "font": 16,
+    "overflow": 0
+  },
+  "photo-1440-light": {
+    "title": "제1차 산업건설위원회",
+    "date": null,
+    "dateVisible": false,
+    "source": "사진: 광주광역시의회 사진자료실 · 다른 곳에 쓰실 때는 원문 안내를 확인하세요",
+    "photo": {
+      "x": 340,
+      "y": 128.90625,
+      "width": 760,
+      "height": 570
+    },
+    "foot": {
+      "x": 0,
+      "y": 763.8125,
+      "width": 1440,
+      "height": 136.1875
+    },
+    "expectedDate": "2026-06-15"
+  }
+}

@@ -429,6 +429,12 @@ function renderLightbox() {
   const title = document.getElementById("lightboxTitle");
   const link = document.getElementById("lightboxLink");
   const source = document.getElementById("lightboxSource");
+  const date = document.getElementById("lightboxDate");
+  if (date) {
+    date.textContent = item.date || "";
+    date.dateTime = item.date || "";
+    date.hidden = !item.date;
+  }
   if (img) { img.src = safeHref(item.thumb) || ""; img.alt = item.title || ""; }
   if (title) title.textContent = item.title || "";
   if (link) {
@@ -449,10 +455,15 @@ function renderLightbox() {
 function openLightbox(index, trigger) {
   const dialog = document.getElementById("mediaLightbox");
   if (!dialog) return;
-  lightboxItems = Array.from(document.querySelectorAll("[data-media-thumb]"), (card) => ({
-    thumb: card.dataset.mediaThumb, title: card.dataset.mediaTitle, url: card.dataset.mediaUrl,
-    kind: card.dataset.mediaKind || ""
-  }));
+  lightboxItems = Array.from(document.querySelectorAll("[data-media-thumb]"), (card) => {
+    // The card's existing date is a note, not a separate content field.
+    const tile = MEDIA.find((entry) => entry.thumb === card.dataset.mediaThumb);
+    const notes = Array.from(card.querySelectorAll(".tile-notes li"), (note) => note.textContent.trim());
+    if (tile && Array.isArray(tile.notes)) notes.push(...tile.notes);
+    const date = notes.find((note) => /^\d{4}-\d{2}-\d{2}$/.test(note)) || "";
+    return { thumb: card.dataset.mediaThumb, title: card.dataset.mediaTitle,
+      url: card.dataset.mediaUrl, kind: card.dataset.mediaKind || "", date };
+  });
   lightboxIndex = Math.max(0, Math.min(lightboxItems.length - 1, Number(index) || 0));
   lightboxTrigger = trigger || null;
   renderLightbox();

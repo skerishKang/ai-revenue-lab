@@ -148,8 +148,14 @@ def test_detail_actions_same_border_rounding_weight_height_and_spacing(site,them
         assert link["decoration"]=="none",state
         assert link["box"]["height"]>=44 and share["box"]["height"]>=44,state
         assert abs(link["box"]["height"]-share["box"]["height"])<=1,state
-        gap=share["box"]["x"]-link["box"]["right"]
-        assert 10 <= gap <=14,(theme,width,gap,state)
+        if width >= 1101:
+            # #9037 puts source and share buttons in the 280px vertical sidebar.
+            assert abs(share["box"]["x"]-link["box"]["x"])<=1,state
+            gap=share["box"]["y"]-link["box"]["bottom"]
+            assert 8 <= gap <=24,(theme,width,gap,state)
+        else:
+            gap=share["box"]["x"]-link["box"]["right"]
+            assert 10 <= gap <=14,(theme,width,gap,state)
         assert state["overflow"]<=0,state
     finally:
         page.close()
