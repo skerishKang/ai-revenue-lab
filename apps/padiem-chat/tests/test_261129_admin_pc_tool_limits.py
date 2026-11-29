@@ -97,12 +97,20 @@ def test_no_limits_argument_keeps_todays_member_behavior():
     assert member == explicit
 
 
+@pytest.fixture(autouse=True)
+def _clear_connector_grade_cache():
+    import app.member_grade_access as grade
+
+    grade._PC_TOOL_LIMITS_CACHE.clear()
+    yield
+    grade._PC_TOOL_LIMITS_CACHE.clear()
+
+
 @pytest.mark.asyncio
 async def test_the_grade_resolver_reads_the_existing_authority(monkeypatch):
     import app.member_grade_access as grade
 
     async def admin(request, user_id):
-        assert user_id == "owner-1"
         return True
 
     monkeypatch.setattr(grade, "is_model_admin", admin)
@@ -112,13 +120,97 @@ async def test_the_grade_resolver_reads_the_existing_authority(monkeypatch):
         return False
 
     monkeypatch.setattr(grade, "is_model_admin", member)
-    assert await grade.verified_pc_tool_limits(object(), "owner-1") is MEMBER_LIMITS
+    assert await grade.verified_pc_tool_limits(object(), "owner-2") is MEMBER_LIMITS
 
     async def broken(request, user_id):
         raise RuntimeError("authority unavailable")
 
     monkeypatch.setattr(grade, "is_model_admin", broken)
-    assert await grade.verified_pc_tool_limits(object(), "owner-1") is MEMBER_LIMITS
+    assert await grade.verified_pc_tool_limits(object(), "owner-3") is MEMBER_LIMITS
 
     # An unknown principal is never the admin row, and never touches the store.
     assert await grade.verified_pc_tool_limits(object(), None) is MEMBER_LIMITS
+
+
+@pytest.mark.asyncio
+async def test_one_account_is_judged_once_within_the_minute(monkeypatch):
+    import app.member_grade_access as grade
+
+    calls = []
+
+    async def admin(request, user_id):
+        calls.append(user_id)
+        return True
+
+    monkeypatch.setattr(grade, "is_model_admin", admin)
+    now = [1000.0]
+    monkeypatch.setattr(grade.time, "monotonic", lambda: now[0])
+
+    first = await grade.verified_pc_tool_limits(object(), "owner-1")
+    second = await grade.verified_pc_tool_limits(object(), "owner-1")
+    now[0] += grade.PC_TOOL_LIMITS_CACHE_SECONDS - 0.5
+    third = await grade.verified_pc_tool_limits(object(), "owner-1")
+
+    assert first is ADMIN_LIMITS and second is ADMIN_LIMITS and third is ADMIN_LIMITS
+    assert calls == ["owner-1"]
+
+
+@pytest.mark.asyncio
+async def test_the_judgment_is_asked_again_after_the_minute(monkeypatch):
+    import app.member_grade_access as grade
+
+    calls = []
+
+    async def member(request, user_id):
+        calls.append(user_id)
+        return False
+
+    monkeypatch.setattr(grade, "is_model_admin", member)
+    now = [2000.0]
+    monkeypatch.setattr(grade.time, "monotonic", lambda: now[0])
+
+    assert await grade.verified_pc_tool_limits(object(), "owner-1") is MEMBER_LIMITS
+    now[0] += grade.PC_TOOL_LIMITS_CACHE_SECONDS
+    assert await grade.verified_pc_tool_limits(object(), "owner-1") is MEMBER_LIMITS
+    assert len(calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_failed_lookup_is_not_remembered(monkeypatch):
+    import app.member_grade_access as grade
+
+    calls = []
+
+    async def broken(request, user_id):
+        calls.append(user_id)
+        raise RuntimeError("authority unavailable")
+
+    monkeypatch.setattr(grade, "is_model_admin", broken)
+    assert await grade.verified_pc_tool_limits(object(), "owner-1") is MEMBER_LIMITS
+    assert await grade.verified_pc_tool_limits(object(), "owner-1") is MEMBER_LIMITS
+    assert len(calls) == 2
+
+    async def admin(request, user_id):
+        calls.append(user_id)
+        return True
+
+    monkeypatch.setattr(grade, "is_model_admin", admin)
+    assert await grade.verified_pc_tool_limits(object(), "owner-1") is ADMIN_LIMITS
+    assert len(calls) == 3
+
+
+@pytest.mark.asyncio
+async def test_an_unknown_principal_is_never_remembered(monkeypatch):
+    import app.member_grade_access as grade
+
+    calls = []
+
+    async def admin(request, user_id):
+        calls.append(user_id)
+        return True
+
+    monkeypatch.setattr(grade, "is_model_admin", admin)
+    assert await grade.verified_pc_tool_limits(object(), None) is MEMBER_LIMITS
+    assert await grade.verified_pc_tool_limits(object(), "") is MEMBER_LIMITS
+    assert calls == []
+    assert grade._PC_TOOL_LIMITS_CACHE == {}
