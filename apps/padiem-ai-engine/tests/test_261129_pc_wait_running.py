@@ -1,7 +1,7 @@
 """#25 — the Engine's first PC file answer carries the wait block."""
 from __future__ import annotations
 
-from claw_pc_query_step_driver import _pc_files_running
+from app.claw_pc_query_step_driver import _pc_files_running
 
 
 def test_a_running_answer_carries_the_wait_block_and_stays_resumable():
