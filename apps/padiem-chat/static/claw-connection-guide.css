@@ -11,7 +11,7 @@
   padding: 0;
   overflow: auto;
 }
-.claw-connection-guide::backdrop { background: var(--claw-connection-guide-backdrop); backdrop-filter: blur(4px); }
+.claw-connection-guide::backdrop { background: var(--claw-connection-guide-backdrop, rgba(3,8,18,.64)); backdrop-filter: blur(4px); }
 .claw-connection-guide-panel { padding: 24px; }
 .claw-connection-guide-head { display:flex; align-items: flex-start; gap: 12px; }
 .claw-connection-guide-mark {

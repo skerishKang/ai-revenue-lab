@@ -16,7 +16,7 @@ EXPECTED_TOKENS = {
 EXPECTED_CONSUMERS = [
     (".claw-connection-guide", "background", "var(--claw-connection-guide-surface)"),
     (".claw-connection-guide", "box-shadow", "var(--claw-connection-guide-shadow)"),
-    (".claw-connection-guide::backdrop", "background", "var(--claw-connection-guide-backdrop)"),
+    (".claw-connection-guide::backdrop", "background", "var(--claw-connection-guide-backdrop, rgba(3,8,18,.64))"),
     (".claw-connection-guide-continue", "color", "var(--claw-connection-guide-continue-ink)"),
 ]
 
@@ -44,10 +44,22 @@ def test_exact_original_selector_property_and_role_ownership():
     assert len(actual) == len(EXPECTED_CONSUMERS)
 
 
-def test_no_remaining_unthemed_colors():
+def test_only_required_backdrop_fallback_remains():
     rules = parse_rules(sheet("claw-connection-guide.css"))
     raw = re.compile(r"#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(", re.I)
-    for rule in rules:
-        for prop, value in rule.declarations.items():
-            if not prop.startswith("--") and not any("data-theme" in selector for selector in rule.selectors):
-                assert not raw.search(value), (rule.selectors, prop, value)
+    remaining = [
+        (selector, prop, value)
+        for rule in rules
+        for selector in rule.selectors
+        for prop, value in rule.declarations.items()
+        if not prop.startswith("--")
+        and not any("data-theme" in selector for selector in rule.selectors)
+        and raw.search(value)
+    ]
+    assert remaining == [
+        (
+            ".claw-connection-guide::backdrop",
+            "background",
+            "var(--claw-connection-guide-backdrop, rgba(3,8,18,.64))",
+        )
+    ]
