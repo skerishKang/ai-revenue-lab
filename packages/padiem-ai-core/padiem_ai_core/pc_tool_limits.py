@@ -18,7 +18,7 @@ Rate, token count and local output bounds are not part of this table.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 #: One read answer's bound for a member (20 MB). A larger file pages through
 #: the range reader instead of one answer.
@@ -53,8 +53,10 @@ class PcToolLimits:
     handler_seconds: float | None = 300.0
     shell_wait_seconds: int | None = 150
     # Legacy multi-root search clocks and number of serial parser processes.
-    legacy_search_seconds: int | None = 180
-    legacy_search_max_office_files: int | None = 8
+    # Preserve the original PcToolLimits row equality/constructor contract.
+    # New policy fields are validated separately, by grade.
+    legacy_search_seconds: int | None = field(default=180, compare=False)
+    legacy_search_max_office_files: int | None = field(default=8, compare=False)
 
     @property
     def reads_unbounded(self) -> bool:
