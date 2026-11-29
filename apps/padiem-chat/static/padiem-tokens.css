@@ -1074,6 +1074,29 @@
   --credential-slots-tail-text: #33455f;
   --credential-slots-dim-text: #9aa9bb;
   --credential-slots-error-code-text: #9b4a50;
+  /* #7811 token-family --admin-model-ext sha256=2ffee9afe6c8628115859a2336b611942c08e0fd74b959b222abd049c0c2f462 */
+  /* #7811 model management write tabs: preserve the original pinned palette in all themes. */
+  --admin-model-ext-tabs-bg: #eef3fa;
+  --admin-model-ext-tabs-edge: 1px solid #e2e9f3;
+  --admin-model-ext-tab-text: #5c7188;
+  --admin-model-ext-tab-hover-bg: #e2eaf6;
+  --admin-model-ext-tab-hover-text: #2f4b6d;
+  --admin-model-ext-tab-selected-text: #1d2d45;
+  --admin-model-ext-tab-selected-shadow: 0 2px 8px #243f6714;
+  --admin-model-ext-tab-focus-ring: 2px solid #3976d7;
+  --admin-model-ext-subhead-text: #465c76;
+  --admin-model-ext-form-label-text: #73849b;
+  --admin-model-ext-field-edge: 1px solid #dee5ef;
+  --admin-model-ext-field-bg: #fff;
+  --admin-model-ext-field-text: #243b59;
+  --admin-model-ext-field-focus-edge: #8cabec;
+  --admin-model-ext-field-focus-shadow: 0 0 0 3px #eaf0ff;
+  --admin-model-ext-scroll-edge: 1px solid #e8edf4;
+  --admin-model-ext-status-text: #7d8ea3;
+  --admin-model-ext-status-good-text: #1d936e;
+  --admin-model-ext-status-warn-text: #b8731b;
+  --admin-model-ext-status-bad-text: #bb4f55;
+  --admin-model-ext-value-text: #8e9bad;
   /* #7811 token-family --admin-models sha256=cd95f1204d7182cfee4620a9bc440d343caf90eb73f1b8aadedf8586114eb642 */
   --admin-models--focus: 3px solid #77a7ff;
   --admin-models-side-bg: #fff;

@@ -693,8 +693,8 @@ html[data-theme="padiem-glass"] body .app-shell[data-state="calendar"] .calendar
   .calendar-visual-weekdays,
   .calendar-month-grid,
   .calendar-week-grid {
-    min-width: 0;
-    grid-template-columns: repeat(7, minmax(46px, 1fr));
+    min-width: 560px;
+    grid-template-columns: repeat(7, minmax(80px, 1fr));
   }
   .calendar-visual-weekday { padding: 10px 1px; font-size: 11px; }
   .calendar-visual-date { font-size: 11px; }
@@ -735,7 +735,7 @@ html[data-theme="padiem-glass"] body .app-shell[data-state="calendar"] .calendar
 .calendar-visual-day.is-outside { background: var(--card-bg); color: var(--muted); }
 .calendar-visual-day.is-today { background: var(--card-bg); }
 .calendar-visual-day.is-today .calendar-visual-date,
-.calendar-week-date.is-today { color: var(--calendar-today-text); font-weight: 800; }
+.calendar-week-date.is-today { color: var(--text); font-weight: 800; background: var(--accent-soft); border-radius: 999px; width: fit-content; min-width: 24px; min-height: 24px; display: inline-flex; justify-content: center; align-items: center; }
 .calendar-visual-date { font-size: 12px; font-weight: 650; }
 .calendar-visual-event {
   display: block;
@@ -753,7 +753,7 @@ html[data-theme="padiem-glass"] body .app-shell[data-state="calendar"] .calendar
 }
 .calendar-visual-event[data-event-type="work_log"] { background: var(--calendar-worklog-bg); color: var(--calendar-worklog-text); }
 .calendar-visual-event[data-event-type="alert"] { background: var(--calendar-alert-bg); color: var(--calendar-alert-text); }
-.calendar-visual-more { color: var(--calendar-more-text); font-size: 11px; }
+.calendar-visual-more { color: var(--calendar-more-text); font-size: 11px; cursor: pointer; min-height: 24px; display: inline-flex; align-items: center; text-decoration: underline; text-underline-offset: 2px; }
 .calendar-week-grid { gap: 1px; background: var(--calendar-grid-bg); }
 .calendar-week-column {
   min-width: 0;
@@ -858,8 +858,9 @@ html[data-theme="padiem-glass"] body .app-shell[data-state="calendar"] .calendar
   overflow-y: auto;
 }
 .app-shell[data-state="calendar"] .calendar-month-grid {
-  height: calc(100% - 34px);
-  grid-auto-rows: minmax(0,1fr);
+  height: auto;
+  min-height: calc(100% - 34px);
+  grid-auto-rows: minmax(110px, auto);
 }
 .app-shell[data-state="calendar"] .calendar-month-grid .calendar-visual-day { min-height: 0; }
 .app-shell[data-state="calendar"] .calendar-week-grid { height: 100%; }
@@ -887,8 +888,8 @@ html[data-theme="padiem-glass"] body .app-shell[data-state="calendar"] .calendar
   flex-wrap: nowrap;
   gap: 5px;
   min-width: 0;
-  max-width: min(45%, 340px);
-  padding: 2px 5px;
+  max-width: 100%;
+  padding: 8px 10px;
   border-radius: var(--radius-xs);
   background: var(--calendar-error-compact-bg);
   border-color: var(--calendar-error-compact-border);
@@ -896,10 +897,11 @@ html[data-theme="padiem-glass"] body .app-shell[data-state="calendar"] .calendar
 .app-shell[data-state="calendar"] .calendar-error[hidden] { display: none; }
 .app-shell[data-state="calendar"] .calendar-error-copy {
   min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  font-size: 11px;
+  overflow: visible;
+  white-space: normal;
+  text-overflow: clip;
+  flex: 1 1 auto;
+  font-size: 12px;
   line-height: 1.4;
   color: var(--calendar-error-text);
 }
@@ -943,11 +945,11 @@ html[data-theme="padiem-glass"] body .app-shell[data-state="calendar"] .calendar
 }
 .app-shell[data-state="calendar"] :is(.calendar-view-header,.calendar-header,#calendarView > header) > .calendar-error {
   margin-left: 10px;
-  max-width: min(35%, 230px);
+  max-width: 100%;
 }
 @media (max-width: 700px) {
   .app-shell[data-state="calendar"] :is(.calendar-view-header,.calendar-header,#calendarView > header) > .calendar-error {
-    max-width: 160px;
+    max-width: 100%;
     margin-left: 0;
   }
 }
@@ -972,12 +974,14 @@ html[data-theme="padiem-glass"] body .app-shell[data-state="calendar"] .calendar
   flex-basis: 100%;
 }
 .app-shell[data-state="calendar"] .calendar-view-header > div > .calendar-error {
-  margin-top: 2px;
+  margin-top: 8px;
   margin-left: 0;
-  max-width: 240px;
+  max-width: 100%;
+  flex-basis: 100%;
+  width: 100%;
 }
 @media (max-width: 700px) {
   .app-shell[data-state="calendar"] .calendar-view-header > div > .calendar-error {
-    max-width: 148px;
+    max-width: 100%;
   }
 }
