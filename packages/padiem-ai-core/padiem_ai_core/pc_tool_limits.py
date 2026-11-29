@@ -52,6 +52,9 @@ class PcToolLimits:
     chat_engine_stream_seconds: float | None = 600.0
     handler_seconds: float | None = 300.0
     shell_wait_seconds: int | None = 150
+    # Legacy multi-root search clocks and number of serial parser processes.
+    legacy_search_seconds: int | None = 180
+    legacy_search_max_office_files: int | None = 8
 
     @property
     def reads_unbounded(self) -> bool:
@@ -91,6 +94,8 @@ ADMIN_LIMITS = PcToolLimits(
     chat_engine_stream_seconds=None,
     handler_seconds=None,
     shell_wait_seconds=None,
+    legacy_search_seconds=None,
+    legacy_search_max_office_files=None,
 )
 
 

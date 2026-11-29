@@ -573,9 +573,14 @@ async def _engine_pc_files_call_dispatch(
                 except ValueError:
                     return _error(422, "oracle_mesh_file_search_invalid"), {}
             elif cursor is None:
+                from .member_grade_access import verified_pc_tool_limits
+
+                tool_limits = await verified_pc_tool_limits(request, uid)
                 command = pc_search_command(
                     roots=search_roots, query=query, mode=search_mode,
                     limit=PC_SEARCH_MAX_LIMIT,
+                    time_limit_seconds=tool_limits.legacy_search_seconds,
+                    office_file_limit=tool_limits.legacy_search_max_office_files,
                     registered_share_roots=share_roots_of(search_roots),
                 )
             else:
