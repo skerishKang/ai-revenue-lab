@@ -91,13 +91,13 @@ class VisualTailLaneScopeContract(unittest.TestCase):
     def test_the_hosted_lane_still_runs_on_every_pull_request(self):
         workflow = HOSTED_WORKFLOW.read_text(encoding="utf-8")
         self.assertRegex(workflow, r"(?m)^on:\n(?:.*\n)*?\s{2}pull_request:")
-        job = workflow.split("\n  browser-qa:\n", 1)[1].split(
-            "\n  conversation-delete-browser-qa:\n", 1
+        job = workflow.split("\n  qa-shell-visual:\n", 1)[1].split(
+            "\n  qa-session-conversation:\n", 1
         )[0]
         # The hosted job still gates the visual tail on the planner's own
         # classification, and still runs the Glass Zoom suite.
         self.assertIn(
-            "if: ${{ needs.plan.outputs.glass_visual_tail_required != 'false' }}", job
+            "needs.plan.outputs.glass_visual_tail_required != 'false'", job
         )
         self.assertIn(ZOOM_SUITE.replace(".py", ".py"), tail.SCOPE_SUITES[tail.FULL_SCOPE])
         self.assertIn("B62_GLASS_SHELL_MODE: functional", job)

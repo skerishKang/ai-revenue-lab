@@ -147,12 +147,13 @@ class GlassTimingOwnershipTest(unittest.TestCase):
         self.assertNotIn("secrets.", scheduled)
 
         pr = PR.read_text(encoding="utf-8")
-        job = pr.split("\n  browser-qa:\n", 1)[1].split("\n  conversation-delete-browser-qa:\n", 1)[0]
+        job = pr.split("\n  qa-shell-visual:\n", 1)[1].split("\n  qa-session-conversation:\n", 1)[0]
         self.assertIn("B62_GLASS_SHELL_MODE: functional", job)
         self.assertIn("b62_browser_qa_tail_parallel.py", job)
         self.assertIn("name: Desktop and mobile browser QA", job)
         self.assertIn("name: Upload browser evidence", job)
-        self.assertNotIn("continue-on-error: true", job)
+        self.assertIn("Fail closed on original QA member failures", job)
+        self.assertIn("Record scenario: browser-qa", job)
 
 
 if __name__ == "__main__":
