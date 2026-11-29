@@ -70,7 +70,7 @@ STATE_CONTENT = "content"
 #: One piece of a body that does not fit one record (#9124 item 18).
 STATE_PART = "part"
 #: Mirrors ``local_agent_broker_text_results.TEXT_PART_BYTES``.
-TEXT_PART_BYTES = 48 * 1024
+TEXT_PART_BYTES = 48 * 1024  # tier-limit-keep: 3 transport part size kept under the device HTTP request bound; the text size is not capped
 
 
 class _SingleRecordBound:

@@ -106,9 +106,7 @@ STATE_CONTENT = "content"
 STATE_PART = "part"
 #: Matches the Office staging part size, so one request stays well inside the
 #: device HTTP body bound once the bytes are base64 text inside JSON.
-TEXT_PART_BYTES = 48 * 1024
-#: A sanity bound on the declared whole size, not a quota.
-_MAX_DECLARED_TOTAL_BYTES = 1 << 40
+TEXT_PART_BYTES = 48 * 1024  # tier-limit-keep: 3 transport part size kept under the device HTTP request bound; the text size is not capped
 
 #: The command state in which a file-read intent may be declared. Admission is
 #: the owner's approval; requiring the terminal ACK here would reintroduce the
@@ -500,8 +498,7 @@ class BrokerTextResultStore:
         if (any(type(number) is not int for number in (offset, part_bytes, total))
                 or type(eof) is not bool):
             raise TextResultRefused("text part numbers must be integers")
-        if (not 1 <= total <= _MAX_DECLARED_TOTAL_BYTES
-                or not 1 <= part_bytes <= TEXT_PART_BYTES
+        if (total < 1 or not 1 <= part_bytes <= TEXT_PART_BYTES
                 or not 0 <= offset < total or offset + part_bytes > total):
             raise TextResultRefused("text part range is invalid")
         if eof is not (offset + part_bytes == total):

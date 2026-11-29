@@ -261,7 +261,7 @@ def test_non_utf8_or_control_text_is_never_completed(raw):
 @pytest.mark.parametrize("override", [
     {"eof": True}, {"offset": -1}, {"offset": 10**12}, {"part_bytes": 0}, {"total_bytes": 0},
     {"part_sha256": "0" * 64}, {"part_b64": "!!!"}, {"part_b64": ""}, {"eof": 1}, {"offset": True},
-    {"total_bytes": 10**13}, {"state": "part", "extra_field": "x"},
+    {"state": "part", "extra_field": "x"},
 ])
 def test_a_malformed_part_is_refused_and_stores_nothing(override):
     store = make_store()
@@ -270,6 +270,13 @@ def test_a_malformed_part_is_refused_and_stores_nothing(override):
     with pytest.raises(TextResultRefused):
         record(store, wire)
     assert part_rows(store) == []
+
+
+def test_a_declared_whole_is_not_capped_but_only_the_covered_bytes_ever_become_a_result():
+    store = make_store()
+    huge = part(GOLDEN, 0, total_bytes=10**13, eof=False)
+    assert record(store, huge)["state"] == "part"
+    assert read(store)["available"] is False  # one part of ten trillion bytes is not a result
 
 
 def test_a_part_is_never_accepted_before_the_acknowledgement_or_for_another_request():
