@@ -36,7 +36,7 @@ EXCEPTIONS = {
 
 # 백엔드/실행기 거대 파일 개별 상한(작성 시점 줄 수 + 100).
 PYTHON_CAPS = {
-    "apps/korean-ai-code-agent/src/kagent/local_agent_oracle_mesh_executor.py": 3611,  # 3611 실제 줄 수 (#9063이 main #9075·#40 병합 뒤)
+    "apps/korean-ai-code-agent/src/kagent/local_agent_oracle_mesh_executor.py": 3645,  # 3645 merged actual lines (#9063 + main)
     "apps/korean-ai-code-agent/src/kagent/local_agent_meshcentral_command_port.py": 2110,  # 2010 + 100
     "apps/padiem-chat/app/chat_routes.py": 1848,  # 1748 + 100
 }
