@@ -170,3 +170,53 @@ test('#8804 로그인 단추는 pages.dev 주소에서 bookai.padiem.net 으로 
  assert.match(src,/location\.assign\(LOGIN_ORIGIN\)/,'주소 이동');
  assert.match(src,/location\.assign\('\/auth\/login'\)/,'같은 주소에서는 기존 로그인 경로');
 });
+
+test('#8804 글래스 읽기 대비 7:1 및 오늘 어둡게/글래스 표면·글자 대비',async()=>{
+ const lum=rgb=>{
+  const n=rgb.match(/[0-9.]+/g).slice(0,3).map(Number).map(v=>{
+   v/=255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4;
+  });
+  return .2126*n[0]+.7152*n[1]+.0722*n[2];
+ };
+ const ratio=(a,b)=>{const x=lum(a),y=lum(b);return (Math.max(x,y)+.05)/(Math.min(x,y)+.05);};
+ for(const width of [1440,390]){
+  const page=await open(width);
+  try{
+   await page.locator('#todayEntry').click();
+   await page.waitForSelector('#today.active');
+   const data={};
+   for(const theme of ['dark','glass']){
+    await page.evaluate(t=>window.__smReaderSettingsV1.setTheme(t),theme);
+    data[theme]=await page.evaluate(()=>{
+     const css=s=>getComputedStyle(document.querySelector(s));
+     return {background:css('#today').backgroundImage,
+      card:css('#today .today-continue').backgroundColor,
+      heading:css('#today .today-panel-head h3').color,
+      day:css('#today .today-date-block b').color};
+    });
+    assert.ok(ratio(data[theme].heading,'rgb(35,35,35)')>=7,
+     '오늘 '+theme+' 제목 대비 미달 '+JSON.stringify(data[theme]));
+   }
+   assert.notEqual(data.dark.background,data.glass.background,'어둡게/글래스 오늘 배경이 같다');
+   assert.notEqual(data.dark.card,data.glass.card,'어둡게/글래스 이어 읽기 카드가 같다');
+   assert.notEqual(data.dark.day,'rgb(93, 81, 71)','요일이 밝아지지 않았다');
+   await page.locator('#todayBack').click();
+   await page.waitForSelector('#library.active');
+   await page.locator('#openBook').click();
+   await page.waitForSelector('#index.active');
+   await page.locator('#openChapter').click();
+   await page.waitForSelector('#reader.active');
+   await page.evaluate(()=>window.__smReaderSettingsV1.setTheme('glass'));
+   const paper=await page.evaluate(()=>{
+    const css=s=>getComputedStyle(document.querySelector(s));
+    return {ink:css('#reader #readerPageBody .verse').color,
+     title:css('#reader .paper-head h1').color,
+     number:css('#reader #readerPageBody .vn').color,
+     paper:css('#reader .paper').backgroundColor};
+   });
+   assert.ok(ratio(paper.ink,'rgb(250,247,242)')>=7,'글래스 본문 대비 미달 '+JSON.stringify(paper));
+   assert.ok(ratio(paper.title,'rgb(250,247,242)')>=7,'글래스 장 제목 대비 미달 '+JSON.stringify(paper));
+   assert.ok(ratio(paper.number,'rgb(250,247,242)')>=4.5,'글래스 절 번호 대비 미달 '+JSON.stringify(paper));
+  }finally{await page.close();}
+ }
+});

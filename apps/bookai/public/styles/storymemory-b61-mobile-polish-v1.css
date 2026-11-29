@@ -59,8 +59,8 @@ body.smr-theme-dark{
   --sm-app-chip-bg:rgba(255,255,255,.06);--sm-app-chip-line:rgba(255,255,255,.16);--sm-app-chip-ink:#f5f5f5;
   --sm-app-btn-bg:#f5f5f5;--sm-app-btn-ink:#1c1c1c;
   --sm-app-round-bg:rgba(255,255,255,.06);--sm-app-round-line:rgba(255,255,255,.22);
-  --sm-today-bg:radial-gradient(circle at 78% 12%,rgba(201,154,104,.12),transparent 30%),radial-gradient(circle at 8% 88%,rgba(159,137,120,.08),transparent 32%),#171512;
-  --sm-today-top-bg:rgba(23,21,18,.92);
+  --sm-today-bg:radial-gradient(circle at 78% 12%,rgba(160,160,160,.06),transparent 30%),linear-gradient(180deg,#242424,#171717);
+  --sm-today-top-bg:rgba(23,23,23,.94);
   --sm-today-line:rgba(233,225,210,.12);
   --sm-today-ink:#f2eadc;--sm-today-h1:#f2eadc;--sm-today-card:rgba(38,33,26,.78);
   --sm-today-btn-bg:#f2eadc;--sm-today-btn-ink:#262019;
@@ -142,6 +142,62 @@ body.smr-theme-glass{
 #today .today-intro h1{color:var(--sm-today-h1)}
 #today .today-primary{background:var(--sm-today-btn-bg);color:var(--sm-today-btn-ink)}
 #today .today-recall-preview,#today .today-thread-card{background:var(--sm-today-card)}
+
+/* #8804: Glass paper is light; do not inherit light-on-dark body ink. */
+body.smr-theme-glass #reader .paper,
+body.smr-theme-glass #reader .paper-head h1,
+body.smr-theme-glass #reader #readerPageBody .verse:not(.verse-en),
+body.smr-theme-glass #reader #curlPage .verse:not(.verse-en),
+body.smr-theme-glass #reader #curlUnderPage .verse:not(.verse-en){
+  color:#29251f;
+}
+body.smr-theme-glass #reader #readerPageBody .vn,
+body.smr-theme-glass #reader #curlPage .vn,
+body.smr-theme-glass #reader #curlUnderPage .vn{color:#51473d}
+body.smr-theme-glass #reader .paper-head small,
+body.smr-theme-glass #reader .paper-footer{color:#51473d}
+
+/* #8804: Today dark/glass share typography, not the same colour surface. */
+body.smr-theme-dark{
+  --sm-today-card:rgba(37,37,37,.94);
+  --sm-today-label-ink:#d0d0d0;
+  --sm-today-copy-ink:#dedede;
+  --sm-today-dark-ink:#f1f1f1;
+}
+body.smr-theme-glass{
+  --sm-today-bg:radial-gradient(circle at 78% 12%,rgba(201,154,104,.18),transparent 30%),radial-gradient(circle at 8% 88%,rgba(159,137,120,.12),transparent 32%),#211912;
+  --sm-today-card:rgba(66,49,35,.72);
+  --sm-today-label-ink:#e1d1be;
+  --sm-today-copy-ink:#eaddcc;
+}
+body.smr-theme-dark #today .today-continue,
+body.smr-theme-glass #today .today-continue{
+  background:var(--sm-today-card);
+  border-color:var(--sm-today-line);
+}
+body.smr-theme-dark #today .today-continue-inner{background:linear-gradient(110deg,#28282b,#303030)}
+body.smr-theme-glass #today .today-continue-inner{background:linear-gradient(110deg,#29252b,#3b3029)}
+body:is(.smr-theme-dark,.smr-theme-glass) #today .today-panel-head h3,
+body:is(.smr-theme-dark,.smr-theme-glass) #today .today-recall-preview strong,
+body:is(.smr-theme-dark,.smr-theme-glass) #today .today-thread-card strong,
+body:is(.smr-theme-dark,.smr-theme-glass) #today .today-empty,
+body:is(.smr-theme-dark,.smr-theme-glass) #today .today-date-block span,
+body:is(.smr-theme-dark,.smr-theme-glass) #today .today-continue-copy small,
+body:is(.smr-theme-dark,.smr-theme-glass) #today .today-top button,
+body:is(.smr-theme-dark,.smr-theme-glass) #today .today-kicker,
+body:is(.smr-theme-dark,.smr-theme-glass) #today .today-section-label{
+  color:var(--sm-today-copy-ink);
+}
+body:is(.smr-theme-dark,.smr-theme-glass) #today .today-date-block b{color:var(--sm-today-copy-ink)}
+body:is(.smr-theme-dark,.smr-theme-glass) #today .today-panel-head>b{
+  background:var(--sm-today-btn-bg);
+  color:var(--sm-today-btn-ink);
+}
+body:is(.smr-theme-dark,.smr-theme-glass) #today .today-secondary{
+  background:var(--sm-today-card);
+  color:var(--sm-today-ink);
+  border-color:var(--sm-today-line);
+}
 
 
 /* Dark surfaces for the index and reading shell. The paper artwork stays a
