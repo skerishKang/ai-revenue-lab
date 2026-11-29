@@ -427,7 +427,7 @@ async def _engine_pc_files_call_dispatch(
                 if not old_text:
                     return _error(422, "oracle_mesh_file_edit_invalid"), {}
                 replace_all = payload.get("replace_all")
-                if replace_all is not None and not isinstance(replace_all, bool):
+                if not isinstance(replace_all, bool):
                     return _error(422, "oracle_mesh_file_edit_invalid"), {}
                 if job_operation is not None:
                     job_operation["edit"] = True
@@ -678,6 +678,7 @@ async def _engine_pc_files_call_verify(
         # else may add a field, and the operation itself is validated below.
         # A search names its query and which side of the file it looks at.
         extra_fields = {"write": {"content"}, "move": {"destination"},
+                        "edit": {"old_text", "new_text", "replace_all"},
                         "search": {"query", "search_mode"},
                         "read_chunk": ({"page", "page_count"} if (
                             "page" in payload or "page_count" in payload
