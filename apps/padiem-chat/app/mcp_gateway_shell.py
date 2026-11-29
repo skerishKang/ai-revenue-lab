@@ -16,7 +16,8 @@ import time
 from collections.abc import Mapping
 
 from padiem_ai_core.pc_device_identity import is_pc_device_id
-from padiem_ai_core.pc_tool_limits import MEMBER_LIMITS
+from padiem_ai_core.pc_gateway import PC_JOBS_RECENT_PAGE_SIZE
+from padiem_ai_core.pc_tool_limits import JOBS_RECENT_MAX_RESULTS_MEMBER, MEMBER_LIMITS, limits_for_admin
 from padiem_ai_core.pc_shell_selection import (
     PC_SHELL_DEFAULT_NAME,
     PC_SHELL_NAMES,
@@ -26,6 +27,10 @@ from padiem_ai_core.pc_shell_selection import (
     resolve_shell,
     resolve_user_helper_shell,
     system_launch_env_lines,
+)
+
+from .pc_jobs_cursor import (
+    CURSOR_CHARS, decode_recent_jobs_cursor, encode_recent_jobs_cursor, valid_admission_id,
 )
 
 PC_SHELL_TOOL_NAME = "pc_shell"
@@ -40,11 +45,7 @@ PC_SHELL_TOOL_NAMES = frozenset({
     PC_JOBS_RECENT_TOOL_NAME,
 })
 PC_JOBS_RECENT_DEFAULT_LIMIT = 10
-#: 회원 목록 상한. 관리자에게는 걸지 않는다(#34 — 관리자 상한 없음).
-PC_JOBS_RECENT_MAX_LIMIT = 20
-#: 한 번에 돌려주는 기술 상한 — 큐의 SELECT 상한과 같은 값이다. 관리자도 이
-#: 수를 넘겨 한 번에 읽지는 않는다(한 번의 D1 읽기 크기 보호).
-PC_JOBS_RECENT_HARD_LIMIT = 200
+PC_JOBS_RECENT_MAX_LIMIT = JOBS_RECENT_MAX_RESULTS_MEMBER
 #: Rows read before the receipt filter; the filter costs one lookup per row.
 _PC_JOBS_RECENT_SCAN_FACTOR = 2
 #: #7188 R4 ② — the tool's shell vocabulary is the shared table's
@@ -145,7 +146,10 @@ PC_SHELL_READ_PROPERTIES = {
 PC_JOBS_RECENT_PROPERTIES = {
     "device": dict(PC_SHELL_DEVICE_PROPERTY),
     "limit": {"type": "integer", "minimum": 1,
-              "description": "보여 줄 최근 작업 수입니다(기본 10). 회원은 20까지이며, 관리자는 요청한 수를 그대로 받습니다."},
+              "description": "한 번에 보여 줄 최근 작업 수입니다. 기본 10건이며 회원은 최대 "
+              f"{PC_JOBS_RECENT_MAX_LIMIT}건입니다."},
+    "cursor": {"type": "string", "minLength": CURSOR_CHARS, "maxLength": CURSOR_CHARS,
+               "description": "관리자는 이전 응답의 next_cursor를 전달해 다음 작업을 읽습니다."},
 }
 PC_SHELL_STOP_PROPERTIES = {
     "job_id": dict(PC_SHELL_READ_PROPERTIES["job_id"]),
@@ -376,15 +380,23 @@ def validate_pc_jobs_recent_arguments(arguments) -> bool:
     if device is not None and not isinstance(device, str):
         return False
     limit = arguments.get("limit", PC_JOBS_RECENT_DEFAULT_LIMIT)
-    # 여기서 상한을 거절하지 않는다: 관리자는 요청한 수를 그대로 받고(#34),
-    # 회원은 실행부에서 20으로 줄인다. 0·불리언·문자열·소수만 거절한다.
-    return type(limit) is int and limit >= 1
+    if type(limit) is not int or limit < 1:
+        return False
+    if "cursor" in arguments:
+        try:
+            decode_recent_jobs_cursor(arguments["cursor"])
+        except ValueError:
+            return False
+    return True
 
 
 def normalize_pc_jobs_recent_arguments(arguments: Mapping) -> dict:
     if not validate_pc_jobs_recent_arguments(arguments):
-        raise ValueError("Invalid MCP PC jobs arguments")
-    return {"limit": arguments.get("limit", PC_JOBS_RECENT_DEFAULT_LIMIT)}
+        raise ValueError("Invalid MCP recent PC jobs arguments")
+    return {
+        "limit": arguments.get("limit", PC_JOBS_RECENT_DEFAULT_LIMIT),
+        **({"cursor": arguments["cursor"]} if "cursor" in arguments else {}),
+    }
 
 
 def normalize_pc_shell_stop_arguments(arguments: Mapping) -> dict:
@@ -712,38 +724,62 @@ async def _pc_jobs_recent_admin(request, identity: Mapping) -> bool:
 
 
 async def execute_pc_jobs_recent(request, *, identity: Mapping, arguments: Mapping) -> dict:
-    """List this token's own recent PC command jobs on the selected PC (#40).
-
-    The queue returns the owner's newest command rows on the device; only rows
-    whose job receipt this MCP token holds are shown, so every listed job id is
-    one ``pc_shell_read`` would accept from the same caller. No output, command
-    text or nonce is returned: the caller reads output with ``pc_shell_read``.
-    """
+    """List only jobs this token can read on the selected device."""
     store = getattr(request.app.state, "history_store", None)
     mcp_store = getattr(request.app.state, "mcp_gateway_store", None)
     reader = getattr(store, "list_recent_pc_command_dispatches", None)
+    page_reader = getattr(store, "page_recent_pc_command_dispatches", None)
     owns = getattr(mcp_store, "owns_job_receipt", None)
     unavailable = {"status": "unavailable", "code": "pc_jobs_unavailable",
                    "answer": "PC 작업 목록을 확인하지 못했습니다."}
-    if not callable(reader) or not callable(owns):
+    if not callable(owns):
         return unavailable
-    limit = arguments.get("limit", PC_JOBS_RECENT_DEFAULT_LIMIT)
-    # 관리자만 20을 넘길 수 있다(#34). 상한 확인은 상한을 넘길 때만 부른다 —
-    # 보통 호출은 추가 조회 없이 지나간다.
-    if limit > PC_JOBS_RECENT_MAX_LIMIT and not await _pc_jobs_recent_admin(request, identity):
-        limit = PC_JOBS_RECENT_MAX_LIMIT
-    limit = min(limit, PC_JOBS_RECENT_HARD_LIMIT)
-    scan = min(PC_JOBS_RECENT_HARD_LIMIT, _PC_JOBS_RECENT_SCAN_FACTOR * limit)
+
+    grade_limit = limits_for_admin(await _pc_jobs_recent_admin(request, identity)).jobs_recent_max_results
+    paginating = grade_limit is None and callable(page_reader)
+    cursor = arguments.get("cursor")
+    before = None
+    if cursor is not None:
+        if grade_limit is not None:
+            return {"status": "denied", "code": "pc_jobs_cursor_admin_required",
+                    "answer": "최근 작업 이어 보기는 관리자 도구입니다."}
+        if not paginating:
+            return unavailable
+        try:
+            before = decode_recent_jobs_cursor(cursor, identity)
+        except ValueError:
+            return {"status": "denied", "code": "pc_jobs_cursor_invalid",
+                    "answer": "이 토큰과 기기에서 받은 다음 페이지 커서를 사용하세요."}
+    limit = min(arguments.get("limit", PC_JOBS_RECENT_DEFAULT_LIMIT),
+                PC_JOBS_RECENT_PAGE_SIZE if grade_limit is None else grade_limit)
+    scan = min(PC_JOBS_RECENT_PAGE_SIZE, _PC_JOBS_RECENT_SCAN_FACTOR * limit)
+    scope = {"user_id": identity["user_id"], "device_id": identity["device_id"]}
+    has_more = False
     try:
-        rows = await reader(user_id=identity["user_id"], device_id=identity["device_id"], limit=scan)
+        if paginating:
+            page = await page_reader(**scope, limit=scan, before=before)
+            if not isinstance(page, dict) or type(page.get("has_more")) is not bool:
+                return unavailable
+            rows = page.get("rows")
+            has_more = page["has_more"]
+        elif callable(reader):
+            rows = await reader(**scope, limit=scan)
+        else:
+            return unavailable
     except Exception:
         return unavailable
-    if not isinstance(rows, list):
+    if not isinstance(rows, list) or (paginating and (len(rows) > scan or (has_more and not rows))):
         return unavailable
+
     jobs = []
-    for row in rows:
-        if len(jobs) >= limit:
-            break
+    position = before
+    visited = 0
+    for visited, row in enumerate(rows, start=1):
+        if paginating:
+            admission_id = row.get("admission_id") if isinstance(row, Mapping) else None
+            if not valid_admission_id(admission_id) or (position is not None and admission_id >= position):
+                return unavailable
+            position = admission_id
         if not isinstance(row, Mapping) or not _valid_job_id(row.get("dispatch_id")):
             continue
         try:
@@ -761,11 +797,27 @@ async def execute_pc_jobs_recent(request, *, identity: Mapping, arguments: Mappi
             "created_at": row.get("created_at"),
             "expires_at": row.get("expires_at"),
         })
-    if not jobs:
-        answer = "이 기기에서 이 토큰이 시작한 최근 PC 작업이 없습니다."
-    else:
+        if len(jobs) >= limit:
+            break
+
+    next_cursor = None
+    if paginating and (visited < len(rows) or has_more):
+        try:
+            next_cursor = encode_recent_jobs_cursor(position, identity)
+        except ValueError:
+            return unavailable
+    if jobs:
         answer = f"이 토큰이 시작한 최근 PC 작업 {len(jobs)}건입니다. 출력은 pc_shell_read에 job_id를 넣어 읽습니다."
-    return {"status": "completed", "jobs": jobs, "answer": answer}
+    elif next_cursor is not None:
+        answer = "이 페이지에 이 토큰이 시작한 작업이 없습니다."
+    else:
+        answer = "이 기기에서 이 토큰이 시작한 최근 PC 작업이 없습니다."
+    if next_cursor is not None:
+        answer += " 이어 보려면 next_cursor를 다음 호출의 cursor에 넣으세요."
+    result = {"status": "completed", "jobs": jobs, "answer": answer}
+    if paginating:
+        result.update(next_cursor=next_cursor, eof=next_cursor is None)
+    return result
 
 
 async def _output_reference(request, *, identity, subject_id, dispatch, private, run):

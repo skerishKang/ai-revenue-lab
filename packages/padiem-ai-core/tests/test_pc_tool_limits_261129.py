@@ -23,6 +23,7 @@ def test_the_member_row_is_todays_value():
     assert (SEARCH_PAGE_SECONDS_MEMBER, SEARCH_SESSION_SECONDS_MEMBER) == (60, 600)
     assert MEMBER_LIMITS == PcToolLimits(20_000_000, 300_000, 2_000, 6_000_000, 60, 600, True)
     assert (MEMBER_LIMITS.shell_input_max_chars, MEMBER_LIMITS.shell_input_wait_ms) == (4000, 10000)
+    assert MEMBER_LIMITS.jobs_recent_max_results == 20
 
 
 def test_the_admin_row_has_no_bound_of_ours():
@@ -33,6 +34,7 @@ def test_the_admin_row_has_no_bound_of_ours():
     assert ADMIN_LIMITS.search_page_seconds is None
     assert ADMIN_LIMITS.search_session_seconds is None
     assert ADMIN_LIMITS.shell_input_max_chars is ADMIN_LIMITS.shell_input_wait_ms is None
+    assert ADMIN_LIMITS.jobs_recent_max_results is None
 
 
 def test_only_a_proven_true_reads_the_admin_row():

@@ -1,48 +1,85 @@
-"""#17 — a fresh Korean .ps1 written by the PC tool gets a UTF-8 BOM."""
+"""PC writes preserve the request bytes and verify the same bytes on disk."""
 from __future__ import annotations
 
 import base64
+import codecs
+import hashlib
+import json
+import shutil
+import subprocess
 
-from app.oracle_mesh_pc_write import _pc_write_command
+import pytest
 
-BOM_EXPR = "[byte[]](0xEF,0xBB,0xBF) + "
+from padiem_ai_core.pc_action_verification import verify_pc_action
+
+from app.oracle_mesh_engine_files import _file_write_content
+from app.oracle_mesh_pc_write import PC_WRITE_ACCOUNT_PREFIX, _pc_write_command
+
+POWERSHELL = shutil.which("powershell.exe")
+SCRIPT = "Write-Output '\ud55c\uae00 \ud14c\uc2a4\ud2b8'\r\n"
 
 
-def _write(target: str, text: str, *, append: bool = False) -> str:
-    return _pc_write_command(
-        op="write", root="C:/work", target=target, backup_dir="C:/work/.backup",
-        relative="run.ps1", content_b64=base64.b64encode(text.encode("utf-8")).decode("ascii"),
-        append=append,
+def _write(tmp_path, name, content, *, append=False):
+    root = str(tmp_path)
+    target = tmp_path / name
+    expected = {}
+    content_b64, append, error = _file_write_content(
+        {"op": "write", "content": content, "append": append}, expected,
     )
+    assert error is None
+    command = _pc_write_command(
+        op="write", root=root, target=str(target),
+        backup_dir=str(tmp_path / "backup"), relative=name,
+        content_b64=content_b64, append=append,
+    )
+    source = tmp_path / "write-request.ps1"
+    source.write_text(command, encoding="utf-8-sig")
+    result = subprocess.run(
+        [POWERSHELL, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(source)],
+        capture_output=True, check=True, timeout=20,
+    )
+    headers = [line[len(PC_WRITE_ACCOUNT_PREFIX):]
+               for line in result.stdout.decode("utf-8-sig").splitlines()
+               if line.startswith(PC_WRITE_ACCOUNT_PREFIX)]
+    assert len(headers) == 1
+    return json.loads(base64.b64decode(headers[0])), expected
 
 
-def test_a_korean_ps1_gets_the_bom_that_ps51_needs():
-    command = _write("C:/work/run.ps1", "Write-Output '한글 테스트'\n")
-    assert BOM_EXPR in command
+@pytest.mark.skipif(not POWERSHELL, reason="Windows PowerShell required")
+@pytest.mark.parametrize(("name", "content", "existing", "append"), [
+    ("script.ps1", SCRIPT, None, False),
+    ("script.ps1", "Write-Output 'ascii'\n", None, False),
+    ("notes.md", "\ud55c\uae00 \uba54\ubaa8\r\n", None, False),
+    ("script.ps1", "\ufeff" + SCRIPT, None, False),
+    ("script.ps1", SCRIPT, codecs.BOM_UTF8 + b"old\r\n", False),
+    ("script.ps1", SCRIPT, codecs.BOM_UTF8 + b"old\r\n", True),
+], ids=["new-script", "ascii-script", "markdown", "explicit-bom", "overwrite", "append"])
+def test_pc_write_matches_the_requested_bytes_and_readback(tmp_path, name, content, existing, append):
+    target = tmp_path / name
+    if existing is not None:
+        target.write_bytes(existing)
+    account, expected = _write(tmp_path, name, content, append=append)
+    assert account["ok"] is True, account["reason"]
+    requested = content.encode("utf-8")
+    intended = existing + requested if append else requested
+    assert target.read_bytes() == intended
+    assert account["bytes"] == len(intended)
+    assert account["verification"]["target_sha256"] == hashlib.sha256(intended).hexdigest()
+    verdict = verify_pc_action(
+        operation="write", path=name, extra={}, account=account, state="done",
+        termination="no_exit_code", exit_code=None, expected_content=expected,
+    )
+    assert verdict["status"] == "verified" and verdict["reason"] == "postconditions_match"
+    if existing is not None:
+        (backup,) = (tmp_path / "backup").iterdir()
+        assert backup.read_bytes() == existing
 
 
-def test_an_ascii_ps1_is_written_exactly_as_before():
-    assert BOM_EXPR not in _write("C:/work/run.ps1", "Write-Output 'ascii'\n")
-
-
-def test_a_korean_text_file_is_not_touched():
-    assert BOM_EXPR not in _write("C:/work/notes.txt", "한글 메모\n")
-
-
-def test_append_never_inserts_a_bom_in_the_middle_of_a_file():
-    assert BOM_EXPR not in _write("C:/work/run.ps1", "이어 쓰기\n", append=True)
-
-
-def test_content_that_already_has_a_bom_is_left_alone():
-    text = "\ufeffWrite-Output '한글'\n"
-    assert BOM_EXPR not in _write("C:/work/run.ps1", text)
-
-
-def test_the_account_line_says_the_bom_was_added():
-    command = _write("C:/work/run.ps1", "Write-Output '한글 테스트'\n")
-    assert "PowerShell 5.1 호환을 위해 UTF-8 BOM을 붙였습니다." in command
-    assert "$account['bom_note']" in command
-
-
-def test_no_bom_note_when_no_bom_was_added():
-    assert "$account['bom_note']" not in _write("C:/work/run.ps1", "Write-Output 'ascii'\n")
+def test_write_command_carries_only_the_utf8_bytes_supplied_by_the_caller():
+    payload = base64.b64encode(SCRIPT.encode("utf-8")).decode("ascii")
+    command = _pc_write_command(
+        op="write", root="C:/fixture", target="C:/fixture/script.ps1",
+        backup_dir="C:/fixture/backup", relative="script.ps1", content_b64=payload,
+    )
+    assert f"$payload = [Convert]::FromBase64String('{payload}')" in command
+    assert "bom_note" not in command

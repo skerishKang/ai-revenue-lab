@@ -1,0 +1,26 @@
+"""Product limits shared by applications. Pass the server's verified grade decision."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from . import pc_tool_limits
+
+
+@dataclass(frozen=True)
+class TierLimits:
+    custom_answer_chars: int | None
+    custom_model_count: int | None
+    custom_request_seconds: float | None
+
+
+MEMBER_LIMITS = TierLimits(custom_answer_chars=200_000, custom_model_count=500, custom_request_seconds=120.0)
+ADMIN_LIMITS = TierLimits(custom_answer_chars=None, custom_model_count=None, custom_request_seconds=None)
+
+
+def for_pc_limits(verified: pc_tool_limits.PcToolLimits) -> TierLimits:
+    """Project the existing verified row. An unknown row keeps member limits."""
+    return ADMIN_LIMITS if verified is pc_tool_limits.ADMIN_LIMITS else MEMBER_LIMITS
+
+
+def limits_for_admin(is_admin: bool) -> TierLimits:
+    return for_pc_limits(pc_tool_limits.limits_for_admin(is_admin))
