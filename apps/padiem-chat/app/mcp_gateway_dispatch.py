@@ -50,6 +50,43 @@ def refusal_code(exc) -> str | None:
     return None
 
 
+#: The argument refusals a caller can fix by naming different arguments. They
+#: reach the caller as "인자 오류(code)", not as an unknown PC result (#41).
+_PC_ARGUMENT_ERROR_CODES = frozenset({
+    "pc_file_arguments_invalid",
+    "pc_chunk_arguments_invalid",
+    "pc_list_depth_invalid",
+    "pc_list_offset_invalid",
+    "pc_files_search_invalid",
+})
+
+
+def refusal_exception(exc) -> str | None:
+    """The refusing side's exception class, when the cause names one.
+
+    The cause is the bounded ``"<Class>: <code>: <text>"`` string built at the
+    HTTP boundary. Only the first identifier-shaped token is read back, so no
+    argument value, path or token can become an event field.
+    """
+    first = str(getattr(exc, "cause", None) or "").split(": ", 1)[0].strip()
+    return first if re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,63}", first) else None
+
+
+def _engine_refusal_fields(exc, reason) -> dict:
+    """#41 — a refusal raised before any dispatch is a known stage.
+
+    The stage, the refusing class and — for an argument mistake — an argument
+    answer. No message text, argument value, path or token is ever carried.
+    """
+    fields: dict[str, str] = {"stage": "mcp_gateway_engine_refusal"}
+    exception = refusal_exception(exc)
+    if exception is not None:
+        fields["exception"] = exception
+    if reason in _PC_ARGUMENT_ERROR_CODES:
+        fields["answer"] = "인자 오류(" + reason + ")"
+    return fields
+
+
 def _log_operation(audit, status, *, outcome=None):
     """Use the existing request event stream with a closed metadata projection."""
     event = {"event": "mcp_operation", "status": status,
@@ -57,6 +94,8 @@ def _log_operation(audit, status, *, outcome=None):
     for key, value in (("tool", audit["tool_name"]), ("approval_id", audit.get("approval_id")),
                        ("run_id", (outcome or {}).get("run_id")),
                        ("code", (outcome or {}).get("code")),
+                       ("stage", (outcome or {}).get("stage")),
+                       ("exception", (outcome or {}).get("exception")),
                        ("deny_reason", (outcome or {}).get("deny_reason"))):
         if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_.:-]{1,96}", value):
             event[key] = value
@@ -191,6 +230,8 @@ async def dispatch_mcp_tool(request, principal, tool_name, arguments, *, approva
                    "answer": exc.user_message,
                    "code": reason or exc.code,
                    "deny_reason": reason or exc.code}
+        if refused_by_engine:
+            outcome.update(_engine_refusal_fields(exc, reason))
         if tool_name == "pc_shell_input":
             # A wrapped transport error can contain the one-shot value in its
             # message or cause. Never project either into the result or audit.

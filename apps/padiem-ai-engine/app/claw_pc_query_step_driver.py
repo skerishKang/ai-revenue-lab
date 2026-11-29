@@ -680,7 +680,10 @@ _PC_STEP_ARGUMENT_KEYS: dict[str, set[str]] = {
     # A listing may name an optional depth (1..3): its absence is the same
     # depth-1 page it always was, and the value is re-validated by the route.
     "list": {"path", "depth", "offset"},
-    "read": {"path"},
+    # #41: a text read may name a byte range (offset with length). Its absence
+    # is the whole-file read this lane always had, and an absent range stays
+    # off the signed wire, so a plain read is byte-identical to before.
+    "read": {"path", "offset", "length"},
     "delete": {"path"},
     # mode is optional: absent mode is the whole-file write this lane always
     # had, and "append" names the one other spelling.
@@ -694,7 +697,34 @@ _PC_STEP_ARGUMENT_KEYS: dict[str, set[str]] = {
 }
 
 
-def _validate_pc_step_arguments(op: str, arguments) -> tuple[str, dict[str, str]]:
+#: #41 — the two keys that make one byte range; both or neither.
+_PC_READ_RANGE_KEYS = frozenset({"offset", "length"})
+
+
+def _pc_read_range_arguments(arguments, *, limits) -> dict[str, int]:
+    """#41 — one byte range of one text file, bounded by the caller grade.
+
+    The bound is the table's read bound (#9053): a member keeps today's value
+    and an administrator has none (``read_max_bytes`` is ``None``). A length a
+    receiving side refuses on its own is that side's error, reported as it is.
+    """
+    offset, length = arguments.get("offset"), arguments.get("length")
+    if type(offset) is not int or isinstance(offset, bool) or offset < 0:
+        raise ToolHandlerError(
+            "pc_file_arguments_invalid", "A read offset is an integer from 0",
+        )
+    if type(length) is not int or isinstance(length, bool) or length < 1:
+        raise ToolHandlerError(
+            "pc_file_arguments_invalid", "A read length is an integer of 1 or more",
+        )
+    if limits is not None and limits.read_max_bytes is not None and length > limits.read_max_bytes:
+        raise ToolHandlerError(
+            "pc_file_arguments_invalid", "A read length exceeds the read bound",
+        )
+    return {"offset": offset, "length": length}
+
+
+def _validate_pc_step_arguments(op: str, arguments, *, limits=MEMBER_LIMITS) -> tuple[str, dict[str, str]]:
     """The path plus whatever else this operation has to name.
 
     A write carries bytes, a move carries where the file lands, a delete carries
@@ -723,9 +753,20 @@ def _validate_pc_step_arguments(op: str, arguments) -> tuple[str, dict[str, str]
         # it was. Only the append spelling travels as its own field.
         if set(arguments) == allowed - {"mode"}:
             arguments = {**arguments, "mode": "overwrite"}
-    if not isinstance(arguments, Mapping) or allowed is None or set(arguments) != allowed:
+    if not isinstance(arguments, Mapping) or allowed is None:
         raise ToolHandlerError(
             "pc_file_arguments_invalid", "A relative path is required",
+        )
+    named = set(arguments)
+    # #41: a read without a range names only its path; half a range is refused
+    # here rather than sent as a call the receiving side cannot page.
+    if named != allowed and not (op == "read" and named == allowed - _PC_READ_RANGE_KEYS):
+        raise ToolHandlerError(
+            "pc_file_arguments_invalid", "A relative path is required",
+        )
+    if op == "read" and named != allowed and named & _PC_READ_RANGE_KEYS:
+        raise ToolHandlerError(
+            "pc_file_arguments_invalid", "offset and length require a bounded pair",
         )
     if op == "list" and (type(arguments.get("depth")) is not int
             or isinstance(arguments.get("depth"), bool) or not 1 <= arguments["depth"] <= 3):
@@ -743,6 +784,8 @@ def _validate_pc_step_arguments(op: str, arguments) -> tuple[str, dict[str, str]
         )
     path = _validate_pc_file_arguments({"path": arguments.get("path")})
     extra: dict[str, object] = {}
+    if op == "read" and "offset" in named:
+        extra.update(_pc_read_range_arguments(arguments, limits=limits))
     if op == "write":
         content = arguments.get("content")
         if not isinstance(content, str):
@@ -1154,6 +1197,9 @@ def _make_pc_file_handler(*, tool_id: str, op: str, service, request_factory, se
         # A move or a write is only identical when its destination or bytes match,
         # so those are folded into the digest and never sent again as data.
         identity = path
+        if "offset" in extra:
+            # #41: two ranges of one file are two calls, not one repeated step.
+            identity = identity + "\n%d\n%d" % (extra["offset"], extra["length"])
         if "destination" in extra:
             identity = path + "\n" + extra["destination"]
         if "content" in extra:
