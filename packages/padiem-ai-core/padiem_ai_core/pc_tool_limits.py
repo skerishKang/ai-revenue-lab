@@ -1,0 +1,65 @@
+"""One table for the connector's own read and image bounds, by caller grade.
+
+The connector's product bounds live here instead of being copied into Chat, the
+Engine and the PC agent. The rule (owner decision 2026-11-29) is the same as the
+model lane: an administrator has no bound of ours, and the limits that remain
+are the receiving side's (the MCP app, the provider, the PC transport). A
+receiving side that refuses is reported as its own error, never softened here.
+
+Rows:
+
+* ``ADMIN_LIMITS`` — verified global model admin only: no read bound, no image
+  bound. The original bytes are delivered; nothing is downscaled or re-encoded.
+* ``MEMBER_LIMITS`` — Free, Plus, Pro and Max keep today's numbers. An unknown
+  or unreadable grade is this row, never the admin row.
+
+Nothing else on the connector path (wait windows, dispatch TTL, rate, token
+count, local output) is part of this table.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+#: One read answer's bound for a member (20 MB). A larger file pages through
+#: the range reader instead of one answer.
+READ_MAX_BYTES_MEMBER = 20_000_000
+#: One delivered image's wire bound for a member: 300 KB, long edge 2000 px.
+IMAGE_BYTE_CAP_MEMBER = 300_000
+IMAGE_LONG_EDGE_MEMBER = 2_000
+
+
+@dataclass(frozen=True)
+class PcToolLimits:
+    """One caller grade's connector bounds; ``None`` means "no bound of ours"."""
+
+    read_max_bytes: int | None
+    image_byte_cap: int | None
+    image_long_edge: int | None
+
+    @property
+    def reads_unbounded(self) -> bool:
+        return self.read_max_bytes is None
+
+    @property
+    def images_unbounded(self) -> bool:
+        return self.image_byte_cap is None and self.image_long_edge is None
+
+
+#: Free / Plus / Pro / Max — unchanged by the 2026-11-29 decision.
+MEMBER_LIMITS = PcToolLimits(
+    read_max_bytes=READ_MAX_BYTES_MEMBER,
+    image_byte_cap=IMAGE_BYTE_CAP_MEMBER,
+    image_long_edge=IMAGE_LONG_EDGE_MEMBER,
+)
+
+#: The verified administrator lane: the receiving side sets the limit.
+ADMIN_LIMITS = PcToolLimits(
+    read_max_bytes=None,
+    image_byte_cap=None,
+    image_long_edge=None,
+)
+
+
+def limits_for_admin(is_admin: bool) -> PcToolLimits:
+    """The one grade decision: only a proven ``True`` reads the admin row."""
+    return ADMIN_LIMITS if is_admin is True else MEMBER_LIMITS

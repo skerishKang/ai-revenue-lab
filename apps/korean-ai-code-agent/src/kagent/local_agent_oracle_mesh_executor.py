@@ -395,6 +395,10 @@ class OracleMeshDispatch:
     #: #5015: server-computed read bound. Only the poll response may set it;
     #: a missing value keeps the shared 6 MB read envelope for older servers.
     max_bytes: int | None = None
+    #: 2026-11-29: the server's administrator lane asks for the whole file and
+    #: names no product bound. Only the poll response may set it, and never
+    #: beside ``max_bytes``: an older server keeps the historical envelope.
+    read_unbounded: bool = False
     #: #6460 step 2: the typed value, delivered once by the poll that
     #: claimed this dispatch. Kept off every persisted record here.
     desktop_text: str | None = None
@@ -1082,6 +1086,10 @@ class OracleMeshExecutor:
                         "chat channel returned an unbounded read limit", leg=leg,
                     )
                 max_bytes = supplied
+        unbounded = dispatch.get("read_unbounded", False)
+        if (type(unbounded) is not bool or (unbounded and kind != "read")
+                or (unbounded and max_bytes is not None)):
+            raise OracleMeshChannelRefused("invalid read bound dispatch", leg=leg)
         desktop_text = None
         if kind == "desktop":
             supplied_text = dispatch.get("desktop_text")
@@ -1140,6 +1148,7 @@ class OracleMeshExecutor:
             desktop_text=desktop_text,
             session_input_text=session_input_text,
             max_bytes=max_bytes,
+            read_unbounded=unbounded,
             granted_root=granted_root,
             background=background,
             owner_ref=owner_ref,
@@ -1184,9 +1193,9 @@ class OracleMeshExecutor:
         # one byte of an outside file crosses the relay. A server that names
         # no root keeps the read exactly as it was before this guard.
         read_bound = dispatch.max_bytes
-        if read_bound is None:
+        if read_bound is None and not dispatch.read_unbounded:
             read_bound = MAX_READ_BYTES
-        if MAX_READ_BYTES_ENVELOPE is not None:
+        if read_bound is not None and MAX_READ_BYTES_ENVELOPE is not None:
             read_bound = max(1, min(read_bound, MAX_READ_BYTES_ENVELOPE))
         guard_started = time.monotonic()
         raw: bytes | None = None
@@ -1200,7 +1209,7 @@ class OracleMeshExecutor:
                 )
             if self._command_port is not None:
                 refused = False
-                if self._read_single_roundtrip:
+                if self._read_single_roundtrip and read_bound is not None:
                     raw, refused = self._read_in_one_roundtrip(
                         dispatch, read_bound, guard_started,
                     )
@@ -1283,7 +1292,7 @@ class OracleMeshExecutor:
             raw = bytes(body)
             self._trace_read(dispatch, "read_ok", started,
                              path="download", bytes=len(raw))
-        if len(raw) > read_bound:
+        if read_bound is not None and len(raw) > read_bound:
             # Oversize is refused, never truncated.
             self._trace_read(dispatch, "read_too_large", started,
                              error="staged_oversize")
@@ -2442,9 +2451,10 @@ try {@@ARGUMENTS_SOURCE@@
                 isinstance(exit_code, bool) or not isinstance(exit_code, int)
             ):
                 raise ValueError("pending exit code is not an integer")
-            if dispatch.kind == "read" and len(body) > (
-                dispatch.max_bytes or MAX_READ_BYTES
-            ):
+            read_bound = dispatch.max_bytes
+            if read_bound is None and not dispatch.read_unbounded:
+                read_bound = MAX_READ_BYTES
+            if dispatch.kind == "read" and read_bound is not None and len(body) > read_bound:
                 raise ValueError("pending read body exceeds the requested amount")
             note = meta.get("note", "")
             if not isinstance(note, str):

@@ -8,6 +8,12 @@ from starlette.responses import JSONResponse
 from .history import HistoryForbidden
 from .oracle_mesh_http import _error, _response
 from .oracle_mesh_pc_paths import _PC_FILES_SAFE_REF
+from padiem_ai_core.pc_tool_limits import (
+    IMAGE_BYTE_CAP_MEMBER,
+    IMAGE_LONG_EDGE_MEMBER,
+    MEMBER_LIMITS,
+    PcToolLimits,
+)
 
 
 async def _engine_pc_public_output(history_store: Any, *, payload: dict, uid: str,
@@ -95,11 +101,13 @@ async def _engine_pc_output_call(history_store: Any, *, payload: dict, uid: str,
 
 
 PC_IMAGE_ENVELOPE_PREFIX = "PADIEM_IMAGE_CONTENT:"
-PC_IMAGE_LONG_EDGE_MAX = 2000
-PC_IMAGE_BYTE_CAP = 300_000
+PC_IMAGE_LONG_EDGE_MAX = IMAGE_LONG_EDGE_MEMBER
+PC_IMAGE_BYTE_CAP = IMAGE_BYTE_CAP_MEMBER
 
 
-def _pc_image_projection(output: str) -> tuple[str, dict[str, str] | None]:
+def _pc_image_projection(
+    output: str, limits: PcToolLimits | None = None,
+) -> tuple[str, dict[str, str] | None]:
     """#7447: one image envelope becomes a bounded note + one MCP image block.
 
     This handler is where the MCP/file lanes read a stored PC read result, so
@@ -119,6 +127,15 @@ def _pc_image_projection(output: str) -> tuple[str, dict[str, str] | None]:
         return output, None
     note = (f"이미지 파일을 읽었습니다: {mime}, {len(raw):,}바이트. "
             "(축소 없이 원본 그대로)")
+    limits = MEMBER_LIMITS if limits is None else limits
+    if limits.images_unbounded:
+        # The administrator lane has no image bound of ours (owner decision
+        # 2026-11-29): the original bytes travel as-is, with no downscale and
+        # no re-encode. A receiving side that refuses reports its own error.
+        return (note, {"type": "image", "mimeType": mime,
+                       "data": base64.b64encode(raw).decode("ascii"),
+                       "resized": False, "original_size": None, "result_size": None,
+                       "original_bytes": len(raw), "result_bytes": len(raw)})
     try:
         import io
         from PIL import Image
@@ -126,19 +143,19 @@ def _pc_image_projection(output: str) -> tuple[str, dict[str, str] | None]:
         image = Image.open(io.BytesIO(raw))
         source_size = image.size
         long_edge = max(image.size)
-        if long_edge > PC_IMAGE_LONG_EDGE_MAX:
-            ratio = PC_IMAGE_LONG_EDGE_MAX / long_edge
+        if long_edge > limits.image_long_edge:
+            ratio = limits.image_long_edge / long_edge
             image = image.resize(
                 (max(1, round(image.size[0] * ratio)),
                  max(1, round(image.size[1] * ratio))))
-            note_extra = f" 긴 변 {long_edge}px를 {PC_IMAGE_LONG_EDGE_MAX}px로 축소."
+            note_extra = f" 긴 변 {long_edge}px를 {limits.image_long_edge}px로 축소."
         else:
             note_extra = ""
         fmt = "PNG" if mime == "image/png" else (
             "JPEG" if mime == "image/jpeg" else "PNG")
         buf = io.BytesIO()
         image.save(buf, format=fmt)
-        if len(buf.getvalue()) > PC_IMAGE_BYTE_CAP:
+        if len(buf.getvalue()) > limits.image_byte_cap:
             converted = image.convert("RGB")
             for quality, edge in ((80, None), (50, 1280), (35, 800)):
                 buf = io.BytesIO()
@@ -149,13 +166,13 @@ def _pc_image_projection(output: str) -> tuple[str, dict[str, str] | None]:
                                         max(1, round(step.size[1] * ratio))))
                 step.save(buf, format="JPEG", quality=quality)
                 fmt = "JPEG"
-                if len(buf.getvalue()) <= PC_IMAGE_BYTE_CAP:
+                if len(buf.getvalue()) <= limits.image_byte_cap:
                     break
             image = step
             note_extra = f" 용량 상한에 맞춰 JPEG({quality})로 재부호화.{note_extra}"
         out_mime = {"PNG": "image/png", "JPEG": "image/jpeg"}[fmt]
         data = buf.getvalue()
-        if len(data) > PC_IMAGE_BYTE_CAP:
+        if len(data) > limits.image_byte_cap:
             # Three compression passes are not a proof of a bound. Fail closed.
             return ("이미지 크기 제한을 초과하여 그림을 보내지 못했습니다.",
                     {"type": "error", "code": "pc_image_size_limit_exceeded",
@@ -171,10 +188,10 @@ def _pc_image_projection(output: str) -> tuple[str, dict[str, str] | None]:
     except Exception:
         # Pillow unavailable or an undecodable frame: the projection still
         # carries what the PC actually read, with no downscale claim — but an
-        # original above PC_IMAGE_BYTE_CAP never ships unscaled. Without
+        # original above limits.image_byte_cap never ships unscaled. Without
         # Pillow there is no way to meet the cap, so the caller gets the
         # bounded text only (CTO decision 2026-11-13, #7447 follow-up).
-        if len(raw) > PC_IMAGE_BYTE_CAP:
+        if len(raw) > limits.image_byte_cap:
             return ("이미지 크기 제한을 초과하여 그림을 보내지 못했습니다.",
                     {"type": "error", "code": "pc_image_size_limit_exceeded",
                      "resized": False, "original_size": None, "result_size": None,

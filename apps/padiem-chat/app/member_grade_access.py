@@ -17,6 +17,21 @@ def _known_grade(access):
     return None
 
 
+async def verified_pc_tool_limits(request, user_id):
+    """The one connector-grade decision: proven admin, else the member row.
+
+    An unreadable or unknown authority is never the admin row (owner decision
+    2026-11-29). The read/image bounds themselves live in one table.
+    """
+    from padiem_ai_core.pc_tool_limits import limits_for_admin
+
+    try:
+        admin = await is_model_admin(request, user_id)
+    except Exception:
+        admin = False
+    return limits_for_admin(admin is True)
+
+
 async def verified_member_grade(request, user_id, access=None):
     # Reuse the authenticated account's existing server-side member record.
     # Missing/unreadable membership evidence never grants a paid tier.

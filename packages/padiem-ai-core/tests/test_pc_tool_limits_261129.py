@@ -1,0 +1,31 @@
+"""The one connector limit table (owner decision 2026-11-29)."""
+from __future__ import annotations
+
+from padiem_ai_core.pc_tool_limits import (
+    ADMIN_LIMITS,
+    IMAGE_BYTE_CAP_MEMBER,
+    IMAGE_LONG_EDGE_MEMBER,
+    MEMBER_LIMITS,
+    READ_MAX_BYTES_MEMBER,
+    PcToolLimits,
+    limits_for_admin,
+)
+
+
+def test_the_member_row_is_todays_value():
+    assert (READ_MAX_BYTES_MEMBER, IMAGE_BYTE_CAP_MEMBER, IMAGE_LONG_EDGE_MEMBER) == (
+        20_000_000, 300_000, 2_000,
+    )
+    assert MEMBER_LIMITS == PcToolLimits(20_000_000, 300_000, 2_000)
+
+
+def test_the_admin_row_has_no_bound_of_ours():
+    assert ADMIN_LIMITS == PcToolLimits(None, None, None)
+    assert ADMIN_LIMITS.reads_unbounded
+    assert ADMIN_LIMITS.images_unbounded
+
+
+def test_only_a_proven_true_reads_the_admin_row():
+    assert limits_for_admin(True) is ADMIN_LIMITS
+    for value in (False, None, 1, "yes"):
+        assert limits_for_admin(value) is MEMBER_LIMITS
