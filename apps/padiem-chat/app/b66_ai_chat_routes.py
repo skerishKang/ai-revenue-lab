@@ -58,7 +58,7 @@ from .b66_dialogue_routes import b66_dialogue_store, persist_b66_turn
 from .b66_durable_turn_attempt import attempt_request_digest
 from .byok_client import (
     CustomProviderError,
-    complete_owner_custom,
+    complete_request_custom,
     resolve_owner_custom_credential,
 )
 from .byok_credentials import CustomProviderSelectionError
@@ -534,8 +534,8 @@ async def b66_ai_chat(request: Request) -> JSONResponse:
                 ) is True,
             )
             try:
-                result = await complete_owner_custom(
-                    request.app.state,
+                result = await complete_request_custom(
+                    request,
                     uid=uid,
                     selection=custom,
                     messages=model_messages,
