@@ -301,6 +301,11 @@ def _command_header(dispatch: dict[str, Any], wire: dict[str, Any]) -> list[str]
                 else "확인되지 않음"
             )
         )
+    if wire.get("output_encoding_lossy") is True:
+        # The PC printed bytes that are not UTF-8; the replacement marks show
+        # where they were. The original byte count is kept on the record.
+        lines.append("출력 인코딩: UTF-8이 아니어서 깨진 바이트를 대체 문자(�)로 바꿔 표시 (원본 "
+                     + str(wire.get("output_original_bytes")) + "바이트)")
     return lines
 
 

@@ -21,6 +21,7 @@ from .local_agent_user_helper_guards import (
 from .pc_correlation import run_hash as _pc_run_hash
 from . import local_agent_mesh_command_phases as phases, local_agent_mesh_stall_watch as stall
 from .pairing_tag_recarry import PAIRING_TAG_RECARRY_SECONDS, mark_carried, should_carry
+from .local_agent_result_payload import result_payload
 
 import base64
 import hashlib
@@ -2601,24 +2602,12 @@ try {@@ARGUMENTS_SOURCE@@
         """
         if dispatch.kind == "desktop":
             return self._submit_desktop(dispatch, outcome)
-        try:
-            text = outcome.body.decode("utf-8") if outcome.body else ""
-        except UnicodeDecodeError:
-            # Not submittable on the UTF-8 wire, but still a real outcome:
-            # preserve it instead of dropping it on the floor.
+        payload = result_payload(dispatch, outcome)
+        if payload is None:
+            # A read's bytes are never altered: keep them, quarantined as before.
             self._pending = (dispatch, outcome)
             self._persist_pending()
             return self._quarantine_pending(reason="result_not_utf8")
-        payload = {
-            "dispatch_id": dispatch.dispatch_id,
-            "nonce": dispatch.nonce,
-            "node_ref": dispatch.node_ref,
-            "termination": outcome.termination,
-            "exit_code": outcome.exit_code,
-            "content_utf8": text,
-            "content_sha256": hashlib.sha256(outcome.body).hexdigest(),
-            "content_bytes": len(outcome.body),
-        }
         self._pending = (dispatch, outcome)
         # A persistence failure is reported, never hidden: the bytes stay in
         # memory and are still submitted, but the operator must be able to see
