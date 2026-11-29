@@ -258,6 +258,6 @@ def test_the_scan_stops_at_two_thousand_entries():
             recursive=True, filter_term="absent"))
         assert parsed["items"] == []
         assert parsed["scan_truncated"] is True
-        assert parsed["has_more"] is False
+        assert parsed["has_more"] is True  # Scan stopped before the full answer.
     finally:
         shutil.rmtree(root, ignore_errors=True)

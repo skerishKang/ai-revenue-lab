@@ -176,6 +176,8 @@ def pc_search_command(
     parsed_roots = pc_search_roots(roots)
     if parsed_roots is None:
         raise ValueError("approved roots are not usable")
+    if any(path.startswith("//") or path.startswith(chr(92)*2) for _, path in parsed_roots):
+        raise ValueError("UNC search is not admitted")
     # #7973/#7974: labels, paths and the query are base64 of their UTF-8 bytes
     # so the command text stays ASCII and a Korean console code page cannot
     # change what the PC receives. The scope check above is unchanged.

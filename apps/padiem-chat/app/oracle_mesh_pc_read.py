@@ -89,6 +89,8 @@ def _pc_files_command(*, op: str, root: str, relative: str,
         raise ValueError("a deep walk is one bounded answer, not a page")
     if recursive and offset != 0:
         raise ValueError("a recursive search is one bounded answer, not a page")
+    if filter_term is not None and (root.startswith("//") or root.startswith(chr(92)*2)):
+        raise ValueError("UNC search is not admitted")
     if recursive and (not isinstance(filter_term, str) or not filter_term):
         # The walk matches this fragment on the PC; without it the caller is
         # asking for an unbounded listing, which stays a depth-1 feature.
@@ -187,7 +189,7 @@ def _pc_files_command(*, op: str, root: str, relative: str,
             "    if($stop){ break };"
             "    foreach($i in @(Get-ChildItem -LiteralPath $f.dir -Force"
             " -ErrorAction SilentlyContinue)){"
-            "      if(($i.Attributes -band $skip) -ne 0){continue};",
+            "      if(($i.Attributes -band $skip) -ne 0){continue};"
             "      $scanned++;"
             "      if($scanned -gt $scan){ $flags.scan=$true; $stop=$true; break };"
             "      $rel=if($f.rel){ $f.rel + [char]92 + $i.Name } else { $i.Name };"
@@ -211,7 +213,7 @@ def _pc_files_command(*, op: str, root: str, relative: str,
             "  $frontier=$next"
             "};"
             "$s=@($rows | Sort-Object -Property @{Expression={$_.relative_path}});"
-            "@{offset=0; total=$s.Count; has_more=$flags.truncated;"
+            "@{offset=0; total=$s.Count; has_more=($flags.truncated -or $flags.scan);"
             " truncated=$flags.truncated; scan_truncated=$flags.scan;"
             " recursive=$true; items=$s}"
             " | ConvertTo-Json -Compress -Depth 3"
@@ -294,7 +296,8 @@ def _pc_files_command(*, op: str, root: str, relative: str,
     return (
         guard
         + scan
-        + "$s=@($p | Where-Object {($_.Attributes -band 1030) -eq 0} | Sort-Object -Property @{Expression={-not $_.PSIsContainer}}, Name);"
+        + ("$p=@($p | Where-Object {($_.Attributes -band 1030) -eq 0});" if filter_term is not None else "")
+        + "$s=@($p | Sort-Object -Property @{Expression={-not $_.PSIsContainer}}, Name);"
         "$n=$s.Count;"
         "$pg=@($s | Select-Object -Skip " + str(offset) + " -First " + str(page_size)
         + " | Select-Object Name, Length, "
