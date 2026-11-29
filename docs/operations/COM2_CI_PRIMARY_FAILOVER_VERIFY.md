@@ -99,7 +99,7 @@ verbatim as the record of that stage; it is not the current structure.
 Transition evidence, measured at the time and recorded in issue #5338 (see its closing comment
 `…issuecomment-6300737309`; those figures are the 2026-10-20 measurement, not a current one):
 
-- The required policy run moved from COM2 to GitHub-hosted: of 130 `COM2 PR Auto Sandbox` runs
+- The required policy run moved from COM2 to GitHub-hosted: of 130 `PR Full Policy Check (after Policy Guard)` runs
   after the switch, 122 ran hosted and 8 on COM2; last COM2 execution `39420735190` at
   2026-10-20T12:14:18Z, first hosted `39420970367` at 2026-10-20T12:16:08Z.
 - Automatic COM2 browser-canary fan-out dropped to zero: 3 days before the switch, 226 PR policy

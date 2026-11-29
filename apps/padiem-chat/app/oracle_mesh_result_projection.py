@@ -591,6 +591,15 @@ async def _oracle_mesh_read_result_verify(
             return _invalid_body("result", "exit_code_missing"), {}
     elif isinstance(wire.get("exit_code"), bool) or not isinstance(wire.get("exit_code"), int):
         return _invalid_body("result", "exit_code_type"), {}
+    if isinstance(wire.get("exit_code"), int) and not isinstance(wire.get("exit_code"), bool):
+        # Windows consoles report the exit status as an unsigned 32-bit DWORD
+        # (GetExitCodeProcess), so `exit -1` arrives as 4294967295. Everything
+        # downstream — the summary line, the stored row, the audit and the MCP
+        # tool response — shows a signed 32-bit code, so normalize once here
+        # instead of at every reader.
+        code = wire["exit_code"]
+        if (1 << 31) <= code < (1 << 32):
+            wire = {**wire, "exit_code": code - (1 << 32)}
     if wire.get("content_bytes") == 0 and wire.get("content_sha256") == "":
         # Legacy empty-read shape: canonicalize before verification and
         # pinning so a 0-byte outcome is delivered instead of stranding.

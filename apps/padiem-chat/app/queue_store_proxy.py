@@ -63,6 +63,7 @@ QUEUE_USER_AGENT = "PadiemChat-Queue/1.0"
 #: conversation, and both stay with this Worker.
 QUEUE_DISPATCH_METHODS = frozenset({
     "get_pc_output_dispatch_for_owner",
+    "list_recent_pc_command_dispatches",
     "get_oracle_mesh_dispatch_pin",
     "get_oracle_mesh_run_correlation",
     "get_oracle_mesh_run_command",

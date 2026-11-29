@@ -4,6 +4,8 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import logging
+import time
 from datetime import datetime, timezone
 from typing import Any
 from starlette.requests import Request
@@ -23,7 +25,31 @@ from .oracle_mesh_pc_read import _pc_files_command
 from .oracle_mesh_engine_output import _engine_pc_public_output, _engine_pc_job_response, _engine_pc_output_call, PC_IMAGE_ENVELOPE_PREFIX, _pc_image_projection
 
 
-async def _engine_pc_files_call(request: Request, *, product: str) -> JSONResponse:
+logger = logging.getLogger(__name__)
+
+
+def _log_pc_files_identity(metrics: dict, started: float) -> None:
+    """One line per engine-pc-files call: who, which device, which tool, how long.
+
+    #21 follow-up: a load spike had to be traced by hand. This carries only a
+    short account prefix, a short device prefix, the tool/step name and the
+    elapsed milliseconds — no token, no path, no content.
+    """
+    uid = metrics.get("uid")
+    device = metrics.get("device_id")
+    tool = metrics.get("tool") or metrics.get("mode") or "-"
+    ms = max(0, int(round((time.monotonic() - started) * 1000)))
+    logger.info(
+        "engine-pc-files account=%s device=%s tool=%s ms=%d",
+        (uid[:6] if isinstance(uid, str) else "-") or "-",
+        (device[:6] if isinstance(device, str) else "-") or "-",
+        tool, ms,
+    )
+
+
+async def _engine_pc_files_call(
+    request: Request, *, product: str, metrics: dict | None = None,
+) -> JSONResponse:
     """One signed Engine call for the PC file context/dispatch/status/result."""
     resp, bundle = await _engine_pc_files_call_verify(request, product=product)
     if resp is not None:
@@ -42,6 +68,13 @@ async def _engine_pc_files_call(request: Request, *, product: str) -> JSONRespon
     target = bundle["target"]
     roots = bundle["roots"]
     device_id = bundle["device_id"]
+    if metrics is not None:
+        metrics.update({
+            "uid": uid,
+            "device_id": device_id,
+            "mode": mode,
+            "tool": payload.get("op") if isinstance(payload, dict) else None,
+        })
 
     if mode in ("context", "dispatch") and scope_claim is not None:
         scope_pinner = getattr(history_store, "pin_pc_run_scope", None)
@@ -96,8 +129,13 @@ async def _engine_pc_files_call(request: Request, *, product: str) -> JSONRespon
     # only: no result_summary is ever passed, so a step in flight cannot be
     # mistaken for the run's answer, and the guarded write leaves a completed
     # run untouched. A lost projection must not fail the step that is running.
+    # #21: a dispatch on a run already at running needs no second status write.
+    # A status poll always projects running, so the running step is never lost
+    # even when the dispatch leg already wrote it.
+    already_running = isinstance(run_row, dict) and run_row.get("status") == "running"
+    skip_running = already_running and mode == "dispatch"
     mark_running = getattr(history_store, "update_claw_run_status", None)
-    if callable(mark_running):
+    if callable(mark_running) and not skip_running:
         try:
             await mark_running(uid, payload["run_id"], "running")
         except Exception:
@@ -219,9 +257,14 @@ async def _engine_pc_files_call(request: Request, *, product: str) -> JSONRespon
         output = content.decode("utf-8")
     except UnicodeDecodeError:
         return _error(503, "oracle_mesh_original_unavailable")
+    # One grade decision for this owner (owner decision 2026-11-29): an
+    # administrator's picture travels as the original bytes, with no downscale
+    # and no re-encode; every other caller keeps the member image caps.
+    from .member_grade_access import verified_pc_tool_limits
+    tool_limits = await verified_pc_tool_limits(request, uid)
     image_block = None
     if kind == "read" and output.startswith(PC_IMAGE_ENVELOPE_PREFIX):
-        output, image_block = _pc_image_projection(output)
+        output, image_block = _pc_image_projection(output, limits=tool_limits)
     output_ref = None
     if len(output) > 4096 or requested_mode == "job_output":
         public_output, output_error = await _engine_pc_public_output(
@@ -248,6 +291,7 @@ async def _engine_pc_files_call(request: Request, *, product: str) -> JSONRespon
                 "output_ref": output_ref, "termination": termination, "exit_code": exit_code,
                 **({"operation": dispatch["job_operation"]} if isinstance(dispatch.get("job_operation"), dict) else {}),
                 **({"_pc_image": image_block} if image_block else {}),
+                **({"read_unbounded": True} if tool_limits.reads_unbounded else {}),
             }})
         output = public_output["output"]
     # #7447/#7473: only a projected image read answers with the note as
@@ -276,6 +320,7 @@ async def _engine_pc_files_call(request: Request, *, product: str) -> JSONRespon
             "content_bytes": content_bytes,
             "output": output,
             **({"_pc_image": image_block} if image_block else {}),
+            **({"read_unbounded": True} if tool_limits.reads_unbounded else {}),
             **({"output_ref": output_ref} if output_ref else {}),
             "termination": termination,
             "exit_code": exit_code,
@@ -496,6 +541,7 @@ async def _engine_pc_files_call_dispatch(
             command = pc_search_command(
                 roots=search_roots, query=query, mode=search_mode,
                 limit=PC_SEARCH_MAX_LIMIT,
+                registered_share_roots=share_roots_of(search_roots),
             )
             return await dispatch_oracle_mesh_command_intent(
                 request, command=share_command_prefix(search_roots) + command,
@@ -783,9 +829,19 @@ async def _engine_pc_files_call_verify(
 
 
 async def oracle_mesh_engine_claw_files_call(request: Request) -> JSONResponse:
-    return await _engine_pc_files_call(request, product="claw")
+    metrics: dict = {}
+    started = time.monotonic()
+    try:
+        return await _engine_pc_files_call(request, product="claw", metrics=metrics)
+    finally:
+        _log_pc_files_identity(metrics, started)
 
 
 @chat_pc_dispatch_ttl
 async def oracle_mesh_engine_chat_files_call(request: Request) -> JSONResponse:
-    return await _engine_pc_files_call(request, product="chat")
+    metrics: dict = {}
+    started = time.monotonic()
+    try:
+        return await _engine_pc_files_call(request, product="chat", metrics=metrics)
+    finally:
+        _log_pc_files_identity(metrics, started)

@@ -10,6 +10,7 @@ import asyncio
 import base64
 import hashlib
 import json
+import logging
 import re
 import time
 from collections.abc import Mapping
@@ -30,10 +31,20 @@ PC_SHELL_START_TOOL_NAME = "pc_shell_start"
 PC_SHELL_READ_TOOL_NAME = "pc_shell_read"
 PC_SHELL_STOP_TOOL_NAME = "pc_shell_stop"
 PC_SHELL_INPUT_TOOL_NAME = "pc_shell_input"
+PC_JOBS_RECENT_TOOL_NAME = "pc_jobs_recent"
 PC_SHELL_TOOL_NAMES = frozenset({
     PC_SHELL_TOOL_NAME, PC_SHELL_START_TOOL_NAME,
     PC_SHELL_READ_TOOL_NAME, PC_SHELL_STOP_TOOL_NAME, PC_SHELL_INPUT_TOOL_NAME,
+    PC_JOBS_RECENT_TOOL_NAME,
 })
+PC_JOBS_RECENT_DEFAULT_LIMIT = 10
+#: 회원 목록 상한. 관리자에게는 걸지 않는다(#34 — 관리자 상한 없음).
+PC_JOBS_RECENT_MAX_LIMIT = 20
+#: 한 번에 돌려주는 기술 상한 — 큐의 SELECT 상한과 같은 값이다. 관리자도 이
+#: 수를 넘겨 한 번에 읽지는 않는다(한 번의 D1 읽기 크기 보호).
+PC_JOBS_RECENT_HARD_LIMIT = 200
+#: Rows read before the receipt filter; the filter costs one lookup per row.
+_PC_JOBS_RECENT_SCAN_FACTOR = 2
 #: #7188 R4 ② — the tool's shell vocabulary is the shared table's
 #: (``padiem_ai_core.pc_shell_selection``); the name stays for the schema and
 #: the existing imports.
@@ -50,11 +61,35 @@ PC_SHELL_READ_MAX_BYTES = 65_536
 PC_SHELL_POLL_SECONDS = 0.5
 _DISPATCH_ID = re.compile(r"dsp_[0-9a-f]{32}\Z")
 _OUTPUT_HANDLE = re.compile(r"[0-9a-f]{64}\Z")
+_LOGGER = logging.getLogger("padiem_chat.request")
+
+
+def _exception_name(exc) -> str:
+    """One closed token naming the exception class, never its message."""
+    name = exc.__class__.__name__
+    return name if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", name) else "Exception"
+
+
+def _log_store_failure(status: str, exc, started: float) -> None:
+    """One line for a swallowed store/reader exception, in the dispatch style.
+
+    The class name and elapsed time only: never the exception message, file
+    content or any token-bearing value.
+    """
+    _LOGGER.warning(json.dumps(
+        {"event": "mcp_operation", "status": status, "stage": "mcp_gateway_shell",
+         "exception": _exception_name(exc),
+         "elapsed_ms": int((time.monotonic() - started) * 1000)},
+        separators=(",", ":")))
 _NOW = time.monotonic
 
+PC_DEVICE_DESCRIPTION = (
+    "대상 PC입니다. pc_devices가 알려 준 표시 이름이나 id6를 씁니다. 비우면 연결의 기본 PC를 씁니다. "
+    "다른 PC는 SSH가 아니라 이 device 인자로 고릅니다. 목록은 pc_devices."
+)
 PC_SHELL_DEVICE_PROPERTY = {
     "type": "string", "maxLength": 128,
-    "description": "대상 PC입니다. pc_devices가 알려 준 표시 이름이나 id6를 씁니다. 비우면 연결의 기본 PC를 씁니다.",
+    "description": PC_DEVICE_DESCRIPTION,
 }
 PC_SHELL_MODES = ("system", "user")
 PC_SHELL_MODE_PROPERTY = {
@@ -97,6 +132,11 @@ PC_SHELL_READ_PROPERTIES = {
     "length": {"type": "integer", "minimum": 1, "maximum": PC_SHELL_READ_MAX_BYTES,
                "description": "읽을 최대 바이트입니다."},
     "device": dict(PC_SHELL_DEVICE_PROPERTY),
+}
+PC_JOBS_RECENT_PROPERTIES = {
+    "device": dict(PC_SHELL_DEVICE_PROPERTY),
+    "limit": {"type": "integer", "minimum": 1,
+              "description": "보여 줄 최근 작업 수입니다(기본 10). 회원은 20까지이며, 관리자는 요청한 수를 그대로 받습니다."},
 }
 PC_SHELL_STOP_PROPERTIES = {
     "job_id": dict(PC_SHELL_READ_PROPERTIES["job_id"]),
@@ -228,6 +268,8 @@ def validate_shell_tool_arguments(tool_name: str, arguments, *, user_mode_enable
         return validate_pc_shell_read_arguments(arguments, session_enabled=session_enabled)
     if tool_name == PC_SHELL_STOP_TOOL_NAME:
         return validate_pc_shell_stop_arguments(arguments, session_enabled=session_enabled)
+    if tool_name == PC_JOBS_RECENT_TOOL_NAME:
+        return validate_pc_jobs_recent_arguments(arguments)
     if tool_name == PC_SHELL_INPUT_TOOL_NAME:
         from .mcp_gateway_session import validate_pc_session_input_arguments
         return session_enabled is not False and validate_pc_session_input_arguments(arguments)
@@ -271,6 +313,24 @@ def normalize_pc_shell_read_arguments(arguments: Mapping) -> dict:
             "offset": arguments.get("offset", 0),
             "length": arguments.get("length", PC_SHELL_READ_DEFAULT_BYTES),
             **{k: arguments[k] for k in ("wait_ms", "status_only") if k in arguments}}
+
+
+def validate_pc_jobs_recent_arguments(arguments) -> bool:
+    if not isinstance(arguments, Mapping) or not set(arguments) <= set(PC_JOBS_RECENT_PROPERTIES):
+        return False
+    device = arguments.get("device")
+    if device is not None and not isinstance(device, str):
+        return False
+    limit = arguments.get("limit", PC_JOBS_RECENT_DEFAULT_LIMIT)
+    # 여기서 상한을 거절하지 않는다: 관리자는 요청한 수를 그대로 받고(#34),
+    # 회원은 실행부에서 20으로 줄인다. 0·불리언·문자열·소수만 거절한다.
+    return type(limit) is int and limit >= 1
+
+
+def normalize_pc_jobs_recent_arguments(arguments: Mapping) -> dict:
+    if not validate_pc_jobs_recent_arguments(arguments):
+        raise ValueError("Invalid MCP PC jobs arguments")
+    return {"limit": arguments.get("limit", PC_JOBS_RECENT_DEFAULT_LIMIT)}
 
 
 def normalize_pc_shell_stop_arguments(arguments: Mapping) -> dict:
@@ -429,6 +489,7 @@ async def _read_original(request, *, uid, dispatch, run_row):
     reader = getattr(store, "read_oracle_mesh_original", None)
     if not callable(reader):
         return None
+    started = time.monotonic()
     try:
         conversation_id = validate_conversation_id(run_row.get("conversation_id"))
         if not conversation_id:
@@ -439,7 +500,8 @@ async def _read_original(request, *, uid, dispatch, run_row):
         )
         stored = await reader(user_id=uid, dispatch_id=dispatch["dispatch_id"],
                               conversation_id=conversation_id, message_id=message_id)
-    except Exception:
+    except Exception as exc:
+        _log_store_failure("pc_output_unavailable", exc, started)
         return None
     if not isinstance(stored, tuple) or len(stored) != 2:
         return None
@@ -504,6 +566,81 @@ def _status(dispatch: Mapping) -> str:
     return "failed"
 
 
+def _recent_status(row: Mapping) -> str:
+    if row.get("state") == "pending" and row.get("expired") is True and row.get("claimed") is not True:
+        return "expired"
+    return _status(row)
+
+
+async def _pc_jobs_recent_admin(request, identity: Mapping) -> bool:
+    """관리자면 회원 상한(20)을 걸지 않는다(#34). 확인 실패는 회원으로 본다."""
+    uid = identity.get("user_id")
+    if not isinstance(uid, str) or not uid:
+        return False
+    try:
+        from .platform_admin_authority import platform_authority_for
+        return await platform_authority_for(request).is_global_model_admin(user_id=uid) is True
+    except Exception:
+        return False
+
+
+async def execute_pc_jobs_recent(request, *, identity: Mapping, arguments: Mapping) -> dict:
+    """List this token's own recent PC command jobs on the selected PC (#40).
+
+    The queue returns the owner's newest command rows on the device; only rows
+    whose job receipt this MCP token holds are shown, so every listed job id is
+    one ``pc_shell_read`` would accept from the same caller. No output, command
+    text or nonce is returned: the caller reads output with ``pc_shell_read``.
+    """
+    store = getattr(request.app.state, "history_store", None)
+    mcp_store = getattr(request.app.state, "mcp_gateway_store", None)
+    reader = getattr(store, "list_recent_pc_command_dispatches", None)
+    owns = getattr(mcp_store, "owns_job_receipt", None)
+    unavailable = {"status": "unavailable", "code": "pc_jobs_unavailable",
+                   "answer": "PC 작업 목록을 확인하지 못했습니다."}
+    if not callable(reader) or not callable(owns):
+        return unavailable
+    limit = arguments.get("limit", PC_JOBS_RECENT_DEFAULT_LIMIT)
+    # 관리자만 20을 넘길 수 있다(#34). 상한 확인은 상한을 넘길 때만 부른다 —
+    # 보통 호출은 추가 조회 없이 지나간다.
+    if limit > PC_JOBS_RECENT_MAX_LIMIT and not await _pc_jobs_recent_admin(request, identity):
+        limit = PC_JOBS_RECENT_MAX_LIMIT
+    limit = min(limit, PC_JOBS_RECENT_HARD_LIMIT)
+    scan = min(PC_JOBS_RECENT_HARD_LIMIT, _PC_JOBS_RECENT_SCAN_FACTOR * limit)
+    try:
+        rows = await reader(user_id=identity["user_id"], device_id=identity["device_id"], limit=scan)
+    except Exception:
+        return unavailable
+    if not isinstance(rows, list):
+        return unavailable
+    jobs = []
+    for row in rows:
+        if len(jobs) >= limit:
+            break
+        if not isinstance(row, Mapping) or not _valid_job_id(row.get("dispatch_id")):
+            continue
+        try:
+            owned = await owns(identity=dict(identity), job_id=row["dispatch_id"])
+        except Exception:
+            return unavailable
+        if owned is not True:
+            continue
+        jobs.append({
+            "job_id": row["dispatch_id"],
+            "status": _recent_status(row),
+            "exit_code": row.get("exit_code"),
+            "has_output": row.get("has_output") is True,
+            "result_bytes": row.get("result_bytes"),
+            "created_at": row.get("created_at"),
+            "expires_at": row.get("expires_at"),
+        })
+    if not jobs:
+        answer = "이 기기에서 이 토큰이 시작한 최근 PC 작업이 없습니다."
+    else:
+        answer = f"이 토큰이 시작한 최근 PC 작업 {len(jobs)}건입니다. 출력은 pc_shell_read에 job_id를 넣어 읽습니다."
+    return {"status": "completed", "jobs": jobs, "answer": answer}
+
+
 async def _output_reference(request, *, identity, subject_id, dispatch, private, run):
     uid = identity["user_id"]
     run_id = dispatch.get("run_id")
@@ -517,13 +654,15 @@ async def _output_reference(request, *, identity, subject_id, dispatch, private,
     writer = getattr(store, "store_pc_output", None)
     if not callable(writer):
         return None
+    started = time.monotonic()
     try:
         ref = await writer(
             user_id=uid, subject_id=subject_id, run_id=run_id,
             device_id=private["device_id"], dispatch_id=dispatch["dispatch_id"],
             source="mcp_shell", content=output,
         )
-    except Exception:
+    except Exception as exc:
+        _log_store_failure("pc_output_unavailable", exc, started)
         return None
     if (not isinstance(ref, dict) or not _OUTPUT_HANDLE.fullmatch(str(ref.get("handle", "")))
             or type(ref.get("size")) is not int or ref["size"] < 0):
