@@ -30,4 +30,8 @@ jobs:
         run: |
           python -m unittest discover -s .github/tests -p test_tier_limit_guard.py
           PYTHONPATH=packages/padiem-ai-core python -m unittest discover -s packages/padiem-ai-core/tests -p test_tier_limits.py
+          # The merge ref can advance after the pull request event was created.
+          if ! git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
+            git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          fi
           python .github/scripts/tier_limit_guard.py --base "$BASE_SHA"
