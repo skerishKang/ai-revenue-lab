@@ -5,10 +5,16 @@
 (function () {
   'use strict';
   const BOOT_TIMEOUT_MS = 15000;
+  // The theme mirror is synchronous, so the first boot frame uses the same
+  // palette as the persisted library before IndexedDB hydration completes.
+  try{
+    const theme=localStorage.getItem('bookai.bootTheme.v1');
+    if(['light','sepia','dark','glass'].includes(theme))document.body.classList.add('smr-theme-'+theme);
+  }catch(_){}
   const gate=document.createElement('div');
   gate.id='bookai-startup';
   gate.setAttribute('role','status');
-  gate.style.cssText='position:fixed;inset:0;z-index:99999;display:grid;place-content:center;gap:14px;background:var(--sm-library-bg);color:#f7f2ea;font:16px system-ui;text-align:center;padding:24px';
+  gate.style.cssText='position:fixed;inset:0;z-index:99999;display:grid;place-content:center;gap:14px;background:var(--sm-library-bg);color:var(--sm-app-ink,#f7f2ea);font:16px system-ui;text-align:center;padding:24px';
   gate.textContent='책과 기록을 열고 있습니다.';
   const progress=document.createElement('span');
   progress.className='bookai-startup-progress';

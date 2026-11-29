@@ -118,3 +118,59 @@
   .bookai-feedback-dialog { width:calc(100% - 16px);padding:20px; }
   .bookai-feedback-actions .bookai-feedback-send { width:100%; }
 }
+
+/* #8804 CTO: modal text must never inherit glass reader-paper light ink. */
+body:is(.smr-theme-dark,.smr-theme-glass) .bookai-feedback-dialog{
+  background:#26211a;
+  border-color:rgba(233,225,210,.24);
+  color:#f2eadc;
+}
+body:is(.smr-theme-dark,.smr-theme-glass) .bookai-feedback-dialog label,
+body:is(.smr-theme-dark,.smr-theme-glass) .bookai-feedback-dialog textarea,
+body:is(.smr-theme-dark,.smr-theme-glass) .bookai-feedback-dialog .bookai-feedback-close,
+body:is(.smr-theme-dark,.smr-theme-glass) .bookai-feedback-dialog .bookai-feedback-done p,
+body:is(.smr-theme-dark,.smr-theme-glass) .bookai-feedback-dialog .bookai-feedback-text,
+body:is(.smr-theme-dark,.smr-theme-glass) .bookai-feedback-dialog .bookai-feedback-screen-label small,
+body:is(.smr-theme-dark,.smr-theme-glass) .bookai-feedback-dialog .bookai-feedback-status{
+  color:#f2eadc;
+}
+body:is(.smr-theme-dark,.smr-theme-glass) .bookai-feedback-dialog textarea{
+  background:#211c16;
+  border-color:rgba(233,225,210,.28);
+}
+body:is(.smr-theme-dark,.smr-theme-glass) .bookai-feedback-dialog textarea::placeholder{color:#d4c8b9}
+body:is(.smr-theme-dark,.smr-theme-glass) .bookai-feedback-dialog .bookai-feedback-send,
+body:is(.smr-theme-dark,.smr-theme-glass) .bookai-feedback-dialog .bookai-feedback-primary{
+  background:#f2eadc;
+  color:#211c16;
+  border-color:#f2eadc;
+}
+body:is(.smr-theme-dark,.smr-theme-glass) .bookai-feedback-dialog .bookai-feedback-status.error{
+  color:#ffb8ab;
+}
+.bookai-feedback-status.error::before{content:none}
+.bookai-feedback-screen-label .bookai-feedback-screen-text{grid-column:2;grid-row:1}
+.bookai-feedback-screen-label small{grid-column:2;grid-row:2;display:block}
+
+.bookai-feedback-dialog label.bookai-feedback-screen-label{
+  display:grid;grid-template-columns:16px minmax(0,1fr);gap:4px 8px;
+}
+body:is(.smr-theme-dark,.smr-theme-glass) .bookai-feedback-dialog .bookai-feedback-screen-text{color:#f2eadc}
+
+/* Dark themes keep disabled labels readable; default button styling is unchanged. */
+body:is(.smr-theme-dark,.smr-theme-glass) .bookai-feedback-dialog .bookai-feedback-actions .bookai-feedback-send{
+  background:#f2eadc;color:#211c16;border-color:transparent;
+}
+body:is(.smr-theme-dark,.smr-theme-glass) .bookai-feedback-dialog .bookai-feedback-send:disabled{
+  opacity:1;cursor:not-allowed;
+}
+
+/* #9108 matrix: paper palettes need ink darker than the legacy muted token. */
+body:not(.smr-theme-light):not(.smr-theme-sepia):not(.smr-theme-dark):not(.smr-theme-glass) .bookai-feedback-screen-label small,
+body:not(.smr-theme-light):not(.smr-theme-sepia):not(.smr-theme-dark):not(.smr-theme-glass) #bookaiFeedbackAgain{
+  color:#554b40;
+}
+body.smr-theme-sepia .bookai-feedback-screen-label small,
+body.smr-theme-sepia #bookaiFeedbackAgain,
+body.smr-theme-sepia #bookaiFeedbackBody::placeholder{color:#594638}
+body.smr-theme-sepia #bookaiFeedbackStatus.error{color:#853a2c}

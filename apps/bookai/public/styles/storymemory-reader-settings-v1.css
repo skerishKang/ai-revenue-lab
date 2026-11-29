@@ -177,3 +177,26 @@ body.smr-en-together #reader #readerPageBody .verse-en{
   color:var(--muted,#655c52);font:600 14px var(--sans);
   text-decoration:underline;text-underline-offset:3px;cursor:pointer;
 }
+
+/* #8804: glass error copy is on the light reader paper; use dark ink there. */
+body.smr-theme-glass #reader .sm-content-failure{
+  background:#faf7f2;color:#29251f;border-radius:12px;
+}
+body.smr-theme-glass #reader .sm-content-failure strong{color:#29251f}
+body.smr-theme-glass #reader .sm-content-failure p,
+body.smr-theme-glass #reader .sm-content-failure-library{color:#51473d}
+body.smr-theme-glass #reader .sm-content-failure-retry{
+  background:#29251f;color:#faf7f2;
+}
+body.smr-theme-dark #reader .sm-content-failure strong{color:#f2eadc}
+body.smr-theme-dark #reader .sm-content-failure p,
+body.smr-theme-dark #reader .sm-content-failure-library{color:#d8cbb6}
+body.smr-theme-dark #reader .sm-content-failure-retry{
+  background:#f2eadc;color:#211c16;
+}
+
+/* #9108 normal-paper and sepia load-failure description and navigation contrast. */
+body:not(.smr-theme-light):not(.smr-theme-sepia):not(.smr-theme-dark):not(.smr-theme-glass) #reader .sm-content-failure p,
+body:not(.smr-theme-light):not(.smr-theme-sepia):not(.smr-theme-dark):not(.smr-theme-glass) #reader .sm-content-failure-library{color:#554b40}
+body.smr-theme-sepia #reader .sm-content-failure p,
+body.smr-theme-sepia #reader .sm-content-failure-library{color:#594638}

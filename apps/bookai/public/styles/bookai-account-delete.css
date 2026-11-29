@@ -36,3 +36,22 @@
 
 /* #8804: 북AI 창에서는 언어 선택칸을 숨긴다(공용 부품). */
 .bookai-delete-dialog .bookai-delete-language { display:none; }
+
+/* #8804: the account-delete and feedback dialogs share an opaque dark surface. */
+body:is(.smr-theme-dark,.smr-theme-glass) .bookai-delete-dialog{
+  background:#26211a;color:#f2eadc;border-color:rgba(233,225,210,.24);
+}
+body:is(.smr-theme-dark,.smr-theme-glass) .bookai-delete-dialog .bookai-delete-actions button:not(#bookaiDeleteSubmit){
+  background:#211c16;color:#f2eadc;border-color:rgba(233,225,210,.3);
+}
+body:is(.smr-theme-dark,.smr-theme-glass) .bookai-delete-dialog #bookaiDeleteStatus.error{color:#ffb8ab}
+
+body:is(.smr-theme-dark,.smr-theme-glass) .bookai-delete-dialog .bookai-delete-actions button:disabled{
+  opacity:1;cursor:not-allowed;
+}
+
+/* Pending action text still meets 4.5:1; pending state is conveyed by label and disabled property. */
+.bookai-delete-dialog .bookai-delete-actions button:disabled{opacity:1;cursor:not-allowed}
+body:not(.smr-theme-dark):not(.smr-theme-glass) .bookai-delete-dialog #bookaiDeleteCancel:disabled{
+  background:#fff;color:#42372c;
+}
