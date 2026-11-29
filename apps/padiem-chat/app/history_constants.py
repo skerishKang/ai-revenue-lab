@@ -156,6 +156,7 @@ def _require_product_scope(value: object) -> str:
 PC_SCOPE_NOTICE_LABELS = {
     "files_list": "목록만 조회합니다. 파일 내용은 읽지 않습니다.",
     "files": "요청한 파일의 목록과 내용을 확인합니다.",
+    "files_edit": "요청하신 파일의 지정된 글자를 편집합니다. 변경 전 원본을 백업합니다.",
     "files_write": "요청한 파일을 만들거나 바꾸고, 옮기거나 지웁니다. 바뀌기 전 내용은 백업합니다.",
     "query_drives": "드라이브 목록만 조회합니다.",
     "files_search": "요청한 폴더의 하위 폴더까지 파일 이름을 찾습니다. 파일 내용은 읽지 않습니다.",
