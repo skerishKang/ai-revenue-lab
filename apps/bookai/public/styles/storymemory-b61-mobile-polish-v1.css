@@ -198,6 +198,91 @@ body:is(.smr-theme-dark,.smr-theme-glass) #today .today-secondary{
   color:var(--sm-today-ink);
   border-color:var(--sm-today-line);
 }
+/* #8804 CTO third pass: saved-device chip and reading journal use theme surfaces. */
+body:is(.smr-theme-dark,.smr-theme-glass) #today .today-cloud-button{
+  background:var(--sm-today-card);
+  border-color:var(--sm-today-line);
+  color:var(--sm-today-ink);
+}
+body:is(.smr-theme-dark,.smr-theme-glass) #today .today-cloud-button span,
+body:is(.smr-theme-dark,.smr-theme-glass) #today .today-cloud-button b{
+  color:var(--sm-today-ink);
+}
+body:is(.smr-theme-dark,.smr-theme-glass) #today .today-thread,
+body:is(.smr-theme-dark,.smr-theme-glass) #today .sm-journal-shell{
+  color:var(--sm-today-ink);
+  border-color:var(--sm-today-line);
+}
+body:is(.smr-theme-dark,.smr-theme-glass) #today .sm-journal-search,
+body:is(.smr-theme-dark,.smr-theme-glass) #today .sm-journal-book,
+body:is(.smr-theme-dark,.smr-theme-glass) #today .sm-journal-chip:not(.is-active),
+body:is(.smr-theme-dark,.smr-theme-glass) #today .sm-journal-clear,
+body:is(.smr-theme-dark,.smr-theme-glass) #today .sm-journal-empty,
+body:is(.smr-theme-dark,.smr-theme-glass) #today .sm-activity-card,
+body:is(.smr-theme-dark,.smr-theme-glass) #today .today-thread-card.sm-exact-thread{
+  background:var(--sm-today-card);
+  border-color:var(--sm-today-line);
+  color:var(--sm-today-ink);
+}
+body:is(.smr-theme-dark,.smr-theme-glass) #today .sm-journal-search::placeholder{
+  color:var(--sm-today-copy-ink);
+}
+body:is(.smr-theme-dark,.smr-theme-glass) #today .sm-journal-summary b,
+body:is(.smr-theme-dark,.smr-theme-glass) #today .sm-journal-day-head b,
+body:is(.smr-theme-dark,.smr-theme-glass) #today .sm-activity-main strong,
+body:is(.smr-theme-dark,.smr-theme-glass) #today .sm-thread-main strong,
+body:is(.smr-theme-dark,.smr-theme-glass) #today .today-thread-card strong{
+  color:var(--sm-today-ink);
+}
+body:is(.smr-theme-dark,.smr-theme-glass) #today .sm-activity-icon,
+body:is(.smr-theme-dark,.smr-theme-glass) #today .today-thread-card b{
+  background:var(--sm-today-card);
+  color:var(--sm-today-ink);
+  border-color:var(--sm-today-line);
+}
+body:is(.smr-theme-dark,.smr-theme-glass) #today .sm-journal-chip.is-active{
+  background:var(--sm-today-btn-bg);
+  color:var(--sm-today-btn-ink);
+  border-color:var(--sm-today-line);
+}
+
+/* #8804 automatic contrast: sepia surfaces were newly themed by this PR.
+   Keep warm paper while ensuring text contrast is no worse than main. */
+body.smr-theme-sepia #library .kicker,
+body.smr-theme-sepia #libNote,
+body.smr-theme-sepia #libProgressText,
+body.smr-theme-sepia #libraryReadingSummary,
+body.smr-theme-sepia #library .book-reading-state .brs-top b{
+  color:#423126;
+}
+body.smr-theme-sepia #todayEntryCount{color:#241b14}
+body.smr-theme-sepia #library .cover-copy.cover-iliad small,
+body.smr-theme-sepia #library .cover-copy.cover-iliad .motif span,
+body.smr-theme-sepia #library .cover-copy.cover-odyssey small,
+body.smr-theme-sepia #library .cover-copy.cover-crime small,
+body.smr-theme-sepia #library .cover-copy.cover-pride small,
+body.smr-theme-sepia #library .cover-copy.cover-personal small,
+body.smr-theme-sepia #library .cover-copy.cover-aeneid small,
+body.smr-theme-sepia #library .cover-copy.cover-metamorphoses small,
+body.smr-theme-sepia #library .cover-copy.cover-paradise-lost small,
+body.smr-theme-sepia #library .cover-copy.cover-divine-comedy small{
+  color:#fff;
+}
+body.smr-theme-sepia #library .cover-copy.cover-pride small:last-of-type{
+  background:rgba(0,0,0,.32);
+}
+body.smr-theme-sepia #today .today-kicker,
+body.smr-theme-sepia #today #todayDateLabel,
+body.smr-theme-sepia #today .today-thread .today-section-label{
+  color:#594634;
+}
+body.smr-theme-sepia #reader #readerPageBody .sm-source-short,
+body.smr-theme-sepia #reader #readerPageBody .sm-source-more,
+body.smr-theme-sepia #reader #readerPageBody .sm-source-full,
+body.smr-theme-sepia #reader #readerPageBody .sm-source-full b,
+body.smr-theme-sepia #reader #bibleSearchInput::placeholder{
+  color:#574330;
+}
 
 
 /* Dark surfaces for the index and reading shell. The paper artwork stays a
