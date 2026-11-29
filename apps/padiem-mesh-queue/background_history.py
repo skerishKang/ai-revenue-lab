@@ -3,7 +3,9 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 import json
-import re
+
+from padiem_ai_core.pc_chunk_result import valid_chunk_selectors
+from padiem_ai_core.pc_action_verification import FILE_MUTATION_OPERATIONS, valid_mutation_job
 
 from app.history import (
     D1HistoryStore, HistoryError, ORACLE_MESH_CLAIM_LEASE_SECONDS,
@@ -18,25 +20,34 @@ def _operation_json(operation):
     if not isinstance(operation, dict):
         raise HistoryError("invalid background operation")
     op = operation.get("op")
+    if op == "browser_act":
+        if set(operation) != {"op", "action"} or operation.get("action") not in ("click", "type"):
+            raise HistoryError("invalid browser job operation")
+        return json.dumps(operation, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
+    if isinstance(op, str) and op in FILE_MUTATION_OPERATIONS:
+        if not valid_mutation_job(operation):
+            raise HistoryError("invalid file mutation metadata")
+        return json.dumps(operation, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
     fields = {
         "read": {"op", "path"}, "list": {"op", "path"},
-        "delete": {"op", "path"}, "move": {"op", "path", "destination"},
-        "write": {"op", "path", "expected_bytes", "expected_sha256"},
+        "read_chunk": {"op", "path", "selectors"}, "search": {"op", "path", "search_query"},
         "session": {"op"},
     }
+    if op == "list" and "search_query" in operation:
+        fields["list"].add("search_query")
     if not isinstance(op, str) or op not in fields or set(operation) != fields[op]:
         raise HistoryError("invalid background operation")
-    path_keys = () if op == "session" else (("path", "destination") if op == "move" else ("path",))
+    if op == "read_chunk" and not valid_chunk_selectors(operation["selectors"]):
+        raise HistoryError("invalid file range metadata")
+    if "search_query" in operation:
+        query = operation["search_query"]
+        if not isinstance(query, str) or not query.strip() or (op == "search" and len(query) > 200):
+            raise HistoryError("invalid search metadata")
+    path_keys = () if op == "session" else ("path",)
     for key in path_keys:
         value = operation[key]
         if not isinstance(value, str) or not value or any(ord(ch) < 32 for ch in value):
             raise HistoryError("invalid background operation path")
-    if op == "write" and (
-        type(operation["expected_bytes"]) is not int or operation["expected_bytes"] < 0
-        or not isinstance(operation["expected_sha256"], str)
-        or not re.fullmatch(r"[0-9a-f]{64}", operation["expected_sha256"])
-    ):
-        raise HistoryError("invalid background write evidence")
     return json.dumps(operation, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
 
 
@@ -52,8 +63,10 @@ class QueueHistoryStore(D1HistoryStore):
         if background and arguments.get("kind", "read") not in {"read", "command"}:
             raise HistoryError("background requires a read or command dispatch")
         operation_json = _operation_json(job_operation)
-        if operation_json is not None and not background:
-            raise HistoryError("job operation requires a background dispatch")
+        if operation_json is not None and not background and (
+                arguments.get("kind") != "command"
+                or job_operation["op"] not in FILE_MUTATION_OPERATIONS | {"read_chunk", "list", "search", "browser_act"}):
+            raise HistoryError("invalid foreground job operation")
         if job_operation == {"op": "session"} and (
             arguments.get("kind") != "command" or arguments.get("user_mode") is not True
         ):
@@ -104,9 +117,9 @@ class QueueHistoryStore(D1HistoryStore):
             # Only the stored dispatch owner is authoritative. No caller can
             # supply owner_ref independently of the already checked user_id.
             result = {**row, "background": True, "owner_ref": row["user_id"]}
-            if include_operation and metadata["job_operation_json"] is not None:
-                result["job_operation"] = json.loads(metadata["job_operation_json"])
-            return result
+            row = result
+        if include_operation and metadata is not None and metadata["job_operation_json"] is not None:
+            return {**row, "job_operation": json.loads(metadata["job_operation_json"])}
         return row
 
     async def oldest_pending_oracle_mesh_dispatch(self, *, short_only=False):

@@ -201,15 +201,18 @@ async def test_file_tools_may_record_the_receipt_a_continuation_reads():
     _, identity = await issued(store, owner)
     cases = (("pc_read", {"path": "a.txt"}, "dsp_" + "b" * 32),
              ("pc_list", {"path": "."}, "dsp_" + "c" * 32),
-             ("pc_search", {"path": ".", "query": "note"}, "dsp_" + "e" * 32))
+             ("pc_search", {"path": ".", "query": "note"}, "dsp_" + "e" * 32),
+             ("pc_write", {"path": "a.txt", "content": "x"}, "dsp_" + "f" * 32),
+             ("pc_browser_open", {"url": "https://example.test/"}, "dsp_" + "a" * 32))
     for tool_name, arguments, job_id in cases:
         await store.audit(identity=identity, tool_name=tool_name, arguments=arguments,
                           status="running", job_receipt_id=job_id, now=NOW)
         assert await store.owns_job_receipt(identity=identity, job_id=job_id)
-    # Every other tool still cannot write a receipt: its row would be refused
-    # and the dispatch cancelled after the PC had already run the work.
-    for tool_name, arguments in (("pc_write", {"path": "a.txt", "content": "x"}),
-                                 ("pc_browser_open", {"url": "https://example.test/"})):
+    # Non-dispatching tools cannot originate a job. Follow-up metadata alone
+    # cannot create ownership of an arbitrary ID.
+    await store.audit(identity=identity, tool_name="pc_shell_read", arguments={"job_id": job_id},
+                      status="running", job_receipt_id="dsp_" + "d" * 32, now=NOW)
+    for tool_name, arguments in (("pc_jobs_recent", {}), ("pc_devices", {})):
         with pytest.raises(McpGatewayStoreError):
             await store.audit(identity=identity, tool_name=tool_name, arguments=arguments,
                               status="running", job_receipt_id="dsp_" + "d" * 32, now=NOW)

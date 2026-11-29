@@ -16,6 +16,7 @@ import time
 from collections.abc import Mapping
 
 from padiem_ai_core.pc_device_identity import is_pc_device_id
+from padiem_ai_core.pc_gateway import MCP_RESPONSE_WAIT_SECONDS
 from padiem_ai_core.pc_shell_selection import (
     PC_SHELL_DEFAULT_NAME,
     PC_SHELL_NAMES,
@@ -50,8 +51,8 @@ _PC_JOBS_RECENT_SCAN_FACTOR = 2
 #: the existing imports.
 PC_SHELL_SHELLS = PC_SHELL_NAMES
 PC_SHELL_DEFAULT_WAIT_SECONDS = 120
-# The edge front door keeps 30 seconds of headroom under its 180-second MCP
-# request ceiling. This limits only the response wait, never the PC process.
+# Member request validation. The transport's handoff and the PC process have
+# separate lifetimes.
 PC_SHELL_MAX_WAIT_SECONDS = 150
 PC_SHELL_START_TTL_SECONDS = 3600
 PC_SHELL_MAX_COMMAND_CHARS = 50_000
@@ -292,10 +293,11 @@ def normalize_pc_shell_arguments(
 ) -> dict:
     if not validate_pc_shell_arguments(arguments, max_wait_seconds=max_wait_seconds):
         raise ValueError("Invalid MCP PC shell arguments")
+    wait = arguments.get("wait_seconds", PC_SHELL_DEFAULT_WAIT_SECONDS)
     return {"command": arguments["command"], "cwd": arguments.get("cwd"),
             "shell": arguments.get("shell", PC_SHELL_DEFAULT_NAME),
             "mode": arguments.get("mode", _pc_shell_default_mode(user_mode_enabled)),
-            "wait_seconds": arguments.get("wait_seconds", PC_SHELL_DEFAULT_WAIT_SECONDS)}
+            "wait_seconds": min(wait, MCP_RESPONSE_WAIT_SECONDS) if max_wait_seconds is None else wait}
 
 
 def normalize_pc_shell_start_arguments(
@@ -523,7 +525,7 @@ async def _read_original(request, *, uid, dispatch, run_row):
         return None
 
 
-async def _authorize_job(request, *, identity, job_id, require_receipt=True):
+async def _authorize_job(request, *, identity, job_id, require_receipt=True, allow_read=False):
     """Bind a job to (user, token, the PC the job itself names).
 
     2026-11-04 multi-device: one token can start jobs on several PCs, so the
@@ -536,17 +538,25 @@ async def _authorize_job(request, *, identity, job_id, require_receipt=True):
         return None
     row = await _private_dispatch_row(request, uid=identity["user_id"], dispatch_id=job_id)
     if (not isinstance(row, dict) or row.get("dispatch_id") != job_id
-            or row.get("kind") != "command" or row.get("user_id") != identity["user_id"]
+            or (row.get("kind") != "command" and not (allow_read and row.get("kind") == "read"))
+            or row.get("user_id") != identity["user_id"]
             or not is_pc_device_id(row.get("device_id"))):
         return None
     if require_receipt:
         mcp_store = getattr(request.app.state, "mcp_gateway_store", None)
+        scoped_identity = {**identity, "device_id": row["device_id"]}
+        receipt_tool = getattr(mcp_store, "job_receipt_tool", None)
+        if callable(receipt_tool):
+            try:
+                tool = await receipt_tool(identity=scoped_identity, job_id=job_id)
+            except Exception:
+                return None
+            return {**row, "_mcp_start_tool": tool} if tool else None
         owns = getattr(mcp_store, "owns_job_receipt", None)
         if not callable(owns):
             return None
         try:
-            if not await owns(identity={**identity, "device_id": row["device_id"]},
-                              job_id=job_id):
+            if not await owns(identity=scoped_identity, job_id=job_id):
                 return None
         except Exception:
             return None
@@ -732,19 +742,49 @@ def _terminal_without_output(result: dict, code: str) -> dict:
 async def _job_snapshot(request, *, identity, subject_id, job_id, offset, length,
                         require_receipt=True):
     private = await _authorize_job(request, identity=identity, job_id=job_id,
-                                   require_receipt=require_receipt)
+                                   require_receipt=require_receipt, allow_read=require_receipt)
     if private is None:
         return {"status": "denied", "answer": "이 작업을 확인할 수 없습니다."}
     dispatch = await _dispatch_row(request, uid=identity["user_id"], dispatch_id=job_id)
     if not isinstance(dispatch, dict) or dispatch.get("run_id") != private.get("run_id"):
         return {"status": "unavailable", "answer": "PC 작업 상태를 확인하지 못했습니다."}
+    from .mcp_browser_job import read_browser_job
+    browser = await read_browser_job(request, identity=identity, private=private, dispatch=dispatch)
+    if browser is not None:
+        return browser
     state = _status(dispatch)
     result = {"status": state, "job_id": job_id, "answer": "PC 작업이 실행 중입니다." if state in {"queued", "running"} else "PC 작업이 끝났습니다.",
               "termination": dispatch.get("termination"), "exit_code": dispatch.get("exit_code"),
               "output": "", "next_offset": offset, "_job_receipt": job_id}
     if state in {"queued", "running"}:
         return result
-    if _verified_empty_terminal(dispatch):
+    from .mcp_file_mutation_result import read_mcp_file_mutation_result
+    mutation = await read_mcp_file_mutation_result(
+        request, uid=identity["user_id"], dispatch=dispatch, private=private,
+    )
+    if mutation is not None:
+        return {**result, **mutation}
+    from .mcp_gateway_execution import _resume_pc_files, resume_tool_identity
+    read_tool = resume_tool_identity(private.get("tool_request_ref"))
+    operation = private.get("job_operation")
+    chunk = ((read_tool is not None and read_tool[1] == "claw.pc.read_file_chunk")
+             or (isinstance(operation, dict) and operation.get("op") == "read_chunk")
+             or (private.get("_mcp_start_tool") == "pc_read" and private.get("kind") == "command"))
+    if not chunk and (private.get("kind") == "read" or read_tool is not None):
+        from .chat_pc_drive import _tool_arguments_for_plan, chat_pc_plan_for_tool
+        scope, tool_id = read_tool or ("files", "claw.pc.read_file")
+        page = await _resume_pc_files(
+            request, uid=identity["user_id"], subject_id=subject_id, device_id=private["device_id"],
+            token_id=identity["token_id"], tool_name=private.get("_mcp_start_tool", "pc_read"), scope=scope,
+            tool_id=tool_id, job_id=job_id, plan_builder=chat_pc_plan_for_tool,
+            plan_arguments=_tool_arguments_for_plan,
+        )
+        return {**page, "job_id": job_id}
+    from .mcp_gateway_store import PC_ENGINE_JOB_TOOLS
+    if not chunk and private.get("_mcp_start_tool") in PC_ENGINE_JOB_TOOLS:
+        return {**result, "status": "unavailable", "code": "pc_job_operation_unavailable",
+                "answer": "원래 PC 작업 종류를 확인하지 못했습니다."}
+    if not chunk and _verified_empty_terminal(dispatch):
         return _terminal_empty_output(result, dispatch)
     history = getattr(request.app.state, "history_store", None)
     run_reader = getattr(history, "get_claw_run", None)
@@ -756,6 +796,10 @@ async def _job_snapshot(request, *, identity, subject_id, job_id, offset, length
         run = None
     if not isinstance(run, dict):
         return _terminal_without_output(result, "pc_output_unavailable")
+    if chunk:
+        from .mcp_pc_read_chunk_result import read_chunk_job_result
+        page = await read_chunk_job_result(request, identity=identity, private=private, dispatch=dispatch, run=run)
+        return {**result, **page}
     ref = await _output_reference(request, identity=identity, subject_id=subject_id,
                                   dispatch=dispatch, private=private, run=run)
     if ref is None:
@@ -831,6 +875,10 @@ async def execute_pc_shell_start(request, *, uid, workspace_id, device_id, run_i
 
 async def execute_pc_shell(request, *, uid, subject_id, workspace_id, device_id,
                            run_id, session, conversation_id, arguments, token_id):
+    deadline = _NOW() + arguments["wait_seconds"]
+    http_deadline = getattr(getattr(request, "state", None), "mcp_response_deadline", None)
+    if http_deadline is not None:
+        deadline = min(deadline, http_deadline)
     started = await execute_pc_shell_start(
         request, uid=uid, workspace_id=workspace_id, device_id=device_id,
         run_id=run_id, session=session, conversation_id=conversation_id,
@@ -839,22 +887,24 @@ async def execute_pc_shell(request, *, uid, subject_id, workspace_id, device_id,
     if started.get("status") != "running":
         return started
     job_id = started["job_id"]
-    deadline = _NOW() + arguments["wait_seconds"]
-    snapshot = None
     poll_seconds = PC_SHELL_POLL_SECONDS
-    while _NOW() < deadline:
-        snapshot = await _job_snapshot(
-            request, identity={"user_id": uid, "device_id": device_id, "token_id": token_id},
-            subject_id=subject_id, job_id=job_id, offset=0,
-            length=PC_SHELL_READ_DEFAULT_BYTES, require_receipt=False,
-        )
+    while (remaining := deadline - _NOW()) > 0:
+        try:
+            async with asyncio.timeout(remaining):
+                snapshot = await _job_snapshot(
+                    request, identity={"user_id": uid, "device_id": device_id, "token_id": token_id},
+                    subject_id=subject_id, job_id=job_id, offset=0,
+                    length=PC_SHELL_READ_DEFAULT_BYTES, require_receipt=False,
+                )
+        except TimeoutError:
+            break
         if snapshot.get("status") not in {"queued", "running"}:
             return snapshot
         # 대표 결정(2026-11-07): 대기 폴링은 처음 빠르게, 점점 느리게(상한 5초).
         # 전체 대기 한도(wait_seconds)는 그대로다.
         await asyncio.sleep(min(poll_seconds, max(0, deadline - _NOW())))
         poll_seconds = min(poll_seconds * 2, 5.0)
-    return {"status": "running", "answer": "응답 대기 시간이 끝났습니다. PC 작업은 계속 실행 중입니다.",
+    return {"status": "running", "answer": "PC 작업은 계속 실행 중입니다. pc_shell_read에 같은 작업 ID를 넣어 결과를 읽으세요.",
             "job_id": job_id, "output": "", "next_offset": 0,
             "_job_receipt": job_id}
 

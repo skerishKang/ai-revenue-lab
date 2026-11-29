@@ -46,6 +46,51 @@ def _response(payload, status=200):
     return SimpleNamespace(status_code=status, body=json.dumps(payload).encode("utf-8"))
 
 
+@pytest.mark.parametrize("requested_wait", [None, 600])
+def test_admin_long_shell_hands_back_live_job_then_reads_its_output(monkeypatch, requested_wait):
+    history, receipts = CommonHistory(), ReceiptStore()
+    request = _request(history, receipts)
+    request.state = SimpleNamespace(mcp_response_deadline=70.0)
+    now = [8.0]  # Admission and receipt setup have already used eight seconds.
+    dispatches = []
+
+    async def dispatch(_request, **kwargs):
+        dispatches.append(kwargs)
+        now[0] += 3.0
+        return _response({"dispatch": {"dispatch_id": JOB_ID, "run_id": RUN_ID, "device_id": DEVICE}})
+
+    async def sleep(seconds):
+        now[0] += seconds
+
+    async def original(_request, **kwargs):
+        return history.output
+
+    monkeypatch.setattr(shell, "_NOW", lambda: now[0])
+    monkeypatch.setattr(shell.asyncio, "sleep", sleep)
+    monkeypatch.setattr(shell, "_dispatch_command", dispatch)
+    monkeypatch.setattr(shell, "_read_original", original)
+    args = {"command": "Start-Sleep -Seconds 105"}
+    if requested_wait is not None:
+        args["wait_seconds"] = requested_wait
+    identity = {"user_id": UID, "token_id": TOKEN, "device_id": DEVICE}
+    first = asyncio.run(shell.execute_pc_shell(
+        request, uid=UID, token_id=TOKEN, subject_id=SUBJECT, workspace_id="workspace",
+        device_id=DEVICE, run_id=RUN_ID, session=SimpleNamespace(), conversation_id="conv_fixture",
+        arguments=shell.normalize_pc_shell_arguments(args, max_wait_seconds=None),
+    ))
+    assert now[0] == 70 and first["status"] == "running"
+    assert first["job_id"] == first["_job_receipt"] == JOB_ID
+    assert history.state == "pending"
+    receipts.job_id, receipts.identity = first["_job_receipt"], identity
+    now[0] = 116.0
+    history.state, history.termination, history.exit_code = "done", "exited", 0
+    final = asyncio.run(shell.execute_pc_shell_read(
+        request, identity=identity, subject_id=SUBJECT, arguments={"job_id": first["job_id"]},
+    ))
+    assert (final["status"], final["job_id"], final["output"]) == ("completed", JOB_ID, history.output)
+    assert len(dispatches) == 1 and not history.cancelled_runs
+
+
 def test_closed_schemas_accept_only_the_common_dispatch_id_and_bounded_ranges():
     assert shell.validate_pc_shell_arguments({"command": "git status"})
     assert shell.normalize_pc_shell_arguments({"command": "git status"}) == {
