@@ -14,8 +14,7 @@ from .pc_dispatch_ttl import chat_pc_dispatch_ttl
 from .pc_dispatch_wait import dispatch_expired, pc_wait_block
 from .pc_share_timeout import share_command_prefix, share_roots_of
 from .claw_pc_read_command import pc_read_chunk_command, pc_read_length, pc_read_offset
-from .claw_pc_search_command import PC_SEARCH_MAX_LIMIT, pc_search_command, pc_search_mode, pc_search_query, pc_search_roots
-from .claw_pc_search_pager import pc_search_page_command, search_identity
+from .claw_pc_search_command import pc_search_mode, pc_search_query, pc_search_roots
 from .claw_local_task_result_projection import result_message_id
 from .history import HistoryForbidden, validate_conversation_id
 from .oracle_mesh_http import _response, _error
@@ -23,7 +22,7 @@ from .oracle_mesh_dispatch import _dispatch_workspace_id, dispatch_oracle_mesh_c
 from .oracle_mesh_engine_auth import _verify_engine_proof, _engine_pc_scope_claim, _engine_pc_files_owner, _engine_pc_files_target
 from .oracle_mesh_pc_paths import _PC_FILES_SAFE_REF, _pc_files_pick_root, _PC_FILES_OPS, _pc_files_read_only, _PC_WRITE_OPS, _pc_files_claim_op, _pc_files_search_roots
 from .oracle_mesh_pc_write import _pc_backup_dir, _pc_write_command
-from .oracle_mesh_pc_read import _pc_files_command
+from .oracle_mesh_pc_walk import list_pc_page, search_pc_page
 from .oracle_mesh_engine_output import _engine_pc_public_output, _engine_pc_job_response, _engine_pc_output_call, PC_IMAGE_ENVELOPE_PREFIX, _pc_image_projection
 
 
@@ -592,45 +591,26 @@ async def _engine_pc_files_call_dispatch(
                 share_roots=share_roots_of([root]),
                 job_operation=job_operation,
             ), {}
+        from .member_grade_access import verified_pc_tool_limits
+
+        tool_limits = await verified_pc_tool_limits(request, uid)
+        walk_device = target.get("device_id") or target.get("node_ref") or selected or ""
         if op == "search":
             query = pc_search_query(payload.get("query"))
             if query is None:
                 return _error(422, "oracle_mesh_file_search_invalid"), {}
             if job_operation is not None:
                 job_operation["search_query"] = query
-            cursor = payload.get("cursor")
-            if len(search_roots) == 1:
-                # One folder is one paged session on the PC (#8953 4B). The
-                # owner and device are the server's own identity, never the caller's.
-                try:
-                    from .member_grade_access import verified_pc_tool_limits
-
-                    tool_limits = await verified_pc_tool_limits(request, uid)
-                    command = pc_search_page_command(
-                        root=search_roots[0]["path"], query=query, mode=search_mode,
-                        owner_id=search_identity(uid), device_id=search_identity(selected or ""),
-                        cursor=cursor, page_size=payload.get("page_size", PC_SEARCH_MAX_LIMIT),
-                        page_scan_cap=tool_limits.search_page_scan_cap,
-                        total_scan_cap=tool_limits.search_total_scan_cap,
-                        max_results=tool_limits.search_max_results,
-                        max_content_file_bytes=tool_limits.search_max_content_file_bytes,
-                        page_time_ms=(None if tool_limits.search_page_seconds is None else tool_limits.search_page_seconds * 1000),
-                        session_time_ms=(None if tool_limits.search_session_seconds is None else tool_limits.search_session_seconds * 1000),
-                        allow_share=bool(share_roots_of(search_roots)),
-                    )
-                except ValueError:
-                    return _error(422, "oracle_mesh_file_search_invalid"), {}
-            elif cursor is None:
-                command = pc_search_command(
-                    roots=search_roots, query=query, mode=search_mode,
-                    limit=PC_SEARCH_MAX_LIMIT,
-                    registered_share_roots=share_roots_of(search_roots),
+            try:
+                command = search_pc_page(
+                    payload=payload, roots=search_roots, query=query, mode=search_mode,
+                    limits=tool_limits, owner=uid, device=walk_device,
+                    legacy_device=selected or "", request_ref=tool_call_ref,
                 )
-            else:
-                # A cursor belongs to one folder; several folders never page.
+            except ValueError:
                 return _error(422, "oracle_mesh_file_search_invalid"), {}
             return await dispatch_oracle_mesh_command_intent(
-                request, command=share_command_prefix(search_roots) + command,
+                request, command=command,
                 wire={
                     "run_id": payload["run_id"],
                     "device_id": selected,
@@ -645,18 +625,11 @@ async def _engine_pc_files_call_dispatch(
             ), {}
         if job_operation is not None and "mcp_search_query" in payload:
             job_operation["search_query"] = payload["mcp_search_query"]
-        depth = payload.get("depth")
-        if "depth" in payload and (
-            type(depth) is not int or isinstance(depth, bool) or not 1 <= depth <= 3
+        depth = payload.get("depth", 1)
+        if type(depth) is not int or depth < 1 or (
+            tool_limits.list_max_depth is not None and depth > tool_limits.list_max_depth
         ):
             return _error(422, "oracle_mesh_file_depth_invalid"), {}
-        offset = payload.get("offset")
-        if "offset" in payload and (
-            type(offset) is not int or isinstance(offset, bool) or not 0 <= offset <= 10_000
-        ):
-            return _error(422, "oracle_mesh_file_offset_invalid"), {}
-        if (depth or 1) > 1 and (offset or 0) != 0:
-            return _error(422, "oracle_mesh_file_offset_invalid"), {}
         recursive = payload.get("recursive")
         if "recursive" in payload and type(recursive) is not bool:
             return _error(422, "oracle_mesh_file_recursive_invalid"), {}
@@ -666,13 +639,16 @@ async def _engine_pc_files_call_dispatch(
             # the search op instead, so the flag is refused here by name rather
             # than left to fail inside the builder.
             return _error(422, "oracle_mesh_file_recursive_unsupported"), {}
-        command = _pc_files_command(
-            op=op, root=root, relative=relative,
-            depth=depth if depth is not None else 1,
-            offset=offset if offset is not None else 0,
-        )
+        try:
+            command = list_pc_page(
+                payload=payload, root=root, relative=relative, limits=tool_limits,
+                owner=uid, device=walk_device, request_ref=tool_call_ref,
+            )
+        except ValueError:
+            return _error(422, "oracle_mesh_file_offset_invalid" if "cursor" not in payload
+                          else "oracle_mesh_file_cursor_invalid"), {}
         response = await dispatch_oracle_mesh_command_intent(
-            request, command=share_command_prefix([root]) + command,
+            request, command=command,
             wire={
                 "run_id": payload["run_id"],
                 "device_id": selected,
@@ -739,7 +715,10 @@ async def _engine_pc_files_call_verify(
         # #7603: a write may name the append spelling. It is its own boolean
         # because `mode` in this body already names the transport leg.
         # #8953 4B: a search page names its cursor and size only when it pages.
-        optional_fields = {"write": {"append"}, "search": {"cursor", "page_size"}}
+        optional_fields = {
+            "write": {"append"}, "search": {"cursor", "page_size", "cancel"},
+            "list": {"depth", "offset", "cursor", "recursive"},
+        }
         named = payload.get("op")
         if isinstance(named, str) and named in extra_fields:
             expected = expected | extra_fields[named]
@@ -747,13 +726,6 @@ async def _engine_pc_files_call_verify(
             optional = optional_fields[named]
         else:
             optional = set()
-        if named == "list":
-            # The widened read-only listing carries its depth and recursive
-            # flag only when the caller named them; both are re-validated
-            # (type and range) below before any command is built.
-            for key in ("depth", "recursive"):
-                if key in payload:
-                    expected = expected | {key}
         if "mcp_job_result" in payload:
             if (scope_claim is None or payload["mcp_job_result"] is not True
                     or named not in (*_PC_WRITE_OPS, "read_chunk", "list", "search")):

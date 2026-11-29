@@ -45,8 +45,8 @@ def _handler(operation):
     ("read", {"path": "notes.txt"}, driver.PC_READ_FILE_TOOL_ID),
     ("edit", {"path": "notes.txt", "old_text": "one", "new_text": "two"}, "pc_shell_read"),
     ("range", {"path": "notes.txt", "offset": 0, "length": 12}, "pc_shell_read"),
-    ("search", {"query": "notes"}, "pc_shell_read"),
-    ("search", {"job_id": JOB}, "pc_shell_read"),
+    ("search", {"query": "notes"}, driver.PC_SEARCH_FILES_TOOL_ID),
+    ("search", {"job_id": JOB}, driver.PC_SEARCH_FILES_TOOL_ID),
 ])
 @pytest.mark.asyncio
 async def test_admin_receives_the_original_job_even_when_a_status_fetch_blocks(

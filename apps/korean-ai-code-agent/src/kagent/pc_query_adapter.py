@@ -522,18 +522,14 @@ def _pc_file_tool_input_schema() -> dict:
 
 
 def _pc_list_files_tool_input_schema() -> dict:
-    """The listing adds two read-only tuning keys to the shared file shape.
+    """The signed dispatch checks the caller's grade before building a listing."""
+    from padiem_ai_core.pc_walk_arguments import WALK_CURSOR_PATTERN
 
-    #8048: the MCP gateway already admits ``depth`` (1..3) and ``offset``
-    (0..10000), and the driver's list validator and the PC command table
-    implement both. The registered ToolSpec was the one closed table that did
-    not name them, so the runtime refused the call before any PC dispatch.
-    Every value is still re-checked by the driver and the command builder.
-    """
     schema = _pc_file_tool_input_schema()
     properties = dict(schema["properties"])
-    properties["depth"] = {"type": "integer", "minimum": 1, "maximum": 3}
-    properties["offset"] = {"type": "integer", "minimum": 0, "maximum": 10_000}
+    properties["depth"] = {"type": "integer", "minimum": 1}
+    properties["offset"] = {"type": "integer", "minimum": 0}
+    properties["cursor"] = {"type": "string", "pattern": WALK_CURSOR_PATTERN}
     return {**schema, "properties": properties}
 
 
@@ -666,7 +662,7 @@ def pc_search_files_tool_spec() -> ToolSpec:
     return ToolSpec(id=PC_SEARCH_FILES_TOOL_ID,
         title="Search file names on the verified PC",
         description=("Search file names inside the approved scope on the verified "
-                     "owner PC; up to 50 files with size, modified time and whether "
+                      "owner PC; up to 50 files per page with size, modified time and whether "
                      "the file is still only in the cloud"),
         owner="core", side_effect=ToolSideEffect.READ, approval_policy=ApprovalPolicy.NOT_REQUIRED,
         auth_scope=(PC_SEARCH_FILES_SCOPE,),
@@ -680,9 +676,14 @@ def _pc_search_tool_input_schema() -> dict:
     The closed schema has no "one of": the handler and the driver refuse any
     other argument set, so a continuation can carry nothing but ``job_id``.
     """
+    from padiem_ai_core.pc_walk_arguments import SEARCH_CURSOR_PATTERN, SEARCH_PAGE_ROWS
+
     schema = _pc_file_tool_input_schema()
     properties = dict(schema["properties"])
     properties["query"] = {"type": "string", "minLength": 1, "maxLength": 200}
+    properties["cursor"] = {"type": "string", "pattern": SEARCH_CURSOR_PATTERN}
+    properties["page_size"] = {"type": "integer", "minimum": 1, "maximum": SEARCH_PAGE_ROWS}
+    properties["cancel"] = {"type": "boolean"}
     return {**schema, "properties": properties}
 
 
@@ -690,9 +691,9 @@ def pc_search_content_tool_spec() -> ToolSpec:
     return ToolSpec(id=PC_SEARCH_CONTENT_TOOL_ID,
         title="Search text inside files on the verified PC",
         description=("Search the contents of text, markdown, CSV and code files inside "
-                     "the approved scope on the verified owner PC. Office, PDF and HWPX "
-                     "documents are matched by file name only; a cloud-only file is "
-                     "reported but never downloaded"),
+                      "the approved scope on the verified owner PC. Administrator search "
+                      "includes Office, PDF and HWPX content and continues by cursor. "
+                      "Cloud-only files are never downloaded"),
         owner="core", side_effect=ToolSideEffect.READ, approval_policy=ApprovalPolicy.NOT_REQUIRED,
         auth_scope=(PC_SEARCH_CONTENT_SCOPE,),
         input_schema=_pc_search_tool_input_schema(),
