@@ -693,6 +693,19 @@ def _terminal_empty_output(result: dict, dispatch: Mapping) -> dict:
     }
 
 
+def _truncated_output_hint(ref: Mapping, next_offset: int) -> str:
+    """#35 — 잘린 출력은 이어 읽어야 한다는 한 줄 안내.
+
+    도구 결과의 ``answer``에만 더한다(모델이 읽는 문구). 출력 칸·사용자 화면
+    문구·필드 모양은 그대로다. 잘리지 않았으면 빈 문자열이다.
+    """
+    if next_offset >= ref["size"] and ref.get("truncated") is not True:
+        return ""
+    return (" 출력이 잘렸습니다 — output_ref의 handle(" + str(ref["handle"])
+            + ")과 next_offset(" + str(next_offset)
+            + ")을 pc_shell_read에 넘겨 이어 읽으세요.")
+
+
 def _terminal_without_output(result: dict, code: str) -> dict:
     """A finished job keeps its status and exit code when only bytes are missing.
 
@@ -752,7 +765,8 @@ async def _job_snapshot(request, *, identity, subject_id, job_id, offset, length
         return _terminal_without_output(result, "pc_output_read_failed")
     next_offset = min(ref["size"], bounded_offset + len(page["content"].encode("utf-8")))
     return {**result, "output": page["content"], "next_offset": next_offset,
-            "output_ref": ref, "answer": "PC 작업 출력을 읽었습니다.",
+            "output_ref": ref,
+            "answer": "PC 작업 출력을 읽었습니다." + _truncated_output_hint(ref, next_offset),
             "audit": {"exit_code": (dispatch.get("exit_code")
                                      if isinstance(dispatch.get("exit_code"), int)
                                      and not isinstance(dispatch.get("exit_code"), bool)
