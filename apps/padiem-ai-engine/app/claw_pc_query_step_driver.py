@@ -32,6 +32,7 @@ import re
 import time
 from typing import Any, Mapping
 
+from padiem_ai_core.pc_chunk_result import pc_chunk_projection as _pc_chunk_projection
 from padiem_ai_core.tool_runtime import ToolHandlerError, ToolRuntime
 from padiem_ai_core.tool_registry import ToolRegistrySnapshot
 from padiem_ai_core.tool_resource_policy import ToolResourcePolicy
@@ -113,6 +114,7 @@ from kagent.pc_query_adapter import (
     signed_chat_call,
 )
 
+from app.pc_mcp_response import accepted_mcp_dispatch, bounded_mcp_response
 from app.tool_projection import EngineToolBinding, TrustedToolAuthority
 
 CLAW_ENGINE_PC_FILES_URL = "https://padiem-chat.internal/internal/claw/engine-pc-files"
@@ -347,7 +349,9 @@ def _pc_files_running(dispatch_id: str, path: str, tool_id: str,
         "status": "running",
         "job_id": dispatch_id,
         "path": path,
-        "answer": "PC가 아직 목록을 만들고 있습니다. 같은 도구에 job_id를 넣어 다시 부르면 결과를 읽습니다.",
+        "answer": ("PC 작업이 진행 중입니다. pc_shell_read에 job_id를 넣어 결과를 읽으세요."
+                   if tool_id == "pc_shell_read" else
+                   "PC 작업이 진행 중입니다. 같은 도구에 job_id를 넣어 결과를 읽으세요."),
         "resume": {"tool": tool_id, "argument": "job_id", "job_id": dispatch_id},
         "_job_receipt": dispatch_id,
         **({"wait": wait} if isinstance(wait, dict) else {}),
@@ -373,6 +377,8 @@ def _pc_progress_emitter(owner, dispatch_id, kind):
 
     def emit(stage):
         nonlocal sequence
+        if stage == "accepted":
+            accepted_mcp_dispatch(dispatch_id)
         if sink is None or stage in seen:
             return
         seen.add(stage)
@@ -383,6 +389,15 @@ def _pc_progress_emitter(owner, dispatch_id, kind):
             "elapsed_ms": max(0, int((time.monotonic() - started) * 1000)),
         })
     return emit
+
+
+def _bounded_pc_file_response(handler, tool_id):
+    resume = tool_id if tool_id in {PC_READ_FILE_TOOL_ID, PC_LIST_FILES_TOOL_ID} else "pc_shell_read"
+
+    def handback(dispatch_id, arguments):
+        return _pc_files_running(dispatch_id, arguments.get("path", ""), resume)
+
+    return bounded_mcp_response(handler, handback=handback)
 
 # Exact, reviewed Chat API codes may cross the trusted Engine boundary as
 # bounded diagnostic stages; unknown codes and messages never leave that
@@ -443,6 +458,15 @@ async def _signed_files_call(*, service, request_factory, secret, owner, payload
     if mode in ("context", "dispatch", "read_output", "search_output", "job_start", "job_status", "job_output", "store_output"):
         body_data["device_id"] = device_id
     body_data.update(payload)
+    state = PC_QUERY_RUN_SCOPE.get()
+    if mode == "dispatch" and isinstance(state, dict) and "unbounded_wait" in state:
+        from padiem_ai_core.pc_action_verification import FILE_MUTATION_OPERATIONS
+        op = payload.get("op")
+        if op in {"list", "search"} or (state.get("unbounded_wait") is True
+                                       and (op in FILE_MUTATION_OPERATIONS or op == "read_chunk")):
+            body_data["mcp_job_result"] = True
+        if payload.get("op") == "list" and isinstance(state.get("mcp_search_query"), str):
+            body_data["mcp_search_query"] = state["mcp_search_query"]
     body = json.dumps(body_data, sort_keys=True, separators=(",", ":")).encode()
     timestamp = str(int(time.time()))
     signature = hmac.new(
@@ -453,7 +477,6 @@ async def _signed_files_call(*, service, request_factory, secret, owner, payload
         "X-Claw-Engine-Time": timestamp,
         "X-Claw-Engine-Proof": signature,
     }
-    state = PC_QUERY_RUN_SCOPE.get()
     claim = state.get("claim") if isinstance(state, dict) else None
     if isinstance(claim, dict):
         # Optional headers preserve the exact legacy JSON body. Old Chat
@@ -501,6 +524,10 @@ async def _signed_files_call(*, service, request_factory, secret, owner, payload
             stage,
             "PC file operation was denied or failed; no fallback execution",
         )
+    if mode == "command_status" and isinstance(state, dict):
+        row = data.get("dispatch")
+        if isinstance(row, dict) and row.get("list_drive_verified") is True:
+            state["mcp_verified_list_path"] = row.get("file_path")
     return data
 
 
@@ -1067,6 +1094,12 @@ def _pc_list_entries_with_paths(list_path: str, entries, granted_drives: tuple[s
     both name that field. The read step then re-sent the folder root, which the
     Chat endpoint refuses, and no read dispatch was ever created.
     """
+    # The signed status leg rechecked this exact drive folder against today's
+    # registered roots. It may bind the returned names only to that folder.
+    state = PC_QUERY_RUN_SCOPE.get()
+    if (not granted_drives and isinstance(state, dict)
+            and state.get("mcp_verified_list_path") == list_path and list_path):
+        granted_drives = (list_path[:2].upper(),)
     prefix = _pc_list_folder_prefix(list_path, granted_drives)
     rows = []
     for entry in entries:
@@ -1878,6 +1911,9 @@ def _make_pc_search_handler(
             # first call handed back, and every ownership/result check below
             # still runs on it. The query is echoed by the PC result itself.
             dispatch_id, query, search_path = resume_dispatch, "", ""
+            scope = PC_QUERY_RUN_SCOPE.get()
+            if isinstance(scope, dict) and isinstance(scope.get("mcp_search_query"), str):
+                query = scope["mcp_search_query"]
         emit_progress = _pc_progress_emitter(owner, dispatch_id, "command")
         _PC_CALL_PROGRESS.set(emit_progress)
         emit_progress("accepted")
@@ -1985,15 +2021,14 @@ def _make_pc_search_handler(
                     "PC file result state unknown; do not replay",
                 )
             if wait_deadline is not None and time.monotonic() >= wait_deadline:
-                # First call hands back a resumable job_id; a resumed call keeps
-                # waiting with a fresh budget so a polling client still gets its
-                # terminal result instead of an endless job_id loop.
-                if resume_dispatch is None:
+                # Each external request gets one wait window, even when resuming.
+                state = PC_QUERY_RUN_SCOPE.get()
+                if resume_dispatch is None or isinstance(state, dict) and "unbounded_wait" in state:
                     return _pc_files_running(dispatch_id, search_path, tool_id)
                 wait_limit = _pc_files_wait_seconds()
                 wait_deadline = None if wait_limit is None else time.monotonic() + wait_limit
 
-    return handler
+    return _bounded_pc_file_response(handler, tool_id)
 
 
 #: One range read: the Engine's own setting, bounded by what one answer can
@@ -2023,225 +2058,6 @@ def _pc_read_marker(output: str) -> str | None:
     if stripped.startswith(PC_FILE_ERROR_PREFIX) and len(stripped) <= 64:
         return stripped[len(PC_FILE_ERROR_PREFIX):].strip() or "failed"
     return None
-
-
-def _pc_chunk_projection(
-    output: str, *, offset: int | None = None, length: int | None = None,
-    start_line: int | None = None, line_count: int | None = None,
-    page: int | None = None, page_count: int | None = None,
-    sheet: str | None = None, cell_range: str | None = None,
-) -> dict[str, Any]:
-    """Bound one range answer to the rows a model may see.
-
-    The unit is bytes for a UTF-8 text file and characters for a document's
-    extracted text; a byte range may end up to three bytes past the requested
-    length so it never splits a character, and nothing larger is accepted.
-    """
-    try:
-        parsed = json.loads(output)
-    except (TypeError, ValueError) as exc:
-        raise ToolHandlerError(
-            "pc_chunk_output_invalid", "PC range answer is not valid JSON",
-        ) from exc
-    if not isinstance(parsed, dict) or parsed.get("ok") is not True:
-        if _pc_share_unavailable_output(output):
-            # #8037: the share bound closed the range read — the one closed
-            # code, never the pc_chunk_<error> spelling of an ordinary refusal.
-            raise ToolHandlerError(
-                "pc_share_unavailable", "The network share could not be reached",
-            )
-        code = parsed.get("error") if isinstance(parsed, dict) else None
-        bounded = code if isinstance(code, str) and re.fullmatch(
-            r"[a-z0-9_]{1,40}", code,
-        ) else "read_failed"
-        raise ToolHandlerError(
-            bounded if bounded in {"encrypted", "ocr_required", "source_limit_exceeded"}
-            else "pc_chunk_" + bounded, "PC range read failed",
-        )
-    unit = parsed.get("unit")
-    size = parsed.get("size_bytes")
-    if page is not None or page_count is not None or sheet is not None or cell_range is not None:
-        from padiem_ai_core.pc_document_selectors import valid_pdf_selection, valid_xlsx_selection
-        is_pdf = page is not None or page_count is not None
-        if is_pdf:
-            if not valid_pdf_selection(page, page_count) or unit != "pages":
-                raise ToolHandlerError("pc_chunk_output_invalid", "Wrong PDF selection")
-            entries, total = parsed.get("pages"), parsed.get("total_pages")
-            if (type(total) is not int or total < page or not isinstance(entries, list)
-                    or not 1 <= len(entries) <= page_count
-                    or parsed.get("page") != page or parsed.get("page_count") != len(entries)
-                    or any(not isinstance(row, dict)
-                           or set(row) not in ({"page", "text"},
-                                               {"page", "text", "text_missing"})
-                           or type(row.get("page")) is not int or row["page"] != page + i
-                           or row["page"] > total or not isinstance(row.get("text"), str)
-                           or (set(row) == {"page", "text"} and not row["text"].strip())
-                           or (set(row) == {"page", "text", "text_missing"}
-                               and (row["text"] != "" or row["text_missing"] is not True))
-                           for i, row in enumerate(entries))
-                    or (len(entries) == min(total - page + 1, page_count)
-                        and not any(row["text"].strip() for row in entries))):
-                raise ToolHandlerError("pc_chunk_output_invalid", "Untrusted PDF page metadata")
-            last = page + len(entries) - 1
-            has_more = last < total
-            reason = ("response_bytes_limit" if last < min(total, page + page_count - 1)
-                      else "page_count_limit") if has_more else None
-            expected_text = "\n\n".join(
-                "[page %d]\n%s" % (item["page"], item["text"]) for item in entries)
-            expected = {"unit": "pages", "page": page, "page_count": len(entries),
-                        "total_pages": total, "pages": entries}
-        else:
-            if not valid_xlsx_selection(sheet, cell_range) or unit != "cells":
-                raise ToolHandlerError("pc_chunk_output_invalid", "Wrong XLSX selection")
-            entries = parsed.get("cells")
-            if not isinstance(entries, list) or parsed.get("sheet") != sheet or parsed.get("range") != cell_range:
-                raise ToolHandlerError("pc_chunk_output_invalid", "Untrusted XLSX selection metadata")
-            from padiem_ai_core.pc_document_selectors import _RANGE
-            m = _RANGE.fullmatch(cell_range)
-            a, first, b, last_row = m.groups()
-            def col_index(txt):
-                v = 0
-                for char in txt:
-                    v = v * 26 + ord(char) - 64
-                return v
-            width = col_index(b) - col_index(a) + 1
-            total_rows = int(last_row) - int(first) + 1
-            if (len(entries) < width or len(entries) > 2000
-                    or len(entries) % width != 0
-                    or parsed.get("cell_count") != len(entries)):
-                raise ToolHandlerError("pc_chunk_output_invalid", "Invalid XLSX row boundary")
-            def get_column_letter(column: int) -> str:
-                answer = ""
-                while column:
-                    column, digit = divmod(column - 1, 26)
-                    answer = chr(65 + digit) + answer
-                return answer
-            lines = []
-            for i, row in enumerate(entries):
-                name = "%s%d" % (get_column_letter(col_index(a) + i % width),
-                                 int(first) + i // width)
-                if (not isinstance(row, dict)
-                        or set(row) not in ({"cell", "value"}, {"cell", "value", "formula"})
-                        or row.get("cell") != name or not isinstance(row.get("value"), str)
-                        or ("formula" in row and (not isinstance(row["formula"], str)
-                                                  or not row["formula"].startswith("=")))):
-                    raise ToolHandlerError("pc_chunk_output_invalid", "Invalid XLSX cell record")
-                line = "[%s!%s] " % (sheet, name)
-                line += (row["formula"] + " => " + (row["value"] or "(no cached value)")
-                         if "formula" in row else row["value"])
-                lines.append(line)
-            expected_text = "\n".join(lines)
-            consumed = len(entries) // width
-            has_more = consumed < total_rows
-            reason = "response_bytes_limit" if has_more else None
-            next_row = int(first) + consumed
-            expected = {"unit": "cells", "sheet": sheet, "range": cell_range,
-                        "cell_count": len(entries), "cells": entries}
-        text = parsed.get("text")
-        actual_cursor = parsed.get("next_cursor")
-        if is_pdf:
-            expected_cursor = last + 1 if has_more else None
-        else:
-            expected_cursor = ("%s%d:%s%s" % (a, next_row, b, last_row)
-                               if has_more else None)
-        if (type(size) is not int or size < 1
-                or not isinstance(text, str) or text != expected_text
-                or any(ord(ch) < 32 and ch not in "\n\t" for ch in text)
-                or type(parsed.get("has_more")) is not bool or parsed["has_more"] != has_more
-                or type(parsed.get("truncated")) is not bool or parsed["truncated"] != has_more
-                or parsed.get("truncation_reason") != reason
-                or parsed.get("next_cursor") != expected_cursor
-                or parsed.get("eof") is not (not has_more)
-                or parsed.get("partial") is not False
-                or parsed.get("source_complete") is not True
-                or len(output.encode("utf-8")) > 256 * 1024):
-            raise ToolHandlerError("pc_chunk_output_invalid", "Malformed bounded document selection")
-        return {"ok": True, "size_bytes": size, **expected, "text": text,
-                "eof": not has_more, "partial": False, "truncated": has_more,
-                "truncation_reason": reason, "has_more": has_more,
-                "next_cursor": expected_cursor, "source_complete": True}
-    if start_line is not None or line_count is not None:
-        cursor = parsed.get("next_cursor")
-        more = parsed.get("has_more")
-        truncated = parsed.get("truncated")
-        source_complete = parsed.get("source_complete")
-        reason = parsed.get("truncation_reason")
-        text = parsed.get("text")
-        count = parsed.get("line_count")
-        if (type(start_line) is not int or type(line_count) is not int
-                or not 1 <= start_line <= (1 << 40) or not 1 <= line_count <= 1000
-                or unit != "lines" or type(size) is not int or size < 0
-                or type(parsed.get("start_line")) is not int
-                or parsed["start_line"] != start_line
-                or type(count) is not int or not 0 <= count <= line_count
-                or not isinstance(text, str) or any(ord(c) < 32 and c not in "\n\t" for c in text)
-                or type(more) is not bool or type(truncated) is not bool
-                or type(source_complete) is not bool or source_complete is not True
-                or truncated != more or parsed.get("eof") is not (not more)
-                or parsed.get("partial") is not False
-                or (more and (type(cursor) is not int or cursor != start_line + count
-                              or count == 0))
-                or (not more and cursor is not None)
-                or reason not in (None, "line_count_limit", "response_bytes_limit")
-                or (more and reason is None) or (not more and reason is not None)
-                or (count > 0 and len(text.split("\n")) != count
-                    and not (count == 1 and text == ""))
-                or len(output.encode("utf-8")) > 256 * 1024):
-            raise ToolHandlerError("pc_chunk_output_invalid", "Invalid bounded line page")
-        return {"ok": True, "unit": "lines", "size_bytes": size,
-                "start_line": start_line, "line_count": count, "text": text,
-                "eof": not more, "partial": False,
-                "truncated": truncated, "truncation_reason": reason,
-                "has_more": more, "next_cursor": cursor, "source_complete": True}
-    start = parsed.get("offset")
-    next_offset = parsed.get("next_offset")
-    eof = parsed.get("eof")
-    text = parsed.get("text")
-    partial = parsed.get("partial")
-    text_chars = parsed.get("text_chars")
-    if (
-        unit not in ("bytes", "chars")
-        or type(size) is not int or size < 0
-        or type(start) is not int or start != offset
-        or type(next_offset) is not int or next_offset < offset
-        or not isinstance(eof, bool)
-        or not isinstance(text, str)
-        or any(ord(ch) < 32 and ch not in "\n\t" for ch in text)
-        or (partial is not None and not isinstance(partial, bool))
-        or (text_chars is not None and (type(text_chars) is not int or text_chars < 0))
-    ):
-        raise ToolHandlerError(
-            "pc_chunk_output_invalid", "PC range answer shape is invalid",
-        )
-    if unit == "bytes":
-        if next_offset > size or len(text.encode("utf-8")) > length + 3:
-            raise ToolHandlerError(
-                "pc_chunk_output_invalid", "PC range answer shape is invalid",
-            )
-    else:
-        if len(text) > length:
-            raise ToolHandlerError(
-                "pc_chunk_output_invalid", "PC range answer shape is invalid",
-            )
-    projection = {
-        "ok": True, "unit": unit, "size_bytes": size,
-        "offset": start, "next_offset": next_offset, "eof": eof, "text": text,
-    }
-    if partial is not None:
-        projection["partial"] = partial
-    if text_chars is not None:
-        projection["text_chars"] = text_chars
-    # #8953 3a: retain the byte/character legacy cursor, and also expose one
-    # closed, consistent continuation contract across all bounded reads.
-    projection.update({
-        "truncated": not eof,
-        "truncation_reason": ("source_prefix_limit" if partial else "range_limit")
-                             if not eof else None,
-        "has_more": not eof,
-        "next_cursor": next_offset if not eof else None,
-        "source_complete": partial is not True,
-    })
-    return projection
 
 
 def _make_pc_read_chunk_handler(*, service, request_factory, secret):
@@ -2440,7 +2256,7 @@ def _make_pc_read_chunk_handler(*, service, request_factory, secret):
                     "PC file result state unknown; do not replay",
                 )
 
-    return handler
+    return _bounded_pc_file_response(handler, PC_READ_CHUNK_TOOL_ID)
 def _stored_pc_projection(final):
     """Keep the queue's complete durable output behind its verified owner handle."""
     import re
@@ -2491,11 +2307,12 @@ def _build_pc_query_binding(*, service, request_factory, secret, runtime: ToolRu
         (PC_DELETE_FILE_TOOL_ID, "delete", pc_delete_file_tool_spec),
         (PC_MKDIR_TOOL_ID, "mkdir", pc_mkdir_file_tool_spec),
     ):
-        handlers[tool_id] = _pc_observing_handler(_make_pc_file_handler(
+        file_handler = _make_pc_file_handler(
             tool_id=tool_id, op=op, service=service,
             request_factory=request_factory, secret=secret,
             first_chunk=(chunk_handler if tool_id == PC_READ_FILE_TOOL_ID else None),
-        ), tool_id=tool_id)
+        )
+        handlers[tool_id] = _pc_observing_handler(_bounded_pc_file_response(file_handler, tool_id), tool_id=tool_id)
         runtime.register(spec(), handlers[tool_id])
     handlers[PC_READ_CHUNK_TOOL_ID] = _pc_observing_handler(
         chunk_handler, tool_id=PC_READ_CHUNK_TOOL_ID)
@@ -2631,6 +2448,8 @@ class ActionGuardedPCQueryStepDriver(StructuredPCQueryStepDriver):
         self._pc_gateway = PcGatewayAction(value) if value is not None else None
         if self._pc_gateway is not None:
             self.scope_state["unbounded_wait"] = self._pc_gateway.value.get("unbounded_wait") is True
+            self.scope_state["response_due_ms"] = self._pc_gateway.value.get("response_due_ms")
+            self.scope_state["mcp_search_query"] = self._pc_gateway.value.get("search_query")
             browser_context = self._pc_gateway.value.get("browser_context")
             if isinstance(browser_context, Mapping):
                 from padiem_ai_core.web_runtime import normalize_public_url

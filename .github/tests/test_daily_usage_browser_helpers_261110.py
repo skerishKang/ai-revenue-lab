@@ -381,7 +381,7 @@ class AnswerErrorTextTest(unittest.TestCase):
 
     def test_the_list_comes_from_the_screen_copy(self):
         phrases = checks.static_error_texts()
-        self.assertTrue(phrases, "static/locale.js 에서 오류 문구를 읽지 못했다")
+        self.assertTrue(phrases, "static/locale*.js 에서 오류 문구를 읽지 못했다")
         self.assertIn("답변을 불러오지 못했습니다.", phrases)
 
     def test_the_observed_screen_text_is_rejected(self):
@@ -411,6 +411,34 @@ class AnswerErrorTextTest(unittest.TestCase):
             self.assertTrue(checks.answer_is_error_text(
                 "지금은 서비스를 이용할 수 없습니다. 잠시 후 다시 시도해 주세요.", phrases))
             self.assertFalse(checks.answer_is_error_text("현재 화면은 정상 동작하고 있습니다.", phrases))
+
+    def test_split_locale_files_are_read_even_without_locale_js(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            root.joinpath("locale-chat.js").write_text(
+                'const copy = {"answer-load-failed": "The answer could not be loaded."};',
+                encoding="utf-8",
+            )
+            root.joinpath("locale-claw.js").write_text(
+                'const copy = {"answer-load-failed": "The answer could not be loaded.",'
+                ' "service-unavailable": "The service is temporarily unavailable."};',
+                encoding="utf-8",
+            )
+            root.joinpath("app.js").write_text(
+                'const copy = {"example-error": "An unrelated script should not be scanned."};',
+                encoding="utf-8",
+            )
+            phrases = checks.static_error_texts(tmp)
+            self.assertEqual(phrases, (
+                "The answer could not be loaded.",
+                "The service is temporarily unavailable.",
+            ))
+            self.assertEqual(
+                checks.answer_verdict(
+                    "The service is temporarily unavailable. Please try again.", phrases=phrases,
+                )[:2],
+                ("FAIL", "answer_is_error_text"),
+            )
 
 
 class MutationProbeTest(unittest.TestCase):

@@ -229,7 +229,7 @@ def test_a_completed_file_answer_carries_no_receipt(monkeypatch):
     assert "_job_receipt" not in result
 
 
-def test_a_browser_answer_never_carries_a_receipt(monkeypatch):
+def test_an_unconfirmed_browser_job_id_cannot_create_a_receipt(monkeypatch):
     request, engine, history, principal = _harness(
         monkeypatch, row=None,
         answer={"status": "running", "answer": "페이지를 여는 중입니다.", "job_id": JOB})
@@ -237,9 +237,8 @@ def test_a_browser_answer_never_carries_a_receipt(monkeypatch):
     result = asyncio.run(execution.execute_mcp_pc_tool(
         request, principal, "pc_browser_open", {"url": "https://example.test/"}))
 
-    assert result["status"] == "running"
-    # A receipt on a browser row makes the audit store refuse the row, which
-    # cancels the run: the receipt stays a read-only file-tool fact.
+    assert result["status"] == "unavailable" and result["code"] == "pc_job_not_owned"
+    assert "job_id" not in result
     assert "_job_receipt" not in result
 
 

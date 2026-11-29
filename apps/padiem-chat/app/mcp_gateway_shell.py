@@ -19,6 +19,7 @@ from padiem_ai_core.pc_device_identity import is_pc_device_id
 from padiem_ai_core.pc_shell_selection import (
     PC_SHELL_DEFAULT_NAME,
     PC_SHELL_NAMES,
+    PC_SHELL_STREAMS_PREFIX,
     SHELL_BASH,
     SHELL_WHOAMI,
     resolve_shell,
@@ -50,15 +51,18 @@ _PC_JOBS_RECENT_SCAN_FACTOR = 2
 #: the existing imports.
 PC_SHELL_SHELLS = PC_SHELL_NAMES
 PC_SHELL_DEFAULT_WAIT_SECONDS = 120
-# The edge front door keeps 30 seconds of headroom under its 180-second MCP
-# request ceiling. This limits only the response wait, never the PC process.
+# Member request validation. The transport's handoff and the PC process have
+# separate lifetimes.
 PC_SHELL_MAX_WAIT_SECONDS = 150
 PC_SHELL_START_TTL_SECONDS = 3600
 PC_SHELL_MAX_COMMAND_CHARS = 50_000
 PC_SHELL_MAX_CWD_CHARS = 2_048
 PC_SHELL_READ_DEFAULT_BYTES = 32_768
 PC_SHELL_READ_MAX_BYTES = 65_536
-PC_SHELL_POLL_SECONDS = 0.5
+# Only an optional readback rides the receipt response. Execution is separate.
+PC_SHELL_RECEIPT_RESPONSE_SECONDS = 25
+PC_SHELL_INLINE_READ_SECONDS = 1.0
+_RETRY_KEY = re.compile(r"[A-Za-z0-9._:-]{1,128}")
 _DISPATCH_ID = re.compile(r"dsp_[0-9a-f]{32}\Z")
 _OUTPUT_HANDLE = re.compile(r"[0-9a-f]{64}\Z")
 _LOGGER = logging.getLogger("padiem_chat.request")
@@ -101,6 +105,11 @@ PC_SHELL_MODE_PROPERTY = {
 def _shell_base_properties(*, max_wait_seconds: int | None = PC_SHELL_MAX_WAIT_SECONDS):
     return {
         "device": dict(PC_SHELL_DEVICE_PROPERTY),
+        "retry_key": {
+            "type": "string", "minLength": 1, "maxLength": 128,
+            "pattern": "^[A-Za-z0-9._:-]+$",
+            "description": "새 명령마다 새 키를 쓰고, 응답을 잃어 같은 명령을 다시 요청할 때는 같은 키를 쓰세요. 대화형 세션에는 사용할 수 없습니다.",
+        },
         "command": {
             "type": "string", "minLength": 1, "maxLength": PC_SHELL_MAX_COMMAND_CHARS,
             "description": "연결된 PC에서 실행할 명령입니다. 실행 시간 제한은 없습니다.",
@@ -116,14 +125,14 @@ def _shell_base_properties(*, max_wait_seconds: int | None = PC_SHELL_MAX_WAIT_S
         "wait_seconds": {
             "type": "integer", "minimum": 1,
             **({"maximum": max_wait_seconds} if max_wait_seconds is not None else {}),
-            "description": "응답에서 기다릴 시간입니다. 이 시간이 지나도 PC 작업은 계속 실행됩니다.",
+            "description": "호환용 응답 대기 옵션입니다. 작업 ID는 접수 직후 돌아오며 PC 명령은 계속 실행됩니다.",
         },
     }
 
 
 PC_SHELL_PROPERTIES = {**_shell_base_properties(), "mode": dict(PC_SHELL_MODE_PROPERTY)}
 PC_SHELL_START_PROPERTIES = {
-    key: dict(PC_SHELL_PROPERTIES[key]) for key in ("command", "cwd", "shell", "mode", "device")
+    key: dict(PC_SHELL_PROPERTIES[key]) for key in ("command", "cwd", "shell", "mode", "device", "retry_key")
 }
 PC_SHELL_READ_PROPERTIES = {
     "job_id": {"type": "string", "minLength": 36, "maxLength": 36,
@@ -166,10 +175,13 @@ def pc_shell_properties(*, user_mode_enabled: bool = False,
 
 def pc_shell_start_properties(*, user_mode_enabled: bool = False):
     base = pc_shell_properties(user_mode_enabled=user_mode_enabled)
-    return {key: dict(base[key]) for key in ("command", "cwd", "shell", "device") + (("mode",) if user_mode_enabled else ())}
+    return {key: dict(base[key]) for key in ("command", "cwd", "shell", "device", "retry_key") + (("mode",) if user_mode_enabled else ())}
 
 
 def _command_material(arguments: Mapping) -> bool:
+    key = arguments.get("retry_key")
+    if "retry_key" in arguments and (not isinstance(key, str) or not _RETRY_KEY.fullmatch(key)):
+        return False
     command = arguments.get("command")
     if (not isinstance(command, str) or not command or "\x00" in command
             or len(command) > PC_SHELL_MAX_COMMAND_CHARS):
@@ -292,10 +304,12 @@ def normalize_pc_shell_arguments(
 ) -> dict:
     if not validate_pc_shell_arguments(arguments, max_wait_seconds=max_wait_seconds):
         raise ValueError("Invalid MCP PC shell arguments")
+    wait = arguments.get("wait_seconds", PC_SHELL_DEFAULT_WAIT_SECONDS)
     return {"command": arguments["command"], "cwd": arguments.get("cwd"),
             "shell": arguments.get("shell", PC_SHELL_DEFAULT_NAME),
             "mode": arguments.get("mode", _pc_shell_default_mode(user_mode_enabled)),
-            "wait_seconds": arguments.get("wait_seconds", PC_SHELL_DEFAULT_WAIT_SECONDS)}
+            "wait_seconds": wait,
+            **({"retry_key": arguments["retry_key"]} if "retry_key" in arguments else {})}
 
 
 def normalize_pc_shell_start_arguments(
@@ -309,7 +323,21 @@ def normalize_pc_shell_start_arguments(
                 "mode": arguments.get("mode", _pc_shell_default_mode(user_mode_enabled))}
     return {"command": arguments["command"], "cwd": arguments.get("cwd"),
             "shell": arguments.get("shell", PC_SHELL_DEFAULT_NAME),
-            "mode": arguments.get("mode", _pc_shell_default_mode(user_mode_enabled))}
+            "mode": arguments.get("mode", _pc_shell_default_mode(user_mode_enabled)),
+            **({"retry_key": arguments["retry_key"]} if "retry_key" in arguments else {})}
+
+
+def keyed_shell_run_id(*, uid: str, token_id: str, retry_key: str) -> str:
+    material = json.dumps(["mcp-shell-retry-v1", uid, token_id, retry_key], separators=(",", ":"))
+    return "chat_pcq_" + hashlib.sha256(material.encode("utf-8")).hexdigest()[:32]
+
+
+def _shell_retry_fingerprint(device_id: str, arguments: Mapping) -> str:
+    # Bind the requested command, not the rendered wrapper, so a restart or
+    # rollout between submission and retry cannot change this identity.
+    material = [device_id, arguments["command"], arguments.get("cwd"),
+                arguments.get("shell", PC_SHELL_DEFAULT_NAME), arguments.get("mode", "system")]
+    return hashlib.sha256(json.dumps(material, separators=(",", ":")).encode("utf-8")).hexdigest()
 
 
 def normalize_pc_shell_read_arguments(arguments: Mapping) -> dict:
@@ -358,7 +386,7 @@ def build_pc_shell_command(arguments: Mapping) -> str:
     #7188 R4 ② — the script no longer branches on ``$env:PADIEM_MCP_SHELL``.
     The shared table (``padiem_ai_core.pc_shell_selection.resolve_shell``)
     resolves the tool's shell name once, and the resolved launcher travels as
-    three env assignments the generic tail executes. The name itself still
+    env assignments for the selected runner. The name itself still
     rides in the command text so a dispatch row says which shell was chosen.
     #7188 R4 ③ — when the table carries candidates (bash: the Git Bash
     roots), the tail probes them in order instead of trusting the PATH: the
@@ -374,17 +402,67 @@ def build_pc_shell_command(arguments: Mapping) -> str:
     launch = resolve_shell(shell, lane="system")
     script = r"""
 $ErrorActionPreference='Continue';$ProgressPreference='SilentlyContinue'
-# #7068: a Korean-locale console hands the nested process's bytes back in its
-# code page, and this host's reader then fails to parse them as CliXml
-# (ProcessStreamReader_CliXmlError). The console is pinned to UTF-8 so the bytes
-# round-trip, and the nested call below asks for Text output explicitly.
 try{[Console]::OutputEncoding=[Text.Encoding]::UTF8}catch{}
+$d=$null;if($env:PADIEM_MCP_CWD_B64){$d=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:PADIEM_MCP_CWD_B64));if(-not(Test-Path -LiteralPath $d -PathType Container)){[Console]::Error.WriteLine('cwd_invalid');exit 126};Set-Location -LiteralPath $d}
+"""
+    if launch.encode_command:
+        # Send child stdout and stderr as an ASCII frame, so the parent shell
+        # does not interpret the byte streams as PowerShell records.
+        script += r"""
+try {
+  $file=(Get-Command $env:PADIEM_MCP_SHELL_FILE -CommandType Application -ErrorAction SilentlyContinue).Source
+  if(-not $file){[Console]::Error.WriteLine('shell_unavailable');exit 127}
+  $args=@($env:PADIEM_MCP_SHELL_ARGS.Split(' '))
+  $nested=@'
+$ErrorActionPreference='Continue'
+$ProgressPreference='SilentlyContinue'
+try{[Console]::OutputEncoding=[Text.Encoding]::UTF8}catch{}
+$body=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:PADIEM_MCP_COMMAND_B64))
+. ([ScriptBlock]::Create($body))
+$success=$?
+if($null -ne $LASTEXITCODE){exit [int]$LASTEXITCODE}
+if(-not $success){exit 1}
+exit 0
+'@
+  $args+=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($nested))
+  $start=New-Object Diagnostics.ProcessStartInfo
+  $start.FileName=$file
+  $start.WorkingDirectory=(Get-Location).ProviderPath
+  $start.Arguments=$args -join ' '
+  $start.UseShellExecute=$false
+  $start.CreateNoWindow=$true
+  $start.RedirectStandardOutput=$true
+  $start.RedirectStandardError=$true
+  $out=New-Object IO.MemoryStream
+  $err=New-Object IO.MemoryStream
+  $process=[Diagnostics.Process]::Start($start)
+  try {
+    $copyOut=$process.StandardOutput.BaseStream.CopyToAsync($out)
+    $copyErr=$process.StandardError.BaseStream.CopyToAsync($err)
+    $process.WaitForExit()
+    [void]$copyOut.GetAwaiter().GetResult()
+    [void]$copyErr.GetAwaiter().GetResult()
+    $code=$process.ExitCode
+    $stdout=[Convert]::ToBase64String($out.ToArray())
+    $stderr=[Convert]::ToBase64String($err.ToArray())
+    Write-Output ('@@STREAMS@@'+$stdout+':'+$stderr)
+  } finally {
+    $process.Dispose()
+    $out.Dispose()
+    $err.Dispose()
+  }
+  exit $code
+} catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }
+""".replace("@@STREAMS@@", PC_SHELL_STREAMS_PREFIX)
+    else:
+        script += r"""
 function _padiem_bash_ok($p){if(-not $p){return $false};$p=([string]$p).Replace('/','\');if(-not (Test-Path -LiteralPath $p -PathType Leaf)){return $false};if($p -imatch [regex]::Escape('\windows\system32\')){return $false};if((Split-Path $p -Leaf) -ieq 'wsl.exe'){return $false};return $true}
 $c=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:PADIEM_MCP_COMMAND_B64))
-$d=$null;if($env:PADIEM_MCP_CWD_B64){$d=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:PADIEM_MCP_CWD_B64));if(-not(Test-Path -LiteralPath $d -PathType Container)){[Console]::Error.WriteLine('cwd_invalid');exit 126};Set-Location -LiteralPath $d}
-try{$cands=$env:PADIEM_MCP_SHELL_CANDIDATES;if($cands){$file=$null;foreach($k in 'HKLM:\SOFTWARE\GitForWindows','HKLM:\SOFTWARE\WOW6432Node\GitForWindows','HKCU:\SOFTWARE\GitForWindows'){$ip=(Get-ItemProperty -Path $k -ErrorAction SilentlyContinue).InstallPath;if($ip){$p=Join-Path $ip 'bin\bash.exe';if(_padiem_bash_ok $p){$file=$p;break}}};if(-not $file){$g=Get-Command git.exe -ErrorAction SilentlyContinue;if($g){$d=Split-Path $g.Source;foreach($rel in '..\bin\bash.exe','..\..\bin\bash.exe'){$p=[IO.Path]::GetFullPath((Join-Path $d $rel));if(_padiem_bash_ok $p){$file=$p;break}}}};if(-not $file){foreach($cand in $cands.Split(';')){$p=[Environment]::ExpandEnvironmentVariables($cand);if(_padiem_bash_ok $p){$file=$p;break}}};if(-not $file){[Console]::Error.WriteLine('shell_unavailable');exit 127}}else{$file=$env:PADIEM_MCP_SHELL_FILE;if(-not(Get-Command $file -ErrorAction SilentlyContinue)){[Console]::Error.WriteLine('shell_unavailable');exit 127}};$args=@($env:PADIEM_MCP_SHELL_ARGS.Split(' '));if($env:PADIEM_MCP_SHELL_ENC -eq '1'){$args+=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($c))}else{$args+=$c};& $file @args;$code=0;if($null -ne $LASTEXITCODE){$code=[int]$LASTEXITCODE};exit $code}catch{[Console]::Error.WriteLine($_.Exception.Message);exit 1}
-""".strip()
-    script_b64 = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
+try{$cands=$env:PADIEM_MCP_SHELL_CANDIDATES;if($cands){$file=$null;foreach($k in 'HKLM:\SOFTWARE\GitForWindows','HKLM:\SOFTWARE\WOW6432Node\GitForWindows','HKCU:\SOFTWARE\GitForWindows'){$ip=(Get-ItemProperty -Path $k -ErrorAction SilentlyContinue).InstallPath;if($ip){$p=Join-Path $ip 'bin\bash.exe';if(_padiem_bash_ok $p){$file=$p;break}}};if(-not $file){$g=Get-Command git.exe -ErrorAction SilentlyContinue;if($g){$d=Split-Path $g.Source;foreach($rel in '..\bin\bash.exe','..\..\bin\bash.exe'){$p=[IO.Path]::GetFullPath((Join-Path $d $rel));if(_padiem_bash_ok $p){$file=$p;break}}}};if(-not $file){foreach($cand in $cands.Split(';')){$p=[Environment]::ExpandEnvironmentVariables($cand);if(_padiem_bash_ok $p){$file=$p;break}}};if(-not $file){[Console]::Error.WriteLine('shell_unavailable');exit 127}}else{$file=$env:PADIEM_MCP_SHELL_FILE;if(-not(Get-Command $file -ErrorAction SilentlyContinue)){[Console]::Error.WriteLine('shell_unavailable');exit 127}};$args=@($env:PADIEM_MCP_SHELL_ARGS.Split(' '))
+$args+=$c;& $file @args;$code=0;if($null -ne $LASTEXITCODE){$code=[int]$LASTEXITCODE};exit $code
+}catch{[Console]::Error.WriteLine($_.Exception.Message);exit 1}
+"""
+    script_b64 = base64.b64encode(script.strip().encode("utf-16-le")).decode("ascii")
     # PowerShell command text is fixed, and user values are base64 data only.
     # The executor runs this command inside its own PowerShell envelope and
     # reads the reply marker from that wrapper. An outer exit here would end
@@ -447,7 +525,8 @@ def build_pc_shell_user_material(arguments: Mapping) -> str:
     }, ensure_ascii=True, separators=(",", ":"))
 
 
-async def _dispatch_command(request, *, command, run_id, device_id, trusted_owner, user_mode=False):
+async def _dispatch_command(request, *, command, run_id, device_id, trusted_owner,
+                            user_mode=False, shell_retry_fingerprint=None):
     from .oracle_mesh_read_return_routes import dispatch_oracle_mesh_command_intent
     return await dispatch_oracle_mesh_command_intent(
         request, command=command,
@@ -455,6 +534,7 @@ async def _dispatch_command(request, *, command, run_id, device_id, trusted_owne
         trusted_owner=trusted_owner, background=True,
         ttl_seconds=PC_SHELL_START_TTL_SECONDS,
         user_mode=user_mode,
+        **({"shell_retry_fingerprint": shell_retry_fingerprint} if shell_retry_fingerprint else {}),
     )
 
 
@@ -523,7 +603,7 @@ async def _read_original(request, *, uid, dispatch, run_row):
         return None
 
 
-async def _authorize_job(request, *, identity, job_id, require_receipt=True):
+async def _authorize_job(request, *, identity, job_id, require_receipt=True, allow_read=False):
     """Bind a job to (user, token, the PC the job itself names).
 
     2026-11-04 multi-device: one token can start jobs on several PCs, so the
@@ -536,17 +616,25 @@ async def _authorize_job(request, *, identity, job_id, require_receipt=True):
         return None
     row = await _private_dispatch_row(request, uid=identity["user_id"], dispatch_id=job_id)
     if (not isinstance(row, dict) or row.get("dispatch_id") != job_id
-            or row.get("kind") != "command" or row.get("user_id") != identity["user_id"]
+            or (row.get("kind") != "command" and not (allow_read and row.get("kind") == "read"))
+            or row.get("user_id") != identity["user_id"]
             or not is_pc_device_id(row.get("device_id"))):
         return None
     if require_receipt:
         mcp_store = getattr(request.app.state, "mcp_gateway_store", None)
+        scoped_identity = {**identity, "device_id": row["device_id"]}
+        receipt_tool = getattr(mcp_store, "job_receipt_tool", None)
+        if callable(receipt_tool):
+            try:
+                tool = await receipt_tool(identity=scoped_identity, job_id=job_id)
+            except Exception:
+                return None
+            return {**row, "_mcp_start_tool": tool} if tool else None
         owns = getattr(mcp_store, "owns_job_receipt", None)
         if not callable(owns):
             return None
         try:
-            if not await owns(identity={**identity, "device_id": row["device_id"]},
-                              job_id=job_id):
+            if not await owns(identity=scoped_identity, job_id=job_id):
                 return None
         except Exception:
             return None
@@ -732,19 +820,49 @@ def _terminal_without_output(result: dict, code: str) -> dict:
 async def _job_snapshot(request, *, identity, subject_id, job_id, offset, length,
                         require_receipt=True):
     private = await _authorize_job(request, identity=identity, job_id=job_id,
-                                   require_receipt=require_receipt)
+                                   require_receipt=require_receipt, allow_read=require_receipt)
     if private is None:
         return {"status": "denied", "answer": "이 작업을 확인할 수 없습니다."}
     dispatch = await _dispatch_row(request, uid=identity["user_id"], dispatch_id=job_id)
     if not isinstance(dispatch, dict) or dispatch.get("run_id") != private.get("run_id"):
         return {"status": "unavailable", "answer": "PC 작업 상태를 확인하지 못했습니다."}
+    from .mcp_browser_job import read_browser_job
+    browser = await read_browser_job(request, identity=identity, private=private, dispatch=dispatch)
+    if browser is not None:
+        return browser
     state = _status(dispatch)
     result = {"status": state, "job_id": job_id, "answer": "PC 작업이 실행 중입니다." if state in {"queued", "running"} else "PC 작업이 끝났습니다.",
               "termination": dispatch.get("termination"), "exit_code": dispatch.get("exit_code"),
               "output": "", "next_offset": offset, "_job_receipt": job_id}
     if state in {"queued", "running"}:
         return result
-    if _verified_empty_terminal(dispatch):
+    from .mcp_file_mutation_result import read_mcp_file_mutation_result
+    mutation = await read_mcp_file_mutation_result(
+        request, uid=identity["user_id"], dispatch=dispatch, private=private,
+    )
+    if mutation is not None:
+        return {**result, **mutation}
+    from .mcp_gateway_execution import _resume_pc_files, resume_tool_identity
+    read_tool = resume_tool_identity(private.get("tool_request_ref"))
+    operation = private.get("job_operation")
+    chunk = ((read_tool is not None and read_tool[1] == "claw.pc.read_file_chunk")
+             or (isinstance(operation, dict) and operation.get("op") == "read_chunk")
+             or (private.get("_mcp_start_tool") == "pc_read" and private.get("kind") == "command"))
+    if not chunk and (private.get("kind") == "read" or read_tool is not None):
+        from .chat_pc_drive import _tool_arguments_for_plan, chat_pc_plan_for_tool
+        scope, tool_id = read_tool or ("files", "claw.pc.read_file")
+        page = await _resume_pc_files(
+            request, uid=identity["user_id"], subject_id=subject_id, device_id=private["device_id"],
+            token_id=identity["token_id"], tool_name=private.get("_mcp_start_tool", "pc_read"), scope=scope,
+            tool_id=tool_id, job_id=job_id, plan_builder=chat_pc_plan_for_tool,
+            plan_arguments=_tool_arguments_for_plan,
+        )
+        return {**page, "job_id": job_id}
+    from .mcp_gateway_store import PC_ENGINE_JOB_TOOLS
+    if not chunk and private.get("_mcp_start_tool") in PC_ENGINE_JOB_TOOLS:
+        return {**result, "status": "unavailable", "code": "pc_job_operation_unavailable",
+                "answer": "원래 PC 작업 종류를 확인하지 못했습니다."}
+    if not chunk and _verified_empty_terminal(dispatch):
         return _terminal_empty_output(result, dispatch)
     history = getattr(request.app.state, "history_store", None)
     run_reader = getattr(history, "get_claw_run", None)
@@ -756,6 +874,10 @@ async def _job_snapshot(request, *, identity, subject_id, job_id, offset, length
         run = None
     if not isinstance(run, dict):
         return _terminal_without_output(result, "pc_output_unavailable")
+    if chunk:
+        from .mcp_pc_read_chunk_result import read_chunk_job_result
+        page = await read_chunk_job_result(request, identity=identity, private=private, dispatch=dispatch, run=run)
+        return {**result, **page}
     ref = await _output_reference(request, identity=identity, subject_id=subject_id,
                                   dispatch=dispatch, private=private, run=run)
     if ref is None:
@@ -807,9 +929,11 @@ async def execute_pc_shell_start(request, *, uid, workspace_id, device_id, run_i
     # lane keeps its PowerShell dispatcher unchanged.
     command = (build_pc_shell_user_material(arguments) if user_mode
                else build_pc_shell_command(arguments))
+    keyed = "retry_key" in arguments
     response = await _dispatch_command(
         request, command=command, run_id=run_id, device_id=device_id,
         trusted_owner=(session, uid, workspace_id), user_mode=user_mode,
+        **({"shell_retry_fingerprint": _shell_retry_fingerprint(device_id, arguments)} if keyed else {}),
     )
     payload = _response_payload(response)
     dispatch = payload.get("dispatch") if isinstance(payload, dict) else None
@@ -817,46 +941,55 @@ async def execute_pc_shell_start(request, *, uid, workspace_id, device_id, run_i
     if (getattr(response, "status_code", 0) != 200 or not isinstance(dispatch, dict)
             or not _valid_job_id(job_id) or dispatch.get("run_id") != run_id
             or dispatch.get("device_id") != device_id):
-        # The dispatch could have been created even if a malformed projection
-        # came back. Cancel only this run, which contains one MCP command.
-        await _cancel_run(request, uid=uid, run_id=run_id)
-        # The refusal branch must reach the audit event: the intent route's
-        # fixed code (oracle_mesh_* — why the dispatch did not stage) rides
-        # beside the generic owner wording.
-        return {"status": "unavailable", "answer": "PC 작업을 시작하지 못했습니다.",
-                "deny_reason": _dispatch_refusal_code(payload) or "pc_shell_start_refused"}
-    return {"status": "running", "answer": "PC 작업을 시작했습니다.", "job_id": job_id,
-            "_job_receipt": job_id}
+        code = _dispatch_refusal_code(payload)
+        if code == "pc_shell_retry_conflict":
+            return {
+                "status": "denied", "code": code, "deny_reason": code,
+                "answer": "이미 다른 명령에 사용한 재시도 키입니다. 새 명령에는 새 키를 사용하세요.",
+            }
+        # A keyed admission can be recovered after an uncertain reply; do not
+        # stop an already-staged job or create a replacement for that key.
+        answer = "PC 작업 접수를 확인하지 못했습니다. 같은 retry_key로 다시 요청해 작업 ID를 확인하세요."
+        if not keyed:
+            await _cancel_run(request, uid=uid, run_id=run_id)
+            answer = "PC 작업을 시작하지 못했습니다."
+        return {"status": "unavailable", "answer": answer, "deny_reason": code or "pc_shell_start_refused"}
+    return {
+        "status": "queued", "job_id": job_id, "_job_receipt": job_id,
+        "answer": "PC 작업을 접수했습니다. pc_shell_read에 작업 ID를 넣어 진행 상태와 출력을 확인하세요.",
+    }
 
 
 async def execute_pc_shell(request, *, uid, subject_id, workspace_id, device_id,
                            run_id, session, conversation_id, arguments, token_id):
+    deadline = _NOW() + PC_SHELL_INLINE_READ_SECONDS
+    http_deadline = getattr(getattr(request, "state", None), "mcp_response_deadline", None)
+    if http_deadline is not None:
+        deadline = min(deadline, http_deadline)
     started = await execute_pc_shell_start(
         request, uid=uid, workspace_id=workspace_id, device_id=device_id,
         run_id=run_id, session=session, conversation_id=conversation_id,
-        arguments={key: arguments[key] for key in ("command", "cwd", "shell", "mode") if key in arguments},
+        arguments={key: arguments[key] for key in ("command", "cwd", "shell", "mode", "retry_key")
+                   if key in arguments},
     )
-    if started.get("status") != "running":
+    if started.get("status") != "queued":
         return started
-    job_id = started["job_id"]
-    deadline = _NOW() + arguments["wait_seconds"]
-    snapshot = None
-    poll_seconds = PC_SHELL_POLL_SECONDS
-    while _NOW() < deadline:
-        snapshot = await _job_snapshot(
-            request, identity={"user_id": uid, "device_id": device_id, "token_id": token_id},
-            subject_id=subject_id, job_id=job_id, offset=0,
-            length=PC_SHELL_READ_DEFAULT_BYTES, require_receipt=False,
-        )
-        if snapshot.get("status") not in {"queued", "running"}:
-            return snapshot
-        # 대표 결정(2026-11-07): 대기 폴링은 처음 빠르게, 점점 느리게(상한 5초).
-        # 전체 대기 한도(wait_seconds)는 그대로다.
-        await asyncio.sleep(min(poll_seconds, max(0, deadline - _NOW())))
-        poll_seconds = min(poll_seconds * 2, 5.0)
-    return {"status": "running", "answer": "응답 대기 시간이 끝났습니다. PC 작업은 계속 실행 중입니다.",
-            "job_id": job_id, "output": "", "next_offset": 0,
-            "_job_receipt": job_id}
+    if (remaining := deadline - _NOW()) > 0:
+        snapshot_started = time.monotonic()
+        try:
+            async with asyncio.timeout(remaining):
+                snapshot = await _job_snapshot(
+                    request, identity={"user_id": uid, "device_id": device_id, "token_id": token_id},
+                    subject_id=subject_id, job_id=started["job_id"], offset=0,
+                    length=PC_SHELL_READ_DEFAULT_BYTES, require_receipt=False,
+                )
+            if snapshot.get("status") in {"completed", "failed", "cancelled"}:
+                return snapshot
+        except TimeoutError:
+            pass
+        except Exception as exc:
+            _log_store_failure("pc_shell_inline_read_failed", exc, snapshot_started)
+    return {**started, "output": "", "next_offset": 0}
 
 
 async def execute_pc_shell_read(request, *, identity, subject_id, arguments):

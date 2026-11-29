@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 import base64
 import json
 import re
+import time
 import uuid
 
 from padiem_ai_core.pc_device_identity import is_pc_device_id
@@ -20,15 +21,26 @@ from .mcp_gateway_shell import (
     PC_JOBS_RECENT_TOOL_NAME, normalize_pc_jobs_recent_arguments,
     normalize_pc_shell_arguments, normalize_pc_shell_read_arguments,
     normalize_pc_shell_start_arguments, normalize_pc_shell_stop_arguments,
-    validate_shell_tool_arguments,
+    keyed_shell_run_id, validate_shell_tool_arguments,
 )
 from .claw_pc_read_command import PC_READ_CHUNK_MAX_BYTES as _PC_READ_CHUNK_MAX_BYTES
 from .claw_pc_read_command import PC_READ_OFFSET_MAX as _PC_READ_OFFSET_MAX
 from .pc_delegation_routes import load_pc_delegation
 from .pc_work_context import resolve_pc_work_context
+from .mcp_gateway_store import PC_ENGINE_JOB_TOOLS
 
 
 PC_DEVICES_TOOL_NAME = "pc_devices"
+
+
+def _bind_gateway_limits(request, gateway, limits):
+    gateway["confirm_writes"] = limits.confirm_writes
+    gateway["unbounded_wait"] = limits.engine_first_response_seconds is None
+    deadline = getattr(getattr(request, "state", None), "mcp_response_deadline", None)
+    if gateway["unbounded_wait"] and deadline is not None:
+        # Monotonic clocks belong to their own process. Send the remaining
+        # response window as an absolute timestamp on the signed gateway wire.
+        gateway["response_due_ms"] = int((time.time() + deadline - time.monotonic()) * 1000)
 
 
 async def _shell_read_or_stop(request, *, tool_name, identity, subject_id, arguments):
@@ -586,7 +598,7 @@ async def _mcp_pc_tool_intake(
 
 async def _mcp_pc_tool_response(
     result, *, browser, conversation_id, tool_name, store, principal,
-    uid, device_id,
+    uid, device_id, run_id=None,
 ) -> dict:
     """MCP 응답 조립 구간.
 
@@ -594,8 +606,18 @@ async def _mcp_pc_tool_response(
     내부 raise와 예외→응답 변환, await 순서를 그대로 지킨다.
     """
     receipt = result.get("job_id")
-    if (tool_name in _PC_FILE_JOB_TOOLS and result["status"] in {"running", "queued"}
+    result.pop("_job_receipt", None)
+    if (tool_name in PC_ENGINE_JOB_TOOLS and result["status"] in {"running", "queued"}
             and isinstance(receipt, str) and _JOB_RECEIPT_ID.fullmatch(receipt)):
+        if tool_name not in _PC_FILE_JOB_TOOLS:
+            # A new receipt must name the dispatch created by this very run.
+            # A job id in an answer on its own cannot grant the token access.
+            row = await store.get_pc_output_dispatch_for_owner(user_id=uid, dispatch_id=receipt)
+            if (not isinstance(row, dict) or row.get("dispatch_id") != receipt
+                    or row.get("user_id") != uid or row.get("device_id") != device_id
+                    or not run_id or row.get("run_id") != run_id or row.get("kind") != "command"):
+                return {"status": "unavailable", "code": "pc_job_not_owned",
+                        "answer": "이 요청의 PC 작업 ID를 확인하지 못했습니다."}
         result["_job_receipt"] = receipt
     if browser:
         result["conversation_id"] = conversation_id
@@ -659,6 +681,20 @@ def _pc_read_chunk_wire_arguments(arguments: Mapping) -> dict:
     if "length" in arguments:
         chunk["length"] = arguments["length"]
     return chunk
+
+
+async def _stage_mcp_shell_run(
+    store, *, uid, workspace_id, token_id, tool_name, retry_key, new_run_id,
+):
+    keys = _connector_scope(token_id=token_id)
+    label = "외부 AI 도구 요청: " + tool_name
+    run_id = (keyed_shell_run_id(uid=uid, token_id=token_id, retry_key=retry_key)
+              if retry_key is not None else new_run_id())
+    conversation_id = await store.record_chat_pc_drive_run(
+        user_id=uid, run_id=run_id, workspace_id=workspace_id, user_text=label,
+        conversation_id=None, action="pc_files_query", title_prefix="외부 AI PC 작업: ", **keys, **({"retain_shell_receipt": True} if retry_key is not None else {}),
+    )
+    return run_id, conversation_id
 
 
 async def execute_mcp_pc_tool(request, principal, tool_name, arguments, *, approval=None):
@@ -760,12 +796,10 @@ async def execute_mcp_pc_tool(request, principal, tool_name, arguments, *, appro
                                                owner_ref=uid, denied_reason=denial)):
             raise ChatPCDriveError("chat_pc_target_unavailable", "이 토큰의 PC에 접근할 수 없습니다.", 403,
                                    cause=denial[0] if denial else None)
-        run_id = _new_lane_run_id()
-        label = "외부 AI 도구 요청: " + tool_name
-        conversation_id = await store.record_chat_pc_drive_run(user_id=uid, run_id=run_id,
-            workspace_id=workspace_id, user_text=label, conversation_id=None,
-            action="pc_files_query", title_prefix="외부 AI PC 작업: ",
-            **_connector_scope(token_id=token_id))
+        run_id, conversation_id = await _stage_mcp_shell_run(
+            store, uid=uid, workspace_id=workspace_id, token_id=token_id,
+            tool_name=tool_name, retry_key=arguments.get("retry_key"), new_run_id=_new_lane_run_id,
+        )
         # 2026-11-04: the dispatch session is the connector's own Chat login
         # session (product b62) — the ownership-map lanes' identity RPC admits
         # it after the reviewed same-user bridge
@@ -784,7 +818,8 @@ async def execute_mcp_pc_tool(request, principal, tool_name, arguments, *, appro
                 arguments=arguments,
             )
         result = {**result, "run_id": run_id}
-        if result.get("status") not in {"running", "queued", "completed"}:
+        if ("retry_key" not in arguments
+                and result.get("status") not in {"running", "queued", "completed"}):
             await _append_lane_notice(request, store, uid=uid, run_id=run_id,
                 content=str(result.get("answer", "")), status="failed")
         return result
@@ -906,8 +941,7 @@ async def execute_mcp_pc_tool(request, principal, tool_name, arguments, *, appro
         gateway["browser_context"] = {"url": browser_context["url"]}
     from .member_grade_access import verified_pc_tool_limits
     grade_limits = await verified_pc_tool_limits(request, uid)
-    gateway["confirm_writes"] = grade_limits.confirm_writes
-    gateway["unbounded_wait"] = grade_limits.engine_first_response_seconds is None
+    _bind_gateway_limits(request, gateway, grade_limits)
     if approval_id is not None:
         gateway["approval_id"] = approval_id
     if tool_name in ("pc_search", "pc_search_contents"):
@@ -941,15 +975,11 @@ async def execute_mcp_pc_tool(request, principal, tool_name, arguments, *, appro
         "unavailable",
     }:
         result = _invalid_engine_answer()
-    # 2026-11-04: a file tool may answer "running" and hand the dispatch back,
-    # and the same tool then continues it with that job id. The continuation is
-    # authorized by the audit receipt, so the receipt is attached here and
-    # nowhere else: a browser or write answer carrying one would have its audit
-    # refused and the run cancelled (_record_outcome's guard).
+    # Bind the running dispatch to the initiating token before returning its ID.
     result = await _mcp_pc_tool_response(
         result, browser=browser, conversation_id=conversation_id,
         tool_name=tool_name, store=store, principal=principal,
-        uid=uid, device_id=device_id,
+        uid=uid, device_id=device_id, run_id=run_id,
     )
     # The normal PC run already stores signed observations. Add a normal
     # dialogue notice, preserving unsuccessful postcondition evidence.
@@ -1020,11 +1050,14 @@ async def _resume_pc_files(
     ):
         return {"status": "denied", "code": "pc_job_not_owned",
                 "answer": "이 작업을 확인할 수 없습니다."}
+    receipt_identity = {"user_id": uid, "device_id": device_id, "token_id": token_id}
     try:
-        owned = await owns(
-            identity={"user_id": uid, "device_id": device_id, "token_id": token_id},
-            job_id=job_id,
-        )
+        source_reader = getattr(mcp_store, "job_receipt_tool", None)
+        if callable(source_reader):
+            tool_name = await source_reader(identity=receipt_identity, job_id=job_id)
+            owned = tool_name in {"pc_list", "pc_search", "pc_read", "pc_file_info", "pc_search_contents"}
+        else:
+            owned = await owns(identity=receipt_identity, job_id=job_id)
     except Exception:
         owned = False
     if not owned:
@@ -1041,6 +1074,11 @@ async def _resume_pc_files(
     identity = resume_tool_identity(row.get("tool_request_ref"))
     if identity is not None:
         scope, tool_id = identity
+    if tool_id == "claw.pc.read_file_chunk" or (tool_name == "pc_read" and row["kind"] == "command"
+                                                and identity is None):
+        return await execute_pc_shell_read(
+            request, identity=receipt_identity, subject_id=subject_id, arguments={"job_id": job_id},
+        )
     run_reader = getattr(store, "get_claw_run", None)
     try:
         run = await run_reader(uid, run_id) if callable(run_reader) else None
@@ -1060,10 +1098,19 @@ async def _resume_pc_files(
     gateway = {"version": 1, "source": "mcp", "token_id": token_id,
         "request_id": "mcp_" + uuid.uuid4().hex, "tool_id": tool_id,
         "arguments": {"job_id": job_id}}
+    operation = row.get("job_operation")
+    query = operation.get("search_query") if isinstance(operation, dict) else None
+    if isinstance(query, str) and query and tool_id in {
+        "claw.pc.list_files", "claw.pc.search_files", "claw.pc.search_contents",
+    }:
+        gateway["search_query"] = query
+    elif tool_name == "pc_search" and tool_id == "claw.pc.list_files":
+        # Older immediate searches did not record their filter. A full
+        # directory listing would return entries outside the requested search.
+        return {**unavailable, "code": "pc_job_search_query_unavailable"}
     from .member_grade_access import verified_pc_tool_limits
     grade_limits = await verified_pc_tool_limits(request, uid)
-    gateway["confirm_writes"] = grade_limits.confirm_writes
-    gateway["unbounded_wait"] = grade_limits.engine_first_response_seconds is None
+    _bind_gateway_limits(request, gateway, grade_limits)
     messages = [{"role": "assistant", "content": "External MCP transport request; not user speech."}]
     policy = resolve_model_policy(messages)
     try:

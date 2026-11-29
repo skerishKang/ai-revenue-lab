@@ -321,21 +321,40 @@ async def _roundtrip(request, *, identity, session, workspace_id, operation,
     receipt = {"job_id": job_id, "_job_receipt": job_id, "run_id": run_id}
     if history_text is not None:
         receipt["conversation_id"] = conversation_id
+    http_deadline = getattr(getattr(request, "state", None), "mcp_response_deadline", None)
+    remaining = None if http_deadline is None else max(0, http_deadline - _NOW())
+    # The operation is already queued. Only its status and output reads may
+    # be interrupted by the HTTP deadline, including a stalled store read.
+    timer = asyncio.timeout(remaining)
+    try:
+        async with timer:
+            if remaining != 0:
+                result = await _wait_session_reply(request, uid=identity["user_id"],
+                    dispatch_id=dispatch_id, conversation_id=conversation_id,
+                    op=operation["op"], session_id=session_id)
+                return {**result, **receipt}
+    except TimeoutError:
+        if not timer.expired():
+            raise
+    return {**receipt, "status": "running",
+            "answer": "세션 요청의 처리 결과를 기다리고 있습니다. pc_shell_read에 같은 작업 ID를 넣어 확인하세요."}
+
+
+async def _wait_session_reply(request, *, uid, dispatch_id, conversation_id, op, session_id):
+    from . import mcp_gateway_shell as shell
     deadline = _NOW() + ROUNDTRIP_SECONDS
     while True:
-        dispatch = await shell._dispatch_row(request, uid=identity["user_id"], dispatch_id=dispatch_id)
+        dispatch = await shell._dispatch_row(request, uid=uid, dispatch_id=dispatch_id)
         if isinstance(dispatch, dict) and dispatch.get("state") in {"done", "failed"}:
-            body = await shell._read_original(request, uid=identity["user_id"], dispatch=dispatch,
+            body = await shell._read_original(request, uid=uid, dispatch=dispatch,
                                               run_row={"conversation_id": conversation_id})
             if isinstance(body, str):
-                result = project_session_reply(body, op=operation["op"], session_id=session_id)
-                return {**result, **receipt}
+                return project_session_reply(body, op=op, session_id=session_id)
             break
         if _NOW() >= deadline:
             break
         await asyncio.sleep(min(0.5, max(0, deadline - _NOW())))
-    code = "pc_session_input_uncertain" if operation["op"] == "input" else "pc_session_reply_unavailable"
-    return {**_failure(code), **receipt}
+    return _failure("pc_session_input_uncertain" if op == "input" else "pc_session_reply_unavailable")
 
 
 async def execute_session_tool(request, *, tool_name, arguments, identity,
@@ -424,6 +443,9 @@ async def execute_authorized_session(request, *, tool_name, arguments, identity,
         if secret:
             probe = {**common, "record_user_turn": False} if history_text is not None else common
             capabilities = await _roundtrip(request, operation={"v": 1, "op": "status"}, **probe)
+            if capabilities.get("status") == "running":
+                return {**capabilities, "input_sent": False,
+                        "answer": "도우미의 입력 가리기 기능을 확인하고 있습니다. 입력은 전송되지 않았습니다. pc_shell_read에 같은 작업 ID를 넣어 세션을 확인하세요."}
             if capabilities.get("status") != "completed" or capabilities.get("ok") is not True:
                 return capabilities
             if "secret_mask" not in capabilities.get("features", []):
