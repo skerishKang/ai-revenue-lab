@@ -422,6 +422,35 @@ def test_chat_regression_is_not_duplicated_in_the_0430_nightly() -> None:
         assert job in jobs, job
 
 
+def test_claw_connect_contract_runs_share_the_document_dependencies() -> None:
+    shared_install = "./.github/actions/shared-python-install"
+    action_path = REPO / ".github/actions/shared-python-install/action.yml"
+    action = yaml.safe_load(action_path.read_text(encoding="utf-8"))
+    option = "claw_connect_documents"
+    assert action["inputs"][option]["default"] == "false"
+    document_step = next(
+        step for step in action["runs"]["steps"] if "[documents]" in step.get("run", "")
+    )
+    assert "inputs.lane == 'claw-connect'" in document_step["if"]
+    assert f"inputs.{option} == 'true'" in document_step["if"]
+    assert document_step["working-directory"] == "apps/claw-connect"
+    assert "openpyxl==3.1.5" in document_step["run"]
+
+    nightly = yaml.safe_load(NIGHTLY_MAIN.read_text(encoding="utf-8"))["jobs"]
+    pr = yaml.safe_load(
+        (WORKFLOWS / "claw-connect-contract-tests.yml").read_text(encoding="utf-8")
+    )
+    for job in (nightly["app-claw-connect"], pr["jobs"]["python-contract-tests"]):
+        install = next(step for step in job["steps"] if step.get("uses") == shared_install)
+        assert install["with"] == {"lane": "claw-connect", option: "true"}
+
+    helper_steps = pr["jobs"]["user-helper-single-file"]["steps"]
+    helper_install = next(step for step in helper_steps if step.get("uses") == shared_install)
+    assert option not in helper_install["with"]
+    events = pr.get("on", pr.get(True))
+    assert action_path.relative_to(REPO).as_posix() in events["pull_request"]["paths"]
+
+
 def test_nightly_failure_issue_names_the_per_tier_smoke_results() -> None:
     text = NIGHTLY_ISSUE.read_text(encoding="utf-8")
     assert "RUN_ID: ${{ github.event.workflow_run.id }}" in text

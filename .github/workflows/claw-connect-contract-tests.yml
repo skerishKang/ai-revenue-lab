@@ -41,6 +41,7 @@ on:
       # with pip install -e, so a Core source change is a claw-connect
       # surface change even when no claw-connect file moves.
       - "packages/padiem-ai-core/**"
+      - ".github/actions/shared-python-install/action.yml"
       - ".github/workflows/claw-connect-contract-tests.yml"
   workflow_dispatch:
 
@@ -74,12 +75,7 @@ jobs:
         uses: ./.github/actions/shared-python-install
         with:
           lane: claw-connect
-
-      # #8953 3c: these contract tests exercise real PDF/XLSX parsing.
-      # Reuse Core's document dependency group and the parser build's exact
-      # openpyxl version instead of moving tests into a second CI lane.
-      - name: Install document parser test dependencies
-        run: python -m pip install --disable-pip-version-check -e "../../packages/padiem-ai-core[documents]" "openpyxl==3.1.5"
+          claw_connect_documents: 'true'
 
       - name: Run connector contract tests
         run: python -m pytest -q tests
