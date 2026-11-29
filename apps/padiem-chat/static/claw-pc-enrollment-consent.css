@@ -7,7 +7,7 @@
   max-width: 820px;
 }
 .claw-pc-consent[hidden],
-.claw-pc-consent-panel[hidden] { display: none !important; }
+.claw-pc-consent-panel[hidden] { display: none; }
 
 .claw-pc-consent-toggle {
   font: inherit;
