@@ -49,6 +49,20 @@ def _log_pc_files_identity(metrics: dict, started: float) -> None:
     )
 
 
+def _listed_folder_fields(dispatch, roots):
+    operation = dispatch.get("job_operation")
+    if not isinstance(operation, dict) or operation.get("op") != "list":
+        return {"file_path": dispatch.get("file_path")}
+    path = operation.get("path")
+    root = _pc_files_pick_root(roots, path) if isinstance(path, str) else None
+    if root is None:
+        return None
+    label = root[0].replace("\\", "/").rstrip("/").upper()
+    if len(label) == 2 and label.endswith(":") and path[:2].upper() == label:
+        return {"file_path": path, "list_drive_verified": True}
+    return {"file_path": path}
+
+
 async def _engine_pc_files_call(
     request: Request, *, product: str, metrics: dict | None = None,
 ) -> JSONResponse:
@@ -199,6 +213,9 @@ async def _engine_pc_files_call(
             result["answer"] = ("실행되지 않음(만료): 이 작업은 PC에 전달되지 않았습니다. "
                                 "다시 요청해 주세요.")
         return _response({"ok": True, "result": result})
+    folder = _listed_folder_fields(dispatch, roots)
+    if folder is None:
+        return _error(403, "pc_scope_denied")
     if mode == "command_status":
         return _response({
             "ok": True,
@@ -213,7 +230,7 @@ async def _engine_pc_files_call(
                 # The continuation leg projects the finished listing against the
                 # folder it was asked about; the Engine sent this path and is the
                 # only reader of this response.
-                "file_path": dispatch.get("file_path"),
+                **folder,
             },
         })
     # A command result is ready only after a clean terminal row. A read keeps
@@ -328,7 +345,7 @@ async def _engine_pc_files_call(
             "result_sha256": digest,
             # A continuation projects the finished listing against the folder it
             # was asked about; the Engine sent this path and is the only reader.
-            "file_path": dispatch.get("file_path"),
+            "file_path": folder["file_path"],
             "content_sha256": content_sha256,
             "content_bytes": content_bytes,
             "wait": pc_wait_block(dispatch),
@@ -340,6 +357,24 @@ async def _engine_pc_files_call(
             "exit_code": exit_code,
         },
     })
+
+
+def _file_write_content(payload, job_operation):
+    """Encode once and pin the expected bytes for a later write verification."""
+    if payload["op"] != "write":
+        return None, False, None
+    content = payload.get("content")
+    if not isinstance(content, str):
+        return None, False, _error(422, "oracle_mesh_file_content_invalid")
+    if "append" in payload and type(payload["append"]) is not bool:
+        return None, False, _error(422, "oracle_mesh_file_mode_invalid")
+    append = payload.get("append") is True
+    raw = content.encode("utf-8")
+    if job_operation is not None:
+        job_operation.update(expected_bytes=len(raw), expected_sha256=hashlib.sha256(raw).hexdigest())
+        if append:
+            job_operation["mode"] = "append"
+    return base64.b64encode(raw).decode("ascii"), append, None
 
 
 async def _engine_pc_files_call_dispatch(
@@ -394,28 +429,17 @@ async def _engine_pc_files_call_dispatch(
         command_workspace = await _dispatch_workspace_id(request, uid, session)
         if not command_workspace:
             return _error(503, "oracle_mesh_workspace_unavailable"), {}
-        job_operation = {"op": op, "path": payload["path"]} if requested_mode == "job_start" else None
+        track_result = requested_mode == "job_start" or payload.get("mcp_job_result") is True
+        job_operation = {"op": op, "path": payload["path"]} if track_result else None
         if op in _PC_WRITE_OPS:
             # One write step, one account. The path the PC will change is built
             # the way the listing builds its folder - the root the server picked
             # plus the relative path the caller named - so a request never
             # carries an absolute target of its own.
             resolved = root.rstrip("/") + ("/" + relative if relative else "")
-            content_b64 = None
-            append = False
-            if op == "write":
-                content = payload.get("content")
-                if not isinstance(content, str):
-                    return _error(422, "oracle_mesh_file_content_invalid"), {}
-                if "append" in payload and type(payload["append"]) is not bool:
-                    return _error(422, "oracle_mesh_file_mode_invalid"), {}
-                append = payload.get("append") is True
-                content_b64 = base64.b64encode(content.encode("utf-8")).decode("ascii")
-                if job_operation is not None:
-                    job_operation.update(expected_bytes=len(content.encode("utf-8")),
-                                         expected_sha256=hashlib.sha256(content.encode("utf-8")).hexdigest())
-                    if append:
-                        job_operation["mode"] = "append"
+            content_b64, append, error = _file_write_content(payload, job_operation)
+            if error is not None:
+                return error, {}
             old_text_b64 = new_text_b64 = None
             if op == "edit":
                 # #7065: the two byte sequences are carried the same way the
@@ -496,6 +520,10 @@ async def _engine_pc_files_call_dispatch(
             )
             return _engine_pc_job_response(response, requested_mode), {}
         if op == "read_chunk":
+            if job_operation is not None:
+                job_operation["selectors"] = {key: payload[key] for key in (
+                    "offset", "length", "start_line", "line_count", "page", "page_count", "sheet", "range",
+                ) if key in payload}
             line_mode = "start_line" in payload or "line_count" in payload
             pdf_mode = "page" in payload or "page_count" in payload
             xlsx_mode = "sheet" in payload or "range" in payload
@@ -547,11 +575,14 @@ async def _engine_pc_files_call_dispatch(
                 files_target=target,
                 read_only=True,
                 share_roots=share_roots_of([root]),
+                job_operation=job_operation,
             ), {}
         if op == "search":
             query = pc_search_query(payload.get("query"))
             if query is None:
                 return _error(422, "oracle_mesh_file_search_invalid"), {}
+            if job_operation is not None:
+                job_operation["search_query"] = query
             cursor = payload.get("cursor")
             if len(search_roots) == 1:
                 # One folder is one paged session on the PC (#8953 4B). The
@@ -595,7 +626,10 @@ async def _engine_pc_files_call_dispatch(
                 files_target=target,
                 read_only=True,
                 share_roots=share_roots_of(search_roots),
+                job_operation=job_operation,
             ), {}
+        if job_operation is not None and "mcp_search_query" in payload:
+            job_operation["search_query"] = payload["mcp_search_query"]
         depth = payload.get("depth")
         if "depth" in payload and (
             type(depth) is not int or isinstance(depth, bool) or not 1 <= depth <= 3
@@ -636,7 +670,7 @@ async def _engine_pc_files_call_dispatch(
             read_only=_pc_files_read_only(op),
             share_roots=share_roots_of([root]),
             background=requested_mode == "job_start",
-                job_operation=job_operation,
+            job_operation=job_operation,
         )
         return _engine_pc_job_response(response, requested_mode), {}
     return None, {}
@@ -704,6 +738,16 @@ async def _engine_pc_files_call_verify(
             for key in ("depth", "recursive"):
                 if key in payload:
                     expected = expected | {key}
+        if "mcp_job_result" in payload:
+            if (scope_claim is None or payload["mcp_job_result"] is not True
+                    or named not in (*_PC_WRITE_OPS, "read_chunk", "list", "search")):
+                return _error(400, "claw_engine_files_invalid_body"), {}
+            optional = optional | {"mcp_job_result"}
+            if named == "list" and "mcp_search_query" in payload:
+                query = payload["mcp_search_query"]
+                if not isinstance(query, str) or not query.strip():
+                    return _error(400, "claw_engine_files_invalid_body"), {}
+                optional = optional | {"mcp_search_query"}
     elif mode == "job_start":
         expected = {"subject_id", "run_id", "device_id", "mode", "operation", "tool_call_ref"}
     elif mode == "job_status":

@@ -1,0 +1,243 @@
+"""Validate a range result against the selectors of the original PC read."""
+from __future__ import annotations
+
+import json
+import re
+from typing import Any
+
+from .pc_document_selectors import valid_pdf_selection, valid_xlsx_selection
+from .tool_runtime import ToolHandlerError
+
+
+def valid_chunk_selectors(selectors: object) -> bool:
+    if not isinstance(selectors, dict):
+        return False
+    if set(selectors) == {"page", "page_count"}:
+        return valid_pdf_selection(selectors["page"], selectors["page_count"])
+    if set(selectors) == {"sheet", "range"}:
+        return valid_xlsx_selection(selectors["sheet"], selectors["range"])
+    if set(selectors) == {"start_line", "line_count"}:
+        first, count = selectors["start_line"], selectors["line_count"]
+        return type(first) is int and 1 <= first <= (1 << 40) and type(count) is int and 1 <= count <= 1000
+    if set(selectors) == {"offset", "length"}:
+        offset, length = selectors["offset"], selectors["length"]
+        return type(offset) is int and 0 <= offset <= (1 << 40) and type(length) is int and 1 <= length <= 1_000_000
+    return False
+
+
+def pc_chunk_projection(
+    output: str, *, offset: int | None = None, length: int | None = None,
+    start_line: int | None = None, line_count: int | None = None,
+    page: int | None = None, page_count: int | None = None,
+    sheet: str | None = None, cell_range: str | None = None,
+) -> dict[str, Any]:
+    """Bound one range answer to the rows a model may see.
+
+    The unit is bytes for a UTF-8 text file and characters for a document's
+    extracted text; a byte range may end up to three bytes past the requested
+    length so it never splits a character, and nothing larger is accepted.
+    """
+    try:
+        parsed = json.loads(output)
+    except (TypeError, ValueError) as exc:
+        raise ToolHandlerError(
+            "pc_chunk_output_invalid", "PC range answer is not valid JSON",
+        ) from exc
+    if not isinstance(parsed, dict) or parsed.get("ok") is not True:
+        if isinstance(parsed, dict) and parsed.get("ok") is False and parsed.get("error") == "pc_share_unavailable":
+            # #8037: the share bound closed the range read — the one closed
+            # code, never the pc_chunk_<error> spelling of an ordinary refusal.
+            raise ToolHandlerError(
+                "pc_share_unavailable", "The network share could not be reached",
+            )
+        code = parsed.get("error") if isinstance(parsed, dict) else None
+        bounded = code if isinstance(code, str) and re.fullmatch(
+            r"[a-z0-9_]{1,40}", code,
+        ) else "read_failed"
+        raise ToolHandlerError(
+            bounded if bounded in {"encrypted", "ocr_required", "source_limit_exceeded"}
+            else "pc_chunk_" + bounded, "PC range read failed",
+        )
+    unit = parsed.get("unit")
+    size = parsed.get("size_bytes")
+    if page is not None or page_count is not None or sheet is not None or cell_range is not None:
+        is_pdf = page is not None or page_count is not None
+        if is_pdf:
+            if not valid_pdf_selection(page, page_count) or unit != "pages":
+                raise ToolHandlerError("pc_chunk_output_invalid", "Wrong PDF selection")
+            entries, total = parsed.get("pages"), parsed.get("total_pages")
+            if (type(total) is not int or total < page or not isinstance(entries, list)
+                    or not 1 <= len(entries) <= page_count
+                    or parsed.get("page") != page or parsed.get("page_count") != len(entries)
+                    or any(not isinstance(row, dict)
+                           or set(row) not in ({"page", "text"},
+                                               {"page", "text", "text_missing"})
+                           or type(row.get("page")) is not int or row["page"] != page + i
+                           or row["page"] > total or not isinstance(row.get("text"), str)
+                           or (set(row) == {"page", "text"} and not row["text"].strip())
+                           or (set(row) == {"page", "text", "text_missing"}
+                               and (row["text"] != "" or row["text_missing"] is not True))
+                           for i, row in enumerate(entries))
+                    or (len(entries) == min(total - page + 1, page_count)
+                        and not any(row["text"].strip() for row in entries))):
+                raise ToolHandlerError("pc_chunk_output_invalid", "Untrusted PDF page metadata")
+            last = page + len(entries) - 1
+            has_more = last < total
+            reason = ("response_bytes_limit" if last < min(total, page + page_count - 1)
+                      else "page_count_limit") if has_more else None
+            expected_text = "\n\n".join(
+                "[page %d]\n%s" % (item["page"], item["text"]) for item in entries)
+            expected = {"unit": "pages", "page": page, "page_count": len(entries),
+                        "total_pages": total, "pages": entries}
+        else:
+            if not valid_xlsx_selection(sheet, cell_range) or unit != "cells":
+                raise ToolHandlerError("pc_chunk_output_invalid", "Wrong XLSX selection")
+            entries = parsed.get("cells")
+            if not isinstance(entries, list) or parsed.get("sheet") != sheet or parsed.get("range") != cell_range:
+                raise ToolHandlerError("pc_chunk_output_invalid", "Untrusted XLSX selection metadata")
+            from padiem_ai_core.pc_document_selectors import _RANGE
+            m = _RANGE.fullmatch(cell_range)
+            a, first, b, last_row = m.groups()
+            def col_index(txt):
+                v = 0
+                for char in txt:
+                    v = v * 26 + ord(char) - 64
+                return v
+            width = col_index(b) - col_index(a) + 1
+            total_rows = int(last_row) - int(first) + 1
+            if (len(entries) < width or len(entries) > 2000
+                    or len(entries) % width != 0
+                    or parsed.get("cell_count") != len(entries)):
+                raise ToolHandlerError("pc_chunk_output_invalid", "Invalid XLSX row boundary")
+            def get_column_letter(column: int) -> str:
+                answer = ""
+                while column:
+                    column, digit = divmod(column - 1, 26)
+                    answer = chr(65 + digit) + answer
+                return answer
+            lines = []
+            for i, row in enumerate(entries):
+                name = "%s%d" % (get_column_letter(col_index(a) + i % width),
+                                 int(first) + i // width)
+                if (not isinstance(row, dict)
+                        or set(row) not in ({"cell", "value"}, {"cell", "value", "formula"})
+                        or row.get("cell") != name or not isinstance(row.get("value"), str)
+                        or ("formula" in row and (not isinstance(row["formula"], str)
+                                                  or not row["formula"].startswith("=")))):
+                    raise ToolHandlerError("pc_chunk_output_invalid", "Invalid XLSX cell record")
+                line = "[%s!%s] " % (sheet, name)
+                line += (row["formula"] + " => " + (row["value"] or "(no cached value)")
+                         if "formula" in row else row["value"])
+                lines.append(line)
+            expected_text = "\n".join(lines)
+            consumed = len(entries) // width
+            has_more = consumed < total_rows
+            reason = "response_bytes_limit" if has_more else None
+            next_row = int(first) + consumed
+            expected = {"unit": "cells", "sheet": sheet, "range": cell_range,
+                        "cell_count": len(entries), "cells": entries}
+        text = parsed.get("text")
+        actual_cursor = parsed.get("next_cursor")
+        if is_pdf:
+            expected_cursor = last + 1 if has_more else None
+        else:
+            expected_cursor = ("%s%d:%s%s" % (a, next_row, b, last_row)
+                               if has_more else None)
+        if (type(size) is not int or size < 1
+                or not isinstance(text, str) or text != expected_text
+                or any(ord(ch) < 32 and ch not in "\n\t" for ch in text)
+                or type(parsed.get("has_more")) is not bool or parsed["has_more"] != has_more
+                or type(parsed.get("truncated")) is not bool or parsed["truncated"] != has_more
+                or parsed.get("truncation_reason") != reason
+                or parsed.get("next_cursor") != expected_cursor
+                or parsed.get("eof") is not (not has_more)
+                or parsed.get("partial") is not False
+                or parsed.get("source_complete") is not True
+                or len(output.encode("utf-8")) > 256 * 1024):
+            raise ToolHandlerError("pc_chunk_output_invalid", "Malformed bounded document selection")
+        return {"ok": True, "size_bytes": size, **expected, "text": text,
+                "eof": not has_more, "partial": False, "truncated": has_more,
+                "truncation_reason": reason, "has_more": has_more,
+                "next_cursor": expected_cursor, "source_complete": True}
+    if start_line is not None or line_count is not None:
+        cursor = parsed.get("next_cursor")
+        more = parsed.get("has_more")
+        truncated = parsed.get("truncated")
+        source_complete = parsed.get("source_complete")
+        reason = parsed.get("truncation_reason")
+        text = parsed.get("text")
+        count = parsed.get("line_count")
+        if (type(start_line) is not int or type(line_count) is not int
+                or not 1 <= start_line <= (1 << 40) or not 1 <= line_count <= 1000
+                or unit != "lines" or type(size) is not int or size < 0
+                or type(parsed.get("start_line")) is not int
+                or parsed["start_line"] != start_line
+                or type(count) is not int or not 0 <= count <= line_count
+                or not isinstance(text, str) or any(ord(c) < 32 and c not in "\n\t" for c in text)
+                or type(more) is not bool or type(truncated) is not bool
+                or type(source_complete) is not bool or source_complete is not True
+                or truncated != more or parsed.get("eof") is not (not more)
+                or parsed.get("partial") is not False
+                or (more and (type(cursor) is not int or cursor != start_line + count
+                              or count == 0))
+                or (not more and cursor is not None)
+                or reason not in (None, "line_count_limit", "response_bytes_limit")
+                or (more and reason is None) or (not more and reason is not None)
+                or (count > 0 and len(text.split("\n")) != count
+                    and not (count == 1 and text == ""))
+                or len(output.encode("utf-8")) > 256 * 1024):
+            raise ToolHandlerError("pc_chunk_output_invalid", "Invalid bounded line page")
+        return {"ok": True, "unit": "lines", "size_bytes": size,
+                "start_line": start_line, "line_count": count, "text": text,
+                "eof": not more, "partial": False,
+                "truncated": truncated, "truncation_reason": reason,
+                "has_more": more, "next_cursor": cursor, "source_complete": True}
+    start = parsed.get("offset")
+    next_offset = parsed.get("next_offset")
+    eof = parsed.get("eof")
+    text = parsed.get("text")
+    partial = parsed.get("partial")
+    text_chars = parsed.get("text_chars")
+    if (
+        unit not in ("bytes", "chars")
+        or type(size) is not int or size < 0
+        or type(start) is not int or start != offset
+        or type(next_offset) is not int or next_offset < offset
+        or not isinstance(eof, bool)
+        or not isinstance(text, str)
+        or any(ord(ch) < 32 and ch not in "\n\t" for ch in text)
+        or (partial is not None and not isinstance(partial, bool))
+        or (text_chars is not None and (type(text_chars) is not int or text_chars < 0))
+    ):
+        raise ToolHandlerError(
+            "pc_chunk_output_invalid", "PC range answer shape is invalid",
+        )
+    if unit == "bytes":
+        if next_offset > size or len(text.encode("utf-8")) > length + 3:
+            raise ToolHandlerError(
+                "pc_chunk_output_invalid", "PC range answer shape is invalid",
+            )
+    else:
+        if len(text) > length:
+            raise ToolHandlerError(
+                "pc_chunk_output_invalid", "PC range answer shape is invalid",
+            )
+    projection = {
+        "ok": True, "unit": unit, "size_bytes": size,
+        "offset": start, "next_offset": next_offset, "eof": eof, "text": text,
+    }
+    if partial is not None:
+        projection["partial"] = partial
+    if text_chars is not None:
+        projection["text_chars"] = text_chars
+    # #8953 3a: retain the byte/character legacy cursor, and also expose one
+    # closed, consistent continuation contract across all bounded reads.
+    projection.update({
+        "truncated": not eof,
+        "truncation_reason": ("source_prefix_limit" if partial else "range_limit")
+                             if not eof else None,
+        "has_more": not eof,
+        "next_cursor": next_offset if not eof else None,
+        "source_complete": partial is not True,
+    })
+    return projection

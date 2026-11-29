@@ -542,7 +542,8 @@ async def dispatch_oracle_mesh_command_intent(
             tool_call_ref=tool_call_ref,
             read_only=read_only,
             **({"share_roots": share_roots} if share_roots else {}),
-            **({"background": True, "job_operation": job_operation} if background else {}),
+            **({"background": background, "job_operation": job_operation}
+               if background or job_operation is not None else {}),
             user_mode=user_mode,
         )
     except HistoryForbidden:
