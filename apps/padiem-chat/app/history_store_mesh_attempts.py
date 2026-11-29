@@ -7,7 +7,6 @@ import inspect
 from .history_errors import HistoryError, HistoryForbidden
 from .history_mesh_original import _oracle_mesh_original_max_bytes
 from .history_rows import _tagged
-from .history_store_core import StoreCore
 from .history_text import _now_iso
 
 
@@ -30,33 +29,25 @@ _SAME_ATTEMPT = """d.dispatch_id=oracle_mesh_result_attempts.dispatch_id
     AND d.device_id=oracle_mesh_result_attempts.device_id"""
 
 
-class MeshResultAttemptStore(StoreCore):
-    """Owner-scoped reads for original mesh results."""
-
-    _mesh_attempt_receipts = True
-
-    async def get_oracle_mesh_dispatch_pin(
-        self, *, user_id: str, dispatch_id: str, attempt_ref: str | None = None,
-    ):
-        """The owner-scoped pin: who dispatched it and what result was already accepted."""
-
-        if not isinstance(user_id, str) or not user_id:
-            return None
-        if not isinstance(dispatch_id, str) or not dispatch_id:
-            return None
-        if attempt_ref is not None:
-            row = await self._first(
-                "SELECT user_id, result_sha256, result_bytes, kind, root_ref, original_message_id "
-                "FROM oracle_mesh_result_attempts WHERE dispatch_id=? AND receipt_ref=? AND user_id=?",
-                dispatch_id, attempt_ref, user_id,
-            )
-            return self._verified(row, user_id)
-        row = await self._first(
-            "SELECT user_id, result_sha256, result_bytes, kind, root_ref FROM oracle_mesh_dispatch "
-            "WHERE dispatch_id=?",
-            dispatch_id,
+async def dispatch_pin(store, user_id, dispatch_id, attempt_ref=None):
+    """The owner-scoped pin: who dispatched it and what result was already accepted."""
+    if not isinstance(user_id, str) or not user_id:
+        return None
+    if not isinstance(dispatch_id, str) or not dispatch_id:
+        return None
+    if attempt_ref is not None:
+        row = await store._first(
+            "SELECT user_id, result_sha256, result_bytes, kind, root_ref, original_message_id "
+            "FROM oracle_mesh_result_attempts WHERE dispatch_id=? AND receipt_ref=? AND user_id=?",
+            dispatch_id, attempt_ref, user_id,
         )
-        return self._verified(row, user_id)
+        return store._verified(row, user_id)
+    row = await store._first(
+        "SELECT user_id, result_sha256, result_bytes, kind, root_ref FROM oracle_mesh_dispatch "
+        "WHERE dispatch_id=?",
+        dispatch_id,
+    )
+    return store._verified(row, user_id)
 
 
 async def inspect_attempt(store, dispatch_id, nonce_digest, node_ref):
