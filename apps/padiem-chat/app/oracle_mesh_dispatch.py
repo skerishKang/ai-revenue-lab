@@ -351,6 +351,7 @@ async def dispatch_oracle_mesh_command_intent(
     share_roots: list[str] | None = None,
     helper_update_control: bool = False,
     maintenance_before_write=None,
+    shell_retry_fingerprint: str | None = None,
 ) -> JSONResponse:
     """Owner intent for ONE terminal command on the pinned management PC.
 
@@ -372,6 +373,13 @@ async def dispatch_oracle_mesh_command_intent(
     behaviour is unchanged; the terminal lane passes nothing at all and keeps
     asking the map.
     """
+    if shell_retry_fingerprint is not None and (
+        trusted_owner is None or not background or read_only or job_operation is not None
+        or tool_call_ref is not None or not isinstance(shell_retry_fingerprint, str)
+        or len(shell_retry_fingerprint) != 64
+        or any(char not in "0123456789abcdef" for char in shell_retry_fingerprint)
+    ):
+        return _error(422, "oracle_mesh_command_invalid")
     if trusted_owner is None:
         session, denial = await _verified_owner_request(request)
         if denial is not None or session is None:
@@ -475,10 +483,12 @@ async def dispatch_oracle_mesh_command_intent(
     if update_denial is not None:
         return _error(*update_denial)
 
-    try:
-        bound = await history_store.get_local_task_correlation(uid, wire["run_id"])
-    except Exception:
-        bound = None
+    bound = None
+    if shell_retry_fingerprint is None:
+        try:
+            bound = await history_store.get_local_task_correlation(uid, wire["run_id"])
+        except Exception:
+            pass
     broker_admitted = (
         tool_call_ref is None
         and isinstance(bound, dict)
@@ -506,7 +516,7 @@ async def dispatch_oracle_mesh_command_intent(
         evidence_ref = None
         # The command is part of the correlation: a different command for the
         # same run is a different request, never a silent retarget.
-        request_fingerprint = hashlib.sha256(
+        request_fingerprint = shell_retry_fingerprint or hashlib.sha256(
             (account_ref + "|" + target["node_ref"] + "|" + command).encode("utf-8")
         ).hexdigest()
 
@@ -545,6 +555,7 @@ async def dispatch_oracle_mesh_command_intent(
             **({"background": background, "job_operation": job_operation}
                if background or job_operation is not None else {}),
             user_mode=user_mode,
+            **({"retain_shell_receipt": True} if shell_retry_fingerprint is not None else {}),
         )
     except HistoryForbidden:
         return _error(404, "oracle_mesh_run_unavailable")
@@ -562,6 +573,14 @@ async def dispatch_oracle_mesh_command_intent(
         return _error(409, "oracle_mesh_dispatch_refused")
     except Exception:
         return _error(503, "oracle_mesh_dispatch_unavailable")
+    if shell_retry_fingerprint is not None and (
+        dispatch.get("request_fingerprint") != shell_retry_fingerprint
+        or dispatch.get("account_ref") != account_ref
+        or dispatch.get("workspace_ref") != connector_workspace_ref
+        or dispatch.get("device_id") != (target.get("device_id") or target["node_ref"])
+        or dispatch.get("user_mode") != user_mode
+    ):
+        return _error(409, "pc_shell_retry_conflict")
     return _response({
         "ok": True,
         "dispatch": {

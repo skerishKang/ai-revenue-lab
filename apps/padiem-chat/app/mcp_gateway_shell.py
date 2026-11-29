@@ -16,7 +16,6 @@ import time
 from collections.abc import Mapping
 
 from padiem_ai_core.pc_device_identity import is_pc_device_id
-from padiem_ai_core.pc_gateway import MCP_RESPONSE_WAIT_SECONDS
 from padiem_ai_core.pc_shell_selection import (
     PC_SHELL_DEFAULT_NAME,
     PC_SHELL_NAMES,
@@ -59,7 +58,10 @@ PC_SHELL_MAX_COMMAND_CHARS = 50_000
 PC_SHELL_MAX_CWD_CHARS = 2_048
 PC_SHELL_READ_DEFAULT_BYTES = 32_768
 PC_SHELL_READ_MAX_BYTES = 65_536
-PC_SHELL_POLL_SECONDS = 0.5
+# Only an optional readback rides the receipt response. Execution is separate.
+PC_SHELL_RECEIPT_RESPONSE_SECONDS = 25
+PC_SHELL_INLINE_READ_SECONDS = 1.0
+_RETRY_KEY = re.compile(r"[A-Za-z0-9._:-]{1,128}")
 _DISPATCH_ID = re.compile(r"dsp_[0-9a-f]{32}\Z")
 _OUTPUT_HANDLE = re.compile(r"[0-9a-f]{64}\Z")
 _LOGGER = logging.getLogger("padiem_chat.request")
@@ -102,6 +104,11 @@ PC_SHELL_MODE_PROPERTY = {
 def _shell_base_properties(*, max_wait_seconds: int | None = PC_SHELL_MAX_WAIT_SECONDS):
     return {
         "device": dict(PC_SHELL_DEVICE_PROPERTY),
+        "retry_key": {
+            "type": "string", "minLength": 1, "maxLength": 128,
+            "pattern": "^[A-Za-z0-9._:-]+$",
+            "description": "새 명령마다 새 키를 쓰고, 응답을 잃어 같은 명령을 다시 요청할 때는 같은 키를 쓰세요. 대화형 세션에는 사용할 수 없습니다.",
+        },
         "command": {
             "type": "string", "minLength": 1, "maxLength": PC_SHELL_MAX_COMMAND_CHARS,
             "description": "연결된 PC에서 실행할 명령입니다. 실행 시간 제한은 없습니다.",
@@ -117,14 +124,14 @@ def _shell_base_properties(*, max_wait_seconds: int | None = PC_SHELL_MAX_WAIT_S
         "wait_seconds": {
             "type": "integer", "minimum": 1,
             **({"maximum": max_wait_seconds} if max_wait_seconds is not None else {}),
-            "description": "응답에서 기다릴 시간입니다. 이 시간이 지나도 PC 작업은 계속 실행됩니다.",
+            "description": "호환용 응답 대기 옵션입니다. 작업 ID는 접수 직후 돌아오며 PC 명령은 계속 실행됩니다.",
         },
     }
 
 
 PC_SHELL_PROPERTIES = {**_shell_base_properties(), "mode": dict(PC_SHELL_MODE_PROPERTY)}
 PC_SHELL_START_PROPERTIES = {
-    key: dict(PC_SHELL_PROPERTIES[key]) for key in ("command", "cwd", "shell", "mode", "device")
+    key: dict(PC_SHELL_PROPERTIES[key]) for key in ("command", "cwd", "shell", "mode", "device", "retry_key")
 }
 PC_SHELL_READ_PROPERTIES = {
     "job_id": {"type": "string", "minLength": 36, "maxLength": 36,
@@ -167,10 +174,13 @@ def pc_shell_properties(*, user_mode_enabled: bool = False,
 
 def pc_shell_start_properties(*, user_mode_enabled: bool = False):
     base = pc_shell_properties(user_mode_enabled=user_mode_enabled)
-    return {key: dict(base[key]) for key in ("command", "cwd", "shell", "device") + (("mode",) if user_mode_enabled else ())}
+    return {key: dict(base[key]) for key in ("command", "cwd", "shell", "device", "retry_key") + (("mode",) if user_mode_enabled else ())}
 
 
 def _command_material(arguments: Mapping) -> bool:
+    key = arguments.get("retry_key")
+    if "retry_key" in arguments and (not isinstance(key, str) or not _RETRY_KEY.fullmatch(key)):
+        return False
     command = arguments.get("command")
     if (not isinstance(command, str) or not command or "\x00" in command
             or len(command) > PC_SHELL_MAX_COMMAND_CHARS):
@@ -297,7 +307,8 @@ def normalize_pc_shell_arguments(
     return {"command": arguments["command"], "cwd": arguments.get("cwd"),
             "shell": arguments.get("shell", PC_SHELL_DEFAULT_NAME),
             "mode": arguments.get("mode", _pc_shell_default_mode(user_mode_enabled)),
-            "wait_seconds": min(wait, MCP_RESPONSE_WAIT_SECONDS) if max_wait_seconds is None else wait}
+            "wait_seconds": wait,
+            **({"retry_key": arguments["retry_key"]} if "retry_key" in arguments else {})}
 
 
 def normalize_pc_shell_start_arguments(
@@ -311,7 +322,21 @@ def normalize_pc_shell_start_arguments(
                 "mode": arguments.get("mode", _pc_shell_default_mode(user_mode_enabled))}
     return {"command": arguments["command"], "cwd": arguments.get("cwd"),
             "shell": arguments.get("shell", PC_SHELL_DEFAULT_NAME),
-            "mode": arguments.get("mode", _pc_shell_default_mode(user_mode_enabled))}
+            "mode": arguments.get("mode", _pc_shell_default_mode(user_mode_enabled)),
+            **({"retry_key": arguments["retry_key"]} if "retry_key" in arguments else {})}
+
+
+def keyed_shell_run_id(*, uid: str, token_id: str, retry_key: str) -> str:
+    material = json.dumps(["mcp-shell-retry-v1", uid, token_id, retry_key], separators=(",", ":"))
+    return "chat_pcq_" + hashlib.sha256(material.encode("utf-8")).hexdigest()[:32]
+
+
+def _shell_retry_fingerprint(device_id: str, arguments: Mapping) -> str:
+    # Bind the requested command, not the rendered wrapper, so a restart or
+    # rollout between submission and retry cannot change this identity.
+    material = [device_id, arguments["command"], arguments.get("cwd"),
+                arguments.get("shell", PC_SHELL_DEFAULT_NAME), arguments.get("mode", "system")]
+    return hashlib.sha256(json.dumps(material, separators=(",", ":")).encode("utf-8")).hexdigest()
 
 
 def normalize_pc_shell_read_arguments(arguments: Mapping) -> dict:
@@ -449,7 +474,8 @@ def build_pc_shell_user_material(arguments: Mapping) -> str:
     }, ensure_ascii=True, separators=(",", ":"))
 
 
-async def _dispatch_command(request, *, command, run_id, device_id, trusted_owner, user_mode=False):
+async def _dispatch_command(request, *, command, run_id, device_id, trusted_owner,
+                            user_mode=False, shell_retry_fingerprint=None):
     from .oracle_mesh_read_return_routes import dispatch_oracle_mesh_command_intent
     return await dispatch_oracle_mesh_command_intent(
         request, command=command,
@@ -457,6 +483,7 @@ async def _dispatch_command(request, *, command, run_id, device_id, trusted_owne
         trusted_owner=trusted_owner, background=True,
         ttl_seconds=PC_SHELL_START_TTL_SECONDS,
         user_mode=user_mode,
+        **({"shell_retry_fingerprint": shell_retry_fingerprint} if shell_retry_fingerprint else {}),
     )
 
 
@@ -851,9 +878,11 @@ async def execute_pc_shell_start(request, *, uid, workspace_id, device_id, run_i
     # lane keeps its PowerShell dispatcher unchanged.
     command = (build_pc_shell_user_material(arguments) if user_mode
                else build_pc_shell_command(arguments))
+    keyed = "retry_key" in arguments
     response = await _dispatch_command(
         request, command=command, run_id=run_id, device_id=device_id,
         trusted_owner=(session, uid, workspace_id), user_mode=user_mode,
+        **({"shell_retry_fingerprint": _shell_retry_fingerprint(device_id, arguments)} if keyed else {}),
     )
     payload = _response_payload(response)
     dispatch = payload.get("dispatch") if isinstance(payload, dict) else None
@@ -861,52 +890,55 @@ async def execute_pc_shell_start(request, *, uid, workspace_id, device_id, run_i
     if (getattr(response, "status_code", 0) != 200 or not isinstance(dispatch, dict)
             or not _valid_job_id(job_id) or dispatch.get("run_id") != run_id
             or dispatch.get("device_id") != device_id):
-        # The dispatch could have been created even if a malformed projection
-        # came back. Cancel only this run, which contains one MCP command.
-        await _cancel_run(request, uid=uid, run_id=run_id)
-        # The refusal branch must reach the audit event: the intent route's
-        # fixed code (oracle_mesh_* — why the dispatch did not stage) rides
-        # beside the generic owner wording.
-        return {"status": "unavailable", "answer": "PC 작업을 시작하지 못했습니다.",
-                "deny_reason": _dispatch_refusal_code(payload) or "pc_shell_start_refused"}
-    return {"status": "running", "answer": "PC 작업을 시작했습니다.", "job_id": job_id,
-            "_job_receipt": job_id}
+        code = _dispatch_refusal_code(payload)
+        if code == "pc_shell_retry_conflict":
+            return {
+                "status": "denied", "code": code, "deny_reason": code,
+                "answer": "이미 다른 명령에 사용한 재시도 키입니다. 새 명령에는 새 키를 사용하세요.",
+            }
+        # A keyed admission can be recovered after an uncertain reply; do not
+        # stop an already-staged job or create a replacement for that key.
+        answer = "PC 작업 접수를 확인하지 못했습니다. 같은 retry_key로 다시 요청해 작업 ID를 확인하세요."
+        if not keyed:
+            await _cancel_run(request, uid=uid, run_id=run_id)
+            answer = "PC 작업을 시작하지 못했습니다."
+        return {"status": "unavailable", "answer": answer, "deny_reason": code or "pc_shell_start_refused"}
+    return {
+        "status": "queued", "job_id": job_id, "_job_receipt": job_id,
+        "answer": "PC 작업을 접수했습니다. pc_shell_read에 작업 ID를 넣어 진행 상태와 출력을 확인하세요.",
+    }
 
 
 async def execute_pc_shell(request, *, uid, subject_id, workspace_id, device_id,
                            run_id, session, conversation_id, arguments, token_id):
-    deadline = _NOW() + arguments["wait_seconds"]
+    deadline = _NOW() + PC_SHELL_INLINE_READ_SECONDS
     http_deadline = getattr(getattr(request, "state", None), "mcp_response_deadline", None)
     if http_deadline is not None:
         deadline = min(deadline, http_deadline)
     started = await execute_pc_shell_start(
         request, uid=uid, workspace_id=workspace_id, device_id=device_id,
         run_id=run_id, session=session, conversation_id=conversation_id,
-        arguments={key: arguments[key] for key in ("command", "cwd", "shell", "mode") if key in arguments},
+        arguments={key: arguments[key] for key in ("command", "cwd", "shell", "mode", "retry_key")
+                   if key in arguments},
     )
-    if started.get("status") != "running":
+    if started.get("status") != "queued":
         return started
-    job_id = started["job_id"]
-    poll_seconds = PC_SHELL_POLL_SECONDS
-    while (remaining := deadline - _NOW()) > 0:
+    if (remaining := deadline - _NOW()) > 0:
+        snapshot_started = time.monotonic()
         try:
             async with asyncio.timeout(remaining):
                 snapshot = await _job_snapshot(
                     request, identity={"user_id": uid, "device_id": device_id, "token_id": token_id},
-                    subject_id=subject_id, job_id=job_id, offset=0,
+                    subject_id=subject_id, job_id=started["job_id"], offset=0,
                     length=PC_SHELL_READ_DEFAULT_BYTES, require_receipt=False,
                 )
+            if snapshot.get("status") in {"completed", "failed", "cancelled"}:
+                return snapshot
         except TimeoutError:
-            break
-        if snapshot.get("status") not in {"queued", "running"}:
-            return snapshot
-        # 대표 결정(2026-11-07): 대기 폴링은 처음 빠르게, 점점 느리게(상한 5초).
-        # 전체 대기 한도(wait_seconds)는 그대로다.
-        await asyncio.sleep(min(poll_seconds, max(0, deadline - _NOW())))
-        poll_seconds = min(poll_seconds * 2, 5.0)
-    return {"status": "running", "answer": "PC 작업은 계속 실행 중입니다. pc_shell_read에 같은 작업 ID를 넣어 결과를 읽으세요.",
-            "job_id": job_id, "output": "", "next_offset": 0,
-            "_job_receipt": job_id}
+            pass
+        except Exception as exc:
+            _log_store_failure("pc_shell_inline_read_failed", exc, snapshot_started)
+    return {**started, "output": "", "next_offset": 0}
 
 
 async def execute_pc_shell_read(request, *, identity, subject_id, arguments):
