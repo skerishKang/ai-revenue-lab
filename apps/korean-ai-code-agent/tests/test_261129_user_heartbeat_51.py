@@ -83,11 +83,16 @@ class UserHelperHeartbeatRegression(unittest.TestCase):
     def test_two_minutes_without_command_output_survives_heartbeat(self):
         process = _FakeProcess()
         clock = [0.0]
+        phases = []
 
         def read_some(*_):
             clock[0] += 5
             if process.finished:
                 return b""
+            if clock[0] == 5:
+                return HEARTBEAT[:10]
+            if clock[0] == 10:
+                return HEARTBEAT[10:]
             if clock[0] < 120:
                 return HEARTBEAT
             process.finished = True
@@ -96,7 +101,7 @@ class UserHelperHeartbeatRegression(unittest.TestCase):
         with patch.object(port_module, "_read_some", side_effect=read_some), \
              patch("time.monotonic", side_effect=lambda: clock[0]):
             answer, sweep = _port(process)._run_streaming(
-                ["meshctrl"], "password", None, lambda phase: None,
+                ["meshctrl"], "password", None, phases.append,
                 silent_wait_seconds=80,
             )
         self.assertIsNone(sweep)
@@ -104,6 +109,7 @@ class UserHelperHeartbeatRegression(unittest.TestCase):
         self.assertEqual(answer.termination, "exited")
         self.assertEqual(answer.output, b"final-user-answer")
         self.assertGreaterEqual(clock[0], 120)
+        self.assertEqual(phases.count("helper_heartbeat"), 1)
 
     def test_heartbeat_loss_still_returns_uncertain_timeout(self):
         process = _FakeProcess()
