@@ -1631,9 +1631,10 @@ document.querySelector('.skip-reader-link')?.addEventListener('click',e=>{
 
 document.addEventListener('keydown',e=>{
   if(e.key!=='Escape')return;
+  /* Native modal dialogs own Escape, before reader navigation or auth sheets. */
+  if(document.querySelector('dialog[open]'))return;
   if(document.body.classList.contains('auth-gate-open')){
     closeAuthGate();
-    document.getElementById('todayCloudButton')?.focus();
     return;
   }
   if(document.body.classList.contains('memory-open') || document.body.classList.contains('ai-open')){
@@ -2929,6 +2930,7 @@ function setStoryMemoryAuthSession({authenticated,user,getToken}={}){
    stays closed on this device; if storage is blocked, only for this session. */
 var AUTH_GATE_DISMISS_KEY='storymemory.authGate.dismissed.v1';
 var __smAuthGateDismissedSession=false;
+var __smAuthGateReturnFocus=null;
 function authGateDismissed(){
   if(__smAuthGateDismissedSession)return true;
   try{return BookAIStorage.getItem(AUTH_GATE_DISMISS_KEY)==='1';}catch(_){return false;}
@@ -2939,6 +2941,7 @@ function markAuthGateDismissed(){
 }
 function openAuthGate(){
   if(!__smAuthBridge.authenticated&&authGateDismissed())return;
+  __smAuthGateReturnFocus=document.activeElement;
   updateAuthGateUI();
   document.body.classList.add('auth-gate-open');
   document.getElementById('authGateSheet')?.setAttribute('aria-hidden','false');
@@ -2948,6 +2951,9 @@ function closeAuthGate(){
   if(!__smAuthBridge.authenticated)markAuthGateDismissed();
   document.body.classList.remove('auth-gate-open');
   document.getElementById('authGateSheet')?.setAttribute('aria-hidden','true');
+  const opener=__smAuthGateReturnFocus;
+  if(opener?.isConnected&&opener.getClientRects().length)opener.focus();
+  else document.getElementById('todayCloudButton')?.focus();
 }
 window.storyMemoryDismissAuthGate=markAuthGateDismissed;
 function updateAuthGateUI({syncing=false,error=false}={}){

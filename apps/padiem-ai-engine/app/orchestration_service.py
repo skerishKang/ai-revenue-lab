@@ -934,9 +934,8 @@ class OrchestrationEngineService:
             (("write_file", "claw.pc.write_file"),
              ("move_file", "claw.pc.move_file"),
              ("delete_file", "claw.pc.delete_file")): "files_write",
-            # #7065: an edit is the write lane with a narrower input, so it
-            # admits exactly the same scope and nothing else.
-            (("edit_file", "claw.pc.edit_file"),): "files_write",
+            # #48: keep edit bound to its own scope through driver attach.
+            (("edit_file", "claw.pc.edit_file"),): "files_edit",
             # #7603: creating one folder is the same write authority.
             (("mkdir", "claw.pc.mkdir"),): "files_write",
             (("browser_open", "claw.pc.browser_open"),

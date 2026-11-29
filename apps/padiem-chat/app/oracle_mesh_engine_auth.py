@@ -74,6 +74,7 @@ _ENGINE_PC_FILES_SCOPE_OPS = {
     "files_list": ["list", "search_name"],
     "files": ["list", "read", "search_name", "search_content"],
     "files_write": ["write", "edit", "move", "delete", "mkdir"],
+    "files_edit": ["edit"],
     "query_drives": ["drives"], "none": [],
     "files_search": ["search_name"],
     "files_search_contents": ["search_content"],

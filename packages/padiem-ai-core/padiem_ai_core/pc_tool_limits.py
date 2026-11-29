@@ -52,9 +52,12 @@ class PcToolLimits:
     chat_engine_stream_seconds: float | None = 600.0
     handler_seconds: float | None = 300.0
     shell_wait_seconds: int | None = 150
-    # Legacy multi-root search clocks and number of serial parser processes.
-    # Preserve the original PcToolLimits row equality/constructor contract.
-    # New policy fields are validated separately, by grade.
+    # Additional grade-specific search caps preserve the original 12-field
+    # equality contract; tests inspect each added limit by name.
+    search_max_results: int | None = field(default=2_000, compare=False)
+    search_page_scan_cap: int | None = field(default=4_000, compare=False)
+    search_total_scan_cap: int | None = field(default=50_000, compare=False)
+    search_max_content_file_bytes: int | None = field(default=64 * 1024 * 1024, compare=False)
     legacy_search_seconds: int | None = field(default=180, compare=False)
     legacy_search_max_office_files: int | None = field(default=8, compare=False)
 
@@ -80,6 +83,10 @@ MEMBER_LIMITS = PcToolLimits(
     search_page_seconds=SEARCH_PAGE_SECONDS_MEMBER,
     search_session_seconds=SEARCH_SESSION_SECONDS_MEMBER,
     confirm_writes=True,
+    search_max_results=2_000,
+    search_page_scan_cap=4_000,
+    search_total_scan_cap=50_000,
+    search_max_content_file_bytes=64 * 1024 * 1024,
 )
 
 #: The verified administrator lane: the receiving side sets the limit.
@@ -96,6 +103,10 @@ ADMIN_LIMITS = PcToolLimits(
     chat_engine_stream_seconds=None,
     handler_seconds=None,
     shell_wait_seconds=None,
+    search_max_results=None,
+    search_page_scan_cap=None,
+    search_total_scan_cap=None,
+    search_max_content_file_bytes=None,
     legacy_search_seconds=None,
     legacy_search_max_office_files=None,
 )
