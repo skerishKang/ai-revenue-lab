@@ -50,10 +50,13 @@ def test_retry_and_elapsed_status_keep_original_contract_and_one_hint():
 
 def test_one_disclosure_caret_and_1440_action_line():
     html = sheet("index.html")
-    assert 'list-style' not in html
     assert html.count('class="claw-disclosure-summary"') == 2
-    summary = _rule("claw-workspace.css", ".claw-disclosure > .claw-disclosure-summary")
-    assert declaration(summary, "list-style") == "none"
+    assert html.count('class="claw-disclosure-summary" style="list-style: none"') == 2
+    assert html.count('style="list-style: none"') == 2
+    assert not find_rules_with_selector(
+        parse_rules(sheet("claw-workspace.css")),
+        ".claw-disclosure > .claw-disclosure-summary",
+    )
     assert 'class="claw-workspace-identity" style="display: none"' not in html
     hidden = _rule("claw-focus-layout.css", ".claw-disclosure > .claw-approved-memory > .claw-approved-memory-header > .claw-workspace-identity")
     assert declaration(hidden, "display") == "none"

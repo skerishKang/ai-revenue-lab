@@ -829,9 +829,6 @@
 .claw-disclosure {
   display: var(--claw-disclosure-display, block);
 }
-.claw-disclosure > .claw-disclosure-summary {
-  list-style: none;
-}
 .claw-approved-memory,
 .claw-run-history {
   display: var(--claw-disclosure-display, grid);
