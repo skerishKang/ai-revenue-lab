@@ -115,6 +115,15 @@ async def call(client, token, name, arguments, *, version):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("version", ["2026-07-28", "2025-11-25"])
 async def test_real_gateway_roundtrip_and_first_party_approval(monkeypatch, version):
+    # This is the member approval flow, not the administrator bypass flow.
+    # The synthetic account must not inherit the host's administrator authority.
+    from app import member_grade_access
+    from padiem_ai_core.pc_tool_limits import MEMBER_LIMITS
+
+    async def verified_member_limits(request, user_id):
+        return MEMBER_LIMITS
+
+    monkeypatch.setattr(member_grade_access, "verified_pc_tool_limits", verified_member_limits)
     app, db, owner, other, engine = combined_app(monkeypatch)
     async with client_for(app) as owner_ui, client_for(app) as external:
         owner_ui.cookies.update(session(app, owner))

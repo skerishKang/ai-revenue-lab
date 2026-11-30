@@ -25,12 +25,33 @@ _HANDLE = re.compile(r"^[0-9a-f]{64}$")
 HEAD_RATIO = 0.4  # Hermes tools/tool_output_truncate.py, MIT.
 DEFAULT_RETENTION_SECONDS = 7 * 24 * 60 * 60
 RETENTION_SECONDS_ENV = "PADIEM_OUTPUT_STORE_RETENTION_SECONDS"
+PC_OUTPUT_PART_BYTES = 65_536
 
 
 def configured_retention_seconds() -> float:
     """Shared retention setting for output files and their durable receipts."""
     raw = os.environ.get(RETENTION_SECONDS_ENV)
     return DEFAULT_RETENTION_SECONDS if raw is None else float(raw)
+
+
+def _sync_directory(path: Path) -> None:
+    if os.name != "nt":
+        descriptor = os.open(path, os.O_RDONLY)
+        try:
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+
+
+def write_output_state(path: Path, value: dict) -> None:
+    """Publish a small receipt or checkpoint after its contents reach disk."""
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    with temporary.open("w", encoding="utf-8") as stream:
+        json.dump(value, stream, ensure_ascii=False)
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.replace(temporary, path)
+    _sync_directory(path.parent)
 
 
 @contextmanager
@@ -66,6 +87,55 @@ def head_tail_split(budget: int) -> tuple[int, int]:
     """Character budgets using Hermes' 40% head / 60% tail split."""
     head = int(budget * HEAD_RATIO)
     return head, budget - head
+
+
+def _verified_file_preview(path: Path, *, size: int, sha256: str, preview_chars: int) -> dict:
+    digest = hashlib.sha256()
+    head_limit, tail_limit = head_tail_split(preview_chars)
+    head = tail = ""
+    characters = 0
+    with path.open("rb") as stream:
+        if os.fstat(stream.fileno()).st_size != size:
+            raise ValueError("upload integrity mismatch")
+
+        def blocks():
+            for block in iter(lambda: stream.read(PC_OUTPUT_PART_BYTES), b""):
+                digest.update(block)
+                yield block
+
+        for text in codecs.iterdecode(blocks(), "utf-8", errors="replace"):
+            characters += len(text)
+            if len(head) < preview_chars:
+                head += text[:preview_chars - len(head)]
+            tail = (tail + text)[-tail_limit:]
+        if stream.tell() != size or digest.hexdigest() != sha256:
+            raise ValueError("upload integrity mismatch")
+    truncated = characters > preview_chars
+    return {"size": size, "head": head[:head_limit] if truncated else head,
+            "tail": tail if truncated else "", "truncated": truncated}
+
+
+def _utf8_page_start(stream, offset: int) -> int:
+    """Advance over a valid character containing an explicitly unaligned offset."""
+    if offset == 0:
+        return 0
+    start = max(0, offset - 3)
+    stream.seek(start)
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+    decoder.decode(stream.read(offset - start), final=False)
+    partial = decoder.getstate()[0]
+    if partial:
+        for skipped in range(1, 4):
+            following = stream.read(1)
+            if not following or following[0] & 0xC0 != 0x80:
+                break
+            partial += following
+            try:
+                partial.decode("utf-8")
+            except UnicodeDecodeError:
+                continue
+            return offset + skipped
+    return offset
 
 
 class OutputStore:
@@ -142,20 +212,70 @@ class OutputStore:
         return {"handle": handle, "size": len(raw), "head": head,
                 "tail": tail, "truncated": truncated}
 
-    def read(self, handle: str, *, owner: str, offset: int, length: int) -> str:
-        """Read [offset, offset+length), omitting partial UTF-8 boundary chars."""
+    def commit_staged(self, staged: Path, *, handle: str, owner: str, source: str,
+                      size: int, sha256: str) -> dict:
+        """Verify a staged file in blocks, then adopt it on the same filesystem."""
+        self.cleanup()
+        path = self._path(handle, owner)
+        published = path.exists()
+        preview = _verified_file_preview(path if published else staged, size=size,
+                                         sha256=sha256, preview_chars=self.preview_chars)
+        if not published:
+            path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            os.utime(staged, None)
+            os.replace(staged, path)
+            _sync_directory(path.parent)
+            _sync_directory(staged.parent)
+        write_output_state(path.with_suffix(".json"), {"source": source})
+        return {"handle": handle, **preview}
+
+    def read_bytes(self, handle: str, *, owner: str, offset: int, length: int) -> bytes:
+        """Read raw bytes in the caller's bounded window."""
         if type(offset) is not int or type(length) is not int or offset < 0 or length < 0:
             raise ValueError("offset and length must be non-negative integers")
         self.cleanup()
         with self._path(handle, owner).open("rb") as stream:
             stream.seek(offset)
-            data = stream.read(length)
+            return stream.read(length)
+
+    def read(self, handle: str, *, owner: str, offset: int, length: int) -> str:
+        """Read [offset, offset+length), omitting partial UTF-8 boundary chars."""
+        data = self.read_bytes(handle, owner=owner, offset=offset, length=length)
         # An offset in the middle of a character starts at the next character.
         while data and data[0] & 0xC0 == 0x80:
             data = data[1:]
         # final=False buffers a partial character at the end of this range.
         decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
         return decoder.decode(data, final=False)
+
+    def read_page(self, handle: str, *, owner: str, offset: int, length: int) -> dict:
+        """Read an immutable output page and report positions in stored bytes."""
+        if type(offset) is not int or type(length) is not int or offset < 0 or length < 0:
+            raise ValueError("offset and length must be non-negative integers")
+        self.cleanup()
+        with self._path(handle, owner).open("rb") as stream:
+            size = os.fstat(stream.fileno()).st_size
+            start = min(offset, size)
+            text, consumed = "", 0
+            if length and start < size:
+                start = _utf8_page_start(stream, start)
+                stream.seek(start)
+                data = stream.read(min(length, size - start))
+                decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+                text = decoder.decode(data, final=stream.tell() == size)
+                count = len(data)
+                # If even the first character does not fit, finish that one
+                # character so a small positive request can always advance.
+                while count and not text and stream.tell() < size:
+                    following = stream.read(1)
+                    if not following:
+                        break
+                    count += len(following)
+                    text = decoder.decode(following, final=stream.tell() == size)
+                consumed = count - len(decoder.getstate()[0])
+        end = start + consumed
+        return {"content": text, "offset": start, "bytes_returned": consumed,
+                "next_offset": end, "committed_bytes": size, "eof": end == size}
 
     def search(self, handle: str, *, owner: str, pattern: str, max_hits: int):
         """Literal UTF-8 search; offsets are the byte positions of matches."""

@@ -502,9 +502,17 @@
       else await actions.pauseLink(link);
     });
     dropLink.addEventListener("click", async () => {
-      // The one destructive action keeps one confirmation; the other two are
-      // reversible states, so they act at once.
-      if (!window.confirm(t.disconnectConfirm)) return;
+      // Reuse the app's accessible confirmation dialog. If it is unavailable,
+      // fail closed: never fall back to the browser's native confirm().
+      const dialog = window.PadiemConfirmDialog;
+      if (!dialog || typeof dialog.confirm !== "function") return;
+      const confirmed = await dialog.confirm({
+        title: t.revoke,
+        message: t.disconnectConfirm,
+        confirmLabel: t.revoke,
+        cancelLabel: t.cancel,
+      });
+      if (!confirmed) return;
       closeMenus();
       await actions.revokeLink(link);
     });

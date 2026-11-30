@@ -88,7 +88,7 @@ def test_logged_out_entry_is_visible_and_opens_the_google_login(page, base_url):
     _open_gate(page, base_url)
     primary = page.locator("#authGatePrimary")
     assert primary.is_visible()
-    assert primary.inner_text() == "파디엠으로 로그인"
+    assert primary.inner_text() == "Google로 로그인"
     assert page.locator("#todayCloudLabel").inner_text() == "기기 저장"
     assert page.locator("#authGateState b").inner_text() == "기기 저장"
     with page.expect_navigation(timeout=15000, wait_until="domcontentloaded"):
@@ -112,7 +112,7 @@ def test_authenticated_entry_logs_out_and_returns_to_local(page, base_url):
     assert page.locator("#authGateState b").inner_text() == "PADIEM"
     primary.click()
     page.wait_for_function(
-        "() => document.getElementById('authGatePrimary').textContent === '파디엠으로 로그인'"
+        "() => document.getElementById('authGatePrimary').textContent === 'Google로 로그인'"
     )
     assert logout == ["POST"]
     assert page.locator("#todayCloudLabel").inner_text() == "기기 저장"

@@ -646,7 +646,7 @@ def test_separate_runs_do_not_reuse_the_previous_turn_ceiling():
     for step, expected, claim_ops in (
         (json.dumps(first), ["list"], ["list", "search_name"]),
         (LIST_STEP, ["list", "read"],
-         ["list", "read", "search_name", "search_content"]),
+         ["list", "read", "search_name", "search_content", "read_chunk"]),
     ):
         pc = _FakePcEndpoint()
         model = _ScriptedModel([step, WRONG_READ_STEP, COMPLETE_STEP])

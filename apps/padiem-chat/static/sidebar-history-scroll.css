@@ -9,7 +9,7 @@
        escape and be painted underneath the account stack. #8954-3 budgets
        height for the two lists while preserving the pinned account. */
     overflow: hidden;
-    overflow-y: auto !important;
+    overflow-y: auto;
     display: flex;
     flex-direction: column;
     min-height: 0;
@@ -22,7 +22,7 @@
   html body .app-shell .sidebar > :not(#historySection) {
     flex-shrink: 0;
   }
-  html body .app-shell .sidebar #projectsSection {
+  html body .app-shell .sidebar :is(#projectsSection, #workspaceNav) {
     flex: 0 1 auto;
     min-height: 90px;
     /* Long project lists scroll inside the budget shared with history. */
@@ -54,7 +54,7 @@
     overflow-y: auto;
     overscroll-behavior-y: contain;
     scrollbar-width: thin;
-    scrollbar-color: rgba(237,243,248,.35) transparent;
+    scrollbar-color: var(--sidebar-history-scroll-scrollbar);
     scroll-padding-block: 8px 34px;
     padding-bottom: 28px;
     /* Fade only the last few pixels; glass disables this mask to preserve backdrop contrast. */
@@ -67,7 +67,9 @@
   html body .app-shell .sidebar .sidebar-bottom {
     flex: 0 0 auto;
     margin-top: auto;
-    /* Keep the account pinned; let the two lists yield height first. */
+    position: static;
+    bottom: auto;
+    /* Account stays in flex flow instead of covering the error row when lists expand. */
   }
 }
 
@@ -83,11 +85,11 @@ html:not([data-glass-mode]) body .app-shell .sidebar :is(.project-row, .history-
 }
 html:not([data-glass-mode]) body .app-shell .sidebar :is(.project-row, .history-row):hover,
 html:not([data-glass-mode]) body .app-shell .sidebar :is(.project-row, .history-row):focus-within {
-  background: rgba(255,255,255,.065);
+  background: var(--sidebar-history-scroll-row-hover-bg);
 }
 html:not([data-glass-mode]) body .app-shell .sidebar .project-row:has(.project-item[aria-current="true"]),
 html body .app-shell .sidebar .history-row:has(.history-item[aria-current="page"]) {
-  background: rgba(255,255,255,.12);
+  background: var(--sidebar-history-scroll-row-active-bg);
 }
 /* Previous single-row rules painted no interior surface: preserve this. */
 html body .app-shell .sidebar :is(.project-row, .history-row)
@@ -136,7 +138,7 @@ html body .app-shell .sidebar .history-actions-menu {
 
 /* Owner-approved: one restrained separator between Projects and Recent only. */
 html body .app-shell .sidebar #historySection:not([hidden]) {
-  border-top: 1px solid rgba(230, 240, 250, .20);
+  border-top: var(--sidebar-history-scroll-section-edge);
   margin-top: 8px;
   padding-top: 7px;
 }

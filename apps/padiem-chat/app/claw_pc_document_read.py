@@ -1,7 +1,9 @@
-"""#8953 3c PR2: PDF page/XLSX range via the paired, verified PC parser.
+"""Stream an approved document to the fixed, verified PC parser EXE.
 
 The caller already checked the owner-approved root and every ReparsePoint. Only
-the fixed SYSTEM-installed parser is invoked; Python is never a fallback.
+the fixed SYSTEM-installed parser is invoked; Python is never a fallback. The
+PADIEM-PC-DOC/2 frame carries raw source bytes on stdin and keeps the existing
+PDF/XLSX selectors and DOCX/HWPX UTF-16 cursor contract.
 """
 from __future__ import annotations
 
@@ -9,8 +11,7 @@ import re
 
 from .claw_pc_parser_exe import pc_parser_lines
 
-PC_DOCUMENT_MAX_BYTES = 64 * 1024 * 1024
-PC_DOCUMENT_RESPONSE_MAX_BYTES = 256 * 1024
+PC_DOCUMENT_RESPONSE_MAX_BYTES = 256 * 1024  # tier-limit-keep: 3 one parser reply frame
 PC_PDF_MAX_PAGES = 10
 PC_XLSX_MAX_CELLS = 2000
 _RANGE = re.compile(r"([A-Z]{1,3})([1-9][0-9]{0,6}):([A-Z]{1,3})([1-9][0-9]{0,6})\Z")
@@ -38,7 +39,8 @@ def valid_xlsx_range(cell_range: str) -> bool:
 
 def pc_document_lines(*, name: str, page: int | None = None,
                       page_count: int | None = None,
-                      sheet: str | None = None, cell_range: str | None = None) -> list[str]:
+                      sheet: str | None = None, cell_range: str | None = None,
+                      source_max_bytes: int | None) -> list[str]:
     pdf = page is not None or page_count is not None
     xlsx = sheet is not None or cell_range is not None
     if pdf == xlsx:
@@ -60,4 +62,16 @@ def pc_document_lines(*, name: str, page: int | None = None,
             "media_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             "sheet": sheet, "range": cell_range,
         }
-    return [*pc_parser_lines(header), "$parserReply[0]"]
+    return [
+        *pc_parser_lines(header, source_max_bytes=source_max_bytes),
+        "$parserReply[0]",
+    ]
+
+
+def pc_office_text_lines(*, name: str, media_type: str,
+                         source_max_bytes: int | None) -> list[str]:
+    header = {"mode": "extract", "name": name, "media_type": media_type}
+    return [
+        *pc_parser_lines(header, source_max_bytes=source_max_bytes),
+        "$parserReply[0]",
+    ]

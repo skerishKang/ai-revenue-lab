@@ -9,8 +9,9 @@ one PowerShell script that answers it:
   first byte of the next chunk, and repeating the same request after an
   interruption returns exactly the same range;
 * office/PDF/HWPX files go through the single verified helper-release
-  document-parser EXE, using the canonical Core parser over raw binary stdin.
-  The extracted text is sliced by characters; source bytes over 64 MiB refuse.
+  document-parser EXE over a PADIEM-PC-DOC/2 raw-binary stdin stream. The
+  existing UTF-16 character range, next_offset and eof contract is preserved;
+  member source bytes use the central grade row and verified admins pass None.
 
 Offsets are always server-declared: the caller may name a range, the PC never
 expands it.
@@ -18,7 +19,9 @@ expands it.
 
 from __future__ import annotations
 
+import base64
 from typing import Any
+from padiem_ai_core.pc_tool_limits import MEMBER_LIMITS
 from padiem_ai_core.powershell_literal import ps_literal
 
 #: One answer carries at most this many bytes/characters. The Engine sends an
@@ -28,8 +31,7 @@ PC_READ_OFFSET_MAX = 1 << 40
 from .claw_pc_line_read import (
     PC_READ_LINE_MAX_COUNT, PC_READ_LINE_MAX_BYTES, pc_read_line_lines,
 )
-from .claw_pc_document_read import pc_document_lines
-from .claw_pc_parser_exe import pc_parser_lines
+from .claw_pc_document_read import pc_document_lines, pc_office_text_lines
 PC_READ_OFFICE_EXTENSIONS = (".docx", ".xlsx", ".pdf", ".hwpx")
 PC_READ_OFFICE_MEDIA = {
     ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -37,9 +39,6 @@ PC_READ_OFFICE_MEDIA = {
     ".pdf": "application/pdf",
     ".hwpx": "application/hwp+zip",
 }
-# Historical compatibility constant only; the paired EXE reads a complete 64 MiB-bounded source.
-PC_READ_OFFICE_PREFIX_BYTES = 16 * 1024 * 1024
-
 
 def pc_read_offset(value: Any) -> int | None:
     if type(value) is not int or value < 0 or value > PC_READ_OFFSET_MAX:
@@ -73,6 +72,12 @@ def _ps_literal(value: str) -> str:
     return ps_literal(value)
 
 
+def _ps_utf8_base64(value: str) -> str:
+    # PowerShell 5.1 command transport can read non-ASCII source as ANSI.
+    encoded = base64.b64encode(value.encode("utf-8")).decode("ascii")
+    return "[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + encoded + "'))"
+
+
 def _windows_root(value: str) -> str:
     """One Windows root ending in a single separator.
 
@@ -93,6 +98,7 @@ def pc_read_chunk_command(
     line_count: int | None = None, page: int | None = None,
     page_count: int | None = None, sheet: str | None = None,
     cell_range: str | None = None,
+    source_max_bytes: int | None = MEMBER_LIMITS.read_max_bytes,
 ) -> str:
     """Build the one range-read script for ``root/relative``.
 
@@ -129,13 +135,13 @@ def pc_read_chunk_command(
     # Fail before building any PC command when an input selector is malformed.
     selector_lines = (pc_document_lines(
         name=file_name, page=page, page_count=page_count,
-        sheet=sheet, cell_range=cell_range,
+        sheet=sheet, cell_range=cell_range, source_max_bytes=source_max_bytes,
     ) if document_mode else None)
     lines = [
         "$ErrorActionPreference='SilentlyContinue'",
         "[Console]::OutputEncoding=New-Object Text.UTF8Encoding $false",
         "$OutputEncoding=New-Object Text.UTF8Encoding $false",
-        "$path=" + _ps_literal(root.rstrip("/") + "/" + relative.replace("\\", "/")),
+        "$path=" + _ps_utf8_base64(root.rstrip("/") + "/" + relative.replace("\\", "/")),
         *([] if document_mode else [
             ("$startLine=[int64]" + str(start_line) if line_mode
              else "$offset=[int64]" + str(offset)),
@@ -152,11 +158,12 @@ def pc_read_chunk_command(
         # down to the file - and the file itself - is checked for the
         # ReparsePoint attribute before one byte is read, and the refusal
         # closes the read ({"ok":false,"error":"link_refused"}).
-        "$guardRoot=" + _ps_literal(_windows_root(root)),
+        "$guardRoot=" + _ps_utf8_base64(_windows_root(root)),
+        "$relative=" + _ps_utf8_base64(relative.replace("\\", "/")),
         "$guardHit=$null",
         "try{",
         "  $walk=$guardRoot",
-        "  foreach($seg in (" + _ps_literal(relative.replace("\\", "/")) + ".Replace('\\','/') -split '/')){",
+        "  foreach($seg in ($relative.Replace('\\','/') -split '/')){",
         "    if(-not $seg){continue}",
         "    $walk=Join-Path $walk $seg",
         "    if(-not (Test-Path -LiteralPath $walk)){break}",
@@ -175,7 +182,10 @@ def pc_read_chunk_command(
     elif line_mode:
         lines.extend(pc_read_line_lines())
     elif office:
-        lines.extend(_office_lines(file_name))
+        lines.extend(pc_office_text_lines(
+            name=file_name, media_type=office_media_type(file_name) or "",
+            source_max_bytes=source_max_bytes,
+        ))
     else:
         lines.extend(_text_lines())
     return "\n".join(lines)
@@ -184,7 +194,65 @@ def pc_read_chunk_command(
 def _text_lines() -> list[str]:
     return [
         "if($offset -gt $size){",
-        '  \'{"ok":false,"error":"offset_out_of_range","size_bytes":\' + $size + \'}\'',
+        "  '{\"ok\":false,\"error\":\"offset_out_of_range\",\"size_bytes\":' + $size + '}'",
+        "  return",
+        "}",
+        # #30: Windows PowerShell 5.1 writes `>`/Out-File output as UTF-16LE, so
+        # a log or build file that starts with a text BOM is text, not binary.
+        # The BOM picks the encoding; a file without one keeps the unchanged
+        # UTF-8 rule below, and a real binary with no BOM is still refused.
+        "$probe=[IO.File]::OpenRead($path)",
+        "$head=New-Object byte[] 3",
+        "$headRead=$probe.Read($head,0,3)",
+        "$probe.Close()",
+        "$bom=0",
+        "if($headRead -ge 3 -and $head[0] -eq 239 -and $head[1] -eq 187 -and $head[2] -eq 191){ $bom=3 }",
+        "elseif($headRead -ge 2 -and $head[0] -eq 255 -and $head[1] -eq 254){ $bom=-2 }",
+        "elseif($headRead -ge 2 -and $head[0] -eq 254 -and $head[1] -eq 255){ $bom=2 }",
+        # Empty files, an exhausted range, and a file containing only its BOM
+        # are valid terminal ranges with no text to decode.
+        "if($offset -eq $size -or ($offset -eq 0 -and $size -eq [Math]::Abs($bom))){",
+        "  [ordered]@{ok=$true;unit='bytes';size_bytes=$size;offset=$offset;"
+        "length_bytes=($size-$offset);next_offset=$size;eof=$true;text=''}"
+        " | ConvertTo-Json -Compress -Depth 4",
+        "  return",
+        "}",
+        "if($bom -eq -2 -or $bom -eq 2){",
+        # UTF-16 is two bytes per code unit, so a range starts on an even byte,
+        # ends on a code unit, and never ends between the two halves of a
+        # surrogate pair. The answer is still UTF-8 text with byte offsets.
+        "  if(($offset % 2) -ne 0){",
+        "    '{\"ok\":false,\"error\":\"utf16_offset_unaligned\",\"message\":\"UTF-16 파일은 짝수 바이트 위치에서만 나눠 읽습니다.\"}'",
+        "    return",
+        "  }",
+        "  $start=[int64]$offset",
+        "  if($start -lt 2){ $start=2 }",
+        "  $want=[int][Math]::Min($length,$size-$start)",
+        "  $want=$want-($want % 2)",
+        "  if($want -le 0){",
+        "    '{\"ok\":false,\"error\":\"no_complete_character\",\"size_bytes\":' + $size + '}'",
+        "    return",
+        "  }",
+        "  $ufs=[IO.File]::OpenRead($path)",
+        "  $buf=New-Object byte[] $want",
+        "  [void]$ufs.Seek($start,[IO.SeekOrigin]::Begin)",
+        "  [void]$ufs.Read($buf,0,$want)",
+        "  $ufs.Close()",
+        "  $enc=if($bom -eq -2){[Text.Encoding]::Unicode}else{[Text.Encoding]::BigEndianUnicode}",
+        "  $text=$enc.GetString($buf,0,$want)",
+        "  if($text.Length -gt 0 -and [char]::IsHighSurrogate($text[$text.Length-1])){",
+        "    $text=$text.Substring(0,$text.Length-1); $want=$want-2",
+        "  }",
+        "  $next=[int64]($start+$want)",
+        "  $eof=($next -ge $size)",
+        "  if($text.IndexOf([char]0) -ge 0){",
+        "    '{\"ok\":false,\"error\":\"binary_text_rejected\",\"size_bytes\":' + $size + '}'",
+        "    return",
+        "  }",
+        "  [ordered]@{ok=$true;unit='bytes';"
+        "encoding=$(if($bom -eq -2){'utf-16-le'}else{'utf-16-be'});"
+        "size_bytes=$size;offset=$offset;length_bytes=$want;next_offset=$next;eof=$eof;text=$text}"
+        " | ConvertTo-Json -Compress -Depth 4",
         "  return",
         "}",
         "$fs=[IO.File]::OpenRead($path)",
@@ -201,7 +269,8 @@ def _text_lines() -> list[str]:
         "$cut=0",
         "if($n -ge 0){",
         "  $i=0",
-        "  while($i -lt $n){",
+        # The lookahead can finish a character that started inside the page.
+        "  while($i -lt $n -and ($start+$i) -lt $length){",
         "    $b=$buf[$start+$i]",
         "    $need=1",
         "    if(($b -band 0xE0) -eq 0xC0){ $need=2 }",
@@ -213,50 +282,21 @@ def _text_lines() -> list[str]:
         "  $cut=$i",
         "}",
         "if($cut -le 0){",
-        '  \'{"ok":false,"error":"no_complete_character","size_bytes":\' + $size + \'}\'',
+        "  '{\"ok\":false,\"error\":\"no_complete_character\",\"size_bytes\":' + $size + '}'",
         "  return",
         "}",
         "$text=[Text.Encoding]::UTF8.GetString($buf,$start,$cut)",
+        # The UTF-8 BOM is a signature, not the file's first character.
+        "if($offset -eq 0 -and $bom -eq 3 -and $text.Length -gt 0 -and $text[0] -eq [char]0xFEFF){ $text=$text.Substring(1) }",
         "$next=$offset+$start+$cut",
         "$eof=($next -ge $size)",
         "if($text.IndexOf([char]0) -ge 0){",
-        '  \'{"ok":false,"error":"binary_text_rejected","size_bytes":\' + $size + \'}\'',
+        "  '{\"ok\":false,\"error\":\"binary_text_rejected\",\"size_bytes\":' + $size + '}'",
         "  return",
         "}",
         "[ordered]@{ok=$true;unit='bytes';size_bytes=$size;offset=$offset;"
         "length_bytes=($start+$cut);next_offset=$next;eof=$eof;text=$text}"
         " | ConvertTo-Json -Compress -Depth 4",
-    ]
-
-
-def _office_lines(file_name: str) -> list[str]:
-    media = office_media_type(file_name) or ""
-    return [
-        *pc_parser_lines({"mode": "extract", "name": file_name, "media_type": media}),
-        "$parsed=$null",
-        "try{$parsed=ConvertFrom-Json -InputObject ([string]$parserReply[0])}catch{}",
-        "if($null -eq $parsed -or $parsed.ok -ne $true -or $parsed.text -isnot [string]){",
-        "  $code=if($parsed -ne $null -and $parsed.error){",
-        "     ([string]$parsed.error -replace '[^a-z0-9_]','')",
-        "   }else{'parser_execution_failed'}",
-        "  if($code.Length -gt 40){$code='parser_execution_failed'}",
-        "  [ordered]@{ok=$false;error=$code;size_bytes=$size} | ConvertTo-Json -Compress",
-        "  return",
-        "}",
-        "$text=$parsed.text",
-        "$chars=[int64]$text.Length",
-        "if($offset -gt $chars){",
-        "  [ordered]@{ok=$false;error='offset_out_of_range';size_bytes=$size;",
-        "   text_chars=$chars} | ConvertTo-Json -Compress",
-        "  return",
-        "}",
-        "$take=[int][Math]::Min($length,$chars-$offset)",
-        "$slice=if($take -gt 0){ $text.Substring([int]$offset,$take) } else { '' }",
-        "$next=$offset+$take",
-        "$eof=($next -ge $chars)",
-        "[ordered]@{ok=$true;unit='chars';size_bytes=$size;text_chars=$chars;"
-        "offset=$offset;length_chars=$take;next_offset=$next;eof=$eof;"
-        "partial=$false;text=$slice} | ConvertTo-Json -Compress -Depth 4",
     ]
 
 
@@ -266,7 +306,6 @@ __all__ = [
     "PC_READ_LINE_MAX_COUNT",
     "PC_READ_OFFICE_EXTENSIONS",
     "PC_READ_OFFICE_MEDIA",
-    "PC_READ_OFFICE_PREFIX_BYTES",
     "PC_READ_OFFSET_MAX",
     "is_office_name",
     "office_media_type",

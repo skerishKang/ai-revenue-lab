@@ -27,8 +27,8 @@ _PREPARE = r'''
        $uri.Port -ne 443 -or $uri.Query -or $uri.Fragment -or $uri.UserInfo){throw 'paired_url_invalid'}
     $request=[Net.HttpWebRequest]::Create($uri)
     $request.AllowAutoRedirect=$false
-    $request.Timeout=30000
-    $request.ReadWriteTimeout=30000
+    $request.Timeout=30000  # tier-limit-keep: 4 download physical protection
+    $request.ReadWriteTimeout=30000  # tier-limit-keep: 4 download physical protection
     $response=$request.GetResponse()
     try {
       if([int]$response.StatusCode -ne 200 -or
@@ -49,8 +49,8 @@ _PREPARE = r'''
       throw 'paired_digest_mismatch'
     }
   }
-  Receive-PairedInstall $pairParserUrl $pairParserSource $pairParserSha 268435456
-  Receive-PairedInstall $pairManifestUrl $pairManifestSource $pairManifestSha 4096
+  Receive-PairedInstall $pairParserUrl $pairParserSource $pairParserSha 268435456  # tier-limit-keep: 4 download physical protection
+  Receive-PairedInstall $pairManifestUrl $pairManifestSource $pairManifestSha 4096  # tier-limit-keep: 3 manifest receiver
   $pairedList=Get-Content $pairManifestSource -Raw -Encoding UTF8 | ConvertFrom-Json
   $pairFiles=@($pairedList.artifacts)
   if($pairedList.schema -ne 1 -or $pairedList.version -cne $pairVersion -or

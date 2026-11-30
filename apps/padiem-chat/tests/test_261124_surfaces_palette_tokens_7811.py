@@ -178,7 +178,7 @@ DECLARATIONS = (
     (".attachment-chip", "border-color",
      "var(--surfaces-attachment-edge) !important", "rgba(255, 255, 255, .12) !important"),
     (".attachment-chip", "background",
-     "var(--surfaces-card-bg) !important", "rgba(255, 255, 255, .045) !important"),
+     "var(--attachments-card-wash) !important", "rgba(255, 255, 255, .045) !important"),
     (".attachment-chip", "color",
      "var(--surfaces-card-text)", "rgba(248, 250, 253, .90)"),
     (".attachment-chip .file-icon", "color",
@@ -232,9 +232,12 @@ def test_root_tokens_hold_the_pre_change_literals():
         assert found.get(name) == expected, f"{name} = {found.get(name)}"
     # #7811 C3: 입력칸 글자색 하나는 이제 테마 블록이 값을 준다(light·padiem-home —
     # test_261124_themes_composer_c3_7811.py가 고정). 나머지는 계속 테마 불변이다.
-    assert set(ROOT_TOKENS) & overridden == {"--surfaces-composer-text"}, (
-        "a theme block repaints a surfaces token")
-    assert not (REUSED_TOKENS & overridden), "round two reused a theme-overridden token"
+    allowed = {"--surfaces-composer-text", "--surfaces-error-bg",
+               "--surfaces-error-text", "--surfaces-retry-text"}
+    assert set(ROOT_TOKENS) & overridden == allowed, (
+        "only the composer ink and #9026 error surfaces vary by theme")
+    assert not ((REUSED_TOKENS - {"--surfaces-retry-text"}) & overridden), (
+        "only the #9026 retry text may be intentionally painted per theme")
     assert REUSED_TOKENS <= set(found), "round two reused an undefined token"
 
 

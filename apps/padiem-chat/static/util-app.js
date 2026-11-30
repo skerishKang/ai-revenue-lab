@@ -18,50 +18,40 @@
  */
 (() => {
   "use strict";
-
   const LEGACY_TOOL_ALIASES = Object.freeze({
     "claw-quote": "quote",
     "claw-excel": "excel",
   });
-
   function manifest() {
     return window.PadiemUtilManifest || null;
   }
-
   function routePrefix() {
     const reg = manifest();
     return reg && reg.ROUTE_PREFIX ? reg.ROUTE_PREFIX : "#util";
   }
-
   function tools() {
     const reg = manifest();
     return reg && Array.isArray(reg.TOOLS) ? reg.TOOLS : [];
   }
-
   function toolIds() {
     const reg = manifest();
     return reg && Array.isArray(reg.TOOL_IDS) ? reg.TOOL_IDS : [];
   }
-
   function getTool(id) {
     const reg = manifest();
     return reg && typeof reg.getTool === "function" ? reg.getTool(id) : null;
   }
-
   function lang() {
     return document.documentElement && document.documentElement.lang === "en" ? "en" : "ko";
   }
-
   function copy(tool) {
     const locale = lang();
     return (tool && tool[locale]) || (tool && tool.ko) || { title: "", chip: "", desc: "" };
   }
-
   function listHref() {
     const reg = manifest();
     return reg && typeof reg.listHref === "function" ? reg.listHref() : routePrefix();
   }
-
   function toolHref(id) {
     const reg = manifest();
     return reg && typeof reg.toolHref === "function" ? reg.toolHref(id) : routePrefix() + "/" + id;

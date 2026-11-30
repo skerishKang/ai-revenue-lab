@@ -139,9 +139,9 @@ function Invoke-PairedUpdate($m,$status,$sid,$drain,$ready) {
     }
     try {
         try {
-            Receive-UpdateFile $m.download_url 'downloads.padiem.net' $script:Candidate 268435456
-            Receive-UpdateFile $m.parser_download_url 'downloads.padiem.net' $script:ParserCandidate 268435456
-            Receive-UpdateFile $m.release_manifest_url 'downloads.padiem.net' $script:ManifestCandidate 4096
+            Receive-UpdateFile $m.download_url 'downloads.padiem.net' $script:Candidate 268435456  # tier-limit-keep: 4 download physical protection
+            Receive-UpdateFile $m.parser_download_url 'downloads.padiem.net' $script:ParserCandidate 268435456  # tier-limit-keep: 4 download physical protection
+            Receive-UpdateFile $m.release_manifest_url 'downloads.padiem.net' $script:ManifestCandidate 4096  # tier-limit-keep: 3 manifest receiver
         } catch { Set-Result $status 'download_failed'; return }
         if((Get-UpdateDigest $script:Candidate) -cne $m.sha256 -or
            (Get-UpdateDigest $script:ParserCandidate) -cne $m.parser_sha256){
@@ -160,7 +160,7 @@ function Invoke-PairedUpdate($m,$status,$sid,$drain,$ready) {
             $oldSignature.SignerCertificate.Thumbprint -ne $newSignature.SignerCertificate.Thumbprint)){
             Set-Result $status 'signature_mismatch'; return
         }
-        if(-not(Wait-HelperIdle $drain ((Get-UpdateNow).AddMinutes(10)))){
+        if(-not(Wait-HelperIdle $drain ((Get-UpdateNow).AddMinutes(10)))){  # tier-limit-keep: 4 helper drain and cleanup protection
             Set-Result $status 'deferred'; return
         }
         try { $fresh=Get-Manifest $status.device_id }

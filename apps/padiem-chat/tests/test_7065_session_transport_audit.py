@@ -13,6 +13,7 @@ from app.config import ConfigError, Settings
 from app.mcp_gateway_store import mcp_audit_arguments, mcp_request_digest
 from app.mcp_gateway_transport import validate_tool_arguments
 from _support.mcp_gateway_transport import gateway, post, MODERN, LEGACY
+from padiem_ai_core.pc_tool_limits import ADMIN_LIMITS, MEMBER_LIMITS
 
 
 JOB = "dsp_" + "a" * 32
@@ -87,6 +88,31 @@ def test_input_validation_has_a_closed_bounded_schema():
                   {"text": "a\r"}, {"text": "a\0"}, {"text_b64": "eA=="},
                   {"unknown": 1}, {"length": 65537}):
         assert not validate_tool_arguments("pc_shell_input", {**valid, **extra}, **options)
+
+
+@pytest.mark.parametrize("admin", [False, True])
+def test_input_uses_verified_grade_for_discovery_and_calls(gateway, monkeypatch, admin):
+    from app import member_grade_access
+
+    async def verified(_request, _owner):
+        return ADMIN_LIMITS if admin else MEMBER_LIMITS
+
+    monkeypatch.setattr(member_grade_access, "verified_pc_tool_limits", verified)
+    enable(gateway)
+    tools = post(gateway).json()["result"]["tools"]
+    input_tool = next(tool for tool in tools if tool["name"] == "pc_shell_input")
+    props = input_tool["inputSchema"]["properties"]
+    assert props["text"].get("maxLength") == (None if admin else 4000)
+    assert props["wait_ms"].get("maximum") == (None if admin else 10000)
+    assert props["length"].get("maximum") == (None if admin else 65536)
+    args = {"job_id": JOB, "text": "x" * 4001}
+    result = post(gateway, "tools/call", params={"name": "pc_shell_input", "arguments": args}).json()
+    if admin:
+        assert result["result"]["structuredContent"]["status"] == "completed"
+        assert gateway.calls[0][2] == args and gateway.calls[0][3] is None
+    else:
+        assert result["error"]["code"] == -32602 and not gateway.calls
+    assert gateway.store.approvals == [] and gateway.store.consumed == []
 
 
 @pytest.mark.parametrize("secret", [False, True])

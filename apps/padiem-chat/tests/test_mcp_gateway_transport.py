@@ -34,15 +34,16 @@ def test_modern_discovery_and_legacy_initialization_are_sessionless(gateway):
 
 
 @pytest.mark.parametrize("version", [MODERN, LEGACY])
-def test_nineteen_sorted_tools_use_closed_schemas_and_token_bound_device(gateway, version):
+def test_twenty_sorted_tools_use_closed_schemas_and_token_bound_device(gateway, version):
     # #7603 adds pc_mkdir, a one-folder write-lane tool beside the two read-only
-    # additions (#7654) and pc_edit. Each keeps its own name and a closed schema.
+    # additions (#7654) and pc_edit. #40 adds pc_jobs_recent, a read-only job list.
+    # Each keeps its own name and a closed schema.
     response = post(gateway, version=version)
     tools = response.json()["result"]["tools"]
     assert [tool["name"] for tool in tools] == [
         "pc_browser_act", "pc_browser_open", "pc_browser_read", "pc_browser_screenshot",
-        "pc_delete", "pc_devices", "pc_edit", "pc_file_info", "pc_list", "pc_mkdir",
-        "pc_move", "pc_read", "pc_search", "pc_search_contents", "pc_shell",
+        "pc_delete", "pc_devices", "pc_edit", "pc_file_info", "pc_jobs_recent", "pc_list",
+        "pc_mkdir", "pc_move", "pc_read", "pc_search", "pc_search_contents", "pc_shell",
         "pc_shell_read", "pc_shell_start", "pc_shell_stop", "pc_write",
     ]
     for tool in tools:
@@ -60,11 +61,73 @@ def test_nineteen_sorted_tools_use_closed_schemas_and_token_bound_device(gateway
     assert set(mkdir["inputSchema"]["properties"]) == {"path", "device"}
     shell = next(tool for tool in tools if tool["name"] == "pc_shell")
     assert shell["inputSchema"]["required"] == ["command"]
-    assert set(shell["inputSchema"]["properties"]) == {"command", "cwd", "shell", "wait_seconds", "device"}
+    assert set(shell["inputSchema"]["properties"]) == {"command", "cwd", "shell", "wait_seconds", "device", "retry_key"}
     assert shell["inputSchema"]["properties"]["shell"]["enum"] == ["powershell", "cmd", "bash"]
     wait = shell["inputSchema"]["properties"]["wait_seconds"]
     assert wait["type"] == "integer" and wait["minimum"] == 1 and wait["maximum"] == 150
     assert gateway.calls == []
+
+
+def test_every_pc_tool_description_matches_the_server_argument_contract():
+    from app import mcp_gateway_execution as execution
+    from app.mcp_gateway_session import (
+        PC_SHELL_INPUT_PROPERTIES, session_read_properties, session_start_properties,
+        session_stop_properties,
+    )
+    from app.mcp_gateway_shell import (
+        PC_JOBS_RECENT_PROPERTIES, PC_SHELL_READ_PROPERTIES, PC_SHELL_STOP_PROPERTIES,
+        pc_shell_properties, pc_shell_start_properties,
+    )
+    from app.mcp_gateway_transport import _SEARCH_PAGE_PROPERTIES, _static_tool_definitions, validate_tool_arguments
+
+    valid = {
+        "pc_browser_open": {"url": "https://example.com/"},
+        "pc_browser_read": {}, "pc_browser_screenshot": {},
+        "pc_browser_act": {"action": "click", "text": "More"},
+        "pc_devices": {}, "pc_list": {"path": "."},
+        "pc_search": {"path": ".", "query": "note"},
+        "pc_read": {"path": "notes.txt", "offset": 0, "length": 1},
+        "pc_shell": {"command": "Get-Date"},
+        "pc_shell_start": {"command": "Get-Date"},
+        "pc_shell_read": {"job_id": "dsp_" + "a" * 32},
+        "pc_shell_stop": {"job_id": "dsp_" + "a" * 32},
+        "pc_shell_input": {"job_id": "dsp_" + "a" * 32, "text": "hello"},
+        "pc_jobs_recent": {}, "pc_search_contents": {"path": ".", "query": "note"},
+        "pc_file_info": {"path": "notes.txt"},
+        "pc_write": {"path": "notes.txt", "content": "hello"},
+        "pc_mkdir": {"path": "docs"},
+        "pc_edit": {"path": "notes.txt", "old_text": "old", "new_text": "new"},
+        "pc_move": {"path": "a.txt", "destination": "b.txt"},
+        "pc_delete": {"path": "a.txt"},
+    }
+    shell_properties = {
+        "pc_shell": set(pc_shell_properties(user_mode_enabled=True)),
+        "pc_shell_start": set(pc_shell_start_properties(user_mode_enabled=True)) | set(session_start_properties()),
+        "pc_shell_read": set(PC_SHELL_READ_PROPERTIES) | set(session_read_properties()),
+        "pc_shell_stop": set(PC_SHELL_STOP_PROPERTIES) | set(session_stop_properties()),
+        "pc_shell_input": set(PC_SHELL_INPUT_PROPERTIES),
+        "pc_jobs_recent": set(PC_JOBS_RECENT_PROPERTIES),
+    }
+    tools = _static_tool_definitions(shell_user_mode_enabled=True, session_enabled=True)
+    assert {tool["name"] for tool in tools} == set(valid)
+    for tool in tools:
+        name = tool["name"]
+        advertised = set(tool["inputSchema"]["properties"])
+        if name == "pc_devices":
+            accepted = set()
+        elif name in execution._TOOLS:
+            accepted = set(execution._TOOLS[name][2]) | {"device"}
+            if name in {"pc_search", "pc_search_contents"}:
+                accepted |= set(_SEARCH_PAGE_PROPERTIES)
+        else:
+            accepted = shell_properties[name]
+        assert advertised == accepted, name
+        arguments = dict(valid[name])
+        if name != "pc_devices":
+            arguments["device"] = "fixture-device"
+        assert validate_tool_arguments(
+            name, arguments, user_mode_enabled=True, session_enabled=True,
+        ), name
 
 
 @pytest.mark.parametrize("version", [MODERN, LEGACY])
@@ -75,9 +138,10 @@ def test_pc_shell_exposes_mode_only_when_user_mode_switch_is_on(gateway, version
     tools = response.json()["result"]["tools"]
     shell = next(tool for tool in tools if tool["name"] == "pc_shell")
     start = next(tool for tool in tools if tool["name"] == "pc_shell_start")
-    assert set(shell["inputSchema"]["properties"]) == {"command", "cwd", "shell", "wait_seconds", "device", "mode"}
+    assert set(shell["inputSchema"]["properties"]) == {"command", "cwd", "shell", "wait_seconds", "device", "mode", "retry_key"}
     assert shell["inputSchema"]["properties"]["mode"]["enum"] == ["system", "user"]
-    assert "mode" in start["inputSchema"]["properties"]
+    assert start["inputSchema"]["properties"]["mode"] == shell["inputSchema"]["properties"]["mode"]
+    assert start["inputSchema"]["properties"]["retry_key"] == shell["inputSchema"]["properties"]["retry_key"]
     assert gateway.calls == []
 
 
@@ -214,6 +278,51 @@ def test_reads_reach_executor_with_only_authenticated_identity(gateway, name, ar
     assert principal["owner_id"] == OWNER and principal["device_id"] == DEVICE
     assert actual_name == name and actual_args == args and approval is None
     assert [record["status"] for record in gateway.store.records] == ["requested", "completed"]
+
+
+@pytest.mark.parametrize(("command", "exit_code"), [
+    ("Write-Output 'before'; exit -1", -1),
+    ("exit 1", 1),
+])
+def test_nonzero_command_exit_is_a_result_not_a_tool_error(gateway, command, exit_code):
+    # A command that ran and ended non-zero must reach the model as a regular
+    # result with its output and signed exit code; isError is for requests
+    # that never reached the PC, carried bad arguments, or lost the output.
+    gateway.app.state.settings.mcp_pc_shell_enabled = True
+
+    async def exited_nonzero(request, principal, name, arguments, *, approval=None):
+        return {"status": "failed", "termination": "exited", "exit_code": exit_code,
+                "output": "before", "answer": "PC 작업이 끝났습니다."}
+
+    gateway.app.state.mcp_gateway_executor = exited_nonzero
+    response = post(gateway, "tools/call", params={"name": "pc_shell", "arguments": {"command": command}})
+    result = response.json()["result"]
+    assert result["isError"] is False
+    assert result["structuredContent"]["exit_code"] == exit_code
+    assert result["structuredContent"]["status"] == "failed"
+    assert "before" in result["content"][0]["text"]
+
+
+@pytest.mark.parametrize("outcome", [
+    # A wait timeout ends nothing: there is no command result to deliver.
+    {"status": "failed", "termination": "timed_out", "exit_code": None,
+     "answer": "PC 작업이 실행 중입니다."},
+    # The command ended but its stored output cannot be read (261105 codes):
+    # that must stay a tool error instead of posing as the command's answer.
+    {"status": "failed", "termination": "exited", "exit_code": -1,
+     "output": "", "output_ref": None, "code": "pc_output_unavailable",
+     "answer": "PC 작업이 끝났지만 출력을 읽지 못했습니다."},
+    {"status": "failed", "code": "pc_path_outside_registered_roots", "answer": "등록된 폴더 안의 경로만 다룹니다."},
+    {"status": "unavailable", "code": "pc_tool_execution_failed"},
+    {"status": "denied", "answer": "이 작업을 확인할 수 없습니다."},
+])
+def test_failure_without_a_completed_nonzero_exit_stays_a_tool_error(gateway, outcome):
+    async def failed(request, principal, name, arguments, *, approval=None):
+        return dict(outcome)
+
+    gateway.app.state.mcp_gateway_executor = failed
+    response = post(gateway, "tools/call", params={"name": "pc_read", "arguments": {"path": "docs/a.txt"}})
+    assert response.json()["result"]["isError"] is True
 
 
 @pytest.mark.parametrize("name,args", [
@@ -402,3 +511,49 @@ def test_existing_request_log_contains_only_bounded_operation_metadata(gateway, 
     assert events[-1]["approval_id"] == APPROVAL and len(events[-1]["request_digest"]) == 64
     for excluded in (TOKEN, OWNER, DEVICE, "private-file", "private document content"):
         assert excluded not in caplog.text
+
+
+#: 2026-07-28 (SEP-2549): tools/list and server/discover are cacheable
+#: operations, so a "complete" answer must also carry ttlMs and cacheScope.
+#: A client that validates the modern shape rejects the whole result when
+#: either field is missing — the reported `path ["ttlMs"]` failure.
+def test_modern_cacheable_results_carry_ttl_and_private_scope(gateway):
+    for method in ("server/discover", "tools/list"):
+        result = post(gateway, method).json()["result"]
+        assert result["resultType"] == "complete"
+        assert result["ttlMs"] == 0
+        assert result["cacheScope"] == "private"
+
+
+def test_legacy_and_tool_calls_carry_no_cache_hints(gateway):
+    legacy = post(gateway, "tools/list", version=LEGACY).json()["result"]
+    assert "ttlMs" not in legacy and "cacheScope" not in legacy
+    call = post(gateway, "tools/call", params={
+        "name": "pc_list", "arguments": {}}).json()["result"]
+    assert "ttlMs" not in call and "cacheScope" not in call
+
+
+def test_modern_discovery_then_tools_list_answers_in_the_modern_shape(gateway):
+    # Auto/latest: the stateless bootstrap is server/discover, not initialize.
+    discovery = post(gateway, "server/discover").json()["result"]
+    assert discovery["supportedVersions"][0] == MODERN
+    listed = post(gateway, "tools/list").json()["result"]
+    assert listed["resultType"] == "complete"
+    assert listed["ttlMs"] == 0 and listed["cacheScope"] == "private"
+
+
+def test_legacy_initialize_then_tools_list_keeps_the_legacy_shape(gateway):
+    init = post(gateway, "initialize", version=LEGACY, params={
+        "protocolVersion": LEGACY, "capabilities": {},
+        "clientInfo": {"name": "fixture", "version": "1"}}).json()["result"]
+    assert init["protocolVersion"] == LEGACY
+    listed = post(gateway, "tools/list", version=LEGACY).json()["result"]
+    assert "resultType" not in listed
+    assert "ttlMs" not in listed and "cacheScope" not in listed
+
+
+def test_unsupported_newer_version_is_answered_with_a_supported_one(gateway):
+    init = post(gateway, "initialize", version=None, params={
+        "protocolVersion": "2027-01-01", "capabilities": {},
+        "clientInfo": {"name": "fixture", "version": "1"}}).json()["result"]
+    assert init["protocolVersion"] == LEGACY

@@ -9,6 +9,7 @@ resume execution.
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Mapping
 from typing import Any
 
@@ -21,6 +22,7 @@ from padiem_ai_core import (
     OrchestrationRunner,
 )
 from padiem_ai_core.execution_runtime import ExecutionRuntimeError
+from padiem_ai_core.agent_planner import AgentPlannerError
 
 from app.continuation_binding import IdentityBoundContinuationRecord
 from app.continuation_identity import (
@@ -294,6 +296,12 @@ class IdentityBoundOrchestrationEngineService(OrchestrationEngineService):
             if response is not None:
                 return response
             raise
+        except AgentPlannerError as exc:
+            # Log only the exception class and validated identifier; no values or paths.
+            logging.getLogger(__name__).warning(
+                "mcp_operation exception=%s code=%s", type(exc).__name__, exc.code,
+            )
+            return _service_error(exc.code, exc.code, status_code=400)
         except (TypeError, ValueError):
             return _service_error("invalid_request", "Orchestration request is invalid.", status_code=400)
         except Exception:

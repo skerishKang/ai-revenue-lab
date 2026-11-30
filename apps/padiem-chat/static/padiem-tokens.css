@@ -697,9 +697,11 @@
   --rich-table-head-text: rgba(255, 255, 255, .9);
   --rich-research-text: rgba(255, 255, 255, .5);
   --rich-link-hover-bg: rgba(255, 255, 255, .065);
-  --rich-source-number: rgba(136, 201, 255, .62);
-  --rich-source-strong: rgba(248, 250, 253, .86);
-  --rich-source-small: rgba(255, 255, 255, .38);
+  /* #9183 design change (owner-reviewed screen): root is the light fallback;
+     all five themes override these five source-ink tokens with opaque colors. */
+  --rich-source-number: #252a35;
+  --rich-source-strong: #19191d;
+  --rich-source-small: #394150;
   --rich-card-hover-border: rgba(255, 255, 255, .20);
   --rich-composer-fade: linear-gradient(to bottom, transparent, rgba(6, 7, 9, .88) 39%, #06080d 76%);
   --rich-composer-border: rgba(255, 255, 255, .17);
@@ -906,8 +908,8 @@
   --search-sources-answer-edge: rgba(31, 41, 55, 0.11);
   --search-sources-link-wash: rgba(31, 41, 55, 0.025);
   --search-sources-link-hover-wash: rgba(31, 41, 55, 0.055);
-  --search-sources-number-ink: rgba(31, 41, 55, 0.62);
-  --search-sources-copy-ink: rgba(31, 41, 55, 0.58);
+  --search-sources-number-ink: #253449;
+  --search-sources-copy-ink: #394150;
 
   /* #7811 C2 library(261124): 자료실 탭·카드·대화상자 딤의 고정 팔레트. 값은
      치환 전 선언마다 박혀 있던 리터럴 그대로이고 :root에만 둔다 — 다섯 테마에서
@@ -1021,6 +1023,97 @@
   --styles-sidebar-scrim-bg: rgba(16,16,24,.28);
   --styles-sidebar-shadow: 18px 0 40px rgba(20,20,30,.12);
   --styles-topbar-bg-2: rgba(248,248,251,.94);
+  /* #7811 token-family --admin sha256=beaead6a7c6e2aef128868508abe7790388aa4acfb309173f3000265d619d090 */
+  /* #7811 C6: 관리자 허브 고정 색 역할. 5테마 모두 원래 수치를 유지한다. */
+  --admin-hub-card-shadow: 0 3px 18px #243f6710;
+  --admin-hub-card-hover-edge: #b9cdf3;
+  --admin-hub-card-hover-shadow: 0 7px 24px #2d539515;
+  --admin-hub-tag-bg: #edf3ff;
+  --admin-hub-tag-text: #5177b9;
+  --admin-hub-description-text: #7c8ea5;
+  --admin-hub-arrow-text: #4a77c7;
+  --admin-gate-description-text: #7d8ea4;
+  --admin-gate-button-bg: #fff;
+  --admin-gate-button-text: #3f5f8c;
+  --admin-gate-primary-bg: #3976d7;
+  --admin-gate-primary-text: #fff;
+  --admin-gate-primary-hover-bg: #2c63c7;
+  --admin-capability-row-edge: 1px solid #edf0f5;
+  --admin-capability-row-bg: #fafcfe;
+  --admin-capability-label-text: #51647d;
+  --admin-capability-no-text: #a3b0c1;
+  --admin-policy-list-text: #677992;
+  --admin-policy-link-text: #3d70c9;
+  --admin-notice-error-edge: #f0bec3;
+  --admin-notice-error-bg: #fff2f2;
+  --admin-notice-error-text: #ae454d;
+  --admin-product-link-edge: 1px solid #e9edf4;
+  --admin-product-link-bg: #fafcfe;
+  --admin-product-link-hover-edge: #c3d5f4;
+  --admin-product-link-hover-bg: #f6faff;
+  --admin-product-link-description-text: #8394a9;
+  /* #7811 token-family --credential-slots sha256=7f6e4620f48935f492bec35520df250dc56526b33c54d08040c25c1ddcbe3ddc */
+  /* #7811 credential slot status board: keep original values for all themes. */
+  --credential-slots-chip-bg: #f6f9fd;
+  --credential-slots-chip-edge: 1px solid #e6ecf4;
+  --credential-slots-chip-text: #5c6f86;
+  --credential-slots-chip-title-text: #1d2d45;
+  --credential-slots-state-good-text: #1d936e;
+  --credential-slots-state-warn-text: #b8731b;
+  --credential-slots-table-shell-edge: 1px solid #e8edf4;
+  --credential-slots-table-row-edge: 1px solid #eef2f7;
+  --credential-slots-table-head-bg: #f8fafd;
+  --credential-slots-table-head-text: #6c7e95;
+  --credential-slots-table-hover-bg: #fafcff;
+  --credential-slots-slot-name-text: #22344c;
+  --credential-slots-slot-name-caption-text: #93a2b5;
+  --credential-slots-provider-tag-bg: #eef3fb;
+  --credential-slots-provider-tag-text: #4a6585;
+  --credential-slots-state-idle-dot: #aab7c7;
+  --credential-slots-state-warn-dot: #d99a3d;
+  --credential-slots-state-bad-text: #bb4f55;
+  --credential-slots-state-muted-text: #8e9bad;
+  --credential-slots-tail-text: #33455f;
+  --credential-slots-dim-text: #9aa9bb;
+  --credential-slots-error-code-text: #9b4a50;
+  /* #7811 token-family --admin-model-ext sha256=2ffee9afe6c8628115859a2336b611942c08e0fd74b959b222abd049c0c2f462 */
+  /* #7811 model management write tabs: preserve the original pinned palette in all themes. */
+  --admin-model-ext-tabs-bg: #eef3fa;
+  --admin-model-ext-tabs-edge: 1px solid #e2e9f3;
+  --admin-model-ext-tab-text: #5c7188;
+  --admin-model-ext-tab-hover-bg: #e2eaf6;
+  --admin-model-ext-tab-hover-text: #2f4b6d;
+  --admin-model-ext-tab-selected-text: #1d2d45;
+  --admin-model-ext-tab-selected-shadow: 0 2px 8px #243f6714;
+  --admin-model-ext-tab-focus-ring: 2px solid #3976d7;
+  --admin-model-ext-subhead-text: #465c76;
+  --admin-model-ext-form-label-text: #73849b;
+  --admin-model-ext-field-edge: 1px solid #dee5ef;
+  --admin-model-ext-field-bg: #fff;
+  --admin-model-ext-field-text: #243b59;
+  --admin-model-ext-field-focus-edge: #8cabec;
+  --admin-model-ext-field-focus-shadow: 0 0 0 3px #eaf0ff;
+  --admin-model-ext-scroll-edge: 1px solid #e8edf4;
+  --admin-model-ext-status-text: #7d8ea3;
+  --admin-model-ext-status-good-text: #1d936e;
+  --admin-model-ext-status-warn-text: #b8731b;
+  --admin-model-ext-status-bad-text: #bb4f55;
+  --admin-model-ext-value-text: #8e9bad;
+  /* #7811 token-family --history sha256=a6e97d048ea5fea776125fac986ec3a2ed6bee6ecaa500a28a0b5702de596a6c */
+  /* #7811 sidebar / history and authentication status fixed colors; fallback is exempt. */
+  --history-account-name-ink: #5f6368;
+  --history-sidebar-muted-ink: #8a8f98;
+  --history-delete-hover-surface: rgba(255, 255, 255, 0.08);
+  --history-delete-hover-ink: #f0c0c0;
+  --history-neutral-field-edge: 1px solid rgba(127, 127, 127, 0.3);
+  --history-auth-panel-shadow: 0 24px 80px rgba(0, 0, 0, 0.28);
+  --history-auth-secondary-edge: 1px solid rgba(127, 127, 127, 0.28);
+  --history-auth-divider-edge: 1px solid rgba(127, 127, 127, 0.2);
+  --history-auth-status-success-ink: #067647;
+  --history-auth-error-ink: #b42318;
+  --history-skeleton-shimmer: linear-gradient(90deg, rgba(255, 255, 255, .10) 25%, rgba(255, 255, 255, .22) 45%, rgba(255, 255, 255, .10) 65%);
+  --history-rename-invalid-edge: #b3261e;
+  --history-actions-popup-shadow: 0 10px 26px rgba(13, 21, 28, .18);
   /* #7811 token-family --admin-models sha256=cd95f1204d7182cfee4620a9bc440d343caf90eb73f1b8aadedf8586114eb642 */
   --admin-models--focus: 3px solid #77a7ff;
   --admin-models-side-bg: #fff;
@@ -1283,6 +1376,58 @@
   --shared-six-panel-frame-narrow-edge: rgba(255, 255, 255, .58);
   /* #7811 token-family --glass-portrait sha256=cde5dcf0ef2e53ce5626830e8a25e28035899b8a364b792e674018138f447990 */
   --glass-portrait-answer-action-ink: #53606c;
+  /* #7811 mode-presentation.css(261129): pill·패널 그림자·상태 배지·사용자 키
+     입력칸·저장·위험 글자. 값은 치환 전 사용처 리터럴 그대로이고 :root에만
+     둔다 — 다른 부품(--control-wash-* 등)과 같은 값이라도 빌려 쓰지 않고
+     이 시트의 전용 토큰으로만 읽는다. :root만 둔다. */
+  /* #7811 token-family --mode-presentation sha256=e70a641036031883e8e5c0e757f1417b329b07a8dbd6a2a22515914ff6c6bf8d */
+  --mode-presentation-pill-bg: rgba(255, 255, 255, .68);
+  --mode-presentation-panel-shadow: 0 20px 60px rgba(0, 0, 0, .18);
+  --mode-presentation-state-neutral-bg: rgba(127, 127, 127, .12);
+  --mode-presentation-state-available-bg: rgba(79, 134, 173, .14);
+  --mode-presentation-state-muted-bg: rgba(127, 127, 127, .08);
+  --mode-presentation-option-hover-shadow: 0 4px 12px rgba(0, 0, 0, .08);
+  --mode-presentation-credential-bg: rgba(127, 127, 127, .06);
+  --mode-presentation-field-bg: rgba(255, 255, 255, .8);
+  --mode-presentation-save-ink: #fff;
+  --mode-presentation-danger-ink: #b3261e;
+  /* #7811 interaction-polish.css(261129): composer 진행 그림자 폴백과 최신
+     메시지 점프 단추의 테두리·잉크·그림자·호버·포커스. 값은 치환 전 사용처
+     리터럴 그대로이고 :root에만 둔다. --shadow-soft는 앱 어디에도 정의되지
+     않아 폴백이 항상 선택되므로, 그 폴백 자리를 이 시트 전용 토큰으로 둔다. */
+  /* #7811 token-family --interaction-polish sha256=54050fa4f71d64168452f0d03d56f68b0970012acf459f81e1bc9e02c026282d */
+  --interaction-polish-soft-shadow: 0 8px 30px rgba(0,0,0,.08);
+  --interaction-polish-jump-edge: rgba(45, 69, 87, .18);
+  --interaction-polish-jump-ink: #25333e;
+  --interaction-polish-jump-shadow: 0 8px 22px rgba(28, 38, 49, .16), inset 0 1px 0 rgba(255, 255, 255, .82);
+  --interaction-polish-jump-hover-bg: rgba(255, 255, 255, .92);
+  --interaction-polish-jump-focus-edge: rgba(79, 134, 173, .55);
+  /* #7811 sidebar-section-polish.css(261129): 프로젝트·히스토리 행과 섹션
+     토글의 흰 베일 스케일. 값은 치환 전 사용처 리터럴 그대로이고 :root에만
+     둔다. */
+  /* #7811 token-family --sidebar-section-polish sha256=ff22687a507305b7f1c0559baf5ef499ba01e42d10e314960cee2c181846bb8b */
+  --sidebar-section-polish-row-bg: rgba(255, 255, 255, .10);
+  --sidebar-section-polish-row-hover-bg: rgba(255, 255, 255, .16);
+  --sidebar-section-polish-row-current-bg: rgba(255, 255, 255, .20);
+  --sidebar-section-polish-toggle-hover-bg: rgba(255,255,255,.12);
+
+  /* #7811 token-family --claw-connection-guide sha256=8d7dba4d41c20ecc8934dea68b5603b7a680281a916796d14fc3117ad849182a */
+  --claw-connection-guide-surface: var(--card-bg, #101827);
+  --claw-connection-guide-shadow: 0 24px 72px rgba(0,0,0,.34);
+  --claw-connection-guide-backdrop: rgba(3,8,18,.64);
+  --claw-connection-guide-continue-ink: #fff;
+
+  /* #7811 token-family --claw-local-handoff sha256=081050202575d0821994149836bc5f936f4609360701fb5a6e0521a6ef5b775e */
+  --claw-local-handoff-connected-ink: #0f766e;
+  --claw-local-handoff-pairing-ink: #1d4ed8;
+  --claw-local-handoff-attention-ink: #b45309;
+  --claw-local-handoff-cta-ink: #fff;
+
+  /* #7811 token-family --sidebar-history-scroll sha256=ebd8bfdd614905ebfc0c99471948648962417874e751cd5b6da0fadbb753d6a1 */
+  --sidebar-history-scroll-scrollbar: rgba(237,243,248,.35) transparent;
+  --sidebar-history-scroll-row-hover-bg: rgba(255,255,255,.065);
+  --sidebar-history-scroll-row-active-bg: rgba(255,255,255,.12);
+  --sidebar-history-scroll-section-edge: 1px solid rgba(230, 240, 250, .20);
 }
 
 /* ---- 테마별 값 ---- */
@@ -1346,11 +1491,30 @@ html[data-theme="light"] {
   --page-bg: #f8f8fb;
   --panel: #ffffff;
   --news-dialog-surface: #ffffff;
+  /* Component-owned opaque surfaces and high-contrast labels, design bundle #9026. */
+  --pc-file-exchange-dark-panel: #ffffff;
+  --surfaces-error-bg: #ffffff;
+  --surfaces-error-text: #19191d;
+  --surfaces-retry-text: #19191d;
+  --attachments-card-wash: #ffffff;
+  --styles-attachment-chip-bg: #ffffff;
+  --attachments-icon-bg: #f8f8fb;
+  --attachments-chip-icon-ink: #19191d;
+  --attachments-chip-title-ink: #19191d;
+  --attachments-chip-meta-ink: #6f7079;
+  --attachments-invalid-wash: #fff1f1;
+  --attachments-invalid-note-ink: #b3261e;
   --sidebar: #f1f1f5;
   --sidebar-text: #19191d;
   --sidebar-solid: #f1f1f5;
   --sidebar-menu-text: #19191d;
   --text: #19191d;
+  /* #9183: five-theme readable answer-source ink; values are intentional design changes. */
+  --rich-source-number: #252a35;
+  --rich-source-strong: #19191d;
+  --rich-source-small: #394150;
+  --search-sources-number-ink: #253449;
+  --search-sources-copy-ink: #394150;
   --muted: #6f7079;
   --hero-sub-color: var(--muted);
   --code-header-text: rgba(255, 255, 255, .8);
@@ -1428,10 +1592,29 @@ html[data-theme="dark"] {
   --page-bg: #10151c;
   --panel: #1a232d;
   --news-dialog-surface: #1a232d;
+  /* Component-owned opaque surfaces and high-contrast labels, design bundle #9026. */
+  --pc-file-exchange-dark-panel: #1a232d;
+  --surfaces-error-bg: #1a232d;
+  --surfaces-error-text: #edf4fa;
+  --surfaces-retry-text: #edf4fa;
+  --attachments-card-wash: #1a232d;
+  --styles-attachment-chip-bg: #1a232d;
+  --attachments-icon-bg: #263545;
+  --attachments-chip-icon-ink: #edf4fa;
+  --attachments-chip-title-ink: #edf4fa;
+  --attachments-chip-meta-ink: #b4c2d0;
+  --attachments-invalid-wash: #27222b;
+  --attachments-invalid-note-ink: #ff9d9d;
   --sidebar: #0e141b;
   --sidebar-solid: #0e141b;
   --sidebar-menu-text: #e5f0f9;
   --text: #edf4fa;
+  /* #9183: five-theme readable answer-source ink; values are intentional design changes. */
+  --rich-source-number: #e5f2ff;
+  --rich-source-strong: #edf4fa;
+  --rich-source-small: #d0dce8;
+  --search-sources-number-ink: #e5f2ff;
+  --search-sources-copy-ink: #d0dce8;
   --muted: #b4c2d0;
   --hero-sub-color: rgba(255, 255, 255, .56);
   --code-header-text: rgba(255, 255, 255, .46);
@@ -1489,10 +1672,29 @@ html[data-theme="cinematic"] {
   --page-bg: #04070d;
   --panel: rgba(10,14,22,.72);
   --news-dialog-surface: #0a0e16;
+  /* Component-owned opaque surfaces and high-contrast labels, design bundle #9026. */
+  --pc-file-exchange-dark-panel: #0a0e16;
+  --surfaces-error-bg: #0a0e16;
+  --surfaces-error-text: #f7f8fa;
+  --surfaces-retry-text: #f7f8fa;
+  --attachments-card-wash: #0a0e16;
+  --styles-attachment-chip-bg: #0a0e16;
+  --attachments-icon-bg: #182232;
+  --attachments-chip-icon-ink: #f7f8fa;
+  --attachments-chip-title-ink: #f7f8fa;
+  --attachments-chip-meta-ink: rgba(255,255,255,.68);
+  --attachments-invalid-wash: #1d1723;
+  --attachments-invalid-note-ink: #ff9d9d;
   --sidebar: rgba(6,9,15,.88);
   --sidebar-solid: #0a0e16;
   --sidebar-menu-text: rgba(242, 246, 251, .72);
   --text: #f7f8fa;
+  /* #9183: five-theme readable answer-source ink; values are intentional design changes. */
+  --rich-source-number: #e6effa;
+  --rich-source-strong: #f7f8fa;
+  --rich-source-small: #ced8e4;
+  --search-sources-number-ink: #e6effa;
+  --search-sources-copy-ink: #ced8e4;
   --muted: rgba(255,255,255,.68);
   --hero-sub-color: rgba(255, 255, 255, .56);
   --code-header-text: rgba(255, 255, 255, .46);
@@ -1598,10 +1800,29 @@ html[data-theme="padiem-home"] {
   --page-bg: #e6e9ee;
   --panel: rgba(255,255,255,.72);
   --news-dialog-surface: #f2f4f7;
+  /* Component-owned opaque surfaces and high-contrast labels, design bundle #9026. */
+  --pc-file-exchange-dark-panel: #f2f4f7;
+  --surfaces-error-bg: #f2f4f7;
+  --surfaces-error-text: #1a2230;
+  --surfaces-retry-text: #1a2230;
+  --attachments-card-wash: #f2f4f7;
+  --styles-attachment-chip-bg: #f2f4f7;
+  --attachments-icon-bg: #e6e9ee;
+  --attachments-chip-icon-ink: #1a2230;
+  --attachments-chip-title-ink: #1a2230;
+  --attachments-chip-meta-ink: #5a6578;
+  --attachments-invalid-wash: #ffeded;
+  --attachments-invalid-note-ink: #b3261e;
   --sidebar: rgba(255,255,255,.62);
   --sidebar-solid: #f2f4f7;
   --sidebar-menu-text: #1a2230;
   --text: #1a2230;
+  /* #9183: five-theme readable answer-source ink; values are intentional design changes. */
+  --rich-source-number: #25344b;
+  --rich-source-strong: #1a2230;
+  --rich-source-small: #3d4d61;
+  --search-sources-number-ink: #25344b;
+  --search-sources-copy-ink: #3d4d61;
   --muted: #5a6578;
   --hero-sub-color: #4c5a6b;
   /* 독립 화면 공통 머리 대비 수리(261124): 이 테마의 기존 잉크를 재사용한다. */
@@ -1711,6 +1932,19 @@ html[data-theme="padiem-glass"] {
   --page-bg: #aeb6bf;
   --panel: rgba(235, 239, 242, .46);
   --news-dialog-surface: #f1f3f5;
+  /* Component-owned opaque surfaces and high-contrast labels, design bundle #9026. */
+  --pc-file-exchange-dark-panel: #f1f3f5;
+  --surfaces-error-bg: #f1f3f5;
+  --surfaces-error-text: #17202a;
+  --surfaces-retry-text: #17202a;
+  --attachments-card-wash: #f1f3f5;
+  --styles-attachment-chip-bg: #f1f3f5;
+  --attachments-icon-bg: #e7ebef;
+  --attachments-chip-icon-ink: #17202a;
+  --attachments-chip-title-ink: #17202a;
+  --attachments-chip-meta-ink: #53606c;
+  --attachments-invalid-wash: #f5e8ea;
+  --attachments-invalid-note-ink: #7f1d1d;
   --sidebar: rgba(42, 50, 59, .46);
   --sidebar-text: #f7f9fb;
   --sidebar-solid: #aeb6bf;
@@ -1724,6 +1958,12 @@ html[data-theme="padiem-glass"] {
   --glass-cell-border-active: rgba(255, 255, 255, .32);
   --glass-cell-inset: inset 0 1px 0 rgba(255, 255, 255, .08);
   --text: #17202a;
+  /* #9183: five-theme readable answer-source ink; values are intentional design changes. */
+  --rich-source-number: #26384a;
+  --rich-source-strong: #17202a;
+  --rich-source-small: #334455;
+  --search-sources-number-ink: #26384a;
+  --search-sources-copy-ink: #334455;
   --muted: #53606c;
   --hero-sub-color: #56616b;
   --code-header-text: rgba(255, 255, 255, .8);

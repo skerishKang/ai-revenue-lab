@@ -69,7 +69,18 @@
   });
   menu.append(feedback);
 
-  /* 기존 계정·속도·순서 단추를 재사용한다. 네 줄 모두 동일한 목록이 된다. */
+  /* #8804: 서재 ⋯ 메뉴에서도 테마를 바꾼다(읽기 ⋯ 메뉴의 테마와 같은 저장소). */
+  var themeItem=document.createElement('button');
+  themeItem.type='button';themeItem.className='sm-library-menu-item sm-library-theme-item';
+  themeItem.setAttribute('aria-haspopup','true');
+  themeItem.textContent='테마';
+  themeItem.addEventListener('click',function(e){
+    e.stopPropagation();
+    var api=window.__smReaderSettingsV1;
+    if(api&&typeof api.openThemePicker==='function')api.openThemePicker(themeItem);
+  });
+
+  /* 기존 계정·속도·순서 단추를 재사용한다. 메뉴 줄은 같은 모양을 유지한다. */
   var menuTries=0;
   function arrangeMenu(){
     var account=document.getElementById('bookaiAccountMenu');
@@ -81,8 +92,8 @@
     }
     var motionText=motionToggle.querySelector('span');
     if(motionText)motionText.textContent='책장 넘기는 속도';
-    [account,motionToggle,order,feedback].forEach(function(el){el.classList.add('sm-library-menu-item');});
-    menu.append(account,motion,order,feedback);
+    [account,motionToggle,order,themeItem,feedback].forEach(function(el){el.classList.add('sm-library-menu-item');});
+    menu.append(account,motion,order,themeItem,feedback);
     if(typeof storyMemorySyncLibraryOrderControl==='function')storyMemorySyncLibraryOrderControl();
     menu.dataset.ready='1';
   }
@@ -111,31 +122,4 @@
   }
   labelCta();
 
-  /* #8781: 좁은 표지에선 글자 크기를 조정하고, 긴 제목은 단어 사이에서만 줄바꿈. */
-  var shelf=document.getElementById('shelfTrack');
-  function fitCoverTitles(){
-    if(!shelf)return;
-    shelf.querySelectorAll('.book-rig:not(.motion-echo) .cover-copy strong').forEach(function(el){
-      var rig=el.closest('.book-rig');
-      if(!rig)return;
-      var text=(el.textContent||'').replace(/\s+/g,' ').trim();
-      var available=Math.max(52,Math.floor(rig.clientWidth*.78));
-      var units=Array.from(text).reduce(function(sum,ch){
-        return sum+(ch===' '?0.45:/[a-zA-Z0-9]/.test(ch)?0.63:1);
-      },0);
-      var font=Math.min(units<=3?28:22,available/Math.max(1,units));
-      var wrap=font<13;
-      if(wrap){
-        var longest=Math.max(1,...text.split(/\s+/).map(function(word){return Array.from(word).length;}));
-        font=Math.max(13,Math.min(17,available/longest));
-      }
-      el.style.setProperty('--sm-cover-title-size',font.toFixed(1)+'px');
-      el.style.maxWidth=available+'px';
-      el.style.whiteSpace=wrap?'normal':'nowrap';
-    });
-  }
-  if(shelf){
-    new MutationObserver(fitCoverTitles).observe(shelf,{childList:true});
-    fitCoverTitles();
-  }
 })();

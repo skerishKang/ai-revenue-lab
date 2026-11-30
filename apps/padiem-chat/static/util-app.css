@@ -102,6 +102,7 @@
 
 .util-card-cta {
   grid-area: cta;
+  font-family: var(--font-label, system-ui), "Segoe UI Symbol", "Noto Sans Symbols 2", "DejaVu Sans", sans-serif;
   color: var(--muted);
   font-size: 16px;
   transition: transform .12s ease;

@@ -14,6 +14,7 @@ const CALLER_KEYS = await crypto.subtle.generateKey(
 const AUTH_KEYS = await crypto.subtle.generateKey(
   {name: 'ECDSA', namedCurve: 'P-256'}, true, ['sign', 'verify']);
 const callerJwk = await crypto.subtle.exportKey('jwk', CALLER_KEYS.privateKey);
+callerJwk.kid = 'b61-bookai-6affe050'; /* #9024: 합성 키에 등록된 kid 를 표기해 kid 우선 경로를 쓴다 */
 const authPub = await crypto.subtle.exportKey('jwk', AUTH_KEYS.publicKey);
 authPub.kid = 'test-auth'; authPub.alg = 'ES256'; authPub.use = 'sig';
 const ACCOUNT = 'sub_test';

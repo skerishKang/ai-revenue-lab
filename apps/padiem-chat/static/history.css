@@ -10,14 +10,14 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 13px;
-  color: #5f6368;
+  color: var(--history-account-name-ink);
 }
 
 .history-empty {
   margin: 4px 10px 8px;
   font-size: 12px;
   line-height: 1.5;
-  color: #8a8f98;
+  color: var(--history-sidebar-muted-ink);
 }
 
 .history-item {
@@ -48,7 +48,7 @@
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
-  color: #8a8f98;
+  color: var(--history-sidebar-muted-ink);
   cursor: pointer;
   font: inherit;
   font-size: 12px;
@@ -56,8 +56,8 @@
 
 .history-delete:hover,
 .history-delete:focus-visible {
-  background: rgba(255, 255, 255, 0.08);
-  color: #f0c0c0;
+  background: var(--history-delete-hover-surface);
+  color: var(--history-delete-hover-ink);
 }
 
 /* #4471 sidebar conversation search. Scoped to this module's own classes and
@@ -76,7 +76,7 @@
   min-width: 0;
   min-height: 44px;
   padding: 0 12px;
-  border: 1px solid rgba(127, 127, 127, 0.3);
+  border: var(--history-neutral-field-edge);
   border-radius: var(--radius-sm);
   background: var(--control-wash-soft);
   color: inherit;
@@ -145,7 +145,8 @@
   -webkit-backdrop-filter: blur(10px);
 }
 
-html[data-theme="padiem-glass"] .auth-dialog::backdrop {
+html[data-theme="padiem-glass"] .auth-dialog::backdrop,
+html[data-theme="padiem-glass"] .project-dialog::backdrop {
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
 }
@@ -158,7 +159,7 @@ html[data-theme="padiem-glass"] .auth-dialog::backdrop {
   border-radius: 18px;
   background: var(--auth-panel-bg);
   color: var(--auth-panel-text);
-  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.28);
+  box-shadow: var(--history-auth-panel-shadow);
 }
 
 /* #5666: the Glass theme reads var(--panel) at 46% alpha, which composited
@@ -224,7 +225,7 @@ html[data-theme="padiem-glass"] .auth-panel {
 }
 
 .auth-google {
-  border: 1px solid rgba(127, 127, 127, 0.28);
+  border: var(--history-auth-secondary-edge);
   background: var(--control-wash-soft);
   color: inherit;
   display: flex;
@@ -328,7 +329,7 @@ html[data-theme="padiem-glass"] .auth-panel {
   display: grid;
   gap: 12px;
   padding-top: 14px;
-  border-top: 1px solid rgba(127, 127, 127, 0.2);
+  border-top: var(--history-auth-divider-edge);
 }
 
 .auth-reset[hidden] {
@@ -360,7 +361,7 @@ html[data-theme="padiem-glass"] .auth-panel {
   margin: 0;
   font-size: 12px;
   line-height: 1.45;
-  color: #067647;
+  color: var(--history-auth-status-success-ink);
 }
 
 .auth-status[hidden] {
@@ -371,7 +372,7 @@ html[data-theme="padiem-glass"] .auth-panel {
   display: grid;
   gap: 8px;
   padding: 14px;
-  border: 1px solid rgba(127, 127, 127, 0.28);
+  border: var(--history-auth-secondary-edge);
   border-radius: 12px;
   background: var(--control-wash-faint);
 }
@@ -445,7 +446,7 @@ html[data-theme="padiem-glass"] .auth-panel {
   width: 100%;
   min-height: 44px;
   box-sizing: border-box;
-  border: 1px solid rgba(127, 127, 127, 0.3);
+  border: var(--history-neutral-field-edge);
   border-radius: var(--radius-sm);
   padding: 0 12px;
   background: var(--control-wash-faint);
@@ -463,11 +464,11 @@ html[data-theme="padiem-glass"] .auth-panel {
   margin: 0;
   font-size: 12px;
   line-height: 1.45;
-  color: #b42318;
+  color: var(--history-auth-error-ink);
 }
 
 .auth-register {
-  border-top: 1px solid rgba(127, 127, 127, 0.2);
+  border-top: var(--history-auth-divider-edge);
   padding-top: 14px;
 }
 
@@ -495,7 +496,7 @@ html body .app-shell .sidebar .history-row.history-skeleton {
   min-height: 44px;
   margin: 2px 0;
   border-radius: 11px;
-  background: linear-gradient(90deg, rgba(255, 255, 255, .10) 25%, rgba(255, 255, 255, .22) 45%, rgba(255, 255, 255, .10) 65%) !important;
+  background: var(--history-skeleton-shimmer) !important;
   background-size: 200% 100%;
   border: 0 !important;
   box-shadow: none !important;
@@ -521,7 +522,7 @@ html body .app-shell .sidebar .history-row.history-skeleton {
   min-height: 44px;
   padding: 6px 10px;
   font-size: 13px;
-  color: #8a8f98; /* same gray the sidebar's own .history-empty line reads */
+  color: var(--history-sidebar-muted-ink); /* same gray the sidebar's own .history-empty line reads */
 }
 
 .history-row.history-load-failed .history-load-failed-text {
@@ -635,7 +636,7 @@ html body .app-shell .sidebar .history-row.history-skeleton {
   outline-offset: 1px;
 }
 .history-rename-input[aria-invalid="true"] {
-  border-color: #b3261e;
+  border-color: var(--history-rename-invalid-edge);
 }
 .history-rename-input:disabled {
   opacity: .7;
@@ -666,7 +667,7 @@ html body .app-shell .sidebar .history-row.history-skeleton {
   padding: 5px;
   border: 1px solid var(--line);
   border-radius: 11px;
-  box-shadow: 0 10px 26px rgba(13, 21, 28, .18);
+  box-shadow: var(--history-actions-popup-shadow);
 }
 /* Only an open row draws the menu. An absolutely positioned child of a closed
  * <details> still gets a hit-test box in Chromium, so it would otherwise sit

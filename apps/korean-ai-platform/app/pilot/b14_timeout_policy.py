@@ -18,6 +18,8 @@ import time
 
 import httpx
 
+from padiem_ai_core.tier_limits import MEMBER_LIMITS
+
 from .provider_timeout_diagnostics import timeout_phase_of
 
 FIRST_BYTE_TIMEOUT_ENV = "BUSINESS14_FIRST_BYTE_TIMEOUT_SECONDS"
@@ -28,15 +30,15 @@ CHAIN_BUDGET_ENV = "BUSINESS14_CHAIN_BUDGET_SECONDS"
 #: It never changes the defaults above for any other route.
 SCAN_READ_TIMEOUT_ENV = "B14_SCAN_READ_TIMEOUT_SECONDS"
 SCAN_READ_FIRST_BYTE_ENV = "B14_SCAN_READ_FIRST_BYTE_SECONDS"
-DEFAULT_SCAN_READ_SECONDS = 120.0
-DEFAULT_SCAN_READ_FIRST_BYTE_SECONDS = 60.0
+DEFAULT_SCAN_READ_SECONDS = MEMBER_LIMITS.scan_read_seconds
+DEFAULT_SCAN_READ_FIRST_BYTE_SECONDS = MEMBER_LIMITS.scan_first_byte_seconds
 
-DEFAULT_FIRST_BYTE_SECONDS = 15.0
-DEFAULT_ATTEMPT_SECONDS = 40.0
-DEFAULT_STREAM_IDLE_SECONDS = 20.0
-DEFAULT_CHAIN_BUDGET_SECONDS = 55.0
-WRITE_SECONDS = 120.0
-POOL_SECONDS = 60.0
+DEFAULT_FIRST_BYTE_SECONDS = MEMBER_LIMITS.provider_first_byte_seconds
+DEFAULT_ATTEMPT_SECONDS = MEMBER_LIMITS.provider_attempt_seconds
+DEFAULT_STREAM_IDLE_SECONDS = MEMBER_LIMITS.provider_idle_seconds
+DEFAULT_CHAIN_BUDGET_SECONDS = MEMBER_LIMITS.provider_chain_seconds
+WRITE_SECONDS = MEMBER_LIMITS.provider_write_seconds
+POOL_SECONDS = MEMBER_LIMITS.provider_pool_seconds
 ENGINE_MAX_WALL_SECONDS = 60.0  # legacy Engine setting; not a B14 inference limit
 
 # Backwards-compatible default aliases for diagnostics/tests. Runtime callers

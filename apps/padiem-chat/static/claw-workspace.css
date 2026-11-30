@@ -162,6 +162,9 @@
 .claw-mode-bar {
   display: grid;
   gap: 8px;
+  max-height: min(42dvh, 360px);
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
   margin: 0 0 10px;
   padding: 12px 14px;
   border: 1px solid var(--line);
@@ -189,6 +192,7 @@
   flex: 0 0 auto;
   padding: 8px 18px;
   font-size: 14px;
+  white-space: nowrap;
 }
 .claw-mode-bar .claw-actions-hint {
   margin: 0;
@@ -822,8 +826,10 @@
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
-.claw-disclosure {
+.claw-disclosure,
+.claw-disclosure-summary {
   display: var(--claw-disclosure-display, block);
+  list-style: none;
 }
 .claw-approved-memory,
 .claw-run-history {
@@ -1261,10 +1267,10 @@
 .claw-automation-rule-toggle {
   min-height: 44px;
   min-width: 44px;
-  margin-top: 8px;
-  padding: 10px 16px;
+  margin: 0;
+  padding: 10px 14px;
   border: 1px solid var(--border, var(--workspace-canvas-field-edge));
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-pill);
   background: transparent;
   color: inherit;
   font: inherit;
@@ -1278,14 +1284,14 @@
   outline-offset: 2px;
 }
 @media (max-width: 920px) {
-  .claw-automation-rule-toggle { width: 100%; }
+  .claw-automation-rule-toggle { width: auto; }
 }
 
 /* #3270 — bounded edit control + form on canonical rule rows */
 .claw-automation-rule-edit {
   min-height: 44px;
   min-width: 44px;
-  margin: 8px 0 0 8px;
+  margin: 0;
   padding: 10px 16px;
   border: 1px solid var(--border, var(--workspace-canvas-field-edge));
   border-radius: var(--radius-sm);
@@ -1306,7 +1312,7 @@
   font-size: 14px;
 }
 @media (max-width: 920px) {
-  .claw-automation-rule-edit { width: 100%; margin: 8px 0 0 0; }
+  .claw-automation-rule-edit { width: auto; margin: 0; }
 }
 
 /* #3932 Real PDF bytes only: visible action is conditional on server receipt. */

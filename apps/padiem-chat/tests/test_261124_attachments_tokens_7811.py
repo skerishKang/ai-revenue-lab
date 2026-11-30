@@ -42,7 +42,15 @@ def test_all_tokens_hold_the_pre_change_literals_and_are_theme_invariant():
     found, overridden = tokens()
     for name, expected in {**ATTACHMENTS_TOKENS, **REUSED_TOKENS}.items():
         assert found.get(name) == expected, f"{name} = {found.get(name)}"
-    assert all(name not in overridden for name in ATTACHMENTS_TOKENS | REUSED_TOKENS)
+    # #9026: attachment surfaces and their label ink are opaque/legible per theme.
+    by_theme = {
+        '--attachments-card-wash', '--attachments-icon-bg',
+        '--attachments-chip-icon-ink', '--attachments-chip-title-ink',
+        '--attachments-chip-meta-ink', '--attachments-invalid-wash',
+        '--attachments-invalid-note-ink',
+    }
+    assert by_theme <= overridden
+    assert not ((ATTACHMENTS_TOKENS.keys() | REUSED_TOKENS.keys()) - by_theme) & overridden
 
 
 def test_attachments_sheet_reads_through_every_token_not_literals():

@@ -10,14 +10,17 @@ import os
 import subprocess
 import shutil
 import sys
+import zipfile
 from pathlib import Path
 import pytest
 
 from app.claw_pc_read_command import pc_read_chunk_command
 from app.claw_pc_document_read import (
-    PC_DOCUMENT_MAX_BYTES, PC_DOCUMENT_RESPONSE_MAX_BYTES, valid_xlsx_range,
+    PC_DOCUMENT_RESPONSE_MAX_BYTES, valid_xlsx_range,
 )
 from _support.pc_paired_parser_fixture import make_bundle, rewrite_test_script
+
+from padiem_ai_core.pc_tool_limits import MEMBER_LIMITS
 
 POWERSHELL = shutil.which("powershell.exe") or shutil.which("powershell")
 ROOT = Path(__file__).resolve().parents[3]
@@ -75,14 +78,21 @@ def _paired_bundle(tmp_path_factory):
     yield
 
 
-def run_pc(tmp_path, name, content, selector, *, extractor=True):
+def run_pc(tmp_path, name, content, selector, *, extractor=True,
+           source_max=MEMBER_LIMITS.read_max_bytes):
     assert POWERSHELL, "Windows PowerShell required"
     path=tmp_path/name
     if content is not None:
         path.write_bytes(content)
-    script=pc_read_chunk_command(root=str(tmp_path),relative=name,**selector)
+    script=pc_read_chunk_command(
+        root=str(tmp_path), relative=name, source_max_bytes=source_max, **selector,
+    )
     assert "ReparsePoint" in script and "Invoke-PadiemDocumentParser" in script
     assert "Get-Command python" not in script
+    assert "kagent.pc_document_binary_wire" not in script
+    assert "PADIEM-PC-DOC/2" in script
+    assert "[IO.File]::ReadAllBytes($path)" not in script
+    assert "ToBase64String" not in script
     script = rewrite_test_script(script, BUNDLE)
     assert "16000000" not in script
     command=tmp_path/"read-document.ps1"
@@ -99,7 +109,7 @@ def run_pc(tmp_path, name, content, selector, *, extractor=True):
         result=subprocess.run(
            [POWERSHELL,"-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass",
             "-File",str(command)],
-           env=env,capture_output=True,timeout=90,check=True,
+           env=env,capture_output=True,timeout=140,check=True,
         )
     finally:
         if not extractor:
@@ -155,38 +165,60 @@ def test_pdf_scanned_encrypted_and_missing_parser_are_closed(tmp_path):
     assert missing=={"ok":False,"error":"parser_unavailable"}
 
 
-@pytest.mark.skipif(not POWERSHELL,reason="Windows PowerShell required")
-def test_source_limit_never_parses_a_silent_prefix(tmp_path):
-    path=tmp_path/"trial.pdf"
+@pytest.mark.skipif(not POWERSHELL, reason="Windows PowerShell required")
+def test_admin_pdf_above_64mib_is_complete_and_member_is_refused(tmp_path):
+    path = tmp_path / "trial.pdf"
+    raw = pdf_bytes("BEFORE", "AFTER")
+    xref = raw.rindex(b"\nxref\n") + 1
+    marker = raw.rindex(b"startxref\n") + len(b"startxref\n")
+    footer = raw.index(b"\n", marker)
+    padding = (b"%" + b"x" * 1022 + b"\n") * 1024
     with path.open("wb") as stream:
-        stream.write(b"%PDF-")
-        stream.seek(PC_DOCUMENT_MAX_BYTES)
-        stream.write(b"x")
-    assert path.stat().st_size==PC_DOCUMENT_MAX_BYTES+1
-    result=run_pc(tmp_path,"trial.pdf",None,{"page":1,"page_count":1})
-    assert result=={"ok":False,"error":"source_limit_exceeded"}
-    assert path.stat().st_size==PC_DOCUMENT_MAX_BYTES+1
+        stream.write(raw[:xref])
+        for _ in range(65):
+            stream.write(padding)
+        stream.write(raw[xref:marker])
+        stream.write(str(xref + 65 * len(padding)).encode("ascii"))
+        stream.write(raw[footer:])
+    size = path.stat().st_size
+    assert size > 64 * 1024 * 1024
+    selector = {"page": 2, "page_count": 1}
+    assert run_pc(tmp_path, path.name, None, selector, extractor=False) == {
+        "ok": False, "error": "source_limit_exceeded",
+    }
+    answer = run_pc(tmp_path, path.name, None, selector, source_max=None)
+    assert answer["pages"] == [{"page": 2, "text": "AFTER"}]
+    assert answer["size_bytes"] == size and answer["source_complete"] and answer["eof"]
 
 
-@pytest.mark.skipif(not POWERSHELL,reason="Windows PowerShell required")
-def test_xlsx_larger_than_16mib_is_parsed_only_from_complete_zip(tmp_path):
-    import zipfile
-    raw=workbook_bytes()
-    data=io.BytesIO()
-    with zipfile.ZipFile(io.BytesIO(raw)) as source:
-        with zipfile.ZipFile(data,"w") as dest:
-            for member in source.infolist():
-                dest.writestr(member,source.read(member))
-            # This is an authenticated test-owned fixture, not an arbitrary
-            # user's file. The old 16 MiB prefix has no central ZIP footer.
-            dest.writestr("xl/media/padding.bin",os.urandom(17*1024*1024),
-                          compress_type=zipfile.ZIP_STORED)
-    assert len(data.getvalue())>16*1024*1024
-    output=run_pc(tmp_path,"trial.xlsx",data.getvalue(),
-                  {"sheet":"견적서","cell_range":"A2:C2"})
-    assert output["ok"] is True,output
-    assert output["cells"][0]["value"]=="랜선"
-    assert output["size_bytes"]==len(data.getvalue())
+@pytest.mark.skipif(not POWERSHELL, reason="Windows PowerShell required")
+def test_xlsx_after_16mib_is_read_in_selection_and_text_modes(tmp_path):
+    path = tmp_path / "trial.xlsx"
+    raw = workbook_bytes()
+    with zipfile.ZipFile(io.BytesIO(raw)) as source, zipfile.ZipFile(path, "w") as dest:
+        with dest.open("xl/media/padding.bin", "w") as padding:
+            block = b"x" * (1024 * 1024)
+            for _ in range(17):
+                padding.write(block)
+        for member in source.infolist():
+            dest.writestr(member, source.read(member))
+    size = path.stat().st_size
+    assert 16 * 1024 * 1024 < size < MEMBER_LIMITS.read_max_bytes
+    output = run_pc(
+        tmp_path, path.name, None, {"sheet": '견적서', "cell_range": "A2:C2"},
+    )
+    assert output["ok"] is True, output
+    assert output["cells"][0]["value"] == '랜선'
+    assert output["size_bytes"] == size
+    first = run_pc(tmp_path, path.name, None, {"offset": 0, "length": 10})
+    assert first["ok"] and not first["eof"] and first["next_offset"] == 10
+    last = run_pc(tmp_path, path.name, None, {"offset": first["next_offset"], "length": 1000})
+    assert last["ok"] and last["eof"] and last["partial"] is False
+    assert last["size_bytes"] == size and last["next_offset"] == last["text_chars"]
+    assert '랜선' in first["text"] + last["text"]
+    at_eof = run_pc(tmp_path, path.name, None, {"offset": last["next_offset"], "length": 10})
+    assert at_eof["eof"] and at_eof["text"] == ""
+    assert at_eof["next_offset"] == last["next_offset"]
 
 
 def test_reject_unbounded_or_mixed_selectors_before_any_pc_script():

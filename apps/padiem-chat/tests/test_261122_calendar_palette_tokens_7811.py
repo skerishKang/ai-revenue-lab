@@ -84,11 +84,11 @@ CONSUMERS = {
     '#calendarNavButton[aria-current="page"]': (
         "background", "var(--calendar-nav-current-bg)"),
     ".calendar-visual": ("background", "var(--calendar-visual-bg)"),
-    ".calendar-visual-weekdays": ("background", "var(--calendar-weekday-bg)"),
-    ".calendar-visual-weekday": ("color", "var(--calendar-weekday-text)"),
+    ".calendar-visual-weekdays": ("background", "var(--card-bg)"),
+    ".calendar-visual-weekday": ("color", "var(--muted)"),
     ".calendar-month-grid": ("background", "var(--calendar-grid-bg)"),
-    ".calendar-visual-day": ("color", "var(--calendar-day-text)"),
-    ".calendar-visual-day.is-outside": ("color", "var(--calendar-day-outside-text)"),
+    ".calendar-visual-day": ("color", "var(--text)"),
+    ".calendar-visual-day.is-outside": ("color", "var(--muted)"),
     ".calendar-visual-event": ("background", "var(--calendar-event-bg)"),
     '.calendar-visual-event[data-event-type="work_log"]': (
         "background", "var(--calendar-worklog-bg)"),

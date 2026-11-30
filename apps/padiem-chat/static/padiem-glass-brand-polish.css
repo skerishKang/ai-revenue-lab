@@ -237,6 +237,7 @@ html[data-theme="padiem-glass"] body .app-shell[data-state="chat"] .cancel-strea
 html[data-theme="padiem-glass"] body .error-box {
   border: 1px solid rgba(126, 48, 48, .24);
   background: linear-gradient(155deg, rgba(255, 249, 249, .96), rgba(246, 229, 229, .90));
+  background-color: var(--surfaces-error-bg);
   color: #5f2929;
   box-shadow: 0 12px 28px rgba(73, 35, 35, .08);
 }

@@ -1,22 +1,19 @@
-"""#8953 3c PR2: fixed, verified Windows PC document parser invocation.
+"""Fixed, verified Windows PC document parser invocation.
 
-This produces one PowerShell command fragment inside the existing registered
-root and ReparsePoint read guard. It never accepts an executable path from the
-model or file content. Only the privileged bundled helper release can authorize
-the parser. Raw file bytes are streamed to stdin without Base64 duplication.
+This produces PowerShell fragments inside the existing registered-root and
+ReparsePoint guards. No executable path, interpreter, module or document path
+comes from the model. Raw file bytes use the PADIEM-PC-DOC/2 stdin frame.
 """
 from __future__ import annotations
 
-import json
-
+from padiem_ai_core.pc_tool_limits import MEMBER_LIMITS
 from padiem_ai_core.powershell_literal import ps_literal
 
-PARSER_MAX_SOURCE_BYTES = 64 * 1024 * 1024
-PARSER_MAX_REPORT_BYTES = 256 * 1024
-PARSER_MAX_HEADER_BYTES = 4096
+PARSER_MAX_REPORT_BYTES = 256 * 1024  # tier-limit-keep: 3 one received JSON frame
+PARSER_MAX_HEADER_BYTES = 4096  # tier-limit-keep: 3 wire header and manifest receiver
+PARSER_PARENT_TIMEOUT_MS = 130_000  # tier-limit-keep: 4 parent outlives the 120s parser supervisor
 
 # These filenames and the ProgramData/Padiem root are the only execution paths.
-# No PYTHONPATH, python.exe, module name or executable from an input is admitted.
 _TRUST_AND_RUN = r"""
 $installDir=Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Padiem'
 $manifestPath=Join-Path $installDir 'pc-helper-manifest.json'
@@ -37,7 +34,7 @@ foreach($target in $files){
 }
 try {
   $manifestBytes=[IO.File]::ReadAllBytes($manifestPath)
-  if($manifestBytes.Length -gt 4096 -or $manifestBytes.Length -eq 0){throw 'manifest_size'}
+  if($manifestBytes.Length -gt __HEADER_BYTES__ -or $manifestBytes.Length -eq 0){throw 'manifest_size'}
   $manifest=ConvertFrom-Json -InputObject ([Text.Encoding]::UTF8.GetString($manifestBytes))
   $status=Get-Content -LiteralPath $statusPath -Raw -Encoding UTF8 | ConvertFrom-Json
   $items=@($manifest.artifacts)
@@ -84,7 +81,7 @@ if($LASTEXITCODE -ne 0 -or $version.Count -ne 1 -or $version[0] -cne $manifest.v
 }
 try {
   $headerBytes=[Text.Encoding]::UTF8.GetBytes($docHeader)
-  if($headerBytes.Length -le 0 -or $headerBytes.Length -gt 4096){throw 'header'}
+  if($headerBytes.Length -le 0 -or $headerBytes.Length -gt __HEADER_BYTES__){throw 'header'}
   $metaLength=[BitConverter]::GetBytes([uint32]$headerBytes.Length)
   [Array]::Reverse($metaLength)
   $psi=New-Object Diagnostics.ProcessStartInfo
@@ -99,61 +96,130 @@ try {
   if(-not $proc.Start()){throw 'start'}
   try {
     $stream=$proc.StandardInput.BaseStream
-    $magic=[Text.Encoding]::ASCII.GetBytes("PADIEM-PC-DOC/1`n")
+    $magic=[Text.Encoding]::ASCII.GetBytes("PADIEM-PC-DOC/2`n")
+    $output=$proc.StandardOutput.ReadToEndAsync()
+    $diagnostics=$proc.StandardError.BaseStream.CopyToAsync([IO.Stream]::Null)
     $stream.Write($magic,0,$magic.Length)
     $stream.Write($metaLength,0,4)
     $stream.Write($headerBytes,0,$headerBytes.Length)
     $inputFile=[IO.File]::OpenRead($path)
     try {
-      if($inputFile.Length -gt 67108864){throw 'source_limit'}
+      if($inputFile.Length -ne $size){throw 'source_changed'}
+      __SOURCE_GUARD__
       $inputFile.CopyTo($stream,65536)
     } finally { $inputFile.Dispose() }
     $stream.Close()
-    # The signed, hash-verified console parent supervises its child with a
-    # bounded 120s deadline and emits at most one 256KiB JSON line.
-    $output=$proc.StandardOutput.ReadToEnd()
-    if(-not $proc.WaitForExit(130000)){throw 'parser_deadline'}
-    if($output.Length -gt 262144 -or [Text.Encoding]::UTF8.GetByteCount($output) -gt 262144){
-      throw 'report_size'
+    if(-not $proc.WaitForExit(__PARENT_TIMEOUT_MS__)){throw 'parser_timeout'}
+    [void]$diagnostics.GetAwaiter().GetResult()
+    $raw=$output.GetAwaiter().GetResult()
+    if($raw.Length -gt __REPORT_BYTES__ -or [Text.Encoding]::UTF8.GetByteCount($raw) -gt __REPORT_BYTES__){
+      throw 'response_bytes_limit'
     }
-    $report=ConvertFrom-Json -InputObject $output
+    $report=ConvertFrom-Json -InputObject $raw
     if($null -eq $report -or $report.ok -isnot [bool]){throw 'report_shape'}
-    $output.TrimEnd([char]13,[char]10)
+    $raw.TrimEnd([char]13,[char]10)
   } finally {
     if(-not $proc.HasExited){ $proc.Kill() }
     $proc.Dispose()
   }
 } catch {
-  '{"ok":false,"error":"parser_execution_failed"}'
+  $code=$_.Exception.Message
+  if($code -cnotmatch '^(parser_timeout|response_bytes_limit|source_limit_exceeded|source_changed)$'){
+    $code='parser_execution_failed'
+  }
+  [ordered]@{ok=$false;error=$code}|ConvertTo-Json -Compress
 }
 """
 
 
-def pc_parser_function_lines() -> list[str]:
+def _validated_source_limit(source_max_bytes: int | None) -> int | None:
+    if source_max_bytes is not None and (
+            type(source_max_bytes) is not int or source_max_bytes < 1):
+        raise ValueError("invalid document source limit")
+    return source_max_bytes
+
+
+def _trust_and_run(source_max_bytes: int | None) -> str:
+    source_guard = "" if source_max_bytes is None else (
+        "if($inputFile.Length -gt [int64]" + str(source_max_bytes)
+        + "){throw 'source_limit_exceeded'}"
+    )
+    return (_TRUST_AND_RUN
+            .replace("__HEADER_BYTES__", str(PARSER_MAX_HEADER_BYTES))
+            .replace("__REPORT_BYTES__", str(PARSER_MAX_REPORT_BYTES))
+            .replace("__PARENT_TIMEOUT_MS__", str(PARSER_PARENT_TIMEOUT_MS))
+            .replace("__SOURCE_GUARD__", source_guard))
+
+
+def pc_parser_function_lines(
+        *, source_max_bytes: int | None = MEMBER_LIMITS.search_max_content_file_bytes,
+) -> list[str]:
     """Declare the fixed executable gate once in a PC PowerShell command."""
-    return [
+    source_max_bytes = _validated_source_limit(source_max_bytes)
+    lines = [
         "function Invoke-PadiemDocumentParser {",
         "param([string]$docHeader,[string]$path,[int64]$size)",
-        "if($size -gt 67108864){",
-        '  \'{"ok":false,"error":"source_limit_exceeded"}\'',
-        "  return",
-        "}",
-        _TRUST_AND_RUN,
-        "}",
     ]
+    if source_max_bytes is not None:
+        lines.extend([
+            "if($size -gt [int64]" + str(source_max_bytes) + "){",
+            '  \'{"ok":false,"error":"source_limit_exceeded"}\'',
+            "  return",
+            "}",
+        ])
+    lines.extend([_trust_and_run(source_max_bytes), "}"])
+    return lines
 
 
-def pc_parser_lines(header: dict) -> list[str]:
-    """Invoke a fixed parser with server-validated metadata, not a caller path."""
+def _ps_value(value: object) -> str:
+    if type(value) is int:
+        return str(value)
+    if isinstance(value, str):
+        return ps_literal(value)
+    raise ValueError("invalid fixed PC parser value")
+
+
+def pc_parser_lines(header: dict, *, source_max_bytes: int | None) -> list[str]:
+    """Invoke the fixed V2 parser with server metadata and raw source bytes."""
     if not isinstance(header, dict) or not set(header) <= {
         "mode", "name", "media_type", "page", "page_count", "sheet", "range"
     } or header.get("mode") not in ("select", "extract"):
         raise ValueError("invalid fixed PC parser metadata")
-    literal = ps_literal(json.dumps(header, ensure_ascii=False, separators=(",", ":")))
-    return [*pc_parser_function_lines(),
-            "$parserReply=@(Invoke-PadiemDocumentParser -docHeader " + literal
-            + " -path $path -size $size)",
-            "if($parserReply.Count -ne 1){",
-            '  \'{"ok":false,"error":"parser_execution_failed"}\'',
-            "  return",
-            "}"]
+    fields = []
+    for key, value in header.items():
+        fields.append(key + "=" + _ps_value(value))
+        if key == "mode":
+            fields.append("size_bytes=$size")
+    if header["mode"] == "extract":
+        fields.extend(["offset=$offset", "length=$length"])
+    frame = "$docHeader=[ordered]@{" + ";".join(fields) + "}|ConvertTo-Json -Compress -Depth 4"
+    return [
+        *pc_parser_function_lines(source_max_bytes=source_max_bytes),
+        frame,
+        "$parserReply=@(Invoke-PadiemDocumentParser -docHeader $docHeader -path $path -size $size)",
+        "if($parserReply.Count -ne 1){",
+        '  \'{"ok":false,"error":"parser_execution_failed"}\'',
+        "  return",
+        "}",
+    ]
+
+
+def pc_parser_search_lines() -> list[str]:
+    """Search one document inside the fixed EXE; no host Python or text reply."""
+    return [r"""
+function Invoke-PadiemDocumentSearch {
+  param([string]$path,[string]$name,[string]$mediaType,[string]$query,[int64]$size)
+  $docHeader=[ordered]@{mode='search';size_bytes=$size;name=$name;media_type=$mediaType;query=$query}|ConvertTo-Json -Compress -Depth 4
+  $reply=@(Invoke-PadiemDocumentParser -docHeader $docHeader -path $path -size $size)
+  if($reply.Count -ne 1){throw 'parser_execution_failed'}
+  try{$parsed=([string]$reply[0]|ConvertFrom-Json -ErrorAction Stop)}catch{throw 'parser_execution_failed'}
+  if($null -eq $parsed -or $parsed.ok -isnot [bool]){throw 'parser_execution_failed'}
+  if($parsed.ok -eq $true){return $parsed}
+  $code=([string]$parsed.error -replace '[^a-z0-9_]','')
+  if($code.Length -gt 40){$code='parse_failed'}
+  if($code -in @('parser_unavailable','parser_manifest_invalid','parser_hash_mismatch',
+      'parser_version_mismatch','parser_execution_failed','parser_timeout',
+      'extractor_unavailable','response_bytes_limit')){throw $code}
+  return @{ok=$false;reason=$code}
+}
+"""]

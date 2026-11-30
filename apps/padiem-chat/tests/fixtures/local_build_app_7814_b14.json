@@ -165,7 +165,8 @@
     "middleware": [
       "RequestTelemetryMiddleware",
       "SameOriginGuardMiddleware",
-      "SessionRevocationGuardMiddleware"
+      "SessionRevocationGuardMiddleware",
+      "ModelRequestLimitsMiddleware"
     ],
     "ws_routes": [
       [
@@ -507,7 +508,8 @@
     "middleware": [
       "RequestTelemetryMiddleware",
       "SameOriginGuardMiddleware",
-      "SessionRevocationGuardMiddleware"
+      "SessionRevocationGuardMiddleware",
+      "ModelRequestLimitsMiddleware"
     ],
     "ws_routes": [
       [
@@ -862,7 +864,8 @@
     "middleware": [
       "RequestTelemetryMiddleware",
       "SameOriginGuardMiddleware",
-      "SessionRevocationGuardMiddleware"
+      "SessionRevocationGuardMiddleware",
+      "ModelRequestLimitsMiddleware"
     ],
     "ws_routes": [
       [
@@ -1052,7 +1055,8 @@
       "RequestTelemetryMiddleware",
       "EdgeProofMiddleware",
       "SameOriginGuardMiddleware",
-      "SessionRevocationGuardMiddleware"
+      "SessionRevocationGuardMiddleware",
+      "ModelRequestLimitsMiddleware"
     ],
     "ws_routes": [
       [
@@ -1237,7 +1241,8 @@
     "middleware": [
       "RequestTelemetryMiddleware",
       "SameOriginGuardMiddleware",
-      "SessionRevocationGuardMiddleware"
+      "SessionRevocationGuardMiddleware",
+      "ModelRequestLimitsMiddleware"
     ],
     "ws_routes": [
       [

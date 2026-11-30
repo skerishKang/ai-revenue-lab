@@ -22,19 +22,22 @@ from __future__ import annotations
 
 import unicodedata
 from typing import Any, Iterable, Mapping
+from padiem_ai_core.pc_tool_limits import MEMBER_LIMITS
 from padiem_ai_core.powershell_literal import ps_literal, ps_utf8_literal
 from .claw_pc_parser_exe import pc_parser_function_lines
+from .claw_pc_search_safety import safe_search_gate_lines
+from .pc_share_timeout import registered_share_search_path
 
-PC_SEARCH_MAX_LIMIT = 50
+PC_SEARCH_MAX_LIMIT = MEMBER_LIMITS.legacy_search_max_results
 PC_SEARCH_MAX_QUERY_CHARS = 200
 PC_SEARCH_MODES = ("name", "content")
 #: The most candidates one content search will look at across every root.
-PC_SEARCH_SCAN_MAX_FILES = 2000
+PC_SEARCH_SCAN_MAX_FILES = MEMBER_LIMITS.legacy_search_scan_cap
 #: The most documents one content search opens with the parser child. Each one
 #: is a separate process, so this bounds both the answer and its latency.
-PC_SEARCH_MAX_OFFICE_FILES = 8
-#: Historical compatibility constant; paired parser reads full bounded source.
-PC_SEARCH_OFFICE_PREFIX_BYTES = 16 * 1024 * 1024
+PC_SEARCH_MAX_OFFICE_FILES = MEMBER_LIMITS.legacy_search_max_office_files
+#: Wire compatibility only; the fixed EXE reads the complete grade-bounded source.
+PC_SEARCH_OFFICE_PREFIX_BYTES = MEMBER_LIMITS.legacy_search_office_prefix_bytes
 PC_SEARCH_OFFICE_EXTENSIONS = (".docx", ".xlsx", ".pdf", ".hwpx")
 PC_SEARCH_OFFICE_MEDIA = {
     ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -57,7 +60,7 @@ PC_SEARCH_CONTENT_STATES = frozenset(
 #: ``truncated=$true`` instead of holding the executor's worker until the
 #: silence bound cuts it. The bound is a ceiling on one search, never a claim
 #: that the folder was fully walked.
-PC_SEARCH_TIME_LIMIT_SECONDS = 180
+PC_SEARCH_TIME_LIMIT_SECONDS = MEMBER_LIMITS.legacy_search_seconds
 #: #8048: how often the walk writes a progress line to its side file. The
 #: executor's silence clock reads this file's mtime; a live search keeps it
 #: fresh, so a talking search is never mistaken for a dead PC.
@@ -146,6 +149,7 @@ def pc_search_command(
     limit: int = PC_SEARCH_MAX_LIMIT,
     dispatch_id: str | None = None,
     time_limit_seconds: int = PC_SEARCH_TIME_LIMIT_SECONDS,
+    registered_share_roots: Iterable[str] | None = None,
 ) -> str:
     """Build the search script for the approved roots.
 
@@ -176,12 +180,21 @@ def pc_search_command(
     parsed_roots = pc_search_roots(roots)
     if parsed_roots is None:
         raise ValueError("approved roots are not usable")
+    selected_roots = []
+    for label, path in parsed_roots:
+        if path.startswith("//") or path.startswith(chr(92)*2):
+            approved = registered_share_search_path(path, registered_share_roots)
+            if approved is None:
+                raise ValueError("UNC search root is not registered")
+            selected_roots.append((label, approved))
+        else:
+            selected_roots.append((label, path))
     # #7973/#7974: labels, paths and the query are base64 of their UTF-8 bytes
     # so the command text stays ASCII and a Korean console code page cannot
     # change what the PC receives. The scope check above is unchanged.
     root_literals = ",".join(
         "@{label=(" + ps_utf8_literal(label) + ");path=(" + ps_utf8_literal(path) + ")}"
-        for label, path in parsed_roots
+        for label, path in selected_roots
     )
     media_literals = ";".join(
         ps_literal(ext) + "=" + ps_literal(media)
@@ -224,7 +237,9 @@ def pc_search_command(
             if dispatch_id is not None else "$null"
         ),
         "$lastProgress=[datetime]::MinValue",
-        *(pc_parser_function_lines() if mode == "content" else []),
+        *(pc_parser_function_lines(
+            source_max_bytes=MEMBER_LIMITS.search_max_content_file_bytes,
+        ) if mode == "content" else []),
         *(["function Test-OfficeSafePath([string]$full,[string]$root){",
         "  $base=[IO.Path]::GetFullPath($root).TrimEnd([char]92,[char]47)",
         "  $path=[IO.Path]::GetFullPath($full)",
@@ -247,6 +262,7 @@ def pc_search_command(
         "  }",
         "  return $false",
         "}",
+        *safe_search_gate_lines(),
         "function Add-Row([object]$item,[string]$label,[string]$kind,[object]$line,"
         "[string]$text,[string]$reason,[string]$base,[object]$byteOffset){",
         "  if($rows.Count -ge $limit){ $flags.truncated=$true; return }",
@@ -270,7 +286,7 @@ def pc_search_command(
         "        $i=Get-Item -LiteralPath $full -Force -ErrorAction SilentlyContinue",
         # #7974: a folder whose name matches is a result too, not something to
         # drop just because it cannot be opened as a text file.
-        "        if($i -eq $null){ continue }",
+        "        if(-not(Test-SafeSearchItem $i $r.path)){continue}",
         "        $off=(($i.Attributes -band $offlineMask) -ne 0)",
         "        Add-Row $i $r.label $(if($off){'not_downloaded'}else{'name_only'}) $null '' '' $r.path $null",
         "      }",
@@ -279,6 +295,7 @@ def pc_search_command(
         "    foreach($r in $roots){",
         "      $seen=0",
         "      foreach($i in (Get-ChildItem -LiteralPath $r.path -Recurse -Force -ErrorAction SilentlyContinue)){",
+        "        if(-not(Test-SafeSearchItem $i $r.path)){continue}",
         "        $seen++",
         "        if($seen -gt $scan){ $flags.scan=$true; break }",
         "        if($rows.Count -ge $limit){ $flags.truncated=$true; break }",
@@ -300,6 +317,7 @@ def pc_search_command(
         # consume the budget of the folders that come after it.
         "    $seen=0",
         "    foreach($i in (Get-ChildItem -LiteralPath $r.path -Recurse -File -Force -ErrorAction SilentlyContinue)){",
+        "      if(-not(Test-SafeSearchItem $i $r.path)){continue}",
         "      $seen++",
         "      if($seen -gt $scan){ $flags.scan=$true; break }",
         "      if($rows.Count -ge $limit){ $flags.truncated=$true; break }",
@@ -376,12 +394,12 @@ def pc_search_command(
         "        Add-Row $o.item $o.label 'deferred' $null '' 'link_refused' $o.root $null",
         "        continue",
         "      }",
-        "      if($o.item.Length -gt 67108864){",
+        "      if($o.item.Length -gt " + str(MEMBER_LIMITS.search_max_content_file_bytes) + "){",
         "        Add-Row $o.item $o.label 'deferred' $null '' 'source_limit_exceeded' $o.root $null",
         "        continue",
         "      }",
         "      $partial=$false",
-        "      $header=@{mode='extract';name=$o.item.Name;media_type=$o.type}|ConvertTo-Json -Compress",
+        "      $header=[ordered]@{mode='search';size_bytes=[int64]$o.item.Length;name=$o.item.Name;media_type=$o.type;query=$query}|ConvertTo-Json -Compress -Depth 4",
         "      $report=@(Invoke-PadiemDocumentParser -docHeader $header -path $o.item.FullName -size ([int64]$o.item.Length)",
         "      )",
         "      $parsed=$null",
@@ -389,24 +407,18 @@ def pc_search_command(
         "      if($parsed -ne $null -and $parsed.ok -eq $false -and $parsed.error -in @(",
         "          'parser_unavailable','parser_manifest_invalid','parser_hash_mismatch',",
         "          'parser_version_mismatch','parser_execution_failed','parser_timeout',",
-        "          'extractor_unavailable')){",
+        "          'extractor_unavailable','response_bytes_limit')){",
         "        [ordered]@{ok=$false;error=([string]$parsed.error)} | ConvertTo-Json -Compress",
         "        return",
         "      }",
-        "      if($parsed -ne $null -and $parsed.ok -eq $true -and $parsed.text -is [string]){",
-        "        $idx=$parsed.text.IndexOf($query,[StringComparison]::OrdinalIgnoreCase)",
-        "        if($idx -ge 0){",
-        "          $startText=$parsed.text.LastIndexOf([char]10,$idx)+1",
-        "          $endText=$parsed.text.IndexOf([char]10,$idx)",
-        "          if($endText -lt 0){ $endText=$parsed.text.Length }",
-        "          $lineText=$parsed.text.Substring($startText,$endText-$startText).Trim()",
+        "      if($parsed -ne $null -and $parsed.ok -eq $true){",
+        "        if($null -ne $parsed.snippet){",
+        "          $lineText=([string]$parsed.snippet).Trim()",
         "          if($lineText.Length -gt 200){ $lineText=$lineText.Substring(0,200) }",
-        "          Add-Row $o.item $o.label 'matched' $null $lineText $(if($partial){'prefix_only'}else{''}) $o.root $null",
+        "          Add-Row $o.item $o.label 'matched' $null $lineText '' $o.root $null",
         "        } elseif($nameHit){",
         "          Add-Row $o.item $o.label 'name_only' $null '' '' $o.root $null",
         "        }",
-        "      } elseif($partial){",
-        "        Add-Row $o.item $o.label 'partial' $null '' 'prefix_only' $o.root $null",
         "      } elseif($nameHit){",
         "        $code=if($parsed -ne $null -and $parsed.error){ ([string]$parsed.error -replace '[^a-z0-9_]','') } else { 'read_failed' }",
         "        if($code.Length -gt 40){ $code=$code.Substring(0,40) }",

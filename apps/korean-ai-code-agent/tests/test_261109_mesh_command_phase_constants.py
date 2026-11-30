@@ -39,7 +39,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 #: ``local_agent_meshcentral_command_port.py`` (``phase(...)`` call sites).
 FROZEN_PHASE_NAMES = frozenset({
     "claimed", "start", "spawn", "reply", "result", "refused", "error",
-    "persisted", "submit", "timeout", "cancel", "silent_timeout", "idle_reap",
+    "persisted", "submit", "submit_ok", "submit_refused", "timeout", "cancel", "silent_timeout", "helper_heartbeat", "idle_reap",
     "idle_reap_refused", "idle_reap_cleared", "line_stalled", "line_retry",
     "line_gate_closed", "line_gate_busy", "line_probe", "line_probe_refused",
     "line_probe_unobserved", "line_cleared", "line_running", "session_lane",
@@ -111,11 +111,12 @@ class TestPhaseConstants(unittest.TestCase):
             "CLAIMED": "claimed", "START": "start", "SPAWN": "spawn",
             "REPLY": "reply", "RESULT": "result", "REFUSED": "refused",
             "ERROR": "error", "PERSISTED": "persisted", "SUBMIT": "submit",
+            "SUBMIT_OK": "submit_ok", "SUBMIT_REFUSED": "submit_refused",
             "TIMEOUT": "timeout", "CANCEL": "cancel",
             "CANCEL_KILL_PREFIX": "cancel_kill_", "CANCEL_KILL": "cancel_kill",
             "CANCEL_KILL_UNVERIFIED": "cancel_kill_unverified",
             "CANCEL_KILL_REFUSED": "cancel_kill_refused",
-            "SILENT_TIMEOUT": "silent_timeout", "IDLE_REAP": "idle_reap",
+            "SILENT_TIMEOUT": "silent_timeout", "HELPER_HEARTBEAT": "helper_heartbeat", "IDLE_REAP": "idle_reap",
             "IDLE_REAP_REFUSED": "idle_reap_refused",
             "IDLE_REAP_CLEARED": "idle_reap_cleared",
             "LINE_STALLED": "line_stalled", "LINE_RETRY": "line_retry",

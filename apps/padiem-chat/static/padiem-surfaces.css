@@ -181,7 +181,7 @@
   border-color: var(--surfaces-error-border);
   background: var(--surfaces-error-bg);
   color: var(--surfaces-error-text);
-  backdrop-filter: blur(12px);
+  backdrop-filter: none;
 }
 
 .retry-button {
@@ -270,7 +270,7 @@
 .attachment-chip,
 .attachment-preview {
   border-color: var(--surfaces-attachment-edge) !important;
-  background: var(--surfaces-card-bg) !important;
+  background: var(--attachments-card-wash) !important;
   color: var(--surfaces-card-text);
   box-shadow: inset 0 1px 0 var(--inset-veil-panel);
 }
@@ -289,7 +289,6 @@
   color: var(--text);
 }
 
-.project-dialog::backdrop,
 .saved-output-dialog::backdrop {
   background: var(--surface-ink-deep);
   backdrop-filter: blur(12px);

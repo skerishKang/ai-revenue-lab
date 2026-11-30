@@ -50,10 +50,13 @@ def test_an_unscoped_caller_keeps_the_existing_ten_minute_ttl():
     assert dispatch_ttl_seconds({"updated_at": _iso(datetime.now(timezone.utc))}) is None
 
 
-def test_a_chat_turn_shortens_the_ttl_to_its_remaining_answer_budget():
+@pytest.mark.parametrize("now", [None, 1_764_417_600.1239998], ids=["clock", "millisecond-boundary"])
+def test_a_chat_turn_shortens_the_ttl_to_its_remaining_answer_budget(now):
     from app.orchestration_routes import ANSWER_BUDGET_MARGIN_MS, DEFAULT_ANSWER_BUDGET_MS
 
-    now = time.time()
+    # The boundary case used to persist the past timestamp one fraction of
+    # a microsecond ahead, turning ceil(47) into ceil(47.000000238...).
+    now = time.time() if now is None else now
     run_row = {"updated_at": _iso(datetime.fromtimestamp(now - 10, tz=timezone.utc))}
     expected = (
         DEFAULT_ANSWER_BUDGET_MS / 1000.0
@@ -105,8 +108,8 @@ def test_the_scope_resets_even_when_the_turn_raises():
     assert chat_pc_dispatch_ttl_scope() is False
 
 
-def test_a_short_ttl_row_is_not_claimable_after_it_expires(tmp_path):
-    """The short row is work only while its own answer window is open."""
+def test_a_short_ttl_row_stays_claimable_until_first_claim(tmp_path):
+    """The short budget starts at claim, not during queue congestion."""
 
     store, _bucket = fixture(tmp_path)
     dispatch_id = _staged(
@@ -114,11 +117,10 @@ def test_a_short_ttl_row_is_not_claimable_after_it_expires(tmp_path):
         expires_at=_iso(datetime.now(timezone.utc) - timedelta(seconds=1)),
     )
 
-    assert asyncio.run(store.oldest_pending_oracle_mesh_dispatch()) is None
+    assert asyncio.run(store.oldest_pending_oracle_mesh_dispatch())["dispatch_id"] == dispatch_id
     assert asyncio.run(store.claim_oracle_mesh_dispatch(
-        dispatch_id=dispatch_id,
-        nonce_sha256="a" * 64,
-    )) is False
+        dispatch_id=dispatch_id, nonce_sha256="a" * 64,
+    )) is True
 
 
 def test_the_confirmation_click_writes_a_fresh_updated_at(tmp_path):

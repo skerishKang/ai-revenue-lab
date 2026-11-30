@@ -34,7 +34,7 @@
     padding-top:8px!important;
     padding-bottom:8px!important;
   }
-  .volume{height:112px!important;flex-basis:120px!important}
+  .volume{height:112px!important;flex-basis:74px!important}
   .volume b{font-size:13px!important}
   .volume small{font-size:13px!important}
 
@@ -53,7 +53,7 @@
   .chapter-title small{font-size:12px!important}
   .chapter-carousel{height:302px!important}
   .chapter-track{top:47%!important}
-  .chapter-nav{bottom:8px!important}
+  .chapter-nav{bottom:2px!important}
   .chapter-open{min-width:108px!important;height:44px!important}
   .chapter-specimen{right:8px!important;top:12px!important;opacity:.72!important}
   .chapter-dots{max-width:58%!important}
@@ -509,6 +509,7 @@
   color:#978c82;
   font:400 8.5px/1.52 var(--serif);
 }
+.memory-focus-empty .memory-flow-joined{display:inline;white-space:nowrap}
 .memory-focus-card{
   padding:11px 11px 12px;
 }

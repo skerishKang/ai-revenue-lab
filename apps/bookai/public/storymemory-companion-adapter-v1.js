@@ -89,7 +89,11 @@ async function readStreamResponse(response,bubble,packet,signal){
     if(frame.type==='delta'){
       if(typeof frame.text==='string'&&frame.text){
         streamed+=frame.text;
-        if(bubble){try{bubble.className='msg ai';bubble.textContent=streamed;}catch(_){}}
+        if(bubble){try{
+          var actions=typeof bubble.querySelector==='function'?bubble.querySelector('.sm-pending-actions'):null;
+          bubble.className='msg ai';bubble.textContent=streamed;
+          if(actions&&typeof bubble.append==='function')bubble.append(actions);
+        }catch(_){}}
       }
       return;
     }
@@ -205,27 +209,56 @@ function appendPendingBubble(){
   }catch(_){return null;}
 }
 function removePendingBubble(el){ try{ if(el&&el.parentNode)el.parentNode.removeChild(el); }catch(_){} }
+function showPendingSlowControls(el,onCancel){
+  if(!el||!el.parentNode||typeof el.append!=='function'||typeof el.querySelector!=='function')return;
+  if(el.querySelector('.sm-pending-actions'))return;
+  var actions=document.createElement('span');actions.className='sm-pending-actions';
+  var label=document.createElement('span');label.textContent='조금 더 걸리고 있어요';
+  var cancel=document.createElement('button');cancel.type='button';cancel.className='sm-pending-cancel';cancel.textContent='취소';
+  cancel.setAttribute('aria-label','AI 질문 응답 취소');
+  cancel.onclick=onCancel;
+  actions.append(label,cancel);
+  if(el.classList&&el.classList.contains('sm-pending'))el.textContent='';
+  el.append(actions);
+}
 async function submit(question,{selection=null,delay=80}={}){
   var q=clip(question,MAX_QUESTION_CHARS);
   if(!q)return null;
-  /* 261106 · 전송 잠금: 답을 기다리는 동안 같은 질문이 겹치지 않는다. */
+  /* 같은 질문의 중복 제출 방지; 취소 요청은 미완료 응답을 화면에 추가하지 않는다. */
   if(inFlight)return null;
   inFlight=true;
   setSendLocked(true);
   appendUserMessage(q,selection);
   var pendingEl=appendPendingBubble();
-  /* 261106 · 45초 AbortController: 길어진 응답은 중단하고 다시 시도 안내. */
   var controller=typeof AbortController==='function'?new AbortController():null;
+  var cancelled=false,resolveCancel;
+  var cancelPromise=new Promise(function(resolve){resolveCancel=resolve;});
+  function cancelRequest(){
+    if(cancelled)return;
+    cancelled=true;
+    if(controller)controller.abort();
+    resolveCancel(null);
+  }
   var timer=controller?setTimeout(function(){controller.abort();},REQUEST_TIMEOUT_MS):null;
-  var result;
+  var slowTimer=setTimeout(function(){
+    if(!cancelled&&inFlight)showPendingSlowControls(pendingEl,cancelRequest);
+  },10000);
+  var result=null;
   try{
-    result=await requestCompanion(q,{signal:controller?controller.signal:null,bubble:pendingEl});
+    result=await Promise.race([
+      requestCompanion(q,{signal:controller?controller.signal:null,bubble:pendingEl}),
+      cancelPromise
+    ]);
+  }catch(_){
+    if(!cancelled)result=localFailure('network_failed',true);
   }finally{
     if(timer)clearTimeout(timer);
+    clearTimeout(slowTimer);
     removePendingBubble(pendingEl);
     inFlight=false;
     setSendLocked(false);
   }
+  if(cancelled||!result)return null;
   appendResult(result,q,selection,delay);
   return result;
 }

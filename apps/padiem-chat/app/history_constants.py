@@ -6,23 +6,25 @@
 """
 from __future__ import annotations
 
+from padiem_ai_core.tier_limits import MEMBER_LIMITS
+
 from .history_errors import HistoryForbidden
 
 MAX_HISTORY_MESSAGE_CHARS = 8000
 MAX_MODEL_CONTEXT_BYTES = 5_500_000  # bounded transport, not model token budget
-MAX_HISTORY_TITLE_CHARS = 80
+MAX_HISTORY_TITLE_CHARS = 80  # tier-limit-keep: 2 DB 스키마 title 길이 CHECK(001_auth_history.sql)와 맞춤
 
 
-MAX_RECENT_CONVERSATIONS = 30
+MAX_RECENT_CONVERSATIONS = MEMBER_LIMITS.chat_recent_conversations
 
 
 # 한 페이지 크기. 전체를 가리는 상한이 아니다 — 더 있으면 응답의 next_cursor 로
 # 이어 받는다 (#5882 · #5895-D). 생성은 이 수와 무관하게 계속 허용되고, 51번째부터는
 # 목록을 넘겨 보면 그대로 나온다.
-MAX_PROJECTS = 50
+MAX_PROJECTS = 50  # tier-limit-keep: 3 페이지 크기, 커서로 이어 받음
 
 
-MAX_CLAW_RUNS = 30
+MAX_CLAW_RUNS = MEMBER_LIMITS.chat_recent_runs
 
 
 MAX_PROJECT_NAME_CHARS = 80
@@ -80,6 +82,32 @@ ORACLE_MESH_UNREDELIVERABLE_SQL = (
     "state='pending' AND nonce_sha256 IS NOT NULL AND claimed_until IS NOT NULL "
     f"AND claimed_until<=? AND ({ORACLE_MESH_READ_ONLY_SQL}=0 "
     "OR COALESCE(termination,'')='cancelled')"
+)
+
+#: Used inside the active-claim aggregate by both stores. MeshCentral's
+#: runcommand console drops overlapping commands for the same PC. The
+#: server's read-only operations keep their existing parallel admission.
+def oracle_mesh_command_slot_sql(*, active_has_console: str = "1") -> str:
+    return (
+        "(candidate.kind<>'command' OR COALESCE(candidate.read_only,0)=1 "
+        "OR COUNT(CASE WHEN active.kind='command' AND COALESCE(active.read_only,0)=0 "
+        f"AND ({active_has_console}) THEN 1 END)=0)"
+    )
+
+
+ORACLE_MESH_COMMAND_SLOT_SQL = oracle_mesh_command_slot_sql()
+
+#: #9124 item 4 - fair hand-out order. A read-only claim (file read, list, search
+#: page, range read) is served ahead of a command, but only while it is at most this
+#: many seconds younger than that command. Reads stay quick, and a run of searches
+#: that keeps arriving cannot hold an earlier command (or the PC that waits for it)
+#: back for good: once the command is older than the newest read by more than this
+#: head start, the command is handed out first.
+ORACLE_MESH_READ_HEAD_START_SECONDS = 5  # tier-limit-keep: 2 claim-order head start between reads and commands, not a quota
+ORACLE_MESH_FAIR_ORDER_SQL = (
+    "julianday(candidate.created_at) - CASE WHEN "
+    "COALESCE(candidate.read_only, CASE WHEN candidate.kind='read' THEN 1 ELSE 0 END)=1 "
+    f"THEN {ORACLE_MESH_READ_HEAD_START_SECONDS}.0/86400.0 ELSE 0.0 END, candidate.created_at ASC"
 )
 
 
@@ -156,6 +184,7 @@ def _require_product_scope(value: object) -> str:
 PC_SCOPE_NOTICE_LABELS = {
     "files_list": "목록만 조회합니다. 파일 내용은 읽지 않습니다.",
     "files": "요청한 파일의 목록과 내용을 확인합니다.",
+    "files_edit": "요청하신 파일의 지정된 글자를 편집합니다. 변경 전 원본을 백업합니다.",
     "files_write": "요청한 파일을 만들거나 바꾸고, 옮기거나 지웁니다. 바뀌기 전 내용은 백업합니다.",
     "query_drives": "드라이브 목록만 조회합니다.",
     "files_search": "요청한 폴더의 하위 폴더까지 파일 이름을 찾습니다. 파일 내용은 읽지 않습니다.",

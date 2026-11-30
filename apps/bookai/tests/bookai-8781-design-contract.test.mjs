@@ -8,9 +8,9 @@ const pub=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../public')
 const read=f=>fs.readFileSync(path.join(pub,f),'utf8');
 const shelf=()=>read('styles/storymemory-b61-library-firstscreen-v1.css');
 
-test('#8779-A 읽기 설정 이름만 읽기 화면 테마로 확정',()=>{
+test('#8779-A 읽기 설정 이름은 테마로 확정(#8804)',()=>{
  const js=read('storymemory-reader-settings-v1.js');
- assert.match(js,/lb\.textContent='읽기 화면 테마'/);
+ assert.match(js,/lb\.textContent='테마'/);
  assert.doesNotMatch(js,/lb\.textContent='테마 · 배경'/);
 });
 
@@ -23,10 +23,12 @@ test('#8779-C 어둡게 장 칩의 바탕·글자는 같은 테마 토큰으로 
 });
 
 test('#8781-1 큰 제목 행간·작은 화면 글자 크기는 승인된 수치',()=>{
- assert.match(shelf(),/#library \.hero-title\s*\{[^}]*line-height:1\.48/);
+ assert.match(shelf(),/#library \.hero-title\s*\{[^}]*font-size:clamp\(54px,5\.5vw,88px\);line-height:1\.1/);
  const mobile=read('styles/storymemory-interaction-v28-v282.css');
- assert.match(mobile,/font-size:clamp\(30px,8\.5vw,39px\)!important/);
- assert.match(mobile,/line-height:1\.48!important/);
+ assert.match(mobile,/font-size:clamp\(39px,10\.8vw,46px\)!important/);
+ assert.match(mobile,/line-height:1\.1!important/);
+ assert.match(shelf(),/#library \.cover-copy strong\s*\{[^}]*white-space:normal;[^}]*font-size:clamp\(22px,2vw,30px\)/);
+ assert.doesNotMatch(read('storymemory-b61-library-firstscreen-v1.js'),/fitCoverTitles|--sm-cover-title-size/);
 });
 
 test('#8781-2 한글 책 이름과 자료 서재 안내에 낱말 단위 줄바꿈',()=>{
@@ -58,9 +60,9 @@ test('#8781-5 서재 통계 줄 여백과 쪽수 표기',()=>{
  assert.match(html,/\$\{page\}\/\$\{pageCount\}쪽/);
 });
 
-test('#8781-6 서재 메뉴는 기존 네 항목을 한 줄 목록으로 제공',()=>{
+test('#8781-6 서재 메뉴는 계정·속도·순서·테마·의견을 한 줄 목록으로 제공(#8804)',()=>{
  const js=read('storymemory-b61-library-firstscreen-v1.js');
- assert.match(js,/menu\.append\(account,motion,order,feedback\)/);
+ assert.match(js,/menu\.append\(account,motion,order,themeItem,feedback\)/);
  assert.match(js,/sm-library-menu-item/);
  assert.match(shelf(),/\.sm-library-menu-item\s*\{[^}]*min-height:44px/);
 });

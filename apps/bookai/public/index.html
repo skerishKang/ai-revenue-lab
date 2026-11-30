@@ -167,6 +167,9 @@
   </main>
 </section>
 
+  <div class="bookai-login-toast" id="bookaiLoginToast" role="status" hidden>로그인했어요</div>
+  <div class="bookai-boot-sync-note" id="bookaiBootSyncNote" role="status" hidden>기록은 뒤에서 불러오고 있어요</div>
+  <div class="bookai-offline-banner" id="bookaiOfflineBanner" role="status" hidden><span>인터넷 연결이 끊겼어요</span><small>읽던 곳은 이 기기에 저장됩니다</small></div>
   <div class="auth-gate-scrim" id="authGateScrim"></div>
   <aside class="auth-gate-sheet" id="authGateSheet" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="authGateTitle" aria-describedby="authGateCopy">
     <div class="auth-gate-handle"></div>
@@ -178,13 +181,12 @@
       <i></i>
       <div><b>기기 우선</b><span>지금은 이 기기에만 저장 중</span></div>
     </div>
-    <button type="button" class="auth-gate-primary" id="authGatePrimary">파디엠으로 로그인</button>
-    <button type="button" class="auth-gate-secondary" id="authGateSecondary">지금은 로컬로 계속</button>
+    <button type="button" class="auth-gate-primary auth-gate-google" id="authGatePrimary"><span class="auth-gate-google-logo" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="20" height="20"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg></span><span class="auth-gate-google-text">Google로 로그인</span></button>
     <button type="button" class="auth-gate-secondary" id="bookaiDeleteEntry" hidden>탈퇴</button>
     <div class="auth-gate-backup" aria-label="기기 기록 백업">
-      <button type="button" id="smBackupExport" class="auth-gate-secondary">기록 백업하기</button>
-      <button type="button" id="smBackupImport" class="auth-gate-secondary">백업에서 복원</button>
-      <small>기존 스토리메모리 기록은 백업 파일을 내보낸 뒤 여기에서 불러오세요.</small>
+      <button type="button" id="smBackupExport" class="auth-gate-text">기록 백업하기</button>
+      <button type="button" id="smBackupImport" class="auth-gate-text">백업에서 복원</button>
+      <small>예전 기록은 백업 파일을 내보낸 뒤 여기에서 불러오세요.</small>
       <input type="file" id="smBackupFile" accept=".json,application/json" hidden>
       <small>백업 파일에는 읽기 기록과 메모가 담깁니다. 안전한 곳에 보관해 주세요.</small>
     </div>
@@ -314,7 +316,7 @@
       <section class="memory-focus" id="memoryFocus" aria-live="polite">
         <div class="memory-focus-empty">
           <b>기억 흐름</b>
-          <span>인물·장소를 누르면 언제 나왔는지와 내 메모·AI 질문을 함께 봅니다.</span>
+          <span>인물·장소를 누르면 언제 나왔는지와 내 <span class="memory-flow-joined">메모·AI</span> 질문을 함께 봅니다.</span>
         </div>
       </section>
       <div class="memory-section-label">내 표시</div><div class="annotation-counts"><div class="annotation-stat"><b id="highlightCount">0</b><span>형광펜</span></div><div class="annotation-stat"><b id="underlineCount">0</b><span>밑줄</span></div></div>
@@ -428,18 +430,16 @@
       <div class="curl-hint">페이지 가장자리를 드래그 · 종이 넘김</div>
     </main>
 
-    <aside class="ai-panel" aria-label="AI 도우미 패널">
+    <aside class="ai-panel" aria-label="AI 질문 패널">
       <button type="button" class="panel-rail-tab rail-tab-ai" id="aiRailTab" aria-expanded="false" aria-label="AI 질문 패널 열기"><span>AI 질문</span></button>
-      <div class="ai-folio">R</div><div class="ai-rule-label">읽기 동반자</div><div class="side-head ai-head-compact"><strong class="ai-t-desk">AI 질문</strong><strong class="ai-t-mob">AI 질문</strong><div class="ai-head-actions"><small>읽기 동행</small><button id="aiOverflowBtn" class="ai-overflow-btn" type="button" aria-expanded="true" aria-controls="chatThread" aria-label="보조 정보 접기/펼치기">⋯</button><button class="sheet-close" data-close-sheet type="button" aria-label="패널 닫기">×</button></div></div>
+      <div class="side-head ai-head-compact"><strong class="ai-t-desk">AI 질문</strong><strong class="ai-t-mob">AI 질문</strong><div class="ai-head-actions"><button id="aiOverflowBtn" class="ai-overflow-btn" type="button" aria-expanded="true" aria-controls="chatThread" aria-label="보조 정보 접기/펼치기">⋯</button><button class="sheet-close" data-close-sheet type="button" aria-label="패널 닫기">×</button></div></div>
       <div class="chat-thread" id="chatThread">
         <div class="context-card ai-context-runtime" aria-live="polite"></div>
-        <section class="companion-empty-state" id="companionEmptyState" aria-label="AI 읽기 동행 시작 안내">
-          <div class="companion-empty-kicker">AI 도우미</div>
+        <section class="companion-empty-state" id="companionEmptyState" aria-label="AI 질문 시작 안내">
           <h3>지금 읽는 내용에 대해 물어보세요.</h3>
           <p>지금 읽는 책의 내용과 저장한 기억을 함께 사용해 답합니다.</p>
           <div class="companion-empty-context">
             <span id="aiReadingContext">현재 읽는 범위</span>
-            <span class="context-rule"><span>지금 불러온 확인된 원문·번역만 AI에 보냅니다</span></span>
           </div>
           <div class="quick">
             <button data-q="바울">바울은 누구인가요?</button>
@@ -452,7 +452,7 @@
       </div>
       <div class="ask">
         <div class="selection-context-chip" id="selectionChip"><button class="x" id="clearSelectionContext" type="button" aria-label="선택 문맥 지우기">×</button><span id="selectionChipText"></span><small id="selectionChipMeta"></small></div>
-        <div class="chat-compose"><input id="askInput" aria-label="AI 도우미 질문 입력" placeholder="현재 본문에 대해 물어보세요"/><button class="send-btn" id="sendBtn" aria-label="전송">↑</button></div>
+        <div class="chat-compose"><input id="askInput" aria-label="AI 질문 입력" placeholder="현재 본문에 대해 물어보세요"/><button class="send-btn" id="sendBtn" aria-label="전송">↑</button></div>
         <div class="chat-hint">엔터 전송 · 선택한 본문은 자동으로 함께 전달</div>
       </div>
     </aside>
@@ -1129,6 +1129,12 @@ showScreen=function(id){
  if(id==='index')requestAnimationFrame(()=>__smAnchorChapterNavToView());
  return result;
 }
+var __smTransitionToOrig=transitionTo;
+transitionTo=function(id){
+ const r=__smTransitionToOrig(id);
+ if(id==='reader')setTimeout(()=>storyMemoryRenderContentFailureIfEmpty(),700);
+ return r;
+};
 function transitionTo(id){
  const c=document.getElementById('curtain');c.classList.add('go');
  setTimeout(()=>{
@@ -1263,7 +1269,7 @@ function bibleVolumeResumeRecord(v){
 }
 function volumeGridLabel(v,testamentLabel){
  const count=VOLUME_CHAPTERS[v]||'';
- return bibleVolumeResumeRecord(v)?'읽던 책 · '+count+'장':count+'장 · '+testamentLabel;
+ return bibleVolumeResumeRecord(v)?count+'장':count+'장 · '+testamentLabel;
 }
 function volumeFocusText(v){
  const count=VOLUME_CHAPTERS[v]||16;
@@ -1344,7 +1350,7 @@ function renderVolumes(testament=activeTestament,{preserve=true}={}){
  list.forEach(v=>{
    const b=document.createElement('button');
    b.type='button';
-   b.className='volume'+(v===target?' on':'');
+   b.className='volume'+(v===target?' on':'')+(Array.from(v).length>=6?' volume-long-name':'');
    b.dataset.volume=v;
    b.dataset.testament=activeTestament;
    const testamentLabel=activeTestament==='old'?'구약':'신약';
@@ -1625,9 +1631,10 @@ document.querySelector('.skip-reader-link')?.addEventListener('click',e=>{
 
 document.addEventListener('keydown',e=>{
   if(e.key!=='Escape')return;
+  /* Native modal dialogs own Escape, before reader navigation or auth sheets. */
+  if(document.querySelector('dialog[open]'))return;
   if(document.body.classList.contains('auth-gate-open')){
     closeAuthGate();
-    document.getElementById('todayCloudButton')?.focus();
     return;
   }
   if(document.body.classList.contains('memory-open') || document.body.classList.contains('ai-open')){
@@ -2923,6 +2930,7 @@ function setStoryMemoryAuthSession({authenticated,user,getToken}={}){
    stays closed on this device; if storage is blocked, only for this session. */
 var AUTH_GATE_DISMISS_KEY='storymemory.authGate.dismissed.v1';
 var __smAuthGateDismissedSession=false;
+var __smAuthGateReturnFocus=null;
 function authGateDismissed(){
   if(__smAuthGateDismissedSession)return true;
   try{return BookAIStorage.getItem(AUTH_GATE_DISMISS_KEY)==='1';}catch(_){return false;}
@@ -2933,6 +2941,7 @@ function markAuthGateDismissed(){
 }
 function openAuthGate(){
   if(!__smAuthBridge.authenticated&&authGateDismissed())return;
+  __smAuthGateReturnFocus=document.activeElement;
   updateAuthGateUI();
   document.body.classList.add('auth-gate-open');
   document.getElementById('authGateSheet')?.setAttribute('aria-hidden','false');
@@ -2942,6 +2951,9 @@ function closeAuthGate(){
   if(!__smAuthBridge.authenticated)markAuthGateDismissed();
   document.body.classList.remove('auth-gate-open');
   document.getElementById('authGateSheet')?.setAttribute('aria-hidden','true');
+  const opener=__smAuthGateReturnFocus;
+  if(opener?.isConnected&&opener.getClientRects().length)opener.focus();
+  else document.getElementById('todayCloudButton')?.focus();
 }
 window.storyMemoryDismissAuthGate=markAuthGateDismissed;
 function updateAuthGateUI({syncing=false,error=false}={}){
@@ -2965,7 +2977,7 @@ function updateAuthGateUI({syncing=false,error=false}={}){
     title.innerHTML='클라우드 연결을<br>다시 확인해주세요.';
     copy.textContent='동기화에 실패해도 현재 기기의 읽기 기록과 기억은 삭제되지 않습니다.';
     primary.textContent='다시 동기화';
-    secondary.textContent='로컬로 계속';
+    if(secondary)secondary.textContent='로컬로 계속';
     return;
   }
   if(syncing){
@@ -2986,7 +2998,7 @@ function updateAuthGateUI({syncing=false,error=false}={}){
     title.innerHTML='이 기기의 기억을<br>클라우드와 이어갑니다.';
     copy.textContent='같은 계정으로 다른 기기에서도 읽기 기록과 기억, 복습을 이어갈 수 있습니다.';
     primary.textContent='지금 동기화';
-    secondary.textContent='로그아웃';
+    if(secondary)    secondary.textContent='로그아웃';
   }else{
     label.textContent='클라우드';
     state.querySelector('b').textContent='기기 우선';
@@ -2995,7 +3007,7 @@ function updateAuthGateUI({syncing=false,error=false}={}){
     copy.textContent='읽기 기록과 기억은 로그인하지 않아도 이 기기에 저장됩니다. 파디엠 계정으로 로그인하면 계정에도 저장되어 다른 기기에서도 이어집니다.';
     primary.textContent=__smAuthBridge.installed?'로그인하고 동기화':'파디엠으로 로그인';
     primary.hidden=!__smAuthBridge.installed;
-    secondary.textContent='지금은 로컬로 계속';
+    if(secondary)    secondary.textContent='지금은 로컬로 계속';
   }
 }
 async function authGatePrimaryAction(){
@@ -3033,7 +3045,8 @@ document.getElementById('todayCloudButton').onclick=openAuthGate;
 document.getElementById('authGateClose').onclick=closeAuthGate;
 document.getElementById('authGateScrim').onclick=closeAuthGate;
 document.getElementById('authGatePrimary').onclick=authGatePrimaryAction;
-document.getElementById('authGateSecondary').onclick=authGateSecondaryAction;
+/* #8804: '닫기' 단추는 ×와 중복해 제거했다(× 가 같은 기록을 남긴다). */
+document.querySelectorAll('#authGateSecondary').forEach(el=>{el.onclick=authGateSecondaryAction;});
 window.installStoryMemoryAuthBridge=installStoryMemoryAuthBridge;
 window.setStoryMemoryAuthSession=setStoryMemoryAuthSession;
 window.openStoryMemoryAuth=openAuthGate;
@@ -3522,6 +3535,19 @@ function restoreSessionFromUnifiedStore({navigate=false}={}){
   return true;
 }
 window.addEventListener('beforeunload',()=>{try{persistUnifiedStore()}catch(_){}});
+/* #8804: 인터넷이 끊기면 머리줄 아래 얇은 띠로 알리고, 다시 연결되면 숨긴다. */
+(function(){
+  const banner=document.getElementById('bookaiOfflineBanner');
+  if(!banner)return;
+  const small=banner.querySelector('small');
+  const sync=(off)=>{
+    banner.hidden=!off;
+    if(small)small.hidden=!off;
+  };
+  window.addEventListener('online',()=>sync(false));
+  window.addEventListener('offline',()=>sync(true));
+  sync(!navigator.onLine);
+})();
 
 
 /* ===== v2.9.2 persistent user Memory ===== */
@@ -4423,7 +4449,18 @@ function appendAIMessage(title,body,source='현재 본문 · DB 우선',meta={})
  const route=meta.route||'KNOWN_FACT';
  const routeClass=route.toLowerCase().replace('_','-');
  const spoiler=meta.spoilerBlocked?'<span class="spoiler-badge blocked">스포일러 숨김</span>':'<span class="spoiler-badge safe">읽은 범위 내</span>';
- d.innerHTML=`<div class="verified">${escapeHtml(__smRouteLabel(route))}</div><div class="answer-contract"><span class="route-badge route-${escapeHtml(routeClass)}" title="${escapeHtml(route)}">${escapeHtml(__smRouteBadgeKo[route]||route)}</span>${spoiler}</div><h3>${escapeHtml(title)}${meta.liveCompanion?'<span class="ai-persona-chip">AI 읽기 동행</span>':''}</h3><div class="md-body">${storyMemoryRenderCompanionMarkdownV1(body)}</div><div class="source">출처 · ${escapeHtml(source)}<br>${meta.spoilerBlocked?'현재 위치 이후의 claim은 숨김':'현재 읽은 범위까지만 표시'}</div><button type="button" class="save-ai-memory" aria-label="이 답변을 기억에 저장">＋ 기억에 저장</button>`;
+ const live=meta.liveCompanion===true;
+ const bible=typeof __smCurrentReaderKind==='string'&&__smCurrentReaderKind==='bible';
+ let firstRead=false;
+ try{
+   const rc=window.storyMemoryGetReaderContextV1?window.storyMemoryGetReaderContextV1():null;
+   const wk=rc&&rc.current_work_key||'bible-web';
+   firstRead=bible&&window.storyMemoryGetReadingModeV1?.(wk)==='first_read';
+ }catch(_){}
+ const edition=bible?'개역한글(1961)':String(source||'');
+ const heading=live?'':`<h3>${escapeHtml(title)}</h3>`;
+ const preamble=live?'<div class="answer-contract"></div>':`<div class="verified">${escapeHtml(__smRouteLabel(route))}</div><div class="answer-contract"><span class="route-badge route-${escapeHtml(routeClass)}" title="${escapeHtml(route)}">${escapeHtml(__smRouteBadgeKo[route]||route)}</span>${spoiler}</div>`;
+ d.innerHTML=`${preamble}${heading}<div class="md-body">${storyMemoryRenderCompanionMarkdownV1(body)}</div><div class="source">출처 · ${escapeHtml(edition)}${firstRead?'<span class="companion-read-limit">읽은 곳까지만 답합니다</span>':''}</div><button type="button" class="save-ai-memory" aria-label="이 답변을 기억에 저장">＋ 기억에 저장</button>`;
  const save=d.querySelector('.save-ai-memory');
  save.onclick=()=>saveAIResponseToMemory({title,body,source,question:meta.question||'',packet:meta.packet||null,route},save);
  if(meta.needsDisambiguation&&Array.isArray(meta.candidates)){
@@ -4532,7 +4569,7 @@ function setReaderContext(ctx={}){
     aiContext.textContent=__smCurrentReaderLabel;
     ambient.textContent=ch2;
     folioMark.textContent=ch2;
-    contextRule.textContent='지금 선택한 구절과 현재 장만 AI에 보냅니다';
+    if(contextRule)contextRule.textContent='지금 선택한 구절과 현재 장만 AI에 보냅니다';
 
     if(volume==='고린도전서' && chapter===3){
       READER_PAGES=[...BIBLE_DEMO_PAGES];
@@ -4568,7 +4605,7 @@ function setReaderContext(ctx={}){
     aiContext.textContent=book;
     ambient.textContent='기억';
     folioMark.textContent='기억';
-    contextRule.textContent='지금 책의 표시와 기억만 AI에 보냅니다';
+    if(contextRule)contextRule.textContent='지금 책의 표시와 기억만 AI에 보냅니다';
 
     READER_PAGES=[
       `<p class="verse opening-verse"><span class="dropcap">${escapeHtml(book.slice(0,1))}</span>${escapeHtml(book)}의 본문을 현재 이용할 수 없습니다.</p>
@@ -4629,6 +4666,8 @@ function flowSectionMarkup(html,index){return window.StoryMemoryReaderViewRuntim
 function renderFlowReader({restoreRatio=null,focusPage=null}={}){return window.StoryMemoryReaderViewRuntimeV1.renderFlowReader.apply(this,arguments);}
 function updateFlowProgress(){return window.StoryMemoryReaderViewRuntimeV1.updateFlowProgress.apply(this,arguments);}
 function applyReaderViewMode(mode,{restore=false}={}){return window.StoryMemoryReaderViewRuntimeV1.applyReaderViewMode.apply(this,arguments);}
+const __smApplyReaderViewModeOrig=applyReaderViewMode;
+applyReaderViewMode=function(mode,options){const r=__smApplyReaderViewModeOrig.apply(this,arguments);if(document.querySelector('.screen.active')?.id==='reader')storyMemoryRenderContentFailureIfEmpty();return r;};
 document.querySelectorAll('[data-reader-view]').forEach(b=>b.onclick=()=>applyReaderViewMode(b.dataset.readerView));
 
 const __smPaperInner=document.querySelector('.paper-inner');
@@ -4735,6 +4774,30 @@ function restoreCurrentAnnotations(){
 }
 
 function renderReaderPage(direction=0){return window.StoryMemoryReaderViewRuntimeV1.renderReaderPage.apply(this,arguments);}
+function renderFlowReader(arguments_){return window.StoryMemoryReaderViewRuntimeV1.renderFlowReader.apply(this,arguments_);}
+/* #8804: 본문을 불러오지 못했을 때 빈 장 대신 안내·다시 시도·서재로를 보인다. */
+var __smLastReaderCtx=null;
+const __smSetReaderCtxForFailure=setReaderContext;
+setReaderContext=function(ctx={}){if(ctx&&ctx.kind)__smLastReaderCtx=ctx;return __smSetReaderCtxForFailure(ctx);};
+function storyMemoryRenderContentFailureIfEmpty(){
+  const body=document.getElementById('readerPageBody');
+  if(!body)return false;
+  if(Array.isArray(READER_PAGES)&&READER_PAGES.length>0)return false;
+  if(!__smLastReaderCtx)return false;
+  body.innerHTML='<div class="sm-content-failure" role="status"><strong>본문을 불러오지 못했어요</strong><p>네트워크 상태를 확인한 뒤 다시 시도해 주세요.</p><div class="sm-content-failure-actions"><button type="button" class="sm-content-failure-retry">다시 시도</button><button type="button" class="sm-content-failure-library">서재로</button></div></div>';
+  body.querySelector('.sm-content-failure-retry').addEventListener('click',()=>{
+    const ctx=__smLastReaderCtx;
+    body.innerHTML='';
+    setReaderContext(ctx);
+    applyReaderViewMode(readerViewMode,{restore:false});
+  });
+  body.querySelector('.sm-content-failure-library').addEventListener('click',()=>transitionTo('library'));
+  return true;
+}
+const __smRenderReaderPageOrig=renderReaderPage;
+renderReaderPage=function(direction=0){if(storyMemoryRenderContentFailureIfEmpty())return;return __smRenderReaderPageOrig.apply(this,arguments);};
+const __smRenderFlowReaderOrig=renderFlowReader;
+renderFlowReader=function(args){if(storyMemoryRenderContentFailureIfEmpty())return;return __smRenderFlowReaderOrig.apply(this,arguments);};
 function changeReaderPage(step){return window.StoryMemoryReaderViewRuntimeV1.changeReaderPage.apply(this,arguments);}
 document.getElementById('pageTurnPrev').onclick=()=>animateReaderPageTurn(-1);
 document.getElementById('pageTurnNext').onclick=()=>animateReaderPageTurn(1);
@@ -8085,7 +8148,7 @@ window.storyMemoryStaticWorkKeys=STORYMEMORY_STATIC_WORK_KEYS;
 /* B61 #1823 Companion evidence strip / state badges */
 .sm-ev-strip{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:10px 0 6px}
 .sm-ev-cap{font:700 8px var(--sans);letter-spacing:.08em;color:var(--muted)}
-.sm-ev-chip{display:inline-flex;align-items:center;gap:4px;min-height:32px;padding:4px 10px;border-radius:999px;font:600 10px var(--sans);line-height:1.4;border:1px solid rgba(66,53,42,.14);background:#f4eee7;color:#5f554b;cursor:pointer;max-width:180px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sm-ev-chip{display:inline-flex;align-items:center;gap:4px;min-height:44px;padding:7px 10px;border-radius:999px;font:600 13px var(--sans);line-height:1.4;border:1px solid rgba(66,53,42,.14);background:#f4eee7;color:#5f554b;cursor:pointer;max-width:min(240px,100%);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sm-ev-chip .sm-ev-kind{font-size:8px;font-weight:700;letter-spacing:.06em;color:#8a7d70}
 .sm-ev-chip.prior{background:#f0f3f0;color:#4f6a58;border-color:rgba(83,112,91,.18)}
 .sm-ev-chip.user{background:#fff;border-style:dashed;border-color:rgba(139,106,67,.35);color:#8b6a43}
@@ -8093,8 +8156,8 @@ window.storyMemoryStaticWorkKeys=STORYMEMORY_STATIC_WORK_KEYS;
 .sm-ev-more{font:600 9px var(--sans);color:var(--muted);white-space:nowrap}
 .sm-ev-chip:focus-visible{outline:2px solid #b1704e;outline-offset:2px}
 @media(hover:hover){.sm-ev-chip:hover{background:#ece4d9}.sm-ev-chip.prior:hover{background:#e6ece7}.sm-ev-chip.user:hover{background:#faf6f0}.sm-ev-chip.sel:hover{background:#efe8f4}}
-@media(max-width:480px){.sm-ev-chip{min-height:36px;font-size:11px;max-width:150px}.sm-ev-strip{gap:5px}}
-.sm-ev-badge{display:inline-flex;align-items:center;min-height:18px;padding:2px 8px;border-radius:999px;font:700 8px var(--sans);letter-spacing:.05em;border:1px solid rgba(66,53,42,.12)}
+@media(max-width:480px){.sm-ev-chip{min-height:44px;font-size:13px;max-width:210px}.sm-ev-strip{gap:5px}}
+.sm-ev-badge{display:inline-flex;align-items:center;min-height:30px;padding:5px 10px;border-radius:999px;font:700 13px var(--sans);letter-spacing:.05em;border:1px solid rgba(66,53,42,.12)}
 .sm-ev-badge.grounded{background:#edf4ee;color:#53705b;border-color:rgba(83,112,91,.18)}
 .sm-ev-badge.norelevant{background:#f7f1e7;color:#8b6a43;border-color:rgba(139,106,67,.2)}
 .sm-ev-badge.future{background:#fff1e7;color:#a45e38;border-color:rgba(164,94,56,.2)}
@@ -8102,7 +8165,7 @@ window.storyMemoryStaticWorkKeys=STORYMEMORY_STATIC_WORK_KEYS;
 .sm-ev-badge.backend{background:#f2eeee;color:#846565;border-color:rgba(132,101,101,.2)}
 .sm-ev-badge.retryable{background:#edf2f6;color:#536b7d;border-color:rgba(83,107,125,.22);border-style:dashed}
 .sm-ev-retry{display:flex;margin:8px 0 4px}
-.sm-ev-retry button{font:700 10px var(--sans);letter-spacing:.06em;padding:6px 14px;border-radius:999px;border:1px solid rgba(164,94,56,.25);background:#fff1e7;color:#a45e38;cursor:pointer;min-height:32px}
+.sm-ev-retry button{font:700 13px var(--sans);letter-spacing:.02em;padding:9px 16px;border-radius:999px;border:1px solid rgba(164,94,56,.25);background:#fff1e7;color:#834624;cursor:pointer;min-height:44px}
 /* 261106 · 접힘 응답·읽은 범위 밖 참고 한 줄·전송 대기 말풍선 */
 .sm-spoiler-folds{display:flex;flex-direction:column;gap:6px;margin:10px 0 4px}
 .sm-spoiler-fold{display:flex}
@@ -8110,8 +8173,13 @@ window.storyMemoryStaticWorkKeys=STORYMEMORY_STATIC_WORK_KEYS;
 .sm-spoiler-fold-btn:focus-visible{outline:2px solid #b1704e;outline-offset:2px}
 .sm-fold-revealed{margin:6px 0 2px;padding:8px 10px;border-left:2px solid rgba(66,53,42,.2)}
 .sm-outside-note{font:600 10px var(--sans);letter-spacing:.03em;color:#8a7d70;margin:10px 0 4px}
-.msg.ai.sm-pending{opacity:.75}
+.msg.ai.sm-pending{opacity:1}
 .msg.ai.sm-pending::after{content:'…'}
+.msg.ai.sm-pending:has(.sm-pending-cancel)::after{content:none}
+.sm-pending-actions{display:flex;flex-direction:column;align-items:flex-start;gap:8px;max-width:100%}
+.sm-pending-actions>span{display:block;font:400 13px/1.5 var(--sm-body-ko);color:var(--sm-ai-answer-ink);word-break:keep-all;white-space:normal}
+.sm-pending-cancel{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;min-height:44px;min-width:44px;margin:9px 0 0;padding:9px 16px;border:1px solid rgba(164,94,56,.3);border-radius:999px;background:#fff1e7;color:#834624;font:700 13px/1.3 var(--sans);cursor:pointer}
+.sm-pending-cancel:focus-visible{outline:2px solid #b1704e;outline-offset:2px}
 .sm-ev-retry button:focus-visible{outline:2px solid #b1704e;outline-offset:2px}
 .sm-ev-retry button[disabled]{opacity:.55;cursor:default}
 .sm-ev-target{outline:2px solid rgba(177,112,78,.85);outline-offset:3px;background:rgba(177,112,78,.08)}
@@ -8200,7 +8268,7 @@ body.smr-theme-dark .sm-verified-source-note .sm-source-full b{color:#c9956d}
   /* Scope D: empty-state breathing room is kept compact; dismissal logic untouched. */
   .ai-panel .companion-empty-state{min-height:0!important;padding-top:6px!important}
   /* Scope E: status is plain passive text; only real buttons look like buttons. */
-  .ai-panel .companion-empty-context>span{border:0!important;background:transparent!important;padding:0!important;box-shadow:none!important;font-weight:500!important;color:var(--muted)!important;cursor:default!important}
+  .ai-panel .companion-empty-context>span{border:0!important;background:transparent!important;padding:0!important;box-shadow:none!important;font-weight:500!important;color:var(--sm-ai-hint-ink,#635548)!important;cursor:default!important}
   .ai-panel .companion-empty-context>span::before{content:"·";margin-right:6px;color:#b1704e;font-weight:700}
   .ai-panel .quick button{cursor:pointer!important}
   /* Scope F: 16px composer kills iOS focus-zoom; 44px send target; safe-area respected. */
@@ -8563,26 +8631,15 @@ function decorateLive(node,meta,answerText){
     var b=document.createElement('span');
     b.className='sm-ev-badge '+badge.cls;
     b.title=badge.title;
-    b.textContent=badge.text;
+    b.textContent=cls.state==='GROUNDED'?'근거':badge.text;
     contract.append(b);
-    var sp=document.createElement('span');
-    sp.className='spoiler-badge '+(cls.state==='HARD_NO_FUTURE'?'blocked':'safe');
-    sp.textContent=badge.spoiler;
-    contract.append(sp);
-  }
-  if(cls.state!=='GROUNDED'){
-    var srcLine=node.querySelector('.source');
-    if(srcLine){
-      var override=STATE_SOURCE[cls.state];
-      if(override)srcLine.innerHTML='출처 · '+escapeHtml(override)+'<br>읽은 범위를 지나는 내용은 표시하지 않습니다';
-    }
   }
   if(cls.state==='RETRYABLE_FAILURE'||cls.state==='BACKEND_UNAVAILABLE'){
     var retryWrap=document.createElement('div');
     retryWrap.className='sm-ev-retry';
     var rb=document.createElement('button');
     rb.type='button';
-    rb.textContent='다시 시도';
+    rb.textContent='다시 묻기';
     rb.setAttribute('aria-label','같은 질문을 다시 시도합니다');
     rb.onclick=function(){
       if(rb.disabled)return;
@@ -8644,31 +8701,11 @@ function decorateLive(node,meta,answerText){
     /* ev·hasChips 는 위 배지 결정에서 계산됨. The packet is candidate context,
        not proof that every passage grounded this answer. Without an explicit
        answer citation, render no verse chip. */
-    if(!packet){
-      var generalBadge=STATE_BADGE.GENERAL_CHAT;
-      var gbContract=node.querySelector('.answer-contract');
-      if(gbContract){
-        gbContract.innerHTML='';
-        var gb=document.createElement('span');
-        gb.className='sm-ev-badge '+generalBadge.cls;
-        gb.title=generalBadge.title;
-        gb.textContent=generalBadge.text;
-        gbContract.append(gb);
-      }
-      var gbSrc=node.querySelector('.source');
-      if(gbSrc)gbSrc.innerHTML='출처 · 일반 대화 · 본문 근거 미사용<br>북AI 본문 근거를 사용하지 않았습니다';
-      return;
-    }
+    if(!packet)return;
     if(!hasChips)return;
     var strip=document.createElement('div');
     strip.className='sm-ev-strip';
     strip.setAttribute('role','group');
-    if(hasChips){
-      var cap=document.createElement('span');
-      cap.className='sm-ev-cap';
-      cap.textContent='근거';
-      strip.append(cap);
-    }
     if(hasChips){
       ev.chips.forEach(function(c){
         var chip=document.createElement('button');
@@ -8802,20 +8839,24 @@ body.smr-theme-dark .bible-search-panel{background:rgba(38,33,26,.97);border-col
 <script src="./bookai-7573-layout-v1.js"></script>
 <link rel="stylesheet" href="./styles/bookai-7839-feedback.css">
 <button id="bookaiFeedbackOpen" type="button" hidden>의견 보내기</button>
-<dialog class="bookai-feedback-dialog" id="bookaiFeedbackDialog" aria-label="북AI 의견 보내기" hidden>
+<dialog class="bookai-feedback-dialog" id="bookaiFeedbackDialog" aria-label="의견 보내기" hidden>
+  <button type="button" class="bookai-feedback-close" id="bookaiFeedbackClose" aria-label="의견 보내기 닫기">×</button>
   <form class="bookai-feedback-form" id="bookaiFeedbackForm">
-    <label for="bookaiFeedbackBody">북AI 의견</label>
-    <textarea id="bookaiFeedbackBody" name="body" rows="4" maxlength="2000" required></textarea>
+    <label for="bookaiFeedbackBody">의견 보내기</label>
+    <textarea id="bookaiFeedbackBody" name="body" rows="4" maxlength="2000" required placeholder="불편한 점이나 바라는 점을 적어 주세요"></textarea>
     <input class="bookai-feedback-trap" id="bookaiFeedbackTrap" type="text" tabindex="-1" autocomplete="off" aria-hidden="true">
-    <label><input id="bookaiFeedbackScreen" type="checkbox"> 화면 정보 함께 보내기</label>
+    <label class="bookai-feedback-screen-label"><input id="bookaiFeedbackScreen" type="checkbox"><span class="bookai-feedback-screen-text">화면 정보 함께 보내기</span><small>페이지 주소와 창 크기를 함께 보냅니다</small></label>
     <div class="bookai-feedback-actions">
       <button class="bookai-feedback-send" type="submit">보내기</button>
     </div>
     <p class="bookai-feedback-status" id="bookaiFeedbackStatus" role="status"></p>
   </form>
   <div class="bookai-feedback-done" id="bookaiFeedbackDone" role="status" aria-live="polite" hidden>
-    <p>받았어요. 보내 주신 의견은 확인 뒤 쓰입니다.</p>
-    <button id="bookaiFeedbackAgain" type="button">의견 다시 보내기</button>
+    <p>받았어요. 보내 주신 의견은 확인 뒤 씁니다.</p>
+    <div class="bookai-feedback-done-actions">
+      <button id="bookaiFeedbackCloseDone" type="button" class="bookai-feedback-primary">닫기</button>
+      <button id="bookaiFeedbackAgain" type="button" class="bookai-feedback-text">하나 더 보내기</button>
+    </div>
   </div>
 </dialog>
 <script src="./bookai-site-feedback.js"></script>

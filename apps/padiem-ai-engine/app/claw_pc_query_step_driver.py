@@ -32,10 +32,24 @@ import re
 import time
 from typing import Any, Mapping
 
+from padiem_ai_core.pc_chunk_result import pc_chunk_projection as _pc_chunk_projection
 from padiem_ai_core.tool_runtime import ToolHandlerError, ToolRuntime
+
+from .pc_output_pages import pc_output_pages, read_pc_json
 from padiem_ai_core.tool_registry import ToolRegistrySnapshot
 from padiem_ai_core.tool_resource_policy import ToolResourcePolicy
 from padiem_ai_core.agent_runtime import AgentStepDecision
+from padiem_ai_core.pc_tool_limits import (
+    ADMIN_LIMITS,
+    IMAGE_BYTE_CAP_MEMBER,
+    IMAGE_LONG_EDGE_MEMBER,
+    MEMBER_LIMITS,
+    PcToolLimits,
+    READ_MAX_BYTES_MEMBER,
+)
+from padiem_ai_core.pc_walk_arguments import (
+    SEARCH_CURSOR, SEARCH_PAGE_ROWS, WALK_CURSOR, valid_list_page, valid_search_page,
+)
 
 from kagent.pc_query_adapter import (
     pc_response_error_code,
@@ -105,6 +119,7 @@ from kagent.pc_query_adapter import (
     signed_chat_call,
 )
 
+from app.pc_mcp_response import accepted_mcp_dispatch, bounded_mcp_response
 from app.tool_projection import EngineToolBinding, TrustedToolAuthority
 
 CLAW_ENGINE_PC_FILES_URL = "https://padiem-chat.internal/internal/claw/engine-pc-files"
@@ -126,15 +141,25 @@ PC_WRITE_REASONS = frozenset({"backup_failed", "target_exists", "path_invalid", 
 #: 답의 크기다: 이보다 큰 파일은 read_file이 첫 구간 + 전체 크기 +
 #: next_offset을 돌려주고 read_file_chunk로 이어진다. Chat 읽기 레인과
 #: 설치된 커넥터의 읽기 봉투가 같은 숫자를 쓴다.
-PC_FILES_READ_MAX_BYTES = 20_000_000
+PC_FILES_READ_MAX_BYTES = READ_MAX_BYTES_MEMBER
 #: #7447: the ASCII envelope the PC agent frames an image read in. The engine
 #: parses it, downscales toward the wire limits and projects one MCP image
 #: block; the plain text answer carries what the model lane needs instead.
 PC_IMAGE_ENVELOPE_PREFIX = "PADIEM_IMAGE_CONTENT:"
-PC_IMAGE_LONG_EDGE_MAX = 2000
-PC_IMAGE_BYTE_CAP = 300_000
+PC_IMAGE_LONG_EDGE_MAX = IMAGE_LONG_EDGE_MEMBER
+PC_IMAGE_BYTE_CAP = IMAGE_BYTE_CAP_MEMBER
 
-def _pc_image_projection(output: str) -> tuple[str, dict[str, str] | None]:
+#: Picture names the MCP lane can turn into one image block.
+_PC_IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".webp")
+
+
+def _pc_image_path(value) -> bool:
+    return isinstance(value, str) and value.lower().endswith(_PC_IMAGE_SUFFIXES)
+
+
+def _pc_image_projection(
+    output: str, limits: PcToolLimits | None = None,
+) -> tuple[str, dict[str, str] | None]:
     """Turn one image envelope into a bounded note + one MCP image block.
 
     The envelope is the PC agent's own ASCII frame
@@ -158,6 +183,13 @@ def _pc_image_projection(output: str) -> tuple[str, dict[str, str] | None]:
         return output, None
     note = (f"이미지 파일을 읽었습니다: {mime}, {len(raw):,}바이트. "
             "(축소 없이 원본 그대로)")
+    limits = MEMBER_LIMITS if limits is None else limits
+    if limits.images_unbounded:
+        # Administrator lane: no image bound of ours; original bytes travel.
+        return (note, {"type": "image", "mimeType": mime,
+                       "data": base64.b64encode(raw).decode("ascii"),
+                       "resized": False, "original_size": None, "result_size": None,
+                       "original_bytes": len(raw), "result_bytes": len(raw)})
     try:
         import io
         from PIL import Image
@@ -165,19 +197,19 @@ def _pc_image_projection(output: str) -> tuple[str, dict[str, str] | None]:
         image = Image.open(io.BytesIO(raw))
         source_size = image.size
         long_edge = max(image.size)
-        if long_edge > PC_IMAGE_LONG_EDGE_MAX:
-            ratio = PC_IMAGE_LONG_EDGE_MAX / long_edge
+        if long_edge > limits.image_long_edge:
+            ratio = limits.image_long_edge / long_edge
             image = image.resize(
                 (max(1, round(image.size[0] * ratio)),
                  max(1, round(image.size[1] * ratio))))
-            note_extra = f" 긴 변 {long_edge}px를 {PC_IMAGE_LONG_EDGE_MAX}px로 축소."
+            note_extra = f" 긴 변 {long_edge}px를 {limits.image_long_edge}px로 축소."
         else:
             note_extra = ""
         fmt = "PNG" if mime == "image/png" else (
             "JPEG" if mime == "image/jpeg" else "PNG")
         buf = io.BytesIO()
         image.save(buf, format=fmt)
-        if len(buf.getvalue()) > PC_IMAGE_BYTE_CAP:
+        if len(buf.getvalue()) > limits.image_byte_cap:
             # One pass is rarely enough for a noisy capture; at most three
             # bounded steps (JPEG quality, then the long edge) walk the size
             # down, and the note reports wherever this actually landed.
@@ -191,13 +223,13 @@ def _pc_image_projection(output: str) -> tuple[str, dict[str, str] | None]:
                                         max(1, round(step.size[1] * ratio))))
                 step.save(buf, format="JPEG", quality=quality)
                 fmt = "JPEG"
-                if len(buf.getvalue()) <= PC_IMAGE_BYTE_CAP:
+                if len(buf.getvalue()) <= limits.image_byte_cap:
                     break
             image = step
             note_extra = f" 용량 상한에 맞춰 JPEG({quality})로 재부호화.{note_extra}"
         out_mime = {"PNG": "image/png", "JPEG": "image/jpeg"}[fmt]
         data = buf.getvalue()
-        if len(data) > PC_IMAGE_BYTE_CAP:
+        if len(data) > limits.image_byte_cap:
             # Three compression passes are not a proof of a bound. Fail closed.
             return ("이미지 크기 제한을 초과하여 그림을 보내지 못했습니다.",
                     {"type": "error", "code": "pc_image_size_limit_exceeded",
@@ -213,10 +245,10 @@ def _pc_image_projection(output: str) -> tuple[str, dict[str, str] | None]:
     except Exception:
         # Pillow missing or an undecodable frame: the projection still carries
         # what the PC actually read, with no downscale claim — but an original
-        # above PC_IMAGE_BYTE_CAP never ships unscaled. Without Pillow there
+        # above limits.image_byte_cap never ships unscaled. Without Pillow there
         # is no way to meet the cap, so the caller gets the bounded text only
         # (CTO decision 2026-11-13, #7447 follow-up).
-        if len(raw) > PC_IMAGE_BYTE_CAP:
+        if len(raw) > limits.image_byte_cap:
             return ("이미지 크기 제한을 초과하여 그림을 보내지 못했습니다.",
                     {"type": "error", "code": "pc_image_size_limit_exceeded",
                      "resized": False, "original_size": None, "result_size": None,
@@ -268,8 +300,12 @@ _PC_FILES_POLL_SECONDS_CAP = 1.0
 _PC_FILES_JOB_ID = re.compile(r"dsp_[0-9a-f]{32}\Z")
 
 
-def _pc_files_wait_seconds() -> float:
-    """The bounded first wait; a deployment may name its own, within limits."""
+def _pc_files_wait_seconds() -> float | None:
+    """Administrator requests have no product deadline; members keep the configured first wait."""
+    state = PC_QUERY_RUN_SCOPE.get()
+    if isinstance(state, dict) and state.get("unbounded_wait") is True:
+        from padiem_ai_core.pc_tool_limits import ADMIN_LIMITS
+        return ADMIN_LIMITS.engine_first_response_seconds
     raw = (os.environ.get(PC_FILES_WAIT_ENV) or "").strip()
     if raw:
         try:
@@ -277,6 +313,13 @@ def _pc_files_wait_seconds() -> float:
         except ValueError:
             pass
     return float(PC_FILES_WAIT_SECONDS)
+
+
+def _pc_page_response_wait_seconds() -> float:
+    # Send the durable job receipt inside the reply window. This only ends
+    # the HTTP wait for a page; the PC can finish the same page later.
+    wait = _pc_files_wait_seconds()
+    return float(PC_FILES_WAIT_SECONDS) if wait is None else wait
 
 
 def _pc_files_resume_dispatch(arguments) -> str | None:
@@ -295,20 +338,35 @@ def _pc_files_resume_dispatch(arguments) -> str | None:
     return job_id
 
 
-def _pc_files_running(dispatch_id: str, path: str, tool_id: str) -> dict[str, Any]:
+def _pc_files_running(dispatch_id: str, path: str, tool_id: str,
+                      wait: dict[str, Any] | None = None) -> dict[str, Any]:
     """The first answer while the PC is still working on a read-only tool.
 
     Truthful and resumable: the id is the dispatch the PC is running, so the
     next call reads that dispatch instead of staging a second one. Nothing here
     claims the work finished, and no partial listing is presented as a result.
     """
+    if isinstance(wait, dict) and wait.get("state") == "expired":
+        # #25: an expired job was never handed to a PC. There is nothing to
+        # resume, so the answer carries no resume block and says it plainly.
+        return {
+            "status": "failed",
+            "job_id": dispatch_id,
+            "code": "pc_dispatch_expired",
+            "answer": ("실행되지 않음(만료): 이 작업은 PC에 전달되지 않았습니다. "
+                       "다시 요청해 주세요."),
+            "wait": wait,
+        }
     return {
         "status": "running",
         "job_id": dispatch_id,
         "path": path,
-        "answer": "PC가 아직 목록을 만들고 있습니다. 같은 도구에 job_id를 넣어 다시 부르면 결과를 읽습니다.",
+        "answer": ("PC 작업이 진행 중입니다. pc_shell_read에 job_id를 넣어 결과를 읽으세요."
+                   if tool_id == "pc_shell_read" else
+                   "PC 작업이 진행 중입니다. 같은 도구에 job_id를 넣어 결과를 읽으세요."),
         "resume": {"tool": tool_id, "argument": "job_id", "job_id": dispatch_id},
         "_job_receipt": dispatch_id,
+        **({"wait": wait} if isinstance(wait, dict) else {}),
     }
 #: One whole drive, in any spelling the model repeats back: `C:`, `C:\`, `C:/Users`.
 #: It became a granted root shape when the Owner made a connected PC work over its
@@ -331,6 +389,8 @@ def _pc_progress_emitter(owner, dispatch_id, kind):
 
     def emit(stage):
         nonlocal sequence
+        if stage == "accepted":
+            accepted_mcp_dispatch(dispatch_id)
         if sink is None or stage in seen:
             return
         seen.add(stage)
@@ -341,6 +401,16 @@ def _pc_progress_emitter(owner, dispatch_id, kind):
             "elapsed_ms": max(0, int((time.monotonic() - started) * 1000)),
         })
     return emit
+
+
+def _bounded_pc_file_response(handler, tool_id):
+    resumable = {PC_READ_FILE_TOOL_ID, PC_LIST_FILES_TOOL_ID, *PC_SEARCH_TOOL_IDS}
+    resume = tool_id if tool_id in resumable else "pc_shell_read"
+
+    def handback(dispatch_id, arguments):
+        return _pc_files_running(dispatch_id, arguments.get("path", ""), resume)
+
+    return bounded_mcp_response(handler, handback=handback)
 
 # Exact, reviewed Chat API codes may cross the trusted Engine boundary as
 # bounded diagnostic stages; unknown codes and messages never leave that
@@ -401,6 +471,15 @@ async def _signed_files_call(*, service, request_factory, secret, owner, payload
     if mode in ("context", "dispatch", "read_output", "search_output", "job_start", "job_status", "job_output", "store_output"):
         body_data["device_id"] = device_id
     body_data.update(payload)
+    state = PC_QUERY_RUN_SCOPE.get()
+    if mode == "dispatch" and isinstance(state, dict) and "unbounded_wait" in state:
+        from padiem_ai_core.pc_action_verification import FILE_MUTATION_OPERATIONS
+        op = payload.get("op")
+        if op in {"list", "search"} or (state.get("unbounded_wait") is True
+                                       and (op in FILE_MUTATION_OPERATIONS or op == "read_chunk")):
+            body_data["mcp_job_result"] = True
+        if payload.get("op") == "list" and isinstance(state.get("mcp_search_query"), str):
+            body_data["mcp_search_query"] = state["mcp_search_query"]
     body = json.dumps(body_data, sort_keys=True, separators=(",", ":")).encode()
     timestamp = str(int(time.time()))
     signature = hmac.new(
@@ -411,7 +490,6 @@ async def _signed_files_call(*, service, request_factory, secret, owner, payload
         "X-Claw-Engine-Time": timestamp,
         "X-Claw-Engine-Proof": signature,
     }
-    state = PC_QUERY_RUN_SCOPE.get()
     claim = state.get("claim") if isinstance(state, dict) else None
     if isinstance(claim, dict):
         # Optional headers preserve the exact legacy JSON body. Old Chat
@@ -459,6 +537,10 @@ async def _signed_files_call(*, service, request_factory, secret, owner, payload
             stage,
             "PC file operation was denied or failed; no fallback execution",
         )
+    if mode == "command_status" and isinstance(state, dict):
+        row = data.get("dispatch")
+        if isinstance(row, dict) and row.get("list_drive_verified") is True:
+            state["mcp_verified_list_path"] = row.get("file_path")
     return data
 
 
@@ -487,6 +569,11 @@ _PC_REFUSAL_HINTS = {
     "pc_file_binary_not_supported": (
         "이미지가 아닌 이진 파일은 pc_read로 읽지 않습니다. "
         "텍스트 파일이나 이미지 파일로 다시 시도하세요."
+    ),
+    "pc_image_too_large": (
+        "그림이 한 번에 읽는 상한을 넘어 텍스트 구간으로 대신 읽지 않습니다. "
+        "그림을 줄이거나 작은 캡처로 다시 시도하세요. "
+        "실행 결과를 추정하거나 같은 작업을 재전송하지 마세요."
     ),
     # #8037: the share command's own 20 s bound closed it. The network share
     # could not be reached; this is not a path-rule violation.
@@ -647,9 +734,7 @@ def _validate_pc_file_arguments(arguments):
 
 
 _PC_STEP_ARGUMENT_KEYS: dict[str, set[str]] = {
-    # A listing may name an optional depth (1..3): its absence is the same
-    # depth-1 page it always was, and the value is re-validated by the route.
-    "list": {"path", "depth", "offset"},
+    "list": {"path", "depth", "offset", "cursor"},
     "read": {"path"},
     "delete": {"path"},
     # mode is optional: absent mode is the whole-file write this lane always
@@ -664,7 +749,9 @@ _PC_STEP_ARGUMENT_KEYS: dict[str, set[str]] = {
 }
 
 
-def _validate_pc_step_arguments(op: str, arguments) -> tuple[str, dict[str, str]]:
+def _validate_pc_step_arguments(
+    op: str, arguments, *, limits: PcToolLimits = MEMBER_LIMITS,
+) -> tuple[str, dict[str, Any]]:
     """The path plus whatever else this operation has to name.
 
     A write carries bytes, a move carries where the file lands, a delete carries
@@ -678,15 +765,13 @@ def _validate_pc_step_arguments(op: str, arguments) -> tuple[str, dict[str, str]
         # that is present must be a real boolean, never the string "false".
         if set(arguments) == allowed - {"replace_all"}:
             arguments = {**arguments, "replace_all": False}
-    if (op == "list" and isinstance(arguments, Mapping) and allowed is not None
-            and ("depth" not in arguments or "offset" not in arguments)):
+    if op == "list" and isinstance(arguments, Mapping) and allowed is not None:
         # A listing without a depth or offset is the depth-1 first page it
         # always was; absent keys stay off the signed wire. A caller-named
         # depth is kept, never overwritten by the default.
-        if "depth" not in arguments:
-            arguments = {**arguments, "depth": 1}
-        if "offset" not in arguments:
-            arguments = {**arguments, "offset": 0}
+        arguments = {"depth": 1, "offset": 0, **arguments}
+        if "cursor" not in arguments:
+            allowed = allowed - {"cursor"}
     if op == "write" and isinstance(arguments, Mapping) and allowed is not None:
         # The write mode is optional; its absence is the whole-file write this
         # lane always had, so the wire for that call stays byte for byte what
@@ -697,19 +782,14 @@ def _validate_pc_step_arguments(op: str, arguments) -> tuple[str, dict[str, str]
         raise ToolHandlerError(
             "pc_file_arguments_invalid", "A relative path is required",
         )
-    if op == "list" and (type(arguments.get("depth")) is not int
-            or isinstance(arguments.get("depth"), bool) or not 1 <= arguments["depth"] <= 3):
+    if op == "list" and not valid_list_page({"depth": arguments["depth"]}, limits):
         raise ToolHandlerError(
-            "pc_list_depth_invalid", "A listing depth is an integer from 1 to 3",
+            "pc_list_depth_invalid", "Listing depth is outside the caller's range",
         )
-    if op == "list" and (type(arguments.get("offset")) is not int
-            or isinstance(arguments.get("offset"), bool) or not 0 <= arguments["offset"] <= 10_000):
+    if op == "list" and not valid_list_page(arguments, limits):
         raise ToolHandlerError(
-            "pc_list_offset_invalid", "A listing offset is an integer from 0 to 10000",
-        )
-    if op == "list" and arguments["depth"] > 1 and arguments["offset"] != 0:
-        raise ToolHandlerError(
-            "pc_list_offset_invalid", "A deep walk is one bounded answer, not a page",
+            "pc_list_cursor_invalid" if "cursor" in arguments else "pc_list_offset_invalid",
+            "A listing page must use a cursor for depth greater than one",
         )
     path = _validate_pc_file_arguments({"path": arguments.get("path")})
     extra: dict[str, object] = {}
@@ -758,6 +838,8 @@ def _validate_pc_step_arguments(op: str, arguments) -> tuple[str, dict[str, str]
         extra["depth"] = arguments["depth"]
     if op == "list" and arguments.get("offset", 0) != 0:
         extra["offset"] = arguments["offset"]
+    if op == "list" and "cursor" in arguments:
+        extra["cursor"] = arguments["cursor"]
     return path, extra
 
 
@@ -786,7 +868,6 @@ def _pc_write_result(output: str) -> dict | None:
 #: A listing or a search page is read from the stored original, not from a
 #: head/tail preview: a preview that cut the middle of the JSON dropped rows from
 #: a page the caller was told had 50 of them.
-PC_PAGE_OUTPUT_MAX_BYTES = 8_000_000
 _PC_JSON_DATE = re.compile(r"/Date\((-?\d+)(?:[+-]\d{4})?\)/\Z")
 _PC_ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}T[\d:.]+(?:Z|[+-]\d{2}:\d{2})\Z")
 
@@ -845,68 +926,26 @@ def _pc_list_item(row) -> dict | None:
     return item
 
 
-async def _pc_full_output(*, final, service, request_factory, secret, owner, code, limit):
-    """The complete output of one PC step, never a head/tail preview.
-
-    A page of 50 rows can exceed the Chat endpoint's preview bound, and that
-    preview keeps the first and last bytes only - so a listing parsed from it
-    silently loses rows. The stored original is the same verified output behind
-    its owner handle, so it is read in order and joined.
-    """
-    output = final.get("output")
-    ref = final.get("output_ref")
-    if ref is None:
-        if not isinstance(output, str):
-            raise ToolHandlerError(
-                code + "_output_missing", "Verified PC output is unavailable",
-            )
-        return output
-    if (
-        not isinstance(ref, dict)
-        or not isinstance(ref.get("handle"), str)
-        or re.fullmatch(r"[0-9a-f]{64}", ref["handle"]) is None
-        or type(ref.get("size")) is not int or ref["size"] < 0
-        or ref["size"] > limit
-    ):
-        raise ToolHandlerError(
-            code + "_output_unavailable", "Verified PC output is unavailable",
-        )
-    offset, chunks = 0, []
-    while offset < ref["size"]:
-        page_result = await _signed_files_call(
+async def _pc_structured_output(*, final, service, request_factory, secret, owner, code):
+    async def fetch(payload):
+        return await _signed_files_call(
             service=service, request_factory=request_factory, secret=secret,
-            owner=owner, mode="read_output",
-            payload={
-                "handle": ref["handle"], "offset": offset,
-                "length": min(65_536, ref["size"] - offset),
-            },
+            owner=owner, mode="read_output", payload=payload,
         )
-        page = page_result.get("result") if isinstance(page_result, dict) else None
-        text = page.get("content") if isinstance(page, dict) else None
-        if not isinstance(text, str) or not text:
-            raise ToolHandlerError(
-                code + "_output_unavailable", "Verified PC output is unavailable",
-            )
-        offset += len(text.encode("utf-8"))
-        if offset > ref["size"]:
-            raise ToolHandlerError(
-                code + "_output_unavailable", "Verified PC output is unavailable",
-            )
-        chunks.append(text)
-    return "".join(chunks)
 
-
-def _pc_share_unavailable_output(output: str) -> bool:
-    """#8037: the closed share-unavailable verdict, exactly the reviewed shape."""
     try:
-        parsed = json.loads(output)
-    except (TypeError, ValueError):
-        return False
-    return (
-        isinstance(parsed, dict)
-        and parsed.get("ok") is False
-        and parsed.get("error") == "pc_share_unavailable"
-    )
+        parsed = await read_pc_json(pc_output_pages(final, fetch=fetch, code=code))
+    except (TypeError, ValueError) as exc:
+        label = "PC folder listing" if code == "pc_list" else "PC search result"
+        raise ToolHandlerError(code + "_output_invalid", label + " is not valid JSON") from exc
+    _check_pc_share_unavailable(parsed)
+    return parsed
+
+
+def _check_pc_share_unavailable(parsed):
+    if (isinstance(parsed, dict) and parsed.get("ok") is False
+            and parsed.get("error") == "pc_share_unavailable"):
+        raise ToolHandlerError("pc_share_unavailable", "The network share could not be reached")
 
 
 def _pc_list_folder_prefix(
@@ -1020,6 +1059,12 @@ def _pc_list_entries_with_paths(list_path: str, entries, granted_drives: tuple[s
     both name that field. The read step then re-sent the folder root, which the
     Chat endpoint refuses, and no read dispatch was ever created.
     """
+    # The signed status leg rechecked this exact drive folder against today's
+    # registered roots. It may bind the returned names only to that folder.
+    state = PC_QUERY_RUN_SCOPE.get()
+    if (not granted_drives and isinstance(state, dict)
+            and state.get("mcp_verified_list_path") == list_path and list_path):
+        granted_drives = (list_path[:2].upper(),)
     prefix = _pc_list_folder_prefix(list_path, granted_drives)
     rows = []
     for entry in entries:
@@ -1068,6 +1113,268 @@ def _pc_file_call_ref(run_id: str, tool_id: str, path: str) -> str:
     return (run_id + ":" + tool_id.rsplit(".", 1)[-1] + ":" + digest)[:128]
 
 
+def _raise_pc_read_failure(output: str):
+    """Surface the existing marker, or the generic bounded failure."""
+    code = _pc_read_marker(output)
+    if code is not None:
+        raise ToolHandlerError(
+            "pc_file_" + code,
+            "PC file read failed",
+        )
+    raise ToolHandlerError(
+        "pc_files_execution_failed",
+        "PC executor reported failure",
+    )
+
+
+_PC_WALK_ERRORS = {
+    "walk_cursor_unknown": "The PC could not find this page cursor",
+    "walk_cursor_invalid": "The cursor does not match the approved PC operation",
+    "walk_page_busy": "This page is still running; retry with the same cursor",
+    "walk_directory_changed": "The directory changed during the walk; start a new walk",
+    "walk_read_failed": "The PC could not read this page; the cursor has not advanced",
+    "walk_state_unavailable": "The PC could not open its page checkpoint store",
+    "search_cursor_unknown": "The PC could not find this search cursor",
+    "search_cursor_invalid": "The PC could not read this search cursor",
+    "search_cursor_owner_mismatch": "The cursor does not match the approved PC search",
+    "search_cursor_expired": "The search cursor has expired",
+    "search_already_finished": "The search has already finished",
+    "search_directory_changed": "The directory changed during the search",
+}
+
+
+def _check_pc_walk_error(parsed) -> None:
+    code = parsed.get("error") if isinstance(parsed, dict) else None
+    if isinstance(code, str) and code in _PC_WALK_ERRORS:
+        raise ToolHandlerError("pc_" + code, _PC_WALK_ERRORS[code])
+
+
+async def _project_pc_file_result(
+    *, op, path, final, dispatch_id, granted, service, request_factory, secret, owner,
+    emit_progress, first_chunk, first_chunk_fallback,
+):
+    admin_read = final.get("read_unbounded") is True
+    termination = final.get("termination")
+    exit_code = final.get("exit_code")
+    output = final["output"]
+    output_ref = _stored_pc_projection(final)
+    # A listing is projected into fields below; only the
+    # text tools keep the stored-output reference.
+    if output_ref is not None and op != "list":
+        if op == "read" and (termination != "exited" or exit_code != 0):
+            _raise_pc_read_failure(output)
+        if op != "read" and (termination not in {"exited", "no_exit_code", "output_too_large"}
+                or (exit_code is None and termination == "exited")
+                or (exit_code is not None and type(exit_code) is not int)):
+            raise ToolHandlerError("pc_files_output_missing", "Verified PC outcome is incomplete")
+        # #7447: a stored-output read takes this return, so the
+        # image envelope is projected here too — the model lane
+        # reads the note, the MCP layer pops one image block.
+        image_block = None
+        if op == "read" and output.startswith(PC_IMAGE_ENVELOPE_PREFIX):
+            output, image_block = _pc_image_projection(
+                output,
+                limits=(ADMIN_LIMITS if final.get("read_unbounded") is True
+                        else MEMBER_LIMITS))
+        if image_block is None:
+            # The Chat result leg projects the stored envelope
+            # before this read, so its image block rides on
+            # `final`; this re-wrap must not drop it (#7447).
+            candidate = final.get("_pc_image")
+            if (isinstance(candidate, dict)
+                    and (candidate.get("type") == "error"
+                         or (candidate.get("type") == "image"
+                             and isinstance(candidate.get("mimeType"), str)
+                             and isinstance(candidate.get("data"), str)))):
+                image_block = candidate
+        if isinstance(image_block, dict) and image_block.get("type") == "error":
+            raise ToolHandlerError("pc_image_size_limit_exceeded",
+                                   "Image could not fit the 300 KB delivery limit")
+        emit_progress("result")
+        projected = {"dispatch_id": dispatch_id, "output_ref": output_ref,
+            "output": output, "content_bytes": output_ref["size"],
+            "result_sha256": final.get("result_sha256"),
+            "content_sha256": final.get("content_sha256"),
+            "execution_confirmed": True, "termination": termination, "exit_code": exit_code}
+        if image_block is not None:
+            projected["_pc_image"] = image_block
+        return projected
+    if op == "read":
+        if _pc_read_marker(output) == "too_large" and first_chunk is not None:
+            emit_progress("result")
+            return await first_chunk_fallback(admin_read)
+        # A read success is exactly a clean exited/0 result. Every
+        # other terminal state keeps its marker or fails bounded.
+        if termination != "exited" or exit_code != 0:
+            _raise_pc_read_failure(output)
+        encoded = output.encode("utf-8")
+        content_bytes = final.get("content_bytes")
+        if (
+            isinstance(content_bytes, bool)
+            or not isinstance(content_bytes, int)
+            or content_bytes < 0
+            or content_bytes != len(encoded)
+        ):
+            raise ToolHandlerError(
+                "pc_files_output_missing",
+                "Verified PC outcome is incomplete",
+            )
+        if final.get("read_unbounded") is not True and (
+            content_bytes > PC_FILES_READ_MAX_BYTES
+            or len(encoded) > PC_FILES_READ_MAX_BYTES
+        ):
+            # #5882 A: 20MB는 한 번에 보내는 양의 상한이고 파일 전체
+            # 크기 제한이 아니다. 넘는 본문을 거절하지 않고 #6541의
+            # 구간 읽기로 넘긴다 — 모델은 첫 구간 + 전체 크기 +
+            # next_offset을 받고 read_file_chunk로 이어 읽는다.
+            # 구간 읽기 통로가 없는 호출만 기존 경계 오류로 남는다.
+            if first_chunk is not None:
+                emit_progress("result")
+                return await first_chunk_fallback(admin_read)
+            raise ToolHandlerError(
+                "pc_files_output_too_large",
+                "파일이 커서 한 번에 읽지 못했습니다 — 구간 읽기로 이어서 읽으세요",
+            )
+    else:
+        if termination not in (
+            "exited", "no_exit_code", "output_too_large",
+        ):
+            raise ToolHandlerError(
+                "pc_files_execution_failed",
+                "PC executor reported failure",
+            )
+        if exit_code is None:
+            if termination not in ("no_exit_code", "output_too_large"):
+                raise ToolHandlerError(
+                    "pc_files_output_missing",
+                    "Verified PC outcome is incomplete",
+                )
+        elif isinstance(exit_code, bool) or not isinstance(exit_code, int):
+            raise ToolHandlerError(
+                "pc_files_output_missing",
+                "Verified PC outcome is incomplete",
+            )
+    image_block = None
+    if op == "read" and output.startswith(PC_IMAGE_ENVELOPE_PREFIX):
+        output, image_block = _pc_image_projection(
+            output,
+            limits=(ADMIN_LIMITS if final.get("read_unbounded") is True
+                    else MEMBER_LIMITS))
+    if image_block is None:
+        # The Chat result leg projects the stored envelope before
+        # this read; its image block rides on `final` and must not
+        # be dropped by this re-wrap (#7447).
+        candidate = final.get("_pc_image")
+        if (isinstance(candidate, dict)
+                and (candidate.get("type") == "error"
+                     or (candidate.get("type") == "image"
+                         and isinstance(candidate.get("mimeType"), str)
+                         and isinstance(candidate.get("data"), str)))):
+            image_block = candidate
+    if isinstance(image_block, dict) and image_block.get("type") == "error":
+        raise ToolHandlerError("pc_image_size_limit_exceeded",
+                               "Image could not fit the 300 KB delivery limit")
+    common = {
+        "dispatch_id": dispatch_id,
+        "output": output,
+        "result_sha256": final.get("result_sha256"),
+        "content_sha256": final.get("content_sha256"),
+        "execution_confirmed": True,
+        "termination": termination,
+        "exit_code": exit_code,
+    }
+    if op == "list":
+        parsed = await _pc_structured_output(
+            final=final, service=service, request_factory=request_factory,
+            secret=secret, owner=owner, code="pc_list",
+        )
+        _check_pc_walk_error(parsed)
+        # A missing folder is reported by the PC as a closed verdict,
+        # not as a broken JSON page: keep "없음" distinct from an
+        # output the engine could not parse at all.
+        if isinstance(parsed, dict) and parsed.get("error") == "path_not_found":
+            raise ToolHandlerError(
+                "pc_path_not_found", "The PC folder does not exist",
+            )
+        # The wire command answers one page: {offset, total,
+        # has_more, items}. An array, a bare row, null and the older
+        # wrapped {ok,entries} shape are still accepted so an older
+        # PC keeps answering while it updates.
+        offset, total, has_more, truncated = 0, None, None, False
+        cursor_page = isinstance(parsed, dict) and "next_cursor" in parsed
+        next_cursor = parsed["next_cursor"] if cursor_page else None
+        if cursor_page and (
+            not isinstance(parsed.get("has_more"), bool)
+            or parsed["has_more"] != (next_cursor is not None)
+            or (next_cursor is not None and (
+                not isinstance(next_cursor, str) or not WALK_CURSOR.fullmatch(next_cursor)))
+            or type(parsed.get("offset")) is not int or parsed["offset"] < 0
+            or not isinstance(parsed.get("items"), list)
+        ):
+            raise ToolHandlerError("pc_list_output_invalid", "PC listing cursor is invalid")
+        if isinstance(parsed, list):
+            entries = parsed
+        elif isinstance(parsed, dict) and isinstance(parsed.get("items"), list):
+            entries = parsed["items"]
+            if type(parsed.get("offset")) is int:
+                offset = parsed["offset"]
+            if type(parsed.get("total")) is int:
+                total = parsed["total"]
+            if isinstance(parsed.get("has_more"), bool):
+                has_more = parsed["has_more"]
+            if isinstance(parsed.get("truncated"), bool):
+                truncated = parsed["truncated"]
+        elif isinstance(parsed, dict) and parsed.get("ok") is True:
+            entries = parsed.get("entries") or []
+            if isinstance(parsed.get("truncated"), bool):
+                has_more = parsed["truncated"]
+                truncated = parsed["truncated"]
+        elif isinstance(parsed, dict) and ("Name" in parsed or "name" in parsed):
+            entries = [parsed]
+        elif parsed is None:
+            entries = []
+        else:
+            code = parsed.get("error") if isinstance(parsed, dict) else None
+            raise ToolHandlerError(
+                "pc_list_failed",
+                "PC folder listing failed: " + str(code or "unknown"),
+            )
+        rows = _pc_list_entries_with_paths(path, entries, granted)
+        items = [item for item in (_pc_list_item(row) for row in rows) if item]
+        if cursor_page and len(items) != len(entries):
+            raise ToolHandlerError("pc_list_output_invalid", "PC listing contains an invalid item")
+        if total is None:
+            total = offset + len(items)
+        if has_more is None:
+            has_more = bool(total > offset + len(items))
+        # One structured answer, in one place: the caller reads the
+        # fields at the top level, never a PowerShell transcript and
+        # never the same rows twice. ``truncated`` only claims a cut
+        # the PC actually made; more pages is ``has_more``.
+        common.pop("output", None)
+        common["ok"] = True
+        common["path"] = path
+        common["offset"] = offset
+        if not cursor_page or next_cursor is None:
+            common["total"] = total
+        if next_cursor is not None:
+            common["next_cursor"] = next_cursor
+        common["has_more"] = has_more
+        common["truncated"] = truncated
+        common["entry_count"] = len(items)
+        common["items"] = items
+        emit_progress("result")
+        return common
+    common["content"] = output
+    common["content_bytes"] = len(output.encode("utf-8"))
+    if image_block is not None:
+        # #7447: the MCP layer pops this into one image block; the
+        # model lane reads the note above, never the base64.
+        common["_pc_image"] = image_block
+    emit_progress("result")
+    return common
+
+
 def _make_pc_file_handler(*, tool_id: str, op: str, service, request_factory, secret,
                           first_chunk=None):
     async def handler(arguments):
@@ -1086,7 +1393,10 @@ def _make_pc_file_handler(*, tool_id: str, op: str, service, request_factory, se
         resume_dispatch = _pc_files_resume_dispatch(arguments)
         if resume_dispatch is None:
             try:
-                path, extra = _validate_pc_step_arguments(op, arguments)
+                scope = PC_QUERY_RUN_SCOPE.get()
+                # A first-party call gets its authoritative grade at Chat.
+                limits = MEMBER_LIMITS if isinstance(scope, dict) and scope.get("unbounded_wait") is False else ADMIN_LIMITS
+                path, extra = _validate_pc_step_arguments(op, arguments, limits=limits)
             except ToolHandlerError:
                 print("pc_files_chat_call mode=arguments stage=pc_file_arguments_invalid", flush=True)
                 raise
@@ -1139,6 +1449,8 @@ def _make_pc_file_handler(*, tool_id: str, op: str, service, request_factory, se
             # An append of the same bytes to the same path is not the call an
             # overwrite of those bytes is; the two must never share a ref.
             identity = identity + "\nappend"
+        if op == "list" and extra:
+            identity += "\n" + json.dumps(extra, sort_keys=True, separators=(",", ":"))
         tool_call_ref = _pc_file_call_ref(owner[1], tool_id, identity)
         if op in ("write", "edit", "move", "delete", "mkdir"):
             _PC_ACTION_ATTEMPT.set({"operation": op, "path": path,
@@ -1191,20 +1503,23 @@ def _make_pc_file_handler(*, tool_id: str, op: str, service, request_factory, se
                 )
             return final
 
-        def _raise_read_failure(output: str):
-            """Surface the existing marker, or the generic bounded failure."""
-            code = _pc_read_marker(output)
-            if code is not None:
+        async def _first_chunk_fallback(admin_read: bool) -> dict[str, Any]:
+            if _pc_image_path(path):
+                # A picture over the single-read cap must not be answered by
+                # the text range reader: it refuses the bytes and reports only
+                # a size, which looks like a successful metadata reply.
+                if admin_read:
+                    # The administrator lane has no 20 MB image cap of ours.
+                    # What is left is the transport's own refusal, and that is
+                    # reported as itself — never as our cap.
+                    raise ToolHandlerError(
+                        "pc_file_too_large",
+                        "PC transport refused the whole image read",
+                    )
                 raise ToolHandlerError(
-                    "pc_file_" + code,
-                    "PC file read failed",
+                    "pc_image_too_large",
+                    "Image is over the single-read cap; read a smaller capture",
                 )
-            raise ToolHandlerError(
-                "pc_files_execution_failed",
-                "PC executor reported failure",
-            )
-
-        async def _first_chunk_fallback() -> dict[str, Any]:
             # #6541의 첫 구간 경로를 그대로 쓴다: 첫 구간 + 전체 크기 +
             # next_offset. 새 읽기 방식을 만들지 않는다.
             chunk = await first_chunk({"path": path, "offset": 0})
@@ -1217,7 +1532,8 @@ def _make_pc_file_handler(*, tool_id: str, op: str, service, request_factory, se
         # command. A continuation asks at once; a fresh call polls every 2 s.
         # #6919: the deadline is anchored at the handler's entry (see
         # PC_FILES_WAIT_SECONDS); at least one status poll still happens.
-        wait_deadline = handler_started + _pc_files_wait_seconds()
+        wait_limit = _pc_page_response_wait_seconds() if op == "list" else _pc_files_wait_seconds()
+        wait_deadline = None if wait_limit is None else handler_started + wait_limit
         first_round = resume_dispatch is not None
         poll_seconds = 0.5
         while True:
@@ -1230,7 +1546,7 @@ def _make_pc_file_handler(*, tool_id: str, op: str, service, request_factory, se
                 # 대표 결정(2026-11-07): the status polls start fast and grow
                 # (0.5 → 1 → 2 → …, capped at 5 s) so a waiting caller stops
                 # hammering the host while the PC keeps running.
-                await asyncio.sleep(max(0.0, min(poll_seconds, wait_deadline - time.monotonic())))
+                await asyncio.sleep(max(0.0, poll_seconds if wait_deadline is None else min(poll_seconds, wait_deadline - time.monotonic())))
                 poll_seconds = min(poll_seconds * 2, _PC_FILES_POLL_SECONDS_CAP)
             observed = await _signed_files_call(
                 service=service, request_factory=request_factory,
@@ -1287,240 +1603,42 @@ def _make_pc_file_handler(*, tool_id: str, op: str, service, request_factory, se
                             "pc_files_execution_failed",
                             "PC executor reported failure",
                         ) from None
+                    admin_read = final.get("read_unbounded") is True
                     if _pc_read_marker(final["output"]) == "too_large" and first_chunk is not None:
                         emit_progress("result")
-                        return await _first_chunk_fallback()
-                    _raise_read_failure(final["output"])
+                        return await _first_chunk_fallback(admin_read)
+                    _raise_pc_read_failure(final["output"])
                 raise ToolHandlerError(
                     "pc_files_execution_failed",
                     "PC executor reported failure",
                 )
             if row.get("state") == "done":
                 final = await _final_result()
-                termination = final.get("termination")
-                exit_code = final.get("exit_code")
-                output = final["output"]
-                output_ref = _stored_pc_projection(final)
-                # A listing is projected into fields below; only the
-                # text tools keep the stored-output reference.
-                if output_ref is not None and op != "list":
-                    if op == "read" and (termination != "exited" or exit_code != 0):
-                        _raise_read_failure(output)
-                    if op != "read" and (termination not in {"exited", "no_exit_code", "output_too_large"}
-                            or (exit_code is None and termination == "exited")
-                            or (exit_code is not None and type(exit_code) is not int)):
-                        raise ToolHandlerError("pc_files_output_missing", "Verified PC outcome is incomplete")
-                    # #7447: a stored-output read takes this return, so the
-                    # image envelope is projected here too — the model lane
-                    # reads the note, the MCP layer pops one image block.
-                    image_block = None
-                    if op == "read" and output.startswith(PC_IMAGE_ENVELOPE_PREFIX):
-                        output, image_block = _pc_image_projection(output)
-                    if image_block is None:
-                        # The Chat result leg projects the stored envelope
-                        # before this read, so its image block rides on
-                        # `final`; this re-wrap must not drop it (#7447).
-                        candidate = final.get("_pc_image")
-                        if (isinstance(candidate, dict)
-                                and (candidate.get("type") == "error"
-                                     or (candidate.get("type") == "image"
-                                         and isinstance(candidate.get("mimeType"), str)
-                                         and isinstance(candidate.get("data"), str)))):
-                            image_block = candidate
-                    if isinstance(image_block, dict) and image_block.get("type") == "error":
-                        raise ToolHandlerError("pc_image_size_limit_exceeded",
-                                               "Image could not fit the 300 KB delivery limit")
-                    emit_progress("result")
-                    projected = {"dispatch_id": dispatch_id, "output_ref": output_ref,
-                        "output": output, "content_bytes": output_ref["size"],
-                        "result_sha256": final.get("result_sha256"),
-                        "content_sha256": final.get("content_sha256"),
-                        "execution_confirmed": True, "termination": termination, "exit_code": exit_code}
-                    if image_block is not None:
-                        projected["_pc_image"] = image_block
-                    return projected
-                if op == "read":
-                    if _pc_read_marker(output) == "too_large" and first_chunk is not None:
-                        emit_progress("result")
-                        return await _first_chunk_fallback()
-                    # A read success is exactly a clean exited/0 result. Every
-                    # other terminal state keeps its marker or fails bounded.
-                    if termination != "exited" or exit_code != 0:
-                        _raise_read_failure(output)
-                    encoded = output.encode("utf-8")
-                    content_bytes = final.get("content_bytes")
-                    if (
-                        isinstance(content_bytes, bool)
-                        or not isinstance(content_bytes, int)
-                        or content_bytes < 0
-                        or content_bytes != len(encoded)
-                    ):
-                        raise ToolHandlerError(
-                            "pc_files_output_missing",
-                            "Verified PC outcome is incomplete",
-                        )
-                    if (
-                        content_bytes > PC_FILES_READ_MAX_BYTES
-                        or len(encoded) > PC_FILES_READ_MAX_BYTES
-                    ):
-                        # #5882 A: 20MB는 한 번에 보내는 양의 상한이고 파일 전체
-                        # 크기 제한이 아니다. 넘는 본문을 거절하지 않고 #6541의
-                        # 구간 읽기로 넘긴다 — 모델은 첫 구간 + 전체 크기 +
-                        # next_offset을 받고 read_file_chunk로 이어 읽는다.
-                        # 구간 읽기 통로가 없는 호출만 기존 경계 오류로 남는다.
-                        if first_chunk is not None:
-                            emit_progress("result")
-                            return await _first_chunk_fallback()
-                        raise ToolHandlerError(
-                            "pc_files_output_too_large",
-                            "파일이 커서 한 번에 읽지 못했습니다 — 구간 읽기로 이어서 읽으세요",
-                        )
-                else:
-                    if termination not in (
-                        "exited", "no_exit_code", "output_too_large",
-                    ):
-                        raise ToolHandlerError(
-                            "pc_files_execution_failed",
-                            "PC executor reported failure",
-                        )
-                    if exit_code is None:
-                        if termination not in ("no_exit_code", "output_too_large"):
-                            raise ToolHandlerError(
-                                "pc_files_output_missing",
-                                "Verified PC outcome is incomplete",
-                            )
-                    elif isinstance(exit_code, bool) or not isinstance(exit_code, int):
-                        raise ToolHandlerError(
-                            "pc_files_output_missing",
-                            "Verified PC outcome is incomplete",
-                        )
-                image_block = None
-                if op == "read" and output.startswith(PC_IMAGE_ENVELOPE_PREFIX):
-                    output, image_block = _pc_image_projection(output)
-                if image_block is None:
-                    # The Chat result leg projects the stored envelope before
-                    # this read; its image block rides on `final` and must not
-                    # be dropped by this re-wrap (#7447).
-                    candidate = final.get("_pc_image")
-                    if (isinstance(candidate, dict)
-                            and (candidate.get("type") == "error"
-                                 or (candidate.get("type") == "image"
-                                     and isinstance(candidate.get("mimeType"), str)
-                                     and isinstance(candidate.get("data"), str)))):
-                        image_block = candidate
-                if isinstance(image_block, dict) and image_block.get("type") == "error":
-                    raise ToolHandlerError("pc_image_size_limit_exceeded",
-                                           "Image could not fit the 300 KB delivery limit")
-                common = {
-                    "dispatch_id": dispatch_id,
-                    "output": output,
-                    "result_sha256": final.get("result_sha256"),
-                    "content_sha256": final.get("content_sha256"),
-                    "execution_confirmed": True,
-                    "termination": termination,
-                    "exit_code": exit_code,
-                }
-                if op == "list":
-                    full = await _pc_full_output(
-                        final=final, service=service, request_factory=request_factory,
-                        secret=secret, owner=owner, code="pc_list",
-                        limit=PC_PAGE_OUTPUT_MAX_BYTES,
-                    )
-                    if _pc_share_unavailable_output(full):
-                        # #8037: the share bound closed the listing. A named
-                        # closed code, never a generic execution failure.
-                        raise ToolHandlerError(
-                            "pc_share_unavailable",
-                            "The network share could not be reached",
-                        )
-                    try:
-                        parsed = json.loads(full)
-                    except (TypeError, ValueError) as exc:
-                        raise ToolHandlerError(
-                            "pc_list_output_invalid",
-                            "PC folder listing is not valid JSON",
-                        ) from exc
-                    # A missing folder is reported by the PC as a closed verdict,
-                    # not as a broken JSON page: keep "없음" distinct from an
-                    # output the engine could not parse at all.
-                    if isinstance(parsed, dict) and parsed.get("error") == "path_not_found":
-                        raise ToolHandlerError(
-                            "pc_path_not_found", "The PC folder does not exist",
-                        )
-                    # The wire command answers one page: {offset, total,
-                    # has_more, items}. An array, a bare row, null and the older
-                    # wrapped {ok,entries} shape are still accepted so an older
-                    # PC keeps answering while it updates.
-                    offset, total, has_more, truncated = 0, None, None, False
-                    if isinstance(parsed, list):
-                        entries = parsed
-                    elif isinstance(parsed, dict) and isinstance(parsed.get("items"), list):
-                        entries = parsed["items"]
-                        if type(parsed.get("offset")) is int:
-                            offset = parsed["offset"]
-                        if type(parsed.get("total")) is int:
-                            total = parsed["total"]
-                        if isinstance(parsed.get("has_more"), bool):
-                            has_more = parsed["has_more"]
-                        if isinstance(parsed.get("truncated"), bool):
-                            truncated = parsed["truncated"]
-                    elif isinstance(parsed, dict) and parsed.get("ok") is True:
-                        entries = parsed.get("entries") or []
-                        if isinstance(parsed.get("truncated"), bool):
-                            has_more = parsed["truncated"]
-                            truncated = parsed["truncated"]
-                    elif isinstance(parsed, dict) and ("Name" in parsed or "name" in parsed):
-                        entries = [parsed]
-                    elif parsed is None:
-                        entries = []
-                    else:
-                        code = parsed.get("error") if isinstance(parsed, dict) else None
-                        raise ToolHandlerError(
-                            "pc_list_failed",
-                            "PC folder listing failed: " + str(code or "unknown"),
-                        )
-                    rows = _pc_list_entries_with_paths(path, entries, granted)
-                    items = [item for item in (_pc_list_item(row) for row in rows) if item]
-                    if total is None:
-                        total = offset + len(items)
-                    if has_more is None:
-                        has_more = bool(total > offset + len(items))
-                    # One structured answer, in one place: the caller reads the
-                    # fields at the top level, never a PowerShell transcript and
-                    # never the same rows twice. ``truncated`` only claims a cut
-                    # the PC actually made; more pages is ``has_more``.
-                    common.pop("output", None)
-                    common["ok"] = True
-                    common["path"] = path
-                    common["offset"] = offset
-                    common["total"] = total
-                    common["has_more"] = has_more
-                    common["truncated"] = truncated
-                    common["entry_count"] = len(items)
-                    common["items"] = items
-                    emit_progress("result")
-                    return common
-                common["content"] = output
-                common["content_bytes"] = len(output.encode("utf-8"))
-                if image_block is not None:
-                    # #7447: the MCP layer pops this into one image block; the
-                    # model lane reads the note above, never the base64.
-                    common["_pc_image"] = image_block
-                emit_progress("result")
-                return common
+                return await _project_pc_file_result(
+                    op=op, path=path, final=final, dispatch_id=dispatch_id, granted=granted,
+                    service=service, request_factory=request_factory, secret=secret, owner=owner,
+                    emit_progress=emit_progress, first_chunk=first_chunk,
+                    first_chunk_fallback=_first_chunk_fallback,
+                )
             if row.get("state") not in ("pending", "received", "store_failed"):
                 raise ToolHandlerError(
                     "pc_files_result_unknown",
                     "PC file result state unknown; do not replay",
                 )
-            if time.monotonic() >= wait_deadline:
+            if wait_deadline is not None and time.monotonic() >= wait_deadline:
                 return _pc_files_running(dispatch_id, path, tool_id)
 
     return handler
 
 
 #: The closed row vocabulary of one PC search answer (#6460).
-PC_SEARCH_ENGINES = frozenset({"everything", "ripgrep", "select-string", "list"})
+PC_SEARCH_ENGINES = frozenset({"everything", "ripgrep", "select-string", "list", "bounded-stream"})
+PC_SEARCH_STATUSES = frozenset({"running", "completed", "truncated", "cancelled"})
+PC_SEARCH_REASONS = frozenset({
+    "none", "page_full", "page_time_limit", "scan_page_limit", "office_page_limit", "scan_total_limit",
+    "session_time_limit", "result_limit", "directory_changed", "content_deferred",
+    "cancelled",
+})
 PC_SEARCH_CONTENT_STATES = frozenset(
     {"matched", "name_only", "deferred", "not_downloaded", "partial"}
 )
@@ -1529,14 +1647,19 @@ PC_SEARCH_OFFICE_READERS = frozenset({"none", "parser", "unavailable"})
 PC_SEARCH_INSTALL_HINT = (
     "Everything(es.exe)를 설치하면 파일명 검색이 훨씬 빨라집니다."
 )
-PC_SEARCH_MAX_ROWS = 50
+PC_SEARCH_MAX_ROWS = SEARCH_PAGE_ROWS
 
 
-def _pc_search_query(arguments) -> tuple[str, str]:
-    """The search text and the folder to search ("" for every approved root)."""
+def _pc_search_query(arguments) -> tuple[str, str, str | None, int | None]:
+    """The search text, the folder ("" for every approved root), and paging.
+
+    ``cursor`` continues an earlier page of the same folder (#8953 4B);
+    ``page_size`` bounds one page. Both are absent on a plain search.
+    """
     if (
         not isinstance(arguments, Mapping)
-        or set(arguments) - {"query", "path"} or "query" not in arguments
+        or set(arguments) - {"query", "path", "cursor", "page_size", "cancel"}
+        or "query" not in arguments
     ):
         raise ToolHandlerError(
             "pc_search_arguments_invalid", "A search text is required",
@@ -1557,13 +1680,28 @@ def _pc_search_query(arguments) -> tuple[str, str]:
         raise ToolHandlerError(
             "pc_search_arguments_invalid", "A search folder is invalid",
         )
+    if not valid_search_page(arguments):
+        raise ToolHandlerError(
+            "pc_search_arguments_invalid", "A search page or cancellation is invalid",
+        )
     path = path.strip()
     if path in ("", "."):
         path = ""
-    return query.strip(), path
+    return query.strip(), path, arguments.get("cursor"), arguments.get("page_size")
 
 
 def _pc_search_projection(output: str, *, query: str, mode: str) -> dict[str, Any]:
+    try:
+        parsed = json.loads(output)
+    except (TypeError, ValueError) as exc:
+        raise ToolHandlerError(
+            "pc_search_output_invalid", "PC search result is not valid JSON",
+        ) from exc
+    _check_pc_share_unavailable(parsed)
+    return _pc_search_fields(parsed, query=query, mode=mode)
+
+
+def _pc_search_fields(parsed, *, query: str, mode: str) -> dict[str, Any]:
     """Bound the PC's search answer to the rows the model may see.
 
     The PC already caps itself at 50 rows; a larger or malformed answer is a
@@ -1571,17 +1709,11 @@ def _pc_search_projection(output: str, *, query: str, mode: str) -> dict[str, An
     below cross this boundary — no absolute path, engine error text or file
     contents beyond one match line.
     """
-    try:
-        parsed = json.loads(output)
-    except (TypeError, ValueError) as exc:
-        raise ToolHandlerError(
-            "pc_search_output_invalid", "PC search result is not valid JSON",
-        ) from exc
-    if _pc_share_unavailable_output(output):
-        # #8037: the share bound closed the search before any row was produced.
-        raise ToolHandlerError(
-            "pc_share_unavailable", "The network share could not be reached",
-        )
+    _check_pc_walk_error(parsed)
+    if parsed == {"ok": True, "status": "cancellation_requested"}:
+        return {"ok": True, "query": query, "mode": mode, "engine": "list",
+                "status": "cancellation_requested", "has_more": False, "continuation_allowed": False,
+                "count": 0, "entries": [], "truncated": False, "scan_truncated": False}
     entries = parsed.get("entries") if isinstance(parsed, dict) else None
     engine = parsed.get("engine") if isinstance(parsed, dict) else None
     office = parsed.get("office") if isinstance(parsed, dict) else None
@@ -1611,7 +1743,7 @@ def _pc_search_projection(output: str, *, query: str, mode: str) -> dict[str, An
         reason = entry.get("reason")
         byte_offset = entry.get("byte_offset")
         if (
-            not isinstance(path, str) or not 0 < len(path) <= 2048
+            not isinstance(path, str) or not path
             or any(ord(ch) < 32 for ch in path)
             or type(size) is not int or size < 0
             or not isinstance(modified, str) or len(modified) > 64
@@ -1649,6 +1781,23 @@ def _pc_search_projection(output: str, *, query: str, mode: str) -> dict[str, An
         echoed = parsed.get("query")
         query = (echoed if isinstance(echoed, str) and 0 < len(echoed) <= 512
                  and not any(ord(ch) < 32 for ch in echoed) else "")
+    # #8953 4B: a paged PC answer names its own state. A running page carries
+    # next_cursor and continuation_allowed; a finished or cut search does not.
+    status = parsed.get("status")
+    paged = status is not None
+    next_cursor = parsed.get("next_cursor")
+    if paged and (
+        status not in PC_SEARCH_STATUSES
+        or parsed.get("truncation_reason") not in PC_SEARCH_REASONS
+        or not isinstance(parsed.get("has_more"), bool)
+        or not isinstance(parsed.get("continuation_allowed"), bool)
+        or (next_cursor is not None and (
+            not isinstance(next_cursor, str) or not SEARCH_CURSOR.fullmatch(next_cursor)))
+        or parsed.get("continuation_allowed") != (next_cursor is not None)
+    ):
+        raise ToolHandlerError(
+            "pc_search_output_invalid", "PC search paging shape is invalid",
+        )
     result = {
         "ok": True, "query": query, "mode": mode, "engine": engine,
         "office": office,
@@ -1657,10 +1806,19 @@ def _pc_search_projection(output: str, *, query: str, mode: str) -> dict[str, An
         "scan_truncated": parsed.get("scan_truncated") is True,
         # The row or scan cut is the caller's has_more: more matching rows
         # exist on the PC than this bounded answer carried.
-        "has_more": (parsed.get("truncated") is True
-                     or parsed.get("scan_truncated") is True),
+        "has_more": (parsed.get("has_more") is True if paged else (
+            parsed.get("truncated") is True or parsed.get("scan_truncated") is True)),
         "entries": rows,
     }
+    if paged:
+        result["status"] = status
+        result["truncation_reason"] = parsed.get("truncation_reason")
+        result["continuation_allowed"] = parsed.get("continuation_allowed")
+        if next_cursor is not None:
+            result["next_cursor"] = next_cursor
+        search_id = parsed.get("search_id")
+        if isinstance(search_id, str) and SEARCH_CURSOR.fullmatch(search_id):
+            result["search_id"] = search_id
     if mode == "name" and engine == "list":
         # Measured fallback: a full folder walk without Everything. The model
         # may relay this one line; nothing else about the PC changes.
@@ -1692,7 +1850,7 @@ def _make_pc_search_handler(
         resume_dispatch = _pc_files_resume_dispatch(arguments)
         if resume_dispatch is None:
             try:
-                query, search_path = _pc_search_query(arguments)
+                query, search_path, cursor, page_size = _pc_search_query(arguments)
             except ToolHandlerError:
                 print("pc_files_chat_call mode=arguments stage=pc_search_arguments_invalid",
                       flush=True)
@@ -1714,16 +1872,26 @@ def _make_pc_search_handler(
                 raise ToolHandlerError(
                     "pc_files_path_invalid", "A registered relative path is required",
                 )
-            tool_call_ref = _pc_file_call_ref(
-                owner[1], tool_id, search_mode + "\n" + query,
-            )
+            # Each page is its own dispatch: the call ref keys the cursor and
+            # size too, so a retry of one page replays it and the next page is new.
+            call_key = search_mode + "\n" + query + "\n" + search_path
+            payload = {
+                "op": "search", "path": search_path or ".", "query": query,
+                "search_mode": search_mode,
+            }
+            if cursor is not None or page_size is not None:
+                call_key += "\n" + (cursor or "") + "\n" + str(page_size or "")
+                if cursor is not None:
+                    payload["cursor"] = cursor
+                if page_size is not None:
+                    payload["page_size"] = page_size
+            if arguments.get("cancel") is True:
+                call_key += "\ncancel"
+                payload["cancel"] = True
+            payload["tool_call_ref"] = _pc_file_call_ref(owner[1], tool_id, call_key)
             dispatched = await _signed_files_call(
                 service=service, request_factory=request_factory, secret=secret,
-                owner=owner, mode="dispatch",
-                payload={
-                    "op": "search", "path": search_path or ".", "query": query,
-                    "search_mode": search_mode, "tool_call_ref": tool_call_ref,
-                },
+                owner=owner, mode="dispatch", payload=payload,
             )
             dispatch = dispatched.get("dispatch")
             if (
@@ -1746,6 +1914,9 @@ def _make_pc_search_handler(
             # first call handed back, and every ownership/result check below
             # still runs on it. The query is echoed by the PC result itself.
             dispatch_id, query, search_path = resume_dispatch, "", ""
+            scope = PC_QUERY_RUN_SCOPE.get()
+            if isinstance(scope, dict) and isinstance(scope.get("mcp_search_query"), str):
+                query = scope["mcp_search_query"]
         emit_progress = _pc_progress_emitter(owner, dispatch_id, "command")
         _PC_CALL_PROGRESS.set(emit_progress)
         emit_progress("accepted")
@@ -1753,12 +1924,13 @@ def _make_pc_search_handler(
         # search used to poll forever, holding one /api/mcp request for the whole
         # PC command (230 s → connector 502). After the budget, hand the dispatch
         # back as running with a job_id; the same tool resumes with that id.
-        wait_deadline = handler_started + _pc_files_wait_seconds()
+        wait_limit = _pc_page_response_wait_seconds()
+        wait_deadline = None if wait_limit is None else handler_started + wait_limit
         import asyncio
 
         poll_seconds = 0.5
         while True:
-            await asyncio.sleep(max(0.0, min(poll_seconds, wait_deadline - time.monotonic())))
+            await asyncio.sleep(max(0.0, poll_seconds if wait_deadline is None else min(poll_seconds, wait_deadline - time.monotonic())))
             poll_seconds = min(poll_seconds * 2, _PC_FILES_POLL_SECONDS_CAP)
             observed = await _signed_files_call(
                 service=service, request_factory=request_factory,
@@ -1822,12 +1994,11 @@ def _make_pc_search_handler(
                         "pc_search_output_missing",
                         "Verified PC outcome is incomplete",
                     )
-                projection = _pc_search_projection(
-                    await _pc_full_output(
+                projection = _pc_search_fields(
+                    await _pc_structured_output(
                         final=final, service=service,
                         request_factory=request_factory, secret=secret,
                         owner=owner, code="pc_search",
-                        limit=PC_PAGE_OUTPUT_MAX_BYTES,
                     ),
                     query=query, mode=search_mode,
                 )
@@ -1851,15 +2022,15 @@ def _make_pc_search_handler(
                     "pc_files_result_unknown",
                     "PC file result state unknown; do not replay",
                 )
-            if time.monotonic() >= wait_deadline:
-                # First call hands back a resumable job_id; a resumed call keeps
-                # waiting with a fresh budget so a polling client still gets its
-                # terminal result instead of an endless job_id loop.
-                if resume_dispatch is None:
+            if wait_deadline is not None and time.monotonic() >= wait_deadline:
+                # Each external request gets one wait window, even when resuming.
+                state = PC_QUERY_RUN_SCOPE.get()
+                if resume_dispatch is None or isinstance(state, dict) and "unbounded_wait" in state:
                     return _pc_files_running(dispatch_id, search_path, tool_id)
-                wait_deadline = time.monotonic() + _pc_files_wait_seconds()
+                wait_limit = _pc_files_wait_seconds()
+                wait_deadline = None if wait_limit is None else time.monotonic() + wait_limit
 
-    return handler
+    return _bounded_pc_file_response(handler, tool_id)
 
 
 #: One range read: the Engine's own setting, bounded by what one answer can
@@ -1889,225 +2060,6 @@ def _pc_read_marker(output: str) -> str | None:
     if stripped.startswith(PC_FILE_ERROR_PREFIX) and len(stripped) <= 64:
         return stripped[len(PC_FILE_ERROR_PREFIX):].strip() or "failed"
     return None
-
-
-def _pc_chunk_projection(
-    output: str, *, offset: int | None = None, length: int | None = None,
-    start_line: int | None = None, line_count: int | None = None,
-    page: int | None = None, page_count: int | None = None,
-    sheet: str | None = None, cell_range: str | None = None,
-) -> dict[str, Any]:
-    """Bound one range answer to the rows a model may see.
-
-    The unit is bytes for a UTF-8 text file and characters for a document's
-    extracted text; a byte range may end up to three bytes past the requested
-    length so it never splits a character, and nothing larger is accepted.
-    """
-    try:
-        parsed = json.loads(output)
-    except (TypeError, ValueError) as exc:
-        raise ToolHandlerError(
-            "pc_chunk_output_invalid", "PC range answer is not valid JSON",
-        ) from exc
-    if not isinstance(parsed, dict) or parsed.get("ok") is not True:
-        if _pc_share_unavailable_output(output):
-            # #8037: the share bound closed the range read — the one closed
-            # code, never the pc_chunk_<error> spelling of an ordinary refusal.
-            raise ToolHandlerError(
-                "pc_share_unavailable", "The network share could not be reached",
-            )
-        code = parsed.get("error") if isinstance(parsed, dict) else None
-        bounded = code if isinstance(code, str) and re.fullmatch(
-            r"[a-z0-9_]{1,40}", code,
-        ) else "read_failed"
-        raise ToolHandlerError(
-            bounded if bounded in {"encrypted", "ocr_required", "source_limit_exceeded"}
-            else "pc_chunk_" + bounded, "PC range read failed",
-        )
-    unit = parsed.get("unit")
-    size = parsed.get("size_bytes")
-    if page is not None or page_count is not None or sheet is not None or cell_range is not None:
-        from padiem_ai_core.pc_document_selectors import valid_pdf_selection, valid_xlsx_selection
-        is_pdf = page is not None or page_count is not None
-        if is_pdf:
-            if not valid_pdf_selection(page, page_count) or unit != "pages":
-                raise ToolHandlerError("pc_chunk_output_invalid", "Wrong PDF selection")
-            entries, total = parsed.get("pages"), parsed.get("total_pages")
-            if (type(total) is not int or total < page or not isinstance(entries, list)
-                    or not 1 <= len(entries) <= page_count
-                    or parsed.get("page") != page or parsed.get("page_count") != len(entries)
-                    or any(not isinstance(row, dict)
-                           or set(row) not in ({"page", "text"},
-                                               {"page", "text", "text_missing"})
-                           or type(row.get("page")) is not int or row["page"] != page + i
-                           or row["page"] > total or not isinstance(row.get("text"), str)
-                           or (set(row) == {"page", "text"} and not row["text"].strip())
-                           or (set(row) == {"page", "text", "text_missing"}
-                               and (row["text"] != "" or row["text_missing"] is not True))
-                           for i, row in enumerate(entries))
-                    or (len(entries) == min(total - page + 1, page_count)
-                        and not any(row["text"].strip() for row in entries))):
-                raise ToolHandlerError("pc_chunk_output_invalid", "Untrusted PDF page metadata")
-            last = page + len(entries) - 1
-            has_more = last < total
-            reason = ("response_bytes_limit" if last < min(total, page + page_count - 1)
-                      else "page_count_limit") if has_more else None
-            expected_text = "\n\n".join(
-                "[page %d]\n%s" % (item["page"], item["text"]) for item in entries)
-            expected = {"unit": "pages", "page": page, "page_count": len(entries),
-                        "total_pages": total, "pages": entries}
-        else:
-            if not valid_xlsx_selection(sheet, cell_range) or unit != "cells":
-                raise ToolHandlerError("pc_chunk_output_invalid", "Wrong XLSX selection")
-            entries = parsed.get("cells")
-            if not isinstance(entries, list) or parsed.get("sheet") != sheet or parsed.get("range") != cell_range:
-                raise ToolHandlerError("pc_chunk_output_invalid", "Untrusted XLSX selection metadata")
-            from padiem_ai_core.pc_document_selectors import _RANGE
-            m = _RANGE.fullmatch(cell_range)
-            a, first, b, last_row = m.groups()
-            def col_index(txt):
-                v = 0
-                for char in txt:
-                    v = v * 26 + ord(char) - 64
-                return v
-            width = col_index(b) - col_index(a) + 1
-            total_rows = int(last_row) - int(first) + 1
-            if (len(entries) < width or len(entries) > 2000
-                    or len(entries) % width != 0
-                    or parsed.get("cell_count") != len(entries)):
-                raise ToolHandlerError("pc_chunk_output_invalid", "Invalid XLSX row boundary")
-            def get_column_letter(column: int) -> str:
-                answer = ""
-                while column:
-                    column, digit = divmod(column - 1, 26)
-                    answer = chr(65 + digit) + answer
-                return answer
-            lines = []
-            for i, row in enumerate(entries):
-                name = "%s%d" % (get_column_letter(col_index(a) + i % width),
-                                 int(first) + i // width)
-                if (not isinstance(row, dict)
-                        or set(row) not in ({"cell", "value"}, {"cell", "value", "formula"})
-                        or row.get("cell") != name or not isinstance(row.get("value"), str)
-                        or ("formula" in row and (not isinstance(row["formula"], str)
-                                                  or not row["formula"].startswith("=")))):
-                    raise ToolHandlerError("pc_chunk_output_invalid", "Invalid XLSX cell record")
-                line = "[%s!%s] " % (sheet, name)
-                line += (row["formula"] + " => " + (row["value"] or "(no cached value)")
-                         if "formula" in row else row["value"])
-                lines.append(line)
-            expected_text = "\n".join(lines)
-            consumed = len(entries) // width
-            has_more = consumed < total_rows
-            reason = "response_bytes_limit" if has_more else None
-            next_row = int(first) + consumed
-            expected = {"unit": "cells", "sheet": sheet, "range": cell_range,
-                        "cell_count": len(entries), "cells": entries}
-        text = parsed.get("text")
-        actual_cursor = parsed.get("next_cursor")
-        if is_pdf:
-            expected_cursor = last + 1 if has_more else None
-        else:
-            expected_cursor = ("%s%d:%s%s" % (a, next_row, b, last_row)
-                               if has_more else None)
-        if (type(size) is not int or size < 1
-                or not isinstance(text, str) or text != expected_text
-                or any(ord(ch) < 32 and ch not in "\n\t" for ch in text)
-                or type(parsed.get("has_more")) is not bool or parsed["has_more"] != has_more
-                or type(parsed.get("truncated")) is not bool or parsed["truncated"] != has_more
-                or parsed.get("truncation_reason") != reason
-                or parsed.get("next_cursor") != expected_cursor
-                or parsed.get("eof") is not (not has_more)
-                or parsed.get("partial") is not False
-                or parsed.get("source_complete") is not True
-                or len(output.encode("utf-8")) > 256 * 1024):
-            raise ToolHandlerError("pc_chunk_output_invalid", "Malformed bounded document selection")
-        return {"ok": True, "size_bytes": size, **expected, "text": text,
-                "eof": not has_more, "partial": False, "truncated": has_more,
-                "truncation_reason": reason, "has_more": has_more,
-                "next_cursor": expected_cursor, "source_complete": True}
-    if start_line is not None or line_count is not None:
-        cursor = parsed.get("next_cursor")
-        more = parsed.get("has_more")
-        truncated = parsed.get("truncated")
-        source_complete = parsed.get("source_complete")
-        reason = parsed.get("truncation_reason")
-        text = parsed.get("text")
-        count = parsed.get("line_count")
-        if (type(start_line) is not int or type(line_count) is not int
-                or not 1 <= start_line <= (1 << 40) or not 1 <= line_count <= 1000
-                or unit != "lines" or type(size) is not int or size < 0
-                or type(parsed.get("start_line")) is not int
-                or parsed["start_line"] != start_line
-                or type(count) is not int or not 0 <= count <= line_count
-                or not isinstance(text, str) or any(ord(c) < 32 and c not in "\n\t" for c in text)
-                or type(more) is not bool or type(truncated) is not bool
-                or type(source_complete) is not bool or source_complete is not True
-                or truncated != more or parsed.get("eof") is not (not more)
-                or parsed.get("partial") is not False
-                or (more and (type(cursor) is not int or cursor != start_line + count
-                              or count == 0))
-                or (not more and cursor is not None)
-                or reason not in (None, "line_count_limit", "response_bytes_limit")
-                or (more and reason is None) or (not more and reason is not None)
-                or (count > 0 and len(text.split("\n")) != count
-                    and not (count == 1 and text == ""))
-                or len(output.encode("utf-8")) > 256 * 1024):
-            raise ToolHandlerError("pc_chunk_output_invalid", "Invalid bounded line page")
-        return {"ok": True, "unit": "lines", "size_bytes": size,
-                "start_line": start_line, "line_count": count, "text": text,
-                "eof": not more, "partial": False,
-                "truncated": truncated, "truncation_reason": reason,
-                "has_more": more, "next_cursor": cursor, "source_complete": True}
-    start = parsed.get("offset")
-    next_offset = parsed.get("next_offset")
-    eof = parsed.get("eof")
-    text = parsed.get("text")
-    partial = parsed.get("partial")
-    text_chars = parsed.get("text_chars")
-    if (
-        unit not in ("bytes", "chars")
-        or type(size) is not int or size < 0
-        or type(start) is not int or start != offset
-        or type(next_offset) is not int or next_offset < offset
-        or not isinstance(eof, bool)
-        or not isinstance(text, str)
-        or any(ord(ch) < 32 and ch not in "\n\t" for ch in text)
-        or (partial is not None and not isinstance(partial, bool))
-        or (text_chars is not None and (type(text_chars) is not int or text_chars < 0))
-    ):
-        raise ToolHandlerError(
-            "pc_chunk_output_invalid", "PC range answer shape is invalid",
-        )
-    if unit == "bytes":
-        if next_offset > size or len(text.encode("utf-8")) > length + 3:
-            raise ToolHandlerError(
-                "pc_chunk_output_invalid", "PC range answer shape is invalid",
-            )
-    else:
-        if len(text) > length:
-            raise ToolHandlerError(
-                "pc_chunk_output_invalid", "PC range answer shape is invalid",
-            )
-    projection = {
-        "ok": True, "unit": unit, "size_bytes": size,
-        "offset": start, "next_offset": next_offset, "eof": eof, "text": text,
-    }
-    if partial is not None:
-        projection["partial"] = partial
-    if text_chars is not None:
-        projection["text_chars"] = text_chars
-    # #8953 3a: retain the byte/character legacy cursor, and also expose one
-    # closed, consistent continuation contract across all bounded reads.
-    projection.update({
-        "truncated": not eof,
-        "truncation_reason": ("source_prefix_limit" if partial else "range_limit")
-                             if not eof else None,
-        "has_more": not eof,
-        "next_cursor": next_offset if not eof else None,
-        "source_complete": partial is not True,
-    })
-    return projection
 
 
 def _make_pc_read_chunk_handler(*, service, request_factory, secret):
@@ -2306,7 +2258,7 @@ def _make_pc_read_chunk_handler(*, service, request_factory, secret):
                     "PC file result state unknown; do not replay",
                 )
 
-    return handler
+    return _bounded_pc_file_response(handler, PC_READ_CHUNK_TOOL_ID)
 def _stored_pc_projection(final):
     """Keep the queue's complete durable output behind its verified owner handle."""
     import re
@@ -2357,11 +2309,12 @@ def _build_pc_query_binding(*, service, request_factory, secret, runtime: ToolRu
         (PC_DELETE_FILE_TOOL_ID, "delete", pc_delete_file_tool_spec),
         (PC_MKDIR_TOOL_ID, "mkdir", pc_mkdir_file_tool_spec),
     ):
-        handlers[tool_id] = _pc_observing_handler(_make_pc_file_handler(
+        file_handler = _make_pc_file_handler(
             tool_id=tool_id, op=op, service=service,
             request_factory=request_factory, secret=secret,
             first_chunk=(chunk_handler if tool_id == PC_READ_FILE_TOOL_ID else None),
-        ), tool_id=tool_id)
+        )
+        handlers[tool_id] = _pc_observing_handler(_bounded_pc_file_response(file_handler, tool_id), tool_id=tool_id)
         runtime.register(spec(), handlers[tool_id])
     handlers[PC_READ_CHUNK_TOOL_ID] = _pc_observing_handler(
         chunk_handler, tool_id=PC_READ_CHUNK_TOOL_ID)
@@ -2466,7 +2419,7 @@ def _scope_allowed_tool_ids(tool_arguments: Any) -> frozenset[str] | None:
     key = next(iter(keys))
     # #3782: the browser scope carries its own four-tool ceiling, so a
     # `browser` hint admits exactly the browser tools and no file tool.
-    if key not in ("files_list", "files", "query_drives", "browser"):
+    if key not in ("files_list", "files", "files_edit", "query_drives", "browser"):
         return None
     # One table owns which tools each admitted scope offers, so the ceiling the
     # Engine enforces and the one the product advertises cannot drift apart.
@@ -2496,6 +2449,9 @@ class ActionGuardedPCQueryStepDriver(StructuredPCQueryStepDriver):
 
         self._pc_gateway = PcGatewayAction(value) if value is not None else None
         if self._pc_gateway is not None:
+            self.scope_state["unbounded_wait"] = self._pc_gateway.value.get("unbounded_wait") is True
+            self.scope_state["response_due_ms"] = self._pc_gateway.value.get("response_due_ms")
+            self.scope_state["mcp_search_query"] = self._pc_gateway.value.get("search_query")
             browser_context = self._pc_gateway.value.get("browser_context")
             if isinstance(browser_context, Mapping):
                 from padiem_ai_core.web_runtime import normalize_public_url

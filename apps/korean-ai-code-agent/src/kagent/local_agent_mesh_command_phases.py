@@ -28,6 +28,8 @@ REFUSED = "refused"
 ERROR = "error"
 PERSISTED = "persisted"
 SUBMIT = "submit"
+SUBMIT_OK = "submit_ok"
+SUBMIT_REFUSED = "submit_refused"
 TIMEOUT = "timeout"
 CANCEL = "cancel"
 CANCEL_KILL_PREFIX = "cancel_kill_"
@@ -35,6 +37,7 @@ CANCEL_KILL = "cancel_kill"
 CANCEL_KILL_UNVERIFIED = "cancel_kill_unverified"
 CANCEL_KILL_REFUSED = "cancel_kill_refused"
 SILENT_TIMEOUT = "silent_timeout"
+HELPER_HEARTBEAT = "helper_heartbeat"
 IDLE_REAP = "idle_reap"
 IDLE_REAP_REFUSED = "idle_reap_refused"
 IDLE_REAP_CLEARED = "idle_reap_cleared"
@@ -56,8 +59,8 @@ SESSION_OPEN_TIMEOUT = "session_open_timeout"
 #: pin the whole vocabulary at once. ``CANCEL_KILL`` phases are composed:
 #: the stop attempt appends the stop verdict to ``CANCEL_KILL_PREFIX``.
 ALL_PHASES = (
-    CLAIMED, START, SPAWN, REPLY, RESULT, REFUSED, ERROR, PERSISTED, SUBMIT,
-    TIMEOUT, CANCEL, SILENT_TIMEOUT, IDLE_REAP, IDLE_REAP_REFUSED,
+    CLAIMED, START, SPAWN, REPLY, RESULT, REFUSED, ERROR, PERSISTED, SUBMIT, SUBMIT_OK, SUBMIT_REFUSED,
+    TIMEOUT, CANCEL, SILENT_TIMEOUT, HELPER_HEARTBEAT, IDLE_REAP, IDLE_REAP_REFUSED,
     IDLE_REAP_CLEARED, LINE_STALLED, LINE_RETRY, LINE_GATE_CLOSED,
     LINE_GATE_BUSY, LINE_PROBE, LINE_PROBE_REFUSED, LINE_PROBE_UNOBSERVED,
     LINE_CLEARED, LINE_RUNNING, SESSION_LANE, SESSION_FALLBACK,

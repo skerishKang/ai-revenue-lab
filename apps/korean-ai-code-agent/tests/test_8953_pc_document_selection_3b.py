@@ -247,3 +247,63 @@ def test_pdf_all_three_selected_pages_blank_is_ocr_required():
     assert select_document(pdf_request(data, page=1, page_count=3)) == {
         "ok": False, "error": "ocr_required"
     }
+
+
+def test_streamed_extractor_reads_bounded_blocks_and_keeps_utf16_cursor():
+    import io
+    import struct
+    from kagent.pc_document_binary_wire import STREAM_BLOCK_BYTES, STREAM_MAGIC, parse_binary
+    from zipfile import ZipFile
+
+    source = io.BytesIO()
+    with ZipFile(source, "w") as archive:
+        archive.writestr("padding.bin", b"x" * (2 * STREAM_BLOCK_BYTES))
+        archive.writestr("word/document.xml", "<document><body><p><t>가🧪나</t></p></body></document>")
+    raw = source.getvalue()
+
+    class BoundedReader(io.BytesIO):
+        def read(self, size):
+            assert 0 < size <= STREAM_BLOCK_BYTES
+            return super().read(size)
+
+    def page(offset, length, suffix=raw):
+        header = json.dumps({
+            "mode": "extract", "name": "sample.docx",
+            "media_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "size_bytes": len(raw), "offset": offset, "length": length,
+        }).encode("utf-8")
+        return parse_binary(BoundedReader(STREAM_MAGIC + struct.pack("!I", len(header)) + header + suffix))
+
+    first = page(0, 2)
+    assert first["text"] == "가🧪" and first["next_offset"] == 3 and not first["eof"]
+    last = page(first["next_offset"], 10)
+    assert last["text"] == "나" and last["next_offset"] == last["text_chars"] == 4 and last["eof"]
+    assert page(2, 1)["error"] == "offset_not_character_boundary"
+    for wrong in (raw[:-1], raw + b"x"):
+        assert page(0, 5, wrong) == {"ok": False, "error": "source_changed"}
+
+
+def test_streamed_fixed_parser_search_returns_only_a_snippet():
+    import io
+    import struct
+    from kagent.pc_document_binary_wire import STREAM_MAGIC, parse_binary
+    from zipfile import ZipFile
+
+    source = io.BytesIO()
+    with ZipFile(source, "w") as archive:
+        archive.writestr("word/document.xml", (
+            "<document><body><p><r><t>nee</t></r><r><t>dle inside fixed parser</t></r></p></body></document>"
+        ))
+    raw = source.getvalue()
+
+    def search(query):
+        header = json.dumps({
+            "mode": "search", "name": "sample.docx",
+            "media_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "size_bytes": len(raw), "query": query,
+        }).encode("utf-8")
+        frame = STREAM_MAGIC + struct.pack("!I", len(header)) + header + raw
+        return parse_binary(io.BytesIO(frame))
+
+    assert search("needle") == {"ok": True, "snippet": "needle inside fixed parser"}
+    assert search("absent") == {"ok": True, "snippet": None}

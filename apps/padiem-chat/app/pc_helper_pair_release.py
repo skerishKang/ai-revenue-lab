@@ -24,7 +24,7 @@ def release_pair_from_helper(helper_url, parser_sha, manifest_sha) -> dict | Non
         uri = urlsplit(helper_url)
     except ValueError:
         return None
-    version = uri.path.split("/")[-2] if len(uri.path.split("/")) >= 3 else ""
+    version = uri.path.split("/")[-2] if len(uri.path.split("/")) >= 3 else ""  # tier-limit-keep: 1 fixed https release URL shape
     prefix = "https://downloads.padiem.net/pc-helper/" + version + "/"
     if (uri.scheme != "https" or uri.netloc != "downloads.padiem.net"
             or uri.query or uri.fragment or _VERSION.fullmatch(version) is None

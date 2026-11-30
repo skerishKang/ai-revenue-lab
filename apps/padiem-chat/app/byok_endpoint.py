@@ -14,7 +14,8 @@ import time
 from typing import Any, Protocol
 from urllib.parse import urlsplit, urlunsplit
 
-MAX_ENDPOINT_CHARS = 2048
+from .model_request_tier import current_model_limits
+
 MAX_DNS_RESPONSE_BYTES = 64_000
 DNS_CACHE_SECONDS = 60.0
 
@@ -102,7 +103,8 @@ def normalize_custom_endpoint(value: Any, *, default_endpoint: str) -> str:
     if not isinstance(value, str):
         raise CustomEndpointError("API 엔드포인트 형식이 올바르지 않습니다.")
     raw = value.strip()
-    if len(raw) > MAX_ENDPOINT_CHARS:
+    limit = current_model_limits.get().custom_endpoint_chars
+    if limit is not None and len(raw) > limit:
         raise CustomEndpointError("API 엔드포인트가 너무 깁니다.")
     if any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in raw):
         raise CustomEndpointError("API 엔드포인트에 허용되지 않는 문자가 있습니다.")

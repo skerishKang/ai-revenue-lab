@@ -309,6 +309,7 @@ def test_chat_binding_shares_contract_under_chat_product_only():
     assert chat_auth.granted_auth_scopes == (
         PC_QUERY_SCOPE, PC_LIST_FILES_SCOPE, PC_READ_FILE_SCOPE,
         PC_WRITE_FILE_SCOPE, PC_MOVE_FILE_SCOPE, PC_DELETE_FILE_SCOPE,
+        PC_EDIT_FILE_TOOL_ID,
         # #7603: the folder tool is admitted by id, like every file tool whose
         # scope string is its own tool id; it is still only reachable under the
         # files_write ceiling.
