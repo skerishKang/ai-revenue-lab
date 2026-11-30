@@ -118,3 +118,45 @@ async def test_verified_call_keeps_receiver_memory_protection(monkeypatch):
         with pytest.raises(CustomProviderError) as refused:
             await client.list_models(provider_id=spec.provider_id, api_key="fixture", endpoint=spec.base_origin)
     assert refused.value.code == "custom_provider_response_too_large"
+
+async def test_long_model_and_endpoint_inputs_preserve_validation_for_each_grade(monkeypatch):
+    from starlette.applications import Starlette
+    from starlette.responses import JSONResponse
+    from starlette.routing import Route
+    from app import auth_routes
+    from app.byok_credentials import CustomProviderSelectionError, validate_custom_model_id
+    from app.byok_endpoint import CustomEndpointError, normalize_custom_endpoint
+    from app.model_request_tier import ModelRequestLimitsMiddleware
+
+    origin = "https://example.invalid"
+    model = "m" * 201
+    endpoint = origin + "/" + "p" * 2048
+    async def parse(request):
+        data = await request.json()
+        try:
+            value = validate_custom_model_id(data["model"])
+            url = normalize_custom_endpoint(data["endpoint"], default_endpoint=origin)
+        except (CustomProviderSelectionError, CustomEndpointError):
+            return JSONResponse({}, status_code=422)
+        return JSONResponse([value, url])
+
+    app = Starlette(routes=[Route("/api/byok/register", parse, methods=["POST"])])
+    app.add_middleware(ModelRequestLimitsMiddleware)
+    monkeypatch.setattr(auth_routes, "current_user_id", lambda request: request.cookies.get("fixture"))
+    monkeypatch.setattr(member_grade_access, "_PC_TOOL_LIMITS_CACHE", {})
+    async def verify(request, uid):
+        return uid == "verified"
+    monkeypatch.setattr(member_grade_access, "is_model_admin", verify)
+    async with asyncio.timeout(4), httpx.AsyncClient(
+        transport=httpx.ASGITransport(app), base_url="https://test.invalid",
+    ) as client:
+        for uid, name, url, status in (
+            ("verified", model, endpoint, 200), ("member", model, origin, 422),
+            ("member", "valid", endpoint, 422), ("member", "m" * 200, origin, 200),
+            ("verified", model + "?", origin, 422), ("verified", model, "http://localhost/", 422),
+        ):
+            response = await client.post("/api/byok/register", headers={"Cookie": "fixture=" + uid},
+                                         json={"model": name, "endpoint": url})
+            assert response.status_code == status
+            if status == 200:
+                assert response.json() == [name, url]

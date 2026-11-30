@@ -42,7 +42,7 @@
   let fileLaneEnabled = false;
   // #261102: the server stays the authority for the per-message attachment
   // count; this cached copy only lets the picker pre-cap the selection.
-  let maxPerMessage = null;
+  let maxPerMessage;
 
   function activeDocuments() {
     return binaryEnabled || fileLaneEnabled ? allDocuments : textDocuments;
@@ -103,8 +103,12 @@
     },
     get fileLaneSupported() { return fileLaneEnabled; },
     setFileLaneSupport(value) { fileLaneEnabled = value === true; },
-    get maxPerMessage() { return maxPerMessage; },
-    setMaxPerMessage(value) { maxPerMessage = Number.isSafeInteger(Number(value)) && Number(value) >= 1 ? Number(value) : null; },
+    get maxPerMessage() { return maxPerMessage ?? null; },
+    get countLimitKnown() { return maxPerMessage !== undefined; },
+    setMaxPerMessage(value) {
+      const count = Number(value);
+      maxPerMessage = value === null ? null : Number.isSafeInteger(count) && count >= 1 ? count : undefined;
+    },
     setBinarySupport(value) {
       binaryEnabled = value !== false;
     },

@@ -44,6 +44,9 @@ from padiem_ai_engine_client import (
     EngineStreamTransportResponse,
     EngineTransportResponse,
 )
+from padiem_ai_core.pc_tool_limits import MEMBER_LIMITS as PC_MEMBER_LIMITS
+from padiem_ai_core.tier_limits import ADMIN_LIMITS as ADMIN_MODEL_LIMITS
+from .model_request_tier import current_model_limits
 from padiem_ai_engine_client.orchestration_stream import MAX_NDJSON_TERMINAL_LINE_BYTES
 
 # Same envelope as ``worker_orchestration``: a Host/Worker parity test pins these
@@ -73,10 +76,10 @@ ALLOWED_PATHS = frozenset(
 )
 
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
-DEFAULT_TIMEOUT_SECONDS = 30.0
+DEFAULT_TIMEOUT_SECONDS = PC_MEMBER_LIMITS.chat_engine_seconds
 # The Worker path has no client-side read cap; its bound is the deployment's
 # model idle budget. The host uses the same number the Engine itself applies.
-DEFAULT_STREAM_TIMEOUT_SECONDS = 600.0
+DEFAULT_STREAM_TIMEOUT_SECONDS = PC_MEMBER_LIMITS.chat_engine_stream_seconds
 # A non-200 Engine answer is one bounded JSON error, never a stream.
 MAX_STREAM_ERROR_BODY_BYTES = 64 * 1024
 STREAM_CHUNK_BYTES = 65_536
@@ -194,6 +197,8 @@ class LocalEngineHttpTransport:
 
     def _request_timeout(self, path: str, body: bytes | None) -> float | None:
         """#7459: PC tool turns carry timeout_seconds=None (#5573) and may exceed 30s."""
+        if path in MODEL_REQUEST_PATHS and current_model_limits.get() is ADMIN_MODEL_LIMITS:
+            return None
         if path not in (ENGINE_ORCHESTRATE_PATH, ENGINE_ORCHESTRATE_RESUME_PATH) or not body:
             return self._timeout
         try:
