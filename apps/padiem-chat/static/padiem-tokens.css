@@ -224,7 +224,8 @@
      한 곳으로 모은다(화면 값은 그대로). 이 가족은 padiem-themes.css 같은
      전역 팔레트가 아니라 그 화면들의 구성 요소 지역 결정이므로, dark에서
      실제로 달라지던 값만 아래 dark 블록에서 덮어쓴다. */
-  /* #7811 token-family --pc sha256=0922342626f47b84b1506097f5a781f9529560da3de6704baf4b9004f3ada66b */
+  /* #7811 token-family --pc sha256=d2e741e7881a2424e4017ba25dac2180e33517620cf12df1c6d79873ca26d608 */
+  --pc-device-panel-shadow: 0 7px 30px rgba(20,51,73,.06);
   --pc-focus: #2a7db4;
   --pc-warning: #8a5a00;
   --pc-ack-surface: rgba(238,243,247,.6);
