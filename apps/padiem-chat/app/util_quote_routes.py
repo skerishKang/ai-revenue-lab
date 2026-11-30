@@ -13,7 +13,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from .auth_routes import auth_ready, current_user_id
-from .claw_routes import claw_manual_intake_preview
+from .claw_routes import claw_manual_intake_preview, _manual_sender_cap
 
 UTIL_QUOTE_PREVIEW_PATH = "/api/util/quote/preview"
 
@@ -24,4 +24,6 @@ async def util_quote_preview(request: Request) -> JSONResponse:
             {"error": {"code": "unauthorized", "message": "로그인이 필요합니다."}},
             status_code=401,
         )
+    if request.headers.get("x-padiem-util-limits") == "quote":
+        return JSONResponse({"sender_hint_chars": await _manual_sender_cap(request)})
     return await claw_manual_intake_preview(request)

@@ -290,6 +290,8 @@ EXPECTED_RUNTIME_ROOT_IMPORTS = {
 EXPECTED_ROOT_SUBMODULE_IMPORTS = {
     ("packages/padiem-ai-core/tests/test_tier_limits.py", "pc_tool_limits"),
     ("packages/padiem-ai-core/tests/test_tier_limits.py", "tier_limits"),
+    ("apps/padiem-chat/tests/test_9099_util_quote_and_export_limits.py", "pc_tool_limits"),
+    ("apps/padiem-chat/tests/test_9099_util_quote_and_export_limits.py", "tier_limits"),
 }
 
 
