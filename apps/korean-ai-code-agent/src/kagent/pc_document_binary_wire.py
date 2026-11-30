@@ -22,7 +22,7 @@ from .document_selection_child import (
 
 MAGIC = b"PADIEM-PC-DOC/1\n"
 STREAM_MAGIC = b"PADIEM-PC-DOC/2\n"
-STREAM_BLOCK_BYTES = 1024 * 1024
+STREAM_BLOCK_BYTES = 1024 * 1024  # tier-limit-keep: 4 one temporary-file spool chunk, not a whole-source limit
 MAX_EXTRACT_LENGTH = 1_000_000
 MAX_EXTRACT_REPORT_BYTES = 6 * MAX_EXTRACT_LENGTH + 4096
 MAX_HEADER_BYTES = 4096
