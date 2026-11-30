@@ -251,6 +251,8 @@
 
   /* #7811 C2 pc-connect-flow(261125): 고정 딤·그림자·잉크·워시. 다른 화면 계열에서
      빌려 쓰지 않고 이 시트의 값만 자기 계열 토큰으로 둔다. */
+  /* #7811 token-family --claw-pc-enrollment-consent sha256=d6730e81cc0eccceda2d28aee7501a15460c53abdbe3f2c4bd631115220a04b8 */
+  --claw-pc-enrollment-consent-confirm-ink: #fff;
   /* #7811 token-family --pc-connect-flow sha256=2dece9f81baebbaeba0c48a998480ad9a4f950f7bd6c74f1989b811f820a6ac2 */
   --pc-connect-flow-backdrop: rgba(15, 16, 20, .44);
   --pc-connect-flow-close-wash: rgba(127, 127, 127, .14);
