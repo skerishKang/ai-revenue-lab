@@ -29,6 +29,112 @@ STATUS = {"static_support_vs_workspace_state_separated": True,
                "workspace_reason": "no_trusted_b62_workspace_state_projection"},
           ]}
 
+# WCAG helpers for the painted ring measurement: every card layer is
+# translucent in at least one theme, so the ratio is taken against the
+# composited fill, never against a raw computed colour.
+_PAINT_JS = r"""
+  // Painted colours are not always legacy rgb(): glass paints color-mix()
+  // values, which Chrome serialises as color(srgb r g b / a) with 0..1 parts.
+  const parse = (value) => {
+    const fn = String(value).match(/(rgba?|color)\(([^)]*)\)/i);
+    if (!fn) return null;
+    const body = fn[2].replace(/\//g, ' ');
+    const nums = (body.match(/[\d.]+%?/g) || []).map(
+      (v) => (v.endsWith('%') ? parseFloat(v) / 100 : parseFloat(v)));
+    if (nums.length < 3) return null;
+    const alpha = nums.length > 3 ? nums[3] : 1;
+    if (fn[1].toLowerCase() === 'color') {
+      return [nums[0] * 255, nums[1] * 255, nums[2] * 255, alpha];
+    }
+    return [nums[0], nums[1], nums[2], alpha];
+  };
+  const layers = (el) => {
+    const stack = [];
+    for (let node = el; node && node.nodeType === 1; node = node.parentElement) {
+      const layer = parse(getComputedStyle(node).backgroundColor);
+      if (layer && layer[3] > 0) stack.push(layer);
+    }
+    const canvas = parse(getComputedStyle(document.documentElement).backgroundColor);
+    if (canvas && canvas[3] > 0) stack.push(canvas);
+    return stack;
+  };
+  const over = (stack) => {
+    let base = [255, 255, 255];
+    for (let i = stack.length - 1; i >= 0; i -= 1) {
+      const layer = stack[i], alpha = layer[3];
+      base = [layer[0] * alpha + base[0] * (1 - alpha),
+              layer[1] * alpha + base[1] * (1 - alpha),
+              layer[2] * alpha + base[2] * (1 - alpha)];
+    }
+    return base;
+  };
+  const paint = (ink, surface) => [
+    ink[0] * ink[3] + surface[0] * (1 - ink[3]),
+    ink[1] * ink[3] + surface[1] * (1 - ink[3]),
+    ink[2] * ink[3] + surface[2] * (1 - ink[3])];
+  const lum = (c) => {
+    const f = (v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+    return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]);
+  };
+  const ratio = (foreground, background) => {
+    const a = lum(foreground), b = lum(background);
+    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  };
+"""
+
+# #8873 fix 2: the connected tile must paint the ink its own used color-scheme
+# selects — the theme success ink on dark, the reviewed standalone ink on light.
+# The AA ratios are pinned in test_8873_connector_connected_tile_success.py;
+# here the real browser proves the branch actually applies to the tile.
+CONNECTED_INK_SCRIPT = r"""() => {
+  const el = document.querySelector(
+    '#connectorsGrid [data-connector="google-drive"] .connector-tile-status');
+  const scheme = getComputedStyle(document.documentElement).colorScheme || 'light';
+  const token = scheme.indexOf('dark') >= 0
+    ? '--success' : '--standalone-connected-text';
+  const probe = document.createElement('span');
+  probe.style.color = 'var(' + token + ')';
+  el.parentElement.appendChild(probe);
+  const expected = getComputedStyle(probe).color;
+  probe.remove();
+  const ink = getComputedStyle(el).color;
+  return {
+    text: el.textContent, scheme: scheme, token: token, ink: ink,
+    expected: expected,
+    match: ink.replace(/\s+/g, '') === expected.replace(/\s+/g, ''),
+  };
+}"""
+
+# #8873 fix 1: the '다시 시도' pill's 1px inset ring. Every theme but glass
+# paints its own --line; glass paints a near-card --panel, so its white --line
+# would vanish and only the dark hairline token keeps the outline readable.
+PILL_RING_SCRIPT = "() => {" + _PAINT_JS + r"""
+  const el = document.querySelector(
+    '#connectorsGrid [data-connector="gmail"] .connector-tile-status');
+  const shadow = getComputedStyle(el).boxShadow;
+  const hit = shadow.match(/rgba?\([^)]*\)|color\([^)]*\)/i);
+  const fill = over(layers(el));
+  const probe = document.createElement('span');
+  probe.style.color = 'var(--line)';
+  el.parentElement.appendChild(probe);
+  const line = getComputedStyle(probe).color;
+  probe.remove();
+  if (!hit) return {ring: false, shadow: shadow, line: line,
+                    fill: fill.map((v) => Math.round(v))};
+  const ring = parse(hit[0]);
+  const ink = parse(getComputedStyle(el).color);
+  return {
+    ring: true,
+    shadow: shadow,
+    ringColor: hit[0],
+    line: line,
+    matchesLine: hit[0].replace(/\s+/g, '') === line.replace(/\s+/g, ''),
+    fill: fill.map((v) => Math.round(v)),
+    contrast: ratio(paint(ring, fill), fill),
+    inkContrast: ratio(paint(ink, fill), paint(ring, fill)),
+  };
+}"""
+
 
 @pytest.fixture(scope="module")
 def site():
@@ -104,7 +210,14 @@ def test_connectors_fix1_visual(browser, site, width, theme):
           };
         }""")
         assert "›" in visual["arrow"], (theme, width, visual)
-        assert "●" in visual["dot"], (theme, width, visual)
+        # #8873: the inactive "준비 중" state is a hollow ring, never a filled
+        # lamp that reads as on/active.
+        assert "○" in visual["dot"], (theme, width, visual)
+        assert "●" not in visual["dot"], (theme, width, visual)
+        # #8873: the connected ● and its text paint the branch ink their own
+        # used color-scheme selects, never the fixed light-theme ink on dark.
+        ink = page.evaluate(CONNECTED_INK_SCRIPT)
+        assert ink["match"], (theme, width, ink)
         if width == 1440:
             assert visual["navOverflow"] == "visible", (theme, visual)
             assert visual["fileVisible"], (theme, visual)
@@ -141,6 +254,19 @@ def test_connectors_fix1_visual(browser, site, width, theme):
         assert retry["shadow"] != "none", retry
         assert retry["radius"] == retry["headerRadius"], retry
         assert retry["height"] <= 20, retry
+        # #8873: every theme keeps its own hairline ring; glass must not paint
+        # its white --line over the near-card --panel, so it declares its own
+        # ring ink that stays visibly outlined (>= 2:1). The ring's rows sit
+        # inside the status text box, so it also has to stay clear of the
+        # body-text floor against that ink (>= 4.5:1).
+        ring = page.evaluate(PILL_RING_SCRIPT)
+        assert ring["ring"], (theme, width, ring)
+        assert ring["inkContrast"] >= 4.5, (theme, width, ring)
+        if theme == "padiem-glass":
+            assert not ring["matchesLine"], (theme, width, ring)
+            assert ring["contrast"] >= 2.0, (theme, width, ring)
+        else:
+            assert ring["matchesLine"], (theme, width, ring)
         if target:
             page.screenshot(path=str(out/f"연결-다시시도-{width}-{theme}.png"),
                             animations="disabled")
