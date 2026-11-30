@@ -55,6 +55,11 @@ class TierLimits:
     research_sources: int | None
     research_page_fetches: int | None
     evidence_snippet_chars: int | None
+
+    chat_search_results: int | None
+    chat_search_scan_rows: int | None
+    chat_recent_runs: int | None
+
     custom_model_chars: int | None = None
     custom_endpoint_chars: int | None = None
     attachment_count: int | None = None
@@ -64,6 +69,7 @@ class TierLimits:
     slot_status_seconds: float | None = None
     catalog_models: int | None = None
     preview_targets: int | None = None
+
 
 
 MEMBER_LIMITS = TierLimits(
@@ -92,6 +98,11 @@ MEMBER_LIMITS = TierLimits(
     research_sources=10,
     research_page_fetches=3,
     evidence_snippet_chars=2_000,
+
+    chat_search_results=20,
+    chat_search_scan_rows=2000,
+    chat_recent_runs=30,
+
     custom_model_chars=200,
     custom_endpoint_chars=2048,
     attachment_count=5,
@@ -101,6 +112,7 @@ MEMBER_LIMITS = TierLimits(
     preview_targets=20,
     model_ops_seconds=20.0,
     slot_status_seconds=10.0,
+
 )
 ADMIN_LIMITS = TierLimits(
     custom_answer_chars=None,
@@ -128,6 +140,9 @@ ADMIN_LIMITS = TierLimits(
     research_sources=None,
     research_page_fetches=None,
     evidence_snippet_chars=None,
+    chat_search_results=None,
+    chat_search_scan_rows=None,
+    chat_recent_runs=None,
 )
 
 
