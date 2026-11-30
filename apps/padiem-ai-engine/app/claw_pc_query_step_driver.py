@@ -349,11 +349,14 @@ def _pc_files_running(dispatch_id: str, path: str, tool_id: str,
     if isinstance(wait, dict) and wait.get("state") == "expired":
         # #25: an expired job was never handed to a PC. There is nothing to
         # resume, so the answer carries no resume block and says it plainly.
+        # #9124: a job whose turn ended before the PC woke up says that instead.
+        late = wait.get("code") == "skipped_turn_ended"
         return {
             "status": "failed",
             "job_id": dispatch_id,
-            "code": "pc_dispatch_expired",
-            "answer": ("실행되지 않음(만료): 이 작업은 PC에 전달되지 않았습니다. "
+            "code": "skipped_turn_ended" if late else "pc_dispatch_expired",
+            "answer": ("PC가 늦게 켜져서 이 작업은 하지 않았어요" if late else
+                       "실행되지 않음(만료): 이 작업은 PC에 전달되지 않았습니다. "
                        "다시 요청해 주세요."),
             "wait": wait,
         }
