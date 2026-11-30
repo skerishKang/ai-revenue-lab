@@ -116,6 +116,12 @@ def folder_sddl(user_sid: str) -> str:
     )
 
 
+def user_only_folder_sddl(user_sid: str) -> str:
+    """A per-user receipt folder with inheritance cut and no other account named."""
+    _require_sid(user_sid)
+    return f"O:{user_sid}D:PAI(A;OICI;FA;;;{user_sid})"
+
+
 def secret_sddl(user_sid: str) -> str:
     """The secret: SYSTEM and Administrators in full, this user reading, nobody else."""
     _require_sid(user_sid)

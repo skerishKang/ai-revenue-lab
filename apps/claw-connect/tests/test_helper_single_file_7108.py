@@ -56,6 +56,12 @@ def _pe_subsystem(path: Path) -> int:
 
 
 def _start_helper(exe: Path, secret_file: Path, device_id: str) -> subprocess.Popen:
+    local_app_data = secret_file.parent / "local-app-data"
+    local_app_data.mkdir(parents=True, exist_ok=True)
+    program_data = secret_file.parent / "program-data"
+    padiem = program_data / "Padiem"
+    padiem.mkdir(parents=True, exist_ok=True)
+    (padiem / "user-helper-jobs").write_text("blocked", encoding="utf-8")
     return subprocess.Popen(
         [
             str(exe),
@@ -65,7 +71,11 @@ def _start_helper(exe: Path, secret_file: Path, device_id: str) -> subprocess.Po
         ],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
-        env={**os.environ, "ProgramData": str(secret_file.parent / "program-data")},
+        env={
+            **os.environ,
+            "LOCALAPPDATA": str(local_app_data),
+            "ProgramData": str(program_data),
+        },
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
 
