@@ -25,8 +25,6 @@ TIERS = frozenset({"FREE", "PLUS", "PRO", "MAX"})
 ACTIONS = frozenset({"allow", "block", "inherit"})
 MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}\Z")
 SCOPE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\Z")
-MAX_CHANGES = 20
-MAX_RULES = 2048
 RECEIPT_TTL = timedelta(minutes=5)
 
 # #2505 (owner decision 2026-10-21): Chat and Claw are two screens of one AI
@@ -180,7 +178,7 @@ class ModelPolicySnapshot:
         _scope("workspace_id", self.workspace_id)
         if type(self.revision) is not int or self.revision < 0:
             raise _err("invalid_model_policy_revision")
-        if not isinstance(self.rules, tuple) or len(self.rules) > MAX_RULES:
+        if not isinstance(self.rules, tuple):
             raise _err("invalid_model_policy_rules")
         if any(not isinstance(row, ModelChange) or row.action == "inherit" for row in self.rules):
             raise _err("invalid_model_policy_rules")
@@ -246,7 +244,7 @@ def effective_model(
 
 
 def _check_changes(changes: tuple[ModelChange, ...], catalog: dict[str, CatalogModel]) -> None:
-    if not isinstance(changes, tuple) or not 1 <= len(changes) <= MAX_CHANGES:
+    if not isinstance(changes, tuple) or not changes:
         raise _err("invalid_model_policy_batch")
     if any(not isinstance(row, ModelChange) for row in changes):
         raise _err("invalid_model_policy_change")
@@ -327,7 +325,7 @@ class ModelAssignmentService:
                 changes: tuple[ModelChange, ...], catalog: dict[str, CatalogModel],
                 now: datetime) -> dict[str, Any]:
         store = self._ready()
-        if not isinstance(changes, tuple) or not 1 <= len(changes) <= MAX_CHANGES or any(
+        if not isinstance(changes, tuple) or not changes or any(
             not isinstance(row, ModelChange) for row in changes
         ):
             raise _err("invalid_model_policy_batch")
@@ -359,7 +357,7 @@ class ModelAssignmentService:
         changes = tuple(ModelChange(*k, after[k].action if k in after else "inherit")
                         for k in sorted(before.keys() | after.keys())
                         if before.get(k) != after.get(k))
-        if not changes or len(changes) > MAX_CHANGES:
+        if not changes:
             raise _err("model_policy_rollback_batch_unavailable")
         payload = {"version": 1, "operation": "rollback", "workspace": workspace_id,
                    "actor": grant.subject_id, "scope": "global",
@@ -389,7 +387,7 @@ class ModelAssignmentService:
         if type(data["revision"]) is not int or data["revision"] < 0 or not isinstance(data["nonce"], str) or not re.fullmatch(r"[a-f0-9]{32}", data["nonce"]):
             raise _err("model_policy_invalid_receipt")
         raw = data["changes"]
-        if not isinstance(raw, list) or not 1 <= len(raw) <= MAX_CHANGES:
+        if not isinstance(raw, list) or not raw:
             raise _err("model_policy_invalid_receipt")
         try:
             changes = tuple(ModelChange(**v) for v in raw if isinstance(v, dict) and set(v) == {"product", "tier", "model_id", "action"})
