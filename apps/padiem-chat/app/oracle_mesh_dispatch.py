@@ -285,6 +285,7 @@ async def dispatch_oracle_mesh_read_intent(
 
 async def _active_owner_link_node(
     request: Request, *, user_id: str | None, device_id: str | None,
+    require_owner_row: bool = False,
 ) -> str | None:
     """The owner's exact active link for this PC, or ``None``.
 
@@ -305,7 +306,8 @@ async def _active_owner_link_node(
         return None
     for link in links if isinstance(links, list) else []:
         if (isinstance(link, dict) and link.get("mesh_node_id") == device_id
-                and link.get("state") == "active"):
+                and link.get("state") == "active"
+                and (not require_owner_row or link.get("user_id") == user_id)):
             return device_id
     return None
 
@@ -313,8 +315,9 @@ async def _active_owner_link_node(
 async def _owner_command_target(
     request: Request, mesh_source: Any, *, account_ref: str | None,
     owner_id: str | None, device_id: str | None,
+    allow_user_pairing: bool = False,
 ) -> dict[str, Any] | None:
-    """Resolve the deployment command row for this owner, then pin an unpinned hit.
+    """Resolve the deployment command row, or the owner's USER-only pairing.
 
     The map rows in this deployment are keyed by the verified product user id,
     while the connector scope answers a different account-ref axis; the grant
@@ -331,6 +334,16 @@ async def _owner_command_target(
         if target is not None:
             break
     if target is None:
+        # #9214: a freshly paired member has no legacy deployment-map row.
+        # Permit the account-owned active pairing only on USER execution.
+        # SYSTEM and desktop dispatch retain the original map requirement.
+        if allow_user_pairing:
+            linked = await _active_owner_link_node(
+                request, user_id=owner_id, device_id=device_id,
+                require_owner_row=True,
+            )
+            if linked is not None:
+                return {"device_id": linked, "node_ref": linked}
         return None
     if target.get("device_id") is None:
         linked = await _active_owner_link_node(
@@ -476,6 +489,7 @@ async def dispatch_oracle_mesh_command_intent(
         target = await _owner_command_target(
             request, mesh_source, account_ref=account_ref,
             owner_id=uid, device_id=selected,
+            allow_user_pairing=user_mode,
         )
     if target is None:
         return _error(403, "oracle_mesh_command_unverified")
