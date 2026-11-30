@@ -20,10 +20,10 @@ class _Stacked:
         self._locks, self._open = locks, []
 
     def __enter__(self):
-        stack = ExitStack()
-        for lock in self._locks:
-            stack.enter_context(lock)
-        self._open.append(stack)
+        with ExitStack() as stack:
+            for lock in self._locks:
+                stack.enter_context(lock)
+            self._open.append(stack.pop_all())
         return self
 
     def __exit__(self, *exc):
@@ -34,6 +34,7 @@ def run_dispatch_command(executor, dispatch, *, renew_path, **options):
     if getattr(dispatch, "shell_detached", None) is not True:
         with _console(executor, dispatch.node_ref):
             return executor._command_port.run_command(**options)
+    from .local_agent_mesh_concurrency import detached_console_turn
     from .local_agent_meshcentral_detached import run_detached_shell
 
     def release_console():
@@ -50,7 +51,11 @@ def run_dispatch_command(executor, dispatch, *, renew_path, **options):
     return run_detached_shell(
         executor._command_port, node_ref=dispatch.node_ref, dispatch_id=carrier_id,
         nonce=dispatch.nonce, command=options["command"],
-        console_lock=_Stacked(executor._node_execution_lock(dispatch), _console(executor, dispatch.node_ref)),
+        console_lock=_Stacked(
+            detached_console_turn(dispatch.node_ref),
+            executor._node_execution_lock(dispatch),
+            _console(executor, dispatch.node_ref),
+        ),
         on_started=release_console,
         cancel_probe=options["cancel_probe"], phase_observer=options["phase_observer"],
         keep_dispatch_ids=tuple(dict.fromkeys((carrier_id, dispatch.dispatch_id, *executor.active_dispatch_ids()))),

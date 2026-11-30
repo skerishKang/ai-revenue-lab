@@ -26,6 +26,7 @@ class TierLimitsTests(unittest.TestCase):
                     (row.chat_search_query_chars, row.chat_search_query_prescreen_chars, row.chat_search_snippet_chars),
                     (80, 320, 120),
                 )
+                self.assertEqual(row.claw_handoff_trusted_request_chars, 32_000)
 
     def test_members_keep_the_item_master_values_and_admin_has_none_of_them(self):
         member = tier_limits.limits_for_admin(False)
