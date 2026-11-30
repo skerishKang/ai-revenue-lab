@@ -143,11 +143,12 @@ def _ensure_user_only_folder(directory):
             pass
     sddl = user_only_folder_sddl(user_sid)
     security.set_access(str(directory), sddl)
-    owner, protected, entries = descriptor_facts(security.describe(str(directory)))
-    if owner != user_sid:
+    expected_entries = descriptor_facts(security.canonical(sddl))[2]
+    if security.owner_sid(str(directory)) != user_sid:
         security.set_owner(str(directory), sddl)
-        owner, protected, entries = descriptor_facts(security.describe(str(directory)))
-    if owner != user_sid or not protected or any(account != user_sid for account, _mask, _flags in entries):
+    _, protected, entries = descriptor_facts(security.describe(str(directory)))
+    if (security.owner_sid(str(directory)) != user_sid
+            or not protected or entries != expected_entries):
         raise PermissionError("user helper jobs folder is not user-only")
 
 

@@ -85,12 +85,52 @@ def test_windows_added_ace_and_group_owner_are_replaced_before_acl_check(tmp_pat
             assert sddl.startswith(f"O:{user_sid}D:")
             state["owner"] = user_sid
 
+        def owner_sid(self, _path):
+            return state["owner"]
+
+        def canonical(self, sddl):
+            return sddl
+
         def describe(self, _path):
             return f"O:{state['owner']}D:PAI" + state["sddl"].split("D:PAI", 1)[1]
 
     monkeypatch.setattr(user_helper_provisioning, "WindowsSecurity", AddedAceSecurity)
     assert user_command_admission.production_admission() is not None
     assert calls == ["create", "replace", "owner"]
+
+
+def test_windows_sddl_local_administrator_alias_is_normalized(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    user_sid = "S-1-5-21-1-2-3-500"
+    state = {"sddl": ""}
+
+    class AliasedSecurity:
+        def current_user_sid(self):
+            return user_sid
+
+        def is_link(self, _path):
+            return False
+
+        def create_folder(self, _path, sddl):
+            state["sddl"] = self.canonical(sddl)
+
+        def set_access(self, _path, sddl):
+            state["sddl"] = self.canonical(sddl)
+
+        def canonical(self, sddl):
+            return sddl.replace(user_sid, "LA")
+
+        def owner_sid(self, _path):
+            return user_sid
+
+        def describe(self, _path):
+            return state["sddl"]
+
+        def set_owner(self, _path, _sddl):
+            pytest.fail("already-current numeric owner must not be reset")
+
+    monkeypatch.setattr(user_helper_provisioning, "WindowsSecurity", AliasedSecurity)
+    assert user_command_admission.production_admission() is not None
 
 
 def test_profile_admission_failure_returns_none(tmp_path, monkeypatch):
