@@ -16,6 +16,17 @@ ITEM_MASTER_SOURCE_COLUMNS_MEMBER = 64
 ITEM_MASTER_HEADER_SEARCH_ROWS_MEMBER = 12
 ITEM_MASTER_DUPLICATE_BLOCK_SIZE_MEMBER = 400
 
+#: Designer preview app (#9101). Each is a member row value kept as it was; the
+#: administrator row has no bound of ours. A model route or provider that cannot
+#: take a request or an answer reports that itself; it is not cut here.
+DESIGNER_MODEL_REQUEST_SECONDS_MEMBER = 120
+DESIGNER_GENERATED_HTML_CHARS_MEMBER = 200_000
+DESIGNER_GENERATED_CSS_CHARS_MEMBER = 120_000
+DESIGNER_GENERATED_JS_CHARS_MEMBER = 120_000
+DESIGNER_PROMPT_CHARS_MEMBER = 8_000
+DESIGNER_STATE_VALUE_CHARS_MEMBER = 4_000
+DESIGNER_STATE_VALUES_MEMBER = 200
+
 
 @dataclass(frozen=True)
 class TierLimits:
@@ -29,6 +40,13 @@ class TierLimits:
     item_master_source_columns: int | None
     item_master_header_search_rows: int | None
     item_master_duplicate_block_size: int | None
+    designer_model_request_seconds: int | None
+    designer_generated_html_chars: int | None
+    designer_generated_css_chars: int | None
+    designer_generated_js_chars: int | None
+    designer_prompt_chars: int | None
+    designer_state_value_chars: int | None
+    designer_state_values: int | None
 
 
 MEMBER_LIMITS = TierLimits(
@@ -42,6 +60,13 @@ MEMBER_LIMITS = TierLimits(
     item_master_source_columns=ITEM_MASTER_SOURCE_COLUMNS_MEMBER,
     item_master_header_search_rows=ITEM_MASTER_HEADER_SEARCH_ROWS_MEMBER,
     item_master_duplicate_block_size=ITEM_MASTER_DUPLICATE_BLOCK_SIZE_MEMBER,
+    designer_model_request_seconds=DESIGNER_MODEL_REQUEST_SECONDS_MEMBER,
+    designer_generated_html_chars=DESIGNER_GENERATED_HTML_CHARS_MEMBER,
+    designer_generated_css_chars=DESIGNER_GENERATED_CSS_CHARS_MEMBER,
+    designer_generated_js_chars=DESIGNER_GENERATED_JS_CHARS_MEMBER,
+    designer_prompt_chars=DESIGNER_PROMPT_CHARS_MEMBER,
+    designer_state_value_chars=DESIGNER_STATE_VALUE_CHARS_MEMBER,
+    designer_state_values=DESIGNER_STATE_VALUES_MEMBER,
 )
 ADMIN_LIMITS = TierLimits(
     custom_answer_chars=None,
@@ -54,6 +79,13 @@ ADMIN_LIMITS = TierLimits(
     item_master_source_columns=None,
     item_master_header_search_rows=None,
     item_master_duplicate_block_size=None,
+    designer_model_request_seconds=None,
+    designer_generated_html_chars=None,
+    designer_generated_css_chars=None,
+    designer_generated_js_chars=None,
+    designer_prompt_chars=None,
+    designer_state_value_chars=None,
+    designer_state_values=None,
 )
 
 

@@ -30,13 +30,11 @@ from .config import Settings
 from .contracts import (
     DESIGNER_TOOL_NAME,
     DESIGNER_TOOL_PARAMETERS,
-    MAX_GENERATED_CSS_CHARS,
-    MAX_GENERATED_HTML_CHARS,
-    MAX_GENERATED_JS_CHARS,
     DesignerError,
     GeneratedUi,
     ModelTurn,
 )
+from .limits import MEMBER_LIMITS, TierLimits, clip
 
 #: The B14 chat-completions path. The same path the shared Core client and
 #: the B62 product post to.
@@ -54,6 +52,9 @@ class ModelRequest:
     # made, so the round trip can be replayed to the model.
     history: tuple[Mapping[str, Any], ...] = ()
     interaction_state: Mapping[str, Any] | None = None
+    #: The caller's verified grade row. A member's request keeps the route's
+    #: time budget; the administrator row has none of ours.
+    limits: TierLimits = MEMBER_LIMITS
 
 
 def designer_tool_schema() -> dict[str, Any]:
@@ -168,12 +169,14 @@ def _tool_arguments(call: Mapping[str, Any]) -> dict[str, Any]:
     return {}
 
 
-def _clamp(value: object, limit: int) -> str:
+def _clamp(value: object, limit: int | None) -> str:
     text = "" if value is None else str(value)
-    return text[:limit]
+    return clip(text, limit)
 
 
-def ui_from_tool_arguments(arguments: Mapping[str, Any]) -> GeneratedUi:
+def ui_from_tool_arguments(
+    arguments: Mapping[str, Any], *, limits: TierLimits = MEMBER_LIMITS
+) -> GeneratedUi:
     """Build a generated UI from the tool call arguments.
 
     The upstream refuses a style block inside ``html``. That refusal is kept:
@@ -182,7 +185,7 @@ def ui_from_tool_arguments(arguments: Mapping[str, Any]) -> GeneratedUi:
     trusted.
     """
 
-    html = _clamp(arguments.get("html"), MAX_GENERATED_HTML_CHARS)
+    html = _clamp(arguments.get("html"), limits.designer_generated_html_chars)
     lowered = html.lower()
     if "<style" in lowered or "<script" in lowered:
         raise DesignerError(
@@ -192,8 +195,8 @@ def ui_from_tool_arguments(arguments: Mapping[str, Any]) -> GeneratedUi:
             "keeps those in the css and jsFunctions channels.",
         )
 
-    css = _clamp(arguments.get("css"), MAX_GENERATED_CSS_CHARS)
-    js_functions = _clamp(arguments.get("jsFunctions"), MAX_GENERATED_JS_CHARS)
+    css = _clamp(arguments.get("css"), limits.designer_generated_css_chars)
+    js_functions = _clamp(arguments.get("jsFunctions"), limits.designer_generated_js_chars)
     raw_expressions = arguments.get("jsExpressions") or []
     expressions: list[str] = []
     if isinstance(raw_expressions, Sequence) and not isinstance(raw_expressions, (str, bytes)):
@@ -273,11 +276,20 @@ class OpenAICompatibleRoute:
                 url=url,
                 headers=headers,
                 messages=attempt_messages,
+                timeout=self._timeout_for(request.limits),
             )
             if turn.tool_calls:
                 break
         assert turn is not None
         return turn
+
+    def _timeout_for(self, limits: TierLimits) -> float | None:
+        """The route's budget for a member; ``None`` (no clock of ours) for the
+        administrator row."""
+
+        if limits.designer_model_request_seconds is None:
+            return None
+        return self._settings.model_timeout_seconds
 
     async def _post(
         self,
@@ -285,6 +297,7 @@ class OpenAICompatibleRoute:
         url: str,
         headers: Mapping[str, str],
         messages: Sequence[Mapping[str, Any]],
+        timeout: float | None,
     ) -> ModelTurn:
         payload = {
             "model": self._settings.model_id,
@@ -298,7 +311,7 @@ class OpenAICompatibleRoute:
         }
 
         try:
-            async with httpx.AsyncClient(timeout=self._settings.model_timeout_seconds) as client:
+            async with httpx.AsyncClient(timeout=timeout) as client:
                 response = await client.post(url, json=payload, headers=dict(headers))
         except httpx.HTTPError as exc:
             raise DesignerError(
