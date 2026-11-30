@@ -10,6 +10,7 @@ from typing import Any, Callable
 from starlette.requests import Request
 from padiem_ai_core.pc_device_identity import is_pc_device_id
 from .pc_device_pairing_store import PcPairingError
+from .pairing_context_minute import count_outcome
 from .pairing_owner_connector_context import schedule_pairing_owner_context
 from .oracle_mesh_contract import (
     _MAX_PRESENCE_BODY_BYTES, _PRESENCE_BODY_KEYS,
@@ -219,6 +220,7 @@ async def _record_mesh_presence(
                 directory = await pairing.device_scope(device_id=reported)
             except Exception:
                 directory = None
+                count_outcome(request.app, "directory_error")
         if directory is not None:
             canonical = directory["device_id"]
             accounts = list(directory["account_refs"])
@@ -230,6 +232,7 @@ async def _record_mesh_presence(
                 except Exception:  # best-effort: the presence receipt below must still be recorded
                     logging.getLogger(__name__).warning("pairing_connector_context=schedule_failed")
         else:
+            count_outcome(request.app, "no_link")
             scope = source.device_scope(device_id=reported)
             if scope is None:
                 logging.getLogger(__name__).warning("oracle_mesh_presence=device_unmapped")
