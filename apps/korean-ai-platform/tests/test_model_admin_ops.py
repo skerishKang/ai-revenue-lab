@@ -454,6 +454,21 @@ def test_retire_then_restore_round_trips_the_effective_catalog(client):
     assert retired_id not in (effective.get("retired_models") or [])
 
 
+def test_verified_retirement_preserves_the_previous_512_entries(client):
+    from app.pilot.model_registry_file import write_overlay
+
+    retired = [f"fixture/retired-{i}" for i in range(512)]
+    write_overlay({"retired_models": retired})
+    target = read_registry()["models"][0]["id"]
+    payload = {"model_id": target, "retire": True}
+    assert post(client, MODEL_RETIRE, payload, proof=False).status_code == 401
+    assert target not in read_overlay()["retired_models"]
+
+    assert post(client, MODEL_RETIRE, payload).status_code == 200
+    assert len(read_overlay()["retired_models"]) == 513
+    assert set(read_registry()["retired_models"]) == {*retired, target}
+
+
 def test_retire_an_unknown_model_is_not_reported_as_success(client):
     response = post(client, MODEL_RETIRE, {"model_id": "example/nope"})
     assert response.status_code == 404

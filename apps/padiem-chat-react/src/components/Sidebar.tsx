@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocale } from "../i18n/LocaleProvider";
+import { useUiLimits } from "../lib/ui-limits";
 import type { Conversation, ProductMode } from "../data/types";
 
 interface SidebarProps {
@@ -92,6 +93,7 @@ export function Sidebar({
   onOpenLogin,
 }: SidebarProps) {
   const { t } = useLocale();
+  const uiLimits = useUiLimits();
   const [searchOpen, setSearchOpen] = useState(false);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -289,7 +291,7 @@ export function Sidebar({
               type="search"
               id="conversationSearchInput"
               className="conversation-search-input"
-              maxLength={80 /* # tier-limit-keep: 5 회원 검색어 입력 기본값 */}
+              maxLength={uiLimits.sidebar_search_chars ?? undefined}
               autoComplete="off"
               placeholder="대화 검색"
               aria-label="대화 검색어 입력"
