@@ -58,7 +58,7 @@ def _worker(stub, **secrets):
         ADAPTER_ROOT / "identity_authority_worker.py", "identity_worker_auth_state_bridge_test"
     )
     env = _env(CONTROL_PLANE_IDENTITY=_Namespace(stub), **secrets)
-    return module, module.Default(env=env)
+    return module, module.Default(None, env=env)
 
 
 def test_auth_state_identity_door_is_secret_bound_and_allowlisted():
@@ -169,6 +169,6 @@ def test_auth_state_doors_are_absent_without_their_secrets():
         response = _run(worker.fetch(_request(prefix + "unknown", b"{}", IDENTITY_SECRET)))
         assert response.status == 404 and response.body == "Not Found"
     assert stub.calls == []
-    unbound = module.Default(env=_env())
+    unbound = module.Default(None, env=_env())
     response = _run(unbound.fetch(_Request("https://identity.invalid/internal/rpc/unknown", body=b"{}")))
     assert response.status == 404 and response.body == "Not Found"
