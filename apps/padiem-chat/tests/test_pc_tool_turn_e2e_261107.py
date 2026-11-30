@@ -714,3 +714,45 @@ def test_member_pairing_alone_refuses_both_system_shell_entrypoints(
     assert result["status"] == "denied"
     assert result["deny_reason"] == "pc_shell_system_denied"
     assert history.queue == []
+
+
+def test_active_pairing_runs_user_shell_without_connector_subject(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A verified owner may dispatch USER work without a shadow owner scope."""
+    from app import chat_pc_drive, mcp_gateway_execution as execution
+    from app import oracle_mesh_dispatch
+
+    app, history, _ = _app(
+        monkeypatch, user_mode=True, complete_after=1, admin=False, managed=False,
+    )
+
+    class PairedOnly(_Pairing):
+        async def links_for_owner(self, *, user_id: str):
+            return ([{
+                "mesh_node_id": DEVICE, "user_id": OWNER,
+                "state": "active", "label": DISPLAY_NAME,
+            }] if user_id == OWNER else [])
+
+    class NoMap(_MeshSource):
+        def command_target(self, *, account_ref: str, device_id: str):
+            return None
+
+    async def missing_subject(*_args, **_kwargs):
+        raise RuntimeError("subject_unavailable")
+
+    app.state.pc_device_pairing_store = PairedOnly()
+    app.state.oracle_mesh_return_source = NoMap()
+    monkeypatch.setattr(execution, "_check_mesh_grant", chat_pc_drive._check_mesh_grant)
+    monkeypatch.setattr(oracle_mesh_dispatch, "mode_connector_read", missing_subject)
+
+    with TestClient(app) as client:
+        response = _call(
+            client, "pc_shell",
+            {"command": "whoami", "mode": "user", "wait_seconds": 1},
+        )
+    assert response.status_code == 200, response.text
+    result = response.json()["result"]["structuredContent"]
+    assert result["status"] in {"queued", "completed"}, result
+    assert len(history.queue) == 1
+    assert history.queue[0]["user_mode"] is True
