@@ -796,6 +796,9 @@
   /* #7811 C2 pc-file-exchange(261124): 공유 PC 파일 대화상자의 고정 팔레트.
      값은 치환 전 폴백 리터럴 그대로이고 :root에만 둔다 — 테마가 덮지 않는다.
      .94·.8·#fff는 값이 같은 기존 :root 토큰을 재사용했다. */
+  /* #7811 token-family --chat-pc-session sha256=9220a3e28fc7c3e3aa516c783d6586c794012fd2c1ba3e02016198a6fde51dd6 */
+  --chat-pc-session-focus-fallback: #58a6ff;
+  --chat-pc-session-output-wash: rgba(0, 0, 0, .15);
   /* #7811 token-family --pc-file-exchange sha256=23ccb2a58ae697bf297a97967c4c36bd10dcbbb1dc8d7c56ef488a333cf190e6 */
   --pc-file-exchange-overlay-dim: rgba(16, 34, 48, 0.42);
   --pc-file-exchange-shadow: 0 12px 40px rgba(20, 51, 73, 0.16);
