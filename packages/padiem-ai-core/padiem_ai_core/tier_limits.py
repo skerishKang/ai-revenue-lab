@@ -79,6 +79,7 @@ class TierLimits:
     slot_status_seconds: float | None = None
     catalog_models: int | None = None
     preview_targets: int | None = None
+    util_quote_sender_chars: int | None = None
     meeting_drive_audio_bytes: int | None = None
     meeting_drive_text_bytes: int | None = None
 
@@ -127,6 +128,7 @@ MEMBER_LIMITS = TierLimits(
     image_name_chars=120,
     catalog_models=256,
     preview_targets=20,
+    util_quote_sender_chars=120,
     model_ops_seconds=20.0,
     slot_status_seconds=10.0,
     meeting_drive_audio_bytes=180 * 1024 * 1024,
