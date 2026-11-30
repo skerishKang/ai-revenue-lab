@@ -180,3 +180,57 @@ def test_each_file_tool_description_points_at_the_folder_list():
             # Only pc_list answers the list; every other tool sends the caller
             # there first instead of suggesting an absolute path.
             assert "pc_list" in description
+
+
+def test_first_time_paired_member_can_use_pc_list_without_a_map_row(monkeypatch):
+    """Run the real MCP pc_list route, not only its independent grant helper."""
+    from app import chat_pc_drive
+    from app.chat_pc_drive import ChatPCDriveError
+
+    request, recorder = harness(monkeypatch)
+    monkeypatch.setattr(execution, "_check_mesh_grant", chat_pc_drive._check_mesh_grant)
+
+    class Paired:
+        active = True
+
+        async def links_for_owner(self, *, user_id):
+            return (
+                [{"mesh_node_id": DEVICE, "state": "active"}]
+                if self.active and user_id == UID else []
+            )
+
+    class NoMap:
+        configured = True
+        execution_mode = "mesh"
+
+        def command_target(self, **kwargs):
+            return None
+
+        def command_target_matches(self, **kwargs):
+            return []
+
+    class Identity:
+        async def resolve_connector_owner_scope(self, *, session_id):
+            assert session_id == "session_fixture"
+            return {"account_ref": "verified-account", "owner_subject_id": UID}
+
+    pair = Paired()
+    request.app.state.pc_device_pairing_store = pair
+    request.app.state.oracle_mesh_return_source = NoMap()
+    request.app.state.control_plane_identity_authority = Identity()
+
+    result = asyncio.run(execution.execute_mcp_pc_tool(
+        request, PRINCIPAL, "pc_list", {},
+    ))
+    assert result["status"] == "completed"
+    assert result["folders"] == ROOTS
+    assert recorder.calls == []
+
+    pair.active = False
+    import pytest
+    with pytest.raises(ChatPCDriveError) as caught:
+        asyncio.run(execution.execute_mcp_pc_tool(
+            request, PRINCIPAL, "pc_list", {},
+        ))
+    assert caught.value.code == "chat_pc_target_unavailable"
+    assert caught.value.cause == "mesh_command_target_not_found"
