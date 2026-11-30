@@ -510,6 +510,8 @@ class QueueForwardingHistoryStore:
     """
 
     _mesh_attempt_receipts = True
+    #: The queue keeps the end of a Chat turn's own dispatches and skips them after it.
+    _mesh_turn_bound = True
 
     def __init__(self, inner: Any, client: QueueStoreClient):
         if inner is None:

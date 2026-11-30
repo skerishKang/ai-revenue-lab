@@ -11,7 +11,9 @@ from typing import Any
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from .pc_dispatch_ttl import chat_pc_dispatch_ttl
-from .pc_dispatch_wait import dispatch_expired, pc_wait_block
+from .pc_dispatch_wait import (
+    SKIPPED_TURN_ENDED_ANSWER, dispatch_expired, pc_wait_block,
+)
 from .pc_share_timeout import share_command_prefix, share_roots_of
 from .claw_pc_read_command import pc_read_chunk_command, pc_read_length, pc_read_offset
 from .claw_pc_search_command import pc_search_mode, pc_search_query, pc_search_roots
@@ -210,7 +212,10 @@ async def _engine_pc_files_call(
             **({"operation": dispatch["job_operation"]} if isinstance(dispatch.get("job_operation"), dict) else {}),
             "wait": wait,
         }
-        if expired:
+        if expired and wait.get("code"):
+            result["code"] = wait["code"]
+            result["answer"] = SKIPPED_TURN_ENDED_ANSWER
+        elif expired:
             result["code"] = "pc_dispatch_expired"
             result["answer"] = ("실행되지 않음(만료): 이 작업은 PC에 전달되지 않았습니다. "
                                 "다시 요청해 주세요.")

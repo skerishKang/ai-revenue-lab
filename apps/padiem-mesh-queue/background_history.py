@@ -16,6 +16,7 @@ from app.history import (
 from app.history_constants import ORACLE_MESH_FAIR_ORDER_SQL, oracle_mesh_command_slot_sql
 
 from command_line import device_line, run_line
+from turn_end import TURN_NOT_ENDED_SQL, settle_turn_ended
 
 
 _COMMAND_SLOT_SQL = oracle_mesh_command_slot_sql(
@@ -117,9 +118,10 @@ class QueueHistoryStore(D1HistoryStore):
                 await self._discard_shell_input(row)
         return stopped
 
-    async def create_oracle_mesh_dispatch(self, *, background=False, job_operation=None, **arguments):
-        if type(background) is not bool:
-            raise HistoryError("background must be a boolean")
+    async def create_oracle_mesh_dispatch(self, *, background=False, job_operation=None,
+                                          turn_bound=False, **arguments):
+        if type(background) is not bool or type(turn_bound) is not bool:
+            raise HistoryError("background and turn_bound must be booleans")
         if background and arguments.get("kind", "read") not in {"read", "command"}:
             raise HistoryError("background requires a read or command dispatch")
         operation_json = _operation_json(job_operation)
@@ -169,8 +171,9 @@ class QueueHistoryStore(D1HistoryStore):
                     raise HistoryError("oracle mesh dispatch operation changed")
             await self.db.prepare(
                 "INSERT OR IGNORE INTO queue_background_dispatch"
-                "(dispatch_id, background, job_operation_json) VALUES (?,?,?)"
-            ).bind(row["dispatch_id"], int(background), operation_json).run()
+                "(dispatch_id, background, job_operation_json, turn_ends_at) VALUES (?,?,?,?)"
+            ).bind(row["dispatch_id"], int(background), operation_json,
+                   row.get("expires_at") if turn_bound else None).run()
             connection.execute("RELEASE SAVEPOINT queue_background_dispatch_create")
         except BaseException:
             connection.execute("ROLLBACK TO SAVEPOINT queue_background_dispatch_create")
@@ -205,6 +208,7 @@ class QueueHistoryStore(D1HistoryStore):
         # #7562: the same lease rule as Chat ??a row that changes the PC, or one
         # the owner stopped, is settled rather than handed out again.
         settled = await self.settle_unredeliverable_oracle_mesh_claims()
+        await settle_turn_ended(self)
         if self.shell_inputs is not None:
             try:
                 await self.shell_inputs.prune_abandoned(settled=settled > 0)
@@ -220,6 +224,7 @@ class QueueHistoryStore(D1HistoryStore):
             "FROM oracle_mesh_dispatch AS candidate "
             "WHERE state='pending' AND (nonce_sha256 IS NULL OR expires_at>?) "
             "AND (?=0 OR COALESCE(candidate.read_only, CASE WHEN candidate.kind='read' THEN 1 ELSE 0 END)=1) "
+            f"AND {TURN_NOT_ENDED_SQL} "
             f"AND {ORACLE_MESH_CLAIMABLE_SQL} "
             f"AND (SELECT COUNT(*) < ? AND {_COMMAND_SLOT_SQL} "
             "FROM oracle_mesh_dispatch AS active "
@@ -228,7 +233,7 @@ class QueueHistoryStore(D1HistoryStore):
             "AND (active.claimed_until IS NULL OR active.claimed_until>?) "
             "AND (active.node_ref=candidate.node_ref OR active.device_id=candidate.device_id)) "
             f"ORDER BY {ORACLE_MESH_FAIR_ORDER_SQL} LIMIT 1"
-        ).bind(now, int(short_only is True), now, MAX_ACTIVE_PER_DEVICE, now).first()
+        ).bind(now, int(short_only is True), now, now, MAX_ACTIVE_PER_DEVICE, now).first()
         return await self._background_projection(row)
 
     async def claim_oracle_mesh_dispatch(self, *, dispatch_id, nonce_sha256):
@@ -246,6 +251,7 @@ class QueueHistoryStore(D1HistoryStore):
             "max(1.0/86400.0, julianday(expires_at)-julianday(created_at))) "
             "ELSE expires_at END "
             "WHERE dispatch_id=? AND state='pending' AND (nonce_sha256 IS NULL OR expires_at>?) "
+            f"AND {TURN_NOT_ENDED_SQL} "
             f"AND {ORACLE_MESH_CLAIMABLE_SQL} "
             f"AND (SELECT COUNT(*) < ? AND {_COMMAND_SLOT_SQL} "
             "FROM oracle_mesh_dispatch AS active "
@@ -255,7 +261,7 @@ class QueueHistoryStore(D1HistoryStore):
             "AND (active.node_ref=candidate.node_ref OR active.device_id=candidate.device_id))"
         ).bind(
             nonce_sha256, _iso(moment + timedelta(seconds=ORACLE_MESH_CLAIM_LEASE_SECONDS)),
-            now, dispatch_id, now, now, MAX_ACTIVE_PER_DEVICE, now,
+            now, dispatch_id, now, now, now, MAX_ACTIVE_PER_DEVICE, now,
         ).run()
         if _changed_rows(written) != 1:
             return False
@@ -387,6 +393,7 @@ class QueueHistoryStore(D1HistoryStore):
         }
 
     async def get_oracle_mesh_dispatch_for_owner(self, *, user_id, dispatch_id):
+        await settle_turn_ended(self, dispatch_id=dispatch_id)
         row = await self._background_projection(
             await super().get_oracle_mesh_dispatch_for_owner(
                 user_id=user_id, dispatch_id=dispatch_id
