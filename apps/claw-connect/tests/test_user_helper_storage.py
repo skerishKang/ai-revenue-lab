@@ -40,6 +40,36 @@ def test_profile_jobs_folder_is_user_only(tmp_path, monkeypatch):
     assert {account for account, _mask, _flags in entries} == {owner}
 
 
+def test_windows_added_ace_is_replaced_before_acl_check(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    user_sid = "S-1-5-21-1-2-3-1000"
+    system_sid = "S-1-5-18"
+    state = {"sddl": ""}
+    calls = []
+
+    class AddedAceSecurity:
+        def current_user_sid(self):
+            return user_sid
+
+        def is_link(self, _path):
+            return False
+
+        def create_folder(self, _path, sddl):
+            calls.append("create")
+            state["sddl"] = sddl + f"(A;OICI;FA;;;{system_sid})"
+
+        def set_access(self, _path, sddl):
+            calls.append("replace")
+            state["sddl"] = sddl
+
+        def describe(self, _path):
+            return f"O:{user_sid}D:PAI" + state["sddl"].split("D:PAI", 1)[1]
+
+    monkeypatch.setattr(user_helper_provisioning, "WindowsSecurity", AddedAceSecurity)
+    assert user_command_admission.production_admission() is not None
+    assert calls == ["create", "replace"]
+
+
 def test_profile_admission_failure_returns_none(tmp_path, monkeypatch):
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
 

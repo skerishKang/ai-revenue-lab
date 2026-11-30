@@ -141,6 +141,7 @@ def _ensure_user_only_folder(directory):
             security.create_folder(str(directory), user_only_folder_sddl(user_sid))
         except FileExistsError:
             pass
+    security.set_access(str(directory), user_only_folder_sddl(user_sid))
     owner, protected, entries = descriptor_facts(security.describe(str(directory)))
     if owner != user_sid or not protected or any(account != user_sid for account, _mask, _flags in entries):
         raise PermissionError("user helper jobs folder is not user-only")
