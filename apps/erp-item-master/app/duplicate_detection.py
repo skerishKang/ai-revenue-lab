@@ -19,9 +19,10 @@ decisions:
 The two exact passes are dictionary passes, so they cost one lookup per row.
 The fuzzy pass compares names, so it is blocked: a record only meets another
 record when they share a block key, and a block that grows past
-``MAX_BLOCK_SIZE`` is skipped instead of being compared pairwise. Both
-properties are what keep the pass usable on a catalog of tens of thousands of
-rows, and both are reported rather than hidden: see
+``limits.item_master_duplicate_block_size`` is skipped instead of being compared
+pairwise (the administrator row has no such bound, so every block is compared).
+Both properties are what keep the pass usable on a catalog of tens of thousands
+of rows for a member, and both are reported rather than hidden: see
 ``DUPLICATE_FUZZY_SKIPPED_BLOCKS``.
 """
 
@@ -32,6 +33,8 @@ from dataclasses import dataclass, replace
 from decimal import Decimal
 from difflib import SequenceMatcher
 from typing import Mapping, Sequence
+
+from padiem_ai_core.tier_limits import MEMBER_LIMITS, TierLimits
 
 from .contracts import DuplicateKind, ItemRecord
 from .normalization import normalize_form_name
@@ -45,18 +48,21 @@ FUZZY_NAME_SIMILARITY_THRESHOLD = Decimal("0.92")
 BLOCK_PREFIX_CHARS = 4
 BLOCK_SUFFIX_CHARS = 4
 
-#: A block larger than this is skipped by the fuzzy pass. A block this large
-#: means the blocking key did not separate the records, so comparing them
-#: pairwise would cost more than it is worth.
-MAX_BLOCK_SIZE = 400
 
-#: The fuzzy pass is blocked on unit, on the digits the name carries and on
-#: the leading and trailing name characters.
-FUZZY_BLOCKING_NOTE = (
-    "FUZZY_BLOCKING=unit+digits+prefix4+suffix4;"
-    f"MAX_BLOCK_SIZE={MAX_BLOCK_SIZE};"
-    "a skipped block is reported, not silently ignored"
-)
+def fuzzy_blocking_note(limits: TierLimits = MEMBER_LIMITS) -> str:
+    """How the fuzzy pass is blocked, as the report states it.
+
+    It is blocked on unit, on the digits the name carries and on the leading and
+    trailing name characters. A member's block that grows past the row's bound
+    is skipped and reported; the administrator row compares every block.
+    """
+
+    bound = limits.item_master_duplicate_block_size
+    return (
+        "FUZZY_BLOCKING=unit+digits+prefix4+suffix4;"
+        f"MAX_BLOCK_SIZE={'none' if bound is None else bound};"
+        "a skipped block is reported, not silently ignored"
+    )
 
 #: Digit runs inside a normalized name.
 _DIGIT_RUN = re.compile(r"\d+")
@@ -84,16 +90,16 @@ class DuplicateFinding:
     detail: str
 
 
-def _name_key(record: ItemRecord) -> str:
-    return normalize_form_name(record.text("item_name"))
+def _name_key(record: ItemRecord, limits: TierLimits = MEMBER_LIMITS) -> str:
+    return normalize_form_name(record.text("item_name"), limits=limits)
 
 
-def _spec_key(record: ItemRecord) -> str:
-    return normalize_form_name(record.text("specification"))
+def _spec_key(record: ItemRecord, limits: TierLimits = MEMBER_LIMITS) -> str:
+    return normalize_form_name(record.text("specification"), limits=limits)
 
 
-def _unit_key(record: ItemRecord) -> str:
-    return normalize_form_name(record.text("unit"))
+def _unit_key(record: ItemRecord, limits: TierLimits = MEMBER_LIMITS) -> str:
+    return normalize_form_name(record.text("unit"), limits=limits)
 
 
 def _code_key(record: ItemRecord) -> str:
@@ -130,7 +136,9 @@ def _apply(
     return updated
 
 
-def _blocking_keys(record: ItemRecord) -> tuple[tuple[str, str], ...]:
+def _blocking_keys(
+    record: ItemRecord, limits: TierLimits = MEMBER_LIMITS
+) -> tuple[tuple[str, str], ...]:
     """The block keys one record belongs to.
 
     Four keys are used so that a near-duplicate is very likely to share one:
@@ -140,8 +148,8 @@ def _blocking_keys(record: ItemRecord) -> tuple[tuple[str, str], ...]:
     by the suffix block.
     """
 
-    unit = _unit_key(record)
-    name = _name_key(record)
+    unit = _unit_key(record, limits)
+    name = _name_key(record, limits)
     if not name:
         return ()
     keys: list[tuple[str, str]] = [
@@ -176,16 +184,23 @@ class DuplicateScan:
 
 def detect_duplicates(
     records: Sequence[ItemRecord],
+    *,
+    limits: TierLimits = MEMBER_LIMITS,
 ) -> tuple[tuple[DuplicateFinding, ...], list[ItemRecord]]:
     """Find duplicate groups and return the findings with updated records."""
 
-    scan = scan_duplicates(records)
+    scan = scan_duplicates(records, limits=limits)
     return scan.findings, list(scan.records)
 
 
-def scan_duplicates(records: Sequence[ItemRecord]) -> DuplicateScan:
+def scan_duplicates(
+    records: Sequence[ItemRecord],
+    *,
+    limits: TierLimits = MEMBER_LIMITS,
+) -> DuplicateScan:
     """Find duplicate groups and report what the scan could not resolve."""
 
+    block_bound = limits.item_master_duplicate_block_size
     findings: list[DuplicateFinding] = []
     assigned: dict[int, tuple[str, DuplicateKind, int, str]] = {}
     group_counter = 0
@@ -229,10 +244,10 @@ def scan_duplicates(records: Sequence[ItemRecord]) -> DuplicateScan:
     # 2. Same name, specification and unit.
     by_signature: dict[tuple[str, str, str], list[ItemRecord]] = {}
     for record in records:
-        name = _name_key(record)
+        name = _name_key(record, limits)
         if not name:
             continue
-        signature = (name, _spec_key(record), _unit_key(record))
+        signature = (name, _spec_key(record, limits), _unit_key(record, limits))
         by_signature.setdefault(signature, []).append(record)
     for signature, group in sorted(by_signature.items()):
         if len(group) < 2:
@@ -270,14 +285,14 @@ def scan_duplicates(records: Sequence[ItemRecord]) -> DuplicateScan:
     # 3. Fuzzy name inside the blocked blocks.
     blocks: dict[tuple[str, str], list[ItemRecord]] = {}
     for record in records:
-        for key in _blocking_keys(record):
+        for key in _blocking_keys(record, limits):
             blocks.setdefault(key, []).append(record)
 
     compared: set[tuple[int, int]] = set()
     for block_key, group in sorted(blocks.items()):
         if len(group) < 2:
             continue
-        if len(group) > MAX_BLOCK_SIZE:
+        if block_bound is not None and len(group) > block_bound:
             skipped_blocks += 1
             continue
         ordered = sorted(group, key=lambda item: item.source_row)
@@ -289,8 +304,8 @@ def scan_duplicates(records: Sequence[ItemRecord]) -> DuplicateScan:
                 compared.add(pair)
                 if left.source_row in assigned or right.source_row in assigned:
                     continue
-                left_name = _name_key(left)
-                right_name = _name_key(right)
+                left_name = _name_key(left, limits)
+                right_name = _name_key(right, limits)
                 if not _lengths_can_match(left_name, right_name):
                     continue
                 compared_pairs += 1
@@ -303,7 +318,7 @@ def scan_duplicates(records: Sequence[ItemRecord]) -> DuplicateScan:
                 )
                 detail = (
                     f"fuzzy_name_similarity:{score}"
-                    f"({_name_key(primary)}~{_name_key(duplicate)})"
+                    f"({_name_key(primary, limits)}~{_name_key(duplicate, limits)})"
                 )
                 assigned[primary.source_row] = (
                     group_id,

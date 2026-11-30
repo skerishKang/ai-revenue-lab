@@ -3,16 +3,19 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 import json
+import logging
 
 from padiem_ai_core.pc_chunk_result import valid_chunk_selectors
-from padiem_ai_core.pc_gateway import is_pc_shell_job_operation
+from padiem_ai_core.pc_gateway import PC_JOBS_RECENT_PAGE_SIZE, is_pc_shell_job_operation
 from padiem_ai_core.pc_action_verification import FILE_MUTATION_OPERATIONS, valid_mutation_job
 
 from app.history import (
     D1HistoryStore, HistoryError, ORACLE_MESH_CLAIM_LEASE_SECONDS,
     ORACLE_MESH_CLAIMABLE_SQL, _changed_rows, _iso, _now_iso,
 )
-from app.history_constants import oracle_mesh_command_slot_sql
+from app.history_constants import ORACLE_MESH_FAIR_ORDER_SQL, oracle_mesh_command_slot_sql
+
+from command_line import device_line
 
 
 _COMMAND_SLOT_SQL = oracle_mesh_command_slot_sql(
@@ -64,11 +67,55 @@ def _operation_json(operation):
     return json.dumps(operation, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
 
 
+_RECENT_COMMAND_COLUMNS = (
+    "SELECT d.dispatch_id, d.device_id, d.state, d.termination, d.exit_code, "
+    "d.result_sha256, d.result_bytes, d.created_at, d.expires_at, "
+    "CASE WHEN d.claimed_until IS NOT NULL AND d.claimed_until>? THEN 1 ELSE 0 END AS claimed, "
+    "CASE WHEN d.state='pending' AND d.nonce_sha256 IS NULL THEN 0 "
+    "WHEN d.expires_at<=? THEN 1 ELSE 0 END AS expired"
+)
+
+
 MAX_ACTIVE_PER_DEVICE = 8  # Half the default 16-worker pool.
 
 
 class QueueHistoryStore(D1HistoryStore):
     """Add a trusted execution-mode bit on the same SQLite transaction as staging."""
+
+    shell_inputs = None
+
+    async def _discard_shell_input(self, row):
+        if self.shell_inputs is not None and row is not None:
+            try:
+                await self.shell_inputs.discard_command(row["command_text"])
+            except OSError:
+                # The durable terminal row lets the poll cleanup retry later.
+                logging.getLogger(__name__).warning("pc_shell_input_cleanup=deferred")
+
+    async def finish_oracle_mesh_dispatch(
+        self, *, dispatch_id, outcome, receipt_ref=None, original_message_id=None,
+    ):
+        finished = await super().finish_oracle_mesh_dispatch(
+            dispatch_id=dispatch_id, outcome=outcome,
+            receipt_ref=receipt_ref, original_message_id=original_message_id,
+        )
+        if self.shell_inputs is not None:
+            row = await self.db.prepare(
+                "SELECT command_text FROM oracle_mesh_dispatch WHERE dispatch_id=? AND state IN ('done','failed')"
+            ).bind(dispatch_id).first()
+            await self._discard_shell_input(row)
+        return finished
+
+    async def cancel_oracle_mesh_dispatches_for_run(self, *, user_id, run_id):
+        stopped = await super().cancel_oracle_mesh_dispatches_for_run(user_id=user_id, run_id=run_id)
+        if self.shell_inputs is not None:
+            rows = await self.db.prepare(
+                "SELECT command_text FROM oracle_mesh_dispatch "
+                "WHERE user_id=? AND run_id=? AND termination='cancelled'"
+            ).bind(user_id, run_id).all()
+            for row in rows:
+                await self._discard_shell_input(row)
+        return stopped
 
     async def create_oracle_mesh_dispatch(self, *, background=False, job_operation=None, **arguments):
         if type(background) is not bool:
@@ -157,7 +204,12 @@ class QueueHistoryStore(D1HistoryStore):
         # is free. Read-only work and commands for other PCs can still run.
         # #7562: the same lease rule as Chat ??a row that changes the PC, or one
         # the owner stopped, is settled rather than handed out again.
-        await self.settle_unredeliverable_oracle_mesh_claims()
+        settled = await self.settle_unredeliverable_oracle_mesh_claims()
+        if self.shell_inputs is not None:
+            try:
+                await self.shell_inputs.prune_abandoned(settled=settled > 0)
+            except OSError:
+                logging.getLogger(__name__).warning("pc_shell_input_cleanup=deferred")
         now = _now_iso()
         row = await self.db.prepare(
             "SELECT dispatch_id, user_id, run_id, kind, command_text, command_id, tool_request_ref, "
@@ -175,7 +227,7 @@ class QueueHistoryStore(D1HistoryStore):
             "AND active.nonce_sha256 IS NOT NULL "
             "AND (active.claimed_until IS NULL OR active.claimed_until>?) "
             "AND (active.node_ref=candidate.node_ref OR active.device_id=candidate.device_id)) "
-            "ORDER BY CASE WHEN COALESCE(candidate.read_only, CASE WHEN candidate.kind='read' THEN 1 ELSE 0 END)=1 THEN 0 ELSE 1 END, candidate.created_at ASC LIMIT 1"
+            f"ORDER BY {ORACLE_MESH_FAIR_ORDER_SQL} LIMIT 1"
         ).bind(now, int(short_only is True), now, MAX_ACTIVE_PER_DEVICE, now).first()
         return await self._background_projection(row)
 
@@ -205,7 +257,27 @@ class QueueHistoryStore(D1HistoryStore):
             nonce_sha256, _iso(moment + timedelta(seconds=ORACLE_MESH_CLAIM_LEASE_SECONDS)),
             now, dispatch_id, now, now, MAX_ACTIVE_PER_DEVICE, now,
         ).run()
-        return _changed_rows(written) == 1
+        if _changed_rows(written) != 1:
+            return False
+        await self._note_first_claim(dispatch_id, now)
+        return True
+
+    async def _note_first_claim(self, dispatch_id, instant):
+        """Keep the first claim's instant: the start of the run, apart from the wait in line.
+
+        Information only. A claim never fails because this note could not be written.
+        """
+        try:
+            await self.db.prepare(
+                "UPDATE queue_background_dispatch SET claimed_at=? "
+                "WHERE dispatch_id=? AND claimed_at IS NULL"
+            ).bind(instant, dispatch_id).run()
+        except Exception:
+            logging.getLogger(__name__).warning("queue_claimed_at=deferred")
+
+    async def oracle_mesh_device_line(self, *, user_id, device_id, dispatch_id=None):
+        """One owner's command line on one PC, for status reads (SELECT only)."""
+        return await device_line(self, user_id=user_id, device_id=device_id, dispatch_id=dispatch_id)
 
     async def renew_oracle_mesh_claim(self, *, dispatch_id, nonce_sha256, console_released=False):
         if console_released is True:
@@ -238,31 +310,17 @@ class QueueHistoryStore(D1HistoryStore):
             return None
         return await self._background_projection({**row, **target}, include_operation=True)
 
-    async def list_recent_pc_command_dispatches(self, *, user_id, device_id, limit):
-        """#40 ??the owner's newest command rows on one PC, to find a job id the app never returned.
-
-        Read-only. No output, command text or nonce is selected; the Chat side
-        keeps only the rows its own MCP token started.
-        """
+    def _recent_command_args(self, user_id, device_id, limit):
         if not isinstance(user_id, str) or not user_id:
             raise HistoryError("user_id is required")
         if not isinstance(device_id, str) or not device_id:
             raise HistoryError("device_id is required")
-        # 200? ??踰덉쓽 D1 ?쎄린 ?ш린 蹂댄샇?낅땲???쒗뭹 ?곹븳???꾨떃?덈떎).
-        # 愿由ъ옄 紐⑸줉 ?붿껌? Chat???뚯썝 ?곹븳 ?놁씠 洹몃?濡??섍린誘濡?50蹂대떎 ?볧옓?덈떎.
-        if type(limit) is not int or not 1 <= limit <= 200:
-            raise HistoryError("limit must be an integer from 1 to 200")
-        now = _now_iso()
-        rows = await self.db.prepare(
-            "SELECT dispatch_id, device_id, state, termination, exit_code, result_sha256, result_bytes, "
-            "created_at, expires_at, "
-            "CASE WHEN claimed_until IS NOT NULL AND claimed_until>? THEN 1 ELSE 0 END AS claimed, "
-            "CASE WHEN state='pending' AND nonce_sha256 IS NULL THEN 0 "
-            "WHEN expires_at<=? THEN 1 ELSE 0 END AS expired "
-            "FROM oracle_mesh_dispatch WHERE user_id=? AND device_id=? AND kind='command' "
-            "ORDER BY created_at DESC, dispatch_id DESC LIMIT ?"
-        ).bind(now, now, user_id, device_id, limit).all()
-        return [{
+        if type(limit) is not int or not 1 <= limit <= PC_JOBS_RECENT_PAGE_SIZE:
+            raise HistoryError("invalid recent job page size")
+
+    @staticmethod
+    def _recent_command_row(row):
+        return {
             "dispatch_id": row["dispatch_id"],
             "device_id": row["device_id"],
             "state": row["state"],
@@ -274,7 +332,38 @@ class QueueHistoryStore(D1HistoryStore):
             "expired": bool(row["expired"]),
             "created_at": row["created_at"],
             "expires_at": row["expires_at"],
-        } for row in rows]
+        }
+
+    async def list_recent_pc_command_dispatches(self, *, user_id, device_id, limit):
+        """The unchanged single-page member and legacy RPC."""
+        self._recent_command_args(user_id, device_id, limit)
+        now = _now_iso()
+        rows = await self.db.prepare(
+            _RECENT_COMMAND_COLUMNS + " FROM oracle_mesh_dispatch AS d "
+            "WHERE d.user_id=? AND d.device_id=? AND d.kind='command' "
+            "ORDER BY d.created_at DESC, d.dispatch_id DESC LIMIT ?"
+        ).bind(now, now, user_id, device_id, limit).all()
+        return [self._recent_command_row(row) for row in rows]
+
+    async def page_recent_pc_command_dispatches(self, *, user_id, device_id, limit, before=None):
+        """Page by durable admission order on this owner and device."""
+        self._recent_command_args(user_id, device_id, limit)
+        if before is not None and (type(before) is not int or not 1 <= before <= (1 << 63) - 1):
+            raise HistoryError("invalid recent job cursor")
+        now = _now_iso()
+        boundary = "" if before is None else " AND a.admission_id<?"
+        values = () if before is None else (before,)
+        rows = await self.db.prepare(
+            _RECENT_COMMAND_COLUMNS + ", a.admission_id FROM queue_command_admission AS a "
+            "JOIN oracle_mesh_dispatch AS d ON d.dispatch_id=a.dispatch_id "
+            "WHERE d.user_id=? AND d.device_id=? AND d.kind='command'"
+            + boundary + " ORDER BY a.admission_id DESC LIMIT ?"
+        ).bind(now, now, user_id, device_id, *values, limit + 1).all()
+        return {
+            "rows": [{**self._recent_command_row(row), "admission_id": row["admission_id"]}
+                     for row in rows[:limit]],
+            "has_more": len(rows) > limit,
+        }
 
     async def get_oracle_mesh_dispatch_for_owner(self, *, user_id, dispatch_id):
         row = await self._background_projection(

@@ -1,17 +1,15 @@
 /* Public legal pages (개인정보처리방침 · 이용약관) — standalone, no login.
- * Same palette values as the app's accepted tokens (styles.css :root):
- * bg #f8f8fb, panel #ffffff, text #19191d, muted #6f7079, line #e3e3e9,
- * accent #6557e8, accent-strong #5546d6. This layer exists because the base
- * stylesheet is byte-pinned by the style contract. */
+ * legal-theme.js selects one of Chat's five themes before this sheet loads.
+ * Only document-scoped colors map to the shared semantic palette. */
 :root {
-  --legal-bg: #f8f8fb;
-  --legal-panel: #ffffff;
-  --legal-text: #19191d;
-  --legal-muted: #6f7079;
-  /* #7187 R3 2차: the shared hairline value lives in padiem-tokens.css. */
+  /* Own document colors; resolve only against the shared five-theme palette. */
+  --legal-bg: var(--bg);
+  --legal-panel: var(--panel);
+  --legal-text: var(--text);
+  --legal-muted: color-mix(in srgb, var(--text) 70%, var(--muted) 30%);
   --legal-line: var(--line);
-  --legal-accent: #6557e8;
-  --legal-accent-strong: #5546d6;
+  --legal-accent: color-mix(in srgb, var(--text) 80%, var(--accent) 20%);
+  --legal-accent-strong: color-mix(in srgb, var(--text) 80%, var(--accent-strong) 20%);
 }
 body.legal-page {
   margin: 0;
@@ -60,13 +58,13 @@ body.legal-page {
   font-size: 13px;
 }
 .legal-owner-check {
-  background: #fff8e6;
-  border: 1px solid #ecd9a0;
+  background: color-mix(in srgb, var(--panel) 88%, var(--accent) 12%);
+  border: 1px solid var(--line);
   border-radius: var(--radius-xs);
   padding: 2px 8px;
   font-size: 13px;
   font-weight: 700;
-  color: #7a5b00;
+  color: var(--text);
 }
 .legal-links {
   margin-top: 28px;

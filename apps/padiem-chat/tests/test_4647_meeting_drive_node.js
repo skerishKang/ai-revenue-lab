@@ -66,3 +66,110 @@ test("invalid resumable session or fake Google completion never reports success"
     ? jsonResponse(started(blob)) : jsonResponse({ ok: true });
   await assert.rejects(drive.upload(blob, { fetch: fake }), error => error.code === "invalid_drive_receipt");
 });
+
+test("over-180MiB authorized upload proceeds to final Drive receipt, never through Chat", async () => {
+  // Virtual file accurately exposes all chunk byte counts; the authorized
+  // Google endpoint is simulated, not claimed to be a live Drive write.
+  const total = 181 * 1024 * 1024;
+  const blob = { size: total, type: "audio/webm",
+    slice: (start, end) => ({ size: end - start }) };
+  let offset = 0;
+  let sessionCalls = 0;
+  let chunkCalls = 0;
+  const fetch = async (url, opts) => {
+    if (url === drive.SESSION_PATH) {
+      sessionCalls++;
+      assert.deepEqual(JSON.parse(opts.body), { mime_type: "audio/webm", byte_size: total });
+      return jsonResponse(started(blob));
+    }
+    assert.equal(url, goodSession);
+    const parsed = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(opts.headers["Content-Range"]);
+    assert.ok(parsed);
+    const start = Number(parsed[1]), end = Number(parsed[2]) + 1;
+    assert.equal(start, offset);
+    assert.equal(Number(parsed[3]), total);
+    assert.equal(opts.body.size, end - start);
+    chunkCalls++;
+    offset = end;
+    return offset < total
+      ? jsonResponse({}, 308, { Range: "bytes=0-" + (offset - 1) })
+      : jsonResponse({ id: "1B2C3D4E5F6G7H8I" }, 201);
+  };
+  const result = await drive.upload(blob, { fetch });
+  assert.equal(result.fileId, "1B2C3D4E5F6G7H8I");
+  assert.equal(offset, total);
+  assert.equal(sessionCalls, 1);
+  assert.ok(chunkCalls > 45);
+});
+
+test("member size rejection returns real server cap without any provider PUT", async () => {
+  const blob = { size: 181 * 1024 * 1024, type: "audio/webm",
+    slice: (start, end) => ({ size: end - start }) };
+  let calls = 0;
+  const fetch = async (url) => {
+    calls++;
+    assert.equal(url, drive.SESSION_PATH);
+    return jsonResponse({ ok: false, error: {
+      code: "meeting_upload_invalid_media", max_bytes: 180 * 1024 * 1024 } }, 400);
+  };
+  await assert.rejects(drive.upload(blob, { fetch }), error =>
+    error.code === "upload_too_large" && error.maxBytes === 180 * 1024 * 1024);
+  assert.equal(calls, 1);
+});
+
+test("181 MiB file-backed upload reaches persisted final byte and matches SHA-256", async () => {
+  const fs = require("node:fs");
+  const os = require("node:os");
+  const path = require("node:path");
+  const crypto = require("node:crypto");
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "padiem-9099-upload-"));
+  const source = path.join(folder, "original.webm");
+  const destination = path.join(folder, "provider-stored.webm");
+  const total = 181 * 1024 * 1024 + 13;
+  let writer;
+  try {
+    const fd = fs.openSync(source, "w");
+    try {
+      fs.ftruncateSync(fd, total);
+      fs.writeSync(fd, Buffer.from("begin"), 0, 5, 0);
+      fs.writeSync(fd, Buffer.from("middle"), 0, 6, 90 * 1024 * 1024);
+      fs.writeSync(fd, Buffer.from("END!"), 0, 4, total - 4);
+    } finally { fs.closeSync(fd); }
+    const blob = await fs.openAsBlob(source, { type: "audio/webm" });
+    writer = fs.openSync(destination, "w");
+    let offset = 0;
+    const fetch = async (url, options) => {
+      if (url === drive.SESSION_PATH) {
+        assert.deepEqual(JSON.parse(options.body),
+          { mime_type: "audio/webm", byte_size: total });
+        return jsonResponse(started(blob));
+      }
+      assert.equal(url, goodSession);
+      const bytes = Buffer.from(await options.body.arrayBuffer());
+      assert.ok(bytes.length <= 4 * 1024 * 1024);
+      const match = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(options.headers["Content-Range"]);
+      assert.ok(match);
+      assert.equal(Number(match[1]), offset);
+      assert.equal(Number(match[3]), total);
+      assert.equal(bytes.length, Number(match[2]) - offset + 1);
+      fs.writeSync(writer, bytes, 0, bytes.length, offset);
+      offset += bytes.length;
+      return offset < total
+        ? jsonResponse({}, 308, { Range: "bytes=0-" + (offset - 1) })
+        : jsonResponse({ id: "1B2C3D4E5F6G7H8I" }, 201);
+    };
+    const receipt = await drive.upload(blob, { fetch });
+    assert.equal(receipt.fileId, "1B2C3D4E5F6G7H8I");
+    fs.closeSync(writer); writer = null;
+    assert.equal(fs.statSync(destination).size, total);
+    const digest = async (file) => {
+      const hash = crypto.createHash("sha256");
+      for await (const block of fs.createReadStream(file)) hash.update(block);
+      return hash.digest("hex");
+    };
+    assert.equal(await digest(destination), await digest(source));
+  } finally {
+    if (writer !== null && writer !== undefined) fs.closeSync(writer);
+    fs.rmSync(folder, { recursive: true, force: true, maxRetries: 6, retryDelay: 100 });
+  }
+});

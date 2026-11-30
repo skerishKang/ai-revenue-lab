@@ -274,14 +274,17 @@ def chromium():
     pytest.skip("A local Chromium binary is required for the mask integration test")
 
 
-@pytest.mark.parametrize("supported", [True, False])
-def test_actual_mask_and_no_multiline_fallback_transformation(tmp_path, supported):
+@pytest.mark.parametrize(("supported", "lose_response"), [(True, False), (False, False), (True, True)])
+def test_actual_mask_and_no_multiline_fallback_transformation(tmp_path, supported, lose_response):
     setup = """
 window.PadiemAuthSession = {get: () => ({authenticated: true, ownerKey: 'fixture'})};
 window.PadiemChatConversationState = {getConversationId: () => 'fixture-conversation'};
 window.__padiemLocale = {text: (key) => key};
-let calls = [], resolveRequest;
-window.fetch = (url, options) => { calls.push({url, options}); return new Promise((resolve) => {resolveRequest = resolve;}); };
+let calls = [], resolveRequest, rejectRequest;
+window.fetch = (url, options) => {
+  calls.push({url, options});
+  return new Promise((resolve, reject) => {resolveRequest = resolve; rejectRequest = reject;});
+};
 """
     if not supported:
         setup += "Object.defineProperty(CSS, 'supports', {value: () => false});\n"
@@ -327,8 +330,17 @@ document.addEventListener('DOMContentLoaded', async () => {
       check(!root.outerHTML.includes(raw) && !root.textContent.includes(raw));
       root.querySelector('[data-session-label="send-secret"]').click();
       check(field.value === ''); check(calls.length === 1);
-      check(JSON.parse(calls[0].options.body).text === raw);
-      check(JSON.parse(calls[0].options.body).secret === true);
+      const input = JSON.parse(calls[0].options.body);
+      check(input.text === raw && input.secret === true);
+      check(typeof input.retry_key === 'string' && input.retry_key.length > 0);
+      if (__LOSE_RESPONSE__) {
+        rejectRequest(new TypeError('simulated lost response'));
+        await new Promise(resolve => setTimeout(resolve, 0));
+        check(calls.length === 2);
+        const lookup = JSON.parse(calls[1].options.body);
+        check(lookup.retry_key === input.retry_key && lookup.job_id === job);
+        check(lookup.op === 'input' && !('text' in lookup) && !('secret' in lookup));
+      }
       resolveRequest({ok:true,status:200,json:async()=>({conversation_id:'fixture-conversation',
         decision_status:'pc_session_confirm',pc_session:{job_id:job,status:'waiting_approval',confirmation_required:true}})});
       await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
@@ -345,7 +357,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     report({ok:true,supported});
   } catch (_) { report({ok:false}); }
 });
-""".replace("__SUPPORTED__", json.dumps(supported))
+""".replace("__SUPPORTED__", json.dumps(supported)).replace("__LOSE_RESPONSE__", json.dumps(lose_response))
     fixture = tmp_path / "session.html"
     fixture.write_text('<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="'
                        + FIXTURE_BASE_PLACEHOLDER + '/chat-pc-session.css">'

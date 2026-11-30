@@ -111,6 +111,7 @@ QUEUE_MIGRATIONS = (
     # #7147/#7153 follow-up: the managed (contract) mark the pairing store
     # reads and writes through the queue path.
     "103_pc_managed_links.sql",
+    "144_oracle_mesh_result_attempts.sql",
 )
 
 QUEUE_TABLES = (
@@ -124,6 +125,7 @@ QUEUE_TABLES = (
     "pc_helper_rollout",
     "pc_helper_rollout_outcomes",
     "pc_helper_registration",
+    "oracle_mesh_result_attempts",
 )
 
 #: The ledger itself, plus the columns the queue's own SQL reads. A database that lacks any
@@ -138,6 +140,10 @@ REQUIRED_COLUMNS = {
         "exit_code",
         "tool_call_ref",
         "claimed_until",
+    ),
+    "oracle_mesh_result_attempts": (
+        "dispatch_id", "nonce_sha256", "receipt_kind", "user_id", "node_ref", "device_id",
+        "fingerprint", "receipt_ref", "disposition", "original_message_id", "finished_at",
     ),
     "mesh_device_presence": (
         "device_id", "connected", "received_at", "source", "last_connected_at",
@@ -325,6 +331,40 @@ def _ensure_background_metadata(connection) -> None:
             "INTEGER NOT NULL DEFAULT 0 CHECK(console_released IN (0,1))"
         )
         _settle(connection)
+    if "claimed_at" not in columns:
+        # The first claim's instant, for the line view; NULL for rows claimed before it existed.
+        connection.execute("ALTER TABLE queue_background_dispatch ADD COLUMN claimed_at TEXT")
+        _settle(connection)
+
+
+def _ensure_command_admission_order(connection) -> None:
+    # An AUTOINCREMENT key is never reused after an account or dispatch is
+    # deleted. Older jobs keep the order the legacy recent list used.
+    table = "queue_command_admission"
+    connection.execute("SAVEPOINT queue_command_admission_schema")
+    try:
+        if table not in _table_names(connection):
+            connection.execute(
+                "CREATE TABLE queue_command_admission ("
+                "admission_id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                "dispatch_id TEXT NOT NULL UNIQUE "
+                "REFERENCES oracle_mesh_dispatch(dispatch_id) ON DELETE CASCADE)"
+            )
+            connection.execute(
+                "INSERT INTO queue_command_admission(dispatch_id) "
+                "SELECT dispatch_id FROM oracle_mesh_dispatch WHERE kind='command' "
+                "ORDER BY created_at ASC, dispatch_id ASC"
+            )
+        connection.execute(
+            "CREATE TRIGGER IF NOT EXISTS queue_record_command_admission "
+            "AFTER INSERT ON oracle_mesh_dispatch WHEN NEW.kind='command' BEGIN "
+            "INSERT INTO queue_command_admission(dispatch_id) VALUES (NEW.dispatch_id); END"
+        )
+    except BaseException:
+        connection.execute("ROLLBACK TO SAVEPOINT queue_command_admission_schema")
+        connection.execute("RELEASE SAVEPOINT queue_command_admission_schema")
+        raise
+    connection.execute("RELEASE SAVEPOINT queue_command_admission_schema")
 
 
 def apply(connection, *, migrations: tuple[str, ...] = QUEUE_MIGRATIONS) -> None:
@@ -387,6 +427,7 @@ def apply(connection, *, migrations: tuple[str, ...] = QUEUE_MIGRATIONS) -> None
 
     _ensure_background_metadata(connection)
     _require_shape(connection)
+    _ensure_command_admission_order(connection)
 
 
 def open_queue(path: str):

@@ -6,12 +6,14 @@
 """
 from __future__ import annotations
 
+from padiem_ai_core.tier_limits import MEMBER_LIMITS
+
 # #4471 conversation search bounds: query text, result rows, and how many
 # message rows a single search may scan. These cap cost; they never truncate
 # a stored conversation.
 MAX_CONVERSATION_SEARCH_QUERY_CHARS = 80
-MAX_CONVERSATION_SEARCH_RESULTS = 20
-MAX_CONVERSATION_SEARCH_SCAN_ROWS = 2000
+MAX_CONVERSATION_SEARCH_RESULTS = MEMBER_LIMITS.chat_search_results
+MAX_CONVERSATION_SEARCH_SCAN_ROWS = MEMBER_LIMITS.chat_search_scan_rows
 MAX_CONVERSATION_SEARCH_SNIPPET_CHARS = 120
 
 

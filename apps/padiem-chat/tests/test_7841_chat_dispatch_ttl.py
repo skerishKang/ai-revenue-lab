@@ -50,10 +50,13 @@ def test_an_unscoped_caller_keeps_the_existing_ten_minute_ttl():
     assert dispatch_ttl_seconds({"updated_at": _iso(datetime.now(timezone.utc))}) is None
 
 
-def test_a_chat_turn_shortens_the_ttl_to_its_remaining_answer_budget():
+@pytest.mark.parametrize("now", [None, 1_764_417_600.1239998], ids=["clock", "millisecond-boundary"])
+def test_a_chat_turn_shortens_the_ttl_to_its_remaining_answer_budget(now):
     from app.orchestration_routes import ANSWER_BUDGET_MARGIN_MS, DEFAULT_ANSWER_BUDGET_MS
 
-    now = time.time()
+    # The boundary case used to persist the past timestamp one fraction of
+    # a microsecond ahead, turning ceil(47) into ceil(47.000000238...).
+    now = time.time() if now is None else now
     run_row = {"updated_at": _iso(datetime.fromtimestamp(now - 10, tz=timezone.utc))}
     expected = (
         DEFAULT_ANSWER_BUDGET_MS / 1000.0

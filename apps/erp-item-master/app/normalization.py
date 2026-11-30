@@ -11,6 +11,8 @@ import re
 import unicodedata
 from decimal import Decimal, InvalidOperation
 
+from padiem_ai_core.tier_limits import MEMBER_LIMITS, TierLimits
+
 from .contracts import FieldOrigin, FieldValue
 
 #: Zero-width and other invisible characters that carry no meaning in a name.
@@ -28,12 +30,11 @@ _GROUPING = re.compile(r"(?<=\d),(?=\d{3}(\D|$))")
 #: A leading zero-padded or prefixed sign that Excel would read as a formula.
 _FORMULA_PREFIX = ("=", "+", "-", "@")
 
-#: Longest accepted price text. A longer token is treated as unparsable text.
-MAX_PRICE_CHARS = 40
-#: Longest accepted free-text field.
-MAX_TEXT_CHARS = 500
-#: Longest accepted item code.
-MAX_CODE_CHARS = 64
+
+def _clip(text: str, bound: int | None) -> str:
+    """Cut to a member bound; the administrator row has none (``None``)."""
+
+    return text if bound is None else text[:bound]
 
 
 def _fold_fullwidth_ascii(text: str) -> str:
@@ -49,8 +50,12 @@ def _fold_fullwidth_ascii(text: str) -> str:
     )
 
 
-def normalize_text(value: object) -> str:
-    """Trim, drop invisible characters, fold full-width ASCII and collapse runs."""
+def normalize_text(value: object, *, limits: TierLimits = MEMBER_LIMITS) -> str:
+    """Trim, drop invisible characters, fold full-width ASCII and collapse runs.
+
+    A member's free text is cut at ``limits.item_master_text_chars``; the
+    administrator row keeps the whole value.
+    """
 
     if value is None:
         return ""
@@ -61,24 +66,26 @@ def normalize_text(value: object) -> str:
     cleaned = _INVISIBLE.sub("", value)
     cleaned = _fold_fullwidth_ascii(cleaned)
     cleaned = _WHITESPACE.sub(" ", cleaned)
-    return cleaned.strip()[:MAX_TEXT_CHARS]
+    return _clip(cleaned.strip(), limits.item_master_text_chars)
 
 
-def normalize_code(value: object) -> str:
+def normalize_code(value: object, *, limits: TierLimits = MEMBER_LIMITS) -> str:
     """Normalize an item code to an uppercase, space-free identifier.
 
     A code is never generated. When the source has no code the result is an
     empty string and the caller records a review reason.
     """
 
-    cleaned = normalize_text(value)
+    cleaned = normalize_text(value, limits=limits)
     if not cleaned:
         return ""
     cleaned = cleaned.replace(" ", "").upper()
-    return cleaned[:MAX_CODE_CHARS]
+    return _clip(cleaned, limits.item_master_code_chars)
 
 
-def parse_price(value: object) -> tuple[str | None, str | None]:
+def parse_price(
+    value: object, *, limits: TierLimits = MEMBER_LIMITS
+) -> tuple[str | None, str | None]:
     """Parse a price cell into a plain decimal string.
 
     Returns ``(amount, error)``. ``amount`` is ``None`` when the cell holds no
@@ -86,10 +93,11 @@ def parse_price(value: object) -> tuple[str | None, str | None]:
     A price is never invented: an empty cell stays empty.
     """
 
-    cleaned = normalize_text(value)
+    cleaned = normalize_text(value, limits=limits)
     if not cleaned:
         return None, None
-    if len(cleaned) > MAX_PRICE_CHARS:
+    bound = limits.item_master_price_chars
+    if bound is not None and len(cleaned) > bound:
         return None, "price_too_long"
     without_currency = _CURRENCY.sub("", cleaned)
     without_grouping = _GROUPING.sub("", without_currency).strip()
@@ -120,10 +128,11 @@ def source_field(
     locator: str,
     confidence: str = "1",
     note: str = "",
+    limits: TierLimits = MEMBER_LIMITS,
 ) -> FieldValue:
     """Build a field value that was read straight from the source row."""
 
-    cleaned = normalize_text(value)
+    cleaned = normalize_text(value, limits=limits)
     if not cleaned:
         return FieldValue(
             value="",
@@ -167,7 +176,7 @@ def rule_field(
     )
 
 
-def normalize_form_name(value: str) -> str:
+def normalize_form_name(value: str, *, limits: TierLimits = MEMBER_LIMITS) -> str:
     """Produce the comparison key used for duplicate detection.
 
     The key keeps the characters that distinguish two products and drops the
@@ -175,7 +184,7 @@ def normalize_form_name(value: str) -> str:
     punctuation and repeated separators.
     """
 
-    cleaned = normalize_text(value)
+    cleaned = normalize_text(value, limits=limits)
     cleaned = cleaned.lower()
     cleaned = re.sub(r"[\s\-_/,.()\[\]]+", "", cleaned)
     return unicodedata.normalize("NFC", cleaned)

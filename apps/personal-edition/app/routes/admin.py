@@ -31,6 +31,7 @@ from app.domain.models import EditionContent
 from app.factory import _privacy_headers, _render_template, _set_cookie, _delete_cookie
 from app.pipeline.markup import UnsafeMarkupError, check_payload
 from app.pipeline.service import GenerationRequest, GenerationService
+from app.tier_limits import ADMIN_LIMITS
 
 logger = logging.getLogger(__name__)
 
@@ -502,7 +503,7 @@ def admin_generate(
             allow_short_sample=(allow_short_sample == "1"),
             idempotency_key=idempotency_key_clean,
         )
-        result = service.generate_edition(conn, request=gen_request)
+        result = service.generate_edition(conn, request=gen_request, limits=ADMIN_LIMITS)
         if not result.succeeded:
             logger.warning("generation_failure result=succeeded=False")
             error_code = "generation_failed"

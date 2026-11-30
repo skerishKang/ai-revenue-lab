@@ -143,7 +143,11 @@ def test_command_is_encoded_and_uses_the_common_executor_without_mcp_files_or_de
     # PowerShell session; an outer exit would end the wrapper first.
     assert not command.endswith(";exit $LASTEXITCODE")
     assert "exit" not in command.split("-EncodedCommand ", 1)[0].lower()
-    assert len(shell.build_pc_shell_command({"command": "x" * shell.PC_SHELL_MAX_COMMAND_CHARS})) < 120_000
+    from app.oracle_mesh_shell_input import requires_reference
+    longest_inline = {"command": "x" * 7_000}
+    assert not requires_reference(longest_inline)
+    assert len(shell.build_pc_shell_command(longest_inline)) < 120_000
+    assert requires_reference({"command": "x" * 50_001})
 
 
 def test_nested_powershell_asks_for_text_output_and_pins_utf8_output():
@@ -515,7 +519,9 @@ def test_shell_returns_the_receipt_after_one_pending_snapshot(monkeypatch):
         arguments={"command": "sleep", "cwd": None, "shell": "powershell", "wait_seconds": 30},
     ))
 
-    assert (result["status"], result["job_id"], result["output"]) == ("queued", JOB_ID, "")
+    # #9124: the handback names what the snapshot found. A job the PC is running is "running",
+    # not "queued"; only a job still waiting in its PC's line stays "queued".
+    assert (result["status"], result["job_id"], result["output"]) == ("running", JOB_ID, "")
     assert len(snapshots) == 1
     assert snapshots[0]["job_id"] == JOB_ID and snapshots[0]["require_receipt"] is False
 

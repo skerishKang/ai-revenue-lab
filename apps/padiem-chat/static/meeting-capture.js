@@ -925,6 +925,7 @@
       } catch (error) {
         if (!signedIn) return;
         const code = error?.code || "";
+        if (provider?.reportUploadLimitError?.(error, say)) return;
         if (code === "drive_write_unavailable") {
           // The button stays visible by design; a missing Drive write grant
           // gets a short notice with the connection screen one click away.

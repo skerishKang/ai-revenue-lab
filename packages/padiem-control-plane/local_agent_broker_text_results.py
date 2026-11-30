@@ -59,10 +59,23 @@ refs: ownership comes from the authenticated device binding, and the remaining
 refs are read back from the persisted command. The device supplies only the
 command it is reporting, that command's request fingerprint, and the bounded
 UTF-8 body with its own digest and byte count.
+
+A body that does not fit one record (#9124 item 18) arrives as ``part`` records
+on the same route, after the same ACK gate. Each carries its byte offset, its own
+digest and the whole body's byte count and digest; they are taken strictly in
+order, a replay of a stored part is inert, and a part that disagrees with the
+stored ones is refused. The last part (``eof``) completes the result only when
+the parts cover every byte, the whole digest matches and the whole is strict UTF-8;
+a read answers the same closed receipt, assembled from the stored parts and checked
+again. There is no size cap here: the caller's bound (administrator: none, member:
+the grade table) is applied on the device before anything is sent.
 """
 
 from __future__ import annotations
 
+import base64
+import binascii
+import codecs
 import hashlib
 import re
 from datetime import datetime, timedelta, timezone
@@ -89,6 +102,11 @@ MAX_CLOCK_SKEW = timedelta(minutes=5)
 
 STATE_PENDING = "pending"
 STATE_CONTENT = "content"
+#: One piece of a body that does not fit one record (#9124 item 18).
+STATE_PART = "part"
+#: Matches the Office staging part size, so one request stays well inside the
+#: device HTTP body bound once the bytes are base64 text inside JSON.
+TEXT_PART_BYTES = 48 * 1024  # tier-limit-keep: 3 transport part size kept under the device HTTP request bound; the text size is not capped
 
 #: The command state in which a file-read intent may be declared. Admission is
 #: the owner's approval; requiring the terminal ACK here would reintroduce the
@@ -107,6 +125,10 @@ _WIRE_COMMON = frozenset({
 _WIRE_CONTENT = frozenset({
     "content_utf8", "content_sha256", "content_bytes",
 })
+_WIRE_PART = frozenset({
+    "offset", "part_b64", "part_bytes", "part_sha256", "eof",
+    "total_bytes", "total_sha256",
+})
 
 _READ_KEYS = frozenset({"account_ref", "workspace_ref", "run_id", "command_id"})
 _SCOPE_PROOF_KEYS = frozenset({"command_id", "run_id", "request_fingerprint"})
@@ -123,8 +145,22 @@ CREATE TABLE IF NOT EXISTS local_agent_text_result (
 """
 
 
+_PART_SCHEMA = """
+CREATE TABLE IF NOT EXISTS local_agent_text_part (
+ command_id TEXT NOT NULL, part_offset INTEGER NOT NULL, part_bytes INTEGER NOT NULL,
+ part_sha256 TEXT NOT NULL, data_b64 TEXT NOT NULL,
+ total_bytes INTEGER NOT NULL, total_sha256 TEXT NOT NULL,
+ PRIMARY KEY (command_id, part_offset)
+);
+"""
+
+
 class TextResultRefused(ValueError):
     """Caller-safe refusal; never renders document data or credential material."""
+
+
+def _has_stray_control(text: str) -> bool:
+    return any(ord(ch) < 32 and ch not in _MAX_SAFE_CONTROL for ch in text)
 
 
 def _digest(value: Any) -> str:
@@ -183,7 +219,7 @@ class BrokerTextResultStore:
         self._authority = safe_ref(authority_ref, "authority_ref")
         self._clock = clock or (lambda: datetime.now(timezone.utc))
         # Durable Object SQL.exec is statement-scoped, not executescript.
-        for statement in _SCHEMA.split(";"):
+        for statement in (_SCHEMA + _PART_SCHEMA).split(";"):
             if statement.strip():
                 self._sql.exec(statement)
 
@@ -194,6 +230,11 @@ class BrokerTextResultStore:
         return now.astimezone(timezone.utc)
 
     def _expire(self, now: datetime) -> None:
+        self._sql.exec(
+            "DELETE FROM local_agent_text_part WHERE command_id IN "
+            "(SELECT command_id FROM local_agent_text_result WHERE expires_at<=?)",
+            now.isoformat(),
+        )
         self._sql.exec(
             "DELETE FROM local_agent_text_result WHERE expires_at<=?", now.isoformat(),
         )
@@ -346,6 +387,8 @@ class BrokerTextResultStore:
             expected = _WIRE_COMMON
         elif state == STATE_CONTENT:
             expected = _WIRE_COMMON | _WIRE_CONTENT
+        elif state == STATE_PART:
+            expected = _WIRE_COMMON | _WIRE_PART
         else:
             raise TextResultRefused("text result state is not a canonical state")
         if frozenset(payload) != expected:
@@ -393,6 +436,12 @@ class BrokerTextResultStore:
         )
         if command.request_fingerprint != fingerprint:
             raise TextResultRefused("text result does not match the admitted request")
+        if state == STATE_PART:
+            return self._record_part(
+                payload, command=command, command_id=command_id, run_id=run_id,
+                binding_ref=binding_ref, owner=owner, workspace=workspace,
+                fingerprint=fingerprint, now=now,
+            )
 
         inserted = self._sql.exec(
             "INSERT OR IGNORE INTO local_agent_text_result "
@@ -437,6 +486,152 @@ class BrokerTextResultStore:
             "state": stored_state,
             "content_present": stored_state == STATE_CONTENT,
         }
+
+    def _record_part(self, payload: dict, *, command: Any, command_id: str, run_id: str,
+                     binding_ref: str, owner: str, workspace: str, fingerprint: str,
+                     now: datetime) -> dict:
+        """Take one part of a body that does not fit one record, strictly in order."""
+
+        offset, part_bytes = payload["offset"], payload["part_bytes"]
+        total, eof = payload["total_bytes"], payload["eof"]
+        total_sha, part_sha = _digest(payload["total_sha256"]), _digest(payload["part_sha256"])
+        if (any(type(number) is not int for number in (offset, part_bytes, total))
+                or type(eof) is not bool):
+            raise TextResultRefused("text part numbers must be integers")
+        if (total < 1 or not 1 <= part_bytes <= TEXT_PART_BYTES
+                or not 0 <= offset < total or offset + part_bytes > total):
+            raise TextResultRefused("text part range is invalid")
+        if eof is not (offset + part_bytes == total):
+            raise TextResultRefused("text part end marker does not match its range")
+        try:
+            raw = base64.b64decode(payload["part_b64"], validate=True)
+        except (binascii.Error, ValueError, TypeError):
+            raise TextResultRefused("text part is not base64") from None
+        if len(raw) != part_bytes or hashlib.sha256(raw).hexdigest() != part_sha:
+            raise TextResultRefused("text part digest or size mismatch")
+
+        # The row exists already when the intent came first; a body that arrives
+        # without one is staged the same way a single record is.
+        self._sql.exec(
+            "INSERT OR IGNORE INTO local_agent_text_result "
+            "(command_id,binding_ref,account_ref,workspace_ref,run_id,tool_request_ref,"
+            "request_id,revision_ref,evidence_ref,request_fingerprint,state,"
+            "content_utf8,content_sha256,content_bytes,received_at,expires_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,NULL,NULL,NULL,?,?)",
+            command_id, binding_ref, owner, workspace, run_id, command.tool_request_ref,
+            command.request_id, command.revision_ref, command.evidence_ref,
+            fingerprint, STATE_PENDING, now.isoformat(),
+            (now + TEXT_RESULT_RETENTION).isoformat(),
+        )
+        main = rows(self._sql.exec(
+            "SELECT state FROM local_agent_text_result "
+            "WHERE command_id=? AND account_ref=? AND workspace_ref=? AND run_id=?",
+            command_id, owner, workspace, run_id,
+        ))
+        if len(main) != 1:
+            raise TextResultRefused("staged text result is unavailable")
+        complete = row_value(main[0], "state") == STATE_CONTENT
+        pins = rows(self._sql.exec(
+            "SELECT total_bytes,total_sha256 FROM local_agent_text_part "
+            "WHERE command_id=? LIMIT 1", command_id,
+        ))
+        if pins and (row_value(pins[0], "total_bytes") != total
+                     or row_value(pins[0], "total_sha256") != total_sha):
+            if complete or offset != 0:
+                raise TextResultRefused("text part disagrees with the stored parts")
+            # The device starts the body over (a different whole): an unfinished
+            # body is replaced, a finished one is never touched.
+            self._sql.exec("DELETE FROM local_agent_text_part WHERE command_id=?", command_id)
+            pins = []
+        if complete and not pins:
+            raise TextResultRefused("a single-record text result is already stored")
+        same = rows(self._sql.exec(
+            "SELECT part_bytes,part_sha256 FROM local_agent_text_part "
+            "WHERE command_id=? AND part_offset=?", command_id, offset,
+        ))
+        if same:
+            if (row_value(same[0], "part_bytes") != part_bytes
+                    or row_value(same[0], "part_sha256") != part_sha):
+                raise TextResultRefused("text part replay conflict")
+            reused = True
+        else:
+            if complete or offset != self._committed_part_bytes(command_id):
+                raise TextResultRefused("text part is out of order")
+            self._sql.exec(
+                "INSERT INTO local_agent_text_part "
+                "(command_id,part_offset,part_bytes,part_sha256,data_b64,total_bytes,total_sha256) "
+                "VALUES (?,?,?,?,?,?,?)",
+                command_id, offset, part_bytes, part_sha, payload["part_b64"], total, total_sha,
+            )
+            reused = False
+        committed = self._committed_part_bytes(command_id)
+        if committed == total and not complete:
+            # The last byte is stored: the result exists only if the whole checks out.
+            self._walk_parts(command_id, total, total_sha, collect=False)
+            self._sql.exec(
+                "UPDATE local_agent_text_result SET state=?,content_utf8=NULL,"
+                "content_sha256=?,content_bytes=? WHERE command_id=? AND state=?",
+                STATE_CONTENT, total_sha, total, command_id, STATE_PENDING,
+            )
+            complete = True
+        return {
+            "stored": True, "reused": reused,
+            "state": STATE_CONTENT if complete else STATE_PART,
+            "content_present": complete, "committed_bytes": committed,
+            "next_offset": committed, "eof": complete,
+        }
+
+    def _committed_part_bytes(self, command_id: str) -> int:
+        found = rows(self._sql.exec(
+            "SELECT COALESCE(MAX(part_offset+part_bytes),0) AS committed "
+            "FROM local_agent_text_part WHERE command_id=?", command_id,
+        ))
+        return int(row_value(found[0], "committed")) if found else 0
+
+    def _walk_parts(self, command_id: str, total: int, total_sha: str,
+                    *, collect: bool) -> str:
+        """Check the stored parts end to end; return the text when ``collect``.
+
+        Every byte from offset 0 to the last is covered once, every part still
+        matches its own digest, the whole matches the declared digest and byte
+        count, and the whole is strict UTF-8 with no stray control characters. A
+        body that fails any of this is discarded so the device can send it again;
+        nothing of it is ever served.
+        """
+
+        decoder = codecs.getincrementaldecoder("utf-8")("strict")
+        hasher = hashlib.sha256()
+        pieces: list[str] = []
+        position = 0
+        try:
+            while position < total:
+                found = rows(self._sql.exec(
+                    "SELECT part_bytes,part_sha256,data_b64 FROM local_agent_text_part "
+                    "WHERE command_id=? AND part_offset=?", command_id, position,
+                ))
+                if len(found) != 1:
+                    raise TextResultRefused("text parts do not cover every byte")
+                raw = base64.b64decode(row_value(found[0], "data_b64"), validate=True)
+                if (len(raw) != row_value(found[0], "part_bytes")
+                        or hashlib.sha256(raw).hexdigest() != row_value(found[0], "part_sha256")):
+                    raise TextResultRefused("stored text part changed")
+                hasher.update(raw)
+                piece = decoder.decode(raw)
+                if _has_stray_control(piece):
+                    raise TextResultRefused("verified file text carries a control character")
+                if collect:
+                    pieces.append(piece)
+                position += len(raw)
+            tail = decoder.decode(b"", final=True)
+            if (position != total or hasher.hexdigest() != total_sha
+                    or _has_stray_control(tail)):
+                raise TextResultRefused("text parts do not match the declared whole")
+        except (TextResultRefused, UnicodeDecodeError, binascii.Error, ValueError) as exc:
+            self._sql.exec("DELETE FROM local_agent_text_part WHERE command_id=?", command_id)
+            if isinstance(exc, TextResultRefused):
+                raise
+            raise TextResultRefused("verified file text is not valid UTF-8 text") from None
+        return "".join(pieces) + tail if collect else ""
 
     def read(self, *, owner: str | None = None, workspace: str | None = None,
              run_id: str | None = None, command_id: str | None = None,
@@ -503,7 +698,7 @@ class BrokerTextResultStore:
             command_id = safe_ref(command_id, "command_id")
         self._expire(self._now())
         result = rows(self._sql.exec(
-            "SELECT binding_ref,state,content_utf8,content_sha256,tool_request_ref,"
+            "SELECT binding_ref,state,content_utf8,content_sha256,content_bytes,tool_request_ref,"
             "request_id,revision_ref,evidence_ref,request_fingerprint "
             "FROM local_agent_text_result WHERE command_id=? AND account_ref=? "
             "AND workspace_ref=? AND run_id=?",
@@ -533,9 +728,16 @@ class BrokerTextResultStore:
         )
         value = row_value(item, "content_utf8")
         digest = row_value(item, "content_sha256")
-        content, digest = validate_text_body(
-            value, digest=digest, byte_count=len(value.encode("utf-8")),
-        )
+        if value is None:
+            # A continued body: assembled from its verified parts and checked
+            # again against the digest and byte count stored with it.
+            text = self._walk_parts(
+                command_id, row_value(item, "content_bytes"), digest, collect=True)
+            content, digest = text, digest
+        else:
+            content, digest = validate_text_body(
+                value, digest=digest, byte_count=len(value.encode("utf-8")),
+            )
         # Correlation is served from the canonical command, so the receipt can
         # only ever describe the command the run is actually bound to.
         correlation = {
@@ -560,6 +762,11 @@ class BrokerTextResultStore:
 
     def purge_binding(self, binding_ref: str) -> None:
         binding_ref = safe_ref(binding_ref, "binding_ref")
+        self._sql.exec(
+            "DELETE FROM local_agent_text_part WHERE command_id IN "
+            "(SELECT command_id FROM local_agent_text_result WHERE binding_ref=?)",
+            binding_ref,
+        )
         self._sql.exec(
             "DELETE FROM local_agent_text_result WHERE binding_ref=?", binding_ref,
         )

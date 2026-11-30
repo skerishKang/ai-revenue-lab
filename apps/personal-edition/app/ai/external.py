@@ -158,7 +158,7 @@ _SCHEMA_ERROR_PARAMS = frozenset({
     "response_format[json_schema]",
 })
 
-_MAX_ERROR_BODY_BYTES = 64 * 1024
+_MAX_ERROR_BODY_BYTES = 64 * 1024  # tier-limit-keep: 4 bound untrusted upstream error bodies
 
 
 def _canonicalize_code(raw: str) -> str:

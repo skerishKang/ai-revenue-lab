@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -13,7 +14,7 @@ STATIC = sheets.static_root()
 def _run_node(script: str) -> str:
     result = subprocess.run(
         ["node", "-e", script], capture_output=True, text=True,
-        encoding="utf-8", check=True,
+        encoding="utf-8", check=True, env={**os.environ, "TZ": "Asia/Seoul"},
     )
     return result.stdout.strip()
 
@@ -61,17 +62,45 @@ const evidence = [{{ url: "https://example.com/a", title: "제목", retrieved_at
 global.window.PadiemClawAnswerSources.render(article, evidence);
 const section = content.querySelector(".answer-sources");
 const small = section && section.querySelector("small");
-console.log(small ? small.textContent : "");
+console.log(JSON.stringify({{ text: small ? small.textContent : "", raw: small ? small.title : "" }}));
 '''
     return _run_node(script)
 
 
 def test_source_date_is_human_readable_in_both_locales():
-    korean = _rendered_meta("ko")
-    english = _rendered_meta("en")
-    assert "2026-11-18T" not in korean and "2026-11-18T" not in english
-    assert "11월 18일" in korean
-    assert "Nov" in english and "18" in english
+    korean = json.loads(_rendered_meta("ko"))
+    english = json.loads(_rendered_meta("en"))
+    assert "2026-11-18T" not in korean["text"] and "2026-11-18T" not in english["text"]
+    assert "11월 18일" in korean["text"] and "18:00" in korean["text"]
+    assert "Nov" in english["text"] and "18" in english["text"]
+    assert korean["raw"] == english["raw"] == "2026-11-18T09:00:00Z"
+
+
+def test_search_source_renders_local_time_and_preserves_original_value():
+    path = sheets.static_path("search-sources.js").as_posix()
+    script = _SHIM + f'''
+global.document = {{
+  createElement: (t) => new El(t),
+  documentElement: {{ lang: "ko-KR" }},
+}};
+global.window = {{}};
+const src = fs.readFileSync("{path}", "utf8");
+eval(src);
+const article = new El("article");
+article.isConnected = true;
+const content = new El("div"); content.className = "assistant-content";
+const p = new El("p"); p.textContent = "근거 [1]"; content.appendChild(p);
+article.appendChild(content);
+window.PadiemSearchSources.render(article, [{{
+  url: "https://example.com/a", title: "제목", retrieved_at: "2026-11-30T03:40:15.354202Z"
+}}]);
+const small = content.querySelector(".answer-source-retrieved-at");
+console.log(JSON.stringify({{ text: small?.textContent, raw: small?.title }}));
+'''
+    rendered = json.loads(_run_node(script))
+    assert "11월 30일" in rendered["text"]
+    assert "12:40" in rendered["text"]
+    assert rendered["raw"] == "2026-11-30T03:40:15.354202Z"
 
 
 def test_source_title_uses_a_theme_common_token():

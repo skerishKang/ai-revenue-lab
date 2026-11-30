@@ -13,6 +13,7 @@
   --help-navy-hover: var(--primary-hover-bg);
   --help-navy-soft: rgba(53, 89, 119, .08);
   --help-navy-line-soft: rgba(53, 89, 119, .22);
+  --help-link-ink: color-mix(in srgb, var(--text) 80%, var(--primary-bg) 20%);
   --help-focus: var(--primary-focus);
   margin: 0;
   min-height: 100vh;
@@ -93,7 +94,7 @@
 
 .chat-help-main h1 {
   margin: 0 0 10px;
-  color: #17212a;
+  color: var(--text);
   font-size: 30px;
   line-height: 1.28;
   letter-spacing: -.03em;
@@ -117,7 +118,7 @@
   border-radius: var(--radius-md, 16px);
   background: var(--panel, #fff);
 }
-.chat-help-toc-title { margin: 0 0 10px; color: #17212a; font-size: 19px; line-height: 1.35; }
+.chat-help-toc-title { margin: 0 0 10px; color: var(--text); font-size: 19px; line-height: 1.35; }
 .chat-help-toc ul {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -133,7 +134,7 @@
   min-height: 44px;
   padding: 0 10px;
   border-radius: var(--radius-sm, 10px);
-  color: var(--help-navy);
+  color: var(--help-link-ink);
   text-decoration: none;
   font-weight: 600;
 }
@@ -147,8 +148,8 @@
   background: var(--panel, #fff);
   box-shadow: 0 10px 30px rgba(23, 33, 42, .04);
 }
-.chat-help-section h2 { margin: 0 0 10px; color: #17212a; font-size: 21px; line-height: 1.35; }
-.chat-help-section h3 { margin: 18px 0 6px; color: var(--help-navy); font-size: 17px; }
+.chat-help-section h2 { margin: 0 0 10px; color: var(--text); font-size: 21px; line-height: 1.35; }
+.chat-help-section h3 { margin: 18px 0 6px; color: var(--help-link-ink); font-size: 17px; }
 .chat-help-section p { margin: 0 0 12px; }
 .chat-help-section p:last-child { margin-bottom: 0; }
 
@@ -185,8 +186,8 @@
   padding: 8px 14px;
   border: 1px solid var(--help-navy-line-soft);
   border-radius: var(--radius-pill, 999px);
-  background: rgba(255, 255, 255, .58);
-  color: var(--help-navy);
+  background: var(--panel);
+  color: var(--help-link-ink);
   text-decoration: none;
   font-weight: 600;
 }
@@ -210,7 +211,7 @@
 .chat-help-step h3 {
   margin: 0 0 6px;
   font-size: 17px;
-  color: var(--help-navy);
+  color: var(--help-link-ink);
 }
 .chat-help-command {
   margin: 12px 0;
@@ -229,7 +230,7 @@
   font-size: 14px;
 }
 .chat-install-body .chat-help-policy a {
-  color: var(--help-navy);
+  color: var(--help-link-ink);
   font-weight: 600;
 }
 /* An inline link inside prose still has to be a 44px press target. inline-flex
@@ -246,7 +247,7 @@
 }
 .chat-install-body .chat-help-toc a { min-width: 44px; }
 
-.chat-help-faq h3 { color: var(--help-navy); }
+.chat-help-faq h3 { color: var(--help-link-ink); }
 
 .chat-help-foot {
   margin: 26px 0 0;
@@ -257,7 +258,7 @@
   align-items: center;
   min-height: 44px;
   padding: 0 4px;
-  color: var(--help-navy);
+  color: var(--help-link-ink);
 }
 
 @media (max-width: 620px) {

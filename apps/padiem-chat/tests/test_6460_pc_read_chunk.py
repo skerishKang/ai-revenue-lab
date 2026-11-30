@@ -5,6 +5,7 @@ PowerShell, so those cases run on Windows and skip elsewhere.
 """
 from __future__ import annotations
 
+import base64
 import json
 import shutil
 import subprocess
@@ -85,11 +86,19 @@ def test_a_document_range_uses_the_existing_parser_and_slices_text():
         assert media in built
 
 
-def test_paths_and_queries_are_single_quoted_literals():
-    script = pc_read_chunk_command(
-        root="C:/Users/O'Brien/Documents", relative="it's.txt", offset=0, length=10,
-    )
-    assert "$path='C:/Users/O''Brien/Documents/it''s.txt'" in script
+def test_paths_are_utf8_base64_so_powershell_never_reads_them_as_ansi():
+    root = "C:/Users/O'Brien/Documents"
+    relative = "it's.txt"
+    script = pc_read_chunk_command(root=root, relative=relative, offset=0, length=10)
+
+    def expression(value):
+        encoded = base64.b64encode(value.encode("utf-8")).decode("ascii")
+        return "[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + encoded + "'))"
+
+    assert "$path=" + expression(root + "/" + relative) in script
+    assert "$guardRoot=" + expression(root.replace("/", "\\") + "\\") in script
+    assert "$relative=" + expression(relative) in script
+    assert "O'Brien" not in script and "it's.txt" not in script
 
 
 def test_bad_shapes_are_refused_before_a_command_exists():
@@ -122,6 +131,31 @@ def _run(script: str, tmp_path: Path) -> dict:
     )
     assert run.returncode == 0, run.stderr.decode("utf-8", "replace")[:400]
     return json.loads(run.stdout.decode("utf-8"))
+
+
+@pytest.mark.skipif(not POWERSHELL, reason="the range script runs on the PC's PowerShell")
+@pytest.mark.parametrize("folder_name,file_name", [
+    ("english", "sample.txt"),
+    ("english", "한글문서.txt"),
+    ("한글폴더", "sample.txt"),
+], ids=["english", "korean-file", "korean-folder"])
+@pytest.mark.parametrize("options,unit,expected,eof", [
+    ({"start_line": 1, "line_count": 2}, "lines", "첫줄\nsecond line", False),
+    ({"offset": 0, "length": 1024}, "bytes", "첫줄\nsecond line\n셋째줄\n", True),
+], ids=["line-range", "byte-range"])
+def test_english_and_korean_paths_read_ranges_on_windows_powershell(
+    tmp_path, folder_name, file_name, options, unit, expected, eof,
+):
+    folder = tmp_path / folder_name
+    folder.mkdir()
+    content = "첫줄\nsecond line\n셋째줄\n"
+    (folder / file_name).write_bytes(content.encode("utf-8"))
+    script = pc_read_chunk_command(root=folder.as_posix(), relative=file_name, **options)
+    assert folder.as_posix() not in script and file_name not in script
+    assert "FromBase64String" in script
+    result = _run(script, tmp_path)
+    assert result["ok"] is True, result
+    assert result["unit"] == unit and result["text"] == expected and result["eof"] is eof
 
 
 @pytest.mark.skipif(not POWERSHELL, reason="the range script runs on the PC's PowerShell")
@@ -230,7 +264,9 @@ def test_a_drive_only_root_walks_from_the_drive_root():
     for root in ("C:", "C:/", "C:\\"):
         script = pc_read_chunk_command(root=root, relative="Windows/win.ini",
                                        offset=0, length=64)
-        assert r"$guardRoot='C:\'" in script, root
+        encoded = base64.b64encode(b"C:\\").decode("ascii")
+        expected = "$guardRoot=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + encoded + "'))"
+        assert expected in script, root
 
 
 @pytest.mark.skipif(POWERSHELL is None, reason="PowerShell 없음")
