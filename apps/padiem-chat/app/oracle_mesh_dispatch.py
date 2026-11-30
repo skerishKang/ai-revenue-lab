@@ -312,6 +312,26 @@ async def _active_owner_link_node(
     return None
 
 
+async def _paired_scope_without_subject(
+    request: Request, *, owner_id: str, workspace_id: str,
+    device_id: str | None, allowed: bool,
+) -> dict[str, str] | None:
+    """Fallback only for a verified caller's exact active owner pairing.
+
+    This never supplies a SYSTEM shell or desktop execution grant; those
+    continue to require the normal canonical connector scope and map.
+    """
+    if not allowed or not isinstance(workspace_id, str) or not workspace_id:
+        return None
+    linked = await _active_owner_link_node(
+        request, user_id=owner_id, device_id=device_id,
+        require_owner_row=True,
+    )
+    if linked is None:
+        return None
+    return {"account_ref": owner_id, "workspace_ref": workspace_id}
+
+
 async def _owner_command_target(
     request: Request, mesh_source: Any, *, account_ref: str | None,
     owner_id: str | None, device_id: str | None,
@@ -464,6 +484,14 @@ async def dispatch_oracle_mesh_command_intent(
             or not 1 <= ttl_seconds <= 3600):
         return _error(422, "oracle_mesh_ttl_invalid")
 
+    # The caller's session and owner were verified above. Missing connector
+    # shadow scope is not authority; only the exact active pairing can stand in.
+    paired = lambda: _paired_scope_without_subject(
+        request, owner_id=uid, workspace_id=workspace_id, device_id=selected,
+        allowed=(trusted_owner is not None and (
+            user_mode or (files_target is not None
+                          and files_target.get("node_ref") == selected))),
+    )
     try:
         scope = await mode_connector_read(identity, "owner_scope", session_id=session.session_id)
     except Exception as exc:
@@ -471,14 +499,18 @@ async def dispatch_oracle_mesh_command_intent(
             stage="mesh.command_owner_scope", outcome="error", duration_ms=0,
             code=getattr(exc, "code", None),
         )
-        return _error(503, "oracle_mesh_device_directory_unavailable")
+        scope = await paired()
     account_ref = scope.get("account_ref") if isinstance(scope, dict) else None
     connector_workspace_ref = scope.get("workspace_ref") if isinstance(scope, dict) else None
     if (
         not isinstance(account_ref, str) or not account_ref
         or not isinstance(connector_workspace_ref, str) or not connector_workspace_ref
     ):
-        return _error(503, "oracle_mesh_device_directory_unavailable")
+        scope = await paired()
+        account_ref = scope.get("account_ref") if isinstance(scope, dict) else None
+        connector_workspace_ref = scope.get("workspace_ref") if isinstance(scope, dict) else None
+        if not account_ref or not connector_workspace_ref:
+            return _error(503, "oracle_mesh_device_directory_unavailable")
 
     try:
         run_row = await history_store.get_claw_run(uid, wire["run_id"])
@@ -729,6 +761,15 @@ async def dispatch_oracle_mesh_file_read_intent(
     ):
         return _error(422, "oracle_mesh_file_call_invalid")
 
+    async def paired_scope():
+        return await _paired_scope_without_subject(
+            request, owner_id=uid, workspace_id=workspace_id,
+            device_id=selected, allowed=(
+                target.get("node_ref") == selected
+                and is_pc_device_id(selected)
+            ),
+        )
+
     try:
         scope = await mode_connector_read(
             identity, "owner_scope", session_id=session.session_id,
@@ -738,14 +779,18 @@ async def dispatch_oracle_mesh_file_read_intent(
             stage="mesh.files_owner_scope", outcome="error", duration_ms=0,
             code=getattr(exc, "code", None),
         )
-        return _error(503, "oracle_mesh_device_directory_unavailable")
+        scope = await paired_scope()
     account_ref = scope.get("account_ref") if isinstance(scope, dict) else None
     connector_workspace_ref = scope.get("workspace_ref") if isinstance(scope, dict) else None
     if (
         not isinstance(account_ref, str) or not account_ref
         or not isinstance(connector_workspace_ref, str) or not connector_workspace_ref
     ):
-        return _error(503, "oracle_mesh_device_directory_unavailable")
+        scope = await paired_scope()
+        account_ref = scope.get("account_ref") if isinstance(scope, dict) else None
+        connector_workspace_ref = scope.get("workspace_ref") if isinstance(scope, dict) else None
+        if not account_ref or not connector_workspace_ref:
+            return _error(503, "oracle_mesh_device_directory_unavailable")
 
     try:
         run_row = await history_store.get_claw_run(uid, wire["run_id"])
