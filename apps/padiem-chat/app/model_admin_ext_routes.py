@@ -207,9 +207,11 @@ async def _dispatch(
             return _error(400, "request_body_invalid")
         payload = decoded
 
+    before = request.query_params.get("before") if path == AUDIT_PATH else None
+    cursor = {"before": before} if before is not None else {}
     try:
         with use_source_limits(_catalog_limits(request)):
-            status, response = await call(path, payload)
+            status, response = await call(path, payload, **cursor)
     except ModelOpsUnavailable as exc:
         code = exc.code
         http_status = 503 if code.endswith("unconfigured") else 502

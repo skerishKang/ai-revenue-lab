@@ -68,6 +68,7 @@ class TierLimits:
     provider_pool_seconds: float | None = None
     scan_read_seconds: float | None = None
     scan_first_byte_seconds: float | None = None
+    model_audit_page_rows: int | None = None
     ledger_page_rows: int | None = None
     ledger_default_page_rows: int | None = None
     custom_model_chars: int | None = None
@@ -119,7 +120,7 @@ MEMBER_LIMITS = TierLimits(
     provider_idle_seconds=20.0, provider_chain_seconds=55.0,
     provider_write_seconds=120.0, provider_pool_seconds=60.0,
     scan_read_seconds=120.0, scan_first_byte_seconds=60.0,
-    ledger_page_rows=200, ledger_default_page_rows=50,
+    ledger_page_rows=200, ledger_default_page_rows=50, model_audit_page_rows=50,
     custom_model_chars=200,
     custom_endpoint_chars=2048,
     attachment_count=5,
