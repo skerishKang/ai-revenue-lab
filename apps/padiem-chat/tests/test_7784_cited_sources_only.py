@@ -50,13 +50,15 @@ class El {
   querySelectorAll(sel){ return this._walk([]).filter((n) => n.matches && n.matches(sel)); }
 }
 global.Element = El;
-global.document = { createElement: (t) => new El(t), createTextNode: (v) => { const n = new El("#TEXT"); n._text = String(v); return n; } };
+global.document = { createElement: (t) => new El(t), createTextNode: (v) => { const n = new El("#TEXT"); n._text = String(v); return n; }, documentElement: { lang: "ko" } };
 global.window = {};
 '''
 
 
-def _visible_numbers(file_name: str, answer: str) -> list[str]:
+def _visible_numbers(file_name: str, answer: str, evidence: list[dict] | None = None) -> list[str]:
     path = (ROOT / "static" / file_name).as_posix()
+    if evidence is None:
+        evidence = [dict(url=f"https://example.com/{i}", title=f"Source {i}", retrieved_at="2026-11-16") for i in range(1, 5)]
     script = _SHIM + f'''
 const src = fs.readFileSync("{path}", "utf-8");
 eval(src);
@@ -68,7 +70,7 @@ function makeArticle(answer) {{
   article.appendChild(content);
   return {{ article, content }};
 }}
-const evidence = [1,2,3,4].map((i) => ({{ url: "https://example.com/" + i, title: "제목" + i, retrieved_at: "2026-11-16" }}));
+const evidence = {json.dumps(evidence, ensure_ascii=False)};
 const {{ article, content }} = makeArticle({json.dumps(answer, ensure_ascii=False)});
 render(article, evidence);
 const section = content.querySelector(".answer-sources");
@@ -96,6 +98,18 @@ def test_search_sources_show_all_when_nothing_cited() -> None:
     # No citation mark -> show the validated set (a missing mark must never
     # hide the sources). See the search behavior fix for #7792.
     assert _visible_numbers("search-sources.js", "공지 문구입니다. 출처 없이 작성했어요.") == ["[1]", "[2]", "[3]", "[4]"]
+
+
+def test_grouped_citations_keep_all_positions_for_both_surfaces() -> None:
+    evidence = [
+        {"url": "https://example.com/same", "title": "", "retrieved_at": "2026-11-30"},
+        {"url": "https://example.com/same", "title": "Second", "retrieved_at": "2026-11-30"},
+        {"url": "https://example.com/third", "title": "Third", "retrieved_at": "2026-11-30"},
+    ]
+    for renderer in ("search-sources.js", "claw-answer-sources.js"):
+        assert _visible_numbers(renderer, "Shares [1, 2], change [3].", evidence) == ["[1]", "[2]", "[3]"]
+        assert _visible_numbers(renderer, "Source [2] alone.", evidence) == ["[2]"]
+        assert _visible_numbers(renderer, "No citation marks.", evidence) == ["[1]", "[2]", "[3]"]
 
 
 def test_search_sources_keep_static_contract() -> None:
