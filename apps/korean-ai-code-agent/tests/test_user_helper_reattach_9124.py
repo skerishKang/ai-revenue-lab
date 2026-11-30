@@ -1,6 +1,8 @@
 """Exercise the executor's same-ID recovery and durable delivery receipt."""
 import hashlib
 import json
+import queue
+import threading
 import time
 from dataclasses import asdict, replace
 from types import SimpleNamespace
@@ -8,10 +10,12 @@ from types import SimpleNamespace
 import pytest
 
 from kagent import local_agent_meshcentral_detached
+from kagent.local_agent_mesh_user_heartbeat import HELPER_HEARTBEAT
 from kagent.local_agent_meshcentral_command_port import MeshCentralCommandOutcome
 from kagent.local_agent_oracle_mesh_executor import (
     OracleMeshDispatch, OracleMeshExecutionOutcome, OracleMeshExecutor,
 )
+from kagent.local_agent_oracle_user_mode import UserModeRun, run_user_mode_command
 from padiem_ai_core.pc_background import RemoteBackgroundJobs
 
 
@@ -61,6 +65,70 @@ def _executor(port, tmp_path, *, result_status=200):
     executor._post = lambda *_: (result_status, {"ok": result_status == 200})
     executor._cancel_probe = lambda _: lambda: False
     return executor
+
+
+def _run_bounded(function):
+    outcome = queue.Queue()
+
+    def invoke():
+        try:
+            outcome.put((True, function()))
+        except BaseException as exc:
+            outcome.put((False, exc))
+
+    worker = threading.Thread(target=invoke, daemon=True)
+    worker.start()
+    worker.join(timeout=5)
+    assert not worker.is_alive(), "helper exchange did not finish within the test deadline"
+    succeeded, value = outcome.get_nowait()
+    if not succeeded:
+        raise value
+    return value
+
+
+def test_legacy_dispatch_without_nonce_keeps_transport_heartbeat():
+    calls = []
+
+    def run_command(**options):
+        calls.append(options)
+        return MeshCentralCommandOutcome("exited", 0, b"reply")
+
+    executor = object.__new__(OracleMeshExecutor)
+    executor._command_port = SimpleNamespace(run_command=run_command)
+    executor._cancel_probe = lambda _dispatch: lambda: False
+    executor._trace_command = lambda *_args, **_kwargs: None
+    dispatch = SimpleNamespace(
+        node_ref="fixture-node", dispatch_id=DISPATCH.dispatch_id,
+        command_text=DISPATCH.command_text,
+    )
+    result = _run_bounded(lambda: run_user_mode_command(
+        executor, dispatch, additional_cancel_probe=None,
+        outcome_type=OracleMeshExecutionOutcome, channel_refused=RuntimeError,
+    ))
+    assert isinstance(result, UserModeRun)
+    assert result.output == b"reply"
+    assert len(calls) == 1
+    script = calls[0]["command"]
+    assert HELPER_HEARTBEAT.decode("ascii") in script
+    assert "$jobAction=" not in script
+
+
+def test_reattached_reply_filters_heartbeat_and_continues_original_output(tmp_path):
+    token = "1" * 16
+    prefix = HELPER_HEARTBEAT + b":" + token.encode("ascii") + b":1\r\n"
+    lost = _observation("attachment_lost")
+    lost = replace(lost, output=prefix + lost.output)
+    recovered = _result()
+    recovered = replace(recovered, output=prefix + recovered.output)
+    port = Port(lost, recovered)
+    out = _run_bounded(lambda: _executor(port, tmp_path, result_status=503).execute(DISPATCH))
+    assert (out.termination, out.exit_code, out.body) == ("exited", 23, b"recovered\n")
+    assert out.helper_receipt == (SCOPE, RECEIPT)
+    assert HELPER_HEARTBEAT not in out.body
+    start, attach = port.calls
+    assert "$jobAction='start'" in start["command"]
+    assert "$jobAction='attach'" in attach["command"]
+    assert f"$scope='{SCOPE}'" in start["command"] and f"$scope='{SCOPE}'" in attach["command"]
 
 
 @pytest.mark.parametrize("lost", [

@@ -124,11 +124,12 @@ def _run_pipe_client(self, dispatch, *, material, req_id, status_scope,
                      additional_cancel_probe, outcome_type):
     request = _pipe_request(dispatch, material, req_id)
     shell = request["shell"]
-    scope = hashlib.sha256(dispatch.nonce.encode()).hexdigest() if shell in _ATTACHABLE_SHELLS else None
+    nonce = getattr(dispatch, "nonce", "")
+    scope = hashlib.sha256(nonce.encode()).hexdigest() if shell in _ATTACHABLE_SHELLS and nonce else None
     try:
         script = self.build_user_helper_pipe_client_ps(
             **request, job_scope=scope, job_action="start" if scope else None,
-            emit_transport_heartbeat=dispatch.shell_detached is not True,
+            emit_transport_heartbeat=getattr(dispatch, "shell_detached", False) is not True,
         )
     except Exception:
         return outcome_type(
