@@ -15,7 +15,7 @@ from .history_ids import _chat_id, _message_id, _message_reference, _project_id,
 from .history_pinned import _pinned_column_missing
 from .history_project_cursor import decode_project_cursor, encode_project_cursor
 from .history_rows import _changed_rows, _project_from_row
-from .history_search import MAX_CONVERSATION_SEARCH_RESULTS, MAX_CONVERSATION_SEARCH_SCAN_ROWS, _normalize_search_query, _search_snippet
+from .history_search import _normalize_search_query, _search_snippet
 from .history_store_core import StoreCore
 from .history_text import _bounded_text, _now_iso, _title_from_user_text
 from .history_types import ProjectProfile
@@ -81,11 +81,13 @@ class ConversationStore(StoreCore):
         reason. `lower()` on both sides keeps the ASCII case-insensitivity that
         `LIKE` gave, and there is no wildcard left to escape.
         """
-        needle = _normalize_search_query(query)
-        if not needle:
+        if not isinstance(query, str) or not query.strip():
             return []
         scope = _require_product_scope(product_scope)
         limits = await self._history_tier_limits(user_id, scope)
+        needle = _normalize_search_query(query, limits.chat_search_query_chars)
+        if not needle:
+            return []
         result_cap = limits.chat_search_results
         scan_cap = limits.chat_search_scan_rows
         requested = result_cap if limit is None else max(1, int(limit))
@@ -117,7 +119,10 @@ class ConversationStore(StoreCore):
             "created_at": str(row.get("created_at", "")),
             "updated_at": str(row.get("updated_at", "")),
             "pinned": row.get("pinned") is not None and bool(row.get("pinned")),
-            "snippet": _search_snippet(strip_pc_scope_marker(str(row.get("hit") or "")), query),
+            "snippet": _search_snippet(
+                strip_pc_scope_marker(str(row.get("hit") or "")), query,
+                limits.chat_search_snippet_chars,
+            ),
         } for row in rows]
 
     async def list_project_conversations(
