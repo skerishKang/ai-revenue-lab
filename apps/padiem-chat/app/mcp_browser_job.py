@@ -1,5 +1,5 @@
 """Read an admitted browser dispatch through the shell's owner-checked job receipt."""
-from padiem_ai_core.pc_browser_result import browser_gateway_result, browser_observation
+from padiem_ai_core.pc_browser_result import PcBrowserResultError, browser_gateway_result, browser_observation
 
 from .claw_pc_browser_command import browser_scope_claim
 from .claw_pc_browser_routes import _browser_op, public_browser_receipt
@@ -57,6 +57,8 @@ async def read_browser_job(request, *, identity, private, dispatch):
             tool_name="pc_" + op, store=store, uid=uid, device_id=private["device_id"],
             principal={"owner_id": uid, "token_id": identity["token_id"], "device_id": private["device_id"]},
         )
+    except PcBrowserResultError as exc:
+        return {**unavailable, "code": exc.code}
     except Exception:
         return unavailable
     return {**result, **base}

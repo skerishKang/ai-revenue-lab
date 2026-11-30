@@ -119,6 +119,33 @@ def test_signed_open_status_read_and_result_roundtrip(lane, product):
     assert read.status_code == 200 and len(state.history_store.rows) == 2
 
 
+@pytest.mark.parametrize("selected", [fixtures.DEVICE, None], ids=["token-device", "unpinned"])
+def test_browser_callback_uses_the_shared_owner_ref_command_resolution(lane, selected):
+    client, state = lane
+    row = fixtures._mapping()[0]
+    row["account_ref"] = fixtures.OWNER
+    client.app.state.oracle_mesh_return_source = mesh.build_oracle_mesh_return_source(
+        [row], fixtures.CHANNEL_SECRET, mesh.EXECUTION_MODE_MESH,
+    )
+    response = signed(client, dispatch(device_id=selected))
+    assert response.status_code == 200, response.text
+    dispatched = next(iter(state.history_store.rows.values()))
+    assert dispatched["device_id"] == fixtures.DEVICE
+
+
+def test_browser_callback_names_a_missing_command_grant_before_any_row(lane):
+    client, state = lane
+    row = fixtures._mapping()[0]
+    row["account_ref"] = "usr_" + "f" * 32
+    client.app.state.oracle_mesh_return_source = mesh.build_oracle_mesh_return_source(
+        [row], fixtures.CHANNEL_SECRET, mesh.EXECUTION_MODE_MESH,
+    )
+    response = signed(client, dispatch())
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "oracle_mesh_command_unverified"
+    assert not state.history_store.rows
+
+
 def test_context_is_device_only_and_does_not_resolve_file_roots(lane, monkeypatch):
     client, _ = lane
     async def forbidden(*_, **__):
