@@ -14,13 +14,13 @@ describe("verified server UI limits (#9099)", () => {
       .toEqual(MEMBER_UI_LIMITS);
   });
 
-  it("removes HTML maxLength for verified administrator nulls", () => {
+  it("shows exact receiving bounds to verified administrators", () => {
     const limits = parseUiLimits({
       authenticated: true,
       ui_limits: {
-        automation_name_chars: null,
-        automation_expression_chars: null,
-        calendar_memo_chars: null,
+        automation_name_chars: 256,
+        automation_expression_chars: 128,
+        calendar_memo_chars: 4000,
         sidebar_search_chars: null,
         chat_message_chars: null,
       },
@@ -34,9 +34,9 @@ describe("verified server UI limits (#9099)", () => {
         <CalendarView />
       </UiLimitsContext.Provider>,
     );
-    expect((document.getElementById("clawAutomationCreateName") as HTMLInputElement).maxLength).toBe(-1);
-    expect((document.getElementById("clawAutomationCreateExpression") as HTMLInputElement).maxLength).toBe(-1);
-    expect((document.getElementById("calendarRecordContent") as HTMLTextAreaElement).maxLength).toBe(-1);
+    expect((document.getElementById("clawAutomationCreateName") as HTMLInputElement).maxLength).toBe(256);
+    expect((document.getElementById("clawAutomationCreateExpression") as HTMLInputElement).maxLength).toBe(128);
+    expect((document.getElementById("calendarRecordContent") as HTMLTextAreaElement).maxLength).toBe(4000);
   });
 
   it("preserves member input lengths and does not mistake Max membership for admin", () => {

@@ -9,14 +9,14 @@ def _read():
     return asyncio.run(auth_ui_limits.verified_ui_limits(object(), "user"))
 
 
-def test_verified_admin_receives_unbounded_ui_hints(monkeypatch):
+def test_verified_admin_receives_receiving_contract_limits_for_calendar_and_automation(monkeypatch):
     async def verified(_request, _user):
         return limits_for_admin(True)
     monkeypatch.setattr(auth_ui_limits, "verified_pc_tool_limits", verified)
     assert _read() == {
-        "automation_name_chars": None,
-        "automation_expression_chars": None,
-        "calendar_memo_chars": None,
+        "automation_name_chars": 256,
+        "automation_expression_chars": 128,
+        "calendar_memo_chars": 4000,
         "sidebar_search_chars": None,
         "chat_message_chars": None,
     }

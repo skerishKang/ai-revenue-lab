@@ -30,6 +30,18 @@ async def verified_ui_limits(request, user_id: str | None) -> dict[str, int | No
         return _project(MEMBER_LIMITS)
     try:
         verified = await verified_pc_tool_limits(request, user_id)
-        return _project(for_pc_limits(verified))
+        projected = _project(for_pc_limits(verified))
+        if projected["automation_name_chars"] is None:
+            # #9099 N3: canonical ClawSchedule/ClawAutomationRule domain
+            # accepts at most 128 expression / 256 name characters; Calendar
+            # work-log domain contract accepts at most 4,000 content chars.
+            # Advertise those actual receiving bounds instead of promising
+            # an unlimited UI that the server would reject at save time.
+            projected.update(
+                automation_name_chars=256,  # tier-limit-keep: 3 ClawAutomationRule receiving contract
+                automation_expression_chars=128,  # tier-limit-keep: 3 ClawScheduleExpression grammar
+                calendar_memo_chars=4000,  # tier-limit-keep: 3 CalendarWorkLog domain contract
+            )
+        return projected
     except Exception:
         return _project(MEMBER_LIMITS)
