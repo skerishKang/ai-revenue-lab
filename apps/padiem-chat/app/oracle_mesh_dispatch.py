@@ -361,35 +361,19 @@ async def dispatch_oracle_mesh_command_intent(
 ) -> JSONResponse:
     """Owner intent for ONE terminal command on the pinned management PC.
 
-    #4139 terminal lane. Every authority check of the read lane is reused
-    (verified owner session, canonical account scope, origin run, deployment
-    ownership), and the command travels inside the dispatch itself. Two things
-    are deliberately different:
-
-    * the deployment row must be explicitly marked ``command_exec`` -- a TXT
-      read grant is never a command grant;
-    * no file/root/path is accepted from the browser, so this route cannot
-      retarget the read lane's file authority.
-
-    ``files_target`` is how the PC-files lane passes the target it already
-    resolved from this account's own PC links (#5573). It is server-derived and
-    never a caller value, and it exists so the folder the model was told about
-    and the device that receives the command cannot be chosen twice and drift.
-    A deployment with no directory to ask passes the map row it resolved, so the
-    behaviour is unchanged; the terminal lane passes nothing at all and keeps
-    asking the map.
+    #4139: the terminal lane verifies ownership and a command_exec grant.
+    #5573: file targets come only from the already verified PC link.
     """
-    keyed_ref = None
-    if file_retry_fingerprint is not None:
-        from padiem_ai_core.pc_file_receipts import keyed_file_reference
-
-        if (trusted_owner is None or files_target is None or shell_retry_fingerprint is not None
-                or session_input_receipt is not None or shell_input):
-            return _error(422, "oracle_mesh_file_call_invalid")
-        try:
-            keyed_ref = keyed_file_reference(wire["run_id"], tool_call_ref, file_retry_fingerprint)
-        except (KeyError, ValueError):
-            return _error(422, "oracle_mesh_file_call_invalid")
+    from .oracle_mesh_file_receipts import command_file_receipt_reference
+    try:
+        keyed_ref = command_file_receipt_reference(
+            wire, tool_call_ref, file_retry_fingerprint,
+            trusted_owner=trusted_owner, files_target=files_target,
+            shell_retry_fingerprint=shell_retry_fingerprint,
+            session_input_receipt=session_input_receipt, shell_input=shell_input,
+        )
+    except (KeyError, ValueError):
+        return _error(422, "oracle_mesh_file_call_invalid")
     if shell_input and (trusted_owner is None or not background or read_only
                         or not is_pc_shell_job_operation(job_operation) or not ttl_seconds):
         return _error(422, "oracle_mesh_command_invalid")
