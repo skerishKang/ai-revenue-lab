@@ -18,7 +18,7 @@ for source in (APP_ROOT, REPO_ROOT / "apps" / "korean-ai-code-agent" / "src",
     if source.is_dir() and str(source) not in sys.path:
         sys.path.insert(0, str(source))
 
-from claw_connect import background_jobs  # noqa: E402
+from claw_connect import background_jobs, helper_attempt_store  # noqa: E402
 from claw_connect.background_jobs import BackgroundJobs  # noqa: E402
 from kagent.local_agent import LocalAgentDeviceProfile, LocalAgentPlatform, LocalCommandRequest, LocalRoot  # noqa: E402
 from kagent.windows_local_executor import (  # noqa: E402
@@ -26,7 +26,6 @@ from kagent.windows_local_executor import (  # noqa: E402
     WindowsExecutableProfile,
     WindowsSubprocessLocalAgentRuntime,
 )
-import padiem_ai_core.output_store as output_store  # noqa: E402
 
 
 pytestmark = pytest.mark.skipif(os.name != "nt", reason="requires a real Windows Job Object")
@@ -87,7 +86,7 @@ def _effect(root):
 def _crash_worker(root, stage):
     manager = _manager(root)
     if stage == "before-admit":
-        replace_record = output_store.os.replace
+        replace_record = helper_attempt_store.os.replace
 
         def interrupt_publish(source, destination):
             if Path(destination).name == DISPATCH + ".attempt.json":
@@ -95,7 +94,7 @@ def _crash_worker(root, stage):
                 os._exit(CRASHED)
             return replace_record(source, destination)
 
-        output_store.os.replace = interrupt_publish
+        helper_attempt_store.os.replace = interrupt_publish
     elif stage == "after-admit":
         admit = manager._attempts.admit
 

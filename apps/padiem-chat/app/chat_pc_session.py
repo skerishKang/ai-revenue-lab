@@ -11,6 +11,7 @@ from starlette.responses import JSONResponse
 
 from . import mcp_gateway_session as transport
 from . import mcp_gateway_shell as shell
+from .mcp_pc_session_receipt import has_session_input
 from .pc_command_confirmation import (
     direct_command_eligible, is_affirmative_reply, select_pending_command_row,
 )
@@ -25,7 +26,7 @@ _CARD_MARKER = "\n<!--pc-session-confirm:"
 _METHODS = {"start": "pc_shell_start", "input": "pc_shell_input",
             "read": "pc_shell_read", "status": "pc_shell_read", "stop": "pc_shell_stop"}
 _API_FIELDS = {"op", "conversation_id", "job_id", "text", "enter", "key", "secret",
-               "offset", "length", "wait_ms"}
+               "offset", "length", "wait_ms", "retry_key"}
 
 
 def enabled(request):
@@ -169,6 +170,9 @@ async def _target(request, *, owner, operation, conversation_id, selected_device
             return None
     if not is_pc_device_id(device):
         return None
+    if (operation["op"] == "input" and "retry_key" in operation
+            and not has_session_input(operation)):
+        return device
     context = await resolve_pc_work_context(request, owner_id=uid, workspace_id=workspace,
         session_id=session.session_id, selected_device_id=device, execution_device_id=device)
     if (context.selection_offline or not context.selected_confirmed or not context.tool_available
