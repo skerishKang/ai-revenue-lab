@@ -170,8 +170,8 @@ class SourceQualityPolicy:
     authoritative_domains: tuple[str, ...] = ()
     trusted_secondary_domains: tuple[str, ...] = ()
     min_relevance_score: float = 0.18
-    max_candidates: int = MAX_QUALITY_CANDIDATES
-    max_selected_sources: int = 5
+    max_candidates: int | None = MAX_QUALITY_CANDIDATES
+    max_selected_sources: int | None = 5
 
     def __post_init__(self) -> None:
         for name in ("authoritative_domains", "trusted_secondary_domains"):
@@ -193,13 +193,13 @@ class SourceQualityPolicy:
         ):
             raise ValueError("min_relevance_score must be between 0 and 1")
         object.__setattr__(self, "min_relevance_score", float(self.min_relevance_score))
-        if (
+        if self.max_candidates is not None and (
             isinstance(self.max_candidates, bool)
             or not isinstance(self.max_candidates, int)
             or not 1 <= self.max_candidates <= MAX_QUALITY_CANDIDATES
         ):
             raise ValueError(f"max_candidates must be between 1 and {MAX_QUALITY_CANDIDATES}")
-        if (
+        if self.max_selected_sources is not None and (
             isinstance(self.max_selected_sources, bool)
             or not isinstance(self.max_selected_sources, int)
             or not 1 <= self.max_selected_sources <= MAX_SELECTED_SOURCES
@@ -518,10 +518,14 @@ def select_grounding_evidence(
     resolved_policy = policy or SourceQualityPolicy()
     resolved_decision = decision or decide_search(query)
     resolved_limit = resolved_policy.max_selected_sources if limit is None else limit
-    if (
+    if resolved_limit is not None and (
         isinstance(resolved_limit, bool)
         or not isinstance(resolved_limit, int)
-        or not 1 <= resolved_limit <= MAX_SELECTED_SOURCES
+        or resolved_limit < 1
+        or (
+            resolved_policy.max_selected_sources is not None
+            and resolved_limit > MAX_SELECTED_SOURCES
+        )
     ):
         raise ValueError(f"limit must be between 1 and {MAX_SELECTED_SOURCES}")
 
@@ -529,7 +533,7 @@ def select_grounding_evidence(
     seen_urls: set[str] = set()
     considered = 0
     for item in evidence_items:
-        if considered >= resolved_policy.max_candidates:
+        if resolved_policy.max_candidates is not None and considered >= resolved_policy.max_candidates:
             break
         if not isinstance(item, Evidence):
             continue
@@ -567,7 +571,7 @@ def select_grounding_evidence(
             item.evidence.id,
         )
     )
-    selected_assessments = tuple(accepted[:resolved_limit])
+    selected_assessments = tuple(accepted if resolved_limit is None else accepted[:resolved_limit])
     return SourceQualitySelection(
         evidence=tuple(item.evidence for item in selected_assessments),
         assessments=selected_assessments,

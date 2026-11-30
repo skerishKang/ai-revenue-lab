@@ -126,7 +126,7 @@ async def test_long_model_and_endpoint_inputs_preserve_validation_for_each_grade
     from app import auth_routes
     from app.byok_credentials import CustomProviderSelectionError, validate_custom_model_id
     from app.byok_endpoint import CustomEndpointError, normalize_custom_endpoint
-    from app.session_revocation_guard import SessionRevocationGuardMiddleware
+    from app.model_request_tier import ModelRequestLimitsMiddleware
 
     origin = "https://example.invalid"
     model = "m" * 201
@@ -141,7 +141,7 @@ async def test_long_model_and_endpoint_inputs_preserve_validation_for_each_grade
         return JSONResponse([value, url])
 
     app = Starlette(routes=[Route("/api/byok/register", parse, methods=["POST"])])
-    app.add_middleware(SessionRevocationGuardMiddleware)
+    app.add_middleware(ModelRequestLimitsMiddleware)
     monkeypatch.setattr(auth_routes, "current_user_id", lambda request: request.cookies.get("fixture"))
     monkeypatch.setattr(member_grade_access, "_PC_TOOL_LIMITS_CACHE", {})
     async def verify(request, uid):

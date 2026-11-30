@@ -29,6 +29,7 @@ on:
       # client against the real helper, so a change to that client is a
       # claw-connect surface. It is imported from source, not installed.
       - "apps/korean-ai-code-agent/src/kagent/local_agent_oracle_mesh_executor.py"
+      - "apps/korean-ai-code-agent/src/kagent/local_agent_helper_attachment.py"
       # #7346: the brand-compat test reads the resident agent module directly.
       - "apps/korean-ai-code-agent/src/padiem_agent/resident.py"
       # #7564: the install lock-down tests run the one-click install's own
@@ -151,6 +152,16 @@ jobs:
 
       - name: Run the real pipe round trip
         run: python -m pytest -q tests/test_helper_single_file_7108.py -s
+
+      - name: Build the protected-directory SYSTEM helper
+        shell: powershell
+        run: |
+          $result = ./build-windows-helper.ps1 -System -OutRoot "$env:RUNNER_TEMP\padiem-system-helper" | ConvertFrom-Json
+          if (-not $result.ok -or -not (Test-Path -LiteralPath $result.exe -PathType Leaf)) { throw "SYSTEM helper EXE missing" }
+          "PADIEM_SYSTEM_HELPER_EXE=$($result.exe)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding ascii
+
+      - name: Probe the packaged SYSTEM token gate
+        run: python -m pytest -q tests/test_helper_system_runner.py -k packaged
 
       - name: Record helper build receipt
         shell: powershell

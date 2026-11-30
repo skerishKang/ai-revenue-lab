@@ -7,6 +7,18 @@ from .web_runtime import normalize_public_url
 
 
 _HEX = re.compile(r"[0-9a-f]{64}\Z")
+_BROWSER_ERROR_CODES = frozenset({
+    "browser_unavailable", "browser_not_running", "browser_url_rejected",
+    "browser_target_not_found", "browser_target_ambiguous",
+    "browser_confirmation_required", "browser_action_unsupported",
+    "browser_internal_error",
+})
+
+
+class PcBrowserResultError(ValueError):
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
 
 
 def _public(value):
@@ -18,10 +30,14 @@ def _public(value):
 
 def browser_observation(op, *, dispatch_id, expected_action, receipt):
     if not isinstance(receipt, dict) or not (receipt.get("ok") is True or receipt.get("ok") == "true"):
-        raise ValueError("browser child failed")
+        code = receipt.get("code") if isinstance(receipt, dict) else None
+        raise PcBrowserResultError(
+            code if isinstance(code, str) and code in _BROWSER_ERROR_CODES else "browser_unavailable",
+            "browser child failed",
+        )
     result = receipt.get("result")
     if not isinstance(result, dict):
-        raise ValueError("browser receipt missing")
+        raise PcBrowserResultError("browser_result_unavailable", "browser receipt missing")
     if result.get("state") == "needs_confirmation":
         return {"ok": True, "state": "needs_confirmation", "execution_confirmed": False,
                 "question": result.get("question"), "dispatch_id": dispatch_id,
@@ -30,7 +46,7 @@ def browser_observation(op, *, dispatch_id, expected_action, receipt):
                 "browser_screenshot": "captured", "browser_act": "acted"}[op]
     url = _public(result.get("url"))
     if result.get("state") != expected or url is None or not isinstance(result.get("title"), str):
-        raise ValueError("browser postcondition missing")
+        raise PcBrowserResultError("browser_result_unavailable", "browser postcondition missing")
     if op == "browser_act":
         observed = result.get("observation")
         if (expected_action not in {"click", "type"} or result.get("verified") is not True
@@ -44,7 +60,7 @@ def browser_observation(op, *, dispatch_id, expected_action, receipt):
                 or capture.get("url") != expected_url or capture.get("mime_type") != "image/png"
                 or not isinstance(capture.get("sha256"), str) or not _HEX.fullmatch(capture["sha256"])
                 or type(capture.get("bytes")) is not int or capture["bytes"] <= 0):
-            raise ValueError("browser capture not verified")
+            raise PcBrowserResultError("browser_result_unavailable", "browser capture not verified")
     # Raw image data and paths never enter a model observation.
     result = {k: v for k, v in result.items() if k not in {"capture", "path"}}
     output = json.dumps(result, ensure_ascii=False, separators=(",", ":"))

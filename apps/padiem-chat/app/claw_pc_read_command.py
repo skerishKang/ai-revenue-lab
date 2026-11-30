@@ -17,6 +17,7 @@ expands it.
 
 from __future__ import annotations
 
+import base64
 from typing import Any
 from padiem_ai_core.pc_tool_limits import MEMBER_LIMITS
 from padiem_ai_core.powershell_literal import ps_literal
@@ -68,6 +69,12 @@ def _ps_literal(value: str) -> str:
     # #7559: PowerShell closes a string on five quote characters; the shared
     # literal doubles all of them (PowerShell's own escaping rule).
     return ps_literal(value)
+
+
+def _ps_utf8_base64(value: str) -> str:
+    # PowerShell 5.1 command transport can read non-ASCII source as ANSI.
+    encoded = base64.b64encode(value.encode("utf-8")).decode("ascii")
+    return "[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + encoded + "'))"
 
 
 def _windows_root(value: str) -> str:
@@ -133,7 +140,7 @@ def pc_read_chunk_command(
         "$ErrorActionPreference='SilentlyContinue'",
         "[Console]::OutputEncoding=New-Object Text.UTF8Encoding $false",
         "$OutputEncoding=New-Object Text.UTF8Encoding $false",
-        "$path=" + _ps_literal(root.rstrip("/") + "/" + relative.replace("\\", "/")),
+        "$path=" + _ps_utf8_base64(root.rstrip("/") + "/" + relative.replace("\\", "/")),
         *([] if document_mode else [
             ("$startLine=[int64]" + str(start_line) if line_mode
              else "$offset=[int64]" + str(offset)),
@@ -150,11 +157,12 @@ def pc_read_chunk_command(
         # down to the file - and the file itself - is checked for the
         # ReparsePoint attribute before one byte is read, and the refusal
         # closes the read ({"ok":false,"error":"link_refused"}).
-        "$guardRoot=" + _ps_literal(_windows_root(root)),
+        "$guardRoot=" + _ps_utf8_base64(_windows_root(root)),
+        "$relative=" + _ps_utf8_base64(relative.replace("\\", "/")),
         "$guardHit=$null",
         "try{",
         "  $walk=$guardRoot",
-        "  foreach($seg in (" + _ps_literal(relative.replace("\\", "/")) + ".Replace('\\','/') -split '/')){",
+        "  foreach($seg in ($relative.Replace('\\','/') -split '/')){",
         "    if(-not $seg){continue}",
         "    $walk=Join-Path $walk $seg",
         "    if(-not (Test-Path -LiteralPath $walk)){break}",

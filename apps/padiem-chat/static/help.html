@@ -15,13 +15,14 @@
 
     Body copy is Korean prose in this document; it carries no private data and no
     authority. The link wording inside the Chat screen comes from locale.js keys
-    (nav-help), and no JS on this page holds user-facing strings — CSP is
-    script-src 'self' and this document needs no script at all: an example is a
-    link, and ./?say=<text> is read by app.js when the Chat screen next loads.
+    (nav-help). The local legal-theme.js selects the existing theme and carries
+    it between same-origin links; no script changes document copy or calls an API.
+    Examples stay ordinary links: ./?say=<text> is read by Chat after navigation.
 
     Reuses the canonical Padiem Chat/Claw design tokens from styles.css; adds
     layout only.
   -->
+  <script src="./legal-theme.js"></script>
   <link rel="stylesheet" href="./styles.css" />
   <link rel="stylesheet" href="./padiem-tokens.css" />
   <link rel="stylesheet" href="./help.css" />

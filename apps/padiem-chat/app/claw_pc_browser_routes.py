@@ -110,20 +110,24 @@ async def public_browser_receipt(store, uid, dispatch, op):
     return original
 
 
-async def _device(request, session, selected):
+async def _device(request, session, selected, *, owner_ref):
+    from .oracle_mesh_dispatch import _owner_command_target
+
     source = mesh._channel_source(request)
     if source is None or source.execution_mode != mesh.EXECUTION_MODE_MESH:
         return None, mesh._error(503, "oracle_mesh_unconfigured")
     try:
         owner = await mode_connector_read(
             request.app.state.control_plane_identity_authority, "owner_scope", session_id=session.session_id)
-        # 2026-11-04: prefer the session owner's own canonical subject id (the
-        # usr_… axis the ownership map rows name); an older authority response
-        # without it keeps the account_ref fallback.
+        # Prefer the session owner's canonical subject id; older authorities keep
+        # the account_ref fallback. The shared command resolver also tries the
+        # verified token owner, exactly like the terminal dispatch path.
         account = owner.get("owner_subject_id") or owner.get("account_ref")
         if not isinstance(account, str) or not account:
             raise ValueError("owner unavailable")
-        target = source.command_target(account_ref=account, device_id=selected)
+        target = await _owner_command_target(
+            request, source, account_ref=account, owner_id=owner_ref, device_id=selected,
+        )
     except Exception:
         return None, mesh._error(503, "oracle_mesh_device_directory_unavailable")
     if not target:
@@ -224,7 +228,7 @@ async def _browser_call(request: Request, *, product: str):
                 "output": json.dumps(original, ensure_ascii=False, separators=(",", ":"))}})
         except Exception:
             return mesh._error(503, "browser_result_unavailable")
-    device, error = await _device(request, session, selected)
+    device, error = await _device(request, session, selected, owner_ref=uid)
     if error is not None:
         return error
     if mode == "context":

@@ -11,6 +11,7 @@ import json
 from typing import Any
 
 #: 한 커서 문자열의 길이 상한. 이 상점이 발급한 커서는 훨씬 짧다.
+# tier-limit-keep: 2 기존 발급 커서와 길이 검사·400 응답 형식 호환
 PROJECT_CURSOR_MAX_CHARS = 512
 
 

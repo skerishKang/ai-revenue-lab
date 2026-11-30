@@ -15,21 +15,24 @@ MODEL_PATHS = frozenset({
 })
 
 
-async def run_model_request(app, scope, receive, send):
-    if scope["path"] not in MODEL_PATHS:
-        return await app(scope, receive, send)
+class ModelRequestLimitsMiddleware:
+    def __init__(self, app):
+        self.app = app
 
-    from .auth_routes import current_user_id
-    from .member_grade_access import verified_pc_tool_limits
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope["path"] not in MODEL_PATHS:
+            return await self.app(scope, receive, send)
+        from .auth_routes import current_user_id
+        from .member_grade_access import verified_pc_tool_limits
 
-    request = Request(scope)
-    try:
-        uid = current_user_id(request)
-        row = tier_limits.for_pc_limits(await verified_pc_tool_limits(request, uid))
-    except Exception:
-        row = tier_limits.MEMBER_LIMITS
-    token = current_model_limits.set(row)
-    try:
-        return await app(scope, receive, send)
-    finally:
-        current_model_limits.reset(token)
+        request = Request(scope)
+        try:
+            uid = current_user_id(request)
+            row = tier_limits.for_pc_limits(await verified_pc_tool_limits(request, uid))
+        except Exception:
+            row = tier_limits.MEMBER_LIMITS
+        token = current_model_limits.set(row)
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            current_model_limits.reset(token)

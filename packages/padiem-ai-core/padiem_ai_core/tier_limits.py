@@ -5,12 +5,71 @@ from dataclasses import dataclass
 
 from . import pc_tool_limits
 
+#: ERP item-master pilot (#9101). Each is a member row value kept as it was; the
+#: administrator row has no bound of ours. A column, a row or a block that the
+#: receiving ERP cannot take is reported by that ERP, not cut here.
+ITEM_MASTER_TEXT_CHARS_MEMBER = 500
+ITEM_MASTER_CODE_CHARS_MEMBER = 64
+ITEM_MASTER_PRICE_CHARS_MEMBER = 40
+ITEM_MASTER_SOURCE_ROWS_MEMBER = 50_000
+ITEM_MASTER_SOURCE_COLUMNS_MEMBER = 64
+ITEM_MASTER_HEADER_SEARCH_ROWS_MEMBER = 12
+ITEM_MASTER_DUPLICATE_BLOCK_SIZE_MEMBER = 400
+
+#: Designer preview app (#9101). Each is a member row value kept as it was; the
+#: administrator row has no bound of ours. A model route or provider that cannot
+#: take a request or an answer reports that itself; it is not cut here.
+DESIGNER_MODEL_REQUEST_SECONDS_MEMBER = 120
+DESIGNER_GENERATED_HTML_CHARS_MEMBER = 200_000
+DESIGNER_GENERATED_CSS_CHARS_MEMBER = 120_000
+DESIGNER_GENERATED_JS_CHARS_MEMBER = 120_000
+DESIGNER_PROMPT_CHARS_MEMBER = 8_000
+DESIGNER_STATE_VALUE_CHARS_MEMBER = 4_000
+DESIGNER_STATE_VALUES_MEMBER = 200
+
 
 @dataclass(frozen=True)
 class TierLimits:
     custom_answer_chars: int | None
     custom_model_count: int | None
     custom_request_seconds: float | None
+    item_master_text_chars: int | None
+    item_master_code_chars: int | None
+    item_master_price_chars: int | None
+    item_master_source_rows: int | None
+    item_master_source_columns: int | None
+    item_master_header_search_rows: int | None
+    item_master_duplicate_block_size: int | None
+    designer_model_request_seconds: int | None
+    designer_generated_html_chars: int | None
+    designer_generated_css_chars: int | None
+    designer_generated_js_chars: int | None
+    designer_prompt_chars: int | None
+    designer_state_value_chars: int | None
+    designer_state_values: int | None
+    chat_recent_conversations: int | None
+    web_search_results: int | None
+    grounded_sources: int | None
+    research_queries: int | None
+    research_planner_tokens: int | None
+    research_sources: int | None
+    research_page_fetches: int | None
+    evidence_snippet_chars: int | None
+
+    chat_search_results: int | None
+    chat_search_scan_rows: int | None
+    chat_recent_runs: int | None
+
+    provider_first_byte_seconds: float | None = None
+    provider_attempt_seconds: float | None = None
+    provider_idle_seconds: float | None = None
+    provider_chain_seconds: float | None = None
+    provider_write_seconds: float | None = None
+    provider_pool_seconds: float | None = None
+    scan_read_seconds: float | None = None
+    scan_first_byte_seconds: float | None = None
+    ledger_page_rows: int | None = None
+    ledger_default_page_rows: int | None = None
     custom_model_chars: int | None = None
     custom_endpoint_chars: int | None = None
     attachment_count: int | None = None
@@ -20,15 +79,92 @@ class TierLimits:
     slot_status_seconds: float | None = None
     catalog_models: int | None = None
     preview_targets: int | None = None
+    meeting_drive_audio_bytes: int | None = None
+    meeting_drive_text_bytes: int | None = None
+
 
 
 MEMBER_LIMITS = TierLimits(
-    custom_answer_chars=200_000, custom_model_count=500, custom_request_seconds=120.0,
-    custom_model_chars=200, custom_endpoint_chars=2048,
-    attachment_count=5, attachment_count_ceiling=10, image_name_chars=120,
-    catalog_models=256, preview_targets=20, model_ops_seconds=20.0, slot_status_seconds=10.0,
+    custom_answer_chars=200_000,
+    custom_model_count=500,
+    custom_request_seconds=120.0,
+    item_master_text_chars=ITEM_MASTER_TEXT_CHARS_MEMBER,
+    item_master_code_chars=ITEM_MASTER_CODE_CHARS_MEMBER,
+    item_master_price_chars=ITEM_MASTER_PRICE_CHARS_MEMBER,
+    item_master_source_rows=ITEM_MASTER_SOURCE_ROWS_MEMBER,
+    item_master_source_columns=ITEM_MASTER_SOURCE_COLUMNS_MEMBER,
+    item_master_header_search_rows=ITEM_MASTER_HEADER_SEARCH_ROWS_MEMBER,
+    item_master_duplicate_block_size=ITEM_MASTER_DUPLICATE_BLOCK_SIZE_MEMBER,
+    designer_model_request_seconds=DESIGNER_MODEL_REQUEST_SECONDS_MEMBER,
+    designer_generated_html_chars=DESIGNER_GENERATED_HTML_CHARS_MEMBER,
+    designer_generated_css_chars=DESIGNER_GENERATED_CSS_CHARS_MEMBER,
+    designer_generated_js_chars=DESIGNER_GENERATED_JS_CHARS_MEMBER,
+    designer_prompt_chars=DESIGNER_PROMPT_CHARS_MEMBER,
+    designer_state_value_chars=DESIGNER_STATE_VALUE_CHARS_MEMBER,
+    designer_state_values=DESIGNER_STATE_VALUES_MEMBER,
+    chat_recent_conversations=30,
+    web_search_results=5,
+    grounded_sources=5,
+    research_queries=3,
+    research_planner_tokens=300,
+    research_sources=10,
+    research_page_fetches=3,
+    evidence_snippet_chars=2_000,
+
+    chat_search_results=20,
+    chat_search_scan_rows=2000,
+    chat_recent_runs=30,
+
+    provider_first_byte_seconds=15.0, provider_attempt_seconds=40.0,
+    provider_idle_seconds=20.0, provider_chain_seconds=55.0,
+    provider_write_seconds=120.0, provider_pool_seconds=60.0,
+    scan_read_seconds=120.0, scan_first_byte_seconds=60.0,
+    ledger_page_rows=200, ledger_default_page_rows=50,
+    custom_model_chars=200,
+    custom_endpoint_chars=2048,
+    attachment_count=5,
+    attachment_count_ceiling=10,
+    image_name_chars=120,
+    catalog_models=256,
+    preview_targets=20,
+    model_ops_seconds=20.0,
+    slot_status_seconds=10.0,
+    meeting_drive_audio_bytes=180 * 1024 * 1024,
+    meeting_drive_text_bytes=10 * 1024 * 1024,
+
 )
-ADMIN_LIMITS = TierLimits(custom_answer_chars=None, custom_model_count=None, custom_request_seconds=None)
+ADMIN_LIMITS = TierLimits(
+    custom_answer_chars=None,
+    custom_model_count=None,
+    custom_request_seconds=None,
+    item_master_text_chars=None,
+    item_master_code_chars=None,
+    item_master_price_chars=None,
+    item_master_source_rows=None,
+    item_master_source_columns=None,
+    item_master_header_search_rows=None,
+    item_master_duplicate_block_size=None,
+    designer_model_request_seconds=None,
+    designer_generated_html_chars=None,
+    designer_generated_css_chars=None,
+    designer_generated_js_chars=None,
+    designer_prompt_chars=None,
+    designer_state_value_chars=None,
+    designer_state_values=None,
+    chat_recent_conversations=None,
+    web_search_results=None,
+    grounded_sources=None,
+    research_queries=None,
+    research_planner_tokens=None,
+    research_sources=None,
+    research_page_fetches=None,
+    evidence_snippet_chars=None,
+    chat_search_results=None,
+    chat_search_scan_rows=None,
+    chat_recent_runs=None,
+    meeting_drive_audio_bytes=None,
+    meeting_drive_text_bytes=None,
+)
 
 
 def for_pc_limits(verified: pc_tool_limits.PcToolLimits) -> TierLimits:

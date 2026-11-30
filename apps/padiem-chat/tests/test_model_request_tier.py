@@ -13,8 +13,7 @@ from app.local_engine_transport import (
     ENGINE_INTERNAL_ORIGIN, ENGINE_ORCHESTRATE_PATH, ENGINE_ORCHESTRATE_STREAM_PATH,
     LocalEngineHttpTransport,
 )
-from app.model_request_tier import current_model_limits
-from app.session_revocation_guard import SessionRevocationGuardMiddleware
+from app.model_request_tier import ModelRequestLimitsMiddleware, current_model_limits
 from padiem_ai_core.tier_limits import MEMBER_LIMITS
 
 
@@ -51,7 +50,7 @@ async def test_concurrent_model_requests_keep_their_verified_grade(monkeypatch):
 
         app = Starlette(routes=[Route("/api/chat", model, methods=["POST"])])
         app.state.b66_member_admin_store = authority
-        app.add_middleware(SessionRevocationGuardMiddleware)
+        app.add_middleware(ModelRequestLimitsMiddleware)
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="https://test.invalid") as test:
             async def submit(uid):
                 return await test.post("/api/chat", headers={"Cookie": "fixture=" + uid},
