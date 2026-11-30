@@ -15,7 +15,7 @@ from typing import Any
 
 from .history_constants import (
     ORACLE_MESH_CLAIMABLE_SQL, ORACLE_MESH_CLAIM_LEASE_SECONDS,
-    ORACLE_MESH_COMMAND_SLOT_SQL, ORACLE_MESH_UNREDELIVERABLE_SQL,
+    ORACLE_MESH_COMMAND_SLOT_SQL, ORACLE_MESH_FAIR_ORDER_SQL, ORACLE_MESH_UNREDELIVERABLE_SQL,
 )
 from .history_errors import HistoryError, HistoryForbidden
 from .history_mesh_original import MAX_MESH_PATH_CHARS, MAX_MESH_REFERENCE_CHARS, MAX_MESH_ROW_BYTES, ORACLE_MESH_ORIGINAL_MAX_BYTES, _MESH_PATH_FIELDS, _oracle_mesh_original_max_bytes
@@ -335,7 +335,7 @@ class MeshDispatchStore(StoreCore):
             "AND active.nonce_sha256 IS NOT NULL AND active.claimed_until>? "
             "AND (active.node_ref=candidate.node_ref "
             "OR active.device_id=candidate.device_id)) "
-            "ORDER BY CASE WHEN COALESCE(read_only, CASE WHEN kind='read' THEN 1 ELSE 0 END)=1 THEN 0 ELSE 1 END, created_at ASC LIMIT 1",
+            f"ORDER BY {ORACLE_MESH_FAIR_ORDER_SQL} LIMIT 1",
             "pending", now, int(short_only is True), now, now,
         )
         return dict(row) if row is not None else None

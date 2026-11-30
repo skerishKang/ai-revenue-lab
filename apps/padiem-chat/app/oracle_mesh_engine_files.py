@@ -22,6 +22,7 @@ from .oracle_mesh_dispatch import _dispatch_workspace_id, dispatch_oracle_mesh_c
 from .oracle_mesh_engine_auth import _verify_engine_proof, _engine_pc_scope_claim, _engine_pc_files_owner, _engine_pc_files_target
 from .oracle_mesh_pc_paths import _PC_FILES_SAFE_REF, _pc_files_pick_root, _PC_FILES_OPS, _pc_files_read_only, _PC_WRITE_OPS, _pc_files_claim_op, _pc_files_search_roots
 from .oracle_mesh_pc_write import _pc_backup_dir, _pc_write_command
+from padiem_ai_core.pc_action_verification import pc_written_bytes
 from .oracle_mesh_pc_walk import list_pc_page, search_pc_page
 from .oracle_mesh_engine_output import _engine_pc_public_output, _engine_pc_job_response, _engine_pc_output_call, PC_IMAGE_ENVELOPE_PREFIX, _pc_image_projection
 
@@ -373,7 +374,10 @@ def _file_write_content(payload, job_operation):
     if "append" in payload and type(payload["append"]) is not bool:
         return None, False, _error(422, "oracle_mesh_file_mode_invalid")
     append = payload.get("append") is True
-    raw = content.encode("utf-8")
+    # A new .ps1 with Korean text needs its BOM to run under Windows PowerShell
+    # 5.1. The bytes are fixed here, once: the command writes them, the pinned
+    # size and digest describe them, and the verifier compares against them.
+    raw = pc_written_bytes(payload.get("path"), content.encode("utf-8"), append=append)
     if job_operation is not None:
         job_operation.update(expected_bytes=len(raw), expected_sha256=hashlib.sha256(raw).hexdigest())
         if append:

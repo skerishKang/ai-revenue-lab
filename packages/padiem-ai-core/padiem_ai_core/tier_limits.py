@@ -5,6 +5,17 @@ from dataclasses import dataclass
 
 from . import pc_tool_limits
 
+#: ERP item-master pilot (#9101). Each is a member row value kept as it was; the
+#: administrator row has no bound of ours. A column, a row or a block that the
+#: receiving ERP cannot take is reported by that ERP, not cut here.
+ITEM_MASTER_TEXT_CHARS_MEMBER = 500
+ITEM_MASTER_CODE_CHARS_MEMBER = 64
+ITEM_MASTER_PRICE_CHARS_MEMBER = 40
+ITEM_MASTER_SOURCE_ROWS_MEMBER = 50_000
+ITEM_MASTER_SOURCE_COLUMNS_MEMBER = 64
+ITEM_MASTER_HEADER_SEARCH_ROWS_MEMBER = 12
+ITEM_MASTER_DUPLICATE_BLOCK_SIZE_MEMBER = 400
+
 #: Designer preview app (#9101). Each is a member row value kept as it was; the
 #: administrator row has no bound of ours. A model route or provider that cannot
 #: take a request or an answer reports that itself; it is not cut here.
@@ -22,6 +33,13 @@ class TierLimits:
     custom_answer_chars: int | None
     custom_model_count: int | None
     custom_request_seconds: float | None
+    item_master_text_chars: int | None
+    item_master_code_chars: int | None
+    item_master_price_chars: int | None
+    item_master_source_rows: int | None
+    item_master_source_columns: int | None
+    item_master_header_search_rows: int | None
+    item_master_duplicate_block_size: int | None
     designer_model_request_seconds: int | None
     designer_generated_html_chars: int | None
     designer_generated_css_chars: int | None
@@ -35,6 +53,13 @@ MEMBER_LIMITS = TierLimits(
     custom_answer_chars=200_000,
     custom_model_count=500,
     custom_request_seconds=120.0,
+    item_master_text_chars=ITEM_MASTER_TEXT_CHARS_MEMBER,
+    item_master_code_chars=ITEM_MASTER_CODE_CHARS_MEMBER,
+    item_master_price_chars=ITEM_MASTER_PRICE_CHARS_MEMBER,
+    item_master_source_rows=ITEM_MASTER_SOURCE_ROWS_MEMBER,
+    item_master_source_columns=ITEM_MASTER_SOURCE_COLUMNS_MEMBER,
+    item_master_header_search_rows=ITEM_MASTER_HEADER_SEARCH_ROWS_MEMBER,
+    item_master_duplicate_block_size=ITEM_MASTER_DUPLICATE_BLOCK_SIZE_MEMBER,
     designer_model_request_seconds=DESIGNER_MODEL_REQUEST_SECONDS_MEMBER,
     designer_generated_html_chars=DESIGNER_GENERATED_HTML_CHARS_MEMBER,
     designer_generated_css_chars=DESIGNER_GENERATED_CSS_CHARS_MEMBER,
@@ -47,6 +72,13 @@ ADMIN_LIMITS = TierLimits(
     custom_answer_chars=None,
     custom_model_count=None,
     custom_request_seconds=None,
+    item_master_text_chars=None,
+    item_master_code_chars=None,
+    item_master_price_chars=None,
+    item_master_source_rows=None,
+    item_master_source_columns=None,
+    item_master_header_search_rows=None,
+    item_master_duplicate_block_size=None,
     designer_model_request_seconds=None,
     designer_generated_html_chars=None,
     designer_generated_css_chars=None,

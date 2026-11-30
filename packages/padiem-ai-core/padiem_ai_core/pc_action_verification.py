@@ -14,6 +14,26 @@ from typing import Any
 
 FILE_MUTATION_OPERATIONS = frozenset({"write", "edit", "move", "delete", "mkdir"})
 
+UTF8_BOM = b"\xef\xbb\xbf"
+
+
+def pc_written_bytes(path: Any, raw: bytes, *, append: bool = False) -> bytes:
+    """The bytes a PC write puts on disk for the caller's request bytes.
+
+    A whole-file write of a ``.ps1`` that carries non-ASCII text and no BOM gets
+    the three UTF-8 BOM bytes in front. Windows PowerShell 5.1 reads a BOM-less
+    script with the system ANSI code page, so Korean text arrives mangled and a
+    broken quote can stop the whole script. Every other write (another file
+    type, ASCII only, a BOM already present, an append) keeps the request bytes
+    exactly. The dispatch pins these bytes and the verifier compares against
+    them, so what is written and what is checked cannot disagree.
+    """
+    if append or not isinstance(path, str) or not path.lower().endswith(".ps1"):
+        return raw
+    if raw.startswith(UTF8_BOM) or not any(byte > 0x7F for byte in raw):
+        return raw
+    return UTF8_BOM + raw
+
 
 def valid_mutation_job(operation: Any) -> bool:
     """The immutable expectations saved with a file dispatch, excluding file contents."""
@@ -168,7 +188,7 @@ def verify_pc_action(*, operation: str, path: str, extra: Mapping[str, str],
             content = extra.get("content")
             if not isinstance(content, str):
                 return finish("unavailable", "evidence_invalid")
-            encoded = content.encode("utf-8")
+            encoded = pc_written_bytes(path, content.encode("utf-8"), append=appending)
             expected_size, expected_hash = len(encoded), hashlib.sha256(encoded).hexdigest()
         else:
             # Only the authenticated queue's original job metadata supplies this
