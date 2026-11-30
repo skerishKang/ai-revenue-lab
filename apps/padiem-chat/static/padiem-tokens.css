@@ -971,6 +971,8 @@
   --sidebar-unified-hover-wash: rgba(127,127,127,.18);
   --sidebar-unified-action-hover-wash: rgba(127,127,127,.15);
 
+  /* #7811 token-family --util-app sha256=76f063bc32504478e8388577b41c8bc782369560c52406f0bc6bd69f37b1609f */
+  --util-app-meeting-hover-surface: rgba(255, 255, 255, 0.82);
   /* #7811 token-family --util-menu sha256=3f9c7a84406be51e1249a2c664987e0e2f53c559d647f5c071fa945fc370bc3e */
   /* #7811 C2 util-menu(261125): PDFMD 보기 화면의 고정 팔레트. 값은 치환 전
      선언마다 박혀 있던 리터럴 그대로이고 :root에만 둔다 — 다섯 테마에서 같은
@@ -993,6 +995,8 @@
      테마 글자색 그대로라 light·padiem-home·padiem-glass의 계산값을 바꾸지
      않고, dark·cinematic 블록에서만 이 카드의 밝은 판용 잉크로 덮는다.
      소비 선언은 connector-pages.css의 타일 규칙과 상태 줄 규칙 두 곳이다. */
+  /* #7811 token-family --util sha256=805acce442a4d218529c667a4c1b46f8f4660bb45bcba78f54448a1ca0f8f885 */
+  --util-brand-soft-fallback: rgba(52, 104, 214, .10);
   /* #7811 token-family --connector sha256=2dfc9e7979e1cb2a2891a0f2783c00116fa62d6ecc49ac3731ecc084fe4612d1 */
   --connector-card-ink: var(--text);
   --connector-card-muted-ink: var(--muted);
