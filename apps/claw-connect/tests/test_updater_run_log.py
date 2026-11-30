@@ -2,7 +2,9 @@
 
 A line carries a time, a step, a result word and an exception type name. A message
 that is not a fixed refusal word, a path, a device id and any secret never reaches
-the file. A run whose log cannot be written keeps its exit code.
+the file. The log sits in the locked updater root, so a refused lock writes nothing.
+A log name that is a link, or whose data is shared with another name, is never
+written to. A run whose log cannot be written keeps its exit code.
 """
 from __future__ import annotations
 
@@ -12,7 +14,7 @@ import runpy
 import shutil
 import subprocess
 import sys
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 import pytest
 
@@ -47,6 +49,10 @@ switch ($Case) {
         $script:LogPath = Join-Path $TestRoot 'missing-folder\updater.log'
         function Invoke-HelperUpdate { }
     }
+    'locked' {
+        function Assert-Locked { param($path,[switch]$Private) throw 'unsafe_owner_or_inheritance' }
+        function Invoke-HelperUpdate { [IO.File]::WriteAllText((Join-Path $TestRoot 'helper-called.txt'),'x') }
+    }
     'rotate' {
         $script:LogMaxBytes = 120
         [IO.File]::WriteAllText($script:LogPath, ('x' * 200) + [Environment]::NewLine)
@@ -57,20 +63,31 @@ switch ($Case) {
 Invoke-UpdateRun
 '''
 
+_PATHS = r'''
+param([string]$Source)
+$ErrorActionPreference = 'Stop'
+. $Source -LibraryOnly
+Write-Output ('ROOT=' + $script:Root)
+Write-Output ('LOG=' + $script:LogPath)
+'''
+
+
+def _powershell(driver, *args):
+    shell = shutil.which("powershell.exe")
+    assert shell
+    return subprocess.run(
+        [shell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(driver), *args],
+        env={key: value for key, value in os.environ.items() if key.upper() != "PSMODULEPATH"},
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
+    )
+
 
 def _run(tmp_path, case):
     source = tmp_path / "update.ps1"
     driver = tmp_path / "driver.ps1"
     source.write_text(UPDATER["helper_update_script"](), encoding="utf-8")
     driver.write_text(_DRIVER, encoding="utf-8")
-    shell = shutil.which("powershell.exe")
-    assert shell
-    return subprocess.run(
-        [shell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-         "-File", str(driver), "-Source", str(source), "-TestRoot", str(tmp_path), "-Case", case],
-        env={key: value for key, value in os.environ.items() if key.upper() != "PSMODULEPATH"},
-        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
-    )
+    return _powershell(driver, "-Source", str(source), "-TestRoot", str(tmp_path), "-Case", case)
 
 
 def _lines(tmp_path):
@@ -81,6 +98,13 @@ def _lines(tmp_path):
 def _facts(tmp_path):
     """The log lines without their time stamp: the step, result and exception words."""
     return [line.split(" ", 1)[1] for line in _lines(tmp_path)]
+
+
+def _symlink_or_skip(link: Path, target: Path) -> None:
+    try:
+        os.symlink(target, link)
+    except OSError as error:
+        pytest.skip(f"creating a symbolic link needs a privilege this session lacks ({error.winerror})")
 
 
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell updater")
@@ -132,7 +156,6 @@ def test_the_log_rotates_once_past_its_size_limit(tmp_path):
     result = _run(tmp_path, "rotate")
     assert result.returncode == 0, result.stdout + result.stderr
     assert (tmp_path / "updater.log.1").read_text(encoding="utf-8").startswith("x" * 200)
-    lines = _lines(tmp_path)
     assert _facts(tmp_path) == ["step=run result=finished exception=none"]
 
 
@@ -141,3 +164,65 @@ def test_a_log_that_cannot_be_written_does_not_change_the_run(tmp_path):
     result = _run(tmp_path, "unwritable")
     assert result.returncode == 0, result.stdout + result.stderr
     assert not (tmp_path / "missing-folder").exists()
+
+
+@windows_only
+def test_the_default_log_sits_in_the_locked_root(tmp_path):
+    driver = tmp_path / "paths.ps1"
+    source = tmp_path / "update.ps1"
+    driver.write_text(_PATHS, encoding="utf-8")
+    source.write_text(UPDATER["helper_update_script"](), encoding="utf-8")
+    result = _powershell(driver, "-Source", str(source))
+    assert result.returncode == 0, result.stdout + result.stderr
+    values = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
+    assert PureWindowsPath(values["LOG"]).name == "updater.log"
+    assert PureWindowsPath(values["LOG"]).parent == PureWindowsPath(values["ROOT"])
+
+
+@windows_only
+def test_a_refused_lock_writes_no_log_and_keeps_exit_code_one(tmp_path):
+    result = _run(tmp_path, "locked")
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert not (tmp_path / "helper-called.txt").exists()
+    assert not (tmp_path / "updater.log").exists()
+
+
+@windows_only
+def test_a_hard_linked_log_is_skipped_and_the_shared_file_is_untouched(tmp_path):
+    victim = tmp_path / "victim.txt"
+    victim.write_text("keep", encoding="utf-8")
+    os.link(victim, tmp_path / "updater.log")
+    result = _run(tmp_path, "success")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert victim.read_text(encoding="utf-8") == "keep"
+    assert (tmp_path / "updater.log").read_text(encoding="utf-8") == "keep"
+
+
+@windows_only
+def test_a_symbolic_link_log_is_skipped_and_the_target_is_untouched(tmp_path):
+    victim = tmp_path / "victim.txt"
+    victim.write_text("keep", encoding="utf-8")
+    _symlink_or_skip(tmp_path / "updater.log", victim)
+    result = _run(tmp_path, "success")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert victim.read_text(encoding="utf-8") == "keep"
+
+
+@windows_only
+def test_a_hard_linked_previous_log_blocks_rotation_and_the_shared_file_is_untouched(tmp_path):
+    victim = tmp_path / "victim.txt"
+    victim.write_text("keep", encoding="utf-8")
+    (tmp_path / "updater.log").write_text("x" * 200 + "\n", encoding="utf-8")
+    os.link(victim, tmp_path / "updater.log.1")
+    result = _run(tmp_path, "rotate")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert victim.read_text(encoding="utf-8") == "keep"
+    assert (tmp_path / "updater.log").read_text(encoding="utf-8") == "x" * 200 + "\n"
+
+
+def test_the_shipped_script_drops_only_whole_line_comments():
+    """The PC runs the reviewed source minus its comment lines; every code line is shipped unchanged."""
+    reviewed = UPDATER["_UPDATE_SCRIPT"].split("\n")
+    shipped = UPDATER["helper_update_script"]().split("\n")
+    assert shipped == [line for line in reviewed if not line.lstrip().startswith("#")]
+    assert len(shipped) < len(reviewed)

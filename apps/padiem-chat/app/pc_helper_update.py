@@ -21,7 +21,7 @@ $script:Candidate = Join-Path $script:Root 'candidate.exe'
 $script:Trusted = @('S-1-5-18','S-1-5-32-544')
 $script:DrainName = 'Global\PadiemHelperUpdateDrain'
 $script:ReadyName = 'Global\PadiemHelperUpdateReady'
-$script:LogPath = Join-Path $script:ProgramData 'Padiem\updater.log'
+$script:LogPath = Join-Path $script:Root 'updater.log'
 $script:LogMaxBytes = 262144  # tier-limit-keep: 4 물리 보호 (로그 디스크 사용 상한, 넘으면 한 번 옮긴다)
 
 function Get-UpdateNow { [DateTime]::UtcNow }
@@ -126,13 +126,32 @@ function Get-LogName($value,$fallback) {
     if ($text -cmatch '^[A-Za-z_]{1,60}$') { return $text }
     return $fallback
 }
+function Test-LogTarget($path) {
+    # A log name that is a link, or whose data is shared with another name, is never written to.
+    if (-not (Test-Path -LiteralPath $path)) { return $true }
+    $item = Get-Item -LiteralPath $path -Force
+    if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+    $names = @(& fsutil hardlink list $path 2>$null | Where-Object { $_.Trim() })
+    return (($LASTEXITCODE -eq 0) -and ($names.Count -le 1))
+}
+function Invoke-LogRotate {
+    # The previous name gets a fresh copy and the log is emptied in place. Nothing is renamed,
+    # so a link sitting at either name is never moved or followed.
+    $previous = $script:LogPath + '.1'
+    if (-not (Test-LogTarget $previous)) { return $false }
+    [IO.File]::WriteAllBytes($previous, [IO.File]::ReadAllBytes($script:LogPath))
+    [IO.File]::WriteAllBytes($script:LogPath, [byte[]]@())
+    return $true
+}
 function Write-UpdateLog($step,$code,$exception) {
     # Best effort: a log that cannot be written must never change what the updater does.
+    # Invoke-UpdateRun checks the locked root before the first call, so the log only lives there.
     try {
         $stamp = (Get-UpdateNow).ToString('yyyy-MM-ddTHH:mm:ss') + 'Z'
         $line = $stamp + ' step=' + (Get-LogToken $step 'unexpected') + ' result=' + (Get-LogToken $code 'unexpected') + ' exception=' + (Get-LogName $exception 'none')
+        if (-not (Test-LogTarget $script:LogPath)) { return }
         if ((Test-Path -LiteralPath $script:LogPath) -and (Get-Item -LiteralPath $script:LogPath).Length -gt $script:LogMaxBytes) {
-            Move-Item -LiteralPath $script:LogPath -Destination ($script:LogPath + '.1') -Force
+            if (-not (Invoke-LogRotate)) { return }
         }
         Add-Content -LiteralPath $script:LogPath -Value $line
     } catch { }
@@ -144,9 +163,10 @@ function Get-UpdateFailureCode($failure) {
     return 'unexpected'
 }
 function Invoke-UpdateRun {
+    # The lock check comes first. The log lives in this root, so nothing is written to an unlocked root.
+    Assert-Locked $script:Root -Private
     Write-UpdateLog 'run' 'started' 'none'
     try {
-        Assert-Locked $script:Root -Private
         Invoke-HelperUpdate
         Write-UpdateLog 'run' 'finished' 'none'
     } catch {
@@ -557,7 +577,7 @@ function Unregister-HelperUpdater {
     if ($task -and $task.State -eq 'Running') { throw 'updater_running' }
     if ($task) { Unregister-ScheduledTask -TaskPath $script:TaskFolder -TaskName $script:UpdateTask -Confirm:$false }
     if (Test-Path -LiteralPath $script:ScriptFile) { Assert-Locked $script:ScriptFile -Private; Remove-Item -LiteralPath $script:ScriptFile -Force }
-    foreach ($name in @('manifest-cache.json','manifest.json','candidate.exe','previous.exe','policy.json')) {
+    foreach ($name in @('manifest-cache.json','manifest.json','candidate.exe','previous.exe','policy.json','updater.log','updater.log.1')) {
         $file = Join-Path $script:Root $name
         if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file -Force }
     }
@@ -570,13 +590,22 @@ if (-not $LibraryOnly) {
 '''
 
 
+def _shipped_script() -> str:
+    """The script a PC runs: the reviewed source without its whole-line comments.
+
+    The offline Mesh command must fit the 32767-character command line, so comment lines are not shipped;
+    code lines are kept exactly as written.
+    """
+    return "\n".join(line for line in _UPDATE_SCRIPT.split("\n") if not line.lstrip().startswith("#"))
+
+
 def helper_update_script() -> str:
-    return _UPDATE_SCRIPT
+    return _shipped_script()
 
 
 def render_helper_updater_command(*, unregister: bool = False) -> str:
     """A fixed, offline PowerShell payload; never accepts a remote script or path."""
-    payload = base64.b64encode(gzip.compress(_UPDATE_SCRIPT.encode("utf-8"), mtime=0)).decode("ascii")
+    payload = base64.b64encode(gzip.compress(_shipped_script().encode("utf-8"), mtime=0)).decode("ascii")
     action = "-Unregister" if unregister else "-Register -SourceText $source"
     return (
         "$b=[Convert]::FromBase64String('" + payload + "');"
