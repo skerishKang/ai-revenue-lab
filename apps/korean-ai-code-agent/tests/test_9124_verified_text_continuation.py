@@ -29,6 +29,7 @@ from app.connector_txt_approval_material import (  # noqa: E402
     OwnerTxtApprovalProof,
     mint_txt_read_receipt,
 )
+from padiem_ai_core.pc_action_verification import mutation_observation, verify_pc_action
 from padiem_ai_core.pc_tool_limits import ADMIN_LIMITS, MEMBER_LIMITS  # noqa: E402
 
 from kagent.local_agent_command_admission import (  # noqa: E402
@@ -520,6 +521,59 @@ class LaneTests(unittest.TestCase):
         self.assertEqual(self.port.calls[0]["max_bytes"], MEMBER_LIMITS.read_max_bytes)
         self.assertEqual(self.broker.assembled.encode("utf-8"), GOLDEN)
         self.assertEqual(delivery.safe_dict()["content_bytes"], len(GOLDEN))
+
+    def test_a_large_pc_edit_account_report_reaches_verified_action_for_each_grade(self):
+        after = b"after\n" + b"n" * 4096
+        digest = hashlib.sha256(after).hexdigest()
+        account = {
+            "ok": True, "op": "edit", "target": "notes.txt",
+            "backup": "backup/notes.txt", "bytes": len(after),
+            "line_start": 1, "line_end": 1,
+            "before_context": "b" * 2048, "after_context": "a" * 2048,
+            "replacement_count": 1, "truncated": True, "newline_converted": False,
+            "edit_expected_sha256": digest,
+            "verification": {
+                "version": 1, "status": "observed", "source_exists": True,
+                "target_exists": True, "target_is_file": True,
+                "target_bytes": len(after), "target_sha256": digest,
+                "backup_exists": True, "backup_is_file": True, "edit_verified": True,
+            },
+        }
+        encoded = base64.b64encode(json.dumps(
+            account, ensure_ascii=False, separators=(",", ":"),
+        ).encode("utf-8")).decode("ascii")
+        report = ("PADIEM_PC_ACCOUNT=" + encoded).encode("utf-8")
+        self.assertGreater(len(report), MAX_VERIFIED_TEXT_RESULT_BYTES)
+
+        for verified_admin, expected_bound in (
+            (True, ADMIN_LIMITS.read_max_bytes),
+            (False, MEMBER_LIMITS.read_max_bytes),
+        ):
+            with self.subTest(verified_admin=verified_admin):
+                lane = self._lane(report, verified_admin=verified_admin)
+                read, delivery = self._run_bounded(lane)
+                self.assertIsInstance(read, ContinuedTextResult)
+                self.assertEqual(self.port.calls[0]["max_bytes"], expected_bound)
+                assembled = self.broker.assembled.encode("utf-8")
+                self.assertEqual(assembled, report)
+                self.assertEqual(assembled[-1:], report[-1:])
+                self.assertEqual(delivery.safe_dict()["content_bytes"], len(report))
+
+                prefix, payload = assembled.decode("utf-8").split("=", 1)
+                self.assertEqual(prefix, "PADIEM_PC_ACCOUNT")
+                decoded = json.loads(base64.b64decode(payload, validate=True))
+                verification = verify_pc_action(
+                    operation="edit", path="notes.txt",
+                    extra={"old_text": "old", "new_text": "new", "replace_all": False},
+                    account=decoded, state="done", termination="no_exit_code", exit_code=None,
+                )
+                self.assertEqual(verification["status"], "verified")
+                self.assertEqual(verification["label"], "검증됨")
+                observation = mutation_observation(
+                    verification=verification, account=decoded,
+                    final={"termination": "no_exit_code", "exit_code": None},
+                )
+                self.assertTrue(observation["execution_confirmed"])
 
     def test_a_lane_given_a_member_bound_refuses_beyond_it(self):
         lane = self._lane(GOLDEN, read_max_bytes=len(GOLDEN) - 1)
