@@ -93,7 +93,8 @@ AFFORDANCE_REJECTION_REASONS = frozenset(
     }
 )
 
-MAX_EVENT_SEQUENCE = 10_000_000  # mirrors the canonical public event bound
+# PublicUiEvent enforces the same sequence range in Core's public_ui_events.py.
+MAX_EVENT_SEQUENCE = 10_000_000  # tier-limit-keep: 3 Shared public event sequence range.
 MAX_STREAM_SUMMARY_CHARS = 280
 MAX_IDENTIFIER_CHARS = 128
 
