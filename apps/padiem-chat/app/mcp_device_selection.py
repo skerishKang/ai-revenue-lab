@@ -146,17 +146,24 @@ async def owner_devices(request: Any, *, owner_id: str) -> list[dict[str, Any]]:
     devices: list[dict[str, Any]] = []
     for item in targets:
         online = False
+        load = "no_store"
+        row = None
         if callable(loader):
+            load = "ok"
             try:
                 row = loader(device_id=item["device_id"])
                 if hasattr(row, "__await__"):
                     row = await row
             except Exception:
                 row = None
+                load = "failed"
             # 함수 수입: 워커 임포트 그래프에 이 경로의 PC 계층을 끌어들이지
             # 않기 위해, 실행 시점에만 온라인 판정기를 읽는다.
             from .claw_local_access_source import mesh_presence_connected
             online = mesh_presence_connected(row, device_id=item["device_id"], now=now)
+        from .mesh_presence_diagnostics import log_display_judgement
+
+        log_display_judgement(device_id=item["device_id"], load=load, row=row, now=now, display=online)
         devices.append({
             "device_id": item["device_id"],
             "name": item["label"],

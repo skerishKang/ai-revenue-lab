@@ -146,14 +146,19 @@ def _pairing_refusal_log(request: Request) -> _PairingRefusalLog:
 
 async def _record_mesh_presence(
     request: Request, source: "OracleMeshReturnSource", entries: list[dict[str, Any]],
-) -> None:
-    """UPSERT the server-stamped receipt; every failure is log-only."""
+) -> list[str]:
+    """UPSERT the server-stamped receipt; every failure is log-only.
+
+    Returns one outcome word per entry (written, unmapped, write_failed, no_store)
+    for the diagnostic beat summary; nothing downstream reads it.
+    """
     store = getattr(request.app.state, "mesh_device_presence_store", None)
     if not callable(getattr(store, "upsert", None)):
-        return
+        return ["no_store"] * len(entries)
     resolver = getattr(request.app.state, "mesh_presence_generation_resolver", None)
     pairing = getattr(request.app.state, "pc_device_pairing_store", None)
     received_at = datetime.now(timezone.utc)
+    outcomes: list[str] = []
     for entry in entries:
         reported = entry["device_id"]
         # A name carrying this deployment's pairing tag is a claim attempt, and
@@ -220,6 +225,7 @@ async def _record_mesh_presence(
             scope = source.device_scope(device_id=reported)
             if scope is None:
                 logging.getLogger(__name__).warning("oracle_mesh_presence=device_unmapped")
+                outcomes.append("unmapped")
                 continue
             canonical = scope["device_id"]
             accounts = [scope["account_ref"]]
@@ -255,5 +261,8 @@ async def _record_mesh_presence(
                 # later reader never has to trust read-time discipline alone.
                 account_refs=accounts,
             )
+            outcomes.append("written")
         except Exception:
+            outcomes.append("write_failed")
             logging.getLogger(__name__).warning("oracle_mesh_presence=store_failed")
+    return outcomes
