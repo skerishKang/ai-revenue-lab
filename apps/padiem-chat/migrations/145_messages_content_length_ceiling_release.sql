@@ -12,8 +12,14 @@
 -- bound, both columns' roles, the foreign key, the unique turn key and the
 -- sequence index are carried over unchanged. 001 is not rewritten.
 -- Source migration only: applying it is a separate release action.
+--
+-- `legacy_alter_table` scopes the RENAME to the table name only. Without it,
+-- SQLite reparses the whole schema, which fails on any later migration's
+-- object that a partial schema cannot satisfy yet; this file sorts after every
+-- earlier rebuild and must not depend on their state.
 PRAGMA foreign_keys=OFF;
 PRAGMA defer_foreign_keys=ON;
+PRAGMA legacy_alter_table=ON;
 
 CREATE TABLE messages_next (
     id TEXT PRIMARY KEY,
@@ -36,4 +42,5 @@ ALTER TABLE messages_next RENAME TO messages;
 CREATE INDEX IF NOT EXISTS idx_messages_conversation_sequence
 ON messages(conversation_id, sequence_number ASC);
 
+PRAGMA legacy_alter_table=OFF;
 PRAGMA foreign_keys=ON;
