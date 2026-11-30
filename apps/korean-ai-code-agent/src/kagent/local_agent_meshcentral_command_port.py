@@ -1252,6 +1252,7 @@ class MeshCentralCliCommandPort:
         console_chunk_chars: int | None = None,
         dispatch_expires_at: str | None = None,
         silent_cap_seconds: float | None = None,
+        reap_idle_on_timeout: bool = True,
     ) -> MeshCentralCommandOutcome:
         def phase(name: str) -> None:
             if callable(phase_observer):
@@ -1408,6 +1409,7 @@ class MeshCentralCliCommandPort:
             keep_dispatch_ids=_keep_id_literals(checked_dispatch, keep_dispatch_ids),
             line_guard=line_guard,
             line_probe=line_probe,
+            reap_idle_on_timeout=reap_idle_on_timeout,
             silent_wait_seconds=dispatch_silent_wait_seconds(
                 dispatch_expires_at, base_seconds=_silent_wait_seconds(),
                 cap_seconds=silent_cap_seconds,
@@ -1537,6 +1539,7 @@ class MeshCentralCliCommandPort:
         line_guard: Callable[[], bool] | None = None,
         line_probe: bool | None = None,
         silent_wait_seconds: float | None = None,
+        reap_idle_on_timeout: bool = True,
     ) -> MeshCentralCommandOutcome:
         """Run one command, and free the console line when something else holds it.
 
@@ -1586,7 +1589,9 @@ class MeshCentralCliCommandPort:
         # conhost-only children, nothing of ours live — and it rides every
         # timed_out completion of this wait, so the silent-wait bound reports the
         # outage AND the lane actually frees.
-        if outcome.termination == "timed_out":
+        # Short detached status/stop exchanges must release the console without
+        # spending a second exchange on recovery.
+        if outcome.termination == "timed_out" and reap_idle_on_timeout:
             self._reap_idle_console(
                 node_ref=node_ref, dispatch_id=dispatch_id,
                 keep_dispatch_ids=keep_dispatch_ids, phase=phase,

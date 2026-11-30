@@ -19,6 +19,8 @@ from .local_agent_meshcentral_dispatch_job import checked_dispatch_id, dispatch_
 from .local_agent_meshcentral_stop import MeshCentralCommandRefused
 
 POLL_INTERVAL_SECONDS = 2
+STATUS_EXCHANGE_TIMEOUT_SECONDS = 12  # tier-limit-keep: 4 PC 콘솔을 점유하는 상태 확인과 중지 교환만 제한
+MAX_UNANSWERED_EXCHANGES = 3  # tier-limit-keep: 4 연속 무응답으로 인한 PC 콘솔 점유 반복 방지
 # How long a launch waits for a task that is already short before it answers. Long tasks
 # pay this once, before the console is handed on.
 LAUNCH_GRACE_MS = 1500  # tier-limit-keep: 4 PC 쪽 대기 상한(요금 등급 값이 아니라 장치의 프로세스 대기 시간)
@@ -80,15 +82,23 @@ if(-not (Test-Path -LiteralPath $receipt)){
   'PADIEM_DETACHED:missing'; return
 }
 $record=Get-Content -LiteralPath $receipt -Raw | ConvertFrom-Json
+if ([int]$record.pid -le 0 -or [int64]$record.created -le 0) {
+  'PADIEM_DETACHED:unknown'; return
+}
 $child=Get-Process -Id ([int]$record.pid) -ErrorAction SilentlyContinue
 if($child -and $child.StartTime.ToFileTimeUtc() -eq [int64]$record.created){
   @@STOP@@
   'PADIEM_DETACHED:running'; return
 }
 $stopped=Join-Path $dir 'stopped'
+@@RESULT@@
+"""
+
+_RESULT = r"""
+$output=if(Test-Path -LiteralPath $stdout){ [IO.File]::ReadAllText($stdout,[Text.Encoding]::UTF8) }
 if(Test-Path -LiteralPath $stopped){ 'PADIEM_DETACHED:stopped' }
 else { 'PADIEM_DETACHED:finished' }
-if(Test-Path -LiteralPath $stdout){ [IO.File]::ReadAllText($stdout,[Text.Encoding]::UTF8) }
+if($null -ne $output){ $output }
 """
 
 _STOP = r"""
@@ -102,9 +112,9 @@ _STOP = r"""
     }
   }
   if($ended -and $child.WaitForExit(1000)){
-    [IO.File]::WriteAllText((Join-Path $dir 'stopped'),'')
-    'PADIEM_DETACHED:stopped'
-    if(Test-Path -LiteralPath $stdout){ [IO.File]::ReadAllText($stdout,[Text.Encoding]::UTF8) }
+    $stopped=Join-Path $dir 'stopped'
+    [IO.File]::WriteAllText($stopped,'')
+    @@RESULT@@
     return
   }
 """
@@ -134,7 +144,9 @@ $temporary=Join-Path $PSScriptRoot 'output.tmp'
 def detached_status_script(dispatch_id: str, *, stop: bool = False) -> str:
     job = checked_dispatch_id(dispatch_id)
     stop_script = _STOP.replace("@@STOP_JOB@@", dispatch_job_stop_ps(job)) if stop else ""
-    return _FILES.replace("@@ID@@", job) + _OBSERVE.replace("@@STOP@@", stop_script)
+    files = _FILES.replace("@@ID@@", job)
+    observe = _OBSERVE.replace("@@STOP@@", stop_script).replace("@@RESULT@@", _RESULT)
+    return "try {\n$ErrorActionPreference='Stop'\n" + files + observe + "} catch { 'PADIEM_DETACHED:unknown' }\n"
 
 
 def _observed(outcome: MeshCentralCommandOutcome) -> tuple[bytes, bytes]:
@@ -201,10 +213,10 @@ def run_detached_shell(
     if cancel_probe():
         return MeshCentralCommandOutcome("cancelled", None, b"")
 
-    def exchange(script, **options):
+    def exchange(script, *, timeout_seconds=None, **options):
         with console_lock:
             return port.run_command(
-                node_ref=node_ref, command=script, timeout_seconds=None,
+                node_ref=node_ref, command=script, timeout_seconds=timeout_seconds,
                 phase_observer=phase_observer, keep_dispatch_ids=keep_dispatch_ids, **options,
             )
 
@@ -221,6 +233,7 @@ def run_detached_shell(
         termination, code, output = parse_transcript(launched, tag)
         return MeshCentralCommandOutcome(termination, code, _without_worker_location(output, job))
     acknowledged = False
+    unanswered = 0
     probe = detached_status_script(dispatch_id)
     stop = detached_status_script(dispatch_id, stop=True)
     while True:
@@ -229,7 +242,11 @@ def run_detached_shell(
         if started == b"started" and not acknowledged:
             acknowledged = on_started()
         try:
-            state, transcript = _observed(exchange(stop if cancel_probe() else probe))
+            state, transcript = _observed(exchange(
+                stop if cancel_probe() else probe,
+                timeout_seconds=STATUS_EXCHANGE_TIMEOUT_SECONDS,
+                reap_idle_on_timeout=False,
+            ))
         except MeshCentralCommandRefused:
             state, transcript = b"", b""
         if state in (b"finished", b"stopped"):
@@ -241,4 +258,9 @@ def run_detached_shell(
             return MeshCentralCommandOutcome("no_reply", None, b"")
         if state == b"running":
             started = b"started"
+            unanswered = 0
+        else:
+            unanswered += 1
+            if unanswered >= MAX_UNANSWERED_EXCHANGES:
+                return MeshCentralCommandOutcome("no_reply", None, b"")
         time.sleep(POLL_INTERVAL_SECONDS)
