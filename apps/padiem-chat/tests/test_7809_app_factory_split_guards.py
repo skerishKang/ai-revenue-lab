@@ -102,9 +102,11 @@ def test_route_registrars_are_invoked_in_exact_baseline_order(monkeypatch):
 @pytest.mark.parametrize(
     "shared,shadow,expected",
     (
-        (False, False, ("SessionRevocationGuardMiddleware",
+        (False, False, ("ModelRequestLimitsMiddleware",
+                         "SessionRevocationGuardMiddleware",
                          "SameOriginGuardMiddleware", "RequestTelemetryMiddleware")),
-        (True, True, ("SessionRevocationGuardMiddleware", "SharedSessionMiddleware",
+        (True, True, ("ModelRequestLimitsMiddleware", "SessionRevocationGuardMiddleware",
+                      "SharedSessionMiddleware",
                       "ConnectorAccountShadowContextMiddleware",
                       "SameOriginGuardMiddleware", "RequestTelemetryMiddleware")),
     ),
