@@ -157,8 +157,8 @@ class BeatTrace:
         self._beat_states: Counter = Counter()
         self._outcomes: Counter = Counter()
         self._refused: Counter = Counter()
-        self._beat_ms_max = 0
-        self._poll_ms_max = 0
+        self._beat_peak_latency = 0
+        self._poll_peak_latency = 0
 
     def _roll(self) -> None:
         minute = datetime.fromtimestamp(self._clock(), timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
@@ -169,13 +169,13 @@ class BeatTrace:
     def poll_done(self, poll_ms: float) -> None:
         self._roll()
         self._polls += 1
-        self._poll_ms_max = max(self._poll_ms_max, int(poll_ms))
+        self._poll_peak_latency = max(self._poll_peak_latency, int(poll_ms))
 
     def beat(self, state: str, outcomes: Sequence[str], beat_ms: float) -> None:
         self._roll()
         self._beat_states[state] += 1
         self._outcomes.update(outcomes)
-        self._beat_ms_max = max(self._beat_ms_max, int(beat_ms))
+        self._beat_peak_latency = max(self._beat_peak_latency, int(beat_ms))
 
     def refused(self, code: str) -> None:
         self._roll()
@@ -190,6 +190,6 @@ class BeatTrace:
             self._minute, self._polls, self._beat_states["absent"],
             self._beat_states["recorded"], self._beat_states["error"],
             _counts(self._outcomes), _counts(self._refused),
-            self._beat_ms_max, self._poll_ms_max,
+            self._beat_peak_latency, self._poll_peak_latency,
         )
         self._reset()
