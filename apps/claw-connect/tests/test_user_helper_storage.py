@@ -40,11 +40,11 @@ def test_profile_jobs_folder_is_user_only(tmp_path, monkeypatch):
     assert {account for account, _mask, _flags in entries} == {owner}
 
 
-def test_windows_added_ace_is_replaced_before_acl_check(tmp_path, monkeypatch):
+def test_windows_added_ace_and_group_owner_are_replaced_before_acl_check(tmp_path, monkeypatch):
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     user_sid = "S-1-5-21-1-2-3-1000"
     system_sid = "S-1-5-18"
-    state = {"sddl": ""}
+    state = {"sddl": "", "owner": "S-1-5-32-544"}
     calls = []
 
     class AddedAceSecurity:
@@ -62,12 +62,17 @@ def test_windows_added_ace_is_replaced_before_acl_check(tmp_path, monkeypatch):
             calls.append("replace")
             state["sddl"] = sddl
 
+        def set_owner(self, _path, sddl):
+            calls.append("owner")
+            assert sddl.startswith(f"O:{user_sid}D:")
+            state["owner"] = user_sid
+
         def describe(self, _path):
-            return f"O:{user_sid}D:PAI" + state["sddl"].split("D:PAI", 1)[1]
+            return f"O:{state['owner']}D:PAI" + state["sddl"].split("D:PAI", 1)[1]
 
     monkeypatch.setattr(user_helper_provisioning, "WindowsSecurity", AddedAceSecurity)
     assert user_command_admission.production_admission() is not None
-    assert calls == ["create", "replace"]
+    assert calls == ["create", "replace", "owner"]
 
 
 def test_profile_admission_failure_returns_none(tmp_path, monkeypatch):
