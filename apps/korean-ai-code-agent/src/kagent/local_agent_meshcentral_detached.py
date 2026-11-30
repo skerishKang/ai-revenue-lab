@@ -20,7 +20,7 @@ from .local_agent_meshcentral_stop import MeshCentralCommandRefused
 
 POLL_INTERVAL_SECONDS = 2
 STATUS_EXCHANGE_TIMEOUT_SECONDS = 12  # tier-limit-keep: 4 PC 콘솔을 점유하는 상태 확인과 중지 교환만 제한
-MAX_UNANSWERED_EXCHANGES = 3  # tier-limit-keep: 4 연속 무응답으로 인한 PC 콘솔 점유 반복 방지
+STATUS_NO_REPLY_SECONDS = 5 * 60  # tier-limit-keep: 4 무응답 PC에 콘솔 교환을 반복하는 시간 상한
 # How long a launch waits for a task that is already short before it answers. Long tasks
 # pay this once, before the console is handed on.
 LAUNCH_GRACE_MS = 1500  # tier-limit-keep: 4 PC 쪽 대기 상한(요금 등급 값이 아니라 장치의 프로세스 대기 시간)
@@ -228,7 +228,8 @@ def run_detached_shell(
         termination, code, output = parse_transcript(launched, tag)
         return MeshCentralCommandOutcome(termination, code, _without_worker_location(output, job))
     acknowledged = False
-    unanswered = 0
+    # Until the first running response, measure from the end of the launch exchange.
+    last_reply_at = time.monotonic()
     probe = detached_status_script(dispatch_id)
     stop = detached_status_script(dispatch_id, stop=True)
     while True:
@@ -253,9 +254,7 @@ def run_detached_shell(
             return MeshCentralCommandOutcome("no_reply", None, b"")
         if state == b"running":
             started = b"started"
-            unanswered = 0
-        else:
-            unanswered += 1
-            if unanswered >= MAX_UNANSWERED_EXCHANGES:
-                return MeshCentralCommandOutcome("no_reply", None, b"")
+            last_reply_at = time.monotonic()
+        elif time.monotonic() - last_reply_at >= STATUS_NO_REPLY_SECONDS:
+            return MeshCentralCommandOutcome("no_reply", None, b"")
         time.sleep(POLL_INTERVAL_SECONDS)
