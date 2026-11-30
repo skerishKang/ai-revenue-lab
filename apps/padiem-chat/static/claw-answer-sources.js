@@ -60,7 +60,9 @@
   function formatRetrievedAt(value) {
     const parsed = new Date(value);
     if (Number.isNaN(parsed.getTime())) return value;
-    const locale = document.documentElement.lang || navigator.language || "ko-KR";
+    const locale = document.documentElement?.lang
+      || (typeof navigator !== "undefined" ? navigator.language : "")
+      || "ko-KR";
     try {
       return new Intl.DateTimeFormat(locale, {
         month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
