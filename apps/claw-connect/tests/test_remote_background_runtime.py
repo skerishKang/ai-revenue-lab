@@ -1,4 +1,5 @@
 """Actual Mesh executor scheduling, with only the PC/network ports substituted."""
+import hashlib
 import json
 import threading
 import time
@@ -185,7 +186,7 @@ def test_remote_receipts_are_owner_scoped_and_restart_never_replays(tmp_path):
     assert restored.pending_results()[0][1] == "기록".encode("utf-8")
     assert restored.start({**dispatch(), "nonce": "reclaimed-nonce"}, owner=owner)["state"] == "done"
     assert calls == ["dispatch-1"]
-    assert restored.pending_results()[0][0]["dispatch"]["nonce"] == "reclaimed-nonce"
+    assert restored.pending_results()[0][0]["dispatch"]["nonce"] == "nonce-1"
 
 
 def test_interrupted_remote_receipt_is_failed_and_never_reexecuted(tmp_path):
@@ -321,3 +322,72 @@ def test_background_receipts_follow_the_shared_output_retention_setting(tmp_path
     manager = RemoteBackgroundJobs(tmp_path / "jobs", runner=lambda *_args, **_kwargs: {})
     assert manager.retention_seconds == 3600
     assert pc_background.configured_retention_seconds() == manager.retention_seconds
+
+
+@pytest.mark.parametrize("staged", [False, True])
+def test_completed_output_survives_interrupted_receipt_and_aged_cleanup(tmp_path, staged):
+    body = b"real command output"
+    now = 2_000_000_000.0
+    owner = '["alice","node-a","run-a"]'
+
+    def no_execution(*_args, **_kwargs):
+        pytest.fail("persisted PC work must not execute again")
+
+    manager = RemoteBackgroundJobs(tmp_path, runner=no_execution, clock=lambda: now)
+    row = {
+        "job_id": "dispatch-1", "owner": owner, "dispatch": dispatch(),
+        "state": "running", "started_at": now - 20, "finished_at": None,
+        "termination": None, "exit_code": None, "delivered": False,
+        "output_size": 0, "cancel_requested": False,
+        "completion": {
+            "state": "done", "termination": "exited", "exit_code": 0,
+            "output_size": len(body), "output_sha256": hashlib.sha256(body).hexdigest(),
+            "finished_at": now - 10,
+        },
+    }
+    manager._save(row)
+    log = manager._path("dispatch-1", owner, ".log")
+    (log.with_suffix(".log.tmp") if staged else log).write_bytes(body)
+    restored = RemoteBackgroundJobs(tmp_path, runner=no_execution, clock=lambda: now)
+    expiry = now + restored.retention_seconds
+    assert restored.cleanup_expired(now=expiry) == 0
+    [(receipt, exact_output)] = restored.pending_results()
+    assert receipt["state"] == "done" and receipt["termination"] == "exited" and receipt["exit_code"] == 0
+    assert receipt["dispatch"]["nonce"] == "nonce-1" and exact_output == body
+    restored.acknowledge("dispatch-1", owner=owner)
+    assert restored.cleanup_expired(now=expiry) == 2
+
+
+def test_background_resends_spooled_result_after_executor_restart(tmp_path):
+    channel, command = Channel([dispatch()]), CommandPort()
+    command.release.set()
+    before = executor(tmp_path, channel, command)
+    assert before.run_once()["job_id"] == "dispatch-1"
+    ready(before._background_manager())
+    channel.fail_result_once = True
+    assert before.run_once()["resend_pending"] is True
+    restarted = executor(tmp_path, channel, command)
+    assert restarted.load_pending() is True
+    assert restarted.run_once()["ok"] is True
+    assert channel.results[0] == channel.results[1]
+    assert channel.results[1]["content_utf8"] == "complete result"
+    assert len(command.calls) == 1
+    assert restarted._background_manager().pending_results() == []
+
+
+def test_corrupt_output_is_retained_without_a_false_delivery(tmp_path):
+    def run(*_args, **_kwargs):
+        return {"termination": "exited", "exit_code": 0, "body": b"original"}
+
+    manager = RemoteBackgroundJobs(tmp_path, runner=run)
+    owner = '["alice","node-a","run-a"]'
+    manager.start(dispatch(), owner=owner)
+    ready(manager)
+    log = manager._path("dispatch-1", owner, ".log")
+    log.write_bytes(b"modified")
+    assert manager.pending_results() == []
+    assert manager.cleanup_expired(now=time.time() + manager.retention_seconds + 1) == 0
+    assert log.read_bytes() == b"modified"
+    log.write_bytes(b"original")
+    [(receipt, original)] = manager.pending_results()
+    assert receipt["delivered"] is False and original == b"original"

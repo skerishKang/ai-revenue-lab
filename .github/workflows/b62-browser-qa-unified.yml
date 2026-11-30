@@ -665,7 +665,7 @@ jobs:
         # Chromium process cannot poison sibling Playwright pipes or hide the\n# primary diagnostic behind xargs/EPIPE noise.\n\
         stable_cases_file=\"$(mktemp)\"\nfor theme in light dark cinematic padiem-home padiem-glass; do\n  for viewport in\
         \ desktop mobile; do\n    for account_case in signed unavailable; do\n      printf '%s %s %s\\n' \"$theme\" \"$viewport\"\
-        \ \"$account_case\" >> \"$stable_cases_file\"\n    done\n  done\ndone\n\nxargs -r -P 4 -n 3 bash -c '\n  set -euo\
+        \ \"$account_case\" >> \"$stable_cases_file\"\n    done\n  done\ndone\n\n# Cold-start contention: the first four parallel Chromium processes\n# all hit the mock server before its import/cache warm-up finished,\n# and the 10s goto budget expired (exit 123 from xargs). Keep every\n# assertion and timeout unchanged; only halve the parallel cold start.\nxargs -r -P 2 -n 3 bash -c '\n  set -euo\
         \ pipefail\n  theme=\"$1\"\n  viewport=\"$2\"\n  account_case=\"$3\"\n  echo \"RUN_ACCOUNT_SESSION_CASE=${theme}-${viewport}-${account_case}\"\
         \n  timeout 30s uv run python ../../.github/scripts/b62_account_session_browser_qa.py \\\n    --theme \"$theme\" \\\
         \n    --viewport \"$viewport\" \\\n    --case \"$account_case\"\n' _ < \"$stable_cases_file\"\n\nfor theme in light\

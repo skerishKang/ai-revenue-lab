@@ -37,6 +37,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from typing import Any, Callable, Optional
@@ -1439,14 +1440,15 @@ class OracleMeshExecutor:
         )
         call_started = time.monotonic()
         try:
-            outcome = self._command_port.run_command(
-                node_ref=dispatch.node_ref,
-                command=script,
-                # The same deadline shape the read lane uses: a deployment that
-                # names a base step gets four of them, and one that names none
-                # keeps the platform's own bound.
-                timeout_seconds=(self._timeout * 4 if self._timeout is not None else None),
-            )
+            with self._console_lock(dispatch.node_ref):
+                outcome = self._command_port.run_command(
+                    node_ref=dispatch.node_ref,
+                    command=script,
+                    # The same deadline shape the read lane uses: a deployment that
+                    # names a base step gets four of them, and one that names none
+                    # keeps the platform's own bound.
+                    timeout_seconds=(self._timeout * 4 if self._timeout is not None else None),
+                )
         except Exception as exc:
             self._trace_read(dispatch, "single_roundtrip_fallback", call_started,
                              error=_safe_error_text(exc))
@@ -1572,9 +1574,10 @@ class OracleMeshExecutor:
             "Write-Output ('PADIEM_PC_REPARSE=' + $encoded);"
         )
         try:
-            outcome = self._command_port.run_command(
-                node_ref=node_ref, command=script, timeout_seconds=30,
-            )
+            with self._console_lock(node_ref):
+                outcome = self._command_port.run_command(
+                    node_ref=node_ref, command=script, timeout_seconds=30,
+                )
             # 11-05: the command port's outcome carries ``output`` — the same
             # field the command lane reads. ``outcome.body`` never existed on
             # MeshCentralCommandOutcome (a frozen slots dataclass), so this
@@ -2884,16 +2887,20 @@ try {@@ARGUMENTS_SOURCE@@
         with self._active_lock:
             return self._node_execution_locks.setdefault(dispatch.node_ref, threading.Lock())
 
+    def _console_lock(self, node_ref):
+        """The PC's console line (#9124 item 4); the serial loop has one worker and needs none."""
+        return nullcontext()
+
     def _run_command_port(self, dispatch, **options):
         return run_dispatch_command(self, dispatch, renew_path=LEASE_RENEW_PATH, **options)
 
     def _run_background_dispatch(self, payload, *, cancel_probe):
         return run_background_with_console(self, OracleMeshDispatch(**payload), cancel_probe=cancel_probe)
 
-    def _ack_background_delivery(self, dispatch):
+    def _ack_background_delivery(self, dispatch, report):
         if dispatch.background and self._pending is None:
             self._background_manager().acknowledge(
-                dispatch.dispatch_id, owner=self._background_owner(dispatch)
+                dispatch.dispatch_id, owner=self._background_owner(dispatch), delivered=report.get("ok") is True,
             )
 
     def _completed_background(self):
@@ -2917,14 +2924,14 @@ try {@@ARGUMENTS_SOURCE@@
             self.last_round = ROUND_SKIPPED
             dispatch = self._pending[0]
             report = self.resend_pending_result()
-            self._ack_background_delivery(dispatch)
+            self._ack_background_delivery(dispatch, report)
             return report
         completed = self._completed_background()
         if completed is not None:
             self.last_round = ROUND_WORKED
             dispatch, outcome = completed
             report = self._with_line_observations(self.submit(dispatch, outcome))
-            self._ack_background_delivery(dispatch)
+            self._ack_background_delivery(dispatch, report)
             return report
         # #5462: a held result is still resent while this host is not the
         # active one — the bytes the PC really produced must reach the

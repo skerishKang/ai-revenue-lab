@@ -13,7 +13,7 @@ from app.history import (
     D1HistoryStore, HistoryError, ORACLE_MESH_CLAIM_LEASE_SECONDS,
     ORACLE_MESH_CLAIMABLE_SQL, _changed_rows, _iso, _now_iso,
 )
-from app.history_constants import oracle_mesh_command_slot_sql
+from app.history_constants import ORACLE_MESH_FAIR_ORDER_SQL, oracle_mesh_command_slot_sql
 
 
 _COMMAND_SLOT_SQL = oracle_mesh_command_slot_sql(
@@ -90,8 +90,13 @@ class QueueHistoryStore(D1HistoryStore):
                 # The durable terminal row lets the poll cleanup retry later.
                 logging.getLogger(__name__).warning("pc_shell_input_cleanup=deferred")
 
-    async def finish_oracle_mesh_dispatch(self, *, dispatch_id, outcome):
-        finished = await super().finish_oracle_mesh_dispatch(dispatch_id=dispatch_id, outcome=outcome)
+    async def finish_oracle_mesh_dispatch(
+        self, *, dispatch_id, outcome, receipt_ref=None, original_message_id=None,
+    ):
+        finished = await super().finish_oracle_mesh_dispatch(
+            dispatch_id=dispatch_id, outcome=outcome,
+            receipt_ref=receipt_ref, original_message_id=original_message_id,
+        )
         if self.shell_inputs is not None:
             row = await self.db.prepare(
                 "SELECT command_text FROM oracle_mesh_dispatch WHERE dispatch_id=? AND state IN ('done','failed')"
@@ -220,7 +225,7 @@ class QueueHistoryStore(D1HistoryStore):
             "AND active.nonce_sha256 IS NOT NULL "
             "AND (active.claimed_until IS NULL OR active.claimed_until>?) "
             "AND (active.node_ref=candidate.node_ref OR active.device_id=candidate.device_id)) "
-            "ORDER BY CASE WHEN COALESCE(candidate.read_only, CASE WHEN candidate.kind='read' THEN 1 ELSE 0 END)=1 THEN 0 ELSE 1 END, candidate.created_at ASC LIMIT 1"
+            f"ORDER BY {ORACLE_MESH_FAIR_ORDER_SQL} LIMIT 1"
         ).bind(now, int(short_only is True), now, MAX_ACTIVE_PER_DEVICE, now).first()
         return await self._background_projection(row)
 

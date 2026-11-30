@@ -100,6 +100,7 @@ from .history_store_conversations import ConversationStore
 from .history_store_runs import RunStore
 from .history_store_run_events import RunEventStore
 from .history_store_mesh import MeshDispatchStore
+from .history_store_mesh_attempts import dispatch_pin
 
 from .history_search import (
     MAX_CONVERSATION_SEARCH_QUERY_CHARS,
@@ -142,19 +143,14 @@ __all__ = [
 class D1HistoryStore(RunStore, RunEventStore, MeshDispatchStore, ConversationStore, AccountStore, ApprovalHandoffStore):
     """Cloudflare D1 adapter. All dynamic values use prepared statement binds."""
 
-    async def get_oracle_mesh_dispatch_pin(self, *, user_id: str, dispatch_id: str):
+    _mesh_attempt_receipts = True
+
+    async def get_oracle_mesh_dispatch_pin(
+        self, *, user_id: str, dispatch_id: str, attempt_ref: str | None = None,
+    ):
         """The owner-scoped pin: who dispatched it and what result was already accepted."""
 
-        if not isinstance(user_id, str) or not user_id:
-            return None
-        if not isinstance(dispatch_id, str) or not dispatch_id:
-            return None
-        row = await self._first(
-            "SELECT user_id, result_sha256, result_bytes, kind, root_ref FROM oracle_mesh_dispatch "
-            "WHERE dispatch_id=?",
-            dispatch_id,
-        )
-        return self._verified(row, user_id)
+        return await dispatch_pin(self, user_id, dispatch_id, attempt_ref)
 
     async def get_oracle_mesh_run_correlation(self, *, user_id: str, run_id: str):
         """The terminal receipt of one run, read wherever dispatch rows live."""

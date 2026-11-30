@@ -352,7 +352,7 @@ def _setup_route(monkeypatch, *, owner: str = OWNER):
 def _result_body(dispatch_id: str, nonce: str, text: str, **overrides) -> dict:
     raw = text.encode("utf-8")
     payload = {
-        "dispatch_id": dispatch_id, "nonce": nonce,
+        "dispatch_id": dispatch_id, "nonce": nonce, "node_ref": NODE,
         "termination": "no_exit_code", "exit_code": None,
         "content_utf8": text, "content_sha256": hashlib.sha256(raw).hexdigest(),
         "content_bytes": len(raw),
