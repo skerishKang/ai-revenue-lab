@@ -15,7 +15,7 @@ from app.history import (
 )
 from app.history_constants import ORACLE_MESH_FAIR_ORDER_SQL, oracle_mesh_command_slot_sql
 
-from command_line import device_line
+from command_line import device_line, run_line
 from turn_end import TURN_NOT_ENDED_SQL, settle_turn_ended
 
 
@@ -284,6 +284,27 @@ class QueueHistoryStore(D1HistoryStore):
     async def oracle_mesh_device_line(self, *, user_id, device_id, dispatch_id=None):
         """One owner's command line on one PC, for status reads (SELECT only)."""
         return await device_line(self, user_id=user_id, device_id=device_id, dispatch_id=dispatch_id)
+
+    async def oracle_mesh_run_line(self, *, user_id, run_id):
+        """The line around the command one run is waiting on, for the task card (SELECT only)."""
+        return await run_line(self, user_id=user_id, run_id=run_id)
+
+    async def consume_oracle_mesh_dispatch(
+        self, *, dispatch_id, nonce, node_ref=None, inspect_result=False, result_receipt=None,
+    ):
+        accepted = await super().consume_oracle_mesh_dispatch(
+            dispatch_id=dispatch_id, nonce=nonce, node_ref=node_ref,
+            inspect_result=inspect_result, result_receipt=result_receipt)
+        if isinstance(accepted, dict) and accepted.get("claim") == "first":
+            try:
+                await self.db.prepare(
+                    "UPDATE queue_background_dispatch SET finished_at=? "
+                    "WHERE dispatch_id=? AND finished_at IS NULL"
+                ).bind(_now_iso(), accepted["dispatch_id"]).run()
+            except Exception:
+                # Only the estimate on a waiting card reads this; it never fails a result.
+                logging.getLogger(__name__).warning("queue_finished_at=deferred")
+        return accepted
 
     async def renew_oracle_mesh_claim(self, *, dispatch_id, nonce_sha256, console_released=False):
         if console_released is True:

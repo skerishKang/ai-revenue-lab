@@ -339,6 +339,10 @@ def _ensure_background_metadata(connection) -> None:
         # The first claim's instant, for the line view; NULL for rows claimed before it existed.
         connection.execute("ALTER TABLE queue_background_dispatch ADD COLUMN claimed_at TEXT")
         _settle(connection)
+    if "finished_at" not in columns:
+        # When the PC's answer was accepted: with claimed_at it tells how long earlier jobs ran.
+        connection.execute("ALTER TABLE queue_background_dispatch ADD COLUMN finished_at TEXT")
+        _settle(connection)
 
 
 def _ensure_command_admission_order(connection) -> None:
