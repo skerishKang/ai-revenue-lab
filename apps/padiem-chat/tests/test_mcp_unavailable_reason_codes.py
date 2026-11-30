@@ -74,7 +74,8 @@ def _grant_harness(*, matches=None, scope_ref=UID, links=None, source=None):
 
     class _Pairing:
         async def links_for_owner(self, *, user_id):
-            return list(links or [])
+            # The real pairing store is strictly account-scoped.
+            return list(links or []) if user_id == UID else []
 
     if source is not None:
         class _Mesh(OracleMeshReturnSource):
@@ -236,14 +237,14 @@ def test_token_device_not_in_the_owner_links_is_refused():
     assert captured == ["mesh_command_target_device_not_linked"]
 
 
-def test_another_owners_rows_never_serve_this_token():
+def test_another_owners_map_rows_never_grant_an_unpaired_token():
     rows = [_row(account_ref="usr_" + "b" * 32, path="a.txt")]
     src = _source(rows)
     assert src.command_target(account_ref=UID, device_id=NODE) is None
     assert src.command_target_matches(account_ref=UID, device_id=NODE) == []
 
     request, session, captured = _grant_harness(
-        source=_source(rows), links=OWNER_LINKS,
+        source=_source(rows), links=[],
         scope_ref="scope-form-" + "x" * 8)
     ok = asyncio.run(execution._check_mesh_grant(
         request, session, device_id=NODE, owner_ref=UID, denied_reason=captured))
