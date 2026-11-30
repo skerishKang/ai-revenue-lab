@@ -373,3 +373,85 @@ def test_gateway_keeps_question_and_unverified_execution_status_distinct(output,
                                 [{"tool_id": "claw.pc.browser_act", "output": output}])
     assert decision.invocation is None
     assert json.loads(decision.answer)["status"] == status
+
+@pytest.mark.asyncio
+async def test_browser_command_status_timeout_has_distinct_diagnostic(scope):
+    class TimeoutPC(BrowserPC):
+        async def fetch(self, request):
+            if json.loads(request.body)["mode"] == "command_status":
+                raise TimeoutError("fixture status timeout")
+            return await super().fetch(request)
+
+    pc = TimeoutPC()
+    output = await asyncio.wait_for(make(pc, "browser_open")({"url": URL}), timeout=1)
+    assert output["dispatch_id"] == next(iter(pc.rows))
+    assert output["action_verification"]["reason"] == "browser_command_status_timeout"
+    assert output["action_verification"]["diagnostic_code"] == "browser_command_status_timeout"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error_code,diagnostic", [
+    ("oracle_mesh_dispatch_unavailable", "browser_result_query_failed"),
+    ("browser_original_missing", "browser_original_missing"),
+    ("browser_original_hash_mismatch", "browser_original_hash_mismatch"),
+    ("browser_original_json_invalid", "browser_original_json_invalid"),
+])
+async def test_browser_result_callback_failure_has_specific_diagnostic(scope, error_code, diagnostic):
+    class FailurePC(BrowserPC):
+        async def fetch(self, request):
+            if json.loads(request.body)["mode"] == "result":
+                return RefusedResponse(503, {"ok": False, "error": {"code": error_code}})
+            return await super().fetch(request)
+
+    pc = FailurePC()
+    output = await asyncio.wait_for(make(pc, "browser_open")({"url": URL}), timeout=1)
+    assert output["dispatch_id"] == next(iter(pc.rows))
+    assert output["action_verification"]["reason"] == error_code
+    assert output["action_verification"]["diagnostic_code"] == diagnostic
+    assert output["execution_confirmed"] is False
+
+
+@pytest.mark.asyncio
+async def test_browser_receipt_json_parse_failure_is_distinct(scope):
+    class InvalidReceiptPC(BrowserPC):
+        async def fetch(self, request):
+            response = await super().fetch(request)
+            if json.loads(request.body)["mode"] == "result":
+                response.data["dispatch"]["output"] = "not-json"
+            return response
+
+    output = await asyncio.wait_for(make(InvalidReceiptPC(), "browser_open")({"url": URL}), timeout=1)
+    assert output["action_verification"]["reason"] == "browser_result_unavailable"
+    assert output["action_verification"]["diagnostic_code"] == "browser_receipt_parse_failed"
+
+
+@pytest.mark.asyncio
+async def test_browser_postcondition_failure_is_distinct_without_retry(scope):
+    pc = BrowserPC(mutate=lambda result: result.update(state="read"))
+    output = await asyncio.wait_for(make(pc, "browser_open")({"url": URL}), timeout=1)
+    assert output["action_verification"]["reason"] == "browser_result_unavailable"
+    assert output["action_verification"]["diagnostic_code"] == "browser_postcondition_failed"
+    assert len([c for c in pc.calls if c["mode"] == "dispatch"]) == 1
+    assert "browser_url" not in scope
+
+
+@pytest.mark.asyncio
+async def test_queued_browser_handback_is_not_marked_running(scope, monkeypatch):
+    from app import pc_mcp_response
+    monkeypatch.setattr(pc_mcp_response, "MCP_RESPONSE_WAIT_SECONDS", 0.02)
+    scope["unbounded_wait"] = True
+
+    class PendingPC(BrowserPC):
+        async def fetch(self, request):
+            if json.loads(request.body)["mode"] == "command_status":
+                row = next(iter(self.rows.values()))[0]
+                return Response({"ok": True, "dispatch": {**row, "state": "pending"}})
+            return await super().fetch(request)
+
+    pc = PendingPC()
+    output = await asyncio.wait_for(make(pc, "browser_open")({"url": URL}), timeout=1)
+    assert output["status"] == "queued"
+    assert output["job_id"] == next(iter(pc.rows))
+    assert output["resume"]["job_id"] == output["job_id"]
+    assert len([c for c in pc.calls if c["mode"] == "dispatch"]) == 1
+    assert "browser_url" not in scope

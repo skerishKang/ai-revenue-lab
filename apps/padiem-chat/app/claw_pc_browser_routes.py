@@ -58,24 +58,34 @@ def _browser_op(dispatch):
     return op if separator and op in PC_BROWSER_OPS and _CALL_REF.fullmatch(reference) else None
 
 
+class BrowserReceiptError(ValueError):
+    """Fixed, content-free diagnosis for an owned browser command's original."""
+    def __init__(self, code: str):
+        super().__init__(code)
+        self.code = code
+
+
 async def _original(store, uid, dispatch):
     run = await store.get_claw_run(uid, dispatch["run_id"])
     cid = mesh.validate_conversation_id((run or {}).get("conversation_id"))
     if not cid:
-        raise ValueError("browser_original_unavailable")
+        raise BrowserReceiptError("browser_original_missing")
     message_id = mesh.result_message_id(conversation_id=cid, command_id=dispatch["command_id"],
                                         revision_ref=dispatch["revision_ref"])
     stored = await store.read_oracle_mesh_original(user_id=uid, dispatch_id=dispatch["dispatch_id"],
                                                   conversation_id=cid, message_id=message_id)
     if stored is None:
-        raise ValueError("browser_original_unavailable")
+        raise BrowserReceiptError("browser_original_missing")
     raw, digest = stored
     if (not isinstance(raw, bytes) or hashlib.sha256(raw).hexdigest() != digest
             or digest != dispatch.get("result_sha256")):
-        raise ValueError("browser_original_unavailable")
-    value = json.loads(raw.decode("utf-8"))
+        raise BrowserReceiptError("browser_original_hash_mismatch")
+    try:
+        value = json.loads(raw.decode("utf-8"))
+    except (UnicodeError, ValueError) as exc:
+        raise BrowserReceiptError("browser_original_json_invalid") from exc
     if not isinstance(value, dict):
-        raise ValueError("browser_original_unavailable")
+        raise BrowserReceiptError("browser_original_json_invalid")
     return value
 
 
@@ -226,6 +236,8 @@ async def _browser_call(request: Request, *, product: str):
                 "kind": "command", "state": "done", "result_sha256": dispatch["result_sha256"],
                 "termination": dispatch["termination"], "exit_code": dispatch["exit_code"],
                 "output": json.dumps(original, ensure_ascii=False, separators=(",", ":"))}})
+        except BrowserReceiptError as exc:
+            return mesh._error(503, exc.code)
         except Exception:
             return mesh._error(503, "browser_result_unavailable")
     device, error = await _device(request, session, selected, owner_ref=uid)
