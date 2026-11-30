@@ -48,6 +48,8 @@ EXPECTED_PR_PATHS = [
     ".github/tests/test_connector_bundle_fingerprint.py",
     ".github/scripts/identity_rollback_contract.py",
     ".github/tests/test_identity_rollback_contract.py",
+    ".github/scripts/identity_probe_contract.py",
+    ".github/tests/test_identity_probe_contract.py",
 ]
 EXPECTED_MODES = ["repository_preflight", "cloudflare_readonly", "redeploy_identity_worker", "rollback_identity_worker"]
 
@@ -301,8 +303,9 @@ def test_no_public_route_mutation():
     assert "/workers/" + "routes" not in source
     for verb in ("PUT", "PATCH", "DELETE"):
         assert "-X " + verb not in source
-    # POST is permitted exactly once, and only as the identity rollback.
-    assert len(_post_lines()) == 1
+    # Exactly two POSTs: the identity rollback to its deployments endpoint, and the
+    # unsigned probe of the signed-only identity RPC door (refused by design).
+    assert len(_post_lines()) == 2
 
 
 def test_no_dns_or_custom_domain_mutation():
@@ -415,7 +418,7 @@ def test_no_pyyaml_is_imported_anywhere_in_this_module():
 
 def test_pr_paths_do_not_include_production_topology():
     paths = _pr_paths()
-    # Non-vacuous: the parser must resolve exactly the four reviewed paths in order.
+    # Non-vacuous: the parser must resolve exactly the reviewed paths in order.
     assert paths == EXPECTED_PR_PATHS
     for path in paths:
         assert (CFG + ".toml") not in path
@@ -464,8 +467,11 @@ def test_rollback_posts_to_identity_deployments_endpoint_only():
     ):
         assert banned not in api_lines[0], f"rollback api base must not reference {banned}"
     post_lines = _post_lines()
-    assert len(post_lines) == 1
-    assert "${api}/deployments" in post_lines[0]
+    assert len(post_lines) == 2
+    rollback_posts = [line for line in post_lines if "${api}/deployments" in line]
+    assert len(rollback_posts) == 1
+    probe_posts = [line for line in post_lines if "/internal/rpc/resolve_current_auth_session" in line]
+    assert len(probe_posts) == 1 and "workers.dev" in probe_posts[0]
 
 
 def test_rollback_requests_full_100_percent_rollout():
