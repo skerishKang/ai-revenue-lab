@@ -81,3 +81,44 @@ def test_enough_initial_evidence_does_not_plan():
     result,plans,ctx=execute(p)
     assert plans==[] and p.calls==[QUESTION]
     assert len(ctx)==1 and len(result.prepared.evidence)==2
+
+
+def test_empty_initial_evidence_does_not_invoke_planner_and_keeps_ungrounded_answer():
+    """No usable sources must not add a separate planner/model request."""
+    class EmptyProvider:
+        def __init__(self):
+            self.calls = []
+
+        async def search(self, query, limit=5):
+            self.calls.append((query, limit))
+            return []
+
+        async def fetch(self, url):
+            raise AssertionError("Fetch is not part of simple search")
+
+    import asyncio
+    provider = EmptyProvider()
+    planning = []
+    contexts = []
+
+    async def planner(query):
+        planning.append(query)
+        raise AssertionError("Planner must not run when no evidence exists")
+
+    async def synthesis(context):
+        contexts.append(context)
+        return {"answer": "no reliable evidence"}
+
+    from padiem_ai_core.grounding_runtime import GroundingRuntimeError
+    with pytest.raises(GroundingRuntimeError) as failure:
+        asyncio.run(GroundedResearchRuntime(provider).run_search(
+            "samsung stock price",
+            planner=planner,
+            synthesizer=synthesis,
+            additional_system_context=None,
+            max_total_context_chars=None,
+        ))
+    assert failure.value.code == "no_evidence"
+    assert provider.calls == [("samsung stock price", 5)]
+    assert planning == []
+    assert contexts == []  # Chat error handling owns its single ungrounded response.
