@@ -89,10 +89,14 @@ def pc_turn_note(
 
     if pc_tools:
         return PC_TOOLS_PRESENT_NOTE
+    base_note = PC_TOOLS_CONNECTED_NOTE if pc_connected else PC_TOOLS_ABSENT_NOTE
     message = PC_TOOL_OMISSION_MESSAGES.get(omitted_reason)
     if message:
-        return f"[PC 도구 미제공: {omitted_reason}] {message}"
-    return PC_TOOLS_CONNECTED_NOTE if pc_connected else PC_TOOLS_ABSENT_NOTE
+        # Keep #7165's verified connection truth even when the route cannot
+        # offer tools. The omission reason is additive, not a replacement for
+        # the independent PC connection verdict.
+        return f"{base_note}\n[PC 도구 미제공: {omitted_reason}] {message}"
+    return base_note
 
 
 #: Presentation-only trigger for the PC sentence. It never opens the PC lane or
