@@ -362,7 +362,8 @@
           // Equal to the requested limit suggests (but does not prove) older runs.
           // Never invent a count or claim further runs exist until the next GET.
           if (deps.clawRunHistoryExpand) deps.clawRunHistoryExpand.hidden =
-            deps.clawRunHistoryLimit !== 10 || data.runs.length < 10;
+            data.has_more === true ? false : (data.has_more === false
+              || deps.clawRunHistoryLimit !== 10 || data.runs.length < 10);
           visibleRuns.forEach((run) => {
             clawRunHistoryList?.appendChild(renderClawRunCard(run));
           });
@@ -439,9 +440,13 @@
         }
         if (deps.clawRunHistoryExpand) {
           deps.clawRunHistoryExpand.addEventListener("click", () => {
-            if (deps.clawRunHistoryInFlight || deps.clawRunHistoryLimit !== 10 ||
+            if (deps.clawRunHistoryInFlight || (deps.clawRunHistoryLimit !== 10 && deps.clawRunHistoryExpand.hidden) ||
                 deps.authState.authenticated !== true || deps.clawRunHistory.hidden) return;
-            deps.clawRunHistoryLimit = 30;
+            if (deps.clawRunHistoryLimit === 10) {
+              deps.clawRunHistoryLimit = 30;
+            } else {
+              deps.clawRunHistoryLimit *= 2;
+            }
             deps.clawRunHistoryExpand.hidden = true;
             void deps.loadClawRunHistory({ force: true });
           });
