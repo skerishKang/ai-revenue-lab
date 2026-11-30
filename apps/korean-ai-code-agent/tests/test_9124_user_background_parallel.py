@@ -50,9 +50,9 @@ class Executor:
         return SimpleNamespace(termination="exited", exit_code=0, body=b"ok", helper_receipt=None)
 
 
-def _run(executor, user_mode):
+def _run(executor, user_mode, command_text="echo demo"):
     ids = ("dsp_" + "1" * 32, "dsp_" + "2" * 32)
-    dispatches = [Dispatch(id, user_mode=user_mode) for id in ids]
+    dispatches = [Dispatch(id, user_mode=user_mode, command_text=command_text) for id in ids]
     with ThreadPoolExecutor(max_workers=2) as pool:
         futures = [pool.submit(run_background_with_console, executor, item,
                                cancel_probe=lambda: False) for item in dispatches]
@@ -68,3 +68,7 @@ def test_two_user_helper_jobs_on_same_pc_overlap():
 
 def test_two_system_jobs_on_same_pc_remain_serial():
     assert not _run(Executor(), user_mode=False)
+
+
+def test_user_session_still_shares_pc_console():
+    assert not _run(Executor(), user_mode=True, command_text='{"shell":"session"}')

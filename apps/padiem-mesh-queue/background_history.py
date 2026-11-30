@@ -25,7 +25,8 @@ _COMMAND_SLOT_SQL = oracle_mesh_command_slot_sql(
     active_has_console=(
         "NOT EXISTS (SELECT 1 FROM queue_background_dispatch AS launch "
         "WHERE launch.dispatch_id=active.dispatch_id AND launch.console_released=1)"
-    )
+    ),
+    parallel_user_predicate=ORACLE_MESH_PARALLEL_USER_SQL,
 )
 
 

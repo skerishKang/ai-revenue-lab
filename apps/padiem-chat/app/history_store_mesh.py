@@ -15,7 +15,7 @@ from typing import Any
 
 from .history_constants import (
     ORACLE_MESH_CLAIMABLE_SQL, ORACLE_MESH_CLAIM_LEASE_SECONDS,
-    ORACLE_MESH_COMMAND_SLOT_SQL, ORACLE_MESH_PARALLEL_USER_SQL, ORACLE_MESH_FAIR_ORDER_SQL, ORACLE_MESH_UNREDELIVERABLE_SQL,
+    ORACLE_MESH_COMMAND_SLOT_SQL, ORACLE_MESH_FAIR_ORDER_SQL, ORACLE_MESH_UNREDELIVERABLE_SQL,
 )
 from .history_errors import HistoryError, HistoryForbidden
 from .history_mesh_original import MAX_MESH_PATH_CHARS, MAX_MESH_REFERENCE_CHARS, MAX_MESH_ROW_BYTES, ORACLE_MESH_ORIGINAL_MAX_BYTES, _MESH_PATH_FIELDS, _oracle_mesh_original_max_bytes
@@ -329,8 +329,7 @@ class MeshDispatchStore(StoreCore):
             "FROM oracle_mesh_dispatch AS candidate WHERE state=? AND (nonce_sha256 IS NULL OR expires_at>?) "
             "AND (?=0 OR COALESCE(read_only, CASE WHEN kind='read' THEN 1 ELSE 0 END)=1) "
             f"AND {ORACLE_MESH_CLAIMABLE_SQL} "
-            f"AND (SELECT (COUNT(*) < 8 OR {ORACLE_MESH_PARALLEL_USER_SQL}) "
-            f"AND {ORACLE_MESH_COMMAND_SLOT_SQL} "
+            f"AND (SELECT COUNT(*) < 8 AND {ORACLE_MESH_COMMAND_SLOT_SQL} "
             "FROM oracle_mesh_dispatch AS active "
             "WHERE active.dispatch_id<>candidate.dispatch_id AND active.state='pending' "
             "AND active.nonce_sha256 IS NOT NULL AND active.claimed_until>? "
@@ -393,8 +392,7 @@ class MeshDispatchStore(StoreCore):
             "ELSE expires_at END "
             "WHERE dispatch_id=? AND state=? AND (nonce_sha256 IS NULL OR expires_at>?) "
             f"AND {ORACLE_MESH_CLAIMABLE_SQL} "
-            f"AND (SELECT (COUNT(*) < 8 OR {ORACLE_MESH_PARALLEL_USER_SQL}) "
-            f"AND {ORACLE_MESH_COMMAND_SLOT_SQL} "
+            f"AND (SELECT COUNT(*) < 8 AND {ORACLE_MESH_COMMAND_SLOT_SQL} "
             "FROM oracle_mesh_dispatch AS active "
             "WHERE active.dispatch_id<>candidate.dispatch_id AND active.state='pending' "
             "AND active.nonce_sha256 IS NOT NULL AND active.claimed_until>? "

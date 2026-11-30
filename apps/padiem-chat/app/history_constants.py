@@ -91,13 +91,19 @@ ORACLE_MESH_PARALLEL_USER_SQL = parallel_user_sql()
 #: Used inside the active-claim aggregate by both stores. MeshCentral's
 #: runcommand console drops overlapping commands for the same PC. The
 #: server's read-only operations keep their existing parallel admission.
-def oracle_mesh_command_slot_sql(*, active_has_console: str = "1") -> str:
+def oracle_mesh_command_slot_sql(
+    *, active_has_console: str = "1", parallel_user_predicate: str = "0",
+) -> str:
+    # Chat D1 has no trusted COM2 helper-ready table. Its fallback remains serial.
+    parallel_exclusion = (
+        f"AND NOT ({parallel_user_predicate} AND COALESCE(active.user_mode,0)=1 "
+        "AND active.device_id=candidate.device_id) "
+        if parallel_user_predicate != "0" else ""
+    )
     return (
         "(candidate.kind<>'command' OR COALESCE(candidate.read_only,0)=1 "
         "OR COUNT(CASE WHEN active.kind='command' AND COALESCE(active.read_only,0)=0 "
-        "AND NOT ("
-        f"{ORACLE_MESH_PARALLEL_USER_SQL} "
-        "AND COALESCE(active.user_mode,0)=1 AND active.device_id=candidate.device_id) "
+        f"{parallel_exclusion}"
         f"AND ({active_has_console}) THEN 1 END)=0)"
     )
 
