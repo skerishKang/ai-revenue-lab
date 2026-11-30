@@ -6,7 +6,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.chat_pc_note import PC_TOOL_OMISSION_MESSAGES, pc_turn_note
+from app.chat_pc_note import (
+    PC_TOOL_OMISSION_MESSAGES, orchestration_pc_omission_reason, pc_turn_note,
+)
 from app import chat_pc_exclusion, chat_pc_drive
 
 
@@ -92,3 +94,18 @@ def test_owner_excluded_route_has_distinct_reason(monkeypatch):
         request, uid="owner", model_id="ordinary",
     ))
     assert result == "model_excluded"
+
+
+@pytest.mark.parametrize("internal,expected", [
+    ("selection_unconfirmed", "selected_device_unconfirmed"),
+    ("requested_device_mismatch", "selected_device_unconfirmed"),
+    ("session_unresolved", "pc_not_verified"),
+    ("tool_unavailable_no_target", "pc_not_verified"),
+    ("mesh_grant_unavailable", "pc_not_verified"),
+    ("turn_names_no_pc", None),
+])
+def test_orchestration_lane_reports_only_actual_closed_reasons(internal, expected):
+    reason = orchestration_pc_omission_reason(internal)
+    assert reason == expected
+    if reason is not None:
+        assert reason in pc_turn_note((), pc_connected=True, omitted_reason=reason)
