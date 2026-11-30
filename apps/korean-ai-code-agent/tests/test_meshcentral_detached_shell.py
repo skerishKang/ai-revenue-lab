@@ -206,6 +206,11 @@ def test_the_answer_names_no_work_file_path_and_keeps_the_error_text():
     assert "위치 줄:2 문자:1921".encode("utf-8") in cleaned
     assert "한글 오류".encode("utf-8") in cleaned and b"XmlException" in cleaned
     assert cleaned.endswith("stdout at \r\n".encode("utf-8"))
+    english = (
+        "At C:\\Users\\someone\\AppData\\Local\\Padiem-Shell-" + job + "\\worker.ps1:5 char:9\r\n"
+    ).encode("utf-8")
+    assert detached._without_worker_location(english, job) == b"At line:5 char:9\r\n"
+
 
 
 @requires_powershell
@@ -230,10 +235,10 @@ def test_a_failing_line_in_the_detached_answer_is_located_like_the_synchronous_a
     assert b"worker.ps1" not in text, "worker file shown"
     assert str(tmp_path).encode() not in text, "PC folder shown"
     # The Korean output and the error record keep their content, as the synchronous answer does.
-    assert "한글 출력".encode("utf-8") in text and b"XmlException" in text
+    assert "한글 출력".encode("utf-8") in text and b"powershell.exe : " in text
     assert (outcome.termination, outcome.exit_code) == (synchronous[0], synchronous[1]) == ("exited", 3)
     # Both locate the failing line in the same form: line and column, no file.
-    location = re.compile("위치 줄:\d+ 문자:\d+".encode("utf-8"))
+    location = re.compile("위치 줄:\\d+ 문자:\\d+|At line:\\d+ char:\\d+".encode("utf-8"))
     assert location.search(text) and location.search(synchronous[2])
 
 

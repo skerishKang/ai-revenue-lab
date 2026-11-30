@@ -154,31 +154,41 @@ def _loose(literal: bytes) -> bytes:
     return b"".join(re.escape(bytes([byte])) + _CONSOLE_WRAP for byte in literal)
 
 
+# (phrase before the path, word for the line, word for the column) as the PC's PowerShell writes them.
+_LOCATION_STYLES = (
+    ("위치 ", "줄:", " 문자:"),
+    ("At ", "line:", " char:"),
+)
+
+
 def _without_worker_location(output: bytes, job: str) -> bytes:
     """Keep the PC's own work-file path out of an answer.
 
     The task runs from a worker script in its job folder, so a PowerShell error
     names that file, and the console wraps the long line. The synchronous path
-    names only the line, so the same shape is kept here: "위치 줄:N 문자:M".
+    names only the line, in the same wording, so the same shape is kept here:
+    the location becomes "<phrase> <line word>N <column word>M" with no file.
     The error text itself is left as it was.
     """
     folder = _loose(b"Padiem-Shell-" + job.encode("ascii"))
-    located = re.compile(
-        _loose("위치 ".encode("utf-8"))
-        + rb"[A-Za-z]:\\(?:[^\r\n]|\r\n)*?" + folder
-        + rb"(?:[^\r\n]|\r\n)*?" + _loose(b"\\worker.ps1") + rb":"
-        + rb"((?:\d" + _CONSOLE_WRAP + rb")+)"
-        + _loose(" 문자:".encode("utf-8"))
-        + rb"((?:\d" + _CONSOLE_WRAP + rb")+)"
-    )
+    result = output
+    for lead, line_word, column_word in _LOCATION_STYLES:
+        located = re.compile(
+            _loose(lead.encode("utf-8"))
+            + rb"[A-Za-z]:\\(?:[^\r\n]|\r\n)*?" + folder
+            + rb"(?:[^\r\n]|\r\n)*?" + _loose(b"\\worker.ps1") + rb":"
+            + rb"((?:\d" + _CONSOLE_WRAP + rb")*\d)"
+            + _loose(column_word.encode("utf-8"))
+            + rb"((?:\d" + _CONSOLE_WRAP + rb")*\d)"
+        )
 
-    def canonical(match):
-        line, column = (value.replace(b"\r\n", b"") for value in match.group(1, 2))
-        return "위치 줄:".encode("utf-8") + line + " 문자:".encode("utf-8") + column
+        def canonical(match, lead=lead, line_word=line_word, column_word=column_word):
+            line, column = (value.replace(b"\r\n", b"") for value in match.group(1, 2))
+            return (lead + line_word).encode("utf-8") + line + column_word.encode("utf-8") + column
 
-    output = located.sub(canonical, output)
+        result = located.sub(canonical, result)
     leftover = re.compile(rb"[A-Za-z]:\\(?:[^\r\n]|\r\n)*?" + folder + rb"(?:\\[^\r\n ]*)?")
-    return leftover.sub(b"", output)
+    return leftover.sub(b"", result)
 
 
 def run_detached_shell(
