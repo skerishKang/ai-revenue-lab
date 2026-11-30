@@ -200,6 +200,51 @@ def test_secret_field_in_a_regressed_payload_never_reaches_the_browser():
     assert CREDENTIAL_VALUE not in response.text
 
 
+def test_reasoning_values_in_registry_are_relayed():
+    levels = ["minimal", "low", "medium", "high"]
+    source = Source(payload={"ok": True, "models": [{
+        "id": "a/b",
+        "reasoning": {"supported": True, "values": levels},
+    }]})
+    app, settings = built_app(source=source)
+    response = call(app, settings, "/api/admin/model-admin/registry")
+    assert response.status_code == 200
+    assert response.json()["models"][0]["reasoning"]["values"] == levels
+
+
+@pytest.mark.parametrize("model", [
+    {"id": "a/b", "value": CREDENTIAL_VALUE},
+    {"id": "a/b", "key": CREDENTIAL_VALUE},
+    {"id": "a/b", "values": [CREDENTIAL_VALUE]},
+    {"id": "a/b", "reasoning": {"supported": True, "value": CREDENTIAL_VALUE}},
+    {"id": "a/b", "reasoning": {"supported": True, "key": CREDENTIAL_VALUE}},
+])
+def test_secret_field_names_stay_closed_next_to_reasoning(model):
+    source = Source(payload={"ok": True, "models": [model]})
+    app, settings = built_app(source=source)
+    response = call(app, settings, "/api/admin/model-admin/registry")
+    assert response.status_code == 502
+    assert response.json()["error"]["code"] == "b14_model_ops_invalid_response"
+    assert CREDENTIAL_VALUE not in response.text
+
+
+@pytest.mark.parametrize("bad_values", [
+    CREDENTIAL_VALUE,
+    [],
+    [{"value": CREDENTIAL_VALUE}],
+    ["x" * 4097],
+])
+def test_reasoning_values_must_stay_a_short_string_list(bad_values):
+    source = Source(payload={"ok": True, "models": [{
+        "id": "a/b", "reasoning": {"supported": True, "values": bad_values},
+    }]})
+    app, settings = built_app(source=source)
+    response = call(app, settings, "/api/admin/model-admin/registry")
+    assert response.status_code == 502
+    assert response.json()["error"]["code"] == "b14_model_ops_invalid_response"
+    assert CREDENTIAL_VALUE not in response.text
+
+
 # --- request bodies ----------------------------------------------------------
 
 def test_malformed_body_is_a_closed_400():

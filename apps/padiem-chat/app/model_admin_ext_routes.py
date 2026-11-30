@@ -56,6 +56,7 @@ MAX_RESPONSE_KEYS = 20000
 MAX_RESPONSE_DEPTH = 8
 MAX_RESPONSE_STRING = 4096
 MAX_MESSAGE_LENGTH = 200
+MAX_REASONING_VALUE_LENGTH = 64
 _SAFE_STATUSES = frozenset({200, 400, 404, 409, 413, 503})
 _CODE = re.compile(r"\A[a-z0-9_]{1,64}\Z")
 _FORBIDDEN_KEY = re.compile(
@@ -81,7 +82,19 @@ class _ScrubError(ValueError):
     pass
 
 
-def _scrub(value: Any, *, depth: int = 0) -> Any:
+def _is_reasoning_level_list(value: Any) -> bool:
+    """A bounded string list of reasoning levels, never a credential slot."""
+    return (
+        isinstance(value, list)
+        and 0 < len(value) <= MAX_RESPONSE_KEYS
+        and all(
+            isinstance(item, str) and 0 < len(item) <= MAX_REASONING_VALUE_LENGTH
+            for item in value
+        )
+    )
+
+
+def _scrub(value: Any, *, depth: int = 0, parent_key: str | None = None) -> Any:
     """Keep the document JSON-shaped and drop any field that names a secret.
 
     B14 is trusted, but this route is the last place a value could leave the
@@ -105,9 +118,18 @@ def _scrub(value: Any, *, depth: int = 0) -> Any:
             raise _ScrubError("mapping too long")
         clean: dict[str, Any] = {}
         for name, item in value.items():
-            if not isinstance(name, str) or _FORBIDDEN_KEY.fullmatch(name):
+            if not isinstance(name, str):
                 raise _ScrubError("secret field")
-            clean[name] = _scrub(item, depth=depth + 1)
+            if _FORBIDDEN_KEY.fullmatch(name):
+                allowed_reasoning_values = (
+                    parent_key is not None
+                    and parent_key.lower() == "reasoning"
+                    and name.lower() == "values"
+                    and _is_reasoning_level_list(item)
+                )
+                if not allowed_reasoning_values:
+                    raise _ScrubError("secret field")
+            clean[name] = _scrub(item, depth=depth + 1, parent_key=name)
         return clean
     raise _ScrubError("unsupported type")
 
