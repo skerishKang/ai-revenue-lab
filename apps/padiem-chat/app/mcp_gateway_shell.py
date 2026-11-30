@@ -32,6 +32,7 @@ from padiem_ai_core.pc_shell_selection import (
 from .pc_jobs_cursor import (
     CURSOR_CHARS, decode_recent_jobs_cursor, encode_recent_jobs_cursor, valid_admission_id,
 )
+from .pc_queue_line import attach_line_fields, pc_line_fields, wait_answer
 
 PC_SHELL_TOOL_NAME = "pc_shell"
 PC_SHELL_START_TOOL_NAME = "pc_shell_start"
@@ -800,6 +801,8 @@ async def execute_pc_jobs_recent(request, *, identity: Mapping, arguments: Mappi
         if len(jobs) >= limit:
             break
 
+    await attach_line_fields(store, user_id=identity["user_id"], device_id=identity["device_id"], jobs=jobs)
+
     next_cursor = None
     if paginating and (visited < len(rows) or has_more):
         try:
@@ -942,7 +945,10 @@ async def _job_snapshot(request, *, identity, subject_id, job_id, offset, length
               "output": "", "offset": offset, "bytes_returned": 0, "next_offset": offset,
               "committed_bytes": 0, "eof": False, "_job_receipt": job_id}
     if state in {"queued", "running"}:
-        return result
+        fields = await pc_line_fields(
+            getattr(request.app.state, "history_store", None), user_id=identity["user_id"],
+            device_id=identity["device_id"], dispatch_id=job_id, status=state)
+        return {**result, **fields, "answer": wait_answer(state, fields)}
     from .mcp_file_mutation_result import read_mcp_file_mutation_result
     mutation = await read_mcp_file_mutation_result(
         request, uid=identity["user_id"], dispatch=dispatch, private=private,
@@ -1100,6 +1106,12 @@ async def execute_pc_shell(request, *, uid, subject_id, workspace_id, device_id,
                 )
             if snapshot.get("status") in {"completed", "failed", "cancelled"}:
                 return snapshot
+            if snapshot.get("status") in {"queued", "running"}:
+                waiting = {key: snapshot[key] for key in (
+                    "status", "queue_position", "queued_seconds", "ahead") if key in snapshot}
+                answer = (snapshot["answer"] + " 진행 상태와 출력은 pc_shell_read에 작업 ID를 넣어 확인하세요."
+                          if isinstance(snapshot.get("answer"), str) else started["answer"])
+                return {**started, **waiting, "answer": answer, "output": "", "next_offset": 0}
         except TimeoutError:
             pass
         except Exception as exc:
