@@ -165,7 +165,7 @@
     return li;
   }
   function paintHistory() {
-    const entries = [...HISTORY_EVENTS].sort((left, right) => left.date.localeCompare(right.date));
+    const entries = [...HISTORY_EVENTS].sort((left, right) => right.date.localeCompare(left.date));
     nodes.historyList.replaceChildren(...entries.map(historyRow));
     const empty = entries.length === 0;
     nodes.historyStatus.hidden = !empty;
