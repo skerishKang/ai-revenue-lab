@@ -55,14 +55,14 @@ def _grant(request, *, owner=_OWNER, device=_PC):
 
 def test_new_member_active_pairing_grants_exact_device_without_legacy_map(scope):
     request = _request(links={_OWNER: [{
-        "mesh_node_id": _PC, "state": "active",
+        "mesh_node_id": _PC, "state": "active", "user_id": _OWNER,
     }]})
     assert _grant(request) is True
 
 
 def test_another_account_pc_is_never_granted(scope):
     request = _request(links={_OTHER: [{
-        "mesh_node_id": _PC, "state": "active",
+        "mesh_node_id": _PC, "state": "active", "user_id": _OTHER,
     }]})
     assert _grant(request) is False
 
@@ -82,7 +82,7 @@ def test_legacy_map_still_authorizes_without_device_pin(scope):
 
 def test_execution_readiness_uses_same_grant_as_dispatch(scope):
     request = _request(links={_OWNER: [{
-        "mesh_node_id": _PC, "state": "active",
+        "mesh_node_id": _PC, "state": "active", "user_id": _OWNER,
     }]})
     context = SimpleNamespace(
         selection_offline=False, selected_device_id=_PC,
