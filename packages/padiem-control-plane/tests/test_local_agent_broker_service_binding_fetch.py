@@ -19,7 +19,8 @@ class _FakeResponse:
 
 
 class _FakeWorkerEntrypoint:
-    def __init__(self, env=None):
+    def __init__(self, ctx, env):
+        self.ctx = ctx
         self.env = env
 
 
@@ -160,7 +161,7 @@ def _decoded(response: _FakeResponse) -> dict:
 def test_edge_forwards_exact_valid_request_through_private_service_fetch() -> None:
     binding = _EdgeBinding()
     request = _Request()
-    response = asyncio.run(edge.Default(_EdgeEnv(binding)).fetch(request))
+    response = asyncio.run(edge.Default(None, _EdgeEnv(binding)).fetch(request))
 
     assert len(binding.requests) == 1
     forwarded = binding.requests[0]
@@ -179,7 +180,7 @@ def test_edge_forwards_exact_valid_request_through_private_service_fetch() -> No
 
 def test_edge_keeps_closed_public_boundary_before_private_binding() -> None:
     binding = _EdgeBinding()
-    entrypoint = edge.Default(_EdgeEnv(binding))
+    entrypoint = edge.Default(None, _EdgeEnv(binding))
 
     get_response = asyncio.run(entrypoint.fetch(_Request(method="GET")))
     missing_response = asyncio.run(
@@ -195,7 +196,7 @@ def test_edge_keeps_closed_public_boundary_before_private_binding() -> None:
 
 def test_edge_private_binding_failure_is_generic_503() -> None:
     binding = _EdgeBinding(error=RuntimeError("private runtime unavailable"))
-    response = asyncio.run(edge.Default(_EdgeEnv(binding)).fetch(_Request()))
+    response = asyncio.run(edge.Default(None, _EdgeEnv(binding)).fetch(_Request()))
 
     assert response.status == 503
     assert _decoded(response)["error"]["code"] == "local_agent_http_dependency_unavailable"
@@ -204,7 +205,7 @@ def test_edge_private_binding_failure_is_generic_503() -> None:
 def test_state_private_fetch_builds_canonical_closed_device_envelope() -> None:
     stub = _StateStub()
     request = _Request(body=b"{}")
-    response = asyncio.run(state.Default(_StateEnv(stub)).fetch(request))
+    response = asyncio.run(state.Default(None, _StateEnv(stub)).fetch(request))
 
     assert response.status == 401
     assert _decoded(response)["error"]["code"] == "local_agent_http_auth_required"
@@ -224,7 +225,7 @@ def test_state_private_fetch_builds_canonical_closed_device_envelope() -> None:
 
 def test_state_private_fetch_rejects_unknown_route_and_non_post_without_do_call() -> None:
     stub = _StateStub()
-    entrypoint = state.Default(_StateEnv(stub))
+    entrypoint = state.Default(None, _StateEnv(stub))
 
     unknown = asyncio.run(
         entrypoint.fetch(_Request(url="https://local-agent.padiem.net/not-a-device-route"))
@@ -240,7 +241,7 @@ def test_state_private_fetch_rejects_unknown_route_and_non_post_without_do_call(
 def test_state_private_fetch_enforces_body_bound_before_do_call() -> None:
     stub = _StateStub()
     response = asyncio.run(
-        state.Default(_StateEnv(stub)).fetch(
+        state.Default(None, _StateEnv(stub)).fetch(
             _Request(body=b"x" * (MAX_LOCAL_AGENT_HTTP_BODY_BYTES + 1))
         )
     )
@@ -252,7 +253,7 @@ def test_state_private_fetch_enforces_body_bound_before_do_call() -> None:
 
 def test_state_private_do_failure_is_generic_503() -> None:
     stub = _StateStub(error=RuntimeError("durable object unavailable"))
-    response = asyncio.run(state.Default(_StateEnv(stub)).fetch(_Request()))
+    response = asyncio.run(state.Default(None, _StateEnv(stub)).fetch(_Request()))
 
     assert response.status == 503
     assert _decoded(response)["error"]["code"] == "local_agent_http_dependency_unavailable"
@@ -288,7 +289,7 @@ def test_state_private_fetch_accepts_dict_subclass_rpc_result() -> None:
     assert type(result["body"]) is _JsDict and isinstance(result["body"], dict)
 
     stub = _StateStub(result=result)
-    response = asyncio.run(state.Default(_StateEnv(stub)).fetch(_Request()))
+    response = asyncio.run(state.Default(None, _StateEnv(stub)).fetch(_Request()))
 
     assert response.status == 401
     assert _decoded(response)["error"]["code"] == "local_agent_http_auth_required"

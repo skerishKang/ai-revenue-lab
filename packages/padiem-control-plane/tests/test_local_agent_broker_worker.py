@@ -26,7 +26,8 @@ class _FakeResponse:
 
 
 class _FakeWorkerEntrypoint:
-    def __init__(self, env=None):
+    def __init__(self, ctx, env):
+        self.ctx = ctx
         self.env = env
 
 
@@ -208,7 +209,7 @@ def test_deployment_config_declares_private_sqlite_durable_object_without_public
 def test_public_fetch_is_404_and_authority_routing_is_server_owned() -> None:
     stub = _Stub()
     namespace = _Namespace(stub)
-    entrypoint = worker.Default(_Env(namespace=namespace))
+    entrypoint = worker.Default(None, _Env(namespace=namespace))
 
     response = asyncio.run(entrypoint.fetch(object()))
     assert response.status == 404

@@ -59,7 +59,7 @@ def _load_identity_worker():
             self.env = env
 
     class _WorkerEntrypoint:
-        def __init__(self, ctx=None, env=None):
+        def __init__(self, ctx, env):
             self.ctx = ctx
             self.env = env
 

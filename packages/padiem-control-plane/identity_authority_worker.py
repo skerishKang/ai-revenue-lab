@@ -865,23 +865,26 @@ class Default(WorkerEntrypoint):
 
     async def fetch(self, request):
         dedicated_doors = []
-        for prefix, binding, allowed_methods, dispatcher in (
+        # Each door's dispatcher is built only when its secret is bound, and with the
+        # runtime's (ctx, env) signature: building it for every request raised TypeError
+        # before routing, which took the whole identity fetch down (#261201).
+        for prefix, binding, allowed_methods, make_dispatcher in (
             (
                 AUTH_STATE_IDENTITY_RPC_PATH_PREFIX,
                 AUTH_STATE_IDENTITY_RPC_SECRET_BINDING,
                 AUTH_STATE_IDENTITY_RPC_METHODS,
-                self,
+                lambda: self,
             ),
             (
                 AUTH_STATE_DELETION_RECORD_RPC_PATH_PREFIX,
                 AUTH_STATE_DELETION_RECORD_RPC_SECRET_BINDING,
                 AUTH_STATE_DELETION_RECORD_RPC_METHODS,
-                CommonLoginDeletionRecord(env=self.env),
+                lambda: CommonLoginDeletionRecord(self.ctx, self.env),
             ),
         ):
             secret = await resolve_ingress_secret(getattr(self.env, binding, None))
             if secret is not None:
-                dedicated_doors.append((prefix, secret, allowed_methods, dispatcher))
+                dedicated_doors.append((prefix, secret, allowed_methods, make_dispatcher()))
         shared_secret = await resolve_ingress_secret(
             getattr(self.env, IDENTITY_RPC_INGRESS_SECRET_BINDING, None)
         )
