@@ -30,7 +30,8 @@ class PreviewFallbackTests(unittest.TestCase):
     def test_failed_download_falls_back_to_verified_pc_preview(self):
         jpeg = bytes((0xFF, 0xD8, 0xFF)) + b"fixture-image"
         class FailingRead:
-            def read_bytes(self, **kwargs):
+            def read_bytes(self, *, node_ref, file_path, timeout_seconds=60, max_bytes=None):
+                del node_ref, file_path, timeout_seconds, max_bytes
                 raise MeshCentralReadRefused("download stopped")
         class Commands:
             def __init__(self):

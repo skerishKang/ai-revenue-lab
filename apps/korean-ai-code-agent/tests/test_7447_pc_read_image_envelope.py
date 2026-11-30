@@ -120,7 +120,8 @@ class LargeImageTransportTests(unittest.TestCase):
             (MeshCentralReadTimeout("no progress"), PC_FILE_DOWNLOAD_STALLED_MARKER),
         ):
             class FailingPort:
-                def read_bytes(self, **kwargs):
+                def read_bytes(self, *, node_ref, file_path, timeout_seconds=60, max_bytes=None):
+                    del node_ref, file_path, timeout_seconds, max_bytes
                     raise exc
             executor = OracleMeshExecutor(
                 chat_origin="https://chat.padiem.net", channel_secret=SECRET,
