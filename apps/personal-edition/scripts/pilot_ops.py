@@ -41,9 +41,6 @@ from app.db import apply_migrations, get_connection
 # ---------------------------------------------------------------------------
 
 _PILOT_OPS_TABLE = "pilot_ops_records"
-_MAX_DESCRIPTION_LENGTH = 2000
-_MAX_NOTES_LENGTH = 5000
-_MAX_EVIDENCE_DESCRIPTION_LENGTH = 3000
 
 _PRIVATE_FIELDS = frozenset({
     "notes",
@@ -205,7 +202,6 @@ class PilotRecordType(StrEnum):
 # ---------------------------------------------------------------------------
 
 NonEmptyStr = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
-SafeStr = Annotated[str, StringConstraints(max_length=_MAX_DESCRIPTION_LENGTH)]
 
 
 class PilotRecord(BaseModel):
