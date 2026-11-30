@@ -50,6 +50,8 @@ EXPECTED_PR_PATHS = [
     ".github/tests/test_identity_rollback_contract.py",
     ".github/scripts/identity_probe_contract.py",
     ".github/tests/test_identity_probe_contract.py",
+    ".github/scripts/identity_live_state.py",
+    ".github/tests/test_identity_live_state.py",
 ]
 EXPECTED_MODES = ["repository_preflight", "cloudflare_readonly", "redeploy_identity_worker", "rollback_identity_worker"]
 

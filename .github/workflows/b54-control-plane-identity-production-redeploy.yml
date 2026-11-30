@@ -24,6 +24,8 @@ on:
       - ".github/tests/test_identity_rollback_contract.py"
       - ".github/scripts/identity_probe_contract.py"
       - ".github/tests/test_identity_probe_contract.py"
+      - ".github/scripts/identity_live_state.py"
+      - ".github/tests/test_identity_live_state.py"
   workflow_dispatch:
     inputs:
       mode:
@@ -215,6 +217,9 @@ jobs:
       - name: Verify post-deploy probe verdict contract
         run: python -m unittest discover -s .github/tests -p test_identity_probe_contract.py -q
 
+      - name: Verify live identity state contract
+        run: python -m unittest discover -s .github/tests -p test_identity_live_state.py -q
+
       - name: Verify Connector build fingerprint negative-only contract
         shell: bash
         run: python -m unittest discover -s .github/tests -p test_connector_bundle_fingerprint.py -q
@@ -284,6 +289,13 @@ jobs:
     outputs:
       previous_identity_version: ${{ steps.audit.outputs.previous_identity_version }}
     steps:
+      - name: Checkout exact event revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || env.TARGET_SHA }}
+          fetch-depth: 1
+          persist-credentials: false
+
       - name: Read-only Production identity Worker audit
         id: audit
         shell: bash
@@ -314,13 +326,27 @@ jobs:
           # Signed identity ingress is exposed on workers.dev; previews stay disabled.
           jq -e '.success == true and .result.enabled == true and .result.previews_enabled == false' "${subdomain}" >/dev/null
 
-          active="$(jq -r '.result.deployments[0].versions[0].version_id // empty' "${deployments}")"
-          latest="$(jq -r '.result.items[0].id // empty' "${versions}")"
+          verdict="$(python .github/scripts/identity_live_state.py "${deployments}" "${versions}")"
+          read -r state active latest <<< "${verdict}"
           test -n "${active}" && test -n "${latest}"
-          test "${active}" = "${latest}"
           echo "ACTIVE_VERSION=${active}"
           echo "LATEST_VERSION=${latest}"
-          echo "ACTIVE_EQUALS_LATEST=PASS"
+          # current: the served version is the newest upload. rolled_back: the served
+          # version is an earlier deployment (identity_live_state), i.e. the good
+          # version after a rollback, so it is the rollback target. Anything else fails.
+          case "${state}" in
+            current)
+              echo "ACTIVE_EQUALS_LATEST=PASS"
+              ;;
+            rolled_back)
+              echo "IDENTITY_STATE=ROLLED_BACK_TO_EARLIER_DEPLOYMENT"
+              echo "ROLLED_BACK_STATE=PASS"
+              ;;
+            *)
+              echo "IDENTITY_STATE=UNKNOWN"
+              exit 1
+              ;;
+          esac
           echo "previous_identity_version=${active}" >> "${GITHUB_OUTPUT}"
           echo "PREVIOUS_VERSION_CAPTURE=PASS"
 
