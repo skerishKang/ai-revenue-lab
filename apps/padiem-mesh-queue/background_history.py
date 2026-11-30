@@ -15,6 +15,8 @@ from app.history import (
 )
 from app.history_constants import ORACLE_MESH_FAIR_ORDER_SQL, oracle_mesh_command_slot_sql
 
+from command_line import device_line
+
 
 _COMMAND_SLOT_SQL = oracle_mesh_command_slot_sql(
     active_has_console=(
@@ -255,7 +257,27 @@ class QueueHistoryStore(D1HistoryStore):
             nonce_sha256, _iso(moment + timedelta(seconds=ORACLE_MESH_CLAIM_LEASE_SECONDS)),
             now, dispatch_id, now, now, MAX_ACTIVE_PER_DEVICE, now,
         ).run()
-        return _changed_rows(written) == 1
+        if _changed_rows(written) != 1:
+            return False
+        await self._note_first_claim(dispatch_id, now)
+        return True
+
+    async def _note_first_claim(self, dispatch_id, instant):
+        """Keep the first claim's instant: the start of the run, apart from the wait in line.
+
+        Information only. A claim never fails because this note could not be written.
+        """
+        try:
+            await self.db.prepare(
+                "UPDATE queue_background_dispatch SET claimed_at=? "
+                "WHERE dispatch_id=? AND claimed_at IS NULL"
+            ).bind(instant, dispatch_id).run()
+        except Exception:
+            logging.getLogger(__name__).warning("queue_claimed_at=deferred")
+
+    async def oracle_mesh_device_line(self, *, user_id, device_id, dispatch_id=None):
+        """One owner's command line on one PC, for status reads (SELECT only)."""
+        return await device_line(self, user_id=user_id, device_id=device_id, dispatch_id=dispatch_id)
 
     async def renew_oracle_mesh_claim(self, *, dispatch_id, nonce_sha256, console_released=False):
         if console_released is True:

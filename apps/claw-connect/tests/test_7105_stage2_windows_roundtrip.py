@@ -774,3 +774,110 @@ def test_real_registered_task_arguments_drive_the_pipe_name(tmp_path):
     assert not failures, failures
     assert server is not None and not server.is_alive(), "the helper did not finish"
     assert len(stats) == 1 and stats[0].served == 1 and stats[0].refused == 0
+
+
+# ---------------------------------------------------------------------------
+# #9124: a command waiting for the helper's turn is kept alive, not timed out.
+# ---------------------------------------------------------------------------
+def _client_in_thread(tmp_path, name, request_id, command, results):
+    folder = tmp_path / name
+    folder.mkdir()
+    secret_file = folder / "user-helper.secret"
+    secret_file.write_bytes(SECRET + b"\n")
+
+    def _run() -> None:
+        try:
+            text, elapsed, _completed = _run_client_raw(
+                request_id=request_id, shell="powershell", command=command,
+                secret_file=secret_file, client_timeout=70,
+            )
+            results[name] = (text, elapsed)
+        except BaseException as exc:  # noqa: BLE001 - asserted by the caller
+            results[name] = (exc, 0.0)
+
+    thread = threading.Thread(target=_run, daemon=True)
+    thread.start()
+    return thread
+
+
+def _second_command_waits_behind_a_first(tmp_path, monkeypatch, *, hold_seconds, second_env=None,
+                                         second_command="Write-Output 'second-done'"):
+    """Two real clients, one real helper: the second waits for the first one's turn."""
+    marker = tmp_path / "first-has-the-turn"
+    listener = service.WindowsPipeListener(DEVICE)
+    failures: list[BaseException] = []
+
+    def _serve() -> None:
+        try:
+            service.serve_pipe(device_id=DEVICE, secret=SECRET, listener=listener,
+                               max_requests=2, peer_verifier=lambda connection: None)
+        except BaseException as exc:  # noqa: BLE001 - asserted below
+            failures.append(exc)
+
+    server = threading.Thread(target=_serve, daemon=True)
+    server.start()
+    results: dict = {}
+    threads = []
+    try:
+        threads.append(_client_in_thread(
+            tmp_path, "first", "req_" + "e" * 32,
+            f"Set-Content -Path '{marker}' -Value 1; Start-Sleep -Seconds {hold_seconds}; "
+            "Write-Output 'first-done'", results))
+        deadline = time.monotonic() + 30
+        while not marker.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert marker.exists(), "the first command never started"
+        for name, value in (second_env or {}).items():
+            monkeypatch.setenv(name, value)
+        threads.append(_client_in_thread(
+            tmp_path, "second", "req_" + "f" * 32, second_command, results))
+        for thread in threads:
+            thread.join(timeout=80)
+    finally:
+        server.join(timeout=60)
+        listener.close()
+    assert not failures, failures
+    assert all(not thread.is_alive() for thread in threads), "a client never finished"
+    return results
+
+
+def test_a_command_waiting_longer_than_the_frame_window_still_runs(tmp_path, monkeypatch):
+    # The first command holds the helper's turn for 19 s, longer than the client's
+    # 15 s frame window. Without queued frames the second one ended at 15 s with
+    # "user_helper_timeout: frame read deadline expired" and never started.
+    results = _second_command_waits_behind_a_first(tmp_path, monkeypatch, hold_seconds=19)
+    text, elapsed = results["second"]
+    reply = json.loads(text) if isinstance(text, str) else text
+    assert isinstance(reply, dict) and reply["status"] == "ok", text
+    assert "second-done" in _stdout(reply)
+    assert elapsed >= 15, elapsed
+    first = json.loads(results["first"][0])
+    assert first["status"] == "ok" and "first-done" in _stdout(first)
+
+
+def test_the_overall_backstop_starts_when_the_waiting_command_does(tmp_path, monkeypatch):
+    # A 4 s overall backstop for the second client only: it waits about 7 s for its
+    # turn, so the backstop must not count that wait.
+    results = _second_command_waits_behind_a_first(
+        tmp_path, monkeypatch, hold_seconds=9,
+        second_env={"PADIEM_MESH_USER_HELPER_REPLY_SECONDS": "4"},
+    )
+    text, elapsed = results["second"]
+    reply = json.loads(text) if isinstance(text, str) else text
+    assert isinstance(reply, dict) and reply["status"] == "ok", text
+    assert "second-done" in _stdout(reply)
+    assert elapsed >= 5, elapsed
+
+
+def test_the_overall_backstop_still_ends_a_command_that_runs_past_it_after_the_wait(tmp_path, monkeypatch):
+    # The wait is not counted, the run is: a 4 s backstop still ends an 8 s command that
+    # waited about 7 s for its turn. The backstop keeps a helper that accepts and then
+    # neither finishes nor drops from holding the pipe forever.
+    results = _second_command_waits_behind_a_first(
+        tmp_path, monkeypatch, hold_seconds=9,
+        second_env={"PADIEM_MESH_USER_HELPER_REPLY_SECONDS": "4"},
+        second_command="Start-Sleep -Seconds 8; Write-Output 'second-done'",
+    )
+    text, elapsed = results["second"]
+    assert isinstance(text, str) and text.startswith("user_helper_timeout: overall deadline expired"), text
+    assert elapsed >= 9, elapsed

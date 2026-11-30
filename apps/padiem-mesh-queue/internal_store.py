@@ -71,6 +71,8 @@ DISPATCH_METHODS = frozenset({
     "get_oracle_mesh_run_command",
     "get_oracle_mesh_run_open_state",
     "oracle_mesh_lane_status",
+    # One owner's command line on one PC, for the job status the owner reads. SELECT only.
+    "oracle_mesh_device_line",
 })
 
 #: The whole pairing directory, so every browser path reads one authority (#5573).

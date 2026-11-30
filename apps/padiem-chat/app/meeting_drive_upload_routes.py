@@ -22,13 +22,16 @@ from .auth_routes import auth_ready, current_user_id
 from .connector_account_shadow import mode_connector_read
 from .same_origin_guard import expected_browser_origin
 from .bounded_request_body import read_bounded_request_body, RequestBodyTooLarge
+from .member_grade_access import verified_pc_tool_limits
+from padiem_ai_core.tier_limits import for_pc_limits
 
 MEETING_DRIVE_SESSION_PATH = "/api/claw/meeting/drive-upload-session"
 _MAX_JSON_BYTES = 1200
-_MEDIA_TYPES = {"audio/webm": (180 * 1024 * 1024, "webm"),
-                "audio/mp4": (180 * 1024 * 1024, "m4a"),
-                "audio/ogg": (180 * 1024 * 1024, "ogg"),
-                "text/plain": (10 * 1024 * 1024, "txt")}
+_MEDIA_TYPES = {"audio/webm": "webm", "audio/mp4": "m4a",
+                "audio/ogg": "ogg", "text/plain": "txt"}
+# tier-limit-keep: 3 Google Drive API files.create accepts at most 5 TiB;
+# https://developers.google.com/workspace/drive/api/reference/rest/v3/files/create
+_DRIVE_PROVIDER_MAX_BYTES = 5 * 1024 * 1024 * 1024 * 1024  # tier-limit-keep: 3 Drive API file-size ceiling
 _ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,128}$")
 _NO_STORE = {"Cache-Control": "no-store, max-age=0", "Pragma": "no-cache",
              "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff"}
@@ -83,8 +86,20 @@ async def meeting_drive_upload_session(request: Request) -> JSONResponse:
         return _error(400, "meeting_upload_invalid_request")
     mime = body["mime_type"]
     size = body["byte_size"]
-    if mime not in _MEDIA_TYPES or type(size) is not int or not 1 <= size <= _MEDIA_TYPES[mime][0]:
+    if mime not in _MEDIA_TYPES or type(size) is not int or size < 1:
         return _error(400, "meeting_upload_invalid_media")
+    verified = await verified_pc_tool_limits(request, owner)
+    limits = for_pc_limits(verified)
+    member_cap = (limits.meeting_drive_text_bytes if mime == "text/plain"
+                  else limits.meeting_drive_audio_bytes)
+    # Enforce the smaller of the member row (if any) and the provider's real limit.
+    effective_cap = min(member_cap, _DRIVE_PROVIDER_MAX_BYTES) if member_cap is not None else _DRIVE_PROVIDER_MAX_BYTES
+    if size > effective_cap:
+        return JSONResponse(
+            {"ok": False, "error": {"code": "meeting_upload_invalid_media",
+                                     "max_bytes": effective_cap}},
+            status_code=400, headers=_NO_STORE,
+        )
     history = getattr(request.app.state, "history_store", None)
     shadow_store = getattr(request.app.state, "identity_shadow_store", None)
     identity = getattr(request.app.state, "control_plane_identity_authority", None)
@@ -105,7 +120,7 @@ async def meeting_drive_upload_session(request: Request) -> JSONResponse:
         # Filename is minted by the trusted service. Browser cannot specify
         # a file path, folder, Drive account, session ref or OAuth scope.
         filename = ("padiem-meeting-" + datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-                    + "-" + secrets.token_hex(8) + "." + _MEDIA_TYPES[mime][1])
+                    + "-" + secrets.token_hex(8) + "." + _MEDIA_TYPES[mime])
         start = getattr(uploader, "begin_authorized_upload", None)
         if not callable(start):
             return _error(503, "meeting_drive_write_unavailable")
