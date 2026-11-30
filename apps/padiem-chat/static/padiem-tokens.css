@@ -948,6 +948,8 @@
   --confirm-dialog-danger-hover-bg: #772626;
   --confirm-dialog-danger-text: #ffffff;
 
+  /* #7811 token-family --mcp-gateway-settings sha256=60989dbd35a87dfb70688d3bd8f0d074e357ebd10402bf06dea9b3c4af45c86a */
+  --mcp-gateway-settings-pc-status-fallback: rgba(239, 243, 246, .48);
   /* #7811 token-family --mcp sha256=714f691043668ee06d2e6ef4878af112be0f7f4b32d1b4ac9b43b0c5e2686f65 */
   /* #7811 C2 mcp-oauth-consent(261125): 동의 화면의 고정 팔레트. 값은 치환 전
      선언마다 박혀 있던 리터럴 그대로이고 :root에만 둔다 — 동의 화면은 테마가
