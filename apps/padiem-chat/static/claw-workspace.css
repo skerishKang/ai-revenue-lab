@@ -826,8 +826,10 @@
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
-.claw-disclosure {
+.claw-disclosure,
+.claw-disclosure-summary {
   display: var(--claw-disclosure-display, block);
+  list-style: none;
 }
 .claw-approved-memory,
 .claw-run-history {

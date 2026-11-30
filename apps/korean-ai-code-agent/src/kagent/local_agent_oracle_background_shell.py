@@ -46,13 +46,14 @@ def run_dispatch_command(executor, dispatch, *, renew_path, **options):
             return False
         return status == 200 and isinstance(body, dict) and body.get("console_released") is True
 
+    carrier_id = options.get("dispatch_id") or dispatch.dispatch_id
     return run_detached_shell(
-        executor._command_port, node_ref=dispatch.node_ref, dispatch_id=dispatch.dispatch_id,
+        executor._command_port, node_ref=dispatch.node_ref, dispatch_id=carrier_id,
         nonce=dispatch.nonce, command=options["command"],
         console_lock=_Stacked(executor._node_execution_lock(dispatch), _console(executor, dispatch.node_ref)),
         on_started=release_console,
         cancel_probe=options["cancel_probe"], phase_observer=options["phase_observer"],
-        keep_dispatch_ids=executor.active_dispatch_ids(),
+        keep_dispatch_ids=tuple(dict.fromkeys((carrier_id, dispatch.dispatch_id, *executor.active_dispatch_ids()))),
     )
 
 
@@ -78,8 +79,10 @@ def run_background_with_console(executor, dispatch, *, cancel_probe):
             outcome = executor._execute_command(dispatch, additional_cancel_probe=cancel_probe)
         else:
             outcome = executor._execute_read(dispatch)
-        return {"termination": outcome.termination, "exit_code": outcome.exit_code,
-                "body": outcome.body}
+        result = {"termination": outcome.termination, "exit_code": outcome.exit_code, "body": outcome.body}
+        if getattr(outcome, "helper_receipt", None) is not None:
+            result["helper_receipt"] = outcome.helper_receipt
+        return result
     finally:
         executor._clear_active(dispatch)
         if acquired and lock is not None:
