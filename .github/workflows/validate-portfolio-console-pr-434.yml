@@ -1,6 +1,10 @@
 name: Validate Portfolio Console PR 434
 
 on:
+  pull_request:
+    paths:
+      - 'apps/portfolio-console/**'
+      - '.github/workflows/validate-portfolio-console-pr-434.yml'
   workflow_dispatch:
 
 permissions:
