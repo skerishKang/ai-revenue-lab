@@ -74,7 +74,9 @@ import uuid
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from .member_grade_access import claw_execution_tier_denial
+from .member_grade_access import claw_execution_tier_denial, verified_pc_tool_limits
+from padiem_ai_core.tier_limits import MEMBER_LIMITS, for_pc_limits
+from .pc_run_queue import run_queue_block
 from .model_policy import (
     ADMIN_B14_MODEL_ID,
     resolve_claw_execution_grade,
@@ -151,8 +153,18 @@ from kagent.p01_run_flow import create_claw_run
 from .worker_config import P01_COMPOSITION_DIAGNOSTICS
 from .workspace_storage import WorkspaceStorageAccessError, WorkspaceStorageError
 
-MAX_MANUAL_INTAKE_BODY_BYTES = 64 * 1024  # 64 KiB
-MAX_SENDER_CHARS = 120
+MAX_MANUAL_INTAKE_BODY_BYTES = 64 * 1024  # tier-limit-keep: 1 JSON request body protection
+MAX_SENDER_CHARS = MEMBER_LIMITS.util_quote_sender_chars
+
+
+async def _manual_sender_cap(request: Request) -> int | None:
+    """Fail closed to member; only the shared verified admin identity has no app cap."""
+    try:
+        user_id = current_user_id(request)
+        verified = await verified_pc_tool_limits(request, user_id)
+        return for_pc_limits(verified).util_quote_sender_chars
+    except Exception:
+        return MEMBER_LIMITS.util_quote_sender_chars
 
 _NO_STORE_HEADERS = {
     "Cache-Control": "no-store, max-age=0",
@@ -491,7 +503,8 @@ async def claw_manual_intake_preview(request: Request) -> JSONResponse:
     sender_hint: str | None = None
     if "sender_hint" in data and data["sender_hint"] is not None:
         raw_sender = str(data["sender_hint"]).strip()
-        if len(raw_sender) > MAX_SENDER_CHARS:
+        cap = await _manual_sender_cap(request)
+        if cap is not None and len(raw_sender) > cap:
             return _error(400, "sender_hint_too_long", f"발신자 힌트는 {MAX_SENDER_CHARS}자 이하로 입력해 주세요.")
         sender_hint = raw_sender or None
 
@@ -931,7 +944,8 @@ async def _claw_manual_intake_validate(request: Request) -> tuple[JSONResponse |
     sender_hint: str | None = None
     if "sender_hint" in data and data["sender_hint"] is not None:
         raw_sender = str(data["sender_hint"]).strip()
-        if len(raw_sender) > MAX_SENDER_CHARS:
+        cap = await _manual_sender_cap(request)
+        if cap is not None and len(raw_sender) > cap:
             return _error(400, "sender_hint_too_long", f"발신자 힌트는 {MAX_SENDER_CHARS}자 이하로 입력해 주세요."), None
         sender_hint = raw_sender or None
 
@@ -1818,6 +1832,11 @@ async def claw_pending_result(request: Request) -> JSONResponse:
             if isinstance(notice, str) and notice:
                 # #5573: the pinned scope is a separate notice, never an answer.
                 result["scope_notice"] = notice
+        if status in ("pending", "running"):
+            # #9124: a run waiting for its PC tells its card where it stands in the line.
+            waiting = await run_queue_block(history, user_id=uid, run_id=run_id)
+            if waiting is not None:
+                result["queue"] = waiting
         if status == "completed":
             # #5015: the owner's stored completion record and the actual
             # assistant message are compared inside the owner's run and

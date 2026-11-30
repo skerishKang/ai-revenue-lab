@@ -36,11 +36,14 @@
 
   function citedSourceNumbers(answerText) {
     const cited = new Set();
-    const pattern = /\[(\d{1,2})\]/g;
+    // A single bracket can cite multiple evidence positions: [1, 2] or [1,2,3].
+    const pattern = /\[(\d{1,2}(?:\s*,\s*\d{1,2})*)\]/g;
     let match;
     while ((match = pattern.exec(answerText)) !== null) {
-      const number = Number(match[1]);
-      if (Number.isInteger(number) && number >= 1) cited.add(number);
+      for (const token of match[1].split(",")) {
+        const number = Number(token.trim());
+        if (Number.isInteger(number) && number >= 1) cited.add(number);
+      }
     }
     return cited;
   }

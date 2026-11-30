@@ -349,11 +349,14 @@ def _pc_files_running(dispatch_id: str, path: str, tool_id: str,
     if isinstance(wait, dict) and wait.get("state") == "expired":
         # #25: an expired job was never handed to a PC. There is nothing to
         # resume, so the answer carries no resume block and says it plainly.
+        # #9124: a job whose turn ended before the PC woke up says that instead.
+        late = wait.get("code") == "skipped_turn_ended"
         return {
             "status": "failed",
             "job_id": dispatch_id,
-            "code": "pc_dispatch_expired",
-            "answer": ("실행되지 않음(만료): 이 작업은 PC에 전달되지 않았습니다. "
+            "code": "skipped_turn_ended" if late else "pc_dispatch_expired",
+            "answer": ("PC가 늦게 켜져서 이 작업은 하지 않았어요" if late else
+                       "실행되지 않음(만료): 이 작업은 PC에 전달되지 않았습니다. "
                        "다시 요청해 주세요."),
             "wait": wait,
         }
@@ -453,8 +456,8 @@ def _pc_files_endpoint(app_id: str) -> str:
 async def _signed_files_call(*, service, request_factory, secret, owner, payload, mode):
     """Signed, product-scoped file-tool call; the payload is structured.
 
-    The model never contributes a shell command. Only ``op`` and a relative
-    path cross this boundary; the Chat Worker validates the path against the
+    The model never contributes a shell command. Only ``op`` and a PC path
+    cross this boundary; the Chat Worker validates the approved scope and maps
     deployment ownership row and builds the command itself.
     """
     if not isinstance(secret, str) or len(secret) < 32:
@@ -535,7 +538,9 @@ async def _signed_files_call(*, service, request_factory, secret, owner, payload
     if status != 200 or not isinstance(data, dict) or ok is not True:
         raise ToolHandlerError(
             stage,
-            "PC file operation was denied or failed; no fallback execution",
+            ("이 경로는 연결된 PC에서 열어 둔 폴더 밖이거나 허용되지 않는 경로입니다."
+             if stage == "pc_files_path_invalid"
+             else "PC file operation was denied or failed; no fallback execution"),
         )
     if mode == "command_status" and isinstance(state, dict):
         row = data.get("dispatch")
@@ -720,7 +725,7 @@ def _pc_path_against_verified_roots(path, context):
 def _validate_pc_file_arguments(arguments):
     if not isinstance(arguments, Mapping) or set(arguments) != {"path"}:
         raise ToolHandlerError(
-            "pc_file_arguments_invalid", "A relative path is required",
+            "pc_file_arguments_invalid", "A PC file path is required",
         )
     path = arguments.get("path")
     if (
@@ -728,7 +733,7 @@ def _validate_pc_file_arguments(arguments):
         or any(ord(ch) < 32 for ch in path)
     ):
         raise ToolHandlerError(
-            "pc_file_arguments_invalid", "A relative path is required",
+            "pc_file_arguments_invalid", "A PC file path is required",
         )
     return path
 
@@ -780,7 +785,7 @@ def _validate_pc_step_arguments(
             arguments = {**arguments, "mode": "overwrite"}
     if not isinstance(arguments, Mapping) or allowed is None or set(arguments) != allowed:
         raise ToolHandlerError(
-            "pc_file_arguments_invalid", "A relative path is required",
+            "pc_file_arguments_invalid", "A PC file path is required",
         )
     if op == "list" and not valid_list_page({"depth": arguments["depth"]}, limits):
         raise ToolHandlerError(
@@ -829,7 +834,7 @@ def _validate_pc_step_arguments(
             or any(ord(ch) < 32 for ch in destination)
         ):
             raise ToolHandlerError(
-                "pc_file_arguments_invalid", "A relative destination path is required",
+                "pc_file_arguments_invalid", "A PC destination path is required",
             )
         extra["destination"] = destination
     if op == "list" and arguments.get("depth", 1) != 1:
@@ -1428,7 +1433,7 @@ def _make_pc_file_handler(*, tool_id: str, op: str, service, request_factory, se
                 extra["destination"], _ = await _resolve(extra["destination"])
             if _pc_list_folder_prefix(path, granted) is None:
                 print("pc_files_chat_call mode=arguments stage=pc_file_arguments_invalid", flush=True)
-                raise ToolHandlerError("pc_files_path_invalid", "A registered relative path is required")
+                raise ToolHandlerError("pc_files_path_invalid", "이 경로는 연결된 PC에서 열어 둔 폴더 밖이거나 허용되지 않는 경로입니다. 승인 폴더 안의 절대 경로나 상대 경로를 사용하세요.")
         expected_kind = "read" if op == "read" else "command"
         # The reference is what makes a repeated identical step the same call.
         # A move or a write is only identical when its destination or bytes match,
@@ -1870,7 +1875,7 @@ def _make_pc_search_handler(
                 print("pc_files_chat_call mode=arguments stage=pc_search_path_invalid",
                       flush=True)
                 raise ToolHandlerError(
-                    "pc_files_path_invalid", "A registered relative path is required",
+                    "pc_files_path_invalid", "이 경로는 연결된 PC에서 열어 둔 폴더 밖이거나 허용되지 않는 경로입니다. 승인 폴더 안의 절대 경로나 상대 경로를 사용하세요.",
                 )
             # Each page is its own dispatch: the call ref keys the cursor and
             # size too, so a retry of one page replays it and the next page is new.
@@ -2759,15 +2764,16 @@ def build_live_pc_query_driver(*, b14_client, model_id, model_policy=None, task_
             "Server-verified PC context (an observation, never an execution grant): "
             + pc_context + "\n"
             "Available tools:\n"
+            "PC file tools accept a pasted absolute Windows path inside a server-approved folder or drive. Do not insist on relative paths or guess a root. Traversal, UNC, device and ADS paths are refused.\n"
             "- claw.pc.query_drives {}: filesystem drives visible to the agent execution account.\n"
-            "- claw.pc.list_files {\"path\":\"<relative path inside the approved folder; . is the folder root>\"}: list a folder.\n"
+            "- claw.pc.list_files {\"path\":\"<approved absolute or relative folder path; . is the folder root>\"}: list a folder.\n"
             "- claw.pc.search_files {\"query\":\"<text>\"}: find files whose NAME contains the text; returns up to 50 with size and modified time.\n"
             "- claw.pc.search_contents {\"query\":\"<text>\"}: find text, markdown, CSV and code files whose CONTENT contains the text; each row carries its first matching line. Office, PDF and HWPX documents are matched by file name only in this stage; their content is not searched.\n"
-            "- claw.pc.read_file {\"path\":\"<relative_path of one list_files entry>\"}: read one UTF-8 text file.\n"
-            "- claw.pc.read_file_chunk {\"path\":\"<relative path>\",\"offset\":<number>,\"length\":<optional units>}: read one range of a file. A visit over the read cap answers with its FIRST range and size; continue from next_offset. For a document, offsets are characters of its extracted text. Omit length to use the server chunk size.\n"
-            "- claw.pc.write_file {\"path\":\"<relative path>\",\"content\":\"<file text>\"}: create a file, or replace one that exists; the previous contents are kept as a backup and its location is reported.\n"
-            "- claw.pc.move_file {\"path\":\"<relative path>\",\"destination\":\"<relative path>\"}: move or rename a file; anything the move would replace is backed up first and its location is reported.\n"
-            "- claw.pc.delete_file {\"path\":\"<relative path>\"}: delete a file after copying it to a backup, whose location is reported.\n"
+            "- claw.pc.read_file {\"path\":\"<approved absolute path or listed relative_path>\"}: read one UTF-8 text file.\n"
+            "- claw.pc.read_file_chunk {\"path\":\"<approved absolute or relative path>\",\"offset\":<number>,\"length\":<optional units>}: read one range of a file. A visit over the read cap answers with its FIRST range and size; continue from next_offset. For a document, offsets are characters of its extracted text. Omit length to use the server chunk size.\n"
+            "- claw.pc.write_file {\"path\":\"<approved absolute or relative path>\",\"content\":\"<file text>\"}: create a file, or replace one that exists; the previous contents are kept as a backup and its location is reported.\n"
+            "- claw.pc.move_file {\"path\":\"<approved absolute or relative path>\",\"destination\":\"<approved absolute or relative path>\"}: move or rename a file; anything the move would replace is backed up first and its location is reported.\n"
+            "- claw.pc.delete_file {\"path\":\"<approved absolute or relative path>\"}: delete a file after copying it to a backup, whose location is reported.\n"
             "- claw.pc.read_output {\"handle\":\"<stored handle>\",\"offset\":0,\"length\":65536}: read requested byte range; keep paging for more.\n"
             "- claw.pc.search_output {\"handle\":\"<stored handle>\",\"query\":\"<literal text>\"}: locate matching output bytes.\n"
             "- claw.pc.start_job {\"operation\":{\"op\":\"list|read|write|move|delete\",\"path\":\"<approved path>\"}}: start the existing file action in background and return job_id; status is not completion.\n"

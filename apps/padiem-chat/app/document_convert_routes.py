@@ -58,7 +58,8 @@ from .document_convert_store import (
     validate_item_id,
     validate_job_id,
 )
-from .member_grade_access import verified_member_grade
+from .member_grade_access import verified_member_grade, verified_pc_tool_limits
+from padiem_ai_core.tier_limits import for_pc_limits, MEMBER_LIMITS
 from .pdfmd_scan_ocr import B14PageReader, plan_scan_pages, scan_ocr_enabled
 from .platform_model_authority import is_model_admin
 from .usage_gate import UsageDecision
@@ -326,9 +327,14 @@ async def convert_jobs_collection(request: Request):
         return error
     if request.method == "GET":
         raw_limit = request.query_params.get("limit")
-        limit = MAX_DOCUMENT_JOBS_PAGE
+        try:
+            limits = for_pc_limits(await verified_pc_tool_limits(request, uid))
+        except Exception:
+            limits = MEMBER_LIMITS
+        ceiling = limits.document_jobs_page
+        limit = ceiling if ceiling is not None else MAX_DOCUMENT_JOBS_PAGE
         if raw_limit not in (None, ""):
-            if not raw_limit.isdecimal() or not 1 <= int(raw_limit) <= MAX_DOCUMENT_JOBS_PAGE:
+            if not raw_limit.isdecimal() or int(raw_limit) < 1 or (ceiling is not None and int(raw_limit) > ceiling):
                 return _error("invalid_limit", "요청 페이지 크기가 올바르지 않습니다.", 400)
             limit = int(raw_limit)
         try:

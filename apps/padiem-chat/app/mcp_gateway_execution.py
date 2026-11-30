@@ -262,7 +262,7 @@ def _registered_folders_answer(roots: list[dict]) -> dict:
     return {"status": "completed", "folders": roots,
             "output": {"ok": True, "folders": roots, "entry_count": len(roots)},
             "answer": "이 PC에 등록된 폴더입니다: " + names +
-                      ". path에는 표시 이름으로 시작하는 상대 경로를 넣으세요."}
+                      ". 승인된 폴더 안의 Windows 절대 경로도 그대로 넣을 수 있습니다."}
 
 
 def _outside_registered_roots_answer(roots: list[dict]) -> dict:

@@ -9,9 +9,12 @@ content: only the kind of work and the instants.
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import json
+import statistics
 
 from padiem_ai_core.pc_action_verification import FILE_MUTATION_OPERATIONS
+from padiem_ai_core.pc_gateway import PC_JOBS_RECENT_PAGE_SIZE
 
 from app.history import HistoryError, _now_iso
 
@@ -22,6 +25,7 @@ _LINE_SQL = (
     "LEFT JOIN queue_background_dispatch AS b ON b.dispatch_id=d.dispatch_id "
     "WHERE d.user_id=? AND d.device_id=? AND d.state='pending' AND d.kind='command' "
     "AND COALESCE(d.read_only,0)=0 "
+    "AND NOT (d.nonce_sha256 IS NULL AND b.turn_ends_at IS NOT NULL AND b.turn_ends_at<=?) "
     "AND (d.nonce_sha256 IS NULL OR (d.claimed_until>? AND COALESCE(b.console_released,0)=0)) "
     "ORDER BY (d.nonce_sha256 IS NULL), d.created_at, d.dispatch_id"
 )
@@ -31,6 +35,22 @@ _JOB_SQL = (
     "FROM oracle_mesh_dispatch AS d "
     "LEFT JOIN queue_background_dispatch AS b ON b.dispatch_id=d.dispatch_id "
     "WHERE d.dispatch_id=? AND d.user_id=? AND d.device_id=?"
+)
+
+# How long this owner's recent commands took on this PC, claim to accepted answer. A stopped
+# command or one that never ran says nothing about how long work takes.
+_TYPICAL_SQL = (
+    "SELECT b.claimed_at, b.finished_at FROM queue_background_dispatch AS b "
+    "JOIN oracle_mesh_dispatch AS d ON d.dispatch_id=b.dispatch_id "
+    "WHERE d.user_id=? AND d.device_id=? AND d.kind='command' AND COALESCE(d.read_only,0)=0 "
+    "AND b.claimed_at IS NOT NULL AND b.finished_at IS NOT NULL "
+    "AND COALESCE(d.termination,'') NOT IN ('cancelled','not_executed') "
+    "ORDER BY b.finished_at DESC LIMIT ?"
+)
+_RUN_JOB_SQL = (
+    "SELECT dispatch_id, device_id FROM oracle_mesh_dispatch "
+    "WHERE user_id=? AND run_id=? AND state='pending' AND nonce_sha256 IS NULL "
+    "AND kind='command' AND COALESCE(read_only,0)=0 ORDER BY created_at, dispatch_id"
 )
 
 _FILE_READS = frozenset({"read", "list", "search", "read_chunk"})
@@ -69,6 +89,31 @@ def _text(value, name: str) -> str:
     return value
 
 
+def _instant(value):
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        moment = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
+
+
+async def typical_seconds(store, *, user_id, device_id):
+    """The middle duration of this owner's recent finished commands on one PC, or None.
+
+    None means there is nothing measured to go on; nothing is guessed in its place.
+    """
+    rows = await store.db.prepare(_TYPICAL_SQL).bind(
+        user_id, device_id, PC_JOBS_RECENT_PAGE_SIZE).all()
+    spans = []
+    for row in rows:
+        started, finished = _instant(row["claimed_at"]), _instant(row["finished_at"])
+        if started is not None and finished is not None and finished >= started:
+            spans.append((finished - started).total_seconds())
+    return int(statistics.median(spans)) if spans else None
+
+
 async def device_line(store, *, user_id, device_id, dispatch_id=None) -> dict:
     """The line on one of an owner's PCs and, if named, where one of its jobs stands.
 
@@ -81,7 +126,7 @@ async def device_line(store, *, user_id, device_id, dispatch_id=None) -> dict:
     if dispatch_id is not None:
         _text(dispatch_id, "dispatch_id")
     now = _now_iso()
-    rows = await store.db.prepare(_LINE_SQL).bind(user_id, device_id, now).all()
+    rows = await store.db.prepare(_LINE_SQL).bind(user_id, device_id, now, now).all()
     line = [_entry(row, state="running" if row["claimed"] else "queued") for row in rows]
     job = None
     if dispatch_id is not None:
@@ -92,4 +137,18 @@ async def device_line(store, *, user_id, device_id, dispatch_id=None) -> dict:
             else:
                 state = "running" if row["claimed"] else "queued"
             job = _entry(row, state=state)
-    return {"as_of": now, "line": line, "job": job}
+    waiting = any(entry["state"] == "queued" for entry in line)
+    typical = await typical_seconds(store, user_id=user_id, device_id=device_id) if waiting else None
+    return {"as_of": now, "line": line, "job": job, "typical_seconds": typical}
+
+
+async def run_line(store, *, user_id, run_id) -> dict | None:
+    """The line around one run's waiting command, or None when the run has none waiting."""
+    _text(user_id, "user_id")
+    _text(run_id, "run_id")
+    row = await store.db.prepare(_RUN_JOB_SQL).bind(user_id, run_id).first()
+    if row is None:
+        return None
+    answer = await device_line(
+        store, user_id=user_id, device_id=row["device_id"], dispatch_id=row["dispatch_id"])
+    return {**answer, "dispatch_id": row["dispatch_id"]}
