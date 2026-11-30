@@ -652,7 +652,11 @@ def test_active_member_pairing_never_promotes_to_system(
             return []
 
     app.state.pc_device_pairing_store = PairedOnly(managed=managed)
-    app.state.oracle_mesh_return_source = NoDeploymentGrant()
+    # The administrator retains the historical deployment-map command grant.
+    # The member exercises the new owner-pairing-only USER dispatch path.
+    app.state.oracle_mesh_return_source = (
+        _MeshSource() if admin else NoDeploymentGrant()
+    )
     # _app stubs the final grant for unrelated tests; use the actual pairing
     # authorization here so the member reaches exactly the new #9214 path.
     monkeypatch.setattr(execution, "_check_mesh_grant", chat_pc_drive._check_mesh_grant)
