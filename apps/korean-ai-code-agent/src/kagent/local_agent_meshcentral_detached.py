@@ -81,24 +81,20 @@ _OBSERVE = r"""
 if(-not (Test-Path -LiteralPath $receipt)){
   'PADIEM_DETACHED:missing'; return
 }
-$record=Get-Content -LiteralPath $receipt -Raw | ConvertFrom-Json
-if ([int]$record.pid -le 0 -or [int64]$record.created -le 0) {
-  'PADIEM_DETACHED:unknown'; return
-}
-$child=Get-Process -Id ([int]$record.pid) -ErrorAction SilentlyContinue
-if($child -and $child.StartTime.ToFileTimeUtc() -eq [int64]$record.created){
+try {
+  $record=Get-Content -LiteralPath $receipt -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+  if ([int]$record.pid -le 0 -or [int64]$record.created -le 0) { throw 'invalid receipt' }
+  $child=Get-Process -Id ([int]$record.pid) -ErrorAction SilentlyContinue
+  $running=$child -and $child.StartTime.ToFileTimeUtc() -eq [int64]$record.created
+} catch { 'PADIEM_DETACHED:unknown'; return }
+if($running){
   @@STOP@@
   'PADIEM_DETACHED:running'; return
 }
 $stopped=Join-Path $dir 'stopped'
-@@RESULT@@
-"""
-
-_RESULT = r"""
-$output=if(Test-Path -LiteralPath $stdout){ [IO.File]::ReadAllText($stdout,[Text.Encoding]::UTF8) }
 if(Test-Path -LiteralPath $stopped){ 'PADIEM_DETACHED:stopped' }
 else { 'PADIEM_DETACHED:finished' }
-if($null -ne $output){ $output }
+if(Test-Path -LiteralPath $stdout){ [IO.File]::ReadAllText($stdout,[Text.Encoding]::UTF8) }
 """
 
 _STOP = r"""
@@ -112,9 +108,9 @@ _STOP = r"""
     }
   }
   if($ended -and $child.WaitForExit(1000)){
-    $stopped=Join-Path $dir 'stopped'
-    [IO.File]::WriteAllText($stopped,'')
-    @@RESULT@@
+    [IO.File]::WriteAllText((Join-Path $dir 'stopped'),'')
+    'PADIEM_DETACHED:stopped'
+    if(Test-Path -LiteralPath $stdout){ [IO.File]::ReadAllText($stdout,[Text.Encoding]::UTF8) }
     return
   }
 """
@@ -145,8 +141,7 @@ def detached_status_script(dispatch_id: str, *, stop: bool = False) -> str:
     job = checked_dispatch_id(dispatch_id)
     stop_script = _STOP.replace("@@STOP_JOB@@", dispatch_job_stop_ps(job)) if stop else ""
     files = _FILES.replace("@@ID@@", job)
-    observe = _OBSERVE.replace("@@STOP@@", stop_script).replace("@@RESULT@@", _RESULT)
-    return "try {\n$ErrorActionPreference='Stop'\n" + files + observe + "} catch { 'PADIEM_DETACHED:unknown' }\n"
+    return "try {\n" + files + "} catch { 'PADIEM_DETACHED:unknown'; return }\n" + _OBSERVE.replace("@@STOP@@", stop_script)
 
 
 def _observed(outcome: MeshCentralCommandOutcome) -> tuple[bytes, bytes]:

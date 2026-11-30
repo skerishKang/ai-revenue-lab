@@ -1582,15 +1582,8 @@ class MeshCentralCliCommandPort:
             if attempts >= 2:
                 break
             phase(phases.LINE_RETRY)
-        # #7180: an expired wait on a PC whose answer never came is the shape a
-        # lost dispatch's orphan console produces (measured 2026-11-08: one idle
-        # agent child silenced every PC command for 19 hours). The reaper ends
-        # exactly that process — agent's direct child, older than the age bound,
-        # conhost-only children, nothing of ours live — and it rides every
-        # timed_out completion of this wait, so the silent-wait bound reports the
-        # outage AND the lane actually frees.
-        # Short detached status/stop exchanges must release the console without
-        # spending a second exchange on recovery.
+        # #7180: recover orphaned consoles after ordinary timeouts. A short
+        # status/stop exchange releases its turn without a second exchange.
         if outcome.termination == "timed_out" and reap_idle_on_timeout:
             self._reap_idle_console(
                 node_ref=node_ref, dispatch_id=dispatch_id,
