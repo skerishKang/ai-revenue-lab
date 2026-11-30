@@ -845,22 +845,29 @@ async def _check_mesh_grant(
     from .oracle_mesh_read_return_routes import EXECUTION_MODE_MESH
 
     if session is None:
-        return _mesh_grant_denied("canonical_session_absent")
+        return _mesh_grant_denied("canonical_session_absent", denied_reason)
     mesh_source = getattr(request.app.state, "oracle_mesh_return_source", None)
     if mesh_source is None or getattr(mesh_source, "configured", True) is False:
-        return _mesh_grant_denied("mesh_source_unconfigured")
+        return _mesh_grant_denied("mesh_source_unconfigured", denied_reason)
     if getattr(mesh_source, "execution_mode", None) != EXECUTION_MODE_MESH:
-        return _mesh_grant_denied("mesh_mode_unavailable")
+        return _mesh_grant_denied("mesh_mode_unavailable", denied_reason)
+    # An exact owner-bound active pairing is sufficient for this PC; the
+    # canonical session and Mesh mode were already verified above. Newly
+    # registered accounts need not have a legacy connector owner scope yet.
+    if device_id is not None and owner_ref and await _owner_links_active(
+        request, owner_ref, device_id, require_owner_row=True,
+    ):
+        return True
     identity = getattr(request.app.state, "control_plane_identity_authority", None)
     if not callable(getattr(identity, "resolve_connector_owner_scope", None)):
-        return _mesh_grant_denied("identity_authority_unavailable")
+        return _mesh_grant_denied("identity_authority_unavailable", denied_reason)
     try:
         scope = await mode_connector_read(identity, "owner_scope", session_id=session.session_id)
     except Exception:
-        return _mesh_grant_denied("owner_scope_resolution_failed")
+        return _mesh_grant_denied("owner_scope_resolution_failed", denied_reason)
     account_ref = scope.get("account_ref") if isinstance(scope, dict) else None
     if not isinstance(account_ref, str) or not account_ref:
-        return _mesh_grant_denied("owner_scope_account_unavailable")
+        return _mesh_grant_denied("owner_scope_account_unavailable", denied_reason)
     # 2026-11-04: the scope carries the session owner's own canonical subject
     # id — the usr_… axis the ownership map rows name. Prefer it for the map
     # lookup; an older authority response without it keeps the account_ref
@@ -868,12 +875,7 @@ async def _check_mesh_grant(
     owner_subject_id = scope.get("owner_subject_id") if isinstance(scope, dict) else None
     map_ref = (owner_subject_id if isinstance(owner_subject_id, str) and owner_subject_id
                else account_ref)
-    # The verified owner's active, unpaused pairing is a grant for that exact
-    # device; legacy deployment-map grants remain available as fallback.
-    if device_id is not None and owner_ref and await _owner_links_active(
-        request, owner_ref, device_id, require_owner_row=True,
-    ):
-        return True
+    # Legacy ownership-map grants remain available as fallback.
     target = None
     try:
         target = mesh_source.command_target(account_ref=map_ref, device_id=device_id)
@@ -956,6 +958,16 @@ async def pc_execution_readiness(
     This is an observation when listing; dispatch always rechecks before work.
     """
     if getattr(context, "selection_offline", False):
+        return False, "device_offline"
+    # A pinned execution device suppresses the screen-selection offline flag.
+    # Check the server's actual Mesh presence before granting any action.
+    from datetime import datetime, timezone
+    from .pc_work_context import _mesh_presence_online
+
+    presence = await _mesh_presence_online(
+        request, device_id=device_id, now=datetime.now(timezone.utc),
+    )
+    if presence is False:
         return False, "device_offline"
     # The explicit MCP execution pin outranks the saved Chat screen choice.
     # selected_confirmed already reflects the server's mapping verdict; the
