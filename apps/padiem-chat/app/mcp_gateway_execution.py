@@ -82,6 +82,7 @@ def _connector_record_args(browser_context, *, token_id: str) -> dict:
 # attributes, so a caller may still patch them by name.
 _PC_LANE_NAMES = frozenset({
     "ChatPCDriveError", "_resolve_chat_owner", "_check_mesh_grant",
+    "pc_execution_readiness",
     "_tool_arguments_for_plan", "_new_lane_run_id", "_append_lane_notice",
     "chat_pc_plan_for_tool",
 })
@@ -786,13 +787,12 @@ async def execute_mcp_pc_tool(request, principal, tool_name, arguments, *, appro
             return {"status": "unavailable",
                     "code": "device_offline" if device_chosen else "pc_offline",
                     "answer": "선택한 PC가 꺼져 있음"}
-        denial: list[str] = []
-        if (not context.selected_confirmed or not context.tool_available
-                or context.execution_device_id != device_id
-                or not await _check_mesh_grant(request, session, device_id=device_id,
-                                               owner_ref=uid, denied_reason=denial)):
+        ready, reason = await pc_execution_readiness(
+            request, session, owner_ref=uid, device_id=device_id, context=context,
+        )
+        if not ready:
             raise ChatPCDriveError("chat_pc_target_unavailable", "이 토큰의 PC에 접근할 수 없습니다.", 403,
-                                   cause=denial[0] if denial else None)
+                                   cause=reason)
         run_id, conversation_id = await _stage_mcp_shell_run(
             store, uid=uid, workspace_id=workspace_id, token_id=token_id,
             tool_name=tool_name, retry_key=arguments.get("retry_key"), new_run_id=_new_lane_run_id,
@@ -823,16 +823,15 @@ async def execute_mcp_pc_tool(request, principal, tool_name, arguments, *, appro
     context = await resolve_pc_work_context(request, owner_id=uid, workspace_id=workspace_id,
         session_id=session.session_id, selected_device_id=device_id,
         execution_device_id=device_id)
-    denial: list[str] = []
     if device_chosen and context.selection_offline:
         return {"status": "unavailable", "code": "device_offline",
                 "answer": "선택한 PC가 꺼져 있음"}
-    if (not context.selected_confirmed or not context.tool_available
-            or context.execution_device_id != device_id
-            or not await _check_mesh_grant(request, session, device_id=device_id,
-                                           owner_ref=uid, denied_reason=denial)):
+    ready, reason = await pc_execution_readiness(
+        request, session, owner_ref=uid, device_id=device_id, context=context,
+    )
+    if not ready:
         raise ChatPCDriveError("chat_pc_target_unavailable", "이 토큰의 PC에 접근할 수 없습니다.", 403,
-                               cause=denial[0] if denial else None)
+                               cause=reason)
     if not isinstance(bridge, B62EngineOrchestrationBridge) or not bridge.ready:
         raise ChatPCDriveError("chat_pc_files_unavailable", "PC 파일 도구를 현재 사용할 수 없습니다.")
     # A caller that has never seen this PC's folders cannot name a relative
