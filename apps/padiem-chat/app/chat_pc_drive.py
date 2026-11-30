@@ -868,6 +868,13 @@ async def _check_mesh_grant(
     owner_subject_id = scope.get("owner_subject_id") if isinstance(scope, dict) else None
     map_ref = (owner_subject_id if isinstance(owner_subject_id, str) and owner_subject_id
                else account_ref)
+    # #5573 paired-PC execution: the authenticated owner's ACTIVE link is
+    # already the device grant. Legacy command_exec map rows remain supported
+    # for existing non-pairing callers, but a new member needs no manual map.
+    # Revoked, paused, missing or foreign-owner links never reach this branch.
+    if device_id is not None and owner_ref:
+        if await _owner_links_active(request, owner_ref, device_id):
+            return True
     target = None
     try:
         target = mesh_source.command_target(account_ref=map_ref, device_id=device_id)

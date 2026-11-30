@@ -172,10 +172,47 @@ async def list_owner_devices(request: Any, *, owner_id: str, principal: Any) -> 
     targets = [{"device_id": item["device_id"]} for item in devices]
     allowed = _allowed_device_ids(principal, targets) or set()
     token_device = principal.get("device_id") if isinstance(principal, dict) else None
-    return [{
-        "name": item["name"],
-        "id6": item["id6"],
-        "online": item["online"],
-        "default": item["device_id"] == token_device,
-        "in_scope": item["device_id"] in allowed,
-    } for item in devices]
+    # Executable readiness must use the SAME authoritative preflight as
+    # pc_list/pc_shell, not just the pairing and presence used for listing.
+    # Resolve identity once, then verify each account-scoped, token-scoped PC.
+    from .chat_pc_drive import _resolve_chat_owner, _check_mesh_grant
+    from .pc_work_context import resolve_pc_work_context
+    from .mcp_pc_execution_ready import pc_execution_denial
+    session, workspace_id = None, None
+    if any(item["online"] and item["device_id"] in allowed for item in devices):
+        try:
+            session, subject_id, workspace_id = await _resolve_chat_owner(request, owner_id)
+            if not subject_id:
+                session = None
+        except Exception:
+            session = None
+    answer: list[dict[str, Any]] = []
+    for item in devices:
+        device_id = item["device_id"]
+        in_scope = device_id in allowed
+        if not in_scope:
+            reason = "device_not_in_token_scope"
+        elif not item["online"]:
+            reason = "device_offline"
+        elif session is None or not workspace_id:
+            reason = "pc_identity_unavailable"
+        else:
+            try:
+                context = await resolve_pc_work_context(
+                    request, owner_id=owner_id, workspace_id=workspace_id,
+                    session_id=session.session_id, selected_device_id=device_id,
+                    execution_device_id=device_id,
+                )
+                reason = await pc_execution_denial(
+                    request, session=session, owner_id=owner_id,
+                    device_id=device_id, context=context,
+                    check_mesh_grant=_check_mesh_grant,
+                )
+            except Exception:
+                reason = "pc_authority_unavailable"
+        answer.append({
+            "name": item["name"], "id6": item["id6"],
+            "online": item["online"], "default": device_id == token_device,
+            "in_scope": in_scope, "ready": reason is None, "reason": reason,
+        })
+    return answer
