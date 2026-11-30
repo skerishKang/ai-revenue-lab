@@ -30,14 +30,6 @@
     overflow-y: auto;
     overflow-x: hidden;
   }
-  /* #8873: primary tools must never become an internally clipped scrollport.
-     The sidebar itself handles short viewports; only project/history lists scroll. */
-  html body .app-shell .sidebar #workspaceNav {
-    flex: 0 0 auto;
-    min-height: 0;
-    max-height: none;
-    overflow: visible;
-  }
   html body .app-shell .sidebar #historySection:not([hidden]) {
     flex: 1 1 0;
     display: flex;
@@ -78,6 +70,20 @@
     position: static;
     bottom: auto;
     /* Account stays in flex flow instead of covering the error row when lists expand. */
+  }
+}
+
+/* #8873: on tall desktop viewports the workspace list keeps the full tool stack
+   visible (no internal clip) while the util submenu is collapsed. Once the
+   submenu expands, or on a short viewport, it falls back to the shared scrollport
+   rule above so the pinned account/legal stack still fits (#7961 at 768,
+   #8954-3 expanded submenu, #8873 fix1 keeps 844 fully visible). */
+@media (min-width: 921px) and (min-height: 801px) {
+  html body .app-shell .sidebar #workspaceNav:not(:has(#utilSubmenu:not([hidden]))) {
+    flex: 0 0 auto;
+    min-height: 0;
+    max-height: none;
+    overflow: visible;
   }
 }
 
