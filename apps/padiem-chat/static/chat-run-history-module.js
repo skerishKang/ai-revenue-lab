@@ -440,7 +440,7 @@
         }
         if (deps.clawRunHistoryExpand) {
           deps.clawRunHistoryExpand.addEventListener("click", () => {
-            if (deps.clawRunHistoryInFlight || deps.clawRunHistoryExpand.hidden ||
+            if (deps.clawRunHistoryInFlight || (deps.clawRunHistoryLimit !== 10 && deps.clawRunHistoryExpand.hidden) ||
                 deps.authState.authenticated !== true || deps.clawRunHistory.hidden) return;
             if (deps.clawRunHistoryLimit === 10) {
               deps.clawRunHistoryLimit = 30;
