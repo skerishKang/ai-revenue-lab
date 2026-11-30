@@ -128,6 +128,18 @@ def test_the_typical_duration_is_the_middle_of_recent_finished_commands_and_only
     assert answer["typical_seconds"] == 20
 
 
+def test_a_detached_command_counts_only_the_console_time_it_held(queue):
+    db, store = queue
+    # Claimed 1 s after its creation, handed the console on 5 s after it, and ran for 600 s.
+    detached = _stage(db, 50, seconds_ago=1000, state="done", termination="exited", ran=600)
+    db.execute(
+        "UPDATE queue_background_dispatch SET console_released_at=? WHERE dispatch_id=?",
+        (_iso(NOW - timedelta(seconds=995)), detached),
+    )
+    _stage(db, 51, seconds_ago=5)
+    assert _line(store, 51)["typical_seconds"] == 4
+
+
 def test_without_a_measured_command_there_is_nothing_to_go_on(queue):
     db, store = queue
     _stage(db, 30, seconds_ago=5)
