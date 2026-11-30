@@ -12,7 +12,6 @@ from pathlib import Path
 import sys
 
 from claw_connect.background_jobs import BackgroundJobs
-from claw_connect.helper_job_cleanup import schedule_helper_job_cleanup
 from claw_connect.user_helper_provisioning import (
     ADMINISTRATORS_SID,
     SYSTEM_SID,
@@ -118,7 +117,6 @@ class SystemJobRunner:
         parent = _installed_parent(security)
         directory = _private_job_directory(security, parent)
         self._jobs = BackgroundJobs(directory, runtime=runtime, max_concurrent=max_concurrent)
-        self._cleanup_stop = schedule_helper_job_cleanup(directory)
 
     def start(self, command_spec, *, job_owner: str, dispatch_id: str, nonce: str, user_mode: bool):
         if user_mode is not False:

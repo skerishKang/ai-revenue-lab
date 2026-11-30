@@ -9,8 +9,8 @@ stage-1 functions, called unchanged.
 Three facts shape this module:
 
 * **One request, one process — for commands.** A command request never reuses a
-  child. Authenticated attachments run their Job Objects side by side when profile
-  admission is available; storage failure falls back to the legacy command lock.
+  child. Authenticated attachments admit each dispatch separately and run their
+  Job Objects side by side; the legacy non-attached path keeps its command lock.
   Since #7065 stage 3 each connection is served on its own thread, because a
   session operation (``shell=session``) is a short question to a program the
   helper already keeps and must be answered while a long command is still running.
@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import base64
 import ctypes
+import hashlib
 import json
 import logging
 import os
@@ -45,6 +46,7 @@ import threading
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Callable, Protocol
 
 from .user_session_helper import (
@@ -67,8 +69,7 @@ from .user_session_helper import (
     verify_nonce,
     working_directory,
 )
-from .helper_job_cleanup import schedule_helper_job_cleanup
-from .user_command_admission import production_admission
+from .user_command_admission import UserCommandAdmission
 from .user_command_attachment import CommandAttachments
 from .user_session_manager import SessionManager, _job_for
 from .user_helper_peer import (
@@ -777,8 +778,7 @@ def _kill_process_tree(process: subprocess.Popen) -> None:
 
 
 def _serve_streaming(connection: Connection | None, request, *, attachment=None,
-                     on_started: Callable[[], None] | None = None,
-                     on_finished: Callable[[str, int | None], None] | None = None) -> str:
+                     on_started: Callable[[], None] | None = None) -> str:
     """#7107: run one stage-2 command, stream its output, and never time it out.
 
     Legacy commands use the connection as their lifetime. An authenticated
@@ -882,9 +882,16 @@ def _serve_streaming(connection: Connection | None, request, *, attachment=None,
         "truncated": False,
         "duration_ms": int((time.monotonic() - started) * 1000),
     }
-    if on_finished is not None:
-        on_finished("cancelled" if cancelled else "ok", exit_code)
     return "served" if writer.send(final) and not cancelled else "refused"
+
+
+def _production_admission(device_id: str):
+    program_data = os.environ.get("ProgramData")
+    if os.name != "nt" or not program_data:
+        return None
+    directory = (Path(program_data) / "Padiem" / "user-helper-jobs"
+                 / hashlib.sha256(device_id.encode("utf-8")).hexdigest())
+    return UserCommandAdmission(directory, owner=device_id)
 
 
 def serve_pipe(*, device_id: str, secret: bytes, listener: Listener | None = None,
@@ -902,10 +909,10 @@ def serve_pipe(*, device_id: str, secret: bytes, listener: Listener | None = Non
     can be injected only by Python callers, never by the shipped entry point.
 
     #7065 stage 3: each accepted connection is served on its own thread (up to
-    ``MAX_CONNECTION_THREADS``). Attached commands use per-dispatch profile admission
-    and run independently; unavailable storage keeps the serial fallback. The loop
-    owns the session manager for this run: when the loop ends, every session it kept
-    is ended with it. The returned counts cover every connection the loop accepted —
+    ``MAX_CONNECTION_THREADS``). Attached commands use per-dispatch admission and
+    run independently; legacy commands keep the existing lock. The loop owns the
+    session manager for this run: when the loop ends, every session it kept is
+    ended with it. The returned counts cover every connection the loop accepted —
     it waits for the ones still being served.
     """
     if not isinstance(secret, (bytes, bytearray)) or not secret:
@@ -915,11 +922,10 @@ def serve_pipe(*, device_id: str, secret: bytes, listener: Listener | None = Non
     own_sessions = sessions is None
     session_manager = sessions if sessions is not None else SessionManager()
     guard = ReplayGuard()
-    command_lock = threading.Lock()
-    admission = production_admission() if listener is None else None
-    attachments = CommandAttachments(admission=admission, command_lock=command_lock)
-    cleanup_stop = schedule_helper_job_cleanup(admission.directory) if admission is not None else None
+    admission = _production_admission(device_id) if listener is None else None
+    attachments = CommandAttachments(admission=admission)
     stats = ServeStats()
+    command_lock = threading.Lock()
     slots = threading.BoundedSemaphore(MAX_CONNECTION_THREADS)
     counter_lock = threading.Lock()
     in_flight = [0]
@@ -976,8 +982,6 @@ def serve_pipe(*, device_id: str, secret: bytes, listener: Listener | None = Non
             else:
                 serve(connection, False)
     finally:
-        if cleanup_stop is not None:
-            cleanup_stop.set()
         for worker in workers:
             worker.join()
         attachments.close()
