@@ -55,6 +55,9 @@
  * 정의하지 않았다.
  */
 :root {
+  /* #7811 token-family --home sha256=b16a084a0177e1290c460fd5a65cb569cbe76799519533ca44da8090aeab2b71 */
+  --home-on-accent: #fff;
+  --home-focus-ring: rgba(101, 87, 232, .4);
   /* #7811 token-family --shared-tooltip sha256=f59dbc84c3907eb946c34fb4859402a0b312f05c1fe8602fd694f286ad73aec4 */
   --shared-tooltip-border: var(--line-veil-mist);
   --shared-tooltip-bg: rgba(56, 65, 74, .92);

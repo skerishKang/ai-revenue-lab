@@ -39,7 +39,7 @@
   place-items: center;
   border-radius: var(--radius-sm);
   background: var(--accent);
-  color: #fff;
+  color: var(--home-on-accent);
   font-weight: 700;
 }
 .padiem-home-brand-name { font-weight: 700; letter-spacing: .06em; }
@@ -108,7 +108,7 @@
   padding: 10px 20px;
   border-radius: var(--radius-sm);
   background: var(--accent);
-  color: #fff;
+  color: var(--home-on-accent);
   font-weight: 650;
   font-size: .9rem;
   text-decoration: none;
@@ -185,7 +185,7 @@
 .padiem-home-card-action {
   background: var(--accent);
   border-color: var(--accent);
-  color: #fff;
+  color: var(--home-on-accent);
   font-weight: 650;
 }
 .padiem-home-card-noaction { color: var(--muted); }
@@ -203,7 +203,7 @@
 .padiem-home-help-body p { margin: 10px 0 0; line-height: 1.7; }
 
 .padiem-home-body :focus-visible {
-  outline: 3px solid rgba(101, 87, 232, .4);
+  outline: 3px solid var(--home-focus-ring);
   outline-offset: 2px;
 }
 .padiem-home-body [hidden] { display: none !important; }
