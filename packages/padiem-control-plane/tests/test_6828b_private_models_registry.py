@@ -96,6 +96,15 @@ def test_the_admin_lane_is_optional_but_valid_when_present(tmp_path):
     assert set(registry.tiers) == {"free", "plus", "pro", "max", "admin"}
 
 
+def test_private_catalog_keeps_retired_identities_past_the_old_count(tmp_path):
+    document = fixture_document()
+    retired = [f"fixture/retired-{i}" for i in range(513)]
+    document["retired_models"] = retired
+    assert load_private_registry(private_file(tmp_path, document)).retired_models == tuple(retired)
+    document["retired_models"] = retired + [retired[0]]
+    assert code_of(document) == "registry_retired_model_id"
+
+
 # --- (b) a missing file is an empty registry, not a repository fallback -------
 
 

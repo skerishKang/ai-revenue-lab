@@ -59,6 +59,10 @@ class TierLimits:
     chat_search_results: int | None
     chat_search_scan_rows: int | None
     chat_recent_runs: int | None
+    document_jobs_page: int | None
+    excel_review_sheets: int | None
+    excel_goal_chars: int | None
+    saved_output_list: int | None
 
     provider_first_byte_seconds: float | None = None
     provider_attempt_seconds: float | None = None
@@ -68,6 +72,7 @@ class TierLimits:
     provider_pool_seconds: float | None = None
     scan_read_seconds: float | None = None
     scan_first_byte_seconds: float | None = None
+    model_audit_page_rows: int | None = None
     ledger_page_rows: int | None = None
     ledger_default_page_rows: int | None = None
     custom_model_chars: int | None = None
@@ -79,8 +84,14 @@ class TierLimits:
     slot_status_seconds: float | None = None
     catalog_models: int | None = None
     preview_targets: int | None = None
+    util_quote_sender_chars: int | None = None
     meeting_drive_audio_bytes: int | None = None
     meeting_drive_text_bytes: int | None = None
+    ui_automation_name_chars: int | None = None
+    ui_automation_expression_chars: int | None = None
+    ui_calendar_memo_chars: int | None = None
+    ui_sidebar_search_chars: int | None = None
+    ui_chat_message_chars: int | None = None
 
 
 
@@ -114,12 +125,16 @@ MEMBER_LIMITS = TierLimits(
     chat_search_results=20,
     chat_search_scan_rows=2000,
     chat_recent_runs=30,
+    document_jobs_page=50,
+    excel_review_sheets=12,
+    excel_goal_chars=500,
+    saved_output_list=100,
 
     provider_first_byte_seconds=15.0, provider_attempt_seconds=40.0,
     provider_idle_seconds=20.0, provider_chain_seconds=55.0,
     provider_write_seconds=120.0, provider_pool_seconds=60.0,
     scan_read_seconds=120.0, scan_first_byte_seconds=60.0,
-    ledger_page_rows=200, ledger_default_page_rows=50,
+    ledger_page_rows=200, ledger_default_page_rows=50, model_audit_page_rows=50,
     custom_model_chars=200,
     custom_endpoint_chars=2048,
     attachment_count=5,
@@ -127,10 +142,16 @@ MEMBER_LIMITS = TierLimits(
     image_name_chars=120,
     catalog_models=256,
     preview_targets=20,
+    util_quote_sender_chars=120,
     model_ops_seconds=20.0,
     slot_status_seconds=10.0,
     meeting_drive_audio_bytes=180 * 1024 * 1024,
     meeting_drive_text_bytes=10 * 1024 * 1024,
+    ui_automation_name_chars=120,  # tier-limit-keep: 5 회원 자동화 제목
+    ui_automation_expression_chars=120,  # tier-limit-keep: 5 회원 실행 조건
+    ui_calendar_memo_chars=2000,  # tier-limit-keep: 5 회원 일정 메모
+    ui_sidebar_search_chars=80,  # tier-limit-keep: 5 회원 검색어
+    ui_chat_message_chars=8000,  # tier-limit-keep: 5 회원 모바일 대화 입력
 
 )
 ADMIN_LIMITS = TierLimits(
@@ -162,8 +183,12 @@ ADMIN_LIMITS = TierLimits(
     chat_search_results=None,
     chat_search_scan_rows=None,
     chat_recent_runs=None,
+    document_jobs_page=None,
+    excel_review_sheets=None,
+    excel_goal_chars=None,
+    saved_output_list=None,
     meeting_drive_audio_bytes=None,
-    meeting_drive_text_bytes=None,
+    meeting_drive_text_bytes=None
 )
 
 

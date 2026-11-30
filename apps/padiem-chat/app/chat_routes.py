@@ -232,7 +232,12 @@ async def _chat_pc_tools_for_turn(
     from .chat_pc_drive import pc_tools_for_turn, pc_tool_entry_available
 
     if not await pc_tool_entry_available(request, uid=uid, model_id=model_id):
+        from .chat_pc_exclusion import pc_tool_omission_reason
+        request.state.pc_tool_omission_reason = await pc_tool_omission_reason(
+            request, uid=uid, model_id=model_id,
+        )
         return ()
+    request.state.pc_tool_omission_reason = None
     return pc_tools_for_turn(user_text)
 
 
@@ -1101,7 +1106,13 @@ async def _api_chat_stream_dispatch_prepare(request, timing, client, messages, u
         from .chat_pc_drive import chat_pc_connection_available
         pc_connected = await chat_pc_connection_available(request, uid=uid)
     pc_note = (
-        pc_turn_note(pc_tools, pc_connected=pc_connected) if note_applies else ""
+        pc_turn_note(
+            pc_tools, pc_connected=pc_connected,
+            omitted_reason=(
+                "project_turn" if browser_project_id is not None
+                else getattr(request.state, "pc_tool_omission_reason", None)
+            ),
+        ) if note_applies else ""
     )
     # #5573 (3-B-2): only a verified PC account on a tools-declaring route
     # receives the PC tools; every other turn keeps the request bytes it

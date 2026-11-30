@@ -259,6 +259,8 @@ def test_unconfigured_proof_secret_fails_closed(client, monkeypatch):
 # --- registry read -----------------------------------------------------------
 
 def test_registry_read_reports_the_effective_catalog(client):
+    from app.pilot.credential_slots_admin import governed_slot_numbers
+
     response = get(client, REGISTRY)
     assert response.status_code == 200
     body = response.json()
@@ -266,7 +268,10 @@ def test_registry_read_reports_the_effective_catalog(client):
     assert body["ok"] is True
     assert len(body["providers"]) == len(registry["providers"])
     assert len(body["models"]) == len(registry["models"])
-    assert len(body["slot_usage"]) == 14
+    numbers = [slot["slot_number"] for slot in body["slot_usage"]]
+    assert numbers == list(governed_slot_numbers())
+    # tier-limit-keep: 1 already-issued slot names stay visible
+    assert set(range(1, 15)).issubset(numbers)
     assert body["overlay"]["present"] is False
     assert SYNTHETIC_VALUE not in response.text
 
@@ -285,8 +290,15 @@ def test_provider_apply_writes_the_overlay_and_returns_counts(client):
     assert client.app.state.model_admin_installed[-1]["providers"]["example"]
 
 
-def test_provider_apply_refuses_a_binding_outside_the_governed_slots(client):
+def test_provider_apply_accepts_a_binding_beyond_the_legacy_range(client):
     row = {**PROVIDER, "credential_binding_name": "PADIEM_B14_CREDENTIAL_99"}
+    response = post(client, PROVIDER_APPLY, {"provider": row})
+    assert response.status_code == 200, response.text
+    assert read_overlay()["providers"]["example"]["credential_binding_name"] == "PADIEM_B14_CREDENTIAL_99"
+
+
+def test_provider_apply_refuses_a_malformed_binding(client):
+    row = {**PROVIDER, "credential_binding_name": "PADIEM_B14_CREDENTIAL_001"}
     response = post(client, PROVIDER_APPLY, {"provider": row})
     assert response.status_code == 400
     assert response.json()["error"]["code"] == "provider_binding_not_a_governed_slot"
@@ -454,6 +466,21 @@ def test_retire_then_restore_round_trips_the_effective_catalog(client):
     assert retired_id not in (effective.get("retired_models") or [])
 
 
+def test_verified_retirement_preserves_the_previous_512_entries(client):
+    from app.pilot.model_registry_file import write_overlay
+
+    retired = [f"fixture/retired-{i}" for i in range(512)]
+    write_overlay({"retired_models": retired})
+    target = read_registry()["models"][0]["id"]
+    payload = {"model_id": target, "retire": True}
+    assert post(client, MODEL_RETIRE, payload, proof=False).status_code == 401
+    assert target not in read_overlay()["retired_models"]
+
+    assert post(client, MODEL_RETIRE, payload).status_code == 200
+    assert len(read_overlay()["retired_models"]) == 513
+    assert set(read_registry()["retired_models"]) == {*retired, target}
+
+
 def test_retire_an_unknown_model_is_not_reported_as_success(client):
     response = post(client, MODEL_RETIRE, {"model_id": "example/nope"})
     assert response.status_code == 404
@@ -468,18 +495,47 @@ def test_restore_a_model_that_is_not_retired_is_a_conflict(client):
 
 # --- credential slot write ---------------------------------------------------
 
-def test_credential_write_refuses_a_slot_outside_the_assignment(client, tmp_path):
-    monkeypatch_env = os.environ.get("B14_CREDENTIAL_ENV_FILE")
-    os.environ["B14_CREDENTIAL_ENV_FILE"] = str(tmp_path / "b14.env")
-    try:
-        response = post(client, CREDENTIAL_WRITE, {"slot_number": 15, "value": SYNTHETIC_VALUE})
-    finally:
-        if monkeypatch_env is None:
-            os.environ.pop("B14_CREDENTIAL_ENV_FILE", None)
-        else:
-            os.environ["B14_CREDENTIAL_ENV_FILE"] = monkeypatch_env
+@pytest.mark.parametrize("number", [15, 99, 100])
+def test_credential_write_and_read_accept_higher_slot_numbers(client, tmp_path, monkeypatch, number):
+    from app.pilot.credential_slots_admin import governed_slot_numbers
+    from app.pilot.model_admin_ops import _slot_number
+
+    monkeypatch.setenv("B14_CREDENTIAL_ENV_FILE", str(tmp_path / "b14.env"))
+    response = post(client, CREDENTIAL_WRITE, {"slot_number": number, "value": SYNTHETIC_VALUE})
+    assert response.status_code == 200, response.text
+    assert response.json()["slot"] == f"PADIEM_B14_CREDENTIAL_{number:02d}"
+    assert _slot_number(response.json()["slot"]) == number
+    assert number in governed_slot_numbers()
+    numbers = [slot["slot_number"] for slot in get(client, REGISTRY).json()["slot_usage"]]
+    assert number in numbers
+
+
+@pytest.mark.parametrize("bad", [0, -1, True, "5", 1.5])
+def test_credential_write_refuses_a_malformed_slot_number(client, bad):
+    response = post(client, CREDENTIAL_WRITE, {"slot_number": bad, "value": SYNTHETIC_VALUE})
     assert response.status_code == 400
     assert response.json()["error"]["code"] == "slot_not_governed"
+
+
+@pytest.mark.parametrize("bad_binding", [
+    "PADIEM_B14_CREDENTIAL_001",
+    "PADIEM_B14_CREDENTIAL_0",
+    "PADIEM_B14_CREDENTIAL_-1",
+    "PADIEM_B14_CREDENTIAL_1x",
+])
+def test_slot_token_format_stays_strict(bad_binding):
+    from app.pilot.model_admin_ops import _slot_number
+
+    assert _slot_number(bad_binding) is None
+
+
+def test_existing_legacy_slot_names_still_read():
+    from app.pilot.model_admin_ops import _slot_number
+
+    # tier-limit-keep: 1 already-issued slot names stay readable
+    for number in range(1, 15):
+        binding = f"PADIEM_B14_CREDENTIAL_{number:02d}"
+        assert _slot_number(binding) == number
 
 
 def test_credential_write_refuses_a_placeholder_value(client, tmp_path, monkeypatch):
@@ -581,3 +637,26 @@ def test_the_value_never_reaches_the_audit_log(client, tmp_path, monkeypatch):
 
     audit_file = Path(os.environ["B14_REGISTRY_OVERLAY_PATH"]).with_name("model_admin_audit.jsonl")
     assert SYNTHETIC_VALUE not in audit_file.read_text(encoding="utf-8")
+def test_audit_cursor_reads_past_two_pages_without_repeating_appended_entries(client):
+    path = ops._overlay_audit_path()
+    old_rows = [{"index": i, "detail": "x" * 1800} for i in range(120)]
+    path.write_bytes(b"".join(json.dumps(row).encode() + b"\n" for row in old_rows))
+    seen = []
+    endpoint = AUDIT
+    for size in (50, 50, 20):
+        page = get(client, endpoint)
+        assert page.status_code == 200
+        data = page.json()
+        assert len(data["entries"]) == size
+        seen.extend(row["index"] for row in data["entries"])
+        cursor = data["next_cursor"]
+        if len(seen) == 50:
+            with path.open("ab") as stream:
+                stream.write(b'{"index":120}\n')
+        endpoint = f"{AUDIT}?before={cursor}"
+
+    assert cursor is None
+    assert seen == list(reversed(range(120)))
+    assert get(client, f"{AUDIT}?before=invalid").status_code == 400
+    assert get(client, AUDIT).json()["entries"][0]["index"] == 120
+    assert client.get(AUDIT).status_code == 401

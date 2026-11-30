@@ -42,6 +42,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route, Router
 
+from app.pilot.model_audit_pages import InvalidAuditCursor, read_audit_page
 from app.pilot.reasoning_policy import normalize_policy
 from app.pilot.service_proof import service_proof_denial
 
@@ -53,13 +54,11 @@ PROVIDER_APPLY_PATH = "/v1/admin/model-ops/provider-apply"
 CREDENTIAL_WRITE_PATH = "/v1/admin/model-ops/credential-write"
 AUDIT_PATH = "/v1/admin/model-ops/audit"
 
-MAX_SLOTS = 14
-MAX_AUDIT_ENTRIES = 50
 MAX_BODY_BYTES = 32 * 1024
 MAX_PROVIDERS_PER_SLOT = 8
 PROBE_RECEIPT_TTL_SECONDS = 600
 
-_SLOT_BINDING = re.compile(r"\APADIEM_B14_CREDENTIAL_(\d{2})\Z")
+_SLOT_BINDING = re.compile(r"\APADIEM_B14_CREDENTIAL_(0[1-9]|[1-9]\d*)\Z")  # tier-limit-keep: 1 strict slot token format
 _IDENTIFIER = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}\Z")
 _ORIGIN = re.compile(r"\Ahttps://[A-Za-z0-9.-]{1,253}(?::\d{1,5})?\Z")
 _HOST = re.compile(r"\A[A-Za-z0-9.-]{1,253}\Z")
@@ -143,25 +142,6 @@ def _append_audit(entry: dict[str, Any]) -> None:
         raise
 
 
-def _read_audit(limit: int = MAX_AUDIT_ENTRIES) -> list[dict[str, Any]]:
-    path = _overlay_audit_path()
-    if not path.is_file():
-        return []
-    try:
-        lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
-    except OSError:
-        return []
-    rows: list[dict[str, Any]] = []
-    for line in lines[-limit:]:
-        try:
-            row = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(row, dict):
-            rows.append(row)
-    return rows
-
-
 def _fingerprint(row: dict[str, Any]) -> str:
     return hashlib.sha256(
         json.dumps(row, ensure_ascii=False, sort_keys=True).encode("utf-8")
@@ -178,8 +158,7 @@ def _slot_number(binding: Any) -> int | None:
     match = _SLOT_BINDING.fullmatch(binding)
     if match is None:
         return None
-    number = int(match.group(1))
-    return number if 1 <= number <= MAX_SLOTS else None
+    return int(match.group(1))
 
 
 def _clean_provider(raw: Any) -> tuple[dict[str, Any] | None, str]:
@@ -288,6 +267,8 @@ def _providers_by_slot(providers: dict[str, Any]) -> dict[int, int]:
 
 
 def _registry_payload() -> dict[str, Any]:
+    from app.pilot.credential_slots_admin import governed_slot_numbers
+
     registry_file = _registry()
     data = registry_file.read_registry()
     slots = _providers_by_slot(data["providers"])
@@ -302,7 +283,7 @@ def _registry_payload() -> dict[str, Any]:
         "groups": data["groups"],
         "slot_usage": [
             {"slot_number": number, "providers": slots.get(number, 0)}
-            for number in range(1, MAX_SLOTS + 1)
+            for number in governed_slot_numbers()
         ],
         "overlay": registry_file.overlay_state(),
     }
@@ -822,7 +803,7 @@ async def model_ops_credential_write(request: Request):
         return invalid
     number = payload.get("slot_number")
     value = payload.get("value")
-    if type(number) is not int or not 1 <= number <= MAX_SLOTS:
+    if type(number) is not int or number < 1:
         return _error("slot_not_governed", "허용된 슬롯 번호가 아닙니다.", status=400)
     if not isinstance(value, str) or _KEY_VALUE.fullmatch(value) is None:
         return _error("credential_value_invalid",
@@ -901,7 +882,11 @@ async def model_ops_audit(request: Request):
     guard = await _guard(request)
     if guard is not None:
         return guard
-    return _ok({"entries": list(reversed(_read_audit()))})
+    try:
+        entries, cursor = read_audit_page(_overlay_audit_path(), request.query_params.get("before"))
+    except InvalidAuditCursor:
+        return _error("invalid_audit_cursor", "감사 기록의 다음 위치가 올바르지 않습니다.", status=400)
+    return _ok({"entries": entries, "next_cursor": cursor})
 
 
 router = Router(

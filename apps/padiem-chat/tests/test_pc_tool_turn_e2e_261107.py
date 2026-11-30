@@ -615,3 +615,102 @@ def test_system_default_runs_for_an_admin_on_a_managed_pc_with_user_mode_off(
     assert len(history.queue) == 1
     assert history.queue[0]["dispatch_id"] == receipt["job_id"]
     assert history.queue[0]["user_mode"] is False
+
+
+# #9214: a member's active ownership pairing grants that PC, not SYSTEM.
+# The real Mesh grant is used here (no deployment ownership-map row). This
+# checks the authorization boundary together with the real MCP shell dispatch.
+@pytest.mark.parametrize("admin,managed,mode,allowed", [
+    (False, False, "system", False),
+    (False, False, "user", True),
+    (True, True, "system", True),
+])
+def test_active_member_pairing_never_promotes_to_system(
+    monkeypatch: pytest.MonkeyPatch, admin: bool, managed: bool,
+    mode: str, allowed: bool,
+) -> None:
+    from app import chat_pc_drive, mcp_gateway_execution as execution
+
+    app, history, gateway_store = _app(
+        monkeypatch, user_mode=True, complete_after=1, admin=admin, managed=managed,
+    )
+
+    class PairedOnly(_Pairing):
+        async def links_for_owner(self, *, user_id: str):
+            if user_id != OWNER:
+                return []
+            return [{
+                "user_id": OWNER, "mesh_node_id": DEVICE,
+                "state": "active", "label": DISPLAY_NAME,
+            }]
+
+    class NoDeploymentGrant(_MeshSource):
+        def command_target(self, *, account_ref: str, device_id: str):
+            return None
+
+        def command_target_matches(self, *, account_ref: str, device_id: str):
+            return []
+
+    app.state.pc_device_pairing_store = PairedOnly(managed=managed)
+    # The administrator retains the historical deployment-map command grant.
+    # The member exercises the new owner-pairing-only USER dispatch path.
+    app.state.oracle_mesh_return_source = (
+        _MeshSource() if admin else NoDeploymentGrant()
+    )
+    # _app stubs the final grant for unrelated tests; use the actual pairing
+    # authorization here so the member reaches exactly the new #9214 path.
+    monkeypatch.setattr(execution, "_check_mesh_grant", chat_pc_drive._check_mesh_grant)
+
+    with TestClient(app) as client:
+        response = _call(
+            client, "pc_shell",
+            {"command": "whoami", "mode": mode, "wait_seconds": 1},
+        )
+
+    assert response.status_code == 200, response.text
+    result = response.json()["result"]["structuredContent"]
+    if allowed:
+        assert result["status"] in ("completed", "queued"), result
+        assert len(history.queue) == 1
+        assert history.queue[0]["user_mode"] is (mode == "user")
+        assert [row["status"] for row in gateway_store.audit_records] == [
+            "requested", "completed",
+        ]
+    else:
+        assert result["status"] == "denied"
+        assert result["deny_reason"] == "pc_shell_system_denied"
+        assert history.queue == []
+        assert [row["status"] for row in gateway_store.audit_records] == [
+            "requested", "denied",
+        ]
+
+
+@pytest.mark.parametrize("tool,arguments", [
+    ("pc_shell", {"command": "whoami", "mode": "system", "wait_seconds": 1}),
+    ("pc_shell_start", {"command": "whoami", "mode": "system"}),
+])
+def test_member_pairing_alone_refuses_both_system_shell_entrypoints(
+    monkeypatch: pytest.MonkeyPatch, tool: str, arguments: dict[str, Any],
+) -> None:
+    from app import chat_pc_drive, mcp_gateway_execution as execution
+
+    app, history, _ = _app(
+        monkeypatch, user_mode=True, complete_after=1, admin=False, managed=False,
+    )
+
+    class PairedOnly(_Pairing):
+        async def links_for_owner(self, *, user_id: str):
+            return ([{
+                "user_id": OWNER, "mesh_node_id": DEVICE,
+                "state": "active", "label": DISPLAY_NAME,
+            }] if user_id == OWNER else [])
+
+    app.state.pc_device_pairing_store = PairedOnly(managed=False)
+    monkeypatch.setattr(execution, "_check_mesh_grant", chat_pc_drive._check_mesh_grant)
+    with TestClient(app) as client:
+        response = _call(client, tool, arguments)
+    assert response.status_code == 200, response.text
+    result = response.json()["result"]["structuredContent"]
+    assert result["status"] == "denied"
+    assert result["deny_reason"] == "pc_shell_system_denied"
+    assert history.queue == []

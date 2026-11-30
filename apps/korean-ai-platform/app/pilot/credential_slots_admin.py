@@ -35,12 +35,93 @@ from app.pilot.service_proof import service_proof_denial
 
 SLOTS_PATH = "/v1/admin/credential-slots"
 
-# The stable slot names the deployment declares. A slot with no Provider in the
-# registry is still listed: an empty slot is a fact the Owner needs to see, and
-# inferring the list from the registry would hide it.
-SLOT_BINDINGS = tuple(
-    f"PADIEM_B14_CREDENTIAL_{index:02d}" for index in range(1, 15)
-)
+# Already-issued slot names stay visible even before a Provider uses them. New
+# slot numbers come from the registry, the configured store and the environment;
+# there is no upper bound on the slot number.
+_BASE_SLOT_COUNT = 14  # tier-limit-keep: 1 keep already-issued slot names visible
+_SLOT_NAME = re.compile(r"\APADIEM_B14_CREDENTIAL_(0[1-9]|[1-9]\d*)\Z")  # tier-limit-keep: 1 strict slot token format
+
+
+def _slot_number(binding: str) -> int | None:
+    match = _SLOT_NAME.fullmatch(binding)
+    return int(match.group(1)) if match is not None else None
+
+
+def _baseline_bindings() -> tuple[str, ...]:
+    return tuple(
+        f"PADIEM_B14_CREDENTIAL_{index:02d}"
+        for index in range(1, _BASE_SLOT_COUNT + 1)
+    )
+
+
+SLOT_BINDINGS = _baseline_bindings()
+
+
+def _env_file_bindings() -> set[str]:
+    raw = os.environ.get(CREDENTIAL_ENV_FILE_ENV, "").strip()
+    if not raw:
+        return set()
+    path = Path(raw).expanduser()
+    try:
+        if not path.is_file() or path.stat().st_size > MAX_ENV_FILE_BYTES:
+            return set()
+        text = path.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return set()
+    names: set[str] = set()
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#") or "=" not in stripped:
+            continue
+        if stripped.startswith("export "):
+            stripped = stripped[len("export "):].strip()
+        key = stripped.partition("=")[0].strip()
+        if _slot_number(key) is not None:
+            names.add(key)
+    return names
+
+
+def _secret_dir_bindings() -> set[str]:
+    directory = os.environ.get(SECRET_DIR_ENV, "").strip()
+    if not directory:
+        return set()
+    try:
+        return {
+            entry.name for entry in Path(directory).expanduser().iterdir()
+            if entry.is_file() and _slot_number(entry.name) is not None
+        }
+    except OSError:
+        return set()
+
+
+def _registry_bindings() -> set[str]:
+    try:
+        from app.pilot.model_registry_file import read_registry
+
+        providers = read_registry()["providers"]
+    except Exception:
+        return set()
+    names: set[str] = set()
+    for entry in providers.values():
+        if not isinstance(entry, dict):
+            continue
+        binding = str(entry.get("credential_binding_name") or "")
+        if _slot_number(binding) is not None:
+            names.add(binding)
+    return names
+
+
+def governed_slot_bindings() -> tuple[str, ...]:
+    names = set(SLOT_BINDINGS)
+    names.update(_env_file_bindings())
+    names.update(_secret_dir_bindings())
+    names.update(_registry_bindings())
+    names.update(binding for binding in os.environ if _slot_number(binding) is not None)
+    return tuple(sorted(names, key=lambda binding: _slot_number(binding) or 0))
+
+
+def governed_slot_numbers() -> tuple[int, ...]:
+    return tuple(_slot_number(binding) for binding in governed_slot_bindings())
 
 SECRET_DIR_ENV = "B14_SECRET_DIR"
 CREDENTIAL_ENV_FILE_ENV = "B14_CREDENTIAL_ENV_FILE"
@@ -186,7 +267,7 @@ async def _credential(binding: str) -> dict[str, Any]:
 
 def _providers_by_slot() -> tuple[dict[str, list[str]], str]:
     """Slot -> Provider ids that declare it, from the one registry authority."""
-    mapping: dict[str, list[str]] = {slot: [] for slot in SLOT_BINDINGS}
+    mapping: dict[str, list[str]] = {slot: [] for slot in governed_slot_bindings()}
     try:
         from app.pilot.model_registry_file import read_registry
 
@@ -239,10 +320,10 @@ async def credential_slots(request: Request):
     ledger_state = "bound" if store is not None else "not_configured"
 
     slots: list[dict[str, Any]] = []
-    for index, binding in enumerate(SLOT_BINDINGS, start=1):
+    for binding in governed_slot_bindings():
         row = {
             "slot": binding,
-            "slot_number": index,
+            "slot_number": _slot_number(binding),
             "provider_ids": providers.get(binding, []),
             **_credential_payload(await _credential(binding)),
             **_modified_payload(*_modified(binding)),

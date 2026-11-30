@@ -33,7 +33,10 @@ HELPER_READY_OPTIONAL_KEYS = frozenset({"helper_sha256", "helper_version", "mesh
                                       "update_result", "update_registration_error", "auto_update", "update_target_sha256",
                                       "helper_status_present", "updater_source_present", "updater_source_sha256", "updater_task_present",
                                       # #8359 F7: the SYSTEM self-heal watcher task (#8193) is observed like the updater task.
-                                      "self_heal_task_present", "helper_install_ref_sha256"})
+                                      "self_heal_task_present", "helper_install_ref_sha256",
+                                      # #9124: the PC observed the SYSTEM job runner's installed bundle. Only
+                                      # `True` is sent; anything else, or no key, means "not observed" (unsupported).
+                                      "system_helper_present"})
 
 
 class HelperReadyError(ValueError):
@@ -122,6 +125,10 @@ def validate_helper_ready(value: Any) -> dict[str, Any]:
                 or reason not in REGISTRATION_ERRORS):
             raise HelperReadyError("invalid helper updater registration error")
         result["update_registration_error"] = reason
+    if "system_helper_present" in value:
+        # Any value other than a real boolean is "not known": it never rejects the whole report.
+        flag = value["system_helper_present"]
+        result["system_helper_present"] = flag if type(flag) is bool else None
     return result
 
 

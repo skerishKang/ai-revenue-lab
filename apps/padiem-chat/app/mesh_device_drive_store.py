@@ -21,6 +21,7 @@ from padiem_ai_core.pc_helper_ready import HELPER_READY_FLAGS, HelperReadyError,
 from .history import _row_to_dict
 from .d1_rows import rows_from_result
 from .mesh_device_presence_store import _device, _stamp
+from .pc_system_job_capability import with_system_job_support, without_system_job_support
 
 
 class MeshDeviceDriveStoreError(RuntimeError):
@@ -86,7 +87,7 @@ class D1MeshDeviceDriveStore:
             "last_healthy_at=CASE WHEN mesh_device_helper_ready.last_healthy_at IS NULL "
             "OR julianday(excluded.last_healthy_at) > julianday(mesh_device_helper_ready.last_healthy_at) "
             "THEN excluded.last_healthy_at ELSE mesh_device_helper_ready.last_healthy_at END"
-        ).bind(device, json.dumps(observed, sort_keys=True, separators=(",", ":")),
+        ).bind(device, json.dumps(with_system_job_support(observed), sort_keys=True, separators=(",", ":")),
                stamp, sha, release, version, healthy).run()
         target = observed.get("update_target_sha256")
         result = observed.get("update_result")
@@ -168,7 +169,7 @@ class D1MeshDeviceDriveStore:
         if row is None:
             return None
         try:
-            state = validate_helper_ready(json.loads(row["state_json"]))
+            state = validate_helper_ready(without_system_job_support(json.loads(row["state_json"])))
             stamp = datetime.fromisoformat(row["received_at"].replace("Z", "+00:00"))
             if row["device_id"] != device or _stamp(stamp) != row["received_at"]:
                 raise ValueError("invalid stored readiness")

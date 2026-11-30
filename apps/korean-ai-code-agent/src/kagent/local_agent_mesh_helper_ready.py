@@ -149,6 +149,7 @@ out.updater_source_present=exists(up);
 if(out.updater_source_present&&fs.statSync(up).size<=131072)
 out.updater_source_sha256=sha256(fs.readFileSync(up));
 }catch(e){}
+try{var h=folder+'\\padiem-system-helper';if(exists(h+'\\padiem-system-helper.exe')&&exists(h+'\\_internal'))out.system_helper_present=true;}catch(e){}
 out.ok=true;
 return out;
 })(__PADIEM_REQUEST_ID__)

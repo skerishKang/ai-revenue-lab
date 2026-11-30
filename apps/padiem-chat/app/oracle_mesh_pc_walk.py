@@ -53,7 +53,9 @@ def search_pc_page(
     elif cursor is None:
         command = pc_search_command(
             roots=roots, query=query, mode=mode, limit=limits.legacy_search_max_results,
-            time_limit_seconds=limits.legacy_search_seconds, registered_share_roots=shares,
+            time_limit_seconds=limits.legacy_search_seconds,
+            office_file_limit=limits.legacy_search_max_office_files,
+            registered_share_roots=shares,
         )
     else:
         raise ValueError("invalid search cursor")

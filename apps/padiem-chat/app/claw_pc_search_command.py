@@ -148,7 +148,8 @@ def pc_search_command(
     *, roots: Iterable[Any], query: str, mode: str,
     limit: int = PC_SEARCH_MAX_LIMIT,
     dispatch_id: str | None = None,
-    time_limit_seconds: int = PC_SEARCH_TIME_LIMIT_SECONDS,
+    time_limit_seconds: int | None = PC_SEARCH_TIME_LIMIT_SECONDS,
+    office_file_limit: int | None = PC_SEARCH_MAX_OFFICE_FILES,
     registered_share_roots: Iterable[str] | None = None,
 ) -> str:
     """Build the search script for the approved roots.
@@ -167,8 +168,15 @@ def pc_search_command(
         raise ValueError("unsupported search mode")
     if type(limit) is not int or not 0 < limit <= PC_SEARCH_MAX_LIMIT:
         raise ValueError("search limit out of range")
-    if type(time_limit_seconds) is not int or time_limit_seconds < 1:
+    if time_limit_seconds is not None and (
+        type(time_limit_seconds) is not int or time_limit_seconds < 1
+    ):
         raise ValueError("search time limit out of range")
+    if office_file_limit is not None and (
+        type(office_file_limit) is not int
+        or not 1 <= office_file_limit <= PC_SEARCH_MAX_OFFICE_FILES
+    ):
+        raise ValueError("search office file count out of range")
     if dispatch_id is not None and (
         not isinstance(dispatch_id, str) or not dispatch_id
         or len(dispatch_id) > 128 or any(ord(ch) < 32 for ch in dispatch_id)
@@ -211,7 +219,7 @@ def pc_search_command(
         "$mode=" + _ps_literal(mode),
         "$limit=" + str(limit),
         "$scan=" + str(PC_SEARCH_SCAN_MAX_FILES),
-        "$maxOffice=" + str(PC_SEARCH_MAX_OFFICE_FILES),
+        "$maxOffice=" + ("$null" if office_file_limit is None else str(office_file_limit)),
         "$prefix=[int64]" + str(PC_SEARCH_OFFICE_PREFIX_BYTES),
         "$roots=@(" + root_literals + ")",
         "$multi=($roots.Count -gt 1)",
@@ -231,7 +239,7 @@ def pc_search_command(
         # progress side file is what the executor's silence clock reads: a live
         # walk keeps it fresh, so a talking search is not mistaken for a dead PC.
         "$sw=[Diagnostics.Stopwatch]::StartNew()",
-        "$timeLimit=" + str(time_limit_seconds),
+        "$timeLimit=" + ("$null" if time_limit_seconds is None else str(time_limit_seconds)),
         "$progressFile=" + (
             "($env:TEMP + " + ps_literal("\\padiem_search_" + dispatch_id + ".progress") + ")"
             if dispatch_id is not None else "$null"
@@ -254,7 +262,7 @@ def pc_search_command(
         "}"] if mode == "content" else []),
 
         "function Test-Time {",
-        "  if($sw.Elapsed.TotalSeconds -ge $timeLimit){ $flags.time=$true; return $true }",
+        "  if($null -ne $timeLimit -and $sw.Elapsed.TotalSeconds -ge $timeLimit){ $flags.time=$true; return $true }",
         "  if($null -ne $progressFile -and $sw.Elapsed.TotalSeconds - $lastProgress.TotalSeconds -ge "
         + str(PC_SEARCH_PROGRESS_INTERVAL_SECONDS) + "){",
         "    try { Set-Content -LiteralPath $progressFile -Value ([datetime]::UtcNow.ToString('o')) -Encoding ascii } catch { }",
@@ -384,7 +392,7 @@ def pc_search_command(
         "    foreach($o in $offices){",
         "      if($rows.Count -ge $limit){ $flags.truncated=$true; break }",
         "      $nameHit=($o.item.Name.Normalize([Text.NormalizationForm]::FormC).IndexOf($query,[StringComparison]::OrdinalIgnoreCase) -ge 0)",
-        "      if($opened -ge $maxOffice){",
+        "      if($null -ne $maxOffice -and $opened -ge $maxOffice){",
         "        if($nameHit){ Add-Row $o.item $o.label 'deferred' $null '' 'office_cap' $o.root } $null",
         "        else { $flags.truncated=$true }",
         "        continue",

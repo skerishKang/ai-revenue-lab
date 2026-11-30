@@ -96,7 +96,9 @@ def test_the_two_new_tools_are_declared_read_only():
         # 승인이 필요한 도구로 표시하지 않는다.
         assert tool["inputSchema"]["additionalProperties"] is False, name
     schema = MCP_TOOLS["pc_search_contents"]["inputSchema"]
-    assert set(schema["properties"]) == {"path", "query", "device", "job_id", "cursor", "page_size", "cancel"}
+    assert set(schema["properties"]) == {
+        "path", "query", "device", "job_id", "retry_key", "cursor", "page_size", "cancel",
+    }
     assert schema["required"] == []
     assert schema["properties"]["page_size"]["maximum"] == 50
     assert set(MCP_TOOLS["pc_file_info"]["inputSchema"]["properties"]) == {"path", "device"}
@@ -107,7 +109,7 @@ def test_pc_read_declares_exclusive_byte_line_pdf_or_xlsx_ranges():
     """The public tool exposes four closed modes: bytes, lines, PDF pages, XLSX cells."""
     read = MCP_TOOLS["pc_read"]["inputSchema"]["properties"]
     assert set(read) == {"path", "offset", "length", "start_line", "line_count",
-                         "page", "page_count", "sheet", "range", "job_id", "device"}
+                         "page", "page_count", "sheet", "range", "job_id", "device", "retry_key"}
     assert read["length"]["maximum"] == 1_000_000
     assert read["offset"]["minimum"] == 0
     assert read["start_line"]["minimum"] == 1

@@ -38,12 +38,65 @@ PC_TOOLS_ABSENT_NOTE = (
 )
 
 
-def pc_turn_note(pc_tools: Any, *, pc_connected: bool = False) -> str:
-    """The PC sentence for this turn: tools first, then the verified PC state."""
+PC_TOOL_OMISSION_MESSAGES = {
+    "project_turn": (
+        "이 프로젝트 대화에서는 PC 실행 도구를 제공하지 않습니다. "
+        "PC 작업은 일반 대화에서 요청해 주세요."
+    ),
+    "model_without_tools": (
+        "이번 답변에 선택된 모델 경로에는 PC 도구 호출 기능이 없습니다. "
+        "PC 도구를 지원하는 모델로 전환해 요청해 주세요."
+    ),
+    "model_excluded": (
+        "이번 답변의 모델은 PC 도구 제공 대상에서 제외되어 있습니다. "
+        "다른 PC 도구 지원 모델을 선택해 주세요."
+    ),
+    "selected_device_unconfirmed": (
+        "선택된 PC가 이번 요청의 실행 대상으로 확인되지 않았습니다. "
+        "연결된 PC 목록에서 본인 PC를 다시 선택해 주세요."
+    ),
+    "pc_not_verified": (
+        "이 계정의 PC 실행 연결을 서버에서 확인하지 못했습니다. "
+        "내 컴퓨터(Claw)의 연결 상태를 확인하고 필요하면 다시 로그인해 주세요."
+    ),
+}
+
+
+def orchestration_pc_omission_reason(closed_code: Any) -> str | None:
+    """Translate the existing server PC-lane closure into a user-safe cause."""
+    if closed_code in ("selection_unconfirmed", "requested_device_mismatch"):
+        return "selected_device_unconfirmed"
+    if (
+        isinstance(closed_code, str)
+        and (
+            closed_code in (
+                "session_unresolved", "selection_unreadable",
+                "device_identity_invalid", "mesh_grant_unavailable",
+                "authority_unreadable",
+            )
+            or closed_code.startswith("tool_unavailable_")
+        )
+    ):
+        return "pc_not_verified"
+    return None
+
+
+def pc_turn_note(
+    pc_tools: Any, *, pc_connected: bool = False,
+    omitted_reason: str | None = None,
+) -> str:
+    """Present the actual exclusion reason, not a generic connection guess."""
 
     if pc_tools:
         return PC_TOOLS_PRESENT_NOTE
-    return PC_TOOLS_CONNECTED_NOTE if pc_connected else PC_TOOLS_ABSENT_NOTE
+    base_note = PC_TOOLS_CONNECTED_NOTE if pc_connected else PC_TOOLS_ABSENT_NOTE
+    message = PC_TOOL_OMISSION_MESSAGES.get(omitted_reason)
+    if message:
+        # Keep #7165's verified connection truth even when the route cannot
+        # offer tools. The omission reason is additive, not a replacement for
+        # the independent PC connection verdict.
+        return f"{base_note}\n[PC 도구 미제공: {omitted_reason}] {message}"
+    return base_note
 
 
 #: Presentation-only trigger for the PC sentence. It never opens the PC lane or
