@@ -16,11 +16,11 @@ from typing import Any, Callable
 
 _LOG = logging.getLogger(__name__)
 #: Success is remembered for an hour per owner, so a beat does not re-ask.
-ENSURED_TTL_SECONDS = 3600.0
+ENSURED_TTL_SECONDS = 3600.0  # tier-limit-keep: 2 a remembered success stops repeat asks from presence beats
 #: A refusal (or an attempt in flight) holds the owner for ten minutes.
-RETRY_TTL_SECONDS = 600.0
-CALL_TIMEOUT_SECONDS = 10.0
-_MAX_TRACKED_OWNERS = 10_000
+RETRY_TTL_SECONDS = 600.0  # tier-limit-keep: 2 a refused or in-flight owner waits before the next attempt
+CALL_TIMEOUT_SECONDS = 10.0  # tier-limit-keep: 3 bounded wait so the presence path never stalls on the authority
+_MAX_TRACKED_OWNERS = 10_000  # tier-limit-keep: 2 caps the in-memory owner table
 _TABLE_ATTR = "pairing_connector_context_ttl"
 _BACKGROUND: set[asyncio.Future] = set()
 
