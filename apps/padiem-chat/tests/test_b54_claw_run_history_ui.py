@@ -380,7 +380,8 @@ async function fetchImpl(url, opts) {
   if (u.startsWith("/api/claw/runs")) {
     if (runsStatus !== 200) return jsonResponse(runsStatus, { ok: false, error: { code: "run_history_read_failed" } });
     const wanted = Number((u.match(/limit=(\d+)/) || [])[1] || 10);
-    return jsonResponse(200, { ok: true, runs: runState.runs.slice(0, wanted) });
+    return jsonResponse(200, { ok: true, runs: runState.runs.slice(0, wanted),
+      has_more: runState.runs.length > wanted });
   }
   if (u === "/api/claw/approvals/decision") {
     const body = opts.body ? JSON.parse(opts.body) : {};
@@ -616,6 +617,30 @@ function collectText(root) {
     && requests.filter(r=>r.url.startsWith("/api/claw/runs")).at(-1).url==="/api/claw/runs?limit=10";
   if (!checks.HARK_HISTORY_SESSION_VIEW_RESET) fail("HARK_HISTORY_SESSION_VIEW_RESET");
 
+  // The server's has_more flag lets verified administrators view beyond 30.
+  // A member response with has_more=false keeps the original 10 -> 30 behavior.
+  runState = { runs: Array.from({length:65}, (_,i)=>({
+    run_id:"run_admin_"+i,channel:"web",action:"document",title:"Prior item "+i,
+    status:"completed",created_at:"2026-10-10T00:00:00Z",
+    result_summary:"saved prior run",artifact:null,
+  })) };
+  byId.clawRunHistoryRefresh.click();
+  await tick(50);
+  byId.clawRunHistoryExpand.click(); // 10 -> 30
+  await tick(50);
+  const adminMore30=byId.clawRunHistoryExpand.hidden===false;
+  byId.clawRunHistoryExpand.click(); // 30 -> 60
+  await tick(50);
+  const adminMore60=byId.clawRunHistoryExpand.hidden===false
+    && requests.filter(r=>r.url.startsWith("/api/claw/runs")).at(-1).url==="/api/claw/runs?limit=60";
+  byId.clawRunHistoryExpand.click(); // 60 -> 120
+  await tick(50);
+  checks.HARK_HISTORY_ADMIN_CAN_CONTINUE =
+    adminMore30 && adminMore60 && byId.clawRunHistoryList.children.length===65
+    && byId.clawRunHistoryExpand.hidden===true
+    && requests.filter(r=>r.url.startsWith("/api/claw/runs")).at(-1).url==="/api/claw/runs?limit=120";
+  if (!checks.HARK_HISTORY_ADMIN_CAN_CONTINUE) fail("HARK_HISTORY_ADMIN_CAN_CONTINUE");
+
   console.log(JSON.stringify({ ok: true, requests, checks }));
   process.exit(0);
 })().catch((e) => { console.log(JSON.stringify({ ok: false, error: String((e && e.stack) || e) })); process.exit(0); });
@@ -682,6 +707,7 @@ def test_behavioral_run_history_journey() -> None:
         "HARK_HISTORY_BOUNDED_30",
         "HARK_HISTORY_NO_DUPLICATE_EXPAND",
         "HARK_HISTORY_SESSION_VIEW_RESET",
+        "HARK_HISTORY_ADMIN_CAN_CONTINUE",
     ):
         assert checks.get(name) is True, name
     assert checks.get("SENSITIVE_FIELD_DOM_PROJECTION") == 1
