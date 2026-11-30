@@ -1,0 +1,19 @@
+/* #9124: the way out of the line while a run waits for its PC. */
+.capability-queue-cancel {
+  margin-left: auto;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--capability-line);
+  border-radius: 11px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.capability-queue-cancel:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
