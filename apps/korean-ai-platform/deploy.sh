@@ -41,14 +41,14 @@ cleanup_b66_stage() {
 trap cleanup_b66_stage EXIT
 test -f "${B66_EXTRACTION_SOURCE}"
 test -f "${B66_INTAKE_SOURCE}"
-for module in document_semantics.py document_normalization.py document_parser_boundary.py pc_work_metrics.py conversation_bounds.py evidence_blocks.py; do
+for module in document_semantics.py document_normalization.py document_parser_boundary.py pc_work_metrics.py conversation_bounds.py evidence_blocks.py tier_limits.py pc_tool_limits.py; do
     test -f "${CORE_SOURCE}/${module}"
 done
 cp "${B66_EXTRACTION_SOURCE}" "${B66_EXTRACTION_STAGED}"
 cp "${B66_INTAKE_SOURCE}" "${B66_INTAKE_STAGED}"
 mkdir -p "${CORE_STAGED}"
 printf '%s\n' '"""Deployment-staged package shell for canonical Core parser modules."""' > "${CORE_STAGED}/__init__.py"
-for module in document_semantics.py document_normalization.py document_parser_boundary.py pc_work_metrics.py conversation_bounds.py evidence_blocks.py; do
+for module in document_semantics.py document_normalization.py document_parser_boundary.py pc_work_metrics.py conversation_bounds.py evidence_blocks.py tier_limits.py pc_tool_limits.py; do
     cp "${CORE_SOURCE}/${module}" "${CORE_STAGED}/${module}"
 done
 test -f "${CONTROL_PLANE_SOURCE}/models_registry.py"

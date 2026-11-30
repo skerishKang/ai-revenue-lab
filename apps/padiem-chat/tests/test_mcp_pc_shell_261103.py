@@ -519,7 +519,9 @@ def test_shell_returns_the_receipt_after_one_pending_snapshot(monkeypatch):
         arguments={"command": "sleep", "cwd": None, "shell": "powershell", "wait_seconds": 30},
     ))
 
-    assert (result["status"], result["job_id"], result["output"]) == ("queued", JOB_ID, "")
+    # #9124: the handback names what the snapshot found. A job the PC is running is "running",
+    # not "queued"; only a job still waiting in its PC's line stays "queued".
+    assert (result["status"], result["job_id"], result["output"]) == ("running", JOB_ID, "")
     assert len(snapshots) == 1
     assert snapshots[0]["job_id"] == JOB_ID and snapshots[0]["require_receipt"] is False
 

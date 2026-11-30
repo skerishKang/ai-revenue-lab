@@ -299,7 +299,9 @@ def test_silent_shell_keeps_one_dispatch_after_lost_receipt(receipt_system, monk
                 ), timeout=25)
                 record_property("retried_receipt_seconds", round(time.monotonic() - started, 3))
                 job_id = claim["dispatch_id"]
-                assert (reply["status"], reply["job_id"]) == ("queued", job_id)
+                # #9124: the worker has claimed the job and is running it, so the retried pc_shell
+                # says "running" like pc_shell_read below. Admission (pc_shell_start) stays "queued".
+                assert (reply["status"], reply["job_id"]) == ("running", job_id)
                 assert (concurrent["status"], concurrent["job_id"]) == ("queued", job_id)
                 assert not worker.done()
                 assert await _claim(queue) is None

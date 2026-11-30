@@ -44,6 +44,7 @@ import subprocess
 import sys
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Protocol
@@ -548,6 +549,41 @@ def _heartbeat_frames(writer: _FrameWriter, request_id: str, stop: threading.Eve
             return
 
 
+@contextmanager
+def _command_turn(connection: Connection, request_id: str, lock: Any):
+    """Take this helper's one legacy command turn; say "queued" while waiting for it.
+
+    The SYSTEM client ends a connection that goes quiet (a frame window and a
+    first-frame window), and a command that waits behind another one is quiet.
+    Until it gets its turn, it sends a ``running`` frame marked ``queued`` right
+    away and again every heartbeat. A client that does not know the mark treats the
+    frame as a heartbeat. Nothing here limits how long the turn takes. It yields
+    False when the client went away first, and then the lock is not held.
+    """
+    acquire = getattr(lock, "acquire", None)
+    if not callable(acquire):
+        with lock:
+            yield True
+        return
+    held = bool(acquire(blocking=False))
+    if not held:
+        writer = _FrameWriter(connection)
+        queued = 0
+        while not _peer_closed(connection):
+            queued += 1
+            if not writer.send({"request_id": request_id, "status": "running",
+                                "queued": True, "heartbeat": queued}):
+                break
+            held = bool(acquire(timeout=HEARTBEAT_SECONDS))
+            if held:
+                break
+    try:
+        yield held
+    finally:
+        if held:
+            lock.release()
+
+
 def handle_connection(connection: Connection, *, secret: bytes,
                       guard: ReplayGuard, runner: Runner = run_process,
                       sessions: SessionManager | None = None,
@@ -624,8 +660,8 @@ def handle_connection(connection: Connection, *, secret: bytes,
         if request.shell == SHELL_SESSION:
             return _serve_session(connection, request, sessions)
         if command_lock is not None:
-            with command_lock:
-                if _peer_closed(connection):
+            with _command_turn(connection, request.request_id, command_lock) as turn:
+                if not turn or _peer_closed(connection):
                     # The client gave up while this command waited its turn.
                     # A command nobody is waiting for is not started at all.
                     return "refused"

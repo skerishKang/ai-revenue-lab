@@ -331,6 +331,10 @@ def _ensure_background_metadata(connection) -> None:
             "INTEGER NOT NULL DEFAULT 0 CHECK(console_released IN (0,1))"
         )
         _settle(connection)
+    if "claimed_at" not in columns:
+        # The first claim's instant, for the line view; NULL for rows claimed before it existed.
+        connection.execute("ALTER TABLE queue_background_dispatch ADD COLUMN claimed_at TEXT")
+        _settle(connection)
 
 
 def _ensure_command_admission_order(connection) -> None:
