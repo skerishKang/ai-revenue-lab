@@ -56,6 +56,8 @@ MAX_RESPONSE_KEYS = 20000
 MAX_RESPONSE_DEPTH = 8
 MAX_RESPONSE_STRING = 4096
 MAX_MESSAGE_LENGTH = 200
+_MAX_REASONING_CHOICES = 32  # tier-limit-keep: 1 bounded non-secret enum
+_MAX_REASONING_CHOICE_CHARS = 64  # tier-limit-keep: 1 bounded non-secret enum
 _SAFE_STATUSES = frozenset({200, 400, 404, 409, 413, 503})
 _CODE = re.compile(r"\A[a-z0-9_]{1,64}\Z")
 _FORBIDDEN_KEY = re.compile(
@@ -81,12 +83,12 @@ class _ScrubError(ValueError):
     pass
 
 
-def _scrub(value: Any, *, depth: int = 0) -> Any:
-    """Keep the document JSON-shaped and drop any field that names a secret.
+def _scrub(value: Any, *, depth: int = 0, path: tuple[str | int, ...] = ()) -> Any:
+    """Validate the whole response, allowing only models[].reasoning.values.
 
-    B14 is trusted, but this route is the last place a value could leave the
-    boundary, so the response is rebuilt from the same allowlist idea the
-    read-only slot board uses: known shape, bounded size, no secret field name.
+    Credential-shaped names remain forbidden everywhere else. The reasoning
+    choices exception is restricted to short strings in the installed-model
+    schema, not a general relaxation of the response secret-field guard.
     """
     if depth > MAX_RESPONSE_DEPTH:
         raise _ScrubError("too deep")
@@ -99,15 +101,40 @@ def _scrub(value: Any, *, depth: int = 0) -> Any:
     if isinstance(value, list):
         if len(value) > MAX_RESPONSE_KEYS:
             raise _ScrubError("list too long")
-        return [_scrub(item, depth=depth + 1) for item in value]
+        return [
+            _scrub(item, depth=depth + 1, path=(*path, index))
+            for index, item in enumerate(value)
+        ]
     if isinstance(value, dict):
         if len(value) > MAX_RESPONSE_KEYS:
             raise _ScrubError("mapping too long")
         clean: dict[str, Any] = {}
         for name, item in value.items():
-            if not isinstance(name, str) or _FORBIDDEN_KEY.fullmatch(name):
+            if not isinstance(name, str):
                 raise _ScrubError("secret field")
-            clean[name] = _scrub(item, depth=depth + 1)
+            if _FORBIDDEN_KEY.fullmatch(name):
+                reasoning_choices = (
+                    name == "values"
+                    and len(path) == 3
+                    and path[0] == "models"
+                    and isinstance(path[1], int)
+                    and path[2] == "reasoning"
+                )
+                if not reasoning_choices:
+                    raise _ScrubError("secret field")
+                if (
+                    not isinstance(item, list)
+                    or len(item) > _MAX_REASONING_CHOICES
+                    or any(
+                        not isinstance(choice, str)
+                        or not choice
+                        or len(choice) > _MAX_REASONING_CHOICE_CHARS
+                        or re.fullmatch(r"[a-zA-Z0-9_.-]+", choice) is None
+                        for choice in item
+                    )
+                ):
+                    raise _ScrubError("invalid reasoning choices")
+            clean[name] = _scrub(item, depth=depth + 1, path=(*path, name))
         return clean
     raise _ScrubError("unsupported type")
 
