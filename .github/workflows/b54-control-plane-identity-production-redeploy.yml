@@ -22,6 +22,8 @@ on:
       - ".github/tests/test_connector_bundle_fingerprint.py"
       - ".github/scripts/identity_rollback_contract.py"
       - ".github/tests/test_identity_rollback_contract.py"
+      - ".github/scripts/identity_probe_contract.py"
+      - ".github/tests/test_identity_probe_contract.py"
   workflow_dispatch:
     inputs:
       mode:
@@ -141,12 +143,14 @@ jobs:
           # contract cannot satisfy itself with its own source text.
           post_token = '-X ' + 'POST'
           post_lines = [line for line in gate.splitlines() if post_token in line]
-          if len(post_lines) != 1:
-              raise SystemExit(f'Expected exactly one POST (identity rollback), got {len(post_lines)}')
-          if not post_lines[0].strip().startswith('curl'):
-              raise SystemExit('The single POST must be a curl call to the deployments endpoint')
-          if '${api}/deployments' not in post_lines[0]:
-              raise SystemExit('The single POST must target the worker deployments endpoint')
+          rollback_posts = [line for line in post_lines if '${api}/deployments' in line]
+          probe_posts = [line for line in post_lines if '/internal/rpc/resolve_current_auth_session' in line]
+          if len(post_lines) != 2 or len(rollback_posts) != 1 or len(probe_posts) != 1:
+              raise SystemExit(f'Expected exactly two POSTs (identity rollback and unsigned probe), got {len(post_lines)}')
+          if not rollback_posts[0].strip().startswith('curl'):
+              raise SystemExit('The rollback POST must be a curl call to the deployments endpoint')
+          if 'workers.dev' not in probe_posts[0]:
+              raise SystemExit('The probe POST must target the identity workers.dev ingress')
 
           # The single script api base must resolve to the identity Worker only.
           api_token = 'api="https://api.cloudflare' + '.com'
@@ -207,6 +211,9 @@ jobs:
 
       - name: Verify rollback synthetic contract
         run: python -m unittest discover -s .github/tests -p test_identity_rollback_contract.py -q
+
+      - name: Verify post-deploy probe verdict contract
+        run: python -m unittest discover -s .github/tests -p test_identity_probe_contract.py -q
 
       - name: Verify Connector build fingerprint negative-only contract
         shell: bash
@@ -556,6 +563,45 @@ jobs:
           echo "LOCAL_AGENT_INGRESS_CHANGED=NO"
           echo "IDENTITY_ONLY_REDEPLOY=PASS"
 
+      - name: Post-deploy probe of the signed-only identity RPC door (unsigned request)
+        id: probe
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          auth=( -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" -H "Content-Type: application/json" )
+          sub="${RUNNER_TEMP}/identity-probe-subdomain.json"
+          curl -fsS "${auth[@]}" "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/workers/subdomain" -o "${sub}"
+          jq -e '.success == true and (.result.subdomain | length) > 0' "${sub}" >/dev/null
+          subdomain="$(jq -r '.result.subdomain' "${sub}")"
+          body="${RUNNER_TEMP}/identity-probe-body.json"
+          status="0"
+          verdict="retry"
+          for attempt in $(seq 1 6); do
+            status="$(curl -sS -o "${body}" -w '%{http_code}' --max-time 20 -X POST "https://${IDENTITY_WORKER}.${subdomain}.workers.dev/internal/rpc/resolve_current_auth_session" -H 'content-type: application/json' --data '{}' || true)"
+            verdict="$(PYTHONPATH=.github/scripts python -c 'import sys; from identity_probe_contract import classify_probe_status; print(classify_probe_status(int(sys.argv[1])))' "${status}")"
+            if [ "${verdict}" != "retry" ]; then
+              break
+            fi
+            sleep 10
+          done
+          echo "IDENTITY_POST_DEPLOY_PROBE_STATUS=${status}"
+          case "${verdict}" in
+            pass)
+              echo "IDENTITY_POST_DEPLOY_PROBE=PASS"
+              ;;
+            rollback)
+              echo "IDENTITY_POST_DEPLOY_PROBE=FAIL_5XX_ROLLBACK_FOLLOWS"
+              exit 1
+              ;;
+            *)
+              echo "IDENTITY_POST_DEPLOY_PROBE=FAIL_UNEXPECTED_STATUS_ROLLBACK_FOLLOWS"
+              exit 1
+              ;;
+          esac
+
       - name: Auto-rollback identity Worker to the captured previous version
         if: ${{ failure() }}
         shell: bash
@@ -667,7 +713,7 @@ jobs:
           [[ "$(git ls-remote https://github.com/${GITHUB_REPOSITORY}.git refs/heads/main | cut -f1)" == "$TARGET_SHA" ]]
           [[ "$CURRENT_VERSION" == "$OBSERVED_VERSION" ]]
           npx --no-install wrangler deployments list --name "$IDENTITY_WORKER" --json > "$RUNNER_TEMP/identity-rollback-current.json"
-          python -c 'import json,os; d=json.load(open(os.environ["RUNNER_TEMP"]+"/identity-rollback-current.json")); v=d[0]["versions"]; assert len(v)==1 and v[0]["percentage"]==100 and v[0]["version_id"]==os.environ["CURRENT_VERSION"]'
+          PYTHONPATH=.github/scripts python -c 'import json,os; from identity_rollback_contract import current_deployment; d=json.load(open(os.environ["RUNNER_TEMP"]+"/identity-rollback-current.json")); v=current_deployment(d)["versions"]; assert len(v)==1 and v[0]["percentage"]==100 and v[0]["version_id"]==os.environ["CURRENT_VERSION"]'
           npx --no-install wrangler rollback "$ROLLBACK_VERSION" --name "$IDENTITY_WORKER" --message 'approved exact-version rollback' > "$RUNNER_TEMP/identity-rollback-command.log" 2>&1
           auth=( -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" -H "Content-Type: application/json" )
           endpoint="https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/workers/scripts/${IDENTITY_WORKER}"
