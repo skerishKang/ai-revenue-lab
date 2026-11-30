@@ -185,6 +185,7 @@ AUDIO_COST_UNIT_BYTES = 256 * 1024
 #: A live-token mint carries no audio, so it is metered as exactly one unit.
 LIVE_TOKEN_COST_UNITS = 1
 #: Upper bound on any reservation request, mirroring the Engine's own ceiling.
+#: tier-limit-keep: 3 Engine 예약 상한을 그대로 옮긴 값
 MAX_RESERVATION_UNITS = 1_000_000
 
 
@@ -366,6 +367,7 @@ class TranscriptEvent:
 # Utterance identity
 # ---------------------------------------------------------------------------
 
+#: tier-limit-keep: 1 세션 ID 길이 검증
 _MAX_SESSION_ID = 96
 _SAFE_ID_CHARS = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.:")
 
@@ -664,6 +666,7 @@ class LiveTailFlush:
 #: once a minimum window is captured, with a hard maximum that bounds payload.
 GROQ_MIN_CHUNK_MS = 4_000
 GROQ_SILENCE_CUT_MS = 700
+#: tier-limit-keep: 3 폴백 한 요청의 크기·지연 경계(분할 동작)
 GROQ_MAX_CHUNK_MS = 20_000
 
 
@@ -718,25 +721,38 @@ def resolve_recognition_language(
 # Server-side Groq Whisper transport (ported from netlify/functions/transcribe.mts)
 # ---------------------------------------------------------------------------
 
+#: #9101 classification: every bound below is the receiving side or a physical
+#: guard, not a member-only product cap. A paid route reaches this private
+#: Worker over a Service Binding after the Control Plane resolved the session,
+#: tenant, entitlement and per-request reservation, and that session carries no
+#: administrator grade this Worker could read. Nothing here is lifted by a
+#: caller-supplied value, so each number keeps its reason inline. Changing any
+#: of them needs a reviewed grade channel at this boundary, not a quiet edit.
+
 GROQ_STT_ENDPOINT = "https://api.groq.com/openai/v1/audio/transcriptions"
 #: Ordered like Global Classroom: turbo first, then the full model.
 GROQ_STT_MODELS: tuple[str, ...] = ("whisper-large-v3-turbo", "whisper-large-v3")
 GROQ_STT_ALLOWED_HOST = "api.groq.com"
 
 #: Decoded-audio ceiling, matching Global Classroom's 3 MiB guard.
+#: tier-limit-keep: 4 디코딩 오디오 메모리
 MAX_AUDIO_BYTES = 3 * 1024 * 1024
 #: Base64 inflates by ~4/3, so the JSON envelope gets a little headroom.
+#: tier-limit-keep: 4 base64 봉투 메모리
 MAX_REQUEST_BYTES = 5 * 1024 * 1024
 
 #: Upstream budget in milliseconds. A stalled provider must not pin a Worker
 #: request forever, and a browser must not wait on a socket that never answers.
+#: tier-limit-keep: 4 멈춘 공급자가 Worker 요청을 붙잡지 못하게
 GROQ_REQUEST_TIMEOUT_MS = 25_000
+#: tier-limit-keep: 4 토큰 공급자 지연이 브라우저 대기를 붙잡지 못하게
 LIVE_TOKEN_REQUEST_TIMEOUT_MS = 8_000
 
 #: Ceiling for an upstream *response body*. Both upstreams answer with a tiny
 #: JSON document (a transcript, or one ephemeral-token object), so anything
 #: approaching this size is a malfunctioning or hostile provider, not data.
 #: The ceiling applies to the body read that runs *inside* the request budget.
+#: tier-limit-keep: 4 공급자 응답 본문 메모리
 MAX_UPSTREAM_RESPONSE_BYTES = 256 * 1024
 
 
