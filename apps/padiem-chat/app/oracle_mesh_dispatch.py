@@ -321,6 +321,15 @@ async def _owner_command_target(
     lane already falls back to the token owner (#6792). The terminal lane needs
     the same fallback, or a valid command grant reads as unverified.
     """
+    # The authenticated owner's explicitly chosen, ACTIVE pairing already
+    # grants execution on that one PC. No deployment map entry or manual edit
+    # is needed for a new member. A foreign/revoked/paused link cannot enter.
+    linked = await _active_owner_link_node(
+        request, user_id=owner_id, device_id=device_id,
+    )
+    if linked is not None:
+        return {"account_ref": owner_id, "device_id": linked, "node_ref": linked,
+                "command_exec": True}
     target: dict[str, Any] | None = None
     tried: set[str] = set()
     for ref in (account_ref, owner_id):

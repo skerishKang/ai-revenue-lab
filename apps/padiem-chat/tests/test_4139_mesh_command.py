@@ -799,20 +799,28 @@ def test_command_intent_falls_back_to_the_verified_owner_and_pins_the_active_lin
 
 def test_command_intent_keeps_requiring_the_map_command_grant(monkeypatch):
     setup_auth(monkeypatch)
-    state = _state_with(_owner_keyed_map(command_exec=False), pairing=Links([
-        {"mesh_node_id": NODE, "state": "active"},
-    ]))
+    state = _state_with(_owner_keyed_map(command_exec=False), pairing=Links([]))
     status, body, _ = _dispatch_to(state, NODE)
     assert status == 403
     assert body["error"]["code"] == "oracle_mesh_command_unverified"
     assert state.history_store.rows == {}
 
 
-def test_command_intent_refuses_when_the_map_pins_another_pc(monkeypatch):
+def test_command_intent_runs_on_a_new_members_active_pair_without_a_map_grant(monkeypatch):
     setup_auth(monkeypatch)
-    state = _state_with(_owner_keyed_map(device_id=DEVICE), pairing=Links([
+    state = _state_with(_owner_keyed_map(command_exec=False), pairing=Links([
         {"mesh_node_id": NODE, "state": "active"},
     ]))
+    status, body, _ = _dispatch_to(state, NODE)
+    assert status == 200, body
+    row = state.history_store.rows[body["dispatch"]["dispatch_id"]]
+    assert row["device_id"] == NODE
+    assert row["node_ref"] == NODE
+
+
+def test_command_intent_refuses_when_the_map_pins_another_pc(monkeypatch):
+    setup_auth(monkeypatch)
+    state = _state_with(_owner_keyed_map(device_id=DEVICE), pairing=Links([]))
     status, body, _ = _dispatch_to(state, NODE)
     assert status == 403
     assert body["error"]["code"] == "oracle_mesh_command_unverified"
