@@ -108,6 +108,42 @@ describe("React clone workspace views", () => {
     expect(calls.some((call) => String(call[0]).includes("/api/project-files"))).toBe(true);
   });
 
+  it("follows the server cursor without a client-wide file count cap", async () => {
+    const baseFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (!url.includes("/api/project-files")) return baseFetch(input, init);
+      const params = new URL(url, "https://local.test").searchParams;
+      expect(params.has("limit")).toBe(false);
+      const cursor = params.get("cursor");
+      const first = cursor === null;
+      expect(first || cursor === "next_page").toBe(true);
+      return Promise.resolve(
+        new Response(JSON.stringify({
+          files: first
+            ? [{ id: "first", name: "첫 페이지.txt", project_id: "p" }]
+            : [{ id: "second", name: "다음 페이지.txt", project_id: "p" }],
+          has_more: first,
+          next_cursor: first ? "next_page" : null,
+        }), { status: 200, headers: { "content-type": "application/json" } }),
+      );
+    }) as typeof fetch;
+    const user = userEvent.setup();
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByText("실제 API 연결")).toBeInTheDocument();
+    });
+    await user.click(document.getElementById("filesNavButton") as HTMLElement);
+    await waitFor(() => {
+      expect(screen.getByText("첫 페이지.txt")).toBeInTheDocument();
+      expect(screen.getByText("다음 페이지.txt")).toBeInTheDocument();
+    });
+    const fileCalls = vi.mocked(globalThis.fetch).mock.calls.filter(
+      ([url]) => String(url).includes("/api/project-files"),
+    );
+    expect(fileCalls).toHaveLength(2);
+  });
+
   it("renders the automation rules and creates one through the product's route", async () => {
     const user = userEvent.setup();
     render(<App />);

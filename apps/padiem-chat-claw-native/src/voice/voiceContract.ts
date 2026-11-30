@@ -56,7 +56,7 @@ export function isAuthoritative(event: TranscriptEvent): boolean {
   return event.kind === 'final' && event.text.trim().length > 0;
 }
 
-const MAX_SESSION_ID = 96;
+const MAX_SESSION_ID = 96; // # tier-limit-keep: 3 STT 서버 session_id 계약
 const SAFE_ID_CHARS = /^[A-Za-z0-9._:-]+$/;
 
 /** Deterministic utterance identity: `session:generation:turn`. */
@@ -273,8 +273,8 @@ export function resolveRecognitionLanguage(
 }
 
 /** The shared contract's audio ceiling. */
-export const MAX_AUDIO_BYTES = 3 * 1024 * 1024;
-export const MAX_REQUEST_BYTES = 5 * 1024 * 1024;
+export const MAX_AUDIO_BYTES = 3 * 1024 * 1024; // # tier-limit-keep: 3 STT 서버의 3 MiB 디코딩 계약
+export const MAX_REQUEST_BYTES = 5 * 1024 * 1024; // # tier-limit-keep: 3 STT JSON 수신 5 MiB 계약
 
 /** Voice conversation modes exposed by the app. */
 export type VoiceMode = 'M1' | 'M2' | 'M3' | 'M4';
