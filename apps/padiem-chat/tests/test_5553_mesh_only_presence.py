@@ -220,3 +220,35 @@ def test_panel_reuses_verified_mesh_directory_when_broker_is_absent(monkeypatch)
     assert calls == [{"uid": "owner", "workspace_id": "ws"}]
     payload["selectedDeviceId"] = "different-device"
     assert json.loads(asyncio.run(panel.claw_local_access(request)).body)["available"] is False
+
+
+@pytest.mark.parametrize("generation,expected_usable", [(None, True), (3, True)])
+def test_directory_shows_a_connected_pc_online_for_either_receipt_source(monkeypatch, generation, expected_usable):
+    """#9124: a Broker-backed receipt that is fresh and connected is online in the directory too."""
+    ids = ["pc@mesh+1", "pc@mesh+2"]
+    rows = [{"account_ref": "acct_5553", "device_id": device, "node_ref": device,
+             "root_ref": "root", "path_relative": "verify.txt", "file_path": "C:/verify.txt", "command_exec": True}
+            for device in ids]
+    source = OracleMeshReturnSource(rows, "synthetic-secret-5553-only", mode=EXECUTION_MODE_MESH)
+    store = D1MeshDevicePresenceStore(D1())
+    asyncio.run(_seed_presence(store, ids, generation))
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(
+        oracle_mesh_return_source=source, mesh_device_presence_store=store)))
+
+    async def scope(*args, **kwargs):
+        return PcConnectorScope(status="ready", account_ref="acct_5553", workspace_ref="ws", session_id="session")
+    monkeypatch.setattr(directory, "resolve_pc_connector_scope", scope)
+    payload = json.loads(asyncio.run(directory._read_device_directory(request, uid="owner", workspace_id="ws")).body)
+    assert [d["deviceId"] for d in payload["devices"]] == ids
+    assert all(d["state"] == "CONNECTED" and d["usable"] is expected_usable for d in payload["devices"])
+    # Access keeps the strict Mesh-only rule for the same receipts.
+    stored = asyncio.run(store.load(ids[0]))
+    assert (stored["source"] == "broker") is (generation is not None)
+    assert mesh_presence_online(stored, device_id=ids[0], now=datetime.now(timezone.utc)) is (generation is None)
+
+
+async def _seed_presence(store, ids, generation):
+    for device in ids:
+        await store.upsert(device_id=device, connected=True,
+                           received_at=datetime.now(timezone.utc), credential_generation=generation,
+                           source="mesh" if generation is None else "broker")
