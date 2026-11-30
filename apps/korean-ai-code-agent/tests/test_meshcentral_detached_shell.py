@@ -187,6 +187,23 @@ def test_stop_confirms_that_the_detached_task_ended(run_job):
     assert status()[0] == b"PADIEM_DETACHED:stopped"
 
 
+@requires_powershell
+def test_status_distinguishes_a_missing_receipt_from_an_unreadable_one(tmp_path, monkeypatch):
+    profile = "[Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)"
+    monkeypatch.setattr(detached, "_FILES", detached._FILES.replace(profile, _literal(tmp_path)))
+    job = "dsp_" + "f" * 32
+
+    def status(*, stop=False):
+        return _ps(_wrap(detached.detached_status_script(job, stop=stop)))[2].strip()
+
+    assert status() == b"PADIEM_DETACHED:missing"
+    job_dir = tmp_path / ("Padiem-Shell-" + job)
+    job_dir.mkdir()
+    (job_dir / "process.json").write_text("{broken", encoding="utf-8")
+    assert status() == b"PADIEM_DETACHED:unknown"
+    assert status(stop=True) == b"PADIEM_DETACHED:unknown"
+
+
 def test_the_answer_names_no_work_file_path_and_keeps_the_error_text():
     job = "dsp_" + "e" * 32
     # The console wraps long lines at arbitrary places: inside the folder name, inside the
@@ -257,7 +274,7 @@ def test_stop_ends_the_worker_process_itself(run_job, tmp_path):
 
 
 def test_monitor_recovers_a_lost_launch_reply_using_the_same_job(monkeypatch):
-    monkeypatch.setattr(detached, "time", SimpleNamespace(sleep=lambda _: None))
+    monkeypatch.setattr(detached, "time", SimpleNamespace(monotonic=lambda: 0, sleep=lambda _: None))
     dispatch = "dsp_" + "a" * 32
     nonce = "b" * 32
     tag = detached.detached_envelope_tag(dispatch, nonce)
@@ -271,7 +288,12 @@ def test_monitor_recovers_a_lost_launch_reply_using_the_same_job(monkeypatch):
     lock = threading.Lock()
 
     def exchange(**options):
-        assert lock.locked() and options["timeout_seconds"] is None
+        assert lock.locked()
+        if options.get("deliver_as_file"):
+            assert options["timeout_seconds"] is None
+        else:
+            assert options["timeout_seconds"] == detached.STATUS_EXCHANGE_TIMEOUT_SECONDS
+            assert options["reap_idle_on_timeout"] is False
         events.append("launch" if options.get("deliver_as_file") else "probe")
         return next(replies)
 
@@ -287,3 +309,108 @@ def test_monitor_recovers_a_lost_launch_reply_using_the_same_job(monkeypatch):
     )
     assert events == ["launch", "probe", "released", "probe"]
     assert (result.termination, result.exit_code, result.output) == ("exited", 7, b"finished")
+
+
+@pytest.mark.parametrize("request_stop", [False, True])
+def test_unanswered_exchanges_release_the_console_and_end_without_relaunch(monkeypatch, request_stop):
+    lock = threading.Lock()
+    acknowledged = []
+    launch_seen = threading.Event()
+    status_entered = threading.Event()
+    permit_timeout = threading.Event()
+    beside_it = threading.Event()
+    now = 1_000
+    deadline = now + 5 * 60
+
+    def exchange(*, timeout_seconds, command, **options):
+        nonlocal deadline, now
+        assert lock.locked()
+        if options.get("deliver_as_file"):
+            assert timeout_seconds is None
+            assert not launch_seen.is_set(), "the shell may only be launched once"
+            launch_seen.set()
+            return MeshCentralCommandOutcome("no_exit_code", None, b"PADIEM_DETACHED:started\r\n")
+        assert timeout_seconds == 12
+        assert options["reap_idle_on_timeout"] is False
+        assert ("taskkill.exe" in command) is request_stop
+        assert now < deadline, "the monitor polled after five minutes without a valid reply"
+        if not status_entered.is_set():
+            status_entered.set()
+            assert permit_timeout.wait(2), "test did not allow the simulated exchange to finish"
+            if not request_stop:
+                now += timeout_seconds - 1
+                deadline = now + 5 * 60
+                return MeshCentralCommandOutcome("no_exit_code", None, b"PADIEM_DETACHED:running\r\n")
+        if not request_stop and now + timeout_seconds >= deadline:
+            now = deadline
+            return MeshCentralCommandOutcome("no_exit_code", None, b"PADIEM_DETACHED:unknown\r\n")
+        now += timeout_seconds
+        return MeshCentralCommandOutcome("timed_out", None, b"")
+
+    def next_command():
+        if status_entered.wait(3):
+            permit_timeout.set()
+            if lock.acquire(timeout=3):
+                try:
+                    beside_it.set()
+                finally:
+                    lock.release()
+
+    def between_polls(seconds):
+        nonlocal now
+        assert beside_it.wait(3), "the next PC command must take the console before polling again"
+        now += seconds
+
+    monkeypatch.setattr(detached, "time", SimpleNamespace(monotonic=lambda: now, sleep=between_polls))
+    next_thread = threading.Thread(target=next_command, daemon=True)
+    next_thread.start()
+    try:
+        result = detached.run_detached_shell(
+            SimpleNamespace(run_command=exchange), node_ref="fixture", dispatch_id="dsp_" + "a" * 32,
+            nonce="b" * 32, command="Write-Output fixture", console_lock=lock,
+            on_started=lambda: acknowledged.append(True) or True,
+            cancel_probe=lambda: launch_seen.is_set() and request_stop, phase_observer=lambda _: None,
+        )
+        assert result == MeshCentralCommandOutcome("no_reply", None, b"")
+        assert deadline <= now < deadline + 12
+        assert acknowledged == [True]
+        assert not lock.locked()
+    finally:
+        permit_timeout.set()
+        next_thread.join(timeout=4)
+
+
+def test_running_restarts_the_five_minute_window_and_a_final_reply_is_delivered(monkeypatch):
+    now = 1_000
+
+    def sleep(seconds):
+        nonlocal now
+        now += seconds
+
+    monkeypatch.setattr(detached, "time", SimpleNamespace(monotonic=lambda: now, sleep=sleep))
+    dispatch, nonce = "dsp_" + "a" * 32, "b" * 32
+    tag = detached.detached_envelope_tag(dispatch, nonce)
+    envelope = b"PADIEM_B64=" + tag.encode("ascii") + b":ZmluaXNoZWQ=\r\n__PADIEM_EXIT__7\r\n"
+    miss = MeshCentralCommandOutcome("timed_out", None, b"")
+    replies = iter((
+        MeshCentralCommandOutcome("no_exit_code", None, b"PADIEM_DETACHED:started\r\n"),
+        *([miss] * 20),
+        MeshCentralCommandOutcome("no_exit_code", None, b"PADIEM_DETACHED:running\r\n"),
+        *([miss] * 20),
+        MeshCentralCommandOutcome("no_exit_code", None, b"PADIEM_DETACHED:finished\r\n" + envelope),
+    ))
+
+    def exchange(*, timeout_seconds, **_):
+        nonlocal now
+        reply = next(replies)
+        if reply is miss:
+            now += timeout_seconds
+        return reply
+
+    outcome = detached.run_detached_shell(
+        SimpleNamespace(run_command=exchange), node_ref="fixture",
+        dispatch_id=dispatch, nonce=nonce, command="Write-Output fixture", console_lock=threading.Lock(),
+        on_started=lambda: True, cancel_probe=lambda: False, phase_observer=lambda _: None,
+    )
+    assert now - 1_000 > 5 * 60
+    assert (outcome.termination, outcome.exit_code, outcome.output) == ("exited", 7, b"finished")
