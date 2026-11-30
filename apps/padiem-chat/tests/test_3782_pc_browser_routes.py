@@ -387,3 +387,29 @@ def test_app_factory_mounts_browser_with_existing_owner_mesh_composition(lane, m
         response = signed(client, dispatch())
         assert response.status_code == 200, response.text
         assert client.get("/api/claw/connector/browser-captures/dsp_" + "1" * 32).status_code == 401
+
+@pytest.mark.parametrize("failure,code", [
+    ("missing", "browser_original_missing"),
+    ("hash", "browser_original_hash_mismatch"),
+    ("json", "browser_original_json_invalid"),
+])
+def test_browser_original_failure_reports_exact_stage(lane, failure, code):
+    client, state = lane
+    opened = signed(client, dispatch())
+    assert opened.status_code == 200, opened.text
+    query = finish(state, opened, {
+        "state": "opened", "url": "https://example.com/", "title": "Example Domain",
+    })
+    dispatch_id = query["dispatch_id"]
+    if failure == "missing":
+        del state.history_store.originals[dispatch_id]
+    elif failure == "hash":
+        state.history_store.rows[dispatch_id]["result_sha256"] = "0" * 64
+    else:
+        invalid = b"not-json"
+        state.history_store.originals[dispatch_id] = invalid
+        state.history_store.rows[dispatch_id]["result_sha256"] = hashlib.sha256(invalid).hexdigest()
+    response = signed(client, query)
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == code
+    assert len(state.history_store.rows) == 1
