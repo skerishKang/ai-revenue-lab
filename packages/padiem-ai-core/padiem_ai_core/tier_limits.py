@@ -62,6 +62,7 @@ class TierLimits:
     chat_search_results: int | None
     chat_search_scan_rows: int | None
     chat_recent_runs: int | None
+    claw_handoff_trusted_request_chars: int | None
     document_jobs_page: int | None
     excel_review_sheets: int | None
     excel_goal_chars: int | None
@@ -131,6 +132,7 @@ MEMBER_LIMITS = TierLimits(
     chat_search_results=20,
     chat_search_scan_rows=2000,
     chat_recent_runs=30,
+    claw_handoff_trusted_request_chars=32_000,
     document_jobs_page=50,
     excel_review_sheets=12,
     excel_goal_chars=500,
@@ -192,6 +194,7 @@ ADMIN_LIMITS = TierLimits(
     chat_search_results=None,
     chat_search_scan_rows=None,
     chat_recent_runs=None,
+    claw_handoff_trusted_request_chars=None,
     document_jobs_page=None,
     excel_review_sheets=None,
     excel_goal_chars=None,
