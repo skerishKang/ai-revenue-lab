@@ -10,8 +10,8 @@ from app.participant_repository import RepositoryTransactionError, _now_utc_iso
 if TYPE_CHECKING:
     from app.db_runtime import RuntimeConnection
 
-MAX_CLAIM_ATTEMPTS = 3
-DEFAULT_LEASE_SECONDS = 600
+MAX_CLAIM_ATTEMPTS = 3  # tier-limit-keep: 2 avoid unlimited ownership race retries
+DEFAULT_LEASE_SECONDS = 600  # tier-limit-keep: 2 durable request lease and reclaim
 
 
 class GenerationRequestError(Exception):
