@@ -10,12 +10,12 @@ ROOT = os.path.abspath(SPECPATH)
 SYSTEM_BUILD = os.environ.get("PADIEM_BUILD_SYSTEM_HELPER") == "1"
 NAME = "padiem-system-helper" if SYSTEM_BUILD else "padiem-user-helper"
 ENTRY = "claw_connect/helper_system_runner.py" if SYSTEM_BUILD else "user_helper_entry.py"
-PATHS = [ROOT]
+PATHS = [
+    ROOT,
+    os.path.join(ROOT, "..", "..", "packages", "padiem-ai-core"),
+]
 if SYSTEM_BUILD:
-    PATHS.extend([
-        os.path.join(ROOT, "..", "korean-ai-code-agent", "src"),
-        os.path.join(ROOT, "..", "..", "packages", "padiem-ai-core"),
-    ])
+    PATHS.append(os.path.join(ROOT, "..", "korean-ai-code-agent", "src"))
 
 a = Analysis(
     [os.path.join(ROOT, ENTRY)],

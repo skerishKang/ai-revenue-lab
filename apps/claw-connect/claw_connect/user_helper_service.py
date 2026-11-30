@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import base64
 import ctypes
+import hashlib
 import json
 import logging
 import os
@@ -848,14 +849,22 @@ def _serve_streaming(connection: Connection | None, request, *, attachment=None,
     return "served" if writer.send(final) and not cancelled else "refused"
 
 
+def _production_admission(device_id: str):
+    program_data = os.environ.get("ProgramData")
+    if os.name != "nt" or not program_data:
+        return None
+    directory = (Path(program_data) / "Padiem" / "user-helper-jobs"
+                 / hashlib.sha256(device_id.encode("utf-8")).hexdigest())
+    return UserCommandAdmission(directory, owner=device_id)
+
+
 def serve_pipe(*, device_id: str, secret: bytes, listener: Listener | None = None,
                runner: Runner = run_process, max_requests: int | None = None,
                should_stop: Callable[[], bool] | None = None,
                sessions: SessionManager | None = None,
                peer_verifier: Callable[[Connection], str | None] | None = None,
                update_requested: Callable[[], bool] | None = None,
-               announce_ready: Callable[[], None] | None = None,
-               admission_directory: str | os.PathLike[str] | None = None) -> ServeStats:
+               announce_ready: Callable[[], None] | None = None) -> ServeStats:
     """Accept and serve requests until stopped.
 
     ``max_requests`` and ``should_stop`` exist so a test can run the real loop
@@ -877,8 +886,7 @@ def serve_pipe(*, device_id: str, secret: bytes, listener: Listener | None = Non
     own_sessions = sessions is None
     session_manager = sessions if sessions is not None else SessionManager()
     guard = ReplayGuard()
-    admission = (UserCommandAdmission(admission_directory, owner=device_id)
-                 if admission_directory is not None else None)
+    admission = _production_admission(device_id) if listener is None else None
     attachments = CommandAttachments(admission=admission)
     stats = ServeStats()
     command_lock = threading.Lock()
@@ -982,10 +990,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-requests", type=int, default=None)
     args = parser.parse_args(argv)
     try:
-        secret_path = args.secret_file or os.environ.get("PADIEM_USER_HELPER_SECRET_FILE", "")
-        secret = load_secret(secret_path)
-        admission_directory = (str(Path(secret_path).resolve().parent / "user-helper-jobs")
-                               if secret_path else None)
+        secret = load_secret(args.secret_file)
         from .user_helper_update_signal import announce_ready, update_requested
         from .user_helper_update_notice import windows_notice
 
@@ -1000,8 +1005,7 @@ def main(argv: list[str] | None = None) -> int:
 
         stats = serve_pipe(device_id=args.device_id, secret=secret,
                            max_requests=args.max_requests, update_requested=update_requested,
-                           announce_ready=ready_and_notice,
-                           admission_directory=admission_directory)
+                           announce_ready=ready_and_notice)
     except UserHelperError as refused:
         detail = f" {refused.detail}" if refused.detail else ""
         print(f"refused:{refused.code}{detail}", file=sys.stderr)
