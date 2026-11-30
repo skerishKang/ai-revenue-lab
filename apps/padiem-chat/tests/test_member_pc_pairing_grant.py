@@ -100,3 +100,77 @@ def test_execution_readiness_uses_same_grant_as_dispatch(scope):
         owner_ref=_OWNER, device_id=_PC, context=context,
     ))
     assert result == (False, "device_offline")
+
+
+def test_member_pairing_precedes_missing_owner_scope(monkeypatch):
+    async def missing_subject(*_args, **_kwargs):
+        raise RuntimeError("subject_unavailable")
+
+    monkeypatch.setattr(chat_pc_drive, "mode_connector_read", missing_subject)
+    active = {"mesh_node_id": _PC, "state": "active", "user_id": _OWNER}
+    assert _grant(_request(links={_OWNER: [active]})) is True
+
+    # Another account's PC and a revoked row cannot borrow that shortcut.
+    other = {"mesh_node_id": _PC, "state": "active", "user_id": _OTHER}
+    assert _grant(_request(links={_OTHER: [other]})) is False
+    assert _grant(_request(links={_OWNER: [{**active, "state": "revoked"}]})) is False
+    assert _grant(_request(links={_OWNER: [{**active, "user_id": _OTHER}]})) is False
+
+
+@pytest.mark.parametrize("stage,expected", [
+    ("session", "canonical_session_absent"),
+    ("source", "mesh_source_unconfigured"),
+    ("mode", "mesh_mode_unavailable"),
+    ("identity", "identity_authority_unavailable"),
+    ("scope", "owner_scope_resolution_failed"),
+    ("account", "owner_scope_account_unavailable"),
+])
+def test_early_mesh_denials_have_exact_reason(monkeypatch, stage, expected):
+    async def scope(*args, **kwargs):
+        if stage == "scope":
+            raise RuntimeError("subject_unavailable")
+        return {} if stage == "account" else {"account_ref": "tenant-1"}
+
+    monkeypatch.setattr(chat_pc_drive, "mode_connector_read", scope)
+    request = _request(links={})
+    state = request.app.state
+    session = SimpleNamespace(session_id="session-1")
+    if stage == "session":
+        session = None
+    elif stage == "source":
+        state.oracle_mesh_return_source.configured = False
+    elif stage == "mode":
+        state.oracle_mesh_return_source.execution_mode = "disabled"
+    elif stage == "identity":
+        state.control_plane_identity_authority = None
+    denied = []
+    assert asyncio.run(chat_pc_drive._check_mesh_grant(
+        request, session, device_id=_PC, owner_ref=_OWNER,
+        denied_reason=denied,
+    )) is False
+    assert denied == [expected]
+
+
+def test_pinned_offline_precedes_paired_grant(monkeypatch):
+    from app import pc_work_context
+
+    async def offline(*_args, **_kwargs):
+        return False
+
+    monkeypatch.setattr(pc_work_context, "_mesh_presence_online", offline)
+    request = _request(links={_OWNER: [{
+        "mesh_node_id": _PC, "state": "active", "user_id": _OWNER,
+    }]})
+    context = SimpleNamespace(
+        selection_offline=False, selected_confirmed=True, tool_available=True,
+        execution_device_id=_PC,
+    )
+    async def unexpected_grant(*args, **kwargs):
+        raise AssertionError("offline PC must not reach grant")
+
+    result = asyncio.run(chat_pc_drive.pc_execution_readiness(
+        request, SimpleNamespace(session_id="session-1"),
+        owner_ref=_OWNER, device_id=_PC, context=context,
+        grant_check=unexpected_grant,
+    ))
+    assert result == (False, "device_offline")
