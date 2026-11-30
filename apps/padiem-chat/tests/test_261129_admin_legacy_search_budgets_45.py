@@ -33,7 +33,7 @@ def test_grade_table_preserves_member_and_unknown_search_budgets():
     assert ADMIN_LIMITS.legacy_search_max_office_files is None
 
 
-@pytest.mark.parametrize("admin", [True, False, None])
+@pytest.mark.parametrize("admin", [True, False, None, "admin"])
 def test_verified_grade_reaches_legacy_multi_root_command(monkeypatch, admin):
     grade._PC_TOOL_LIMITS_CACHE.clear()
 
@@ -77,6 +77,12 @@ def test_verified_grade_reaches_legacy_multi_root_command(monkeypatch, admin):
         # slice below bounds a console turn only, never the search itself.
         assert "$timeLimit=" not in command
         assert "$maxOffice=" not in command
+        assert "$limit=50" not in command
+        assert "$prefix=[int64]16777216" not in command
+        assert "EnumerateFileSystemInfos().GetEnumerator()" in command
+        assert "if ($scanned -ge 2000)" in command
+        assert "if ($documents -ge 8)" in command
+        assert "next_cursor=$next" in command
         config = _walk_config(command)
         assert (config["mode"], len(config["roots"]), config["slice_ms"]) == (
             "name", 2, PC_WALK_SLICE_MS,
@@ -84,6 +90,9 @@ def test_verified_grade_reaches_legacy_multi_root_command(monkeypatch, admin):
     else:
         assert "$timeLimit=180" in command
         assert "$maxOffice=8" in command
+        assert "$limit=50" in command
+        assert "$scan=2000" in command
+        assert "$prefix=[int64]16777216" in command
 
 
 def test_legacy_parser_count_and_clock_still_reject_invalid_values():
@@ -97,3 +106,58 @@ def test_legacy_parser_count_and_clock_still_reject_invalid_values():
                      ("office_file_limit", "none")):
         with pytest.raises(ValueError):
             pc_search_command(**base, **{key: bad})
+
+
+def test_multi_root_content_search_admin_streams_full_documents_and_resume():
+    from app.oracle_mesh_pc_walk import search_pc_page
+
+    args = {
+        "roots": [{"label": "a", "path": "E:/approved-a"},
+                  {"label": "b", "path": "E:/approved-b"}],
+        "query": "needle", "mode": "content",
+        "owner": "owner-45", "device": "device-45",
+        "legacy_device": "device-45", "request_ref": "ref-45",
+    }
+    admin = search_pc_page(payload={}, limits=ADMIN_LIMITS, **args)
+    assert "$documentCode=" in admin
+    assert "Find-DocumentMatch" in admin
+    assert "$prefix=[int64]16777216" not in admin
+    assert "EnumerateFileSystemInfos().GetEnumerator()" in admin
+    assert "$scanned -ge 2000" in admin
+    assert "$documents -ge 8" in admin
+    assert "next_cursor=$next" in admin
+    assert _walk_config(admin)["page_size"] == 50
+
+    cursor = "walk_" + "a" * 32
+    resumed = search_pc_page(
+        payload={"cursor": cursor, "page_size": 50}, limits=ADMIN_LIMITS, **args
+    )
+    assert _walk_config(resumed)["cursor"] == cursor
+
+    for member_limits in (MEMBER_LIMITS, limits_for_admin(False),
+                          limits_for_admin(None), limits_for_admin("admin")):
+        member = search_pc_page(payload={}, limits=member_limits, **args)
+        assert "$limit=50" in member
+        assert "$scan=2000" in member
+        assert "$maxOffice=8" in member
+        assert "$prefix=[int64]16777216" in member
+        with pytest.raises(ValueError, match="not available"):
+            search_pc_page(payload={"cursor": cursor}, limits=member_limits, **args)
+
+
+def test_deep_listing_uses_admin_cursor_and_retains_member_depth():
+    from app.oracle_mesh_pc_walk import list_pc_page
+
+    args = {"root": "E:/approved-a", "relative": "", "owner": "owner-45",
+            "device": "device-45", "request_ref": "ref-list-45"}
+    admin = list_pc_page(payload={"depth": 4}, limits=ADMIN_LIMITS, **args)
+    assert _walk_config(admin)["depth"] == "4"
+    assert "EnumerateFileSystemInfos().GetEnumerator()" in admin
+    assert "next_cursor=$next" in admin
+    for member_limits in (MEMBER_LIMITS, limits_for_admin(None),
+                          limits_for_admin("admin")):
+        with pytest.raises(ValueError, match="invalid listing page"):
+            list_pc_page(payload={"depth": 4}, limits=member_limits, **args)
+    assert MEMBER_LIMITS.list_max_depth == 3
+    assert MEMBER_LIMITS.list_max_rows == 200
+    assert MEMBER_LIMITS.list_max_offset == 10_000
