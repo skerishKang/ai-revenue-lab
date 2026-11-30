@@ -420,7 +420,10 @@ def validate_tool_arguments(name, arguments, *, user_mode_enabled: bool | None =
     if valid and name.startswith("pc_browser_"):
         try:
             from .claw_pc_browser_command import browser_arguments
-            browser_arguments(name.removeprefix("pc_"), arguments)
+            browser_arguments(
+                name.removeprefix("pc_"),
+                {key: value for key, value in arguments.items() if key != "device"},
+            )
         except (TypeError, ValueError):
             return False
     return valid
