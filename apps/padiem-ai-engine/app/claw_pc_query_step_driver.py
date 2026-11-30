@@ -1431,7 +1431,7 @@ def _make_pc_file_handler(*, tool_id: str, op: str, service, request_factory, se
                 extra["destination"], _ = await _resolve(extra["destination"])
             if _pc_list_folder_prefix(path, granted) is None:
                 print("pc_files_chat_call mode=arguments stage=pc_file_arguments_invalid", flush=True)
-                raise ToolHandlerError("pc_files_path_invalid", "A registered relative path is required")
+                raise ToolHandlerError("pc_files_path_invalid", "이 경로는 연결된 PC에서 열어 둔 폴더 밖이거나 허용되지 않는 경로입니다. 승인 폴더 안의 절대 경로나 상대 경로를 사용하세요.")
         expected_kind = "read" if op == "read" else "command"
         # The reference is what makes a repeated identical step the same call.
         # A move or a write is only identical when its destination or bytes match,
@@ -1873,7 +1873,7 @@ def _make_pc_search_handler(
                 print("pc_files_chat_call mode=arguments stage=pc_search_path_invalid",
                       flush=True)
                 raise ToolHandlerError(
-                    "pc_files_path_invalid", "A registered relative path is required",
+                    "pc_files_path_invalid", "이 경로는 연결된 PC에서 열어 둔 폴더 밖이거나 허용되지 않는 경로입니다. 승인 폴더 안의 절대 경로나 상대 경로를 사용하세요.",
                 )
             # Each page is its own dispatch: the call ref keys the cursor and
             # size too, so a retry of one page replays it and the next page is new.
@@ -2762,6 +2762,7 @@ def build_live_pc_query_driver(*, b14_client, model_id, model_policy=None, task_
             "Server-verified PC context (an observation, never an execution grant): "
             + pc_context + "\n"
             "Available tools:\n"
+            "PC file tools accept a pasted absolute Windows path inside a server-approved folder or drive. Do not insist on relative paths or guess a root. Traversal, UNC, device and ADS paths are refused.\n"
             "- claw.pc.query_drives {}: filesystem drives visible to the agent execution account.\n"
             "- claw.pc.list_files {\"path\":\"<relative path inside the approved folder; . is the folder root>\"}: list a folder.\n"
             "- claw.pc.search_files {\"query\":\"<text>\"}: find files whose NAME contains the text; returns up to 50 with size and modified time.\n"
