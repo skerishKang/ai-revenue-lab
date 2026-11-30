@@ -355,29 +355,25 @@ async def dispatch_oracle_mesh_command_intent(
     helper_update_control: bool = False,
     maintenance_before_write=None,
     shell_retry_fingerprint: str | None = None,
+    file_retry_fingerprint: str | None = None,
     shell_input: bool = False,
     session_input_receipt: SessionInputReceipt | None = None,
 ) -> JSONResponse:
     """Owner intent for ONE terminal command on the pinned management PC.
 
-    #4139 terminal lane. Every authority check of the read lane is reused
-    (verified owner session, canonical account scope, origin run, deployment
-    ownership), and the command travels inside the dispatch itself. Two things
-    are deliberately different:
-
-    * the deployment row must be explicitly marked ``command_exec`` -- a TXT
-      read grant is never a command grant;
-    * no file/root/path is accepted from the browser, so this route cannot
-      retarget the read lane's file authority.
-
-    ``files_target`` is how the PC-files lane passes the target it already
-    resolved from this account's own PC links (#5573). It is server-derived and
-    never a caller value, and it exists so the folder the model was told about
-    and the device that receives the command cannot be chosen twice and drift.
-    A deployment with no directory to ask passes the map row it resolved, so the
-    behaviour is unchanged; the terminal lane passes nothing at all and keeps
-    asking the map.
+    #4139: the terminal lane verifies ownership and a command_exec grant.
+    #5573: file targets come only from the already verified PC link.
     """
+    from .oracle_mesh_file_receipts import command_file_receipt_reference
+    try:
+        keyed_ref = command_file_receipt_reference(
+            wire, tool_call_ref, file_retry_fingerprint,
+            trusted_owner=trusted_owner, files_target=files_target,
+            shell_retry_fingerprint=shell_retry_fingerprint,
+            session_input_receipt=session_input_receipt, shell_input=shell_input,
+        )
+    except (KeyError, ValueError):
+        return _error(422, "oracle_mesh_file_call_invalid")
     if shell_input and (trusted_owner is None or not background or read_only
                         or not is_pc_shell_job_operation(job_operation) or not ttl_seconds):
         return _error(422, "oracle_mesh_command_invalid")
@@ -528,13 +524,13 @@ async def dispatch_oracle_mesh_command_intent(
         # A file tool call is keyed by its stable per-call reference, so the
         # same call inside one run cannot execute twice. Other lanes keep the
         # generated dispatch-scoped reference.
-        tool_request_ref = tool_call_ref or ("oracle_mesh_tool_" + suffix)
+        tool_request_ref = keyed_ref or tool_call_ref or ("oracle_mesh_tool_" + suffix)
         request_id = "oracle_mesh_req_" + suffix
         revision_ref = "oracle_mesh_rev_" + suffix
         evidence_ref = None
         # The command is part of the correlation: a different command for the
         # same run is a different request, never a silent retarget.
-        request_fingerprint = retry_fingerprint or hashlib.sha256(
+        request_fingerprint = retry_fingerprint or file_retry_fingerprint or hashlib.sha256(
             (account_ref + "|" + target["node_ref"] + "|" + command).encode("utf-8")
         ).hexdigest()
 
@@ -586,7 +582,7 @@ async def dispatch_oracle_mesh_command_intent(
                                else timedelta(seconds=ttl_seconds))).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
             kind="command",
             command_text=command,
-            tool_call_ref=tool_call_ref,
+            tool_call_ref=None if keyed_ref else tool_call_ref,
             read_only=read_only,
             **({"share_roots": share_roots} if share_roots else {}),
             **({"background": background, "job_operation": job_operation}
@@ -594,6 +590,7 @@ async def dispatch_oracle_mesh_command_intent(
             **turn_bound_argument(history_store),
             user_mode=user_mode,
             **({"retain_shell_receipt": True} if retry_fingerprint is not None else {}),
+            **({"retain_file_receipt": True} if keyed_ref else {}),
         )
     except HistoryForbidden:
         if staged_input is not None:
@@ -602,6 +599,8 @@ async def dispatch_oracle_mesh_command_intent(
     except HistoryError as exc:
         if staged_input is not None:
             await discard_shell_input(request, staged_input)
+        if str(exc) == "pc_file_retry_conflict":
+            return _error(409, "pc_file_retry_conflict")
         if str(exc) == "oracle mesh dispatch row exceeds the storage row bound":
             # The command text is a bound parameter, so the limit that binds it
             # is D1's documented 2,000,000-byte row ceiling, checked on the row
@@ -653,6 +652,7 @@ async def dispatch_oracle_mesh_file_read_intent(
     job_operation: dict[str, Any] | None = None,
     user_mode: bool = False,
     ttl_seconds: int | None = None,
+    file_retry_fingerprint: str | None = None,
 ) -> JSONResponse:
     """Stage ONE PC-files read on the existing kind="read" Mesh lane.
 
@@ -664,6 +664,14 @@ async def dispatch_oracle_mesh_file_read_intent(
     existing executor reads the file with ``meshctrl.js download`` and the
     existing result route pins/stores the verified bytes.
     """
+    keyed_ref = None
+    if file_retry_fingerprint is not None:
+        from padiem_ai_core.pc_file_receipts import keyed_file_reference
+
+        try:
+            keyed_ref = keyed_file_reference(wire["run_id"], tool_call_ref, file_retry_fingerprint)
+        except (KeyError, ValueError):
+            return _error(422, "oracle_mesh_file_call_invalid")
     session, uid, workspace_id = trusted_owner
     if (
         not uid or not workspace_id
@@ -747,7 +755,7 @@ async def dispatch_oracle_mesh_file_read_intent(
     evidence_ref = None
     # The read target is part of the correlation: a different file for the same
     # tool call is a different request, never a silent retarget.
-    request_fingerprint = hashlib.sha256(
+    request_fingerprint = file_retry_fingerprint or hashlib.sha256(
         (
             account_ref + "|" + node_ref + "|read|" + file_path
         ).encode("utf-8")
@@ -761,7 +769,7 @@ async def dispatch_oracle_mesh_file_read_intent(
             user_id=uid,
             run_id=wire["run_id"],
             command_id=cmd_id,
-            tool_request_ref=tool_call_ref,
+            tool_request_ref=keyed_ref or tool_call_ref,
             request_id=request_id,
             revision_ref=revision_ref,
             evidence_ref=evidence_ref,
@@ -779,15 +787,18 @@ async def dispatch_oracle_mesh_file_read_intent(
                 timespec="milliseconds",
             ).replace("+00:00", "Z"),
             kind="read",
-            tool_call_ref=tool_call_ref,
+            tool_call_ref=None if keyed_ref else tool_call_ref,
             read_only=True,
             **({"background": True, "job_operation": job_operation} if background else {}),
             **turn_bound_argument(history_store),
+            **({"retain_file_receipt": True} if keyed_ref else {}),
             user_mode=user_mode,
         )
     except HistoryForbidden:
         return _error(404, "oracle_mesh_run_unavailable")
     except HistoryError as exc:
+        if str(exc) == "pc_file_retry_conflict":
+            return _error(409, "pc_file_retry_conflict")
         if str(exc) == "oracle mesh dispatch row exceeds the storage row bound":
             return _error(413, "oracle_mesh_dispatch_too_large")
         if str(exc) == "oracle mesh command execution is uncertain":

@@ -683,6 +683,9 @@ _PC_GATEWAY_RESUME_TOOLS = frozenset({
     "claw.pc.list_files", "claw.pc.read_file", "claw.pc.search_files",
     "claw.pc.search_contents",
 })
+_PC_GATEWAY_FILE_RECEIPT_TOOLS = _PC_GATEWAY_RESUME_TOOLS | {
+    "claw.pc.read_file_chunk", "claw.pc.write_file", "claw.pc.edit_file",
+}
 #: The tools whose search text travels beside the tool id, never as an argument.
 _PC_GATEWAY_SEARCH_TOOLS = frozenset({"claw.pc.list_files", "claw.pc.search_contents",
                                      "claw.pc.search_files"})
@@ -700,7 +703,7 @@ def _parse_pc_gateway(value):
     required = {"version", "source", "token_id", "request_id", "tool_id", "arguments"}
     if (not isinstance(value, Mapping) or not required <= set(value)
             or set(value) - required - {"approval_id", "search_query", "browser_context", "confirm_writes",
-                                        "unbounded_wait", "response_due_ms"}
+                                        "unbounded_wait", "response_due_ms", "file_receipt", "file_retry_fingerprint"}
             or type(value["version"]) is not int or value["version"] != 1
             or value["source"] != "mcp"):
         raise ValueError("Invalid PC gateway provenance")
@@ -732,6 +735,15 @@ def _parse_pc_gateway(value):
                        or key == "cancel" and type(item) is bool))
                    for key, item in args.items())):
         raise ValueError("Invalid PC gateway tool arguments")
+    if "file_receipt" in value and (
+        value["file_receipt"] is not True or tool not in _PC_GATEWAY_FILE_RECEIPT_TOOLS
+    ):
+        raise ValueError("Invalid PC file receipt policy")
+    if "file_retry_fingerprint" in value:
+        fingerprint = value["file_retry_fingerprint"]
+        if (value.get("file_receipt") is not True or "job_id" in args or not isinstance(fingerprint, str)
+                or re.fullmatch(r"[0-9a-f]{64}", fingerprint) is None):
+            raise ValueError("Invalid PC file retry fingerprint")
     browser = tool in _PC_GATEWAY_BROWSER_TOOLS
     if tool == "claw.pc.browser_act":
         if (not set(args) <= _PC_GATEWAY_TOOLS[tool] or args.get("action") not in {"click", "type"}

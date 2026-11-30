@@ -371,6 +371,17 @@ def _pc_files_running(dispatch_id: str, path: str, tool_id: str,
         "_job_receipt": dispatch_id,
         **({"wait": wait} if isinstance(wait, dict) else {}),
     }
+
+
+def _file_receipt_mode() -> bool:
+    state = PC_QUERY_RUN_SCOPE.get()
+    return isinstance(state, dict) and state.get("file_receipt") is True
+
+
+def _pc_files_queued(dispatch_id: str, tool_id: str) -> dict[str, Any]:
+    return {"status": "queued", "job_id": dispatch_id,
+            "resume": {"tool": tool_id, "argument": "job_id", "job_id": dispatch_id},
+            "answer": "PC 작업을 접수했습니다. 같은 도구에 job_id를 넣어 결과를 읽으세요."}
 #: One whole drive, in any spelling the model repeats back: `C:`, `C:\`, `C:/Users`.
 #: It became a granted root shape when the Owner made a connected PC work over its
 #: local drives by default (#5573).
@@ -475,12 +486,14 @@ async def _signed_files_call(*, service, request_factory, secret, owner, payload
         body_data["device_id"] = device_id
     body_data.update(payload)
     state = PC_QUERY_RUN_SCOPE.get()
-    if mode == "dispatch" and isinstance(state, dict) and "unbounded_wait" in state:
+    if mode == "dispatch" and isinstance(state, dict) and ("unbounded_wait" in state or _file_receipt_mode()):
         from padiem_ai_core.pc_action_verification import FILE_MUTATION_OPERATIONS
         op = payload.get("op")
-        if op in {"list", "search"} or (state.get("unbounded_wait") is True
+        if op in {"list", "search"} or ((state.get("unbounded_wait") is True or _file_receipt_mode())
                                        and (op in FILE_MUTATION_OPERATIONS or op == "read_chunk")):
             body_data["mcp_job_result"] = True
+        if _file_receipt_mode() and state.get("file_retry_fingerprint") is not None:
+            body_data["file_retry_fingerprint"] = state["file_retry_fingerprint"]
         if payload.get("op") == "list" and isinstance(state.get("mcp_search_query"), str):
             body_data["mcp_search_query"] = state["mcp_search_query"]
     body = json.dumps(body_data, sort_keys=True, separators=(",", ":")).encode()
@@ -1486,6 +1499,8 @@ def _make_pc_file_handler(*, tool_id: str, op: str, service, request_factory, se
         emit_progress = _pc_progress_emitter(owner, dispatch_id, expected_kind)
         _PC_CALL_PROGRESS.set(emit_progress)
         emit_progress("accepted")
+        if resume_dispatch is None and _file_receipt_mode():
+            return _pc_files_queued(dispatch_id, tool_id)
         import asyncio
 
         async def _final_result():
@@ -1630,6 +1645,8 @@ def _make_pc_file_handler(*, tool_id: str, op: str, service, request_factory, se
                     "pc_files_result_unknown",
                     "PC file result state unknown; do not replay",
                 )
+            if _file_receipt_mode():
+                return _pc_files_running(dispatch_id, path, tool_id)
             if wait_deadline is not None and time.monotonic() >= wait_deadline:
                 return _pc_files_running(dispatch_id, path, tool_id)
 
@@ -1925,6 +1942,8 @@ def _make_pc_search_handler(
         emit_progress = _pc_progress_emitter(owner, dispatch_id, "command")
         _PC_CALL_PROGRESS.set(emit_progress)
         emit_progress("accepted")
+        if resume_dispatch is None and _file_receipt_mode():
+            return _pc_files_queued(dispatch_id, tool_id)
         # #8048: bound the first wait like every other read-only pc_* tool. The
         # search used to poll forever, holding one /api/mcp request for the whole
         # PC command (230 s → connector 502). After the budget, hand the dispatch
@@ -1934,9 +1953,11 @@ def _make_pc_search_handler(
         import asyncio
 
         poll_seconds = 0.5
+        file_receipt = _file_receipt_mode()
         while True:
-            await asyncio.sleep(max(0.0, poll_seconds if wait_deadline is None else min(poll_seconds, wait_deadline - time.monotonic())))
-            poll_seconds = min(poll_seconds * 2, _PC_FILES_POLL_SECONDS_CAP)
+            if not file_receipt:
+                await asyncio.sleep(max(0.0, poll_seconds if wait_deadline is None else min(poll_seconds, wait_deadline - time.monotonic())))
+                poll_seconds = min(poll_seconds * 2, _PC_FILES_POLL_SECONDS_CAP)
             observed = await _signed_files_call(
                 service=service, request_factory=request_factory,
                 secret=secret, owner=owner, mode="command_status",
@@ -2027,6 +2048,8 @@ def _make_pc_search_handler(
                     "pc_files_result_unknown",
                     "PC file result state unknown; do not replay",
                 )
+            if file_receipt:
+                return _pc_files_running(dispatch_id, search_path, tool_id)
             if wait_deadline is not None and time.monotonic() >= wait_deadline:
                 # Each external request gets one wait window, even when resuming.
                 state = PC_QUERY_RUN_SCOPE.get()
@@ -2155,6 +2178,8 @@ def _make_pc_read_chunk_handler(*, service, request_factory, secret):
         emit_progress = _pc_progress_emitter(owner, dispatch_id, "command")
         _PC_CALL_PROGRESS.set(emit_progress)
         emit_progress("accepted")
+        if _file_receipt_mode():
+            return _pc_files_queued(dispatch_id, PC_READ_CHUNK_TOOL_ID)
         import asyncio
 
         while True:
@@ -2457,6 +2482,9 @@ class ActionGuardedPCQueryStepDriver(StructuredPCQueryStepDriver):
             self.scope_state["unbounded_wait"] = self._pc_gateway.value.get("unbounded_wait") is True
             self.scope_state["response_due_ms"] = self._pc_gateway.value.get("response_due_ms")
             self.scope_state["mcp_search_query"] = self._pc_gateway.value.get("search_query")
+            if self._pc_gateway.value.get("file_receipt") is True:
+                self.scope_state["file_receipt"] = True
+                self.scope_state["file_retry_fingerprint"] = self._pc_gateway.value.get("file_retry_fingerprint")
             browser_context = self._pc_gateway.value.get("browser_context")
             if isinstance(browser_context, Mapping):
                 from padiem_ai_core.web_runtime import normalize_public_url
