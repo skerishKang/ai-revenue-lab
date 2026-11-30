@@ -164,7 +164,7 @@ def test_guest_cloud_notice_shows_once_and_stays_onscreen(base_url):
         rect = sheet.bounding_box()
         assert rect and rect["x"] >= 0 and rect["y"] >= 0, rect
         assert rect["x"] + rect["width"] <= 390 and rect["y"] + rect["height"] <= 844, rect
-        page.locator("#authGateSecondary").click()
+        page.locator("#authGateClose").click()
         assert not page.evaluate("document.body.classList.contains('auth-gate-open')")
         page.evaluate("openAuthGate()")
         assert not page.evaluate("document.body.classList.contains('auth-gate-open')"), "notice reappeared after dismissal"

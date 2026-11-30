@@ -224,6 +224,7 @@ PC_REQUEST_SCOPE_TOOLS = {
     "files_search_contents": frozenset({PC_SEARCH_CONTENT_TOOL_ID}),
     "files_chunk": frozenset({PC_READ_CHUNK_TOOL_ID}),
     "files_write": PC_FILE_WRITE_TOOL_IDS,
+    "files_edit": PC_FILE_EDIT_TOOL_IDS,
     "query_drives": frozenset({PC_DRIVES_TOOL_ID}),
     # #3782: one public page opened, read and captured in the dedicated work
     # profile. Opening, reading and capturing are reads; `browser_act` is the
@@ -300,15 +301,26 @@ def pc_file_arguments_acceptable(tool_id: str, arguments: dict[str, Any]) -> boo
         query = arguments.get("query")
         if not isinstance(query, str) or not query.strip() or len(query) > 512:
             return False
-    if tool_id == PC_READ_CHUNK_TOOL_ID:
-        # A range is only a range when both bounds are real numbers, and the
-        # page stays inside the transport limit the standalone tool already has.
-        for name in ("offset", "length"):
-            if name in arguments and (type(arguments[name]) is not int or arguments[name] < 0):
-                return False
-        if "offset" not in arguments:
-            return False
-    return True
+    return tool_id != PC_READ_CHUNK_TOOL_ID or _pc_read_chunk_arguments_acceptable(arguments)
+
+
+def _pc_read_chunk_arguments_acceptable(arguments: Mapping[str, Any]) -> bool:
+    from padiem_ai_core.pc_document_selectors import valid_pdf_selection, valid_xlsx_selection
+
+    keys = set(arguments)
+    if keys == {"path", "start_line", "line_count"}:
+        start_line, line_count = arguments["start_line"], arguments["line_count"]
+        return (type(start_line) is int and 1 <= start_line <= (1 << 40)
+                and type(line_count) is int and 1 <= line_count <= 1000)
+    if keys == {"path", "page", "page_count"}:
+        return valid_pdf_selection(arguments["page"], arguments["page_count"])
+    if keys == {"path", "sheet", "range"}:
+        return valid_xlsx_selection(arguments["sheet"], arguments["range"])
+    if keys in ({"path", "offset"}, {"path", "offset", "length"}):
+        offset, length = arguments["offset"], arguments.get("length", 1)
+        return (type(offset) is int and 0 <= offset <= (1 << 40)
+                and type(length) is int and 1 <= length <= 1_000_000)
+    return False
 
 
 def _pc_path_text(value: Any) -> bool:
@@ -510,18 +522,14 @@ def _pc_file_tool_input_schema() -> dict:
 
 
 def _pc_list_files_tool_input_schema() -> dict:
-    """The listing adds two read-only tuning keys to the shared file shape.
+    """The signed dispatch checks the caller's grade before building a listing."""
+    from padiem_ai_core.pc_walk_arguments import WALK_CURSOR_PATTERN
 
-    #8048: the MCP gateway already admits ``depth`` (1..3) and ``offset``
-    (0..10000), and the driver's list validator and the PC command table
-    implement both. The registered ToolSpec was the one closed table that did
-    not name them, so the runtime refused the call before any PC dispatch.
-    Every value is still re-checked by the driver and the command builder.
-    """
     schema = _pc_file_tool_input_schema()
     properties = dict(schema["properties"])
-    properties["depth"] = {"type": "integer", "minimum": 1, "maximum": 3}
-    properties["offset"] = {"type": "integer", "minimum": 0, "maximum": 10_000}
+    properties["depth"] = {"type": "integer", "minimum": 1}
+    properties["offset"] = {"type": "integer", "minimum": 0}
+    properties["cursor"] = {"type": "string", "pattern": WALK_CURSOR_PATTERN}
     return {**schema, "properties": properties}
 
 
@@ -654,7 +662,7 @@ def pc_search_files_tool_spec() -> ToolSpec:
     return ToolSpec(id=PC_SEARCH_FILES_TOOL_ID,
         title="Search file names on the verified PC",
         description=("Search file names inside the approved scope on the verified "
-                     "owner PC; up to 50 files with size, modified time and whether "
+                      "owner PC; up to 50 files per page with size, modified time and whether "
                      "the file is still only in the cloud"),
         owner="core", side_effect=ToolSideEffect.READ, approval_policy=ApprovalPolicy.NOT_REQUIRED,
         auth_scope=(PC_SEARCH_FILES_SCOPE,),
@@ -668,9 +676,14 @@ def _pc_search_tool_input_schema() -> dict:
     The closed schema has no "one of": the handler and the driver refuse any
     other argument set, so a continuation can carry nothing but ``job_id``.
     """
+    from padiem_ai_core.pc_walk_arguments import SEARCH_CURSOR_PATTERN, SEARCH_PAGE_ROWS
+
     schema = _pc_file_tool_input_schema()
     properties = dict(schema["properties"])
     properties["query"] = {"type": "string", "minLength": 1, "maxLength": 200}
+    properties["cursor"] = {"type": "string", "pattern": SEARCH_CURSOR_PATTERN}
+    properties["page_size"] = {"type": "integer", "minimum": 1, "maximum": SEARCH_PAGE_ROWS}
+    properties["cancel"] = {"type": "boolean"}
     return {**schema, "properties": properties}
 
 
@@ -678,9 +691,9 @@ def pc_search_content_tool_spec() -> ToolSpec:
     return ToolSpec(id=PC_SEARCH_CONTENT_TOOL_ID,
         title="Search text inside files on the verified PC",
         description=("Search the contents of text, markdown, CSV and code files inside "
-                     "the approved scope on the verified owner PC. Office, PDF and HWPX "
-                     "documents are matched by file name only; a cloud-only file is "
-                     "reported but never downloaded"),
+                      "the approved scope on the verified owner PC. Administrator search "
+                      "includes Office, PDF and HWPX content and continues by cursor. "
+                      "Cloud-only files are never downloaded"),
         owner="core", side_effect=ToolSideEffect.READ, approval_policy=ApprovalPolicy.NOT_REQUIRED,
         auth_scope=(PC_SEARCH_CONTENT_SCOPE,),
         input_schema=_pc_search_tool_input_schema(),
@@ -720,6 +733,7 @@ def pc_query_agent_definition(agent_id: str) -> BoundedAgentDefinition:
         output_contract_ref="output:text@1",
         allowed_tool_ids=(PC_DRIVES_CANONICAL_TOOL_ID, PC_LIST_FILES_CANONICAL_TOOL_ID,
                           PC_READ_FILE_CANONICAL_TOOL_ID, PC_WRITE_FILE_CANONICAL_TOOL_ID,
+                          PC_EDIT_FILE_CANONICAL_TOOL_ID,
                           PC_MOVE_FILE_CANONICAL_TOOL_ID, PC_DELETE_FILE_CANONICAL_TOOL_ID,
                           PC_MKDIR_CANONICAL_TOOL_ID,
                           PC_SEARCH_FILES_CANONICAL_TOOL_ID,
@@ -737,6 +751,7 @@ def pc_query_agent_policy() -> TrustedAgentRuntimePolicy:
             ToolRuntimeBinding(canonical_tool_id=PC_LIST_FILES_CANONICAL_TOOL_ID, runtime_tool_id=PC_LIST_FILES_TOOL_ID),
             ToolRuntimeBinding(canonical_tool_id=PC_READ_FILE_CANONICAL_TOOL_ID, runtime_tool_id=PC_READ_FILE_TOOL_ID),
             ToolRuntimeBinding(canonical_tool_id=PC_WRITE_FILE_CANONICAL_TOOL_ID, runtime_tool_id=PC_WRITE_FILE_TOOL_ID),
+            ToolRuntimeBinding(canonical_tool_id=PC_EDIT_FILE_CANONICAL_TOOL_ID, runtime_tool_id=PC_EDIT_FILE_TOOL_ID),
             ToolRuntimeBinding(canonical_tool_id=PC_MOVE_FILE_CANONICAL_TOOL_ID, runtime_tool_id=PC_MOVE_FILE_TOOL_ID),
             ToolRuntimeBinding(canonical_tool_id=PC_DELETE_FILE_CANONICAL_TOOL_ID, runtime_tool_id=PC_DELETE_FILE_TOOL_ID),
             ToolRuntimeBinding(canonical_tool_id=PC_MKDIR_CANONICAL_TOOL_ID, runtime_tool_id=PC_MKDIR_TOOL_ID),
@@ -753,6 +768,7 @@ def pc_query_authorization(app_id: str, compiled: CompiledAgentProfile) -> ToolA
     return ToolAuthorizationContext(app_id=app_id, agent_id=compiled.runtime_profile.id,
         granted_auth_scopes=(PC_QUERY_SCOPE, PC_LIST_FILES_SCOPE, PC_READ_FILE_SCOPE,
             PC_WRITE_FILE_SCOPE, PC_MOVE_FILE_SCOPE, PC_DELETE_FILE_SCOPE,
+            PC_EDIT_FILE_TOOL_ID,
             # #7603: admission intersects the trusted plan with these strings,
             # and for this lane the scope string of a file tool is its own tool
             # id. A folder tool that shares the write scope string would be
@@ -908,19 +924,16 @@ class StructuredPCQueryStepDriver:
             self.declared_plan = declared_plan
         scopes = getattr(authorization, "granted_auth_scopes", ())
         external = getattr(authorization, "externally_authorized_tools", frozenset())
-        self._remote_tool_ids = REMOTE_TOOL_IDS & frozenset(scopes) & frozenset(external)
+        grants = frozenset(scopes) & frozenset(external)
+        self._remote_tool_ids = REMOTE_TOOL_IDS & grants
         ceiling = ceiling_tool_ids if ceiling_tool_ids is not None else self._allowed_tool_ids
-        self._allowed_tool_ids = frozenset(
-            tool for tool in (ceiling or ())
-            if tool in scopes and tool in external
-        )
+        self._allowed_tool_ids = frozenset(ceiling or ()) & grants
         if PC_READ_FILE_TOOL_ID not in self._allowed_tool_ids:
-            # #6460: a content search reads the same files the read tool does.
-            # A server that withholds read also withholds content search, so
-            # the reduced grant still names a real scope (list + name search).
-            self._allowed_tool_ids = self._allowed_tool_ids - {
-                PC_SEARCH_CONTENT_TOOL_ID, PC_READ_CHUNK_TOOL_ID,
-            }
+            self._allowed_tool_ids -= {PC_SEARCH_CONTENT_TOOL_ID}
+        # A standalone range plan omits the whole-file step. Check the backing
+        # read grant independently of that plan's narrower list of tools.
+        if PC_READ_FILE_TOOL_ID not in grants:
+            self._allowed_tool_ids -= {PC_READ_CHUNK_TOOL_ID}
         existing = self.scope_state.get("claim")
         if isinstance(existing, dict):
             self._allowed_tool_ids &= PC_REQUEST_SCOPE_TOOLS.get(existing.get("admitted"), frozenset())
@@ -939,6 +952,7 @@ class StructuredPCQueryStepDriver:
                 PC_READ_FILE_TOOL_ID: "files",
                 PC_DRIVES_TOOL_ID: "query_drives",
                 PC_WRITE_FILE_TOOL_ID: "files_write",
+                PC_EDIT_FILE_TOOL_ID: "files_edit",
                 PC_MOVE_FILE_TOOL_ID: "files_write",
                 PC_DELETE_FILE_TOOL_ID: "files_write",
                 PC_MKDIR_TOOL_ID: "files_write",
@@ -963,11 +977,13 @@ class StructuredPCQueryStepDriver:
             "source": source,
             "ops": [op for op, tool in (("list", PC_LIST_FILES_TOOL_ID),
                     ("read", PC_READ_FILE_TOOL_ID), ("drives", PC_DRIVES_TOOL_ID),
-                    ("write", PC_WRITE_FILE_TOOL_ID), ("move", PC_MOVE_FILE_TOOL_ID),
+                    ("write", PC_WRITE_FILE_TOOL_ID), ("edit", PC_EDIT_FILE_TOOL_ID),
+                    ("move", PC_MOVE_FILE_TOOL_ID),
                     ("delete", PC_DELETE_FILE_TOOL_ID),
                     ("mkdir", PC_MKDIR_TOOL_ID),
                     ("search_name", PC_SEARCH_FILES_TOOL_ID),
                     ("search_content", PC_SEARCH_CONTENT_TOOL_ID),
+                    ("read_chunk", PC_READ_CHUNK_TOOL_ID),
                     ("browser_open", PC_BROWSER_OPEN_TOOL_ID),
                     ("browser_read", PC_BROWSER_READ_TOOL_ID),
                     ("browser_screenshot", PC_BROWSER_SCREENSHOT_TOOL_ID),
@@ -1078,29 +1094,12 @@ class StructuredPCQueryStepDriver:
                 pc_core_log("drives_branch", tool_id, "done")
                 return AgentStepDecision.use_tool(invocation)
             if tool_id == PC_READ_CHUNK_TOOL_ID and isinstance(arguments, Mapping):
-                path = arguments.get("path")
-                offset = arguments.get("offset")
-                length = arguments.get("length")
-                # A range request names a path and where to start; the length
-                # is optional so the server's own chunk setting applies.
-                if (
-                    set(arguments) - {"path", "offset", "length"}
-                    or "path" not in arguments or "offset" not in arguments
-                    or not isinstance(path, str) or not 0 < len(path) <= 2048
-                    or any(ord(ch) < 32 for ch in path)
-                    or type(offset) is not int or offset < 0
-                    or (
-                        length is not None
-                        and (type(length) is not int or not 0 < length <= 1_000_000)
-                    )
-                ):
+                step_arguments = dict(arguments)
+                if not pc_file_arguments_acceptable(tool_id, step_arguments):
                     raise PCQueryStepError(
                         "model tool selection is invalid or unauthorized",
                         detail="tool_selection_invalid",
                     )
-                step_arguments = {"path": path, "offset": offset}
-                if length is not None:
-                    step_arguments["length"] = length
                 with pc_core_stage("invocation", tool_id):
                     invocation = ToolInvocation(
                         tool_id=PC_READ_CHUNK_TOOL_ID, arguments=step_arguments,
@@ -1138,6 +1137,7 @@ class StructuredPCQueryStepDriver:
                 return AgentStepDecision.use_tool(invocation)
             if (
                 tool_id in PC_FILE_TOOL_IDS or tool_id in PC_FILE_WRITE_TOOL_IDS
+                or tool_id in PC_FILE_EDIT_TOOL_IDS
             ) and isinstance(arguments, Mapping):
                 # The remote wrappers compare their closed operation shape
                 # with exact equality, so the shared table stays narrow. This
@@ -1189,7 +1189,8 @@ class StructuredPCQueryStepDriver:
                         detail="tool_scope_denied",
                     )
                 step_arguments = {"path": path}
-                for name in ("content", "destination", "mode", "depth", "offset"):
+                for name in ("content", "destination", "mode", "depth", "offset",
+                             "old_text", "new_text", "replace_all"):
                     if name in arguments:
                         step_arguments[name] = arguments[name]
                 if pc_file_arguments_acceptable(tool_id, step_arguments):

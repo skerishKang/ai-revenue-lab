@@ -1,6 +1,8 @@
 """Oracle Mesh polling, cancellation, busy and lane state."""
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
+
 import hashlib
 import json
 import logging
@@ -122,6 +124,7 @@ async def oracle_mesh_read_poll(request: Request) -> JSONResponse:
     import asyncio
     import time
     wait_header = request.headers.get("x-oracle-mesh-wait", "")
+    short_only = request.headers.get("x-oracle-mesh-short-only", "") == "1"
     # #5479: a long wait held a Worker request open for 20 seconds, re-reading
     # D1 every couple of seconds, so concurrent polls piled onto one event loop.
     # The executor already re-requests as soon as an empty answer comes back, so
@@ -130,7 +133,7 @@ async def oracle_mesh_read_poll(request: Request) -> JSONResponse:
     deadline = time.monotonic() + wait_seconds
     while True:
         try:
-            pending = await history_store.oldest_pending_oracle_mesh_dispatch()
+            pending = await history_store.oldest_pending_oracle_mesh_dispatch(short_only=True) if short_only else await history_store.oldest_pending_oracle_mesh_dispatch()
         except Exception:
             return _error(503, "oracle_mesh_dispatch_unavailable")
         if pending is not None or time.monotonic() >= deadline:
@@ -167,6 +170,18 @@ async def oracle_mesh_read_poll(request: Request) -> JSONResponse:
         return _error(503, "oracle_mesh_dispatch_unavailable")
     if claimed is not True:
         return _response({"ok": True, "dispatch": None})
+    # The claim shifts the stored expiry by its original stage-to-expiry span.
+    # Reconstruct the same span for this response without another queue RPC.
+    if "created_at" in pending:
+        try:
+            created = datetime.fromisoformat(pending["created_at"].replace("Z", "+00:00"))
+            original = datetime.fromisoformat(pending["expires_at"].replace("Z", "+00:00"))
+            duration = max(timedelta(seconds=1), original - created)
+            if duration <= timedelta(hours=1):
+                pending["expires_at"] = (datetime.now(timezone.utc) + duration).isoformat(
+                    timespec="milliseconds").replace("+00:00", "Z")
+        except (KeyError, AttributeError, ValueError, TypeError):
+            return _error(503, "oracle_mesh_dispatch_unavailable")
     # #6460 step 2: a typed value is taken exactly once, for this claim only.
     # A missing value is not an error here - the executor refuses the op itself.
     desktop_text = None
@@ -179,19 +194,28 @@ async def oracle_mesh_read_poll(request: Request) -> JSONResponse:
                 desktop_text = await taker(ref=text_ref)
             except Exception:
                 desktop_text = None
-    session_input_text = None
-    from .mcp_gateway_session import pc_session_enabled, session_input_ref
-    session_ref = session_input_ref(pending.get("command_text"))
-    if (pc_session_enabled(request) and user_mode and pending.get("kind") == "command"
-            and pending.get("background") is not True and session_ref is not None):
-        taker = getattr(getattr(request.app.state, "desktop_text_store", None), "take_desktop_text", None)
-        if callable(taker):
-            try:
-                session_input_text = await taker(ref=session_ref)
-            except Exception:
-                session_input_text = None
+    from .oracle_mesh_shell_input import shell_input_launch, shell_input_ref
+    command_text = pending.get("command_text")
+    shell_ref = shell_input_ref(command_text)
+    if shell_ref is not None:
+        try:
+            command_text = await shell_input_launch(request, pending, nonce, mesh_source, shell_ref)
+        except (KeyError, OSError, ValueError):
+            return _error(503, "pc_shell_input_unavailable")
     granted_root = _oracle_mesh_poll_granted_root(pending)
     share_roots = _oracle_mesh_poll_share_roots(pending)
+    # The one grade table (owner decision 2026-11-29): a proven administrator's
+    # read has no product bound, so the connector is told to read whole. Every
+    # other caller, and any unreadable grade, keeps today's envelope.
+    from .member_grade_access import verified_pc_tool_limits
+    tool_limits = await verified_pc_tool_limits(request, pending.get("user_id"))
+    read_unbounded = (pending.get("kind") or "read") == "read" and tool_limits.reads_unbounded
+    session_input_text = None
+    if user_mode and pending.get("kind") == "command" and pending.get("background") is not True:
+        from .mcp_gateway_session import take_session_input
+
+        session_input_text = await take_session_input(request, pending.get("command_text"),
+                                                      limits=tool_limits)
     # #7215: hand the user-mode client a per-dispatch cancel token and the public URL
     # to poll it at, so a stop reaches the command after it has left the queue. Only
     # when a public base is configured; a missing base keeps the exact older response
@@ -226,14 +250,18 @@ async def oracle_mesh_read_poll(request: Request) -> JSONResponse:
             "evidence_ref": pending["evidence_ref"],
             "request_fingerprint": pending["request_fingerprint"],
             "kind": pending.get("kind") or "read",
-            "command_text": pending.get("command_text"),
+            **({"read_only": True} if pending.get("kind") == "command" and pending.get("read_only") in (1, True) else {}),
+            "command_text": command_text,
             **({"desktop_text": desktop_text} if desktop_text is not None else {}),
             **({"session_input_text": session_input_text} if session_input_text is not None else {}),
-            "max_bytes": _oracle_mesh_poll_max_bytes(pending),
+            "max_bytes": None if read_unbounded else _oracle_mesh_poll_max_bytes(pending),
+            **({"read_unbounded": True} if read_unbounded else {}),
             **({"granted_root": granted_root} if granted_root else {}),
             **({"share_roots": share_roots} if share_roots else {}),
             **({"background": True, "owner_ref": pending["user_id"]}
                if pending.get("background") is True else {}),
+            **({"shell_detached": pending["shell_detached"]}
+               if type(pending.get("shell_detached")) is bool else {}),
             "user_mode": user_mode,
             **cancel_fields,
         },

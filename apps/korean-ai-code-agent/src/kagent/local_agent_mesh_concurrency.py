@@ -1,7 +1,7 @@
 """#7994 — feature-flagged concurrent execution for the Oracle mesh executor.
 
 The serial service loop is the default. ``ORACLE_MESH_CONCURRENCY`` (default 0)
-turns on N workers (default 3, ceiling 16). With the flag on:
+turns on N workers (default 16, ceiling 16). With the flag on:
 
 * each worker owns its own executor, and therefore its own ``urllib`` opener,
   pending result and background directory — nothing mutable is shared between
@@ -18,6 +18,7 @@ an operator opts in.
 from __future__ import annotations
 
 import os
+from contextlib import nullcontext
 import re
 import sys
 import threading
@@ -35,7 +36,7 @@ from .local_agent_oracle_mesh_executor import (
 #: Opt-in switch. 0 (the default) is the serial loop every deployment runs today.
 CONCURRENCY_ENV = "ORACLE_MESH_CONCURRENCY"
 #: Workers when the switch is on but no count is named.
-DEFAULT_MAX_WORKERS = 3
+DEFAULT_MAX_WORKERS = 16
 #: A typo must not start hundreds of clients against one host.
 MAX_WORKERS_CEILING = 16
 #: A gate ticket whose owner never advances is skipped after this long, so one
@@ -158,6 +159,60 @@ _gates_guard = threading.Lock()
 _gates: dict[str, _PcGate] = {}
 
 
+class _ConsoleLine:
+    """One PC's MeshCentral ``runcommand`` console: one exchange at a time, in asking order.
+
+    MeshCentral answers a ``runcommand`` that arrives while the console is busy with
+    "already busy" and drops it (#52). Every console exchange of this process - a
+    command, a read-only list/search page or range read, a file read's path check -
+    therefore waits for its turn behind the exchanges that asked before it on the same
+    PC. The turn goes in asking order, so a run of read-only pages cannot keep an earlier
+    command waiting, and a command cannot keep earlier pages waiting. Nothing here is a
+    time limit: a long exchange is waited for, never skipped.
+    """
+
+    def __init__(self) -> None:
+        self._cond = threading.Condition()
+        self._next = 0
+        self._serving = 0
+
+    def enter(self) -> None:
+        with self._cond:
+            ticket = self._next
+            self._next += 1
+            while ticket != self._serving:
+                self._cond.wait()
+
+    def leave(self) -> None:
+        with self._cond:
+            self._serving += 1
+            self._cond.notify_all()
+
+
+class _ConsoleLock:
+    """A reusable ``with`` handle on one PC's console line."""
+
+    def __init__(self, line: _ConsoleLine) -> None:
+        self._line = line
+
+    def __enter__(self) -> "_ConsoleLock":
+        self._line.enter()
+        return self
+
+    def __exit__(self, *_exc: Any) -> None:
+        self._line.leave()
+
+
+_console_lines: dict[str, _ConsoleLine] = {}
+
+
+def console_line(node_ref: str) -> _ConsoleLock:
+    """The process-wide console line of one PC, shared by every worker."""
+
+    with _gates_guard:
+        return _ConsoleLock(_console_lines.setdefault(node_ref, _ConsoleLine()))
+
+
 def pc_gate(node_ref: str) -> _PcGate:
     with _gates_guard:
         return _gates.setdefault(node_ref, _PcGate())
@@ -203,14 +258,24 @@ def install_thread_hooks(executor: Any) -> None:
 
     def stamped_poll_once():
         dispatch = original_poll()
-        if not getattr(dispatch, "background", False):
+        if (not getattr(dispatch, "background", False)
+                and getattr(dispatch, "kind", None) != "read"
+                and not getattr(dispatch, "read_only", False)):
             _stamp_claim(dispatch)
         return dispatch
 
     executor.poll_once = stamped_poll_once
-    executor._concurrency_gate = lambda dispatch: pc_gate(
-        dispatch.node_ref).handle(
-            _claimed_ticket(dispatch), label=getattr(dispatch, "dispatch_id", ""))
+    def execution_gate(dispatch):
+        ticket = _claimed_ticket(dispatch)
+        if getattr(dispatch, "kind", None) == "read" or getattr(dispatch, "read_only", False):
+            return nullcontext()
+        return pc_gate(dispatch.node_ref).handle(
+            ticket, label=getattr(dispatch, "dispatch_id", ""))
+
+    executor._concurrency_gate = execution_gate
+    # Console exchanges of every kind - the read-only ones the gate above lets pass
+    # included - take the PC's console line (#9124 item 4).
+    executor._console_lock = console_line
 
 
 def _is_channel_refusal(exc: BaseException) -> bool:
@@ -391,7 +456,9 @@ def run_concurrent(
             return built
 
     workers.extend(worker_factory(i) for i in range(1, max_workers))
-    for worker in workers:
+    reserved = max(1, max_workers // 4) if max_workers > 1 else 0
+    for index, worker in enumerate(workers):
+        worker._short_only = index >= max_workers - reserved if reserved else False
         install_thread_hooks(worker)
     threads = [
         threading.Thread(
@@ -428,6 +495,7 @@ __all__ = [
     "concurrency_config",
     "install_thread_hooks",
     "loop_failure_line",
+    "console_line",
     "pc_gate",
     "run_concurrent",
     "run_service_loop",

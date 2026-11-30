@@ -18,11 +18,15 @@ import json
 import os
 import time
 import uuid
+from copy import copy
 from dataclasses import dataclass
 from typing import Any, AsyncIterator, Callable
 from urllib.parse import quote
 
+from padiem_ai_core import tier_limits
+
 from . import httpx_compat as httpx
+from .byok_continuation import ContinuationError, answer_segments, next_list_page
 from .b14_client import PADIEM_IDENTITY_INSTRUCTION
 from .byok_usage import D1ByokUsageStore, new_turn_id, usage_numbers
 from .byok_credentials import (
@@ -40,8 +44,6 @@ from .byok_endpoint import (
 from .request_contract import CustomModelSelection
 
 MAX_CUSTOM_RESPONSE_BYTES = 10 * 1024 * 1024
-MAX_CUSTOM_MODEL_LIST = 500
-MAX_CUSTOM_ANSWER_CHARS = 200_000
 CUSTOM_SESSION_HEADER = "padiem-chat-custom/1.0"
 ANTHROPIC_VERSION = "2023-06-01"
 ANTHROPIC_MAX_TOKENS = 4096
@@ -690,12 +692,21 @@ class CustomProviderClient:
         self,
         *,
         transport: Any | None = None,
-        timeout_seconds: float = 120.0,
+        timeout_seconds: float = tier_limits.MEMBER_LIMITS.custom_request_seconds,
         endpoint_resolver: Any | None = None,
     ):
         self._transport = transport
         self._timeout_seconds = float(timeout_seconds)
+        self._limits = tier_limits.MEMBER_LIMITS
         self._endpoint_resolver = endpoint_resolver or HttpsDnsResolver()
+
+    def with_limits(self, limits: tier_limits.TierLimits):
+        if limits is self._limits:
+            return self
+        client = copy(self)
+        client._limits = limits
+        client._timeout_seconds = limits.custom_request_seconds
+        return client
 
     async def _safe_endpoint(self, spec: CustomProvider, endpoint: str) -> str:
         try:
@@ -771,12 +782,33 @@ class CustomProviderClient:
         effective_endpoint = await self._safe_endpoint(spec, endpoint)
         use_stream = spec.stream_by_default if stream is None else bool(stream)
         url = _request_url(spec, effective_endpoint, selection.upstream_model, use_stream)
-        body = _request_body(
-            spec, selection.upstream_model, messages, system_context, use_stream,
-            reasoning_effort=reasoning_effort,
-        )
         headers = _headers(spec, api_key)
 
+        async def send(turn_messages):
+            body = _request_body(
+                spec, selection.upstream_model, turn_messages, system_context, use_stream,
+                reasoning_effort=reasoning_effort,
+            )
+            return await self._answer_page(spec, selection, url, headers, body, use_stream)
+
+        payload = await send(messages)
+        try:
+            payload = await answer_segments(send, messages, payload, self._limits)
+        except ContinuationError as exc:
+            raise _malformed() from exc
+        answer = payload["answer"]
+        if self._limits.custom_answer_chars is not None and len(answer) > self._limits.custom_answer_chars:
+            raise _response_too_large()
+        if payload.get("truncated"):
+            answer = answer + TRUNCATION_NOTICE
+        return {
+            "answer": answer,
+            "usage": payload.get("usage"),
+            "provider": spec.provider_id,
+            "model": selection.model_id,
+        }
+
+    async def _answer_page(self, spec, selection, url, headers, body, use_stream):
         enforce_model = spec.provider_id == "opencode-go"
         if spec.wire == "openai-chat":
             if use_stream:
@@ -822,18 +854,7 @@ class CustomProviderClient:
                     consume=_read_bounded,
                 )
                 payload = _normalize_google_json(_parse_json(raw))
-
-        answer = payload["answer"]
-        if len(answer) > MAX_CUSTOM_ANSWER_CHARS:
-            raise _response_too_large()
-        if payload.get("truncated"):
-            answer = answer + TRUNCATION_NOTICE
-        return {
-            "answer": answer,
-            "usage": payload.get("usage"),
-            "provider": spec.provider_id,
-            "model": selection.model_id,
-        }
+        return payload
 
     async def list_models(
         self,
@@ -851,10 +872,25 @@ class CustomProviderClient:
             url += "?pageSize=1000"
         headers = _headers(spec, api_key)
         headers.pop("Content-Type", None)
-        raw = await self._stream_request(
-            "GET", url, headers=headers, body=None, consume=_read_bounded
-        )
-        payload = _parse_json(raw)
+        page_url = url
+        seen = set()
+        names = set()
+        while page_url is not None:
+            raw = await self._stream_request(
+                "GET", page_url, headers=headers, body=None, consume=_read_bounded
+            )
+            payload = _parse_json(raw)
+            names.update(self._page_model_names(spec, payload))
+            if self._limits.custom_model_count is not None:
+                break
+            try:
+                page_url = next_list_page(payload, url, seen)
+            except ContinuationError as exc:
+                raise _malformed() from exc
+        return {"models": sorted(names)[:self._limits.custom_model_count], "source": "provider"}
+
+    @staticmethod
+    def _page_model_names(spec, payload):
         if spec.wire == "google-generate-content":
             rows = payload.get("models")
             models = []
@@ -870,26 +906,19 @@ class CustomProviderClient:
                         name = name[len("models/"):]
                     if isinstance(name, str) and name:
                         models.append(name)
-            source = "provider"
         elif spec.wire == "anthropic-messages":
             rows = payload.get("data")
             models = [
                 row.get("id") for row in rows or []
                 if isinstance(row, dict) and isinstance(row.get("id"), str)
             ] if isinstance(rows, list) else []
-            source = "provider"
         else:
             rows = payload.get("data")
             models = [
                 row.get("id") for row in rows or []
                 if isinstance(row, dict) and isinstance(row.get("id"), str)
             ] if isinstance(rows, list) else []
-            source = "provider"
-        unique = sorted({model for model in models if model})
-        return {
-            "models": unique[:MAX_CUSTOM_MODEL_LIST],
-            "source": source,
-        }
+        return (model for model in models if model)
 
     async def test_connection(
         self, *, provider_id: str, api_key: str, endpoint: str
@@ -963,9 +992,24 @@ async def resolve_owner_custom_credential(
     )
 
 
+async def request_custom_client(request, uid):
+    client = getattr(request.app.state, "custom_provider_client", None)
+    if isinstance(client, CustomProviderClient):
+        from .member_grade_access import verified_pc_tool_limits
+        row = tier_limits.for_pc_limits(await verified_pc_tool_limits(request, uid))
+        return client.with_limits(row)
+    return client
+
+
+async def complete_request_custom(request, *, uid, **kwargs):
+    client = await request_custom_client(request, uid)
+    return await complete_owner_custom(request.app.state, uid=uid, client=client, **kwargs)
+
+
 async def complete_owner_custom(
     app_state: Any,
     *,
+    client: Any = None,
     uid: str,
     selection: CustomModelSelection,
     messages: list[dict[str, str]],
@@ -1037,7 +1081,8 @@ async def complete_owner_custom(
         owner = await resolve_owner_custom_credential(
             app_state, uid=uid, selection=selection,
         )
-        client = getattr(app_state, "custom_provider_client", None)
+        if client is None:
+            client = getattr(app_state, "custom_provider_client", None)
         result = await client.complete(
             selection=owner.selection,
             api_key=owner.api_key,

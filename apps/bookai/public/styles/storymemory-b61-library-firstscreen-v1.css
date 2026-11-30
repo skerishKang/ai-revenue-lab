@@ -163,7 +163,7 @@
   /* --- Top-right chrome stays reachable on touch: TODAY + ··· --- */
   #library .today-entry{
     display:flex!important;opacity:1!important;pointer-events:auto!important;
-    top:28px!important;left:auto!important;right:74px!important;
+    top:28px!important;left:auto!important;right:114px!important;
   }
   #libOverflow{display:flex}
   .lib-overflow-menu .motion-control{display:block!important}

@@ -217,6 +217,19 @@ class StoreCore:
             "messages": full_messages,
         }
 
+    async def _batch_run(self, statements: list[tuple[str, tuple]]) -> None:
+        """Run several writes in one atomic batch (one D1 round trip, one transaction).
+
+        D1's ``batch`` is atomic; stores without it (in-memory fakes) fall back to
+        the same statements in order so behavior never depends on the driver.
+        """
+        batch = getattr(self.db, "batch", None)
+        if not callable(batch):
+            for sql, values in statements:
+                await self._run(sql, *values)
+            return
+        await batch([self.db.prepare(sql).bind(*values) for sql, values in statements])
+
     async def _first(self, sql: str, *values: Any) -> dict[str, Any] | None:
         try:
             statement = self.db.prepare(sql)

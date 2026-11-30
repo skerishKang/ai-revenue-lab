@@ -26,7 +26,9 @@ PC_FILES_LIST_PAGE_SIZE = 50
 #: this is answered with its first range and paged through read_file_chunk
 #: (#5882 A). Raising or removing it needs a new connector version, because an
 #: installed executor refuses a bound above its envelope.
-PC_FILES_READ_MAX_BYTES = 20_000_000
+from padiem_ai_core.pc_tool_limits import READ_MAX_BYTES_MEMBER as _READ_MAX_BYTES_MEMBER
+
+PC_FILES_READ_MAX_BYTES = _READ_MAX_BYTES_MEMBER
 PC_FILES_ERROR_PREFIX = "PADIEM_PC_FILE_ERROR:"
 #: Stable per-call reference suffix the Engine uses for read_file. The poll
 #: route reads it from the dispatch row (never from a caller) to decide the
@@ -217,10 +219,6 @@ def _pc_files_claim_op(op: Any, search_mode: Any) -> str | None:
     checked against ``search_name`` or ``search_content`` rather than the one
     wire-level word both tools share.
     """
-    if op == "read_chunk":
-        # A range read is the same read authority as read_file; the file is
-        # never sent whole, and the claim's `read` already covers it.
-        return "read"
     if op != "search":
         return op if op in _PC_FILES_OPS else None
     mode = pc_search_mode(search_mode)

@@ -614,6 +614,10 @@ _DELETION_EXCEPTIONS: dict[str, str] = {
         "migration 114의 users 삭제 trigger가 user_id 기준으로 같은 트랜잭션에서 삭제한다. "
         "114 미적용·기능 OFF 배포에서도 기존 탈퇴 SQL은 새 테이블에 의존하지 않는다."
     ),
+    "oracle_mesh_result_attempts": (
+        "마이그레이션 144의 삭제 트리거가 oracle_mesh_dispatch의 계정 식별 정보를 지울 때 "
+        "같은 트랜잭션에서 시도 이력을 삭제한다. Chat과 Queue의 계정 삭제 경로가 공유한다."
+    ),
     "bookai_records": (
         "user_id 키가 아닌 공통 로그인 subject 키 — "
         "_SUBJECT_KEYED_TABLES와 같은 방식으로 subjects마다 같은 배치에서 삭제한다."

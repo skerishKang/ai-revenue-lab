@@ -48,7 +48,14 @@ def _carried(command: str) -> list[str]:
 
 def test_pc_search_gained_one_optional_boolean():
     schema = MCP_TOOLS["pc_search"]["inputSchema"]["properties"]
-    assert {"path", "query", "recursive", "job_id", "device"} == set(schema)
+    # #8953 4B adds the paging inputs (cursor, page_size) on top of the 4A set.
+    assert {"path", "query", "recursive", "job_id", "device",
+            "cursor", "page_size", "cancel"} == set(schema)
+    assert re.fullmatch(schema["cursor"]["pattern"], "a" * 32)
+    assert re.fullmatch(schema["cursor"]["pattern"], "walk_" + "a" * 32)
+    assert not re.fullmatch(schema["cursor"]["pattern"], "../" + "a" * 32)
+    assert schema["cancel"]["type"] == "boolean"
+    assert schema["page_size"]["minimum"] == 1 and schema["page_size"]["maximum"] == 50
     recursive = schema["recursive"]
     assert recursive["type"] == "boolean"
     assert recursive["default"] is False
@@ -288,7 +295,7 @@ def test_the_recursive_command_uses_the_existing_search_constants():
     assert f"$scan={PC_SEARCH_SCAN_MAX_FILES}" in script
     assert "$skip=2 -bor 4 -bor 1024" in script
     assert "relative_path=" in script
-    assert "has_more=$flags.truncated" in script
+    assert "has_more=($flags.truncated -or $flags.scan)" in script
     assert "scan_truncated=$flags.scan" in script
     # 검색어는 와일드카드 패턴이 아니라 글자 그대로의 부분 문자열로만 쓰인다.
     # (-like는 PowerShell 5.1과 7에서 백틱을 다르게 읽으므로 쓰지 않는다.)
@@ -345,3 +352,75 @@ def test_an_optional_key_is_refused_on_every_other_tool(monkeypatch, tool, extra
         asyncio.run(execution.execute_mcp_pc_tool(
             request, PRINCIPAL, tool, {"path": "docs", **extra}))
     assert transport.calls == []
+
+
+# ── #8953 4B: 쪽 나눔 인자(cursor, page_size) ──────────────────────────
+
+_CURSOR = "0123456789abcdef0123456789abcdef"
+
+
+def test_a_recursive_search_page_passes_cursor_and_size_to_the_engine(monkeypatch):
+    request, transport, _, _ = harness(monkeypatch)
+    result = asyncio.run(execution.execute_mcp_pc_tool(
+        request, PRINCIPAL, "pc_search",
+        {"path": "docs", "query": "예산", "recursive": True,
+         "cursor": _CURSOR, "page_size": 10}))
+    assert result["status"] == "completed"
+    gateway = gateway_of(transport)
+    assert gateway["tool_id"] == "claw.pc.search_files"
+    assert gateway["arguments"] == {"path": "docs", "cursor": _CURSOR, "page_size": 10}
+    assert gateway["search_query"] == "예산"
+
+
+@pytest.mark.parametrize("extra", [
+    {"cursor": _CURSOR},
+    {"page_size": 10},
+])
+def test_paging_inputs_need_the_recursive_name_search(monkeypatch, extra):
+    request, transport, _, _ = harness(monkeypatch)
+    with pytest.raises(ValueError):
+        asyncio.run(execution.execute_mcp_pc_tool(
+            request, PRINCIPAL, "pc_search", {"path": "docs", "query": "예산", **extra}))
+    assert transport.calls == []
+
+
+@pytest.mark.parametrize("bad", ["", "0" * 31, "0" * 33, "G" * 32, "0123456789ABCDEF0123456789ABCDEF", 7])
+def test_a_malformed_cursor_is_refused(monkeypatch, bad):
+    request, transport, _, _ = harness(monkeypatch)
+    with pytest.raises(ValueError):
+        asyncio.run(execution.execute_mcp_pc_tool(
+            request, PRINCIPAL, "pc_search",
+            {"path": "docs", "query": "예산", "recursive": True, "cursor": bad}))
+    assert transport.calls == []
+
+
+@pytest.mark.parametrize("bad", [0, 51, True, "10", 1.5, None])
+def test_a_page_size_outside_one_to_fifty_is_refused(monkeypatch, bad):
+    request, transport, _, _ = harness(monkeypatch)
+    with pytest.raises(ValueError):
+        asyncio.run(execution.execute_mcp_pc_tool(
+            request, PRINCIPAL, "pc_search",
+            {"path": "docs", "query": "예산", "recursive": True, "page_size": bad}))
+    assert transport.calls == []
+
+
+def test_a_cursor_cannot_be_combined_with_a_job_continuation(monkeypatch):
+    request, transport, _, _ = harness(monkeypatch)
+    with pytest.raises(ValueError):
+        asyncio.run(execution.execute_mcp_pc_tool(
+            request, PRINCIPAL, "pc_search",
+            {"job_id": "job_1", "query": "예산", "recursive": True, "cursor": _CURSOR}))
+    assert transport.calls == []
+
+
+def test_content_search_passes_its_cursor_to_the_engine(monkeypatch):
+    request, transport, _, _ = harness(monkeypatch)
+    cursor = "walk_" + _CURSOR
+    result = asyncio.run(execution.execute_mcp_pc_tool(
+        request, PRINCIPAL, "pc_search_contents",
+        {"query": "예산", "cursor": cursor, "cancel": True}))
+    assert result["status"] == "completed"
+    gateway = gateway_of(transport)
+    assert gateway["arguments"] == {"path": ".", "cursor": cursor, "cancel": True}
+    assert gateway["search_query"] == "예산"
+    assert plan_of(transport) == ["claw.pc.search_contents"]

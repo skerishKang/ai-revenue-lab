@@ -1,16 +1,16 @@
 /* #4890 follow-up. Exactly one shared visual cell for each project/history
  * action pair; separate native controls retain keyboard, click and menu roles. */
 html:not([data-glass-mode]) body .app-shell .sidebar :is(.project-row, .history-row) {
-  background: rgba(255, 255, 255, .10);
+  background: var(--sidebar-section-polish-row-bg);
   border: 1px solid var(--line);
   border-radius: 11px;
   overflow: visible;
 }
 html:not([data-glass-mode]) body .app-shell .sidebar :is(.project-row, .history-row):is(:hover, :focus-within) {
-  background: rgba(255, 255, 255, .16);
+  background: var(--sidebar-section-polish-row-hover-bg);
 }
 html:not([data-glass-mode]) body .app-shell .sidebar .project-row:has(.project-item[aria-current="true"]) {
-  background: rgba(255, 255, 255, .20);
+  background: var(--sidebar-section-polish-row-current-bg);
 }
 html body .app-shell .sidebar :is(.project-row, .history-row)
   > :is(.project-item, .history-item, .project-manage, .history-actions),
@@ -59,7 +59,7 @@ html body .app-shell .sidebar #projectCreateButton {
 
 .sidebar .sidebar-section-toggle:hover,
 .sidebar .sidebar-section-toggle:focus-visible {
-  background: rgba(255,255,255,.12);
+  background: var(--sidebar-section-polish-toggle-hover-bg);
 }
 .sidebar .sidebar-section-toggle:focus-visible {
   outline: 2px solid var(--accent);
@@ -102,7 +102,7 @@ html body .app-shell .sidebar :is(.project-row, .history-row) {
   gap: 0;
   min-height: 46px;
   padding: 0;
-  background: rgba(255,255,255,.10);
+  background: var(--sidebar-section-polish-row-bg);
   border: 1px solid var(--line);
   border-radius: 11px;
 }

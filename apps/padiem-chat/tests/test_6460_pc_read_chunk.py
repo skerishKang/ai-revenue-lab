@@ -17,7 +17,6 @@ from app import oracle_mesh_read_return_routes as routes
 from app.claw_pc_read_command import (
     PC_READ_CHUNK_MAX_BYTES,
     PC_READ_OFFICE_MEDIA,
-    PC_READ_OFFICE_PREFIX_BYTES,
     is_office_name,
     office_media_type,
     pc_read_chunk_command,
@@ -71,11 +70,10 @@ def test_a_document_range_uses_the_existing_parser_and_slices_text():
         root=ROOT, relative="보고서.docx", offset=0, length=500,
     )
     assert "Get-Command python" in script
-    assert "-P -m kagent.document_parser_child" in script
-    assert "$partial=($size -gt $len)" in script
-    assert "$prefix=[int64]" + str(PC_READ_OFFICE_PREFIX_BYTES) in script
-    assert "$text.Substring([int]$offset,$take)" in script
-    assert "unit='chars'" in script
+    assert "-P -m kagent.pc_document_binary_wire" in script
+    assert "$source.CopyTo($pipe,65536)" in script
+    assert "mode='extract'" in script and ";offset=$offset;length=$length" in script
+    assert "ReadAllBytes" not in script and "ToBase64String" not in script
     # Every document format names its real media type; no new parser exists.
     for name, media in (
         ("a.docx", PC_READ_OFFICE_MEDIA[".docx"]),
@@ -109,10 +107,10 @@ def test_bad_shapes_are_refused_before_a_command_exists():
         pc_read_chunk_command(root="", relative="a.txt", offset=0, length=10)
 
 
-def test_a_range_read_is_the_existing_read_authority():
+def test_range_reads_require_the_range_operation():
     assert "read_chunk" in routes._PC_FILES_OPS
-    assert routes._pc_files_claim_op("read_chunk", None) == "read"
-    assert routes._pc_files_claim_op("read_chunk", "content") == "read"
+    assert routes._pc_files_claim_op("read_chunk", None) == "read_chunk"
+    assert routes._pc_files_claim_op("read_chunk", "content") == "read_chunk"
 
 
 def _run(script: str, tmp_path: Path) -> dict:
@@ -124,6 +122,38 @@ def _run(script: str, tmp_path: Path) -> dict:
     )
     assert run.returncode == 0, run.stderr.decode("utf-8", "replace")[:400]
     return json.loads(run.stdout.decode("utf-8"))
+
+
+@pytest.mark.skipif(not POWERSHELL, reason="the range script runs on the PC's PowerShell")
+@pytest.mark.parametrize("data, offset, length, expected, next_offset", [
+    (b"abcdEFG", 1, 2, "bc", 3),
+    ("a\U0001f499end".encode("utf-8"), 0, 2, "a\U0001f499", 5),
+], ids=["ascii", "utf8-crosses-end"])
+def test_byte_lookahead_only_finishes_a_character_in_the_requested_range(
+    tmp_path, data, offset, length, expected, next_offset,
+):
+    (tmp_path / "sample.txt").write_bytes(data)
+    result = _run(pc_read_chunk_command(root=tmp_path.as_posix(), relative="sample.txt",
+                                        offset=offset, length=length), tmp_path)
+    assert result["ok"] is True and result["text"] == expected
+    assert result["next_offset"] == next_offset and result["eof"] is False
+
+
+@pytest.mark.skipif(not POWERSHELL, reason="the range script runs on the PC's PowerShell")
+@pytest.mark.parametrize("data, offset", [
+    pytest.param(b"", 0, id="empty"),
+    pytest.param(b"seed", 4, id="utf8-at-end"),
+    pytest.param(b"\xff\xfe" + "seed".encode("utf-16-le"), 10, id="utf16-at-end"),
+    pytest.param(b"\xff\xfe", 0, id="utf16-signature-only"),
+])
+def test_empty_byte_ranges_return_verified_eof(tmp_path, data, offset):
+    (tmp_path / "sample.txt").write_bytes(data)
+    result = _run(pc_read_chunk_command(root=tmp_path.as_posix(), relative="sample.txt",
+                                        offset=offset, length=12), tmp_path)
+    assert result == {
+        "ok": True, "unit": "bytes", "size_bytes": len(data), "offset": offset,
+        "length_bytes": len(data) - offset, "next_offset": len(data), "eof": True, "text": "",
+    }
 
 
 def _utf8_sample(size: int) -> bytes:

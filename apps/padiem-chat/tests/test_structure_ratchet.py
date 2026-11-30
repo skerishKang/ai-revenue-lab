@@ -269,14 +269,16 @@ def test_test_import_metrics_counts_only_other_test_modules(tmp_path) -> None:
     tests.mkdir(parents=True)
     (tests / "test_a.py").write_text(
         "import test_b\nfrom test_c import helper\n"
+        "from tests.test_d import helper\n"
         "from _support.session import helper as shared\n",
         encoding="utf-8",
     )
     (tests / "test_b.py").write_text("x = 1\n", encoding="utf-8")
     (tests / "test_c.py").write_text("y = 2\n", encoding="utf-8")
+    (tests / "test_d.py").write_text("z = 3\n", encoding="utf-8")
     metrics = _load_tool().test_import_metrics(root=tmp_path)
     assert metrics["test_files_importing_test_files"] == 1
-    assert metrics["test_to_test_import_edges"] == 2
+    assert metrics["test_to_test_import_edges"] == 3
 
 
 def test_raw_text_assert_metrics_excludes_user_phrases(tmp_path) -> None:

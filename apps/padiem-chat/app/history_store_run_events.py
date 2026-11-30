@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .history_append_reason import APPEND_REASON_ALREADY_COMPLETED, APPEND_REASON_SAME_MESSAGE, APPEND_REASON_SUMMARY_GUARD, APPEND_REASON_SUMMARY_SAME, refused as _refused, stored as _stored
+from .history_append_reason import APPEND_REASON_SAME_MESSAGE, APPEND_REASON_SUMMARY_GUARD, APPEND_REASON_SUMMARY_SAME, refused as _refused, stored as _stored
 from .history_constants import MAX_HISTORY_MESSAGE_CHARS
 from .history_errors import HistoryError, HistoryForbidden
 from .history_ids import _message_id
@@ -123,7 +123,7 @@ class RunEventStore(StoreCore):
                 "(SELECT COALESCE(MAX(sequence_number), -1) + 1 FROM messages WHERE conversation_id = c.id), "
                 "'assistant', ?, ? FROM conversations c "
                 "JOIN claw_run_history r ON r.id = ? "
-                "WHERE c.id = ? AND c.user_id = ? AND c.deleted_at IS NULL"
+                "WHERE c.id = ? AND c.user_id = ? AND c.deleted_at IS NULL RETURNING id"
             ).bind(message_id, body, now, str(owned.get("id")),
                    conversation_id, user_id),
             # The aggregate only moves when the command's own message actually
@@ -141,8 +141,8 @@ class RunEventStore(StoreCore):
                    message_id, conversation_id),
         ]
         results = await self.db.batch(statements)
-        if _batch_returned_row(results, 1) is None:
-            return _refused(APPEND_REASON_ALREADY_COMPLETED)
+        if _batch_returned_row(results, 0) is None:
+            return _refused(APPEND_REASON_SUMMARY_GUARD)
         await self._run(
             "UPDATE conversations SET updated_at=? WHERE id=? AND user_id=?",
             now, conversation_id, user_id,
@@ -337,7 +337,7 @@ class RunEventStore(StoreCore):
                 "'assistant', ?, ? FROM conversations c "
                 "JOIN claw_run_history r ON r.id = ? "
                 "WHERE c.id = ? AND c.user_id = ? AND c.deleted_at IS NULL "
-                "AND (r.result_summary IS NULL OR r.result_summary = ?)"
+                "AND (r.result_summary IS NULL OR r.result_summary = ?) RETURNING id"
             ).bind(message_id, body, now, str(owned.get("id")), conversation_id, user_id, bounded_summary),
         ]
         results = await self.db.batch(statements)
@@ -391,7 +391,7 @@ class RunEventStore(StoreCore):
                 raise HistoryError(
                     "claw run step already carries a different result"
                 )
-            return False
+            return _refused(APPEND_REASON_SAME_MESSAGE)
         now = _now_iso()
         statements = [
             self.db.prepare(
@@ -399,7 +399,7 @@ class RunEventStore(StoreCore):
                 "SELECT ?, c.id, "
                 "(SELECT COALESCE(MAX(sequence_number), -1) + 1 FROM messages WHERE conversation_id = c.id), "
                 "'assistant', ?, ? FROM conversations c "
-                "WHERE c.id = ? AND c.user_id = ? AND c.deleted_at IS NULL"
+                "WHERE c.id = ? AND c.user_id = ? AND c.deleted_at IS NULL RETURNING id"
             ).bind(message_id, body, now, conversation_id, user_id),
             self.db.prepare(
                 "UPDATE claw_run_history SET updated_at=? "
@@ -409,12 +409,12 @@ class RunEventStore(StoreCore):
         results = await self.db.batch(statements)
         appended = _batch_returned_row(results, 0) is not None
         if not appended:
-            return False
+            return _refused(APPEND_REASON_SUMMARY_GUARD)
         await self._run(
             "UPDATE conversations SET updated_at=? WHERE id=? AND user_id=?",
             now, conversation_id, user_id,
         )
-        return True
+        return _stored()
 
     async def record_local_task_correlation(
         self,

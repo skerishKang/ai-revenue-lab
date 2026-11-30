@@ -1,6 +1,7 @@
 """Focused #4890 follow-up: one-cell project/history controls and equal home cards."""
 import re
 
+from _support.claw_static import sheet
 from _support.sidebar_collapse import (
     app_source,
     chat_history_module_source,
@@ -45,7 +46,9 @@ def test_collapse_does_not_modify_auth_or_project_conversation_api_routes():
 
 def test_both_action_pairs_share_background_and_transparent_child_controls():
     # #8340: the row wash no longer needs !important (no later rule sets it).
-    assert 'background: rgba(255, 255, 255, .10);' in CSS
+    # #7811: 행 베일은 전용 토큰이 읽고, 값은 치환 전 리터럴 그대로다.
+    assert 'background: var(--sidebar-section-polish-row-bg);' in CSS
+    assert '--sidebar-section-polish-row-bg: rgba(255, 255, 255, .10);' in sheet("padiem-tokens.css")
     assert '.project-row, .history-row' in CSS
     assert 'background: transparent !important;' in CSS
     assert '.history-actions > .history-more' in CSS

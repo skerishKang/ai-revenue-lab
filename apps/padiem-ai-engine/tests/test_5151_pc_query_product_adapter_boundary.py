@@ -146,6 +146,7 @@ def test_engine_binding_registers_the_same_closed_pc_tools() -> None:
         product_adapter.PC_WRITE_FILE_SCOPE,
         product_adapter.PC_MOVE_FILE_SCOPE,
         product_adapter.PC_DELETE_FILE_SCOPE,
+        product_adapter.PC_EDIT_FILE_TOOL_ID,
         # #7603: admission intersects the granted string per tool, and for this
         # lane that string is the tool id; the ceiling below still only admits
         # the folder tool under files_write.

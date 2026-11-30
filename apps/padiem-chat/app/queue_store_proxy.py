@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+from collections.abc import Iterable
 from datetime import date, datetime
 import json
 import base64
@@ -25,6 +26,8 @@ import re
 import time
 from typing import Any, Callable
 from urllib.parse import urlsplit
+
+from padiem_ai_core.output_store import PC_OUTPUT_PART_BYTES
 
 from .history import VerifiedDispatch, _tagged
 from .journal_host import ensure_journal_visible
@@ -63,6 +66,8 @@ QUEUE_USER_AGENT = "PadiemChat-Queue/1.0"
 #: conversation, and both stay with this Worker.
 QUEUE_DISPATCH_METHODS = frozenset({
     "get_pc_output_dispatch_for_owner",
+    "list_recent_pc_command_dispatches",
+    "page_recent_pc_command_dispatches",
     "get_oracle_mesh_dispatch_pin",
     "get_oracle_mesh_run_correlation",
     "get_oracle_mesh_run_command",
@@ -135,6 +140,7 @@ QUEUE_DRIVE_METHODS = frozenset({
 })
 #: #6460 step 2 — typed text deposited once and taken once by the executor.
 QUEUE_DESKTOP_TEXT_METHODS = frozenset({"deposit_desktop_text", "take_desktop_text"})
+_QUEUE_SHELL_INPUT_METHODS = frozenset({"deposit_shell_input", "take_shell_input", "discard_shell_input"})
 QUEUE_PC_OUTPUT_METHODS = frozenset({
     "begin_pc_output", "append_pc_output", "finish_pc_output",
     "read_pc_output", "search_pc_output",
@@ -151,6 +157,10 @@ __all__ = [
 
 class QueueUnavailable(RuntimeError):
     """The queue could not answer. Never carries an argument or a response body."""
+
+    def __init__(self, message: str = '', *, status_code: int | None = None):
+        super().__init__(message)
+        self.status_code = status_code
 
 
 def queue_backend(value: Any) -> str:
@@ -298,6 +308,7 @@ class QueueStoreClient:
         safe_method = method if method in (
             QUEUE_DISPATCH_METHODS | QUEUE_PAIRING_METHODS | QUEUE_PRESENCE_METHODS
             | QUEUE_DRIVE_METHODS | QUEUE_PC_OUTPUT_METHODS | QUEUE_DESKTOP_TEXT_METHODS
+            | _QUEUE_SHELL_INPUT_METHODS
         ) else "other"
 
         def record(outcome, reason, exception="none", transport_phase="none"):
@@ -331,7 +342,7 @@ class QueueStoreClient:
                     stage, status = "status", response.status_code
                     if status != 200:
                         record("error", "http_status")
-                        raise QueueUnavailable("the queue refused the call")
+                        raise QueueUnavailable("the queue refused the call", status_code=status)
                     stage = "body_read"
                     raw = b"".join([chunk async for chunk in response.aiter_bytes()])
                     stage = "json_decode"
@@ -459,6 +470,19 @@ _OWNER_SCOPED_ROW_READS = frozenset({
 })
 
 
+def _pc_text_parts(text: str, offset: int = 0) -> Iterable[bytes]:
+    # Encode a bounded number of characters even if every character takes
+    # four UTF-8 bytes. The cursor is over the encoded bytes, not characters.
+    for start in range(0, len(text), PC_OUTPUT_PART_BYTES):
+        block = text[start:start + PC_OUTPUT_PART_BYTES].encode("utf-8")
+        if offset >= len(block):
+            offset -= len(block)
+            continue
+        for index in range(offset, len(block), PC_OUTPUT_PART_BYTES):
+            yield block[index:index + PC_OUTPUT_PART_BYTES]
+        offset = 0
+
+
 class QueueForwardingHistoryStore:
     """The Chat store surface, with the dispatch names answered by the queue.
 
@@ -466,6 +490,8 @@ class QueueForwardingHistoryStore:
     projects and the R2 originals keep their exact home and no call site has to be
     rewritten to move the PC-lane state.
     """
+
+    _mesh_attempt_receipts = True
 
     def __init__(self, inner: Any, client: QueueStoreClient):
         if inner is None:
@@ -483,19 +509,45 @@ class QueueForwardingHistoryStore:
                               content, dispatch_id="", source="pc_tool"):
         if not isinstance(content, str):
             raise QueueUnavailable("output must be text")
-        owner = dict(user_id=user_id, subject_id=subject_id, run_id=run_id,
-                     device_id=device_id)
-        raw = content.encode("utf-8")
+        digest = hashlib.sha256()
+        size = 0
+        for part in _pc_text_parts(content):
+            digest.update(part)
+            size += len(part)
+        return await self.store_pc_output_parts(
+            user_id=user_id, subject_id=subject_id, run_id=run_id, device_id=device_id,
+            parts_at=lambda offset: _pc_text_parts(content, offset), size=size,
+            sha256=digest.hexdigest(), dispatch_id=dispatch_id, source=source)
+
+    async def store_pc_output_parts(self, *, user_id, subject_id, run_id, device_id,
+                                    parts_at: Callable[[int], Iterable[bytes]], size: int,
+                                    sha256: str, dispatch_id="", source="pc_tool"):
+        """Send bounded byte parts from the queue's durable resume position."""
+        owner = dict(user_id=user_id, subject_id=subject_id, run_id=run_id, device_id=device_id)
         begin = await self._client.call(
-            "begin_pc_output", **owner, source=source, size=len(raw),
-            sha256=hashlib.sha256(raw).hexdigest(), dispatch_id=dispatch_id)
-        if isinstance(begin, dict) and "output_ref" in begin:
+            "begin_pc_output", **owner, source=source, size=size,
+            sha256=sha256, dispatch_id=dispatch_id)
+        if not isinstance(begin, dict):
+            raise QueueUnavailable("invalid output upload receipt")
+        if "output_ref" in begin:
             return begin["output_ref"]
-        upload_id = begin["upload_id"]
-        for offset in range(0, len(raw), 65536):
-            await self._client.call(
+        upload_id, offset = begin.get("upload_id"), begin.get("offset")
+        if (not isinstance(upload_id, str) or not re.fullmatch(r"[0-9a-f]{64}", upload_id)
+                or type(offset) is not int or not 0 <= offset <= size):
+            raise QueueUnavailable("invalid output upload receipt")
+        for part in parts_at(offset):
+            if (not isinstance(part, bytes) or not 0 < len(part) <= PC_OUTPUT_PART_BYTES
+                    or offset + len(part) > size):
+                raise QueueUnavailable("invalid output part")
+            receipt = await self._client.call(
                 "append_pc_output", **owner, upload_id=upload_id, offset=offset,
-                data=base64.b64encode(raw[offset:offset + 65536]).decode("ascii"))
+                data=base64.b64encode(part).decode("ascii"))
+            end = offset + len(part)
+            if not isinstance(receipt, dict) or type(receipt.get("offset")) is not int or receipt["offset"] != end:
+                raise QueueUnavailable("output upload offset mismatch")
+            offset = end
+        if offset != size:
+            raise QueueUnavailable("incomplete output source")
         return await self._client.call("finish_pc_output", **owner, upload_id=upload_id)
 
     async def read_pc_output(self, **arguments):

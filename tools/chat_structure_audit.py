@@ -572,12 +572,12 @@ def test_import_metrics(root: Path | None = None) -> dict:
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom):
                 module = node.module or ""
-                if module.split(".")[0].startswith("test_"):
+                if module.startswith("test_") or module.startswith("tests.test_"):
                     local += 1
             elif isinstance(node, ast.Import):
                 local += sum(
                     1 for alias in node.names
-                    if alias.name.split(".")[0].startswith("test_")
+                    if alias.name.startswith("test_") or alias.name.startswith("tests.test_")
                 )
         if local:
             files += 1

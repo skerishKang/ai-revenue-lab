@@ -541,20 +541,11 @@ html[data-theme="padiem-glass"] .app-shell[data-state="claw"] .claw-disclosure >
   margin: 0;
   padding: 0 16px 16px;
 }
-/* The summary already carries the panel title. Hide the duplicated inner
- * identity visually while keeping it in the accessibility tree, so the
- * section's aria-labelledby still resolves. */
-html[data-theme="padiem-glass"] .app-shell[data-state="claw"] .claw-disclosure > .claw-approved-memory > .claw-approved-memory-header > .claw-workspace-identity,
-html[data-theme="padiem-glass"] .app-shell[data-state="claw"] .claw-disclosure > .claw-run-history > .claw-run-history-header > .claw-workspace-identity {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-  border: 0;
+/* The summary already carries the panel title, so the duplicated inner
+ * identity is hidden in every theme (previously an inline display:none). */
+.claw-disclosure > .claw-approved-memory > .claw-approved-memory-header > .claw-workspace-identity,
+.claw-disclosure > .claw-run-history > .claw-run-history-header > .claw-workspace-identity {
+  display: none;
 }
 html[data-theme="padiem-glass"] .app-shell[data-state="claw"] .claw-disclosure > .claw-approved-memory > .claw-approved-memory-header,
 html[data-theme="padiem-glass"] .app-shell[data-state="claw"] .claw-disclosure > .claw-run-history > .claw-run-history-header {
@@ -707,8 +698,18 @@ html[data-theme="padiem-glass"] .app-shell[data-state="claw"] #clawAutomation .c
   font-size: 12px;
   line-height: 1.5;
 }
-html[data-theme="padiem-glass"] .app-shell[data-state="claw"] #clawAutomation .claw-automation-quarantine {
-  color: #8c4141;
+.app-shell[data-state="automation"] #clawAutomation .claw-automation-quarantine {
+  grid-column: 2 / -1;
+  grid-row: 1;
+  justify-self: end;
+  display: inline-flex;
+  max-width: 100%;
+  padding: 4px 8px;
+  border: 1px solid currentColor;
+  border-radius: var(--radius-pill);
+  color: var(--danger);
+  font-weight: 700;
+  overflow-wrap: anywhere;
 }
 html[data-theme="padiem-glass"] .app-shell[data-state="claw"] #clawAutomation :is(.claw-automation-rule-toggle, .claw-automation-rule-edit) {
   /* #4545: measured 40px under glass against the shared 44px min-height /
@@ -783,7 +784,7 @@ html[data-theme="padiem-glass"] .app-shell[data-state="claw"] #clawAutomation :i
  * on the first-use landing. Their underlying histories remain available
  * when the user enters the corresponding workflow, not deleted.
  */
-.app-shell[data-state="claw"] .claw-workspace[data-view="general"] ~ .conversation > .empty-state:not([hidden]) ~ :is(#clawApprovedMemory,#clawRunHistory) {
+.app-shell[data-state="claw"] .claw-workspace[data-view="general"] ~ .conversation > .empty-state:not([hidden]) ~ #clawApprovedMemory {
   display: none;
 }
 /* Same model-free first-use composer as Chat. Existing advanced Claw model
@@ -977,7 +978,7 @@ html[data-theme="padiem-glass"] .app-shell[data-state="claw"] #clawAutomation :i
   font-size: 9px;
   line-height: 1.1;
 }
-.app-shell[data-state="claw"]:has(.claw-workspace[data-view="general"] ~ .conversation > .empty-state:not([hidden])) :is(#clawApprovedMemory,#clawRunHistory,#clawMemoryReview,#clawRunHistoryDisclosure) {
+.app-shell[data-state="claw"]:has(.claw-workspace[data-view="general"] ~ .conversation > .empty-state:not([hidden])) :is(#clawApprovedMemory,#clawMemoryReview) {
   display: none;
 }
 

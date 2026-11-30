@@ -201,7 +201,7 @@ def test_canonical_single_edit_plan_is_admitted_without_widening_pc_authority():
     assert _canonical_pc_plan("padiem-chat", extra) is None
     device = "dev_" + "a" * 32
     OrchestrationEngineService._validate_pc_plan_tool_arguments(
-        plan, {"files_write": {"device_id": device}})
+        plan, {"files_edit": {"device_id": device}})
     with pytest.raises(ServiceContractError):
         OrchestrationEngineService._validate_pc_plan_tool_arguments(
-            plan, {"files_edit": {"device_id": device}})
+            plan, {"files_write": {"device_id": device}})

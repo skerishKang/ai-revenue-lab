@@ -1,6 +1,7 @@
 """Queue-owned filesystem cleanup layered onto the existing PC account store."""
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 
 from app.pc_device_pairing_store import D1PcPairingStore, _user_id
@@ -24,5 +25,5 @@ class QueuePcAccountDataStore(D1PcPairingStore):
         # The files are removed before SQL so an unavailable shared filesystem fails
         # closed and leaves the account's queue rows available for a retry.
         delete_account_background_jobs(self.background_jobs_directory, user_id)
-        self.pc_output_store.delete_account(user_id)
+        await asyncio.to_thread(self.pc_output_store.delete_account, user_id)
         return await super().delete_account_pc_data(user_id=user_id)

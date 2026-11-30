@@ -7,8 +7,12 @@ import json
 import os
 import re
 
+from padiem_ai_core.pc_shell_input import valid_shell_input_text
+from padiem_ai_core.pc_tool_limits import SHELL_INPUT_MAX_CHARS_MEMBER
+
 _SESSION = re.compile(r"[0-9a-f]{32}\Z")
 _PREFIX = re.compile(r"[0-9a-f]{8}\Z")
+_INPUT_PART_CHARS = 3000
 _KEYS = {"enter", "ctrl_c", "ctrl_d", "ctrl_z", "tab", "esc", "up", "down"}
 _FIELDS = {
     "start": {"shell", "command", "terminal", "cols", "rows", "keep_minutes", "input_encoding", "wait_ms"},
@@ -53,14 +57,43 @@ def _integer(value: object, low: int, high: int | None = None) -> bool:
     return type(value) is int and value >= low and (high is None or value <= high)
 
 
-def usable_input_text(value: object) -> bool:
-    if not isinstance(value, str) or len(value) > 4000 or "\x00" in value or "\r" in value:
-        return False
-    try:
-        value.encode("utf-8")
-    except UnicodeError:
-        return False
-    return True
+def input_has_parts(material) -> bool:
+    marker = material.get("session_input") if isinstance(material, dict) else None
+    return isinstance(marker, dict) and "parts" in marker
+
+
+def usable_input_text(value: object, *, has_parts: bool = False) -> bool:
+    return valid_shell_input_text(value, max_chars=None if has_parts else SHELL_INPUT_MAX_CHARS_MEMBER)
+
+
+def valid_polled_session_input(command_text: str | None, value: object) -> bool:
+    material = session_material(command_text)
+    return material is not None and usable_input_text(value, has_parts=input_has_parts(material))
+
+
+def _encoded_operation(operation: dict) -> str:
+    return base64.b64encode(json.dumps(
+        operation, ensure_ascii=False, separators=(",", ":"),
+    ).encode("utf-8")).decode("ascii")
+
+
+def session_input_parts(command: str, *, dispatch_id: str, text: str):
+    """Frame a verified large input without exceeding the console's argv size.
+
+    Each staged frame can carry up to 12,000 UTF-8 bytes before Base64 and the
+    two pipe envelopes. The original request ID is reserved for the commit.
+    """
+    commit = json.loads(base64.b64decode(command, validate=True))
+    for index, offset in enumerate(range(0, len(text), _INPUT_PART_CHARS)):
+        request_id = "req_" + hashlib.sha256(
+            f"{dispatch_id}:input:{index}".encode("ascii"),
+        ).hexdigest()[:32]
+        value = text[offset:offset + _INPUT_PART_CHARS]
+        yield request_id, _encoded_operation({
+            "v": 1, "op": "input", "session": commit["session"],
+            "transfer": commit["transfer"], "part": index,
+            "text_b64": base64.b64encode(value.encode("utf-8")).decode("ascii"),
+        })
 
 
 def prepare_session_command(
@@ -120,24 +153,33 @@ def prepare_session_command(
             if text is not None or key is None:
                 raise SessionRequestRefused("pc_session_input_uncertain")
         else:
-            if not usable_input_text(text) or not isinstance(marker, dict):
+            has_parts = input_has_parts(material)
+            if not usable_input_text(text, has_parts=has_parts) or not isinstance(marker, dict):
                 raise SessionRequestRefused("pc_session_input_uncertain")
             raw = text.encode("utf-8")
             secret = operation.get("secret", False)
-            expected = {"ref", "chars", "bytes"} | (set() if secret else {"sha256_prefix"})
-            ref = marker.get("ref")
-            if (set(marker) != expected or not isinstance(ref, str) or _SESSION.fullmatch(ref) is None
-                    or not _integer(marker.get("chars"), 1, 4000) or marker["chars"] != len(text)
-                    or not _integer(marker.get("bytes"), 1, 16000) or marker["bytes"] != len(raw)):
+            ref_key = "parts" if has_parts else "ref"
+            expected = {ref_key, "chars", "bytes"} | (set() if secret else {"sha256_prefix"})
+            refs = marker.get("parts") if has_parts else [marker.get("ref")]
+            if (set(marker) != expected or not isinstance(refs, list) or not refs
+                    or any(not isinstance(ref, str) or _SESSION.fullmatch(ref) is None for ref in refs)
+                    or len(refs) != len(set(refs))
+                    or not _integer(marker.get("chars"), 1) or marker["chars"] != len(text)
+                    or not _integer(marker.get("bytes"), 1) or marker["bytes"] != len(raw)
+                    or (has_parts and len(text) <= SHELL_INPUT_MAX_CHARS_MEMBER)):
                 raise SessionRequestRefused("pc_session_input_uncertain")
             if not secret:
                 prefix = marker.get("sha256_prefix")
                 if (not isinstance(prefix, str) or _PREFIX.fullmatch(prefix) is None
                         or prefix != hashlib.sha256(raw).hexdigest()[:8]):
                     raise SessionRequestRefused("pc_session_input_uncertain")
-            operation["text_b64"] = base64.b64encode(raw).decode("ascii")
+            if has_parts:
+                operation["transfer"] = dispatch_id[4:]
+                operation["part_count"] = (len(text) + _INPUT_PART_CHARS - 1) // _INPUT_PART_CHARS
+            else:
+                operation["text_b64"] = base64.b64encode(raw).decode("ascii")
     try:
-        encoded = base64.b64encode(json.dumps(operation, ensure_ascii=False, separators=(",", ":")).encode("utf-8")).decode("ascii")
+        encoded = _encoded_operation(operation)
     except (ValueError, UnicodeError) as exc:
         raise SessionRequestRefused() from exc
     if len(encoded) > 50000:
@@ -164,7 +206,13 @@ def background_session_error(dispatch) -> str | None:
     return None
 
 
-def session_transport_failure(material: dict) -> str:
+def session_transport_failure(material: dict, *, handed_over: bool = False) -> str:
+    """The error code for a transport failure, split by whether it was sent.
+
+    ``handed_over`` means the request reached the PC helper before the reply was
+    lost, so the command may already have run: retrying a push could repeat it.
+    Before hand-off nothing ran, and a retry is safe (#28).
+    """
     if material.get("shell") == "session":
         try:
             # This is the completed frame, whose input now has text_b64.
@@ -173,4 +221,4 @@ def session_transport_failure(material: dict) -> str:
                 return "pc_session_input_uncertain"
         except (ValueError, TypeError):
             pass
-    return "user_session_unavailable"
+    return "user_session_outcome_uncertain" if handed_over else "user_session_unavailable"

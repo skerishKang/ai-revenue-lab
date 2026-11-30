@@ -34,15 +34,16 @@ def test_modern_discovery_and_legacy_initialization_are_sessionless(gateway):
 
 
 @pytest.mark.parametrize("version", [MODERN, LEGACY])
-def test_nineteen_sorted_tools_use_closed_schemas_and_token_bound_device(gateway, version):
+def test_twenty_sorted_tools_use_closed_schemas_and_token_bound_device(gateway, version):
     # #7603 adds pc_mkdir, a one-folder write-lane tool beside the two read-only
-    # additions (#7654) and pc_edit. Each keeps its own name and a closed schema.
+    # additions (#7654) and pc_edit. #40 adds pc_jobs_recent, a read-only job list.
+    # Each keeps its own name and a closed schema.
     response = post(gateway, version=version)
     tools = response.json()["result"]["tools"]
     assert [tool["name"] for tool in tools] == [
         "pc_browser_act", "pc_browser_open", "pc_browser_read", "pc_browser_screenshot",
-        "pc_delete", "pc_devices", "pc_edit", "pc_file_info", "pc_list", "pc_mkdir",
-        "pc_move", "pc_read", "pc_search", "pc_search_contents", "pc_shell",
+        "pc_delete", "pc_devices", "pc_edit", "pc_file_info", "pc_jobs_recent", "pc_list",
+        "pc_mkdir", "pc_move", "pc_read", "pc_search", "pc_search_contents", "pc_shell",
         "pc_shell_read", "pc_shell_start", "pc_shell_stop", "pc_write",
     ]
     for tool in tools:
@@ -60,7 +61,7 @@ def test_nineteen_sorted_tools_use_closed_schemas_and_token_bound_device(gateway
     assert set(mkdir["inputSchema"]["properties"]) == {"path", "device"}
     shell = next(tool for tool in tools if tool["name"] == "pc_shell")
     assert shell["inputSchema"]["required"] == ["command"]
-    assert set(shell["inputSchema"]["properties"]) == {"command", "cwd", "shell", "wait_seconds", "device"}
+    assert set(shell["inputSchema"]["properties"]) == {"command", "cwd", "shell", "wait_seconds", "device", "retry_key"}
     assert shell["inputSchema"]["properties"]["shell"]["enum"] == ["powershell", "cmd", "bash"]
     wait = shell["inputSchema"]["properties"]["wait_seconds"]
     assert wait["type"] == "integer" and wait["minimum"] == 1 and wait["maximum"] == 150
@@ -75,9 +76,10 @@ def test_pc_shell_exposes_mode_only_when_user_mode_switch_is_on(gateway, version
     tools = response.json()["result"]["tools"]
     shell = next(tool for tool in tools if tool["name"] == "pc_shell")
     start = next(tool for tool in tools if tool["name"] == "pc_shell_start")
-    assert set(shell["inputSchema"]["properties"]) == {"command", "cwd", "shell", "wait_seconds", "device", "mode"}
+    assert set(shell["inputSchema"]["properties"]) == {"command", "cwd", "shell", "wait_seconds", "device", "mode", "retry_key"}
     assert shell["inputSchema"]["properties"]["mode"]["enum"] == ["system", "user"]
-    assert "mode" in start["inputSchema"]["properties"]
+    assert start["inputSchema"]["properties"]["mode"] == shell["inputSchema"]["properties"]["mode"]
+    assert start["inputSchema"]["properties"]["retry_key"] == shell["inputSchema"]["properties"]["retry_key"]
     assert gateway.calls == []
 
 
@@ -214,6 +216,51 @@ def test_reads_reach_executor_with_only_authenticated_identity(gateway, name, ar
     assert principal["owner_id"] == OWNER and principal["device_id"] == DEVICE
     assert actual_name == name and actual_args == args and approval is None
     assert [record["status"] for record in gateway.store.records] == ["requested", "completed"]
+
+
+@pytest.mark.parametrize(("command", "exit_code"), [
+    ("Write-Output 'before'; exit -1", -1),
+    ("exit 1", 1),
+])
+def test_nonzero_command_exit_is_a_result_not_a_tool_error(gateway, command, exit_code):
+    # A command that ran and ended non-zero must reach the model as a regular
+    # result with its output and signed exit code; isError is for requests
+    # that never reached the PC, carried bad arguments, or lost the output.
+    gateway.app.state.settings.mcp_pc_shell_enabled = True
+
+    async def exited_nonzero(request, principal, name, arguments, *, approval=None):
+        return {"status": "failed", "termination": "exited", "exit_code": exit_code,
+                "output": "before", "answer": "PC 작업이 끝났습니다."}
+
+    gateway.app.state.mcp_gateway_executor = exited_nonzero
+    response = post(gateway, "tools/call", params={"name": "pc_shell", "arguments": {"command": command}})
+    result = response.json()["result"]
+    assert result["isError"] is False
+    assert result["structuredContent"]["exit_code"] == exit_code
+    assert result["structuredContent"]["status"] == "failed"
+    assert "before" in result["content"][0]["text"]
+
+
+@pytest.mark.parametrize("outcome", [
+    # A wait timeout ends nothing: there is no command result to deliver.
+    {"status": "failed", "termination": "timed_out", "exit_code": None,
+     "answer": "PC 작업이 실행 중입니다."},
+    # The command ended but its stored output cannot be read (261105 codes):
+    # that must stay a tool error instead of posing as the command's answer.
+    {"status": "failed", "termination": "exited", "exit_code": -1,
+     "output": "", "output_ref": None, "code": "pc_output_unavailable",
+     "answer": "PC 작업이 끝났지만 출력을 읽지 못했습니다."},
+    {"status": "failed", "code": "pc_path_outside_registered_roots", "answer": "등록된 폴더 안의 경로만 다룹니다."},
+    {"status": "unavailable", "code": "pc_tool_execution_failed"},
+    {"status": "denied", "answer": "이 작업을 확인할 수 없습니다."},
+])
+def test_failure_without_a_completed_nonzero_exit_stays_a_tool_error(gateway, outcome):
+    async def failed(request, principal, name, arguments, *, approval=None):
+        return dict(outcome)
+
+    gateway.app.state.mcp_gateway_executor = failed
+    response = post(gateway, "tools/call", params={"name": "pc_read", "arguments": {"path": "docs/a.txt"}})
+    assert response.json()["result"]["isError"] is True
 
 
 @pytest.mark.parametrize("name,args", [

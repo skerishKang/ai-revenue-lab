@@ -159,7 +159,7 @@ def test_the_tier_pill_keeps_its_slot_before_the_tier_control_is_installed():
     assert rule is not None, "the tier pill reservation is missing"
     body = rule.group("body")
     # The first-use rule hides the pill; the reservation keeps its box.
-    assert "display: inline-flex !important" in body
+    assert "display: inline-flex;" in body
     assert "visibility: hidden" in body
     assert "width: 116px" in body
 

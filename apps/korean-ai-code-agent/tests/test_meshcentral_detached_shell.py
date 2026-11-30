@@ -1,0 +1,143 @@
+"""Windows process tests for the detached PC shell transport."""
+
+from __future__ import annotations
+
+import base64
+import secrets
+import shutil
+import subprocess
+import threading
+import time
+from types import SimpleNamespace
+
+import pytest
+
+from kagent import local_agent_meshcentral_detached as detached
+from kagent.local_agent_meshcentral_command_port import (
+    MeshCentralCommandOutcome,
+    _file_dispatch_console_script,
+    _wrap,
+    parse_transcript,
+)
+
+POWERSHELL = shutil.which("powershell.exe")
+requires_powershell = pytest.mark.skipif(POWERSHELL is None, reason="requires Windows PowerShell")
+
+
+def _ps(script: str, *, envelope=None):
+    encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
+    reply = subprocess.run(
+        [POWERSHELL, "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
+        capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW, timeout=25,
+    )
+    return parse_transcript(reply.stdout, envelope)
+
+
+def _command(text: str) -> str:
+    encoded = base64.b64encode(text.encode("utf-16-le")).decode("ascii")
+    return "powershell.exe -NoProfile -NonInteractive -OutputFormat Text -EncodedCommand " + encoded
+
+
+def _literal(path) -> str:
+    return "'" + str(path).replace("'", "''") + "'"
+
+
+@pytest.fixture
+def run_job(tmp_path, monkeypatch):
+    local_profile = "[Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)"
+    assert local_profile in detached._FILES
+    monkeypatch.setattr(detached, "_FILES", detached._FILES.replace(local_profile, _literal(tmp_path)))
+    release = tmp_path / "release"
+    job = "dsp_" + secrets.token_hex(16)
+    tag = detached.detached_envelope_tag(job, secrets.token_hex(16))
+    command = _command(
+        "while(-not (Test-Path -LiteralPath " + _literal(release) + ")) "
+        "{ Start-Sleep -Milliseconds 50 }; Write-Output 'finished'; exit 7"
+    )
+
+    def launch(chosen=command):
+        body = detached.detached_launch_script(chosen, job, envelope_tag=tag)
+        control = "dsp_" + secrets.token_hex(16)
+        envelope = control + ":" + secrets.token_hex(16)
+        stage = _file_dispatch_console_script(body, control, None, envelope_tag=envelope)
+        return _ps(stage, envelope=envelope)
+
+    def status(*, stop=False):
+        _, _, output = _ps(_wrap(detached.detached_status_script(job, stop=stop)))
+        first, _, lines = output.partition(b"\n")
+        return first.rstrip(b"\r"), lines
+
+    try:
+        yield launch, status, release, tag
+    finally:
+        release.touch()
+
+
+@requires_powershell
+def test_launch_returns_console_and_repeated_launch_keeps_the_first_task(run_job):
+    launch, status, release, job_tag = run_job
+    assert launch() == ("exited", 0, b"PADIEM_DETACHED:started\r\n")
+    assert status()[0] == b"PADIEM_DETACHED:running"
+    assert launch(_command("Write-Output 'duplicate'; exit 4")) == (
+        "exited", 0, b"PADIEM_DETACHED:started\r\n",
+    )
+    for index in range(3):
+        assert _ps(_wrap(_command(f"Write-Output 'short {index}'; exit 0"))) == (
+            "exited", 0, f"short {index}\r\n".encode("ascii"),
+        )
+    assert status()[0] == b"PADIEM_DETACHED:running"
+    release.touch()
+    for _ in range(10):
+        state, transcript = status()
+        if state == b"PADIEM_DETACHED:finished":
+            break
+        time.sleep(0.1)
+    assert state == b"PADIEM_DETACHED:finished"
+    assert parse_transcript(transcript, job_tag) == ("exited", 7, b"finished\r\n")
+    assert status() == (state, transcript)
+
+
+@requires_powershell
+def test_stop_confirms_that_the_detached_task_ended(run_job):
+    launch, status, _, _ = run_job
+    assert launch() == ("exited", 0, b"PADIEM_DETACHED:started\r\n")
+    assert status()[0] == b"PADIEM_DETACHED:running"
+    for _ in range(5):
+        stopped, transcript = status(stop=True)
+        if stopped == b"PADIEM_DETACHED:stopped":
+            break
+    assert stopped == b"PADIEM_DETACHED:stopped" and not transcript.strip()
+    assert status()[0] == b"PADIEM_DETACHED:stopped"
+
+
+def test_monitor_recovers_a_lost_launch_reply_using_the_same_job(monkeypatch):
+    monkeypatch.setattr(detached, "time", SimpleNamespace(sleep=lambda _: None))
+    dispatch = "dsp_" + "a" * 32
+    nonce = "b" * 32
+    tag = detached.detached_envelope_tag(dispatch, nonce)
+    encoded = b"PADIEM_B64=" + tag.encode("ascii") + b":ZmluaXNoZWQ=\r\n__PADIEM_EXIT__7\r\n"
+    events = []
+    replies = iter((
+        MeshCentralCommandOutcome("no_reply", None, b""),
+        MeshCentralCommandOutcome("no_exit_code", None, b"PADIEM_DETACHED:running\r\n"),
+        MeshCentralCommandOutcome("no_exit_code", None, b"PADIEM_DETACHED:finished\r\n" + encoded),
+    ))
+    lock = threading.Lock()
+
+    def exchange(**options):
+        assert lock.locked() and options["timeout_seconds"] is None
+        events.append("launch" if options.get("deliver_as_file") else "probe")
+        return next(replies)
+
+    def confirmed():
+        assert not lock.locked()
+        events.append("released")
+        return True
+
+    result = detached.run_detached_shell(
+        SimpleNamespace(run_command=exchange), node_ref="fixture", dispatch_id=dispatch,
+        nonce=nonce, command="Write-Output fixture", console_lock=lock, on_started=confirmed,
+        cancel_probe=lambda: False, phase_observer=lambda _: None,
+    )
+    assert events == ["launch", "probe", "released", "probe"]
+    assert (result.termination, result.exit_code, result.output) == ("exited", 7, b"finished")

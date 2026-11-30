@@ -149,7 +149,7 @@
   html body .app-shell[data-state="claw"][data-claw-composer-collapsed="true"]:not(:has(.claw-workspace[data-view="general"] ~ .conversation .empty-state:not([hidden]))) .composer-wrap {
     height: auto;
     min-height: 0;
-    max-height: none !important;
+    max-height: none;
     padding: 6px 12px calc(7px + env(safe-area-inset-bottom));
     /* #4488: match Chat's transparent composer wrap instead of a flat --bg band. */
     background: transparent;

@@ -49,6 +49,8 @@ MOMENT_ARGUMENTS = frozenset({"now", "issued_at", "received_at"})
 #: conversation, both of which stay with the Chat Worker.
 DISPATCH_METHODS = frozenset({
     "get_pc_output_dispatch_for_owner",
+    "list_recent_pc_command_dispatches",
+    "page_recent_pc_command_dispatches",
     "claim_oracle_mesh_dispatch",
     "cancel_oracle_mesh_dispatches_for_run",
     "consume_oracle_mesh_dispatch",

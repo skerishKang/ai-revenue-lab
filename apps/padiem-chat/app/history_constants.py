@@ -82,6 +82,32 @@ ORACLE_MESH_UNREDELIVERABLE_SQL = (
     "OR COALESCE(termination,'')='cancelled')"
 )
 
+#: Used inside the active-claim aggregate by both stores. MeshCentral's
+#: runcommand console drops overlapping commands for the same PC. The
+#: server's read-only operations keep their existing parallel admission.
+def oracle_mesh_command_slot_sql(*, active_has_console: str = "1") -> str:
+    return (
+        "(candidate.kind<>'command' OR COALESCE(candidate.read_only,0)=1 "
+        "OR COUNT(CASE WHEN active.kind='command' AND COALESCE(active.read_only,0)=0 "
+        f"AND ({active_has_console}) THEN 1 END)=0)"
+    )
+
+
+ORACLE_MESH_COMMAND_SLOT_SQL = oracle_mesh_command_slot_sql()
+
+#: #9124 item 4 - fair hand-out order. A read-only claim (file read, list, search
+#: page, range read) is served ahead of a command, but only while it is at most this
+#: many seconds younger than that command. Reads stay quick, and a run of searches
+#: that keeps arriving cannot hold an earlier command (or the PC that waits for it)
+#: back for good: once the command is older than the newest read by more than this
+#: head start, the command is handed out first.
+ORACLE_MESH_READ_HEAD_START_SECONDS = 5  # tier-limit-keep: 2 claim-order head start between reads and commands, not a quota
+ORACLE_MESH_FAIR_ORDER_SQL = (
+    "julianday(candidate.created_at) - CASE WHEN "
+    "COALESCE(candidate.read_only, CASE WHEN candidate.kind='read' THEN 1 ELSE 0 END)=1 "
+    f"THEN {ORACLE_MESH_READ_HEAD_START_SECONDS}.0/86400.0 ELSE 0.0 END, candidate.created_at ASC"
+)
+
 
 #: The run actions that are a confirmation card: staged as ``waiting_approval``
 #: and taken exactly once by ``consume_pc_command_confirmation`` (#7566, #7561).
@@ -156,6 +182,7 @@ def _require_product_scope(value: object) -> str:
 PC_SCOPE_NOTICE_LABELS = {
     "files_list": "목록만 조회합니다. 파일 내용은 읽지 않습니다.",
     "files": "요청한 파일의 목록과 내용을 확인합니다.",
+    "files_edit": "요청하신 파일의 지정된 글자를 편집합니다. 변경 전 원본을 백업합니다.",
     "files_write": "요청한 파일을 만들거나 바꾸고, 옮기거나 지웁니다. 바뀌기 전 내용은 백업합니다.",
     "query_drives": "드라이브 목록만 조회합니다.",
     "files_search": "요청한 폴더의 하위 폴더까지 파일 이름을 찾습니다. 파일 내용은 읽지 않습니다.",

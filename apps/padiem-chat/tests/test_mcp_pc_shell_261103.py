@@ -11,6 +11,17 @@ from types import SimpleNamespace
 import pytest
 
 from app import mcp_gateway_shell as shell
+from _support.mcp_pc_shell import (
+    DEVICE,
+    JOB_ID,
+    RUN_ID,
+    SUBJECT,
+    TOKEN,
+    UID,
+    CommonHistory,
+    ReceiptStore,
+    _request,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -27,93 +38,57 @@ def _system_shell_caller_is_allowed(monkeypatch):
     monkeypatch.setattr(_execution, "_pc_system_mode_allowed", _allowed)
 
 
-UID = "usr_" + "a" * 32
 OTHER_UID = "usr_" + "d" * 32
-DEVICE = "dev_" + "c" * 32
 OTHER_DEVICE = "dev_" + "e" * 32
-TOKEN = "mcp_" + "f" * 32
-JOB_ID = "dsp_" + "b" * 32
-RUN_ID = "run_fixture"
-SUBJECT = "sub_" + "7" * 32
 
 
 def _response(payload, status=200):
     return SimpleNamespace(status_code=status, body=json.dumps(payload).encode("utf-8"))
 
 
-class ReceiptStore:
-    def __init__(self):
-        self.job_id = None
-        self.identity = None
+@pytest.mark.parametrize("requested_wait", [None, 600])
+def test_admin_long_shell_hands_back_live_job_then_reads_its_output(monkeypatch, requested_wait):
+    history, receipts = CommonHistory(), ReceiptStore()
+    request = _request(history, receipts)
+    request.state = SimpleNamespace(mcp_response_deadline=25.0)
+    now = [8.0]  # Admission and receipt setup have already used eight seconds.
+    dispatches = []
 
-    async def owns_job_receipt(self, *, identity, job_id):
-        return job_id == self.job_id and identity == self.identity
+    async def dispatch(_request, **kwargs):
+        dispatches.append(kwargs)
+        now[0] += 3.0
+        return _response({"dispatch": {"dispatch_id": JOB_ID, "run_id": RUN_ID, "device_id": DEVICE}})
 
+    async def sleep(seconds):
+        now[0] += seconds
 
-class CommonHistory:
-    def __init__(self):
-        self.state = "pending"
-        self.claimed = True
-        self.termination = None
-        self.exit_code = None
-        self.output = "hello world"
-        self.output_ref = None
-        self.read_calls = []
-        self.cancelled_runs = []
+    async def original(_request, **kwargs):
+        return history.output
 
-    def _row(self):
-        raw = self.output.encode("utf-8")
-        return {
-            "dispatch_id": JOB_ID, "user_id": UID, "device_id": DEVICE,
-            "run_id": RUN_ID, "kind": "command", "state": self.state,
-            "claimed": self.claimed, "termination": self.termination,
-            "exit_code": self.exit_code, "command_id": "oracle_mesh_cmd_" + "1" * 32,
-            "revision_ref": "rev_1", "result_sha256": hashlib.sha256(raw).hexdigest(),
-            "result_bytes": len(raw),
-        }
-
-    async def get_oracle_mesh_dispatch_for_owner(self, *, user_id, dispatch_id):
-        if user_id == UID and dispatch_id == JOB_ID:
-            return self._row()
-        return None
-
-    async def get_pc_output_dispatch_for_owner(self, *, user_id, dispatch_id):
-        return await self.get_oracle_mesh_dispatch_for_owner(user_id=user_id, dispatch_id=dispatch_id)
-
-    async def get_claw_run(self, user_id, run_id):
-        if user_id == UID and run_id == RUN_ID:
-            return {"run_id": RUN_ID, "conversation_id": "conv_fixture"}
-        return None
-
-    async def store_pc_output(self, **kwargs):
-        assert kwargs["user_id"] == UID and kwargs["device_id"] == DEVICE
-        assert kwargs["run_id"] == RUN_ID and kwargs["dispatch_id"] == JOB_ID
-        assert kwargs["source"] == "mcp_shell"
-        self.output_ref = {"handle": "a" * 64, "size": len(kwargs["content"].encode("utf-8")),
-                           "truncated": False}
-        self.output = kwargs["content"]
-        return self.output_ref
-
-    async def read_pc_output(self, **kwargs):
-        self.read_calls.append(dict(kwargs))
-        raw = self.output.encode("utf-8")
-        data = raw[kwargs["offset"]:kwargs["offset"] + kwargs["length"]]
-        return {"handle": kwargs["handle"], "content": data.decode("utf-8")}
-
-    async def cancel_oracle_mesh_dispatches_for_run(self, *, user_id, run_id):
-        self.cancelled_runs.append((user_id, run_id))
-        if user_id != UID or run_id != RUN_ID or self.state != "pending":
-            return 0
-        self.state, self.termination = "failed", "cancelled"
-        return 1
-
-
-def _request(history=None, receipts=None):
-    state = SimpleNamespace(
-        history_store=history or CommonHistory(),
-        mcp_gateway_store=receipts or ReceiptStore(),
-    )
-    return SimpleNamespace(app=SimpleNamespace(state=state))
+    monkeypatch.setattr(shell, "_NOW", lambda: now[0])
+    monkeypatch.setattr(shell.asyncio, "sleep", sleep)
+    monkeypatch.setattr(shell, "_dispatch_command", dispatch)
+    monkeypatch.setattr(shell, "_read_original", original)
+    args = {"command": "Start-Sleep -Seconds 130"}
+    if requested_wait is not None:
+        args["wait_seconds"] = requested_wait
+    identity = {"user_id": UID, "token_id": TOKEN, "device_id": DEVICE}
+    first = asyncio.run(shell.execute_pc_shell(
+        request, uid=UID, token_id=TOKEN, subject_id=SUBJECT, workspace_id="workspace",
+        device_id=DEVICE, run_id=RUN_ID, session=SimpleNamespace(), conversation_id="conv_fixture",
+        arguments=shell.normalize_pc_shell_arguments(args, max_wait_seconds=None),
+    ))
+    assert now[0] == 11 and first["status"] == "queued"
+    assert first["job_id"] == first["_job_receipt"] == JOB_ID
+    assert history.state == "pending"
+    receipts.job_id, receipts.identity = first["_job_receipt"], identity
+    now[0] = 141.0
+    history.state, history.termination, history.exit_code = "done", "exited", 0
+    final = asyncio.run(shell.execute_pc_shell_read(
+        request, identity=identity, subject_id=SUBJECT, arguments={"job_id": first["job_id"]},
+    ))
+    assert (final["status"], final["job_id"], final["output"]) == ("completed", JOB_ID, history.output)
+    assert len(dispatches) == 1 and not history.cancelled_runs
 
 
 def test_closed_schemas_accept_only_the_common_dispatch_id_and_bounded_ranges():
@@ -123,6 +98,9 @@ def test_closed_schemas_accept_only_the_common_dispatch_id_and_bounded_ranges():
         "mode": "system",
     }
     assert shell.validate_pc_shell_start_arguments({"command": "sleep"})
+    keyed = {"command": "sleep", "retry_key": "receipt-123"}
+    assert shell.normalize_pc_shell_arguments(keyed)["retry_key"] == "receipt-123"
+    assert shell.normalize_pc_shell_start_arguments(keyed)["retry_key"] == "receipt-123"
     assert shell.validate_pc_shell_read_arguments({"job_id": JOB_ID, "offset": 10, "length": 4})
     assert shell.validate_pc_shell_stop_arguments({"job_id": JOB_ID})
     assert not shell.validate_pc_shell_read_arguments({"job_id": "oracle_mesh_cmd_" + "b" * 32})
@@ -130,6 +108,8 @@ def test_closed_schemas_accept_only_the_common_dispatch_id_and_bounded_ranges():
         {"command": "x", "timeout_seconds": 10}, {"command": "x", "wait_seconds": 0},
         {"command": "x", "wait_seconds": 151}, {"command": "x", "wait_seconds": True},
         {"command": "x", "shell": "zsh"}, {"command": "x", "unknown": 1},
+        {"command": "x", "retry_key": ""}, {"command": "x", "retry_key": True},
+        {"command": "x", "retry_key": "two words"}, {"command": "x", "retry_key": "a" * 129},
         {"job_id": JOB_ID, "offset": -1}, {"job_id": JOB_ID, "length": 65_537},
         {"job_id": JOB_ID, "device_id": DEVICE},
     ):
@@ -152,14 +132,22 @@ def test_command_is_encoded_and_uses_the_common_executor_without_mcp_files_or_de
     script_b64 = command.rsplit("-EncodedCommand ", 1)[1]
     script = base64.b64decode(script_b64).decode("utf-16-le")
     assert "$inner" not in script
-    assert "$args+=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($c))" in script
-    assert "& $file @args" in script
+    assert ". ([ScriptBlock]::Create($body))" in script
+    assert "$args+=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($nested))" in script
+    for stream in ("StandardOutput", "StandardError"):
+        assert f"$start.Redirect{stream}=$true" in script
+        assert f"$process.{stream}.BaseStream.CopyToAsync" in script
+    assert "[Diagnostics.Process]::Start($start)" in script
     assert "Start-Process" not in script
     # The executor wraps this command and reads its envelope from the same
     # PowerShell session; an outer exit would end the wrapper first.
     assert not command.endswith(";exit $LASTEXITCODE")
     assert "exit" not in command.split("-EncodedCommand ", 1)[0].lower()
-    assert len(shell.build_pc_shell_command({"command": "x" * shell.PC_SHELL_MAX_COMMAND_CHARS})) < 120_000
+    from app.oracle_mesh_shell_input import requires_reference
+    longest_inline = {"command": "x" * 7_000}
+    assert not requires_reference(longest_inline)
+    assert len(shell.build_pc_shell_command(longest_inline)) < 120_000
+    assert requires_reference({"command": "x" * 50_001})
 
 
 def test_nested_powershell_asks_for_text_output_and_pins_utf8_output():
@@ -233,7 +221,7 @@ def test_one_receipt_starts_reads_output_store_range_and_cancels_common_run(monk
         session=SimpleNamespace(), conversation_id="conv_fixture",
         arguments={"command": "sleep", "shell": "powershell"},
     ))
-    assert started["status"] == "running" and started["job_id"] == JOB_ID
+    assert started["status"] == "queued" and started["job_id"] == JOB_ID
     assert started["_job_receipt"] == JOB_ID
 
     identity = {"user_id": UID, "device_id": DEVICE, "token_id": TOKEN}
@@ -298,13 +286,12 @@ def test_wait_window_returns_same_running_job_without_cancelling_it(monkeypatch)
         return ticks[0]
     monkeypatch.setattr(shell, "_dispatch_command", dispatch)
     monkeypatch.setattr(shell, "_NOW", now)
-    monkeypatch.setattr(shell, "PC_SHELL_POLL_SECONDS", 0)
     result = asyncio.run(shell.execute_pc_shell(
         request, uid=UID, subject_id=SUBJECT, workspace_id="workspace", device_id=DEVICE,
         token_id=TOKEN, run_id=RUN_ID, session=SimpleNamespace(), conversation_id="conv_fixture",
         arguments={"command": "sleep", "cwd": None, "shell": "powershell", "wait_seconds": 1},
     ))
-    assert result["status"] == "running" and result["job_id"] == JOB_ID
+    assert result["status"] == "queued" and result["job_id"] == JOB_ID
     assert history.state == "pending" and history.cancelled_runs == []
 
 
@@ -431,7 +418,7 @@ def test_shell_execution_uses_existing_owner_gates_and_bypasses_engine(monkeypat
         request, {"owner_id": UID, "device_id": DEVICE, "token_id": TOKEN},
         "pc_shell_start", {"command": "private-command-material"},
     ))
-    assert result["status"] == "running" and result["job_id"] == JOB_ID
+    assert result["status"] == "queued" and result["job_id"] == JOB_ID
     assert result["_job_receipt"] == JOB_ID
     assert [call[0] for call in calls] == ["identity", "grant"]
     assert len(context_calls) == 1 and context_calls[0]["selected_device_id"] == DEVICE
@@ -511,50 +498,33 @@ def test_shell_ignores_approval_receipts_and_never_creates_one():
 
 
 
-def test_the_shell_wait_poll_interval_grows_and_caps_at_five_seconds(monkeypatch):
-    """대표 결정(2026-11-07): the shell wait polls start fast and grow
-    (0.5 → 1 → 2 → 4, capped at 5 s) so a running PC job stops hammering the
-    host while the wait window runs. The total wait window is unchanged."""
-    history, receipts = CommonHistory(), ReceiptStore()
-    request = _request(history, receipts)
-    receipts.job_id = JOB_ID
-    receipts.identity = {"user_id": UID, "device_id": DEVICE, "token_id": TOKEN}
+def test_shell_returns_the_receipt_after_one_pending_snapshot(monkeypatch):
+    request = _request(CommonHistory(), ReceiptStore())
+    snapshots = []
 
     async def dispatch(_request, **kwargs):
         return _response({"dispatch": {"dispatch_id": JOB_ID, "run_id": RUN_ID,
                                         "device_id": DEVICE}})
-    sleeps: list[float] = []
 
-    async def recording_sleep(seconds):
-        sleeps.append(seconds)
-
-    clock = [0.0]
-
-    def now():
-        clock[0] += 0.5
-        return clock[0]
+    async def snapshot(_request, **kwargs):
+        snapshots.append(kwargs)
+        return {"status": "running", "job_id": JOB_ID, "output": "partial"}
 
     monkeypatch.setattr(shell, "_dispatch_command", dispatch)
-    monkeypatch.setattr(shell, "_NOW", now)
-    monkeypatch.setattr(shell.asyncio, "sleep", recording_sleep)
+    monkeypatch.setattr(shell, "_job_snapshot", snapshot)
 
     result = asyncio.run(shell.execute_pc_shell(
-        request, uid=UID, subject_id=SUBJECT, workspace_id="workspace", device_id=DEVICE,
-        token_id=TOKEN, run_id=RUN_ID, session=SimpleNamespace(), conversation_id="conv_fixture",
+        request, uid=UID, token_id=TOKEN, subject_id=SUBJECT, workspace_id="workspace",
+        device_id=DEVICE, run_id=RUN_ID, session=SimpleNamespace(), conversation_id="conv_fixture",
         arguments={"command": "sleep", "cwd": None, "shell": "powershell", "wait_seconds": 30},
     ))
 
-    assert result["status"] == "running"
-    # #7131: the polls start fast and grow 2× up to the 5 s cap. asyncio.sleep
-    # is process-global, so an unrelated retry cadence (0.1 s) from another
-    # task can land in this list; assert the poll values this loop produces.
-    poll_sleeps = [seconds for seconds in sleeps if seconds >= 0.5]
-    assert poll_sleeps[:4] == [0.5, 1.0, 2.0, 4.0]
-    assert max(poll_sleeps) <= 5.0
+    assert (result["status"], result["job_id"], result["output"]) == ("queued", JOB_ID, "")
+    assert len(snapshots) == 1
+    assert snapshots[0]["job_id"] == JOB_ID and snapshots[0]["require_receipt"] is False
 
 
-def test_the_shell_wait_ends_the_moment_the_job_finishes(monkeypatch):
-    """결과가 도착하면 그 폴링에서 바로 돌아간다 — 추가 대기 없음."""
+def test_shell_includes_a_result_that_is_already_available(monkeypatch):
     history, receipts = CommonHistory(), ReceiptStore()
     request = _request(history, receipts)
     receipts.job_id = JOB_ID
@@ -582,5 +552,5 @@ def test_the_shell_wait_ends_the_moment_the_job_finishes(monkeypatch):
         arguments={"command": "sleep", "cwd": None, "shell": "powershell", "wait_seconds": 30},
     ))
 
-    assert result["status"] == "completed"
+    assert (result["status"], result["job_id"], result["output"]) == ("completed", JOB_ID, history.output)
     assert sleeps == []
