@@ -236,7 +236,7 @@ def mesh_presence_connected(row: Any, *, device_id: str, now: datetime) -> bool:
     resolved for the account. :func:`mesh_presence_online` accepts only the Mesh-only source, so
     such a PC read as offline even while its beat was fresh and connected. This judgment answers
     only "is the PC shown as online": it uses the same freshness window and the same device check,
-    and it grants nothing. Access and execution keep :func:`mesh_presence_online`.
+    and it grants nothing. Execution readiness may reuse this connectivity check; authorization remains separate.
     """
     if not is_pc_device_id(device_id) or not isinstance(row, Mapping):
         return False
