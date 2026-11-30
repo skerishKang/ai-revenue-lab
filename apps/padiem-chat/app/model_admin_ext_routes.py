@@ -56,6 +56,8 @@ MAX_RESPONSE_KEYS = 20000
 MAX_RESPONSE_DEPTH = 8
 MAX_RESPONSE_STRING = 4096
 MAX_MESSAGE_LENGTH = 200
+_MAX_REASONING_CHOICES = 32  # tier-limit-keep: 1 bounded non-secret enum
+_MAX_REASONING_CHOICE_CHARS = 64  # tier-limit-keep: 1 bounded non-secret enum
 _SAFE_STATUSES = frozenset({200, 400, 404, 409, 413, 503})
 _CODE = re.compile(r"\A[a-z0-9_]{1,64}\Z")
 _FORBIDDEN_KEY = re.compile(
@@ -120,13 +122,13 @@ def _scrub(value: Any, *, depth: int = 0, path: tuple[str | int, ...] = ()) -> A
                 )
                 if not reasoning_choices:
                     raise _ScrubError("secret field")
-                # tier-limit-keep: 1 bounded non-secret enum, not arbitrary value data
                 if (
                     not isinstance(item, list)
-                    or len(item) > 32
+                    or len(item) > _MAX_REASONING_CHOICES
                     or any(
                         not isinstance(choice, str)
-                        or not 0 < len(choice) <= 64
+                        or not choice
+                        or len(choice) > _MAX_REASONING_CHOICE_CHARS
                         or re.fullmatch(r"[a-zA-Z0-9_.-]+", choice) is None
                         for choice in item
                     )
