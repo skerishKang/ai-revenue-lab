@@ -27,7 +27,7 @@ from typing import Any, Callable
 
 from .auth_validation_cache import cache_for_request, cache_configured_for_request
 from .shared_login_timing import record_login_timing
-from .connector_account_subject import _remember_verified_login, forget_verified_login
+from .connector_account_subject import _remember_verified_login, forget_verified_login, note_legacy_session_only
 
 #: The products whose canonical session the Claw/MCP consumers resolve. Both
 #: links already exist for a signed-in owner; only the session rows expire.
@@ -139,6 +139,7 @@ class SharedChatAuth:
     async def user_id(self, request: Any, shared_token: str | None) -> str | None:
         forget_verified_login()
         if shared_token is None:
+            note_legacy_session_only()
             result = self._legacy(request)
             return await result if inspect.isawaitable(result) else result
         if not isinstance(shared_token, str) or not shared_token:

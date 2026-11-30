@@ -120,6 +120,7 @@ def _match_xml(
     parser.StartElementHandler = start
     parser.EndElementHandler = end
     parser.CharacterDataHandler = characters
+    # tier-limit-keep: 4 parser streaming buffer; not a total file or document quota.
     while block := stream.read(65_536):
         matcher.check_cancelled()
         parser.Parse(block, False)

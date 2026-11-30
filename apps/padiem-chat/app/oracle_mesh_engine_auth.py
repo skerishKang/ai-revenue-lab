@@ -250,6 +250,37 @@ async def _pc_files_directory_target(
     }
 
 
+async def _paired_scope_without_subject(
+    request: Request, *, owner_id: str, workspace_id: str,
+    device_id: str | None, allowed: bool,
+) -> dict[str, str] | None:
+    """Resolve only the verified owner's exact active paired PC.
+
+    Engine context and file dispatch share this check. SYSTEM/desktop rights
+    are never derived from pairing; another account's or revoked PC is denied.
+    """
+    if (not allowed or not isinstance(owner_id, str) or not owner_id
+            or not isinstance(workspace_id, str) or not workspace_id
+            or not is_pc_device_id(device_id)):
+        return None
+    store = getattr(request.app.state, "pc_device_pairing_store", None)
+    reader = getattr(store, "links_for_owner", None)
+    if not callable(reader):
+        return None
+    try:
+        links = await reader(user_id=owner_id)
+    except Exception:
+        return None
+    if not isinstance(links, list):
+        return None
+    for link in links:
+        if (isinstance(link, dict) and link.get("user_id") == owner_id
+                and link.get("mesh_node_id") == device_id
+                and link.get("state") == "active"):
+            return {"account_ref": owner_id, "workspace_ref": workspace_id}
+    return None
+
+
 async def _engine_pc_files_target(
     request: Request, *, session: Any, selected_device_id: str | None, user_id: str,
 ) -> tuple[dict[str, Any] | None, JSONResponse | None]:
@@ -271,6 +302,18 @@ async def _engine_pc_files_target(
     identity = getattr(request.app.state, "control_plane_identity_authority", None)
     if not callable(getattr(identity, "resolve_connector_owner_scope", None)):
         return None, _error(503, "oracle_mesh_unconfigured")
+    kind, linked = await _pc_files_directory_target(
+        request, user_id=user_id, selected_device_id=selected_device_id,
+    )
+
+    async def paired_scope():
+        return await _paired_scope_without_subject(
+            request, owner_id=user_id,
+            workspace_id=getattr(session, "tenant_id", None),
+            device_id=linked["device_id"] if kind == "link" else selected_device_id,
+            allowed=kind == "link",
+        )
+
     try:
         scope = await mode_connector_read(
             identity, "owner_scope", session_id=session.session_id,
@@ -280,18 +323,18 @@ async def _engine_pc_files_target(
             stage="mesh.files_owner_scope", outcome="error", duration_ms=0,
             code=getattr(exc, "code", None),
         )
-        return None, _error(503, "oracle_mesh_device_directory_unavailable")
+        scope = await paired_scope()
     account_ref = scope.get("account_ref") if isinstance(scope, dict) else None
     workspace_ref = scope.get("workspace_ref") if isinstance(scope, dict) else None
     if (
         not isinstance(account_ref, str) or not account_ref
         or not isinstance(workspace_ref, str) or not workspace_ref
     ):
-        return None, _error(503, "oracle_mesh_device_directory_unavailable")
-
-    kind, linked = await _pc_files_directory_target(
-        request, user_id=user_id, selected_device_id=selected_device_id,
-    )
+        scope = await paired_scope()
+        account_ref = scope.get("account_ref") if isinstance(scope, dict) else None
+        workspace_ref = scope.get("workspace_ref") if isinstance(scope, dict) else None
+        if not account_ref or not workspace_ref:
+            return None, _error(503, "oracle_mesh_device_directory_unavailable")
     if kind == "link":
         node_ref = linked["node_ref"]
         # The link decides which PC and which folders. What the Mesh client is

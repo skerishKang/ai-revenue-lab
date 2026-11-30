@@ -7,6 +7,7 @@ from typing import Any
 from canonical_connector_account_rpc import CanonicalIdentityAccountConnectorRPC
 from canonical_connector_account_write_rpc import (
     CanonicalIdentityAccountConnectorWriteRPC, CONNECTOR_ACCOUNT_KEY_WRITE_METHODS,
+    CONNECTOR_CONTEXT_WRITE_METHODS,
 )
 from canonical_connector_enrollment_consent_rpc import CanonicalIdentityEnrollmentConsentRPC
 from canonical_connector_enrollment_durable import IdentityDurableConnectorEnrollmentRecords
@@ -94,6 +95,7 @@ IDENTITY_RPC_INGRESS_METHODS: frozenset[str] = frozenset({
     "bind_connector_enrollment_challenge_for_subject",
     "authorize_connector_enrollment_redeem_for_subject",
     "issue_google_connect_ticket_for_subject",
+    "ensure_connector_context_for_product_user",
 })
 AUTH_STATE_IDENTITY_RPC_PATH_PREFIX = "/internal/auth-state/identity/"
 AUTH_STATE_IDENTITY_RPC_SECRET_BINDING = "PADIEM_AUTH_STATE_IDENTITY_RPC_SECRET"
@@ -834,6 +836,9 @@ class Default(WorkerEntrypoint):
     async def resolve_connector_owner_scope_for_subject(self, payload: dict) -> dict:
         return await self._stub().resolve_connector_owner_scope_for_subject(payload)
 
+    async def ensure_connector_context_for_product_user(self, payload: dict) -> dict:
+        return await self._stub().ensure_connector_context_for_product_user(payload)
+
     async def resolve_connector_enrollment_consent_for_subject_device(self, payload: dict) -> dict:
         return await self._stub().resolve_connector_enrollment_consent_for_subject_device(payload)
 
@@ -913,7 +918,7 @@ class Default(WorkerEntrypoint):
                     getattr(self.env, SERVICE_ID_POLICY_ENV, None)
                 ),
                 replay_guard=replay_guard,
-                required_service_id_methods=CONNECTOR_ACCOUNT_KEY_WRITE_METHODS | IDENTITY_SUBJECT_WRITE_METHODS,
+                required_service_id_methods=CONNECTOR_ACCOUNT_KEY_WRITE_METHODS | IDENTITY_SUBJECT_WRITE_METHODS | CONNECTOR_CONTEXT_WRITE_METHODS,
             )
             if handled is not None:
                 status, payload, headers = handled

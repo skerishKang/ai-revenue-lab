@@ -69,6 +69,7 @@ CALLER_PRODUCT_HEADER = "x-padiem-product-id"
 CALLER_SESSION_HEADER = "x-padiem-auth-session-id"
 
 _SAFE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,127}$")
+#: tier-limit-keep: 1 인증 입력 길이 검증
 _MAX_OPAQUE_CHARS = 256
 
 _SESSION_KEYS = frozenset(
@@ -95,6 +96,7 @@ _SESSION_STATES = frozenset({"active", "revoked", "expired"})
 #: Control Plane entitlement producer's own rule.
 _SUBJECT_TYPE_USER = "user"
 
+#: tier-limit-keep: 1 권한 목록 수 검증
 _MAX_GRANTS = 64
 
 

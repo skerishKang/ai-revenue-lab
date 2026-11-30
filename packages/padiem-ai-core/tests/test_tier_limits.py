@@ -22,6 +22,10 @@ class TierLimitsTests(unittest.TestCase):
                 self.assertEqual((row.attachment_count, row.attachment_count_ceiling, row.image_name_chars), (5, 10, 120))
                 self.assertEqual(row.custom_request_seconds, 120.0)
                 self.assertEqual((row.custom_answer_chars, row.custom_model_count), (200_000, 500))
+                self.assertEqual(
+                    (row.chat_search_query_chars, row.chat_search_query_prescreen_chars, row.chat_search_snippet_chars),
+                    (80, 320, 120),
+                )
 
     def test_members_keep_the_item_master_values_and_admin_has_none_of_them(self):
         member = tier_limits.limits_for_admin(False)

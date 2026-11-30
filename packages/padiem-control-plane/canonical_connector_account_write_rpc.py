@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 import secrets
 
 from canonical_connector_account_rpc import (
+    judge_connector_account,
     _ACCOUNT_KEYS, _CONTEXT_PRODUCTS, _ENROLLMENT_PRODUCTS, _refused,
     CONNECTOR_ACCOUNT_KEY_RPC_DISABLED,
 )
@@ -23,6 +24,12 @@ CONNECTOR_ACCOUNT_KEY_WRITE_METHODS = frozenset({
 })
 CONNECTOR_ACCOUNT_KEY_WRITE_RPC_SWITCH = "CONTROL_PLANE_CONNECTOR_ACCOUNT_KEY_WRITE_RPC_ENABLED"
 CONNECTOR_ACCOUNT_KEY_WRITE_RPC_DISABLED = "connector_account_key_write_rpc_disabled"
+# PR-B: the owner's connector context row, ensured once by the authority. Its own
+# default-off switch, separate from the account-keyed write switch, so enabling
+# this never opens grant, consent or ticket writes.
+CONNECTOR_CONTEXT_WRITE_METHODS = frozenset({"ensure_connector_context_for_product_user"})
+CONNECTOR_CONTEXT_ENSURE_SWITCH = "CONTROL_PLANE_CONNECTOR_CONTEXT_ENSURE_RPC_ENABLED"
+CONNECTOR_CONTEXT_ENSURE_DISABLED = "connector_context_ensure_rpc_disabled"
 _CONFIRM_KEYS = frozenset({"confirmed", "confirmation_version"})
 
 
@@ -122,6 +129,41 @@ class CanonicalIdentityAccountConnectorWriteRPC:
             }}
         except ControlPlaneContractError as exc:
             return _refused(exc)
+
+    async def ensure_connector_context_for_product_user(self, payload):
+        """Create the owner's connector context row once, after the authority judges it.
+
+        The product user is the server-known owner of a PC link that has just
+        been confirmed active. The authority resolves that link itself, judges
+        the account (deletion, one active link, one active membership), and
+        creates the row only when it is absent. Nothing is granted, consented,
+        ticketed or deleted here, and the answer is ``{"ok": true}`` only.
+        """
+        try:
+            if str(getattr(self.env, CONNECTOR_CONTEXT_ENSURE_SWITCH, "")).lower() != "true":
+                raise ControlPlaneContractError(
+                    CONNECTOR_CONTEXT_ENSURE_DISABLED, "connector context ensure is disabled",
+                )
+            if not isinstance(payload, dict) or set(payload) != {"product_id", "product_user_id"}:
+                raise ControlPlaneContractError("invalid_identity_authority_rpc", "invalid connector context fields")
+            now = datetime.now(timezone.utc)
+            subject_id = self._store.resolve_canonical_subject_for_product_user(
+                product_id=payload["product_id"], product_user_id=payload["product_user_id"],
+            )
+            account = judge_connector_account(
+                self._store,
+                product_id=payload["product_id"],
+                canonical_subject_id=subject_id,
+                reviewed_products=_CONTEXT_PRODUCTS,
+                require_owner=False,
+                now=now,
+            )
+            self._connector_context_store.resolve_or_create_for_subject(subject_id=account.subject_id, now=now)
+            return {"ok": True}
+        except ControlPlaneContractError as exc:
+            return _refused(exc)
+        except (TypeError, ValueError):
+            return _refused(ControlPlaneContractError("invalid_identity_authority_rpc", "invalid connector context"))
 
     async def issue_google_connect_ticket_for_subject(self, payload):
         try:

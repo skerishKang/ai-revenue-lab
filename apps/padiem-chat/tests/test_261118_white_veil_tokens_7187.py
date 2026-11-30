@@ -203,9 +203,6 @@ CHANGED = {
         ("border-color", "rgba(255, 255, 255, .34)", "var(--line-veil-mist)"),
         ("border-color", "rgba(255, 255, 255, .78)", "var(--line-veil-haze)"),
     ],
-    "shared-tooltip.css": [
-        ("border", "1px solid rgba(255, 255, 255, .34)", "1px solid var(--line-veil-mist)"),
-    ],
     "padiem-surfaces.css": [
         ("background",
          "linear-gradient(145deg, rgba(255, 255, 255, .06), rgba(255, 255, 255, .018)), rgba(8, 9, 11, .97)",
@@ -367,7 +364,7 @@ def test_this_round_replaced_exactly_44_declarations() -> None:
     4차 1선언은 #7811 C3에서 칠하지 못하던 줄로 지워지며 계약에서 빠졌다.
     first-use 1선언은 #7811 C3(bright-readability)에서 --composer-home-edge를 읽게 되며 빠졌다.
     workspace primary hover 테두리 1선언은 7811 C5에서 칠하지 못하던 줄로 지워지며 빠졌다.)"""
-    assert sum(len(items) for items in CHANGED.values()) == 86
+    assert sum(len(items) for items in CHANGED.values()) == 85  # Tooltip now has its own exact palette contract.
     ghost = sum(
         1
         for items in CHANGED.values()
@@ -395,7 +392,7 @@ def test_this_round_replaced_exactly_44_declarations() -> None:
         for _prop, _old, new in items
         if "veil-mist" in new
     )
-    assert mist == 9  # 7811 C5: 죽은 hover 테두리 1건 삭제
+    assert mist == 8  # Tooltip mist border is pinned by test_7811_shared_tooltip_palette.
 
 
 UTIL_MENU_CSS = (STATIC / "util-menu.css").read_bytes().decode("utf-8", errors="replace")

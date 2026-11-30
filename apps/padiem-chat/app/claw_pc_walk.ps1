@@ -152,6 +152,7 @@ function Invoke-Page($state) {
             # Work and wire budgets apply to one reply. The peeked entry is
             # still at frame.index and will be visited by the next command.
             if ($page.rows.Count -ge $state.page_size) { break }
+            # tier-limit-keep: 4 2000 examined entries per reply; next_cursor resumes with no total quota.
             if ($scanned -ge 2000) { $page.reason = 'scan_page_limit'; break }
             # A completed office batch has its explicit cursor reason even when
             # starting that batch also consumed this command's time slice.
@@ -161,6 +162,7 @@ function Invoke-Page($state) {
             if ($contentSearch -and $entry -is [IO.FileInfo] -and $entry.Extension -in $officeExtensions -and
                 ($attributes -band ($noDescent -bor 4096 -bor 4194304)) -eq 0) {
                 # Start only one batch of parser children per response.
+                # tier-limit-keep: 4 parser child count per reply; next_cursor resumes remaining documents.
                 if ($documents -ge 8) { $page.reason = 'office_page_limit'; break }
                 $documents++
             }
@@ -174,6 +176,7 @@ function Invoke-Page($state) {
             }
             if ($null -ne $row) {
                 $rowBytes = $utf8.GetByteCount(($row | ConvertTo-Json -Depth 4 -Compress)) + 1
+                # tier-limit-keep: 4 one response JSON wire/memory budget; next_cursor resumes the row.
                 if ($page.rows.Count -gt 0 -and $bytes + $rowBytes -gt 49152) { break }
                 $page.rows.Add($row)
                 $bytes += $rowBytes

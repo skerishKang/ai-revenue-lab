@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import base64
+import json
+import re
 import secrets
 import shutil
 import subprocess
@@ -97,6 +99,81 @@ def test_launch_returns_console_and_repeated_launch_keeps_the_first_task(run_job
     assert status() == (state, transcript)
 
 
+class _LocalConsole:
+    """This machine's console: each exchange is one PowerShell run, as the PC's console would do."""
+
+    _host_tag = None
+
+    def __init__(self):
+        self.exchanges = 0
+
+    def run_command(self, *, command, **_options):
+        self.exchanges += 1
+        encoded = base64.b64encode(command.encode("utf-16-le")).decode("ascii")
+        reply = subprocess.run(
+            [POWERSHELL, "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
+            capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW, timeout=25,
+        )
+        return MeshCentralCommandOutcome("exited", 0, reply.stdout)
+
+
+@requires_powershell
+def test_a_short_task_is_answered_in_the_launch_exchange_with_korean_output_and_exit_code(
+    tmp_path, monkeypatch,
+):
+    local_profile = "[Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)"
+    monkeypatch.setattr(detached, "_FILES", detached._FILES.replace(local_profile, _literal(tmp_path)))
+    # The grace is what lets a short task finish inside the launch; a slow machine gets a wide one here.
+    monkeypatch.setattr(detached, "LAUNCH_GRACE_MS", 20000)
+    port = _LocalConsole()
+    released = []
+    command = _command("Write-Output '한글 출력'; exit 3")
+    outcome = detached.run_detached_shell(
+        port, node_ref="fixture", dispatch_id="dsp_" + secrets.token_hex(16),
+        nonce=secrets.token_hex(16), command=command,
+        console_lock=threading.Lock(), on_started=lambda: released.append(True) or True,
+        cancel_probe=lambda: False, phase_observer=lambda _: None,
+    )
+    # One exchange only: the console was never handed on, so nothing else was admitted.
+    assert port.exchanges == 1 and released == []
+    assert (outcome.termination, outcome.exit_code) == ("exited", 3)
+    assert "한글 출력".encode("utf-8") in outcome.output
+    # Same bytes as the synchronous path gives for this command today.
+    synchronous = parse_transcript(port.run_command(command=_wrap(command)).output, None)
+    assert (outcome.termination, outcome.exit_code, outcome.output) == synchronous
+
+
+def test_a_task_that_ends_inside_the_launch_exchange_is_answered_there(monkeypatch):
+    dispatch = "dsp_" + "c" * 32
+    nonce = "d" * 32
+    tag = detached.detached_envelope_tag(dispatch, nonce)
+    encoded = b"PADIEM_B64=" + tag.encode("ascii") + b":ZmluaXNoZWQ=\r\n__PADIEM_EXIT__3\r\n"
+    events = []
+    lock = threading.Lock()
+
+    def exchange(**options):
+        assert lock.locked() and options["timeout_seconds"] is None
+        events.append("launch" if options.get("deliver_as_file") else "probe")
+        return MeshCentralCommandOutcome("no_exit_code", None, b"PADIEM_DETACHED:finished\r\n" + encoded)
+
+    def released():
+        events.append("released")
+        return True
+
+    result = detached.run_detached_shell(
+        SimpleNamespace(run_command=exchange), node_ref="fixture", dispatch_id=dispatch,
+        nonce=nonce, command="Write-Output fixture", console_lock=lock, on_started=released,
+        cancel_probe=lambda: False, phase_observer=lambda _: None,
+    )
+    assert events == ["launch"]
+    assert (result.termination, result.exit_code, result.output) == ("exited", 3, b"finished")
+
+
+def test_the_launch_waits_a_grace_so_that_a_short_task_can_answer_in_it():
+    # Zero would make every launch answer "started" and a short task pay one extra exchange.
+    assert detached.LAUNCH_GRACE_MS > 0
+
+
 @requires_powershell
 def test_stop_confirms_that_the_detached_task_ended(run_job):
     launch, status, _, _ = run_job
@@ -108,6 +185,75 @@ def test_stop_confirms_that_the_detached_task_ended(run_job):
             break
     assert stopped == b"PADIEM_DETACHED:stopped" and not transcript.strip()
     assert status()[0] == b"PADIEM_DETACHED:stopped"
+
+
+def test_the_answer_names_no_work_file_path_and_keeps_the_error_text():
+    job = "dsp_" + "e" * 32
+    # The console wraps long lines at arbitrary places: inside the folder name, inside the
+    # path, and inside the position phrase.
+    raw = (
+        "한글 오류\r\n"
+        "powershell.exe : 오류\r\n"
+        "위치 C:\\Users\\some\r\none\\AppData\\Local\\Padiem-Shell-dsp_" + "e" * 16 + "\r\n"
+        + "e" * 16 + "\\worker.ps1:2 문\r\n자:1921\r\n"
+        "    + CategoryInfo          : XmlException\r\n"
+        "stdout at C:\\Users\\someone\\AppData\\Local\\Padiem-Shell-" + job + "\\stdout.txt\r\n"
+    ).encode("utf-8")
+    cleaned = detached._without_worker_location(raw, job)
+    assert b"Padiem" not in cleaned, "job folder shown"
+    assert b"worker" not in cleaned, "worker file shown"
+    assert b"C:" not in cleaned and b"Users" not in cleaned, "PC folder shown"
+    assert "위치 줄:2 문자:1921".encode("utf-8") in cleaned
+    assert "한글 오류".encode("utf-8") in cleaned and b"XmlException" in cleaned
+    assert cleaned.endswith("stdout at \r\n".encode("utf-8"))
+    english = (
+        "At C:\\Users\\someone\\AppData\\Local\\Padiem-Shell-" + job + "\\worker.ps1:5 char:9\r\n"
+    ).encode("utf-8")
+    assert detached._without_worker_location(english, job) == b"At line:5 char:9\r\n"
+
+
+
+@requires_powershell
+def test_a_failing_line_in_the_detached_answer_is_located_like_the_synchronous_answer(
+    tmp_path, monkeypatch,
+):
+    local_profile = "[Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)"
+    monkeypatch.setattr(detached, "_FILES", detached._FILES.replace(local_profile, _literal(tmp_path)))
+    monkeypatch.setattr(detached, "LAUNCH_GRACE_MS", 20000)
+    port = _LocalConsole()
+    command = _command("Write-Output '한글 출력'; [Console]::Error.WriteLine('한글 오류'); exit 3")
+    outcome = detached.run_detached_shell(
+        port, node_ref="fixture", dispatch_id="dsp_" + secrets.token_hex(16),
+        nonce=secrets.token_hex(16), command=command,
+        console_lock=threading.Lock(), on_started=lambda: True,
+        cancel_probe=lambda: False, phase_observer=lambda _: None,
+    )
+    synchronous = parse_transcript(port.run_command(command=_wrap(command)).output, None)
+    text = outcome.output
+    # No path of the PC's work files, and no sign of them in the answer.
+    assert b"Padiem-Shell" not in text, "job folder name shown"
+    assert b"worker.ps1" not in text, "worker file shown"
+    assert str(tmp_path).encode() not in text, "PC folder shown"
+    # The Korean output and the error record keep their content, as the synchronous answer does.
+    assert "한글 출력".encode("utf-8") in text and b"powershell.exe : " in text
+    assert (outcome.termination, outcome.exit_code) == (synchronous[0], synchronous[1]) == ("exited", 3)
+    # Both locate the failing line in the same form: line and column, no file.
+    location = re.compile("위치 줄:\\d+ 문자:\\d+|At line:\\d+ char:\\d+".encode("utf-8"))
+    assert location.search(text) and location.search(synchronous[2])
+
+
+@requires_powershell
+def test_stop_ends_the_worker_process_itself(run_job, tmp_path):
+    launch, status, _, _ = run_job
+    assert launch() == ("exited", 0, b"PADIEM_DETACHED:started\r\n")
+    record = json.loads(next(tmp_path.glob("Padiem-Shell-*/process.json")).read_text(encoding="utf-8"))
+    assert _ps(f"if(Get-Process -Id {int(record['pid'])} -ErrorAction SilentlyContinue){{'alive'}}else{{'gone'}}")[2].strip() == b"alive"
+    for _ in range(5):
+        stopped, _ = status(stop=True)
+        if stopped == b"PADIEM_DETACHED:stopped":
+            break
+    assert stopped == b"PADIEM_DETACHED:stopped"
+    assert _ps(f"if(Get-Process -Id {int(record['pid'])} -ErrorAction SilentlyContinue){{'alive'}}else{{'gone'}}")[2].strip() == b"gone"
 
 
 def test_monitor_recovers_a_lost_launch_reply_using_the_same_job(monkeypatch):
