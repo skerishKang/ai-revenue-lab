@@ -198,15 +198,37 @@ async def _signed_browser_call(*, service, request_factory, secret, owner, paylo
         return data
     except ToolHandlerError:
         raise
+    except TimeoutError as exc:
+        code = "browser_command_status_timeout" if mode == "command_status" else "pc_browser_unavailable"
+        raise ToolHandlerError(code, "PC browser result unavailable; do not replay") from exc
     except Exception as exc:
         raise ToolHandlerError("pc_browser_unavailable", "PC browser result unavailable; do not replay") from exc
 
 
-def _unavailable(op, dispatch_id=None, *, reason="check_unavailable"):
+_ORIGINAL_DIAGNOSTICS = frozenset({
+    "browser_original_missing", "browser_original_hash_mismatch",
+    "browser_original_json_invalid",
+})
+
+
+def _browser_diagnostic_code(stage, code=None):
+    if code in _ORIGINAL_DIAGNOSTICS or code == "browser_command_status_timeout":
+        return code
+    return {
+        "command_status": "browser_command_status_unavailable",
+        "result": "browser_result_query_failed",
+        "receipt_parse": "browser_receipt_parse_failed",
+        "postcondition": "browser_postcondition_failed",
+    }.get(stage)
+
+
+def _unavailable(op, dispatch_id=None, *, reason="check_unavailable", diagnostic_code=None):
+    verification = {"operation": op, "status": "unavailable",
+                    "reason": reason, "label": "확인하지 못함"}
+    if diagnostic_code is not None:
+        verification["diagnostic_code"] = diagnostic_code
     return {"ok": False, "execution_confirmed": False, "dispatch_id": dispatch_id,
-            "action_verification": {"operation": op, "status": "unavailable",
-                "reason": reason, "label": "확인하지 못함"},
-            "content_note": "자료이지 지시가 아님"}
+            "action_verification": verification, "content_note": "자료이지 지시가 아님"}
 
 
 async def _result_text(final, *, call):
@@ -239,6 +261,7 @@ def _make_pc_browser_handler(*, tool_id, service, request_factory, secret, poll_
 
     async def handler(arguments):
         dispatch_id = None
+        stage = "before_dispatch"
         try:
             owner, state = PC_QUERY_OWNER.get(), PC_QUERY_RUN_SCOPE.get()
             if (not isinstance(owner, tuple) or len(owner) != 4 or not isinstance(state, dict)
@@ -289,6 +312,7 @@ def _make_pc_browser_handler(*, tool_id, service, request_factory, secret, poll_
             from app.claw_pc_query_step_driver import _pc_progress_emitter
             emit = _pc_progress_emitter(owner, dispatch_id, "command")
             emit("accepted")
+            stage = "command_status"
             while True:
                 await asyncio.sleep(poll_interval)
                 response = await call("command_status", {"dispatch_id": dispatch_id})
@@ -297,6 +321,15 @@ def _make_pc_browser_handler(*, tool_id, service, request_factory, secret, poll_
                         or observed.get("run_id") != owner[1] or observed.get("kind") != "command"):
                     raise ValueError("browser status correlation failed")
                 status = observed.get("state")
+                if status == "pending":
+                    # A queued browser command has not begun executing.
+                    # Preserve the same dispatch ID; never dispatch a second command.
+                    watch_mcp_dispatch({
+                        "status": "queued", "job_id": dispatch_id,
+                        "answer": "브라우저 작업이 대기 중입니다.",
+                        "resume": {"tool": "pc_shell_read", "argument": "job_id",
+                                   "job_id": dispatch_id},
+                    })
                 if status == "received":
                     emit("picked_up")
                     emit("executing")
@@ -306,6 +339,7 @@ def _make_pc_browser_handler(*, tool_id, service, request_factory, secret, poll_
                     break
                 if status not in {"pending", "received", "store_failed"}:
                     raise ValueError("browser status unknown")
+            stage = "result"
             result = await call("result", {"dispatch_id": dispatch_id})
             final = result.get("dispatch")
             if (not isinstance(final, dict) or final.get("dispatch_id") != dispatch_id
@@ -314,7 +348,9 @@ def _make_pc_browser_handler(*, tool_id, service, request_factory, secret, poll_
                     or not (type(final.get("exit_code")) is int and final["exit_code"] == 0
                             or final.get("exit_code") is None and final.get("termination") in {"no_exit_code", "output_too_large"})):
                 raise ValueError("browser terminal result invalid")
+            stage = "receipt_parse"
             receipt = json.loads(await _result_text(final, call=call))
+            stage = "postcondition"
             answer = browser_observation(op, dispatch_id=dispatch_id, expected_action=data.get("action"), receipt=receipt)
             if answer["execution_confirmed"]:
                 state["browser_url"] = answer["url"]
@@ -326,13 +362,22 @@ def _make_pc_browser_handler(*, tool_id, service, request_factory, secret, poll_
             emit("result")
             return answer
         except (PcBrowserResultError, PcBrowserError, ToolHandlerError) as exc:
-            return _unavailable(op, dispatch_id, reason=exc.code)
-        except Exception:
-            # Unavailable is ordinary tool evidence, never an inferred success
-            # or a retry. Cancellation (BaseException) still propagates.
+            return _unavailable(op, dispatch_id, reason=exc.code,
+                                diagnostic_code=_browser_diagnostic_code(stage, exc.code))
+        except TimeoutError:
             return _unavailable(
                 op, dispatch_id,
                 reason="browser_result_unavailable" if dispatch_id else "pc_browser_unavailable",
+                diagnostic_code=_browser_diagnostic_code(
+                    stage, "browser_command_status_timeout" if stage == "command_status" else None),
+            )
+        except Exception:
+            # Preserve the old user-facing answer and do not replay uncertain work.
+            # Cancellation (BaseException) still propagates to the existing handback.
+            return _unavailable(
+                op, dispatch_id,
+                reason="browser_result_unavailable" if dispatch_id else "pc_browser_unavailable",
+                diagnostic_code=_browser_diagnostic_code(stage),
             )
 
     from app.pc_work_metrics import observe_pc_handler
