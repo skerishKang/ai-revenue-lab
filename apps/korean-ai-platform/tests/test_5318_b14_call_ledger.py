@@ -35,7 +35,7 @@ from app.pilot.call_ledger import (
     token_evidence,
     utc_now_iso,
 )
-from app.pilot.call_ledger_store import CallLedgerStore
+from app.pilot.call_ledger_store import CallLedgerStore, MAX_PAGE_LIMIT
 from app.pilot.deferred_writes import bind as bind_deferred, drain, reset as reset_deferred
 from app.pilot.tool_channel import GO_PROVIDER_ID
 
@@ -836,14 +836,16 @@ def test_detail_refuses_a_malformed_id_and_reports_unknown_404(store_client):
 
 def test_aggregate_reports_its_unit_so_a_fallback_is_counted_once(store_client):
     client, binding = store_client
+    limit = MAX_PAGE_LIMIT + 1
 
-    response = client.get(f"{AGGREGATE_PATH}?group_by=selected_provider")
+    response = client.get(f"{AGGREGATE_PATH}?group_by=selected_provider&limit={limit}")
 
     assert response.status_code == 200
     payload = response.json()
     assert payload["unit"] == "logical_request"
     assert payload["group_by"] == "selected_provider"
     assert "GROUP BY selected_provider" in binding.calls[0][1]
+    assert binding.calls[0][2][-1] == limit
 
 
 def test_aggregate_refuses_an_unknown_dimension(store_client):

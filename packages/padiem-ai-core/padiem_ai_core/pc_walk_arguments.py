@@ -11,7 +11,7 @@ WALK_CURSOR_PATTERN = r"^walk_[0-9a-f]{32}$"
 SEARCH_CURSOR_PATTERN = r"^(?:walk_)?[0-9a-f]{32}$"
 WALK_CURSOR = re.compile(WALK_CURSOR_PATTERN)
 SEARCH_CURSOR = re.compile(SEARCH_CURSOR_PATTERN)
-SEARCH_PAGE_ROWS = 50
+SEARCH_PAGE_ROWS = 50  # tier-limit-keep: 4 receiving-side page rows; cursor carries remaining results
 
 
 def valid_search_page(arguments: Mapping) -> bool:

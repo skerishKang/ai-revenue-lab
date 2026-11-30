@@ -25,7 +25,7 @@ _HANDLE = re.compile(r"^[0-9a-f]{64}$")
 HEAD_RATIO = 0.4  # Hermes tools/tool_output_truncate.py, MIT.
 DEFAULT_RETENTION_SECONDS = 7 * 24 * 60 * 60
 RETENTION_SECONDS_ENV = "PADIEM_OUTPUT_STORE_RETENTION_SECONDS"
-PC_OUTPUT_PART_BYTES = 65_536
+PC_OUTPUT_PART_BYTES = 65_536  # tier-limit-keep: 4 one handle transfer page; offset and eof recover the full output
 
 
 def configured_retention_seconds() -> float:

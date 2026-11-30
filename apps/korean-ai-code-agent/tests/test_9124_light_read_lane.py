@@ -46,17 +46,37 @@ class ConsoleLineTests(_NodeCase):
         probe_entered, release_probe, launch_queued = (threading.Event() for _ in range(3))
         events, results = [], {}
         same_worker_lock = threading.Lock()
+        now = 1_000
+        last_running_at = None
+        timed_out = MeshCentralCommandOutcome("timed_out", None, b"")
+        running = MeshCentralCommandOutcome("no_exit_code", None, b"PADIEM_DETACHED:running\n")
+        # The first running reply is within five minutes, then a full window passes without a reply.
+        observer_replies = iter([timed_out] * 20 + [running] + [timed_out] * 22)
 
-        def run_command(*, deliver_as_file=False, **_):
+        def sleep(seconds):
+            nonlocal now
+            now += seconds
+
+        def run_command(*, timeout_seconds, deliver_as_file=False, **options):
+            nonlocal now, last_running_at
             name = threading.current_thread().name
             events.append((name, "launch" if deliver_as_file else "probe"))
             if deliver_as_file:
+                self.assertIsNone(timeout_seconds)
                 return MeshCentralCommandOutcome("no_exit_code", None, b"PADIEM_DETACHED:started\n")
-            if name == "observe" and not probe_entered.is_set():
+            self.assertEqual(timeout_seconds, 12)
+            self.assertIs(options["reap_idle_on_timeout"], False)
+            if name == "waiting-launch":
+                return MeshCentralCommandOutcome("no_exit_code", None, b"PADIEM_DETACHED:missing\n")
+            if not probe_entered.is_set():
                 probe_entered.set()
-                if release_probe.wait(WAIT):
-                    return MeshCentralCommandOutcome("no_exit_code", None, b"PADIEM_DETACHED:running\n")
-            return MeshCentralCommandOutcome("no_exit_code", None, b"PADIEM_DETACHED:missing\n")
+                self.assertTrue(release_probe.wait(WAIT))
+            reply = next(observer_replies)
+            if reply is timed_out:
+                now += timeout_seconds
+            else:
+                last_running_at = now
+            return reply
 
         executor = types.SimpleNamespace(
             _command_port=types.SimpleNamespace(run_command=run_command),
@@ -85,7 +105,8 @@ class ConsoleLineTests(_NodeCase):
 
         observer = threading.Thread(target=ask, name="observe", args=("observe", self.node, "a"), daemon=True)
         launcher = threading.Thread(target=ask, name="waiting-launch", args=("launch", self.node, "b"), daemon=True)
-        with patch.object(condition, "wait", wait), patch.object(detached, "time", types.SimpleNamespace(sleep=lambda _: None)):
+        clock = types.SimpleNamespace(monotonic=lambda: now, sleep=sleep)
+        with patch.object(condition, "wait", wait), patch.object(detached, "time", clock):
             observer.start()
             try:
                 self.assertTrue(probe_entered.wait(WAIT))
@@ -96,8 +117,13 @@ class ConsoleLineTests(_NodeCase):
                 observer.join(WAIT)
                 if launcher.ident is not None:
                     launcher.join(WAIT)
+        self.assertFalse(observer.is_alive())
+        self.assertFalse(launcher.is_alive())
         self.assertEqual(results, {"observe": "no_reply", "launch": "no_reply"})
         self.assertEqual(events[:3], [("observe", "launch"), ("observe", "probe"), ("waiting-launch", "launch")])
+        self.assertIsNotNone(last_running_at)
+        self.assertGreaterEqual(now - last_running_at, 5 * 60)
+        self.assertLess(now - last_running_at, 5 * 60 + 12)
 
     def test_exchanges_on_one_pc_never_overlap_and_go_in_asking_order(self):
         order, active, peak, lock = [], [0], [0], threading.Lock()
