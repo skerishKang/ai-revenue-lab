@@ -17,6 +17,7 @@ import base64
 import hashlib
 import json
 import sys
+import threading
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -28,6 +29,7 @@ from app.connector_txt_approval_material import (  # noqa: E402
     OwnerTxtApprovalProof,
     mint_txt_read_receipt,
 )
+from padiem_ai_core.pc_action_verification import mutation_observation, verify_pc_action
 from padiem_ai_core.pc_tool_limits import ADMIN_LIMITS, MEMBER_LIMITS  # noqa: E402
 
 from kagent.local_agent_command_admission import (  # noqa: E402
@@ -44,6 +46,7 @@ from kagent.local_agent_meshcentral_resident_lane import (  # noqa: E402
     MeshCentralResidentTextLane,
     MeshCentralTrialTextTarget,
     SingleFileMeshCentralTrialTargetSource,
+    compose_meshcentral_verified_text_delivery,
 )
 from kagent.local_agent_pairing import (  # noqa: E402
     DeviceBinding,
@@ -354,6 +357,18 @@ class _MeshPort:
         return self.raw
 
 
+class _TrialMaterial:
+    def __init__(self, source, port):
+        self._source = source
+        self._port = port
+
+    def target_for_admitted_command(self, **kwargs):
+        return self._source.target_for_admitted_command(**kwargs)
+
+    def read_port(self):
+        return self._port
+
+
 class ReaderTests(unittest.TestCase):
     def _reader(self, raw, broker=None):
         self.broker = broker or ContractBroker()
@@ -402,7 +417,7 @@ PATH_RELATIVE = r"notes\report.txt"
 class LaneTests(unittest.TestCase):
     """The real lane over the modeled broker: a read bound given to the lane reaches the read."""
 
-    def _lane(self, raw, **lane_options):
+    def _lane(self, raw, *, verified_admin=None, **lane_options):
         self.broker = ContractBroker()
         self.port = _MeshPort(raw)
         proof = OwnerTxtApprovalProof(
@@ -424,12 +439,17 @@ class LaneTests(unittest.TestCase):
             admission_ref="admission-1", evidence_ref=self.issued["receipt"]["evidence_ref"],
             request_id=self.issued["material"]["request_id"], command_fingerprint=FINGERPRINT,
             admitted_at=NOW + timedelta(seconds=5))
+        source = SingleFileMeshCentralTrialTargetSource(target=MeshCentralTrialTextTarget(
+            node_ref=NODE, file_path=FILE, root_ref=ROOT_REF, path_relative=PATH_RELATIVE))
+        reader = MeshCentralVerifiedTextReader(
+            publisher=_publisher(self.broker), port=self.port)
+        if verified_admin is not None:
+            return compose_meshcentral_verified_text_delivery(
+                material=_TrialMaterial(source, self.port), config=_config(),
+                transport=self.broker, verified_admin=verified_admin,
+            )
         return MeshCentralResidentTextLane(
-            source=SingleFileMeshCentralTrialTargetSource(target=MeshCentralTrialTextTarget(
-                node_ref=NODE, file_path=FILE, root_ref=ROOT_REF, path_relative=PATH_RELATIVE)),
-            reader=MeshCentralVerifiedTextReader(
-                publisher=_publisher(self.broker), port=self.port),
-            **lane_options)
+            source=source, reader=reader, **lane_options)
 
     def _run(self, lane):
         assert lane.declare_pending_for_admitted(
@@ -450,6 +470,23 @@ class LaneTests(unittest.TestCase):
         return read, lane.on_acknowledged(
             binding=self.binding, command=self.command, receipt=ack, credential=CREDENTIAL)
 
+    def _run_bounded(self, lane):
+        outcome = {}
+
+        def run():
+            try:
+                outcome["value"] = self._run(lane)
+            except BaseException as exc:
+                outcome["error"] = exc
+
+        thread = threading.Thread(target=run, daemon=True)
+        thread.start()
+        thread.join(2)
+        self.assertFalse(thread.is_alive(), "verified text lane did not finish within 2 seconds")
+        if "error" in outcome:
+            raise outcome["error"]
+        return outcome["value"]
+
     def test_the_lane_default_still_refuses_a_text_above_one_record(self):
         lane = self._lane(b"a" * 768 + b"Z")
         with self.assertRaises(VerifiedTextResultRefused):
@@ -466,6 +503,77 @@ class LaneTests(unittest.TestCase):
         self.assertTrue(safe["content_present"])
         self.assertEqual(safe["content_sha256"], GOLDEN_TOTAL_SHA)
         self.assertEqual(safe["content_bytes"], len(GOLDEN))
+
+    def test_the_composed_verified_admin_lane_delivers_every_byte_within_the_time_limit(self):
+        lane = self._lane(GOLDEN, verified_admin=True)
+        read, delivery = self._run_bounded(lane)
+        self.assertIsInstance(read, ContinuedTextResult)
+        self.assertIsNone(self.port.calls[0]["max_bytes"])
+        self.assertEqual(self.broker.states, ["pending", "part", "part", "part"])
+        self.assertEqual(self.broker.assembled.encode("utf-8"), GOLDEN)
+        self.assertEqual(self.broker.assembled.encode("utf-8")[-1:], GOLDEN[-1:])
+        self.assertEqual(delivery.safe_dict()["content_sha256"], GOLDEN_TOTAL_SHA)
+
+    def test_the_composed_member_lane_keeps_the_current_grade_bound(self):
+        lane = self._lane(GOLDEN, verified_admin=False)
+        read, delivery = self._run_bounded(lane)
+        self.assertIsInstance(read, ContinuedTextResult)
+        self.assertEqual(self.port.calls[0]["max_bytes"], MEMBER_LIMITS.read_max_bytes)
+        self.assertEqual(self.broker.assembled.encode("utf-8"), GOLDEN)
+        self.assertEqual(delivery.safe_dict()["content_bytes"], len(GOLDEN))
+
+    def test_a_large_pc_edit_account_report_reaches_verified_action_for_each_grade(self):
+        after = b"after\n" + b"n" * 4096
+        digest = hashlib.sha256(after).hexdigest()
+        account = {
+            "ok": True, "op": "edit", "target": "notes.txt",
+            "backup": "backup/notes.txt", "bytes": len(after),
+            "line_start": 1, "line_end": 1,
+            "before_context": "b" * 2048, "after_context": "a" * 2048,
+            "replacement_count": 1, "truncated": True, "newline_converted": False,
+            "edit_expected_sha256": digest,
+            "verification": {
+                "version": 1, "status": "observed", "source_exists": True,
+                "target_exists": True, "target_is_file": True,
+                "target_bytes": len(after), "target_sha256": digest,
+                "backup_exists": True, "backup_is_file": True, "edit_verified": True,
+            },
+        }
+        encoded = base64.b64encode(json.dumps(
+            account, ensure_ascii=False, separators=(",", ":"),
+        ).encode("utf-8")).decode("ascii")
+        report = ("PADIEM_PC_ACCOUNT=" + encoded).encode("utf-8")
+        self.assertGreater(len(report), MAX_VERIFIED_TEXT_RESULT_BYTES)
+
+        for verified_admin, expected_bound in (
+            (True, ADMIN_LIMITS.read_max_bytes),
+            (False, MEMBER_LIMITS.read_max_bytes),
+        ):
+            with self.subTest(verified_admin=verified_admin):
+                lane = self._lane(report, verified_admin=verified_admin)
+                read, delivery = self._run_bounded(lane)
+                self.assertIsInstance(read, ContinuedTextResult)
+                self.assertEqual(self.port.calls[0]["max_bytes"], expected_bound)
+                assembled = self.broker.assembled.encode("utf-8")
+                self.assertEqual(assembled, report)
+                self.assertEqual(assembled[-1:], report[-1:])
+                self.assertEqual(delivery.safe_dict()["content_bytes"], len(report))
+
+                prefix, payload = assembled.decode("utf-8").split("=", 1)
+                self.assertEqual(prefix, "PADIEM_PC_ACCOUNT")
+                decoded = json.loads(base64.b64decode(payload, validate=True))
+                verification = verify_pc_action(
+                    operation="edit", path="notes.txt",
+                    extra={"old_text": "old", "new_text": "new", "replace_all": False},
+                    account=decoded, state="done", termination="no_exit_code", exit_code=None,
+                )
+                self.assertEqual(verification["status"], "verified")
+                self.assertEqual(verification["label"], "검증됨")
+                observation = mutation_observation(
+                    verification=verification, account=decoded,
+                    final={"termination": "no_exit_code", "exit_code": None},
+                )
+                self.assertTrue(observation["execution_confirmed"])
 
     def test_a_lane_given_a_member_bound_refuses_beyond_it(self):
         lane = self._lane(GOLDEN, read_max_bytes=len(GOLDEN) - 1)
