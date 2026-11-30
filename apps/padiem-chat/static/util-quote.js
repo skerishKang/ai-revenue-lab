@@ -87,8 +87,8 @@
     ["extract_candidates", "후보 추출", "Extract candidates"],
   ]);
 
-  const MAX_REQUEST_CHARS = 12000;
-  const MAX_SENDER_CHARS = 120;
+  const MAX_REQUEST_CHARS = 12000; // tier-limit-keep: 3 P01 executable task receiving contract
+  const MAX_SENDER_CHARS = 120; // tier-limit-keep: 5 회원 발신자 힌트 기본값
 
   const QUOTE_CHAT_COPY = Object.freeze({
     ko: Object.freeze({
@@ -302,7 +302,24 @@
     sender.type = "text";
     sender.name = "sender_hint";
     sender.id = "utilQuoteField-sender_hint";
-    sender.maxLength = MAX_SENDER_CHARS;
+    sender.maxLength = MAX_SENDER_CHARS; // tier-limit-keep: 5 회원 기본 제한 (등급 검증 전)
+    let senderCap = MAX_SENDER_CHARS;
+    async function refreshSenderCap() {
+      try {
+        const response = await window.fetch("/api/util/quote/preview", {
+          method: "POST", credentials: "include",
+          headers: { "Content-Type": "application/json", "X-Padiem-Util-Limits": "quote" },
+          body: "{}",
+        });
+        if (!response.ok) return;
+        const payload = await response.json();
+        if (payload && payload.sender_hint_chars === null) {
+          senderCap = null;
+          sender.maxLength = -1;
+        }
+      } catch (_) { /* Unknown authority keeps member limits. */ }
+    }
+    sender.addEventListener("focus", () => { void refreshSenderCap(); }, { once: true });
     sender.placeholder = t("senderPlaceholder");
     form.appendChild(labelledField(t("senderLabel"), sender));
 
@@ -389,7 +406,8 @@
         if (String(content.value || "").trim()) content.setAttribute("aria-invalid", "false");
       }
       if (Object.prototype.hasOwnProperty.call(incoming, "sender_hint")) {
-        sender.value = String(incoming.sender_hint == null ? "" : incoming.sender_hint).slice(0, MAX_SENDER_CHARS);
+        const senderText = String(incoming.sender_hint == null ? "" : incoming.sender_hint);
+        sender.value = senderCap === null ? senderText : senderText.slice(0, senderCap);
       }
       ["channel", "action"].forEach((fieldKey) => {
         if (!Object.prototype.hasOwnProperty.call(incoming, fieldKey)) return;

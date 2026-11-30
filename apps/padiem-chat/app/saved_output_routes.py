@@ -9,6 +9,8 @@ from .auth_routes import auth_ready, current_user_id
 from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
 from .history import HistoryStore, validate_conversation_id, validate_project_id
 from .history import PRODUCT_SCOPE_CHAT
+from .member_grade_access import verified_pc_tool_limits
+from padiem_ai_core.tier_limits import MEMBER_LIMITS, for_pc_limits
 from .saved_outputs import (
     MAX_OUTPUT_LIST,
     ListCursorError,
@@ -121,6 +123,11 @@ async def outputs_collection(request: Request) -> JSONResponse:
                     {"error": {"code": "invalid_limit", "message": "limit 은 1 이상이어야 합니다."}},
                     status_code=400,
                 )
+        try:
+            limits = for_pc_limits(await verified_pc_tool_limits(request, uid))
+        except Exception:
+            limits = MEMBER_LIMITS
+        ceiling = limits.saved_output_list
         raw_cursor = request.query_params.get("cursor")
         cursor = raw_cursor.strip() if isinstance(raw_cursor, str) else None
         if not cursor:
@@ -128,7 +135,10 @@ async def outputs_collection(request: Request) -> JSONResponse:
         page_fn = getattr(output_store, "list_outputs_page", None)
         try:
             if callable(page_fn):
-                outputs, next_cursor = await page_fn(uid, limit=limit, cursor=cursor)
+                if ceiling is None:
+                    outputs, next_cursor = await page_fn(uid, limit=limit, cursor=cursor, max_limit=None)
+                else:
+                    outputs, next_cursor = await page_fn(uid, limit=min(limit, ceiling), cursor=cursor)
             else:
                 outputs, next_cursor = await output_store.list_outputs(uid), None
         except ListCursorError:
