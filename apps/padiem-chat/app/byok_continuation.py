@@ -14,7 +14,7 @@ async def answer_segments(send, messages, first, limits):
     usage = dict(first.get("usage") or {})
     while True:
         followup = [
-            *messages, {"role": "assistant", "content": "".join(parts)},
+            *messages, {"role": "assistant", "content": parts[-1]},
             {"role": "user", "content": "Continue from exactly where the answer stopped."},
         ]
         page = await send(followup)
