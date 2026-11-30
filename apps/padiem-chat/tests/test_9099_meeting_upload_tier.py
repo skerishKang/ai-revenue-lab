@@ -8,7 +8,45 @@ import pytest
 from app import member_grade_access
 from app import meeting_drive_upload_routes as route
 from padiem_ai_core.tier_limits import ADMIN_LIMITS, MEMBER_LIMITS
-from test_4647_meeting_drive_session import make_request, SESSION
+from types import SimpleNamespace
+
+from starlette.requests import Request
+
+
+ORIGIN = "https://chat.example.test"
+SESSION = ("https://www.googleapis.com/upload/drive/v3/files"
+           "?uploadType=resumable&upload_id=testsessionABC012345")
+
+
+def make_request(payload=None, *, origin=ORIGIN, port=None):
+    if payload is None:
+        payload = {"mime_type": "audio/webm", "byte_size": 52}
+    raw = json.dumps(payload).encode()
+    state = SimpleNamespace(
+        settings=SimpleNamespace(public_base_url=ORIGIN),
+        history_store=SimpleNamespace(get_user=lambda user: {"id": user}),
+        identity_shadow_store=SimpleNamespace(
+            load_projection=lambda user: SimpleNamespace(auth_session_id="canonical-session")),
+        control_plane_identity_authority=SimpleNamespace(
+            resolve_connector_workspace=lambda **_: "workspace_own"),
+        meeting_drive_upload_session_port=port,
+    )
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": route.MEETING_DRIVE_SESSION_PATH,
+        "query_string": b"",
+        "headers": [
+            (b"origin", origin.encode()),
+            (b"content-type", b"application/json"),
+        ],
+        "app": SimpleNamespace(state=state),
+    }
+
+    async def receive():
+        return {"type": "http.request", "body": raw, "more_body": False}
+
+    return Request(scope, receive=receive)
 
 
 class SessionPort:
