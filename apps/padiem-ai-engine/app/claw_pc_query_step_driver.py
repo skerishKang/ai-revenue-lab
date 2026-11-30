@@ -562,6 +562,17 @@ _PC_REFUSAL_HINTS = {
         "(없는 파일·전송 실패 등 PC 쪽 사유). 경로 규칙 위반으로 단정하지 마세요. "
         "실행 결과를 추정하거나 같은 작업을 재전송하지 마세요."
     ),
+    "pc_file_download_failed": (
+        "PC \ud30c\uc77c \ub2e4\uc6b4\ub85c\ub4dc\uac00 \uc644\ub8cc\ub418\uc9c0 \uc54a\uc558\uc2b5\ub2c8\ub2e4(MeshCentral \ud30c\uc77c \uc804\uc1a1 \uc2e4\ud328). "
+        "\ud30c\uc77c \uc874\uc7ac \uc5ec\ubd80\uc640 \uc804\uc1a1 \uc5f0\uacb0 \uc0c1\ud0dc\ub294 PC \uce21 \uae30\ub85d\uc73c\ub85c \uad6c\ubd84\ud574\uc57c \ud569\ub2c8\ub2e4."
+    ),
+    "pc_file_download_stalled": (
+        "PC \ud30c\uc77c \ub2e4\uc6b4\ub85c\ub4dc \uc911 \ub370\uc774\ud130 \uc804\uc1a1\uc774 \uba48\ucdb0 \ub300\uae30 \uc2dc\uac04\uc774 \uc885\ub8cc\ub410\uc2b5\ub2c8\ub2e4. "
+        "\ud30c\uc77c\uc774 \uc5c6\ub2e4\ub294 \ub73b\uc740 \uc544\ub2c8\uba70 PC \uc804\uc1a1 \uc0c1\ud0dc\ub97c \ud655\uc778\ud574\uc57c \ud569\ub2c8\ub2e4."
+    ),
+    "pc_file_not_found": (
+        "PC\uac00 \uc694\uccad\ud55c \ud30c\uc77c\uc744 \ucc3e\uc9c0 \ubabb\ud588\uc2b5\ub2c8\ub2e4. \uc774\ub984\uacfc \uc704\uce58\ub97c \ud655\uc778\ud558\uc138\uc694."
+    ),
     "pc_file_too_large": (
         "파일이 한 번에 읽는 크기를 넘었습니다. 구간 읽기로 이어가야 합니다. "
         "실행 결과를 추정하거나 같은 작업을 재전송하지 마세요."

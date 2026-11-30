@@ -146,6 +146,10 @@ class MeshCentralReadRequestRefused(MeshCentralReadRefused):
     """
 
 
+class MeshCentralReadTimeout(MeshCentralReadRefused):
+    """The transfer stopped making progress, not a size ceiling."""
+
+
 class MeshCentralReadTooLarge(MeshCentralReadRefused):
     """The staged read exceeded the caller's bound and was refused whole.
 
@@ -385,6 +389,7 @@ class MeshCentralCliFileReadPort:
                     "the official meshcentral client refused the credential channel"
                 ) from exc
             deadline = time.monotonic() + timeout_seconds
+            last_size = 0
             while True:
                 if process.poll() is not None:
                     break
@@ -392,14 +397,19 @@ class MeshCentralCliFileReadPort:
                     observed = os.path.getsize(target)
                 except OSError:
                     observed = 0
+                if observed > last_size:
+                    # A steadily progressing download has no total-time wall.
+                    # Time out only after a full interval without new bytes.
+                    last_size = observed
+                    deadline = time.monotonic() + timeout_seconds
                 if max_bytes is not None and observed > max_bytes:
                     raise MeshCentralReadTooLarge(
                         "the read exceeds the bounded size and is refused, "
                         "never truncated"
                     )
                 if time.monotonic() >= deadline:
-                    raise MeshCentralReadRefused(
-                        "the official meshcentral client exceeded the read timeout"
+                    raise MeshCentralReadTimeout(
+                        "the official meshcentral client made no transfer progress"
                         + _stderr_note(tail.text())
                     )
                 time.sleep(_DOWNLOAD_MONITOR_SECONDS)
