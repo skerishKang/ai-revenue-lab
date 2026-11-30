@@ -51,11 +51,13 @@ def test_profile_jobs_folder_is_user_only(tmp_path, monkeypatch):
     assert admission is not None
     assert admission.directory == tmp_path / "Padiem" / "helper-jobs"
     security = user_helper_provisioning.WindowsSecurity()
-    owner, protected, entries = user_helper_provisioning.descriptor_facts(
+    _, protected, entries = user_helper_provisioning.descriptor_facts(
         security.describe(str(admission.directory)))
-    assert owner == security.current_user_sid()
+    expected = user_helper_provisioning.user_only_folder_sddl(security.current_user_sid())
+    expected_entries = user_helper_provisioning.descriptor_facts(security.canonical(expected))[2]
+    assert security.owner_sid(str(admission.directory)) == security.current_user_sid()
     assert protected
-    assert {account for account, _mask, _flags in entries} == {owner}
+    assert entries == expected_entries
 
 
 def test_windows_added_ace_and_group_owner_are_replaced_before_acl_check(tmp_path, monkeypatch):
