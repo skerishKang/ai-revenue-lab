@@ -50,10 +50,13 @@ from .local_agent_meshcentral_private_reader import (
 from .local_agent_meshcentral_command_port import (
     _MAX_ARGV_ELEMENT_BYTES as _OS_ARGV_ELEMENT_BYTES,
 )
+from .local_agent_helper_attachment import pipe_client_template
 from .local_agent_mesh_user_heartbeat import USER_HELPER_TRANSPORT_HEARTBEAT_PS
 from .local_agent_oracle_background_shell import run_background_with_console, run_dispatch_command
 from .local_agent_oracle_user_mode import (
+    acknowledge_user_mode_result,
     end_user_mode_job as _end_user_mode_job_impl,
+    parse_user_helper_receipt,
     run_user_mode_command,
 )
 from .reparse_guard import walk_hits_reparse_point
@@ -483,6 +486,7 @@ class OracleMeshExecutionOutcome:
     #: Human-readable observation for lanes whose evidence is not the body
     #: itself (desktop notes and screenshot descriptions). Always text-safe.
     note: str = ""
+    helper_receipt: tuple[str, str] | None = field(default=None, repr=False)
 
 
 def _require_text(value: Any, name: str) -> str:
@@ -847,6 +851,7 @@ class OracleMeshExecutor:
         #: on the PC already finished, so that PC's console is free.
         self._active_by_node: dict[str, str] = {}
         self._active_background: dict[str, str] = {}
+        self._active_helper_carriers: set[str] = set()
         self._node_execution_locks: dict[str, threading.Lock] = {}
         self._background_jobs = None
         self._active_lock = threading.Lock()
@@ -1720,7 +1725,9 @@ class OracleMeshExecutor:
                                          cancel_poll_url: str | None = None,
                                          cancel_token: str | None = None,
                                          dispatch_id: str | None = None,
-                                         emit_transport_heartbeat: bool = False) -> str:
+                                         emit_transport_heartbeat: bool = False,
+                                         job_action: str | None = None, job_scope: str | None = None,
+                                         job_receipt: str = "") -> str:
         """#7076c/#7105: PS pipe client sent via runcommand (SYSTEM) to the PC.
 
         The script runs on the target PC as SYSTEM. It reads the registered
@@ -1794,183 +1801,6 @@ class OracleMeshExecutor:
         cancel_dispatch_lit = _ps_literal_safe(dispatch_id)
         if not (cancel_url_lit and cancel_token_lit and cancel_dispatch_lit):
             cancel_url_lit = cancel_token_lit = cancel_dispatch_lit = ""
-        script = r"""
-$ErrorActionPreference='Stop'
-$ProgressPreference='SilentlyContinue'
-$ConfirmPreference='None'
-function Trace($m){ try{ if([IO.File]::Exists('C:\ProgramData\Padiem\client-trace.enabled')){ [IO.File]::AppendAllText('C:\ProgramData\Padiem\client-trace.log',((Get-Date).ToString('o')+' '+[string]$m+"`r`n")) } }catch{} }
-Trace 'client start'
-# #7215: the owner's stop reaches this command through a public, per-dispatch-token
-# read, polled every few seconds while we wait. The PC's MeshAgent console lane echoes
-# input instead of running it, so the executor's taskkill never fires (R4 #7188 wires
-# the process lane); this is how a stop ends a user-mode command that has left the
-# queue. Empty url disables it. Any request failure is swallowed and the wait
-# continues - a check that cannot be read never cuts a healthy long command.
-$__cancelUrl='@@CANCEL_URL@@'
-$__dispatchId='@@DISPATCH_ID@@'
-$__cancelToken='@@CANCEL_TOKEN@@'
-$__nextCancel=0
-$__slice=2500
-function CancelCheck(){
-  if(-not $__cancelUrl){ return $false }
-  $tc=[Environment]::TickCount
-  if($tc -lt $script:__nextCancel){ return $false }
-  $script:__nextCancel=$tc+3000
-  try {
-    $__cb=@{dispatch_id=$__dispatchId; token=$__cancelToken} | ConvertTo-Json -Compress
-    $__cr=Invoke-RestMethod -Method Post -Uri $__cancelUrl -Body $__cb -ContentType 'application/json' -TimeoutSec 3
-    if($__cr.cancelled -eq $true){ return $true }
-  } catch {}
-  return $false
-}
-$mat=[Convert]::FromBase64String('@@MAT_B64@@')
-$reqB64='@@REQ_B64@@'
-# #7182b: never 'exit' from this client. The SYSTEM lane runs it inside
-# ``& { <client> } 2>&1 | Out-String`` and prints the reply envelope and the
-# ``__PADIEM_EXIT__`` sentinel only AFTER that block returns; an 'exit' ends
-# PowerShell first, so the transcript carried no sentinel at all and every
-# user-mode command - a success as much as a refusal - was read back as
-# 'no reply'. Measured on 컴1 2026-11-08: the wrapped client answered 'ok' in
-# 1.7s with an empty stdout for the lane. Fail therefore throws a code-prefixed
-# message, the answer is written on the pipeline, and the script returns.
-function Fail($code,$msg){ throw [string]($code+': '+$msg) }
-# #7184c: a wait that ran out says which bound ran out, so the executor's reply
-# names the actual stop instead of a generic read timeout.
-function Timeout(){
-  if($__firstBy -gt 0 -and [Environment]::TickCount -ge $__firstBy){ throw 'user_helper_timeout: first-frame deadline expired' }
-  if($__deadline -gt 0 -and [Environment]::TickCount -ge $__deadline){ throw 'user_helper_timeout: overall deadline expired' }
-  throw 'user_helper_timeout: frame read deadline expired'
-}
-@@PIPE_GUARD@@
-try {@@ARGUMENTS_SOURCE@@
-  $deviceId=$null
-  if($arg -match '--device-id\s+"([^"]+)"'){ $deviceId=$Matches[1] }
-  elseif($arg -match "--device-id\s+'([^']+)'"){ $deviceId=$Matches[1] }
-  elseif($arg -match '--device-id\s+([^\s]+)'){ $deviceId=$Matches[1] }
-  if(-not $deviceId){ Fail 'user_session_unavailable' 'helper device id is not configured' }
-  if($deviceId -notmatch '^[A-Za-z0-9_.$:@+\-]{1,256}$'){ Fail 'user_session_unavailable' 'helper device id is not valid' }
-  $sha=[System.Security.Cryptography.SHA256]::Create()
-  $digest=-join ($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($deviceId)) | ForEach-Object { $_.ToString('x2') })
-  $pipeName='padiem-user-helper-dev_'+$digest.Substring(0,32)
-  $pipePath='\\.\pipe\'+$pipeName
-  Trace 'device id ok, pipe computed'
-  $secretFile=$null
-  if($arg -match '--secret-file\s+"([^"]+)"'){ $secretFile=$Matches[1] }
-  elseif($arg -match "--secret-file\s+'([^']+)'"){ $secretFile=$Matches[1] }
-  elseif($arg -match '--secret-file\s+([^\s]+)'){ $secretFile=$Matches[1] }
-  if(-not $secretFile){ Fail 'user_session_unavailable' 'helper secret file is not configured' }
-@@SECRET_GUARD@@
-  $raw=[System.IO.File]::ReadAllBytes($secretFile)
-  $secretText=[System.Text.Encoding]::UTF8.GetString($raw).Trim()
-  $secret=[System.Text.Encoding]::UTF8.GetBytes($secretText)
-  if($secret.Length -eq 0){ Fail 'user_session_unavailable' 'helper secret is unavailable' }
-  $hmac=New-Object System.Security.Cryptography.HMACSHA256 -ArgumentList (,$secret)
-  $nonce=-join ($hmac.ComputeHash($mat) | ForEach-Object { $_.ToString('x2') })
-  $req=[System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($reqB64)) | ConvertFrom-Json
-  $req | Add-Member -NotePropertyName nonce -NotePropertyValue $nonce -Force
-  $body=[System.Text.Encoding]::UTF8.GetBytes(($req | ConvertTo-Json -Compress -Depth 5))
-  $len=[System.BitConverter]::GetBytes([int]$body.Length); [Array]::Reverse($len)
-  $client=New-Object System.IO.Pipes.NamedPipeClientStream('.',$pipeName,[System.IO.Pipes.PipeDirection]::InOut,[System.IO.Pipes.PipeOptions]::None,[System.Security.Principal.TokenImpersonationLevel]::Identification)
-  # #7106: every pipe step is bounded. Connect 5s, each write 5s, each frame
-  # 15s. A helper that accepted and then died fails here instead of holding
-  # the executor's single dispatch loop open forever. The 15s read window is
-  # per frame, not a command deadline: while a stage-2 command runs the helper
-  # sends a heartbeat every 5s, so a long command keeps its lane.
-  $client.Connect(5000)
-  Trace 'pipe connected'
-@@PIPE_SERVER_CHECK@@
-  # #7184c: the wait for the helper's FIRST frame is a communication wait and is
-  # bounded (30s default, PADIEM_MESH_USER_HELPER_FIRST_FRAME_SECONDS). After
-  # that frame the wait is the work itself: the helper heartbeats while the user
-  # child runs, and the owner ends that through pc_shell_stop.
-  # #7196: an overall backstop (PADIEM_MESH_USER_HELPER_REPLY_SECONDS, default
-  # max(180, timeout+120), <0 disables) also bounds the whole wait, so a helper
-  # that accepts and then neither finishes nor drops cannot hold forever.
-  $__firstFrame=30; try{ $__v=[int]$env:PADIEM_MESH_USER_HELPER_FIRST_FRAME_SECONDS; if($__v -gt 0){ $__firstFrame=$__v } }catch{}
-  # #7196: the overall backstop defaults to max(180, timeout+120) (baked below).
-  # The operator switch overrides it: a positive value sets the seconds, a negative
-  # value turns the backstop off. The request timeout is never the deadline itself.
-  $__overall=@@OVERALL_SECONDS@@
-  try{ $__cap=[int]$env:PADIEM_MESH_USER_HELPER_REPLY_SECONDS; if($__cap -gt 0){ $__overall=$__cap } elseif($__cap -lt 0){ $__overall=0 } }catch{}
-  $__firstBy=[Environment]::TickCount + ($__firstFrame*1000)
-  $__deadline=0
-  if($__overall -gt 0){ $__deadline=[Environment]::TickCount + ($__overall*1000) }
-  $w=$client.WriteAsync($len,0,4); if(-not $w.Wait(5000)){ throw 'helper write timeout' }
-  $w=$client.WriteAsync($body,0,$body.Length); if(-not $w.Wait(5000)){ throw 'helper write timeout' }
-  $client.Flush()
-  Trace 'request sent'
-  # #7107: the helper streams stdout/stderr as chunks. Accumulate them in
-  # memory and emit one reply object; there is no 256 KiB cut and no fixed
-  # command deadline. The 15s read window is per frame, and a 5s heartbeat
-  # keeps a healthy long command alive.
-  $stdout=New-Object System.Collections.Generic.List[byte]
-  $stderr=New-Object System.Collections.Generic.List[byte]
-  while($true){
-    if($__firstBy -gt 0 -and [Environment]::TickCount -gt $__firstBy){ throw 'user_helper_timeout: first-frame deadline expired' }
-    if($__deadline -gt 0 -and [Environment]::TickCount -gt $__deadline){ throw 'user_helper_timeout: overall deadline expired' }
-    # A frame window may be shorter than 15s, never longer than the bound that
-    # contains it: a 15s read would otherwise swallow a 3s first-frame bound.
-    $__wait=15000
-    if($__firstBy -gt 0){ $__left=$__firstBy-[Environment]::TickCount; if($__left -lt $__wait){ $__wait=$__left } }
-    if($__deadline -gt 0){ $__left=$__deadline-[Environment]::TickCount; if($__left -lt $__wait){ $__wait=$__left } }
-    if($__wait -lt 1){ $__wait=1 }
-    $hdr=New-Object byte[] 4; $read=0
-    while($read -lt 4){
-      $t=$client.ReadAsync($hdr,$read,4-$read); $__by=[Environment]::TickCount+$__wait
-      while(-not $t.Wait($__slice)){ if([Environment]::TickCount -ge $__by){ Timeout }; if(CancelCheck){ throw 'padiem_cancelled' } }
-      $n=$t.Result; if($n -le 0){ throw 'short header' }; $read+=$n
-    }
-    [Array]::Reverse($hdr); $rlen=[System.BitConverter]::ToInt32($hdr,0)
-    if($rlen -lt 0 -or $rlen -gt 2097152){ throw 'bad frame length' }
-    $rbody=New-Object byte[] $rlen; $read=0
-    while($read -lt $rlen){
-      $t=$client.ReadAsync($rbody,$read,$rlen-$read); $__by=[Environment]::TickCount+$__wait
-      while(-not $t.Wait($__slice)){ if([Environment]::TickCount -ge $__by){ Timeout }; if(CancelCheck){ throw 'padiem_cancelled' } }
-      $n=$t.Result; if($n -le 0){ throw 'short body' }; $read+=$n
-    }
-    $text=[System.Text.Encoding]::UTF8.GetString($rbody)
-    $frame=$text | ConvertFrom-Json; $__firstBy=0@@TRANSPORT_HEARTBEAT@@
-    if($frame.status -eq 'started' -or $frame.status -eq 'running'){ continue }
-    if($frame.status -eq 'stdout'){
-      $stdout.AddRange([byte[]][Convert]::FromBase64String([string]$frame.data_b64)); continue
-    }
-    if($frame.status -eq 'stderr'){
-      $stderr.AddRange([byte[]][Convert]::FromBase64String([string]$frame.data_b64)); continue
-    }
-    $__finalOut=[string]$frame.stdout_b64; $__finalErr=[string]$frame.stderr_b64
-    if($stdout.Count -eq 0 -and $__finalOut){ $stdout.AddRange([byte[]][Convert]::FromBase64String($__finalOut)) }
-    if($stderr.Count -eq 0 -and $__finalErr){ $stderr.AddRange([byte[]][Convert]::FromBase64String($__finalErr)) }
-    $reply=[ordered]@{
-      request_id=$frame.request_id; status=$frame.status; exit_code=$frame.exit_code;
-      stdout_b64=[Convert]::ToBase64String($stdout.ToArray());
-      stderr_b64=[Convert]::ToBase64String($stderr.ToArray());
-      truncated=$false; error_code=$frame.error_code; duration_ms=$frame.duration_ms
-    }
-    Trace 'reply_received'
-    $client.Dispose()
-    Write-Output ($reply | ConvertTo-Json -Compress)
-    [Console]::Out.Flush()
-    return
-  }
-} catch {
-  try { $client.Dispose() } catch {}
-  [Console]::Out.Flush()
-  $detail=[string]$_.Exception.Message
-  if($detail -eq 'padiem_cancelled'){
-    # #7215: the owner stopped this dispatch. The pipe is now closed, so the helper
-    # ends the limone-session user child; we return a cancelled reply, which the
-    # executor maps to a stop and the console then exits, freeing the agent slot.
-    Trace 'cancelled by owner'
-    $__cid=''; try { $__cid=[string]$req.request_id } catch {}
-    Write-Output (@{request_id=$__cid; status='cancelled'} | ConvertTo-Json -Compress)
-    return
-  }
-  if($req.shell -eq 'session' -or $detail -notmatch '^[a-z_]+: '){ $detail='user_session_unavailable: helper pipe is not available' }
-  Trace 'transport_failed'
-  Write-Output $detail
-  return
-}
-""".strip()
         secret_guard = (
             USER_HELPER_SECRET_PATH_GUARD_PS
             + "\n  if(-not (__PadiemSecretPathOk $secretFile ($env:ProgramData+'\\"
@@ -1989,6 +1819,7 @@ try {@@ARGUMENTS_SOURCE@@
             " Fail 'helper_pipe_server_mismatch'"
             " 'pipe server did not verify as the console session user' }\n"
         )
+        script = pipe_client_template(job_action, job_scope, job_receipt)
         final = (
             script.replace("@@MAT_B64@@", mat_b64)
             .replace("@@REQ_B64@@", req_b64)
@@ -2026,7 +1857,7 @@ try {@@ARGUMENTS_SOURCE@@
         status_scope, req_id = run.status_scope, run.request_id
         phase = run.phase
         if term == "cancelled":
-            # The #7107 helper ended the user child when this dispatch was stopped.
+            # The user helper ended the child when this dispatch was stopped.
             # #7646: the helper ends the child it started, but the console wrapper that
             # carried the client is a different process, and anything the command body
             # started under it is a member of this dispatch's job. Ending the job by the
@@ -2034,7 +1865,8 @@ try {@@ARGUMENTS_SOURCE@@
             # does - a user-mode stop never asked the executor for a tree end before.
             # A dispatch from before this change has no job and this changes nothing.
             self._end_user_mode_job(dispatch, phase)
-            return OracleMeshExecutionOutcome(termination="cancelled", exit_code=None, body=b"")
+            return OracleMeshExecutionOutcome(termination="cancelled", exit_code=None, body=b"",
+                                              helper_receipt=run.helper_receipt)
         # #7182b: the wrapped client ends with cmdlet-only work, so PowerShell
         # records no $LASTEXITCODE and the sentinel prints an empty value
         # (``no_exit_code``). That is a completed answer, not a silent console:
@@ -2055,7 +1887,7 @@ try {@@ARGUMENTS_SOURCE@@
             return parse_session_helper_outcome(bytes(out), mat, status_scope, req_id)
         return _ps_quote_hint(
             getattr(dispatch, "command_text", None),
-            self._parse_user_helper_outcome(bytes(out)),
+            replace(self._parse_user_helper_outcome(bytes(out)), helper_receipt=run.helper_receipt),
         )
 
     def _end_user_mode_job(self, dispatch: OracleMeshDispatch,
@@ -2337,6 +2169,8 @@ try {@@ARGUMENTS_SOURCE@@
             "content_bytes": len(outcome.body),
             "body_name": body_name,
         }
+        if outcome.helper_receipt is not None:
+            meta["helper_receipt"] = outcome.helper_receipt
         encoded = json.dumps(meta).encode("utf-8")
         meta_path = os.path.join(directory, _PENDING_META_NAME)
         if self._pending_body_name_matches(meta_path, encoded):
@@ -2592,7 +2426,7 @@ try {@@ARGUMENTS_SOURCE@@
                 raise ValueError("pending note is not text")
             outcome = OracleMeshExecutionOutcome(
                 termination=termination, exit_code=exit_code, body=body,
-                note=note,
+                note=note, helper_receipt=parse_user_helper_receipt(meta.get("helper_receipt")),
             )
         except (ValueError, OracleMeshChannelRefused, ContractError):
             stem = "corrupt-" + str(os.getpid())
@@ -2788,6 +2622,8 @@ try {@@ARGUMENTS_SOURCE@@
             self._trace_command(
                 dispatch, phases.SUBMIT_OK, submit_started, status=status,
             )
+            if outcome.helper_receipt is not None and outcome.termination in ("exited", "cancelled"):
+                acknowledge_user_mode_result(self, dispatch, outcome.helper_receipt)
             self._pending = None
             self._rejections = 0
             self._transients = 0
@@ -2831,7 +2667,7 @@ try {@@ARGUMENTS_SOURCE@@
         transcript or a log line, so a PC cannot talk its way out of being skipped.
         """
         with self._active_lock:
-            return tuple(self._active_by_node.values()) + tuple(self._active_background)
+            return (*self._active_by_node.values(), *self._active_background, *self._active_helper_carriers)
 
     def line_observations(self) -> dict[str, int]:
         """How often a held console line was found, and how often it was freed.
@@ -2913,7 +2749,8 @@ try {@@ARGUMENTS_SOURCE@@
         for record, body in self._background_manager().pending_results():
             dispatch = OracleMeshDispatch(**record["dispatch"])
             outcome = OracleMeshExecutionOutcome(
-                termination=record["termination"], exit_code=record["exit_code"], body=body
+                termination=record["termination"], exit_code=record["exit_code"], body=body,
+                helper_receipt=parse_user_helper_receipt(record.get("helper_receipt")),
             )
             return dispatch, outcome
         return None

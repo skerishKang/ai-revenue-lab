@@ -276,6 +276,7 @@ class RemoteBackgroundJobs:
 
     def _watch_remote(self, dispatch, owner, cancel):
         job_id = dispatch["dispatch_id"]
+        helper_receipt = None
         try:
             result = self.runner(dispatch, cancel_probe=cancel.is_set)
             if not isinstance(result, dict):
@@ -290,11 +291,14 @@ class RemoteBackgroundJobs:
                 raise ValueError("remote runner termination is invalid")
             if exit_code is not None and type(exit_code) is not int:
                 raise ValueError("remote runner exit code is invalid")
+            helper_receipt = result.get("helper_receipt")
         except Exception:
             body, termination, exit_code = b"", "no_reply", None
         with self._guard():
             try:
                 record = self._load(job_id, owner)
+                if helper_receipt is not None:
+                    record["helper_receipt"] = helper_receipt
             except KeyError:
                 # Account deletion removed the receipt while the remote call was in flight.
                 self.active.pop(self._identity(job_id, owner), None)
