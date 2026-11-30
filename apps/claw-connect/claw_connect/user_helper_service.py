@@ -66,6 +66,7 @@ from .user_session_helper import (
     verify_nonce,
     working_directory,
 )
+from .user_command_attachment import CommandAttachments
 from .user_session_manager import SessionManager, _job_for
 from .user_helper_peer import (
     PEER_IDENTITY_UNAVAILABLE,
@@ -548,6 +549,7 @@ def handle_connection(connection: Connection, *, secret: bytes,
                       guard: ReplayGuard, runner: Runner = run_process,
                       sessions: SessionManager | None = None,
                       command_lock: Any = None,
+                      attachments: CommandAttachments | None = None,
                       peer_verifier: Callable[[Connection], str | None] | None = None) -> str:
     """Serve exactly one request on one connection and close it.
 
@@ -596,13 +598,21 @@ def handle_connection(connection: Connection, *, secret: bytes,
             return "refused"
         payload = read_frame(reader, header=header)
         request_id = str(payload.get("request_id", ""))
+        has_control = attachments is not None and "job_control" in payload
+        control = payload.pop("job_control") if has_control else None
         request = parse_request(payload)
         if not verify_nonce(secret, request):
             reply = error_reply(request.request_id, USER_HELPER_REFUSED,
                                 detail="the request nonce did not verify")
             connection.write_all(encode_frame(reply.to_frame()))
             return "refused"
-        if not guard.accept(request.request_id):
+        if has_control:
+            return attachments.serve(connection, request, control, secret=secret, guard=guard,
+                                     run=_serve_streaming, command_lock=command_lock,
+                                     encode=encode_frame, heartbeat=HEARTBEAT_SECONDS)
+        accepted = (guard.accept(request.request_id) if attachments is None
+                    else attachments.accept_legacy(request.request_id, guard))
+        if not accepted:
             reply = error_reply(request.request_id, USER_HELPER_REFUSED,
                                 detail="this request id was already served")
             connection.write_all(encode_frame(reply.to_frame()))
@@ -727,17 +737,16 @@ def _kill_process_tree(process: subprocess.Popen) -> None:
         pass
 
 
-def _serve_streaming(connection: Connection, request) -> str:
+def _serve_streaming(connection: Connection | None, request, *, attachment=None) -> str:
     """#7107: run one stage-2 command, stream its output, and never time it out.
 
-    The connection is the owner's handle on the work. While it is alive the
-    helper sends ``started``, a heartbeat every five seconds, and one frame per
-    output chunk. If the owner stops the dispatch the SYSTEM client is killed,
-    this helper sees the broken pipe, and the user child is ended too; the same
-    broken pipe is why a mid-frame client can no longer leave an orphan here.
+    Legacy commands use the connection as their lifetime. An authenticated
+    attachment keeps the output and child independently of its pipe readers.
+    Its stop event ends the same Windows job that started with the child.
     """
     request_id = request.request_id
-    writer = _FrameWriter(connection)
+    writer = attachment or _FrameWriter(connection)
+    stop_child = attachment.stop if attachment is not None else writer.gone
     writer.send({"request_id": request_id, "status": "started"})
     started = time.monotonic()
     try:
@@ -774,20 +783,20 @@ def _serve_streaming(connection: Connection, request) -> str:
         threading.Thread(target=pump, args=(name, stream), daemon=True).start()
 
     stop = threading.Event()
-    pulses = threading.Thread(
-        target=_heartbeat_frames, args=(writer, request_id, stop), daemon=True,
-    )
-    pulses.start()
+    pulses = None
+    if attachment is None:
+        pulses = threading.Thread(
+            target=_heartbeat_frames, args=(writer, request_id, stop), daemon=True,
+        )
+        pulses.start()
     pending = 2
     stdout_bytes = stderr_bytes = 0
     cancelled = False
     try:
         while True:
-            if not cancelled and writer.gone.is_set():
-                # The owner stopped the dispatch or the executor restarted. The
-                # heartbeat write is the reliable death signal: a killed client
-                # closes the pipe and the next 5s write fails. The child belongs
-                # to this helper, so end it instead of leaving an orphan.
+            if not cancelled and stop_child.is_set():
+                # An explicit stop controls a reattachable job. A legacy job
+                # uses a failed heartbeat write as its disconnect signal.
                 cancelled = True
                 _kill_process_tree(process)
             try:
@@ -811,8 +820,9 @@ def _serve_streaming(connection: Connection, request) -> str:
             })
         exit_code = process.wait()
     finally:
-        stop.set()
-        pulses.join(timeout=1)
+        if pulses is not None:
+            stop.set()
+            pulses.join(timeout=1)
         if process.poll() is None:
             _kill_process_tree(process)
         job = getattr(process, "_padiem_job", None)
@@ -859,6 +869,7 @@ def serve_pipe(*, device_id: str, secret: bytes, listener: Listener | None = Non
     own_sessions = sessions is None
     session_manager = sessions if sessions is not None else SessionManager()
     guard = ReplayGuard()
+    attachments = CommandAttachments()
     stats = ServeStats()
     command_lock = threading.Lock()
     slots = threading.BoundedSemaphore(MAX_CONNECTION_THREADS)
@@ -870,7 +881,7 @@ def serve_pipe(*, device_id: str, secret: bytes, listener: Listener | None = Non
         try:
             outcome = handle_connection(
                 connection, secret=bytes(secret), guard=guard, runner=runner,
-                sessions=session_manager, command_lock=command_lock,
+                sessions=session_manager, command_lock=command_lock, attachments=attachments,
                 peer_verifier=peer_verifier)
         except Exception:  # noqa: BLE001 - one broken connection must not end the helper
             outcome = "refused"
@@ -891,7 +902,8 @@ def serve_pipe(*, device_id: str, secret: bytes, listener: Listener | None = Non
                 # No accept after the idle decision; existing workers and live
                 # interactive sessions must be allowed to finish first.
                 if (update_requested is not None and update_requested()
-                        and in_flight[0] == 0 and not session_manager.has_live_sessions()):
+                        and in_flight[0] == 0 and not session_manager.has_live_sessions()
+                        and not attachments.awaiting_delivery()):
                     break
                 begun = stats.served + stats.refused + in_flight[0]
             if max_requests is not None and begun >= max_requests:
@@ -918,6 +930,7 @@ def serve_pipe(*, device_id: str, secret: bytes, listener: Listener | None = Non
     finally:
         for worker in workers:
             worker.join()
+        attachments.close()
         if own_sessions:
             session_manager.shutdown()
         if own_listener:
