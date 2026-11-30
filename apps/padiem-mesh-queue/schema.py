@@ -343,6 +343,10 @@ def _ensure_background_metadata(connection) -> None:
         # When the PC's answer was accepted: with claimed_at it tells how long earlier jobs ran.
         connection.execute("ALTER TABLE queue_background_dispatch ADD COLUMN finished_at TEXT")
         _settle(connection)
+    if "console_released_at" not in columns:
+        # When a detached job handed the console on; the wait estimate counts the console time only.
+        connection.execute("ALTER TABLE queue_background_dispatch ADD COLUMN console_released_at TEXT")
+        _settle(connection)
 
 
 def _ensure_command_admission_order(connection) -> None:

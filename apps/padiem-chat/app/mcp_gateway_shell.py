@@ -1085,6 +1085,13 @@ async def execute_pc_shell_start(request, *, uid, workspace_id, device_id, run_i
     }
 
 
+def _pc_shell_detaches_console(mode) -> bool:
+    """A user-mode one-shot shell runs detached: the PC holds its console only for
+    the launch and each status exchange, so other commands are not held behind it.
+    System mode keeps the console for its whole run (unchanged)."""
+    return mode == "user"
+
+
 async def execute_pc_shell(request, *, uid, subject_id, workspace_id, device_id,
                            run_id, session, conversation_id, arguments, token_id):
     deadline = _NOW() + PC_SHELL_INLINE_READ_SECONDS
@@ -1094,7 +1101,7 @@ async def execute_pc_shell(request, *, uid, subject_id, workspace_id, device_id,
     started = await execute_pc_shell_start(
         request, uid=uid, workspace_id=workspace_id, device_id=device_id,
         run_id=run_id, session=session, conversation_id=conversation_id,
-        detach_console=False,
+        detach_console=_pc_shell_detaches_console(arguments.get("mode")),
         arguments={key: arguments[key] for key in ("command", "cwd", "shell", "mode", "retry_key")
                    if key in arguments},
     )

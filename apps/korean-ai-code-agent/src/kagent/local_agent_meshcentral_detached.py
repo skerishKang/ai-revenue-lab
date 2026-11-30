@@ -18,6 +18,9 @@ from .local_agent_meshcentral_dispatch_job import checked_dispatch_id, dispatch_
 from .local_agent_meshcentral_stop import MeshCentralCommandRefused
 
 POLL_INTERVAL_SECONDS = 2
+# How long a launch waits for a task that is already short before it answers. Long tasks
+# pay this once, before the console is handed on.
+LAUNCH_GRACE_MS = 1500  # tier-limit-keep: 4 PC 쪽 대기 상한(요금 등급 값이 아니라 장치의 프로세스 대기 시간)
 _STATE_PREFIX = b"PADIEM_DETACHED:"
 
 _FILES = r"""
@@ -52,13 +55,22 @@ try { $gzip.CopyTo($file) } finally { $file.Dispose(); $gzip.Dispose(); $zip.Dis
 $child=Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -WindowStyle Hidden -PassThru -ArgumentList @(
   '-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',('"'+$worker+'"')
 )
+$exited=$false
 try {
   $stamp=$child.StartTime.ToFileTimeUtc()
   $data=@{pid=$child.Id;created=$stamp} | ConvertTo-Json -Compress
   $temporary=Join-Path $dir 'process.tmp'
   [IO.File]::WriteAllText($temporary,$data)
   [IO.File]::Move($temporary,$receipt)
+  # A short task usually ends inside this grace. Its answer then comes back in
+  # this same exchange, so the console is never handed on for it.
+  $exited=$child.WaitForExit(@@GRACE_MS@@)
 } finally { $child.Dispose() }
+if($exited){
+  'PADIEM_DETACHED:finished'
+  if(Test-Path -LiteralPath $stdout){ [IO.File]::ReadAllText($stdout,[Text.Encoding]::UTF8) }
+  return
+}
 'PADIEM_DETACHED:started'
 """
 
@@ -114,7 +126,8 @@ $temporary=Join-Path $PSScriptRoot 'output.tmp'
 """
     data = gzip.compress(worker.encode("utf-8-sig"), mtime=0)
     payload = base64.b64encode(data).decode("ascii")
-    return _FILES.replace("@@ID@@", job) + _START.replace("@@BODY@@", payload)
+    grace = str(int(LAUNCH_GRACE_MS))
+    return _FILES.replace("@@ID@@", job) + _START.replace("@@BODY@@", payload).replace("@@GRACE_MS@@", grace)
 
 
 def detached_status_script(dispatch_id: str, *, stop: bool = False) -> str:
@@ -151,10 +164,15 @@ def run_detached_shell(
     launch = detached_launch_script(command, dispatch_id, envelope_tag=tag,
                                     host_tag=getattr(port, "_host_tag", None))
     try:
-        started, _ = _observed(exchange(launch, deliver_as_file=True,
-                                        dispatch_id="dsp_" + secrets.token_hex(16)))
+        started, launched = _observed(exchange(launch, deliver_as_file=True,
+                                               dispatch_id="dsp_" + secrets.token_hex(16)))
     except MeshCentralCommandRefused:
-        started = b""
+        started, launched = b"", b""
+    if started == b"finished":
+        # The task ended inside the launch exchange: its answer is already here,
+        # and the console was never released, so there is nothing to hand back.
+        termination, code, output = parse_transcript(launched, tag)
+        return MeshCentralCommandOutcome(termination, code, output)
     acknowledged = False
     probe = detached_status_script(dispatch_id)
     stop = detached_status_script(dispatch_id, stop=True)

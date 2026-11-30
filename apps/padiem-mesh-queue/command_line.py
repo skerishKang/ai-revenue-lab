@@ -40,7 +40,8 @@ _JOB_SQL = (
 # How long this owner's recent commands took on this PC, claim to accepted answer. A stopped
 # command or one that never ran says nothing about how long work takes.
 _TYPICAL_SQL = (
-    "SELECT b.claimed_at, b.finished_at FROM queue_background_dispatch AS b "
+    "SELECT b.claimed_at, COALESCE(b.console_released_at, b.finished_at) AS held_until "
+    "FROM queue_background_dispatch AS b "
     "JOIN oracle_mesh_dispatch AS d ON d.dispatch_id=b.dispatch_id "
     "WHERE d.user_id=? AND d.device_id=? AND d.kind='command' AND COALESCE(d.read_only,0)=0 "
     "AND b.claimed_at IS NOT NULL AND b.finished_at IS NOT NULL "
@@ -108,7 +109,7 @@ async def typical_seconds(store, *, user_id, device_id):
         user_id, device_id, PC_JOBS_RECENT_PAGE_SIZE).all()
     spans = []
     for row in rows:
-        started, finished = _instant(row["claimed_at"]), _instant(row["finished_at"])
+        started, finished = _instant(row["claimed_at"]), _instant(row["held_until"])
         if started is not None and finished is not None and finished >= started:
             spans.append((finished - started).total_seconds())
     return int(statistics.median(spans)) if spans else None

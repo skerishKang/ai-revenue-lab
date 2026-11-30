@@ -396,9 +396,21 @@ def test_verified_detach_admits_three_short_shells_and_keeps_the_original_result
 
             for index, job_id in enumerate(jobs):
                 short = await _claim(queue)
-                assert short["dispatch_id"] == job_id and short["shell_detached"] is False
-                assert (await _release_shell_console(queue, short)).status_code == 409
+                # A user-mode one-shot is detached by default (it hands the console on when
+                # released); a system one keeps the console for its whole run.
+                assert short["dispatch_id"] == job_id and short["shell_detached"] is (mode == "user")
                 assert await _claim(queue) is None
+                released_short = await _release_shell_console(queue, short)
+                if mode == "user":
+                    assert released_short.status_code == 200
+                    stamped = system.queue_db.execute(
+                        "SELECT console_released_at FROM queue_background_dispatch WHERE dispatch_id=?",
+                        (job_id,),
+                    ).fetchone()
+                    assert stamped is not None and stamped[0]
+                else:
+                    assert released_short.status_code == 409
+                    assert await _claim(queue) is None
                 output = "short fixture " + str(index)
                 await _settle(system, short, output)
                 answer = await _call(chat, token, "pc_shell_read", {"job_id": job_id}, 10 + index)
