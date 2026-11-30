@@ -15,6 +15,7 @@ CHAT = QUEUE.parents[1] / "apps" / "padiem-chat"
 sys.path[:0] = [str(CHAT), str(QUEUE)]
 from app.d1_sqlite import SqliteD1  # noqa: E402
 from app.pc_queue_line import line_fields  # noqa: E402
+from app.pc_user_parallel_capability import supports_per_job  # noqa: E402
 from background_history import QueueHistoryStore  # noqa: E402
 from schema import apply  # noqa: E402
 
@@ -39,7 +40,9 @@ def _ready(db, *, version="0.3.0-rc2", age_hours=0):
     db.execute("INSERT INTO mesh_device_helper_ready "
                "(device_id,state_json,received_at,helper_sha256,helper_version) "
                "VALUES (?,?,?,?,?)",
-               ("device-a", '{"helper_status_present":true}', stamp, "a" * 64, version))
+               ("device-a", json.dumps({"helper_status_present": True,
+                                         "supports_per_job": supports_per_job(version)}),
+                stamp, "a" * 64, version))
 
 def _stage(db, number, *, user=True, device="device-a", node="node-a", seconds_ago=5):
     now = datetime.now(timezone.utc)
@@ -108,6 +111,50 @@ def test_user_claim_prevents_system_claim(queue):
     _ready(db)
     user, system = _stage(db, 7), _stage(db, 8, user=False)
     assert _claim(store, user) and not _claim(store, system)
+
+@pytest.mark.parametrize("version,parallel", [
+    ("0.3.0-rc1", False),
+    ("0.3.0-rc2", True),
+    ("0.3.0", True),
+    ("0.3.1", True),
+    ("0.4.0", True),
+    ("1.0.0", True),
+    ("0.3.0-rc3", True),
+    ("0.2.9", False),
+    ("0.3.1-beta", False),
+    ("0.3.1junk", False),
+    ("garbage", False),
+])
+def test_numeric_release_comparison_controls_real_claims(queue, version, parallel):
+    db, store = queue
+    _ready(db, version=version)
+    first, second = _stage(db, 91), _stage(db, 92)
+    assert _claim(store, first)
+    assert _claim(store, second) is parallel
+
+
+def test_server_computes_and_hides_per_job_flag_in_helper_ready(queue):
+    from app.mesh_device_drive_store import D1MeshDeviceDriveStore
+    db, _ = queue
+    store = D1MeshDeviceDriveStore(SqliteD1(db))
+    digest = "a" * 64
+    for version in ("0.3.0-rc1", "0.3.0-rc2", "0.3.0", "1.0.0"):
+        state = {
+            "task_present": True, "install_dir_present": True,
+            "pipe_open": True, "interactive_session": True,
+            "helper_build": digest[:12], "helper_sha256": digest,
+            "helper_version": version, "helper_status_present": True,
+        }
+        assert _run(store.upsert_helper_ready(
+            device_id="device-a", state=state, received_at=datetime.now(timezone.utc)))
+        raw = json.loads(db.execute(
+            "SELECT state_json FROM mesh_device_helper_ready WHERE device_id='device-a'"
+        ).fetchone()[0])
+        assert raw["supports_per_job"] is supports_per_job(version)
+        loaded = _run(store.load_helper_ready(device_id="device-a"))
+        assert loaded["state"] == state
+        assert "supports_per_job" not in loaded["state"]
+
 
 def test_more_than_eight_verified_users_are_not_capped(queue):
     db, store = queue
