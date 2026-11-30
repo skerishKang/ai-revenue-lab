@@ -653,6 +653,9 @@ class SessionRevocationGuardMiddleware:
             # calls; this fallback follows the legacy cache rules instead.
             if legacy_claims is None:
                 return None
+            # Diagnostic only: a legacy-cookie request has no verified login.
+            from .connector_account_subject import note_legacy_session_only
+            note_legacy_session_only()
             verdict: SessionVerdict | None = None
             outcome = "passthrough"
             cache = getattr(state, "auth_validation_cache", None)
