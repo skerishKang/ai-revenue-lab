@@ -62,7 +62,8 @@ def _cleanup_expired_locked(root, *, now, retention_seconds):
             record = json.loads(receipt.read_text(encoding="utf-8"))
         except (json.JSONDecodeError, UnicodeDecodeError):
             continue
-        if not isinstance(record, dict) or record.get("state") == "running":
+        if (not isinstance(record, dict) or record.get("state") == "running"
+                or record.get("delivered") is not True):
             continue
         finished = record.get("finished_at")
         if (isinstance(finished, bool) or not isinstance(finished, (int, float))
@@ -74,18 +75,12 @@ def _cleanup_expired_locked(root, *, now, retention_seconds):
         for temporary in (receipt.with_suffix(".json.tmp"), log.with_suffix(".log.tmp")):
             removed_files += _remove_if_present(temporary)
 
-    # Remove aged output left without a readable receipt after an interrupted write.
-    for log in root.glob("*.log"):
-        if not log.with_suffix(".json").exists() and log.stat().st_mtime <= cutoff:
-            removed_files += _remove_if_present(log)
-    for temporary in root.glob("*.tmp"):
-        if temporary.stat().st_mtime <= cutoff:
-            removed_files += _remove_if_present(temporary)
+    # A file without a readable delivery receipt may be the only surviving copy.
     return removed_files
 
 
 def cleanup_expired_background_jobs(directory, *, now=None, retention_seconds=None):
-    """Delete terminal receipts and logs at the shared output-store retention boundary."""
+    """Delete acknowledged receipts and logs at the output-store retention boundary."""
     root = Path(directory)
     retention = _retention_seconds(retention_seconds)
     moment = time.time() if now is None else now
@@ -160,12 +155,30 @@ class RemoteBackgroundJobs:
                 try:
                     record = json.loads(path.read_text(encoding="utf-8"))
                     if record.get("state") == "running":
-                        # Execution may have happened; a restart never replays it.
-                        record.update(state="failed", termination="no_reply", exit_code=None,
-                                      finished_at=self.clock())
+                        self._recover_interrupted(record)
                         self._save(record)
                 except (OSError, ValueError, TypeError, KeyError):
                     continue
+
+    def _recover_interrupted(self, record):
+        log = self._path(record["job_id"], record["owner"], ".log")
+        completion = record.pop("completion", None)
+        if completion:
+            for candidate in (log, log.with_suffix(".log.tmp")):
+                if not candidate.is_file() or candidate.stat().st_size != completion["output_size"]:
+                    continue
+                with candidate.open("rb") as stream:
+                    if hashlib.file_digest(stream, "sha256").hexdigest() != completion["output_sha256"]:
+                        continue
+                if candidate != log:
+                    os.replace(candidate, log)
+                record.update(completion)
+                return
+        # Execution may have happened. Preserve any bytes already on disk.
+        record.update(
+            state="failed", termination="no_reply", exit_code=None, finished_at=self.clock(),
+            output_size=log.stat().st_size if log.exists() else 0,
+        )
 
     @contextmanager
     def _guard(self):
@@ -233,17 +246,13 @@ class RemoteBackgroundJobs:
             except KeyError:
                 record = None
             if record is not None:
-                # A re-claimed completed/interrupted dispatch is delivery only.
-                # Its freshly issued nonce may change; execution facts may not.
+                # A renewed claim cannot relabel the result of the original attempt.
                 previous = dict(record["dispatch"])
                 current = dict(dispatch)
                 previous.pop("nonce", None)
                 current.pop("nonce", None)
                 if previous != current:
                     raise ValueError("job dispatch does not match its receipt")
-                record["dispatch"] = dispatch
-                record["delivered"] = False
-                self._save(record)
                 return {"job_id": job_id, "state": record["state"]}
             record = {"job_id": job_id, "owner": owner, "dispatch": dispatch,
                       "state": "running", "started_at": self.clock(), "finished_at": None,
@@ -294,15 +303,20 @@ class RemoteBackgroundJobs:
                 # Account deletion removed the receipt while the remote call was in flight.
                 self.active.pop(self._identity(job_id, owner), None)
                 return
-            self._atomic(self._path(job_id, owner, ".log"), body)
-            record.update(
+            completion = dict(
                 state="killed" if termination == "cancelled" else
                       ("done" if termination == "exited" and exit_code == 0 else "failed"),
                 termination=termination, exit_code=exit_code, output_size=len(body),
-                finished_at=self.clock(),
+                output_sha256=hashlib.sha256(body).hexdigest(), finished_at=self.clock(),
             )
-            self._save(record)
-            self.active.pop(self._identity(job_id, owner), None)
+            try:
+                record["completion"] = completion
+                self._save(record)
+                self._atomic(self._path(job_id, owner, ".log"), body)
+                record.update(record.pop("completion"))
+                self._save(record)
+            finally:
+                self.active.pop(self._identity(job_id, owner), None)
 
     def status(self, job_id, *, owner):
         with self._guard():
@@ -354,15 +368,31 @@ class RemoteBackgroundJobs:
             results = []
             for path in self.root.glob("*.json"):
                 record = json.loads(path.read_text(encoding="utf-8"))
-                if record["state"] != "running" and not record["delivered"]:
-                    body = self._path(record["job_id"], record["owner"], ".log").read_bytes()
-                    results.append((record, body))
+                if record["state"] == "running" and record.get("completion"):
+                    self._recover_interrupted(record)
+                    self._save(record)
+                if record["state"] == "running" or record["delivered"] or record.get("quarantined"):
+                    continue
+                log = self._path(record["job_id"], record["owner"], ".log")
+                try:
+                    body = log.read_bytes()
+                except OSError:
+                    _LOG.warning("claw background result source unavailable")
+                    continue
+                digest = record.get("output_sha256")
+                if len(body) != record["output_size"] or (digest and hashlib.sha256(body).hexdigest() != digest):
+                    _LOG.warning("claw background result integrity mismatch")
+                    continue
+                results.append((record, body))
             return sorted(results, key=lambda pair: pair[0]["started_at"])
 
-    def acknowledge(self, job_id, *, owner):
+    def acknowledge(self, job_id, *, owner, delivered=True):
         with self._guard():
             record = self._load(job_id, owner)
-            record["delivered"] = True
+            if delivered:
+                record["delivered"] = True
+            else:
+                record["quarantined"] = True
             self._save(record)
 
 

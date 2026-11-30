@@ -36,6 +36,7 @@ SEARCH_PAGE_SECONDS_MEMBER = 60
 SEARCH_SESSION_SECONDS_MEMBER = 600
 SHELL_INPUT_MAX_CHARS_MEMBER = 4_000
 SHELL_INPUT_WAIT_MS_MEMBER = 10_000
+JOBS_RECENT_MAX_RESULTS_MEMBER = 20
 
 
 @dataclass(frozen=True)
@@ -72,6 +73,7 @@ class PcToolLimits:
     shell_read_max_bytes: int | None = field(default=65_536, compare=False)
     shell_input_max_chars: int | None = field(default=SHELL_INPUT_MAX_CHARS_MEMBER, compare=False)
     shell_input_wait_ms: int | None = field(default=SHELL_INPUT_WAIT_MS_MEMBER, compare=False)
+    jobs_recent_max_results: int | None = field(default=JOBS_RECENT_MAX_RESULTS_MEMBER, compare=False)
 
     @property
     def reads_unbounded(self) -> bool:
@@ -130,6 +132,7 @@ ADMIN_LIMITS = PcToolLimits(
     shell_read_max_bytes=None,
     shell_input_max_chars=None,
     shell_input_wait_ms=None,
+    jobs_recent_max_results=None,
 )
 
 

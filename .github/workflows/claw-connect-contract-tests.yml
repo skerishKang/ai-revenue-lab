@@ -153,6 +153,16 @@ jobs:
       - name: Run the real pipe round trip
         run: python -m pytest -q tests/test_helper_single_file_7108.py -s
 
+      - name: Build the protected-directory SYSTEM helper
+        shell: powershell
+        run: |
+          $result = ./build-windows-helper.ps1 -System -OutRoot "$env:RUNNER_TEMP\padiem-system-helper" | ConvertFrom-Json
+          if (-not $result.ok -or -not (Test-Path -LiteralPath $result.exe -PathType Leaf)) { throw "SYSTEM helper EXE missing" }
+          "PADIEM_SYSTEM_HELPER_EXE=$($result.exe)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding ascii
+
+      - name: Probe the packaged SYSTEM token gate
+        run: python -m pytest -q tests/test_helper_system_runner.py -k packaged
+
       - name: Record helper build receipt
         shell: powershell
         run: |
