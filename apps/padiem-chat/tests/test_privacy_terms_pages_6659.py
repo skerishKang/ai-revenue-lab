@@ -137,12 +137,51 @@ def test_the_legal_layer_uses_the_accepted_palette_and_leaves_styles_css_alone()
     # The accepted stylesheet is byte-pinned by the style contract; the legal
     # pages must not depend on touching it.
     assert "legal-pages.css" in PRIVACY and "legal-pages.css" in TERMS
-    for token in ("#f8f8fb", "#19191d", "#6557e8"):
-        assert token in LEGAL_CSS
+    import re
+
+    # The document layer owns semantic aliases, not a hardcoded light palette.
+    expected_aliases = {
+        "bg": "var(--bg)",
+        "panel": "var(--panel)",
+        "text": "var(--text)",
+        "muted": "color-mix(in srgb, var(--text) 70%, var(--muted) 30%)",
+        "line": "var(--line)",
+        "accent": "color-mix(in srgb, var(--text) 80%, var(--accent) 20%)",
+        "accent-strong": "color-mix(in srgb, var(--text) 80%, var(--accent-strong) 20%)",
+    }
+    for name, value in expected_aliases.items():
+        assert f"--legal-{name}: {value};" in LEGAL_CSS
+
+    # No unthemed CSS color literal may bypass the five-theme token contract.
+    declarations_only = re.sub(r"/\*.*?\*/", "", LEGAL_CSS, flags=re.S)
+    assert re.search(r"#[0-9a-fA-F]{3,8}\b|(?<![\w-])(?:rgba?|hsla?)\(", declarations_only) is None
+
     # #7187 R3 2차: the shared hairline number lives in the token sheet and the
     # legal layer consumes it (the pages load padiem-tokens.css first).
     tokens_css = sheets.sheet("padiem-tokens.css")
     assert "#e3e3e9" in tokens_css
     assert "--legal-line: var(--line);" in LEGAL_CSS
+
+    # The light theme retains the approved #6659 page background, with
+    # the other four themes independently supplying all semantic values.
+    theme_names = ("light", "dark", "cinematic", "padiem-home", "padiem-glass")
+    semantic_names = ("bg", "panel", "text", "muted", "line", "accent", "accent-strong")
+    for theme in theme_names:
+        marker = f'html[data-theme="{theme}"] {{'
+        assert marker in tokens_css, theme
+        declarations = tokens_css.split(marker, 1)[1].split("}", 1)[0]
+        for name in semantic_names:
+            assert f"--{name}:" in declarations, (theme, name)
+        if theme == "light":
+            assert "--bg: #f8f8fb;" in declarations
+
+    # Preserve the existing byte-for-byte base stylesheet contract.
+    from style_contract import assert_phase1_styles_match
+    static_dir = Path(sheets.static_path("styles.css")).parent
+    repo_root = static_dir.parents[2]
+    assert_phase1_styles_match(
+        static_dir / "styles.css",
+        repo_root / "reference/business-62-padiem-chat-v1/styles.css",
+    )
     for page in (PRIVACY, TERMS):
         assert page.index("padiem-tokens.css") < page.index("legal-pages.css")

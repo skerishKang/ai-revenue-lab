@@ -926,6 +926,7 @@ def build_resident_host(
     office_p01_plan_source: Any | None = None,
     verified_text_plan_source: Any | None = None,
     meshcentral_trial_text_material: Any | None = None,
+    meshcentral_trial_text_verified_admin: bool = False,
 ) -> LocalAgentResidentRuntimeHost:
     """Construct *the* resident host, once, on the redeemed binding."""
 
@@ -1095,6 +1096,7 @@ def build_resident_host(
         verified_text_lane = compose_meshcentral_verified_text_delivery(
             material=meshcentral_trial_text_material,
             config=config,
+            verified_admin=meshcentral_trial_text_verified_admin,
         )
         verified_text_authority = "meshcentral_private_trial"
     # #4139: report the order the resident actually composed, rather than

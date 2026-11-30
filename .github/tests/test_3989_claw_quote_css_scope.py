@@ -126,8 +126,10 @@ class ClawQuoteCSSScopeContract(unittest.TestCase):
             "b62_browser_persistence_audit.py",
         ):
             self.assertIn(name, audits)
-        self.assertIn("  browser-qa:\n    needs: plan", browser)
-        self.assertIn("  accessibility-browser-qa:\n    needs: plan", browser)
+        self.assertIn("  qa-shell-visual:\n", browser)
+        self.assertIn("needs.plan.outputs.browser_qa", browser)
+        self.assertIn("  qa-a11y-contract:\n", browser)
+        self.assertIn("needs.plan.outputs.accessibility_browser_qa", browser)
         self.assertEqual(planner.CLAW_MANUAL_QA_OWNERS, KEEP)
         self.assertTrue((ROOT / "apps/padiem-chat/tests/test_b54_claw_quote_compare_ui.py").exists())
 

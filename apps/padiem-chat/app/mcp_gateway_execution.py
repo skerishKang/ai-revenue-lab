@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 import base64
 import json
 import re
+import time
 import uuid
 
 from padiem_ai_core.pc_device_identity import is_pc_device_id
@@ -20,15 +21,28 @@ from .mcp_gateway_shell import (
     PC_JOBS_RECENT_TOOL_NAME, normalize_pc_jobs_recent_arguments,
     normalize_pc_shell_arguments, normalize_pc_shell_read_arguments,
     normalize_pc_shell_start_arguments, normalize_pc_shell_stop_arguments,
-    validate_shell_tool_arguments,
+    keyed_shell_run_id, validate_shell_tool_arguments,
 )
 from .claw_pc_read_command import PC_READ_CHUNK_MAX_BYTES as _PC_READ_CHUNK_MAX_BYTES
 from .claw_pc_read_command import PC_READ_OFFSET_MAX as _PC_READ_OFFSET_MAX
 from .pc_delegation_routes import load_pc_delegation
 from .pc_work_context import resolve_pc_work_context
+from .mcp_gateway_store import PC_ENGINE_JOB_TOOLS
+from padiem_ai_core.pc_tool_limits import MEMBER_LIMITS
+from padiem_ai_core.pc_walk_arguments import valid_list_page, valid_search_page
 
 
 PC_DEVICES_TOOL_NAME = "pc_devices"
+
+
+def _bind_gateway_limits(request, gateway, limits):
+    gateway["confirm_writes"] = limits.confirm_writes
+    gateway["unbounded_wait"] = limits.engine_first_response_seconds is None
+    deadline = getattr(getattr(request, "state", None), "mcp_response_deadline", None)
+    if gateway["unbounded_wait"] and deadline is not None:
+        # Monotonic clocks belong to their own process. Send the remaining
+        # response window as an absolute timestamp on the signed gateway wire.
+        gateway["response_due_ms"] = int((time.time() + deadline - time.monotonic()) * 1000)
 
 
 async def _shell_read_or_stop(request, *, tool_name, identity, subject_id, arguments):
@@ -109,8 +123,11 @@ _PC_ROOT_LIST_TOOLS = frozenset({"pc_list", "pc_search", "pc_search_contents", "
 _PC_EDIT_OPTIONAL_KEYS = frozenset({"path", "old_text", "new_text", "replace_all"})
 #: The only spelling a continuation may name: one common dispatch id.
 _JOB_RECEIPT_ID = re.compile(r"dsp_[0-9a-f]{32}\Z")
-# A page cursor is the PC's search id (#8953 4B): 32 lowercase hex characters.
-_PC_SEARCH_CURSOR = re.compile(r"[0-9a-f]{32}\Z")
+_SEARCH_TOOLS = frozenset({"pc_search", "pc_search_contents"})
+_PAGE_OPTIONS = {
+    **dict.fromkeys(_SEARCH_TOOLS, frozenset({"cursor", "page_size", "cancel"})),
+    "pc_list": frozenset({"cursor"}),
+}
 
 
 def _pc_normalize_path(value) -> str:
@@ -278,8 +295,6 @@ async def _registered_pc_folders(request, *, session, user_id, device_id) -> lis
 
 
 _TOOLS = {
-    # depth is a pc_list-only integer (1..3): a deeper walk is one bounded
-    # answer, never a page, and no other tool accepts the key.
     "pc_list": ("files_list", "claw.pc.list_files", {"path", "job_id", "depth", "offset"}),
     # recursive is a pc_search-only boolean that switches the staged Engine
     # tool to the recursive name search; no other tool accepts the key.
@@ -288,7 +303,7 @@ _TOOLS = {
     "pc_read": ("files", "claw.pc.read_file", {"path", "job_id", "offset", "length", "start_line", "line_count", "page", "page_count", "sheet", "range"}),
     # Read-only additions. Each reuses the Engine tool that already does the
     # work; nothing here widens what those tools may touch.
-    "pc_search_contents": ("files_list", "claw.pc.search_contents", {"path", "query"}),
+    "pc_search_contents": ("files_list", "claw.pc.search_contents", {"path", "query", "job_id"}),
     # A one-row listing is the listing tool itself, and the Engine refuses a
     # gateway tool that is not one of the plan's steps, so the plan carries it.
     "pc_file_info": ("files_list", "claw.pc.list_files", {"path"}),
@@ -383,14 +398,20 @@ async def _mcp_pc_tool_intake(
     shell_user_enabled = bool(getattr(settings, "mcp_pc_shell_user_mode_enabled", False))
     if shell:
         from .member_grade_access import verified_pc_tool_limits
-        shell_wait = (await verified_pc_tool_limits(request, uid)).shell_wait_seconds
-        if not validate_shell_tool_arguments(tool_name, arguments, max_wait_seconds=shell_wait):
+        limits = await verified_pc_tool_limits(request, uid)
+        shell_wait = limits.shell_wait_seconds
+        if not validate_shell_tool_arguments(
+            tool_name, arguments, max_wait_seconds=shell_wait, max_read_bytes=limits.shell_read_max_bytes,
+            session_limits=limits,
+        ):
             raise ValueError("Invalid MCP PC arguments")
         if tool_name in {PC_SHELL_TOOL_NAME, PC_SHELL_START_TOOL_NAME}:
             arguments = _SHELL_TOOLS[tool_name](
                 arguments, user_mode_enabled=shell_user_enabled,
                 **({"max_wait_seconds": shell_wait} if tool_name == PC_SHELL_TOOL_NAME else {}),
             )
+        elif tool_name == PC_SHELL_READ_TOOL_NAME:
+            arguments = _SHELL_TOOLS[tool_name](arguments, max_read_bytes=limits.shell_read_max_bytes)
         else:
             arguments = _SHELL_TOOLS[tool_name](arguments)
         scope, tool_id, keys = None, None, set()
@@ -400,16 +421,15 @@ async def _mcp_pc_tool_intake(
         browser = scope == "browser"
         arguments = dict(arguments)
         arguments.pop("device", None)
-        if (tool_name in ("pc_search", "pc_search_contents")
+        if (tool_name in _SEARCH_TOOLS
                 and "path" not in arguments and "job_id" not in arguments):
             # No folder named means every approved folder, which is what the
             # existing name search already does with ".". A continuation
             # names only the dispatch it left running, never a folder.
             arguments["path"] = "."
-        # cursor and page_size belong to a recursive name search only; they are
-        # checked with the other search keys below, not in the call-shape table.
+        # The page options have operation-specific validation below.
         checked = {key: value for key, value in arguments.items()
-                   if not (tool_name == "pc_search" and key in ("cursor", "page_size"))}
+                   if key not in _PAGE_OPTIONS.get(tool_name, ())}
         if browser:
             from .claw_pc_browser_command import browser_arguments
             arguments = browser_arguments(tool_id.removeprefix("claw.pc."), arguments)
@@ -417,6 +437,8 @@ async def _mcp_pc_tool_intake(
             # A continuation names the dispatch that is already running. It
             # stages nothing; ownership is checked against that dispatch below.
             pass
+        elif "job_id" in keys and "job_id" in arguments:
+            raise ValueError("Invalid MCP PC arguments")
         elif tool_name == "pc_read" and set(arguments) in (
                 {"path"}, {"path", "offset", "length"},
                 {"path", "start_line", "line_count"},
@@ -458,11 +480,9 @@ async def _mcp_pc_tool_intake(
                      or (tool_name == "pc_search" and key == "recursive"
                          and isinstance(value, bool))
                       or (tool_name == "pc_list" and key == "depth"
-                          and type(value) is int and not isinstance(value, bool)
-                          and 1 <= value <= 3)
+                           and type(value) is int and value >= 1)
                       or (tool_name == "pc_list" and key == "offset"
-                          and type(value) is int and not isinstance(value, bool)
-                          and 0 <= value <= 10_000))
+                           and type(value) is int and value >= 0))
                 for key, value in checked.items()):
             # The job id is an alternative to the target path, never an extra
             # field: a new call names the path and nothing else. pc_list alone
@@ -510,38 +530,25 @@ async def _mcp_pc_tool_intake(
         if (fields == {"path", "sheet", "range"}
                 and not valid_xlsx_selection(arguments["sheet"], arguments["range"])):
             raise ValueError("Invalid MCP PC XLSX range")
-    # A recursive flag is a real boolean and a depth a real in-range integer:
-    # the string "true" or "2" is a caller mistake, never a value.
     if tool_name == "pc_search" and "recursive" in arguments and (
             not isinstance(arguments["recursive"], bool)):
         raise ValueError("Invalid MCP PC arguments")
-    if tool_name == "pc_list" and "depth" in arguments and (
-            type(arguments["depth"]) is not int or isinstance(arguments["depth"], bool)
-            or not 1 <= arguments["depth"] <= 3):
-        raise ValueError("Invalid MCP PC arguments")
-    if tool_name == "pc_list" and "offset" in arguments and (
-            type(arguments["offset"]) is not int or isinstance(arguments["offset"], bool)
-            or not 0 <= arguments["offset"] <= 10_000):
-        raise ValueError("Invalid MCP PC arguments")
-    if (tool_name == "pc_list" and arguments.get("depth", 1) > 1
-            and arguments.get("offset", 0) != 0):
-        # A deep walk is one bounded answer: it cannot also be a page.
-        raise ValueError("Invalid MCP PC arguments")
+    if tool_name == "pc_list" and not valid_list_page(arguments, MEMBER_LIMITS):
+        from .member_grade_access import verified_pc_tool_limits
+
+        if ("job_id" in arguments or "path" not in arguments
+                or not valid_list_page(arguments, await verified_pc_tool_limits(request, uid))):
+            raise ValueError("Invalid MCP PC arguments")
     # A recursive name search is a search: the Engine's tool needs the text to
     # match. An absent text is a listing request, which stays non-recursive.
     if (tool_name == "pc_search" and arguments.get("recursive") is True
             and not (isinstance(arguments.get("query"), str)
                      and arguments["query"].strip())):
         raise ValueError("Invalid MCP PC arguments")
-    if tool_name == "pc_search" and ("cursor" in arguments or "page_size" in arguments):
-        # Paging walks one folder: it needs the recursive name search it pages.
-        cursor, size = arguments.get("cursor"), arguments.get("page_size")
-        if (arguments.get("recursive") is not True
-                or ("cursor" in arguments and "job_id" in arguments)
-                or ("cursor" in arguments and not (
-                    isinstance(cursor, str) and _PC_SEARCH_CURSOR.match(cursor)))
-                or ("page_size" in arguments and not (
-                    type(size) is int and not isinstance(size, bool) and 1 <= size <= 50))):
+    if tool_name in _SEARCH_TOOLS and _PAGE_OPTIONS[tool_name].intersection(arguments):
+        if ("job_id" in arguments
+                or tool_name == "pc_search" and arguments.get("recursive") is not True
+                or not valid_search_page(arguments)):
             raise ValueError("Invalid MCP PC arguments")
     if tool_name == "pc_shell_start" and arguments.get("interactive") is True and arguments.get("mode") != "user":
         return {"status": "denied", "code": "pc_session_user_mode_only",
@@ -586,7 +593,7 @@ async def _mcp_pc_tool_intake(
 
 async def _mcp_pc_tool_response(
     result, *, browser, conversation_id, tool_name, store, principal,
-    uid, device_id,
+    uid, device_id, run_id=None,
 ) -> dict:
     """MCP 응답 조립 구간.
 
@@ -594,9 +601,21 @@ async def _mcp_pc_tool_response(
     내부 raise와 예외→응답 변환, await 순서를 그대로 지킨다.
     """
     receipt = result.get("job_id")
-    if (tool_name in _PC_FILE_JOB_TOOLS and result["status"] in {"running", "queued"}
+    result.pop("_job_receipt", None)
+    if (tool_name in PC_ENGINE_JOB_TOOLS and result["status"] in {"running", "queued"}
             and isinstance(receipt, str) and _JOB_RECEIPT_ID.fullmatch(receipt)):
+        if tool_name not in _PC_FILE_JOB_TOOLS:
+            # A new receipt must name the dispatch created by this very run.
+            # A job id in an answer on its own cannot grant the token access.
+            row = await store.get_pc_output_dispatch_for_owner(user_id=uid, dispatch_id=receipt)
+            if (not isinstance(row, dict) or row.get("dispatch_id") != receipt
+                    or row.get("user_id") != uid or row.get("device_id") != device_id
+                    or not run_id or row.get("run_id") != run_id or row.get("kind") != "command"):
+                return {"status": "unavailable", "code": "pc_job_not_owned",
+                        "answer": "이 요청의 PC 작업 ID를 확인하지 못했습니다."}
         result["_job_receipt"] = receipt
+        if tool_name in _PC_FILE_JOB_TOOLS | _SEARCH_TOOLS:
+            result["resume"] = {"tool": tool_name, "argument": "job_id", "job_id": receipt}
     if browser:
         result["conversation_id"] = conversation_id
         if result["status"] == "confirmation_required":
@@ -659,6 +678,20 @@ def _pc_read_chunk_wire_arguments(arguments: Mapping) -> dict:
     if "length" in arguments:
         chunk["length"] = arguments["length"]
     return chunk
+
+
+async def _stage_mcp_shell_run(
+    store, *, uid, workspace_id, token_id, tool_name, retry_key, new_run_id,
+):
+    keys = _connector_scope(token_id=token_id)
+    label = "외부 AI 도구 요청: " + tool_name
+    run_id = (keyed_shell_run_id(uid=uid, token_id=token_id, retry_key=retry_key)
+              if retry_key is not None else new_run_id())
+    conversation_id = await store.record_chat_pc_drive_run(
+        user_id=uid, run_id=run_id, workspace_id=workspace_id, user_text=label,
+        conversation_id=None, action="pc_files_query", title_prefix="외부 AI PC 작업: ", **keys, **({"retain_shell_receipt": True} if retry_key is not None else {}),
+    )
+    return run_id, conversation_id
 
 
 async def execute_mcp_pc_tool(request, principal, tool_name, arguments, *, approval=None):
@@ -760,12 +793,10 @@ async def execute_mcp_pc_tool(request, principal, tool_name, arguments, *, appro
                                                owner_ref=uid, denied_reason=denial)):
             raise ChatPCDriveError("chat_pc_target_unavailable", "이 토큰의 PC에 접근할 수 없습니다.", 403,
                                    cause=denial[0] if denial else None)
-        run_id = _new_lane_run_id()
-        label = "외부 AI 도구 요청: " + tool_name
-        conversation_id = await store.record_chat_pc_drive_run(user_id=uid, run_id=run_id,
-            workspace_id=workspace_id, user_text=label, conversation_id=None,
-            action="pc_files_query", title_prefix="외부 AI PC 작업: ",
-            **_connector_scope(token_id=token_id))
+        run_id, conversation_id = await _stage_mcp_shell_run(
+            store, uid=uid, workspace_id=workspace_id, token_id=token_id,
+            tool_name=tool_name, retry_key=arguments.get("retry_key"), new_run_id=_new_lane_run_id,
+        )
         # 2026-11-04: the dispatch session is the connector's own Chat login
         # session (product b62) — the ownership-map lanes' identity RPC admits
         # it after the reviewed same-user bridge
@@ -784,7 +815,8 @@ async def execute_mcp_pc_tool(request, principal, tool_name, arguments, *, appro
                 arguments=arguments,
             )
         result = {**result, "run_id": run_id}
-        if result.get("status") not in {"running", "queued", "completed"}:
+        if ("retry_key" not in arguments
+                and result.get("status") not in {"running", "queued", "completed"}):
             await _append_lane_notice(request, store, uid=uid, run_id=run_id,
                 content=str(result.get("answer", "")), status="failed")
         return result
@@ -817,6 +849,8 @@ async def execute_mcp_pc_tool(request, principal, tool_name, arguments, *, appro
         # No path and "/" name no folder at all; "." names one only when the
         # account has a single grant. Anything else would be a guess.
         if text in _PC_ROOT_LIST_PATHS or (text == "." and len(folders) > 1):
+            if "cursor" in arguments:
+                raise ValueError("A listing cursor requires its original folder")
             return _registered_folders_answer(folders)
     if folders:
         for key in ("path", "destination"):
@@ -886,10 +920,8 @@ async def execute_mcp_pc_tool(request, principal, tool_name, arguments, *, appro
         # arguments this stays exactly the whole-file read it always was.
         plan_key, tool_id = "files_chunk", "claw.pc.read_file_chunk"
     if tool_name == "pc_search" and arguments.get("recursive") is True:
-        # A recursive name search is the Engine's own recursive search tool:
-        # it walks subfolders with its own scan (2,000) and result (50) caps
-        # and reports relative paths. Without the flag this stays the
-        # immediate-folder listing it always was.
+        # The recursive search tool accepts every grant when no path is named.
+        # Without the flag this remains an immediate-folder name filter.
         plan_key, tool_id = "files_search", "claw.pc.search_files"
     plan = chat_pc_plan_for_tool(plan_key)
     wire_arguments = {key: value for key, value in arguments.items()
@@ -906,11 +938,10 @@ async def execute_mcp_pc_tool(request, principal, tool_name, arguments, *, appro
         gateway["browser_context"] = {"url": browser_context["url"]}
     from .member_grade_access import verified_pc_tool_limits
     grade_limits = await verified_pc_tool_limits(request, uid)
-    gateway["confirm_writes"] = grade_limits.confirm_writes
-    gateway["unbounded_wait"] = grade_limits.engine_first_response_seconds is None
+    _bind_gateway_limits(request, gateway, grade_limits)
     if approval_id is not None:
         gateway["approval_id"] = approval_id
-    if tool_name in ("pc_search", "pc_search_contents"):
+    if tool_name in _SEARCH_TOOLS:
         # The gateway admits a search only with the query beside the tool id;
         # the query itself never travels as a path argument.
         gateway["search_query"] = arguments["query"]
@@ -941,15 +972,11 @@ async def execute_mcp_pc_tool(request, principal, tool_name, arguments, *, appro
         "unavailable",
     }:
         result = _invalid_engine_answer()
-    # 2026-11-04: a file tool may answer "running" and hand the dispatch back,
-    # and the same tool then continues it with that job id. The continuation is
-    # authorized by the audit receipt, so the receipt is attached here and
-    # nowhere else: a browser or write answer carrying one would have its audit
-    # refused and the run cancelled (_record_outcome's guard).
+    # Bind the running dispatch to the initiating token before returning its ID.
     result = await _mcp_pc_tool_response(
         result, browser=browser, conversation_id=conversation_id,
         tool_name=tool_name, store=store, principal=principal,
-        uid=uid, device_id=device_id,
+        uid=uid, device_id=device_id, run_id=run_id,
     )
     # The normal PC run already stores signed observations. Add a normal
     # dialogue notice, preserving unsuccessful postcondition evidence.
@@ -1020,11 +1047,14 @@ async def _resume_pc_files(
     ):
         return {"status": "denied", "code": "pc_job_not_owned",
                 "answer": "이 작업을 확인할 수 없습니다."}
+    receipt_identity = {"user_id": uid, "device_id": device_id, "token_id": token_id}
     try:
-        owned = await owns(
-            identity={"user_id": uid, "device_id": device_id, "token_id": token_id},
-            job_id=job_id,
-        )
+        source_reader = getattr(mcp_store, "job_receipt_tool", None)
+        if callable(source_reader):
+            tool_name = await source_reader(identity=receipt_identity, job_id=job_id)
+            owned = tool_name in {"pc_list", "pc_search", "pc_read", "pc_file_info", "pc_search_contents"}
+        else:
+            owned = await owns(identity=receipt_identity, job_id=job_id)
     except Exception:
         owned = False
     if not owned:
@@ -1041,6 +1071,11 @@ async def _resume_pc_files(
     identity = resume_tool_identity(row.get("tool_request_ref"))
     if identity is not None:
         scope, tool_id = identity
+    if tool_id == "claw.pc.read_file_chunk" or (tool_name == "pc_read" and row["kind"] == "command"
+                                                and identity is None):
+        return await execute_pc_shell_read(
+            request, identity=receipt_identity, subject_id=subject_id, arguments={"job_id": job_id},
+        )
     run_reader = getattr(store, "get_claw_run", None)
     try:
         run = await run_reader(uid, run_id) if callable(run_reader) else None
@@ -1060,10 +1095,19 @@ async def _resume_pc_files(
     gateway = {"version": 1, "source": "mcp", "token_id": token_id,
         "request_id": "mcp_" + uuid.uuid4().hex, "tool_id": tool_id,
         "arguments": {"job_id": job_id}}
+    operation = row.get("job_operation")
+    query = operation.get("search_query") if isinstance(operation, dict) else None
+    if isinstance(query, str) and query and tool_id in {
+        "claw.pc.list_files", "claw.pc.search_files", "claw.pc.search_contents",
+    }:
+        gateway["search_query"] = query
+    elif tool_name == "pc_search" and tool_id == "claw.pc.list_files":
+        # Older immediate searches did not record their filter. A full
+        # directory listing would return entries outside the requested search.
+        return {**unavailable, "code": "pc_job_search_query_unavailable"}
     from .member_grade_access import verified_pc_tool_limits
     grade_limits = await verified_pc_tool_limits(request, uid)
-    gateway["confirm_writes"] = grade_limits.confirm_writes
-    gateway["unbounded_wait"] = grade_limits.engine_first_response_seconds is None
+    _bind_gateway_limits(request, gateway, grade_limits)
     messages = [{"role": "assistant", "content": "External MCP transport request; not user speech."}]
     policy = resolve_model_policy(messages)
     try:
@@ -1091,4 +1135,6 @@ async def _resume_pc_files(
         "completed", "running", "queued", "failed", "unavailable",
     }:
         return unavailable
+    if result["status"] in {"running", "queued"} and result.get("job_id") == job_id:
+        result["resume"] = {"tool": tool_name, "argument": "job_id", "job_id": job_id}
     return result

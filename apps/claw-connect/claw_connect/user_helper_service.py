@@ -1,19 +1,19 @@
 """#7065 (c) stage 2 — the helper process that runs in the logged-in user session.
 
 This is the entry point that actually runs as the interactive user. It opens the
-local named pipe, accepts one request at a time, and hands every request to the
-stage-1 contract in :mod:`claw_connect.user_session_helper`. Nothing about
-validation is re-implemented here: ``parse_request``, ``verify_nonce``,
-``ReplayGuard`` and ``serve_one`` are the stage-1 functions, called unchanged.
+local named pipe and hands authenticated requests to the stage-1 contract in
+:mod:`claw_connect.user_session_helper`. Nothing about validation is re-implemented
+here: ``parse_request``, ``verify_nonce``, ``ReplayGuard`` and ``serve_one`` are the
+stage-1 functions, called unchanged.
 
 Three facts shape this module:
 
-* **One request, one process — for commands.** A command request never reuses
-  a child and never runs beside another command: ``serve_one`` enforces the
-  process rule and one lock keeps commands serial. Since #7065 stage 3 each
-  connection is served on its own thread, because a session operation
-  (``shell=session``) is a short question to a program the helper already keeps
-  and must be answered while a long command is still running.
+* **One request, one process — for commands.** A command request never reuses a
+  child. Authenticated attachments admit each dispatch separately and run their
+  Job Objects side by side; the legacy non-attached path keeps its command lock.
+  Since #7065 stage 3 each connection is served on its own thread, because a
+  session operation (``shell=session``) is a short question to a program the
+  helper already keeps and must be answered while a long command is still running.
 
 * **The pipe is local and narrow.** ``\\\\.\\pipe\\padiem-user-helper-<device_id>``
   with an explicit DACL: SYSTEM and the one user this helper runs as. There is no
@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import base64
 import ctypes
+import hashlib
 import json
 import logging
 import os
@@ -43,7 +44,9 @@ import subprocess
 import sys
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Callable, Protocol
 
 from .user_session_helper import (
@@ -66,6 +69,8 @@ from .user_session_helper import (
     verify_nonce,
     working_directory,
 )
+from .user_command_admission import UserCommandAdmission
+from .user_command_attachment import CommandAttachments
 from .user_session_manager import SessionManager, _job_for
 from .user_helper_peer import (
     PEER_IDENTITY_UNAVAILABLE,
@@ -544,10 +549,46 @@ def _heartbeat_frames(writer: _FrameWriter, request_id: str, stop: threading.Eve
             return
 
 
+@contextmanager
+def _command_turn(connection: Connection, request_id: str, lock: Any):
+    """Take this helper's one legacy command turn; say "queued" while waiting for it.
+
+    The SYSTEM client ends a connection that goes quiet (a frame window and a
+    first-frame window), and a command that waits behind another one is quiet.
+    Until it gets its turn, it sends a ``running`` frame marked ``queued`` right
+    away and again every heartbeat. A client that does not know the mark treats the
+    frame as a heartbeat. Nothing here limits how long the turn takes. It yields
+    False when the client went away first, and then the lock is not held.
+    """
+    acquire = getattr(lock, "acquire", None)
+    if not callable(acquire):
+        with lock:
+            yield True
+        return
+    held = bool(acquire(blocking=False))
+    if not held:
+        writer = _FrameWriter(connection)
+        queued = 0
+        while not _peer_closed(connection):
+            queued += 1
+            if not writer.send({"request_id": request_id, "status": "running",
+                                "queued": True, "heartbeat": queued}):
+                break
+            held = bool(acquire(timeout=HEARTBEAT_SECONDS))
+            if held:
+                break
+    try:
+        yield held
+    finally:
+        if held:
+            lock.release()
+
+
 def handle_connection(connection: Connection, *, secret: bytes,
                       guard: ReplayGuard, runner: Runner = run_process,
                       sessions: SessionManager | None = None,
                       command_lock: Any = None,
+                      attachments: CommandAttachments | None = None,
                       peer_verifier: Callable[[Connection], str | None] | None = None) -> str:
     """Serve exactly one request on one connection and close it.
 
@@ -556,10 +597,11 @@ def handle_connection(connection: Connection, *, secret: bytes,
     produces a refusal reply and no process.
 
     ``sessions`` answers ``shell=session`` requests; without one they are
-    refused. ``command_lock`` is what keeps command requests serial now that
-    connections have their own threads: a command waits for it, a session
-    operation never does. ``peer_verifier`` is a code-only test seam; the
-    default always uses the connected Windows client's token identity.
+    refused. ``command_lock`` keeps legacy command requests serial now that
+    connections have their own threads; authenticated attachments use their
+    per-dispatch admission instead, and a session operation never waits for either.
+    ``peer_verifier`` is a code-only test seam; the default always uses the
+    connected Windows client's token identity.
     """
     request_id = ""
     try:
@@ -596,13 +638,21 @@ def handle_connection(connection: Connection, *, secret: bytes,
             return "refused"
         payload = read_frame(reader, header=header)
         request_id = str(payload.get("request_id", ""))
+        has_control = attachments is not None and "job_control" in payload
+        control = payload.pop("job_control") if has_control else None
         request = parse_request(payload)
         if not verify_nonce(secret, request):
             reply = error_reply(request.request_id, USER_HELPER_REFUSED,
                                 detail="the request nonce did not verify")
             connection.write_all(encode_frame(reply.to_frame()))
             return "refused"
-        if not guard.accept(request.request_id):
+        if has_control:
+            return attachments.serve(connection, request, control, secret=secret, guard=guard,
+                                     run=_serve_streaming, command_lock=command_lock,
+                                     encode=encode_frame, heartbeat=HEARTBEAT_SECONDS)
+        accepted = (guard.accept(request.request_id) if attachments is None
+                    else attachments.accept_legacy(request.request_id, guard))
+        if not accepted:
             reply = error_reply(request.request_id, USER_HELPER_REFUSED,
                                 detail="this request id was already served")
             connection.write_all(encode_frame(reply.to_frame()))
@@ -610,8 +660,8 @@ def handle_connection(connection: Connection, *, secret: bytes,
         if request.shell == SHELL_SESSION:
             return _serve_session(connection, request, sessions)
         if command_lock is not None:
-            with command_lock:
-                if _peer_closed(connection):
+            with _command_turn(connection, request.request_id, command_lock) as turn:
+                if not turn or _peer_closed(connection):
                     # The client gave up while this command waited its turn.
                     # A command nobody is waiting for is not started at all.
                     return "refused"
@@ -727,17 +777,17 @@ def _kill_process_tree(process: subprocess.Popen) -> None:
         pass
 
 
-def _serve_streaming(connection: Connection, request) -> str:
+def _serve_streaming(connection: Connection | None, request, *, attachment=None,
+                     on_started: Callable[[], None] | None = None) -> str:
     """#7107: run one stage-2 command, stream its output, and never time it out.
 
-    The connection is the owner's handle on the work. While it is alive the
-    helper sends ``started``, a heartbeat every five seconds, and one frame per
-    output chunk. If the owner stops the dispatch the SYSTEM client is killed,
-    this helper sees the broken pipe, and the user child is ended too; the same
-    broken pipe is why a mid-frame client can no longer leave an orphan here.
+    Legacy commands use the connection as their lifetime. An authenticated
+    attachment keeps the output and child independently of its pipe readers.
+    Its stop event ends the same Windows job that started with the child.
     """
     request_id = request.request_id
-    writer = _FrameWriter(connection)
+    writer = attachment or _FrameWriter(connection)
+    stop_child = attachment.stop if attachment is not None else writer.gone
     writer.send({"request_id": request_id, "status": "started"})
     started = time.monotonic()
     try:
@@ -774,20 +824,22 @@ def _serve_streaming(connection: Connection, request) -> str:
         threading.Thread(target=pump, args=(name, stream), daemon=True).start()
 
     stop = threading.Event()
-    pulses = threading.Thread(
-        target=_heartbeat_frames, args=(writer, request_id, stop), daemon=True,
-    )
-    pulses.start()
+    pulses = None
+    if attachment is None:
+        pulses = threading.Thread(
+            target=_heartbeat_frames, args=(writer, request_id, stop), daemon=True,
+        )
+        pulses.start()
     pending = 2
     stdout_bytes = stderr_bytes = 0
     cancelled = False
     try:
+        if on_started is not None:
+            on_started()
         while True:
-            if not cancelled and writer.gone.is_set():
-                # The owner stopped the dispatch or the executor restarted. The
-                # heartbeat write is the reliable death signal: a killed client
-                # closes the pipe and the next 5s write fails. The child belongs
-                # to this helper, so end it instead of leaving an orphan.
+            if not cancelled and stop_child.is_set():
+                # An explicit stop controls a reattachable job. A legacy job
+                # uses a failed heartbeat write as its disconnect signal.
                 cancelled = True
                 _kill_process_tree(process)
             try:
@@ -811,8 +863,9 @@ def _serve_streaming(connection: Connection, request) -> str:
             })
         exit_code = process.wait()
     finally:
-        stop.set()
-        pulses.join(timeout=1)
+        if pulses is not None:
+            stop.set()
+            pulses.join(timeout=1)
         if process.poll() is None:
             _kill_process_tree(process)
         job = getattr(process, "_padiem_job", None)
@@ -832,6 +885,15 @@ def _serve_streaming(connection: Connection, request) -> str:
     return "served" if writer.send(final) and not cancelled else "refused"
 
 
+def _production_admission(device_id: str):
+    program_data = os.environ.get("ProgramData")
+    if os.name != "nt" or not program_data:
+        return None
+    directory = (Path(program_data) / "Padiem" / "user-helper-jobs"
+                 / hashlib.sha256(device_id.encode("utf-8")).hexdigest())
+    return UserCommandAdmission(directory, owner=device_id)
+
+
 def serve_pipe(*, device_id: str, secret: bytes, listener: Listener | None = None,
                runner: Runner = run_process, max_requests: int | None = None,
                should_stop: Callable[[], bool] | None = None,
@@ -847,10 +909,11 @@ def serve_pipe(*, device_id: str, secret: bytes, listener: Listener | None = Non
     can be injected only by Python callers, never by the shipped entry point.
 
     #7065 stage 3: each accepted connection is served on its own thread (up to
-    ``MAX_CONNECTION_THREADS``), commands stay serial behind one lock, and the
-    loop owns the session manager for this run: when the loop ends, every
-    session it kept is ended with it. The returned counts cover every
-    connection the loop accepted — it waits for the ones still being served.
+    ``MAX_CONNECTION_THREADS``). Attached commands use per-dispatch admission and
+    run independently; legacy commands keep the existing lock. The loop owns the
+    session manager for this run: when the loop ends, every session it kept is
+    ended with it. The returned counts cover every connection the loop accepted —
+    it waits for the ones still being served.
     """
     if not isinstance(secret, (bytes, bytearray)) or not secret:
         raise UserHelperError(USER_HELPER_REFUSED, "the helper has no deployment secret")
@@ -859,6 +922,8 @@ def serve_pipe(*, device_id: str, secret: bytes, listener: Listener | None = Non
     own_sessions = sessions is None
     session_manager = sessions if sessions is not None else SessionManager()
     guard = ReplayGuard()
+    admission = _production_admission(device_id) if listener is None else None
+    attachments = CommandAttachments(admission=admission)
     stats = ServeStats()
     command_lock = threading.Lock()
     slots = threading.BoundedSemaphore(MAX_CONNECTION_THREADS)
@@ -870,7 +935,7 @@ def serve_pipe(*, device_id: str, secret: bytes, listener: Listener | None = Non
         try:
             outcome = handle_connection(
                 connection, secret=bytes(secret), guard=guard, runner=runner,
-                sessions=session_manager, command_lock=command_lock,
+                sessions=session_manager, command_lock=command_lock, attachments=attachments,
                 peer_verifier=peer_verifier)
         except Exception:  # noqa: BLE001 - one broken connection must not end the helper
             outcome = "refused"
@@ -891,7 +956,8 @@ def serve_pipe(*, device_id: str, secret: bytes, listener: Listener | None = Non
                 # No accept after the idle decision; existing workers and live
                 # interactive sessions must be allowed to finish first.
                 if (update_requested is not None and update_requested()
-                        and in_flight[0] == 0 and not session_manager.has_live_sessions()):
+                        and in_flight[0] == 0 and not session_manager.has_live_sessions()
+                        and not attachments.awaiting_delivery()):
                     break
                 begun = stats.served + stats.refused + in_flight[0]
             if max_requests is not None and begun >= max_requests:
@@ -918,6 +984,7 @@ def serve_pipe(*, device_id: str, secret: bytes, listener: Listener | None = Non
     finally:
         for worker in workers:
             worker.join()
+        attachments.close()
         if own_sessions:
             session_manager.shutdown()
         if own_listener:

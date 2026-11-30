@@ -119,6 +119,33 @@ def test_signed_open_status_read_and_result_roundtrip(lane, product):
     assert read.status_code == 200 and len(state.history_store.rows) == 2
 
 
+@pytest.mark.parametrize("selected", [fixtures.DEVICE, None], ids=["token-device", "unpinned"])
+def test_browser_callback_uses_the_shared_owner_ref_command_resolution(lane, selected):
+    client, state = lane
+    row = fixtures._mapping()[0]
+    row["account_ref"] = fixtures.OWNER
+    client.app.state.oracle_mesh_return_source = mesh.build_oracle_mesh_return_source(
+        [row], fixtures.CHANNEL_SECRET, mesh.EXECUTION_MODE_MESH,
+    )
+    response = signed(client, dispatch(device_id=selected))
+    assert response.status_code == 200, response.text
+    dispatched = next(iter(state.history_store.rows.values()))
+    assert dispatched["device_id"] == fixtures.DEVICE
+
+
+def test_browser_callback_names_a_missing_command_grant_before_any_row(lane):
+    client, state = lane
+    row = fixtures._mapping()[0]
+    row["account_ref"] = "usr_" + "f" * 32
+    client.app.state.oracle_mesh_return_source = mesh.build_oracle_mesh_return_source(
+        [row], fixtures.CHANNEL_SECRET, mesh.EXECUTION_MODE_MESH,
+    )
+    response = signed(client, dispatch())
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "oracle_mesh_command_unverified"
+    assert not state.history_store.rows
+
+
 def test_context_is_device_only_and_does_not_resolve_file_roots(lane, monkeypatch):
     client, _ = lane
     async def forbidden(*_, **__):
@@ -241,6 +268,74 @@ def test_screenshot_projection_owner_fetch_and_mcp_device_pin(lane):
             dispatch_id=query["dispatch_id"], device_id="other-device"))
     state.history_store.originals[query["dispatch_id"]] += b"tamper"
     assert signed(client, query).status_code == 503
+
+
+def test_deferred_screenshot_reads_verified_image_and_context_through_job_receipt(lane, monkeypatch):
+    from app.mcp_gateway_shell import execute_pc_shell_read
+
+    client, state = lane
+    store = state.history_store
+    opened = signed(client, dispatch("browser_screenshot"))
+    job_id = opened.json()["dispatch"]["dispatch_id"]
+    identity = {"user_id": fixtures.OWNER, "token_id": "test-owner-token", "device_id": fixtures.DEVICE}
+
+    async def receipt_tool(*, identity: dict, job_id: str):
+        if identity["token_id"] == "test-owner-token" and job_id in store.rows:
+            return "pc_browser_screenshot"
+        return None
+
+    saved = []
+    monkeypatch.setattr(store, "get_pc_output_dispatch_for_owner", store.get_oracle_mesh_dispatch_for_owner)
+    state.mcp_gateway_store = SimpleNamespace(job_receipt_tool=receipt_tool)
+    store.full_context_bucket = SimpleNamespace(put=lambda key, value, **kw: saved.append(json.loads(value)))
+
+    def read(token):
+        return asyncio.run(execute_pc_shell_read(SimpleNamespace(app=SimpleNamespace(state=state)),
+            identity={**identity, "token_id": token}, subject_id=fixtures.SUBJECT, arguments={"job_id": job_id}))
+
+    assert read("other-token")["status"] == "denied"
+    pending = read(identity["token_id"])
+    assert pending["status"] == "queued" and pending["job_id"] == job_id
+    png = b"\x89PNG\r\n\x1a\nfixture-image"
+    encoded = base64.b64encode(png).decode()
+    finish(state, opened, {"state": "captured", "url": "https://example.com/", "title": "Example",
+                           "path": "fixture-private-path", "capture": {"mime_type": "image/png", "data": encoded,
+                           "bytes": len(png), "sha256": hashlib.sha256(png).hexdigest()}})
+    result = read(identity["token_id"])
+    assert result["status"] == "completed" and result["job_id"] == job_id
+    assert result.pop("_browser_image") == {"type": "image", "mimeType": "image/png", "data": encoded}
+    assert encoded not in json.dumps(result) and "fixture-private-path" not in json.dumps(result)
+    assert result["browser_context_saved"] and saved[-1]["url"] == "https://example.com/"
+    assert len(store.rows) == 1
+    store.originals[job_id] += b"corrupt"
+    assert read(identity["token_id"])["code"] == "pc_browser_result_unavailable"
+    store.rows[job_id]["tool_request_ref"] = None
+    assert read(identity["token_id"])["code"] == "pc_browser_result_unavailable"
+
+
+def test_deferred_act_checks_original_action_and_preserves_conversation_question(lane):
+    from app.mcp_browser_job import read_browser_job
+
+    client, state = lane
+    opened = signed(client, dispatch("browser_act", arguments={"action": "click", "name": "Continue"},
+                                     mcp_job_result=True))
+    job_id = opened.json()["dispatch"]["dispatch_id"]
+    row = state.history_store.rows[job_id]
+    identity = {"user_id": fixtures.OWNER, "token_id": "test-owner-token", "device_id": fixtures.DEVICE}
+
+    def read(private):
+        return asyncio.run(read_browser_job(SimpleNamespace(app=SimpleNamespace(state=state)),
+            identity=identity, dispatch=row, private=private))
+
+    finish(state, opened, {"state": "acted", "verified": True, "action": "type", "observation": {
+        "url": "https://example.com/"}, "url": "https://example.com/", "title": "Example"})
+    assert read(row)["code"] == "pc_browser_result_unavailable"
+    finish(state, opened, {"state": "needs_confirmation", "question": "이 동작을 진행할까요?"})
+    assert read(row)["confirmation_kind"] == "conversation"
+    assert read(row)["status"] == "confirmation_required"
+    assert read({**row, "tool_request_ref": "broken"})["code"] == "pc_browser_result_unavailable"
+    row["tool_request_ref"] = None
+    assert read({**row, "_mcp_start_tool": "pc_browser_act"})["code"] == "pc_browser_result_unavailable"
 
 
 def test_malformed_builder_inputs_are_bounded_refusals():

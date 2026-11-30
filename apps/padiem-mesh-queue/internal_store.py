@@ -50,6 +50,7 @@ MOMENT_ARGUMENTS = frozenset({"now", "issued_at", "received_at"})
 DISPATCH_METHODS = frozenset({
     "get_pc_output_dispatch_for_owner",
     "list_recent_pc_command_dispatches",
+    "page_recent_pc_command_dispatches",
     "claim_oracle_mesh_dispatch",
     "cancel_oracle_mesh_dispatches_for_run",
     "consume_oracle_mesh_dispatch",
@@ -70,6 +71,9 @@ DISPATCH_METHODS = frozenset({
     "get_oracle_mesh_run_command",
     "get_oracle_mesh_run_open_state",
     "oracle_mesh_lane_status",
+    # One owner's command line on one PC, for the job status the owner reads. SELECT only.
+    "oracle_mesh_device_line",
+    "oracle_mesh_run_line",
 })
 
 #: The whole pairing directory, so every browser path reads one authority (#5573).

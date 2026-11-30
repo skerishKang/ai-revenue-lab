@@ -15,6 +15,7 @@ The helpers are local on purpose: test modules must not import other tests.
 from __future__ import annotations
 
 import ast
+import asyncio
 import hashlib
 import hmac
 import json
@@ -76,13 +77,29 @@ def test_content_search_and_chunk_claims_are_accepted():
     )
     assert error is None and parsed == contents
 
-    # The chunk reader is its own step with no named op: the Engine derives
-    # an empty ops list for it, and an empty ceiling is a subset of anything.
-    chunk = _claim(admitted="files_chunk", requested="files", ops=[])
-    parsed, error = routes._engine_pc_scope_claim(
-        _request_for(chunk), b'{"mode":"context"}', product="chat",
-    )
-    assert error is None and parsed == chunk
+    for ops in ([], ["read_chunk"]):
+        # An older scope claim with no ops still parses. Only the named
+        # operation can authorize a range dispatch.
+        chunk = _claim(admitted="files_chunk", requested="files", ops=ops)
+        parsed, error = routes._engine_pc_scope_claim(
+            _request_for(chunk), b'{"mode":"context"}', product="chat",
+        )
+        assert error is None and parsed == chunk
+
+
+@pytest.mark.parametrize("scope, ops", [("files_chunk", []), ("files", ["read"])])
+def test_missing_range_operation_is_denied_before_dispatch(monkeypatch, scope, ops):
+    from _support.pc_read_dispatch import _SignedRequest, _base_payload, _state
+
+    state = _state(monkeypatch)
+    payload = _base_payload(op="read_chunk", path="sample.md", offset=3500, length=20000)
+    claim = _claim(admitted=scope, ops=ops)
+    response = asyncio.run(routes.oracle_mesh_engine_chat_files_call(
+        _SignedRequest(state, payload, scope=claim),
+    ))
+    assert response.status_code == 403
+    assert json.loads(response.body)["error"]["code"] == "pc_scope_denied"
+    assert not state.history_store.rows
 
 
 def test_an_unknown_scope_name_is_still_refused():
@@ -110,15 +127,12 @@ def test_ops_outside_the_scope_ceiling_are_refused():
             _request_for(over), b'{"mode":"context"}', product="chat",
         )
         assert error is not None and error.status_code == 422, ops
-    # the chunk scope names no op at all — "read" is not its op
-    chunk_over = _claim(admitted="files_chunk", requested="files", ops=["read"])
-    _, error = routes._engine_pc_scope_claim(
-        _request_for(chunk_over), b'{"mode":"context"}', product="chat",
-    )
-    assert error is not None and error.status_code == 422
-    # an empty ops list is a subset of every ceiling by contract (the Engine
-    # derives [] for the chunk-only scope), so a chunk claim verifies on a
-    # files_list request too — the dispatch below refuses the unnamed op.
+    for requested, op in (("files", "read"), ("files", "write"), ("files_list", "read_chunk")):
+        chunk_over = _claim(admitted="files_chunk", requested=requested, ops=[op])
+        _, error = routes._engine_pc_scope_claim(
+            _request_for(chunk_over), b'{"mode":"context"}', product="chat",
+        )
+        assert error is not None and error.status_code == 422
 
 
 def test_every_verifier_scope_has_a_pinnable_notice_label():
@@ -135,7 +149,6 @@ def test_every_verifier_scope_has_a_pinnable_notice_label():
 
 
 def test_recursive_claim_pins_on_the_real_store():
-    import asyncio
     import sqlite3
     from app.d1_sqlite import SqliteD1
     from app.history import D1HistoryStore

@@ -69,7 +69,9 @@ def _run_client_raw(*, request_id: str, shell: str, command: str,
                     secret_file: Path, timeout_seconds: int = 30,
                     task_arguments: str | None = None, task_path: str = "\\",
                     task_name: str = "",
-                    registered_task: bool = False) -> tuple[str, float, subprocess.CompletedProcess]:
+                    registered_task: bool = False, job_action=None,
+                    job_receipt="", cancel_on_attach=False,
+                    client_timeout=90) -> tuple[str, float, subprocess.CompletedProcess]:
     """Send one request with the shipped PowerShell client, return raw output."""
     # #7564: the client reads the secret only from the installer's folder under
     # ProgramData. This harness points ProgramData at the test's own tmp_path
@@ -92,6 +94,7 @@ def _run_client_raw(*, request_id: str, shell: str, command: str,
         request_id=request_id, shell=shell, command=command,
         cwd=None, timeout_seconds=timeout_seconds, distro=None,
         task_arguments=task_arguments, task_path=task_path, task_name=task_name,
+        job_action=job_action, job_scope="1" * 64, job_receipt=job_receipt,
     )
     # #7564: the client's pipe-server identity check needs SeTcbPrivilege to read
     # the console session's user, which a test process does not hold, so the
@@ -103,6 +106,8 @@ def _run_client_raw(*, request_id: str, shell: str, command: str,
              + "function __PadiemConsoleIdentity(){ return @(0,'S-1-5-TEST-STUB') }"
              + newline
              + "function __PadiemPipeServerOk($c,$s,$u){ return $true }")
+    if cancel_on_attach:
+        stubs += newline + "function CancelCheck(){ return ($jobAction -eq 'attach') }"
     script = script.replace(newline + "try {", stubs + newline + "try {", 1)
     # The staged body outgrew the -EncodedCommand command line; production
     # delivers it as a file, and so does this harness.
@@ -112,7 +117,7 @@ def _run_client_raw(*, request_id: str, shell: str, command: str,
     completed = subprocess.run(
         ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy",
          "Bypass", "-File", str(client_path)],
-        capture_output=True, timeout=90, check=False,
+        capture_output=True, timeout=client_timeout, check=False,
         env={**os.environ, "PROGRAMDATA": str(secret_file.parent)},
     )
     elapsed = time.monotonic() - started
@@ -425,6 +430,124 @@ def test_a_dead_client_stops_the_user_child_and_frees_the_helper(tmp_path):
     assert not failures, failures
 
 
+@pytest.mark.parametrize("cut, stop", [("started", False), ("stdout", False), ("stdout", True)])
+def test_real_client_reattaches_with_the_same_id_after_pipe_loss(tmp_path, cut, stop, monkeypatch):
+    secret = tmp_path / "user-helper.secret"
+    secret.write_bytes(SECRET)
+    device = "dev_" + uuid.uuid4().hex
+    request_id = "req_" + uuid.uuid4().hex
+    counter = tmp_path / "runs.txt"
+    wait_ms = 12000 if stop else 1500
+    # Only the old connection-wide backstop is crossed. The new peer still
+    # supplies live frames and returns the child's actual result.
+    monkeypatch.setenv("PADIEM_MESH_USER_HELPER_REPLY_SECONDS", "1")
+    cmd = (f"[IO.File]::AppendAllText('{str(counter).replace(chr(39), chr(39)*2)}','x'); "
+           f"[Console]::WriteLine('first'); Start-Sleep -Milliseconds {wait_ms}; "
+           "[Console]::WriteLine('last'); [Console]::Error.WriteLine('err'); cmd /c exit 23")
+    calls = []
+    listener = service.WindowsPipeListener(device)
+    jobs = service.CommandAttachments()
+    guard = helper.ReplayGuard()
+    lock = threading.Lock()
+    threads = []
+
+    def accept_requests():
+        # start, attach, optional stop and repeat attach, delivery receipt
+        for index in range(5 if stop else 3):
+            conn = listener.accept(1)
+            if index == 0:
+                write = conn.write_all
+
+                def drop(raw):
+                    frame = json.loads(raw[4:])
+                    if frame["status"] == cut:
+                        if cut == "stdout":
+                            write(raw)
+                        conn_to_drop.close()
+                        raise BrokenPipeError
+                    write(raw)
+
+                conn_to_drop = conn
+                conn.write_all = drop
+
+            def serve(connection):
+                try:
+                    service.handle_connection(connection, secret=SECRET, guard=guard,
+                                              command_lock=lock, attachments=jobs,
+                                              peer_verifier=lambda _: None)
+                except BrokenPipeError:
+                    pass
+
+            calls.append(index)
+            worker = threading.Thread(target=serve, args=(conn,), daemon=True)
+            threads.append(worker)
+            worker.start()
+
+    server = threading.Thread(target=accept_requests, daemon=True)
+    server.start()
+    try:
+        def run(action, receipt=""):
+            text, _, _ = _run_client_raw(request_id=request_id, shell="powershell", command=cmd,
+                                         secret_file=secret, task_arguments=_task_args(secret, device),
+                                         job_action=action, job_receipt=receipt,
+                                         cancel_on_attach=stop and action == "start", client_timeout=20)
+            return json.loads(text)
+
+        result = run("start")
+        if stop:
+            assert result["status"] == "cancelled", result
+            assert base64.b64decode(result["stdout_b64"]).splitlines() == [b"first"]
+            assert run("attach") == result
+        else:
+            assert (result["status"], result["exit_code"]) == ("ok", 23), result
+            assert base64.b64decode(result["stdout_b64"]).splitlines() == [b"first", b"last"]
+            assert base64.b64decode(result["stderr_b64"]).splitlines() == [b"err"]
+        assert counter.read_text() == "x"
+        assert run("ack", result["job_receipt"])["status"] == "acknowledged"
+        server.join(5)
+        assert not server.is_alive()
+        assert calls == list(range(5 if stop else 3))
+    finally:
+        listener.close()
+        for thread in threads:
+            thread.join(5)
+        cleanup = threading.Thread(target=jobs.close, daemon=True)
+        cleanup.start()
+        cleanup.join(5)
+        assert not cleanup.is_alive(), "the test job did not stop"
+
+
+def test_reattachable_client_falls_back_only_after_an_old_helper_refuses_the_field(tmp_path):
+    secret = tmp_path / "user-helper.secret"
+    secret.write_bytes(SECRET)
+    device = "dev_" + uuid.uuid4().hex
+    counter = tmp_path / "runs.txt"
+    command = f"[IO.File]::AppendAllText('{str(counter).replace(chr(39), chr(39)*2)}','x'); cmd /c exit 23"
+    listener = service.WindowsPipeListener(device)
+    guard = helper.ReplayGuard()
+    statuses = []
+
+    def serve():
+        for _ in range(2):
+            statuses.append(service.handle_connection(listener.accept(1), secret=SECRET, guard=guard,
+                                                      peer_verifier=lambda _: None))
+
+    server = threading.Thread(target=serve, daemon=True)
+    server.start()
+    try:
+        text, _, _ = _run_client_raw(request_id="req_" + uuid.uuid4().hex, shell="powershell",
+                                     command=command, secret_file=secret, task_arguments=_task_args(secret, device),
+                                     job_action="start", client_timeout=20)
+        reply = json.loads(text)
+        assert (reply["status"], reply["exit_code"]) == ("ok", 23)
+        assert counter.read_text() == "x"
+        server.join(5)
+        assert not server.is_alive()
+        assert statuses == ["refused", "served"]
+    finally:
+        listener.close()
+
+
 def _require_system_task_ci() -> None:
     """The explicit local opt-in admits only this test's disposable SYSTEM tasks."""
     explicitly_authorized = os.environ.get("PADIEM_TEST_ALLOW_LOCAL_SYSTEM_TASK") == "1"
@@ -651,3 +774,110 @@ def test_real_registered_task_arguments_drive_the_pipe_name(tmp_path):
     assert not failures, failures
     assert server is not None and not server.is_alive(), "the helper did not finish"
     assert len(stats) == 1 and stats[0].served == 1 and stats[0].refused == 0
+
+
+# ---------------------------------------------------------------------------
+# #9124: a command waiting for the helper's turn is kept alive, not timed out.
+# ---------------------------------------------------------------------------
+def _client_in_thread(tmp_path, name, request_id, command, results):
+    folder = tmp_path / name
+    folder.mkdir()
+    secret_file = folder / "user-helper.secret"
+    secret_file.write_bytes(SECRET + b"\n")
+
+    def _run() -> None:
+        try:
+            text, elapsed, _completed = _run_client_raw(
+                request_id=request_id, shell="powershell", command=command,
+                secret_file=secret_file, client_timeout=70,
+            )
+            results[name] = (text, elapsed)
+        except BaseException as exc:  # noqa: BLE001 - asserted by the caller
+            results[name] = (exc, 0.0)
+
+    thread = threading.Thread(target=_run, daemon=True)
+    thread.start()
+    return thread
+
+
+def _second_command_waits_behind_a_first(tmp_path, monkeypatch, *, hold_seconds, second_env=None,
+                                         second_command="Write-Output 'second-done'"):
+    """Two real clients, one real helper: the second waits for the first one's turn."""
+    marker = tmp_path / "first-has-the-turn"
+    listener = service.WindowsPipeListener(DEVICE)
+    failures: list[BaseException] = []
+
+    def _serve() -> None:
+        try:
+            service.serve_pipe(device_id=DEVICE, secret=SECRET, listener=listener,
+                               max_requests=2, peer_verifier=lambda connection: None)
+        except BaseException as exc:  # noqa: BLE001 - asserted below
+            failures.append(exc)
+
+    server = threading.Thread(target=_serve, daemon=True)
+    server.start()
+    results: dict = {}
+    threads = []
+    try:
+        threads.append(_client_in_thread(
+            tmp_path, "first", "req_" + "e" * 32,
+            f"Set-Content -Path '{marker}' -Value 1; Start-Sleep -Seconds {hold_seconds}; "
+            "Write-Output 'first-done'", results))
+        deadline = time.monotonic() + 30
+        while not marker.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert marker.exists(), "the first command never started"
+        for name, value in (second_env or {}).items():
+            monkeypatch.setenv(name, value)
+        threads.append(_client_in_thread(
+            tmp_path, "second", "req_" + "f" * 32, second_command, results))
+        for thread in threads:
+            thread.join(timeout=80)
+    finally:
+        server.join(timeout=60)
+        listener.close()
+    assert not failures, failures
+    assert all(not thread.is_alive() for thread in threads), "a client never finished"
+    return results
+
+
+def test_a_command_waiting_longer_than_the_frame_window_still_runs(tmp_path, monkeypatch):
+    # The first command holds the helper's turn for 19 s, longer than the client's
+    # 15 s frame window. Without queued frames the second one ended at 15 s with
+    # "user_helper_timeout: frame read deadline expired" and never started.
+    results = _second_command_waits_behind_a_first(tmp_path, monkeypatch, hold_seconds=19)
+    text, elapsed = results["second"]
+    reply = json.loads(text) if isinstance(text, str) else text
+    assert isinstance(reply, dict) and reply["status"] == "ok", text
+    assert "second-done" in _stdout(reply)
+    assert elapsed >= 15, elapsed
+    first = json.loads(results["first"][0])
+    assert first["status"] == "ok" and "first-done" in _stdout(first)
+
+
+def test_the_overall_backstop_starts_when_the_waiting_command_does(tmp_path, monkeypatch):
+    # A 4 s overall backstop for the second client only: it waits about 7 s for its
+    # turn, so the backstop must not count that wait.
+    results = _second_command_waits_behind_a_first(
+        tmp_path, monkeypatch, hold_seconds=9,
+        second_env={"PADIEM_MESH_USER_HELPER_REPLY_SECONDS": "4"},
+    )
+    text, elapsed = results["second"]
+    reply = json.loads(text) if isinstance(text, str) else text
+    assert isinstance(reply, dict) and reply["status"] == "ok", text
+    assert "second-done" in _stdout(reply)
+    assert elapsed >= 5, elapsed
+
+
+def test_the_overall_backstop_still_ends_a_command_that_runs_past_it_after_the_wait(tmp_path, monkeypatch):
+    # The wait is not counted, the run is: a 4 s backstop still ends an 8 s command that
+    # waited about 7 s for its turn. The backstop keeps a helper that accepts and then
+    # neither finishes nor drops from holding the pipe forever.
+    results = _second_command_waits_behind_a_first(
+        tmp_path, monkeypatch, hold_seconds=9,
+        second_env={"PADIEM_MESH_USER_HELPER_REPLY_SECONDS": "4"},
+        second_command="Start-Sleep -Seconds 8; Write-Output 'second-done'",
+    )
+    text, elapsed = results["second"]
+    assert isinstance(text, str) and text.startswith("user_helper_timeout: overall deadline expired"), text
+    assert elapsed >= 9, elapsed

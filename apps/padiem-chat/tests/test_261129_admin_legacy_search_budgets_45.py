@@ -1,15 +1,28 @@
-"""#45: verified-admin legacy multi-root search does not stop at our wall clock
-or limit the number of *serial* Office parser invocations.
+"""#45: a verified admin's legacy multi-root search keeps no wall-clock or serial
+Office-parser cap of ours; a member and an unknown grade keep today's 180 s / 8.
 """
 from __future__ import annotations
 
 import asyncio
+import base64
+import json
+import re
 
 import pytest
 
 from app import oracle_mesh_engine_files as engine
 from app import member_grade_access as grade
+from app.claw_pc_walk import PC_WALK_SLICE_MS
 from padiem_ai_core.pc_tool_limits import ADMIN_LIMITS, MEMBER_LIMITS, limits_for_admin
+
+_WALK_CONFIG = re.compile(
+    r"\$config=\[Text\.Encoding\]::UTF8\.GetString\(\[Convert\]::FromBase64String\('([^']+)'\)\)")
+
+
+def _walk_config(command: str) -> dict:
+    match = _WALK_CONFIG.search(command)
+    assert match is not None, "a walk page carries its own config"
+    return json.loads(base64.b64decode(match.group(1)).decode("utf-8"))
 
 
 def test_grade_table_preserves_member_and_unknown_search_budgets():
@@ -20,14 +33,8 @@ def test_grade_table_preserves_member_and_unknown_search_budgets():
     assert ADMIN_LIMITS.legacy_search_max_office_files is None
 
 
-@pytest.mark.parametrize("admin,clock,office", [
-    (True, "$null", "$null"),
-    (False, "180", "8"),
-    (None, "180", "8"),
-])
-def test_verified_grade_reaches_legacy_multi_root_command(
-    monkeypatch, admin, clock, office,
-):
+@pytest.mark.parametrize("admin", [True, False, None])
+def test_verified_grade_reaches_legacy_multi_root_command(monkeypatch, admin):
     grade._PC_TOOL_LIMITS_CACHE.clear()
 
     async def is_admin(request, user_id):
@@ -64,10 +71,19 @@ def test_verified_grade_reaches_legacy_multi_root_command(
     ))
     assert response.status_code == 200
     command = captured["command"]
-    assert "$timeLimit=" + clock in command
-    assert "$maxOffice=" + office in command
-    assert "if($null -ne $timeLimit -and " in command
-    assert "if($null -ne $maxOffice -and " in command
+    if admin is True:
+        # The admin row has no legacy clock or serial-parser cap: the search is
+        # served as a walk page that ends with next_cursor and continues, so the
+        # slice below bounds a console turn only, never the search itself.
+        assert "$timeLimit=" not in command
+        assert "$maxOffice=" not in command
+        config = _walk_config(command)
+        assert (config["mode"], len(config["roots"]), config["slice_ms"]) == (
+            "name", 2, PC_WALK_SLICE_MS,
+        )
+    else:
+        assert "$timeLimit=180" in command
+        assert "$maxOffice=8" in command
 
 
 def test_legacy_parser_count_and_clock_still_reject_invalid_values():

@@ -38,36 +38,27 @@ def jobs():
 
 
 class B62HeadlessShellContract(unittest.TestCase):
-    def test_all_sixteen_jobs_install_pinned_headless_shell_with_os_deps(self):
-        observed = jobs()
-        self.assertEqual(set(observed), EXPECTED_JOBS)
-        deps = "uv run playwright install-deps chromium"
-        browser = "uv run playwright install --only-shell chromium"
-        mirror = "run: bash ../../.github/scripts/b62_playwright_apt_mirror_3989.sh"
-        cache_key = "key: b62-playwright-headless-shell-1.55.0-"
-        for name, job in observed.items():
-            with self.subTest(job=name):
-                self.assertEqual(job.count("name: Install Chromium system libraries"), 1)
-                self.assertEqual(job.count("name: Install Chromium browser"), 1)
-                self.assertEqual(job.count(deps), 1)
-                self.assertEqual(job.count(browser), 1)
-                self.assertEqual(job.count(mirror), 1)
-                self.assertEqual(job.count(cache_key), 1)
-                self.assertIn("uv pip install 'playwright==1.55.0'", job)
-                self.assertIn("path: ~/.cache/ms-playwright", job)
-                self.assertIn("id: playwright-browser-cache", job)
-                # Browser QA runs on the pinned hosted image after the CI split.
-                self.assertIn("runs-on: ubuntu-24.04\n", job)
-                browser_if = "if: runner.environment != 'self-hosted' && steps.playwright-browser-cache.outputs.cache-hit != 'true'"
-                self.assertTrue(browser_if in job or "if: steps.playwright-browser-cache.outputs.cache-hit != 'true'" in job)
-                self.assertNotIn("install --with-deps chromium", job)
-                self.assertNotIn("b62-playwright-1.55.0-", job)
-                self.assertNotIn("install chromium --only-shell", job)
-                self.assertIn("actions/cache@v4", job)
-                self.assertIn("actions/upload-artifact@v4", job)
-        workflow = WORKFLOW.read_text(encoding="utf-8")
-        self.assertEqual(workflow.count(deps), 17)
-        self.assertEqual(workflow.count(browser), 17)
+    def test_five_group_jobs_install_pinned_headless_shell_with_os_deps(self):
+        import json
+        grouped=jobs()
+        original=json.loads((ROOT/".github/ci/b62_browser_qa_paths.json").read_text(encoding="utf-8"))["jobs"]
+        self.assertEqual(set(original),EXPECTED_JOBS)
+        self.assertEqual(len(grouped),5)
+        member_names=[]
+        for name,source in grouped.items():
+            with self.subTest(name=name):
+                self.assertIn("runs-on: ubuntu-24.04",source)
+                for marker in ("Install Chromium system libraries","Install Chromium browser","Cache pinned Playwright Chromium","Select Ubuntu archive for Playwright OS dependencies"):
+                    self.assertEqual(source.count("name: "+marker),1)
+                self.assertIn("uv run playwright install-deps chromium",source)
+                self.assertIn("INFRA_DEP_INSTALL_100",source)
+                self.assertIn("uv run playwright install --only-shell chromium",source)
+                self.assertIn("actions/upload-artifact@v4",source)
+                member_names.extend(re.findall(r"Record scenario: ([a-z-]+)",source))
+        self.assertEqual(set(member_names),EXPECTED_JOBS)
+        self.assertEqual(len(member_names),17)
+        self.assertEqual(WORKFLOW.read_text(encoding="utf-8").count("uv run playwright install-deps chromium"),5)
+        self.assertEqual(WORKFLOW.read_text(encoding="utf-8").count("uv run playwright install --only-shell chromium"),5)
 
     def test_all_chromium_call_sites_launch_only_default_headless_shell(self):
         inspected = []
@@ -112,15 +103,12 @@ class B62HeadlessShellContract(unittest.TestCase):
         self.assertLess(mirror, gate.index("apt-get update"))
 
     def test_plan_guard_pins_this_install_scope_contract(self):
-        plan = PLAN.read_text(encoding="utf-8")
-        workflow = WORKFLOW.read_text(encoding="utf-8")
-        self.assertIn('".github/tests/test_3989_b62_headless_shell_install.py"', plan)
-        self.assertIn(
-            "python -m unittest discover -s .github/tests -p test_3989_b62_headless_shell_install.py -v",
-            workflow,
-        )
-        self.assertIn("  browser-qa:\n    needs: plan", workflow)
-        self.assertIn("  conversation-export-browser-qa:\n    needs: plan", workflow)
+        plan=PLAN.read_text(encoding="utf-8")
+        workflow=WORKFLOW.read_text(encoding="utf-8")
+        self.assertIn('".github/tests/test_3989_b62_headless_shell_install.py"',plan)
+        self.assertIn("python -m unittest discover -s .github/tests -p test_3989_b62_headless_shell_install.py -v",workflow)
+        for group in ("qa-shell-visual","qa-session-conversation","qa-project-workspace","qa-content-tools","qa-a11y-contract"):
+            self.assertIn("  "+group+":",workflow)
 
 
 if __name__ == "__main__":

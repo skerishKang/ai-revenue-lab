@@ -20,6 +20,7 @@ import unicodedata
 
 from app.domain.models import InputSegment
 from app.pipeline.errors import SegmentationError
+from app.tier_limits import MEMBER_LIMITS
 
 _SEGMENT_ID_PREFIX = "s"
 _SEGMENT_ID_WIDTH = 3
@@ -28,7 +29,7 @@ _SEGMENT_ID_WIDTH = 3
 # segmented by the same deterministic sentence-boundary scanner; the target only
 # controls grouping granularity and does not affect determinism.
 DEFAULT_TARGET_CHARS = 480
-MAX_SEGMENTS = 32
+MAX_SEGMENTS = MEMBER_LIMITS.max_segments
 
 _SENTENCE_TERMINATORS = frozenset(".!?。！？")
 _WHITESPACE_RUN = " \t"
@@ -159,6 +160,7 @@ def segment_text(
     text: str,
     *,
     target_chars: int = DEFAULT_TARGET_CHARS,
+    max_segments: int | None = MAX_SEGMENTS,
 ) -> list[InputSegment]:
     """Segment text into stable, non-overlapping, gap-free segments.
 
@@ -209,10 +211,10 @@ def segment_text(
     if not segments:
         raise SegmentationError("segmentation produced no segments")
 
-    if len(segments) > MAX_SEGMENTS:
+    if max_segments is not None and len(segments) > max_segments:
         raise SegmentationError(
             f"segmentation produced {len(segments)} segments; "
-            f"maximum is {MAX_SEGMENTS}"
+            f"maximum is {max_segments}"
         )
 
     verify_segments(normalized, segments)

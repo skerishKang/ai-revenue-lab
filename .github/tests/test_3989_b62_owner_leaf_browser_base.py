@@ -14,7 +14,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github/workflows/b62-browser-qa-unified.yml"
 PLANNER = ROOT / ".github/scripts/b62_browser_qa_path_plan.py"
-LEAF_EXCEPTION = "if: ${{ needs.plan.outputs.glass_visual_tail_required != 'false' }}"
+LEAF_EXCEPTION = "needs.plan.outputs.glass_visual_tail_required != 'false'"
 UNRELATED_STEPS = (
     "Sidebar and home IA browser QA",
     "Provider-neutral mode presentation browser QA",
@@ -38,13 +38,13 @@ spec.loader.exec_module(planner)
 
 def _job_steps() -> dict[str, str]:
     workflow = WORKFLOW.read_text(encoding="utf-8")
-    section = workflow.split("\n  browser-qa:\n", 1)[1].split(
-        "\n  conversation-delete-browser-qa:\n", 1
+    section = workflow.split("\n  qa-shell-visual:\n", 1)[1].split(
+        "\n  qa-session-conversation:\n", 1
     )[0]
-    blocks = re.split(r"(?=^      - name: )", section, flags=re.MULTILINE)
+    blocks = re.split(r"(?=^    - name: )", section, flags=re.MULTILINE)
     result = {}
     for block in blocks:
-        match = re.match(r"^      - name: ([^\n]+)", block)
+        match = re.match(r"^    - name: ([^\n]+)", block)
         if match:
             result[match.group(1)] = block
     return result
@@ -59,7 +59,7 @@ class B62OwnerLeafBrowserBaseTests(unittest.TestCase):
             with self.subTest(step=step):
                 self.assertIn(step, steps)
                 self.assertEqual(steps[step].count(LEAF_EXCEPTION), 1)
-                self.assertIn("\n        run:", steps[step])
+                self.assertIn("run:", steps[step])
         # The six unrelated shared steps are the only ones with this precise
         # positive full-test selector, except the separately guarded Glass tail.
         all_names = set(UNRELATED_STEPS) | {
@@ -76,12 +76,12 @@ class B62OwnerLeafBrowserBaseTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertIn(name, steps)
                 self.assertNotIn(LEAF_EXCEPTION, steps[name])
-                self.assertNotIn("\n        if:", steps[name] if name not in ("Print QA report", "Upload browser evidence") else "")
+                self.assertIn("needs.plan.outputs.browser_qa == 'true'", steps[name])
         self.assertIn("B62_QA_VISUAL_SCOPE:", steps["Desktop and mobile browser QA"])
         self.assertIn("b62_browser_visual_qa.py", steps["Desktop and mobile browser QA"])
         self.assertIn("b62_interaction_polish_browser_qa.py", steps[
             "Composer and response interaction polish browser QA"])
-        self.assertIn("if: always()", steps["Upload browser evidence"])
+        self.assertIn("always()", steps["Upload browser evidence"])
 
     def test_only_modified_proven_leaf_modules_receive_shortcut(self):
         paths = planner.GLASS_TAIL_UNCHANGED_LEAVES
@@ -116,10 +116,10 @@ class B62OwnerLeafBrowserBaseTests(unittest.TestCase):
     def test_full_plan_ownership_and_separate_feature_jobs_are_retained(self):
         source = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("glass_visual_tail_required: ${{ steps.classify.outputs.glass_visual_tail_required }}", source)
-        self.assertIn("  conversation-export-browser-qa:", source)
-        self.assertIn("  document-browser-qa:", source)
-        self.assertIn("  project-files-browser-qa:", source)
-        self.assertIn("  auth-history-browser-qa:", source)
+        self.assertIn("Record scenario: conversation-export-browser-qa", source)
+        self.assertIn("Record scenario: document-browser-qa", source)
+        self.assertIn("Record scenario: project-files-browser-qa", source)
+        self.assertIn("Record scenario: auth-history-browser-qa", source)
         self.assertIn(".github/tests/test_3989_b62_owner_leaf_browser_base.py",
                       planner.PLAN_FILES)
         self.assertIn("name: Upload browser evidence", source)

@@ -45,6 +45,21 @@ def test_signed_gateway_rejects_nonboolean_wait_authority():
             parse_pc_gateway(_gateway(unbounded_wait=value))
 
 
+def test_sdk_and_core_accept_only_admin_response_deadlines():
+    from padiem_ai_engine_client.client import _parse_pc_gateway
+
+    due_ms = 1_800_000_000_000
+    admin = _gateway(unbounded_wait=True, response_due_ms=due_ms)
+    for parse in (_parse_pc_gateway, parse_pc_gateway):
+        assert parse(admin)["response_due_ms"] == due_ms
+        assert "response_due_ms" not in parse(_gateway(unbounded_wait=False))
+        for invalid in (None, True, str(due_ms), 0, 2**53):
+            with pytest.raises(ValueError):
+                parse({**admin, "response_due_ms": invalid})
+        with pytest.raises(ValueError):
+            parse({**admin, "unbounded_wait": False})
+
+
 def test_grade_table_keeps_member_and_admin_separate():
     assert MEMBER_LIMITS.engine_first_response_seconds == 21
     assert ADMIN_LIMITS.engine_first_response_seconds is None

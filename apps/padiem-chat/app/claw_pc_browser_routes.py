@@ -95,20 +95,39 @@ def _capture(value):
     return raw, digest
 
 
-async def _device(request, session, selected):
+async def public_browser_receipt(store, uid, dispatch, op):
+    """Validate the stored original and replace private capture bytes with its checked handle."""
+    original = await _original(store, uid, dispatch)
+    result = original.get("result")
+    capture = result.get("capture") if isinstance(result, dict) else None
+    if capture is not None:
+        if op != "browser_screenshot" or dispatch["exit_code"] != 0:
+            raise ValueError("unexpected capture")
+        image, digest = _capture(original)
+        result.pop("path", None)
+        result["capture"] = {"mime_type": "image/png", "sha256": digest,
+            "bytes": len(image), "url": BROWSER_CAPTURE_PATH.replace("{dispatch_id}", dispatch["dispatch_id"])}
+    return original
+
+
+async def _device(request, session, selected, *, owner_ref):
+    from .oracle_mesh_dispatch import _owner_command_target
+
     source = mesh._channel_source(request)
     if source is None or source.execution_mode != mesh.EXECUTION_MODE_MESH:
         return None, mesh._error(503, "oracle_mesh_unconfigured")
     try:
         owner = await mode_connector_read(
             request.app.state.control_plane_identity_authority, "owner_scope", session_id=session.session_id)
-        # 2026-11-04: prefer the session owner's own canonical subject id (the
-        # usr_… axis the ownership map rows name); an older authority response
-        # without it keeps the account_ref fallback.
+        # Prefer the session owner's canonical subject id; older authorities keep
+        # the account_ref fallback. The shared command resolver also tries the
+        # verified token owner, exactly like the terminal dispatch path.
         account = owner.get("owner_subject_id") or owner.get("account_ref")
         if not isinstance(account, str) or not account:
             raise ValueError("owner unavailable")
-        target = source.command_target(account_ref=account, device_id=selected)
+        target = await _owner_command_target(
+            request, source, account_ref=account, owner_id=owner_ref, device_id=selected,
+        )
     except Exception:
         return None, mesh._error(503, "oracle_mesh_device_directory_unavailable")
     if not target:
@@ -139,6 +158,8 @@ async def _browser_call(request: Request, *, product: str):
     }.get(mode) if isinstance(mode, str) else None
     if mode == "dispatch" and "confirmation" in payload:
         expected = expected | {"confirmation"}
+    if mode == "dispatch" and payload.get("op") == "browser_act" and payload.get("mcp_job_result") is True:
+        expected = expected | {"mcp_job_result"}
     if (expected is None or set(payload) != expected
             or any(not isinstance(payload.get(key), str) or not 0 < len(payload[key]) <= 512
                    for key in ("subject_id", "run_id"))):
@@ -199,16 +220,7 @@ async def _browser_call(request: Request, *, product: str):
         if dispatch.get("termination") != "exited" or type(dispatch.get("exit_code")) is not int:
             return await existing(request)
         try:
-            original = await _original(store, uid, dispatch)
-            result = original.get("result")
-            capture = result.get("capture") if isinstance(result, dict) else None
-            if capture is not None:
-                if op != "browser_screenshot" or dispatch["exit_code"] != 0:
-                    raise ValueError("unexpected capture")
-                image, digest = _capture(original)
-                result.pop("path", None)
-                result["capture"] = {"mime_type": "image/png", "sha256": digest,
-                    "bytes": len(image), "url": BROWSER_CAPTURE_PATH.replace("{dispatch_id}", dispatch["dispatch_id"])}
+            original = await public_browser_receipt(store, uid, dispatch, op)
             return mesh._response({"ok": True, "dispatch": {
                 "dispatch_id": dispatch["dispatch_id"], "run_id": payload["run_id"],
                 "kind": "command", "state": "done", "result_sha256": dispatch["result_sha256"],
@@ -216,7 +228,7 @@ async def _browser_call(request: Request, *, product: str):
                 "output": json.dumps(original, ensure_ascii=False, separators=(",", ":"))}})
         except Exception:
             return mesh._error(503, "browser_result_unavailable")
-    device, error = await _device(request, session, selected)
+    device, error = await _device(request, session, selected, owner_ref=uid)
     if error is not None:
         return error
     if mode == "context":
@@ -245,7 +257,9 @@ async def _browser_call(request: Request, *, product: str):
     response = await mesh.dispatch_oracle_mesh_command_intent(request, command=command,
         wire={"run_id": payload["run_id"], "device_id": device, "confirmed": True},
         trusted_owner=(session, uid, workspace), tool_call_ref=_PREFIX + op + ":" + reference,
-        files_target=None)
+        files_target=None,
+        **({"job_operation": {"op": op, "action": payload["arguments"]["action"]}}
+           if payload.get("mcp_job_result") is True else {}))
     if response.status_code == 200:
         try:
             await store.update_claw_run_status(uid, payload["run_id"], "running")

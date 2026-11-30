@@ -426,3 +426,18 @@ def test_anonymous_cannot_query_central_d1_even_if_store_is_wired():
     assert request(app, settings, "/api/admin/models/snapshot", owner=None).status_code == 401
     app, settings = built_app(admin=GlobalAdmin(False), central_store=NeverRead())
     assert request(app, settings, "/api/admin/models/snapshot").status_code == 403
+
+def test_verified_snapshot_accepts_large_catalog_with_member_access_still_denied():
+    rows = [{"model_id": f"fixture/item-{i}", "name": str(i)} for i in range(257)]
+    class LargeCatalog(Catalog):
+        async def list_registered_models(self):
+            return [dict(row, provider_id="fixture", b14_enabled=True, owner_excluded=False,
+                         capabilities=["chat"]) for row in rows]
+
+    for allowed, expected in ((True, 200), (False, 403)):
+        app, settings = built_app(admin=GlobalAdmin(allowed), resolver=LargeCatalog(rows))
+        response = request(app, settings, "/api/admin/models/snapshot")
+        assert response.status_code == expected
+        if allowed:
+            result = response.json()["b14"]
+            assert len(result["models"]) == len(result["registered_models"]) == 257

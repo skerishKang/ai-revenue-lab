@@ -22,7 +22,7 @@ def _request(count: int):
 
 
 def _patched(monkeypatch, *, state: str):
-    async def authorize(request, *, identity, job_id, require_receipt=True):
+    async def authorize(request, *, identity, job_id, require_receipt=True, allow_read=False):
         return {"run_id": "run_1", "device_id": "dev_1"}
 
     async def row(request, *, uid, dispatch_id):

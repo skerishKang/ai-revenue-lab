@@ -179,7 +179,8 @@ def test_a_claimed_row_stays_open_but_stops_being_waiting(tmp_path):
 def test_a_pc_with_only_claimed_work_never_looks_silent(tmp_path):
     store, _bucket = fixture(tmp_path)
     for index in range(3):
-        _claim(store, _staged(store, f"run-lane-busy-{index}"), f"poll-{index}")
+        dispatch = _staged(store, f"run-lane-busy-{index}", read_only=index > 0)
+        _claim(store, dispatch, f"poll-{index}")
     lane = _lane(store)
     assert lane["unclaimed"] == {"count": 0, "oldest_seconds": None}
     assert lane["claimed"]["count"] == 3

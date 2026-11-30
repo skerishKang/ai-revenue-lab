@@ -1,7 +1,5 @@
-"""PC write command construction (unchanged PowerShell payload)."""
+"""Build the PowerShell command for one verified PC write."""
 from __future__ import annotations
-
-import base64
 
 from padiem_ai_core.powershell_literal import ps_literal
 from .oracle_mesh_pc_paths import _pc_files_powershell_literal
@@ -46,7 +44,7 @@ def _pc_write_backup_fragments(*, relative: str) -> tuple[str, str]:
 def _pc_write_input_statements(
     *, op: str, target: str, backup_dir: str, content_b64: str | None = None,
     old_text_b64: str | None = None, new_text_b64: str | None = None,
-    destination: str | None = None, append: bool = False,
+    destination: str | None = None,
 ) -> list[str]:
     """입력 검증 단계: 초기 문장과 관찰 대상을 같은 순서로 만든다."""
     statements = [
@@ -62,12 +60,8 @@ def _pc_write_input_statements(
         "([Guid]::NewGuid().ToString('N')).Substring(0,8)",
     ]
     if content_b64 is not None:
-        payload_expr = "[Convert]::FromBase64String(" + ps_literal(content_b64) + ")"
-        if op == "write" and not append and _ps1_utf8_bom_needed(target, content_b64):
-            # #17: read back exactly the same text, but with the BOM that makes
-            # PowerShell 5.1 parse it as UTF-8.
-            payload_expr = "[byte[]](0xEF,0xBB,0xBF) + " + payload_expr
-        statements.append("$payload = " + payload_expr)
+        # The verifier pins the hash of these same request bytes.
+        statements.append("$payload = [Convert]::FromBase64String(" + ps_literal(content_b64) + ")")
     if old_text_b64 is not None:
         statements.append(
             "$oldText = [Convert]::FromBase64String(" + ps_literal(old_text_b64) + ")"
@@ -127,17 +121,42 @@ def _pc_write_scope_guard(statements: list[str], *, root: str) -> str:
     return link_refusal
 
 
+def _pc_write_missing_parent(*, allow_create_parents: bool) -> str:
+    if not allow_create_parents:
+        return " $reason = 'path_invalid'; throw 'padiem parent missing'"
+    # The existing scope guard runs first. Walk only beneath its approved
+    # root, checking attributes on existing and newly created directories.
+    # GetAttributes also sees reparse points whose targets are missing.
+    return (
+        " $parent = [IO.Path]::GetDirectoryName($full);"
+        " if (-not $parent.StartsWith($guardRoot, [StringComparison]::OrdinalIgnoreCase)"
+        " -or -not (Test-Path -LiteralPath $guardRoot -PathType Container))"
+        " { throw 'padiem parent outside root' };"
+        " $walk = $guardRoot;"
+        r" foreach ($folder in ($parent.Substring($guardRoot.Length) -split '\\')) {"
+        " $walk = [IO.Path]::Combine($walk, $folder);"
+        " try { $attrs = [IO.File]::GetAttributes($walk) }"
+        " catch [IO.FileNotFoundException] {"
+        " [void][IO.Directory]::CreateDirectory($walk);"
+        " $attrs = [IO.File]::GetAttributes($walk) };"
+        " if (($attrs -band [IO.FileAttributes]::ReparsePoint) -or"
+        " -not ($attrs -band [IO.FileAttributes]::Directory))"
+        " { throw 'padiem unsafe parent' } }"
+    )
+
+
 def _pc_write_operation_body(
     *, op: str, append: bool, replace_all: bool, backup_step: str,
-    target_missing: str,
+    target_missing: str, allow_create_parents: bool,
 ) -> str:
     """분기 단계: 덮어쓰기·추가·편집·폴더·이동·삭제 중 하나를 고른다."""
+    if op == "write":
+        missing_parent = _pc_write_missing_parent(allow_create_parents=allow_create_parents)
     if op == "write" and append:
         # #7603: append keeps every existing byte and adds the caller's bytes at
         # the end. A file that is not valid UTF-8 is refused exactly like pc_edit
         # because an append is still a text-file edit; a missing file is created
-        # through the same atomic temp+Move-Item step as an overwrite, and its
-        # parent must already exist.
+        # through the same atomic temp+Move-Item step as an overwrite.
         body = (
             "try {"
             " if (Test-Path -LiteralPath $target -PathType Leaf) {"
@@ -152,7 +171,9 @@ def _pc_write_operation_body(
             " $payload = [byte[]]($before + $payload)"
             " } elseif (-not (Test-Path -LiteralPath "
             "([IO.Path]::GetDirectoryName($target)))) {"
-            " $reason = 'path_invalid'; throw 'padiem parent missing' } else { $appendLength = $payload.Length };"
+            + missing_parent
+            + ("; $appendLength = $payload.Length" if allow_create_parents else "")
+            + " } else { $appendLength = $payload.Length };"
             " $temp = $target + '.padiem-write';"
             " [IO.File]::WriteAllBytes($temp, $payload);"
             " Move-Item -LiteralPath $temp -Destination $target -Force;"
@@ -167,7 +188,7 @@ def _pc_write_operation_body(
             " $source_to_keep = $target; " + backup_step +
             " } elseif (-not (Test-Path -LiteralPath "
             "([IO.Path]::GetDirectoryName($target)))) {"
-            " $reason = 'path_invalid'; throw 'padiem parent missing' };"
+            + missing_parent + " };"
             " $temp = $target + '.padiem-write';"
             " [IO.File]::WriteAllBytes($temp, $payload);"
             " Move-Item -LiteralPath $temp -Destination $target -Force;"
@@ -302,32 +323,12 @@ def _pc_write_record_statements(
     ])
 
 
-def _ps1_utf8_bom_needed(target: str, content_b64: str) -> bool:
-    """A new .ps1 with non-ASCII text and no BOM, written as UTF-8.
-
-    Windows PowerShell 5.1 reads a BOM-less script with the system ANSI code
-    page (CP949 here), so Korean text arrives mangled and its broken quotes can
-    stop the whole script with a parser error (#17). The file's text is not
-    changed: only the three BOM bytes are prepended, and only for a fresh
-    whole-file write of a .ps1 that carries non-ASCII. Append and edit steps
-    never touch the existing bytes' encoding.
-    """
-    if not isinstance(target, str) or not target.lower().endswith(".ps1"):
-        return False
-    try:
-        raw = base64.b64decode(content_b64, validate=True)
-    except Exception:
-        return False
-    if tuple(raw[:3]) == (0xEF, 0xBB, 0xBF):
-        return False
-    return any(byte > 0x7F for byte in raw)
-
-
 def _pc_write_command(
     *, op: str, root: str, target: str, backup_dir: str, relative: str,
     destination: str | None = None, content_b64: str | None = None,
     old_text_b64: str | None = None, new_text_b64: str | None = None,
     append: bool = False, replace_all: bool = False,
+    allow_create_parents: bool = False,
 ) -> str:
     """Build one write, move or delete step for the paired PC.
 
@@ -373,8 +374,10 @@ def _pc_write_command(
         old_text_b64=old_text_b64,
         new_text_b64=new_text_b64,
         destination=destination,
-        append=append,
     )
+    if allow_create_parents and op == "write":
+        # The command guard compares against Windows' GetFullPath result.
+        root = root.replace("/", "\\")
     link_refusal = _pc_write_scope_guard(statements, root=root)
     body = _pc_write_operation_body(
         op=op,
@@ -382,16 +385,9 @@ def _pc_write_command(
         replace_all=replace_all,
         backup_step=backup_step,
         target_missing=target_missing,
+        allow_create_parents=allow_create_parents,
     )
     _pc_write_record_statements(
         statements, body=body, link_refusal=link_refusal, append=append, edit=op == "edit",
     )
-    if op == "write" and not append and _ps1_utf8_bom_needed(target, content_b64 or ""):
-        # #17: say it in the account line, so the caller can see the file now
-        # starts with a BOM and why.
-        note = _pc_ps_literal("PowerShell 5.1 호환을 위해 UTF-8 BOM을 붙였습니다.")
-        for index, statement in enumerate(statements):
-            if statement.startswith("$json = ConvertTo-Json"):
-                statements.insert(index, "$account['bom_note'] = " + note)
-                break
     return "; ".join(statements)

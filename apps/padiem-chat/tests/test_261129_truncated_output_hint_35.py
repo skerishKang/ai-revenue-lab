@@ -22,8 +22,9 @@ PLAIN = "PC 작업 출력을 읽었습니다."
 
 
 class _History:
-    def __init__(self, content):
+    def __init__(self, content, size):
         self.content = content
+        self.size = size
         self.reads = []
 
     async def get_claw_run(self, user_id, run_id):
@@ -32,7 +33,10 @@ class _History:
     async def read_pc_output(self, *, user_id, subject_id, run_id, device_id, handle,
                              offset, length):
         self.reads.append({"handle": handle, "offset": offset, "length": length})
-        return {"content": self.content}
+        count = len(self.content.encode("utf-8"))
+        end = offset + count
+        return {"content": self.content, "offset": offset, "bytes_returned": count,
+                "next_offset": end, "committed_bytes": self.size, "eof": end == self.size}
 
 
 def _install(monkeypatch, *, content, size, truncated):
@@ -49,7 +53,7 @@ def _install(monkeypatch, *, content, size, truncated):
     monkeypatch.setattr(shell, "_authorize_job", authorize)
     monkeypatch.setattr(shell, "_dispatch_row", dispatch_row)
     monkeypatch.setattr(shell, "_output_reference", output_ref)
-    history = _History(content)
+    history = _History(content, size)
     request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(history_store=history)))
     return request, history
 
@@ -101,7 +105,10 @@ def test_the_hint_leaves_output_and_the_result_shape_alone(monkeypatch):
     request, _ = _install(monkeypatch, content="0123456789", size=100, truncated=True)
     result = _snapshot(request)
     assert set(result) == {"status", "job_id", "answer", "termination", "exit_code",
-                           "output", "next_offset", "output_ref", "audit", "_job_receipt"}
+                           "output", "offset", "bytes_returned", "next_offset", "committed_bytes",
+                           "eof", "output_ref", "audit", "_job_receipt"}
+    assert (result["offset"], result["bytes_returned"], result["committed_bytes"], result["eof"]) == (
+        0, 10, 100, False)
     assert result["output"] == "0123456789"
     assert result["output_ref"] == {"handle": HANDLE, "size": 100, "truncated": True}
     assert result["audit"] == {"exit_code": 1, "output_bytes": 100, "output_truncated": True}

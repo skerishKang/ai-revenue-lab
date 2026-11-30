@@ -205,7 +205,7 @@
           "받은 메시지를 그대로 붙여넣어 주세요. 견적서·발주서·답장 초안을 만듭니다.",
           "Paste the request or message as received. This drafts a quotation, purchase order or reply.",
           "견적서·발주서·답장 초안을 만들 원문을 알려 주세요.", "Please paste the request text you want turned into a draft.",
-          { rows: 6, maxLength: 12000 }),
+          { rows: 6, maxLength: 12000 }), // tier-limit-keep: 3 P01 task contract
         fld("channel", "select", false, false, "채널", "Channel", "", "",
           "메시지를 받은 채널(이메일·카카오톡·문자 등)은 어디인가요?", "Which channel did the request arrive on?",
           { defaultValue: "other", options: [["other", "기타", "Other"], ["kakao", "카카오톡", "KakaoTalk"], ["sms", "문자", "SMS"], ["email", "이메일", "Email"], ["telegram", "텔레그램", "Telegram"], ["discord", "디스코드", "Discord"]] }),
@@ -215,7 +215,7 @@
         fld("sender_hint", "text", false, false, "발신자 힌트 (선택)", "Sender hint (optional)",
           "예: A상사 담당자", "e.g. the contact at Company A",
           "발신자 이름이나 거래처 힌트가 있다면 알려 주세요.", "Is there a sender or company name hint to include?",
-          { maxLength: 120 }),
+          { maxLength: 120 }), // tier-limit-keep: 5 회원 기본 schema; 관리자 등급 검증 후 UI에서 해제
       ],
     }),
     makeTool({

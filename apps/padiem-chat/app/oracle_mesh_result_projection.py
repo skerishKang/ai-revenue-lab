@@ -301,15 +301,16 @@ def _command_header(dispatch: dict[str, Any], wire: dict[str, Any]) -> list[str]
                 else "확인되지 않음"
             )
         )
+    encoding = wire.get("output_encoding")
+    if encoding in ("utf-16-le", "utf-16-be"):
+        lines.append("출력 인코딩: Windows UTF-16(" + encoding + ")을 UTF-8로 바꿔 표시")
+    elif encoding == "cp949":
+        lines.append("출력 인코딩: Windows CP949를 UTF-8로 바꿔 표시")
+    elif encoding == "mixed":
+        lines.append("출력 인코딩: 여러 인코딩이 섞인 출력을 UTF-8로 바꿔 표시")
     if wire.get("output_encoding_lossy") is True:
-        # The PC printed bytes that are not UTF-8; the replacement marks show
-        # where they were. The original byte count is kept on the record.
-        lines.append("출력 인코딩: UTF-8이 아니어서 깨진 바이트를 대체 문자(�)로 바꿔 표시 (원본 "
+        lines.append("출력 인코딩: 읽을 수 없는 바이트는 대체 문자(�), 제어 문자는 16진수로 표시 (원본 "
                      + str(wire.get("output_original_bytes")) + "바이트)")
-    elif isinstance(wire.get("output_encoding"), str):
-        # #42: Windows printed UTF-16 (its NULs would fail the control-character
-        # check); the executor converted it, so the text above is the same text.
-        lines.append("출력 인코딩: Windows UTF-16(" + str(wire["output_encoding"]) + ")을 UTF-8로 바꿔 표시")
     return lines
 
 
@@ -544,11 +545,7 @@ def _command_output_parts(output: str, limit: int) -> list[str]:
 async def _oracle_mesh_read_result_verify(
     request: Request,
 ) -> tuple[JSONResponse | None, dict[str, object]]:
-    """서명·nonce·lease·termination·디스패치 조회 구간.
-
-    본문은 리팩터 전 `oracle_mesh_read_result`의 연속 구간을 글자 그대로 옮긴다.
-    보안 검사 순서와 `stage=received` 로그의 자리·문구를 그대로 지킨다.
-    """
+    """Authenticate the channel and original attempt before validating its output."""
     parsed_result = await _read_result_body(request)
     if parsed_result is None:
         return _invalid_body("result"), {}
@@ -619,17 +616,19 @@ async def _oracle_mesh_read_result_verify(
         if not callable(getattr(history_store, method, None)):
             return _error(503, "oracle_mesh_unconfigured"), {}
 
+    durable = getattr(history_store, "_mesh_attempt_receipts", False) is True
+    if durable and submitted_node is None:
+        return _invalid_body("result", "node_ref"), {}
+    inspect = {"inspect_result": True} if durable else {}
     try:
         dispatch = await history_store.consume_oracle_mesh_dispatch(
             dispatch_id=wire["dispatch_id"], nonce=wire["nonce"],
-            node_ref=submitted_node,
+            node_ref=submitted_node, **inspect,
         )
     except Exception:
         return _error(503, "oracle_mesh_dispatch_unavailable"), {}
     if dispatch is None:
-        # Unknown, expired, already-consumed or nonce-mismatched dispatch. A
-        # concurrent second submit of the same result loses the atomic update
-        # here and is refused, rather than looking like the accepted request.
+        # Unknown dispatch or a nonce/device pair it never issued.
         return _error(409, "oracle_mesh_dispatch_rejected"), {}
     from .pc_correlation import run_hash as _result_run_hash, dispatch_id as _result_dispatch_id
     result_run_hash = _result_run_hash(dispatch.get("run_id")) or "none"
@@ -637,7 +636,7 @@ async def _oracle_mesh_read_result_verify(
     result_log = _RESULT_LOG
     result_log.info("pc_result stage=received run_hash=%s dispatch_id=%s", result_run_hash, result_dispatch_id)
     claim = dispatch.get("claim")
-    if claim not in ("first", "retry"):
+    if claim not in ("first", "retry", "preview"):
         return _error(503, "oracle_mesh_dispatch_unavailable"), {}
     return None, {
         "wire": wire,

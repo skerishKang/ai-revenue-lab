@@ -22,20 +22,21 @@ from __future__ import annotations
 
 import unicodedata
 from typing import Any, Iterable, Mapping
+from padiem_ai_core.pc_tool_limits import MEMBER_LIMITS
 from padiem_ai_core.powershell_literal import ps_literal, ps_utf8_literal
 from .claw_pc_search_safety import safe_search_gate_lines
 from .pc_share_timeout import registered_share_search_path
 
-PC_SEARCH_MAX_LIMIT = 50
+PC_SEARCH_MAX_LIMIT = MEMBER_LIMITS.legacy_search_max_results
 PC_SEARCH_MAX_QUERY_CHARS = 200
 PC_SEARCH_MODES = ("name", "content")
 #: The most candidates one content search will look at across every root.
-PC_SEARCH_SCAN_MAX_FILES = 2000
+PC_SEARCH_SCAN_MAX_FILES = MEMBER_LIMITS.legacy_search_scan_cap
 #: The most documents one content search opens with the parser child. Each one
 #: is a separate process, so this bounds both the answer and its latency.
-PC_SEARCH_MAX_OFFICE_FILES = 8
+PC_SEARCH_MAX_OFFICE_FILES = MEMBER_LIMITS.legacy_search_max_office_files
 #: A document larger than this is parsed from this many leading bytes only.
-PC_SEARCH_OFFICE_PREFIX_BYTES = 16 * 1024 * 1024
+PC_SEARCH_OFFICE_PREFIX_BYTES = MEMBER_LIMITS.legacy_search_office_prefix_bytes
 PC_SEARCH_OFFICE_EXTENSIONS = (".docx", ".xlsx", ".pdf", ".hwpx")
 PC_SEARCH_OFFICE_MEDIA = {
     ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -58,7 +59,7 @@ PC_SEARCH_CONTENT_STATES = frozenset(
 #: ``truncated=$true`` instead of holding the executor's worker until the
 #: silence bound cuts it. The bound is a ceiling on one search, never a claim
 #: that the folder was fully walked.
-PC_SEARCH_TIME_LIMIT_SECONDS = 180
+PC_SEARCH_TIME_LIMIT_SECONDS = MEMBER_LIMITS.legacy_search_seconds
 #: #8048: how often the walk writes a progress line to its side file. The
 #: executor's silence clock reads this file's mtime; a live search keeps it
 #: fresh, so a talking search is never mistaken for a dead PC.

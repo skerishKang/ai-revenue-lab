@@ -61,11 +61,73 @@ def test_twenty_sorted_tools_use_closed_schemas_and_token_bound_device(gateway, 
     assert set(mkdir["inputSchema"]["properties"]) == {"path", "device"}
     shell = next(tool for tool in tools if tool["name"] == "pc_shell")
     assert shell["inputSchema"]["required"] == ["command"]
-    assert set(shell["inputSchema"]["properties"]) == {"command", "cwd", "shell", "wait_seconds", "device"}
+    assert set(shell["inputSchema"]["properties"]) == {"command", "cwd", "shell", "wait_seconds", "device", "retry_key"}
     assert shell["inputSchema"]["properties"]["shell"]["enum"] == ["powershell", "cmd", "bash"]
     wait = shell["inputSchema"]["properties"]["wait_seconds"]
     assert wait["type"] == "integer" and wait["minimum"] == 1 and wait["maximum"] == 150
     assert gateway.calls == []
+
+
+def test_every_pc_tool_description_matches_the_server_argument_contract():
+    from app import mcp_gateway_execution as execution
+    from app.mcp_gateway_session import (
+        PC_SHELL_INPUT_PROPERTIES, session_read_properties, session_start_properties,
+        session_stop_properties,
+    )
+    from app.mcp_gateway_shell import (
+        PC_JOBS_RECENT_PROPERTIES, PC_SHELL_READ_PROPERTIES, PC_SHELL_STOP_PROPERTIES,
+        pc_shell_properties, pc_shell_start_properties,
+    )
+    from app.mcp_gateway_transport import _SEARCH_PAGE_PROPERTIES, _static_tool_definitions, validate_tool_arguments
+
+    valid = {
+        "pc_browser_open": {"url": "https://example.com/"},
+        "pc_browser_read": {}, "pc_browser_screenshot": {},
+        "pc_browser_act": {"action": "click", "text": "More"},
+        "pc_devices": {}, "pc_list": {"path": "."},
+        "pc_search": {"path": ".", "query": "note"},
+        "pc_read": {"path": "notes.txt", "offset": 0, "length": 1},
+        "pc_shell": {"command": "Get-Date"},
+        "pc_shell_start": {"command": "Get-Date"},
+        "pc_shell_read": {"job_id": "dsp_" + "a" * 32},
+        "pc_shell_stop": {"job_id": "dsp_" + "a" * 32},
+        "pc_shell_input": {"job_id": "dsp_" + "a" * 32, "text": "hello"},
+        "pc_jobs_recent": {}, "pc_search_contents": {"path": ".", "query": "note"},
+        "pc_file_info": {"path": "notes.txt"},
+        "pc_write": {"path": "notes.txt", "content": "hello"},
+        "pc_mkdir": {"path": "docs"},
+        "pc_edit": {"path": "notes.txt", "old_text": "old", "new_text": "new"},
+        "pc_move": {"path": "a.txt", "destination": "b.txt"},
+        "pc_delete": {"path": "a.txt"},
+    }
+    shell_properties = {
+        "pc_shell": set(pc_shell_properties(user_mode_enabled=True)),
+        "pc_shell_start": set(pc_shell_start_properties(user_mode_enabled=True)) | set(session_start_properties()),
+        "pc_shell_read": set(PC_SHELL_READ_PROPERTIES) | set(session_read_properties()),
+        "pc_shell_stop": set(PC_SHELL_STOP_PROPERTIES) | set(session_stop_properties()),
+        "pc_shell_input": set(PC_SHELL_INPUT_PROPERTIES),
+        "pc_jobs_recent": set(PC_JOBS_RECENT_PROPERTIES),
+    }
+    tools = _static_tool_definitions(shell_user_mode_enabled=True, session_enabled=True)
+    assert {tool["name"] for tool in tools} == set(valid)
+    for tool in tools:
+        name = tool["name"]
+        advertised = set(tool["inputSchema"]["properties"])
+        if name == "pc_devices":
+            accepted = set()
+        elif name in execution._TOOLS:
+            accepted = set(execution._TOOLS[name][2]) | {"device"}
+            if name in {"pc_search", "pc_search_contents"}:
+                accepted |= set(_SEARCH_PAGE_PROPERTIES)
+        else:
+            accepted = shell_properties[name]
+        assert advertised == accepted, name
+        arguments = dict(valid[name])
+        if name != "pc_devices":
+            arguments["device"] = "fixture-device"
+        assert validate_tool_arguments(
+            name, arguments, user_mode_enabled=True, session_enabled=True,
+        ), name
 
 
 @pytest.mark.parametrize("version", [MODERN, LEGACY])
@@ -76,9 +138,10 @@ def test_pc_shell_exposes_mode_only_when_user_mode_switch_is_on(gateway, version
     tools = response.json()["result"]["tools"]
     shell = next(tool for tool in tools if tool["name"] == "pc_shell")
     start = next(tool for tool in tools if tool["name"] == "pc_shell_start")
-    assert set(shell["inputSchema"]["properties"]) == {"command", "cwd", "shell", "wait_seconds", "device", "mode"}
+    assert set(shell["inputSchema"]["properties"]) == {"command", "cwd", "shell", "wait_seconds", "device", "mode", "retry_key"}
     assert shell["inputSchema"]["properties"]["mode"]["enum"] == ["system", "user"]
-    assert "mode" in start["inputSchema"]["properties"]
+    assert start["inputSchema"]["properties"]["mode"] == shell["inputSchema"]["properties"]["mode"]
+    assert start["inputSchema"]["properties"]["retry_key"] == shell["inputSchema"]["properties"]["retry_key"]
     assert gateway.calls == []
 
 

@@ -1,6 +1,6 @@
 """#39 — a command whose output is not UTF-8 is submitted, not held.
 
-The undecodable bytes (CP949 Korean, broken UTF-8) are shown as U+FFFD; the
+CP949 is decoded and genuinely undecodable bytes are shown as U+FFFD; the
 result keeps its termination and exit code, and the wire says the text was
 altered and how many original bytes there were. A read is the file's own bytes
 and stays quarantined, never altered. The transport is injected; no channel.
@@ -59,8 +59,9 @@ def _submit(body: bytes, *, exit_code: int = 0, kind: str = "command"):
 
 
 class LossyCommandResultTests(unittest.TestCase):
-    def test_cp949_korean_output_is_submitted_with_replacements(self):
-        body = "안녕하세요 PC\r\n".encode("cp949")
+    def test_cp949_korean_output_is_submitted_without_replacements(self):
+        expected = "안녕하세요 PC\r\n"
+        body = expected.encode("cp949")
         result, seen = _submit(body)
         self.assertNotIn("quarantined", result)
         self.assertEqual(len(seen), 1)
@@ -68,9 +69,10 @@ class LossyCommandResultTests(unittest.TestCase):
         self.assertTrue(path.endswith("/result") or "result" in path)
         self.assertEqual(payload["termination"], "exited")
         self.assertEqual(payload["exit_code"], 0)
-        self.assertIn("\ufffd", payload["content_utf8"])
-        self.assertIs(payload["output_encoding_lossy"], True)
-        self.assertEqual(payload["output_original_bytes"], len(body))
+        self.assertEqual(payload["content_utf8"], expected)
+        self.assertEqual(payload["output_encoding"], "cp949")
+        self.assertNotIn("output_encoding_lossy", payload)
+        self.assertNotIn("output_original_bytes", payload)
         submitted = payload["content_utf8"].encode("utf-8")
         self.assertEqual(payload["content_bytes"], len(submitted))
         self.assertEqual(payload["content_sha256"], hashlib.sha256(submitted).hexdigest())

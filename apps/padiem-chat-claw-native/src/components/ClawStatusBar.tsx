@@ -79,7 +79,9 @@ export function ClawStatusBar({
         ? (runHistory.runs as Array<Record<string, unknown>>)
         : [];
       setRuns(
-        rawRuns.slice(0, 5).map(item => {
+        // The server already applies the verified member/admin history policy.
+        // Never discard returned runs in the native presentation layer.
+        rawRuns.map(item => {
           const status = typeof item.status === 'string' ? item.status : 'unknown';
           return {
             id: typeof item.run_id === 'string' ? item.run_id : String(item.id ?? ''),

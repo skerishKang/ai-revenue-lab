@@ -96,15 +96,17 @@ def test_unlimited_command_carries_null_clocks():
     assert "$SessionTimeMs=$null" in command
 
 
-@pytest.mark.parametrize(
-    "admin,page,session",
-    [(False, "60000", "600000"), (True, "$null", "$null")],
-)
-def test_dispatch_uses_the_verified_grade_row(monkeypatch, admin, page, session):
-    uid = "owner-admin" if admin else "owner-member"
-    command = _dispatch_command(monkeypatch, admin=admin, uid=uid)
-    assert f"$PageTimeMs={page}" in command
-    assert f"$SessionTimeMs={session}" in command
+def test_dispatch_retains_member_search_clocks(monkeypatch):
+    command = _dispatch_command(monkeypatch, admin=False, uid="owner-member")
+    assert "$PageTimeMs=60000" in command
+    assert "$SessionTimeMs=600000" in command
+
+
+def test_verified_admin_dispatch_uses_replayable_pages_without_a_search_clock(monkeypatch):
+    command = _dispatch_command(monkeypatch, admin=True, uid="owner-admin")
+    assert "function Invoke-Page" in command
+    assert "Save-Checkpoint $receipt $answer" in command
+    assert "$PageTimeMs" not in command and "$SessionTimeMs" not in command
 
 
 @WINDOWS_POWER_SHELL
