@@ -649,6 +649,8 @@
      쓰임이 달라 재사용하지 않고 이 시트의 이름으로 새 값을 소유한다.
      카드 fallback(#fafafa)은 --settings-choice-fallback, 실패 상태(#b3261e)는
      --project-danger-text를 그대로 재사용한다(둘 다 :root 전용). */
+  /* #7811 token-family --capability-presentation sha256=c7c0f9145412228683286665951147c53e0cd566e00e611984861ede2f1a508a */
+  --capability-presentation-action-ink: #fff;
   /* #7811 token-family --capability-nav sha256=651250b04fd801f2554ab778307a978a4182f8684488b7dccb6912e0ab11dbd1 */
   --capability-nav-claw-edge: rgba(121, 188, 231, .28);
   --capability-nav-claw-wash: rgba(121, 188, 231, .10);
