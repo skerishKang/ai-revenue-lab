@@ -397,6 +397,44 @@ async def _command_intent_target(
     )
 
 
+async def _command_owner_scope(
+    request: Request, *, identity: Any, session: Any,
+    owner_id: str, workspace_id: str, device_id: str | None,
+    trusted_owner: bool, user_mode: bool, files_target: dict[str, Any] | None,
+) -> tuple[str | None, str | None]:
+    """Resolve canonical scope, or verify the exact pairing on owner USER work."""
+    async def paired():
+        return await _paired_scope_without_subject(
+            request, owner_id=owner_id, workspace_id=workspace_id,
+            device_id=device_id, allowed=(
+                trusted_owner and (
+                    user_mode or (isinstance(files_target, dict)
+                                  and files_target.get("node_ref") == device_id)
+                )
+            ),
+        )
+
+    try:
+        scope = await mode_connector_read(
+            identity, "owner_scope", session_id=session.session_id,
+        )
+    except Exception as exc:
+        emit_stage_event(
+            stage="mesh.command_owner_scope", outcome="error", duration_ms=0,
+            code=getattr(exc, "code", None),
+        )
+        scope = await paired()
+    account = scope.get("account_ref") if isinstance(scope, dict) else None
+    workspace = scope.get("workspace_ref") if isinstance(scope, dict) else None
+    if (not isinstance(account, str) or not account
+            or not isinstance(workspace, str) or not workspace):
+        scope = await paired()
+        account = scope.get("account_ref") if isinstance(scope, dict) else None
+        workspace = scope.get("workspace_ref") if isinstance(scope, dict) else None
+    return (account if isinstance(account, str) and account else None,
+            workspace if isinstance(workspace, str) and workspace else None)
+
+
 async def dispatch_oracle_mesh_command_intent(
     request: Request, *, command: str, wire: dict[str, Any],
     trusted_owner: tuple[Any, str, str] | None = None,
@@ -484,33 +522,14 @@ async def dispatch_oracle_mesh_command_intent(
             or not 1 <= ttl_seconds <= 3600):
         return _error(422, "oracle_mesh_ttl_invalid")
 
-    # The caller's session and owner were verified above. Missing connector
-    # shadow scope is not authority; only the exact active pairing can stand in.
-    paired = lambda: _paired_scope_without_subject(
-        request, owner_id=uid, workspace_id=workspace_id, device_id=selected,
-        allowed=(trusted_owner is not None and (
-            user_mode or (files_target is not None
-                          and files_target.get("node_ref") == selected))),
+    account_ref, connector_workspace_ref = await _command_owner_scope(
+        request, identity=identity, session=session, owner_id=uid,
+        workspace_id=workspace_id, device_id=selected,
+        trusted_owner=trusted_owner is not None, user_mode=user_mode,
+        files_target=files_target,
     )
-    try:
-        scope = await mode_connector_read(identity, "owner_scope", session_id=session.session_id)
-    except Exception as exc:
-        emit_stage_event(
-            stage="mesh.command_owner_scope", outcome="error", duration_ms=0,
-            code=getattr(exc, "code", None),
-        )
-        scope = await paired()
-    account_ref = scope.get("account_ref") if isinstance(scope, dict) else None
-    connector_workspace_ref = scope.get("workspace_ref") if isinstance(scope, dict) else None
-    if (
-        not isinstance(account_ref, str) or not account_ref
-        or not isinstance(connector_workspace_ref, str) or not connector_workspace_ref
-    ):
-        scope = await paired()
-        account_ref = scope.get("account_ref") if isinstance(scope, dict) else None
-        connector_workspace_ref = scope.get("workspace_ref") if isinstance(scope, dict) else None
-        if not account_ref or not connector_workspace_ref:
-            return _error(503, "oracle_mesh_device_directory_unavailable")
+    if account_ref is None or connector_workspace_ref is None:
+        return _error(503, "oracle_mesh_device_directory_unavailable")
 
     try:
         run_row = await history_store.get_claw_run(uid, wire["run_id"])
