@@ -32,6 +32,7 @@ from app.domain.models import (
 )
 from app.pipeline import grounding as grounding_mod
 from app.pipeline import markup as markup_mod
+from app.tier_limits import MEMBER_LIMITS, PersonalEditionTierLimits
 from app.pipeline.errors import (
     DraftValidationError,
     GroundingError,
@@ -50,16 +51,16 @@ DETERMINISTIC_VALIDATION_ERRORS = (
 )
 
 _MIN_SECTIONS = 2
-_MAX_SECTIONS = 4
+_MAX_SECTIONS = 4  # tier-limit-keep: 3 published edition schema and UI accept four sections
 
 # Publication/rendering length bounds enforced deterministically. These are
 # intentionally lenient (the contract allows language-specific thresholds) but
 # must be tested deterministically.
-MAX_TITLE_CHARS = 80
-MAX_DECK_CHARS = 180
-MAX_QUESTION_CHARS = 200
-MAX_PARAGRAPHS_PER_SECTION = 4
-MAX_PARAGRAPH_CHARS = 1200
+MAX_TITLE_CHARS = MEMBER_LIMITS.max_title_chars
+MAX_DECK_CHARS = MEMBER_LIMITS.max_deck_chars
+MAX_QUESTION_CHARS = MEMBER_LIMITS.max_question_chars
+MAX_PARAGRAPHS_PER_SECTION = MEMBER_LIMITS.max_paragraphs_per_section
+MAX_PARAGRAPH_CHARS = MEMBER_LIMITS.max_paragraph_chars
 MIN_OPENING_CHARS = 20
 
 
@@ -186,6 +187,7 @@ def validate_draft(
     segments: list[InputSegment],
     is_follow_up: bool,
     feedback_id: str | None = None,
+    limits: PersonalEditionTierLimits = MEMBER_LIMITS,
 ) -> None:
     """Validate an EditionContent draft against the accepted plan and segments.
 
@@ -240,14 +242,14 @@ def validate_draft(
                     + section.section_id
                     + " references unknown segment id"
                 )
-        if len(section.paragraphs) > MAX_PARAGRAPHS_PER_SECTION:
+        if limits.max_paragraphs_per_section is not None and len(section.paragraphs) > limits.max_paragraphs_per_section:
             raise DraftValidationError(
                 "draft section "
                 + section.section_id
                 + " exceeds the paragraph limit"
             )
         for para in section.paragraphs:
-            if len(para) > MAX_PARAGRAPH_CHARS:
+            if limits.max_paragraph_chars is not None and len(para) > limits.max_paragraph_chars:
                 raise DraftValidationError(
                     "draft section "
                     + section.section_id
@@ -282,16 +284,16 @@ def validate_draft(
         _validate_applied_feedback(af, draft_section_ids, feedback_id)
 
     # Length bounds on visible scalar fields.
-    _check_length(draft.publication_title, "publication_title", MAX_TITLE_CHARS)
-    _check_length(draft.edition_title, "edition_title", MAX_TITLE_CHARS)
-    _check_length(draft.deck, "deck", MAX_DECK_CHARS)
+    _check_length(draft.publication_title, "publication_title", limits.max_title_chars)
+    _check_length(draft.edition_title, "edition_title", limits.max_title_chars)
+    _check_length(draft.deck, "deck", limits.max_deck_chars)
     if len(draft.opening) < MIN_OPENING_CHARS:
         raise DraftValidationError("opening is too short")
     if draft.next_edition_prompt is not None:
         _check_length(
             draft.next_edition_prompt.question,
             "next_edition_prompt.question",
-            MAX_QUESTION_CHARS,
+            limits.max_question_chars,
         )
 
 
@@ -315,10 +317,10 @@ def _validate_applied_feedback(
         )
 
 
-def _check_length(value: str, field_name: str, maximum: int) -> None:
+def _check_length(value: str, field_name: str, maximum: int | None) -> None:
     if not isinstance(value, str):
         raise DraftValidationError(field_name + " must be a string")
-    if len(value) > maximum:
+    if maximum is not None and len(value) > maximum:
         raise DraftValidationError(
             field_name + " exceeds the maximum length of " + str(maximum)
         )
@@ -396,6 +398,7 @@ def validate_draft_full(
     is_follow_up: bool,
     feedback_id: str | None = None,
     prohibited_inferences: Iterable[str] = (),
+    limits: PersonalEditionTierLimits = MEMBER_LIMITS,
 ) -> None:
     """Run the complete deterministic production validation stack on a draft.
 
@@ -427,6 +430,7 @@ def validate_draft_full(
         segments=segments,
         is_follow_up=is_follow_up,
         feedback_id=feedback_id,
+        limits=limits,
     )
 
     # 2. Unsafe-markup rejection over the full parsed payload.

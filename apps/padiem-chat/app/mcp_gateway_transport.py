@@ -13,6 +13,10 @@ import json
 import re
 import time
 
+from padiem_ai_core.pc_tool_limits import MEMBER_LIMITS, PcToolLimits
+from padiem_ai_core.pc_walk_arguments import (
+    SEARCH_CURSOR_PATTERN, SEARCH_PAGE_ROWS, WALK_CURSOR_PATTERN, valid_list_page, valid_search_page,
+)
 from starlette.responses import JSONResponse, Response
 
 from .mcp_gateway_dispatch import APPROVAL_META_KEY, dispatch_mcp_tool
@@ -30,7 +34,6 @@ from .mcp_gateway_session import (
 )
 from .mcp_oauth_metadata import authorization_challenge
 from .same_origin_guard import expected_browser_origin
-from padiem_ai_core.pc_tool_limits import MEMBER_LIMITS, PcToolLimits
 
 
 MCP_GATEWAY_PATH = "/api/mcp"
@@ -84,11 +87,39 @@ _JOB_ID = {
 #: The read-only file tools whose answer may arrive after the first call:
 #: a large folder listing, a file read, or a shallow/recursive name search.
 #: A write still reports its own verification and keeps one answer per call.
-PC_FILES_RESUME_TOOLS = frozenset({"pc_list", "pc_read", "pc_search"})
+PC_FILES_RESUME_TOOLS = frozenset({"pc_list", "pc_read", "pc_search", "pc_search_contents"})
 _PC_FILE_JOB_ID = re.compile(r"dsp_[0-9a-f]{32}\Z")
-#: The furthest page a listing may start at. The PC always sends one capped
-#: page, so an offset past this is a caller mistake, not a longer walk.
-_PC_LIST_OFFSET_MAX = 10_000
+
+
+def _list_properties(limits: PcToolLimits) -> dict:
+    properties = {
+        "path": _PATH,
+        "depth": {"type": "integer", "minimum": 1, "default": 1,
+                  "description": "지정한 깊이까지 봅니다. 1은 바로 아래만 봅니다."},
+        "offset": {"type": "integer", "minimum": 0,
+                   "description": "깊이 1에서 건너뛸 항목 수입니다."},
+        "job_id": _JOB_ID, "device": _DEVICE,
+    }
+    if limits.list_max_depth is not None:
+        properties["depth"]["maximum"] = limits.list_max_depth
+    if limits.list_max_offset is not None:
+        properties["offset"]["maximum"] = limits.list_max_offset
+    if limits.list_max_rows is None:
+        properties["cursor"] = {
+            "type": "string", "pattern": WALK_CURSOR_PATTERN,
+            "description": "이전 next_cursor. 같은 path와 depth로 다음 목록을 요청합니다.",
+        }
+    return properties
+
+
+_SEARCH_PAGE_PROPERTIES = {
+    "cursor": {"type": "string", "pattern": SEARCH_CURSOR_PATTERN,
+               "description": "다음 쪽을 읽을 next_cursor 또는 중지할 검색의 search_id."},
+    "page_size": {"type": "integer", "minimum": 1, "maximum": SEARCH_PAGE_ROWS,
+                  "description": "한 쪽의 건수(기본 50)."},
+    "cancel": {"type": "boolean",
+               "description": "true이면 cursor로 가리키는 검색을 중지합니다."},
+}
 
 
 def _browser_tool_definitions():
@@ -119,11 +150,10 @@ def _browser_tool_definitions():
 def _static_tool_definitions(*, shell_user_mode_enabled: bool = False,
                              session_enabled: bool = False,
                              shell_wait_seconds: int | None = 150,
-                             shell_read_max_bytes: int | None = MEMBER_LIMITS.shell_read_max_bytes,
-                             session_limits: PcToolLimits = MEMBER_LIMITS):
+                             file_limits: PcToolLimits = MEMBER_LIMITS):
     session_enabled = session_enabled and shell_user_mode_enabled
     start_properties = pc_shell_start_properties(user_mode_enabled=shell_user_mode_enabled)
-    read_properties = pc_shell_read_properties(max_read_bytes=shell_read_max_bytes)
+    read_properties = pc_shell_read_properties(max_read_bytes=file_limits.shell_read_max_bytes)
     stop_properties = dict(PC_SHELL_STOP_PROPERTIES)
     session_tools = []
     if session_enabled:
@@ -136,7 +166,7 @@ def _static_tool_definitions(*, shell_user_mode_enabled: bool = False,
             "enter=false면 글자만 보냅니다. "
             "program_state는 입력 대기(waiting_input), 실행 중(running), 종료(ended)를 알려 줍니다. "
             "출력이 더 있거나 입력 결과가 불확실하면 pc_shell_read로 확인하세요.",
-            session_input_properties(session_limits), mutates=True, required=["job_id"]))
+            session_input_properties(file_limits), mutates=True, required=["job_id"]))
     return sorted([
         *_browser_tool_definitions(),
         *session_tools,
@@ -145,30 +175,24 @@ def _static_tool_definitions(*, shell_user_mode_enabled: bool = False,
                   "지정 폴더 안의 파일과 폴더를 한 번에 50개씩 봅니다. 각 항목은 이름·종류(파일/폴더)·크기·수정 시각입니다. "
                   "다음 페이지는 offset으로 이어 봅니다. 첫 응답에서 기다리는 시간이 지나면 작업 ID를 돌려주며, "
                   "같은 도구에 job_id를 넣어 다시 부르면 결과를 읽습니다. "
-                   "depth를 2 또는 3으로 주면 요청 폴더부터 그 깊이까지의 항목을 한 번에 봅니다. 각 행에는 요청 폴더 기준 "
-                   "상대 경로와 깊이가 담기고 최대 200행에서 잘립니다(truncated 참). 깊이 2 이상에서는 offset 이어 보기를 "
-                   "지원하지 않습니다. 숨김·시스템 폴더와 바로가기(재분석 지점, 심볼릭 링크)는 따라 들어가지 않습니다. "
+                    "depth를 주면 요청 폴더 기준 상대 경로와 깊이를 함께 봅니다. 깊이 2 이상에서는 offset 이어 보기를 "
+                    "지원하지 않습니다. 관리자는 has_more가 참이면 같은 path·depth와 next_cursor로 이어 봅니다. "
+                    "회원은 3단계·200행까지입니다. 숨김·시스템 폴더와 바로가기(재분석 지점, 심볼릭 링크)는 따라 들어가지 않습니다. "
                    "path를 비우면 이 PC에 등록된 폴더 목록(표시 이름·실제 루트)을 돌려줍니다. "
                    "절대 경로도 등록 폴더 안이면 상대 경로로 바꿔 처리합니다. 먼저 path 없이 등록 폴더를 확인하세요.",
-                   {"path": _PATH,
-                    "depth": {"type": "integer", "minimum": 1, "maximum": 3, "default": 1,
-                              "description": "몇 단계 아래까지 볼지입니다. 1은 바로 아래만, 2·3은 그 깊이까지입니다."},
-                    "offset": {"type": "integer", "minimum": 0, "maximum": _PC_LIST_OFFSET_MAX,
-                               "description": "건너뛸 항목 수입니다. 한 번에 50개씩 보며 첫 응답의 total과 has_more로 이어 봅니다."},
-                    "job_id": _JOB_ID, "device": _DEVICE}, required=[]),
+                    _list_properties(file_limits), required=[]),
         _tool("pc_search", "폴더 안 이름 검색", "지정 폴더 바로 아래 이름에서 검색어를 찾습니다. 하위 폴더 전체 검색은 아닙니다. "
-                  "recursive를 true로 주면 하위 폴더까지 이름을 찾습니다. 이때 최대 2,000개 항목을 훑고 결과는 50건에서 "
-                  "끊깁니다(has_more 참), 각 행에는 요청 폴더 기준 상대 경로가 담기고, 숨김·시스템 폴더와 바로가기"
+                  "recursive를 true로 주면 하위 폴더까지 이름을 찾고, path를 생략하면 등록된 모든 폴더를 찾습니다. "
+                  "관리자는 50건씩 이어 받습니다. 회원의 여러 폴더 검색은 폴더마다 2,000개 항목을 훑고 합계 50건까지입니다. "
+                  "각 행에는 상대 경로가 담기고, 숨김·시스템 폴더와 바로가기"
                   "(재분석 지점, 심볼릭 링크)는 따라 들어가지 않습니다. recursive에는 검색어가 필요합니다. "
                   "먼저 path 없이 pc_list로 등록 폴더와 표시 이름을 확인하세요. recursive 검색의 결과가 더 있으면 "
-                  "응답의 next_cursor를 cursor에 넣고 같은 path로 다시 불러 다음 쪽을 받습니다(한 폴더 기준).",
+                  "응답의 next_cursor와 같은 path·query로 다음 쪽을 받습니다. 검색을 중지하려면 search_id를 cursor에 넣고 cancel=true로 호출합니다. "
+                  "실행 중 받은 job_id는 이 도구로 조회하거나 pc_shell_stop으로 중지할 수 있습니다.",
                   {"path": _PATH, "query": {"type": "string", "minLength": 1},
                    "recursive": {"type": "boolean", "default": False,
                                  "description": "true면 하위 폴더까지 이름을 찾습니다."},
-                   "cursor": {"type": "string", "pattern": "^[0-9a-f]{32}$",
-                              "description": "이전 응답의 next_cursor. recursive 검색에서만 씁니다."},
-                   "page_size": {"type": "integer", "minimum": 1, "maximum": 50,
-                                 "description": "한 쪽의 건수(1~50, 기본 50)."},
+                   **_SEARCH_PAGE_PROPERTIES,
                    "job_id": _JOB_ID, "device": _DEVICE},
                   required=[]),
         _tool("pc_read", "파일 읽기",
@@ -218,17 +242,16 @@ def _static_tool_definitions(*, shell_user_mode_enabled: bool = False,
         _tool("pc_jobs_recent", "최근 PC 작업 목록",
                   "이 토큰이 시작한 최근 PC 명령 작업을 기기별로 보여 줍니다. 앱이 응답을 끊어 작업 ID를 "
                   "받지 못했을 때 여기서 다시 찾습니다. 각 행에는 작업 ID·상태(대기·실행 중·완료·실패·중지·만료)·종료 코드·"
-                  "출력 유무와 크기가 담기며, 출력 본문은 주지 않습니다. 출력은 pc_shell_read에 작업 ID를 넣어 읽습니다.",
+                  "출력 유무와 크기가 담깁니다. 출력은 pc_shell_read에 작업 ID를 넣어 읽습니다. "
+                  "관리자는 next_cursor를 다음 호출의 cursor로 전달해 목록을 이어 봅니다.",
                   PC_JOBS_RECENT_PROPERTIES),
         _tool("pc_search_contents", "파일 내용 검색",
-                  "지정 폴더의 파일 내용에서 검색어를 찾습니다. 이름이 아니라 내용이며, 텍스트·마크다운·CSV·코드 "
-                  "파일만 봅니다. Office·PDF·HWPX 문서는 이름만 대조합니다. "
-                  "하위 폴더까지 훑되 최대 2,000개 파일까지만 보고, 결과는 50건에서 끊깁니다. "
-                  "끊긴 뒤 결과의 has_more는 참이며 이 도구는 이어 읽기를 지원하지 않습니다 — "
-                  "검색 범위를 더 좁혀 다시 찾으세요. 각 결과는 일치한 줄과 그 줄의 위치만 담습니다. "
-                  "먼저 path 없이 pc_list로 등록 폴더와 표시 이름을 확인하세요.",
+                  "등록 폴더에서 파일 내용을 찾습니다. path를 생략하면 등록된 모든 폴더를 찾습니다. "
+                  "관리자는 텍스트·코드·Office·PDF·HWPX 문서를 검색하고 next_cursor로 이어 받습니다. "
+                  "다음 쪽은 같은 path·query로 호출하고, 검색을 중지하려면 search_id를 cursor에 넣고 cancel=true로 호출합니다. "
+                  "실행 중 받은 job_id는 이 도구로 조회하거나 pc_shell_stop으로 중지할 수 있습니다.",
                   {"path": _PATH, "query": {"type": "string", "minLength": 1, "maxLength": 200},
-                   "device": _DEVICE}, required=["path", "query"]),
+                   **_SEARCH_PAGE_PROPERTIES, "job_id": _JOB_ID, "device": _DEVICE}, required=[]),
         _tool("pc_file_info", "파일 정보",
                   "파일 한 건의 이름·종류·크기·수정 시각을 봅니다. 파일 경로를 주세요. "
                   "폴더 경로를 주면 pc_list와 같이 그 폴더 바로 아래 항목이 나옵니다. "
@@ -285,21 +308,20 @@ def _pc_shell_user_mode_enabled(request) -> bool:
 
 
 def _visible_tools(request, *, shell_wait_seconds: int | None = 150,
-                   shell_read_max_bytes: int | None = MEMBER_LIMITS.shell_read_max_bytes,
-                   session_limits: PcToolLimits = MEMBER_LIMITS) -> list:
-    if _pc_shell_enabled(request):
-        return _static_tool_definitions(
-            shell_user_mode_enabled=_pc_shell_user_mode_enabled(request),
-            session_enabled=pc_session_enabled(request), shell_wait_seconds=shell_wait_seconds,
-            shell_read_max_bytes=shell_read_max_bytes, session_limits=session_limits)
-    return [tool for tool in _static_tool_definitions(shell_user_mode_enabled=_pc_shell_user_mode_enabled(request)) if tool["name"] not in PC_SHELL_TOOL_NAMES]
+                   file_limits: PcToolLimits = MEMBER_LIMITS) -> list:
+    enabled = _pc_shell_enabled(request)
+    tools = _static_tool_definitions(
+        shell_user_mode_enabled=_pc_shell_user_mode_enabled(request),
+        session_enabled=enabled and pc_session_enabled(request), shell_wait_seconds=shell_wait_seconds,
+        file_limits=file_limits,
+    )
+    return tools if enabled else [tool for tool in tools if tool["name"] not in PC_SHELL_TOOL_NAMES]
 
 
 def validate_tool_arguments(name, arguments, *, user_mode_enabled: bool | None = None,
                             session_enabled: bool | None = None,
                             shell_wait_seconds: int | None = 150,
-                            shell_read_max_bytes: int | None = MEMBER_LIMITS.shell_read_max_bytes,
-                            session_limits: PcToolLimits = MEMBER_LIMITS):
+                            file_limits: PcToolLimits = MEMBER_LIMITS):
     """Validate our closed string-only schemas, including unknown keys.
 
     This is intentionally not a general JSON Schema interpreter. The registry
@@ -308,18 +330,18 @@ def validate_tool_arguments(name, arguments, *, user_mode_enabled: bool | None =
     """
     if name == PC_SHELL_INPUT_TOOL_NAME:
         return bool(session_enabled and user_mode_enabled
-                    and validate_pc_session_input_arguments(arguments, limits=session_limits))
+                    and validate_pc_session_input_arguments(arguments, limits=file_limits))
     if isinstance(name, str) and name in PC_SHELL_TOOL_NAMES:
         if not isinstance(arguments, dict):
             return False
         from .mcp_gateway_shell import validate_shell_tool_arguments
         return validate_shell_tool_arguments(name, arguments, user_mode_enabled=user_mode_enabled,
                                              session_enabled=session_enabled, max_wait_seconds=shell_wait_seconds,
-                                             max_read_bytes=shell_read_max_bytes)
+                                             max_read_bytes=file_limits.shell_read_max_bytes)
     tool = _TOOLS.get(name) if isinstance(name, str) else None
     if tool is None or not isinstance(arguments, dict):
         return False
-    properties = tool["inputSchema"]["properties"]
+    properties = _list_properties(file_limits) if name == "pc_list" else tool["inputSchema"]["properties"]
     if (not set(tool["inputSchema"]["required"]) <= set(arguments)
             or not set(arguments) <= set(properties)):
         return False
@@ -333,19 +355,22 @@ def validate_tool_arguments(name, arguments, *, user_mode_enabled: bool | None =
             return isinstance(job_id, str) and _PC_FILE_JOB_ID.fullmatch(job_id) is not None
         if not names:
             return name == "pc_list"
+        if "job_id" in names:
+            return False
         if name == "pc_read":
             if names not in ({"path"}, {"path", "offset", "length"},
                              {"path", "start_line", "line_count"},
                              {"path", "page", "page_count"}, {"path", "sheet", "range"}):
                 return False
         elif name == "pc_list":
-            if not {"path"} <= names <= {"path", "offset", "depth"}:
+            if "path" not in names or not valid_list_page(arguments, file_limits):
                 return False
-            depth = arguments.get("depth", 1)
-            if type(depth) is int and depth > 1 and arguments.get("offset", 0) != 0:
+        else:
+            recursive = name == "pc_search_contents" or arguments.get("recursive") is True
+            if ("query" not in names or ("path" not in names and not recursive)
+                    or (set(_SEARCH_PAGE_PROPERTIES) & names and not recursive)
+                    or not valid_search_page(arguments)):
                 return False
-        elif not {"path", "query"} <= names <= {"path", "query", "recursive", "cursor", "page_size"}:
-            return False
     valid = True
     for key, schema in properties.items():
         if key not in arguments:
@@ -538,8 +563,8 @@ async def mcp_gateway_endpoint(request):
         from .member_grade_access import verified_pc_tool_limits
         limits = await verified_pc_tool_limits(request, principal["owner_id"])
         return _result(request_id, {"tools": _visible_tools(
-            request, shell_wait_seconds=limits.shell_wait_seconds,
-            shell_read_max_bytes=limits.shell_read_max_bytes, session_limits=limits)}, version, cacheable=True)
+            request, shell_wait_seconds=limits.shell_wait_seconds, file_limits=limits,
+        )}, version, cacheable=True)
     if method == "tools/call":
         name, arguments = params.get("name"), params.get("arguments", {})
         shell_user_mode = _pc_shell_user_mode_enabled(request)
@@ -582,7 +607,7 @@ async def mcp_gateway_endpoint(request):
                               request_id, data={"code": "tool_not_enabled", "tool": name})
         if not validate_tool_arguments(name, arguments, user_mode_enabled=shell_user_mode,
                                        session_enabled=session_enabled, shell_wait_seconds=shell_wait,
-                                       shell_read_max_bytes=limits.shell_read_max_bytes, session_limits=limits):
+                                       file_limits=limits):
             return _error(-32602, "Unknown tool or invalid arguments", request_id)
         call_meta = params.get("_meta", {})
         if not isinstance(call_meta, dict) or (APPROVAL_META_KEY in call_meta and (not isinstance(call_meta[APPROVAL_META_KEY], str) or not re.fullmatch(r"mcpa_[0-9a-f]{32}", call_meta[APPROVAL_META_KEY]))):

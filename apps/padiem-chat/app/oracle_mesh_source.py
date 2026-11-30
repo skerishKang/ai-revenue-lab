@@ -365,6 +365,10 @@ class OracleMeshReturnSource:
         expected = self.cancel_check_token(dispatch_id).encode("ascii")
         return hmac.compare_digest(candidate, expected)
 
+    def shell_input_token(self, claim: str) -> str:
+        material = b"mesh-shell-input:v1:" + claim.encode("ascii")
+        return hmac.new(self._secret, material, hashlib.sha256).hexdigest()
+
 
 async def _resolve_oracle_store_text(raw: Any) -> Any:
     """Plain strings pass through; Secrets Store bindings resolve via async .get()."""

@@ -61,7 +61,8 @@ def test_real_callback_original_and_public_session_projection(tmp_path, action, 
                                                        nonce_sha256=hashlib.sha256(nonce.encode()).hexdigest())
         state = _state()
         state.history_store = history
-        wire = {"dispatch_id": row["dispatch_id"], "nonce": nonce, "termination": termination,
+        wire = {"dispatch_id": row["dispatch_id"], "nonce": nonce, "node_ref": NODE,
+                "termination": termination,
                 "exit_code": exit_code, "content_utf8": body.decode(),
                 "content_sha256": hashlib.sha256(body).hexdigest(), "content_bytes": len(body)}
         response = await routes.oracle_mesh_read_result(Request(wire, state, secret=SECRET))

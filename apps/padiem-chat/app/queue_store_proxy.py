@@ -67,6 +67,7 @@ QUEUE_USER_AGENT = "PadiemChat-Queue/1.0"
 QUEUE_DISPATCH_METHODS = frozenset({
     "get_pc_output_dispatch_for_owner",
     "list_recent_pc_command_dispatches",
+    "page_recent_pc_command_dispatches",
     "get_oracle_mesh_dispatch_pin",
     "get_oracle_mesh_run_correlation",
     "get_oracle_mesh_run_command",
@@ -139,6 +140,7 @@ QUEUE_DRIVE_METHODS = frozenset({
 })
 #: #6460 step 2 — typed text deposited once and taken once by the executor.
 QUEUE_DESKTOP_TEXT_METHODS = frozenset({"deposit_desktop_text", "take_desktop_text"})
+_QUEUE_SHELL_INPUT_METHODS = frozenset({"deposit_shell_input", "take_shell_input", "discard_shell_input"})
 QUEUE_PC_OUTPUT_METHODS = frozenset({
     "begin_pc_output", "append_pc_output", "finish_pc_output",
     "read_pc_output", "search_pc_output",
@@ -155,6 +157,10 @@ __all__ = [
 
 class QueueUnavailable(RuntimeError):
     """The queue could not answer. Never carries an argument or a response body."""
+
+    def __init__(self, message: str = '', *, status_code: int | None = None):
+        super().__init__(message)
+        self.status_code = status_code
 
 
 def queue_backend(value: Any) -> str:
@@ -302,6 +308,7 @@ class QueueStoreClient:
         safe_method = method if method in (
             QUEUE_DISPATCH_METHODS | QUEUE_PAIRING_METHODS | QUEUE_PRESENCE_METHODS
             | QUEUE_DRIVE_METHODS | QUEUE_PC_OUTPUT_METHODS | QUEUE_DESKTOP_TEXT_METHODS
+            | _QUEUE_SHELL_INPUT_METHODS
         ) else "other"
 
         def record(outcome, reason, exception="none", transport_phase="none"):
@@ -335,7 +342,7 @@ class QueueStoreClient:
                     stage, status = "status", response.status_code
                     if status != 200:
                         record("error", "http_status")
-                        raise QueueUnavailable("the queue refused the call")
+                        raise QueueUnavailable("the queue refused the call", status_code=status)
                     stage = "body_read"
                     raw = b"".join([chunk async for chunk in response.aiter_bytes()])
                     stage = "json_decode"
@@ -483,6 +490,8 @@ class QueueForwardingHistoryStore:
     projects and the R2 originals keep their exact home and no call site has to be
     rewritten to move the PC-lane state.
     """
+
+    _mesh_attempt_receipts = True
 
     def __init__(self, inner: Any, client: QueueStoreClient):
         if inner is None:
