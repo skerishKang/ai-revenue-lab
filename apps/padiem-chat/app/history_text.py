@@ -123,7 +123,10 @@ async def expire_stale_confirmation_cards_for_all_owners(
 HISTORY_PREVIEW_SUFFIX = "\n[저장 미리보기: 전체 내용 중 일부만 저장되었습니다.]"
 
 
-def _bounded_text(value: str, label: str, preserve_edges: bool = False) -> str:
+def _bounded_text(
+    value: str, label: str, preserve_edges: bool = False,
+    *, max_chars: int | None = MAX_HISTORY_MESSAGE_CHARS,
+) -> str:
     # #4139: the stored preview is edge-trimmed by default. A terminal command
     # result is the one caller that must keep the exact leading/trailing
     # whitespace the PC produced, so it opts in explicitly instead of changing
@@ -134,10 +137,11 @@ def _bounded_text(value: str, label: str, preserve_edges: bool = False) -> str:
     # Persistence is a bounded display preview, never a model-input ceiling.
     # Mark incomplete previews explicitly so users do not mistake saved history
     # for a full transcript when a long request/answer reached the provider.
-    if len(text) <= MAX_HISTORY_MESSAGE_CHARS:
+    if max_chars is None or len(text) <= max_chars:
         return text
     suffix = HISTORY_PREVIEW_SUFFIX
-    return text[:MAX_HISTORY_MESSAGE_CHARS - len(suffix)] + suffix
+    keep = max_chars - len(suffix)
+    return (text[:keep] if keep > 0 else "") + suffix
 
 
 def _title_from_user_text(text: str) -> str:

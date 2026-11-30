@@ -10,7 +10,8 @@ from padiem_ai_core.tier_limits import MEMBER_LIMITS
 
 from .history_errors import HistoryForbidden
 
-MAX_HISTORY_MESSAGE_CHARS = 8000
+# The member message bound; a verified admin's row holds None (no product cap).
+MAX_HISTORY_MESSAGE_CHARS = MEMBER_LIMITS.ui_chat_message_chars
 MAX_MODEL_CONTEXT_BYTES = 5_500_000  # bounded transport, not model token budget
 MAX_HISTORY_TITLE_CHARS = 80  # tier-limit-keep: 2 DB 스키마 title 길이 CHECK(001_auth_history.sql)와 맞춤
 
