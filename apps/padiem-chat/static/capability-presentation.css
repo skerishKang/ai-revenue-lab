@@ -278,7 +278,7 @@
 .capability-action-primary {
   border-color: color-mix(in srgb, var(--accent) 54%, var(--capability-line));
   background: var(--accent);
-  color: #fff;
+  color: var(--capability-presentation-action-ink);
 }
 
 .capability-action:disabled {
