@@ -60,10 +60,18 @@ def line_fields(answer: Any, dispatch_id: str, *, status: str) -> dict:
     started = _instant(me.get("started_at"))
     queued = _instant(me.get("queued_at"))
     waiting = (me.get("state") or status) == "queued"
+    ahead = line[:index] if index is not None else None
+    if me.get("parallel") is True:
+        # Claimed user jobs have their own helper admission; another such job
+        # does not occupy the PC's console slot. SYSTEM and legacy jobs do.
+        ahead = [] if not waiting else (
+            [entry for entry in ahead if entry.get("parallel") is not True]
+            if ahead is not None else None
+        )
     fields = {
-        "queue_position": index,
+        "queue_position": len(ahead) if ahead is not None else None,
         "queued_seconds": _seconds(as_of, queued) if waiting else _seconds(started, queued),
-        "ahead": [_ahead(entry) for entry in line[:index]] if index is not None else None,
+        "ahead": [_ahead(entry) for entry in ahead] if ahead is not None else None,
     }
     if index is None and not waiting and status == "running":
         # Running without the console (a detached job): nothing in this line is in front of it.

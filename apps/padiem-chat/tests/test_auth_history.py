@@ -198,6 +198,14 @@ async def test_no_store_reports_not_ready_and_keeps_anonymous_chat():
         # visitor, but only in a deployment that can actually authenticate. An
         # app with no store is not one, so the browser must never gate here.
         "model_requires_session": False,
+        # Anonymous/unknown auth must receive the complete member UI row.
+        "ui_limits": {
+            "automation_name_chars": 120,
+            "automation_expression_chars": 120,
+            "calendar_memo_chars": 2000,
+            "sidebar_search_chars": 80,
+            "chat_message_chars": 8000,
+        },
     }
     assert chat.status_code == 200
     assert "conversation_id" not in chat.json()
