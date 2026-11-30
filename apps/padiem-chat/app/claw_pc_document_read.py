@@ -121,6 +121,7 @@ def _document_stream_lines(frame: str, *, source_max_bytes: int | None) -> list[
         "    $pipe.Write($magic,0,$magic.Length)",
         "    $pipe.Write($headerSize,0,$headerSize.Length)",
         "    $pipe.Write($header,0,$header.Length)",
+        # tier-limit-keep: 4 one bounded pipe CopyTo buffer; all declared source bytes reach the v2 spooled receiver.
         "    $source.CopyTo($pipe,65536)",
         "  }finally{$pipe.Dispose()}",
         "  $child.WaitForExit()",

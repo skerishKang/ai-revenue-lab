@@ -67,7 +67,8 @@ if "workers" not in sys.modules:
             self.headers = headers or {}
 
     class _FakeWorkerEntrypoint:
-        def __init__(self, env=None):
+        def __init__(self, ctx, env):
+            self.ctx = ctx
             self.env = env
 
     class _FakeDurableObject:
@@ -243,7 +244,7 @@ def _b62_app_with_real_broker(*, namespace: _Namespace):
     """create_app() exactly like worker.py, composed against the real
     Default gateway bound to the real durable object."""
 
-    default_gateway = broker_worker.Default(_Env(namespace))
+    default_gateway = broker_worker.Default(None, _Env(namespace))
     settings = Settings.from_values(
         runtime_mode="mock",
         auth_mode="password",
@@ -463,7 +464,7 @@ def test_real_broker_credential_expiry_with_current_session_cannot_project_onlin
     monkeypatch.setattr(broker_runtime, "datetime", _FrozenBrokerDatetime, raising=True)
 
     # The real Default gateway still answers through the actual entrypoint.
-    default_gateway = broker_worker.Default(env)
+    default_gateway = broker_worker.Default(None, env)
     raw = asyncio.run(default_gateway.device_truth({"account_ref": OWNER_ID}))
     assert raw["ok"] is True and raw["available"] is True
     assert raw["device_truth"]["canonical_state"] == "credential_expired"

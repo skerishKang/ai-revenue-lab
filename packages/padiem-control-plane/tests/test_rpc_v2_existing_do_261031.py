@@ -87,7 +87,7 @@ def test_existing_do_initializes_replay_table_and_refuses_duplicates(kind, rows_
         setattr(do, method, dispatch)
         env = types.SimpleNamespace(**{binding: _Namespace(do), secret_binding: SECRET,
                                       'PADIEM_RPC_SERVICE_ID_POLICY': 'required'})
-        worker = module.Default(env=env)
+        worker = module.Default(None, env=env)
         assert storage.sql.db.execute("SELECT name FROM sqlite_master WHERE name='service_request_ids'").fetchone() is None
         first = await worker.fetch(request(method, request_id='request-0000000000000001'))
         second = await worker.fetch(request(method, request_id='request-0000000000000001'))

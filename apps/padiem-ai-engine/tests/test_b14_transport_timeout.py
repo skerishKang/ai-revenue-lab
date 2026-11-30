@@ -26,13 +26,15 @@ APP_ROOT = Path(__file__).resolve().parents[1]
 
 
 class _FakeResponse:
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
-        pass
+    def __init__(self, ctx: Any, env: Any) -> None:
+        self.ctx = ctx
+        self.env = env
 
 
 class _FakeWorkerEntrypoint:
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
-        pass
+    def __init__(self, ctx: Any, env: Any) -> None:
+        self.ctx = ctx
+        self.env = env
 
 
 def _workers_stub() -> types.ModuleType:
