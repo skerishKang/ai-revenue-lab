@@ -10,10 +10,15 @@ queue cannot answer stays ``None`` (design rule 3).
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from collections.abc import Mapping
 from typing import Any
 
 WAIT_STATES = ("queued", "running", "expired")
 WAIT_REASONS = ("pc_busy", "pc_offline", "approval_pending", "turn_budget")
+
+#: The termination of a row that a Chat turn staged and that nobody claimed before the turn ended.
+SKIPPED_TURN_ENDED = "skipped_turn_ended"
+SKIPPED_TURN_ENDED_ANSWER = "PC가 늦게 켜져서 이 작업은 하지 않았어요"
 
 #: One Chat turn's wait ceiling; a predicted wait beyond it asks the user.
 ASK_USER_WAIT_SECONDS = 21
@@ -32,11 +37,18 @@ def _parse_time(value: Any) -> datetime | None:
     return parsed
 
 
+def turn_ended(dispatch: Mapping[str, Any]) -> bool:
+    """The queue settled this row unstarted because the turn that asked for it was over."""
+    return dispatch.get("state") == "failed" and dispatch.get("termination") == SKIPPED_TURN_ENDED
+
+
 def dispatch_expired(dispatch: dict[str, Any], *, now: datetime | None = None) -> bool:
-    """A pending row past its expiry was never handed to a PC (design rule 1).
+    """A row that was never handed to a PC: its turn ended first, or a pending row ran past expiry.
 
     The row is read only; expiry is a read-time judgment, never a write.
     """
+    if turn_ended(dispatch):
+        return True
     if dispatch.get("state") != "pending":
         return False
     expires = _parse_time(dispatch.get("expires_at"))
@@ -88,6 +100,7 @@ def pc_wait_block(
         reason = None
     ask_user = bool(wait_state == "queued" and isinstance(eta, int) and eta > ASK_USER_WAIT_SECONDS)
     return {
+        **({"code": SKIPPED_TURN_ENDED} if turn_ended(dispatch) else {}),
         "state": wait_state,
         "position": position,
         "queue_size": queue_size,

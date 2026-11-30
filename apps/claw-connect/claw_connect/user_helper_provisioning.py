@@ -116,12 +116,6 @@ def folder_sddl(user_sid: str) -> str:
     )
 
 
-def user_only_folder_sddl(user_sid: str) -> str:
-    """A per-user receipt folder with inheritance cut and no other account named."""
-    _require_sid(user_sid)
-    return f"O:{user_sid}D:PAI(A;OICI;FA;;;{user_sid})"
-
-
 def secret_sddl(user_sid: str) -> str:
     """The secret: SYSTEM and Administrators in full, this user reading, nobody else."""
     _require_sid(user_sid)
@@ -240,10 +234,6 @@ class WindowsSecurity:
             pointer(ctypes.c_int),
         ]
         self.advapi.GetSecurityDescriptorDacl.restype = ctypes.c_int
-        self.advapi.GetSecurityDescriptorOwner.argtypes = [
-            ctypes.c_void_p, pointer(ctypes.c_void_p), pointer(ctypes.c_int),
-        ]
-        self.advapi.GetSecurityDescriptorOwner.restype = ctypes.c_int
         self.advapi.OpenProcessToken.argtypes = [
             ctypes.c_void_p, ctypes.c_ulong, pointer(ctypes.c_void_p),
         ]
@@ -395,23 +385,6 @@ class WindowsSecurity:
             failed = self.advapi.SetNamedSecurityInfoW(
                 path, self._SE_FILE_OBJECT, self._DACL | self._PROTECTED_DACL,
                 None, None, access, None)
-            if failed:
-                raise ctypes.WinError(failed)
-        finally:
-            self.kernel.LocalFree(descriptor)
-
-    def set_owner(self, path: str, sddl: str) -> None:
-        """Restore the intended owner when Windows assigned a group owner."""
-        descriptor = self._descriptor(sddl)
-        try:
-            owner = ctypes.c_void_p()
-            defaulted = ctypes.c_int()
-            if not self.advapi.GetSecurityDescriptorOwner(
-                    descriptor, ctypes.byref(owner), ctypes.byref(defaulted)) or not owner.value:
-                raise self._failure()
-            failed = self.advapi.SetNamedSecurityInfoW(
-                path, self._SE_FILE_OBJECT, self._OWNER,
-                owner, None, None, None)
             if failed:
                 raise ctypes.WinError(failed)
         finally:

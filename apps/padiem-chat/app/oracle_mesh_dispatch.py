@@ -19,7 +19,7 @@ from .connector_account_shadow import mode_connector_read
 from .control_plane_identity import IdentityBridgeError
 from .history import HistoryError, HistoryForbidden
 from .mcp_pc_session_receipt import SessionInputReceipt
-from .pc_dispatch_ttl import dispatch_ttl_seconds
+from .pc_dispatch_ttl import dispatch_ttl_seconds, turn_bound_argument
 from .request_telemetry import emit_stage_event
 from .oracle_mesh_contract import (
     EXECUTION_MODE_MESH, _COMMAND_FILE_SENTINEL, _COMMAND_PATH_RELATIVE,
@@ -587,6 +587,7 @@ async def dispatch_oracle_mesh_command_intent(
             **({"share_roots": share_roots} if share_roots else {}),
             **({"background": background, "job_operation": job_operation}
                if background or job_operation is not None else {}),
+            **turn_bound_argument(history_store),
             user_mode=user_mode,
             **({"retain_shell_receipt": True} if retry_fingerprint is not None else {}),
             **({"retain_file_receipt": True} if keyed_ref else {}),
@@ -789,6 +790,7 @@ async def dispatch_oracle_mesh_file_read_intent(
             tool_call_ref=None if keyed_ref else tool_call_ref,
             read_only=True,
             **({"background": True, "job_operation": job_operation} if background else {}),
+            **turn_bound_argument(history_store),
             **({"retain_file_receipt": True} if keyed_ref else {}),
             user_mode=user_mode,
         )

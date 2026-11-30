@@ -42,6 +42,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route, Router
 
+from app.pilot.model_audit_pages import InvalidAuditCursor, read_audit_page
 from app.pilot.reasoning_policy import normalize_policy
 from app.pilot.service_proof import service_proof_denial
 
@@ -54,7 +55,6 @@ CREDENTIAL_WRITE_PATH = "/v1/admin/model-ops/credential-write"
 AUDIT_PATH = "/v1/admin/model-ops/audit"
 
 MAX_SLOTS = 14
-MAX_AUDIT_ENTRIES = 50
 MAX_BODY_BYTES = 32 * 1024
 MAX_PROVIDERS_PER_SLOT = 8
 PROBE_RECEIPT_TTL_SECONDS = 600
@@ -141,25 +141,6 @@ def _append_audit(entry: dict[str, Any]) -> None:
         # An audit failure must never fabricate a successful write: the caller
         # rolls the write back before this is reached.
         raise
-
-
-def _read_audit(limit: int = MAX_AUDIT_ENTRIES) -> list[dict[str, Any]]:
-    path = _overlay_audit_path()
-    if not path.is_file():
-        return []
-    try:
-        lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
-    except OSError:
-        return []
-    rows: list[dict[str, Any]] = []
-    for line in lines[-limit:]:
-        try:
-            row = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(row, dict):
-            rows.append(row)
-    return rows
 
 
 def _fingerprint(row: dict[str, Any]) -> str:
@@ -901,7 +882,11 @@ async def model_ops_audit(request: Request):
     guard = await _guard(request)
     if guard is not None:
         return guard
-    return _ok({"entries": list(reversed(_read_audit()))})
+    try:
+        entries, cursor = read_audit_page(_overlay_audit_path(), request.query_params.get("before"))
+    except InvalidAuditCursor:
+        return _error("invalid_audit_cursor", "감사 기록의 다음 위치가 올바르지 않습니다.", status=400)
+    return _ok({"entries": entries, "next_cursor": cursor})
 
 
 router = Router(

@@ -454,6 +454,21 @@ def test_retire_then_restore_round_trips_the_effective_catalog(client):
     assert retired_id not in (effective.get("retired_models") or [])
 
 
+def test_verified_retirement_preserves_the_previous_512_entries(client):
+    from app.pilot.model_registry_file import write_overlay
+
+    retired = [f"fixture/retired-{i}" for i in range(512)]
+    write_overlay({"retired_models": retired})
+    target = read_registry()["models"][0]["id"]
+    payload = {"model_id": target, "retire": True}
+    assert post(client, MODEL_RETIRE, payload, proof=False).status_code == 401
+    assert target not in read_overlay()["retired_models"]
+
+    assert post(client, MODEL_RETIRE, payload).status_code == 200
+    assert len(read_overlay()["retired_models"]) == 513
+    assert set(read_registry()["retired_models"]) == {*retired, target}
+
+
 def test_retire_an_unknown_model_is_not_reported_as_success(client):
     response = post(client, MODEL_RETIRE, {"model_id": "example/nope"})
     assert response.status_code == 404
@@ -581,3 +596,26 @@ def test_the_value_never_reaches_the_audit_log(client, tmp_path, monkeypatch):
 
     audit_file = Path(os.environ["B14_REGISTRY_OVERLAY_PATH"]).with_name("model_admin_audit.jsonl")
     assert SYNTHETIC_VALUE not in audit_file.read_text(encoding="utf-8")
+def test_audit_cursor_reads_past_two_pages_without_repeating_appended_entries(client):
+    path = ops._overlay_audit_path()
+    old_rows = [{"index": i, "detail": "x" * 1800} for i in range(120)]
+    path.write_bytes(b"".join(json.dumps(row).encode() + b"\n" for row in old_rows))
+    seen = []
+    endpoint = AUDIT
+    for size in (50, 50, 20):
+        page = get(client, endpoint)
+        assert page.status_code == 200
+        data = page.json()
+        assert len(data["entries"]) == size
+        seen.extend(row["index"] for row in data["entries"])
+        cursor = data["next_cursor"]
+        if len(seen) == 50:
+            with path.open("ab") as stream:
+                stream.write(b'{"index":120}\n')
+        endpoint = f"{AUDIT}?before={cursor}"
+
+    assert cursor is None
+    assert seen == list(reversed(range(120)))
+    assert get(client, f"{AUDIT}?before=invalid").status_code == 400
+    assert get(client, AUDIT).json()["entries"][0]["index"] == 120
+    assert client.get(AUDIT).status_code == 401

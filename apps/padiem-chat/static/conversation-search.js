@@ -14,7 +14,7 @@
   //     never fetches a conversation itself and never infers Claw authority.
 
   const SEARCH_ENDPOINT = "/api/conversations/search";
-  const MAX_QUERY_CHARS = 80;
+  const MAX_QUERY_CHARS = 80; // tier-limit-keep: 5 회원 검색어 기본값
   const DEBOUNCE_MS = 250;
 
   const sidebarSearchButton = document.getElementById("sidebarSearchButton");
@@ -27,6 +27,7 @@
   let generation = 0;
   let authSignature = "";
   let debounceTimer = null;
+  let queryLimit = MAX_QUERY_CHARS;
 
   // This module owns the entry's title/aria-label in both states (hold and
   // enabled), so the static locale bindings must not fight it.
@@ -122,6 +123,11 @@
   // capability projection (the same source the account nav uses), never from
   // client storage. Fail-closed until it reports ready.
   function applyAuthState(auth) {
+    const serverLimit = auth?.authenticated === true ? auth.uiLimits?.sidebar_search_chars : undefined;
+    queryLimit = serverLimit === null ? null
+      : (Number.isSafeInteger(serverLimit) && serverLimit > 0 ? serverLimit : MAX_QUERY_CHARS);
+    if (queryLimit === null) input.removeAttribute("maxlength");
+    else input.maxLength = queryLimit;
     available = Boolean(
       auth && auth.loaded === true && auth.authenticated === true && auth.historyReady === true,
     );
@@ -189,7 +195,8 @@
   }
 
   async function runSearch(rawQuery, seq) {
-    const query = rawQuery.replace(/\s+/g, " ").trim().slice(0, MAX_QUERY_CHARS);
+    const cleaned = rawQuery.replace(/\s+/g, " ").trim();
+    const query = queryLimit === null ? cleaned : cleaned.slice(0, queryLimit);
     if (!query || seq !== generation) return;
     try {
       const response = await fetch(`${SEARCH_ENDPOINT}?q=${encodeURIComponent(query)}`, {

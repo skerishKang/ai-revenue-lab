@@ -38,11 +38,14 @@
 
   function citedSourceNumbers(answerText) {
     const cited = new Set();
-    const pattern = /\[(\d{1,2})\]/g;
+    // A single bracket can cite multiple evidence positions: [1, 2] or [1,2,3].
+    const pattern = /\[(\d{1,2}(?:\s*,\s*\d{1,2})*)\]/g;
     let match;
     while ((match = pattern.exec(answerText)) !== null) {
-      const number = Number(match[1]);
-      if (Number.isInteger(number) && number >= 1) cited.add(number);
+      for (const token of match[1].split(",")) {
+        const number = Number(token.trim());
+        if (Number.isInteger(number) && number >= 1) cited.add(number);
+      }
     }
     return cited;
   }
@@ -81,7 +84,6 @@
     const existing = content.querySelector(".answer-sources");
     if (existing) existing.remove();
 
-    const seen = new Set();
     const items = [];
     const sliced = rawSources.slice(0, 5);
     for (let position = 0; position < sliced.length; position += 1) {
@@ -90,9 +92,7 @@
       const url = safeUrl(entry.url);
       if (!url) return;
       if (typeof entry.title !== "string" || typeof entry.retrieved_at !== "string") return;
-      const key = url.href;
-      if (seen.has(key)) continue;
-      seen.add(key);
+      // Keep every position even when several citations use the same URL.
       items.push({ position, url, title: entry.title, retrievedAt: entry.retrieved_at });
     }
     const answerText = answerTextForSources(content);
@@ -123,6 +123,10 @@
       anchor.target = "_blank";
       anchor.rel = "noopener noreferrer";
 
+      const number = document.createElement("span");
+      number.className = "answer-source-number";
+      number.textContent = `[${item.position + 1}]`;
+
       const copy = document.createElement("span");
       copy.className = "answer-source-copy";
 
@@ -134,7 +138,7 @@
       meta.title = item.retrievedAt;
 
       copy.append(title, meta);
-      anchor.appendChild(copy);
+      anchor.append(number, copy);
       row.appendChild(anchor);
       list.appendChild(row);
     }

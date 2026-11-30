@@ -10,6 +10,7 @@ import {
 import {pick, types} from '@react-native-documents/picker';
 
 import {PadiemTheme, radius, spacing} from '../ui/theme';
+import {useAuth} from '../auth/AuthContext';
 
 export interface PickedAttachment {
   name: string;
@@ -57,6 +58,11 @@ export function Composer({
   micActive,
   voiceHint,
 }: Props): React.JSX.Element {
+  const {status} = useAuth();
+  const serverLimit = status?.authenticated ? status.ui_limits?.chat_message_chars : undefined;
+  const messageLimit = serverLimit === null ? undefined :
+    (typeof serverLimit === 'number' && Number.isSafeInteger(serverLimit) && serverLimit > 0
+      ? serverLimit : 8000); // tier-limit-keep: 5 회원 입력 기본값
   const [attachment, setAttachment] = useState<PickedAttachment | null>(null);
   const [picking, setPicking] = useState(false);
 
@@ -160,7 +166,7 @@ export function Composer({
           placeholder={placeholder}
           placeholderTextColor={theme.textMuted}
           multiline
-          maxLength={8000}
+          maxLength={messageLimit}
           editable={!disabled}
         />
 

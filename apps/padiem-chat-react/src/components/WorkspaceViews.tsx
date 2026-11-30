@@ -16,6 +16,7 @@ import {
   type MeetingSummary,
 } from "../api/workspaceApi";
 import { useLocale } from "../i18n/LocaleProvider";
+import { useUiLimits } from "../lib/ui-limits";
 
 /**
  * #5298 — the workspace views.
@@ -38,16 +39,31 @@ export function LibraryView() {
 
   useEffect(() => {
     const controller = new AbortController();
-    fetchLibraryFiles(null, controller.signal)
-      .then((page) => {
-        setFiles(page.files);
-        setState(page.files.length ? "ready" : "empty");
-      })
-      .catch((failure: unknown) => {
-        if (failure instanceof Error && failure.name === "AbortError") return;
+    const load = async () => {
+      let cursor: string | null = null;
+      const seenCursors = new Set<string>();
+      const allFiles: LibraryFile[] = [];
+      try {
+        do {
+          const page = await fetchLibraryFiles(cursor, controller.signal);
+          if (controller.signal.aborted) return;
+          allFiles.push(...page.files);
+          setFiles([...allFiles]);
+          setState(allFiles.length ? "ready" : "empty");
+          if (!page.hasMore) return;
+          if (!page.nextCursor || seenCursors.has(page.nextCursor)) {
+            throw new Error("Invalid library pagination cursor");
+          }
+          seenCursors.add(page.nextCursor);
+          cursor = page.nextCursor;
+        } while (!controller.signal.aborted);
+      } catch (failure: unknown) {
+        if (controller.signal.aborted) return;
         setError(failure instanceof Error ? failure.message : t("library-error"));
         setState("error");
-      });
+      }
+    };
+    void load();
     return () => controller.abort();
   }, [t]);
 
@@ -92,6 +108,7 @@ export function LibraryView() {
 
 export function AutomationView() {
   const { t } = useLocale();
+  const uiLimits = useUiLimits();
   const [rules, setRules] = useState<AutomationRule[]>([]);
   const [state, setState] = useState<ViewState>("loading");
   const [error, setError] = useState<string | null>(null);
@@ -195,7 +212,7 @@ export function AutomationView() {
             id="clawAutomationCreateName"
             name="name"
             type="text"
-            maxLength={120}
+            maxLength={uiLimits.automation_name_chars ?? undefined}
             required
             value={name}
             onChange={(event) => setName(event.target.value)}
@@ -207,7 +224,7 @@ export function AutomationView() {
             id="clawAutomationCreateExpression"
             name="schedule_expression"
             type="text"
-            maxLength={120}
+            maxLength={uiLimits.automation_expression_chars ?? undefined}
             required
             value={expression}
             onChange={(event) => setExpression(event.target.value)}
@@ -219,7 +236,7 @@ export function AutomationView() {
             id="clawAutomationCreateTimezone"
             name="schedule_timezone"
             type="text"
-            maxLength={64}
+            maxLength={64 /* # tier-limit-keep: 3 자동화 시간대 서버 수신 계약 */}
             required
             value={timezone}
             onChange={(event) => setTimezone(event.target.value)}
@@ -248,6 +265,7 @@ const CALENDAR_TABS: { tab: CalendarTab; id: string; labelKey: string; label: st
 
 export function CalendarView() {
   const { t } = useLocale();
+  const uiLimits = useUiLimits();
   const [tab, setTab] = useState<CalendarTab>("today");
   const [items, setItems] = useState<CalendarItem[]>([]);
   const [state, setState] = useState<ViewState>("loading");
@@ -353,7 +371,7 @@ export function CalendarView() {
             id="calendarRecordTitle"
             name="title"
             type="text"
-            maxLength={200}
+            maxLength={200 /* # tier-limit-keep: 3 일정·회의 제목 서버 수신 계약 */}
             required
             value={title}
             onChange={(event) => setTitle(event.target.value)}
@@ -376,7 +394,7 @@ export function CalendarView() {
             id="calendarRecordContent"
             name="content"
             rows={3}
-            maxLength={2000}
+            maxLength={uiLimits.calendar_memo_chars ?? undefined}
             value={content}
             onChange={(event) => setContent(event.target.value)}
           />
@@ -493,7 +511,7 @@ export function MeetingView() {
             id="meetingCreateTitle"
             name="title"
             type="text"
-            maxLength={200}
+            maxLength={200 /* # tier-limit-keep: 3 일정·회의 제목 서버 수신 계약 */}
             required
             value={title}
             onChange={(event) => setTitle(event.target.value)}

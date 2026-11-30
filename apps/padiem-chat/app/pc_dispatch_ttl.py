@@ -72,6 +72,17 @@ def _stored_milliseconds(value: datetime) -> int:
     return (delta.days * 86_400 + delta.seconds) * 1000 + delta.microseconds // 1000
 
 
+def turn_bound_argument(history_store: Any) -> dict[str, bool]:
+    """``{"turn_bound": True}`` for a Chat PC turn's dispatch on a store that keeps the turn's end.
+
+    The queue then does not start the row once that turn is over (#7841). Work that no Chat
+    turn asked for, and a store that cannot keep the end, get nothing and behave as before.
+    """
+    if _CHAT_PC_DISPATCH.get() and getattr(history_store, "_mesh_turn_bound", False) is True:
+        return {"turn_bound": True}
+    return {}
+
+
 def dispatch_ttl_seconds(
     run_row: Any, *, now: float | None = None, max_seconds: float = 600,
 ) -> int | None:

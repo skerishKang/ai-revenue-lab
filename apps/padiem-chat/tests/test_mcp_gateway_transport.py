@@ -81,6 +81,7 @@ def test_every_pc_tool_description_matches_the_server_argument_contract():
         pc_shell_properties, pc_shell_start_properties,
     )
     from app.mcp_gateway_transport import _SEARCH_PAGE_PROPERTIES, _static_tool_definitions, validate_tool_arguments
+    from padiem_ai_core.pc_file_receipts import MCP_FILE_RECEIPT_TOOLS
 
     valid = {
         "pc_browser_open": {"url": "https://example.com/"},
@@ -121,6 +122,9 @@ def test_every_pc_tool_description_matches_the_server_argument_contract():
             accepted = set(execution._TOOLS[name][2]) | {"device"}
             if name in {"pc_search", "pc_search_contents"}:
                 accepted |= set(_SEARCH_PAGE_PROPERTIES)
+            if name in MCP_FILE_RECEIPT_TOOLS:
+                # Receipt middleware consumes retry_key before execution._TOOLS.
+                accepted.add("retry_key")
         else:
             accepted = shell_properties[name]
         assert advertised == accepted, name
