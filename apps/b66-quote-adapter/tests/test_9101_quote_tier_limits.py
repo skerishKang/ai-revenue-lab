@@ -9,10 +9,10 @@ from __future__ import annotations
 import unittest
 
 from app.extraction_routing import normalize_model_output
-from padiem_ai_core import tier_limits
+from padiem_ai_core.tier_limits import limits_for_admin
 
-ADMIN = tier_limits.limits_for_admin(True)
-MEMBER = tier_limits.limits_for_admin(False)
+ADMIN = limits_for_admin(True)
+MEMBER = limits_for_admin(False)
 
 LONG = "가" * 3_000
 
