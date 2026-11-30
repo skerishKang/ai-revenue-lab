@@ -1,0 +1,75 @@
+"""#9099: owner-scoped conversation bounds use the verified grade row."""
+import asyncio
+from dataclasses import replace
+from types import SimpleNamespace
+
+from app import member_grade_access
+from app.history import D1HistoryStore, PRODUCT_SCOPE_B66, PRODUCT_SCOPE_CHAT
+from app.history_grade_binding import bind_history_grade
+from padiem_ai_core import pc_tool_limits, tier_limits
+from _support.b66_conversation_isolation import D1Sqlite, OWNER, OTHER_OWNER, setup_database
+
+
+def _run(coro):
+    return asyncio.run(asyncio.wait_for(coro, timeout=10))
+
+
+def _fixture(monkeypatch):
+    db = setup_database()
+    store = D1HistoryStore(D1Sqlite(db))
+    app = SimpleNamespace(state=SimpleNamespace(history_store=store))
+    async def verified(_request, uid):
+        return uid == OWNER
+    monkeypatch.setattr(member_grade_access, "is_model_admin", verified)
+    monkeypatch.setattr(member_grade_access, "_PC_TOOL_LIMITS_CACHE", {})
+    bind_history_grade(app, store)
+    return db, store, app
+
+
+def test_conversation_count_preserves_members_and_b66(monkeypatch):
+    db, store, _ = _fixture(monkeypatch)
+    async def scenario():
+        for owner, scope in ((OWNER, PRODUCT_SCOPE_CHAT), (OTHER_OWNER, PRODUCT_SCOPE_CHAT),
+                             (OWNER, PRODUCT_SCOPE_B66)):
+            for index in range(35):
+                await store.append_exchange(owner, None, f"turn {index}", "answer", product_scope=scope)
+        admin = await store.list_conversations(OWNER, product_scope=PRODUCT_SCOPE_CHAT)
+        member = await store.list_conversations(OTHER_OWNER, product_scope=PRODUCT_SCOPE_CHAT)
+        b66 = await store.list_conversations(OWNER, product_scope=PRODUCT_SCOPE_B66)
+        assert len(admin) == 35
+        assert len(member) == len(b66) == 30
+        assert not ({row["id"] for row in admin} & {row["id"] for row in member})
+        assert len(await store.list_conversations(OWNER, product_scope=PRODUCT_SCOPE_CHAT, limit=2)) == 2
+        assert len(await store.list_conversations(OTHER_OWNER, product_scope=PRODUCT_SCOPE_CHAT, limit=35)) == 30
+        project = await store.create_project(OWNER, "project", "")
+        for index in range(35):
+            await store.append_exchange(OWNER, None, f"project {index}", "answer", project_id=project.id, product_scope=PRODUCT_SCOPE_CHAT)
+        assert len(await store.list_project_conversations(OWNER, project.id, product_scope=PRODUCT_SCOPE_CHAT)) == 35
+        assert await store.list_project_conversations(OTHER_OWNER, project.id, product_scope=PRODUCT_SCOPE_CHAT) == []
+        member_project = await store.create_project(OTHER_OWNER, "project", "")
+        for index in range(35):
+            await store.append_exchange(OTHER_OWNER, None, f"project {index}", "answer", project_id=member_project.id, product_scope=PRODUCT_SCOPE_CHAT)
+        assert len(await store.list_project_conversations(OTHER_OWNER, member_project.id, product_scope=PRODUCT_SCOPE_CHAT)) == 30
+        assert len(await store.list_project_conversations(OWNER, project.id, product_scope=PRODUCT_SCOPE_CHAT, limit=2)) == 2
+        assert len(await store.list_project_conversations(OTHER_OWNER, member_project.id, product_scope=PRODUCT_SCOPE_CHAT, limit=35)) == 30
+    try:
+        _run(scenario())
+    finally:
+        db.close()
+
+
+def test_unverified_or_absent_grade_cannot_remove_limits():
+    db = setup_database()
+    store = D1HistoryStore(D1Sqlite(db))
+    async def scenario():
+        assert await store._history_tier_limits(OWNER) is tier_limits.MEMBER_LIMITS
+        async def copied(_owner):
+            return replace(pc_tool_limits.ADMIN_LIMITS)
+        store.set_history_grade_resolver(copied)
+        assert await store._history_tier_limits(OWNER) is tier_limits.MEMBER_LIMITS
+        assert tier_limits.ADMIN_LIMITS.chat_recent_conversations is None
+        assert tier_limits.MEMBER_LIMITS.chat_recent_conversations == 30
+    try:
+        _run(scenario())
+    finally:
+        db.close()

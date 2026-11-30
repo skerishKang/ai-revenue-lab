@@ -6,6 +6,8 @@
 """
 from __future__ import annotations
 
+from padiem_ai_core.tier_limits import MEMBER_LIMITS
+
 from .history_errors import HistoryForbidden
 
 MAX_HISTORY_MESSAGE_CHARS = 8000
@@ -13,7 +15,7 @@ MAX_MODEL_CONTEXT_BYTES = 5_500_000  # bounded transport, not model token budget
 MAX_HISTORY_TITLE_CHARS = 80
 
 
-MAX_RECENT_CONVERSATIONS = 30
+MAX_RECENT_CONVERSATIONS = MEMBER_LIMITS.chat_recent_conversations
 
 
 # 한 페이지 크기. 전체를 가리는 상한이 아니다 — 더 있으면 응답의 next_cursor 로
