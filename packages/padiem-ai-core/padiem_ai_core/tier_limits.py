@@ -27,6 +27,15 @@ DESIGNER_PROMPT_CHARS_MEMBER = 8_000
 DESIGNER_STATE_VALUE_CHARS_MEMBER = 4_000
 DESIGNER_STATE_VALUES_MEMBER = 200
 
+#: B66 quotation extraction adapter (#9101). Each is a member row value kept as
+#: it was: a member's extraction evidence is held to the same bounds the
+#: deployed browser contract applies. The administrator row has none of these,
+#: so the model's own answer is kept as it came.
+QUOTE_ITEM_COUNT_MEMBER = 100
+QUOTE_TEXT_CHARS_MEMBER = 2_000
+QUOTE_MEMO_CHARS_MEMBER = 8_000
+QUOTE_WARNING_COUNT_MEMBER = 50
+
 
 @dataclass(frozen=True)
 class TierLimits:
@@ -47,6 +56,10 @@ class TierLimits:
     designer_prompt_chars: int | None
     designer_state_value_chars: int | None
     designer_state_values: int | None
+    quote_item_count: int | None
+    quote_text_chars: int | None
+    quote_memo_chars: int | None
+    quote_warning_count: int | None
     chat_recent_conversations: int | None
     web_search_results: int | None
     grounded_sources: int | None
@@ -113,6 +126,10 @@ MEMBER_LIMITS = TierLimits(
     designer_prompt_chars=DESIGNER_PROMPT_CHARS_MEMBER,
     designer_state_value_chars=DESIGNER_STATE_VALUE_CHARS_MEMBER,
     designer_state_values=DESIGNER_STATE_VALUES_MEMBER,
+    quote_item_count=QUOTE_ITEM_COUNT_MEMBER,
+    quote_text_chars=QUOTE_TEXT_CHARS_MEMBER,
+    quote_memo_chars=QUOTE_MEMO_CHARS_MEMBER,
+    quote_warning_count=QUOTE_WARNING_COUNT_MEMBER,
     chat_recent_conversations=30,
     web_search_results=5,
     grounded_sources=5,
@@ -172,6 +189,10 @@ ADMIN_LIMITS = TierLimits(
     designer_prompt_chars=None,
     designer_state_value_chars=None,
     designer_state_values=None,
+    quote_item_count=None,
+    quote_text_chars=None,
+    quote_memo_chars=None,
+    quote_warning_count=None,
     chat_recent_conversations=None,
     web_search_results=None,
     grounded_sources=None,

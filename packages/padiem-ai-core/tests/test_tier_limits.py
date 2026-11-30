@@ -69,3 +69,20 @@ class TierLimitsTests(unittest.TestCase):
         for name in names:
             with self.subTest(name=name):
                 self.assertIsNone(getattr(admin, name))
+
+    def test_members_keep_the_quote_adapter_values_and_admin_has_none_of_them(self):
+        names = (
+            "quote_item_count",
+            "quote_text_chars",
+            "quote_memo_chars",
+            "quote_warning_count",
+        )
+        member = tier_limits.limits_for_admin(False)
+        self.assertEqual(
+            tuple(getattr(member, name) for name in names),
+            (100, 2_000, 8_000, 50),
+        )
+        admin = tier_limits.limits_for_admin(True)
+        for name in names:
+            with self.subTest(name=name):
+                self.assertIsNone(getattr(admin, name))

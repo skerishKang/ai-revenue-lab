@@ -43,6 +43,8 @@ from datetime import date
 from pathlib import PurePath
 from typing import Any, Callable
 
+from padiem_ai_core.tier_limits import MEMBER_LIMITS, TierLimits
+
 # Retired historical lane identity (owner final retirement decision,
 # 2026-10-07). Metadata only: never an executable route, never a request
 # target, never a fallback. B66 extraction stays fail-closed under the
@@ -72,16 +74,10 @@ UNKNOWN = "UNKNOWN"
 # stays. This symbol is retained for import compatibility.
 MAX_IMAGE_BYTES = 1024 * 1024 * 1024
 MAX_EXTRACTION_TEXT_CHARS = 32000
-# Validation bounds below mirror the deployed browser contract
-# ``reference/business-66-padiem-quote-v1/quote-extraction.js`` exactly.
-MAX_ITEMS = 100
-MAX_TEXT_CHARS = 2000
-MAX_MEMO_CHARS = 8000
-MAX_FILENAME_CHARS = 255
-MAX_SOURCE_KIND_CHARS = 64
-# #4379: the evidence carries no PADIEM item-count total and no per-item
-# character total. The evidence the caller supplies is kept as it is.
-MAX_WARNINGS = 50
+# Validation bounds now come from the shared grade row
+# (``padiem_ai_core.tier_limits``): the member row mirrors the deployed browser
+# contract ``reference/business-66-padiem-quote-v1/quote-extraction.js``
+# exactly, and the administrator row carries none of these bounds (#9101).
 
 SENDER_FIELDS = ("company", "rep", "bizNo", "address", "phone", "email")
 RECIPIENT_FIELDS = ("company", "person", "address", "email")
@@ -157,6 +153,7 @@ def _safe_filename(value: Any) -> str:
     if not isinstance(value, str):
         raise B66ExtractionRoutingError("invalid_file_name")
     cleaned = value.strip()
+    # tier-limit-keep: 3 받는 쪽(운영체제) 파일명 한도
     if not cleaned or len(cleaned) > 255:
         raise B66ExtractionRoutingError("invalid_file_name")
     if any(ord(char) < 32 or ord(char) == 127 for char in cleaned):
@@ -331,7 +328,9 @@ def _optional_iso_date(value: Any) -> str | None:
     return text
 
 
-def _normalize_party(raw: Any, fields: tuple[str, ...], section: str) -> dict[str, str | None]:
+def _normalize_party(
+    raw: Any, fields: tuple[str, ...], section: str, limits: TierLimits,
+) -> dict[str, str | None]:
     if raw is None:
         raw = {}
     if not isinstance(raw, dict):
@@ -340,19 +339,19 @@ def _normalize_party(raw: Any, fields: tuple[str, ...], section: str) -> dict[st
     return {
         field: _optional_text(
             raw.get(field),
-            max_chars=MAX_TEXT_CHARS,
+            max_chars=limits.quote_text_chars,
             code=f"invalid_{section}_{field}",
         )
         for field in fields
     }
 
 
-def _normalize_items(raw: Any) -> list[dict[str, Any]]:
+def _normalize_items(raw: Any, limits: TierLimits) -> list[dict[str, Any]]:
     if raw is None:
         return []
     if not isinstance(raw, list):
         _fail("invalid_items")
-    if len(raw) > MAX_ITEMS:
+    if limits.quote_item_count is not None and len(raw) > limits.quote_item_count:
         _fail("too_many_items")
     items: list[dict[str, Any]] = []
     for index, entry in enumerate(raw):
@@ -363,7 +362,7 @@ def _normalize_items(raw: Any) -> list[dict[str, Any]]:
             {
                 "name": _optional_text(
                     entry.get("name"),
-                    max_chars=MAX_TEXT_CHARS,
+                    max_chars=limits.quote_text_chars,
                     code="invalid_item_name",
                 ),
                 "qty": _optional_money(entry.get("qty"), code="invalid_item_qty"),
@@ -375,7 +374,7 @@ def _normalize_items(raw: Any) -> list[dict[str, Any]]:
     return items
 
 
-def _normalize_evidence(raw: Any) -> list[dict[str, Any]]:
+def _normalize_evidence(raw: Any, limits: TierLimits) -> list[dict[str, Any]]:
     if raw is None:
         return []
     if not isinstance(raw, list):
@@ -387,7 +386,7 @@ def _normalize_evidence(raw: Any) -> list[dict[str, Any]]:
         _reject_unknown_keys(entry, _ALLOWED_EVIDENCE_KEYS, "unsupported_evidence_field")
         field = _optional_text(
             entry.get("field"),
-            max_chars=MAX_TEXT_CHARS,
+            max_chars=limits.quote_text_chars,
             code="invalid_evidence_field",
         )
         if not field:
@@ -422,16 +421,18 @@ def _normalize_evidence(raw: Any) -> list[dict[str, Any]]:
     return entries
 
 
-def _normalize_warnings(raw: Any) -> list[str]:
+def _normalize_warnings(raw: Any, limits: TierLimits) -> list[str]:
     if raw is None:
         return []
     if not isinstance(raw, list):
         _fail("invalid_warnings")
-    if len(raw) > MAX_WARNINGS:
+    if limits.quote_warning_count is not None and len(raw) > limits.quote_warning_count:
         _fail("too_many_warnings")
     normalized: list[str] = []
     for entry in raw:
-        text = _optional_text(entry, max_chars=MAX_TEXT_CHARS, code="invalid_warning")
+        text = _optional_text(
+            entry, max_chars=limits.quote_text_chars, code="invalid_warning",
+        )
         if not text:
             _fail("invalid_warning")
         normalized.append(text)
@@ -443,6 +444,7 @@ def normalize_model_output(
     *,
     source_kind: Any,
     filename: Any,
+    limits: TierLimits = MEMBER_LIMITS,
 ) -> dict[str, Any]:
     """Validate untrusted model output as extraction evidence only.
 
@@ -451,13 +453,16 @@ def normalize_model_output(
     compatibility, a model payload may include ``source`` only when it exactly
     matches the trusted values; a mismatch fails closed.
 
-    Behavioral parity with the model-independent browser boundary
+    ``limits`` is the caller's verified grade row. It defaults to the member
+    row, whose bounds mirror the model-independent browser boundary
     ``reference/business-66-padiem-quote-v1/quote-extraction.js``: bounded
     extraction facts with missing values kept as ``None`` (JS ``null``),
-    never fabricated. The literal ``"UNKNOWN"`` is reserved for later
-    candidate/UI display and is rejected as a model fact. Unknown keys fail
-    closed here instead of being silently ignored. Computed totals/tax/validity
-    projections are rejected so QuoteCore stays the calculation authority.
+    never fabricated. The administrator row carries none of these bounds, so
+    the answer is kept as it came. The literal ``"UNKNOWN"`` is reserved for
+    later candidate/UI display and is rejected as a model fact. Unknown keys
+    fail closed here instead of being silently ignored. Computed totals/tax/
+    validity projections are rejected so QuoteCore stays the calculation
+    authority.
     """
     try:
         if source_kind not in _SOURCE_KINDS:
@@ -487,8 +492,10 @@ def normalize_model_output(
         kind = source_kind
         filename = trusted_filename
 
-        sender = _normalize_party(raw.get("sender"), SENDER_FIELDS, "sender")
-        recipient = _normalize_party(raw.get("recipient"), RECIPIENT_FIELDS, "recipient")
+        sender = _normalize_party(raw.get("sender"), SENDER_FIELDS, "sender", limits)
+        recipient = _normalize_party(
+            raw.get("recipient"), RECIPIENT_FIELDS, "recipient", limits,
+        )
 
         quote_raw = raw.get("quote")
         if quote_raw is None:
@@ -499,7 +506,7 @@ def normalize_model_output(
         quote = {
             "quoteNo": _optional_text(
                 quote_raw.get("quoteNo"),
-                max_chars=MAX_TEXT_CHARS,
+                max_chars=limits.quote_text_chars,
                 code="invalid_quote_number",
             ),
             "issueDate": _optional_iso_date(quote_raw.get("issueDate")),
@@ -508,7 +515,7 @@ def normalize_model_output(
             ),
         }
 
-        warnings = _normalize_warnings(raw.get("warnings"))
+        warnings = _normalize_warnings(raw.get("warnings"), limits)
 
         tax_raw = raw.get("tax")
         tax_mode: str | None = None
@@ -530,12 +537,12 @@ def normalize_model_output(
             "sender": sender,
             "recipient": recipient,
             "quote": quote,
-            "items": _normalize_items(raw.get("items")),
+            "items": _normalize_items(raw.get("items"), limits),
             "tax": {"mode": tax_mode},
             "memo": _optional_text(
-                raw.get("memo"), max_chars=MAX_MEMO_CHARS, code="invalid_memo"
+                raw.get("memo"), max_chars=limits.quote_memo_chars, code="invalid_memo"
             ),
-            "evidence": _normalize_evidence(raw.get("evidence")),
+            "evidence": _normalize_evidence(raw.get("evidence"), limits),
             "warnings": warnings,
         }
 
