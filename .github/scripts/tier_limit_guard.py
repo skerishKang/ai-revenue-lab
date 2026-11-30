@@ -102,6 +102,9 @@ def main():
     ]
     if new:
         raise SystemExit("New numeric bounds: use tier limits or tier-limit-keep: N reason.\n"
+                         "N is the reason the number stays (#9097):\n"
+                         "  1 보안\n  2 중복 방지\n  3 받는 쪽 한계\n"
+                         "  4 물리 보호\n  5 회원 등급 값\n  6 익명 남용 방지\n"
                          + "\n".join(new))
     remaining = {key: allowed[key][:len(sites)] for key, sites in found.items()}
     updated = render(remaining)

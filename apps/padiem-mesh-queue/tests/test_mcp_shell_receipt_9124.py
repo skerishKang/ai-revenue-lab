@@ -2,11 +2,15 @@
 from __future__ import annotations
 
 import asyncio
-from contextlib import closing
+import base64
+import base64
+from contextlib import ExitStack, closing
 import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
+import subprocess
 import sys
 import time
 from types import SimpleNamespace
@@ -23,7 +27,7 @@ import schema
 from service import create_app
 
 from app import mcp_gateway_execution as execution
-from app import member_grade_access
+from app import member_grade_access, pc_work_context
 from app import oracle_mesh_read_return_routes as mesh
 from app.claw_local_task_result_projection import result_message_id
 from app.d1_sqlite import SqliteD1, connect
@@ -32,6 +36,7 @@ from app.local_r2 import LocalDiskR2
 from app.mcp_gateway_store import D1McpGatewayStore
 from app.mcp_gateway_transport import LEGACY_PROTOCOL_VERSION, MCP_GATEWAY_PATH, mcp_gateway_endpoint
 from app.oracle_mesh_lease_renew_routes import ORACLE_MESH_READ_RENEW_PATH
+from app.oracle_mesh_shell_input import SHELL_INPUT_PATH, fetch_shell_input, shell_input_ref
 from app.queue_store_proxy import QueueForwardingHistoryStore, QueueStoreClient
 
 OWNER = "usr_" + "a" * 32
@@ -83,11 +88,13 @@ def receipt_system(tmp_path, monkeypatch):
     monkeypatch.setattr(member_grade_access, "_PC_TOOL_LIMITS_CACHE", {})
     monkeypatch.setattr(execution, "_resolve_chat_owner", owner)
     monkeypatch.setattr(execution, "resolve_pc_work_context", context)
+    monkeypatch.setattr(pc_work_context, "resolve_pc_work_context", context)
     monkeypatch.setattr(execution, "_check_mesh_grant", grant)
 
     with (
         closing(connect(str(tmp_path / "chat.db"))) as chat_db,
         closing(connect(str(tmp_path / "queue.db"))) as queue_db,
+        ExitStack() as restarts,
     ):
         # Use the Chat schema without loading the local server and its crypto adapter.
         migrations = QUEUE_ROOT.parent / "padiem-chat" / "migrations"
@@ -105,19 +112,32 @@ def receipt_system(tmp_path, monkeypatch):
             "root_ref": "fixture-root", "path_relative": "fixture.txt",
             "file_path": "C:/fixture/fixture.txt", "command_exec": True,
         }]
-        queue = create_app(
-            connection=queue_db, channel_secret=CHANNEL_PROOF, ownership_map=json.dumps(ownership),
-            service_secret=SERVICE_PROOF, output_directory=str(tmp_path / "outputs"),
-        )
-        queue_client = QueueStoreClient(
-            origin="https://queue.invalid", service_secret=SERVICE_PROOF,
-            client_factory=lambda **kwargs: httpx.AsyncClient(
-                transport=httpx.ASGITransport(app=queue), **kwargs),
-        )
+        def queue_app(connection):
+            return create_app(
+                connection=connection, channel_secret=CHANNEL_PROOF, ownership_map=json.dumps(ownership),
+                service_secret=SERVICE_PROOF, output_directory=str(tmp_path / "outputs"),
+                mcp_pc_session_enabled=True,
+            )
+
+        queue = queue_app(queue_db)
+        def queue_binding():
+            return QueueStoreClient(
+                origin="https://queue.invalid", service_secret=SERVICE_PROOF,
+                client_factory=lambda **kwargs: httpx.AsyncClient(
+                    transport=httpx.ASGITransport(app=queue), **kwargs),
+            )
+        queue_client = queue_binding()
         db = SqliteD1(chat_db)
         history = D1HistoryStore(db, full_context_bucket=LocalDiskR2(tmp_path / "originals"))
-        chat = Starlette(routes=[Route(MCP_GATEWAY_PATH, mcp_gateway_endpoint, methods=["POST"])])
-        chat.state.settings = SimpleNamespace(mcp_pc_shell_enabled=True, mcp_pc_shell_user_mode_enabled=True)
+        chat = Starlette(routes=[
+            Route(MCP_GATEWAY_PATH, mcp_gateway_endpoint, methods=["POST"]),
+            Route(SHELL_INPUT_PATH, fetch_shell_input, methods=["POST"]),
+        ])
+        chat.state.settings = SimpleNamespace(
+            mcp_pc_shell_enabled=True, mcp_pc_shell_user_mode_enabled=True, mcp_pc_session_enabled=True,
+            public_base_url="https://chat.example.invalid",
+        )
+        chat.state.queue_client = queue_client
         chat.state.history_store = QueueForwardingHistoryStore(history, queue_client)
         chat.state.mcp_gateway_store = D1McpGatewayStore(db)
         chat.state.mcp_gateway_executor = execution.execute_mcp_pc_tool
@@ -125,7 +145,17 @@ def receipt_system(tmp_path, monkeypatch):
         chat.state.central_model_admin_authorizer = SimpleNamespace(is_global_model_admin=system_admin)
         chat.state.control_plane_identity_authority = _Identity()
         chat.state.oracle_mesh_return_source = queue.state.oracle_mesh_return_source
-        yield SimpleNamespace(chat=chat, queue=queue, chat_db=chat_db, queue_db=queue_db, history=history)
+        system = SimpleNamespace(chat=chat, queue=queue, chat_db=chat_db, queue_db=queue_db, history=history)
+
+        def restart_queue():
+            nonlocal queue
+            system.queue_db.close()
+            revived_db = restarts.enter_context(closing(connect(str(tmp_path / "queue.db"))))
+            queue = queue_app(revived_db)
+            system.queue, system.queue_db = queue, revived_db
+
+        system.restart_queue = restart_queue
+        yield system
 
 
 async def _call(client, token, name, arguments, request_id):
@@ -190,7 +220,7 @@ async def _run_command(queue_store, claim, material, released, record_property):
         await process_output
 
 
-async def _settle(system, claim, output, *, exit_code=0):
+async def _settle(system, claim, output, *, exit_code=0, action="pc_files_query"):
     queue = system.queue.state.history_store
     job_id = claim["dispatch_id"]
     accepted = await queue.consume_oracle_mesh_dispatch(dispatch_id=job_id, nonce=claim["nonce"])
@@ -211,7 +241,7 @@ async def _settle(system, claim, output, *, exit_code=0):
     outcome = "failed" if exit_code else "done"
     assert await queue.finish_oracle_mesh_dispatch(dispatch_id=job_id, outcome=outcome)
     await system.history.record_claw_run(
-        OWNER, claim["run_id"], "web", "pc_files_query", "Fixture command",
+        OWNER, claim["run_id"], "web", action, "Fixture command",
         "failed" if exit_code else "completed",
     )
 
@@ -381,3 +411,281 @@ def test_verified_detach_admits_three_short_shells_and_keeps_the_original_result
             assert await _claim(queue) is None
 
     asyncio.run(run())
+
+
+def _large_shell_command():
+    if sys.platform == "win32":
+        return "powershell", "#" + "x" * 70_000 + "\n[Console]::WriteLine('recovered')"
+    return "bash", "#" + "x" * 70_000 + "\nprintf 'recovered\\n'\n"
+
+
+def _execute_recovered_shell(tmp_path, shell, command):
+    if shell == "powershell":
+        path = tmp_path / "recovered.ps1"
+        path.write_text(command, encoding="utf-8-sig")
+        argv = [shutil.which("powershell.exe"), "-NoProfile", "-NonInteractive",
+                "-ExecutionPolicy", "Bypass", "-File", str(path)]
+    else:
+        path = tmp_path / "recovered.sh"
+        path.write_text(command, encoding="utf-8")
+        argv = ["bash", str(path)]
+    result = subprocess.run(argv, capture_output=True, timeout=15, check=True)
+    assert result.stdout.strip() == b"recovered" and not result.stderr
+
+
+@pytest.mark.parametrize("mode", ["system", "user"])
+def test_large_shell_input_survives_queue_restart_and_executes_once(receipt_system, tmp_path, mode):
+    system = receipt_system
+    shell, command = _large_shell_command()
+
+    async def run():
+        async with asyncio.timeout(40), httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=system.chat), base_url="https://chat.example.invalid",
+        ) as client:
+            token = (await system.chat.state.mcp_gateway_store.issue_token(
+                user_id=OWNER, device_id=DEVICE, name="Fixture",
+            ))["token"]
+            args = {"command": command, "shell": shell, "mode": mode, "retry_key": "restart"}
+            reply = await _call(client, token, "pc_shell_start", args, 1)
+            assert reply["status"] == "queued", reply
+            job_id = reply["job_id"]
+            before = system.queue.state.pc_shell_input_store.directory
+            original, = before.glob("*.json")
+            row = system.queue_db.execute(
+                "SELECT command_text FROM oracle_mesh_dispatch WHERE dispatch_id=?", (job_id,),
+            ).fetchone()
+            marker = shell_input_ref(row[0])
+            assert marker is not None and command not in row[0]
+
+            previous = system.queue
+            system.restart_queue()
+            assert system.queue is not previous and original.is_file()
+            assert (await _call(client, token, "pc_shell_start", args, 2))["job_id"] == job_id
+            assert list(before.glob("*.json")) == [original]
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=system.queue), base_url="https://queue.invalid",
+            ) as executor:
+                claim = await _claim(executor)
+            assert claim["dispatch_id"] == job_id and claim["shell_detached"] is True
+            transport = claim["command_text"]
+            launcher = (json.loads(transport)["command"] if mode == "user" else
+                        base64.b64decode(transport.split("'", 2)[1]).decode("utf-8"))
+            assert command not in launcher and "https://chat.example.invalid" in launcher
+            wire = json.loads(launcher.splitlines()[1].split("'", 2)[1])
+            assert (await client.post(SHELL_INPUT_PATH, json={**wire, "nonce": "9" * 32})).status_code == 404
+            assert original.is_file()
+            content = await client.post(SHELL_INPUT_PATH, json=wire)
+            assert content.status_code == 200
+            assert content.json() == {"shell": shell, "command": command, "cwd": None}
+            assert not original.exists()
+            assert (await client.post(SHELL_INPUT_PATH, json=wire)).status_code == 404
+            await asyncio.to_thread(_execute_recovered_shell, tmp_path, shell, content.json()["command"])
+            await _settle(system, claim, "recovered")
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("close", ["cancel", "finish", "lease_expired"])
+def test_unread_large_shell_input_is_removed_when_the_job_closes(receipt_system, close):
+    system = receipt_system
+
+    async def run():
+        async with asyncio.timeout(10), httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=system.chat), base_url="https://chat.example.invalid",
+        ) as client:
+            token = (await system.chat.state.mcp_gateway_store.issue_token(
+                user_id=OWNER, device_id=DEVICE, name="Fixture",
+            ))["token"]
+            shell, command = _large_shell_command()
+            reply = await _call(client, token, "pc_shell_start", {"command": command, "shell": shell}, 1)
+            assert reply["status"] == "queued", reply
+            root = system.queue.state.pc_shell_input_store.directory
+            original, = root.glob("*.json")
+            if close == "cancel":
+                row = system.queue_db.execute(
+                    "SELECT run_id FROM oracle_mesh_dispatch WHERE dispatch_id=?", (reply["job_id"],),
+                ).fetchone()
+                assert await system.queue.state.history_store.cancel_oracle_mesh_dispatches_for_run(
+                    user_id=OWNER, run_id=row[0],
+                ) == 1
+            else:
+                async with httpx.AsyncClient(
+                    transport=httpx.ASGITransport(app=system.queue), base_url="https://queue.invalid",
+                ) as executor:
+                    claim = await _claim(executor)
+                    if close == "lease_expired":
+                        system.queue_db.execute(
+                            "UPDATE oracle_mesh_dispatch SET claimed_until=? WHERE dispatch_id=?",
+                            ("2020-01-01T00:00:00.000Z", claim["dispatch_id"]),
+                        )
+                        assert await _claim(executor) is None
+                if close == "finish":
+                    await _settle(system, claim, "spawn refused", exit_code=1)
+            assert not original.exists()
+
+    asyncio.run(run())
+
+
+async def _next_session_claim(client):
+    while True:
+        claim = await _claim(client)
+        if claim is not None:
+            return claim
+        await asyncio.sleep(0.01)
+
+
+def _session_output(op, session_job, text):
+    size = len(text.encode("utf-8"))
+    return json.dumps({"v": 1, "ok": True, "op": op, "session": session_job[4:],
+                       "alive": True, "offset": 0, "next_offset": size, "end_offset": size}) + "\n" + text
+
+
+def test_lost_session_input_reply_is_recovered_with_one_queue_delivery(receipt_system, monkeypatch):
+    system = receipt_system
+
+    async def scenario():
+        store = system.chat.state.mcp_gateway_store
+        token = (await store.issue_token(user_id=OWNER, device_id=DEVICE, name="Session fixture"))["token"]
+        second_token = (await store.issue_token(user_id=OWNER, device_id=DEVICE, name="Other session token"))["token"]
+        async with (
+            asyncio.timeout(20),
+            httpx.AsyncClient(transport=httpx.ASGITransport(app=system.chat), base_url="https://chat.invalid") as chat,
+            httpx.AsyncClient(transport=httpx.ASGITransport(app=system.queue), base_url="https://queue.invalid") as queue,
+            asyncio.TaskGroup() as tasks,
+        ):
+            opening = tasks.create_task(_call(chat, token, "pc_shell_start",
+                                              {"interactive": True, "mode": "user"}, 1))
+            start = await _next_session_claim(queue)
+            job_id = start["dispatch_id"]
+            await _settle(system, start, _session_output("start", job_id, "Ready"))
+            assert (await opening)["job_id"] == job_id
+
+            lookup = {"job_id": job_id, "retry_key": "send-once"}
+            missing = await _call(chat, token, "pc_shell_input", lookup, 2)
+            assert missing["code"] == "pc_session_input_not_found" and await _claim(queue) is None
+
+            delivered = asyncio.Event()
+            original_audit = store.audit
+
+            async def lose_reply(**fields):
+                if fields.get("job_receipt_id") and not delivered.is_set():
+                    delivered.set()
+                    await asyncio.Future()
+                return await original_audit(**fields)
+
+            monkeypatch.setattr(store, "audit", lose_reply)
+            value = "한글 😀"
+            pending = tasks.create_task(_call(chat, token, "pc_shell_input", {**lookup, "text": value}, 3))
+            claim = await _next_session_claim(queue)
+            operation = json.loads(base64.b64decode(json.loads(claim["command_text"])["command"]))
+            assert operation["op"] == "input" and operation["session"] == job_id[4:]
+            assert claim["session_input_text"] == value
+            assert await _claim(queue) is None
+            await _settle(system, claim, _session_output("input", job_id, "received " + value), action="pc_session")
+            await delivered.wait()
+            pending.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await pending
+            monkeypatch.setattr(store, "audit", original_audit)
+
+            system.restart_queue()
+            retry, replay = await asyncio.gather(
+                _call(chat, token, "pc_shell_input", lookup, 4),
+                _call(chat, token, "pc_shell_input", {**lookup, "text": value}, 5),
+            )
+            for result in (retry, replay):
+                assert result["status"] == "completed" and result["output"] == "received " + value
+                assert result["job_id"] == job_id and result["run_id"] == claim["run_id"]
+                assert result["committed_bytes"] == len(result["output"].encode())
+            conflict = await _call(chat, token, "pc_shell_input", {**lookup, "text": "changed"}, 6)
+            assert conflict["code"] == "pc_session_input_retry_conflict"
+            denied = await _call(chat, second_token, "pc_shell_input", lookup, 7)
+            assert denied["status"] == "denied" and "output" not in denied
+            assert system.queue_db.execute("SELECT COUNT(*) FROM oracle_mesh_dispatch").fetchone()[0] == 2
+            assert system.chat_db.execute("SELECT COUNT(*) FROM messages WHERE role='user'").fetchone()[0] == 2
+
+    asyncio.run(scenario())
+
+
+def test_large_command_original_is_exported_once_without_loading_its_r2_body(receipt_system, tmp_path, monkeypatch):
+    from app.oracle_mesh_engine_output import _engine_pc_result_body
+    from padiem_ai_core.output_store import PC_OUTPUT_PART_BYTES
+    from padiem_ai_core.pc_output_cursor import iter_verified_output
+    from padiem_ai_core.pc_tool_limits import ADMIN_LIMITS
+
+    system = receipt_system
+
+    async def scenario():
+        total = 8_000_001
+        first = b"x" * (PC_OUTPUT_PART_BYTES - 1)
+        middle = "한글😀".encode()
+        block = b"y" * PC_OUTPUT_PART_BYTES
+        rest = total - len(first) - len(middle)
+        original = tmp_path / "command.part"
+        with original.open("wb") as stream:
+            stream.write(first)
+            stream.write(middle)
+            for _ in range(rest // len(block)):
+                stream.write(block)
+            stream.write(block[:rest % len(block)])
+        with original.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+
+        history = system.chat.state.history_store
+        bucket = system.history.full_context_bucket
+        queue_store = system.queue.state.history_store
+        store = system.chat.state.mcp_gateway_store
+        token = (await store.issue_token(user_id=OWNER, device_id=DEVICE, name="Large output fixture"))["token"]
+        async with (
+            asyncio.timeout(45),
+            httpx.AsyncClient(transport=httpx.ASGITransport(app=system.chat), base_url="https://chat.invalid") as chat,
+            httpx.AsyncClient(transport=httpx.ASGITransport(app=system.queue), base_url="https://queue.invalid") as queue,
+        ):
+            job = await _call(chat, token, "pc_shell_start", {"command": "Write-Output fixture"}, 1)
+            claim = await _claim(queue)
+            assert job["job_id"] == claim["dispatch_id"]
+            did, run_id = claim["dispatch_id"], claim["run_id"]
+            accepted = await queue_store.consume_oracle_mesh_dispatch(dispatch_id=did, nonce=claim["nonce"])
+            assert accepted["claim"] == "first"
+            assert await queue_store.record_oracle_mesh_first_result(
+                dispatch_id=did, content_sha256=digest, content_bytes=total, termination="exited", exit_code=0,
+            )
+            run = await history.get_claw_run(OWNER, run_id)
+            cid = run["conversation_id"]
+            message_id = result_message_id(
+                conversation_id=cid, command_id=claim["command_id"], revision_ref=claim["revision_ref"])
+            bucket.put_stream(system.history._context_key(cid, message_id), original)
+            assert await queue_store.finish_oracle_mesh_dispatch(dispatch_id=did, outcome="done")
+            dispatch = await history.get_oracle_mesh_dispatch_for_owner(user_id=OWNER, dispatch_id=did)
+            payload = {"subject_id": "fixture-subject", "run_id": run_id}
+
+            def full_read_is_unexpected(*_args):
+                raise AssertionError("Original must be consumed in bounded parts")
+
+            monkeypatch.setattr(bucket, "get", full_read_is_unexpected)
+            result, error = await _engine_pc_result_body(
+                history, uid=OWNER, payload=payload, dispatch=dispatch, run=run, device_id=DEVICE,
+                mode="result", limits=ADMIN_LIMITS,
+            )
+            assert error is None and result["content_bytes"] == total
+            ref = result["output_ref"]
+            assert ref["truncated"] is True and result["content_sha256"] == digest
+
+            async def fetch(page):
+                return await history.read_pc_output(user_id=OWNER, device_id=DEVICE, **payload, **page)
+
+            restored = hashlib.sha256()
+            size = 0
+            async for text in iter_verified_output(ref, fetch=fetch, sha256=digest):
+                part = text.encode()
+                size += len(part)
+                restored.update(part)
+            assert size == total and restored.hexdigest() == digest
+            monkeypatch.setattr(bucket, "iter_object_parts", full_read_is_unexpected)
+            replay, error = await _engine_pc_result_body(
+                history, uid=OWNER, payload=payload, dispatch=dispatch, run=run, device_id=DEVICE,
+                mode="job_output", limits=ADMIN_LIMITS,
+            )
+            assert error is None and replay["output_ref"] == ref
+
+    asyncio.run(scenario())

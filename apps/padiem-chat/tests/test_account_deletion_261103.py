@@ -192,6 +192,12 @@ def test_successful_deletion_clears_every_surveyed_table_and_keeps_the_other_use
         ("mcp-event-job-receipt", uid, "mcp-token-hash", "device-hash",
          "pc_shell_start", "a" * 64, "running", "2026-11-03T00:00:00Z", "b" * 64),
     )
+    # Rotate each owner's claim to seed a result attempt through migration 144.
+    for nonce in ("c" * 64, "d" * 64):
+        db.conn.execute("UPDATE oracle_mesh_dispatch SET nonce_sha256=?", (nonce,))
+    attempt_query = "SELECT user_id, nonce_sha256 FROM oracle_mesh_result_attempts ORDER BY nonce_sha256"
+    attempts = [tuple(row) for row in db.conn.execute(attempt_query)]
+    assert {user for user, _ in attempts} == {uid, other}
     response = call(
         app, settings, "POST", "/api/account/delete",
         token=token_for(settings, uid),
@@ -222,6 +228,9 @@ def test_successful_deletion_clears_every_surveyed_table_and_keeps_the_other_use
         fingerprint=_sha("fingerprint-deleter")(uid),
         state="consumed",
     )
+    assert [tuple(row) for row in db.conn.execute(attempt_query)] == [
+        row for row in attempts if row[0] == other
+    ]
     other_dispatch = _dispatch(db, "dispatch-other")
     assert other_dispatch["user_id"] == other
     assert other_dispatch["account_ref"] == "account-other"

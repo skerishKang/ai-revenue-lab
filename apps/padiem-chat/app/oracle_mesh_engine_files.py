@@ -14,17 +14,19 @@ from .pc_dispatch_ttl import chat_pc_dispatch_ttl
 from .pc_dispatch_wait import dispatch_expired, pc_wait_block
 from .pc_share_timeout import share_command_prefix, share_roots_of
 from .claw_pc_read_command import pc_read_chunk_command, pc_read_length, pc_read_offset
-from .claw_pc_search_command import PC_SEARCH_MAX_LIMIT, pc_search_command, pc_search_mode, pc_search_query, pc_search_roots
-from .claw_pc_search_pager import pc_search_page_command, search_identity
+from .claw_pc_search_command import pc_search_mode, pc_search_query, pc_search_roots
 from .claw_local_task_result_projection import result_message_id
-from .history import HistoryForbidden, validate_conversation_id
+from .history import HistoryForbidden
 from .oracle_mesh_http import _response, _error
 from .oracle_mesh_dispatch import _dispatch_workspace_id, dispatch_oracle_mesh_command_intent, dispatch_oracle_mesh_file_read_intent
 from .oracle_mesh_engine_auth import _verify_engine_proof, _engine_pc_scope_claim, _engine_pc_files_owner, _engine_pc_files_target
 from .oracle_mesh_pc_paths import _PC_FILES_SAFE_REF, _pc_files_pick_root, _PC_FILES_OPS, _pc_files_read_only, _PC_WRITE_OPS, _pc_files_claim_op, _pc_files_search_roots
 from .oracle_mesh_pc_write import _pc_backup_dir, _pc_write_command
-from .oracle_mesh_pc_read import _pc_files_command
-from .oracle_mesh_engine_output import _engine_pc_public_output, _engine_pc_job_response, _engine_pc_output_call, PC_IMAGE_ENVELOPE_PREFIX, _pc_image_projection
+from padiem_ai_core.pc_action_verification import pc_written_bytes
+from .oracle_mesh_pc_walk import list_pc_page, search_pc_page
+from .oracle_mesh_engine_output import (
+    _engine_pc_job_response, _engine_pc_output_call, _engine_pc_result_body,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -257,89 +259,33 @@ async def _engine_pc_files_call(
             return _error(503, "oracle_mesh_original_unavailable")
     elif isinstance(exit_code, bool) or not isinstance(exit_code, int):
         return _error(503, "oracle_mesh_original_unavailable")
-    try:
-        conversation_id = validate_conversation_id(
-            (run_row or {}).get("conversation_id"),
-        )
-        if not conversation_id:
-            return _error(404, "oracle_mesh_run_unavailable")
-        message_id = result_message_id(
-            conversation_id=conversation_id,
-            command_id=dispatch["command_id"],
-            revision_ref=dispatch["revision_ref"],
-        )
-        stored = await history_store.read_oracle_mesh_original(
-            user_id=uid, dispatch_id=dispatch["dispatch_id"],
-            conversation_id=conversation_id, message_id=message_id,
-        )
-    except Exception:
-        return _error(503, "oracle_mesh_original_unavailable")
-    if stored is None:
-        return _error(404, "oracle_mesh_original_unavailable")
-    content, digest = stored
-    if (
-        not isinstance(content, bytes)
-        or hashlib.sha256(content).hexdigest() != digest
-        or digest != dispatch.get("result_sha256")
-    ):
-        return _error(503, "oracle_mesh_original_unavailable")
-    try:
-        output = content.decode("utf-8")
-    except UnicodeDecodeError:
-        return _error(503, "oracle_mesh_original_unavailable")
-    # One grade decision for this owner (owner decision 2026-11-29): an
-    # administrator's picture travels as the original bytes, with no downscale
-    # and no re-encode; every other caller keeps the member image caps.
     from .member_grade_access import verified_pc_tool_limits
     tool_limits = await verified_pc_tool_limits(request, uid)
-    image_block = None
-    if kind == "read" and output.startswith(PC_IMAGE_ENVELOPE_PREFIX):
-        output, image_block = _pc_image_projection(output, limits=tool_limits)
-    output_ref = None
-    call_ref = dispatch.get("tool_request_ref")
-    # A range is already one bounded, verified page. Its JSON must arrive
-    # intact for the Engine to check the selector, content and continuation.
-    range_result = (kind == "command" and isinstance(call_ref, str)
-                    and call_ref.startswith(payload["run_id"] + ":read_file_chunk:"))
-    if requested_mode == "job_output" or (len(output) > 4096 and not range_result):
-        public_output, output_error = await _engine_pc_public_output(
-            history_store, payload=payload, uid=uid, dispatch=dispatch,
-            output=output, device_id=device_id, force=True,
+    body, output_error = await _engine_pc_result_body(
+        history_store, uid=uid, payload=payload, dispatch=dispatch, run=run_row,
+        device_id=device_id, mode=requested_mode, limits=tool_limits,
+    )
+    if output_error is not None:
+        return output_error
+    output_ref = body.get("output_ref")
+    image_block = body["image"]
+    if requested_mode == "job_output":
+        page = await _engine_pc_output_call(
+            history_store,
+            payload={**payload, "mode": "read_output", "handle": output_ref["handle"]},
+            uid=uid, device_id=device_id,
         )
-        if output_error is not None:
-            return output_error
-        output_ref = public_output["output_ref"]
-        if requested_mode == "job_output":
-            page = await _engine_pc_output_call(
-                history_store,
-                payload={**payload, "mode": "read_output", "handle": output_ref["handle"]},
-                uid=uid, device_id=device_id,
-            )
-            if page.status_code != 200:
-                return page
-            result = json.loads(page.body)["result"]
-            # The projected image block rides beside the paged output: a
-            # job_output re-read must answer with the same image the direct
-            # result carried (#7447).
-            return _response({"ok": True, "result": {
-                **result, "job_id": dispatch_id, "state": state,
-                "output_ref": output_ref, "termination": termination, "exit_code": exit_code,
-                **({"operation": dispatch["job_operation"]} if isinstance(dispatch.get("job_operation"), dict) else {}),
-                **({"_pc_image": image_block} if image_block else {}),
-                **({"read_unbounded": True} if tool_limits.reads_unbounded else {}),
-            }})
-        output = public_output["output"]
-    # #7447/#7473: only a projected image read answers with the note as
-    # its body, so content length/digest must describe the note the Engine
-    # validates against. The stored-output reference and the plain text
-    # lane keep the stored original's values: the Engine pins
-    # content_bytes to the reference size there (#7473 review).
-    if image_block is not None and output_ref is None:
-        content_sha256 = hashlib.sha256(output.encode("utf-8")).hexdigest()
-        content_bytes = len(output.encode("utf-8"))
-    else:
-        content_sha256 = digest
-        content_bytes = len(content)
+        if page.status_code != 200:
+            return page
+        result = json.loads(page.body)["result"]
+        # Job output carries the same image projection as a direct read.
+        return _response({"ok": True, "result": {
+            **result, "job_id": dispatch_id, "state": state, "output_ref": output_ref,
+            "termination": termination, "exit_code": exit_code,
+            **({"operation": dispatch["job_operation"]} if isinstance(dispatch.get("job_operation"), dict) else {}),
+            **({"_pc_image": image_block} if image_block else {}),
+            **({"read_unbounded": True} if tool_limits.reads_unbounded else {}),
+        }})
     return _response({
         "ok": True,
         "dispatch": {
@@ -347,14 +293,14 @@ async def _engine_pc_files_call(
             "run_id": payload["run_id"],
             "kind": kind,
             "state": state,
-            "result_sha256": digest,
+            "result_sha256": dispatch["result_sha256"],
             # A continuation projects the finished listing against the folder it
             # was asked about; the Engine sent this path and is the only reader.
             "file_path": folder["file_path"],
-            "content_sha256": content_sha256,
-            "content_bytes": content_bytes,
+            "content_sha256": body["content_sha256"],
+            "content_bytes": body["content_bytes"],
             "wait": pc_wait_block(dispatch),
-            "output": output,
+            "output": body["output"],
             **({"_pc_image": image_block} if image_block else {}),
             **({"read_unbounded": True} if tool_limits.reads_unbounded else {}),
             **({"output_ref": output_ref} if output_ref else {}),
@@ -374,7 +320,10 @@ def _file_write_content(payload, job_operation):
     if "append" in payload and type(payload["append"]) is not bool:
         return None, False, _error(422, "oracle_mesh_file_mode_invalid")
     append = payload.get("append") is True
-    raw = content.encode("utf-8")
+    # A new .ps1 with Korean text needs its BOM to run under Windows PowerShell
+    # 5.1. The bytes are fixed here, once: the command writes them, the pinned
+    # size and digest describe them, and the verifier compares against them.
+    raw = pc_written_bytes(payload.get("path"), content.encode("utf-8"), append=append)
     if job_operation is not None:
         job_operation.update(expected_bytes=len(raw), expected_sha256=hashlib.sha256(raw).hexdigest())
         if append:
@@ -592,45 +541,26 @@ async def _engine_pc_files_call_dispatch(
                 share_roots=share_roots_of([root]),
                 job_operation=job_operation,
             ), {}
+        from .member_grade_access import verified_pc_tool_limits
+
+        tool_limits = await verified_pc_tool_limits(request, uid)
+        walk_device = target.get("device_id") or target.get("node_ref") or selected or ""
         if op == "search":
             query = pc_search_query(payload.get("query"))
             if query is None:
                 return _error(422, "oracle_mesh_file_search_invalid"), {}
             if job_operation is not None:
                 job_operation["search_query"] = query
-            cursor = payload.get("cursor")
-            if len(search_roots) == 1:
-                # One folder is one paged session on the PC (#8953 4B). The
-                # owner and device are the server's own identity, never the caller's.
-                try:
-                    from .member_grade_access import verified_pc_tool_limits
-
-                    tool_limits = await verified_pc_tool_limits(request, uid)
-                    command = pc_search_page_command(
-                        root=search_roots[0]["path"], query=query, mode=search_mode,
-                        owner_id=search_identity(uid), device_id=search_identity(selected or ""),
-                        cursor=cursor, page_size=payload.get("page_size", PC_SEARCH_MAX_LIMIT),
-                        page_scan_cap=tool_limits.search_page_scan_cap,
-                        total_scan_cap=tool_limits.search_total_scan_cap,
-                        max_results=tool_limits.search_max_results,
-                        max_content_file_bytes=tool_limits.search_max_content_file_bytes,
-                        page_time_ms=(None if tool_limits.search_page_seconds is None else tool_limits.search_page_seconds * 1000),
-                        session_time_ms=(None if tool_limits.search_session_seconds is None else tool_limits.search_session_seconds * 1000),
-                        allow_share=bool(share_roots_of(search_roots)),
-                    )
-                except ValueError:
-                    return _error(422, "oracle_mesh_file_search_invalid"), {}
-            elif cursor is None:
-                command = pc_search_command(
-                    roots=search_roots, query=query, mode=search_mode,
-                    limit=PC_SEARCH_MAX_LIMIT,
-                    registered_share_roots=share_roots_of(search_roots),
+            try:
+                command = search_pc_page(
+                    payload=payload, roots=search_roots, query=query, mode=search_mode,
+                    limits=tool_limits, owner=uid, device=walk_device,
+                    legacy_device=selected or "", request_ref=tool_call_ref,
                 )
-            else:
-                # A cursor belongs to one folder; several folders never page.
+            except ValueError:
                 return _error(422, "oracle_mesh_file_search_invalid"), {}
             return await dispatch_oracle_mesh_command_intent(
-                request, command=share_command_prefix(search_roots) + command,
+                request, command=command,
                 wire={
                     "run_id": payload["run_id"],
                     "device_id": selected,
@@ -645,18 +575,11 @@ async def _engine_pc_files_call_dispatch(
             ), {}
         if job_operation is not None and "mcp_search_query" in payload:
             job_operation["search_query"] = payload["mcp_search_query"]
-        depth = payload.get("depth")
-        if "depth" in payload and (
-            type(depth) is not int or isinstance(depth, bool) or not 1 <= depth <= 3
+        depth = payload.get("depth", 1)
+        if type(depth) is not int or depth < 1 or (
+            tool_limits.list_max_depth is not None and depth > tool_limits.list_max_depth
         ):
             return _error(422, "oracle_mesh_file_depth_invalid"), {}
-        offset = payload.get("offset")
-        if "offset" in payload and (
-            type(offset) is not int or isinstance(offset, bool) or not 0 <= offset <= 10_000
-        ):
-            return _error(422, "oracle_mesh_file_offset_invalid"), {}
-        if (depth or 1) > 1 and (offset or 0) != 0:
-            return _error(422, "oracle_mesh_file_offset_invalid"), {}
         recursive = payload.get("recursive")
         if "recursive" in payload and type(recursive) is not bool:
             return _error(422, "oracle_mesh_file_recursive_invalid"), {}
@@ -666,13 +589,16 @@ async def _engine_pc_files_call_dispatch(
             # the search op instead, so the flag is refused here by name rather
             # than left to fail inside the builder.
             return _error(422, "oracle_mesh_file_recursive_unsupported"), {}
-        command = _pc_files_command(
-            op=op, root=root, relative=relative,
-            depth=depth if depth is not None else 1,
-            offset=offset if offset is not None else 0,
-        )
+        try:
+            command = list_pc_page(
+                payload=payload, root=root, relative=relative, limits=tool_limits,
+                owner=uid, device=walk_device, request_ref=tool_call_ref,
+            )
+        except ValueError:
+            return _error(422, "oracle_mesh_file_offset_invalid" if "cursor" not in payload
+                          else "oracle_mesh_file_cursor_invalid"), {}
         response = await dispatch_oracle_mesh_command_intent(
-            request, command=share_command_prefix([root]) + command,
+            request, command=command,
             wire={
                 "run_id": payload["run_id"],
                 "device_id": selected,
@@ -739,7 +665,10 @@ async def _engine_pc_files_call_verify(
         # #7603: a write may name the append spelling. It is its own boolean
         # because `mode` in this body already names the transport leg.
         # #8953 4B: a search page names its cursor and size only when it pages.
-        optional_fields = {"write": {"append"}, "search": {"cursor", "page_size"}}
+        optional_fields = {
+            "write": {"append"}, "search": {"cursor", "page_size", "cancel"},
+            "list": {"depth", "offset", "cursor", "recursive"},
+        }
         named = payload.get("op")
         if isinstance(named, str) and named in extra_fields:
             expected = expected | extra_fields[named]
@@ -747,13 +676,6 @@ async def _engine_pc_files_call_verify(
             optional = optional_fields[named]
         else:
             optional = set()
-        if named == "list":
-            # The widened read-only listing carries its depth and recursive
-            # flag only when the caller named them; both are re-validated
-            # (type and range) below before any command is built.
-            for key in ("depth", "recursive"):
-                if key in payload:
-                    expected = expected | {key}
         if "mcp_job_result" in payload:
             if (scope_claim is None or payload["mcp_job_result"] is not True
                     or named not in (*_PC_WRITE_OPS, "read_chunk", "list", "search")):

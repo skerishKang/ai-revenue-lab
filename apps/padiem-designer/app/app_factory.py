@@ -25,6 +25,7 @@ from .config import Settings, load_settings
 from .contracts import DesignerError, InteractionState, UiRequest, UiTurnResult
 from .designer_prompt import SYSTEM_PROMPT
 from .identity import SESSION_COOKIE, resolve_identity
+from .limits import LimitsResolver, resolve_limits
 from .model_route import ModelRoute, build_model_route, ui_from_tool_arguments
 from .sandbox import build_sandbox_document
 
@@ -82,8 +83,9 @@ async def turn(request: Request) -> Response:
     if not isinstance(payload, Mapping):
         return _error_response(DesignerError(400, "body_invalid", "The body must be an object."))
 
+    limits = await resolve_limits(request.app.state.limits_for, request, identity)
     try:
-        ui_request = UiRequest.from_payload(payload)
+        ui_request = UiRequest.from_payload(payload, limits=limits)
     except DesignerError as error:
         return _error_response(error)
 
@@ -109,6 +111,7 @@ async def turn(request: Request) -> Response:
                 user_prompt=prompt,
                 history=history,
                 interaction_state=context or None,
+                limits=limits,
             )
         )
     except DesignerError as error:
@@ -124,7 +127,9 @@ async def turn(request: Request) -> Response:
         from .model_route import _tool_arguments
 
         try:
-            ui = ui_from_tool_arguments(_tool_arguments({"function": {"arguments": arguments}}))
+            ui = ui_from_tool_arguments(
+                _tool_arguments({"function": {"arguments": arguments}}), limits=limits
+            )
         except DesignerError as error:
             return _error_response(error)
         break
@@ -225,8 +230,13 @@ def build_app(
     *,
     settings: Settings | None = None,
     model_route: ModelRoute | None = None,
+    limits_for: LimitsResolver | None = None,
 ) -> Starlette:
-    """Build the Designer application."""
+    """Build the Designer application.
+
+    ``limits_for(request, identity)`` returns the verified grade row. Without it,
+    or when it fails, every request is a member request (see :mod:`app.limits`).
+    """
 
     from .identity import load_session_authority
 
@@ -246,6 +256,7 @@ def build_app(
     )
     app.state.settings = effective
     app.state.model_route = route
+    app.state.limits_for = limits_for
     app.state.session_authority_available = load_session_authority() is not None
     return app
 

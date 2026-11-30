@@ -111,9 +111,13 @@ def test_expression_names_the_same_task_folder_and_pipe_the_executor_uses():
     task = "\\Tasks" + USER_HELPER_TASK_PATH + USER_HELPER_TASK_NAME
     assert "'" + task.replace("\\", "\\\\") + "'" in source
     assert "+ '\\\\" + USER_HELPER_SECRET_FOLDER + "'" in source
+    client = Path(__file__).resolve().parents[1].joinpath(
+        "src", "kagent", "local_agent_helper_attachment.py").read_text(encoding="utf-8")
     executor = Path(__file__).resolve().parents[1].joinpath(
         "src", "kagent", "local_agent_oracle_mesh_executor.py").read_text(encoding="utf-8")
-    assert "$pipeName='padiem-user-helper-dev_'" in executor
+    assert "$pipeName='padiem-user-helper-dev_'" in client
+    assert "from .local_agent_helper_attachment import pipe_client_template" in executor
+    assert "script = pipe_client_template(job_action, job_scope, job_receipt)" in executor
     assert "indexOf('padiem-user-helper-dev_') === 0" in source
     assert "readdirSync('\\\\\\\\.\\\\pipe\\\\*')" in source
     assert "'" + HELPER_READY_PROTOCOL + "'" in source

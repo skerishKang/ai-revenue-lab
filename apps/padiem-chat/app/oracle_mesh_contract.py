@@ -160,9 +160,8 @@ _RESULT_BLOB_KEYS = frozenset({
     "content_blob_base64", "content_blob_sha256", "content_blob_bytes",
     "content_blob_media_type",
 })
-#: ``node_ref`` is the executor's own claim target. A submission that carries
-#: it is compared with the dispatch row; an executor from before this field is
-#: still readable, and the row's nonce remains the gate for it.
+#: ``node_ref`` binds a durable result to the device named by the original claim.
+#: It remains a recognized compatibility field for legacy result stores.
 #: Set only on a command result whose output was not UTF-8: the executor shows
 #: the undecodable bytes as U+FFFD and reports how many bytes it replaced.
 _RESULT_LOSSY_KEYS = frozenset({"output_encoding_lossy", "output_original_bytes"})

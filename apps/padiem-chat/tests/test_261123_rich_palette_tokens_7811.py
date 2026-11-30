@@ -1,11 +1,10 @@
 """Style contract for #7811 C2's rich fixed-palette tokens.
 
-React content (answers, tables, sources) paints dark veil surfaces with the
-same values in all five themes, so ``--rich-*`` tokens live only in ``:root``
-and are never redeclared in a theme block.  This test pins that contract and
-locks the values the literals used to carry verbatim, so an accidental theme
-override cannot silently repaint the rich surfaces.  Raw reads live in
-``_support/calendar_palette.py``'s sibling helper.
+Rich content retains fixed palette tokens for code, tables, and other surfaces.
+#9183 intentionally changes only the three source text tokens to five-theme
+opaque colors for readability on bright and glass backgrounds. These tests
+pin the root fallback values, exact allowed theme overrides, and token reads.
+Raw reads live in ``_support/calendar_palette.py``'s sibling helper.
 """
 
 from _support.calendar_palette import tokens, rich_rules
@@ -25,9 +24,9 @@ RICH_TOKENS = {
     "--rich-table-head-text": "rgba(255, 255, 255, .9)",
     "--rich-research-text": "rgba(255, 255, 255, .5)",
     "--rich-link-hover-bg": "rgba(255, 255, 255, .065)",
-    "--rich-source-number": "rgba(136, 201, 255, .62)",
-    "--rich-source-strong": "rgba(248, 250, 253, .86)",
-    "--rich-source-small": "rgba(255, 255, 255, .38)",
+    "--rich-source-number": "#252a35",
+    "--rich-source-strong": "#19191d",
+    "--rich-source-small": "#394150",
     "--rich-card-hover-border": "rgba(255, 255, 255, .20)",
     "--rich-composer-fade": "linear-gradient(to bottom, transparent, rgba(6, 7, 9, .88) 39%, #06080d 76%)",
     "--rich-composer-border": "rgba(255, 255, 255, .17)",
@@ -50,6 +49,8 @@ def test_rich_tokens_defined_once_with_the_literal_values():
     themed_by_c3 = {
         "--rich-composer-fade", "--rich-composer-border",
         "--rich-composer-shadow", "--rich-composer-note",
+        # #9183 owner-reviewed design: source ink now intentionally varies by theme.
+        "--rich-source-number", "--rich-source-strong", "--rich-source-small",
     }
     assert {name for name in RICH_TOKENS if name in overridden} == themed_by_c3
 

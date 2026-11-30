@@ -156,7 +156,11 @@ BUILDERS = {
 @pytest.mark.parametrize("value", HOSTILE)
 def test_a_hostile_value_reaches_the_command_only_as_safe_data(name, value):
     command = BUILDERS[name](value)
-    if name in ("files_list", "search"):
+    if name == "read_chunk":
+        # #76: every path component is UTF-8 base64, never raw command text.
+        assert any(value in carried for carried in _carried_values(command))
+        assert value not in command
+    elif name in ("files_list", "search"):
         # #7973/#7974: a path or search term is carried as base64 of its UTF-8
         # bytes, so it never appears in the command text at all. This is at
         # least as safe as a doubled literal: no character can end a string.

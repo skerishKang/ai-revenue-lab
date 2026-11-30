@@ -21,6 +21,8 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Mapping
 
+from padiem_ai_core.tier_limits import MEMBER_LIMITS, TierLimits
+
 from .contracts import CANONICAL_FIELDS, FieldOrigin, FieldValue
 from .normalization import normalize_text
 
@@ -65,11 +67,12 @@ def _extracted_field(
     payload: Mapping[str, Any],
     *,
     locator: str,
+    limits: TierLimits = MEMBER_LIMITS,
 ) -> tuple[FieldValue | None, str | None]:
     raw_value = payload.get("value")
     if not isinstance(raw_value, str):
         return None, f"{field_name}: value must be a string"
-    value = normalize_text(raw_value)
+    value = normalize_text(raw_value, limits=limits)
     if not value:
         return None, f"{field_name}: value is empty"
 
@@ -102,6 +105,7 @@ def normalize_extracted_fields(
     payload: Mapping[str, Any],
     *,
     row_number: int,
+    limits: TierLimits = MEMBER_LIMITS,
 ) -> tuple[dict[str, FieldValue], tuple[str, ...]]:
     """Validate one extraction result into per-field values plus its errors.
 
@@ -133,6 +137,7 @@ def normalize_extracted_fields(
             field_name,
             field_payload,
             locator=f"ai_extraction:row{row_number}:{field_name}",
+            limits=limits,
         )
         if error is not None:
             errors.append(error)
@@ -144,6 +149,8 @@ def normalize_extracted_fields(
 
 def load_extraction_file(
     path: str | Path,
+    *,
+    limits: TierLimits = MEMBER_LIMITS,
 ) -> tuple[dict[int, tuple[dict[str, FieldValue], tuple[str, ...]]], dict[str, tuple[dict[str, FieldValue], tuple[str, ...]]]]:
     """Load an extraction file into row-number and item-code lookups.
 
@@ -167,13 +174,17 @@ def load_extraction_file(
         if not isinstance(payload, Mapping):
             raise ValueError(f"extraction key {row_key!r} must hold an object")
         if isinstance(row_key, int) and not isinstance(row_key, bool):
-            by_row[row_key] = normalize_extracted_fields(payload, row_number=row_key)
+            by_row[row_key] = normalize_extracted_fields(
+                payload, row_number=row_key, limits=limits
+            )
             continue
         key_text = str(row_key).strip()
         if key_text.isdigit():
             by_row[int(key_text)] = normalize_extracted_fields(
-                payload, row_number=int(key_text)
+                payload, row_number=int(key_text), limits=limits
             )
             continue
-        by_code[key_text.upper()] = normalize_extracted_fields(payload, row_number=0)
+        by_code[key_text.upper()] = normalize_extracted_fields(
+            payload, row_number=0, limits=limits
+        )
     return by_row, by_code
