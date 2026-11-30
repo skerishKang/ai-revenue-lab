@@ -10,6 +10,9 @@ import inspect
 import re
 from typing import Any
 
+from padiem_ai_core.tier_limits import MEMBER_LIMITS, for_pc_limits
+from .history_constants import PRODUCT_SCOPE_CHAT
+
 from .history_constants import MAX_HISTORY_MESSAGE_CHARS, MAX_MODEL_CONTEXT_BYTES, _require_product_scope, strip_pc_session_confirmation_marker
 from .history_errors import HistoryContextIncomplete, HistoryError
 from .history_ids import validate_conversation_id
@@ -34,6 +37,7 @@ class StoreCore:
         ):
             raise ValueError("mesh_command_output_max_bytes must be positive or None")
         self.db = db
+        self._verified_pc_limits_for_owner = None
         self.mesh_command_output_max_bytes = mesh_command_output_max_bytes
         # Existing private workspace R2 binding, never an incoming browser key.
         self.full_context_bucket = full_context_bucket
@@ -48,6 +52,11 @@ class StoreCore:
         # lives then. Without the seam the conversation read-back re-read a table that is
         # no longer in D1 and answered `run_result_unavailable` (503) to the browser.
         self.dispatch_authority: Any = None
+
+    async def _history_tier_limits(self, user_id: str, product_scope: str = PRODUCT_SCOPE_CHAT):
+        if product_scope != PRODUCT_SCOPE_CHAT or self._verified_pc_limits_for_owner is None:
+            return MEMBER_LIMITS
+        return for_pc_limits(await self._verified_pc_limits_for_owner(user_id))
 
     def set_dispatch_authority(self, authority: Any) -> None:
         if authority is None or authority is self:

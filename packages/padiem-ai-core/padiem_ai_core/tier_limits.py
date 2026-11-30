@@ -47,6 +47,7 @@ class TierLimits:
     designer_prompt_chars: int | None
     designer_state_value_chars: int | None
     designer_state_values: int | None
+    chat_recent_conversations: int | None
 
 
 MEMBER_LIMITS = TierLimits(
@@ -67,6 +68,7 @@ MEMBER_LIMITS = TierLimits(
     designer_prompt_chars=DESIGNER_PROMPT_CHARS_MEMBER,
     designer_state_value_chars=DESIGNER_STATE_VALUE_CHARS_MEMBER,
     designer_state_values=DESIGNER_STATE_VALUES_MEMBER,
+    chat_recent_conversations=30,
 )
 ADMIN_LIMITS = TierLimits(
     custom_answer_chars=None,
@@ -86,6 +88,7 @@ ADMIN_LIMITS = TierLimits(
     designer_prompt_chars=None,
     designer_state_value_chars=None,
     designer_state_values=None,
+    chat_recent_conversations=None,
 )
 
 

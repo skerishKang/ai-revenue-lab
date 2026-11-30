@@ -179,6 +179,12 @@ class LocalDiskR2:
         finally:
             Path(temporary).unlink(missing_ok=True)
 
+    async def iter_object_parts(self, key: str, offset: int, part_bytes: int):
+        with self._path(key).open("rb") as stream:
+            stream.seek(offset)
+            while chunk := await asyncio.to_thread(stream.read, part_bytes):
+                yield chunk
+
     def get(self, key: str) -> LocalR2Object | None:
         path = self._path(key)
         try:
