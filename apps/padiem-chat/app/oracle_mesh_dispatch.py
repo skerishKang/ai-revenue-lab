@@ -486,11 +486,11 @@ async def dispatch_oracle_mesh_command_intent(
         ):
             return _error(403, "oracle_mesh_command_unverified")
     else:
-        kwargs = {"account_ref": account_ref, "owner_id": uid,
-                  "device_id": selected}
-        if user_mode:
-            kwargs["allow_user_pairing"] = True
-        target = await _owner_command_target(request, mesh_source, **kwargs)
+        target = await _owner_command_target(
+            request, mesh_source, account_ref=account_ref,
+            owner_id=uid, device_id=selected,
+            **({"allow_user_pairing": True} if user_mode else {}),
+        )
     if target is None:
         return _error(403, "oracle_mesh_command_unverified")
 
