@@ -10,7 +10,7 @@ import inspect
 import re
 from typing import Any
 
-from padiem_ai_core import tier_limits
+from padiem_ai_core.tier_limits import MEMBER_LIMITS, for_pc_limits
 from .history_constants import PRODUCT_SCOPE_CHAT
 
 from .history_constants import MAX_HISTORY_MESSAGE_CHARS, MAX_MODEL_CONTEXT_BYTES, _require_product_scope, strip_pc_session_confirmation_marker
@@ -53,14 +53,10 @@ class StoreCore:
         # no longer in D1 and answered `run_result_unavailable` (503) to the browser.
         self.dispatch_authority: Any = None
 
-    def set_history_grade_resolver(self, resolver) -> None:
-        """Server composition only; resolve each owner separately, never from a browser flag."""
-        self._verified_pc_limits_for_owner = resolver
-
     async def _history_tier_limits(self, user_id: str, product_scope: str = PRODUCT_SCOPE_CHAT):
         if product_scope != PRODUCT_SCOPE_CHAT or self._verified_pc_limits_for_owner is None:
-            return tier_limits.MEMBER_LIMITS
-        return tier_limits.for_pc_limits(await self._verified_pc_limits_for_owner(user_id))
+            return MEMBER_LIMITS
+        return for_pc_limits(await self._verified_pc_limits_for_owner(user_id))
 
     def set_dispatch_authority(self, authority: Any) -> None:
         if authority is None or authority is self:

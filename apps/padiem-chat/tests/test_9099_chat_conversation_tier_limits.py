@@ -6,7 +6,8 @@ from types import SimpleNamespace
 from app import member_grade_access
 from app.history import D1HistoryStore, PRODUCT_SCOPE_B66, PRODUCT_SCOPE_CHAT
 from app.history_grade_binding import bind_history_grade
-from padiem_ai_core import pc_tool_limits, tier_limits
+import padiem_ai_core.pc_tool_limits as pc_tool_limits
+import padiem_ai_core.tier_limits as tier_limits
 from _support.b66_conversation_isolation import D1Sqlite, OWNER, OTHER_OWNER, setup_database
 
 
@@ -65,7 +66,7 @@ def test_unverified_or_absent_grade_cannot_remove_limits():
         assert await store._history_tier_limits(OWNER) is tier_limits.MEMBER_LIMITS
         async def copied(_owner):
             return replace(pc_tool_limits.ADMIN_LIMITS)
-        store.set_history_grade_resolver(copied)
+        store._verified_pc_limits_for_owner = copied
         assert await store._history_tier_limits(OWNER) is tier_limits.MEMBER_LIMITS
         assert tier_limits.ADMIN_LIMITS.chat_recent_conversations is None
         assert tier_limits.MEMBER_LIMITS.chat_recent_conversations == 30
@@ -73,3 +74,11 @@ def test_unverified_or_absent_grade_cannot_remove_limits():
         _run(scenario())
     finally:
         db.close()
+
+
+def test_lazy_history_proxy_is_not_initialized_by_app_binding():
+    class LazyStore:
+        def __getattr__(self, name):
+            raise AssertionError("app creation must not initialize a SQLite connection")
+
+    bind_history_grade(SimpleNamespace(state=SimpleNamespace()), LazyStore())
