@@ -62,6 +62,25 @@ PC_TOOL_OMISSION_MESSAGES = {
 }
 
 
+def orchestration_pc_omission_reason(closed_code: Any) -> str | None:
+    """Translate the existing server PC-lane closure into a user-safe cause."""
+    if closed_code in ("selection_unconfirmed", "requested_device_mismatch"):
+        return "selected_device_unconfirmed"
+    if (
+        isinstance(closed_code, str)
+        and (
+            closed_code in (
+                "session_unresolved", "selection_unreadable",
+                "device_identity_invalid", "mesh_grant_unavailable",
+                "authority_unreadable",
+            )
+            or closed_code.startswith("tool_unavailable_")
+        )
+    ):
+        return "pc_not_verified"
+    return None
+
+
 def pc_turn_note(
     pc_tools: Any, *, pc_connected: bool = False,
     omitted_reason: str | None = None,
