@@ -743,6 +743,15 @@ def test_active_pairing_runs_user_shell_without_connector_subject(
 
     app.state.pc_device_pairing_store = PairedOnly()
     app.state.oracle_mesh_return_source = NoMap()
+    # A fresh Broker receipt is connectivity evidence, not an owner grant.
+    app.state.mesh_device_presence_store = SimpleNamespace(
+        load=lambda *, device_id: {
+            "device_id": device_id,
+            "source": "broker",
+            "connected": True,
+            "received_at": datetime.now(timezone.utc).isoformat(),
+        },
+    )
     monkeypatch.setattr(execution, "_check_mesh_grant", chat_pc_drive._check_mesh_grant)
     monkeypatch.setattr(oracle_mesh_dispatch, "mode_connector_read", missing_subject)
 

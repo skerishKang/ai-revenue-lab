@@ -151,16 +151,20 @@ def test_early_mesh_denials_have_exact_reason(monkeypatch, stage, expected):
     assert denied == [expected]
 
 
-def test_pinned_offline_precedes_paired_grant(monkeypatch):
-    from app import pc_work_context
+def test_pinned_offline_precedes_paired_grant():
+    from datetime import datetime, timezone
 
-    async def offline(*_args, **_kwargs):
-        return False
-
-    monkeypatch.setattr(pc_work_context, "_mesh_presence_online", offline)
     request = _request(links={_OWNER: [{
         "mesh_node_id": _PC, "state": "active", "user_id": _OWNER,
     }]})
+    request.app.state.mesh_device_presence_store = SimpleNamespace(
+        load=lambda *, device_id: {
+            "device_id": device_id,
+            "source": "mesh",
+            "connected": False,
+            "received_at": datetime.now(timezone.utc).isoformat(),
+        },
+    )
     context = SimpleNamespace(
         selection_offline=False, selected_confirmed=True, tool_available=True,
         execution_device_id=_PC,
@@ -174,3 +178,57 @@ def test_pinned_offline_precedes_paired_grant(monkeypatch):
         grant_check=unexpected_grant,
     ))
     assert result == (False, "device_offline")
+
+
+@pytest.mark.parametrize("source,age_seconds,connected,expected", [
+    ("mesh", 5, True, (True, "ready")),
+    ("broker", 5, True, (True, "ready")),
+    ("broker", 185, True, (False, "device_offline")),
+    ("mesh", 185, True, (False, "device_offline")),
+    ("broker", 5, False, (False, "device_offline")),
+])
+def test_member_receipt_connectivity_before_grant(
+    scope, source, age_seconds, connected, expected,
+):
+    from datetime import datetime, timedelta, timezone
+
+    request = _request(links={_OWNER: [{
+        "mesh_node_id": _PC, "state": "active", "user_id": _OWNER,
+    }]})
+    request.app.state.mesh_device_presence_store = SimpleNamespace(
+        load=lambda *, device_id: {
+            "device_id": device_id,
+            "source": source,
+            "connected": connected,
+            "received_at": (
+                datetime.now(timezone.utc) - timedelta(seconds=age_seconds)
+            ).isoformat(),
+        },
+    )
+    context = SimpleNamespace(
+        selection_offline=False, selected_confirmed=True, tool_available=True,
+        execution_device_id=_PC,
+    )
+    result = asyncio.run(chat_pc_drive.pc_execution_readiness(
+        request, SimpleNamespace(session_id="session-1"),
+        owner_ref=_OWNER, device_id=_PC, context=context,
+    ))
+    assert result == expected
+
+
+def test_missing_receipt_checks_grant_without_inventing_offline(scope):
+    request = _request(links={_OWNER: [{
+        "mesh_node_id": _PC, "state": "active", "user_id": _OWNER,
+    }]})
+    request.app.state.mesh_device_presence_store = SimpleNamespace(
+        load=lambda *, device_id: None,
+    )
+    context = SimpleNamespace(
+        selection_offline=False, selected_confirmed=True, tool_available=True,
+        execution_device_id=_PC,
+    )
+    result = asyncio.run(chat_pc_drive.pc_execution_readiness(
+        request, SimpleNamespace(session_id="session-1"),
+        owner_ref=_OWNER, device_id=_PC, context=context,
+    ))
+    assert result == (True, "ready")
