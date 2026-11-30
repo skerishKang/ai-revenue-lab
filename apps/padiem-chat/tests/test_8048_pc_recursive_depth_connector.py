@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+import sys
 import json
 import sqlite3
 from pathlib import Path
@@ -81,10 +82,16 @@ def _local_store(tmp_path):
 
 
 def _queue_module(name):
-    path = Path(__file__).resolve().parents[2] / "padiem-mesh-queue" / (name + ".py")
+    queue = Path(__file__).resolve().parents[2] / "padiem-mesh-queue"
+    path = queue / (name + ".py")
     spec = importlib.util.spec_from_file_location("pc_8048_queue_" + name, path)
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    # The queue service runs from its own folder, so its modules import each other by bare name.
+    sys.path.insert(0, str(queue))
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.path.remove(str(queue))
     return module
 
 
