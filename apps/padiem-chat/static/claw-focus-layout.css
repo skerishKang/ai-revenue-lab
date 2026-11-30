@@ -906,7 +906,7 @@ html[data-theme="padiem-glass"] .app-shell[data-state="claw"] #clawAutomation :i
   opacity: 1;
   color: var(--text);
   background: var(--card-bg);
-  box-shadow: 0 1px 4px rgba(0,0,0,.15);
+  box-shadow: 0 1px 4px var(--claw-focus-layout-toggle-shadow);
 }
 .claw-connection-label { text-align: center; font-size: 10px; line-height: 1.3; }
 .claw-home-card > .claw-connection-toggle:focus-visible,
@@ -1039,12 +1039,12 @@ html[data-theme="padiem-glass"] .app-shell[data-state="claw"] #clawAutomation :i
   color: var(--text);
 }
 .app-shell[data-state="claw"] .claw-home-card[data-claw-card="computer"][data-pc-phase="online"] .claw-pc-status {
-  color: #168044;
+  color: var(--claw-focus-layout-pc-online-ink);
 }
 .app-shell[data-state="claw"] .claw-home-card[data-claw-card="computer"] .claw-connection-toggle[data-connection-state="on"] .claw-state-on {
-  color: #147d42;
-  background: rgba(26, 163, 81, .19);
-  box-shadow: 0 0 8px rgba(26, 163, 81, .34);
+  color: var(--claw-focus-layout-connected-ink);
+  background: var(--claw-focus-layout-connected-surface);
+  box-shadow: 0 0 8px var(--claw-focus-layout-pc-connected-glow);
 }
 .app-shell[data-state="claw"] .claw-home-card[data-claw-card="computer"] .claw-connection-toggle[data-pc-paused="true"] .claw-state-off {
   color: var(--muted);
@@ -1068,9 +1068,9 @@ html[data-theme="padiem-glass"] .app-shell[data-state="claw"] #clawAutomation :i
  * SVG stroke -- the "no square / heavier" the owner reported. Pin Chat's
  * plate and glyph so both lanes paint the same first-use cell. */
 .app-shell[data-state="claw"] .claw-workspace[data-view="general"] ~ .conversation .claw-home-card .starter-icon {
-  background: rgba(34, 46, 57, .10);
-  border: 1px solid rgba(255, 255, 255, .42);
-  color: #2d4557;
+  background: var(--claw-focus-layout-starter-icon-surface);
+  border: 1px solid var(--claw-focus-layout-starter-icon-edge);
+  color: var(--claw-focus-layout-starter-icon-ink);
 }
 .app-shell[data-state="claw"] .claw-workspace[data-view="general"] ~ .conversation .claw-home-card .claw-card-icon {
   color: inherit;
@@ -1094,8 +1094,8 @@ html[data-theme="padiem-glass"] .app-shell[data-state="claw"] #clawAutomation :i
  * [data-pc-paused] rules above stay more specific so an unverified offline PC
  * is never painted as an alarm. */
 .app-shell[data-state="claw"] .claw-home-card .claw-connection-toggle[data-connection-state="on"] .claw-state-on {
-  color: #147d42;
-  background: rgba(26, 163, 81, .19);
+  color: var(--claw-focus-layout-connected-ink);
+  background: var(--claw-focus-layout-connected-surface);
 }
 .app-shell[data-state="claw"] .claw-home-card .claw-connection-toggle[data-connection-state="off"] .claw-state-off {
   color: var(--muted);
