@@ -1866,20 +1866,25 @@ async def claw_runs_history(request: Request) -> JSONResponse:
 
     raw_limit = request.query_params.get("limit")
     try:
-        limit = MAX_CLAW_RUNS if raw_limit is None else int(raw_limit)
+        limit = None if raw_limit is None else int(raw_limit)
     except (TypeError, ValueError):
         return _error(400, "invalid_limit", "limit 는 정수여야 합니다.")
-    if limit < 1:
+    if limit is not None and limit < 1:
         return _error(400, "invalid_limit", "limit 는 1 이상이어야 합니다.")
 
     try:
-        runs = list_runs(uid, limit)
+        # Read one additional row to prove whether the current page has more.
+        # The store applies member/admin limits before D1; no client role flag.
+        runs = list_runs(uid, limit + 1 if limit is not None else None)
         if inspect.isawaitable(runs):
             runs = await runs
     except Exception:
         return _error(503, "run_history_read_failed", "실행 이력 읽기에 실패했습니다.")
     if not isinstance(runs, list):
         return _error(503, "run_history_read_failed", "실행 이력 읽기에 실패했습니다.")
+    has_more = limit is not None and len(runs) > limit
+    if limit is not None:
+        runs = runs[:limit]
 
     # #3139: opening the run history IS the product call site for the Local
     # Runner return leg. Each of the owner's own runs is reconciled against the
@@ -1888,7 +1893,7 @@ async def claw_runs_history(request: Request) -> JSONResponse:
     # anything and without any caller choosing a destination.
     await _reconcile_local_runner_runs(request, uid, runs)
 
-    return JSONResponse({"ok": True, "runs": runs}, status_code=200, headers=_NO_STORE_HEADERS)
+    return JSONResponse({"ok": True, "runs": runs, "has_more": has_more}, status_code=200, headers=_NO_STORE_HEADERS)
 
 
 async def _reconcile_local_runner_runs(request: Request, uid: str, runs: list) -> None:

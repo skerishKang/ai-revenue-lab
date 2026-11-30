@@ -459,13 +459,15 @@ class RunStore(StoreCore):
         )
 
     async def list_recent_claw_runs(
-        self, user_id: str, limit: int = MAX_CLAW_RUNS, workspace_id: str | None = None
+        self, user_id: str, limit: int | None = None, workspace_id: str | None = None
     ) -> list[dict[str, Any]]:
         # #7603: reading the run history retires a card whose window has passed,
         # so an unanswered card can never keep reading as ``waiting_approval``.
         if isinstance(user_id, str) and user_id:
             await self.expire_stale_confirmation_cards(user_id)
-        bounded = max(1, min(int(limit), MAX_CLAW_RUNS))
+        cap = (await self._history_tier_limits(user_id)).chat_recent_runs
+        requested = cap if limit is None else max(1, int(limit))
+        bounded = -1 if requested is None else requested if cap is None else min(requested, cap)
         columns = (
             "SELECT run_id, channel, action, title, status, created_at, updated_at, result_summary, "
             "artifact_document_id, artifact_filename, artifact_media_type, conversation_id "

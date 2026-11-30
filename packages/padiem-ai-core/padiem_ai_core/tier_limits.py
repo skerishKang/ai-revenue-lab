@@ -48,6 +48,9 @@ class TierLimits:
     designer_state_value_chars: int | None
     designer_state_values: int | None
     chat_recent_conversations: int | None
+    chat_search_results: int | None
+    chat_search_scan_rows: int | None
+    chat_recent_runs: int | None
 
 
 MEMBER_LIMITS = TierLimits(
@@ -69,6 +72,9 @@ MEMBER_LIMITS = TierLimits(
     designer_state_value_chars=DESIGNER_STATE_VALUE_CHARS_MEMBER,
     designer_state_values=DESIGNER_STATE_VALUES_MEMBER,
     chat_recent_conversations=30,
+    chat_search_results=20,
+    chat_search_scan_rows=2000,
+    chat_recent_runs=30,
 )
 ADMIN_LIMITS = TierLimits(
     custom_answer_chars=None,
@@ -89,6 +95,9 @@ ADMIN_LIMITS = TierLimits(
     designer_state_value_chars=None,
     designer_state_values=None,
     chat_recent_conversations=None,
+    chat_search_results=None,
+    chat_search_scan_rows=None,
+    chat_recent_runs=None,
 )
 
 
