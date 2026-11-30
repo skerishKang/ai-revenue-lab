@@ -38,11 +38,43 @@ PC_TOOLS_ABSENT_NOTE = (
 )
 
 
-def pc_turn_note(pc_tools: Any, *, pc_connected: bool = False) -> str:
-    """The PC sentence for this turn: tools first, then the verified PC state."""
+PC_TOOLS_PROJECT_NOTE = (
+    "[PC 도구 제외: project_turn] 프로젝트 대화에서는 PC를 쓸 수 없어요. "
+    "프로젝트 밖 새 대화에서 요청해 주세요. "
+    "모델은 다른 원인이나 재로그인을 추측하지 말고 이 사실만 안내하세요."
+)
+PC_TOOLS_MODEL_NOTE = (
+    "[PC 도구 제외: model_without_tools] 지금 고른 모델은 PC를 쓸 수 없어요. "
+    "PC를 쓰는 모델로 바꿔 주세요. "
+    "PC 연결 장애나 Claw 재로그인을 이유로 제시하지 마세요."
+)
+PC_TOOLS_EXCLUDED_MODEL_NOTE = (
+    "[PC 도구 제외: model_excluded] 지금 고른 모델은 PC를 쓸 수 없어요. "
+    "PC를 쓰는 모델로 바꿔 주세요. "
+    "PC 연결 장애나 Claw 재로그인을 이유로 제시하지 마세요."
+)
+PC_TOOLS_SELECTION_NOTE = (
+    "[PC 도구 제외: selected_device_unconfirmed] 예전에 고른 PC를 확인할 수 없어요. "
+    "내 컴퓨터에서 PC를 다시 골라 주세요. "
+    "PC 전체 연결이 끊겼다고 추측하거나 재로그인을 요구하지 마세요."
+)
+PC_TOOLS_REASON_NOTES = {
+    "project_turn": PC_TOOLS_PROJECT_NOTE,
+    "model_without_tools": PC_TOOLS_MODEL_NOTE,
+    "model_excluded": PC_TOOLS_EXCLUDED_MODEL_NOTE,
+    "selected_device_unconfirmed": PC_TOOLS_SELECTION_NOTE,
+    "pc_not_verified": PC_TOOLS_ABSENT_NOTE,
+}
 
+
+def pc_turn_note(
+    pc_tools: Any, *, pc_connected: bool = False, reason: str | None = None,
+) -> str:
+    """Tools win; otherwise report only the server's closed omission reason."""
     if pc_tools:
         return PC_TOOLS_PRESENT_NOTE
+    if reason in PC_TOOLS_REASON_NOTES:
+        return PC_TOOLS_REASON_NOTES[reason]
     return PC_TOOLS_CONNECTED_NOTE if pc_connected else PC_TOOLS_ABSENT_NOTE
 
 

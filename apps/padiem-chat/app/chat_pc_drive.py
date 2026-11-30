@@ -1180,6 +1180,48 @@ async def pc_tool_entry_available(
     return await chat_pc_tools_available(request, uid=uid)
 
 
+async def pc_tool_entry_exclusion_reason(
+    request: Request, *, uid: str | None, model_id: str,
+) -> str | None:
+    """Closed, server-evaluated reason; None means this turn offers PC tools.
+
+    Never return owner, device, model identity or path in this diagnostic.
+    No entitlement changes: every allowed turn still follows the existing
+    verified model route, work context and Mesh grant checks.
+    """
+    if not uid:
+        return "pc_not_verified"
+    if isinstance(model_id, str) and model_id.startswith(PC_TOOL_EXCLUDED_MODEL_PREFIXES):
+        return "model_excluded"
+    if not await chat_pc_route_declares_tools(request, model_id):
+        return "model_without_tools"
+    if await chat_pc_tools_available(request, uid=uid):
+        return None
+
+    # Explain the existing saved-device mismatch without treating it as an
+    # offline PC. This is read-only; no additional grant is issued.
+    try:
+        session, _subject, workspace_id = await _resolve_chat_owner(request, uid)
+        from .pc_work_context import (
+            SAVED_SELECTION_SELECTED, read_saved_device_selection,
+            resolve_pc_work_context,
+        )
+        selection = await read_saved_device_selection(
+            request, owner_id=uid, workspace_id=workspace_id,
+        )
+        if selection.status == SAVED_SELECTION_SELECTED and selection.device_id:
+            context = await resolve_pc_work_context(
+                request, owner_id=uid, workspace_id=workspace_id,
+                session_id=getattr(session, "session_id", None),
+                selected_device_id=selection.device_id,
+            )
+            if context.tool_available and not context.selected_confirmed:
+                return "selected_device_unconfirmed"
+    except Exception:
+        pass
+    return "pc_not_verified"
+
+
 def _no_pc_answer() -> str:
     return (
         "검증된 PC 연결을 확인하지 못해 드라이브를 조회할 수 없습니다. "
@@ -1747,4 +1789,5 @@ __all__ = [
     "execute_chat_pc_drive_lane",
     "pc_scope_notice_for_run",
     "pc_tool_entry_available",
+    "pc_tool_entry_exclusion_reason",
 ]

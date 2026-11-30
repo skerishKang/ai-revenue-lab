@@ -229,9 +229,15 @@ async def _chat_pc_tools_for_turn(
     its existing shape and this turn has no PC path at all. The write tool is
     added only when the owner's own words asked for a change.
     """
-    from .chat_pc_drive import pc_tools_for_turn, pc_tool_entry_available
+    from .chat_pc_drive import pc_tools_for_turn, pc_tool_entry_exclusion_reason
 
-    if not await pc_tool_entry_available(request, uid=uid, model_id=model_id):
+    reason = await pc_tool_entry_exclusion_reason(
+        request, uid=uid, model_id=model_id,
+    )
+    request.state.pc_tools_offer_reason = reason
+    # Closed code only: no account, device, model name or text in logs.
+    _LOG.info("pc_tools_offer verdict=%s", reason or "declared")
+    if reason is not None:
         return ()
     return pc_tools_for_turn(user_text)
 
@@ -1081,6 +1087,9 @@ async def _api_chat_stream_dispatch_prepare(request, timing, client, messages, u
     if isinstance(connector_tools, BaseException):
         # The connector offer must never fail the turn: declare nothing.
         connector_tools = ()
+    if browser_project_id is not None:
+        request.state.pc_tools_offer_reason = "project_turn"
+        _LOG.info("pc_tools_offer verdict=project_turn")
     # A connector-intent turn that answers without its tools must not
     # invent schedules, files or mail: the bounded note makes the model
     # state the miss instead (#7088 후속).
@@ -1101,7 +1110,10 @@ async def _api_chat_stream_dispatch_prepare(request, timing, client, messages, u
         from .chat_pc_drive import chat_pc_connection_available
         pc_connected = await chat_pc_connection_available(request, uid=uid)
     pc_note = (
-        pc_turn_note(pc_tools, pc_connected=pc_connected) if note_applies else ""
+        pc_turn_note(
+            pc_tools, pc_connected=pc_connected,
+            reason=getattr(request.state, "pc_tools_offer_reason", None),
+        ) if note_applies else ""
     )
     # #5573 (3-B-2): only a verified PC account on a tools-declaring route
     # receives the PC tools; every other turn keeps the request bytes it
