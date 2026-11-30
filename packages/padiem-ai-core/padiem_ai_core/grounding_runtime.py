@@ -463,7 +463,7 @@ class GroundedResearchRuntime:
         evidence = self._quality_select(query, found, limit=self._policy.max_simple_sources)
         # Reuse research planning only when a single relevant result might
         # leave part of a multi-part question unanswered.
-        if len(evidence) <= 1 and planner is not None:
+        if len(evidence) == 1 and planner is not None:
             try:
                 planned = await planner(query)
                 queries, _ = parse_research_queries(planned, query, policy=self._policy)
