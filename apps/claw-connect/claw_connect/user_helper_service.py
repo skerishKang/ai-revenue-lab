@@ -569,13 +569,13 @@ def _command_turn(connection: Connection, request_id: str, lock: Any):
     if not held:
         writer = _FrameWriter(connection)
         queued = 0
-        while True:
+        while not _peer_closed(connection):
             queued += 1
             if not writer.send({"request_id": request_id, "status": "running",
                                 "queued": True, "heartbeat": queued}):
                 break
             held = bool(acquire(timeout=HEARTBEAT_SECONDS))
-            if held or _peer_closed(connection):
+            if held:
                 break
     try:
         yield held

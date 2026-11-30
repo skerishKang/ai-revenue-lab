@@ -153,6 +153,20 @@ def test_a_client_that_leaves_while_queued_starts_nothing_and_takes_no_turn():
     assert lock.acquire(blocking=False), "the leaving client must not keep the turn"
 
 
+def test_a_client_that_is_already_gone_gets_no_frame_at_all():
+    # The line is told "queued" only while the client is still there to hear it.
+    lock = threading.Lock()
+    lock.acquire()
+    connection, runner = Connection(leave_after_frames=0), Runner()
+    thread, outcome = _serve(connection, lock, runner)
+    try:
+        thread.join(BOUND)
+        assert not thread.is_alive() and outcome == ["refused"]
+        assert connection.frames == [] and runner.calls == []
+    finally:
+        lock.release()
+
+
 def test_a_plain_context_manager_lock_still_serves():
     class Plain:
         def __enter__(self):
