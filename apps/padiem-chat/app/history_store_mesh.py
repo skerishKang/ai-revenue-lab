@@ -962,25 +962,6 @@ class MeshDispatchStore(StoreCore):
             raise HistoryError("mesh original does not match the pinned result")
         return payload, pinned_sha
 
-    async def get_oracle_mesh_run_command(
-        self, *, user_id: str, run_id: str, command_id: str, request_fingerprint: str | None = None,
-    ):
-        """Read one owned command receipt, with an optional private input comparison."""
-
-        if request_fingerprint is not None:
-            row = await self._first(
-                "SELECT user_id, dispatch_id, (request_fingerprint = ?) AS receipt_matched "
-                "FROM oracle_mesh_dispatch WHERE user_id=? AND run_id=? AND command_id=? LIMIT 1",
-                request_fingerprint, user_id, run_id, command_id,
-            )
-            return self._verified(row, user_id)
-        row = await self._first(
-            "SELECT user_id, dispatch_id FROM oracle_mesh_dispatch "
-            "WHERE user_id=? AND run_id=? AND command_id=? LIMIT 1",
-            user_id, run_id, command_id,
-        )
-        return self._verified(row, user_id)
-
     async def get_oracle_mesh_dispatch_for_owner(
         self, *, user_id: str, dispatch_id: str
     ) -> dict[str, Any] | None:

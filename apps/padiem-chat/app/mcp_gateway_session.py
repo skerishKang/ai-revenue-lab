@@ -16,8 +16,9 @@ from collections.abc import Mapping
 from padiem_ai_core.pc_shell_input import valid_shell_input_text
 from padiem_ai_core.pc_tool_limits import MEMBER_LIMITS, PcToolLimits
 
-from .mcp_pc_session_output import read_session_original
-from .mcp_pc_session_receipt import has_session_input, session_input_receipt, valid_input_retry_key
+# The KAgent helper contract test loads this file by path with no parent package,
+# so the top level reads only padiem_ai_core. Chat siblings are imported inside
+# the functions that use them, as mcp_gateway_shell already is.
 
 PC_SHELL_INPUT_TOOL_NAME = "pc_shell_input"
 MAX_INPUT_CHARS = MEMBER_LIMITS.shell_input_max_chars
@@ -139,6 +140,7 @@ def validate_pc_session_start_arguments(arguments):
 
 def validate_pc_session_input_arguments(arguments, *, limits: PcToolLimits = MEMBER_LIMITS):
     from .mcp_gateway_shell import _valid_job_id
+    from .mcp_pc_session_receipt import has_session_input, valid_input_retry_key
     if not isinstance(arguments, Mapping) or not set(arguments) <= set(PC_SHELL_INPUT_PROPERTIES):
         return False
     retry_key = arguments.get("retry_key")
@@ -464,6 +466,7 @@ async def _session_result(request, *, identity, dispatch_id, run_id, job_id, con
 
 async def _wait_session_reply(request, *, identity, run_id, dispatch_id, conversation_id, op, session_id):
     from . import mcp_gateway_shell as shell
+    from .mcp_pc_session_output import read_session_original
     deadline = _NOW() + ROUNDTRIP_SECONDS
     while True:
         dispatch = await shell._dispatch_row(request, uid=identity["user_id"], dispatch_id=dispatch_id)
@@ -521,6 +524,7 @@ async def _input_receipt_context(request, *, identity, workspace_id, arguments,
                                  conversation_id, include_conversation):
     """Resolve the parent session and recover an accepted input without staging one."""
     from . import mcp_gateway_shell as shell
+    from .mcp_pc_session_receipt import session_input_receipt
 
     history = request.app.state.history_store
     uid = identity["user_id"]

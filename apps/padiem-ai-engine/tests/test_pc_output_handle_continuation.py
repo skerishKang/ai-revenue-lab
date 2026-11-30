@@ -125,3 +125,39 @@ async def test_structured_reader_handles_json_tokens_split_between_pages():
 
     async with asyncio.timeout(2):
         assert await read_pc_json(characters()) == value
+
+
+async def test_administrator_reads_past_the_member_bound_to_the_end():
+    """The member bound is the grade table's; a verified administrator has none of ours."""
+    size = MEMBER_LIMITS.read_max_bytes + 1
+    ends = []
+
+    async def fetch(payload):
+        length = min(payload["length"], size - payload["offset"])
+        end = payload["offset"] + length
+        ends.append(end)
+        return {"result": {"handle": payload["handle"], "content": "a" * length,
+                           "offset": payload["offset"], "bytes_returned": length,
+                           "next_offset": end, "committed_bytes": size, "eof": end == size}}
+
+    final = {"output_ref": {"handle": HANDLE, "size": size}, "read_unbounded": True}
+    total = 0
+    async with asyncio.timeout(30):
+        async for text in pc_output_pages(final, fetch=fetch, code="pc_list"):
+            total += len(text)
+    assert total == size and ends[-1] == size
+
+
+@pytest.mark.parametrize("encoded", [
+    '{"ratio": 1.25e-15, "ok": true}', "[12.5, 3]", "[1.5e+3]", '{"total": 123457.0}',
+])
+async def test_a_number_split_inside_its_digits_is_read_whole(encoded):
+    """Top-level numbers are not decoded with their row: a page edge may cut one mid-token."""
+    from app.pc_output_pages import read_pc_json
+
+    async def characters():
+        for char in encoded:
+            yield char
+
+    async with asyncio.timeout(2):
+        assert await read_pc_json(characters()) == json.loads(encoded)

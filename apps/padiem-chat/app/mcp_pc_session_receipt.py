@@ -44,7 +44,7 @@ def session_input_receipt(*, identity, workspace_id, conversation_id, arguments,
         workspace_id, conversation_id, identity["device_id"], arguments["job_id"],
         arguments["retry_key"],
     ]
-    suffix = hashlib.sha256(_bytes(scope)).hexdigest()[:32]
+    suffix = hashlib.sha256(_bytes(scope)).hexdigest()[:32]  # tier-limit-keep: 2 one retry key, one 32-hex command id
     fingerprint = None
     if has_session_input(arguments):
         secret = arguments.get("secret", False)

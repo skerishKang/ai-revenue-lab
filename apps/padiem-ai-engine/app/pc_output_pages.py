@@ -60,7 +60,7 @@ class _JsonPages:
         while True:
             self.buffer = self.buffer.lstrip(_JSON_SPACE)
             if self.buffer or self.exhausted:
-                return self.buffer[:1]
+                return self.buffer[0] if self.buffer else ""
             await self.fill()
 
     async def take(self, char: str) -> None:
@@ -80,8 +80,9 @@ class _JsonPages:
             # A number may still have digits or an exponent on the next page.
             if end == len(self.buffer) and await self.fill():
                 continue
-            if self.buffer[end:end + 1] not in ("", ",", "]", "}", ":", *_JSON_SPACE):
-                if not self.exhausted and isinstance(value, (int, float)) and self.buffer[end] in ".eE":
+            following = self.buffer[end] if end < len(self.buffer) else ""
+            if following not in ("", ",", "]", "}", ":", *_JSON_SPACE):
+                if not self.exhausted and isinstance(value, (int, float)) and following in ".eE":
                     await self.fill()
                     continue
                 raise ValueError("Invalid PC JSON value")

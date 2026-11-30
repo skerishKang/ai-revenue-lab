@@ -94,10 +94,11 @@ async def _engine_pc_result_body(history, *, uid, payload, dispatch, run, device
     if dispatch["kind"] == "read" and output.startswith(PC_IMAGE_ENVELOPE_PREFIX):
         output, image = _pc_image_projection(output, limits=limits)
     body = {"output": output}
-    if force_handle or (len(output) > 4096 and not range_result):
+    if force_handle or not range_result:
+        # The inline-or-handle decision is made once, in _engine_pc_public_output.
         body, error = await _engine_pc_public_output(
             history, payload=payload, uid=uid, dispatch=dispatch, output=output,
-            device_id=device_id, force=True,
+            device_id=device_id, force=force_handle,
         )
         if error is not None:
             return None, error

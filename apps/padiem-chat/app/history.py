@@ -101,6 +101,7 @@ from .history_store_runs import RunStore
 from .history_store_run_events import RunEventStore
 from .history_store_mesh import MeshDispatchStore
 from .history_store_mesh_attempts import dispatch_pin
+from .history_store_mesh_receipts import run_command
 
 from .history_search import (
     MAX_CONVERSATION_SEARCH_QUERY_CHARS,
@@ -165,6 +166,13 @@ class D1HistoryStore(RunStore, RunEventStore, MeshDispatchStore, ConversationSto
             user_id, run_id,
         )
         return self._verified(row, user_id)
+
+    async def get_oracle_mesh_run_command(
+        self, *, user_id: str, run_id: str, command_id: str, request_fingerprint: str | None = None,
+    ):
+        """Whether one command was dispatched by this owner inside this run."""
+
+        return await run_command(self, user_id, run_id, command_id, request_fingerprint)
 
     async def get_oracle_mesh_run_open_state(self, *, user_id: str, run_id: str) -> dict:
         """Which of this run's dispatches still lack a terminal result, and which failed."""
