@@ -109,7 +109,7 @@ def _pipe_request(dispatch, material, request_id):
         "command": material["command"] if isinstance(material.get("command"), str) else "",
         "cwd": material["cwd"] if isinstance(material.get("cwd"), str) else None,
         "distro": material["distro"] if isinstance(material.get("distro"), str) else None,
-        "timeout_seconds": timeout_s if type(timeout_s) is int else 30,
+        "timeout_seconds": timeout_s if type(timeout_s) is int else 30,  # tier-limit-keep: 4 도우미 실행 상한이 아닌 요청 서명·클라이언트 응답 백스톱 기본값
         "cancel_poll_url": getattr(dispatch, "cancel_poll_url", None),
         "cancel_token": getattr(dispatch, "cancel_token", None),
         "dispatch_id": dispatch.dispatch_id,
@@ -117,7 +117,7 @@ def _pipe_request(dispatch, material, request_id):
 
 
 def _request_id(dispatch):
-    return f"req_{dispatch.dispatch_id.removeprefix('dsp_')[:32].ljust(32, '0')}"
+    return f"req_{dispatch.dispatch_id.removeprefix('dsp_')[:32].ljust(32, '0')}"  # tier-limit-keep: 3 도우미 파이프 request_id 규격
 
 
 def _run_pipe_client(self, dispatch, *, material, req_id, status_scope,
