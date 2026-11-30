@@ -1436,6 +1436,15 @@
   --claw-connection-guide-backdrop: rgba(3,8,18,.64);
   --claw-connection-guide-continue-ink: #fff;
 
+  /* #7811 token-family --claw-focus-layout sha256=47be758a6ebf95915c2efed227911c5cb36c92263b954051d23fec2bd652def2 */
+  --claw-focus-layout-toggle-shadow: rgba(0,0,0,.15);
+  --claw-focus-layout-pc-online-ink: #168044;
+  --claw-focus-layout-connected-ink: #147d42;
+  --claw-focus-layout-connected-surface: rgba(26, 163, 81, .19);
+  --claw-focus-layout-pc-connected-glow: rgba(26, 163, 81, .34);
+  --claw-focus-layout-starter-icon-surface: rgba(34, 46, 57, .10);
+  --claw-focus-layout-starter-icon-edge: rgba(255, 255, 255, .42);
+  --claw-focus-layout-starter-icon-ink: #2d4557;
   /* #7811 token-family --claw-local-handoff sha256=081050202575d0821994149836bc5f936f4609360701fb5a6e0521a6ef5b775e */
   --claw-local-handoff-connected-ink: #0f766e;
   --claw-local-handoff-pairing-ink: #1d4ed8;
