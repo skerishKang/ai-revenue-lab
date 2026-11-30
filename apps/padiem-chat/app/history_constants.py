@@ -12,7 +12,7 @@ from .history_errors import HistoryForbidden
 
 MAX_HISTORY_MESSAGE_CHARS = 8000
 MAX_MODEL_CONTEXT_BYTES = 5_500_000  # bounded transport, not model token budget
-MAX_HISTORY_TITLE_CHARS = 80
+MAX_HISTORY_TITLE_CHARS = 80  # tier-limit-keep: 2 DB 스키마 title 길이 CHECK(001_auth_history.sql)와 맞춤
 
 
 MAX_RECENT_CONVERSATIONS = MEMBER_LIMITS.chat_recent_conversations
@@ -21,10 +21,10 @@ MAX_RECENT_CONVERSATIONS = MEMBER_LIMITS.chat_recent_conversations
 # 한 페이지 크기. 전체를 가리는 상한이 아니다 — 더 있으면 응답의 next_cursor 로
 # 이어 받는다 (#5882 · #5895-D). 생성은 이 수와 무관하게 계속 허용되고, 51번째부터는
 # 목록을 넘겨 보면 그대로 나온다.
-MAX_PROJECTS = 50
+MAX_PROJECTS = 50  # tier-limit-keep: 3 페이지 크기, 커서로 이어 받음
 
 
-MAX_CLAW_RUNS = 30
+MAX_CLAW_RUNS = MEMBER_LIMITS.chat_recent_runs
 
 
 MAX_PROJECT_NAME_CHARS = 80

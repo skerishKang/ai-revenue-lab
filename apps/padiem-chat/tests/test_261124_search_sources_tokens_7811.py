@@ -1,11 +1,10 @@
 """Style contract for #7811 C2's search-sources fixed navy palette.
 
-The research summary and answer-source cards paint one fixed navy palette in
-all five themes. Their 11 color declarations now read theme-invariant tokens:
-nine new ``--search-sources-*`` values owned by this sheet and the existing
-``:root``-only ``--rich-response-inner-edge`` reused for the .1 hairline. The
-reused name is pinned as theme-invariant, so a theme override cannot silently
-repaint these cards while the raw sheet declares no color at all.
+Research summary and answer-source cards retain their fixed palette tokens,
+except #9183's two source-ink tokens that are deliberately themed for text
+contrast. All other source tokens and the reused ``--rich-response-inner-edge``
+hairline remain theme-invariant. The test pins those distinctions rather
+than allowing arbitrary theme overrides or literal colors in the sheet.
 
 Raw sheet reads live in ``_support/calendar_palette.py``.
 """
@@ -24,8 +23,8 @@ SOURCES_TOKENS = {
     "--search-sources-answer-edge": "rgba(31, 41, 55, 0.11)",
     "--search-sources-link-wash": "rgba(31, 41, 55, 0.025)",
     "--search-sources-link-hover-wash": "rgba(31, 41, 55, 0.055)",
-    "--search-sources-number-ink": "rgba(31, 41, 55, 0.62)",
-    "--search-sources-copy-ink": "rgba(31, 41, 55, 0.58)",
+    "--search-sources-number-ink": "#253449",
+    "--search-sources-copy-ink": "#394150",
 }
 
 REUSED_TOKENS = {
@@ -37,7 +36,10 @@ def test_all_tokens_hold_the_pre_change_literals_and_are_theme_invariant():
     found, overridden = tokens()
     for name, expected in {**SOURCES_TOKENS, **REUSED_TOKENS}.items():
         assert found.get(name) == expected, f"{name} = {found.get(name)}"
-    assert all(name not in overridden for name in SOURCES_TOKENS | REUSED_TOKENS)
+    # #9183 design change: only source ink is themed; all other palette invariants remain.
+    assert {name for name in SOURCES_TOKENS | REUSED_TOKENS if name in overridden} == {
+        "--search-sources-number-ink", "--search-sources-copy-ink",
+    }
 
 
 def test_search_sources_sheet_reads_through_every_token_not_literals():
