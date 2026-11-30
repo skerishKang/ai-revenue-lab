@@ -73,6 +73,67 @@ class PcReadImageEnvelopeTests(unittest.TestCase):
         self.assertEqual(outcome.body, "평범한 텍스트 파일".encode("utf-8"))
 
 
+class LargeImageTransportTests(unittest.TestCase):
+    def _noise_png(self, width: int, height: int) -> bytes:
+        import io
+        import random
+        from PIL import Image
+        im = Image.frombytes("RGB", (width, height), random.Random(23).randbytes(width * height * 3))
+        out = io.BytesIO()
+        im.save(out, format="PNG")
+        return out.getvalue()
+
+    def test_roughly_1_4_mb_png_preserves_mime_and_exact_bytes(self):
+        raw = self._noise_png(800, 570)
+        self.assertGreater(len(raw), 1_000_000)
+        self.assertLess(len(raw), 1_500_000)
+        outcome = _read_outcome(raw)
+        self.assertEqual(outcome.exit_code, 0)
+        assert outcome.body.startswith(PC_IMAGE_ENVELOPE_PREFIX.encode() + b"image/png:")
+        self.assertEqual(base64.b64decode(outcome.body.split(b":", 2)[2]), raw)
+
+    def test_several_mb_png_is_prepared_as_jpeg_before_queue(self):
+        raw = self._noise_png(1370, 1100)
+        self.assertGreater(len(raw), 4_000_000)
+        outcome = _read_outcome(raw)
+        self.assertEqual(outcome.exit_code, 0)
+        assert outcome.body.startswith(PC_IMAGE_ENVELOPE_PREFIX.encode() + b"image/jpeg:")
+        preview = base64.b64decode(outcome.body.split(b":", 2)[2])
+        self.assertLessEqual(len(preview), 900_000)
+        from PIL import Image
+        import io
+        with Image.open(io.BytesIO(preview)) as im:
+            self.assertEqual(im.format, "JPEG")
+            self.assertEqual(im.size, (1370, 1100))
+
+    def test_missing_file_and_meshcentral_failures_are_distinct(self):
+        from kagent.local_agent_meshcentral_private_reader import (
+            MeshCentralReadRefused, MeshCentralReadTimeout,
+        )
+        from kagent.local_agent_oracle_mesh_executor import (
+            PC_FILE_NOT_FOUND_MARKER, PC_FILE_DOWNLOAD_FAILED_MARKER,
+            PC_FILE_DOWNLOAD_STALLED_MARKER,
+        )
+        for exc, marker in (
+            (FileNotFoundError("absent"), PC_FILE_NOT_FOUND_MARKER),
+            (MeshCentralReadRefused("client refused"), PC_FILE_DOWNLOAD_FAILED_MARKER),
+            (MeshCentralReadTimeout("no progress"), PC_FILE_DOWNLOAD_STALLED_MARKER),
+        ):
+            class FailingPort:
+                def read_bytes(self, **kwargs):
+                    raise exc
+            executor = OracleMeshExecutor(
+                chat_origin="https://chat.padiem.net", channel_secret=SECRET,
+                read_port=FailingPort(), timeout_seconds=None,
+            )
+            outcome = executor._execute_read(OracleMeshDispatch(
+                dispatch_id="dsp-7447", nonce="n" * 32, node_ref=NODE,
+                file_path=FILE_PATH, command_id="cmd-7447", run_id="run-7447",
+            ))
+            self.assertEqual(outcome.exit_code, 1)
+            self.assertEqual(outcome.body, marker.encode("utf-8"))
+
+
 class ImageSniffTests(unittest.TestCase):
     def test_the_sniffer_names_only_declared_image_formats(self):
         self.assertEqual(_sniff_image_mime(PNG_BYTES), "image/png")
