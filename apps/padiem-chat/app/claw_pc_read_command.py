@@ -24,7 +24,7 @@ from padiem_ai_core.powershell_literal import ps_literal
 
 #: One answer carries at most this many bytes/characters. The Engine sends an
 #: explicit length from its own setting; this is the transport ceiling.
-PC_READ_CHUNK_MAX_BYTES = 1_000_000
+PC_READ_CHUNK_MAX_BYTES = 1_000_000  # tier-limit-keep: 4 one byte/char range response; next_offset resumes the file
 PC_READ_OFFSET_MAX = 1 << 40
 from .claw_pc_line_read import (
     PC_READ_LINE_MAX_COUNT, PC_READ_LINE_MAX_BYTES, pc_read_line_lines,

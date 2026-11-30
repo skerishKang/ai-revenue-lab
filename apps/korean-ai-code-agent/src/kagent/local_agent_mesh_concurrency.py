@@ -238,6 +238,7 @@ class _ConsoleLock:
 
 
 _console_lines: dict[str, _ConsoleLine] = {}
+_detached_turns: dict[str, _ConsoleLine] = {}
 
 
 def console_line(node_ref: str) -> _ConsoleLock:
@@ -245,6 +246,12 @@ def console_line(node_ref: str) -> _ConsoleLock:
 
     with _gates_guard:
         return _ConsoleLock(_console_lines.setdefault(node_ref, _ConsoleLine()))
+
+
+def detached_console_turn(node_ref: str) -> _ConsoleLock:
+    """Queue launches and observations before they can compete for the worker lock."""
+    with _gates_guard:
+        return _ConsoleLock(_detached_turns.setdefault(node_ref, _ConsoleLine()))
 
 
 def pc_gate(node_ref: str) -> _PcGate:
