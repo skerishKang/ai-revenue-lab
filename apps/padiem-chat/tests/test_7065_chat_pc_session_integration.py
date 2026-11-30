@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+import sys
 import json
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
@@ -81,10 +82,16 @@ def test_real_confirmation_expires_and_an_unrelated_turn_cannot_confirm(tmp_path
 
 
 def _queue_module(name):
-    path = Path(__file__).resolve().parents[2] / "padiem-mesh-queue" / (name + ".py")
+    queue = Path(__file__).resolve().parents[2] / "padiem-mesh-queue"
+    path = queue / (name + ".py")
     spec = importlib.util.spec_from_file_location("session_app_test_" + name, path)
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    # The queue service runs from its own folder, so its modules import each other by bare name.
+    sys.path.insert(0, str(queue))
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.path.remove(str(queue))
     return module
 
 

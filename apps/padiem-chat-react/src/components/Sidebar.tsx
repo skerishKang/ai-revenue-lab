@@ -289,7 +289,7 @@ export function Sidebar({
               type="search"
               id="conversationSearchInput"
               className="conversation-search-input"
-              maxLength={80}
+              maxLength={80 /* # tier-limit-keep: 5 회원 검색어 입력 기본값 */}
               autoComplete="off"
               placeholder="대화 검색"
               aria-label="대화 검색어 입력"
