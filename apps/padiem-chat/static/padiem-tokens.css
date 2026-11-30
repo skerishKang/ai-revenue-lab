@@ -697,9 +697,11 @@
   --rich-table-head-text: rgba(255, 255, 255, .9);
   --rich-research-text: rgba(255, 255, 255, .5);
   --rich-link-hover-bg: rgba(255, 255, 255, .065);
-  --rich-source-number: rgba(136, 201, 255, .62);
-  --rich-source-strong: rgba(248, 250, 253, .86);
-  --rich-source-small: rgba(255, 255, 255, .38);
+  /* #9183 design change (owner-reviewed screen): root is the light fallback;
+     all five themes override these five source-ink tokens with opaque colors. */
+  --rich-source-number: #252a35;
+  --rich-source-strong: #19191d;
+  --rich-source-small: #394150;
   --rich-card-hover-border: rgba(255, 255, 255, .20);
   --rich-composer-fade: linear-gradient(to bottom, transparent, rgba(6, 7, 9, .88) 39%, #06080d 76%);
   --rich-composer-border: rgba(255, 255, 255, .17);
@@ -906,8 +908,8 @@
   --search-sources-answer-edge: rgba(31, 41, 55, 0.11);
   --search-sources-link-wash: rgba(31, 41, 55, 0.025);
   --search-sources-link-hover-wash: rgba(31, 41, 55, 0.055);
-  --search-sources-number-ink: rgba(31, 41, 55, 0.62);
-  --search-sources-copy-ink: rgba(31, 41, 55, 0.58);
+  --search-sources-number-ink: #253449;
+  --search-sources-copy-ink: #394150;
 
   /* #7811 C2 library(261124): 자료실 탭·카드·대화상자 딤의 고정 팔레트. 값은
      치환 전 선언마다 박혀 있던 리터럴 그대로이고 :root에만 둔다 — 다섯 테마에서
@@ -1507,6 +1509,12 @@ html[data-theme="light"] {
   --sidebar-solid: #f1f1f5;
   --sidebar-menu-text: #19191d;
   --text: #19191d;
+  /* #9183: five-theme readable answer-source ink; values are intentional design changes. */
+  --rich-source-number: #252a35;
+  --rich-source-strong: #19191d;
+  --rich-source-small: #394150;
+  --search-sources-number-ink: #253449;
+  --search-sources-copy-ink: #394150;
   --muted: #6f7079;
   --hero-sub-color: var(--muted);
   --code-header-text: rgba(255, 255, 255, .8);
@@ -1601,6 +1609,12 @@ html[data-theme="dark"] {
   --sidebar-solid: #0e141b;
   --sidebar-menu-text: #e5f0f9;
   --text: #edf4fa;
+  /* #9183: five-theme readable answer-source ink; values are intentional design changes. */
+  --rich-source-number: #e5f2ff;
+  --rich-source-strong: #edf4fa;
+  --rich-source-small: #d0dce8;
+  --search-sources-number-ink: #e5f2ff;
+  --search-sources-copy-ink: #d0dce8;
   --muted: #b4c2d0;
   --hero-sub-color: rgba(255, 255, 255, .56);
   --code-header-text: rgba(255, 255, 255, .46);
@@ -1675,6 +1689,12 @@ html[data-theme="cinematic"] {
   --sidebar-solid: #0a0e16;
   --sidebar-menu-text: rgba(242, 246, 251, .72);
   --text: #f7f8fa;
+  /* #9183: five-theme readable answer-source ink; values are intentional design changes. */
+  --rich-source-number: #e6effa;
+  --rich-source-strong: #f7f8fa;
+  --rich-source-small: #ced8e4;
+  --search-sources-number-ink: #e6effa;
+  --search-sources-copy-ink: #ced8e4;
   --muted: rgba(255,255,255,.68);
   --hero-sub-color: rgba(255, 255, 255, .56);
   --code-header-text: rgba(255, 255, 255, .46);
@@ -1797,6 +1817,12 @@ html[data-theme="padiem-home"] {
   --sidebar-solid: #f2f4f7;
   --sidebar-menu-text: #1a2230;
   --text: #1a2230;
+  /* #9183: five-theme readable answer-source ink; values are intentional design changes. */
+  --rich-source-number: #25344b;
+  --rich-source-strong: #1a2230;
+  --rich-source-small: #3d4d61;
+  --search-sources-number-ink: #25344b;
+  --search-sources-copy-ink: #3d4d61;
   --muted: #5a6578;
   --hero-sub-color: #4c5a6b;
   /* 독립 화면 공통 머리 대비 수리(261124): 이 테마의 기존 잉크를 재사용한다. */
@@ -1932,6 +1958,12 @@ html[data-theme="padiem-glass"] {
   --glass-cell-border-active: rgba(255, 255, 255, .32);
   --glass-cell-inset: inset 0 1px 0 rgba(255, 255, 255, .08);
   --text: #17202a;
+  /* #9183: five-theme readable answer-source ink; values are intentional design changes. */
+  --rich-source-number: #26384a;
+  --rich-source-strong: #17202a;
+  --rich-source-small: #334455;
+  --search-sources-number-ink: #26384a;
+  --search-sources-copy-ink: #334455;
   --muted: #53606c;
   --hero-sub-color: #56616b;
   --code-header-text: rgba(255, 255, 255, .8);
