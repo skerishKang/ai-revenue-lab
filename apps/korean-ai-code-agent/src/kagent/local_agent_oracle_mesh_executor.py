@@ -49,7 +49,7 @@ from .local_agent_meshcentral_private_reader import (
     MeshCentralReadRefused,
     MeshCentralReadTimeout,
 )
-from .local_agent_pc_image_transport import image_for_transport
+from .local_agent_pc_image_transport import image_for_transport, IMAGE_WIRE_PREVIEW_THRESHOLD
 from .local_agent_pc_image_preview import preview_script, preview_bytes
 from .local_agent_meshcentral_command_port import (
     _MAX_ARGV_ELEMENT_BYTES as _OS_ARGV_ELEMENT_BYTES,
@@ -1286,7 +1286,7 @@ class OracleMeshExecutor:
                 result = self._command_port.run_command(
                     node_ref=dispatch.node_ref,
                     command=preview_script(dispatch.file_path),
-                    timeout_seconds=30,
+                    timeout_seconds=CHANNEL_SOCKET_TIMEOUT_SECONDS,
                 )
             if getattr(result, "termination", None) not in ("exited", "no_exit_code"):
                 return None
@@ -1476,6 +1476,13 @@ class OracleMeshExecutor:
                     body=PC_FILE_BINARY_NOT_SUPPORTED_MARKER.encode("utf-8"),
                 )
             wire_bytes, wire_mime = image_for_transport(raw, mime)
+            if len(raw) > IMAGE_WIRE_PREVIEW_THRESHOLD and wire_bytes is raw:
+                # The optional in-process codec is absent: use the already
+                # authorized PC preview path, never send an oversized original
+                # merely because Pillow is not installed in the agent.
+                preview = self._read_image_preview_fallback(dispatch)
+                if preview is not None:
+                    wire_bytes, wire_mime = preview, "image/jpeg"
             encoded = base64.b64encode(wire_bytes).decode("ascii")
             envelope = (PC_IMAGE_ENVELOPE_PREFIX + wire_mime + ":" + encoded).encode("utf-8")
             self._trace_read(dispatch, "read_ok_image", started, mime=wire_mime,
