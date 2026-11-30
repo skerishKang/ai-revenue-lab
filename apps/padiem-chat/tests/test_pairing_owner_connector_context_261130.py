@@ -132,3 +132,40 @@ async def test_a_presence_beat_from_an_active_pc_link_schedules_each_of_its_owne
     entries = [{"device_id": "pc-device-fixture", "connected": True, "agent_name": None}]
     await presence._record_mesh_presence(request, None, entries)
     assert scheduled == ["usr_a", "usr_b"]
+
+
+async def test_a_closed_switch_refusal_waits_six_hours_and_logs_only_its_code(caplog):
+    caplog.set_level(logging.WARNING)
+    auth = Authority(error=IdentityBridgeError(
+        503, "connector_context_ensure_rpc_disabled", "Canonical identity request was rejected."))
+    app = app_with(auth)
+    clock = Clock()
+    assert await ctx.ensure_pairing_owner_context(app, "usr_owner", clock=clock) == "retry_later"
+    assert "code=connector_context_ensure_rpc_disabled" in caplog.text
+    assert "usr_owner" not in caplog.text
+    clock.now += ctx.RETRY_TTL_SECONDS + 1
+    assert await ctx.ensure_pairing_owner_context(app, "usr_owner", clock=clock) == "throttled"
+    clock.now += ctx.DISABLED_TTL_SECONDS - ctx.RETRY_TTL_SECONDS - 2
+    assert await ctx.ensure_pairing_owner_context(app, "usr_owner", clock=clock) == "throttled"
+    clock.now += 2
+    assert await ctx.ensure_pairing_owner_context(app, "usr_owner", clock=clock) == "retry_later"
+    assert auth.calls == ["usr_owner", "usr_owner"]
+
+
+async def test_other_refusals_keep_the_ten_minute_retry():
+    auth = Authority(error=IdentityBridgeError(503, "canonical_product_identity_link_not_found", "unavailable"))
+    app = app_with(auth)
+    clock = Clock()
+    assert await ctx.ensure_pairing_owner_context(app, "usr_owner", clock=clock) == "retry_later"
+    clock.now += ctx.RETRY_TTL_SECONDS + 1
+    assert await ctx.ensure_pairing_owner_context(app, "usr_owner", clock=clock) == "retry_later"
+    assert auth.calls == ["usr_owner", "usr_owner"]
+
+
+async def test_a_code_that_is_not_a_plain_token_is_logged_as_other(caplog):
+    caplog.set_level(logging.WARNING)
+    auth = Authority(error=IdentityBridgeError(503, "owner usr_owner device fixture", "unavailable"))
+    app = app_with(auth)
+    assert await ctx.ensure_pairing_owner_context(app, "usr_owner", clock=Clock()) == "retry_later"
+    assert "code=other" in caplog.text
+    assert "usr_owner" not in caplog.text

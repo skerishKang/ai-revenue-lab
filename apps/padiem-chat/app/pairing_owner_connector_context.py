@@ -11,14 +11,22 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from typing import Any, Callable
+
+from .control_plane_identity import IdentityBridgeError
 
 _LOG = logging.getLogger(__name__)
 #: Success is remembered for an hour per owner, so a beat does not re-ask.
 ENSURED_TTL_SECONDS = 3600.0  # tier-limit-keep: 2 a remembered success stops repeat asks from presence beats
 #: A refusal (or an attempt in flight) holds the owner for ten minutes.
 RETRY_TTL_SECONDS = 600.0  # tier-limit-keep: 2 a refused or in-flight owner waits before the next attempt
+#: The authority's switch is closed: every call is refused until it is turned on,
+#: so asking again within the hour would only repeat the same refusal.
+DISABLED_TTL_SECONDS = 21600.0  # tier-limit-keep: 2 a closed switch refuses every call until someone turns it on
+_DISABLED_CODE = "connector_context_ensure_rpc_disabled"
+_CODE_TOKEN = re.compile(r"[a-z0-9_]{1,64}")
 CALL_TIMEOUT_SECONDS = 10.0  # tier-limit-keep: 3 bounded wait so the presence path never stalls on the authority
 _MAX_TRACKED_OWNERS = 10_000  # tier-limit-keep: 2 caps the in-memory owner table
 _TABLE_ATTR = "pairing_connector_context_ttl"
@@ -50,11 +58,24 @@ def _claim(app: Any, owner: str, now: float) -> bool:
     return True
 
 
+def _refusal_code(exc: BaseException) -> str:
+    """The authority's refusal code when it is a plain token. Never an owner or device value."""
+    if not isinstance(exc, IdentityBridgeError):
+        return "none"
+    code = exc.code
+    if isinstance(code, str) and _CODE_TOKEN.fullmatch(code):
+        return code
+    return "other"
+
+
 async def _ensure_claimed(app: Any, owner: str, ensure: Callable[..., Any], clock: Callable[[], float]) -> str:
     try:
         await asyncio.wait_for(ensure(product_user_id=owner), timeout=CALL_TIMEOUT_SECONDS)
     except Exception as exc:
-        _LOG.warning("pairing_connector_context=retry_later reason=%s", type(exc).__name__)
+        code = _refusal_code(exc)
+        _LOG.warning("pairing_connector_context=retry_later reason=%s code=%s", type(exc).__name__, code)
+        if code == _DISABLED_CODE:
+            _table(app)[owner] = clock() + DISABLED_TTL_SECONDS
         return "retry_later"
     _table(app)[owner] = clock() + ENSURED_TTL_SECONDS
     _LOG.info("pairing_connector_context=ensured")
