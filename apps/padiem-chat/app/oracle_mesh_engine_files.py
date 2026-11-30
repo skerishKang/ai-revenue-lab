@@ -15,7 +15,9 @@ from .pc_dispatch_wait import (
     SKIPPED_TURN_ENDED_ANSWER, dispatch_expired, pc_wait_block,
 )
 from .pc_share_timeout import share_command_prefix, share_roots_of
-from .claw_pc_read_command import pc_read_chunk_command, pc_read_length, pc_read_offset
+from .claw_pc_read_command import (
+    is_office_name, pc_read_chunk_command, pc_read_length, pc_read_offset,
+)
 from .claw_pc_search_command import pc_search_mode, pc_search_query, pc_search_roots
 from .claw_local_task_result_projection import result_message_id
 from .history import HistoryForbidden
@@ -26,6 +28,7 @@ from .oracle_mesh_pc_paths import _PC_FILES_SAFE_REF, _pc_files_pick_root, _PC_F
 from .oracle_mesh_pc_write import _pc_backup_dir, _pc_write_command
 from padiem_ai_core.pc_action_verification import pc_written_bytes
 from .oracle_mesh_pc_walk import list_pc_page, search_pc_page
+from .pc_document_parser_ready import paired_document_parser_ready
 from .oracle_mesh_engine_output import (
     _engine_pc_job_response, _engine_pc_output_call, _engine_pc_result_body,
 )
@@ -485,6 +488,10 @@ async def _engine_pc_files_call_dispatch(
             from .member_grade_access import verified_pc_tool_limits
 
             source_max_bytes = (await verified_pc_tool_limits(request, uid)).read_max_bytes
+            parser_ready = await paired_document_parser_ready(
+                getattr(getattr(request, "app", None), "state", None),
+                device_id=target.get("device_id") or target.get("node_ref") or selected or "",
+            ) if is_office_name(relative) else False
             if job_operation is not None:
                 job_operation["selectors"] = {key: payload[key] for key in (
                     "offset", "length", "start_line", "line_count", "page", "page_count", "sheet", "range",
@@ -505,6 +512,7 @@ async def _engine_pc_files_call_dispatch(
                 try:
                     command = pc_read_chunk_command(
                         root=root, relative=relative, source_max_bytes=source_max_bytes,
+                        parser_ready=parser_ready,
                         **({"page": payload["page"], "page_count": payload["page_count"]}
                            if pdf_mode else {"sheet": payload["sheet"], "cell_range": payload["range"]}))
                 except ValueError:
@@ -517,7 +525,8 @@ async def _engine_pc_files_call_dispatch(
                     return _error(422, "oracle_mesh_file_range_invalid"), {}
                 try:
                     command = pc_read_chunk_command(
-                        root=root, relative=relative, start_line=start_line, line_count=count)
+                        root=root, relative=relative, start_line=start_line, line_count=count,
+                        parser_ready=parser_ready)
                 except ValueError:
                     return _error(422, "oracle_mesh_file_range_invalid"), {}
             else:
@@ -527,7 +536,7 @@ async def _engine_pc_files_call_dispatch(
                     return _error(422, "oracle_mesh_file_range_invalid"), {}
                 command = pc_read_chunk_command(
                     root=root, relative=relative, offset=offset, length=length,
-                    source_max_bytes=source_max_bytes,
+                    source_max_bytes=source_max_bytes, parser_ready=parser_ready,
                 )
             return await dispatch_oracle_mesh_command_intent(
                 request, command=share_command_prefix([root]) + command,
@@ -558,6 +567,10 @@ async def _engine_pc_files_call_dispatch(
                     payload=payload, roots=search_roots, query=query, mode=search_mode,
                     limits=tool_limits, owner=uid, device=walk_device,
                     legacy_device=selected or "", request_ref=tool_call_ref,
+                    parser_ready=(await paired_document_parser_ready(
+                        getattr(getattr(request, "app", None), "state", None),
+                        device_id=walk_device,
+                    ) if search_mode == "content" else False),
                 )
             except ValueError:
                 return _error(422, "oracle_mesh_file_search_invalid"), {}

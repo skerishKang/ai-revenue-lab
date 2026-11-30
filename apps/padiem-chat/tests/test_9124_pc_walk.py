@@ -40,12 +40,17 @@ def _run(tmp_path, roots, **overrides):
     config = {
         "roots": roots, "mode": "name", "owner": "owner", "device": "device",
         "request_ref": "request", "query": "needle", "test_state_root": str(state),
+        "parser_ready": True,
     }
     script = pc_walk_command(**{**config, **overrides})
     if "Invoke-PadiemDocumentParser" in script:
         script = rewrite_test_script(script, BUNDLE)
-    assert "Get-Command python" not in script
-    assert "$documentCode" not in script
+        assert "Get-Command python" not in script
+    elif overrides.get("mode", config["mode"]) == "content":
+        assert "Get-Command python" in script
+    else:
+        assert "Get-Command python" not in script
+    assert "$documentCode" not in script or "function Find-DocumentMatch" in script
     env = {
         **os.environ,
         "PYTHONPATH": str(REPO / "packages" / "padiem-ai-core"),
@@ -151,6 +156,31 @@ def test_content_search_reaches_ninth_office_file_and_text_after_16_mib(tmp_path
     assert {row["path"] for row in rows} == expected
     assert all(row["content_state"] == "matched" and "needle" in row["snippet"] for row in rows)
     assert next(row for row in rows if row["path"].startswith("b/"))["size_bytes"] > 16 * 1024 * 1024
+
+
+@WINDOWS
+def test_unpaired_pc_walk_search_uses_existing_python_document_reader(tmp_path):
+    root = tmp_path / "root"
+    root.mkdir()
+    with ZipFile(root / "document.docx", "w") as archive:
+        archive.writestr("word/document.xml", (
+            '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+            '<w:body><w:p><w:r><w:t>legacy NEEDLE body</w:t></w:r></w:p></w:body></w:document>'
+        ))
+    (root / "notes.txt").write_text("legacy NEEDLE text", encoding="utf-8")
+    parser = BUNDLE / "padiem-document-parser.exe"
+    parked = BUNDLE / "parser-walk-legacy.parked"
+    parser.rename(parked)
+    try:
+        answer = _run(tmp_path, [("owned", str(root))], mode="content",
+                      query="NEEDLE", parser_ready=False)
+    finally:
+        parked.rename(parser)
+    assert answer["ok"] is True and answer["status"] == "completed", answer
+    assert answer["office"] == "parser"
+    assert {row["path"]: row["content_state"] for row in answer["entries"]} == {
+        "document.docx": "matched", "notes.txt": "matched",
+    }
 
 
 @WINDOWS

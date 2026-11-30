@@ -41,13 +41,13 @@ def _run(tmp_path: Path, script: str) -> dict:
 
 def _page(root, state, *, cursor=None, owner="owner", device="device", query="NEEDLE",
           mode="content", page_size=10, page_scan_cap=25,
-          page_time_ms=60000, session_time_ms=600000):
+          page_time_ms=60000, session_time_ms=600000, parser_ready=True):
     return pc_search_page_command(
         root=str(root), query=query, mode=mode, owner_id=owner,
         device_id=device, cursor=cursor,
         page_size=page_size, page_scan_cap=page_scan_cap, total_scan_cap=50000,
         page_time_ms=page_time_ms, session_time_ms=session_time_ms,
-        test_state_root=str(state), test_only=True,
+        test_state_root=str(state), test_only=True, parser_ready=parser_ready,
     )
 
 
@@ -334,6 +334,24 @@ def test_office_file_content_uses_the_paired_parser_and_reaches_eof(tmp_path):
     assert answer["count"] == 1
     assert answer["entries"][0]["content_state"] == "matched"
     assert "paired NEEDLE body" in answer["entries"][0]["snippet"]
+
+
+def test_unpaired_pc_search_preserves_text_and_marks_documents_unavailable(tmp_path):
+    root, state = tmp_path / "root", tmp_path / "state"
+    root.mkdir(); state.mkdir()
+    (root / "notes.txt").write_text("NEEDLE in text", encoding="utf-8")
+    (root / "NEEDLE.pdf").write_bytes(b"%PDF-1.4 test-only")
+    answer = _run(tmp_path, _page(root, state, query="NEEDLE", page_scan_cap=100,
+                                  parser_ready=False))
+    assert answer["ok"] is True, answer
+    assert answer["status"] == "truncated"
+    assert answer["truncation_reason"] == "content_deferred"
+    assert answer["office"] == "unavailable"
+    assert answer["parser_error"] == "parser_not_installed"
+    assert answer["deferred_files"] == 1
+    assert {row["path"]: row["content_state"] for row in answer["entries"]} == {
+        "notes.txt": "matched", "NEEDLE.pdf": "deferred",
+    }
 
 
 def test_office_search_fails_closed_when_the_paired_parser_is_missing(tmp_path):

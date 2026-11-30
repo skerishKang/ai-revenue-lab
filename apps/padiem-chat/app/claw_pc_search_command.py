@@ -6,10 +6,10 @@ it means a file name or file contents. Everything (``es.exe``) is used for name
 search when it is installed, ripgrep for text/code content, and plain cmdlets
 are the fallback for both, so the tool works on a PC that has neither program.
 
-Office, PDF and HWPX documents are read through the hash-verified companion
-parser EXE bundled with the PC helper. The parser uses Core over raw binary
-stdin, without requiring a host interpreter or a Python fallback. Only matching
-snippets reach the model. Two file classes are never opened:
+Office, PDF and HWPX documents use the hash-verified companion parser EXE
+only when the server has a fresh exact paired-release report from this PC.
+Unpaired PCs keep the existing Python parser path. Only matching snippets reach
+the model. Two file classes are never opened:
 
 * A cloud placeholder (OneDrive and similar) carries the Offline or
   RecallOnDataAccess attribute. It is reported as ``not_downloaded`` and its
@@ -25,6 +25,7 @@ from typing import Any, Iterable, Mapping
 from padiem_ai_core.pc_tool_limits import MEMBER_LIMITS
 from padiem_ai_core.powershell_literal import ps_literal, ps_utf8_literal
 from .claw_pc_parser_exe import pc_parser_function_lines
+from .claw_pc_search_legacy import legacy_office_search_lines
 from .claw_pc_search_safety import safe_search_gate_lines
 from .pc_share_timeout import registered_share_search_path
 
@@ -151,6 +152,7 @@ def pc_search_command(
     time_limit_seconds: int | None = PC_SEARCH_TIME_LIMIT_SECONDS,
     office_file_limit: int | None = PC_SEARCH_MAX_OFFICE_FILES,
     registered_share_roots: Iterable[str] | None = None,
+    parser_ready: bool = False,
 ) -> str:
     """Build the search script for the approved roots.
 
@@ -247,7 +249,7 @@ def pc_search_command(
         "$lastProgress=[datetime]::MinValue",
         *(pc_parser_function_lines(
             source_max_bytes=MEMBER_LIMITS.search_max_content_file_bytes,
-        ) if mode == "content" else []),
+        ) if mode == "content" and parser_ready else []),
         *(["function Test-OfficeSafePath([string]$full,[string]$root){",
         "  $base=[IO.Path]::GetFullPath($root).TrimEnd([char]92,[char]47)",
         "  $path=[IO.Path]::GetFullPath($full)",
@@ -259,7 +261,7 @@ def pc_search_command(
         "    if($null -eq $node -or (($node.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0)){return $false}",
         "  }",
         "  return $true",
-        "}"] if mode == "content" else []),
+        "}"] if mode == "content" and parser_ready else []),
 
         "function Test-Time {",
         "  if($null -ne $timeLimit -and $sw.Elapsed.TotalSeconds -ge $timeLimit){ $flags.time=$true; return $true }",
@@ -386,6 +388,8 @@ def pc_search_command(
         "      }",
         "    }",
         "  }",
+        *(legacy_office_search_lines(PC_SEARCH_OFFICE_PREFIX_BYTES)
+          if not parser_ready else [
         "  if($offices.Count -gt 0){",
         "    $flags.office='parser'",
         "    $opened=0",
@@ -434,6 +438,7 @@ def pc_search_command(
         "      }",
         "    }",
         "  }",
+        ]),
         "}",
         "[ordered]@{ok=$true;mode=$mode;query=$query;engine=$($flags.engine);"
         "office=$($flags.office);count=$($rows.Count);truncated=$($flags.truncated);"

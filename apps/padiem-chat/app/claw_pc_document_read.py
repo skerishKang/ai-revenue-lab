@@ -1,13 +1,16 @@
 """Stream an approved document to the fixed, verified PC parser EXE.
 
-The caller already checked the owner-approved root and every ReparsePoint. Only
-the fixed SYSTEM-installed parser is invoked; Python is never a fallback. The
-PADIEM-PC-DOC/2 frame carries raw source bytes on stdin and keeps the existing
-PDF/XLSX selectors and DOCX/HWPX UTF-16 cursor contract.
+The caller already checked the owner-approved root and every ReparsePoint. A
+fresh exact paired-release report selects the fixed SYSTEM-installed parser;
+an unpaired PC keeps the existing isolated Python child. The PADIEM-PC-DOC/2
+frame carries raw source bytes on stdin and keeps the existing PDF/XLSX
+selectors and DOCX/HWPX UTF-16 cursor contract.
 """
 from __future__ import annotations
 
 import re
+
+from padiem_ai_core.powershell_literal import ps_literal
 
 from .claw_pc_parser_exe import pc_parser_lines
 
@@ -40,7 +43,7 @@ def valid_xlsx_range(cell_range: str) -> bool:
 def pc_document_lines(*, name: str, page: int | None = None,
                       page_count: int | None = None,
                       sheet: str | None = None, cell_range: str | None = None,
-                      source_max_bytes: int | None) -> list[str]:
+                      source_max_bytes: int | None, parser_ready: bool = False) -> list[str]:
     pdf = page is not None or page_count is not None
     xlsx = sheet is not None or cell_range is not None
     if pdf == xlsx:
@@ -62,6 +65,14 @@ def pc_document_lines(*, name: str, page: int | None = None,
             "media_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             "sheet": sheet, "range": cell_range,
         }
+    if not parser_ready:
+        fields = []
+        for key, value in header.items():
+            fields.append(key + "=" + (str(value) if type(value) is int else ps_literal(value)))
+        return _legacy_document_stream_lines(
+            "$frame=[ordered]@{" + ";".join(fields) + "}",
+            source_max_bytes=source_max_bytes,
+        )
     return [
         *pc_parser_lines(header, source_max_bytes=source_max_bytes),
         "$parserReply[0]",
@@ -69,9 +80,92 @@ def pc_document_lines(*, name: str, page: int | None = None,
 
 
 def pc_office_text_lines(*, name: str, media_type: str,
-                         source_max_bytes: int | None) -> list[str]:
+                         source_max_bytes: int | None,
+                         parser_ready: bool = False) -> list[str]:
+    if not parser_ready:
+        frame = (
+            "$frame=[ordered]@{mode='extract';size_bytes=$size;name="
+            + ps_literal(name) + ";media_type=" + ps_literal(media_type)
+            + ";offset=$offset;length=$length}"
+        )
+        return _legacy_document_stream_lines(frame, source_max_bytes=source_max_bytes)
     header = {"mode": "extract", "name": name, "media_type": media_type}
     return [
         *pc_parser_lines(header, source_max_bytes=source_max_bytes),
         "$parserReply[0]",
+    ]
+
+
+def _legacy_document_stream_lines(frame: str, *, source_max_bytes: int | None) -> list[str]:
+    source_guard = []
+    if source_max_bytes is not None:
+        if type(source_max_bytes) is not int or source_max_bytes < 1:
+            raise ValueError("invalid document source limit")
+        source_guard = [
+            f"if($size -gt [int64]{source_max_bytes}){{",
+            '  \'{"ok":false,"error":"source_limit_exceeded"}\'',
+            "  return",
+            "}",
+        ]
+    return [
+        *source_guard,
+        "$py=Get-Command python -ErrorAction SilentlyContinue | Select-Object -First 1",
+        "if($null -eq $py){",
+        '  \'{"ok":false,"error":"extractor_unavailable"}\'',
+        "  return",
+        "}",
+        frame,
+        "$utf8=New-Object Text.UTF8Encoding $false",
+        "$header=$utf8.GetBytes((ConvertTo-Json -InputObject $frame -Compress -Depth 4))",
+        "$headerSize=[BitConverter]::GetBytes([Net.IPAddress]::HostToNetworkOrder([int]$header.Length))",
+        "$magic=$utf8.GetBytes(\"PADIEM-PC-DOC/2`n\")",
+        "$source=$null; $child=$null; $started=$false",
+        "try{",
+        "  $source=[IO.File]::OpenRead($path)",
+        "  if($source.Length -ne $size){",
+        '    \'{"ok":false,"error":"source_changed"}\'',
+        "    return",
+        "  }",
+        "  $info=New-Object Diagnostics.ProcessStartInfo",
+        "  $info.FileName=$py.Source",
+        "  $info.Arguments='-P -m kagent.pc_document_binary_wire'",
+        "  $info.UseShellExecute=$false",
+        "  $info.CreateNoWindow=$true",
+        "  $info.RedirectStandardInput=$true",
+        "  $info.RedirectStandardOutput=$true",
+        "  $info.RedirectStandardError=$true",
+        "  $info.StandardOutputEncoding=$utf8",
+        "  $child=New-Object Diagnostics.Process",
+        "  $child.StartInfo=$info",
+        "  $started=$child.Start()",
+        "  if(-not $started){throw 'extractor_unavailable'}",
+        "  $response=$child.StandardOutput.ReadToEndAsync()",
+        "  $diagnostics=$child.StandardError.BaseStream.CopyToAsync([IO.Stream]::Null)",
+        "  $pipe=$child.StandardInput.BaseStream",
+        "  try{",
+        "    $pipe.Write($magic,0,$magic.Length)",
+        "    $pipe.Write($headerSize,0,$headerSize.Length)",
+        "    $pipe.Write($header,0,$header.Length)",
+        "    $source.CopyTo($pipe,65536)",
+        "  }finally{$pipe.Dispose()}",
+        "  $child.WaitForExit()",
+        "  [void]$diagnostics.GetAwaiter().GetResult()",
+        "  if($child.ExitCode -ne 0){throw 'extractor_unavailable'}",
+        "  $raw=$response.GetAwaiter().GetResult().Trim()",
+        "  $report=ConvertFrom-Json -InputObject $raw -ErrorAction Stop",
+        "  if($report.ok -isnot [bool]){throw 'read_failed'}",
+        "  $raw",
+        "}catch{",
+        "  if($source -eq $null){",
+        '    \'{"ok":false,"error":"read_failed"}\'',
+        "  }else{",
+        '    \'{"ok":false,"error":"extractor_unavailable"}\'',
+        "  }",
+        "}finally{",
+        "  if($source){$source.Dispose()}",
+        "  if($child){",
+        "    if($started -and -not $child.HasExited){try{$child.Kill()}catch{}}",
+        "    $child.Dispose()",
+        "  }",
+        "}",
     ]

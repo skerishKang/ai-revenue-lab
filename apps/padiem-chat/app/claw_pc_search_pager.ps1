@@ -122,7 +122,7 @@ try{
   $stateInfo=Get-Item -LiteralPath $StateRoot -Force
   if(($stateInfo.Attributes -band 1024) -ne 0){Refuse 'search_state_invalid';return}
   $fingerprint=Digest ($script:Root+'|'+$Query+'|'+$Mode)
-  $constraints=Digest ([string]$PageSize+'|'+$PageScanCap+'|'+$TotalScanCap+'|'+$SessionTimeMs+'|'+$MaxResults+'|'+$MaxContentBytes)
+  $constraints=Digest ([string]$PageSize+'|'+$PageScanCap+'|'+$TotalScanCap+'|'+$SessionTimeMs+'|'+$MaxResults+'|'+$MaxContentBytes+'|'+$ParserReady)
   if(-not $Cursor){
     $existing=@(Get-ChildItem -LiteralPath $StateRoot -Filter 'search_*.json' -File -Force)
     foreach($oldFile in $existing){
@@ -188,6 +188,7 @@ try{
   $script:CancelPath=Join-Path $StateRoot ("search_"+$state.id+".cancel")
   $script:DeferredFiles=[int]$state.deferred
   $script:OfficeReader='none'
+  $script:ParserError=''
   $script:Watch=[Diagnostics.Stopwatch]::StartNew()
   $script:CreatedUtc=[DateTime]::Parse($state.created,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind)
   $script:Interrupted=$false
@@ -298,24 +299,31 @@ try{
       }
     }elseif($Mode -eq 'content' -and
             $office -contains $file.Extension.ToLowerInvariant()){
-      $script:OfficeReader='parser'
-      $extension=$file.Extension.ToLowerInvariant()
-      $match=Invoke-PadiemDocumentSearch -path $file.FullName -name $file.Name `
-        -mediaType $officeMedia[$extension] -query $Query -size ([int64]$file.Length)
-      if(Test-Path -LiteralPath $script:CancelPath){
-        $frame.index=[int]$frame.index-1
-        $state.scanned=[int]$state.scanned-1
-        $status='cancelled';$reason='cancelled';break
-      }
-      if($match.ok){
-        if($null -ne $match.snippet){
-          $found=@{line=$null;snippet=[string]$match.snippet;kind='matched'}
-        }elseif($nameHit){
-          $found=@{line=$null;snippet='';kind='name_only'}
-        }
-      }else{
+      if(-not $ParserReady){
+        $script:OfficeReader='unavailable'
+        $script:ParserError='parser_not_installed'
         $script:DeferredFiles++
         if($nameHit){$found=@{line=$null;snippet='';kind='deferred'}}
+      }else{
+        $script:OfficeReader='parser'
+        $extension=$file.Extension.ToLowerInvariant()
+        $match=Invoke-PadiemDocumentSearch -path $file.FullName -name $file.Name `
+          -mediaType $officeMedia[$extension] -query $Query -size ([int64]$file.Length)
+        if(Test-Path -LiteralPath $script:CancelPath){
+          $frame.index=[int]$frame.index-1
+          $state.scanned=[int]$state.scanned-1
+          $status='cancelled';$reason='cancelled';break
+        }
+        if($match.ok){
+          if($null -ne $match.snippet){
+            $found=@{line=$null;snippet=[string]$match.snippet;kind='matched'}
+          }elseif($nameHit){
+            $found=@{line=$null;snippet='';kind='name_only'}
+          }
+        }else{
+          $script:DeferredFiles++
+          if($nameHit){$found=@{line=$null;snippet='';kind='deferred'}}
+        }
       }
     }
     if($null -ne $found){
@@ -350,6 +358,7 @@ try{
     scan_truncated=(@('scan_total_limit','session_time_limit','directory_changed','result_limit','content_deferred') -contains $reason)
     engine=$(if($Mode -eq 'name'){'list'}else{'bounded-stream'})
     office=$script:OfficeReader
+    parser_error=$script:ParserError
     page_size=$PageSize;session_time_ms=$SessionTimeMs
     count=$rows.Count;total_results=[int]$state.matches
     scanned_page=$scannedPage;scanned_total=[int]$state.scanned

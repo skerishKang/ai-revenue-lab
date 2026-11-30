@@ -67,6 +67,7 @@ def pc_search_page_command(
     max_results: int | None = MAX_RESULTS,
     max_content_file_bytes: int | None = MEMBER_LIMITS.search_max_content_file_bytes,
     allow_share: bool = False,
+    parser_ready: bool = False,
     test_state_root: str | None = None, test_only: bool = False,
 ) -> str:
     """Render PC PowerShell with trusted validated values and no arbitrary shell."""
@@ -115,6 +116,7 @@ def pc_search_page_command(
         "$Cursor=" + ps_utf8_literal(cursor or ""),
         "$StateRoot=" + state_root,
         "$AllowShare=" + ("$true" if allow_share else "$false"),
+        "$ParserReady=" + ("$true" if parser_ready else "$false"),
         "$PageSize=" + str(page_size),
         "$PageScanCap=" + ("$null" if page_scan_cap is None else str(page_scan_cap)),
         "$TotalScanCap=" + ("$null" if total_scan_cap is None else str(total_scan_cap)),
@@ -127,7 +129,7 @@ def pc_search_page_command(
         encoding="utf-8"
     )
     parts = assignments + safe_search_gate_lines()
-    if mode == "content":
+    if mode == "content" and parser_ready:
         parts += pc_parser_function_lines(source_max_bytes=max_content_file_bytes)
         parts += pc_parser_search_lines()
     parts.append(script)

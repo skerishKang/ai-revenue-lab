@@ -54,7 +54,7 @@ HELPER_READY_SWITCH = "ORACLE_MESH_HELPER_READY_REPORT"
 # every evaluation reads the PC again and leaves nothing behind.
 AGENT_HELPER_READY_JS = r"""
 (function(rid){
-var out={protocol: 'padiem-helper-ready-v1',request_id: rid,ok: false,
+var out={protocol:'padiem-helper-ready-v1',request_id: rid,ok: false,
 task_present: null,install_dir_present: null,pipe_open: null,
 interactive_session: null,helper_build: null};
 if(process.platform!=='win32') return out;
@@ -67,19 +67,14 @@ var fs;
 function sha256(data){ return require('SHA256Stream').create().syncHash(data).toString('hex'); }
 try{ fs=require('fs'); }catch(e){ return out; }
 function env(ns,fallback){
-try{
-for(var i=0; i<ns.length; i++){
-var v=process.env[ns[i]];
-if(typeof v==='string'&&v) return v;
-}
-}catch(e){}
-return fallback;
+try{for(var i=0;i<ns.length;i++){var v=process.env[ns[i]];if(v)return v;}}
+catch(e){}return fallback;
 }
 function exists(path){
 var v=fs.existsSync(path);
-if(v===true||v===false) return v;
-if(typeof v==='number') return v!==0;
-throw new Error('existence unavailable');
+if(v===true||v===false)return v;
+if(typeof v==='number')return v!==0;
+throw new Error('unavailable');
 }
 var windows=env(['windir','SystemRoot','WINDIR','SYSTEMROOT'],'C:\\Windows');
 var folder=env(['ProgramData','PROGRAMDATA','ALLUSERSPROFILE'],'C:\\ProgramData') + '\\Padiem';
@@ -109,11 +104,11 @@ var sessions=require('user-sessions').Current();
 var counted=0,active=false;
 for(var id in sessions){
 var session=sessions[id];
-if(!session||typeof session.State!=='string') continue;
+if(!session||typeof session.State!=='string')continue;
 counted++;
-if(session.State==='Active'&&Number(session.SessionId)!==0) active=true;
+if(session.State==='Active'&&Number(session.SessionId)!==0)active=true;
 }
-if(counted>0) out.interactive_session=active;
+if(counted>0)out.interactive_session=active;
 }catch(e){ out.interactive_session=null; }
 try{
 var record=folder+'\\helper-status.json';
@@ -132,6 +127,8 @@ if(typeof installId==='string'&&/^[0-9a-fA-F]{32}$|^[0-9a-fA-F]{8}(-[0-9a-fA-F]{
 out.helper_install_ref_sha256=sha256(Buffer.from(installId.toLowerCase()));
 }catch(e){}
 var ver=status.version,r=status.update_result,err=status.update_registration_error,target=status.update_target_sha256;
+var p=status.parser_sha256;
+if(typeof p==='string'&&/^[0-9a-fA-F]{64}$/.test(p))out.parser_sha256=p.toLowerCase();
 if(typeof ver==='string'&&/^[0-9][0-9A-Za-z._-]{0,63}$/.test(ver)) out.helper_version=ver;
 if(typeof r==='string' &&
 /^(current|pending|success|hash_mismatch|signature_mismatch|manifest_rejected|download_failed|deferred|rollback|registration_failed|available)$/.test(r)) out.update_result=r;
@@ -309,6 +306,9 @@ def _file_state(raw: Any) -> tuple[dict[str, Any], str]:
     if not isinstance(sha, str) or _STATUS_SHA.fullmatch(sha) is None:
         return state, "invalid_digest"
     state.update(helper_build=sha[:12].lower(), helper_sha256=sha.lower())
+    parser_sha = text.get("parser_sha256")
+    if isinstance(parser_sha, str) and _STATUS_SHA.fullmatch(parser_sha):
+        state["parser_sha256"] = parser_sha.lower()
     install_id = text.get("device_id")
     if isinstance(install_id, str) and re.fullmatch(
             r"[0-9a-fA-F]{32}|[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", install_id):

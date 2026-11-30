@@ -108,7 +108,8 @@ def test_content_search_uses_ripgrep_and_defers_office_documents():
 
 
 def test_office_documents_are_read_by_the_reviewed_parser_child():
-    script = pc_search_command(roots=ROOTS, query="프린터", mode="content")
+    script = pc_search_command(roots=ROOTS, query="프린터", mode="content",
+                               parser_ready=True)
     # Only the fixed hash-verified companion EXE, no host Python fallback.
     assert "Get-Command python" not in script
     assert "kagent.document_parser_child" not in script
@@ -130,6 +131,17 @@ def test_office_documents_are_read_by_the_reviewed_parser_child():
     assert "'source_limit_exceeded'" in script
     assert '"parser_unavailable"' in script
     assert "$maxOffice=" + str(PC_SEARCH_MAX_OFFICE_FILES) in script
+
+
+def test_unpaired_pc_search_keeps_existing_python_path_and_partial_results():
+    script = pc_search_command(roots=ROOTS, query="프린터", mode="content",
+                               parser_ready=False)
+    assert "Get-Command python" in script
+    assert "kagent.document_parser_child" in script
+    assert "Invoke-PadiemDocumentParser" not in script
+    assert "$flags.office='unavailable'" in script
+    assert "'extractor_unavailable'" in script
+    assert "entries=$rows" in script
 
 
 def test_owner_root_and_query_reach_the_pc_as_exact_base64_values():
