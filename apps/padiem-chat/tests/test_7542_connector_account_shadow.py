@@ -270,11 +270,9 @@ def test_default_off_setting_projects_through_host_and_worker(monkeypatch):
     assert settings_from_worker_bindings(SimpleNamespace(PADIEM_CHAT_CONNECTOR_ACCOUNT_SHADOW_ENABLED="true")).connector_account_shadow_enabled is True
 
 
-@pytest.mark.parametrize("failure,reason",[
-    ("exception","subject_no_verified_login"),("expired","subject_no_verified_login"),
-    ("missing_link","subject_no_verified_login"),("empty","subject_no_verified_login"),
-    ("legacy","subject_legacy_cookie_only")])
-async def test_failed_or_legacy_reauthentication_cannot_reuse_the_previous_proof(failure,reason,capsys):
+@pytest.mark.parametrize("failure",["exception","expired","missing_link","empty","legacy"])
+async def test_failed_or_legacy_reauthentication_cannot_reuse_the_previous_proof(failure,capsys):
+    reason="subject_legacy_cookie_only" if failure=="legacy" else "subject_no_verified_login"
     binding=Binding()
     class RejectedVerifier:
         def verify(self,_token):
