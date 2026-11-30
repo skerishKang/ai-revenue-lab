@@ -89,6 +89,12 @@ $Script:PublicHost = "https://chat.padiem.net"
 $Script:PollMaxRounds = 240  # 60 minutes at PollSeconds; a slow COM2 copy must not end STEP2 early
 $Script:PollSeconds = 15
 $Script:PollInactiveGraceRounds = 8
+#: One journal/state read is a separate ssh process with its own wall clock.
+#: A half-open connection or a stuck wsl used to block the whole poll round for
+#: minutes (release_392 stalled ~20 minutes on one journal read while the COM2
+#: unit had already finished). A timed-out read now drops that round only.
+#: 60 s is far above a healthy read (connect timeout 10 s, output < 400 lines).
+$Script:Com2PollCallTimeoutSeconds = 60
 # Production-alias re-checks: the outgoing pages deployment can answer for a
 # short window after `wrangler pages deploy` returns (measured 15-80 s on the
 # platform). Six attempts 5 s apart cover most of it; anything longer stays a
@@ -176,16 +182,92 @@ function Invoke-Com2([string]$RemoteCommand) {
     }
 }
 
+function Invoke-Com2PollRead([string]$RemoteCommand, [string]$SshExe = "ssh") {
+    # Bounded READ for the STEP 2 poll only; never used for mutating commands.
+    # The ssh call is a child process with its own wall clock, because a
+    # half-open connection or a stuck wsl can hold the pipe open indefinitely
+    # even when the remote unit already finished. ServerAlive* aborts a dead
+    # transport; the process wait covers a live transport with a silent command.
+    # Output goes to temp files through cmd/sh, not through PowerShell pipes:
+    # a killed child that still inherits a pipe keeps the whole probe alive, so
+    # the timeout must not depend on a stream ever closing. Returns Ok/Output,
+    # or Failure = "timeout"|"error" so the caller can drop this round.
+    $outFile = [IO.Path]::GetTempFileName()
+    $errFile = [IO.Path]::GetTempFileName()
+    try {
+        $sshArgs = @(
+            "-i", $Script:Com2SshKey, "-o", "BatchMode=yes", "-o", "LogLevel=ERROR",
+            "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15",
+            "-o", "ServerAliveCountMax=2", $Script:Com2SshTarget, $RemoteCommand
+        )
+        $quoted = $sshArgs | ForEach-Object {
+            if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ }
+        }
+        $line = '"' + $SshExe + '" ' + ($quoted -join " ")
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        if ([Environment]::OSVersion.Platform -eq 'Win32NT') {
+            $psi.FileName = "cmd.exe"
+            $psi.Arguments = '/d /s /c "' + $line + ' > "' + $outFile + '" 2> "' + $errFile + '"'
+        }
+        else {
+            $psi.FileName = "/bin/sh"
+            $psi.Arguments = "-c '" + ($line + ' > "' + $outFile + '" 2> "' + $errFile + '"') + "'"
+        }
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        $proc = New-Object System.Diagnostics.Process
+        $proc.StartInfo = $psi
+        try {
+            [void]$proc.Start()
+        } catch {
+            return [pscustomobject]@{ Ok = $false; Failure = "error"; Output = "" }
+        }
+        if (-not $proc.WaitForExit($Script:Com2PollCallTimeoutSeconds * 1000)) {
+            if ([Environment]::OSVersion.Platform -eq 'Win32NT') {
+                # Kill the tree: the shell is the direct child, ssh is below it.
+                & taskkill /F /T /PID $proc.Id 2>$null | Out-Null
+            } else {
+                try { $proc.Kill() } catch { }
+            }
+            try { [void]$proc.WaitForExit(2000) } catch { }
+            return [pscustomobject]@{ Ok = $false; Failure = "timeout"; Output = "" }
+        }
+        $lines = @(Get-Content -LiteralPath $outFile -ErrorAction SilentlyContinue)
+        $out = ($lines -join "`n")
+        if ($proc.ExitCode -ne 0) {
+            return [pscustomobject]@{ Ok = $false; Failure = "error"; Output = $out }
+        }
+        return [pscustomobject]@{ Ok = $true; Failure = ""; Output = $out.TrimEnd() }
+    }
+    finally {
+        Remove-Item -LiteralPath $outFile, $errFile -Force -ErrorAction SilentlyContinue
+    }
+}
+
 function Get-Com2Journal([string]$UnitName) {
-    $out = & ssh -i $Script:Com2SshKey -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=10 $Script:Com2SshTarget "wsl journalctl -u $UnitName -o cat -n 400" 2>$null
-    return ($out -join "`n")
+    # $null means this round's read timed out or failed; the poll loop drops
+    # the round and continues (see Invoke-Com2PollRead).
+    $read = Invoke-Com2PollRead "wsl journalctl -u $UnitName -o cat -n 400"
+    if (-not $read.Ok) { return $null }
+    return $read.Output
 }
 
 function Get-Com2UnitState([string]$UnitName) {
     # Read-only; a finished unit can answer inactive with a nonzero exit, so
     # never use Invoke-Com2 here. The journal is still read after it finishes.
-    $out = & ssh -i $Script:Com2SshKey -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=10 $Script:Com2SshTarget "wsl systemctl is-active $UnitName" 2>$null
-    return (($out -join "`n").Trim())
+    # "unknown" means the probe itself did not answer this round.
+    $read = Invoke-Com2PollRead "wsl systemctl is-active $UnitName"
+    if (-not $read.Ok) { return "unknown" }
+    return $read.Output.Trim()
+}
+
+function Assert-Com2DeploySummary([string]$Summary) {
+    # chat:SKIP is a valid outcome: deploy_from_main.sh skips the chat unit
+    # when the release changes no chat-runtime path (e.g. a pages/build-only
+    # release). Any :FAIL, or a chat state other than PASS/SKIP, aborts.
+    if (-not $Summary -or $Summary -match ":FAIL" -or $Summary -notmatch "chat:(PASS|SKIP)") {
+        throw "STEP2_FAIL: COM2 deploy did not end chat:PASS/SKIP without FAIL ($Summary)"
+    }
 }
 
 function Get-Com2OriginMain {
@@ -748,23 +830,28 @@ else {
     for ($round = 0; $round -lt $Script:PollMaxRounds; $round++) {
         Start-Sleep -Seconds $Script:PollSeconds
         $journal = Get-Com2Journal $unitName
+        if ($null -eq $journal) {
+            # release_392: one stuck ssh read stalled the whole release. Drop
+            # only this round; the next round starts a fresh bounded ssh.
+            Write-Info "poll round $($round + 1)/$($Script:PollMaxRounds): journal read timed out or failed; dropping this round"
+            continue
+        }
         $match = [regex]::Match($journal, "COM2_DEPLOY_SUMMARY=(.+)")
         if ($match.Success) { $summaryLine = $match.Groups[1].Value.Trim(); break }
         # The unit may still be copying a large worktree when the old 15-minute
         # window expired. Keep waiting while it is active; once it has ended
         # and the journal still has no summary, a few rounds are enough to
         # flush the last lines before failing.
-        try {
-            $unitState = Get-Com2UnitState $unitName
-        } catch {
-            $unitState = "unknown"
-        }
+        $unitState = Get-Com2UnitState $unitName
         if ($unitState -eq "active") { $inactiveRounds = 0 }
-        else { $inactiveRounds++ }
+        elseif ($unitState -eq "inactive" -or $unitState -eq "failed") { $inactiveRounds++ }
+        # "unknown" (a dropped probe round) neither resets nor advances the
+        # grace count; the next answered round decides.
         if ($inactiveRounds -ge $Script:PollInactiveGraceRounds) { break }
     }
     if (-not $summaryLine) {
-        try { $tail = Get-Com2Journal $unitName } catch { $tail = "" }
+        $tail = Get-Com2Journal $unitName
+        if ($null -eq $tail) { $tail = "" }
         Write-Host $tail
         throw "STEP2_FAIL: no COM2_DEPLOY_SUMMARY after unit $unitName ended (state=$unitState)"
     }
@@ -777,12 +864,7 @@ else {
         Add-Summary "FILE_LANE_INSTALL=APPROVAL_REQUIRED"
         Write-Info "file-lane source changed: installer needs approval (not run here)"
     }
-    # chat:SKIP is a valid outcome: deploy_from_main.sh skips the chat unit
-    # when the release changes no chat-runtime path (e.g. a pages/build-only
-    # release). Any :FAIL, or a chat state other than PASS/SKIP, aborts.
-    if ($summaryLine -match ":FAIL" -or $summaryLine -notmatch "chat:(PASS|SKIP)") {
-        throw "STEP2_FAIL: COM2 deploy did not end chat:PASS/SKIP without FAIL ($summaryLine)"
-    }
+    Assert-Com2DeploySummary $summaryLine
     # 11-24: a provider delay reads as ai:DEGRADED, never ai:FAIL, so the
     # validation above passes it through. Name it in the log as well — the
     # full summary line with its error_code is already in Add-Summary above.
