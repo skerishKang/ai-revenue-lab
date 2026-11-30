@@ -7,7 +7,8 @@ is the per-PC FIFO gate of #7994:
 * every claim was stamped with a per-PC ticket in ``poll_once``, but a background
   claim (``pc_shell`` / ``pc_shell_start``) returns from ``run_once`` before the gate
   is ever taken, so its ticket was never served or released and the next ordinary
-  command on that PC waited ``GATE_WAIT_SECONDS`` for it;
+  command on that PC waited behind it for 300 s (the gate used to skip a ticket after that; it no longer
+  skips by time, #9124);
 * worker 0 is built from the ``__main__`` copy of the executor module (the service
   runs ``python -m ...``), while the loop caught the ``kagent.`` copy's
   ``OracleMeshChannelRefused``: a different class, so the refusal killed the thread
@@ -37,6 +38,7 @@ from kagent.local_agent_mesh_concurrency import (
     loop_failure_line,
     pc_gate,
 )
+from kagent.local_agent_gate_left import GateLeft
 from kagent.local_agent_mesh_unexpected_failure import unexpected_failure_outcome
 from kagent.local_agent_oracle_mesh_executor import (
     PC_FILE_READ_FAILED_MARKER,
@@ -156,32 +158,31 @@ class BackgroundClaimLeavesNoTicketTests(_GateRegistryCase):
 
 class GateWaitJournalTests(unittest.TestCase):
     @staticmethod
-    def _wait(clock_values, *, ticket=1, label="dsp-wait-8727"):
-        """Acquire a ticket that has to be skipped (instant: the gate wait is 50 ms)."""
-        gate = _PcGate(wait_seconds=0.05)
+    def _wait(clock_values, *, ticket=0, label="dsp-wait-8727", stopped=None):
+        """Acquire a ticket whose turn has come (instant); the clock says how long it took."""
+        gate = _PcGate(check_seconds=0.01)
         values = iter(clock_values)
-        handle = gate.handle(ticket, label=label, clock=lambda: next(values))
+        handle = gate.handle(ticket, label=label, clock=lambda: next(values), stopped=stopped)
         journal = io.StringIO()
         with contextlib.redirect_stderr(journal):
-            handle.acquire()
+            try:
+                handle.acquire()
+            except GateLeft:
+                pass
         return journal.getvalue()
 
     def test_a_wait_over_ten_seconds_writes_one_line_without_secrets(self):
         line = self._wait([0.0, 300.4])
         self.assertEqual(len(line.splitlines()), 1, line)
         self.assertTrue(line.startswith("oracle-mesh-gate "), line)
-        for field in ("waited_ms=300400", "skipped=1", "ticket=1", "dispatch_id=dsp-wait-8727"):
+        for field in ("waited_ms=300400", "left=0", "ticket=0", "dispatch_id=dsp-wait-8727"):
             self.assertIn(field, line)
 
-    def test_the_line_reports_a_wait_that_ended_in_its_turn_as_not_skipped(self):
-        gate = _PcGate(wait_seconds=30.0)
-        values = iter([0.0, 12.0])
-        handle = gate.handle(0, label="dsp-turn", clock=lambda: next(values))
-        journal = io.StringIO()
-        with contextlib.redirect_stderr(journal):
-            handle.acquire()
-        self.assertIn("skipped=0", journal.getvalue())
-        self.assertIn("waited_ms=12000", journal.getvalue())
+    def test_a_job_the_owner_stopped_while_it_waited_is_logged_as_left(self):
+        line = self._wait([0.0, 42.0], ticket=3, stopped=lambda: True)
+        self.assertEqual(len(line.splitlines()), 1, line)
+        for field in ("waited_ms=42000", "left=1", "ticket=3"):
+            self.assertIn(field, line)
 
     def test_ten_seconds_or_less_writes_nothing(self):
         self.assertEqual(GATE_WAIT_LOG_SECONDS, 10.0)
@@ -197,9 +198,9 @@ class GateWaitJournalTests(unittest.TestCase):
         self.assertLessEqual(len(line), 200)
 
     def test_a_broken_stderr_never_changes_the_outcome(self):
-        gate = _PcGate(wait_seconds=0.05)
+        gate = _PcGate(check_seconds=0.01)
         values = iter([0.0, 99.0])
-        handle = gate.handle(1, label="dsp-x", clock=lambda: next(values))
+        handle = gate.handle(0, label="dsp-x", clock=lambda: next(values))
         with mock.patch.object(sys, "stderr", None):
             self.assertTrue(handle.acquire())
 

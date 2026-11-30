@@ -1157,6 +1157,14 @@ async def execute_pc_shell_stop(request, *, identity, job_id):
         count = await cancel(user_id=identity["user_id"], run_id=private["run_id"])
     except Exception:
         count = 0
+    if count and dispatch.get("claimed") is not True:
+        # Still waiting in the line: the stop took it out of the queue, so no PC ever ran it.
+        removed = await _dispatch_row(request, uid=identity["user_id"], dispatch_id=job_id)
+        if (isinstance(removed, dict) and removed.get("state") != "pending"
+                and removed.get("termination") == "cancelled"):
+            return {"status": "stopping", "stop_confirmed": True, "step": "removed_from_line",
+                    "answer": "대기 중이던 작업을 줄에서 뺐습니다. PC에서는 실행되지 않았습니다.",
+                    "job_id": job_id, "_job_receipt": job_id}
     if count:
         return {"status": "stopping", "stop_confirmed": False, "step": "requested",
                 "answer": "PC 작업 중지 요청을 전달했습니다. PC에서 중지가 확인되기 전까지는 계속 실행 중일 수 있습니다.",
