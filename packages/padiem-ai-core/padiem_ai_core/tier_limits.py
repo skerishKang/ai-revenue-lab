@@ -47,6 +47,7 @@ class TierLimits:
     designer_prompt_chars: int | None
     designer_state_value_chars: int | None
     designer_state_values: int | None
+    chat_recent_conversations: int | None
     custom_model_chars: int | None = None
     custom_endpoint_chars: int | None = None
     attachment_count: int | None = None
@@ -76,6 +77,7 @@ MEMBER_LIMITS = TierLimits(
     designer_prompt_chars=DESIGNER_PROMPT_CHARS_MEMBER,
     designer_state_value_chars=DESIGNER_STATE_VALUE_CHARS_MEMBER,
     designer_state_values=DESIGNER_STATE_VALUES_MEMBER,
+    chat_recent_conversations=30,
     custom_model_chars=200,
     custom_endpoint_chars=2048,
     attachment_count=5,
@@ -104,6 +106,7 @@ ADMIN_LIMITS = TierLimits(
     designer_prompt_chars=None,
     designer_state_value_chars=None,
     designer_state_values=None,
+    chat_recent_conversations=None,
 )
 
 
