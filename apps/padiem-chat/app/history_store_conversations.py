@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .history_constants import MAX_HISTORY_TITLE_CHARS, MAX_PROJECTS, MAX_RECENT_CONVERSATIONS, _APPEND_EXCHANGE_SQL, _require_product_scope, strip_pc_scope_marker
+from .history_constants import MAX_HISTORY_TITLE_CHARS, MAX_PROJECTS, _APPEND_EXCHANGE_SQL, _require_product_scope, strip_pc_scope_marker
 from .history_errors import HistoryError, HistoryForbidden, HistoryPinUnavailable
 from .history_ids import _chat_id, _message_id, _message_reference, _project_id, validate_conversation_id, validate_project_fields
 from .history_pinned import _pinned_column_missing
@@ -40,10 +40,12 @@ class ConversationStore(StoreCore):
             return await self._all(fallback, *values)
 
     async def list_conversations(
-        self, user_id: str, *, product_scope: str, limit: int = MAX_RECENT_CONVERSATIONS,
+        self, user_id: str, *, product_scope: str, limit: int | None = None,
     ) -> list[dict[str, Any]]:
         scope = _require_product_scope(product_scope)
-        bounded = max(1, min(int(limit), MAX_RECENT_CONVERSATIONS))
+        cap = (await self._history_tier_limits(user_id, scope)).chat_recent_conversations
+        requested = cap if limit is None else max(1, int(limit))
+        bounded = -1 if requested is None else requested if cap is None else min(requested, cap)
         rows = await self._all_with_pinned(
             "SELECT id, title, project_id, created_at, updated_at, pinned FROM conversations "
             "WHERE user_id=? AND product_scope=? AND deleted_at IS NULL "
@@ -115,10 +117,12 @@ class ConversationStore(StoreCore):
 
     async def list_project_conversations(
         self, user_id: str, project_id: str, *, product_scope: str,
-        limit: int = MAX_RECENT_CONVERSATIONS,
+        limit: int | None = None,
     ) -> list[dict[str, Any]]:
         scope = _require_product_scope(product_scope)
-        bounded = max(1, min(int(limit), MAX_RECENT_CONVERSATIONS))
+        cap = (await self._history_tier_limits(user_id, scope)).chat_recent_conversations
+        requested = cap if limit is None else max(1, int(limit))
+        bounded = -1 if requested is None else requested if cap is None else min(requested, cap)
         rows = await self._all(
             "SELECT id, title, project_id, created_at, updated_at FROM conversations "
             "WHERE user_id=? AND project_id=? AND product_scope=? AND deleted_at IS NULL "
