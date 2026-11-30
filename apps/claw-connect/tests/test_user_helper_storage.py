@@ -30,6 +30,24 @@ def test_user_record_contains_only_minimal_fields(tmp_path):
 def test_profile_jobs_folder_is_user_only(tmp_path, monkeypatch):
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     admission = user_command_admission.production_admission()
+    if admission is None:
+        directory = tmp_path / "Padiem" / "helper-jobs"
+        try:
+            user_command_admission._ensure_user_only_folder(directory)
+        except (OSError, ValueError) as error:
+            details = {"stage_error": type(error).__name__, "winerror": getattr(error, "winerror", None)}
+            if directory.is_dir():
+                security = user_helper_provisioning.WindowsSecurity()
+                try:
+                    sid = security.current_user_sid()
+                    owner, protected, entries = user_helper_provisioning.descriptor_facts(
+                        security.describe(str(directory)))
+                    details.update(owner_matches=(owner == sid), protected=protected,
+                                   foreign_aces=sum(account != sid for account, _, _ in entries),
+                                   ace_count=len(entries))
+                except (OSError, ValueError) as inspection_error:
+                    details["inspection_error"] = type(inspection_error).__name__
+            pytest.fail(f"user-only folder setup diagnostics: {details}")
     assert admission is not None
     assert admission.directory == tmp_path / "Padiem" / "helper-jobs"
     security = user_helper_provisioning.WindowsSecurity()
