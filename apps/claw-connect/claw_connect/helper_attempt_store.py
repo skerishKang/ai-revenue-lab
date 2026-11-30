@@ -9,10 +9,9 @@ from __future__ import annotations
 from contextlib import contextmanager
 import hashlib
 import json
+import os
 import re
 import time
-
-from padiem_ai_core.output_store import exclusive_file_lock, write_output_state
 
 
 _DISPATCH_ID = re.compile(r"dsp_[0-9a-f]{32}")
@@ -20,6 +19,48 @@ _NONCE = re.compile(r"[0-9a-f]{16,128}")
 _SUFFIX = ".attempt.json"
 _RECEIPT_FIELDS = ("job_id", "request_id", "state", "accepted_at", "started_at", "finished_at", "exit_code")
 _STATES = {"accepted", "starting", "running", "done", "failed", "killed"}
+
+
+def _write_output_state(path, record):
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    with temporary.open("w", encoding="utf-8") as stream:
+        json.dump(record, stream, ensure_ascii=False)
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.replace(temporary, path)
+    if os.name != "nt":
+        descriptor = os.open(path.parent, os.O_RDONLY)
+        try:
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+
+
+@contextmanager
+def _exclusive_file_lock(path):
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    descriptor = os.open(str(path), os.O_CREAT | os.O_RDWR, 0o600)
+    with os.fdopen(descriptor, "a+b") as stream:
+        stream.seek(0, os.SEEK_END)
+        if stream.tell() == 0:
+            stream.write(b"\0")
+            stream.flush()
+        if os.name == "nt":
+            import msvcrt
+            stream.seek(0)
+            msvcrt.locking(stream.fileno(), msvcrt.LK_LOCK, 1)
+            try:
+                yield
+            finally:
+                stream.seek(0)
+                msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
 
 
 def is_helper_attempt_id(value):
@@ -44,7 +85,7 @@ class HelperAttemptStore:
         lock = path.with_suffix(".lock")
         if any(entry.is_symlink() for entry in (path, lock, path.with_suffix(path.suffix + ".tmp"))):
             raise ValueError("private helper attempt files required")
-        with exclusive_file_lock(lock):
+        with _exclusive_file_lock(lock):
             yield path
 
     @staticmethod
@@ -76,7 +117,7 @@ class HelperAttemptStore:
                 record = {**identity, "job_id": dispatch_id, "request_id": request_id,
                           "state": "accepted", "accepted_at": time.time(), "started_at": None,
                           "finished_at": None, "exit_code": None}
-                write_output_state(path, record)
+                _write_output_state(path, record)
             elif any(record.get(key) != value for key, value in identity.items()):
                 raise ValueError("helper attempt identity mismatch")
             return self._receipt(record)
@@ -86,7 +127,7 @@ class HelperAttemptStore:
             record = self._read(path, job_id)
             if record is None or record["state"] != previous_state:
                 return False
-            write_output_state(path, {**record, **changes})
+            _write_output_state(path, {**record, **changes})
             return True
 
     def fence_start(self, job_id):
