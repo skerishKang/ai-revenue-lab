@@ -56,6 +56,9 @@ class TierLimits:
     research_page_fetches: int | None
     evidence_snippet_chars: int | None
 
+    chat_search_query_chars: int | None
+    chat_search_query_prescreen_chars: int | None
+    chat_search_snippet_chars: int | None
     chat_search_results: int | None
     chat_search_scan_rows: int | None
     chat_recent_runs: int | None
@@ -122,6 +125,9 @@ MEMBER_LIMITS = TierLimits(
     research_page_fetches=3,
     evidence_snippet_chars=2_000,
 
+    chat_search_query_chars=80,
+    chat_search_query_prescreen_chars=320,
+    chat_search_snippet_chars=120,
     chat_search_results=20,
     chat_search_scan_rows=2000,
     chat_recent_runs=30,
@@ -180,6 +186,9 @@ ADMIN_LIMITS = TierLimits(
     research_sources=None,
     research_page_fetches=None,
     evidence_snippet_chars=None,
+    chat_search_query_chars=None,
+    chat_search_query_prescreen_chars=None,
+    chat_search_snippet_chars=None,
     chat_search_results=None,
     chat_search_scan_rows=None,
     chat_recent_runs=None,
