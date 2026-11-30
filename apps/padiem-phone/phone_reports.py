@@ -19,7 +19,6 @@ STATE_NAMES = {
     "INTERRUPTED": "서버 재시작으로 모의 작업 중단",
 }
 FINAL_STATES = frozenset({"COMPLETED", "NO_ANSWER", "AUTH_REQUIRED", "CANCELLED", "INTERRUPTED"})
-REPORT_LIMIT_BYTES = 8192
 
 
 def task_timeline(snapshot: dict) -> list[dict]:
@@ -107,10 +106,9 @@ def task_report(snapshot: dict) -> str:
         "",
         "이 문서는 실제 고객센터 상담 증명, 통화 녹취록, 계약 또는 결제 영수증이 아닙니다.",
     ])
-    text = "\n".join(lines) + "\n"
-    if len(text.encode("utf-8")) > REPORT_LIMIT_BYTES:
-        raise TaskError("mock_report_too_large", 413)
-    return text
+    # The report is local text this simulator shows or saves; it keeps no
+    # character total of ours (#9102).
+    return "\n".join(lines) + "\n"
 
 
 def stage_usage(snapshots: list[dict]) -> dict:

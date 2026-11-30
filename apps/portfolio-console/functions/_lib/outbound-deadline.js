@@ -42,6 +42,7 @@ export const OUTBOUND_DEADLINES = Object.freeze({
  *    2. handlerBackstopMs >= totalSyncMs
  *       (the handler backstop never fires before the cold-start sync budget)
  */
+// tier-limit-keep: 2 cross-bundle timeout contract also pinned by the client copy and its tests
 export const TIMEOUT_CONTRACT = Object.freeze({
   serverStaleRefreshBudgetMs: OUTBOUND_DEADLINES.staleRefreshBudgetMs,
   serverTotalSyncMs: OUTBOUND_DEADLINES.totalSyncMs,

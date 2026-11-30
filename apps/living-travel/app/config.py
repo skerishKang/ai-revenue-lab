@@ -187,6 +187,7 @@ class Settings(BaseSettings):
                 f"Got: '{self.ai_cost_class}'"
             )
 
+        # tier-limit-keep: 4 an operator typo here would hang member generation
         if not (1 <= self.ai_timeout_seconds <= 3600):
             raise ValueError(
                 "LT_AI_TIMEOUT_SECONDS must be between 1 and 3600."
