@@ -59,6 +59,7 @@ def _page_end(stream, identity, size, before):
 
 
 def read_audit_page(path: Path, before: str | None):
+    # The page size lives in the central tier table, not in a local bound.
     page_rows = MEMBER_LIMITS.model_audit_page_rows
     try:
         with path.open("rb") as stream:
