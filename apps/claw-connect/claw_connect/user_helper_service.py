@@ -1,19 +1,19 @@
 """#7065 (c) stage 2 — the helper process that runs in the logged-in user session.
 
 This is the entry point that actually runs as the interactive user. It opens the
-local named pipe, accepts one request at a time, and hands every request to the
-stage-1 contract in :mod:`claw_connect.user_session_helper`. Nothing about
-validation is re-implemented here: ``parse_request``, ``verify_nonce``,
-``ReplayGuard`` and ``serve_one`` are the stage-1 functions, called unchanged.
+local named pipe and hands authenticated requests to the stage-1 contract in
+:mod:`claw_connect.user_session_helper`. Nothing about validation is re-implemented
+here: ``parse_request``, ``verify_nonce``, ``ReplayGuard`` and ``serve_one`` are the
+stage-1 functions, called unchanged.
 
 Three facts shape this module:
 
-* **One request, one process — for commands.** A command request never reuses
-  a child and never runs beside another command: ``serve_one`` enforces the
-  process rule and one lock keeps commands serial. Since #7065 stage 3 each
-  connection is served on its own thread, because a session operation
-  (``shell=session``) is a short question to a program the helper already keeps
-  and must be answered while a long command is still running.
+* **One request, one process — for commands.** A command request never reuses a
+  child. Authenticated attachments admit each dispatch separately and run their
+  Job Objects side by side; the legacy non-attached path keeps its command lock.
+  Since #7065 stage 3 each connection is served on its own thread, because a
+  session operation (``shell=session``) is a short question to a program the
+  helper already keeps and must be answered while a long command is still running.
 
 * **The pipe is local and narrow.** ``\\\\.\\pipe\\padiem-user-helper-<device_id>``
   with an explicit DACL: SYSTEM and the one user this helper runs as. There is no
@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import base64
 import ctypes
+import hashlib
 import json
 import logging
 import os
@@ -44,6 +45,7 @@ import sys
 import threading
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Callable, Protocol
 
 from .user_session_helper import (
@@ -66,6 +68,7 @@ from .user_session_helper import (
     verify_nonce,
     working_directory,
 )
+from .user_command_admission import UserCommandAdmission
 from .user_command_attachment import CommandAttachments
 from .user_session_manager import SessionManager, _job_for
 from .user_helper_peer import (
@@ -558,10 +561,11 @@ def handle_connection(connection: Connection, *, secret: bytes,
     produces a refusal reply and no process.
 
     ``sessions`` answers ``shell=session`` requests; without one they are
-    refused. ``command_lock`` is what keeps command requests serial now that
-    connections have their own threads: a command waits for it, a session
-    operation never does. ``peer_verifier`` is a code-only test seam; the
-    default always uses the connected Windows client's token identity.
+    refused. ``command_lock`` keeps legacy command requests serial now that
+    connections have their own threads; authenticated attachments use their
+    per-dispatch admission instead, and a session operation never waits for either.
+    ``peer_verifier`` is a code-only test seam; the default always uses the
+    connected Windows client's token identity.
     """
     request_id = ""
     try:
@@ -737,7 +741,8 @@ def _kill_process_tree(process: subprocess.Popen) -> None:
         pass
 
 
-def _serve_streaming(connection: Connection | None, request, *, attachment=None) -> str:
+def _serve_streaming(connection: Connection | None, request, *, attachment=None,
+                     on_started: Callable[[], None] | None = None) -> str:
     """#7107: run one stage-2 command, stream its output, and never time it out.
 
     Legacy commands use the connection as their lifetime. An authenticated
@@ -793,6 +798,8 @@ def _serve_streaming(connection: Connection | None, request, *, attachment=None)
     stdout_bytes = stderr_bytes = 0
     cancelled = False
     try:
+        if on_started is not None:
+            on_started()
         while True:
             if not cancelled and stop_child.is_set():
                 # An explicit stop controls a reattachable job. A legacy job
@@ -842,6 +849,15 @@ def _serve_streaming(connection: Connection | None, request, *, attachment=None)
     return "served" if writer.send(final) and not cancelled else "refused"
 
 
+def _production_admission(device_id: str):
+    program_data = os.environ.get("ProgramData")
+    if os.name != "nt" or not program_data:
+        return None
+    directory = (Path(program_data) / "Padiem" / "user-helper-jobs"
+                 / hashlib.sha256(device_id.encode("utf-8")).hexdigest())
+    return UserCommandAdmission(directory, owner=device_id)
+
+
 def serve_pipe(*, device_id: str, secret: bytes, listener: Listener | None = None,
                runner: Runner = run_process, max_requests: int | None = None,
                should_stop: Callable[[], bool] | None = None,
@@ -857,10 +873,11 @@ def serve_pipe(*, device_id: str, secret: bytes, listener: Listener | None = Non
     can be injected only by Python callers, never by the shipped entry point.
 
     #7065 stage 3: each accepted connection is served on its own thread (up to
-    ``MAX_CONNECTION_THREADS``), commands stay serial behind one lock, and the
-    loop owns the session manager for this run: when the loop ends, every
-    session it kept is ended with it. The returned counts cover every
-    connection the loop accepted — it waits for the ones still being served.
+    ``MAX_CONNECTION_THREADS``). Attached commands use per-dispatch admission and
+    run independently; legacy commands keep the existing lock. The loop owns the
+    session manager for this run: when the loop ends, every session it kept is
+    ended with it. The returned counts cover every connection the loop accepted —
+    it waits for the ones still being served.
     """
     if not isinstance(secret, (bytes, bytearray)) or not secret:
         raise UserHelperError(USER_HELPER_REFUSED, "the helper has no deployment secret")
@@ -869,7 +886,8 @@ def serve_pipe(*, device_id: str, secret: bytes, listener: Listener | None = Non
     own_sessions = sessions is None
     session_manager = sessions if sessions is not None else SessionManager()
     guard = ReplayGuard()
-    attachments = CommandAttachments()
+    admission = _production_admission(device_id) if listener is None else None
+    attachments = CommandAttachments(admission=admission)
     stats = ServeStats()
     command_lock = threading.Lock()
     slots = threading.BoundedSemaphore(MAX_CONNECTION_THREADS)

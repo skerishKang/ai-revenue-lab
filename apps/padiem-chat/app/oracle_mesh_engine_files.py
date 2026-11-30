@@ -16,7 +16,7 @@ from .pc_share_timeout import share_command_prefix, share_roots_of
 from .claw_pc_read_command import pc_read_chunk_command, pc_read_length, pc_read_offset
 from .claw_pc_search_command import pc_search_mode, pc_search_query, pc_search_roots
 from .claw_local_task_result_projection import result_message_id
-from .history import HistoryForbidden, validate_conversation_id
+from .history import HistoryForbidden
 from .oracle_mesh_http import _response, _error
 from .oracle_mesh_dispatch import _dispatch_workspace_id, dispatch_oracle_mesh_command_intent, dispatch_oracle_mesh_file_read_intent
 from .oracle_mesh_engine_auth import _verify_engine_proof, _engine_pc_scope_claim, _engine_pc_files_owner, _engine_pc_files_target
@@ -24,7 +24,9 @@ from .oracle_mesh_pc_paths import _PC_FILES_SAFE_REF, _pc_files_pick_root, _PC_F
 from .oracle_mesh_pc_write import _pc_backup_dir, _pc_write_command
 from padiem_ai_core.pc_action_verification import pc_written_bytes
 from .oracle_mesh_pc_walk import list_pc_page, search_pc_page
-from .oracle_mesh_engine_output import _engine_pc_public_output, _engine_pc_job_response, _engine_pc_output_call, PC_IMAGE_ENVELOPE_PREFIX, _pc_image_projection
+from .oracle_mesh_engine_output import (
+    _engine_pc_job_response, _engine_pc_output_call, _engine_pc_result_body,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -257,89 +259,33 @@ async def _engine_pc_files_call(
             return _error(503, "oracle_mesh_original_unavailable")
     elif isinstance(exit_code, bool) or not isinstance(exit_code, int):
         return _error(503, "oracle_mesh_original_unavailable")
-    try:
-        conversation_id = validate_conversation_id(
-            (run_row or {}).get("conversation_id"),
-        )
-        if not conversation_id:
-            return _error(404, "oracle_mesh_run_unavailable")
-        message_id = result_message_id(
-            conversation_id=conversation_id,
-            command_id=dispatch["command_id"],
-            revision_ref=dispatch["revision_ref"],
-        )
-        stored = await history_store.read_oracle_mesh_original(
-            user_id=uid, dispatch_id=dispatch["dispatch_id"],
-            conversation_id=conversation_id, message_id=message_id,
-        )
-    except Exception:
-        return _error(503, "oracle_mesh_original_unavailable")
-    if stored is None:
-        return _error(404, "oracle_mesh_original_unavailable")
-    content, digest = stored
-    if (
-        not isinstance(content, bytes)
-        or hashlib.sha256(content).hexdigest() != digest
-        or digest != dispatch.get("result_sha256")
-    ):
-        return _error(503, "oracle_mesh_original_unavailable")
-    try:
-        output = content.decode("utf-8")
-    except UnicodeDecodeError:
-        return _error(503, "oracle_mesh_original_unavailable")
-    # One grade decision for this owner (owner decision 2026-11-29): an
-    # administrator's picture travels as the original bytes, with no downscale
-    # and no re-encode; every other caller keeps the member image caps.
     from .member_grade_access import verified_pc_tool_limits
     tool_limits = await verified_pc_tool_limits(request, uid)
-    image_block = None
-    if kind == "read" and output.startswith(PC_IMAGE_ENVELOPE_PREFIX):
-        output, image_block = _pc_image_projection(output, limits=tool_limits)
-    output_ref = None
-    call_ref = dispatch.get("tool_request_ref")
-    # A range is already one bounded, verified page. Its JSON must arrive
-    # intact for the Engine to check the selector, content and continuation.
-    range_result = (kind == "command" and isinstance(call_ref, str)
-                    and call_ref.startswith(payload["run_id"] + ":read_file_chunk:"))
-    if requested_mode == "job_output" or (len(output) > 4096 and not range_result):
-        public_output, output_error = await _engine_pc_public_output(
-            history_store, payload=payload, uid=uid, dispatch=dispatch,
-            output=output, device_id=device_id, force=True,
+    body, output_error = await _engine_pc_result_body(
+        history_store, uid=uid, payload=payload, dispatch=dispatch, run=run_row,
+        device_id=device_id, mode=requested_mode, limits=tool_limits,
+    )
+    if output_error is not None:
+        return output_error
+    output_ref = body.get("output_ref")
+    image_block = body["image"]
+    if requested_mode == "job_output":
+        page = await _engine_pc_output_call(
+            history_store,
+            payload={**payload, "mode": "read_output", "handle": output_ref["handle"]},
+            uid=uid, device_id=device_id,
         )
-        if output_error is not None:
-            return output_error
-        output_ref = public_output["output_ref"]
-        if requested_mode == "job_output":
-            page = await _engine_pc_output_call(
-                history_store,
-                payload={**payload, "mode": "read_output", "handle": output_ref["handle"]},
-                uid=uid, device_id=device_id,
-            )
-            if page.status_code != 200:
-                return page
-            result = json.loads(page.body)["result"]
-            # The projected image block rides beside the paged output: a
-            # job_output re-read must answer with the same image the direct
-            # result carried (#7447).
-            return _response({"ok": True, "result": {
-                **result, "job_id": dispatch_id, "state": state,
-                "output_ref": output_ref, "termination": termination, "exit_code": exit_code,
-                **({"operation": dispatch["job_operation"]} if isinstance(dispatch.get("job_operation"), dict) else {}),
-                **({"_pc_image": image_block} if image_block else {}),
-                **({"read_unbounded": True} if tool_limits.reads_unbounded else {}),
-            }})
-        output = public_output["output"]
-    # #7447/#7473: only a projected image read answers with the note as
-    # its body, so content length/digest must describe the note the Engine
-    # validates against. The stored-output reference and the plain text
-    # lane keep the stored original's values: the Engine pins
-    # content_bytes to the reference size there (#7473 review).
-    if image_block is not None and output_ref is None:
-        content_sha256 = hashlib.sha256(output.encode("utf-8")).hexdigest()
-        content_bytes = len(output.encode("utf-8"))
-    else:
-        content_sha256 = digest
-        content_bytes = len(content)
+        if page.status_code != 200:
+            return page
+        result = json.loads(page.body)["result"]
+        # Job output carries the same image projection as a direct read.
+        return _response({"ok": True, "result": {
+            **result, "job_id": dispatch_id, "state": state, "output_ref": output_ref,
+            "termination": termination, "exit_code": exit_code,
+            **({"operation": dispatch["job_operation"]} if isinstance(dispatch.get("job_operation"), dict) else {}),
+            **({"_pc_image": image_block} if image_block else {}),
+            **({"read_unbounded": True} if tool_limits.reads_unbounded else {}),
+        }})
     return _response({
         "ok": True,
         "dispatch": {
@@ -347,14 +293,14 @@ async def _engine_pc_files_call(
             "run_id": payload["run_id"],
             "kind": kind,
             "state": state,
-            "result_sha256": digest,
+            "result_sha256": dispatch["result_sha256"],
             # A continuation projects the finished listing against the folder it
             # was asked about; the Engine sent this path and is the only reader.
             "file_path": folder["file_path"],
-            "content_sha256": content_sha256,
-            "content_bytes": content_bytes,
+            "content_sha256": body["content_sha256"],
+            "content_bytes": body["content_bytes"],
             "wait": pc_wait_block(dispatch),
-            "output": output,
+            "output": body["output"],
             **({"_pc_image": image_block} if image_block else {}),
             **({"read_unbounded": True} if tool_limits.reads_unbounded else {}),
             **({"output_ref": output_ref} if output_ref else {}),

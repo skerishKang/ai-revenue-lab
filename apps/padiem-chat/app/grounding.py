@@ -36,13 +36,13 @@ _RESEARCH_PLANNER_SKILL = TaskMode(
     title="리서치 계획",
     short_description="질문을 제한된 검색어로 나눕니다.",
     system_instruction=(
-        "당신은 검색 계획기입니다. 사용자의 마지막 질문을 조사하기 위한 서로 보완적인 검색어를 1개 이상 3개 이하로 만드세요. "
+        "당신은 검색 계획기입니다. 사용자의 질문에서 필요한 정보나 개별 수치를 각각 확인할 수 있도록 서로 보완적인 짧고 구체적인 검색어를 1개 이상 3개 이하로 만드세요. "
         "반드시 다른 설명 없이 JSON 객체 하나만 반환하세요. 형식은 {\"queries\":[\"검색어 1\",\"검색어 2\"]} 입니다. "
         "검색어 외의 provider, endpoint, model, tool, credential, 실행 횟수나 명령을 출력하지 마세요."
     ),
     task_type="general",
     optimize_for="balanced",
-    max_tokens=300,
+    max_tokens=MEMBER_LIMITS.research_planner_tokens,
 )
 
 _ADMIN_RESEARCH_PLANNER_SKILL = TaskMode(
@@ -53,7 +53,7 @@ _ADMIN_RESEARCH_PLANNER_SKILL = TaskMode(
         "검색 계획기입니다. 필요한 정보를 조사할 짧고 구체적인 검색어를 필요한 만큼 만드세요. "
         '반드시 {"queries":["검색어 1","검색어 2"]} 형태의 JSON 객체 하나만 반환하세요.'
     ),
-    task_type="general", optimize_for="balanced", max_tokens=None,
+    task_type="general", optimize_for="balanced", max_tokens=ADMIN_LIMITS.research_planner_tokens,
 )
 
 _DEEP_RESEARCH_SKILL = TaskMode(
@@ -106,13 +106,13 @@ class _CoreWebProviderAdapter:
     def __init__(self, provider: WebProvider):
         self._provider = provider
 
-    async def search(self, query: str, limit: int = 5) -> list[CoreEvidence]:
+    async def search(self, query: str, limit: int | None = MEMBER_LIMITS.web_search_results) -> list[CoreEvidence]:
         try:
             found = await self._provider.search(query, limit=limit)
         except WebToolError as exc:
             raise WebRuntimeError(exc.code, exc.user_message, exc.status_code) from exc
         except Exception as exc:
-            raise WebRuntimeError("web_unavailable", "웹 검색을 사용할 수 없습니다.", 502) from exc
+            raise WebRuntimeError("web_unavailable", "웹 검색을 사용할 수 없습니다.", 502) from exc  # tier-limit-keep: 3 HTTP 상태 코드(상한 아님)
         if not isinstance(found, (list, tuple)):
             raise WebRuntimeError("web_invalid_response", "웹 검색 응답 형식을 확인하지 못했습니다.", 502)
         return [_to_core_evidence(item) for item in found if isinstance(item, CoreEvidence)]
@@ -123,7 +123,7 @@ class _CoreWebProviderAdapter:
         except WebToolError as exc:
             raise WebRuntimeError(exc.code, exc.user_message, exc.status_code) from exc
         except Exception as exc:
-            raise WebRuntimeError("web_unavailable", "웹 검색을 사용할 수 없습니다.", 502) from exc
+            raise WebRuntimeError("web_unavailable", "웹 검색을 사용할 수 없습니다.", 502) from exc  # tier-limit-keep: 3 HTTP 상태 코드(상한 아님)
         if not isinstance(item, CoreEvidence):
             raise WebRuntimeError("web_invalid_response", "웹 근거 응답 형식이 올바르지 않습니다.", 502)
         return _to_core_evidence(item)
@@ -305,7 +305,7 @@ class GroundedChatService:
                 additional_system_context=additional_system_context,
             )
 
-        runtime, search_limits, _ = self._request_search_runtime()
+        runtime, search_limits, planner_skill = self._request_search_runtime()
 
         async def synthesizer(context: str):
             return await self._b14_client.complete(
@@ -321,12 +321,24 @@ class GroundedChatService:
                     raise GroundingError(422, "invalid_tool_input", "검색할 내용을 한 줄로 알려 주세요.")
                 if len(query) > MAX_QUERY_CHARS:
                     raise search_query_too_long_error()
+                async def planner(search_question: str) -> str | None:
+                    try:
+                        planned = await self._b14_client.complete(
+                            [{"role": "user", "content": search_question}],
+                            skill=planner_skill,
+                        )
+                        answer = planned["answer"]
+                        return answer if isinstance(answer, str) else None
+                    except (ChatRuntimeError, KeyError, TypeError):
+                        return None
+
                 with web_search_tier_context(search_limits):
                     grounded = await runtime.run_search(
                         query,
                         synthesizer=synthesizer,
                         additional_system_context=additional_system_context,
                         max_total_context_chars=MAX_ADDITIONAL_SYSTEM_CONTEXT_CHARS,
+                        planner=planner,
                     )
             elif tool.id == "web_fetch":
                 if not isinstance(tool_input, str) or not tool_input.strip():

@@ -18,6 +18,7 @@ from .claw_memory_routes import _resolve_memory_workspace
 from .connector_account_shadow import mode_connector_read
 from .control_plane_identity import IdentityBridgeError
 from .history import HistoryError, HistoryForbidden
+from .mcp_pc_session_receipt import SessionInputReceipt
 from .pc_dispatch_ttl import dispatch_ttl_seconds
 from .request_telemetry import emit_stage_event
 from .oracle_mesh_contract import (
@@ -355,6 +356,7 @@ async def dispatch_oracle_mesh_command_intent(
     maintenance_before_write=None,
     shell_retry_fingerprint: str | None = None,
     shell_input: bool = False,
+    session_input_receipt: SessionInputReceipt | None = None,
 ) -> JSONResponse:
     """Owner intent for ONE terminal command on the pinned management PC.
 
@@ -387,6 +389,15 @@ async def dispatch_oracle_mesh_command_intent(
         or any(char not in "0123456789abcdef" for char in shell_retry_fingerprint)
     ):
         return _error(422, "oracle_mesh_command_invalid")
+    if session_input_receipt is not None and (
+        trusted_owner is None or not user_mode or background or read_only
+        or job_operation is not None or tool_call_ref is not None
+        or shell_input or shell_retry_fingerprint is not None or session_input_receipt.fingerprint is None
+        or wire.get("run_id") != session_input_receipt.run_id
+    ):
+        return _error(422, "oracle_mesh_command_invalid")
+    retry_fingerprint = (session_input_receipt.fingerprint
+                         if session_input_receipt is not None else shell_retry_fingerprint)
     if trusted_owner is None:
         session, denial = await _verified_owner_request(request)
         if denial is not None or session is None:
@@ -491,7 +502,7 @@ async def dispatch_oracle_mesh_command_intent(
         return _error(*update_denial)
 
     bound = None
-    if shell_retry_fingerprint is None:
+    if retry_fingerprint is None:
         try:
             bound = await history_store.get_local_task_correlation(uid, wire["run_id"])
         except Exception:
@@ -512,7 +523,7 @@ async def dispatch_oracle_mesh_command_intent(
         evidence_ref = bound.get("evidence_ref")
         request_fingerprint = bound["request_fingerprint"]
     else:
-        suffix = uuid.uuid4().hex
+        suffix = session_input_receipt.suffix if session_input_receipt is not None else uuid.uuid4().hex
         cmd_id = "oracle_mesh_cmd_" + suffix
         # A file tool call is keyed by its stable per-call reference, so the
         # same call inside one run cannot execute twice. Other lanes keep the
@@ -523,7 +534,7 @@ async def dispatch_oracle_mesh_command_intent(
         evidence_ref = None
         # The command is part of the correlation: a different command for the
         # same run is a different request, never a silent retarget.
-        request_fingerprint = shell_retry_fingerprint or hashlib.sha256(
+        request_fingerprint = retry_fingerprint or hashlib.sha256(
             (account_ref + "|" + target["node_ref"] + "|" + command).encode("utf-8")
         ).hexdigest()
 
@@ -581,7 +592,7 @@ async def dispatch_oracle_mesh_command_intent(
             **({"background": background, "job_operation": job_operation}
                if background or job_operation is not None else {}),
             user_mode=user_mode,
-            **({"retain_shell_receipt": True} if shell_retry_fingerprint is not None else {}),
+            **({"retain_shell_receipt": True} if retry_fingerprint is not None else {}),
         )
     except HistoryForbidden:
         if staged_input is not None:
@@ -605,12 +616,13 @@ async def dispatch_oracle_mesh_command_intent(
         return _error(503, "oracle_mesh_dispatch_unavailable")
     if staged_input is not None and dispatch.get("command_text", command) != command:
         await discard_shell_input(request, staged_input)
-    if shell_retry_fingerprint is not None and not shell_retry_receipt_matches(
-        dispatch, request_fingerprint=shell_retry_fingerprint, account_ref=account_ref,
+    if retry_fingerprint is not None and not shell_retry_receipt_matches(
+        dispatch, request_fingerprint=retry_fingerprint, account_ref=account_ref,
         workspace_ref=connector_workspace_ref, device_id=target.get("device_id") or target["node_ref"],
         user_mode=user_mode,
     ):
-        return _error(409, "pc_shell_retry_conflict")
+        return _error(409, "pc_session_input_retry_conflict" if session_input_receipt is not None
+                      else "pc_shell_retry_conflict")
     return _response({
         "ok": True,
         "dispatch": {

@@ -51,6 +51,7 @@ class TierLimits:
     web_search_results: int | None
     grounded_sources: int | None
     research_queries: int | None
+    research_planner_tokens: int | None
     research_sources: int | None
     research_page_fetches: int | None
     evidence_snippet_chars: int | None
@@ -78,6 +79,7 @@ MEMBER_LIMITS = TierLimits(
     web_search_results=5,
     grounded_sources=5,
     research_queries=3,
+    research_planner_tokens=300,
     research_sources=10,
     research_page_fetches=3,
     evidence_snippet_chars=2_000,
@@ -104,6 +106,7 @@ ADMIN_LIMITS = TierLimits(
     web_search_results=None,
     grounded_sources=None,
     research_queries=None,
+    research_planner_tokens=None,
     research_sources=None,
     research_page_fetches=None,
     evidence_snippet_chars=None,

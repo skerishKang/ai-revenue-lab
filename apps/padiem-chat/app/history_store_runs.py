@@ -278,13 +278,17 @@ class RunStore(StoreCore):
         if not isinstance(title_prefix, str) or not title_prefix:
             raise HistoryError("Chat PC title prefix is required")
         if retain_shell_receipt:
-            if (action != "pc_files_query" or not stage_run or conversation_id is not None
-                    or not connector_scope_key or user_message_id is not None):
-                raise HistoryError("a retained shell receipt needs a connector run")
-            return await _record_shell_receipt_run(
+            session_receipt = (action == "pc_session" and validate_conversation_id(conversation_id)
+                               and connector_scope_key is None)
+            connector_receipt = (action == "pc_files_query" and conversation_id is None
+                                 and connector_scope_key)
+            if not ((session_receipt or connector_receipt) and stage_run and user_message_id is None):
+                raise HistoryError("a retained receipt needs an owned conversation")
+            return await _record_pc_receipt_run(
                 self, user_id=user_id, run_id=run_id, workspace_id=workspace_id,
                 user_text=user_text, title_prefix=title_prefix, connector_scope_key=connector_scope_key,
                 connector_day=connector_day, connector_title=connector_title,
+                conversation_id=conversation_id, action=action,
             )
         workspace = _safe_identifier("workspace_id", workspace_id)
         content = _bounded_text(user_text, "user_text")
@@ -905,18 +909,21 @@ async def _ensure_chat_pc_drive_conversation(
     return conversation_id
 
 
-async def _record_shell_receipt_run(
+async def _record_pc_receipt_run(
     store: "RunStore", *, user_id: str, run_id: str, workspace_id: str, user_text: str,
-    connector_scope_key: str, connector_day: str, connector_title: str, title_prefix: str,
+    connector_scope_key: str | None, connector_day: str, connector_title: str, title_prefix: str,
+    conversation_id: str | None, action: str,
 ) -> str:
-    """Keep one origin and one user turn when a shell receipt is retried."""
+    """Keep one origin and one user turn when a PC receipt is retried."""
     workspace = _safe_identifier("workspace_id", workspace_id)
     existing = await store.get_claw_run(user_id, run_id)
     if existing is None:
-        cid = await _ensure_chat_pc_drive_conversation(
-            store, user_id=user_id, scope_key=connector_scope_key,
-            day=connector_day, title=connector_title,
-        )
+        cid = conversation_id
+        if cid is None:
+            cid = await _ensure_chat_pc_drive_conversation(
+                store, user_id=user_id, scope_key=connector_scope_key,
+                day=connector_day, title=connector_title,
+            )
         content = _bounded_text(user_text, "user_text")
         title = (title_prefix + content)[:MAX_HISTORY_TITLE_CHARS]
         now = _now_iso()
@@ -925,10 +932,10 @@ async def _record_shell_receipt_run(
             (
                 "INSERT INTO claw_run_history "
                 "(id,user_id,run_id,channel,action,title,status,created_at,updated_at,conversation_id,workspace_id) "
-                "SELECT ?, ?, ?, 'web', 'pc_files_query', ?, 'pending', ?, ?, ?, ? FROM conversations "
+                "SELECT ?, ?, ?, 'web', ?, ?, 'pending', ?, ?, ?, ? FROM conversations "
                 "WHERE id=? AND user_id=? AND product_scope=? AND deleted_at IS NULL "
                 "ON CONFLICT(run_id) DO NOTHING",
-                (_run_history_id(), user_id, run_id, title, now, now, cid, workspace,
+                (_run_history_id(), user_id, run_id, action, title, now, now, cid, workspace,
                  cid, user_id, PRODUCT_SCOPE_CHAT),
             ),
             (
@@ -945,7 +952,8 @@ async def _record_shell_receipt_run(
             ),
         ])
         existing = await store.get_claw_run(user_id, run_id)
-    if (existing is None or existing["action"] != "pc_files_query"
-            or existing["workspace_id"] != workspace or not existing["conversation_id"]):
-        raise HistoryForbidden("shell run is not owned by current workspace")
+    if (existing is None or existing["action"] != action
+            or existing["workspace_id"] != workspace or not existing["conversation_id"]
+            or (conversation_id is not None and existing["conversation_id"] != conversation_id)):
+        raise HistoryForbidden("PC run is not owned by current conversation")
     return existing["conversation_id"]

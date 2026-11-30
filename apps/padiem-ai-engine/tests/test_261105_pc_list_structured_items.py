@@ -9,6 +9,7 @@ These tests drive the handler with the real wire shapes.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 
 import pytest
@@ -69,8 +70,8 @@ def _install_wire(monkeypatch, *, output: str, full: str | None = None,
         if mode == "result":
             dispatch = {
                 "dispatch_id": DISPATCH_ID, "run_id": RUN_ID, "kind": "command",
-                "output": output, "result_sha256": "a" * 64,
-                "content_sha256": "a" * 64, "content_bytes": len(stored_bytes),
+                "output": output, "result_sha256": hashlib.sha256(stored_bytes).hexdigest(),
+                "content_sha256": hashlib.sha256(stored_bytes).hexdigest(), "content_bytes": len(stored_bytes),
                 "termination": "no_exit_code", "exit_code": None,
             }
             if stored:
@@ -82,8 +83,11 @@ def _install_wire(monkeypatch, *, output: str, full: str | None = None,
         if mode == "read_output":
             offset = kwargs["payload"]["offset"]
             length = kwargs["payload"]["length"]
-            return {"result": {"content": stored_bytes[offset:offset + length].decode("utf-8"),
-                               "offset": offset, "size": len(stored_bytes)}}
+            page = stored_bytes[offset:offset + length]
+            return {"result": {"content": page.decode("utf-8"), "offset": offset,
+                               "bytes_returned": len(page), "next_offset": offset + len(page),
+                               "committed_bytes": len(stored_bytes),
+                               "eof": offset + len(page) == len(stored_bytes)}}
         raise AssertionError("unexpected mode " + str(mode))
 
     monkeypatch.setattr(driver, "_signed_files_call", fake_call)
