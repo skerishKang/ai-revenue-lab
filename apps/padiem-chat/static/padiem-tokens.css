@@ -55,6 +55,17 @@
  * 정의하지 않았다.
  */
 :root {
+  /* #7811 token-family --help sha256=7c455db54b60a1b78c533e4ff1c204a383820563fd29d3b189620c0ed7122d9e */
+  --help-link-ink: color-mix(in srgb, var(--text) 80%, var(--primary-bg) 20%);
+  --help-navy-soft: rgba(53, 89, 119, .08);
+  --help-navy-line-soft: rgba(53, 89, 119, .22);
+  --help-on-navy: #fff;
+  --help-section-shadow: 0 10px 30px rgba(23, 33, 42, .04);
+  --help-fallback-text: #19191d;
+  --help-fallback-bg: #f8f8fb;
+  --help-fallback-panel: #fff;
+  --help-fallback-muted: #6f7079;
+  --help-fallback-gold: #efc984;
   /* #7811 token-family --home sha256=b16a084a0177e1290c460fd5a65cb569cbe76799519533ca44da8090aeab2b71 */
   --home-on-accent: #fff;
   --home-focus-ring: rgba(101, 87, 232, .4);
