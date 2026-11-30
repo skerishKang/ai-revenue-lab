@@ -14,12 +14,12 @@ from .history import (
 # 목록 한 페이지 크기. 전체 상한이 아니다 — 
 # 더 있으면 응답의 next_cursor 로 이어 받는다 (#5882 · #5895-C). 저장 개수는
 # 이 수와 무관하다.
-MAX_OUTPUT_LIST = 100
+MAX_OUTPUT_LIST = 100  # tier-limit-keep: 5 회원 기본 페이지 크기
 # D1 row size 한계(약 2MB) — the storage engine's own physical bound, not a
 # PADIEM ceiling. The row also carries the id, title and timestamps, so a
 # content guard at exactly this number stays on the conservative side.
 MAX_OUTPUT_ROW_BYTES = 2_000_000
-MAX_OUTPUT_TITLE_CHARS = 100
+MAX_OUTPUT_TITLE_CHARS = 100  # tier-limit-keep: 2 migration 004 title CHECK
 
 
 class SavedOutputError(RuntimeError):
@@ -54,6 +54,7 @@ class SavedOutputStore(Protocol):
     async def list_outputs(self, user_id: str, limit: int = MAX_OUTPUT_LIST) -> list[SavedOutputRecord]: ...
     async def list_outputs_page(
         self, user_id: str, limit: int = MAX_OUTPUT_LIST, cursor: str | None = None,
+        *, max_limit: int | None = MAX_OUTPUT_LIST,
     ) -> tuple[list[SavedOutputRecord], str | None]: ...
     async def get_output(self, user_id: str, output_id: str) -> SavedOutputRecord | None: ...
     async def create_output(
@@ -193,6 +194,7 @@ class D1SavedOutputStore:
 
     async def list_outputs_page(
         self, user_id: str, limit: int = MAX_OUTPUT_LIST, cursor: str | None = None,
+        *, max_limit: int | None = MAX_OUTPUT_LIST,
     ) -> tuple[list[SavedOutputRecord], str | None]:
         """최근 순 한 페이지와 다음 위치(없으면 None).
 
@@ -200,7 +202,9 @@ class D1SavedOutputStore:
         동점을 끊는다. 계정 조건은 이어 받기에서도 똑같이 들어간다.
         """
 
-        bounded = MAX_OUTPUT_LIST if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1 else min(limit, MAX_OUTPUT_LIST)
+        bounded = MAX_OUTPUT_LIST if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1 else limit
+        if max_limit is not None:
+            bounded = min(bounded, max_limit)
         where = "user_id=?"
         params: list[Any] = [user_id]
         if cursor is not None:
