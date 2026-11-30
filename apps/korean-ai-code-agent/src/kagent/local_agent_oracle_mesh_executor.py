@@ -45,9 +45,14 @@ from typing import Any, Callable, Optional
 
 from .contracts import ContractError
 from .local_agent_meshcentral_private_reader import (
+    MeshCentralDownloadFailed,
     MeshCentralReadRequestRefused,
     MeshCentralReadTooLarge,
+    MeshCentralReadRefused,
+    MeshCentralReadTimeout,
 )
+from .local_agent_pc_image_transport import image_for_transport, IMAGE_WIRE_PREVIEW_THRESHOLD
+from .local_agent_pc_image_preview import preview_script, preview_bytes
 from .local_agent_meshcentral_command_port import (
     _MAX_ARGV_ELEMENT_BYTES as _OS_ARGV_ELEMENT_BYTES,
 )
@@ -271,6 +276,9 @@ PC_FILE_TOO_LARGE_MARKER = PC_FILE_ERROR_PREFIX + "too_large"
 #: whole read before the download starts (the PC-side ReparsePoint walk).
 PC_FILE_LINK_REFUSED_MARKER = PC_FILE_ERROR_PREFIX + "link_refused"
 PC_FILE_READ_FAILED_MARKER = PC_FILE_ERROR_PREFIX + "read_failed"
+PC_FILE_DOWNLOAD_FAILED_MARKER = PC_FILE_ERROR_PREFIX + "download_failed"
+PC_FILE_DOWNLOAD_STALLED_MARKER = PC_FILE_ERROR_PREFIX + "download_stalled"
+PC_FILE_NOT_FOUND_MARKER = PC_FILE_ERROR_PREFIX + "not_found"
 #: #7447: a non-image binary refuses with its own reason instead of the
 #: generic read failure, so the caller can name what happened.
 PC_FILE_BINARY_NOT_SUPPORTED_MARKER = PC_FILE_ERROR_PREFIX + "binary_not_supported"
@@ -1264,6 +1272,34 @@ class OracleMeshExecutor:
             return self._execute_desktop(dispatch)
         return self._execute_read(dispatch)
 
+    def _read_image_preview_fallback(
+        self, dispatch: OracleMeshDispatch,
+    ) -> bytes | None:
+        """Recover a preview only after the path has passed its PC reparse walk.
+
+        This method does not retry the failed file download. It reads only an
+        in-memory JPEG preview through the existing authorized command port.
+        """
+        if (not dispatch.granted_root or self._command_port is None
+                or not str(dispatch.file_path).lower().endswith((".png", ".jpg", ".jpeg", ".webp", ".gif"))):
+            return None
+        try:
+            with self._console_lock(dispatch.node_ref):
+                result = self._command_port.run_command(
+                    node_ref=dispatch.node_ref,
+                    command=preview_script(dispatch.file_path),
+                    timeout_seconds=CHANNEL_SOCKET_TIMEOUT_SECONDS,
+                )
+            if getattr(result, "termination", None) not in ("exited", "no_exit_code"):
+                return None
+            encoded = preview_bytes(getattr(result, "output", b""))
+            if encoded is not None:
+                self._trace_read(dispatch, "image_preview_fallback",
+                                 time.monotonic(), bytes=len(encoded))
+            return encoded
+        except Exception:
+            return None
+
     def _execute_read(
         self, dispatch: OracleMeshDispatch
     ) -> OracleMeshExecutionOutcome:
@@ -1368,11 +1404,42 @@ class OracleMeshExecutor:
                     termination="exited", exit_code=1,
                     body=PC_FILE_READ_REFUSED_MARKER.encode("utf-8"),
                 )
+            except FileNotFoundError:
+                self._trace_read(dispatch, "read_missing", started,
+                                 error="FileNotFoundError")
+                return OracleMeshExecutionOutcome(
+                    termination="exited", exit_code=1,
+                    body=PC_FILE_NOT_FOUND_MARKER.encode("utf-8"),
+                )
+            except MeshCentralReadTimeout:
+                body = self._read_image_preview_fallback(dispatch)
+                if body is None:
+                    self._trace_read(dispatch, "read_stalled", started,
+                                     error="MeshCentralReadTimeout")
+                    return OracleMeshExecutionOutcome(
+                        termination="exited", exit_code=1,
+                        body=PC_FILE_DOWNLOAD_STALLED_MARKER.encode("utf-8"),
+                    )
+            except MeshCentralReadRefused as exc:
+                body = self._read_image_preview_fallback(dispatch)
+                if body is None:
+                    transfer_failed = isinstance(exc, MeshCentralDownloadFailed)
+                    self._trace_read(
+                        dispatch, "download_failed" if transfer_failed else "read_failed",
+                        started, error=_safe_error_text(exc),
+                    )
+                    marker = (
+                        PC_FILE_DOWNLOAD_FAILED_MARKER if transfer_failed
+                        else PC_FILE_READ_FAILED_MARKER
+                    )
+                    return OracleMeshExecutionOutcome(
+                        termination="exited", exit_code=1,
+                        body=marker.encode("utf-8"),
+                    )
             except Exception as exc:
-                # The class and a bounded message are the only explanation a refused
-                # read ever leaves; the file itself is never part of the trace.
+                # Unknown transport exceptions keep their own closed failure.
                 self._trace_read(dispatch, "read_failed", started,
-                                 error=_safe_error_text(exc))
+                                 error=exc.__class__.__name__)
                 return OracleMeshExecutionOutcome(
                     termination="exited", exit_code=1,
                     body=PC_FILE_READ_FAILED_MARKER.encode("utf-8"),
@@ -1417,9 +1484,18 @@ class OracleMeshExecutor:
                     termination="exited", exit_code=1,
                     body=PC_FILE_BINARY_NOT_SUPPORTED_MARKER.encode("utf-8"),
                 )
-            encoded = base64.b64encode(raw).decode("ascii")
-            envelope = (PC_IMAGE_ENVELOPE_PREFIX + mime + ":" + encoded).encode("utf-8")
-            self._trace_read(dispatch, "read_ok_image", started, mime=mime, bytes=len(raw))
+            wire_bytes, wire_mime = image_for_transport(raw, mime)
+            if len(raw) > IMAGE_WIRE_PREVIEW_THRESHOLD and wire_bytes is raw:
+                # The optional in-process codec is absent: use the already
+                # authorized PC preview path, never send an oversized original
+                # merely because Pillow is not installed in the agent.
+                preview = self._read_image_preview_fallback(dispatch)
+                if preview is not None:
+                    wire_bytes, wire_mime = preview, "image/jpeg"
+            encoded = base64.b64encode(wire_bytes).decode("ascii")
+            envelope = (PC_IMAGE_ENVELOPE_PREFIX + wire_mime + ":" + encoded).encode("utf-8")
+            self._trace_read(dispatch, "read_ok_image", started, mime=wire_mime,
+                             bytes=len(raw), wire_bytes=len(wire_bytes))
             return OracleMeshExecutionOutcome(
                 termination="exited", exit_code=0, body=envelope,
             )
