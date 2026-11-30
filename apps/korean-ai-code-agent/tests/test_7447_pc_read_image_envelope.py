@@ -108,7 +108,7 @@ class LargeImageTransportTests(unittest.TestCase):
 
     def test_missing_file_and_meshcentral_failures_are_distinct(self):
         from kagent.local_agent_meshcentral_private_reader import (
-            MeshCentralReadRefused, MeshCentralReadTimeout,
+            MeshCentralDownloadFailed, MeshCentralReadTimeout,
         )
         from kagent.local_agent_oracle_mesh_executor import (
             PC_FILE_NOT_FOUND_MARKER, PC_FILE_DOWNLOAD_FAILED_MARKER,
@@ -116,7 +116,7 @@ class LargeImageTransportTests(unittest.TestCase):
         )
         for exc, marker in (
             (FileNotFoundError("absent"), PC_FILE_NOT_FOUND_MARKER),
-            (MeshCentralReadRefused("client refused"), PC_FILE_DOWNLOAD_FAILED_MARKER),
+            (MeshCentralDownloadFailed("no staged download"), PC_FILE_DOWNLOAD_FAILED_MARKER),
             (MeshCentralReadTimeout("no progress"), PC_FILE_DOWNLOAD_STALLED_MARKER),
         ):
             class FailingPort:
