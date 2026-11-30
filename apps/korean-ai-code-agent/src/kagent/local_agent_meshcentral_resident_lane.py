@@ -71,6 +71,7 @@ from .local_resident_verified_text_delivery import (
     TrustedVerifiedTextDelivery,
 )
 from .windows_local_executor import WindowsExecutionTermination
+from padiem_ai_core.pc_tool_limits import limits_for_admin
 from padiem_ai_core.powershell_literal import ps_literal
 
 _TOKEN_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:@+\-]{0,255}$")
@@ -614,12 +615,15 @@ def compose_meshcentral_verified_text_delivery(
     material: Any,
     config: OutboundTransportConfig,
     transport: PinnedHttpsJsonRequestPort | None = None,
+    verified_admin: bool = False,
 ) -> MeshCentralResidentTextLane:
     """Explicit trial Resident composition; no ambient switch.
 
     Accepts only deployment material exposing one trial target source and one
     private read port; the one canonical text publisher and one route are the
-    same ones the P01 lane uses.
+    same ones the P01 lane uses. ``verified_admin`` is an already-proven decision
+    from trusted deployment code; the shared PC grade table remains the only
+    administrator decision.
     """
 
     if (
@@ -634,7 +638,11 @@ def compose_meshcentral_verified_text_delivery(
         ),
         port=material.read_port(),
     )
-    return MeshCentralResidentTextLane(source=material, reader=reader)
+    return MeshCentralResidentTextLane(
+        source=material,
+        reader=reader,
+        read_max_bytes=limits_for_admin(verified_admin).read_max_bytes,
+    )
 
 
 __all__ = [
