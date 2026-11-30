@@ -54,12 +54,11 @@ PROVIDER_APPLY_PATH = "/v1/admin/model-ops/provider-apply"
 CREDENTIAL_WRITE_PATH = "/v1/admin/model-ops/credential-write"
 AUDIT_PATH = "/v1/admin/model-ops/audit"
 
-MAX_SLOTS = 14
 MAX_BODY_BYTES = 32 * 1024
 MAX_PROVIDERS_PER_SLOT = 8
 PROBE_RECEIPT_TTL_SECONDS = 600
 
-_SLOT_BINDING = re.compile(r"\APADIEM_B14_CREDENTIAL_(\d{2})\Z")
+_SLOT_BINDING = re.compile(r"\APADIEM_B14_CREDENTIAL_(0[1-9]|[1-9]\d*)\Z")  # tier-limit-keep: 1 strict slot token format
 _IDENTIFIER = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}\Z")
 _ORIGIN = re.compile(r"\Ahttps://[A-Za-z0-9.-]{1,253}(?::\d{1,5})?\Z")
 _HOST = re.compile(r"\A[A-Za-z0-9.-]{1,253}\Z")
@@ -159,8 +158,7 @@ def _slot_number(binding: Any) -> int | None:
     match = _SLOT_BINDING.fullmatch(binding)
     if match is None:
         return None
-    number = int(match.group(1))
-    return number if 1 <= number <= MAX_SLOTS else None
+    return int(match.group(1))
 
 
 def _clean_provider(raw: Any) -> tuple[dict[str, Any] | None, str]:
@@ -269,6 +267,8 @@ def _providers_by_slot(providers: dict[str, Any]) -> dict[int, int]:
 
 
 def _registry_payload() -> dict[str, Any]:
+    from app.pilot.credential_slots_admin import governed_slot_numbers
+
     registry_file = _registry()
     data = registry_file.read_registry()
     slots = _providers_by_slot(data["providers"])
@@ -283,7 +283,7 @@ def _registry_payload() -> dict[str, Any]:
         "groups": data["groups"],
         "slot_usage": [
             {"slot_number": number, "providers": slots.get(number, 0)}
-            for number in range(1, MAX_SLOTS + 1)
+            for number in governed_slot_numbers()
         ],
         "overlay": registry_file.overlay_state(),
     }
@@ -803,7 +803,7 @@ async def model_ops_credential_write(request: Request):
         return invalid
     number = payload.get("slot_number")
     value = payload.get("value")
-    if type(number) is not int or not 1 <= number <= MAX_SLOTS:
+    if type(number) is not int or number < 1:
         return _error("slot_not_governed", "허용된 슬롯 번호가 아닙니다.", status=400)
     if not isinstance(value, str) or _KEY_VALUE.fullmatch(value) is None:
         return _error("credential_value_invalid",

@@ -25,6 +25,7 @@ from .history_store_core import StoreCore
 from .history_store_mesh_attempts import (
     finish_attempt, inspect_attempt, receive_attempt, store_attempt_original,
 )
+from .history_store_mesh_file_receipts import validate_file_receipt, retained_file_dispatch
 
 
 class MeshDispatchStore(StoreCore):
@@ -57,22 +58,16 @@ class MeshDispatchStore(StoreCore):
         read_only: bool | None = None,
         share_roots: list[str] | None = None,
         retain_shell_receipt: bool = False,
+        retain_file_receipt: bool = False,
     ) -> dict[str, Any]:
         """#4139 — stage one Oracle management-host execution for one run.
 
-        The row snapshots the broker-bound correlation when Broker admission
-        exists, plus the deployment-verified Mesh target. An identical pending
-        row is reused, a terminal (done/failed) row refuses any second
-        execution of the *same* correlation, and an expired pending row is
-        replaced. Every statement is owner-scoped; cross-owner existence is
-        never disclosed.
+        The row snapshots the broker correlation and verified Mesh target.
+        An identical pending row is reused, an expired row is replaced, and a
+        terminal row refuses re-execution. Retained receipts keep the first
+        row across all states. All lookups are owner-scoped.
 
-        ``tool_call_ref`` narrows the correlation key from the legacy one
-        dispatch per owner+run to one dispatch per tool call inside that run.
-        A bounded multi-tool turn (for example list then read) therefore stages
-        a distinct row for each call, while re-staging the exact same call still
-        finds its terminal row and refuses a second execution.
-
+        ``tool_call_ref`` narrows the owner+run correlation to one tool call.
         The stored ``tool_call_ref`` (NULL for the legacy lane) is what 063's
         indexes enforce, and it is the database — not this read-then-write —
         that decides a concurrent staging: the loser of an INSERT race re-reads
@@ -92,6 +87,10 @@ class MeshDispatchStore(StoreCore):
             retain_shell_receipt and (kind != "command" or tool_call_ref is not None or read_only or share_roots)
         ):
             raise HistoryError("a retained shell receipt requires a shell command")
+        keyed_job_id = validate_file_receipt(
+            retain_file_receipt, retain_shell_receipt, tool_call_ref,
+            kind, run_id, tool_request_ref, request_fingerprint,
+        )
         if read_only is not None and type(read_only) is not bool:
             raise HistoryError("read_only must be a boolean or null")
         read_only_flag = None if read_only is None else (1 if read_only else 0)
@@ -204,6 +203,8 @@ class MeshDispatchStore(StoreCore):
 
         now = _now_iso()
         if existing is not None:
+            if retain_file_receipt:
+                return retained_file_dispatch(existing, keyed_job_id, fields)
             if retain_shell_receipt:
                 # Return the original correlation even after settlement. The
                 # trusted caller verifies that its normalized request matches.
@@ -251,7 +252,7 @@ class MeshDispatchStore(StoreCore):
             if replaced is None:
                 raise HistoryError("oracle mesh dispatch unavailable")
             return {**dict(replaced), **({"share_roots": list(share_roots)} if share_roots else {})}
-        dispatch_id = "dsp_" + uuid.uuid4().hex
+        dispatch_id = keyed_job_id or "dsp_" + uuid.uuid4().hex
         try:
             await self._run(
                 "INSERT INTO oracle_mesh_dispatch "
@@ -285,6 +286,8 @@ class MeshDispatchStore(StoreCore):
             )
             if raced is None:
                 raise
+            if retain_file_receipt:
+                return retained_file_dispatch(raced, keyed_job_id, fields)
             if retain_shell_receipt:
                 return dict(raced)
             if (

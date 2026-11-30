@@ -48,7 +48,7 @@ def test_folder_listing_is_a_page_of_fifty_rows():
     assert "Select-Object -Skip 0 -First 200" in explicit
 
 
-def test_job_id_is_a_closed_argument_of_the_read_only_file_tools():
+def test_job_id_is_a_closed_argument_of_the_file_tools():
     assert transport.validate_tool_arguments("pc_list", {"job_id": JOB})
     assert transport.validate_tool_arguments("pc_read", {"job_id": JOB})
     # A continuation is the job id and nothing else.
@@ -58,13 +58,17 @@ def test_job_id_is_a_closed_argument_of_the_read_only_file_tools():
     # caller can name a relative path at all. Every other tool still needs one.
     assert transport.validate_tool_arguments("pc_list", {})
     assert not transport.validate_tool_arguments("pc_read", {})
-    # A mutation must report its own verification, so it never continues by id.
-    assert not transport.validate_tool_arguments("pc_write", {"job_id": JOB})
+    for name in ("pc_write", "pc_edit", "pc_search_contents"):
+        assert transport.validate_tool_arguments(name, {"job_id": JOB})
+        assert not transport.validate_tool_arguments(name, {"job_id": JOB, "path": "."})
+        assert not transport.validate_tool_arguments(name, {"job_id": JOB, "retry_key": "first"})
     # A search can outlast one request too; the same tool reads its own job.
     assert transport.validate_tool_arguments("pc_search", {"job_id": JOB})
     assert not transport.validate_tool_arguments("pc_search", {"path": ".", "job_id": JOB})
     # The existing path call is unchanged.
     assert transport.validate_tool_arguments("pc_list", {"path": "."})
+    assert transport.validate_tool_arguments("pc_list", {"path": ".", "retry_key": "first"})
+    assert not transport.validate_tool_arguments("pc_list", {"path": ".", "retry_key": "two words"})
 
 
 class _Transport:

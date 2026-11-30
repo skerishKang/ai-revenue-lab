@@ -928,7 +928,11 @@ class StructuredPCQueryStepDriver:
         self._remote_tool_ids = REMOTE_TOOL_IDS & grants
         ceiling = ceiling_tool_ids if ceiling_tool_ids is not None else self._allowed_tool_ids
         self._allowed_tool_ids = frozenset(ceiling or ()) & grants
-        if PC_READ_FILE_TOOL_ID not in self._allowed_tool_ids:
+        # A standalone content search omits the whole-file step, but still
+        # needs the backing read grant in addition to the search grant.
+        content_read_grants = (grants if ceiling == PC_REQUEST_SCOPE_TOOLS["files_search_contents"]
+                               else self._allowed_tool_ids)
+        if PC_READ_FILE_TOOL_ID not in content_read_grants:
             self._allowed_tool_ids -= {PC_SEARCH_CONTENT_TOOL_ID}
         # A standalone range plan omits the whole-file step. Check the backing
         # read grant independently of that plan's narrower list of tools.
@@ -1093,6 +1097,16 @@ class StructuredPCQueryStepDriver:
                                                 arguments=dict(self._static_arguments))
                 pc_core_log("drives_branch", tool_id, "done")
                 return AgentStepDecision.use_tool(invocation)
+            if (tool_id in _PC_FILE_RESUME_TOOL_IDS and isinstance(arguments, Mapping)
+                    and set(arguments) == {"job_id"}):
+                if not pc_file_arguments_acceptable(tool_id, dict(arguments)):
+                    raise PCQueryStepError(
+                        "model tool selection is invalid or unauthorized",
+                        detail="tool_selection_invalid",
+                    )
+                with pc_core_stage("invocation", tool_id):
+                    invocation = ToolInvocation(tool_id=tool_id, arguments=dict(arguments))
+                return AgentStepDecision.use_tool(invocation)
             if tool_id == PC_READ_CHUNK_TOOL_ID and isinstance(arguments, Mapping):
                 step_arguments = dict(arguments)
                 if not pc_file_arguments_acceptable(tool_id, step_arguments):
@@ -1108,11 +1122,11 @@ class StructuredPCQueryStepDriver:
             if tool_id in PC_SEARCH_TOOL_IDS and isinstance(arguments, Mapping):
                 query = arguments.get("query")
                 path = arguments.get("path", "")
+                page_keys = {"cursor", "page_size", "cancel"}
                 # One search text, optionally one folder the owner named, and
-                # nothing else: no mode, no command. Which half of the file is
-                # searched is the tool; which folder is the caller's choice.
+                # the existing page selectors. The handler checks page values.
                 if (
-                    set(arguments) - {"query", "path"} or "query" not in arguments
+                    set(arguments) - ({"query", "path"} | page_keys) or "query" not in arguments
                     or not isinstance(query, str)
                     or any(ord(ch) < 32 for ch in query)
                     or not 0 < len(query.strip()) <= 200
@@ -1127,7 +1141,8 @@ class StructuredPCQueryStepDriver:
                         "model tool selection is invalid or unauthorized",
                         detail="tool_selection_invalid",
                     )
-                step_arguments = {"query": query.strip()}
+                step_arguments = {key: arguments[key] for key in page_keys if key in arguments}
+                step_arguments["query"] = query.strip()
                 if path.strip() not in ("", "."):
                     step_arguments["path"] = path.strip()
                 with pc_core_stage("invocation", tool_id):
@@ -1143,26 +1158,10 @@ class StructuredPCQueryStepDriver:
                 # with exact equality, so the shared table stays narrow. This
                 # step policy also admits the listing's bounded tuning keys
                 # (#8048); the handler and PC command re-check their values.
-                extra_keys = {"intent", "job_id"}
+                extra_keys = {"intent"}
                 if tool_id == PC_LIST_FILES_TOOL_ID:
-                    extra_keys |= {"depth", "offset"}
+                    extra_keys |= {"depth", "offset", "cursor"}
                 if not set(arguments) <= PC_FILE_TOOL_ARGUMENT_KEYS[tool_id] | extra_keys:
-                    raise PCQueryStepError(
-                        "model tool selection is invalid or unauthorized",
-                        detail="tool_selection_invalid",
-                    )
-                if set(arguments) == {"job_id"}:
-                    # A continuation names the dispatch it already started. The
-                    # Engine handler checks that id against the ownership row
-                    # and stages nothing, so no path is supplied or invented.
-                    if pc_file_arguments_acceptable(
-                        tool_id, {"job_id": arguments.get("job_id")},
-                    ):
-                        with pc_core_stage("invocation", tool_id):
-                            invocation = ToolInvocation(
-                                tool_id=tool_id, arguments={"job_id": arguments["job_id"]},
-                            )
-                        return AgentStepDecision.use_tool(invocation)
                     raise PCQueryStepError(
                         "model tool selection is invalid or unauthorized",
                         detail="tool_selection_invalid",
@@ -1189,7 +1188,7 @@ class StructuredPCQueryStepDriver:
                         detail="tool_scope_denied",
                     )
                 step_arguments = {"path": path}
-                for name in ("content", "destination", "mode", "depth", "offset",
+                for name in ("content", "destination", "mode", "depth", "offset", "cursor",
                              "old_text", "new_text", "replace_all"):
                     if name in arguments:
                         step_arguments[name] = arguments[name]

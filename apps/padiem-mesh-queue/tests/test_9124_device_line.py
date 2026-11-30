@@ -142,7 +142,7 @@ def test_the_answer_carries_kinds_and_instants_and_never_content(queue):
     assert [entry["kind"] for entry in answer["line"]] == ["shell", "session", "browser", "file_read", "command"]
     text = json.dumps(answer)
     assert SECRET not in text and "secret-folder" not in text and "private.txt" not in text
-    assert set(answer["line"][0]) == {"dispatch_id", "kind", "state", "queued_at", "started_at", "parallel"}
+    assert set(answer["line"][0]) == {"dispatch_id", "kind", "state", "queued_at", "started_at"}
 
 
 def test_a_finished_job_is_finished_and_another_owners_job_is_unknown(queue):

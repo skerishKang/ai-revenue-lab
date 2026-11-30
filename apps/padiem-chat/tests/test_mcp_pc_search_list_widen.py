@@ -50,7 +50,7 @@ def test_pc_search_gained_one_optional_boolean():
     schema = MCP_TOOLS["pc_search"]["inputSchema"]["properties"]
     # #8953 4B adds the paging inputs (cursor, page_size) on top of the 4A set.
     assert {"path", "query", "recursive", "job_id", "device",
-            "cursor", "page_size", "cancel"} == set(schema)
+            "cursor", "page_size", "cancel", "retry_key"} == set(schema)
     assert re.fullmatch(schema["cursor"]["pattern"], "a" * 32)
     assert re.fullmatch(schema["cursor"]["pattern"], "walk_" + "a" * 32)
     assert not re.fullmatch(schema["cursor"]["pattern"], "../" + "a" * 32)
@@ -67,7 +67,7 @@ def test_pc_search_gained_one_optional_boolean():
 
 def test_pc_list_gained_one_optional_depth_integer():
     schema = MCP_TOOLS["pc_list"]["inputSchema"]["properties"]
-    assert {"path", "depth", "offset", "job_id", "device"} == set(schema)
+    assert {"path", "depth", "offset", "job_id", "device", "retry_key"} == set(schema)
     depth = schema["depth"]
     assert depth["type"] == "integer"
     assert depth["minimum"] == 1 and depth["maximum"] == 3

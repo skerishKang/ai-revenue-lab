@@ -15,7 +15,6 @@ from dataclasses import dataclass
 
 from .contracts import ControlPlaneContractError
 from .model_assignment_policy import (
-    MAX_CHANGES,
     SHARED_GRADE_PRODUCTS,
     CatalogModel,
     TIERS,
@@ -39,7 +38,7 @@ def _excluded_free_candidate_providers() -> frozenset[str]:
 
 ROUTE_PRODUCTS = frozenset({"chat", "claw", "b66"})
 ROUTE_ACTIONS = frozenset({"set", "reset"})
-MAX_ROUTES = 3 * len(TIERS)
+MAX_ROUTES = len(ROUTE_PRODUCTS) * len(TIERS)
 
 
 def _err(code: str) -> ControlPlaneContractError:
@@ -264,7 +263,7 @@ def effective_tier_route(
 def _check_route_changes(
     changes: tuple[TierRouteChange, ...], catalog: dict[str, CatalogModel],
 ) -> None:
-    if not isinstance(changes, tuple) or not 1 <= len(changes) <= MAX_CHANGES:
+    if not isinstance(changes, tuple) or not changes:
         raise _err("invalid_model_route_batch")
     if any(not isinstance(row, TierRouteChange) for row in changes):
         raise _err("invalid_model_route_change")
