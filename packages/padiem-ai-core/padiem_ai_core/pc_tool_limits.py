@@ -55,8 +55,9 @@ class PcToolLimits:
     chat_engine_stream_seconds: float | None = 600.0
     handler_seconds: float | None = 300.0
     shell_wait_seconds: int | None = 150
-    # Additional grade-specific search caps preserve the original 12-field
-    # equality contract; tests inspect each added limit by name.
+    # Keep the legacy 12-field equality contract stable: these additional
+    # bounds are explicitly tested as fields, not inferred from row equality.
+    # An unknown caller is routed to MEMBER_LIMITS by limits_for_admin.
     search_max_results: int | None = field(default=2_000, compare=False)
     search_page_scan_cap: int | None = field(default=4_000, compare=False)
     search_total_scan_cap: int | None = field(default=50_000, compare=False)
