@@ -55,6 +55,17 @@
  * 정의하지 않았다.
  */
 :root {
+  /* #7811 token-family --help sha256=7c455db54b60a1b78c533e4ff1c204a383820563fd29d3b189620c0ed7122d9e */
+  --help-link-ink: color-mix(in srgb, var(--text) 80%, var(--primary-bg) 20%);
+  --help-navy-soft: rgba(53, 89, 119, .08);
+  --help-navy-line-soft: rgba(53, 89, 119, .22);
+  --help-on-navy: #fff;
+  --help-section-shadow: 0 10px 30px rgba(23, 33, 42, .04);
+  --help-fallback-text: #19191d;
+  --help-fallback-bg: #f8f8fb;
+  --help-fallback-panel: #fff;
+  --help-fallback-muted: #6f7079;
+  --help-fallback-gold: #efc984;
   /* #7811 token-family --home sha256=b16a084a0177e1290c460fd5a65cb569cbe76799519533ca44da8090aeab2b71 */
   --home-on-accent: #fff;
   --home-focus-ring: rgba(101, 87, 232, .4);
@@ -213,7 +224,8 @@
      한 곳으로 모은다(화면 값은 그대로). 이 가족은 padiem-themes.css 같은
      전역 팔레트가 아니라 그 화면들의 구성 요소 지역 결정이므로, dark에서
      실제로 달라지던 값만 아래 dark 블록에서 덮어쓴다. */
-  /* #7811 token-family --pc sha256=0922342626f47b84b1506097f5a781f9529560da3de6704baf4b9004f3ada66b */
+  /* #7811 token-family --pc sha256=d2e741e7881a2424e4017ba25dac2180e33517620cf12df1c6d79873ca26d608 */
+  --pc-device-panel-shadow: 0 7px 30px rgba(20,51,73,.06);
   --pc-focus: #2a7db4;
   --pc-warning: #8a5a00;
   --pc-ack-surface: rgba(238,243,247,.6);
@@ -239,6 +251,8 @@
 
   /* #7811 C2 pc-connect-flow(261125): 고정 딤·그림자·잉크·워시. 다른 화면 계열에서
      빌려 쓰지 않고 이 시트의 값만 자기 계열 토큰으로 둔다. */
+  /* #7811 token-family --claw-pc-enrollment-consent sha256=d6730e81cc0eccceda2d28aee7501a15460c53abdbe3f2c4bd631115220a04b8 */
+  --claw-pc-enrollment-consent-confirm-ink: #fff;
   /* #7811 token-family --pc-connect-flow sha256=2dece9f81baebbaeba0c48a998480ad9a4f950f7bd6c74f1989b811f820a6ac2 */
   --pc-connect-flow-backdrop: rgba(15, 16, 20, .44);
   --pc-connect-flow-close-wash: rgba(127, 127, 127, .14);
@@ -635,6 +649,8 @@
      쓰임이 달라 재사용하지 않고 이 시트의 이름으로 새 값을 소유한다.
      카드 fallback(#fafafa)은 --settings-choice-fallback, 실패 상태(#b3261e)는
      --project-danger-text를 그대로 재사용한다(둘 다 :root 전용). */
+  /* #7811 token-family --capability-presentation sha256=c7c0f9145412228683286665951147c53e0cd566e00e611984861ede2f1a508a */
+  --capability-presentation-action-ink: #fff;
   /* #7811 token-family --capability-nav sha256=651250b04fd801f2554ab778307a978a4182f8684488b7dccb6912e0ab11dbd1 */
   --capability-nav-claw-edge: rgba(121, 188, 231, .28);
   --capability-nav-claw-wash: rgba(121, 188, 231, .10);
@@ -681,6 +697,9 @@
   --standalone-tagline-text: var(--muted);
 
   /* #7811 C2 meeting-capture(261125): fixed panel fallback colors. */
+  /* #7811 token-family --util-excel sha256=da0bea9c64211906e00a1b128b1317ba2d3f52b3faeb1c89fca8daed19e43cd7 */
+  --util-excel-edge-fallback: #d5d9e0;
+  --util-excel-header-fallback: #f4f6f9;
   /* #7811 token-family --meeting-capture sha256=50c5ea1fc8a05bed368863defcae661aa71e83efedffadcc70e323a74c0a3953 */
   --meeting-capture-panel-edge: rgba(128,128,128,.28);
   --meeting-capture-panel-shadow: 0 14px 45px rgba(20,30,44,.10);
@@ -781,6 +800,9 @@
   /* #7811 C2 pc-file-exchange(261124): 공유 PC 파일 대화상자의 고정 팔레트.
      값은 치환 전 폴백 리터럴 그대로이고 :root에만 둔다 — 테마가 덮지 않는다.
      .94·.8·#fff는 값이 같은 기존 :root 토큰을 재사용했다. */
+  /* #7811 token-family --chat-pc-session sha256=9220a3e28fc7c3e3aa516c783d6586c794012fd2c1ba3e02016198a6fde51dd6 */
+  --chat-pc-session-focus-fallback: #58a6ff;
+  --chat-pc-session-output-wash: rgba(0, 0, 0, .15);
   /* #7811 token-family --pc-file-exchange sha256=23ccb2a58ae697bf297a97967c4c36bd10dcbbb1dc8d7c56ef488a333cf190e6 */
   --pc-file-exchange-overlay-dim: rgba(16, 34, 48, 0.42);
   --pc-file-exchange-shadow: 0 12px 40px rgba(20, 51, 73, 0.16);
@@ -937,6 +959,8 @@
   --confirm-dialog-danger-hover-bg: #772626;
   --confirm-dialog-danger-text: #ffffff;
 
+  /* #7811 token-family --mcp-gateway-settings sha256=60989dbd35a87dfb70688d3bd8f0d074e357ebd10402bf06dea9b3c4af45c86a */
+  --mcp-gateway-settings-pc-status-fallback: rgba(239, 243, 246, .48);
   /* #7811 token-family --mcp sha256=714f691043668ee06d2e6ef4878af112be0f7f4b32d1b4ac9b43b0c5e2686f65 */
   /* #7811 C2 mcp-oauth-consent(261125): 동의 화면의 고정 팔레트. 값은 치환 전
      선언마다 박혀 있던 리터럴 그대로이고 :root에만 둔다 — 동의 화면은 테마가
@@ -960,6 +984,8 @@
   --sidebar-unified-hover-wash: rgba(127,127,127,.18);
   --sidebar-unified-action-hover-wash: rgba(127,127,127,.15);
 
+  /* #7811 token-family --util-app sha256=76f063bc32504478e8388577b41c8bc782369560c52406f0bc6bd69f37b1609f */
+  --util-app-meeting-hover-surface: rgba(255, 255, 255, 0.82);
   /* #7811 token-family --util-menu sha256=3f9c7a84406be51e1249a2c664987e0e2f53c559d647f5c071fa945fc370bc3e */
   /* #7811 C2 util-menu(261125): PDFMD 보기 화면의 고정 팔레트. 값은 치환 전
      선언마다 박혀 있던 리터럴 그대로이고 :root에만 둔다 — 다섯 테마에서 같은
@@ -969,6 +995,8 @@
   --util-menu-pdfmd-shell-wash: rgba(239, 243, 246, .48);
   --util-menu-pdfmd-warn-ink: #8a4b0f;
 
+  /* #7811 token-family --util-chat-mode sha256=285cd2bb8cd6f1362981f6515fbd225492b2e934ba2d6a8286e5a45c9af48fa7 */
+  --util-chat-mode-user-ink: #fff;
   /* #7811 token-family --util-tools sha256=f114a67c0efeb1d6f25493712df51139b37cf776873a13c370aff542b1cafb4f */
   /* #7811 C2 util-tools(261125): 도구 화면 강조 버튼·탭 위의 흰 글자. 값은 치환 전
      선언마다 박혀 있던 #fff 그대로이고 :root에만 둔다. 다섯 테마 모두 같은
@@ -982,6 +1010,8 @@
      테마 글자색 그대로라 light·padiem-home·padiem-glass의 계산값을 바꾸지
      않고, dark·cinematic 블록에서만 이 카드의 밝은 판용 잉크로 덮는다.
      소비 선언은 connector-pages.css의 타일 규칙과 상태 줄 규칙 두 곳이다. */
+  /* #7811 token-family --util sha256=805acce442a4d218529c667a4c1b46f8f4660bb45bcba78f54448a1ca0f8f885 */
+  --util-brand-soft-fallback: rgba(52, 104, 214, .10);
   /* #7811 token-family --connector sha256=2dfc9e7979e1cb2a2891a0f2783c00116fa62d6ecc49ac3731ecc084fe4612d1 */
   --connector-card-ink: var(--text);
   --connector-card-muted-ink: var(--muted);
@@ -1419,12 +1449,23 @@
   --sidebar-section-polish-row-current-bg: rgba(255, 255, 255, .20);
   --sidebar-section-polish-toggle-hover-bg: rgba(255,255,255,.12);
 
+  /* #7811 token-family --claw-device-manager sha256=a46bd131bd8d8e80db146354d82fd1ab7157c111dc92644663fad44f4c8cedc3 */
+  --claw-device-manager-selected-edge: #19756b;
   /* #7811 token-family --claw-connection-guide sha256=8d7dba4d41c20ecc8934dea68b5603b7a680281a916796d14fc3117ad849182a */
   --claw-connection-guide-surface: var(--card-bg, #101827);
   --claw-connection-guide-shadow: 0 24px 72px rgba(0,0,0,.34);
   --claw-connection-guide-backdrop: rgba(3,8,18,.64);
   --claw-connection-guide-continue-ink: #fff;
 
+  /* #7811 token-family --claw-focus-layout sha256=47be758a6ebf95915c2efed227911c5cb36c92263b954051d23fec2bd652def2 */
+  --claw-focus-layout-toggle-shadow: rgba(0,0,0,.15);
+  --claw-focus-layout-pc-online-ink: #168044;
+  --claw-focus-layout-connected-ink: #147d42;
+  --claw-focus-layout-connected-surface: rgba(26, 163, 81, .19);
+  --claw-focus-layout-pc-connected-glow: rgba(26, 163, 81, .34);
+  --claw-focus-layout-starter-icon-surface: rgba(34, 46, 57, .10);
+  --claw-focus-layout-starter-icon-edge: rgba(255, 255, 255, .42);
+  --claw-focus-layout-starter-icon-ink: #2d4557;
   /* #7811 token-family --claw-local-handoff sha256=081050202575d0821994149836bc5f936f4609360701fb5a6e0521a6ef5b775e */
   --claw-local-handoff-connected-ink: #0f766e;
   --claw-local-handoff-pairing-ink: #1d4ed8;

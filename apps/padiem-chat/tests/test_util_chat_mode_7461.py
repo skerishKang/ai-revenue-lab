@@ -22,6 +22,7 @@ from pathlib import Path
 
 from css_rules import declaration, find_rules_with_selector, parse_rules
 
+from _support.calendar_palette import root_declarations
 from _support.util_chat_mode import (
     app_js,
     chat_mode_css,
@@ -60,7 +61,9 @@ def test_static_boundary_script_order_and_tokens() -> None:
     active = find_rules_with_selector(rules, '.util-mode-tab[aria-pressed="true"]')
     assert tabs and active
     assert declaration(active[0], "background") == "var(--primary-bg)"
-    assert declaration(active[0], "color") == "#fff"
+    # #7811: active tabs share the Util action ink; pin the original white.
+    assert declaration(active[0], "color") == "var(--util-tools-on-accent)"
+    assert root_declarations()["--util-tools-on-accent"] == "#fff"
     # Active state changes color only, never border-width/padding/font-weight.
     assert declaration(active[0], "padding") is None
     assert declaration(active[0], "font-weight") is None

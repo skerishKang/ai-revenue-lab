@@ -25,8 +25,8 @@ fallback 없는 사용처가 이미 다른 글꼴로 해소 중이던 ``--font-l
 * ``EDITED`` — 이번에 fallback을 지운 시트. 전부 ``padiem-tokens.css``를
   로드하는 화면(index.html, React 클론, council 진입점)만 소비한다.
 * ``KEPT`` — 토큰이 일부 테마에만 정의돼 fallback이 실제로 쓰이는 시트.
-  ``help.css``는 help/install(토큰 로드)과 help-tutorials(토큰 미로드)가
-  함께 쓰므로 남긴다.
+  ``help.css``는 #7811에서 대체값을 공용 토큰으로 옮겼다. 테마 없는
+  설치·튜토리얼 페이지는 여전히 --gold 대체값을 사용한다.
   ``padiem-home.css``는 #7187 R3 후속(단독 페이지 토큰 연결)에서
   padiem-home.html이 토큰 시트를 로드하게 되어 ``EDITED``로 옮겼다.
 """
@@ -206,14 +206,18 @@ class TestDeadFallbacks(unittest.TestCase):
         self.assertEqual(offenders, [], "dead fallbacks reintroduced")
 
     def test_kept_sheets_still_rely_on_the_fallback(self) -> None:
-        """토큰을 로드하지 않는 화면이 쓰는 시트는 fallback이 실제 값이다."""
-        tutorial = (STATIC / "help-tutorials" / "01-first-visit.html").read_text(encoding="utf-8")
-        self.assertNotIn("padiem-tokens.css", tutorial)
-        self.assertIn("../help.css", tutorial)
-        self.assertRegex(
-            (STATIC / "help.css").read_text(encoding="utf-8"),
-            r"var\(--(muted|text|panel),\s*[^)v]",
-        )
+        """Help keeps its active gold fallback while tutorials share the token file."""
+        tutorials = sorted((STATIC / "help-tutorials").glob("*.html"))
+        assert tutorials
+        for path in tutorials:
+            page = path.read_text(encoding="utf-8")
+            self.assertLess(page.index("../padiem-tokens.css"), page.index("../styles.css"), path.name)
+            self.assertLess(page.index("../styles.css"), page.index("../help.css"), path.name)
+            for primary in ("bg", "border", "hover-bg", "focus"):
+                # Tutorials had no primary tokens before the shared palette was loaded.
+                self.assertIn(f"--primary-{primary}: initial", page, path.name)
+        help_css = (STATIC / "help.css").read_text(encoding="utf-8")
+        self.assertIn("var(--gold, var(--help-fallback-gold))", help_css)
         home = (STATIC / "padiem-home.html").read_text(encoding="utf-8")
         # 후속: padiem-home.html이 토큰 시트를 로드하게 되어 fallback은 죽었다.
         self.assertIn("padiem-tokens.css", home)

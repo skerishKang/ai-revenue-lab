@@ -61,7 +61,7 @@ TEXT_RESULT_DEVICE_ROUTE = "/text-result"
 #: Mirrors ``local_agent_broker_text_results.TEXT_RESULT_WIRE_VERSION``.
 TEXT_RESULT_CONTRACT_VERSION = "claw-local-agent-text-result.v1"
 #: Mirrors #4705's ``MAX_TEXT_RESULT_BYTES`` and the merged consumer's bound.
-MAX_VERIFIED_TEXT_RESULT_BYTES = 768
+MAX_VERIFIED_TEXT_RESULT_BYTES = 768  # tier-limit-keep: 4 one-record wire body; larger authorized text uses part/eof
 #: The only control characters a staged body may carry.
 _SAFE_CONTROL_CHARACTERS = "\n\r\t"
 

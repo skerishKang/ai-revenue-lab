@@ -693,7 +693,8 @@ class _FakeResponse:
 
 
 class _FakeWorkerEntrypoint:
-    def __init__(self, env=None):
+    def __init__(self, ctx, env):
+        self.ctx = ctx
         self.env = env
 
 
@@ -876,7 +877,7 @@ def test_public_fetch_remains_404_on_durable_object_and_gateway() -> None:
 
     stub = _Stub()
     namespace = _Namespace(stub)
-    entrypoint = worker.Default(_Env(namespace=namespace))
+    entrypoint = worker.Default(None, _Env(namespace=namespace))
     gateway_response = asyncio.run(entrypoint.fetch(object()))
     assert gateway_response.status == 404
 
@@ -890,7 +891,7 @@ def test_gateway_rejects_a_caller_supplied_authority_ref() -> None:
     stub = _Stub()
     env = _Env(namespace=_Namespace(stub))
     env.GOOGLE_OAUTH_AUTHORITY_REF = "caller.supplied.authority"
-    entrypoint = worker.Default(env)
+    entrypoint = worker.Default(None, env)
     with pytest.raises(RuntimeError):
         asyncio.run(entrypoint.workspace_connector_state({"workspace_ref": WORKSPACE_A}))
 
@@ -1188,7 +1189,7 @@ def test_R_public_surface_is_unchanged_for_the_calendar_read() -> None:
 
     stub = _Stub()
     namespace = _Namespace(stub)
-    entrypoint = worker.Default(_Env(namespace=namespace))
+    entrypoint = worker.Default(None, _Env(namespace=namespace))
     assert asyncio.run(entrypoint.fetch(object())).status == 404
     assert asyncio.run(
         entrypoint.workspace_calendar_connector_state({"workspace_ref": WORKSPACE_A})
@@ -1336,7 +1337,7 @@ def test_calendar_binding_rpc_duplicate_binding_fails_closed() -> None:
 def test_calendar_binding_gateway_is_private_service_binding_only() -> None:
     stub = _Stub()
     namespace = _Namespace(stub)
-    entrypoint = worker.Default(_Env(namespace=namespace))
+    entrypoint = worker.Default(None, _Env(namespace=namespace))
 
     result = asyncio.run(
         entrypoint.select_calendar_binding({"workspace_ref": WORKSPACE_A})

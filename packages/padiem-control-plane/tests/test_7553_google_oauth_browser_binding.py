@@ -134,7 +134,8 @@ class _FakeResponse:
 
 
 class _FakeEntrypoint:
-    def __init__(self, env=None):
+    def __init__(self, ctx, env):
+        self.ctx = ctx
         self.env = env
 
 
@@ -184,7 +185,7 @@ def test_edge_forwards_the_binding_cookie_and_always_expires_it():
     env = types.SimpleNamespace(
         GOOGLE_OAUTH_SERVICE=service, GOOGLE_OAUTH_ALLOWED_ORIGIN="https://chat.padiem.net"
     )
-    worker = edge.Default(env)
+    worker = edge.Default(None, env)
     request = _Request(
         "https://oauth.padiem.net/v1/google/callback?state=state_1&code=c",
         headers={"Cookie": f"other=1; {edge.BROWSER_BINDING_COOKIE}={STARTER}"},

@@ -214,7 +214,7 @@ import hashlib
 
 PC_PAIRING_CONNECT_EXE_FILENAME = "$ExeName"
 PC_PAIRING_CONNECT_EXE_SHA256 = "$digest"
-PC_PAIRING_CONNECT_EXE_BYTES = $artifactBytes
+PC_PAIRING_CONNECT_EXE_BYTES = $artifactBytes  # tier-limit-keep: 1 보안 (내려받는 실행 파일 크기 검증값, 해시와 함께 확인)
 PC_PAIRING_CONNECT_EXE_BUILD = "scripts/pc_pairing/build-connect-exe.ps1"
 PC_PAIRING_CONNECT_EXE_SEED = "$Seed"
 

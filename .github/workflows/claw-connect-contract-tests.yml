@@ -38,6 +38,9 @@ on:
       # claw-connect file moves.
       - "scripts/pc_pairing/**"
       - "apps/padiem-chat/app/pc_pairing_agent_install.py"
+      # The updater run-log test runs the updater template from the Chat source with
+      # Windows PowerShell, so a change to that template is a connector surface.
+      - "apps/padiem-chat/app/pc_helper_update.py"
       # #6265 retroactive guard: the contract tests install the shared Core
       # with pip install -e, so a Core source change is a claw-connect
       # surface change even when no claw-connect file moves.
