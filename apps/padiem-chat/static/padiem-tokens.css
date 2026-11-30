@@ -692,6 +692,9 @@
   --standalone-tagline-text: var(--muted);
 
   /* #7811 C2 meeting-capture(261125): fixed panel fallback colors. */
+  /* #7811 token-family --util-excel sha256=da0bea9c64211906e00a1b128b1317ba2d3f52b3faeb1c89fca8daed19e43cd7 */
+  --util-excel-edge-fallback: #d5d9e0;
+  --util-excel-header-fallback: #f4f6f9;
   /* #7811 token-family --meeting-capture sha256=50c5ea1fc8a05bed368863defcae661aa71e83efedffadcc70e323a74c0a3953 */
   --meeting-capture-panel-edge: rgba(128,128,128,.28);
   --meeting-capture-panel-shadow: 0 14px 45px rgba(20,30,44,.10);
