@@ -18,7 +18,7 @@ def keyed_file_intent(identity, tool_name, arguments):
         raise ValueError("Invalid file retry key")
     owner, token = identity["user_id"], identity["token_id"]
     run_key = json.dumps([owner, token, key], separators=(",", ":"))
-    run_id = "mcp_file_" + hashlib.sha256(run_key.encode()).hexdigest()[:32]
+    run_id = "mcp_file_" + hashlib.sha256(run_key.encode()).hexdigest()[:32]  # tier-limit-keep: 1 cryptographic receipt identifier size (128-bit)
     payload = {name: value for name, value in arguments.items() if name not in {"retry_key", "device"}}
     material = json.dumps([identity["device_id"], tool_name, payload], sort_keys=True,
                           separators=(",", ":"))

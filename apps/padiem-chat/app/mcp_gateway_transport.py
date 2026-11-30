@@ -234,7 +234,7 @@ def _static_tool_definitions(*, shell_user_mode_enabled: bool = False,
                             "description": "PDF 원래 페이지 번호(1부터). page_count와 함께 줍니다."},
                    "page_count": {"type": "integer", "minimum": 1, "maximum": 10,
                                   "description": "PDF 최대 10쪽. 바이트·줄 범위와 혼합 불가."},
-                   "sheet": {"type": "string", "minLength": 1, "maxLength": 128,
+                   "sheet": {"type": "string", "minLength": 1, "maxLength": 128,  # tier-limit-keep: 1 validate XLSX sheet selector input
                              "description": "XLSX 시트 이름(정확하게 일치)."},
                    "range": {"type": "string", "minLength": 5, "maxLength": 32,
                              "description": "XLSX 직사각형 A1:D30, 최대 2,000셀."},

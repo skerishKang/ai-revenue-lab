@@ -26,7 +26,7 @@ def valid_file_fingerprint(value) -> bool:
 def keyed_file_job_id(run_id: str) -> str:
     if not isinstance(run_id, str) or _FILE_RECEIPT_RUN.fullmatch(run_id) is None:
         raise ValueError("Invalid keyed file run")
-    return "dsp_" + hashlib.sha256(run_id.encode("ascii")).hexdigest()[:32]
+    return "dsp_" + hashlib.sha256(run_id.encode("ascii")).hexdigest()[:32]  # tier-limit-keep: 1 cryptographic dispatch identifier size (128-bit)
 
 
 def keyed_file_reference(run_id: str, call_ref: str, fingerprint: str) -> str:
