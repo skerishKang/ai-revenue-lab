@@ -957,10 +957,10 @@ async def pc_execution_readiness(
     """
     if getattr(context, "selection_offline", False):
         return False, "device_offline"
-    if (
-        getattr(context, "selected_device_id", device_id) != device_id
-        or not context.selected_confirmed
-    ):
+    # The explicit MCP execution pin outranks the saved Chat screen choice.
+    # selected_confirmed already reflects the server's mapping verdict; the
+    # exact execution_device_id comparison below still binds this call's PC.
+    if not context.selected_confirmed:
         return False, "selected_device_unconfirmed"
     if not context.tool_available or context.execution_device_id != device_id:
         return False, "pc_not_verified"
