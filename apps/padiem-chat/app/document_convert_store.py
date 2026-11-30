@@ -30,8 +30,8 @@ DOCUMENT_STATUS_SEQUENCE = (
 )
 _DOCUMENT_STATUSES = frozenset((*DOCUMENT_STATUS_SEQUENCE, JOB_STATUS_FAILED))
 
-MAX_DOCUMENT_JOBS_PAGE = 50
-MAX_REPORT_JSON_CHARS = 12_000
+MAX_DOCUMENT_JOBS_PAGE = 50  # tier-limit-keep: 5 회원 기본 목록 값
+MAX_REPORT_JSON_CHARS = 12_000  # tier-limit-keep: 2 migration 066 report_json CHECK
 
 #: #7834: a row that never reached a terminal state within this window is shown
 #: as a timed-out failure. The judgement is made when the row is read, so the
