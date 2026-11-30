@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timezone
 import html
 import ipaddress
@@ -13,6 +15,7 @@ import uuid
 import httpx
 
 from .contracts import Evidence
+from .tier_limits import ADMIN_LIMITS, MEMBER_LIMITS, TierLimits
 
 FIRECRAWL_ORIGIN = "https://api.firecrawl.dev"
 DAUM_SEARCH_ORIGIN = "https://dapi.kakao.com"
@@ -27,9 +30,9 @@ TINYFISH_SEARCH_ORIGIN = "https://api.search.tinyfish.ai"
 TINYFISH_FETCH_ORIGIN = "https://api.fetch.tinyfish.ai"
 MAX_PROVIDER_RESPONSE_BYTES = 10 * 1_048_576
 MAX_QUERY_CHARS = 2_000
-MAX_RESULTS = 5
+MAX_RESULTS = MEMBER_LIMITS.web_search_results
 MAX_TITLE_CHARS = 300
-MAX_SNIPPET_CHARS = 2_000  # search hit previews; not fetched page model evidence
+MAX_SNIPPET_CHARS = MEMBER_LIMITS.evidence_snippet_chars  # search previews; member value
 # Fetch is a full-page retrieval, not a short search result. Its upstream
 # response is already bounded in bytes at this budget before JSON parsing.
 # Do not silently discard fetched evidence at an unrelated 2k UI preview cap.
@@ -37,6 +40,20 @@ MAX_FETCHED_PAGE_CHARS = MAX_PROVIDER_RESPONSE_BYTES
 MAX_URL_CHARS = 2_048
 MAX_TIMEOUT_SECONDS = 60.0
 _BLOCKED_HOST_SUFFIXES = (".localhost", ".local", ".internal", ".lan", ".home")
+# tier-limit-keep: 3 Daum Search API size 1..50: https://developers.kakao.com/docs/ko/daum-search/dev-guide
+_DAUM_API_PAGE_MAX = 50  # tier-limit-keep: 3 provider size max 50 https://developers.kakao.com/docs/ko/daum-search/dev-guide
+_WEB_SEARCH_TIER: ContextVar[TierLimits] = ContextVar("padiem_web_search_tier", default=MEMBER_LIMITS)
+
+@contextmanager
+def web_search_tier_context(verified_limits: TierLimits):
+    """Only server-verified request dispatch binds ADMIN_LIMITS; reset per task."""
+    selected = ADMIN_LIMITS if verified_limits is ADMIN_LIMITS else MEMBER_LIMITS
+    token = _WEB_SEARCH_TIER.set(selected)
+    try:
+        yield
+    finally:
+        _WEB_SEARCH_TIER.reset(token)
+
 _ALLOWED_PROVIDERS = frozenset({"off", "mock", "firecrawl", "daum", "tinyfish"})
 _ALLOWED_FIRECRAWL_PATHS = frozenset({"/v2/search", "/v2/scrape"})
 _ALLOWED_DAUM_SORTS = frozenset({"accuracy", "recency"})
@@ -145,16 +162,16 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
-def _bounded_text(value: Any, limit: int) -> str:
+def _bounded_text(value: Any, limit: int | None) -> str:
     if not isinstance(value, str):
         return ""
     text = re.sub(r"\s+", " ", value).strip()
-    if len(text) <= limit:
+    if limit is None or len(text) <= limit:
         return text
     return text[:limit].rstrip() + "…"
 
 
-def _daum_text(value: Any, limit: int) -> str:
+def _daum_text(value: Any, limit: int | None) -> str:
     if not isinstance(value, str):
         return ""
     without_tags = re.sub(r"<[^>]*>", " ", value)
@@ -277,9 +294,20 @@ def _query(value: str) -> str:
     return query
 
 
-def _limit(value: int) -> int:
-    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= MAX_RESULTS:
-        raise ValueError(f"limit must be between 1 and {MAX_RESULTS}")
+def _limit(value: int | None, *, provider_max: int | None = None) -> int | None:
+    # The authenticated Chat route binds the administrator row. All other
+    # paths retain their former member ceiling, including direct provider calls.
+    maximum = _WEB_SEARCH_TIER.get().web_search_results
+    if value is None and maximum is None:
+        return provider_max  # Daum documents 50 hits per page; other providers choose.
+    if (
+        isinstance(value, bool) or not isinstance(value, int) or value < 1
+        or (maximum is not None and value > maximum)
+        or (provider_max is not None and value > provider_max)
+    ):
+        if maximum is not None:
+            raise ValueError(f"limit must be between 1 and {maximum}")
+        raise ValueError("limit must be positive and within the provider bound")
     return value
 
 
@@ -296,7 +324,7 @@ def _evidence(*, title: Any, url: Any, snippet: Any, provider: str, source_type:
         url=safe_url,
         snippet=_bounded_text(
             snippet,
-            MAX_FETCHED_PAGE_CHARS if source_type == "fetch" else MAX_SNIPPET_CHARS,
+            MAX_FETCHED_PAGE_CHARS if source_type == "fetch" else _WEB_SEARCH_TIER.get().evidence_snippet_chars,
         ),
         retrieved_at=_now(),
         provider=provider,
@@ -319,6 +347,8 @@ class MockWebProvider:
     async def search(self, query: str, limit: int = 5) -> list[Evidence]:
         safe_query = _query(query)
         count = _limit(limit)
+        if count is None:
+            count = MAX_RESULTS  # Mock data only; no real provider request.
         return [
             Evidence(
                 id=f"mock-search-{index}",
@@ -410,7 +440,10 @@ class FirecrawlWebProvider:
     async def search(self, query: str, limit: int = 5) -> list[Evidence]:
         safe_query = _query(query)
         safe_limit = _limit(limit)
-        data = await self._post("/v2/search", {"query": safe_query, "limit": safe_limit, "sources": ["web"]})
+        body = {"query": safe_query, "sources": ["web"]}
+        if safe_limit is not None:
+            body["limit"] = safe_limit
+        data = await self._post("/v2/search", body)
         payload = data.get("data")
         if isinstance(payload, dict):
             items = payload.get("web", [])
@@ -533,7 +566,7 @@ class DaumWebProvider:
 
     async def search_with_sort(self, query: str, limit: int = 5, *, sort: str = "accuracy") -> list[Evidence]:
         safe_query = _query(query)
-        safe_limit = _limit(limit)
+        safe_limit = _limit(limit, provider_max=_DAUM_API_PAGE_MAX)
         safe_sort = sort.strip().lower() if isinstance(sort, str) else ""
         if safe_sort not in _ALLOWED_DAUM_SORTS:
             raise ValueError("sort must be accuracy or recency")
@@ -554,7 +587,7 @@ class DaumWebProvider:
                     id=f"ev-{uuid.uuid4().hex[:12]}",
                     title=_daum_text(item.get("title"), MAX_TITLE_CHARS) or safe_url,
                     url=safe_url,
-                    snippet=_daum_text(item.get("contents"), MAX_SNIPPET_CHARS),
+                    snippet=_daum_text(item.get("contents"), _WEB_SEARCH_TIER.get().evidence_snippet_chars),
                     retrieved_at=_now(),
                     provider="daum",
                     source_type="search",
