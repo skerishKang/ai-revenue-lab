@@ -132,9 +132,10 @@ class _CommandAttachment:
 class CommandAttachments:
     """Keep one job per admitted request ID in this helper process."""
 
-    def __init__(self):
+    def __init__(self, admission=None):
         self.lock = threading.Lock()
         self.jobs = {}
+        self.admission = admission
 
     def serve(self, connection, request, control, *, secret, guard, run, command_lock, encode, heartbeat):
         action, scope, receipt = _check_control(control, request, secret)
@@ -143,17 +144,25 @@ class CommandAttachments:
             if job is None:
                 if action not in ("start", "stop") or not guard.accept(request.request_id):
                     raise _refused()
+                if self.admission is not None:
+                    record = self.admission.admit(request)
+                    if record["state"] != "accepted":
+                        raise _refused("the command was already admitted")
                 job = _CommandAttachment(request, scope, encode)
                 self.jobs[request.request_id] = job
                 if action == "stop":
                     job.request_stop()
+                    if self.admission is not None:
+                        self.admission.finish(request, status="cancelled", exit_code=None)
                 else:
-                    worker = threading.Thread(target=self._run, args=(job, request, run, command_lock),
+                    worker = threading.Thread(target=self._run, args=(job, request, run),
                                               name="user-command", daemon=True)
                     try:
                         worker.start()
                     except RuntimeError:
                         self._finish_failed(job)
+                        if self.admission is not None:
+                            self.admission.finish(request, status="error", exit_code=None)
             if job.identity != (request.nonce, scope):
                 raise _refused()
         if action == "ack":
@@ -169,13 +178,23 @@ class CommandAttachments:
         job.send({"request_id": job.request_id, "status": "error", "exit_code": None,
                   "error_code": USER_HELPER_REFUSED})
 
-    def _run(self, job, request, run, command_lock):
+    def _run(self, job, request, run):
         try:
-            with command_lock:
-                if job.begin():
-                    run(None, request, attachment=job)
+            if self.admission is not None and not self.admission.fence_start(request):
+                self._finish_failed(job)
+                return
+            if job.begin():
+                started = (lambda: self.admission.record_started(request)) if self.admission is not None else None
+                run(None, request, attachment=job, on_started=started)
+            if self.admission is not None:
+                with job.changed:
+                    final = job.final
+                if final is not None:
+                    self.admission.finish(request, status=final["status"], exit_code=final.get("exit_code"))
         except Exception:
             self._finish_failed(job)
+            if self.admission is not None:
+                self.admission.finish(request, status="error", exit_code=None)
 
     def accept_legacy(self, request_id, guard):
         with self.lock:
