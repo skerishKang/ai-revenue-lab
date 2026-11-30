@@ -17,7 +17,7 @@ from starlette.responses import JSONResponse
 
 from padiem_control_plane.contracts import ControlPlaneContractError
 from padiem_control_plane.model_assignment_policy import (
-    MAX_CHANGES, RECEIPT_TTL, _pack, _unpack,
+    RECEIPT_TTL, _pack, _unpack,
 )
 from padiem_control_plane.model_tier_routes import (
     ROUTE_PRODUCTS, TierRouteChange, TierRouteSnapshot,
@@ -204,7 +204,7 @@ async def central_model_route_rollback_preview(request: Request) -> JSONResponse
         if target >= current.revision or previous is None:
             return _error(422, "model_route_rollback_target_unavailable")
         changes = _route_rollback_changes(current, previous)
-        if not 1 <= len(changes) <= MAX_CHANGES:
+        if not changes:
             return _error(422, "model_route_rollback_batch_unavailable")
         grant.authorize("rollback", WORKSPACE, {c.product for c in changes}, now)
         payload = {
@@ -274,7 +274,7 @@ async def central_model_route_apply(request: Request) -> JSONResponse:
                 or _NONCE.fullmatch(data["nonce"]) is None):
             return _error(422, "model_route_invalid_receipt")
         raw = data["changes"]
-        if not isinstance(raw, list) or not 1 <= len(raw) <= MAX_CHANGES:
+        if not isinstance(raw, list) or not raw:
             return _error(422, "model_route_invalid_receipt")
         changes = []
         for item in raw:
