@@ -8,8 +8,11 @@ import logging
 import re
 import time
 
+from padiem_ai_core.pc_file_receipts import MCP_FILE_RECEIPT_TOOLS
+
 from .chat_pc_errors import ChatPCDriveError
 from .mcp_device_selection import McpDeviceRefusal, device_id6, resolve_target_device
+from .mcp_file_receipts import keyed_file_intent, replay_file_receipt
 from .mcp_gateway_store import mcp_audit_arguments, mcp_request_digest
 from .mcp_gateway_shell import PC_SHELL_TOOL_NAMES, _exception_name
 from .same_origin_guard import expected_browser_origin
@@ -116,11 +119,13 @@ async def dispatch_mcp_tool(request, principal, tool_name, arguments, *, approva
     identity = {"user_id": principal["owner_id"], "device_id": principal["device_id"],
                 "token_id": principal["token_id"]}
     shell_tool = tool_name in PC_SHELL_TOOL_NAMES
+    file_lookup = (tool_name in MCP_FILE_RECEIPT_TOOLS and isinstance(arguments, Mapping)
+                   and set(arguments) - {"device"} == {"job_id"})
     # PC shell is predelegated by the selected PC, token binding and the one
     # deployment switch. Ignore approval metadata for this family entirely.
     audit = {"identity": identity, "tool_name": tool_name,
              "arguments": mcp_audit_arguments(tool_name, arguments),
-             "approval_id": None if shell_tool else approval_id}
+             "approval_id": None if shell_tool or file_lookup else approval_id}
     try:
         await store.audit(**audit, status="requested",
                           command_bytes=_command_bytes(tool_name, arguments))
@@ -133,6 +138,15 @@ async def dispatch_mcp_tool(request, principal, tool_name, arguments, *, approva
                    "answer": device_refusal.message}
         await _record_outcome(request, store, audit, outcome)
         return outcome
+    if tool_name in MCP_FILE_RECEIPT_TOOLS:
+        try:
+            intent = keyed_file_intent(identity, tool_name, arguments)
+        except (TypeError, ValueError):
+            intent = None
+        replay = await replay_file_receipt(request, identity=identity, tool_name=tool_name, intent=intent)
+        if replay is not None:
+            await _record_outcome(request, store, audit, replay)
+            return replay
     approval = None
     browser = tool_name in {"pc_browser_open", "pc_browser_read", "pc_browser_screenshot", "pc_browser_act"}
     if browser and approval_id is not None:
@@ -144,8 +158,8 @@ async def dispatch_mcp_tool(request, principal, tool_name, arguments, *, approva
         # Browser use is predelegated; sensitive actions ask in ordinary chat.
         # Never reinterpret an old approval button receipt as browser consent.
         pass
-    elif shell_tool:
-        # No per-command approval receipt is part of the MCP shell contract.
+    elif shell_tool or file_lookup:
+        # These calls do not consume an execution approval.
         pass
     elif approval_id is not None:
         try:
@@ -211,6 +225,9 @@ async def dispatch_mcp_tool(request, principal, tool_name, arguments, *, approva
             # the one-use delivery store, and an uncertain input is not retried.
             outcome = {"status": "unavailable", "code": "pc_session_input_uncertain",
                        "answer": "입력 결과를 확인하지 못했습니다. 출력을 읽어 상태를 확인해 주세요."}
+        elif file_lookup:
+            outcome = {"status": "unavailable", "code": "pc_job_status_unavailable",
+                       "answer": "PC 작업 상태를 확인하지 못했습니다."}
         elif browser or (tool_name == "pc_shell_read" and outcome.get("confirmation_kind") == "conversation"):
             outcome = {**outcome, "confirmation_kind": "conversation",
                        "confirmation_instructions": "PADIEM의 해당 대화에서 질문에 답해 주세요. 답변은 새 요청으로 처리됩니다."}
@@ -255,9 +272,9 @@ async def _record_outcome(request, store, audit, outcome):
         # mark the missing final audit explicitly, and never retry the action.
         outcome["audit_status"] = "unavailable"
         if isinstance(job_receipt, str) and isinstance(outcome.get("run_id"), str):
-            # A repeated keyed shell could already be running on the PC.
-            # Keep its durable acceptance and recover the audit on retry.
-            if audit["tool_name"] in {"pc_shell", "pc_shell_start"} and "retry_key" in audit["arguments"]:
+            # Keep the durable keyed job and recover its audit on retry.
+            if (audit["tool_name"] in MCP_FILE_RECEIPT_TOOLS | _SHELL_TOOL_NAMES
+                    and "retry_key" in audit["arguments"]):
                 answer = "작업 기록을 저장하지 못했습니다. 같은 retry_key로 다시 요청해 작업 ID를 확인하세요."
             else:
                 history = getattr(request.app.state, "history_store", None)
@@ -270,6 +287,6 @@ async def _record_outcome(request, store, audit, outcome):
                         pass
                 answer = "작업 기록을 저장하지 못해 PC 작업 중지를 요청했습니다."
             outcome.update({"status": "unavailable", "code": "mcp_audit_final_failed", "answer": answer})
-            for key in ("job_id", "output", "output_ref", "next_offset"):
+            for key in ("job_id", "resume", "output", "output_ref", "next_offset"):
                 outcome.pop(key, None)
     _log_operation(audit, outcome["status"], outcome=outcome)

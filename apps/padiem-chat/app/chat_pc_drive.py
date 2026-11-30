@@ -868,6 +868,12 @@ async def _check_mesh_grant(
     owner_subject_id = scope.get("owner_subject_id") if isinstance(scope, dict) else None
     map_ref = (owner_subject_id if isinstance(owner_subject_id, str) and owner_subject_id
                else account_ref)
+    # The verified owner's active, unpaused pairing is a grant for that exact
+    # device; legacy deployment-map grants remain available as fallback.
+    if device_id is not None and owner_ref and await _owner_links_active(
+        request, owner_ref, device_id, require_owner_row=True,
+    ):
+        return True
     target = None
     try:
         target = mesh_source.command_target(account_ref=map_ref, device_id=device_id)
@@ -913,8 +919,16 @@ async def _check_mesh_grant(
     return True
 
 
-async def _owner_links_active(request: Request, owner_ref: str, device_id: str) -> bool:
-    """Whether the request's device is one active link of this owner."""
+async def _owner_links_active(
+    request: Request, owner_ref: str, device_id: str, *,
+    require_owner_row: bool = False,
+) -> bool:
+    """Whether one active link belongs to this owner and exact device.
+
+    Newly paired execution requires the row's explicit canonical owner, not
+    only a store method's owner filter; older map-granted fixtures remain
+    compatible with the historical lookup.
+    """
     pairing = getattr(request.app.state, "pc_device_pairing_store", None)
     if not callable(getattr(pairing, "links_for_owner", None)):
         return False
@@ -923,9 +937,41 @@ async def _owner_links_active(request: Request, owner_ref: str, device_id: str) 
     except Exception:
         return False
     for link in links if isinstance(links, list) else []:
-        if isinstance(link, dict) and link.get("mesh_node_id") == device_id                 and link.get("state") == "active":
+        if (
+            isinstance(link, dict)
+            and link.get("mesh_node_id") == device_id
+            and link.get("state") == "active"
+            and (not require_owner_row or link.get("user_id") == owner_ref)
+        ):
             return True
     return False
+
+
+async def pc_execution_readiness(
+    request: Request, session: Any, *, owner_ref: str,
+    device_id: str, context: Any, grant_check: Any = None,
+) -> tuple[bool, str]:
+    """One execution verdict shared by MCP dispatch and the device listing.
+
+    This is an observation when listing; dispatch always rechecks before work.
+    """
+    if getattr(context, "selection_offline", False):
+        return False, "device_offline"
+    # The explicit MCP execution pin outranks the saved Chat screen choice.
+    # selected_confirmed already reflects the server's mapping verdict; the
+    # exact execution_device_id comparison below still binds this call's PC.
+    if not context.selected_confirmed:
+        return False, "selected_device_unconfirmed"
+    if not context.tool_available or context.execution_device_id != device_id:
+        return False, "pc_not_verified"
+    denied: list[str] = []
+    check = grant_check if grant_check is not None else _check_mesh_grant
+    if not await check(
+        request, session, device_id=device_id, owner_ref=owner_ref,
+        denied_reason=denied,
+    ):
+        return False, denied[0] if denied else "mesh_grant_denied"
+    return True, "ready"
 
 
 async def chat_pc_tools_available(request: Request, *, uid: str | None) -> bool:

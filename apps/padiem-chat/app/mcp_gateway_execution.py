@@ -28,6 +28,8 @@ from .claw_pc_read_command import PC_READ_OFFSET_MAX as _PC_READ_OFFSET_MAX
 from .pc_delegation_routes import load_pc_delegation
 from .pc_work_context import resolve_pc_work_context
 from .mcp_gateway_store import PC_ENGINE_JOB_TOOLS
+from .mcp_file_receipts import keyed_file_intent
+from padiem_ai_core.pc_file_receipts import MCP_FILE_RECEIPT_TOOLS
 from padiem_ai_core.pc_tool_limits import MEMBER_LIMITS
 from padiem_ai_core.pc_walk_arguments import valid_list_page, valid_search_page
 
@@ -82,6 +84,7 @@ def _connector_record_args(browser_context, *, token_id: str) -> dict:
 # attributes, so a caller may still patch them by name.
 _PC_LANE_NAMES = frozenset({
     "ChatPCDriveError", "_resolve_chat_owner", "_check_mesh_grant",
+    "pc_execution_readiness",
     "_tool_arguments_for_plan", "_new_lane_run_id", "_append_lane_notice",
     "chat_pc_plan_for_tool",
 })
@@ -262,7 +265,7 @@ def _registered_folders_answer(roots: list[dict]) -> dict:
     return {"status": "completed", "folders": roots,
             "output": {"ok": True, "folders": roots, "entry_count": len(roots)},
             "answer": "이 PC에 등록된 폴더입니다: " + names +
-                      ". path에는 표시 이름으로 시작하는 상대 경로를 넣으세요."}
+                      ". 승인된 폴더 안의 Windows 절대 경로도 그대로 넣을 수 있습니다."}
 
 
 def _outside_registered_roots_answer(roots: list[dict]) -> dict:
@@ -310,12 +313,12 @@ _TOOLS = {
     # The optional mode travels with the rest of the arguments into the request
     # digest, so an overwrite approval can never run an append and the other
     # way around. Absent mode is the only behavior this tool ever had.
-    "pc_write": ("files_write", "claw.pc.write_file", {"path", "content", "mode"}),
+    "pc_write": ("files_write", "claw.pc.write_file", {"path", "content", "mode", "job_id"}),
     # #7065: the same write lane, with the part of the file named instead of the
     # whole new content. pc_write's approval, backup, scope check and account
     # line all apply unchanged.
     "pc_edit": ("files_write", "claw.pc.edit_file", {
-        "path", "old_text", "new_text", "replace_all"}),
+        "path", "old_text", "new_text", "replace_all", "job_id"}),
     # One folder. The same write lane, approval and scope check; there is no
     # original to back up, so the command's backup leg answers none.
     "pc_mkdir": ("files_write", "claw.pc.mkdir", {"path"}),
@@ -388,6 +391,8 @@ async def _mcp_pc_tool_intake(
     shell = tool_name in PC_SHELL_TOOL_NAMES
     raw_arguments = dict(arguments) if shell else None
     original_arguments = dict(arguments)
+    file_intent = keyed_file_intent({"user_id": uid, "token_id": token_id, "device_id": device_id},
+                                    tool_name, original_arguments)
     # `device` was resolved to principal.device_id in dispatch before the first
     # audit write. Here it only has to leave the wire arguments: the plan, the
     # shell command and the browser call all take their PC from the principal.
@@ -421,6 +426,8 @@ async def _mcp_pc_tool_intake(
         browser = scope == "browser"
         arguments = dict(arguments)
         arguments.pop("device", None)
+        if file_intent is not None:
+            arguments.pop("retry_key")
         if (tool_name in _SEARCH_TOOLS
                 and "path" not in arguments and "job_id" not in arguments):
             # No folder named means every approved folder, which is what the
@@ -445,7 +452,7 @@ async def _mcp_pc_tool_intake(
                 {"path", "page", "page_count"}, {"path", "sheet", "range"}):
             # Every accepted selector shape has strict types and bounds below.
             pass
-        elif (set(checked) not in (keys - {"job_id"}, keys - {"replace_all"},
+        elif (set(checked) not in (keys - {"job_id"}, keys - {"job_id", "replace_all"},
                                      keys - {"job_id", "mode"},
                                      keys - {"offset"}, keys - {"length"},
                                      keys - {"offset", "length"},
@@ -588,6 +595,7 @@ async def _mcp_pc_tool_intake(
         "device_chosen": device_chosen,
         "shell_enabled": shell_enabled,
         "shell_user_enabled": shell_user_enabled,
+        "file_intent": file_intent,
     }
 
 
@@ -602,8 +610,12 @@ async def _mcp_pc_tool_response(
     """
     receipt = result.get("job_id")
     result.pop("_job_receipt", None)
+    valid_receipt = isinstance(receipt, str) and _JOB_RECEIPT_ID.fullmatch(receipt) is not None
+    if tool_name in MCP_FILE_RECEIPT_TOOLS and result["status"] == "queued" and not valid_receipt:
+        return {"status": "unavailable", "code": "pc_job_status_unavailable",
+                "answer": "이 요청의 PC 작업 ID를 확인하지 못했습니다."}
     if (tool_name in PC_ENGINE_JOB_TOOLS and result["status"] in {"running", "queued"}
-            and isinstance(receipt, str) and _JOB_RECEIPT_ID.fullmatch(receipt)):
+            and valid_receipt):
         if tool_name not in _PC_FILE_JOB_TOOLS:
             # A new receipt must name the dispatch created by this very run.
             # A job id in an answer on its own cannot grant the token access.
@@ -614,7 +626,7 @@ async def _mcp_pc_tool_response(
                 return {"status": "unavailable", "code": "pc_job_not_owned",
                         "answer": "이 요청의 PC 작업 ID를 확인하지 못했습니다."}
         result["_job_receipt"] = receipt
-        if tool_name in _PC_FILE_JOB_TOOLS | _SEARCH_TOOLS:
+        if tool_name in MCP_FILE_RECEIPT_TOOLS:
             result["resume"] = {"tool": tool_name, "argument": "job_id", "job_id": receipt}
     if browser:
         result["conversation_id"] = conversation_id
@@ -716,6 +728,7 @@ async def execute_mcp_pc_tool(request, principal, tool_name, arguments, *, appro
     ChatPCDriveError = _pc("ChatPCDriveError")
     _resolve_chat_owner = _pc("_resolve_chat_owner")
     _check_mesh_grant = _pc("_check_mesh_grant")
+    pc_execution_readiness = _pc("pc_execution_readiness")
     _tool_arguments_for_plan = _pc("_tool_arguments_for_plan")
     _new_lane_run_id = _pc("_new_lane_run_id")
     _append_lane_notice = _pc("_append_lane_notice")
@@ -786,13 +799,13 @@ async def execute_mcp_pc_tool(request, principal, tool_name, arguments, *, appro
             return {"status": "unavailable",
                     "code": "device_offline" if device_chosen else "pc_offline",
                     "answer": "선택한 PC가 꺼져 있음"}
-        denial: list[str] = []
-        if (not context.selected_confirmed or not context.tool_available
-                or context.execution_device_id != device_id
-                or not await _check_mesh_grant(request, session, device_id=device_id,
-                                               owner_ref=uid, denied_reason=denial)):
+        ready, reason = await pc_execution_readiness(
+            request, session, owner_ref=uid, device_id=device_id,
+            context=context, grant_check=_check_mesh_grant,
+        )
+        if not ready:
             raise ChatPCDriveError("chat_pc_target_unavailable", "이 토큰의 PC에 접근할 수 없습니다.", 403,
-                                   cause=denial[0] if denial else None)
+                                   cause=reason)
         run_id, conversation_id = await _stage_mcp_shell_run(
             store, uid=uid, workspace_id=workspace_id, token_id=token_id,
             tool_name=tool_name, retry_key=arguments.get("retry_key"), new_run_id=_new_lane_run_id,
@@ -823,16 +836,16 @@ async def execute_mcp_pc_tool(request, principal, tool_name, arguments, *, appro
     context = await resolve_pc_work_context(request, owner_id=uid, workspace_id=workspace_id,
         session_id=session.session_id, selected_device_id=device_id,
         execution_device_id=device_id)
-    denial: list[str] = []
     if device_chosen and context.selection_offline:
         return {"status": "unavailable", "code": "device_offline",
                 "answer": "선택한 PC가 꺼져 있음"}
-    if (not context.selected_confirmed or not context.tool_available
-            or context.execution_device_id != device_id
-            or not await _check_mesh_grant(request, session, device_id=device_id,
-                                           owner_ref=uid, denied_reason=denial)):
+    ready, reason = await pc_execution_readiness(
+        request, session, owner_ref=uid, device_id=device_id,
+        context=context, grant_check=_check_mesh_grant,
+    )
+    if not ready:
         raise ChatPCDriveError("chat_pc_target_unavailable", "이 토큰의 PC에 접근할 수 없습니다.", 403,
-                               cause=denial[0] if denial else None)
+                               cause=reason)
     if not isinstance(bridge, B62EngineOrchestrationBridge) or not bridge.ready:
         raise ChatPCDriveError("chat_pc_files_unavailable", "PC 파일 도구를 현재 사용할 수 없습니다.")
     # A caller that has never seen this PC's folders cannot name a relative
@@ -890,14 +903,16 @@ async def execute_mcp_pc_tool(request, principal, tool_name, arguments, *, appro
         if tool_name != "pc_browser_open" and browser_context is None:
             return {"status": "confirmation_required", "answer": "먼저 어느 웹페이지를 열까요? 주소를 알려 주세요.",
                     "confirmation_kind": "conversation", "browser_context_available": False}
-    run_id = _new_lane_run_id()
+    file_intent = bundle["file_intent"]
+    run_id = file_intent[0] if file_intent is not None else _new_lane_run_id()
     # This history label is explicitly an external-tool event; it is never
     # submitted as user intent to the first-stage harness.
     label = "외부 AI 도구 요청: " + tool_name
     conversation_id = await store.record_chat_pc_drive_run(user_id=uid, run_id=run_id,
         workspace_id=workspace_id, user_text=label,
         action="pc_browser_query" if browser else "pc_files_query", title_prefix="외부 AI PC 작업: ",
-        **_connector_record_args(browser_context, token_id=token_id))
+        **_connector_record_args(browser_context, token_id=token_id),
+        **({"retain_shell_receipt": True} if file_intent is not None else {}))
     # #7065: pc_edit is the one tool whose plan is narrower than its scope, so
     # the plan is chosen by the tool that was asked for. Every other tool keeps
     # the scope's plan exactly as before (files_write still stages the three
@@ -934,6 +949,10 @@ async def execute_mcp_pc_tool(request, principal, tool_name, arguments, *, appro
         wire_arguments = _pc_read_chunk_wire_arguments(arguments)
     gateway = {"version": 1, "source": "mcp", "token_id": token_id,
         "request_id": "mcp_" + uuid.uuid4().hex, "tool_id": tool_id, "arguments": wire_arguments}
+    if tool_name in MCP_FILE_RECEIPT_TOOLS:
+        gateway["file_receipt"] = True
+        if file_intent is not None:
+            gateway["file_retry_fingerprint"] = file_intent[1]
     if browser_context is not None:
         gateway["browser_context"] = {"url": browser_context["url"]}
     from .member_grade_access import verified_pc_tool_limits
@@ -978,11 +997,10 @@ async def execute_mcp_pc_tool(request, principal, tool_name, arguments, *, appro
         tool_name=tool_name, store=store, principal=principal,
         uid=uid, device_id=device_id, run_id=run_id,
     )
-    # The normal PC run already stores signed observations. Add a normal
-    # dialogue notice, preserving unsuccessful postcondition evidence.
-    # A running answer is not a terminal notice: the run is still working on the
-    # PC and the continuation reads it through the same tool.
-    if result["status"] not in {"running", "queued"}:
+    # Only terminal outcomes settle the run. A keyed approval retry will reuse it.
+    if result["status"] not in {"running", "queued"} and not (
+        file_intent is not None and result["status"] == "confirmation_required"
+    ):
         await _append_lane_notice(request, store, uid=uid, run_id=run_id,
             content=str(result.get("answer", "")),
             status="completed" if result["status"] in {"completed", "confirmation_required"} else "failed")
@@ -995,6 +1013,8 @@ _RESUME_TOOL_IDENTITY = {
     "list_files": ("files_list", "claw.pc.list_files"),
     "read_file": ("files", "claw.pc.read_file"),
     "read_file_chunk": ("files_chunk", "claw.pc.read_file_chunk"),
+    "write_file": ("files_write", "claw.pc.write_file"),
+    "edit_file": ("files_edit", "claw.pc.edit_file"),
 }
 
 
@@ -1008,8 +1028,8 @@ def resume_tool_identity(tool_request_ref):
     """
     if not isinstance(tool_request_ref, str):
         return None
-    parts = tool_request_ref.split(":")
-    if len(parts) < 2:
+    parts = tool_request_ref.rsplit(":", 2)
+    if len(parts) != 3:
         return None
     return _RESUME_TOOL_IDENTITY.get(parts[1])
 
@@ -1051,8 +1071,8 @@ async def _resume_pc_files(
     try:
         source_reader = getattr(mcp_store, "job_receipt_tool", None)
         if callable(source_reader):
-            tool_name = await source_reader(identity=receipt_identity, job_id=job_id)
-            owned = tool_name in {"pc_list", "pc_search", "pc_read", "pc_file_info", "pc_search_contents"}
+            source_tool = await source_reader(identity=receipt_identity, job_id=job_id)
+            owned = source_tool == tool_name and source_tool in MCP_FILE_RECEIPT_TOOLS | {"pc_file_info"}
         else:
             owned = await owns(identity=receipt_identity, job_id=job_id)
     except Exception:
@@ -1071,11 +1091,15 @@ async def _resume_pc_files(
     identity = resume_tool_identity(row.get("tool_request_ref"))
     if identity is not None:
         scope, tool_id = identity
-    if tool_id == "claw.pc.read_file_chunk" or (tool_name == "pc_read" and row["kind"] == "command"
-                                                and identity is None):
-        return await execute_pc_shell_read(
+    if tool_name in {"pc_write", "pc_edit"} or tool_id == "claw.pc.read_file_chunk" or (
+        tool_name == "pc_read" and row["kind"] == "command" and identity is None
+    ):
+        result = await execute_pc_shell_read(
             request, identity=receipt_identity, subject_id=subject_id, arguments={"job_id": job_id},
         )
+        if result.get("status") in {"queued", "running"}:
+            result["resume"] = {"tool": tool_name, "argument": "job_id", "job_id": job_id}
+        return result
     run_reader = getattr(store, "get_claw_run", None)
     try:
         run = await run_reader(uid, run_id) if callable(run_reader) else None
@@ -1095,6 +1119,8 @@ async def _resume_pc_files(
     gateway = {"version": 1, "source": "mcp", "token_id": token_id,
         "request_id": "mcp_" + uuid.uuid4().hex, "tool_id": tool_id,
         "arguments": {"job_id": job_id}}
+    if tool_name in MCP_FILE_RECEIPT_TOOLS:
+        gateway["file_receipt"] = True
     operation = row.get("job_operation")
     query = operation.get("search_query") if isinstance(operation, dict) else None
     if isinstance(query, str) and query and tool_id in {
@@ -1135,6 +1161,12 @@ async def _resume_pc_files(
         "completed", "running", "queued", "failed", "unavailable",
     }:
         return unavailable
-    if result["status"] in {"running", "queued"} and result.get("job_id") == job_id:
+    receipt = result.get("job_id")
+    if result["status"] in {"queued", "running"} and isinstance(receipt, str) and _JOB_RECEIPT_ID.fullmatch(receipt):
+        if receipt != job_id:
+            return await _mcp_pc_tool_response(
+                result, browser=False, conversation_id=conversation_id, tool_name=tool_name,
+                store=store, principal=None, uid=uid, device_id=device_id, run_id=run_id,
+            )
         result["resume"] = {"tool": tool_name, "argument": "job_id", "job_id": job_id}
     return result

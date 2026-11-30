@@ -288,8 +288,12 @@ EXPECTED_RUNTIME_ROOT_IMPORTS = {
 # Python also permits importing an owning submodule by name from the package.
 # Track those consumers separately from the symbols in the public root API.
 EXPECTED_ROOT_SUBMODULE_IMPORTS = {
+    ("apps/padiem-chat/tests/test_9099_document_tier_limits.py", "pc_tool_limits"),
+    ("apps/padiem-chat/tests/test_9099_document_tier_limits.py", "tier_limits"),
     ("packages/padiem-ai-core/tests/test_tier_limits.py", "pc_tool_limits"),
     ("packages/padiem-ai-core/tests/test_tier_limits.py", "tier_limits"),
+    ("apps/padiem-chat/tests/test_9099_util_quote_and_export_limits.py", "pc_tool_limits"),
+    ("apps/padiem-chat/tests/test_9099_util_quote_and_export_limits.py", "tier_limits"),
 }
 
 

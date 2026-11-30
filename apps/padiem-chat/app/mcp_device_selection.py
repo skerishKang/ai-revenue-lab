@@ -172,10 +172,47 @@ async def list_owner_devices(request: Any, *, owner_id: str, principal: Any) -> 
     targets = [{"device_id": item["device_id"]} for item in devices]
     allowed = _allowed_device_ids(principal, targets) or set()
     token_device = principal.get("device_id") if isinstance(principal, dict) else None
-    return [{
-        "name": item["name"],
-        "id6": item["id6"],
-        "online": item["online"],
-        "default": item["device_id"] == token_device,
-        "in_scope": item["device_id"] in allowed,
-    } for item in devices]
+    from .chat_pc_drive import _resolve_chat_owner, pc_execution_readiness
+    from .pc_work_context import resolve_pc_work_context
+
+    session = None
+    workspace = None
+    try:
+        session, _subject, workspace = await _resolve_chat_owner(request, owner_id)
+    except Exception:
+        pass
+
+    results = []
+    for item in devices:
+        in_scope = item["device_id"] in allowed
+        reason = "ready"
+        if not in_scope:
+            reason = "device_not_in_token_scope"
+        elif not item["online"]:
+            reason = "device_offline"
+        elif session is None:
+            reason = "owner_unverified"
+        else:
+            try:
+                context = await resolve_pc_work_context(
+                    request, owner_id=owner_id, workspace_id=workspace,
+                    session_id=session.session_id,
+                    selected_device_id=item["device_id"],
+                    execution_device_id=item["device_id"],
+                )
+                _ready, reason = await pc_execution_readiness(
+                    request, session, owner_ref=owner_id,
+                    device_id=item["device_id"], context=context,
+                )
+            except Exception:
+                reason = "pc_not_verified"
+        results.append({
+            "name": item["name"],
+            "id6": item["id6"],
+            "online": item["online"],
+            "default": item["device_id"] == token_device,
+            "in_scope": in_scope,
+            "ready": reason == "ready",
+            "reason": reason,
+        })
+    return results

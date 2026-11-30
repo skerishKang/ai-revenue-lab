@@ -34,6 +34,9 @@ from .mcp_gateway_session import (
 )
 from .mcp_oauth_metadata import authorization_challenge
 from .same_origin_guard import expected_browser_origin
+from padiem_ai_core.pc_file_receipts import (
+    FILE_RETRY_KEY_PATTERN, MCP_FILE_RECEIPT_TOOLS, valid_file_retry_key,
+)
 
 
 MCP_GATEWAY_PATH = "/api/mcp"
@@ -60,6 +63,22 @@ _INSTRUCTIONS = (
 
 
 def _tool(name, title, description, properties, *, mutates=False, required=None):
+    choices = {}
+    if name in MCP_FILE_RECEIPT_TOOLS:
+        if required:
+            choices["anyOf"] = [
+                {"required": list(required), "not": {"required": ["job_id"]}},
+                {"required": ["job_id"], "properties": {
+                    key: False for key in {*properties, "retry_key"} - {"device", "job_id"}
+                }},
+            ]
+        properties = {**properties, "job_id": _JOB_ID, "retry_key": {
+            "type": "string", "minLength": 1, "maxLength": 128,
+            "pattern": "^" + FILE_RETRY_KEY_PATTERN + "$",
+            "description": "새 작업에는 새 키를 쓰고, 같은 작업을 재시도할 때는 같은 키를 쓰세요.",
+        }}
+        required = []
+        description += " 접수 즉시 작업 ID를 돌려줍니다. 받은 job_id를 같은 도구에 넣어 결과를 읽으세요."
     return {
         "name": name,
         "title": title,
@@ -68,6 +87,7 @@ def _tool(name, title, description, properties, *, mutates=False, required=None)
             "type": "object", "properties": properties,
             "required": list(properties if required is None else required),
             "additionalProperties": False,
+            **choices,
         },
         "annotations": {
             "readOnlyHint": not mutates, "destructiveHint": mutates,
@@ -84,10 +104,7 @@ _JOB_ID = {
     "type": "string", "minLength": 36, "maxLength": 36,
     "description": "이전 호출이 돌려준 PC 작업 ID입니다. 이 값을 주면 새 작업을 만들지 않고 그 작업의 상태나 결과를 읽습니다.",
 }
-#: The read-only file tools whose answer may arrive after the first call:
-#: a large folder listing, a file read, or a shallow/recursive name search.
-#: A write still reports its own verification and keeps one answer per call.
-PC_FILES_RESUME_TOOLS = frozenset({"pc_list", "pc_read", "pc_search", "pc_search_contents"})
+PC_FILES_RESUME_TOOLS = MCP_FILE_RECEIPT_TOOLS
 _PC_FILE_JOB_ID = re.compile(r"dsp_[0-9a-f]{32}\Z")
 
 
@@ -173,8 +190,7 @@ def _static_tool_definitions(*, shell_user_mode_enabled: bool = False,
         _tool("pc_devices", "PC 목록", "이 연결(토큰)에서 고를 수 있는 PC 목록을 봅니다. 각 항목은 표시 이름·기기 ID 끝 6자(id6)·온라인 여부·기본 PC 여부를 담습니다.", {}),
         _tool("pc_list", "폴더 목록",
                   "지정 폴더 안의 파일과 폴더를 한 번에 50개씩 봅니다. 각 항목은 이름·종류(파일/폴더)·크기·수정 시각입니다. "
-                  "다음 페이지는 offset으로 이어 봅니다. 첫 응답에서 기다리는 시간이 지나면 작업 ID를 돌려주며, "
-                  "같은 도구에 job_id를 넣어 다시 부르면 결과를 읽습니다. "
+                  "다음 페이지는 offset으로 이어 봅니다. "
                     "depth를 주면 요청 폴더 기준 상대 경로와 깊이를 함께 봅니다. 깊이 2 이상에서는 offset 이어 보기를 "
                     "지원하지 않습니다. 관리자는 has_more가 참이면 같은 path·depth와 next_cursor로 이어 봅니다. "
                     "회원은 3단계·200행까지입니다. 숨김·시스템 폴더와 바로가기(재분석 지점, 심볼릭 링크)는 따라 들어가지 않습니다. "
@@ -196,8 +212,7 @@ def _static_tool_definitions(*, shell_user_mode_enabled: bool = False,
                    "job_id": _JOB_ID, "device": _DEVICE},
                   required=[]),
         _tool("pc_read", "파일 읽기",
-                  "연결 PC의 파일을 읽습니다. 첫 응답에서 기다리는 시간이 지나면 작업 ID를 돌려주며, "
-                  "같은 도구에 job_id를 넣어 다시 부르면 결과를 읽습니다. "
+                  "연결 PC의 파일을 읽습니다. "
                   "offset과 length를 주면 그 파일의 그 바이트 구간만 읽고 전체 크기와 다음 offset을 함께 돌려줍니다"
                   "(한 번에 1,000,000바이트까지). start_line(1부터)과 line_count(최대 1000)로 "
                   "텍스트 줄도 읽습니다(응답 최대 256KiB). "
@@ -219,7 +234,7 @@ def _static_tool_definitions(*, shell_user_mode_enabled: bool = False,
                             "description": "PDF 원래 페이지 번호(1부터). page_count와 함께 줍니다."},
                    "page_count": {"type": "integer", "minimum": 1, "maximum": 10,
                                   "description": "PDF 최대 10쪽. 바이트·줄 범위와 혼합 불가."},
-                   "sheet": {"type": "string", "minLength": 1, "maxLength": 128,
+                   "sheet": {"type": "string", "minLength": 1, "maxLength": 128,  # tier-limit-keep: 1 validate XLSX sheet selector input
                              "description": "XLSX 시트 이름(정확하게 일치)."},
                    "range": {"type": "string", "minLength": 5, "maxLength": 32,
                              "description": "XLSX 직사각형 A1:D30, 최대 2,000셀."},
@@ -341,7 +356,9 @@ def validate_tool_arguments(name, arguments, *, user_mode_enabled: bool | None =
     tool = _TOOLS.get(name) if isinstance(name, str) else None
     if tool is None or not isinstance(arguments, dict):
         return False
-    properties = _list_properties(file_limits) if name == "pc_list" else tool["inputSchema"]["properties"]
+    properties = tool["inputSchema"]["properties"]
+    if name == "pc_list":
+        properties = {**properties, **_list_properties(file_limits)}
     if (not set(tool["inputSchema"]["required"]) <= set(arguments)
             or not set(arguments) <= set(properties)):
         return False
@@ -352,11 +369,14 @@ def validate_tool_arguments(name, arguments, *, user_mode_enabled: bool | None =
         names = set(arguments) - {"device"}
         if names == {"job_id"}:
             job_id = arguments.get("job_id")
-            return isinstance(job_id, str) and _PC_FILE_JOB_ID.fullmatch(job_id) is not None
+            device = arguments.get("device", "")
+            return (isinstance(job_id, str) and _PC_FILE_JOB_ID.fullmatch(job_id) is not None
+                    and isinstance(device, str) and len(device) <= _DEVICE["maxLength"])
+        if "job_id" in names or ("retry_key" in names and not valid_file_retry_key(arguments["retry_key"])):
+            return False
+        names.discard("retry_key")
         if not names:
             return name == "pc_list"
-        if "job_id" in names:
-            return False
         if name == "pc_read":
             if names not in ({"path"}, {"path", "offset", "length"},
                              {"path", "start_line", "line_count"},
@@ -364,6 +384,12 @@ def validate_tool_arguments(name, arguments, *, user_mode_enabled: bool | None =
                 return False
         elif name == "pc_list":
             if "path" not in names or not valid_list_page(arguments, file_limits):
+                return False
+        elif name == "pc_write":
+            if not {"path", "content"} <= names:
+                return False
+        elif name == "pc_edit":
+            if not {"path", "old_text", "new_text"} <= names:
                 return False
         else:
             recursive = name == "pc_search_contents" or arguments.get("recursive") is True

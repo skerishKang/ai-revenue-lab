@@ -127,6 +127,30 @@ def test_missing_source_is_reported_not_empty():
     assert response.json()["error"]["code"] == "b14_model_ops_unconfigured"
 
 
+def test_verified_audit_query_forwards_only_the_cursor():
+    from app.b14_model_ops_source import AUDIT_PATH, HttpsModelOpsSource
+
+    observed = []
+    def receiver(request):
+        observed.append((request.url.path, dict(request.url.params)))
+        return httpx.Response(200, json={"ok": True, "entries": [], "next_cursor": None})
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(receiver))
+    try:
+        source = HttpsModelOpsSource("https://example.invalid", "x" * 32, client=client)
+        endpoint = "/api/admin/model-admin/audit?before=1.2.3&ignored=extra"
+        denied, denied_settings = built_app(admin=GlobalAdmin(False), source=source)
+        assert call(denied, denied_settings, endpoint).status_code == 403
+        assert not observed
+        app, settings = built_app(source=source)
+        result = call(app, settings, endpoint)
+        assert result.status_code == 200
+        assert result.json()["next_cursor"] is None
+        assert observed == [(AUDIT_PATH, {"before": "1.2.3"})]
+    finally:
+        asyncio.run(client.aclose())
+
+
 def test_registry_relay_returns_the_installed_document():
     source = Source(payload={"ok": True, "models": [{"id": "a/b"}],
                              "providers": [], "groups": {}})

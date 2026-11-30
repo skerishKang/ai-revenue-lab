@@ -18,7 +18,6 @@ from typing import Any
 
 from padiem_control_plane.contracts import ControlPlaneContractError
 from padiem_control_plane.model_assignment_policy import (
-    MAX_CHANGES,
     CatalogModel,
     VerifiedModelAdminGrant,
     canonical_product,
@@ -164,7 +163,7 @@ class D1CentralModelRouteStore:
             raise _error("invalid_model_route_revision")
         if not isinstance(nonce, str) or _NONCE.fullmatch(nonce) is None:
             raise _error("model_route_invalid_receipt")
-        if not isinstance(changes, tuple) or not 1 <= len(changes) <= MAX_CHANGES:
+        if not isinstance(changes, tuple) or not changes:
             raise _error("invalid_model_route_batch")
         if any(not isinstance(r, TierRouteChange) for r in changes):
             raise _error("invalid_model_route_change")

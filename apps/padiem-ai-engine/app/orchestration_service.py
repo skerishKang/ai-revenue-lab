@@ -944,6 +944,8 @@ class OrchestrationEngineService:
              ("browser_screenshot", "claw.pc.browser_screenshot"),
              ("browser_act", "claw.pc.browser_act")): "browser",
         }.get(shape)
+        if pc_gateway is not None and shape == (("search_contents", "claw.pc.search_contents"),):
+            ceiling = "files_search_contents"
         if ceiling == "browser" and declared_plan is None:
             # Chat's coarse plan and the Claw P01 wire already select this exact
             # four-tool lane. Admit that scope before the first context/model

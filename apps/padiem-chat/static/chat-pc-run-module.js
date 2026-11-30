@@ -24,6 +24,24 @@
         return true;
       }
 
+      // #9124: a run waiting for its PC shows where it stands in the line and offers to leave it.
+      function showQueueLine(article, runId, queue) {
+        const line = window.PadiemClawQueueLine;
+        const lifecycle = window.PadiemChatLifecycle;
+        if (!line?.valid?.(queue)) {
+          lifecycle?.recordQueueLine?.(article, null);
+          return;
+        }
+        lifecycle?.recordQueueLine?.(article, {
+          label: line.label(queue),
+          cancel: async () => {
+            const stopped = await line.cancel(runId);
+            deps.invalidateClawRunsRead?.();
+            deps.setNote?.(deps.uiT(stopped ? "pc-stop-sent" : "pc-stop-failed"), "status");
+          },
+        });
+      }
+
       async function waitForAcceptedPcRun(article, handle, outboundMessages, signal, product) {
         const { run_id: runId, conversation_id: conversationId } = handle;
         const owner = deps.authState.user;
@@ -60,6 +78,8 @@
           if (!result || result.run_id !== runId || result.conversation_id !== conversationId) return;
           if (deps.authState.user !== owner || deps.conversationState.getConversationId?.(product) !== conversationId
               || !article.isConnected || signal.aborted) return;
+          showQueueLine(article, runId, result.status === "pending" || result.status === "running"
+            ? result.queue : null);
           if (result.status === "pending" || result.status === "running") {
             // A server-observed "running" is a real fact: the Engine reached a PC
             // step for this run. "pending" adds nothing over the preparing chip.
@@ -73,6 +93,13 @@
           }
           if (result.status !== "completed" || typeof result.answer !== "string") {
             window.PadiemChatLifecycle?.setTaskHint?.(article, null);
+            if (result.status === "cancelled") {
+              // The owner took the run out of the line (or stopped it): that is their own
+              // stop, not a failure.
+              deps.showPcRuntimeStatus(article, "run_cancelled");
+              PadiemChatLifecycle.set(article, deps.MESSAGE_LIFECYCLE.CANCELLED);
+              return;
+            }
             if (result.reason === "pc_read_failed") {
               deps.showPcRuntimeStatus(article, "pc_read_failed");
             } else {

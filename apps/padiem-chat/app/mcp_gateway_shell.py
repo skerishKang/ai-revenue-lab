@@ -32,6 +32,7 @@ from padiem_ai_core.pc_shell_selection import (
 from .pc_jobs_cursor import (
     CURSOR_CHARS, decode_recent_jobs_cursor, encode_recent_jobs_cursor, valid_admission_id,
 )
+from .pc_dispatch_wait import SKIPPED_TURN_ENDED, SKIPPED_TURN_ENDED_ANSWER, turn_ended
 from .pc_queue_line import attach_line_fields, pc_line_fields, wait_answer
 
 PC_SHELL_TOOL_NAME = "pc_shell"
@@ -703,6 +704,8 @@ def _status(dispatch: Mapping) -> str:
         return "completed"
     if dispatch.get("termination") == "cancelled":
         return "cancelled"
+    if turn_ended(dispatch):
+        return "skipped"
     return "failed"
 
 
@@ -944,6 +947,8 @@ async def _job_snapshot(request, *, identity, subject_id, job_id, offset, length
               "termination": dispatch.get("termination"), "exit_code": dispatch.get("exit_code"),
               "output": "", "offset": offset, "bytes_returned": 0, "next_offset": offset,
               "committed_bytes": 0, "eof": False, "_job_receipt": job_id}
+    if state == "skipped":
+        return {**result, "code": SKIPPED_TURN_ENDED, "answer": SKIPPED_TURN_ENDED_ANSWER}
     if state in {"queued", "running"}:
         fields = await pc_line_fields(
             getattr(request.app.state, "history_store", None), user_id=identity["user_id"],
@@ -1152,6 +1157,14 @@ async def execute_pc_shell_stop(request, *, identity, job_id):
         count = await cancel(user_id=identity["user_id"], run_id=private["run_id"])
     except Exception:
         count = 0
+    if count and dispatch.get("claimed") is not True:
+        # Still waiting in the line: the stop took it out of the queue, so no PC ever ran it.
+        removed = await _dispatch_row(request, uid=identity["user_id"], dispatch_id=job_id)
+        if (isinstance(removed, dict) and removed.get("state") != "pending"
+                and removed.get("termination") == "cancelled"):
+            return {"status": "stopping", "stop_confirmed": True, "step": "removed_from_line",
+                    "answer": "대기 중이던 작업을 줄에서 뺐습니다. PC에서는 실행되지 않았습니다.",
+                    "job_id": job_id, "_job_receipt": job_id}
     if count:
         return {"status": "stopping", "stop_confirmed": False, "step": "requested",
                 "answer": "PC 작업 중지 요청을 전달했습니다. PC에서 중지가 확인되기 전까지는 계속 실행 중일 수 있습니다.",

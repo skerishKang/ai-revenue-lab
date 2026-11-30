@@ -132,11 +132,10 @@ class _CommandAttachment:
 class CommandAttachments:
     """Keep one job per admitted request ID in this helper process."""
 
-    def __init__(self, admission=None, command_lock=None):
+    def __init__(self, admission=None):
         self.lock = threading.Lock()
         self.jobs = {}
         self.admission = admission
-        self.command_lock = command_lock or threading.Lock()
 
     def serve(self, connection, request, control, *, secret, guard, run, command_lock, encode, heartbeat):
         action, scope, receipt = _check_control(control, request, secret)
@@ -146,13 +145,9 @@ class CommandAttachments:
                 if action not in ("start", "stop") or not guard.accept(request.request_id):
                     raise _refused()
                 if self.admission is not None:
-                    try:
-                        record = self.admission.admit(request)
-                    except (OSError, ValueError):
-                        self.admission = None
-                    else:
-                        if record["state"] != "accepted":
-                            raise _refused("the command was already admitted")
+                    record = self.admission.admit(request)
+                    if record["state"] != "accepted":
+                        raise _refused("the command was already admitted")
                 job = _CommandAttachment(request, scope, encode)
                 self.jobs[request.request_id] = job
                 if action == "stop":
@@ -184,37 +179,22 @@ class CommandAttachments:
                   "error_code": USER_HELPER_REFUSED})
 
     def _run(self, job, request, run):
-        if self.admission is not None:
-            try:
-                admitted = self.admission.fence_start(request)
-            except (OSError, ValueError):
-                self.admission = None
-            else:
-                if not admitted:
-                    self._finish_failed(job)
-                    return
-                admission = self.admission
-                self._run_job(job, request, run, started=lambda: admission.record_started(request))
-                return
-        with self.command_lock:
-            self._run_job(job, request, run, started=None)
-
-    def _run_job(self, job, request, run, *, started):
-        admission = self.admission
-        finished = (lambda status, exit_code: admission.finish(request, status=status, exit_code=exit_code)
-                    if admission is not None else None)
         try:
+            if self.admission is not None and not self.admission.fence_start(request):
+                self._finish_failed(job)
+                return
             if job.begin():
-                run(None, request, attachment=job, on_started=started, on_finished=finished)
-            if admission is not None:
+                started = (lambda: self.admission.record_started(request)) if self.admission is not None else None
+                run(None, request, attachment=job, on_started=started)
+            if self.admission is not None:
                 with job.changed:
                     final = job.final
                 if final is not None:
-                    admission.finish(request, status=final["status"], exit_code=final.get("exit_code"))
+                    self.admission.finish(request, status=final["status"], exit_code=final.get("exit_code"))
         except Exception:
             self._finish_failed(job)
-            if admission is not None:
-                admission.finish(request, status="error", exit_code=None)
+            if self.admission is not None:
+                self.admission.finish(request, status="error", exit_code=None)
 
     def accept_legacy(self, request_id, guard):
         with self.lock:

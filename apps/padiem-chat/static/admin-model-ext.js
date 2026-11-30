@@ -14,7 +14,6 @@
     ".content > .position-panel",
     ".content > details.advanced:not(#extAuditBox)",
   ];
-  const MAX_SLOT = 14;
   const PROVIDER_MESSAGES = {
     authentication_required: "로그인이 필요합니다. 총관리자 계정으로 다시 로그인해 주세요.",
     global_model_admin_forbidden: "대표(owner) 계정만 사용할 수 있습니다.",
@@ -65,7 +64,7 @@
     credential_write: "키 저장",
   };
 
-  const state = { active: "policy", registry: null, probe: null, pendingSlotWrite: null };
+  const state = { active: "policy", registry: null, probe: null, pendingSlotWrite: null, extraSlots: new Set() };
 
   function node(tag, text, className) {
     const el = document.createElement(tag);
@@ -159,15 +158,25 @@
   }
 
   function slotLabel(binding) {
-    const match = /PADIEM_B14_CREDENTIAL_(\d{2})$/.exec(String(binding || ""));
+    const match = /PADIEM_B14_CREDENTIAL_(\d{2,})$/.exec(String(binding || ""));
     return match ? "슬롯 " + match[1] : "—";
+  }
+
+  function slotNumbers() {
+    const numbers = new Set(
+      (Array.isArray(state.registry?.slot_usage) ? state.registry.slot_usage : [])
+        .map((slot) => Number(slot.slot_number))
+        .filter((number) => Number.isInteger(number) && number > 0)
+    );
+    for (const number of state.extraSlots) numbers.add(number);
+    return [...numbers].sort((a, b) => a - b);
   }
 
   function renderSlotSelects() {
     const select = $("providerSlotSelect");
     const previous = select.value;
     select.replaceChildren();
-    for (let number = 1; number <= MAX_SLOT; number += 1) {
+    for (const number of slotNumbers()) {
       const value = "PADIEM_B14_CREDENTIAL_" + String(number).padStart(2, "0");
       const option = node("option", "슬롯 " + String(number).padStart(2, "0"));
       option.value = value;
@@ -234,7 +243,7 @@
       if (!grouped.has(key)) grouped.set(key, []);
       grouped.get(key).push(row.provider_id);
     }
-    for (let number = 1; number <= MAX_SLOT; number += 1) {
+    for (const number of slotNumbers()) {
       const binding = "PADIEM_B14_CREDENTIAL_" + String(number).padStart(2, "0");
       const tr = node("tr");
       const name = node("td");
@@ -345,14 +354,43 @@
     if (previous && rows.some((row) => row.provider_id === previous)) select.value = previous;
   }
 
+  function ensureSlotAdder() {
+    if ($("newSlotNumber")) return;
+    const input = document.createElement("input");
+    input.id = "newSlotNumber";
+    input.type = "text";
+    input.placeholder = "새 슬롯 번호";
+    input.setAttribute("aria-label", "새 슬롯 번호");
+    const button = node("button", "슬롯 추가", "btn");
+    button.type = "button";
+    button.addEventListener("click", () => {
+      const raw = input.value.trim();
+      // tier-limit-keep: 1 strict slot number format
+      if (!/^[1-9]\d*$/.test(raw)) {
+        input.setCustomValidity("양의 정수로 슬롯 번호를 입력해 주세요.");
+        input.reportValidity();
+        input.setCustomValidity("");
+        return;
+      }
+      state.extraSlots.add(Number(raw));
+      input.value = "";
+      renderSlotSelects();
+      renderSlotWriteTable();
+    });
+    const wrap = node("div", null, "ext-inline");
+    wrap.append(input, button);
+    $("slotsHeading").parentElement.append(wrap);
+  }
+
   function renderRegistry(data) {
     state.registry = data;
     $("providerStatus").textContent = providerRows().length + "개 프로바이더";
     const slots = Array.isArray(data.slot_usage) ? data.slot_usage : [];
     const used = slots.filter((slot) => Number(slot.providers) > 0).length;
-    $("slotsStatus").textContent = used + "/" + MAX_SLOT + " 슬롯 사용 중";
+    $("slotsStatus").textContent = used + "개 사용";
     $("modelsStatus").textContent = (data.models?.length || 0) + "개 등록 · " +
       (data.retired_models?.length || 0) + "개 퇴역";
+    ensureSlotAdder();
     renderSlotSelects();
     renderProviderTable();
     renderSlotWriteTable();

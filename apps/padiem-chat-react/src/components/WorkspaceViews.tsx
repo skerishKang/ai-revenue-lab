@@ -16,6 +16,7 @@ import {
   type MeetingSummary,
 } from "../api/workspaceApi";
 import { useLocale } from "../i18n/LocaleProvider";
+import { useUiLimits } from "../lib/ui-limits";
 
 /**
  * #5298 — the workspace views.
@@ -107,6 +108,7 @@ export function LibraryView() {
 
 export function AutomationView() {
   const { t } = useLocale();
+  const uiLimits = useUiLimits();
   const [rules, setRules] = useState<AutomationRule[]>([]);
   const [state, setState] = useState<ViewState>("loading");
   const [error, setError] = useState<string | null>(null);
@@ -210,7 +212,7 @@ export function AutomationView() {
             id="clawAutomationCreateName"
             name="name"
             type="text"
-            maxLength={120 /* # tier-limit-keep: 5 회원값; 관리자 검증 정보 미제공 시 유지 */}
+            maxLength={uiLimits.automation_name_chars ?? undefined}
             required
             value={name}
             onChange={(event) => setName(event.target.value)}
@@ -222,7 +224,7 @@ export function AutomationView() {
             id="clawAutomationCreateExpression"
             name="schedule_expression"
             type="text"
-            maxLength={120 /* # tier-limit-keep: 5 회원값; 관리자 검증 정보 미제공 시 유지 */}
+            maxLength={uiLimits.automation_expression_chars ?? undefined}
             required
             value={expression}
             onChange={(event) => setExpression(event.target.value)}
@@ -263,6 +265,7 @@ const CALENDAR_TABS: { tab: CalendarTab; id: string; labelKey: string; label: st
 
 export function CalendarView() {
   const { t } = useLocale();
+  const uiLimits = useUiLimits();
   const [tab, setTab] = useState<CalendarTab>("today");
   const [items, setItems] = useState<CalendarItem[]>([]);
   const [state, setState] = useState<ViewState>("loading");
@@ -391,7 +394,7 @@ export function CalendarView() {
             id="calendarRecordContent"
             name="content"
             rows={3}
-            maxLength={2000 /* # tier-limit-keep: 5 기존 회원 메모값; 서버는 4000자 */}
+            maxLength={uiLimits.calendar_memo_chars ?? undefined}
             value={content}
             onChange={(event) => setContent(event.target.value)}
           />
