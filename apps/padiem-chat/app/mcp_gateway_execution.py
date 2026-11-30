@@ -717,6 +717,7 @@ async def execute_mcp_pc_tool(request, principal, tool_name, arguments, *, appro
     ChatPCDriveError = _pc("ChatPCDriveError")
     _resolve_chat_owner = _pc("_resolve_chat_owner")
     _check_mesh_grant = _pc("_check_mesh_grant")
+    pc_execution_readiness = _pc("pc_execution_readiness")
     _tool_arguments_for_plan = _pc("_tool_arguments_for_plan")
     _new_lane_run_id = _pc("_new_lane_run_id")
     _append_lane_notice = _pc("_append_lane_notice")
@@ -788,7 +789,8 @@ async def execute_mcp_pc_tool(request, principal, tool_name, arguments, *, appro
                     "code": "device_offline" if device_chosen else "pc_offline",
                     "answer": "선택한 PC가 꺼져 있음"}
         ready, reason = await pc_execution_readiness(
-            request, session, owner_ref=uid, device_id=device_id, context=context,
+            request, session, owner_ref=uid, device_id=device_id,
+            context=context, grant_check=_check_mesh_grant,
         )
         if not ready:
             raise ChatPCDriveError("chat_pc_target_unavailable", "이 토큰의 PC에 접근할 수 없습니다.", 403,
@@ -827,7 +829,8 @@ async def execute_mcp_pc_tool(request, principal, tool_name, arguments, *, appro
         return {"status": "unavailable", "code": "device_offline",
                 "answer": "선택한 PC가 꺼져 있음"}
     ready, reason = await pc_execution_readiness(
-        request, session, owner_ref=uid, device_id=device_id, context=context,
+        request, session, owner_ref=uid, device_id=device_id,
+        context=context, grant_check=_check_mesh_grant,
     )
     if not ready:
         raise ChatPCDriveError("chat_pc_target_unavailable", "이 토큰의 PC에 접근할 수 없습니다.", 403,
