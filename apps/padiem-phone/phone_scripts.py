@@ -49,19 +49,21 @@ SAMPLE_SCRIPTS = (
     },
 )
 IDENTIFIER = re.compile(r"^custom-[0-9a-f]{32}$")
-FIELD_LIMITS = {"title": (2, 80), "destination": (2, 80), "goal": (3, 300),
-                "questions": (0, 400), "notes": (0, 400)}
-MAX_SCRIPTS = 40
-MAX_FILE_BYTES = 65536
+# The loopback simulator is run by its owner only: script text keeps a minimum
+# shape but no character total of ours (#9102). The serialized store below is
+# the one bound that still has to exist, because it is read into memory.
+FIELD_MIN_LENGTHS = {"title": 2, "destination": 2, "goal": 3,
+                     "questions": 0, "notes": 0}
+MAX_FILE_BYTES = 65536  # tier-limit-keep: 4 serialized local store read into memory
 
 
 def _validated(raw: object) -> dict:
     if not isinstance(raw, dict):
         raise TaskError("invalid_script")
     data = {}
-    for key, (low, high) in FIELD_LIMITS.items():
+    for key, low in FIELD_MIN_LENGTHS.items():
         value = raw.get(key, "" if low == 0 else None)
-        if not isinstance(value, str) or not low <= len(value.strip()) <= high:
+        if not isinstance(value, str) or len(value.strip()) < low:
             raise TaskError("invalid_script_" + key)
         if any(ord(char) < 32 for char in value):
             raise TaskError("invalid_script_text")
@@ -93,8 +95,6 @@ class ScriptStore:
                 if script_id in self.custom:
                     raise ValueError("duplicate_script_id")
                 self.custom[script_id] = {**validated, "script_id": script_id, "revision": version, "built_in": False}
-            if len(self.custom) > MAX_SCRIPTS:
-                raise ValueError("script_store_over_capacity")
 
     def _persist(self) -> None:
         if self.path is None:
@@ -131,8 +131,6 @@ class ScriptStore:
     def create(self, raw: object) -> dict:
         validated = _validated(raw)
         with self.lock:
-            if len(self.custom) >= MAX_SCRIPTS:
-                raise TaskError("script_capacity_reached", 429)
             script_id = "custom-" + uuid4().hex
             script = {**validated, "script_id": script_id, "revision": 1, "built_in": False}
             self.custom[script_id] = script
