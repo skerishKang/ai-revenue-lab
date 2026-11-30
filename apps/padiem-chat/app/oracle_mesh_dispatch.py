@@ -29,6 +29,7 @@ from .oracle_mesh_http import (
     _channel_source, _error, _invalid_body, _read_body, _ref, _response, _text_value,
 )
 from .oracle_mesh_pc_paths import _PC_FILES_READ_ROOT_REF, _PC_FILES_SAFE_REF
+from .oracle_mesh_engine_auth import _paired_scope_without_subject
 from .oracle_mesh_desktop_ops import _parse_desktop_op_text
 from .oracle_mesh_source import OracleMeshReturnSource
 
@@ -310,26 +311,6 @@ async def _active_owner_link_node(
                 and (not require_owner_row or link.get("user_id") == user_id)):
             return device_id
     return None
-
-
-async def _paired_scope_without_subject(
-    request: Request, *, owner_id: str, workspace_id: str,
-    device_id: str | None, allowed: bool,
-) -> dict[str, str] | None:
-    """Fallback only for a verified caller's exact active owner pairing.
-
-    This never supplies a SYSTEM shell or desktop execution grant; those
-    continue to require the normal canonical connector scope and map.
-    """
-    if not allowed or not isinstance(workspace_id, str) or not workspace_id:
-        return None
-    linked = await _active_owner_link_node(
-        request, user_id=owner_id, device_id=device_id,
-        require_owner_row=True,
-    )
-    if linked is None:
-        return None
-    return {"account_ref": owner_id, "workspace_ref": workspace_id}
 
 
 async def _owner_command_target(
