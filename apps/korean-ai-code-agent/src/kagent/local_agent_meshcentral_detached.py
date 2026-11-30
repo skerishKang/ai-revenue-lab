@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import gzip
 import hashlib
+import re
 import secrets
 import time
 
@@ -145,12 +146,48 @@ def _observed(outcome: MeshCentralCommandOutcome) -> tuple[bytes, bytes]:
     return first[len(_STATE_PREFIX):].rstrip(b"\r"), transcript
 
 
+_CONSOLE_WRAP = rb"(?:\r\n)?"
+
+
+def _loose(literal: bytes) -> bytes:
+    """A pattern for the literal that also matches when the PC console wrapped the line between bytes."""
+    return b"".join(re.escape(bytes([byte])) + _CONSOLE_WRAP for byte in literal)
+
+
+def _without_worker_location(output: bytes, job: str) -> bytes:
+    """Keep the PC's own work-file path out of an answer.
+
+    The task runs from a worker script in its job folder, so a PowerShell error
+    names that file, and the console wraps the long line. The synchronous path
+    names only the line, so the same shape is kept here: "위치 줄:N 문자:M".
+    The error text itself is left as it was.
+    """
+    folder = _loose(b"Padiem-Shell-" + job.encode("ascii"))
+    located = re.compile(
+        _loose("위치 ".encode("utf-8"))
+        + rb"[A-Za-z]:\\(?:[^\r\n]|\r\n)*?" + folder
+        + rb"(?:[^\r\n]|\r\n)*?" + _loose(b"\\worker.ps1") + rb":"
+        + rb"((?:\d" + _CONSOLE_WRAP + rb")+)"
+        + _loose(" 문자:".encode("utf-8"))
+        + rb"((?:\d" + _CONSOLE_WRAP + rb")+)"
+    )
+
+    def canonical(match):
+        line, column = (value.replace(b"\r\n", b"") for value in match.group(1, 2))
+        return "위치 줄:".encode("utf-8") + line + " 문자:".encode("utf-8") + column
+
+    output = located.sub(canonical, output)
+    leftover = re.compile(rb"[A-Za-z]:\\(?:[^\r\n]|\r\n)*?" + folder + rb"(?:\\[^\r\n ]*)?")
+    return leftover.sub(b"", output)
+
+
 def run_detached_shell(
     port, *, node_ref, dispatch_id, nonce, command, console_lock, on_started,
     cancel_probe, phase_observer, keep_dispatch_ids=(),
 ) -> MeshCentralCommandOutcome:
     """Use the console to start or inspect the process, with no execution deadline."""
     tag = detached_envelope_tag(dispatch_id, nonce)
+    job = checked_dispatch_id(dispatch_id)
     if cancel_probe():
         return MeshCentralCommandOutcome("cancelled", None, b"")
 
@@ -172,7 +209,7 @@ def run_detached_shell(
         # The task ended inside the launch exchange: its answer is already here,
         # and the console was never released, so there is nothing to hand back.
         termination, code, output = parse_transcript(launched, tag)
-        return MeshCentralCommandOutcome(termination, code, output)
+        return MeshCentralCommandOutcome(termination, code, _without_worker_location(output, job))
     acknowledged = False
     probe = detached_status_script(dispatch_id)
     stop = detached_status_script(dispatch_id, stop=True)
@@ -189,7 +226,7 @@ def run_detached_shell(
             termination, code, output = parse_transcript(transcript, tag)
             if state == b"stopped" and termination in ("no_reply", "bad_reply"):
                 return MeshCentralCommandOutcome("cancelled", None, b"")
-            return MeshCentralCommandOutcome(termination, code, output)
+            return MeshCentralCommandOutcome(termination, code, _without_worker_location(output, job))
         if state == b"missing":
             return MeshCentralCommandOutcome("no_reply", None, b"")
         if state == b"running":
