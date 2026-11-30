@@ -58,8 +58,11 @@ class B6B12CanonicalIdentityTests(unittest.TestCase):
         self.assertIn('s:"world-feed"', entry)
         self.assertIn('w:"apps/world-feed/"', entry)
         self.assertIn('l:"research"', entry)
-        self.assertIn("Personal World Discovery", self.apps_readme)
-        self.assertIn("current commercial thesis narrowed", self.apps_readme)
+        # The workspace index names the stable identity; the registry carries the
+        # narrowed commercial positioning this test used to look for in the index.
+        self.assertIn("B6 World Feed / Personal World Discovery", self.apps_readme)
+        self.assertIn("Personal World Discovery", self.registry)
+        self.assertIn("commercial thesis narrowed for concierge validation", self.registry)
 
     def test_b7_b12_keep_reference_workspaces_without_duplicate_apps_placeholders(self) -> None:
         for number, (_, _, workspace, _) in EXPECTED.items():
