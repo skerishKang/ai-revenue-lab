@@ -59,15 +59,18 @@
 
   function formatRetrievedAt(value) {
     const parsed = new Date(value);
-    if (!(parsed instanceof Date) || Number.isNaN(parsed.getTime())) return value;
-    const lang = document.documentElement.lang || "ko";
-    if (lang.toLowerCase().startsWith("ko")) return `${parsed.getMonth() + 1}월 ${parsed.getDate()}일`;
+    if (Number.isNaN(parsed.getTime())) return value;
+    const locale = document.documentElement.lang || navigator.language || "ko-KR";
     try {
-      return new Intl.DateTimeFormat(lang, { month: "short", day: "numeric" }).format(parsed);
+      return new Intl.DateTimeFormat(locale, {
+        month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
+        hour12: false,
+      }).format(parsed);
     } catch (_) {
-      return `${parsed.getMonth() + 1}/${parsed.getDate()}`;
+      return parsed.toLocaleString();
     }
   }
+
 
   function renderClawAnswerSources(article, rawSources) {
     if (!(article instanceof Element) || !Array.isArray(rawSources) || !rawSources.length) return;
@@ -126,6 +129,7 @@
 
       const meta = document.createElement("small");
       meta.textContent = item.url.hostname + " · " + formatRetrievedAt(item.retrievedAt);
+      meta.title = item.retrievedAt;
 
       copy.append(title, meta);
       anchor.appendChild(copy);

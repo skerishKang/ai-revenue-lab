@@ -122,18 +122,18 @@
 }
 
 .answer-source-number {
-  color: var(--rich-source-number);
+  color: var(--text);
   font-family: var(--font-label);
   font-size: 10px;
 }
 
 .answer-source-copy strong {
-  color: var(--rich-source-strong);
+  color: var(--text);
   font-weight: 580;
 }
 
 .answer-source-copy small {
-  color: var(--rich-source-small);
+  color: var(--text);
 }
 
 .source-card {
