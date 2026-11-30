@@ -156,7 +156,7 @@ def _pc_files_pick_root(
         segments = text[3:].split("/")
         if any(segment in (".", "..") or ":" in segment for segment in segments if segment):
             return None
-        if any(not segment for segment in segments[:-1]):
+        if any(not segment for segment in segments[:-1]):  # tier-limit-keep: 1 security: reject empty Windows path components
             return None
         canonical = text.rstrip("/")
         best: tuple[int, str, str] | None = None
@@ -171,7 +171,7 @@ def _pc_files_pick_root(
             else:
                 continue
             relative = _pc_files_relative_path(suffix or ".")
-            if relative is not None and (best is None or len(base) > best[0]):
+            if relative is not None and (best is None or len(base) > best[0]):  # tier-limit-keep: 1 security: deepest granted path wins
                 best = (len(base), approved["path"], relative)
         return None if best is None else (best[1], best[2])
     drive = _drive_reference(text)
