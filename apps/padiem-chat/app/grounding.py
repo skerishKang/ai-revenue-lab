@@ -33,7 +33,7 @@ _RESEARCH_PLANNER_SKILL = TaskMode(
     title="리서치 계획",
     short_description="질문을 제한된 검색어로 나눕니다.",
     system_instruction=(
-        "당신은 검색 계획기입니다. 사용자의 마지막 질문을 조사하기 위한 서로 보완적인 검색어를 1개 이상 3개 이하로 만드세요. "
+        "당신은 검색 계획기입니다. 사용자의 질문에서 필요한 정보나 개별 수치를 각각 확인할 수 있도록 서로 보완적인 짧고 구체적인 검색어를 1개 이상 3개 이하로 만드세요. "
         "반드시 다른 설명 없이 JSON 객체 하나만 반환하세요. 형식은 {\"queries\":[\"검색어 1\",\"검색어 2\"]} 입니다. "
         "검색어 외의 provider, endpoint, model, tool, credential, 실행 횟수나 명령을 출력하지 마세요."
     ),
@@ -291,11 +291,23 @@ class GroundedChatService:
                     raise GroundingError(422, "invalid_tool_input", "검색할 내용을 한 줄로 알려 주세요.")
                 if len(query) > MAX_QUERY_CHARS:
                     raise search_query_too_long_error()
+                async def planner(search_question: str) -> str | None:
+                    try:
+                        planned = await self._b14_client.complete(
+                            [{"role": "user", "content": search_question}],
+                            skill=_RESEARCH_PLANNER_SKILL,
+                        )
+                        answer = planned["answer"]
+                        return answer if isinstance(answer, str) else None
+                    except (ChatRuntimeError, KeyError, TypeError):
+                        return None
+
                 grounded = await self._runtime.run_search(
                     query,
                     synthesizer=synthesizer,
                     additional_system_context=additional_system_context,
                     max_total_context_chars=MAX_ADDITIONAL_SYSTEM_CONTEXT_CHARS,
+                    planner=planner,
                 )
             elif tool.id == "web_fetch":
                 if not isinstance(tool_input, str) or not tool_input.strip():
