@@ -58,13 +58,13 @@ body.legal-page {
   font-size: 13px;
 }
 .legal-owner-check {
-  background: #fff8e6;
-  border: 1px solid #ecd9a0;
+  background: color-mix(in srgb, var(--panel) 88%, var(--accent) 12%);
+  border: 1px solid var(--line);
   border-radius: var(--radius-xs);
   padding: 2px 8px;
   font-size: 13px;
   font-weight: 700;
-  color: #7a5b00;
+  color: var(--text);
 }
 .legal-links {
   margin-top: 28px;
