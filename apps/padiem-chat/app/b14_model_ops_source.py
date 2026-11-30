@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from .model_admin_source_limits import current_limits
 from .b14_service_proof import MIN_PROOF_SECRET_LENGTH, service_proof_headers
 
 B14_MODEL_ADMIN_PREFIX = "/api/pilot/v1/admin/model-ops"
@@ -32,7 +33,6 @@ ALLOWED_PATHS = frozenset({
 })
 MAX_REQUEST_BYTES = 64 * 1024
 MAX_RESPONSE_BYTES = 512 * 1024
-REQUEST_TIMEOUT_SECONDS = 20.0
 
 UNAVAILABLE = "b14_model_ops_unconfigured"
 PROOF_UNCONFIGURED = "b14_model_ops_proof_unconfigured"
@@ -91,9 +91,10 @@ class HttpsModelOpsSource:
         }
         import httpx
 
+        timeout = current_limits.get().model_ops_seconds
         owned = self._client is None
         client = self._client or httpx.AsyncClient(
-            timeout=REQUEST_TIMEOUT_SECONDS, follow_redirects=False,
+            timeout=timeout, follow_redirects=False,
         )
         method = "POST" if payload is not None else "GET"
         if payload is not None:
@@ -103,6 +104,7 @@ class HttpsModelOpsSource:
             async with client.stream(
                 method, self._origin + path, headers=headers,
                 content=raw if payload is not None else None,
+                **({"timeout": None} if timeout is None else {}),
             ) as response:
                 status = int(response.status_code)
                 async for chunk in response.aiter_bytes():

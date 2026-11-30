@@ -75,6 +75,7 @@ def test_middleware_order_unchanged() -> None:
         "RequestTelemetryMiddleware",
         "SameOriginGuardMiddleware",
         "SessionRevocationGuardMiddleware",
+        "ModelRequestLimitsMiddleware",
     ]
 
 
