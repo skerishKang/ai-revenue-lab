@@ -30,6 +30,14 @@
     overflow-y: auto;
     overflow-x: hidden;
   }
+  /* #8873: primary tools must never become an internally clipped scrollport.
+     The sidebar itself handles short viewports; only project/history lists scroll. */
+  html body .app-shell .sidebar #workspaceNav {
+    flex: 0 0 auto;
+    min-height: 0;
+    max-height: none;
+    overflow: visible;
+  }
   html body .app-shell .sidebar #historySection:not([hidden]) {
     flex: 1 1 0;
     display: flex;

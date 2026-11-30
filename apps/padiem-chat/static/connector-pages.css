@@ -28,6 +28,30 @@
   outline-offset: 2px;
 }
 
+/* #8873: the whole disconnected tile already opens its existing detail page.
+   A visual arrow advertises that action without changing click/keyboard routing. */
+#connectorsGrid .connector-tile:is([data-connector-status="not_connected"], [data-connector-status="disconnected"]) {
+  position: relative;
+  padding-inline-end: 38px;
+}
+#connectorsGrid .connector-tile:is([data-connector-status="not_connected"], [data-connector-status="disconnected"])::after {
+  content: "›";
+  position: absolute;
+  inset-inline-end: 14px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--accent-strong);
+  font-size: 23px;
+  font-weight: 700;
+  pointer-events: none;
+}
+/* Unverified support is neutral, not a failed connection or an empty status. */
+#connectorsGrid .connector-tile[data-connector-status="unverified"] .connector-tile-status::before {
+  content: "●";
+  color: var(--muted);
+  margin-inline-end: 5px;
+}
+
 /* The tile shows one line of state; everything else lives on its own page. */
 #connectorsGrid .capability-card.connector-tile > .capability-workspace,
 #connectorsGrid .capability-card.connector-tile > .capability-read,
@@ -49,6 +73,20 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   max-width: 100%;
+}
+
+/* #8873: the existing failure text stays one accessible status line and
+   the tile remains the single click target. An inset border gives its
+   retry words the same rounded-button affordance without adding row height. */
+#connectorsGrid .connector-tile[data-connector-status="unavailable"] .connector-tile-status,
+#connectorsGrid .connector-tile[data-connector-status="failed"] .connector-tile-status {
+  width: max-content;
+  max-width: 100%;
+  padding-inline: 6px;
+  border-radius: 9px;
+  background: var(--panel);
+  box-shadow: inset 0 0 0 1px var(--line);
+  font-weight: 600;
 }
 
 /* ── dedicated page ─────────────────────────────────────────────────────── */
