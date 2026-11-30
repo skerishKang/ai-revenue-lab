@@ -210,8 +210,12 @@ function Invoke-Com2PollRead([string]$RemoteCommand, [string]$SshExe = "ssh") {
             $psi.Arguments = '/d /s /c "' + $line + ' > "' + $outFile + '" 2> "' + $errFile + '"'
         }
         else {
+            # Arguments on Unix are split by ProcessStartInfo's own parser, which
+            # does not honour the single quotes a shell script needs; add the
+            # three argv entries directly so the script arrives whole.
             $psi.FileName = "/bin/sh"
-            $psi.Arguments = "-c '" + ($line + ' > "' + $outFile + '" 2> "' + $errFile + '"') + "'"
+            $psi.ArgumentList.Add("-c")
+            $psi.ArgumentList.Add($line + ' > "' + $outFile + '" 2> "' + $errFile + '"')
         }
         $psi.UseShellExecute = $false
         $psi.CreateNoWindow = $true
