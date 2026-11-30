@@ -144,13 +144,13 @@ class Settings(BaseSettings):
     ai_model: str = "mock-personal-edition-v1"
     ai_base_url: str = ""
     ai_api_key: str = ""
-    ai_timeout_seconds: int = Field(default=600, gt=0)
+    ai_timeout_seconds: int = Field(default=600, gt=0)  # tier-limit-keep: 4 provider socket timeout prevents resource exhaustion
     ai_cost_class: str = "free"
     ai_response_format_mode: str = "json_schema"
     prompt_version: str = "personal-edition-v1"
     secret_key: str = "dev-secret-key-change-in-production"
     admin_secret: str = "dev-admin-secret-change-in-production"
-    session_max_age_seconds: int = Field(default=3600 * 8, gt=0)
+    session_max_age_seconds: int = Field(default=3600 * 8, gt=0)  # tier-limit-keep: 1 signed session expiration
     cookie_secure: bool = False
     cookie_samesite: str = "lax"
 

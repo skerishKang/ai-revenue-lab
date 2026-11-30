@@ -20,6 +20,7 @@ from app import (
     participant_repository as pt_repo,
 )
 from app.ai.mock import MockProvider
+from app.tier_limits import ADMIN_LIMITS
 from app.db import apply_migrations, get_connection
 from app.db_runtime import SqliteRuntimeConnection
 from app.domain.enums import ProviderErrorCategory
@@ -535,6 +536,29 @@ class TestInvalidInputs:
 # ---------------------------------------------------------------------------
 
 class TestRequestLengthPolicy:
+
+    def test_verified_admin_generation_does_not_stop_at_member_input_or_segment_ceiling(self):
+        conn = _setup_db()
+        bundle = load_bundle("korean_founder")
+        _create_participant(conn, lang=bundle.language)
+        # Append new material without changing the existing fixture's initial
+        # source segment identifiers: the downstream provider still sees them.
+        oversized = bundle.input_text + " Short sentence." * 6000
+        inp = _create_input(conn, raw_text=oversized)
+        provider = _make_provider(bundle)
+        service = GenerationService(provider=provider)
+        request = GenerationRequest(participant_id="p1", input_id=inp.id, allow_short_sample=True)
+        member = service.generate_edition(conn, request=request)
+        assert member.succeeded is False
+        assert member.plan_run.error_message == "input too long"
+        admin = service.generate_edition(conn, request=request, limits=ADMIN_LIMITS)
+        assert admin.succeeded is True
+        assert admin.plan_run.error_message != "input too long"
+        # No cap errors: later failures, if any, are real provider/validation
+        # results rather than artificial input or segment ceilings.
+        assert admin.plan_run.error_message is None or "segments; maximum" not in admin.plan_run.error_message
+        conn.close()
+
     def test_input_too_short_rejected(self):
         conn = _setup_db()
         _create_participant(conn)
