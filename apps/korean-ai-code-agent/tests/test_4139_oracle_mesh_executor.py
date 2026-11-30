@@ -20,7 +20,8 @@ from unittest.mock import patch
 
 from kagent.contracts import ContractError
 from kagent.local_agent_meshcentral_private_reader import (
-    MeshCentralCliFileReadPort, MeshCentralReadRefused, _PASSWORD_MARKER,
+    MeshCentralCliFileReadPort, MeshCentralDownloadFailed,
+    MeshCentralReadRefused, _PASSWORD_MARKER,
 )
 from kagent.local_agent_oracle_mesh_executor import (
     BUSY_PATH, CANCEL_PATH, CHANNEL_HEADER, CHANNEL_SOCKET_TIMEOUT_SECONDS,
@@ -859,6 +860,26 @@ class ReadDeadlineRegressionTests(unittest.TestCase):
         self.assertNotIn(FILE_PATH, line, "the trace names a reason, not the file")
         refusal = [one for one in line.strip().splitlines() if "phase=read_failed" in one]
         self.assertEqual(len(refusal), 1, "one line per refusal")
+
+    def test_an_unstaged_download_is_reported_as_transfer_failure(self):
+        class _Unstaged:
+            def read_bytes(self, *, node_ref, file_path, timeout_seconds=60, max_bytes=None):
+                del node_ref, file_path, timeout_seconds, max_bytes
+                raise MeshCentralDownloadFailed(
+                    "the official meshcentral client wrote no staged read"
+                )
+
+        executor = OracleMeshExecutor(
+            chat_origin="https://chat.padiem.net", channel_secret=SECRET,
+            read_port=_Unstaged(), timeout_seconds=None,
+        )
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            outcome = executor._execute_read(self._dispatch())
+        self.assertEqual(outcome.exit_code, 1)
+        self.assertEqual(outcome.body, b"PADIEM_PC_FILE_ERROR:download_failed")
+        self.assertIn("phase=download_failed", stderr.getvalue())
+        self.assertIn("MeshCentralDownloadFailed", stderr.getvalue())
 
     def test_a_decode_refusal_never_quotes_the_bytes(self):
         class _Binary:

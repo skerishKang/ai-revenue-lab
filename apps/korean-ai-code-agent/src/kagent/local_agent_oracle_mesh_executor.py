@@ -44,6 +44,7 @@ from typing import Any, Callable, Optional
 
 from .contracts import ContractError
 from .local_agent_meshcentral_private_reader import (
+    MeshCentralDownloadFailed,
     MeshCentralReadRequestRefused,
     MeshCentralReadTooLarge,
     MeshCentralReadRefused,
@@ -1286,6 +1287,8 @@ class OracleMeshExecutor:
                 result = self._command_port.run_command(
                     node_ref=dispatch.node_ref,
                     command=preview_script(dispatch.file_path),
+                    #tier-limit-keep: 3 command receiver's 30s per-call deadline;
+                    # not a file-size ceiling or a total PC-task duration.
                     timeout_seconds=30,
                 )
             if getattr(result, "termination", None) not in ("exited", "no_exit_code"):
@@ -1418,14 +1421,21 @@ class OracleMeshExecutor:
                         termination="exited", exit_code=1,
                         body=PC_FILE_DOWNLOAD_STALLED_MARKER.encode("utf-8"),
                     )
-            except MeshCentralReadRefused:
+            except MeshCentralReadRefused as exc:
                 body = self._read_image_preview_fallback(dispatch)
                 if body is None:
-                    self._trace_read(dispatch, "download_failed", started,
-                                     error="MeshCentralReadRefused")
+                    transfer_failed = isinstance(exc, MeshCentralDownloadFailed)
+                    self._trace_read(
+                        dispatch, "download_failed" if transfer_failed else "read_failed",
+                        started, error=_safe_error_text(exc),
+                    )
+                    marker = (
+                        PC_FILE_DOWNLOAD_FAILED_MARKER if transfer_failed
+                        else PC_FILE_READ_FAILED_MARKER
+                    )
                     return OracleMeshExecutionOutcome(
                         termination="exited", exit_code=1,
-                        body=PC_FILE_DOWNLOAD_FAILED_MARKER.encode("utf-8"),
+                        body=marker.encode("utf-8"),
                     )
             except Exception as exc:
                 # Unknown transport exceptions keep their own closed failure.

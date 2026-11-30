@@ -135,6 +135,10 @@ class MeshCentralReadRefused(ValueError):
     """Bounded refusal of one private read. Never carries content or secrets."""
 
 
+class MeshCentralDownloadFailed(MeshCentralReadRefused):
+    """The client reported success without staging the requested download."""
+
+
 class MeshCentralReadRequestRefused(MeshCentralReadRefused):
     """This host refused the request before the official client ran.
 
@@ -512,7 +516,7 @@ class MeshCentralCliFileReadPort:
                 with open(target, "rb") as staged:
                     raw = staged.read() if max_bytes is None else staged.read(max_bytes + 1)
             except FileNotFoundError:
-                raise MeshCentralReadRefused(
+                raise MeshCentralDownloadFailed(
                     "the official meshcentral client wrote no staged read"
                 ) from None
         finally:
