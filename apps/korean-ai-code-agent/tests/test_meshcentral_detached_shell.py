@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 import secrets
 import shutil
 import subprocess
@@ -184,6 +185,61 @@ def test_stop_confirms_that_the_detached_task_ended(run_job):
             break
     assert stopped == b"PADIEM_DETACHED:stopped" and not transcript.strip()
     assert status()[0] == b"PADIEM_DETACHED:stopped"
+
+
+def test_the_answer_names_no_work_file_path_and_keeps_the_error_text():
+    job = "dsp_" + "e" * 32
+    # The console wraps long lines at arbitrary places: inside the folder name, inside the
+    # path, and inside the position phrase.
+    raw = (
+        "한글 오류\r\n"
+        "powershell.exe : 오류\r\n"
+        "위치 C:\\Users\\some\r\none\\AppData\\Local\\Padiem-Shell-dsp_" + "e" * 16 + "\r\n"
+        + "e" * 16 + "\\worker.ps1:2 문\r\n자:1921\r\n"
+        "    + CategoryInfo          : XmlException\r\n"
+        "stdout at C:\\Users\\someone\\AppData\\Local\\Padiem-Shell-" + job + "\\stdout.txt\r\n"
+    ).encode("utf-8")
+    cleaned = detached._without_worker_location(raw, job)
+    assert b"Padiem" not in cleaned, "job folder shown"
+    assert b"worker" not in cleaned, "worker file shown"
+    assert b"C:" not in cleaned and b"Users" not in cleaned, "PC folder shown"
+    assert "위치 줄:2 문자:1921".encode("utf-8") in cleaned
+    assert "한글 오류".encode("utf-8") in cleaned and b"XmlException" in cleaned
+    assert cleaned.endswith("stdout at \r\n".encode("utf-8"))
+    english = (
+        "At C:\\Users\\someone\\AppData\\Local\\Padiem-Shell-" + job + "\\worker.ps1:5 char:9\r\n"
+    ).encode("utf-8")
+    assert detached._without_worker_location(english, job) == b"At line:5 char:9\r\n"
+
+
+
+@requires_powershell
+def test_a_failing_line_in_the_detached_answer_is_located_like_the_synchronous_answer(
+    tmp_path, monkeypatch,
+):
+    local_profile = "[Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)"
+    monkeypatch.setattr(detached, "_FILES", detached._FILES.replace(local_profile, _literal(tmp_path)))
+    monkeypatch.setattr(detached, "LAUNCH_GRACE_MS", 20000)
+    port = _LocalConsole()
+    command = _command("Write-Output '한글 출력'; [Console]::Error.WriteLine('한글 오류'); exit 3")
+    outcome = detached.run_detached_shell(
+        port, node_ref="fixture", dispatch_id="dsp_" + secrets.token_hex(16),
+        nonce=secrets.token_hex(16), command=command,
+        console_lock=threading.Lock(), on_started=lambda: True,
+        cancel_probe=lambda: False, phase_observer=lambda _: None,
+    )
+    synchronous = parse_transcript(port.run_command(command=_wrap(command)).output, None)
+    text = outcome.output
+    # No path of the PC's work files, and no sign of them in the answer.
+    assert b"Padiem-Shell" not in text, "job folder name shown"
+    assert b"worker.ps1" not in text, "worker file shown"
+    assert str(tmp_path).encode() not in text, "PC folder shown"
+    # The Korean output and the error record keep their content, as the synchronous answer does.
+    assert "한글 출력".encode("utf-8") in text and b"powershell.exe : " in text
+    assert (outcome.termination, outcome.exit_code) == (synchronous[0], synchronous[1]) == ("exited", 3)
+    # Both locate the failing line in the same form: line and column, no file.
+    location = re.compile("위치 줄:\\d+ 문자:\\d+|At line:\\d+ char:\\d+".encode("utf-8"))
+    assert location.search(text) and location.search(synchronous[2])
 
 
 @requires_powershell
