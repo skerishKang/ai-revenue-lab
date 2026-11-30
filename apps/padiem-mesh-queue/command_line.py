@@ -22,6 +22,7 @@ _LINE_SQL = (
     "LEFT JOIN queue_background_dispatch AS b ON b.dispatch_id=d.dispatch_id "
     "WHERE d.user_id=? AND d.device_id=? AND d.state='pending' AND d.kind='command' "
     "AND COALESCE(d.read_only,0)=0 "
+    "AND NOT (d.nonce_sha256 IS NULL AND b.turn_ends_at IS NOT NULL AND b.turn_ends_at<=?) "
     "AND (d.nonce_sha256 IS NULL OR (d.claimed_until>? AND COALESCE(b.console_released,0)=0)) "
     "ORDER BY (d.nonce_sha256 IS NULL), d.created_at, d.dispatch_id"
 )
@@ -81,7 +82,7 @@ async def device_line(store, *, user_id, device_id, dispatch_id=None) -> dict:
     if dispatch_id is not None:
         _text(dispatch_id, "dispatch_id")
     now = _now_iso()
-    rows = await store.db.prepare(_LINE_SQL).bind(user_id, device_id, now).all()
+    rows = await store.db.prepare(_LINE_SQL).bind(user_id, device_id, now, now).all()
     line = [_entry(row, state="running" if row["claimed"] else "queued") for row in rows]
     job = None
     if dispatch_id is not None:

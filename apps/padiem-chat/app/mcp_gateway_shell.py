@@ -32,6 +32,7 @@ from padiem_ai_core.pc_shell_selection import (
 from .pc_jobs_cursor import (
     CURSOR_CHARS, decode_recent_jobs_cursor, encode_recent_jobs_cursor, valid_admission_id,
 )
+from .pc_dispatch_wait import SKIPPED_TURN_ENDED, SKIPPED_TURN_ENDED_ANSWER, turn_ended
 from .pc_queue_line import attach_line_fields, pc_line_fields, wait_answer
 
 PC_SHELL_TOOL_NAME = "pc_shell"
@@ -703,6 +704,8 @@ def _status(dispatch: Mapping) -> str:
         return "completed"
     if dispatch.get("termination") == "cancelled":
         return "cancelled"
+    if turn_ended(dispatch):
+        return "skipped"
     return "failed"
 
 
@@ -944,6 +947,8 @@ async def _job_snapshot(request, *, identity, subject_id, job_id, offset, length
               "termination": dispatch.get("termination"), "exit_code": dispatch.get("exit_code"),
               "output": "", "offset": offset, "bytes_returned": 0, "next_offset": offset,
               "committed_bytes": 0, "eof": False, "_job_receipt": job_id}
+    if state == "skipped":
+        return {**result, "code": SKIPPED_TURN_ENDED, "answer": SKIPPED_TURN_ENDED_ANSWER}
     if state in {"queued", "running"}:
         fields = await pc_line_fields(
             getattr(request.app.state, "history_store", None), user_id=identity["user_id"],
