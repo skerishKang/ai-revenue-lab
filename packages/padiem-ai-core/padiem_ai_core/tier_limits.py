@@ -62,6 +62,8 @@ class TierLimits:
     slot_status_seconds: float | None = None
     catalog_models: int | None = None
     preview_targets: int | None = None
+    meeting_drive_audio_bytes: int | None = None
+    meeting_drive_text_bytes: int | None = None
 
 
 
@@ -98,6 +100,8 @@ MEMBER_LIMITS = TierLimits(
     preview_targets=20,
     model_ops_seconds=20.0,
     slot_status_seconds=10.0,
+    meeting_drive_audio_bytes=180 * 1024 * 1024,
+    meeting_drive_text_bytes=10 * 1024 * 1024,
 
 )
 ADMIN_LIMITS = TierLimits(
@@ -122,6 +126,8 @@ ADMIN_LIMITS = TierLimits(
     chat_search_results=None,
     chat_search_scan_rows=None,
     chat_recent_runs=None,
+    meeting_drive_audio_bytes=None,
+    meeting_drive_text_bytes=None,
 )
 
 

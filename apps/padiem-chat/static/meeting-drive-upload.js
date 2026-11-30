@@ -11,7 +11,6 @@
   "use strict";
   const SESSION_PATH = "/api/claw/meeting/drive-upload-session";
   const GOOGLE_ORIGIN = "https://www.googleapis.com";
-  const MAX_TOTAL = 180 * 1024 * 1024;
   const CHUNK_BYTES = 4 * 1024 * 1024;
   const ALLOWED_TYPES = new Set(["audio/webm", "audio/mp4", "audio/ogg", "text/plain"]);
   class UploadError extends Error {
@@ -30,10 +29,9 @@
   }
   function checkedBlob(blob) {
     if (!blob || typeof blob.slice !== "function" || !Number.isSafeInteger(blob.size)
-      || blob.size < 1 || blob.size > MAX_TOTAL || !ALLOWED_TYPES.has(blob.type)) {
+      || blob.size < 1 || !ALLOWED_TYPES.has(blob.type)) {
       throw new UploadError("invalid_upload_file");
     }
-    if (blob.type === "text/plain" && blob.size > 10 * 1024 * 1024) throw new UploadError("invalid_upload_file");
     return blob;
   }
   async function safeJson(response) {
@@ -48,7 +46,18 @@
     });
     if (response.status === 401) throw new UploadError("login_required");
     if (response.status === 503) throw new UploadError("drive_write_unavailable");
-    if (!response.ok) throw new UploadError("upload_session_rejected");
+    if (!response.ok) {
+      // The server owns member/admin upload sizes. Preserve its exact bound for UI feedback.
+      const failure = await safeJson(response);
+      const max = failure?.error?.max_bytes;
+      if (failure?.error?.code === "meeting_upload_invalid_media"
+          && Number.isSafeInteger(max) && max > 0) {
+        const error = new UploadError("upload_too_large");
+        error.maxBytes = max;
+        throw error;
+      }
+      throw new UploadError("upload_session_rejected");
+    }
     const receipt = await safeJson(response);
     if (receipt?.ok !== true || receipt?.byte_size !== blob.size || receipt?.mime_type !== blob.type
       || !isSessionUri(receipt?.session_uri)) throw new UploadError("invalid_upload_session");
