@@ -89,7 +89,8 @@ def wait_answer(status: str, fields: Mapping) -> str:
         waited = fields.get("queued_seconds")
         if isinstance(waited, int):
             text += f" {waited}초째 기다리는 중입니다."
-        return text
+        # The wait has no time limit: the owner keeps waiting or takes the job out of the line.
+        return text + " 계속 기다리거나, 줄에서 빼려면 pc_shell_stop(job_id)로 취소하세요."
     text = "PC에서 실행 중입니다."
     waited = fields.get("queued_seconds")
     if isinstance(waited, int) and waited > 0:

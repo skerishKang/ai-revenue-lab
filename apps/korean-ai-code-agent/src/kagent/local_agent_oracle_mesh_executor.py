@@ -18,6 +18,7 @@ from .local_agent_user_helper_guards import (
     USER_HELPER_PIPE_GUARD_PS,
     USER_HELPER_SECRET_PATH_GUARD_PS,
 )
+from .local_agent_gate_left import GateLeft
 from .pc_correlation import run_hash as _pc_run_hash
 from . import local_agent_mesh_command_phases as phases, local_agent_mesh_stall_watch as stall
 from .pairing_tag_recarry import PAIRING_TAG_RECARRY_SECONDS, mark_carried, should_carry
@@ -2781,6 +2782,17 @@ class OracleMeshExecutor:
         if dispatch is None:
             self.last_round = ROUND_IDLE
             return None
+        try:
+            return self._run_claimed(dispatch)
+        finally:
+            # A claim that ended before the PC's gate took its turn gives the turn back,
+            # so nothing waits behind a job that will never run (the gate has no timeout).
+            unused = getattr(self, "_concurrency_unused", None)
+            if unused is not None:
+                unused(dispatch)
+
+    def _run_claimed(self, dispatch: OracleMeshDispatch) -> Optional[dict[str, Any]]:
+        """Everything after a claim: hand a background job over, or run it in its PC's turn."""
         # Claimed: the lane had something for this host, which is the one answer that
         # ends an idle stretch. Set before the work, not after the submission, so a
         # round that dies mid-command still says the queue was not empty.
@@ -2806,12 +2818,17 @@ class OracleMeshExecutor:
         self._mark_active(dispatch)
         try:
             gate = getattr(self, "_concurrency_gate", None)
-            with (gate(dispatch) if gate is not None else self._node_execution_lock(dispatch)):
-                started = time.monotonic()
-                try:
-                    outcome = self.execute(dispatch)
-                except Exception as exc:
-                    outcome = self._fail_this_dispatch_only(dispatch, exc, started)
+            try:
+                with (gate(dispatch) if gate is not None else self._node_execution_lock(dispatch)):
+                    started = time.monotonic()
+                    try:
+                        outcome = self.execute(dispatch)
+                    except Exception as exc:
+                        outcome = self._fail_this_dispatch_only(dispatch, exc, started)
+            except GateLeft:
+                # The owner stopped this job while it waited for its PC's turn: it never ran,
+                # and the answer is the owner's own stop.
+                outcome = OracleMeshExecutionOutcome(termination="cancelled", exit_code=None, body=b"")
         finally:
             # The PC owns its console again the moment the console has answered,
             # not when the result is finally accepted: a held result is bytes this

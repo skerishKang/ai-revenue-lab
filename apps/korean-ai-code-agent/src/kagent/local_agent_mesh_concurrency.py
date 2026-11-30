@@ -25,6 +25,7 @@ import threading
 import time
 from typing import Any, Callable, Optional
 
+from .local_agent_gate_left import GateLeft
 from .local_agent_oracle_mesh_executor import (
     IDLE_HEARTBEAT_SECONDS,
     IDLE_POLL_BASE_SECONDS,
@@ -39,11 +40,12 @@ CONCURRENCY_ENV = "ORACLE_MESH_CONCURRENCY"
 DEFAULT_MAX_WORKERS = 16
 #: A typo must not start hundreds of clients against one host.
 MAX_WORKERS_CEILING = 16
-#: A gate ticket whose owner never advances is skipped after this long, so one
-#: dead worker cannot wedge every later command aimed at the same PC.
-GATE_WAIT_SECONDS = 300.0
+#: How often a claim waiting for its PC's turn asks whether its owner stopped it. This is how
+#: soon a stop is noticed, not how long a job may wait: nothing here gives up on a job by time,
+#: so a long command ahead is waited for and only the owner can take a job out of the line.
+GATE_CHECK_SECONDS = 2.0  # tier-limit-keep: 4 서버 호출 간격(대기 시간 상한이 아님)
 #: A claim that waited longer than this for its PC's turn writes one journal line
-#: (#8727): a healthy gate is nearly instant, so a long wait is a leaked ticket.
+#: (#8727): a healthy gate is nearly instant, so a long wait is worth seeing.
 GATE_WAIT_LOG_SECONDS = 10.0
 
 
@@ -65,7 +67,7 @@ def concurrency_config(env: Any = None) -> tuple[bool, int]:
     return True, min(count, MAX_WORKERS_CEILING)
 
 
-def _log_gate_wait(waited: float, skipped: bool, label: str, ticket: int) -> None:
+def _log_gate_wait(waited: float, left: bool, label: str, ticket: int) -> None:
     """One journal line for a claim that waited long for its PC's turn (#8727).
 
     Counts and a dispatch id only: no PC reference, path, command or secret.
@@ -75,8 +77,8 @@ def _log_gate_wait(waited: float, skipped: bool, label: str, ticket: int) -> Non
     try:
         safe = re.sub(r"[^A-Za-z0-9_.:-]", "?", str(label or ""))[:64] or "-"
         print(
-            "oracle-mesh-gate waited_ms=%d skipped=%d ticket=%d dispatch_id=%s"
-            % (int(waited * 1000), 1 if skipped else 0, ticket, safe),
+            "oracle-mesh-gate waited_ms=%d left=%d ticket=%d dispatch_id=%s"
+            % (int(waited * 1000), 1 if left else 0, ticket, safe),
             file=sys.stderr, flush=True,
         )
     except Exception:
@@ -89,21 +91,25 @@ class _GateHandle:
     def __init__(
         self, gate: "_PcGate", ticket: int, label: str = "",
         clock: Optional[Callable[[], float]] = None,
+        stopped: Optional[Callable[[], bool]] = None,
     ) -> None:
         self._gate = gate
         self._ticket = ticket
         self._label = label
         self._clock = clock or time.monotonic
+        self._stopped = stopped
         self._held = False
 
     def acquire(self, blocking: bool = True, timeout: float = -1) -> bool:
         del blocking, timeout
         started = self._clock()
-        skipped = self._gate._await_turn(self._ticket)
-        self._held = True
+        left = self._gate._await_turn(self._ticket, self._stopped)
         waited = self._clock() - started
         if waited > GATE_WAIT_LOG_SECONDS:
-            _log_gate_wait(waited, skipped, self._label, self._ticket)
+            _log_gate_wait(waited, left, self._label, self._ticket)
+        if left:
+            raise GateLeft(self._label)
+        self._held = True
         return True
 
     def release(self) -> None:
@@ -120,38 +126,66 @@ class _GateHandle:
 
 
 class _PcGate:
-    """One command at a time per PC, served in the order claims were stamped."""
+    """One command at a time per PC, served in the order claims were stamped.
 
-    def __init__(self, *, wait_seconds: float = GATE_WAIT_SECONDS) -> None:
+    A ticket is served when the one before it is finished or has left the line. Nothing times a
+    ticket out: a job waits as long as the commands ahead of it run, and leaves only when its
+    owner stops it (or its claim never reached the gate).
+    """
+
+    def __init__(self, *, check_seconds: float = GATE_CHECK_SECONDS) -> None:
         self._cond = threading.Condition()
         self._serving = 0  # per-PC tickets start at zero and are served in order
-        self._wait = wait_seconds
+        self._left: set[int] = set()  # tickets that left the line before their turn
+        self._check = check_seconds
 
     def handle(
         self, ticket: int, label: str = "",
         clock: Optional[Callable[[], float]] = None,
+        stopped: Optional[Callable[[], bool]] = None,
     ) -> _GateHandle:
-        return _GateHandle(self, ticket, label, clock)
+        return _GateHandle(self, ticket, label, clock, stopped)
 
-    def _await_turn(self, ticket: int) -> bool:
-        """Wait for this ticket's turn; True when a dead ticket had to be skipped."""
+    def _await_turn(self, ticket: int, stopped: Optional[Callable[[], bool]] = None) -> bool:
+        """Wait for this ticket's turn; True when the owner took the job out of the line.
 
-        skipped = False
+        The condition is not held while the owner is asked, so the commands ahead can finish
+        and the other waiters can ask for themselves.
+        """
+
+        while True:
+            with self._cond:
+                if ticket <= self._serving:
+                    return False
+                self._cond.wait(timeout=self._check)
+                if ticket <= self._serving:
+                    return False
+            if stopped is not None and stopped():
+                with self._cond:
+                    if ticket <= self._serving:
+                        return False  # its turn came while asking; the stop ends it as it runs
+                    self.forfeit(ticket)
+                return True
+
+    def forfeit(self, ticket: int) -> None:
+        """This ticket will never take its turn: serve the ones behind it when theirs comes."""
+
         with self._cond:
-            while ticket > self._serving:
-                if not self._cond.wait(timeout=self._wait):
-                    # The owner never advanced. Skip its ticket rather than
-                    # wedge every later command for this PC.
-                    if ticket > self._serving:
-                        self._serving = ticket
-                        self._cond.notify_all()
-                        skipped = True
-        return skipped
+            if ticket >= self._serving:
+                self._left.add(ticket)
+                self._skip_left()
+            self._cond.notify_all()
+
+    def _skip_left(self) -> None:
+        while self._serving in self._left:
+            self._left.discard(self._serving)
+            self._serving += 1
 
     def _advance(self, ticket: int) -> None:
         with self._cond:
             if ticket >= self._serving:
                 self._serving = ticket + 1
+                self._skip_left()
             self._cond.notify_all()
 
 
@@ -250,7 +284,7 @@ def install_thread_hooks(executor: Any) -> None:
     A background claim (``pc_shell`` and friends) is never stamped (#8727):
     ``run_once`` hands it to the background manager and returns before the gate,
     so its ticket would never be served or released and the next ordinary
-    command on that PC would wait out the whole ``GATE_WAIT_SECONDS`` for it.
+    command on that PC would wait behind it for good.
     Background work keeps running outside this gate exactly as before.
     """
 
@@ -269,10 +303,19 @@ def install_thread_hooks(executor: Any) -> None:
         ticket = _claimed_ticket(dispatch)
         if getattr(dispatch, "kind", None) == "read" or getattr(dispatch, "read_only", False):
             return nullcontext()
+        probe = getattr(executor, "_cancel_probe", None)
         return pc_gate(dispatch.node_ref).handle(
-            ticket, label=getattr(dispatch, "dispatch_id", ""))
+            ticket, label=getattr(dispatch, "dispatch_id", ""),
+            stopped=probe(dispatch) if callable(probe) else None)
+
+    def unused_ticket(dispatch):
+        """A claim that ended before the gate took its ticket gives the turn back."""
+        ticket = _claim_tickets.pop(id(dispatch), None)
+        if ticket is not None:
+            pc_gate(dispatch.node_ref).forfeit(ticket)
 
     executor._concurrency_gate = execution_gate
+    executor._concurrency_unused = unused_ticket
     # Console exchanges of every kind - the read-only ones the gate above lets pass
     # included - take the PC's console line (#9124 item 4).
     executor._console_lock = console_line

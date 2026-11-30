@@ -87,6 +87,7 @@ QUEUE_DISPATCH_METHODS = frozenset({
     "record_oracle_mesh_first_result",
     "renew_oracle_mesh_claim",
     "oracle_mesh_device_line",
+    "oracle_mesh_run_line",
 })
 
 QUEUE_PAIRING_METHODS = frozenset({
@@ -509,6 +510,8 @@ class QueueForwardingHistoryStore:
     """
 
     _mesh_attempt_receipts = True
+    #: The queue keeps the end of a Chat turn's own dispatches and skips them after it.
+    _mesh_turn_bound = True
 
     def __init__(self, inner: Any, client: QueueStoreClient):
         if inner is None:
