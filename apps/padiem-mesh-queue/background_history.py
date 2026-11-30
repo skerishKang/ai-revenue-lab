@@ -13,7 +13,10 @@ from app.history import (
     D1HistoryStore, HistoryError, ORACLE_MESH_CLAIM_LEASE_SECONDS,
     ORACLE_MESH_CLAIMABLE_SQL, _changed_rows, _iso, _now_iso,
 )
-from app.history_constants import ORACLE_MESH_FAIR_ORDER_SQL, oracle_mesh_command_slot_sql
+from app.history_constants import (
+    ORACLE_MESH_FAIR_ORDER_SQL, ORACLE_MESH_PARALLEL_USER_SQL,
+    oracle_mesh_command_slot_sql,
+)
 
 from command_line import device_line
 
@@ -221,7 +224,8 @@ class QueueHistoryStore(D1HistoryStore):
             "WHERE state='pending' AND (nonce_sha256 IS NULL OR expires_at>?) "
             "AND (?=0 OR COALESCE(candidate.read_only, CASE WHEN candidate.kind='read' THEN 1 ELSE 0 END)=1) "
             f"AND {ORACLE_MESH_CLAIMABLE_SQL} "
-            f"AND (SELECT COUNT(*) < ? AND {_COMMAND_SLOT_SQL} "
+            f"AND (SELECT (COUNT(*) < ? OR {ORACLE_MESH_PARALLEL_USER_SQL}) "
+            f"AND {_COMMAND_SLOT_SQL} "
             "FROM oracle_mesh_dispatch AS active "
             "WHERE active.dispatch_id<>candidate.dispatch_id AND active.state='pending' "
             "AND active.nonce_sha256 IS NOT NULL "
@@ -247,7 +251,8 @@ class QueueHistoryStore(D1HistoryStore):
             "ELSE expires_at END "
             "WHERE dispatch_id=? AND state='pending' AND (nonce_sha256 IS NULL OR expires_at>?) "
             f"AND {ORACLE_MESH_CLAIMABLE_SQL} "
-            f"AND (SELECT COUNT(*) < ? AND {_COMMAND_SLOT_SQL} "
+            f"AND (SELECT (COUNT(*) < ? OR {ORACLE_MESH_PARALLEL_USER_SQL}) "
+            f"AND {_COMMAND_SLOT_SQL} "
             "FROM oracle_mesh_dispatch AS active "
             "WHERE active.dispatch_id<>candidate.dispatch_id AND active.state='pending' "
             "AND active.nonce_sha256 IS NOT NULL "

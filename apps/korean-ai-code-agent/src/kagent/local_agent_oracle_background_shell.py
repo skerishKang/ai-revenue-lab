@@ -64,7 +64,10 @@ def run_background_with_console(executor, dispatch, *, cancel_probe):
     # and session locking behavior.
     is_session = session_material(dispatch.command_text) is not None
     detached = dispatch.shell_detached
-    shares_console = detached is False or not (dispatch.user_mode and not is_session)
+    # The user helper has per-dispatch admission (#9194). The old helper keeps
+    # its own command lock, so neither helper generation needs this SYSTEM
+    # Mesh console lock. SYSTEM and all other console operations stay serial.
+    shares_console = not dispatch.user_mode and (detached is False or not is_session)
     lock = executor._node_execution_lock(dispatch) if detached is not True and shares_console else None
     acquired = lock is None
     try:

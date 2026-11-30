@@ -9,6 +9,7 @@ from __future__ import annotations
 from padiem_ai_core.tier_limits import MEMBER_LIMITS
 
 from .history_errors import HistoryForbidden
+from .pc_user_parallel_capability import parallel_user_sql
 
 MAX_HISTORY_MESSAGE_CHARS = 8000
 MAX_MODEL_CONTEXT_BYTES = 5_500_000  # bounded transport, not model token budget
@@ -84,6 +85,9 @@ ORACLE_MESH_UNREDELIVERABLE_SQL = (
     "OR COALESCE(termination,'')='cancelled')"
 )
 
+ORACLE_MESH_PARALLEL_USER_SQL = parallel_user_sql()
+
+
 #: Used inside the active-claim aggregate by both stores. MeshCentral's
 #: runcommand console drops overlapping commands for the same PC. The
 #: server's read-only operations keep their existing parallel admission.
@@ -91,6 +95,9 @@ def oracle_mesh_command_slot_sql(*, active_has_console: str = "1") -> str:
     return (
         "(candidate.kind<>'command' OR COALESCE(candidate.read_only,0)=1 "
         "OR COUNT(CASE WHEN active.kind='command' AND COALESCE(active.read_only,0)=0 "
+        "AND NOT ("
+        f"{ORACLE_MESH_PARALLEL_USER_SQL} "
+        "AND COALESCE(active.user_mode,0)=1 AND active.device_id=candidate.device_id) "
         f"AND ({active_has_console}) THEN 1 END)=0)"
     )
 

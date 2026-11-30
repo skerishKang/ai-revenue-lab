@@ -14,10 +14,11 @@ import json
 from padiem_ai_core.pc_action_verification import FILE_MUTATION_OPERATIONS
 
 from app.history import HistoryError, _now_iso
+from app.pc_user_parallel_capability import parallel_user_sql
 
 _LINE_SQL = (
     "SELECT d.dispatch_id, d.created_at, d.nonce_sha256 IS NOT NULL AS claimed, "
-    "b.job_operation_json, b.claimed_at "
+    "b.job_operation_json, b.claimed_at, " + parallel_user_sql("d") + " AS parallel "
     "FROM oracle_mesh_dispatch AS d "
     "LEFT JOIN queue_background_dispatch AS b ON b.dispatch_id=d.dispatch_id "
     "WHERE d.user_id=? AND d.device_id=? AND d.state='pending' AND d.kind='command' "
@@ -27,7 +28,7 @@ _LINE_SQL = (
 )
 _JOB_SQL = (
     "SELECT d.dispatch_id, d.state, d.created_at, d.nonce_sha256 IS NOT NULL AS claimed, "
-    "b.job_operation_json, b.claimed_at "
+    "b.job_operation_json, b.claimed_at, " + parallel_user_sql("d") + " AS parallel "
     "FROM oracle_mesh_dispatch AS d "
     "LEFT JOIN queue_background_dispatch AS b ON b.dispatch_id=d.dispatch_id "
     "WHERE d.dispatch_id=? AND d.user_id=? AND d.device_id=?"
@@ -60,6 +61,7 @@ def _entry(row, *, state: str) -> dict:
     return {
         "dispatch_id": row["dispatch_id"], "kind": line_kind(row["job_operation_json"]),
         "state": state, "queued_at": row["created_at"], "started_at": row["claimed_at"],
+        "parallel": bool(row["parallel"]),
     }
 
 
