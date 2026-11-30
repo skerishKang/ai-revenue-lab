@@ -87,6 +87,11 @@ class TierLimits:
     util_quote_sender_chars: int | None = None
     meeting_drive_audio_bytes: int | None = None
     meeting_drive_text_bytes: int | None = None
+    ui_automation_name_chars: int | None = None
+    ui_automation_expression_chars: int | None = None
+    ui_calendar_memo_chars: int | None = None
+    ui_sidebar_search_chars: int | None = None
+    ui_chat_message_chars: int | None = None
 
 
 
@@ -142,6 +147,11 @@ MEMBER_LIMITS = TierLimits(
     slot_status_seconds=10.0,
     meeting_drive_audio_bytes=180 * 1024 * 1024,
     meeting_drive_text_bytes=10 * 1024 * 1024,
+    ui_automation_name_chars=120,  # tier-limit-keep: 5 회원 자동화 제목
+    ui_automation_expression_chars=120,  # tier-limit-keep: 5 회원 실행 조건
+    ui_calendar_memo_chars=2000,  # tier-limit-keep: 5 회원 일정 메모
+    ui_sidebar_search_chars=80,  # tier-limit-keep: 5 회원 검색어
+    ui_chat_message_chars=8000,  # tier-limit-keep: 5 회원 모바일 대화 입력
 
 )
 ADMIN_LIMITS = TierLimits(

@@ -49,6 +49,7 @@ import {
 import { chatTransport } from "./lib/chat-transport";
 import { confirmDialog } from "./lib/locale";
 import { mountOperationalGlassShell } from "./lib/glass-shell";
+import { MEMBER_UI_LIMITS, parseUiLimits, UiLimitsContext, type UiLimits } from "./lib/ui-limits";
 
 /** How long the fixture answer takes to arrive. Long enough to show the loading state. */
 const FIXTURE_LATENCY_MS = 450;
@@ -82,6 +83,7 @@ export function App() {
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [authenticated, setAuthenticated] = useState(false);
+  const [uiLimits, setUiLimits] = useState<UiLimits>({ ...MEMBER_UI_LIMITS });
   const [loginOpen, setLoginOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [view, setView] = useState<WorkspaceView>("chat");
@@ -140,14 +142,17 @@ export function App() {
       .then((status) => {
         // A well-formed "not ready" answer means there is no API to talk to.
         if (!status.ready) {
-          dispatch({ type: "set-api-mode", apiMode: "offline" });
+          setUiLimits({ ...MEMBER_UI_LIMITS });
+        dispatch({ type: "set-api-mode", apiMode: "offline" });
           return;
         }
         setAuthenticated(status.authenticated === true);
+        setUiLimits(parseUiLimits(status));
         dispatch({ type: "set-api-mode", apiMode: "api" });
         return loadApiConversations();
       })
       .catch(() => {
+        setUiLimits({ ...MEMBER_UI_LIMITS });
         dispatch({ type: "set-api-mode", apiMode: "offline" });
       });
     return () => controller.abort();
@@ -606,6 +611,7 @@ export function App() {
   }, [state.mode, activeConversation, view]);
 
   return (
+    <UiLimitsContext.Provider value={uiLimits}>
     <div
       className={[
         "app-shell",
@@ -706,6 +712,7 @@ export function App() {
         onClose={() => setLoginOpen(false)}
         onSignedIn={() => {
           setAuthenticated(true);
+          void fetchAuthStatus().then((next) => setUiLimits(parseUiLimits(next))).catch(() => setUiLimits({ ...MEMBER_UI_LIMITS }));
           dispatch({ type: "set-api-mode", apiMode: "api" });
           void loadApiConversations();
         }}
@@ -724,5 +731,6 @@ export function App() {
         onSelectTheme={handleSelectTheme}
       />
     </div>
+    </UiLimitsContext.Provider>
   );
 }
