@@ -571,6 +571,8 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set -euo pipefail
+          # Pass only on 403 whose JSON error.code is rpc_proof_required (identity_probe_contract).
+          # A 404 means a wrong path or a removed route, so it fails here.
           auth=( -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" -H "Content-Type: application/json" )
           sub="${RUNNER_TEMP}/identity-probe-subdomain.json"
           curl -fsS "${auth[@]}" "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/workers/subdomain" -o "${sub}"
@@ -580,8 +582,9 @@ jobs:
           status="0"
           verdict="retry"
           for attempt in $(seq 1 6); do
+            rm -f "${body}"
             status="$(curl -sS -o "${body}" -w '%{http_code}' --max-time 20 -X POST "https://${IDENTITY_WORKER}.${subdomain}.workers.dev/internal/rpc/resolve_current_auth_session" -H 'content-type: application/json' --data '{}' || true)"
-            verdict="$(PYTHONPATH=.github/scripts python -c 'import sys; from identity_probe_contract import classify_probe_status; print(classify_probe_status(int(sys.argv[1])))' "${status}")"
+            verdict="$(PYTHONPATH=.github/scripts python -c 'import sys; from identity_probe_contract import classify_probe_file; print(classify_probe_file(int(sys.argv[1]), sys.argv[2]))' "${status}" "${body}")"
             if [ "${verdict}" != "retry" ]; then
               break
             fi
@@ -597,7 +600,7 @@ jobs:
               exit 1
               ;;
             *)
-              echo "IDENTITY_POST_DEPLOY_PROBE=FAIL_UNEXPECTED_STATUS_ROLLBACK_FOLLOWS"
+              echo "IDENTITY_POST_DEPLOY_PROBE=FAIL_UNEXPECTED_RESPONSE_ROLLBACK_FOLLOWS"
               exit 1
               ;;
           esac
