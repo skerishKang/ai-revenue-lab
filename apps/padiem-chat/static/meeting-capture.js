@@ -925,11 +925,8 @@
       } catch (error) {
         if (!signedIn) return;
         const code = error?.code || "";
-        if (code === "upload_too_large" && Number.isSafeInteger(error.maxBytes)) {
-          const maxBytes = error.maxBytes.toLocaleString();
-          say("파일 크기가 계정 또는 Google Drive 허용치를 넘었습니다. 최대 " + maxBytes
-            + "바이트까지 올릴 수 있습니다. 원본은 이 화면에 남아 있습니다.");
-        } else if (code === "drive_write_unavailable") {
+        if (provider?.reportUploadLimitError?.(error, say)) return;
+        if (code === "drive_write_unavailable") {
           // The button stays visible by design; a missing Drive write grant
           // gets a short notice with the connection screen one click away.
           statusText.replaceChildren(doc.createTextNode(

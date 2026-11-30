@@ -27,6 +27,15 @@
         && !url.hash && !url.username && !url.password;
     } catch (_) { return false; }
   }
+  function reportUploadLimitError(error, show) {
+    if (error?.code !== "upload_too_large" || !Number.isSafeInteger(error.maxBytes)) {
+      return false;
+    }
+    const maxBytes = error.maxBytes.toLocaleString();
+    show("파일 크기가 계정 또는 Google Drive 허용치를 넘었습니다. 최대 " + maxBytes
+      + "바이트까지 올릴 수 있습니다. 원본은 이 화면에 남아 있습니다.");
+    return true;
+  }
   function checkedBlob(blob) {
     if (!blob || typeof blob.slice !== "function" || !Number.isSafeInteger(blob.size)
       || blob.size < 1 || !ALLOWED_TYPES.has(blob.type)) {
@@ -111,5 +120,5 @@
     }
     throw new UploadError("incomplete_drive_upload");
   }
-  return Object.freeze({ SESSION_PATH, isSessionUri, begin, upload, UploadError });
+  return Object.freeze({ SESSION_PATH, isSessionUri, begin, upload, reportUploadLimitError, UploadError });
 });
