@@ -16,9 +16,12 @@ import time
 import types
 import unittest
 from contextlib import nullcontext
+from unittest.mock import patch
 
 import kagent.local_agent_mesh_concurrency as concurrency
 from kagent.local_agent_mesh_concurrency import console_line, install_thread_hooks
+from kagent.local_agent_meshcentral_command_port import MeshCentralCommandOutcome
+from kagent import local_agent_meshcentral_detached as detached
 from kagent.local_agent_oracle_background_shell import _Stacked, run_dispatch_command
 
 WAIT = 5.0  # every blocking wait in this file ends by this bound
@@ -31,7 +34,7 @@ class _NodeCase(unittest.TestCase):
 
     def _forget(self):
         with concurrency._gates_guard:
-            for registry in (concurrency._console_lines, concurrency._gates):
+            for registry in (concurrency._console_lines, concurrency._detached_turns, concurrency._gates):
                 for key in [k for k in registry if k.startswith(self.node)]:
                     registry.pop(key)
         with concurrency._claims_guard:
@@ -39,6 +42,63 @@ class _NodeCase(unittest.TestCase):
 
 
 class ConsoleLineTests(_NodeCase):
+    def test_a_detached_launch_waiting_on_this_pc_goes_before_the_next_status(self):
+        probe_entered, release_probe, launch_queued = (threading.Event() for _ in range(3))
+        events, results = [], {}
+        same_worker_lock = threading.Lock()
+
+        def run_command(*, deliver_as_file=False, **_):
+            name = threading.current_thread().name
+            events.append((name, "launch" if deliver_as_file else "probe"))
+            if deliver_as_file:
+                return MeshCentralCommandOutcome("no_exit_code", None, b"PADIEM_DETACHED:started\n")
+            if name == "observe" and not probe_entered.is_set():
+                probe_entered.set()
+                if release_probe.wait(WAIT):
+                    return MeshCentralCommandOutcome("no_exit_code", None, b"PADIEM_DETACHED:running\n")
+            return MeshCentralCommandOutcome("no_exit_code", None, b"PADIEM_DETACHED:missing\n")
+
+        executor = types.SimpleNamespace(
+            _command_port=types.SimpleNamespace(run_command=run_command),
+            _node_execution_lock=lambda _: same_worker_lock,
+            _post=lambda *_: (200, {"console_released": True}),
+            active_dispatch_ids=lambda: (),
+        )
+
+        def ask(key, node, dispatch_digit):
+            dispatch = types.SimpleNamespace(
+                node_ref=node, dispatch_id="dsp_" + dispatch_digit * 32,
+                nonce="e" * 32, shell_detached=True,
+            )
+            results[key] = run_dispatch_command(
+                executor, dispatch, renew_path="/test", command="Write-Output fixture",
+                cancel_probe=lambda: False, phase_observer=lambda _: None,
+            ).termination
+
+        condition = concurrency.detached_console_turn(self.node)._line._cond
+        original_wait = condition.wait
+
+        def wait(*args, **kwargs):
+            if threading.current_thread().name == "waiting-launch":
+                launch_queued.set()
+            return original_wait(*args, **kwargs)
+
+        observer = threading.Thread(target=ask, name="observe", args=("observe", self.node, "a"), daemon=True)
+        launcher = threading.Thread(target=ask, name="waiting-launch", args=("launch", self.node, "b"), daemon=True)
+        with patch.object(condition, "wait", wait), patch.object(detached, "time", types.SimpleNamespace(sleep=lambda _: None)):
+            observer.start()
+            try:
+                self.assertTrue(probe_entered.wait(WAIT))
+                launcher.start()
+                self.assertTrue(launch_queued.wait(WAIT))
+            finally:
+                release_probe.set()
+                observer.join(WAIT)
+                if launcher.ident is not None:
+                    launcher.join(WAIT)
+        self.assertEqual(results, {"observe": "no_reply", "launch": "no_reply"})
+        self.assertEqual(events[:3], [("observe", "launch"), ("observe", "probe"), ("waiting-launch", "launch")])
+
     def test_exchanges_on_one_pc_never_overlap_and_go_in_asking_order(self):
         order, active, peak, lock = [], [0], [0], threading.Lock()
 
