@@ -1306,8 +1306,8 @@
   // #4488 Phase A: recent runs are progressive disclosure on the Claw entry.
 
   let clawRunHistoryInFlight = false;
-  // #3932: server caps owner-scoped history at MAX_CLAW_RUNS=30.
-  // Expanding is a read-only, explicit user action, not pagination authority.
+  // Member run history is capped at 30; verified administrators can continue
+  // with explicit read-only expansions. No browser-side role authority.
   let clawRunHistoryLimit = 10;
   let pendingClawRunFocusId = "";
   const clawRunHistoryPdfControllers = new Set();

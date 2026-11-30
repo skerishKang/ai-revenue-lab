@@ -1,0 +1,29 @@
+/* #9176: animate only the live thought and work-card title glyphs.
+ * Existing lifecycle and activity marker own the state; no new state or
+ * component palette. The two opaque sRGB stops stay on the readable side
+ * of the theme surface, including throughout the interpolated band. */
+@supports (background-clip: text) and (background-image: linear-gradient(90deg in srgb, light-dark(black, white), color-mix(in srgb, black, white))) {
+  @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+    .assistant-message[data-lifecycle="streaming"]:not([data-answer-started="true"]) .orchestration-thought-summary > summary,
+    .assistant-message[data-lifecycle="streaming"] .capability-kit-header:has(> .capability-current.padiem-activity-sweep:not([hidden])) > strong {
+      background-image: linear-gradient(90deg in srgb,
+        light-dark(var(--text), color-mix(in srgb, var(--text) 80%, var(--bg))) 38%,
+        light-dark(color-mix(in srgb, var(--text) 80%, var(--bg)), var(--text)) 50%,
+        light-dark(var(--text), color-mix(in srgb, var(--text) 80%, var(--bg))) 62%);
+      background-size: 250% 100%;
+      background-repeat: no-repeat;
+      background-clip: text;
+      color: transparent;
+      animation: padiem-active-title-shimmer 2.4s linear infinite;
+    }
+
+    .assistant-message[data-lifecycle="streaming"]:not([data-answer-started="true"]) .orchestration-thought-summary > summary::marker {
+      color: var(--text);
+    }
+
+    @keyframes padiem-active-title-shimmer {
+      from { background-position: 100% center; }
+      to { background-position: 0% center; }
+    }
+  }
+}

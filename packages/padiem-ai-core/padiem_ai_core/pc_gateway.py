@@ -18,6 +18,9 @@ from .pc_walk_arguments import valid_list_page, valid_search_page
 # This is an HTTP response window. It is never sent to a PC executor.
 MCP_RESPONSE_WAIT_SECONDS = 70
 
+#: Rows per queue RPC, independent of the caller's complete history length.
+PC_JOBS_RECENT_PAGE_SIZE = 200
+
 PC_GATEWAY_TOOLS = {
     "claw.pc.list_files": {"path", "depth", "offset", "cursor"},
     "claw.pc.read_file": {"path"},

@@ -55,6 +55,22 @@
     content.appendChild(summary);
   }
 
+  function formatSourceDate(value) {
+    const parsed = new Date(value);
+    if (Number.isNaN(parsed.getTime())) return value;
+    const locale = document.documentElement?.lang
+      || (typeof navigator !== "undefined" ? navigator.language : "")
+      || "ko-KR";
+    try {
+      return new Intl.DateTimeFormat(locale, {
+        month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
+        hour12: false,
+      }).format(parsed);
+    } catch (_) {
+      return parsed.toLocaleString();
+    }
+  }
+
   function renderSources(article, evidence, research = null) {
     if (!(article instanceof Element) || !article.isConnected || !Array.isArray(evidence)) return;
     const content = article.querySelector(".assistant-content");
@@ -114,7 +130,9 @@
       if (typeof item.retrieved_at === "string" && item.retrieved_at.trim()) {
         const retrieved = document.createElement("small");
         retrieved.className = "answer-source-retrieved-at";
-        retrieved.textContent = item.retrieved_at.trim();
+        const rawDate = item.retrieved_at.trim();
+        retrieved.textContent = formatSourceDate(rawDate);
+        retrieved.title = rawDate;
         copy.append(retrieved);
       }
       anchor.append(number, copy);

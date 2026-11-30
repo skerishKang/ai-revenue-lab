@@ -18,6 +18,7 @@ from .claw_memory_routes import _resolve_memory_workspace
 from .connector_account_shadow import mode_connector_read
 from .control_plane_identity import IdentityBridgeError
 from .history import HistoryError, HistoryForbidden
+from .mcp_pc_session_receipt import SessionInputReceipt
 from .pc_dispatch_ttl import dispatch_ttl_seconds
 from .request_telemetry import emit_stage_event
 from .oracle_mesh_contract import (
@@ -355,6 +356,8 @@ async def dispatch_oracle_mesh_command_intent(
     maintenance_before_write=None,
     shell_retry_fingerprint: str | None = None,
     file_retry_fingerprint: str | None = None,
+    shell_input: bool = False,
+    session_input_receipt: SessionInputReceipt | None = None,
 ) -> JSONResponse:
     """Owner intent for ONE terminal command on the pinned management PC.
 
@@ -380,12 +383,16 @@ async def dispatch_oracle_mesh_command_intent(
     if file_retry_fingerprint is not None:
         from padiem_ai_core.pc_file_receipts import keyed_file_reference
 
-        if trusted_owner is None or files_target is None or shell_retry_fingerprint is not None:
+        if (trusted_owner is None or files_target is None or shell_retry_fingerprint is not None
+                or session_input_receipt is not None or shell_input):
             return _error(422, "oracle_mesh_file_call_invalid")
         try:
             keyed_ref = keyed_file_reference(wire["run_id"], tool_call_ref, file_retry_fingerprint)
         except (KeyError, ValueError):
             return _error(422, "oracle_mesh_file_call_invalid")
+    if shell_input and (trusted_owner is None or not background or read_only
+                        or not is_pc_shell_job_operation(job_operation) or not ttl_seconds):
+        return _error(422, "oracle_mesh_command_invalid")
     if shell_retry_fingerprint is not None and (
         trusted_owner is None or not background or read_only
         or (job_operation is not None and not is_pc_shell_job_operation(job_operation))
@@ -394,6 +401,15 @@ async def dispatch_oracle_mesh_command_intent(
         or any(char not in "0123456789abcdef" for char in shell_retry_fingerprint)
     ):
         return _error(422, "oracle_mesh_command_invalid")
+    if session_input_receipt is not None and (
+        trusted_owner is None or not user_mode or background or read_only
+        or job_operation is not None or tool_call_ref is not None
+        or shell_input or shell_retry_fingerprint is not None or session_input_receipt.fingerprint is None
+        or wire.get("run_id") != session_input_receipt.run_id
+    ):
+        return _error(422, "oracle_mesh_command_invalid")
+    retry_fingerprint = (session_input_receipt.fingerprint
+                         if session_input_receipt is not None else shell_retry_fingerprint)
     if trusted_owner is None:
         session, denial = await _verified_owner_request(request)
         if denial is not None or session is None:
@@ -498,7 +514,7 @@ async def dispatch_oracle_mesh_command_intent(
         return _error(*update_denial)
 
     bound = None
-    if shell_retry_fingerprint is None:
+    if retry_fingerprint is None:
         try:
             bound = await history_store.get_local_task_correlation(uid, wire["run_id"])
         except Exception:
@@ -519,7 +535,7 @@ async def dispatch_oracle_mesh_command_intent(
         evidence_ref = bound.get("evidence_ref")
         request_fingerprint = bound["request_fingerprint"]
     else:
-        suffix = uuid.uuid4().hex
+        suffix = session_input_receipt.suffix if session_input_receipt is not None else uuid.uuid4().hex
         cmd_id = "oracle_mesh_cmd_" + suffix
         # A file tool call is keyed by its stable per-call reference, so the
         # same call inside one run cannot execute twice. Other lanes keep the
@@ -530,12 +546,31 @@ async def dispatch_oracle_mesh_command_intent(
         evidence_ref = None
         # The command is part of the correlation: a different command for the
         # same run is a different request, never a silent retarget.
-        request_fingerprint = shell_retry_fingerprint or file_retry_fingerprint or hashlib.sha256(
+        request_fingerprint = retry_fingerprint or file_retry_fingerprint or hashlib.sha256(
             (account_ref + "|" + target["node_ref"] + "|" + command).encode("utf-8")
         ).hexdigest()
 
     if ttl_seconds is None:
         ttl_seconds = dispatch_ttl_seconds(run_row)
+    from .oracle_mesh_shell_input import discard_shell_input, stage_shell_input
+    from .queue_store_proxy import QueueUnavailable
+    staged_input = None
+    if shell_input:
+        try:
+            staged_input = await stage_shell_input(
+                request, material=command, owner=uid, run_id=wire["run_id"],
+                device_id=target.get("device_id") or target["node_ref"],
+                user_mode=user_mode,
+            )
+        except QueueUnavailable as exc:
+            if exc.status_code == 413:
+                return _error(413, "pc_shell_input_queue_body_too_large")
+            return _error(503, "pc_shell_input_unavailable")
+        except (TypeError, ValueError):
+            return _error(422, "oracle_mesh_command_invalid")
+        if staged_input is None:
+            return _error(503, "pc_shell_input_unavailable")
+        command = staged_input.marker()
     now = datetime.now(timezone.utc)
     try:
         # A maintenance row is the execution authority. Re-read all host-side
@@ -569,12 +604,16 @@ async def dispatch_oracle_mesh_command_intent(
             **({"background": background, "job_operation": job_operation}
                if background or job_operation is not None else {}),
             user_mode=user_mode,
-            **({"retain_shell_receipt": True} if shell_retry_fingerprint is not None else {}),
+            **({"retain_shell_receipt": True} if retry_fingerprint is not None else {}),
             **({"retain_file_receipt": True} if keyed_ref else {}),
         )
     except HistoryForbidden:
+        if staged_input is not None:
+            await discard_shell_input(request, staged_input)
         return _error(404, "oracle_mesh_run_unavailable")
     except HistoryError as exc:
+        if staged_input is not None:
+            await discard_shell_input(request, staged_input)
         if str(exc) == "pc_file_retry_conflict":
             return _error(409, "pc_file_retry_conflict")
         if str(exc) == "oracle mesh dispatch row exceeds the storage row bound":
@@ -590,12 +629,15 @@ async def dispatch_oracle_mesh_command_intent(
         return _error(409, "oracle_mesh_dispatch_refused")
     except Exception:
         return _error(503, "oracle_mesh_dispatch_unavailable")
-    if shell_retry_fingerprint is not None and not shell_retry_receipt_matches(
-        dispatch, request_fingerprint=shell_retry_fingerprint, account_ref=account_ref,
+    if staged_input is not None and dispatch.get("command_text", command) != command:
+        await discard_shell_input(request, staged_input)
+    if retry_fingerprint is not None and not shell_retry_receipt_matches(
+        dispatch, request_fingerprint=retry_fingerprint, account_ref=account_ref,
         workspace_ref=connector_workspace_ref, device_id=target.get("device_id") or target["node_ref"],
         user_mode=user_mode,
     ):
-        return _error(409, "pc_shell_retry_conflict")
+        return _error(409, "pc_session_input_retry_conflict" if session_input_receipt is not None
+                      else "pc_shell_retry_conflict")
     return _response({
         "ok": True,
         "dispatch": {

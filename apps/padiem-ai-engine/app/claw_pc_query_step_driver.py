@@ -34,6 +34,8 @@ from typing import Any, Mapping
 
 from padiem_ai_core.pc_chunk_result import pc_chunk_projection as _pc_chunk_projection
 from padiem_ai_core.tool_runtime import ToolHandlerError, ToolRuntime
+
+from .pc_output_pages import pc_output_pages, read_pc_json
 from padiem_ai_core.tool_registry import ToolRegistrySnapshot
 from padiem_ai_core.tool_resource_policy import ToolResourcePolicy
 from padiem_ai_core.agent_runtime import AgentStepDecision
@@ -879,7 +881,6 @@ def _pc_write_result(output: str) -> dict | None:
 #: A listing or a search page is read from the stored original, not from a
 #: head/tail preview: a preview that cut the middle of the JSON dropped rows from
 #: a page the caller was told had 50 of them.
-PC_PAGE_OUTPUT_MAX_BYTES = 8_000_000
 _PC_JSON_DATE = re.compile(r"/Date\((-?\d+)(?:[+-]\d{4})?\)/\Z")
 _PC_ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}T[\d:.]+(?:Z|[+-]\d{2}:\d{2})\Z")
 
@@ -938,68 +939,26 @@ def _pc_list_item(row) -> dict | None:
     return item
 
 
-async def _pc_full_output(*, final, service, request_factory, secret, owner, code, limit):
-    """The complete output of one PC step, never a head/tail preview.
-
-    A page of 50 rows can exceed the Chat endpoint's preview bound, and that
-    preview keeps the first and last bytes only - so a listing parsed from it
-    silently loses rows. The stored original is the same verified output behind
-    its owner handle, so it is read in order and joined.
-    """
-    output = final.get("output")
-    ref = final.get("output_ref")
-    if ref is None:
-        if not isinstance(output, str):
-            raise ToolHandlerError(
-                code + "_output_missing", "Verified PC output is unavailable",
-            )
-        return output
-    if (
-        not isinstance(ref, dict)
-        or not isinstance(ref.get("handle"), str)
-        or re.fullmatch(r"[0-9a-f]{64}", ref["handle"]) is None
-        or type(ref.get("size")) is not int or ref["size"] < 0
-        or ref["size"] > limit
-    ):
-        raise ToolHandlerError(
-            code + "_output_unavailable", "Verified PC output is unavailable",
-        )
-    offset, chunks = 0, []
-    while offset < ref["size"]:
-        page_result = await _signed_files_call(
+async def _pc_structured_output(*, final, service, request_factory, secret, owner, code):
+    async def fetch(payload):
+        return await _signed_files_call(
             service=service, request_factory=request_factory, secret=secret,
-            owner=owner, mode="read_output",
-            payload={
-                "handle": ref["handle"], "offset": offset,
-                "length": min(65_536, ref["size"] - offset),
-            },
+            owner=owner, mode="read_output", payload=payload,
         )
-        page = page_result.get("result") if isinstance(page_result, dict) else None
-        text = page.get("content") if isinstance(page, dict) else None
-        if not isinstance(text, str) or not text:
-            raise ToolHandlerError(
-                code + "_output_unavailable", "Verified PC output is unavailable",
-            )
-        offset += len(text.encode("utf-8"))
-        if offset > ref["size"]:
-            raise ToolHandlerError(
-                code + "_output_unavailable", "Verified PC output is unavailable",
-            )
-        chunks.append(text)
-    return "".join(chunks)
 
-
-def _pc_share_unavailable_output(output: str) -> bool:
-    """#8037: the closed share-unavailable verdict, exactly the reviewed shape."""
     try:
-        parsed = json.loads(output)
-    except (TypeError, ValueError):
-        return False
-    return (
-        isinstance(parsed, dict)
-        and parsed.get("ok") is False
-        and parsed.get("error") == "pc_share_unavailable"
-    )
+        parsed = await read_pc_json(pc_output_pages(final, fetch=fetch, code=code))
+    except (TypeError, ValueError) as exc:
+        label = "PC folder listing" if code == "pc_list" else "PC search result"
+        raise ToolHandlerError(code + "_output_invalid", label + " is not valid JSON") from exc
+    _check_pc_share_unavailable(parsed)
+    return parsed
+
+
+def _check_pc_share_unavailable(parsed):
+    if (isinstance(parsed, dict) and parsed.get("ok") is False
+            and parsed.get("error") == "pc_share_unavailable"):
+        raise ToolHandlerError("pc_share_unavailable", "The network share could not be reached")
 
 
 def _pc_list_folder_prefix(
@@ -1338,25 +1297,10 @@ async def _project_pc_file_result(
         "exit_code": exit_code,
     }
     if op == "list":
-        full = await _pc_full_output(
+        parsed = await _pc_structured_output(
             final=final, service=service, request_factory=request_factory,
             secret=secret, owner=owner, code="pc_list",
-            limit=PC_PAGE_OUTPUT_MAX_BYTES,
         )
-        if _pc_share_unavailable_output(full):
-            # #8037: the share bound closed the listing. A named
-            # closed code, never a generic execution failure.
-            raise ToolHandlerError(
-                "pc_share_unavailable",
-                "The network share could not be reached",
-            )
-        try:
-            parsed = json.loads(full)
-        except (TypeError, ValueError) as exc:
-            raise ToolHandlerError(
-                "pc_list_output_invalid",
-                "PC folder listing is not valid JSON",
-            ) from exc
         _check_pc_walk_error(parsed)
         # A missing folder is reported by the PC as a closed verdict,
         # not as a broken JSON page: keep "없음" distinct from an
@@ -1764,6 +1708,17 @@ def _pc_search_query(arguments) -> tuple[str, str, str | None, int | None]:
 
 
 def _pc_search_projection(output: str, *, query: str, mode: str) -> dict[str, Any]:
+    try:
+        parsed = json.loads(output)
+    except (TypeError, ValueError) as exc:
+        raise ToolHandlerError(
+            "pc_search_output_invalid", "PC search result is not valid JSON",
+        ) from exc
+    _check_pc_share_unavailable(parsed)
+    return _pc_search_fields(parsed, query=query, mode=mode)
+
+
+def _pc_search_fields(parsed, *, query: str, mode: str) -> dict[str, Any]:
     """Bound the PC's search answer to the rows the model may see.
 
     The PC already caps itself at 50 rows; a larger or malformed answer is a
@@ -1771,17 +1726,6 @@ def _pc_search_projection(output: str, *, query: str, mode: str) -> dict[str, An
     below cross this boundary — no absolute path, engine error text or file
     contents beyond one match line.
     """
-    try:
-        parsed = json.loads(output)
-    except (TypeError, ValueError) as exc:
-        raise ToolHandlerError(
-            "pc_search_output_invalid", "PC search result is not valid JSON",
-        ) from exc
-    if _pc_share_unavailable_output(output):
-        # #8037: the share bound closed the search before any row was produced.
-        raise ToolHandlerError(
-            "pc_share_unavailable", "The network share could not be reached",
-        )
     _check_pc_walk_error(parsed)
     if parsed == {"ok": True, "status": "cancellation_requested"}:
         return {"ok": True, "query": query, "mode": mode, "engine": "list",
@@ -2071,12 +2015,11 @@ def _make_pc_search_handler(
                         "pc_search_output_missing",
                         "Verified PC outcome is incomplete",
                     )
-                projection = _pc_search_projection(
-                    await _pc_full_output(
+                projection = _pc_search_fields(
+                    await _pc_structured_output(
                         final=final, service=service,
                         request_factory=request_factory, secret=secret,
                         owner=owner, code="pc_search",
-                        limit=PC_PAGE_OUTPUT_MAX_BYTES,
                     ),
                     query=query, mode=search_mode,
                 )

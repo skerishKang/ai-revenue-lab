@@ -65,6 +65,7 @@ def _start_helper(exe: Path, secret_file: Path, device_id: str) -> subprocess.Po
         ],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
+        env={**os.environ, "ProgramData": str(secret_file.parent / "program-data")},
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
 

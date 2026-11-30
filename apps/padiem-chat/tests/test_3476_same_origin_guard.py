@@ -16,6 +16,7 @@ from app.auth import SESSION_COOKIE, create_session_token
 from app.claw_local_task_result_routes import CLAW_LOCAL_TASK_RESULT_PATH
 from app.config import Settings
 from app.main import create_app
+from app.model_request_tier import ModelRequestLimitsMiddleware
 from app.orchestration_routes import install_orchestration_routes
 from app.request_telemetry import RequestTelemetryMiddleware
 from app.session_revocation_guard import SessionRevocationGuardMiddleware
@@ -371,6 +372,7 @@ def test_guard_is_installed_by_the_composition_root() -> None:
         RequestTelemetryMiddleware,
         SameOriginGuardMiddleware,
         SessionRevocationGuardMiddleware,
+        ModelRequestLimitsMiddleware,
     ]
 
 

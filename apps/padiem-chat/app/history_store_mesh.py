@@ -15,13 +15,16 @@ from typing import Any
 
 from .history_constants import (
     ORACLE_MESH_CLAIMABLE_SQL, ORACLE_MESH_CLAIM_LEASE_SECONDS,
-    ORACLE_MESH_COMMAND_SLOT_SQL, ORACLE_MESH_UNREDELIVERABLE_SQL,
+    ORACLE_MESH_COMMAND_SLOT_SQL, ORACLE_MESH_FAIR_ORDER_SQL, ORACLE_MESH_UNREDELIVERABLE_SQL,
 )
 from .history_errors import HistoryError, HistoryForbidden
 from .history_mesh_original import MAX_MESH_PATH_CHARS, MAX_MESH_REFERENCE_CHARS, MAX_MESH_ROW_BYTES, ORACLE_MESH_ORIGINAL_MAX_BYTES, _MESH_PATH_FIELDS, _oracle_mesh_original_max_bytes
 from .history_rows import _changed_rows, _tagged
 from .history_text import _iso, _lane_count_age, _lane_node, _now_iso
 from .history_store_core import StoreCore
+from .history_store_mesh_attempts import (
+    finish_attempt, inspect_attempt, receive_attempt, store_attempt_original,
+)
 
 
 class MeshDispatchStore(StoreCore):
@@ -354,7 +357,7 @@ class MeshDispatchStore(StoreCore):
             "AND active.nonce_sha256 IS NOT NULL AND active.claimed_until>? "
             "AND (active.node_ref=candidate.node_ref "
             "OR active.device_id=candidate.device_id)) "
-            "ORDER BY CASE WHEN COALESCE(read_only, CASE WHEN kind='read' THEN 1 ELSE 0 END)=1 THEN 0 ELSE 1 END, created_at ASC LIMIT 1",
+            f"ORDER BY {ORACLE_MESH_FAIR_ORDER_SQL} LIMIT 1",
             "pending", now, int(short_only is True), now, now,
         )
         return dict(row) if row is not None else None
@@ -371,9 +374,8 @@ class MeshDispatchStore(StoreCore):
 
         One conditional statement: a result that lands first (state leaves
         ``pending``) or a renewal that lands first (``claimed_until`` moves on) is
-        left alone, and a late submission under the old nonce is then refused by
-        the existing ``state='pending'`` gate instead of attaching to a row that
-        has been settled. A ``read`` that nobody stopped is not touched: it is
+        left alone. The original nonce remains available to authenticate a late
+        result. A ``read`` that nobody stopped is not touched: it is
         still re-delivered by the claim below.
         """
         written = await self._run(
@@ -393,9 +395,8 @@ class MeshDispatchStore(StoreCore):
         one round. #5895 makes the hand-out a lease — the same UPDATE records the
         instant the claim may be handed out again, under the same condition the
         yield uses — so a claim whose response never reached the executor is not
-        a permanent loss. Re-claiming rolls the nonce, so a submission still
-        carrying the superseded nonce is refused by the existing nonce comparison
-        instead of attaching a second result. Returns False when another poll won
+        a permanent loss. Re-claiming rolls the nonce and preserves the previous
+        attempt so a late result can be stored there. Returns False when another poll won
         this round, when it expired, or when it left pending meanwhile.
         """
         if not isinstance(dispatch_id, str) or not dispatch_id:
@@ -621,7 +622,8 @@ class MeshDispatchStore(StoreCore):
         }
 
     async def consume_oracle_mesh_dispatch(
-        self, *, dispatch_id: str, nonce: str, node_ref: str | None = None
+        self, *, dispatch_id: str, nonce: str, node_ref: str | None = None,
+        inspect_result: bool = False, result_receipt: dict[str, Any] | None = None,
     ) -> dict[str, Any] | None:
         """#4139 — accept one result submission for one dispatch, atomically.
 
@@ -656,6 +658,11 @@ class MeshDispatchStore(StoreCore):
         if node_ref is not None:
             if not isinstance(node_ref, str) or not node_ref:
                 raise HistoryError("node_ref must be a bounded reference")
+        presented = _hashlib.sha256(nonce.encode("utf-8")).hexdigest()
+        if inspect_result:
+            return await inspect_attempt(self, dispatch_id, presented, node_ref)
+        if result_receipt is not None:
+            return await receive_attempt(self, dispatch_id, presented, node_ref, result_receipt)
         row = await self._first(
             "SELECT dispatch_id, user_id, run_id, kind, command_text, command_id, tool_request_ref, "
             "request_id, revision_ref, evidence_ref, request_fingerprint, account_ref, "
@@ -676,7 +683,6 @@ class MeshDispatchStore(StoreCore):
         # nonce still proves this is the claimed executor, and the claim/lease
         # gate above still decides delivery. Only a foreign or stale nonce is
         # refused here.
-        presented = _hashlib.sha256(nonce.encode("utf-8")).hexdigest()
         if not _hmac.compare_digest(presented, expected):
             return None
         state = row.get("state")
@@ -787,7 +793,8 @@ class MeshDispatchStore(StoreCore):
         return parked is not None and parked.get("state") == "store_failed"
 
     async def finish_oracle_mesh_dispatch(
-        self, *, dispatch_id: str, outcome: str
+        self, *, dispatch_id: str, outcome: str,
+        receipt_ref: str | None = None, original_message_id: str | None = None,
     ) -> bool:
         """#4139 — close one received (or retried) dispatch, once.
 
@@ -796,6 +803,8 @@ class MeshDispatchStore(StoreCore):
         """
         if outcome not in ("done", "failed"):
             raise HistoryError("outcome must be done or failed")
+        if receipt_ref is not None:
+            return await finish_attempt(self, dispatch_id, receipt_ref, outcome, original_message_id)
         written = await self._run(
             "UPDATE oracle_mesh_dispatch SET state=? "
             "WHERE dispatch_id=? AND state=?",
@@ -844,8 +853,8 @@ class MeshDispatchStore(StoreCore):
 
     async def store_oracle_mesh_command_result(
         self, *, user_id: str, dispatch_id: str, conversation_id: str,
-        message_id: str, raw: str, expected_sha256: str, expected_bytes: int,
-        verified: Any = None,
+        message_id: str, raw: str | bytes, expected_sha256: str, expected_bytes: int,
+        verified: Any = None, attempt_ref: str | None = None, media_type: str = "text/plain; charset=utf-8",
     ) -> str:
         """#5015 — keep one small verified command output for Engine re-feed.
 
@@ -857,6 +866,12 @@ class MeshDispatchStore(StoreCore):
         unchanged. Empty bodies are never stored here; the withheld-body notice
         path owns those.
         """
+        if attempt_ref is not None:
+            return await store_attempt_original(
+                self, user_id=user_id, dispatch_id=dispatch_id, conversation_id=conversation_id,
+                message_id=message_id, raw=raw, expected_sha256=expected_sha256,
+                expected_bytes=expected_bytes, attempt_ref=attempt_ref, media_type=media_type,
+            )
         if not isinstance(user_id, str) or not user_id:
             raise HistoryError("user_id is required")
         if not isinstance(raw, str) or not raw:
@@ -886,7 +901,7 @@ class MeshDispatchStore(StoreCore):
     async def store_oracle_mesh_original_bytes(
         self, *, user_id: str, dispatch_id: str, conversation_id: str,
         message_id: str, raw: bytes, media_type: str,
-        expected_sha256: str, expected_bytes: int,
+        expected_sha256: str, expected_bytes: int, verified: Any = None,
     ) -> str:
         """#4139 — keep one desktop screenshot in the private R2 original store.
 
@@ -926,7 +941,7 @@ class MeshDispatchStore(StoreCore):
 
     async def read_oracle_mesh_original(
         self, *, user_id: str, dispatch_id: str, conversation_id: str,
-        message_id: str,
+        message_id: str, attempt_ref: str | None = None,
     ) -> tuple[bytes, str] | None:
         """#4139 — read one stored command original for its owning account.
 
@@ -937,9 +952,10 @@ class MeshDispatchStore(StoreCore):
         """
         if not isinstance(user_id, str) or not user_id:
             return None
+        attempt = {"attempt_ref": attempt_ref} if attempt_ref is not None else {}
         row = await self._dispatch(
-            "get_oracle_mesh_dispatch_pin", user_id=user_id, dispatch_id=dispatch_id)
-        if row is None:
+            "get_oracle_mesh_dispatch_pin", user_id=user_id, dispatch_id=dispatch_id, **attempt)
+        if row is None or (attempt and row.get("original_message_id") != message_id):
             return None
         pinned_sha = row.get("result_sha256")
         pinned_bytes = row.get("result_bytes")

@@ -159,6 +159,60 @@ _gates_guard = threading.Lock()
 _gates: dict[str, _PcGate] = {}
 
 
+class _ConsoleLine:
+    """One PC's MeshCentral ``runcommand`` console: one exchange at a time, in asking order.
+
+    MeshCentral answers a ``runcommand`` that arrives while the console is busy with
+    "already busy" and drops it (#52). Every console exchange of this process - a
+    command, a read-only list/search page or range read, a file read's path check -
+    therefore waits for its turn behind the exchanges that asked before it on the same
+    PC. The turn goes in asking order, so a run of read-only pages cannot keep an earlier
+    command waiting, and a command cannot keep earlier pages waiting. Nothing here is a
+    time limit: a long exchange is waited for, never skipped.
+    """
+
+    def __init__(self) -> None:
+        self._cond = threading.Condition()
+        self._next = 0
+        self._serving = 0
+
+    def enter(self) -> None:
+        with self._cond:
+            ticket = self._next
+            self._next += 1
+            while ticket != self._serving:
+                self._cond.wait()
+
+    def leave(self) -> None:
+        with self._cond:
+            self._serving += 1
+            self._cond.notify_all()
+
+
+class _ConsoleLock:
+    """A reusable ``with`` handle on one PC's console line."""
+
+    def __init__(self, line: _ConsoleLine) -> None:
+        self._line = line
+
+    def __enter__(self) -> "_ConsoleLock":
+        self._line.enter()
+        return self
+
+    def __exit__(self, *_exc: Any) -> None:
+        self._line.leave()
+
+
+_console_lines: dict[str, _ConsoleLine] = {}
+
+
+def console_line(node_ref: str) -> _ConsoleLock:
+    """The process-wide console line of one PC, shared by every worker."""
+
+    with _gates_guard:
+        return _ConsoleLock(_console_lines.setdefault(node_ref, _ConsoleLine()))
+
+
 def pc_gate(node_ref: str) -> _PcGate:
     with _gates_guard:
         return _gates.setdefault(node_ref, _PcGate())
@@ -219,6 +273,9 @@ def install_thread_hooks(executor: Any) -> None:
             ticket, label=getattr(dispatch, "dispatch_id", ""))
 
     executor._concurrency_gate = execution_gate
+    # Console exchanges of every kind - the read-only ones the gate above lets pass
+    # included - take the PC's console line (#9124 item 4).
+    executor._console_lock = console_line
 
 
 def _is_channel_refusal(exc: BaseException) -> bool:
@@ -438,6 +495,7 @@ __all__ = [
     "concurrency_config",
     "install_thread_hooks",
     "loop_failure_line",
+    "console_line",
     "pc_gate",
     "run_concurrent",
     "run_service_loop",

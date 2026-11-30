@@ -40,7 +40,8 @@ from .b14_model_ops_source import (
     ModelOpsUnavailable,
 )
 from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
-from .central_model_control_routes import _central_admin, _error
+from .central_model_control_routes import _catalog_limits, _central_admin, _error
+from .model_admin_source_limits import use_source_limits
 
 REGISTRY_ROUTE = "/api/admin/model-admin/registry"
 PROBE_ROUTE = "/api/admin/model-admin/model-probe"
@@ -180,7 +181,8 @@ async def _dispatch(
         payload = decoded
 
     try:
-        status, response = await call(path, payload)
+        with use_source_limits(_catalog_limits(request)):
+            status, response = await call(path, payload)
     except ModelOpsUnavailable as exc:
         code = exc.code
         http_status = 503 if code.endswith("unconfigured") else 502

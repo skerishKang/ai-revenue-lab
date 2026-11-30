@@ -182,7 +182,8 @@ html[data-theme="padiem-glass"] body .app-shell:is(
 #connectorsViewBody .capability-read-state[data-read-state="unavailable"]{
   color: var(--standalone-subtle-text);
 }
-#connectorsViewBody .capability-card[data-connector-status="connected"] .capability-workspace {
+#connectorsViewBody .capability-card[data-connector-status="connected"] .capability-workspace,
+#connectorsViewBody .capability-card[data-connector-status="connected"] .connector-tile-status {
   color: var(--standalone-connected-text);
 }
 #connectorsViewBody .capability-read-state[data-read-state="pending"] {

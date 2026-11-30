@@ -17,6 +17,8 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Mapping, Sequence
 
+from padiem_ai_core.tier_limits import MEMBER_LIMITS, TierLimits
+
 from .contracts import (
     CANONICAL_FIELDS,
     PRICE_FIELDS,
@@ -27,8 +29,8 @@ from .contracts import (
     ReviewStatus,
 )
 from .duplicate_detection import (
-    FUZZY_BLOCKING_NOTE,
     DuplicateFinding,
+    fuzzy_blocking_note,
     scan_duplicates,
 )
 from .erp_profile import ErpImportProfile, all_profiles, profile_by_id
@@ -109,8 +111,8 @@ class PipelineReport:
         }
 
 
-def _price_field(raw: str, *, locator: str) -> FieldValue:
-    amount, error = parse_price(raw)
+def _price_field(raw: str, *, locator: str, limits: TierLimits = MEMBER_LIMITS) -> FieldValue:
+    amount, error = parse_price(raw, limits=limits)
     if error is not None:
         return FieldValue(
             value="",
@@ -142,6 +144,7 @@ def build_record(
     *,
     locator: str,
     extracted: Mapping[str, FieldValue] | None = None,
+    limits: TierLimits = MEMBER_LIMITS,
 ) -> ItemRecord:
     """Normalize one source row into one canonical record.
 
@@ -152,11 +155,11 @@ def build_record(
     fields: dict[str, FieldValue] = {}
 
     code_raw = cells.get("item_code", "")
-    code = normalize_code(code_raw)
+    code = normalize_code(code_raw, limits=limits)
     fields["item_code"] = (
         rule_field(code, locator=f"{locator}:item_code", note="normalized_code")
         if code
-        else source_field(code_raw, locator=f"{locator}:item_code")
+        else source_field(code_raw, locator=f"{locator}:item_code", limits=limits)
     )
 
     for field_name in (
@@ -172,12 +175,14 @@ def build_record(
         fields[field_name] = source_field(
             cells.get(field_name, ""),
             locator=f"{locator}:{field_name}",
+            limits=limits,
         )
 
     for field_name in PRICE_FIELDS:
         fields[field_name] = _price_field(
             cells.get(field_name, ""),
             locator=f"{locator}:{field_name}",
+            limits=limits,
         )
 
     if extracted:
@@ -202,13 +207,14 @@ def _records_from_table(
         Mapping[int, tuple[Mapping[str, FieldValue], Sequence[str]]],
         Mapping[str, tuple[Mapping[str, FieldValue], Sequence[str]]],
     ],
+    limits: TierLimits = MEMBER_LIMITS,
 ) -> tuple[list[ItemRecord], int, int]:
     by_row, by_code = extractions
     records: list[ItemRecord] = []
     ai_filled = 0
     extraction_errors = 0
     for row in table.rows:
-        code = normalize_code(row.cells.get("item_code", ""))
+        code = normalize_code(row.cells.get("item_code", ""), limits=limits)
         found = by_row.get(row.source_row)
         if found is None and code:
             found = by_code.get(code.upper())
@@ -219,6 +225,7 @@ def _records_from_table(
             row.cells,
             locator=row.locator,
             extracted=extracted_payload,
+            limits=limits,
         )
         ai_filled += sum(
             1
@@ -245,12 +252,16 @@ def run_pipeline(
     extraction_file: str | Path | None = None,
     profile_ids: Sequence[str] = ("generic", "ecount_api_candidate"),
     extra_profiles: Sequence[ErpImportProfile] = (),
+    limits: TierLimits = MEMBER_LIMITS,
 ) -> PipelineReport:
     """Run the whole pipeline once and write every output file.
 
     ``extra_profiles`` carries profiles that were built at run time, such as
     one bound to a real ERP template file. They are written after the
     registered profiles and never replace one of them.
+
+    ``limits`` is the caller's verified grade row. It defaults to the member row,
+    so an unknown caller keeps today's bounds; only the administrator row has none.
     """
 
     from .extraction import load_extraction_file
@@ -260,7 +271,7 @@ def run_pipeline(
     output_path.mkdir(parents=True, exist_ok=True)
 
     started = time.perf_counter()
-    table = read_source(source)
+    table = read_source(source, limits=limits)
     timings["read"] = (time.perf_counter() - started) * 1000
 
     started = time.perf_counter()
@@ -269,12 +280,12 @@ def run_pipeline(
         Mapping[str, tuple[Mapping[str, FieldValue], Sequence[str]]],
     ] = ({}, {})
     if extraction_file is not None:
-        extractions = load_extraction_file(extraction_file)
-    records, ai_filled, extraction_errors = _records_from_table(table, extractions)
+        extractions = load_extraction_file(extraction_file, limits=limits)
+    records, ai_filled, extraction_errors = _records_from_table(table, extractions, limits)
     timings["normalize"] = (time.perf_counter() - started) * 1000
 
     started = time.perf_counter()
-    scan = scan_duplicates(records)
+    scan = scan_duplicates(records, limits=limits)
     records = list(scan.records)
     findings = scan.findings
     timings["detect_duplicates"] = (time.perf_counter() - started) * 1000
@@ -390,7 +401,7 @@ def run_pipeline(
         "오류건수": sum(len(record.errors) for record in records),
         "AI추출적용필드수": ai_filled,
         "추출검증오류건수": extraction_errors,
-        "중복탐색차단방식": FUZZY_BLOCKING_NOTE,
+        "중복탐색차단방식": fuzzy_blocking_note(limits),
         "이앱의모델호출횟수": AI_PROVIDER_CALLS_IN_THIS_APP,
     }
     for profile_id, status in profile_status.items():

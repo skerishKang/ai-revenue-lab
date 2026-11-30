@@ -17,7 +17,7 @@ from app.domain.enums import (
 )
 
 NonEmptyStr = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
-QuestionStr = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+QuestionStr = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]  # tier-limit-keep: 3 existing provider schema still bounds this field
 
 
 class ParticipantPreferences(BaseModel):
@@ -61,7 +61,7 @@ class FeedbackInput(BaseModel):
     edition_id: str
     direction: list[FeedbackDirection] = Field(min_length=1)
     selected_section_id: str | None = None
-    free_text: str | None = Field(default=None, max_length=2000)
+    free_text: str | None = Field(default=None, max_length=2000)  # tier-limit-keep: 5 participant feedback input
     tone_override: str | None = None
     length_override: str | None = None
     submitted_at: datetime
@@ -90,7 +90,7 @@ class EditorialPlan(BaseModel):
     central_theme: str = Field(min_length=1)
     reader_value: str = Field(min_length=1)
     opening_intent: str = Field(min_length=1)
-    sections: list[EditorialPlanSection] = Field(min_length=2, max_length=4)
+    sections: list[EditorialPlanSection] = Field(min_length=2, max_length=4)  # tier-limit-keep: 3 downstream plan schema supports four sections
     continuity: dict = Field(default_factory=dict)
     uncertain_or_excluded_material: list[str] = Field(default_factory=list)
     highlighted_insight: str = Field(min_length=1)
@@ -124,7 +124,7 @@ class EditionContent(BaseModel):
     edition_title: str
     deck: str
     opening: str = Field(min_length=1)
-    sections: list[EditionSection] = Field(min_length=2, max_length=4)
+    sections: list[EditionSection] = Field(min_length=2, max_length=4)  # tier-limit-keep: 3 downstream publication schema supports four sections
     highlighted_insight: str = Field(min_length=1)
     continuity_note: str | None = None
     applied_feedback: AppliedFeedback | None = None
