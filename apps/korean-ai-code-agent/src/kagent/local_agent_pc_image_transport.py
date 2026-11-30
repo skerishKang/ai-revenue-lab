@@ -9,7 +9,7 @@ from __future__ import annotations
 import io
 
 _IMAGE_WIRE_TRANSPORT_TARGET = 900_000
-_IMAGE_WIRE_PREVIEW_THRESHOLD = 1_500_000
+IMAGE_WIRE_PREVIEW_THRESHOLD = 1_500_000
 
 
 def image_for_transport(raw: bytes, mime: str) -> tuple[bytes, str]:
@@ -19,7 +19,7 @@ def image_for_transport(raw: bytes, mime: str) -> tuple[bytes, str]:
     originals are encoded before base64 framing, not after entering the queue.
     If the codec cannot decode a file, preserve the source for normal validation.
     """
-    if len(raw) <= _IMAGE_WIRE_PREVIEW_THRESHOLD:
+    if len(raw) <= IMAGE_WIRE_PREVIEW_THRESHOLD:
         return raw, mime
     try:
         from PIL import Image, ImageOps
@@ -50,4 +50,4 @@ def image_for_transport(raw: bytes, mime: str) -> tuple[bytes, str]:
         return raw, mime
 
 
-__all__ = ["image_for_transport"]
+__all__ = ["image_for_transport", "IMAGE_WIRE_PREVIEW_THRESHOLD"]
