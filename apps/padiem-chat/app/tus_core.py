@@ -143,7 +143,7 @@ def max_upload_bytes() -> int:
 
 
 def cleanup_seconds() -> int:
-    return _int_setting("PADIEM_TUS_CLEANUP_SECONDS", 86400)
+    return _int_setting("PADIEM_TUS_CLEANUP_SECONDS", 86400)  # tier-limit-keep: 4 incomplete upload disk reclamation
 
 
 def max_active_uploads_per_user() -> int:

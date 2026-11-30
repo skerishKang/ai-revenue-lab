@@ -138,6 +138,48 @@ def test_registry_relay_returns_the_installed_document():
     assert source.calls[0][0].endswith("/registry")
 
 
+def test_registry_reasoning_values_short_strings_relay_without_false_502():
+    choices = ["minimal", "low", "medium", "high"]
+    source = Source(payload={
+        "ok": True,
+        "models": [
+            {"id": "sample/model", "reasoning": {"values": choices}},
+            {"id": "sample/other", "reasoning": {"values": ["low"]}},
+        ],
+        "providers": [],
+    })
+    app, settings = built_app(source=source)
+    response = call(app, settings, "/api/admin/model-admin/registry")
+    assert response.status_code == 200
+    assert response.json()["models"][0]["reasoning"]["values"] == choices
+    assert response.json()["models"][1]["reasoning"]["values"] == ["low"]
+
+
+@pytest.mark.parametrize("candidate", [
+    {"values": ["low"]},
+    {"models": [{"value": "placeholder"}]},
+    {"models": [{"reasoning": {"value": "placeholder"}}]},
+    {"models": [{"reasoning": {"key": "placeholder"}}]},
+    {"models": [{"reasoning": {"secret": "placeholder"}}]},
+    {"models": [{"reasoning": {"api_key": "placeholder"}}]},
+    {"models": [{"reasoning": {"token": "placeholder"}}]},
+    {"models": [{"reasoning": {"password": "placeholder"}}]},
+    {"models": [{"reasoning": {"credential_value": "placeholder"}}]},
+    {"providers": [{"values": ["low"]}]},
+    {"models": [{"reasoning": {"values": ["low", {"key": "placeholder"}]}}]},
+    {"models": [{"reasoning": {"values": ["x" * 65]}}]},
+    {"models": [{"reasoning": {"values": ["x"] * 33}}]},
+    {"models": [{"reasoning": {"values": [123]}}]},
+    {"models": [{"reasoning": {"values": ["low"]}}], "value": "placeholder"},
+])
+def test_registry_other_secret_fields_and_malformed_reasoning_values_stay_502(candidate):
+    source = Source(payload={"ok": True, **candidate})
+    app, settings = built_app(source=source)
+    response = call(app, settings, "/api/admin/model-admin/registry")
+    assert response.status_code == 502
+    assert response.json()["error"]["code"] == "b14_model_ops_invalid_response"
+
+
 def test_unconfigured_proof_stays_distinct_from_a_refusal():
     app, settings = built_app(source=Source(error=ModelOpsUnavailable(PROOF_UNCONFIGURED)))
     response = call(app, settings, "/api/admin/model-admin/registry")

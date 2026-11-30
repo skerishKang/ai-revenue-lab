@@ -185,6 +185,7 @@ try {@@ARGUMENTS_SOURCE@@
   try{ $__cap=[int]$env:PADIEM_MESH_USER_HELPER_REPLY_SECONDS; if($__cap -gt 0){ $__overall=$__cap } elseif($__cap -lt 0){ $__overall=0 } }catch{}
   $__firstBy=[Environment]::TickCount + ($__firstFrame*1000)
   $__deadline=0
+  $__queuedSeen=$false
   if($__overall -gt 0){ $__deadline=[Environment]::TickCount + ($__overall*1000) }
 @@CONTROL_SENT@@
   $w=$client.WriteAsync($len,0,4); if(-not $w.Wait(5000)){ throw 'helper write timeout' }
@@ -224,6 +225,11 @@ try {@@ARGUMENTS_SOURCE@@
     $frame=$text | ConvertFrom-Json; $__firstBy=0
 @@CONTROL_FRAME@@
 @@TRANSPORT_HEARTBEAT@@
+    # A helper that is busy with another command says "running, queued" while it
+    # waits. That wait belongs to the line, not to this command: the overall backstop
+    # is paused and starts again with the first frame of the real run.
+    if($frame.status -eq 'running' -and $frame.queued -eq $true){ $__deadline=0; $__queuedSeen=$true; continue }
+    if($__queuedSeen){ $__queuedSeen=$false; if($__overall -gt 0){ $__deadline=[Environment]::TickCount + ($__overall*1000) } }
     if($frame.status -eq 'started' -or $frame.status -eq 'running'){ continue }
     if($frame.status -eq 'stdout'){
       $stdout.AddRange([byte[]][Convert]::FromBase64String([string]$frame.data_b64)); continue
