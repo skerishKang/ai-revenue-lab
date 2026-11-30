@@ -21,6 +21,8 @@ $script:Candidate = Join-Path $script:Root 'candidate.exe'
 $script:Trusted = @('S-1-5-18','S-1-5-32-544')
 $script:DrainName = 'Global\PadiemHelperUpdateDrain'
 $script:ReadyName = 'Global\PadiemHelperUpdateReady'
+$script:LogPath = Join-Path $script:ProgramData 'Padiem\updater.log'
+$script:LogMaxBytes = 262144  # tier-limit-keep: 4 물리 보호 (로그 디스크 사용 상한, 넘으면 한 번 옮긴다)
 
 function Get-UpdateNow { [DateTime]::UtcNow }
 function Wait-UpdateTick { Start-Sleep -Seconds 2 }
@@ -114,6 +116,44 @@ function Write-AtomicJson($path,$value) {
         Replace-WithoutBackup $tmp $path
     } else { [IO.File]::Move($tmp,$path) }
 }
+function Get-LogToken($value,$fallback) {
+    $text = [string]$value
+    if ($text -cmatch '^[a-z_]{1,60}$') { return $text }
+    return $fallback
+}
+function Get-LogName($value,$fallback) {
+    $text = [string]$value
+    if ($text -cmatch '^[A-Za-z_]{1,60}$') { return $text }
+    return $fallback
+}
+function Write-UpdateLog($step,$code,$exception) {
+    # Best effort: a log that cannot be written must never change what the updater does.
+    try {
+        $stamp = (Get-UpdateNow).ToString('yyyy-MM-ddTHH:mm:ss') + 'Z'
+        $line = $stamp + ' step=' + (Get-LogToken $step 'unexpected') + ' result=' + (Get-LogToken $code 'unexpected') + ' exception=' + (Get-LogName $exception 'none')
+        if ((Test-Path -LiteralPath $script:LogPath) -and (Get-Item -LiteralPath $script:LogPath).Length -gt $script:LogMaxBytes) {
+            Move-Item -LiteralPath $script:LogPath -Destination ($script:LogPath + '.1') -Force
+        }
+        Add-Content -LiteralPath $script:LogPath -Value $line
+    } catch { }
+}
+function Get-UpdateFailureCode($failure) {
+    # Only the fixed refusal words in the thrown message are kept; any other message may carry a path or a value.
+    $message = [string]$failure.Exception.Message
+    if ($message -cmatch '^[a-z_]{1,60}$') { return $message }
+    return 'unexpected'
+}
+function Invoke-UpdateRun {
+    Write-UpdateLog 'run' 'started' 'none'
+    try {
+        Assert-Locked $script:Root -Private
+        Invoke-HelperUpdate
+        Write-UpdateLog 'run' 'finished' 'none'
+    } catch {
+        Write-UpdateLog 'run' (Get-UpdateFailureCode $_) ([string]$_.Exception.GetType().Name)
+        throw
+    }
+}
 function Read-UpdateStatus([switch]$Recover) {
     Assert-Locked (Split-Path $script:Exe)
     Assert-Locked $script:Exe
@@ -125,6 +165,7 @@ function Read-UpdateStatus([switch]$Recover) {
     return $s
 }
 function Set-Result($status,$result) {
+    Write-UpdateLog 'result' $result 'none'
     $status | Add-Member -NotePropertyName update_result -NotePropertyValue $result -Force
     # A running updater supersedes an earlier registration failure.
     $status.PSObject.Properties.Remove('update_registration_error')
@@ -524,7 +565,7 @@ function Unregister-HelperUpdater {
 if (-not $LibraryOnly) {
     if ($Register) { Register-HelperUpdater $SourceText }
     elseif ($Unregister) { Unregister-HelperUpdater }
-    else { Assert-Locked $script:Root -Private; Invoke-HelperUpdate }
+    else { Invoke-UpdateRun }
 }
 '''
 
