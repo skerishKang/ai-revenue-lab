@@ -48,6 +48,12 @@ class TierLimits:
     designer_state_value_chars: int | None
     designer_state_values: int | None
     chat_recent_conversations: int | None
+    web_search_results: int | None
+    grounded_sources: int | None
+    research_queries: int | None
+    research_sources: int | None
+    research_page_fetches: int | None
+    evidence_snippet_chars: int | None
 
 
 MEMBER_LIMITS = TierLimits(
@@ -69,6 +75,12 @@ MEMBER_LIMITS = TierLimits(
     designer_state_value_chars=DESIGNER_STATE_VALUE_CHARS_MEMBER,
     designer_state_values=DESIGNER_STATE_VALUES_MEMBER,
     chat_recent_conversations=30,
+    web_search_results=5,
+    grounded_sources=5,
+    research_queries=3,
+    research_sources=10,
+    research_page_fetches=3,
+    evidence_snippet_chars=2_000,
 )
 ADMIN_LIMITS = TierLimits(
     custom_answer_chars=None,
@@ -89,6 +101,12 @@ ADMIN_LIMITS = TierLimits(
     designer_state_value_chars=None,
     designer_state_values=None,
     chat_recent_conversations=None,
+    web_search_results=None,
+    grounded_sources=None,
+    research_queries=None,
+    research_sources=None,
+    research_page_fetches=None,
+    evidence_snippet_chars=None,
 )
 
 

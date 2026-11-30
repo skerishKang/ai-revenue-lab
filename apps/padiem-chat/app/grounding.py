@@ -10,13 +10,16 @@ from padiem_ai_core.grounding_runtime import (
     MAX_RESEARCH_QUERIES,
     MAX_RESEARCH_SOURCES,
     GroundedResearchRuntime as CoreGroundedResearchRuntime,
+    GroundingPolicy,
     GroundingRuntimeError,
     PreparedGrounding,
     prepare_grounding_context as core_prepare_grounding_context,
 )
-from padiem_ai_core.web_runtime import WebRuntimeError
+from padiem_ai_core.web_runtime import WebRuntimeError, web_search_tier_context
+from padiem_ai_core.tier_limits import ADMIN_LIMITS, MEMBER_LIMITS
 
 from .b14_client import B14Client, ChatRuntimeError, MAX_ADDITIONAL_SYSTEM_CONTEXT_CHARS
+from .model_policy import current_request_tier_id
 from .task_modes import TaskMode
 from .tool_presentations import ToolPresentationDescriptor
 from .web_tools import (
@@ -40,6 +43,17 @@ _RESEARCH_PLANNER_SKILL = TaskMode(
     task_type="general",
     optimize_for="balanced",
     max_tokens=300,
+)
+
+_ADMIN_RESEARCH_PLANNER_SKILL = TaskMode(
+    id="research_planner",
+    title=_RESEARCH_PLANNER_SKILL.title,
+    short_description=_RESEARCH_PLANNER_SKILL.short_description,
+    system_instruction=(
+        "검색 계획기입니다. 필요한 정보를 조사할 짧고 구체적인 검색어를 필요한 만큼 만드세요. "
+        '반드시 {"queries":["검색어 1","검색어 2"]} 형태의 JSON 객체 하나만 반환하세요.'
+    ),
+    task_type="general", optimize_for="balanced", max_tokens=None,
 )
 
 _DEEP_RESEARCH_SKILL = TaskMode(
@@ -196,6 +210,17 @@ class GroundedChatService:
         self._web_provider = web_provider
         self._runtime = CoreGroundedResearchRuntime(_CoreWebProviderAdapter(web_provider))
 
+    def _request_search_runtime(self):
+        # The Chat intake authorizes admin before binding this server-only tier.
+        if current_request_tier_id() == "admin":
+            return (
+                CoreGroundedResearchRuntime(
+                    _CoreWebProviderAdapter(self._web_provider),
+                    policy=GroundingPolicy.for_tier_limits(ADMIN_LIMITS),
+                ), ADMIN_LIMITS, _ADMIN_RESEARCH_PLANNER_SKILL,
+            )
+        return self._runtime, MEMBER_LIMITS, _RESEARCH_PLANNER_SKILL
+
     async def _deep_research(
         self,
         messages: list[dict[str, str]],
@@ -210,11 +235,13 @@ class GroundedChatService:
         if len(query) > MAX_QUERY_CHARS:
             raise search_query_too_long_error()
 
+        runtime, search_limits, planner_skill = self._request_search_runtime()
+
         async def planner(search_question: str) -> str | None:
             try:
                 planned = await self._b14_client.complete(
                     [{"role": "user", "content": search_question}],
-                    skill=_RESEARCH_PLANNER_SKILL,
+                    skill=planner_skill,
                 )
                 answer = planned["answer"]
                 return answer if isinstance(answer, str) else None
@@ -229,13 +256,14 @@ class GroundedChatService:
             )
 
         try:
-            grounded = await self._runtime.run_deep_research(
-                query,
-                planner=planner,
-                synthesizer=synthesizer,
-                additional_system_context=additional_system_context,
-                max_total_context_chars=MAX_ADDITIONAL_SYSTEM_CONTEXT_CHARS,
-            )
+            with web_search_tier_context(search_limits):
+                grounded = await runtime.run_deep_research(
+                    query,
+                    planner=planner,
+                    synthesizer=synthesizer,
+                    additional_system_context=additional_system_context,
+                    max_total_context_chars=MAX_ADDITIONAL_SYSTEM_CONTEXT_CHARS,
+                )
         except GroundingRuntimeError as exc:
             error = _translate_core_error(exc)
             if not error.code.startswith("web_grounding_"):
@@ -277,6 +305,8 @@ class GroundedChatService:
                 additional_system_context=additional_system_context,
             )
 
+        runtime, search_limits, _ = self._request_search_runtime()
+
         async def synthesizer(context: str):
             return await self._b14_client.complete(
                 messages,
@@ -291,21 +321,23 @@ class GroundedChatService:
                     raise GroundingError(422, "invalid_tool_input", "검색할 내용을 한 줄로 알려 주세요.")
                 if len(query) > MAX_QUERY_CHARS:
                     raise search_query_too_long_error()
-                grounded = await self._runtime.run_search(
-                    query,
-                    synthesizer=synthesizer,
-                    additional_system_context=additional_system_context,
-                    max_total_context_chars=MAX_ADDITIONAL_SYSTEM_CONTEXT_CHARS,
-                )
+                with web_search_tier_context(search_limits):
+                    grounded = await runtime.run_search(
+                        query,
+                        synthesizer=synthesizer,
+                        additional_system_context=additional_system_context,
+                        max_total_context_chars=MAX_ADDITIONAL_SYSTEM_CONTEXT_CHARS,
+                    )
             elif tool.id == "web_fetch":
                 if not isinstance(tool_input, str) or not tool_input.strip():
                     raise GroundingError(422, "tool_input_required", "읽을 공개 웹 주소가 필요합니다.")
-                grounded = await self._runtime.run_fetch(
-                    tool_input,
-                    synthesizer=synthesizer,
-                    additional_system_context=additional_system_context,
-                    max_total_context_chars=MAX_ADDITIONAL_SYSTEM_CONTEXT_CHARS,
-                )
+                with web_search_tier_context(search_limits):
+                    grounded = await runtime.run_fetch(
+                        tool_input,
+                        synthesizer=synthesizer,
+                        additional_system_context=additional_system_context,
+                        max_total_context_chars=MAX_ADDITIONAL_SYSTEM_CONTEXT_CHARS,
+                    )
             else:
                 raise GroundingError(422, "unsupported_tool", "지원하지 않는 도구입니다.")
         except GroundingRuntimeError as exc:
