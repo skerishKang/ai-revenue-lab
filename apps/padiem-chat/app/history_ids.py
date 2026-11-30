@@ -102,7 +102,10 @@ def _handoff_id() -> str:
     return "clh_" + uuid.uuid4().hex
 
 
-def _handoff_trusted_request_json(trusted_request: object) -> tuple[str, str]:
+def _handoff_trusted_request_json(
+    trusted_request: object,
+    limit: int | None = MAX_CLAW_HANDOFF_TRUSTED_REQUEST_CHARS,
+) -> tuple[str, str]:
     """Serialize and fingerprint the closed trusted P01 request shape (#2956)."""
     import json
 
@@ -124,7 +127,7 @@ def _handoff_trusted_request_json(trusted_request: object) -> tuple[str, str]:
         )
     except (TypeError, ValueError) as exc:
         raise HistoryError("trusted_request is not JSON-serializable") from exc
-    if len(encoded) > MAX_CLAW_HANDOFF_TRUSTED_REQUEST_CHARS:
+    if limit is not None and len(encoded) > limit:
         raise HistoryError("trusted_request exceeds the bounded handoff size")
     fingerprint = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
     return encoded, fingerprint
