@@ -285,6 +285,7 @@ async def dispatch_oracle_mesh_read_intent(
 
 async def _active_owner_link_node(
     request: Request, *, user_id: str | None, device_id: str | None,
+    require_owner_row: bool = False,
 ) -> str | None:
     """The owner's exact active link for this PC, or ``None``.
 
@@ -305,7 +306,8 @@ async def _active_owner_link_node(
         return None
     for link in links if isinstance(links, list) else []:
         if (isinstance(link, dict) and link.get("mesh_node_id") == device_id
-                and link.get("state") == "active"):
+                and link.get("state") == "active"
+                and (not require_owner_row or link.get("user_id") == user_id)):
             return device_id
     return None
 
@@ -313,8 +315,9 @@ async def _active_owner_link_node(
 async def _owner_command_target(
     request: Request, mesh_source: Any, *, account_ref: str | None,
     owner_id: str | None, device_id: str | None,
+    allow_user_pairing: bool = False,
 ) -> dict[str, Any] | None:
-    """Resolve the deployment command row for this owner, then pin an unpinned hit.
+    """Resolve the deployment command row, or the owner's USER-only pairing.
 
     The map rows in this deployment are keyed by the verified product user id,
     while the connector scope answers a different account-ref axis; the grant
@@ -331,6 +334,16 @@ async def _owner_command_target(
         if target is not None:
             break
     if target is None:
+        # #9214: a freshly paired member has no legacy deployment-map row.
+        # Permit the account-owned active pairing only on USER execution.
+        # SYSTEM and desktop dispatch retain the original map requirement.
+        if allow_user_pairing:
+            linked = await _active_owner_link_node(
+                request, user_id=owner_id, device_id=device_id,
+                require_owner_row=True,
+            )
+            if linked is not None:
+                return {"device_id": linked, "node_ref": linked}
         return None
     if target.get("device_id") is None:
         linked = await _active_owner_link_node(
@@ -339,6 +352,29 @@ async def _owner_command_target(
         if linked is not None:
             return {**target, "device_id": linked, "node_ref": linked}
     return target
+
+
+async def _command_intent_target(
+    request: Request, mesh_source: Any, *, files_target: dict[str, Any] | None,
+    account_ref: str, owner_id: str, device_id: str | None, user_mode: bool,
+) -> dict[str, Any] | None:
+    """Resolve exactly one server-verified target before command dispatch.
+
+    A file operation already binds its own device; a USER shell may resolve
+    an owner-confirmed pairing. SYSTEM retains the legacy map requirement.
+    """
+    if files_target is not None:
+        # The files lane resolves its device once. Never retarget that grant.
+        if (not isinstance(files_target, dict)
+                or not isinstance(files_target.get("node_ref"), str)
+                or not is_pc_device_id(files_target["node_ref"])):
+            return None
+        return files_target
+    return await _owner_command_target(
+        request, mesh_source, account_ref=account_ref,
+        owner_id=owner_id, device_id=device_id,
+        **({"allow_user_pairing": True} if user_mode else {}),
+    )
 
 
 async def dispatch_oracle_mesh_command_intent(
@@ -457,22 +493,10 @@ async def dispatch_oracle_mesh_command_intent(
     ):
         return _error(404, "oracle_mesh_run_unavailable")
 
-    if files_target is not None:
-        # The file lane resolved this account's own PC already. Resolving it a
-        # second time against the map here is how a folder and a device start
-        # disagreeing, so the resolved target is the authority for this call.
-        target = files_target
-        if (
-            not isinstance(target, dict)
-            or not isinstance(target.get("node_ref"), str)
-            or not is_pc_device_id(target["node_ref"])
-        ):
-            return _error(403, "oracle_mesh_command_unverified")
-    else:
-        target = await _owner_command_target(
-            request, mesh_source, account_ref=account_ref,
-            owner_id=uid, device_id=selected,
-        )
+    target = await _command_intent_target(
+        request, mesh_source, files_target=files_target, account_ref=account_ref,
+        owner_id=uid, device_id=selected, user_mode=user_mode,
+    )
     if target is None:
         return _error(403, "oracle_mesh_command_unverified")
 
