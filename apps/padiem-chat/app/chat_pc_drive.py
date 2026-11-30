@@ -868,6 +868,12 @@ async def _check_mesh_grant(
     owner_subject_id = scope.get("owner_subject_id") if isinstance(scope, dict) else None
     map_ref = (owner_subject_id if isinstance(owner_subject_id, str) and owner_subject_id
                else account_ref)
+    # The verified owner's active, unpaused pairing is a grant for that exact
+    # device; legacy deployment-map grants remain available as fallback.
+    if device_id is not None and owner_ref and await _owner_links_active(
+        request, owner_ref, device_id,
+    ):
+        return True
     target = None
     try:
         target = mesh_source.command_target(account_ref=map_ref, device_id=device_id)
@@ -926,6 +932,29 @@ async def _owner_links_active(request: Request, owner_ref: str, device_id: str) 
         if isinstance(link, dict) and link.get("mesh_node_id") == device_id                 and link.get("state") == "active":
             return True
     return False
+
+
+async def pc_execution_readiness(
+    request: Request, session: Any, *, owner_ref: str,
+    device_id: str, context: Any,
+) -> tuple[bool, str]:
+    """One execution verdict shared by MCP dispatch and the device listing.
+
+    This is an observation when listing; dispatch always rechecks before work.
+    """
+    if context.selection_offline:
+        return False, "device_offline"
+    if context.selected_device_id != device_id or not context.selected_confirmed:
+        return False, "selected_device_unconfirmed"
+    if not context.tool_available or context.execution_device_id != device_id:
+        return False, "pc_not_verified"
+    denied: list[str] = []
+    if not await _check_mesh_grant(
+        request, session, device_id=device_id, owner_ref=owner_ref,
+        denied_reason=denied,
+    ):
+        return False, denied[0] if denied else "mesh_grant_denied"
+    return True, "ready"
 
 
 async def chat_pc_tools_available(request: Request, *, uid: str | None) -> bool:
