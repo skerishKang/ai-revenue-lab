@@ -21,7 +21,7 @@ import hashlib
 
 PC_PAIRING_CONNECT_EXE_FILENAME = "padiem-pc-connect.exe"
 PC_PAIRING_CONNECT_EXE_SHA256 = "a1d05ddcbf673e8f55722af17b6d9c0cf220c3374bd935652807971f0de9af95"
-PC_PAIRING_CONNECT_EXE_BYTES = 65024
+PC_PAIRING_CONNECT_EXE_BYTES = 65024  # tier-limit-keep: 1 exact generated EXE byte count for integrity verification
 PC_PAIRING_CONNECT_EXE_BUILD = "scripts/pc_pairing/build-connect-exe.ps1"
 PC_PAIRING_CONNECT_EXE_SEED = "78f2fdf691dba4817cc4affbf87343d8b4b5802f43ce6be20d29649fcecaecdd"
 
