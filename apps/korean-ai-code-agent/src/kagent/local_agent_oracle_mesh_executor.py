@@ -22,7 +22,7 @@ from .local_agent_gate_left import GateLeft
 from .pc_correlation import run_hash as _pc_run_hash
 from . import local_agent_mesh_command_phases as phases, local_agent_mesh_stall_watch as stall
 from .pairing_tag_recarry import PAIRING_TAG_RECARRY_SECONDS, mark_carried, should_carry
-from .presence_connected_carry import ConnectedCarry
+from .presence_connected_carry import connected_entries, connected_provider_for
 from .local_agent_result_payload import result_payload
 
 import base64
@@ -772,9 +772,8 @@ class OracleMeshExecutor:
         claim_gate: Optional[Callable[[], bool]] = None,
         presence_provider: Optional[Callable[[], Any]] = None,
         pairing_provider: Optional[Callable[[], Any]] = None,
-        connected_provider: Optional[Callable[[], Any]] = None,
         presence_round_begin: Optional[Callable[[], None]] = None,
-        read_single_roundtrip: bool = True,
+        read_single_roundtrip: bool = True, connected_provider: Optional[Callable[[int], Any]] = None,
         session_enabled: bool | None = None,
         share_clock: Callable[[], float] | None = None,
         presence_beat_log: str | None = None,
@@ -902,11 +901,7 @@ class OracleMeshExecutor:
         if pairing_provider is not None and not callable(pairing_provider):
             raise ContractError("the pairing provider must be callable")
         self._pairing_provider = pairing_provider
-        # #261202: the connected nodes the deployment does not list are named by a third,
-        # optional source of the same beat (device id and connection only, never a name).
-        if connected_provider is not None and not callable(connected_provider):
-            raise ContractError("the connected provider must be callable")
-        self._connected_provider = connected_provider
+        self._connected_provider = connected_provider  # #261202, see presence_connected_carry
         # The round boundary of a shared device table, if the deployment hands one
         # over. It is called before either provider is read, never after.
         if presence_round_begin is not None and not callable(presence_round_begin):
@@ -1053,8 +1048,7 @@ class OracleMeshExecutor:
         """
         provider = self._presence_provider
         pairing_provider = self._pairing_provider
-        connected_provider = getattr(self, "_connected_provider", None)
-        if provider is None and pairing_provider is None and connected_provider is None:
+        if provider is None and pairing_provider is None:
             return None
         if self._presence_round_begin is not None:
             # A new poll asks the local server anew. Without this boundary a second
@@ -1101,14 +1095,8 @@ class OracleMeshExecutor:
             carried_ids = {entry["device_id"] for entry in tagged}
             stable = (tagged + [
                 entry for entry in configured if entry["device_id"] not in carried_ids
-            ])
-            # #261202: a connected node the deployment does not list is named here, after the
-            # entries above. A failure of this source costs only its own entries.
-            named = {entry["device_id"] for entry in stable}
-            stable = stable[:MAX_PRESENCE_ENTRIES]
-            entries = list(stable)
-            entries += self._connected_entries(
-                connected_provider, named, MAX_PRESENCE_ENTRIES - len(entries))
+            ])[:MAX_PRESENCE_ENTRIES]
+            entries = stable + connected_entries(self, {e["device_id"] for e in stable}, MAX_PRESENCE_ENTRIES - len(stable))
             self._carried_pairing_tags = [
                 entry.pop("pairing_tag") for entry in entries if "pairing_tag" in entry
             ]
@@ -1123,38 +1111,10 @@ class OracleMeshExecutor:
         # the beat carries are never printed - only when it arrived and how many
         # nodes it named. #261201: the line is written when the carried state
         # changes, and once per summary window otherwise (see _presence_beat_log).
-        self._presence_beat_log(entries, stable=stable)
+        self._presence_beat_log(entries, stable)
         return {"presence": entries}
 
-    def _connected_entries(
-        self, provider: Optional[Callable[[int], Any]], named: set[str], room: int,
-    ) -> list[dict[str, Any]]:
-        """Entries of the connected-nodes source that the beat does not already carry.
-
-        The source is asked for at most room entries and marks only what it returns as named, so
-        nothing it hands over is cut off here.
-        """
-        if provider is None or room <= 0:
-            return []
-        try:
-            rows = provider(room)
-            if not isinstance(rows, (list, tuple)):
-                return []
-            extra: list[dict[str, Any]] = []
-            for row in rows:
-                entry = self._presence_entry(row)
-                if entry is None or entry["device_id"] in named:
-                    continue
-                entry.pop("agent_name", None)
-                named.add(entry["device_id"])
-                extra.append(entry)
-            return extra
-        except Exception:
-            return []
-
-    def _presence_beat_log(
-        self, entries: list[dict[str, Any]], stable: list[dict[str, Any]] | None = None,
-    ) -> None:
+    def _presence_beat_log(self, entries: list[dict[str, Any]], stable: list | None = None) -> None:
         """One journal line per change of the carried state, and one summary per window.
 
         #261201: a quiet beat used to write a journal line on every poll. The beat
@@ -1166,8 +1126,6 @@ class OracleMeshExecutor:
         if self._beat_log_mode == "poll":
             print("oracle-mesh-executor presence_beat at=%s nodes=%d" % (stamp, len(entries)), flush=True)
             return
-        # #261202: the connected nodes named again every interval are not a change of state,
-        # so the line follows the listed and tagged entries only.
         key = tuple(sorted(
             (entry["device_id"], entry["connected"], entry.get("agent_name", ""))
             for entry in (entries if stable is None else stable)
@@ -3201,9 +3159,8 @@ def make_oracle_mesh_executor(
     presence_provider: Optional[Callable[[], Any]] = None,
     pairing_provider: Optional[Callable[[], Any]] = None,
     presence_round_begin: Optional[Callable[[], None]] = None,
-    read_single_roundtrip: bool = True,
+    read_single_roundtrip: bool = True, connected_provider: Optional[Callable[[int], Any]] = None,
     session_enabled: bool | None = None,
-    connected_provider: Optional[Callable[[], Any]] = None,
     # #7065: opt-in run-as-user. False keeps the argv an existing host already sends.
     run_as_user: bool = False,
     run_as_user_only: bool = False,
@@ -3299,8 +3256,7 @@ def make_oracle_mesh_executor(
         pending_dir=work_dir,
         claim_gate=claim_gate,
         presence_provider=presence_provider,
-        pairing_provider=pairing_provider,
-        connected_provider=connected_provider,
+        pairing_provider=pairing_provider, connected_provider=connected_provider,
         presence_round_begin=presence_round_begin,
     )
 
@@ -3483,9 +3439,7 @@ def main(environ: Optional[dict[str, str]] = None) -> int:
         )
         # #5553: observe presence only for the device this deployment names.
         # An unnamed target omits the field instead of guessing a device.
-        presence_provider = None
-        pairing_provider = None
-        connected_provider = None
+        presence_provider = pairing_provider = connected_provider = None
         beat = None
         raw_devices = env.get("MESH_FAILOVER_DEVICE_ID", "").strip()
         presence_device_ids = list(dict.fromkeys(part.strip() for part in raw_devices.split(","))) if raw_devices else []
@@ -3572,17 +3526,7 @@ def main(environ: Optional[dict[str, str]] = None) -> int:
                     entries.append(entry)
                 return entries
 
-            connected_carry = ConnectedCarry()
-
-            def connected_provider(room):
-                # #261202: every connected node of the table the round already read, named
-                # at most once per interval across all workers. It asks no PC: the table is
-                # the local MeshCentral server's own record of who is connected. A presence
-                # that cannot hand over one table adds nothing, as before.
-                shared = beat.rows()
-                if shared is None:
-                    return []
-                return connected_carry.due(shared, skip=presence_device_ids, limit=room)
+            connected_provider = connected_provider_for(beat.rows, presence_device_ids)  # #261202
 
         queue_origin = env.get("ORACLE_MESH_QUEUE_ORIGIN", "").strip() or None
         default_idle_max = COM2_IDLE_POLL_MAX_SECONDS if queue_origin else IDLE_POLL_MAX_SECONDS
@@ -3629,8 +3573,7 @@ def main(environ: Optional[dict[str, str]] = None) -> int:
             # the official client was ever started.
             timeout_seconds=_step_timeout_seconds(env),
             presence_provider=presence_provider,
-            pairing_provider=pairing_provider,
-            connected_provider=connected_provider,
+            pairing_provider=pairing_provider, connected_provider=connected_provider,
             presence_round_begin=beat.begin_round if beat is not None else None,
             read_single_roundtrip=_single_roundtrip_enabled(env),
             # #7065: opt-in only. The connector keeps running its commands as the

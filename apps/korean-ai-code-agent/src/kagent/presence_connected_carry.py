@@ -98,3 +98,47 @@ class ConnectedCarry:
             for entry in chosen:
                 self._named[entry["device_id"]] = (now, entry["connected"])
         return chosen
+
+
+def connected_provider_for(rows_of: Callable[[], Any], skip: Iterable[str]) -> Callable[[int], list[dict[str, Any]]]:
+    """The connected-nodes source the service loop gives every worker (they share one carry).
+
+    rows_of hands over the one device table of the round (or None for a presence that cannot);
+    skip is the devices the deployment lists, which ride every beat on their own. The source asks
+    no PC: the table is the local MeshCentral server's own record of who is connected.
+    """
+    carry = ConnectedCarry()
+    skipped = tuple(skip)
+
+    def provider(room: int) -> list[dict[str, Any]]:
+        shared = rows_of()
+        return [] if shared is None else carry.due(shared, skip=skipped, limit=room)
+
+    return provider
+
+
+def connected_entries(executor: Any, named: set[str], room: int) -> list[dict[str, Any]]:
+    """The entries the executor's connected source adds to a beat that already names some.
+
+    The source is asked for at most room entries and marks only what it returns as named, so
+    nothing it hands over is cut off by the beat. An entry carries a device id and a connection
+    and nothing else, a device the beat already names is not repeated, and a failing source
+    costs only its own entries, never the beat.
+    """
+    provider = getattr(executor, "_connected_provider", None)
+    if provider is None or room <= 0:
+        return []
+    try:
+        rows = provider(room)
+        if not isinstance(rows, (list, tuple)):
+            return []
+        added: list[dict[str, Any]] = []
+        for row in rows:
+            entry = executor._presence_entry(row)
+            if entry is None or entry["device_id"] in named:
+                continue
+            added.append({"device_id": entry["device_id"], "connected": entry["connected"]})
+            named.add(entry["device_id"])
+        return added
+    except Exception:
+        return []
