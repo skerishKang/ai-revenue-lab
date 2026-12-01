@@ -399,6 +399,10 @@ _PENDING_BODY_PREFIX = "pending-result-"
 _PENDING_BODY_SUFFIX = ".body"
 
 
+# #261201: one summary line per this many seconds of presence beats.
+PRESENCE_BEAT_SUMMARY_SECONDS = 600.0  # tier-limit-keep: 3 journal summary cadence only; it never gates a beat
+
+
 class OracleMeshChannelRefused(RuntimeError):
     """Bounded refusal of one executor/server exchange. Never carries content.
 
@@ -771,6 +775,7 @@ class OracleMeshExecutor:
         read_single_roundtrip: bool = True,
         session_enabled: bool | None = None,
         share_clock: Callable[[], float] | None = None,
+        presence_beat_log: str | None = None,
     ) -> None:
         # The result lane may be aimed at the Chat host on this machine — the one
         # origin shape the edge middleware guards, rather than the public Worker. The
@@ -906,6 +911,16 @@ class OracleMeshExecutor:
         if share_clock is not None and not callable(share_clock):
             raise ContractError("the share clock must be callable")
         self._share_clock = share_clock if callable(share_clock) else time.monotonic
+        # #261201: the beat line is written on a change of the carried state, with one
+        # summary per window. KAGENT_PRESENCE_BEAT_LOG=poll restores one line per beat.
+        mode = presence_beat_log if presence_beat_log is not None else os.environ.get(
+            "KAGENT_PRESENCE_BEAT_LOG", "changes")
+        self._beat_log_mode = "poll" if str(mode).strip().lower() == "poll" else "changes"
+        self._beat_clock = time.monotonic
+        self._beat_key = None
+        self._beat_polls = 0
+        self._beat_changes = 0
+        self._beat_window_at = self._beat_clock()
 
     # ---- channel -------------------------------------------------------
     def _origin_for(self, path: str) -> str:
@@ -1091,15 +1106,43 @@ class OracleMeshExecutor:
         # #8043: a measurement line for the beat cadence, so an operator can
         # tell a slow beat from a slow refusal window in the journal. The values
         # the beat carries are never printed - only when it arrived and how many
-        # nodes it named.
-        print(
-            "oracle-mesh-executor presence_beat at=%s nodes=%d" % (
-                datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
-                len(entries),
-            ),
-            flush=True,
-        )
+        # nodes it named. #261201: the line is written when the carried state
+        # changes, and once per summary window otherwise (see _presence_beat_log).
+        self._presence_beat_log(entries)
         return {"presence": entries}
+
+    def _presence_beat_log(self, entries: list[dict[str, Any]]) -> None:
+        """One journal line per change of the carried state, and one summary per window.
+
+        #261201: a quiet beat used to write a journal line on every poll. The beat
+        itself is sent exactly as before; only the line is quieter. The key is what
+        the server receives (device, connection, name), never the values printed.
+        KAGENT_PRESENCE_BEAT_LOG=poll restores one line per beat.
+        """
+        stamp = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        if self._beat_log_mode == "poll":
+            print("oracle-mesh-executor presence_beat at=%s nodes=%d" % (stamp, len(entries)), flush=True)
+            return
+        key = tuple(sorted(
+            (entry["device_id"], entry["connected"], entry.get("agent_name", ""))
+            for entry in entries
+        ))
+        self._beat_polls += 1
+        if key != self._beat_key:
+            self._beat_key = key
+            self._beat_changes += 1
+            print("oracle-mesh-executor presence_beat at=%s nodes=%d" % (stamp, len(entries)), flush=True)
+        now = self._beat_clock()
+        if now - self._beat_window_at >= PRESENCE_BEAT_SUMMARY_SECONDS:
+            print(
+                "oracle-mesh-executor presence_beat summary at=%s polls=%d changes=%d nodes=%d window_seconds=%d" % (
+                    stamp, self._beat_polls, self._beat_changes, len(entries),
+                    int(now - self._beat_window_at)),
+                flush=True,
+            )
+            self._beat_window_at = now
+            self._beat_polls = 0
+            self._beat_changes = 0
 
     def _presence_entry(self, row: Any) -> Optional[dict[str, Any]]:
         """One beat entry, or ``None`` when the row is not a well-formed beat.
