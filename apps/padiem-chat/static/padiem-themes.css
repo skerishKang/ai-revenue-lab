@@ -15,27 +15,15 @@
    shared --line stays the card hairline. Component-scoped overrides (for
    example claw-device-guidance's dark surfaces) remain in their own sheets. */
 /* ---- LIGHT — historical Phase 1 restrained light/violet (PR #714, 6c9f1a4) ---- */
-html[data-theme="light"] {
-  color-scheme: light;
-  /* #7187 R3 5차: 팔레트·타이포·반경 값은 padiem-tokens.css가 소유한다.
-     이 시트에는 테마의 표면·구성 요소 규칙만 남는다. */
-}
 
-html[data-theme="light"] body {
-  background: var(--bg);
-  color: var(--text);
-}
+
+
 html[data-theme="light"] body::before,
 html[data-theme="light"] body::after {
   display: none;
 }
 html[data-theme="light"] .app-shell::before { display: none; }
-html[data-theme="light"] .sidebar {
-  background: var(--sidebar);
-  border-right: 1px solid var(--line);
-  box-shadow: none;
-  backdrop-filter: none;
-}
+
 html[data-theme="light"] .brand { color: var(--text); letter-spacing: -.02em; font-weight: 750; }
 html[data-theme="light"] .brand-mark,
 html[data-theme="light"] .assistant-avatar {
@@ -43,8 +31,7 @@ html[data-theme="light"] .assistant-avatar {
   border: none;
   box-shadow: 0 6px 18px rgba(85,70,214,.18);
 }
-html[data-theme="light"] .brand-mark::after,
-html[data-theme="light"] .assistant-avatar::after { display: none; }
+
 html[data-theme="light"] .new-chat {
   background: #fff; border: 1px solid var(--line); color: var(--text);
   box-shadow: 0 3px 10px rgba(33,33,49,.03);
@@ -60,45 +47,52 @@ html[data-theme="light"] .login-button {
   border: 1px solid var(--line);
   color: #50515a;
 }
-html[data-theme="light"] .eyebrow { color: var(--accent); letter-spacing: .13em; }
-html[data-theme="light"] .eyebrow::before { background: var(--accent); box-shadow: none; }
-html[data-theme="light"] .empty-state h1 { color: var(--text); text-shadow: none; }
+
+
+
 /* 흰 두 번째 줄(rgba 흰색)이 라이트에서 묻힌다. 밝은 표면에서는 보조 토큰을 쓴다.
    #7817: 이 테마의 값은 padiem-tokens.css의 --hero-sub-color가 갖는다. */
 html[data-theme="light"] .sidebar .history-empty { color: var(--text) !important; }
-html[data-theme="light"] .empty-copy { color: var(--muted); }
-html[data-theme="light"] .starter {
-  border: 1px solid var(--line);
-  color: var(--text);
-  backdrop-filter: none;
-}
-html[data-theme="light"] .starter-icon {
-  color: #6b6b7a;
-}
+
+
+
 html[data-theme="light"] .composer { background: var(--composer-bg); border: 1px solid var(--composer-border); box-shadow: var(--composer-shadow); }
 html[data-theme="light"] .composer-wrap { background: linear-gradient(to bottom, transparent, var(--bg) 28%, var(--bg)); }
 /* LIGHT chat-state — override dark cinematic chat selectors (padiem-editorial/rich) */
 html[data-theme="light"] .app-shell[data-state="chat"] .message-bubble { background: var(--user-bubble-bg); color: var(--user-bubble-text); border-color: var(--user-bubble-border); box-shadow: 0 2px 10px rgba(101,87,232,.06); backdrop-filter: none; }
 html[data-theme="light"] .app-shell[data-state="chat"] .assistant-avatar { background: linear-gradient(135deg, #7768ee, #4f40ce); border: none; color: #fff; box-shadow: 0 6px 18px rgba(85,70,214,.12); }
-html[data-theme="light"] .app-shell[data-state="chat"] .assistant-meta { color: var(--muted); }
+
 html[data-theme="light"] .app-shell:is([data-state="chat"],[data-state="claw"]) .demo-label { background: var(--accent-soft); border-color: var(--line); color: var(--muted); }
-html[data-theme="light"] .app-shell[data-state="chat"] .assistant-content { color: #1e1e22; }
-html[data-theme="light"] .app-shell[data-state="chat"] .assistant-message::before { background: var(--themes-message-stripe); }
+
+
 html[data-theme="light"] .app-shell[data-state="chat"] .composer { background: var(--composer-bg); backdrop-filter: none; }
 /* LIGHT refinement — subtle hierarchy, pearl cues */
-html[data-theme="light"] .sidebar { background: linear-gradient(180deg, #f1f1f5 0%, #ececf1 100%); border-right-color: #e0e0e6; }
-html[data-theme="light"] .starter { background: linear-gradient(180deg, #ffffff 0%, #fcfcfe 100%); border-color: #e6e6eb; box-shadow: 0 2px 10px rgba(101,87,232,.05), 0 1px 3px rgba(30,28,54,.04); }
+html[data-theme="light"] .sidebar {
+  background: linear-gradient(180deg, #f1f1f5 0%, #ececf1 100%);
+  border-right: 1px solid var(--line);
+  border-right-color: #e0e0e6;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+html[data-theme="light"] .starter {
+  border: 1px solid var(--line);
+  border-color: #e6e6eb;
+  color: var(--text);
+  backdrop-filter: none;
+  background: linear-gradient(180deg, #ffffff 0%, #fcfcfe 100%);
+  box-shadow: 0 2px 10px rgba(101,87,232,.05), 0 1px 3px rgba(30,28,54,.04);
+}
 html[data-theme="light"] .starter:hover { border-color: rgba(101,87,232,.16); box-shadow: 0 4px 16px rgba(101,87,232,.09); }
-html[data-theme="light"] .starter-icon { background: linear-gradient(180deg, #f3f2f8, #eceaf6); border: 1px solid rgba(101,87,232,.10); }
-html[data-theme="light"] .empty-state h1 { letter-spacing: -.03em; }
-html[data-theme="light"] .eyebrow { letter-spacing: .14em; }
+html[data-theme="light"] .starter-icon { color: #6b6b7a; background: linear-gradient(180deg, #f3f2f8, #eceaf6); border: 1px solid rgba(101,87,232,.10); }
+html[data-theme="light"] .empty-state h1 { color: var(--text); text-shadow: none; letter-spacing: -.03em; }
+
 html[data-theme="light"] .sidebar-footer { border-top: 1px solid rgba(101,87,232,.06); }
 html[data-theme="light"] .composer textarea::placeholder { color: var(--placeholder); }
 html[data-theme="light"] .message-bubble {
   background: var(--user-bubble-bg); color: var(--user-bubble-text);
   border-color: var(--user-bubble-border);
 }
-html[data-theme="light"] .assistant-content { color: #1e1e22; }
+
 html[data-theme="light"] .source-card,
 html[data-theme="light"] .rich-block,
 html[data-theme="light"] .output-card {
@@ -108,21 +102,11 @@ html[data-theme="light"] .output-card {
 /* ---- DARK — clean neutral charcoal utility mode (#1273) ----
  * Flat, low-chroma surfaces: solid panels, no radial atmosphere, no glow,
  * no glass blur, restrained shadows. Readability-first, chrome-last. */
-html[data-theme="dark"] {
-  color-scheme: dark;
-  /* #7187 R3 5차: 팔레트·타이포·반경 값은 padiem-tokens.css가 소유한다.
-     이 시트에는 테마의 표면·구성 요소 규칙만 남는다. */
-}
 
-html[data-theme="dark"] body {
-  background: #10151c;
-  color: var(--text);
-}
-html[data-theme="dark"] body::before {
-  box-shadow: none;
-  background: none;
-}
-html[data-theme="dark"] body::after { opacity: .03; }
+
+
+
+
 html[data-theme="dark"] .app-shell::before {
   background: var(--line);
   opacity: 1;
@@ -134,7 +118,7 @@ html[data-theme="dark"] .sidebar {
   box-shadow: none;
   backdrop-filter: none;
 }
-html[data-theme="dark"] .brand { color: #f4f5f6; letter-spacing: -.02em; white-space: nowrap; }
+
 html[data-theme="dark"] .brand-mark,
 html[data-theme="dark"] .assistant-avatar {
   background: var(--utility-surface);
@@ -142,8 +126,7 @@ html[data-theme="dark"] .assistant-avatar {
   box-shadow: none;
   backdrop-filter: none;
 }
-html[data-theme="dark"] .brand-mark::after,
-html[data-theme="dark"] .assistant-avatar::after { display: none; }
+html:is([data-theme="light"],[data-theme="dark"]) :is(.brand-mark,.assistant-avatar)::after { display: none; }
 html[data-theme="dark"] .new-chat {
   background: #1b1d21; border-color: var(--utility-edge); color: rgba(255,255,255,.88);
   box-shadow: none;
@@ -162,10 +145,10 @@ html[data-theme="dark"] .login-button {
   backdrop-filter: none;
 }
 html[data-theme="dark"] .eyebrow { color: rgba(255,255,255,.62); }
-html[data-theme="dark"] .eyebrow::before { background: var(--accent); box-shadow: none; }
+
 html[data-theme="dark"] .preview-dot { background: var(--accent); box-shadow: none; }
 html[data-theme="dark"] .empty-state h1 { color: #f6f7f8; text-shadow: none; }
-html[data-theme="dark"] .empty-copy { color: rgba(255,255,255,.60); }
+
 html[data-theme="dark"] .starter {
   background: var(--card-bg);
   box-shadow: none;
@@ -185,25 +168,11 @@ html[data-theme="dark"] .composer { backdrop-filter: none; }
 /* ---- CINEMATIC — filmic atmospheric mode (#1273) ----
  * Deep blue-black canvas, strong spatial gradients, glass depth, blue/gold
  * halo accents. Carries unique --film-* tokens that DARK never shares. */
-html[data-theme="cinematic"] {
-  color-scheme: dark;
-  /* #7187 R3 5차: 팔레트·타이포·반경 값은 padiem-tokens.css가 소유한다.
-     이 시트에는 테마의 표면·구성 요소 규칙만 남는다. */
-}
+html:is([data-theme="dark"],[data-theme="cinematic"]) { color-scheme: dark; }
 
-html[data-theme="cinematic"] body {
-  background: radial-gradient(circle at 76% 22%, rgba(108,190,255,.28), transparent 24%),
-    radial-gradient(circle at 14% 78%, rgba(239,201,132,.20), transparent 27%),
-    radial-gradient(circle at 58% 44%, rgba(225,241,255,.075), transparent 30%),
-    linear-gradient(135deg, #050810 0%, #0a101c 46%, #030509 100%);
-}
-html[data-theme="cinematic"] body::before {
-  box-shadow: var(--film-vignette);
-  background: linear-gradient(180deg, rgba(4,8,14,.10), rgba(0,0,0,.01) 42%, rgba(0,0,0,.44)),
-    radial-gradient(circle at 80% 30%, rgba(136,201,255,.08), transparent 34%),
-    radial-gradient(circle at 18% 70%, rgba(239,201,132,.06), transparent 36%);
-}
-html[data-theme="cinematic"] body::after { opacity: var(--film-grain); }
+
+
+
 html[data-theme="cinematic"] .app-shell::before {
   background: linear-gradient(90deg, var(--accent), rgba(255,255,255,.96), var(--gold));
   opacity: var(--film-rim-opacity);
@@ -214,7 +183,7 @@ html[data-theme="cinematic"] .sidebar {
   border-right-color: var(--film-frame-edge);
   box-shadow: 22px 0 70px rgba(0,0,0,.28), inset -1px 0 0 rgba(136,201,255,.14), 10px 0 48px rgba(91,166,230,.08);
 }
-html[data-theme="cinematic"] .brand { color: #fff; letter-spacing: -.02em; white-space: nowrap; }
+html:is([data-theme="dark"],[data-theme="cinematic"]) .brand { color: var(--themes-c3-brand-ink); letter-spacing: -.02em; white-space: nowrap; }
 html[data-theme="cinematic"] .brand-mark,
 html[data-theme="cinematic"] .assistant-avatar {
   background: linear-gradient(145deg, rgba(210,235,255,.14), var(--surface-veil-panel)), rgba(8,12,20,.78);
@@ -237,10 +206,10 @@ html[data-theme="cinematic"] .login-button {
   backdrop-filter: blur(14px);
 }
 html[data-theme="cinematic"] .eyebrow { color: rgba(214,235,250,.92); }
-html[data-theme="cinematic"] .eyebrow::before { background: var(--accent); box-shadow: 0 0 14px rgba(136,201,255,.6); }
+
 html[data-theme="cinematic"] .preview-dot { box-shadow: 0 0 14px rgba(136,201,255,.66); }
 html[data-theme="cinematic"] .empty-state h1 { color: #fff; text-shadow: 0 16px 36px rgba(0,0,0,.5), 0 0 32px var(--film-blue-glow); letter-spacing: -.04em; }
-html[data-theme="cinematic"] .empty-copy { color: rgba(255,255,255,.66); }
+
 html[data-theme="cinematic"] .message-bubble {
   background: rgba(255,255,255,.085); color: rgba(255,255,255,.92); border-color: var(--film-edge);
   box-shadow: 0 0 18px var(--film-blue-glow), inset 0 1px 0 rgba(255,255,255,.05);
@@ -249,31 +218,14 @@ html[data-theme="cinematic"] .message-bubble {
 html[data-theme="cinematic"] .composer { backdrop-filter: blur(16px); }
 
 /* ---- PADIEM HOME — homepage continuity (padiem.net: cool gray/blue-gray atmospheric) ---- */
-html[data-theme="padiem-home"] {
-  color-scheme: light;
-  /* #7187 R3 5차: 팔레트·타이포·반경 값은 padiem-tokens.css가 소유한다.
-     이 시트에는 테마의 표면·구성 요소 규칙만 남는다. */
-}
+html:is([data-theme="light"],[data-theme="padiem-home"]) { color-scheme: light; }
 
-html[data-theme="padiem-home"] body {
-  background:
-    radial-gradient(circle at 64% 46%, rgba(90,160,230,.14), transparent 24%),
-    radial-gradient(circle at 40% 52%, rgba(201,168,92,.09), transparent 26%),
-    radial-gradient(circle at 72% 38%, rgba(90,160,230,.08), transparent 30%),
-    radial-gradient(circle at 28% 62%, rgba(201,168,92,.05), transparent 34%),
-    linear-gradient(135deg, #d2d8e4 0%, #e0e5ec 26%, #eef1f4 52%, #d5dbe6 100%);
-  color: var(--text);
-}
-html[data-theme="padiem-home"] body::before {
-  box-shadow: inset 0 0 180px 60px rgba(26,34,48,.06);
-  background:
-    linear-gradient(180deg, rgba(255,255,255,.22), transparent 42%, rgba(26,34,48,.04)),
-    radial-gradient(circle at 18% 50%, rgba(90,160,230,.06), transparent 36%);
-}
+html:is([data-theme="light"],[data-theme="dark"],[data-theme="cinematic"],[data-theme="padiem-home"]) body { background: var(--themes-c3-page-background); }
+html:is([data-theme="light"],[data-theme="dark"],[data-theme="padiem-home"]) body { color: var(--text); }
+html:is([data-theme="dark"],[data-theme="cinematic"],[data-theme="padiem-home"]) body::before { background: var(--themes-c3-body-before-surface); box-shadow: var(--themes-c3-body-before-shadow); }
+html:is([data-theme="dark"],[data-theme="cinematic"],[data-theme="padiem-home"]) body::after { opacity: var(--themes-c3-body-grain-opacity); }
 html[data-theme="padiem-home"] body::after {
-  opacity: .10;
-  background-image:
-    linear-gradient(rgba(26,34,48,.06) 1px, transparent 1px),
+  background-image: linear-gradient(rgba(26,34,48,.06) 1px, transparent 1px),
     linear-gradient(90deg, rgba(26,34,48,.04) 1px, transparent 1px);
   background-size: 72px 72px, 72px 72px;
 }
@@ -317,10 +269,10 @@ html[data-theme="padiem-home"] .model-pill,
 html[data-theme="padiem-home"] .login-button {
   background: rgba(255,255,255,.68); border-color: var(--line); color: #2a3446;
 }
-html[data-theme="padiem-home"] .eyebrow { color: var(--accent); letter-spacing: .14em; }
-html[data-theme="padiem-home"] .eyebrow::before { background: var(--accent); box-shadow: 0 0 10px rgba(58,123,213,.32); }
+html:is([data-theme="light"],[data-theme="padiem-home"]) .eyebrow { color: var(--accent); letter-spacing: .14em; }
+html:is([data-theme="light"],[data-theme="dark"],[data-theme="cinematic"],[data-theme="padiem-home"]) .eyebrow::before { background: var(--accent); box-shadow: var(--themes-c3-eyebrow-glow); }
 html[data-theme="padiem-home"] .empty-state h1 { color: var(--text-deep-ink); text-shadow: 0 6px 18px rgba(26,34,48,.08); }
-html[data-theme="padiem-home"] .empty-copy { color: #5a6578; }
+html:is([data-theme="light"],[data-theme="dark"],[data-theme="cinematic"],[data-theme="padiem-home"]) .empty-copy { color: var(--themes-c3-empty-copy-ink); }
 html[data-theme="padiem-home"] .starter {
   background: linear-gradient(180deg, rgba(255,255,255,.82), rgba(250,252,255,.68));
   border: 1px solid rgba(26,34,48,.08);
@@ -337,17 +289,17 @@ html[data-theme="padiem-home"] .message-bubble {
   border-color: transparent;
   box-shadow: 0 4px 16px rgba(26,34,48,.10);
 }
-html[data-theme="padiem-home"] .assistant-content { color: #1e2a3a; }
+html:is([data-theme="light"],[data-theme="padiem-home"]) .assistant-content { color: var(--themes-answer-ink); }
 html[data-theme="padiem-home"] .assistant-meta { color: #5a6578; }
 html[data-theme="padiem-home"] .composer { background: linear-gradient(180deg, rgba(255,255,255,.88), rgba(250,252,255,.78)); border-color: rgba(26,34,48,.10); border-top: 1px solid rgba(255,255,255,.9); box-shadow: 0 14px 40px rgba(26,34,48,.09), inset 0 1px 0 rgba(255,255,255,.85); backdrop-filter: blur(18px); }
 html[data-theme="padiem-home"] .composer-wrap { background: linear-gradient(to bottom, transparent, rgba(230,233,238,.84) 32%, var(--bg) 78%); }
 /* PADIEM_HOME chat-state — override dark cinematic chat selectors */
 html[data-theme="padiem-home"] .app-shell[data-state="chat"] .message-bubble { background: var(--user-bubble-bg); color: var(--user-bubble-text); border-color: transparent; box-shadow: 0 4px 16px rgba(26,34,48,.10); }
 html[data-theme="padiem-home"] .app-shell[data-state="chat"] .assistant-avatar { background: rgba(255,255,255,.72); border: 1px solid var(--line); color: var(--text-deep-ink); box-shadow: 0 6px 18px rgba(26,34,48,.08); }
-html[data-theme="padiem-home"] .app-shell[data-state="chat"] .assistant-meta { color: var(--muted); }
+html:is([data-theme="light"],[data-theme="padiem-home"]) .app-shell[data-state="chat"] .assistant-meta { color: var(--muted); }
 html[data-theme="padiem-home"] .app-shell:is([data-state="chat"],[data-state="claw"]) .demo-label { background: rgba(255,255,255,.62); border-color: rgba(26,34,48,.10); color: var(--muted); }
-html[data-theme="padiem-home"] .app-shell[data-state="chat"] .assistant-content { color: #1e2a3a; }
-html[data-theme="padiem-home"] .app-shell[data-state="chat"] .assistant-message::before { background: var(--themes-message-stripe); }
+html:is([data-theme="light"],[data-theme="padiem-home"]) .app-shell[data-state="chat"] .assistant-content { color: var(--themes-answer-ink); }
+html:is([data-theme="light"],[data-theme="padiem-home"]) .app-shell[data-state="chat"] .assistant-message::before { background: var(--themes-message-stripe); }
 html[data-theme="padiem-home"] .app-shell[data-state="chat"] .composer { background: linear-gradient(180deg, rgba(255,255,255,.88), rgba(250,252,255,.78)); }
 /* Bright chat — assistant answer subtree.
    .rich-response (and answer-action / reference-note) hold an

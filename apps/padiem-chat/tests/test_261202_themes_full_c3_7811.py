@@ -1,0 +1,286 @@
+"""C3 theme-rule consolidation: exact values, matches and source ownership.
+
+These contracts prevent a removed override from returning or an original
+theme-specific colour, glow, or priority from silently drifting.
+"""
+from __future__ import annotations
+
+from _support import theme_sheets as sheets
+
+SHEET = "padiem-themes.css"
+TOKENS = "padiem-tokens.css"
+
+
+def declarations(selector: str, sheet: str = SHEET) -> dict[str, str]:
+    rules = [
+        rule for rule in sheets.rules(sheet)
+        if rule.selector.strip() == selector
+    ]
+    assert len(rules) == 1, (sheet, selector, len(rules))
+    return sheets.decl_map(rules[0])
+
+
+def role_value(owner: str, token: str) -> str:
+    found = [
+        sheets.decl_map(rule)[token]
+        for rule in sheets.rules(TOKENS)
+        if rule.selector.strip() == owner and token in sheets.decl_map(rule)
+    ]
+    assert len(found) == 1, (owner, token, found)
+    return found[0]
+
+
+def test_color_scheme_groups_preserve_four_exact_theme_values() -> None:
+    light = 'html:is([data-theme="light"],[data-theme="padiem-home"])'
+    dark = 'html:is([data-theme="dark"],[data-theme="cinematic"])'
+    assert declarations(light) == {"color-scheme": "light"}
+    assert declarations(dark) == {"color-scheme": "dark"}
+    for theme in ("light", "dark", "cinematic", "padiem-home"):
+        assert not any(
+            "color-scheme" in sheets.decl_map(rule)
+            for rule in sheets.rules(SHEET)
+            if rule.selector.strip() == f'html[data-theme="{theme}"]'
+        )
+
+
+def test_original_empty_copy_inks_resolve_only_from_four_theme_roles() -> None:
+    role = "--themes-c3-empty-copy-ink"
+    consumer = (
+        'html:is([data-theme="light"],[data-theme="dark"],'
+        '[data-theme="cinematic"],[data-theme="padiem-home"]) .empty-copy'
+    )
+    assert declarations(consumer) == {"color": f"var({role})"}
+    expected = (
+        (":root", "var(--muted)"),
+        ('html[data-theme="dark"]', "rgba(255,255,255,.60)"),
+        ('html[data-theme="cinematic"]', "rgba(255,255,255,.66)"),
+        ('html[data-theme="padiem-home"]', "#5a6578"),
+    )
+    for owner, ink in expected:
+        assert role_value(owner, role) == ink
+    assert sheets.token_value("light", "--muted") == "#6f7079"
+    assert sheets.token_value("padiem-home", "--muted") == "#5a6578"
+    for theme in ("light", "dark", "cinematic", "padiem-home"):
+        assert not sheets.rules_with_selector(
+            SHEET, f'html[data-theme="{theme}"] .empty-copy'
+        )
+
+
+def test_eyebrow_glow_and_background_preserve_original_paint() -> None:
+    role = "--themes-c3-eyebrow-glow"
+    selector = (
+        'html:is([data-theme="light"],[data-theme="dark"],'
+        '[data-theme="cinematic"],[data-theme="padiem-home"]) .eyebrow::before'
+    )
+    assert declarations(selector) == {
+        "background": "var(--accent)",
+        "box-shadow": f"var({role})",
+    }
+    expected = (
+        (":root", "none"),
+        ('html[data-theme="cinematic"]', "0 0 14px rgba(136,201,255,.6)"),
+        ('html[data-theme="padiem-home"]', "0 0 10px rgba(58,123,213,.32)"),
+    )
+    for owner, value in expected:
+        assert role_value(owner, role) == value
+    assert sheets.token_value("dark", role) is None
+    for theme in ("light", "dark", "cinematic", "padiem-home"):
+        assert not sheets.rules_with_selector(
+            SHEET, f'html[data-theme="{theme}"] .eyebrow::before'
+        )
+
+
+def test_dark_and_cinematic_brand_ink_keeps_exact_original_palette() -> None:
+    role = "--themes-c3-brand-ink"
+    selector = 'html:is([data-theme="dark"],[data-theme="cinematic"]) .brand'
+    assert declarations(selector) == {
+        "color": f"var({role})",
+        "letter-spacing": "-.02em",
+        "white-space": "nowrap",
+    }
+    assert role_value('html[data-theme="dark"]', role) == "#f4f5f6"
+    assert role_value('html[data-theme="cinematic"]', role) == "#fff"
+    for theme in ("dark", "cinematic"):
+        assert not any(
+            rule.selector.strip() == f'html[data-theme="{theme}"] .brand'
+            for rule in sheets.rules(SHEET)
+        )
+
+
+def test_bright_eyebrow_and_chat_targets_share_original_roles() -> None:
+    bright = 'html:is([data-theme="light"],[data-theme="padiem-home"])'
+    assert declarations(bright + ' .eyebrow') == {
+        "color": "var(--accent)",
+        "letter-spacing": ".14em",
+    }
+    assert declarations(bright + ' .app-shell[data-state="chat"] .assistant-meta') == {
+        "color": "var(--muted)",
+    }
+    assert declarations(bright + ' .app-shell[data-state="chat"] .assistant-message::before') == {
+        "background": "var(--themes-message-stripe)",
+    }
+    assert declarations(
+        'html:is([data-theme="light"],[data-theme="dark"]) '
+        ':is(.brand-mark,.assistant-avatar)::after'
+    ) == {"display": "none"}
+    for theme in ("light", "padiem-home"):
+        assert not sheets.rules_with_selector(
+            SHEET, f'html[data-theme="{theme}"] .app-shell[data-state="chat"] .assistant-meta'
+        )
+        assert not sheets.rules_with_selector(
+            SHEET, f'html[data-theme="{theme}"] .app-shell[data-state="chat"] .assistant-message::before'
+        )
+    assert sheets.token_value("light", "--themes-message-stripe") is None
+    assert sheets.token_value("padiem-home", "--themes-message-stripe") == (
+        "linear-gradient(to bottom, rgba(26,34,48,.12), rgba(26,34,48,.04), transparent)"
+    )
+
+
+def test_light_refinement_layers_are_one_final_winning_rule_each() -> None:
+    exact = {
+        'html[data-theme="light"] .sidebar': {
+            "background": "linear-gradient(180deg, #f1f1f5 0%, #ececf1 100%)",
+            "border-right": "1px solid var(--line)",
+            "border-right-color": "#e0e0e6",
+            "box-shadow": "none",
+            "backdrop-filter": "none",
+        },
+        'html[data-theme="light"] .empty-state h1': {
+            "color": "var(--text)",
+            "text-shadow": "none",
+            "letter-spacing": "-.03em",
+        },
+        'html[data-theme="light"] .starter-icon': {
+            "color": "#6b6b7a",
+            "background": "linear-gradient(180deg, #f3f2f8, #eceaf6)",
+            "border": "1px solid rgba(101,87,232,.10)",
+        },
+    }
+    for selector, expected in exact.items():
+        assert declarations(selector) == expected
+
+
+def test_two_importants_are_still_required_for_winning_contrast() -> None:
+    declared = [
+        (rule.selector, decl.prop, decl.value)
+        for rule in sheets.rules(SHEET)
+        for decl in rule.decls if decl.important
+    ]
+    assert len(declared) == 2
+    assert (
+        declarations('html[data-theme="light"] .sidebar .history-empty')
+        == {"color": "var(--text) !important"}
+    )
+    answer_rules = [
+        rule for rule in sheets.rules(SHEET)
+        if rule.selector.startswith(
+            'html:is([data-theme="light"],[data-theme="padiem-home"]) '
+            '.app-shell:is([data-state="chat"],[data-state="claw"])'
+        )
+    ]
+    assert len(answer_rules) == 1
+    assert sheets.decl_map(answer_rules[0]) == {
+        "color": "var(--themes-answer-ink) !important"
+    }
+    assert role_value(":root", "--themes-answer-ink") == "#1e1e22"
+    assert role_value('html[data-theme="padiem-home"]', "--themes-answer-ink") == "#1e2a3a"
+
+
+def test_c3_body_backgrounds_retain_all_original_theme_values() -> None:
+    expected = {'light': 'var(--bg)',
+ 'dark': '#10151c',
+ 'cinematic': 'radial-gradient(circle at 76% 22%, rgba(108,190,255,.28), transparent 24%),\n'
+              '    radial-gradient(circle at 14% 78%, rgba(239,201,132,.20), transparent '
+              '27%),\n'
+              '    radial-gradient(circle at 58% 44%, rgba(225,241,255,.075), transparent '
+              '30%),\n'
+              '    linear-gradient(135deg, #050810 0%, #0a101c 46%, #030509 100%)',
+ 'padiem-home': 'radial-gradient(circle at 64% 46%, rgba(90,160,230,.14), transparent 24%),\n'
+                '    radial-gradient(circle at 40% 52%, rgba(201,168,92,.09), transparent '
+                '26%),\n'
+                '    radial-gradient(circle at 72% 38%, rgba(90,160,230,.08), transparent '
+                '30%),\n'
+                '    radial-gradient(circle at 28% 62%, rgba(201,168,92,.05), transparent '
+                '34%),\n'
+                '    linear-gradient(135deg, #d2d8e4 0%, #e0e5ec 26%, #eef1f4 52%, #d5dbe6 '
+                '100%)'}
+    shared='html:is([data-theme="light"],[data-theme="dark"],[data-theme="cinematic"],[data-theme="padiem-home"]) body'
+    assert declarations(shared)=={"background":"var(--themes-c3-page-background)"}
+    brightness='html:is([data-theme="light"],[data-theme="dark"],[data-theme="padiem-home"]) body'
+    assert declarations(brightness)=={"color":"var(--text)"}
+    for theme,background in expected.items():
+        owner=":root" if theme=="light" else f'html[data-theme="{theme}"]'
+        assert role_value(owner,"--themes-c3-page-background")==background,(theme,background)
+        assert not any(
+            r.selector.strip()==f'html[data-theme="{theme}"] body'
+            for r in sheets.rules(SHEET)
+        )
+
+
+def test_c3_film_and_home_vignette_roles_preserve_all_original_values() -> None:
+    expected = {'dark': {'box-shadow': 'none', 'background': 'none'},
+ 'cinematic': {'box-shadow': 'var(--film-vignette)',
+               'background': 'linear-gradient(180deg, rgba(4,8,14,.10), rgba(0,0,0,.01) 42%, '
+                             'rgba(0,0,0,.44)),\n'
+                             '    radial-gradient(circle at 80% 30%, rgba(136,201,255,.08), '
+                             'transparent 34%),\n'
+                             '    radial-gradient(circle at 18% 70%, rgba(239,201,132,.06), '
+                             'transparent 36%)'},
+ 'padiem-home': {'box-shadow': 'inset 0 0 180px 60px rgba(26,34,48,.06)',
+                 'background': 'linear-gradient(180deg, rgba(255,255,255,.22), transparent '
+                               '42%, rgba(26,34,48,.04)),\n'
+                               '    radial-gradient(circle at 18% 50%, rgba(90,160,230,.06), '
+                               'transparent 36%)'}}
+    shared='html:is([data-theme="dark"],[data-theme="cinematic"],[data-theme="padiem-home"]) body::before'
+    assert declarations(shared)=={
+        "background":"var(--themes-c3-body-before-surface)",
+        "box-shadow":"var(--themes-c3-body-before-shadow)",
+    }
+    for theme,old_values in expected.items():
+        owner=f'html[data-theme="{theme}"]'
+        assert role_value(owner,"--themes-c3-body-before-surface")==old_values["background"]
+        assert role_value(owner,"--themes-c3-body-before-shadow")==old_values["box-shadow"]
+        assert not any(
+            r.selector.strip()==f'html[data-theme="{theme}"] body::before'
+            for r in sheets.rules(SHEET)
+        )
+
+
+def test_c3_film_grain_retains_exact_opacity_and_home_texture() -> None:
+    expected = {'dark': {'opacity': '.03'},
+ 'cinematic': {'opacity': 'var(--film-grain)'},
+ 'padiem-home': {'opacity': '.10',
+                 'background-image': 'linear-gradient(rgba(26,34,48,.06) 1px, transparent '
+                                     '1px),\n'
+                                     '    linear-gradient(90deg, rgba(26,34,48,.04) 1px, '
+                                     'transparent 1px)',
+                 'background-size': '72px 72px, 72px 72px'}}
+    common='html:is([data-theme="dark"],[data-theme="cinematic"],[data-theme="padiem-home"]) body::after'
+    assert declarations(common)=={"opacity":"var(--themes-c3-body-grain-opacity)"}
+    home=declarations('html[data-theme="padiem-home"] body::after')
+    assert home=={
+        "background-image":expected["padiem-home"]["background-image"],
+        "background-size":expected["padiem-home"]["background-size"],
+    }
+    for theme,old_values in expected.items():
+        owner=f'html[data-theme="{theme}"]'
+        assert role_value(owner,"--themes-c3-body-grain-opacity")==old_values["opacity"]
+    for theme in ("dark","cinematic"):
+        assert not any(
+            r.selector.strip()==f'html[data-theme="{theme}"] body::after'
+            for r in sheets.rules(SHEET)
+        )
+
+
+def test_c3_answer_body_keeps_original_two_bright_inks() -> None:
+    prefix='html:is([data-theme="light"],[data-theme="padiem-home"])'
+    for suffix in (' .assistant-content',
+                   ' .app-shell[data-state="chat"] .assistant-content'):
+        assert declarations(prefix+suffix)=={"color":"var(--themes-answer-ink)"}
+        for theme in ("light","padiem-home"):
+            assert not any(
+                r.selector.strip()==f'html[data-theme="{theme}"]'+suffix
+                for r in sheets.rules(SHEET)
+            )
+    assert role_value(":root","--themes-answer-ink")=="#1e1e22"
+    assert role_value('html[data-theme="padiem-home"]',"--themes-answer-ink")=="#1e2a3a"
