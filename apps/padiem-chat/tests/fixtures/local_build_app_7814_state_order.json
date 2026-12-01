@@ -2218,6 +2218,18 @@
     ]
    ],
    [
+    "/api/claw/memory/{memory_id}",
+    [
+     "PATCH"
+    ]
+   ],
+   [
+    "/api/claw/memory/{memory_id}",
+    [
+     "DELETE"
+    ]
+   ],
+   [
     "/api/claw/automation/rules",
     [
      "GET",
@@ -4820,6 +4832,18 @@
     [
      "GET",
      "HEAD"
+    ]
+   ],
+   [
+    "/api/claw/memory/{memory_id}",
+    [
+     "PATCH"
+    ]
+   ],
+   [
+    "/api/claw/memory/{memory_id}",
+    [
+     "DELETE"
     ]
    ],
    [

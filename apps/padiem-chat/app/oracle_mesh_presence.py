@@ -125,6 +125,45 @@ class _PairingRefusalLog:
         self._windows[key] = (moment, 0)
 
 
+class _UnmappedLog:
+    """One warning per node per hour for a beat that names a PC nobody mapped.
+
+    Since #261202 the executor names every connected node of the device table, so a PC
+    that is in the mesh but in no pairing link and no ownership row reaches this branch on
+    every interval. The first beat in a window is warned with the node's last six
+    characters, which says which PC it is; the repeats are only counted, and the next
+    window opens by saying how many were swallowed.
+    """
+
+    _WINDOW_SECONDS = 3600  # tier-limit-keep: 2 one warning per node per hour
+
+    def __init__(self, now_func: Callable[[], float] | None = None) -> None:
+        self._now = time.monotonic if now_func is None else now_func
+        self._windows: dict[str, tuple[float, int]] = {}
+
+    def record(self, logger: logging.Logger, node_last6: str) -> None:
+        moment = self._now()
+        window = self._windows.get(node_last6)
+        if window is not None and moment - window[0] < self._WINDOW_SECONDS:
+            self._windows[node_last6] = (window[0], window[1] + 1)
+            return
+        if window is not None and window[1] > 0:
+            logger.warning(
+                "oracle_mesh_presence=device_unmapped_repeats node=%s count=%d",
+                node_last6, window[1],
+            )
+        logger.warning("oracle_mesh_presence=device_unmapped node=%s", node_last6)
+        self._windows[node_last6] = (moment, 0)
+
+
+def _unmapped_log(request: Request) -> _UnmappedLog:
+    tracker = getattr(request.app.state, "unmapped_presence_log", None)
+    if not isinstance(tracker, _UnmappedLog):
+        tracker = _UnmappedLog()
+        request.app.state.unmapped_presence_log = tracker
+    return tracker
+
+
 def _refusal_reason(exc: Exception) -> str:
     """The bounded refusal text a log line may carry.
 
@@ -235,7 +274,7 @@ async def _record_mesh_presence(
             count_outcome(request.app, "no_link")
             scope = source.device_scope(device_id=reported)
             if scope is None:
-                logging.getLogger(__name__).warning("oracle_mesh_presence=device_unmapped")
+                _unmapped_log(request).record(logging.getLogger(__name__), str(reported)[-6:])
                 outcomes.append("unmapped")
                 continue
             canonical = scope["device_id"]

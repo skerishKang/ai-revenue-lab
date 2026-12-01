@@ -443,6 +443,11 @@ _PC_FILES_DOWNSTREAM_STAGE = {
     "oracle_mesh_workspace_unavailable": "pc_files_workspace_unavailable",
     "oracle_mesh_dispatch_unavailable": "pc_files_dispatch_unavailable",
     "oracle_mesh_unconfigured": "pc_files_unconfigured",
+    # #261202: the PC ran and the stored original could not be read back (a queue read that
+    # timed out). It is a lost result, not a refusal, and it must not read as pc_files_denied.
+    "oracle_mesh_original_unavailable": "pc_files_output_missing",
+    "pc_output_store_unavailable": "pc_files_output_missing",
+    "pc_output_unavailable": "pc_files_output_missing",
 }
 
 # --- temporary compatibility aliases (#5151) --------------------------------

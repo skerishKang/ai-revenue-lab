@@ -157,6 +157,9 @@ async def owner_devices(request: Any, *, owner_id: str) -> list[dict[str, Any]]:
             except Exception:
                 row = None
                 load = "failed"
+            # 읽는 동안에도 비트는 들어온다. 읽기 전에 잡아 둔 시각으로 재면 그 사이에 쓰인
+            # 영수증이 미래 시각으로 보여 켜져 있는 PC가 꺼짐으로 표시된다(#261202).
+            now = datetime.now(timezone.utc)
             # 함수 수입: 워커 임포트 그래프에 이 경로의 PC 계층을 끌어들이지
             # 않기 위해, 실행 시점에만 온라인 판정기를 읽는다.
             from .claw_local_access_source import mesh_presence_connected
