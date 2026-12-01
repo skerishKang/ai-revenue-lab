@@ -13,7 +13,13 @@ a second loopback port. This module is the app's half of that door:
 * a request on any other port is untouched and can never carry the mark. The port
   is read from the listening socket, not from anything the caller sends.
 
-Off unless PADIEM_CHAT_DIRECT_DOOR_PORT names a port.
+Who decides that there is a door: the launcher, and only the launcher. It reads
+PADIEM_CHAT_DIRECT_DOOR_PORT, opens the second listener, and only then tells the
+worker processes it starts which port that is (PADIEM_CHAT_DIRECT_DOOR_LISTENING).
+The app installs the rules from that second name alone, so "the port is open" and
+"the rules are installed" can never disagree, with one worker or several. Whenever
+the door cannot be opened the launcher says so in one line and the host starts
+exactly as it does without a door.
 """
 from __future__ import annotations
 
@@ -21,9 +27,22 @@ from collections.abc import Mapping
 from typing import Any
 
 DOOR_SCOPE_KEY = "padiem.direct_door"
+#: What the operator sets: the port the launcher should open.
 DOOR_PORT_ENV = "PADIEM_CHAT_DIRECT_DOOR_PORT"
+#: What the launcher sets for its workers once that port is open. Never an operator
+#: setting: the launcher clears it before it decides.
+DOOR_LISTENING_ENV = "PADIEM_CHAT_DIRECT_DOOR_LISTENING"
 
-__all__ = ["DOOR_PORT_ENV", "DOOR_SCOPE_KEY", "DirectDoorMiddleware", "door_host", "door_port"]
+__all__ = [
+    "DOOR_LISTENING_ENV", "DOOR_PORT_ENV", "DOOR_SCOPE_KEY", "DirectDoorMiddleware",
+    "door_host", "door_port", "listening_door_port",
+]
+
+
+def _port(raw: str) -> int | None:
+    if raw.isascii() and raw.isdecimal() and 1 <= int(raw) <= 65535:
+        return int(raw)
+    return None
 
 
 def door_port(env: Mapping[str, Any]) -> int | None:
@@ -31,9 +50,15 @@ def door_port(env: Mapping[str, Any]) -> int | None:
     raw = str(env.get(DOOR_PORT_ENV, "") or "").strip()
     if not raw:
         return None
-    if not raw.isascii() or not raw.isdecimal() or not 1 <= int(raw) <= 65535:
+    port = _port(raw)
+    if port is None:
         raise ValueError(DOOR_PORT_ENV + " must be a port number")
-    return int(raw)
+    return port
+
+
+def listening_door_port(env: Mapping[str, Any]) -> int | None:
+    """The door port the launcher actually opened for this process, else None."""
+    return _port(str(env.get(DOOR_LISTENING_ENV, "") or "").strip())
 
 
 def door_host(scope: Mapping[str, Any]) -> str | None:

@@ -1008,35 +1008,37 @@ def _install_local_b14_gate(
         app.user_middleware.remove(timing)
         app.user_middleware.insert(0, timing)
 
-    _install_direct_door(app, settings, host_flag)
+    _install_direct_door(app, settings)
 
 
-def _install_direct_door(app: Any, settings: Settings, host_flag: bool) -> None:
+def _install_direct_door(app: Any, settings: Settings) -> None:
     """#9124: the second listener's rules, and the connector origin it serves.
 
-    Nothing is installed unless the launcher was told to open the door (the same
-    environment name). A connector origin named without a door is not an error: it
-    is left unused and said once, so a half-applied configuration never stops the
-    site. A malformed value is refused like every other one in this file.
+    The rules are installed exactly when the launcher says it opened the door for
+    this process, never from the operator's setting directly: a port that is open
+    without its rules would be a second way into the whole app, and rules for a
+    port nobody opened would be noise. Nothing here can stop the host. A connector
+    origin that cannot be used leaves the door open with no host named (every
+    request there is 404), and each such case is said in one line.
     """
-    from .direct_door import DirectDoorMiddleware, door_port
+    from .direct_door import DirectDoorMiddleware, listening_door_port
     from .mcp_connector_address import CONNECTOR_BASE_ENV, connector_address
 
+    port = listening_door_port(os.environ)
     try:
-        port = door_port(os.environ)
-        address = connector_address(os.environ, settings)
-    except ValueError as exc:
-        raise ConfigError(str(exc)) from None
+        address, refused = connector_address(os.environ, settings), False
+    except ValueError:
+        address, refused = None, True
     if port is None:
-        if address is not None:
+        if address is not None or refused:
             print("direct_door=off ignored=" + CONNECTOR_BASE_ENV, flush=True)
         return
-    if not host_flag:
-        raise ConfigError("the direct door requires the CPython host")
     doors = {}
     if address is not None:
         app.state.mcp_connector_address = address
         doors[address.host] = address.paths()
+    elif refused:
+        print("direct_door=open hosts=0 refused=" + CONNECTOR_BASE_ENV, flush=True)
     app.add_middleware(DirectDoorMiddleware, port=port, doors=doors)
     # Keep the request event outermost, as the edge block above does.
     from .request_telemetry import RequestTelemetryMiddleware
