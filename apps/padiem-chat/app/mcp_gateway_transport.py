@@ -175,8 +175,8 @@ def _static_tool_definitions(*, shell_user_mode_enabled: bool = False,
     stop_properties = dict(PC_SHELL_STOP_PROPERTIES)
     session_tools = []
     if session_enabled:
-        start_properties.update(session_start_properties())
-        read_properties.update(session_read_properties())
+        start_properties.update(session_start_properties(file_limits))
+        read_properties.update(session_read_properties(file_limits))
         stop_properties.update(session_stop_properties())
         session_tools.append(_tool(
             PC_SHELL_INPUT_TOOL_NAME, "PC 프로그램에 입력 보내기",
@@ -358,7 +358,8 @@ def validate_tool_arguments(name, arguments, *, user_mode_enabled: bool | None =
         from .mcp_gateway_shell import validate_shell_tool_arguments
         return validate_shell_tool_arguments(name, arguments, user_mode_enabled=user_mode_enabled,
                                              session_enabled=session_enabled, max_wait_seconds=shell_wait_seconds,
-                                             max_read_bytes=file_limits.shell_read_max_bytes)
+                                             max_read_bytes=file_limits.shell_read_max_bytes,
+                                             session_limits=file_limits)
     tool = _TOOLS.get(name) if isinstance(name, str) else None
     if tool is None or not isinstance(arguments, dict):
         return False

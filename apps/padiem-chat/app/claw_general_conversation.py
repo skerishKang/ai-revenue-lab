@@ -13,8 +13,8 @@ from typing import Any
 from starlette.requests import Request
 
 from .auth_routes import auth_ready, current_user_id
+from .history_text import _is_bounded_preview
 from .history import (
-    HISTORY_PREVIEW_SUFFIX,
     HistoryContextIncomplete,
     PRODUCT_SCOPE_CHAT,
     validate_conversation_id,
@@ -63,7 +63,7 @@ async def _owner_claw_context(
         content = row.get("content")
         if not isinstance(content, str) or not content.strip():
             continue
-        if len(content) == 8000 and content.endswith(HISTORY_PREVIEW_SUFFIX):
+        if _is_bounded_preview(content):
             # Legacy/partial history cannot become silently incomplete AI context.
             raise HistoryContextIncomplete("full owner conversation history not available")
         item = ("사용자: " if row["role"] == "user" else "AI: ") + content.strip()

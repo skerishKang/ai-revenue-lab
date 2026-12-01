@@ -315,11 +315,11 @@ def _pc_files_wait_seconds() -> float | None:
     return float(PC_FILES_WAIT_SECONDS)
 
 
-def _pc_page_response_wait_seconds() -> float:
-    # Send the durable job receipt inside the reply window. This only ends
-    # the HTTP wait for a page; the PC can finish the same page later.
-    wait = _pc_files_wait_seconds()
-    return float(PC_FILES_WAIT_SECONDS) if wait is None else wait
+def _pc_page_response_wait_seconds() -> float | None:
+    # A member's page is answered inside a reply window with the durable job
+    # receipt; the PC can finish the same page later. A verified administrator
+    # has no such window (#9098), so the grade row decides, as for every read.
+    return _pc_files_wait_seconds()
 
 
 def _pc_files_resume_dispatch(arguments) -> str | None:

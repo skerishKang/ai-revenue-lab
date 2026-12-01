@@ -768,7 +768,7 @@ def _parse_pc_gateway(value):
         raise ValueError("Invalid PC gateway tool arguments")
     if tool in _PC_GATEWAY_PAGED_SEARCH_TOOLS and (
             ("cursor" in args and _PC_GATEWAY_SEARCH_CURSOR.fullmatch(args["cursor"]) is None)
-            or ("page_size" in args and (type(args["page_size"]) is not int or not 1 <= args["page_size"] <= 50))
+            or ("page_size" in args and (type(args["page_size"]) is not int or not 1 <= args["page_size"] <= 50))  # tier-limit-keep: 3 mirrors the receiving-side page rows (SEARCH_PAGE_ROWS); this package has no core dependency
             or ("cancel" in args and (type(args["cancel"]) is not bool
                                       or args["cancel"] and "cursor" not in args))):
         raise ValueError("Invalid PC gateway tool arguments")
