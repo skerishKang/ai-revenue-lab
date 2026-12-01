@@ -1007,6 +1007,44 @@ def _install_local_b14_gate(
         app.user_middleware.remove(timing)
         app.user_middleware.insert(0, timing)
 
+    _install_direct_door(app, settings, host_flag)
+
+
+def _install_direct_door(app: Any, settings: Settings, host_flag: bool) -> None:
+    """#9124: the second listener's rules, and the connector origin it serves.
+
+    Nothing is installed unless the launcher was told to open the door (the same
+    environment name). A connector origin named without a door is not an error: it
+    is left unused and said once, so a half-applied configuration never stops the
+    site. A malformed value is refused like every other one in this file.
+    """
+    from .direct_door import DirectDoorMiddleware, door_port
+    from .mcp_connector_address import CONNECTOR_BASE_ENV, connector_address
+
+    try:
+        port = door_port(os.environ)
+        address = connector_address(os.environ, settings)
+    except ValueError as exc:
+        raise ConfigError(str(exc)) from None
+    if port is None:
+        if address is not None:
+            print("direct_door=off ignored=" + CONNECTOR_BASE_ENV, flush=True)
+        return
+    if not host_flag:
+        raise ConfigError("the direct door requires the CPython host")
+    doors = {}
+    if address is not None:
+        app.state.mcp_connector_address = address
+        doors[address.host] = address.paths()
+    app.add_middleware(DirectDoorMiddleware, port=port, doors=doors)
+    # Keep the request event outermost, as the edge block above does.
+    from .request_telemetry import RequestTelemetryMiddleware
+    timing = next((item for item in app.user_middleware
+                   if item.cls is RequestTelemetryMiddleware), None)
+    if timing is not None:
+        app.user_middleware.remove(timing)
+        app.user_middleware.insert(0, timing)
+
 
 def build_app(*, outbound_http_client: httpx.AsyncClient | None = None):
     """Compose the Chat ASGI app over the local SQLite + disk-R2 bindings.

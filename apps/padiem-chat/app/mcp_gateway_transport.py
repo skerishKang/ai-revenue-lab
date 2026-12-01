@@ -32,6 +32,7 @@ from .mcp_gateway_session import (
     session_start_properties, session_read_properties, session_stop_properties,
     validate_pc_session_input_arguments,
 )
+from .mcp_connector_address import request_connector, response_deadline
 from .mcp_oauth_metadata import authorization_challenge
 from .same_origin_guard import expected_browser_origin
 from padiem_ai_core.pc_file_receipts import (
@@ -557,6 +558,7 @@ async def mcp_gateway_endpoint(request):
         challenge = authorization_challenge(
             getattr(request.app.state, "settings", None),
             invalid_token=bool(request.headers.get("authorization")),
+            connector=request_connector(request),
         ) or 'Bearer realm="padiem-mcp"'
         return _error(-32600, "Bearer token required", status=401,
                       headers={"WWW-Authenticate": challenge})
@@ -623,6 +625,12 @@ async def mcp_gateway_endpoint(request):
         elif limits.shell_wait_seconds is None:
             from padiem_ai_core.pc_gateway import MCP_RESPONSE_WAIT_SECONDS
             request.state.mcp_response_deadline = request_started + MCP_RESPONSE_WAIT_SECONDS
+        # #9124: on the connector origin nothing may wait past the proxy before it;
+        # an earlier deadline set above stands.
+        deadline = response_deadline(
+            request, request_started, getattr(request.state, "mcp_response_deadline", None))
+        if deadline is not None:
+            request.state.mcp_response_deadline = deadline
         shell_wait = limits.shell_wait_seconds if name == PC_SHELL_TOOL_NAME else 150
         session_enabled = pc_session_enabled(request) and shell_user_mode and _pc_shell_enabled(request)
         if name == PC_SHELL_INPUT_TOOL_NAME and not session_enabled:
