@@ -31,6 +31,9 @@ $script:DriftWindowHours = 24  # tier-limit-keep: 4 어긋남 복구 반복 감�
 $script:DriftLimit = 3  # tier-limit-keep: 4 같은 창 안에서 복구를 허용하는 최대 횟수
 $script:ForceActive = $false
 $script:Repair = $null
+$script:Offered = $null
+$script:RootSddl = 'O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)'  # tier-limit-keep: 4 읽기·실행·동기화 비트(Users 읽기 전용)
+$script:FileSddl = 'O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x1200a9;;;BU)'  # tier-limit-keep: 4 같은 읽기 전용 비트(파일)
 
 function Get-UpdateNow { [DateTime]::UtcNow }
 function Wait-UpdateTick { Start-Sleep -Seconds 2 }
@@ -60,15 +63,19 @@ function Assert-Locked($path, [switch]$Private) {
     foreach ($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])) {
         if ($rule.AccessControlType -ne 'Allow') { continue }
         if ($script:Trusted -contains $rule.IdentityReference.Value) { continue }
-        # Only read/execute/synchronize can be granted to an interactive user.
-        if ($Private -or ([int64]$rule.FileSystemRights -band (-bnot 0x1200a9))) { throw 'unsafe_write_access' }
+        # Only read/execute/synchronize can be granted to an interactive user. #9299: this holds for the private
+        # updater folder too, so an ordinary administrator-less window can list and read it; write bits are never allowed.
+        if ([int64]$rule.FileSystemRights -band (-bnot 0x1200a9)) { throw 'unsafe_write_access' }
     }
 }
 function New-PrivateRoot {
     if (-not (Test-Path -LiteralPath $script:Root)) {
         $security = New-Object Security.AccessControl.DirectorySecurity
-        $security.SetSecurityDescriptorSddlForm('O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)')
+        $security.SetSecurityDescriptorSddlForm($script:RootSddl)
         [void][IO.Directory]::CreateDirectory($script:Root,$security)
+    } else {
+        # An existing folder gets the same read-only access for Users, so what the updater leaves there can be read.
+        Set-UpdateAcl $script:Root $script:RootSddl
     }
     Assert-Locked $script:Root -Private
 }
@@ -546,12 +553,57 @@ function Get-OfficialSha($url) {
         return $word
     } finally { if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force } }
 }
+function Get-PairedRepairTarget($status,$m) {
+    # The recorded release manifest hash is the anchor: the manifest of the recorded version is fetched again and
+    # must hash to exactly that value; the helper and parser hashes come from inside it.
+    if ([string]$status.release_manifest_sha256 -cnotmatch '^[0-9a-f]{64}$') { throw 'drift_repair_unavailable' }
+    $version = [string]$status.version
+    $prefix = 'https://downloads.padiem.net/pc-helper/' + $version + '/'
+    $path = Join-Path $script:Root 'recorded-manifest.json'
+    if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force }
+    try {
+        try { Receive-UpdateFile ($prefix + 'pc-helper-manifest.json') 'downloads.padiem.net' $path 4096 } catch { throw 'official_sha_unavailable' }
+        if ((Get-UpdateDigest $path) -cne $status.release_manifest_sha256) { throw 'official_sha_unavailable' }
+        $payload = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json
+        $parts = @($payload.artifacts)
+        if ($payload.schema -ne 1 -or $payload.version -cne $version -or $parts.Count -ne 2 -or
+            $parts[0].filename -cne 'padiem-user-helper.exe' -or $parts[1].filename -cne 'padiem-document-parser.exe' -or
+            [string]$parts[0].sha256 -cnotmatch '^[0-9a-f]{64}$' -or [string]$parts[1].sha256 -cnotmatch '^[0-9a-f]{64}$') { throw 'official_sha_unavailable' }
+        return [PSCustomObject]@{version=$version;sha256=[string]$parts[0].sha256;download_url=($prefix + 'padiem-user-helper.exe');
+            parser_sha256=[string]$parts[1].sha256;parser_download_url=($prefix + 'padiem-document-parser.exe');
+            release_manifest_sha256=[string]$status.release_manifest_sha256;release_manifest_url=($prefix + 'pc-helper-manifest.json');
+            min_supported_version=$m.min_supported_version}
+    } finally { if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force } }
+}
+function Get-DriftedRecord($status) {
+    # The install record as the files on disk really are: the helper, and the parser and release manifest when present.
+    $record = $status | ConvertTo-Json -Depth 8 | ConvertFrom-Json
+    $record.sha256 = Get-UpdateDigest $script:Exe
+    foreach ($pair in @(@('parser_sha256',$script:ParserExe),@('release_manifest_sha256',$script:BundleManifest))) {
+        if ($script:ParserExe -and (Test-Path -LiteralPath $pair[1])) { $record | Add-Member -NotePropertyName $pair[0] -NotePropertyValue (Get-UpdateDigest $pair[1]) -Force }
+        else { $record.PSObject.Properties.Remove($pair[0]) }
+    }
+    return $record
+}
+function Initialize-Repair($status,$m,$sid,$drifted) {
+    $choice = Read-UpdatePreference $sid
+    $target = Get-RepairTarget $status $m $choice
+    $script:Repair = [PSCustomObject]@{drifted=[bool]$drifted;forced=[bool]$Force;principal=(Get-PrincipalKind);from=[string](Get-UpdateDigest $script:Exe);to=[string]$target.sha256}
+    if ($drifted -and -not $Force -and (Get-DriftRepairCount) -ge $script:DriftLimit) {
+        # Repeated drift on one device inside the window: stop repairing and report a failure.
+        Write-UpdateLog 'drift' 'drift_repair_limited' 'none' $null @{old=$script:Repair.from;new=$script:Repair.to}
+        Set-Result $status 'drift_repair_limited'
+        throw 'drift_repair_limited'
+    }
+    return $target
+}
 function Get-RepairTarget($status,$m,$choice) {
     # The version this device is offered (managed PC: target, others: stable), unless automatic updates are off:
     # then only the version written in the install record is fetched again, never a newer one.
     if ($choice.auto -eq $true -or (Update-Permitted $choice $m.version)) { return $m }
     if (-not (Get-VersionParts $status.version)) { throw 'drift_version_unknown' }
     if ($status.version -ceq $m.version) { return $m }
+    if ($m.parser_sha256 -or $status.parser_sha256) { return Get-PairedRepairTarget $status $m }
     $url = 'https://downloads.padiem.net/pc-helper/' + $status.version + '/padiem-user-helper.exe'
     return [PSCustomObject]@{version=[string]$status.version;sha256=(Get-OfficialSha $url);download_url=$url;min_supported_version=$m.min_supported_version}
 }
@@ -602,11 +654,12 @@ function Invoke-HelperUpdate {
         }
         try { $m = Get-Manifest $status.device_id } catch { Set-Result $status 'manifest_rejected'; return }
         $offered = $m
-        if ($repair -and ($m.parser_sha256 -or $status.parser_sha256)) { throw 'drift_repair_paired_unsupported' }
+        $script:Offered = $m
         if($status.parser_sha256 -and -not $m.parser_sha256){
             Set-Result $status 'manifest_rejected'; return
         }
         if($m.parser_sha256){
+            if ($repair) { $m = Initialize-Repair $status $m $sid $drifted }
             Invoke-PairedUpdate $m $status $sid $drain $ready
             return
         }
@@ -614,16 +667,8 @@ function Invoke-HelperUpdate {
         $status | Add-Member -NotePropertyName auto_update -NotePropertyValue $choice.auto -Force
         $oldRecord = $status
         if ($repair) {
-            $m = Get-RepairTarget $status $m $choice
-            $oldRecord = $status | ConvertTo-Json -Depth 8 | ConvertFrom-Json
-            $oldRecord.sha256 = Get-UpdateDigest $script:Exe
-            $script:Repair = [PSCustomObject]@{drifted=[bool]$drifted;forced=[bool]$Force;principal=(Get-PrincipalKind);from=[string]$oldRecord.sha256;to=[string]$m.sha256}
-            if ($drifted -and -not $Force -and (Get-DriftRepairCount) -ge $script:DriftLimit) {
-                # Repeated drift on one device inside the window: stop repairing and report a failure.
-                Write-UpdateLog 'drift' 'drift_repair_limited' 'none' $null @{old=$script:Repair.from;new=$script:Repair.to}
-                Set-Result $status 'drift_repair_limited'
-                throw 'drift_repair_limited'
-            }
+            $m = Initialize-Repair $status $m $sid $drifted
+            $oldRecord = Get-DriftedRecord $status
         }
         if (-not $repair -and $status.sha256 -eq $m.sha256) {
             if ($status.version -ne $m.version) { $status | Add-Member -NotePropertyName version -NotePropertyValue $m.version -Force }
@@ -761,10 +806,8 @@ function Register-HelperUpdater($text) {
     if (Test-Path -LiteralPath $script:ScriptFile) { Replace-WithoutBackup $tmp $script:ScriptFile }
     else { [IO.File]::Move($tmp,$script:ScriptFile) }
     # Inherited private DACL is already effective; no user may write the script.
-    $acl = Get-Acl -LiteralPath $script:ScriptFile
-    $acl.SetAccessRuleProtection($true,$true)
-    $acl.SetOwner([Security.Principal.SecurityIdentifier]::new('S-1-5-32-544'))
-    Set-Acl -LiteralPath $script:ScriptFile -AclObject $acl
+    # Owner Administrators; SYSTEM and Administrators full control; Users read-only (#9299).
+    Set-UpdateAcl $script:ScriptFile $script:FileSddl
     Assert-Locked $script:ScriptFile -Private
     $ps = Join-Path ([Environment]::GetFolderPath('System')) 'WindowsPowerShell\v1.0\powershell.exe'
     $action = New-ScheduledTaskAction -Execute $ps -Argument ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $script:ScriptFile + '"')
@@ -839,7 +882,7 @@ def helper_update_script() -> str:
 # its SHA-256 is exactly UPDATER_SHA256 below. A different file, an unreachable host or a bad answer changes
 # nothing on the PC. Release order is fixed: upload the file, verify the served bytes, then deploy the server
 # that carries the new UPDATER_SHA256 (python pc_helper_update.py --emit <path> prints the bytes to upload).
-UPDATER_SHA256 = "2d4205c20c52d3e786d5de66c24e200434d3935d608f14704de0fb97d6e722ef"
+UPDATER_SHA256 = "af29a5088b4f31cbb01e2a6929143eb3e77f8fa1069ac7b766421861d76b9e4b"
 UPDATER_DOWNLOAD_BASE = "https://downloads.padiem.net/pc-helper-updater/"
 _BOOTSTRAP_LIMIT_BYTES = 262144  # tier-limit-keep: 4 start part download size protection
 _BOOTSTRAP_TIMEOUT_MS = 30000  # tier-limit-keep: 4 start part download time protection

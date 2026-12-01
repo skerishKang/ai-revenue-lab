@@ -19,6 +19,11 @@ function Assert-PairNotLink($path) {
         throw 'pair_link_refused'
     }
 }
+function Get-ParserVersion($path) {
+    $found=@(& $path --version 2>$null)
+    if($LASTEXITCODE -ne 0){ return @() }
+    return $found
+}
 function Assert-PairedManifest($m) {
     $v=[string]$m.version
     $prefix="https://downloads.padiem.net/pc-helper/$v/"
@@ -114,26 +119,36 @@ function Install-PairedCandidate($candidate,$target,$digest,$acl) {
 }
 function Invoke-PairedUpdate($m,$status,$sid,$drain,$ready) {
     Assert-PairedManifest $m
+    $repair=[bool]$script:Repair
+    $old=$status
+    if($repair){ $old=Get-DriftedRecord $status }
+    $offered=$m
+    if($script:Offered){ $offered=$script:Offered }
     $current=$false
-    if($status.sha256 -ceq $m.sha256 -and
+    if(-not $repair -and $status.sha256 -ceq $m.sha256 -and
        $status.parser_sha256 -ceq $m.parser_sha256 -and
        $status.release_manifest_sha256 -ceq $m.release_manifest_sha256){
         $j=[PSCustomObject]@{next=$status}
         $current=Test-PairedInstalled $j
     }
     if($current) { Set-Result $status 'current'; return }
-    if($status.version -and (Compare-Version $m.version $status.version) -lt 0){
+    if(-not $repair -and $status.version -and (Compare-Version $m.version $status.version) -lt 0){
         Set-Result $status 'deferred'; return
     }
     $choice=Read-UpdatePreference $sid
-    if(-not(Update-Permitted $choice $m.version)){
+    if(-not $repair -and -not(Update-Permitted $choice $m.version)){
         $status | Add-Member -NotePropertyName update_available_version -NotePropertyValue $m.version -Force
         Set-Result $status 'available'
         return
     }
-    if($status.update_target_sha256 -ceq $m.sha256 -and
+    if(-not $repair -and $status.update_target_sha256 -ceq $m.sha256 -and
        $status.update_result -in @('hash_mismatch','signature_mismatch','rollback')){return}
     $status | Add-Member -NotePropertyName update_target_sha256 -NotePropertyValue $m.sha256 -Force
+    if($repair -and $Force){
+        foreach($f in @($script:Candidate,$script:ParserCandidate,$script:ManifestCandidate,$script:Backup,$script:ParserBackup,$script:ManifestBackup)){
+            if(Test-Path -LiteralPath $f){Remove-Item -LiteralPath $f -Force}
+        }
+    }
     foreach($f in @($script:Candidate,$script:ParserCandidate,$script:ManifestCandidate)){
         if(Test-Path -LiteralPath $f){throw 'unexpected_candidate'}
     }
@@ -149,8 +164,8 @@ function Invoke-PairedUpdate($m,$status,$sid,$drain,$ready) {
         }
         try { [void](Test-ManifestCandidate $m $script:ManifestCandidate) }
         catch { Set-Result $status 'manifest_rejected'; return }
-        $version=@(& $script:ParserCandidate --version 2>$null)
-        if($LASTEXITCODE -ne 0 -or $version.Count -ne 1 -or $version[0] -cne $m.version){
+        $version=@(Get-ParserVersion $script:ParserCandidate)
+        if($version.Count -ne 1 -or $version[0] -cne $m.version){
             Set-Result $status 'manifest_rejected'; return
         }
         $oldSignature=Get-AuthenticodeSignature -LiteralPath $script:Exe
@@ -161,13 +176,18 @@ function Invoke-PairedUpdate($m,$status,$sid,$drain,$ready) {
             Set-Result $status 'signature_mismatch'; return
         }
         if(-not(Wait-HelperIdle $drain ((Get-UpdateNow).AddMinutes(10)))){  # tier-limit-keep: 4 helper drain and cleanup protection
-            Set-Result $status 'deferred'; return
+            $idle=$false
+            if($Force){
+                Stop-ScheduledTask -TaskName $script:HelperTask -TaskPath $script:TaskFolder
+                $idle=Wait-HelperIdle $drain ((Get-UpdateNow).AddSeconds(30))
+            }
+            if(-not $idle){ Set-Result $status 'deferred'; return }
         }
         try { $fresh=Get-Manifest $status.device_id }
         catch { Set-Result $status 'deferred'; return }
-        if($fresh.sha256 -cne $m.sha256 -or
-           $fresh.parser_sha256 -cne $m.parser_sha256 -or
-           $fresh.release_manifest_sha256 -cne $m.release_manifest_sha256){
+        if($fresh.sha256 -cne $offered.sha256 -or
+           $fresh.parser_sha256 -cne $offered.parser_sha256 -or
+           $fresh.release_manifest_sha256 -cne $offered.release_manifest_sha256){
             Set-Result $status 'deferred'; return
         }
         Disable-OriginalHelper
@@ -178,15 +198,20 @@ function Invoke-PairedUpdate($m,$status,$sid,$drain,$ready) {
             $next | Add-Member -NotePropertyName version -NotePropertyValue $m.version -Force
             $next | Add-Member -NotePropertyName parser_sha256 -NotePropertyValue $m.parser_sha256 -Force
             $next | Add-Member -NotePropertyName release_manifest_sha256 -NotePropertyValue $m.release_manifest_sha256 -Force
+            if($repair -and $script:Repair.drifted){
+                $next | Add-Member -NotePropertyName drift_old_sha256 -NotePropertyValue $script:Repair.from -Force
+                $next | Add-Member -NotePropertyName drift_new_sha256 -NotePropertyValue $script:Repair.to -Force
+            }
+            if($repair){ Clear-StagingLeftover ($script:Status + '.new'); Clear-StagingLeftover ($script:Journal + '.new') }
             $acl=Get-UpdateAcl $script:Exe
-            $journal=[PSCustomObject]@{paired=$true;old=$status;next=$next;acl=$acl}
+            $journal=[PSCustomObject]@{paired=$true;old=$old;next=$next;acl=$acl;repair=$script:Repair}
             if(Test-Path $script:Backup){throw 'unexpected_backup'}
             Copy-Item $script:Exe $script:Backup -ErrorAction Stop
             Set-UpdateAcl $script:Backup $acl
-            if((Get-UpdateDigest $script:Backup) -cne $status.sha256){throw 'backup_copy_mismatch'}
+            if((Get-UpdateDigest $script:Backup) -cne $old.sha256){throw 'backup_copy_mismatch'}
             foreach($record in @(
-                @{path=$script:ParserExe;backup=$script:ParserBackup;sha=$status.parser_sha256},
-                @{path=$script:BundleManifest;backup=$script:ManifestBackup;sha=$status.release_manifest_sha256})){
+                @{path=$script:ParserExe;backup=$script:ParserBackup;sha=$old.parser_sha256},
+                @{path=$script:BundleManifest;backup=$script:ManifestBackup;sha=$old.release_manifest_sha256})){
                 if(Test-Path -LiteralPath $record.path){
                     if(-not $record.sha -or (Get-UpdateDigest $record.path) -cne $record.sha){
                         throw 'untrusted_existing_pair'
@@ -195,6 +220,8 @@ function Invoke-PairedUpdate($m,$status,$sid,$drain,$ready) {
                     Set-UpdateAcl $record.backup $acl
                 } elseif($record.sha){throw 'installed_pair_missing'}
             }
+            if($repair -and $script:Repair.drifted){ Save-DriftedExe }
+            if($repair -and $script:Repair.drifted -and -not $Force){ Add-DriftRepairRecord }
             Write-AtomicJson $script:Journal $journal
             try {
                 Install-PairedCandidate $script:Candidate $script:Exe $m.sha256 $acl
