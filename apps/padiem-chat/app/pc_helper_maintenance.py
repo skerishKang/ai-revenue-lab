@@ -9,7 +9,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
-import hashlib
 import hmac
 import re
 import secrets
@@ -20,7 +19,7 @@ from padiem_ai_core.pc_device_identity import is_pc_device_id
 from .d1_rows import rows_from_result
 from .pc_helper_auto_update import auto_update_enabled, command_for_plan, stage_allows
 from .pc_helper_install import release_pinned
-from .pc_helper_registration import SOURCE_SHA256, plan_registration
+from .pc_helper_registration import SOURCE_SHA256, command_identity, plan_registration
 from .pc_helper_update_policy import version_parts
 
 MAX_ACTIVE = 3
@@ -44,6 +43,16 @@ class MaintenanceIntent:
     registration_sha256: str
     release_sha256: str
     command: str = field(repr=False)
+
+
+def attempt_key(action, command):
+    """The attempt-store key for one fixed command, the same on every host (#8772).
+
+    A refresh keys on the updater source digest, as the auto lane already does, so it
+    never depends on how the host compresses the embedded script. Any other action keys
+    on the command's host-independent identity.
+    """
+    return SOURCE_SHA256 if action == "refresh" else command_identity(command)
 
 
 def admit_maintenance(*, env, device_id, managed_links, admin_now, online,
@@ -90,7 +99,7 @@ def admit_maintenance(*, env, device_id, managed_links, admin_now, online,
     if fixed is None:
         return None, reason
     action, expected = fixed
-    digest = hashlib.sha256(expected.encode("utf-8")).hexdigest()
+    digest = attempt_key(action, expected)
     if command is not None and (not isinstance(command, str)
                                or not hmac.compare_digest(command.encode(), expected.encode())):
         return None, "command_mismatch"

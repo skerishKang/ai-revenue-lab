@@ -1,0 +1,179 @@
+{
+  "820": {
+    "before": {
+      "photo": {
+        "x": 28,
+        "y": 152.0625,
+        "width": 280,
+        "height": 350
+      },
+      "profile": {
+        "x": 28,
+        "y": 1080.203125,
+        "width": 764,
+        "height": 515.28125
+      },
+      "video": {
+        "x": 28,
+        "y": 534.0625,
+        "width": 764,
+        "height": 514.140625
+      },
+      "imageLoaded": true,
+      "title": "소개 영상 · 2025년 촬영",
+      "controlsHiddenForAudit": true
+    },
+    "after": {
+      "photo": {
+        "x": 28,
+        "y": 152.0625,
+        "width": 280,
+        "height": 350
+      },
+      "profile": {
+        "x": 28,
+        "y": 1080.203125,
+        "width": 764,
+        "height": 515.28125
+      },
+      "video": {
+        "x": 28,
+        "y": 534.0625,
+        "width": 764,
+        "height": 514.140625
+      },
+      "imageLoaded": true,
+      "title": "소개 영상 · 2025년 촬영",
+      "controlsHiddenForAudit": true
+    },
+    "before_size": [
+      820,
+      1877
+    ],
+    "after_size": [
+      820,
+      1877
+    ],
+    "zero_pixel_difference": true,
+    "diff_box": null,
+    "note": "Native video controls were hidden only in the two screenshots to avoid nondeterministic control glyphs."
+  },
+  "390": {
+    "before": {
+      "photo": {
+        "x": 51,
+        "y": 146.0625,
+        "width": 288,
+        "height": 360
+      },
+      "profile": {
+        "x": 20,
+        "y": 1253.078125,
+        "width": 350,
+        "height": 856.203125
+      },
+      "video": {
+        "x": 0,
+        "y": 917.3125,
+        "width": 390,
+        "height": 303.765625
+      },
+      "imageLoaded": true,
+      "title": "소개 영상 · 2025년 촬영",
+      "controlsHiddenForAudit": true
+    },
+    "after": {
+      "photo": {
+        "x": 51,
+        "y": 146.0625,
+        "width": 288,
+        "height": 360
+      },
+      "profile": {
+        "x": 20,
+        "y": 1253.078125,
+        "width": 350,
+        "height": 856.203125
+      },
+      "video": {
+        "x": 0,
+        "y": 917.3125,
+        "width": 390,
+        "height": 303.765625
+      },
+      "imageLoaded": true,
+      "title": "소개 영상 · 2025년 촬영",
+      "controlsHiddenForAudit": true
+    },
+    "before_size": [
+      390,
+      2580
+    ],
+    "after_size": [
+      390,
+      2580
+    ],
+    "zero_pixel_difference": true,
+    "diff_box": null,
+    "note": "Native video controls were hidden only in the two screenshots to avoid nondeterministic control glyphs."
+  },
+  "1440": {
+    "before": {
+      "photo": {
+        "x": 80,
+        "y": 164.265625,
+        "width": 360,
+        "height": 450
+      },
+      "profile": {
+        "x": 80,
+        "y": 1257.65625,
+        "width": 1280,
+        "height": 488.09375
+      },
+      "video": {
+        "x": 80,
+        "y": 646.265625,
+        "width": 880,
+        "height": 579.390625
+      },
+      "imageLoaded": true,
+      "title": "소개 영상 · 2025년 촬영",
+      "controlsHiddenForAudit": true
+    },
+    "after": {
+      "photo": {
+        "x": 80,
+        "y": 164.265625,
+        "width": 360,
+        "height": 450
+      },
+      "profile": {
+        "x": 80,
+        "y": 1257.65625,
+        "width": 1280,
+        "height": 488.09375
+      },
+      "video": {
+        "x": 80,
+        "y": 646.265625,
+        "width": 880,
+        "height": 579.390625
+      },
+      "imageLoaded": true,
+      "title": "소개 영상 · 2025년 촬영",
+      "controlsHiddenForAudit": true
+    },
+    "before_size": [
+      1440,
+      1983
+    ],
+    "after_size": [
+      1440,
+      1983
+    ],
+    "zero_pixel_difference": true,
+    "diff_box": null,
+    "note": "Native video controls were hidden only in the two screenshots to avoid nondeterministic control glyphs."
+  }
+}

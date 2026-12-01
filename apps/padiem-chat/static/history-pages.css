@@ -1,0 +1,30 @@
+/* 2026-12-02: the recent-conversations list is read one page at a time.
+ * The "more" row ends a page; it loads the next page when it scrolls into view and
+ * answers a click when the browser cannot watch scrolling. It reads like the rows
+ * above it (same 44px cell, the sidebar's own muted ink) and carries no colour of
+ * its own: every colour comes from the sidebar tokens, so all five themes follow. */
+.history-row.history-more-row {
+  display: flex;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 10px;
+}
+
+.history-row.history-more-row .history-more-button {
+  flex: 1 1 auto;
+  min-height: 44px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--history-sidebar-muted-ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.history-row.history-more-row .history-more-button:hover,
+.history-row.history-more-row .history-more-button:focus-visible {
+  color: var(--sidebar-text, var(--text));
+}

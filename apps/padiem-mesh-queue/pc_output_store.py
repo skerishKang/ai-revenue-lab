@@ -6,25 +6,26 @@ Chat user, subject, run and selected device.
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
-import secrets
 import shutil
 import time
 
 from padiem_ai_core.output_store import (
-    OutputStore, configured_retention_seconds, exclusive_file_lock,
+    OutputStore, PC_OUTPUT_PART_BYTES, configured_retention_seconds, exclusive_file_lock,
+    write_output_state,
 )
 
 PC_OUTPUT_METHODS = frozenset({
     "begin_pc_output", "append_pc_output", "finish_pc_output",
     "read_pc_output", "search_pc_output",
 })
-_CHUNK_BYTES = 65536
+_CHUNK_BYTES = PC_OUTPUT_PART_BYTES
 _ID = re.compile(r"[0-9a-f]{64}\Z")
 
 
@@ -92,12 +93,41 @@ class PcOutputStore:
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         return directory
 
-    def _upload(self, owner, upload_id, *, user_id):
-        if not isinstance(upload_id, str) or not _ID.fullmatch(upload_id):
-            raise ValueError("invalid upload reference")
-        directory = self._directory(owner, user_id=user_id)
-        meta = json.loads((directory / (upload_id + ".json")).read_text(encoding="utf-8"))
-        return directory / (upload_id + ".part"), meta
+    def _account_io(self, user_id, operation, *args, **kwargs):
+        with self._account_guard(user_id):
+            self._assert_account_active(user_id)
+            return operation(*args, **kwargs)
+
+    def _completed_ref(self, receipt, owner):
+        if not receipt.exists():
+            return None
+        ref = json.loads(receipt.read_text(encoding="utf-8"))
+        try:
+            self.store.read_bytes(ref["handle"], owner=owner, offset=0, length=0)
+        except FileNotFoundError:
+            receipt.unlink(missing_ok=True)
+            return None
+        return ref
+
+    def _committed_offset(self, path, meta, owner):
+        # Pre-upgrade uploads only recorded progress in the part file.
+        if "offset" not in meta:
+            offset = path.stat().st_size
+        else:
+            offset = meta["offset"]
+        if type(offset) is not int or not 0 <= offset <= meta["size"]:
+            raise ValueError("invalid upload checkpoint")
+        try:
+            actual = path.stat().st_size
+        except FileNotFoundError:
+            # Finish may have moved the verified file just before restarting.
+            if offset != meta["size"]:
+                raise
+            self.store.read_bytes(path.stem, owner=owner, offset=0, length=0)
+            return offset
+        if actual < offset:
+            raise ValueError("upload checkpoint exceeds stored bytes")
+        return offset
 
     async def begin_pc_output(self, *, user_id, subject_id, run_id, device_id,
                               source, size, sha256, dispatch_id=""):
@@ -113,99 +143,144 @@ class PcOutputStore:
                 user_id=user_id, dispatch_id=dispatch_id)
             if (not row or row.get("run_id") != run_id or row.get("state") not in {"done", "failed"}
                     or row.get("device_id") != device_id
-                    or row.get("result_sha256") != sha256):
+                    or row.get("result_sha256") != sha256
+                    or (row.get("result_bytes") is not None and row["result_bytes"] != size)):
                 raise ValueError("output dispatch unavailable")
-        with self._account_guard(user_id):
-            directory = self._directory(owner, user_id=user_id)
-            cache_key = hashlib.sha256(
-                json.dumps([source, dispatch_id, sha256], separators=(",", ":")).encode()
-            ).hexdigest()
-            index = directory / (cache_key + ".ref")
-            if index.exists():
-                ref = json.loads(index.read_text(encoding="utf-8"))
-                try:
-                    self.store.read(ref["handle"], owner=owner, offset=0, length=0)
-                    return {"output_ref": ref}
-                except FileNotFoundError:
-                    index.unlink(missing_ok=True)
-            upload_id = secrets.token_hex(32)
-            meta = {"source": source, "size": size, "sha256": sha256, "cache_key": cache_key}
-            (directory / (upload_id + ".part")).touch(mode=0o600, exist_ok=False)
-            (directory / (upload_id + ".json")).write_text(json.dumps(meta), encoding="utf-8")
-            return {"upload_id": upload_id, "offset": 0}
+        return await asyncio.to_thread(
+            self._account_io, user_id, self._begin, user_id, owner, source, size, sha256, dispatch_id)
+
+    def _begin(self, user_id, owner, source, size, sha256, dispatch_id):
+        directory = self._directory(owner, user_id=user_id)
+        upload_id = hashlib.sha256(
+            json.dumps([source, dispatch_id, sha256], separators=(",", ":")).encode()
+        ).hexdigest()
+        ref = self._completed_ref(directory / (upload_id + ".ref"), owner)
+        if ref is None:
+            ref = self._completed_ref(directory / (upload_id + ".done"), owner)
+        if ref is not None:
+            if ref["size"] != size:
+                raise ValueError("upload size mismatch")
+            return {"output_ref": ref}
+
+        path = directory / (upload_id + ".part")
+        checkpoint = path.with_suffix(".json")
+        expected = {"source": source, "size": size, "sha256": sha256, "cache_key": upload_id}
+        if checkpoint.exists():
+            meta = json.loads(checkpoint.read_text(encoding="utf-8"))
+            if any(meta.get(key) != value for key, value in expected.items()):
+                raise ValueError("upload metadata mismatch")
+            offset = self._committed_offset(path, meta, owner)
+            if path.exists():
+                path.touch()
+        else:
+            # A crash before the first checkpoint leaves zero committed bytes.
+            path.touch(mode=0o600, exist_ok=True)
+            write_output_state(checkpoint, {**expected, "offset": 0})
+            offset = 0
+        return {"upload_id": upload_id, "offset": offset}
 
     async def append_pc_output(self, *, user_id, subject_id, run_id, device_id,
                                upload_id, offset, data):
         owner = self._owner(user_id, subject_id, run_id, device_id)
-        if type(offset) is not int or offset < 0 or not isinstance(data, str):
+        if (not isinstance(upload_id, str) or not _ID.fullmatch(upload_id)
+                or type(offset) is not int or offset < 0 or not isinstance(data, str)):
             raise ValueError("invalid upload part")
+        if len(data) > 4 * ((_CHUNK_BYTES + 2) // 3):
+            raise ValueError("upload part exceeds transport budget")
         raw = base64.b64decode(data, validate=True)
         if len(raw) > _CHUNK_BYTES:
             raise ValueError("upload part exceeds transport budget")
-        with self._account_guard(user_id):
-            path, meta = self._upload(owner, upload_id, user_id=user_id)
-            with path.open("r+b") as stream:
-                stream.seek(0, os.SEEK_END)
-                current = stream.tell()
-                if current != offset:
-                    # Retrying an acknowledged-lost part is idempotent, never appended twice.
-                    if current < offset + len(raw):
-                        raise ValueError("upload offset mismatch")
-                    stream.seek(offset)
-                    if stream.read(len(raw)) != raw:
-                        raise ValueError("upload part mismatch")
-                    return {"offset": offset + len(raw)}
-                if current + len(raw) > meta["size"]:
-                    raise ValueError("upload size mismatch")
-                stream.write(raw)
-            return {"offset": offset + len(raw)}
+        return await asyncio.to_thread(
+            self._account_io, user_id, self._append, user_id, owner, upload_id, offset, raw)
+
+    def _append(self, user_id, owner, upload_id, offset, raw):
+        directory = self._directory(owner, user_id=user_id)
+        end = offset + len(raw)
+        ref = self._completed_ref(directory / (upload_id + ".done"), owner)
+        if ref is not None:
+            if end > ref["size"] or self.store.read_bytes(
+                ref["handle"], owner=owner, offset=offset, length=len(raw),
+            ) != raw:
+                raise ValueError("upload part mismatch")
+            return {"offset": end}
+
+        path = directory / (upload_id + ".part")
+        checkpoint = path.with_suffix(".json")
+        meta = json.loads(checkpoint.read_text(encoding="utf-8"))
+        current = self._committed_offset(path, meta, owner)
+        if offset > current or offset < current < end:
+            raise ValueError("upload offset mismatch")
+        if end > meta["size"]:
+            raise ValueError("upload size mismatch")
+        if not path.exists():
+            stored = self.store.read_bytes(upload_id, owner=owner, offset=offset, length=len(raw))
+            if stored != raw:
+                raise ValueError("upload part mismatch")
+            return {"offset": end}
+        with path.open("r+b") as stream:
+            stream.seek(offset)
+            if offset < current:
+                if stream.read(len(raw)) != raw:
+                    raise ValueError("upload part mismatch")
+                return {"offset": end}
+            if stream.write(raw) != len(raw):
+                raise OSError("incomplete upload write")
+            # Discard only a tail that never received a durable checkpoint.
+            stream.truncate(end)
+            stream.flush()
+            os.fsync(stream.fileno())
+        write_output_state(checkpoint, {**meta, "offset": end})
+        return {"offset": end}
 
     async def finish_pc_output(self, *, user_id, subject_id, run_id, device_id, upload_id):
         owner = self._owner(user_id, subject_id, run_id, device_id)
         if not isinstance(upload_id, str) or not _ID.fullmatch(upload_id):
             raise ValueError("invalid upload reference")
-        with self._account_guard(user_id):
-            receipt = self._directory(owner, user_id=user_id) / (upload_id + ".done")
-            if receipt.exists():
-                ref = json.loads(receipt.read_text(encoding="utf-8"))
-                self.store.read(ref["handle"], owner=owner, offset=0, length=0)
-                return ref
-            path, meta = self._upload(owner, upload_id, user_id=user_id)
-            raw = path.read_bytes()
-            if len(raw) != meta["size"] or hashlib.sha256(raw).hexdigest() != meta["sha256"]:
-                raise ValueError("upload integrity mismatch")
-            ref = self.store.store(raw, owner=owner, source=meta["source"])
-            index = path.parent / (meta["cache_key"] + ".ref")
-            staged = path.parent / (upload_id + ".ref.tmp")
-            staged.write_text(json.dumps(ref), encoding="utf-8")
-            os.replace(staged, index)
-            receipt_staged = receipt.with_suffix(".done.tmp")
-            receipt_staged.write_text(json.dumps(ref), encoding="utf-8")
-            os.replace(receipt_staged, receipt)
-            path.unlink(missing_ok=True)
-            path.with_suffix(".json").unlink(missing_ok=True)
+        return await asyncio.to_thread(
+            self._account_io, user_id, self._finish, user_id, owner, upload_id)
+
+    def _finish(self, user_id, owner, upload_id):
+        directory = self._directory(owner, user_id=user_id)
+        receipt = directory / (upload_id + ".done")
+        ref = self._completed_ref(receipt, owner)
+        if ref is not None:
             return ref
+        path = directory / (upload_id + ".part")
+        checkpoint = path.with_suffix(".json")
+        meta = json.loads(checkpoint.read_text(encoding="utf-8"))
+        if self._committed_offset(path, meta, owner) != meta["size"]:
+            raise ValueError("upload integrity mismatch")
+        # The stable handle also resolves a verified file whose receipt was
+        # interrupted after the rename. No second output file is created.
+        ref = self.store.commit_staged(path, handle=upload_id, owner=owner,
+                                       source=meta["source"], size=meta["size"], sha256=meta["sha256"])
+        write_output_state(directory / (meta["cache_key"] + ".ref"), ref)
+        write_output_state(receipt, ref)
+        path.unlink(missing_ok=True)
+        checkpoint.unlink(missing_ok=True)
+        return ref
 
     async def read_pc_output(self, *, user_id, subject_id, run_id, device_id,
                              handle, offset, length):
         owner = self._owner(user_id, subject_id, run_id, device_id)
-        if type(length) is not int or not 0 <= length <= _CHUNK_BYTES:
-            raise ValueError("read exceeds context transport budget")
-        with self._account_guard(user_id):
-            self._assert_account_active(user_id)
-            content = self.store.read(handle, owner=owner, offset=offset, length=length)
-            return {"handle": handle, "offset": offset, "length": length, "content": content}
+        if type(length) is not int or length < 0:
+            raise ValueError("invalid output read length")
+        # The transfer window bounds this page. The cursor covers larger reads.
+        page = await asyncio.to_thread(
+            self._account_io, user_id, self.store.read_page, handle,
+            owner=owner, offset=offset, length=min(length, _CHUNK_BYTES),
+        )
+        return {"handle": handle, "length": length, **page}
 
     async def search_pc_output(self, *, user_id, subject_id, run_id, device_id,
                                handle, query):
         owner = self._owner(user_id, subject_id, run_id, device_id)
-        with self._account_guard(user_id):
-            self._assert_account_active(user_id)
-            hits = self.store.search(handle, owner=owner, pattern=query, max_hits=20)
-            # Offsets still refer to the full immutable output; read_output recovers any range.
-            for hit in hits:
-                hit["line"] = hit["line"][:4096]
-            return {"handle": handle, "hits": hits}
+        hits = await asyncio.to_thread(
+            self._account_io, user_id, self.store.search, handle, owner=owner, pattern=query, max_hits=20)
+        # Offsets still refer to the full immutable output.
+        for hit in hits:
+            hit["line"] = hit["line"][:4096]  # tier-limit-keep: 3 one search hit's display line; the full line is read from the offset
+        return {"handle": handle, "hits": hits}
 
     def delete_account(self, user_id):
         """Tombstone one owner and remove every indexed upload/output scope."""

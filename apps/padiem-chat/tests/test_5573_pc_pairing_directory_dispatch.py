@@ -379,6 +379,21 @@ def test_a_granted_drive_lists_the_drive_and_another_drives_path_is_refused(monk
     assert state.history_store.rows == {}
 
 
+def test_absolute_unicode_path_within_granted_drive_reaches_dispatch(monkeypatch):
+    state = _state(monkeypatch, pairing_store=None, roots=("D:/",))
+    status, body = lane._dispatch(
+        state, lane._base_payload(path="d:\\[작업]\\[01_폴더]\\자료")
+    )
+    assert status == 200, body
+    row = state.history_store.rows[body["dispatch"]["dispatch_id"]]
+    assert "D:/[작업]/[01_폴더]/자료" in _carried(row["command_text"])
+    state.history_store.rows.clear()
+    status, body = lane._dispatch(state, lane._base_payload(path="C:/[작업]/자료"))
+    assert status == 422, body
+    assert body["error"]["code"] == "oracle_mesh_file_path_invalid"
+    assert state.history_store.rows == {}
+
+
 def test_an_unapplied_migration_falls_back_to_the_map_unchanged(monkeypatch):
     state = lane._state(monkeypatch)
 

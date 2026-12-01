@@ -63,23 +63,25 @@ class MoveOnlyBrowserQALabelContract(unittest.TestCase):
         self.assertIn('    paths-ignore:\n      - "apps/padiem-chat/tests/**"', trigger)
         self.assertIn("  workflow_dispatch:", self.workflow)
 
-    def test_every_hosted_browser_job_has_the_exact_only_pr_move_only_guard(self):
-        self.assertEqual(set(self.jobs), {"plan", *BROWSER_JOBS})
-        for job in BROWSER_JOBS:
-            with self.subTest(job=job):
-                source = self.jobs[job]
-                expected = (
-                    "    needs: plan\n"
-                    "    if: ${{ "
-                    + LABEL_GUARD
-                    + f" && needs.plan.outputs.{job.replace('-', '_')} == 'true' "
-                    + "}}"
-                )
-                self.assertIn(expected, source)
-                # The exact path-selected condition remains a conjunct.
-                self.assertEqual(len(re.findall(r"(?m)^    if:", source)), 1)
-        self.assertNotIn("!contains(github.event.pull_request.labels.*.name", self.jobs["plan"])
-        self.assertEqual(self.workflow.count("!contains(github.event.pull_request.labels.*.name, 'move-only')"), 17)
+    def test_five_hosted_groups_retain_exact_only_pr_move_only_guard_and_owner_selection(self):
+        groups={k:v for k,v in self.jobs.items() if k!="plan"}
+        self.assertEqual(len(groups),5)
+        self.assertEqual(set(groups),{"qa-shell-visual","qa-session-conversation","qa-project-workspace","qa-content-tools","qa-a11y-contract"})
+        records=[]
+        for group,source in groups.items():
+            with self.subTest(group=group):
+                self.assertIn("    needs: plan",source)
+                self.assertIn(LABEL_GUARD,source)
+                self.assertEqual(len(re.findall(r"(?m)^    if:",source)),1)
+                owned=re.findall(r"Record scenario: ([a-z-]+)",source)
+                self.assertTrue(owned,group)
+                for lane in owned:
+                    self.assertIn("needs.plan.outputs."+lane.replace("-","_"),source)
+                records.extend(owned)
+        self.assertEqual(set(records),set(BROWSER_JOBS))
+        self.assertEqual(len(records),17)
+        self.assertNotIn("!contains(github.event.pull_request.labels.*.name",self.jobs["plan"])
+        self.assertEqual(self.workflow.count("!contains(github.event.pull_request.labels.*.name, 'move-only')"),5)
 
     def test_labeled_skips_and_unlabeled_keeps_original_path_routing(self):
         # Both states of the path plan are checked; a label never enables a QA

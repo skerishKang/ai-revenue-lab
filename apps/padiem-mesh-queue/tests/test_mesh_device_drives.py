@@ -149,7 +149,7 @@ def test_target_list_contains_only_active_pcs_and_no_account_or_roots():
         link(db, OTHER, paused="2026-11-01T00:00:00Z")
         link(db, "node//revoked-device", state="revoked")
         result = await post(app, {}, path=MESH_DEVICE_DRIVE_TARGETS_PATH)
-        assert result.json() == {"ok": True, "device_ids": [DEVICE]}
+        assert result.json() == {"ok": True, "device_ids": [DEVICE], "requested": []}
         assert "no-store" in result.headers["cache-control"]
         assert (await post(app, {}, channel=WATCH,
                            path=MESH_DEVICE_DRIVE_TARGETS_PATH)).status_code == 403

@@ -45,10 +45,13 @@ def test_the_read_back_has_no_client_side_give_up():
     # The attempt cap is caller-supplied only: with no bound the loop is open.
     assert "? details.maxAttempts : null;" in recovery
     assert "for (var attempt = 0; maxAttempts === null || attempt < maxAttempts; attempt += 1) {" in recovery
-    assert "if (maxAttempts === null || attempt + 1 < maxAttempts) await sleep(intervalMs, signal);" in recovery
-    # The pre-existing poll interval is reused, not re-chosen, and no deadline
-    # or abort is introduced by this change.
+    assert "if (maxAttempts === null || attempt + 1 < maxAttempts) {" in recovery
+    assert "await sleep(nextDelayMs, signal);" in recovery
+    assert "if (backoff) nextDelayMs = Math.min(10000, Math.ceil(nextDelayMs * 1.5));" in recovery
+    # The caller's explicit interval stays authoritative. Defaults back off
+    # from 2s up to 10s, without adding any deadline or attempt ceiling.
     assert "? details.intervalMs : 2000;" in recovery
+    assert "var backoff = !Number.isInteger(details.intervalMs) || details.intervalMs < 0;" in recovery
     assert "Date.now" not in recovery
     assert "deadline" not in recovery
 
@@ -201,7 +204,7 @@ function makeHarness(waitOutcome) {
   const hPending = makeHarness({ kind: "pending", conversationId: "c1" });
   await hPending.mod.resumeUnfinishedPcRun("c1");
   assert.equal(hPending.fetches.length, 1);
-  assert.equal(hPending.fetches[0].url, "/api/claw/runs");
+  assert.equal(hPending.fetches[0].url, "/api/claw/runs?conversation_id=c1&unfinished=1");
   assert.equal(hPending.fetches[0].url.includes("limit="), false);
   assert.equal("method" in hPending.fetches[0].init, false);
   // R5 2부 B2: the resolved-run set is module-internal — "pending 은 resolved

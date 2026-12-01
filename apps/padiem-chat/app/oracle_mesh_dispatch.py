@@ -2,13 +2,17 @@
 from __future__ import annotations
 
 import hashlib
+import json
+import logging
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from starlette.requests import Request
 from starlette.responses import JSONResponse
+from padiem_ai_core.pc_gateway import is_pc_shell_job_operation
 from padiem_ai_core.pc_device_identity import is_pc_device_id
+from padiem_ai_core.pc_helper_attempt import shell_retry_receipt_matches
 
 from .auth_routes import current_user_id
 from .claw_connector_enrollment_routes import _verified_owner_request
@@ -16,7 +20,8 @@ from .claw_memory_routes import _resolve_memory_workspace
 from .connector_account_shadow import mode_connector_read
 from .control_plane_identity import IdentityBridgeError
 from .history import HistoryError, HistoryForbidden
-from .pc_dispatch_ttl import dispatch_ttl_seconds
+from .mcp_pc_session_receipt import SessionInputReceipt
+from .pc_dispatch_ttl import dispatch_ttl_seconds, turn_bound_argument
 from .request_telemetry import emit_stage_event
 from .oracle_mesh_contract import (
     EXECUTION_MODE_MESH, _COMMAND_FILE_SENTINEL, _COMMAND_PATH_RELATIVE,
@@ -26,6 +31,7 @@ from .oracle_mesh_http import (
     _channel_source, _error, _invalid_body, _read_body, _ref, _response, _text_value,
 )
 from .oracle_mesh_pc_paths import _PC_FILES_READ_ROOT_REF, _PC_FILES_SAFE_REF
+from .oracle_mesh_engine_auth import _paired_scope_without_subject
 from .oracle_mesh_desktop_ops import _parse_desktop_op_text
 from .oracle_mesh_source import OracleMeshReturnSource
 
@@ -282,6 +288,7 @@ async def dispatch_oracle_mesh_read_intent(
 
 async def _active_owner_link_node(
     request: Request, *, user_id: str | None, device_id: str | None,
+    require_owner_row: bool = False,
 ) -> str | None:
     """The owner's exact active link for this PC, or ``None``.
 
@@ -302,7 +309,8 @@ async def _active_owner_link_node(
         return None
     for link in links if isinstance(links, list) else []:
         if (isinstance(link, dict) and link.get("mesh_node_id") == device_id
-                and link.get("state") == "active"):
+                and link.get("state") == "active"
+                and (not require_owner_row or link.get("user_id") == user_id)):
             return device_id
     return None
 
@@ -310,8 +318,9 @@ async def _active_owner_link_node(
 async def _owner_command_target(
     request: Request, mesh_source: Any, *, account_ref: str | None,
     owner_id: str | None, device_id: str | None,
+    allow_user_pairing: bool = False,
 ) -> dict[str, Any] | None:
-    """Resolve the deployment command row for this owner, then pin an unpinned hit.
+    """Resolve the deployment command row, or the owner's USER-only pairing.
 
     The map rows in this deployment are keyed by the verified product user id,
     while the connector scope answers a different account-ref axis; the grant
@@ -328,6 +337,16 @@ async def _owner_command_target(
         if target is not None:
             break
     if target is None:
+        # #9214: a freshly paired member has no legacy deployment-map row.
+        # Permit the account-owned active pairing only on USER execution.
+        # SYSTEM and desktop dispatch retain the original map requirement.
+        if allow_user_pairing:
+            linked = await _active_owner_link_node(
+                request, user_id=owner_id, device_id=device_id,
+                require_owner_row=True,
+            )
+            if linked is not None:
+                return {"device_id": linked, "node_ref": linked}
         return None
     if target.get("device_id") is None:
         linked = await _active_owner_link_node(
@@ -336,6 +355,67 @@ async def _owner_command_target(
         if linked is not None:
             return {**target, "device_id": linked, "node_ref": linked}
     return target
+
+
+async def _command_intent_target(
+    request: Request, mesh_source: Any, *, files_target: dict[str, Any] | None,
+    account_ref: str, owner_id: str, device_id: str | None, user_mode: bool,
+) -> dict[str, Any] | None:
+    """Resolve exactly one server-verified target before command dispatch.
+
+    A file operation already binds its own device; a USER shell may resolve
+    an owner-confirmed pairing. SYSTEM retains the legacy map requirement.
+    """
+    if files_target is not None:
+        # The files lane resolves its device once. Never retarget that grant.
+        if (not isinstance(files_target, dict)
+                or not isinstance(files_target.get("node_ref"), str)
+                or not is_pc_device_id(files_target["node_ref"])):
+            return None
+        return files_target
+    return await _owner_command_target(
+        request, mesh_source, account_ref=account_ref,
+        owner_id=owner_id, device_id=device_id,
+        **({"allow_user_pairing": True} if user_mode else {}),
+    )
+
+
+async def _command_owner_scope(
+    request: Request, *, identity: Any, session: Any,
+    owner_id: str, workspace_id: str, device_id: str | None,
+    trusted_owner: bool, user_mode: bool, files_target: dict[str, Any] | None,
+) -> tuple[str | None, str | None]:
+    """Resolve canonical scope, or verify the exact pairing on owner USER work."""
+    async def paired():
+        return await _paired_scope_without_subject(
+            request, owner_id=owner_id, workspace_id=workspace_id,
+            device_id=device_id, allowed=(
+                trusted_owner and (
+                    user_mode or (isinstance(files_target, dict)
+                                  and files_target.get("node_ref") == device_id)
+                )
+            ),
+        )
+
+    try:
+        scope = await mode_connector_read(
+            identity, "owner_scope", session_id=session.session_id,
+        )
+    except Exception as exc:
+        emit_stage_event(
+            stage="mesh.command_owner_scope", outcome="error", duration_ms=0,
+            code=getattr(exc, "code", None),
+        )
+        scope = await paired()
+    account = scope.get("account_ref") if isinstance(scope, dict) else None
+    workspace = scope.get("workspace_ref") if isinstance(scope, dict) else None
+    if (not isinstance(account, str) or not account
+            or not isinstance(workspace, str) or not workspace):
+        scope = await paired()
+        account = scope.get("account_ref") if isinstance(scope, dict) else None
+        workspace = scope.get("workspace_ref") if isinstance(scope, dict) else None
+    return (account if isinstance(account, str) and account else None,
+            workspace if isinstance(workspace, str) and workspace else None)
 
 
 async def dispatch_oracle_mesh_command_intent(
@@ -351,27 +431,46 @@ async def dispatch_oracle_mesh_command_intent(
     share_roots: list[str] | None = None,
     helper_update_control: bool = False,
     maintenance_before_write=None,
+    shell_retry_fingerprint: str | None = None,
+    file_retry_fingerprint: str | None = None,
+    shell_input: bool = False,
+    session_input_receipt: SessionInputReceipt | None = None,
 ) -> JSONResponse:
     """Owner intent for ONE terminal command on the pinned management PC.
 
-    #4139 terminal lane. Every authority check of the read lane is reused
-    (verified owner session, canonical account scope, origin run, deployment
-    ownership), and the command travels inside the dispatch itself. Two things
-    are deliberately different:
-
-    * the deployment row must be explicitly marked ``command_exec`` -- a TXT
-      read grant is never a command grant;
-    * no file/root/path is accepted from the browser, so this route cannot
-      retarget the read lane's file authority.
-
-    ``files_target`` is how the PC-files lane passes the target it already
-    resolved from this account's own PC links (#5573). It is server-derived and
-    never a caller value, and it exists so the folder the model was told about
-    and the device that receives the command cannot be chosen twice and drift.
-    A deployment with no directory to ask passes the map row it resolved, so the
-    behaviour is unchanged; the terminal lane passes nothing at all and keeps
-    asking the map.
+    #4139: the terminal lane verifies ownership and a command_exec grant.
+    #5573: file targets come only from the already verified PC link.
     """
+    from .oracle_mesh_file_receipts import command_file_receipt_reference
+    try:
+        keyed_ref = command_file_receipt_reference(
+            wire, tool_call_ref, file_retry_fingerprint,
+            trusted_owner=trusted_owner, files_target=files_target,
+            shell_retry_fingerprint=shell_retry_fingerprint,
+            session_input_receipt=session_input_receipt, shell_input=shell_input,
+        )
+    except (KeyError, ValueError):
+        return _error(422, "oracle_mesh_file_call_invalid")
+    if shell_input and (trusted_owner is None or not background or read_only
+                        or not is_pc_shell_job_operation(job_operation) or not ttl_seconds):
+        return _error(422, "oracle_mesh_command_invalid")
+    if shell_retry_fingerprint is not None and (
+        trusted_owner is None or not background or read_only
+        or (job_operation is not None and not is_pc_shell_job_operation(job_operation))
+        or tool_call_ref is not None or not isinstance(shell_retry_fingerprint, str)
+        or len(shell_retry_fingerprint) != 64
+        or any(char not in "0123456789abcdef" for char in shell_retry_fingerprint)
+    ):
+        return _error(422, "oracle_mesh_command_invalid")
+    if session_input_receipt is not None and (
+        trusted_owner is None or not user_mode or background or read_only
+        or job_operation is not None or tool_call_ref is not None
+        or shell_input or shell_retry_fingerprint is not None or session_input_receipt.fingerprint is None
+        or wire.get("run_id") != session_input_receipt.run_id
+    ):
+        return _error(422, "oracle_mesh_command_invalid")
+    retry_fingerprint = (session_input_receipt.fingerprint
+                         if session_input_receipt is not None else shell_retry_fingerprint)
     if trusted_owner is None:
         session, denial = await _verified_owner_request(request)
         if denial is not None or session is None:
@@ -406,20 +505,13 @@ async def dispatch_oracle_mesh_command_intent(
             or not 1 <= ttl_seconds <= 3600):
         return _error(422, "oracle_mesh_ttl_invalid")
 
-    try:
-        scope = await mode_connector_read(identity, "owner_scope", session_id=session.session_id)
-    except Exception as exc:
-        emit_stage_event(
-            stage="mesh.command_owner_scope", outcome="error", duration_ms=0,
-            code=getattr(exc, "code", None),
-        )
-        return _error(503, "oracle_mesh_device_directory_unavailable")
-    account_ref = scope.get("account_ref") if isinstance(scope, dict) else None
-    connector_workspace_ref = scope.get("workspace_ref") if isinstance(scope, dict) else None
-    if (
-        not isinstance(account_ref, str) or not account_ref
-        or not isinstance(connector_workspace_ref, str) or not connector_workspace_ref
-    ):
+    account_ref, connector_workspace_ref = await _command_owner_scope(
+        request, identity=identity, session=session, owner_id=uid,
+        workspace_id=workspace_id, device_id=selected,
+        trusted_owner=trusted_owner is not None, user_mode=user_mode,
+        files_target=files_target,
+    )
+    if account_ref is None or connector_workspace_ref is None:
         return _error(503, "oracle_mesh_device_directory_unavailable")
 
     try:
@@ -435,22 +527,10 @@ async def dispatch_oracle_mesh_command_intent(
     ):
         return _error(404, "oracle_mesh_run_unavailable")
 
-    if files_target is not None:
-        # The file lane resolved this account's own PC already. Resolving it a
-        # second time against the map here is how a folder and a device start
-        # disagreeing, so the resolved target is the authority for this call.
-        target = files_target
-        if (
-            not isinstance(target, dict)
-            or not isinstance(target.get("node_ref"), str)
-            or not is_pc_device_id(target["node_ref"])
-        ):
-            return _error(403, "oracle_mesh_command_unverified")
-    else:
-        target = await _owner_command_target(
-            request, mesh_source, account_ref=account_ref,
-            owner_id=uid, device_id=selected,
-        )
+    target = await _command_intent_target(
+        request, mesh_source, files_target=files_target, account_ref=account_ref,
+        owner_id=uid, device_id=selected, user_mode=user_mode,
+    )
     if target is None:
         return _error(403, "oracle_mesh_command_unverified")
 
@@ -475,10 +555,12 @@ async def dispatch_oracle_mesh_command_intent(
     if update_denial is not None:
         return _error(*update_denial)
 
-    try:
-        bound = await history_store.get_local_task_correlation(uid, wire["run_id"])
-    except Exception:
-        bound = None
+    bound = None
+    if retry_fingerprint is None:
+        try:
+            bound = await history_store.get_local_task_correlation(uid, wire["run_id"])
+        except Exception:
+            pass
     broker_admitted = (
         tool_call_ref is None
         and isinstance(bound, dict)
@@ -495,23 +577,42 @@ async def dispatch_oracle_mesh_command_intent(
         evidence_ref = bound.get("evidence_ref")
         request_fingerprint = bound["request_fingerprint"]
     else:
-        suffix = uuid.uuid4().hex
+        suffix = session_input_receipt.suffix if session_input_receipt is not None else uuid.uuid4().hex
         cmd_id = "oracle_mesh_cmd_" + suffix
         # A file tool call is keyed by its stable per-call reference, so the
         # same call inside one run cannot execute twice. Other lanes keep the
         # generated dispatch-scoped reference.
-        tool_request_ref = tool_call_ref or ("oracle_mesh_tool_" + suffix)
+        tool_request_ref = keyed_ref or tool_call_ref or ("oracle_mesh_tool_" + suffix)
         request_id = "oracle_mesh_req_" + suffix
         revision_ref = "oracle_mesh_rev_" + suffix
         evidence_ref = None
         # The command is part of the correlation: a different command for the
         # same run is a different request, never a silent retarget.
-        request_fingerprint = hashlib.sha256(
+        request_fingerprint = retry_fingerprint or file_retry_fingerprint or hashlib.sha256(
             (account_ref + "|" + target["node_ref"] + "|" + command).encode("utf-8")
         ).hexdigest()
 
     if ttl_seconds is None:
         ttl_seconds = dispatch_ttl_seconds(run_row)
+    from .oracle_mesh_shell_input import discard_shell_input, stage_shell_input
+    from .queue_store_proxy import QueueUnavailable
+    staged_input = None
+    if shell_input:
+        try:
+            staged_input = await stage_shell_input(
+                request, material=command, owner=uid, run_id=wire["run_id"],
+                device_id=target.get("device_id") or target["node_ref"],
+                user_mode=user_mode,
+            )
+        except QueueUnavailable as exc:
+            if exc.status_code == 413:
+                return _error(413, "pc_shell_input_queue_body_too_large")
+            return _error(503, "pc_shell_input_unavailable")
+        except (TypeError, ValueError):
+            return _error(422, "oracle_mesh_command_invalid")
+        if staged_input is None:
+            return _error(503, "pc_shell_input_unavailable")
+        command = staged_input.marker()
     now = datetime.now(timezone.utc)
     try:
         # A maintenance row is the execution authority. Re-read all host-side
@@ -539,15 +640,25 @@ async def dispatch_oracle_mesh_command_intent(
                                else timedelta(seconds=ttl_seconds))).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
             kind="command",
             command_text=command,
-            tool_call_ref=tool_call_ref,
+            tool_call_ref=None if keyed_ref else tool_call_ref,
             read_only=read_only,
             **({"share_roots": share_roots} if share_roots else {}),
-            **({"background": True, "job_operation": job_operation} if background else {}),
+            **({"background": background, "job_operation": job_operation}
+               if background or job_operation is not None else {}),
+            **turn_bound_argument(history_store),
             user_mode=user_mode,
+            **({"retain_shell_receipt": True} if retry_fingerprint is not None else {}),
+            **({"retain_file_receipt": True} if keyed_ref else {}),
         )
     except HistoryForbidden:
+        if staged_input is not None:
+            await discard_shell_input(request, staged_input)
         return _error(404, "oracle_mesh_run_unavailable")
     except HistoryError as exc:
+        if staged_input is not None:
+            await discard_shell_input(request, staged_input)
+        if str(exc) == "pc_file_retry_conflict":
+            return _error(409, "pc_file_retry_conflict")
         if str(exc) == "oracle mesh dispatch row exceeds the storage row bound":
             # The command text is a bound parameter, so the limit that binds it
             # is D1's documented 2,000,000-byte row ceiling, checked on the row
@@ -559,8 +670,24 @@ async def dispatch_oracle_mesh_command_intent(
             # never attempted; the state is reported as uncertain instead.
             return _error(409, "oracle_mesh_command_uncertain")
         return _error(409, "oracle_mesh_dispatch_refused")
-    except Exception:
+    except Exception as exc:
+        # #9098: a programming error (e.g. an unexpected keyword on the store
+        # call) must not silently read as "PC unavailable". Log the exception
+        # kind only — never its message or any value — and keep the response.
+        logging.getLogger(__name__).warning(json.dumps(
+            {"event": "oracle_mesh_dispatch", "stage": "create",
+             "exception": type(exc).__name__},
+            separators=(",", ":")))
         return _error(503, "oracle_mesh_dispatch_unavailable")
+    if staged_input is not None and dispatch.get("command_text", command) != command:
+        await discard_shell_input(request, staged_input)
+    if retry_fingerprint is not None and not shell_retry_receipt_matches(
+        dispatch, request_fingerprint=retry_fingerprint, account_ref=account_ref,
+        workspace_ref=connector_workspace_ref, device_id=target.get("device_id") or target["node_ref"],
+        user_mode=user_mode,
+    ):
+        return _error(409, "pc_session_input_retry_conflict" if session_input_receipt is not None
+                      else "pc_shell_retry_conflict")
     return _response({
         "ok": True,
         "dispatch": {
@@ -590,6 +717,7 @@ async def dispatch_oracle_mesh_file_read_intent(
     job_operation: dict[str, Any] | None = None,
     user_mode: bool = False,
     ttl_seconds: int | None = None,
+    file_retry_fingerprint: str | None = None,
 ) -> JSONResponse:
     """Stage ONE PC-files read on the existing kind="read" Mesh lane.
 
@@ -601,6 +729,14 @@ async def dispatch_oracle_mesh_file_read_intent(
     existing executor reads the file with ``meshctrl.js download`` and the
     existing result route pins/stores the verified bytes.
     """
+    keyed_ref = None
+    if file_retry_fingerprint is not None:
+        from padiem_ai_core.pc_file_receipts import keyed_file_reference
+
+        try:
+            keyed_ref = keyed_file_reference(wire["run_id"], tool_call_ref, file_retry_fingerprint)
+        except (KeyError, ValueError):
+            return _error(422, "oracle_mesh_file_call_invalid")
     session, uid, workspace_id = trusted_owner
     if (
         not uid or not workspace_id
@@ -634,6 +770,15 @@ async def dispatch_oracle_mesh_file_read_intent(
     ):
         return _error(422, "oracle_mesh_file_call_invalid")
 
+    async def paired_scope():
+        return await _paired_scope_without_subject(
+            request, owner_id=uid, workspace_id=workspace_id,
+            device_id=selected, allowed=(
+                target.get("node_ref") == selected
+                and is_pc_device_id(selected)
+            ),
+        )
+
     try:
         scope = await mode_connector_read(
             identity, "owner_scope", session_id=session.session_id,
@@ -643,14 +788,18 @@ async def dispatch_oracle_mesh_file_read_intent(
             stage="mesh.files_owner_scope", outcome="error", duration_ms=0,
             code=getattr(exc, "code", None),
         )
-        return _error(503, "oracle_mesh_device_directory_unavailable")
+        scope = await paired_scope()
     account_ref = scope.get("account_ref") if isinstance(scope, dict) else None
     connector_workspace_ref = scope.get("workspace_ref") if isinstance(scope, dict) else None
     if (
         not isinstance(account_ref, str) or not account_ref
         or not isinstance(connector_workspace_ref, str) or not connector_workspace_ref
     ):
-        return _error(503, "oracle_mesh_device_directory_unavailable")
+        scope = await paired_scope()
+        account_ref = scope.get("account_ref") if isinstance(scope, dict) else None
+        connector_workspace_ref = scope.get("workspace_ref") if isinstance(scope, dict) else None
+        if not account_ref or not connector_workspace_ref:
+            return _error(503, "oracle_mesh_device_directory_unavailable")
 
     try:
         run_row = await history_store.get_claw_run(uid, wire["run_id"])
@@ -684,7 +833,7 @@ async def dispatch_oracle_mesh_file_read_intent(
     evidence_ref = None
     # The read target is part of the correlation: a different file for the same
     # tool call is a different request, never a silent retarget.
-    request_fingerprint = hashlib.sha256(
+    request_fingerprint = file_retry_fingerprint or hashlib.sha256(
         (
             account_ref + "|" + node_ref + "|read|" + file_path
         ).encode("utf-8")
@@ -698,7 +847,7 @@ async def dispatch_oracle_mesh_file_read_intent(
             user_id=uid,
             run_id=wire["run_id"],
             command_id=cmd_id,
-            tool_request_ref=tool_call_ref,
+            tool_request_ref=keyed_ref or tool_call_ref,
             request_id=request_id,
             revision_ref=revision_ref,
             evidence_ref=evidence_ref,
@@ -716,14 +865,18 @@ async def dispatch_oracle_mesh_file_read_intent(
                 timespec="milliseconds",
             ).replace("+00:00", "Z"),
             kind="read",
-            tool_call_ref=tool_call_ref,
+            tool_call_ref=None if keyed_ref else tool_call_ref,
             read_only=True,
             **({"background": True, "job_operation": job_operation} if background else {}),
+            **turn_bound_argument(history_store),
+            **({"retain_file_receipt": True} if keyed_ref else {}),
             user_mode=user_mode,
         )
     except HistoryForbidden:
         return _error(404, "oracle_mesh_run_unavailable")
     except HistoryError as exc:
+        if str(exc) == "pc_file_retry_conflict":
+            return _error(409, "pc_file_retry_conflict")
         if str(exc) == "oracle mesh dispatch row exceeds the storage row bound":
             return _error(413, "oracle_mesh_dispatch_too_large")
         if str(exc) == "oracle mesh command execution is uncertain":

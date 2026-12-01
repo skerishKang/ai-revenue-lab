@@ -15,7 +15,7 @@ _OPS = {"claw.pc.write_file": "write", "claw.pc.edit_file": "edit",
         "claw.pc.move_file": "move", "claw.pc.delete_file": "delete",
         "claw.pc.mkdir": "mkdir"}
 _PREFIXES = (
-    "위임 범위 밖의 작업입니다.",
+    "이 폴더는 사전 위임 밖입니다 — 승인하거나 설정에서 위임을 추가하세요",
     "항상 확인하도록 정한 작업입니다.",
     "위임 설정을 확인하지 못했습니다.",
 )

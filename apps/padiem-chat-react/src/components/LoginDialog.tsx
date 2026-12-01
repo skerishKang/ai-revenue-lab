@@ -81,7 +81,7 @@ export function LoginDialog({ open, onClose, onSignedIn }: LoginDialogProps) {
             name="identifier"
             type="text"
             autoComplete="username"
-            maxLength={320}
+            maxLength={320 /* # tier-limit-keep: 3 로그인 식별자 수신 형식 */}
             required
             value={identifier}
             onChange={(event) => setIdentifier(event.target.value)}
@@ -92,7 +92,7 @@ export function LoginDialog({ open, onClose, onSignedIn }: LoginDialogProps) {
             name="password"
             type="password"
             autoComplete="current-password"
-            maxLength={128}
+            maxLength={128 /* # tier-limit-keep: 3 서버 비밀번호 검증 길이 */}
             required
             value={password}
             onChange={(event) => setPassword(event.target.value)}

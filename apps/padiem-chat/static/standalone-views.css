@@ -30,7 +30,7 @@
 .app-shell:not([data-state="automation"]) .automation-view,
 .app-shell:not([data-state="meeting"]) .meeting-view,
 .app-shell:not([data-state="settings"]) .settings-advanced-view {
-  display: none !important;
+  display: none;
 }
 
 .app-shell[data-state="connectors"] .conversation,
@@ -41,7 +41,7 @@
 .app-shell[data-state="meeting"] .composer-wrap,
 .app-shell[data-state="settings"] .conversation,
 .app-shell[data-state="settings"] .composer-wrap {
-  display: none !important;
+  display: none;
 }
 
 /* #5028: the connectors and automation sidebar entries light up on their own
@@ -182,8 +182,12 @@ html[data-theme="padiem-glass"] body .app-shell:is(
 #connectorsViewBody .capability-read-state[data-read-state="unavailable"]{
   color: var(--standalone-subtle-text);
 }
-#connectorsViewBody .capability-card[data-connector-status="connected"] .capability-workspace {
-  color: var(--standalone-connected-text);
+#connectorsViewBody .capability-card[data-connector-status="connected"] .capability-workspace,
+#connectorsViewBody .capability-card[data-connector-status="connected"] .connector-tile-status {
+  /* #8873: the fixed blue-green ink sat at 2.03:1 on the dark card, so the
+     dark surface takes the theme's success ink instead; every light theme
+     keeps the reviewed standalone ink. */
+  color: light-dark(var(--standalone-connected-text), var(--success));
 }
 #connectorsViewBody .capability-read-state[data-read-state="pending"] {
   color: var(--standalone-state-pending);
@@ -569,12 +573,24 @@ html[data-theme="padiem-glass"] body .app-shell:is(
 
 /* The rule name and its stored setting are two lines, so a long name never
  * runs into the schedule. */
-.app-shell[data-state="automation"] #clawAutomation .claw-inbox-list .claw-inbox-card > strong {
-  display: block;
-  margin-bottom: 2px;
+.app-shell[data-state="automation"] #clawAutomation .claw-inbox-list .claw-inbox-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--card-bg);
+  overflow-wrap: anywhere;
 }
-.app-shell[data-state="automation"] #clawAutomation .claw-inbox-list .claw-inbox-card > small {
+.app-shell[data-state="automation"] #clawAutomation .claw-inbox-list .claw-inbox-card > small:not(.claw-automation-quarantine) {
   display: block;
+  grid-column: 1 / -1;
+  grid-row: 2;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 /* The stored-setting legend explains the rule rows, so it sits with them

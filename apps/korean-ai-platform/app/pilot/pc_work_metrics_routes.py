@@ -14,6 +14,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route, Router
 
 from padiem_ai_core.pc_work_metrics import PcWorkMetricsError
+from padiem_ai_core.tier_limits import limits_for_admin
 from app.pilot.call_ledger import CallLedgerError
 from app.pilot.call_ledger_admin import _denial, _query, _resolve_store
 
@@ -118,11 +119,16 @@ async def recent_pc_work_metrics(request: Request) -> JSONResponse:
     if store is None:
         return _error("call_ledger_unavailable", 503)
     try:
-        filters, since, until, limit, group_by = _query(request)
+        admin_limits = limits_for_admin(True)
+        filters, since, until, limit, group_by = _query(
+            request, max_rows=admin_limits.ledger_page_rows,
+        )
         if group_by is not None:
             return _error("invalid_query", 422)
-        turns = await store.recent_pc_work_metrics(filters=filters, since=since, until=until,
-                                                 limit=limit)
+        turns = await store.recent_pc_work_metrics(
+            filters=filters, since=since, until=until, limit=limit,
+            max_rows=admin_limits.ledger_page_rows,
+        )
         summary = summarize_pc_work_metrics(turns)
     except CallLedgerError:
         return _error("invalid_query", 422)

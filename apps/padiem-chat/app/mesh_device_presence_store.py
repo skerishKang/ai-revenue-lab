@@ -26,6 +26,13 @@ _MAX_GENERATION = 1_000_000
 #: a count beyond this is not a deployment state any caller of ours produces.
 _MAX_ACCOUNT_REFS = 8
 _MAX_ACCOUNT_REF_CHARS = 320
+#: The queue records a receipt for a PC at most this often while nothing about it changed.
+#: Every poll of every executor worker carries a beat, and each recorded beat is a database
+#: commit, so the queue process used to write a few hundred rows a minute for four PCs. The
+#: write-ahead log filled and was checkpointed with an fsync on the serving thread every half
+#: minute, and the whole queue stood still for that long (#261202). Readers accept a receipt
+#: for 180 s, so a receipt refreshed every 10 s is far fresher than they need.
+PRESENCE_REWRITE_SECONDS = 10.0  # tier-limit-keep: 4 each commit is an fsync on a slow disk
 
 
 class MeshDevicePresenceStoreError(RuntimeError):
@@ -91,10 +98,15 @@ class MeshDevicePresenceStore(Protocol):
 class D1MeshDevicePresenceStore:
     """Cloudflare D1 adapter over ``mesh_device_presence`` (migrations 067 + 070 + 091)."""
 
-    def __init__(self, db: Any):
+    def __init__(self, db: Any, *, rewrite_after_seconds: float | None = None):
         if db is None:
             raise ValueError("D1 binding is required")
         self.db = db
+        # None keeps every upsert a write. With a value, a beat that repeats what was last
+        # written for the PC (same connection, source, generation and owners) within that
+        # many seconds of the last written receipt is answered without a commit.
+        self._rewrite_after = None if rewrite_after_seconds is None else float(rewrite_after_seconds)
+        self._written: dict[str, tuple[tuple[Any, ...], datetime]] = {}
 
     async def _first(self, sql: str, *values: Any) -> dict[str, Any] | None:
         statement = self.db.prepare(sql)
@@ -122,6 +134,12 @@ class D1MeshDevicePresenceStore:
         generation = (None if source == "mesh" and credential_generation is None
                       else _generation(credential_generation))
         refs_json = _account_refs(account_refs)
+        signature = (connected, source, generation, refs_json)
+        if self._rewrite_after is not None:
+            last = self._written.get(device)
+            if (last is not None and last[0] == signature
+                    and 0 <= (received_at - last[1]).total_seconds() < self._rewrite_after):
+                return True
         # #6694 (A): a connected beat also stamps the moment the node was last
         # actually seen connected; a disconnected beat keeps the old value, so
         # an offline row can still name its last contact.
@@ -158,7 +176,7 @@ class D1MeshDevicePresenceStore:
                 refs_json,
             )
         stored = await self.load(device)
-        return (
+        matches = (
             stored is not None
             and stored["connected"] is connected
             and stored["received_at"] == stamp
@@ -167,6 +185,9 @@ class D1MeshDevicePresenceStore:
             and stored["account_refs"] == (
                 None if refs_json is None else json.loads(refs_json))
         )
+        if matches and self._rewrite_after is not None:
+            self._written[device] = (signature, received_at)
+        return matches
 
     async def load(self, device_id: str) -> dict[str, Any] | None:
         device = _device(device_id)

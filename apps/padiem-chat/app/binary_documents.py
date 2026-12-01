@@ -43,7 +43,7 @@ _BINARY_ERROR_MESSAGES = {
     "hwpx_missing_part": "HWPX 파일에서 읽을 내용을 찾지 못했습니다.",
     "hwpx_empty": "HWPX 파일에서 읽을 글자를 찾지 못했습니다. 이미지나 표는 일부 읽지 못할 수 있습니다.",
     "hwpx_mimetype_mismatch": "HWPX 파일 형식을 확인해 주세요.",
-    "xlsx_invalid": "XLSX 파일을 안전하게 읽지 못했습니다.",
+    "xlsx_invalid": "엑셀 파일을 안전하게 읽지 못했습니다.",
     "xlsx_no_sheets": "XLSX에서 워크시트를 찾지 못했습니다.",
     "xlsx_empty": "XLSX에서 읽을 값을 찾지 못했습니다.",
     "document_dependency_unavailable": "문서 처리 기능을 사용할 수 없습니다.",

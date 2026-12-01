@@ -19,7 +19,8 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from .b14_slot_status_source import SlotStatusUnavailable
-from .central_model_control_routes import _central_admin, _error
+from .central_model_control_routes import _catalog_limits, _central_admin, _error
+from .model_admin_source_limits import use_source_limits
 
 SLOT_STATUS_ROUTE = "/api/admin/credential-slots"
 
@@ -141,7 +142,8 @@ async def credential_slots_status(request: Request):
         return _error(503, "credential_slots_unavailable")
 
     try:
-        payload = await fetch()
+        with use_source_limits(_catalog_limits(request)):
+            payload = await fetch()
     except SlotStatusUnavailable as exc:
         return _error(502, exc.code)
     except Exception:

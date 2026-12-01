@@ -1,0 +1,274 @@
+"""Run one background shell on the PC and use its console for short exchanges."""
+
+from __future__ import annotations
+
+import base64
+import gzip
+import hashlib
+import re
+import secrets
+import time
+
+from .local_agent_meshcentral_command_port import (
+    MeshCentralCommandOutcome,
+    _envelope_tag,
+    _wrap,
+    parse_transcript,
+)
+from .local_agent_mesh_console_minute import console_exchange
+from .local_agent_meshcentral_dispatch_job import checked_dispatch_id, dispatch_job_stop_ps
+from .local_agent_meshcentral_stop import MeshCentralCommandRefused
+
+POLL_INTERVAL_SECONDS = 2
+STATUS_EXCHANGE_TIMEOUT_SECONDS = 12  # tier-limit-keep: 4 PC 콘솔을 점유하는 상태 확인과 중지 교환만 제한
+STATUS_NO_REPLY_SECONDS = 5 * 60  # tier-limit-keep: 4 무응답 PC에 콘솔 교환을 반복하는 시간 상한
+# How long a launch waits for a task that is already short before it answers. Long tasks
+# pay this once, before the console is handed on.
+LAUNCH_GRACE_MS = 1500  # tier-limit-keep: 4 PC 쪽 대기 상한(요금 등급 값이 아니라 장치의 프로세스 대기 시간)
+_STATE_PREFIX = b"PADIEM_DETACHED:"
+_ENDED = (_STATE_PREFIX + b"finished", _STATE_PREFIX + b"stopped")
+
+_FILES = r"""
+$base=[Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)
+if(-not $base){throw 'detached job storage unavailable'}
+$dir=Join-Path $base 'Padiem-Shell-@@ID@@'
+$existing=Get-Item -LiteralPath $dir -Force -ErrorAction SilentlyContinue
+if($existing -and (-not $existing.PSIsContainer -or
+    ($existing.Attributes -band [IO.FileAttributes]::ReparsePoint))){throw 'invalid detached job storage'}
+$receipt=Join-Path $dir 'process.json'
+$stdout=Join-Path $dir 'stdout.txt'
+"""
+
+_START = r"""
+$ErrorActionPreference='Stop'
+if(Test-Path -LiteralPath $receipt){
+  'PADIEM_DETACHED:started'; return
+}
+[void][IO.Directory]::CreateDirectory($dir)
+$claim=Join-Path $dir 'launch'
+try {
+  $reservation=[IO.File]::Open($claim,'CreateNew','Write','None')
+  $reservation.Dispose()
+} catch [IO.IOException] {
+  'PADIEM_DETACHED:unknown'; return
+}
+$worker=Join-Path $dir 'worker.ps1'
+$zip=[IO.MemoryStream]::new([Convert]::FromBase64String('@@BODY@@'))
+$gzip=[IO.Compression.GZipStream]::new($zip,[IO.Compression.CompressionMode]::Decompress)
+$file=[IO.File]::Open($worker,'CreateNew','Write','None')
+try { $gzip.CopyTo($file) } finally { $file.Dispose(); $gzip.Dispose(); $zip.Dispose() }
+$child=Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -WindowStyle Hidden -PassThru -ArgumentList @(
+  '-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',('"'+$worker+'"')
+)
+$exited=$false
+try {
+  $stamp=$child.StartTime.ToFileTimeUtc()
+  $data=@{pid=$child.Id;created=$stamp} | ConvertTo-Json -Compress
+  $temporary=Join-Path $dir 'process.tmp'
+  [IO.File]::WriteAllText($temporary,$data)
+  [IO.File]::Move($temporary,$receipt)
+  # A short task usually ends inside this grace. Its answer then comes back in
+  # this same exchange, so the console is never handed on for it.
+  $exited=$child.WaitForExit(@@GRACE_MS@@)
+} finally { $child.Dispose() }
+if($exited){
+  'PADIEM_DETACHED:finished'
+  if(Test-Path -LiteralPath $stdout){ [IO.File]::ReadAllText($stdout,[Text.Encoding]::UTF8) }
+  return
+}
+'PADIEM_DETACHED:started'
+"""
+
+_OBSERVE = r"""
+if(-not (Test-Path -LiteralPath $receipt)){
+  'PADIEM_DETACHED:missing'; return
+}
+try {
+  $record=Get-Content -LiteralPath $receipt -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+  if ([int]$record.pid -le 0 -or [int64]$record.created -le 0) { throw 'invalid receipt' }
+  $child=Get-Process -Id ([int]$record.pid) -ErrorAction SilentlyContinue
+  $running=$child -and $child.StartTime.ToFileTimeUtc() -eq [int64]$record.created
+} catch { 'PADIEM_DETACHED:unknown'; return }
+if($running){
+  @@STOP@@
+  'PADIEM_DETACHED:running'; return
+}
+$stopped=Join-Path $dir 'stopped'
+if(Test-Path -LiteralPath $stopped){ 'PADIEM_DETACHED:stopped' }
+else { 'PADIEM_DETACHED:finished' }
+if(Test-Path -LiteralPath $stdout){ [IO.File]::ReadAllText($stdout,[Text.Encoding]::UTF8) }
+"""
+
+_STOP = r"""
+  @@STOP_JOB@@
+  $ended=$__padiem_jobended
+  if(-not $ended){
+    $same=Get-Process -Id ([int]$record.pid) -ErrorAction SilentlyContinue
+    if($same -and $same.StartTime.ToFileTimeUtc() -eq [int64]$record.created){
+      & (Join-Path $env:SystemRoot 'System32\taskkill.exe') /PID $same.Id /T /F | Out-Null
+      $ended=($LASTEXITCODE -eq 0)
+    }
+  }
+  if($ended -and $child.WaitForExit(1000)){
+    [IO.File]::WriteAllText((Join-Path $dir 'stopped'),'')
+    'PADIEM_DETACHED:stopped'
+    if(Test-Path -LiteralPath $stdout){ [IO.File]::ReadAllText($stdout,[Text.Encoding]::UTF8) }
+    return
+  }
+"""
+
+
+def detached_envelope_tag(dispatch_id: str, nonce: str) -> str:
+    token = hashlib.sha256(("detached:" + nonce).encode("utf-8")).hexdigest()[:32]
+    return _envelope_tag(dispatch_id, token)
+
+
+def detached_launch_script(command: str, dispatch_id: str, *, envelope_tag: str, host_tag=None) -> str:
+    job = checked_dispatch_id(dispatch_id)
+    # ShellExecute launches with its own handles. The worker writes its own
+    # transcript, so the launch console has no redirected pipe to wait for.
+    wrapped = _wrap(command, job, host_tag, envelope_tag=envelope_tag)
+    worker = "$__detachedOutput=(& {\n" + wrapped + "\n} | Out-String)\n" + r"""
+$temporary=Join-Path $PSScriptRoot 'output.tmp'
+[IO.File]::WriteAllText($temporary,$__detachedOutput,[Text.UTF8Encoding]::new($false))
+[IO.File]::Move($temporary,(Join-Path $PSScriptRoot 'stdout.txt'))
+"""
+    data = gzip.compress(worker.encode("utf-8-sig"), mtime=0)
+    payload = base64.b64encode(data).decode("ascii")
+    grace = str(int(LAUNCH_GRACE_MS))
+    return _FILES.replace("@@ID@@", job) + _START.replace("@@BODY@@", payload).replace("@@GRACE_MS@@", grace)
+
+
+def detached_status_script(dispatch_id: str, *, stop: bool = False) -> str:
+    job = checked_dispatch_id(dispatch_id)
+    stop_script = _STOP.replace("@@STOP_JOB@@", dispatch_job_stop_ps(job)) if stop else ""
+    files = _FILES.replace("@@ID@@", job)
+    return "try {\n" + files + "} catch { 'PADIEM_DETACHED:unknown'; return }\n" + _OBSERVE.replace("@@STOP@@", stop_script)
+
+
+def _observed(outcome: MeshCentralCommandOutcome) -> tuple[bytes, bytes]:
+    if outcome.termination not in ("exited", "no_exit_code"):
+        return b"", b""
+    first, _, transcript = outcome.output.partition(b"\n")
+    if not first.startswith(_STATE_PREFIX):
+        return b"", b""
+    return first[len(_STATE_PREFIX):].rstrip(b"\r"), transcript
+
+
+_CONSOLE_WRAP = rb"(?:\r\n)?"
+
+
+def _loose(literal: bytes) -> bytes:
+    """A pattern for the literal that also matches when the PC console wrapped the line between bytes."""
+    return b"".join(re.escape(bytes([byte])) + _CONSOLE_WRAP for byte in literal)
+
+
+# (phrase before the path, word for the line, word for the column) as the PC's PowerShell writes them.
+_LOCATION_STYLES = (
+    ("위치 ", "줄:", " 문자:"),
+    ("At ", "line:", " char:"),
+)
+
+
+def _without_worker_location(output: bytes, job: str) -> bytes:
+    """Keep the PC's own work-file path out of an answer.
+
+    The task runs from a worker script in its job folder, so a PowerShell error
+    names that file, and the console wraps the long line. The synchronous path
+    names only the line, in the same wording, so the same shape is kept here:
+    the location becomes "<phrase> <line word>N <column word>M" with no file.
+    The error text itself is left as it was.
+    """
+    folder = _loose(b"Padiem-Shell-" + job.encode("ascii"))
+    result = output
+    for lead, line_word, column_word in _LOCATION_STYLES:
+        located = re.compile(
+            _loose(lead.encode("utf-8"))
+            + rb"[A-Za-z]:\\(?:[^\r\n]|\r\n)*?" + folder
+            + rb"(?:[^\r\n]|\r\n)*?" + _loose(b"\\worker.ps1") + rb":"
+            + rb"((?:\d" + _CONSOLE_WRAP + rb")*\d)"
+            + _loose(column_word.encode("utf-8"))
+            + rb"((?:\d" + _CONSOLE_WRAP + rb")*\d)"
+        )
+
+        def canonical(match, lead=lead, line_word=line_word, column_word=column_word):
+            line, column = (value.replace(b"\r\n", b"") for value in match.group(1, 2))
+            return (lead + line_word).encode("utf-8") + line + column_word.encode("utf-8") + column
+
+        result = located.sub(canonical, result)
+    leftover = re.compile(rb"[A-Za-z]:\\(?:[^\r\n]|\r\n)*?" + folder + rb"(?:\\[^\r\n ]*)?")
+    return leftover.sub(b"", result)
+
+
+def _brought_the_ending(outcome) -> bool:
+    """True when a status answer says the task ended; its output comes in that same answer."""
+    output = getattr(outcome, "output", None)
+    return (getattr(outcome, "termination", None) in ("exited", "no_exit_code")
+            and isinstance(output, (bytes, bytearray)) and output.startswith(_ENDED))
+
+
+def run_detached_shell(
+    port, *, node_ref, dispatch_id, nonce, command, console_lock, on_started,
+    cancel_probe, phase_observer, keep_dispatch_ids=(), user_mode=False,
+) -> MeshCentralCommandOutcome:
+    """Use the console to start or inspect the process, with no execution deadline."""
+    tag = detached_envelope_tag(dispatch_id, nonce)
+    job = checked_dispatch_id(dispatch_id)
+    if cancel_probe():
+        return MeshCentralCommandOutcome("cancelled", None, b"")
+
+    def exchange(script, kind, *, timeout_seconds=None, **options):
+        # ``kind`` and ``seen`` only feed the console minute line; the exchange is unchanged.
+        with console_lock, console_exchange(kind, node_ref, user_mode) as seen:
+            outcome = port.run_command(
+                node_ref=node_ref, command=script, timeout_seconds=timeout_seconds,
+                phase_observer=phase_observer, keep_dispatch_ids=keep_dispatch_ids, **options,
+            )
+            if kind == "status" and _brought_the_ending(outcome):
+                seen.kind = "output"
+            return outcome
+
+    launch = detached_launch_script(command, dispatch_id, envelope_tag=tag,
+                                    host_tag=getattr(port, "_host_tag", None))
+    try:
+        started, launched = _observed(exchange(launch, "start", deliver_as_file=True,
+                                               dispatch_id="dsp_" + secrets.token_hex(16)))
+    except MeshCentralCommandRefused:
+        started, launched = b"", b""
+    if started == b"finished":
+        # The task ended inside the launch exchange: its answer is already here,
+        # and the console was never released, so there is nothing to hand back.
+        termination, code, output = parse_transcript(launched, tag)
+        return MeshCentralCommandOutcome(termination, code, _without_worker_location(output, job))
+    acknowledged = False
+    # Until the first running response, measure from the end of the launch exchange.
+    last_reply_at = time.monotonic()
+    probe = detached_status_script(dispatch_id)
+    stop = detached_status_script(dispatch_id, stop=True)
+    while True:
+        # A transport failure during launch is ambiguous. Inspect the same job
+        # instead of issuing the command a second time.
+        if started == b"started" and not acknowledged:
+            acknowledged = on_started()
+        try:
+            stopping = cancel_probe()
+            state, transcript = _observed(exchange(
+                stop if stopping else probe, "control" if stopping else "status",
+                timeout_seconds=STATUS_EXCHANGE_TIMEOUT_SECONDS,
+                reap_idle_on_timeout=False,
+            ))
+        except MeshCentralCommandRefused:
+            state, transcript = b"", b""
+        if state in (b"finished", b"stopped"):
+            termination, code, output = parse_transcript(transcript, tag)
+            if state == b"stopped" and termination in ("no_reply", "bad_reply"):
+                return MeshCentralCommandOutcome("cancelled", None, b"")
+            return MeshCentralCommandOutcome(termination, code, _without_worker_location(output, job))
+        if state == b"missing":
+            return MeshCentralCommandOutcome("no_reply", None, b"")
+        if state == b"running":
+            started = b"started"
+            last_reply_at = time.monotonic()
+        elif time.monotonic() - last_reply_at >= STATUS_NO_REPLY_SECONDS:
+            return MeshCentralCommandOutcome("no_reply", None, b"")
+        time.sleep(POLL_INTERVAL_SECONDS)

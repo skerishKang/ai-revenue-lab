@@ -1,0 +1,24 @@
+{
+ "changed_sheets": [
+  "mode-presentation.css",
+  "interaction-polish.css",
+  "sidebar-section-polish.css"
+ ],
+ "screens": [
+  "home-logout",
+  "home-login",
+  "conversation",
+  "claw",
+  "util",
+  "meeting-capture",
+  "calendar",
+  "automation",
+  "library",
+  "settings-dialog",
+  "profile-menu",
+  "feedback-dialog",
+  "project-dialog",
+  "auth-dialog"
+ ],
+ "combos": 140
+}

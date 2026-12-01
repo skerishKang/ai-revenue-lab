@@ -23,8 +23,8 @@ async def test_worker_binding_and_signed_door_require_existing_ingress_authority
             self.seen.add(payload["service_id"])
             return {"ok": True, "claimed": claimed}
     stub = ReplayStub({"ok": True})
-    closed = _worker_mod.Default(env=_env(CONTROL_PLANE_IDENTITY=_Namespace(stub)))
-    opened = _worker_mod.Default(env=_env(CONTROL_PLANE_IDENTITY=_Namespace(stub),
+    closed = _worker_mod.Default(None, env=_env(CONTROL_PLANE_IDENTITY=_Namespace(stub)))
+    opened = _worker_mod.Default(None, env=_env(CONTROL_PLANE_IDENTITY=_Namespace(stub),
                                          PADIEM_IDENTITY_RPC_INGRESS_SECRET=SECRET))
     for index, method in enumerate(METHODS):
         payload = wire(method, "sub_fixture")

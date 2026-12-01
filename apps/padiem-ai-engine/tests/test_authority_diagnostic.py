@@ -339,7 +339,7 @@ def identity_module():
             self.headers = headers or {}
 
     class _FakeWorkerEntrypoint:
-        def __init__(self, ctx: Any = None, env: Any = None) -> None:
+        def __init__(self, ctx: Any, env: Any) -> None:
             self.ctx = ctx
             self.env = env
 

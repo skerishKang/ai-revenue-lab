@@ -62,9 +62,9 @@ def _load_worker(monkeypatch: pytest.MonkeyPatch):
             self.headers = dict(headers or {})
 
     class _WorkerEntrypoint:
-        def __init__(self, env=None, ctx=None):
-            self.env = env
+        def __init__(self, ctx, env):
             self.ctx = ctx
+            self.env = env
 
     workers_stub.Response = _Response
     workers_stub.WorkerEntrypoint = _WorkerEntrypoint

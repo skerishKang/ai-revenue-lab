@@ -45,6 +45,13 @@
       write(feedback, localeText("connectors-gmail-remove-confirm"));
       show(feedback, true);
       render();
+      // #8985: add what already uses this connection, without blocking the confirm.
+      void (window.PadiemConnectorDependents?.descriptionFor?.(card) || Promise.resolve(null))
+        .then((line) => {
+          if (!line || !confirmed) return;
+          window.PadiemConnectorDependents?.styleNotice?.(feedback);
+          write(feedback, `${line} ${localeText("connectors-gmail-remove-confirm")}`);
+        });
       return;
     }
     pending = true; render();

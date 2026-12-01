@@ -54,7 +54,8 @@ def test_the_read_is_asked_twice_before_anything_is_reported():
     body = _load_recent_body()
     assert "renderHistorySkeleton();" in body
     assert "for (let attempt = 0; attempt < 2; attempt += 1) {" in body
-    assert "data = await fetchRecentConversations();" in body
+    # 2026-12-02: the list is read one page at a time, so the read names its list.
+    assert 'data = await fetchRecentConversations("chat");' in body
     # A failure is a failure row, never the signed-out cleanup.
     assert "clearHistoryUI" not in body.split("renderHistorySkeleton();", 1)[1]
 
@@ -92,7 +93,12 @@ def test_the_skeleton_paints_through_the_sidebar_row_wipe():
     assert "html body .app-shell .sidebar .history-row.history-skeleton {" in CSS
     rule = CSS.split("html body .app-shell .sidebar .history-row.history-skeleton {", 1)[1].split("}", 1)[0]
     assert "background:" in rule and "!important" in rule
-    assert "linear-gradient(" in rule
+    assert "background: var(--history-skeleton-shimmer) !important" in rule
     # The failure row reads in the sidebar's own gray, like .history-empty.
     failed_rule = CSS.split(".history-row.history-load-failed {", 1)[1].split("}", 1)[0]
-    assert "#8a8f98" in failed_rule
+    assert "color: var(--history-sidebar-muted-ink)" in failed_rule
+    # The moved token still carries the original sidebar gray.
+    from _support.token_sheets_source import tokens_css
+    from css_rules import parse_rules
+    root = next(r for r in parse_rules(tokens_css()) if r.selectors == [":root"] and r.media is None)
+    assert root.declarations["--history-sidebar-muted-ink"] == "#8a8f98"

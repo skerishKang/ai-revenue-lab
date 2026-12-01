@@ -9,7 +9,7 @@
 .model-pill,
 .sidebar-footer,
 .route-details {
-  display: none !important;
+  display: none;
 }
 
 /* The headline and composer already communicate the product promise. */

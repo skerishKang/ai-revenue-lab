@@ -18,6 +18,7 @@ import re
 import threading
 from pathlib import Path
 from _support.recent_menu_browser_source import locale_source
+from _support.sidebar_history_open import OPEN_HISTORY_INIT
 
 import pytest
 
@@ -90,7 +91,7 @@ def make_router(state):
         elif "/api/conversations/search" in url:
             route.fulfill(status=200, content_type="application/json",
                           body=json.dumps({"conversations": [], "query": ""}))
-        elif url.rstrip("/").endswith("/api/conversations"):
+        elif url.split("?")[0].rstrip("/").endswith("/api/conversations"):
             rows = sorted(state["rows"], key=lambda c: c["updated_at"], reverse=True)
             rows = sorted(rows, key=lambda c: not c["pinned"])
             route.fulfill(status=200, content_type="application/json", body=json.dumps({"conversations": rows}))
@@ -116,6 +117,7 @@ def make_router(state):
 
 def open_page(browser, server, state, width=1440, height=1000, theme="light"):
     ctx = browser.new_context(viewport={"width": width, "height": height})
+    ctx.add_init_script(OPEN_HISTORY_INIT)
     ctx.route("**/*", make_router(state))
     page = ctx.new_page()
     errors = []

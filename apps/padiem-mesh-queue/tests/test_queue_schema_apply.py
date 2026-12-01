@@ -137,13 +137,14 @@ def test_a_database_built_without_the_ledger_is_backfilled_not_replayed(tmp_path
 def test_a_migration_that_has_never_run_still_runs(tmp_path, monkeypatch):
     monkeypatch.setattr(schema, "MIGRATION_DIR", _migrations(tmp_path))
     connection = _open(tmp_path)
-    schema.apply(connection, migrations=NAMES[:-1])
-    assert NAMES[-1] not in _ledger_names(connection)
+    file = "103_pc_managed_links.sql"
+    schema.apply(connection, migrations=tuple(name for name in NAMES if name != file))
+    assert file not in _ledger_names(connection)
 
     counting = _Counting(connection)
     schema.apply(counting)
 
-    assert NAMES[-1] in _ledger_names(counting.connection)
+    assert file in _ledger_names(counting.connection)
     # The never-run file's queue-side columns arrived...
     columns = {
         str(r[1]) for r in counting.connection.execute("pragma table_info(pc_device_links)")

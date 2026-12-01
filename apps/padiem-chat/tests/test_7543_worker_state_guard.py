@@ -23,6 +23,10 @@ HOOKS = {
     ("local_cpython.py", "on_startup", "_arm_identity_keepwarm_on_startup"): 1,
     ("local_cpython.py", "on_startup", "_bound_wal_on_startup"): 1,
     ("local_cpython.py", "on_startup", "_compose_oracle_mesh_return_source_on_startup"): 1,
+    # #261201 판정: 큐 표식 드레인 루프 시작. 큐 클라이언트가 있을 때만 등록된다.
+    ("local_cpython.py", "on_startup", "_start_context_mark_drain"): 1,
+    # #261201 판정: 같은 루프를 종료 때 취소한다.
+    ("local_cpython.py", "on_shutdown", "_stop_context_mark_drain"): 1,
     ("loop_stall_watchdog.py", "on_shutdown", "_stop"): 1,
     ("loop_stall_watchdog.py", "on_startup", "_start"): 1,
     ("lovetree_ops_outbox.py", "on_shutdown", "closure"): 1,
@@ -42,7 +46,8 @@ TASK_COUNTS = {
     "connector_account_shadow.py": 4,
     "document_convert_routes.py": 1,
     "identity_call_cache.py": 1,
-    "local_cpython.py": 1,
+    # #261201 판정: 큐 표식 드레인 루프 태스크 1개(종료 때 취소). 이전 1 + 1.
+    "local_cpython.py": 2,
     "loop_stall_watchdog.py": 1,
     "lovetree_ops_outbox.py": 2,
     "ops_alert_delivery.py": 2,
@@ -62,6 +67,9 @@ STATEFUL_GLOBALS = {
     ("document_convert_routes.py", "_BACKGROUND_RUNS"),
     ("identity_cache_metrics.py", "_counts"),
     ("identity_cache_metrics.py", "_rpc_counts"),
+    # #9053: the 60 s connector-grade memory, deliberately per worker (a stale
+    # answer only lasts one minute and no cross-worker write is added for it).
+    ("member_grade_access.py", "_PC_TOOL_LIMITS_CACHE"),
     ("ops_pc_self_heal.py", "_reports"),
     ("owner_model_preview_routes.py", "_ROSTER_CACHE"),
     ("owner_model_preview_routes.py", "_ROSTER_LOCKS"),

@@ -365,6 +365,41 @@ class OracleMeshReturnSource:
         expected = self.cancel_check_token(dispatch_id).encode("ascii")
         return hmac.compare_digest(candidate, expected)
 
+    def shell_input_token(self, claim: str) -> str:
+        material = b"mesh-shell-input:v1:" + claim.encode("ascii")
+        return hmac.new(self._secret, material, hashlib.sha256).hexdigest()
+
+    def helper_report_key(self, dispatch_id: str) -> str:
+        """The key one PC job signs its own reports with (#9124).
+
+        Same shape as the cancel token: an HMAC of the dispatch id under the channel
+        secret with its own domain label, so it is never channel-secret proof and never
+        another dispatch's key. Unlike that token it is not sent back: the PC proves
+        possession by signing each report, so a request read off the wire cannot be
+        turned into a different one.
+        """
+        material = b"mesh-helper-report:v1:" + str(dispatch_id).encode("utf-8")
+        return hmac.new(self._secret, material, hashlib.sha256).hexdigest()
+
+    def helper_report_proof(self, dispatch_id: str, seq: str, body_sha256: str) -> str:
+        """What one report must carry: its job, its place in the order and its body."""
+        claim = "mesh-helper-report:v1\n%s\n%s\n%s" % (dispatch_id, seq, body_sha256)
+        return hmac.new(self.helper_report_key(dispatch_id).encode("ascii"),
+                        claim.encode("utf-8"), hashlib.sha256).hexdigest()
+
+    def helper_report_proof_matches(
+        self, dispatch_id: str, seq: str, body_sha256: str, presented: Any,
+    ) -> bool:
+        """Constant-time check of a presented report proof."""
+        if not isinstance(presented, str) or not presented:
+            return False
+        try:
+            candidate = presented.encode("ascii")
+        except (UnicodeEncodeError, ValueError):
+            return False
+        expected = self.helper_report_proof(dispatch_id, seq, body_sha256).encode("ascii")
+        return hmac.compare_digest(candidate, expected)
+
 
 async def _resolve_oracle_store_text(raw: Any) -> Any:
     """Plain strings pass through; Secrets Store bindings resolve via async .get()."""

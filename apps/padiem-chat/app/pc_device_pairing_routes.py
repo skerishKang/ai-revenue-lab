@@ -513,6 +513,28 @@ async def pc_pairing_list(request: Request) -> JSONResponse:
         view = await _presence_view(presence, device_id=node, now=now)
         link["online"] = view["online"]
         link["last_seen_at"] = view["last_seen_at"]
+        # Only what the executor's drive inventory already reported (#9301):
+        # a cached drive list, never a new PC command. The screen reads the same
+        # pairing response it already asks for; missing rows stay "pending".
+        snapshot = None
+        if callable(getattr(readiness, "load_drives", None)):
+            try:
+                snapshot = await readiness.load_drives(device_id=node)
+            except Exception:
+                snapshot = None
+                status = "unavailable"
+            else:
+                status = "ready" if snapshot is not None else "pending"
+        else:
+            status = "pending"
+        link["drivesStatus"] = status
+        if snapshot is not None:
+            link["drives"] = [
+                {key: drive[key] for key in (
+                    "path", "name", "kind", "free_bytes", "total_bytes")}
+                for drive in snapshot["drives"]
+            ]
+            link["drivesUpdatedAt"] = snapshot["received_at"]
         link.update(
             await load_command_ready(readiness, device_id=node, now=now)
             if view["online"] else unknown_command_ready()
@@ -1441,13 +1463,18 @@ async def pc_pairing_claim(request: Request) -> JSONResponse:
         )
         return refused
     if shares:
+        # The candidates belong to the account the code was issued to, which the
+        # redeemed link carries. A share that cannot be recorded does not fail the
+        # claim: the code is already consumed and the link exists, so the claim
+        # stays a success and only the fact is logged.
         seeded, refused_shares = await _await_store(
             store.seed_share_candidates,
-            owner=user_id, link=link, candidates=shares, moment=_stamp(_now()),
+            owner=link.get("user_id"), link=link, candidates=shares, moment=_stamp(_now()),
         )
-        if refused_shares is not None:
-            return refused_shares
-        link = seeded
+        if refused_shares is None:
+            link = seeded
+        else:
+            logging.getLogger(__name__).warning("pc_pairing_shares=not_recorded")
     # #6460: the account just gained a PC; its cached connector scope is stale.
     if link.get("_superseded_mesh_node_ids"):
         from .claw_pc_device_selection_store import sync_superseded_device_selections

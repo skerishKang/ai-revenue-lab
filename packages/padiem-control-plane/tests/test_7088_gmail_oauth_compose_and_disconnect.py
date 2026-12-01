@@ -394,7 +394,7 @@ def test_7088_disconnect_gmail_revokes_only_target_workspace_gmail_and_allows_si
     # Signed HTTPS /internal/rpc/disconnect_gmail ingress check (COM2 path)
     module = _load_worker(ADAPTER_ROOT / "google_oauth_worker.py", "google_oauth_worker_7088_test")
     stub = _Stub({"ok": True, "revoked": 1})
-    worker = module.Default(
+    worker = module.Default(None, 
         env=_env(
             GOOGLE_OAUTH_STATE=_Namespace(stub),
             PADIEM_GOOGLE_STATE_RPC_INGRESS_SECRET=SECRET,

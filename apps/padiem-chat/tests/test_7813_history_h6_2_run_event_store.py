@@ -33,7 +33,7 @@ PAST = "2020-01-01T00:00:00+00:00"
 H62_METHODS = {
     "append_command_result", "seal_run_terminal", "append_local_task_result",
     "append_step_result_message", "record_local_task_correlation",
-    "get_local_task_correlation",
+    "get_local_task_correlation", "seal_connector_run",
 }
 
 CORR = {
@@ -125,7 +125,7 @@ def test_public_method_names_are_unchanged() -> None:
 
 def test_mro_is_fixed() -> None:
     assert [c.__name__ for c in D1HistoryStore.__mro__] == [
-        "D1HistoryStore", "RunStore", "RunEventStore", "MeshDispatchStore", "ConversationStore", "AccountStore",
+        "D1HistoryStore", "RunStore", "RunEventStore", "JobMetaStore", "MeshDispatchStore", "ConversationStore", "AccountStore",
         "ApprovalHandoffStore", "StoreCore", "object",
     ]
     assert history_entry.RunEventStore is events_module.RunEventStore

@@ -84,7 +84,9 @@ def test_no_new_priority_or_literal_colors_and_same_rule_count():
     assert len(rules)==29
     important=[(sel,prop,value) for r in rules for sel in r.selectors
                for prop,value in r.declarations.items() if "!important" in value]
-    assert important==[(".ext-check","display","flex!important")]
+    assert important==[]
+    check=next(r for r in rules if ".ext-form label.ext-check" in r.selectors)
+    assert check.declarations["display"]=="flex"
     raw=re.compile(r"#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(",re.I)
     for rule in rules:
         for prop,value in rule.declarations.items():

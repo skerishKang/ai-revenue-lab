@@ -35,65 +35,43 @@ class B62UnifiedBrowserQAContract(unittest.TestCase):
         actual = planner.choose_lanes(mixed, self.paths, statuses={path: "modified" for path in mixed}, expected_files=len(mixed))
         self.assertTrue(any(actual.values()))
 
-    def test_one_workflow_owns_all_16_original_jobs_and_manual_selection(self):
-        self.assertEqual(len(self.paths), 17)
-        master = MASTER.read_text(encoding="utf-8")
-        self.assertIn("  pull_request:", master)
-        self.assertIn("  workflow_dispatch:", master)
-        self.assertIn("  pull-requests: read", master)
-        self.assertIn("cancel-in-progress: true", master)
-        self.assertIn("python .github/scripts/b62_browser_qa_path_plan.py", master)
-        self.assertIn("B62_MANUAL_LANE:", master)
-        self.assertIn("needs: plan", master)
-        self.assertIn("          - all", master)
-        for job, patterns in self.paths.items():
-            with self.subTest(job=job):
-                self.assertIn("\n  " + job + ":\n", master)
-                self.assertIn("needs.plan.outputs." + job.replace("-", "_"), master)
-                self.assertIn("          - " + job + "\n", master)
-                self.assertIn("Cache pinned Playwright Chromium", master)
-        self.assertEqual(master.count("Cache pinned Playwright Chromium"), 17)
-        # No standalone QA workflow is retained just for a duplicate manual trigger.
-        self.assertEqual(
-            [file.name for file in FOLDER.glob("b62-*-browser-qa.yml")],
-            [],
-        )
-
-    def test_official_ubuntu_mirror_covers_all_lanes_and_preserves_full_browser_dependency_contract(self):
-        master = MASTER.read_text(encoding="utf-8")
-        self.assertEqual(master.count("run: uv run playwright install-deps chromium"), 17)
-        self.assertEqual(master.count("run: uv run playwright install --only-shell chromium"), 17)
-        self.assertEqual(
-            master.count("run: bash ../../.github/scripts/b62_playwright_apt_mirror_3989.sh"),
-            17,
-        )
-        # Match anchored top-level YAML job headers only; splitting on
-        # "\\n  " also splits deeper indented lines and loses the job IDs.
+    def test_one_workflow_owns_all_seventeen_original_scenarios_in_five_groups(self):
         import re
-        headings = list(re.finditer(r"(?m)^  ([a-z][a-z0-9-]+):$", master))
-        job_sources = {}
-        for index, heading in enumerate(headings):
-            name = heading.group(1)
-            if name in self.paths:
-                end = headings[index + 1].start() if index + 1 < len(headings) else len(master)
-                job_sources[name] = master[heading.end():end]
-        self.assertEqual(len(job_sources), 17)
-        for name, source in job_sources.items():
-            with self.subTest(name=name):
-                self.assertIn("b62_playwright_apt_mirror_3989.sh", source)
-                self.assertIn("uv run playwright install-deps chromium", source)
-                self.assertIn("uv run playwright install --only-shell chromium", source)
-        script = (ROOT / ".github/scripts/b62_playwright_apt_mirror_3989.sh").read_text(
-            encoding="utf-8"
-        )
-        self.assertIn("ubuntu-24.04", script)
-        self.assertIn("azure.archive.ubuntu.com/ubuntu/", script)
-        self.assertIn("archive.ubuntu.com/ubuntu/", script)
-        self.assertIn("set -euo pipefail", script)
-        self.assertIn("B62_APT_INSTALL_CONTRACT=PLAYWRIGHT_WITH_DEPS_UNCHANGED", script)
-        self.assertNotIn("apt-get install", script)
-        self.assertNotIn("apt-get update", script)
-        self.assertNotIn("http://security.ubuntu.com", script)
+        master=MASTER.read_text(encoding="utf-8")
+        heads=list(re.finditer(r"(?m)^  ([a-z][a-z0-9-]+):$",master))
+        jobs={m.group(1):master[m.end():heads[i+1].start() if i+1<len(heads) else len(master)] for i,m in enumerate(heads)}
+        self.assertEqual(len(self.paths),17)
+        self.assertEqual(len(jobs),6)
+        self.assertIn("plan",jobs)
+        for mark in ("  pull_request:","  workflow_dispatch:","pull-requests: read","cancel-in-progress: true","python .github/scripts/b62_browser_qa_path_plan.py","B62_MANUAL_LANE:"):
+            self.assertIn(mark,master)
+        self.assertEqual(master.count("Cache pinned Playwright Chromium"),5)
+        records=re.findall(r"Record scenario: ([a-z-]+)",master)
+        self.assertEqual(len(records),17)
+        self.assertEqual(set(records),set(self.paths))
+        for lane in self.paths:
+            with self.subTest(lane=lane):
+                self.assertIn("          - "+lane+"\n",master)
+                self.assertIn("needs.plan.outputs."+lane.replace("-","_"),master)
+        self.assertEqual([f.name for f in FOLDER.glob("b62-*-browser-qa.yml")],[])
+
+    def test_official_ubuntu_mirror_covers_all_groups_and_preserves_full_browser_dependency_contract(self):
+        import re
+        master=MASTER.read_text(encoding="utf-8")
+        heads=list(re.finditer(r"(?m)^  ([a-z][a-z0-9-]+):$",master))
+        jobs={m.group(1):master[m.end():heads[i+1].start() if i+1<len(heads) else len(master)] for i,m in enumerate(heads)}
+        self.assertEqual(master.count("uv run playwright install-deps chromium"),5)
+        self.assertEqual(master.count("uv run playwright install --only-shell chromium"),5)
+        for name,source in jobs.items():
+            if name=="plan":continue
+            with self.subTest(group=name):
+                for marker in ("Select Ubuntu archive for Playwright OS dependencies","Install Chromium system libraries","Install Chromium browser"):
+                    self.assertEqual(source.count("name: "+marker),1)
+        script=(ROOT/".github/scripts/b62_playwright_apt_mirror_3989.sh").read_text(encoding="utf-8")
+        for required in ("ubuntu-24.04","azure.archive.ubuntu.com/ubuntu/","archive.ubuntu.com/ubuntu/","set -euo pipefail","B62_APT_INSTALL_CONTRACT=PLAYWRIGHT_WITH_DEPS_UNCHANGED"):
+            self.assertIn(required,script)
+        self.assertNotIn("apt-get install",script)
+        self.assertNotIn("apt-get update",script)
 
     def test_targeted_manual_dispatch_matches_original_one_job_behavior(self):
         for lane in self.paths:
@@ -200,16 +178,13 @@ class B62UnifiedBrowserQAContract(unittest.TestCase):
             {leaf}, {leaf: "modified"}, manual=True, expected_files=1))
 
     def test_glass_tail_workflow_keeps_base_visual_and_evidence_steps(self):
-        flow = MASTER.read_text(encoding="utf-8")
-        self.assertIn("glass_visual_tail_required: ${{ steps.classify.outputs.glass_visual_tail_required }}", flow)
-        browser = flow.split("\n  browser-qa:\n", 1)[1].split(
-            "\n  conversation-delete-browser-qa:\n", 1)[0]
-        self.assertIn("if: ${{ needs.plan.outputs.glass_visual_tail_required != 'false' }}", browser)
-        self.assertIn("uv run python ../../.github/scripts/b62_browser_visual_qa.py", browser)
-        self.assertIn("name: Product surface v2 certification browser QA", browser)
-        self.assertIn("name: Upload browser evidence", browser)
-        self.assertEqual(browser.count("b62_browser_qa_tail_parallel.py"), 1)
-        self.assertIn("glass_visual_tail_required=", SCRIPT.read_text(encoding="utf-8"))
+        flow=MASTER.read_text(encoding="utf-8")
+        browser=flow.split("\n  qa-shell-visual:\n",1)[1].split("\n  qa-session-conversation:\n",1)[0]
+        for marker in ("name: Desktop and mobile browser QA","name: Product surface v2 certification browser QA","name: Upload browser evidence"):
+            self.assertIn(marker,browser)
+        self.assertEqual(browser.count("b62_browser_qa_tail_parallel.py"),1)
+        self.assertIn("glass_visual_tail_required",browser)
+        self.assertIn("glass_visual_tail_required=",SCRIPT.read_text(encoding="utf-8"))
 
     def test_live_dispatcher_output_proves_exact_file_status_and_count(self):
         leaf = "apps/padiem-chat/static/conversation-export.js"

@@ -127,6 +127,30 @@ def test_missing_source_is_reported_not_empty():
     assert response.json()["error"]["code"] == "b14_model_ops_unconfigured"
 
 
+def test_verified_audit_query_forwards_only_the_cursor():
+    from app.b14_model_ops_source import AUDIT_PATH, HttpsModelOpsSource
+
+    observed = []
+    def receiver(request):
+        observed.append((request.url.path, dict(request.url.params)))
+        return httpx.Response(200, json={"ok": True, "entries": [], "next_cursor": None})
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(receiver))
+    try:
+        source = HttpsModelOpsSource("https://example.invalid", "x" * 32, client=client)
+        endpoint = "/api/admin/model-admin/audit?before=1.2.3&ignored=extra"
+        denied, denied_settings = built_app(admin=GlobalAdmin(False), source=source)
+        assert call(denied, denied_settings, endpoint).status_code == 403
+        assert not observed
+        app, settings = built_app(source=source)
+        result = call(app, settings, endpoint)
+        assert result.status_code == 200
+        assert result.json()["next_cursor"] is None
+        assert observed == [(AUDIT_PATH, {"before": "1.2.3"})]
+    finally:
+        asyncio.run(client.aclose())
+
+
 def test_registry_relay_returns_the_installed_document():
     source = Source(payload={"ok": True, "models": [{"id": "a/b"}],
                              "providers": [], "groups": {}})
@@ -136,6 +160,48 @@ def test_registry_relay_returns_the_installed_document():
     assert response.json()["models"] == [{"id": "a/b"}]
     assert response.headers["cache-control"].startswith("private, no-store")
     assert source.calls[0][0].endswith("/registry")
+
+
+def test_registry_reasoning_values_short_strings_relay_without_false_502():
+    choices = ["minimal", "low", "medium", "high"]
+    source = Source(payload={
+        "ok": True,
+        "models": [
+            {"id": "sample/model", "reasoning": {"values": choices}},
+            {"id": "sample/other", "reasoning": {"values": ["low"]}},
+        ],
+        "providers": [],
+    })
+    app, settings = built_app(source=source)
+    response = call(app, settings, "/api/admin/model-admin/registry")
+    assert response.status_code == 200
+    assert response.json()["models"][0]["reasoning"]["values"] == choices
+    assert response.json()["models"][1]["reasoning"]["values"] == ["low"]
+
+
+@pytest.mark.parametrize("candidate", [
+    {"values": ["low"]},
+    {"models": [{"value": "placeholder"}]},
+    {"models": [{"reasoning": {"value": "placeholder"}}]},
+    {"models": [{"reasoning": {"key": "placeholder"}}]},
+    {"models": [{"reasoning": {"secret": "placeholder"}}]},
+    {"models": [{"reasoning": {"api_key": "placeholder"}}]},
+    {"models": [{"reasoning": {"token": "placeholder"}}]},
+    {"models": [{"reasoning": {"password": "placeholder"}}]},
+    {"models": [{"reasoning": {"credential_value": "placeholder"}}]},
+    {"providers": [{"values": ["low"]}]},
+    {"models": [{"reasoning": {"values": ["low", {"key": "placeholder"}]}}]},
+    {"models": [{"reasoning": {"values": ["x" * 65]}}]},
+    {"models": [{"reasoning": {"values": ["x"] * 33}}]},
+    {"models": [{"reasoning": {"values": [123]}}]},
+    {"models": [{"reasoning": {"values": ["low"]}}], "value": "placeholder"},
+])
+def test_registry_other_secret_fields_and_malformed_reasoning_values_stay_502(candidate):
+    source = Source(payload={"ok": True, **candidate})
+    app, settings = built_app(source=source)
+    response = call(app, settings, "/api/admin/model-admin/registry")
+    assert response.status_code == 502
+    assert response.json()["error"]["code"] == "b14_model_ops_invalid_response"
 
 
 def test_unconfigured_proof_stays_distinct_from_a_refusal():

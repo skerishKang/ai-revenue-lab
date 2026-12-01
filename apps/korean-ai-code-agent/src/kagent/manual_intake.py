@@ -151,9 +151,9 @@ class ManualIntakeRequest:
                 object.__setattr__(self, "action", ManualIntakeAction(self.action))
             except (TypeError, ValueError) as exc:
                 raise ContractError(f"invalid intake action: {self.action}") from exc
-        object.__setattr__(self, "raw_content", _bounded_text(self.raw_content, "raw_content", limit=100_000))
+        object.__setattr__(self, "raw_content", _bounded_text(self.raw_content, "raw_content", limit=100_000))  # tier-limit-keep: 3 manual intake receiving contract
         if self.sender_hint is not None:
-            object.__setattr__(self, "sender_hint", _bounded_text(self.sender_hint, "sender_hint", limit=256))
+            object.__setattr__(self, "sender_hint", _bounded_text(self.sender_hint, "sender_hint", limit=256))  # tier-limit-keep: 3 manual intake receiving contract
         object.__setattr__(self, "requested_format", _bounded_text(self.requested_format.lower(), "requested_format", limit=16))
         object.__setattr__(self, "created_at", _aware_utc(self.created_at, "created_at"))
 

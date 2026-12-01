@@ -112,6 +112,14 @@ async def test_auth_status_omits_session_projection_when_auth_is_unavailable() -
         # Owner decision 2026-10-17: a deployment that cannot authenticate never
         # advertises a session requirement to the browser.
         "model_requires_session": False,
+        # No verified identity: the complete member UI row is still projected.
+        "ui_limits": {
+            "automation_name_chars": 120,
+            "automation_expression_chars": 120,
+            "calendar_memo_chars": 2000,
+            "sidebar_search_chars": 80,
+            "chat_message_chars": 8000,
+        },
     }
 
 

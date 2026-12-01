@@ -1,0 +1,108 @@
+{
+  "version": 1,
+  "main_sha": "bbd6ca1f2",
+  "states": 110,
+  "missing_baseline": [
+    {
+      "width": 1440,
+      "theme": "default",
+      "state": "startup-load-failure"
+    },
+    {
+      "width": 1440,
+      "theme": "default",
+      "state": "startup-offline"
+    },
+    {
+      "width": 1440,
+      "theme": "light",
+      "state": "startup-load-failure"
+    },
+    {
+      "width": 1440,
+      "theme": "light",
+      "state": "startup-offline"
+    },
+    {
+      "width": 1440,
+      "theme": "sepia",
+      "state": "startup-load-failure"
+    },
+    {
+      "width": 1440,
+      "theme": "sepia",
+      "state": "startup-offline"
+    },
+    {
+      "width": 1440,
+      "theme": "dark",
+      "state": "startup-load-failure"
+    },
+    {
+      "width": 1440,
+      "theme": "dark",
+      "state": "startup-offline"
+    },
+    {
+      "width": 1440,
+      "theme": "glass",
+      "state": "startup-load-failure"
+    },
+    {
+      "width": 1440,
+      "theme": "glass",
+      "state": "startup-offline"
+    },
+    {
+      "width": 390,
+      "theme": "default",
+      "state": "startup-load-failure"
+    },
+    {
+      "width": 390,
+      "theme": "default",
+      "state": "startup-offline"
+    },
+    {
+      "width": 390,
+      "theme": "light",
+      "state": "startup-load-failure"
+    },
+    {
+      "width": 390,
+      "theme": "light",
+      "state": "startup-offline"
+    },
+    {
+      "width": 390,
+      "theme": "sepia",
+      "state": "startup-load-failure"
+    },
+    {
+      "width": 390,
+      "theme": "sepia",
+      "state": "startup-offline"
+    },
+    {
+      "width": 390,
+      "theme": "dark",
+      "state": "startup-load-failure"
+    },
+    {
+      "width": 390,
+      "theme": "dark",
+      "state": "startup-offline"
+    },
+    {
+      "width": 390,
+      "theme": "glass",
+      "state": "startup-load-failure"
+    },
+    {
+      "width": 390,
+      "theme": "glass",
+      "state": "startup-offline"
+    }
+  ],
+  "failures": []
+}

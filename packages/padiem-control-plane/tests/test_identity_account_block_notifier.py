@@ -9,13 +9,15 @@ workers = types.ModuleType('workers')
 
 
 class _WorkerEntrypoint:
-    def __init__(self, env=None):
+    def __init__(self, ctx, env):
+        self.ctx = ctx
         self.env = env
 
 
 class _DurableObject:
-    def __init__(self, ctx=None, env=None):
-        pass
+    def __init__(self, ctx, env):
+        self.ctx = ctx
+        self.env = env
 
 
 class _Response:
@@ -73,14 +75,14 @@ def test_named_entrypoint_passes_both_bindings(monkeypatch):
         calls.append((binding, secret, payload))
         return {'ok': True}
     monkeypatch.setattr('identity_account_block_notifier.deliver', fake_deliver)
-    notifier = BlockNotifier(env=SimpleNamespace(PADIEM_AUTH_ADMIN='auth-binding', PADIEM_AUTH_ADMIN_SECRET='synthetic-admin-secret'))
+    notifier = BlockNotifier(None, env=SimpleNamespace(PADIEM_AUTH_ADMIN='auth-binding', PADIEM_AUTH_ADMIN_SECRET='synthetic-admin-secret'))
     result = asyncio.run(notifier.notify_account_blocked({'account_id': 'sub_test'}))
     assert result == {'ok': True}
     assert calls == [('auth-binding', 'synthetic-admin-secret', {'account_id': 'sub_test'})]
 
 
 def test_named_entrypoint_fails_closed_without_bindings():
-    result = asyncio.run(BlockNotifier(env=SimpleNamespace()).notify_account_blocked({'account_id': 'sub_test'}))
+    result = asyncio.run(BlockNotifier(None, env=SimpleNamespace()).notify_account_blocked({'account_id': 'sub_test'}))
     assert result == {'ok': False, 'error': 'not_configured'}
 
 

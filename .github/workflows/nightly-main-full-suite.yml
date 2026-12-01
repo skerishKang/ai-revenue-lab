@@ -114,6 +114,7 @@ jobs:
         uses: ./.github/actions/shared-python-install
         with:
           lane: claw-connect
+          claw_connect_documents: 'true'
 
       - name: Run contract tests
         working-directory: apps/claw-connect

@@ -9,86 +9,14 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
-import importlib.util
 import json
-import pathlib
 import sqlite3
-import pytest
-import sys
 
 import pytest
-from types import SimpleNamespace
 
-QUEUE = pathlib.Path(__file__).resolve().parents[1]
-CHAT = QUEUE.parents[1] / "apps" / "padiem-chat"
-sys.path.insert(0, str(CHAT))
-sys.path.insert(0, str(QUEUE))
-
-from app.pc_device_pairing_store import D1PcPairingStore  # noqa: E402
-from schema import apply  # noqa: E402
-from internal_store import (
-    INTERNAL_STORE_PATH, PAIRING_METHODS, QUEUE_SERVICE_SECRET_HEADER,
-)  # noqa: E402
-
-
-def _load_queue_service():
-    # Another suite may already have a top-level ``service`` module cached (the
-    # broker owns one too), so this helper loads the queue's own file by path.
-    spec = importlib.util.spec_from_file_location(
-        "padiem_mesh_queue_service_under_test", QUEUE / "service.py",
-    )
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-create_app = _load_queue_service().create_app
-
-SECRET = "queue-channel-secret-value-261029"
-SERVICE_SECRET = "queue-service-secret-value-261029"
-OWNERSHIP = [{"account_ref": "acct-1", "device_id": "device-1", "node_ref": "node-ABC",
-              "root_ref": "C:", "path_relative": "p.txt", "file_path": "C:/p.txt",
-              "command_exec": True}]
-
-
-class _Headers(dict):
-    def get(self, key, default=None):
-        return super().get(str(key).lower(), default)
-
-
-class _Request:
-    def __init__(self, state, wire, *, secret=SERVICE_SECRET):
-        self.app = SimpleNamespace(state=state)
-        body = b"{}" if wire is None else json.dumps(wire).encode("utf-8")
-        self.headers = _Headers({"content-type": "application/json",
-                                 "content-length": str(len(body))})
-        if secret is not None:
-            self.headers[QUEUE_SERVICE_SECRET_HEADER.lower()] = secret
-        self._body = body
-
-    async def body(self):
-        return self._body
-
-
-def _app(**kwargs):
-    connection = sqlite3.connect(":memory:", isolation_level=None)
-    connection.row_factory = sqlite3.Row
-    apply(connection)
-    kwargs.setdefault("service_secret", SERVICE_SECRET)
-    return create_app(connection=connection, channel_secret=SECRET,
-                      ownership_map=json.dumps(OWNERSHIP), mode="mesh", **kwargs)
-
-
-def _handler(app):
-    return next(route.endpoint for route in app.routes if route.path == INTERNAL_STORE_PATH)
-
-
-def _call(app, wire, **kwargs):
-    return asyncio.run(_handler(app)(_Request(app.state, wire, **kwargs)))
-
-
-def _body(response):
-    return json.loads(response.body.decode("utf-8"))
+from _queue_store_support import _Request, _app, _body, _call, _handler
+from app.pc_device_pairing_store import D1PcPairingStore
+from internal_store import INTERNAL_STORE_PATH, PAIRING_METHODS
 
 
 def test_an_undeclared_name_is_refused_before_anything_is_read():
@@ -226,6 +154,10 @@ def test_delete_account_pc_data_rpc_is_idempotent_and_preserves_shared_history(t
                 "root-" + suffix, "file.txt", "C:/file.txt", "consumed", later, now,
             ),
         )
+    for nonce in ("a" * 64, "b" * 64):
+        connection.execute("UPDATE oracle_mesh_dispatch SET nonce_sha256=?", (nonce,))
+    attempts = "SELECT user_id, nonce_sha256 FROM oracle_mesh_result_attempts"
+    assert set(map(tuple, connection.execute(attempts))) == {(owner, "a" * 64), (other, "a" * 64)}
     for actor in (owner, other):
         connection.execute(
             "INSERT INTO pc_helper_registration "
@@ -260,6 +192,7 @@ def test_delete_account_pc_data_rpc_is_idempotent_and_preserves_shared_history(t
             f"SELECT COUNT(*) AS n FROM {table} WHERE user_id = ?", (other,)
         ).fetchone()["n"] == 1
 
+    assert list(map(tuple, connection.execute(attempts))) == [(other, "a" * 64)]
     assert [row["actor_user_id"] for row in connection.execute(
         "SELECT actor_user_id FROM pc_helper_registration"
     )] == [other]

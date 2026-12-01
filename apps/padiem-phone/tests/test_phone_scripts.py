@@ -7,7 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from phone_mock import TaskError
-from phone_scripts import ScriptStore, MAX_SCRIPTS
+from phone_scripts import ScriptStore, MAX_FILE_BYTES
 
 
 class ScriptLibraryTests(unittest.TestCase):
@@ -65,19 +65,24 @@ class ScriptLibraryTests(unittest.TestCase):
             {}, [],
             {**self.payload, "title": "x"},
             {**self.payload, "questions": "x\nmalicious"},
-            {**self.payload, "notes": "x" * 401},
             {**self.payload, "goal": 123},
         ]:
             with self.subTest(payload=str(payload)[:35]), self.assertRaises(TaskError):
                 self.store.create(payload)
         self.assertEqual(len(self.store.list()), 3)
 
-    def test_hard_capacity_limit(self):
-        for n in range(MAX_SCRIPTS):
+    def test_the_owner_keeps_no_script_count_or_text_total(self):
+        # #9102: the loopback simulator belongs to its owner. Sixty scripts and
+        # a long field are kept; only the serialized store size still bounds it.
+        for n in range(60):
             self.store.create({**self.payload, "title": f"대본 {n}"})
+        long_notes = "n" * 5_000
+        saved = self.store.create({**self.payload, "notes": long_notes})
+        self.assertEqual(len(ScriptStore(self.file).custom), 61)
+        self.assertEqual(saved["notes"], long_notes)
         with self.assertRaises(TaskError) as err:
-            self.store.create(self.payload)
-        self.assertEqual(err.exception.status, 429)
+            self.store.create({**self.payload, "notes": "n" * (MAX_FILE_BYTES + 1)})
+        self.assertEqual(err.exception.status, 413)
 
     def test_corrupt_store_is_not_silently_reset(self):
         self.file.write_text('{"version": 1, "scripts": "wrong"}', encoding="utf-8")

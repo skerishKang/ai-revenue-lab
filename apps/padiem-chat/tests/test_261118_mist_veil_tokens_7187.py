@@ -54,9 +54,6 @@ CHANGED = {
         # 칸 바탕 var(--card-bg) 한 판 토큰이 되며 선언 자체가 사라졌다.
         ("border-color", "var(--line-veil-mist)"): 1,
     },
-    "shared-tooltip.css": {
-        ("border", "1px solid var(--line-veil-mist)"): 1,
-    },
 }
 
 LITERALS = ("rgba(255, 255, 255, .34)", "rgba(255,255,255,.34)")
@@ -88,7 +85,7 @@ def test_the_twelve_declarations_consume_the_right_role() -> None:
                     actual[(prop, normalized)] += 1
         assert actual == Counter(expected), sheet
         total += sum(actual.values())
-    assert total == 11  # 7811 C5: 죽은 hover 테두리 1건 삭제
+    assert total == 10  # Tooltip border now consumes its component-owned token.
 
 
 def test_swapping_the_tokens_back_returns_the_original_literal() -> None:

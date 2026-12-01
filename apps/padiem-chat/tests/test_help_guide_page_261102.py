@@ -6,8 +6,8 @@ Three things are pinned here, in this order of importance:
    quotes a sentence only if the same text appears in the code or the test that
    acts on it, so the page cannot teach a phrase that does nothing, and a future
    edit that invents one fails.
-2. **The page is a document, not a script.** No inline script, no network
-   dependency, the same design tokens as the Chat screen, and it is reachable
+2. **The page is a document.** Only one passive same-origin theme script,
+   no inline script or network API calls, and the same Chat design tokens.
    from the sidebar in both locales.
 3. **The phone floor holds.** Nothing past the viewport, 44px press targets,
    14px text at 1440 and 390, and pressing an example lands the words in the
@@ -196,8 +196,12 @@ def test_an_example_links_with_its_own_words():
         assert sentence == label, (sentence, label)
 
 
-def test_the_page_carries_no_script_no_network_and_no_shout():
-    assert "<script" not in HELP
+def test_the_page_carries_only_local_theme_script_no_network_and_no_shout():
+    assert re.findall(r'<script\s+src="([^"]+)"\s*></script>', HELP) == ["./legal-theme.js"]
+    assert "<script>" not in HELP
+    theme_script = sheets.repo_text("apps/padiem-chat/static/legal-theme.js")
+    for forbidden in ("fetch(", "XMLHttpRequest", "WebSocket", "sendBeacon(", "eval(", "Function("):
+        assert forbidden not in theme_script, forbidden
     # The guide lists the product MCP endpoint. Tutorial pages add only the
     # approved media origin for the versioned guest recordings.
     media_pages = "\n".join(sheets.tutorial_texts())

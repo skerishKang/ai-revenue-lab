@@ -46,7 +46,9 @@ def release_pinned(manifest) -> bool:
     nothing. ``helper_manifest`` already refuses most of this; the check is
     repeated here because this function is the last one before the bytes exist.
     """
-    if not isinstance(manifest, dict):
+    from .pc_helper_pair_release import paired_or_legacy
+
+    if not isinstance(manifest, dict) or not paired_or_legacy(manifest):
         return False
     url, sha, version = manifest.get("download_url"), manifest.get("sha256"), manifest.get("version")
     return (isinstance(url, str) and _RELEASE_URL.fullmatch(url) is not None
@@ -67,7 +69,21 @@ def install_script(manifest) -> str:
     if not release_pinned(manifest):
         raise ValueError("helper release is not pinned")
     from .pc_helper_registration import registration_command
+    from .pc_helper_paired_install import install_fragments
+    from .pc_helper_pair_release import has_pair
 
+    before, after, cleanup = install_fragments(manifest)
+    paired_check = (
+        "  if(-not(Test-Path (Join-Path $padiemRoot 'Padiem\\padiem-document-parser.exe')) -or "
+        "-not(Test-Path (Join-Path $padiemRoot 'Padiem\\pc-helper-manifest.json'))){return $false}\n"
+        "  if($record.parser_sha256 -cne '" + manifest["parser_sha256"]
+        + "' -or $record.release_manifest_sha256 -cne '" + manifest["release_manifest_sha256"]
+        + "'){return $false}\n"
+        + "  if((Get-FileHash -LiteralPath (Join-Path $padiemRoot 'Padiem\\padiem-document-parser.exe') -Algorithm SHA256).Hash.ToLowerInvariant() -cne '"
+        + manifest["parser_sha256"] + "'){return $false}\n"
+        + "  if((Get-FileHash -LiteralPath (Join-Path $padiemRoot 'Padiem\\pc-helper-manifest.json') -Algorithm SHA256).Hash.ToLowerInvariant() -cne '"
+        + manifest["release_manifest_sha256"] + "'){return $false}\n"
+    ) if has_pair(manifest) else ""
     sha = manifest["sha256"]
     return (
         "$ErrorActionPreference='Stop'\n"
@@ -82,22 +98,27 @@ def install_script(manifest) -> str:
         "  $record=$null\n"
         "  try{$record=ConvertFrom-Json ([IO.File]::ReadAllText($padiemStatus))}catch{return $false}\n"
         "  if(-not $record -or $record.status -ne 'installed'){return $false}\n"
-        "  return ((Get-FileHash -LiteralPath $padiemExe -Algorithm SHA256).Hash.ToLowerInvariant() -eq '" + sha + "')\n"
+        + paired_check
+        + "  return ((Get-FileHash -LiteralPath $padiemExe -Algorithm SHA256).Hash.ToLowerInvariant() -eq '" + sha + "')\n"
         "}\n"
         "try{\n"
         "  if(Test-PadiemInstalledRelease){Write-Output 'PADIEM_HELPER_INSTALL:skipped:already_installed';return}\n"
         + INSTALL_BLOCK + "\n"
         "  $PadiemUserHelperUrl='" + manifest["download_url"] + "'\n"
         "  $PadiemUserHelperSha256='" + sha + "'\n"
+        + before + "\n"
         "  $padiemOk=Install-PadiemUserHelper -Url $PadiemUserHelperUrl -Sha256 $PadiemUserHelperSha256 "
         "-DeviceId (Get-PadiemHelperDeviceId -Tag '')\n"
         "  if(-not $padiemOk){Write-Output 'PADIEM_HELPER_INSTALL:failed:provision_failed';return}\n"
-        "  if(-not (Test-PadiemInstalledRelease)){Write-Output 'PADIEM_HELPER_INSTALL:failed:digest_unverified';return}\n"
+        + after + "\n"
+        + "  if(-not (Test-PadiemInstalledRelease)){Write-Output 'PADIEM_HELPER_INSTALL:failed:digest_unverified';return}\n"
         "  $maint=@(" + registration_command() + ")\n"
         "  if(-not($maint -contains 'PADIEM_HELPER_REFRESH:updated:registered' -or "
         "$maint -contains 'PADIEM_HELPER_REFRESH:skipped:already_current')){throw 'maintenance registration failed'}\n"
-        "  Write-Output 'PADIEM_HELPER_INSTALL:installed:provisioned'\n"
+        + ("  $pairInstalledCommitted=$true\n" if cleanup else "")
+        + "  Write-Output 'PADIEM_HELPER_INSTALL:installed:provisioned'\n"
         "}catch{Write-Output 'PADIEM_HELPER_INSTALL:failed:install_failed'}\n"
+        + ("finally{\n" + cleanup + "}\n" if cleanup else "")
     )
 
 

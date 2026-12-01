@@ -46,7 +46,7 @@ def setup_worker():
         GOOGLE_OAUTH_STATE=base._Namespace(stub),
         PADIEM_GOOGLE_STATE_RPC_INGRESS_SECRET=SECRET,
     )
-    return module.Default(env=env), durable, stub, env, storage
+    return module.Default(None, env=env), durable, stub, env, storage
 
 def signed(version=2, service_id=ID):
     at = int(time.time())

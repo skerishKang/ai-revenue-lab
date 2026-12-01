@@ -119,7 +119,7 @@ html[data-theme="padiem-glass"] #meetingNavButton[aria-current="page"] {
      meeting workspace reads as its own page. */
   html[data-theme="padiem-glass"] body .app-shell[data-state="meeting"] .glass-shell-portrait,
   html[data-theme="padiem-glass"] body .app-shell[data-state="meeting"] .glass-shell-frag {
-    opacity: 0 !important;
+    opacity: 0;
   }
   html[data-theme="padiem-glass"] body .app-shell[data-state="meeting"] .meeting-view {
     background: #f2f5f7;

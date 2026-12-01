@@ -26,7 +26,9 @@ PC_FILES_LIST_PAGE_SIZE = 50
 #: this is answered with its first range and paged through read_file_chunk
 #: (#5882 A). Raising or removing it needs a new connector version, because an
 #: installed executor refuses a bound above its envelope.
-PC_FILES_READ_MAX_BYTES = 20_000_000
+from padiem_ai_core.pc_tool_limits import READ_MAX_BYTES_MEMBER as _READ_MAX_BYTES_MEMBER
+
+PC_FILES_READ_MAX_BYTES = _READ_MAX_BYTES_MEMBER
 PC_FILES_ERROR_PREFIX = "PADIEM_PC_FILE_ERROR:"
 #: Stable per-call reference suffix the Engine uses for read_file. The poll
 #: route reads it from the dispatch row (never from a caller) to decide the
@@ -146,6 +148,32 @@ def _pc_files_pick_root(
         if text is None:
             return None
         text = text.strip().replace("\\", "/")
+    # A pasted drive path is allowed only through an approved server-side root.
+    # Check each component without normalizing away traversal or ADS syntax.
+    if text.startswith("/") or re.match(r"^[A-Za-z]:/", text):
+        if re.match(r"^[A-Za-z]:/", text) is None:
+            return None  # UNC, device or root-relative path
+        segments = text[3:].split("/")
+        if any(segment in (".", "..") or ":" in segment for segment in segments if segment):
+            return None
+        if any(not segment for segment in segments[:-1]):  # tier-limit-keep: 1 security: reject empty Windows path components
+            return None
+        canonical = text.rstrip("/")
+        best: tuple[int, str, str] | None = None
+        for approved in roots:
+            base = approved["path"].replace("\\", "/").rstrip("/")
+            if re.match(r"^[A-Za-z]:(?:/|$)", base) is None:
+                continue
+            if canonical.casefold() == base.casefold():
+                suffix = ""
+            elif canonical.casefold().startswith(base.casefold() + "/"):
+                suffix = canonical[len(base) + 1:]
+            else:
+                continue
+            relative = _pc_files_relative_path(suffix or ".")
+            if relative is not None and (best is None or len(base) > best[0]):  # tier-limit-keep: 1 security: deepest granted path wins
+                best = (len(base), approved["path"], relative)
+        return None if best is None else (best[1], best[2])
     drive = _drive_reference(text)
     if drive is not None and any(
         str(root["path"]).replace("\\", "/").rstrip("/").upper() == drive
@@ -217,10 +245,6 @@ def _pc_files_claim_op(op: Any, search_mode: Any) -> str | None:
     checked against ``search_name`` or ``search_content`` rather than the one
     wire-level word both tools share.
     """
-    if op == "read_chunk":
-        # A range read is the same read authority as read_file; the file is
-        # never sent whole, and the claim's `read` already covers it.
-        return "read"
     if op != "search":
         return op if op in _PC_FILES_OPS else None
     mode = pc_search_mode(search_mode)

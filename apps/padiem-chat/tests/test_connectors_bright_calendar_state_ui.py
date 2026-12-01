@@ -221,7 +221,8 @@ def test_locale_state_copy_is_complete_and_oauth_preserving_in_ko_and_en() -> No
     assert "Google 계정 연결됨" == table["ko"]["connectors-calendar-oauth-connected"]
     assert "Google account connected" == table["en"]["connectors-calendar-oauth-connected"]
     # …and the READ axis has its own pending/active copy.
-    assert "켜야 해요" in table["ko"]["connectors-calendar-read-pending"]
+    assert table["ko"]["connectors-calendar-read-pending"] == "일정을 보려면 읽기 허락이 필요해요."
+    assert table["ko"]["connectors-activate-calendar-read"] == "허락하기"
     assert "needs activation" in table["en"]["connectors-calendar-read-pending"]
     assert table["ko"]["connectors-calendar-read-active"] == "Calendar 읽기 켜짐"
     # Failure copy keeps the OAuth connection explicitly intact.

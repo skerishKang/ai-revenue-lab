@@ -229,6 +229,26 @@ def mesh_presence_online(row: Any, *, device_id: str, now: datetime) -> bool:
     return 0 <= (_aware(now, "now") - observed).total_seconds() <= MESH_PRESENCE_MAX_AGE_SECONDS
 
 
+def mesh_presence_connected(row: Any, *, device_id: str, now: datetime) -> bool:
+    """Display judgment: the newest beat says connected, whichever source recorded it.
+
+    The receipt is written with source ``broker`` once a Broker credential generation is
+    resolved for the account. :func:`mesh_presence_online` accepts only the Mesh-only source, so
+    such a PC read as offline even while its beat was fresh and connected. This judgment answers
+    only "is the PC shown as online": it uses the same freshness window and the same device check,
+    and it grants nothing. Execution readiness may reuse this connectivity check; authorization remains separate.
+    """
+    if not is_pc_device_id(device_id) or not isinstance(row, Mapping):
+        return False
+    if row.get("source") not in ("mesh", "broker"):
+        return False
+    observed = _parse_iso(row.get("received_at", row.get("observed_at")))
+    if (row.get("device_id") != device_id or row.get("connected") is not True
+            or observed is None):
+        return False
+    return 0 <= (_aware(now, "now") - observed).total_seconds() <= MESH_PRESENCE_MAX_AGE_SECONDS
+
+
 def mesh_directory_local_access_projection(directory: Any) -> dict[str, Any] | None:
     """Reuse the owner-verified directory for the read-only connection panel.
 

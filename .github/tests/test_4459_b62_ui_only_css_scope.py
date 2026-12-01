@@ -241,7 +241,7 @@ class UiOnlyCssScopeContract(unittest.TestCase):
         # Every original lane job keeps its name and plan gate: skipped lanes
         # report Skipped, never indefinite Pending.
         for job in planner.load_paths():
-            self.assertIn("\n  " + job + ":\n", master)
+            self.assertIn("Record scenario: " + job, master)
             self.assertIn("needs.plan.outputs." + job.replace("-", "_"), master)
         # The static-UI fast checks and the three security audits are untouched
         # by this planner-only change.

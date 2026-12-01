@@ -6,6 +6,9 @@ import os
 from dataclasses import dataclass, field
 from typing import Any
 
+from padiem_ai_core.tier_limits import MEMBER_LIMITS
+from .model_request_tier import current_model_limits
+
 from .binary_documents import (
     BinaryDocumentValidationError,
     parse_binary_document_item,
@@ -17,7 +20,7 @@ from .documents import DocumentAttachment, DocumentValidationError, parse_docume
 # request limit and the provider limit are the real ceilings. The symbol is
 # retained for import compatibility and is no longer enforced.
 MAX_IMAGE_BYTES = 1024 * 1024 * 1024
-MAX_IMAGE_NAME_CHARS = 120
+MAX_IMAGE_NAME_CHARS = MEMBER_LIMITS.image_name_chars
 ALLOWED_IMAGE_MEDIA_TYPES = frozenset({"image/jpeg", "image/png", "image/webp"})
 
 
@@ -27,13 +30,13 @@ class AttachmentValidationError(ValueError):
 
 # #261102 다중 첨부: 한 메시지가 운반하는 첨부 항목 개수. 기본 5, 상한 10.
 # 1로 두면 기존 단일 첨부 계약과 정확히 같게 동작한다(같은 안내 문구 포함).
-DEFAULT_MAX_ATTACHMENTS_PER_MESSAGE = 5
-MAX_ATTACHMENTS_PER_MESSAGE_CEILING = 10
+DEFAULT_MAX_ATTACHMENTS_PER_MESSAGE = MEMBER_LIMITS.attachment_count
+MAX_ATTACHMENTS_PER_MESSAGE_CEILING = MEMBER_LIMITS.attachment_count_ceiling
 MAX_ATTACHMENTS_PER_MESSAGE_ENV = "PADIEM_CHAT_MAX_ATTACHMENTS_PER_MESSAGE"
 SINGLE_ATTACHMENT_LIMIT_MESSAGE = "현재는 파일을 한 번에 하나만 첨부할 수 있습니다."
 
 
-def max_attachments_per_message() -> int:
+def max_attachments_per_message() -> int | None:
     """The configured per-message attachment count, clamped to [1, 10].
 
     The environment is read at parse time so tests and deployments can change
@@ -42,14 +45,17 @@ def max_attachments_per_message() -> int:
     never refused, so a misconfiguration cannot disable attachments entirely.
     """
 
+    limits = current_model_limits.get()
+    if limits.attachment_count is None:
+        return None
     raw = os.environ.get(MAX_ATTACHMENTS_PER_MESSAGE_ENV)
     if raw is None or not str(raw).strip():
-        return DEFAULT_MAX_ATTACHMENTS_PER_MESSAGE
+        return limits.attachment_count
     try:
         value = int(str(raw).strip())
     except ValueError:
-        return DEFAULT_MAX_ATTACHMENTS_PER_MESSAGE
-    return max(1, min(MAX_ATTACHMENTS_PER_MESSAGE_CEILING, value))
+        return limits.attachment_count
+    return max(1, min(limits.attachment_count_ceiling, value))
 
 
 def _attachment_items(raw: Any) -> list[dict[str, Any]]:
@@ -68,7 +74,7 @@ def _attachment_items(raw: Any) -> list[dict[str, Any]]:
     if len(raw) == 0:
         return []
     limit = max_attachments_per_message()
-    if len(raw) > limit:
+    if limit is not None and len(raw) > limit:
         if limit == 1:
             raise AttachmentValidationError(SINGLE_ATTACHMENT_LIMIT_MESSAGE)
         raise AttachmentValidationError(
@@ -96,9 +102,7 @@ def _safe_name(value: Any) -> str:
     cleaned = "".join(ch for ch in value.strip() if ch >= " " and ch != "\x7f")
     if not cleaned:
         raise AttachmentValidationError("사진 파일 이름이 필요합니다.")
-    if len(cleaned) > MAX_IMAGE_NAME_CHARS:
-        cleaned = cleaned[:MAX_IMAGE_NAME_CHARS]
-    return cleaned
+    return cleaned[:current_model_limits.get().image_name_chars]
 
 
 @dataclass(frozen=True, slots=True)

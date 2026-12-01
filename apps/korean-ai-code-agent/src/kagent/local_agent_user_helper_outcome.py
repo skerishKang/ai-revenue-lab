@@ -6,12 +6,25 @@ import base64
 import re
 from dataclasses import replace
 
+from .local_agent_mesh_user_heartbeat import strip_helper_reply_progress
+from .local_agent_shell_streams import combine_process_streams
 from .local_agent_user_helper_guards import USER_SESSION_UNAVAILABLE
+
+
+def _helper_stream_bytes(encoded) -> bytes:
+    if not isinstance(encoded, str):
+        return b""
+    try:
+        return base64.b64decode(encoded, validate=True)
+    except ValueError:
+        return b""
 
 
 def parse_user_helper_outcome(raw: bytes) -> OracleMeshExecutionOutcome:
     from .local_agent_oracle_mesh_executor import OracleMeshExecutionOutcome
     import json as _json
+    if isinstance(raw, (bytes, bytearray)):
+        raw = strip_helper_reply_progress(raw)
     text = raw.decode("utf-8", errors="replace").strip() if isinstance(raw, (bytes, bytearray)) else str(raw).strip()
     if not text:
         return OracleMeshExecutionOutcome(termination="no_reply", exit_code=None, body=b"")
@@ -31,19 +44,9 @@ def parse_user_helper_outcome(raw: bytes) -> OracleMeshExecutionOutcome:
         # or the SYSTEM client went away. That is a stop, not a silent reply.
         return OracleMeshExecutionOutcome(termination="cancelled", exit_code=None, body=b"")
     if status == "ok":
-        stdout = obj.get("stdout_b64")
-        try:
-            body = __import__("base64").b64decode(stdout) if isinstance(stdout,str) else b""
-        except Exception:
-            body = b""
-        if not body:
-            # #7105: a failing stage-2 command often writes only to stderr.
-            # An empty body with a non-zero code would read as "no answer".
-            stderr = obj.get("stderr_b64")
-            try:
-                body = __import__("base64").b64decode(stderr) if isinstance(stderr, str) else b""
-            except Exception:
-                body = b""
+        body = combine_process_streams(
+            _helper_stream_bytes(obj.get("stdout_b64")), _helper_stream_bytes(obj.get("stderr_b64")),
+        )
         code = obj.get("exit_code")
         if isinstance(code, bool) or not isinstance(code, int): code = 0
         return OracleMeshExecutionOutcome(termination="exited", exit_code=code, body=body)
@@ -66,8 +69,10 @@ def parse_session_helper_outcome(raw: bytes, material: dict, scope: str | None, 
     Ordinary command parsing keeps its permissive legacy behavior. Sessions
     require a v1 reply before any text enters recovery storage or submission.
     """
+    from .local_agent_oracle_mesh_executor import OracleMeshExecutionOutcome
     from .local_agent_session_request import session_transport_failure
     refused = session_refused(session_transport_failure(material))
+    raw = strip_helper_reply_progress(raw)
     if raw.strip().startswith(b"user_session_unavailable:"):
         return session_refused("user_session_unavailable")
     try:
@@ -92,7 +97,7 @@ def parse_session_helper_outcome(raw: bytes, material: dict, scope: str | None, 
             return refused
         if type(frame.get("exit_code")) is not int or frame["exit_code"] != (0 if header["ok"] else 1):
             return refused
-        outcome = parse_user_helper_outcome(raw)
+        outcome = OracleMeshExecutionOutcome(termination="exited", exit_code=frame["exit_code"], body=body)
         if scope is not None:
             return scoped_status_outcome(outcome, scope)
         expected = operation.get("session") if operation["op"] != "start" else request_id[4:]

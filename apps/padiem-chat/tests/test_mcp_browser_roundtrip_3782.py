@@ -57,13 +57,15 @@ class PC:
         assert p['mode'] == 'result'
         return _Response({'ok':True, 'dispatch':{**row, 'state':'done', 'exit_code':0, 'termination':'exited',
                            'output':json.dumps({'ok':True, 'result':result})}})
-payload = json.loads(sys.stdin.buffer.read())
+envelope = json.loads(sys.stdin.buffer.read())
+payload = envelope["payload"]
 pc, model = PC(), _ScriptedModel([])
+pc.rows = envelope["rows"]
 service = _service(model, pc)
 with contextlib.redirect_stdout(io.StringIO()), patch.object(asyncio, 'sleep', _instant_sleep):
     result = asyncio.run(service.orchestrate_payload(payload))
 assert not model.prompts, 'External browser calls must not invent user speech through a model'
-print(json.dumps({'status':result.status_code, 'body':result.body, 'ops':pc.ops}, ensure_ascii=False))
+print(json.dumps({'status':result.status_code, 'body':result.body, 'ops':pc.ops, 'rows':pc.rows}, ensure_ascii=False))
 '''
 
 

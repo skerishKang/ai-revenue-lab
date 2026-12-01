@@ -9,11 +9,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from .history_append_reason import APPEND_REASON_ALREADY_COMPLETED, APPEND_REASON_SAME_MESSAGE, APPEND_REASON_SUMMARY_GUARD, APPEND_REASON_SUMMARY_SAME, refused as _refused, stored as _stored
-from .history_constants import MAX_HISTORY_MESSAGE_CHARS
+from .history_append_reason import APPEND_REASON_SAME_MESSAGE, APPEND_REASON_SUMMARY_GUARD, APPEND_REASON_SUMMARY_SAME, refused as _refused, stored as _stored
+from .history_constants import CONNECTOR_RUN_TITLE_PREFIX, MAX_HISTORY_MESSAGE_CHARS
 from .history_errors import HistoryError, HistoryForbidden
 from .history_ids import _message_id
-from .history_rows import _batch_returned_row
+from .history_rows import _batch_returned_row, _changed_rows
 from .history_text import _bounded_text, _now_iso
 from .history_run_summary import MAX_RUN_RESULT_SUMMARY_CHARS, _merge_run_result_summaries
 from .history_store_core import StoreCore
@@ -123,7 +123,7 @@ class RunEventStore(StoreCore):
                 "(SELECT COALESCE(MAX(sequence_number), -1) + 1 FROM messages WHERE conversation_id = c.id), "
                 "'assistant', ?, ? FROM conversations c "
                 "JOIN claw_run_history r ON r.id = ? "
-                "WHERE c.id = ? AND c.user_id = ? AND c.deleted_at IS NULL"
+                "WHERE c.id = ? AND c.user_id = ? AND c.deleted_at IS NULL RETURNING id"
             ).bind(message_id, body, now, str(owned.get("id")),
                    conversation_id, user_id),
             # The aggregate only moves when the command's own message actually
@@ -141,8 +141,8 @@ class RunEventStore(StoreCore):
                    message_id, conversation_id),
         ]
         results = await self.db.batch(statements)
-        if _batch_returned_row(results, 1) is None:
-            return _refused(APPEND_REASON_ALREADY_COMPLETED)
+        if _batch_returned_row(results, 0) is None:
+            return _refused(APPEND_REASON_SUMMARY_GUARD)
         await self._run(
             "UPDATE conversations SET updated_at=? WHERE id=? AND user_id=?",
             now, conversation_id, user_id,
@@ -236,6 +236,52 @@ class RunEventStore(StoreCore):
         )
         return True
 
+    async def seal_connector_run(
+        self, *, user_id: str, run_id: str, summary: str, status: str,
+    ) -> bool:
+        """Close a connector run at the moment its PC command is known to have ended.
+
+        A command result alone never seals a multi-command run: the lane that
+        owns the run seals it with its answer. A connector run has no such lane
+        once its call has returned a job id, so nothing closed it and it read as
+        ``running`` for good. This closes exactly those runs — the ones the
+        connector gateway staged — and nothing else; another lane's run answers
+        ``False`` untouched.
+
+        ``completed`` and ``failed`` go through :meth:`seal_run_terminal`, so
+        its guards still decide: a run with a command still open, or with a
+        failed command, is never closed as completed. ``cancelled`` records an
+        owner's own stop. A run that is already closed keeps what it has, so
+        this may be called every time an ended job is read.
+        """
+
+        if status not in ("completed", "failed", "cancelled"):
+            raise HistoryError("connector run status must be completed, failed or cancelled")
+        if not isinstance(user_id, str) or not user_id:
+            raise HistoryError("user_id is required")
+        if not isinstance(run_id, str) or not run_id:
+            raise HistoryError("run_id is required")
+        row = await self._first(
+            "SELECT title, status FROM claw_run_history WHERE run_id=? AND user_id=?",
+            run_id, user_id,
+        )
+        if row is None or not str(row.get("title") or "").startswith(CONNECTOR_RUN_TITLE_PREFIX):
+            return False
+        if row.get("status") not in ("pending", "running"):
+            # Already closed. Reading an ended job again must not restamp the run
+            # or move its conversation up the list.
+            return False
+        if status == "cancelled":
+            written = await self._run(
+                "UPDATE claw_run_history SET status=?, updated_at=? "
+                "WHERE run_id=? AND user_id=? AND status IN ('pending', 'running')",
+                status, _now_iso(), run_id, user_id,
+            )
+            return _changed_rows(written) > 0
+        return await self.seal_run_terminal(
+            user_id=user_id, run_id=run_id, summary=summary, status=status,
+        )
+
     async def append_local_task_result(
         self,
         *,
@@ -293,8 +339,14 @@ class RunEventStore(StoreCore):
                 command_id=command_scope, summary=summary, content=content,
                 status=status, preserve_edges=preserve_edges,
             )
-        body = _bounded_text(content, "local_task_result", preserve_edges=preserve_edges)
-        if len(body) > MAX_HISTORY_MESSAGE_CHARS:
+        # #9098: the same verified-grade message bound #9272 uses elsewhere.
+        # A member keeps the bounded preview; a verified admin row is None and
+        # the original local-task-result text is stored in full.
+        message_chars = await self._history_message_limit(user_id)
+        body = _bounded_text(
+            content, "local_task_result", max_chars=message_chars, preserve_edges=preserve_edges,
+        )
+        if message_chars is not None and len(body) > message_chars:
             raise HistoryError("local_task_result is not bounded")
         owned = await self._first(
             "SELECT id, conversation_id, result_summary FROM claw_run_history WHERE run_id=? AND user_id=?",
@@ -337,7 +389,7 @@ class RunEventStore(StoreCore):
                 "'assistant', ?, ? FROM conversations c "
                 "JOIN claw_run_history r ON r.id = ? "
                 "WHERE c.id = ? AND c.user_id = ? AND c.deleted_at IS NULL "
-                "AND (r.result_summary IS NULL OR r.result_summary = ?)"
+                "AND (r.result_summary IS NULL OR r.result_summary = ?) RETURNING id"
             ).bind(message_id, body, now, str(owned.get("id")), conversation_id, user_id, bounded_summary),
         ]
         results = await self.db.batch(statements)
@@ -391,7 +443,7 @@ class RunEventStore(StoreCore):
                 raise HistoryError(
                     "claw run step already carries a different result"
                 )
-            return False
+            return _refused(APPEND_REASON_SAME_MESSAGE)
         now = _now_iso()
         statements = [
             self.db.prepare(
@@ -399,7 +451,7 @@ class RunEventStore(StoreCore):
                 "SELECT ?, c.id, "
                 "(SELECT COALESCE(MAX(sequence_number), -1) + 1 FROM messages WHERE conversation_id = c.id), "
                 "'assistant', ?, ? FROM conversations c "
-                "WHERE c.id = ? AND c.user_id = ? AND c.deleted_at IS NULL"
+                "WHERE c.id = ? AND c.user_id = ? AND c.deleted_at IS NULL RETURNING id"
             ).bind(message_id, body, now, conversation_id, user_id),
             self.db.prepare(
                 "UPDATE claw_run_history SET updated_at=? "
@@ -409,12 +461,12 @@ class RunEventStore(StoreCore):
         results = await self.db.batch(statements)
         appended = _batch_returned_row(results, 0) is not None
         if not appended:
-            return False
+            return _refused(APPEND_REASON_SUMMARY_GUARD)
         await self._run(
             "UPDATE conversations SET updated_at=? WHERE id=? AND user_id=?",
             now, conversation_id, user_id,
         )
-        return True
+        return _stored()
 
     async def record_local_task_correlation(
         self,
