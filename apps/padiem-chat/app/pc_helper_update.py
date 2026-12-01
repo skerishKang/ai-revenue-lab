@@ -118,13 +118,26 @@ function Replace-WithoutBackup($source,$target) {
     if (Test-Path -LiteralPath $source) { Remove-Item -LiteralPath $source -Force }
 }
 function Test-LockedLeftover($path) {
-    # #8772: a leftover staging file counts as ours only while it carries the locked ACL of this state folder.
-    try { Assert-Locked $path -Private; return $true } catch { return $false }
+    # #8772: a leftover staging file is removed only when (1) its folder passes Assert-Locked, (2) its owner is
+    # SYSTEM or Administrators, and (3) no ordinary user has a write, modify or full-control Allow on it.
+    # The file itself does not have to be protected.
+    try {
+        Assert-Locked (Split-Path -Parent $path)
+        $acl = Get-Acl -LiteralPath $path
+        if ($script:Trusted -notcontains (Get-OwnerSid $acl)) { return $false }
+        foreach ($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])) {
+            if ($rule.AccessControlType -ne 'Allow') { continue }
+            if ($script:Trusted -contains $rule.IdentityReference.Value) { continue }
+            # write data, append, write EA, write attributes, delete, WRITE_DAC, WRITE_OWNER, GENERIC_ALL, GENERIC_WRITE
+            if ([int64]$rule.FileSystemRights -band 0x500D0116) { return $false }
+        }
+        return $true
+    } catch { return $false }
 }
 function Write-AtomicJson($path,$value) {
     $tmp = "$path.new"
     if (Test-Path -LiteralPath $tmp) {
-        # #8772: a failed earlier write leaves its staging file and blocks every later write. Clear it only when locked.
+        # #8772: a failed earlier write leaves its staging file and blocks every later write. Clear it only when Test-LockedLeftover allows.
         if (-not (Test-LockedLeftover $tmp)) { throw 'unexpected_staging_file' }
         Remove-Item -LiteralPath $tmp -Force
     }

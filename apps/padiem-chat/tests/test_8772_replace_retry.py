@@ -1,9 +1,10 @@
 """#8772 — 교체 재시도와 잠긴 잔여 .new 정리를 실제 PowerShell에서 확인한다.
 
 Move-Atomic은 잠깐 잠긴 대상을 400 ms 간격 5회(대기 최대 1.6 s) 안에서 다시 시도하고,
-한도를 넘기면 옛 동작대로 실패한다. Write-AtomicJson은 잠긴 ACL이 걸린 잔여 .new만
-지우고, 잠기지 않은 잔여 파일은 계속 거절한다. 잠긴 잔여 파일은 소유자를
-Administrators로 두어야 하므로 관리자 셸에서만 실행된다(아니면 건너뛴다).
+한도를 넘기면 옛 동작대로 실패한다. Write-AtomicJson은 남은 "<path>.new"를 세 조건이 모두
+맞을 때만 지운다: (1) .new가 든 폴더가 Assert-Locked를 통과하고, (2) .new의 소유자가
+SYSTEM 또는 Administrators이며, (3) 일반 사용자에게 쓰기·수정·전체 권한 Allow가 없을 때.
+소유자를 SYSTEM으로 두려면 관리자 셸과 권한 켜기가 필요하다(아니면 건너뛴다).
 임시 폴더에서만 실행하며 등록·스케줄러는 건드리지 않는다.
 """
 from __future__ import annotations
@@ -22,13 +23,111 @@ pytestmark = pytest.mark.skipif(
     sys.platform != "win32" or not _SHELL,
     reason="Windows ACL and Move-Item semantics require Windows PowerShell")
 
-# 템플릿의 잠긴 상태와 같은 모양: 소유자 Administrators, SYSTEM·Administrators만 접근.
-_LOCKED_SDDL = "O:BAG:SYD:P(A;;FA;;;SY)(A;;FA;;;BA)"
-_SKIP_NOT_ELEVATED = "needs an elevated shell to own the staging file as Administrators"
+_SKIP = "needs an elevated shell with SeRestore and SeTakeOwnership to own a file as SYSTEM"
+
+# 테스트 전용: 현재 토큰에서 권한을 켠다(소유자를 SYSTEM으로 두려면 SeRestorePrivilege가 필요하다).
+_PRIVILEGE_CS = """using System;
+using System.Runtime.InteropServices;
+
+public static class PadiemPriv
+{
+    [StructLayout(LayoutKind.Sequential)]
+    struct TokenPrivileges
+    {
+        public uint Count;
+        public uint LowPart;
+        public int HighPart;
+        public uint Attributes;
+    }
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern bool LookupPrivilegeValue(string system, string name, out long luid);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    static extern bool AdjustTokenPrivileges(IntPtr token, bool disableAll, ref TokenPrivileges state,
+        int length, IntPtr previous, IntPtr returnLength);
+
+    public static bool Enable(string name)
+    {
+        IntPtr token;
+        long luid;
+        if (!OpenProcessToken(System.Diagnostics.Process.GetCurrentProcess().Handle, 0x28, out token)) return false;
+        if (!LookupPrivilegeValue(null, name, out luid)) return false;
+        TokenPrivileges state = new TokenPrivileges();
+        state.Count = 1;
+        state.LowPart = (uint)(luid & 0xFFFFFFFF);
+        state.HighPart = (int)(luid >> 32);
+        state.Attributes = 0x2;
+        bool ok = AdjustTokenPrivileges(token, false, ref state, 0, IntPtr.Zero, IntPtr.Zero);
+        return ok && Marshal.GetLastWin32Error() == 0;
+    }
+}
+"""
+
+_OWNER = {
+    "SYSTEM": "[Security.Principal.SecurityIdentifier]'S-1-5-18'",
+    "Administrators": "[Security.Principal.SecurityIdentifier]'S-1-5-32-544'",
+    "USER": "$me",
+}
+
+# base: 잠긴 상위 폴더(소유자 Administrators, SYSTEM·Administrators 전체, 사용자 읽기). state: 시험 대상 폴더.
+#  locked: state도 잠근다(소유자 Administrators) / locked_user_owner: state를 잠그되 소유자는 일반 사용자
+#  open: state는 base에서 상속만 받아 잠기지 않는다(상위는 잠겨 있으므로 쓰기 권한 검사에는 걸리지 않는다)
+_SCENARIO = """$ErrorActionPreference = 'Stop'
+$script:Root = __BASE__
+__LOCK_FUNCS__
+$admin = (New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if (-not $admin) { 'setup-skipped'; exit 0 }
+Add-Type -LiteralPath __CS__
+if (-not [PadiemPriv]::Enable('SeRestorePrivilege')) { 'setup-skipped'; exit 0 }
+if (-not [PadiemPriv]::Enable('SeTakeOwnershipPrivilege')) { 'setup-skipped'; exit 0 }
+$me = [Security.Principal.WindowsIdentity]::GetCurrent().User
+$oi = 'ContainerInherit,ObjectInherit'
+$base = __BASE__
+$folder = __FOLDER__
+$leftover = __LEFTOVER__
+$target = __TARGET__
+function Set-LockedDir($dir, $owner) {
+    $sec = New-Object Security.AccessControl.DirectorySecurity
+    $sec.SetOwner($owner)
+    $sec.SetAccessRuleProtection($true, $false)
+    $sec.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule([Security.Principal.SecurityIdentifier]'S-1-5-18', 'FullControl', $oi, 'None', 'Allow')))
+    $sec.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule([Security.Principal.SecurityIdentifier]'S-1-5-32-544', 'FullControl', $oi, 'None', 'Allow')))
+    $sec.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($me, 'ReadAndExecute', $oi, 'None', 'Allow')))
+    Set-Acl -LiteralPath $dir -AclObject $sec
+}
+$admins = [Security.Principal.SecurityIdentifier]'S-1-5-32-544'
+Set-LockedDir $base $admins
+New-Item -ItemType Directory -Path $folder | Out-Null
+if (__MODE__ -eq 'locked') { Set-LockedDir $folder $admins }
+if (__MODE__ -eq 'locked_user_owner') { Set-LockedDir $folder $me }
+[IO.File]::WriteAllText($target, '{"old":1}')
+[IO.File]::WriteAllText($leftover, 'stale')
+$lacl = Get-Acl -LiteralPath $leftover
+$lacl.SetOwner(__OWNER__)
+__ADD_WRITE__
+Set-Acl -LiteralPath $leftover -AclObject $lacl
+try {
+    "locked=$(Test-LockedLeftover $leftover)"
+    Write-AtomicJson $target @{ ok = 1 }
+    'written'
+} catch {
+    "refused:$($_.Exception.Message)"
+} finally {
+    foreach ($p in @($folder, $base)) {
+        $c = Get-Acl -LiteralPath $p
+        $c.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($me, 'FullControl', $oi, 'None', 'Allow')))
+        Set-Acl -LiteralPath $p -AclObject $c
+    }
+}
+"""
 
 
 def _lock_functions() -> str:
-    # $script:Trusted부터 Get-LogToken 전까지: Assert-Locked, Move-Atomic, Write-AtomicJson을 포함한다.
+    # $script:Trusted부터 Get-LogToken 전까지: Assert-Locked, Move-Atomic, Test-LockedLeftover, Write-AtomicJson을 포함한다.
     start = _UPDATE_SCRIPT.index("$script:Trusted = ")
     end = _UPDATE_SCRIPT.index("function Get-LogToken")
     return _UPDATE_SCRIPT[start:end]
@@ -41,7 +140,7 @@ def _q(path) -> str:
 def _run(script: str):
     return subprocess.run([_SHELL, "-NoProfile", "-NonInteractive", "-Command", script],
                           capture_output=True, text=True, encoding="utf-8",
-                          errors="replace", timeout=120)
+                          errors="replace", timeout=180)
 
 
 def _prelude(root) -> str:
@@ -111,49 +210,48 @@ try {{
     assert not (tmp_path / "update.ps1.stage").exists()
 
 
-def test_locked_leftover_is_cleared_then_write_proceeds(tmp_path):
-    target = tmp_path / "helper-status.json"
-    target.write_text('{"old":1}', encoding="utf-8")
-    leftover = tmp_path / "helper-status.json.new"
-    leftover.write_text("stale", encoding="utf-8")
-    script = _prelude(tmp_path) + f"""
-try {{ Set-UpdateAcl {_q(leftover)} '{_LOCKED_SDDL}' }} catch {{ 'setup-skipped'; exit 0 }}
-"locked=$(Test-LockedLeftover {_q(leftover)})"
-Write-AtomicJson {_q(target)} @{{ ok = 1 }}
-'written'
-"""
+_CONDITION_CASES = [
+    pytest.param("locked", "SYSTEM", False, "written", id="com2-shape-system-owner"),
+    pytest.param("locked", "Administrators", False, "written", id="administrators-owner"),
+    pytest.param("locked", "SYSTEM", True, "refused", id="user-modify-ace"),
+    pytest.param("locked", "USER", False, "refused", id="owner-is-ordinary-user"),
+    pytest.param("locked_user_owner", "SYSTEM", False, "refused", id="folder-owner-is-ordinary-user"),
+    pytest.param("open", "SYSTEM", False, "refused", id="folder-not-locked"),
+]
+
+
+@pytest.mark.parametrize("mode,owner,user_write,expect", _CONDITION_CASES)
+def test_leftover_is_cleared_only_when_all_three_conditions_hold(tmp_path, mode, owner, user_write, expect):
+    cs = tmp_path / "PadiemPriv.cs"
+    cs.write_text(_PRIVILEGE_CS, encoding="utf-8")
+    base = tmp_path / "base"
+    base.mkdir()
+    folder = base / "state"
+    target = folder / "helper-status.json"
+    leftover = folder / "helper-status.json.new"
+    add_write = ("$lacl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule("
+                 "$me, 'Modify', 'Allow')))") if user_write else ""
+    script = (_SCENARIO
+              .replace("__LOCK_FUNCS__", _lock_functions())
+              .replace("__BASE__", _q(base))
+              .replace("__CS__", _q(cs))
+              .replace("__FOLDER__", _q(folder))
+              .replace("__LEFTOVER__", _q(leftover))
+              .replace("__TARGET__", _q(target))
+              .replace("__MODE__", "'" + mode + "'")
+              .replace("__OWNER__", _OWNER[owner])
+              .replace("__ADD_WRITE__", add_write))
     out = _run(script)
     if _last_line(out) == "setup-skipped":
-        pytest.skip(_SKIP_NOT_ELEVATED)
+        pytest.skip(_SKIP)
     assert out.returncode == 0, out.stderr
-    assert "locked=True" in out.stdout
-    assert _last_line(out) == "written"
-    assert target.read_text(encoding="utf-8") == '{"ok":1}'
-    assert not leftover.exists()
-
-
-@pytest.mark.parametrize("mode", ["inherited", "user_read"])
-def test_unlocked_leftover_is_still_refused(tmp_path, mode):
-    target = tmp_path / "helper-status.json"
-    target.write_text('{"old":1}', encoding="utf-8")
-    leftover = tmp_path / "helper-status.json.new"
-    leftover.write_text("stale", encoding="utf-8")
-    # inherited: 잠기지 않은(상속 ACL) 잔여 파일. user_read: 보호돼 있지만 사용자 읽기 ACE가 붙은 잔여 파일.
-    if mode == "user_read":
-        setup = ("$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value\n"
-                 f"try {{ Set-UpdateAcl {_q(leftover)} ('{_LOCKED_SDDL}' + '(A;;FR;;;' + $sid + ')') }}"
-                 " catch { 'setup-skipped'; exit 0 }\n")
+    if expect == "written":
+        assert "locked=True" in out.stdout
+        assert _last_line(out) == "written"
+        assert target.read_text(encoding="utf-8") == '{"ok":1}'
+        assert not leftover.exists()
     else:
-        setup = ""
-    script = _prelude(tmp_path) + setup + f"""
-"locked=$(Test-LockedLeftover {_q(leftover)})"
-try {{ Write-AtomicJson {_q(target)} @{{ ok = 1 }}; 'written' }} catch {{ "refused:$($_.Exception.Message)" }}
-"""
-    out = _run(script)
-    if _last_line(out) == "setup-skipped":
-        pytest.skip(_SKIP_NOT_ELEVATED)
-    assert out.returncode == 0, out.stderr
-    assert "locked=False" in out.stdout
-    assert _last_line(out) == "refused:unexpected_staging_file"
-    assert leftover.read_text(encoding="utf-8") == "stale"
-    assert target.read_text(encoding="utf-8") == '{"old":1}'
+        assert "locked=False" in out.stdout
+        assert _last_line(out) == "refused:unexpected_staging_file"
+        assert leftover.read_text(encoding="utf-8") == "stale"
+        assert target.read_text(encoding="utf-8") == '{"old":1}'

@@ -20,7 +20,7 @@ from app.pc_helper_registration import SOURCE_SHA256, command_identity, registra
 
 #: The same value on Windows Python 3.11 (zlib 1.2.12), Windows Python 3.13 (zlib 1.3.1)
 #: and Linux Python 3.12 (zlib 1.3) for the repository's refresh command.
-PINNED_IDENTITY = "a85c6fc082dfce4c13b8fd03903070639d9a20de335d5289b2be0c02fa3e8bed"
+PINNED_IDENTITY = "80e02a371562d4eb0fdcbcf7adb3f809418002218f276223ddbd3a95ae35f031"
 DEVICE = "8772" + "x" * 60
 OTHER_DEVICE = "8772" + "y" * 60
 _TABLE = (
