@@ -18,6 +18,7 @@ from .oracle_mesh_http import (
     _channel_proof, _channel_source, _error, _invalid_body, _ref, _response, _watch_read_proof,
 )
 from .oracle_mesh_desktop_ops import _desktop_text_ref
+from .oracle_mesh_helper_report import helper_report_fields
 from .mesh_presence_diagnostics import BeatTrace
 from .oracle_mesh_presence import _read_presence, _record_mesh_presence
 
@@ -97,6 +98,21 @@ def _oracle_mesh_poll_share_roots(dispatch: dict[str, Any]) -> list[str] | None:
     ):
         return None
     return list(roots)
+
+
+def _cancel_poll_base(request: Request) -> str:
+    """The public address the per-dispatch cancel read is named at, or "" for none.
+
+    The Chat host names it from its own public base, as before. The PC queue serves
+    this same poll with no Chat settings, and there the cancel read has its own switch
+    (#9124): the queue sets `cancel_poll_base_url`, to the address or to "" when the
+    switch is off, and that value alone decides.
+    """
+    settings = getattr(request.app.state, "settings", None)
+    base = getattr(settings, "cancel_poll_base_url", None)
+    if base is None:
+        base = getattr(settings, "public_base_url", "")
+    return base if isinstance(base, str) else ""
 
 
 def beat_trace(request: Request) -> BeatTrace:
@@ -254,9 +270,8 @@ async def _oracle_mesh_read_poll_answer(request: Request) -> JSONResponse:
     # and the client simply never self-cancels (the backstop still bounds it).
     cancel_fields: dict[str, Any] = {}
     if user_mode:
-        public_base = getattr(
-            getattr(request.app.state, "settings", None), "public_base_url", "") or ""
-        if isinstance(public_base, str) and public_base:
+        public_base = _cancel_poll_base(request)
+        if public_base:
             cancel_fields = {
                 "cancel_poll_url": public_base.rstrip("/") + ORACLE_MESH_READ_CANCEL_POLL_PATH,
                 "cancel_token": mesh_source.cancel_check_token(pending["dispatch_id"]),
@@ -296,6 +311,8 @@ async def _oracle_mesh_read_poll_answer(request: Request) -> JSONResponse:
                if type(pending.get("shell_detached")) is bool else {}),
             "user_mode": user_mode,
             **cancel_fields,
+            # #9124: the key this one job's helper reports with, only when asked for.
+            **helper_report_fields(request, mesh_source, pending, user_mode),
         },
     })
 
