@@ -159,7 +159,7 @@ MEMBER_LIMITS = TierLimits(
     ui_automation_expression_chars=120,  # tier-limit-keep: 5 회원 실행 조건
     ui_calendar_memo_chars=2000,  # tier-limit-keep: 5 회원 일정 메모
     ui_sidebar_search_chars=80,  # tier-limit-keep: 5 회원 검색어
-    ui_chat_message_chars=8000,  # tier-limit-keep: 5 회원 모바일 대화 입력
+    ui_chat_message_chars=8000,  # tier-limit-keep: 5 회원 대화 입력·저장 메시지(#9099, 관리자 행은 None)
 
 )
 ADMIN_LIMITS = TierLimits(

@@ -343,8 +343,11 @@ class ConversationStore(StoreCore):
 
     async def append_exchange(self, user_id: str, conversation_id: str | None, user_text: str, assistant_text: str, project_id: str | None = None, *, product_scope: str, assistant_message_id: str | None = None) -> str:
         scope = _require_product_scope(product_scope)
-        user_content = _bounded_text(user_text, "user_text")
-        assistant_content = _bounded_text(assistant_text, "assistant_text")
+        message_chars = await self._history_message_limit(user_id, scope)
+        user_content = _bounded_text(user_text, "user_text", max_chars=message_chars)
+        assistant_content = _bounded_text(
+            assistant_text, "assistant_text", max_chars=message_chars,
+        )
         now = _now_iso()
         cid = conversation_id
         creating = cid is None
@@ -380,7 +383,7 @@ class ConversationStore(StoreCore):
         persisted = False
         try:
             for msg_id, raw in ((user_msg_id, user_text.strip()), (answer_msg_id, assistant_text.strip())):
-                key = await self._put_full_message(cid, msg_id, raw)
+                key = await self._put_full_message(cid, msg_id, raw, preview_limit=message_chars)
                 if key is not None:
                     r2_keys.append((msg_id, key))
             if creating:
