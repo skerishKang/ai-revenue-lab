@@ -75,7 +75,7 @@
         documentFormats: documentLabels,
         idleNote: `Attach one image (${imageLabels}) or document (${documentLabels}).`,
         fileButtonTitle: `Attach one image (${imageLabels}) or document (${documentDetail}).`,
-        unsupportedFormat: `Supported attachment formats: ${imageLabels}, ${documentLabels}.`,
+        unsupportedFormat: `This file type cannot be attached. Check the supported file types.`,
       });
     }
 
@@ -86,7 +86,7 @@
       // is the server's per-message cap, surfaced only when a pick exceeds it.
       idleNote: `사진(${imageLabels}) 또는 문서(${documentLabels})를 첨부할 수 있습니다.`,
       fileButtonTitle: `사진(${imageLabels}) 또는 문서(${documentDetail})를 첨부합니다.`,
-      unsupportedFormat: `지원 첨부 형식: ${imageLabels}·${documentLabels}.`,
+      unsupportedFormat: `이 파일은 첨부할 수 없는 형식입니다. 첨부할 수 있는 파일 종류를 확인해 주세요.`,
     });
   }
 

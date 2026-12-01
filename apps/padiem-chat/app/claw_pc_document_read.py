@@ -1,13 +1,18 @@
-"""Stream an approved document to the path-free PC extraction child.
+"""Stream an approved document to the fixed, verified PC parser EXE.
 
-Emits one PowerShell command body under the existing caller's registered-root
-and ReparsePoint checks. The isolated child is a fixed module; it receives
-only bytes and literal page/sheet selectors, not a filesystem path.
+The caller already checked the owner-approved root and every ReparsePoint. A
+fresh exact paired-release report selects the fixed SYSTEM-installed parser;
+an unpaired PC keeps the existing isolated Python child. The PADIEM-PC-DOC/2
+frame carries raw source bytes on stdin and keeps the existing PDF/XLSX
+selectors and DOCX/HWPX UTF-16 cursor contract.
 """
 from __future__ import annotations
 
 import re
+
 from padiem_ai_core.powershell_literal import ps_literal
+
+from .claw_pc_parser_exe import pc_parser_lines
 
 PC_DOCUMENT_RESPONSE_MAX_BYTES = 256 * 1024  # tier-limit-keep: 3 one physical JSON response envelope
 PC_PDF_MAX_PAGES = 10  # tier-limit-keep: 4 pages per response; next_cursor resumes the original selection
@@ -24,11 +29,13 @@ def valid_xlsx_range(
     if match is None:
         return False
     a, first, b, last = match.groups()
+
     def col_index(value: str) -> int:
         index = 0
         for char in value:
             index = index * 26 + ord(char) - 64
         return index
+
     x, y = col_index(a), col_index(b)
     r, s = int(first), int(last)
     return (1 <= x <= y <= 16384 and 1 <= r <= s <= 1048576
@@ -39,6 +46,7 @@ def pc_document_lines(*, name: str, page: int | None = None,
                       page_count: int | None = None,
                       sheet: str | None = None, cell_range: str | None = None,
                       source_max_bytes: int | None,
+                      parser_ready: bool = False,
                       selection_unbounded: bool = False) -> list[str]:
     pdf = page is not None or page_count is not None
     xlsx = sheet is not None or cell_range is not None
@@ -55,10 +63,8 @@ def pc_document_lines(*, name: str, page: int | None = None,
         selector = "$frame=[ordered]@{mode='select';size_bytes=$size;name=" + ps_literal(name)
         selector += ";media_type='application/pdf';page=" + str(page)
         selector += ";page_count=" + str(page_count)
-        if selection_unbounded:
-            # This marker is generated only from a server-verified admin grade.
-            selector += ";unbounded=$true"
-        selector += "}"
+        header = {"mode": "select", "name": name, "media_type": "application/pdf",
+                  "page": page, "page_count": page_count}
     else:
         if (not name.lower().endswith(".xlsx") or not isinstance(sheet, str)
                 or not 0 < len(sheet) <= 128
@@ -70,22 +76,42 @@ def pc_document_lines(*, name: str, page: int | None = None,
         selector += ";media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'"
         selector += ";sheet=" + ps_literal(sheet)
         selector += ";range=" + ps_literal(cell_range)
-        if selection_unbounded:
-            selector += ";unbounded=$true"
-        selector += "}"
-    return _document_stream_lines(selector, source_max_bytes=source_max_bytes)
+        header = {
+            "mode": "select", "name": name,
+            "media_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "sheet": sheet, "range": cell_range,
+        }
+    if selection_unbounded:
+        # This marker is generated only from a server-verified admin grade.
+        selector += ";unbounded=$true"
+        header["unbounded"] = True
+    selector += "}"
+    if not parser_ready:
+        return _legacy_document_stream_lines(selector, source_max_bytes=source_max_bytes)
+    return [
+        *pc_parser_lines(header, source_max_bytes=source_max_bytes),
+        "$parserReply[0]",
+    ]
 
 
-def pc_office_text_lines(*, name: str, media_type: str, source_max_bytes: int | None) -> list[str]:
-    frame = (
-        "$frame=[ordered]@{mode='extract';size_bytes=$size;name="
-        + ps_literal(name) + ";media_type=" + ps_literal(media_type)
-        + ";offset=$offset;length=$length}"
-    )
-    return _document_stream_lines(frame, source_max_bytes=source_max_bytes)
+def pc_office_text_lines(*, name: str, media_type: str,
+                         source_max_bytes: int | None,
+                         parser_ready: bool = False) -> list[str]:
+    if not parser_ready:
+        frame = (
+            "$frame=[ordered]@{mode='extract';size_bytes=$size;name="
+            + ps_literal(name) + ";media_type=" + ps_literal(media_type)
+            + ";offset=$offset;length=$length}"
+        )
+        return _legacy_document_stream_lines(frame, source_max_bytes=source_max_bytes)
+    header = {"mode": "extract", "name": name, "media_type": media_type}
+    return [
+        *pc_parser_lines(header, source_max_bytes=source_max_bytes),
+        "$parserReply[0]",
+    ]
 
 
-def _document_stream_lines(frame: str, *, source_max_bytes: int | None) -> list[str]:
+def _legacy_document_stream_lines(frame: str, *, source_max_bytes: int | None) -> list[str]:
     source_guard = []
     if source_max_bytes is not None:
         if type(source_max_bytes) is not int or source_max_bytes < 1:

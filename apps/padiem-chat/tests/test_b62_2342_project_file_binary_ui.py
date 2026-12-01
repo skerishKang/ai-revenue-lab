@@ -523,7 +523,7 @@ function pickAndUpload(file) {
   pickAndUpload(makeFile("second.pdf", "application/pdf", PDF_BYTES, null));
   await tick(80);
   if (tusCreates.length !== 3) fail("SERVER_ERROR_TUS_COUNT");
-  if (byId.projectFormError.textContent !== "이 형식은 올릴 수 없어요.") fail("FIRST_PARTY_GUIDANCE_NOT_SHOWN:" + byId.projectFormError.textContent);
+  if (byId.projectFormError.textContent !== "이 파일은 첨부할 수 없는 형식입니다. 첨부할 수 있는 파일 종류를 확인해 주세요.") fail("FIRST_PARTY_GUIDANCE_NOT_SHOWN:" + byId.projectFormError.textContent);
   const reference = byId.projectFormError.children.find((child) => child.className === "error-code");
   if (!reference || reference.textContent !== "error-code-reference: invalid_document") fail("REFERENCE_CODE_NOT_SHOWN");
   if (collectText(byId.projectFormError).includes("SERVER_REJECT_MARKER_2342")) fail("RAW_SERVER_ERROR_SHOWN");

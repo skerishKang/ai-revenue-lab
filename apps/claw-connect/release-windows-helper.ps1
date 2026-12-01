@@ -17,6 +17,7 @@ param(
     [string]$Bucket = "padiem-pc-helper-releases",
     [string]$PublicBaseUrl = "https://downloads.padiem.net",
     [string]$KeyPrefix = "pc-helper",
+    [string]$UpdaterKeyPrefix = "pc-helper-updater",
     [string]$ArtifactPath = "",
     [string]$Version = "",
     [string]$SshKey = "C:\Users\limone\.ssh\id_rsa",
@@ -167,6 +168,26 @@ $Url = $PublicBaseUrl.TrimEnd('/') + '/' + $Key
 $ShaKey = $Key + '.sha256'
 $ShaUrl = $PublicBaseUrl.TrimEnd('/') + '/' + $ShaKey
 
+# #9293: update.ps1 is published next to the helper, at a key that carries its own SHA-256. The server pins that
+# SHA-256 in code (UPDATER_SHA256), so the order is fixed: upload the file and verify the served bytes FIRST, deploy
+# the server that carries the new pin AFTER. A PC that asks before the file is served gets nothing and changes nothing.
+$UpdaterSource = Join-Path $RepoRoot "apps\padiem-chat\app\pc_helper_update.py"
+$UpdaterFile = ""
+$UpdaterSha = "<updater-sha256-from-pc_helper_update.py>"
+if ($Python -and (Test-Path -LiteralPath $UpdaterSource -PathType Leaf)) {
+    $UpdaterFile = Join-Path ([System.IO.Path]::GetTempPath()) ("padiem-update-" + [guid]::NewGuid().ToString("N") + ".ps1")
+    $emitLines = @(& $Python $UpdaterSource --emit $UpdaterFile)
+    if ($LASTEXITCODE -ne 0) {
+        throw "UPDATER_PIN_STALE: UPDATER_SHA256 in pc_helper_update.py is not the SHA-256 of the script it ships; fix the pin before releasing"
+    }
+    $UpdaterSha = (($emitLines | Where-Object { $_ -like "UPDATER_SHA256=*" } | Select-Object -First 1) -replace '^UPDATER_SHA256=', '').Trim()
+    if ($UpdaterSha -notmatch '^[0-9a-f]{64}$') { throw "updater emit did not report a SHA-256" }
+}
+$UpdaterKey = ($UpdaterKeyPrefix.Trim('/') + '/' + $UpdaterSha + '/update.ps1')
+$UpdaterUrl = $PublicBaseUrl.TrimEnd('/') + '/' + $UpdaterKey
+Write-Output "HELPER_UPDATER_SHA256=$UpdaterSha"
+Write-Output "HELPER_UPDATER_KEY=$UpdaterKey"
+Write-Output "HELPER_UPDATER_URL=$UpdaterUrl"
 Write-Output "HELPER_RELEASE_VERSION=$Version"
 Write-Output "HELPER_RELEASE_SOURCE_SHA=$SourceSha"
 Write-Output "HELPER_RELEASE_BYTES=$Bytes"
@@ -361,6 +382,10 @@ if ($DryRun) {
     Write-Output "PLAN_PAIRING_RESPONSE=POST https://chat.padiem.net/api/pc/pairings/install-file with the owner session; assert PADIEMHELPERURL:$Url and PADIEMHELPERSHA:$Sha"
     Write-Output "PLAN_WORKER_FALLBACK=NOT_UPDATED (padiem-chat-front COM2_CANONICAL=writes makes pairing POST 503, not the Python Worker)"
     Write-Output "PLAN_VERIFY=GET $Url and compare SHA-256 $Sha"
+    Write-Output ("PLAN_UPDATER_UPLOAD=wrangler r2 object put `"$Bucket/$UpdaterKey`" --file <update.ps1 emitted from pc_helper_update.py> --content-type text/plain --cache-control `"public, max-age=31536000, immutable`" --remote")
+    Write-Output "PLAN_UPDATER_VERIFY=GET $UpdaterUrl and compare SHA-256 $UpdaterSha"
+    Write-Output "PLAN_UPDATER_ORDER=upload and verify update.ps1 BEFORE the server carrying UPDATER_SHA256=$UpdaterSha is deployed"
+    if ($UpdaterFile) { Remove-Item -LiteralPath $UpdaterFile -Force -ErrorAction SilentlyContinue }
     Write-Output "PRODUCTION_MUTATION=0"
     return
 }
@@ -387,6 +412,24 @@ if ($LASTEXITCODE -ne 0) { throw "wrangler r2 bucket list failed" }
 if ($bucketList -notmatch [regex]::Escape($Bucket)) {
     throw "R2 bucket '$Bucket' is absent; create it once (see the release procedure) before uploading"
 }
+
+Write-Output "HELPER_UPDATER_UPLOAD=START"
+Invoke-Checked -FilePath $Wrangler -Arguments @(
+    "r2", "object", "put", "$Bucket/$UpdaterKey", "--file", $UpdaterFile,
+    "--content-type", "text/plain; charset=utf-8",
+    "--cache-control", "public, max-age=31536000, immutable",
+    "--remote"
+) -What "updater object upload"
+$updaterDownload = [System.IO.Path]::GetTempFileName()
+try {
+    Invoke-WebRequest -Uri $UpdaterUrl -OutFile $updaterDownload -UseBasicParsing | Out-Null
+    if ((Get-Sha256Hex -Path $updaterDownload) -ne $UpdaterSha) { throw "served update.ps1 SHA-256 differs from the pinned value" }
+} finally {
+    Remove-Item -LiteralPath $updaterDownload -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $UpdaterFile -Force -ErrorAction SilentlyContinue
+}
+Write-Output "HELPER_UPDATER_R2_VERIFIED=PASS"
+Write-Output "HELPER_UPDATER_ORDER=UPLOADED_AND_VERIFIED_BEFORE_SERVER_DEPLOY"
 
 Write-Output "HELPER_RELEASE_UPLOAD=START"
 Invoke-Checked -FilePath $Wrangler -Arguments @(

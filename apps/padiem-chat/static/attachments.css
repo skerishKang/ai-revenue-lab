@@ -200,6 +200,11 @@
 
 .attachment-chip-invalid .attachment-chip-copy small {
   color: var(--attachments-invalid-note-ink);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .attachment-chip .attachment-remove {

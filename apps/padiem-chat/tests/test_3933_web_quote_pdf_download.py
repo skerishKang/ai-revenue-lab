@@ -67,7 +67,7 @@ def test_pdf_template_reflects_approved_xlsx_values_without_remote_html_or_scrip
     assert "9,920,000" in markup
     assert "109,120,000" in markup
     assert "견 적 서" in markup
-    assert "Excel" in markup
+    assert "엑셀" in markup
     assert "default-src 'none'" in markup
     assert "<script" not in markup and "https://" not in markup
     with pytest.raises(WebQuoteEditUnsupported,match="INTEGRITY"):

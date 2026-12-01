@@ -25,7 +25,9 @@ _SHA256 = re.compile(r"[0-9a-f]{64}")
 _AGENT_VERSION = re.compile(r"20[0-9]{2}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z")
 _RELEASE = re.compile(r"[0-9][0-9A-Za-z._-]{0,63}")
 HELPER_UPDATE_RESULTS = frozenset({"current", "pending", "success", "hash_mismatch", "signature_mismatch",
-                                   "manifest_rejected", "download_failed", "deferred", "rollback", "registration_failed", "available"})
+                                   "manifest_rejected", "download_failed", "deferred", "rollback", "registration_failed", "available",
+                                   # #9293: a recorded hash that was not the installed file was repaired / repair stopped after repeats.
+                                   "drift_repaired", "drift_repair_limited"})
 REGISTRATION_ERRORS = frozenset({"updater_running", "excluded_computer", "missing_fixed_source",
                                  "invalid_install_record", "installed_digest_mismatch", "task_registration_failed",
                                  "task_registration_timeout", "task_process_start_failed", "version_unavailable"})
@@ -34,6 +36,9 @@ HELPER_READY_OPTIONAL_KEYS = frozenset({"helper_sha256", "helper_version", "mesh
                                       "helper_status_present", "updater_source_present", "updater_source_sha256", "updater_task_present",
                                       # #8359 F7: the SYSTEM self-heal watcher task (#8193) is observed like the updater task.
                                       "self_heal_task_present", "helper_install_ref_sha256",
+                                      "parser_sha256",
+                                      # #9293: both hashes of a drift repair (the file that was replaced, the official file now installed).
+                                      "drift_old_sha256", "drift_new_sha256",
                                       # #9124: the PC observed the SYSTEM job runner's installed bundle. Only
                                       # `True` is sent; anything else, or no key, means "not observed" (unsupported).
                                       "system_helper_present"})
@@ -97,6 +102,13 @@ def validate_helper_ready(value: Any) -> dict[str, Any]:
         if not isinstance(target, str) or _SHA256.fullmatch(target) is None:
             raise HelperReadyError("invalid target release digest")
         result["update_target_sha256"] = target
+    for key in ("drift_old_sha256", "drift_new_sha256"):
+        if key in value:
+            digest = value[key]
+            if (not isinstance(digest, str) or _SHA256.fullmatch(digest) is None
+                    or value.get("update_result") != "drift_repaired"):
+                raise HelperReadyError("invalid drift digest")
+            result[key] = digest
     for key in ("helper_status_present", "updater_source_present", "updater_task_present",
                 "self_heal_task_present"):
         if key in value:
@@ -115,6 +127,12 @@ def validate_helper_ready(value: Any) -> dict[str, Any]:
                 or not result.get("helper_sha256") or result.get("helper_status_present") is not True):
             raise HelperReadyError("invalid helper install reference")
         result["helper_install_ref_sha256"] = ref
+    if "parser_sha256" in value:
+        parser_sha = value["parser_sha256"]
+        if (not isinstance(parser_sha, str) or _SHA256.fullmatch(parser_sha) is None
+                or not result.get("helper_sha256") or result.get("helper_status_present") is not True):
+            raise HelperReadyError("invalid parser digest")
+        result["parser_sha256"] = parser_sha
     if "auto_update" in value:
         if type(value["auto_update"]) is not bool:
             raise HelperReadyError("invalid helper update preference")

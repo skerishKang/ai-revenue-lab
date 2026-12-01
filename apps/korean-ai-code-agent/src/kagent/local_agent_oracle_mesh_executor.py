@@ -58,6 +58,7 @@ from .local_agent_meshcentral_command_port import (
 )
 from .local_agent_helper_attachment import pipe_client_template
 from .local_agent_mesh_user_heartbeat import USER_HELPER_TRANSPORT_HEARTBEAT_PS
+from .local_agent_mesh_console_minute import console_exchange
 from .local_agent_oracle_background_shell import run_background_with_console, run_dispatch_command
 from .local_agent_oracle_user_mode import (
     acknowledge_user_mode_result,
@@ -1284,7 +1285,7 @@ class OracleMeshExecutor:
                 or not str(dispatch.file_path).lower().endswith((".png", ".jpg", ".jpeg", ".webp", ".gif"))):
             return None
         try:
-            with self._console_lock(dispatch.node_ref):
+            with self._console_lock(dispatch.node_ref), console_exchange("read", dispatch.node_ref):
                 result = self._command_port.run_command(
                     node_ref=dispatch.node_ref,
                     command=preview_script(dispatch.file_path),
@@ -1522,7 +1523,7 @@ class OracleMeshExecutor:
         )
         call_started = time.monotonic()
         try:
-            with self._console_lock(dispatch.node_ref):
+            with self._console_lock(dispatch.node_ref), console_exchange("read", dispatch.node_ref):
                 outcome = self._command_port.run_command(
                     node_ref=dispatch.node_ref,
                     command=script,
@@ -1656,7 +1657,7 @@ class OracleMeshExecutor:
             "Write-Output ('PADIEM_PC_REPARSE=' + $encoded);"
         )
         try:
-            with self._console_lock(node_ref):
+            with self._console_lock(node_ref), console_exchange("read", node_ref):
                 outcome = self._command_port.run_command(
                     node_ref=node_ref, command=script, timeout_seconds=30,
                 )
@@ -2990,8 +2991,11 @@ class OracleMeshExecutor:
         thread.start()
         return stop
 
-    def start_drive_reporting(self, source):
-        """Use the production queue channel; no Broker or PC grant is involved."""
+    def start_drive_reporting(self, source, *, on_demand=False):
+        """Use the production queue channel; no Broker or PC grant is involved.
+
+        ``on_demand`` asks a PC for its drives only when the queue lists it as requested.
+        """
         from .local_agent_mesh_drive_reporter import MeshDriveReporter
 
         if self._queue_origin is None:
@@ -2999,10 +3003,18 @@ class OracleMeshExecutor:
         reporter = getattr(self, "_drive_reporter", None)
         if reporter is None:
             reporter = MeshDriveReporter(post=self._post, source=source,
-                                         may_report=self._claim_gate)
+                                         may_report=self._claim_gate, on_demand=on_demand)
             self._drive_reporter = reporter
         reporter.start()
         return reporter
+
+    def drive_command_source(self):
+        """A drive list read with one ordinary remote command per asked-for PC."""
+        from .local_agent_mesh_concurrency import console_line_busy
+        from .local_agent_mesh_drive_command import MeshDriveCommandSource, run_drive_command
+
+        return MeshDriveCommandSource(
+            run=lambda node_ref: run_drive_command(self, node_ref), busy=console_line_busy)
 
     def start_helper_ready_reporting(self, source, env):
         """#7987: helper readiness rides the drive round; off unless the switch is set."""
@@ -3353,7 +3365,13 @@ def main(environ: Optional[dict[str, str]] = None) -> int:
                                     poll carries one beat per device
       ORACLE_MESH_HELPER_READY_REPORT
                                     optional; 1 adds the user-session helper
-                                    readiness read to the drive round (#7987)
+                                    readiness read to the drive round (#7987),
+                                    and only while MESH_QUEUE_PC_PROBE is on
+      MESH_QUEUE_PC_PROBE           optional; on brings back the old rounds in
+                                    which this executor asks every paired PC
+                                    about its helper and drives. Unset, it asks
+                                    nothing on its own and fetches a drive list
+                                    only for a PC the queue lists as requested
     Secrets are read from files at call time; they never appear on argv.
     """
     import os
@@ -3542,18 +3560,32 @@ def main(environ: Optional[dict[str, str]] = None) -> int:
     executor.start_channel_watchdog()
 
     if queue_origin:
-        from .local_agent_mesh_drive_inventory import MeshDriveInventorySource
-
-        drive_source = MeshDriveInventorySource(
-            meshctrl_js=need("ORACLE_MESH_MESHCTRL_JS"), mesh_url=mesh_url,
-            login_user=need("ORACLE_MESH_LOGIN_USER"),
-            password_provider=password_provider,
-            login_key_file=env.get("ORACLE_MESH_LOGIN_KEY_FILE", "").strip() or None,
-        )
         from .local_agent_mesh_helper_ready import helper_ready_enabled
-        if helper_ready_enabled(env):
-            executor.start_helper_ready_reporting(drive_source, env)
-        executor.start_drive_reporting(drive_source)
+        from .local_agent_pc_probe import STATS, pc_probe_enabled, start_line_reporting
+        # The server asks a PC nothing on its own unless MESH_QUEUE_PC_PROBE is on:
+        # no readiness round, no status file download, and a drive list only for a
+        # PC somebody asked about, read with one ordinary remote command. A probe-era
+        # switch left on in the environment (ORACLE_MESH_HELPER_READY_REPORT) does not
+        # bring the round back by itself.
+        probing = pc_probe_enabled(env)
+        STATS.configure(probing)
+        if probing:
+            # The old rounds ride the agent console: the bridge sends one expression per
+            # PC and needs the operator account's agent console right.
+            from .local_agent_mesh_drive_inventory import MeshDriveInventorySource
+
+            drive_source = MeshDriveInventorySource(
+                meshctrl_js=need("ORACLE_MESH_MESHCTRL_JS"), mesh_url=mesh_url,
+                login_user=need("ORACLE_MESH_LOGIN_USER"),
+                password_provider=password_provider,
+                login_key_file=env.get("ORACLE_MESH_LOGIN_KEY_FILE", "").strip() or None,
+            )
+            if helper_ready_enabled(env):
+                executor.start_helper_ready_reporting(drive_source, env)
+            executor.start_drive_reporting(drive_source)
+        else:
+            executor.start_drive_reporting(executor.drive_command_source(), on_demand=True)
+        start_line_reporting()
 
     # #7994: the opt-in flag selects the worker pool; 0 keeps the serial loop.
     from .local_agent_mesh_concurrency import run_service_loop

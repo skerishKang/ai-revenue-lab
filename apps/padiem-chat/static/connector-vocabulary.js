@@ -23,9 +23,10 @@
   // state of a linked PC, not a failure to read one.
   const STATUS = Object.freeze({
     connected: Object.freeze({ ko: "● 연결됨", en: "● Connected" }),
-    offline: Object.freeze({ ko: "○ PC 오프라인", en: "○ PC offline" }),
+    offline: Object.freeze({ ko: "○ 현재 연결 끊김", en: "○ PC offline" }),
     disconnected: Object.freeze({ ko: "○ 연결 안 됨", en: "○ Not connected" }),
     checking: Object.freeze({ ko: "확인 중…", en: "Checking…" }),
+    paused: Object.freeze({ ko: "일시 중지", en: "Paused" }),
     failed: Object.freeze({ ko: "확인 실패 · 다시 시도", en: "Check failed · Try again" }),
   });
 

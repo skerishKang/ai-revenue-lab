@@ -91,9 +91,9 @@ class Connection:
 
 class Pipe:
     def __init__(self, admission=None):
-        self.jobs = CommandAttachments(admission=admission)
-        self.guard = helper.ReplayGuard()
         self.command_lock = threading.Lock()
+        self.jobs = CommandAttachments(admission=admission, command_lock=self.command_lock)
+        self.guard = helper.ReplayGuard()
 
     def call(self, action, *, request_id, command):
         request = {
@@ -127,7 +127,7 @@ def pipe(tmp_path, monkeypatch):
         sys.executable, "-c", _SCRIPT, str(tmp_path), request.command.removeprefix("echo "),
     ])
     monkeypatch.setattr(service, "HEARTBEAT_SECONDS", 0.1)
-    instance = Pipe()
+    instance = Pipe(UserCommandAdmission(tmp_path / "admission"))
     yield instance, tmp_path
     for name in ("first", "second"):
         (tmp_path / (name + ".release")).touch()
@@ -197,8 +197,8 @@ def test_stop_ends_only_its_own_descendant(pipe):
 def test_shared_admission_rejects_second_helper_start(pipe):
     _instance, root = pipe
     directory = root / "admission"
-    first = Pipe(UserCommandAdmission(directory, owner="fixture-owner"))
-    second = Pipe(UserCommandAdmission(directory, owner="fixture-owner"))
+    first = Pipe(UserCommandAdmission(directory))
+    second = Pipe(UserCommandAdmission(directory))
     with ThreadPoolExecutor(1) as pool:
         running = pool.submit(first.call, "start", request_id=FIRST, command="echo first")
         try:
@@ -209,7 +209,7 @@ def test_shared_admission_rejects_second_helper_start(pipe):
         finally:
             (root / "first.release").touch()
         assert running.result(timeout=10)[-1]["exit_code"] == 23
-    records = list(directory.glob("*.attempt.json"))
+    records = list(directory.glob("*.json"))
     assert len(records) == 1
     _wait_for(lambda: json.loads(records[0].read_text())["state"] == "failed",
               6, "the admission record did not settle")
@@ -220,8 +220,8 @@ def test_shared_admission_rejects_second_helper_start(pipe):
 def test_simultaneous_helpers_share_one_start_fence(pipe, monkeypatch):
     _instance, root = pipe
     directory = root / "admission"
-    first = Pipe(UserCommandAdmission(directory, owner="fixture-owner"))
-    second = Pipe(UserCommandAdmission(directory, owner="fixture-owner"))
+    first = Pipe(UserCommandAdmission(directory))
+    second = Pipe(UserCommandAdmission(directory))
     original = UserCommandAdmission.fence_start
     barrier = threading.Barrier(2, timeout=6)
 
@@ -241,8 +241,61 @@ def test_simultaneous_helpers_share_one_start_fence(pipe, monkeypatch):
         results = [call.result(timeout=10)[-1] for call in calls]
     assert sorted(frame["status"] for frame in results) == ["error", "ok"]
     assert (root / "runs").read_text().splitlines() == ["first"]
-    records = list(directory.glob("*.attempt.json"))
+    records = list(directory.glob("*.json"))
     assert len(records) == 1
     _wait_for(lambda: json.loads(records[0].read_text())["state"] == "failed",
               6, "the shared admission record did not settle")
     assert json.loads(records[0].read_text())["exit_code"] == 23
+
+
+def test_terminal_frame_waits_for_admission_finish(pipe):
+    _instance, root = pipe
+    inner = UserCommandAdmission(root / "admission-order")
+    entered = threading.Event()
+    release = threading.Event()
+
+    class BlockingAdmission:
+        def admit(self, request):
+            return inner.admit(request)
+
+        def fence_start(self, request):
+            return inner.fence_start(request)
+
+        def record_started(self, request):
+            inner.record_started(request)
+
+        def finish(self, request, *, status, exit_code):
+            entered.set()
+            assert release.wait(6), "the admission finish was not released"
+            inner.finish(request, status=status, exit_code=exit_code)
+
+    attached = Pipe(BlockingAdmission())
+    with ThreadPoolExecutor(1) as pool:
+        running = pool.submit(attached.call, "start", request_id=FIRST, command="echo first")
+        (root / "first.release").touch()
+        try:
+            assert entered.wait(6), "the command never reached admission finish"
+            assert not running.done(), "the terminal frame preceded admission finish"
+        finally:
+            release.set()
+        assert running.result(timeout=10)[-1]["exit_code"] == 23
+    record = json.loads(next((root / "admission-order").glob("*.json")).read_text())
+    assert (record["state"], record["exit_code"]) == ("failed", 23)
+
+
+def test_missing_admission_runs_attached_commands_serially(pipe):
+    _instance, root = pipe
+    serial = Pipe()
+    with ThreadPoolExecutor(2) as pool:
+        first = pool.submit(serial.call, "start", request_id=FIRST, command="echo first")
+        second = pool.submit(serial.call, "start", request_id=SECOND, command="echo second")
+        try:
+            _wait_for(lambda: (root / "first.started").exists(), 6, "the first command did not start")
+            assert not (root / "second.started").exists()
+        finally:
+            (root / "first.release").touch()
+            (root / "second.release").touch()
+        _wait_for(lambda: (root / "second.started").exists(), 6, "the serial fallback did not continue")
+        (root / "second.release").touch()
+        assert first.result(timeout=10)[-1]["exit_code"] == 23
+        assert second.result(timeout=10)[-1]["exit_code"] == 7

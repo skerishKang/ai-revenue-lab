@@ -147,7 +147,9 @@ def test_stale_window_outlasts_the_helper_status_round():
 
 def test_refresh_command_registers_updater_only_no_watcher():
     """#8895: a helper refresh never registers or checks a watcher task."""
-    from app.pc_helper_update import render_helper_updater_command
+    import re
+
+    from app.pc_helper_update import render_helper_updater_command, updater_download_url
 
     command = registration_command()
     updater = render_helper_updater_command()
@@ -163,7 +165,8 @@ def test_refresh_command_registers_updater_only_no_watcher():
         assert command.count("PADIEM_HELPER_REFRESH:" + marker) == 1
     assert "PADIEM_HELPER_REFRESH:failed:watcher_unregistered" not in command
     assert "PADIEM_HELPER_REFRESH:updated:watcher_python_missing" not in command
-    assert "http" not in command.replace("FromBase64String", "")
+    # #9293: the one address in the command is the pinned update.ps1 on the release host.
+    assert set(re.findall(r"https?://[^'\s]+", command)) == {updater_download_url()}
     # Retain parser support for receipts already dispatched before #8895.
     for old in ("updated:watcher_python_missing", "failed:watcher_unregistered"):
         assert parse_receipt("PADIEM_HELPER_REFRESH:" + old)["reason"] == old.split(":")[1]

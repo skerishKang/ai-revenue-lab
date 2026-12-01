@@ -154,9 +154,8 @@ function Invoke-Page($state) {
             if ($page.rows.Count -ge $state.page_size) { break }
             # tier-limit-keep: 4 2000 examined entries per reply; next_cursor resumes with no total quota.
             if ($scanned -ge 2000) { $page.reason = 'scan_page_limit'; break }
-            # A slice of time, not a cap: the page ends with a cursor. One entry is
-            # always visited first, so every page makes progress.
-            if ($scanned -gt 0 -and $clock.ElapsedMilliseconds -ge $sliceMs) { $page.reason = 'page_time_limit'; break }
+            # A completed office batch has its explicit cursor reason even when
+            # starting that batch also consumed this command's time slice.
             $entry = $iterator.Current
             $relative = $entry.FullName.Substring($prefix.Length)
             $attributes = [IO.File]::GetAttributes($entry.FullName)
@@ -167,6 +166,9 @@ function Invoke-Page($state) {
                 if ($documents -ge 8) { $page.reason = 'office_page_limit'; break }
                 $documents++
             }
+            # A slice of time, not a cap: the page ends with a cursor. One entry is
+            # always visited first, so every page makes progress.
+            if ($scanned -gt 0 -and $clock.ElapsedMilliseconds -ge $sliceMs) { $page.reason = 'page_time_limit'; break }
             $row = if ($listing) {
                 Add-ListRow $entry $relative $level
             } elseif (($attributes -band $noDescent) -eq 0) {
@@ -252,7 +254,7 @@ try {
     }
 } catch {
     $code = $_.Exception.Message
-    if ($code -cnotmatch '^(walk_directory_changed|walk_cursor_invalid|walk_state_unavailable|path_not_found)$') {
+    if ($code -cnotmatch '^(walk_directory_changed|walk_cursor_invalid|walk_state_unavailable|path_not_found|parser_unavailable|parser_manifest_invalid|parser_hash_mismatch|parser_version_mismatch|parser_execution_failed|parser_timeout|extractor_unavailable|response_bytes_limit)$') {
         $code = 'walk_read_failed'
     }
     Page-Error $code

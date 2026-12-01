@@ -40,9 +40,10 @@ switch ($Case) {
     'success' { function Invoke-HelperUpdate { Set-Result ([PSCustomObject]@{status='installed'}) 'current' } }
     'download' { function Invoke-HelperUpdate { Set-Result ([PSCustomObject]@{status='installed'}) 'download_failed' } }
     'digest' {
+        # #9293: a recorded hash that differs from the file is repaired, no longer a refusal. A record that is not a
+        # valid install record still stops the run with its fixed refusal word.
         [IO.File]::WriteAllText($script:Exe,'current bytes')
-        $wrong = '0' * 64
-        [IO.File]::WriteAllText($script:Status, (@{status='installed'; sha256=$wrong; device_id='fixture-device-secret'} | ConvertTo-Json))
+        [IO.File]::WriteAllText($script:Status, (@{status='installed'; sha256='not-a-hash'; device_id='fixture-device-secret'} | ConvertTo-Json))
     }
     'exception' { function Invoke-HelperUpdate { throw [System.IO.IOException]::new('refused at C:\secret\helper.exe') } }
     'unwritable' {
@@ -131,12 +132,12 @@ def test_a_download_failure_is_logged_as_its_result_word(tmp_path):
 
 
 @windows_only
-def test_a_digest_mismatch_block_is_logged_and_keeps_exit_code_one(tmp_path):
+def test_an_invalid_install_record_block_is_logged_and_keeps_exit_code_one(tmp_path):
     result = _run(tmp_path, "digest")
     assert result.returncode == 1, result.stdout + result.stderr
     lines = _lines(tmp_path)
     assert all(LINE.match(line) for line in lines), lines
-    assert "step=run result=installed_digest_mismatch exception=RuntimeException" in _facts(tmp_path)
+    assert "step=run result=invalid_install_record exception=RuntimeException" in _facts(tmp_path)
     text = "\n".join(lines)
     assert "fixture-device-secret" not in text and str(tmp_path) not in text and "helper.exe" not in text
 
@@ -220,9 +221,19 @@ def test_a_hard_linked_previous_log_blocks_rotation_and_the_shared_file_is_untou
     assert (tmp_path / "updater.log").read_text(encoding="utf-8") == "x" * 200 + "\n"
 
 
-def test_the_shipped_script_drops_only_whole_line_comments():
-    """The PC runs the reviewed source minus its comment lines; every code line is shipped unchanged."""
-    reviewed = UPDATER["_UPDATE_SCRIPT"].split("\n")
+def test_the_shipped_script_drops_only_comments_and_wire_whitespace():
+    """The PC runs the reviewed source plus the paired block, minus what PowerShell does not execute.
+
+    Code tokens are unchanged. The wire copy drops whole-line comments, blank
+    lines, indentation and the trailing review note, because the merged source
+    has to fit one 32767-character Mesh command.
+    """
+    reviewed = UPDATER["_compose_paired_updater"]().split("\n")
+    expected = []
+    for line in reviewed:
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        expected.append(re.sub(r"\s+#\s*tier-limit-keep:.*$", "", line).strip())
     shipped = UPDATER["helper_update_script"]().split("\n")
-    assert shipped == [line for line in reviewed if not line.lstrip().startswith("#")]
-    assert len(shipped) < len(reviewed)
+    assert shipped == expected + [""]
+    assert len(shipped) - 1 < len(reviewed)

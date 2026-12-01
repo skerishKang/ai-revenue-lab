@@ -968,7 +968,7 @@ async def pc_file_exchange_cancel(request: Request) -> JSONResponse:
                     revision_ref="owner_stop",
                 ),
                 content=(
-                    "그만 요청을 받았습니다. 이 시각(" + stopped_at + ") 이후로는 "
+                    "중지 요청을 받았습니다. 이 시각(" + stopped_at + ") 이후로는 "
                     "PC에서 다음 동작을 보내지 않습니다. 이미 보낸 동작은 다시 "
                     "보내지 않습니다."
                 ),

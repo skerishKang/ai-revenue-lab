@@ -31,7 +31,7 @@ def test_guide_keeps_canonical_state_and_no_fake_install_or_oauth():
 
 
 def test_installation_defaults_are_shown_without_second_login_step():
-    assert "설치가 끝나면 자동으로 켜져 CLAW와 연결됩니다." in SCRIPT
+    assert "설치가 끝나면 클로에 자동으로 연결됩니다." in SCRIPT
     assert "별도 로그인이나 '프로그램 켜기' 단계는 필요하지 않습니다." in SCRIPT
     assert "설치 후 자동으로 켜지고 연결됩니다." in SCRIPT
 
@@ -39,7 +39,7 @@ def test_installation_defaults_are_shown_without_second_login_step():
 def test_drive_off_does_not_revoke_stored_oauth():
     assert 'intent === "disconnect-drive"' not in SCRIPT
     assert 'padiem:drive-quick-connect' in SCRIPT
-    assert 'OFF를 연결 삭제처럼 처리하지 않습니다.' in SCRIPT
+    assert '일시 중지는 아직 지원하지 않습니다. 연결 정보는 유지됩니다.' in SCRIPT
 
 
 def test_guide_styles_do_not_touch_shared_chat_or_card_geometry():

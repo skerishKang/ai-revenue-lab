@@ -26,6 +26,7 @@ import time
 from typing import Any, Callable, Optional
 
 from .local_agent_gate_left import GateLeft
+from .local_agent_mesh_console_minute import reporting as console_minute_reporting
 from .local_agent_oracle_mesh_executor import (
     IDLE_HEARTBEAT_SECONDS,
     IDLE_POLL_BASE_SECONDS,
@@ -222,6 +223,11 @@ class _ConsoleLine:
             self._serving += 1
             self._cond.notify_all()
 
+    def busy(self) -> bool:
+        """True while an exchange holds this line or waits for it."""
+        with self._cond:
+            return self._next != self._serving
+
 
 class _ConsoleLock:
     """A reusable ``with`` handle on one PC's console line."""
@@ -246,6 +252,18 @@ def console_line(node_ref: str) -> _ConsoleLock:
 
     with _gates_guard:
         return _ConsoleLock(_console_lines.setdefault(node_ref, _ConsoleLine()))
+
+
+def console_line_busy(node_ref: str) -> bool:
+    """True while a command or read holds, or waits for, this PC's console line.
+
+    A background read that has no claim of its own asks first and skips a busy PC, so it
+    never queues behind a command that may run for hours.
+    """
+
+    with _gates_guard:
+        line = _console_lines.get(node_ref)
+    return line is not None and line.busy()
 
 
 def detached_console_turn(node_ref: str) -> _ConsoleLock:
@@ -530,12 +548,15 @@ def run_service_loop(
     """Dispatch to the serial loop (flag off) or the worker pool (flag on)."""
 
     enabled, max_workers = concurrency_config(environ)
-    if not enabled:
-        return _serial_round(executor, idle)
-    return run_concurrent(
-        executor=executor, executor_kwargs=executor_kwargs,
-        max_workers=max_workers, idle=idle,
-    )
+    # Console exchanges are counted only while the service loop runs: one journal
+    # line a minute, and no change to what either loop does.
+    with console_minute_reporting():
+        if not enabled:
+            return _serial_round(executor, idle)
+        return run_concurrent(
+            executor=executor, executor_kwargs=executor_kwargs,
+            max_workers=max_workers, idle=idle,
+        )
 
 
 __all__ = [
@@ -546,6 +567,7 @@ __all__ = [
     "install_thread_hooks",
     "loop_failure_line",
     "console_line",
+    "console_line_busy",
     "pc_gate",
     "run_concurrent",
     "run_service_loop",
