@@ -700,6 +700,13 @@
    ]
   ],
   [
+   "/api/connectors/{connector_id}/dependents",
+   [
+    "GET",
+    "HEAD"
+   ]
+  ],
+  [
    "/api/connectors/google/drive/disconnect",
    [
     "POST"
