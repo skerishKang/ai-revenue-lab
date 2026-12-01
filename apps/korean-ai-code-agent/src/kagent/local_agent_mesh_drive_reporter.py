@@ -45,7 +45,7 @@ ON_DEMAND_SERVED_SECONDS = 120  # tier-limit-keep: 4 the queue's ask lifetime, s
 
 class MeshDriveReporter:
     def __init__(self, *, post, source, may_report=None, on_demand=False, clock=time.monotonic,
-                 helper_read=None, wait_seconds=0):
+                 helper_read=None, wait_seconds=None):
         self._post = post
         self._source = source
         self._may_report = may_report
@@ -54,7 +54,7 @@ class MeshDriveReporter:
         # With helper_read, the PCs a reader is waiting on a helper report for are read too (once each).
         self._helper_read = helper_read
         self._helper_served = {}
-        self._wait_seconds = int(wait_seconds) if on_demand else 0
+        self._wait_seconds = int(wait_seconds) if on_demand and wait_seconds else None
         self._asked_now = False
         self._last_ok = True
         self._served = {}
@@ -72,7 +72,7 @@ class MeshDriveReporter:
             status, envelope = self._post(
                 DRIVE_TARGETS_PATH, {"wait_seconds": self._wait_seconds} if self._wait_seconds else {})
             if status == 400 and self._wait_seconds:
-                self._wait_seconds = 0  # a queue that does not know how to wait: ask at the old pace
+                self._wait_seconds = None  # a queue that does not know how to wait: ask at the old pace
             self._asked_now = False
             self._last_ok = status == 200 and isinstance(envelope, dict) and envelope.get("ok") is True
             if not self._last_ok:

@@ -123,7 +123,8 @@ async def ensure_helper_report(state: Any, device_id: Any, *, wait: bool = True)
             waits[device_id] = task
             task.add_done_callback(lambda done, key=device_id: waits.pop(key, None)
                                    if waits.get(key) is done else None)
-        answered = bool(await asyncio.wait_for(asyncio.shield(task), HELPER_WAIT_SECONDS + 1.0))
+        answered = bool(await asyncio.wait_for(
+            asyncio.shield(task), HELPER_WAIT_SECONDS + 1.0))  # tier-limit-keep: 4 the poll's own deadline plus one look
         if answered:
             await asyncio.sleep(_SETTLE_SECONDS)
         else:
