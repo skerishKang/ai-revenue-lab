@@ -33,7 +33,7 @@ PAST = "2020-01-01T00:00:00+00:00"
 H62_METHODS = {
     "append_command_result", "seal_run_terminal", "append_local_task_result",
     "append_step_result_message", "record_local_task_correlation",
-    "get_local_task_correlation",
+    "get_local_task_correlation", "seal_connector_run",
 }
 
 CORR = {

@@ -11,13 +11,13 @@ import inspect
 import re
 from typing import Any
 
-from padiem_ai_core.tier_limits import MEMBER_LIMITS, for_pc_limits
+from padiem_ai_core.tier_limits import ADMIN_LIMITS as TIER_ADMIN_LIMITS, MEMBER_LIMITS, for_pc_limits
 from .history_constants import PRODUCT_SCOPE_CHAT
 
 from .history_constants import MAX_HISTORY_MESSAGE_CHARS, MAX_MODEL_CONTEXT_BYTES, _require_product_scope, strip_pc_session_confirmation_marker
 from .history_errors import HistoryContextIncomplete, HistoryError
 from .history_ids import validate_conversation_id
-from .history_mesh_original import ORACLE_MESH_ORIGINAL_MAX_BYTES, _MESH_RESULT_MESSAGE_ID_RE
+from .history_mesh_original import ORACLE_MESH_ORIGINAL_MAX_BYTES, _MESH_RESULT_MESSAGE_ID_RE, _oracle_mesh_original_max_bytes
 from .history_rows import _row_to_dict, _rows_from_result
 from .history_text import _bounded_text, _is_bounded_preview
 from .history_types import VerifiedDispatch, _VERIFIED_FOR
@@ -96,6 +96,19 @@ class StoreCore:
     async def local_task_result_char_limit(self, user_id: str) -> int | None:
         """The member local-task-result projection bound; a verified admin uses None."""
         return (await self._history_tier_limits(user_id)).local_task_result_chars
+
+    async def _command_original_max_bytes(self, user_id: str, row: Any) -> int | None:
+        """The byte ceiling of one stored PC command original, by the caller's grade (#9098).
+
+        A verified administrator's command output has no ceiling of ours. A member
+        keeps the host-configured limit, which the local host leaves unset (no
+        ceiling) and the store default bounds otherwise. The host setting therefore
+        only ever bounds a member. Other original kinds keep their own bounds.
+        """
+        if isinstance(row, dict) and row.get("kind") == "command":
+            if (await self._history_tier_limits(user_id)) is TIER_ADMIN_LIMITS:
+                return None
+        return _oracle_mesh_original_max_bytes(row, self.mesh_command_output_max_bytes)
 
     def set_dispatch_authority(self, authority: Any) -> None:
         if authority is None or authority is self:

@@ -50,8 +50,10 @@ from .claw_telegram_routes import claw_telegram_ingest
 from .claw_memory_routes import (
     claw_memory_approve,
     claw_memory_detail,
+    claw_memory_delete,
     claw_memory_list,
     claw_memory_reject,
+    claw_memory_update,
 )
 
 from .claw_push_subscriptions import (
@@ -137,6 +139,8 @@ def register_claw_routes(routes: list) -> None:
         Route("/api/claw/memory/reject", claw_memory_reject, methods=["POST"]),
         Route("/api/claw/memory", claw_memory_list, methods=["GET"]),
         Route("/api/claw/memory/{memory_id}", claw_memory_detail, methods=["GET"]),
+        Route("/api/claw/memory/{memory_id}", claw_memory_update, methods=["PATCH"]),
+        Route("/api/claw/memory/{memory_id}", claw_memory_delete, methods=["DELETE"]),
         # #3237: read-only canonical automation rule catalogue. Owner-scoped and
         # tenant-resolved server-side; it creates, updates, deletes, enables,
         # runs nothing and activates no cron.

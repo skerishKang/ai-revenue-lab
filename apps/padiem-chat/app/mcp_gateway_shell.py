@@ -62,7 +62,7 @@ PC_SHELL_MAX_CWD_CHARS = 2_048  # Interactive session framing only.
 PC_SHELL_START_TTL_SECONDS = 3600
 PC_SHELL_READ_DEFAULT_BYTES = 32_768
 # Only an optional readback rides the receipt response. Execution is separate.
-PC_SHELL_RECEIPT_RESPONSE_SECONDS = 25
+PC_SHELL_RECEIPT_RESPONSE_SECONDS = 25  # tier-limit-keep: 3 receiving-side reply window; execution continues and is read with pc_shell_read
 PC_SHELL_INLINE_READ_SECONDS = 1.0
 PC_SHELL_READ_LONG_POLL_SECONDS = 20.0  # tier-limit-keep: 3 upstream response budget
 PC_SHELL_READ_PROBE_SECONDS = 1.0  # tier-limit-keep: 2 avoid duplicate client checks
@@ -258,10 +258,11 @@ def validate_pc_shell_start_arguments(arguments, *, user_mode_enabled: bool | No
 
 
 def validate_pc_shell_read_arguments(arguments, *, session_enabled: bool | None = None,
-                                     max_read_bytes: int | None = MEMBER_LIMITS.shell_read_max_bytes) -> bool:
+                                     max_read_bytes: int | None = MEMBER_LIMITS.shell_read_max_bytes,
+                                     max_wait: int | None = MEMBER_LIMITS.shell_input_wait_ms) -> bool:
     if isinstance(arguments, Mapping) and set(arguments) & {"wait_ms", "status_only"}:
         from .mcp_gateway_session import _range_valid
-        if (session_enabled is False or not _range_valid(arguments, max_length=max_read_bytes)
+        if (session_enabled is False or not _range_valid(arguments, max_length=max_read_bytes, max_wait=max_wait)
                 or type(arguments.get("status_only", False)) is not bool):
             return False
         arguments = {k: v for k, v in arguments.items() if k not in {"wait_ms", "status_only"}}
@@ -308,7 +309,8 @@ def validate_shell_tool_arguments(
         return validate_pc_shell_start_arguments(arguments, user_mode_enabled=user_mode_enabled, session_enabled=session_enabled)
     if tool_name == PC_SHELL_READ_TOOL_NAME:
         return validate_pc_shell_read_arguments(
-            arguments, session_enabled=session_enabled, max_read_bytes=max_read_bytes)
+            arguments, session_enabled=session_enabled, max_read_bytes=max_read_bytes,
+            max_wait=session_limits.shell_input_wait_ms)
     if tool_name == PC_SHELL_STOP_TOOL_NAME:
         return validate_pc_shell_stop_arguments(arguments, session_enabled=session_enabled)
     if tool_name == PC_JOBS_RECENT_TOOL_NAME:
@@ -931,6 +933,26 @@ def _output_page_fields(page, *, offset: int, length: int, size: int) -> dict | 
             "next_offset": end, "committed_bytes": committed, "eof": page["eof"]}
 
 
+async def _settle_job_run(request, *, uid, run_id, state) -> None:
+    """The job has ended, so the run it belongs to has ended.
+
+    A result that reaches this server closes its run where it arrives. A job
+    that ends with no result — the PC never answered, the owner stopped it, the
+    turn moved on — is closed in the queue, which does not hold the run row.
+    Reading the job is where this server learns of that end, so the run is
+    closed here. Only a run the connector staged is touched, and a run already
+    closed keeps what it has.
+    """
+    seal = getattr(getattr(request.app.state, "history_store", None), "seal_connector_run", None)
+    if not callable(seal) or not isinstance(run_id, str) or not run_id:
+        return
+    status = state if state in ("completed", "cancelled") else "failed"
+    try:
+        await seal(user_id=uid, run_id=run_id, summary=status, status=status)
+    except Exception:
+        return
+
+
 async def _job_snapshot(request, *, identity, subject_id, job_id, offset, length,
                         require_receipt=True):
     private = await _authorize_job(request, identity=identity, job_id=job_id,
@@ -949,6 +971,8 @@ async def _job_snapshot(request, *, identity, subject_id, job_id, offset, length
               "termination": dispatch.get("termination"), "exit_code": dispatch.get("exit_code"),
               "output": "", "offset": offset, "bytes_returned": 0, "next_offset": offset,
               "committed_bytes": 0, "eof": False, "_job_receipt": job_id}
+    if state not in {"queued", "running"}:
+        await _settle_job_run(request, uid=identity["user_id"], run_id=dispatch["run_id"], state=state)
     if state == "skipped":
         return {**result, "code": SKIPPED_TURN_ENDED, "answer": SKIPPED_TURN_ENDED_ANSWER}
     if state in {"queued", "running"}:
@@ -1198,6 +1222,9 @@ async def execute_pc_shell_stop(request, *, identity, job_id):
         removed = await _dispatch_row(request, uid=identity["user_id"], dispatch_id=job_id)
         if (isinstance(removed, dict) and removed.get("state") != "pending"
                 and removed.get("termination") == "cancelled"):
+            # Nothing will ever report on work that never left the line.
+            await _settle_job_run(request, uid=identity["user_id"], run_id=private["run_id"],
+                                  state="cancelled")
             return {"status": "stopping", "stop_confirmed": True, "step": "removed_from_line",
                     "answer": "대기 중이던 작업을 줄에서 뺐습니다. PC에서는 실행되지 않았습니다.",
                     "job_id": job_id, "_job_receipt": job_id}

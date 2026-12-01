@@ -50,6 +50,9 @@ _FORBIDDEN_OWNER_KEYS = frozenset({
 })
 
 
+_EDITABLE_KEYS = frozenset({"name", "note"})
+
+
 class ApprovedMemoryError(RuntimeError):
     pass
 
@@ -60,6 +63,12 @@ class CanonicalApprovedProposal:
     name: str
     note: str | None
     source_channel: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class CanonicalApprovedEdit:
+    name: str
+    note: str | None
 
 
 def _now_iso() -> str:
@@ -119,6 +128,25 @@ def canonicalize_proposal(proposal: object) -> CanonicalApprovedProposal:
     return CanonicalApprovedProposal(memory_type=memory_type, name=name, note=note, source_channel=channel)
 
 
+def canonicalize_edit(payload: object) -> CanonicalApprovedEdit:
+    """Validate a user edit of an approved memory: only name and note may change.
+
+    The same length and control-character rules as approval apply. Ownership
+    keys are rejected, and so is any other key (including type): the memory
+    type is fixed at approval time and cannot be edited.
+    """
+    if not isinstance(payload, dict):
+        raise ApprovedMemoryError("수정 내용 형식이 올바르지 않습니다.")
+    for key in payload:
+        if key not in _EDITABLE_KEYS:
+            raise ApprovedMemoryError("수정 내용 형식이 올바르지 않습니다.")
+    name = _clean_bounded(payload.get("name"), label="edit.name", limit=MAX_MEMORY_NAME_CHARS)
+    if name is None:
+        raise ApprovedMemoryError("수정 내용 형식이 올바르지 않습니다.")
+    note = _clean_bounded(payload.get("note"), label="edit.note", limit=MAX_MEMORY_NOTE_CHARS, allow_empty=True)
+    return CanonicalApprovedEdit(name=name, note=note)
+
+
 def validate_memory_id(value: object) -> str:
     if not isinstance(value, str) or not _MEMORY_ID_RE.fullmatch(value.strip()):
         raise ApprovedMemoryError("memory_id 형식이 올바르지 않습니다.")
@@ -176,6 +204,8 @@ class ApprovedMemoryStore(Protocol):
     async def list_approved_memories(self, *, user_id: str, workspace_id: str, limit: int = MAX_APPROVED_MEMORIES) -> list[dict[str, Any]]: ...
     async def list_approved_memories_page(self, *, user_id: str, workspace_id: str, limit: int = MAX_APPROVED_MEMORIES, cursor: str | None = None) -> tuple[list[dict[str, Any]], str | None]: ...
     async def get_approved_memory(self, *, user_id: str, workspace_id: str, memory_id: str) -> dict[str, Any] | None: ...
+    async def update_approved_memory(self, *, user_id: str, workspace_id: str, memory_id: str, edit: CanonicalApprovedEdit) -> dict[str, Any] | None: ...
+    async def delete_approved_memory(self, *, user_id: str, workspace_id: str, memory_id: str) -> bool: ...
 
 
 class D1ApprovedMemoryStore:
@@ -271,3 +301,39 @@ class D1ApprovedMemoryStore:
             validated, user_id, workspace_id,
         )
         return _public_projection(row) if row else None
+
+    async def update_approved_memory(self, *, user_id: str, workspace_id: str, memory_id: str, edit: CanonicalApprovedEdit) -> dict[str, Any] | None:
+        """Change name/note of one owner-scoped row. None when missing or foreign."""
+        if not user_id or not workspace_id:
+            raise ApprovedMemoryError("ownership is required")
+        if not isinstance(edit, CanonicalApprovedEdit):
+            raise ApprovedMemoryError("수정 내용 형식이 올바르지 않습니다.")
+        validated = validate_memory_id(memory_id)
+        await self._run(
+            "UPDATE claw_approved_memory SET name=?, note=?, updated_at=? WHERE id=? AND user_id=? AND workspace_id=?",
+            edit.name, edit.note, _now_iso(), validated, user_id, workspace_id,
+        )
+        row = await self._first(
+            "SELECT id, workspace_id, memory_type, name, note, source_channel, status, created_at, updated_at "
+            "FROM claw_approved_memory WHERE id=? AND user_id=? AND workspace_id=?",
+            validated, user_id, workspace_id,
+        )
+        return _public_projection(row) if row else None
+
+    async def delete_approved_memory(self, *, user_id: str, workspace_id: str, memory_id: str) -> bool:
+        """Hard-delete one owner-scoped row. False when missing or foreign."""
+        if not user_id or not workspace_id:
+            raise ApprovedMemoryError("ownership is required")
+        validated = validate_memory_id(memory_id)
+        existing = await self._first(
+            "SELECT id, workspace_id, memory_type, name, note, source_channel, status, created_at, updated_at "
+            "FROM claw_approved_memory WHERE id=? AND user_id=? AND workspace_id=?",
+            validated, user_id, workspace_id,
+        )
+        if existing is None:
+            return False
+        await self._run(
+            "DELETE FROM claw_approved_memory WHERE id=? AND user_id=? AND workspace_id=?",
+            validated, user_id, workspace_id,
+        )
+        return True

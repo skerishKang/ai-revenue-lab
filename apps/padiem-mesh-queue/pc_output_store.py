@@ -279,7 +279,7 @@ class PcOutputStore:
             self._account_io, user_id, self.store.search, handle, owner=owner, pattern=query, max_hits=20)
         # Offsets still refer to the full immutable output.
         for hit in hits:
-            hit["line"] = hit["line"][:4096]
+            hit["line"] = hit["line"][:4096]  # tier-limit-keep: 3 one search hit's display line; the full line is read from the offset
         return {"handle": handle, "hits": hits}
 
     def delete_account(self, user_id):

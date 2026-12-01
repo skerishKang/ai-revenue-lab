@@ -33,7 +33,7 @@ H61_METHODS = {
     "begin_chat_stream_turn", "read_pc_session_confirmation_turn",
     "promote_chat_stream_pc_run", "finish_chat_stream_turn",
     "record_chat_pc_drive_run", "ensure_claw_automation_conversation",
-    "record_claw_run", "list_recent_claw_runs", "update_claw_run_status",
+    "record_claw_run", "list_recent_claw_runs", "list_claw_thread_runs", "update_claw_run_status",
     "consume_pc_command_confirmation", "expire_stale_confirmation_cards",
     "get_pc_run_scope", "get_pc_run_scope_notice", "pin_pc_run_scope",
     "get_claw_run", "get_claw_run_for_artifact_document",

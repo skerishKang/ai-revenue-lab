@@ -7,16 +7,24 @@
 """
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from .history_append_reason import APPEND_REASON_SAME_MESSAGE, APPEND_REASON_SUMMARY_GUARD, APPEND_REASON_SUMMARY_SAME, refused as _refused, stored as _stored
+from .history_constants import CONNECTOR_RUN_TITLE_PREFIX
 from .history_errors import HistoryError, HistoryForbidden
 from .history_ids import _message_id
-from .history_rows import _batch_returned_row
+from .history_rows import _batch_returned_row, _changed_rows
 from .history_store_core import _original_key_message_id
 from .history_text import _bounded_text, _now_iso
 from .history_run_summary import MAX_RUN_RESULT_SUMMARY_CHARS, _merge_run_result_summaries
 from .history_store_core import StoreCore
+
+_LOG = logging.getLogger(__name__)
+
+
+def _private_store_ready(bucket: Any) -> bool:
+    return bucket is not None and callable(getattr(bucket, "put", None))
 
 
 async def _batch_with_original(
@@ -33,10 +41,16 @@ async def _batch_with_original(
     """
     staged = None
     if message_id is not None and source is not None:
-        staged = await store._put_full_message(
-            conversation_id, _original_key_message_id(message_id), source,
-            preview_limit=message_chars,
-        )
+        if _private_store_ready(store.full_context_bucket):
+            staged = await store._put_full_message(
+                conversation_id, _original_key_message_id(message_id), source,
+                preview_limit=message_chars,
+            )
+        elif message_chars is not None and len(source) > message_chars:
+            # No private original store is attached to this host. The row keeps its
+            # bounded preview, which every reader already marks as partial, so the PC
+            # result is not lost and the missing original stays visible (#9098).
+            _LOG.warning("pc result kept as its bounded preview: no private original store")
     keys = [] if staged is None else [(message_id, staged)]
     try:
         return await store.db.batch(statements)
@@ -276,6 +290,52 @@ class RunEventStore(StoreCore):
             now, conversation_id, user_id,
         )
         return True
+
+    async def seal_connector_run(
+        self, *, user_id: str, run_id: str, summary: str, status: str,
+    ) -> bool:
+        """Close a connector run at the moment its PC command is known to have ended.
+
+        A command result alone never seals a multi-command run: the lane that
+        owns the run seals it with its answer. A connector run has no such lane
+        once its call has returned a job id, so nothing closed it and it read as
+        ``running`` for good. This closes exactly those runs — the ones the
+        connector gateway staged — and nothing else; another lane's run answers
+        ``False`` untouched.
+
+        ``completed`` and ``failed`` go through :meth:`seal_run_terminal`, so
+        its guards still decide: a run with a command still open, or with a
+        failed command, is never closed as completed. ``cancelled`` records an
+        owner's own stop. A run that is already closed keeps what it has, so
+        this may be called every time an ended job is read.
+        """
+
+        if status not in ("completed", "failed", "cancelled"):
+            raise HistoryError("connector run status must be completed, failed or cancelled")
+        if not isinstance(user_id, str) or not user_id:
+            raise HistoryError("user_id is required")
+        if not isinstance(run_id, str) or not run_id:
+            raise HistoryError("run_id is required")
+        row = await self._first(
+            "SELECT title, status FROM claw_run_history WHERE run_id=? AND user_id=?",
+            run_id, user_id,
+        )
+        if row is None or not str(row.get("title") or "").startswith(CONNECTOR_RUN_TITLE_PREFIX):
+            return False
+        if row.get("status") not in ("pending", "running"):
+            # Already closed. Reading an ended job again must not restamp the run
+            # or move its conversation up the list.
+            return False
+        if status == "cancelled":
+            written = await self._run(
+                "UPDATE claw_run_history SET status=?, updated_at=? "
+                "WHERE run_id=? AND user_id=? AND status IN ('pending', 'running')",
+                status, _now_iso(), run_id, user_id,
+            )
+            return _changed_rows(written) > 0
+        return await self.seal_run_terminal(
+            user_id=user_id, run_id=run_id, summary=summary, status=status,
+        )
 
     async def append_local_task_result(
         self,

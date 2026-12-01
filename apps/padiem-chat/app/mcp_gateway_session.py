@@ -27,7 +27,7 @@ MAX_READ_BYTES = 65_536
 MAX_WAIT_MS = MEMBER_LIMITS.shell_input_wait_ms
 # Existing helper frame bound applies to the base64 operation, not raw text.
 MAX_OPERATION_CHARS = 50000
-ROUNDTRIP_SECONDS = 150
+ROUNDTRIP_SECONDS = 150  # tier-limit-keep: 3 receiving-side reply window; the job keeps running and is read with pc_shell_read
 _NOW = time.monotonic
 _HEX32 = re.compile(r"[0-9a-f]{32}\Z")
 _KEYS = ("enter", "ctrl_c", "ctrl_d", "ctrl_z", "tab", "esc", "up", "down")
@@ -35,6 +35,24 @@ _JOB = {"type": "string", "minLength": 36, "maxLength": 36,
         "description": "대화형 세션을 시작할 때 받은 작업 ID입니다."}
 _WAIT = {"type": "integer", "minimum": 0, "maximum": MAX_WAIT_MS,
          "description": "새 출력을 기다릴 시간(밀리초)입니다."}
+
+
+def _input_wait_under(limits, wait_ms):
+    """One input observation's wait under a grade (#9098): a verified administrator is not cut."""
+    limit = limits.shell_input_wait_ms
+    return wait_ms if limit is None else min(wait_ms, limit)
+
+
+def _wait_property(max_ms):
+    """The wait_ms schema for one caller grade: a verified administrator has no maximum."""
+    prop = dict(_WAIT)
+    if max_ms is None:
+        prop.pop("maximum")
+    else:
+        prop["maximum"] = max_ms
+    return prop
+
+
 _OFFSET = {"type": "integer", "minimum": 0,
            "description": "세션 출력의 UTF-8 바이트 위치입니다."}
 _LENGTH = {"type": "integer", "minimum": 1, "maximum": MAX_READ_BYTES,
@@ -57,7 +75,7 @@ def pc_session_enabled(request) -> bool:
     return bool(getattr(settings, "mcp_pc_session_enabled", False))
 
 
-def session_start_properties():
+def session_start_properties(limits: PcToolLimits = MEMBER_LIMITS):
     return {
         "command": {"type": "string", "maxLength": 50000,
                     "description": "시작할 명령입니다. 대화형 세션에서 빈 문자열은 셸을 엽니다."},
@@ -67,12 +85,12 @@ def session_start_properties():
         "rows": {"type": "integer", "minimum": 5, "maximum": 200},
         "keep_minutes": {"type": "integer", "minimum": 1, "maximum": 480},
         "input_encoding": {"type": "string", "enum": ["utf-8", "cp949"]},
-        "wait_ms": _WAIT,
+        "wait_ms": _wait_property(limits.shell_input_wait_ms),
     }
 
 
-def session_read_properties():
-    return {"wait_ms": _WAIT, "status_only": {
+def session_read_properties(limits: PcToolLimits = MEMBER_LIMITS):
+    return {"wait_ms": _wait_property(limits.shell_input_wait_ms), "status_only": {
         "type": "boolean", "default": False,
         "description": "true면 이 작업의 세션 상태와 도우미 지원 기능만 확인합니다."}}
 
@@ -481,7 +499,9 @@ async def _wait_session_reply(request, *, identity, run_id, dispatch_id, convers
         if _NOW() >= deadline:
             break
         await asyncio.sleep(min(0.5, max(0, deadline - _NOW())))
-    return _failure("pc_session_input_uncertain" if op == "input" else "pc_session_reply_unavailable")
+    unanswered = _failure("pc_session_input_uncertain" if op == "input" else "pc_session_reply_unavailable")
+    # The job keeps running on the PC; its job id reads the reply with pc_shell_read.
+    return {**unanswered, "job_id": "dsp_" + session_id, "run_id": run_id}
 
 
 async def execute_session_tool(request, *, tool_name, arguments, identity,
@@ -633,7 +653,10 @@ async def execute_authorized_session(request, *, tool_name, arguments, identity,
     if input_op and "wait_ms" in operation:
         # The helper's v1 observation is a single reply window. Further bytes
         # or process states can be read from the same job at the byte cursor.
-        operation["wait_ms"] = min(operation["wait_ms"], MAX_WAIT_MS)
+        # A verified administrator's wait is not cut by this product (#9098).
+        from .member_grade_access import verified_pc_tool_limits
+        operation["wait_ms"] = _input_wait_under(
+            await verified_pc_tool_limits(request, identity["user_id"]), operation["wait_ms"])
     marker = None
     if input_op:
         secret = arguments.get("secret", False)

@@ -13,7 +13,7 @@ import asyncio
 import pytest
 
 from padiem_ai_core.pc_tool_limits import ADMIN_LIMITS as PC_ADMIN_LIMITS, MEMBER_LIMITS as PC_MEMBER_LIMITS
-from app.history import D1HistoryStore, HISTORY_PREVIEW_SUFFIX, HistoryError, MAX_HISTORY_MESSAGE_CHARS
+from app.history import D1HistoryStore, HISTORY_PREVIEW_SUFFIX, HistoryContextIncomplete, HistoryError, MAX_HISTORY_MESSAGE_CHARS
 from app.history_store_core import _original_key_message_id
 from _support.multi_tool_result_storage import (
     CONVERSATION, OWNER, RUN, _DB, _PrivateR2, _command_message_id, _database, _messages,
@@ -133,16 +133,22 @@ def test_a_member_or_unreadable_grade_keeps_the_preview_and_the_original(writer:
 
 
 @pytest.mark.parametrize("writer", WRITERS)
-def test_a_member_result_without_a_bucket_is_refused_loudly_not_cut(writer: str) -> None:
+def test_a_member_result_without_a_private_store_is_kept_as_its_preview(writer: str) -> None:
+    # No private original store is attached: the PC result is stored as its bounded
+    # preview (not an error), and a reader sees that the original is missing.
     text = _big(MAX_HISTORY_MESSAGE_CHARS + 1)
     connection = _staged(writer)
-    store, _bucket = _store(connection, "member")
+    store, bucket = _store(connection, "member")
     store.full_context_bucket = None
     if writer == "command":
         _stage_command(store, "list")
-    with pytest.raises(HistoryError):
-        _write(store, writer, text)
-    assert all(row["id"] != _mid(writer) for row in _messages(connection))
+    assert _write(store, writer, text) is True
+    row = _row(connection, writer)
+    assert len(row["content"]) == MAX_HISTORY_MESSAGE_CHARS
+    assert row["content"].endswith(HISTORY_PREVIEW_SUFFIX)
+    assert bucket.put_keys == []
+    with pytest.raises(HistoryContextIncomplete):
+        asyncio.run(store._read_full_message(CONVERSATION, {"id": _mid(writer), "content": row["content"]}))
 
 
 @pytest.mark.parametrize("writer", WRITERS)

@@ -136,6 +136,20 @@ class _InMemoryApprovedStore:
         if row is None or row["_user_id"] != user_id or row["_workspace_id"] != workspace_id:
             return None
         return {k: v for k, v in row.items() if not k.startswith("_")}
+    async def update_approved_memory(self, *, user_id, workspace_id, memory_id, edit):
+        row = self.rows.get(memory_id)
+        if row is None or row["_user_id"] != user_id or row["_workspace_id"] != workspace_id:
+            return None
+        row.update(name=edit.name, note=edit.note, updated_at=datetime.now(timezone.utc).isoformat())
+        return {k: v for k, v in row.items() if not k.startswith("_")}
+
+    async def delete_approved_memory(self, *, user_id, workspace_id, memory_id):
+        row = self.rows.get(memory_id)
+        if row is None or row["_user_id"] != user_id or row["_workspace_id"] != workspace_id:
+            return False
+        del self.rows[memory_id]
+        return True
+
 
 def _memory_client(store, *, user_id: str = SIGNED_IN_USER_ID) -> TestClient:
     settings = _google_settings()
@@ -418,6 +432,19 @@ class _MemoryStatement:
             rows = [r for r in self.db.rows if r["user_id"] == user_id and r["workspace_id"] == workspace_id]
             rows.sort(key=lambda r: r["created_at"], reverse=True)
             return {"results": [{k: v for k, v in r.items() if k != "user_id"} for r in rows[:limit]]}
+        if self.sql.startswith("UPDATE claw_approved_memory"):
+            name, note, updated_at, memory_id, user_id, workspace_id = self.values
+            for row in self.db.rows:
+                if row["id"] == memory_id and row["user_id"] == user_id and row["workspace_id"] == workspace_id:
+                    row.update({"name": name, "note": note, "updated_at": updated_at})
+            return {"results": []}
+        if self.sql.startswith("DELETE FROM claw_approved_memory"):
+            memory_id, user_id, workspace_id = self.values
+            self.db.rows = [
+                r for r in self.db.rows
+                if not (r["id"] == memory_id and r["user_id"] == user_id and r["workspace_id"] == workspace_id)
+            ]
+            return {"results": []}
         return {"results": []}
 
 
@@ -592,3 +619,200 @@ def test_legacy_deployment_with_no_canonical_components_keeps_owner_fallback() -
     assert response.status_code == 200
     assert response.json()["memory"]["workspace_id"] == f"owner:{SIGNED_IN_USER_ID}"
     assert store.approve_calls == 1
+
+
+# ---------------------------------------------------------------------------
+# #8981 first PR: the owner can edit (name/note) and delete an approved memory.
+# ---------------------------------------------------------------------------
+
+MEMORY_ITEM_PREFIX = "/api/claw/memory/"
+_NOT_FOUND_BODY = {"ok": False, "error": {"code": "approved_memory_not_found", "message": "메모리를 찾을 수 없습니다."}}
+
+
+def _approve_one(client, name: str = "A업체") -> str:
+    proposal = dict(_VALID_PROPOSAL)
+    proposal["name"] = name
+    response = client.post(APPROVE_PATH, json={"approved": True, "proposal": proposal})
+    assert response.status_code == 200, response.text
+    return response.json()["memory"]["memory_id"]
+
+
+def test_edit_and_delete_routes_are_registered_on_the_item_path() -> None:
+    app = create_app(Settings.from_values(runtime_mode="mock", live_enabled="false", auth_mode="off"))
+    endpoints: dict[str, str] = {}
+    for route in app.routes:
+        if getattr(route, "path", None) == "/api/claw/memory/{memory_id}":
+            for method in route.methods or ():
+                endpoints.setdefault(method, route.endpoint.__name__)
+    assert endpoints.get("GET") == "claw_memory_detail"
+    assert endpoints.get("PATCH") == "claw_memory_update"
+    assert endpoints.get("DELETE") == "claw_memory_delete"
+
+
+def test_edit_changes_only_name_and_note_and_shows_everywhere() -> None:
+    store = _InMemoryApprovedStore()
+    client = _memory_client(store)
+    memory_id = _approve_one(client)
+    original_type = store.rows[memory_id]["memory_type"]
+    response = client.patch(MEMORY_ITEM_PREFIX + memory_id, json={"name": "  B업체  ", "note": "새 메모"})
+    assert response.status_code == 200, response.text
+    memory = response.json()["memory"]
+    assert memory["name"] == "B업체"
+    assert memory["note"] == "새 메모"
+    assert memory["memory_type"] == original_type
+    assert memory["source_channel"] == "kakao"
+    assert "user_id" not in memory
+    assert client.get(MEMORY_ITEM_PREFIX + memory_id).json()["memory"]["name"] == "B업체"
+    assert [row["name"] for row in client.get(LIST_PATH).json()["memories"]] == ["B업체"]
+
+
+def test_empty_note_clears_note_and_blank_name_is_refused() -> None:
+    store = _InMemoryApprovedStore()
+    client = _memory_client(store)
+    memory_id = _approve_one(client)
+    cleared = client.patch(MEMORY_ITEM_PREFIX + memory_id, json={"name": "A업체", "note": ""})
+    assert cleared.status_code == 200
+    assert cleared.json()["memory"]["note"] is None
+    refused = client.patch(MEMORY_ITEM_PREFIX + memory_id, json={"name": "   ", "note": "x"})
+    assert refused.status_code == 400
+    assert refused.json()["error"]["code"] == "invalid_edit"
+    assert client.get(MEMORY_ITEM_PREFIX + memory_id).json()["memory"]["name"] == "A업체"
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"name": "A" * 121},
+        {"name": "A\x01B"},
+        {"name": "A업체", "note": "가" * 501},
+        {"name": "A업체", "type": "organization_candidate"},
+        {"name": "A업체", "source_channel": "email"},
+        {"name": "A업체", "status": "rejected"},
+        {"name": "A업체", "user_id": OTHER_USER_ID},
+        {"user_id": OTHER_USER_ID, "name": "A업체"},
+        {"note": "name is missing"},
+        ["not", "an", "object"],
+    ],
+)
+def test_edit_refuses_bounds_control_chars_unknown_and_owner_fields(payload) -> None:
+    store = _InMemoryApprovedStore()
+    client = _memory_client(store)
+    memory_id = _approve_one(client)
+    before = dict(store.rows[memory_id])
+    response = client.patch(MEMORY_ITEM_PREFIX + memory_id, json=payload)
+    assert response.status_code == 400
+    assert response.json()["ok"] is False
+    assert store.rows[memory_id]["name"] == before["name"]
+    assert store.rows[memory_id]["note"] == before["note"]
+    assert store.rows[memory_id]["memory_type"] == before["memory_type"]
+
+
+def test_patch_and_delete_on_foreign_or_missing_record_return_identical_404() -> None:
+    store = _InMemoryApprovedStore()
+    owner = _memory_client(store, user_id=SIGNED_IN_USER_ID)
+    other = _memory_client(store, user_id=OTHER_USER_ID)
+    memory_id = _approve_one(owner)
+    missing_id = "mem_" + "0" * 32
+    responses = [
+        other.patch(MEMORY_ITEM_PREFIX + memory_id, json={"name": "X"}),
+        other.patch(MEMORY_ITEM_PREFIX + missing_id, json={"name": "X"}),
+        other.delete(MEMORY_ITEM_PREFIX + memory_id),
+        other.delete(MEMORY_ITEM_PREFIX + missing_id),
+    ]
+    for response in responses:
+        assert response.status_code == 404
+        assert response.json() == _NOT_FOUND_BODY
+    assert store.rows[memory_id]["name"] == "A업체"
+    assert len(owner.get(LIST_PATH).json()["memories"]) == 1
+
+
+def test_delete_removes_row_from_list_and_detail_and_second_delete_is_404() -> None:
+    store = _InMemoryApprovedStore()
+    client = _memory_client(store)
+    memory_id = _approve_one(client)
+    response = client.delete(MEMORY_ITEM_PREFIX + memory_id)
+    assert response.status_code == 200
+    assert response.json() == {"ok": True, "deleted": True, "memory_id": memory_id}
+    assert client.get(LIST_PATH).json()["memories"] == []
+    detail = client.get(MEMORY_ITEM_PREFIX + memory_id)
+    assert detail.status_code == 404
+    assert detail.json() == _NOT_FOUND_BODY
+    assert client.delete(MEMORY_ITEM_PREFIX + memory_id).status_code == 404
+    assert memory_id not in store.rows
+
+
+def test_anonymous_cannot_edit_or_delete() -> None:
+    store = _InMemoryApprovedStore()
+    memory_id = _approve_one(_memory_client(store))
+    anonymous = _anonymous_client(store)
+    assert anonymous.patch(MEMORY_ITEM_PREFIX + memory_id, json={"name": "X"}).status_code == 401
+    assert anonymous.delete(MEMORY_ITEM_PREFIX + memory_id).status_code == 401
+    assert store.rows[memory_id]["name"] == "A업체"
+
+
+def test_bad_memory_id_shape_is_400_for_edit_and_delete() -> None:
+    client = _memory_client(_InMemoryApprovedStore())
+    assert client.patch(MEMORY_ITEM_PREFIX + "bad-id", json={"name": "X"}).json()["error"]["code"] == "invalid_memory_id"
+    assert client.delete(MEMORY_ITEM_PREFIX + "bad-id").json()["error"]["code"] == "invalid_memory_id"
+
+
+def test_delete_storage_failure_fails_closed_and_keeps_row() -> None:
+    store = _InMemoryApprovedStore()
+    client = _memory_client(store)
+    memory_id = _approve_one(client)
+    store.delete_approved_memory = AsyncMock(side_effect=RuntimeError("storage down"))
+    response = client.delete(MEMORY_ITEM_PREFIX + memory_id)
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "approved_memory_write_failed"
+    assert memory_id in store.rows
+
+
+def test_edit_and_delete_are_visible_to_another_app_instance_sharing_the_store() -> None:
+    store = _InMemoryApprovedStore()
+    worker_a = _memory_client(store)
+    worker_b = _memory_client(store)
+    memory_id = _approve_one(worker_a)
+    assert worker_a.patch(MEMORY_ITEM_PREFIX + memory_id, json={"name": "C업체"}).status_code == 200
+    assert worker_b.get(MEMORY_ITEM_PREFIX + memory_id).json()["memory"]["name"] == "C업체"
+    assert worker_b.delete(MEMORY_ITEM_PREFIX + memory_id).status_code == 200
+    assert worker_a.get(MEMORY_ITEM_PREFIX + memory_id).status_code == 404
+
+
+def test_canonicalize_edit_shape_rules() -> None:
+    from app.approved_memory import canonicalize_edit
+
+    edit = canonicalize_edit({"name": "  A  ", "note": "  "})
+    assert edit.name == "A"
+    assert edit.note is None
+    for bad in ({"name": "A", "type": "x"}, {"name": "A", "memory_id": "mem_" + "0" * 32}, {"note": "x"}, "text", None):
+        with pytest.raises(ApprovedMemoryError):
+            canonicalize_edit(bad)
+
+
+@pytest.mark.asyncio
+async def test_d1_update_and_delete_are_owner_scoped() -> None:
+    from app.approved_memory import canonicalize_edit
+
+    db = _MemoryD1()
+    store = D1ApprovedMemoryStore(db)
+    created = await store.approve_memory(
+        user_id="usr_owner", workspace_id="ws_1", proposal=canonicalize_proposal(dict(_VALID_PROPOSAL)),
+    )
+    memory_id = created["memory_id"]
+    edit = canonicalize_edit({"name": "B업체", "note": None})
+    assert await store.update_approved_memory(user_id="usr_other", workspace_id="ws_1", memory_id=memory_id, edit=edit) is None
+    assert await store.update_approved_memory(user_id="usr_owner", workspace_id="ws_2", memory_id=memory_id, edit=edit) is None
+    updated = await store.update_approved_memory(user_id="usr_owner", workspace_id="ws_1", memory_id=memory_id, edit=edit)
+    assert updated["name"] == "B업체"
+    assert updated["note"] is None
+    assert updated["memory_type"] == "customer_contact_candidate"
+    assert await store.delete_approved_memory(user_id="usr_other", workspace_id="ws_1", memory_id=memory_id) is False
+    assert await store.delete_approved_memory(user_id="usr_owner", workspace_id="ws_1", memory_id=memory_id) is True
+    assert await store.get_approved_memory(user_id="usr_owner", workspace_id="ws_1", memory_id=memory_id) is None
+    assert await store.delete_approved_memory(user_id="usr_owner", workspace_id="ws_1", memory_id=memory_id) is False
+    update_sql = [sql for sql in db.prepared if sql.startswith("UPDATE claw_approved_memory")]
+    delete_sql = [sql for sql in db.prepared if sql.startswith("DELETE FROM claw_approved_memory")]
+    assert update_sql and delete_sql
+    for sql in update_sql + delete_sql:
+        assert "WHERE id=? AND user_id=? AND workspace_id=?" in sql
+        assert "usr_" not in sql and "ws_" not in sql

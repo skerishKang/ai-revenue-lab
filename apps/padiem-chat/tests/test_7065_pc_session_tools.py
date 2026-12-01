@@ -326,7 +326,8 @@ def test_verified_admin_input_crosses_storage_windows_as_one_line(rig, monkeypat
     assert sent["ok"] and sent["output"] == script + "\n"
     assert sent["program_state"] == "running"
     assert rig[2].operations[-1]["length"] == 65536
-    assert rig[2].operations[-1]["wait_ms"] == 10000
+    # A verified administrator's wait is not cut to the member ceiling (#9098 PR 2).
+    assert rig[2].operations[-1]["wait_ms"] == 12000
     assert len(rig[1].staged) == 2 and len(rig[3].takes) == 2 and not rig[3].values
     queued = rig[1].staged[-1]["command"]
     marker = json.loads(queued)["session_input"]

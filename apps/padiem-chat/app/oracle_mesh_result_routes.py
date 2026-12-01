@@ -306,10 +306,33 @@ async def oracle_mesh_read_result(request: Request) -> JSONResponse:
         ),
         scoped=command_scope is not None,
     )
-    return await _acknowledge_result(
+    receipt = await _acknowledge_result(
         history_store, dispatch, outcome=outcome, message_id=base_message_id,
         status=status, appended=appended, claim=claim, audit=audit,
     )
+    if command_scope is not None and outcome != "failed" and receipt.status_code == 200:
+        await _close_connector_run(history_store, dispatch, summary)
+    return receipt
+
+
+async def _close_connector_run(history_store, dispatch, summary) -> None:
+    """The command of a connector run ended well, so the run has ended.
+
+    This is where the PC's work is known to be over, whether or not the caller
+    that started it is still there to read it. The store closes only a run the
+    connector gateway staged, and only once every command of it has a terminal
+    result — which is why this runs after the dispatch itself is closed. A
+    refusal changes nothing here: the result is stored and acknowledged, and a
+    command still open closes the run when its own result arrives.
+    """
+    seal = getattr(history_store, "seal_connector_run", None)
+    if not callable(seal):
+        return
+    try:
+        await seal(user_id=dispatch["user_id"], run_id=dispatch["run_id"],
+                   summary=summary, status="completed")
+    except Exception:
+        return
 
 
 

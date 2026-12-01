@@ -27,6 +27,7 @@ class El {
     this.text = "";
     this.hidden = false;
     this.listeners = {};
+    this.style = {};
     this.className = "";
     this.parent = null;
     this.isConnected = true;
@@ -172,6 +173,11 @@ function makeDom(responses, options = {}) {
   vm.runInContext(dependency, sandbox);
   vm.runInContext(shareApproval, sandbox);
   vm.runInContext(script, sandbox);
+  // The directory detail module draws the row's smaller information line;
+  // like the page, the harness loads it after the card itself.
+  const detailSource = fs.readFileSync(
+    path.join(__dirname, "..", "static", "pc-pairing-detail.js"), "utf8");
+  vm.runInContext(detailSource, sandbox);
   // #8898: the reconnect module loads after the card, like index.html does.
   const reconnectSource = fs.readFileSync(
     path.join(__dirname, "..", "static", "pc-pairing-reconnect.js"), "utf8");
@@ -219,6 +225,12 @@ const OFFLINE_LINK = {
   state: "active",
   online: false,
   last_seen_at: "2026-11-02T09:00:00Z",
+  drivesStatus: "ready",
+  drivesUpdatedAt: "2026-11-02T09:00:00Z",
+  drives: [
+    { path: "C:", name: "Windows", kind: "fixed", free_bytes: 100, total_bytes: 200 },
+    { path: "D:", name: "Data", kind: "fixed", free_bytes: null, total_bytes: null },
+  ],
   roots: [],
 };
 
@@ -543,6 +555,9 @@ async function main() {
 
   const activeRow = shown.ids().find((n) => (n.className || "") === "pc-pairing-link"
     && n.allText().includes("집 PC"));
+  check("the row's second line is the cached drive state and the last-seen mark",
+    activeRow.allText().includes("드라이브 확인 중")
+    && activeRow.allText().includes("마지막 사용"), activeRow.allText());
   const toggle = activeRow.ids().find((n) => (n.className || "") === "pc-pairing-menu-toggle");
   const panel = activeRow.ids().find((n) => (n.className || "") === "pc-pairing-menu-panel");
   toggle.click();
@@ -586,6 +601,10 @@ async function main() {
   fireObservers(listed.observers);
   const offlineRow = shown.ids().find((n) => (n.className || "") === "pc-pairing-link"
     && n.allText().includes("사무실 PC"));
+  check("a reported drive list is drawn small under the PC name",
+    offlineRow.ids().some((n) => (n.className || "") === "pc-pairing-detail"
+      && n.allText().includes("드라이브 C: · D:") && n.allText().includes("마지막 사용")),
+    offlineRow.allText());
   const reconnectButton = offlineRow.ids().find((n) => n.matchesClass("pc-pairing-reconnect"));
   check("the offline row shows 다시 연결 on the row itself, outside the menu",
     reconnectButton && reconnectButton.textContent === "다시 연결"

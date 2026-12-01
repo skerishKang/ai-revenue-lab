@@ -16,7 +16,7 @@ from .pc_walk_arguments import valid_list_page, valid_search_page
 
 # Leave time for the gateway to record the receipt and return it through the edge.
 # This is an HTTP response window. It is never sent to a PC executor.
-MCP_RESPONSE_WAIT_SECONDS = 70
+MCP_RESPONSE_WAIT_SECONDS = 70  # tier-limit-keep: 3 gateway edge reply window; the job continues by handback
 
 #: Rows per queue RPC, independent of the caller's complete history length.
 PC_JOBS_RECENT_PAGE_SIZE = 200
