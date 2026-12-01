@@ -420,10 +420,10 @@
     name.title = name.textContent;
     // The second line is rendered by the post-card detail module, keeping this
     // card within its reviewed size cap without changing its name/menu contract.
+    // #8873: the identity column stays in the detail module's CSS sheet.
     const identity = element("span", "pc-pairing-identity");
     identity.append(name, element("small", "pc-pairing-detail",
       window.PadiemPcPairingRowDetail?.text(link) || ""));
-    identity.setAttribute("style", "display:flex;flex-direction:column;flex:1 1 auto;min-width:0");
     // #6694 (A): an active link whose MeshCentral agent is not connected is a
     // PC that is offline right now - the pairing record is not the connection.
     // The badge says so, with the moment the node was last actually connected.

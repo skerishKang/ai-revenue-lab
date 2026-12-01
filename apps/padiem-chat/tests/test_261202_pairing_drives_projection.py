@@ -1,4 +1,4 @@
-"""#헝거8: cached drive inventory rides the owner's existing pairing response.
+"""Cached drive inventory rides the owner's existing pairing response.
 
 The pairing list already asks the Mesh store about each own link. It now also
 projects that store's cached drive snapshot (#9301) so the screen can show a

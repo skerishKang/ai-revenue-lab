@@ -1,4 +1,4 @@
-// #헝거8 — a connector directory row's second line, kept out of the size-capped card.
+// A connector directory row's second line, kept out of the size-capped card.
 // Only fields already in the account's pairing answer are shown: the executor's
 // cached drive inventory and the last time Mesh actually saw the PC.
 (() => {

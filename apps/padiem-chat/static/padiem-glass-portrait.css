@@ -651,7 +651,7 @@ html[data-theme="padiem-glass"] .glass-shell-vein path {
 
 html:not([data-theme="padiem-glass"]) .glass-shell-portrait,
 html:not([data-theme="padiem-glass"]) .glass-shell-field,
-/* #헝거8: the landing portrait stays off the Connectors sub-screen. */
+/* The landing portrait stays off the Connectors sub-screen. */
 html[data-theme="padiem-glass"] body .app-shell[data-state="connectors"] .main-panel::before,
 html[data-theme="padiem-glass"] body .app-shell[data-state="connectors"] .glass-shell-portrait,
 html[data-theme="padiem-glass"] body .app-shell[data-state="connectors"] .glass-shell-field {
