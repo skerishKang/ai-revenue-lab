@@ -1963,6 +1963,11 @@ html[data-theme="padiem-glass"] {
   --project-file-remove-hover-text: var(--danger);
   --project-file-row-edge: var(--line);
   --connector-card-hairline: color-mix(in srgb, var(--text-deep-ink) 50%, transparent);
+  /* #8873: the status pill's own 1px ring. Its row lands inside the text
+     box, so it must stay clear of the 4.5:1 body-text floor while still
+     outlining the fill: 40% composited keeps 5.4:1 against the status ink
+     and 2.3:1 against the pill fill at both measured widths. */
+  --connector-status-ring: color-mix(in srgb, var(--text-deep-ink) 40%, transparent);
   /* #6100: 38% 백색 --line은 카드 헤어라인으로 남는다(연결 화면이 이 값을
      쓴다). 입력칸은 이 테마가 실제로 합성되는 채움에 대해 3:1 이상인
      자체 테두리 토큰을 쓴다. */
