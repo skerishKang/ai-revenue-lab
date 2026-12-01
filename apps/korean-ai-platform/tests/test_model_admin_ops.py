@@ -29,6 +29,7 @@ from app.factory import create_app
 from app.pilot import model_admin_ops as ops
 from app.pilot.model_registry_file import read_overlay, read_registry, write_overlay
 from app.pilot.service_proof import PROOF_HEADER, PROOF_TIME_HEADER, compute_service_proof
+from padiem_ai_core.tier_limits import MEMBER_LIMITS
 
 from _registry_values import credential_binding_slot, process_catalog_restored
 
@@ -637,10 +638,18 @@ def test_the_value_never_reaches_the_audit_log(client, tmp_path, monkeypatch):
 
     audit_file = Path(os.environ["B14_REGISTRY_OVERLAY_PATH"]).with_name("model_admin_audit.jsonl")
     assert SYNTHETIC_VALUE not in audit_file.read_text(encoding="utf-8")
-def test_audit_cursor_reads_past_two_pages_without_repeating_appended_entries(client):
+def test_admin_audit_read_is_uncapped_and_member_fallback_keeps_paging(client, monkeypatch):
     path = ops._overlay_audit_path()
     old_rows = [{"index": i, "detail": "x" * 1800} for i in range(120)]
     path.write_bytes(b"".join(json.dumps(row).encode() + b"\n" for row in old_rows))
+    whole = get(client, AUDIT)
+    assert whole.status_code == 200
+    assert [row["index"] for row in whole.json()["entries"]] == list(reversed(range(120)))
+    assert whole.json()["next_cursor"] is None
+    monkeypatch.setattr(
+        "app.pilot.model_audit_pages.limits_for_admin",
+        lambda _value: MEMBER_LIMITS,
+    )
     seen = []
     endpoint = AUDIT
     for size in (50, 50, 20):
@@ -660,3 +669,9 @@ def test_audit_cursor_reads_past_two_pages_without_repeating_appended_entries(cl
     assert get(client, f"{AUDIT}?before=invalid").status_code == 400
     assert get(client, AUDIT).json()["entries"][0]["index"] == 120
     assert client.get(AUDIT).status_code == 401
+
+
+def test_audit_refuses_a_proof_for_another_body(client):
+    response = client.get(AUDIT, headers=_proof(PROOF_SECRET, b"another-body"))
+    assert response.status_code == 401
+    assert response.json()["error"]["code"] == "b14_service_proof_required"
