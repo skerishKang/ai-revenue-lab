@@ -449,12 +449,19 @@ def test_core_and_engine_client_verify_identical_pdf_xlsx_gateway_selectors(args
     }
     assert parse_pc_gateway(common)["arguments"]==args
     assert _parse_pc_gateway(common)["arguments"]==args
+    # #9098: the wire parser is syntax-only. A verified admin's selection over
+    # the member page/cell value passes both parsers identically; the member
+    # numeric cap is enforced in the Chat authority, not here.
+    for large in (
+        {"path":"sample.pdf","page":1,"page_count":23},
+        {"path":"sample.xlsx","sheet":"견적서","range":"A1:D1001"},
+    ):
+        for validator in (parse_pc_gateway,_parse_pc_gateway):
+            assert validator({**common,"arguments":large})["arguments"]==large
     for bad in (
         {**args, "offset":0},
         {**args,"start_line":1},
         {"path":"sample.pdf","page":0,"page_count":1},
-        {"path":"sample.pdf","page":1,"page_count":11},
-        {"path":"sample.xlsx","sheet":"견적서","range":"A1:Z100"},
         {"path":"sample.xlsx","sheet":"견적서","range":"A1:ZZZZ30"},
         {"path":"sample.xlsx","sheet":"견적서","range":"A0:D30"},
     ):

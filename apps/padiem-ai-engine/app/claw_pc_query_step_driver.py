@@ -2116,6 +2116,11 @@ def _make_pc_read_chunk_handler(*, service, request_factory, secret):
             )
         if not isinstance(arguments, Mapping):
             raise ToolHandlerError("pc_chunk_arguments_invalid", "Invalid range arguments")
+        scope = PC_QUERY_RUN_SCOPE.get()
+        # Only the server-authored MCP gateway sets unbounded_wait from its
+        # verified grade. Missing or non-True state keeps member selectors.
+        limits = (ADMIN_LIMITS if isinstance(scope, dict) and scope.get("unbounded_wait") is True
+                  else MEMBER_LIMITS)
         line_mode = "start_line" in arguments or "line_count" in arguments
         pdf_mode = "page" in arguments or "page_count" in arguments
         xlsx_mode = "sheet" in arguments or "range" in arguments
@@ -2132,7 +2137,9 @@ def _make_pc_read_chunk_handler(*, service, request_factory, secret):
         if pdf_mode:
             from padiem_ai_core.pc_document_selectors import valid_pdf_selection
             page, page_count = arguments["page"], arguments["page_count"]
-            if not valid_pdf_selection(page, page_count):
+            # Grammar only. Chat authorizes the actual grade before the PC
+            # command; the signed result states whether it was admin.
+            if not valid_pdf_selection(page, page_count, max_page_count=limits.read_pdf_max_pages):
                 raise ToolHandlerError("pc_chunk_arguments_invalid", "Invalid PDF page range")
             offset = length = start_line = line_count = sheet = cell_range = None
             reference = "%s\npdf\n%d\n%d" % (path, page, page_count)
@@ -2140,7 +2147,7 @@ def _make_pc_read_chunk_handler(*, service, request_factory, secret):
         elif xlsx_mode:
             from padiem_ai_core.pc_document_selectors import valid_xlsx_selection
             sheet, cell_range = arguments["sheet"], arguments["range"]
-            if not valid_xlsx_selection(sheet, cell_range):
+            if not valid_xlsx_selection(sheet, cell_range, max_cells=limits.read_xlsx_max_cells):
                 raise ToolHandlerError("pc_chunk_arguments_invalid", "Invalid XLSX sheet and cell range")
             offset = length = start_line = line_count = page = page_count = None
             reference = "%s\nxlsx\n%s\n%s" % (path, sheet, cell_range)
@@ -2261,6 +2268,7 @@ def _make_pc_read_chunk_handler(*, service, request_factory, secret):
                     final["output"], offset=offset, length=length,
                     start_line=start_line, line_count=line_count,
                     page=page, page_count=page_count, sheet=sheet, cell_range=cell_range,
+                    limits=(ADMIN_LIMITS if final.get("read_unbounded") is True else MEMBER_LIMITS),
                 )
                 emit_progress("result")
                 return {

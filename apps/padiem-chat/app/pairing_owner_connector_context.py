@@ -6,6 +6,9 @@ the authority judges the account and creates the row only if it is absent.
 Nothing here writes a grant, a consent or a ticket, and nothing is deleted when
 a pairing ends. A refusal never changes the pairing or the presence receipt; the
 owner is retried after a bounded wait. Logs carry no owner or device value.
+
+Operator-registered PCs (the deployment ownership map) are not targets of this hook: with no active,
+unpaused link the beat is counted as no_link and nothing is ensured.
 """
 from __future__ import annotations
 
@@ -16,6 +19,7 @@ import time
 from typing import Any, Callable
 
 from .control_plane_identity import IdentityBridgeError
+from .pairing_context_minute import count_outcome
 
 _LOG = logging.getLogger(__name__)
 #: Success is remembered for an hour per owner, so a beat does not re-ask.
@@ -76,9 +80,11 @@ async def _ensure_claimed(app: Any, owner: str, ensure: Callable[..., Any], cloc
         _LOG.warning("pairing_connector_context=retry_later reason=%s code=%s", type(exc).__name__, code)
         if code == _DISABLED_CODE:
             _table(app)[owner] = clock() + DISABLED_TTL_SECONDS
+        count_outcome(app, "retry_later")
         return "retry_later"
     _table(app)[owner] = clock() + ENSURED_TTL_SECONDS
     _LOG.info("pairing_connector_context=ensured")
+    count_outcome(app, "ensured")
     return "ensured"
 
 
@@ -88,8 +94,10 @@ async def ensure_pairing_owner_context(app: Any, owner_user_id: Any, *, clock: C
         return "skipped"
     ensure = _authority_ensure(app)
     if ensure is None:
+        count_outcome(app, "unavailable")
         return "unavailable"
     if not _claim(app, owner_user_id, clock()):
+        count_outcome(app, "throttled")
         return "throttled"
     return await _ensure_claimed(app, owner_user_id, ensure, clock)
 
@@ -99,7 +107,11 @@ def schedule_pairing_owner_context(app: Any, owner_user_id: Any, *, clock: Calla
     if not isinstance(owner_user_id, str) or not owner_user_id:
         return False
     ensure = _authority_ensure(app)
-    if ensure is None or not _claim(app, owner_user_id, clock()):
+    if ensure is None:
+        count_outcome(app, "unavailable")
+        return False
+    if not _claim(app, owner_user_id, clock()):
+        count_outcome(app, "throttled")
         return False
     coro = _ensure_claimed(app, owner_user_id, ensure, clock)
     try:
@@ -119,4 +131,5 @@ def schedule_pairing_owner_context(app: Any, owner_user_id: Any, *, clock: Calla
         coro.close()
         _table(app).pop(owner_user_id, None)
         return False
+    count_outcome(app, "scheduled")
     return True

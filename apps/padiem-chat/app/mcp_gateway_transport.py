@@ -232,12 +232,14 @@ def _static_tool_definitions(*, shell_user_mode_enabled: bool = False,
                                   "description": "읽을 최대 줄 수(1~1000). 바이트 범위와 함께 쓸 수 없습니다."},
                    "page": {"type": "integer", "minimum": 1,
                             "description": "PDF 원래 페이지 번호(1부터). page_count와 함께 줍니다."},
-                   "page_count": {"type": "integer", "minimum": 1, "maximum": 10,
-                                  "description": "PDF 최대 10쪽. 바이트·줄 범위와 혼합 불가."},
+                   "page_count": {"type": "integer", "minimum": 1,
+                                  **({"maximum": file_limits.read_pdf_max_pages}
+                                     if file_limits.read_pdf_max_pages is not None else {}),
+                                  "description": "PDF 회원 선택당 10쪽, 관리자는 다음 페이지 커서로 이어 읽습니다."},
                    "sheet": {"type": "string", "minLength": 1, "maxLength": 128,  # tier-limit-keep: 1 validate XLSX sheet selector input
                              "description": "XLSX 시트 이름(정확하게 일치)."},
                    "range": {"type": "string", "minLength": 5, "maxLength": 32,
-                             "description": "XLSX 직사각형 A1:D30, 최대 2,000셀."},
+                             "description": "XLSX 직사각형 A1:D30, 회원은 요청당 2,000셀, 관리자는 이어 읽기."},
                    "job_id": _JOB_ID, "device": _DEVICE}, required=[]),
         _tool("pc_shell", "PC 명령 실행",
                   "연결 PC에 명령을 접수하면 작업 ID를 곧바로 돌려줍니다. 응답 시점에 바로 확인되는 결과는 함께 돌려줍니다. 진행 중인 명령은 pc_shell_read로 확인하세요.",
@@ -359,6 +361,12 @@ def validate_tool_arguments(name, arguments, *, user_mode_enabled: bool | None =
     properties = tool["inputSchema"]["properties"]
     if name == "pc_list":
         properties = {**properties, **_list_properties(file_limits)}
+    elif name == "pc_read" and file_limits.read_pdf_max_pages is None:
+        # The public member schema advertises its original maximum; the
+        # verified admin validator receives a schema without that total cap.
+        page_schema = dict(properties["page_count"])
+        page_schema.pop("maximum", None)
+        properties = {**properties, "page_count": page_schema}
     if (not set(tool["inputSchema"]["required"]) <= set(arguments)
             or not set(arguments) <= set(properties)):
         return False
@@ -417,6 +425,16 @@ def validate_tool_arguments(name, arguments, *, user_mode_enabled: bool | None =
             valid = False
         if not valid:
             break
+    if valid and name == "pc_read":
+        from padiem_ai_core.pc_document_selectors import valid_pdf_selection, valid_xlsx_selection
+        if "page" in arguments and not valid_pdf_selection(
+                arguments["page"], arguments["page_count"],
+                max_page_count=file_limits.read_pdf_max_pages):
+            return False
+        if "sheet" in arguments and not valid_xlsx_selection(
+                arguments["sheet"], arguments["range"],
+                max_cells=file_limits.read_xlsx_max_cells):
+            return False
     if valid and name.startswith("pc_browser_"):
         try:
             from .claw_pc_browser_command import browser_arguments
