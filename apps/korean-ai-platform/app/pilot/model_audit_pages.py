@@ -7,7 +7,7 @@ import os
 import re
 from pathlib import Path
 
-from padiem_ai_core.tier_limits import MEMBER_LIMITS
+from padiem_ai_core.tier_limits import limits_for_admin
 
 
 _CHUNK_BYTES = 64 * 1024  # tier-limit-keep: 4 Read the file in bounded chunks.
@@ -59,25 +59,32 @@ def _page_end(stream, identity, size, before):
 
 
 def read_audit_page(path: Path, before: str | None):
-    # The page size lives in the central tier table, not in a local bound.
-    page_rows = MEMBER_LIMITS.model_audit_page_rows
+    # The model-ops audit route is a server-proven admin surface, so its page
+    # size comes from the admin row; a resolved member row keeps the member
+    # value. ``None`` means no page bound: the whole log answers one request.
+    page_rows = limits_for_admin(True).model_audit_page_rows
     try:
         with path.open("rb") as stream:
             info = os.fstat(stream.fileno())
             identity = f"{info.st_dev:x}.{info.st_ino:x}"
             end = _page_end(stream, identity, info.st_size, before)
-            lines = list(itertools.islice(_lines_backwards(stream, end), page_rows + 1))
+            if page_rows is None:
+                lines = list(_lines_backwards(stream, end))
+            else:
+                lines = list(itertools.islice(_lines_backwards(stream, end), page_rows + 1))
     except OSError as exc:
         if before is not None:
             raise InvalidAuditCursor() from exc
         return [], None
     rows = []
-    for _, line in lines[:page_rows]:
+    for _, line in (lines if page_rows is None else lines[:page_rows]):
         try:
             row = json.loads(line.decode("utf-8", errors="ignore"))
         except ValueError:
             continue
         if isinstance(row, dict):
             rows.append(row)
-    cursor = f"{identity}.{lines[page_rows - 1][0]:x}" if len(lines) > page_rows else None
+    cursor = None
+    if page_rows is not None and len(lines) > page_rows:
+        cursor = f"{identity}.{lines[page_rows - 1][0]:x}"
     return rows, cursor
