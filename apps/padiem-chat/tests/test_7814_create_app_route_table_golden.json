@@ -2470,6 +2470,22 @@
  },
  {
   "type": "Route",
+  "path": "/api/claw/memory/{memory_id}",
+  "methods": [
+   "PATCH"
+  ],
+  "endpoint": "claw_memory_update"
+ },
+ {
+  "type": "Route",
+  "path": "/api/claw/memory/{memory_id}",
+  "methods": [
+   "DELETE"
+  ],
+  "endpoint": "claw_memory_delete"
+ },
+ {
+  "type": "Route",
   "path": "/api/claw/automation/rules",
   "methods": [
    "GET",

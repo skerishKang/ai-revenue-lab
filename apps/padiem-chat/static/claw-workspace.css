@@ -977,6 +977,47 @@
   color: var(--text);
   word-break: break-word;
 }
+.claw-approved-detail-notice {
+  margin: 0;
+  font-size: 13px;
+  color: var(--accent);
+}
+.claw-approved-edit {
+  display: grid;
+  gap: 10px;
+}
+.claw-approved-edit-label {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--muted);
+}
+.claw-approved-edit-name,
+.claw-approved-edit-note {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card-bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 400;
+}
+.claw-approved-edit-note {
+  min-height: 88px;
+  resize: vertical;
+}
+.claw-approved-edit-name:focus-visible,
+.claw-approved-edit-note:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.claw-approved-delete {
+  color: var(--danger);
+}
 
 /* Claw intentionally owns no theme-specific palette.
  * Shared visual roles inherit the active Padiem Chat theme tokens above.

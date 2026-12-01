@@ -172,47 +172,163 @@
           const id = card.dataset.memoryId;
           if (id) loadApprovedMemoryDetail(id);
         });
-        actions.appendChild(detailBtn);
+        actions.append(
+          detailBtn,
+          actionButton("claw-memory-edit", "claw-approved-action", () => loadApprovedMemoryDetail(card.dataset.memoryId, { editing: true })),
+          actionButton("claw-memory-delete", "claw-approved-action claw-approved-delete", () => deleteApprovedMemory(card.dataset.memoryId)),
+        );
         card.append(head, meta, note, actions);
         return card;
       }
 
-      function renderApprovedMemoryDetail(memory) {
+      function actionButton(labelKey, className, onClick) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = className;
+        button.textContent = deps.clawT(labelKey);
+        button.addEventListener("click", onClick);
+        return button;
+      }
+
+      function renderApprovedMemoryDetail(memory, options = {}) {
         const existing = clawApprovedList?.querySelector(".claw-approved-detail");
         if (existing) existing.remove();
         const detail = document.createElement("div");
         detail.className = "claw-approved-detail";
-        const rows = [
-          { label: deps.clawT("claw-memory-type"), value: memory.memory_type || "" },
-          { label: deps.clawT("claw-memory-name"), value: memory.name || "" },
-          { label: deps.clawT("claw-memory-note"), value: memory.note || "" },
-          { label: deps.clawT("claw-memory-channel"), value: memory.source_channel || "" },
-          { label: deps.clawT("claw-memory-status"), value: memory.status === "approved" ? deps.clawT("claw-memory-status-approved") : deps.uiT("status-unknown") },
-          { label: deps.clawT("claw-memory-created"), value: memory.created_at || "" },
-          { label: deps.clawT("claw-memory-updated"), value: memory.updated_at || "" },
-        ];
-        rows.forEach((row) => {
-          const rowEl = document.createElement("div");
-          rowEl.className = "claw-approved-detail-row";
-          const label = document.createElement("span");
-          label.className = "claw-approved-detail-label";
-          label.textContent = row.label;
-          const value = document.createElement("span");
-          value.className = "claw-approved-detail-value";
-          value.textContent = row.value;
-          rowEl.append(label, value);
-          detail.appendChild(rowEl);
-        });
-        const closeBtn = document.createElement("button");
-        closeBtn.type = "button";
-        closeBtn.className = "claw-approved-action";
-        closeBtn.textContent = deps.clawT("claw-memory-close");
-        closeBtn.addEventListener("click", () => {
+        if (options.notice) {
+          const notice = document.createElement("p");
+          notice.className = "claw-approved-detail-notice";
+          notice.setAttribute("role", "status");
+          notice.textContent = options.notice;
+          detail.appendChild(notice);
+        }
+        if (options.editing === true) {
+          detail.appendChild(buildApprovedMemoryEditForm(memory));
+        } else {
+          const rows = [
+            { label: deps.clawT("claw-memory-type"), value: memory.memory_type || "" },
+            { label: deps.clawT("claw-memory-name"), value: memory.name || "" },
+            { label: deps.clawT("claw-memory-note"), value: memory.note || "" },
+            { label: deps.clawT("claw-memory-channel"), value: memory.source_channel || "" },
+            { label: deps.clawT("claw-memory-status"), value: memory.status === "approved" ? deps.clawT("claw-memory-status-approved") : deps.uiT("status-unknown") },
+            { label: deps.clawT("claw-memory-created"), value: memory.created_at || "" },
+            { label: deps.clawT("claw-memory-updated"), value: memory.updated_at || "" },
+          ];
+          rows.forEach((row) => {
+            const rowEl = document.createElement("div");
+            rowEl.className = "claw-approved-detail-row";
+            const label = document.createElement("span");
+            label.className = "claw-approved-detail-label";
+            label.textContent = row.label;
+            const value = document.createElement("span");
+            value.className = "claw-approved-detail-value";
+            value.textContent = row.value;
+            rowEl.append(label, value);
+            detail.appendChild(rowEl);
+          });
+        }
+        const actions = document.createElement("div");
+        actions.className = "claw-approved-card-actions";
+        if (options.editing === true) {
+          actions.appendChild(actionButton("claw-memory-cancel", "claw-approved-action", () => renderApprovedMemoryDetail(memory)));
+        } else {
+          actions.append(
+            actionButton("claw-memory-edit", "claw-approved-action", () => renderApprovedMemoryDetail(memory, { editing: true })),
+            actionButton("claw-memory-delete", "claw-approved-action claw-approved-delete", () => deleteApprovedMemory(memory.memory_id)),
+          );
+        }
+        actions.appendChild(actionButton("claw-memory-close", "claw-approved-action", () => {
           detail.remove();
           loadApprovedMemoryList();
-        });
-        detail.appendChild(closeBtn);
+        }));
+        detail.appendChild(actions);
         clawApprovedList?.appendChild(detail);
+      }
+
+      // #8981: the owner edits name and note only; nothing else is sent.
+      function buildApprovedMemoryEditForm(memory) {
+        const field = (labelKey, input) => {
+          const label = document.createElement("label");
+          label.className = "claw-approved-edit-label";
+          label.textContent = deps.clawT(labelKey);
+          label.appendChild(input);
+          return label;
+        };
+        const nameInput = document.createElement("input");
+        nameInput.type = "text";
+        nameInput.className = "claw-approved-edit-name";
+        nameInput.maxLength = 120;
+        nameInput.value = memory.name || "";
+        const noteInput = document.createElement("textarea");
+        noteInput.className = "claw-approved-edit-note";
+        noteInput.maxLength = 500;
+        noteInput.value = memory.note || "";
+        const form = document.createElement("div");
+        form.className = "claw-approved-edit";
+        form.append(
+          field("claw-memory-name", nameInput),
+          field("claw-memory-note", noteInput),
+          actionButton("claw-memory-save", "claw-approved-action claw-approved-save", () => saveApprovedMemoryEdit(memory.memory_id, nameInput.value, noteInput.value)),
+        );
+        return form;
+      }
+
+      async function saveApprovedMemoryEdit(memoryId, name, note) {
+        if (!memoryId || approvedMemoryInFlight) return;
+        const cleanName = String(name || "").trim();
+        if (!cleanName) {
+          setApprovedMemoryStatus(deps.clawT("claw-memory-error-invalid-edit"), "error");
+          return;
+        }
+        approvedMemoryInFlight = true;
+        setApprovedMemoryStatus("", "");
+        try {
+          const response = await fetch(`/api/claw/memory/${encodeURIComponent(memoryId)}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json", "Accept": "application/json" },
+            cache: "no-store",
+            body: JSON.stringify({ name: cleanName, note: String(note || "") }),
+          });
+          const data = await response.json().catch(() => null);
+          if (!response.ok || !data || data.ok !== true || !data.memory) {
+            throw deps.mappedUiError(deps.approvedMemoryErrorMessage(data, response), data);
+          }
+          renderApprovedMemoryDetail(data.memory, { notice: deps.clawT("claw-memory-saved") });
+        } catch (error) {
+          setApprovedMemoryStatus(deps.safeLocalUiMessage(error, deps.clawT("claw-memory-error-generic")), "error", error?.code);
+        } finally {
+          approvedMemoryInFlight = false;
+        }
+      }
+
+      // #8981: deleting asks once; a declined question sends nothing.
+      async function deleteApprovedMemory(memoryId) {
+        if (!memoryId || approvedMemoryInFlight) return;
+        approvedMemoryInFlight = true;
+        try {
+          const confirmed = await window.PadiemConfirmDialog.confirm({
+            title: deps.clawT("claw-memory-delete-title"),
+            message: deps.clawT("claw-memory-delete-message"),
+            cancelLabel: deps.clawT("claw-memory-cancel"),
+            confirmLabel: deps.clawT("claw-memory-delete"),
+          });
+          if (!confirmed) return;
+          setApprovedMemoryStatus("", "");
+          const response = await fetch(`/api/claw/memory/${encodeURIComponent(memoryId)}`, {
+            method: "DELETE",
+            headers: { "Accept": "application/json" },
+            cache: "no-store",
+          });
+          const data = await response.json().catch(() => null);
+          if (!response.ok || !data || data.ok !== true || data.deleted !== true) {
+            throw deps.mappedUiError(deps.approvedMemoryErrorMessage(data, response), data);
+          }
+          await fetchApprovedMemoryList();
+        } catch (error) {
+          setApprovedMemoryStatus(deps.safeLocalUiMessage(error, deps.clawT("claw-memory-error-generic")), "error", error?.code);
+        } finally {
+          approvedMemoryInFlight = false;
+        }
       }
 
       // Unguarded fetch: callers hold the single-flight flag while awaiting this.
@@ -300,7 +416,7 @@
         }
       }
 
-      async function loadApprovedMemoryDetail(memoryId) {
+      async function loadApprovedMemoryDetail(memoryId, options = {}) {
         if (!clawApprovedMemory || approvedMemoryInFlight) return;
         approvedMemoryInFlight = true;
         setApprovedMemoryStatus("", "");
@@ -316,6 +432,7 @@
           if (clawApprovedLoading) clawApprovedLoading.hidden = true;
           if (clawApprovedList) clawApprovedList.hidden = false;
           renderApprovedMemoryDetail(data.memory);
+          if (options.editing === true) renderApprovedMemoryDetail(data.memory, { editing: true });
           // #4488 Phase A follow-up: a detail opened from inside the panel must be
           // visible (run-history focus parity — open the disclosure first).
           if (clawApprovedDisclosure) clawApprovedDisclosure.open = true;
@@ -371,6 +488,8 @@
         loadApprovedMemoryList,
         loadMoreApprovedMemories,
         loadApprovedMemoryDetail,
+        saveApprovedMemoryEdit,
+        deleteApprovedMemory,
         syncApprovedMemoryVisibility,
         wireMemoryListeners,
         wireMemoryReviewContract,
