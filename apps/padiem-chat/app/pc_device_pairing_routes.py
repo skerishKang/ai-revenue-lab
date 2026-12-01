@@ -1441,13 +1441,18 @@ async def pc_pairing_claim(request: Request) -> JSONResponse:
         )
         return refused
     if shares:
+        # The candidates belong to the account the code was issued to, which the
+        # redeemed link carries. A share that cannot be recorded does not fail the
+        # claim: the code is already consumed and the link exists, so the claim
+        # stays a success and only the fact is logged.
         seeded, refused_shares = await _await_store(
             store.seed_share_candidates,
-            owner=user_id, link=link, candidates=shares, moment=_stamp(_now()),
+            owner=link.get("user_id"), link=link, candidates=shares, moment=_stamp(_now()),
         )
-        if refused_shares is not None:
-            return refused_shares
-        link = seeded
+        if refused_shares is None:
+            link = seeded
+        else:
+            logging.getLogger(__name__).warning("pc_pairing_shares=not_recorded")
     # #6460: the account just gained a PC; its cached connector scope is stale.
     if link.get("_superseded_mesh_node_ids"):
         from .claw_pc_device_selection_store import sync_superseded_device_selections
