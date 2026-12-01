@@ -106,10 +106,11 @@ from app.oracle_mesh_read_return_routes import (
 from pc_account_data_cleanup import QueuePcAccountDataStore
 
 from internal_store import (
-    DESKTOP_TEXT_METHODS, DISPATCH_METHODS, DRIVE_METHODS, INTERNAL_STORE_PATH,
+    CONTEXT_MARK_METHODS, DESKTOP_TEXT_METHODS, DISPATCH_METHODS, DRIVE_METHODS, INTERNAL_STORE_PATH,
     PAIRING_METHODS, PRESENCE_METHODS,
     make_internal_handler,
 )
+from connector_context_marks import ConnectorContextMarks
 from schema import open_queue
 
 DEFAULT_DB_PATH = "/opt/padiem/mesh-queue/queue.sqlite3"
@@ -166,6 +167,8 @@ def store_resolvers():
         table[name] = by_holder("pc_device_pairing_store")
     for name in PRESENCE_METHODS:
         table[name] = by_holder("mesh_device_presence_store")
+    for name in CONTEXT_MARK_METHODS:
+        table[name] = by_holder("connector_context_marks")
     for name in DRIVE_METHODS:
         table[name] = by_holder("mesh_device_drive_store")
     for name in PC_OUTPUT_METHODS:
@@ -275,6 +278,10 @@ def create_app(*, db_path: str | None = None, channel_secret: str,
     app.state.settings = SimpleNamespace(mcp_pc_session_enabled=mcp_pc_session_enabled)
     app.state.history_store = QueueHistoryStore(database, run_ownership=_forwarded_run_ownership)
     app.state.mesh_device_presence_store = D1MeshDevicePresenceStore(database)
+    # #261201: the presence beat marks owners here; the Chat host takes them. This
+    # process holds no identity authority and no identity secret.
+    app.state.connector_context_marks = ConnectorContextMarks()
+    app.state.connector_context_proc = "queue"
     app.state.mesh_device_drive_store = D1MeshDeviceDriveStore(database)
     app.state.queue_database = database
     output_root = output_directory or os.environ.get("PADIEM_OUTPUT_STORE_DIR") or str(
