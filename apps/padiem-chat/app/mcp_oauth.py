@@ -35,6 +35,7 @@ from .mcp_oauth_metadata import (
     TOKEN_PATH,
     canonical_resource,
     issuer,
+    issuer_for,
     normalize_resource,
 )
 from .mcp_oauth_metadata import (
@@ -43,6 +44,7 @@ from .mcp_oauth_metadata import (
 from .mcp_oauth_metadata import (
     protected_resource_metadata as _prm_document,
 )
+from .mcp_connector_address import configured_connector, request_connector
 from .same_origin_guard import expected_browser_origin
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
@@ -291,7 +293,10 @@ async def _authorize_request(request, values):
     if (not isinstance(challenge, str) or not _PKCE_CHALLENGE.fullmatch(challenge)
             or values.get("code_challenge_method") != "S256"):
         return None, _oauth_error(400, "invalid_request", "PKCE S256 is required")
-    resource = normalize_resource(values.get("resource"), settings)
+    # #9124: the consent page lives on the browser origin for both addresses, so
+    # it accepts a grant for either resource and names the issuer that goes with it.
+    connector = configured_connector(request)
+    resource = normalize_resource(values.get("resource"), settings, connector)
     if resource is None:
         return None, _oauth_error(400, "invalid_target", "resource is invalid")
     scope, scope_error = _normalize_scope(values.get("scope"))
@@ -303,6 +308,7 @@ async def _authorize_request(request, values):
     return {
         "client": client, "client_id": client_id, "redirect_uri": redirect_uri,
         "code_challenge": challenge, "resource": resource, "scope": scope, "state": state,
+        "issuer": issuer_for(resource, settings, connector),
     }, None
 
 
@@ -325,15 +331,15 @@ def _consent_page():
 
 async def protected_resource_metadata(request):
     settings = _settings(request)
-    document = _prm_document(settings)
-    if not document.get("resource") or not document.get("authorization_servers"):
+    document = _prm_document(settings, request_connector(request))
+    if not document.get("resource") or not all(document.get("authorization_servers") or [None]):
         return _oauth_error(503, "temporarily_unavailable")
     return _json(document)
 
 
 async def authorization_server_metadata(request):
     settings = _settings(request)
-    document = _as_metadata_document(settings)
+    document = _as_metadata_document(settings, request_connector(request))
     if not document.get("issuer"):
         return _oauth_error(503, "temporarily_unavailable")
     return _json(document)
@@ -387,7 +393,7 @@ async def authorize_info(request):
         "switch_account_url": _switch_account_url(request),
         "redirect_uri": validated["redirect_uri"],
         "scope": validated["scope"], "resource": validated["resource"],
-        "issuer": issuer(_settings(request)),
+        "issuer": validated["issuer"],
         "pcs": [{
             "device_id": item["device_id"],
             "label": item["name"] or item["id6"],
@@ -413,11 +419,10 @@ async def authorize_post(request):
     decision = values.get("decision")
     if decision not in {"approve", "deny"}:
         return _oauth_error(400, "invalid_request", "decision is invalid")
-    settings = _settings(request)
     if decision == "deny":
         return _json({"redirect_url": _redirect_with(
             validated["redirect_uri"], error="access_denied",
-            state=validated["state"] or None, iss=issuer(settings))})
+            state=validated["state"] or None, iss=validated["issuer"])})
     device_id = values.get("device_id")
     if not is_pc_device_id(device_id):
         return _oauth_error(403, "pc_device_unavailable")
@@ -463,7 +468,7 @@ async def authorize_post(request):
         return _oauth_error(503, "temporarily_unavailable")
     return _json({"redirect_url": _redirect_with(
         validated["redirect_uri"], code=code,
-        state=validated["state"] or None, iss=issuer(settings))})
+        state=validated["state"] or None, iss=validated["issuer"])})
 
 
 async def register_client(request):
@@ -738,7 +743,8 @@ async def token(request):
             return _oauth_error(400, "invalid_grant")
         requested_resource = form.get("resource")
         if requested_resource:
-            normalized = normalize_resource(requested_resource, _settings(request))
+            normalized = normalize_resource(
+                requested_resource, _settings(request), configured_connector(request))
             if normalized is None or normalized != consumed.get("resource"):
                 return _oauth_error(400, "invalid_target")
         try:

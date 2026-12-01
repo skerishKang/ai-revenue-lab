@@ -904,6 +904,15 @@
  },
  {
   "type": "Route",
+  "path": "/api/connectors/{connector_id}/dependents",
+  "methods": [
+   "GET",
+   "HEAD"
+  ],
+  "endpoint": "connector_dependents"
+ },
+ {
+  "type": "Route",
   "path": "/api/connectors/google/drive/disconnect",
   "methods": [
    "POST"

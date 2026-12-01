@@ -11,6 +11,13 @@
   card.append(settings);
   let epoch = 0, busy = false, rows = [], note = "";
   const authed = () => window.PadiemAuthGate?.authenticated() === true;
+  function visiblePcCard() {
+    if (document.visibilityState !== "visible") return false;
+    const pc = document.getElementById("connectorComputerCard");
+    if (!pc || !pc.isConnected || pc.hidden || pc.closest?.("[hidden]")) return false;
+    const dialog = pc.closest?.("dialog");
+    return !dialog || dialog.open === true;
+  }
   const el = (tag, text) => {
     const node = document.createElement(tag);
     if (text) node.textContent = text;
@@ -102,6 +109,12 @@
     window.addEventListener(event, reset);
   }
   window.addEventListener("focus", refresh);
-  setInterval(refresh, 60000);
+  document.addEventListener("visibilitychange", () => {
+    if (visiblePcCard()) void refresh();
+  });
+  document.addEventListener("padiem:connectors-pc-open", () => {
+    if (visiblePcCard()) void refresh();
+  });
+  setInterval(() => { if (visiblePcCard()) void refresh(); }, 60000);
   reset();
 })();

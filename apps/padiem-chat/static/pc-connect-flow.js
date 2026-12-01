@@ -648,6 +648,7 @@
         stopPoll();
         return;
       }
+      if (document.visibilityState === "hidden") return;
       handle.rounds += 1;
       // The poll exists to observe a change, so it always asks the server.
       await readPairings({ force: true });

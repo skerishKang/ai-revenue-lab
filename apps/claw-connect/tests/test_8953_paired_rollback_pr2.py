@@ -19,6 +19,7 @@ param([string]$Source,[string]$TestRoot,[string]$Case)
 $ErrorActionPreference='Stop'
 . $Source -LibraryOnly
 $script:Root=$TestRoot
+$script:LogPath=Join-Path $TestRoot 'updater.log'
 $script:Exe=Join-Path $TestRoot 'helper.exe'
 $script:ParserExe=Join-Path $TestRoot 'padiem-document-parser.exe'
 $script:BundleManifest=Join-Path $TestRoot 'pc-helper-manifest.json'

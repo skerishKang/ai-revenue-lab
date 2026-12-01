@@ -414,16 +414,21 @@ def test_pc_shell_hands_back_a_receipt_before_the_consumer_result(
         job_id = receipt["job_id"]
         assert history._public_reads == 1 and receipt["output"] == ""
 
-        pending = _call(client, "pc_shell_read", {"job_id": job_id})
-        assert pending.status_code == 200, pending.text
-        assert pending.json()["result"]["structuredContent"]["status"] == "queued"
+        # The server observes queued -> completed within one bounded read,
+        # so the client no longer needs to issue a second poll to see the result.
+        first_read = _call(client, "pc_shell_read", {"job_id": job_id})
+        assert first_read.status_code == 200, first_read.text
+        first_result = first_read.json()["result"]["structuredContent"]
+        assert (first_result["status"], first_result["job_id"], first_result["output"]) == (
+            "completed", job_id, OUTPUT,
+        )
 
         final = _call(client, "pc_shell_read", {"job_id": job_id})
         assert final.status_code == 200, final.text
 
     result = final.json()["result"]["structuredContent"]
     assert (result["status"], result["job_id"], result["output"]) == ("completed", job_id, OUTPUT)
-    assert history._public_reads == 3 and sleeps == []
+    assert history._public_reads == 4 and sleeps == [1.0]
     assert len(history.queue) == 1 and history.cancel_calls == []
 
 

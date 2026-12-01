@@ -256,7 +256,7 @@
  * list and advanced lane, never a second title, status line or big button. */
 .connector-detail-body .capability-card::before,
 .connector-detail-body .capability-card > strong,
-.connector-detail-body .capability-card > .capability-workspace,
+.connector-detail-body .capability-card > .capability-workspace:not(#connectorDriveFeedback):not(#connectorGmailFeedback):not(#connectorGithubFeedback),
 .connector-detail-body .capability-card > .capability-read,
 .connector-detail-body .capability-card > .capability-read-state,
 .connector-detail-body #clawComputerDeviceStatusButton {

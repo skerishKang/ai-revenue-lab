@@ -1,0 +1,30 @@
+"""#9124 - the tunnel rule for the connector host lets through exactly what the app answers.
+
+The rule and the app are two halves of one door: a path the rule admits and the app
+refuses is noise, and a path the app answers and the rule drops is an outage. This
+reads the example rule and compares it with the app's own list.
+"""
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from app.mcp_connector_address import ConnectorAddress
+
+EXAMPLE = (Path(__file__).resolve().parents[3] / "deploy" / "host-com2" / "chat"
+           / "cloudflared-chat-direct-door.example.yml")
+DOOR_PORT = 8805
+
+
+def test_the_tunnel_example_names_exactly_the_paths_the_app_answers():
+    lines = EXAMPLE.read_text(encoding="utf-8").splitlines()
+    (expression,) = [line.split(":", 1)[1].strip().strip("'") for line in lines
+                     if line.strip().startswith("path:")]
+    assert "service: http://127.0.0.1:%d" % DOOR_PORT in [line.strip() for line in lines]
+    answered = ConnectorAddress("https://mcp.padiem.test", True).paths()
+    resource_document = "/.well-known/oauth-protected-resource"
+    server_document = "/.well-known/oauth-authorization-server"
+    probes = set(answered) | {"/", "/health", "/api/chat", "/oauth/authorize", "/api/mcp/",
+                              "/api/mcp/x", server_document + "/api/mcp",
+                              resource_document + "/x", "/oauth/tokens"}
+    assert {path for path in probes if re.search(expression, path)} == set(answered)

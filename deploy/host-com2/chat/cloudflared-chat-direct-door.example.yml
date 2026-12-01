@@ -1,0 +1,34 @@
+# cloudflared ingress rule for the DIRECT DOOR hostname (#9124).
+#
+# This rule belongs in the same tunnel configuration as the Chat origin rule
+# (cloudflared-chat-com2.example.yml), above that file's final catch-all. It is
+# kept in a file of its own so that file keeps its shape, and is written as a
+# whole configuration so `cloudflared tunnel --config <file> ingress validate`
+# can read it offline.
+#
+# What it is for: callers that must not pass the front, which counts every request
+# it forwards. The hostname reaches the Chat process on its SECOND loopback
+# listener (PADIEM_CHAT_DIRECT_DOOR_PORT), never on 8798, and only for the paths
+# named here. A request for any other path matches no rule and is answered 404 by
+# the catch-all; the app refuses it again on its own.
+#
+# chat.padiem.net is not bound here either: the front still owns that hostname
+# (test_ingress_public_hostname_guard.py).
+#
+# Copy the rule under /etc/cloudflared/ into the existing tunnel file; do not
+# install this file as a second configuration for the same tunnel.
+loglevel: error
+
+tunnel: CHAT_COM2_TUNNEL_UUID
+credentials-file: /etc/cloudflared/CHAT_COM2_TUNNEL_UUID.json
+
+ingress:
+  # The AI connector: the MCP endpoint and what its clients call server to server.
+  # The consent page is a browser page and stays on the browser origin.
+  - hostname: mcp.padiem.net
+    path: '^/(api/mcp|oauth/(token|register|revoke)|\.well-known/oauth-authorization-server|\.well-known/oauth-protected-resource(/api/mcp)?)$'
+    service: http://127.0.0.1:8805
+    originRequest:
+      connectTimeout: 15s
+      noTLSVerify: false
+  - service: http_status:404
