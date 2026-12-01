@@ -223,6 +223,11 @@ class _ConsoleLine:
             self._serving += 1
             self._cond.notify_all()
 
+    def busy(self) -> bool:
+        """True while an exchange holds this line or waits for it."""
+        with self._cond:
+            return self._next != self._serving
+
 
 class _ConsoleLock:
     """A reusable ``with`` handle on one PC's console line."""
@@ -247,6 +252,18 @@ def console_line(node_ref: str) -> _ConsoleLock:
 
     with _gates_guard:
         return _ConsoleLock(_console_lines.setdefault(node_ref, _ConsoleLine()))
+
+
+def console_line_busy(node_ref: str) -> bool:
+    """True while a command or read holds, or waits for, this PC's console line.
+
+    A background read that has no claim of its own asks first and skips a busy PC, so it
+    never queues behind a command that may run for hours.
+    """
+
+    with _gates_guard:
+        line = _console_lines.get(node_ref)
+    return line is not None and line.busy()
 
 
 def detached_console_turn(node_ref: str) -> _ConsoleLock:
@@ -550,6 +567,7 @@ __all__ = [
     "install_thread_hooks",
     "loop_failure_line",
     "console_line",
+    "console_line_busy",
     "pc_gate",
     "run_concurrent",
     "run_service_loop",

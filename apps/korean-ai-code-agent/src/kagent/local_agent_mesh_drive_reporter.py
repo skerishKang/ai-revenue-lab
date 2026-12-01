@@ -9,12 +9,15 @@ With ``on_demand`` (the default deployment since the PC probe went off) the targ
 are only the PCs the queue lists under ``requested``: somebody opened the drive list
 or a file search and the last list is older than ten minutes. With nothing requested
 a round sends no PC anything. Every requested PC is reported, changed or not, because
-the receipt time is what the ten-minute reuse is measured from.
+the receipt time is what the ten-minute reuse is measured from. One request is one read:
+a PC the queue still lists after it was read (the read failed, or the report has not landed)
+is not read again until the queue's own ask would have expired and been made anew.
 """
 from __future__ import annotations
 
 import json
 import threading
+import time
 
 from padiem_ai_core.pc_device_identity import is_pc_device_id
 from padiem_ai_core.pc_drive_inventory import validate_drive_inventory
@@ -24,14 +27,18 @@ DRIVES_PATH = "/api/claw/connector/mesh-reads/drives"
 DRIVE_TARGETS_PATH = DRIVES_PATH + "/targets"
 # The user explicitly selected a 30-second comparison fallback.
 DRIVE_REFRESH_SECONDS = 30
+#: How long a read PC stays unread after its request, the same two minutes the queue holds an ask.
+ON_DEMAND_SERVED_SECONDS = 120  # tier-limit-keep: 4 the queue's ask lifetime, so one ask is one read
 
 
 class MeshDriveReporter:
-    def __init__(self, *, post, source, may_report=None, on_demand=False):
+    def __init__(self, *, post, source, may_report=None, on_demand=False, clock=time.monotonic):
         self._post = post
         self._source = source
         self._may_report = may_report
         self._on_demand = bool(on_demand)
+        self._clock = clock
+        self._served = {}
         self._accepted = {}
         self._stop = threading.Event()
         self._thread = None
@@ -48,6 +55,12 @@ class MeshDriveReporter:
             targets = envelope.get("requested" if self._on_demand else "device_ids")
             if not isinstance(targets, list) or any(not is_pc_device_id(item) for item in targets):
                 return reported
+            if self._on_demand:
+                now = self._clock()
+                self._served = {key: at for key, at in self._served.items()
+                                if now - at < ON_DEMAND_SERVED_SECONDS}
+                targets = [item for item in targets if item not in self._served]
+                self._served.update(dict.fromkeys(targets, now))
             allowed = set(targets)
             self._accepted = {key: value for key, value in self._accepted.items() if key in allowed}
             if not allowed:
