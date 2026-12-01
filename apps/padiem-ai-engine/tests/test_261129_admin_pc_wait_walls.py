@@ -63,5 +63,6 @@ def test_sdk_and_core_accept_only_admin_response_deadlines():
 def test_grade_table_keeps_member_and_admin_separate():
     assert MEMBER_LIMITS.engine_first_response_seconds == 21
     assert ADMIN_LIMITS.engine_first_response_seconds is None
-    assert MEMBER_LIMITS.handler_seconds == 300
-    assert ADMIN_LIMITS.handler_seconds is None
+    # handler_seconds was removed (#9098): nothing read it, so it bounded nothing.
+    assert not hasattr(MEMBER_LIMITS, "handler_seconds")
+    assert not hasattr(ADMIN_LIMITS, "handler_seconds")

@@ -154,6 +154,7 @@ def pc_search_command(
     office_file_limit: int | None = PC_SEARCH_MAX_OFFICE_FILES,
     registered_share_roots: Iterable[str] | None = None,
     parser_ready: bool = False,
+    content_file_bytes: int | None = MEMBER_LIMITS.search_max_content_file_bytes,
 ) -> str:
     """Build the search script for the approved roots.
 
@@ -249,7 +250,7 @@ def pc_search_command(
         ),
         "$lastProgress=[datetime]::MinValue",
         *(pc_parser_function_lines(
-            source_max_bytes=MEMBER_LIMITS.search_max_content_file_bytes,
+            source_max_bytes=content_file_bytes,
         ) if mode == "content" and parser_ready else []),
         *(["function Test-OfficeSafePath([string]$full,[string]$root){",
         "  $base=[IO.Path]::GetFullPath($root).TrimEnd([char]92,[char]47)",
