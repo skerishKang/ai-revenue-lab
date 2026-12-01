@@ -93,6 +93,11 @@ def _header(stream) -> tuple[dict | None, str | None]:
     extract = common | {"offset", "length"} if magic == STREAM_MAGIC else common
     pdf = common | {"page", "page_count"}
     xlsx = common | {"sheet", "range"}
+    if magic == STREAM_MAGIC and mode == "select" and header.get("unbounded") is True:
+        # Only Chat may generate this flag after checking the owner grade.
+        # Legacy/v1 and a missing/false flag still obey member selectors.
+        pdf |= {"unbounded"}
+        xlsx |= {"unbounded"}
     if not ((mode == "extract" and set(header) == extract)
             or (mode == "select" and set(header) in (pdf, xlsx))):
         return None, "range_invalid"
@@ -203,8 +208,10 @@ def _parse_stream(stream, header: dict) -> dict:
             return refuse("source_changed")
         source.seek(0)
         if header["mode"] == "select":
-            selector = {k: v for k, v in header.items() if k not in ("mode", "size_bytes")}
-            return select_document_stream(selector, source)
+            selector = {k: v for k, v in header.items()
+                        if k not in ("mode", "size_bytes", "unbounded")}
+            return select_document_stream(
+                selector, source, allow_large_selection=header.get("unbounded") is True)
         try:
             document = extract_binary_document(
                 name=header["name"], media_type=header["media_type"],
