@@ -344,7 +344,7 @@ class CallLedgerStore:
     async def recent_pc_work_metrics(
         self, *, filters: Mapping[str, Any] | None = None,
         since: str | None = None, until: str | None = None,
-        limit: int = DEFAULT_PAGE_LIMIT,
+        limit: int = DEFAULT_PAGE_LIMIT, max_rows: int | None = MAX_PAGE_LIMIT,
     ) -> list[dict[str, Any]]:
         """The latest N PC turns, including turns without a final report.
 
@@ -358,7 +358,9 @@ class CallLedgerStore:
             "AND length(session_ref)=71 AND substr(session_ref,1,7)='pcturn_' "
             "AND substr(session_ref,8) NOT GLOB '*[^0-9a-f]*'"
         )
-        bounded = max(1, min(int(limit), MAX_PAGE_LIMIT))
+        bounded = max(1, int(limit))
+        if max_rows is not None:
+            bounded = min(bounded, max_rows)
         rows = await self._all(
             "WITH matching_turns AS (SELECT DISTINCT product,subject_ref,session_ref "
             f"FROM {CALL_TABLE}{clause}), "
