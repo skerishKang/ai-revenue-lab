@@ -349,6 +349,26 @@ def _ensure_background_metadata(connection) -> None:
         _settle(connection)
 
 
+def _ensure_helper_report_inbox(connection) -> None:
+    # #9124, queue-only: what one PC job's helper has reported so far. One row per job;
+    # the output bytes are files beside the database. Kept out of QUEUE_TABLES for the
+    # reason given above for the background table.
+    if "queue_helper_report_inbox" in _table_names(connection):
+        return
+    connection.execute(
+        "CREATE TABLE queue_helper_report_inbox ("
+        "dispatch_id TEXT PRIMARY KEY NOT NULL "
+        "REFERENCES oracle_mesh_dispatch(dispatch_id) ON DELETE CASCADE, "
+        "next_seq INTEGER NOT NULL CHECK(next_seq >= 1), "
+        "stdout_bytes INTEGER NOT NULL CHECK(stdout_bytes >= 0), "
+        "stderr_bytes INTEGER NOT NULL CHECK(stderr_bytes >= 0), "
+        "last_kind TEXT NOT NULL, last_sha256 TEXT NOT NULL, "
+        "final_json TEXT CHECK(final_json IS NULL OR json_valid(final_json)), "
+        "refused TEXT, first_at TEXT NOT NULL, last_at TEXT NOT NULL)"
+    )
+    _settle(connection)
+
+
 def _ensure_command_admission_order(connection) -> None:
     # An AUTOINCREMENT key is never reused after an account or dispatch is
     # deleted. Older jobs keep the order the legacy recent list used.
@@ -438,6 +458,7 @@ def apply(connection, *, migrations: tuple[str, ...] = QUEUE_MIGRATIONS) -> None
         _settle(connection)
 
     _ensure_background_metadata(connection)
+    _ensure_helper_report_inbox(connection)
     _require_shape(connection)
     _ensure_command_admission_order(connection)
 
