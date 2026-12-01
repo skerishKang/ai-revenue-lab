@@ -6,6 +6,9 @@ the authority judges the account and creates the row only if it is absent.
 Nothing here writes a grant, a consent or a ticket, and nothing is deleted when
 a pairing ends. A refusal never changes the pairing or the presence receipt; the
 owner is retried after a bounded wait. Logs carry no owner or device value.
+
+Operator-registered PCs (the deployment ownership map) are not targets of this hook: with no active,
+unpaused link the beat is counted as no_link and nothing is ensured.
 """
 from __future__ import annotations
 
