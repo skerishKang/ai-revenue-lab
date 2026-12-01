@@ -14,6 +14,7 @@ import asyncio
 import hashlib
 import hmac
 import json
+import os
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -29,6 +30,9 @@ _SITE = "lovetree"
 RETRY_DELAYS_SECONDS = (60, 300, 1800, 7200, 43200)
 _MAX_ATTEMPTS = len(RETRY_DELAYS_SECONDS)
 _MAX_BODY_BYTES = 8192
+# #261201: a waiting row is checked at its due time, and never less often than this.
+RETRY_CHECK_SECONDS = 60  # tier-limit-keep: 3 the retry cadence this loop has always had
+LOOP_ENV = "PADIEM_LOVETREE_OUTBOX_LOOP"
 # 운영센터 상태 → 러브트리 상태. closed는 운영센터에 없어 보내지 않는다.
 CHAT_STATUS_TO_EXTERNAL = {
     "new": "received", "reviewing": "reviewing",
@@ -179,6 +183,16 @@ class D1LovetreeOpsOutbox:
             "ORDER BY created_at ASC,event_key ASC LIMIT ?",
             _MAX_ATTEMPTS, current, limit)
 
+    async def next_wait(self) -> dict:
+        """#261201: what the retry loop needs to pick its next wait, in one read."""
+        return await self._row(
+            "SELECT COUNT(*) AS waiting, MIN(next_attempt_at) AS earliest, "
+            "SUM(CASE WHEN next_attempt_at IS NULL THEN 1 ELSE 0 END) AS immediate "
+            "FROM lovetree_ops_outbox WHERE sent_at IS NULL AND failed_at IS NULL "
+            "AND attempts < ?",
+            _MAX_ATTEMPTS,
+        ) or {}
+
     async def mark_sent(self, event_key: str, *, now: str | None = None) -> None:
         await self._rows(
             "UPDATE lovetree_ops_outbox SET sent_at=?,attempts=attempts+1,"
@@ -324,18 +338,90 @@ def _spawn(state: Any) -> None:
         state.lovetree_ops_tasks = tasks
     tasks.add(task)
     task.add_done_callback(tasks.discard)
+    # #261201: a finished send may leave a retry behind; the loop must re-read the queue.
+    task.add_done_callback(lambda _done: _wake(state))
 
 
 def schedule_dispatch(state: Any) -> None:
     """적재·재보내기 뒤 호출하는 공개 입구. 백그라운드로 보내고 줄만 남긴다."""
     _spawn(state)
+    _wake(state)
 
 
-async def retry_loop(state: Any, *, sleep=asyncio.sleep) -> None:
-    """1분마다 줄을 본다 — 가장 짧은 재시도(1분)에 맞춘다."""
+async def _wait_or_woken(wake: Any, seconds: float) -> bool:
+    """Sleep up to seconds. True when woken early by new work, False when the time ran out."""
+    try:
+        await asyncio.wait_for(wake.wait(), timeout=seconds)
+        return True
+    except asyncio.TimeoutError:
+        return False
+
+
+def _loop_mode() -> str:
+    """PADIEM_LOVETREE_OUTBOX_LOOP=poll restores the one-minute loop; anything else is the wake loop."""
+    return "poll" if os.getenv(LOOP_ENV, "").strip().lower() == "poll" else "wake"
+
+
+def _wake(state: Any) -> None:
+    wake = getattr(state, "lovetree_ops_wake", None)
+    if wake is not None:
+        wake.set()
+
+
+def _next_check_at(summary: dict, *, now: datetime) -> datetime | None:
+    """When the loop should look again. None means no row waits: sleep until something is scheduled."""
+    if int(summary.get("waiting") or 0) == 0:
+        return None
+    cap = now + timedelta(seconds=RETRY_CHECK_SECONDS)
+    earliest = summary.get("earliest")
+    if int(summary.get("immediate") or 0) or not earliest:
+        return cap
+    due = datetime.fromisoformat(str(earliest).replace("Z", "+00:00"))
+    return min(due, cap)
+
+
+def _moved(result: dict | None) -> bool:
+    return result is not None and (
+        int(result.get("sent") or 0) + int(result.get("retried") or 0) + int(result.get("failed") or 0)
+    ) > 0
+
+
+async def retry_loop(state: Any, *, sleep=asyncio.sleep, mode: str | None = None) -> None:
+    """#261201: wake on work instead of checking every minute.
+
+    With no waiting row the loop sleeps until something is scheduled (an enqueue
+    or a finished send sets the wake event), so an empty outbox costs nothing.
+    With a waiting row it looks again at the earliest retry's due time, never
+    later than RETRY_CHECK_SECONDS. A send happens only once the wall clock has
+    passed the due time; a pass that moves nothing waits one full check, as before.
+    """
+    if (mode or _loop_mode()) == "poll":
+        while True:
+            await dispatch_under_lock(state)
+            await sleep(RETRY_CHECK_SECONDS)
+    wake = getattr(state, "lovetree_ops_wake", None)
+    if wake is None:
+        wake = asyncio.Event()
+        state.lovetree_ops_wake = wake
     while True:
-        await dispatch_under_lock(state)
-        await sleep(60)
+        wake.clear()
+        store = getattr(state, "lovetree_ops_outbox", None)
+        summary = await store.next_wait() if store is not None else {}
+        now = datetime.now(timezone.utc)
+        when = _next_check_at(summary, now=now)
+        if when is None:
+            await wake.wait()
+            continue
+        remaining = (when - now).total_seconds()
+        if remaining > 0:
+            # At least a few milliseconds: the timer clock is coarser than the wall clock.
+            if await _wait_or_woken(wake, max(remaining, 0.05)):
+                continue
+            if datetime.now(timezone.utc) < when:
+                continue
+        result = await dispatch_under_lock(state)
+        if not _moved(result):
+            await _wait_or_woken(wake, RETRY_CHECK_SECONDS)
 
 
 def install_retry_loop(app: Any, *, process_lock: Any = None) -> None:
@@ -348,6 +434,7 @@ def install_retry_loop(app: Any, *, process_lock: Any = None) -> None:
     async def start():
         nonlocal task
         app.state.lovetree_ops_process_lock = process_lock
+        app.state.lovetree_ops_wake = asyncio.Event()
         task = asyncio.create_task(retry_loop(app.state))
 
     async def stop():
