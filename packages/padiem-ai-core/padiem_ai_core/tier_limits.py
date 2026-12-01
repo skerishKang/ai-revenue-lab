@@ -62,6 +62,7 @@ class TierLimits:
     chat_search_results: int | None
     chat_search_scan_rows: int | None
     chat_recent_runs: int | None
+    claw_handoff_trusted_request_chars: int | None
     document_jobs_page: int | None
     excel_review_sheets: int | None
     excel_goal_chars: int | None
@@ -131,6 +132,7 @@ MEMBER_LIMITS = TierLimits(
     chat_search_results=20,
     chat_search_scan_rows=2000,
     chat_recent_runs=30,
+    claw_handoff_trusted_request_chars=32_000,
     document_jobs_page=50,
     excel_review_sheets=12,
     excel_goal_chars=500,
@@ -157,7 +159,7 @@ MEMBER_LIMITS = TierLimits(
     ui_automation_expression_chars=120,  # tier-limit-keep: 5 회원 실행 조건
     ui_calendar_memo_chars=2000,  # tier-limit-keep: 5 회원 일정 메모
     ui_sidebar_search_chars=80,  # tier-limit-keep: 5 회원 검색어
-    ui_chat_message_chars=8000,  # tier-limit-keep: 5 회원 모바일 대화 입력
+    ui_chat_message_chars=8000,  # tier-limit-keep: 5 회원 대화 입력·저장 메시지(#9099, 관리자 행은 None)
 
 )
 ADMIN_LIMITS = TierLimits(
@@ -192,6 +194,7 @@ ADMIN_LIMITS = TierLimits(
     chat_search_results=None,
     chat_search_scan_rows=None,
     chat_recent_runs=None,
+    claw_handoff_trusted_request_chars=None,
     document_jobs_page=None,
     excel_review_sheets=None,
     excel_goal_chars=None,

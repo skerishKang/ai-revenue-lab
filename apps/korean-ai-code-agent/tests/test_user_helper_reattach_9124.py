@@ -1,4 +1,5 @@
 """Exercise the executor's same-ID recovery and durable delivery receipt."""
+import base64
 import hashlib
 import json
 import queue
@@ -10,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from kagent import local_agent_meshcentral_detached
+from kagent.local_agent_mesh_concurrency import console_line, detached_console_turn, install_thread_hooks
 from kagent.local_agent_mesh_user_heartbeat import HELPER_HEARTBEAT
 from kagent.local_agent_meshcentral_command_port import MeshCentralCommandOutcome
 from kagent.local_agent_oracle_mesh_executor import (
@@ -238,3 +240,105 @@ def test_background_result_reload_includes_original_helper_receipt(tmp_path):
     assert out.helper_receipt == (SCOPE, RECEIPT)
     assert (out.termination, out.exit_code, out.body) == ("exited", 23, b"recovered\n")
     assert len(port.calls) == 1
+
+
+@pytest.mark.parametrize("count", [4, 8])
+@pytest.mark.parametrize("shell_detached", [False, True])
+def test_helper_ack_and_short_user_jobs_share_one_console(tmp_path, monkeypatch, count, shell_detached):
+    node_ref = f"{DISPATCH.node_ref}/{tmp_path.name}"
+    busy = threading.Lock()
+    ack_entered, release_ack, contenders_seen = (threading.Event() for _ in range(3))
+    submitted, rejected, started, acknowledged = [], [], [], []
+    results = queue.Queue()
+    waiting = set()
+
+    def track_wait(condition):
+        original_wait = condition.wait
+
+        def wait(*args, **kwargs):
+            waiting.add(threading.current_thread())
+            if len(waiting) == count - 1:
+                contenders_seen.set()
+            return original_wait(*args, **kwargs)
+
+        monkeypatch.setattr(condition, "wait", wait)
+
+    track_wait(console_line(node_ref)._line._cond)
+    if shell_detached:
+        track_wait(detached_console_turn(node_ref)._line._cond)
+
+    def run_command(dispatch, *, command, **_):
+        job_id = dispatch.dispatch_id
+        if not busy.acquire(blocking=False):
+            # A Mesh agent with an active child discards the next runcommand.
+            rejected.append(job_id)
+            contenders_seen.set()
+            return MeshCentralCommandOutcome("no_reply", None, b"")
+        try:
+            request_id = f"req_{job_id[4:]}"
+            if "$jobAction='ack'" in command:
+                acknowledged.append(job_id)
+                if len(acknowledged) == 1:
+                    ack_entered.set()
+                    assert release_ack.wait(10), "the earlier helper ACK never returned"
+                return _observation("acknowledged", request_id=request_id)
+
+            started.append(job_id)
+            reply = _observation(
+                "ok", request_id=request_id, exit_code=23, stdout_b64="cmVjb3ZlcmVkCg==",
+                stderr_b64="", job_receipt=RECEIPT,
+            )
+            if not shell_detached:
+                assert "$jobAction='start'" in command
+                return reply
+            assert "PADIEM_DETACHED:" in command
+            tag = local_agent_meshcentral_detached.detached_envelope_tag(job_id, dispatch.nonce)
+            transcript = b"PADIEM_B64=" + tag.encode("ascii") + b":" + base64.b64encode(reply.output)
+            output = b"PADIEM_DETACHED:finished\r\n" + transcript + b"\r\n__PADIEM_EXIT__\r\n"
+            return replace(reply, output=output)
+        finally:
+            busy.release()
+
+    def run_job(dispatch, index):
+        try:
+            work_dir = tmp_path / str(index)
+            work_dir.mkdir()
+            port = SimpleNamespace(run_command=lambda **kwargs: run_command(dispatch, **kwargs))
+            executor = _executor(port, work_dir)
+            install_thread_hooks(executor)
+            outcome = executor.execute(dispatch)
+            assert (outcome.termination, outcome.exit_code, outcome.body) == ("exited", 23, b"recovered\n")
+            scope = hashlib.sha256(dispatch.nonce.encode()).hexdigest()
+            assert outcome.helper_receipt == (scope, RECEIPT)
+            assert executor.submit(dispatch, outcome) == {"ok": True}
+            submitted.append(dispatch.dispatch_id)
+        except BaseException as exc:
+            results.put(exc)
+
+    dispatches = [
+        replace(DISPATCH, dispatch_id=f"dsp_{index + 1:032x}", node_ref=node_ref,
+                nonce=f"fixture-nonce-{index}", background=True, shell_detached=shell_detached)
+        for index in range(count)
+    ]
+    threads = [
+        threading.Thread(target=run_job, args=(dispatch, index), daemon=True)
+        for index, dispatch in enumerate(dispatches)
+    ]
+    threads[0].start()
+    try:
+        assert ack_entered.wait(5), "the first result did not reach its helper ACK"
+        for thread in threads[1:]:
+            thread.start()
+        assert contenders_seen.wait(5), "the next jobs did not reach their console admission"
+    finally:
+        release_ack.set()
+        for thread in threads:
+            if thread.ident is not None:
+                thread.join(timeout=5)
+                assert not thread.is_alive(), "a console exchange did not return"
+
+    assert rejected == []
+    if not results.empty():
+        raise results.get_nowait()
+    expected = sorted(dispatch.dispatch_id for dispatch in dispatches)
+    assert sorted(started) == sorted(submitted) == sorted(acknowledged) == expected

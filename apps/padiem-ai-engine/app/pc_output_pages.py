@@ -23,6 +23,8 @@ async def pc_output_pages(
             raise ToolHandlerError(code + "_output_missing", "Verified PC output is unavailable")
         yield output
         return
+    # Member's total result limit comes from the grade table; only the server-verified
+    # read_unbounded receipt can select the administrator path. No page length is a total cap.
     bound = MEMBER_LIMITS.read_max_bytes
     if (final.get("read_unbounded") is not True and bound is not None and isinstance(ref, dict)
             and type(ref.get("size")) is int and ref["size"] > bound):

@@ -10,7 +10,8 @@ from padiem_ai_core.tier_limits import MEMBER_LIMITS
 
 from .history_errors import HistoryForbidden
 
-MAX_HISTORY_MESSAGE_CHARS = 8000
+# The member message bound; a verified admin's row holds None (no product cap).
+MAX_HISTORY_MESSAGE_CHARS = MEMBER_LIMITS.ui_chat_message_chars
 MAX_MODEL_CONTEXT_BYTES = 5_500_000  # bounded transport, not model token budget
 MAX_HISTORY_TITLE_CHARS = 80  # tier-limit-keep: 2 DB 스키마 title 길이 CHECK(001_auth_history.sql)와 맞춤
 
@@ -27,7 +28,7 @@ MAX_PROJECTS = 50  # tier-limit-keep: 3 페이지 크기, 커서로 이어 받�
 MAX_CLAW_RUNS = MEMBER_LIMITS.chat_recent_runs
 
 
-MAX_PROJECT_NAME_CHARS = 80
+MAX_PROJECT_NAME_CHARS = 80  # tier-limit-keep: 2 DB 스키마 CHECK(002_projects.sql)와 맞춤
 
 
 #: #5015 the lane actions whose run may hold more than one PC tool call. The
@@ -116,7 +117,9 @@ ORACLE_MESH_FAIR_ORDER_SQL = (
 PC_CONFIRMATION_CARD_ACTIONS = frozenset({"pc_command", "desktop_type", "pc_session_start", "pc_session_input"})
 
 
-MAX_CLAW_HANDOFF_TRUSTED_REQUEST_CHARS = 32000
+# Persisted approval handoff bound; B14 applies the model registry's context
+# window when the approved request is actually dispatched.
+MAX_CLAW_HANDOFF_TRUSTED_REQUEST_CHARS = MEMBER_LIMITS.claw_handoff_trusted_request_chars
 
 
 # #4657 product isolation. One account owns conversations for more than one

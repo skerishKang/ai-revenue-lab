@@ -184,7 +184,10 @@ html[data-theme="padiem-glass"] body .app-shell:is(
 }
 #connectorsViewBody .capability-card[data-connector-status="connected"] .capability-workspace,
 #connectorsViewBody .capability-card[data-connector-status="connected"] .connector-tile-status {
-  color: var(--standalone-connected-text);
+  /* #8873: the fixed blue-green ink sat at 2.03:1 on the dark card, so the
+     dark surface takes the theme's success ink instead; every light theme
+     keeps the reviewed standalone ink. */
+  color: light-dark(var(--standalone-connected-text), var(--success));
 }
 #connectorsViewBody .capability-read-state[data-read-state="pending"] {
   color: var(--standalone-state-pending);

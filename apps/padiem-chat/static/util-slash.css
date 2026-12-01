@@ -49,7 +49,7 @@
 
 .util-slash-item.is-active,
 .util-slash-item[aria-selected="true"] {
-  background: var(--brand-soft, rgba(52, 104, 214, .10));
+  background: var(--brand-soft, var(--util-brand-soft-fallback));
 }
 
 .util-slash-item:focus-visible {

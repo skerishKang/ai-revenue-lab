@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import gzip
+import re
 
 _UPDATE_SCRIPT = r'''param([switch]$Register, [switch]$Unregister, [switch]$LibraryOnly, [string]$SourceText)
 $ErrorActionPreference = 'Stop'
@@ -21,6 +22,8 @@ $script:Candidate = Join-Path $script:Root 'candidate.exe'
 $script:Trusted = @('S-1-5-18','S-1-5-32-544')
 $script:DrainName = 'Global\PadiemHelperUpdateDrain'
 $script:ReadyName = 'Global\PadiemHelperUpdateReady'
+$script:LogPath = Join-Path $script:Root 'updater.log'
+$script:LogMaxBytes = 262144  # tier-limit-keep: 4 물리 보호 (로그 디스크 사용 상한, 넘으면 한 번 옮긴다)
 
 function Get-UpdateNow { [DateTime]::UtcNow }
 function Wait-UpdateTick { Start-Sleep -Seconds 2 }
@@ -114,6 +117,64 @@ function Write-AtomicJson($path,$value) {
         Replace-WithoutBackup $tmp $path
     } else { [IO.File]::Move($tmp,$path) }
 }
+function Get-LogToken($value,$fallback) {
+    $text = [string]$value
+    if ($text -cmatch '^[a-z_]{1,60}$') { return $text }
+    return $fallback
+}
+function Get-LogName($value,$fallback) {
+    $text = [string]$value
+    if ($text -cmatch '^[A-Za-z_]{1,60}$') { return $text }
+    return $fallback
+}
+function Test-LogTarget($path) {
+    # A log name that is a link, or whose data is shared with another name, is never written to.
+    if (-not (Test-Path -LiteralPath $path)) { return $true }
+    $item = Get-Item -LiteralPath $path -Force
+    if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+    $names = @(& fsutil hardlink list $path 2>$null | Where-Object { $_.Trim() })
+    return (($LASTEXITCODE -eq 0) -and ($names.Count -le 1))
+}
+function Invoke-LogRotate {
+    # The previous name gets a fresh copy and the log is emptied in place. Nothing is renamed,
+    # so a link sitting at either name is never moved or followed.
+    $previous = $script:LogPath + '.1'
+    if (-not (Test-LogTarget $previous)) { return $false }
+    [IO.File]::WriteAllBytes($previous, [IO.File]::ReadAllBytes($script:LogPath))
+    [IO.File]::WriteAllBytes($script:LogPath, [byte[]]@())
+    return $true
+}
+function Write-UpdateLog($step,$code,$exception) {
+    # Best effort: a log that cannot be written must never change what the updater does.
+    # Invoke-UpdateRun checks the locked root before the first call, so the log only lives there.
+    try {
+        $stamp = (Get-UpdateNow).ToString('yyyy-MM-ddTHH:mm:ss') + 'Z'
+        $line = $stamp + ' step=' + (Get-LogToken $step 'unexpected') + ' result=' + (Get-LogToken $code 'unexpected') + ' exception=' + (Get-LogName $exception 'none')
+        if (-not (Test-LogTarget $script:LogPath)) { return }
+        if ((Test-Path -LiteralPath $script:LogPath) -and (Get-Item -LiteralPath $script:LogPath).Length -gt $script:LogMaxBytes) {
+            if (-not (Invoke-LogRotate)) { return }
+        }
+        Add-Content -LiteralPath $script:LogPath -Value $line
+    } catch { }
+}
+function Get-UpdateFailureCode($failure) {
+    # Only the fixed refusal words in the thrown message are kept; any other message may carry a path or a value.
+    $message = [string]$failure.Exception.Message
+    if ($message -cmatch '^[a-z_]{1,60}$') { return $message }
+    return 'unexpected'
+}
+function Invoke-UpdateRun {
+    # The lock check comes first. The log lives in this root, so nothing is written to an unlocked root.
+    Assert-Locked $script:Root -Private
+    Write-UpdateLog 'run' 'started' 'none'
+    try {
+        Invoke-HelperUpdate
+        Write-UpdateLog 'run' 'finished' 'none'
+    } catch {
+        Write-UpdateLog 'run' (Get-UpdateFailureCode $_) ([string]$_.Exception.GetType().Name)
+        throw
+    }
+}
 function Read-UpdateStatus([switch]$Recover) {
     Assert-Locked (Split-Path $script:Exe)
     Assert-Locked $script:Exe
@@ -125,6 +186,7 @@ function Read-UpdateStatus([switch]$Recover) {
     return $s
 }
 function Set-Result($status,$result) {
+    Write-UpdateLog 'result' $result 'none'
     $status | Add-Member -NotePropertyName update_result -NotePropertyValue $result -Force
     # A running updater supersedes an earlier registration failure.
     $status.PSObject.Properties.Remove('update_registration_error')
@@ -545,7 +607,7 @@ function Unregister-HelperUpdater {
     if ($task -and $task.State -eq 'Running') { throw 'updater_running' }
     if ($task) { Unregister-ScheduledTask -TaskPath $script:TaskFolder -TaskName $script:UpdateTask -Confirm:$false }
     if (Test-Path -LiteralPath $script:ScriptFile) { Assert-Locked $script:ScriptFile -Private; Remove-Item -LiteralPath $script:ScriptFile -Force }
-    foreach ($name in @('manifest-cache.json','manifest.json','candidate.exe','previous.exe','policy.json')) {
+    foreach ($name in @('manifest-cache.json','manifest.json','candidate.exe','previous.exe','policy.json','updater.log','updater.log.1')) {
         $file = Join-Path $script:Root $name
         if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file -Force }
     }
@@ -553,7 +615,7 @@ function Unregister-HelperUpdater {
 if (-not $LibraryOnly) {
     if ($Register) { Register-HelperUpdater $SourceText }
     elseif ($Unregister) { Unregister-HelperUpdater }
-    else { Assert-Locked $script:Root -Private; Invoke-HelperUpdate }
+    else { Invoke-UpdateRun }
 }
 '''
 
@@ -571,23 +633,32 @@ def _compose_paired_updater() -> str:
     return _UPDATE_SCRIPT.replace(marker, "\n" + paired + marker, 1)
 
 
-_UPDATE_SCRIPT = _compose_paired_updater()
-# Windows Mesh console commands have a 32,767-character ceiling. Strip only
-# PowerShell comment-only/blank lines from the fixed embedded source; do not
-# shorten timeouts, checks, limits, or the executable command itself.
-_UPDATE_SCRIPT = "\n".join(
-    line.rstrip() for line in _UPDATE_SCRIPT.splitlines()
-    if line.strip() and not line.lstrip().startswith("#")
-) + "\n"
+_TRAILING_KEEP_NOTE = re.compile(r"\s+#\s*tier-limit-keep:.*$")
+
+
+def _shipped_script() -> str:
+    """The script a PC runs: the reviewed source, wire-trimmed to fit one command.
+
+    The offline Mesh command must fit the 32767-character command line. The wire
+    copy drops what PowerShell does not execute (whole-line comments, blank lines,
+    indentation) and the trailing ``tier-limit-keep`` review note, which guards the
+    source value and is not part of the script. Statements themselves are unchanged.
+    """
+    lines = []
+    for line in _compose_paired_updater().splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        lines.append(_TRAILING_KEEP_NOTE.sub("", line).strip())
+    return "\n".join(lines) + "\n"
 
 
 def helper_update_script() -> str:
-    return _UPDATE_SCRIPT
+    return _shipped_script()
 
 
 def render_helper_updater_command(*, unregister: bool = False) -> str:
     """A fixed, offline PowerShell payload; never accepts a remote script or path."""
-    payload = base64.b64encode(gzip.compress(_UPDATE_SCRIPT.encode("utf-8"), mtime=0)).decode("ascii")
+    payload = base64.b64encode(gzip.compress(_shipped_script().encode("utf-8"), mtime=0)).decode("ascii")
     action = "-Unregister" if unregister else "-Register -SourceText $source"
     return (
         "$b=[Convert]::FromBase64String('" + payload + "');"

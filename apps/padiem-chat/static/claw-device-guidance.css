@@ -28,7 +28,7 @@
   border-radius: 14px;
   border: 1px solid var(--line);
   background: var(--pc-device-panel);
-  box-shadow: 0 7px 30px rgba(20,51,73,.06);
+  box-shadow: var(--pc-device-panel-shadow);
 }
 .claw-device-guidance-head {
   display: flex;

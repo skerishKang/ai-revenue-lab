@@ -12,7 +12,7 @@ DOC = sheets.doc()
 MENU = sheets.menu_model()
 RUNTIME = sheets.runtime()
 
-REBUILT_SHA256 = "a1d05ddcbf673e8f55722af17b6d9c0cf220c3374bd935652807971f0de9af95"
+REBUILT_SHA256 = "44ecdd66308140bdcfc4efdf1fc019e2aa1c825ba0561ef40837f58421d2e7b9"
 
 
 def test_the_installer_registers_the_windows_app_list_entry():
