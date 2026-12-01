@@ -103,8 +103,10 @@ function Move-Atomic($source,$target,$expectedHash) {
         # 옛 날짜). 이름 변경이 거절되면 같은 볼륨에서 내용만 덮어쓴 뒤 아래에서
         # 해시와 ACL을 다시 확인한다.
         # #8772: a reader that holds the file for a moment refuses the rename and the copy alike. Retry the
-        # replacement a few times within a short bound (at most 1.6 s); a refusal that lasts still fails.
-        for ($attempt = 1; $attempt -le 5; $attempt++) {
+        # replacement with growing waits. #9293: the Mesh bridge may hold update.ps1 open for up to 15 s while it
+        # reads it back, so the waits add up to 19.5 s (0.5, 1, 2, then 4 s each); a refusal that lasts longer still fails.
+        $waits = @(500,1000,2000,4000,4000,4000,4000)  # tier-limit-keep: 4 교체 재시도 대기(ms), 합계 19.5초
+        for ($attempt = 1; $attempt -le ($waits.Count + 1); $attempt++) {
             try {
                 try {
                     Move-Item -LiteralPath $staged -Destination $target -Force
@@ -113,8 +115,8 @@ function Move-Atomic($source,$target,$expectedHash) {
                 }
                 break
             } catch {
-                if ($attempt -ge 5) { Write-UpdateLog 'replace' 'failed' $_.Exception.GetType().Name $_.Exception.HResult; throw }
-                Start-Sleep -Milliseconds 400
+                if ($attempt -gt $waits.Count) { Write-UpdateLog 'replace' 'failed' $_.Exception.GetType().Name $_.Exception.HResult; throw }
+                Start-Sleep -Milliseconds $waits[$attempt - 1]
             }
         }
         if ((Get-UpdateDigest $target) -ne $expectedHash) { throw 'replacement_digest_mismatch' }
@@ -835,7 +837,7 @@ def helper_update_script() -> str:
 # its SHA-256 is exactly UPDATER_SHA256 below. A different file, an unreachable host or a bad answer changes
 # nothing on the PC. Release order is fixed: upload the file, verify the served bytes, then deploy the server
 # that carries the new UPDATER_SHA256 (python pc_helper_update.py --emit <path> prints the bytes to upload).
-UPDATER_SHA256 = "786765b4255662f06d173c2145472b7ff01347eb3c0dd8fc4120ef498bc043bf"
+UPDATER_SHA256 = "34574807fb2dde51af959636e622faab63e9c657fd89812ebc8658a235351356"
 UPDATER_DOWNLOAD_BASE = "https://downloads.padiem.net/pc-helper-updater/"
 _BOOTSTRAP_LIMIT_BYTES = 262144  # tier-limit-keep: 4 start part download size protection
 _BOOTSTRAP_TIMEOUT_MS = 30000  # tier-limit-keep: 4 start part download time protection

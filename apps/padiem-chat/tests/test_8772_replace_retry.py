@@ -148,7 +148,7 @@ Move-Atomic -source {_q(source)} -target {_q(target)} -expectedHash '{digest}'
 def test_move_atomic_gives_up_after_bounded_retries(tmp_path):
     target, source = _files(tmp_path, "old", "new")
     digest = hashlib.sha256(b"new").hexdigest()
-    # 잠금이 끝나지 않으면 5회 시도(대기 4회)로 끝나고 옛 동작대로 실패한다.
+    # 잠금이 끝나지 않으면 8회 시도(대기 7회, 합계 19.5초)로 끝나고 옛 동작대로 실패한다(#9293).
     script = _prelude(tmp_path) + f"""
 $script:sleeps = 0
 $script:lock = [IO.File]::Open({_q(target)}, 'Open', 'Read', 'None')
@@ -167,9 +167,67 @@ try {{
 """
     out = _run(script)
     assert out.returncode == 0, out.stderr
-    assert _last_line(out) == "threw sleeps=4"
+    assert _last_line(out) == "threw sleeps=7"
     assert target.read_text(encoding="utf-8") == "old"
     assert not (tmp_path / "update.ps1.stage").exists()
+
+
+def _timed_script(tmp_path, target, source, digest, lock_ms, call):
+    # A virtual clock: Start-Sleep adds its wait, and the lock is released once the waits reach lock_ms.
+    return _prelude(tmp_path) + f"""
+$script:clock = 0
+$script:lock = [IO.File]::Open({_q(target)}, 'Open', 'Read', 'None')
+function Start-Sleep {{
+    param([int]$Milliseconds)
+    $script:clock += $Milliseconds
+    if ($script:clock -ge {lock_ms} -and $script:lock) {{ $script:lock.Dispose(); $script:lock = $null }}
+}}
+try {{
+    {call}
+    "done clock=$script:clock"
+}} catch {{
+    "threw clock=$script:clock"
+}} finally {{
+    if ($script:lock) {{ $script:lock.Dispose() }}
+}}
+"""
+
+
+def test_replacement_survives_an_18_second_lock_inside_a_20_second_budget(tmp_path):
+    # #9293: the Mesh bridge can hold update.ps1 open for up to 15 s; the waits (19.5 s in all) outlast that.
+    target, source = _files(tmp_path, "old", "new")
+    digest = hashlib.sha256(b"new").hexdigest()
+    out = _run(_timed_script(tmp_path, target, source, digest, 18000,
+                             f"Move-Atomic -source {_q(source)} -target {_q(target)} -expectedHash '{digest}'"))
+    assert out.returncode == 0, out.stderr
+    line = _last_line(out)
+    assert line.startswith("done clock=") and int(line.split("=")[1]) <= 20000
+    assert target.read_text(encoding="utf-8") == "new"
+
+
+def test_replacement_reports_failure_when_the_lock_outlasts_the_budget(tmp_path):
+    target, source = _files(tmp_path, "old", "new")
+    digest = hashlib.sha256(b"new").hexdigest()
+    out = _run(_timed_script(tmp_path, target, source, digest, 25000,
+                             f"Move-Atomic -source {_q(source)} -target {_q(target)} -expectedHash '{digest}'"))
+    assert out.returncode == 0, out.stderr
+    line = _last_line(out)
+    assert line.startswith("threw clock=") and int(line.split("=")[1]) <= 20000
+    assert target.read_text(encoding="utf-8") == "old"
+    assert not (tmp_path / "update.ps1.stage").exists()
+
+
+def test_the_status_write_gets_the_same_budget(tmp_path):
+    status = tmp_path / "helper-status.json"
+    status.write_text('{"old":1}', encoding="utf-8")
+    ok = _run(_timed_script(tmp_path, status, None, None, 18000, f"Write-AtomicJson {_q(status)} @{{ ok = 1 }}"))
+    assert ok.returncode == 0, ok.stderr
+    assert _last_line(ok).startswith("done clock=") and '"ok":1' in status.read_text(encoding="utf-8")
+    status.write_text('{"old":1}', encoding="utf-8")
+    late = _run(_timed_script(tmp_path, status, None, None, 25000, f"Write-AtomicJson {_q(status)} @{{ ok = 1 }}"))
+    assert late.returncode == 0, late.stderr
+    assert _last_line(late).startswith("threw clock=")
+    assert status.read_text(encoding="utf-8") == '{"old":1}'
 
 
 _CONDITION_CASES = [
