@@ -219,7 +219,7 @@ const scenarios = {
     assert.equal(list.children[4].children[0].children[0].textContent, "en:news-other");
   },
 
-  async history_is_chronological_and_separate_from_news_fixtures() {
+  async history_is_latest_first_with_stable_same_day_order() {
     const app = setup({ news: [newsItem({ number: HISTORY_FIXTURE.number, title: HISTORY_FIXTURE.title,
       detail: HISTORY_FIXTURE.detail, published_at: HISTORY_FIXTURE.published_at })] });
     await settle();
@@ -227,9 +227,14 @@ const scenarios = {
     const rows = app.ids.newsHistoryList.children;
     const dates = rows.map((node) => node.dataset.historyDate);
     assert.equal(rows.length, 17);
-    assert.deepEqual(dates, [...dates].sort());
-    assert.equal(dates[0], "2026-08-26");
-    assert.equal(dates.at(-1), "2026-11-16");
+    assert.deepEqual(dates, [...dates].sort().reverse());
+    assert.equal(dates[0], "2026-11-16");
+    assert.equal(dates.at(-1), "2026-08-26");
+    assert.deepEqual(rows.slice(0, 3).map((node) => node.children[1].textContent), [
+      "가입 안내와 공통 약관을 로그인 흐름에 더했어요.",
+      "첫 화면과 코드 읽기 화면을 다듬었어요.",
+      "PDF 변환 결과와 실패 이유를 알아보기 쉽게 보여 줘요.",
+    ]);
     assert.ok(app.newsRow(HISTORY_FIXTURE.number), "server news fixtures remain in the news list");
     assert.ok(!app.ids.newsHistoryList.textContent.includes(HISTORY_FIXTURE.title));
     assert.ok(!app.ids.newsHistoryList.textContent.includes(HISTORY_FIXTURE.detail));

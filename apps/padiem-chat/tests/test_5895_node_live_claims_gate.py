@@ -80,7 +80,8 @@ def test_the_asking_executors_own_claim_is_the_one_claim_it_may_exclude(tmp_path
     """
     store, _bucket = fixture(tmp_path)
     mine = _staged(store, "run-live-mine")
-    theirs = _staged(store, "run-live-theirs")
+    # One shell and two reads can hold claims on the same PC.
+    theirs = _staged(store, "run-live-theirs", read_only=True)
     _claim(store, mine, "poll-mine")
     _claim(store, theirs, "poll-theirs")
 
@@ -89,7 +90,7 @@ def test_the_asking_executors_own_claim_is_the_one_claim_it_may_exclude(tmp_path
     assert _asked(store, except_id=theirs) == 1
     assert _asked(store, except_id="dsp_never_heard_of_it") == 2
 
-    _claim_only = _staged(store, "run-live-alone")
+    _claim_only = _staged(store, "run-live-alone", kind="read", command_text=None)
     _claim(store, _claim_only, "poll-alone")
     # Three claims on one PC; excluding any one of them leaves the other two.
     assert _asked(store) == 3

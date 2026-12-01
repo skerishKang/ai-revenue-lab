@@ -29,10 +29,14 @@ const rawPayloadV2 = Object.freeze({
   publicRole: 'Korean Voice AI Evaluator',
   language: 'Korean',
   location: 'South Korea (Remote)',
-  advertisedRateCeilingUsdPerHour: 31,
+  advertisedRateCeilingUsdPerHour: 31, // tier-limit-keep: 3 Amount described by the external listing.
   compensationQualifier: 'up to; varies by expertise, assessment, location and project; lower non-core rates may apply',
   publicPaymentMethods: Object.freeze(['PayPal', 'Airtm']),
-  schedule: Object.freeze({ typicalHoursPerWeek: '5-10', maximumReferencedHoursPerWeek: 40, flexible: true }),
+  schedule: Object.freeze({
+    typicalHoursPerWeek: '5-10',
+    maximumReferencedHoursPerWeek: 40, // tier-limit-keep: 3 Hours described by the external listing.
+    flexible: true,
+  }),
   onboarding: Object.freeze(['create account', 'verify identity and phone', 'pass skill assessment', 'complete tasks']),
   taskExamples: Object.freeze([
     'participate in live scenario-based Korean conversations with an AI voice model',

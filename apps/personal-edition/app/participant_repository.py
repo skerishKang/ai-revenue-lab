@@ -39,7 +39,7 @@ class RepositoryTransactionError(RuntimeError):
     pass
 
 
-MAX_TOKEN_COLLISION_RETRIES = 3
+MAX_TOKEN_COLLISION_RETRIES = 3  # tier-limit-keep: 2 token collision retry integrity
 
 _PARTICIPANT_COLS = [
     "id",

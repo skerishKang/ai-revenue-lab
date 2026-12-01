@@ -112,8 +112,10 @@ class ClawManualCSSScopeContract(unittest.TestCase):
         ):
             self.assertIn(script, audits)
         self.assertTrue((ROOT / "apps/padiem-chat/tests/test_b62_3084_web_connect_this_computer.py").exists())
-        self.assertIn("  browser-qa:\n    needs: plan", master)
-        self.assertIn("  accessibility-browser-qa:\n    needs: plan", master)
+        self.assertIn("  qa-shell-visual:\n", master)
+        self.assertIn("needs.plan.outputs.browser_qa", master)
+        self.assertIn("  qa-a11y-contract:\n", master)
+        self.assertIn("needs.plan.outputs.accessibility_browser_qa", master)
 
 
 if __name__ == "__main__":

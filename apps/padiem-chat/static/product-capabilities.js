@@ -409,6 +409,8 @@
       displayName,
       ownerKey,
       memberGrade: authenticated && TIER_ORDER.includes(data.member_grade) ? data.member_grade : "free",
+      uiLimits: authenticated && data.ui_limits && typeof data.ui_limits === "object"
+        ? Object.freeze({ ...data.ui_limits }) : null,
       statusReachable: true,
     });
   }

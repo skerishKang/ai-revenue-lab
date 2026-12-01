@@ -167,7 +167,7 @@ def test_background_requires_real_boolean(database, invalid):
     assert connection.execute("SELECT COUNT(*) FROM oracle_mesh_dispatch").fetchone()[0] == 0
 
 
-def test_busy_pc_is_skipped_and_claim_guard_prevents_same_pc_overlap(database):
+def test_busy_pc_allows_parallel_reads_without_reclaiming_active_rows(database):
     connection, _ = database
     store = _store(connection)
 
@@ -182,24 +182,20 @@ def test_busy_pc_is_skipped_and_claim_guard_prevents_same_pc_overlap(database):
         assert await store.claim_oracle_mesh_dispatch(
             dispatch_id=first["dispatch_id"], nonce_sha256="first-claim"
         )
-        # A stale selection made before the first claim cannot start another
-        # command on that PC; the exclusion is also in the atomic UPDATE.
+        # Read-only work no longer waits behind a long same-PC claim.
+        assert await store.claim_oracle_mesh_dispatch(
+            dispatch_id=same_pc["dispatch_id"], nonce_sha256="racing-read"
+        )
+        # Its active nonce still cannot be claimed twice.
         assert not await store.claim_oracle_mesh_dispatch(
-            dispatch_id=same_pc["dispatch_id"], nonce_sha256="racing-claim"
+            dispatch_id=same_pc["dispatch_id"], nonce_sha256="duplicate-read"
         )
         pending = await store.oldest_pending_oracle_mesh_dispatch()
         assert pending["dispatch_id"] == other_pc["dispatch_id"]
         assert await store.claim_oracle_mesh_dispatch(
             dispatch_id=other_pc["dispatch_id"], nonce_sha256="other-claim"
         )
-        connection.execute(
-            "UPDATE oracle_mesh_dispatch SET state='done' WHERE dispatch_id=?",
-            (first["dispatch_id"],),
-        )
-        assert (await store.oldest_pending_oracle_mesh_dispatch())["dispatch_id"] == same_pc["dispatch_id"]
-        assert await store.claim_oracle_mesh_dispatch(
-            dispatch_id=same_pc["dispatch_id"], nonce_sha256="after-completion"
-        )
+        assert await store.oldest_pending_oracle_mesh_dispatch() is None
     asyncio.run(run())
 
 

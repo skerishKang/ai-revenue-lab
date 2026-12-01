@@ -1924,6 +1924,23 @@ def test_execute_records_owner_scoped_run_history() -> None:
     assert row["artifact_document_id"] == "doc_test1234567890abcdef1234567890ab"
 
 
+def test_runs_history_lookahead_proves_more_without_exposing_extra_row() -> None:
+    store = _RecordingRunHistoryStore()
+    for i in range(7):
+        run_id = f"run_{i}"
+        store.rows[run_id] = {
+            "user_id": SIGNED_IN_USER_ID, "run_id": run_id, "channel": "web",
+            "action": "document", "title": "T", "status": "completed",
+            "result_summary": None, "artifact_document_id": None,
+        }
+    response = _history_client(store).get(f"{RUNS_HISTORY_ROUTE_PATH}?limit=5")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["has_more"] is True
+    assert len(body["runs"]) == 5
+    assert store.list_calls == [(SIGNED_IN_USER_ID, 6)]
+
+
 def test_execute_history_write_failure_fails_closed() -> None:
     class _FailingStore(_RecordingRunHistoryStore):
         async def record_claw_run(self, **kwargs):
@@ -1973,7 +1990,9 @@ def test_runs_history_is_owner_scoped_and_bounded() -> None:
     body = resp.json()
     assert body["ok"] is True
     assert [r["run_id"] for r in body["runs"]] == ["run_a"]
-    assert store.list_calls == [(SIGNED_IN_USER_ID, 5)]
+    # The route reads one extra row to prove whether a later page exists.
+    assert store.list_calls == [(SIGNED_IN_USER_ID, 6)]
+    assert body["has_more"] is False
     assert "usr_" + "f" * 32 not in resp.text
 
 

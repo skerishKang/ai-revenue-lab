@@ -317,6 +317,7 @@ async def _account_method(store: HistoryStore | None, user_id: str) -> str:
 
 async def auth_status(request: Request) -> JSONResponse:
     from .member_grade_access import verified_member_grade
+    from .auth_ui_limits import verified_ui_limits
     ready = auth_ready(request)
     store: HistoryStore | None = request.app.state.history_store
     session_cookie_present = bool(request.cookies.get(SESSION_COOKIE))
@@ -363,6 +364,8 @@ async def auth_status(request: Request) -> JSONResponse:
     payload["model_requires_session"] = bool(
         ready and request.app.state.settings.runtime_mode != "mock"
     )
+    # UI hints are server-authoritative; unreadable admin state is the member row.
+    payload["ui_limits"] = await verified_ui_limits(request, uid if authenticated else None)
     if authenticated:
         payload["member_grade"] = await verified_member_grade(request, uid)
         payload["account_method"] = await _account_method(store, uid)

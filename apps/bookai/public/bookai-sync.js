@@ -150,6 +150,7 @@
       return lastResult;
     }).finally(() => {
       running = null;
+      hideBootSyncNote();
       if (rerun) { rerun = false; schedule(); }
     });
     return running;
@@ -179,7 +180,19 @@
   }
   function resume(){paused=false;fullPullRequired=true;schedule(0);}
   root.BookAISync = Object.freeze({syncNow,pause,resume,status:() => ({...lastResult})});
-  ready.then(() => { setInterval(reconnect, 30000); sessionChanged(); }).catch(() => {
+  /* #8804: 첫 기록 불러오기가 3초를 넘으면 서재 위에 작은 안내를 보인다(기록은 뒤에서 계속). */
+  function hideBootSyncNote(){
+    const note = root.document?.getElementById?.('bookaiBootSyncNote');
+    if (note && !note.hidden) note.hidden = true;
+  }
+  ready.then(() => {
+    setInterval(reconnect, 30000); sessionChanged();
+    root.setTimeout(() => {
+      if (lastResult.state === 'synced' || !account() || navigator.onLine === false) return;
+      const note = root.document?.getElementById?.('bookaiBootSyncNote');
+      if (note) note.hidden = false;
+    }, 3000);
+  }).catch(() => {
     lastResult = {state:'queued',reason:'storage_not_ready'};
   });
 })(window);

@@ -73,7 +73,7 @@ HARD_MAX_SCAN_PAGES = 30
 #: Output budget: the measurement showed dense prose truncating at 8,192.
 DEFAULT_OUTPUT_TOKENS = 16_384
 #: Client wait; the next slice may raise the lane's own ceiling instead.
-DEFAULT_TIMEOUT_SECONDS = 120.0
+DEFAULT_TIMEOUT_SECONDS = 120.0  # tier-limit-keep: 4 외부 OCR 호출 대기 보호
 #: The lowest thinking setting observed on this lane.
 DEFAULT_REASONING_EFFORT = "minimal"
 DEFAULT_B14_ORIGIN = "http://127.0.0.1:8789"

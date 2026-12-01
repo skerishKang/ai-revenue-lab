@@ -41,7 +41,7 @@
 
   function titleFromText(text) {
     const firstLine = String(text || "").split(/\r?\n/, 1)[0].replace(/\s+/g, " ").trim();
-    return (firstLine || "저장한 답변").slice(0, 100);
+    return (firstLine || "저장한 답변").slice(0, 100); // tier-limit-keep: 2 저장한 답변 제목 DB CHECK 100자
   }
 
   function safeFilename(title) {
@@ -49,7 +49,7 @@
       .replace(/[\\/:*?"<>|\u0000-\u001f]/g, " ")
       .replace(/\s+/g, " ")
       .trim()
-      .slice(0, 80);
+      .slice(0, 80); // tier-limit-keep: 3 다운로드 파일명 수신·호환성 보호
     return `${cleaned || "Padiem Chat 답변"}.txt`;
   }
 

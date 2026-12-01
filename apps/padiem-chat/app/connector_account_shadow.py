@@ -11,7 +11,7 @@ import time as _time
 
 from .connector_account_subject import (
     VerifiedConnectorSubject, account_key_mode_enabled, shadow_context_enabled, subject_for_connector_read,
-    detach_shadow_request,
+    subject_lookup, detach_shadow_request,
 )
 from .control_plane_identity import IdentityBridgeError
 from .identity_cache_metrics import record_rpc
@@ -65,7 +65,14 @@ _REASONS = frozenset({
     "account_unavailable", "account_invalid", "account_disabled", "timeout", "cancelled",
     "tenant_only_allow", "tenant_only_deny", "tenant_only_allow_b62_absent",
     "tenant_only_allow_subject_mismatch",
+    # Journal-only causes for an absent subject: which gate was empty.
+    "subject_no_verified_login", "subject_legacy_cookie_only", "subject_session_not_loaded",
+    "subject_product_mismatch",
+    # Both sides refused because the connector context row does not exist.
+    "connector_context_missing",
 })
+# The authority's refusal when the connector context row is not exactly one.
+_CONTEXT_ROW_ABSENT = "canonical_scope_not_established"
 
 
 class AccountReadError(ValueError):
@@ -423,7 +430,9 @@ async def _compare(binding, method, subject, original, original_error, device_id
         code = original_error[1]
         if code not in _DENIALS or error.denial is None:
             return "denial_unavailable"
-        return "denial_match" if code == error.denial else "denial_mismatch"
+        if code != error.denial:
+            return "denial_mismatch"
+        return "connector_context_missing" if code == _CONTEXT_ROW_ABSENT else "denial_match"
     if original_error is not None:
         return "session_deny_account_allow" if original_error[0] == "denied" else "session_unavailable"
     if method == "owner_scope" and isinstance(original, dict):
@@ -730,11 +739,11 @@ def _retain(task):
     return task
 
 
-async def _observe(binding, method, subject, original, original_error, device_id):
+async def _observe(binding, method, subject, original, original_error, device_id, absent="subject_unavailable"):
     started = _time.monotonic()
     detach_shadow_request()
     if subject is None:
-        _journal(method, "subject_unavailable", _latency_bucket(_time.monotonic() - started))
+        _journal(method, absent, _latency_bucket(_time.monotonic() - started))
         return
     # Reuse the existing signed HTTP binding's request timeout; Service Binding
     # clients use that same 30-second bound when there is no HTTP timeout field.
@@ -791,12 +800,12 @@ async def _observe_safely(*args):
         _journal(args[1], "account_invalid", _latency_bucket(_time.monotonic() - started))
 
 
-async def _observe_grant_write(binding, subject, device_id, granted):
+async def _observe_grant_write(binding, subject, device_id, granted, absent="subject_unavailable"):
     """Read-back comparison after one session-key grant; never writes."""
     started = _time.monotonic()
     detach_shadow_request()
     if subject is None:
-        _journal("grant", "subject_unavailable", _latency_bucket(_time.monotonic() - started))
+        _journal("grant", absent, _latency_bucket(_time.monotonic() - started))
         return
     # Same bounded comparison as _observe: the signed binding's request timeout.
     timeout = getattr(binding, "_timeout", 30.0)
@@ -823,10 +832,10 @@ async def _observe_grant_write(binding, subject, device_id, granted):
     _journal("grant", reason, _latency_bucket(_time.monotonic() - started))
 
 
-async def _observe_grant_write_safely(binding, subject, device_id, granted):
+async def _observe_grant_write_safely(binding, subject, device_id, granted, absent="subject_unavailable"):
     started = _time.monotonic()
     try:
-        await _observe_grant_write(binding, subject, device_id, granted)
+        await _observe_grant_write(binding, subject, device_id, granted, absent)
     except Exception:
         _journal("grant", "account_invalid", _latency_bucket(_time.monotonic() - started))
 
@@ -834,8 +843,8 @@ async def _observe_grant_write_safely(binding, subject, device_id, granted):
 def _schedule_grant_write(binding, session_id, device_id, granted):
     background = None
     try:
-        subject = subject_for_connector_read(session_id, "consent")
-        background = _observe_grant_write_safely(binding, subject, device_id, deepcopy(granted))
+        subject, absent = subject_lookup(session_id, "consent")
+        background = _observe_grant_write_safely(binding, subject, device_id, deepcopy(granted), absent)
         from .request_telemetry import _CURRENT_EXPORT_SCHEDULER
         scheduler = _CURRENT_EXPORT_SCHEDULER.get()
         if scheduler is not None:
@@ -850,14 +859,14 @@ def _schedule_grant_write(binding, session_id, device_id, granted):
 def _schedule(binding, method, session_id, original, original_error, device_id):
     background = None
     try:
-        subject = subject_for_connector_read(session_id, method)
+        subject, absent = subject_lookup(session_id, method)
         outcome = None
         if original_error is not None:
             code = getattr(original_error, "code", None)
             denied = isinstance(original_error, IdentityBridgeError) and (
                 original_error.status_code in {401,403} or code in _DENIALS)
             outcome = ("denied" if denied else "unavailable", code if code in _DENIALS else None)
-        background = _observe_safely(binding, method, subject, deepcopy(original), outcome, device_id)
+        background = _observe_safely(binding, method, subject, deepcopy(original), outcome, device_id, absent)
         from .request_telemetry import _CURRENT_EXPORT_SCHEDULER
         scheduler = _CURRENT_EXPORT_SCHEDULER.get()
         if scheduler is not None:

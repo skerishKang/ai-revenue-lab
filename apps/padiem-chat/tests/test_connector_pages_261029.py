@@ -115,6 +115,8 @@ function card(name, display) {
 card("telegram","unverified");
 card("slack","unverified");
 card("google-drive",null);
+const connectedCard = card("github",null);
+connectedCard.dataset.connectorStatus = "connected";
 const grid = {querySelectorAll(sel) {return sel === ".capability-card" ? cards : []}};
 const view = {hidden:true};
 global.window=globalThis;
@@ -141,12 +143,16 @@ const ko=cards.map(c=>c.status());
 document.documentElement.lang="en";
 on.DOMContentLoaded();
 const en=cards.map(c=>c.status());
-console.log(JSON.stringify({ko,en}));
+connectedCard.dataset.connectorStatus = "not_connected";
+on.DOMContentLoaded();
+const disconnected = connectedCard.status();
+console.log(JSON.stringify({ko,en,disconnected}));
 """
     path = Path(__file__).resolve().parents[1] / "static" / "connector-pages.js"
     result = subprocess.run([node, "-e", script, str(path)], check=True,
                             capture_output=True, text=True, encoding="utf-8",
                             timeout=15)
     evidence = json.loads(result.stdout.strip())
-    assert evidence["ko"] == ["준비 중", "준비 중", "확인 실패 · 다시 시도"]
-    assert evidence["en"] == ["Coming soon", "Coming soon", "Check failed · Try again"]
+    assert evidence["ko"] == ["준비 중", "준비 중", "확인 실패 · 다시 시도", "connected"]
+    assert evidence["en"] == ["Coming soon", "Coming soon", "Check failed · Try again", "connected"]
+    assert evidence["disconnected"] == "disconnected"

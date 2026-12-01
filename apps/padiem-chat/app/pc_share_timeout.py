@@ -75,6 +75,46 @@ def share_command_prefix(roots: Iterable[Any] | None) -> str:
     return PC_SHARE_TARGETS_VARIABLE + "=@(" + literals + ")\n"
 
 
+
+def registered_share_search_path(
+    path: str, registered_share_roots: Iterable[str] | None,
+) -> str | None:
+    """The selected UNC search root must be within a registered share unit.
+
+    The owner-granted declarations come from the existing #8037 share lane,
+    not from a caller-provided PC path. A bare server, a sibling share,
+    traversal, and device namespaces must never expand the grant.
+    """
+    def _canonical(value: Any) -> str | None:
+        if not isinstance(value, str):
+            return None
+        normalized = value.replace("\\", "/").rstrip("/")
+        if not normalized.startswith("//"):
+            return None
+        parts = normalized[2:].split("/")
+        if len(parts) < 2 or parts[0] in ("?", "."):
+            return None
+        if any(
+            not part or part in (".", "..")
+            or any(ord(char) < 32 or char in '<>:"|?*' for char in part)
+            for part in parts
+        ):
+            return None
+        return "\\\\" + "\\".join(parts)
+
+    candidate = _canonical(path)
+    if candidate is None:
+        return None
+    for share in registered_share_roots or ():
+        granted = _canonical(share)
+        if granted and (
+            candidate.casefold() == granted.casefold()
+            or candidate.casefold().startswith(granted.casefold() + "\\")
+        ):
+            return candidate
+    return None
+
+
 def share_timeout_verdict_body() -> str:
     """시간 초과 시 커넥터가 결과로 싣는 닫힌 JSON 본문."""
     return json.dumps(
@@ -96,6 +136,7 @@ __all__ = [
     "PC_SHARE_UNAVAILABLE_MESSAGE_EN",
     "PC_SHARE_UNAVAILABLE_MESSAGE_KO",
     "share_command_prefix",
+    "registered_share_search_path",
     "share_roots_of",
     "share_timeout_verdict_body",
 ]

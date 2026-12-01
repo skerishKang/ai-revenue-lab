@@ -14,7 +14,7 @@ from starlette.responses import JSONResponse
 
 from .auth_routes import auth_ready, current_user_id
 from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
-from .byok_client import CustomProviderError
+from .byok_client import CustomProviderError, request_custom_client
 from .byok_credentials import (
     CUSTOM_PROVIDERS,
     CustomEndpointStorageUnavailable,
@@ -66,10 +66,6 @@ async def _owner(request: Request) -> str | None:
 
 def _store(request: Request):
     return getattr(request.app.state, "custom_credential_store", None)
-
-
-def _client(request: Request):
-    return getattr(request.app.state, "custom_provider_client", None)
 
 
 def _provider_options() -> list[dict[str, object]]:
@@ -256,7 +252,7 @@ async def custom_provider_models(request: Request):
     if not uid:
         return _error("authentication_required", "로그인이 필요합니다.", 401)
     store = _store(request)
-    client = _client(request)
+    client = await request_custom_client(request, uid)
     if store is None or client is None:
         return _unavailable()
     if set(request.query_params.keys()) != {"provider"}:
@@ -329,7 +325,7 @@ async def custom_credential_test(request: Request):
     if limited is not None:
         return limited
     store = _store(request)
-    client = _client(request)
+    client = await request_custom_client(request, uid)
     if store is None or client is None:
         return _unavailable()
     if set(request.query_params.keys()) != {"provider"}:
@@ -399,7 +395,7 @@ async def _detect_request(request, *, register=False):
         return limited
     if request.query_params:
         return _error("custom_credential_request_invalid", "요청 형식이 올바르지 않습니다.", 422)
-    client, store = _client(request), _store(request)
+    client, store = await request_custom_client(request, uid), _store(request)
     if client is None or (register and store is None):
         return _unavailable()
     raw = await _read_json_object(request)

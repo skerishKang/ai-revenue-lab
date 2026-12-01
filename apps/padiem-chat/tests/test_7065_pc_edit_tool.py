@@ -75,9 +75,11 @@ def _edit_command(*, old_text: str, new_text: str, replace_all: bool = False) ->
 def test_the_tool_is_declared_next_to_the_write_tool():
     edit, write = MCP_TOOLS["pc_edit"], MCP_TOOLS["pc_write"]
     assert set(edit["inputSchema"]["properties"]) == {
-        "path", "old_text", "new_text", "replace_all", "device",
+        "path", "old_text", "new_text", "replace_all", "device", "job_id", "retry_key",
     }
-    assert edit["inputSchema"]["required"] == ["path", "old_text", "new_text"]
+    assert edit["inputSchema"]["required"] == []
+    assert edit["inputSchema"]["anyOf"][0]["required"] == ["path", "old_text", "new_text"]
+    assert edit["inputSchema"]["anyOf"][1]["required"] == ["job_id"]
     assert edit["inputSchema"]["properties"]["replace_all"] == {"type": "boolean"}
     # pc_write와 **똑같은** 보호 표시를 단다 — 새 승인 종류를 만들지 않는다.
     assert edit["annotations"] == write["annotations"]
@@ -90,12 +92,10 @@ def test_the_execution_table_puts_the_edit_on_the_write_lane():
     write_scope, write_tool, _ = execution._TOOLS["pc_write"]
     assert scope == write_scope == "files_write"
     assert tool_id == "claw.pc.edit_file"
-    assert keys == {"path", "old_text", "new_text", "replace_all"}
+    assert keys == {"path", "old_text", "new_text", "replace_all", "job_id"}
     assert write_tool == "claw.pc.write_file"
     # 등록 폴더 범위 검사는 path 인자를 가진 도구 전부에 걸린다 — edit도 포함.
     assert "pc_edit" in execution._PC_FILE_PATH_TOOLS
-    # 되살림(job_id) 대상은 아니다: 변경은 자기 검증을 스스로 보고한다.
-    assert "pc_edit" not in execution._PC_FILE_JOB_TOOLS
 
 
 def test_the_edit_plan_is_a_one_step_subset_of_the_write_scope():

@@ -36,13 +36,15 @@ _CLIENT = re.compile(r"mcpc_[0-9a-f]{32}\Z")
 _APPROVAL = re.compile(r"mcpa_[0-9a-f]{32}\Z")
 _DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 _JOB_RECEIPT = re.compile(r"dsp_[0-9a-f]{32}\Z")
-#: The tools allowed to bind an audit row to a common dispatch receipt. The
-#: continuation check (``owns_job_receipt``) reads five of these names in SQL;
-#: the file tools continue a running read the same way the shell tools do.
-_JOB_RECEIPT_TOOLS = frozenset({
-    "pc_shell", "pc_shell_start", "pc_shell_read", "pc_shell_stop", "pc_shell_input",
-    "pc_list", "pc_read", "pc_search",
+# Only a starting tool can establish ownership. Follow-up audits may record
+# the same receipt but cannot grant access to a new dispatch.
+PC_ENGINE_JOB_TOOLS = frozenset({
+    "pc_list", "pc_read", "pc_search", "pc_file_info", "pc_search_contents",
+    "pc_write", "pc_move", "pc_edit", "pc_delete", "pc_mkdir",
+    "pc_browser_open", "pc_browser_read", "pc_browser_act", "pc_browser_screenshot",
 })
+_JOB_START_TOOLS = tuple(sorted(PC_ENGINE_JOB_TOOLS | {"pc_shell", "pc_shell_start"}))
+_JOB_RECEIPT_TOOLS = frozenset(_JOB_START_TOOLS) | {"pc_shell_read", "pc_shell_stop", "pc_shell_input"}
 _TOKEN_COLUMNS = "id,name,device_id,created_at,last_used_at,revoked_at,kind,expires_at"
 
 
@@ -585,7 +587,10 @@ class D1McpGatewayStore:
         return event_id
 
     async def owns_job_receipt(self, *, identity: dict, job_id: str) -> bool:
-        """Bind a public common dispatch ID to the exact MCP token and device.
+        return await self.job_receipt_tool(identity=identity, job_id=job_id) is not None
+
+    async def job_receipt_tool(self, *, identity: dict, job_id: str) -> str | None:
+        """Read the starting tool for this exact token, account, device and dispatch.
 
         Only the receipt hash is retained in the MCP database. The canonical
         Claw dispatch remains the source of job state, run, PC and output.
@@ -595,19 +600,19 @@ class D1McpGatewayStore:
                 or not isinstance(identity.get("token_id"), str)
                 or not _TOKEN.fullmatch(identity["token_id"])
                 or not is_pc_device_id(identity.get("device_id"))):
-            return False
+            return None
         try:
             owner = _owner(identity.get("user_id"))
         except McpGatewayStoreError:
-            return False
+            return None
         digest = hashlib.sha256(job_id.encode("ascii")).hexdigest()
         row = await self._first(
-            "SELECT 1 AS owned FROM padiem_mcp_audit a JOIN padiem_mcp_tokens t "
+            "SELECT a.tool_name FROM padiem_mcp_audit a JOIN padiem_mcp_tokens t "
             "ON t.id=a.token_id AND t.user_id=a.user_id "
             "WHERE a.user_id=? AND a.token_id=? AND a.device_id=? "
             "AND a.job_receipt_sha256=? AND a.tool_name IN "
-            "('pc_shell','pc_shell_start','pc_list','pc_read','pc_search') "
+            f"({','.join('?' for _ in _JOB_START_TOOLS)}) "
             "AND t.revoked_at IS NULL LIMIT 1",
-            owner, identity["token_id"], identity["device_id"], digest,
+            owner, identity["token_id"], identity["device_id"], digest, *_JOB_START_TOOLS,
         )
-        return isinstance(row, dict) and row.get("owned") == 1
+        return row["tool_name"] if isinstance(row, dict) and row.get("tool_name") in _JOB_START_TOOLS else None

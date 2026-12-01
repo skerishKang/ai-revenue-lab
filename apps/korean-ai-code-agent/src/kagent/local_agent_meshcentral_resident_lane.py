@@ -60,6 +60,8 @@ from .local_agent_meshcentral_private_reader import (
 from .local_agent_pairing import DeviceBinding, DeviceCommandEnvelope
 from .local_agent_secure_transport import OutboundTransportConfig
 from .local_agent_verified_text_result import (
+    SINGLE_RECORD,
+    ContinuedTextResult,
     LocalAgentTextResultPublisher,
     VerifiedTextResult,
 )
@@ -69,6 +71,7 @@ from .local_resident_verified_text_delivery import (
     TrustedVerifiedTextDelivery,
 )
 from .windows_local_executor import WindowsExecutionTermination
+from padiem_ai_core.pc_tool_limits import limits_for_admin
 from padiem_ai_core.powershell_literal import ps_literal
 
 _TOKEN_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:@+\-]{0,255}$")
@@ -235,15 +238,23 @@ class MeshCentralResidentTextLane:
         *,
         source: Any,
         reader: MeshCentralVerifiedTextReader,
+        read_max_bytes: Any = SINGLE_RECORD,
     ) -> None:
+        """``read_max_bytes``: the bound for the file this lane reads (#9124 item 18).
+
+        Left out it is one record (768 bytes) as before. A deployment that serves a
+        member passes the grade table's value and one that serves an administrator
+        passes ``None``; a text above one record then travels as ordered parts.
+        """
         if not callable(getattr(source, "target_for_admitted_command", None)):
             raise ContractError("trusted private MeshCentral trial text source required")
         if not isinstance(reader, MeshCentralVerifiedTextReader):
             raise ContractError("canonical private MeshCentral verified text reader required")
         self._source = source
         self._reader = reader
+        self._read_max_bytes = read_max_bytes
         self._preserved: dict[tuple[str, str], _PreservedTrialRead] = {}
-        self._results: dict[tuple[str, str], VerifiedTextResult] = {}
+        self._results: dict[tuple[str, str], VerifiedTextResult | ContinuedTextResult] = {}
         self._consumed: set[tuple[str, str]] = set()
 
     def _discard(self, key: tuple[str, str]) -> None:
@@ -359,6 +370,7 @@ class MeshCentralResidentTextLane:
                 request_fingerprint=admitted.command_fingerprint,
                 node_ref=preserved.target.node_ref,
                 file_path=preserved.target.file_path,
+                max_bytes=self._read_max_bytes,
             )
         except Exception:
             # A read that could not produce a bounded body is not a text result
@@ -603,12 +615,15 @@ def compose_meshcentral_verified_text_delivery(
     material: Any,
     config: OutboundTransportConfig,
     transport: PinnedHttpsJsonRequestPort | None = None,
+    verified_admin: bool = False,
 ) -> MeshCentralResidentTextLane:
     """Explicit trial Resident composition; no ambient switch.
 
     Accepts only deployment material exposing one trial target source and one
     private read port; the one canonical text publisher and one route are the
-    same ones the P01 lane uses.
+    same ones the P01 lane uses. ``verified_admin`` is an already-proven decision
+    from trusted deployment code; the shared PC grade table remains the only
+    administrator decision.
     """
 
     if (
@@ -623,7 +638,11 @@ def compose_meshcentral_verified_text_delivery(
         ),
         port=material.read_port(),
     )
-    return MeshCentralResidentTextLane(source=material, reader=reader)
+    return MeshCentralResidentTextLane(
+        source=material,
+        reader=reader,
+        read_max_bytes=limits_for_admin(verified_admin).read_max_bytes,
+    )
 
 
 __all__ = [

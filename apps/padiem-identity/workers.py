@@ -9,7 +9,9 @@ class DurableObject:
 
 
 class WorkerEntrypoint:
-    pass
+    def __init__(self, ctx, env):
+        self.ctx = ctx
+        self.env = env
 
 
 class Response:

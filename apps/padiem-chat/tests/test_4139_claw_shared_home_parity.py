@@ -102,7 +102,16 @@ def test_product_mode_is_scoped_and_starter_actions_never_create_fake_auth():
     assert '.app-shell[data-state="claw"] .chat-hero-line' in CSS
     assert '.claw-workspace[data-view="general"] ~ .conversation .claw-home-card' in CSS
     assert '.empty-state:not([hidden]) ~ #clawTaskHub' in CSS
-    assert "#clawApprovedMemory,#clawRunHistory" in CSS
+    # #8882: the first-use hero still hides approved memory, but must not
+    # hide the owner's real run history. Only compare the existing display:none
+    # selectors; leave unrelated product-state/auth contracts below unchanged.
+    hero_hidden = [
+        rule.selector for rule in theme_sheets.rules("claw-focus-layout.css")
+        if ".empty-state:not([hidden])" in rule.selector
+        and any(decl.prop == "display" and decl.value == "none" for decl in rule.decls)
+    ]
+    assert any("#clawApprovedMemory" in selector for selector in hero_hidden)
+    assert all("#clawRunHistory" not in selector for selector in hero_hidden)
     assert 'document.getElementById("connectorsNavButton")' in ACTIONS
     assert 'document.getElementById("messageInput")?.focus()' in ACTIONS
     assert "credentials: \"same-origin\"" in ACTIONS

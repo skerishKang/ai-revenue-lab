@@ -9,12 +9,20 @@ import re
 
 from .web_runtime import normalize_public_url
 from .pc_document_selectors import valid_pdf_selection, valid_xlsx_selection
+from .pc_file_receipts import ENGINE_FILE_RECEIPT_TOOLS, valid_file_fingerprint
+from .pc_tool_limits import limits_for_admin
+from .pc_walk_arguments import valid_list_page, valid_search_page
 
+
+# Leave time for the gateway to record the receipt and return it through the edge.
+# This is an HTTP response window. It is never sent to a PC executor.
+MCP_RESPONSE_WAIT_SECONDS = 70
+
+#: Rows per queue RPC, independent of the caller's complete history length.
+PC_JOBS_RECENT_PAGE_SIZE = 200
 
 PC_GATEWAY_TOOLS = {
-    # depth (1..3) widens one listing into one bounded deep walk; the value is
-    # re-validated at every layer, so only a real integer in range crosses.
-    "claw.pc.list_files": {"path", "depth", "offset"},
+    "claw.pc.list_files": {"path", "depth", "offset", "cursor"},
     "claw.pc.read_file": {"path"},
     # The optional mode names overwrite (the only behavior before it existed)
     # or append. Absent mode is the old whole-file write, byte for byte.
@@ -28,9 +36,8 @@ PC_GATEWAY_TOOLS = {
     "claw.pc.mkdir": {"path"},
     # Read-only additions: the Engine's content search and one byte range of one
     # file. Neither carries anything but what it names.
-    "claw.pc.search_contents": {"path"},
-    # The Engine's recursive name search: one folder, the query beside the id.
-    "claw.pc.search_files": {"path"},
+    "claw.pc.search_contents": {"path", "cursor", "page_size", "cancel"},
+    "claw.pc.search_files": {"path", "cursor", "page_size", "cancel"},
     "claw.pc.read_file_chunk": {"path", "offset", "length", "start_line", "line_count", "page", "page_count", "sheet", "range"},
     "claw.pc.browser_open": {"url"},
     "claw.pc.browser_read": set(),
@@ -48,6 +55,7 @@ PC_GATEWAY_RESUME_TOOLS = frozenset({
 #: The tools whose search text travels beside the tool id, never as an argument.
 PC_GATEWAY_SEARCH_TOOLS = frozenset({"claw.pc.list_files", "claw.pc.search_contents",
                                      "claw.pc.search_files"})
+_PAGED_SEARCH_TOOLS = PC_GATEWAY_SEARCH_TOOLS - {"claw.pc.list_files"}
 PC_GATEWAY_BROWSER_TOOLS = frozenset(name for name in PC_GATEWAY_TOOLS if name.startswith("claw.pc.browser_"))
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$")
 _PC_GATEWAY_JOB_ID = re.compile(r"dsp_[0-9a-f]{32}\Z")
@@ -58,10 +66,20 @@ def parse_pc_gateway(value):
         return None
     required = {"version", "source", "token_id", "request_id", "tool_id", "arguments"}
     if (not isinstance(value, Mapping) or not required <= set(value)
-            or set(value) - required - {"approval_id", "search_query", "browser_context"}
+            or set(value) - required - {"approval_id", "search_query", "browser_context", "confirm_writes",
+                                        "unbounded_wait", "response_due_ms", "file_receipt", "file_retry_fingerprint"}
             or type(value["version"]) is not int or value["version"] != 1
             or value["source"] != "mcp"):
         raise ValueError("Invalid PC gateway provenance")
+    if "confirm_writes" in value and type(value["confirm_writes"]) is not bool:
+        raise ValueError("Invalid PC gateway write confirmation policy")
+    if "unbounded_wait" in value and type(value["unbounded_wait"]) is not bool:
+        raise ValueError("Invalid PC gateway wait policy")
+    if "response_due_ms" in value and (
+        value.get("unbounded_wait") is not True or type(value["response_due_ms"]) is not int
+        or not 0 < value["response_due_ms"] < 2**53
+    ):
+        raise ValueError("Invalid PC gateway response deadline")
     for key in ("token_id", "request_id", "approval_id"):
         if key in value and (not isinstance(value[key], str) or not _ID.fullmatch(value[key])):
             raise ValueError("Invalid PC gateway reference")
@@ -76,8 +94,20 @@ def parse_pc_gateway(value):
                             and type(item) is int)
                    and not (tool == "claw.pc.list_files" and key in {"depth", "offset"}
                             and type(item) is int)
+                   and not (tool in _PAGED_SEARCH_TOOLS and (
+                       key == "page_size" and type(item) is int
+                       or key == "cancel" and type(item) is bool))
                    for key, item in args.items())):
         raise ValueError("Invalid PC gateway tool arguments")
+    if "file_receipt" in value and (
+        value["file_receipt"] is not True or tool not in ENGINE_FILE_RECEIPT_TOOLS
+    ):
+        raise ValueError("Invalid PC file receipt policy")
+    if "file_retry_fingerprint" in value and (
+        value.get("file_receipt") is not True or "job_id" in args
+        or not valid_file_fingerprint(value["file_retry_fingerprint"])
+    ):
+        raise ValueError("Invalid PC file retry fingerprint")
     browser = tool in PC_GATEWAY_BROWSER_TOOLS
     if tool == "claw.pc.browser_act":
         if (not set(args) <= PC_GATEWAY_TOOLS[tool] or args.get("action") not in {"click", "type"}
@@ -88,8 +118,6 @@ def parse_pc_gateway(value):
         if _PC_GATEWAY_JOB_ID.fullmatch(args["job_id"]) is None:
             raise ValueError("Invalid PC gateway job id")
     elif set(args) != PC_GATEWAY_TOOLS[tool] and not (
-            tool == "claw.pc.search_contents"
-            and set(args) == PC_GATEWAY_TOOLS[tool]) and not (
             tool == "claw.pc.edit_file"
             and set(args) == PC_GATEWAY_TOOLS[tool] - {"replace_all"}) and not (
             tool == "claw.pc.write_file"
@@ -98,7 +126,7 @@ def parse_pc_gateway(value):
             # numbers entirely, which is the whole-file read it always was. A
             # listing may carry its depth the same way: the key set only grows
             # toward the admitted keys, and every value is re-checked below.
-            tool in ("claw.pc.read_file_chunk", "claw.pc.list_files")
+            tool in _PAGED_SEARCH_TOOLS | {"claw.pc.read_file_chunk", "claw.pc.list_files"}
             and {"path"} <= set(args)
             and set(args) <= PC_GATEWAY_TOOLS[tool]):
         raise ValueError("Invalid PC gateway tool arguments")
@@ -110,11 +138,12 @@ def parse_pc_gateway(value):
             raise ValueError("Mixed PC range arguments")
         if pdf_mode:
             if (set(args) != {"path", "page", "page_count"}
-                    or not valid_pdf_selection(args["page"], args["page_count"])):
+                    # Syntax-only here; the Chat authority enforces the grade.
+                    or not valid_pdf_selection(args["page"], args["page_count"], max_page_count=None)):
                 raise ValueError("Invalid PC gateway PDF range")
         elif xlsx_mode:
             if (set(args) != {"path", "sheet", "range"}
-                    or not valid_xlsx_selection(args["sheet"], args["range"])):
+                    or not valid_xlsx_selection(args["sheet"], args["range"], max_cells=None)):
                 raise ValueError("Invalid PC gateway XLSX range")
         elif line_mode:
             if (set(args) != {"path", "start_line", "line_count"}
@@ -126,15 +155,10 @@ def parse_pc_gateway(value):
         elif any(key in args and (type(args[key]) is not int or args[key] < 0)
                  for key in ("offset", "length")):
             raise ValueError("Invalid PC gateway tool arguments")
-    if tool == "claw.pc.list_files" and (
-            "depth" in args and (type(args["depth"]) is not int
-                                 or isinstance(args["depth"], bool)
-                                 or not 1 <= args["depth"] <= 3)):
+    if tool == "claw.pc.list_files" and not valid_list_page(
+            args, limits_for_admin(value.get("unbounded_wait") is True)):
         raise ValueError("Invalid PC gateway tool arguments")
-    if tool == "claw.pc.list_files" and (
-            "offset" in args and (type(args["offset"]) is not int
-                                  or isinstance(args["offset"], bool)
-                                  or not 0 <= args["offset"] <= 10_000)):
+    if tool in _PAGED_SEARCH_TOOLS and not valid_search_page(args):
         raise ValueError("Invalid PC gateway tool arguments")
     # The optional write mode is one of two spellings; anything else is a
     # caller mistake, not a mode to guess.
@@ -161,3 +185,12 @@ def parse_pc_gateway(value):
     if "browser_context" in result:
         result["browser_context"] = {"url": normalize_public_url(result["browser_context"]["url"])}
     return result
+
+
+def is_pc_shell_job_operation(operation: object) -> bool:
+    return (
+        isinstance(operation, dict)
+        and set(operation) == {"op", "detached"}
+        and operation["op"] == "shell"
+        and type(operation["detached"]) is bool
+    )

@@ -308,7 +308,8 @@
     deps.updateComposer();
   }
   function attachmentCountLimit() {
-    const configured = Number(window.PadiemAttachmentCapabilities?.maxPerMessage);
+    const configured = window.PadiemAttachmentCapabilities?.maxPerMessage;
+    if (configured === null && window.PadiemAttachmentCapabilities?.countLimitKnown) return null;
     return Number.isSafeInteger(configured) && configured >= 1
       ? Math.min(configured, 10) : 5;
   }
@@ -381,11 +382,14 @@
     // reach the send payload.
     const list = Array.from(files || []);
     if (!list.length) return;
+    if (!window.PadiemAttachmentCapabilities?.countLimitKnown && window.PadiemAttachmentCapabilities?.maxPerMessage == null) {
+      await window.PadiemFileLane?.available?.();
+    }
     const limit = deps.attachmentCountLimit();
     for (const file of list) {
       const validCount = deps.selectedAttachments.filter((item) => !item.invalid).length;
       try {
-        if (validCount >= limit) {
+        if (limit !== null && validCount >= limit) {
           throw new Error(deps.uiT("attachment-count-limit", { count: limit }));
         }
         let next;

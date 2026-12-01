@@ -5,7 +5,7 @@
 """
 from __future__ import annotations
 
-MAX_RUN_RESULT_SUMMARY_CHARS = 200
+MAX_RUN_RESULT_SUMMARY_CHARS = 200  # tier-limit-keep: 3 실행 목록에 보이는 요약 한 줄, 전체 답은 따로 저장
 
 
 def _merge_run_result_summaries(stored: object, addition: str) -> str:

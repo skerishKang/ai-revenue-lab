@@ -35,7 +35,7 @@
 }
 
 .app-shell:not([data-state="calendar"]) .calendar-view {
-  display: none !important;
+  display: none;
 }
 
 .app-shell[data-state="calendar"] .conversation,
@@ -811,7 +811,7 @@ html[data-theme="padiem-glass"] body .app-shell[data-state="calendar"] .calendar
   display: none;
 }
 .app-shell[data-state="calendar"] .calendar-record.calendar-record--overlay {
-  display: block !important;
+  display: block;
   position: absolute;
   top: 175px;
   left: 50%;

@@ -82,6 +82,7 @@ from starlette.routing import Route
 from app.d1_sqlite import SqliteD1
 from background_history import QueueHistoryStore
 from pc_output_store import PcOutputStore, PC_OUTPUT_METHODS
+from pc_shell_input_store import PcShellInputStore, SHELL_INPUT_METHODS
 from desktop_text_store import DesktopTextStore
 from app.mesh_device_presence_store import D1MeshDevicePresenceStore
 from app.mesh_device_drive_store import D1MeshDeviceDriveStore
@@ -169,6 +170,8 @@ def store_resolvers():
         table[name] = by_holder("mesh_device_drive_store")
     for name in PC_OUTPUT_METHODS:
         table[name] = by_holder("pc_output_store")
+    for name in SHELL_INPUT_METHODS:
+        table[name] = by_holder("pc_shell_input_store")
     for name in DESKTOP_TEXT_METHODS:
         table[name] = by_holder("desktop_text_store")
     return table
@@ -277,6 +280,8 @@ def create_app(*, db_path: str | None = None, channel_secret: str,
     output_root = output_directory or os.environ.get("PADIEM_OUTPUT_STORE_DIR") or str(
         pathlib.Path(db_path or DEFAULT_DB_PATH).parent / "pc-outputs")
     app.state.pc_output_store = PcOutputStore(output_root, history_store=app.state.history_store)
+    app.state.pc_shell_input_store = PcShellInputStore(pathlib.Path(output_root) / "shell-inputs", db=database)
+    app.state.history_store.shell_inputs = app.state.pc_shell_input_store
     if background_jobs_directory is None:
         work_dir = os.environ.get("ORACLE_MESH_WORK_DIR", "").strip()
         if work_dir:

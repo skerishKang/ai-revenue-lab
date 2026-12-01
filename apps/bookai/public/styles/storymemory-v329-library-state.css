@@ -38,3 +38,6 @@
     font-size:12px;line-height:1.35;letter-spacing:0;color:#e8d7bf;
   }
 }
+
+/* Preserve a full mobile touch target when the sort toggle is moved into the menu. */
+@media (max-width:700px){#library #libraryOrderToggle{min-height:44px}}

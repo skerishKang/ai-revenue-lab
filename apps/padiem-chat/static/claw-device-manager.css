@@ -71,7 +71,7 @@
   border-radius: 14px;
   border: 1px solid var(--line);
   background: var(--pc-device-panel);
-  box-shadow: 0 7px 30px rgba(20,51,73,.06);
+  box-shadow: var(--pc-device-panel-shadow);
 }
 .claw-device-manager-panel button,
 .claw-device-manager-panel a,
@@ -189,9 +189,9 @@
   border-radius: var(--radius-pill);
   padding: 3px 7px;
 }
-.claw-device-manager-state[data-state="CONNECTED"] { color: #11685f; }
+.claw-device-manager-state[data-state="CONNECTED"] { color: var(--pc-pairing-active-text); }
 .claw-device-manager-select:disabled { cursor: not-allowed; opacity: .52; }
-.claw-device-manager-select[aria-pressed="true"] { border-color: #19756b; font-weight: 650; }
+.claw-device-manager-select[aria-pressed="true"] { border-color: var(--claw-device-manager-selected-edge); font-weight: 650; }
 .claw-device-manager :focus-visible { outline: 3px solid var(--pc-focus); outline-offset: 3px; }
 :root[data-theme="dark"] .claw-device-manager,
 :root[data-theme="dark"] .claw-device-manager-panel,

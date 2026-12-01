@@ -11,6 +11,8 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 
+from .limits import DESIGNER_MODEL_REQUEST_SECONDS_MEMBER
+
 
 def _env(name: str, default: str = "") -> str:
     return (os.environ.get(name) or default).strip()
@@ -26,7 +28,9 @@ class Settings:
     model_base_url: str = ""
     model_api_key: str = ""
     model_id: str = ""
-    model_timeout_seconds: int = 120
+    #: A member's model request budget; the administrator row has none (
+    #: see :mod:`app.limits`). The operator may still set it per deployment.
+    model_timeout_seconds: int = DESIGNER_MODEL_REQUEST_SECONDS_MEMBER
     #: A reasoning model spends a large part of its budget on reasoning before
     #: the tool call, so the ceiling has to leave room for the call itself.
     model_max_tokens: int = 8000
@@ -72,9 +76,11 @@ def load_settings() -> Settings:
     """Read the Designer's settings from the environment."""
 
     try:
-        timeout = int(_env("DESIGNER_MODEL_TIMEOUT_SECONDS", "120"))
+        timeout = int(
+            _env("DESIGNER_MODEL_TIMEOUT_SECONDS", str(DESIGNER_MODEL_REQUEST_SECONDS_MEMBER))
+        )
     except ValueError:
-        timeout = 120
+        timeout = DESIGNER_MODEL_REQUEST_SECONDS_MEMBER
     try:
         max_tokens = int(_env("DESIGNER_MODEL_MAX_TOKENS", "8000"))
     except ValueError:

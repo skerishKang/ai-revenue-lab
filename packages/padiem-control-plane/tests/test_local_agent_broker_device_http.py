@@ -307,12 +307,13 @@ class _FakeResponse:
 
 
 class _FakeWorkerEntrypoint:
-    def __init__(self, env=None):
+    def __init__(self, ctx, env):
+        self.ctx = ctx
         self.env = env
 
 
 class _FakeDurableObject:
-    def __init__(self, ctx=None, env=None):
+    def __init__(self, ctx, env):
         self.ctx = ctx
         self.env = env
 
@@ -403,7 +404,7 @@ class _EdgeEnv:
 
 
 def _edge(service: _PrivateBrokerService):
-    return edge.Default(_EdgeEnv(service))
+    return edge.Default(None, _EdgeEnv(service))
 
 
 def test_edge_forwards_only_https_post_device_routes_over_private_binding() -> None:

@@ -3,7 +3,7 @@ import hmac
 import secrets
 
 _TOKEN_HASH_DOMAIN = b"personal-edition.participant-token.v1\x00"
-TOKEN_BYTES = 32
+TOKEN_BYTES = 32  # tier-limit-keep: 1 participant token entropy
 
 
 def generate_token() -> str:

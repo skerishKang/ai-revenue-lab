@@ -18,6 +18,8 @@ try:
 except ImportError:
     sync_playwright = None
 
+from _support.static_server import (configured_base_url, serve_static_site, serve_built_site)
+
 ROOT = Path(__file__).resolve().parents[1]
 CHROME = next((v for v in (
     os.environ.get("B61_CHROME_PATH"),
@@ -59,25 +61,15 @@ def contrast_of(border, background):
 
 @pytest.fixture(scope="module")
 def site():
-    if sync_playwright is None or CHROME is None:
+    if sync_playwright is None or not CHROME or not Path(CHROME).is_file():
         pytest.skip("Playwright/Chrome unavailable")
-    subprocess.run([sys.executable, str(ROOT/"scripts"/"build-dist")], check=True)
-    class Handler(http.server.SimpleHTTPRequestHandler):
-        def __init__(self,*args,**kwargs):
-            super().__init__(*args,directory=str(ROOT/"dist"),**kwargs)
-        def log_message(self,*args): pass
-    server = http.server.ThreadingHTTPServer(("127.0.0.1",0), Handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    try:
+    with serve_built_site(ROOT) as site_url:
         with sync_playwright() as pw:
-            browser=pw.chromium.launch(headless=True, executable_path=CHROME)
+            browser = pw.chromium.launch(headless=True, executable_path=str(CHROME))
             try:
-                yield browser,f"http://127.0.0.1:{server.server_port}"
+                yield browser, site_url.rstrip('/')
             finally:
                 browser.close()
-    finally:
-        server.shutdown()
-        server.server_close()
 
 
 def page_at(site,filename="media.html",width=1440,theme="dark"):

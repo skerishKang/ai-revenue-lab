@@ -226,7 +226,8 @@ def _worker_module(monkeypatch):
     fake = types.ModuleType("workers")
 
     class _Entrypoint:
-        def __init__(self, env=None):
+        def __init__(self, ctx, env):
+            self.ctx = ctx
             self.env = env
 
     class _DurableObject:

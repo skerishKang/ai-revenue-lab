@@ -1,8 +1,8 @@
-"""#8953 3c: path-free binary stdin contract for the bundled PC document parser.
+"""Path-free binary stdin for the PC document parser.
 
 Wire: fixed magic, 4-byte network-order JSON header length (<=4096), strict
 header, followed by raw source bytes until EOF. No Base64 or host file paths.
-This is a worker only: the console supervisor owns its process-tree deadline.
+The legacy supervisor uses v1. V2 spools exactly the declared size to disk.
 """
 from __future__ import annotations
 
@@ -11,15 +11,20 @@ import json
 import re
 import struct
 import sys
+from tempfile import TemporaryFile
 
 from padiem_ai_core.document_normalization import (
     DocumentNormalizationError, extract_binary_document,
 )
 from .document_selection_child import (
-    MAX_SELECTION_SOURCE_BYTES, MAX_SELECTION_REPORT_BYTES, select_document,
+    MAX_SELECTION_SOURCE_BYTES, MAX_SELECTION_REPORT_BYTES, select_document, select_document_stream,
 )
 
 MAGIC = b"PADIEM-PC-DOC/1\n"
+STREAM_MAGIC = b"PADIEM-PC-DOC/2\n"
+STREAM_BLOCK_BYTES = 1024 * 1024  # tier-limit-keep: 4 one temporary-file spool chunk, not a whole-source limit
+MAX_EXTRACT_LENGTH = 1_000_000
+MAX_EXTRACT_REPORT_BYTES = 6 * MAX_EXTRACT_LENGTH + 4096
 MAX_HEADER_BYTES = 4096
 MAX_WIRE_BYTES = len(MAGIC) + 4 + MAX_HEADER_BYTES + MAX_SELECTION_SOURCE_BYTES
 _MEDIA = {
@@ -41,7 +46,8 @@ def wire_bytes(result: dict) -> bytes:
                          allow_nan=False).encode("utf-8")
     except (ValueError, TypeError, UnicodeError):
         out = b'{"ok":false,"error":"parse_failed"}'
-    if len(out) > MAX_SELECTION_REPORT_BYTES:
+    limit = MAX_EXTRACT_REPORT_BYTES if result.get("unit") == "chars" else MAX_SELECTION_REPORT_BYTES
+    if len(out) > limit:
         return b'{"ok":false,"error":"response_bytes_limit"}'
     return out
 
@@ -57,7 +63,8 @@ def _exact(stream, count: int) -> bytes | None:
 
 
 def _header(stream) -> tuple[dict | None, str | None]:
-    if _exact(stream, len(MAGIC)) != MAGIC:
+    magic = _exact(stream, len(MAGIC))
+    if magic not in (MAGIC, STREAM_MAGIC):
         return None, "range_invalid"
     prefix = _exact(stream, 4)
     if prefix is None:
@@ -78,9 +85,20 @@ def _header(stream) -> tuple[dict | None, str | None]:
     if mode not in ("select", "extract"):
         return None, "mode_invalid"
     common = {"mode", "name", "media_type"}
+    if magic == STREAM_MAGIC:
+        common |= {"size_bytes"}
+        size = header.get("size_bytes")
+        if type(size) is not int or not 1 <= size <= (1 << 63) - 1:
+            return None, "invalid_document"
+    extract = common | {"offset", "length"} if magic == STREAM_MAGIC else common
     pdf = common | {"page", "page_count"}
     xlsx = common | {"sheet", "range"}
-    if not ((mode == "extract" and set(header) == common)
+    if magic == STREAM_MAGIC and mode == "select" and header.get("unbounded") is True:
+        # Only Chat may generate this flag after checking the owner grade.
+        # Legacy/v1 and a missing/false flag still obey member selectors.
+        pdf |= {"unbounded"}
+        xlsx |= {"unbounded"}
+    if not ((mode == "extract" and set(header) == extract)
             or (mode == "select" and set(header) in (pdf, xlsx))):
         return None, "range_invalid"
     name, media = header["name"], header["media_type"]
@@ -94,6 +112,11 @@ def _header(stream) -> tuple[dict | None, str | None]:
     if mode == "select" and not (name.lower().endswith(".pdf")
                                 or name.lower().endswith(".xlsx")):
         return None, "range_invalid"
+    if mode == "extract" and magic == STREAM_MAGIC:
+        offset, length = header["offset"], header["length"]
+        if (type(offset) is not int or not 0 <= offset <= (1 << 40)
+                or type(length) is not int or not 1 <= length <= MAX_EXTRACT_LENGTH):
+            return None, "range_invalid"
     return header, None
 
 
@@ -117,6 +140,9 @@ def parse_binary(stream) -> dict:
     header, error = _header(stream)
     if error:
         return refuse(error)
+    assert header is not None
+    if "size_bytes" in header:
+        return _parse_stream(stream, header)
     raw, error = _source(stream)
     if error:
         return refuse(error)
@@ -140,6 +166,62 @@ def parse_binary(stream) -> dict:
         return refuse("parse_failed")
 
 
+def _office_page(text: str, *, size: int, offset: int, length: int) -> dict:
+    # The original Office cursors count UTF-16 code units, as PowerShell does.
+    # Keep that unit and never break a surrogate pair at a page boundary.
+    index = start = stop = 0
+    end = offset + length
+    for pos, char in enumerate(text):
+        if index == offset:
+            start = pos
+        char_end = index + (2 if ord(char) > 0xffff else 1)
+        if index < offset < char_end:
+            return {"ok": False, "error": "offset_not_character_boundary", "size_bytes": size}
+        if index < end:
+            stop = pos + 1
+        index = char_end
+    if offset > index:
+        return {"ok": False, "error": "offset_out_of_range", "size_bytes": size, "text_chars": index}
+    if offset == index:
+        start = stop = len(text)
+    answer = text[start:stop]
+    used = len(answer.encode("utf-16-le")) // 2
+    next_offset = offset + used
+    return {
+        "ok": True, "unit": "chars", "size_bytes": size, "text_chars": index,
+        "offset": offset, "length_chars": used, "next_offset": next_offset,
+        "eof": next_offset == index, "partial": False, "text": answer,
+    }
+
+
+def _parse_stream(stream, header: dict) -> dict:
+    size = header["size_bytes"]
+    with TemporaryFile("w+b") as source:
+        remaining = size
+        while remaining:
+            block = stream.read(min(remaining, STREAM_BLOCK_BYTES))
+            if not block:
+                return refuse("source_changed")
+            source.write(block)
+            remaining -= len(block)
+        if stream.read(1):
+            return refuse("source_changed")
+        source.seek(0)
+        if header["mode"] == "select":
+            selector = {k: v for k, v in header.items()
+                        if k not in ("mode", "size_bytes", "unbounded")}
+            return select_document_stream(
+                selector, source, allow_large_selection=header.get("unbounded") is True)
+        try:
+            document = extract_binary_document(
+                name=header["name"], media_type=header["media_type"],
+                payload=source, ooxml_member_max_bytes=None,
+            )
+        except DocumentNormalizationError as exc:
+            return {**refuse(exc.code), "size_bytes": size}
+        return _office_page(document.text, size=size, offset=header["offset"], length=header["length"])
+
+
 def worker_main() -> int:
     try:
         result = parse_binary(sys.stdin.buffer)
@@ -151,3 +233,7 @@ def worker_main() -> int:
         except (OSError, ValueError):
             pass
     return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(worker_main())

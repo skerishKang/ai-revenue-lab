@@ -28,7 +28,7 @@
   margin: 0;
   border: 1px solid var(--line);
   border-radius: var(--radius-pill);
-  background: var(--card-bg, rgba(239, 243, 246, .48));
+  background: var(--card-bg, var(--mcp-gateway-settings-pc-status-fallback));
   color: var(--text-secondary, var(--text));
   font-size: 12px;
   font-weight: 650;

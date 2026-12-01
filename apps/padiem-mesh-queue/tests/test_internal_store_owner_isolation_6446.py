@@ -8,7 +8,7 @@ A의 페어링 링크가 B의 이름으로는 목록·해제·일시정지에 �
 """
 from __future__ import annotations
 
-from test_queue_internal_store_rpc import _app, _body, _call
+from _queue_store_support import _app, _body, _call
 
 USER_A = "usr_" + "a" * 32
 USER_B = "usr_" + "b" * 32

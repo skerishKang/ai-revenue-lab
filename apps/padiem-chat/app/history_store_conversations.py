@@ -9,13 +9,13 @@ from __future__ import annotations
 
 from typing import Any
 
-from .history_constants import MAX_HISTORY_TITLE_CHARS, MAX_PROJECTS, MAX_RECENT_CONVERSATIONS, _APPEND_EXCHANGE_SQL, _require_product_scope, strip_pc_scope_marker
+from .history_constants import MAX_HISTORY_TITLE_CHARS, MAX_PROJECTS, _APPEND_EXCHANGE_SQL, _require_product_scope, strip_pc_scope_marker
 from .history_errors import HistoryError, HistoryForbidden, HistoryPinUnavailable
 from .history_ids import _chat_id, _message_id, _message_reference, _project_id, validate_conversation_id, validate_project_fields
 from .history_pinned import _pinned_column_missing
 from .history_project_cursor import decode_project_cursor, encode_project_cursor
 from .history_rows import _changed_rows, _project_from_row
-from .history_search import MAX_CONVERSATION_SEARCH_RESULTS, MAX_CONVERSATION_SEARCH_SCAN_ROWS, _normalize_search_query, _search_snippet
+from .history_search import _normalize_search_query, _search_snippet
 from .history_store_core import StoreCore
 from .history_text import _bounded_text, _now_iso, _title_from_user_text
 from .history_types import ProjectProfile
@@ -40,10 +40,12 @@ class ConversationStore(StoreCore):
             return await self._all(fallback, *values)
 
     async def list_conversations(
-        self, user_id: str, *, product_scope: str, limit: int = MAX_RECENT_CONVERSATIONS,
+        self, user_id: str, *, product_scope: str, limit: int | None = None,
     ) -> list[dict[str, Any]]:
         scope = _require_product_scope(product_scope)
-        bounded = max(1, min(int(limit), MAX_RECENT_CONVERSATIONS))
+        cap = (await self._history_tier_limits(user_id, scope)).chat_recent_conversations
+        requested = cap if limit is None else max(1, int(limit))
+        bounded = -1 if requested is None else requested if cap is None else min(requested, cap)
         rows = await self._all_with_pinned(
             "SELECT id, title, project_id, created_at, updated_at, pinned FROM conversations "
             "WHERE user_id=? AND product_scope=? AND deleted_at IS NULL "
@@ -63,7 +65,7 @@ class ConversationStore(StoreCore):
 
     async def search_conversations(
         self, user_id: str, query: str, *, product_scope: str,
-        limit: int = MAX_CONVERSATION_SEARCH_RESULTS,
+        limit: int | None = None,
     ) -> list[dict[str, Any]]:
         """Owner-scoped search over the signed-in user's own conversations.
 
@@ -79,11 +81,18 @@ class ConversationStore(StoreCore):
         reason. `lower()` on both sides keeps the ASCII case-insensitivity that
         `LIKE` gave, and there is no wildcard left to escape.
         """
-        needle = _normalize_search_query(query)
-        if not needle:
+        if not isinstance(query, str) or not query.strip():
             return []
         scope = _require_product_scope(product_scope)
-        bounded = max(1, min(int(limit), MAX_CONVERSATION_SEARCH_RESULTS))
+        limits = await self._history_tier_limits(user_id, scope)
+        needle = _normalize_search_query(query, limits.chat_search_query_chars)
+        if not needle:
+            return []
+        result_cap = limits.chat_search_results
+        scan_cap = limits.chat_search_scan_rows
+        requested = result_cap if limit is None else max(1, int(limit))
+        bounded = -1 if requested is None else requested if result_cap is None else min(requested, result_cap)
+        scan_limit = -1 if scan_cap is None else scan_cap  # tier-limit-keep: 3 SQLite/D1 LIMIT -1은 상한 없음 표시
         rows = await self._all_with_pinned(
             "SELECT c.id, c.title, c.project_id, c.created_at, c.updated_at, c.pinned, "
             "(SELECT m.content FROM messages m WHERE m.conversation_id = c.id "
@@ -101,7 +110,7 @@ class ConversationStore(StoreCore):
             "  SELECT 1 FROM (SELECT m.content FROM messages m WHERE m.conversation_id = c.id "
             "  ORDER BY m.sequence_number DESC LIMIT ?) scan WHERE instr(lower(scan.content), lower(?)) > 0)) "
             "ORDER BY c.updated_at DESC LIMIT ?",
-            needle, user_id, scope, needle, MAX_CONVERSATION_SEARCH_SCAN_ROWS, needle, bounded,
+            needle, user_id, scope, needle, scan_limit, needle, bounded,
         )
         return [{
             "id": str(row.get("id", "")),
@@ -110,15 +119,20 @@ class ConversationStore(StoreCore):
             "created_at": str(row.get("created_at", "")),
             "updated_at": str(row.get("updated_at", "")),
             "pinned": row.get("pinned") is not None and bool(row.get("pinned")),
-            "snippet": _search_snippet(strip_pc_scope_marker(str(row.get("hit") or "")), query),
+            "snippet": _search_snippet(
+                strip_pc_scope_marker(str(row.get("hit") or "")), query,
+                limits.chat_search_snippet_chars,
+            ),
         } for row in rows]
 
     async def list_project_conversations(
         self, user_id: str, project_id: str, *, product_scope: str,
-        limit: int = MAX_RECENT_CONVERSATIONS,
+        limit: int | None = None,
     ) -> list[dict[str, Any]]:
         scope = _require_product_scope(product_scope)
-        bounded = max(1, min(int(limit), MAX_RECENT_CONVERSATIONS))
+        cap = (await self._history_tier_limits(user_id, scope)).chat_recent_conversations
+        requested = cap if limit is None else max(1, int(limit))
+        bounded = -1 if requested is None else requested if cap is None else min(requested, cap)
         rows = await self._all(
             "SELECT id, title, project_id, created_at, updated_at FROM conversations "
             "WHERE user_id=? AND project_id=? AND product_scope=? AND deleted_at IS NULL "
@@ -329,8 +343,11 @@ class ConversationStore(StoreCore):
 
     async def append_exchange(self, user_id: str, conversation_id: str | None, user_text: str, assistant_text: str, project_id: str | None = None, *, product_scope: str, assistant_message_id: str | None = None) -> str:
         scope = _require_product_scope(product_scope)
-        user_content = _bounded_text(user_text, "user_text")
-        assistant_content = _bounded_text(assistant_text, "assistant_text")
+        message_chars = await self._history_message_limit(user_id, scope)
+        user_content = _bounded_text(user_text, "user_text", max_chars=message_chars)
+        assistant_content = _bounded_text(
+            assistant_text, "assistant_text", max_chars=message_chars,
+        )
         now = _now_iso()
         cid = conversation_id
         creating = cid is None
@@ -366,7 +383,7 @@ class ConversationStore(StoreCore):
         persisted = False
         try:
             for msg_id, raw in ((user_msg_id, user_text.strip()), (answer_msg_id, assistant_text.strip())):
-                key = await self._put_full_message(cid, msg_id, raw)
+                key = await self._put_full_message(cid, msg_id, raw, preview_limit=message_chars)
                 if key is not None:
                     r2_keys.append((msg_id, key))
             if creating:

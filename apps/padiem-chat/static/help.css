@@ -11,13 +11,11 @@
   --help-navy: var(--primary-bg);
   --help-navy-line: var(--primary-border);
   --help-navy-hover: var(--primary-hover-bg);
-  --help-navy-soft: rgba(53, 89, 119, .08);
-  --help-navy-line-soft: rgba(53, 89, 119, .22);
   --help-focus: var(--primary-focus);
   margin: 0;
   min-height: 100vh;
-  color: var(--text, #19191d);
-  background: var(--bg, #f8f8fb);
+  color: var(--text, var(--help-fallback-text));
+  background: var(--bg, var(--help-fallback-bg));
   font-size: 16px;
   line-height: 1.7;
   overflow-wrap: anywhere;
@@ -34,7 +32,7 @@
   top: 0;
   min-height: 44px;
   padding: 10px 14px;
-  background: var(--panel, #fff);
+  background: var(--panel, var(--help-fallback-panel));
   border: 1px solid var(--line);
   border-radius: var(--radius-xs, 8px);
   z-index: 50;
@@ -48,7 +46,7 @@
   gap: 12px;
   flex-wrap: wrap;
   padding: 16px clamp(18px, 4vw, 40px);
-  background: var(--panel, #fff);
+  background: var(--panel, var(--help-fallback-panel));
   border-bottom: 1px solid var(--line);
 }
 
@@ -60,7 +58,7 @@
   height: 32px;
   border-radius: var(--radius-sm, 10px);
   background: var(--help-navy);
-  color: #fff;
+  color: var(--help-on-navy);
   font-weight: 700;
 }
 .chat-help-brand-name { font-weight: 650; }
@@ -75,14 +73,14 @@
   border: 1px solid var(--help-navy-line);
   border-radius: var(--radius-pill, 999px);
   background: var(--help-navy);
-  color: #fff;
+  color: var(--help-on-navy);
   text-decoration: none;
   font-weight: 650;
 }
 .chat-help-back:hover {
   background: var(--help-navy-hover);
   border-color: var(--help-navy-hover);
-  color: #fff;
+  color: var(--help-on-navy);
 }
 
 .chat-help-main {
@@ -93,12 +91,12 @@
 
 .chat-help-main h1 {
   margin: 0 0 10px;
-  color: #17212a;
+  color: var(--text);
   font-size: 30px;
   line-height: 1.28;
   letter-spacing: -.03em;
 }
-.chat-help-lede { margin: 0 0 22px; color: var(--muted, #6f7079); }
+.chat-help-lede { margin: 0 0 22px; color: var(--muted, var(--help-fallback-muted)); }
 
 .chat-help-policy {
   padding: 18px clamp(14px, 3vw, 22px);
@@ -115,9 +113,9 @@
   padding: 18px clamp(14px, 3vw, 22px);
   border: 1px solid var(--line);
   border-radius: var(--radius-md, 16px);
-  background: var(--panel, #fff);
+  background: var(--panel, var(--help-fallback-panel));
 }
-.chat-help-toc-title { margin: 0 0 10px; color: #17212a; font-size: 19px; line-height: 1.35; }
+.chat-help-toc-title { margin: 0 0 10px; color: var(--text); font-size: 19px; line-height: 1.35; }
 .chat-help-toc ul {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -133,7 +131,7 @@
   min-height: 44px;
   padding: 0 10px;
   border-radius: var(--radius-sm, 10px);
-  color: var(--help-navy);
+  color: var(--help-link-ink);
   text-decoration: none;
   font-weight: 600;
 }
@@ -144,28 +142,28 @@
   padding: 18px clamp(14px, 3vw, 22px);
   border: 1px solid var(--line);
   border-radius: var(--radius-md, 16px);
-  background: var(--panel, #fff);
-  box-shadow: 0 10px 30px rgba(23, 33, 42, .04);
+  background: var(--panel, var(--help-fallback-panel));
+  box-shadow: var(--help-section-shadow);
 }
-.chat-help-section h2 { margin: 0 0 10px; color: #17212a; font-size: 21px; line-height: 1.35; }
-.chat-help-section h3 { margin: 18px 0 6px; color: var(--help-navy); font-size: 17px; }
+.chat-help-section h2 { margin: 0 0 10px; color: var(--text); font-size: 21px; line-height: 1.35; }
+.chat-help-section h3 { margin: 18px 0 6px; color: var(--help-link-ink); font-size: 17px; }
 .chat-help-section p { margin: 0 0 12px; }
 .chat-help-section p:last-child { margin-bottom: 0; }
 
-.chat-help-desc { color: var(--text, #19191d); }
-.chat-help-detail { color: var(--muted, #6f7079); }
+.chat-help-desc { color: var(--text, var(--help-fallback-text)); }
+.chat-help-detail { color: var(--muted, var(--help-fallback-muted)); }
 .chat-help-caution {
   margin: 0;
   padding: 12px 14px;
-  border-left: 3px solid var(--gold, #efc984);
+  border-left: 3px solid var(--gold, var(--help-fallback-gold));
   border-radius: var(--radius-xs, 8px);
-  background: var(--bg, #f8f8fb);
-  color: var(--text, #19191d);
+  background: var(--bg, var(--help-fallback-bg));
+  color: var(--text, var(--help-fallback-text));
 }
 .chat-help-caution code, .chat-help-detail code {
   padding: 1px 5px;
   border-radius: 6px;
-  background: var(--bg, #f8f8fb);
+  background: var(--bg, var(--help-fallback-bg));
   font-size: 15px;
 }
 
@@ -185,8 +183,8 @@
   padding: 8px 14px;
   border: 1px solid var(--help-navy-line-soft);
   border-radius: var(--radius-pill, 999px);
-  background: rgba(255, 255, 255, .58);
-  color: var(--help-navy);
+  background: var(--panel);
+  color: var(--help-link-ink);
   text-decoration: none;
   font-weight: 600;
 }
@@ -194,7 +192,7 @@
 .chat-help-say:focus-visible {
   background: var(--help-navy);
   border-color: var(--help-navy-line);
-  color: #fff;
+  color: var(--help-on-navy);
 }
 
 .chat-help-list { margin: 0 0 14px; padding-left: 20px; }
@@ -210,14 +208,14 @@
 .chat-help-step h3 {
   margin: 0 0 6px;
   font-size: 17px;
-  color: var(--help-navy);
+  color: var(--help-link-ink);
 }
 .chat-help-command {
   margin: 12px 0;
   padding: 12px 14px;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm, 10px);
-  background: var(--bg, #f8f8fb);
+  background: var(--bg, var(--help-fallback-bg));
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font-size: 14px;
@@ -229,7 +227,7 @@
   font-size: 14px;
 }
 .chat-install-body .chat-help-policy a {
-  color: var(--help-navy);
+  color: var(--help-link-ink);
   font-weight: 600;
 }
 /* An inline link inside prose still has to be a 44px press target. inline-flex
@@ -246,18 +244,18 @@
 }
 .chat-install-body .chat-help-toc a { min-width: 44px; }
 
-.chat-help-faq h3 { color: var(--help-navy); }
+.chat-help-faq h3 { color: var(--help-link-ink); }
 
 .chat-help-foot {
   margin: 26px 0 0;
-  color: var(--muted, #6f7079);
+  color: var(--muted, var(--help-fallback-muted));
 }
 .chat-help-foot a {
   display: inline-flex;
   align-items: center;
   min-height: 44px;
   padding: 0 4px;
-  color: var(--help-navy);
+  color: var(--help-link-ink);
 }
 
 @media (max-width: 620px) {

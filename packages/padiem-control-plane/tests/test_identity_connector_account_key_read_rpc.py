@@ -540,14 +540,14 @@ def test_the_added_reads_are_reachable_only_through_the_private_doors() -> None:
     body = b'{"product_id":"b62","canonical_subject_id":"sub_' + b"1" * 32 + b'"}'
 
     # No ingress secret: the door is not registered, binding RPC still forwards.
-    closed = module.Default(env=_env(CONTROL_PLANE_IDENTITY=_Namespace(stub)))
+    closed = module.Default(None, env=_env(CONTROL_PLANE_IDENTITY=_Namespace(stub)))
     for name in sorted(CONNECTOR_ACCOUNT_KEY_READ_METHODS):
         now = int(time.time())
         assert _run(closed.fetch(_signed_request(method=name, body=body, at=now))).status == 404
         assert _run(getattr(closed, name)(payload)) == {"ok": True}
         assert stub.calls[-1] == (name, payload)
 
-    worker = module.Default(env=_env(
+    worker = module.Default(None, env=_env(
         CONTROL_PLANE_IDENTITY=_Namespace(stub), PADIEM_IDENTITY_RPC_INGRESS_SECRET=SECRET))
     for name in sorted(CONNECTOR_ACCOUNT_KEY_READ_METHODS):
         now = int(time.time())

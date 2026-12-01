@@ -53,6 +53,9 @@ class _RequestProof:
     sessions: dict[str, AuthSessionSnapshot] = field(default_factory=dict)
     key_mode: bool = False
     pc_scope_tenant_only: bool = False
+    # Diagnostic only: the request carries a legacy session cookie and no
+    # verified shared login, so no subject can ever be remembered for it.
+    legacy_only: bool = False
 
 
 _current: ContextVar[_RequestProof | None] = ContextVar("connector_account_proof", default=None)
@@ -118,6 +121,7 @@ def _remember_verified_login(verified: Any, user_id: Any) -> None:
     if proof is None:
         return
     proof.subject = None
+    proof.legacy_only = False
     try:
         if not isinstance(verified, dict) or not isinstance(user_id, str) or not user_id:
             return
@@ -134,6 +138,14 @@ def forget_verified_login() -> None:
     proof = _current.get()
     if proof is not None:
         proof.subject = None
+        proof.legacy_only = False
+
+
+def note_legacy_session_only() -> None:
+    """Record that this request is authenticated by a legacy cookie alone (diagnostic)."""
+    proof = _current.get()
+    if proof is not None:
+        proof.legacy_only = True
 
 
 def remember_connector_session(session):
@@ -145,25 +157,39 @@ def remember_connector_session(session):
 
 
 def subject_for_connector_read(session_id: str, method: str) -> VerifiedConnectorSubject | None:
+    return subject_lookup(session_id, method)[0]
+
+
+def subject_lookup(session_id: str, method: str) -> tuple[VerifiedConnectorSubject | None, str | None]:
+    """The verified subject for one connector read, or the closed reason there is none.
+
+    The verdict is exactly ``subject_for_connector_read``'s. The reason names
+    which gate was empty and feeds the shadow journal only; it never reaches a
+    caller's answer.
+    """
     proof = _current.get()
-    if proof is None or proof.subject is None:
-        return None
+    if proof is None:
+        return None, "subject_no_verified_login"
+    if proof.subject is None:
+        return None, "subject_legacy_cookie_only" if proof.legacy_only else "subject_no_verified_login"
     source = proof.subject
     if source.expires_at <= time.time():
-        return None
+        return None, "subject_no_verified_login"
     session = proof.sessions.get(session_id)
     if session is None:
         # Only these two RPCs pin the product to b62 in the authority contract.
         # The enrollment RPCs review two products and must never guess which.
-        return source if method in {"workspace", "context"} else None
+        if method in {"workspace", "context"}:
+            return source, None
+        return None, "subject_session_not_loaded"
     if session.subject.subject_id != source.subject_id or session.product_id not in _PRODUCTS:
-        return None
+        return None, "subject_product_mismatch"
     try:
         return VerifiedConnectorSubject(_seal=_SEAL, product_id=session.product_id,
             subject_id=source.subject_id, expires_at=source.expires_at,
-            session_id=session.session_id, tenant_id=session.tenant_id)
+            session_id=session.session_id, tenant_id=session.tenant_id), None
     except Exception:
-        return None
+        return None, "subject_no_verified_login"
 
 
 async def subject_from_authenticated_owner_record(request, session: AuthSessionSnapshot):
