@@ -4,8 +4,11 @@
 """
 from __future__ import annotations
 
+import base64
+import gzip
 import hashlib
 import re
+import zlib
 from datetime import datetime, timedelta
 
 
@@ -13,6 +16,25 @@ from .pc_helper_update import helper_update_script, render_helper_updater_comman
 
 MAX_AGE = timedelta(seconds=180)
 SOURCE_SHA256 = hashlib.sha256(helper_update_script().encode("utf-8")).hexdigest()
+_GZIP_PAYLOAD = re.compile(r"FromBase64String\('([A-Za-z0-9+/=]+)'\)")
+
+
+def command_identity(command):
+    """SHA-256 of a fixed command with each gzip payload replaced by its script's hash (#8772).
+
+    gzip bytes depend on the zlib build of the host that compresses them, so one script
+    yields different command text on different hosts. The identity replaces each payload
+    with the hash of the script it carries: the same script and command logic give the
+    same identity everywhere, and a change to either changes it. A payload that is not
+    gzip keeps its text unchanged.
+    """
+    def _script_hash(match):
+        try:
+            script = gzip.decompress(base64.b64decode(match.group(1))).decode("utf-8")
+        except (OSError, EOFError, ValueError, zlib.error):
+            return match.group(0)
+        return "FromBase64String('" + hashlib.sha256(script.encode("utf-8")).hexdigest() + "')"
+    return hashlib.sha256(_GZIP_PAYLOAD.sub(_script_hash, command).encode("utf-8")).hexdigest()
 _DETAIL_PREFIX = "PADIEM_HELPER_REFRESH_DETAIL:"
 # 원인 토큰 + 스크립트 줄번호 + 명령이름. 전체가 [a-z0-9_]{1,80} 안에 들어와야
 # 한다(메시지 원문·경로는 절대 포함하지 않는다).
