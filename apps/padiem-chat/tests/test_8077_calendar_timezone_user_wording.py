@@ -8,6 +8,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import locale_bundle  # noqa: E402
+from _support.android_pairing_audio_source import index_html  # noqa: E402
 
 from app.calendar_contracts import (  # noqa: E402
     AppointmentType,
@@ -23,7 +24,7 @@ def test_calendar_timezone_copy_uses_user_words() -> None:
     assert "추측" in ko["calendar-appointment-timezone-note"]
     assert en["calendar-appointment-timezone-label"] == "Time zone"
     assert "never inferred" in en["calendar-appointment-timezone-note"]
-    html = (Path(__file__).resolve().parents[1] / "static/index.html").read_text(encoding="utf-8")
+    html = index_html()
     assert 'id="calendarAppointmentTimeZone" name="timezone" autocomplete="off" spellcheck="false" placeholder="Asia/Seoul"' in html
 
 
@@ -32,7 +33,7 @@ def test_automation_timezone_copy_uses_user_words() -> None:
     en = locale_bundle.keys("en")
     assert ko["claw-automation-create-timezone-label"] == "시간대"
     assert en["claw-automation-create-timezone-label"] == "Time zone"
-    html = (Path(__file__).resolve().parents[1] / "static/index.html").read_text(encoding="utf-8")
+    html = index_html()
     for field in ("clawAutomationCreateTimezone", "clawAutomationEditTimezone"):
         assert f'id="{field}" name="schedule_timezone" autocomplete="off" spellcheck="false" placeholder="Asia/Seoul"' in html
 

@@ -153,12 +153,12 @@ class RunStore(StoreCore):
         await self._run(
             "INSERT INTO conversations (id,user_id,project_id,title,created_at,updated_at,product_scope) "
             "VALUES (?,?,NULL,?,?,?,?)",
-            cid, user_id, ("웹 엑셀 원본 승인: " + filename)[:80], now, now,
+            cid, user_id, ("웹 엑셀 원본 승인: " + filename)[:80], now, now,  # tier-limit-keep: 2 existing stored conversation title length
             _require_product_scope(product_scope),
         )
         await self.record_claw_run(
             user_id=user_id, run_id=run_id, channel="web", action="xlsx_p01",
-            title=("엑셀 원본 확인: " + filename)[:120], status="running",
+            title=("엑셀 원본 확인: " + filename)[:120], status="running",  # tier-limit-keep: 2 existing stored run title length
             conversation_id=cid, workspace_id=scope,
         )
         return run_id

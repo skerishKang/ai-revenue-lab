@@ -497,7 +497,7 @@ async def _run(page: Page, *, label: str, width: int, height: int, mobile: bool)
         "mimeType": PDF_MEDIA_TYPE,
         "buffer": PDF_BYTES,
     })
-    await _wait_text(page, "#projectFormError", "이 형식은 올릴 수 없어요.")
+    await _wait_text(page, "#projectFormError", "이 파일은 첨부할 수 없는 형식입니다. 첨부할 수 있는 파일 종류를 확인해 주세요.")
     note = page.locator("#projectFormError .error-code")
     if "invalid_project_file" not in await note.inner_text():
         raise AssertionError("missing project file reference code")

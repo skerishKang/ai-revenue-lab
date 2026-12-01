@@ -49,7 +49,8 @@ def test_only_the_windows_install_sentence_is_offered():
     # One install sentence per locale, and both name Windows and nothing else. The
     # unsigned-download warning names it once more per locale, because the screen it
     # describes is Windows'.
-    assert len(re.findall(r'Windows', source)) == 4
+    assert len(re.findall(r'Windows|윈도우', source)) == 4
+    assert len(re.findall(r'윈도우', source)) == 1
     # The code-typing affordance is gone from the card: nothing on it asks for
     # or shows a code, and the file arrives under one fixed name.
     assert "installHint" not in source
