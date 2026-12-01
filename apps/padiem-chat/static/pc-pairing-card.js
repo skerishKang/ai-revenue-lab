@@ -106,6 +106,11 @@
         revoked: "연결 끊기",
         paused: "멈춤",
       },
+      drivesLine: "드라이브",
+      drivesPending: "드라이브 확인 중",
+      drivesUnavailable: "드라이브를 확인하지 못했습니다",
+      drivesEmpty: "보고된 드라이브가 없습니다",
+      lastUsed: "마지막 사용",
       name: "PC 이름",
       renamed: "PC 이름을 저장했습니다.",
       installCancel: "설치 취소",
@@ -166,6 +171,11 @@
         revoked: "Revoked",
         paused: "Paused",
       },
+      drivesLine: "Drives",
+      drivesPending: "Checking drives",
+      drivesUnavailable: "Could not check drives",
+      drivesEmpty: "No reported drives",
+      lastUsed: "Last used",
       name: "PC name",
       renamed: "PC name saved.",
       installCancel: "Cancel install",
@@ -214,6 +224,34 @@
     // Every server value reaches the DOM as text, never as markup.
     if (text !== undefined) node.textContent = String(text);
     return node;
+  }
+  // The second line is already in the owner's pairing response: the executor's
+  // cached drive inventory (#9301), or "드라이브 확인 중" while there is none,
+  // and the last moment the Mesh actually saw this PC. No new request lands.
+  function deviceDetail(link, t) {
+    const parts = [];
+    if (link.drivesStatus === "ready") {
+      const drives = Array.isArray(link.drives) ? link.drives : [];
+      if (!drives.length) {
+        parts.push(t.drivesEmpty);
+      } else {
+        const names = drives.map((drive) => drive.path || drive.name).filter(Boolean);
+        parts.push(t.drivesLine + " " + names.slice(0, 3).join(" · ")
+          + (names.length > 3 ? " (+" + (names.length - 3) + ")" : ""));
+      }
+    } else if (link.drivesStatus === "unavailable") {
+      parts.push(t.drivesUnavailable);
+    } else {
+      parts.push(t.drivesPending);
+    }
+    const seen = new Date(link.last_seen_at || "");
+    if (!Number.isNaN(seen.getTime())) {
+      const pad = (n) => String(n).padStart(2, "0");
+      const stamp = seen.getFullYear() + "-" + pad(seen.getMonth() + 1) + "-" + pad(seen.getDate())
+        + " " + pad(seen.getHours()) + ":" + pad(seen.getMinutes());
+      parts.push(t.lastUsed + " " + stamp);
+    }
+    return parts.join(" · ");
   }
   async function request(url, options) {
     const controller = new AbortController();
@@ -418,6 +456,11 @@
     // the name is what a chat request addresses.
     const name = element("span", "pc-pairing-name", link.label || t.unnamed);
     name.title = name.textContent;
+    const detailText = deviceDetail(link, t);
+    const detail = element("small", "pc-pairing-detail", detailText);
+    detail.title = detailText;
+    const identity = element("span", "pc-pairing-identity");
+    identity.append(name, detail);
     // #6694 (A): an active link whose MeshCentral agent is not connected is a
     // PC that is offline right now - the pairing record is not the connection.
     // The badge says so, with the moment the node was last actually connected.
@@ -474,7 +517,7 @@
     const nameCancel = element("button", "pc-pairing-name-cancel connector-retry", t.cancel);
     nameCancel.type = "button";
     editor.append(nameField, nameSave, nameCancel);
-    row.append(name, state, menu, editor);
+    row.append(identity, state, menu, editor);
     window.PadiemPcShareApproval?.mount(row, link, actions.shareApproved);
 
     toggle.addEventListener("click", () => {

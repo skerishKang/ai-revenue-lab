@@ -268,6 +268,14 @@ html[data-theme="padiem-glass"] body .app-shell:is(
   scrollbar-width: auto;
   scrollbar-color: var(--standalone-scrollbar-thumb) var(--standalone-scrollbar-track);
 }
+/* The first-screen portrait stays between the shell and this page's content,
+ * so it also showed through the rows of this sub-screen. Standalone pages are
+ * not the landing composition: no artwork on Connectors. */
+html[data-theme="padiem-glass"] body .app-shell[data-state="connectors"] .main-panel::before,
+html[data-theme="padiem-glass"] body .app-shell[data-state="connectors"] .glass-shell-portrait,
+html[data-theme="padiem-glass"] body .app-shell[data-state="connectors"] .glass-shell-field {
+  display: none;
+}
 .app-shell[data-state="connectors"] .connectors-view::-webkit-scrollbar {
   width: 10px;
 }

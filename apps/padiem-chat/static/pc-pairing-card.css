@@ -145,6 +145,23 @@
   font-weight: 700;
 }
 
+.pc-pairing-identity {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.pc-pairing-detail {
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.45;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .pc-pairing-state {
   flex: none;
   margin-left: auto;
