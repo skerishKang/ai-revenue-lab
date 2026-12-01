@@ -1,0 +1,81 @@
+"""Existing Python document-search path for PCs without the paired parser."""
+from __future__ import annotations
+
+
+def legacy_office_search_lines(prefix: int) -> list[str]:
+    return [
+        "  if($offices.Count -gt 0){",
+        "    $py=Get-Command python -ErrorAction SilentlyContinue | Select-Object -First 1",
+        "    $parser=$false",
+        "    if($py){",
+        "      $probe=@('{ }' | & $py.Source -P -m kagent.document_parser_child 2>$null)",
+        "      try { $parser=((($probe -join '') | ConvertFrom-Json).ok -eq $false) } catch { $parser=$false }",
+        "    }",
+        "    if($parser){ $flags.office='parser' } else { $flags.office='unavailable' }",
+        "    $opened=0",
+        "    foreach($o in $offices){",
+        "      if($rows.Count -ge $limit){ $flags.truncated=$true; break }",
+        "      $nameHit=($o.item.Name.Normalize([Text.NormalizationForm]::FormC).IndexOf($query,[StringComparison]::OrdinalIgnoreCase) -ge 0)",
+        "      if(-not $parser){",
+        "        if($nameHit){ Add-Row $o.item $o.label 'deferred' $null '' 'extractor_unavailable' $o.root } $null",
+        "        continue",
+        "      }",
+        "      if($null -ne $maxOffice -and $opened -ge $maxOffice){",
+        "        if($nameHit){ Add-Row $o.item $o.label 'deferred' $null '' 'office_cap' $o.root } $null",
+        "        else { $flags.truncated=$true }",
+        "        continue",
+        "      }",
+        "      $opened++",
+        "      $fs=[IO.File]::OpenRead($o.item.FullName)",
+        "      $len=[int][Math]::Min($fs.Length,$prefix)",
+        "      $buf=New-Object byte[] $len",
+        "      [void]$fs.Read($buf,0,$len)",
+        "      $fs.Close()",
+        "      $partial=([int64]$o.item.Length -gt [int64]$len)",
+        "      $envelope=@{name=$o.item.Name;media_type=$o.type;base64=[Convert]::ToBase64String($buf)} | ConvertTo-Json -Compress",
+        "      $report=@($envelope | & $py.Source -P -m kagent.document_parser_child 2>$null)",
+        "      $parsed=$null",
+        "      try { $parsed=(($report -join '') | ConvertFrom-Json) } catch { $parsed=$null }",
+        "      if($parsed -ne $null -and $parsed.ok -eq $true -and $parsed.text -is [string]){",
+        "        $idx=$parsed.text.IndexOf($query,[StringComparison]::OrdinalIgnoreCase)",
+        "        if($idx -ge 0){",
+        "          $startText=$parsed.text.LastIndexOf([char]10,$idx)+1",
+        "          $endText=$parsed.text.IndexOf([char]10,$idx)",
+        "          if($endText -lt 0){ $endText=$parsed.text.Length }",
+        "          $lineText=$parsed.text.Substring($startText,$endText-$startText).Trim()",
+        "          if($lineText.Length -gt 200){ $lineText=$lineText.Substring(0,200) }",
+        "          Add-Row $o.item $o.label 'matched' $null $lineText $(if($partial){'prefix_only'}else{''}) $o.root $null",
+        "        } elseif($nameHit){",
+        "          Add-Row $o.item $o.label 'name_only' $null '' '' $o.root $null",
+        "        }",
+        "      } elseif($partial){",
+        "        Add-Row $o.item $o.label 'partial' $null '' 'prefix_only' $o.root $null",
+        "      } elseif($nameHit){",
+        "        $code=if($parsed -ne $null -and $parsed.code){ ([string]$parsed.code -replace '[^a-z0-9_]','') } else { 'read_failed' }",
+        "        if($code.Length -gt 40){ $code=$code.Substring(0,40) }",
+        "        Add-Row $o.item $o.label 'deferred' $null '' $code $o.root $null",
+        "      }",
+        "    }",
+        "  }",
+    ]
+
+
+def legacy_walk_document_function_lines() -> list[str]:
+    return [
+        "function Find-DocumentMatch($entry) {",
+        "  $python=Get-Command python -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1",
+        "  if(-not $python){return @{ok=$false;reason='extractor_unavailable'}}",
+        "  $inputJson=@{path=$entry.FullName;query=$config.query;cancel=$cancelFile}|ConvertTo-Json -Compress",
+        "  $encoded=[Convert]::ToBase64String($utf8.GetBytes($inputJson))",
+        "  $loader='import base64,sys;exec(base64.b64decode(sys.argv.pop(1)))'",
+        "  try{",
+        "    $output=$encoded | & $python.Source -P -c $loader $documentCode 2>$null",
+        "    $result=($output -join '')|ConvertFrom-Json",
+        "    if($null -ne $result){return $result}",
+        "  }catch{}",
+        "  return @{ok=$false;reason='extractor_unavailable'}",
+        "}",
+    ]
+
+
+__all__ = ["legacy_office_search_lines", "legacy_walk_document_function_lines"]

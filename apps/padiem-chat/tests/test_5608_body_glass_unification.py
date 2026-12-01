@@ -113,7 +113,11 @@ def test_the_primary_action_matches_the_chat_claw_send_color() -> None:
     # #7187 R3: the numbers moved to padiem-tokens.css, so the rule now names
     # the tokens. The token file pins the literal values these asserts kept.
     assert declaration(base, "background") == "var(--primary-bg)"
-    assert declaration(base, "color") == "#fff"
+    # Check the resolved foreground in all five themes, preserving exact white.
+    from _support.primary_action_color import primary_foreground_by_theme
+    from _support.calendar_palette import THEMES
+    measured = primary_foreground_by_theme(declaration(base, "color"))
+    assert measured == {theme: (255, 255, 255) for theme in THEMES}, measured
     assert declaration(base, "border-color") == "var(--primary-border)"
     assert declaration(hover, "background") == "var(--primary-hover-bg)"
     assert declaration(hover, "border-color") == "var(--primary-hover-border)"

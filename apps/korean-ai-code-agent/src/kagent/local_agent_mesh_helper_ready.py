@@ -42,6 +42,7 @@ from padiem_ai_core.pc_helper_ready import (
 from .local_agent_meshcentral_sysinfo_port import (
     SYSINFO_REASON_CODES, sysinfo_failure_code,
 )
+from .local_agent_pc_probe import CountedReadPort
 
 HELPER_READY_PATH = "/api/claw/connector/mesh-reads/helper-ready"
 HELPER_READY_PROTOCOL = "padiem-helper-ready-v1"
@@ -52,9 +53,13 @@ HELPER_READY_SWITCH = "ORACLE_MESH_HELPER_READY_REPORT"
 # MeshAgent embeds Duktape, so this deliberately uses ES5. It is evaluated by
 # the agent console's own ``eval`` and returns one object. It keeps no state:
 # every evaluation reads the PC again and leaves nothing behind.
+# The agent's ``SHA256Stream`` renders a digest as UPPERCASE hex, while the wire
+# (``padiem_ai_core.pc_helper_ready``) accepts lowercase only. The expression
+# therefore lowercases every digest it computes; otherwise the whole reply is
+# refused and every round falls back to the file reads.
 AGENT_HELPER_READY_JS = r"""
 (function(rid){
-var out={protocol: 'padiem-helper-ready-v1',request_id: rid,ok: false,
+var out={protocol:'padiem-helper-ready-v1',request_id: rid,ok: false,
 task_present: null,install_dir_present: null,pipe_open: null,
 interactive_session: null,helper_build: null};
 if(process.platform!=='win32') return out;
@@ -64,66 +69,58 @@ var date=new Date(versions.commitDate||versions.meshAgent);
 if(!isNaN(date.getTime())) out.mesh_agent_version=date.toISOString();
 }catch(e){}
 var fs;
-function sha256(data){ return require('SHA256Stream').create().syncHash(data).toString('hex'); }
+function sha256(data){ return require('SHA256Stream').create().syncHash(data).toString('hex').toLowerCase(); }
 try{ fs=require('fs'); }catch(e){ return out; }
 function env(ns,fallback){
-try{
-for(var i=0; i<ns.length; i++){
-var v=process.env[ns[i]];
-if(typeof v==='string'&&v) return v;
-}
-}catch(e){}
-return fallback;
+try{for(var i=0;i<ns.length;i++){var v=process.env[ns[i]];if(v)return v;}}
+catch(e){}return fallback;
 }
 function exists(path){
 var v=fs.existsSync(path);
-if(v===true||v===false) return v;
-if(typeof v==='number') return v!==0;
-throw new Error('existence unavailable');
+if(v===true||v===false)return v;
+if(typeof v==='number')return v!==0;
+throw new Error('unavailable');
 }
 var windows=env(['windir','SystemRoot','WINDIR','SYSTEMROOT'],'C:\\Windows');
 var folder=env(['ProgramData','PROGRAMDATA','ALLUSERSPROFILE'],'C:\\ProgramData') + '\\Padiem';
 var task='\\Tasks\\Padiem\\PadiemUserSessionHelper';
 try{
-out.task_present=exists(windows+'\\System32'+task) ||
-exists(windows+'\\Sysnative'+task);
-}catch(e){ out.task_present=null; }
-try{ out.install_dir_present=exists(folder); }
-catch(e){ out.install_dir_present=null; }
+out.task_present=exists(windows+'\\System32'+task)||exists(windows+'\\Sysnative'+task);
+}catch(e){out.task_present=null;}
+try{out.install_dir_present=exists(folder);}
+catch(e){out.install_dir_present=null;}
 try{
 var ns=fs.readdirSync('\\\\.\\pipe\\*');
 if(Array.isArray(ns)&&ns.length>0){
 var open=false;
-for(var n=0; n<ns.length; n++){
-if(typeof ns[n]==='string' &&
-ns[n].toLowerCase().indexOf('padiem-user-helper-dev_') === 0){
+for(var n=0;n<ns.length;n++){
+if(typeof ns[n]==='string'&&ns[n].toLowerCase().indexOf('padiem-user-helper-dev_') === 0){
 open=true;
 break;
 }
 }
 out.pipe_open=open;
 }
-}catch(e){ out.pipe_open=null; }
+}catch(e){out.pipe_open=null;}
 try{
 var sessions=require('user-sessions').Current();
 var counted=0,active=false;
 for(var id in sessions){
 var session=sessions[id];
-if(!session||typeof session.State!=='string') continue;
+if(!session||typeof session.State!=='string')continue;
 counted++;
-if(session.State==='Active'&&Number(session.SessionId)!==0) active=true;
+if(session.State==='Active'&&Number(session.SessionId)!==0)active=true;
 }
-if(counted>0) out.interactive_session=active;
-}catch(e){ out.interactive_session=null; }
+if(counted>0)out.interactive_session=active;
+}catch(e){out.interactive_session=null;}
 try{
 var record=folder+'\\helper-status.json';
 out.helper_status_present=exists(record);
 if(out.helper_status_present&&fs.statSync(record).size<=4096){
 var text=fs.readFileSync(record).toString();
-if(text.charCodeAt(0)===0xFEFF) text=text.substring(1);
+if(text.charCodeAt(0)===0xFEFF)text=text.substring(1);
 var status=JSON.parse(text),sha=status&&status.sha256;
-if(status&&status.status==='installed'&&typeof sha==='string' &&
-/^[0-9a-fA-F]{64}$/.test(sha)){
+if(status&&status.status==='installed'&&typeof sha==='string'&&/^[0-9a-fA-F]{64}$/.test(sha)){
 out.helper_sha256=sha.toLowerCase();
 out.helper_build=out.helper_sha256.substring(0,12);
 try{
@@ -132,13 +129,15 @@ if(typeof installId==='string'&&/^[0-9a-fA-F]{32}$|^[0-9a-fA-F]{8}(-[0-9a-fA-F]{
 out.helper_install_ref_sha256=sha256(Buffer.from(installId.toLowerCase()));
 }catch(e){}
 var ver=status.version,r=status.update_result,err=status.update_registration_error,target=status.update_target_sha256;
-if(typeof ver==='string'&&/^[0-9][0-9A-Za-z._-]{0,63}$/.test(ver)) out.helper_version=ver;
-if(typeof r==='string' &&
-/^(current|pending|success|hash_mismatch|signature_mismatch|manifest_rejected|download_failed|deferred|rollback|registration_failed|available)$/.test(r)) out.update_result=r;
-if(typeof target==='string'&&/^[0-9a-f]{64}$/.test(target)) out.update_target_sha256=target;
-if(typeof status.auto_update==='boolean') out.auto_update=status.auto_update;
-if(r==='registration_failed'&&typeof err==='string' &&
-/^(updater_running|excluded_computer|missing_fixed_source|invalid_install_record|installed_digest_mismatch|task_registration_failed|task_registration_timeout|task_process_start_failed|version_unavailable)$/.test(err)) out.update_registration_error=err;
+var p=status.parser_sha256;
+if(typeof p==='string'&&/^[0-9a-fA-F]{64}$/.test(p))out.parser_sha256=p.toLowerCase();
+if(typeof ver==='string'&&/^[0-9][0-9A-Za-z._-]{0,63}$/.test(ver))out.helper_version=ver;
+if(typeof r==='string'&&/^[a-z_]{1,24}$/.test(r))out.update_result=r;
+var H=/^[0-9a-f]{64}$/;
+if(r==='drift_repaired')for(var k in {drift_old_sha256:1,drift_new_sha256:1})if(H.test(status[k]))out[k]=status[k];
+if(typeof target==='string'&&H.test(target))out.update_target_sha256=target;
+if(typeof status.auto_update==='boolean')out.auto_update=status.auto_update;
+if(r==='registration_failed'&&typeof err==='string'&&/^(updater_running|excluded_computer|missing_fixed_source|invalid_install_record|installed_digest_mismatch|task_registration_failed|task_registration_timeout|task_process_start_failed|version_unavailable)$/.test(err))out.update_registration_error=err;
 }
 }
 }catch(e){out.helper_build=null;}
@@ -257,6 +256,13 @@ _MESH_AGENT_VERSION_READ_PATHS = (
 )
 _MESH_AGENT_VERSION_READ_LIMIT = 8_000_000
 _MESH_AGENT_VERSION_CACHE_SECONDS = 3600
+# What a fixed-file reading of the updater (source digest, task presence) is reused
+# for while the installed record is unchanged, so a PC the console cannot describe
+# does not cost private downloads of the same two files on every round. A different
+# helper build, release, update result or target ends the reuse at once.
+_UPDATER_EVIDENCE_CACHE_SECONDS = 600  # tier-limit-keep: 2 같은 PC의 같은 파일을 라운드마다 다시 받지 않게 하는 중복 방지 창
+_UPDATER_RECORD_KEYS = ("helper_sha256", "helper_version", "update_result",
+                        "update_target_sha256", "update_registration_error")
 _STATUS_SHA = re.compile(r"[0-9a-fA-F]{64}\Z")
 _STATUS_VERSION = re.compile(r"[0-9][0-9A-Za-z._-]{0,63}\Z")
 _VERSION_RESOURCE_KEY = "VS_VERSION_INFO".encode("utf-16-le") + b"\x00\x00"
@@ -309,6 +315,9 @@ def _file_state(raw: Any) -> tuple[dict[str, Any], str]:
     if not isinstance(sha, str) or _STATUS_SHA.fullmatch(sha) is None:
         return state, "invalid_digest"
     state.update(helper_build=sha[:12].lower(), helper_sha256=sha.lower())
+    parser_sha = text.get("parser_sha256")
+    if isinstance(parser_sha, str) and _STATUS_SHA.fullmatch(parser_sha):
+        state["parser_sha256"] = parser_sha.lower()
     install_id = text.get("device_id")
     if isinstance(install_id, str) and re.fullmatch(
             r"[0-9a-fA-F]{32}|[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", install_id):
@@ -327,6 +336,10 @@ def _file_state(raw: Any) -> tuple[dict[str, Any], str]:
     target = text.get("update_target_sha256")
     if isinstance(target, str) and re.fullmatch(r"[0-9a-f]{64}", target):
         state["update_target_sha256"] = target
+    if state.get("update_result") == "drift_repaired":
+        old, new = text.get("drift_old_sha256"), text.get("drift_new_sha256")
+        if all(isinstance(item, str) and re.fullmatch(r"[0-9a-f]{64}", item) for item in (old, new)):
+            state.update(drift_old_sha256=old, drift_new_sha256=new)
     if type(text.get("auto_update")) is bool:
         state["auto_update"] = text["auto_update"]
     return state, reason
@@ -462,10 +475,13 @@ class HelperStatusReadFallback:
         if not callable(post) or read_port is None:
             raise ValueError("a channel post and a private read port are required")
         self._reporter = reporter if reporter is not None else MeshHelperReadyReporter(post=post)
-        self._read_port = read_port
+        # Each file download is counted for the ten-minute pc_probe line.
+        self._read_port = CountedReadPort(read_port)
         self._sysinfo_port = sysinfo_port
         self._agent_versions: dict[str, tuple[str, float]] = {}
         self._agent_version_diagnostics: dict[str, float] = {}
+        # (node, field) -> (observed value, installed-record key, monotonic time)
+        self._updater_seen: dict[tuple[str, str], tuple[Any, tuple, float]] = {}
 
     def _complete_mesh_agent_version(self, node: str, ref: str, state: dict[str, Any]) -> None:
         """Read the server's node document first, then fall back to the binary.
@@ -532,14 +548,34 @@ class HelperStatusReadFallback:
         and positive task-file presence; never forward file content. The
         bounded independent reads run together rather than adding three
         serial timeouts to each PC's already time-sensitive observation.
+        What a read proved is reused for ``_UPDATER_EVIDENCE_CACHE_SECONDS`` as long
+        as the installed record is the same; a failed read is never remembered.
         """
         if state.get("helper_status_present") is not True or not state.get("helper_sha256"):
             return
+        want_source = (state.get("updater_source_present") is not False
+                       and not state.get("updater_source_sha256"))
+        want_task = state.get("updater_task_present") is None
+        if not (want_source or want_task):
+            return
+        now = time.monotonic()
+        record = tuple(state.get(key) for key in _UPDATER_RECORD_KEYS)
+        for key in [key for key, seen in self._updater_seen.items()
+                    if now - seen[2] >= _UPDATER_EVIDENCE_CACHE_SECONDS]:
+            del self._updater_seen[key]
         probes = []
-        if state.get("updater_source_present") is not False and not state.get("updater_source_sha256"):
-            probes.append(("updater_source", _UPDATER_SOURCE_READ_PATH, 131072))
-        if state.get("updater_task_present") is None:
-            probes.append(("updater_task", _UPDATER_TASK_READ_PATH, 32768))
+        if want_source:
+            seen = self._updater_seen.get((node, "updater_source"))
+            if seen is not None and seen[1] == record:
+                state.update(updater_source_present=True, updater_source_sha256=seen[0])
+            else:
+                probes.append(("updater_source", _UPDATER_SOURCE_READ_PATH, 131072))
+        if want_task:
+            seen = self._updater_seen.get((node, "updater_task"))
+            if seen is not None and seen[1] == record:
+                state["updater_task_present"] = True
+            else:
+                probes.append(("updater_task", _UPDATER_TASK_READ_PATH, 32768))
         if not probes:
             return
         ref = node.rsplit("/", 1)[-1] if node.startswith("node/") else node
@@ -584,6 +620,7 @@ class HelperStatusReadFallback:
                             state.update(updater_source_present=True, updater_source_sha256=value)
                         else:
                             state[field + "_present"] = value
+                        self._updater_seen[(node, field)] = (value, record, now)
                     print(f"oracle-mesh-executor helper_ready_probe field={field} "
                           f"reason={reason} attempts={attempts}", flush=True)
         except Exception:

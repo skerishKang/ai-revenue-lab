@@ -84,6 +84,8 @@ class QueueHistoryStore(D1HistoryStore):
     """Add a trusted execution-mode bit on the same SQLite transaction as staging."""
 
     shell_inputs = None
+    #: #9124: the helper report inbox, so what it no longer needs leaves with the same poll.
+    helper_reports = None
 
     async def _discard_shell_input(self, row):
         if self.shell_inputs is not None and row is not None:
@@ -214,6 +216,14 @@ class QueueHistoryStore(D1HistoryStore):
                 await self.shell_inputs.prune_abandoned(settled=settled > 0)
             except OSError:
                 logging.getLogger(__name__).warning("pc_shell_input_cleanup=deferred")
+        if self.helper_reports is not None:
+            try:
+                # At most once a minute, and also while the lane is off: output a PC
+                # reported must not stay on disk because nobody reports any more.
+                await self.helper_reports.prune()
+            except Exception:
+                # Tried again on a later poll; cleanup must never cost a claim.
+                logging.getLogger(__name__).warning("pc_helper_report_cleanup=deferred")
         now = _now_iso()
         row = await self.db.prepare(
             "SELECT dispatch_id, user_id, run_id, kind, command_text, command_id, tool_request_ref, "

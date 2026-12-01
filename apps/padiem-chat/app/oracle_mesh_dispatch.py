@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import hashlib
+import json
+import logging
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -29,6 +31,7 @@ from .oracle_mesh_http import (
     _channel_source, _error, _invalid_body, _read_body, _ref, _response, _text_value,
 )
 from .oracle_mesh_pc_paths import _PC_FILES_READ_ROOT_REF, _PC_FILES_SAFE_REF
+from .oracle_mesh_engine_auth import _paired_scope_without_subject
 from .oracle_mesh_desktop_ops import _parse_desktop_op_text
 from .oracle_mesh_source import OracleMeshReturnSource
 
@@ -310,26 +313,6 @@ async def _active_owner_link_node(
                 and (not require_owner_row or link.get("user_id") == user_id)):
             return device_id
     return None
-
-
-async def _paired_scope_without_subject(
-    request: Request, *, owner_id: str, workspace_id: str,
-    device_id: str | None, allowed: bool,
-) -> dict[str, str] | None:
-    """Fallback only for a verified caller's exact active owner pairing.
-
-    This never supplies a SYSTEM shell or desktop execution grant; those
-    continue to require the normal canonical connector scope and map.
-    """
-    if not allowed or not isinstance(workspace_id, str) or not workspace_id:
-        return None
-    linked = await _active_owner_link_node(
-        request, user_id=owner_id, device_id=device_id,
-        require_owner_row=True,
-    )
-    if linked is None:
-        return None
-    return {"account_ref": owner_id, "workspace_ref": workspace_id}
 
 
 async def _owner_command_target(
@@ -687,7 +670,14 @@ async def dispatch_oracle_mesh_command_intent(
             # never attempted; the state is reported as uncertain instead.
             return _error(409, "oracle_mesh_command_uncertain")
         return _error(409, "oracle_mesh_dispatch_refused")
-    except Exception:
+    except Exception as exc:
+        # #9098: a programming error (e.g. an unexpected keyword on the store
+        # call) must not silently read as "PC unavailable". Log the exception
+        # kind only — never its message or any value — and keep the response.
+        logging.getLogger(__name__).warning(json.dumps(
+            {"event": "oracle_mesh_dispatch", "stage": "create",
+             "exception": type(exc).__name__},
+            separators=(",", ":")))
         return _error(503, "oracle_mesh_dispatch_unavailable")
     if staged_input is not None and dispatch.get("command_text", command) != command:
         await discard_shell_input(request, staged_input)

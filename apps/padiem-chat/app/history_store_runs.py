@@ -81,7 +81,8 @@ class RunStore(StoreCore):
         if status == STATUS_AWAITING_CONFIRMATION:
             await self.expire_stale_confirmation_cards(user_id)
         workspace = _safe_identifier("workspace_id", workspace_id)
-        content = _bounded_text(user_text, "user_text")
+        message_chars = await self._history_message_limit(user_id)
+        content = _bounded_text(user_text, "user_text", max_chars=message_chars)
         cid = validate_conversation_id(conversation_id)
         creating = cid is None
         project_id = None
@@ -98,7 +99,7 @@ class RunStore(StoreCore):
             project_id = owned.get("project_id")
         now = _now_iso()
         msg_id = _message_id()
-        key = await self._put_full_message(cid, msg_id, user_text.strip())
+        key = await self._put_full_message(cid, msg_id, user_text.strip(), preview_limit=message_chars)
         persisted = False
         try:
             if creating:
@@ -152,12 +153,12 @@ class RunStore(StoreCore):
         await self._run(
             "INSERT INTO conversations (id,user_id,project_id,title,created_at,updated_at,product_scope) "
             "VALUES (?,?,NULL,?,?,?,?)",
-            cid, user_id, ("웹 XLSX 원본 승인: " + filename)[:80], now, now,
+            cid, user_id, ("웹 엑셀 원본 승인: " + filename)[:80], now, now,  # tier-limit-keep: 2 existing stored conversation title length
             _require_product_scope(product_scope),
         )
         await self.record_claw_run(
             user_id=user_id, run_id=run_id, channel="web", action="xlsx_p01",
-            title=("XLSX 원본 확인: " + filename)[:120], status="running",
+            title=("엑셀 원본 확인: " + filename)[:120], status="running",  # tier-limit-keep: 2 existing stored run title length
             conversation_id=cid, workspace_id=scope,
         )
         return run_id
@@ -237,9 +238,10 @@ class RunStore(StoreCore):
             if not await _append_lane_answer(None, self, uid=user_id, run_id=run_id, content=answer):
                 return cid
         else:
-            content = _bounded_text(answer, "assistant_text")
+            message_chars = await self._history_message_limit(user_id)
+            content = _bounded_text(answer, "assistant_text", max_chars=message_chars)
             message_id = general_answer_message_id(run_id + ":chat-stream-answer")
-            key = await self._put_full_message(cid, message_id, answer.strip())
+            key = await self._put_full_message(cid, message_id, answer.strip(), preview_limit=message_chars)
             try:
                 await self._run(
                     _APPEND_USER_MESSAGE_SQL.replace("'user'", "'assistant'"),
@@ -291,7 +293,8 @@ class RunStore(StoreCore):
                 conversation_id=conversation_id, action=action,
             )
         workspace = _safe_identifier("workspace_id", workspace_id)
-        content = _bounded_text(user_text, "user_text")
+        message_chars = await self._history_message_limit(user_id)
+        content = _bounded_text(user_text, "user_text", max_chars=message_chars)
         if conversation_id is None and connector_scope_key is not None:
             conversation_id = await _ensure_chat_pc_drive_conversation(
                 self, user_id=user_id, scope_key=connector_scope_key,
@@ -313,7 +316,7 @@ class RunStore(StoreCore):
             project_id = owned.get("project_id")
         now = _now_iso()
         msg_id = _message_reference(user_message_id) if user_message_id is not None else _message_id()
-        key = await self._put_full_message(cid, msg_id, user_text.strip())
+        key = await self._put_full_message(cid, msg_id, user_text.strip(), preview_limit=message_chars)
         persisted = False
         try:
             # #21: conversation creation (only on a new thread), the staged user
@@ -926,7 +929,8 @@ async def _record_pc_receipt_run(
                 store, user_id=user_id, scope_key=connector_scope_key,
                 day=connector_day, title=connector_title,
             )
-        content = _bounded_text(user_text, "user_text")
+        message_chars = await store._history_message_limit(user_id)
+        content = _bounded_text(user_text, "user_text", max_chars=message_chars)
         title = (title_prefix + content)[:MAX_HISTORY_TITLE_CHARS]
         now = _now_iso()
         message_id = general_answer_message_id(run_id + ":mcp-shell-user")

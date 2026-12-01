@@ -114,7 +114,7 @@ def test_shipped_services_do_not_advertise_themselves_as_unavailable() -> None:
     js = util_manifest_js()
     # 11-10 / #7460 결정: the six tools live in util-manifest.js and render cards/chips/menu.
     assert 'id: "sns"' in js and "SNS 홍보" in js
-    assert 'id: "meeting"' in js and "회의정리·활동집" in js
+    assert 'id: "meeting"' in js and "회의 정리·활동집" in js
     assert '<span class="util-soon">' not in html
     util_section = html[html.index('id="utilView"') : html.index('id="calendarView"')]
     assert "준비 중" not in util_section

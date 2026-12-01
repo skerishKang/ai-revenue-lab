@@ -26,6 +26,7 @@ import time
 from typing import Any, Callable, Optional
 
 from .local_agent_gate_left import GateLeft
+from .local_agent_mesh_console_minute import reporting as console_minute_reporting
 from .local_agent_oracle_mesh_executor import (
     IDLE_HEARTBEAT_SECONDS,
     IDLE_POLL_BASE_SECONDS,
@@ -238,6 +239,7 @@ class _ConsoleLock:
 
 
 _console_lines: dict[str, _ConsoleLine] = {}
+_detached_turns: dict[str, _ConsoleLine] = {}
 
 
 def console_line(node_ref: str) -> _ConsoleLock:
@@ -245,6 +247,12 @@ def console_line(node_ref: str) -> _ConsoleLock:
 
     with _gates_guard:
         return _ConsoleLock(_console_lines.setdefault(node_ref, _ConsoleLine()))
+
+
+def detached_console_turn(node_ref: str) -> _ConsoleLock:
+    """Queue launches and observations before they can compete for the worker lock."""
+    with _gates_guard:
+        return _ConsoleLock(_detached_turns.setdefault(node_ref, _ConsoleLine()))
 
 
 def pc_gate(node_ref: str) -> _PcGate:
@@ -523,12 +531,15 @@ def run_service_loop(
     """Dispatch to the serial loop (flag off) or the worker pool (flag on)."""
 
     enabled, max_workers = concurrency_config(environ)
-    if not enabled:
-        return _serial_round(executor, idle)
-    return run_concurrent(
-        executor=executor, executor_kwargs=executor_kwargs,
-        max_workers=max_workers, idle=idle,
-    )
+    # Console exchanges are counted only while the service loop runs: one journal
+    # line a minute, and no change to what either loop does.
+    with console_minute_reporting():
+        if not enabled:
+            return _serial_round(executor, idle)
+        return run_concurrent(
+            executor=executor, executor_kwargs=executor_kwargs,
+            max_workers=max_workers, idle=idle,
+        )
 
 
 __all__ = [

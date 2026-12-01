@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import base64
-import gzip
+import hashlib
+import re
+import sys
 
-_UPDATE_SCRIPT = r'''param([switch]$Register, [switch]$Unregister, [switch]$LibraryOnly, [string]$SourceText)
+_UPDATE_SCRIPT = r'''param([switch]$Register, [switch]$Unregister, [switch]$LibraryOnly, [switch]$Force, [string]$SourceText)
 $ErrorActionPreference = 'Stop'
 $script:UpdateTask = 'PadiemUserHelperUpdater'
 $script:HelperTask = 'PadiemUserSessionHelper'
@@ -21,6 +23,14 @@ $script:Candidate = Join-Path $script:Root 'candidate.exe'
 $script:Trusted = @('S-1-5-18','S-1-5-32-544')
 $script:DrainName = 'Global\PadiemHelperUpdateDrain'
 $script:ReadyName = 'Global\PadiemHelperUpdateReady'
+$script:LogPath = Join-Path $script:Root 'updater.log'
+$script:LogMaxBytes = 262144  # tier-limit-keep: 4 물리 보호 (로그 디스크 사용 상한, 넘으면 한 번 옮긴다)
+$script:DriftLog = Join-Path $script:Root 'drift-repairs.json'
+$script:DriftBackup = Join-Path $script:Root 'drifted.exe'
+$script:DriftWindowHours = 24  # tier-limit-keep: 4 어긋남 복구 반복 감시 창(시간)
+$script:DriftLimit = 3  # tier-limit-keep: 4 같은 창 안에서 복구를 허용하는 최대 횟수
+$script:ForceActive = $false
+$script:Repair = $null
 
 function Get-UpdateNow { [DateTime]::UtcNow }
 function Wait-UpdateTick { Start-Sleep -Seconds 2 }
@@ -76,7 +86,11 @@ function Move-Atomic($source,$target,$expectedHash) {
     # 교체 뒤에 실행한다.
     $acl = Get-UpdateAcl $target
     $staged = "$target.stage"
-    if (Test-Path -LiteralPath $staged) { throw 'unexpected_staging_file' }
+    if (Test-Path -LiteralPath $staged) {
+        # -Force by SYSTEM/Administrators clears a leftover only inside a folder that passes Assert-Locked.
+        if (-not (Test-ForceLeftover $staged)) { throw 'unexpected_staging_file' }
+        Remove-Item -LiteralPath $staged -Force
+    }
     try {
         Copy-Item -LiteralPath $source -Destination $staged -Force
         Set-UpdateAcl $staged $acl
@@ -88,10 +102,22 @@ function Move-Atomic($source,$target,$expectedHash) {
         # Move-Item이 IOException으로 실패한다(update.new가 남고 update.ps1은
         # 옛 날짜). 이름 변경이 거절되면 같은 볼륨에서 내용만 덮어쓴 뒤 아래에서
         # 해시와 ACL을 다시 확인한다.
-        try {
-            Move-Item -LiteralPath $staged -Destination $target -Force
-        } catch {
-            Copy-Item -LiteralPath $staged -Destination $target -Force
+        # #8772: a reader that holds the file for a moment refuses the rename and the copy alike. Retry the
+        # replacement with growing waits. #9293: the Mesh bridge may hold update.ps1 open for up to 15 s while it
+        # reads it back, so the waits add up to 19.5 s (0.5, 1, 2, then 4 s each); a refusal that lasts longer still fails.
+        $waits = @(500,1000,2000,4000,4000,4000,4000)  # tier-limit-keep: 4 교체 재시도 대기(ms), 합계 19.5초
+        for ($attempt = 1; $attempt -le ($waits.Count + 1); $attempt++) {
+            try {
+                try {
+                    Move-Item -LiteralPath $staged -Destination $target -Force
+                } catch {
+                    Copy-Item -LiteralPath $staged -Destination $target -Force
+                }
+                break
+            } catch {
+                if ($attempt -gt $waits.Count) { Write-UpdateLog 'replace' 'failed' $_.Exception.GetType().Name $_.Exception.HResult; throw }
+                Start-Sleep -Milliseconds $waits[$attempt - 1]
+            }
         }
         if ((Get-UpdateDigest $target) -ne $expectedHash) { throw 'replacement_digest_mismatch' }
         if (-not (Test-UpdateAcl $target $acl)) { throw 'replacement_acl_changed' }
@@ -105,14 +131,129 @@ function Replace-WithoutBackup($source,$target) {
     # 스테이징 원본을 여기서 지워야 다음 쓰기가 같은 이름으로 막히지 않는다.
     if (Test-Path -LiteralPath $source) { Remove-Item -LiteralPath $source -Force }
 }
+function Test-LockedLeftover($path) {
+    # #8772: a leftover staging file is removed only when (1) its folder passes Assert-Locked, (2) its owner is
+    # SYSTEM or Administrators, and (3) no ordinary user has a write, modify or full-control Allow on it.
+    # The file itself does not have to be protected.
+    try {
+        Assert-Locked (Split-Path -Parent $path)
+        $acl = Get-Acl -LiteralPath $path
+        if ($script:Trusted -notcontains (Get-OwnerSid $acl)) { return $false }
+        foreach ($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])) {
+            if ($rule.AccessControlType -ne 'Allow') { continue }
+            if ($script:Trusted -contains $rule.IdentityReference.Value) { continue }
+            # write data, append, write EA, write attributes, delete, WRITE_DAC, WRITE_OWNER, GENERIC_ALL, GENERIC_WRITE
+            if ([int64]$rule.FileSystemRights -band 0x500D0116) { return $false }
+        }
+        return $true
+    } catch { return $false }
+}
+function Get-PrincipalKind {
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    if ($identity.User.Value -eq 'S-1-5-18') { return 'system' }
+    if ((New-Object Security.Principal.WindowsPrincipal($identity)).IsInRole([Security.Principal.SecurityIdentifier]'S-1-5-32-544')) { return 'administrator' }
+    return 'user'
+}
+function Test-ForceLeftover($path) {
+    if (-not $script:ForceActive) { return $false }
+    try { Assert-Locked (Split-Path -Parent $path); return $true } catch { return $false }
+}
+function Clear-StagingLeftover($tmp) {
+    if (Test-Path -LiteralPath $tmp) {
+        if (-not (Test-LockedLeftover $tmp) -and -not (Test-ForceLeftover $tmp)) { throw 'unexpected_staging_file' }
+        Remove-Item -LiteralPath $tmp -Force
+    }
+}
 function Write-AtomicJson($path,$value) {
-    $tmp = "$path.new"
-    if (Test-Path -LiteralPath $tmp) { throw 'unexpected_staging_file' }
-    $payload = ($value | ConvertTo-Json -Compress -Depth 8)
-    [IO.File]::WriteAllText($tmp,$payload,[Text.UTF8Encoding]::new($false))
-    if (Test-Path -LiteralPath $path) {
-        Replace-WithoutBackup $tmp $path
-    } else { [IO.File]::Move($tmp,$path) }
+    try {
+        $tmp = "$path.new"
+        # #8772: a failed earlier write leaves its staging file and blocks every later write. Clear it only when Test-LockedLeftover allows.
+        Clear-StagingLeftover $tmp
+        $payload = ($value | ConvertTo-Json -Compress -Depth 8)
+        [IO.File]::WriteAllText($tmp,$payload,[Text.UTF8Encoding]::new($false))
+        if (Test-Path -LiteralPath $path) {
+            Replace-WithoutBackup $tmp $path
+        } else { [IO.File]::Move($tmp,$path) }
+    } catch {
+        # #9280: a failed state write leaves one fixed line: the exception type and its HResult, nothing else.
+        Write-UpdateLog 'state' 'failed' $_.Exception.GetType().Name $_.Exception.HResult
+        throw
+    }
+}
+function Get-LogToken($value,$fallback) {
+    $text = [string]$value
+    if ($text -cmatch '^[a-z_]{1,60}$') { return $text }
+    return $fallback
+}
+function Get-LogName($value,$fallback) {
+    $text = [string]$value
+    if ($text -cmatch '^[A-Za-z_]{1,60}$') { return $text }
+    return $fallback
+}
+function Test-LogTarget($path) {
+    # A log name that is a link, or whose data is shared with another name, is never written to.
+    if (-not (Test-Path -LiteralPath $path)) { return $true }
+    $item = Get-Item -LiteralPath $path -Force
+    if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+    $names = @(& fsutil hardlink list $path 2>$null | Where-Object { $_.Trim() })
+    return (($LASTEXITCODE -eq 0) -and ($names.Count -le 1))
+}
+function Invoke-LogRotate {
+    # The previous name gets a fresh copy and the log is emptied in place. Nothing is renamed,
+    # so a link sitting at either name is never moved or followed.
+    $previous = $script:LogPath + '.1'
+    if (-not (Test-LogTarget $previous)) { return $false }
+    [IO.File]::WriteAllBytes($previous, [IO.File]::ReadAllBytes($script:LogPath))
+    [IO.File]::WriteAllBytes($script:LogPath, [byte[]]@())
+    return $true
+}
+function Write-UpdateLog($step,$code,$exception,$hresult,$facts) {
+    # Best effort: a log that cannot be written must never change what the updater does.
+    # Invoke-UpdateRun checks the locked root before the first call, so the log only lives there.
+    try {
+        $stamp = (Get-UpdateNow).ToString('yyyy-MM-ddTHH:mm:ss') + 'Z'
+        $line = $stamp + ' step=' + (Get-LogToken $step 'unexpected') + ' result=' + (Get-LogToken $code 'unexpected') + ' exception=' + (Get-LogName $exception 'none')
+        # #9280: an optional HResult, written as 8 hex digits; callers pass only the exception type name and this code.
+        if ($hresult -is [int]) { $line += ' hresult=0x{0:X8}' -f $hresult }
+        # Optional fixed facts: lowercase keys and values made of [0-9a-z_] only (hashes, true/false, principal kind).
+        if ($facts -is [hashtable]) {
+            foreach ($key in @($facts.Keys | Sort-Object)) {
+                $value = [string]$facts[$key]
+                if ($key -cmatch '^[a-z_]{1,20}$' -and $value -cmatch '^[0-9a-z_]{1,64}$') { $line += ' ' + $key + '=' + $value }
+            }
+        }
+        if (-not (Test-LogTarget $script:LogPath)) { return }
+        if ((Test-Path -LiteralPath $script:LogPath) -and (Get-Item -LiteralPath $script:LogPath).Length -gt $script:LogMaxBytes) {
+            if (-not (Invoke-LogRotate)) { return }
+        }
+        Add-Content -LiteralPath $script:LogPath -Value $line
+    } catch { }
+}
+function Get-UpdateFailureCode($failure) {
+    # Only the fixed refusal words in the thrown message are kept; any other message may carry a path or a value.
+    $message = [string]$failure.Exception.Message
+    if ($message -cmatch '^[a-z_]{1,60}$') { return $message }
+    return 'unexpected'
+}
+function Invoke-UpdateRun {
+    # -Force is a local administrator key: only SYSTEM or Administrators may use it, and it is refused before anything is read or written.
+    $kind = 'system'
+    if ($Force) {
+        $kind = Get-PrincipalKind
+        if ($kind -eq 'user') { throw 'force_not_permitted' }
+        $script:ForceActive = $true
+    }
+    # The lock check comes first. The log lives in this root, so nothing is written to an unlocked root.
+    Assert-Locked $script:Root -Private
+    Write-UpdateLog 'run' 'started' 'none'
+    if ($Force) { Write-UpdateLog 'force' 'forced_run' 'none' $null @{forced='true';principal=$kind} }
+    try {
+        Invoke-HelperUpdate
+        Write-UpdateLog 'run' 'finished' 'none'
+    } catch {
+        Write-UpdateLog 'run' (Get-UpdateFailureCode $_) ([string]$_.Exception.GetType().Name)
+        throw
+    }
 }
 function Read-UpdateStatus([switch]$Recover) {
     Assert-Locked (Split-Path $script:Exe)
@@ -125,7 +266,11 @@ function Read-UpdateStatus([switch]$Recover) {
     return $s
 }
 function Set-Result($status,$result) {
+    Write-UpdateLog 'result' $result 'none'
     $status | Add-Member -NotePropertyName update_result -NotePropertyValue $result -Force
+    if ($result -notin @('pending','drift_repaired')) {
+        foreach ($name in @('drift_old_sha256','drift_new_sha256')) { $status.PSObject.Properties.Remove($name) }
+    }
     # A running updater supersedes an earlier registration failure.
     $status.PSObject.Properties.Remove('update_registration_error')
     if ($status.PSObject.Properties['reason']) {
@@ -189,6 +334,10 @@ function Get-Manifest($deviceId) {
             -not (Get-VersionParts $m.version) -or -not (Get-VersionParts $m.min_supported_version)) { throw 'invalid_manifest' }
         if ((Compare-Version $m.version $m.min_supported_version) -lt 0) { throw 'inconsistent_minimum' }
         if (([Uri]$m.download_url).AbsolutePath -ne "/pc-helper/$($m.version)/padiem-user-helper.exe") { throw 'invalid_manifest_path' }
+        $paired=@('parser_sha256','parser_download_url','release_manifest_sha256','release_manifest_url')
+        $present=@($paired | Where-Object { $m.PSObject.Properties[$_] })
+        if($present.Count -ne 0 -and $present.Count -ne 4){throw 'partial_paired_manifest'}
+        if($present.Count -eq 4){Assert-PairedManifest $m}
         return $m
     } finally { if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force } }
 }
@@ -267,6 +416,7 @@ function Start-OriginalHelper { Start-ScheduledTask -TaskName $script:HelperTask
 function Disable-OriginalHelper { Disable-ScheduledTask -TaskName $script:HelperTask -TaskPath $script:TaskFolder | Out-Null }
 function Enable-OriginalHelper { Enable-ScheduledTask -TaskName $script:HelperTask -TaskPath $script:TaskFolder | Out-Null }
 function Restore-Previous($journal) {
+    if($journal.paired){ Restore-PairedPrevious $journal; return }
     if (-not (Test-Path -LiteralPath $script:Backup)) { throw 'rollback_backup_missing' }
     if ((Get-UpdateDigest $script:Backup) -ne $journal.old.sha256) { throw 'rollback_digest_mismatch' }
     Set-UpdateAcl $script:Exe $journal.acl
@@ -276,10 +426,24 @@ function Restore-Previous($journal) {
     Remove-Item -LiteralPath $script:Journal -Force
 }
 function Complete-PendingUpdate($journal,$drain,$ready) {
-    if (Wait-HelperReady $journal.next $ready ((Get-UpdateNow).AddMinutes(2))) {
-        Set-Result $journal.next 'success'
+    if ((Wait-HelperReady $journal.next $ready ((Get-UpdateNow).AddMinutes(2))) -and
+        (-not $journal.paired -or (Test-PairedInstalled $journal))) {
+        $done = 'success'
+        if ($journal.repair -and $journal.repair.drifted) { $done = 'drift_repaired' }
+        Set-Result $journal.next $done
+        if ($journal.repair) {
+            # One fixed line: both hashes, whether -Force was used and the kind of principal that ran the update.
+            $logStep = if ($journal.repair.drifted) { 'drift' } else { 'force' }
+            $logCode = if ($journal.repair.drifted) { 'drift_repaired' } else { 'forced_replaced' }
+            Write-UpdateLog $logStep $logCode 'none' $null @{old=[string]$journal.repair.from;new=[string]$journal.repair.to;forced=([string][bool]$journal.repair.forced).ToLowerInvariant();principal=[string]$journal.repair.principal}
+        }
         Remove-Item -LiteralPath $script:Journal -Force
         Remove-Item -LiteralPath $script:Backup -Force
+        if($journal.paired){
+            foreach($p in @($script:ParserBackup,$script:ManifestBackup)){
+                if(Test-Path $p){Remove-Item -LiteralPath $p -Force}
+            }
+        }
         return
     }
     Disable-OriginalHelper
@@ -343,9 +507,61 @@ function Grant-UpdateTaskRun($sid) {
     $a = @($actual.DiscretionaryAcl | ForEach-Object { $_.SecurityIdentifier.Value + ':' + $_.AccessMask + ':' + $_.AceType + ':' + $_.AceFlags } | Sort-Object)
     if (($w -join ',') -ne ($a -join ',') -or -not ($actual.ControlFlags -band [Security.AccessControl.ControlFlags]::DiscretionaryAclProtected)) { throw 'task_registration_failed' }
 }
+function Get-DriftRepairCount {
+    if (-not (Test-Path -LiteralPath $script:DriftLog)) { return 0 }
+    Assert-Locked $script:DriftLog -Private
+    $saved = Get-Content -LiteralPath $script:DriftLog -Raw | ConvertFrom-Json
+    $since = (Get-UpdateNow).AddHours(-$script:DriftWindowHours)
+    return @(@($saved.times) | Where-Object { $_ -and (([DateTime]$_).ToUniversalTime() -gt $since) }).Count
+}
+function Add-DriftRepairRecord {
+    $since = (Get-UpdateNow).AddHours(-$script:DriftWindowHours)
+    $times = @()
+    if (Test-Path -LiteralPath $script:DriftLog) {
+        Assert-Locked $script:DriftLog -Private
+        $saved = Get-Content -LiteralPath $script:DriftLog -Raw | ConvertFrom-Json
+        $times = @(@($saved.times) | Where-Object { $_ -and (([DateTime]$_).ToUniversalTime() -gt $since) } | ForEach-Object { ([DateTime]$_).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss') + 'Z' })
+    }
+    $times += ((Get-UpdateNow).ToString('yyyy-MM-ddTHH:mm:ss') + 'Z')
+    $exists = Test-Path -LiteralPath $script:DriftLog
+    Write-AtomicJson $script:DriftLog ([PSCustomObject]@{times=@($times)})
+    if (-not $exists) { Set-UpdateAcl $script:DriftLog 'O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)' }
+    Assert-Locked $script:DriftLog -Private
+}
+function Save-DriftedExe {
+    # The executable that does not match the record is kept (one copy, SYSTEM/Administrators only) before it is replaced.
+    if (Test-Path -LiteralPath $script:DriftBackup) { Remove-Item -LiteralPath $script:DriftBackup -Force }
+    Copy-Item -LiteralPath $script:Exe -Destination $script:DriftBackup -Force
+    Set-UpdateAcl $script:DriftBackup 'O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)'
+    if ((Get-UpdateDigest $script:DriftBackup) -ne $script:Repair.from) { throw 'drift_backup_mismatch' }
+}
+function Get-OfficialSha($url) {
+    # The release script publishes <helper>.sha256 as "<sha256>  padiem-user-helper.exe" next to the helper.
+    $path = Join-Path $script:Root 'official.sha256'
+    if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force }
+    try {
+        try { Receive-UpdateFile ($url + '.sha256') 'downloads.padiem.net' $path 1024 } catch { throw 'official_sha_unavailable' }
+        $word = ([IO.File]::ReadAllText($path).Trim() -split '\s+')[0].ToLowerInvariant()
+        if ($word -cnotmatch '^[0-9a-f]{64}$') { throw 'official_sha_unavailable' }
+        return $word
+    } finally { if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force } }
+}
+function Get-RepairTarget($status,$m,$choice) {
+    # The version this device is offered (managed PC: target, others: stable), unless automatic updates are off:
+    # then only the version written in the install record is fetched again, never a newer one.
+    if ($choice.auto -eq $true -or (Update-Permitted $choice $m.version)) { return $m }
+    if (-not (Get-VersionParts $status.version)) { throw 'drift_version_unknown' }
+    if ($status.version -ceq $m.version) { return $m }
+    $url = 'https://downloads.padiem.net/pc-helper/' + $status.version + '/padiem-user-helper.exe'
+    return [PSCustomObject]@{version=[string]$status.version;sha256=(Get-OfficialSha $url);download_url=$url;min_supported_version=$m.min_supported_version}
+}
 function Invoke-HelperUpdate {
     $task = Get-HelperTask
-    $status = Read-UpdateStatus -Recover:(Test-Path -LiteralPath $script:Journal)
+    $journaled = Test-Path -LiteralPath $script:Journal
+    $status = Read-UpdateStatus -Recover
+    # A recorded hash that is not the installed file is repaired from the official release, not refused. -Force repairs without it.
+    $drifted = (-not $journaled) -and ((Get-UpdateDigest $script:Exe) -ne $status.sha256)
+    $repair = (-not $journaled) -and ($drifted -or $Force)
     $sid = Get-TaskSid $task
     $drain = New-UpdateEvent $script:DrainName $sid
     $ready = $null
@@ -353,6 +569,17 @@ function Invoke-HelperUpdate {
         $ready = New-UpdateEvent $script:ReadyName $sid -SignalByUser
         if (Test-Path -LiteralPath $script:Journal) {
             $j = Get-Content -LiteralPath $script:Journal -Raw | ConvertFrom-Json
+            if($j.paired){
+                if(Test-PairedInstalled $j){
+                    Set-Result $j.next 'pending'
+                    Enable-OriginalHelper
+                    if((Get-CimInstance Win32_ComputerSystem).UserName){
+                        if((Get-HelperTask).State -ne 'Running'){Start-OriginalHelper}
+                        Complete-PendingUpdate $j $drain $ready
+                    }
+                } else {Restore-Previous $j}
+                return
+            }
             $actual = Get-UpdateDigest $script:Exe
             if ($actual -eq $j.old.sha256 -and -not (Test-Path -LiteralPath $script:Backup)) {
                 # The old bytes survived or a rollback finished before its receipt.
@@ -374,9 +601,31 @@ function Invoke-HelperUpdate {
             return
         }
         try { $m = Get-Manifest $status.device_id } catch { Set-Result $status 'manifest_rejected'; return }
+        $offered = $m
+        if ($repair -and ($m.parser_sha256 -or $status.parser_sha256)) { throw 'drift_repair_paired_unsupported' }
+        if($status.parser_sha256 -and -not $m.parser_sha256){
+            Set-Result $status 'manifest_rejected'; return
+        }
+        if($m.parser_sha256){
+            Invoke-PairedUpdate $m $status $sid $drain $ready
+            return
+        }
         $choice = Read-UpdatePreference $sid
         $status | Add-Member -NotePropertyName auto_update -NotePropertyValue $choice.auto -Force
-        if ($status.sha256 -eq $m.sha256) {
+        $oldRecord = $status
+        if ($repair) {
+            $m = Get-RepairTarget $status $m $choice
+            $oldRecord = $status | ConvertTo-Json -Depth 8 | ConvertFrom-Json
+            $oldRecord.sha256 = Get-UpdateDigest $script:Exe
+            $script:Repair = [PSCustomObject]@{drifted=[bool]$drifted;forced=[bool]$Force;principal=(Get-PrincipalKind);from=[string]$oldRecord.sha256;to=[string]$m.sha256}
+            if ($drifted -and -not $Force -and (Get-DriftRepairCount) -ge $script:DriftLimit) {
+                # Repeated drift on one device inside the window: stop repairing and report a failure.
+                Write-UpdateLog 'drift' 'drift_repair_limited' 'none' $null @{old=$script:Repair.from;new=$script:Repair.to}
+                Set-Result $status 'drift_repair_limited'
+                throw 'drift_repair_limited'
+            }
+        }
+        if (-not $repair -and $status.sha256 -eq $m.sha256) {
             if ($status.version -ne $m.version) { $status | Add-Member -NotePropertyName version -NotePropertyValue $m.version -Force }
             $status.PSObject.Properties.Remove('update_available_version')
             # Retain a failed candidate receipt while that release is held or paused.
@@ -387,8 +636,8 @@ function Invoke-HelperUpdate {
         }
         # Existing installs acquire a release label when their exact digest
         # matches the manifest. Never infer an upgrade from an unknown digest.
-        if (-not $status.version) { Set-Result $status 'deferred'; return }
-        if ((Compare-Version $m.version $status.version) -le 0) {
+        if (-not $repair -and -not $status.version) { Set-Result $status 'deferred'; return }
+        if (-not $repair -and (Compare-Version $m.version $status.version) -le 0) {
             if ($status.PSObject.Properties['update_available_version']) {
                 $status.PSObject.Properties.Remove('update_available_version')
                 Set-Result $status 'current'
@@ -396,14 +645,17 @@ function Invoke-HelperUpdate {
             return
         }
         if ((Compare-Version $m.version $m.min_supported_version) -lt 0) { Set-Result $status 'manifest_rejected'; return }
-        if (-not (Update-Permitted $choice $m.version)) {
+        if (-not $repair -and -not (Update-Permitted $choice $m.version)) {
             $status | Add-Member -NotePropertyName update_available_version -NotePropertyValue $m.version -Force
             Set-Result $status 'available'
             return
         }
         $status.PSObject.Properties.Remove('update_available_version')
-        if ($status.update_target_sha256 -eq $m.sha256 -and $status.update_result -in @('hash_mismatch','signature_mismatch','rollback')) { return }
+        if (-not $repair -and $status.update_target_sha256 -eq $m.sha256 -and $status.update_result -in @('hash_mismatch','signature_mismatch','rollback')) { return }
         $status | Add-Member -NotePropertyName update_target_sha256 -NotePropertyValue $m.sha256 -Force
+        if ($repair -and $Force) {
+            foreach ($leftover in @($script:Candidate,$script:Backup)) { if (Test-Path -LiteralPath $leftover) { Remove-Item -LiteralPath $leftover -Force } }
+        }
         try {
             try { Receive-UpdateFile $m.download_url 'downloads.padiem.net' $script:Candidate 268435456 }
             catch { Set-Result $status 'download_failed'; return }
@@ -420,12 +672,19 @@ function Invoke-HelperUpdate {
             # Old binaries do not understand the event. Wait for logoff/boot
             # rather than forcing termination. An idle PC may stage an update
             # offline; the logon trigger verifies the pending transaction.
-            $waitMinutes = if ((Compare-Version $status.version $m.min_supported_version) -lt 0) { 345 } else { 10 }
-            if (-not (Wait-HelperIdle $drain ((Get-UpdateNow).AddMinutes($waitMinutes)))) { Set-Result $status 'deferred'; return }
+            $waitMinutes = if ($status.version -and (Compare-Version $status.version $m.min_supported_version) -lt 0) { 345 } else { 10 }
+            if (-not (Wait-HelperIdle $drain ((Get-UpdateNow).AddMinutes($waitMinutes)))) {
+                $idle = $false
+                if ($Force) {
+                    Stop-ScheduledTask -TaskName $script:HelperTask -TaskPath $script:TaskFolder
+                    $idle = Wait-HelperIdle $drain ((Get-UpdateNow).AddSeconds(30))
+                }
+                if (-not $idle) { Set-Result $status 'deferred'; return }
+            }
             # A pause or changed cohort while waiting for idle must prevent
             # a previously downloaded candidate from being installed.
             try { $fresh = Get-Manifest $status.device_id } catch { Set-Result $status 'deferred'; return }
-            if ($fresh.sha256 -ne $m.sha256 -or $fresh.version -ne $m.version) {
+            if ($fresh.sha256 -ne $offered.sha256 -or $fresh.version -ne $offered.version) {
                 $status.PSObject.Properties.Remove('update_available_version')
                 Set-Result $status 'deferred'
                 return
@@ -435,16 +694,24 @@ function Invoke-HelperUpdate {
                 if (@(Get-HelperProcesses).Count -ne 0) { Set-Result $status 'deferred'; return }
                 $choice = Read-UpdatePreference $sid
                 $status | Add-Member -NotePropertyName auto_update -NotePropertyValue $choice.auto -Force
-                if (-not (Update-Permitted $choice $m.version)) {
+                if (-not $repair -and -not (Update-Permitted $choice $m.version)) {
                     $status | Add-Member -NotePropertyName update_available_version -NotePropertyValue $m.version -Force
                     Set-Result $status 'available'
                     return
                 }
+                # A repair settles its state files' leftovers before it touches the executable.
+                if ($repair) { Clear-StagingLeftover ($script:Status + '.new'); Clear-StagingLeftover ($script:Journal + '.new') }
                 $acl = Get-UpdateAcl $script:Exe
                 $next = $status | ConvertTo-Json -Depth 8 | ConvertFrom-Json
                 $next.sha256 = $m.sha256
+                if ($repair -and $drifted) {
+                    $next | Add-Member -NotePropertyName drift_old_sha256 -NotePropertyValue $script:Repair.from -Force
+                    $next | Add-Member -NotePropertyName drift_new_sha256 -NotePropertyValue $script:Repair.to -Force
+                }
                 $next | Add-Member -NotePropertyName version -NotePropertyValue $m.version -Force
-                $journal = [PSCustomObject]@{old=$status;next=$next;acl=$acl}
+                $journal = [PSCustomObject]@{old=$oldRecord;next=$next;acl=$acl;repair=$script:Repair}
+                if ($repair -and $drifted) { Save-DriftedExe }
+                if ($drifted -and -not $Force) { Add-DriftRepairRecord }
                 Write-AtomicJson $script:Journal $journal
                 Set-UpdateAcl $script:Candidate $acl
                 # #8359 후속3: .NET Replace 대신 같은 폴더 임시 파일 + Move-Item.
@@ -516,7 +783,7 @@ function Unregister-HelperUpdater {
     if ($task -and $task.State -eq 'Running') { throw 'updater_running' }
     if ($task) { Unregister-ScheduledTask -TaskPath $script:TaskFolder -TaskName $script:UpdateTask -Confirm:$false }
     if (Test-Path -LiteralPath $script:ScriptFile) { Assert-Locked $script:ScriptFile -Private; Remove-Item -LiteralPath $script:ScriptFile -Force }
-    foreach ($name in @('manifest-cache.json','manifest.json','candidate.exe','previous.exe','policy.json')) {
+    foreach ($name in @('manifest-cache.json','manifest.json','candidate.exe','previous.exe','policy.json','updater.log','updater.log.1','drifted.exe','drift-repairs.json','official.sha256')) {
         $file = Join-Path $script:Root $name
         if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file -Force }
     }
@@ -524,26 +791,98 @@ function Unregister-HelperUpdater {
 if (-not $LibraryOnly) {
     if ($Register) { Register-HelperUpdater $SourceText }
     elseif ($Unregister) { Unregister-HelperUpdater }
-    else { Assert-Locked $script:Root -Private; Invoke-HelperUpdate }
+    else { Invoke-UpdateRun }
 }
 '''
 
 
+def _compose_paired_updater() -> str:
+    """Inline fixed companion code; no local source file is needed on the PC."""
+    from pathlib import Path
+    from runpy import run_path
+
+    source = Path(__file__).with_name("pc_helper_paired_update.py")
+    paired = run_path(str(source))["PAIRED_PS_BLOCK"]
+    marker = "\nfunction Invoke-HelperUpdate {"
+    if _UPDATE_SCRIPT.count(marker) != 1:
+        raise RuntimeError("paired updater splice point changed")
+    return _UPDATE_SCRIPT.replace(marker, "\n" + paired + marker, 1)
+
+
+_TRAILING_KEEP_NOTE = re.compile(r"\s+#\s*tier-limit-keep:.*$")
+
+
+def _shipped_script() -> str:
+    """The script a PC runs: the reviewed source, wire-trimmed to fit one command.
+
+    The offline Mesh command must fit the 32767-character command line. The wire
+    copy drops what PowerShell does not execute (whole-line comments, blank lines,
+    indentation) and the trailing ``tier-limit-keep`` review note, which guards the
+    source value and is not part of the script. Statements themselves are unchanged.
+    """
+    lines = []
+    for line in _compose_paired_updater().splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        lines.append(_TRAILING_KEEP_NOTE.sub("", line).strip())
+    return "\n".join(lines) + "\n"
+
+
 def helper_update_script() -> str:
-    return _UPDATE_SCRIPT
+    return _shipped_script()
+
+
+# #9293: the updater script is no longer carried inside the Mesh command (the 32767-character command line was
+# full). The command is a short start part: it downloads update.ps1 from the release host and runs it only when
+# its SHA-256 is exactly UPDATER_SHA256 below. A different file, an unreachable host or a bad answer changes
+# nothing on the PC. Release order is fixed: upload the file, verify the served bytes, then deploy the server
+# that carries the new UPDATER_SHA256 (python pc_helper_update.py --emit <path> prints the bytes to upload).
+UPDATER_SHA256 = "34574807fb2dde51af959636e622faab63e9c657fd89812ebc8658a235351356"
+UPDATER_DOWNLOAD_BASE = "https://downloads.padiem.net/pc-helper-updater/"
+_BOOTSTRAP_LIMIT_BYTES = 262144  # tier-limit-keep: 4 start part download size protection
+_BOOTSTRAP_TIMEOUT_MS = 30000  # tier-limit-keep: 4 start part download time protection
+_SHA256_HEX = re.compile(r"[0-9a-f]{64}")
+
+
+def updater_download_url(sha256: str | None = None) -> str:
+    """Content-addressed: the key holds the one file whose SHA-256 is in the key."""
+    sha256 = UPDATER_SHA256 if sha256 is None else sha256
+    if _SHA256_HEX.fullmatch(sha256) is None:
+        raise ValueError("updater sha256 must be 64 lowercase hex characters")
+    return UPDATER_DOWNLOAD_BASE + sha256 + "/update.ps1"
+
+
+def _bootstrap_fetch(url: str) -> str:
+    """PowerShell that leaves the answer's bytes in $bytes; any failure is one fixed word."""
+    return (
+        "try{$r=[Net.HttpWebRequest]::Create('" + url + "');$r.AllowAutoRedirect=$false;"
+        "$r.Timeout=" + str(_BOOTSTRAP_TIMEOUT_MS) + ";$r.ReadWriteTimeout=" + str(_BOOTSTRAP_TIMEOUT_MS) + ";"
+        "$p=$r.GetResponse();try{"
+        "if([int]$p.StatusCode -ne 200 -or $p.ResponseUri.AbsoluteUri -cne '" + url + "'){throw 'x'};"
+        "$m=New-Object IO.MemoryStream;$s=$p.GetResponseStream();$b=New-Object byte[] 65536;"
+        "while(($n=$s.Read($b,0,65536)) -gt 0){$m.Write($b,0,$n);if($m.Length -gt " + str(_BOOTSTRAP_LIMIT_BYTES) + "){throw 'x'}};"
+        "$bytes=$m.ToArray()}finally{$p.Dispose()}}catch{throw 'updater_download_failed'}"
+    )
+
+
+def render_updater_bootstrap(*, sha256: str, url: str, unregister: bool = False, fetch: str | None = None) -> str:
+    """The short start part. `fetch` replaces only the download step (tests); the checks are never skipped."""
+    if _SHA256_HEX.fullmatch(sha256) is None:
+        raise ValueError("updater sha256 must be 64 lowercase hex characters")
+    action = "-Unregister" if unregister else "-Register -SourceText $source"
+    return (
+        "$ErrorActionPreference='Stop';"
+        + (fetch if fetch is not None else _bootstrap_fetch(url)) + ";"
+        "$h=[BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($bytes)).Replace('-','').ToLowerInvariant();"
+        "if($h -cne '" + sha256 + "'){throw 'updater_sha_mismatch'};"
+        "$source=[Text.UTF8Encoding]::new($false).GetString($bytes);"
+        "& ([scriptblock]::Create($source)) " + action
+    )
 
 
 def render_helper_updater_command(*, unregister: bool = False) -> str:
-    """A fixed, offline PowerShell payload; never accepts a remote script or path."""
-    payload = base64.b64encode(gzip.compress(_UPDATE_SCRIPT.encode("utf-8"), mtime=0)).decode("ascii")
-    action = "-Unregister" if unregister else "-Register -SourceText $source"
-    return (
-        "$b=[Convert]::FromBase64String('" + payload + "');"
-        "$ms=[IO.MemoryStream]::new($b);"
-        "$gz=[IO.Compression.GZipStream]::new($ms,[IO.Compression.CompressionMode]::Decompress);"
-        "$reader=[IO.StreamReader]::new($gz);$source=$reader.ReadToEnd();$reader.Dispose();"
-        "& ([scriptblock]::Create($source)) " + action
-    )
+    """A short fixed start part: download, compare with the pinned SHA-256, run only on an exact match."""
+    return render_updater_bootstrap(sha256=UPDATER_SHA256, url=updater_download_url(), unregister=unregister)
 
 
 def render_helper_updater_installer_block() -> str:
@@ -554,3 +893,23 @@ def mesh_helper_updater_command(*, unregister: bool = False) -> str:
     command = render_helper_updater_command(unregister=unregister)
     encoded = base64.b64encode(command.encode("utf-16-le")).decode("ascii")
     return "powershell.exe -NoProfile -NonInteractive -EncodedCommand " + encoded
+
+
+def _emit(path: str) -> int:
+    """Write the exact bytes the pinned SHA-256 names, and refuse when the pin is stale."""
+    data = helper_update_script().encode("utf-8")
+    digest = hashlib.sha256(data).hexdigest()
+    if digest != UPDATER_SHA256:
+        print("UPDATER_PIN_STALE actual=" + digest + " pinned=" + UPDATER_SHA256, file=sys.stderr)
+        return 1
+    with open(path, "wb") as handle:
+        handle.write(data)
+    print("UPDATER_SHA256=" + digest)
+    print("UPDATER_URL=" + updater_download_url())
+    return 0
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--emit":
+        raise SystemExit(_emit(sys.argv[2]))
+    raise SystemExit("usage: pc_helper_update.py --emit <path>")

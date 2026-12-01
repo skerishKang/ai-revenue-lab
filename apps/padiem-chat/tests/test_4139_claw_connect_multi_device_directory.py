@@ -55,7 +55,8 @@ if "workers" not in sys.modules:
             self.headers = headers or {}
 
     class _FakeWorkerEntrypoint:
-        def __init__(self, env=None):
+        def __init__(self, ctx, env):
+            self.ctx = ctx
             self.env = env
 
     class _FakeDurableObject:
@@ -282,7 +283,7 @@ def test_real_broker_directory_lists_pcs_and_defers_online_to_the_existing_rule(
     monkeypatch.setattr(broker_runtime, "datetime", _PinnedBrokerDatetime, raising=True)
 
     # The real Default gateway answers the directory through the actual entrypoint.
-    default_gateway = broker_worker.Default(env)
+    default_gateway = broker_worker.Default(None, env)
     directory = asyncio.run(default_gateway.device_directory({"account_ref": OWNER_ID}))
     assert directory["ok"] is True and directory["available"] is True
     assert directory["owner_scoped"] is True
@@ -324,7 +325,7 @@ def test_real_broker_directory_is_owner_scoped_end_to_end() -> None:
     _namespace, env, durable_object = _make_real_broker()
     _provision_four_pcs(durable_object, now=now)
 
-    default_gateway = broker_worker.Default(env)
+    default_gateway = broker_worker.Default(None, env)
     foreign = asyncio.run(default_gateway.device_directory({"account_ref": OTHER_OWNER_ID}))
     assert foreign == {"ok": True, "available": False, "reason": "no_device_binding"}
     assert OWNER_ID not in str(foreign)

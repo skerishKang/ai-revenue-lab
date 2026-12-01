@@ -43,7 +43,7 @@ def test_html_places_the_pc_button_beside_the_untouched_direct_picker() -> None:
     # 기존 직접 업로드는 그대로다.
     assert 'id="clawWebXlsxInput"' in actions
     assert 'id="clawWebXlsxSave">원본 보관</button>' in actions
-    assert '<label for="clawWebXlsxInput">XLSX 파일 선택</label>' in actions
+    assert '<label for="clawWebXlsxInput">엑셀 파일 선택</label>' in actions
 
 
 def test_the_shared_part_is_consumed_not_modified_and_opened_in_import_half() -> None:

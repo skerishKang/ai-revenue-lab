@@ -26,6 +26,7 @@ from .history_store_mesh_attempts import (
     finish_attempt, inspect_attempt, receive_attempt, store_attempt_original,
 )
 from .history_store_mesh_file_receipts import validate_file_receipt, retained_file_dispatch
+from .history_store_mesh_job_meta import JobMetaStore
 
 
 class MeshDispatchStore(StoreCore):

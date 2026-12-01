@@ -5,17 +5,24 @@ import json
 import re
 from typing import Any
 
-from .pc_document_selectors import valid_pdf_selection, valid_xlsx_selection
+from .pc_document_selectors import (
+    PDF_MAX_PAGE_COUNT, XLSX_MAX_CELLS, valid_pdf_selection, valid_xlsx_selection,
+)
+from .pc_tool_limits import MEMBER_LIMITS, PcToolLimits
 from .tool_runtime import ToolHandlerError
 
 
-def valid_chunk_selectors(selectors: object) -> bool:
+def valid_chunk_selectors(
+    selectors: object, *, limits: PcToolLimits = MEMBER_LIMITS,
+) -> bool:
     if not isinstance(selectors, dict):
         return False
     if set(selectors) == {"page", "page_count"}:
-        return valid_pdf_selection(selectors["page"], selectors["page_count"])
+        return valid_pdf_selection(
+            selectors["page"], selectors["page_count"], max_page_count=limits.read_pdf_max_pages)
     if set(selectors) == {"sheet", "range"}:
-        return valid_xlsx_selection(selectors["sheet"], selectors["range"])
+        return valid_xlsx_selection(
+            selectors["sheet"], selectors["range"], max_cells=limits.read_xlsx_max_cells)
     if set(selectors) == {"start_line", "line_count"}:
         first, count = selectors["start_line"], selectors["line_count"]
         return type(first) is int and 1 <= first <= (1 << 40) and type(count) is int and 1 <= count <= 1000
@@ -30,6 +37,7 @@ def pc_chunk_projection(
     start_line: int | None = None, line_count: int | None = None,
     page: int | None = None, page_count: int | None = None,
     sheet: str | None = None, cell_range: str | None = None,
+    limits: PcToolLimits = MEMBER_LIMITS,
 ) -> dict[str, Any]:
     """Bound one range answer to the rows a model may see.
 
@@ -63,11 +71,14 @@ def pc_chunk_projection(
     if page is not None or page_count is not None or sheet is not None or cell_range is not None:
         is_pdf = page is not None or page_count is not None
         if is_pdf:
-            if not valid_pdf_selection(page, page_count) or unit != "pages":
+            if (not valid_pdf_selection(page, page_count, max_page_count=limits.read_pdf_max_pages)
+                    or unit != "pages"):
                 raise ToolHandlerError("pc_chunk_output_invalid", "Wrong PDF selection")
             entries, total = parsed.get("pages"), parsed.get("total_pages")
             if (type(total) is not int or total < page or not isinstance(entries, list)
-                    or not 1 <= len(entries) <= page_count
+                    # A page remains physically bounded even when the admin
+                    # requested a larger total. The next page carries a cursor.
+                    or not 1 <= len(entries) <= min(page_count, PDF_MAX_PAGE_COUNT)  # tier-limit-keep: 4 only one 10-page reply; next_cursor
                     or parsed.get("page") != page or parsed.get("page_count") != len(entries)
                     or any(not isinstance(row, dict)
                            or set(row) not in ({"page", "text"},
@@ -83,14 +94,15 @@ def pc_chunk_projection(
                 raise ToolHandlerError("pc_chunk_output_invalid", "Untrusted PDF page metadata")
             last = page + len(entries) - 1
             has_more = last < total
-            reason = ("response_bytes_limit" if last < min(total, page + page_count - 1)
+            reason = ("response_bytes_limit" if last < min(total, page + min(page_count, PDF_MAX_PAGE_COUNT) - 1)  # tier-limit-keep: 4 per-reply cutoff
                       else "page_count_limit") if has_more else None
             expected_text = "\n\n".join(
                 "[page %d]\n%s" % (item["page"], item["text"]) for item in entries)
             expected = {"unit": "pages", "page": page, "page_count": len(entries),
                         "total_pages": total, "pages": entries}
         else:
-            if not valid_xlsx_selection(sheet, cell_range) or unit != "cells":
+            if (not valid_xlsx_selection(sheet, cell_range, max_cells=limits.read_xlsx_max_cells)
+                    or unit != "cells"):
                 raise ToolHandlerError("pc_chunk_output_invalid", "Wrong XLSX selection")
             entries = parsed.get("cells")
             if not isinstance(entries, list) or parsed.get("sheet") != sheet or parsed.get("range") != cell_range:
@@ -105,7 +117,7 @@ def pc_chunk_projection(
                 return v
             width = col_index(b) - col_index(a) + 1
             total_rows = int(last_row) - int(first) + 1
-            if (len(entries) < width or len(entries) > 2000
+            if (len(entries) < width or len(entries) > XLSX_MAX_CELLS
                     or len(entries) % width != 0
                     or parsed.get("cell_count") != len(entries)):
                 raise ToolHandlerError("pc_chunk_output_invalid", "Invalid XLSX row boundary")

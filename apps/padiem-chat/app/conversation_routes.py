@@ -5,9 +5,12 @@ import json
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
+from padiem_ai_core.tier_limits import for_pc_limits
+
 from .auth_routes import auth_ready, current_user_id
 from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
-from .history import MAX_CONVERSATION_SEARCH_QUERY_CHARS, HistoryPinUnavailable, HistoryStore, validate_conversation_id
+from .member_grade_access import verified_pc_tool_limits
+from .history import HistoryPinUnavailable, HistoryStore, validate_conversation_id
 from .history import PRODUCT_SCOPE_CHAT
 from .history import MAX_HISTORY_TITLE_CHARS
 
@@ -47,7 +50,10 @@ async def api_conversation_search(request: Request) -> JSONResponse:
     query = request.query_params.get("q", "")
     if not isinstance(query, str) or not query.strip():
         return JSONResponse({"conversations": [], "query": ""})
-    if len(query) > MAX_CONVERSATION_SEARCH_QUERY_CHARS * 4:
+    limits = for_pc_limits(await verified_pc_tool_limits(request, uid))
+    query_limit = limits.chat_search_query_chars
+    prescreen_limit = limits.chat_search_query_prescreen_chars
+    if prescreen_limit is not None and len(query) > prescreen_limit:
         return JSONResponse(
             {"error": {"code": "query_too_long", "message": "검색어가 너무 깁니다."}},
             status_code=400,
@@ -57,7 +63,10 @@ async def api_conversation_search(request: Request) -> JSONResponse:
         conversations = await store.search_conversations(uid, query, product_scope=PRODUCT_SCOPE_CHAT)
     except Exception:
         return _history_unavailable()
-    return JSONResponse({"conversations": conversations, "query": query.strip()[:MAX_CONVERSATION_SEARCH_QUERY_CHARS]})
+    response_query = query.strip()
+    if query_limit is not None:
+        response_query = response_query[:query_limit]
+    return JSONResponse({"conversations": conversations, "query": response_query})
 
 
 async def api_conversation_update(request: Request) -> JSONResponse:

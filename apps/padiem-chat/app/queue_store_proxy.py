@@ -135,8 +135,12 @@ QUEUE_PAIRING_METHODS = frozenset({
 })
 
 QUEUE_PRESENCE_METHODS = frozenset({"upsert", "load"})
+#: The owners the queue marked for this host to ensure (#261201).
+QUEUE_CONTEXT_MARK_METHODS = frozenset({"take_connector_context_owners"})
 QUEUE_DRIVE_METHODS = frozenset({
     "upsert_drives", "load_drives",
+    # A person asked for a PC's drives; the executor reads the list of asked-for PCs.
+    "request_drive_refresh", "requested_drive_devices",
     # #7987: the helper readiness the same executor round observes.
     "upsert_helper_ready", "load_helper_ready", "load_rollout_outcomes",
     "load_updater_registration", "reserve_updater_registration", "record_updater_registration",
@@ -144,6 +148,8 @@ QUEUE_DRIVE_METHODS = frozenset({
 #: #6460 step 2 — typed text deposited once and taken once by the executor.
 QUEUE_DESKTOP_TEXT_METHODS = frozenset({"deposit_desktop_text", "take_desktop_text"})
 _QUEUE_SHELL_INPUT_METHODS = frozenset({"deposit_shell_input", "take_shell_input", "discard_shell_input"})
+#: #9124: one signed report from a PC helper, handed to the inbox beside the dispatch rows.
+_QUEUE_HELPER_REPORT_METHODS = frozenset({"accept_helper_report"})
 QUEUE_PC_OUTPUT_METHODS = frozenset({
     "begin_pc_output", "append_pc_output", "finish_pc_output",
     "read_pc_output", "search_pc_output",
@@ -311,7 +317,8 @@ class QueueStoreClient:
         safe_method = method if method in (
             QUEUE_DISPATCH_METHODS | QUEUE_PAIRING_METHODS | QUEUE_PRESENCE_METHODS
             | QUEUE_DRIVE_METHODS | QUEUE_PC_OUTPUT_METHODS | QUEUE_DESKTOP_TEXT_METHODS
-            | _QUEUE_SHELL_INPUT_METHODS
+            | _QUEUE_SHELL_INPUT_METHODS | QUEUE_CONTEXT_MARK_METHODS
+            | _QUEUE_HELPER_REPORT_METHODS
         ) else "other"
 
         def record(outcome, reason, exception="none", transport_phase="none"):
@@ -445,6 +452,12 @@ class QueueBackedDriveStore:
 
     async def load_drives(self, **arguments: Any) -> Any:
         return await self._client.call("load_drives", **arguments)
+
+    async def request_drive_refresh(self, **arguments: Any) -> Any:
+        return await self._client.call("request_drive_refresh", **arguments)
+
+    async def requested_drive_devices(self, **arguments: Any) -> Any:
+        return await self._client.call("requested_drive_devices", **arguments)
 
     async def upsert_helper_ready(self, **arguments: Any) -> Any:
         return await self._client.call("upsert_helper_ready", **arguments)

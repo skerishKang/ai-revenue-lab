@@ -16,7 +16,9 @@ from dataclasses import dataclass
 from typing import Any, Callable
 
 from . import local_agent_mesh_command_phases as phases
+from .local_agent_mesh_console_minute import console_exchange
 from .local_agent_mesh_user_heartbeat import strip_helper_reply_progress
+from .local_agent_oracle_background_shell import _console
 from .local_agent_user_helper_guards import USER_SESSION_UNAVAILABLE
 from .local_agent_session_request import (
     SessionRequestRefused,
@@ -245,7 +247,9 @@ def _control_exchange(self, dispatch, request, scope, action, *, token="", phase
     # detached console polls, or arrive after the original dispatch lock ended.
     use_lock = dispatch.shell_detached is True or action == "ack"
     lock = self._node_execution_lock(dispatch) if use_lock else nullcontext()
-    with lock:
+    # This direct port call shares the PC console with launches from every worker.
+    kind = "ack" if action == "ack" else "control"  # for the console minute line only
+    with lock, _console(self, dispatch.node_ref), console_exchange(kind, dispatch.node_ref, True):
         keep = self.active_dispatch_ids() if hasattr(self, "_active_lock") else ()
         return self._command_port.run_command(**options, keep_dispatch_ids=(dispatch.dispatch_id, *keep))
 

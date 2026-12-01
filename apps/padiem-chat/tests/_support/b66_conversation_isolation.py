@@ -55,6 +55,7 @@ def setup_database():
         "002_projects.sql",
         "042_conversation_product_scope.sql",
         "105_conversation_soft_delete.sql",
+        "145_messages_content_length_ceiling_release.sql",
     ):
         db.executescript((MIGRATIONS / migration).read_text(encoding="utf8"))
     for owner in (OWNER, OTHER_OWNER):

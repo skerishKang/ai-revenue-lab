@@ -83,15 +83,15 @@
       // Server-projected metadata goes through a text sink only.
       title.textContent = rule.name;
       const meta = document.createElement("small");
-      const schedule = `${rule.schedule_expression} (${rule.schedule_timezone})`;
+      const schedule = `${rule.schedule_expression} (${rule.schedule_timezone === "Asia/Seoul" ? deps.uiT("automation-korean-time") : rule.schedule_timezone})`;
       // "Rule setting" wording, never a bare on/off that could be read as
       // "automatic execution is live" — #2833 is still HOLD for Production
       // scheduler activation.
       meta.textContent = [
         `${deps.uiT("automation-rule-setting")}: ${rule.enabled ? deps.uiT("automation-rule-on") : deps.uiT("automation-rule-off")}`,
         schedule,
-        rule.target_source,
-        rule.output_type,
+        rule.target_source === "workspace" ? deps.uiT("automation-workspace-label") : rule.target_source,
+        rule.output_type === "chat" ? deps.uiT("automation-chat-output-label") : rule.output_type,
       ].join(" · ");
       row.append(title, meta);
       // #3043: a legacy rule is quarantined — it can never run in the

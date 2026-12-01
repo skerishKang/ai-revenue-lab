@@ -103,7 +103,13 @@ function Remove-HelperTask {
 }
 
 if ($Uninstall) {
+    Stop-HelperTask
     Remove-HelperTask
+    $jobs = Join-Path $env:LOCALAPPDATA 'Padiem\helper-jobs'
+    if (Test-Path -LiteralPath $jobs) {
+        Remove-Item -LiteralPath $jobs -Recurse -Force
+        Write-Output "removed helper job receipts: $jobs"
+    }
     exit 0
 }
 

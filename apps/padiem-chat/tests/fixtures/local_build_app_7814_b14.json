@@ -1,7 +1,7 @@
 {
   "mock_local": {
     "outcome": "ok",
-    "state_count": 148,
+    "state_count": 150,
     "state": [
       "_workspace_metadata_store",
       "account_data_db",
@@ -123,6 +123,8 @@
       "pc_pairing_install_url",
       "pc_pairing_user_helper_sha256",
       "pc_pairing_user_helper_url",
+      "pc_pairing_user_manifest_sha256",
+      "pc_pairing_user_parser_sha256",
       "pdfmd_com2_ready",
       "platform_admin_authority",
       "platform_admin_role_store",
@@ -328,13 +330,15 @@
       "pc_pairing_install_url",
       "pc_pairing_user_helper_url",
       "pc_pairing_user_helper_sha256",
+      "pc_pairing_user_parser_sha256",
+      "pc_pairing_user_manifest_sha256",
       "pdfmd_com2_ready",
       "queue_client"
     ]
   },
   "b14_local": {
     "outcome": "ok",
-    "state_count": 151,
+    "state_count": 153,
     "state": [
       "_workspace_metadata_store",
       "account_data_db",
@@ -459,6 +463,8 @@
       "pc_pairing_install_url",
       "pc_pairing_user_helper_sha256",
       "pc_pairing_user_helper_url",
+      "pc_pairing_user_manifest_sha256",
+      "pc_pairing_user_parser_sha256",
       "pdfmd_com2_ready",
       "platform_admin_authority",
       "platform_admin_role_store",
@@ -667,6 +673,8 @@
       "pc_pairing_install_url",
       "pc_pairing_user_helper_url",
       "pc_pairing_user_helper_sha256",
+      "pc_pairing_user_parser_sha256",
+      "pc_pairing_user_manifest_sha256",
       "pdfmd_com2_ready",
       "queue_client",
       "b14_client",
@@ -690,7 +698,7 @@
   },
   "host_gates_off": {
     "outcome": "ok",
-    "state_count": 150,
+    "state_count": 152,
     "state": [
       "_workspace_metadata_store",
       "account_data_db",
@@ -814,6 +822,8 @@
       "pc_pairing_install_url",
       "pc_pairing_user_helper_sha256",
       "pc_pairing_user_helper_url",
+      "pc_pairing_user_manifest_sha256",
+      "pc_pairing_user_parser_sha256",
       "pdfmd_com2_ready",
       "platform_admin_authority",
       "platform_admin_role_store",
@@ -878,7 +888,7 @@
   },
   "edge_on": {
     "outcome": "ok",
-    "state_count": 150,
+    "state_count": 152,
     "state": [
       "_workspace_metadata_store",
       "account_data_db",
@@ -1002,6 +1012,8 @@
       "pc_pairing_install_url",
       "pc_pairing_user_helper_sha256",
       "pc_pairing_user_helper_url",
+      "pc_pairing_user_manifest_sha256",
+      "pc_pairing_user_parser_sha256",
       "pdfmd_com2_ready",
       "platform_admin_authority",
       "platform_admin_role_store",
@@ -1063,7 +1075,7 @@
   },
   "connector_on": {
     "outcome": "ok",
-    "state_count": 150,
+    "state_count": 152,
     "state": [
       "_workspace_metadata_store",
       "account_data_db",
@@ -1187,6 +1199,8 @@
       "pc_pairing_install_url",
       "pc_pairing_user_helper_sha256",
       "pc_pairing_user_helper_url",
+      "pc_pairing_user_manifest_sha256",
+      "pc_pairing_user_parser_sha256",
       "pdfmd_com2_ready",
       "platform_admin_authority",
       "platform_admin_role_store",

@@ -38,6 +38,7 @@ from app.pilot.call_ledger_store import (
     store_from_env,
 )
 from app.pilot.service_proof import service_proof_denial
+from padiem_ai_core.tier_limits import limits_for_admin
 
 LIST_PATH = "/v1/admin/model-calls"
 DETAIL_PATH = "/v1/admin/model-calls/{log_id}"
@@ -60,7 +61,9 @@ async def _denial(request: Request) -> JSONResponse | None:
                   status=denial.status_code)
 
 
-def _query(request: Request, *, paged: bool = False) -> tuple[dict[str, Any], str | None, str | None, int, str | None]:
+def _query(
+    request: Request, *, paged: bool = False, max_rows: int | None = MAX_PAGE_LIMIT,
+) -> tuple[dict[str, Any], str | None, str | None, int, str | None]:
     """Parse the bounded query surface. An unknown parameter is refused.
 
     Filters are a fixed allowlist rather than passthrough column names, so a
@@ -84,8 +87,10 @@ def _query(request: Request, *, paged: bool = False) -> tuple[dict[str, Any], st
         limit = int(limit_raw) if limit_raw else DEFAULT_PAGE_LIMIT
     except ValueError as exc:
         raise CallLedgerError("limit must be an integer") from exc
-    if not 1 <= limit <= MAX_PAGE_LIMIT:
-        raise CallLedgerError(f"limit must be between 1 and {MAX_PAGE_LIMIT}")
+    if limit < 1 or (max_rows is not None and limit > max_rows):
+        if max_rows is None:
+            raise CallLedgerError("limit must be a positive integer")
+        raise CallLedgerError(f"limit must be between 1 and {max_rows}")
     since = (params.get("since") or "").strip() or None
     until = (params.get("until") or "").strip() or None
     for name, value in (("since", since), ("until", until)):
@@ -166,9 +171,14 @@ async def list_model_calls(request: Request):
     if store is None:
         return _unavailable()
     try:
-        filters, since, until, limit, _group = _query(request, paged=True)
+        admin_limits = limits_for_admin(True)
+        filters, since, until, limit, _group = _query(
+            request, paged=True, max_rows=admin_limits.ledger_page_rows,
+        )
         before = _decode_cursor(request.query_params.get("before"))
-        rows, total = await _list(store, filters, since, until, limit, before)
+        rows, total = await _list(
+            store, filters, since, until, limit, before, admin_limits.ledger_page_rows,
+        )
     except CallLedgerError as exc:
         return _error("invalid_query", str(exc))
     except Exception:
@@ -189,9 +199,11 @@ async def list_model_calls(request: Request):
     )
 
 
-async def _list(store, filters, since, until, limit, before):
+async def _list(store, filters, since, until, limit, before, max_rows):
     cursor = {"before": before} if before is not None else {}
-    rows = await store.list_calls(filters=filters, since=since, until=until, limit=limit, **cursor)
+    rows = await store.list_calls(
+        filters=filters, since=since, until=until, limit=limit, max_rows=max_rows, **cursor,
+    )
     total = await store.count_calls(filters=filters, since=since, until=until)
     return rows, total
 
@@ -204,11 +216,15 @@ async def aggregate_model_calls(request: Request):
     if store is None:
         return _unavailable()
     try:
-        filters, since, until, limit, group_by = _query(request)
+        admin_limits = limits_for_admin(True)
+        filters, since, until, limit, group_by = _query(
+            request, max_rows=admin_limits.ledger_page_rows,
+        )
         if group_by not in AGGREGATE_DIMENSIONS:
             return _error("invalid_group_by", "group_by 대상이 올바르지 않습니다.")
         rows = await store.aggregate(
-            group_by, filters=filters, since=since, until=until, limit=limit
+            group_by, filters=filters, since=since, until=until, limit=limit,
+            max_rows=admin_limits.ledger_page_rows,
         )
     except CallLedgerError as exc:
         return _error("invalid_query", str(exc))

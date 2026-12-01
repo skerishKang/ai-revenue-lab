@@ -272,6 +272,7 @@ def test_default_off_setting_projects_through_host_and_worker(monkeypatch):
 
 @pytest.mark.parametrize("failure",["exception","expired","missing_link","empty","legacy"])
 async def test_failed_or_legacy_reauthentication_cannot_reuse_the_previous_proof(failure,capsys):
+    reason="subject_legacy_cookie_only" if failure=="legacy" else "subject_no_verified_login"
     binding=Binding()
     class RejectedVerifier:
         def verify(self,_token):
@@ -291,7 +292,23 @@ async def test_failed_or_legacy_reauthentication_cannot_reuse_the_previous_proof
         await read(authority,"workspace")
     await in_request(binding,call);await settled()
     assert not any(name in {item[0] for item in shadow.ACCOUNT_READS.values()} for name,_ in binding.calls)
-    assert capsys.readouterr().out.strip().endswith("reason=subject_unavailable latency=lt100ms")
+    assert capsys.readouterr().out.strip().endswith("reason="+reason+" latency=lt100ms")
+
+
+async def test_owner_scope_for_a_session_this_request_never_loaded_names_the_session_gap(capsys):
+    binding=Binding()
+    async def call(authority,_request):
+        assert await read(authority,"owner_scope",session_id="unloaded-session-fixture")==BASELINE["owner_scope"]
+    await in_request(binding,call);await settled()
+    assert capsys.readouterr().out.strip().endswith("method=owner_scope reason=subject_session_not_loaded latency=lt100ms")
+
+
+async def test_session_outside_the_reviewed_products_names_the_product_gap(capsys):
+    binding=Binding();binding.session=replace(SESSION,product_id="unreviewed-product-fixture")
+    async def call(authority,_request):
+        assert await read(authority,"owner_scope")==BASELINE["owner_scope"]
+    await in_request(binding,call);await settled()
+    assert capsys.readouterr().out.strip().endswith("method=owner_scope reason=subject_product_mismatch latency=lt100ms")
 
 
 @pytest.mark.parametrize("concurrent",[False,True])

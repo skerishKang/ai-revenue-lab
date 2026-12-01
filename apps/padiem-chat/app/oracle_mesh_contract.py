@@ -23,6 +23,11 @@ ORACLE_MESH_READ_BUSY_PATH = "/api/claw/connector/mesh-reads/busy"
 #: of running it, so the executor's taskkill never fires (R4 #7188 wires the process
 #: lane). No channel secret (the token is the only authority), no new port.
 ORACLE_MESH_READ_CANCEL_POLL_PATH = "/api/claw/connector/mesh-reads/cancel-poll"
+#: #9124: a PUBLIC, per-dispatch-key write of one job's own progress, output and end.
+#: The user helper on the PC posts here so the executor does not have to keep asking
+#: over the console. No channel secret and no user token: each request is signed with
+#: a key only this dispatch's claim handed out, and it can do nothing but report it.
+ORACLE_MESH_HELPER_REPORT_PATH = "/api/claw/connector/mesh-reads/helper-report"
 #: #82 monitoring read: the lane's own counts and ages, plus how recently each named
 #: device last reported its presence beat. Read-only, same channel proof as poll, and
 #: it claims nothing — a monitor may ask every few minutes forever.

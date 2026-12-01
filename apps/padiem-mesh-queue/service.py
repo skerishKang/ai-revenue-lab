@@ -17,6 +17,8 @@ What is served (the executor's claim lane):
     POST /api/claw/connector/mesh-reads/drives        (latest drive inventory)
     POST /api/claw/connector/mesh-reads/drives/targets (active linked PC ids)
     POST /api/claw/connector/mesh-reads/helper-ready  (#7987: latest helper readiness)
+    POST /api/claw/connector/mesh-reads/helper-inbox         (#9124: what a job's helper
+    POST /api/claw/connector/mesh-reads/helper-inbox/output   reported; only when switched on)
     GET  /health                      (pending/working counts, no secret, no content)
 
 The lane-status read is the Chat route function itself, imported and served here, so the
@@ -41,6 +43,17 @@ Configuration is files and environment, mirroring the executor's own unit:
     MESH_QUEUE_LEGACY_MAP_LANE      "off" composes the channel source without any
                                     ownership map (the retired lane authorizes nobody),
                                     so the queue never depends on a map it does not use
+    MESH_QUEUE_PUBLIC_BASE_URL      the https origin the Chat host is public at. It names
+                                    an address and does nothing alone; the two switches
+                                    below need it.
+    MESH_QUEUE_HELPER_REPORT        on | off (default). On: a claim hands the job's report
+                                    key to an executor that asks for it, the inbox takes
+                                    reports and the two helper-inbox reads are served (#9124).
+    MESH_QUEUE_CANCEL_POLL          on | off (default). On: a claim names the public cancel
+                                    read for a user-mode job (#7215). Separate from the
+                                    switch above on purpose.
+    MESH_QUEUE_HELPER_REPORT_JOB_BYTES  optional; replaces the disk guard on one job's
+                                    reported output.
     MESH_QUEUE_REQUEST_LOG          off (default) | refusals | all - whether the store
                                     door prints one line per call (path, allowlisted
                                     method name, status, ms, and whether the proof
@@ -83,6 +96,10 @@ from app.d1_sqlite import SqliteD1
 from background_history import QueueHistoryStore
 from pc_output_store import PcOutputStore, PC_OUTPUT_METHODS
 from pc_shell_input_store import PcShellInputStore, SHELL_INPUT_METHODS
+from pc_helper_report_store import PcHelperReportStore, HELPER_REPORT_METHODS
+from helper_inbox_routes import (
+    HELPER_INBOX_OUTPUT_PATH, HELPER_INBOX_PATH, helper_inbox, helper_inbox_output,
+)
 from desktop_text_store import DesktopTextStore
 from app.mesh_device_presence_store import D1MeshDevicePresenceStore
 from app.mesh_device_drive_store import D1MeshDeviceDriveStore
@@ -96,6 +113,7 @@ from app.mesh_device_helper_ready_routes import (
 from app.oracle_mesh_lease_renew_routes import (
     ORACLE_MESH_READ_RENEW_PATH, oracle_mesh_read_renew,
 )
+from app.oracle_mesh_helper_report import public_report_url
 from app.oracle_mesh_read_return_routes import (
     ORACLE_MESH_READ_BUSY_PATH, ORACLE_MESH_READ_CANCEL_PATH,
     ORACLE_MESH_READ_LANE_STATUS_PATH, ORACLE_MESH_READ_POLL_PATH,
@@ -106,10 +124,11 @@ from app.oracle_mesh_read_return_routes import (
 from pc_account_data_cleanup import QueuePcAccountDataStore
 
 from internal_store import (
-    DESKTOP_TEXT_METHODS, DISPATCH_METHODS, DRIVE_METHODS, INTERNAL_STORE_PATH,
+    CONTEXT_MARK_METHODS, DESKTOP_TEXT_METHODS, DISPATCH_METHODS, DRIVE_METHODS, INTERNAL_STORE_PATH,
     PAIRING_METHODS, PRESENCE_METHODS,
     make_internal_handler,
 )
+from connector_context_marks import ConnectorContextMarks
 from schema import open_queue
 
 DEFAULT_DB_PATH = "/opt/padiem/mesh-queue/queue.sqlite3"
@@ -166,12 +185,16 @@ def store_resolvers():
         table[name] = by_holder("pc_device_pairing_store")
     for name in PRESENCE_METHODS:
         table[name] = by_holder("mesh_device_presence_store")
+    for name in CONTEXT_MARK_METHODS:
+        table[name] = by_holder("connector_context_marks")
     for name in DRIVE_METHODS:
         table[name] = by_holder("mesh_device_drive_store")
     for name in PC_OUTPUT_METHODS:
         table[name] = by_holder("pc_output_store")
     for name in SHELL_INPUT_METHODS:
         table[name] = by_holder("pc_shell_input_store")
+    for name in HELPER_REPORT_METHODS:
+        table[name] = by_holder("pc_helper_report_store")
     for name in DESKTOP_TEXT_METHODS:
         table[name] = by_holder("desktop_text_store")
     return table
@@ -199,13 +222,22 @@ def create_app(*, db_path: str | None = None, channel_secret: str,
                connection: Any = None, legacy_map_lane: bool = True,
                request_log: str = "off", output_directory: str | None = None,
                background_jobs_directory: str | None = None,
-               mcp_pc_session_enabled: bool = False) -> Starlette:
+               mcp_pc_session_enabled: bool = False,
+               public_base_url: str | None = None, helper_report: bool = False,
+               cancel_poll: bool = False,
+               helper_report_job_bytes: int | None = None) -> Starlette:
     """Assemble the queue app on the real route functions, with the store on SQLite."""
 
     if not isinstance(channel_secret, str) or not 16 <= len(channel_secret) <= 256:
         raise ValueError("the deployment channel secret is required")
     if type(mcp_pc_session_enabled) is not bool:
         raise ValueError("PADIEM_MCP_PC_SESSION_ENABLED must be true or false")
+    if type(helper_report) is not bool or type(cancel_poll) is not bool:
+        raise ValueError("the helper report and cancel poll switches must be true or false")
+    door_base = public_base_url.rstrip("/") if isinstance(public_base_url, str) else ""
+    if (helper_report or cancel_poll) and public_report_url(door_base) is None:
+        # A PC would be handed an address: refuse to start on one that is not ours to name.
+        raise ValueError("MESH_QUEUE_PUBLIC_BASE_URL must be a bare https origin")
     if legacy_map_lane:
         try:
             mapping = json.loads(ownership_map)
@@ -272,9 +304,19 @@ def create_app(*, db_path: str | None = None, channel_secret: str,
     ])
     # The shared poll route uses the same default-off switch as the Chat host.
     # The queue has no Chat Settings object and must opt in independently.
-    app.state.settings = SimpleNamespace(mcp_pc_session_enabled=mcp_pc_session_enabled)
+    app.state.settings = SimpleNamespace(
+        mcp_pc_session_enabled=mcp_pc_session_enabled,
+        # #9124: one address, two switches. "" is "off" to the shared poll, so neither
+        # switch turns the other on, and neither touches the large-command callback.
+        cancel_poll_base_url=door_base if cancel_poll else "",
+        helper_report_base_url=door_base if helper_report else "",
+    )
     app.state.history_store = QueueHistoryStore(database, run_ownership=_forwarded_run_ownership)
     app.state.mesh_device_presence_store = D1MeshDevicePresenceStore(database)
+    # #261201: the presence beat marks owners here; the Chat host takes them. This
+    # process holds no identity authority and no identity secret.
+    app.state.connector_context_marks = ConnectorContextMarks()
+    app.state.connector_context_proc = "queue"
     app.state.mesh_device_drive_store = D1MeshDeviceDriveStore(database)
     app.state.queue_database = database
     output_root = output_directory or os.environ.get("PADIEM_OUTPUT_STORE_DIR") or str(
@@ -282,6 +324,16 @@ def create_app(*, db_path: str | None = None, channel_secret: str,
     app.state.pc_output_store = PcOutputStore(output_root, history_store=app.state.history_store)
     app.state.pc_shell_input_store = PcShellInputStore(pathlib.Path(output_root) / "shell-inputs", db=database)
     app.state.history_store.shell_inputs = app.state.pc_shell_input_store
+    app.state.pc_helper_report_store = PcHelperReportStore(
+        pathlib.Path(output_root) / "helper-reports", db=database, enabled=helper_report,
+        job_bytes=helper_report_job_bytes)
+    app.state.history_store.helper_reports = app.state.pc_helper_report_store
+    if helper_report:
+        # The executor's two reads of that inbox. Unmounted while the lane is off.
+        app.routes.extend([
+            Route(HELPER_INBOX_PATH, helper_inbox, methods=["POST"]),
+            Route(HELPER_INBOX_OUTPUT_PATH, helper_inbox_output, methods=["POST"]),
+        ])
     if background_jobs_directory is None:
         work_dir = os.environ.get("ORACLE_MESH_WORK_DIR", "").strip()
         if work_dir:
@@ -289,6 +341,7 @@ def create_app(*, db_path: str | None = None, channel_secret: str,
     app.state.pc_device_pairing_store = QueuePcAccountDataStore(
         database, background_jobs_directory=background_jobs_directory,
         pc_output_store=app.state.pc_output_store,
+        helper_report_store=app.state.pc_helper_report_store,
     )
     # #6460 step 2: typed text lives only here, until the executor takes it
     # once; it is never written to the queue database.
@@ -404,6 +457,16 @@ def app_from_environment() -> Starlette:
     session_flag = os.environ.get("PADIEM_MCP_PC_SESSION_ENABLED", "").strip().lower()
     if session_flag not in {"", "0", "false", "1", "true"}:
         raise ValueError("PADIEM_MCP_PC_SESSION_ENABLED must be true or false")
+
+    def switch(name: str) -> bool:
+        value = os.environ.get(name, "").strip().lower()
+        if value not in {"", "off", "on"}:
+            raise ValueError(name + " must be on or off")
+        return value == "on"
+
+    job_guard = os.environ.get("MESH_QUEUE_HELPER_REPORT_JOB_BYTES", "").strip()
+    if job_guard and not job_guard.isdecimal():
+        raise ValueError("MESH_QUEUE_HELPER_REPORT_JOB_BYTES must be a byte count")
     service_secret_file = os.environ.get("MESH_QUEUE_SERVICE_SECRET_FILE", "").strip()
     watch_secret_file = os.environ.get("MESH_QUEUE_WATCH_READ_SECRET_FILE", "").strip()
     legacy_map_lane = (os.environ.get("MESH_QUEUE_LEGACY_MAP_LANE", "").strip().lower()
@@ -426,6 +489,10 @@ def app_from_environment() -> Starlette:
                       if watch_secret_file else None),
         request_log=os.environ.get("MESH_QUEUE_REQUEST_LOG", "off"),
         mcp_pc_session_enabled=session_flag in {"1", "true"},
+        public_base_url=os.environ.get("MESH_QUEUE_PUBLIC_BASE_URL", "").strip() or None,
+        helper_report=switch("MESH_QUEUE_HELPER_REPORT"),
+        cancel_poll=switch("MESH_QUEUE_CANCEL_POLL"),
+        helper_report_job_bytes=int(job_guard) if job_guard else None,
     )
     start_liveness_watchdog(app.state.queue_database)
     return app

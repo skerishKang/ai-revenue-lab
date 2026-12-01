@@ -216,9 +216,10 @@ def _static_tool_definitions(*, shell_user_mode_enabled: bool = False,
                   "offset과 length를 주면 그 파일의 그 바이트 구간만 읽고 전체 크기와 다음 offset을 함께 돌려줍니다"
                   "(한 번에 1,000,000바이트까지). start_line(1부터)과 line_count(최대 1000)로 "
                   "텍스트 줄도 읽습니다(응답 최대 256KiB). "
-                  "PDF는 page(1부터)와 page_count(최대 10), XLSX는 sheet와 range(A1:D30, 2,000셀)를 지정해 "
-                  "쪽·셀을 읽습니다(응답 최대 256KiB). 서로 다른 범위는 함께 쓸 수 없습니다. "
-                  "문서 선택은 앞부분 16MiB만 자르지 않고, 전체 확인이 안 되면 제한 초과로 거절합니다. "
+                  "PDF는 page(1부터)와 page_count, XLSX는 sheet와 range(A1:D30)로 쪽·셀을 읽습니다. "
+                  "회원은 선택당 10쪽·2,000셀, 관리자는 제한 없이 응답마다 나눠 next_cursor로 이어 읽습니다"
+                  "(응답 최대 256KiB). 서로 다른 범위는 함께 쓸 수 없습니다. "
+                  "회원 문서는 정해진 원본 크기를 넘으면 제한 초과로 거절하고, 관리자는 원본 전체를 이어 읽습니다. "
                   "범위를 주지 않으면 파일 전체를 읽습니다. "
                   "먼저 path 없이 pc_list로 등록 폴더와 표시 이름을 확인하세요.",
                   {"path": _PATH,
@@ -232,12 +233,14 @@ def _static_tool_definitions(*, shell_user_mode_enabled: bool = False,
                                   "description": "읽을 최대 줄 수(1~1000). 바이트 범위와 함께 쓸 수 없습니다."},
                    "page": {"type": "integer", "minimum": 1,
                             "description": "PDF 원래 페이지 번호(1부터). page_count와 함께 줍니다."},
-                   "page_count": {"type": "integer", "minimum": 1, "maximum": 10,
-                                  "description": "PDF 최대 10쪽. 바이트·줄 범위와 혼합 불가."},
+                   "page_count": {"type": "integer", "minimum": 1,
+                                  **({"maximum": file_limits.read_pdf_max_pages}
+                                     if file_limits.read_pdf_max_pages is not None else {}),
+                                  "description": "PDF 회원 선택당 10쪽, 관리자는 다음 페이지 커서로 이어 읽습니다."},
                    "sheet": {"type": "string", "minLength": 1, "maxLength": 128,  # tier-limit-keep: 1 validate XLSX sheet selector input
                              "description": "XLSX 시트 이름(정확하게 일치)."},
                    "range": {"type": "string", "minLength": 5, "maxLength": 32,
-                             "description": "XLSX 직사각형 A1:D30, 최대 2,000셀."},
+                             "description": "XLSX 직사각형 A1:D30, 회원은 요청당 2,000셀, 관리자는 이어 읽기."},
                    "job_id": _JOB_ID, "device": _DEVICE}, required=[]),
         _tool("pc_shell", "PC 명령 실행",
                   "연결 PC에 명령을 접수하면 작업 ID를 곧바로 돌려줍니다. 응답 시점에 바로 확인되는 결과는 함께 돌려줍니다. 진행 중인 명령은 pc_shell_read로 확인하세요.",
@@ -359,6 +362,12 @@ def validate_tool_arguments(name, arguments, *, user_mode_enabled: bool | None =
     properties = tool["inputSchema"]["properties"]
     if name == "pc_list":
         properties = {**properties, **_list_properties(file_limits)}
+    elif name == "pc_read" and file_limits.read_pdf_max_pages is None:
+        # The public member schema advertises its original maximum; the
+        # verified admin validator receives a schema without that total cap.
+        page_schema = dict(properties["page_count"])
+        page_schema.pop("maximum", None)
+        properties = {**properties, "page_count": page_schema}
     if (not set(tool["inputSchema"]["required"]) <= set(arguments)
             or not set(arguments) <= set(properties)):
         return False
@@ -417,6 +426,16 @@ def validate_tool_arguments(name, arguments, *, user_mode_enabled: bool | None =
             valid = False
         if not valid:
             break
+    if valid and name == "pc_read":
+        from padiem_ai_core.pc_document_selectors import valid_pdf_selection, valid_xlsx_selection
+        if "page" in arguments and not valid_pdf_selection(
+                arguments["page"], arguments["page_count"],
+                max_page_count=file_limits.read_pdf_max_pages):
+            return False
+        if "sheet" in arguments and not valid_xlsx_selection(
+                arguments["sheet"], arguments["range"],
+                max_cells=file_limits.read_xlsx_max_cells):
+            return False
     if valid and name.startswith("pc_browser_"):
         try:
             from .claw_pc_browser_command import browser_arguments

@@ -454,6 +454,40 @@ def _compose_local_service_bindings(
     )
 
 
+def _install_pc_helper_release_pins(app: Any) -> None:
+    """Set the helper release and paired pins without enlarging the host assembly function."""
+    app.state.pc_pairing_user_helper_url = (
+        os.getenv("PC_USER_HELPER_INSTALL_URL") or ""
+    ).strip()
+    app.state.pc_pairing_user_helper_sha256 = (
+        os.getenv("PC_USER_HELPER_SHA256") or ""
+    ).strip()
+    app.state.pc_pairing_user_parser_sha256 = (
+        os.getenv("PC_USER_HELPER_PARSER_SHA256") or ""
+    ).strip()
+    app.state.pc_pairing_user_manifest_sha256 = (
+        os.getenv("PC_USER_HELPER_MANIFEST_SHA256") or ""
+    ).strip()
+
+
+def _install_context_mark_drain(app, queue_client) -> None:
+    """#261201: the queue marks owners whose connector context is due. This host takes the
+    marks through the same queue client and ensures them with its own authority."""
+    from .pairing_owner_connector_context import run_context_mark_drain
+
+    async def _start_context_mark_drain(app=app, queue=queue_client):
+        app.state.context_mark_task = asyncio.get_running_loop().create_task(
+            run_context_mark_drain(app, queue))
+
+    async def _stop_context_mark_drain(app=app):
+        task = getattr(app.state, "context_mark_task", None)
+        if task is not None:
+            task.cancel()
+
+    lifespan_hooks(app).on_startup.append(_start_context_mark_drain)
+    lifespan_hooks(app).on_shutdown.append(_stop_context_mark_drain)
+
+
 def _install_local_host_state(
     app: Any,
     build_oracle_mesh_return_source_from_env: Any,
@@ -695,12 +729,7 @@ def _install_local_host_state(
     app.state.account_ref_resolver = app.state.pc_device_pairing_store
     app.state.claw_pc_device_selection_store = D1PcDeviceSelectionStore(db)
     app.state.pc_pairing_install_url = (os.getenv("PC_AGENT_INSTALL_URL") or "").strip()
-    app.state.pc_pairing_user_helper_url = (
-        os.getenv("PC_USER_HELPER_INSTALL_URL") or ""
-    ).strip()
-    app.state.pc_pairing_user_helper_sha256 = (
-        os.getenv("PC_USER_HELPER_SHA256") or ""
-    ).strip()
+    _install_pc_helper_release_pins(app)
     # #7108: while chat.padiem.net is served by padiem-chat-front, this COM2
     # host is the operating pairing authority; these values feed the handoff
     # and one-click install responses. The Worker reads the same names only
@@ -718,6 +747,7 @@ def _install_local_host_state(
     if queue_client is not None:
         # #6617: the queue client is pooled for the life of the host.
         lifespan_hooks(app).on_shutdown.append(queue_client.aclose)
+        _install_context_mark_drain(app, queue_client)
         # The same three replacements worker.py performs when its env selects
         # the queue. Production still defaults to D1; only a deployment that
         # explicitly sets PC_QUEUE_BACKEND=com2 takes this path.
@@ -733,6 +763,7 @@ def _install_local_host_state(
     if host_flag and queue_client is not None and auto_update_enabled(os.environ):
         from .pc_helper_maintenance_host import install_maintenance_timer
         from .local_bootstrap import pc_maintenance_lock
+        # With MESH_QUEUE_PC_PROBE off the installer logs one line and installs nothing.
         install_maintenance_timer(app, env=os.environ, db=db,
                                   process_lock=pc_maintenance_lock(connection))
     # The same server-owned v2 loopback authority as the connector gateway.

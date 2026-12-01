@@ -13,12 +13,22 @@ from app.claw_pc_search_pager import (
     pc_search_page_command, pc_search_cancel_command,
     MAX_PAGE, MAX_RESULTS, RETENTION_SECONDS,
 )
+from _support.pc_paired_parser_fixture import make_bundle, rewrite_test_script
 
 PS = shutil.which("powershell.exe")
 pytestmark = pytest.mark.skipif(sys.platform != "win32" or not PS, reason="Windows PowerShell")
 
 
+@pytest.fixture(scope="module", autouse=True)
+def _paired_bundle(tmp_path_factory):
+    global BUNDLE
+    BUNDLE = make_bundle(tmp_path_factory.mktemp("paired_parser_pager")) if PS else None
+    yield
+
+
 def _run(tmp_path: Path, script: str) -> dict:
+    if "Invoke-PadiemDocumentParser" in script:
+        script = rewrite_test_script(script, BUNDLE)
     target = tmp_path / "pager-test.ps1"
     target.write_text(script, encoding="utf-8-sig")
     result = subprocess.run(
@@ -31,13 +41,13 @@ def _run(tmp_path: Path, script: str) -> dict:
 
 def _page(root, state, *, cursor=None, owner="owner", device="device", query="NEEDLE",
           mode="content", page_size=10, page_scan_cap=25,
-          page_time_ms=60000, session_time_ms=600000):
+          page_time_ms=60000, session_time_ms=600000, parser_ready=True):
     return pc_search_page_command(
         root=str(root), query=query, mode=mode, owner_id=owner,
         device_id=device, cursor=cursor,
         page_size=page_size, page_scan_cap=page_scan_cap, total_scan_cap=50000,
         page_time_ms=page_time_ms, session_time_ms=session_time_ms,
-        test_state_root=str(state), test_only=True,
+        test_state_root=str(state), test_only=True, parser_ready=parser_ready,
     )
 
 
@@ -306,6 +316,56 @@ def test_office_file_content_is_deferred_not_falsely_complete(tmp_path):
     assert answer["has_more"] is True
     assert answer["next_cursor"] is None
 
+
+def test_office_file_content_uses_the_paired_parser_and_reaches_eof(tmp_path):
+    from zipfile import ZipFile
+
+    root, state = tmp_path / "root", tmp_path / "state"
+    root.mkdir(); state.mkdir()
+    with ZipFile(root / "document.docx", "w") as archive:
+        archive.writestr("word/document.xml", (
+            '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+            '<w:body><w:p><w:r><w:t>paired NEEDLE body</w:t></w:r></w:p></w:body></w:document>'
+        ))
+    answer = _run(tmp_path, _page(root, state, query="NEEDLE", page_scan_cap=100))
+    assert answer["ok"] is True and answer["status"] == "completed", answer
+    assert answer["next_cursor"] is None and answer["has_more"] is False
+    assert answer["office"] == "parser" and answer["deferred_files"] == 0
+    assert answer["count"] == 1
+    assert answer["entries"][0]["content_state"] == "matched"
+    assert "paired NEEDLE body" in answer["entries"][0]["snippet"]
+
+
+def test_unpaired_pc_search_preserves_text_and_marks_documents_unavailable(tmp_path):
+    root, state = tmp_path / "root", tmp_path / "state"
+    root.mkdir(); state.mkdir()
+    (root / "notes.txt").write_text("NEEDLE in text", encoding="utf-8")
+    (root / "NEEDLE.pdf").write_bytes(b"%PDF-1.4 test-only")
+    answer = _run(tmp_path, _page(root, state, query="NEEDLE", page_scan_cap=100,
+                                  parser_ready=False))
+    assert answer["ok"] is True, answer
+    assert answer["status"] == "truncated"
+    assert answer["truncation_reason"] == "content_deferred"
+    assert answer["office"] == "unavailable"
+    assert answer["parser_error"] == "parser_not_installed"
+    assert answer["deferred_files"] == 1
+    assert {row["path"]: row["content_state"] for row in answer["entries"]} == {
+        "notes.txt": "matched", "NEEDLE.pdf": "deferred",
+    }
+
+
+def test_office_search_fails_closed_when_the_paired_parser_is_missing(tmp_path):
+    root, state = tmp_path / "root", tmp_path / "state"
+    root.mkdir(); state.mkdir()
+    (root / "document.pdf").write_bytes(b"%PDF-1.4 test-only")
+    parser = BUNDLE / "padiem-document-parser.exe"
+    parked = BUNDLE / "parser-pager-test.parked"
+    parser.rename(parked)
+    try:
+        answer = _run(tmp_path, _page(root, state, query="NEEDLE", page_scan_cap=100))
+        assert answer == {"ok": False, "error": "parser_unavailable"}, answer
+    finally:
+        parked.rename(parser)
 
 def test_name_mode_never_exposes_hidden_system_or_junction(tmp_path):
     root, state = tmp_path / "root", tmp_path / "state"

@@ -30,12 +30,14 @@ from .history import (
     MAX_RUN_RESULT_SUMMARY_CHARS,
     validate_conversation_id,
 )
+from padiem_ai_core.tier_limits import MEMBER_LIMITS
 
 #: Only these canonical broker states carry a terminal fact worth returning.
 PROJECTABLE_STATES = frozenset({"acknowledged", "expired"})
 _ACKNOWLEDGED = "acknowledged"
 _EXPIRED = "expired"
-_MAX_CONTENT_CHARS = 1_000
+# #9098: the projection content bound is the verified grade's
+# `local_task_result_chars` (member 1,000 / verified admin None).
 # #4379: the local file result is no longer capped at 768 bytes. The result
 # keeps its sha256 integrity proof and its control-character rule.
 _SAFE_REF = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:@+-]{0,255}$")
@@ -294,7 +296,7 @@ class LocalTaskResultDecision:
         }
 
 
-def decide_local_task_result(*, origin: LocalTaskOrigin, observation: LocalRunnerTerminalObservation, verified_text: str | None = None) -> LocalTaskResultDecision:
+def decide_local_task_result(*, origin: LocalTaskOrigin, observation: LocalRunnerTerminalObservation, verified_text: str | None = None, content_char_limit: int | None = MEMBER_LIMITS.local_task_result_chars) -> LocalTaskResultDecision:
     """Pure: what one terminal observation means for one origin conversation.
 
     Correlation is checked before anything is rendered, so a command that belongs
@@ -395,7 +397,7 @@ def decide_local_task_result(*, origin: LocalTaskOrigin, observation: LocalRunne
         )
         summary = "expired/no-result"
         status = "expired"
-    if len(content) > _MAX_CONTENT_CHARS:
+    if content_char_limit is not None and len(content) > content_char_limit:
         raise LocalTaskResultError("local_task_result_not_bounded", "projected content exceeds its bound")
     if len(summary) > MAX_RUN_RESULT_SUMMARY_CHARS:
         raise LocalTaskResultError("local_task_result_not_bounded", "projected summary exceeds its bound")
@@ -492,9 +494,16 @@ async def project_local_runner_terminal_result(
             request_fingerprint=bound["request_fingerprint"],
         ),
     )
+    # #9098: the projection bound is the verified grade's local_task_result_chars.
+    limit_getter = getattr(history, "local_task_result_char_limit", None)
+    content_char_limit: int | None = MEMBER_LIMITS.local_task_result_chars
+    if callable(limit_getter):
+        content_char_limit = await limit_getter(user_id)
     # Check the broker terminal against the durable command correlation BEFORE
     # requesting any content from the private Broker result port.
-    decision = decide_local_task_result(origin=origin, observation=observation)
+    decision = decide_local_task_result(
+        origin=origin, observation=observation, content_char_limit=content_char_limit,
+    )
     verified_text = None
     if (observation.state == _ACKNOWLEDGED and observation.termination == "exited"
         and observation.exit_code == 0):
@@ -520,6 +529,7 @@ async def project_local_runner_terminal_result(
     if verified_text is not None:
         decision = decide_local_task_result(
             origin=origin, observation=observation, verified_text=verified_text,
+            content_char_limit=content_char_limit,
         )
     appended = await history.append_local_task_result(
         user_id=user_id,

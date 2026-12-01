@@ -207,6 +207,18 @@ class TheCauseIsNamed(unittest.TestCase):
 
 
 class TheReaperRidesAnExpiredWait(unittest.TestCase):
+    def test_a_short_status_timeout_skips_followup_console_reaping(self):
+        harness = _Harness()
+        started = time.monotonic()
+        outcome, phases = harness.run(dispatch_id=None, reap_idle_on_timeout=False)
+        self.assertLess(time.monotonic() - started, _TIMEOUT_SLICE + 1.0)
+        self.assertEqual(outcome.termination, "timed_out")
+        self.assertEqual(len(harness.runs), 1)
+        self.assertTrue(harness.runs[0]["child"].killed)
+        self.assertIn("timeout", phases)
+        self.assertNotIn("idle_reap", phases)
+        self.assertEqual(harness.sweeps, [])
+
     def test_a_timed_out_wait_runs_the_idle_console_scope_once(self):
         harness = _Harness(sweep_answers=[
             _frame(running=False,

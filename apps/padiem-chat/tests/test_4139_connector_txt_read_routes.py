@@ -281,3 +281,35 @@ def test_native_owner_scope_refusal_without_code_projects_no_code(monkeypatch):
         "code": None,
     }]
     assert "raw backend text" not in json.dumps(emitted)
+
+
+class _EmptyDirectoryBroker(FakeBrokerSource):
+    """The Broker lists no device for this account."""
+
+    async def owner_device_directory(self, *, account_ref, workspace_ref):
+        self.calls.append(("directory", account_ref, workspace_ref))
+        return {"available": False, "devices": []}
+
+
+class _ScopeIdentity:
+    """Owner scope answers, as it does for an account whose connector context row exists."""
+
+    async def resolve_connector_owner_scope(self, *, session_id):
+        del session_id
+        return {"account_ref": "account-canonical-1", "workspace_ref": "connector-ws-1",
+                "owner_subject_id": "subject.canonical.owner.1"}
+
+
+def test_an_account_with_a_context_row_reaches_the_directory_and_gets_no_usable_device(monkeypatch):
+    """Accepted change (#261201): a context row lets the owner scope answer, so the request
+    reaches the Broker directory. Such an account has no connector device yet, so the answer
+    is 'no usable device' (409) where it used to be 'directory unavailable' (503).
+    """
+    setup_auth(monkeypatch)
+    broker = _EmptyDirectoryBroker()
+    device, denial = asyncio.run(routes.choose_verified_txt_device(
+        Request(body(), state(broker=broker, identity=_ScopeIdentity()))))
+    assert device is None
+    assert denial.status_code == 409
+    assert json.loads(denial.body)["error"]["code"] == "txt_read_no_usable_device"
+    assert broker.calls == [("directory", "account-canonical-1", "connector-ws-1")]

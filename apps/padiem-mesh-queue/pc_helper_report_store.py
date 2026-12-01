@@ -1,0 +1,293 @@
+"""The inbox one PC job reports into, beside the dispatch rows it belongs to (#9124).
+
+The Chat host verifies a report's signature and forwards it here; this store decides
+what the report means. One row per job holds the next sequence it expects, how many
+bytes of each output stream it holds, and the end once it has arrived whole. The bytes
+themselves are two plain files per job, written in arrival order, so the executor can
+read any range of them without a console exchange.
+
+Rules a helper can rely on:
+- only the next sequence is taken; an earlier one is answered as already received, a
+  later one is refused with the sequence to resume from;
+- the end is taken only when both streams match the lengths and digests it names, so
+  an inbox never shows a result that is not whole;
+- `released` is said only once Chat has recorded this job's result (or the job no
+  longer exists). A job that merely timed out or was stopped is not released, because
+  its result can still be recorded late;
+- a job's reported output has a disk guard. Past it the piece is refused and the job
+  is read over the console, as every job is today. Nothing is cut.
+"""
+from __future__ import annotations
+
+import asyncio
+import base64
+import contextlib
+from datetime import datetime, timedelta, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import time
+
+from app.history_text import _iso
+from app.oracle_mesh_helper_report import FINAL_STATUSES, OUTPUT_KINDS, PIECE_BYTES, REPORT_KINDS
+
+HELPER_REPORT_METHODS = frozenset({"accept_helper_report"})
+JOB_BYTES = 64 * 1024 * 1024  # tier-limit-keep: 4 disk guard on one job's reported output; past it the console carries the job as before
+_QUIET_SECONDS = 24 * 3600  # tier-limit-keep: 4 an inbox nobody wrote to for a day is taken off the disk
+_BLOCK = 1 << 20
+_DISPATCH = re.compile(r"dsp_[0-9a-f]{32}")
+_DIGEST = re.compile(r"[0-9a-f]{64}")
+_FILE = re.compile(r"(dsp_[0-9a-f]{32})\.(?:stdout|stderr)")
+#: "Chat has recorded this job's result": the receipt the result route closes last.
+_RECORDED = (
+    "EXISTS (SELECT 1 FROM oracle_mesh_result_attempts AS attempt "
+    "WHERE attempt.dispatch_id=%s AND attempt.receipt_kind='result' "
+    "AND attempt.finished_at IS NOT NULL)"
+)
+_COLUMNS = ("next_seq", "stdout_bytes", "stderr_bytes", "last_kind", "last_sha256",
+            "final_json", "refused", "first_at", "last_at")
+
+
+def _piece(dispatch_id, seq, body_sha256, kind, data, final) -> bytes:
+    """The bytes one report adds, after the shape the door promised is checked again."""
+    if (not isinstance(dispatch_id, str) or not _DISPATCH.fullmatch(dispatch_id)
+            or type(seq) is not int or seq < 1
+            or not isinstance(body_sha256, str) or not _DIGEST.fullmatch(body_sha256)
+            or kind not in REPORT_KINDS):
+        raise ValueError("invalid helper report")
+    if kind in OUTPUT_KINDS:
+        if final is not None or not isinstance(data, str):
+            raise ValueError("invalid helper report")
+        piece = base64.b64decode(data, validate=True)
+        if not piece or len(piece) > PIECE_BYTES:
+            raise ValueError("invalid helper report")
+        return piece
+    if data is not None or (final is not None) != (kind == "final"):
+        raise ValueError("invalid helper report")
+    if kind == "final" and (
+            not isinstance(final, dict) or final.get("status") not in FINAL_STATUSES or any(
+                type(final.get(stream + "_bytes")) is not int or final[stream + "_bytes"] < 0
+                or not isinstance(final.get(stream + "_sha256"), str)
+                or not _DIGEST.fullmatch(final[stream + "_sha256"]) for stream in OUTPUT_KINDS)):
+        raise ValueError("invalid helper report")
+    return b""
+
+
+class PcHelperReportStore:
+    def __init__(self, directory, *, db, enabled=False, job_bytes=None, now=None):
+        if job_bytes is not None and (type(job_bytes) is not int or job_bytes < 1):
+            raise ValueError("the helper report job guard must be a positive byte count")
+        self.directory = Path(directory)
+        self.db = db
+        self.enabled = enabled is True
+        self.job_bytes = JOB_BYTES if job_bytes is None else job_bytes
+        self._now = now or (lambda: datetime.now(timezone.utc))
+        self._turns = {}
+        self._next_prune = 0.0
+
+    def _path(self, dispatch_id, stream):
+        return self.directory / ("%s.%s" % (dispatch_id, stream))
+
+    @contextlib.asynccontextmanager
+    async def _turn(self, dispatch_id):
+        """One writer per job, so a file and its row never disagree."""
+        entry = self._turns.setdefault(dispatch_id, [asyncio.Lock(), 0])
+        entry[1] += 1
+        try:
+            async with entry[0]:
+                yield
+        finally:
+            entry[1] -= 1
+            if not entry[1]:
+                self._turns.pop(dispatch_id, None)
+
+    def _put(self, path, offset, piece):
+        # Written at the row's own offset: bytes left by an attempt that never reached
+        # its row are overwritten, so sending a sequence again cannot double them.
+        self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with open(path, "ab"):
+            pass
+        with open(path, "r+b") as stream:
+            if os.fstat(stream.fileno()).st_size < offset:
+                raise OSError("helper report output is shorter than its row")
+            stream.truncate(offset)
+            stream.seek(offset)
+            stream.write(piece)
+
+    def _read(self, path, offset, count):
+        try:
+            with open(path, "rb") as stream:
+                stream.seek(offset)
+                data = stream.read(count)
+        except FileNotFoundError:
+            data = b""
+        return data if len(data) == count else None
+
+    def _digest(self, path, size):
+        digest, offset = hashlib.sha256(), 0
+        while offset < size:
+            block = self._read(path, offset, _BLOCK if size - offset > _BLOCK else size - offset)
+            if block is None:
+                return None
+            digest.update(block)
+            offset += len(block)
+        return digest.hexdigest()
+
+    def _whole(self, dispatch_id, sizes, final):
+        return all(
+            final[stream + "_bytes"] == sizes[stream]
+            and self._digest(self._path(dispatch_id, stream), sizes[stream]) == final[stream + "_sha256"]
+            for stream in OUTPUT_KINDS)
+
+    def _unlink(self, dispatch_id):
+        for stream in OUTPUT_KINDS:
+            self._path(dispatch_id, stream).unlink(missing_ok=True)
+
+    def _held(self, before=None):
+        """The jobs with a file here; with `before`, only files untouched since then."""
+        held = set()
+        if self.directory.is_dir():
+            for path in self.directory.iterdir():
+                named = _FILE.fullmatch(path.name)
+                try:
+                    if named and (before is None or path.stat().st_mtime <= before):
+                        held.add(named.group(1))
+                except FileNotFoundError:
+                    continue
+        return held
+
+    async def _row(self, dispatch_id):
+        return await self.db.prepare(
+            "SELECT %s FROM queue_helper_report_inbox WHERE dispatch_id=?" % ", ".join(_COLUMNS)
+        ).bind(dispatch_id).first()
+
+    async def _forget(self, dispatch_id):
+        await self.db.prepare(
+            "DELETE FROM queue_helper_report_inbox WHERE dispatch_id=?").bind(dispatch_id).run()
+        await asyncio.to_thread(self._unlink, dispatch_id)
+
+    async def _save(self, dispatch_id, row, **changed):
+        moment = _iso(self._now())
+        values = {"next_seq": 1, "last_kind": "", "last_sha256": "", "final_json": None,
+                  "refused": None, "first_at": moment,
+                  **{stream + "_bytes": 0 for stream in OUTPUT_KINDS},
+                  **(row or {}), **changed, "last_at": moment}
+        await self.db.prepare(
+            "INSERT OR REPLACE INTO queue_helper_report_inbox (dispatch_id, %s) VALUES (?%s)"
+            % (", ".join(_COLUMNS), ",?" * len(_COLUMNS))
+        ).bind(dispatch_id, *(values[column] for column in _COLUMNS)).run()
+
+    async def accept_helper_report(self, *, dispatch_id, seq, body_sha256, kind,
+                                   data=None, final=None):
+        """Take one verified report; the answer is what the helper needs to send next."""
+        piece = _piece(dispatch_id, seq, body_sha256, kind, data, final)
+        if not self.enabled:
+            return {"outcome": "unknown"}
+        await self.prune()
+        async with self._turn(dispatch_id):
+            return await self._accept(dispatch_id, seq, body_sha256, kind, piece, final)
+
+    async def _accept(self, dispatch_id, seq, body_sha256, kind, piece, final):
+        job = await self.db.prepare(
+            "SELECT kind, COALESCE(user_mode,0) AS user_mode, nonce_sha256, "
+            + _RECORDED % "oracle_mesh_dispatch.dispatch_id"
+            + " AS recorded FROM oracle_mesh_dispatch WHERE dispatch_id=?"
+        ).bind(dispatch_id).first()
+        if job is None or job["recorded"]:
+            # Nobody reads this job again, so the helper may drop its copy too.
+            await self._forget(dispatch_id)
+            return {"outcome": "released"}
+        if job["kind"] != "command" or not job["user_mode"] or not job["nonce_sha256"]:
+            return {"outcome": "unknown"}
+        row = await self._row(dispatch_id)
+        next_seq = row["next_seq"] if row else 1
+        if seq > next_seq:
+            return {"outcome": "out_of_order", "next_seq": next_seq}
+        if seq < next_seq:
+            # Only the newest report's digest is kept, so only that one can be told
+            # apart from a different body sent under the same sequence.
+            changed = seq == next_seq - 1 and row["last_sha256"] != body_sha256
+            return {"outcome": "conflict" if changed else "duplicate", "next_seq": next_seq}
+        if row and row["final_json"]:
+            return {"outcome": "closed", "next_seq": next_seq}
+        sizes = {stream: row[stream + "_bytes"] if row else 0 for stream in OUTPUT_KINDS}
+        refused = None
+        if kind in OUTPUT_KINDS:
+            if sum(sizes.values()) + len(piece) > self.job_bytes:
+                refused = "too_large"
+            else:
+                await asyncio.to_thread(self._put, self._path(dispatch_id, kind), sizes[kind], piece)
+                sizes[kind] += len(piece)
+        elif kind == "final" and not await asyncio.to_thread(self._whole, dispatch_id, sizes, final):
+            refused = "output_mismatch"
+        if refused:
+            # Kept on the row so the executor stops waiting here and asks the console.
+            await self._save(dispatch_id, row, refused=refused)
+            return {"outcome": refused, "next_seq": next_seq}
+        await self._save(
+            dispatch_id, row, next_seq=next_seq + 1, last_kind=kind, last_sha256=body_sha256,
+            stdout_bytes=sizes["stdout"], stderr_bytes=sizes["stderr"],
+            final_json=json.dumps(final, sort_keys=True) if kind == "final" else None)
+        return {"outcome": "accepted", "next_seq": next_seq + 1}
+
+    async def helper_inbox(self, *, dispatch_id):
+        """What has arrived for one job, for the executor that would otherwise ask the PC."""
+        if (not self.enabled or not isinstance(dispatch_id, str)
+                or not _DISPATCH.fullmatch(dispatch_id)):
+            return None
+        row = await self._row(dispatch_id)
+        if row is None:
+            return {"next_seq": 1, "final": None, "refused": None}
+        view = {key: row[key] for key in _COLUMNS if key not in ("last_sha256", "final_json")}
+        view["final"] = json.loads(row["final_json"]) if row["final_json"] else None
+        return view
+
+    async def read_helper_output(self, *, dispatch_id, stream, offset):
+        """Bytes of one reported stream from `offset`: b"" at its end, None when unknown."""
+        if (not self.enabled or stream not in OUTPUT_KINDS or type(offset) is not int
+                or offset < 0 or not isinstance(dispatch_id, str)
+                or not _DISPATCH.fullmatch(dispatch_id)):
+            return None
+        row = await self._row(dispatch_id)
+        if row is None or offset > row[stream + "_bytes"]:
+            return None
+        left = row[stream + "_bytes"] - offset
+        return await asyncio.to_thread(
+            self._read, self._path(dispatch_id, stream), offset, _BLOCK if left > _BLOCK else left)
+
+    async def prune(self, *, force=False):
+        """Drop inboxes whose result is recorded, and ones nobody wrote to for a day."""
+        moment = time.monotonic()
+        if not force and moment < self._next_prune:
+            return
+        self._next_prune = moment + 60
+        cutoff = self._now() - timedelta(seconds=_QUIET_SECONDS)
+        stale = "inbox.last_at<? OR " + _RECORDED % "inbox.dispatch_id"
+        rows = await self.db.prepare(
+            "SELECT inbox.dispatch_id FROM queue_helper_report_inbox AS inbox WHERE " + stale
+        ).bind(_iso(cutoff)).all()
+        # A file whose row never landed is known only by its age.
+        orphans = await asyncio.to_thread(self._held, cutoff.timestamp())
+        for dispatch_id in sorted({row["dispatch_id"] for row in rows} | orphans):
+            async with self._turn(dispatch_id):
+                # Asked again inside the turn: a report may have arrived meanwhile.
+                kept = await self.db.prepare(
+                    "SELECT 1 AS kept FROM queue_helper_report_inbox AS inbox "
+                    "WHERE inbox.dispatch_id=? AND NOT (" + stale + ")"
+                ).bind(dispatch_id, _iso(cutoff)).first()
+                if kept is None:
+                    await self._forget(dispatch_id)
+
+    async def delete_account(self, user_id):
+        """Remove what one account's jobs reported; its dispatch rows are erased after this."""
+        rows = await self.db.prepare("SELECT dispatch_id FROM queue_helper_report_inbox").all()
+        held = await asyncio.to_thread(self._held)
+        for dispatch_id in sorted({row["dispatch_id"] for row in rows} | held):
+            owned = await self.db.prepare(
+                "SELECT 1 AS owned FROM oracle_mesh_dispatch WHERE dispatch_id=? AND user_id=?"
+            ).bind(dispatch_id, user_id).first()
+            if owned is not None:
+                async with self._turn(dispatch_id):
+                    await self._forget(dispatch_id)

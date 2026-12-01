@@ -22,7 +22,7 @@ from .document_selection_child import (
 
 MAGIC = b"PADIEM-PC-DOC/1\n"
 STREAM_MAGIC = b"PADIEM-PC-DOC/2\n"
-STREAM_BLOCK_BYTES = 1024 * 1024
+STREAM_BLOCK_BYTES = 1024 * 1024  # tier-limit-keep: 4 one temporary-file spool chunk, not a whole-source limit
 MAX_EXTRACT_LENGTH = 1_000_000
 MAX_EXTRACT_REPORT_BYTES = 6 * MAX_EXTRACT_LENGTH + 4096
 MAX_HEADER_BYTES = 4096
@@ -82,7 +82,7 @@ def _header(stream) -> tuple[dict | None, str | None]:
     if not isinstance(header, dict):
         return None, "range_invalid"
     mode = header.get("mode")
-    if mode not in ("select", "extract"):
+    if mode not in ("select", "extract", "search"):
         return None, "mode_invalid"
     common = {"mode", "name", "media_type"}
     if magic == STREAM_MAGIC:
@@ -91,10 +91,17 @@ def _header(stream) -> tuple[dict | None, str | None]:
         if type(size) is not int or not 1 <= size <= (1 << 63) - 1:
             return None, "invalid_document"
     extract = common | {"offset", "length"} if magic == STREAM_MAGIC else common
+    search = common | {"query"} if magic == STREAM_MAGIC else set()
     pdf = common | {"page", "page_count"}
     xlsx = common | {"sheet", "range"}
+    if magic == STREAM_MAGIC and mode == "select" and header.get("unbounded") is True:
+        # Only Chat may generate this flag after checking the owner grade.
+        # Legacy/v1 and a missing/false flag still obey member selectors.
+        pdf |= {"unbounded"}
+        xlsx |= {"unbounded"}
     if not ((mode == "extract" and set(header) == extract)
-            or (mode == "select" and set(header) in (pdf, xlsx))):
+            or (mode == "select" and set(header) in (pdf, xlsx))
+            or (mode == "search" and set(header) == search)):
         return None, "range_invalid"
     name, media = header["name"], header["media_type"]
     if (not isinstance(name, str) or not 0 < len(name) <= 255
@@ -111,6 +118,11 @@ def _header(stream) -> tuple[dict | None, str | None]:
         offset, length = header["offset"], header["length"]
         if (type(offset) is not int or not 0 <= offset <= (1 << 40)
                 or type(length) is not int or not 1 <= length <= MAX_EXTRACT_LENGTH):
+            return None, "range_invalid"
+    if mode == "search":
+        query = header["query"]
+        if (not isinstance(query, str) or not query
+                or any(ord(ch) < 32 for ch in query)):
             return None, "range_invalid"
     return header, None
 
@@ -189,6 +201,14 @@ def _office_page(text: str, *, size: int, offset: int, length: int) -> dict:
     }
 
 
+def _search_text(text: str, query: str) -> dict:
+    match = re.search(re.escape(query), text, re.IGNORECASE)
+    if match is None:
+        return {"ok": True, "snippet": None}
+    start = max(0, match.start() - 40)
+    return {"ok": True, "snippet": text[start:start + 200].strip()}  # tier-limit-keep: 3 existing snippet frame
+
+
 def _parse_stream(stream, header: dict) -> dict:
     size = header["size_bytes"]
     with TemporaryFile("w+b") as source:
@@ -203,15 +223,24 @@ def _parse_stream(stream, header: dict) -> dict:
             return refuse("source_changed")
         source.seek(0)
         if header["mode"] == "select":
-            selector = {k: v for k, v in header.items() if k not in ("mode", "size_bytes")}
-            return select_document_stream(selector, source)
+            selector = {k: v for k, v in header.items()
+                        if k not in ("mode", "size_bytes", "unbounded")}
+            return select_document_stream(
+                selector, source, allow_large_selection=header.get("unbounded") is True)
         try:
             document = extract_binary_document(
                 name=header["name"], media_type=header["media_type"],
                 payload=source, ooxml_member_max_bytes=None,
             )
         except DocumentNormalizationError as exc:
-            return {**refuse(exc.code), "size_bytes": size}
+            code = ("extractor_unavailable" if header["mode"] == "search"
+                    and exc.code == "document_dependency_unavailable" else exc.code)
+            result = refuse(code)
+            return result if header["mode"] == "search" else {**result, "size_bytes": size}
+        except (MemoryError, RecursionError):
+            return refuse("source_limit_exceeded")
+        if header["mode"] == "search":
+            return _search_text(document.text, header["query"])
         return _office_page(document.text, size=size, offset=header["offset"], length=header["length"])
 
 

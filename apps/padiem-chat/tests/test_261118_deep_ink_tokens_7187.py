@@ -47,9 +47,6 @@ CHANGED = {
         ("background", "var(--swatch-deep-ink)"): 1,
         ("border-color", "var(--swatch-deep-ink)"): 1,
     },
-    "shared-tooltip.css": {
-        ("color", "var(--text-deep-ink)"): 1,
-    },
 }
 
 LITERAL = "#1a2230"
@@ -82,7 +79,7 @@ def test_the_declarations_consume_the_right_role() -> None:
         assert actual == Counter(expected), sheet
         total += sum(actual.values())
     # 13선언으로 옮겼고(#7187 6차), #7811 C3에서 3선언이 이 시트들을 떠나 10선언이다.
-    assert total == 10
+    assert total == 9  # Tooltip now consumes a component-owned palette token.
 
 
 def test_swapping_the_tokens_back_returns_the_original_literal() -> None:
