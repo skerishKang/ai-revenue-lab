@@ -30,6 +30,7 @@ RETRY_TTL_SECONDS = 600.0  # tier-limit-keep: 2 a refused or in-flight owner wai
 #: so asking again within the hour would only repeat the same refusal.
 DISABLED_TTL_SECONDS = 21600.0  # tier-limit-keep: 2 a closed switch refuses every call until someone turns it on
 _DISABLED_CODE = "connector_context_ensure_rpc_disabled"
+_NOTED_ATTR = "pairing_connector_unavailable_noted"
 _CODE_TOKEN = re.compile(r"[a-z0-9_]{1,64}")
 CALL_TIMEOUT_SECONDS = 10.0  # tier-limit-keep: 3 bounded wait so the presence path never stalls on the authority
 _MAX_TRACKED_OWNERS = 10_000  # tier-limit-keep: 2 caps the in-memory owner table
@@ -49,6 +50,22 @@ def _authority_ensure(app: Any) -> Callable[..., Any] | None:
     authority = getattr(app.state, "control_plane_identity_authority", None)
     ensure = getattr(authority, "ensure_connector_context_for_product_user", None)
     return ensure if callable(ensure) else None
+
+
+def _note_unavailable(app: Any) -> None:
+    """Count every unavailable exit; name the reason once per app, never per beat."""
+    count_outcome(app, "unavailable")
+    try:
+        if getattr(app.state, _NOTED_ATTR, False):
+            return
+        setattr(app.state, _NOTED_ATTR, True)
+    except Exception:
+        return
+    # A fixed token only: no owner, device or authority value is ever logged.
+    reason = ("authority_missing"
+              if getattr(app.state, "control_plane_identity_authority", None) is None
+              else "method_missing")
+    _LOG.warning("pairing_connector_context=unavailable reason=%s", reason)
 
 
 def _claim(app: Any, owner: str, now: float) -> bool:
@@ -94,7 +111,7 @@ async def ensure_pairing_owner_context(app: Any, owner_user_id: Any, *, clock: C
         return "skipped"
     ensure = _authority_ensure(app)
     if ensure is None:
-        count_outcome(app, "unavailable")
+        _note_unavailable(app)
         return "unavailable"
     if not _claim(app, owner_user_id, clock()):
         count_outcome(app, "throttled")
@@ -108,7 +125,7 @@ def schedule_pairing_owner_context(app: Any, owner_user_id: Any, *, clock: Calla
         return False
     ensure = _authority_ensure(app)
     if ensure is None:
-        count_outcome(app, "unavailable")
+        _note_unavailable(app)
         return False
     if not _claim(app, owner_user_id, clock()):
         count_outcome(app, "throttled")
