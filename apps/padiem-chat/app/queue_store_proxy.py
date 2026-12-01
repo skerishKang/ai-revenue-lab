@@ -137,6 +137,13 @@ QUEUE_PAIRING_METHODS = frozenset({
 QUEUE_PRESENCE_METHODS = frozenset({"upsert", "load"})
 #: The owners the queue marked for this host to ensure (#261201).
 QUEUE_CONTEXT_MARK_METHODS = frozenset({"take_connector_context_owners"})
+#: The pairing writes that create, change or remove a connection (#261202). After one of
+#: them the Chat host asks the queue for marks at its old cadence for a bounded while.
+QUEUE_CONNECTION_CHANGE_METHODS = frozenset({
+    "adopt_link", "redeem_code", "resume_link", "pause_link", "revoke_link",
+    "approve_root", "revoke_root", "delete_account_pc_data",
+    "complete_claim_from_observation",
+})
 QUEUE_DRIVE_METHODS = frozenset({
     "upsert_drives", "load_drives",
     # A person asked for a PC's drives; the executor reads the list of asked-for PCs.
@@ -258,6 +265,10 @@ class QueueStoreClient:
         # cron tick runs its own loop, so the client is keyed by loop rather
         # than cached globally. An injected factory keeps its per-call shape.
         self._clients: dict[int, tuple[asyncio.AbstractEventLoop, Any]] = {}
+        # #261202: whether this queue reports waiting marks on its answers, and who to tell.
+        self.context_marks_supported = False
+        self._on_context_pending: Callable[[int], None] | None = None
+        self._on_connection_change: Callable[[], None] | None = None
 
     def _loop_client(self) -> Any:
         """The pooled queue client for the running event loop."""
@@ -277,6 +288,37 @@ class QueueStoreClient:
             )
             self._clients[loop_key] = (loop, client)
         return client
+
+    def set_context_marks_listeners(
+        self, *, on_pending: Callable[[int], None] | None = None,
+        on_change: Callable[[], None] | None = None,
+    ) -> None:
+        """#261202: the host's drain asks to be told when marks wait or a pairing changed."""
+        self._on_context_pending = on_pending
+        self._on_connection_change = on_change
+
+    def note_connection_change(self) -> None:
+        """A pairing write finished through this client; the drain watches for a while."""
+        listener = self._on_connection_change
+        if listener is None:
+            return
+        try:
+            listener()
+        except Exception:  # noqa: BLE001 - telling the drain must never fail the call
+            pass
+
+    def _note_pending_marks(self, body: dict[str, Any]) -> None:
+        """Read the waiting-marks count the queue puts on an answer, when it does."""
+        value = body.get("pending_context_marks")
+        if type(value) is not int or value < 0:
+            return
+        self.context_marks_supported = True
+        listener = self._on_context_pending
+        if value > 0 and listener is not None:
+            try:
+                listener(value)
+            except Exception:  # noqa: BLE001 - telling the drain must never fail the call
+                pass
 
     async def aclose(self) -> None:
         """Close every pooled queue client (host shutdown)."""
@@ -376,6 +418,7 @@ class QueueStoreClient:
             record("error", "invalid_envelope")
             raise QueueUnavailable("the queue answer was not usable")
         stage = "complete"
+        self._note_pending_marks(body)
         result = body["result"]
         if isinstance(result, dict):
             trace_dispatch = dispatch_id(result.get("dispatch_id")) or trace_dispatch
@@ -425,6 +468,13 @@ class QueueBackedPairingStore:
             raise AttributeError(name)
         if name not in QUEUE_PAIRING_METHODS:
             raise AttributeError(name)
+        if name in QUEUE_CONNECTION_CHANGE_METHODS:
+            async def changed(**arguments: Any) -> Any:
+                result = await self._client.call(name, **arguments)
+                self._client.note_connection_change()
+                return result
+
+            return changed
         return lambda **arguments: self._client.call(name, **arguments)
 
 

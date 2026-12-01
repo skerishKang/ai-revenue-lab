@@ -37,6 +37,10 @@ class ConnectorContextMarks:
         self._pending[owner] = None
         return True
 
+    def pending_count(self) -> int:
+        """How many owners wait to be taken; the store door reports it on its answers (#261202)."""
+        return len(self._pending)
+
     def take_connector_context_owners(self, *, limit: int = 50) -> list[str]:  # tier-limit-keep: 3 default take size, same bound as the receiving side
         if type(limit) is not int or not 1 <= limit <= TAKE_LIMIT_MAX:
             raise ValueError("take limit out of range")
