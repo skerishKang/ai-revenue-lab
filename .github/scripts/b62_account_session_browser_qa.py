@@ -186,6 +186,12 @@ async def _install_fixtures(page: Page, state: dict[str, Any]) -> None:
     await page.route("**/api/auth/logout", logout)
     await page.route("**/api/projects", empty_projects)
     await page.route("**/api/conversations", empty_conversations)
+    await page.route("**/api/conversations?*", empty_conversations)
+    # The recent list starts folded and is read when it opens; this check expects the
+    # signed-in history read, so start with the list opened.
+    await page.add_init_script(
+        "try { window.localStorage.setItem('padiem.chat.sidebar.historyExpanded', '1'); } catch (e) {}"
+    )
     await page.route("**/api/claw/runs**", no_runs)
     await page.route("**/auth/google/start", google_start)
 
