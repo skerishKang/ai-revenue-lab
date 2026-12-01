@@ -39,6 +39,7 @@
       void (window.PadiemConnectorDependents?.descriptionFor?.(card)||Promise.resolve(null))
         .then((line)=>{
           if(!line||!confirmed)return;
+          window.PadiemConnectorDependents?.styleNotice?.(feedback);
           copy(feedback,line+" "+(en()
             ?"Removing authorization requires signing in again. Click again to confirm."
             :"연결 정보를 삭제하면 다음 사용 시 Google 로그인이 필요합니다. 한 번 더 누르면 삭제합니다."));

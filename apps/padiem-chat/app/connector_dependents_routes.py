@@ -53,10 +53,10 @@ SUPPORTED_CONNECTORS = frozenset({"google-drive", "gmail", "google-calendar", "g
 CONNECTOR_TARGET_SOURCE = "connectors"
 
 # Answer shape bounds: a count plus a few display names, never a list dump.
-MAX_NAMES_PER_KIND = 3
-MAX_NAME_CHARS = 80
-PROJECT_SCAN_LIMIT = 50  # one project page; cursor paging never widens this
-LOOKUP_BUDGET_SECONDS = 1.5
+MAX_NAMES_PER_KIND = 3  # tier-limit-keep: 3 확인 화면에 보여 주는 이름 개수
+MAX_NAME_CHARS = 80  # tier-limit-keep: 3 확인 화면 이름 길이
+PROJECT_SCAN_LIMIT = 50  # tier-limit-keep: 3 한 번에 확인하는 프로젝트 페이지
+LOOKUP_BUDGET_SECONDS = 1.5  # tier-limit-keep: 4 확인 조회 대기 상한(지연 보호)
 
 _HEADERS = {"Cache-Control": "no-store, max-age=0", "Pragma": "no-cache"}
 

@@ -49,6 +49,7 @@
       void (window.PadiemConnectorDependents?.descriptionFor?.(card) || Promise.resolve(null))
         .then((line) => {
           if (!line || !confirmed) return;
+          window.PadiemConnectorDependents?.styleNotice?.(feedback);
           write(feedback, `${line} ${localeText("connectors-gmail-remove-confirm")}`);
         });
       return;

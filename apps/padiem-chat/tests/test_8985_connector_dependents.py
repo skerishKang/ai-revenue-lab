@@ -8,15 +8,14 @@ from __future__ import annotations
 
 import asyncio
 import json
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+import locale_bundle
 import app.connector_dependents_routes as routes
 from app.connector_dependents_routes import connector_dependents
-
-STATIC = Path(__file__).resolve().parents[1] / "static"
+from _support.connector_management_source import script_srcs, sheet_has, sheet_text
 
 
 def run(coro):
@@ -184,31 +183,33 @@ def test_unsigned_caller_is_refused_before_any_read(monkeypatch):
 # --- browser helper: the confirm line ---------------------------------------
 
 def test_browser_helper_sentence_covers_usage_none_and_failure():
-    source = (STATIC / "connector-dependents.js").read_text(encoding="utf-8")
-    assert "/dependents" in source
-    assert "connectors-dependents-usage" in source
-    assert "connectors-dependents-automations-only" in source
-    assert "connectors-dependents-projects-only" in source
-    assert "connectors-dependents-unknown" in source
-    assert "connectors-dependents-loading" in source
+    """The helper is read-only and carries the four copy keys plus the chip style."""
+    helper = sheet_text("connector-dependents.js")
+    assert "/dependents" in helper
+    assert "connectors-dependents-usage" in helper
+    assert "connectors-dependents-automations-only" in helper
+    assert "connectors-dependents-projects-only" in helper
+    assert "connectors-dependents-unknown" in helper
+    assert "connectors-dependents-loading" in helper
+    assert "styleNotice" in helper
     # The helper is read-only: it must not call a disconnect route.
-    assert "disconnect" not in source
+    assert "disconnect" not in helper
 
 
 def test_locale_declares_every_dependency_key_in_ko_and_en():
-    locale = (STATIC / "locale-utility.js").read_text(encoding="utf-8")
+    ko, en = locale_bundle.keys("ko"), locale_bundle.keys("en")
     for key in ("connectors-dependents-loading", "connectors-dependents-usage",
                 "connectors-dependents-automations-only",
                 "connectors-dependents-projects-only", "connectors-dependents-unknown"):
-        assert locale.count(f'"{key}"') == 2, key
+        assert key in ko, key
+        assert key in en, key
 
 
 def test_removal_flows_call_the_helper_before_the_second_click():
     for name in ("claw-gmail-account-management.js",
                  "claw-drive-account-management.js",
                  "claw-connector-management.js"):
-        source = (STATIC / name).read_text(encoding="utf-8")
-        assert "PadiemConnectorDependents" in source, name
-    index = (STATIC / "index.html").read_text(encoding="utf-8")
-    assert index.index("./connector-dependents.js") < index.index(
+        assert sheet_has(name, "PadiemConnectorDependents"), name
+    srcs = script_srcs()
+    assert srcs.index("./connector-dependents.js") < srcs.index(
         "./claw-gmail-account-management.js")

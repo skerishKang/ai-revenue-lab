@@ -15,7 +15,7 @@
     projects: "connectors-dependents-projects-only",
     unknown: "connectors-dependents-unknown",
   };
-  const TIMEOUT_MS = 1500;
+  const TIMEOUT_MS = 1500; // tier-limit-keep: 4 확인 조회 대기 상한(응답 지연 보호)
 
   function text(key, variables) {
     const locale = window.__padiemLocale;
@@ -54,6 +54,17 @@
     }
   }
 
+  function styleNotice(element) {
+    // #7811: theme tokens only. The confirm line sits on the page backdrop in
+    // some themes, so give exactly the lines that carry the usage answer the
+    // same bright chip + ink pairing the connector buttons already use.
+    if (!element || !element.style) return;
+    element.style.padding = "6px 10px";
+    element.style.borderRadius = "var(--radius-sm)";
+    element.style.background = "var(--capability-nav-connectors-surface)";
+    element.style.color = "var(--text-panel-ink)";
+  }
+
   function currentConnectorId() {
     const view = document.getElementById("connectorDetail");
     if (view && !view.hidden) {
@@ -85,5 +96,6 @@
     summary,
     descriptionFor,
     connectorIdFor,
+    styleNotice,
   });
 })();

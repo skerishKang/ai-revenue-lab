@@ -104,6 +104,7 @@
     void (window.PadiemConnectorDependents?.descriptionFor?.(card) || Promise.resolve(null))
       .then((line) => {
         if (!line || button.dataset.confirmRemove !== "yes") return;
+        window.PadiemConnectorDependents?.styleNotice?.(feedback);
         write(feedback, line + " " + tr(name+"의 연결 정보를 삭제하면 다시 로그인해야 합니다. 계속하려면 한 번 더 누르세요.",
           "Removing "+name+" authorization requires signing in again. Click once more to confirm."));
       });
