@@ -356,7 +356,17 @@ def make_internal_handler(*, state: Any, service_secret: str,
         safe, decoded = _json_safe(result)
         if not safe:
             return _error(502, "queue_result_not_serializable")
-        return JSONResponse({"ok": True, "result": decoded}, headers=_NO_STORE)
+        body: dict[str, Any] = {"ok": True, "result": decoded}
+        # #261202: tell the Chat host that marks wait, on the answer it already gets, so
+        # it asks for them only then. The field is absent when nothing waits, which keeps
+        # an ordinary answer unchanged; the take itself always carries it, so a host can
+        # tell a queue that reports waiting marks from one that does not.
+        marks = getattr(state, "connector_context_marks", None)
+        counter = getattr(marks, "pending_count", None)
+        pending = counter() if callable(counter) else 0
+        if pending or name in CONTEXT_MARK_METHODS:
+            body["pending_context_marks"] = pending
+        return JSONResponse(body, headers=_NO_STORE)
 
     return handle
 

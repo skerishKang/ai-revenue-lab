@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import re
 import time
 from typing import Any, Callable
@@ -38,8 +39,16 @@ _NOTED_ATTR = "pairing_connector_unavailable_noted"
 _CODE_TOKEN = re.compile(r"[a-z0-9_]{1,64}")
 CALL_TIMEOUT_SECONDS = 10.0  # tier-limit-keep: 3 bounded wait so the presence path never stalls on the authority
 _MAX_TRACKED_OWNERS = 10_000  # tier-limit-keep: 2 caps the in-memory owner table
-#: How often the Chat host takes the owners the queue marked.
+#: How often the Chat host takes the owners the queue marked (poll mode), and the cadence it
+#: keeps inside a watch window after a pairing change (#261202).
 CONTEXT_MARK_DRAIN_SECONDS = 10.0  # tier-limit-keep: 3 the Chat host asks the queue for marks this often
+#: After a pairing change, ask at the drain cadence for this long, so a mark the beat
+#: leaves later still reaches the host within one cadence even if no other answer comes.
+CONTEXT_MARK_WATCH_SECONDS = 600.0  # tier-limit-keep: 3 bounded follow-up after a pairing change
+#: One observation line per window: the mode, the calls made to the queue, the owners processed.
+CONTEXT_MARK_SUMMARY_SECONDS = 600.0  # tier-limit-keep: 3 observation line cadence only
+#: PADIEM_CHAT_CONTEXT_MARK_DRAIN=poll restores the ten-second drain.
+CONTEXT_MARK_MODE_ENV = "PADIEM_CHAT_CONTEXT_MARK_DRAIN"
 CONTEXT_MARK_TAKE_LIMIT = 50  # tier-limit-keep: 2 owners taken from the queue per drain
 _MARKS_ATTR = "connector_context_marks"
 _TABLE_ATTR = "pairing_connector_context_ttl"
@@ -194,9 +203,78 @@ async def drain_context_marks(app: Any, queue_client: Any) -> int:
     return taken
 
 
+def _drain_mode() -> str:
+    """PADIEM_CHAT_CONTEXT_MARK_DRAIN=poll restores the ten-second drain; anything else asks only when told."""
+    return "poll" if os.environ.get(CONTEXT_MARK_MODE_ENV, "").strip().lower() == "poll" else "on_demand"
+
+
 async def run_context_mark_drain(app: Any, queue_client: Any, *,
-                                 interval: float = CONTEXT_MARK_DRAIN_SECONDS) -> None:
-    """Background loop on the Chat host; cancelled at shutdown."""
-    while True:
-        await asyncio.sleep(interval)
-        await drain_context_marks(app, queue_client)
+                                 interval: float = CONTEXT_MARK_DRAIN_SECONDS,
+                                 mode: str | None = None) -> None:
+    """Background loop on the Chat host; cancelled at shutdown.
+
+    #261202: by default the host asks the queue once at start and after that only when
+    an answer it already gets says marks are waiting, or while a bounded watch window
+    after a pairing change is open (then at the old cadence). A queue that does not
+    report waiting marks keeps the host asking every interval, so a mixed rollout
+    never strands a mark. poll mode asks every interval, as before. One line per
+    summary window names the mode, the calls made to the queue and the owners processed.
+    """
+    chosen = mode or _drain_mode()
+    register = getattr(queue_client, "set_context_marks_listeners", None)
+    if chosen != "poll" and not callable(register):
+        chosen = "poll"
+    calls = processed = 0
+    next_summary = time.monotonic() + CONTEXT_MARK_SUMMARY_SECONDS
+
+    def emit(label: str) -> None:
+        nonlocal calls, processed, next_summary
+        _LOG.warning("connector_context_drain mode=%s calls=%d processed=%d", label, calls, processed)
+        calls = processed = 0
+        next_summary = time.monotonic() + CONTEXT_MARK_SUMMARY_SECONDS
+
+    if chosen == "poll":
+        while True:
+            await asyncio.sleep(interval)
+            calls += 1
+            processed += await drain_context_marks(app, queue_client)
+            if time.monotonic() >= next_summary:
+                emit("poll")
+
+    loop = asyncio.get_running_loop()
+    wake = asyncio.Event()
+    watch = {"until": 0.0}
+
+    def on_pending(_count: int) -> None:
+        loop.call_soon_threadsafe(wake.set)
+
+    def on_change() -> None:
+        watch["until"] = time.monotonic() + CONTEXT_MARK_WATCH_SECONDS
+        loop.call_soon_threadsafe(wake.set)
+
+    register(on_pending=on_pending, on_change=on_change)
+    try:
+        ask = True  # the first pass is the startup ask
+        while True:
+            if ask:
+                wake.clear()
+                calls += 1
+                processed += await drain_context_marks(app, queue_client)
+            now = time.monotonic()
+            supported = bool(getattr(queue_client, "context_marks_supported", False))
+            if now >= next_summary:
+                emit("on_demand" if supported else "poll")
+                now = time.monotonic()
+            ticking = (not supported) or now < watch["until"]
+            tick_at = now + interval if ticking else None
+            deadline = next_summary if tick_at is None else min(next_summary, tick_at)
+            pause = deadline - now
+            if pause < 0:
+                pause = 0
+            try:
+                await asyncio.wait_for(wake.wait(), timeout=pause)
+                ask = True
+            except asyncio.TimeoutError:
+                ask = tick_at is not None and tick_at <= next_summary
+    finally:
+        register(on_pending=None, on_change=None)
