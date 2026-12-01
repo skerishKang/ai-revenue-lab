@@ -12,7 +12,7 @@ import asyncio
 
 import pytest
 
-from padiem_ai_core import pc_tool_limits
+from padiem_ai_core.pc_tool_limits import ADMIN_LIMITS as PC_ADMIN_LIMITS
 from padiem_ai_core.tier_limits import ADMIN_LIMITS as TIER_ADMIN, MEMBER_LIMITS, limits_for_admin
 from app.history import D1HistoryStore
 from app.history_text import HISTORY_PREVIEW_SUFFIX
@@ -48,7 +48,7 @@ def _admin_store_with_db():
     store = _store(connection)
 
     async def admin(_user_id):
-        return pc_tool_limits.ADMIN_LIMITS
+        return PC_ADMIN_LIMITS
 
     store._verified_pc_limits_for_owner = admin
     return connection, store
@@ -94,7 +94,7 @@ def test_store_limit_is_admin_none_member_1000_and_failsafe_member():
     admin_store = D1HistoryStore(object())  # grade seam only; no DB access
 
     async def admin(_user_id):
-        return pc_tool_limits.ADMIN_LIMITS
+        return PC_ADMIN_LIMITS
 
     admin_store._verified_pc_limits_for_owner = admin
     assert asyncio.run(admin_store.local_task_result_char_limit("u")) is None
