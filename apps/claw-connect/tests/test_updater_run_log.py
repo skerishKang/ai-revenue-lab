@@ -40,9 +40,10 @@ switch ($Case) {
     'success' { function Invoke-HelperUpdate { Set-Result ([PSCustomObject]@{status='installed'}) 'current' } }
     'download' { function Invoke-HelperUpdate { Set-Result ([PSCustomObject]@{status='installed'}) 'download_failed' } }
     'digest' {
+        # #9293: a recorded hash that differs from the file is repaired, no longer a refusal. A record that is not a
+        # valid install record still stops the run with its fixed refusal word.
         [IO.File]::WriteAllText($script:Exe,'current bytes')
-        $wrong = '0' * 64
-        [IO.File]::WriteAllText($script:Status, (@{status='installed'; sha256=$wrong; device_id='fixture-device-secret'} | ConvertTo-Json))
+        [IO.File]::WriteAllText($script:Status, (@{status='installed'; sha256='not-a-hash'; device_id='fixture-device-secret'} | ConvertTo-Json))
     }
     'exception' { function Invoke-HelperUpdate { throw [System.IO.IOException]::new('refused at C:\secret\helper.exe') } }
     'unwritable' {
@@ -131,12 +132,12 @@ def test_a_download_failure_is_logged_as_its_result_word(tmp_path):
 
 
 @windows_only
-def test_a_digest_mismatch_block_is_logged_and_keeps_exit_code_one(tmp_path):
+def test_an_invalid_install_record_block_is_logged_and_keeps_exit_code_one(tmp_path):
     result = _run(tmp_path, "digest")
     assert result.returncode == 1, result.stdout + result.stderr
     lines = _lines(tmp_path)
     assert all(LINE.match(line) for line in lines), lines
-    assert "step=run result=installed_digest_mismatch exception=RuntimeException" in _facts(tmp_path)
+    assert "step=run result=invalid_install_record exception=RuntimeException" in _facts(tmp_path)
     text = "\n".join(lines)
     assert "fixture-device-secret" not in text and str(tmp_path) not in text and "helper.exe" not in text
 

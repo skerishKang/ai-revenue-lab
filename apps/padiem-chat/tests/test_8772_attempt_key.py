@@ -20,7 +20,7 @@ from app.pc_helper_registration import SOURCE_SHA256, command_identity, registra
 
 #: The same value on Windows Python 3.11 (zlib 1.2.12), Windows Python 3.13 (zlib 1.3.1)
 #: and Linux Python 3.12 (zlib 1.3) for the repository's refresh command.
-PINNED_IDENTITY = "2cfb828d06ea5f7dbff519166df1519915a52f312fd41890bea004fbd182f1b7"
+PINNED_IDENTITY = "5cc7829c9f80cbce63a5608d763fb0a0b550f991cb409d5900553bc5a62293fd"
 DEVICE = "8772" + "x" * 60
 OTHER_DEVICE = "8772" + "y" * 60
 _TABLE = (
@@ -61,21 +61,25 @@ def test_the_same_template_gives_the_same_key_every_time():
     assert attempt_key("install", registration_command()) == attempt_key("install", registration_command())
 
 
-def test_the_gzip_build_does_not_change_the_key(monkeypatch):
+def test_the_command_has_no_host_dependent_bytes(monkeypatch):
+    # #9293: the refresh command carries no compressed script any more, only the pinned SHA-256 and its address, so
+    # another host's zlib cannot change a single byte of it.
     original = registration_command()
     real_compress = gzip.compress
-    # Another host's zlib: same script, different compressed bytes.
     monkeypatch.setattr(gzip, "compress", lambda data, *args, **kwargs: real_compress(data, compresslevel=1, mtime=0))
     other_host = registration_command()
-    assert other_host != original
+    assert other_host == original
     assert command_identity(other_host) == command_identity(original)
 
 
-def test_a_changed_script_changes_the_key(monkeypatch):
+def test_a_changed_pin_changes_the_key(monkeypatch):
+    from app import pc_helper_maintenance, pc_helper_registration
     before = command_identity(registration_command())
-    monkeypatch.setattr(pc_helper_update, "_UPDATE_SCRIPT",
-                        pc_helper_update._UPDATE_SCRIPT + "\n$script:changedForTest = 1\n")
+    monkeypatch.setattr(pc_helper_update, "UPDATER_SHA256", "1" * 64)
+    monkeypatch.setattr(pc_helper_registration, "SOURCE_SHA256", "1" * 64)
+    monkeypatch.setattr(pc_helper_maintenance, "SOURCE_SHA256", "1" * 64)
     assert command_identity(registration_command()) != before
+    assert attempt_key("refresh", registration_command()) == "1" * 64
 
 
 def test_a_stopped_row_under_the_old_key_does_not_block_the_new_key():
