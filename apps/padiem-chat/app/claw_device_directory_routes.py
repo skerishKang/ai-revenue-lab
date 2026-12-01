@@ -551,21 +551,7 @@ async def _read_device_directory(
             *[_drives(device["deviceId"]) for device in pending],
             return_exceptions=True,
         )
-        # Looking at a connected PC's drives is the request for them. The store keeps a
-        # list for ten minutes and answers False inside that time, so this costs the PC
-        # nothing while the list is fresh; a failure here never hides a device.
-        ask = getattr(drive_store, "request_drive_refresh", None)
-        if callable(ask):
-            async def _ask(device_id: str) -> None:
-                value = ask(device_id=device_id)
-                if inspect.isawaitable(value):
-                    await value
-
-            await asyncio.gather(
-                *[_ask(device["deviceId"]) for device, snapshot in zip(pending, snapshots)
-                  if device.get("usable") is True and _drive_snapshot_stale(snapshot)],
-                return_exceptions=True,
-            )
+        await _ask_for_stale_drive_lists(drive_store, pending, snapshots)
         for device, snapshot in zip(pending, snapshots):
             if isinstance(snapshot, BaseException):
                 # An unavailable inventory must not hide a usable computer or
@@ -590,6 +576,29 @@ async def _read_device_directory(
             "selectedState": selected_state,
         } if selected_device_id is not None else {}),
     })
+
+
+async def _ask_for_stale_drive_lists(drive_store: Any, pending: list[dict[str, Any]],
+                                    snapshots: list[Any]) -> None:
+    """Looking at a connected PC's drives is the request for them.
+
+    The store keeps a list for ten minutes and answers False inside that time, so this
+    costs the PC nothing while the list is fresh. A failure here never hides a device.
+    """
+    ask = getattr(drive_store, "request_drive_refresh", None)
+    if not callable(ask):
+        return
+
+    async def _ask(device_id: str) -> None:
+        value = ask(device_id=device_id)
+        if inspect.isawaitable(value):
+            await value
+
+    await asyncio.gather(
+        *[_ask(device["deviceId"]) for device, snapshot in zip(pending, snapshots)
+          if device.get("usable") is True and _drive_snapshot_stale(snapshot)],
+        return_exceptions=True,
+    )
 
 
 def _drive_snapshot_stale(snapshot: Any) -> bool:
