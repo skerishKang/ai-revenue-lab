@@ -182,16 +182,25 @@ def _ps_value(value: object) -> str:
 def pc_parser_lines(header: dict, *, source_max_bytes: int | None) -> list[str]:
     """Invoke the fixed V2 parser with server metadata and raw source bytes."""
     if not isinstance(header, dict) or not set(header) <= {
-        "mode", "name", "media_type", "page", "page_count", "sheet", "range"
+        "mode", "name", "media_type", "page", "page_count", "sheet", "range",
+        "unbounded",
     } or header.get("mode") not in ("select", "extract"):
         raise ValueError("invalid fixed PC parser metadata")
+    if "unbounded" in header and (header["mode"] != "select"
+                                  or header["unbounded"] is not True):
+        raise ValueError("invalid fixed PC parser unbounded marker")
     fields = []
     for key, value in header.items():
+        if key == "unbounded":
+            continue
         fields.append(key + "=" + _ps_value(value))
         if key == "mode":
             fields.append("size_bytes=$size")
     if header["mode"] == "extract":
         fields.extend(["offset=$offset", "length=$length"])
+    if header.get("unbounded") is True:
+        # Server-owned admin marker; the parser refuses it unless it is exactly true.
+        fields.append("unbounded=$true")
     frame = "$docHeader=[ordered]@{" + ";".join(fields) + "}|ConvertTo-Json -Compress -Depth 4"
     return [
         *pc_parser_function_lines(source_max_bytes=source_max_bytes),

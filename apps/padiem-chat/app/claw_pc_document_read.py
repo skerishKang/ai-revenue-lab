@@ -84,6 +84,7 @@ def pc_document_lines(*, name: str, page: int | None = None,
     if selection_unbounded:
         # This marker is generated only from a server-verified admin grade.
         selector += ";unbounded=$true"
+        header["unbounded"] = True
     selector += "}"
     if not parser_ready:
         return _legacy_document_stream_lines(selector, source_max_bytes=source_max_bytes)

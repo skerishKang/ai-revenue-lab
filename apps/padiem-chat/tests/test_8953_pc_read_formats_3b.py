@@ -425,3 +425,23 @@ def test_missing_paired_parser_refuses_document_content_search_not_empty_success
         assert result == {"ok": False, "error": "parser_unavailable"}, result
     finally:
         parked.rename(exe)
+
+
+def test_admin_document_selection_carries_the_server_marker_to_the_parser_path(tmp_path):
+    """#9098 6번 · #9030: the verified-admin selection marker reaches the fixed parser."""
+    ps = pc_read_chunk_command(
+        root=str(tmp_path), relative="a.pdf", page=1, page_count=23,
+        parser_ready=True, selection_unbounded=True,
+    )
+    assert "page_count=23" in ps
+    assert "unbounded=$true" in ps
+    assert "padiem-document-parser.exe" in ps
+
+
+def test_member_document_selection_keeps_the_page_cap_on_the_parser_path(tmp_path):
+    """#9098 6번: without the server marker the member page cap still refuses first."""
+    with pytest.raises(ValueError):
+        pc_read_chunk_command(
+            root=str(tmp_path), relative="a.pdf", page=1, page_count=23,
+            parser_ready=True, selection_unbounded=False,
+        )
