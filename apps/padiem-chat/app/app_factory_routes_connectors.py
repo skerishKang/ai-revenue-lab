@@ -10,6 +10,11 @@ from .connector_disconnect_routes import (
     disconnect_google_drive,
 )
 
+from .connector_dependents_routes import (
+    CONNECTOR_DEPENDENTS_PATH,
+    connector_dependents,
+)
+
 from .github_oauth_routes import (github_start, github_callback, github_status,
                                   github_repositories, github_disconnect, github_pause, github_resume,
                                   github_installation_settings)
@@ -46,6 +51,8 @@ def register_connector_routes(routes: list) -> None:
         Route(MEETING_ACTION_PATH, claw_meeting_action, methods=["PATCH", "DELETE"]),
         Route("/api/connectors/google/calendar/activate-read", activate_google_calendar_read, methods=["POST"]),
         Route("/api/connectors/status", connectors_status, methods=["GET"]),
+        # #8985: read-only "what uses this connection" summary for the confirm step.
+        Route(CONNECTOR_DEPENDENTS_PATH, connector_dependents, methods=["GET"]),
         Route("/api/connectors/google/drive/disconnect", disconnect_google_drive, methods=["POST"]),
         Route("/api/connectors/google/gmail/disconnect", disconnect_gmail, methods=["POST"]),
         Route(

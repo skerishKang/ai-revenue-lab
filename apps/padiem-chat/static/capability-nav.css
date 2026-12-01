@@ -400,6 +400,23 @@ html[data-theme="padiem-glass"] #connectorsDialog {
   color: var(--capability-nav-connectors-connected-ink);
 }
 
+/* #8985: the removal-confirm feedback is a .capability-workspace node with no
+   status attribute, so on the opened card's page it inherited the connected
+   card's accent over the page backdrop (2.66:1 on glass; unreadable on
+   cinematic). It is a small inline notice, not a card state line: show it on
+   that one page and give it the bright chip + ink pairing this sheet already
+   uses for the connector buttons. The grid tile keeps hiding it (that rule is
+   more specific for tiles), so no second line appears in the tile row. */
+.connector-detail-body .capability-card > #connectorDriveFeedback,
+.connector-detail-body .capability-card > #connectorGmailFeedback,
+.connector-detail-body .capability-card > #connectorGithubFeedback {
+  display: block;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--capability-nav-connectors-surface);
+  color: var(--text-panel-ink);
+}
+
 /* ── Calendar READ activation state (separate axis from the OAuth link) ── */
 /* #connectorsDialog .capability-read-state is the Calendar card's own READ
    line. data-read-state carries the closed session state; every color meets

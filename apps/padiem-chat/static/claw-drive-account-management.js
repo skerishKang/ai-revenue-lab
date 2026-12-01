@@ -35,6 +35,14 @@
                        "Removing authorization requires signing in again. Click again to confirm."));
       show(feedback,true);
       render();
+      // #8985: append what uses this connection; a failed lookup changes nothing.
+      void (window.PadiemConnectorDependents?.descriptionFor?.(card)||Promise.resolve(null))
+        .then((line)=>{
+          if(!line||!confirmed)return;
+          copy(feedback,line+" "+(en()
+            ?"Removing authorization requires signing in again. Click again to confirm."
+            :"연결 정보를 삭제하면 다음 사용 시 Google 로그인이 필요합니다. 한 번 더 누르면 삭제합니다."));
+        });
       return;
     }
     pending=true;render();
