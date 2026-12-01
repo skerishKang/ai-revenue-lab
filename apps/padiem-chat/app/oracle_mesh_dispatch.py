@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import hashlib
+import json
+import logging
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -668,7 +670,14 @@ async def dispatch_oracle_mesh_command_intent(
             # never attempted; the state is reported as uncertain instead.
             return _error(409, "oracle_mesh_command_uncertain")
         return _error(409, "oracle_mesh_dispatch_refused")
-    except Exception:
+    except Exception as exc:
+        # #9098: a programming error (e.g. an unexpected keyword on the store
+        # call) must not silently read as "PC unavailable". Log the exception
+        # kind only — never its message or any value — and keep the response.
+        logging.getLogger(__name__).warning(json.dumps(
+            {"event": "oracle_mesh_dispatch", "stage": "create",
+             "exception": type(exc).__name__},
+            separators=(",", ":")))
         return _error(503, "oracle_mesh_dispatch_unavailable")
     if staged_input is not None and dispatch.get("command_text", command) != command:
         await discard_shell_input(request, staged_input)
