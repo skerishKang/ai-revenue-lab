@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import gzip
+import re
 
 _UPDATE_SCRIPT = r'''param([switch]$Register, [switch]$Unregister, [switch]$LibraryOnly, [string]$SourceText)
 $ErrorActionPreference = 'Stop'
@@ -250,6 +251,10 @@ function Get-Manifest($deviceId) {
             -not (Get-VersionParts $m.version) -or -not (Get-VersionParts $m.min_supported_version)) { throw 'invalid_manifest' }
         if ((Compare-Version $m.version $m.min_supported_version) -lt 0) { throw 'inconsistent_minimum' }
         if (([Uri]$m.download_url).AbsolutePath -ne "/pc-helper/$($m.version)/padiem-user-helper.exe") { throw 'invalid_manifest_path' }
+        $paired=@('parser_sha256','parser_download_url','release_manifest_sha256','release_manifest_url')
+        $present=@($paired | Where-Object { $m.PSObject.Properties[$_] })
+        if($present.Count -ne 0 -and $present.Count -ne 4){throw 'partial_paired_manifest'}
+        if($present.Count -eq 4){Assert-PairedManifest $m}
         return $m
     } finally { if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force } }
 }
@@ -328,6 +333,7 @@ function Start-OriginalHelper { Start-ScheduledTask -TaskName $script:HelperTask
 function Disable-OriginalHelper { Disable-ScheduledTask -TaskName $script:HelperTask -TaskPath $script:TaskFolder | Out-Null }
 function Enable-OriginalHelper { Enable-ScheduledTask -TaskName $script:HelperTask -TaskPath $script:TaskFolder | Out-Null }
 function Restore-Previous($journal) {
+    if($journal.paired){ Restore-PairedPrevious $journal; return }
     if (-not (Test-Path -LiteralPath $script:Backup)) { throw 'rollback_backup_missing' }
     if ((Get-UpdateDigest $script:Backup) -ne $journal.old.sha256) { throw 'rollback_digest_mismatch' }
     Set-UpdateAcl $script:Exe $journal.acl
@@ -337,10 +343,16 @@ function Restore-Previous($journal) {
     Remove-Item -LiteralPath $script:Journal -Force
 }
 function Complete-PendingUpdate($journal,$drain,$ready) {
-    if (Wait-HelperReady $journal.next $ready ((Get-UpdateNow).AddMinutes(2))) {
+    if ((Wait-HelperReady $journal.next $ready ((Get-UpdateNow).AddMinutes(2))) -and
+        (-not $journal.paired -or (Test-PairedInstalled $journal))) {
         Set-Result $journal.next 'success'
         Remove-Item -LiteralPath $script:Journal -Force
         Remove-Item -LiteralPath $script:Backup -Force
+        if($journal.paired){
+            foreach($p in @($script:ParserBackup,$script:ManifestBackup)){
+                if(Test-Path $p){Remove-Item -LiteralPath $p -Force}
+            }
+        }
         return
     }
     Disable-OriginalHelper
@@ -414,6 +426,17 @@ function Invoke-HelperUpdate {
         $ready = New-UpdateEvent $script:ReadyName $sid -SignalByUser
         if (Test-Path -LiteralPath $script:Journal) {
             $j = Get-Content -LiteralPath $script:Journal -Raw | ConvertFrom-Json
+            if($j.paired){
+                if(Test-PairedInstalled $j){
+                    Set-Result $j.next 'pending'
+                    Enable-OriginalHelper
+                    if((Get-CimInstance Win32_ComputerSystem).UserName){
+                        if((Get-HelperTask).State -ne 'Running'){Start-OriginalHelper}
+                        Complete-PendingUpdate $j $drain $ready
+                    }
+                } else {Restore-Previous $j}
+                return
+            }
             $actual = Get-UpdateDigest $script:Exe
             if ($actual -eq $j.old.sha256 -and -not (Test-Path -LiteralPath $script:Backup)) {
                 # The old bytes survived or a rollback finished before its receipt.
@@ -435,6 +458,13 @@ function Invoke-HelperUpdate {
             return
         }
         try { $m = Get-Manifest $status.device_id } catch { Set-Result $status 'manifest_rejected'; return }
+        if($status.parser_sha256 -and -not $m.parser_sha256){
+            Set-Result $status 'manifest_rejected'; return
+        }
+        if($m.parser_sha256){
+            Invoke-PairedUpdate $m $status $sid $drain $ready
+            return
+        }
         $choice = Read-UpdatePreference $sid
         $status | Add-Member -NotePropertyName auto_update -NotePropertyValue $choice.auto -Force
         if ($status.sha256 -eq $m.sha256) {
@@ -590,13 +620,36 @@ if (-not $LibraryOnly) {
 '''
 
 
-def _shipped_script() -> str:
-    """The script a PC runs: the reviewed source without its whole-line comments.
+def _compose_paired_updater() -> str:
+    """Inline fixed companion code; no local source file is needed on the PC."""
+    from pathlib import Path
+    from runpy import run_path
 
-    The offline Mesh command must fit the 32767-character command line, so comment lines are not shipped;
-    code lines are kept exactly as written.
+    source = Path(__file__).with_name("pc_helper_paired_update.py")
+    paired = run_path(str(source))["PAIRED_PS_BLOCK"]
+    marker = "\nfunction Invoke-HelperUpdate {"
+    if _UPDATE_SCRIPT.count(marker) != 1:
+        raise RuntimeError("paired updater splice point changed")
+    return _UPDATE_SCRIPT.replace(marker, "\n" + paired + marker, 1)
+
+
+_TRAILING_KEEP_NOTE = re.compile(r"\s+#\s*tier-limit-keep:.*$")
+
+
+def _shipped_script() -> str:
+    """The script a PC runs: the reviewed source, wire-trimmed to fit one command.
+
+    The offline Mesh command must fit the 32767-character command line. The wire
+    copy drops what PowerShell does not execute (whole-line comments, blank lines,
+    indentation) and the trailing ``tier-limit-keep`` review note, which guards the
+    source value and is not part of the script. Statements themselves are unchanged.
     """
-    return "\n".join(line for line in _UPDATE_SCRIPT.split("\n") if not line.lstrip().startswith("#"))
+    lines = []
+    for line in _compose_paired_updater().splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        lines.append(_TRAILING_KEEP_NOTE.sub("", line).strip())
+    return "\n".join(lines) + "\n"
 
 
 def helper_update_script() -> str:

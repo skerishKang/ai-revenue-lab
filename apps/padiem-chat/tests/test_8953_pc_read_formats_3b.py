@@ -1,4 +1,4 @@
-"""#8953 3b: CGI-only real PowerShell -> bounded PDF/XLSX selection child.
+"""#8953 3c PR2: owned Windows PowerShell -> bundled PDF/XLSX parser EXE.
 
 Pytest temp data never leaves the test-only directory. No real registered PC
 or operator folder is accessed, and the test sets its own PYTHONPATH.
@@ -18,6 +18,7 @@ from app.claw_pc_read_command import pc_read_chunk_command
 from app.claw_pc_document_read import (
     PC_DOCUMENT_RESPONSE_MAX_BYTES, valid_xlsx_range,
 )
+from _support.pc_paired_parser_fixture import make_bundle, rewrite_test_script
 
 from padiem_ai_core.pc_tool_limits import MEMBER_LIMITS
 
@@ -70,27 +71,60 @@ def workbook_bytes():
     return out.getvalue()
 
 
-def run_pc(tmp_path, name, content, selector, *, extractor=True, source_max=MEMBER_LIMITS.read_max_bytes):
+@pytest.fixture(scope="module", autouse=True)
+def _paired_bundle(tmp_path_factory):
+    global BUNDLE
+    BUNDLE = make_bundle(tmp_path_factory.mktemp("paired_parser_fixture")) if POWERSHELL else None
+    yield
+
+
+def run_pc(tmp_path, name, content, selector, *, extractor=True,
+           source_max=MEMBER_LIMITS.read_max_bytes, parser_ready=True,
+           python_available=True):
     assert POWERSHELL, "Windows PowerShell required"
     path=tmp_path/name
     if content is not None:
         path.write_bytes(content)
     script=pc_read_chunk_command(
-        root=str(tmp_path), relative=name, source_max_bytes=source_max, **selector,
+        root=str(tmp_path), relative=name, source_max_bytes=source_max,
+        parser_ready=parser_ready, **selector,
     )
-    assert "ReparsePoint" in script and "pc_document_binary_wire" in script
-    assert "ReadAllBytes" not in script and "ToBase64String" not in script
+    assert "ReparsePoint" in script
+    if parser_ready:
+        assert "Invoke-PadiemDocumentParser" in script
+        assert "Get-Command python" not in script
+        assert "kagent.pc_document_binary_wire" not in script
+        assert "PADIEM-PC-DOC/2" in script
+        assert "[IO.File]::ReadAllBytes($path)" not in script
+        assert "ToBase64String" not in script
+    else:
+        assert "Invoke-PadiemDocumentParser" not in script
+        assert "kagent.pc_document_binary_wire" in script
+    script = rewrite_test_script(script, BUNDLE) if parser_ready else script
+    assert "16000000" not in script
     command=tmp_path/"read-document.ps1"
     command.write_text(script,encoding="utf-8-sig")
     env=os.environ.copy()
-    env["PATH"]=str(PY)+os.pathsep+env.get("PATH","")
-    env["PYTHONPATH"]=PY_MODULES if extractor else str(tmp_path)
+    if python_available:
+        env["PATH"]=str(PY)+os.pathsep+env.get("PATH","")
+    else:
+        system_root=Path(os.environ.get("SystemRoot", r"C:\Windows"))
+        env["PATH"]=os.pathsep.join((str(system_root/"System32"), str(system_root)))
+    env["PYTHONPATH"]=PY_MODULES if python_available else str(tmp_path)
     env["PYTHONDONTWRITEBYTECODE"]="1"
-    result=subprocess.run(
-       [POWERSHELL,"-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass",
-        "-File",str(command)],
-       env=env,capture_output=True,timeout=90,check=True,
-    )
+    parser = BUNDLE / "padiem-document-parser.exe"
+    parked = BUNDLE / "parser-fixture-only.parked"
+    if not extractor:
+        parser.rename(parked)
+    try:
+        result=subprocess.run(
+           [POWERSHELL,"-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass",
+            "-File",str(command)],
+           env=env,capture_output=True,timeout=140,check=True,
+        )
+    finally:
+        if not extractor:
+            parked.rename(parser)
     output=result.stdout.decode("utf-8-sig")
     payload=[line for line in output.splitlines() if line.strip()]
     assert len(payload)==1,(payload[-4:],result.stderr[-500:])
@@ -139,7 +173,7 @@ def test_pdf_scanned_encrypted_and_missing_parser_are_closed(tmp_path):
         "ok":False,"error":"encrypted"}
     missing=run_pc(tmp_path,"trial.pdf",pdf_bytes("ONE"),
                   {"page":1,"page_count":1},extractor=False)
-    assert missing=={"ok":False,"error":"extractor_unavailable"}
+    assert missing=={"ok":False,"error":"parser_unavailable"}
 
 
 @pytest.mark.skipif(not POWERSHELL, reason="Windows PowerShell required")
@@ -240,3 +274,174 @@ def test_pdf_all_blank_pages_real_pc_child_refuses_ocr_required(tmp_path):
     result = run_pc(tmp_path, "trial.pdf", content, {"page": 1, "page_count": 3})
     assert result == {"ok": False, "error": "ocr_required"}
     assert (tmp_path / "trial.pdf").read_bytes() == content
+
+
+@pytest.mark.skipif(not POWERSHELL, reason="Windows PowerShell required")
+def test_paired_parser_tamper_and_version_mismatch_never_fallback(tmp_path):
+    content = pdf_bytes("TAMPER_TEST")
+    parser = BUNDLE / "padiem-document-parser.exe"
+    old = parser.read_bytes()
+    try:
+        parser.write_bytes(b"tampered")
+        assert run_pc(tmp_path, "trial.pdf", content, {"page": 1, "page_count": 1}) == {
+            "ok": False, "error": "parser_hash_mismatch"
+        }
+    finally:
+        parser.write_bytes(old)
+    status = BUNDLE / "helper-status.json"
+    original = status.read_bytes()
+    try:
+        row = json.loads(original)
+        row["version"] = "0.0.0"
+        status.write_text(json.dumps(row), encoding="utf-8")
+        assert run_pc(tmp_path, "trial.pdf", content, {"page": 1, "page_count": 1}) == {
+            "ok": False, "error": "parser_version_mismatch"
+        }
+    finally:
+        status.write_bytes(original)
+    assert run_pc(tmp_path, "trial.pdf", content, {"page": 1, "page_count": 1})["ok"] is True
+
+
+@pytest.mark.skipif(not POWERSHELL, reason="Windows PowerShell required")
+@pytest.mark.parametrize(("suffix", "word"), (("docx", "TEST_DOCX"), ("hwpx", "TEST_HWPX")))
+def test_paired_parser_existing_office_formats_are_streamed_without_python(tmp_path, suffix, word):
+    import zipfile
+
+    def archive(members):
+        from io import BytesIO
+        stream = BytesIO()
+        with zipfile.ZipFile(stream, "w", compression=zipfile.ZIP_DEFLATED) as out:
+            for name, body in members:
+                out.writestr(name, body)
+        return stream.getvalue()
+
+    if suffix == "docx":
+        content = archive([("word/document.xml",
+            '<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+            '<w:body><w:p><w:r><w:t>TEST_DOCX</w:t></w:r></w:p></w:body></w:document>')])
+    else:
+        content = archive([("mimetype", "application/hwp+zip"),
+                           ("Contents/section0.xml",
+            '<?xml version="1.0"?><hs:sec xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section"'
+            ' xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph">'
+            '<hp:p><hp:r><hp:t>TEST_HWPX</hp:t></hp:r></hp:p></hs:sec>')])
+    row = run_pc(tmp_path, f"example.{suffix}", content, {"offset": 0, "length": 1024})
+    assert row["ok"] is True, row
+    assert row["unit"] == "chars" and word in row["text"]
+    assert row["partial"] is False and row["eof"] is True
+
+
+@pytest.mark.skipif(not POWERSHELL, reason="Windows PowerShell required")
+@pytest.mark.parametrize(("suffix", "word"), (("docx", "TEST_DOCX"), ("hwpx", "TEST_HWPX")))
+def test_unpaired_pc_keeps_existing_python_office_reader(tmp_path, suffix, word):
+    from io import BytesIO
+
+    stream = BytesIO()
+    with zipfile.ZipFile(stream, "w", compression=zipfile.ZIP_DEFLATED) as out:
+        if suffix == "docx":
+            out.writestr("word/document.xml",
+                '<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                '<w:body><w:p><w:r><w:t>TEST_DOCX</w:t></w:r></w:p></w:body></w:document>')
+        else:
+            out.writestr("mimetype", "application/hwp+zip")
+            out.writestr("Contents/section0.xml",
+                '<?xml version="1.0"?><hs:sec xmlns:hs="http://schemas.openxmlformats.org/hwpml/2011/section"'
+                ' xmlns:hp="http://schemas.openxmlformats.org/hwpml/2011/paragraph">'
+                '<hp:p><hp:r><hp:t>TEST_HWPX</hp:t></hp:r></hp:p></hs:sec>')
+    row = run_pc(tmp_path, f"example.{suffix}", stream.getvalue(),
+                 {"offset": 0, "length": 1024}, extractor=False, parser_ready=False)
+    assert row["ok"] is True, row
+    assert row["unit"] == "chars" and word in row["text"]
+    assert row["partial"] is False and row["eof"] is True
+
+
+@pytest.mark.skipif(not POWERSHELL, reason="Windows PowerShell required")
+def test_unpaired_pc_without_python_gets_explicit_extractor_error(tmp_path):
+    row = run_pc(tmp_path, "example.docx", b"not-an-archive",
+                 {"offset": 0, "length": 16}, extractor=False,
+                 parser_ready=False, python_available=False)
+    assert row == {"ok": False, "error": "extractor_unavailable"}
+
+
+@pytest.mark.skipif(not POWERSHELL, reason="Windows PowerShell required")
+@pytest.mark.parametrize(("suffix", "member", "word"), [
+    ("docx", "word/document.xml", "TEST_DOCX"),
+    ("hwpx", "Contents/section0.xml", "TEST_HWPX"),
+])
+def test_unpaired_pc_document_search_keeps_existing_python_path(tmp_path, suffix, member, word):
+    from app.claw_pc_search_command import pc_search_command
+
+    with zipfile.ZipFile(tmp_path / f"example.{suffix}", "w") as archive:
+        if suffix == "docx":
+            body = ('<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                    '<w:body><w:p><w:r><w:t>TEST_DOCX</w:t></w:r></w:p></w:body></w:document>')
+        else:
+            archive.writestr("mimetype", "application/hwp+zip")
+            body = ('<?xml version="1.0"?><hs:sec xmlns:hs="http://schemas.openxmlformats.org/hwpml/2011/section"'
+                    ' xmlns:hp="http://schemas.openxmlformats.org/hwpml/2011/paragraph">'
+                    '<hp:p><hp:r><hp:t>TEST_HWPX</hp:t></hp:r></hp:p></hs:sec>')
+        archive.writestr(member, body)
+    script = pc_search_command(
+        roots=[{"label": "owned", "path": str(tmp_path)}],
+        query=word, mode="content", parser_ready=False,
+    )
+    assert "Invoke-PadiemDocumentParser" not in script
+    script_path = tmp_path / "search-legacy.ps1"
+    script_path.write_text(script, encoding="utf-8-sig")
+    env = os.environ.copy()
+    env["PATH"] = str(PY) + os.pathsep + env.get("PATH", "")
+    env["PYTHONPATH"] = PY_MODULES
+    run = subprocess.run(
+        [POWERSHELL, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+         "-File", str(script_path)],
+        capture_output=True, timeout=40, check=True, env=env,
+    )
+    result = json.loads(run.stdout.decode("utf-8-sig"))
+    assert result["ok"] is True, result
+    assert result["office"] == "parser"
+    assert result["entries"][0]["content_state"] == "matched"
+    assert word in result["entries"][0]["snippet"]
+
+
+@pytest.mark.skipif(not POWERSHELL, reason="Windows PowerShell required")
+def test_missing_paired_parser_refuses_document_content_search_not_empty_success(tmp_path):
+    from app.claw_pc_search_command import pc_search_command
+    (tmp_path / "trial.pdf").write_bytes(pdf_bytes("TEST_TEXT"))
+    ps = pc_search_command(roots=[{"label": "owned", "path": str(tmp_path)}],
+                           query="TEST_TEXT", mode="content", parser_ready=True)
+    ps = rewrite_test_script(ps, BUNDLE)
+    script_path = tmp_path / "search-owned.ps1"
+    script_path.write_text(ps, encoding="utf-8-sig")
+    exe = BUNDLE / "padiem-document-parser.exe"
+    parked = BUNDLE / "parser-owned.parked"
+    exe.rename(parked)
+    try:
+        run = subprocess.run(
+            [POWERSHELL, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+             "-File", str(script_path)],
+            capture_output=True, timeout=40, check=True,
+        )
+        result = json.loads(run.stdout)
+        assert result == {"ok": False, "error": "parser_unavailable"}, result
+    finally:
+        parked.rename(exe)
+
+
+def test_admin_document_selection_carries_the_server_marker_to_the_parser_path(tmp_path):
+    """#9098 6번 · #9030: the verified-admin selection marker reaches the fixed parser."""
+    ps = pc_read_chunk_command(
+        root=str(tmp_path), relative="a.pdf", page=1, page_count=23,
+        parser_ready=True, selection_unbounded=True,
+    )
+    assert "page_count=23" in ps
+    assert "unbounded=$true" in ps
+    assert "padiem-document-parser.exe" in ps
+
+
+def test_member_document_selection_keeps_the_page_cap_on_the_parser_path(tmp_path):
+    """#9098 6번: without the server marker the member page cap still refuses first."""
+    with pytest.raises(ValueError):
+        pc_read_chunk_command(
+            root=str(tmp_path), relative="a.pdf", page=1, page_count=23,
+            parser_ready=True, selection_unbounded=False,
+        )

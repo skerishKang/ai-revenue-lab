@@ -27,17 +27,14 @@ function Find-TextMatch([string]$path) {
 }
 
 function Find-DocumentMatch($entry) {
-    $python = Get-Command python -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-    if (-not $python) { return @{ok=$false; reason='extractor_unavailable'} }
-    $inputJson = @{path=$entry.FullName; query=$config.query; cancel=$cancelFile} | ConvertTo-Json -Compress
-    $encoded = [Convert]::ToBase64String($utf8.GetBytes($inputJson))
-    $loader = 'import base64,sys;exec(base64.b64decode(sys.argv.pop(1)))'
-    try {
-        $output = $encoded | & $python.Source -P -c $loader $documentCode 2>$null
-        $result = ($output -join '') | ConvertFrom-Json
-        if ($null -ne $result) { return $result }
-    } catch {}
-    return @{ok=$false; reason='extractor_unavailable'}
+    $media = @{
+        '.pdf'='application/pdf'
+        '.docx'='application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+        '.xlsx'='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        '.hwpx'='application/hwp+zip'
+    }
+    return Invoke-PadiemDocumentSearch -path $entry.FullName -name $entry.Name `
+        -mediaType $media[$entry.Extension.ToLowerInvariant()] -query $config.query -size ([int64]$entry.Length)
 }
 
 function Find-SearchRow($entry, [int]$attributes, [string]$label, [string]$relative, $page) {
