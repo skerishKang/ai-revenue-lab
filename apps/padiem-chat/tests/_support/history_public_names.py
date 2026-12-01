@@ -18,6 +18,7 @@ PUBLIC_NAMES = {
     'get_claw_run_result', 'get_claw_run_result_message',
     'get_conversation', 'get_conversation_model_context',
     'get_local_task_correlation', 'get_oracle_mesh_dispatch_for_owner',
+    'get_pc_output_dispatch_for_owner',
     'get_oracle_mesh_dispatch_pin', 'get_oracle_mesh_run_command',
     'get_oracle_mesh_run_correlation', 'get_oracle_mesh_run_open_state',
     'get_owner_conversation_artifact', 'get_pc_run_scope',

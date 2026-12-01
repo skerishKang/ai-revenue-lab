@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import hashlib
 import inspect
-import json
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -27,33 +26,7 @@ from .history_store_mesh_attempts import (
     finish_attempt, inspect_attempt, receive_attempt, store_attempt_original,
 )
 from .history_store_mesh_file_receipts import validate_file_receipt, retained_file_dispatch
-
-
-# #9098: the job-tracked operations a dispatch row may carry. The dispatch
-# caller builds this server-side; the store only serializes a bounded, known
-# shape so a later job_id continuation can reconstruct the request.
-_JOB_OPERATION_OPS = frozenset({
-    "read", "list", "read_chunk", "search", "session",
-    "write", "edit", "move", "delete", "mkdir", "browser_act", "shell",
-})
-_JOB_OPERATION_JSON_MAX = 4_000  # tier-limit-keep: 4 one job-operation JSON stays a small row-sized value
-
-
-def _job_operation_json(operation: dict[str, Any] | None) -> str | None:
-    if operation is None:
-        return None
-    if not isinstance(operation, dict):
-        raise HistoryError("job operation must be an object")
-    if operation.get("op") not in _JOB_OPERATION_OPS:
-        raise HistoryError("job operation kind is not allowed")
-    if "path" in operation:
-        path = operation["path"]
-        if not isinstance(path, str) or not path or any(ord(ch) < 32 for ch in path):
-            raise HistoryError("job operation path is invalid")
-    encoded = json.dumps(operation, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
-    if len(encoded) > _JOB_OPERATION_JSON_MAX:
-        raise HistoryError("job operation is too large")
-    return encoded
+from .history_store_mesh_job_meta import JobMetaStore
 
 
 class MeshDispatchStore(StoreCore):
@@ -87,8 +60,6 @@ class MeshDispatchStore(StoreCore):
         share_roots: list[str] | None = None,
         retain_shell_receipt: bool = False,
         retain_file_receipt: bool = False,
-        background: bool = False,
-        job_operation: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """#4139 — stage one Oracle management-host execution for one run.
 
@@ -124,9 +95,6 @@ class MeshDispatchStore(StoreCore):
         if read_only is not None and type(read_only) is not bool:
             raise HistoryError("read_only must be a boolean or null")
         read_only_flag = None if read_only is None else (1 if read_only else 0)
-        if type(background) is not bool:
-            raise HistoryError("background must be a boolean")
-        operation_json = _job_operation_json(job_operation)
         # #8037: the server-declared share addresses of this command. They ride
         # the staging call, never a caller value, and are echoed on the claimed
         # row so the executor can bound a share command without a schema column.
@@ -236,7 +204,6 @@ class MeshDispatchStore(StoreCore):
 
         now = _now_iso()
         if existing is not None:
-            await self._stage_job_meta(existing["dispatch_id"], background, operation_json)
             if retain_file_receipt:
                 return retained_file_dispatch(existing, keyed_job_id, fields)
             if retain_shell_receipt:
@@ -342,7 +309,6 @@ class MeshDispatchStore(StoreCore):
         )
         if created is None:
             raise HistoryError("oracle mesh dispatch unavailable")
-        await self._stage_job_meta(created["dispatch_id"], background, operation_json)
         return {**dict(created), **({"share_roots": list(share_roots)} if share_roots else {})}
 
     async def oldest_pending_oracle_mesh_dispatch(self, *, short_only: bool = False) -> dict[str, Any] | None:
@@ -1025,50 +991,4 @@ class MeshDispatchStore(StoreCore):
         if row is None:
             return None
         return _tagged(row)
-
-    async def _stage_job_meta(
-        self, dispatch_id: str, background: bool, operation_json: str | None
-    ) -> None:
-        """Persist a job-tracked dispatch's background/operation beside its row (#9098)."""
-        if not background and operation_json is None:
-            return
-        await self._run(
-            "INSERT OR REPLACE INTO dispatch_job_meta(dispatch_id, background, job_operation_json) "
-            "VALUES (?, ?, ?)",
-            dispatch_id, 1 if background else 0, operation_json,
-        )
-
-    async def get_pc_output_dispatch_for_owner(
-        self, *, user_id: str, dispatch_id: str
-    ) -> dict[str, Any] | None:
-        """#9098 — one job/background dispatch for its owner, with its operation.
-
-        Mirrors the queue store's reader: the private job continuation reads the
-        original operation (op + selectors) from this row so a `job_id` resume
-        reconstructs exactly what was started. A row without metadata reads as
-        no job operation, exactly like the legacy rows.
-        """
-        if not isinstance(user_id, str) or not user_id:
-            return None
-        if not isinstance(dispatch_id, str) or not dispatch_id:
-            return None
-        row = await self._first(
-            "SELECT d.dispatch_id, d.user_id, d.run_id, d.kind, d.device_id, "
-            "d.tool_request_ref, d.state, d.termination, d.exit_code, "
-            "COALESCE(m.background, 0) AS background, m.job_operation_json AS job_operation_json "
-            "FROM oracle_mesh_dispatch AS d "
-            "LEFT JOIN dispatch_job_meta AS m ON m.dispatch_id = d.dispatch_id "
-            "WHERE d.dispatch_id=? AND d.user_id=?",
-            dispatch_id, user_id,
-        )
-        if row is None:
-            return None
-        data = dict(row)
-        raw = data.pop("job_operation_json", None)
-        data["background"] = bool(data.get("background"))
-        try:
-            data["job_operation"] = json.loads(raw) if raw else None
-        except (TypeError, ValueError):
-            data["job_operation"] = None
-        return _tagged(data)
 

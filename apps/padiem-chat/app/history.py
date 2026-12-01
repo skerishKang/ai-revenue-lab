@@ -99,7 +99,7 @@ from .history_store_accounts import AccountStore
 from .history_store_conversations import ConversationStore
 from .history_store_runs import RunStore
 from .history_store_run_events import RunEventStore
-from .history_store_mesh import MeshDispatchStore
+from .history_store_mesh import JobMetaStore, MeshDispatchStore
 from .history_store_mesh_attempts import dispatch_pin
 from .history_store_mesh_receipts import run_command
 
@@ -141,7 +141,7 @@ __all__ = [
 ]
 
 
-class D1HistoryStore(RunStore, RunEventStore, MeshDispatchStore, ConversationStore, AccountStore, ApprovalHandoffStore):
+class D1HistoryStore(RunStore, RunEventStore, JobMetaStore, MeshDispatchStore, ConversationStore, AccountStore, ApprovalHandoffStore):
     """Cloudflare D1 adapter. All dynamic values use prepared statement binds."""
 
     _mesh_attempt_receipts = True
