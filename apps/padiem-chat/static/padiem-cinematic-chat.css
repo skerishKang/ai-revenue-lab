@@ -10,4 +10,4 @@
   font-size: 13px;
   font-weight: 700;
 }
-.cancel-stream-button:hover:not(:disabled) { background: var(--cancel-stream-hover-bg); }
+.cancel-stream-button:hover:not(:disabled) { --cancel-stream-hover-bg: rgba(255,92,92,.16); background: var(--cancel-stream-hover-bg); }
