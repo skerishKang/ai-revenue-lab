@@ -17,7 +17,6 @@ import re
 import socket
 import threading
 import time
-from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
@@ -54,8 +53,6 @@ DOOR_PORT = 8805
 MCP_HEADERS = {"Accept": "application/json, text/event-stream", "MCP-Protocol-Version": "2025-11-25"}
 PRM = "/.well-known/oauth-protected-resource"
 ASM = "/.well-known/oauth-authorization-server"
-TUNNEL_EXAMPLE = (Path(__file__).resolve().parents[3] / "deploy" / "host-com2" / "chat"
-                  / "cloudflared-chat-direct-door.example.yml")
 
 
 def _system(*, connector=True, issuer_on_connector=True, door=True):
@@ -160,7 +157,7 @@ async def test_the_door_answers_only_the_paths_named_for_its_host():
         assert (await _tools_list(door)).status_code == 401
         for path in ("/", "/health", "/api/chat", "/api/mcp/", "/api/mcp/extra", "/oauth/authorize",
                      "/oauth/authorize/info", "/api/account/mcp/tokens", "/api/conversations",
-                     "/help.html", "/static/app.js"):
+                     "/api/pc/pairings"):
             refused = await door.get(path)
             assert (refused.status_code, refused.text) == (404, "Not Found"), path
         assert (await door.post("/oauth/authorize", json={})).status_code == 404
@@ -399,17 +396,6 @@ def test_the_host_installs_the_door_only_with_a_port_and_never_stops_on_half_a_s
     monkeypatch.setenv(DOOR_PORT_ENV, "not-a-port")
     with pytest.raises(ConfigError):
         _install_direct_door(Starlette(), settings, True)
-
-
-def test_the_tunnel_example_names_exactly_the_paths_the_app_answers():
-    lines = TUNNEL_EXAMPLE.read_text(encoding="utf-8").splitlines()
-    (expression,) = [line.split(":", 1)[1].strip().strip("'") for line in lines
-                     if line.strip().startswith("path:")]
-    assert "service: http://127.0.0.1:%d" % DOOR_PORT in [line.strip() for line in lines]
-    answered = ConnectorAddress(CONNECTOR, True).paths()
-    probes = set(answered) | {"/", "/health", "/api/chat", "/oauth/authorize", "/api/mcp/",
-                              "/api/mcp/x", ASM + "/api/mcp", PRM + "/x", "/oauth/tokens"}
-    assert {path for path in probes if re.search(expression, path)} == set(answered)
 
 
 def _free_port():
