@@ -293,8 +293,14 @@ class RunEventStore(StoreCore):
                 command_id=command_scope, summary=summary, content=content,
                 status=status, preserve_edges=preserve_edges,
             )
-        body = _bounded_text(content, "local_task_result", preserve_edges=preserve_edges)
-        if len(body) > MAX_HISTORY_MESSAGE_CHARS:
+        # #9098: the same verified-grade message bound #9272 uses elsewhere.
+        # A member keeps the bounded preview; a verified admin row is None and
+        # the original local-task-result text is stored in full.
+        message_chars = await self._history_message_limit(user_id)
+        body = _bounded_text(
+            content, "local_task_result", max_chars=message_chars, preserve_edges=preserve_edges,
+        )
+        if message_chars is not None and len(body) > message_chars:
             raise HistoryError("local_task_result is not bounded")
         owned = await self._first(
             "SELECT id, conversation_id, result_summary FROM claw_run_history WHERE run_id=? AND user_id=?",
