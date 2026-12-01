@@ -28,6 +28,7 @@ from .claw_pc_read_command import PC_READ_OFFSET_MAX as _PC_READ_OFFSET_MAX
 from .pc_delegation_routes import load_pc_delegation
 from .pc_work_context import resolve_pc_work_context
 from .mcp_gateway_store import PC_ENGINE_JOB_TOOLS
+from .history_constants import CONNECTOR_RUN_TITLE_PREFIX
 from .mcp_file_receipts import keyed_file_intent
 from padiem_ai_core.pc_file_receipts import MCP_FILE_RECEIPT_TOOLS
 from padiem_ai_core.pc_tool_limits import MEMBER_LIMITS
@@ -707,7 +708,7 @@ async def _stage_mcp_shell_run(
               if retry_key is not None else new_run_id())
     conversation_id = await store.record_chat_pc_drive_run(
         user_id=uid, run_id=run_id, workspace_id=workspace_id, user_text=label,
-        conversation_id=None, action="pc_files_query", title_prefix="외부 AI PC 작업: ", **keys, **({"retain_shell_receipt": True} if retry_key is not None else {}),
+        conversation_id=None, action="pc_files_query", title_prefix=CONNECTOR_RUN_TITLE_PREFIX, **keys, **({"retain_shell_receipt": True} if retry_key is not None else {}),
     )
     return run_id, conversation_id
 
@@ -916,7 +917,7 @@ async def execute_mcp_pc_tool(request, principal, tool_name, arguments, *, appro
     label = "외부 AI 도구 요청: " + tool_name
     conversation_id = await store.record_chat_pc_drive_run(user_id=uid, run_id=run_id,
         workspace_id=workspace_id, user_text=label,
-        action="pc_browser_query" if browser else "pc_files_query", title_prefix="외부 AI PC 작업: ",
+        action="pc_browser_query" if browser else "pc_files_query", title_prefix=CONNECTOR_RUN_TITLE_PREFIX,
         **_connector_record_args(browser_context, token_id=token_id),
         **({"retain_shell_receipt": True} if file_intent is not None else {}))
     # #7065: pc_edit is the one tool whose plan is narrower than its scope, so
@@ -984,8 +985,9 @@ async def execute_mcp_pc_tool(request, principal, tool_name, arguments, *, appro
             pc_action_context=[], pc_delegation=await load_pc_delegation(request, uid),
             pc_gateway=gateway)
     except B62OrchestrationError as exc:
-        # The engine refused or could not be reached: no PC work was
-        # dispatched, so the branch is named, not answered as unknown.
+        # The engine refused or could not be reached: no PC work was dispatched,
+        # so the branch is named, and the run staged above ends here as failed.
+        await _append_lane_notice(request, store, uid=uid, run_id=run_id, content=exc.user_message, status="failed")
         raise ChatPCDriveError("chat_pc_engine_unavailable", exc.user_message,
                                exc.status_code, cause=exc.code) from exc
     try:
@@ -1007,10 +1009,32 @@ async def execute_mcp_pc_tool(request, principal, tool_name, arguments, *, appro
     if result["status"] not in {"running", "queued"} and not (
         file_intent is not None and result["status"] == "confirmation_required"
     ):
-        await _append_lane_notice(request, store, uid=uid, run_id=run_id,
-            content=str(result.get("answer", "")),
-            status="completed" if result["status"] in {"completed", "confirmation_required"} else "failed")
+        await _settle_tool_run(request, store, uid=uid, run_id=run_id, result=result,
+                               append_notice=_append_lane_notice)
     return {**result, "run_id": run_id}
+
+
+async def _settle_tool_run(request, store, *, uid, run_id, result, append_notice) -> None:
+    """Close a connector run with the tool's own answer.
+
+    The command's result closes the run the moment it arrives, which can be
+    just before this answer is ready. The answer still belongs in the
+    conversation, so when the run is already closed as completed it is stored
+    beside the result instead of being dropped.
+    """
+    status = "completed" if result["status"] in {"completed", "confirmation_required"} else "failed"
+    answer = str(result.get("answer", ""))
+    if await append_notice(request, store, uid=uid, run_id=run_id, content=answer, status=status):
+        return
+    keep = getattr(store, "append_step_result_message", None)
+    if status != "completed" or not answer or not callable(keep):
+        return
+    try:
+        run = await store.get_claw_run(uid, run_id)
+        if isinstance(run, dict) and run.get("status") == "completed":
+            await keep(user_id=uid, run_id=run_id, message_id=run_id + "_notice", content=answer)
+    except Exception:
+        return
 
 
 _RESUME_TOOL_IDENTITY = {
@@ -1175,4 +1199,12 @@ async def _resume_pc_files(
                 store=store, principal=None, uid=uid, device_id=device_id, run_id=run_id,
             )
         result["resume"] = {"tool": tool_name, "argument": "job_id", "job_id": job_id}
+    elif result["status"] not in {"queued", "running"}:
+        # The job this call came back for has ended, and so has its run. The
+        # first call left it open because it only handed the job id back.
+        notice = globals().get("_append_lane_notice")
+        if notice is None:
+            from .chat_pc_drive import _append_lane_notice as notice
+        await _settle_tool_run(request, store, uid=uid, run_id=run_id, result=result,
+                               append_notice=notice)
     return result

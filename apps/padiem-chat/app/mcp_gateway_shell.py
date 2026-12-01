@@ -931,6 +931,26 @@ def _output_page_fields(page, *, offset: int, length: int, size: int) -> dict | 
             "next_offset": end, "committed_bytes": committed, "eof": page["eof"]}
 
 
+async def _settle_job_run(request, *, uid, run_id, state) -> None:
+    """The job has ended, so the run it belongs to has ended.
+
+    A result that reaches this server closes its run where it arrives. A job
+    that ends with no result — the PC never answered, the owner stopped it, the
+    turn moved on — is closed in the queue, which does not hold the run row.
+    Reading the job is where this server learns of that end, so the run is
+    closed here. Only a run the connector staged is touched, and a run already
+    closed keeps what it has.
+    """
+    seal = getattr(getattr(request.app.state, "history_store", None), "seal_connector_run", None)
+    if not callable(seal) or not isinstance(run_id, str) or not run_id:
+        return
+    status = state if state in ("completed", "cancelled") else "failed"
+    try:
+        await seal(user_id=uid, run_id=run_id, summary=status, status=status)
+    except Exception:
+        return
+
+
 async def _job_snapshot(request, *, identity, subject_id, job_id, offset, length,
                         require_receipt=True):
     private = await _authorize_job(request, identity=identity, job_id=job_id,
@@ -949,6 +969,8 @@ async def _job_snapshot(request, *, identity, subject_id, job_id, offset, length
               "termination": dispatch.get("termination"), "exit_code": dispatch.get("exit_code"),
               "output": "", "offset": offset, "bytes_returned": 0, "next_offset": offset,
               "committed_bytes": 0, "eof": False, "_job_receipt": job_id}
+    if state not in {"queued", "running"}:
+        await _settle_job_run(request, uid=identity["user_id"], run_id=dispatch["run_id"], state=state)
     if state == "skipped":
         return {**result, "code": SKIPPED_TURN_ENDED, "answer": SKIPPED_TURN_ENDED_ANSWER}
     if state in {"queued", "running"}:
@@ -1198,6 +1220,9 @@ async def execute_pc_shell_stop(request, *, identity, job_id):
         removed = await _dispatch_row(request, uid=identity["user_id"], dispatch_id=job_id)
         if (isinstance(removed, dict) and removed.get("state") != "pending"
                 and removed.get("termination") == "cancelled"):
+            # Nothing will ever report on work that never left the line.
+            await _settle_job_run(request, uid=identity["user_id"], run_id=private["run_id"],
+                                  state="cancelled")
             return {"status": "stopping", "stop_confirmed": True, "step": "removed_from_line",
                     "answer": "대기 중이던 작업을 줄에서 뺐습니다. PC에서는 실행되지 않았습니다.",
                     "job_id": job_id, "_job_receipt": job_id}

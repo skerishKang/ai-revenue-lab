@@ -42,7 +42,21 @@
         clawRunsRead = emptyClawRunsRead();
       }
 
+      // The sidebar asks a different question: which of the conversations it has
+      // drawn are Claw threads. The server answers for exactly those, so the
+      // answer no longer depends on how much other work the account has done.
+      async function readClawThreadRuns(conversationIds) {
+        const asked = "?claw_threads=" + conversationIds.map(encodeURIComponent).join(",");
+        const response = await fetch("/api/claw/runs" + asked, {
+          headers: { "Accept": "application/json" }, cache: "no-store",
+        });
+        const data = await response.json().catch(() => null);
+        return { response, data };
+      }
+
       function readClawRuns(limit, epoch, options) {
+        // Its own read: a page of the history can not answer it.
+        if (options && Array.isArray(options.clawThreads)) return readClawThreadRuns(options.clawThreads);
         const force = Boolean(options && options.force === true);
         const now = Date.now();
         // An explicit refresh asks the server. A read already open still answers
