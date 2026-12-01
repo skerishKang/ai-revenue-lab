@@ -8,8 +8,12 @@ one PowerShell script that answers it:
   never ends inside a multi-byte Korean character; ``next_offset`` is the
   first byte of the next chunk, and repeating the same request after an
   interruption returns exactly the same range;
-* office/PDF/HWPX files are supplied to the existing Core parser in blocks.
-  The range is sliced from extracted text after reading the complete source.
+* office/PDF/HWPX files use the fixed verified helper-release parser EXE
+  when the server has a fresh exact paired-release report from this PC. Older
+  or unpaired PCs keep the existing isolated Python child. Both use the
+  PADIEM-PC-DOC/2 raw-binary stdin stream and preserve the UTF-16 character
+  range, next_offset and eof contract; member source bytes use the central
+  grade row and verified admins pass None.
 
 Offsets are always server-declared: the caller may name a range, the PC never
 expands it.
@@ -39,7 +43,6 @@ PC_READ_OFFICE_MEDIA = {
     ".pdf": "application/pdf",
     ".hwpx": "application/hwp+zip",
 }
-
 
 def pc_read_offset(value: Any) -> int | None:
     if type(value) is not int or value < 0 or value > PC_READ_OFFSET_MAX:
@@ -100,6 +103,7 @@ def pc_read_chunk_command(
     page_count: int | None = None, sheet: str | None = None,
     cell_range: str | None = None,
     source_max_bytes: int | None = MEMBER_LIMITS.read_max_bytes,
+    parser_ready: bool = False,
     selection_unbounded: bool = False,
 ) -> str:
     """Build the one range-read script for ``root/relative``.
@@ -140,6 +144,7 @@ def pc_read_chunk_command(
     selector_lines = (pc_document_lines(
         name=file_name, page=page, page_count=page_count,
         sheet=sheet, cell_range=cell_range, source_max_bytes=source_max_bytes,
+        parser_ready=parser_ready,
         selection_unbounded=selection_unbounded,
     ) if document_mode else None)
     lines = [
@@ -189,7 +194,7 @@ def pc_read_chunk_command(
     elif office:
         lines.extend(pc_office_text_lines(
             name=file_name, media_type=office_media_type(file_name) or "",
-            source_max_bytes=source_max_bytes,
+            source_max_bytes=source_max_bytes, parser_ready=parser_ready,
         ))
     else:
         lines.extend(_text_lines())

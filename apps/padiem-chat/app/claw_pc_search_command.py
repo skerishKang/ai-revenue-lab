@@ -6,16 +6,16 @@ it means a file name or file contents. Everything (``es.exe``) is used for name
 search when it is installed, ripgrep for text/code content, and plain cmdlets
 are the fallback for both, so the tool works on a PC that has neither program.
 
-Office, PDF and HWPX documents are read through the reviewed PC-side parser
-child (``kagent.document_parser_child``, Core ``document_normalization``) when
-the connector interpreter is available: only the matching line travels back,
-never the document. Two file classes are never opened:
+Office, PDF and HWPX documents use the hash-verified companion parser EXE
+only when the server has a fresh exact paired-release report from this PC.
+Unpaired PCs keep the existing Python parser path. Only matching snippets reach
+the model. Two file classes are never opened:
 
 * A cloud placeholder (OneDrive and similar) carries the Offline or
   RecallOnDataAccess attribute. It is reported as ``not_downloaded`` and its
   bytes are never read, so a search never pulls a file down.
-* A document larger than the prefix bound is parsed from its first bytes only;
-  the row says ``partial`` instead of pretending the whole file was read.
+* A document over 64 MiB refuses with ``source_limit_exceeded``. It is never
+  silently parsed from only its leading bytes.
 """
 
 from __future__ import annotations
@@ -24,6 +24,9 @@ import unicodedata
 from typing import Any, Iterable, Mapping
 from padiem_ai_core.pc_tool_limits import MEMBER_LIMITS
 from padiem_ai_core.powershell_literal import ps_literal, ps_utf8_literal
+from .claw_pc_parser_exe import pc_parser_function_lines
+from .claw_pc_search_legacy import legacy_office_search_lines
+from .claw_pc_search_office import fixed_office_search_lines
 from .claw_pc_search_safety import safe_search_gate_lines
 from .pc_share_timeout import registered_share_search_path
 
@@ -35,7 +38,7 @@ PC_SEARCH_SCAN_MAX_FILES = MEMBER_LIMITS.legacy_search_scan_cap
 #: The most documents one content search opens with the parser child. Each one
 #: is a separate process, so this bounds both the answer and its latency.
 PC_SEARCH_MAX_OFFICE_FILES = MEMBER_LIMITS.legacy_search_max_office_files
-#: A document larger than this is parsed from this many leading bytes only.
+#: Wire compatibility only; the fixed EXE reads the complete grade-bounded source.
 PC_SEARCH_OFFICE_PREFIX_BYTES = MEMBER_LIMITS.legacy_search_office_prefix_bytes
 PC_SEARCH_OFFICE_EXTENSIONS = (".docx", ".xlsx", ".pdf", ".hwpx")
 PC_SEARCH_OFFICE_MEDIA = {
@@ -150,6 +153,7 @@ def pc_search_command(
     time_limit_seconds: int | None = PC_SEARCH_TIME_LIMIT_SECONDS,
     office_file_limit: int | None = PC_SEARCH_MAX_OFFICE_FILES,
     registered_share_roots: Iterable[str] | None = None,
+    parser_ready: bool = False,
 ) -> str:
     """Build the search script for the approved roots.
 
@@ -244,6 +248,22 @@ def pc_search_command(
             if dispatch_id is not None else "$null"
         ),
         "$lastProgress=[datetime]::MinValue",
+        *(pc_parser_function_lines(
+            source_max_bytes=MEMBER_LIMITS.search_max_content_file_bytes,
+        ) if mode == "content" and parser_ready else []),
+        *(["function Test-OfficeSafePath([string]$full,[string]$root){",
+        "  $base=[IO.Path]::GetFullPath($root).TrimEnd([char]92,[char]47)",
+        "  $path=[IO.Path]::GetFullPath($full)",
+        "  if(-not($path.StartsWith($base+[char]92,[StringComparison]::OrdinalIgnoreCase))) {return $false}",
+        "  $walk=$base",
+        "  foreach($segment in @('')+@($path.Substring($base.Length).TrimStart([char]92,[char]47) -split '[\\\\/]')){",
+        "    if($segment){$walk=Join-Path $walk $segment}",
+        "    $node=Get-Item -LiteralPath $walk -Force -ErrorAction SilentlyContinue",
+        "    if($null -eq $node -or (($node.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0)){return $false}",
+        "  }",
+        "  return $true",
+        "}"] if mode == "content" and parser_ready else []),
+
         "function Test-Time {",
         "  if($null -ne $timeLimit -and $sw.Elapsed.TotalSeconds -ge $timeLimit){ $flags.time=$true; return $true }",
         "  if($null -ne $progressFile -and $sw.Elapsed.TotalSeconds - $lastProgress.TotalSeconds -ge "
@@ -369,59 +389,8 @@ def pc_search_command(
         "      }",
         "    }",
         "  }",
-        "  if($offices.Count -gt 0){",
-        "    $py=Get-Command python -ErrorAction SilentlyContinue | Select-Object -First 1",
-        "    $parser=$false",
-        "    if($py){",
-        "      $probe=@('{ }' | & $py.Source -P -m kagent.document_parser_child 2>$null)",
-        "      try { $parser=((($probe -join '') | ConvertFrom-Json).ok -eq $false) } catch { $parser=$false }",
-        "    }",
-        "    if($parser){ $flags.office='parser' } else { $flags.office='unavailable' }",
-        "    $opened=0",
-        "    foreach($o in $offices){",
-        "      if($rows.Count -ge $limit){ $flags.truncated=$true; break }",
-        "      $nameHit=($o.item.Name.Normalize([Text.NormalizationForm]::FormC).IndexOf($query,[StringComparison]::OrdinalIgnoreCase) -ge 0)",
-        "      if(-not $parser){",
-        "        if($nameHit){ Add-Row $o.item $o.label 'deferred' $null '' 'extractor_unavailable' $o.root } $null",
-        "        continue",
-        "      }",
-        "      if($null -ne $maxOffice -and $opened -ge $maxOffice){",
-        "        if($nameHit){ Add-Row $o.item $o.label 'deferred' $null '' 'office_cap' $o.root } $null",
-        "        else { $flags.truncated=$true }",
-        "        continue",
-        "      }",
-        "      $opened++",
-        "      $fs=[IO.File]::OpenRead($o.item.FullName)",
-        "      $len=[int][Math]::Min($fs.Length,$prefix)",
-        "      $buf=New-Object byte[] $len",
-        "      [void]$fs.Read($buf,0,$len)",
-        "      $fs.Close()",
-        "      $partial=([int64]$o.item.Length -gt [int64]$len)",
-        "      $envelope=@{name=$o.item.Name;media_type=$o.type;base64=[Convert]::ToBase64String($buf)} | ConvertTo-Json -Compress",
-        "      $report=@($envelope | & $py.Source -P -m kagent.document_parser_child 2>$null)",
-        "      $parsed=$null",
-        "      try { $parsed=(($report -join '') | ConvertFrom-Json) } catch { $parsed=$null }",
-        "      if($parsed -ne $null -and $parsed.ok -eq $true -and $parsed.text -is [string]){",
-        "        $idx=$parsed.text.IndexOf($query,[StringComparison]::OrdinalIgnoreCase)",
-        "        if($idx -ge 0){",
-        "          $startText=$parsed.text.LastIndexOf([char]10,$idx)+1",
-        "          $endText=$parsed.text.IndexOf([char]10,$idx)",
-        "          if($endText -lt 0){ $endText=$parsed.text.Length }",
-        "          $lineText=$parsed.text.Substring($startText,$endText-$startText).Trim()",
-        "          if($lineText.Length -gt 200){ $lineText=$lineText.Substring(0,200) }",
-        "          Add-Row $o.item $o.label 'matched' $null $lineText $(if($partial){'prefix_only'}else{''}) $o.root $null",
-        "        } elseif($nameHit){",
-        "          Add-Row $o.item $o.label 'name_only' $null '' '' $o.root $null",
-        "        }",
-        "      } elseif($partial){",
-        "        Add-Row $o.item $o.label 'partial' $null '' 'prefix_only' $o.root $null",
-        "      } elseif($nameHit){",
-        "        $code=if($parsed -ne $null -and $parsed.code){ ([string]$parsed.code -replace '[^a-z0-9_]','') } else { 'read_failed' }",
-        "        if($code.Length -gt 40){ $code=$code.Substring(0,40) }",
-        "        Add-Row $o.item $o.label 'deferred' $null '' $code $o.root $null",
-        "      }",
-        "    }",
-        "  }",
+        *(legacy_office_search_lines(PC_SEARCH_OFFICE_PREFIX_BYTES)
+          if not parser_ready else fixed_office_search_lines()),
         "}",
         "[ordered]@{ok=$true;mode=$mode;query=$query;engine=$($flags.engine);"
         "office=$($flags.office);count=$($rows.Count);truncated=$($flags.truncated);"

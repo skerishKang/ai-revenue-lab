@@ -24,16 +24,26 @@ def cohort(device_id, managed, percent):
 
 
 def _snapshot(manifest):
-    return {key: manifest[key] for key in ("version", "sha256", "download_url")}
+    from .pc_helper_pair_release import has_pair
+    keys = ("version", "sha256", "download_url")
+    if has_pair(manifest):
+        keys += ("parser_sha256", "parser_download_url", "release_manifest_sha256", "release_manifest_url")
+    return {key: manifest[key] for key in keys}
 
 
 def _checked_snapshot(value, minimum):
     from .pc_helper_version_routes import helper_manifest
 
-    if not isinstance(value, dict) or set(value) != {"version", "sha256", "download_url"}:
+    from .pc_helper_pair_release import paired_or_legacy, has_pair
+    if (not isinstance(value, dict) or not paired_or_legacy(value)
+            or set(value) != set(_snapshot(value))):
         raise ValueError("invalid release snapshot")
-    actual = helper_manifest(SimpleNamespace(pc_pairing_user_helper_url=value["download_url"],
-                                             pc_pairing_user_helper_sha256=value["sha256"]))
+    actual = helper_manifest(SimpleNamespace(
+        pc_pairing_user_helper_url=value["download_url"],
+        pc_pairing_user_helper_sha256=value["sha256"],
+        pc_pairing_user_parser_sha256=value.get("parser_sha256", "") if has_pair(value) else "",
+        pc_pairing_user_manifest_sha256=value.get("release_manifest_sha256", "") if has_pair(value) else "",
+    ))
     if actual is None or _snapshot(actual) != value or version_parts(value["version"]) is None:
         raise ValueError("invalid release snapshot")
     return {**value, "min_supported_version": minimum}

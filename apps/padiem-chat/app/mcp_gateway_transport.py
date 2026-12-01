@@ -216,9 +216,10 @@ def _static_tool_definitions(*, shell_user_mode_enabled: bool = False,
                   "offset과 length를 주면 그 파일의 그 바이트 구간만 읽고 전체 크기와 다음 offset을 함께 돌려줍니다"
                   "(한 번에 1,000,000바이트까지). start_line(1부터)과 line_count(최대 1000)로 "
                   "텍스트 줄도 읽습니다(응답 최대 256KiB). "
-                  "PDF는 page(1부터)와 page_count(최대 10), XLSX는 sheet와 range(A1:D30, 2,000셀)를 지정해 "
-                  "쪽·셀을 읽습니다(응답 최대 256KiB). 서로 다른 범위는 함께 쓸 수 없습니다. "
-                  "문서 선택은 앞부분 16MiB만 자르지 않고, 전체 확인이 안 되면 제한 초과로 거절합니다. "
+                  "PDF는 page(1부터)와 page_count, XLSX는 sheet와 range(A1:D30)로 쪽·셀을 읽습니다. "
+                  "회원은 선택당 10쪽·2,000셀, 관리자는 제한 없이 응답마다 나눠 next_cursor로 이어 읽습니다"
+                  "(응답 최대 256KiB). 서로 다른 범위는 함께 쓸 수 없습니다. "
+                  "회원 문서는 정해진 원본 크기를 넘으면 제한 초과로 거절하고, 관리자는 원본 전체를 이어 읽습니다. "
                   "범위를 주지 않으면 파일 전체를 읽습니다. "
                   "먼저 path 없이 pc_list로 등록 폴더와 표시 이름을 확인하세요.",
                   {"path": _PATH,

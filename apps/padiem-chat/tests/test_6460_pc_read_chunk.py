@@ -5,12 +5,15 @@ PowerShell, so those cases run on Windows and skip elsewhere.
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import shutil
 import subprocess
 import tempfile
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -69,12 +72,20 @@ def test_a_text_range_is_a_bounded_utf8_read():
 def test_a_document_range_uses_the_existing_parser_and_slices_text():
     script = pc_read_chunk_command(
         root=ROOT, relative="보고서.docx", offset=0, length=500,
+        parser_ready=True,
     )
-    assert "Get-Command python" in script
-    assert "-P -m kagent.pc_document_binary_wire" in script
-    assert "$source.CopyTo($pipe,65536)" in script
-    assert "mode='extract'" in script and ";offset=$offset;length=$length" in script
-    assert "ReadAllBytes" not in script and "ToBase64String" not in script
+    assert "Get-Command python" not in script
+    assert "kagent.pc_document_binary_wire" not in script
+    assert "Invoke-PadiemDocumentParser" in script
+    assert "padiem-document-parser.exe" in script
+    assert "Get-FileHash -LiteralPath $parserPath" in script
+    assert "PADIEM-PC-DOC/2" in script
+    assert "$inputFile.CopyTo($stream,65536)" in script
+    assert "mode='extract'" in script and "size_bytes=$size" in script
+    assert "offset=$offset" in script and "length=$length" in script
+    assert "[IO.File]::ReadAllBytes($path)" not in script
+    assert "ToBase64String" not in script
+    assert "source_limit_exceeded" in script
     # Every document format names its real media type; no new parser exists.
     for name, media in (
         ("a.docx", PC_READ_OFFICE_MEDIA[".docx"]),
@@ -82,7 +93,8 @@ def test_a_document_range_uses_the_existing_parser_and_slices_text():
         ("a.pdf", PC_READ_OFFICE_MEDIA[".pdf"]),
         ("a.hwpx", PC_READ_OFFICE_MEDIA[".hwpx"]),
     ):
-        built = pc_read_chunk_command(root=ROOT, relative=name, offset=0, length=10)
+        built = pc_read_chunk_command(root=ROOT, relative=name, offset=0, length=10,
+                                      parser_ready=True)
         assert media in built
 
 
@@ -292,3 +304,70 @@ def test_a_plain_file_reads_from_each_drive_root(tmp_path):
         assert answer.get("text") == "D 드라이브 평범한 파일"
     finally:
         shutil.rmtree(folder, ignore_errors=True)
+
+
+def _parser_ready_world(monkeypatch, *, parser_sha="b" * 64, age=5, helper_sha="a" * 64):
+    from app import pc_helper_rollout as rollout
+    from app import pc_helper_version_routes as versions
+    from app.pc_document_parser_ready import paired_document_parser_ready
+
+    now = datetime.now(timezone.utc)
+    offer = {
+        "version": "0.3.0-rc1", "sha256": "a" * 64,
+        "parser_sha256": "b" * 64,
+        "parser_download_url": "https://downloads.padiem.net/pc-helper/0.3.0-rc1/padiem-document-parser.exe",
+        "release_manifest_sha256": "c" * 64,
+        "release_manifest_url": "https://downloads.padiem.net/pc-helper/0.3.0-rc1/pc-helper-manifest.json",
+    }
+    manifest = {**offer, "download_url": "https://downloads.padiem.net/pc-helper/0.3.0-rc1/padiem-user-helper.exe"}
+
+    async def selected(*args, **kwargs):
+        return offer
+
+    monkeypatch.setattr(versions, "helper_manifest", lambda state: manifest)
+    monkeypatch.setattr(rollout, "device_offer", selected)
+    observed = {
+        "task_present": True, "install_dir_present": True, "pipe_open": True,
+        "interactive_session": True, "helper_build": helper_sha[:12],
+        "helper_sha256": helper_sha, "helper_version": offer["version"],
+        "helper_status_present": True, "parser_sha256": parser_sha,
+    }
+    row = {
+        "device_id": "node//parser-ready", "state": observed,
+        "helper_sha256": helper_sha, "helper_version": offer["version"],
+        "received_at": (now - timedelta(seconds=age)).isoformat(),
+    }
+
+    class Store:
+        async def load_helper_ready(self, *, device_id, include_versions):
+            assert device_id == "node//parser-ready" and include_versions is True
+            return row
+
+    return paired_document_parser_ready, SimpleNamespace(mesh_device_drive_store=Store()), now, row
+
+
+def test_paired_parser_ready_requires_fresh_exact_helper_and_parser_digests(monkeypatch):
+    ready, state, now, _row = _parser_ready_world(monkeypatch)
+    assert asyncio.run(ready(state, device_id="node//parser-ready", now=now)) is True
+
+
+@pytest.mark.parametrize("override", [
+    {"parser_sha": "d" * 64},
+    {"parser_sha": None},
+    {"age": 181},
+    {"helper_sha": "e" * 64},
+])
+def test_paired_parser_ready_falls_back_for_missing_stale_or_mismatched_reports(monkeypatch, override):
+    ready, state, now, _row = _parser_ready_world(monkeypatch, **override)
+    assert asyncio.run(ready(state, device_id="node//parser-ready", now=now)) is False
+
+
+def test_paired_parser_ready_fails_closed_when_the_report_store_is_unavailable(monkeypatch):
+    ready, state, now, _row = _parser_ready_world(monkeypatch)
+
+    class Broken:
+        async def load_helper_ready(self, **kwargs):
+            raise RuntimeError("store unavailable")
+
+    state.mesh_device_drive_store = Broken()
+    assert asyncio.run(ready(state, device_id="node//parser-ready", now=now)) is False

@@ -1,10 +1,10 @@
 """One summary line per minute for the connector-context hook (PR-B).
 
 The hook runs inside the presence beat, and several of its exits used to be
-silent. A journal without an ensure line could not say which exit was taken.
-Each outcome is counted here, and one WARNING line per minute that saw any
-outcome carries the counts. Counts only: no owner, device, account, token or
-exception text is ever logged.
+silent. Each outcome is counted here, and one WARNING line per minute that saw any
+outcome carries the counts. The line names the process that counted it: the queue
+(which marks owners for the Chat host) or the Chat host (which ensures them).
+Counts only: no owner, device, account, token or exception text is ever logged.
 """
 
 from __future__ import annotations
@@ -24,17 +24,21 @@ OUTCOMES = (
     "unavailable",      # no authority, or no ensure method on the app
     "throttled",        # an owner's window is still open
     "scheduled",        # the ensure was started in the background
+    "marked",           # the queue left a mark for the Chat host to ensure
     "no_link",          # the beat named no active, unpaused link; the map answered
     "directory_error",  # the link directory call failed; the map answered
 )
+PROCESSES = frozenset({"chat", "queue"})
 _STATE_ATTR = "pairing_connector_context_minute"
+_PROCESS_ATTR = "connector_context_proc"
 
 
 class ContextMinute:
     """Counts hook outcomes; flushes one WARNING line when the minute changes."""
 
-    def __init__(self, clock: Callable[[], float] | None = None) -> None:
+    def __init__(self, clock: Callable[[], float] | None = None, *, proc: str = "chat") -> None:
         self._clock = time.time if clock is None else clock
+        self._proc = proc if proc in PROCESSES else "chat"
         self._minute: str | None = None
         self._counts: Counter = Counter()
 
@@ -54,8 +58,9 @@ class ContextMinute:
         if self._minute is None or not self._counts:
             return
         _LOG.warning(
-            "pairing_connector_context_minute minute=%s %s",
+            "pairing_connector_context_minute minute=%s proc=%s %s",
             self._minute,
+            self._proc,
             " ".join(f"{name}={self._counts[name]}" for name in OUTCOMES),
         )
         self._counts = Counter()
@@ -65,7 +70,7 @@ def context_minute(app: Any) -> ContextMinute:
     state = app.state
     minute = getattr(state, _STATE_ATTR, None)
     if not isinstance(minute, ContextMinute):
-        minute = ContextMinute()
+        minute = ContextMinute(proc=getattr(state, _PROCESS_ATTR, "chat"))
         setattr(state, _STATE_ATTR, minute)
     return minute
 

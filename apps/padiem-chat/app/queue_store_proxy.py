@@ -135,6 +135,8 @@ QUEUE_PAIRING_METHODS = frozenset({
 })
 
 QUEUE_PRESENCE_METHODS = frozenset({"upsert", "load"})
+#: The owners the queue marked for this host to ensure (#261201).
+QUEUE_CONTEXT_MARK_METHODS = frozenset({"take_connector_context_owners"})
 QUEUE_DRIVE_METHODS = frozenset({
     "upsert_drives", "load_drives",
     # #7987: the helper readiness the same executor round observes.
@@ -311,7 +313,7 @@ class QueueStoreClient:
         safe_method = method if method in (
             QUEUE_DISPATCH_METHODS | QUEUE_PAIRING_METHODS | QUEUE_PRESENCE_METHODS
             | QUEUE_DRIVE_METHODS | QUEUE_PC_OUTPUT_METHODS | QUEUE_DESKTOP_TEXT_METHODS
-            | _QUEUE_SHELL_INPUT_METHODS
+            | _QUEUE_SHELL_INPUT_METHODS | QUEUE_CONTEXT_MARK_METHODS
         ) else "other"
 
         def record(outcome, reason, exception="none", transport_phase="none"):

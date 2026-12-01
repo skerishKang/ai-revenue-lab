@@ -67,6 +67,10 @@ class StoreCore:
         """The member message bound; a verified admin uses the same table's None."""
         return (await self._history_tier_limits(user_id, product_scope)).ui_chat_message_chars
 
+    async def local_task_result_char_limit(self, user_id: str) -> int | None:
+        """The member local-task-result projection bound; a verified admin uses None."""
+        return (await self._history_tier_limits(user_id)).local_task_result_chars
+
     def set_dispatch_authority(self, authority: Any) -> None:
         if authority is None or authority is self:
             return
