@@ -26,7 +26,7 @@
   function details(id, state) {
     if (!signedIn()) return {
       headline: tr("먼저 Padiem에 로그인해 주세요", "Sign in to Padiem first"),
-      copy: tr("한 번 로그인하면 CLAW에서 연결을 관리할 수 있습니다.",
+      copy: tr("한 번 로그인하면 클로에서 연결을 관리할 수 있습니다.",
                "Your Padiem account manages your Claw connections."),
       foot: tr("외부 계정이나 PC 프로그램에 별도 Padiem 로그인이 필요하지 않습니다.",
                "No second Padiem sign-in is needed inside the connector."),
@@ -34,7 +34,7 @@
     };
     if (state === "unknown" && id === "pc") return {
       headline: tr("컴퓨터 연결 상태를 확인해 주세요", "Check this computer"),
-      copy: tr("서버에서 PC 상태를 확인하지 못했습니다. 아직 설치 전이라면 Connector를 설치해 주세요.",
+      copy: tr("컴퓨터 상태를 확인하지 못했습니다. 아직 설치 전이라면 파디엠 연결 프로그램을 설치해 주세요.",
                "The PC status is unavailable. Install Connector if you have not already."),
       foot: tr("설치 후 자동으로 켜지고 연결됩니다. 설치 파일은 받은 뒤 10분 안에 열어야 합니다.",
                "It starts and connects automatically after install. Run the install file within 10 minutes of downloading it."),
@@ -44,7 +44,7 @@
       headline: tr("연결 상태를 확인할 수 없어요", "Connection status unavailable"),
       copy: tr("아직 서버에서 연결 여부를 확인하지 못했습니다. 연결 설정에서 상태를 확인해 주세요.",
                "The server has not confirmed this connection. Check its settings."),
-      foot: tr("확인 전에는 임의로 ON이나 OFF로 바꾸지 않습니다.",
+      foot: tr("상태를 확인한 뒤 연결 여부를 표시합니다.",
                "ON and OFF are not assumed without verification."),
       button: tr("연결 설정 보기", "View connection settings"), intent: "manage"
     };
@@ -53,7 +53,7 @@
       headline: tr("GitHub가 일시 중지되어 있어요", "GitHub is paused"),
       copy: tr("연결 정보는 유지됩니다. 다시 켜면 기존 GitHub 계정으로 사용합니다.",
                "Your authorization is retained. Resume without signing in again."),
-      foot: tr("실제 GitHub 접근이 확인된 후 ON으로 표시됩니다.",
+      foot: tr("GitHub 접근이 확인되면 연결됨으로 표시됩니다.",
                "ON appears only after real GitHub access is verified."),
       button: tr("GitHub 다시 켜기", "Resume GitHub"), intent: "resume-github"
     };
@@ -69,13 +69,13 @@
       headline: tr("Google Drive가 연결되어 있어요", "Google Drive is connected"),
       copy: tr("드라이브 연결은 유지됩니다. 계정 연결 자체를 삭제하려면 커넥터 관리에서 선택해 주세요.",
                "Your Drive link is retained. Use Connectors to remove account authorization."),
-      foot: tr("일시 중지는 아직 지원하지 않습니다. OFF를 연결 삭제처럼 처리하지 않습니다.",
+      foot: tr("일시 중지는 아직 지원하지 않습니다. 연결 정보는 유지됩니다.",
                "Temporary Drive pause is not yet supported; OFF must not revoke the link."),
       button: tr("연결 관리", "Manage connection"), intent: "manage"
     } : {
-      headline: tr(labels[id] + " 연결됨", labels[id] + " connected"),
+      headline: tr(id === "pc" ? "내 컴퓨터 연결됨" : labels[id] + " 연결됨", labels[id] + " connected"),
       copy: tr(id === "pc" ?
-        "설치된 Connector는 기본적으로 자동으로 켜지고 다시 연결합니다." :
+        "설치된 연결 프로그램은 자동으로 켜지고 다시 연결합니다." :
         "GitHub 연결이 확인됐습니다. 연결 관리에서 권한을 확인할 수 있습니다.",
         id === "pc" ? "The installed Connector starts and reconnects automatically." :
         "GitHub access is verified. Manage permissions in connection settings."),
@@ -84,8 +84,8 @@
       button: tr("연결 관리", "Manage connection"), intent: "manage"
     };
     if (id === "pc") return {
-      headline: tr("컴퓨터에 Connector를 설치해 주세요", "Install Padiem Connector"),
-      copy: tr("설치가 끝나면 자동으로 켜져 CLAW와 연결됩니다. 설치 파일은 받은 뒤 10분 안에 열어야 합니다.",
+      headline: tr("컴퓨터에 파디엠 연결 프로그램을 설치해 주세요.", "Install Padiem Connector"),
+      copy: tr("설치가 끝나면 클로에 자동으로 연결됩니다. 설치 파일은 받은 뒤 10분 안에 열어야 합니다.",
                "Once installed, Connector starts and connects to CLAW automatically. Run the install file within 10 minutes of downloading it."),
       foot: tr("별도 로그인이나 '프로그램 켜기' 단계는 필요하지 않습니다. 시간이 지나면 새 파일을 받아 주세요.",
                "No extra sign-in or start step. If the window passes, download a fresh file."),
@@ -95,7 +95,7 @@
       headline: tr("Google Drive를 연결해 주세요", "Connect Google Drive"),
       copy: tr("Google 계정으로 로그인하고 드라이브 접근을 허락해 주세요.",
                "Sign in with Google and authorize Drive access."),
-      foot: tr("연결이 실제 확인된 후에만 ON으로 바뀝니다.",
+      foot: tr("연결이 확인되면 연결됨으로 표시됩니다.",
                "ON appears only after the connection is verified."),
       button: tr("Google Drive 연결", "Connect Google Drive"), intent: "connect-drive"
     };
@@ -116,7 +116,15 @@
     const state = ["on","off","unknown"].includes(button.dataset.connectionState)
       ? button.dataset.connectionState : "unknown";
     const copy = details(id, state);
-    eyebrow.textContent = labels[id] + " · " + (state === "unknown" ? tr("상태 확인", "Status") : state.toUpperCase());
+    const label = id === "pc" ? tr("내 컴퓨터", "My computer") : labels[id];
+    const linked = button.dataset.connectionLinked === "true";
+    const pcPhase = document.querySelector('[data-claw-card="computer"]')?.dataset.pcPhase;
+    const status = state === "unknown" ? tr("확인 중", "Checking")
+      : state === "on" ? tr("연결됨", "Connected")
+      : (id === "github" && linked) || (id === "pc" && button.dataset.pcPaused === "true") ? tr("일시 중지", "Paused")
+      : id === "pc" && pcPhase === "offline" ? tr("현재 연결 끊김", "Offline")
+      : tr("연결 안 됨", "Not connected");
+    eyebrow.textContent = label + " · " + status;
     title.textContent = copy.headline;
     description.textContent = copy.copy;
     hint.textContent = copy.foot;

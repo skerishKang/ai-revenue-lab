@@ -55,7 +55,7 @@
   const COPY = Object.freeze({
     ko: {
       heading: "이 계정과 연결된 PC",
-      help: "지금 쓰는 Windows PC에서 설치 파일을 한 번 열면 이 계정에 저절로 연결됩니다.",
+      help: "지금 쓰는 윈도우 컴퓨터에서 설치 파일을 한 번 열면 이 계정에 저절로 연결됩니다.",
       connect: "이 PC 연결하기",
       connecting: "PC 연결 파일을 준비하고 있습니다.",
       connected: "설치 파일을 내려받았습니다. 아래 여는 방법대로 해 주세요.",

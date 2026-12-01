@@ -84,7 +84,7 @@
       connectedChip: "내 PC 연결됨",
       connectChip: "연결하기",
       starterConnected: "● 내 PC 연결됨",
-      starterOffline: "○ PC 오프라인",
+      starterOffline: "○ 현재 연결 끊김",
       starterDisconnected: "○ 연결 안 됨",
       starterGuest: "로그인하면 쓸 수 있어요",
       // Fallbacks only. The shared connector vocabulary owns these four lines;
@@ -805,7 +805,7 @@
   function rowStateLabel(link) {
     const labels = {
       active: ["연결됨", "Connected"],
-      offline: ["오프라인", "Offline"],
+      offline: ["현재 연결 끊김", "Offline"],
       paused: ["멈춤", "Paused"],
       pending_verification: ["확인 대기 중", "Waiting"],
       revoked: ["연결 끊기", "Revoked"],

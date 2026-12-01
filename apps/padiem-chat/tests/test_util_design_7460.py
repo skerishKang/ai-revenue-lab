@@ -45,7 +45,7 @@ QUOTE_PATH = STATIC / "util-quote.js"
 CONTRACT_PATH = STATIC / "util-tools-contract.js"
 MARKDOWN_PATH = STATIC / "util-tools-markdown.js"
 
-EXPECTED_CHIPS = ["축사·인사말", "SNS 홍보", "회의정리", "PDF→MD", "견적서", "Excel"]
+EXPECTED_CHIPS = ["축사·인사말", "SNS 홍보", "회의 정리", "PDF→MD", "견적서", "엑셀"]
 EXPECTED_IDS = ["speech", "sns", "meeting", "pdfmd", "quote", "excel"]
 
 
