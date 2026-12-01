@@ -42,6 +42,7 @@ from padiem_ai_core.pc_helper_ready import (
 from .local_agent_meshcentral_sysinfo_port import (
     SYSINFO_REASON_CODES, sysinfo_failure_code,
 )
+from .local_agent_pc_probe import CountedReadPort
 
 HELPER_READY_PATH = "/api/claw/connector/mesh-reads/helper-ready"
 HELPER_READY_PROTOCOL = "padiem-helper-ready-v1"
@@ -468,7 +469,8 @@ class HelperStatusReadFallback:
         if not callable(post) or read_port is None:
             raise ValueError("a channel post and a private read port are required")
         self._reporter = reporter if reporter is not None else MeshHelperReadyReporter(post=post)
-        self._read_port = read_port
+        # Each file download is counted for the ten-minute pc_probe line.
+        self._read_port = CountedReadPort(read_port)
         self._sysinfo_port = sysinfo_port
         self._agent_versions: dict[str, tuple[str, float]] = {}
         self._agent_version_diagnostics: dict[str, float] = {}

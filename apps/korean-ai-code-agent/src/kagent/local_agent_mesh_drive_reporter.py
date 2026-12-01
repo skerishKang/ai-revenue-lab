@@ -1,9 +1,15 @@
 """Forward authenticated Mesh drive observations into the existing COM2 queue.
 
-The queue supplies the active paired targets before any PC is queried. A
-snapshot changes metadata only: it does not add roots, grants or PC commands.
-Failed delivery remains retryable, and a failed probe is never an empty disk
-list. No credential or customer metadata is logged by this background loop.
+The queue supplies the targets before any PC is queried. A snapshot changes
+metadata only: it does not add roots, grants or PC commands. Failed delivery
+remains retryable, and a failed probe is never an empty disk list. No credential
+or customer metadata is logged by this background loop.
+
+With ``on_demand`` (the default deployment since the PC probe went off) the targets
+are only the PCs the queue lists under ``requested``: somebody opened the drive list
+or a file search and the last list is older than ten minutes. With nothing requested
+a round sends no PC anything. Every requested PC is reported, changed or not, because
+the receipt time is what the ten-minute reuse is measured from.
 """
 from __future__ import annotations
 
@@ -21,10 +27,11 @@ DRIVE_REFRESH_SECONDS = 30
 
 
 class MeshDriveReporter:
-    def __init__(self, *, post, source, may_report=None):
+    def __init__(self, *, post, source, may_report=None, on_demand=False):
         self._post = post
         self._source = source
         self._may_report = may_report
+        self._on_demand = bool(on_demand)
         self._accepted = {}
         self._stop = threading.Event()
         self._thread = None
@@ -38,7 +45,7 @@ class MeshDriveReporter:
             status, envelope = self._post(DRIVE_TARGETS_PATH, {})
             if status != 200 or not isinstance(envelope, dict) or envelope.get("ok") is not True:
                 return reported
-            targets = envelope.get("device_ids")
+            targets = envelope.get("requested" if self._on_demand else "device_ids")
             if not isinstance(targets, list) or any(not is_pc_device_id(item) for item in targets):
                 return reported
             allowed = set(targets)
@@ -59,7 +66,7 @@ class MeshDriveReporter:
                 except (TypeError, ValueError):
                     continue
                 fingerprint = json.dumps(drives, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-                if self._accepted.get(node) == fingerprint:
+                if not self._on_demand and self._accepted.get(node) == fingerprint:
                     continue
                 try:
                     status, ack = self._post(DRIVES_PATH, {"device_id": node, "drives": drives})

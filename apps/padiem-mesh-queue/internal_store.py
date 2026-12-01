@@ -128,6 +128,8 @@ CONTEXT_MARK_METHODS = frozenset({"take_connector_context_owners"})
 DESKTOP_TEXT_METHODS = frozenset({"deposit_desktop_text", "take_desktop_text"})
 DRIVE_METHODS = frozenset({
     "upsert_drives", "load_drives",
+    # A person asked for a PC's drives; the executor reads the list of asked-for PCs.
+    "request_drive_refresh", "requested_drive_devices",
     # #7987: the helper readiness kept beside the drive snapshot.
     "upsert_helper_ready", "load_helper_ready", "load_rollout_outcomes",
     "load_updater_registration", "reserve_updater_registration", "record_updater_registration",

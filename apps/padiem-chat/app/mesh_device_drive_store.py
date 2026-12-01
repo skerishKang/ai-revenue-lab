@@ -12,7 +12,7 @@ database) serve it through the object they already wire.
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from padiem_ai_core.pc_drive_inventory import DriveInventoryError, validate_drive_inventory
@@ -22,6 +22,15 @@ from .history import _row_to_dict
 from .d1_rows import rows_from_result
 from .mesh_device_presence_store import _device, _stamp
 from .pc_system_job_capability import with_system_job_support, without_system_job_support
+
+
+#: A drive list is reused for ten minutes before anybody asks the PC again (2026-12-01).
+DRIVE_REUSE_SECONDS = 600  # tier-limit-keep: 4 the owner's ten-minute reuse of a drive list
+#: An ask waits this long for the executor's next round before it is forgotten.
+DRIVE_REQUEST_TTL_SECONDS = 120  # tier-limit-keep: 4 two executor rounds of thirty seconds and a bridge wait
+#: A PC that did not answer is not asked about again inside this window.
+DRIVE_REQUEST_RETRY_SECONDS = 120  # tier-limit-keep: 6 an unreachable PC cannot be asked every round by an open screen
+_MAX_DRIVE_REQUESTS = 256  # tier-limit-keep: 4 one bounded in-memory table of asked-for PCs
 
 
 class MeshDeviceDriveStoreError(RuntimeError):
@@ -35,6 +44,11 @@ class D1MeshDeviceDriveStore:
         if db is None:
             raise ValueError("D1 binding is required")
         self.db = db
+        # Which PCs a person asked about, in this process only. A restart forgets the
+        # asks, and the next look at the device list asks again.
+        self._drive_requests: dict[str, datetime] = {}
+        self._drive_asked: dict[str, datetime] = {}
+        self._now = lambda: datetime.now(timezone.utc)
 
     async def upsert_drives(
         self, *, device_id: str, drives: list[dict[str, Any]], received_at: datetime,
@@ -47,7 +61,46 @@ class D1MeshDeviceDriveStore:
             "drives_json=excluded.drives_json, received_at=excluded.received_at"
         ).bind(device, json.dumps(snapshot, separators=(",", ":")), stamp).run()
         stored = await self.load_drives(device_id=device)
-        return stored == {"device_id": device, "drives": snapshot, "received_at": stamp}
+        written = stored == {"device_id": device, "drives": snapshot, "received_at": stamp}
+        if written:
+            self._drive_requests.pop(device, None)
+        return written
+
+    async def request_drive_refresh(self, *, device_id: str) -> bool:
+        """A person looked at this PC's drives: remember it unless the list is still fresh.
+
+        True means the executor will be told to read this PC. The last list is reused for
+        ten minutes, and a PC that was just asked about is not asked about again at once,
+        so an open screen cannot make the executor knock on an unreachable PC every round.
+        """
+        device = _device(device_id)
+        now = self._now()
+        try:
+            snapshot = await self.load_drives(device_id=device)
+        except MeshDeviceDriveStoreError:
+            snapshot = None  # an unreadable row is replaced by the next report
+        if snapshot is not None:
+            received = datetime.fromisoformat(snapshot["received_at"].replace("Z", "+00:00"))
+            if timedelta(0) <= now - received < timedelta(seconds=DRIVE_REUSE_SECONDS):
+                return False
+        asked = self._drive_asked.get(device)
+        if asked is not None and now - asked < timedelta(seconds=DRIVE_REQUEST_RETRY_SECONDS):
+            return False
+        self._drive_asked = {key: value for key, value in self._drive_asked.items()
+                             if now - value < timedelta(seconds=DRIVE_REQUEST_RETRY_SECONDS)}
+        self._drive_asked[device] = now
+        self._drive_requests[device] = now
+        while len(self._drive_requests) > _MAX_DRIVE_REQUESTS:
+            self._drive_requests.pop(min(self._drive_requests, key=self._drive_requests.get))
+        return True
+
+    async def requested_drive_devices(self) -> list[str]:
+        """The PCs somebody asked about and the executor has not reported yet."""
+        now = self._now()
+        ttl = timedelta(seconds=DRIVE_REQUEST_TTL_SECONDS)
+        self._drive_requests = {key: value for key, value in self._drive_requests.items()
+                                if now - value < ttl}
+        return sorted(self._drive_requests)
 
     async def load_drives(self, *, device_id: str) -> dict[str, Any] | None:
         device = _device(device_id)
