@@ -1,11 +1,14 @@
 """Owner-only controls for the installed, fixed Windows helper update task."""
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from .auth_routes import current_user_id
 from .pc_device_pairing_routes import _body, _now
+from .pc_helper_evidence import ensure_helper_report
 from .pc_helper_update_policy import load_update_view, version_parts
 
 PATH = "/api/pc/helper-updates"
@@ -48,6 +51,10 @@ async def command_update_denial(state, *, device_id, command, user_mode, helper_
 
     if is_fixed_system_refresh_command(command, user_mode=user_mode):
         return None
+    # No round keeps the PC's helper report fresh any more: make sure there is one, now. A report that
+    # arrived while this waited is newer than the moment the caller took, so the moment is taken again.
+    if await ensure_helper_report(state, device_id):
+        now = max(now, datetime.now(timezone.utc))
     view = await load_update_view(state, device_id=device_id, now=now)
     if view["update_required"]:
         return 409, "pc_helper_update_required", "업데이트 후 사용할 수 있어요"
@@ -67,13 +74,17 @@ async def _rows(request, uid):
     return await store.list_helper_update_preferences(user_id=uid)
 
 
-async def _view(request, row):
+async def _view(request, row, *, wait=False):
     from .pc_device_pairing_routes import _presence_view
 
     state = request.app.state
     now = _now()
     device = row["mesh_node_id"]
     presence = await _presence_view(getattr(state, "mesh_device_presence_store", None), device_id=device, now=now)
+    # A screen asks and moves on (the next look has the report); an action waits for it, and a report
+    # that arrived meanwhile is newer than the moment taken above, so the moment is taken again.
+    if await ensure_helper_report(state, device, wait=wait):
+        now = max(now, _now())
     update = await load_update_view(state, device_id=device, now=now)
     auto = row["auto_helper_update"] == 1
     return {"link_id": row["link_id"], "label": row.get("label"), "online": presence["online"],
@@ -115,7 +126,7 @@ async def change_update(request):
             return failure("pc_link_not_found", 404)
         state = request.app.state
         store = state.pc_device_pairing_store
-        view = await _view(request, row)
+        view = await _view(request, row, wait=True)
         if action == "dismiss":
             if not view["update_available"] or body["version"] != view["latest_version"]:
                 return failure("pc_update_not_available", 409)

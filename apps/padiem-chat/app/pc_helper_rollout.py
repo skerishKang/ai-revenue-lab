@@ -122,11 +122,34 @@ async def load_plan(state, candidate):
     return effective_plan(row, candidate)
 
 
+async def _read_reports_for_install_lookup(state, pairing, device_id):
+    """A standalone installer names itself by an install id, which only a PC's helper report knows.
+
+    The lookup accepts a report no older than 180 s, and no round keeps one. For the connected PCs it
+    could be, ask for the old ones (once per PC however many installers ask) and wait for them.
+    """
+    import re
+
+    if not isinstance(device_id, str) or not re.fullmatch(r"[0-9a-fA-F]{32}|[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", device_id):
+        return
+    lister = getattr(pairing, "list_active_device_ids", None)
+    if not callable(lister):
+        return
+    from .pc_helper_evidence import ensure_helper_reports
+
+    try:
+        await ensure_helper_reports(state, await lister())
+    except Exception:
+        return
+
+
 async def device_offer(state, candidate, *, device_id=None, install_id=False):
     plan = await load_plan(state, candidate)
     if not plan["initialized"] or plan["stage"] in ("all", "paused"):
         return offer(plan)
     pairing = state.pc_device_pairing_store
+    if install_id:
+        await _read_reports_for_install_lookup(state, pairing, device_id)
     if is_pc_device_id(device_id):
         resolved = await pairing.resolve_helper_rollout_device(device_id=device_id, install_id=install_id)
         if isinstance(resolved, dict):

@@ -127,6 +127,9 @@ async def admin_ops_pc_versions(request):
         except Exception:
             labels = {}
         rows, observations = [], {}
+        from .pc_helper_evidence import ensure_helper_reports
+
+        await ensure_helper_reports(state, devices, wait=False)  # ask for the old ones, show what is stored
         for device in devices:
             row = await store.load_helper_ready(device_id=device, include_versions=True)
             row = row or {}
