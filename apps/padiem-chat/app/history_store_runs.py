@@ -49,6 +49,10 @@ from .history_text import (
 )
 from .history_store_core import StoreCore
 
+#: A run that has started and not ended. The conversation screen asks for these
+#: to keep showing work that is still going on (#5895).
+UNFINISHED_RUN_STATUSES = ("pending", "running")
+
 
 class RunStore(StoreCore):
     """실행 기록 (O구역 첫 묶음)."""
@@ -466,7 +470,8 @@ class RunStore(StoreCore):
         )
 
     async def list_recent_claw_runs(
-        self, user_id: str, limit: int | None = None, workspace_id: str | None = None
+        self, user_id: str, limit: int | None = None, workspace_id: str | None = None,
+        *, conversation_id: str | None = None, unfinished: bool = False,
     ) -> list[dict[str, Any]]:
         # #7603: reading the run history retires a card whose window has passed,
         # so an unanswered card can never keep reading as ``waiting_approval``.
@@ -480,20 +485,26 @@ class RunStore(StoreCore):
             "artifact_document_id, artifact_filename, artifact_media_type, conversation_id "
             "FROM claw_run_history "
         )
+        # Every read is the owner's. With nothing else named this is the legacy
+        # user-scoped statement, unchanged.
+        conditions, values = ["user_id=?"], [user_id]
         if workspace_id is not None:
             # #2833 S2F3A: the tenant workspace filter is exact. A legacy row with
             # workspace_id IS NULL is never mixed into a tenant workspace result.
-            scoped = _safe_identifier("workspace_id", workspace_id)
-            rows = await self._all(
-                columns + "WHERE user_id=? AND workspace_id=? ORDER BY created_at DESC LIMIT ?",
-                user_id, scoped, bounded,
-            )
-        else:
-            # No workspace filter: preserve the legacy user-scoped behaviour.
-            rows = await self._all(
-                columns + "WHERE user_id=? ORDER BY created_at DESC LIMIT ?",
-                user_id, bounded,
-            )
+            conditions.append("workspace_id=?")
+            values.append(_safe_identifier("workspace_id", workspace_id))
+        if conversation_id is not None:
+            # One conversation's runs. Another owner's conversation matches no
+            # row, exactly as a conversation that does not exist.
+            conditions.append("conversation_id=?")
+            values.append(conversation_id)
+        if unfinished:
+            conditions.append("status IN (%s)" % ",".join("?" for _ in UNFINISHED_RUN_STATUSES))
+            values.extend(UNFINISHED_RUN_STATUSES)
+        rows = await self._all(
+            columns + "WHERE " + " AND ".join(conditions) + " ORDER BY created_at DESC LIMIT ?",
+            *values, bounded,
+        )
         return [_run_history_public(row) for row in rows]
 
     async def update_claw_run_status(
