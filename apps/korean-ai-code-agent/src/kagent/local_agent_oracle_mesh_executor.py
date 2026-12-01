@@ -22,6 +22,7 @@ from .local_agent_gate_left import GateLeft
 from .pc_correlation import run_hash as _pc_run_hash
 from . import local_agent_mesh_command_phases as phases, local_agent_mesh_stall_watch as stall
 from .pairing_tag_recarry import PAIRING_TAG_RECARRY_SECONDS, mark_carried, should_carry
+from .presence_connected_carry import connected_entries, connected_provider_for
 from .local_agent_result_payload import result_payload
 
 import base64
@@ -772,7 +773,7 @@ class OracleMeshExecutor:
         presence_provider: Optional[Callable[[], Any]] = None,
         pairing_provider: Optional[Callable[[], Any]] = None,
         presence_round_begin: Optional[Callable[[], None]] = None,
-        read_single_roundtrip: bool = True,
+        read_single_roundtrip: bool = True, connected_provider: Optional[Callable[[int], Any]] = None,
         session_enabled: bool | None = None,
         share_clock: Callable[[], float] | None = None,
         presence_beat_log: str | None = None,
@@ -900,6 +901,7 @@ class OracleMeshExecutor:
         if pairing_provider is not None and not callable(pairing_provider):
             raise ContractError("the pairing provider must be callable")
         self._pairing_provider = pairing_provider
+        self._connected_provider = connected_provider  # #261202, see presence_connected_carry
         # The round boundary of a shared device table, if the deployment hands one
         # over. It is called before either provider is read, never after.
         if presence_round_begin is not None and not callable(presence_round_begin):
@@ -1091,9 +1093,10 @@ class OracleMeshExecutor:
             # ordinary presence fills what is left. Anything that does not fit is
             # simply not carried, and its tag stays unreported until a later poll.
             carried_ids = {entry["device_id"] for entry in tagged}
-            entries = (tagged + [
+            stable = (tagged + [
                 entry for entry in configured if entry["device_id"] not in carried_ids
             ])[:MAX_PRESENCE_ENTRIES]
+            entries = stable + connected_entries(self, {e["device_id"] for e in stable}, MAX_PRESENCE_ENTRIES - len(stable))
             self._carried_pairing_tags = [
                 entry.pop("pairing_tag") for entry in entries if "pairing_tag" in entry
             ]
@@ -1108,10 +1111,10 @@ class OracleMeshExecutor:
         # the beat carries are never printed - only when it arrived and how many
         # nodes it named. #261201: the line is written when the carried state
         # changes, and once per summary window otherwise (see _presence_beat_log).
-        self._presence_beat_log(entries)
+        self._presence_beat_log(entries, stable)
         return {"presence": entries}
 
-    def _presence_beat_log(self, entries: list[dict[str, Any]]) -> None:
+    def _presence_beat_log(self, entries: list[dict[str, Any]], stable: list | None = None) -> None:
         """One journal line per change of the carried state, and one summary per window.
 
         #261201: a quiet beat used to write a journal line on every poll. The beat
@@ -1125,7 +1128,7 @@ class OracleMeshExecutor:
             return
         key = tuple(sorted(
             (entry["device_id"], entry["connected"], entry.get("agent_name", ""))
-            for entry in entries
+            for entry in (entries if stable is None else stable)
         ))
         self._beat_polls += 1
         if key != self._beat_key:
@@ -3156,7 +3159,7 @@ def make_oracle_mesh_executor(
     presence_provider: Optional[Callable[[], Any]] = None,
     pairing_provider: Optional[Callable[[], Any]] = None,
     presence_round_begin: Optional[Callable[[], None]] = None,
-    read_single_roundtrip: bool = True,
+    read_single_roundtrip: bool = True, connected_provider: Optional[Callable[[int], Any]] = None,
     session_enabled: bool | None = None,
     # #7065: opt-in run-as-user. False keeps the argv an existing host already sends.
     run_as_user: bool = False,
@@ -3253,7 +3256,7 @@ def make_oracle_mesh_executor(
         pending_dir=work_dir,
         claim_gate=claim_gate,
         presence_provider=presence_provider,
-        pairing_provider=pairing_provider,
+        pairing_provider=pairing_provider, connected_provider=connected_provider,
         presence_round_begin=presence_round_begin,
     )
 
@@ -3436,8 +3439,7 @@ def main(environ: Optional[dict[str, str]] = None) -> int:
         )
         # #5553: observe presence only for the device this deployment names.
         # An unnamed target omits the field instead of guessing a device.
-        presence_provider = None
-        pairing_provider = None
+        presence_provider = pairing_provider = connected_provider = None
         beat = None
         raw_devices = env.get("MESH_FAILOVER_DEVICE_ID", "").strip()
         presence_device_ids = list(dict.fromkeys(part.strip() for part in raw_devices.split(","))) if raw_devices else []
@@ -3524,6 +3526,8 @@ def main(environ: Optional[dict[str, str]] = None) -> int:
                     entries.append(entry)
                 return entries
 
+            connected_provider = connected_provider_for(beat.rows, presence_device_ids)  # #261202
+
         queue_origin = env.get("ORACLE_MESH_QUEUE_ORIGIN", "").strip() or None
         default_idle_max = COM2_IDLE_POLL_MAX_SECONDS if queue_origin else IDLE_POLL_MAX_SECONDS
         raw_idle_max = env.get("ORACLE_MESH_IDLE_POLL_MAX_SECONDS")
@@ -3569,7 +3573,7 @@ def main(environ: Optional[dict[str, str]] = None) -> int:
             # the official client was ever started.
             timeout_seconds=_step_timeout_seconds(env),
             presence_provider=presence_provider,
-            pairing_provider=pairing_provider,
+            pairing_provider=pairing_provider, connected_provider=connected_provider,
             presence_round_begin=beat.begin_round if beat is not None else None,
             read_single_roundtrip=_single_roundtrip_enabled(env),
             # #7065: opt-in only. The connector keeps running its commands as the
