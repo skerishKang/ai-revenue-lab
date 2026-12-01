@@ -1231,18 +1231,18 @@ def _nonnegative_env(name: str, default: int) -> int:
 
 def _identity_keepwarm_seconds() -> float:
     # PADIEM_CHAT_IDENTITY_KEEPWARM_SECONDS — the identity warm cycle period
-    # (#6956): unset or unreadable keeps the 45 s default, 0 switches the
-    # cycle off. A typo must not silently drop the host back to a cold
-    # identity handshake on every turn, and must not fail the boot: the cycle
-    # only ever carries a read-only RPC whose answer is discarded.
+    # (#6956). #261201: off by default. Unset, 0, unreadable or negative means
+    # off; a period such as 45 turns the cycle back on (the previous default).
+    # The cycle only ever carries a read-only RPC whose answer is discarded, so
+    # a typo can only cost the warm-up, never fail the boot.
     raw = os.getenv('PADIEM_CHAT_IDENTITY_KEEPWARM_SECONDS', '').strip()
     if not raw:
-        return 45.0
+        return 0.0
     try:
         parsed = float(raw)
     except ValueError:
-        return 45.0
-    return parsed if parsed >= 0 else 45.0
+        return 0.0
+    return parsed if parsed >= 0 else 0.0
 
 
 def _optional_pair(origin_env: str, secret_env: str) -> tuple[str | None, str | None]:
