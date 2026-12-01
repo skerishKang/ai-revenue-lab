@@ -58,6 +58,7 @@ from .local_agent_meshcentral_command_port import (
 )
 from .local_agent_helper_attachment import pipe_client_template
 from .local_agent_mesh_user_heartbeat import USER_HELPER_TRANSPORT_HEARTBEAT_PS
+from .local_agent_mesh_console_minute import console_exchange
 from .local_agent_oracle_background_shell import run_background_with_console, run_dispatch_command
 from .local_agent_oracle_user_mode import (
     acknowledge_user_mode_result,
@@ -1284,7 +1285,7 @@ class OracleMeshExecutor:
                 or not str(dispatch.file_path).lower().endswith((".png", ".jpg", ".jpeg", ".webp", ".gif"))):
             return None
         try:
-            with self._console_lock(dispatch.node_ref):
+            with self._console_lock(dispatch.node_ref), console_exchange("read", dispatch.node_ref):
                 result = self._command_port.run_command(
                     node_ref=dispatch.node_ref,
                     command=preview_script(dispatch.file_path),
@@ -1522,7 +1523,7 @@ class OracleMeshExecutor:
         )
         call_started = time.monotonic()
         try:
-            with self._console_lock(dispatch.node_ref):
+            with self._console_lock(dispatch.node_ref), console_exchange("read", dispatch.node_ref):
                 outcome = self._command_port.run_command(
                     node_ref=dispatch.node_ref,
                     command=script,
@@ -1656,7 +1657,7 @@ class OracleMeshExecutor:
             "Write-Output ('PADIEM_PC_REPARSE=' + $encoded);"
         )
         try:
-            with self._console_lock(node_ref):
+            with self._console_lock(node_ref), console_exchange("read", node_ref):
                 outcome = self._command_port.run_command(
                     node_ref=node_ref, command=script, timeout_seconds=30,
                 )
