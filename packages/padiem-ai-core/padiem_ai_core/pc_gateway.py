@@ -138,11 +138,12 @@ def parse_pc_gateway(value):
             raise ValueError("Mixed PC range arguments")
         if pdf_mode:
             if (set(args) != {"path", "page", "page_count"}
-                    or not valid_pdf_selection(args["page"], args["page_count"])):
+                    # Syntax-only here; the Chat authority enforces the grade.
+                    or not valid_pdf_selection(args["page"], args["page_count"], max_page_count=None)):
                 raise ValueError("Invalid PC gateway PDF range")
         elif xlsx_mode:
             if (set(args) != {"path", "sheet", "range"}
-                    or not valid_xlsx_selection(args["sheet"], args["range"])):
+                    or not valid_xlsx_selection(args["sheet"], args["range"], max_cells=None)):
                 raise ValueError("Invalid PC gateway XLSX range")
         elif line_mode:
             if (set(args) != {"path", "start_line", "line_count"}

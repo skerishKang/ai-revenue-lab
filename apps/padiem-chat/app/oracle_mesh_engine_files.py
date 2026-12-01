@@ -484,7 +484,9 @@ async def _engine_pc_files_call_dispatch(
         if op == "read_chunk":
             from .member_grade_access import verified_pc_tool_limits
 
-            source_max_bytes = (await verified_pc_tool_limits(request, uid)).read_max_bytes
+            from padiem_ai_core.pc_tool_limits import ADMIN_LIMITS
+            read_limits = await verified_pc_tool_limits(request, uid)
+            source_max_bytes = read_limits.read_max_bytes
             if job_operation is not None:
                 job_operation["selectors"] = {key: payload[key] for key in (
                     "offset", "length", "start_line", "line_count", "page", "page_count", "sheet", "range",
@@ -498,13 +500,16 @@ async def _engine_pc_files_call_dispatch(
                 from padiem_ai_core.pc_document_selectors import valid_pdf_selection, valid_xlsx_selection
                 if ("offset" in payload or "length" in payload or not relative
                         or (pdf_mode and not valid_pdf_selection(
-                            payload.get("page"), payload.get("page_count")))
+                            payload.get("page"), payload.get("page_count"),
+                            max_page_count=read_limits.read_pdf_max_pages))
                         or (xlsx_mode and not valid_xlsx_selection(
-                            payload.get("sheet"), payload.get("range")))):
+                            payload.get("sheet"), payload.get("range"),
+                            max_cells=read_limits.read_xlsx_max_cells))):
                     return _error(422, "oracle_mesh_file_range_invalid"), {}
                 try:
                     command = pc_read_chunk_command(
                         root=root, relative=relative, source_max_bytes=source_max_bytes,
+                        selection_unbounded=read_limits is ADMIN_LIMITS,
                         **({"page": payload["page"], "page_count": payload["page_count"]}
                            if pdf_mode else {"sheet": payload["sheet"], "cell_range": payload["range"]}))
                 except ValueError:

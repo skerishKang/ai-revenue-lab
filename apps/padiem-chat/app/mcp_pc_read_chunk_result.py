@@ -3,6 +3,7 @@ import json
 
 from padiem_ai_core.pc_chunk_result import pc_chunk_projection, valid_chunk_selectors
 from padiem_ai_core.tool_runtime import ToolHandlerError
+from .member_grade_access import verified_pc_tool_limits
 
 from .mcp_gateway_shell import _read_original
 
@@ -10,11 +11,12 @@ from .mcp_gateway_shell import _read_original
 async def read_chunk_job_result(request, *, identity, private, dispatch, run):
     unavailable = {"status": "unavailable", "code": "pc_chunk_output_missing",
                    "output": "", "output_ref": None, "answer": "요청한 파일 구간을 확인하지 못했습니다."}
+    limits = await verified_pc_tool_limits(request, identity["user_id"])
     operation = private.get("job_operation")
     ref = private.get("tool_request_ref")
     run_id = private.get("run_id")
     if (not isinstance(operation, dict) or operation.get("op") != "read_chunk"
-            or not valid_chunk_selectors(operation.get("selectors"))
+            or not valid_chunk_selectors(operation.get("selectors"), limits=limits)
             or not isinstance(run_id, str) or run.get("run_id") != run_id
             or dispatch.get("run_id") != run_id or private.get("user_id") != identity["user_id"]
             or private.get("dispatch_id") != dispatch.get("dispatch_id")
@@ -35,7 +37,7 @@ async def read_chunk_job_result(request, *, identity, private, dispatch, run):
     if "range" in selectors:
         selectors["cell_range"] = selectors.pop("range")
     try:
-        result = pc_chunk_projection(body, **selectors)
+        result = pc_chunk_projection(body, **selectors, limits=limits)
     except ToolHandlerError as exc:
         return {**unavailable, "code": exc.code}
     return {"status": "completed", "answer": "요청한 파일 구간을 읽었습니다.",
