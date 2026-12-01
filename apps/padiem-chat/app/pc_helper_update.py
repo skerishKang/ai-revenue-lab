@@ -91,10 +91,20 @@ function Move-Atomic($source,$target,$expectedHash) {
         # Move-Item이 IOException으로 실패한다(update.new가 남고 update.ps1은
         # 옛 날짜). 이름 변경이 거절되면 같은 볼륨에서 내용만 덮어쓴 뒤 아래에서
         # 해시와 ACL을 다시 확인한다.
-        try {
-            Move-Item -LiteralPath $staged -Destination $target -Force
-        } catch {
-            Copy-Item -LiteralPath $staged -Destination $target -Force
+        # #8772: a reader that holds the file for a moment refuses the rename and the copy alike. Retry the
+        # replacement a few times within a short bound (at most 1.6 s); a refusal that lasts still fails.
+        for ($attempt = 1; $attempt -le 5; $attempt++) {
+            try {
+                try {
+                    Move-Item -LiteralPath $staged -Destination $target -Force
+                } catch {
+                    Copy-Item -LiteralPath $staged -Destination $target -Force
+                }
+                break
+            } catch {
+                if ($attempt -ge 5) { Write-UpdateLog 'replace' 'failed' $_.Exception.GetType().Name $_.Exception.HResult; throw }
+                Start-Sleep -Milliseconds 400
+            }
         }
         if ((Get-UpdateDigest $target) -ne $expectedHash) { throw 'replacement_digest_mismatch' }
         if (-not (Test-UpdateAcl $target $acl)) { throw 'replacement_acl_changed' }
@@ -108,14 +118,41 @@ function Replace-WithoutBackup($source,$target) {
     # 스테이징 원본을 여기서 지워야 다음 쓰기가 같은 이름으로 막히지 않는다.
     if (Test-Path -LiteralPath $source) { Remove-Item -LiteralPath $source -Force }
 }
+function Test-LockedLeftover($path) {
+    # #8772: a leftover staging file is removed only when (1) its folder passes Assert-Locked, (2) its owner is
+    # SYSTEM or Administrators, and (3) no ordinary user has a write, modify or full-control Allow on it.
+    # The file itself does not have to be protected.
+    try {
+        Assert-Locked (Split-Path -Parent $path)
+        $acl = Get-Acl -LiteralPath $path
+        if ($script:Trusted -notcontains (Get-OwnerSid $acl)) { return $false }
+        foreach ($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])) {
+            if ($rule.AccessControlType -ne 'Allow') { continue }
+            if ($script:Trusted -contains $rule.IdentityReference.Value) { continue }
+            # write data, append, write EA, write attributes, delete, WRITE_DAC, WRITE_OWNER, GENERIC_ALL, GENERIC_WRITE
+            if ([int64]$rule.FileSystemRights -band 0x500D0116) { return $false }
+        }
+        return $true
+    } catch { return $false }
+}
 function Write-AtomicJson($path,$value) {
-    $tmp = "$path.new"
-    if (Test-Path -LiteralPath $tmp) { throw 'unexpected_staging_file' }
-    $payload = ($value | ConvertTo-Json -Compress -Depth 8)
-    [IO.File]::WriteAllText($tmp,$payload,[Text.UTF8Encoding]::new($false))
-    if (Test-Path -LiteralPath $path) {
-        Replace-WithoutBackup $tmp $path
-    } else { [IO.File]::Move($tmp,$path) }
+    try {
+        $tmp = "$path.new"
+        if (Test-Path -LiteralPath $tmp) {
+            # #8772: a failed earlier write leaves its staging file and blocks every later write. Clear it only when Test-LockedLeftover allows.
+            if (-not (Test-LockedLeftover $tmp)) { throw 'unexpected_staging_file' }
+            Remove-Item -LiteralPath $tmp -Force
+        }
+        $payload = ($value | ConvertTo-Json -Compress -Depth 8)
+        [IO.File]::WriteAllText($tmp,$payload,[Text.UTF8Encoding]::new($false))
+        if (Test-Path -LiteralPath $path) {
+            Replace-WithoutBackup $tmp $path
+        } else { [IO.File]::Move($tmp,$path) }
+    } catch {
+        # #9280: a failed state write leaves one fixed line: the exception type and its HResult, nothing else.
+        Write-UpdateLog 'state' 'failed' $_.Exception.GetType().Name $_.Exception.HResult
+        throw
+    }
 }
 function Get-LogToken($value,$fallback) {
     $text = [string]$value
@@ -144,12 +181,14 @@ function Invoke-LogRotate {
     [IO.File]::WriteAllBytes($script:LogPath, [byte[]]@())
     return $true
 }
-function Write-UpdateLog($step,$code,$exception) {
+function Write-UpdateLog($step,$code,$exception,$hresult) {
     # Best effort: a log that cannot be written must never change what the updater does.
     # Invoke-UpdateRun checks the locked root before the first call, so the log only lives there.
     try {
         $stamp = (Get-UpdateNow).ToString('yyyy-MM-ddTHH:mm:ss') + 'Z'
         $line = $stamp + ' step=' + (Get-LogToken $step 'unexpected') + ' result=' + (Get-LogToken $code 'unexpected') + ' exception=' + (Get-LogName $exception 'none')
+        # #9280: an optional HResult, written as 8 hex digits; callers pass only the exception type name and this code.
+        if ($hresult -is [int]) { $line += ' hresult=0x{0:X8}' -f $hresult }
         if (-not (Test-LogTarget $script:LogPath)) { return }
         if ((Test-Path -LiteralPath $script:LogPath) -and (Get-Item -LiteralPath $script:LogPath).Length -gt $script:LogMaxBytes) {
             if (-not (Invoke-LogRotate)) { return }

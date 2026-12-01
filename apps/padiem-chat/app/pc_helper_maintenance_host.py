@@ -19,7 +19,8 @@ from starlette.requests import Request
 from .d1_rows import rows_from_result
 from .lifespan_hooks import lifespan_hooks
 from .pc_helper_maintenance import (
-    AttemptClaim, MaintenanceAttemptStore, PrecontactProof, admit_maintenance, maintenance_candidate,
+    AttemptClaim, MaintenanceAttemptStore, PrecontactProof, admit_maintenance, attempt_key,
+    maintenance_candidate,
 )
 from .pc_helper_auto_update import auto_update_enabled
 from .pc_helper_registration import (MAX_AGE, SOURCE_SHA256, command_finished, parse_receipt,
@@ -513,7 +514,7 @@ def _candidate_digest(facts, env, report):
     fixed, reason = maintenance_candidate(env=env, **{
         k: facts[k] for k in ("device_id", "observation", "manifest", "rollout", "now")})
     report["maintenance_candidate"] = fixed[0] if fixed else reason
-    return hashlib.sha256(fixed[1].encode()).hexdigest() if fixed else None
+    return attempt_key(fixed[0], fixed[1]) if fixed else None
 
 
 async def _defer(state, store, device, digest, now, reason):
