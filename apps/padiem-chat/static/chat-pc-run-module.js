@@ -178,7 +178,11 @@
       async function findUnfinishedPcRun(conversationId) {
         let runs = [];
         try {
-          const response = await fetch("/api/claw/runs", {
+          // Only this conversation's unfinished runs are asked for, so the answer
+          // stays one small page however long the owner's run history is. The
+          // page size is still the server's: no limit is sent.
+          const narrowed = "?conversation_id=" + encodeURIComponent(conversationId) + "&unfinished=1";
+          const response = await fetch("/api/claw/runs" + narrowed, {
             headers: { "Accept": "application/json" }, cache: "no-store",
           });
           const data = await response.json().catch(() => null);
