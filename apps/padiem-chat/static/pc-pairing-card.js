@@ -635,7 +635,6 @@
     view.section.addEventListener("keydown", (event) => {
       if (event && event.key === "Escape") closeMenus();
     });
-
     function stopPoll() {
       if (poll) clearInterval(poll.id);
       poll = null;

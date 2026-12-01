@@ -140,7 +140,7 @@
         if (onPending) onPending(last);
         if (maxAttempts === null || attempt + 1 < maxAttempts) {
           await sleep(nextDelayMs, signal);
-          if (backoff) nextDelayMs = Math.min(10000, Math.ceil(nextDelayMs * 1.5));
+          if (backoff) nextDelayMs = Math.min(10000, Math.ceil(nextDelayMs * 1.5)); // tier-limit-keep: 2 bounded backoff
         }
       }
       return {kind: "pending", conversationId: last.conversationId || conversationId || null};

@@ -656,7 +656,7 @@
       }
     });
     async function waitPcResult(dispatchId) {
-      let pollDelayMs = 2000;
+      let pollDelayMs = 2000; // tier-limit-keep: 2 prevent repeat requests
       for (;;) {
         let response = null;
         let body = null;
@@ -671,9 +671,9 @@
         if (body && body.state === "ready") return body.ok === true;
         if (body && body.state === "cancelled") return false;
         if (response && response.status !== 200) return false;
-        const serverMs = body && Number(body.poll_seconds) > 0 ? Number(body.poll_seconds) * 1000 : 0;
-        await new Promise((resolve) => setTimeout(resolve, Math.min(10000, Math.max(pollDelayMs, serverMs))));
-        pollDelayMs = Math.min(10000, Math.ceil(pollDelayMs * 1.5));
+        const serverMs = body && Number(body.poll_seconds) > 0 ? Number(body.poll_seconds) * 1000 : 0; // tier-limit-keep: 2 limit duplicate reads
+        await new Promise((resolve) => setTimeout(resolve, Math.min(10000, Math.max(pollDelayMs, serverMs)))); // tier-limit-keep: 2 bounded request backoff
+        pollDelayMs = Math.min(10000, Math.ceil(pollDelayMs * 1.5)); // tier-limit-keep: 2 bounded backoff
       }
     }
     if (nodes.remember) nodes.remember.addEventListener("click", async () => {
@@ -1590,7 +1590,7 @@
   // `/api/pc/fetch` + `/api/pc/result` pair the PC menu already uses; no new PC
   // authority, and the bytes only ever travel for this one fill.
   async function waitForPcFile(dispatchId) {
-    let pollDelayMs = 2000;
+    let pollDelayMs = 2000; // tier-limit-keep: 2 prevent repeat requests
     for (;;) {
       let response = null;
       let body = null;
@@ -1604,9 +1604,9 @@
       if (body && body.state === "ready") return body.ok === true ? dispatchId : null;
       if (body && body.state === "cancelled") return null;
       if (response && response.status !== 200) return null;
-      const serverMs = body && Number(body.poll_seconds) > 0 ? Number(body.poll_seconds) * 1000 : 0;
-      await new Promise((resolve) => window.setTimeout(resolve, Math.min(10000, Math.max(pollDelayMs, serverMs))));
-      pollDelayMs = Math.min(10000, Math.ceil(pollDelayMs * 1.5));
+      const serverMs = body && Number(body.poll_seconds) > 0 ? Number(body.poll_seconds) * 1000 : 0; // tier-limit-keep: 2 limit duplicate reads
+      await new Promise((resolve) => window.setTimeout(resolve, Math.min(10000, Math.max(pollDelayMs, serverMs)))); // tier-limit-keep: 2 bounded request backoff
+      pollDelayMs = Math.min(10000, Math.ceil(pollDelayMs * 1.5)); // tier-limit-keep: 2 bounded backoff
     }
   }
 
