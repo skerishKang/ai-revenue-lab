@@ -77,7 +77,7 @@
   --shared-tooltip-text: #fff;
   --shared-tooltip-shadow: 0 6px 18px rgba(17, 25, 33, .22), inset 0 1px 0 rgba(255, 255, 255, .16);
   /* #7811 C3: shared components keep the precise light/home painted values. */
-  /* #7811 token-family --themes sha256=c4fda85534c7001968713af828e44fce7e47a7e67675d54847053b04e17d40d0 */
+  /* #7811 token-family --themes sha256=4ab715081b72a7a8ea57e5aa6b4680bf6f5f1eaaa223e6f7551443219bf16f16 */
   --themes-answer-ink: #1e1e22;
   --themes-card-surface: var(--card-bg);
   --themes-message-stripe: linear-gradient(to bottom, rgba(101,87,232,.18), rgba(0,0,0,.04), transparent);
