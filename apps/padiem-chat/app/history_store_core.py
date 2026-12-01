@@ -6,6 +6,7 @@ R2 풀 원문이다. 동작·응답 형식·DB 쿼리 결과는 변하지 않으
 """
 from __future__ import annotations
 
+import hashlib
 import inspect
 import re
 from typing import Any
@@ -20,6 +21,31 @@ from .history_mesh_original import ORACLE_MESH_ORIGINAL_MAX_BYTES, _MESH_RESULT_
 from .history_rows import _row_to_dict, _rows_from_result
 from .history_text import _bounded_text, _is_bounded_preview
 from .history_types import VerifiedDispatch, _VERIFIED_FOR
+
+
+#: #9098: the run-scoped ids that the terminal, notice, session, step and answer
+#: writers derive from a run id (`<run id>_final` and friends) are not canonical
+#: message identities. Their private original is keyed by a server-derived
+#: canonical id instead, so the key validator itself stays strict and no key of an
+#: existing canonical message moves.
+_RUN_SCOPED_MESSAGE_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,99}_(?:final|notice|session|result|answer)")
+_CANONICAL_MESSAGE_ID_RE = re.compile(r"msg_[0-9a-f]{32}")
+_ORIGINAL_KEY_SALT = "claw-model-context-original:v1"
+#: The hex width of a canonical result id (`msg_ltr_` + 40 hex): an identity width, not a limit.
+_CANONICAL_RESULT_HEX_DIGITS = 40
+
+
+def _original_key_message_id(message_id: Any) -> Any:
+    """The canonical id that names a message's private original (#9098).
+
+    A canonical id maps to itself, and so does any id that is not a run-scoped
+    one: the key validator in `_context_key` refuses those as before.
+    """
+    if not isinstance(message_id, str) or _CANONICAL_MESSAGE_ID_RE.fullmatch(message_id) \
+            or _MESH_RESULT_MESSAGE_ID_RE.fullmatch(message_id) or not _RUN_SCOPED_MESSAGE_ID_RE.fullmatch(message_id):
+        return message_id
+    digest = hashlib.sha256((_ORIGINAL_KEY_SALT + ":" + message_id).encode("utf-8")).hexdigest()[:_CANONICAL_RESULT_HEX_DIGITS]
+    return "msg_ltr_" + digest
 
 
 class StoreCore:
@@ -167,7 +193,7 @@ class StoreCore:
         bucket = self.full_context_bucket
         if bucket is None or not callable(getattr(bucket, "get", None)):
             raise HistoryContextIncomplete("full model-context storage is unavailable")
-        key = self._context_key(conversation_id, row.get("id"))
+        key = self._context_key(conversation_id, _original_key_message_id(row.get("id")))
         obj = bucket.get(key)
         if inspect.isawaitable(obj):
             obj = await obj
@@ -184,7 +210,9 @@ class StoreCore:
             full = data.decode("utf-8")
         except UnicodeDecodeError as exc:
             raise HistoryError("saved model context is not UTF-8") from exc
-        if _bounded_text(full, "saved_model_context") != preview:
+        # #9098: the preview may keep its edge whitespace (a terminal result), so the
+        # comparison re-applies the same edge rule the preview was written with.
+        if _bounded_text(full, "saved_model_context", preserve_edges=True) != preview:
             raise HistoryContextIncomplete("saved model context preview does not match")
         return full
 
