@@ -1,6 +1,7 @@
 """#8192: public release manifest and administrator-only observed PC versions."""
 from __future__ import annotations
 
+import os
 import re
 from urllib.parse import urlsplit
 
@@ -53,6 +54,11 @@ def helper_manifest(state):
             "min_supported_version": MIN_SUPPORTED_VERSION, **pair}
 
 
+def _updater_self_refresh_on() -> bool:
+    """#9309: off unless the server environment says on (1, true or on)."""
+    return (os.getenv("PC_HELPER_UPDATER_SELF_REFRESH") or "").strip().lower() in {"1", "true", "on"}
+
+
 async def pc_helper_version(request):
     manifest = helper_manifest(request.app.state)
     if manifest is None:
@@ -63,7 +69,7 @@ async def pc_helper_version(request):
                                       device_id=request.headers.get(DEVICE_HEADER), install_id=True)
     except Exception:
         return JSONResponse({"error": "helper_release_unavailable"}, status_code=503, headers=_NO_STORE)
-    if getattr(request.app.state, "pc_helper_updater_self_refresh", False) is True:
+    if _updater_self_refresh_on():
         # #9309: the PC's updater may replace its own script by this pinned file (checked against the SHA-256 there).
         manifest = {**manifest, "updater_sha256": UPDATER_SHA256, "updater_url": updater_download_url()}
     # Device-specific and immediately revocable. No shared cached offer.
