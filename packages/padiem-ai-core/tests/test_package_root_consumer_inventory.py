@@ -296,6 +296,7 @@ EXPECTED_ROOT_SUBMODULE_IMPORTS = {
     ("apps/padiem-chat/tests/test_9099_util_quote_and_export_limits.py", "tier_limits"),
     # #9299 added this direct submodule import; pc_gateway.py is a real module of the package.
     ("apps/padiem-chat/tests/test_9124_connector_direct_door.py", "pc_gateway"),
+    ("apps/padiem-chat/tests/test_claw_runs_read_cost_261202.py", "pc_tool_limits"),
 }
 
 

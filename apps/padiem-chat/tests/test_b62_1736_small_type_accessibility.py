@@ -86,8 +86,15 @@ def test_compact_controls_keep_practical_40_to_44px_targets() -> None:
 
 
 def test_glass_small_copy_uses_contrast_floor_and_bottom_home_utility() -> None:
-    assert 'html[data-theme="padiem-glass"] .starter small' in POLISH
-    assert "color: #394955 !important;" in POLISH
+    # A single consumer reads the same five-theme contrast role; its exact
+    # historical glass value must remain, including the glass-only copy floor.
+    assert ':root { --c3-small-copy-ink: #565e69; }' in POLISH
+    assert 'html[data-theme="padiem-home"] { --c3-small-copy-ink: #4e5968; }' in POLISH
+    assert '--c3-small-copy-ink: rgba(255, 255, 255, .72);' in POLISH
+    assert 'html[data-theme="padiem-glass"] { --c3-small-copy-ink: #394955; }' in POLISH
+    assert "html:root .starter small," in POLISH
+    assert "color: var(--c3-small-copy-ink);" in POLISH
+    assert "color: var(--c3-small-copy-ink) !important;" in POLISH
     assert 'html[data-theme="padiem-glass"] body .app-shell .sidebar-bottom .home-link' in POLISH
     assert "position: static;" in POLISH
     assert "min-height: 44px;" in POLISH

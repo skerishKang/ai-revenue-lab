@@ -538,6 +538,7 @@
     const status = response ? response.status : 0;
     if (code === "explicit_approval_required") return deps.clawT("claw-memory-error-approval");
     if (code === "invalid_proposal" || code === "invalid_payload" || code === "forbidden_owner_field") return deps.clawT("claw-memory-error-invalid");
+    if (code === "invalid_edit") return deps.clawT("claw-memory-error-invalid-edit");
     if (code === "unauthorized" || status === 401) return deps.clawT("claw-memory-error-auth");
     if (code === "approved_memory_unavailable" || code === "approved_memory_write_failed" || code === "approved_memory_read_failed" || status === 503) return deps.clawT("claw-memory-error-unavailable");
     if (code === "approved_memory_not_found" || status === 404) return deps.clawT("claw-memory-error-not-found");
