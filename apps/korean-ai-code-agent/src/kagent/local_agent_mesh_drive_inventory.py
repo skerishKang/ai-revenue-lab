@@ -23,6 +23,8 @@ from padiem_ai_core.pc_drive_inventory import (
     validate_drive_inventory,
 )
 
+from .local_agent_pc_probe import STATS
+
 DRIVE_REFRESH_SECONDS = 30
 
 # MeshAgent embeds Duktape, so this deliberately uses ES5. The request token is
@@ -332,6 +334,9 @@ class MeshDriveInventorySource:
             if second is not None:
                 request.update(helper_source=second[1], helper_protocol=second[2],
                                helper_keys=second[3])
+            # One console command per PC for the drive expression, and one more for the
+            # helper expression when the old readiness round rides this session.
+            STATS.record_bridge(len(targets) * (2 if second is not None else 1))
             result = self._command_runner(
                 [self._node_executable, "-e", _NODE_BRIDGE_JS],
                 input=json.dumps(request, ensure_ascii=True), capture_output=True,

@@ -917,6 +917,8 @@ def test_readiness_rides_the_same_gated_drive_round_end_to_end():
     assert len(runs) == 1 and len(sent) == 2
 
 
+#: The old, probing executor: MESH_QUEUE_PC_PROBE is what brings the readiness round back.
+PROBING = {"MESH_QUEUE_PC_PROBE": "on"}
 ENTRY_ENV = {"ORACLE_MESH_PASSWORD_FILE": "fixture-password-path",
              "ORACLE_MESH_CHANNEL_SECRET_FILE": "fixture-channel-path",
              "ORACLE_MESH_MESHCTRL_JS": "fixture-meshctrl.js",
@@ -949,14 +951,14 @@ def test_production_entrypoint_without_the_switch_starts_exactly_as_before(extra
     # entrypoint asks for the new method only when the deployment turned it on.
     lane = Mock(spec=["load_pending", "run_once", "start_drive_reporting",
                       "start_channel_watchdog", "last_round"])
-    source = run_entry(lane, {**ENTRY_ENV, **extra})
+    source = run_entry(lane, {**ENTRY_ENV, **PROBING, **extra})
     lane.start_drive_reporting.assert_called_once_with(source.return_value)
     source.return_value.observe_helper_ready.assert_not_called()
 
 
 def test_production_entrypoint_offers_the_drive_source_and_environment_to_the_switch():
     lane = Mock()
-    env = {**ENTRY_ENV, HELPER_READY_SWITCH: "1"}
+    env = {**ENTRY_ENV, **PROBING, HELPER_READY_SWITCH: "1"}
     source = run_entry(lane, env)
     offered_source, offered_env = lane.start_helper_ready_reporting.call_args.args
     assert offered_source is source.return_value
