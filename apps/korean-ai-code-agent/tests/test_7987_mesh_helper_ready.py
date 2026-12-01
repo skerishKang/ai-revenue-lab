@@ -86,6 +86,22 @@ def test_parser_digest_requires_an_installed_helper_digest():
             validate_helper_ready(state)
 
 
+def test_a_drift_repair_reports_both_digests_only_with_its_result_word():
+    # #9293: the file that was replaced and the official file now installed, 64 lowercase hex each.
+    repaired = {**READY, "helper_build": "a" * 12, "helper_sha256": "a" * 64, "helper_status_present": True,
+                "update_result": "drift_repaired", "drift_old_sha256": "c" * 64, "drift_new_sha256": "a" * 64}
+    assert validate_helper_ready(repaired)["drift_old_sha256"] == "c" * 64
+    for state in (
+        {**repaired, "update_result": "current"},
+        {**repaired, "drift_old_sha256": "C" * 64},
+        {**repaired, "drift_new_sha256": "short"},
+    ):
+        with pytest.raises(HelperReadyError):
+            validate_helper_ready(state)
+    limited = {key: value for key, value in repaired.items() if not key.startswith("drift_")}
+    assert validate_helper_ready({**limited, "update_result": "drift_repair_limited"})["update_result"] == "drift_repair_limited"
+
+
 @pytest.mark.parametrize("value", [
     None, [], "ready", {},
     {key: READY[key] for key in READY if key != "pipe_open"},
@@ -455,6 +471,14 @@ assert.equal(build(record({update_target_sha256: 'private path'})).result.update
 assert.equal(build(record({update_result: 'registration_failed', update_registration_error: 'updater_running'})).result.update_registration_error, 'updater_running');
 assert.equal(build(record({update_result: 'registration_failed', update_registration_error: 'private path'})).result.update_registration_error, undefined);
 assert.equal(build(record({update_result: 'private text'})).result.update_result, undefined);
+// #9293: a drift repair reports its result word and both hashes, only as 64 lowercase hex characters.
+const repaired = build(record({update_result: 'drift_repaired', drift_old_sha256: 'a'.repeat(64), drift_new_sha256: 'b'.repeat(64)})).result;
+assert.equal(repaired.update_result, 'drift_repaired');
+assert.equal(repaired.drift_old_sha256, 'a'.repeat(64));
+assert.equal(repaired.drift_new_sha256, 'b'.repeat(64));
+assert.equal(build(record({update_result: 'drift_repaired', drift_old_sha256: 'A'.repeat(64), drift_new_sha256: 'b'.repeat(64)})).result.drift_old_sha256, undefined);
+assert.equal(build(record({update_result: 'current', drift_old_sha256: 'a'.repeat(64), drift_new_sha256: 'b'.repeat(64)})).result.drift_old_sha256, undefined);
+assert.equal(build(record({update_result: 'drift_repair_limited'})).result.update_result, 'drift_repair_limited');
 assert.equal(build(record({update_result: ['success']})).result.update_result, undefined);
 assert.equal(build({text: '\uFEFF' + record().text}).result.helper_build, '9f2acb5916c0');
 assert.equal(build(null).result.helper_build, null);

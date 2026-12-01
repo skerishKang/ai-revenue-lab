@@ -12,10 +12,10 @@ import zlib
 from datetime import datetime, timedelta
 
 
-from .pc_helper_update import helper_update_script, render_helper_updater_command
+from .pc_helper_update import UPDATER_SHA256, render_helper_updater_command
 
 MAX_AGE = timedelta(seconds=180)
-SOURCE_SHA256 = hashlib.sha256(helper_update_script().encode("utf-8")).hexdigest()
+SOURCE_SHA256 = UPDATER_SHA256  # the pinned SHA-256 of the file the start part downloads
 _GZIP_PAYLOAD = re.compile(r"FromBase64String\('([A-Za-z0-9+/=]+)'\)")
 
 
@@ -42,7 +42,7 @@ _DETAIL = re.compile(r"^PADIEM_HELPER_REFRESH_DETAIL:(?=.{1,80}$)([a-z0-9_]*_[0-
 _MARKER = re.compile(r"^PADIEM_HELPER_REFRESH:(updated|skipped|reinstall_required|failed):([a-z_]+)$")
 _REASONS = {"updated": {"registered", "watcher_python_missing"}, "skipped": {"already_current"},
             "reinstall_required": {"status_missing", "system_denied"},
-            "failed": {"registration_failed", "updater_running", "digest_unverified", "watcher_unregistered"}}
+            "failed": {"registration_failed", "updater_running", "digest_unverified", "watcher_unregistered"}}  # the start part's own refusals (updater_sha_mismatch, updater_download_failed) arrive as registration_failed + detail
 
 
 def plan_registration(row, *, system_allowed, now):

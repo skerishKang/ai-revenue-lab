@@ -131,8 +131,10 @@ var ver=status.version,r=status.update_result,err=status.update_registration_err
 var p=status.parser_sha256;
 if(typeof p==='string'&&/^[0-9a-fA-F]{64}$/.test(p))out.parser_sha256=p.toLowerCase();
 if(typeof ver==='string'&&/^[0-9][0-9A-Za-z._-]{0,63}$/.test(ver))out.helper_version=ver;
-if(typeof r==='string'&&/^(current|pending|success|hash_mismatch|signature_mismatch|manifest_rejected|download_failed|deferred|rollback|registration_failed|available)$/.test(r))out.update_result=r;
-if(typeof target==='string'&&/^[0-9a-f]{64}$/.test(target))out.update_target_sha256=target;
+if(typeof r==='string'&&/^[a-z_]{1,24}$/.test(r))out.update_result=r;
+var H=/^[0-9a-f]{64}$/;
+if(r==='drift_repaired')for(var k in {drift_old_sha256:1,drift_new_sha256:1})if(H.test(status[k]))out[k]=status[k];
+if(typeof target==='string'&&H.test(target))out.update_target_sha256=target;
 if(typeof status.auto_update==='boolean')out.auto_update=status.auto_update;
 if(r==='registration_failed'&&typeof err==='string'&&/^(updater_running|excluded_computer|missing_fixed_source|invalid_install_record|installed_digest_mismatch|task_registration_failed|task_registration_timeout|task_process_start_failed|version_unavailable)$/.test(err))out.update_registration_error=err;
 }
@@ -333,6 +335,10 @@ def _file_state(raw: Any) -> tuple[dict[str, Any], str]:
     target = text.get("update_target_sha256")
     if isinstance(target, str) and re.fullmatch(r"[0-9a-f]{64}", target):
         state["update_target_sha256"] = target
+    if state.get("update_result") == "drift_repaired":
+        old, new = text.get("drift_old_sha256"), text.get("drift_new_sha256")
+        if all(isinstance(item, str) and re.fullmatch(r"[0-9a-f]{64}", item) for item in (old, new)):
+            state.update(drift_old_sha256=old, drift_new_sha256=new)
     if type(text.get("auto_update")) is bool:
         state["auto_update"] = text["auto_update"]
     return state, reason

@@ -24,16 +24,17 @@ def test_mesh_commands_contain_only_the_fixed_payload():
         command = UPDATER["mesh_helper_updater_command"](unregister=unregister)
         assert len(command) < 32767
         decoded = base64.b64decode(command.rsplit(" ", 1)[1]).decode("utf-16-le")
-        payload = re.search(r"FromBase64String\('([^']+)'\)", decoded)[1]
-        assert gzip.decompress(base64.b64decode(payload)).decode() == UPDATER["helper_update_script"]()
+        # #9293: the command is a short start part. It carries no script, only the pinned SHA-256 and its URL.
+        assert len(command) < 4000
+        assert "FromBase64String" not in decoded
+        assert UPDATER["UPDATER_SHA256"] in decoded and UPDATER["updater_download_url"]() in decoded
         assert decoded.endswith("-Unregister" if unregister else "-Register -SourceText $source")
 
 
 def test_installer_wrapper_uses_the_same_reviewed_updater():
     wrapper = (ROOT / "scripts/pc_pairing/install-padiem-pc.ps1").read_text(encoding="utf-8-sig")
     block = wrapper.split("function Register-PadiemHelperUpdater {", 1)[1].split("\n}", 1)[0]
-    payload = re.search(r"FromBase64String\('([^']+)'\)", block)[1]
-    assert gzip.decompress(base64.b64decode(payload)).decode() == UPDATER["helper_update_script"]()
+    assert block.strip() == UPDATER["render_helper_updater_command"]()
 
 
 def test_helper_drain_defers_until_live_session_ends():
