@@ -559,7 +559,7 @@ def test_only_the_common_login_entrypoint_reaches_the_answer() -> None:
     do = authority()
     old = rpc_subject(do, user=USER_A, person="person-a")
     rpc_leave(do, subject=old, user=USER_A)
-    reached = door(env=_env(CONTROL_PLANE_IDENTITY=_Namespace(do)))
+    reached = door(None, env=_env(CONTROL_PLANE_IDENTITY=_Namespace(do)))
     assert _run(getattr(reached, RPC)({"canonical_subject_id": old})) == {"ok": True, ANSWER: True}
 
     # Every other bound Worker holds the default entrypoint (or the account-block
@@ -568,7 +568,7 @@ def test_only_the_common_login_entrypoint_reaches_the_answer() -> None:
     for other in (module.Default, module.BlockNotifier):
         assert not hasattr(other, RPC), other
         with pytest.raises(AttributeError):
-            getattr(other(env=_env(CONTROL_PLANE_IDENTITY=_Namespace(stub))), RPC)
+            getattr(other(None, env=_env(CONTROL_PLANE_IDENTITY=_Namespace(stub))), RPC)
     assert module.ACCOUNT_DELETION_RECORD_RPC_ON_DEFAULT_ENTRYPOINT is False
 
     # Neither signed HTTPS door lists it.
@@ -585,7 +585,7 @@ def test_an_unauthenticated_or_signed_https_call_is_refused_and_never_dispatched
     door = getattr(module, ENTRYPOINT)
     forwarded = _Stub({"ok": True, ANSWER: False})
     payload = {"canonical_subject_id": NEVER_ISSUED}
-    assert _run(getattr(door(env=_env(CONTROL_PLANE_IDENTITY=_Namespace(forwarded))), RPC)(payload)) == {
+    assert _run(getattr(door(None, env=_env(CONTROL_PLANE_IDENTITY=_Namespace(forwarded))), RPC)(payload)) == {
         "ok": True, ANSWER: False,
     }
     assert forwarded.calls == [(RPC, payload)]
@@ -594,11 +594,11 @@ def test_an_unauthenticated_or_signed_https_call_is_refused_and_never_dispatched
     stub = _Stub({"ok": True, ANSWER: True})
     body = ('{"canonical_subject_id":"' + NEVER_ISSUED + '"}').encode("ascii")
     now = int(time.time())
-    closed = module.Default(env=_env(CONTROL_PLANE_IDENTITY=_Namespace(stub)))
+    closed = module.Default(None, env=_env(CONTROL_PLANE_IDENTITY=_Namespace(stub)))
     response = _run(closed.fetch(_signed_request(method=RPC, body=body, at=now)))
     assert response.status == 404 and response.body == "Not Found"
 
-    worker = module.Default(env=_env(
+    worker = module.Default(None, env=_env(
         CONTROL_PLANE_IDENTITY=_Namespace(stub), PADIEM_IDENTITY_RPC_INGRESS_SECRET=SECRET))
     path = "/internal/rpc/" + RPC
     for request in (

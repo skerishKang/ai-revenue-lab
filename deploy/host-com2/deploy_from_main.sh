@@ -859,7 +859,7 @@ stage_b14_shared_module() {
   # #6848: the platform imports more than one Core module now. Stage every
   # canonical module this tree lacks from the same staged release, so a forward
   # link and a rollback link both import cleanly.
-  for module in conversation_bounds.py evidence_blocks.py; do
+  for module in conversation_bounds.py evidence_blocks.py tier_limits.py pc_tool_limits.py; do
     [[ -f $package/$module ]] && continue
     module_source=''
     for root in "$source_stage_dir/$resolved" "$source_stage_dir/$old" "$staged"; do

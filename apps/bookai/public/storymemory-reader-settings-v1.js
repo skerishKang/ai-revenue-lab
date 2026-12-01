@@ -27,7 +27,9 @@
     try{var raw=BookAIStorage.getItem(KEY);if(!raw)return null;return sanitize(JSON.parse(raw));}
     catch(e){try{BookAIStorage.removeItem(KEY);}catch(e2){}return null;}
   }
-  function save(){try{BookAIStorage.setItem(KEY,JSON.stringify(state));}catch(e){}}
+  function save(){try{BookAIStorage.setItem(KEY,JSON.stringify(state));}catch(e){}
+    try{localStorage.setItem('bookai.bootTheme.v1',state.theme);}catch(e){}
+  }
   // #7836: a Korean first visit starts with 한글만; English screens keep the
   // previous compact default. A stored choice always wins over either default.
   function uiLanguage(){
@@ -58,6 +60,7 @@
     body.classList.toggle('smr-vn-hide',state.verseNumbers===false);
     body.classList.remove('smr-theme-light','smr-theme-sepia','smr-theme-dark','smr-theme-glass');
     if(state.theme!=='default')body.classList.add('smr-theme-'+state.theme);
+    try{localStorage.setItem('bookai.bootTheme.v1',state.theme);}catch(e){}
     var paper=PAPERS[state.theme];
     if(paper)root.style.setProperty('--reader-paper',paper);
     else root.style.removeProperty('--reader-paper');
@@ -88,7 +91,7 @@
   }
   function themeRow(){
     var row=document.createElement('div');row.className='srsg-row';
-    var lb=document.createElement('div');lb.className='srsg-label';lb.id='srsg-label-theme';lb.textContent='읽기 화면 테마';row.appendChild(lb);
+    var lb=document.createElement('div');lb.className='srsg-label';lb.id='srsg-label-theme';lb.textContent='테마';row.appendChild(lb);
     var seg=document.createElement('div');seg.className='srsg-sw';seg.dataset.field='theme';seg.setAttribute('role','group');seg.setAttribute('aria-labelledby',lb.id);
     [['default','현재(#fffdf8)','#fffdf8'],['light','밝게','#ffffff'],['sepia','세피아','#f2e8d5'],['dark','어둡게','#262019'],['glass','글래스','linear-gradient(135deg,rgba(250,247,242,.92),rgba(250,247,242,.4))']].forEach(function(t){
       var b=document.createElement('button');b.type='button';b.dataset.value=t[0];b.title=t[1];b.setAttribute('aria-label',t[1]);
@@ -274,8 +277,10 @@
       var ai=document.getElementById('smalAiBtn');
       if(!(bk&&er&&un&&ai)){if(++smOvTries<20)setTimeout(smOvAdopt,50);return;}
       smOvRow(bk,'🔖','책갈피');smOvRow(er,'🧽','지우개 모드');
-      smOvRow(un,'↶','실행 취소');smOvRow(ai,'✦','AI 도우미');
+      smOvRow(un,'↶','실행 취소');smOvRow(ai,'✦','AI 질문');
       ovMenu.append(bk,er,un,gear,ai,feedback);
+      /* #8804: 의견 보내기 항목은 이 목록 하나뿐이다(중복 표시 방지). */
+      ovMenu.querySelectorAll('.bookai-feedback-menu-item').forEach(function(node,i){if(i>0)node.remove();});
       ovMenu.dataset.done='1';
     }
     var feedback=document.createElement('button');
@@ -286,11 +291,34 @@
       var trigger=document.getElementById('bookaiFeedbackOpen');
       if(trigger)trigger.click();
     });
-    ovMenu.append(feedback);
     setTimeout(smOvAdopt,0);
     stage.appendChild(ovBtn);stage.appendChild(ovMenu);stage.appendChild(panel);
     syncPanel();
   }
-  function init(){buildUI();apply();window.__smReaderSettingsV1={version:'1',key:KEY,defaults:defaultSettings(),get:function(){return JSON.parse(JSON.stringify(state));},apply:apply};}
+  function init(){buildUI();apply();window.__smReaderSettingsV1={version:'1',key:KEY,defaults:defaultSettings(),get:function(){return JSON.parse(JSON.stringify(state));},apply:apply,
+    setTheme:function(name){
+      if(['default','light','sepia','dark','glass'].indexOf(name)<0)return false;
+      state.theme=name;save();apply();return true;
+    },
+    /* #8804: 서재·오늘 ⋯ 메뉴에서도 테마를 바꿀 수 있게 한다(읽기 설정과 같은 저장소). */
+    openThemePicker:function(anchor){
+      var old=document.getElementById('smThemePicker');if(old)old.remove();
+      var pick=document.createElement('div');pick.id='smThemePicker';pick.className='sm-theme-picker';pick.setAttribute('role','menu');pick.setAttribute('aria-label','테마');
+      var current=state.theme;
+      [['default','기본'],['light','밝게'],['sepia','세피아'],['dark','어둡게'],['glass','글래스']].forEach(function(t){
+        var b=document.createElement('button');b.type='button';b.setAttribute('role','menuitemradio');
+        b.setAttribute('aria-checked',String(current===t[0]));b.textContent=t[1];
+        if(current===t[0])b.classList.add('on');
+        b.onclick=function(){window.__smReaderSettingsV1.setTheme(t[0]);pick.remove();};
+        pick.appendChild(b);
+      });
+      anchor.parentNode.appendChild(pick);
+      var close=function(event){if(!pick.contains(event.target)&&event.target!==anchor&&!anchor.contains(event.target))pick.remove();};
+      document.addEventListener('click',close);
+      document.addEventListener('keydown',function onEsc(event){if(event.key==='Escape'){pick.remove();document.removeEventListener('keydown',onEsc);}});
+      document.addEventListener('click',function once(){document.removeEventListener('click',close);document.removeEventListener('click',once);},{once:true});
+      var first=pick.querySelector('button');if(first)first.focus();
+      return pick;
+    }};}
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
 })();

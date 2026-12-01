@@ -161,7 +161,11 @@ def test_a_live_claim_is_never_settled(tmp_path, name):
 def test_settlement_reaches_only_the_rows_that_ran_out(tmp_path):
     store, _bucket = fixture(tmp_path)
     ran_out = _claimed(store, "run-7562-a", "a", **SIDE_EFFECTS["command"])
-    live = _claimed(store, "run-7562-b", "b", **SIDE_EFFECTS["command"])
+    # A second live shell belongs to a different physical PC.
+    live = _claimed(
+        store, "run-7562-b", "b", device_id="other-device", node_ref="other-node",
+        **SIDE_EFFECTS["command"],
+    )
     queued = _staged(store, "run-7562-c", **SIDE_EFFECTS["command"])
     _lease(store, ran_out, EXPIRED)
 

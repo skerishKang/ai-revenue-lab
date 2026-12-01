@@ -285,8 +285,8 @@ def test_a_re_staged_dispatch_starts_unclaimed_again(tmp_path):
     assert fresh["expires_at"] > EXPIRED
 
 
-def test_the_lease_does_not_widen_what_a_poll_may_return(tmp_path):
-    """An expired dispatch is still expired, lease or no lease."""
+def test_unclaimed_expiry_does_not_prevent_first_claim(tmp_path):
+    """A row with no nonce remains claimable even past its stage clock."""
 
     store, _bucket = fixture(tmp_path)
     dispatch_id = _staged(store, "run-lease-7")
@@ -294,7 +294,7 @@ def test_the_lease_does_not_widen_what_a_poll_may_return(tmp_path):
         "UPDATE oracle_mesh_dispatch SET claimed_until=?, expires_at=? WHERE dispatch_id=?",
         EXPIRED, EXPIRED, dispatch_id,
     ))
-    assert asyncio.run(store.oldest_pending_oracle_mesh_dispatch()) is None
+    assert asyncio.run(store.oldest_pending_oracle_mesh_dispatch())["dispatch_id"] == dispatch_id
     assert asyncio.run(store.claim_oracle_mesh_dispatch(
         dispatch_id=dispatch_id, nonce_sha256=_nonce("poll-dead"),
-    )) is False
+    )) is True

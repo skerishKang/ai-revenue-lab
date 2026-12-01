@@ -44,6 +44,9 @@ from padiem_ai_engine_client import (
     EngineStreamTransportResponse,
     EngineTransportResponse,
 )
+from padiem_ai_core.pc_tool_limits import MEMBER_LIMITS as PC_MEMBER_LIMITS
+from padiem_ai_core.tier_limits import ADMIN_LIMITS as ADMIN_MODEL_LIMITS
+from .model_request_tier import current_model_limits
 from padiem_ai_engine_client.orchestration_stream import MAX_NDJSON_TERMINAL_LINE_BYTES
 
 # Same envelope as ``worker_orchestration``: a Host/Worker parity test pins these
@@ -73,10 +76,10 @@ ALLOWED_PATHS = frozenset(
 )
 
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
-DEFAULT_TIMEOUT_SECONDS = 30.0
+DEFAULT_TIMEOUT_SECONDS = PC_MEMBER_LIMITS.chat_engine_seconds
 # The Worker path has no client-side read cap; its bound is the deployment's
 # model idle budget. The host uses the same number the Engine itself applies.
-DEFAULT_STREAM_TIMEOUT_SECONDS = 600.0
+DEFAULT_STREAM_TIMEOUT_SECONDS = PC_MEMBER_LIMITS.chat_engine_stream_seconds
 # A non-200 Engine answer is one bounded JSON error, never a stream.
 MAX_STREAM_ERROR_BODY_BYTES = 64 * 1024
 STREAM_CHUNK_BYTES = 65_536
@@ -171,6 +174,7 @@ class LocalEngineHttpTransport:
         )
         target = self._origin + path
         request_timeout = self._request_timeout(path, body)
+        unbounded = request_timeout is None
         if self._client is not None:
             return await self._send(
                 self._client,
@@ -178,7 +182,8 @@ class LocalEngineHttpTransport:
                 target,
                 forwarded,
                 body,
-                timeout=request_timeout if request_timeout > self._timeout else None,
+                timeout=request_timeout if not unbounded and request_timeout > self._timeout else None,
+                unbounded=unbounded,
             )
         return await self._send(
             self._loop_client(),
@@ -187,10 +192,13 @@ class LocalEngineHttpTransport:
             forwarded,
             body,
             timeout=request_timeout,
+            unbounded=unbounded,
         )
 
-    def _request_timeout(self, path: str, body: bytes | None) -> float:
+    def _request_timeout(self, path: str, body: bytes | None) -> float | None:
         """#7459: PC tool turns carry timeout_seconds=None (#5573) and may exceed 30s."""
+        if path in MODEL_REQUEST_PATHS and current_model_limits.get() is ADMIN_MODEL_LIMITS:
+            return None
         if path not in (ENGINE_ORCHESTRATE_PATH, ENGINE_ORCHESTRATE_RESUME_PATH) or not body:
             return self._timeout
         try:
@@ -199,6 +207,10 @@ class LocalEngineHttpTransport:
             return self._timeout
         if not isinstance(parsed, Mapping):
             return self._timeout
+        gateway = parsed.get("pc_gateway")
+        if isinstance(gateway, Mapping) and gateway.get("unbounded_wait") is True:
+            from padiem_ai_core.pc_tool_limits import ADMIN_LIMITS
+            return ADMIN_LIMITS.chat_engine_seconds
         exec_ctx = parsed.get("execution_context")
         if isinstance(exec_ctx, Mapping):
             if (
@@ -267,16 +279,20 @@ class LocalEngineHttpTransport:
                 "Engine stream target or request is unsupported"
             )
         target = self._origin + path
+        # The same server-verified gateway grade governs streaming as the
+        # completed lane; None disables our idle/request timeout only.
+        admin_wait = self._request_timeout(ENGINE_ORCHESTRATE_PATH, body) is None
         client = self._client
         started = perf_counter()
         owns_client = client is None
         if client is None:
             client = httpx.AsyncClient(
-                follow_redirects=False, timeout=self._stream_timeout
+                follow_redirects=False, timeout=None if admin_wait else self._stream_timeout
             )
         try:
             request = client.build_request(
-                normalized_method, target, headers=forwarded, content=body
+                normalized_method, target, headers=forwarded, content=body,
+                **({"timeout": None} if admin_wait else {}),
             )
             response = await client.send(request, stream=True)
         except httpx.HTTPError:
@@ -392,14 +408,12 @@ class LocalEngineHttpTransport:
         body: bytes | None,
         *,
         timeout: float | None = None,
+        unbounded: bool = False,
     ) -> EngineTransportResponse:
         started = perf_counter()
         received = bytearray()
-        stream_kwargs = (
-            {"timeout": timeout}
-            if timeout is not None
-            else {}
-        )
+        stream_kwargs = ({"timeout": None} if unbounded else
+                         {"timeout": timeout} if timeout is not None else {})
         try:
             async with client.stream(
                 method, target, headers=headers, content=body, **stream_kwargs

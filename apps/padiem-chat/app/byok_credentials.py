@@ -23,11 +23,11 @@ from typing import Any
 
 from padiem_control_plane.cloudflare_aes_gcm import CloudflareAesGcmPort
 
+from .model_request_tier import current_model_limits
 from .byok_endpoint import CustomEndpointError, normalize_custom_endpoint
 
 MIN_CUSTOM_KEY_CHARS = 16
 MAX_CUSTOM_KEY_CHARS = 512
-MAX_CUSTOM_MODEL_CHARS = 200
 
 # The dedicated key purpose never shares a derived key with the session-cookie
 # secret. v1 is retained for decryption only so pre-separation rows stay
@@ -36,7 +36,7 @@ CUSTOM_KEY_PURPOSE = b"padiem-chat-custom-provider-key-aes-gcm-v2"
 LEGACY_CUSTOM_KEY_PURPOSE = b"padiem-chat-custom-provider-key-aes-gcm-v1"
 MIN_KEY_SECRET_CHARS = 32
 
-_MODEL_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$")
+_MODEL_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]*$")
 
 
 class CustomProviderSelectionError(ValueError):
@@ -178,7 +178,8 @@ def validate_custom_model_id(value: Any) -> str:
             "PADIEM Custom 모델 ID 형식이 올바르지 않습니다."
         )
     model = value.strip()
-    if not model or len(model) > MAX_CUSTOM_MODEL_CHARS or not _MODEL_ID.fullmatch(model):
+    limit = current_model_limits.get().custom_model_chars
+    if (limit is not None and len(model) > limit) or not _MODEL_ID.fullmatch(model):
         raise CustomProviderSelectionError(
             "PADIEM Custom 모델 ID 형식이 올바르지 않습니다."
         )

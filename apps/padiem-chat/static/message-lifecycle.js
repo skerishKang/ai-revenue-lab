@@ -229,6 +229,8 @@
   // The real live status of this turn. The Claw lane already has a recorded
   // stage; the plain lane uses its own real facts.
   const pcProgressByArticle = new WeakMap();
+  // #9124: a run waiting for its PC shows its place in the line and the way out of it.
+  const queueLineByArticle = new WeakMap();
   const pcStages = ["accepted", "picked_up", "executing", "result"];
   const pcStageNames = {
     accepted: ["PC 요청 접수", "PC request accepted"],
@@ -272,6 +274,8 @@
   function taskStatusFor(article, presentation) {
     const lifecycle = article && article.dataset ? article.dataset.lifecycle : null;
     if (lifecycle === states.WAITING_APPROVAL) return labeledStatus(taskStatusCatalog.approval);
+    const queued = article && queueLineByArticle.get(article);
+    if (queued && !terminalCatalog[lifecycle]) return Object.freeze({ state: "active", label: queued.label });
     const pc = article && pcProgressByArticle.get(article);
     if (pc && !terminalCatalog[lifecycle]) {
       const names = pcStageNames[pc.stage];
@@ -353,6 +357,16 @@
     return true;
   }
 
+  function recordQueueLine(article, line) {
+    if (!article) return;
+    if (line && typeof line.label === "string" && line.label) {
+      queueLineByArticle.set(article, { label: line.label, cancel: line.cancel });
+    } else if (!queueLineByArticle.delete(article)) {
+      return;
+    }
+    refreshTaskStatus(article);
+  }
+
   function setTaskHint(article, key) {
     if (!article) return;
     const next = key && taskStatusCatalog[key] ? key : "";
@@ -402,8 +416,10 @@
       if (!article || !Object.values(states).includes(state)) return;
       const pcLiveLabel = pcProgressByArticle.has(article) ? taskStatusFor(article, null)?.label : null;
       if (terminalCatalog[state]) pcProgressByArticle.delete(article);
+      const leftTheLine = terminalCatalog[state] && queueLineByArticle.delete(article);
       if (terminalCatalog[state]) stopTurnClock(article);
       article.dataset.lifecycle = state;
+      if (leftTheLine) refreshTaskStatus(article);
       // The card takes over the live status; the badge takes the terminal
       // outcome back when the turn ends. A turn that is no longer running keeps
       // no running status of ours on the card: this module's own live label and
@@ -434,6 +450,7 @@
     recordProgressFrame,
     appendStreamDelta,
     setTaskHint,
+    recordQueueLine,
     recordPcProgress,
     recordPcHeartbeat,
   });
@@ -782,6 +799,21 @@
     // #5453: the sweep only rides a stage that is really still running.
     if (view.live) status.classList.add("padiem-activity-sweep");
     header.append(heading, status);
+    const queued = queueLineByArticle.get(article);
+    if (queued && typeof queued.cancel === "function" && !view.terminal) {
+      const stop = document.createElement("button");
+      stop.type = "button";
+      stop.className = "capability-queue-cancel";
+      stop.textContent = text("취소", "Cancel");
+      // The card is a disclosure: pressing the button must not fold it open or shut.
+      stop.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        stop.disabled = true;
+        queued.cancel();
+      });
+      header.appendChild(stop);
+    }
     if (view.live && !pcProgressByArticle.has(article)) {
       // A PC turn already carries the Engine's own elapsed clock in its stage
       // label, so this one only covers turns whose lane reports no progress.

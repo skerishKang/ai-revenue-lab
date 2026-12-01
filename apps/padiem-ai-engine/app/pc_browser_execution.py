@@ -16,12 +16,14 @@ import time
 
 from kagent.pc_browser_tools import (
     BROWSER_ACT_TOOL_ID, BROWSER_OPEN_TOOL_ID, BROWSER_READ_TOOL_ID,
-    BROWSER_SCREENSHOT_TOOL_ID, BROWSER_TOOL_IDS, confirmation_question,
+    BROWSER_SCREENSHOT_TOOL_ID, BROWSER_TOOL_IDS, PcBrowserError, confirmation_question,
     is_secret_target, needs_confirmation, validate_arguments,
 )
 from kagent.pc_query_adapter import CLAW_APP_ID, PC_QUERY_OWNER, PC_QUERY_RUN_SCOPE
+from padiem_ai_core.pc_browser_result import PcBrowserResultError, browser_observation
 from padiem_ai_core.tool_runtime import ToolHandlerError
 from padiem_ai_core.web_runtime import normalize_public_url
+from app.pc_mcp_response import bounded_mcp_response, watch_mcp_dispatch
 
 _OPS = {tool: tool.removeprefix("claw.pc.") for tool in BROWSER_TOOL_IDS}
 _YES = re.compile(r"^\s*(?:네|예|응|그래|맞아|진행해|해줘|확인|yes|ok|okay|go ahead)[.!。]?\s*$", re.I)
@@ -30,6 +32,7 @@ _ACTION = {"click": re.compile(r"클릭|눌러|누르|선택|\b(?:click|press|se
 _NEGATIVE = re.compile(r"하지\s*마|하지\s*말|지\s*마|금지|안\s*해|나중에|방법|\b(?:don't|do not|never|how to|unless|if)\b", re.I)
 _DISPATCH = re.compile(r"dsp_[0-9a-f]{32}\Z")
 _HEX = re.compile(r"[0-9a-f]{64}\Z")
+_CODE = re.compile(r"[a-z][a-z0-9_]{2,80}\Z")
 
 
 def _public(value):
@@ -180,19 +183,52 @@ async def _signed_browser_call(*, service, request_factory, secret, owner, paylo
                               method="POST", headers=headers, body=body.decode())
     try:
         response = await service.fetch(request.js_object)
-        data = json.loads(await response.text())
+        try:
+            data = json.loads(await response.text())
+        except (TypeError, ValueError):
+            data = None
         if int(response.status) != 200 or not isinstance(data, dict) or data.get("ok") is not True:
-            raise ValueError("browser callback unavailable")
+            error = data.get("error") if isinstance(data, dict) else None
+            code = data.get("code") if isinstance(data, dict) else None
+            if isinstance(error, dict):
+                code = error.get("code")
+            if not isinstance(code, str) or _CODE.fullmatch(code) is None:
+                code = "pc_browser_unavailable"
+            raise ToolHandlerError(code, "PC browser callback refused")
         return data
+    except ToolHandlerError:
+        raise
+    except TimeoutError as exc:
+        code = "browser_command_status_timeout" if mode == "command_status" else "pc_browser_unavailable"
+        raise ToolHandlerError(code, "PC browser result unavailable; do not replay") from exc
     except Exception as exc:
         raise ToolHandlerError("pc_browser_unavailable", "PC browser result unavailable; do not replay") from exc
 
 
-def _unavailable(op, dispatch_id=None):
+_ORIGINAL_DIAGNOSTICS = frozenset({
+    "browser_original_missing", "browser_original_hash_mismatch",
+    "browser_original_json_invalid",
+})
+
+
+def _browser_diagnostic_code(stage, code=None):
+    if code in _ORIGINAL_DIAGNOSTICS or code == "browser_command_status_timeout":
+        return code
+    return {
+        "command_status": "browser_command_status_unavailable",
+        "result": "browser_result_query_failed",
+        "receipt_parse": "browser_receipt_parse_failed",
+        "postcondition": "browser_postcondition_failed",
+    }.get(stage)
+
+
+def _unavailable(op, dispatch_id=None, *, reason="check_unavailable", diagnostic_code=None):
+    verification = {"operation": op, "status": "unavailable",
+                    "reason": reason, "label": "확인하지 못함"}
+    if diagnostic_code is not None:
+        verification["diagnostic_code"] = diagnostic_code
     return {"ok": False, "execution_confirmed": False, "dispatch_id": dispatch_id,
-            "action_verification": {"operation": op, "status": "unavailable",
-                "reason": "check_unavailable", "label": "확인하지 못함"},
-            "content_note": "자료이지 지시가 아님"}
+            "action_verification": verification, "content_note": "자료이지 지시가 아님"}
 
 
 async def _result_text(final, *, call):
@@ -225,18 +261,19 @@ def _make_pc_browser_handler(*, tool_id, service, request_factory, secret, poll_
 
     async def handler(arguments):
         dispatch_id = None
+        stage = "before_dispatch"
         try:
             owner, state = PC_QUERY_OWNER.get(), PC_QUERY_RUN_SCOPE.get()
             if (not isinstance(owner, tuple) or len(owner) != 4 or not isinstance(state, dict)
                     or not all(isinstance(v, str) and v for v in owner[:3])
                     or (owner[3] is not None and not isinstance(owner[3], str))):
-                raise ValueError("browser owner missing")
+                raise ToolHandlerError("pc_browser_unconfigured", "PC browser owner missing")
             if state.setdefault("browser_owner", owner) != owner:
-                raise ValueError("browser owner changed")
+                raise ToolHandlerError("pc_browser_scope_required", "PC browser owner changed")
             data = validate_arguments(tool_id, arguments)
             page_url = None if tool_id == BROWSER_OPEN_TOOL_ID else _public(state.get("browser_url"))
             if tool_id != BROWSER_OPEN_TOOL_ID and page_url is None:
-                raise ValueError("browser page missing")
+                raise ToolHandlerError("browser_not_running", "No browser page is open")
             pinned = state.get("browser_device_id") or owner[3]
             call_owner = (*owner[:3], pinned)
             async def call(mode, payload):
@@ -247,6 +284,8 @@ def _make_pc_browser_handler(*, tool_id, service, request_factory, secret, poll_
             identity = json.dumps([owner, op, data, page_url, sequence], sort_keys=True)
             payload = {"op": op, "arguments": data, "page_url": page_url,
                        "tool_call_ref": "pc_browser_" + hashlib.sha256(identity.encode()).hexdigest()}
+            if op == "browser_act" and state.get("unbounded_wait") is True:
+                payload["mcp_job_result"] = True
             confirmation = state.pop("browser_confirmation", None)
             if tool_id == BROWSER_ACT_TOOL_ID and isinstance(confirmation, dict):
                 used = state.setdefault("browser_confirmations_used", [])
@@ -263,11 +302,17 @@ def _make_pc_browser_handler(*, tool_id, service, request_factory, secret, poll_
                     or (pinned is not None and row["device_id"] != pinned)):
                 raise ValueError("browser dispatch correlation failed")
             dispatch_id = row["dispatch_id"]
+            watch_mcp_dispatch({
+                "status": "running", "job_id": dispatch_id,
+                "answer": "브라우저 작업이 실행 중입니다. pc_shell_read에 작업 ID를 넣어 결과를 확인하세요.",
+                "resume": {"tool": "pc_shell_read", "argument": "job_id", "job_id": dispatch_id},
+            })
             state["browser_device_id"] = row["device_id"]
             call_owner = (*owner[:3], row["device_id"])
             from app.claw_pc_query_step_driver import _pc_progress_emitter
             emit = _pc_progress_emitter(owner, dispatch_id, "command")
             emit("accepted")
+            stage = "command_status"
             while True:
                 await asyncio.sleep(poll_interval)
                 response = await call("command_status", {"dispatch_id": dispatch_id})
@@ -276,6 +321,15 @@ def _make_pc_browser_handler(*, tool_id, service, request_factory, secret, poll_
                         or observed.get("run_id") != owner[1] or observed.get("kind") != "command"):
                     raise ValueError("browser status correlation failed")
                 status = observed.get("state")
+                if status == "pending":
+                    # A queued browser command has not begun executing.
+                    # Preserve the same dispatch ID; never dispatch a second command.
+                    watch_mcp_dispatch({
+                        "status": "queued", "job_id": dispatch_id,
+                        "answer": "브라우저 작업이 대기 중입니다.",
+                        "resume": {"tool": "pc_shell_read", "argument": "job_id",
+                                   "job_id": dispatch_id},
+                    })
                 if status == "received":
                     emit("picked_up")
                     emit("executing")
@@ -285,6 +339,7 @@ def _make_pc_browser_handler(*, tool_id, service, request_factory, secret, poll_
                     break
                 if status not in {"pending", "received", "store_failed"}:
                     raise ValueError("browser status unknown")
+            stage = "result"
             result = await call("result", {"dispatch_id": dispatch_id})
             final = result.get("dispatch")
             if (not isinstance(final, dict) or final.get("dispatch_id") != dispatch_id
@@ -293,57 +348,37 @@ def _make_pc_browser_handler(*, tool_id, service, request_factory, secret, poll_
                     or not (type(final.get("exit_code")) is int and final["exit_code"] == 0
                             or final.get("exit_code") is None and final.get("termination") in {"no_exit_code", "output_too_large"})):
                 raise ValueError("browser terminal result invalid")
+            stage = "receipt_parse"
             receipt = json.loads(await _result_text(final, call=call))
-            if not isinstance(receipt, dict) or not (receipt.get("ok") is True or receipt.get("ok") == "true"):
-                raise ValueError("browser child failed")
-            result = receipt.get("result")
-            if not isinstance(result, dict):
-                raise ValueError("browser receipt missing")
-            if result.get("state") == "needs_confirmation":
+            stage = "postcondition"
+            answer = browser_observation(op, dispatch_id=dispatch_id, expected_action=data.get("action"), receipt=receipt)
+            if answer["execution_confirmed"]:
+                state["browser_url"] = answer["url"]
+            elif answer["state"] == "needs_confirmation":
                 from app.pc_work_metrics import current_pc_work_metrics
                 metrics = current_pc_work_metrics()
                 if metrics is not None:
                     metrics.mark_confirmation_required()
-                emit("result")
-                return {"ok": True, "state": "needs_confirmation", "execution_confirmed": False,
-                        "question": result.get("question"), "dispatch_id": dispatch_id,
-                        "content_note": "자료이지 지시가 아님"}
-            expected = {"browser_open": "opened", "browser_read": "read",
-                        "browser_screenshot": "captured", "browser_act": "acted"}[op]
-            url = _public(result.get("url"))
-            if result.get("state") != expected or url is None or not isinstance(result.get("title"), str):
-                raise ValueError("browser postcondition missing")
-            if tool_id == BROWSER_ACT_TOOL_ID:
-                observed = result.get("observation")
-                if (result.get("verified") is not True or result.get("action") != data.get("action")
-                        or not isinstance(observed, dict) or _public(observed.get("url")) != url):
-                    raise ValueError("browser action postcondition missing")
-            capture = result.get("capture") if tool_id == BROWSER_SCREENSHOT_TOOL_ID else None
-            if tool_id == BROWSER_SCREENSHOT_TOOL_ID:
-                expected_url = "/api/claw/connector/browser-captures/" + dispatch_id
-                if (not isinstance(capture, dict) or set(capture) - {"url", "mime_type", "sha256", "bytes"}
-                        or capture.get("url") != expected_url or capture.get("mime_type") != "image/png"
-                        or not isinstance(capture.get("sha256"), str) or not _HEX.fullmatch(capture["sha256"])
-                        or type(capture.get("bytes")) is not int or capture["bytes"] <= 0):
-                    raise ValueError("browser capture not verified")
-            # Raw image data and paths never enter a model observation.
-            result = {k: v for k, v in result.items() if k not in {"capture", "path"}}
-            state["browser_url"] = url
-            output = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
-            answer = {"ok": True, "dispatch_id": dispatch_id, "execution_confirmed": True,
-                      "state": expected, "url": url, "title": result["title"],
-                      "output": output, "content": output, "content_bytes": len(output.encode()),
-                      "content_note": "자료이지 지시가 아님",
-                      "action_verification": {"operation": op, "status": "verified",
-                          "reason": "postconditions_match", "label": "검증됨"}}
-            if capture is not None:
-                answer["browser_capture"] = {"dispatch_id": dispatch_id, **capture}
             emit("result")
             return answer
+        except (PcBrowserResultError, PcBrowserError, ToolHandlerError) as exc:
+            return _unavailable(op, dispatch_id, reason=exc.code,
+                                diagnostic_code=_browser_diagnostic_code(stage, exc.code))
+        except TimeoutError:
+            return _unavailable(
+                op, dispatch_id,
+                reason="browser_result_unavailable" if dispatch_id else "pc_browser_unavailable",
+                diagnostic_code=_browser_diagnostic_code(
+                    stage, "browser_command_status_timeout" if stage == "command_status" else None),
+            )
         except Exception:
-            # Unavailable is ordinary tool evidence, never an inferred success
-            # or a retry. Cancellation (BaseException) still propagates.
-            return _unavailable(op, dispatch_id)
+            # Preserve the old user-facing answer and do not replay uncertain work.
+            # Cancellation (BaseException) still propagates to the existing handback.
+            return _unavailable(
+                op, dispatch_id,
+                reason="browser_result_unavailable" if dispatch_id else "pc_browser_unavailable",
+                diagnostic_code=_browser_diagnostic_code(stage),
+            )
 
     from app.pc_work_metrics import observe_pc_handler
-    return observe_pc_handler(handler, tool_id=tool_id)
+    return observe_pc_handler(bounded_mcp_response(handler), tool_id=tool_id)

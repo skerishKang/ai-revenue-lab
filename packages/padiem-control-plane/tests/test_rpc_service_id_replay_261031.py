@@ -187,12 +187,13 @@ class _FakeResponse:
 
 
 class _FakeWorkerEntrypoint:
-    def __init__(self, env=None):
+    def __init__(self, ctx, env):
+        self.ctx = ctx
         self.env = env
 
 
 class _FakeDurableObject:
-    def __init__(self, ctx=None, env=None):
+    def __init__(self, ctx, env):
         self.ctx = ctx
         self.env = env
 
@@ -258,7 +259,7 @@ def test_the_identity_worker_refuses_a_replayed_request() -> None:
     )
     # The DO itself is not constructed here; the gateway's guard is what is
     # exercised, through the same stub the binding surface uses.
-    default = module.Default(env=env)
+    default = module.Default(None, env=env)
 
     def identity_request(service_id: str) -> _Request:
         # One of the methods the identity ingress actually allowlists; the

@@ -103,7 +103,8 @@ class _FakeResponse:
 
 
 class _FakeWorkerEntrypoint:
-    def __init__(self, env=None) -> None:
+    def __init__(self, ctx, env) -> None:
+        self.ctx = ctx
         self.env = env
 
 
@@ -818,7 +819,7 @@ def test_gateway_cannot_produce_an_executable_command_without_the_atomic_path(tm
     # And the gateway that product callers actually hold routes to the same
     # object, offers no split method to try, and its one command path is the
     # atomic one: the command it produces carries its material.
-    gateway = Default(_GatewayEnv(_GatewayNamespace(_GatewayStub(durable_object))))
+    gateway = Default(None, _GatewayEnv(_GatewayNamespace(_GatewayStub(durable_object))))
     for name in ("enqueue_command", "store_command_material"):
         assert getattr(gateway, name, None) is None
     through_gateway = asyncio.run(

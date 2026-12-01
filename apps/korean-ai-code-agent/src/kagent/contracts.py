@@ -136,7 +136,7 @@ def _aware_utc(value: datetime, field_name: str) -> datetime:
 # Executable tool/approval task contract, not a provider model output ceiling.
 # Manual business intake reuses the exact authority rather than a separate
 # 4,000-character pilot cap.
-MAX_EXECUTABLE_TASK_CHARS = 12_000
+MAX_EXECUTABLE_TASK_CHARS = 12_000  # tier-limit-keep: 3 P01 실행 태스크 수신 계약
 
 
 @dataclass(frozen=True, slots=True)

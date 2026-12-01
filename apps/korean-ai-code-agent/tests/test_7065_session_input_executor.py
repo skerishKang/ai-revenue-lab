@@ -6,6 +6,7 @@ import hashlib
 import json
 import importlib.util
 import re
+import sys
 import threading
 from dataclasses import asdict, replace
 from pathlib import Path
@@ -228,6 +229,65 @@ def test_helper_frame_limit_counts_utf8_base64_without_double_expanding_korean()
     encoded = helper.requests[-1]["command"]
     assert len(encoded) <= 50000
     assert json.loads(base64.b64decode(encoded))["command"] == command
+
+
+@pytest.mark.parametrize("lose_part_reply", [False, True])
+def test_large_input_reaches_real_helper_once_after_all_parts(monkeypatch, tmp_path, lose_part_reply):
+    root = Path(__file__).resolve().parents[3]
+    monkeypatch.syspath_prepend(str(root / "apps" / "claw-connect"))
+    from claw_connect.user_session_manager import PipeBackend, SessionManager
+
+    code = "import hashlib, sys; print(hashlib.sha256(sys.stdin.buffer.readline()).hexdigest())"
+    manager = SessionManager(
+        argv_builder=lambda *_a, **_kw: [sys.executable, "-u", "-c", code],
+        backends={"pipe": PipeBackend}, reaper_interval=None,
+    )
+    helper = FakeHelper()
+    frames = []
+
+    def run_command(**kwargs):
+        request = helper.requests[-1]
+        op = json.loads(base64.b64decode(request["command"]))
+        frames.append(op)
+        reply = manager.handle_command(request["command"], request_id=request["request_id"])
+        if op.get("part") == 1 and lose_part_reply:
+            output = b""
+        else:
+            output = json.dumps({"status": "ok", "request_id": request["request_id"],
+                "exit_code": reply.exit_code, "stdout_b64": base64.b64encode(reply.to_body()).decode()}).encode()
+        return SimpleNamespace(termination="exited", exit_code=0, output=output)
+
+    helper.run_command = run_command
+    executor, _ = _executor(helper)
+    build = OracleMeshExecutor.build_user_helper_pipe_client_ps
+
+    def build_pipe_command(**request):
+        helper.requests.append(request)
+        return build(**request)
+
+    executor.build_user_helper_pipe_client_ps = build_pipe_command
+    try:
+        started = manager.handle({"v": 1, "op": "start", "terminal": False, "wait_ms": 0},
+                                 request_id="req_" + SESSION, cwd=str(tmp_path))
+        assert started.ok
+        line = "🙂" * 4000 + "tail"
+        dispatch = _dispatch(text=line, wait_ms=4000)
+        material = json.loads(dispatch.command_text)
+        marker = material["session_input"]
+        marker["parts"] = [marker.pop("ref")]
+        dispatch = replace(dispatch, command_text=json.dumps(material))
+        outcome = executor.execute(dispatch)
+        assert [frame.get("part") for frame in frames[:2]] == [0, 1]
+        assert len({req["request_id"] for req in helper.requests}) == len(frames)
+        if lose_part_reply:
+            assert len(frames) == 2 and _header(outcome)["error_code"] == "pc_session_input_uncertain"
+            return
+        assert len(frames) == 3 and frames[2]["part_count"] == 2
+        assert _header(outcome)["ok"] is True
+        expected = hashlib.sha256((line + "\n").encode()).hexdigest().encode()
+        assert outcome.body.partition(b"\n")[2].strip() == expected
+    finally:
+        manager.shutdown()
 
 
 def test_secret_input_never_enters_trace_or_failed_submission_recovery(tmp_path, capsys):

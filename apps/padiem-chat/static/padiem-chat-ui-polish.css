@@ -231,7 +231,7 @@ html body :is(.claw-generate-button, .claw-retry-button:not(:disabled),
     .mcp-ai-primary:not(:disabled)) {
   background: var(--primary-bg);
   border-color: var(--primary-border);
-  color: #fff;
+  color: var(--composer-send-text);
 }
 html body :is(.claw-generate-button, .claw-retry-button:not(:disabled),
     .claw-result-action.is-prominent:not(:disabled), .claw-approval-approve,
@@ -243,7 +243,7 @@ html body :is(.claw-generate-button, .claw-retry-button:not(:disabled),
     .mcp-ai-primary:not(:disabled)):not(:disabled):hover {
   background: var(--primary-hover-bg);
   border-color: var(--primary-hover-border);
-  color: #fff;
+  color: var(--composer-send-text);
 }
 html body :is(.claw-generate-button, .claw-retry-button:not(:disabled),
     .claw-result-action.is-prominent:not(:disabled), .claw-approval-approve,
@@ -259,9 +259,9 @@ html body :is(.claw-generate-button, .claw-retry-button:not(:disabled),
 /* The meeting start keeps a send-button-style disabled face so a pending
    pill is unmistakable next to the disabled 회의 종료 chip. */
 html body #meetingStart:disabled {
-  background: #c9d3dc;
-  border-color: #b9c7d2;
-  color: #fff;
+  background: var(--composer-send-disabled-bg);
+  border-color: var(--composer-send-disabled-edge);
+  color: var(--composer-send-text);
 }
 
 /* The meeting record title input wears the shared form input look (the same
@@ -269,14 +269,14 @@ html body #meetingStart:disabled {
 .meeting-records-new input {
   min-height: 44px;
   box-sizing: border-box;
-  border: 1px solid rgba(127, 127, 127, 0.3);
+  border: 1px solid var(--ui-polish-neutral-edge);
   border-radius: var(--radius-sm);
   padding: 0 12px;
-  background: rgba(127, 127, 127, 0.06);
+  background: var(--control-wash-faint);
   color: inherit;
   font: inherit;
 }
-.meeting-records-new input::placeholder { color: #9b9ca5; }
+.meeting-records-new input::placeholder { color: var(--styles-composer-textarea-text); }
 
 .settings-advanced-view .advanced-menu-link.selected {
   background: var(--accent-soft);

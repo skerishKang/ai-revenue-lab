@@ -41,17 +41,17 @@
 }
 
 .claw-local-state[data-state="CONNECTED"] {
-  color: #0f766e;
+  color: var(--claw-local-handoff-connected-ink);
 }
 
 .claw-local-state[data-state="PAIRING"] {
-  color: #1d4ed8;
+  color: var(--claw-local-handoff-pairing-ink);
 }
 
 .claw-local-state[data-state="OFFLINE"],
 .claw-local-state[data-state="REVOKED"],
 .claw-local-state[data-state="ACTION_REQUIRED"] {
-  color: #b45309;
+  color: var(--claw-local-handoff-attention-ink);
 }
 
 .claw-local-body {
@@ -73,7 +73,7 @@
   border-radius: var(--radius-sm);
   border: 1px solid transparent;
   background: var(--accent);
-  color: #fff;
+  color: var(--claw-local-handoff-cta-ink);
   font: inherit;
   font-weight: 600;
   cursor: pointer;

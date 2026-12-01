@@ -30,7 +30,7 @@ from .claw_memory_routes import _resolve_memory_workspace
 from .claw_local_access_source import (
     CanonicalClawLocalAccessTruthSource,
     mesh_presence_facts,
-    mesh_presence_online,
+    mesh_presence_connected,
 )
 from .pc_work_context import (
     PC_SCOPE_OWNER_UNAVAILABLE,
@@ -444,7 +444,7 @@ async def _read_device_directory(
                     receipt = await receipt
             except Exception:
                 pass
-        online = mesh_presence_online(receipt, device_id=mesh_id, now=datetime.now(timezone.utc))
+        online = mesh_presence_connected(receipt, device_id=mesh_id, now=datetime.now(timezone.utc))
         if mesh_row is None and len(safe) < _DEVICE_LIMIT:
             safe.append({
                 "deviceId": mesh_id, "deviceName": None, "platform": None,
@@ -487,7 +487,7 @@ async def _read_device_directory(
                             receipt = await receipt
                     except Exception:
                         receipt = None
-                online = mesh_presence_online(
+                online = mesh_presence_connected(
                     receipt, device_id=node_ref, now=datetime.now(timezone.utc),
                 )
                 safe.append({

@@ -46,7 +46,7 @@ class FakeResponse:
 
 
 class FakeWorkerEntrypoint:
-    def __init__(self, ctx=None, env=None):
+    def __init__(self, ctx, env):
         self.ctx = ctx
         self.env = env
 

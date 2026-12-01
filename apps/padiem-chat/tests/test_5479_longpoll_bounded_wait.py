@@ -27,7 +27,8 @@ def test_the_chat_poll_never_holds_a_request_for_more_than_five_seconds() -> Non
     # The wait is a sleep between reads, not a spin, and it is bounded by the
     # deadline it was given.
     assert "await asyncio.sleep(min(2, max(0.01, deadline - time.monotonic())))" in source
-    assert "pending = await history_store.oldest_pending_oracle_mesh_dispatch()" in source
+    assert "else await history_store.oldest_pending_oracle_mesh_dispatch()" in source
+    assert "oldest_pending_oracle_mesh_dispatch(short_only=True)" in source
 
 
 def test_the_executor_asks_for_the_short_wait_and_keeps_re_requesting() -> None:

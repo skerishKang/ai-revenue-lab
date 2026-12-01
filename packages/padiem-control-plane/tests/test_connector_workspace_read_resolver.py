@@ -69,7 +69,8 @@ class _FakeResponse:
 
 
 class _FakeWorkerEntrypoint:
-    def __init__(self, env=None):
+    def __init__(self, ctx, env):
+        self.ctx = ctx
         self.env = env
 
 
@@ -958,7 +959,7 @@ def test_durable_object_public_fetch_still_returns_404():
 
 def test_gateway_forwards_connector_workspace_rpc_with_payload_unchanged():
     stub = _RecordingStub()
-    gateway = _worker_mod.Default(_FakeEnv(stub))
+    gateway = _worker_mod.Default(None, _FakeEnv(stub))
     result = asyncio.run(gateway.resolve_connector_workspace({"session_id": "sess_gw"}))
 
     assert result == {"ok": True, "workspace": {"present": False}}

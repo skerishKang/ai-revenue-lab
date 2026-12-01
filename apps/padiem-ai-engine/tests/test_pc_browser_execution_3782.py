@@ -5,6 +5,7 @@ import hmac
 import json
 
 import pytest
+from padiem_ai_core.tool_runtime import ToolHandlerError
 
 from app.pc_browser_execution import (
     _make_pc_browser_handler, _signed_browser_call, append_browser_facts,
@@ -96,6 +97,117 @@ def make(pc, tool, *, measured=False):
     service, factory = observe_pc_transport(pc, Request) if measured else (pc, Request)
     return _make_pc_browser_handler(tool_id="claw.pc." + tool,
         service=service, request_factory=factory, secret=SECRET, poll_interval=0)
+
+
+class RefusedResponse:
+    def __init__(self, status, data):
+        self.status = status
+        self.data = data
+
+    async def text(self):
+        return json.dumps(self.data)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("code", [
+    "oracle_mesh_unconfigured", "oracle_mesh_command_unverified", "pc_scope_denied",
+])
+async def test_pre_dispatch_callback_refusal_keeps_the_exact_stage(scope, code):
+    class RefusedPC(BrowserPC):
+        async def fetch(self, request):
+            if json.loads(request.body)["mode"] == "dispatch":
+                return RefusedResponse(403, {"ok": False, "error": {"code": code}})
+            return await super().fetch(request)
+
+    pc = RefusedPC()
+    result = await asyncio.wait_for(make(pc, "browser_open")({"url": URL}), timeout=1)
+    assert result["dispatch_id"] is None
+    assert result["action_verification"]["reason"] == code
+    assert not pc.rows
+
+
+@pytest.mark.asyncio
+async def test_child_browser_unavailable_keeps_dispatch_id_and_reason(scope):
+    class RefusedChildPC(BrowserPC):
+        async def fetch(self, request):
+            response = await super().fetch(request)
+            if json.loads(request.body)["mode"] == "result":
+                data = json.loads(await response.text())
+                data["dispatch"]["output"] = json.dumps({
+                    "ok": "false", "code": "browser_unavailable", "message": "Chrome missing",
+                })
+                return Response(data)
+            return response
+
+    pc = RefusedChildPC()
+    result = await asyncio.wait_for(make(pc, "browser_open")({"url": URL}), timeout=1)
+    assert result["dispatch_id"] == next(iter(pc.rows))
+    assert result["action_verification"]["reason"] == "browser_unavailable"
+
+
+@pytest.mark.asyncio
+async def test_missing_page_is_browser_not_running(scope):
+    pc = BrowserPC()
+    result = await asyncio.wait_for(make(pc, "browser_read")({}), timeout=1)
+    assert result["dispatch_id"] is None
+    assert result["action_verification"]["reason"] == "browser_not_running"
+    assert not pc.calls
+
+
+@pytest.mark.asyncio
+async def test_signed_callback_preserves_non_200_error_code(scope):
+    class RefusedPC:
+        async def fetch(self, request):
+            return RefusedResponse(403, {"ok": False, "error": {"code": "oracle_mesh_command_unverified"}})
+
+    with pytest.raises(ToolHandlerError) as refused:
+        await _signed_browser_call(
+            service=RefusedPC(), request_factory=Request, secret=SECRET,
+            owner=OWNER, payload={"op": "browser_open", "arguments": {"url": URL},
+                                  "page_url": None, "tool_call_ref": "pc_browser_" + "a" * 64},
+            mode="dispatch",
+        )
+    assert refused.value.code == "oracle_mesh_command_unverified"
+
+
+@pytest.mark.asyncio
+async def test_deferred_browser_act_keeps_original_dispatch_identity(scope):
+    pc = BrowserPC()
+    scope["browser_url"] = URL
+    action = {"action": "click", "name": "Continue"}
+    await make(pc, "browser_act")(action)
+    scope.update(unbounded_wait=True, browser_step=0)
+    await make(pc, "browser_act")(action)
+    regular, deferred = [p for p in pc.calls if p["mode"] == "dispatch"]
+    assert deferred.pop("mcp_job_result") is True
+    assert deferred == regular
+
+
+@pytest.mark.asyncio
+async def test_admin_browser_returns_existing_job_when_status_call_is_still_waiting(scope, monkeypatch):
+    from app import pc_mcp_response
+    from app.pc_gateway_action import PcGatewayAction
+
+    class SlowPC(BrowserPC):
+        async def fetch(self, request):
+            if json.loads(request.body)["mode"] == "command_status":
+                await asyncio.Event().wait()
+            return await super().fetch(request)
+
+    monkeypatch.setattr(pc_mcp_response, "MCP_RESPONSE_WAIT_SECONDS", 0.02)
+    scope["unbounded_wait"] = True
+    pc = SlowPC()
+    observation = await asyncio.wait_for(make(pc, "browser_open")({"url": URL}), timeout=1)
+    assert len(pc.rows) == 1 and observation["job_id"] == next(iter(pc.rows))
+    assert observation["status"] == "running" and "browser_url" not in scope
+    tool = "claw.pc.browser_open"
+    action = PcGatewayAction({"version": 1, "source": "mcp", "request_id": "request",
+                              "token_id": "token", "tool_id": tool, "arguments": {"url": URL}})
+    action.decision([])
+    answer = json.loads(action.decision([{"tool_id": tool, "output": observation}])["answer"])
+    assert answer["status"] == "running"
+    assert answer["resume"] == {"tool": "pc_shell_read", "argument": "job_id",
+                                "job_id": observation["job_id"]}
 
 
 @pytest.mark.asyncio
@@ -223,6 +335,7 @@ async def test_browser_claim_cannot_use_file_scope(scope):
     pc = BrowserPC()
     result = await make(pc, "browser_open")({"url": URL})
     assert not result["execution_confirmed"] and not pc.calls
+    assert result["action_verification"]["reason"] == "pc_browser_scope_required"
 
 
 @pytest.mark.asyncio
@@ -260,3 +373,85 @@ def test_gateway_keeps_question_and_unverified_execution_status_distinct(output,
                                 [{"tool_id": "claw.pc.browser_act", "output": output}])
     assert decision.invocation is None
     assert json.loads(decision.answer)["status"] == status
+
+@pytest.mark.asyncio
+async def test_browser_command_status_timeout_has_distinct_diagnostic(scope):
+    class TimeoutPC(BrowserPC):
+        async def fetch(self, request):
+            if json.loads(request.body)["mode"] == "command_status":
+                raise TimeoutError("fixture status timeout")
+            return await super().fetch(request)
+
+    pc = TimeoutPC()
+    output = await asyncio.wait_for(make(pc, "browser_open")({"url": URL}), timeout=1)
+    assert output["dispatch_id"] == next(iter(pc.rows))
+    assert output["action_verification"]["reason"] == "browser_command_status_timeout"
+    assert output["action_verification"]["diagnostic_code"] == "browser_command_status_timeout"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error_code,diagnostic", [
+    ("oracle_mesh_dispatch_unavailable", "browser_result_query_failed"),
+    ("browser_original_missing", "browser_original_missing"),
+    ("browser_original_hash_mismatch", "browser_original_hash_mismatch"),
+    ("browser_original_json_invalid", "browser_original_json_invalid"),
+])
+async def test_browser_result_callback_failure_has_specific_diagnostic(scope, error_code, diagnostic):
+    class FailurePC(BrowserPC):
+        async def fetch(self, request):
+            if json.loads(request.body)["mode"] == "result":
+                return RefusedResponse(503, {"ok": False, "error": {"code": error_code}})
+            return await super().fetch(request)
+
+    pc = FailurePC()
+    output = await asyncio.wait_for(make(pc, "browser_open")({"url": URL}), timeout=1)
+    assert output["dispatch_id"] == next(iter(pc.rows))
+    assert output["action_verification"]["reason"] == error_code
+    assert output["action_verification"]["diagnostic_code"] == diagnostic
+    assert output["execution_confirmed"] is False
+
+
+@pytest.mark.asyncio
+async def test_browser_receipt_json_parse_failure_is_distinct(scope):
+    class InvalidReceiptPC(BrowserPC):
+        async def fetch(self, request):
+            response = await super().fetch(request)
+            if json.loads(request.body)["mode"] == "result":
+                response.data["dispatch"]["output"] = "not-json"
+            return response
+
+    output = await asyncio.wait_for(make(InvalidReceiptPC(), "browser_open")({"url": URL}), timeout=1)
+    assert output["action_verification"]["reason"] == "browser_result_unavailable"
+    assert output["action_verification"]["diagnostic_code"] == "browser_receipt_parse_failed"
+
+
+@pytest.mark.asyncio
+async def test_browser_postcondition_failure_is_distinct_without_retry(scope):
+    pc = BrowserPC(mutate=lambda result: result.update(state="read"))
+    output = await asyncio.wait_for(make(pc, "browser_open")({"url": URL}), timeout=1)
+    assert output["action_verification"]["reason"] == "browser_result_unavailable"
+    assert output["action_verification"]["diagnostic_code"] == "browser_postcondition_failed"
+    assert len([c for c in pc.calls if c["mode"] == "dispatch"]) == 1
+    assert "browser_url" not in scope
+
+
+@pytest.mark.asyncio
+async def test_queued_browser_handback_is_not_marked_running(scope, monkeypatch):
+    from app import pc_mcp_response
+    monkeypatch.setattr(pc_mcp_response, "MCP_RESPONSE_WAIT_SECONDS", 0.02)
+    scope["unbounded_wait"] = True
+
+    class PendingPC(BrowserPC):
+        async def fetch(self, request):
+            if json.loads(request.body)["mode"] == "command_status":
+                row = next(iter(self.rows.values()))[0]
+                return Response({"ok": True, "dispatch": {**row, "state": "pending"}})
+            return await super().fetch(request)
+
+    pc = PendingPC()
+    output = await asyncio.wait_for(make(pc, "browser_open")({"url": URL}), timeout=1)
+    assert output["status"] == "queued"
+    assert output["job_id"] == next(iter(pc.rows))
+    assert output["resume"]["job_id"] == output["job_id"]
+    assert len([c for c in pc.calls if c["mode"] == "dispatch"]) == 1
+    assert "browser_url" not in scope

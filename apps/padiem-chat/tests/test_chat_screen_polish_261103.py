@@ -216,7 +216,7 @@ def test_phone_home_cards_keep_two_description_lines() -> None:
     assert not [rule for rule in phone
                 if any(".starter small" in selector for selector in rule.selectors)]
     assert [rule for rule in phone
-            if declaration(rule, "padding-top") == "60px !important"]
+            if declaration(rule, "padding-top") == "60px"]
 
 
 @requires_browser
@@ -615,7 +615,7 @@ def test_polish_sheet_keeps_only_the_rules_that_cannot_move_yet() -> None:
     assert sorted(rule.media or "" for rule in polish) == [
         "", "", "(max-width: 620px)", "(min-width: 621px)"]
     assert sum(value.endswith("!important")
-               for rule in polish for value in rule.declarations.values()) == 1
+               for rule in polish for value in rule.declarations.values()) == 0
     # Removed as dead: Glass menu items sit inside the answer-action row, so the
     # row rule (higher specificity, same 40px) always sized them.
     assert not find_rules_with_selector(

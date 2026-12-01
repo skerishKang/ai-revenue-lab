@@ -53,7 +53,7 @@ test('#6476 홈 첫 화면 안내문은 떠 있는 TODAY 칩 아래에서 시작
     '안내문은 없애지 않고 그대로 둔다');
 });
 
-test('#6476 클라우드 설정 닫기 버튼은 40px 터치 영역을 제공한다',()=>{
+test('#6476·#8804 클라우드 설정 닫기 버튼은 44px 터치 영역을 제공한다',()=>{
   const css=fs.readFileSync(path.join(__dirname,'..','public','styles','storymemory-product-v30-v319.css'),'utf8').replace(/\s+/g,' ');
-  assert.match(css,/\.auth-gate-close\{[^}]*width:40px;height:40px/,'auth gate close button must meet the 40px touch target');
+  assert.match(css,/\.auth-gate-close\{[^}]*width:44px;height:44px/,'auth gate close button must meet the 44px touch target');
 });

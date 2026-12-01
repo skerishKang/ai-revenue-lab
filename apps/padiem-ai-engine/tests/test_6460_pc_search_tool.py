@@ -257,7 +257,7 @@ def test_scope_claim_reports_search_capabilities():
     asyncio.run(step.next_step(context, object()))
     claim = step.scope_state["claim"]
     assert claim["requested"] == claim["admitted"] == "files"
-    assert claim["ops"] == ["list", "read", "search_name", "search_content"]
+    assert claim["ops"] == ["list", "read", "search_name", "search_content", "read_chunk"]
 
 
 def test_projection_refuses_oversize_and_malformed_answers():

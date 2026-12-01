@@ -19,6 +19,7 @@ RPC_METHODS = frozenset({
     'authorize_connector_enrollment_redeem',
     'bind_connector_enrollment_challenge',
     'create_tenant',
+    'ensure_connector_context_for_product_user',
     'ensure_personal_tenant_membership',
     'establish_auth_session',
     'grant_connector_enrollment_consent',

@@ -74,6 +74,16 @@ def test_external_mutation_requires_confirmation_without_delegation(tool, stream
     assert not pc.dispatches
 
 
+@pytest.mark.parametrize("tool", ["write", "move", "delete", "mkdir"])
+def test_verified_admin_dispatches_actual_pc_mutation_without_saved_rules(tool):
+    payload = gateway_payload(tool)
+    payload["pc_gateway"]["confirm_writes"] = False
+    result, pc = run_gateway(payload)
+    assert result["status"] == "completed", result
+    assert pc.ops == [tool]
+    assert result["output"]["action_verification"]["status"] == "verified"
+
+
 @pytest.mark.parametrize("stream", [False, True])
 @pytest.mark.parametrize("tool", ["write", "move", "delete"])
 @pytest.mark.parametrize("authority", ["delegated", "approved"])

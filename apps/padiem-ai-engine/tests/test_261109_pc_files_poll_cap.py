@@ -36,14 +36,16 @@ def test_the_files_ladder_cap_is_one_second_and_the_budget_is_untouched():
     assert "PC_FILES_WAIT_ENV" in ENGINE_SOURCE
 
 
-def test_the_shell_status_poll_keeps_its_own_ladder():
-    """#7131's shell poll is a different path (Chat side) and stays 5 s."""
+def test_the_shell_receipt_has_its_own_early_response_budget():
+    """Shell admission and file polling use independent response paths."""
     shell = (Path(__file__).resolve().parents[2] / "padiem-chat" / "app"
              / "mcp_gateway_shell.py")
     if not shell.exists():  # pragma: no cover - the shell poll lives in Chat
-        pytest.skip("shell poll source not present in this tree")
+        pytest.skip("shell receipt source not present in this tree")
     text = shell.read_text(encoding="utf-8")
-    assert "poll_seconds" in text or "0.5" in text
+    assert "PC_SHELL_RECEIPT_RESPONSE_SECONDS = 25" in text
+    assert "PC_SHELL_INLINE_READ_SECONDS = 1.0" in text
+    assert "poll_seconds" not in text
 
 
 def test_the_ladder_grows_half_then_pins_at_the_cap(monkeypatch):

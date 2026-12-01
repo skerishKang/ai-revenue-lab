@@ -8,15 +8,22 @@ from starlette.responses import JSONResponse, Response
 from .auth_routes import current_user_id
 from .claw_local_task_result_projection import result_message_id
 from .history import HistoryError, HistoryForbidden, is_multi_command_action, validate_conversation_id
-from .history_append_reason import last_append_reason
+from .history_append_reason import (
+    APPEND_REASON_SAME_MESSAGE, APPEND_REASON_SUMMARY_GUARD, APPEND_REASON_SUMMARY_SAME,
+    last_append_reason, note_append_reason,
+)
 from .oracle_mesh_contract import (
     _DESKTOP_SCREENSHOT_MAGIC, _DESKTOP_SCREENSHOT_MEDIA_TYPE,
-    _EXECUTOR, _MAX_COMMAND_MESSAGE_PARTS,
+    _MAX_COMMAND_MESSAGE_PARTS,
 )
-from .oracle_mesh_http import _NO_STORE, _error, _ref, _response
+from .oracle_mesh_http import _NO_STORE, _error, _ref
 from .oracle_mesh_log import (
     _PC_RESULT_ACTION_WORDS, _PC_RESULT_STATUS_WORDS, _pc_result_word,
     ensure_result_log_host_visible, log_pc_result_store_stage,
+)
+from .oracle_mesh_result_receipt import (
+    park_result, pin_legacy_result, receive_result_attempt,
+    result_receipt, store_result_attempt,
 )
 from .oracle_mesh_result_projection import (
     _command_head, _command_original_stored_content, _command_output_parts,
@@ -54,7 +61,7 @@ async def _store_oracle_mesh_read_original(
 
 
 async def oracle_mesh_read_result(request: Request) -> JSONResponse:
-    """Executor submit: secret + single-use nonce, verified, appended once."""
+    """Verify an executor result and acknowledge durable delivery once."""
     ensure_result_log_host_visible()
     resp, bundle = await _oracle_mesh_read_result_verify(request)
     if resp is not None:
@@ -64,6 +71,7 @@ async def oracle_mesh_read_result(request: Request) -> JSONResponse:
     result_log = bundle["result_log"]
     result_run_hash = bundle["result_run_hash"]
     result_dispatch_id = bundle["result_dispatch_id"]
+    audit = result_log, result_run_hash, result_dispatch_id
     history_store = bundle["history_store"]
     dispatch = bundle["dispatch"]
     claim = bundle["claim"]
@@ -86,49 +94,18 @@ async def oracle_mesh_read_result(request: Request) -> JSONResponse:
     desktop_arg = bundle["desktop_arg"]
     result_digest = bundle["result_digest"]
     result_size = bundle["result_size"]
-    # Every stored message is now bounded by the splitter, so the former
-    # 1 000-character refusal has no case left to serve.
-
-    # Pin the first accepted result. A resend after a transient store failure
-    # must be the identical bytes: the executor holds them and never re-reads
-    # the PC file, and a differing resend is refused rather than appended.
-    try:
-        try:
-            same_result = await history_store.record_oracle_mesh_first_result(
-                dispatch_id=wire["dispatch_id"],
-                content_sha256=result_digest,
-                content_bytes=result_size,
-                termination=wire.get("termination") if isinstance(wire.get("termination"), str) else None,
-                exit_code=wire.get("exit_code"),
-            )
-        except TypeError:
-            same_result = await history_store.record_oracle_mesh_first_result(
-                dispatch_id=wire["dispatch_id"],
-                content_sha256=result_digest,
-                content_bytes=result_size,
-            )
-    except Exception:
-        # A pin failure must stay retryable: park the received row so the
-        # identical resend is accepted as claim="retry" instead of dying
-        # on 409. Pin comparison and idempotent append still prevent any
-        # second delivery.
-        try:
-            await history_store.mark_oracle_mesh_store_failed(
-                dispatch_id=wire["dispatch_id"],
-            )
-        except Exception:
-            pass
-        return _error(503, "oracle_mesh_dispatch_unavailable")
-    if same_result is not True:
-        # Park the claim again: a rejected resend must not burn the retry the
-        # executor still legitimately owns for its identical bytes.
-        try:
-            await history_store.mark_oracle_mesh_store_failed(
-                dispatch_id=wire["dispatch_id"],
-            )
-        except Exception:
-            pass
-        return _error(409, "oracle_mesh_result_fingerprint_mismatch")
+    durable = claim == "preview"
+    if durable:
+        resp, dispatch, raw = await receive_result_attempt(history_store, wire, bundle)
+        if resp is not None:
+            return resp
+        claim = dispatch["claim"]
+        if dispatch["finished_at"]:
+            return result_receipt(dispatch, status=status, appended=False, claim=claim)
+    else:
+        resp = await pin_legacy_result(history_store, wire, result_digest, result_size)
+        if resp is not None:
+            return resp
 
     run_row = None
     try:
@@ -142,6 +119,8 @@ async def oracle_mesh_read_result(request: Request) -> JSONResponse:
         if isinstance(run_row, dict) else None
     )
     if not conversation_id:
+        if durable:
+            return _error(503, "oracle_mesh_run_unavailable")
         try:
             await history_store.finish_oracle_mesh_dispatch(
                 dispatch_id=wire["dispatch_id"], outcome="failed",
@@ -155,9 +134,32 @@ async def oracle_mesh_read_result(request: Request) -> JSONResponse:
         command_id=dispatch["command_id"],
         revision_ref=dispatch["revision_ref"],
     )
-    from .chat_pc_session import project_history_result, is_session_dispatch
+    if durable:
+        historical = dispatch["disposition"] == "history"
+        if historical:
+            base_message_id = result_message_id(
+                conversation_id=conversation_id, command_id=dispatch["command_id"],
+                revision_ref=dispatch["revision_ref"] + ":" + dispatch["receipt_ref"],
+            )
+        try:
+            await store_result_attempt(
+                history_store, dispatch, conversation_id, base_message_id, raw,
+                _DESKTOP_SCREENSHOT_MEDIA_TYPE if desktop_blob is not None else "text/plain; charset=utf-8",
+            )
+        except HistoryForbidden:
+            return _error(403, "oracle_mesh_conversation_forbidden")
+        except Exception:
+            if not historical:
+                await park_result(history_store, wire["dispatch_id"])
+            return _error(503, "oracle_mesh_original_unavailable")
+        if historical:
+            return await _acknowledge_result(
+                history_store, dispatch, outcome=outcome, message_id=base_message_id,
+                status=status, appended=False, claim=claim, audit=audit,
+            )
+    from .chat_pc_session import project_history_result
     session_messages = project_history_result(run_row, dispatch, command_output)
-    if read_stored_output is not None:
+    if read_stored_output is not None and not durable:
         # #5015: the Engine read lane retrieves the exact verified body from
         # this existing store. Storing before the conversation projection
         # keeps a store failure retryable with the same bytes; the executor
@@ -197,12 +199,12 @@ async def oracle_mesh_read_result(request: Request) -> JSONResponse:
         desktop_op=desktop_op,
         dispatch=dispatch,
         history_store=history_store,
-        is_session_dispatch=is_session_dispatch,
         read_output=read_output,
         result_digest=result_digest,
         result_size=result_size,
         summary=summary,
         wire=wire,
+        original_stored=durable,
     )
     if resp is not None:
         return resp
@@ -235,14 +237,17 @@ async def oracle_mesh_read_result(request: Request) -> JSONResponse:
                 base_message_id + "_p" + str(index)
             )
             if step_message_only:
-                appended = await append_step(
+                stored = await _append_result_part(
+                    append_step, durable,
                     user_id=dispatch["user_id"],
                     run_id=dispatch["run_id"],
                     message_id=message_id,
                     content=part,
-                ) or appended
+                )
+                appended = stored or appended
                 continue
-            appended = await history_store.append_local_task_result(
+            stored = await _append_result_part(
+                history_store.append_local_task_result, durable,
                 user_id=dispatch["user_id"],
                 run_id=dispatch["run_id"],
                 message_id=message_id,
@@ -253,7 +258,8 @@ async def oracle_mesh_read_result(request: Request) -> JSONResponse:
                 # shared edge trim; every other message keeps today's behavior.
                 preserve_edges=(dispatch.get("kind") == "command"),
                 command_scope=command_scope,
-            ) or appended
+            )
+            appended = stored or appended
         if command_scope is not None and outcome == "failed":
             # Seal before acknowledging the queue result: an unavailable Chat
             # store leaves the dispatch retryable with the same pinned result.
@@ -262,6 +268,8 @@ async def oracle_mesh_read_result(request: Request) -> JSONResponse:
                 summary="pc_read_failed", status="failed",
             )
     except HistoryForbidden:
+        if durable:
+            return _error(403, "oracle_mesh_conversation_forbidden")
         # Ownership refusal is final: retrying cannot change it.
         try:
             await history_store.finish_oracle_mesh_dispatch(
@@ -298,25 +306,49 @@ async def oracle_mesh_read_result(request: Request) -> JSONResponse:
         ),
         scoped=command_scope is not None,
     )
+    return await _acknowledge_result(
+        history_store, dispatch, outcome=outcome, message_id=base_message_id,
+        status=status, appended=appended, claim=claim, audit=audit,
+    )
+
+
+
+async def _acknowledge_result(history, dispatch, *, outcome, message_id, status, appended, claim, audit):
+    result_log, result_run_hash, result_dispatch_id = audit
+    receipt = {}
+    if dispatch.get("receipt_ref"):
+        receipt = {"receipt_ref": dispatch["receipt_ref"], "original_message_id": message_id}
     try:
-        finished = await history_store.finish_oracle_mesh_dispatch(
-            dispatch_id=wire["dispatch_id"], outcome=outcome,
+        finished = await history.finish_oracle_mesh_dispatch(
+            dispatch_id=dispatch["dispatch_id"], outcome=outcome, **receipt,
         )
     except Exception:
-        result_log.info("pc_result stage=queue_finish_error run_hash=%s dispatch_id=%s", result_run_hash, result_dispatch_id)
+        finished = False
+        result_log.info("pc_result stage=queue_finish_error run_hash=%s dispatch_id=%s",
+                        result_run_hash, result_dispatch_id)
     else:
         stage = "queue_finished" if finished else "queue_not_finished"
-        result_log.info("pc_result stage=%s run_hash=%s dispatch_id=%s", stage, result_run_hash, result_dispatch_id)
-    return _response({
-        "ok": True,
-        "runId": dispatch["run_id"],
-        "commandId": dispatch["command_id"],
-        "appended": bool(appended),
-        "status": status,
-        "claim": claim,
-        "executor": _EXECUTOR,
-        "brokerAcknowledged": False,
-    })
+        result_log.info("pc_result stage=%s run_hash=%s dispatch_id=%s",
+                        stage, result_run_hash, result_dispatch_id)
+    if finished is not True:
+        if dispatch.get("disposition") != "history":
+            await park_result(history, dispatch["dispatch_id"])
+        return _error(503, "oracle_mesh_dispatch_unavailable")
+    return result_receipt(dispatch, status=status, appended=appended, claim=claim)
+
+
+async def _append_result_part(append, durable, **arguments):
+    if durable:
+        note_append_reason("none")
+    stored = await append(**arguments)
+    if durable and not stored and last_append_reason() == APPEND_REASON_SUMMARY_GUARD:
+        # Another delivery may have won the insert between the read and the batch.
+        stored = await append(**arguments)
+    if durable and not stored and last_append_reason() not in (
+        APPEND_REASON_SAME_MESSAGE, APPEND_REASON_SUMMARY_SAME,
+    ):
+        raise HistoryError("mesh result projection did not land")
+    return stored
 
 
 async def _oracle_mesh_read_result_store(
@@ -327,79 +359,41 @@ async def _oracle_mesh_read_result_store(
     desktop_op,
     dispatch,
     history_store,
-    is_session_dispatch,
     read_output,
     result_digest,
     result_size,
     summary,
     wire,
+    original_stored=False,
 ) -> tuple[JSONResponse | None, dict[str, object]]:
     """메시지 조립·원본 저장 구간 (본문 글자 그대로)."""
     if command_output is not None:
-        # #5015: the Engine model lane re-feeds exact bytes, including small
-        # drive inventories that never needed the over-budget original store.
-        # Errors are never promoted by storing: this only preserves bytes, the
-        # outcome below stays as verified. Withheld bodies (empty) are owned
-        # by the non-delivery notice and store nothing, so no result is lost.
-        # no_reply: the console's bounded message (for example a client-side
-        # refusal) is the only account of why no exit code exists; keep it as
-        # the original so the MCP output read can show it instead of a generic
-        # "output not verified".
-        if command_output and (is_session_dispatch(dispatch) or (
-                len(command_output) <= 65536 and wire["termination"] in ("exited", "no_exit_code", "no_reply"))):
-            try:
-                store_small = getattr(history_store, "store_oracle_mesh_command_result", None)
-                if not callable(store_small):
-                    store_small = history_store.store_oracle_mesh_original
-                await store_small(
-                    user_id=dispatch["user_id"], dispatch_id=wire["dispatch_id"],
-                    conversation_id=conversation_id, message_id=base_message_id,
-                    raw=command_output, expected_sha256=result_digest,
-                    expected_bytes=result_size,
-                )
-            except HistoryForbidden:
-                try:
-                    await history_store.finish_oracle_mesh_dispatch(
-                        dispatch_id=wire["dispatch_id"], outcome="failed",
-                    )
-                except Exception:
-                    pass
-                return _error(403, "oracle_mesh_conversation_forbidden"), {}
-            except Exception:
-                try:
-                    await history_store.mark_oracle_mesh_store_failed(
-                        dispatch_id=wire["dispatch_id"],
-                    )
-                except Exception:
-                    pass
-                return _error(503, "oracle_mesh_original_unavailable"), {}
         if wire["termination"] == "output_too_large" and not command_output:
-            # The executor withheld the body at the wire envelope, so there
-            # is no original to store and nothing to split: the observed
-            # exit code is delivered with an explicit non-delivery notice.
+            # The executor withheld the body. The exit code still travels with
+            # an explicit non-delivery notice.
             messages = [_command_output_withheld_content(dispatch, wire)]
         else:
             head = _command_head(dispatch, wire)
             output_parts = _command_output_parts(
                 command_output, _command_part_budget(head),
             )
-            if len(output_parts) > _MAX_COMMAND_MESSAGE_PARTS:
-                # Over the per-run message-row guard: the verified original is
-                # kept in the private store first. The conversation carries a
-                # head preview plus the owner-scoped retrieval reference;
-                # "stored" is claimed only after the put succeeds, never before.
+            over_message_budget = len(output_parts) > _MAX_COMMAND_MESSAGE_PARTS
+            if command_output and not original_stored:
+                # Job reads use the verified original, including split output
+                # and diagnostics from an unsuccessful command.
+                store_original = history_store.store_oracle_mesh_original
+                if not over_message_budget:
+                    store_result = getattr(history_store, "store_oracle_mesh_command_result", None)
+                    if callable(store_result):
+                        store_original = store_result
                 try:
-                    await history_store.store_oracle_mesh_original(
-                        user_id=dispatch["user_id"],
-                        dispatch_id=wire["dispatch_id"],
-                        conversation_id=conversation_id,
-                        message_id=base_message_id,
-                        raw=command_output,
-                        expected_sha256=result_digest,
+                    await store_original(
+                        user_id=dispatch["user_id"], dispatch_id=wire["dispatch_id"],
+                        conversation_id=conversation_id, message_id=base_message_id,
+                        raw=command_output, expected_sha256=result_digest,
                         expected_bytes=result_size,
                     )
                 except HistoryForbidden:
-                    # Ownership refusal is final: retrying cannot change it.
                     try:
                         await history_store.finish_oracle_mesh_dispatch(
                             dispatch_id=wire["dispatch_id"], outcome="failed",
@@ -408,9 +402,7 @@ async def _oracle_mesh_read_result_store(
                         pass
                     return _error(403, "oracle_mesh_conversation_forbidden"), {}
                 except Exception:
-                    # Storage failed: park the row so the executor resends
-                    # the SAME bytes. No completion is reported, and the PC
-                    # command is never re-run for a store failure.
+                    # Keep the verified bytes retryable without re-running the PC command.
                     try:
                         await history_store.mark_oracle_mesh_store_failed(
                             dispatch_id=wire["dispatch_id"],
@@ -418,6 +410,7 @@ async def _oracle_mesh_read_result_store(
                     except Exception:
                         pass
                     return _error(503, "oracle_mesh_original_unavailable"), {}
+            if over_message_budget:
                 messages = [_command_original_stored_content(
                     dispatch, wire, command_output,
                 )]
@@ -433,32 +426,33 @@ async def _oracle_mesh_read_result_store(
             # verified file body is stored whole first, so a large document
             # becomes a preview plus a retrieval reference instead of either
             # hundreds of messages or a silent refusal.
-            try:
-                await history_store.store_oracle_mesh_original(
-                    user_id=dispatch["user_id"],
-                    dispatch_id=wire["dispatch_id"],
-                    conversation_id=conversation_id,
-                    message_id=base_message_id,
-                    raw=read_output,
-                    expected_sha256=result_digest,
-                    expected_bytes=result_size,
-                )
-            except HistoryForbidden:
+            if not original_stored:
                 try:
-                    await history_store.finish_oracle_mesh_dispatch(
-                        dispatch_id=wire["dispatch_id"], outcome="failed",
-                    )
-                except Exception:
-                    pass
-                return _error(403, "oracle_mesh_conversation_forbidden"), {}
-            except Exception:
-                try:
-                    await history_store.mark_oracle_mesh_store_failed(
+                    await history_store.store_oracle_mesh_original(
+                        user_id=dispatch["user_id"],
                         dispatch_id=wire["dispatch_id"],
+                        conversation_id=conversation_id,
+                        message_id=base_message_id,
+                        raw=read_output,
+                        expected_sha256=result_digest,
+                        expected_bytes=result_size,
                     )
+                except HistoryForbidden:
+                    try:
+                        await history_store.finish_oracle_mesh_dispatch(
+                            dispatch_id=wire["dispatch_id"], outcome="failed",
+                        )
+                    except Exception:
+                        pass
+                    return _error(403, "oracle_mesh_conversation_forbidden"), {}
                 except Exception:
-                    pass
-                return _error(503, "oracle_mesh_original_unavailable"), {}
+                    try:
+                        await history_store.mark_oracle_mesh_store_failed(
+                            dispatch_id=wire["dispatch_id"],
+                        )
+                    except Exception:
+                        pass
+                    return _error(503, "oracle_mesh_original_unavailable"), {}
             messages = [_file_read_stored_content(dispatch, wire, read_output)]
         else:
             messages = _file_read_part_messages(output_parts)
@@ -467,7 +461,7 @@ async def _oracle_mesh_read_result_store(
         # "stored" is claimed only after the put succeeds, never before. An
         # input or failed turn carries its note directly; notes are short by
         # construction (executor observations, never file bodies).
-        if desktop_blob is not None:
+        if desktop_blob is not None and not original_stored:
             if not callable(getattr(
                 history_store, "store_oracle_mesh_original_bytes", None
             )):
@@ -499,6 +493,7 @@ async def _oracle_mesh_read_result_store(
                 except Exception:
                     pass
                 return _error(503, "oracle_mesh_original_unavailable"), {}
+        if desktop_blob is not None:
             messages = [_desktop_capture_content(
                 dispatch, wire, desktop_op, desktop_arg,
                 desktop_note, result_digest,

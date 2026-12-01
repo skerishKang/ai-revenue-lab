@@ -64,7 +64,7 @@ def test_explicit_dangerous_step_still_checks_delegated_folder():
         records=[{"role": "user", "content": "outside/notes.txt 파일을 지워줘"}],
         delegation=PcActionDelegation(policy("approved")),
     )
-    assert question and question.startswith("위임 범위 밖의 작업입니다.")
+    assert question and question.startswith("이 폴더는 사전 위임 밖입니다 — 승인하거나 설정에서 위임을 추가하세요")
     assert dispatched == []
 
 

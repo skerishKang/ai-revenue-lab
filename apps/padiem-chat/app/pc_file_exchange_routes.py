@@ -829,6 +829,7 @@ async def pc_file_exchange_browse(request: Request) -> JSONResponse:
         command=_share_command_prefix([root]) + _pc_files_command(
             op="list", root=root, relative=relative,
             offset=offset, page_size=_page_size(), filter_term=term,
+            registered_share_roots=_share_roots_of([root]),
         ),
         wire={"run_id": run[0], "device_id": link.get("mesh_node_id"), "confirmed": True},
         trusted_owner=(session, uid, workspace_id),

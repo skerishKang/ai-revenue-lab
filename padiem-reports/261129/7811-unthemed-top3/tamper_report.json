@@ -1,0 +1,13 @@
+{
+  "phase": "tamper",
+  "after_source_commit": "4465c92949408110d79c635e49c21f1643db1541",
+  "token": "--sidebar-history-scroll-row-active-bg",
+  "mutation": "rgba(255,255,255,.12)→rgba(255,0,0,1)",
+  "theme": "dark",
+  "viewport": "1440x950",
+  "probe": "history_row_active",
+  "pixel": 9728,
+  "changed_computed_probes": [
+    "history_row_active"
+  ]
+}

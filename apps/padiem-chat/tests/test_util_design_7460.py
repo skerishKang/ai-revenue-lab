@@ -24,6 +24,7 @@ from css_rules import declaration, find_rules_with_selector
 
 # #8060: 원문 읽기는 _support(util_design_source)가 담당하고 시험은 파싱된
 # HTML id·CSS 규칙·JS 토큰으로 단언한다.
+from _support.calendar_palette import root_declarations
 from _support.util_design_source import (  # noqa: E402
     chat_app_line_count,
     chat_app_tokens,
@@ -86,7 +87,9 @@ def test_layout_css_pins_pc_two_columns_phone_stacked_and_standalone_heading() -
 
     active_chip = find_rules_with_selector(app_rules, '.util-tool-chip[aria-current="page"]')
     assert active_chip and declaration(active_chip[0], "background") == "var(--primary-bg)"
-    assert declaration(active_chip[0], "color") == "#fff"
+    # #7811: the active chip shares the Util action ink; pin the original white.
+    assert declaration(active_chip[0], "color") == "var(--util-tools-on-accent)"
+    assert root_declarations()["--util-tools-on-accent"] == "#fff"
 
 
 NODE_HARNESS = r'''

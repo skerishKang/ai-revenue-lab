@@ -549,7 +549,8 @@ class ShellJobHistory:
 
     async def read_pc_output(self, **kwargs):
         assert kwargs["device_id"] == DEVICE_B, "읽기도 작업의 PC로 간다"
-        return {"handle": kwargs["handle"], "content": "hello world"}
+        return {"handle": kwargs["handle"], "content": "hello world", "offset": 0,
+                "bytes_returned": 11, "next_offset": 11, "committed_bytes": 11, "eof": True}
 
     async def cancel_oracle_mesh_dispatches_for_run(self, *, user_id, run_id):
         assert (user_id, run_id) == (self.owner, SHELL_RUN_ID)
