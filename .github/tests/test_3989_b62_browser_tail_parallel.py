@@ -34,11 +34,11 @@ class BrowserQATailContract(unittest.TestCase):
         for name in tail.SCRIPTS:
             self.assertTrue((tail.SCRIPT_DIR / name).is_file(), name)
         workflow = WORKFLOW.read_text(encoding="utf-8")
-        job = workflow.split("\n  browser-qa:\n", 1)[1].split(
-            "\n  conversation-delete-browser-qa:\n", 1
+        job = workflow.split("\n  qa-shell-visual:\n", 1)[1].split(
+            "\n  qa-session-conversation:\n", 1
         )[0]
         self.assertEqual(job.count("b62_browser_qa_tail_parallel.py"), 1)
-        self.assertIn("if: ${{ needs.plan.outputs.glass_visual_tail_required != 'false' }}", job)
+        self.assertIn("needs.plan.outputs.glass_visual_tail_required != 'false'", job)
         self.assertIn("run: uv run python ../../.github/scripts/b62_browser_visual_qa.py", job)
         self.assertIn("run: uv run python ../../.github/scripts/b62_product_surface_certification_evidence_qa.py", job)
         self.assertIn("name: Upload browser evidence", job)
@@ -46,7 +46,7 @@ class BrowserQATailContract(unittest.TestCase):
         # Existing full suite scripts remain independently discoverable, even
         # though their three old sequential CI steps were consolidated.
         self.assertTrue(all(name not in job for name in tail.SCRIPTS))
-        self.assertIn("  browser-qa:\n    needs: plan", workflow)
+        self.assertIn("  qa-shell-visual:\n", workflow)
         self.assertIn("needs.plan.outputs.browser_qa", workflow)
 
     def test_child_uses_same_python_runtime_and_bounded_process_timeout(self):

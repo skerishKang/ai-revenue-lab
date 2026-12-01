@@ -24,6 +24,9 @@ remains effective across reboots, app updates and reinstalls. Exit remains
 accessible from the tray. This source change does not itself implement the
 web-session-to-native automatic account handoff or a standalone Windows EXE.
 
+The optional user-session helper keeps minimal job receipts in
+`%LOCALAPPDATA%\Padiem\helper-jobs`; terminal receipts are removed after seven days.
+
 The existing `kagent` Python import name, Windows Run key, mutex, profile
 directory and DPAPI credential binding are intentionally **not renamed**.
 Brand changes are not permission to rekey a device or bypass authorization.

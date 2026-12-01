@@ -16,7 +16,7 @@ import re
 from typing import Any
 
 from padiem_control_plane.model_assignment_policy import (
-    MAX_CHANGES, MAX_RULES, CatalogModel, ModelChange, ModelPolicySnapshot,
+    CatalogModel, ModelChange, ModelPolicySnapshot,
     VerifiedModelAdminGrant,
 )
 from padiem_control_plane.contracts import ControlPlaneContractError
@@ -83,7 +83,7 @@ class D1CentralModelPolicyStore:
             workspace_id,
         ).run()
         rows = _rows_from_result(raw)
-        if not isinstance(rows, list) or len(rows) > MAX_RULES:
+        if not isinstance(rows, list):
             raise _error("model_policy_storage_corrupt")
         try:
             rules = tuple(ModelChange(
@@ -147,7 +147,7 @@ class D1CentralModelPolicyStore:
             raise _error("invalid_model_policy_revision")
         if not isinstance(nonce, str) or _NONCE.fullmatch(nonce) is None:
             raise _error("model_policy_invalid_receipt")
-        if not isinstance(changes, tuple) or not 1 <= len(changes) <= MAX_CHANGES:
+        if not isinstance(changes, tuple) or not changes:
             raise _error("invalid_model_policy_batch")
         if any(not isinstance(r, ModelChange) for r in changes):
             raise _error("invalid_model_policy_change")
@@ -211,19 +211,24 @@ class D1CentralModelPolicyStore:
                 workspace_id, nonce, new_revision,
             ),
         ]
-        for change in changes:
-            statements.append(self._stmt(
-                "DELETE FROM central_model_policy_rules WHERE workspace_id=? "
-                "AND product=? AND tier=? AND model_id=?",
-                workspace_id, change.product, change.tier, change.model_id,
-            ))
-            if change.action != "inherit":
-                statements.append(self._stmt(
-                    "INSERT INTO central_model_policy_rules(workspace_id,product,tier,model_id,action) "
-                    "VALUES (?,?,?,?,?)",
-                    workspace_id, change.product, change.tier, change.model_id, change.action,
-                ))
+        changes_json = json.dumps([r.public() for r in changes], separators=(",", ":"), sort_keys=True)
+        # One delete and insert inside the same CAS/nonce batch, even when
+        # many rules change. Keep audit and history in that transaction.
         statements.extend([
+            self._stmt(
+                "DELETE FROM central_model_policy_rules WHERE workspace_id=? "
+                "AND (product,tier,model_id) IN ("
+                "SELECT json_extract(value,'$.product'), json_extract(value,'$.tier'), "
+                "json_extract(value,'$.model_id') FROM json_each(?))",
+                workspace_id, changes_json,
+            ),
+            self._stmt(
+                "INSERT INTO central_model_policy_rules(workspace_id,product,tier,model_id,action) "
+                "SELECT ?, json_extract(value,'$.product'), json_extract(value,'$.tier'), "
+                "json_extract(value,'$.model_id'), json_extract(value,'$.action') FROM json_each(?) "
+                "WHERE json_extract(value,'$.action') <> 'inherit'",
+                workspace_id, changes_json,
+            ),
             self._stmt(
                 "INSERT INTO central_model_policy_history(workspace_id,revision,rules_json) VALUES (?,?,?)",
                 workspace_id, new_revision,
@@ -234,7 +239,7 @@ class D1CentralModelPolicyStore:
                 "(workspace_id,revision,actor_user_id,operation,changed_at,diff_json) "
                 "VALUES (?,?,?,?,?,?)",
                 workspace_id, new_revision, grant.subject_id, operation, stamp,
-                json.dumps([r.public() for r in changes], separators=(",", ":"), sort_keys=True),
+                changes_json,
             ),
         ])
         # Cloudflare D1 batch() is a single transaction; no statement may be

@@ -11,6 +11,13 @@
   card.append(settings);
   let epoch = 0, busy = false, rows = [], note = "";
   const authed = () => window.PadiemAuthGate?.authenticated() === true;
+  function visiblePcCard() {
+    if (document.visibilityState !== "visible") return false;
+    const pc = document.getElementById("connectorComputerCard");
+    if (!pc || !pc.isConnected || pc.hidden || pc.closest?.("[hidden]")) return false;
+    const dialog = pc.closest?.("dialog");
+    return !dialog || dialog.open === true;
+  }
   const el = (tag, text) => {
     const node = document.createElement(tag);
     if (text) node.textContent = text;
@@ -20,7 +27,7 @@
   const copy = {
     ko: {auto: "자동 업데이트", newVersion: "PC 연결 새 버전이 있어요", now: "지금 업데이트",
       required: "업데이트 후 사용할 수 있어요", close: "닫기", failed: "보내지 못했어요. PC 연결을 확인해 주세요.",
-      sent: "PC에 요청을 보냈어요.", install: "자동 업데이트 포함(설정에서 끌 수 있음)", pending: "PC에 적용 중"},
+      sent: "PC에 요청을 보냈어요.", install: "자동 업데이트 포함(여기에서 끌 수 있어요)", pending: "PC에 적용 중"},
     en: {auto: "Automatic updates", newVersion: "A new PC Connect version is available", now: "Update now",
       required: "Update to use PC commands", close: "Dismiss", failed: "Couldn't complete the request. Check the PC connection.",
       sent: "Request sent to the PC.", install: "Automatic updates included (can be turned off in settings)", pending: "Applying to PC"},
@@ -102,6 +109,12 @@
     window.addEventListener(event, reset);
   }
   window.addEventListener("focus", refresh);
-  setInterval(refresh, 60000);
+  document.addEventListener("visibilitychange", () => {
+    if (visiblePcCard()) void refresh();
+  });
+  document.addEventListener("padiem:connectors-pc-open", () => {
+    if (visiblePcCard()) void refresh();
+  });
+  setInterval(() => { if (visiblePcCard()) void refresh(); }, 60000);
   reset();
 })();

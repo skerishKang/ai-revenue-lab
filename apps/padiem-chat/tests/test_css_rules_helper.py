@@ -74,7 +74,12 @@ def test_primary_base_background_is_the_composer_send_navy() -> None:
 
     # #7187 R3: the numbers live in padiem-tokens.css.
     assert declaration(base, "background") == "var(--primary-bg)"
-    assert declaration(base, "color") == "#fff"
+    assert declaration(base, "color") == "var(--composer-send-text)"
+    # Keep the historical white foreground invariant, including theme overrides.
+    from _support.calendar_palette import tokens
+    root, overridden = tokens()
+    assert root["--composer-send-text"] == "#fff"
+    assert "--composer-send-text" not in overridden
 
 
 def test_primary_state_blocks_keep_their_own_declarations() -> None:

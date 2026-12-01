@@ -727,9 +727,16 @@ async def _answer_orchestration(request: Request, timing: OrchestrationTiming) -
             requested_device_id=(raw.get("device_id")
                                  if isinstance(raw, Mapping) else None),
         )
+    from .chat_pc_note import orchestration_pc_omission_reason
+
+    reason = orchestration_pc_omission_reason(
+        getattr(request.state, "pc_lane_closed", None),
+    )
     answer_context = join_system_context(
         grounding_context,
-        pc_turn_note(pc_offer, pc_connected=pc_connected) if note_applies else "",
+        pc_turn_note(
+            pc_offer, pc_connected=pc_connected, omitted_reason=reason,
+        ) if note_applies else "",
     )
     if model_first_on:
         model_first_response = await _answer_model_first(

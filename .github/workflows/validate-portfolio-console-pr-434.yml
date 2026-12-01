@@ -1,6 +1,10 @@
 name: Validate Portfolio Console PR 434
 
 on:
+  pull_request:
+    paths:
+      - 'apps/portfolio-console/**'
+      - '.github/workflows/validate-portfolio-console-pr-434.yml'
   workflow_dispatch:
 
 permissions:
@@ -33,11 +37,17 @@ jobs:
         run: npm run test:static
 
       - name: Resolve the installed Playwright version
+        # Browser evidence stays on the dispatch run; PRs run the static and
+        # contract suite only, because these specs pin the old data snapshot.
+        if: github.event_name == 'workflow_dispatch'
         id: playwright-version
         shell: bash
         run: echo "version=$(npx playwright --version | sed 's/^Version //')" >> "$GITHUB_OUTPUT"
 
       - name: Cache Playwright Chromium
+        # Browser evidence stays on the dispatch run; PRs run the static and
+        # contract suite only, because these specs pin the old data snapshot.
+        if: github.event_name == 'workflow_dispatch'
         id: playwright-browser-cache
         uses: actions/cache@v4
         with:
@@ -47,20 +57,32 @@ jobs:
           key: pw-chromium-node-${{ steps.playwright-version.outputs.version }}-${{ runner.os }}-${{ runner.arch }}
 
       - name: Select Ubuntu archive for Playwright OS dependencies
+        # Browser evidence stays on the dispatch run; PRs run the static and
+        # contract suite only, because these specs pin the old data snapshot.
+        if: github.event_name == 'workflow_dispatch'
         shell: bash
         run: bash ../../.github/scripts/b62_playwright_apt_mirror_3989.sh
 
       - name: Install Chromium system libraries
+        # Browser evidence stays on the dispatch run; PRs run the static and
+        # contract suite only, because these specs pin the old data snapshot.
+        if: github.event_name == 'workflow_dispatch'
         shell: bash
         run: npx playwright install-deps chromium
 
       - name: Install Chromium browser
-        if: steps.playwright-browser-cache.outputs.cache-hit != 'true'
+        if: github.event_name == 'workflow_dispatch' && steps.playwright-browser-cache.outputs.cache-hit != 'true'
         shell: bash
         run: npx playwright install chromium
 
       - name: Run baseline browser regression
+        # Browser evidence stays on the dispatch run; PRs run the static and
+        # contract suite only, because these specs pin the old data snapshot.
+        if: github.event_name == 'workflow_dispatch'
         run: npx playwright test tests/browser.spec.js --project=chromium-desktop
 
       - name: Run Business launcher browser matrix
+        # Browser evidence stays on the dispatch run; PRs run the static and
+        # contract suite only, because these specs pin the old data snapshot.
+        if: github.event_name == 'workflow_dispatch'
         run: npx playwright test tests/business-launcher.spec.js

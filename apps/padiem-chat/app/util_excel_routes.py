@@ -31,7 +31,9 @@ from padiem_ai_core.document_normalization import (
 from .auth_routes import auth_ready, current_user_id
 from .binary_documents import guidance_for_reason_code
 from .bounded_request_body import RequestBodyTooLarge, open_bounded_spooled_request
-from .member_grade_access import verified_member_grade
+from .member_grade_access import verified_member_grade, verified_pc_tool_limits
+from padiem_ai_core.tier_limits import for_pc_limits, MEMBER_LIMITS
+from itertools import count
 
 UTIL_EXCEL_REVIEW_PATH = "/api/util/excel/review"
 XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -41,8 +43,8 @@ XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.s
 PREVIEW_ROW_LIMIT = 8
 #: One review request lists at most this many sheets; a workbook past the cap
 #: still reviews the head sheets and the summary says the list was cut.
-MAX_REVIEW_SHEETS = 12
-MAX_GOAL_CHARS = 500
+MAX_REVIEW_SHEETS = 12  # tier-limit-keep: 5 회원 시트 목록 값
+MAX_GOAL_CHARS = 500  # tier-limit-keep: 5 회원 목표 길이 값
 _GRADE_KEYS = ("free", "plus", "pro", "max", "admin")
 
 
@@ -101,7 +103,7 @@ def _refusal(exc: DocumentNormalizationError) -> JSONResponse:
         # "no readable values" wording — no new copy is introduced here.
         message = guidance_for_reason_code("xlsx_empty", XLSX_MEDIA_TYPE)
     if message is None:
-        message = "XLSX 파일을 안전하게 읽지 못했습니다."
+        message = "엑셀 파일을 안전하게 읽지 못했습니다."
     status = 413 if exc.code == "document_size_limit" else 422
     return _error(exc.code, message, status)
 
@@ -132,12 +134,18 @@ async def util_excel_review(request: Request) -> JSONResponse:
         or not encoded_name
         or len(encoded_name) > 512
     ):
-        return _error("invalid_document", "XLSX 파일만 업로드할 수 있습니다.", 422)
+        return _error("invalid_document", "엑셀 파일(.xlsx)만 올릴 수 있습니다.", 422)
     try:
         upload_name = unquote(encoded_name, encoding="utf-8", errors="strict")
     except (UnicodeDecodeError, ValueError):
         return _error("invalid_document", "파일 이름이 올바르지 않습니다.", 422)
-    goal = str(request.query_params.get("goal") or "")[:MAX_GOAL_CHARS]
+    try:
+        limits = for_pc_limits(await verified_pc_tool_limits(request, user_id))
+    except Exception:
+        limits = MEMBER_LIMITS
+    goal = str(request.query_params.get("goal") or "")
+    if limits.excel_goal_chars is not None:
+        goal = goal[:limits.excel_goal_chars]
 
     try:
         async with open_bounded_spooled_request(
@@ -147,7 +155,7 @@ async def util_excel_review(request: Request) -> JSONResponse:
     except RequestBodyTooLarge:
         return _error("document_too_large", "파일이 너무 큽니다.", 413)
     if not payload:
-        return _error("invalid_document", "XLSX 파일만 업로드할 수 있습니다.", 422)
+        return _error("invalid_document", "엑셀 파일(.xlsx)만 올릴 수 있습니다.", 422)
     if size_limit is not None and len(payload) > size_limit:
         return _error(
             "document_size_limit",
@@ -167,7 +175,7 @@ async def util_excel_review(request: Request) -> JSONResponse:
     sheets: list[dict] = []
     preview: dict | None = None
     try:
-        for index in range(MAX_REVIEW_SHEETS):
+        for index in (range(limits.excel_review_sheets) if limits.excel_review_sheets is not None else count()):
             try:
                 table = read_xlsx_table(
                     name=upload_name,
@@ -221,7 +229,10 @@ async def util_excel_review(request: Request) -> JSONResponse:
     review = {
         "file_name": upload_name,
         "sheets": sheets,
-        "sheet_list_truncated": sum(1 for sheet in sheets if not sheet["empty"]) >= MAX_REVIEW_SHEETS,
+        "sheet_list_truncated": (
+            limits.excel_review_sheets is not None
+            and sum(1 for sheet in sheets if not sheet["empty"]) >= limits.excel_review_sheets
+        ),
         "preview": preview,
         "summary": {
             "sheet_count": len(sheets),

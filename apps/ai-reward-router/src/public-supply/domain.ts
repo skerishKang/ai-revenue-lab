@@ -137,7 +137,7 @@ function isHttpsUrl(value: string): boolean {
 }
 
 /** Public opportunities older than this many days must be re-verified before active display. */
-export const PUBLIC_OPPORTUNITY_MAX_AGE_DAYS = 7;
+export const PUBLIC_OPPORTUNITY_MAX_AGE_DAYS = 7; // tier-limit-keep: 2 A public listing needs recent source verification.
 
 export function isPublicOpportunityDisplayable(
   opportunity: PublicOpportunity,

@@ -131,8 +131,9 @@ def test_only_queue_executor_starts_one_independent_reporter():
         assert start.call_count == 2  # start itself is idempotent.
 
 
+@pytest.mark.parametrize("probe", ["on", ""])
 @pytest.mark.parametrize("login_key", [None, "fixture-login-key-path"])
-def test_production_entrypoint_automatically_wires_existing_mesh_credentials(login_key):
+def test_production_entrypoint_automatically_wires_existing_mesh_credentials(login_key, probe):
     import kagent.local_agent_oracle_mesh_executor as entry
     import kagent.local_agent_mesh_drive_inventory as inventory
     class Stop(Exception):
@@ -147,6 +148,8 @@ def test_production_entrypoint_automatically_wires_existing_mesh_credentials(log
            "ORACLE_MESH_LOGIN_USER": "synthetic",
            "ORACLE_MESH_CHAT_ORIGIN": "https://chat.example.test",
            "ORACLE_MESH_QUEUE_ORIGIN": "http://127.0.0.1:8797"}
+    if probe:
+        env["MESH_QUEUE_PC_PROBE"] = probe
     if login_key is not None:
         env["ORACLE_MESH_LOGIN_KEY_FILE"] = login_key
     with patch.object(entry, "deployment_secret_password_provider", return_value=password_provider), \
@@ -155,8 +158,16 @@ def test_production_entrypoint_automatically_wires_existing_mesh_credentials(log
          patch.object(inventory, "MeshDriveInventorySource") as source:
         with pytest.raises(Stop):
             entry.main(env)
-        source.assert_called_once_with(meshctrl_js="fixture-meshctrl.js",
-            mesh_url="wss://127.0.0.1:4443", login_user="synthetic", password_provider=password_provider,
-            login_key_file=login_key)
-        lane.start_drive_reporting.assert_called_once_with(source.return_value)
+        if probe:
+            # The probing executor reads every active PC over the agent console bridge.
+            source.assert_called_once_with(meshctrl_js="fixture-meshctrl.js",
+                mesh_url="wss://127.0.0.1:4443", login_user="synthetic", password_provider=password_provider,
+                login_key_file=login_key)
+            lane.start_drive_reporting.assert_called_once_with(source.return_value)
+        else:
+            # Without the switch there is no console bridge at all: the executor reads
+            # only the PCs somebody asked about, with its own remote command.
+            source.assert_not_called()
+            lane.start_drive_reporting.assert_called_once_with(
+                lane.drive_command_source.return_value, on_demand=True)
         password_provider.assert_not_called()

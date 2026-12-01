@@ -5,11 +5,15 @@ PowerShell, so those cases run on Windows and skip elsewhere.
 """
 from __future__ import annotations
 
+import asyncio
+import base64
 import json
 import shutil
 import subprocess
 import tempfile
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -17,7 +21,6 @@ from app import oracle_mesh_read_return_routes as routes
 from app.claw_pc_read_command import (
     PC_READ_CHUNK_MAX_BYTES,
     PC_READ_OFFICE_MEDIA,
-    PC_READ_OFFICE_PREFIX_BYTES,
     is_office_name,
     office_media_type,
     pc_read_chunk_command,
@@ -69,13 +72,20 @@ def test_a_text_range_is_a_bounded_utf8_read():
 def test_a_document_range_uses_the_existing_parser_and_slices_text():
     script = pc_read_chunk_command(
         root=ROOT, relative="보고서.docx", offset=0, length=500,
+        parser_ready=True,
     )
-    assert "Get-Command python" in script
-    assert "-P -m kagent.document_parser_child" in script
-    assert "$partial=($size -gt $len)" in script
-    assert "$prefix=[int64]" + str(PC_READ_OFFICE_PREFIX_BYTES) in script
-    assert "$text.Substring([int]$offset,$take)" in script
-    assert "unit='chars'" in script
+    assert "Get-Command python" not in script
+    assert "kagent.pc_document_binary_wire" not in script
+    assert "Invoke-PadiemDocumentParser" in script
+    assert "padiem-document-parser.exe" in script
+    assert "Get-FileHash -LiteralPath $parserPath" in script
+    assert "PADIEM-PC-DOC/2" in script
+    assert "$inputFile.CopyTo($stream,65536)" in script
+    assert "mode='extract'" in script and "size_bytes=$size" in script
+    assert "offset=$offset" in script and "length=$length" in script
+    assert "[IO.File]::ReadAllBytes($path)" not in script
+    assert "ToBase64String" not in script
+    assert "source_limit_exceeded" in script
     # Every document format names its real media type; no new parser exists.
     for name, media in (
         ("a.docx", PC_READ_OFFICE_MEDIA[".docx"]),
@@ -83,15 +93,24 @@ def test_a_document_range_uses_the_existing_parser_and_slices_text():
         ("a.pdf", PC_READ_OFFICE_MEDIA[".pdf"]),
         ("a.hwpx", PC_READ_OFFICE_MEDIA[".hwpx"]),
     ):
-        built = pc_read_chunk_command(root=ROOT, relative=name, offset=0, length=10)
+        built = pc_read_chunk_command(root=ROOT, relative=name, offset=0, length=10,
+                                      parser_ready=True)
         assert media in built
 
 
-def test_paths_and_queries_are_single_quoted_literals():
-    script = pc_read_chunk_command(
-        root="C:/Users/O'Brien/Documents", relative="it's.txt", offset=0, length=10,
-    )
-    assert "$path='C:/Users/O''Brien/Documents/it''s.txt'" in script
+def test_paths_are_utf8_base64_so_powershell_never_reads_them_as_ansi():
+    root = "C:/Users/O'Brien/Documents"
+    relative = "it's.txt"
+    script = pc_read_chunk_command(root=root, relative=relative, offset=0, length=10)
+
+    def expression(value):
+        encoded = base64.b64encode(value.encode("utf-8")).decode("ascii")
+        return "[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + encoded + "'))"
+
+    assert "$path=" + expression(root + "/" + relative) in script
+    assert "$guardRoot=" + expression(root.replace("/", "\\") + "\\") in script
+    assert "$relative=" + expression(relative) in script
+    assert "O'Brien" not in script and "it's.txt" not in script
 
 
 def test_bad_shapes_are_refused_before_a_command_exists():
@@ -109,10 +128,10 @@ def test_bad_shapes_are_refused_before_a_command_exists():
         pc_read_chunk_command(root="", relative="a.txt", offset=0, length=10)
 
 
-def test_a_range_read_is_the_existing_read_authority():
+def test_range_reads_require_the_range_operation():
     assert "read_chunk" in routes._PC_FILES_OPS
-    assert routes._pc_files_claim_op("read_chunk", None) == "read"
-    assert routes._pc_files_claim_op("read_chunk", "content") == "read"
+    assert routes._pc_files_claim_op("read_chunk", None) == "read_chunk"
+    assert routes._pc_files_claim_op("read_chunk", "content") == "read_chunk"
 
 
 def _run(script: str, tmp_path: Path) -> dict:
@@ -124,6 +143,63 @@ def _run(script: str, tmp_path: Path) -> dict:
     )
     assert run.returncode == 0, run.stderr.decode("utf-8", "replace")[:400]
     return json.loads(run.stdout.decode("utf-8"))
+
+
+@pytest.mark.skipif(not POWERSHELL, reason="the range script runs on the PC's PowerShell")
+@pytest.mark.parametrize("folder_name,file_name", [
+    ("english", "sample.txt"),
+    ("english", "한글문서.txt"),
+    ("한글폴더", "sample.txt"),
+], ids=["english", "korean-file", "korean-folder"])
+@pytest.mark.parametrize("options,unit,expected,eof", [
+    ({"start_line": 1, "line_count": 2}, "lines", "첫줄\nsecond line", False),
+    ({"offset": 0, "length": 1024}, "bytes", "첫줄\nsecond line\n셋째줄\n", True),
+], ids=["line-range", "byte-range"])
+def test_english_and_korean_paths_read_ranges_on_windows_powershell(
+    tmp_path, folder_name, file_name, options, unit, expected, eof,
+):
+    folder = tmp_path / folder_name
+    folder.mkdir()
+    content = "첫줄\nsecond line\n셋째줄\n"
+    (folder / file_name).write_bytes(content.encode("utf-8"))
+    script = pc_read_chunk_command(root=folder.as_posix(), relative=file_name, **options)
+    assert folder.as_posix() not in script and file_name not in script
+    assert "FromBase64String" in script
+    result = _run(script, tmp_path)
+    assert result["ok"] is True, result
+    assert result["unit"] == unit and result["text"] == expected and result["eof"] is eof
+
+
+@pytest.mark.skipif(not POWERSHELL, reason="the range script runs on the PC's PowerShell")
+@pytest.mark.parametrize("data, offset, length, expected, next_offset", [
+    (b"abcdEFG", 1, 2, "bc", 3),
+    ("a\U0001f499end".encode("utf-8"), 0, 2, "a\U0001f499", 5),
+], ids=["ascii", "utf8-crosses-end"])
+def test_byte_lookahead_only_finishes_a_character_in_the_requested_range(
+    tmp_path, data, offset, length, expected, next_offset,
+):
+    (tmp_path / "sample.txt").write_bytes(data)
+    result = _run(pc_read_chunk_command(root=tmp_path.as_posix(), relative="sample.txt",
+                                        offset=offset, length=length), tmp_path)
+    assert result["ok"] is True and result["text"] == expected
+    assert result["next_offset"] == next_offset and result["eof"] is False
+
+
+@pytest.mark.skipif(not POWERSHELL, reason="the range script runs on the PC's PowerShell")
+@pytest.mark.parametrize("data, offset", [
+    pytest.param(b"", 0, id="empty"),
+    pytest.param(b"seed", 4, id="utf8-at-end"),
+    pytest.param(b"\xff\xfe" + "seed".encode("utf-16-le"), 10, id="utf16-at-end"),
+    pytest.param(b"\xff\xfe", 0, id="utf16-signature-only"),
+])
+def test_empty_byte_ranges_return_verified_eof(tmp_path, data, offset):
+    (tmp_path / "sample.txt").write_bytes(data)
+    result = _run(pc_read_chunk_command(root=tmp_path.as_posix(), relative="sample.txt",
+                                        offset=offset, length=12), tmp_path)
+    assert result == {
+        "ok": True, "unit": "bytes", "size_bytes": len(data), "offset": offset,
+        "length_bytes": len(data) - offset, "next_offset": len(data), "eof": True, "text": "",
+    }
 
 
 def _utf8_sample(size: int) -> bytes:
@@ -200,7 +276,9 @@ def test_a_drive_only_root_walks_from_the_drive_root():
     for root in ("C:", "C:/", "C:\\"):
         script = pc_read_chunk_command(root=root, relative="Windows/win.ini",
                                        offset=0, length=64)
-        assert r"$guardRoot='C:\'" in script, root
+        encoded = base64.b64encode(b"C:\\").decode("ascii")
+        expected = "$guardRoot=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + encoded + "'))"
+        assert expected in script, root
 
 
 @pytest.mark.skipif(POWERSHELL is None, reason="PowerShell 없음")
@@ -226,3 +304,70 @@ def test_a_plain_file_reads_from_each_drive_root(tmp_path):
         assert answer.get("text") == "D 드라이브 평범한 파일"
     finally:
         shutil.rmtree(folder, ignore_errors=True)
+
+
+def _parser_ready_world(monkeypatch, *, parser_sha="b" * 64, age=5, helper_sha="a" * 64):
+    from app import pc_helper_rollout as rollout
+    from app import pc_helper_version_routes as versions
+    from app.pc_document_parser_ready import paired_document_parser_ready
+
+    now = datetime.now(timezone.utc)
+    offer = {
+        "version": "0.3.0-rc1", "sha256": "a" * 64,
+        "parser_sha256": "b" * 64,
+        "parser_download_url": "https://downloads.padiem.net/pc-helper/0.3.0-rc1/padiem-document-parser.exe",
+        "release_manifest_sha256": "c" * 64,
+        "release_manifest_url": "https://downloads.padiem.net/pc-helper/0.3.0-rc1/pc-helper-manifest.json",
+    }
+    manifest = {**offer, "download_url": "https://downloads.padiem.net/pc-helper/0.3.0-rc1/padiem-user-helper.exe"}
+
+    async def selected(*args, **kwargs):
+        return offer
+
+    monkeypatch.setattr(versions, "helper_manifest", lambda state: manifest)
+    monkeypatch.setattr(rollout, "device_offer", selected)
+    observed = {
+        "task_present": True, "install_dir_present": True, "pipe_open": True,
+        "interactive_session": True, "helper_build": helper_sha[:12],
+        "helper_sha256": helper_sha, "helper_version": offer["version"],
+        "helper_status_present": True, "parser_sha256": parser_sha,
+    }
+    row = {
+        "device_id": "node//parser-ready", "state": observed,
+        "helper_sha256": helper_sha, "helper_version": offer["version"],
+        "received_at": (now - timedelta(seconds=age)).isoformat(),
+    }
+
+    class Store:
+        async def load_helper_ready(self, *, device_id, include_versions):
+            assert device_id == "node//parser-ready" and include_versions is True
+            return row
+
+    return paired_document_parser_ready, SimpleNamespace(mesh_device_drive_store=Store()), now, row
+
+
+def test_paired_parser_ready_requires_fresh_exact_helper_and_parser_digests(monkeypatch):
+    ready, state, now, _row = _parser_ready_world(monkeypatch)
+    assert asyncio.run(ready(state, device_id="node//parser-ready", now=now)) is True
+
+
+@pytest.mark.parametrize("override", [
+    {"parser_sha": "d" * 64},
+    {"parser_sha": None},
+    {"age": 181},
+    {"helper_sha": "e" * 64},
+])
+def test_paired_parser_ready_falls_back_for_missing_stale_or_mismatched_reports(monkeypatch, override):
+    ready, state, now, _row = _parser_ready_world(monkeypatch, **override)
+    assert asyncio.run(ready(state, device_id="node//parser-ready", now=now)) is False
+
+
+def test_paired_parser_ready_fails_closed_when_the_report_store_is_unavailable(monkeypatch):
+    ready, state, now, _row = _parser_ready_world(monkeypatch)
+
+    class Broken:
+        async def load_helper_ready(self, **kwargs):
+            raise RuntimeError("store unavailable")
+
+    state.mesh_device_drive_store = Broken()
+    assert asyncio.run(ready(state, device_id="node//parser-ready", now=now)) is False

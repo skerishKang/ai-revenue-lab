@@ -15,7 +15,7 @@ import os
 
 from phone_mock import MockPhoneTasks, Task, TaskError, _validate
 
-MAX_HISTORY_FILE = 512_000
+MAX_HISTORY_FILE = 512_000  # tier-limit-keep: 4 local history file read into memory
 
 
 class DurableMockPhoneTasks(MockPhoneTasks):

@@ -19,9 +19,11 @@ from starlette.requests import Request
 from .d1_rows import rows_from_result
 from .lifespan_hooks import lifespan_hooks
 from .pc_helper_maintenance import (
-    AttemptClaim, MaintenanceAttemptStore, PrecontactProof, admit_maintenance, maintenance_candidate,
+    AttemptClaim, MaintenanceAttemptStore, PrecontactProof, admit_maintenance, attempt_key,
+    maintenance_candidate,
 )
 from .pc_helper_auto_update import auto_update_enabled
+from .pc_probe_switch import pc_probe_enabled
 from .pc_helper_registration import (MAX_AGE, SOURCE_SHA256, command_finished, parse_receipt,
                                      parse_refresh_detail)
 from .pc_helper_install import parse_install_receipt
@@ -513,7 +515,7 @@ def _candidate_digest(facts, env, report):
     fixed, reason = maintenance_candidate(env=env, **{
         k: facts[k] for k in ("device_id", "observation", "manifest", "rollout", "now")})
     report["maintenance_candidate"] = fixed[0] if fixed else reason
-    return hashlib.sha256(fixed[1].encode()).hexdigest() if fixed else None
+    return attempt_key(fixed[0], fixed[1]) if fixed else None
 
 
 async def _defer(state, store, device, digest, now, reason):
@@ -829,9 +831,21 @@ async def maintenance_tick(app, env, store, process_lock):
         process_lock.release()
 
 
+def maintenance_timer_wanted(env):
+    """The server's own update round runs only with both switches: it asks PCs first.
+
+    The round picks a PC from the readiness the executor probes, and then sends that PC
+    an update command. With the PC probe off the PC's own updater is the only thing that
+    decides about an update, so this round is not installed at all.
+    """
+    return auto_update_enabled(env) and pc_probe_enabled(env)
+
+
 def install_maintenance_timer(app, *, env, db, process_lock):
     """Only the CPython Chat host calls this, never Worker or Mesh queue."""
-    if not auto_update_enabled(env):
+    if not maintenance_timer_wanted(env):
+        if auto_update_enabled(env):
+            logger.warning("pc_maintenance_timer skipped=pc_probe_off")
         return
     task = None
     store = HostMaintenanceStore(db)

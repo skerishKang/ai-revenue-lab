@@ -24,6 +24,7 @@ from scripts.pilot_ops import (
     CorrectionRecord,
     DeletionRequestRecord,
     PaymentEvidenceRecord,
+    PilotEvidenceRecord,
     PilotRecordType,
     _create_pilot_table,
     execute_deletion,
@@ -277,4 +278,62 @@ class TestPaymentEvidenceRestrictions:
                 payment_date="2025-01-01",
                 internal_reference="ref-001",
                 data={"card_number": "4111-1111-1111-1111"},
+            )
+
+
+class TestOperatorRecordBounds9102:
+    """#9102: operator-entered pilot records keep no character total of ours.
+
+    These records are written by the pilot operator, never by a member, and the
+    stored column is free TEXT, so there is no receiving bound to mirror. A long
+    description or note is stored exactly as written; the shape checks stay.
+    """
+
+    def test_long_evidence_text_is_stored_in_full(self):
+        conn = _setup_pilot_db()
+        description = "evidence " * 2_000
+        notes = "note " * 5_000
+        record = PilotEvidenceRecord(
+            participant_id="p1",
+            evidence_type="interview",
+            evidence_description=description,
+            private_notes=notes,
+        )
+        record_operation(SqliteRuntimeConnection(conn), record)
+        row = conn.execute(
+            "SELECT payload FROM pilot_ops_records WHERE record_id = ?",
+            (record.record_id,),
+        ).fetchone()
+        payload = json.loads(row[0])
+        assert payload["evidence_description"] == description
+        assert payload["private_notes"] == notes
+
+    def test_long_payment_description_is_stored_in_full(self):
+        conn = _setup_pilot_db()
+        description = "d" * 20_000
+        record = PaymentEvidenceRecord(
+            participant_id="p1",
+            amount=4900.0,
+            currency="KRW",
+            payment_date="2025-01-01",
+            internal_reference="ref-001",
+            description=description,
+        )
+        record_operation(SqliteRuntimeConnection(conn), record)
+        row = conn.execute(
+            "SELECT payload FROM pilot_ops_records WHERE record_id = ?",
+            (record.record_id,),
+        ).fetchone()
+        assert json.loads(row[0])["description"] == description
+
+    def test_shape_checks_still_fail_closed(self):
+        with pytest.raises(ValueError):
+            PilotEvidenceRecord(participant_id="", evidence_type="interview")
+        with pytest.raises(ValueError):
+            PaymentEvidenceRecord(
+                participant_id="p1",
+                amount=4900.0,
+                currency="KRWX",
+                payment_date="2025-01-01",
+                internal_reference="ref-001",
             )

@@ -4,6 +4,10 @@ inputs:
   lane:
     description: One of claw-connect, control-plane, kagent
     required: true
+  claw_connect_documents:
+    description: Install PDF and XLSX dependencies for the Claw Connect contract suite
+    required: false
+    default: 'false'
   kagent_pytest:
     description: Install KAgent nightly pytest and spreadsheet dependencies
     required: false
@@ -15,10 +19,12 @@ runs:
       shell: bash
       env:
         LANE: ${{ inputs.lane }}
+        CLAW_CONNECT_DOCUMENTS: ${{ inputs.claw_connect_documents }}
         KAGENT_PYTEST: ${{ inputs.kagent_pytest }}
       run: |
         set -euo pipefail
         case "$LANE" in claw-connect|control-plane|kagent) ;; *) exit 1 ;; esac
+        case "$CLAW_CONNECT_DOCUMENTS" in true|false) ;; *) exit 1 ;; esac
         case "$KAGENT_PYTEST" in true|false) ;; *) exit 1 ;; esac
     - name: Install claw-connect test dependencies
       if: ${{ inputs.lane == 'claw-connect' }}
@@ -28,6 +34,12 @@ runs:
         set -euo pipefail
         python -m pip install --disable-pip-version-check 'pytest>=8,<10' 'cryptography' -r requirements-wss-review.txt
         python -m pip install --disable-pip-version-check -e ../../packages/padiem-ai-core
+    # #8953 3c: run the same real PDF/XLSX fixtures in PR and nightly pytest.
+    - name: Install Claw Connect document parser test dependencies
+      if: ${{ inputs.lane == 'claw-connect' && inputs.claw_connect_documents == 'true' }}
+      shell: bash
+      working-directory: apps/claw-connect
+      run: python -m pip install --disable-pip-version-check -e "../../packages/padiem-ai-core[documents]" "openpyxl==3.1.5"
     - name: Install Control Plane package
       if: ${{ inputs.lane == 'control-plane' }}
       shell: bash

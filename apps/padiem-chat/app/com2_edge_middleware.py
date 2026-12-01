@@ -3,6 +3,7 @@ import asyncio
 import time
 
 from starlette.datastructures import Headers
+from .direct_door import door_host
 from .request_timing import measure
 
 _PROOF_HEADERS = (
@@ -41,6 +42,10 @@ class EdgeProofMiddleware:
         if kind not in ("http", "websocket"):
             return await self.app(scope, receive, send)
         if kind == "http" and scope.get("method") == "GET" and scope.get("path") == "/health":
+            return await self.app(scope, receive, send)
+        if door_host(scope) is not None:
+            # #9124: admitted by the direct door, on its own port, for a host and
+            # path it names. The front never saw this request, so it signed nothing.
             return await self.app(scope, receive, send)
         names = [name.lower() for name, _ in scope.get("headers", ())]
         valid = all(names.count(name) == 1 for name in _PROOF_HEADERS)

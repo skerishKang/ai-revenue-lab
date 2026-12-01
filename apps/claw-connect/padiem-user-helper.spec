@@ -1,20 +1,28 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""#7108 PR-1 — single-file, windowed PyInstaller shape for the user helper.
+"""Windowed Windows helper artifacts.
 
-No COLLECT block: the EXE carries the archive itself, so the one-click installer
-downloads exactly one file. ``console=False`` is the no-console half of the
-shape; the entrypoint adds ``CREATE_NO_WINDOW`` to child shells.
+The user helper carries its archive in one file for the one-click installer.
+The SYSTEM helper loads dependencies from a protected directory.
 """
 import os
 
 ROOT = os.path.abspath(SPECPATH)
+SYSTEM_BUILD = os.environ.get("PADIEM_BUILD_SYSTEM_HELPER") == "1"
+NAME = "padiem-system-helper" if SYSTEM_BUILD else "padiem-user-helper"
+ENTRY = "claw_connect/helper_system_runner.py" if SYSTEM_BUILD else "user_helper_entry.py"
+PATHS = [ROOT]
+if SYSTEM_BUILD:
+    PATHS.extend([
+        os.path.join(ROOT, "..", "korean-ai-code-agent", "src"),
+        os.path.join(ROOT, "..", "..", "packages", "padiem-ai-core"),
+    ])
 
 a = Analysis(
-    [os.path.join(ROOT, "user_helper_entry.py")],
-    pathex=[ROOT],
+    [os.path.join(ROOT, ENTRY)],
+    pathex=PATHS,
     binaries=[],
     datas=[],
-    hiddenimports=[
+    hiddenimports=[] if SYSTEM_BUILD else [
         "claw_connect.user_helper_service",
         "claw_connect.user_session_helper",
         "claw_connect.user_session_manager",
@@ -33,10 +41,11 @@ pyz = PYZ(a.pure)
 exe = EXE(
     pyz,
     a.scripts,
-    a.binaries,
-    a.datas,
+    [] if SYSTEM_BUILD else a.binaries,
+    [] if SYSTEM_BUILD else a.datas,
     [],
-    name="padiem-user-helper",
+    name=NAME,
+    exclude_binaries=SYSTEM_BUILD,
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -48,3 +57,8 @@ exe = EXE(
     codesign_identity=None,
     entitlements_file=None,
 )
+
+if SYSTEM_BUILD:
+    # The privileged image loads dependencies from an installed, protected
+    # directory. It never extracts executable code into a temporary folder.
+    bundle = COLLECT(exe, a.binaries, a.datas, name=NAME)

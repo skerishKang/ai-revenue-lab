@@ -14,34 +14,24 @@ try:
 except ImportError:
     sync_playwright = None
 
+from _support.static_server import (configured_base_url, serve_static_site, serve_built_site)
+
 ROOT = Path(__file__).resolve().parents[1]
 CHROME = next((p for p in (os.environ.get("B61_CHROME_PATH"),
     r"C:\Program Files\Google\Chrome\Application\chrome.exe") if p and Path(p).is_file()), None)
 BASELINE = ROOT / "docs" / "design-9037" / "baseline-mobile.json"
 
 @pytest.fixture(scope="module")
-def site(tmp_path_factory):
-    if sync_playwright is None or CHROME is None:
+def site():
+    if sync_playwright is None or not CHROME or not Path(CHROME).is_file():
         pytest.skip("Playwright/Chrome unavailable")
-    out = tmp_path_factory.mktemp("9037-dist")
-    r = subprocess.run([sys.executable, "scripts/build-dist", "--out", str(out)],
-        cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
-    assert r.returncode == 0, r.stderr
-    class Handler(http.server.SimpleHTTPRequestHandler):
-        def __init__(self, *a, **kw):
-            super().__init__(*a, directory=str(out), **kw)
-        def log_message(self,*a):
-            pass
-    server = http.server.ThreadingHTTPServer(("127.0.0.1",9443), Handler)
-    threading.Thread(target=server.serve_forever,daemon=True).start()
-    try:
+    with serve_built_site(ROOT) as site_url:
         with sync_playwright() as pw:
-            browser = pw.chromium.launch(headless=True,executable_path=CHROME)
-            try: yield browser,"http://127.0.0.1:9443/"
-            finally: browser.close()
-    finally:
-        server.shutdown()
-        server.server_close()
+            browser = pw.chromium.launch(headless=True, executable_path=str(CHROME))
+            try:
+                yield browser, site_url
+            finally:
+                browser.close()
 
 def make_page(site, uri, width, theme="light"):
     browser,base=site

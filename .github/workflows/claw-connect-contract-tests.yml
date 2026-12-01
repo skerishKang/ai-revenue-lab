@@ -29,6 +29,7 @@ on:
       # client against the real helper, so a change to that client is a
       # claw-connect surface. It is imported from source, not installed.
       - "apps/korean-ai-code-agent/src/kagent/local_agent_oracle_mesh_executor.py"
+      - "apps/korean-ai-code-agent/src/kagent/local_agent_helper_attachment.py"
       # #7346: the brand-compat test reads the resident agent module directly.
       - "apps/korean-ai-code-agent/src/padiem_agent/resident.py"
       # #7564: the install lock-down tests run the one-click install's own
@@ -37,10 +38,14 @@ on:
       # claw-connect file moves.
       - "scripts/pc_pairing/**"
       - "apps/padiem-chat/app/pc_pairing_agent_install.py"
+      # The updater run-log test runs the updater template from the Chat source with
+      # Windows PowerShell, so a change to that template is a connector surface.
+      - "apps/padiem-chat/app/pc_helper_update.py"
       # #6265 retroactive guard: the contract tests install the shared Core
       # with pip install -e, so a Core source change is a claw-connect
       # surface change even when no claw-connect file moves.
       - "packages/padiem-ai-core/**"
+      - ".github/actions/shared-python-install/action.yml"
       - ".github/workflows/claw-connect-contract-tests.yml"
   workflow_dispatch:
 
@@ -74,12 +79,7 @@ jobs:
         uses: ./.github/actions/shared-python-install
         with:
           lane: claw-connect
-
-      # #8953 3c: these contract tests exercise real PDF/XLSX parsing.
-      # Reuse Core's document dependency group and the parser build's exact
-      # openpyxl version instead of moving tests into a second CI lane.
-      - name: Install document parser test dependencies
-        run: python -m pip install --disable-pip-version-check -e "../../packages/padiem-ai-core[documents]" "openpyxl==3.1.5"
+          claw_connect_documents: 'true'
 
       - name: Run connector contract tests
         run: python -m pytest -q tests
@@ -155,6 +155,16 @@ jobs:
 
       - name: Run the real pipe round trip
         run: python -m pytest -q tests/test_helper_single_file_7108.py -s
+
+      - name: Build the protected-directory SYSTEM helper
+        shell: powershell
+        run: |
+          $result = ./build-windows-helper.ps1 -System -OutRoot "$env:RUNNER_TEMP\padiem-system-helper" | ConvertFrom-Json
+          if (-not $result.ok -or -not (Test-Path -LiteralPath $result.exe -PathType Leaf)) { throw "SYSTEM helper EXE missing" }
+          "PADIEM_SYSTEM_HELPER_EXE=$($result.exe)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding ascii
+
+      - name: Probe the packaged SYSTEM token gate
+        run: python -m pytest -q tests/test_helper_system_runner.py -k packaged
 
       - name: Record helper build receipt
         shell: powershell

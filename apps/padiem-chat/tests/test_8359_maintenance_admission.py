@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import sqlite3
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
@@ -12,6 +11,7 @@ import pytest
 from app.d1_sqlite import SqliteD1
 from app.pc_helper_registration import SOURCE_SHA256, registration_command
 from app.pc_helper_maintenance import (
+    attempt_key,
     MaintenanceAttemptStore, PrecontactProof, admit_maintenance,
 )
 
@@ -49,7 +49,8 @@ def test_exact_fixed_bytes_and_shared_refresh_lock():
     intent, reason = admit()
     assert reason is None
     assert intent.command == registration_command()
-    assert intent.source_sha256 == hashlib.sha256(intent.command.encode()).hexdigest()
+    assert intent.source_sha256 == SOURCE_SHA256
+    assert intent.source_sha256 == attempt_key(intent.action, intent.command)
     assert intent.registration_sha256 == SOURCE_SHA256
     assert intent.release_sha256 == MANIFEST["sha256"]
     assert intent.action == "refresh"

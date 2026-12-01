@@ -19,7 +19,7 @@
 
   * 판정 함수(answer_verdict, answer_is_error_text, console_ok, stamp_verdict,
     slowdown_note, artifact_filename …)는 브라우저 없이 직접 호출할 수 있는
-    순수 함수다. 오류 문구 목록은 static/locale.js 에서 읽는다(하드코딩 없음).
+    순수 함수다. 오류 문구 목록은 static/locale*.js 에서 읽는다(하드코딩 없음).
     시험은 이 함수들을 직접 부른다(`.github/tests/test_daily_usage_browser_helpers_261110.py`).
   * 실행기(run_browser_flows)는 그 판정에 입력을 모으는 얇은 층이다.
     Playwright 는 함수 안에서만 import 하므로 순수 함수 시험은 브라우저를
@@ -74,7 +74,7 @@ HEAD_CHAT = 10
 ANSWER_WAIT_SECONDS = 90.0
 
 # 오류 문구 거부 목록은 화면 문구 정의에서 읽는다(하드코딩 금지).
-# 오류일 때 답 자리에 뜨는 글자는 static/locale.js 의 문구이고, app.js 의 오류
+# 오류일 때 답 자리에 뜨는 글자는 static/locale*.js 의 문구이고, app.js 의 오류
 # 상자(buildRetryBox, app.js:938)가 같은 키를 쓴다. 실행 42680137340 은
 # "답변을 불러오지 못했습니다. ..." 를 12자 넘는 답으로 오인해 PASS 로 기록했다.
 STATIC_DIR = Path(__file__).resolve().parents[2] / "apps" / "padiem-chat" / "static"
@@ -173,17 +173,19 @@ def static_error_texts(static_dir: str | None = None) -> tuple[str, ...]:
     따라가야 하고, 두 곳에 적으면 한쪽만 낡는다.
     """
     root = Path(static_dir) if static_dir else STATIC_DIR
-    try:
-        source = (root / "locale.js").read_text(encoding="utf-8")
-    except OSError:
-        return ()
+    paths = (root / "locale.js", *sorted(root.glob("locale-*.js")))
     found: list[str] = []
-    for key, value in re.findall(r'"([^"]+)"\s*:\s*"((?:[^"\\]|\\.)*)"', source):
-        if not ERROR_TEXT_KEY.search(key):
+    for path in paths:
+        try:
+            source = path.read_text(encoding="utf-8")
+        except OSError:
             continue
-        cleaned = re.sub(r"\s+", " ", value.replace('\\"', '"').replace("\\n", " ")).strip()
-        if len(cleaned) >= ERROR_TEXT_MIN_CHARS:
-            found.append(cleaned)
+        for key, value in re.findall(r'"([^"]+)"\s*:\s*"((?:[^"\\]|\\.)*)"', source):
+            if not ERROR_TEXT_KEY.search(key):
+                continue
+            cleaned = re.sub(r"\s+", " ", value.replace('\\"', '"').replace("\\n", " ")).strip()
+            if len(cleaned) >= ERROR_TEXT_MIN_CHARS:
+                found.append(cleaned)
     return tuple(dict.fromkeys(found))
 
 

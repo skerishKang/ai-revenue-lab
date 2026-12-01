@@ -732,6 +732,21 @@ class CloudflareControlPlaneIdentityAuthority(AccountConnectorReadClient, Accoun
         _product_user_cache_invalidate(product_id, canonical_subject_id)
         return {key: result[key] for key in keys if key != "ok"}
 
+    async def ensure_connector_context_for_product_user(self, *, product_user_id: str) -> None:
+        """PR-B: ask the authority to ensure the owner's connector context row (idempotent).
+
+        The product user is the server-known owner of an active PC link. The
+        answer is ok-only; a refusal raises and the caller retries later.
+        """
+        if not isinstance(product_user_id, str) or not product_user_id:
+            raise IdentityBridgeError(400, "control_plane_rpc_invalid", "Canonical connector context owner invalid.")
+        envelope = await self._rpc_envelope(
+            "ensure_connector_context_for_product_user",
+            {"product_id": "b62", "product_user_id": product_user_id},
+        )
+        if set(envelope) != {"ok"} or envelope["ok"] is not True:
+            raise IdentityBridgeError(503, "control_plane_rpc_invalid", "Canonical identity service returned invalid data.")
+
     @account_shadow_read("owner_scope")
     async def resolve_connector_owner_scope(self, *, session_id: str) -> dict[str, str]:
         """Identity verified scope; no account or workspace supplied by Claw."""

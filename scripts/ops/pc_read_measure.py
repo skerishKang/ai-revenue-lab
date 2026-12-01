@@ -129,11 +129,11 @@ def verify_qa_pc_setup(token_path: str, lookup=None) -> dict:
 
 
 # --------------------------------------------------------------------- send
-def send_probe(token: str, path: str) -> dict:
+def _tools_call(token: str, arguments: dict) -> dict:
     body = json.dumps({
         "jsonrpc": "2.0", "id": 1, "method": "tools/call",
         "params": {
-            "name": "pc_read", "arguments": {"path": path},
+            "name": "pc_read", "arguments": arguments,
             "_meta": {META + "protocolVersion": PROTO, META + "clientCapabilities": {}},
         },
     }).encode("utf-8")
@@ -186,7 +186,35 @@ def send_probe(token: str, path: str) -> dict:
         "call_status": structured.get("status"),
         "call_code": structured.get("code") or (structured.get("output") or {}).get("stage"),
         "content_head20": _content_head(structured),
+        "job_id": structured.get("job_id") or None,
     }
+
+
+#: pc_read answers "queued" or "running" with its job id, and the same tool
+#: continues that job when it is given job_id alone (#9163). A continuation
+#: never stages a second dispatch.
+CONTINUING_STATUSES = frozenset({"queued", "running"})
+
+
+def send_probe(token: str, path: str) -> dict:
+    return _tools_call(token, {"path": path})
+
+
+def continue_probe(token: str, job_id: str, *, budget_seconds: float,
+                   interval_seconds: float, clock=time.monotonic,
+                   sleep=time.sleep) -> dict:
+    """Continue a queued pc_read by its job id until it settles or the budget ends.
+
+    Returns the last reply. Only the caller's own pass rule decides a result;
+    this function never turns a queued job into a success.
+    """
+    deadline = clock() + budget_seconds
+    probe = _tools_call(token, {"job_id": job_id})
+    while (probe.get("error") is None and probe.get("call_status") in CONTINUING_STATUSES
+           and clock() < deadline):
+        sleep(interval_seconds)
+        probe = _tools_call(token, {"job_id": job_id})
+    return probe
 
 
 #: Result keys that carry prose/diagnostics, never file content.

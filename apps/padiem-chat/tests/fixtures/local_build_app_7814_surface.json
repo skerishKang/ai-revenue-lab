@@ -700,6 +700,13 @@
    ]
   ],
   [
+   "/api/connectors/{connector_id}/dependents",
+   [
+    "GET",
+    "HEAD"
+   ]
+  ],
+  [
    "/api/connectors/google/drive/disconnect",
    [
     "POST"
@@ -1901,6 +1908,18 @@
    ]
   ],
   [
+   "/api/claw/memory/{memory_id}",
+   [
+    "PATCH"
+   ]
+  ],
+  [
+   "/api/claw/memory/{memory_id}",
+   [
+    "DELETE"
+   ]
+  ],
+  [
    "/api/claw/automation/rules",
    [
     "GET",
@@ -2407,6 +2426,8 @@
   "pc_pairing_install_url",
   "pc_pairing_user_helper_sha256",
   "pc_pairing_user_helper_url",
+  "pc_pairing_user_manifest_sha256",
+  "pc_pairing_user_parser_sha256",
   "pdfmd_com2_ready",
   "platform_admin_authority",
   "platform_admin_role_store",

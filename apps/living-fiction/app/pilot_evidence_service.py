@@ -46,9 +46,9 @@ from app.utils import new_id, now_utc_iso
 _ALLOWED_CATEGORIES = frozenset(e.value for e in EvidenceCategory)
 
 # Numeric bounds for bounded fields
-_MAX_NUMERIC_VALUE = 1_000_000  # reasonable upper bound for pilot metrics
-_MAX_TEXT_LENGTH = 2000
-_MAX_REVENUE_KRW = 100_000  # KRW amounts in pilot evidence are hypotheses
+_MAX_NUMERIC_VALUE = 1_000_000  # tier-limit-keep: 2 pilot metric sanity bound, pinned by tests
+_MAX_TEXT_LENGTH = 2000  # tier-limit-keep: 2 pilot evidence text sanity bound, pinned by tests
+_MAX_REVENUE_KRW = 100_000  # tier-limit-keep: 2 KRW hypothesis bound; a payment claim is rejected above it
 
 # Fields that may contain revenue hypothesis data
 _REVENUE_CATEGORIES = {EvidenceCategory.REVENUE_HYPOTHESIS.value}

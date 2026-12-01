@@ -33,7 +33,7 @@ def _nonce(label: str) -> str:
     return hashlib.sha256(label.encode("utf-8")).hexdigest()
 
 
-def _staged(store, run_id: str) -> str:
+def _staged(store, run_id: str, **dispatch_overrides) -> str:
     """One pending dispatch of its own run, exactly as the lane stages it."""
 
     asyncio.run(store.record_claw_run(
@@ -42,7 +42,7 @@ def _staged(store, run_id: str) -> str:
         workspace_id="ws-1",
     ))
     row = asyncio.run(store.create_oracle_mesh_dispatch(
-        **_dispatch_kwargs(run_id=run_id)
+        **_dispatch_kwargs(run_id=run_id, **dispatch_overrides)
     ))
     return row["dispatch_id"]
 
@@ -83,7 +83,7 @@ def _row(store, dispatch_id: str, columns: str = "state, nonce_sha256, terminati
     ))
 
 
-def test_an_expired_unclaimed_row_does_not_block_a_new_dispatch(tmp_path):
+def test_old_unclaimed_row_stays_claimable_until_owner_stops_it(tmp_path):
     store, _bucket = fixture(tmp_path)
     old = _staged(store, "run-old-blocker")
     new = _staged(store, "run-new-immediate")
@@ -94,28 +94,22 @@ def test_an_expired_unclaimed_row_does_not_block_a_new_dispatch(tmp_path):
     handed = asyncio.run(store.oldest_pending_oracle_mesh_dispatch())
     assert handed["dispatch_id"] == old
 
-    # The TTL runs out with no claim ever taken. The row stops being work the
-    # lane may hand out, and the next command becomes the oldest claimable.
+    # Expiring the original staging clock never removes an unclaimed dispatch.
     _expire(store, old)
     handed = asyncio.run(store.oldest_pending_oracle_mesh_dispatch())
-    assert handed["dispatch_id"] == new
+    assert handed["dispatch_id"] == old
 
-    nonce = _nonce("poll-new")
+    nonce = _nonce("poll-old")
     assert asyncio.run(store.claim_oracle_mesh_dispatch(
-        dispatch_id=new, nonce_sha256=nonce,
+        dispatch_id=old, nonce_sha256=nonce,
     )) is True
     accepted = asyncio.run(store.consume_oracle_mesh_dispatch(
-        dispatch_id=new, nonce="poll-new",
+        dispatch_id=old, nonce="poll-old",
     ))
     assert accepted is not None and accepted["claim"] == "first"
 
-    # The new command went through whole; nothing is left to hand out.
-    assert asyncio.run(store.oldest_pending_oracle_mesh_dispatch()) is None
-    # The stale row sits untouched — still pending, never claimed, never
-    # handed out a second time — until its own reconciliation clears it.
-    assert _row(store, old) == {
-        "state": "pending", "nonce_sha256": None, "termination": None,
-    }
+    # A distinct newer command is still available after the first completes.
+    assert asyncio.run(store.oldest_pending_oracle_mesh_dispatch())["dispatch_id"] == new
 
 
 def test_the_owner_cancel_clears_stale_work_from_the_queue(tmp_path):
@@ -162,7 +156,7 @@ def test_a_result_landing_after_the_dispatch_ttl_is_still_accepted(tmp_path):
 
     store, _bucket = fixture(tmp_path)
     late = _staged(store, "run-late-result")
-    other = _staged(store, "run-foreign-nonce")
+    other = _staged(store, "run-foreign-nonce", device_id="other-dev", node_ref="other-node")
 
     # Two executors hold their claims; then both rows run past their TTL and
     # their lease — a run that kept renewing (#5997) and finished late.

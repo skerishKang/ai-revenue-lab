@@ -24,6 +24,24 @@
         return true;
       }
 
+      // #9124: a run waiting for its PC shows where it stands in the line and offers to leave it.
+      function showQueueLine(article, runId, queue) {
+        const line = window.PadiemClawQueueLine;
+        const lifecycle = window.PadiemChatLifecycle;
+        if (!line?.valid?.(queue)) {
+          lifecycle?.recordQueueLine?.(article, null);
+          return;
+        }
+        lifecycle?.recordQueueLine?.(article, {
+          label: line.label(queue),
+          cancel: async () => {
+            const stopped = await line.cancel(runId);
+            deps.invalidateClawRunsRead?.();
+            deps.setNote?.(deps.uiT(stopped ? "pc-stop-sent" : "pc-stop-failed"), "status");
+          },
+        });
+      }
+
       async function waitForAcceptedPcRun(article, handle, outboundMessages, signal, product) {
         const { run_id: runId, conversation_id: conversationId } = handle;
         const owner = deps.authState.user;
@@ -34,13 +52,28 @@
         // waiting; any other failure still ends this wait as before.
         const MAX_NOT_FOUND_ROUNDS = 5;
         let notFoundRounds = 0;
+        let pollDelayMs = 2000; // tier-limit-keep: 2 limit repeated HTTP reads
         // Chat/Claw separation: the pending run belongs to the product that submitted it, so
         // the guard compares that product's own conversation id.
         for (;;) {
           if (signal.aborted || !article.isConnected || deps.authState.authenticated !== true
               || deps.authState.user !== owner
               || deps.conversationState.getConversationId?.(product) !== conversationId) return;
-          await new Promise((resolve) => window.setTimeout(resolve, 2000));
+          await new Promise((resolve) => {
+            if (signal.aborted) { resolve(); return; }
+            let timer = null;
+            let settled = false;
+            const finish = () => {
+              if (settled) return;
+              settled = true;
+              signal.removeEventListener?.("abort", onAbort);
+              resolve();
+            };
+            const onAbort = () => { if (timer !== null) window.clearTimeout(timer); finish(); };
+            timer = window.setTimeout(finish, pollDelayMs);
+            if (!settled) signal.addEventListener?.("abort", onAbort, { once: true });
+          });
+          pollDelayMs = Math.min(10000, Math.ceil(pollDelayMs * 1.5)); // tier-limit-keep: 2 bounded backoff
           if (signal.aborted || !article.isConnected || deps.authState.user !== owner
               || deps.conversationState.getConversationId?.(product) !== conversationId) return;
           const response = await fetch(
@@ -60,6 +93,8 @@
           if (!result || result.run_id !== runId || result.conversation_id !== conversationId) return;
           if (deps.authState.user !== owner || deps.conversationState.getConversationId?.(product) !== conversationId
               || !article.isConnected || signal.aborted) return;
+          showQueueLine(article, runId, result.status === "pending" || result.status === "running"
+            ? result.queue : null);
           if (result.status === "pending" || result.status === "running") {
             // A server-observed "running" is a real fact: the Engine reached a PC
             // step for this run. "pending" adds nothing over the preparing chip.
@@ -73,6 +108,13 @@
           }
           if (result.status !== "completed" || typeof result.answer !== "string") {
             window.PadiemChatLifecycle?.setTaskHint?.(article, null);
+            if (result.status === "cancelled") {
+              // The owner took the run out of the line (or stopped it): that is their own
+              // stop, not a failure.
+              deps.showPcRuntimeStatus(article, "run_cancelled");
+              PadiemChatLifecycle.set(article, deps.MESSAGE_LIFECYCLE.CANCELLED);
+              return;
+            }
             if (result.reason === "pc_read_failed") {
               deps.showPcRuntimeStatus(article, "pc_read_failed");
             } else {
@@ -136,7 +178,11 @@
       async function findUnfinishedPcRun(conversationId) {
         let runs = [];
         try {
-          const response = await fetch("/api/claw/runs", {
+          // Only this conversation's unfinished runs are asked for, so the answer
+          // stays one small page however long the owner's run history is. The
+          // page size is still the server's: no limit is sent.
+          const narrowed = "?conversation_id=" + encodeURIComponent(conversationId) + "&unfinished=1";
+          const response = await fetch("/api/claw/runs" + narrowed, {
             headers: { "Accept": "application/json" }, cache: "no-store",
           });
           const data = await response.json().catch(() => null);

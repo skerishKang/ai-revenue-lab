@@ -1,7 +1,7 @@
 """#7994 — feature-flagged concurrent execution for the Oracle mesh executor.
 
 The serial service loop is the default. ``ORACLE_MESH_CONCURRENCY`` (default 0)
-turns on N workers (default 3, ceiling 16). With the flag on:
+turns on N workers (default 16, ceiling 16). With the flag on:
 
 * each worker owns its own executor, and therefore its own ``urllib`` opener,
   pending result and background directory — nothing mutable is shared between
@@ -18,12 +18,15 @@ an operator opts in.
 from __future__ import annotations
 
 import os
+from contextlib import nullcontext
 import re
 import sys
 import threading
 import time
 from typing import Any, Callable, Optional
 
+from .local_agent_gate_left import GateLeft
+from .local_agent_mesh_console_minute import reporting as console_minute_reporting
 from .local_agent_oracle_mesh_executor import (
     IDLE_HEARTBEAT_SECONDS,
     IDLE_POLL_BASE_SECONDS,
@@ -35,14 +38,15 @@ from .local_agent_oracle_mesh_executor import (
 #: Opt-in switch. 0 (the default) is the serial loop every deployment runs today.
 CONCURRENCY_ENV = "ORACLE_MESH_CONCURRENCY"
 #: Workers when the switch is on but no count is named.
-DEFAULT_MAX_WORKERS = 3
+DEFAULT_MAX_WORKERS = 16
 #: A typo must not start hundreds of clients against one host.
 MAX_WORKERS_CEILING = 16
-#: A gate ticket whose owner never advances is skipped after this long, so one
-#: dead worker cannot wedge every later command aimed at the same PC.
-GATE_WAIT_SECONDS = 300.0
+#: How often a claim waiting for its PC's turn asks whether its owner stopped it. This is how
+#: soon a stop is noticed, not how long a job may wait: nothing here gives up on a job by time,
+#: so a long command ahead is waited for and only the owner can take a job out of the line.
+GATE_CHECK_SECONDS = 2.0  # tier-limit-keep: 4 서버 호출 간격(대기 시간 상한이 아님)
 #: A claim that waited longer than this for its PC's turn writes one journal line
-#: (#8727): a healthy gate is nearly instant, so a long wait is a leaked ticket.
+#: (#8727): a healthy gate is nearly instant, so a long wait is worth seeing.
 GATE_WAIT_LOG_SECONDS = 10.0
 
 
@@ -64,7 +68,7 @@ def concurrency_config(env: Any = None) -> tuple[bool, int]:
     return True, min(count, MAX_WORKERS_CEILING)
 
 
-def _log_gate_wait(waited: float, skipped: bool, label: str, ticket: int) -> None:
+def _log_gate_wait(waited: float, left: bool, label: str, ticket: int) -> None:
     """One journal line for a claim that waited long for its PC's turn (#8727).
 
     Counts and a dispatch id only: no PC reference, path, command or secret.
@@ -74,8 +78,8 @@ def _log_gate_wait(waited: float, skipped: bool, label: str, ticket: int) -> Non
     try:
         safe = re.sub(r"[^A-Za-z0-9_.:-]", "?", str(label or ""))[:64] or "-"
         print(
-            "oracle-mesh-gate waited_ms=%d skipped=%d ticket=%d dispatch_id=%s"
-            % (int(waited * 1000), 1 if skipped else 0, ticket, safe),
+            "oracle-mesh-gate waited_ms=%d left=%d ticket=%d dispatch_id=%s"
+            % (int(waited * 1000), 1 if left else 0, ticket, safe),
             file=sys.stderr, flush=True,
         )
     except Exception:
@@ -88,21 +92,25 @@ class _GateHandle:
     def __init__(
         self, gate: "_PcGate", ticket: int, label: str = "",
         clock: Optional[Callable[[], float]] = None,
+        stopped: Optional[Callable[[], bool]] = None,
     ) -> None:
         self._gate = gate
         self._ticket = ticket
         self._label = label
         self._clock = clock or time.monotonic
+        self._stopped = stopped
         self._held = False
 
     def acquire(self, blocking: bool = True, timeout: float = -1) -> bool:
         del blocking, timeout
         started = self._clock()
-        skipped = self._gate._await_turn(self._ticket)
-        self._held = True
+        left = self._gate._await_turn(self._ticket, self._stopped)
         waited = self._clock() - started
         if waited > GATE_WAIT_LOG_SECONDS:
-            _log_gate_wait(waited, skipped, self._label, self._ticket)
+            _log_gate_wait(waited, left, self._label, self._ticket)
+        if left:
+            raise GateLeft(self._label)
+        self._held = True
         return True
 
     def release(self) -> None:
@@ -119,43 +127,149 @@ class _GateHandle:
 
 
 class _PcGate:
-    """One command at a time per PC, served in the order claims were stamped."""
+    """One command at a time per PC, served in the order claims were stamped.
 
-    def __init__(self, *, wait_seconds: float = GATE_WAIT_SECONDS) -> None:
+    A ticket is served when the one before it is finished or has left the line. Nothing times a
+    ticket out: a job waits as long as the commands ahead of it run, and leaves only when its
+    owner stops it (or its claim never reached the gate).
+    """
+
+    def __init__(self, *, check_seconds: float = GATE_CHECK_SECONDS) -> None:
         self._cond = threading.Condition()
         self._serving = 0  # per-PC tickets start at zero and are served in order
-        self._wait = wait_seconds
+        self._left: set[int] = set()  # tickets that left the line before their turn
+        self._check = check_seconds
 
     def handle(
         self, ticket: int, label: str = "",
         clock: Optional[Callable[[], float]] = None,
+        stopped: Optional[Callable[[], bool]] = None,
     ) -> _GateHandle:
-        return _GateHandle(self, ticket, label, clock)
+        return _GateHandle(self, ticket, label, clock, stopped)
 
-    def _await_turn(self, ticket: int) -> bool:
-        """Wait for this ticket's turn; True when a dead ticket had to be skipped."""
+    def _await_turn(self, ticket: int, stopped: Optional[Callable[[], bool]] = None) -> bool:
+        """Wait for this ticket's turn; True when the owner took the job out of the line.
 
-        skipped = False
+        The condition is not held while the owner is asked, so the commands ahead can finish
+        and the other waiters can ask for themselves.
+        """
+
+        while True:
+            with self._cond:
+                if ticket <= self._serving:
+                    return False
+                self._cond.wait(timeout=self._check)
+                if ticket <= self._serving:
+                    return False
+            if stopped is not None and stopped():
+                with self._cond:
+                    if ticket <= self._serving:
+                        return False  # its turn came while asking; the stop ends it as it runs
+                    self.forfeit(ticket)
+                return True
+
+    def forfeit(self, ticket: int) -> None:
+        """This ticket will never take its turn: serve the ones behind it when theirs comes."""
+
         with self._cond:
-            while ticket > self._serving:
-                if not self._cond.wait(timeout=self._wait):
-                    # The owner never advanced. Skip its ticket rather than
-                    # wedge every later command for this PC.
-                    if ticket > self._serving:
-                        self._serving = ticket
-                        self._cond.notify_all()
-                        skipped = True
-        return skipped
+            if ticket >= self._serving:
+                self._left.add(ticket)
+                self._skip_left()
+            self._cond.notify_all()
+
+    def _skip_left(self) -> None:
+        while self._serving in self._left:
+            self._left.discard(self._serving)
+            self._serving += 1
 
     def _advance(self, ticket: int) -> None:
         with self._cond:
             if ticket >= self._serving:
                 self._serving = ticket + 1
+                self._skip_left()
             self._cond.notify_all()
 
 
 _gates_guard = threading.Lock()
 _gates: dict[str, _PcGate] = {}
+
+
+class _ConsoleLine:
+    """One PC's MeshCentral ``runcommand`` console: one exchange at a time, in asking order.
+
+    MeshCentral answers a ``runcommand`` that arrives while the console is busy with
+    "already busy" and drops it (#52). Every console exchange of this process - a
+    command, a read-only list/search page or range read, a file read's path check -
+    therefore waits for its turn behind the exchanges that asked before it on the same
+    PC. The turn goes in asking order, so a run of read-only pages cannot keep an earlier
+    command waiting, and a command cannot keep earlier pages waiting. Nothing here is a
+    time limit: a long exchange is waited for, never skipped.
+    """
+
+    def __init__(self) -> None:
+        self._cond = threading.Condition()
+        self._next = 0
+        self._serving = 0
+
+    def enter(self) -> None:
+        with self._cond:
+            ticket = self._next
+            self._next += 1
+            while ticket != self._serving:
+                self._cond.wait()
+
+    def leave(self) -> None:
+        with self._cond:
+            self._serving += 1
+            self._cond.notify_all()
+
+    def busy(self) -> bool:
+        """True while an exchange holds this line or waits for it."""
+        with self._cond:
+            return self._next != self._serving
+
+
+class _ConsoleLock:
+    """A reusable ``with`` handle on one PC's console line."""
+
+    def __init__(self, line: _ConsoleLine) -> None:
+        self._line = line
+
+    def __enter__(self) -> "_ConsoleLock":
+        self._line.enter()
+        return self
+
+    def __exit__(self, *_exc: Any) -> None:
+        self._line.leave()
+
+
+_console_lines: dict[str, _ConsoleLine] = {}
+_detached_turns: dict[str, _ConsoleLine] = {}
+
+
+def console_line(node_ref: str) -> _ConsoleLock:
+    """The process-wide console line of one PC, shared by every worker."""
+
+    with _gates_guard:
+        return _ConsoleLock(_console_lines.setdefault(node_ref, _ConsoleLine()))
+
+
+def console_line_busy(node_ref: str) -> bool:
+    """True while a command or read holds, or waits for, this PC's console line.
+
+    A background read that has no claim of its own asks first and skips a busy PC, so it
+    never queues behind a command that may run for hours.
+    """
+
+    with _gates_guard:
+        line = _console_lines.get(node_ref)
+    return line is not None and line.busy()
+
+
+def detached_console_turn(node_ref: str) -> _ConsoleLock:
+    """Queue launches and observations before they can compete for the worker lock."""
+    with _gates_guard:
+        return _ConsoleLock(_detached_turns.setdefault(node_ref, _ConsoleLine()))
 
 
 def pc_gate(node_ref: str) -> _PcGate:
@@ -195,7 +309,7 @@ def install_thread_hooks(executor: Any) -> None:
     A background claim (``pc_shell`` and friends) is never stamped (#8727):
     ``run_once`` hands it to the background manager and returns before the gate,
     so its ticket would never be served or released and the next ordinary
-    command on that PC would wait out the whole ``GATE_WAIT_SECONDS`` for it.
+    command on that PC would wait behind it for good.
     Background work keeps running outside this gate exactly as before.
     """
 
@@ -203,14 +317,33 @@ def install_thread_hooks(executor: Any) -> None:
 
     def stamped_poll_once():
         dispatch = original_poll()
-        if not getattr(dispatch, "background", False):
+        if (not getattr(dispatch, "background", False)
+                and getattr(dispatch, "kind", None) != "read"
+                and not getattr(dispatch, "read_only", False)):
             _stamp_claim(dispatch)
         return dispatch
 
     executor.poll_once = stamped_poll_once
-    executor._concurrency_gate = lambda dispatch: pc_gate(
-        dispatch.node_ref).handle(
-            _claimed_ticket(dispatch), label=getattr(dispatch, "dispatch_id", ""))
+    def execution_gate(dispatch):
+        ticket = _claimed_ticket(dispatch)
+        if getattr(dispatch, "kind", None) == "read" or getattr(dispatch, "read_only", False):
+            return nullcontext()
+        probe = getattr(executor, "_cancel_probe", None)
+        return pc_gate(dispatch.node_ref).handle(
+            ticket, label=getattr(dispatch, "dispatch_id", ""),
+            stopped=probe(dispatch) if callable(probe) else None)
+
+    def unused_ticket(dispatch):
+        """A claim that ended before the gate took its ticket gives the turn back."""
+        ticket = _claim_tickets.pop(id(dispatch), None)
+        if ticket is not None:
+            pc_gate(dispatch.node_ref).forfeit(ticket)
+
+    executor._concurrency_gate = execution_gate
+    executor._concurrency_unused = unused_ticket
+    # Console exchanges of every kind - the read-only ones the gate above lets pass
+    # included - take the PC's console line (#9124 item 4).
+    executor._console_lock = console_line
 
 
 def _is_channel_refusal(exc: BaseException) -> bool:
@@ -391,7 +524,9 @@ def run_concurrent(
             return built
 
     workers.extend(worker_factory(i) for i in range(1, max_workers))
-    for worker in workers:
+    reserved = max(1, max_workers // 4) if max_workers > 1 else 0
+    for index, worker in enumerate(workers):
+        worker._short_only = index >= max_workers - reserved if reserved else False
         install_thread_hooks(worker)
     threads = [
         threading.Thread(
@@ -413,12 +548,15 @@ def run_service_loop(
     """Dispatch to the serial loop (flag off) or the worker pool (flag on)."""
 
     enabled, max_workers = concurrency_config(environ)
-    if not enabled:
-        return _serial_round(executor, idle)
-    return run_concurrent(
-        executor=executor, executor_kwargs=executor_kwargs,
-        max_workers=max_workers, idle=idle,
-    )
+    # Console exchanges are counted only while the service loop runs: one journal
+    # line a minute, and no change to what either loop does.
+    with console_minute_reporting():
+        if not enabled:
+            return _serial_round(executor, idle)
+        return run_concurrent(
+            executor=executor, executor_kwargs=executor_kwargs,
+            max_workers=max_workers, idle=idle,
+        )
 
 
 __all__ = [
@@ -428,6 +566,8 @@ __all__ = [
     "concurrency_config",
     "install_thread_hooks",
     "loop_failure_line",
+    "console_line",
+    "console_line_busy",
     "pc_gate",
     "run_concurrent",
     "run_service_loop",

@@ -16,6 +16,7 @@ import io
 import json
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -69,6 +70,22 @@ class PcReadMetricsContractTest(unittest.TestCase):
         self.assertLess(cycle.index("comp1"), cycle.index("|| failed=1"))
         self.assertLess(cycle.index("|| failed=1"), cycle.index("comp2"))
         self.assertIn('exit "$failed"', cycle)
+
+    def test_the_cycle_sends_a_pc_nothing_while_the_pc_probe_is_off(self):
+        cycle = PACKAGE / "run_cycle.sh"
+        text = cycle.read_text(encoding="utf-8")
+        # The switch is read before the first measurement is started.
+        self.assertLess(text.index("MESH_QUEUE_PC_PROBE"), text.index("python3"))
+        bash = shutil.which("bash")
+        if bash is None:
+            self.skipTest("bash is not available")
+        env = {key: value for key, value in os.environ.items() if key != "MESH_QUEUE_PC_PROBE"}
+        for value in (None, "", "0", "off"):
+            run_env = dict(env) if value is None else {**env, "MESH_QUEUE_PC_PROBE": value}
+            done = subprocess.run([bash, cycle.name], cwd=PACKAGE, env=run_env,
+                                  capture_output=True, text=True, timeout=30)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertIn("PC_READ_METRICS skipped=pc_probe_off", done.stdout)
 
     def test_install_requires_com1_and_paths_but_treats_com2_token_as_optional(self):
         install = (PACKAGE / "install.sh").read_text(encoding="utf-8")

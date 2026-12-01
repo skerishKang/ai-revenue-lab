@@ -639,27 +639,68 @@ def _link_devices(
     return devices
 
 
-async def _mesh_presence_online(
+def _receipt_instant(value: Any) -> datetime | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        moment = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
+
+
+def _freshness_reference(
+    receipt: Mapping[str, Any], *, requested: datetime, read_at: datetime,
+) -> datetime:
+    """The clock the freshness rule measures this receipt against.
+
+    The request's start is earlier than the read: the queue calls in between take
+    seconds, and a beat that landed in that gap is newer than the start. Measured
+    against the start it reads as a negative age, which the rule refuses. Such a
+    receipt is measured against its own time, but only when it was written before
+    this read. A receipt newer than the read itself stays a refusal.
+    """
+    observed = _receipt_instant(receipt.get("received_at", receipt.get("observed_at")))
+    if observed is not None and requested < observed <= read_at:
+        return observed
+    return requested
+
+
+async def _mesh_presence_probe(
     request: Any, *, device_id: str, now: datetime,
-) -> bool | None:
-    """Read liveness only for an already owner-scoped device identity."""
+) -> tuple[bool | None, Any, str]:
+    """The execution rule's answer, the receipt it read, and how that read went.
+
+    The answer is exactly what the gate has always been given. The receipt and the
+    load state exist only for the diagnostic reason tokens (ok, failed, no_store).
+    """
+    from .mesh_presence_diagnostics import LOAD_FAILED, LOAD_NO_STORE, LOAD_OK
+
     state = getattr(getattr(request, "app", None), "state", None)
     store = getattr(state, "mesh_device_presence_store", None)
     loader = getattr(store, "load", None)
     if not callable(loader):
-        return None
+        return None, None, LOAD_NO_STORE
     try:
         receipt = loader(device_id=device_id)
         if inspect.isawaitable(receipt):
             receipt = await receipt
     except Exception:
-        return None
+        return None, None, LOAD_FAILED
     if not isinstance(receipt, Mapping) or receipt.get("device_id") != device_id:
-        return None
+        return None, receipt, LOAD_OK
     from .claw_local_access_source import mesh_presence_online
 
-    return mesh_presence_online(receipt, device_id=device_id, now=now)
+    reference = _freshness_reference(receipt, requested=now, read_at=datetime.now(timezone.utc))
+    return mesh_presence_online(receipt, device_id=device_id, now=reference), receipt, LOAD_OK
 
+
+async def _mesh_presence_online(
+    request: Any, *, device_id: str, now: datetime,
+) -> bool | None:
+    """Read liveness only for an already owner-scoped device identity."""
+    online, _receipt, _load = await _mesh_presence_probe(request, device_id=device_id, now=now)
+    return online
 
 async def _link_devices_with_presence(
     request: Any, links: list[dict[str, Any]], *, now: datetime,
@@ -806,9 +847,10 @@ async def resolve_pc_work_context(
             (device for device in devices if device.device_id == selected_device_id),
             None,
         )
-        presence_online = await _mesh_presence_online(
+        presence_online, presence_row, presence_load = await _mesh_presence_probe(
             request, device_id=selected_device_id, now=moment,
         )
+        probed_device_id = selected_device_id
         selected_is_offline = (
             (selected_row is None or selected_row.state != "REVOKED")
             and (
@@ -876,6 +918,12 @@ async def resolve_pc_work_context(
                             selected_device_id = replacement
                             selection_auto_switched = True
                             selected_is_offline = False
+            from .mesh_presence_diagnostics import log_gate_offline
+
+            log_gate_offline(
+                device_id=probed_device_id, load=presence_load, row=presence_row,
+                now=moment, online=presence_online, auto_switched=selection_auto_switched,
+            )
             selection_offline = selected_is_offline
 
     pinned_device = execution_device_id if (

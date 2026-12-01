@@ -29,7 +29,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route, Router
 
-from app.pilot.call_ledger import CallLedgerError, LEDGER_ID_PREFIX
+from app.pilot.call_ledger import CallLedgerError, LEDGER_ID_PREFIX, _clean_id
 from app.pilot.call_ledger_store import (
     DEFAULT_PAGE_LIMIT,
     MAX_PAGE_LIMIT,
@@ -38,6 +38,7 @@ from app.pilot.call_ledger_store import (
     store_from_env,
 )
 from app.pilot.service_proof import service_proof_denial
+from padiem_ai_core.tier_limits import limits_for_admin
 
 LIST_PATH = "/v1/admin/model-calls"
 DETAIL_PATH = "/v1/admin/model-calls/{log_id}"
@@ -60,17 +61,19 @@ async def _denial(request: Request) -> JSONResponse | None:
                   status=denial.status_code)
 
 
-def _query(request: Request) -> tuple[dict[str, Any], str | None, str | None, int, str | None]:
+def _query(
+    request: Request, *, paged: bool = False, max_rows: int | None = MAX_PAGE_LIMIT,
+) -> tuple[dict[str, Any], str | None, str | None, int, str | None]:
     """Parse the bounded query surface. An unknown parameter is refused.
 
     Filters are a fixed allowlist rather than passthrough column names, so a
     query string can never name a column this API was not meant to expose.
     """
     params = request.query_params
-    unknown = sorted(
-        key for key in set(params)
-        if key not in (set(FILTERABLE_COLUMNS) | {"since", "until", "limit", "group_by"})
-    )
+    allowed = set(FILTERABLE_COLUMNS) | {"since", "until", "limit", "group_by"}
+    if paged:
+        allowed.add("before")
+    unknown = sorted(set(params) - allowed)
     if unknown:
         raise CallLedgerError("unknown query parameter: " + unknown[0])
     filters: dict[str, Any] = {}
@@ -84,14 +87,35 @@ def _query(request: Request) -> tuple[dict[str, Any], str | None, str | None, in
         limit = int(limit_raw) if limit_raw else DEFAULT_PAGE_LIMIT
     except ValueError as exc:
         raise CallLedgerError("limit must be an integer") from exc
-    if not 1 <= limit <= MAX_PAGE_LIMIT:
-        raise CallLedgerError(f"limit must be between 1 and {MAX_PAGE_LIMIT}")
+    if limit < 1 or (max_rows is not None and limit > max_rows):
+        if max_rows is None:
+            raise CallLedgerError("limit must be a positive integer")
+        raise CallLedgerError(f"limit must be between 1 and {max_rows}")
     since = (params.get("since") or "").strip() or None
     until = (params.get("until") or "").strip() or None
     for name, value in (("since", since), ("until", until)):
         if value is not None and (len(value) > 32 or not _is_timestamp(value)):
             raise CallLedgerError(f"{name} must be an ISO-8601 UTC timestamp")
     return filters, since, until, limit, (params.get("group_by") or "").strip() or None
+
+
+def _decode_cursor(value: str | None) -> tuple[str, str] | None:
+    if value is None:
+        return None
+    stamp, separator, raw_id = value.partition("|")
+    log_id = _clean_id("before", raw_id)
+    if (not separator or (stamp and not _is_timestamp(stamp))
+            or not log_id or not log_id.startswith(LEDGER_ID_PREFIX)):
+        raise CallLedgerError("invalid ledger cursor")
+    return stamp, log_id
+
+
+def _next_cursor(rows: list[dict[str, Any]], limit: int, total: int) -> str | None:
+    if len(rows) < limit or len(rows) >= total:
+        return None
+    last = rows[-1]
+    stamp, log_id = last.get("started_at") or "", last.get("log_id")
+    return f"{stamp}|{log_id}" if log_id else None
 
 
 def _is_timestamp(value: str) -> bool:
@@ -147,8 +171,14 @@ async def list_model_calls(request: Request):
     if store is None:
         return _unavailable()
     try:
-        filters, since, until, limit, _group = _query(request)
-        rows, total = await _list(store, filters, since, until, limit)
+        admin_limits = limits_for_admin(True)
+        filters, since, until, limit, _group = _query(
+            request, paged=True, max_rows=admin_limits.ledger_page_rows,
+        )
+        before = _decode_cursor(request.query_params.get("before"))
+        rows, total = await _list(
+            store, filters, since, until, limit, before, admin_limits.ledger_page_rows,
+        )
     except CallLedgerError as exc:
         return _error("invalid_query", str(exc))
     except Exception:
@@ -158,6 +188,7 @@ async def list_model_calls(request: Request):
             "calls": rows,
             "total": total,
             "limit": limit,
+            "next_cursor": _next_cursor(rows, limit, total),
             "storage_state": _state(store),
             "evidence_note": (
                 "tokens=missing means the provider reported no usage; it is not a zero. "
@@ -168,8 +199,11 @@ async def list_model_calls(request: Request):
     )
 
 
-async def _list(store, filters, since, until, limit):
-    rows = await store.list_calls(filters=filters, since=since, until=until, limit=limit)
+async def _list(store, filters, since, until, limit, before, max_rows):
+    cursor = {"before": before} if before is not None else {}
+    rows = await store.list_calls(
+        filters=filters, since=since, until=until, limit=limit, max_rows=max_rows, **cursor,
+    )
     total = await store.count_calls(filters=filters, since=since, until=until)
     return rows, total
 
@@ -182,11 +216,15 @@ async def aggregate_model_calls(request: Request):
     if store is None:
         return _unavailable()
     try:
-        filters, since, until, limit, group_by = _query(request)
+        admin_limits = limits_for_admin(True)
+        filters, since, until, limit, group_by = _query(
+            request, max_rows=admin_limits.ledger_page_rows,
+        )
         if group_by not in AGGREGATE_DIMENSIONS:
             return _error("invalid_group_by", "group_by 대상이 올바르지 않습니다.")
         rows = await store.aggregate(
-            group_by, filters=filters, since=since, until=until, limit=limit
+            group_by, filters=filters, since=since, until=until, limit=limit,
+            max_rows=admin_limits.ledger_page_rows,
         )
     except CallLedgerError as exc:
         return _error("invalid_query", str(exc))

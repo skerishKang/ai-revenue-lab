@@ -46,14 +46,27 @@
       : "/";
   }
 
-  // 계정 전환은 세션을 폐기하는 변경 요청이라 POST로만 받는다. 링크 클릭을
-  // 같은 주소의 폼 POST로 바꿔 제출한다(브라우저가 이동하며 쿠키를 실어 보낸다).
+  // 계정 전환은 세션을 폐기하는 변경 요청이라 POST로만 받는다. 중앙 같은-출처
+  // 가드는 쿠키가 실린 변경 요청에 정확한 Origin과 JSON 본문을 요구하며 폼
+  // 전송(x-www-form-urlencoded)은 415로 거절한다. 그래서 같은 출처 fetch로
+  // JSON을 보내고, 끝나면 같은 OAuth 요청(next)으로 이동해 로그인 화면을 연다.
   function submitSwitchAccount(url) {
-    const form = document.createElement("form");
-    form.method = "post";
-    form.action = url;
-    document.body.append(form);
-    form.submit();
+    const target = safeLoginUrl(url);
+    let next = "/oauth/authorize";
+    try {
+      const requested = new URL(target, window.location.origin).searchParams.get("next") || "";
+      const fallback = safeLoginUrl(requested);
+      if (fallback !== "/") next = fallback;
+    } catch (_) {}
+    fetch(target, {
+      method: "POST",
+      credentials: "same-origin",
+      cache: "no-store",
+      headers: {"Content-Type": "application/json", Accept: "application/json"},
+      body: "{}",
+    }).catch(() => {}).finally(() => {
+      window.location.assign(next);
+    });
   }
 
   function showLogin(url) {
@@ -94,7 +107,7 @@
     if (switchLink) {
       const target = safeLoginUrl(info.switch_account_url || "");
       switchLink.setAttribute("href", target);
-      // 세션 폐기는 POST 변경 요청: 평시 링크 이동 대신 폼 제출로 보낸다.
+      // 세션 폐기는 POST 변경 요청: 평시 링크 이동 대신 JSON POST로 보낸다.
       // render()는 정보 갱신 때 다시 불릴 수 있으므로 리스너는 한 번만 붙인다.
       if (!switchLink.dataset.switchBound) {
         switchLink.dataset.switchBound = "1";

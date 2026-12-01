@@ -1,5 +1,6 @@
 """Pure validation for identity Worker rollback metadata; no network or values output."""
 import re
+from datetime import datetime, timezone
 
 UUID = re.compile(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
 SHA = re.compile(r'^[0-9a-f]{40}$')
@@ -43,3 +44,31 @@ def validate_post(deployments, target, before_bindings, after_bindings):
         return True
     except (ValueError, TypeError, AttributeError, KeyError):
         raise ValueError(FAIL) from None
+
+
+def current_deployment(deployments):
+    """The live deployment in a `wrangler deployments list` result.
+
+    wrangler lists deployments oldest first, so index 0 is a stale deployment.
+    The live one is the most recently created. Missing or tied timestamps fail
+    closed rather than guess.
+    """
+    if not isinstance(deployments, list) or not deployments:
+        raise ValueError('deployment list unavailable')
+    stamped = []
+    for item in deployments:
+        raw = item.get('created_on') if isinstance(item, dict) else None
+        if not isinstance(raw, str):
+            raise ValueError('deployment created_on missing')
+        try:
+            stamp = datetime.fromisoformat(raw.replace('Z', '+00:00'))
+        except ValueError:
+            raise ValueError('deployment created_on invalid') from None
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=timezone.utc)
+        stamped.append((stamp, item))
+    newest = max(stamp for stamp, _ in stamped)
+    matches = [item for stamp, item in stamped if stamp == newest]
+    if len(matches) != 1:
+        raise ValueError('current deployment is ambiguous')
+    return matches[0]

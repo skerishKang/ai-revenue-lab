@@ -250,12 +250,13 @@ class _FakeResponse:
 
 
 class _FakeWorkerEntrypoint:
-    def __init__(self, env=None):
+    def __init__(self, ctx, env):
+        self.ctx = ctx
         self.env = env
 
 
 class _FakeDurableObject:
-    def __init__(self, ctx=None, env=None):
+    def __init__(self, ctx, env):
         self.ctx = ctx
         self.env = env
 
@@ -316,12 +317,12 @@ def test_identity_fetch_is_absent_without_the_secret_and_gated_with_it():
 
     # No secret: the door is not registered — every path, including the RPC
     # prefix, keeps the plain 404 the Worker has today.
-    default = module.Default(env=env)
+    default = module.Default(None, env=env)
     response = _run(default.fetch(_signed_request(at=int(__import__("time").time()))))
     assert response.status == 404 and response.body == "Not Found"
 
     env.PADIEM_IDENTITY_RPC_INGRESS_SECRET = SECRET
-    default = module.Default(env=env)
+    default = module.Default(None, env=env)
     response = _run(default.fetch(_signed_request(
         method="resolve_or_create_product_link", at=int(__import__("time").time()),
         body=b'{"product_id":"b62","product_user_id":"usr_1","auth_provider":"password","provider_subject":"a@example.com"}',
@@ -349,12 +350,12 @@ def test_google_state_fetch_exposes_the_two_com2_workspace_truth_methods():
     env = _env(GOOGLE_OAUTH_STATE=_Namespace(stub))
 
     # No secret: the door is not registered — every path keeps the plain 404.
-    default = module.Default(env=env)
+    default = module.Default(None, env=env)
     response = _run(default.fetch(_signed_request(method="workspace_connector_state", at=int(__import__("time").time()))))
     assert response.status == 404
 
     env.PADIEM_GOOGLE_STATE_RPC_INGRESS_SECRET = SECRET
-    default = module.Default(env=env)
+    default = module.Default(None, env=env)
     now = int(__import__("time").time())
     # Both methods the composed COM2 truth read issues together are answered.
     for name in ("workspace_connector_state", "workspace_calendar_connector_state"):
@@ -394,7 +395,7 @@ def test_com2_required_identity_methods_require_valid_service_proof():
     stub = _Stub({"ok": True})
     env = _env(CONTROL_PLANE_IDENTITY=_Namespace(stub),
                PADIEM_IDENTITY_RPC_INGRESS_SECRET=SECRET)
-    worker = module.Default(env=env)
+    worker = module.Default(None, env=env)
     methods = {
         "issue_google_connect_ticket", "create_tenant",
         "assign_tenant_membership", "resolve_active_memberships",
@@ -445,7 +446,7 @@ def test_7542_p1a_closed_identity_rpcs_refuse_before_dispatch():
 
         # The private Service Binding entrypoint refuses before forwarding.
         stub = _Stub({"ok": True})
-        default = module.Default(env=_env(CONTROL_PLANE_IDENTITY=_Namespace(stub)))
+        default = module.Default(None, env=_env(CONTROL_PLANE_IDENTITY=_Namespace(stub)))
         answer = _run(getattr(default, name)({"tenant_id": "tenant_synthetic"}))
         assert answer["error"]["code"] == IDENTITY_AUTHORITY_RPC_CLOSED
         assert stub.calls == []

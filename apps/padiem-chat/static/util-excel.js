@@ -23,12 +23,12 @@
       loginRequired: "로그인 후 이용할 수 있습니다.",
       loginUnknown: "로그인 상태를 확인하는 중입니다.",
       login: "로그인",
-      required: "검토할 XLSX 파일을 선택해 주세요.",
-      wrongKind: "XLSX(.xlsx) 파일만 열 수 있습니다.",
+      required: "검토할 엑셀 파일을 선택해 주세요.",
+      wrongKind: "엑셀 파일(.xlsx)만 열 수 있습니다.",
       reviewing: "파일을 읽는 중…",
       submit: "검토 시작",
       result: "검토 결과",
-      emptyResult: "XLSX 파일을 선택하고 검토를 시작하면 시트 목록·앞부분 표·검토 요약이 이 결과 칸에 표시됩니다.",
+      emptyResult: "엑셀 파일을 선택하고 검토를 시작하면 시트 목록·앞부분 표·검토 요약이 이 결과 칸에 표시됩니다.",
       generic: "검토를 마치지 못했습니다. 잠시 후 다시 시도해 주세요.",
       authNeeded: "로그인이 필요합니다.",
       tooLarge: "파일이 너무 큽니다.",
@@ -306,16 +306,34 @@
     fileInput.type = "file";
     fileInput.name = "file";
     fileInput.accept = (fileSpec && fileSpec.accept) || ".xlsx";
+    fileInput.hidden = true;
     fileField.appendChild(fileInput);
+    const filePicker = element("span", "util-input util-excel-file-picker",
+      fieldCopy(fileSpec, "placeholder"));
+    filePicker.setAttribute("role", "button");
+    filePicker.tabIndex = 0;
+    filePicker.addEventListener("click", (event) => {
+      event.preventDefault();
+      fileInput.click();
+    });
+    filePicker.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+      fileInput.click();
+    });
+    fileField.appendChild(filePicker);
     const questionCopy = fieldCopy(fileSpec, "question");
     const questionNote = questionCopy ? element("p", "util-excel-note", questionCopy) : null;
     if (questionNote) fileField.appendChild(questionNote);
     const chosenNote = element("p", "util-excel-note util-excel-file-chosen", "");
-    chosenNote.hidden = true;
     chosenNote.setAttribute("data-util-carried-file", "");
     fileField.appendChild(chosenNote);
     function syncFileFeedback() {
       const picked = readWorkbook();
+      const selected = carriedFile || (fileInput.files && fileInput.files[0]) || null;
+      chosenNote.textContent = selected ? String(selected.name || "") : t("required");
+      chosenNote.hidden = false;
+      submit.disabled = busy || !selected;
       if (questionNote) questionNote.hidden = !picked.error;
       if (fileInput.getAttribute("aria-invalid") === "true") {
         if (picked.error) {
@@ -328,8 +346,17 @@
     }
     fileInput.addEventListener("change", () => {
       carriedFile = null;
-      chosenNote.hidden = true;
-      chosenNote.textContent = "";
+      syncFileFeedback();
+    });
+    filePicker.addEventListener("dragover", (event) => {
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+    });
+    filePicker.addEventListener("drop", (event) => {
+      event.preventDefault();
+      const files = event.dataTransfer && event.dataTransfer.files;
+      if (!files || !files[0]) return;
+      carriedFile = files[0];
       syncFileFeedback();
     });
     form.appendChild(fileField);
@@ -361,6 +388,7 @@
     output.setAttribute("data-empty", "true");
     output.setAttribute("role", "region");
     output.setAttribute("aria-label", t("result"));
+    paintEmptyResult(output);
     resultPane.appendChild(output);
 
     // #7461: conversational intake — same shared seam as the other util tools
@@ -389,8 +417,6 @@
         const list = Array.isArray(incoming.file) ? incoming.file.filter(Boolean) : [];
         const picked = list[0] || null;
         carriedFile = picked;
-        chosenNote.textContent = picked ? String(picked.name || "") : "";
-        chosenNote.hidden = !picked;
         syncFileFeedback();
       }
     }
@@ -433,8 +459,7 @@
             || (carriedFile || (fileInput.files && fileInput.files[0]) || null);
           if (!file) return false;
           carriedFile = file;
-          chosenNote.textContent = String(file.name || "");
-          chosenNote.hidden = false;
+          syncFileFeedback();
           let goalText = String((vals && vals.goal) || "").trim();
           if (note) {
             goalText = goalText
@@ -517,7 +542,7 @@
         return false;
       } finally {
         busy = false;
-        submit.disabled = false;
+        syncFileFeedback();
       }
     }
 
@@ -536,6 +561,7 @@
       if (event && typeof event.preventDefault === "function") event.preventDefault();
       void runReview();
     });
+    syncFileFeedback();
     return wrap;
   }
 

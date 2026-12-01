@@ -629,12 +629,23 @@ def _anchor_link(document: dict) -> str:
     )
 
 
+# Keep the standalone tutorial's base palette and previously unset primary roles.
+TUTORIAL_HTML = (
+    '<html lang="ko" style="--primary-bg: initial; --primary-border: initial; '
+    '--primary-hover-bg: initial; --primary-focus: initial">'
+)
+TUTORIAL_STYLES = (
+    '  <link rel="stylesheet" href="../padiem-tokens.css" />',
+    '  <link rel="stylesheet" href="../styles.css" />',
+)
+
+
 def render_page(document: dict) -> str:
     """One tutorial as a static page beside help.html."""
 
     lines = [
         '<!doctype html>',
-        '<html lang="ko">',
+        TUTORIAL_HTML,
         '<head>',
         '  <meta charset="utf-8" />',
         '  <meta name="viewport" content="width=device-width, initial-scale=1" />',
@@ -642,7 +653,7 @@ def render_page(document: dict) -> str:
         '  <meta name="robots" content="noindex" />',
         f'  <title>{escape(document["title"])} — Padiem Chat 튜토리얼</title>',
         '  <link rel="icon" href="data:," />',
-        '  <link rel="stylesheet" href="../styles.css" />',
+        *TUTORIAL_STYLES,
         '  <link rel="stylesheet" href="../help.css" />',
         '  <link rel="stylesheet" href="./tutorial.css" />',
         '  <!-- tools/tutorial/build_tutorials.py가 docs/qa/scenarios/',
@@ -758,7 +769,7 @@ def render_index(documents: list[dict]) -> str:
         )
     lines = [
         '<!doctype html>',
-        '<html lang="ko">',
+        TUTORIAL_HTML,
         '<head>',
         '  <meta charset="utf-8" />',
         '  <meta name="viewport" content="width=device-width, initial-scale=1" />',
@@ -766,7 +777,7 @@ def render_index(documents: list[dict]) -> str:
         '  <meta name="robots" content="noindex" />',
         '  <title>단계별 튜토리얼 — Padiem Chat</title>',
         '  <link rel="icon" href="data:," />',
-        '  <link rel="stylesheet" href="../styles.css" />',
+        *TUTORIAL_STYLES,
         '  <link rel="stylesheet" href="../help.css" />',
         '  <link rel="stylesheet" href="./tutorial.css" />',
         '  <!-- tools/tutorial/build_tutorials.py가 docs/qa/scenarios에서 만든 목록입니다. -->',

@@ -25,12 +25,13 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from .auth_routes import auth_ready, current_user_id
+from .mesh_device_drive_store import DRIVE_REUSE_SECONDS
 from .same_origin_guard import expected_browser_origin
 from .claw_memory_routes import _resolve_memory_workspace
 from .claw_local_access_source import (
     CanonicalClawLocalAccessTruthSource,
     mesh_presence_facts,
-    mesh_presence_online,
+    mesh_presence_connected,
 )
 from .pc_work_context import (
     PC_SCOPE_OWNER_UNAVAILABLE,
@@ -444,7 +445,7 @@ async def _read_device_directory(
                     receipt = await receipt
             except Exception:
                 pass
-        online = mesh_presence_online(receipt, device_id=mesh_id, now=datetime.now(timezone.utc))
+        online = mesh_presence_connected(receipt, device_id=mesh_id, now=datetime.now(timezone.utc))
         if mesh_row is None and len(safe) < _DEVICE_LIMIT:
             safe.append({
                 "deviceId": mesh_id, "deviceName": None, "platform": None,
@@ -487,7 +488,7 @@ async def _read_device_directory(
                             receipt = await receipt
                     except Exception:
                         receipt = None
-                online = mesh_presence_online(
+                online = mesh_presence_connected(
                     receipt, device_id=node_ref, now=datetime.now(timezone.utc),
                 )
                 safe.append({
@@ -550,6 +551,7 @@ async def _read_device_directory(
             *[_drives(device["deviceId"]) for device in pending],
             return_exceptions=True,
         )
+        await _ask_for_stale_drive_lists(drive_store, pending, snapshots)
         for device, snapshot in zip(pending, snapshots):
             if isinstance(snapshot, BaseException):
                 # An unavailable inventory must not hide a usable computer or
@@ -574,6 +576,40 @@ async def _read_device_directory(
             "selectedState": selected_state,
         } if selected_device_id is not None else {}),
     })
+
+
+async def _ask_for_stale_drive_lists(drive_store: Any, pending: list[dict[str, Any]],
+                                    snapshots: list[Any]) -> None:
+    """Looking at a connected PC's drives is the request for them.
+
+    The store keeps a list for ten minutes and answers False inside that time, so this
+    costs the PC nothing while the list is fresh. A failure here never hides a device.
+    """
+    ask = getattr(drive_store, "request_drive_refresh", None)
+    if not callable(ask):
+        return
+
+    async def _ask(device_id: str) -> None:
+        value = ask(device_id=device_id)
+        if inspect.isawaitable(value):
+            await value
+
+    await asyncio.gather(
+        *[_ask(device["deviceId"]) for device, snapshot in zip(pending, snapshots)
+          if device.get("usable") is True and _drive_snapshot_stale(snapshot)],
+        return_exceptions=True,
+    )
+
+
+def _drive_snapshot_stale(snapshot: Any) -> bool:
+    """True when there is no usable list or it is ten minutes old: time to ask the PC again."""
+    if isinstance(snapshot, BaseException):
+        return True
+    try:
+        stamp = datetime.fromisoformat(snapshot["received_at"].replace("Z", "+00:00"))
+        return not 0 <= (datetime.now(timezone.utc) - stamp).total_seconds() < DRIVE_REUSE_SECONDS
+    except Exception:
+        return True
 
 
 def _drive_snapshot_projection(snapshot: Any, device_id: str) -> dict[str, Any]:

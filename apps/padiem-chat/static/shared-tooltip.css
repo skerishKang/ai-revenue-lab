@@ -23,9 +23,9 @@
   max-width: 260px;
   padding: 5px 9px;
   border-radius: var(--radius-pill);
-  border: 1px solid var(--line-veil-mist);
-  background: rgba(56, 65, 74, .92);
-  color: #fff;
+  border: 1px solid var(--shared-tooltip-border);
+  background: var(--shared-tooltip-bg);
+  color: var(--shared-tooltip-text);
   font-family: var(--font-label, "SUIT Variable", system-ui, sans-serif);
   font-size: 12px;
   font-weight: 500;
@@ -38,9 +38,7 @@
   pointer-events: none;
   opacity: 0;
   transform: translateY(3px);
-  box-shadow:
-    0 6px 18px rgba(17, 25, 33, .22),
-    inset 0 1px 0 rgba(255, 255, 255, .16);
+  box-shadow: var(--shared-tooltip-shadow);
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
   transition: opacity .12s ease, transform .12s ease;
@@ -54,22 +52,6 @@
 .padiem-tooltip[data-padiem-tooltip-state="hidden"] {
   opacity: 0;
   transform: translateY(3px);
-}
-
-/* Light surfaces keep the same chip geometry with a light plate. */
-html[data-theme="light"] .padiem-tooltip,
-html[data-theme="padiem-home"] .padiem-tooltip {
-  border-color: rgba(26, 34, 48, .10);
-  background: rgba(255, 255, 255, .94);
-  color: var(--text-deep-ink);
-  box-shadow:
-    0 6px 18px rgba(26, 34, 48, .12),
-    inset 0 1px 0 rgba(255, 255, 255, .8);
-}
-
-html[data-theme="cinematic"] .padiem-tooltip {
-  border-color: rgba(255, 255, 255, .28);
-  background: rgba(18, 22, 28, .92);
 }
 
 @media (prefers-reduced-motion: reduce) {

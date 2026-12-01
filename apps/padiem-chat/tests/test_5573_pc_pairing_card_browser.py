@@ -49,7 +49,8 @@ def test_only_the_windows_install_sentence_is_offered():
     # One install sentence per locale, and both name Windows and nothing else. The
     # unsigned-download warning names it once more per locale, because the screen it
     # describes is Windows'.
-    assert len(re.findall(r'Windows', source)) == 4
+    assert len(re.findall(r'Windows|윈도우', source)) == 4
+    assert len(re.findall(r'윈도우', source)) == 1
     # The code-typing affordance is gone from the card: nothing on it asks for
     # or shows a code, and the file arrives under one fixed name.
     assert "installHint" not in source
@@ -104,7 +105,7 @@ def test_the_harness_flow_passes_every_check():
     output = result.stdout + result.stderr
     assert result.returncode == 0, output
     assert "PC_PAIRING_CARD=PASS" in output
-    # 38 checks: the 2026-10-29 redesign's contract — one offer (one big connect
+    # 53 checks: the 2026-10-29 redesign's contract — one offer (one big connect
     # button), one run guide naming the three presses, a self-updating wait that
     # turns into 연결됨 ✓ by itself, #7962's 10-minute countdown and expired-code
     # recovery through 다시 받기, a two-PC list whose row menu renames, pauses,
@@ -116,7 +117,7 @@ def test_the_harness_flow_passes_every_check():
     # of the install buttons, and both back after a fresh file is downloaded —
     # plus #8898's row-level 다시 연결 on exactly the offline row, reusing the
     # one connect flow.
-    assert output.count("PC_PAIRING_CARD_CHECK") == 51
+    assert output.count("PC_PAIRING_CARD_CHECK") == 53
     assert "FAIL" not in output
 
 

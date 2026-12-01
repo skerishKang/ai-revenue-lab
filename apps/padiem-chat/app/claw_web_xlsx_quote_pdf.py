@@ -89,7 +89,7 @@ td.amount{text-align:right;font-variant-numeric:tabular-nums}
 <tr class="total"><th>합계금액 (원)</th><td class="amount">"""
             + money(total) + """</td></tr></table>
 <p class="note">Hark 표준 견적 요약 PDF · 승인된 단일 시트의 금액과 수신처를 재검증하여 출력했습니다.<br>
-원본 Excel 서식과 동일한 인쇄본이 필요한 경우 XLSX 파일을 사용하세요.</p>
+원본 엑셀 서식과 동일한 인쇄본이 필요한 경우 엑셀 파일(.xlsx)을 사용하세요.</p>
 </body></html>""")
 
 
