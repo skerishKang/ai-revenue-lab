@@ -55,6 +55,8 @@
  * 정의하지 않았다.
  */
 :root {
+  /* #7811 token-family --cancel sha256=d4e258e22e1f3e3c0c6ff587a7144e6c6250dbdbfa10e7fc9e43a16483baa3a2 */
+  --cancel-stream-hover-bg: rgba(255,92,92,.16);
   /* #7811 token-family --help sha256=7c455db54b60a1b78c533e4ff1c204a383820563fd29d3b189620c0ed7122d9e */
   --help-link-ink: color-mix(in srgb, var(--text) 80%, var(--primary-bg) 20%);
   --help-navy-soft: rgba(53, 89, 119, .08);

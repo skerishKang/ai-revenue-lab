@@ -99,7 +99,11 @@ def test_primary_action_reuses_the_shared_primary_navy_rule() -> None:
     # #7187 R3: the numbers live in padiem-tokens.css.
     assert declaration(base, "background") == "var(--primary-bg)"
     assert declaration(base, "border-color") == "var(--primary-border)"
-    assert declaration(base, "color") == "#fff"
+    # Check the resolved foreground in all five themes, preserving exact white.
+    from _support.primary_action_color import primary_foreground_by_theme
+    from _support.calendar_palette import THEMES
+    measured = primary_foreground_by_theme(declaration(base, "color"))
+    assert measured == {theme: (255, 255, 255) for theme in THEMES}, measured
     html = READ(HTML)
     assert re.search(r'class="settings-action mcp-ai-primary" id="mcpGatewayIssue"', html)
     source = READ(SOURCE)
