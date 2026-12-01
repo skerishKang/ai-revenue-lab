@@ -89,15 +89,49 @@ def test_dialog_is_themed_for_every_product_theme() -> None:
         ".confirm-dialog-actions",
         ".confirm-dialog-cancel",
         ".confirm-dialog-confirm",
-        'html[data-theme="dark"] .confirm-dialog-panel',
-        'html[data-theme="cinematic"] .confirm-dialog-panel',
-        'html[data-theme="padiem-home"] .confirm-dialog-panel',
-        'html[data-theme="padiem-glass"] .confirm-dialog-panel',
+        'html:is([data-theme="dark"], [data-theme="cinematic"])',
+        'html[data-theme="padiem-home"] {',
+        'html[data-theme="padiem-glass"] {',
     ):
         assert selector in css
 
     assert "min-height: 44px" in css
     assert "min-height: 48px" in css
+
+    # The original panel/cancel/copy values are still owned by exact theme
+    # roles, while the consumer selectors no longer override every theme.
+    expected_roles = (
+        "--c3-confirm-panel-bg: #1a1b1f;",
+        "--c3-confirm-panel-edge: rgba(255, 255, 255, .14);",
+        "--c3-confirm-panel-ink: #f4f5f6;",
+        "--c3-confirm-muted-ink: rgba(255, 255, 255, .72);",
+        "--c3-confirm-cancel-bg: #22242a;",
+        "--c3-confirm-cancel-edge: rgba(255, 255, 255, .16);",
+        "--c3-confirm-cancel-ink: #f4f5f6;",
+        "--c3-confirm-panel-bg: #f5f7f9;",
+        "--c3-confirm-panel-ink: #1d2833;",
+        "--c3-confirm-panel-bg: linear-gradient(155deg, rgba(250, 252, 253, .96), rgba(236, 241, 244, .92));",
+        "--c3-confirm-panel-edge: var(--line-veil-haze);",
+        "--c3-confirm-panel-ink: var(--text-panel-ink);",
+        "--c3-confirm-panel-shadow: 0 30px 90px rgba(17, 25, 33, .26), inset 0 1px 0 rgba(255, 255, 255, .86);",
+        "--c3-confirm-panel-blur: blur(30px) saturate(106%);",
+        "--c3-confirm-muted-ink: #46535f;",
+        "--c3-confirm-cancel-bg: rgba(255, 255, 255, .68);",
+        "--c3-confirm-cancel-edge: rgba(73, 86, 98, .18);",
+        "--c3-confirm-cancel-ink: #24313b;",
+    )
+    assert all(role in css for role in expected_roles)
+    for property_use in (
+        "background: var(--c3-confirm-panel-bg, var(--panel));",
+        "color: var(--c3-confirm-panel-ink, var(--text));",
+        "color: var(--c3-confirm-muted-ink, var(--muted));",
+        "background: var(--c3-confirm-cancel-bg, var(--panel));",
+        "color: var(--c3-confirm-cancel-ink, inherit);",
+        "backdrop-filter: var(--c3-confirm-panel-blur);",
+    ):
+        assert property_use in css
+    assert 'html[data-theme="dark"] .confirm-dialog-panel' not in css
+    assert 'html[data-theme="cinematic"] .confirm-dialog-panel' not in css
 
 
 def test_c4_confirm_dialog_keeps_exact_fixed_palette_as_tokens() -> None:
@@ -117,7 +151,7 @@ def test_c4_confirm_dialog_keeps_exact_fixed_palette_as_tokens() -> None:
 
     for declaration in (
         "background: var(--library-dialog-dim);",
-        "box-shadow: var(--confirm-dialog-panel-shadow);",
+        "box-shadow: var(--c3-confirm-panel-shadow, var(--confirm-dialog-panel-shadow));",
         "border: 1px solid var(--confirm-dialog-danger-bg);",
         "background: var(--confirm-dialog-danger-bg);",
         "color: var(--confirm-dialog-danger-text);",

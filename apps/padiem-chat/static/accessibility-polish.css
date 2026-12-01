@@ -33,30 +33,28 @@
 .answer-source-number {
   font-size: 13px;
   line-height: 1.5;
-}html[data-theme="light"] .starter small,
-html[data-theme="light"] .composer-note,
-html[data-theme="light"] .mini-badge {
-  color: #565e69 !important;
-}html[data-theme="padiem-home"] .starter small,
-html[data-theme="padiem-home"] .composer-note,
-html[data-theme="padiem-home"] .mini-badge {
-  color: #4e5968 !important;
-}html[data-theme="dark"] .starter small,
-html[data-theme="dark"] .composer-note,
-html[data-theme="dark"] .mini-badge,
-html[data-theme="cinematic"] .starter small,
-html[data-theme="cinematic"] .composer-note,
-html[data-theme="cinematic"] .mini-badge {
-  color: rgba(255, 255, 255, .72) !important;
-}html[data-theme="padiem-glass"] .starter small,
-html[data-theme="padiem-glass"] .composer-note,
+}/* #7811 C3: copy roles resolve per theme; consumers no longer use theme-qualified
+   important declarations for the three shared short-copy surfaces. */
+:root { --c3-small-copy-ink: #565e69; }
+html[data-theme="padiem-home"] { --c3-small-copy-ink: #4e5968; }
+html:is([data-theme="dark"], [data-theme="cinematic"]) {
+  --c3-small-copy-ink: rgba(255, 255, 255, .72);
+}
+html[data-theme="padiem-glass"] { --c3-small-copy-ink: #394955; }
+html:root .starter small,
+html:root .composer-note,
+html:root:not([data-theme="padiem-glass"]) .mini-badge {
+  color: var(--c3-small-copy-ink);
+}
+html:root .sidebar .mini-badge {
+  color: var(--c3-small-copy-ink) !important;
+}
 html[data-theme="padiem-glass"] .research-summary,
 html[data-theme="padiem-glass"] .reference-note,
 html[data-theme="padiem-glass"] .answer-source-number,
 html[data-theme="padiem-glass"] .answer-source-copy small {
-  color: #394955 !important;
+  color: var(--c3-small-copy-ink) !important;
 }
-
 html[data-theme="padiem-glass"] .sidebar .mini-badge,
 html[data-theme="padiem-glass"] .sidebar .history-empty,
 html[data-theme="padiem-glass"] .sidebar .account-name {
@@ -155,16 +153,18 @@ html[data-theme="padiem-glass"] body .app-shell .sidebar-bottom .home-link [data
 
 .confirm-dialog-panel {
   padding: 22px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--c3-confirm-panel-edge, var(--line));
   border-radius: var(--radius-lg);
-  background: var(--panel);
-  color: var(--text);
-  box-shadow: var(--confirm-dialog-panel-shadow);
+  background: var(--c3-confirm-panel-bg, var(--panel));
+  color: var(--c3-confirm-panel-ink, var(--text));
+  box-shadow: var(--c3-confirm-panel-shadow, var(--confirm-dialog-panel-shadow));
+  backdrop-filter: var(--c3-confirm-panel-blur);
+  -webkit-backdrop-filter: var(--c3-confirm-panel-blur);
 }
 
 .confirm-dialog-kicker {
   margin: 0 0 5px;
-  color: var(--muted);
+  color: var(--c3-confirm-muted-ink, var(--muted));
   font-size: 12px;
   font-weight: 750;
   letter-spacing: .08em;
@@ -180,7 +180,7 @@ html[data-theme="padiem-glass"] body .app-shell .sidebar-bottom .home-link [data
 
 .confirm-dialog-copy {
   margin: 12px 0 0;
-  color: var(--muted);
+  color: var(--c3-confirm-muted-ink, var(--muted));
   font-size: 14px;
   line-height: 1.65;
   white-space: pre-wrap;
@@ -204,9 +204,9 @@ html[data-theme="padiem-glass"] body .app-shell .sidebar-bottom .home-link [data
 }
 
 .confirm-dialog-cancel {
-  border: 1px solid var(--line);
-  background: var(--panel);
-  color: inherit;
+  border: 1px solid var(--c3-confirm-cancel-edge, var(--line));
+  background: var(--c3-confirm-cancel-bg, var(--panel));
+  color: var(--c3-confirm-cancel-ink, inherit);
 }
 
 .confirm-dialog-confirm {
@@ -220,50 +220,31 @@ html[data-theme="padiem-glass"] body .app-shell .sidebar-bottom .home-link [data
   border-color: var(--confirm-dialog-danger-hover-bg);
 }
 
-html[data-theme="dark"] .confirm-dialog-panel,
-html[data-theme="cinematic"] .confirm-dialog-panel {
-  background: #1a1b1f;
-  border-color: rgba(255, 255, 255, .14);
-  color: #f4f5f6;
+/* #7811 C3: one palette assignment per theme; shared dialog selectors
+   paint from roles with the same cascade, no per-theme property override. */
+html:is([data-theme="dark"], [data-theme="cinematic"]) {
+  --c3-confirm-panel-bg: #1a1b1f;
+  --c3-confirm-panel-edge: rgba(255, 255, 255, .14);
+  --c3-confirm-panel-ink: #f4f5f6;
+  --c3-confirm-muted-ink: rgba(255, 255, 255, .72);
+  --c3-confirm-cancel-bg: #22242a;
+  --c3-confirm-cancel-edge: rgba(255, 255, 255, .16);
+  --c3-confirm-cancel-ink: #f4f5f6;
 }
-
-html[data-theme="dark"] .confirm-dialog-copy,
-html[data-theme="dark"] .confirm-dialog-kicker,
-html[data-theme="cinematic"] .confirm-dialog-copy,
-html[data-theme="cinematic"] .confirm-dialog-kicker {
-  color: rgba(255, 255, 255, .72);
+html[data-theme="padiem-home"] {
+  --c3-confirm-panel-bg: #f5f7f9;
+  --c3-confirm-panel-ink: #1d2833;
 }
-
-html[data-theme="dark"] .confirm-dialog-cancel,
-html[data-theme="cinematic"] .confirm-dialog-cancel {
-  background: #22242a;
-  border-color: rgba(255, 255, 255, .16);
-  color: #f4f5f6;
-}
-
-html[data-theme="padiem-home"] .confirm-dialog-panel {
-  background: #f5f7f9;
-  color: #1d2833;
-}
-
-html[data-theme="padiem-glass"] .confirm-dialog-panel {
-  background: linear-gradient(155deg, rgba(250, 252, 253, .96), rgba(236, 241, 244, .92));
-  border-color: var(--line-veil-haze);
-  color: var(--text-panel-ink);
-  box-shadow: 0 30px 90px rgba(17, 25, 33, .26), inset 0 1px 0 rgba(255, 255, 255, .86);
-  backdrop-filter: blur(30px) saturate(106%);
-  -webkit-backdrop-filter: blur(30px) saturate(106%);
-}
-
-html[data-theme="padiem-glass"] .confirm-dialog-copy,
-html[data-theme="padiem-glass"] .confirm-dialog-kicker {
-  color: #46535f;
-}
-
-html[data-theme="padiem-glass"] .confirm-dialog-cancel {
-  background: rgba(255, 255, 255, .68);
-  border-color: rgba(73, 86, 98, .18);
-  color: #24313b;
+html[data-theme="padiem-glass"] {
+  --c3-confirm-panel-bg: linear-gradient(155deg, rgba(250, 252, 253, .96), rgba(236, 241, 244, .92));
+  --c3-confirm-panel-edge: var(--line-veil-haze);
+  --c3-confirm-panel-ink: var(--text-panel-ink);
+  --c3-confirm-panel-shadow: 0 30px 90px rgba(17, 25, 33, .26), inset 0 1px 0 rgba(255, 255, 255, .86);
+  --c3-confirm-panel-blur: blur(30px) saturate(106%);
+  --c3-confirm-muted-ink: #46535f;
+  --c3-confirm-cancel-bg: rgba(255, 255, 255, .68);
+  --c3-confirm-cancel-edge: rgba(73, 86, 98, .18);
+  --c3-confirm-cancel-ink: #24313b;
 }
 
 @media (max-width: 620px) {.composer-note {
