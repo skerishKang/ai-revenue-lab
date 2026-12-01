@@ -635,7 +635,6 @@
     view.section.addEventListener("keydown", (event) => {
       if (event && event.key === "Escape") closeMenus();
     });
-
     function stopPoll() {
       if (poll) clearInterval(poll.id);
       poll = null;
@@ -653,6 +652,7 @@
           stopPoll();
           return;
         }
+        if (!surfaceOpen() || document.visibilityState === "hidden") return;
         handle.rounds += 1;
         await load(true);
         const fresh = lastLinks.find((link) =>

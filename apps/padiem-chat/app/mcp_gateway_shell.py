@@ -64,6 +64,8 @@ PC_SHELL_READ_DEFAULT_BYTES = 32_768
 # Only an optional readback rides the receipt response. Execution is separate.
 PC_SHELL_RECEIPT_RESPONSE_SECONDS = 25
 PC_SHELL_INLINE_READ_SECONDS = 1.0
+PC_SHELL_READ_LONG_POLL_SECONDS = 20.0  # tier-limit-keep: 3 upstream response budget
+PC_SHELL_READ_PROBE_SECONDS = 1.0  # tier-limit-keep: 2 avoid duplicate client checks
 _RETRY_KEY = re.compile(r"[A-Za-z0-9._:-]{1,128}")
 _DISPATCH_ID = re.compile(r"dsp_[0-9a-f]{32}\Z")
 _OUTPUT_HANDLE = re.compile(r"[0-9a-f]{64}\Z")
@@ -1131,12 +1133,39 @@ async def execute_pc_shell(request, *, uid, subject_id, workspace_id, device_id,
     return {**started, "output": "", "next_offset": 0}
 
 
+def _pc_shell_read_needs_wait(result, *, offset):
+    """Only a pending job without new output should wait for an update."""
+    return (result.get("status") in {"queued", "running"}
+            and not result.get("output")
+            and not result.get("bytes_returned")
+            and (result.get("committed_bytes") or 0) <= offset)
+
+
 async def execute_pc_shell_read(request, *, identity, subject_id, arguments):
-    return await _job_snapshot(
-        request, identity=identity, subject_id=subject_id, job_id=arguments["job_id"],
-        offset=arguments.get("offset", 0),
-        length=arguments.get("length", PC_SHELL_READ_DEFAULT_BYTES),
-    )
+    offset = arguments.get("offset", 0)
+    params = dict(identity=identity, subject_id=subject_id,
+                  job_id=arguments["job_id"], offset=offset,
+                  length=arguments.get("length", PC_SHELL_READ_DEFAULT_BYTES))
+    # Budget begins before the first status read, not after a slow DB lookup.
+    deadline = _NOW() + PC_SHELL_READ_LONG_POLL_SECONDS
+    latest = await _job_snapshot(request, **params)
+    if not _pc_shell_read_needs_wait(latest, offset=offset):
+        return latest
+    http_deadline = getattr(getattr(request, "state", None), "mcp_response_deadline", None)
+    if isinstance(http_deadline, (int, float)) and not isinstance(http_deadline, bool):
+        deadline = min(deadline, http_deadline - 1.0)  # tier-limit-keep: 3 reserve transport margin
+    while (remaining := deadline - _NOW()) > 0:
+        await asyncio.sleep(min(PC_SHELL_READ_PROBE_SECONDS, remaining))
+        if (remaining := deadline - _NOW()) <= 0:
+            break
+        try:
+            async with asyncio.timeout(remaining):
+                latest = await _job_snapshot(request, **params)
+        except TimeoutError:
+            break
+        if not _pc_shell_read_needs_wait(latest, offset=offset):
+            return latest
+    return latest
 
 
 _STOP_CONFIRM_HINT = (

@@ -170,7 +170,12 @@ test("a PC answer that lands after minutes is a completed turn, never a failure"
   assert.equal(result.answer, "stored answer");
   assert.equal(calls.length, lateReads + 1);
   assert.ok(calls.every((call) => call.method === "GET"), "read-back is GET only");
-  assert.deepEqual(sleeps, new Array(lateReads).fill(2000), "the existing poll interval");
+  const expectedDelays = [];
+  for (let delay = 2000, n = 0; n < lateReads; n += 1) {
+    expectedDelays.push(delay);
+    delay = Math.min(10000, Math.ceil(delay * 1.5));
+  }
+  assert.deepEqual(sleeps, expectedDelays, "2s start, bounded 10s backoff without giving up");
   assert.equal(pendingStates.length, lateReads);
   assert.ok(pendingStates.every((state) => state.kind === "pending"));
 });

@@ -253,7 +253,9 @@ def _static_tool_definitions(*, shell_user_mode_enabled: bool = False,
         _tool("pc_shell_read", "PC 명령 상태와 출력 읽기",
                   "Claw 작업 상태와 출력을 바이트 범위로 읽습니다. bytes_returned는 이번에 읽은 원본 바이트 수이고 "
                   "committed_bytes는 현재 확인된 전체 바이트 수입니다. 다음 범위는 next_offset을 offset에 넣어 "
-                  "읽습니다. eof가 참이면 확정된 출력을 끝까지 읽었습니다.",
+                  "읽습니다. eof가 참이면 확정된 출력을 끝까지 읽었습니다. "
+                  "새 출력이 생기거나 작업이 끝날 때까지 최대 20초 기다렸다 답합니다. "
+                  "연달아 다시 부를 필요 없이 기다리면 됩니다.",
                   read_properties, required=["job_id"]),
         _tool("pc_shell_stop", "PC 명령 중지",
                   "진행 중인 연결 PC 명령을 중지하도록 요청합니다.",
