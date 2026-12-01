@@ -7,6 +7,7 @@ for the MeshAgent modules and the control socket.
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -26,9 +27,10 @@ from kagent.local_agent_mesh_drive_reporter import (
     DRIVES_PATH, DRIVE_TARGETS_PATH, MeshDriveReporter,
 )
 from kagent.local_agent_mesh_helper_ready import (
-    AGENT_HELPER_READY_JS, HELPER_READY_PATH,
+    AGENT_HELPER_READY_JS, HELPER_READY_PATH, HELPER_STATUS_READ_PATH,
     HELPER_READY_PROTOCOL, HELPER_READY_SWITCH, HelperStatusReadFallback,
-    MeshHelperReadyReporter, _MESH_AGENT_VERSION_READ_PATHS, attach_helper_ready,
+    MeshHelperReadyReporter, _MESH_AGENT_VERSION_READ_PATHS, _UPDATER_EVIDENCE_CACHE_SECONDS,
+    _UPDATER_SOURCE_READ_PATH, _UPDATER_TASK_READ_PATH, _console_states, attach_helper_ready,
     helper_ready_enabled, mesh_agent_version_from_executable,
 )
 from kagent.local_agent_meshcentral_private_reader import (
@@ -200,8 +202,13 @@ function run(options) {
         require: name => {
             modules.push(name);
             if (name === 'fs') return fs;
-            if (name === 'SHA256Stream') return {create: () => ({syncHash: data =>
-                require('node:crypto').createHash('sha256').update(data).digest()})};
+            // The installed Mesh Agent renders a digest as UPPERCASE hex (measured on the
+            // production agent build), so this stand-in does too.
+            if (name === 'SHA256Stream') return {create: () => ({syncHash: data => {
+                const digest = require('node:crypto').createHash('sha256').update(data).digest();
+                return {toString: encoding => encoding === 'hex'
+                    ? digest.toString('hex').toUpperCase() : digest.toString(encoding)};
+            }})};
             if (name === 'user-sessions') {
                 if (options.sessions === 'missing') throw new Error('module unavailable');
                 return {Current: () => options.sessions};
@@ -225,6 +232,63 @@ def run_js(body: str) -> None:
         ["node", "-e", HARNESS + body], input=json.dumps(AGENT_HELPER_READY_JS),
         text=True, encoding="utf-8", capture_output=True, timeout=20)
     assert completed.returncode == 0, completed.stderr
+
+
+def run_js_json(body: str) -> dict:
+    completed = subprocess.run(
+        ["node", "-e", HARNESS + body], input=json.dumps(AGENT_HELPER_READY_JS),
+        text=True, encoding="utf-8", capture_output=True, timeout=20)
+    assert completed.returncode == 0, completed.stderr
+    return json.loads(completed.stdout)
+
+
+def production_reply(source: str = "fixture-source") -> dict:
+    """What the production expression answers with an agent-style digest renderer."""
+    reply = run_js_json(r"""
+const updater = 'C:\\ProgramData\\PadiemHelperUpdater\\update.ps1';
+const task = 'C:\\Windows\\System32\\Tasks\\Padiem\\PadiemUserHelperUpdater';
+const files = installed({[RECORD]: record({device_id: '0123456789ABCDEF0123456789ABCDEF',
+                                           version: '0.3.0-rc2'}),
+                         [updater]: {text: process.env.FIXTURE_SOURCE}, [task]: true});
+const seen = run({files, pipes: SYSTEM_PIPES.concat([HELPER_PIPE]),
+                  sessions: {0: SERVICES, 1: SIGNED_IN},
+                  versions: {commitDate: '2026-02-15T16:43:44-08:00'}});
+process.stdout.write(JSON.stringify(seen.result));
+""".replace("process.env.FIXTURE_SOURCE", json.dumps(source)))
+    keys = (HELPER_READY_KEYS | HELPER_READY_OPTIONAL_KEYS) - {"self_heal_task_present"}
+    return {key: value for key, value in reply.items() if key in keys}
+
+
+@needs_node
+def test_every_digest_the_expression_computes_is_lowercase_hex():
+    helper = production_reply()
+    for field in ("updater_source_sha256", "helper_install_ref_sha256", "helper_sha256"):
+        assert re.fullmatch(r"[0-9a-f]{64}", helper[field]), field
+    assert helper["updater_source_sha256"] == hashlib.sha256(b"fixture-source").hexdigest()
+
+
+@needs_node
+def test_the_reply_the_agent_really_produces_is_kept_by_the_executor():
+    helper = production_reply()
+    states = _console_states([{"device_id": NODE, "helper": helper}], [NODE])
+    assert states == {NODE: validate_helper_ready(helper)}
+    assert states[NODE]["updater_source_sha256"] == hashlib.sha256(b"fixture-source").hexdigest()
+    assert states[NODE]["updater_task_present"] is True
+
+
+@needs_node
+def test_a_console_reply_with_the_updater_digest_makes_no_private_download(capsys):
+    helper = production_reply()
+    port = Mock(read_bytes=Mock(return_value=b""))
+    post = Mock(return_value=(200, {"ok": True}))
+    fallback = HelperStatusReadFallback(post=post, read_port=port)
+    assert fallback.observe([{"device_id": NODE, "helper": helper}], [NODE]) == 1
+    port.read_bytes.assert_not_called()
+    sent = post.call_args.args[1]["helper"]
+    assert sent["updater_source_sha256"] == hashlib.sha256(b"fixture-source").hexdigest()
+    assert sent["updater_task_present"] is True
+    logs = capsys.readouterr().out
+    assert "helper_ready_probe" not in logs and "invalid_observation" not in logs
 
 
 @needs_node
@@ -1410,3 +1474,108 @@ def test_diagnostic_throttle_is_one_line_per_ref_per_hour(capsys):
     logs = capsys.readouterr().out
     assert logs.count("helper_ready_agent_version read=cached") == 1
     assert logs.count("helper_ready_agent_version read=not_target") == 1
+
+
+# ---- the updater files are not downloaded again on every round --------------------
+NODE_TWO = "node//synthetic-pc-two"
+UPDATER_STATUS = {"status": "installed", "sha256": "a" * 64, "version": "0.3.0-rc2"}
+
+
+class UpdaterPort:
+    """The private read port: answers fixed files and counts what it was asked."""
+
+    def __init__(self, status=None, source=b"update-script-v1", task=b"task-document"):
+        self.files = {
+            HELPER_STATUS_READ_PATH: json.dumps(status or UPDATER_STATUS).encode(),
+            _UPDATER_SOURCE_READ_PATH: source, _UPDATER_TASK_READ_PATH: task,
+            _MESH_AGENT_VERSION_READ_PATHS[0]: version_resource_exe(),
+        }
+        self.asked = []
+
+    def read_bytes(self, *, node_ref, file_path, max_bytes, timeout_seconds):
+        self.asked.append((node_ref, file_path))
+        value = self.files[file_path]
+        if isinstance(value, Exception):
+            raise value
+        return value
+
+    def reads(self, path, node=NODE):
+        return sum(1 for ref, asked in self.asked
+                   if asked == path and ref == node.rsplit("/", 1)[-1])
+
+
+def updater_fallback(port=None):
+    port = port or UpdaterPort()
+    post = Mock(return_value=(200, {"ok": True}))
+    return HelperStatusReadFallback(post=post, read_port=port), port, post, Clock()
+
+
+def observe_at(fallback, clock, moment, nodes=(NODE,)):
+    clock.now = moment
+    with patch("kagent.local_agent_mesh_helper_ready.time.monotonic", clock):
+        assert fallback.observe([], list(nodes)) == len(nodes)
+
+
+def test_updater_files_seen_moments_ago_are_not_downloaded_again():
+    fallback, port, post, clock = updater_fallback()
+    for step in range(5):
+        observe_at(fallback, clock, 1000.0 + 17 * step)
+    assert port.reads(_UPDATER_SOURCE_READ_PATH) == 1
+    assert port.reads(_UPDATER_TASK_READ_PATH) == 1
+    assert port.reads(HELPER_STATUS_READ_PATH) == 5
+    first, last = post.call_args_list[0].args[1]["helper"], post.call_args_list[-1].args[1]["helper"]
+    assert first == last
+    assert last["updater_source_sha256"] == hashlib.sha256(b"update-script-v1").hexdigest()
+    assert last["updater_task_present"] is True
+
+
+def test_updater_files_are_read_again_once_the_reuse_window_has_passed():
+    fallback, port, post, clock = updater_fallback()
+    observe_at(fallback, clock, 1000.0)
+    observe_at(fallback, clock, 1000.0 + _UPDATER_EVIDENCE_CACHE_SECONDS - 1)
+    assert port.reads(_UPDATER_SOURCE_READ_PATH) == 1
+    observe_at(fallback, clock, 1000.0 + _UPDATER_EVIDENCE_CACHE_SECONDS)
+    assert port.reads(_UPDATER_SOURCE_READ_PATH) == 2
+    assert port.reads(_UPDATER_TASK_READ_PATH) == 2
+
+
+@pytest.mark.parametrize("change", [
+    {"sha256": "b" * 64}, {"version": "0.3.1"}, {"update_result": "pending"},
+    {"update_target_sha256": "c" * 64},
+])
+def test_an_update_in_the_installed_record_makes_the_updater_files_be_read_again(change):
+    fallback, port, post, clock = updater_fallback()
+    observe_at(fallback, clock, 1000.0)
+    observe_at(fallback, clock, 1017.0)
+    assert port.reads(_UPDATER_SOURCE_READ_PATH) == 1
+    port.files[HELPER_STATUS_READ_PATH] = json.dumps({**UPDATER_STATUS, **change}).encode()
+    port.files[_UPDATER_SOURCE_READ_PATH] = b"update-script-v2"
+    observe_at(fallback, clock, 1034.0)
+    assert port.reads(_UPDATER_SOURCE_READ_PATH) == 2
+    assert port.reads(_UPDATER_TASK_READ_PATH) == 2
+    sent = post.call_args.args[1]["helper"]
+    assert sent["updater_source_sha256"] == hashlib.sha256(b"update-script-v2").hexdigest()
+
+
+def test_a_failed_updater_read_is_never_remembered():
+    port = UpdaterPort()
+    port.files[_UPDATER_SOURCE_READ_PATH] = PermissionError("PRIVATE-FIXTURE-ERROR")
+    fallback, port, post, clock = updater_fallback(port)
+    observe_at(fallback, clock, 1000.0)
+    assert "updater_source_sha256" not in post.call_args.args[1]["helper"]
+    port.files[_UPDATER_SOURCE_READ_PATH] = b"update-script-v1"
+    observe_at(fallback, clock, 1017.0)
+    assert port.reads(_UPDATER_SOURCE_READ_PATH) == 2
+    assert post.call_args.args[1]["helper"]["updater_source_sha256"] == hashlib.sha256(
+        b"update-script-v1").hexdigest()
+    # The task file was proven on the first round and is not asked for again.
+    assert port.reads(_UPDATER_TASK_READ_PATH) == 1
+
+
+def test_updater_reuse_belongs_to_one_pc():
+    fallback, port, post, clock = updater_fallback()
+    for step in range(3):
+        observe_at(fallback, clock, 1000.0 + 17 * step, nodes=(NODE, NODE_TWO))
+    for node in (NODE, NODE_TWO):
+        assert port.reads(_UPDATER_SOURCE_READ_PATH, node) == 1
+        assert port.reads(_UPDATER_TASK_READ_PATH, node) == 1
