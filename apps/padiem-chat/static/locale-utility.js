@@ -205,6 +205,7 @@
       "calendar-appointment-unavailable": "일정을 저장하지 못했습니다. 잠시 후 다시 시도해 주세요.",
       "history-load-failed": "대화 목록을 불러오지 못했어요",
       "history-retry": "다시 시도",
+      "history-load-more": "더 보기",
       "connectors-grid-aria": "Connectors 지원 및 워크스페이스 연결 상태",
       "web-xlsx-pending-full": "엑셀 선택 대기가 너무 많아요. 잠시 뒤 다시 시도하거나 열린 선택 창을 닫아 주세요.",
     },
@@ -409,6 +410,7 @@
       "calendar-appointment-unavailable": "Could not save the appointment. Please try again shortly.",
       "history-load-failed": "Couldn't load the conversation list.",
       "history-retry": "Retry",
+      "history-load-more": "Show more",
       "connectors-grid-aria": "Connectors support and workspace connection status",
       "web-xlsx-pending-full": "Too many Excel selections are waiting. Please try again in a moment, or close an open selection panel.",
     }

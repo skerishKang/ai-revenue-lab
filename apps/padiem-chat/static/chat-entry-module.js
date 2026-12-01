@@ -15,7 +15,10 @@
       if (savedProjectId && !restoredProject) throw new Error(deps.uiT("conversation-project-load-failed"));
       // Paint the list early, but preserve the existing canonical Claw lane
       // classification when the user opens a row before its labels arrive.
-      const labels = deps.clawConversationLabelsRead;
+      // The list no longer reads the Claw labels while it loads, so the first open does.
+      const labels = deps.clawConversationLabelsRead
+        || (typeof deps.ensureClawConversationLabels === "function"
+          ? deps.ensureClawConversationLabels(epoch) : null);
       if (labels && labels.epoch === epoch) await labels.promise;
       if (epoch !== deps.authViewEpoch || !deps.authState.authenticated) return false;
       deps.clearAttachment();

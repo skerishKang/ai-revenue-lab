@@ -23,6 +23,7 @@
   <link rel="stylesheet" href="./padiem-tokens.css" />
   <link rel="stylesheet" href="./attachments.css" />
   <link rel="stylesheet" href="./history.css" />
+  <link rel="stylesheet" href="./history-pages.css" />
   <link rel="stylesheet" href="./projects.css" />
   <link rel="stylesheet" href="./documents.css" />
   <link rel="stylesheet" href="./outputs.css" />
@@ -178,10 +179,10 @@
         <p class="project-list-note" id="projectsListNote" role="status" aria-live="polite" hidden></p>
         <p class="history-empty" id="projectsEmpty" data-locale-key="projects-empty" hidden>아직 프로젝트가 없습니다.</p>
       </section>
-      <section class="recent-section" id="historySection" aria-labelledby="historyTitle" hidden>
+      <section class="recent-section is-collapsed" id="historySection" aria-labelledby="historyTitle" hidden>
         <div class="section-heading-row">
           <h2 id="historyTitle" data-locale-key="history-title">최근 대화</h2>
-          <button class="sidebar-section-toggle" id="historyToggleButton" type="button" aria-controls="historyList historyEmpty" aria-expanded="true" aria-label="최근 대화 접기" title="최근 대화 접기"><span aria-hidden="true"></span></button>
+          <button class="sidebar-section-toggle" id="historyToggleButton" type="button" aria-controls="historyList historyEmpty" aria-expanded="false" aria-label="최근 대화 펼치기" title="최근 대화 펼치기"><span aria-hidden="true"></span></button>
         </div>
         <div id="historyList"></div>
         <p class="history-action-status" id="historyActionStatus" role="status" aria-live="polite" hidden></p>
@@ -1504,6 +1505,7 @@
   <script src="./mobile-header-collapse.js"></script>
   <script src="./meeting-drive-upload.js"></script>
   <script src="./meeting-capture.js"></script>
+  <script src="./sidebar-memory.js"></script>
   <script src="./sidebar-section-collapse.js"></script>
   <script src="./claw-home-choices.js"></script>
   <script src="./claw-connection-chips.js"></script>
