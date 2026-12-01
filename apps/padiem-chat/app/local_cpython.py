@@ -454,6 +454,24 @@ def _compose_local_service_bindings(
     )
 
 
+def _install_context_mark_drain(app, queue_client) -> None:
+    """#261201: the queue marks owners whose connector context is due. This host takes the
+    marks through the same queue client and ensures them with its own authority."""
+    from .pairing_owner_connector_context import run_context_mark_drain
+
+    async def _start_context_mark_drain(app=app, queue=queue_client):
+        app.state.context_mark_task = asyncio.get_running_loop().create_task(
+            run_context_mark_drain(app, queue))
+
+    async def _stop_context_mark_drain(app=app):
+        task = getattr(app.state, "context_mark_task", None)
+        if task is not None:
+            task.cancel()
+
+    lifespan_hooks(app).on_startup.append(_start_context_mark_drain)
+    lifespan_hooks(app).on_shutdown.append(_stop_context_mark_drain)
+
+
 def _install_local_host_state(
     app: Any,
     build_oracle_mesh_return_source_from_env: Any,
@@ -718,6 +736,7 @@ def _install_local_host_state(
     if queue_client is not None:
         # #6617: the queue client is pooled for the life of the host.
         lifespan_hooks(app).on_shutdown.append(queue_client.aclose)
+        _install_context_mark_drain(app, queue_client)
         # The same three replacements worker.py performs when its env selects
         # the queue. Production still defaults to D1; only a deployment that
         # explicitly sets PC_QUEUE_BACKEND=com2 takes this path.
