@@ -27,6 +27,7 @@ class El {
     this.text = "";
     this.hidden = false;
     this.listeners = {};
+    this.style = {};
     this.className = "";
     this.parent = null;
     this.isConnected = true;
@@ -172,6 +173,11 @@ function makeDom(responses, options = {}) {
   vm.runInContext(dependency, sandbox);
   vm.runInContext(shareApproval, sandbox);
   vm.runInContext(script, sandbox);
+  // The directory detail module draws the row's smaller information line;
+  // like the page, the harness loads it after the card itself.
+  const detailSource = fs.readFileSync(
+    path.join(__dirname, "..", "static", "pc-pairing-detail.js"), "utf8");
+  vm.runInContext(detailSource, sandbox);
   // #8898: the reconnect module loads after the card, like index.html does.
   const reconnectSource = fs.readFileSync(
     path.join(__dirname, "..", "static", "pc-pairing-reconnect.js"), "utf8");

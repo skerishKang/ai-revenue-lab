@@ -36,10 +36,4 @@
     min-height: var(--padiem-six-panel-min-height);
     max-height: var(--padiem-six-panel-height);
   }
-  /* #헝거8: the connector directory is content-sized. The first-screen panel's
-   * fixed height left most of the card empty below three PC rows; it still
-   * scrolls only when the inventory exceeds the original cap. */
-  html[data-theme="padiem-glass"] body .app-shell[data-state="connectors"] .connectors-view {
-    height: auto;
-  }
 }

@@ -750,7 +750,7 @@
            element stays in the DOM for contract compatibility but is never
            opened as a popup. Connection logic, endpoints and auth are reused
            unchanged; no permission or login state is reset by the move. -->
-      <section class="standalone-view connectors-view" id="connectorsView" aria-labelledby="connectorsViewTitle" hidden>
+      <section class="standalone-view connectors-view" id="connectorsView" aria-labelledby="connectorsViewTitle" style="height: auto" hidden>
         <header class="standalone-view-header">
           <div>
             <!-- Connector unification: the same header component every other
@@ -1537,6 +1537,7 @@
   <script src="./pc-install-deadline.js"></script>
   <script src="./pc-pairing-share-approval.js"></script>
   <script src="./pc-pairing-card.js"></script>
+  <script src="./pc-pairing-detail.js"></script>
   <!-- #8898: 오프라인 PC 행의 다시 연결 버튼 — 카드가 그린 뒤에 붙인다. -->
   <script src="./pc-pairing-reconnect.js"></script>
   <script src="./pc-command-ready.js"></script>
