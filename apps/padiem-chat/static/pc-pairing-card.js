@@ -653,6 +653,7 @@
           stopPoll();
           return;
         }
+        if (!surfaceOpen() || document.visibilityState === "hidden") return;
         handle.rounds += 1;
         await load(true);
         const fresh = lastLinks.find((link) =>

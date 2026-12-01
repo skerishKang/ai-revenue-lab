@@ -52,13 +52,23 @@
         // waiting; any other failure still ends this wait as before.
         const MAX_NOT_FOUND_ROUNDS = 5;
         let notFoundRounds = 0;
+        let pollDelayMs = 2000;
         // Chat/Claw separation: the pending run belongs to the product that submitted it, so
         // the guard compares that product's own conversation id.
         for (;;) {
           if (signal.aborted || !article.isConnected || deps.authState.authenticated !== true
               || deps.authState.user !== owner
               || deps.conversationState.getConversationId?.(product) !== conversationId) return;
-          await new Promise((resolve) => window.setTimeout(resolve, 2000));
+          await new Promise((resolve) => {
+            if (signal.aborted) { resolve(); return; }
+            const onAbort = () => { window.clearTimeout(timer); resolve(); };
+            const timer = window.setTimeout(() => {
+              signal.removeEventListener("abort", onAbort);
+              resolve();
+            }, pollDelayMs);
+            signal.addEventListener("abort", onAbort, { once: true });
+          });
+          pollDelayMs = Math.min(10000, Math.ceil(pollDelayMs * 1.5));
           if (signal.aborted || !article.isConnected || deps.authState.user !== owner
               || deps.conversationState.getConversationId?.(product) !== conversationId) return;
           const response = await fetch(
