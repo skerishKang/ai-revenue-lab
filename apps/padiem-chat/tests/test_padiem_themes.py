@@ -202,24 +202,29 @@ def test_bright_theme_chat_state_regression():
     assert sheets.rules_with_selector(
         "padiem-themes.css",
         'html[data-theme="light"] .app-shell[data-state="chat"] .composer')
-    # Dark and cinematic are preserved. #7811 C3: the note colour those two
-    # themes paint never came from padiem-themes.css — a themed !important in a
-    # later sheet always outranked it (dark: padiem-dark-contrast.css,
-    # cinematic: accessibility-polish.css). The never-winning copies are gone
-    # and the contract reads the painting rule — its place and its value —
-    # instead of the dead one.
-    painting = {
-        "dark": ("padiem-dark-contrast.css", "#bdcdda !important"),
-        "cinematic": ("accessibility-polish.css", "rgba(255, 255, 255, .72) !important"),
-    }
-    for theme, (owner, colour) in painting.items():
-        owned = [
-            rule for rule in sheets.rules_with_selector(owner, ".composer-note")
-            if f'html[data-theme="{theme}"]' in rule.selector
-            and "color" in sheets.decl_map(rule)
-        ]
-        assert len(owned) == 1, theme
-        assert sheets.decl_map(owned[0])["color"] == colour, theme
+    # Dark keeps its stronger theme-specific note. Cinematic now reads the
+    # historical .72 white ink from a role assigned to both dark/cinematic.
+    dark = [
+        rule for rule in sheets.rules_with_selector("padiem-dark-contrast.css", ".composer-note")
+        if 'html[data-theme="dark"]' in rule.selector and "color" in sheets.decl_map(rule)
+    ]
+    assert len(dark) == 1
+    assert sheets.decl_map(dark[0])["color"] == "#bdcdda !important"
+    notes = [
+        rule for rule in sheets.rules_with_selector("accessibility-polish.css", ".composer-note")
+        if "html:root" in rule.selector and "color" in sheets.decl_map(rule)
+    ]
+    assert len(notes) == 1
+    # First-use light surfaces must beat the global muted-text important rule.
+    assert sheets.decl_map(notes[0])["color"] == "var(--c3-small-copy-ink) !important"
+    palette = [
+        rule for rule in sheets.rules("accessibility-polish.css")
+        if rule.selector.strip() == 'html:is([data-theme="dark"], [data-theme="cinematic"])'
+        and "--c3-small-copy-ink" in sheets.decl_map(rule)
+    ]
+    assert len(palette) == 1
+    assert sheets.decl_map(palette[0])["--c3-small-copy-ink"] == "rgba(255, 255, 255, .72)"
+    for theme in ("dark", "cinematic"):
         assert not sheets.rules_with_selector(
             "padiem-themes.css", f'html[data-theme="{theme}"] .composer-note'), theme
 
