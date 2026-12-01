@@ -449,6 +449,19 @@ function Get-HelperProcesses {
         if ($p.ExecutablePath -eq $script:Exe) { $p }
     }
 }
+function Stop-HelperTree {
+    # #9311: Stop-ScheduledTask ends only the process the task started. The helper is a single-file EXE, so that process is
+    # its bootloader, and the program runs as a child with the same path that keeps the pipe open. Stop every helper process
+    # of this program (the bootloader and its children) and report whether none is left.
+    Stop-ScheduledTask -TaskName $script:HelperTask -TaskPath $script:TaskFolder
+    foreach ($p in @(Get-HelperProcesses)) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
+    $deadline = (Get-UpdateNow).AddSeconds(30)  # tier-limit-keep: 4 프로세스 종료 확인 상한(물리 보호)
+    do {
+        if (@(Get-HelperProcesses).Count -eq 0) { return $true }
+        if ((Get-UpdateNow) -ge $deadline) { return $false }
+        Wait-UpdateTick
+    } while ($true)
+}
 function Test-HelperPipe($status) {
     $sha = [Security.Cryptography.SHA256]::Create()
     try { $hash = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($status.device_id))).Replace('-','').ToLowerInvariant() }
@@ -532,9 +545,11 @@ function Complete-PendingUpdate($journal,$drain,$ready) {
         if (-not (Wait-HelperIdle $drain ((Get-UpdateNow).AddMinutes(2)))) {
             # With the drain asserted a compatible helper cannot start new
             # requests. If it never announced ready, it may be stuck at boot.
-            if (-not $ready.WaitOne(0) -and -not (Test-HelperPipe $journal.next)) {
-                Stop-ScheduledTask -TaskName $script:HelperTask -TaskPath $script:TaskFolder
-                if (-not (Wait-HelperIdle $drain ((Get-UpdateNow).AddSeconds(30)))) { throw 'rollback_waiting' }
+            if (-not $ready.WaitOne(0)) {
+                # #9311: the new helper never announced itself ready, so it is stuck or never started. Stop every helper
+                # process of this program (the task's and the child it starts), then roll back. A helper that is ready and
+                # busy is still left alone.
+                if (-not (Stop-HelperTree)) { throw 'rollback_waiting' }
             } else { throw 'rollback_waiting' }
         }
         Restore-Previous $journal
@@ -795,8 +810,8 @@ function Invoke-HelperUpdate {
             if (-not (Wait-HelperIdle $drain ((Get-UpdateNow).AddMinutes($waitMinutes)))) {
                 $idle = $false
                 if ($Force) {
-                    Stop-ScheduledTask -TaskName $script:HelperTask -TaskPath $script:TaskFolder
-                    $idle = Wait-HelperIdle $drain ((Get-UpdateNow).AddSeconds(30))
+                    # #9311: the forced stop ends the helper's children too (see Stop-HelperTree).
+                    $idle = Stop-HelperTree
                 }
                 if (-not $idle) { Set-Result $status 'deferred'; return }
             }
@@ -956,7 +971,7 @@ def helper_update_script() -> str:
 # its SHA-256 is exactly UPDATER_SHA256 below. A different file, an unreachable host or a bad answer changes
 # nothing on the PC. Release order is fixed: upload the file, verify the served bytes, then deploy the server
 # that carries the new UPDATER_SHA256 (python pc_helper_update.py --emit <path> prints the bytes to upload).
-UPDATER_SHA256 = "bb8085fd536e9b9da6109c3ea2a8c9f01c6ef69cd91ae16bd495a742f798c886"
+UPDATER_SHA256 = "575d10a0c0e5953f0626951f00d4f3b81d549018b8d8319d82e1d017d0332dc8"
 UPDATER_DOWNLOAD_BASE = "https://downloads.padiem.net/pc-helper-updater/"
 _BOOTSTRAP_LIMIT_BYTES = 262144  # tier-limit-keep: 4 start part download size protection
 _BOOTSTRAP_TIMEOUT_MS = 30000  # tier-limit-keep: 4 start part download time protection
