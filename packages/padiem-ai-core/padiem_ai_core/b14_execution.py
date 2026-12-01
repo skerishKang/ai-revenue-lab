@@ -540,6 +540,12 @@ class B14ChatRequest:
             if self.tool_choice is not None:
                 payload["tool_choice"] = self.tool_choice
         routing = self.routing.to_dict()
+        # The product's server-verified row is separate from the routing grade.
+        # The trusted transport signs this exact body; B14 re-verifies it.
+        from .tier_limits import ADMIN_LIMITS, current_model_limits
+        tool_turn = bool(self.tools) or any(message.get("tool_calls") for message in self.messages)
+        if tool_turn and current_model_limits.get() is ADMIN_LIMITS:
+            routing["verified_admin"] = True
         if routing:
             payload["business14"] = routing
         return payload

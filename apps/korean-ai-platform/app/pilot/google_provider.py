@@ -352,7 +352,7 @@ class _GoogleToolStream:
         from .stream_types import StreamEvent, StreamToolCall, _usage_from_payload
         from .tool_channel import (
             InvalidToolDeclaration,
-            MAX_TOOL_CALLS,
+            exceeds_tool_calls,
             MAX_TOOL_SIGNATURE_CHARS,
             validate_tool_calls,
         )
@@ -424,7 +424,7 @@ class _GoogleToolStream:
                         validate_tool_calls([{"id": call_id, "type": "function", "function": {
                             "name": name, "arguments": arguments,
                         }}], 0)
-                        if call_id in self.ids or index >= MAX_TOOL_CALLS:
+                        if call_id in self.ids or exceeds_tool_calls(index + 1):
                             raise _GoogleMalformedShape("duplicate_or_excess_call")
                         self.ids.add(call_id)
                         events.append(StreamEvent(**metadata, tool_call=StreamToolCall(

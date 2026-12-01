@@ -30,7 +30,7 @@ from .stream_types import StreamEvent, StreamToolCall, StreamUsage
 from .tool_channel import (
     InvalidToolDeclaration,
     MAX_TOOL_ARGUMENT_CHARS,
-    MAX_TOOL_CALLS,
+    exceeds_tool_calls,
     require_tool_capability,
     validate_tool_calls,
     validate_tool_choice,
@@ -798,7 +798,7 @@ class _GoResponsesToolStream:
             # A call for a tool nobody declared, or the same call twice, is a
             # provider defect rather than a turn of the conversation.
             raise MalformedUpstreamResponse()
-        if self._index >= MAX_TOOL_CALLS:
+        if exceeds_tool_calls(self._index + 1):
             # Each call is validated on its own, so the per-response bound has
             # to be checked here rather than inherited from one array.
             raise MalformedUpstreamResponse()

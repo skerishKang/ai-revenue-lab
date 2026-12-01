@@ -538,7 +538,7 @@ class _CompatibleToolCollector:
     def consume(self, frame, event):
         from .stream_types import StreamEvent, StreamToolCall
         from .tool_channel import (
-            MAX_TOOL_ARGUMENT_CHARS, MAX_TOOL_CALLS, InvalidToolDeclaration,
+            MAX_TOOL_ARGUMENT_CHARS, exceeds_tool_calls, InvalidToolDeclaration,
             validate_tool_calls,
         )
 
@@ -560,7 +560,8 @@ class _CompatibleToolCollector:
                 if not isinstance(chunk, dict):
                     raise fail("invalid_tool_fragment")
                 index = chunk.get("index")
-                if isinstance(index, bool) or not isinstance(index, int) or not 0 <= index < MAX_TOOL_CALLS:
+                if (isinstance(index, bool) or not isinstance(index, int)
+                        or index < 0 or exceeds_tool_calls(index + 1)):
                     raise fail("invalid_tool_index")
                 part = self.parts.setdefault(index, {"id": None, "name": "", "arguments": "", "signature": None})
                 call_id = chunk.get("id")

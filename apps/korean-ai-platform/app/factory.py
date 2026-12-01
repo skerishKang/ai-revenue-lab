@@ -98,6 +98,8 @@ def create_app() -> Starlette:
     app.state.jinja_env = jinja_env
     from app.pilot.deferred_writes import DeferredWritesMiddleware
     app.add_middleware(DeferredWritesMiddleware)
+    from app.pilot.model_tool_limits import ModelToolLimitsMiddleware
+    app.add_middleware(ModelToolLimitsMiddleware)
 
     if _STATIC_DIR.is_dir():
         app.mount("/static", StaticFiles(directory=str(_STATIC_DIR)), name="static")

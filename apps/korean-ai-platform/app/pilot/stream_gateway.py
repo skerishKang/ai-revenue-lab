@@ -52,6 +52,7 @@ async def _first_token_attempt_scope(timeout_seconds: float, *, final_completed:
         async with asyncio.timeout(timeout_seconds):
             yield
 from app.pilot.deferred_writes import enqueue, skipped
+from app.pilot.model_tool_limits import bind_model_tool_limits
 from app.pilot.catalog import get_catalog_by_id
 from app.pilot.errors import (
     InvalidRequest,
@@ -852,6 +853,7 @@ async def pilot_stream_preview(request: Request, *, parsed_body: Any | None = No
                 probe = await request.json()
             except (ValueError, UnicodeDecodeError):
                 probe = None
+        await bind_model_tool_limits(request, probe)
         if has_credential(probe):
             return await _user_credential_stream_preview(
                 request, request_id, probe, handler_started

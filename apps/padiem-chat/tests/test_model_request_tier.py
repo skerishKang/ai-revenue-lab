@@ -63,3 +63,46 @@ async def test_concurrent_model_requests_keep_their_verified_grade(monkeypatch):
         assert seen["verified", path] is None
         assert seen["member", path] == 3.5
     assert current_model_limits.get() is MEMBER_LIMITS
+
+
+
+async def test_only_server_verified_model_tool_grade_enters_signed_body(monkeypatch):
+    from padiem_ai_core.b14_execution import B14ChatRequest
+    from padiem_ai_core.tier_limits import MEMBER_LIMITS
+
+    monkeypatch.setattr(member_grade_access, "_PC_TOOL_LIMITS_CACHE", {})
+    async def verify(user_id):
+        return user_id == "verified"
+    monkeypatch.setattr(auth_routes, "current_user_id", lambda request: request.cookies.get("fixture"))
+
+    async def endpoint(request):
+        raw = await request.json()
+        await asyncio.sleep(0)
+        count = MEMBER_LIMITS.model_tool_definitions + 1
+        tools = tuple({"type": "function", "function": {
+            "name": f"tool_{i}", "parameters": {"type": "object", "properties": {}},
+        }} for i in range(count if raw.get("large") else 1))
+        try:
+            model = B14ChatRequest(model="fixture/route",
+                messages=({"role": "user", "content": "test"},), tools=tools)
+        except ValueError:
+            return JSONResponse({"limited": True}, status_code=422)
+        return JSONResponse(model.to_payload())
+
+    app = Starlette(routes=[Route("/api/chat", endpoint, methods=["POST"])])
+    app.state.b66_member_admin_store = SimpleNamespace(is_google_admin=verify)
+    app.add_middleware(ModelRequestLimitsMiddleware)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="https://test.invalid") as client:
+        async def submit(uid, large):
+            return await client.post("/api/chat", headers={"Cookie": "fixture=" + uid},
+                                     json={"verified_admin": True, "large": large})
+        async with asyncio.timeout(4):
+            admin, member = await asyncio.gather(submit("verified", True), submit("member", True))
+            small_member = await submit("member", False)
+    assert admin.status_code == 200
+    assert len(admin.json()["tools"]) == MEMBER_LIMITS.model_tool_definitions + 1
+    assert admin.json()["business14"]["verified_admin"] is True
+    assert member.status_code == 422
+    assert small_member.status_code == 200
+    assert "business14" not in small_member.json()
+    assert current_model_limits.get() is MEMBER_LIMITS

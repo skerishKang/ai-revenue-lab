@@ -1,11 +1,9 @@
 """Verified product limits for one model request, including the streaming response."""
-from contextvars import ContextVar
-
 from starlette.requests import Request
 import padiem_ai_core.tier_limits as tier_limits
 
 
-current_model_limits = ContextVar("model_request_limits", default=tier_limits.MEMBER_LIMITS)
+current_model_limits = tier_limits.current_model_limits
 MODEL_PATHS = frozenset({
     "/api/chat", "/api/chat/stream", "/api/orchestration", "/api/orchestration/resume",
     "/api/claw/general", "/api/b66/ai/chat", "/api/b66/ai/conversation",

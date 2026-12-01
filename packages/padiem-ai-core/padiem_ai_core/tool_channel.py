@@ -34,7 +34,11 @@ from .contracts import ErrorClass, RunStatus
 _TOOL_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 _TOOL_CALL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 
-MAX_TOOL_DEFINITIONS: int = 32
+from .tier_limits import (
+    MEMBER_LIMITS, exceeds_tool_definitions, exceeds_tool_calls, exceeds_tool_results,
+)
+
+MAX_TOOL_DEFINITIONS: int = MEMBER_LIMITS.model_tool_definitions
 MAX_TOOL_NAME_CHARS: int = 64
 MAX_TOOL_DESCRIPTION_CHARS: int = 2_000
 MAX_TOOL_ARGUMENT_CHARS: int = 65_536
@@ -43,8 +47,8 @@ MAX_TOOL_RESULT_CHARS: int = 65_536
 # practice). It is carried, never interpreted, and must travel back unchanged
 # on a native follow-up. The bound matches the call it continues.
 MAX_TOOL_SIGNATURE_CHARS: int = 65_536
-MAX_TOOL_CALLS: int = 16
-MAX_TOOL_RESULTS: int = 16
+MAX_TOOL_CALLS: int = MEMBER_LIMITS.model_tool_calls
+MAX_TOOL_RESULTS: int = MEMBER_LIMITS.model_tool_results
 
 _TOOL_CHOICE_KEYWORDS = frozenset({"auto", "none", "required"})
 
@@ -423,7 +427,7 @@ def normalize_tool_definitions(
     items = tuple(raw)
     if not items:
         return ()
-    if len(items) > MAX_TOOL_DEFINITIONS:
+    if exceeds_tool_definitions(len(items)):
         raise ToolChannelError("too many tool definitions declared")
 
     definitions: list[ToolDefinition] = []
@@ -512,7 +516,7 @@ def normalize_tool_results(
     items = tuple(raw)
     if not items:
         return ()
-    if len(items) > MAX_TOOL_RESULTS:
+    if exceeds_tool_results(len(items)):
         raise ToolChannelError("too many tool results")
 
     results: list[ToolResult] = []
@@ -553,7 +557,7 @@ def parse_tool_calls(raw: Any) -> tuple[ToolCall, ...]:
     items = tuple(raw)
     if not items:
         return ()
-    if len(items) > MAX_TOOL_CALLS:
+    if exceeds_tool_calls(len(items)):
         raise ToolChannelError("too many tool calls in one response")
 
     calls: list[ToolCall] = []

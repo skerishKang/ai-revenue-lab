@@ -46,6 +46,7 @@ from app.pilot.call_ledger import (
 )
 from app.pilot.call_ledger_store import record_call
 from app.pilot.deferred_writes import enqueue, skipped
+from app.pilot.model_tool_limits import bind_model_tool_limits
 from app.pilot.tool_channel import (
     model_supports_tools,
     require_tool_capability,
@@ -186,7 +187,7 @@ _ALLOWED_CHAT_FIELDS = frozenset({
 })
 _ALLOWED_B14_FIELDS = frozenset({
     "required_capabilities",
-    "max_retries", "product_tier",
+    "max_retries", "product_tier", "verified_admin",
 })
 # B4/B5 retirement grace (one release): the currently deployed callers (Chat
 # b14_client, Engine PC/Claw drivers and BYOK replay, B66 quote dispatch) still
@@ -734,6 +735,7 @@ async def pilot_router_resolve(
     try:
         x_business14_provider_key = request.headers.get("x-business14-provider-key")
         raw_body = await _read_json_body(request)
+        await bind_model_tool_limits(request, raw_body)
         body = _validate_body(raw_body)
 
         model_id = body["model"]
@@ -1840,6 +1842,7 @@ async def pilot_chat_completions(
     try:
         x_business14_provider_key = request.headers.get("x-business14-provider-key")
         raw_body = await _read_json_body(request)
+        await bind_model_tool_limits(request, raw_body)
 
         # #5824 PR-3a: a body-carried caller credential selects its own lane,
         # whatever the model id looks like. Neither the catalog roster nor the

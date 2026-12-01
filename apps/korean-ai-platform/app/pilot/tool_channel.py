@@ -37,8 +37,12 @@ _TOOL_CALL_ID_CHARS = frozenset(
     "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._:-"
 )
 
-MAX_TOOL_DEFINITIONS = 32
-MAX_TOOL_CALLS = 16
+from padiem_ai_core.tier_limits import (
+    MEMBER_LIMITS, exceeds_tool_definitions, exceeds_tool_calls,
+)
+
+MAX_TOOL_DEFINITIONS = MEMBER_LIMITS.model_tool_definitions
+MAX_TOOL_CALLS = MEMBER_LIMITS.model_tool_calls
 # A call's arguments are the only part of a provider answer a caller may act
 # on. The bound matches the Core execution contract's own limit, so B14 refuses
 # an oversized call at the edge instead of relaying a payload its consumer
@@ -82,7 +86,7 @@ def validate_tools(raw: Any) -> list[dict[str, Any]]:
         raise InvalidToolDeclaration("tools must be an array or null")
     if not raw:
         return []
-    if len(raw) > MAX_TOOL_DEFINITIONS:
+    if exceeds_tool_definitions(len(raw)):
         raise InvalidToolDeclaration("too many tools declared")
 
     validated: list[dict[str, Any]] = []
@@ -230,7 +234,7 @@ def validate_tool_calls(raw: Any, index: int) -> list[dict[str, Any]]:
         raise InvalidToolDeclaration(
             f"messages[{index}].tool_calls must not be empty"
         )
-    if len(raw) > MAX_TOOL_CALLS:
+    if exceeds_tool_calls(len(raw)):
         raise InvalidToolDeclaration(
             f"messages[{index}] carries too many tool calls"
         )

@@ -1,6 +1,7 @@
 """Product limits shared by applications. Pass the server's verified grade decision."""
 from __future__ import annotations
 
+from contextvars import ContextVar
 from dataclasses import dataclass
 
 from . import pc_tool_limits
@@ -97,6 +98,9 @@ class TierLimits:
     ui_sidebar_search_chars: int | None = None
     ui_chat_message_chars: int | None = None
     local_task_result_chars: int | None = None
+    model_tool_definitions: int | None = None
+    model_tool_calls: int | None = None
+    model_tool_results: int | None = None
 
 
 
@@ -161,6 +165,9 @@ MEMBER_LIMITS = TierLimits(
     ui_calendar_memo_chars=2000,  # tier-limit-keep: 5 회원 일정 메모
     ui_sidebar_search_chars=80,  # tier-limit-keep: 5 회원 검색어
     ui_chat_message_chars=8000,  # tier-limit-keep: 5 회원 대화 입력·저장 메시지(#9099, 관리자 행은 None)
+    model_tool_definitions=32,  # tier-limit-keep: 5 member tool definitions
+    model_tool_calls=16,  # tier-limit-keep: 5 member tool calls per response
+    model_tool_results=16,  # tier-limit-keep: 5 member tool results
     local_task_result_chars=1_000,  # tier-limit-keep: 5 회원 로컬 러너 결과 투영 메시지(#9098, 관리자 행은 None)
 
 )
@@ -214,3 +221,30 @@ def for_pc_limits(verified: pc_tool_limits.PcToolLimits) -> TierLimits:
 
 def limits_for_admin(is_admin: bool) -> TierLimits:
     return for_pc_limits(pc_tool_limits.limits_for_admin(is_admin))
+
+
+# Shared with the product's existing verified request middleware and the B14
+# service-proof boundary. The row is never selected from browser input.
+current_model_limits: ContextVar[TierLimits] = ContextVar(
+    "model_request_limits", default=MEMBER_LIMITS,
+)
+
+
+def _current_verified_limits() -> TierLimits:
+    return ADMIN_LIMITS if current_model_limits.get() is ADMIN_LIMITS else MEMBER_LIMITS
+
+
+def _count_exceeds(count: int, maximum: int | None) -> bool:
+    return maximum is not None and count > maximum
+
+
+def exceeds_tool_definitions(count: int) -> bool:
+    return _count_exceeds(count, _current_verified_limits().model_tool_definitions)
+
+
+def exceeds_tool_calls(count: int) -> bool:
+    return _count_exceeds(count, _current_verified_limits().model_tool_calls)
+
+
+def exceeds_tool_results(count: int) -> bool:
+    return _count_exceeds(count, _current_verified_limits().model_tool_results)
