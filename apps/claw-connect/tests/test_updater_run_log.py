@@ -220,9 +220,19 @@ def test_a_hard_linked_previous_log_blocks_rotation_and_the_shared_file_is_untou
     assert (tmp_path / "updater.log").read_text(encoding="utf-8") == "x" * 200 + "\n"
 
 
-def test_the_shipped_script_drops_only_whole_line_comments():
-    """The PC runs the reviewed source minus its comment lines; every code line is shipped unchanged."""
-    reviewed = UPDATER["_UPDATE_SCRIPT"].split("\n")
+def test_the_shipped_script_drops_only_comments_and_wire_whitespace():
+    """The PC runs the reviewed source plus the paired block, minus what PowerShell does not execute.
+
+    Code tokens are unchanged. The wire copy drops whole-line comments, blank
+    lines, indentation and the trailing review note, because the merged source
+    has to fit one 32767-character Mesh command.
+    """
+    reviewed = UPDATER["_compose_paired_updater"]().split("\n")
+    expected = []
+    for line in reviewed:
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        expected.append(re.sub(r"\s+#\s*tier-limit-keep:.*$", "", line).strip())
     shipped = UPDATER["helper_update_script"]().split("\n")
-    assert shipped == [line for line in reviewed if not line.lstrip().startswith("#")]
-    assert len(shipped) < len(reviewed)
+    assert shipped == expected + [""]
+    assert len(shipped) - 1 < len(reviewed)
