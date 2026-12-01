@@ -66,9 +66,11 @@ LOAD = r"""async (conversations) => {
     readClawRuns: async () => ({response: {ok: false}, data: null})
   };
   const previous = window.fetch;
-  window.fetch = (input, init) => String(input) === '/api/conversations'
+  window.fetch = (input, init) => String(input).split('?')[0] === '/api/conversations'
     ? Promise.resolve(new Response(JSON.stringify({conversations}), {status: 200}))
     : previous(input, init);
+  // The list starts folded and is read when opened (2026-12-02): open it first.
+  deps.historySection.classList.remove('is-collapsed');
   try { await window.PadiemChatHistoryModule.create(deps).loadRecentConversations(); }
   finally { window.fetch = previous; }
   d.querySelector('.app-shell').classList.add('sidebar-open');

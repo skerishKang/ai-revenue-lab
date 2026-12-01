@@ -96,6 +96,8 @@ class AccountMenuAndLegalContract(unittest.TestCase):
 
     def page(self, width, height, auth):
         ctx = self.browser.new_context(viewport={"width": width, "height": height}, locale="ko-KR")
+        # The recent list starts folded; this contract measures its rows, so start opened.
+        ctx.add_init_script("try { window.localStorage.setItem('padiem.chat.sidebar.historyExpanded', '1'); } catch (e) {}")
         page = ctx.new_page()
         page.on("pageerror", lambda err: self.fail(f"page error: {err}"))
 
@@ -106,7 +108,7 @@ class AccountMenuAndLegalContract(unittest.TestCase):
             route.fulfill(status=200, content_type="application/json", body=json.dumps(CONVS))
 
         page.route("**/api/auth/status", auth_route)
-        page.route("**/api/conversations", conv_route)
+        page.route("**/api/conversations*", conv_route)
         page.goto(f"http://127.0.0.1:{self.port}", wait_until="domcontentloaded")
         page.wait_for_timeout(900)
         if width == 390:

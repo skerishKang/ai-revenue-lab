@@ -19,6 +19,10 @@ from b62_product_confirm_helpers import (
 )
 
 
+HISTORY_OPEN_INIT = (
+    "try { window.localStorage.setItem('padiem.chat.sidebar.historyExpanded', '1'); } catch (e) {}"
+)  # the recent list starts folded; this check works on its rows, so start opened
+
 BASE_URL = os.environ.get("B62_PROJECT_FILES_QA_BASE_URL", "http://127.0.0.1:8772")
 OUT_DIR = Path(os.environ.get("B62_PROJECT_FILES_QA_OUT_DIR", ".tmp/b62-project-files-browser-qa"))
 OUT_DIR.mkdir(parents=True, exist_ok=True)
@@ -318,6 +322,8 @@ async def _install_api(page: Page, state: FixtureState) -> None:
     await page.route("**/api/auth/status", auth)
     await page.route("**/api/projects", projects_root)
     await page.route("**/api/conversations", conversations)
+    await page.route("**/api/conversations?*", conversations)
+    await page.add_init_script(HISTORY_OPEN_INIT)
     await page.route("**/api/outputs", outputs)
     await page.route("**/api/chat/stream", stream)
     await page.route("**/api/projects/*/files", project_files)

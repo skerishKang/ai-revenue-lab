@@ -575,7 +575,7 @@ const buttonOf = (id, selector) => { const row = rowOf(id); return row ? row.que
   await buttonOf("chat_free", ".history-menu-pin").click();
   out.pin = {
     patch: requests.find((r) => r.method === "PATCH"),
-    reloads: requests.filter((r) => r.method === "GET" && r.url === "/api/conversations").length,
+    reloads: requests.filter((r) => r.method === "GET" && r.url.split("?")[0] === "/api/conversations").length,
     pinnedClass: (rowOf("chat_free") || {}).className,
   };
 

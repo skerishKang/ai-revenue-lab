@@ -54,7 +54,8 @@ def test_the_read_is_asked_twice_before_anything_is_reported():
     body = _load_recent_body()
     assert "renderHistorySkeleton();" in body
     assert "for (let attempt = 0; attempt < 2; attempt += 1) {" in body
-    assert "data = await fetchRecentConversations();" in body
+    # 2026-12-02: the list is read one page at a time, so the read names its list.
+    assert 'data = await fetchRecentConversations("chat");' in body
     # A failure is a failure row, never the signed-out cleanup.
     assert "clearHistoryUI" not in body.split("renderHistorySkeleton();", 1)[1]
 

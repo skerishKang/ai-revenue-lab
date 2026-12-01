@@ -24,7 +24,7 @@ PUBLIC_NAMES = {
     'get_owner_conversation_artifact', 'get_pc_run_scope',
     'get_pc_run_scope_notice', 'get_project', 'get_user',
     'increment_pass' 'word_failures', 'list_conversations',
-    'list_owner_conversation_artifacts', 'list_project_conversations',
+    'list_conversations_page', 'list_owner_conversation_artifacts', 'list_project_conversations',
     'list_projects', 'list_projects_page', 'list_recent_claw_runs',
     'load_claw_approval_handoff', 'local_task_result_char_limit', 'lock_pass' 'word_credential',
     'mark_oracle_mesh_store_failed', 'oldest_pending_oracle_mesh_dispatch',

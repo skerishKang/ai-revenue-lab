@@ -394,6 +394,9 @@ async def main() -> None:
                 ("mobile", 390, 844, True),
             ):
                 page = await browser.new_page()
+                # The recent list starts folded; this check works on its rows, so start opened.
+                await page.add_init_script(
+                    "try { window.localStorage.setItem('padiem.chat.sidebar.historyExpanded', '1'); } catch (e) {}")
                 try:
                     report["views"][name] = await _run_view(page, name=name, width=width, height=height, mobile=mobile)
                 finally:

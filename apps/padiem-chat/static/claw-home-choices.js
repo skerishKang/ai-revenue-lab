@@ -364,6 +364,10 @@
       if (window.matchMedia?.("(max-width: 920px)")?.matches) {
         document.getElementById("mobileMenu")?.click();
       }
+      // The recent list starts folded; the shortcut opens it, which also starts its read.
+      if (history.classList.contains("is-collapsed")) {
+        document.getElementById("historyToggleButton")?.click();
+      }
       history.setAttribute("tabindex", "-1");
       history.scrollIntoView?.({ block: "nearest" });
       history.focus?.({ preventScroll: true });

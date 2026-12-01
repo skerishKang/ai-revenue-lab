@@ -31,7 +31,8 @@ def literal(path, name):
 def function(name, source=None):
     if source is None:
         source = definition_source(name)
-    start = source.index("async function " + name + "(")
+    marker = "async function " + name + "("
+    start = source.index(marker) if marker in source else source.index("function " + name + "(")
     depth = 0
     for index in range(source.index("{", start), len(source)):
         if source[index] == "{":
@@ -107,7 +108,18 @@ def test_history_is_usable_before_optional_run_labels_and_discards_old_auth_repl
     # the same harness runs the moved body, now reading its closure values
     # through the deps getters/setters exactly like the shipped factory does.
     history_module = read(STATIC / "chat-history-module.js")
-    result = run_node(PRELUDE + STRICT + function("loadRecentConversations", history_module) + """
+    # 2026-12-02: the first page's drawing lives in small helpers beside the loader; the
+    # slice carries them and the module-level state they share, so the body still runs
+    # exactly as shipped.
+    helpers = "".join(function(name, history_module) for name in (
+        "isToolRequestTitle", "historyCollapsed", "buildConversationRow", "stopWatchingMore",
+        "drawMoreRow", "insertListRow", "drawConversationPage", "buildToolGroup",
+        "buildLazyToolGroup", "loadMoreConversations", "enrichClawLabels"))
+    result = run_node(PRELUDE + STRICT + """
+const HISTORY_PAGE_SIZE=20,TOOL_REQUEST_PREFIX='tool-request:',CONNECTOR_CONVERSATION_PREFIX='connector-work';
+const historyButtons=new Map();
+const listState={loaded:false,stale:false,cursor:null,loadingMore:false,moreRow:null,observer:null,pinnedLabelDrawn:false,toolGroup:null};
+""" + helpers + function("loadRecentConversations", history_module) + """
 let authViewEpoch=1,historyReadSequence=0,clawConversationLabelsRead=null;
 let authState={authenticated:true,history_ready:true};
 const clawConversationIds=new Set(), labels=deferred();
