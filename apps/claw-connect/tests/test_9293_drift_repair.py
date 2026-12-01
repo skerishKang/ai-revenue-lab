@@ -284,3 +284,52 @@ def test_a_matching_record_without_force_does_not_repair(box):
     assert out["RESULT"] == "ok", out["_raw"]
     assert box.exe() == OFF2 and out["URLS"] == ""
     assert box.status()["update_result"] == "current"
+
+
+_REGISTER_DRIVER = r'''
+param([string]$Source,[string]$TestRoot)
+$ErrorActionPreference = 'Stop'
+. $Source -LibraryOnly
+$script:Root = $TestRoot
+$script:Exe = Join-Path $TestRoot 'helper.exe'
+$script:Status = Join-Path $TestRoot 'status.json'
+$script:ScriptFile = Join-Path $TestRoot 'update.ps1'
+function Assert-Locked { param($path,[switch]$Private) }
+function New-PrivateRoot { }
+function Get-HelperTask { [PSCustomObject]@{State='Ready'} }
+function Get-TaskSid { param($task) 'sid' }
+function Get-ScheduledTask { param($TaskPath,$TaskName,$ErrorAction) $null }
+function Get-UpdateAcl { param($path) 'acl' }
+function Test-UpdateAcl { param($path,$sddl) $true }
+function Get-Acl { param($LiteralPath) $o = New-Object PSObject; $o | Add-Member ScriptMethod SetAccessRuleProtection { param($a,$b) }; $o | Add-Member ScriptMethod SetOwner { param($a) }; $o }
+function Set-Acl { param($LiteralPath,$AclObject) }
+function New-ScheduledTaskAction { param($Execute,$Argument) $script:ActionArgument = $Argument }
+function New-ScheduledTaskTrigger { param([switch]$AtStartup,[switch]$AtLogOn,[switch]$Once,$At,$RepetitionInterval) 'trigger' }
+function New-ScheduledTaskPrincipal { param($UserId,$LogonType,$RunLevel) 'principal' }
+function New-ScheduledTaskSettingsSet { param($MultipleInstances,[switch]$AllowStartIfOnBatteries,[switch]$DontStopIfGoingOnBatteries,$ExecutionTimeLimit) 'settings' }
+function Register-ScheduledTask { param($TaskPath,$TaskName,$Action,$Trigger,$Principal,$Settings,[switch]$Force) $script:Registered = $TaskName }
+function Grant-UpdateTaskRun { param($sid) }
+try { Register-HelperUpdater 'registered script text'; Write-Output 'RESULT=ok' } catch { Write-Output ('RESULT=error:' + $_.Exception.Message) }
+Write-Output ('REGISTERED=' + $script:Registered)
+'''
+
+
+def test_registration_is_not_refused_by_a_recorded_hash_that_is_not_the_installed_file(tmp_path):
+    # #9293 follow-up: the server's refresh registers this script on a PC whose record has drifted. Refusing there
+    # (installed_digest_mismatch) kept the repair from ever reaching that PC.
+    source = tmp_path / "source.ps1"
+    driver = tmp_path / "register.ps1"
+    source.write_text(UPDATER["helper_update_script"](), encoding="utf-8")
+    driver.write_text(_REGISTER_DRIVER, encoding="utf-8")
+    (tmp_path / "helper.exe").write_text(DEV, encoding="utf-8")
+    (tmp_path / "status.json").write_text(json.dumps({
+        "status": "installed", "sha256": sha(OFF2), "device_id": "fixture-device", "version": "0.3.0-rc2"}),
+        encoding="utf-8")
+    done = subprocess.run(
+        [shutil.which("powershell.exe"), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
+         str(driver), "-Source", str(source), "-TestRoot", str(tmp_path)],
+        env={k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"},
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+    assert "RESULT=ok" in done.stdout, done.stdout + done.stderr
+    assert "REGISTERED=PadiemUserHelperUpdater" in done.stdout
+    assert (tmp_path / "update.ps1").read_text(encoding="utf-8") == "registered script text"

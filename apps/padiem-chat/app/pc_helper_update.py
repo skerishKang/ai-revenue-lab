@@ -750,7 +750,9 @@ function Invoke-HelperUpdate {
 function Register-HelperUpdater($text) {
     $existing = Get-ScheduledTask -TaskPath $script:TaskFolder -TaskName $script:UpdateTask -ErrorAction SilentlyContinue
     if ($existing -and $existing.State -eq 'Running') { throw 'updater_running' }
-    [void](Get-HelperTask); [void](Read-UpdateStatus)
+    # A recorded hash that is not the installed file must not stop the registration: the repair itself runs from this
+    # updater, so refusing here would keep a drifted PC from ever receiving it.
+    [void](Get-HelperTask); [void](Read-UpdateStatus -Recover)
     New-PrivateRoot
     if (-not $text) { throw 'missing_fixed_source' }
     if (Test-Path -LiteralPath $script:ScriptFile) { Assert-Locked $script:ScriptFile -Private }
@@ -837,7 +839,7 @@ def helper_update_script() -> str:
 # its SHA-256 is exactly UPDATER_SHA256 below. A different file, an unreachable host or a bad answer changes
 # nothing on the PC. Release order is fixed: upload the file, verify the served bytes, then deploy the server
 # that carries the new UPDATER_SHA256 (python pc_helper_update.py --emit <path> prints the bytes to upload).
-UPDATER_SHA256 = "34574807fb2dde51af959636e622faab63e9c657fd89812ebc8658a235351356"
+UPDATER_SHA256 = "2d4205c20c52d3e786d5de66c24e200434d3935d608f14704de0fb97d6e722ef"
 UPDATER_DOWNLOAD_BASE = "https://downloads.padiem.net/pc-helper-updater/"
 _BOOTSTRAP_LIMIT_BYTES = 262144  # tier-limit-keep: 4 start part download size protection
 _BOOTSTRAP_TIMEOUT_MS = 30000  # tier-limit-keep: 4 start part download time protection
