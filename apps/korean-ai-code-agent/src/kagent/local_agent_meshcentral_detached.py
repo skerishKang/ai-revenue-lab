@@ -211,9 +211,11 @@ def parse_detached_output_page(raw: bytes, expected_offset: int) -> tuple[bytes,
     parts = frame[len(_PART_PREFIX):].split(b":", 2)
     if len(parts) != 3:
         raise ValueError("detached output page malformed")
+    at_text, committed_text, encoded = parts
     try:
-        at, committed = (int(value.decode("ascii")) for value in parts[:2])
-        data = base64.b64decode(parts[2], validate=True)
+        at = int(at_text.decode("ascii"))
+        committed = int(committed_text.decode("ascii"))
+        data = base64.b64decode(encoded, validate=True)
     except (ValueError, UnicodeError, binascii.Error) as exc:
         raise ValueError("detached output page corrupt") from exc
     if at != expected_offset or at < 0 or committed < at + len(data):
