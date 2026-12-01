@@ -338,8 +338,7 @@
   }
   function renderAttachmentChips() {
     if (deps.attachmentButton) {
-      const hasFiles = deps.selectedAttachments.length > 0;
-      if (hasFiles) {
+      if (deps.selectedAttachments.length) {
         deps.attachmentButton.dataset.padiemTooltipMuted = "true";
         window.PadiemSharedTooltip?.hide?.();
       } else {
