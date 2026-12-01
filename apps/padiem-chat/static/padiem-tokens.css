@@ -1144,7 +1144,6 @@
   --history-delete-hover-surface: rgba(255, 255, 255, 0.08);
   --history-delete-hover-ink: #f0c0c0;
   --history-neutral-field-edge: 1px solid rgba(127, 127, 127, 0.3);
-  --ui-polish-neutral-edge: rgba(127, 127, 127, 0.3);
   --history-auth-panel-shadow: 0 24px 80px rgba(0, 0, 0, 0.28);
   --history-auth-secondary-edge: 1px solid rgba(127, 127, 127, 0.28);
   --history-auth-divider-edge: 1px solid rgba(127, 127, 127, 0.2);

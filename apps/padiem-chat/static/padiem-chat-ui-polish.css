@@ -269,7 +269,7 @@ html body #meetingStart:disabled {
 .meeting-records-new input {
   min-height: 44px;
   box-sizing: border-box;
-  border: 1px solid var(--ui-polish-neutral-edge);
+  border: var(--history-neutral-field-edge);
   border-radius: var(--radius-sm);
   padding: 0 12px;
   background: var(--control-wash-faint);
