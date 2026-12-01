@@ -102,7 +102,7 @@ function Move-Atomic($source,$target,$expectedHash) {
                 }
                 break
             } catch {
-                if ($attempt -ge 5) { throw }
+                if ($attempt -ge 5) { Write-UpdateLog 'replace' 'failed' $_.Exception.GetType().Name $_.Exception.HResult; throw }
                 Start-Sleep -Milliseconds 400
             }
         }
@@ -136,17 +136,23 @@ function Test-LockedLeftover($path) {
     } catch { return $false }
 }
 function Write-AtomicJson($path,$value) {
-    $tmp = "$path.new"
-    if (Test-Path -LiteralPath $tmp) {
-        # #8772: a failed earlier write leaves its staging file and blocks every later write. Clear it only when Test-LockedLeftover allows.
-        if (-not (Test-LockedLeftover $tmp)) { throw 'unexpected_staging_file' }
-        Remove-Item -LiteralPath $tmp -Force
+    try {
+        $tmp = "$path.new"
+        if (Test-Path -LiteralPath $tmp) {
+            # #8772: a failed earlier write leaves its staging file and blocks every later write. Clear it only when Test-LockedLeftover allows.
+            if (-not (Test-LockedLeftover $tmp)) { throw 'unexpected_staging_file' }
+            Remove-Item -LiteralPath $tmp -Force
+        }
+        $payload = ($value | ConvertTo-Json -Compress -Depth 8)
+        [IO.File]::WriteAllText($tmp,$payload,[Text.UTF8Encoding]::new($false))
+        if (Test-Path -LiteralPath $path) {
+            Replace-WithoutBackup $tmp $path
+        } else { [IO.File]::Move($tmp,$path) }
+    } catch {
+        # #9280: a failed state write leaves one fixed line: the exception type and its HResult, nothing else.
+        Write-UpdateLog 'state' 'failed' $_.Exception.GetType().Name $_.Exception.HResult
+        throw
     }
-    $payload = ($value | ConvertTo-Json -Compress -Depth 8)
-    [IO.File]::WriteAllText($tmp,$payload,[Text.UTF8Encoding]::new($false))
-    if (Test-Path -LiteralPath $path) {
-        Replace-WithoutBackup $tmp $path
-    } else { [IO.File]::Move($tmp,$path) }
 }
 function Get-LogToken($value,$fallback) {
     $text = [string]$value
@@ -175,12 +181,14 @@ function Invoke-LogRotate {
     [IO.File]::WriteAllBytes($script:LogPath, [byte[]]@())
     return $true
 }
-function Write-UpdateLog($step,$code,$exception) {
+function Write-UpdateLog($step,$code,$exception,$hresult) {
     # Best effort: a log that cannot be written must never change what the updater does.
     # Invoke-UpdateRun checks the locked root before the first call, so the log only lives there.
     try {
         $stamp = (Get-UpdateNow).ToString('yyyy-MM-ddTHH:mm:ss') + 'Z'
         $line = $stamp + ' step=' + (Get-LogToken $step 'unexpected') + ' result=' + (Get-LogToken $code 'unexpected') + ' exception=' + (Get-LogName $exception 'none')
+        # #9280: an optional HResult, written as 8 hex digits; callers pass only the exception type name and this code.
+        if ($hresult -is [int]) { $line += ' hresult=0x{0:X8}' -f $hresult }
         if (-not (Test-LogTarget $script:LogPath)) { return }
         if ((Test-Path -LiteralPath $script:LogPath) -and (Get-Item -LiteralPath $script:LogPath).Length -gt $script:LogMaxBytes) {
             if (-not (Invoke-LogRotate)) { return }

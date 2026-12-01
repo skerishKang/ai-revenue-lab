@@ -10,6 +10,7 @@ SYSTEM 또는 Administrators이며, (3) 일반 사용자에게 쓰기·수정·�
 from __future__ import annotations
 
 import hashlib
+import re
 import shutil
 import subprocess
 import sys
@@ -127,9 +128,9 @@ try {
 
 
 def _lock_functions() -> str:
-    # $script:Trusted부터 Get-LogToken 전까지: Assert-Locked, Move-Atomic, Test-LockedLeftover, Write-AtomicJson을 포함한다.
+    # $script:Trusted부터 Get-UpdateFailureCode 전까지: 잠금 검사, 교체, 잔여 파일 판정, 상태 쓰기, 로그 기록을 포함한다.
     start = _UPDATE_SCRIPT.index("$script:Trusted = ")
-    end = _UPDATE_SCRIPT.index("function Get-LogToken")
+    end = _UPDATE_SCRIPT.index("function Get-UpdateFailureCode")
     return _UPDATE_SCRIPT[start:end]
 
 
@@ -255,3 +256,75 @@ def test_leftover_is_cleared_only_when_all_three_conditions_hold(tmp_path, mode,
         assert _last_line(out) == "refused:unexpected_staging_file"
         assert leftover.read_text(encoding="utf-8") == "stale"
         assert target.read_text(encoding="utf-8") == '{"old":1}'
+
+
+# #9280: 실패한 교체·상태 쓰기는 예외 종류 이름과 HResult만 담은 한 줄을 남긴다.
+_LOG_LINE = re.compile(
+    r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z step=(?P<step>[a-z_]+) result=(?P<result>[a-z_]+)"
+    r" exception=(?P<exc>[A-Za-z_]+) hresult=0x(?P<hr>[0-9A-F]{8})$")
+
+
+def _log_lines(tmp_path):
+    log = tmp_path / "updater.log"
+    return log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+
+
+def test_forced_replace_failure_leaves_one_fixed_log_line(tmp_path):
+    target, source = _files(tmp_path, "old", "new")
+    digest = hashlib.sha256(b"new").hexdigest()
+    # 잠금이 끝나지 않는 교체: 마지막 시도가 실패하면 줄 하나만 남는다(메시지·경로는 남지 않는다).
+    script = _prelude(tmp_path) + f"""
+$script:lock = [IO.File]::Open({_q(target)}, 'Open', 'Read', 'None')
+function Start-Sleep {{ param([int]$Milliseconds) }}
+try {{
+    Move-Atomic -source {_q(source)} -target {_q(target)} -expectedHash '{digest}'
+    'no-throw'
+}} catch {{
+    'threw'
+}} finally {{
+    $script:lock.Dispose()
+}}
+"""
+    out = _run(script)
+    assert out.returncode == 0, out.stderr
+    assert _last_line(out) == "threw"
+    lines = _log_lines(tmp_path)
+    assert len(lines) == 1, lines
+    m = _LOG_LINE.match(lines[0])
+    assert m, lines[0]
+    assert m["step"] == "replace" and m["result"] == "failed"
+    assert m["exc"] == "IOException"
+    assert m["hr"] == "80070020"  # ERROR_SHARING_VIOLATION
+    assert str(tmp_path) not in lines[0] and "update.ps1" not in lines[0]
+
+
+def test_refused_state_write_leaves_one_fixed_log_line(tmp_path):
+    target = tmp_path / "helper-status.json"
+    target.write_text('{"old":1}', encoding="utf-8")
+    leftover = tmp_path / "helper-status.json.new"
+    leftover.write_text("stale", encoding="utf-8")  # 잠기지 않은 잔여 파일: 거절된다
+    script = _prelude(tmp_path) + f"""
+try {{ Write-AtomicJson {_q(target)} @{{ ok = 1 }}; 'written' }} catch {{ 'refused' }}
+"""
+    out = _run(script)
+    assert out.returncode == 0, out.stderr
+    assert _last_line(out) == "refused"
+    lines = _log_lines(tmp_path)
+    assert len(lines) == 1, lines
+    m = _LOG_LINE.match(lines[0])
+    assert m, lines[0]
+    assert m["step"] == "state" and m["result"] == "failed"
+    assert str(tmp_path) not in lines[0] and "helper-status" not in lines[0]
+
+
+def test_successful_replace_writes_no_log_line(tmp_path):
+    target, source = _files(tmp_path, "old", "new")
+    digest = hashlib.sha256(b"new").hexdigest()
+    script = _prelude(tmp_path) + f"""
+Move-Atomic -source {_q(source)} -target {_q(target)} -expectedHash '{digest}'
+'done'
+"""
+    out = _run(script)
+    assert out.returncode == 0, out.stderr
+    assert _last_line(out) == "done"
+    assert _log_lines(tmp_path) == []
