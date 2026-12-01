@@ -89,7 +89,12 @@ class _Scripted:
     def start_channel_watchdog(self):
         return None
 
-    def start_drive_reporting(self, source):
+    def drive_command_source(self):
+        # The default entrypoint asks the executor for its drive source; the loop test
+        # does not read drives, so any object will do.
+        return None
+
+    def start_drive_reporting(self, source, **options):
         # The real executor starts the drive reporter when a queue origin is
         # configured; this loop test only needs the call to be accepted.
         self.drive_source = source

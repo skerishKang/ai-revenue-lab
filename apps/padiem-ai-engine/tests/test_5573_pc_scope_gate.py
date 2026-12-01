@@ -89,6 +89,30 @@ def _sequence(steps, *, allowed=None):
     )
 
 
+@pytest.mark.parametrize("with_read_grant", [True, False])
+def test_chunk_only_plan_preserves_the_backing_read_grant(with_read_grant):
+    chunk = {"path": "sample.md", "start_line": 2, "line_count": 1}
+    step = {"action": "tool", "tool_id": PC_READ_CHUNK_TOOL_ID, "arguments": chunk}
+    complete = {"action": "complete", "answer": "No dispatch"}
+    driver = _sequence([step, complete])
+    grants = {PC_READ_CHUNK_TOOL_ID}
+    if with_read_grant:
+        grants.add(PC_READ_FILE_TOOL_ID)
+    driver.configure_request_scope(
+        SimpleNamespace(granted_auth_scopes=grants, externally_authorized_tools=grants),
+        declared_plan="files_chunk", ceiling_tool_ids={PC_READ_CHUNK_TOOL_ID},
+    )
+    decision = asyncio.run(driver.next_step(_context(), object()))
+    claim = driver.scope_state["claim"]
+    if with_read_grant:
+        assert decision.invocation.arguments == chunk
+        assert decision.invocation.tool_id == PC_READ_CHUNK_TOOL_ID
+        assert claim["admitted"] == "files_chunk" and claim["ops"] == ["read_chunk"]
+    else:
+        assert decision.invocation is None
+        assert claim["admitted"] == "none" and claim["ops"] == []
+
+
 def _list(intent):
     arguments = {"path": "."}
     if intent is not None:

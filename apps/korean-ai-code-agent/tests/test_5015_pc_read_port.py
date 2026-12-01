@@ -259,6 +259,26 @@ def test_popen_monitor_aborts_the_child_when_the_target_exceeds_the_bound(
     assert not any(tmp_path.iterdir())
 
 
+def test_popen_monitor_accepts_no_bound_and_returns_the_whole_file(tmp_path):
+    created: list = []
+
+    def factory(argv, **kwargs):
+        process = _FakeDownloadProcess(
+            argv, staged=b"y" * 6_000_001, **kwargs,
+        )
+        created.append(process)
+        return process
+
+    port = _port(tmp_path, popen_factory=factory)
+    raw = port.read_bytes(
+        node_ref=NODE_REF, file_path=KOREAN_PATH,
+        timeout_seconds=30, max_bytes=None,
+    )
+    assert len(raw) == 6_000_001
+    assert created[0].terminated is not True
+    assert not any(tmp_path.iterdir())
+
+
 def test_popen_monitor_timeout_stops_the_child_and_cleans_the_temp(tmp_path):
     created: list = []
 

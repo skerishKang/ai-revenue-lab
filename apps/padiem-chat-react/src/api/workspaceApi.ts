@@ -46,7 +46,8 @@ export async function fetchLibraryFiles(
   cursor: string | null = null,
   signal?: AbortSignal,
 ): Promise<LibraryPage> {
-  const query = new URLSearchParams({ limit: "50" });
+  // The server owns the per-page member/admin limit; do not override it with a client cap.
+  const query = new URLSearchParams();
   if (cursor) query.set("cursor", cursor);
   const response = await fetch(`/api/project-files?${query.toString()}`, {
     headers: { Accept: "application/json" },

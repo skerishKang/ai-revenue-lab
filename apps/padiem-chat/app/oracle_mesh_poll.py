@@ -1,10 +1,13 @@
 """Oracle Mesh polling, cancellation, busy and lane state."""
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
+
 import hashlib
 import json
 import logging
 import secrets
+from time import monotonic as _monotonic
 from typing import Any
 
 from starlette.requests import Request
@@ -15,6 +18,8 @@ from .oracle_mesh_http import (
     _channel_proof, _channel_source, _error, _invalid_body, _ref, _response, _watch_read_proof,
 )
 from .oracle_mesh_desktop_ops import _desktop_text_ref
+from .oracle_mesh_helper_report import helper_report_fields
+from .mesh_presence_diagnostics import BeatTrace
 from .oracle_mesh_presence import _read_presence, _record_mesh_presence
 
 
@@ -95,33 +100,79 @@ def _oracle_mesh_poll_share_roots(dispatch: dict[str, Any]) -> list[str] | None:
     return list(roots)
 
 
+def _cancel_poll_base(request: Request) -> str:
+    """The public address the per-dispatch cancel read is named at, or "" for none.
+
+    The Chat host names it from its own public base, as before. The PC queue serves
+    this same poll with no Chat settings, and there the cancel read has its own switch
+    (#9124): the queue sets `cancel_poll_base_url`, to the address or to "" when the
+    switch is off, and that value alone decides.
+    """
+    settings = getattr(request.app.state, "settings", None)
+    base = getattr(settings, "cancel_poll_base_url", None)
+    if base is None:
+        base = getattr(settings, "public_base_url", "")
+    return base if isinstance(base, str) else ""
+
+
+def beat_trace(request: Request) -> BeatTrace:
+    """The per-app minute summary of the presence beat (diagnostics only)."""
+    state = request.app.state
+    trace = getattr(state, "oracle_mesh_beat_trace", None)
+    if not isinstance(trace, BeatTrace):
+        trace = BeatTrace()
+        state.oracle_mesh_beat_trace = trace
+    return trace
+
+
+def _refuse(request: Request, status: int, code: str) -> JSONResponse:
+    """A refusal the poll always gave, now also counted in the minute summary."""
+    beat_trace(request).refused(code)
+    return _error(status, code)
+
+
 async def oracle_mesh_read_poll(request: Request) -> JSONResponse:
+    """Executor poll. The answer is the one the poll always gave; this only times it."""
+    started = _monotonic()
+    try:
+        return await _oracle_mesh_read_poll_answer(request)
+    finally:
+        beat_trace(request).poll_done((_monotonic() - started) * 1000)
+
+
+async def _oracle_mesh_read_poll_answer(request: Request) -> JSONResponse:
     """Executor poll: channel-secret proof, one claimed dispatch, one nonce."""
     mesh_source = _channel_source(request)
     if mesh_source is None:
-        return _error(503, "oracle_mesh_unconfigured")
+        return _refuse(request, 503, "oracle_mesh_unconfigured")
     if not _channel_proof(request, mesh_source):
-        return _error(403, "oracle_mesh_channel_rejected")
+        return _refuse(request, 403, "oracle_mesh_channel_rejected")
     history_store = getattr(request.app.state, "history_store", None)
     if not callable(getattr(history_store, "oldest_pending_oracle_mesh_dispatch", None)):
-        return _error(503, "oracle_mesh_unconfigured")
+        return _refuse(request, 503, "oracle_mesh_unconfigured")
     if not callable(getattr(history_store, "claim_oracle_mesh_dispatch", None)):
-        return _error(503, "oracle_mesh_unconfigured")
+        return _refuse(request, 503, "oracle_mesh_unconfigured")
     # #5553: an optional presence beat is recorded before the claim. It can
     # never change the claim, the response or the authorization, and every
     # failure is log-only so an older executor keeps its exact contract.
+    beat_started = _monotonic()
+    beat_state, beat_outcomes = "absent", []
     try:
         presence = await _read_presence(request)
         if presence:
-            await _record_mesh_presence(request, mesh_source, presence)
+            beat_outcomes = await _record_mesh_presence(request, mesh_source, presence)
+            beat_state = "recorded"
     except Exception:
+        beat_state = "error"
         logging.getLogger(__name__).warning("oracle_mesh_presence=ignored")
+    beat_trace(request).beat(beat_state, beat_outcomes, (_monotonic() - beat_started) * 1000)
     # Existing authenticated HTTPS channel, not a second broker. Optional
     # bounded wait is only enabled by the Oracle executor; legacy consumers
     # retain their immediate response. D1 remains the durable source of truth.
     import asyncio
     import time
     wait_header = request.headers.get("x-oracle-mesh-wait", "")
+    short_only = request.headers.get("x-oracle-mesh-short-only", "") == "1"
     # #5479: a long wait held a Worker request open for 20 seconds, re-reading
     # D1 every couple of seconds, so concurrent polls piled onto one event loop.
     # The executor already re-requests as soon as an empty answer comes back, so
@@ -130,9 +181,9 @@ async def oracle_mesh_read_poll(request: Request) -> JSONResponse:
     deadline = time.monotonic() + wait_seconds
     while True:
         try:
-            pending = await history_store.oldest_pending_oracle_mesh_dispatch()
+            pending = await history_store.oldest_pending_oracle_mesh_dispatch(short_only=True) if short_only else await history_store.oldest_pending_oracle_mesh_dispatch()
         except Exception:
-            return _error(503, "oracle_mesh_dispatch_unavailable")
+            return _refuse(request, 503, "oracle_mesh_dispatch_unavailable")
         if pending is not None or time.monotonic() >= deadline:
             break
         await asyncio.sleep(min(2, max(0.01, deadline - time.monotonic())))
@@ -151,12 +202,12 @@ async def oracle_mesh_read_poll(request: Request) -> JSONResponse:
     elif type(raw_user_mode) is int and raw_user_mode in (0, 1):
         user_mode = bool(raw_user_mode)
     else:
-        return _error(503, "oracle_mesh_dispatch_mode_unavailable")
+        return _refuse(request, 503, "oracle_mesh_dispatch_mode_unavailable")
     if user_mode and (pending.get("kind") or "read") != "command":
         # Only a command dispatch can be delegated to the PC's user session;
         # a row that asks for it on any other lane is one this lane cannot run
         # as asked, so it is refused instead of being run as SYSTEM.
-        return _error(503, "oracle_mesh_dispatch_mode_unavailable")
+        return _refuse(request, 503, "oracle_mesh_dispatch_mode_unavailable")
     nonce = secrets.token_hex(16)
     nonce_sha256 = hashlib.sha256(nonce.encode("utf-8")).hexdigest()
     try:
@@ -164,9 +215,21 @@ async def oracle_mesh_read_poll(request: Request) -> JSONResponse:
             dispatch_id=pending["dispatch_id"], nonce_sha256=nonce_sha256,
         )
     except Exception:
-        return _error(503, "oracle_mesh_dispatch_unavailable")
+        return _refuse(request, 503, "oracle_mesh_dispatch_unavailable")
     if claimed is not True:
         return _response({"ok": True, "dispatch": None})
+    # The claim shifts the stored expiry by its original stage-to-expiry span.
+    # Reconstruct the same span for this response without another queue RPC.
+    if "created_at" in pending:
+        try:
+            created = datetime.fromisoformat(pending["created_at"].replace("Z", "+00:00"))
+            original = datetime.fromisoformat(pending["expires_at"].replace("Z", "+00:00"))
+            duration = max(timedelta(seconds=1), original - created)
+            if duration <= timedelta(hours=1):
+                pending["expires_at"] = (datetime.now(timezone.utc) + duration).isoformat(
+                    timespec="milliseconds").replace("+00:00", "Z")
+        except (KeyError, AttributeError, ValueError, TypeError):
+            return _refuse(request, 503, "oracle_mesh_dispatch_unavailable")
     # #6460 step 2: a typed value is taken exactly once, for this claim only.
     # A missing value is not an error here - the executor refuses the op itself.
     desktop_text = None
@@ -179,28 +242,36 @@ async def oracle_mesh_read_poll(request: Request) -> JSONResponse:
                 desktop_text = await taker(ref=text_ref)
             except Exception:
                 desktop_text = None
-    session_input_text = None
-    from .mcp_gateway_session import pc_session_enabled, session_input_ref
-    session_ref = session_input_ref(pending.get("command_text"))
-    if (pc_session_enabled(request) and user_mode and pending.get("kind") == "command"
-            and pending.get("background") is not True and session_ref is not None):
-        taker = getattr(getattr(request.app.state, "desktop_text_store", None), "take_desktop_text", None)
-        if callable(taker):
-            try:
-                session_input_text = await taker(ref=session_ref)
-            except Exception:
-                session_input_text = None
+    from .oracle_mesh_shell_input import shell_input_launch, shell_input_ref
+    command_text = pending.get("command_text")
+    shell_ref = shell_input_ref(command_text)
+    if shell_ref is not None:
+        try:
+            command_text = await shell_input_launch(request, pending, nonce, mesh_source, shell_ref)
+        except (KeyError, OSError, ValueError):
+            return _refuse(request, 503, "pc_shell_input_unavailable")
     granted_root = _oracle_mesh_poll_granted_root(pending)
     share_roots = _oracle_mesh_poll_share_roots(pending)
+    # The one grade table (owner decision 2026-11-29): a proven administrator's
+    # read has no product bound, so the connector is told to read whole. Every
+    # other caller, and any unreadable grade, keeps today's envelope.
+    from .member_grade_access import verified_pc_tool_limits
+    tool_limits = await verified_pc_tool_limits(request, pending.get("user_id"))
+    read_unbounded = (pending.get("kind") or "read") == "read" and tool_limits.reads_unbounded
+    session_input_text = None
+    if user_mode and pending.get("kind") == "command" and pending.get("background") is not True:
+        from .mcp_gateway_session import take_session_input
+
+        session_input_text = await take_session_input(request, pending.get("command_text"),
+                                                      limits=tool_limits)
     # #7215: hand the user-mode client a per-dispatch cancel token and the public URL
     # to poll it at, so a stop reaches the command after it has left the queue. Only
     # when a public base is configured; a missing base keeps the exact older response
     # and the client simply never self-cancels (the backstop still bounds it).
     cancel_fields: dict[str, Any] = {}
     if user_mode:
-        public_base = getattr(
-            getattr(request.app.state, "settings", None), "public_base_url", "") or ""
-        if isinstance(public_base, str) and public_base:
+        public_base = _cancel_poll_base(request)
+        if public_base:
             cancel_fields = {
                 "cancel_poll_url": public_base.rstrip("/") + ORACLE_MESH_READ_CANCEL_POLL_PATH,
                 "cancel_token": mesh_source.cancel_check_token(pending["dispatch_id"]),
@@ -226,16 +297,22 @@ async def oracle_mesh_read_poll(request: Request) -> JSONResponse:
             "evidence_ref": pending["evidence_ref"],
             "request_fingerprint": pending["request_fingerprint"],
             "kind": pending.get("kind") or "read",
-            "command_text": pending.get("command_text"),
+            **({"read_only": True} if pending.get("kind") == "command" and pending.get("read_only") in (1, True) else {}),
+            "command_text": command_text,
             **({"desktop_text": desktop_text} if desktop_text is not None else {}),
             **({"session_input_text": session_input_text} if session_input_text is not None else {}),
-            "max_bytes": _oracle_mesh_poll_max_bytes(pending),
+            "max_bytes": None if read_unbounded else _oracle_mesh_poll_max_bytes(pending),
+            **({"read_unbounded": True} if read_unbounded else {}),
             **({"granted_root": granted_root} if granted_root else {}),
             **({"share_roots": share_roots} if share_roots else {}),
             **({"background": True, "owner_ref": pending["user_id"]}
                if pending.get("background") is True else {}),
+            **({"shell_detached": pending["shell_detached"]}
+               if type(pending.get("shell_detached")) is bool else {}),
             "user_mode": user_mode,
             **cancel_fields,
+            # #9124: the key this one job's helper reports with, only when asked for.
+            **helper_report_fields(request, mesh_source, pending, user_mode),
         },
     })
 

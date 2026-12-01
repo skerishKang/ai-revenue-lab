@@ -103,7 +103,7 @@ async function refresh({force=false}={}){
     // command enqueue/poll/admission; an offline heartbeat cannot fake it.
     set("pc","off");
     chip("pc").dataset.pcPaused="true";
-    pcTruth("paused",vocabStatus("disconnected","\uC5F0\uACB0 \uAEBC\uC9D0"),"Connection off");
+    pcTruth("paused",vocabStatus("paused","일시 중지"),"Paused");
    }else if(!d.devices.length){
     set("pc","off");
     pcTruth("unregistered",vocabStatus("disconnected","C5F0-ACB0-D558-C138-C694"),vocabStatus("disconnected","Connect your computer"));
@@ -126,7 +126,7 @@ async function refresh({force=false}={}){
      }else if(records.every(x=>x?.state==="ACTION_REQUIRED")){
       pcTruth("executable","실행 대상 준비 · 온라인 상태 미확인","Execution target ready · online status unverified");
      }else{
-      pcTruth("offline","\uC5F0\uACB0 \uD655\uC778 \uD544\uC694","Connection needs checking");
+      pcTruth("offline",records.every(x=>x?.state==="OFFLINE")?vocabStatus("offline","현재 연결 끊김"):vocabStatus("checking","확인 중…"),"Connection needs checking");
      }
     }
    }
@@ -145,6 +145,7 @@ async function refresh({force=false}={}){
   if(github?.ok===true&&["on","off"].includes(github.state)){
    set("github",github.state);
    const gh=chip("github");if(gh)gh.dataset.connectionLinked=github.linked===true?"true":"false";
+   if(github.state==="off"&&github.linked===true&&cardStatus.github)cardStatus.github.textContent=vocabStatus("paused",message("일시 중지","Paused"));
   }
  }
  };

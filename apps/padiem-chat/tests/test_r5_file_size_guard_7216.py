@@ -31,13 +31,16 @@ EXCEPTIONS = {
     "locale.js": 1217,                 # 1117 + 100
     "message-lifecycle.js": 1325,      # 1225 + 100
     "product-capabilities.js": 2318,   # 2218 + 100
+    "pc-pairing-card.js": 1007,       # #9057 대표 승인: 화면 수리 우선, 추후 #7216 리팩터링
     "util-pdfmd.js": 1399,             # 1299 + 100
 }
 
 # 백엔드/실행기 거대 파일 개별 상한(작성 시점 줄 수 + 100).
 PYTHON_CAPS = {
-    "apps/korean-ai-code-agent/src/kagent/local_agent_oracle_mesh_executor.py": 3533,  # 3433 + 100
-    "apps/korean-ai-code-agent/src/kagent/local_agent_meshcentral_command_port.py": 2110,  # 2010 + 100
+    # local_agent_oracle_mesh_executor.py / 3642 -> 3645 / PR #9115 / refactor: PowerShell pipe client builder.
+    "apps/korean-ai-code-agent/src/kagent/local_agent_oracle_mesh_executor.py": 3645,
+    # local_agent_meshcentral_command_port.py / 2110 -> 2111 / PR #9115 / refactor: transcript parsing.
+    "apps/korean-ai-code-agent/src/kagent/local_agent_meshcentral_command_port.py": 2111,
     "apps/padiem-chat/app/chat_routes.py": 1848,  # 1748 + 100
 }
 

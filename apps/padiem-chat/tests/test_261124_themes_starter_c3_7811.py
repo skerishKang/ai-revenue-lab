@@ -205,11 +205,17 @@ def test_the_card_title_colour_comes_from_the_base_rule_token():
 
 
 def test_the_card_caption_colour_is_painted_by_the_accessibility_sheet():
-    # Same selector, same specificity, later sheet, flagged.
-    expected = {"light": "#565e69 !important", "padiem-home": "#4e5968 !important"}
-    for theme, colour in expected.items():
+    # C3 moves the two former !important overrides into an exact per-theme
+    # role. A single base consumer now paints the same colours on every card.
+    assert _declared("accessibility-polish.css", "html:root .starter small")["color"] == "var(--c3-small-copy-ink)"
+    roles = {
+        "light": (":root", "#565e69"),
+        "padiem-home": ('html[data-theme="padiem-home"]', "#4e5968"),
+    }
+    for theme, (owner, ink) in roles.items():
+        assert _declared("accessibility-polish.css", owner)["--c3-small-copy-ink"] == ink, theme
         selector = f'html[data-theme="{theme}"] .starter small'
-        assert _declared("accessibility-polish.css", selector)["color"] == colour, theme
+        assert _declared("accessibility-polish.css", selector) == {}, theme
         assert _declared(THEME_SHEET, selector) == {}, theme
 
 

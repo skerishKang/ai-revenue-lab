@@ -82,7 +82,8 @@ if "workers" not in sys.modules:
             self.headers = headers or {}
 
     class _FakeWorkerEntrypoint:
-        def __init__(self, env=None):
+        def __init__(self, ctx, env):
+            self.ctx = ctx
             self.env = env
 
     class _FakeDurableObject:
@@ -330,7 +331,7 @@ def _app_with_real_broker(
 ):
     """create_app() exactly like worker.py, composed against the real Default gateway."""
 
-    default_gateway = broker_worker.Default(_Env(namespace))
+    default_gateway = broker_worker.Default(None, _Env(namespace))
     from app.config import Settings
 
     settings = Settings.from_values(

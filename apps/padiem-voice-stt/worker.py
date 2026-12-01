@@ -73,6 +73,7 @@ CAPABILITIES_PATH = "/internal/v1/voice/capabilities"
 
 #: The live-token route takes only a session id, so it is far smaller than the
 #: transcribe route's base64 audio envelope.
+#: tier-limit-keep: 4 토큰 요청 본문 메모리
 LIVE_TOKEN_MAX_BYTES = 8 * 1024
 
 JSON_HEADERS = {

@@ -90,7 +90,7 @@ async def test_com2_v2_client_reaches_only_bounded_google_truth(monkeypatch):
         PADIEM_GOOGLE_STATE_RPC_INGRESS_SECRET=SECRET,
         PADIEM_RPC_SERVICE_ID_POLICY="required",
     )
-    gateway = worker.Default(env=env)
+    gateway = worker.Default(None, env=env)
     requests = []
     responses = []
 

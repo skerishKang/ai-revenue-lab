@@ -27,6 +27,10 @@
     content.appendChild(typing);
   }
   function clearHistoryUI() {
+    listState.loaded = false;
+    listState.stale = false;
+    listState.toolGroup = null;
+    stopWatchingMore();
     deps.clawConversationIds.clear();
     deps.clawConversationLabelsRead = null;
     deps.historyList.replaceChildren();
@@ -69,26 +73,299 @@
     row.append(text, retry);
     deps.historyList.appendChild(row);
   }
-  async function fetchRecentConversations() {
-    const response = await fetch("/api/conversations", { headers: { "Accept": "application/json" }, cache: "no-store" });
+  // #7365: the tool lanes label connector-originated PC command rows with
+  // a fixed server-side literal (the tool-request title). These constants are
+  // data matchers against that label — they are never rendered on screen —
+  // so they mirror the exact bytes with unicode escapes instead of adding
+  // hardcoded display copy to the shipped sources.
+  const TOOL_REQUEST_PREFIX = "\uc678\ubd80 AI \ub3c4\uad6c \uc694\uccad:";
+  // The one conversation a connector keeps per token and day (#21) carries this title.
+  const CONNECTOR_CONVERSATION_PREFIX = "\uc678\ubd80 AI PC \uc791\uc5c5";
+  // 2026-12-02: the recent list is one page at a time and starts folded.
+  const HISTORY_PAGE_SIZE = 20;
+  const historyButtons = new Map();
+  const listState = { loaded: false, stale: false, cursor: null, loadingMore: false,
+    moreRow: null, observer: null, pinnedLabelDrawn: false, toolGroup: null };
+
+  function isToolRequestTitle(title) {
+    return title.startsWith(TOOL_REQUEST_PREFIX) || title.startsWith(CONNECTOR_CONVERSATION_PREFIX);
+  }
+  // The folded list is not read: it loads when the person opens it.
+  function historyCollapsed() {
+    const section = deps.historySection;
+    return Boolean(section && section.classList && section.classList.contains("is-collapsed"));
+  }
+  // The query that asks for one page: which list (kind), how many, and where to go on.
+  function pageQuery(kind, cursor) {
+    return "?kind=" + kind + "&limit=" + HISTORY_PAGE_SIZE
+      + (cursor ? "&cursor=" + encodeURIComponent(cursor) : "");
+  }
+  // No argument asks for the plain list (what every caller did before pages); a kind asks for one page.
+  async function fetchRecentConversations(kind = null, cursor = null) {
+    const response = await fetch("/api/conversations" + (kind ? pageQuery(kind, cursor) : ""), { headers: { "Accept": "application/json" }, cache: "no-store" });
     const data = await response.json().catch(() => null);
     if (!response.ok || !data || !Array.isArray(data.conversations)) throw new Error("history unavailable");
     return data;
   }
+  function buildConversationRow(conversation) {
+    const pinned = conversation.pinned === true;
+    const row = document.createElement("div");
+    row.className = pinned ? "history-row history-row-pinned" : "history-row";
+    row.dataset.conversationId = conversation.id;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "recent-item history-item";
+    button.textContent = deps.clawConversationIds.has(conversation.id)
+      ? `Claw · ${conversation.title}` : conversation.title;
+    historyButtons.set(conversation.id, { button, title: conversation.title });
+    button.addEventListener("click", () => deps.openSavedConversation(conversation.id));
+    const actions = document.createElement("details");
+    actions.className = "history-actions";
+    const more = document.createElement("summary");
+    more.className = "history-more";
+    const moreLabel = deps.uiT("manage") + ": " + conversation.title;
+    more.setAttribute("aria-label", moreLabel);
+    window.PadiemSharedTooltip?.label?.(more, moreLabel);
+    more.append(deps.sidebarActionIcon("more"));
+    const menu = document.createElement("div");
+    menu.className = "history-actions-menu";
+    // #7175: rename in place. The row is rebuilt from the server answer
+    // after a save, so every label (title, tooltips, menu) moves together.
+    const rename = document.createElement("button");
+    rename.type = "button";
+    rename.className = "history-menu-action history-menu-rename";
+    rename.append(deps.sidebarActionIcon("rename"), document.createTextNode(deps.uiT("conversation-rename")));
+    const renameLabel = deps.uiT("conversation-rename-aria", { title: conversation.title });
+    rename.setAttribute("aria-label", renameLabel);
+    window.PadiemSharedTooltip?.label?.(rename, renameLabel);
+    rename.addEventListener("click", () => {
+      actions.open = false;
+      beginConversationRename(row, button, conversation);
+    });
+    const pin = document.createElement("button");
+    pin.type = "button";
+    pin.className = "history-menu-action history-menu-pin";
+    pin.append(
+      deps.sidebarActionIcon(pinned ? "unpin" : "pin"),
+      document.createTextNode(deps.uiT(pinned ? "conversation-unpin" : "conversation-pin")),
+    );
+    const pinLabel = deps.uiT(pinned ? "conversation-unpin-aria" : "conversation-pin-aria", { title: conversation.title });
+    pin.setAttribute("aria-label", pinLabel);
+    window.PadiemSharedTooltip?.label?.(pin, pinLabel);
+    pin.addEventListener("click", async () => {
+      actions.open = false;
+      pin.disabled = true;
+      try {
+        await patchConversation(conversation.id, { pinned: !pinned });
+        clearHistoryActionStatus();
+        await loadRecentConversations();
+        focusHistoryConversation(conversation.id);
+      } catch (error) {
+        pin.disabled = false;
+        showHistoryActionStatus(error instanceof Error && error.message ? error.message : deps.uiT("conversation-update-failed"));
+        more.focus();
+      }
+    });
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "history-delete history-menu-delete";
+    remove.append(deps.sidebarActionIcon("trash"), document.createTextNode(deps.uiT("delete")));
+    remove.setAttribute("aria-label", deps.uiT("conversation-delete-aria", { title: conversation.title }));
+    window.PadiemSharedTooltip?.label?.(remove, deps.uiT("conversation-delete-aria", { title: conversation.title }));
+    remove.addEventListener("click", async () => {
+      await deleteConversation(conversation.id, conversation.title);
+      // Dialog close must return focus to a visible action, not an item
+      // concealed inside a closed native details panel.
+      if (actions.isConnected) {
+        actions.open = false;
+        more.focus();
+      }
+    });
+    actions.addEventListener("toggle", () => {
+      if (!actions.open) {
+        actions.removeAttribute("data-menu-placement");
+        return;
+      }
+      deps.historyList.querySelectorAll(".history-actions[open]").forEach((other) => {
+        if (other !== actions) other.open = false;
+      });
+      window.requestAnimationFrame(() => placeHistoryMenu(actions));
+    });
+    menu.append(rename, pin, remove);
+    actions.append(more, menu);
+    row.append(button, actions);
+    return row;
+  }
+  function stopWatchingMore() {
+    if (listState.observer) {
+      try { listState.observer.disconnect(); } catch (_) { /* nothing to release */ }
+      listState.observer = null;
+    }
+    if (listState.moreRow) {
+      if (listState.moreRow.__historyObserver) listState.moreRow.__historyObserver.disconnect();
+      listState.moreRow.remove();
+    }
+    listState.moreRow = null;
+  }
+  // A "more" row ends a page. It loads the next page when it scrolls into view
+  // and also answers a click, so a browser without IntersectionObserver still works.
+  function drawMoreRow(container, before, cursor, loadMore) {
+    if (!cursor) return null;
+    const row = document.createElement("div");
+    row.className = "history-row history-more-row";
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "history-more-button";
+    button.textContent = deps.uiT("history-load-more");
+    button.addEventListener("click", () => { void loadMore(); });
+    row.appendChild(button);
+    if (before && before.parentNode === container) container.insertBefore(row, before);
+    else container.appendChild(row);
+    if (typeof IntersectionObserver === "function") {
+      const observer = new IntersectionObserver((entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) void loadMore();
+      });
+      observer.observe(button);
+      row.__historyObserver = observer;
+    }
+    return row;
+  }
+  function insertListRow(row) {
+    const anchor = listState.moreRow || listState.toolGroup;
+    if (anchor && anchor.parentNode === deps.historyList) deps.historyList.insertBefore(row, anchor);
+    else deps.historyList.appendChild(row);
+  }
+  // Rows of one page. A row whose title marks external AI work goes to the folded
+  // group (a server that does not split them still sends them in the main list).
+  function drawConversationPage(conversations, toolRows) {
+    let normal = 0;
+    conversations.forEach((conversation) => {
+      if (!conversation || typeof conversation.id !== "string" || typeof conversation.title !== "string") return;
+      const isToolRequest = isToolRequestTitle(conversation.title);
+      if (!isToolRequest) normal += 1;
+      if (conversation.pinned === true && !listState.pinnedLabelDrawn && !isToolRequest) {
+        listState.pinnedLabelDrawn = true;
+        const groupLabel = document.createElement("p");
+        groupLabel.className = "history-group-label";
+        groupLabel.textContent = deps.uiT("conversation-pinned-group");
+        insertListRow(groupLabel);
+      }
+      const row = buildConversationRow(conversation);
+      // #7365: a connector-originated PC command record lists inside the
+      // collapsed tool-request group, not the person's conversation list.
+      if (isToolRequest) toolRows.push(row);
+      else insertListRow(row);
+    });
+    return normal;
+  }
+  function buildToolGroup(rows) {
+    const group = document.createElement("details");
+    group.className = "history-tool-requests";
+    const summary = document.createElement("summary");
+    summary.className = "history-group-label history-tool-requests-summary";
+    summary.textContent = deps.uiT("history-tool-request-group");
+    group.append(summary, ...rows);
+    return group;
+  }
+  // The group the server says exists is read when it is opened, one page at a time.
+  function buildLazyToolGroup(epoch, sequence) {
+    const group = buildToolGroup([]);
+    const state = { loaded: false, loading: false, moreRow: null };
+    const current = () => epoch === deps.authViewEpoch && sequence === historyReadSequence
+      && deps.authState.authenticated;
+    const failed = () => {
+      const row = document.createElement("div");
+      row.className = "history-row history-load-failed";
+      const text = document.createElement("span");
+      text.className = "history-load-failed-text";
+      text.textContent = deps.uiT("history-load-failed");
+      const retry = document.createElement("button");
+      retry.type = "button";
+      retry.className = "history-retry";
+      retry.textContent = deps.uiT("history-retry");
+      retry.addEventListener("click", () => { row.remove(); void load(state.cursor); });
+      row.append(text, retry);
+      group.appendChild(row);
+    };
+    async function load(cursor) {
+      if (state.loading) return;
+      state.loading = true;
+      try {
+        const data = await fetchRecentConversations("tool", cursor);
+        if (!current()) return;
+        if (state.moreRow) {
+          if (state.moreRow.__historyObserver) state.moreRow.__historyObserver.disconnect();
+          state.moreRow.remove();
+          state.moreRow = null;
+        }
+        data.conversations.forEach((conversation) => {
+          if (!conversation || typeof conversation.id !== "string" || typeof conversation.title !== "string") return;
+          group.appendChild(buildConversationRow(conversation));
+        });
+        state.loaded = true;
+        state.cursor = typeof data.next_cursor === "string" && data.next_cursor ? data.next_cursor : null;
+        state.moreRow = drawMoreRow(group, null, state.cursor, () => load(state.cursor));
+      } catch (_) {
+        if (current()) failed();
+      } finally {
+        state.loading = false;
+      }
+    }
+    group.addEventListener("toggle", () => {
+      if (group.open && !state.loaded && !state.loading) void load(null);
+    });
+    return group;
+  }
+  async function loadMoreConversations(epoch, sequence) {
+    if (listState.loadingMore || !listState.cursor) return;
+    const cursor = listState.cursor;
+    const current = () => epoch === deps.authViewEpoch && sequence === historyReadSequence
+      && deps.authState.authenticated;
+    listState.loadingMore = true;
+    try {
+      const data = await fetchRecentConversations("chat", cursor);
+      if (!current()) return;
+      stopWatchingMore();
+      drawConversationPage(data.conversations, []);
+      // The rows this page added are asked about once, like the first page was.
+      void enrichClawLabels(epoch, data.conversations
+        .filter((conversation) => conversation && historyButtons.has(conversation.id))
+        .map((conversation) => conversation.id));
+      listState.cursor = typeof data.next_cursor === "string" && data.next_cursor ? data.next_cursor : null;
+      listState.moreRow = drawMoreRow(deps.historyList, listState.toolGroup, listState.cursor,
+        () => loadMoreConversations(epoch, sequence));
+    } catch (_) {
+      // The more row stays, so a click or the next scroll asks again.
+    } finally {
+      listState.loadingMore = false;
+    }
+  }
   async function loadRecentConversations() {
     if (!deps.authState.authenticated || !deps.authState.history_ready) {
+      listState.loaded = false;
+      listState.stale = false;
       clearHistoryUI();
+      return;
+    }
+    if (historyCollapsed()) {
+      // A folded list asks the server for nothing. It loads when it is opened,
+      // and a refresh that was asked while it was folded loads then too.
+      listState.stale = true;
+      deps.clawConversationLabelsRead = null;
+      deps.historySection.hidden = false;
+      deps.historyEmpty.hidden = true;
       return;
     }
     const epoch = deps.authViewEpoch;
     const sequence = ++historyReadSequence;
     deps.clawConversationLabelsRead = null;
     const current = () => epoch === deps.authViewEpoch && sequence === historyReadSequence && deps.authState.authenticated;
+    listState.stale = false;
     renderHistorySkeleton();
     let data = null;
     for (let attempt = 0; attempt < 2; attempt += 1) {
       try {
-        data = await fetchRecentConversations();
+        data = await fetchRecentConversations("chat");
         if (!current()) return;
         break;
       } catch (_) {
@@ -97,18 +374,69 @@
       }
     }
     if (!data) {
+      listState.loaded = false;
       renderHistoryLoadFailed();
       return;
     }
     try {
-      // Labels are presentation only; run history is owner-filtered by the server.
-      // Never infer a Claw execution authority from a title or browser storage.
-      const historyButtons = new Map();
-      const enrichClawLabels = async () => {
-        const verifiedClawIds = new Set();
-        try {
-          const threadRunHistoryLimit = 30;
-          const { response: runsResponse, data: runsData } = await deps.readClawRuns(threadRunHistoryLimit, epoch);
+      clearHistoryActionStatus();
+      deps.clawConversationIds.clear();
+      stopWatchingMore();
+      historyButtons.clear();
+      listState.pinnedLabelDrawn = false;
+      listState.toolGroup = null;
+      deps.historyList.replaceChildren();
+      deps.historySection.hidden = false;
+      const toolRequestRows = [];
+      const normalConversationCount = drawConversationPage(data.conversations, toolRequestRows);
+      // The folded group: rows a server sent in the main list (older servers), or the
+      // lazily read group the server says exists (has_tool). Never both at once.
+      if (toolRequestRows.length) {
+        const group = buildToolGroup(toolRequestRows);
+        group.querySelector(".history-tool-requests-summary").setAttribute("aria-label",
+          `${deps.uiT("history-tool-request-group")} (${toolRequestRows.length})`);
+        listState.toolGroup = group;
+      } else if (data.has_tool === true) {
+        listState.toolGroup = buildLazyToolGroup(epoch, sequence);
+      }
+      listState.cursor = typeof data.next_cursor === "string" && data.next_cursor ? data.next_cursor : null;
+      listState.moreRow = drawMoreRow(deps.historyList, null, listState.cursor,
+        () => loadMoreConversations(epoch, sequence));
+      if (listState.toolGroup) deps.historyList.appendChild(listState.toolGroup);
+      // The folded tool-request group is a non-empty history list too.
+      deps.historyEmpty.hidden = data.has_tool === true;
+      if (data.has_tool !== true) deps.historyEmpty.hidden = normalConversationCount + toolRequestRows.length !== 0;
+      listState.loaded = true;
+      // Optional thread labels never hold the conversation list behind an
+      // independent identity/Engine read. The list is already usable here.
+      if (data.conversations.length) {
+        deps.clawConversationLabelsRead = { epoch, promise: enrichClawLabels(epoch) };
+      }
+    } catch (_) {
+      // #6119: a read that landed but could not render is still a failure —
+      // the retry row says so instead of painting an empty list.
+      listState.loaded = false;
+      renderHistoryLoadFailed();
+    }
+  }
+  // Which saved conversations are Claw threads decides which screen one opens on.
+  // The list asks about the rows it has just drawn (never before drawing them), one
+  // read for the page, and a conversation opened from anywhere else asks about itself
+  // (ensureClawConversationLabels). Asking about the rows on screen, instead of looking
+  // among the newest runs, is what keeps the label when the account's newest runs are
+  // all other work.
+  function enrichClawLabels(epoch, conversationIds) {
+    const current = () => epoch === deps.authViewEpoch && deps.authState.authenticated;
+    // A connector work conversation is never a Claw thread, so it is not asked about.
+    const asked = (Array.isArray(conversationIds) ? conversationIds : [...historyButtons.keys()])
+      .filter((id) => !(historyButtons.has(id) && isToolRequestTitle(historyButtons.get(id).title)));
+    const promise = (async () => {
+      const verifiedClawIds = new Set();
+      try {
+        const threadRunHistoryLimit = 30;
+        for (let start = 0; start < asked.length; start += HISTORY_PAGE_SIZE) {
+          const { response: runsResponse, data: runsData } = await deps.readClawRuns(
+            threadRunHistoryLimit, epoch, { clawThreads: asked.slice(start, start + HISTORY_PAGE_SIZE) });
           if (!current()) return;
           if (runsResponse.ok && runsData?.ok === true && Array.isArray(runsData.runs)) {
             runsData.runs.forEach((run) => {
@@ -120,158 +448,38 @@
               }
             });
           }
-        } catch (_) { /* No Claw authority can be inferred from a failed read. */ }
-        if (!current()) return;
-        deps.clawConversationIds.clear();
-        verifiedClawIds.forEach((id) => deps.clawConversationIds.add(id));
-        historyButtons.forEach(({ button, title }, id) => {
-          button.textContent = deps.clawConversationIds.has(id) ? `Claw · ${title}` : title;
-        });
-      };
-      clearHistoryActionStatus();
-      deps.clawConversationIds.clear();
-      deps.historyList.replaceChildren();
-      deps.historySection.hidden = false;
-      // #7365: the tool lanes label connector-originated PC command rows with
-      // a fixed server-side literal (the tool-request title). This constant is
-      // a data matcher against that label — it is never rendered on screen —
-      // so it mirrors the exact bytes with unicode escapes instead of adding
-      // hardcoded display copy to the shipped sources.
-      const TOOL_REQUEST_PREFIX = "\uc678\ubd80 AI \ub3c4\uad6c \uc694\uccad:";
-      const toolRequestRows = [];
-      let normalConversationCount = 0;
-      deps.historyEmpty.hidden = data.conversations.length !== 0;
-      let pinnedGroupDrawn = false;
-      data.conversations.forEach((conversation) => {
-        if (!conversation || typeof conversation.id !== "string" || typeof conversation.title !== "string") return;
-        const isToolRequest = conversation.title.startsWith(TOOL_REQUEST_PREFIX);
-        if (!isToolRequest) normalConversationCount += 1;
-        const pinned = conversation.pinned === true;
-        // #7175: one explicit group, then the pinned rows in server order.
-        if (pinned && !pinnedGroupDrawn && !isToolRequest) {
-          pinnedGroupDrawn = true;
-          const groupLabel = document.createElement("p");
-          groupLabel.className = "history-group-label";
-          groupLabel.textContent = deps.uiT("conversation-pinned-group");
-          deps.historyList.appendChild(groupLabel);
         }
-        const row = document.createElement("div");
-        row.className = pinned ? "history-row history-row-pinned" : "history-row";
-        row.dataset.conversationId = conversation.id;
-        const button = document.createElement("button");
-        button.type = "button";
-        button.className = "recent-item history-item";
-        button.textContent = deps.clawConversationIds.has(conversation.id)
-          ? `Claw · ${conversation.title}` : conversation.title;
-        historyButtons.set(conversation.id, { button, title: conversation.title });
-        button.addEventListener("click", () => deps.openSavedConversation(conversation.id));
-        const actions = document.createElement("details");
-        actions.className = "history-actions";
-        const more = document.createElement("summary");
-        more.className = "history-more";
-        const moreLabel = deps.uiT("manage") + ": " + conversation.title;
-        more.setAttribute("aria-label", moreLabel);
-        window.PadiemSharedTooltip?.label?.(more, moreLabel);
-        more.append(deps.sidebarActionIcon("more"));
-        const menu = document.createElement("div");
-        menu.className = "history-actions-menu";
-        // #7175: rename in place. The row is rebuilt from the server answer
-        // after a save, so every label (title, tooltips, menu) moves together.
-        const rename = document.createElement("button");
-        rename.type = "button";
-        rename.className = "history-menu-action history-menu-rename";
-        rename.append(deps.sidebarActionIcon("rename"), document.createTextNode(deps.uiT("conversation-rename")));
-        const renameLabel = deps.uiT("conversation-rename-aria", { title: conversation.title });
-        rename.setAttribute("aria-label", renameLabel);
-        window.PadiemSharedTooltip?.label?.(rename, renameLabel);
-        rename.addEventListener("click", () => {
-          actions.open = false;
-          beginConversationRename(row, button, conversation);
-        });
-        const pin = document.createElement("button");
-        pin.type = "button";
-        pin.className = "history-menu-action history-menu-pin";
-        pin.append(
-          deps.sidebarActionIcon(pinned ? "unpin" : "pin"),
-          document.createTextNode(deps.uiT(pinned ? "conversation-unpin" : "conversation-pin")),
-        );
-        const pinLabel = deps.uiT(pinned ? "conversation-unpin-aria" : "conversation-pin-aria", { title: conversation.title });
-        pin.setAttribute("aria-label", pinLabel);
-        window.PadiemSharedTooltip?.label?.(pin, pinLabel);
-        pin.addEventListener("click", async () => {
-          actions.open = false;
-          pin.disabled = true;
-          try {
-            await patchConversation(conversation.id, { pinned: !pinned });
-            clearHistoryActionStatus();
-            await loadRecentConversations();
-            focusHistoryConversation(conversation.id);
-          } catch (error) {
-            pin.disabled = false;
-            showHistoryActionStatus(error instanceof Error && error.message ? error.message : deps.uiT("conversation-update-failed"));
-            more.focus();
-          }
-        });
-        const remove = document.createElement("button");
-        remove.type = "button";
-        remove.className = "history-delete history-menu-delete";
-        remove.append(deps.sidebarActionIcon("trash"), document.createTextNode(deps.uiT("delete")));
-        remove.setAttribute("aria-label", deps.uiT("conversation-delete-aria", { title: conversation.title }));
-        window.PadiemSharedTooltip?.label?.(remove, deps.uiT("conversation-delete-aria", { title: conversation.title }));
-        remove.addEventListener("click", async () => {
-          await deleteConversation(conversation.id, conversation.title);
-          // Dialog close must return focus to a visible action, not an item
-          // concealed inside a closed native details panel.
-          if (actions.isConnected) {
-            actions.open = false;
-            more.focus();
-          }
-        });
-        actions.addEventListener("toggle", () => {
-          if (!actions.open) {
-            actions.removeAttribute("data-menu-placement");
-            return;
-          }
-          deps.historyList.querySelectorAll(".history-actions[open]").forEach((other) => {
-            if (other !== actions) other.open = false;
-          });
-          window.requestAnimationFrame(() => placeHistoryMenu(actions));
-        });
-        menu.append(rename, pin, remove);
-        actions.append(more, menu);
-        row.append(button, actions);
-        // #7365: a connector-originated PC command record lists inside the
-        // collapsed tool-request group, not the person's conversation list.
-        if (isToolRequest) {
-          toolRequestRows.push(row);
-          return;
-        }
-        deps.historyList.appendChild(row);
+      } catch (_) { /* No Claw authority can be inferred from a failed read. */ }
+      if (!current()) return;
+      asked.forEach((id) => deps.clawConversationIds.delete(id));
+      verifiedClawIds.forEach((id) => deps.clawConversationIds.add(id));
+      historyButtons.forEach(({ button, title }, id) => {
+        button.textContent = deps.clawConversationIds.has(id) ? `Claw · ${title}` : title;
       });
-      if (toolRequestRows.length) {
-        const toolGroup = document.createElement("details");
-        toolGroup.className = "history-tool-requests";
-        const summary = document.createElement("summary");
-        summary.className = "history-group-label history-tool-requests-summary";
-        summary.textContent = deps.uiT("history-tool-request-group");
-        summary.setAttribute("aria-label",
-          `${deps.uiT("history-tool-request-group")} (${toolRequestRows.length})`);
-        toolGroup.append(summary, ...toolRequestRows);
-        deps.historyList.appendChild(toolGroup);
-      }
-      // The collapsed tool-request group is a non-empty history list too.
-      deps.historyEmpty.hidden = normalConversationCount + toolRequestRows.length !== 0;
-      // Optional thread labels never hold the conversation list behind an
-      // independent identity/Engine read. The list is already usable here.
-      if (data.conversations.length) {
-        deps.clawConversationLabelsRead = { epoch, promise: enrichClawLabels() };
-      }
-    } catch (_) {
-      // #6119: a read that landed but could not render is still a failure —
-      // the retry row says so instead of painting an empty list.
-      renderHistoryLoadFailed();
-    }
+    })();
+    // A row remembers the read that answers for it, so opening it waits for that one.
+    asked.forEach((id) => {
+      const row = historyButtons.get(id);
+      if (row) row.labels = { epoch, promise };
+    });
+    return promise;
   }
+  function ensureClawConversationLabels(epoch, conversationId) {
+    if (typeof conversationId === "string") {
+      const row = historyButtons.get(conversationId);
+      if (row && row.labels && row.labels.epoch === epoch) return row.labels;
+      if (!(row && isToolRequestTitle(row.title))) {
+        // Opened from a search, a project, or before its page was asked about.
+        return { epoch, promise: enrichClawLabels(epoch, [conversationId]) };
+      }
+    }
+    const existing = deps.clawConversationLabelsRead;
+    if (existing && existing.epoch === epoch) return existing;
+    const read = { epoch, promise: enrichClawLabels(epoch) };
+    deps.clawConversationLabelsRead = read;
+    return read;
+  }
+
   function clearHistoryActionStatus() {
     if (!deps.historyActionStatus) return;
     deps.historyActionStatus.hidden = true;
@@ -447,6 +655,13 @@
         });
         window.addEventListener("resize", placeOpenHistoryMenus);
         deps.historyList.addEventListener("scroll", placeOpenHistoryMenus, { passive: true });
+        // The list starts folded and is read when it is opened (2026-12-02). A list
+        // that was never read, or that changed while folded, is read now.
+        document.addEventListener("padiem:sidebar-section", (event) => {
+          const detail = event && event.detail;
+          if (!detail || detail.kind !== "history" || detail.expanded !== true) return;
+          if (!listState.loaded || listState.stale) void loadRecentConversations();
+        });
       }
 
       return {
@@ -456,6 +671,7 @@
         renderHistoryLoadFailed,
         fetchRecentConversations,
         loadRecentConversations,
+        ensureClawConversationLabels,
         clearHistoryActionStatus,
         showHistoryActionStatus,
         patchConversation,

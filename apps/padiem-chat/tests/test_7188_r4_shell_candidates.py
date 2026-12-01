@@ -101,7 +101,7 @@ def _run_tail(script: str, env_lines: str, command: bytes, extra_env: str = "",
         + (stubs if stubs is not None
            else "function Get-ItemProperty { $null };"
                 "function Get-Command { $null };")
-        + script[script.index("function _padiem_bash_ok"):]
+        + script[script.index("function _padiem_bash_ok"):].split("\n'@", 1)[0]
     )
     return subprocess.run(
         ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", probe],

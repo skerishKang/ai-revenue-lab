@@ -10,6 +10,7 @@ on:
       - 'apps/padiem-identity/conftest.py'
       - '.github/tests/test_identity_staging_config_261031.py'
       - '.github/tests/test_identity_registered_clients_7541.py'
+      - '.github/tests/test_connector_context_switch_261201.py'
       # That test reads the registered common-login clients and their exclusions.
       - 'apps/padiem-auth/wrangler.toml'
       - 'apps/padiem-auth/test/identity-product-exclusions.json'
@@ -79,6 +80,11 @@ jobs:
       # reason as the assertion above.
       - name: Verify registered common-login clients against the identity authority
         run: python -m pytest -q .github/tests/test_identity_registered_clients_7541.py
+
+      # #261201: the connector context ensure switch is on in production and named
+      # off in staging; the account-keyed write switch stays off in both.
+      - name: Verify the connector context ensure switch in the identity config
+        run: python -m pytest -q .github/tests/test_connector_context_switch_261201.py
 
       - name: Assert foundation package has no runtime side-effect client
         run: |

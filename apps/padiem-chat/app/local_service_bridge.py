@@ -250,7 +250,8 @@ class HttpRpcBinding:
         # caller bound to one keeps the v1 proof until that target has a guard.
         self._sign_request_id = bool(sign_request_id)
         # Opt-in warm cycle: the host composition passes the configured period
-        # (PADIEM_CHAT_IDENTITY_KEEPWARM_SECONDS, default 45, 0 off), so a
+        # (PADIEM_CHAT_IDENTITY_KEEPWARM_SECONDS; off by default since #261201, 45
+        # restores the previous period), so a
         # default-constructed binding behaves exactly as before. The cycle arms
         # here when a loop is already running (tests, in-loop composition) and
         # at the host's ASGI startup otherwise; :meth:`aclose` stops it.

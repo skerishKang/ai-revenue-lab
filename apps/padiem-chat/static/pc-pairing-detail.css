@@ -1,0 +1,14 @@
+/* A row's small identity column: the name stays with its server answer,
+ * while cached drive and last-seen text sits immediately below it. */
+.pc-pairing-identity {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* The directory keeps its original viewport cap and only gives back the
+ * fixed first-screen height when its rows are shorter than that cap. */
+#connectorsView {
+  height: auto;
+}

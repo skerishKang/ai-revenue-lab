@@ -251,19 +251,28 @@ def test_the_cinematic_composer_box_is_painted_by_the_readability_sheet():
 
 
 def test_the_note_colour_outside_the_chat_state_is_painted_by_a_later_sheet():
-    # Same selector, same specificity, later sheet, flagged: the accessibility
-    # sheet outranks anything the theme sheet said about the note colour.
-    expected = {
-        "light": "#565e69 !important",
-        "padiem-home": "#4e5968 !important",
-        "cinematic": "rgba(255, 255, 255, .72) !important",
+    # C3 retains the exact historical three-theme colours and importance,
+    # but the painting declaration is now one shared role consumer rather than
+    # three theme-specific important overrides.
+    role = "--c3-small-copy-ink"
+    owner = "accessibility-polish.css"
+    assert _declared(owner, "html:root .composer-note")["color"] == f"var({role}) !important"
+    palette = {
+        "light": (":root", "#565e69"),
+        "padiem-home": ('html[data-theme="padiem-home"]', "#4e5968"),
+        "cinematic": (
+            'html:is([data-theme="dark"], [data-theme="cinematic"])',
+            "rgba(255, 255, 255, .72)",
+        ),
     }
-    for theme, colour in expected.items():
-        selector = f'html[data-theme="{theme}"] .composer-note'
-        assert _declared("accessibility-polish.css", selector)["color"] == colour, theme
-        assert _declared(THEME_SHEET, selector) == {}, theme
-    # Dark is painted one step further on, by the dark-contrast sheet's flagged
-    # text group (a longer selector than either of the rules above).
+    for theme, (selector, expected_colour) in palette.items():
+        assert _declared(owner, selector)[role] == expected_colour, theme
+        previous_selector = f'html[data-theme="{theme}"] .composer-note'
+        assert _declared(owner, previous_selector) == {}, theme
+        assert _declared(THEME_SHEET, previous_selector) == {}, theme
+
+    # Dark is still painted by the dark contrast sheet, whose selector beats
+    # the common role consumer by specificity while keeping the same value.
     dark = [
         rule for rule in sheets.rules_with_selector("padiem-dark-contrast.css", ".composer-note")
         if "color" in sheets.decl_map(rule)

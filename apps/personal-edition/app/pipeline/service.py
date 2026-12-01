@@ -51,6 +51,7 @@ from app.pipeline import grounding as grounding_mod
 from app.pipeline import markup as markup_mod
 from app.pipeline import prompts
 from app.pipeline import validators
+from app.tier_limits import MEMBER_LIMITS, PersonalEditionTierLimits
 from app.pipeline.errors import (
     NOT_ATTEMPTED,
     PROVIDER_FAILED,
@@ -65,7 +66,7 @@ from app.pipeline.errors import (
 )
 from app.pipeline.segmentation import segment_text
 
-DEFAULT_MAX_RETRIES = 2
+DEFAULT_MAX_RETRIES = 2  # tier-limit-keep: 2 provider retries and duplicate prevention
 
 
 def count_words(text: str, language: str) -> int:
@@ -86,7 +87,7 @@ def count_words(text: str, language: str) -> int:
 
 
 MIN_INPUT_WORDS = 500
-MAX_INPUT_WORDS = 5000
+MAX_INPUT_WORDS = MEMBER_LIMITS.max_input_words
 
 
 @dataclass(frozen=True)
@@ -482,6 +483,7 @@ class GenerationService:
         conn,
         *,
         request: GenerationRequest,
+        limits: PersonalEditionTierLimits = MEMBER_LIMITS,
     ) -> GenerationResult:
         """Run the full pipeline for one edition (first or follow-up)."""
         participant = pt_repo.get_participant_by_id(conn, request.participant_id)
@@ -533,7 +535,7 @@ class GenerationService:
                 draft_run=_failed_outcome("input too short"),
                 succeeded=False,
             )
-        if word_count > MAX_INPUT_WORDS:
+        if limits.max_input_words is not None and word_count > limits.max_input_words:
             return GenerationResult(
                 edition_id=None,
                 plan_run=_failed_outcome("input too long"),
@@ -542,7 +544,7 @@ class GenerationService:
             )
 
         preferences = ParticipantPreferences()
-        segments = segment_text(input_text)
+        segments = segment_text(input_text, max_segments=limits.max_segments)
         prohibited_inferences = list(request.prohibited_inferences)
 
         feedback_directions: list[str] = []
@@ -789,6 +791,7 @@ class GenerationService:
                 is_follow_up=request.is_follow_up,
                 feedback_id=request.feedback_id,
                 prohibited_inferences=prohibited_inferences,
+                limits=limits,
             )
         except validators.DETERMINISTIC_VALIDATION_ERRORS as exc:
             if draft_outcome.run_id is not None:
@@ -982,7 +985,7 @@ class GenerationService:
                 plan_outcome=_failed_outcome("input too short"),
                 draft_outcome=_failed_outcome("input too short"),
             )
-        if word_count > MAX_INPUT_WORDS:
+        if word_count > MAX_INPUT_WORDS:  # tier-limit-keep: 5 unauthenticated repair benchmark retains member limit
             return RepairCandidate(
                 succeeded=False,
                 content=None,

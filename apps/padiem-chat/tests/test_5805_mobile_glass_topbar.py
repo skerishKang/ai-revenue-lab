@@ -38,7 +38,7 @@ def test_the_phone_header_is_not_a_painted_surface() -> None:
     rule = _rule(TOPBAR)
     assert declaration(rule, "background") == "transparent !important"
     assert declaration(rule, "border") == "0 !important"
-    assert declaration(rule, "box-shadow") == "none !important"
+    assert declaration(rule, "box-shadow") == "none"
 
 
 def test_the_phone_header_keeps_the_safe_area_inset() -> None:

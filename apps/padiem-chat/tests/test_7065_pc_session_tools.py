@@ -11,6 +11,7 @@ import pytest
 
 from app import mcp_gateway_session as sessions
 from app import mcp_gateway_shell as shell
+from padiem_ai_core.pc_tool_limits import ADMIN_LIMITS, MEMBER_LIMITS
 from _support.mcp_pc_session_rig import (
     DEVICE,
     IDENTITY,
@@ -27,15 +28,40 @@ def test_start_input_read_stop_use_helper_v1_and_common_receipt(rig):
     assert opened["session"] == job[4:]
     typed = call(rig, "pc_shell_input", {"job_id": job, "text": "한글", "wait_ms": 10})
     assert typed["output"] == "한글\n" and typed["offset"] == opened["end_offset"]
+    assert typed["program_state"] == "running"
     read = call(rig, "pc_shell_read", {"job_id": job, "offset": typed["offset"], "length": 7})
     assert read["output"] == "한글\n" and read["next_offset"] == typed["next_offset"]
     ended = call(rig, "pc_shell_stop", {"job_id": job})
     assert ended["alive"] is False and ended["ended"] == "stopped"
+    assert ended["program_state"] == "ended"
     staged = rig[1].staged
     assert [s["background"] for s in staged] == [True, False, False, False]
     assert staged[0]["job_operation"] == {"op": "session"}
     assert all(s["user_mode"] is True for s in staged)
     assert all(json.loads(s["command"])["shell"] == "session" for s in staged)
+
+
+def test_large_read_uses_helper_pages_and_reports_live_and_terminal_cursors(rig):
+    job = start(rig)["job_id"]
+    helper = rig[2]
+    original = b"x" * 90_001
+    helper.outputs[job[4:]] = original
+    args = {"job_id": job, "length": 90_000, "wait_ms": 0}
+    assert shell.validate_pc_shell_read_arguments(args, session_enabled=True, max_read_bytes=None)
+    assert not shell.validate_pc_shell_read_arguments(args, session_enabled=True)
+
+    first = call(rig, "pc_shell_read", args)
+    assert helper.operations[-1]["length"] == 65_536
+    assert first["alive"] is True and first["eof"] is False
+    assert first["offset"] == 0 and first["bytes_returned"] == first["next_offset"] == 65_536
+    assert first["committed_bytes"] == len(original)
+
+    call(rig, "pc_shell_stop", {"job_id": job})
+    last = call(rig, "pc_shell_read", {**args, "offset": first["next_offset"]})
+    assert last["alive"] is False and last["eof"] is True
+    assert last["offset"] == first["next_offset"] and last["next_offset"] == len(original)
+    assert last["bytes_returned"] == len(original) - last["offset"]
+    assert (first["output"] + last["output"]).encode("utf-8") == original
 
 
 @pytest.mark.parametrize("identity", [
@@ -115,11 +141,58 @@ def test_lost_input_reply_is_uncertain_and_not_resubmitted(rig, monkeypatch):
     assert sum(op["op"] == "input" for op in rig[2].operations) == 1
 
 
+@pytest.mark.parametrize("tool,fields,operation", [
+    ("pc_shell_start", {"interactive": True}, "start"),
+    ("pc_shell_read", {}, "read"),
+    ("pc_shell_input", {"text": "one line"}, "input"),
+    ("pc_shell_stop", {}, "stop"),
+])
+def test_admin_http_deadline_returns_the_original_session_job(rig, monkeypatch, tool, fields, operation):
+    request, _, helper, _ = rig
+    job = None if tool == "pc_shell_start" else start(rig)["job_id"]
+    args = fields if job is None else {"job_id": job, **fields}
+    read_original = shell._read_original
+
+    async def slow_read(*args, **kwargs):
+        await asyncio.sleep(0.25)
+        return await read_original(*args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(shell, "_read_original", slow_read)
+        request.state = SimpleNamespace(mcp_response_deadline=sessions._NOW() + 0.02)
+        response = call(rig, tool, args)
+    assert response["status"] == "running"
+    session_job = job or response["job_id"]
+    assert response["job_id"] == response["_job_receipt"] == session_job
+    if operation == "read":
+        assert response["offset"] == response["next_offset"] == 0
+        assert response["bytes_returned"] == response["committed_bytes"] == 0
+        assert response["eof"] is False
+    assert [op["op"] for op in helper.operations] == ((["start"] if job else []) + [operation])
+    request.state = SimpleNamespace()
+    result = call(rig, "pc_shell_read", {"job_id": session_job})
+    assert result["ok"] and result["alive"] == (operation != "stop")
+    if operation == "input":
+        assert result["output"].count("one line") == 1
+
+
+def test_pending_capability_check_reports_that_no_input_was_sent(rig):
+    request, history, helper, queue = rig
+    job = start(rig)["job_id"]
+    helper.features.append("secret_mask")
+    request.state = SimpleNamespace(mcp_response_deadline=sessions._NOW() - 1)
+    response = call(rig, "pc_shell_input", {"job_id": job, "text": "sample", "secret": True})
+    assert response["status"] == "running" and response["job_id"] == job
+    assert response["input_sent"] is False and "입력은 전송되지 않았습니다" in response["answer"]
+    assert [op["op"] for op in helper.operations] == ["start", "status"]
+    assert len(history.staged) == 2 and not queue.values and not queue.takes
+
+
 def test_bounds_and_invalid_types_are_rejected():
     job = "dsp_" + "a" * 32
     good = {"job_id": job, "text": "x" * 4000, "wait_ms": 10000, "length": 65536}
     assert sessions.validate_pc_session_input_arguments(good)
-    for bad in ({"text": "x" * 4001}, {"text": "\r"}, {"text": "\x00"}, {"wait_ms": 10001},
+    for bad in ({"text": "x" * 4001}, {"text": "\r"}, {"text": "\x00"}, {"text": "\x1b"}, {"wait_ms": 10001},
                 {"wait_ms": True}, {"length": 65537}, {"offset": -1}, {"secret": 1}, {"key": []}):
         assert not sessions.validate_pc_session_input_arguments({**good, **bad})
     assert shell.validate_pc_shell_start_arguments({"interactive": True, "command": ""})
@@ -232,6 +305,41 @@ def test_multiline_input_up_to_4000_chars_is_one_dispatch(rig):
         {"job_id": job, "text": script + "x"})
 
 
+def test_verified_admin_input_crosses_storage_windows_as_one_line(rig, monkeypatch):
+    from app import member_grade_access
+
+    job = start(rig)["job_id"]
+    owner_limits = MEMBER_LIMITS
+
+    async def limits_for_owner(_request, _uid):
+        return owner_limits
+
+    monkeypatch.setattr(member_grade_access, "verified_pc_tool_limits", limits_for_owner)
+    script = "가" * 20000 + "tail"
+    args = {"job_id": job, "text": script}
+    refused = call(rig, "pc_shell_input", args)
+    assert refused["code"] == "pc_session_bad_request"
+    assert len(rig[1].staged) == 1 and not rig[3].values and not rig[3].takes
+
+    owner_limits = ADMIN_LIMITS
+    sent = call(rig, "pc_shell_input", {**args, "length": 66000, "wait_ms": 12000})
+    assert sent["ok"] and sent["output"] == script + "\n"
+    assert sent["program_state"] == "running"
+    assert rig[2].operations[-1]["length"] == 65536
+    # A verified administrator's wait is not cut to the member ceiling (#9098 PR 2).
+    assert rig[2].operations[-1]["wait_ms"] == 12000
+    assert len(rig[1].staged) == 2 and len(rig[3].takes) == 2 and not rig[3].values
+    queued = rig[1].staged[-1]["command"]
+    marker = json.loads(queued)["session_input"]
+    assert marker["parts"] == rig[3].takes
+    assert sessions.session_input_refs(queued) == ()
+    assert sessions.session_input_refs(queued, allow_parts=True) == tuple(marker["parts"])
+    assert script not in queued and base64.b64encode(script.encode()).decode() not in queued
+
+    replay = asyncio.run(sessions.take_session_input(rig[0], queued, limits=ADMIN_LIMITS))
+    assert replay is None
+
+
 def test_prompt_state_projection_is_closed_and_keeps_existing_hint():
     sid = "a" * 32
     base = {"v": 1, "ok": True, "op": "read", "session": sid,
@@ -241,6 +349,7 @@ def test_prompt_state_projection_is_closed_and_keeps_existing_hint():
     result = sessions.project_session_reply(json.dumps(base) + "\nPassword: ",
                                             op="read", session_id=sid)
     assert result["input_state"] == "waiting_likely"
+    assert result["program_state"] == "waiting_input"
     assert result["waiting_hint"] == "input"
     assert result["prompt_kind"] == "secret"
     for invalid in ("waiting", "confirmed", "connected", "", 1, True):
@@ -256,6 +365,7 @@ def test_older_helper_without_prompt_state_fails_closed_to_unknown():
     reply = sessions.project_session_reply(
         json.dumps(legacy) + "\n>>> ", op="read", session_id=sid)
     assert reply["input_state"] == "unknown"
+    assert reply["program_state"] == "running"
     assert reply["waiting_hint"] == "input"
     status = {"v": 1, "ok": True, "op": "status", "features": ["pipe"],
               "sessions": [{"session": sid, "alive": True, "backend": "pipe",
@@ -263,4 +373,4 @@ def test_older_helper_without_prompt_state_fails_closed_to_unknown():
     state = sessions.project_session_reply(json.dumps(status), op="status", session_id=sid)
     assert state["sessions"] == [{"session": sid, "alive": True, "backend": "pipe",
                                   "end_offset": 4, "idle_ms": 800,
-                                  "input_state": "unknown"}]
+                                  "input_state": "unknown", "program_state": "running"}]

@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from decimal import Decimal
 
+from padiem_ai_core.tier_limits import MEMBER_LIMITS
+
 from app.normalization import (
-    MAX_TEXT_CHARS,
     looks_like_formula,
     normalize_code,
     normalize_form_name,
@@ -28,7 +29,9 @@ def test_text_folds_full_width_ascii_but_keeps_korean_and_symbols() -> None:
 
 
 def test_text_is_bounded() -> None:
-    assert len(normalize_text("가" * (MAX_TEXT_CHARS + 100))) == MAX_TEXT_CHARS
+    bound = MEMBER_LIMITS.item_master_text_chars
+    assert bound == 500
+    assert len(normalize_text("가" * (bound + 100))) == bound
 
 
 def test_code_uppercases_removes_spaces_and_folds_full_width() -> None:

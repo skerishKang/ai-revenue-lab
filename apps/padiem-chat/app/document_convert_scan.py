@@ -72,7 +72,7 @@ HARD_SCAN_DAILY_PAGES = 500
 #: One page may spend at most this long. The adapter's own client timeout is
 #: set to the same number; the outer guard only stops a stuck thread from
 #: holding the one-at-a-time lane forever.
-SCAN_PAGE_TIMEOUT_SECONDS = 150.0
+SCAN_PAGE_TIMEOUT_SECONDS = 150.0  # tier-limit-keep: 4 단일 페이지 워커 정지 보호
 SCAN_PAGE_HARD_STOP_SECONDS = SCAN_PAGE_TIMEOUT_SECONDS + 5.0
 
 ERROR_DAILY_LIMIT = "scan_page_daily_limit"

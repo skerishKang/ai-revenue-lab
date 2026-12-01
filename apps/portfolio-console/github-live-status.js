@@ -18,6 +18,7 @@
    *  AbortController + timer inside requestOnce (see below). A hanging fetch is
    *  aborted after REQUEST_TIMEOUT_MS so retry/backoff can proceed; the timeout
    *  aborts ONLY the attempt, never the whole load, so the next attempt still runs. */
+  // tier-limit-keep: 2 mirrors functions/_lib/outbound-deadline.js TIMEOUT_CONTRACT
   const REQUEST_TIMEOUT_MS = 12000;
   const RETRY_DELAYS_MS = Object.freeze([800, 2400]); // backoff before retry #1 and #2
   const MAX_ATTEMPTS = RETRY_DELAYS_MS.length + 1; // initial request + 2 retries = 3

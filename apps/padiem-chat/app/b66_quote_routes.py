@@ -22,7 +22,7 @@ from starlette.responses import JSONResponse
 
 from .auth_routes import auth_ready, current_user_id
 from .b14_client import ChatRuntimeError
-from .byok_client import CustomProviderError, complete_owner_custom
+from .byok_client import CustomProviderError, complete_request_custom
 from .byok_credentials import CustomProviderSelectionError
 from .b66_quote_conversation import B66QuoteConversationInterpreter
 from .b66_registered_model_boundary import B66ModelRouteError
@@ -207,8 +207,8 @@ class _CustomQuoteConversationClient:
         reasoning_level: str | None = None,
         product_tier: str | None = None,
     ) -> dict[str, Any]:
-        return await complete_owner_custom(
-            self._request.app.state,
+        return await complete_request_custom(
+            self._request,
             uid=self._uid,
             selection=self._selection,
             messages=messages,

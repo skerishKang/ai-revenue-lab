@@ -34,6 +34,7 @@
       // reusing a list read before the person went elsewhere.
       let clawRunHistoryLeftSurface = false;
       let clawRunHistoryVisibilityEpoch = 0;
+      let clawRunHistoryFilterExplicit = false;
 
       // A write that changes a run's status makes every answer in the window
       // stale, so the next read asks the server again.
@@ -41,7 +42,21 @@
         clawRunsRead = emptyClawRunsRead();
       }
 
+      // The sidebar asks a different question: which of the conversations it has
+      // drawn are Claw threads. The server answers for exactly those, so the
+      // answer no longer depends on how much other work the account has done.
+      async function readClawThreadRuns(conversationIds) {
+        const asked = "?claw_threads=" + conversationIds.map(encodeURIComponent).join(",");
+        const response = await fetch("/api/claw/runs" + asked, {
+          headers: { "Accept": "application/json" }, cache: "no-store",
+        });
+        const data = await response.json().catch(() => null);
+        return { response, data };
+      }
+
       function readClawRuns(limit, epoch, options) {
+        // Its own read: a page of the history can not answer it.
+        if (options && Array.isArray(options.clawThreads)) return readClawThreadRuns(options.clawThreads);
         const force = Boolean(options && options.force === true);
         const now = Date.now();
         // An explicit refresh asks the server. A read already open still answers
@@ -330,11 +345,28 @@
           if (clawRunHistoryLoading) clawRunHistoryLoading.hidden = true;
           const includeGeneral = typeof window !== "undefined"
             && window.__padiemClawRunHistoryIncludeGeneral === true;
-          const visibleRuns = data.runs.filter((run) => {
+          let visibleRuns = data.runs.filter((run) => {
             if (!run || typeof run.run_id !== "string") return false;
             if (includeGeneral || (focusRunId && run.run_id === focusRunId)) return true;
             return !(run.action === "general" && !run.artifact && (run.status === "completed" || !run.status));
           });
+          // Preserve the existing tools-only default when tool runs exist.
+          // If only general conversations are recorded, never report that
+          // an owner with real receipts has no history. Select the existing
+          // "Include general chat" filter without overriding an explicit choice.
+          if (!includeGeneral && !clawRunHistoryFilterExplicit && visibleRuns.length === 0) {
+            const generalRuns = data.runs.filter((run) => run && typeof run.run_id === "string");
+            if (generalRuns.length) {
+              visibleRuns = generalRuns;
+              window.__padiemClawRunHistoryIncludeGeneral = true;
+              if (clawRunHistoryFilter) {
+                clawRunHistoryFilter.dataset.runFilter = "all";
+                clawRunHistoryFilter.setAttribute("aria-pressed", "true");
+                clawRunHistoryFilter.setAttribute("data-locale-key", "claw-runs-filter-all");
+                clawRunHistoryFilter.textContent = deps.uiT("claw-runs-filter-all");
+              }
+            }
+          }
           if (visibleRuns.length === 0) {
             // Empty history must not leave an empty list container visible.
             if (clawRunHistoryEmpty) clawRunHistoryEmpty.hidden = false;
@@ -344,7 +376,8 @@
           // Equal to the requested limit suggests (but does not prove) older runs.
           // Never invent a count or claim further runs exist until the next GET.
           if (deps.clawRunHistoryExpand) deps.clawRunHistoryExpand.hidden =
-            deps.clawRunHistoryLimit !== 10 || data.runs.length < 10;
+            data.has_more === true ? false : (data.has_more === false
+              || deps.clawRunHistoryLimit !== 10 || data.runs.length < 10);
           visibleRuns.forEach((run) => {
             clawRunHistoryList?.appendChild(renderClawRunCard(run));
           });
@@ -384,14 +417,14 @@
         deps.clawRunHistory.hidden = !show;
         if (clawRunHistoryDisclosure) clawRunHistoryDisclosure.hidden = !show;
         if (show) {
-          // Coming back to the workspace is a request for the current list; the
-          // first reveal may share the read the sidebar already started.
+          // A returning workspace asks for current data, never an older owner.
           const returning = clawRunHistoryLeftSurface;
           clawRunHistoryLeftSurface = false;
           loadClawRunHistory(returning ? { force: true } : undefined);
         }
         else {
           if (wasVisible) clawRunHistoryLeftSurface = true;
+          clawRunHistoryFilterExplicit = false;
           clawRunHistoryVisibilityEpoch += 1;
           deps.clawRunHistoryLimit = 10;
           if (typeof window !== "undefined") window.__padiemClawRunHistoryIncludeGeneral = false;
@@ -404,6 +437,7 @@
       function wireRunHistoryListeners() {
         if (clawRunHistoryFilter) {
           clawRunHistoryFilter.addEventListener("click", () => {
+            clawRunHistoryFilterExplicit = true;
             const next = window.__padiemClawRunHistoryIncludeGeneral !== true;
             window.__padiemClawRunHistoryIncludeGeneral = next;
             clawRunHistoryFilter.dataset.runFilter = next ? "all" : "tools";
@@ -420,9 +454,13 @@
         }
         if (deps.clawRunHistoryExpand) {
           deps.clawRunHistoryExpand.addEventListener("click", () => {
-            if (deps.clawRunHistoryInFlight || deps.clawRunHistoryLimit !== 10 ||
+            if (deps.clawRunHistoryInFlight || (deps.clawRunHistoryLimit !== 10 && deps.clawRunHistoryExpand.hidden) ||
                 deps.authState.authenticated !== true || deps.clawRunHistory.hidden) return;
-            deps.clawRunHistoryLimit = 30;
+            if (deps.clawRunHistoryLimit === 10) {
+              deps.clawRunHistoryLimit = 30;
+            } else {
+              deps.clawRunHistoryLimit *= 2;
+            }
             deps.clawRunHistoryExpand.hidden = true;
             void deps.loadClawRunHistory({ force: true });
           });

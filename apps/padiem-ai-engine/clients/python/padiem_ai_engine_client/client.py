@@ -632,7 +632,7 @@ _PC_XLSX_RANGE_RE = re.compile(r"([A-Z]{1,3})([1-9][0-9]{0,6}):([A-Z]{1,3})([1-9
 
 def _valid_pdf_selection(page, count):
     return (type(page) is int and type(count) is int
-            and 1 <= page <= (1 << 40) and 1 <= count <= _PC_PDF_MAX_PAGES)
+            and 1 <= page <= (1 << 40) and count >= 1)  # syntax only; Chat verifies caller grade
 
 
 def _valid_xlsx_selection(sheet, cell_range):
@@ -652,13 +652,11 @@ def _valid_xlsx_selection(sheet, cell_range):
     x, y = number(a), number(b)
     row_start, row_end = int(start), int(end)
     return (1 <= x <= y <= 16384 and 1 <= row_start <= row_end <= 1048576
-            and (y - x + 1) * (row_end - row_start + 1) <= _PC_XLSX_MAX_CELLS)
+            )  # syntax only; Chat verifies caller grade
 
 
 _PC_GATEWAY_TOOLS = {
-    # depth (1..3) widens one listing into one bounded deep walk; re-validated
-    # at every layer, so only a real integer in range crosses.
-    "claw.pc.list_files": {"path", "depth", "offset"},
+    "claw.pc.list_files": {"path", "depth", "offset", "cursor"},
     "claw.pc.read_file": {"path"},
     "claw.pc.write_file": {"path", "content", "mode"},
     # #7065: change part of an existing file; the same write authority.
@@ -668,8 +666,8 @@ _PC_GATEWAY_TOOLS = {
     "claw.pc.mkdir": {"path"},
     # Read-only additions: the Engine's own recursive name search, content
     # search and range read.
-    "claw.pc.search_files": {"path"},
-    "claw.pc.search_contents": {"path"},
+    "claw.pc.search_files": {"path", "cursor", "page_size", "cancel"},
+    "claw.pc.search_contents": {"path", "cursor", "page_size", "cancel"},
     "claw.pc.read_file_chunk": {"path", "offset", "length", "start_line", "line_count", "page", "page_count", "sheet", "range"},
     "claw.pc.browser_open": {"url"},
     "claw.pc.browser_read": set(),
@@ -685,11 +683,18 @@ _PC_GATEWAY_RESUME_TOOLS = frozenset({
     "claw.pc.list_files", "claw.pc.read_file", "claw.pc.search_files",
     "claw.pc.search_contents",
 })
+_PC_GATEWAY_FILE_RECEIPT_TOOLS = _PC_GATEWAY_RESUME_TOOLS | {
+    "claw.pc.read_file_chunk", "claw.pc.write_file", "claw.pc.edit_file",
+}
 #: The tools whose search text travels beside the tool id, never as an argument.
 _PC_GATEWAY_SEARCH_TOOLS = frozenset({"claw.pc.list_files", "claw.pc.search_contents",
                                      "claw.pc.search_files"})
+_PC_GATEWAY_PAGED_SEARCH_TOOLS = _PC_GATEWAY_SEARCH_TOOLS - {"claw.pc.list_files"}
 _PC_GATEWAY_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$")
 _PC_GATEWAY_JOB_ID = re.compile(r"dsp_[0-9a-f]{32}\Z")
+# Keep the standalone client dependency-free. Chat verifies caller grade.
+_PC_GATEWAY_WALK_CURSOR = re.compile(r"walk_[0-9a-f]{32}\Z")
+_PC_GATEWAY_SEARCH_CURSOR = re.compile(r"(?:walk_)?[0-9a-f]{32}\Z")
 
 
 def _parse_pc_gateway(value):
@@ -697,10 +702,20 @@ def _parse_pc_gateway(value):
         return None
     required = {"version", "source", "token_id", "request_id", "tool_id", "arguments"}
     if (not isinstance(value, Mapping) or not required <= set(value)
-            or set(value) - required - {"approval_id", "search_query", "browser_context"}
+            or set(value) - required - {"approval_id", "search_query", "browser_context", "confirm_writes",
+                                        "unbounded_wait", "response_due_ms", "file_receipt", "file_retry_fingerprint"}
             or type(value["version"]) is not int or value["version"] != 1
             or value["source"] != "mcp"):
         raise ValueError("Invalid PC gateway provenance")
+    if "confirm_writes" in value and type(value["confirm_writes"]) is not bool:
+        raise ValueError("Invalid PC gateway write confirmation policy")
+    if "unbounded_wait" in value and type(value["unbounded_wait"]) is not bool:
+        raise ValueError("Invalid PC gateway wait policy")
+    if "response_due_ms" in value and (
+        value.get("unbounded_wait") is not True or type(value["response_due_ms"]) is not int
+        or not 0 < value["response_due_ms"] < 2**53
+    ):
+        raise ValueError("Invalid PC gateway response deadline")
     for key in ("token_id", "request_id", "approval_id"):
         if key in value and (not isinstance(value[key], str) or not _PC_GATEWAY_ID.fullmatch(value[key])):
             raise ValueError("Invalid PC gateway reference")
@@ -715,8 +730,20 @@ def _parse_pc_gateway(value):
                             and type(item) is int)
                    and not (tool == "claw.pc.list_files" and key in {"depth", "offset"}
                             and type(item) is int)
+                   and not (tool in _PC_GATEWAY_PAGED_SEARCH_TOOLS and (
+                       key == "page_size" and type(item) is int
+                       or key == "cancel" and type(item) is bool))
                    for key, item in args.items())):
         raise ValueError("Invalid PC gateway tool arguments")
+    if "file_receipt" in value and (
+        value["file_receipt"] is not True or tool not in _PC_GATEWAY_FILE_RECEIPT_TOOLS
+    ):
+        raise ValueError("Invalid PC file receipt policy")
+    if "file_retry_fingerprint" in value:
+        fingerprint = value["file_retry_fingerprint"]
+        if (value.get("file_receipt") is not True or "job_id" in args or not isinstance(fingerprint, str)
+                or re.fullmatch(r"[0-9a-f]{64}", fingerprint) is None):
+            raise ValueError("Invalid PC file retry fingerprint")
     browser = tool in _PC_GATEWAY_BROWSER_TOOLS
     if tool == "claw.pc.browser_act":
         if (not set(args) <= _PC_GATEWAY_TOOLS[tool] or args.get("action") not in {"click", "type"}
@@ -735,20 +762,23 @@ def _parse_pc_gateway(value):
             # numbers entirely, which is the whole-file read it always was. A
             # listing may carry its depth the same way: the key set only grows
             # toward the admitted keys, and every value is re-checked below.
-            tool in ("claw.pc.read_file_chunk", "claw.pc.list_files")
+            tool in _PC_GATEWAY_PAGED_SEARCH_TOOLS | {"claw.pc.read_file_chunk", "claw.pc.list_files"}
             and {"path"} <= set(args)
             and set(args) <= _PC_GATEWAY_TOOLS[tool]):
         raise ValueError("Invalid PC gateway tool arguments")
-    if tool == "claw.pc.list_files" and (
-            "depth" in args and (type(args["depth"]) is not int
-                                 or isinstance(args["depth"], bool)
-                                 or not 1 <= args["depth"] <= 3)):
+    if tool in _PC_GATEWAY_PAGED_SEARCH_TOOLS and (
+            ("cursor" in args and _PC_GATEWAY_SEARCH_CURSOR.fullmatch(args["cursor"]) is None)
+            or ("page_size" in args and (type(args["page_size"]) is not int or not 1 <= args["page_size"] <= 50))  # tier-limit-keep: 3 mirrors the receiving-side page rows (SEARCH_PAGE_ROWS); this package has no core dependency
+            or ("cancel" in args and (type(args["cancel"]) is not bool
+                                      or args["cancel"] and "cursor" not in args))):
         raise ValueError("Invalid PC gateway tool arguments")
-    if tool == "claw.pc.list_files" and (
-            "offset" in args and (type(args["offset"]) is not int
-                                  or isinstance(args["offset"], bool)
-                                  or not 0 <= args["offset"] <= 10_000)):
-        raise ValueError("Invalid PC gateway tool arguments")
+    if tool == "claw.pc.list_files":
+        depth, offset = args.get("depth", 1), args.get("offset", 0)
+        if (type(depth) is not int or depth < 1 or type(offset) is not int or offset < 0
+                or depth > 1 and offset
+                or ("cursor" in args and (
+                    depth == 1 or _PC_GATEWAY_WALK_CURSOR.fullmatch(args["cursor"]) is None))):
+            raise ValueError("Invalid PC gateway tool arguments")
     if tool == "claw.pc.read_file_chunk":
         line_mode = "start_line" in args or "line_count" in args
         pdf_mode = "page" in args or "page_count" in args

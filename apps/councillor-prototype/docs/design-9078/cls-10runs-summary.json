@@ -1,0 +1,242 @@
+{
+  "820": {
+    "before": {
+      "cls_10_runs": [
+        0.00255627,
+        0.23237702,
+        0.23246107,
+        0.23138136,
+        0.23237702,
+        0.232422,
+        0.23246107,
+        0.23138136,
+        0.23245068,
+        0.23138136
+      ],
+      "cls_max": 0.23246107,
+      "peak_layout_shift": 0.22986573,
+      "peak_layout_shift_sources": [
+        {
+          "node": "profile-list",
+          "previousY": 534.06,
+          "currentY": 1080.2
+        },
+        {
+          "node": "site-footer",
+          "previousY": 1139.14,
+          "currentY": 0
+        },
+        {
+          "node": "<p class=\"source-note\">자료 출처: 전남광주통합특별시의회·광주광",
+          "previousY": 1069.34,
+          "currentY": 0
+        }
+      ],
+      "photo_at_final_layout": {
+        "x": 28,
+        "y": 152.0625,
+        "width": 280,
+        "height": 350
+      },
+      "video_at_final_layout": {
+        "x": 28,
+        "y": 534.0625,
+        "width": 764,
+        "height": 514.140625
+      },
+      "photo_loaded": true
+    },
+    "after": {
+      "cls_10_runs": [
+        0,
+        0.00151562,
+        0.00251129,
+        0.00151562,
+        0.00251129,
+        0.00151562,
+        0.00159968,
+        0.00255627,
+        0.00151562,
+        0.00251129
+      ],
+      "cls_max": 0.00255627,
+      "peak_layout_shift": 0.00251129,
+      "peak_layout_shift_sources": [
+        {
+          "node": "text",
+          "previousY": 376.31,
+          "currentY": 346.56
+        },
+        {
+          "node": "<div class=\"top-actions-frame\"><div class=\"to",
+          "previousY": 7.5,
+          "currentY": 7.5
+        },
+        {
+          "node": "",
+          "previousY": 1093.2,
+          "currentY": 1096.2
+        },
+        {
+          "node": "",
+          "previousY": 1145.39,
+          "currentY": 1148.39
+        }
+      ],
+      "photo_at_final_layout": {
+        "x": 28,
+        "y": 152.0625,
+        "width": 280,
+        "height": 350
+      },
+      "video_at_final_layout": {
+        "x": 28,
+        "y": 534.0625,
+        "width": 764,
+        "height": 514.140625
+      },
+      "photo_loaded": true
+    }
+  },
+  "390": {
+    "before": {
+      "cls_10_runs": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "cls_max": 0,
+      "peak_layout_shift": 0,
+      "peak_layout_shift_sources": [],
+      "photo_at_final_layout": {
+        "x": 51,
+        "y": 146.0625,
+        "width": 288,
+        "height": 360
+      },
+      "video_at_final_layout": {
+        "x": 0,
+        "y": 917.3125,
+        "width": 390,
+        "height": 303.765625
+      },
+      "photo_loaded": true
+    },
+    "after": {
+      "cls_10_runs": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "cls_max": 0,
+      "peak_layout_shift": 0,
+      "peak_layout_shift_sources": [],
+      "photo_at_final_layout": {
+        "x": 51,
+        "y": 146.0625,
+        "width": 288,
+        "height": 360
+      },
+      "video_at_final_layout": {
+        "x": 0,
+        "y": 917.3125,
+        "width": 390,
+        "height": 303.765625
+      },
+      "photo_loaded": true
+    }
+  },
+  "1440": {
+    "before": {
+      "cls_10_runs": [
+        0.10668987,
+        0.10668987,
+        0.10668692,
+        0.10665777,
+        0.10671258,
+        0.1066998,
+        0.10665777,
+        0.10665777,
+        0.10669629,
+        0.10665777
+      ],
+      "cls_max": 0.10671258,
+      "peak_layout_shift": 0.10651112,
+      "peak_layout_shift_sources": [
+        {
+          "node": "profile-list",
+          "previousY": 646.27,
+          "currentY": 0
+        }
+      ],
+      "photo_at_final_layout": {
+        "x": 80,
+        "y": 164.265625,
+        "width": 360,
+        "height": 450
+      },
+      "video_at_final_layout": {
+        "x": 80,
+        "y": 646.265625,
+        "width": 880,
+        "height": 579.390625
+      },
+      "photo_loaded": true
+    },
+    "after": {
+      "cls_10_runs": [
+        0.00017856,
+        0.00016563,
+        0.00021949,
+        0.00021949,
+        0.00021949,
+        0.00021949,
+        0.00016563,
+        0.00023291,
+        0.00018813,
+        0.00020146
+      ],
+      "cls_max": 0.00023291,
+      "peak_layout_shift": 0.00023291,
+      "peak_layout_shift_sources": [
+        {
+          "node": "<nav class=\"top-nav\" aria-label=\"주요 메뉴\">\n    ",
+          "previousY": 7.5,
+          "currentY": 7.5
+        },
+        {
+          "node": "<div class=\"top-actions-frame\"><div class=\"to",
+          "previousY": 7.5,
+          "currentY": 7.5
+        }
+      ],
+      "photo_at_final_layout": {
+        "x": 80,
+        "y": 164.265625,
+        "width": 360,
+        "height": 450
+      },
+      "video_at_final_layout": {
+        "x": 80,
+        "y": 646.265625,
+        "width": 880,
+        "height": 579.390625
+      },
+      "photo_loaded": true
+    }
+  }
+}

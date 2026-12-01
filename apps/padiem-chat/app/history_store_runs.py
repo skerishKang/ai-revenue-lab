@@ -15,6 +15,7 @@ from typing import Any
 
 from .pc_command_confirmation import STATUS_AWAITING_CONFIRMATION, STATUS_EXPIRED
 from .workspace_storage import _safe_identifier
+from .history_claw_threads import claw_thread_runs
 from .history_constants import (
     MAX_CLAW_RUNS,
     MAX_HISTORY_TITLE_CHARS,
@@ -49,6 +50,10 @@ from .history_text import (
 )
 from .history_store_core import StoreCore
 
+#: A run that has started and not ended. The conversation screen asks for these
+#: to keep showing work that is still going on (#5895).
+UNFINISHED_RUN_STATUSES = ("pending", "running")
+
 
 class RunStore(StoreCore):
     """실행 기록 (O구역 첫 묶음)."""
@@ -81,7 +86,8 @@ class RunStore(StoreCore):
         if status == STATUS_AWAITING_CONFIRMATION:
             await self.expire_stale_confirmation_cards(user_id)
         workspace = _safe_identifier("workspace_id", workspace_id)
-        content = _bounded_text(user_text, "user_text")
+        message_chars = await self._history_message_limit(user_id)
+        content = _bounded_text(user_text, "user_text", max_chars=message_chars)
         cid = validate_conversation_id(conversation_id)
         creating = cid is None
         project_id = None
@@ -98,7 +104,7 @@ class RunStore(StoreCore):
             project_id = owned.get("project_id")
         now = _now_iso()
         msg_id = _message_id()
-        key = await self._put_full_message(cid, msg_id, user_text.strip())
+        key = await self._put_full_message(cid, msg_id, user_text.strip(), preview_limit=message_chars)
         persisted = False
         try:
             if creating:
@@ -152,12 +158,12 @@ class RunStore(StoreCore):
         await self._run(
             "INSERT INTO conversations (id,user_id,project_id,title,created_at,updated_at,product_scope) "
             "VALUES (?,?,NULL,?,?,?,?)",
-            cid, user_id, ("웹 XLSX 원본 승인: " + filename)[:80], now, now,
+            cid, user_id, ("웹 엑셀 원본 승인: " + filename)[:80], now, now,  # tier-limit-keep: 2 existing stored conversation title length
             _require_product_scope(product_scope),
         )
         await self.record_claw_run(
             user_id=user_id, run_id=run_id, channel="web", action="xlsx_p01",
-            title=("XLSX 원본 확인: " + filename)[:120], status="running",
+            title=("엑셀 원본 확인: " + filename)[:120], status="running",  # tier-limit-keep: 2 existing stored run title length
             conversation_id=cid, workspace_id=scope,
         )
         return run_id
@@ -237,9 +243,10 @@ class RunStore(StoreCore):
             if not await _append_lane_answer(None, self, uid=user_id, run_id=run_id, content=answer):
                 return cid
         else:
-            content = _bounded_text(answer, "assistant_text")
+            message_chars = await self._history_message_limit(user_id)
+            content = _bounded_text(answer, "assistant_text", max_chars=message_chars)
             message_id = general_answer_message_id(run_id + ":chat-stream-answer")
-            key = await self._put_full_message(cid, message_id, answer.strip())
+            key = await self._put_full_message(cid, message_id, answer.strip(), preview_limit=message_chars)
             try:
                 await self._run(
                     _APPEND_USER_MESSAGE_SQL.replace("'user'", "'assistant'"),
@@ -259,8 +266,13 @@ class RunStore(StoreCore):
         action: str = "pc_drive_query",
         title_prefix: str = "PC 드라이브 조회: ",
         stage_run: bool = True, user_message_id: str | None = None,
+        connector_scope_key: str | None = None, connector_day: str = "",
+        connector_title: str = "", retain_shell_receipt: bool = False,
     ) -> str:
         """Stage a real b62 Chat owner conversation + pending PC tool run.
+
+        With ``conversation_id=None`` and ``connector_scope_key`` set, the
+        account+token+day connector conversation is reused or created here (#21).
 
         Chat-product twin of :meth:`record_txt_pending_run` for the #5015
         model-driven PC lanes: same conversation/user-message/run shape and
@@ -272,8 +284,27 @@ class RunStore(StoreCore):
             raise HistoryError("unsupported Chat PC action")
         if not isinstance(title_prefix, str) or not title_prefix:
             raise HistoryError("Chat PC title prefix is required")
+        if retain_shell_receipt:
+            session_receipt = (action == "pc_session" and validate_conversation_id(conversation_id)
+                               and connector_scope_key is None)
+            connector_receipt = (action == "pc_files_query" and conversation_id is None
+                                 and connector_scope_key)
+            if not ((session_receipt or connector_receipt) and stage_run and user_message_id is None):
+                raise HistoryError("a retained receipt needs an owned conversation")
+            return await _record_pc_receipt_run(
+                self, user_id=user_id, run_id=run_id, workspace_id=workspace_id,
+                user_text=user_text, title_prefix=title_prefix, connector_scope_key=connector_scope_key,
+                connector_day=connector_day, connector_title=connector_title,
+                conversation_id=conversation_id, action=action,
+            )
         workspace = _safe_identifier("workspace_id", workspace_id)
-        content = _bounded_text(user_text, "user_text")
+        message_chars = await self._history_message_limit(user_id)
+        content = _bounded_text(user_text, "user_text", max_chars=message_chars)
+        if conversation_id is None and connector_scope_key is not None:
+            conversation_id = await _ensure_chat_pc_drive_conversation(
+                self, user_id=user_id, scope_key=connector_scope_key,
+                day=connector_day, title=connector_title,
+            )
         cid = validate_conversation_id(conversation_id)
         creating = cid is None
         project_id = None
@@ -290,21 +321,26 @@ class RunStore(StoreCore):
             project_id = owned.get("project_id")
         now = _now_iso()
         msg_id = _message_reference(user_message_id) if user_message_id is not None else _message_id()
-        key = await self._put_full_message(cid, msg_id, user_text.strip())
+        key = await self._put_full_message(cid, msg_id, user_text.strip(), preview_limit=message_chars)
         persisted = False
         try:
+            # #21: conversation creation (only on a new thread), the staged user
+            # message and the conversation touch are one write sequence, so a
+            # busy lane sends one batch instead of three separate writes.
+            statements: list[tuple[str, tuple]] = []
             if creating:
-                await self._run(
+                statements.append((
                     "INSERT INTO conversations (id,user_id,project_id,title,created_at,updated_at,product_scope) "
                     "VALUES (?,?,NULL,?,?,?,?)",
-                    cid, user_id, _title_from_user_text(content), now, now, PRODUCT_SCOPE_CHAT,
-                )
+                    (cid, user_id, _title_from_user_text(content), now, now, PRODUCT_SCOPE_CHAT),
+                ))
             # #5226: the same atomic sequence rule as a Chat exchange.
-            await self._run(
-                _APPEND_USER_MESSAGE_SQL,
-                cid,
-                msg_id, cid, content, now,
-            )
+            statements.append((_APPEND_USER_MESSAGE_SQL, (cid, msg_id, cid, content, now)))
+            statements.append((
+                "UPDATE conversations SET updated_at=? WHERE id=? AND user_id=?",
+                (now, cid, user_id),
+            ))
+            await self._batch_run(statements)
             persisted = True
             if stage_run:
                 await self.record_claw_run(
@@ -312,10 +348,6 @@ class RunStore(StoreCore):
                     action=action, title=(title_prefix + content)[:MAX_HISTORY_TITLE_CHARS],
                     status="pending", conversation_id=cid, workspace_id=workspace,
                 )
-            await self._run(
-                "UPDATE conversations SET updated_at=? WHERE id=? AND user_id=?",
-                now, cid, user_id,
-            )
         except Exception:
             # Only a turn that never landed may lose its R2 original.
             if not persisted and key is not None:
@@ -439,33 +471,48 @@ class RunStore(StoreCore):
         )
 
     async def list_recent_claw_runs(
-        self, user_id: str, limit: int = MAX_CLAW_RUNS, workspace_id: str | None = None
+        self, user_id: str, limit: int | None = None, workspace_id: str | None = None,
+        *, conversation_id: str | None = None, unfinished: bool = False,
     ) -> list[dict[str, Any]]:
         # #7603: reading the run history retires a card whose window has passed,
         # so an unanswered card can never keep reading as ``waiting_approval``.
         if isinstance(user_id, str) and user_id:
             await self.expire_stale_confirmation_cards(user_id)
-        bounded = max(1, min(int(limit), MAX_CLAW_RUNS))
+        cap = (await self._history_tier_limits(user_id)).chat_recent_runs
+        requested = cap if limit is None else max(1, int(limit))
+        bounded = -1 if requested is None else requested if cap is None else min(requested, cap)
         columns = (
             "SELECT run_id, channel, action, title, status, created_at, updated_at, result_summary, "
             "artifact_document_id, artifact_filename, artifact_media_type, conversation_id "
             "FROM claw_run_history "
         )
+        # Every read is the owner's. With nothing else named this is the legacy
+        # user-scoped statement, unchanged.
+        conditions, values = ["user_id=?"], [user_id]
         if workspace_id is not None:
             # #2833 S2F3A: the tenant workspace filter is exact. A legacy row with
             # workspace_id IS NULL is never mixed into a tenant workspace result.
-            scoped = _safe_identifier("workspace_id", workspace_id)
-            rows = await self._all(
-                columns + "WHERE user_id=? AND workspace_id=? ORDER BY created_at DESC LIMIT ?",
-                user_id, scoped, bounded,
-            )
-        else:
-            # No workspace filter: preserve the legacy user-scoped behaviour.
-            rows = await self._all(
-                columns + "WHERE user_id=? ORDER BY created_at DESC LIMIT ?",
-                user_id, bounded,
-            )
+            conditions.append("workspace_id=?")
+            values.append(_safe_identifier("workspace_id", workspace_id))
+        if conversation_id is not None:
+            # One conversation's runs. Another owner's conversation matches no
+            # row, exactly as a conversation that does not exist.
+            conditions.append("conversation_id=?")
+            values.append(conversation_id)
+        if unfinished:
+            conditions.append("status IN (%s)" % ",".join("?" for _ in UNFINISHED_RUN_STATUSES))
+            values.extend(UNFINISHED_RUN_STATUSES)
+        rows = await self._all(
+            columns + "WHERE " + " AND ".join(conditions) + " ORDER BY created_at DESC LIMIT ?",
+            *values, bounded,
+        )
         return [_run_history_public(row) for row in rows]
+
+    async def list_claw_thread_runs(
+        self, user_id: str, conversation_ids: list[str],
+    ) -> list[dict[str, Any]]:
+        """For each named conversation, the run that makes it a Claw thread, if it has one."""
+        return await claw_thread_runs(self, user_id, conversation_ids)
 
     async def update_claw_run_status(
         self,
@@ -500,8 +547,9 @@ class RunStore(StoreCore):
             "UPDATE claw_run_history SET status=?, updated_at=?, "
             "result_summary=CASE WHEN ? IS NULL THEN result_summary ELSE ? END "
             "WHERE run_id=? AND user_id=? AND status<>'completed' "
+            "AND status<>? "
             "AND (? <> 'running' OR action NOT IN ('pc_files_query','pc_browser_query') OR status NOT IN ('failed', 'cancelled', 'timed_out'))",
-            status, _now_iso(), summary, summary, run_id, user_id, status,
+            status, _now_iso(), summary, summary, run_id, user_id, status, status,
         )
         return _changed_rows(result) > 0
 
@@ -627,6 +675,12 @@ class RunStore(StoreCore):
         if claim.get("admitted") not in PC_SCOPE_NOTICE_LABELS or len(encoded) > 1024:
             raise HistoryError("PC scope claim is invalid")
         content = PC_SCOPE_NOTICE_LABELS[claim["admitted"]] + "\n<!--pc_scope:" + encoded + "-->"
+        # A retried context/dispatch call pins the same claim again. Reading the
+        # existing notice first keeps that repeat a read: Chat's database is
+        # shared by every lane (#21), so a no-op INSERT must not take the write
+        # lock on each retry.
+        if await self.get_pc_run_scope(user_id=user_id, run_id=run_id) == claim:
+            return
         cid = owned["conversation_id"]
         # A concurrent conflicting admission loses INSERT OR IGNORE and the
         # read-back comparison refuses it. Existing messages carry the record;
@@ -839,3 +893,91 @@ class RunStore(StoreCore):
             "answer": answer,
             "answer_source": "model_reply",
         }
+
+
+async def _ensure_chat_pc_drive_conversation(
+    store: "RunStore", *, user_id: str, scope_key: str, day: str, title: str,
+) -> str:
+    """One connector conversation per account, token and UTC day.
+
+    Before this, every MCP PC tool call inserted its own "external AI PC
+    work" conversation, so a busy lane multiplied conversation rows and
+    writes on the database it shares with Chat (#21). The id is derived
+    from (account, token, day), so a call reuses the conversation it
+    already has — no mapping table — and the next day starts a new one.
+    The token is in the key so two connections of one account never share
+    a visible thread; the day bounds how long one thread grows.
+    """
+    if not isinstance(user_id, str) or not user_id:
+        raise HistoryError("user_id is required")
+    if not isinstance(scope_key, str) or not scope_key:
+        raise HistoryError("scope_key is required")
+    day_ref = day if isinstance(day, str) and len(day) == 10 else ""
+    digest = hashlib.sha256(
+        ("chat-pc-drive-conversation:" + user_id + ":" + scope_key + ":" + day_ref).encode("utf-8")
+    ).hexdigest()
+    conversation_id = validate_conversation_id("chat_" + digest[:32])
+    existing = await store.get_conversation(
+        user_id, conversation_id, product_scope=PRODUCT_SCOPE_CHAT
+    )
+    if existing is not None:
+        return conversation_id
+    now = _now_iso()
+    await store._run(
+        "INSERT OR IGNORE INTO conversations (id, user_id, project_id, title, created_at, updated_at, product_scope) "
+        "VALUES (?, ?, NULL, ?, ?, ?, ?)",
+        conversation_id, user_id, (title or "외부 AI PC 작업")[:MAX_HISTORY_TITLE_CHARS],
+        now, now, PRODUCT_SCOPE_CHAT,
+    )
+    return conversation_id
+
+
+async def _record_pc_receipt_run(
+    store: "RunStore", *, user_id: str, run_id: str, workspace_id: str, user_text: str,
+    connector_scope_key: str | None, connector_day: str, connector_title: str, title_prefix: str,
+    conversation_id: str | None, action: str,
+) -> str:
+    """Keep one origin and one user turn when a PC receipt is retried."""
+    workspace = _safe_identifier("workspace_id", workspace_id)
+    existing = await store.get_claw_run(user_id, run_id)
+    if existing is None:
+        cid = conversation_id
+        if cid is None:
+            cid = await _ensure_chat_pc_drive_conversation(
+                store, user_id=user_id, scope_key=connector_scope_key,
+                day=connector_day, title=connector_title,
+            )
+        message_chars = await store._history_message_limit(user_id)
+        content = _bounded_text(user_text, "user_text", max_chars=message_chars)
+        title = (title_prefix + content)[:MAX_HISTORY_TITLE_CHARS]
+        now = _now_iso()
+        message_id = general_answer_message_id(run_id + ":mcp-shell-user")
+        await store._batch_run([
+            (
+                "INSERT INTO claw_run_history "
+                "(id,user_id,run_id,channel,action,title,status,created_at,updated_at,conversation_id,workspace_id) "
+                "SELECT ?, ?, ?, 'web', ?, ?, 'pending', ?, ?, ?, ? FROM conversations "
+                "WHERE id=? AND user_id=? AND product_scope=? AND deleted_at IS NULL "
+                "ON CONFLICT(run_id) DO NOTHING",
+                (_run_history_id(), user_id, run_id, action, title, now, now, cid, workspace,
+                 cid, user_id, PRODUCT_SCOPE_CHAT),
+            ),
+            (
+                _APPEND_USER_MESSAGE_SQL +
+                " WHERE EXISTS (SELECT 1 FROM claw_run_history "
+                "WHERE run_id=? AND user_id=? AND conversation_id=? AND workspace_id=?) "
+                "AND NOT EXISTS (SELECT 1 FROM messages WHERE id=?)",
+                (cid, message_id, cid, content, now, run_id, user_id, cid, workspace, message_id),
+            ),
+            (
+                "UPDATE conversations SET updated_at=? WHERE id=? AND user_id=? AND updated_at<? "
+                "AND EXISTS (SELECT 1 FROM messages WHERE id=? AND conversation_id=?)",
+                (now, cid, user_id, now, message_id, cid),
+            ),
+        ])
+        existing = await store.get_claw_run(user_id, run_id)
+    if (existing is None or existing["action"] != action
+            or existing["workspace_id"] != workspace or not existing["conversation_id"]
+            or (conversation_id is not None and existing["conversation_id"] != conversation_id)):
+        raise HistoryForbidden("PC run is not owned by current conversation")
+    return existing["conversation_id"]

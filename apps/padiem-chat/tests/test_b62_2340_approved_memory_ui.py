@@ -198,6 +198,15 @@ async function fetchImpl(url, opts) {
   if (u.startsWith("/api/auth/status")) return jsonResponse(200, { ready: true, authenticated: true, user: { name: "owner" }, history_ready: false, project_files_ready: false });
   if (u.startsWith("/api/projects")) return jsonResponse(200, { projects: [] });
   if (u.startsWith("/api/conversations")) return jsonResponse(200, { conversations: [] });
+  if (u.startsWith("/api/claw/memory/mem_b") && method === "GET") return jsonResponse(200, { ok: true, memory: listState.memories[0] });
+  if (u.startsWith("/api/claw/memory/mem_b") && method === "PATCH") {
+    const target = listState.memories[0];
+    const sent = JSON.parse(opts.body);
+    target.name = sent.name;
+    target.note = sent.note;
+    return jsonResponse(200, { ok: true, memory: target });
+  }
+  if (u.startsWith("/api/claw/memory/mem_b") && method === "DELETE") { listState = { memories: [] }; return jsonResponse(200, { ok: true, deleted: true, memory_id: "mem_b" }); }
   if (u.startsWith("/api/claw/memory/approve")) { listState = { memories: [{ memory_id: "mem_a", memory_type: "customer_contact_candidate", name: "A업체", note: "잠재 고객", source_channel: "kakao", status: "approved", created_at: "2026-09-10T09:00:00Z", updated_at: "2026-09-10T09:00:00Z" }] }; return jsonResponse(200, { ok: true, memory: listState.memories[0] }); }
   if (u.startsWith("/api/claw/memory/reject")) return jsonResponse(200, { ok: true, persisted: false });
   if (u.startsWith("/api/claw/memory")) return jsonResponse(200, { ok: true, memories: listState.memories });
@@ -221,6 +230,12 @@ const sandbox = {
     "claw-memory-detail": "상세",
     "claw-memory-close": "닫기",
     "claw-memory-error-generic": "허락된 메모리 처리에 실패했습니다.",
+    "claw-memory-edit": "고치기",
+    "claw-memory-delete": "지우기",
+    "claw-memory-save": "저장",
+    "claw-memory-cancel": "취소",
+    "claw-memory-close": "닫기",
+    "claw-memory-saved": "저장했습니다.",
   }[k] || k) },
   PadiemChatLifecycle: { states: { IDLE: "idle", STREAMING: "streaming", COMPLETED: "completed", FAILED: "failed", CANCELLED: "cancelled", TIMED_OUT: "timed_out" }, set() {} },
   PadiemConfirmDialog: { confirm: async () => true },
@@ -249,6 +264,15 @@ function findButton(root, text) {
   while (stack.length) {
     const el = stack.shift();
     if (String(el.tagName).toUpperCase() === "BUTTON" && el.textContent === text) return el;
+    stack.push(...(el.children || []));
+  }
+  return null;
+}
+function findTag(root, tag) {
+  const stack = [...(root.children || [])];
+  while (stack.length) {
+    const el = stack.shift();
+    if (String(el.tagName).toLowerCase() === tag) return el;
     stack.push(...(el.children || []));
   }
   return null;
@@ -317,6 +341,46 @@ function collectText(root) {
   const dom = collectText(byId.clawApprovedList) + " " + collectText(byId.clawMemoryReview);
   if (dom.indexOf("user_id") >= 0 || dom.indexOf("workspace_id") >= 0) fail("SENSITIVE_FIELD_DOM_PROJECTION");
 
+  // 7) #8981 edit: card action -> edit form -> save sends PATCH with name and note only.
+  listState = { memories: [{ memory_id: "mem_b", memory_type: "customer_contact_candidate", name: "B업체", note: "메모", source_channel: "kakao", status: "approved", created_at: "2026-09-11T09:00:00Z", updated_at: "2026-09-11T09:00:00Z" }] };
+  byId.clawApprovedRefresh.click();
+  await tick(40);
+  const editAction = findButton(byId.clawApprovedList, "고치기");
+  if (!editAction) fail("EDIT_ACTION_MISSING");
+  editAction.click();
+  await tick(40);
+  const nameField = findTag(byId.clawApprovedList, "input");
+  const noteField = findTag(byId.clawApprovedList, "textarea");
+  if (!nameField || !noteField || nameField.value !== "B업체" || noteField.value !== "메모") fail("EDIT_FORM_NOT_PREFILLED");
+  nameField.value = "B업체 수정";
+  noteField.value = "새 메모";
+  const saveAction = findButton(byId.clawApprovedList, "저장");
+  if (!saveAction) fail("SAVE_BUTTON_MISSING");
+  saveAction.click();
+  await tick(60);
+  const patchCalls = requests.filter((r) => r.method === "PATCH");
+  if (patchCalls.length !== 1) fail("PATCH_CALLS_ONCE");
+  const patchBody = patchCalls[0].body || {};
+  if (Object.keys(patchBody).sort().join(",") !== "name,note") fail("PATCH_BODY_KEYS");
+  if (patchBody.name !== "B업체 수정" || patchBody.note !== "새 메모") fail("PATCH_BODY_VALUES");
+  if (collectText(byId.clawApprovedList).indexOf("B업체 수정") < 0) fail("EDIT_RESULT_NOT_RENDERED");
+  if (collectText(byId.clawApprovedList).indexOf("저장했습니다.") < 0) fail("EDIT_SAVED_NOTICE_MISSING");
+
+  // 8) #8981 delete: a declined question sends nothing; a confirmed delete removes the row.
+  sandbox.PadiemConfirmDialog = { confirm: async () => false };
+  const deleteAction = findButton(byId.clawApprovedList, "지우기");
+  if (!deleteAction) fail("DELETE_ACTION_MISSING");
+  deleteAction.click();
+  await tick(40);
+  if (requests.some((r) => r.method === "DELETE")) fail("DELETE_SENT_WITHOUT_CONFIRMATION");
+  sandbox.PadiemConfirmDialog = { confirm: async () => true };
+  deleteAction.click();
+  await tick(60);
+  const deleteCalls = requests.filter((r) => r.method === "DELETE");
+  if (deleteCalls.length !== 1 || deleteCalls[0].url !== "/api/claw/memory/mem_b") fail("DELETE_CALLS_ENDPOINT_ONCE");
+  if (collectText(byId.clawApprovedList).indexOf("B업체 수정") >= 0) fail("DELETED_ROW_STILL_VISIBLE");
+  if (byId.clawApprovedEmpty.hidden !== false) fail("DELETED_EMPTY_STATE_MISSING");
+
   console.log(JSON.stringify({ ok: true, requests }));
 })().catch((e) => { console.log(JSON.stringify({ ok: false, error: String((e && e.stack) || e) })); });
 """
@@ -375,6 +439,30 @@ def test_behavioral_reject_endpoint_called() -> None:
     assert len(reject) == 1
 
 
+def test_behavioral_edit_sends_only_name_and_note() -> None:
+    payload = _run_harness()
+    assert payload.get("ok") is True, payload
+    patch = [r for r in payload["requests"] if r["method"] == "PATCH"]
+    assert len(patch) == 1
+    assert sorted(patch[0]["body"]) == ["name", "note"]
+    assert patch[0]["body"] == {"name": "B업체 수정", "note": "새 메모"}
+
+
+def test_behavioral_delete_asks_first_and_then_deletes_once() -> None:
+    payload = _run_harness()
+    assert payload.get("ok") is True, payload
+    deletes = [r for r in payload["requests"] if r["method"] == "DELETE"]
+    assert len(deletes) == 1
+    assert deletes[0]["url"] == "/api/claw/memory/mem_b"
+
+
+def test_edit_and_delete_controls_are_wired() -> None:
+    source = _app_source()
+    assert 'method: "PATCH"' in source
+    assert 'method: "DELETE"' in source
+    assert '/api/claw/memory/${encodeURIComponent(memoryId)}' in source
+
+
 if __name__ == "__main__":
     test_html_has_approved_memory_and_review_surfaces()
     test_no_forbidden_interception_tokens()
@@ -385,4 +473,6 @@ if __name__ == "__main__":
     test_behavioral_harness_passes()
     test_behavioral_approve_requires_explicit_click()
     test_behavioral_reject_endpoint_called()
+    test_behavioral_edit_sends_only_name_and_note()
+    test_behavioral_delete_asks_first_and_then_deletes_once()
     print("B62_APPROVED_MEMORY_UI_TESTS=PASS")

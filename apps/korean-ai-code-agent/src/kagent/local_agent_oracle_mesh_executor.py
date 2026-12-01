@@ -18,9 +18,12 @@ from .local_agent_user_helper_guards import (
     USER_HELPER_PIPE_GUARD_PS,
     USER_HELPER_SECRET_PATH_GUARD_PS,
 )
+from .local_agent_gate_left import GateLeft
 from .pc_correlation import run_hash as _pc_run_hash
 from . import local_agent_mesh_command_phases as phases, local_agent_mesh_stall_watch as stall
 from .pairing_tag_recarry import PAIRING_TAG_RECARRY_SECONDS, mark_carried, should_carry
+from .presence_connected_carry import connected_entries, connected_provider_for
+from .local_agent_result_payload import result_payload
 
 import base64
 import hashlib
@@ -36,27 +39,39 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from dataclasses import dataclass, field
+from contextlib import nullcontext
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from typing import Any, Callable, Optional
 
 from .contracts import ContractError
 from .local_agent_meshcentral_private_reader import (
+    MeshCentralDownloadFailed,
     MeshCentralReadRequestRefused,
     MeshCentralReadTooLarge,
+    MeshCentralReadRefused,
+    MeshCentralReadTimeout,
 )
+from .local_agent_pc_image_transport import image_for_transport, IMAGE_WIRE_PREVIEW_THRESHOLD
+from .local_agent_pc_image_preview import preview_script, preview_bytes
 from .local_agent_meshcentral_command_port import (
     _MAX_ARGV_ELEMENT_BYTES as _OS_ARGV_ELEMENT_BYTES,
 )
+from .local_agent_helper_attachment import pipe_client_template
+from .local_agent_mesh_user_heartbeat import USER_HELPER_TRANSPORT_HEARTBEAT_PS
+from .local_agent_mesh_console_minute import console_exchange
+from .local_agent_oracle_background_shell import run_background_with_console, run_dispatch_command
 from .local_agent_oracle_user_mode import (
+    acknowledge_user_mode_result,
     end_user_mode_job as _end_user_mode_job_impl,
+    parse_user_helper_receipt,
     run_user_mode_command,
 )
 from .reparse_guard import walk_hits_reparse_point
 from .local_agent_user_helper_outcome import parse_user_helper_outcome, session_refused, parse_session_helper_outcome
 from .local_agent_session_request import (
     SessionRequestRefused, prepare_session_command, session_material,
-    background_session_error, session_enabled as session_enabled_from_env, usable_input_text, session_transport_failure,
+    background_session_error, session_enabled as session_enabled_from_env, valid_polled_session_input, session_transport_failure,
 )
 
 _DEVICE_ID_RAW = re.compile(r"^[A-Za-z0-9_.$:@+\-]{1,256}\Z")
@@ -248,7 +263,12 @@ MAX_COMMAND_BYTES: int | None = None
 #: still refused whole, never truncated — and leaves the one-answer size to
 #: the platform that carries the bytes.
 MAX_READ_BYTES_ENVELOPE: int | None = None
-MAX_READ_BYTES = 6_000_000
+#: The member download envelope, from the one connector-limit table. The
+#: administrator lane has no number of ours at all: the poll names
+#: ``read_unbounded`` and this default is not applied.
+from padiem_ai_core.pc_tool_limits import MEMBER_LIMITS as _MEMBER_LIMITS
+
+MAX_READ_BYTES = _MEMBER_LIMITS.download_max_bytes
 #: Existing PC-file error markers the Engine already maps. A read failure is a
 #: truthful body, not an empty success: the executor reports the marker so the
 #: verified result lane can deliver the same outcome the model lane expects.
@@ -258,6 +278,9 @@ PC_FILE_TOO_LARGE_MARKER = PC_FILE_ERROR_PREFIX + "too_large"
 #: whole read before the download starts (the PC-side ReparsePoint walk).
 PC_FILE_LINK_REFUSED_MARKER = PC_FILE_ERROR_PREFIX + "link_refused"
 PC_FILE_READ_FAILED_MARKER = PC_FILE_ERROR_PREFIX + "read_failed"
+PC_FILE_DOWNLOAD_FAILED_MARKER = PC_FILE_ERROR_PREFIX + "download_failed"
+PC_FILE_DOWNLOAD_STALLED_MARKER = PC_FILE_ERROR_PREFIX + "download_stalled"
+PC_FILE_NOT_FOUND_MARKER = PC_FILE_ERROR_PREFIX + "not_found"
 #: #7447: a non-image binary refuses with its own reason instead of the
 #: generic read failure, so the caller can name what happened.
 PC_FILE_BINARY_NOT_SUPPORTED_MARKER = PC_FILE_ERROR_PREFIX + "binary_not_supported"
@@ -271,6 +294,35 @@ _IMAGE_MAGIC: tuple[tuple[bytes, str], ...] = (
     (b"GIF87a", "image/gif"),
     (b"GIF89a", "image/gif"),
 )
+
+
+_BOM_TEXT_ENCODINGS: tuple[tuple[bytes, str], ...] = (
+    (b"\xef\xbb\xbf", "utf-8"),
+    (b"\xff\xfe", "utf-16-le"),
+    (b"\xfe\xff", "utf-16-be"),
+)
+
+
+def _bom_decoded_text(raw: bytes) -> tuple[bytes, str] | None:
+    """#30: a BOM names the text encoding, so the answer is UTF-8 text.
+
+    Windows PowerShell 5.1 writes ``>`` and ``Out-File`` output as UTF-16LE, so a
+    log or build file is text that does not decode as UTF-8 and used to be
+    refused as binary. A file that starts with any of the three text BOMs is
+    decoded with that encoding's own codec and re-encoded as UTF-8 without the
+    BOM; ``None`` means "no BOM, keep the existing judgement". A BOM that does
+    not decode (an odd-length UTF-16 file) is not text either, and returns
+    ``None`` so the existing refusal keeps its wording.
+    """
+    for bom, codec in _BOM_TEXT_ENCODINGS:
+        if not raw.startswith(bom):
+            continue
+        try:
+            text = raw[len(bom):].decode(codec)
+        except UnicodeDecodeError:
+            return None
+        return text.encode("utf-8"), codec
+    return None
 
 
 def _sniff_image_mime(raw: bytes) -> str | None:
@@ -348,6 +400,10 @@ _PENDING_BODY_PREFIX = "pending-result-"
 _PENDING_BODY_SUFFIX = ".body"
 
 
+# #261201: one summary line per this many seconds of presence beats.
+PRESENCE_BEAT_SUMMARY_SECONDS = 600.0  # tier-limit-keep: 3 journal summary cadence only; it never gates a beat
+
+
 class OracleMeshChannelRefused(RuntimeError):
     """Bounded refusal of one executor/server exchange. Never carries content.
 
@@ -395,6 +451,12 @@ class OracleMeshDispatch:
     #: #5015: server-computed read bound. Only the poll response may set it;
     #: a missing value keeps the shared 6 MB read envelope for older servers.
     max_bytes: int | None = None
+    #: 2026-11-29: the server's administrator lane asks for the whole file and
+    #: names no product bound. Only the poll response may set it, and never
+    #: beside ``max_bytes``: an older server keeps the historical envelope.
+    read_unbounded: bool = False
+    #: The queue may mark list/search as non-mutating even when kind=command.
+    read_only: bool = False
     #: #6460 step 2: the typed value, delivered once by the poll that
     #: claimed this dispatch. Kept off every persisted record here.
     desktop_text: str | None = None
@@ -406,6 +468,7 @@ class OracleMeshDispatch:
     granted_root: str | None = None
     # Only the authenticated queue projection may set these fields.
     background: bool = False
+    shell_detached: bool | None = None
     owner_ref: str | None = None
     # #7076c: route command through the PC logged-in user helper (pipe).
     user_mode: bool = False
@@ -438,6 +501,7 @@ class OracleMeshExecutionOutcome:
     #: Human-readable observation for lanes whose evidence is not the body
     #: itself (desktop notes and screenshot descriptions). Always text-safe.
     note: str = ""
+    helper_receipt: tuple[str, str] | None = field(default=None, repr=False)
 
 
 def _require_text(value: Any, name: str) -> str:
@@ -619,6 +683,21 @@ def _parse_single_roundtrip(raw: bytes) -> tuple[str, bytes | None]:
     return "bytes", payload
 
 
+def _effective_read_bound(dispatch: "OracleMeshDispatch") -> int | None:
+    """The bound one claimed dispatch asks the transport for.
+
+    The server's per-row number wins. A row with neither number keeps the
+    member download envelope; only the administrator lane's explicit
+    ``read_unbounded`` asks for no bound at all (``None``), leaving whatever
+    the transfer and the receiving side do as the only limits.
+    """
+    if isinstance(dispatch.max_bytes, int):
+        return dispatch.max_bytes
+    if dispatch.read_unbounded:
+        return None
+    return MAX_READ_BYTES
+
+
 def _desktop_dispatch_text(dispatch: "OracleMeshDispatch") -> str | None:
     """The typed value for a type op, and only from the claim that carried it.
 
@@ -635,6 +714,29 @@ def _desktop_dispatch_text(dispatch: "OracleMeshDispatch") -> str | None:
         return None
     text = dispatch.desktop_text
     return text if isinstance(text, str) and text else None
+
+
+def _ps_quote_hint(command: Any, outcome: "OracleMeshExecutionOutcome") -> "OracleMeshExecutionOutcome":
+    """Add one hint line when a PS 5.1 command failed with a bash-style backslash-quote.
+
+    #16: Windows PowerShell 5.1 drops the inner quotes of a bash-style escape
+    when it hands arguments to a native program, so a jq filter with one arrives
+    split. Rewriting the command across quoting rules risks changing what the
+    user asked to run, so a failing command gets the correct spelling instead:
+    a backtick-quote or single quotes. Success and unrelated failures are untouched.
+    """
+    if not isinstance(command, str) or '\\"' not in command:
+        return outcome
+    if getattr(outcome, "termination", None) != "exited":
+        return outcome
+    code = getattr(outcome, "exit_code", None)
+    if not isinstance(code, int) or isinstance(code, bool) or code == 0:
+        return outcome
+    body = getattr(outcome, "body", b"") or b""
+    hint = ('\n[힌트] PowerShell 5.1에서는 인자 안의 \\" 대신 `\\" 또는 작은따옴표를 쓰세요.').encode("utf-8")
+    if body.endswith(hint):
+        return outcome
+    return replace(outcome, body=body + hint)
 
 
 class OracleMeshExecutor:
@@ -671,9 +773,10 @@ class OracleMeshExecutor:
         presence_provider: Optional[Callable[[], Any]] = None,
         pairing_provider: Optional[Callable[[], Any]] = None,
         presence_round_begin: Optional[Callable[[], None]] = None,
-        read_single_roundtrip: bool = True,
+        read_single_roundtrip: bool = True, connected_provider: Optional[Callable[[int], Any]] = None,
         session_enabled: bool | None = None,
         share_clock: Callable[[], float] | None = None,
+        presence_beat_log: str | None = None,
     ) -> None:
         # The result lane may be aimed at the Chat host on this machine — the one
         # origin shape the edge middleware guards, rather than the public Worker. The
@@ -764,6 +867,7 @@ class OracleMeshExecutor:
         #: on the PC already finished, so that PC's console is free.
         self._active_by_node: dict[str, str] = {}
         self._active_background: dict[str, str] = {}
+        self._active_helper_carriers: set[str] = set()
         self._node_execution_locks: dict[str, threading.Lock] = {}
         self._background_jobs = None
         self._active_lock = threading.Lock()
@@ -797,6 +901,7 @@ class OracleMeshExecutor:
         if pairing_provider is not None and not callable(pairing_provider):
             raise ContractError("the pairing provider must be callable")
         self._pairing_provider = pairing_provider
+        self._connected_provider = connected_provider  # #261202, see presence_connected_carry
         # The round boundary of a shared device table, if the deployment hands one
         # over. It is called before either provider is read, never after.
         if presence_round_begin is not None and not callable(presence_round_begin):
@@ -808,6 +913,16 @@ class OracleMeshExecutor:
         if share_clock is not None and not callable(share_clock):
             raise ContractError("the share clock must be callable")
         self._share_clock = share_clock if callable(share_clock) else time.monotonic
+        # #261201: the beat line is written on a change of the carried state, with one
+        # summary per window. KAGENT_PRESENCE_BEAT_LOG=poll restores one line per beat.
+        mode = presence_beat_log if presence_beat_log is not None else os.environ.get(
+            "KAGENT_PRESENCE_BEAT_LOG", "changes")
+        self._beat_log_mode = "poll" if str(mode).strip().lower() == "poll" else "changes"
+        self._beat_clock = time.monotonic
+        self._beat_key = None
+        self._beat_polls = 0
+        self._beat_changes = 0
+        self._beat_window_at = self._beat_clock()
 
     # ---- channel -------------------------------------------------------
     def _origin_for(self, path: str) -> str:
@@ -856,6 +971,8 @@ class OracleMeshExecutor:
             # Retain the authenticated HTTPS request until a queued
             # dispatch is available. Old consumers still get immediate poll.
             **({"X-Oracle-Mesh-Wait": "5"} if path == POLL_PATH else {}),
+            **({"X-Oracle-Mesh-Short-Only": "1"}
+               if path == POLL_PATH and getattr(self, "_short_only", False) else {}),
         }
         if self._chat_reaches_edge and self._leg_for(path) == "chat":
             # The Chat host's edge middleware answers an unsigned loopback request with
@@ -976,9 +1093,10 @@ class OracleMeshExecutor:
             # ordinary presence fills what is left. Anything that does not fit is
             # simply not carried, and its tag stays unreported until a later poll.
             carried_ids = {entry["device_id"] for entry in tagged}
-            entries = (tagged + [
+            stable = (tagged + [
                 entry for entry in configured if entry["device_id"] not in carried_ids
             ])[:MAX_PRESENCE_ENTRIES]
+            entries = stable + connected_entries(self, {e["device_id"] for e in stable}, MAX_PRESENCE_ENTRIES - len(stable))
             self._carried_pairing_tags = [
                 entry.pop("pairing_tag") for entry in entries if "pairing_tag" in entry
             ]
@@ -991,15 +1109,43 @@ class OracleMeshExecutor:
         # #8043: a measurement line for the beat cadence, so an operator can
         # tell a slow beat from a slow refusal window in the journal. The values
         # the beat carries are never printed - only when it arrived and how many
-        # nodes it named.
-        print(
-            "oracle-mesh-executor presence_beat at=%s nodes=%d" % (
-                datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
-                len(entries),
-            ),
-            flush=True,
-        )
+        # nodes it named. #261201: the line is written when the carried state
+        # changes, and once per summary window otherwise (see _presence_beat_log).
+        self._presence_beat_log(entries, stable)
         return {"presence": entries}
+
+    def _presence_beat_log(self, entries: list[dict[str, Any]], stable: list | None = None) -> None:
+        """One journal line per change of the carried state, and one summary per window.
+
+        #261201: a quiet beat used to write a journal line on every poll. The beat
+        itself is sent exactly as before; only the line is quieter. The key is what
+        the server receives (device, connection, name), never the values printed.
+        KAGENT_PRESENCE_BEAT_LOG=poll restores one line per beat.
+        """
+        stamp = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        if self._beat_log_mode == "poll":
+            print("oracle-mesh-executor presence_beat at=%s nodes=%d" % (stamp, len(entries)), flush=True)
+            return
+        key = tuple(sorted(
+            (entry["device_id"], entry["connected"], entry.get("agent_name", ""))
+            for entry in (entries if stable is None else stable)
+        ))
+        self._beat_polls += 1
+        if key != self._beat_key:
+            self._beat_key = key
+            self._beat_changes += 1
+            print("oracle-mesh-executor presence_beat at=%s nodes=%d" % (stamp, len(entries)), flush=True)
+        now = self._beat_clock()
+        if now - self._beat_window_at >= PRESENCE_BEAT_SUMMARY_SECONDS:
+            print(
+                "oracle-mesh-executor presence_beat summary at=%s polls=%d changes=%d nodes=%d window_seconds=%d" % (
+                    stamp, self._beat_polls, self._beat_changes, len(entries),
+                    int(now - self._beat_window_at)),
+                flush=True,
+            )
+            self._beat_window_at = now
+            self._beat_polls = 0
+            self._beat_changes = 0
 
     def _presence_entry(self, row: Any) -> Optional[dict[str, Any]]:
         """One beat entry, or ``None`` when the row is not a well-formed beat.
@@ -1082,6 +1228,13 @@ class OracleMeshExecutor:
                         "chat channel returned an unbounded read limit", leg=leg,
                     )
                 max_bytes = supplied
+        read_only = dispatch.get("read_only", False)
+        if type(read_only) is not bool or (read_only and kind != "command"):
+            raise OracleMeshChannelRefused("invalid read-only dispatch", leg=leg)
+        unbounded = dispatch.get("read_unbounded", False)
+        if (type(unbounded) is not bool or (unbounded and kind != "read")
+                or (unbounded and max_bytes is not None)):
+            raise OracleMeshChannelRefused("invalid read bound dispatch", leg=leg)
         desktop_text = None
         if kind == "desktop":
             supplied_text = dispatch.get("desktop_text")
@@ -1096,6 +1249,10 @@ class OracleMeshExecutor:
         background = dispatch.get("background", False)
         if type(background) is not bool or (background and kind not in ("read", "command")):
             raise OracleMeshChannelRefused("invalid background dispatch", leg=leg)
+        shell_detached = dispatch.get("shell_detached")
+        if shell_detached is not None and (type(shell_detached) is not bool
+                                           or not background or kind != "command"):
+            raise OracleMeshChannelRefused("invalid shell execution mode", leg=leg)
         owner_ref = dispatch.get("owner_ref")
         if background:
             owner_ref = _require_text(owner_ref, "owner_ref")
@@ -1112,8 +1269,8 @@ class OracleMeshExecutor:
             raise OracleMeshChannelRefused("invalid user_mode dispatch", leg=leg)
         session_input_text = dispatch.get("session_input_text")
         if session_input_text is not None:
-            if (not user_mode or background or session_material(command_text) is None
-                    or not usable_input_text(session_input_text)):
+            if (not user_mode or background
+                    or not valid_polled_session_input(command_text, session_input_text)):
                 raise OracleMeshChannelRefused("invalid session input projection", leg=leg)
         # #7215: the user-mode stop channel, both fields together or not at all.
         cancel_poll_url = dispatch.get("cancel_poll_url")
@@ -1140,8 +1297,11 @@ class OracleMeshExecutor:
             desktop_text=desktop_text,
             session_input_text=session_input_text,
             max_bytes=max_bytes,
+            read_unbounded=unbounded,
+            read_only=read_only,
             granted_root=granted_root,
             background=background,
+            shell_detached=shell_detached,
             owner_ref=owner_ref,
             user_mode=user_mode,
             device_id=_require_text(dispatch.get("device_id"), "device_id") if dispatch.get("device_id") is not None else None,
@@ -1158,6 +1318,34 @@ class OracleMeshExecutor:
         if dispatch.kind == "desktop":
             return self._execute_desktop(dispatch)
         return self._execute_read(dispatch)
+
+    def _read_image_preview_fallback(
+        self, dispatch: OracleMeshDispatch,
+    ) -> bytes | None:
+        """Recover a preview only after the path has passed its PC reparse walk.
+
+        This method does not retry the failed file download. It reads only an
+        in-memory JPEG preview through the existing authorized command port.
+        """
+        if (not dispatch.granted_root or self._command_port is None
+                or not str(dispatch.file_path).lower().endswith((".png", ".jpg", ".jpeg", ".webp", ".gif"))):
+            return None
+        try:
+            with self._console_lock(dispatch.node_ref), console_exchange("read", dispatch.node_ref):
+                result = self._command_port.run_command(
+                    node_ref=dispatch.node_ref,
+                    command=preview_script(dispatch.file_path),
+                    timeout_seconds=CHANNEL_SOCKET_TIMEOUT_SECONDS,
+                )
+            if getattr(result, "termination", None) not in ("exited", "no_exit_code"):
+                return None
+            encoded = preview_bytes(getattr(result, "output", b""))
+            if encoded is not None:
+                self._trace_read(dispatch, "image_preview_fallback",
+                                 time.monotonic(), bytes=len(encoded))
+            return encoded
+        except Exception:
+            return None
 
     def _execute_read(
         self, dispatch: OracleMeshDispatch
@@ -1183,10 +1371,8 @@ class OracleMeshExecutor:
         # complete) refuses the read with the ``link_refused`` marker so not
         # one byte of an outside file crosses the relay. A server that names
         # no root keeps the read exactly as it was before this guard.
-        read_bound = dispatch.max_bytes
-        if read_bound is None:
-            read_bound = MAX_READ_BYTES
-        if MAX_READ_BYTES_ENVELOPE is not None:
+        read_bound = _effective_read_bound(dispatch)
+        if read_bound is not None and MAX_READ_BYTES_ENVELOPE is not None:
             read_bound = max(1, min(read_bound, MAX_READ_BYTES_ENVELOPE))
         guard_started = time.monotonic()
         raw: bytes | None = None
@@ -1200,7 +1386,7 @@ class OracleMeshExecutor:
                 )
             if self._command_port is not None:
                 refused = False
-                if self._read_single_roundtrip:
+                if self._read_single_roundtrip and read_bound is not None:
                     raw, refused = self._read_in_one_roundtrip(
                         dispatch, read_bound, guard_started,
                     )
@@ -1242,9 +1428,10 @@ class OracleMeshExecutor:
             # None that used to travel here refused every read from 2026-10-29 on.
             if self._timeout is not None:
                 call["timeout_seconds"] = self._timeout * 4
-            if dispatch.max_bytes is not None:
-                # Pass the server-computed bound only when the poll supplied one;
-                # older servers keep the port's historical default.
+            if dispatch.max_bytes is not None or dispatch.read_unbounded:
+                # Pass the computed bound only when the poll supplied one (or
+                # named the administrator lane); older servers keep the port's
+                # historical default.
                 call["max_bytes"] = read_bound
             try:
                 body = self._read_port.read_bytes(**call)
@@ -1264,11 +1451,42 @@ class OracleMeshExecutor:
                     termination="exited", exit_code=1,
                     body=PC_FILE_READ_REFUSED_MARKER.encode("utf-8"),
                 )
+            except FileNotFoundError:
+                self._trace_read(dispatch, "read_missing", started,
+                                 error="FileNotFoundError")
+                return OracleMeshExecutionOutcome(
+                    termination="exited", exit_code=1,
+                    body=PC_FILE_NOT_FOUND_MARKER.encode("utf-8"),
+                )
+            except MeshCentralReadTimeout:
+                body = self._read_image_preview_fallback(dispatch)
+                if body is None:
+                    self._trace_read(dispatch, "read_stalled", started,
+                                     error="MeshCentralReadTimeout")
+                    return OracleMeshExecutionOutcome(
+                        termination="exited", exit_code=1,
+                        body=PC_FILE_DOWNLOAD_STALLED_MARKER.encode("utf-8"),
+                    )
+            except MeshCentralReadRefused as exc:
+                body = self._read_image_preview_fallback(dispatch)
+                if body is None:
+                    transfer_failed = isinstance(exc, MeshCentralDownloadFailed)
+                    self._trace_read(
+                        dispatch, "download_failed" if transfer_failed else "read_failed",
+                        started, error=_safe_error_text(exc),
+                    )
+                    marker = (
+                        PC_FILE_DOWNLOAD_FAILED_MARKER if transfer_failed
+                        else PC_FILE_READ_FAILED_MARKER
+                    )
+                    return OracleMeshExecutionOutcome(
+                        termination="exited", exit_code=1,
+                        body=marker.encode("utf-8"),
+                    )
             except Exception as exc:
-                # The class and a bounded message are the only explanation a refused
-                # read ever leaves; the file itself is never part of the trace.
+                # Unknown transport exceptions keep their own closed failure.
                 self._trace_read(dispatch, "read_failed", started,
-                                 error=_safe_error_text(exc))
+                                 error=exc.__class__.__name__)
                 return OracleMeshExecutionOutcome(
                     termination="exited", exit_code=1,
                     body=PC_FILE_READ_FAILED_MARKER.encode("utf-8"),
@@ -1283,13 +1501,21 @@ class OracleMeshExecutor:
             raw = bytes(body)
             self._trace_read(dispatch, "read_ok", started,
                              path="download", bytes=len(raw))
-        if len(raw) > read_bound:
+        if read_bound is not None and len(raw) > read_bound:
             # Oversize is refused, never truncated.
             self._trace_read(dispatch, "read_too_large", started,
                              error="staged_oversize")
             return OracleMeshExecutionOutcome(
                 termination="exited", exit_code=1,
                 body=PC_FILE_TOO_LARGE_MARKER.encode("utf-8"),
+            )
+        bom_text = _bom_decoded_text(raw)
+        if bom_text is not None:
+            body, encoding = bom_text
+            self._trace_read(dispatch, "read_ok_text", started,
+                             encoding=encoding, bytes=len(body))
+            return OracleMeshExecutionOutcome(
+                termination="exited", exit_code=0, body=body,
             )
         try:
             raw.decode("utf-8")
@@ -1305,9 +1531,18 @@ class OracleMeshExecutor:
                     termination="exited", exit_code=1,
                     body=PC_FILE_BINARY_NOT_SUPPORTED_MARKER.encode("utf-8"),
                 )
-            encoded = base64.b64encode(raw).decode("ascii")
-            envelope = (PC_IMAGE_ENVELOPE_PREFIX + mime + ":" + encoded).encode("utf-8")
-            self._trace_read(dispatch, "read_ok_image", started, mime=mime, bytes=len(raw))
+            wire_bytes, wire_mime = image_for_transport(raw, mime)
+            if len(raw) > IMAGE_WIRE_PREVIEW_THRESHOLD and wire_bytes is raw:
+                # The optional in-process codec is absent: use the already
+                # authorized PC preview path, never send an oversized original
+                # merely because Pillow is not installed in the agent.
+                preview = self._read_image_preview_fallback(dispatch)
+                if preview is not None:
+                    wire_bytes, wire_mime = preview, "image/jpeg"
+            encoded = base64.b64encode(wire_bytes).decode("ascii")
+            envelope = (PC_IMAGE_ENVELOPE_PREFIX + wire_mime + ":" + encoded).encode("utf-8")
+            self._trace_read(dispatch, "read_ok_image", started, mime=wire_mime,
+                             bytes=len(raw), wire_bytes=len(wire_bytes))
             return OracleMeshExecutionOutcome(
                 termination="exited", exit_code=0, body=envelope,
             )
@@ -1334,14 +1569,15 @@ class OracleMeshExecutor:
         )
         call_started = time.monotonic()
         try:
-            outcome = self._command_port.run_command(
-                node_ref=dispatch.node_ref,
-                command=script,
-                # The same deadline shape the read lane uses: a deployment that
-                # names a base step gets four of them, and one that names none
-                # keeps the platform's own bound.
-                timeout_seconds=(self._timeout * 4 if self._timeout is not None else None),
-            )
+            with self._console_lock(dispatch.node_ref), console_exchange("read", dispatch.node_ref):
+                outcome = self._command_port.run_command(
+                    node_ref=dispatch.node_ref,
+                    command=script,
+                    # The same deadline shape the read lane uses: a deployment that
+                    # names a base step gets four of them, and one that names none
+                    # keeps the platform's own bound.
+                    timeout_seconds=(self._timeout * 4 if self._timeout is not None else None),
+                )
         except Exception as exc:
             self._trace_read(dispatch, "single_roundtrip_fallback", call_started,
                              error=_safe_error_text(exc))
@@ -1403,6 +1639,22 @@ class OracleMeshExecutor:
         except Exception:
             pass
 
+    def _trace_persist(
+        self, dispatch: OracleMeshDispatch, started: float,
+        persist_error: Optional[str],
+    ) -> None:
+        """#39: the persist leg's own line, with its closed failure name.
+
+        The result bytes must be durable before the post. When they are not, the
+        operator has to see which OSError it was — the issue asks for the closed
+        reason, never a path or any content. ``persisted`` stays the same phase
+        name the journal already carries; the reason field is added only there.
+        """
+        self._trace_command(
+            dispatch, phases.PERSISTED, started,
+            reason=persist_error if persist_error is not None else None,
+        )
+
     def _pc_reparse_check(
         self, *, granted_root: str, file_path: str, node_ref: str,
     ) -> tuple[bool, str | None, str | None]:
@@ -1451,9 +1703,10 @@ class OracleMeshExecutor:
             "Write-Output ('PADIEM_PC_REPARSE=' + $encoded);"
         )
         try:
-            outcome = self._command_port.run_command(
-                node_ref=node_ref, command=script, timeout_seconds=30,
-            )
+            with self._console_lock(node_ref), console_exchange("read", node_ref):
+                outcome = self._command_port.run_command(
+                    node_ref=node_ref, command=script, timeout_seconds=30,
+                )
             # 11-05: the command port's outcome carries ``output`` — the same
             # field the command lane reads. ``outcome.body`` never existed on
             # MeshCentralCommandOutcome (a frozen slots dataclass), so this
@@ -1595,7 +1848,10 @@ class OracleMeshExecutor:
                                          task_name: str = USER_HELPER_TASK_NAME,
                                          cancel_poll_url: str | None = None,
                                          cancel_token: str | None = None,
-                                         dispatch_id: str | None = None) -> str:
+                                         dispatch_id: str | None = None,
+                                         emit_transport_heartbeat: bool = False,
+                                         job_action: str | None = None, job_scope: str | None = None,
+                                         job_receipt: str = "") -> str:
         """#7076c/#7105: PS pipe client sent via runcommand (SYSTEM) to the PC.
 
         The script runs on the target PC as SYSTEM. It reads the registered
@@ -1669,183 +1925,6 @@ class OracleMeshExecutor:
         cancel_dispatch_lit = _ps_literal_safe(dispatch_id)
         if not (cancel_url_lit and cancel_token_lit and cancel_dispatch_lit):
             cancel_url_lit = cancel_token_lit = cancel_dispatch_lit = ""
-        script = r"""
-$ErrorActionPreference='Stop'
-$ProgressPreference='SilentlyContinue'
-$ConfirmPreference='None'
-function Trace($m){ try{ if([IO.File]::Exists('C:\ProgramData\Padiem\client-trace.enabled')){ [IO.File]::AppendAllText('C:\ProgramData\Padiem\client-trace.log',((Get-Date).ToString('o')+' '+[string]$m+"`r`n")) } }catch{} }
-Trace 'client start'
-# #7215: the owner's stop reaches this command through a public, per-dispatch-token
-# read, polled every few seconds while we wait. The PC's MeshAgent console lane echoes
-# input instead of running it, so the executor's taskkill never fires (R4 #7188 wires
-# the process lane); this is how a stop ends a user-mode command that has left the
-# queue. Empty url disables it. Any request failure is swallowed and the wait
-# continues - a check that cannot be read never cuts a healthy long command.
-$__cancelUrl='@@CANCEL_URL@@'
-$__dispatchId='@@DISPATCH_ID@@'
-$__cancelToken='@@CANCEL_TOKEN@@'
-$__nextCancel=0
-$__slice=2500
-function CancelCheck(){
-  if(-not $__cancelUrl){ return $false }
-  $tc=[Environment]::TickCount
-  if($tc -lt $script:__nextCancel){ return $false }
-  $script:__nextCancel=$tc+3000
-  try {
-    $__cb=@{dispatch_id=$__dispatchId; token=$__cancelToken} | ConvertTo-Json -Compress
-    $__cr=Invoke-RestMethod -Method Post -Uri $__cancelUrl -Body $__cb -ContentType 'application/json' -TimeoutSec 3
-    if($__cr.cancelled -eq $true){ return $true }
-  } catch {}
-  return $false
-}
-$mat=[Convert]::FromBase64String('@@MAT_B64@@')
-$reqB64='@@REQ_B64@@'
-# #7182b: never 'exit' from this client. The SYSTEM lane runs it inside
-# ``& { <client> } 2>&1 | Out-String`` and prints the reply envelope and the
-# ``__PADIEM_EXIT__`` sentinel only AFTER that block returns; an 'exit' ends
-# PowerShell first, so the transcript carried no sentinel at all and every
-# user-mode command - a success as much as a refusal - was read back as
-# 'no reply'. Measured on 컴1 2026-11-08: the wrapped client answered 'ok' in
-# 1.7s with an empty stdout for the lane. Fail therefore throws a code-prefixed
-# message, the answer is written on the pipeline, and the script returns.
-function Fail($code,$msg){ throw [string]($code+': '+$msg) }
-# #7184c: a wait that ran out says which bound ran out, so the executor's reply
-# names the actual stop instead of a generic read timeout.
-function Timeout(){
-  if($__firstBy -gt 0 -and [Environment]::TickCount -ge $__firstBy){ throw 'user_helper_timeout: first-frame deadline expired' }
-  if($__deadline -gt 0 -and [Environment]::TickCount -ge $__deadline){ throw 'user_helper_timeout: overall deadline expired' }
-  throw 'user_helper_timeout: frame read deadline expired'
-}
-@@PIPE_GUARD@@
-try {@@ARGUMENTS_SOURCE@@
-  $deviceId=$null
-  if($arg -match '--device-id\s+"([^"]+)"'){ $deviceId=$Matches[1] }
-  elseif($arg -match "--device-id\s+'([^']+)'"){ $deviceId=$Matches[1] }
-  elseif($arg -match '--device-id\s+([^\s]+)'){ $deviceId=$Matches[1] }
-  if(-not $deviceId){ Fail 'user_session_unavailable' 'helper device id is not configured' }
-  if($deviceId -notmatch '^[A-Za-z0-9_.$:@+\-]{1,256}$'){ Fail 'user_session_unavailable' 'helper device id is not valid' }
-  $sha=[System.Security.Cryptography.SHA256]::Create()
-  $digest=-join ($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($deviceId)) | ForEach-Object { $_.ToString('x2') })
-  $pipeName='padiem-user-helper-dev_'+$digest.Substring(0,32)
-  $pipePath='\\.\pipe\'+$pipeName
-  Trace 'device id ok, pipe computed'
-  $secretFile=$null
-  if($arg -match '--secret-file\s+"([^"]+)"'){ $secretFile=$Matches[1] }
-  elseif($arg -match "--secret-file\s+'([^']+)'"){ $secretFile=$Matches[1] }
-  elseif($arg -match '--secret-file\s+([^\s]+)'){ $secretFile=$Matches[1] }
-  if(-not $secretFile){ Fail 'user_session_unavailable' 'helper secret file is not configured' }
-@@SECRET_GUARD@@
-  $raw=[System.IO.File]::ReadAllBytes($secretFile)
-  $secretText=[System.Text.Encoding]::UTF8.GetString($raw).Trim()
-  $secret=[System.Text.Encoding]::UTF8.GetBytes($secretText)
-  if($secret.Length -eq 0){ Fail 'user_session_unavailable' 'helper secret is unavailable' }
-  $hmac=New-Object System.Security.Cryptography.HMACSHA256 -ArgumentList (,$secret)
-  $nonce=-join ($hmac.ComputeHash($mat) | ForEach-Object { $_.ToString('x2') })
-  $req=[System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($reqB64)) | ConvertFrom-Json
-  $req | Add-Member -NotePropertyName nonce -NotePropertyValue $nonce -Force
-  $body=[System.Text.Encoding]::UTF8.GetBytes(($req | ConvertTo-Json -Compress -Depth 5))
-  $len=[System.BitConverter]::GetBytes([int]$body.Length); [Array]::Reverse($len)
-  $client=New-Object System.IO.Pipes.NamedPipeClientStream('.',$pipeName,[System.IO.Pipes.PipeDirection]::InOut,[System.IO.Pipes.PipeOptions]::None,[System.Security.Principal.TokenImpersonationLevel]::Identification)
-  # #7106: every pipe step is bounded. Connect 5s, each write 5s, each frame
-  # 15s. A helper that accepted and then died fails here instead of holding
-  # the executor's single dispatch loop open forever. The 15s read window is
-  # per frame, not a command deadline: while a stage-2 command runs the helper
-  # sends a heartbeat every 5s, so a long command keeps its lane.
-  $client.Connect(5000)
-  Trace 'pipe connected'
-@@PIPE_SERVER_CHECK@@
-  # #7184c: the wait for the helper's FIRST frame is a communication wait and is
-  # bounded (30s default, PADIEM_MESH_USER_HELPER_FIRST_FRAME_SECONDS). After
-  # that frame the wait is the work itself: the helper heartbeats while the user
-  # child runs, and the owner ends that through pc_shell_stop.
-  # #7196: an overall backstop (PADIEM_MESH_USER_HELPER_REPLY_SECONDS, default
-  # max(180, timeout+120), <0 disables) also bounds the whole wait, so a helper
-  # that accepts and then neither finishes nor drops cannot hold forever.
-  $__firstFrame=30; try{ $__v=[int]$env:PADIEM_MESH_USER_HELPER_FIRST_FRAME_SECONDS; if($__v -gt 0){ $__firstFrame=$__v } }catch{}
-  # #7196: the overall backstop defaults to max(180, timeout+120) (baked below).
-  # The operator switch overrides it: a positive value sets the seconds, a negative
-  # value turns the backstop off. The request timeout is never the deadline itself.
-  $__overall=@@OVERALL_SECONDS@@
-  try{ $__cap=[int]$env:PADIEM_MESH_USER_HELPER_REPLY_SECONDS; if($__cap -gt 0){ $__overall=$__cap } elseif($__cap -lt 0){ $__overall=0 } }catch{}
-  $__firstBy=[Environment]::TickCount + ($__firstFrame*1000)
-  $__deadline=0
-  if($__overall -gt 0){ $__deadline=[Environment]::TickCount + ($__overall*1000) }
-  $w=$client.WriteAsync($len,0,4); if(-not $w.Wait(5000)){ throw 'helper write timeout' }
-  $w=$client.WriteAsync($body,0,$body.Length); if(-not $w.Wait(5000)){ throw 'helper write timeout' }
-  $client.Flush()
-  Trace 'request sent'
-  # #7107: the helper streams stdout/stderr as chunks. Accumulate them in
-  # memory and emit one reply object; there is no 256 KiB cut and no fixed
-  # command deadline. The 15s read window is per frame, and a 5s heartbeat
-  # keeps a healthy long command alive.
-  $stdout=New-Object System.Collections.Generic.List[byte]
-  $stderr=New-Object System.Collections.Generic.List[byte]
-  while($true){
-    if($__firstBy -gt 0 -and [Environment]::TickCount -gt $__firstBy){ throw 'user_helper_timeout: first-frame deadline expired' }
-    if($__deadline -gt 0 -and [Environment]::TickCount -gt $__deadline){ throw 'user_helper_timeout: overall deadline expired' }
-    # A frame window may be shorter than 15s, never longer than the bound that
-    # contains it: a 15s read would otherwise swallow a 3s first-frame bound.
-    $__wait=15000
-    if($__firstBy -gt 0){ $__left=$__firstBy-[Environment]::TickCount; if($__left -lt $__wait){ $__wait=$__left } }
-    if($__deadline -gt 0){ $__left=$__deadline-[Environment]::TickCount; if($__left -lt $__wait){ $__wait=$__left } }
-    if($__wait -lt 1){ $__wait=1 }
-    $hdr=New-Object byte[] 4; $read=0
-    while($read -lt 4){
-      $t=$client.ReadAsync($hdr,$read,4-$read); $__by=[Environment]::TickCount+$__wait
-      while(-not $t.Wait($__slice)){ if([Environment]::TickCount -ge $__by){ Timeout }; if(CancelCheck){ throw 'padiem_cancelled' } }
-      $n=$t.Result; if($n -le 0){ throw 'short header' }; $read+=$n
-    }
-    [Array]::Reverse($hdr); $rlen=[System.BitConverter]::ToInt32($hdr,0)
-    if($rlen -lt 0 -or $rlen -gt 2097152){ throw 'bad frame length' }
-    $rbody=New-Object byte[] $rlen; $read=0
-    while($read -lt $rlen){
-      $t=$client.ReadAsync($rbody,$read,$rlen-$read); $__by=[Environment]::TickCount+$__wait
-      while(-not $t.Wait($__slice)){ if([Environment]::TickCount -ge $__by){ Timeout }; if(CancelCheck){ throw 'padiem_cancelled' } }
-      $n=$t.Result; if($n -le 0){ throw 'short body' }; $read+=$n
-    }
-    $text=[System.Text.Encoding]::UTF8.GetString($rbody)
-    $frame=$text | ConvertFrom-Json; $__firstBy=0
-    if($frame.status -eq 'started' -or $frame.status -eq 'running'){ continue }
-    if($frame.status -eq 'stdout'){
-      $stdout.AddRange([byte[]][Convert]::FromBase64String([string]$frame.data_b64)); continue
-    }
-    if($frame.status -eq 'stderr'){
-      $stderr.AddRange([byte[]][Convert]::FromBase64String([string]$frame.data_b64)); continue
-    }
-    $__finalOut=[string]$frame.stdout_b64; $__finalErr=[string]$frame.stderr_b64
-    if($stdout.Count -eq 0 -and $__finalOut){ $stdout.AddRange([byte[]][Convert]::FromBase64String($__finalOut)) }
-    if($stderr.Count -eq 0 -and $__finalErr){ $stderr.AddRange([byte[]][Convert]::FromBase64String($__finalErr)) }
-    $reply=[ordered]@{
-      request_id=$frame.request_id; status=$frame.status; exit_code=$frame.exit_code;
-      stdout_b64=[Convert]::ToBase64String($stdout.ToArray());
-      stderr_b64=[Convert]::ToBase64String($stderr.ToArray());
-      truncated=$false; error_code=$frame.error_code; duration_ms=$frame.duration_ms
-    }
-    Trace 'reply_received'
-    $client.Dispose()
-    Write-Output ($reply | ConvertTo-Json -Compress)
-    [Console]::Out.Flush()
-    return
-  }
-} catch {
-  try { $client.Dispose() } catch {}
-  [Console]::Out.Flush()
-  $detail=[string]$_.Exception.Message
-  if($detail -eq 'padiem_cancelled'){
-    # #7215: the owner stopped this dispatch. The pipe is now closed, so the helper
-    # ends the limone-session user child; we return a cancelled reply, which the
-    # executor maps to a stop and the console then exits, freeing the agent slot.
-    Trace 'cancelled by owner'
-    $__cid=''; try { $__cid=[string]$req.request_id } catch {}
-    Write-Output (@{request_id=$__cid; status='cancelled'} | ConvertTo-Json -Compress)
-    return
-  }
-  if($req.shell -eq 'session' -or $detail -notmatch '^[a-z_]+: '){ $detail='user_session_unavailable: helper pipe is not available' }
-  Trace 'transport_failed'
-  Write-Output $detail
-  return
-}
-""".strip()
         secret_guard = (
             USER_HELPER_SECRET_PATH_GUARD_PS
             + "\n  if(-not (__PadiemSecretPathOk $secretFile ($env:ProgramData+'\\"
@@ -1864,6 +1943,7 @@ try {@@ARGUMENTS_SOURCE@@
             " Fail 'helper_pipe_server_mismatch'"
             " 'pipe server did not verify as the console session user' }\n"
         )
+        script = pipe_client_template(job_action, job_scope, job_receipt)
         final = (
             script.replace("@@MAT_B64@@", mat_b64)
             .replace("@@REQ_B64@@", req_b64)
@@ -1875,6 +1955,7 @@ try {@@ARGUMENTS_SOURCE@@
             .replace("@@PIPE_GUARD@@", USER_HELPER_PIPE_GUARD_PS)
             .replace("@@SECRET_GUARD@@", secret_guard)
             .replace("@@PIPE_SERVER_CHECK@@", pipe_server_check)
+            .replace("@@TRANSPORT_HEARTBEAT@@", USER_HELPER_TRANSPORT_HEARTBEAT_PS if emit_transport_heartbeat else "")
         )
         # The staged console delivery carries this body as base64 chunk lines
         # inside the OS single-argument ceiling ``run_command`` enforces; refuse
@@ -1900,7 +1981,7 @@ try {@@ARGUMENTS_SOURCE@@
         status_scope, req_id = run.status_scope, run.request_id
         phase = run.phase
         if term == "cancelled":
-            # The #7107 helper ended the user child when this dispatch was stopped.
+            # The user helper ended the child when this dispatch was stopped.
             # #7646: the helper ends the child it started, but the console wrapper that
             # carried the client is a different process, and anything the command body
             # started under it is a member of this dispatch's job. Ending the job by the
@@ -1908,7 +1989,8 @@ try {@@ARGUMENTS_SOURCE@@
             # does - a user-mode stop never asked the executor for a tree end before.
             # A dispatch from before this change has no job and this changes nothing.
             self._end_user_mode_job(dispatch, phase)
-            return OracleMeshExecutionOutcome(termination="cancelled", exit_code=None, body=b"")
+            return OracleMeshExecutionOutcome(termination="cancelled", exit_code=None, body=b"",
+                                              helper_receipt=run.helper_receipt)
         # #7182b: the wrapped client ends with cmdlet-only work, so PowerShell
         # records no $LASTEXITCODE and the sentinel prints an empty value
         # (``no_exit_code``). That is a completed answer, not a silent console:
@@ -1916,9 +1998,21 @@ try {@@ARGUMENTS_SOURCE@@
         # literal string "exited" here turned the fix for the missing sentinel
         # into the same "helper pipe is not available" reply.
         if term not in ("exited", "no_exit_code"):
+            # #28: the request was handed over, so the command may have run even
+            # though this reply is not a completed frame. Say so, and never let
+            # a caller read this as "nothing happened".
             return OracleMeshExecutionOutcome(termination="exited", exit_code=1,
-                body=json.dumps({"ok": False, "error_code": session_transport_failure(mat), "detail": "helper pipe is not available"}, ensure_ascii=True).encode("utf-8"))
-        return parse_session_helper_outcome(bytes(out), mat, status_scope, req_id) if shell_name == "session" else self._parse_user_helper_outcome(bytes(out))
+                body=json.dumps({"ok": False,
+                    "error_code": session_transport_failure(mat, handed_over=True),
+                    "detail": "요청이 PC에 전달된 뒤 응답을 잃었습니다.",
+                    "execution": "unknown", "retry_safe": False},
+                    ensure_ascii=True).encode("utf-8"))
+        if shell_name == "session":
+            return parse_session_helper_outcome(bytes(out), mat, status_scope, req_id)
+        return _ps_quote_hint(
+            getattr(dispatch, "command_text", None),
+            replace(self._parse_user_helper_outcome(bytes(out)), helper_receipt=run.helper_receipt),
+        )
 
     def _end_user_mode_job(self, dispatch: OracleMeshDispatch,
                            phase: Callable[[str], None]) -> bool:
@@ -1960,6 +2054,7 @@ try {@@ARGUMENTS_SOURCE@@
         try:
             observed, share_deadline = run_share_bounded_command(
                 port=self._command_port, dispatch=dispatch,
+                run_command=lambda **options: self._run_command_port(dispatch, **options),
                 share_seconds=share_bound_seconds(dispatch),
                 clock=getattr(self, "_share_clock", None),
                 stop_on_pc=stop_share_command, phase=phase, cancel_probe=cancelled,
@@ -2189,6 +2284,7 @@ try {@@ARGUMENTS_SOURCE@@
             "command_text": dispatch.command_text,
             "max_bytes": dispatch.max_bytes,
             "background": dispatch.background,
+            "shell_detached": dispatch.shell_detached,
             "owner_ref": dispatch.owner_ref,
             "termination": outcome.termination,
             "exit_code": outcome.exit_code,
@@ -2197,6 +2293,8 @@ try {@@ARGUMENTS_SOURCE@@
             "content_bytes": len(outcome.body),
             "body_name": body_name,
         }
+        if outcome.helper_receipt is not None:
+            meta["helper_receipt"] = outcome.helper_receipt
         encoded = json.dumps(meta).encode("utf-8")
         meta_path = os.path.join(directory, _PENDING_META_NAME)
         if self._pending_body_name_matches(meta_path, encoded):
@@ -2415,6 +2513,7 @@ try {@@ARGUMENTS_SOURCE@@
                 command_text=meta.get("command_text"),
                 max_bytes=meta.get("max_bytes"),
                 background=meta.get("background", False),
+                shell_detached=meta.get("shell_detached"),
                 owner_ref=meta.get("owner_ref"),
             )
             if dispatch.kind not in ("read", "command", "desktop"):
@@ -2442,16 +2541,16 @@ try {@@ARGUMENTS_SOURCE@@
                 isinstance(exit_code, bool) or not isinstance(exit_code, int)
             ):
                 raise ValueError("pending exit code is not an integer")
-            if dispatch.kind == "read" and len(body) > (
-                dispatch.max_bytes or MAX_READ_BYTES
-            ):
+            read_bound = _effective_read_bound(dispatch)
+            if (dispatch.kind == "read" and read_bound is not None
+                    and len(body) > read_bound):
                 raise ValueError("pending read body exceeds the requested amount")
             note = meta.get("note", "")
             if not isinstance(note, str):
                 raise ValueError("pending note is not text")
             outcome = OracleMeshExecutionOutcome(
                 termination=termination, exit_code=exit_code, body=body,
-                note=note,
+                note=note, helper_receipt=parse_user_helper_receipt(meta.get("helper_receipt")),
             )
         except (ValueError, OracleMeshChannelRefused, ContractError):
             stem = "corrupt-" + str(os.getpid())
@@ -2528,21 +2627,33 @@ try {@@ARGUMENTS_SOURCE@@
         # base64 expansion of it. Persist the image before any refusal.
 
         self._pending = (dispatch, outcome)
+        persist_started = time.monotonic()
         persist_error = self._persist_pending()
+        # #39: the desktop leg is the same persist-then-post shape as the text
+        # leg, so it carries the same phase names. Without them the journal of a
+        # slow screenshot submit stopped at ``result`` and named no product.
+        self._trace_persist(dispatch, persist_started, persist_error)
+        submit_started = time.monotonic()
+        self._trace_command(dispatch, phases.SUBMIT, submit_started)
         try:
             status, data = self._post(RESULT_PATH, framed)
         except OracleMeshChannelRefused:
+            self._trace_command(
+                dispatch, "submit_retry", submit_started, reason="transport",
+            )
             wait = self._transient_wait_seconds()
             self._transients += 1
             return self._with_persist_warning(
                 {"ok": False, "retryable": True, "resend_pending": True,
                  "wait_seconds": wait}, persist_error)
         if status == 200 and data.get("ok") is True:
+            self._trace_command(dispatch, phases.SUBMIT_OK, submit_started, status=status)
             self._pending = None
             self._rejections = 0
             self._transients = 0
             self._clear_persisted_pending()
             return data
+        self._trace_command(dispatch, phases.SUBMIT_REFUSED, submit_started, status=status)
         return self._submit_refused(status, data, persist_error)
 
     def _submit_refused(
@@ -2601,24 +2712,12 @@ try {@@ARGUMENTS_SOURCE@@
         """
         if dispatch.kind == "desktop":
             return self._submit_desktop(dispatch, outcome)
-        try:
-            text = outcome.body.decode("utf-8") if outcome.body else ""
-        except UnicodeDecodeError:
-            # Not submittable on the UTF-8 wire, but still a real outcome:
-            # preserve it instead of dropping it on the floor.
+        payload = result_payload(dispatch, outcome)
+        if payload is None:
+            # A read's bytes are never altered: keep them, quarantined as before.
             self._pending = (dispatch, outcome)
             self._persist_pending()
             return self._quarantine_pending(reason="result_not_utf8")
-        payload = {
-            "dispatch_id": dispatch.dispatch_id,
-            "nonce": dispatch.nonce,
-            "node_ref": dispatch.node_ref,
-            "termination": outcome.termination,
-            "exit_code": outcome.exit_code,
-            "content_utf8": text,
-            "content_sha256": hashlib.sha256(outcome.body).hexdigest(),
-            "content_bytes": len(outcome.body),
-        }
         self._pending = (dispatch, outcome)
         # A persistence failure is reported, never hidden: the bytes stay in
         # memory and are still submitted, but the operator must be able to see
@@ -2628,7 +2727,7 @@ try {@@ARGUMENTS_SOURCE@@
         # The read_ok→submit gap suspects the persist (it owns the fsyncs): one
         # phase line in the existing format names how long it took. It carries
         # no values and no paths — instrumentation only, never a behaviour.
-        self._trace_command(dispatch, phases.PERSISTED, persist_started)
+        self._trace_persist(dispatch, persist_started, persist_error)
         submit_started = time.monotonic()
         self._trace_command(dispatch, phases.SUBMIT, submit_started)
         try:
@@ -2645,15 +2744,17 @@ try {@@ARGUMENTS_SOURCE@@
                  "wait_seconds": wait}, persist_error)
         if status == 200 and data.get("ok") is True:
             self._trace_command(
-                dispatch, "submit_ok", submit_started, status=status,
+                dispatch, phases.SUBMIT_OK, submit_started, status=status,
             )
+            if outcome.helper_receipt is not None and outcome.termination in ("exited", "cancelled"):
+                acknowledge_user_mode_result(self, dispatch, outcome.helper_receipt)
             self._pending = None
             self._rejections = 0
             self._transients = 0
             self._clear_persisted_pending()
             return data
         self._trace_command(
-            dispatch, "submit_refused", submit_started, status=status,
+            dispatch, phases.SUBMIT_REFUSED, submit_started, status=status,
         )
         return self._submit_refused(status, data, persist_error)
 
@@ -2690,7 +2791,7 @@ try {@@ARGUMENTS_SOURCE@@
         transcript or a log line, so a PC cannot talk its way out of being skipped.
         """
         with self._active_lock:
-            return tuple(self._active_by_node.values()) + tuple(self._active_background)
+            return (*self._active_by_node.values(), *self._active_background, *self._active_helper_carriers)
 
     def line_observations(self) -> dict[str, int]:
         """How often a held console line was found, and how often it was freed.
@@ -2746,46 +2847,20 @@ try {@@ARGUMENTS_SOURCE@@
         with self._active_lock:
             return self._node_execution_locks.setdefault(dispatch.node_ref, threading.Lock())
 
-    def _run_background_dispatch(self, payload, *, cancel_probe):
-        dispatch = OracleMeshDispatch(**payload)
-        renewer = self.start_lease_renewal(dispatch)
-        # #7107: a user-mode command runs in the logged-in user's session, not
-        # on the SYSTEM console, so it must not hold the per-node console lock.
-        # A long user command would otherwise block the next SYSTEM dispatch
-        # even though the two lanes cannot collide.
-        # Session starts only hold the helper call open briefly. Serialize that
-        # console exchange with ordinary commands on this same PC.
-        is_session = session_material(dispatch.command_text) is not None
-        lock = (None if getattr(dispatch, "user_mode", False) and not is_session
-                else self._node_execution_lock(dispatch))
-        acquired = lock is None
-        try:
-            # Keep this claim alive while another command owns the same PC.
-            # Other PCs have independent locks and can continue executing.
-            while not acquired:
-                acquired = lock.acquire(timeout=0.2)
-                if not acquired and (cancel_probe() or self._cancel_probe(dispatch)()):
-                    return {"termination": "cancelled", "exit_code": None, "body": b""}
-            if cancel_probe() or self._cancel_probe(dispatch)():
-                return {"termination": "cancelled", "exit_code": None, "body": b""}
-            self._mark_active(dispatch)
-            if dispatch.kind == "command":
-                outcome = self._execute_command(dispatch, additional_cancel_probe=cancel_probe)
-            else:
-                outcome = self._execute_read(dispatch)
-            return {"termination": outcome.termination, "exit_code": outcome.exit_code,
-                    "body": outcome.body}
-        finally:
-            self._clear_active(dispatch)
-            if acquired and lock is not None:
-                lock.release()
-            if renewer is not None:
-                renewer.set()
+    def _console_lock(self, node_ref):
+        """The PC's console line (#9124 item 4); the serial loop has one worker and needs none."""
+        return nullcontext()
 
-    def _ack_background_delivery(self, dispatch):
+    def _run_command_port(self, dispatch, **options):
+        return run_dispatch_command(self, dispatch, renew_path=LEASE_RENEW_PATH, **options)
+
+    def _run_background_dispatch(self, payload, *, cancel_probe):
+        return run_background_with_console(self, OracleMeshDispatch(**payload), cancel_probe=cancel_probe)
+
+    def _ack_background_delivery(self, dispatch, report):
         if dispatch.background and self._pending is None:
             self._background_manager().acknowledge(
-                dispatch.dispatch_id, owner=self._background_owner(dispatch)
+                dispatch.dispatch_id, owner=self._background_owner(dispatch), delivered=report.get("ok") is True,
             )
 
     def _completed_background(self):
@@ -2798,7 +2873,8 @@ try {@@ARGUMENTS_SOURCE@@
         for record, body in self._background_manager().pending_results():
             dispatch = OracleMeshDispatch(**record["dispatch"])
             outcome = OracleMeshExecutionOutcome(
-                termination=record["termination"], exit_code=record["exit_code"], body=body
+                termination=record["termination"], exit_code=record["exit_code"], body=body,
+                helper_receipt=parse_user_helper_receipt(record.get("helper_receipt")),
             )
             return dispatch, outcome
         return None
@@ -2809,14 +2885,14 @@ try {@@ARGUMENTS_SOURCE@@
             self.last_round = ROUND_SKIPPED
             dispatch = self._pending[0]
             report = self.resend_pending_result()
-            self._ack_background_delivery(dispatch)
+            self._ack_background_delivery(dispatch, report)
             return report
         completed = self._completed_background()
         if completed is not None:
             self.last_round = ROUND_WORKED
             dispatch, outcome = completed
             report = self._with_line_observations(self.submit(dispatch, outcome))
-            self._ack_background_delivery(dispatch)
+            self._ack_background_delivery(dispatch, report)
             return report
         # #5462: a held result is still resent while this host is not the
         # active one — the bytes the PC really produced must reach the
@@ -2829,6 +2905,17 @@ try {@@ARGUMENTS_SOURCE@@
         if dispatch is None:
             self.last_round = ROUND_IDLE
             return None
+        try:
+            return self._run_claimed(dispatch)
+        finally:
+            # A claim that ended before the PC's gate took its turn gives the turn back,
+            # so nothing waits behind a job that will never run (the gate has no timeout).
+            unused = getattr(self, "_concurrency_unused", None)
+            if unused is not None:
+                unused(dispatch)
+
+    def _run_claimed(self, dispatch: OracleMeshDispatch) -> Optional[dict[str, Any]]:
+        """Everything after a claim: hand a background job over, or run it in its PC's turn."""
         # Claimed: the lane had something for this host, which is the one answer that
         # ends an idle stretch. Set before the work, not after the submission, so a
         # round that dies mid-command still says the queue was not empty.
@@ -2844,6 +2931,8 @@ try {@@ARGUMENTS_SOURCE@@
             from dataclasses import asdict
             payload = asdict(dispatch)
             payload.pop("session_input_text", None)
+            if dispatch.shell_detached is None:
+                payload.pop("shell_detached", None)
             started = self._background_manager().start(
                 payload, owner=self._background_owner(dispatch)
             )
@@ -2852,21 +2941,32 @@ try {@@ARGUMENTS_SOURCE@@
         self._mark_active(dispatch)
         try:
             gate = getattr(self, "_concurrency_gate", None)
-            with (gate(dispatch) if gate is not None else self._node_execution_lock(dispatch)):
-                started = time.monotonic()
-                try:
-                    outcome = self.execute(dispatch)
-                except Exception as exc:
-                    outcome = self._fail_this_dispatch_only(dispatch, exc, started)
+            try:
+                with (gate(dispatch) if gate is not None else self._node_execution_lock(dispatch)):
+                    started = time.monotonic()
+                    try:
+                        outcome = self.execute(dispatch)
+                    except Exception as exc:
+                        outcome = self._fail_this_dispatch_only(dispatch, exc, started)
+            except GateLeft:
+                # The owner stopped this job while it waited for its PC's turn: it never ran,
+                # and the answer is the owner's own stop.
+                outcome = OracleMeshExecutionOutcome(termination="cancelled", exit_code=None, body=b"")
         finally:
             # The PC owns its console again the moment the console has answered,
             # not when the result is finally accepted: a held result is bytes this
             # host already has, and the line sweep must not be told a finished PC
             # is busy.
             self._clear_active(dispatch)
+        # #39: the claim stays renewed until the server has the result. Persisting
+        # the bytes (fsyncs) and posting them happen after the console answer, and
+        # a lease that lapsed in that gap settled the row as failed/no_reply for a
+        # PC that had already replied — the PC's answer stayed only in this file.
+        try:
+            return self._with_line_observations(self.submit(dispatch, outcome))
+        finally:
             if renewer is not None:
                 renewer.set()
-        return self._with_line_observations(self.submit(dispatch, outcome))
 
     def _fail_this_dispatch_only(
         self, dispatch: OracleMeshDispatch, exc: Exception, started: float,
@@ -2937,8 +3037,11 @@ try {@@ARGUMENTS_SOURCE@@
         thread.start()
         return stop
 
-    def start_drive_reporting(self, source):
-        """Use the production queue channel; no Broker or PC grant is involved."""
+    def start_drive_reporting(self, source, *, on_demand=False):
+        """Use the production queue channel; no Broker or PC grant is involved.
+
+        ``on_demand`` asks a PC for its drives only when the queue lists it as requested.
+        """
         from .local_agent_mesh_drive_reporter import MeshDriveReporter
 
         if self._queue_origin is None:
@@ -2946,10 +3049,18 @@ try {@@ARGUMENTS_SOURCE@@
         reporter = getattr(self, "_drive_reporter", None)
         if reporter is None:
             reporter = MeshDriveReporter(post=self._post, source=source,
-                                         may_report=self._claim_gate)
+                                         may_report=self._claim_gate, on_demand=on_demand)
             self._drive_reporter = reporter
         reporter.start()
         return reporter
+
+    def drive_command_source(self):
+        """A drive list read with one ordinary remote command per asked-for PC."""
+        from .local_agent_mesh_concurrency import console_line_busy
+        from .local_agent_mesh_drive_command import MeshDriveCommandSource, run_drive_command
+
+        return MeshDriveCommandSource(
+            run=lambda node_ref: run_drive_command(self, node_ref), busy=console_line_busy)
 
     def start_helper_ready_reporting(self, source, env):
         """#7987: helper readiness rides the drive round; off unless the switch is set."""
@@ -3048,7 +3159,7 @@ def make_oracle_mesh_executor(
     presence_provider: Optional[Callable[[], Any]] = None,
     pairing_provider: Optional[Callable[[], Any]] = None,
     presence_round_begin: Optional[Callable[[], None]] = None,
-    read_single_roundtrip: bool = True,
+    read_single_roundtrip: bool = True, connected_provider: Optional[Callable[[int], Any]] = None,
     session_enabled: bool | None = None,
     # #7065: opt-in run-as-user. False keeps the argv an existing host already sends.
     run_as_user: bool = False,
@@ -3145,7 +3256,7 @@ def make_oracle_mesh_executor(
         pending_dir=work_dir,
         claim_gate=claim_gate,
         presence_provider=presence_provider,
-        pairing_provider=pairing_provider,
+        pairing_provider=pairing_provider, connected_provider=connected_provider,
         presence_round_begin=presence_round_begin,
     )
 
@@ -3300,7 +3411,13 @@ def main(environ: Optional[dict[str, str]] = None) -> int:
                                     poll carries one beat per device
       ORACLE_MESH_HELPER_READY_REPORT
                                     optional; 1 adds the user-session helper
-                                    readiness read to the drive round (#7987)
+                                    readiness read to the drive round (#7987),
+                                    and only while MESH_QUEUE_PC_PROBE is on
+      MESH_QUEUE_PC_PROBE           optional; on brings back the old rounds in
+                                    which this executor asks every paired PC
+                                    about its helper and drives. Unset, it asks
+                                    nothing on its own and fetches a drive list
+                                    only for a PC the queue lists as requested
     Secrets are read from files at call time; they never appear on argv.
     """
     import os
@@ -3322,8 +3439,7 @@ def main(environ: Optional[dict[str, str]] = None) -> int:
         )
         # #5553: observe presence only for the device this deployment names.
         # An unnamed target omits the field instead of guessing a device.
-        presence_provider = None
-        pairing_provider = None
+        presence_provider = pairing_provider = connected_provider = None
         beat = None
         raw_devices = env.get("MESH_FAILOVER_DEVICE_ID", "").strip()
         presence_device_ids = list(dict.fromkeys(part.strip() for part in raw_devices.split(","))) if raw_devices else []
@@ -3410,6 +3526,8 @@ def main(environ: Optional[dict[str, str]] = None) -> int:
                     entries.append(entry)
                 return entries
 
+            connected_provider = connected_provider_for(beat.rows, presence_device_ids)  # #261202
+
         queue_origin = env.get("ORACLE_MESH_QUEUE_ORIGIN", "").strip() or None
         default_idle_max = COM2_IDLE_POLL_MAX_SECONDS if queue_origin else IDLE_POLL_MAX_SECONDS
         raw_idle_max = env.get("ORACLE_MESH_IDLE_POLL_MAX_SECONDS")
@@ -3455,7 +3573,7 @@ def main(environ: Optional[dict[str, str]] = None) -> int:
             # the official client was ever started.
             timeout_seconds=_step_timeout_seconds(env),
             presence_provider=presence_provider,
-            pairing_provider=pairing_provider,
+            pairing_provider=pairing_provider, connected_provider=connected_provider,
             presence_round_begin=beat.begin_round if beat is not None else None,
             read_single_roundtrip=_single_roundtrip_enabled(env),
             # #7065: opt-in only. The connector keeps running its commands as the
@@ -3489,18 +3607,32 @@ def main(environ: Optional[dict[str, str]] = None) -> int:
     executor.start_channel_watchdog()
 
     if queue_origin:
-        from .local_agent_mesh_drive_inventory import MeshDriveInventorySource
-
-        drive_source = MeshDriveInventorySource(
-            meshctrl_js=need("ORACLE_MESH_MESHCTRL_JS"), mesh_url=mesh_url,
-            login_user=need("ORACLE_MESH_LOGIN_USER"),
-            password_provider=password_provider,
-            login_key_file=env.get("ORACLE_MESH_LOGIN_KEY_FILE", "").strip() or None,
-        )
         from .local_agent_mesh_helper_ready import helper_ready_enabled
-        if helper_ready_enabled(env):
-            executor.start_helper_ready_reporting(drive_source, env)
-        executor.start_drive_reporting(drive_source)
+        from .local_agent_pc_probe import STATS, pc_probe_enabled, start_line_reporting
+        # The server asks a PC nothing on its own unless MESH_QUEUE_PC_PROBE is on:
+        # no readiness round, no status file download, and a drive list only for a
+        # PC somebody asked about, read with one ordinary remote command. A probe-era
+        # switch left on in the environment (ORACLE_MESH_HELPER_READY_REPORT) does not
+        # bring the round back by itself.
+        probing = pc_probe_enabled(env)
+        STATS.configure(probing)
+        if probing:
+            # The old rounds ride the agent console: the bridge sends one expression per
+            # PC and needs the operator account's agent console right.
+            from .local_agent_mesh_drive_inventory import MeshDriveInventorySource
+
+            drive_source = MeshDriveInventorySource(
+                meshctrl_js=need("ORACLE_MESH_MESHCTRL_JS"), mesh_url=mesh_url,
+                login_user=need("ORACLE_MESH_LOGIN_USER"),
+                password_provider=password_provider,
+                login_key_file=env.get("ORACLE_MESH_LOGIN_KEY_FILE", "").strip() or None,
+            )
+            if helper_ready_enabled(env):
+                executor.start_helper_ready_reporting(drive_source, env)
+            executor.start_drive_reporting(drive_source)
+        else:
+            executor.start_drive_reporting(executor.drive_command_source(), on_demand=True)
+        start_line_reporting()
 
     # #7994: the opt-in flag selects the worker pool; 0 keeps the serial loop.
     from .local_agent_mesh_concurrency import run_service_loop

@@ -93,8 +93,8 @@ body.auth-gate-open .auth-gate-scrim{opacity:1;pointer-events:auto}
 body.auth-gate-open .auth-gate-sheet{opacity:1;pointer-events:auto;transform:none}
 .auth-gate-handle{display:none}
 .auth-gate-close{
-  position:absolute;right:13px;top:11px;
-  width:40px;height:40px;border:0;background:transparent;
+  position:absolute;right:11px;top:9px;
+  width:44px;height:44px;border:0;background:transparent;
   color:#998a7e;font-size:18px;
 }
 .auth-gate-kicker{
@@ -133,8 +133,8 @@ body.auth-gate-open .auth-gate-sheet{opacity:1;pointer-events:auto;transform:non
   display:block;margin-top:3px;color:#94877c;font:400 8px var(--serif);
 }
 .auth-gate-primary,.auth-gate-secondary{
-  width:100%;height:38px;border-radius:999px;
-  font:600 7px var(--sans);letter-spacing:.06em;
+  width:100%;height:44px;border-radius:999px;
+  font:600 14px var(--sans);letter-spacing:.01em;
 }
 .auth-gate-primary{
   margin-top:14px;border:1px solid #2d2925;background:#2d2925;color:#fffaf3;
@@ -142,6 +142,74 @@ body.auth-gate-open .auth-gate-sheet{opacity:1;pointer-events:auto;transform:non
 .auth-gate-secondary{
   margin-top:6px;border:1px solid rgba(88,67,50,.12);background:transparent;color:#78695e;
 }
+/* #8804: Google 로그인 공식 규격 모양(로고 색·여백은 공식 값을 유지). */
+.auth-gate-primary.auth-gate-google{
+  height:44px;border:1px solid #747775;background:#fff;border-radius:4px;
+  color:#1f1f1f;font:500 14px/44px var(--sans);letter-spacing:0;
+  display:flex;align-items:center;justify-content:center;gap:10px;
+}
+.auth-gate-google-logo{display:inline-flex;width:20px;height:20px;flex:0 0 auto;pointer-events:none}
+.auth-gate-google-text{display:inline-block;line-height:44px;pointer-events:none}
+/* #8804: 백업·복원은 작은 글자 단추. */
+.auth-gate-text{
+  width:auto;min-height:0;height:auto;border:0;background:transparent;
+  padding:2px 0;font:600 14px var(--sans);letter-spacing:0;
+  color:#78695e;text-decoration:underline;text-underline-offset:3px;cursor:pointer;
+}
+.auth-gate-text:hover{color:#4a3f30}
+/* #8804: 로그인 직후 짧은 알림과 머리줄 계정 동그라미. */
+.bookai-login-toast{
+  position:fixed;top:14px;left:50%;transform:translate(-50%,-8px);
+  z-index:220;padding:9px 16px;border-radius:999px;
+  background:#2d2925;color:#fffaf3;font:600 14px var(--sans);
+  opacity:0;transition:opacity .18s ease,transform .18s ease;pointer-events:none;
+}
+.bookai-login-toast.show{opacity:1;transform:translate(-50%,0)}
+/* #8804 CTO 검토: 계정 동그라미는 ⋯ 단추(오른쪽 28px, 32px 원) 왼쪽에 8px 간격으로
+   나란히 둔다. 시각 원은 ⋯ 와 같은 32px, 누르는 영역은 44px 이상. */
+/* #8804: 시작 뒤 기록 불러오기 안내(서재 위 작은 줄)과 인터넷 끊김 띠. */
+.bookai-boot-sync-note{
+  position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:98;
+  padding:7px 14px;border-radius:999px;
+  background:rgba(21,23,31,.78);color:rgba(248,240,230,.92);
+  font:600 13px var(--sans);backdrop-filter:blur(10px);
+}
+.bookai-offline-banner[hidden],
+.bookai-boot-sync-note[hidden] { display:none; }
+.bookai-offline-banner{
+  position:fixed;top:0;left:0;right:0;z-index:150;
+  display:flex;align-items:baseline;justify-content:center;gap:10px;
+  padding:7px 12px;background:#a65c50;color:#fff7f0;
+  font:600 13px/1.3 var(--sans);
+}
+.bookai-offline-banner small{font:400 12px var(--sans);opacity:.9}
+.bookai-account-dot{
+  position:absolute;top:28px;right:74px;z-index:96;
+  width:44px;height:44px;
+  display:flex;align-items:center;justify-content:center;
+}
+@media(max-width:900px){
+  /* ≤900 에서는 ⋯ 단추가 top/right 20px 이므로 같은 중심선에 8px 간격으로 둔다. */
+  .bookai-account-dot{top:20px;right:66px}
+}
+.bookai-account-dot::before{
+  content:'';width:32px;height:32px;border-radius:50%;
+  background:#718d72;border:1px solid rgba(248,240,230,.3);
+  box-shadow:0 8px 24px rgba(0,0,0,.14);
+}
+/* #8804: 서재·오늘 ⋯ 메뉴의 테마 선택 팝(읽기 설정과 같은 저장소). */
+.sm-theme-picker{
+  margin-top:6px;padding:6px;border-radius:12px;
+  border:1px solid rgba(88,67,50,.18);background:#fffdf8;
+  box-shadow:0 14px 34px rgba(48,33,21,.18);
+}
+.sm-theme-picker button{
+  display:flex;width:100%;min-height:44px;align-items:center;justify-content:space-between;
+  border:0;background:transparent;border-radius:9px;
+  padding:0 12px;font:600 14px var(--sans);color:#302920;cursor:pointer;
+}
+.sm-theme-picker button:hover{background:rgba(88,67,50,.08)}
+.sm-theme-picker button.on::after{content:'✓';font-weight:700;color:#718d72}
 .auth-gate-foot{
   display:block;margin-top:12px;color:#a0958c;font:400 6.5px/1.45 var(--sans);
 }
@@ -169,7 +237,9 @@ body.auth-gate-open .auth-gate-sheet{opacity:1;pointer-events:auto;transform:non
   .auth-gate-sheet h2{font-size:34px}
   .auth-gate-sheet>p{font-size:11px}
   .auth-gate-state span{font-size:10px}
-  .auth-gate-primary,.auth-gate-secondary{height:43px;font-size:8px}
+  .auth-gate-primary,.auth-gate-secondary{height:44px;font-size:14px}
+  .auth-gate-primary.auth-gate-google{height:44px;line-height:44px}
+  .auth-gate-google-text{line-height:44px}
 }
 
 

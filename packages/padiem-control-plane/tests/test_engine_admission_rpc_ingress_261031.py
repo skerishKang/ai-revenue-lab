@@ -86,12 +86,13 @@ class _FakeResponse:
 
 
 class _FakeWorkerEntrypoint:
-    def __init__(self, env=None):
+    def __init__(self, ctx, env):
+        self.ctx = ctx
         self.env = env
 
 
 class _FakeDurableObject:
-    def __init__(self, ctx=None, env=None):
+    def __init__(self, ctx, env):
         self.ctx = ctx
         self.env = env
 
@@ -178,7 +179,7 @@ def _module_with_stub():
 
 def test_the_door_is_not_registered_without_the_secret() -> None:
     module, stub, env = _module_with_stub()
-    default = module.Default(env=env)
+    default = module.Default(None, env=env)
 
     response = _run(default.fetch(_signed("fetch_entitlement_snapshot")))
 
@@ -190,7 +191,7 @@ def test_the_door_is_not_registered_without_the_secret() -> None:
 def test_the_engine_calls_round_trip_over_https() -> None:
     module, stub, env = _module_with_stub()
     env.PADIEM_ENGINE_ADMISSION_RPC_INGRESS_SECRET = SECRET
-    default = module.Default(env=env)
+    default = module.Default(None, env=env)
 
     for name in ENGINE_CALLS:
         response = _run(default.fetch(_signed(name)))
@@ -203,7 +204,7 @@ def test_the_engine_calls_round_trip_over_https() -> None:
 def test_install_entitlement_stays_binding_only() -> None:
     module, stub, env = _module_with_stub()
     env.PADIEM_ENGINE_ADMISSION_RPC_INGRESS_SECRET = SECRET
-    default = module.Default(env=env)
+    default = module.Default(None, env=env)
 
     assert not hasattr(module.Default, "install_entitlement_snapshot")
 
@@ -217,7 +218,7 @@ def test_install_entitlement_stays_binding_only() -> None:
 def test_other_private_methods_are_not_reachable_over_https() -> None:
     module, stub, env = _module_with_stub()
     env.PADIEM_ENGINE_ADMISSION_RPC_INGRESS_SECRET = SECRET
-    default = module.Default(env=env)
+    default = module.Default(None, env=env)
 
     for name in ("resolve_product_user_for_subject", "fetch_entitlement_snapsho"):
         response = _run(default.fetch(_signed(name)))
@@ -230,7 +231,7 @@ def test_other_private_methods_are_not_reachable_over_https() -> None:
 def test_every_proof_failure_is_refused_and_never_dispatches() -> None:
     module, stub, env = _module_with_stub()
     env.PADIEM_ENGINE_ADMISSION_RPC_INGRESS_SECRET = SECRET
-    default = module.Default(env=env)
+    default = module.Default(None, env=env)
 
     missing = _Request(
         "https://padiem-control-plane-engine-admission/internal/rpc/fetch_entitlement_snapshot",
@@ -284,7 +285,7 @@ def test_a_replay_inside_the_window_is_the_identity_ingress_behaviour() -> None:
 
     module, stub, env = _module_with_stub()
     env.PADIEM_ENGINE_ADMISSION_RPC_INGRESS_SECRET = SECRET
-    default = module.Default(env=env)
+    default = module.Default(None, env=env)
     request = _signed("reserve_usage", body=b'{"reservation":{"idempotency_key":"res-1"}}')
 
     first = _run(default.fetch(request))
@@ -297,7 +298,7 @@ def test_a_replay_inside_the_window_is_the_identity_ingress_behaviour() -> None:
 def test_the_service_binding_surface_is_unchanged() -> None:
     module, stub, env = _module_with_stub()
     env.PADIEM_ENGINE_ADMISSION_RPC_INGRESS_SECRET = SECRET
-    default = module.Default(env=env)
+    default = module.Default(None, env=env)
 
     answer = _run(default.fetch_entitlement_snapshot({"product_id": "b62", "subject": {}}))
 

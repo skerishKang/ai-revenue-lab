@@ -1484,6 +1484,56 @@ class CloudflareCanonicalIdentityAuthorityStore:
             )
         return snapshot
 
+    def resolve_canonical_subject_for_product_user(
+        self,
+        *,
+        product_id: str,
+        product_user_id: str,
+    ) -> str:
+        """Read-only forward lookup: product user -> canonical subject (PR-B).
+
+        ``resolve_or_create_product_link`` stays the only writer; this never
+        creates, extends or rebinds a row. Exactly one row must exist for the
+        product user and it must be ACTIVE: no row is
+        `canonical_product_identity_link_not_found`, a non-active row is
+        `canonical_product_identity_link_not_active`, and several rows are an
+        ambiguous-storage error. The caller supplies only the product and the
+        product user; the link state is the only authority.
+        """
+        product = self._require_product(product_id)
+        user_id = _product_user_id(product_user_id)
+        rows = _rows(
+            self._sql.exec(
+                "SELECT canonical_subject_id, state FROM canonical_product_identity_link "
+                "WHERE product_id=? AND product_user_id=?",
+                product,
+                user_id,
+            )
+        )
+        if not rows:
+            raise ControlPlaneContractError(
+                "canonical_product_identity_link_not_found",
+                "canonical product identity link was not found",
+            )
+        if len(rows) > 1:  # tier-limit-keep: 3 one link per product user is the storage contract
+            raise ControlPlaneContractError(
+                "identity_authority_storage_error",
+                "canonical product identity link is ambiguous",
+            )
+        try:
+            state = IdentityLinkState(str(rows[0]["state"]))
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ControlPlaneContractError(
+                "identity_authority_storage_error",
+                "canonical product identity link state is invalid",
+            ) from exc
+        if state is not IdentityLinkState.ACTIVE:
+            raise ControlPlaneContractError(
+                "canonical_product_identity_link_not_active",
+                "canonical product identity link is not active",
+            )
+        return self._require_subject_id(str(rows[0]["canonical_subject_id"]))
+
     def resolve_product_user_for_subject(
         self,
         *,

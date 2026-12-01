@@ -7,6 +7,8 @@ import threading
 from pathlib import Path
 import pytest
 
+from _support.sidebar_history_open import OPEN_HISTORY_INIT
+
 try:
     from playwright.sync_api import sync_playwright
 except ImportError:
@@ -67,6 +69,7 @@ def _populate(page):
 @pytest.mark.parametrize("theme", THEMES)
 def test_desktop_sidebar_history_and_help_do_not_overlap(browser, local_url, theme):
     page=browser.new_page(viewport={"width":1440,"height":844})
+    page.add_init_script(OPEN_HISTORY_INIT)  # the recent list starts folded; this measures its rows
     page.route("**/api/auth/status", lambda r:r.fulfill(
         status=200, content_type="application/json",body=json.dumps(MEMBER)))
     try:
@@ -101,6 +104,7 @@ def test_desktop_sidebar_history_and_help_do_not_overlap(browser, local_url, the
 def test_expanded_util_submenu_and_history_error_fit_before_account(browser, local_url, theme):
     """#8876 판정 4: only the expanded tool rows scroll; account remains reachable."""
     page = browser.new_page(viewport={"width": 1440, "height": 844})
+    page.add_init_script(OPEN_HISTORY_INIT)  # the recent list starts folded; this measures its rows
     page.route("**/api/auth/status", lambda route: route.fulfill(
         status=200, content_type="application/json", body=json.dumps(MEMBER)))
     try:

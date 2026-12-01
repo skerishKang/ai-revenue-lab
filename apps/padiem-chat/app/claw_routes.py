@@ -74,7 +74,9 @@ import uuid
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from .member_grade_access import claw_execution_tier_denial
+from .member_grade_access import claw_execution_tier_denial, verified_pc_tool_limits
+from padiem_ai_core.tier_limits import MEMBER_LIMITS, for_pc_limits
+from .pc_run_queue import run_queue_block
 from .model_policy import (
     ADMIN_B14_MODEL_ID,
     resolve_claw_execution_grade,
@@ -109,6 +111,7 @@ from .history import (
     validate_chat_pc_run_id,
     validate_conversation_id,
 )
+from .history_conversation_page import CONVERSATION_PAGE_MAX
 from .usage_gate import UsageGate
 from kagent.document_export import (
     DocumentExportError,
@@ -151,8 +154,18 @@ from kagent.p01_run_flow import create_claw_run
 from .worker_config import P01_COMPOSITION_DIAGNOSTICS
 from .workspace_storage import WorkspaceStorageAccessError, WorkspaceStorageError
 
-MAX_MANUAL_INTAKE_BODY_BYTES = 64 * 1024  # 64 KiB
-MAX_SENDER_CHARS = 120
+MAX_MANUAL_INTAKE_BODY_BYTES = 64 * 1024  # tier-limit-keep: 1 JSON request body protection
+MAX_SENDER_CHARS = MEMBER_LIMITS.util_quote_sender_chars
+
+
+async def _manual_sender_cap(request: Request) -> int | None:
+    """Fail closed to member; only the shared verified admin identity has no app cap."""
+    try:
+        user_id = current_user_id(request)
+        verified = await verified_pc_tool_limits(request, user_id)
+        return for_pc_limits(verified).util_quote_sender_chars
+    except Exception:
+        return MEMBER_LIMITS.util_quote_sender_chars
 
 _NO_STORE_HEADERS = {
     "Cache-Control": "no-store, max-age=0",
@@ -491,8 +504,9 @@ async def claw_manual_intake_preview(request: Request) -> JSONResponse:
     sender_hint: str | None = None
     if "sender_hint" in data and data["sender_hint"] is not None:
         raw_sender = str(data["sender_hint"]).strip()
-        if len(raw_sender) > MAX_SENDER_CHARS:
-            return _error(400, "sender_hint_too_long", f"발신자 힌트는 {MAX_SENDER_CHARS}자 이하로 입력해 주세요.")
+        cap = await _manual_sender_cap(request)
+        if cap is not None and len(raw_sender) > cap:
+            return _error(400, "sender_hint_too_long", f"보낸 사람 또는 거래처는 {MAX_SENDER_CHARS}자 이하로 입력해 주세요.")
         sender_hint = raw_sender or None
 
     req_id = f"prev_{uuid.uuid4().hex[:12]}"
@@ -931,8 +945,9 @@ async def _claw_manual_intake_validate(request: Request) -> tuple[JSONResponse |
     sender_hint: str | None = None
     if "sender_hint" in data and data["sender_hint"] is not None:
         raw_sender = str(data["sender_hint"]).strip()
-        if len(raw_sender) > MAX_SENDER_CHARS:
-            return _error(400, "sender_hint_too_long", f"발신자 힌트는 {MAX_SENDER_CHARS}자 이하로 입력해 주세요."), None
+        cap = await _manual_sender_cap(request)
+        if cap is not None and len(raw_sender) > cap:
+            return _error(400, "sender_hint_too_long", f"보낸 사람 또는 거래처는 {MAX_SENDER_CHARS}자 이하로 입력해 주세요."), None
         sender_hint = raw_sender or None
 
     raw_tier = data.get("tier", "free")
@@ -1818,6 +1833,11 @@ async def claw_pending_result(request: Request) -> JSONResponse:
             if isinstance(notice, str) and notice:
                 # #5573: the pinned scope is a separate notice, never an answer.
                 result["scope_notice"] = notice
+        if status in ("pending", "running"):
+            # #9124: a run waiting for its PC tells its card where it stands in the line.
+            waiting = await run_queue_block(history, user_id=uid, run_id=run_id)
+            if waiting is not None:
+                result["queue"] = waiting
         if status == "completed":
             # #5015: the owner's stored completion record and the actual
             # assistant message are compared inside the owner's run and
@@ -1854,6 +1874,11 @@ async def claw_runs_history(request: Request) -> JSONResponse:
     Identity is server-derived only; a caller can never list another owner's
     runs because every read is filtered by the session user id, and a
     non-owner ``run_id`` is not distinguishable from a missing one.
+
+    ``conversation_id`` and ``unfinished=1`` narrow the read to one
+    conversation's runs and to runs that have not ended. Either may be given
+    alone. A narrowed read without ``limit`` is one page; a call that names
+    neither keeps its grade's list bound.
     """
     uid = current_user_id(request) if auth_ready(request) else None
     if uid is None:
@@ -1864,22 +1889,54 @@ async def claw_runs_history(request: Request) -> JSONResponse:
     if list_runs is None:
         return _error(503, "run_history_unavailable", "실행 이력을 사용할 수 없습니다.")
 
+    raw_threads = request.query_params.get("claw_threads")
+    if raw_threads is not None:
+        return await _claw_thread_runs(request, uid, history_store, raw_threads)
+
     raw_limit = request.query_params.get("limit")
     try:
-        limit = MAX_CLAW_RUNS if raw_limit is None else int(raw_limit)
+        limit = None if raw_limit is None else int(raw_limit)
     except (TypeError, ValueError):
         return _error(400, "invalid_limit", "limit 는 정수여야 합니다.")
-    if limit < 1:
+    if limit is not None and limit < 1:
         return _error(400, "invalid_limit", "limit 는 1 이상이어야 합니다.")
 
+    # A screen that needs one conversation's runs, or only the unfinished ones,
+    # names that here instead of reading the owner's whole history and picking
+    # from it. A call that names neither is the list it always was.
+    narrowed: dict[str, Any] = {}
+    raw_conversation = request.query_params.get("conversation_id")
+    if raw_conversation is not None:
+        try:
+            conversation_id = validate_conversation_id(raw_conversation)
+        except ValueError:
+            conversation_id = None
+        if conversation_id is None:
+            return _error(400, "invalid_conversation_id", "conversation_id 형식이 올바르지 않습니다.")
+        narrowed["conversation_id"] = conversation_id
+    raw_unfinished = request.query_params.get("unfinished")
+    if raw_unfinished is not None:
+        if raw_unfinished != "1":
+            return _error(400, "invalid_unfinished", "unfinished 는 1 이어야 합니다.")
+        narrowed["unfinished"] = True
+    if narrowed and limit is None:
+        # The server owns the page size: a narrowed read is one page for every
+        # grade, and ``has_more`` says when there is another.
+        limit = MAX_CLAW_RUNS
+
     try:
-        runs = list_runs(uid, limit)
+        # Read one additional row to prove whether the current page has more.
+        # The store applies member/admin limits before D1; no client role flag.
+        runs = list_runs(uid, limit + 1 if limit is not None else None, **narrowed)
         if inspect.isawaitable(runs):
             runs = await runs
     except Exception:
         return _error(503, "run_history_read_failed", "실행 이력 읽기에 실패했습니다.")
     if not isinstance(runs, list):
         return _error(503, "run_history_read_failed", "실행 이력 읽기에 실패했습니다.")
+    has_more = limit is not None and len(runs) > limit
+    if limit is not None:
+        runs = runs[:limit]
 
     # #3139: opening the run history IS the product call site for the Local
     # Runner return leg. Each of the owner's own runs is reconciled against the
@@ -1888,7 +1945,44 @@ async def claw_runs_history(request: Request) -> JSONResponse:
     # anything and without any caller choosing a destination.
     await _reconcile_local_runner_runs(request, uid, runs)
 
-    return JSONResponse({"ok": True, "runs": runs}, status_code=200, headers=_NO_STORE_HEADERS)
+    return JSONResponse({"ok": True, "runs": runs, "has_more": has_more}, status_code=200, headers=_NO_STORE_HEADERS)
+
+
+async def _claw_thread_runs(request: Request, uid: str, history_store: Any, raw: str) -> JSONResponse:
+    """Which of the named conversations are Claw threads: one read for all of them.
+
+    ``claw_threads`` is a comma-separated list of the owner's conversation ids —
+    the ones the sidebar has drawn. The answer holds, for each that is a Claw
+    thread, the newest run that makes it one, in the usual run shape. It is its
+    own question, so it takes no other argument.
+    """
+    read = getattr(history_store, "list_claw_thread_runs", None)
+    if read is None:
+        return _error(503, "run_history_unavailable", "실행 이력을 사용할 수 없습니다.")
+    if any(name in request.query_params for name in ("limit", "conversation_id", "unfinished")):
+        return _error(400, "invalid_claw_threads", "claw_threads 는 다른 인자와 함께 쓸 수 없습니다.")
+    conversation_ids: list[str] = []
+    for part in raw.split(","):
+        try:
+            conversation_id = validate_conversation_id(part)
+        except ValueError:
+            conversation_id = None
+        if conversation_id is None:
+            return _error(400, "invalid_claw_threads", "claw_threads 형식이 올바르지 않습니다.")
+        if conversation_id not in conversation_ids:
+            conversation_ids.append(conversation_id)
+    if len(conversation_ids) > CONVERSATION_PAGE_MAX:
+        return _error(400, "invalid_claw_threads", "claw_threads 는 한 번에 50개까지입니다.")
+    try:
+        runs = read(uid, conversation_ids)
+        if inspect.isawaitable(runs):
+            runs = await runs
+    except Exception:
+        return _error(503, "run_history_read_failed", "실행 이력 읽기에 실패했습니다.")
+    if not isinstance(runs, list):
+        return _error(503, "run_history_read_failed", "실행 이력 읽기에 실패했습니다.")
+    return JSONResponse({"ok": True, "runs": runs, "has_more": False}, status_code=200,
+                        headers=_NO_STORE_HEADERS)
 
 
 async def _reconcile_local_runner_runs(request: Request, uid: str, runs: list) -> None:

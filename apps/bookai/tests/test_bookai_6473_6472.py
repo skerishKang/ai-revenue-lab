@@ -128,8 +128,8 @@ def test_visible_product_copy_has_no_prototype_labels(base_url):
 
             page.evaluate("openAuthGate()")
             page.wait_for_function("() => document.body.classList.contains('auth-gate-open')")
-            assert "파디엠 계정으로 로그인" in page.locator("#authGateCopy").inner_text()
-            assert page.locator("#authGatePrimary").inner_text() == "파디엠으로 로그인"
+            assert "Google 계정으로 로그인" in page.locator("#authGateCopy").inner_text()
+            assert page.locator("#authGatePrimary").inner_text() == "Google로 로그인"
             _assert_no_dev_copy(page)
         finally:
             browser.close()

@@ -66,7 +66,7 @@ class AuthLossClearsSurfaces(unittest.TestCase):
             elif "/api/projects" in url:
                 route.fulfill(status=200, content_type="application/json",
                               body=json.dumps(PROJECTS))
-            elif url.endswith("/api/conversations"):
+            elif url.split("?")[0].endswith("/api/conversations"):
                 route.fulfill(status=200, content_type="application/json",
                               body=json.dumps(CONVERSATIONS))
             elif "/api/conversations/conv_secret" in url:
@@ -82,6 +82,8 @@ class AuthLossClearsSurfaces(unittest.TestCase):
             with sync_playwright() as p:
                 browser = p.chromium.launch()
                 context = browser.new_context(viewport={"width": 1440, "height": 950})
+                # The recent list starts folded; this check needs its rows, so start opened.
+                context.add_init_script("try { window.localStorage.setItem('padiem.chat.sidebar.historyExpanded', '1'); } catch (e) {}")
                 page = context.new_page()
                 page.on("pageerror", lambda err: self.fail(f"page error: {err}"))
                 context.route("**/*", route_handler)

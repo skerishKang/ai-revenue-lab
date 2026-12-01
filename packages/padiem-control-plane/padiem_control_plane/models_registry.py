@@ -44,7 +44,6 @@ _CREDENTIAL_BINDING_PREFIX = "PADIEM_B14_CREDENTIAL_"
 _KNOWN_CAPABILITIES = frozenset({"chat", "coding", "free", "image", "long_context", "tools"})
 _ROOT_KEYS = frozenset(
     {"version", "comment", "providers", "models", "tiers", "retired_models"})
-_MAX_RETIRED = 512
 _PROVIDER_KEYS = frozenset({"base_origin", "allowed_hosts", "credential_binding"})
 _MODEL_KEYS = frozenset({
     "id", "provider_id", "upstream_model", "capabilities", "enabled",
@@ -306,7 +305,7 @@ def _validated_retired(raw: object, model_ids: frozenset) -> tuple:
     """
     if raw is None:
         return ()
-    if not isinstance(raw, list) or len(raw) > _MAX_RETIRED:
+    if not isinstance(raw, list):
         raise _reject("registry_retired_models")
     retired = []
     seen = set()

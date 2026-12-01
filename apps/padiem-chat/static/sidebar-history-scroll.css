@@ -9,7 +9,7 @@
        escape and be painted underneath the account stack. #8954-3 budgets
        height for the two lists while preserving the pinned account. */
     overflow: hidden;
-    overflow-y: auto !important;
+    overflow-y: auto;
     display: flex;
     flex-direction: column;
     min-height: 0;
@@ -54,7 +54,7 @@
     overflow-y: auto;
     overscroll-behavior-y: contain;
     scrollbar-width: thin;
-    scrollbar-color: rgba(237,243,248,.35) transparent;
+    scrollbar-color: var(--sidebar-history-scroll-scrollbar);
     scroll-padding-block: 8px 34px;
     padding-bottom: 28px;
     /* Fade only the last few pixels; glass disables this mask to preserve backdrop contrast. */
@@ -73,6 +73,20 @@
   }
 }
 
+/* #8873: on tall desktop viewports the workspace list keeps the full tool stack
+   visible (no internal clip) while the util submenu is collapsed. Once the
+   submenu expands, or on a short viewport, it falls back to the shared scrollport
+   rule above so the pinned account/legal stack still fits (#7961 at 768,
+   #8954-3 expanded submenu, #8873 fix1 keeps 844 fully visible). */
+@media (min-width: 921px) and (min-height: 801px) {
+  html body .app-shell .sidebar #workspaceNav:not(:has(#utilSubmenu:not([hidden]))) {
+    flex: 0 0 auto;
+    min-height: 0;
+    max-height: none;
+    overflow: visible;
+  }
+}
+
 /* A single sidebar backdrop; no outlined or separately filled cells.
    Hover/selected/focus can still identify the active row. */
 html:not([data-glass-mode]) body .app-shell .sidebar :is(.project-row, .history-row) {
@@ -85,11 +99,11 @@ html:not([data-glass-mode]) body .app-shell .sidebar :is(.project-row, .history-
 }
 html:not([data-glass-mode]) body .app-shell .sidebar :is(.project-row, .history-row):hover,
 html:not([data-glass-mode]) body .app-shell .sidebar :is(.project-row, .history-row):focus-within {
-  background: rgba(255,255,255,.065);
+  background: var(--sidebar-history-scroll-row-hover-bg);
 }
 html:not([data-glass-mode]) body .app-shell .sidebar .project-row:has(.project-item[aria-current="true"]),
 html body .app-shell .sidebar .history-row:has(.history-item[aria-current="page"]) {
-  background: rgba(255,255,255,.12);
+  background: var(--sidebar-history-scroll-row-active-bg);
 }
 /* Previous single-row rules painted no interior surface: preserve this. */
 html body .app-shell .sidebar :is(.project-row, .history-row)
@@ -138,7 +152,7 @@ html body .app-shell .sidebar .history-actions-menu {
 
 /* Owner-approved: one restrained separator between Projects and Recent only. */
 html body .app-shell .sidebar #historySection:not([hidden]) {
-  border-top: 1px solid rgba(230, 240, 250, .20);
+  border-top: var(--sidebar-history-scroll-section-edge);
   margin-top: 8px;
   padding-top: 7px;
 }
@@ -150,11 +164,6 @@ html body .app-shell .sidebar .sidebar-chat-claw-group {
   gap: 8px;
   flex-shrink: 0;
 }
-/* Text-only muted items in Claw still visible; unavailable actions remain disabled. */
-html[data-theme="padiem-glass"] body .app-shell[data-state="claw"] #workspaceNav .side-item:disabled {
-  display: flex;
-}
-
 /* Owner-confirmed workspace menu order is visible even where individual
  * features are still gated; disabled entries remain genuinely non-clickable. */
 html body .app-shell #workspaceNav .side-item:disabled {

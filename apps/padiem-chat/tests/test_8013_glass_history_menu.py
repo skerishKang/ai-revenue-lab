@@ -33,6 +33,7 @@ requires_browser = pytest.mark.skipif(
 
 # #8060: the raw read lives in _support; the CSS and browser checks stay.
 from _support import glass_history_menu_source as sheets
+from _support.sidebar_history_open import OPEN_HISTORY_INIT
 
 SHARED = sheets.shared_frame_css()
 
@@ -127,7 +128,7 @@ def make_router():
                 content_type="application/json",
                 body=json.dumps({"conversations": [], "query": ""}),
             )
-        elif url.rstrip("/").endswith("/api/conversations"):
+        elif url.split("?")[0].rstrip("/").endswith("/api/conversations"):
             route.fulfill(
                 status=200,
                 content_type="application/json",
@@ -149,6 +150,7 @@ def make_router():
 
 def open_page(browser, server, width=1440, height=900, theme="padiem-glass"):
     ctx = browser.new_context(viewport={"width": width, "height": height}, locale="ko-KR")
+    ctx.add_init_script(OPEN_HISTORY_INIT)
     ctx.route("**/*", make_router())
     page = ctx.new_page()
     errors = []

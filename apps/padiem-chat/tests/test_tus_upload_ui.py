@@ -92,7 +92,7 @@ def test_shared_module_keeps_progress_resume_and_first_party_korean_copy():
         assert "upstream said nope" not in branch["message"]
         assert re.search(r"[가-힣]", branch["message"]), branch["message"]
     # 413은 서버가 준 한도를 바이트 표기로 안내한다.
-    assert tus["tooLarge"]["message"] == "파일이 너무 커요 — 최대 1MB까지 올릴 수 있어요."
+    assert tus["tooLarge"]["message"] == "파일이 너무 큽니다. 더 작은 파일을 선택해 주세요. 최대 1MB까지 올릴 수 있어요."
     assert tus["tooLarge"]["code"] == "request_too_large"
 
 

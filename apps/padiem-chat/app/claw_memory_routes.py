@@ -8,6 +8,10 @@ Endpoints:
 - GET /api/claw/memory — owner/workspace-scoped hard-bounded list.
 - GET /api/claw/memory/{memory_id} — owner/workspace-scoped read with a
   non-disclosing 404 for missing vs foreign records.
+- PATCH /api/claw/memory/{memory_id} — owner edits name/note only, same checks
+  as approval; missing or foreign records get the same 404.
+- DELETE /api/claw/memory/{memory_id} — owner hard-deletes one record; the
+  row is removed (no trash). Missing or foreign records get the same 404.
 
 All identity comes from the signed-in session and the canonical tenant
 authority. Caller-supplied owner/tenant fields are forbidden. Anonymous
@@ -27,6 +31,7 @@ from .approved_memory import (
     ApprovedMemoryError,
     MAX_APPROVED_MEMORIES,
     ListCursorError,
+    canonicalize_edit,
     canonicalize_proposal,
     validate_memory_id,
 )
@@ -270,3 +275,71 @@ async def claw_memory_detail(request: Request) -> JSONResponse:
         # normalized.
         return _error(404, "approved_memory_not_found", "메모리를 찾을 수 없습니다.")
     return JSONResponse({"ok": True, "memory": memory}, status_code=200, headers=_NO_STORE_HEADERS)
+
+
+async def claw_memory_update(request: Request) -> JSONResponse:
+    """PATCH: change name/note of one owner-owned approved memory."""
+    uid = _require_owner(request)
+    if uid is None:
+        return _error(401, "unauthorized", "인증이 필요합니다.")
+    try:
+        memory_id = validate_memory_id(request.path_params.get("memory_id", ""))
+    except ApprovedMemoryError:
+        return _error(400, "invalid_memory_id", "잘못된 메모리 ID입니다.")
+    data = await _read_json_body(request)
+    if isinstance(data, JSONResponse):
+        return data
+    try:
+        edit = canonicalize_edit(data)
+    except ApprovedMemoryError:
+        return _error(400, "invalid_edit", "수정 내용 형식이 올바르지 않습니다.")
+    store = _approved_store(request)
+    if store is None or getattr(store, "update_approved_memory", None) is None:
+        return _error(503, "approved_memory_unavailable", "승인 메모리를 사용할 수 없습니다.")
+    workspace_id = await _resolve_memory_workspace(request, uid)
+    if workspace_id is None:
+        return _error(503, "approved_memory_authority_unavailable", "메모리 작업 권한을 확인할 수 없습니다.")
+    try:
+        outcome = store.update_approved_memory(
+            user_id=uid, workspace_id=workspace_id, memory_id=memory_id, edit=edit,
+        )
+        if inspect.isawaitable(outcome):
+            outcome = await outcome
+    except ApprovedMemoryError:
+        return _error(400, "invalid_edit", "수정 내용 형식이 올바르지 않습니다.")
+    except Exception:
+        return _error(503, "approved_memory_write_failed", "승인 메모리 수정에 실패했습니다.")
+    if outcome is None:
+        # Non-disclosing: a foreign record is observationally identical to a missing one.
+        return _error(404, "approved_memory_not_found", "메모리를 찾을 수 없습니다.")
+    if not isinstance(outcome, dict):
+        return _error(503, "approved_memory_write_failed", "승인 메모리 수정에 실패했습니다.")
+    return JSONResponse({"ok": True, "memory": outcome}, status_code=200, headers=_NO_STORE_HEADERS)
+
+
+async def claw_memory_delete(request: Request) -> JSONResponse:
+    """DELETE: remove one owner-owned approved memory row (no trash, no restore)."""
+    uid = _require_owner(request)
+    if uid is None:
+        return _error(401, "unauthorized", "인증이 필요합니다.")
+    try:
+        memory_id = validate_memory_id(request.path_params.get("memory_id", ""))
+    except ApprovedMemoryError:
+        return _error(400, "invalid_memory_id", "잘못된 메모리 ID입니다.")
+    store = _approved_store(request)
+    if store is None or getattr(store, "delete_approved_memory", None) is None:
+        return _error(503, "approved_memory_unavailable", "승인 메모리를 사용할 수 없습니다.")
+    workspace_id = await _resolve_memory_workspace(request, uid)
+    if workspace_id is None:
+        return _error(503, "approved_memory_authority_unavailable", "메모리 작업 권한을 확인할 수 없습니다.")
+    try:
+        deleted = store.delete_approved_memory(user_id=uid, workspace_id=workspace_id, memory_id=memory_id)
+        if inspect.isawaitable(deleted):
+            deleted = await deleted
+    except ApprovedMemoryError:
+        return _error(400, "invalid_memory_id", "잘못된 메모리 ID입니다.")
+    except Exception:
+        return _error(503, "approved_memory_write_failed", "승인 메모리 지우기에 실패했습니다.")
+    if deleted is not True:
+        return _error(404, "approved_memory_not_found", "메모리를 찾을 수 없습니다.")
+    return JSONResponse({"ok": True, "deleted": True, "memory_id": memory_id}, status_code=200, headers=_NO_STORE_HEADERS)

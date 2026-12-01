@@ -11,8 +11,9 @@ from starlette.testclient import TestClient
 from app.factory import create_app
 from app.local_runtime import SqliteLedger
 from app.pilot.call_ledger import CallRecord
-from app.pilot.call_ledger_store import CallLedgerStore
+from app.pilot.call_ledger_store import CallLedgerStore, MAX_PAGE_LIMIT
 from _pilot_lane_paths import chat_surface
+from padiem_ai_core.tier_limits import MEMBER_LIMITS
 
 REPORT = "/api/pilot/v1/internal/pc-turn-metrics"
 RECENT = "/api/pilot/v1/admin/model-calls/pc-turns"
@@ -307,10 +308,47 @@ def test_deployment_stages_the_same_shared_validator_source():
         assert module in preflight
 
 
-@pytest.mark.parametrize("query", ["limit=0", "limit=201", "unknown=private", "group_by=product"])
+@pytest.mark.parametrize("query", ["limit=0", "unknown=private", "group_by=product"])
 def test_recent_query_reuses_existing_limit_and_query_contract(backed_client, query):
     client, _, _ = backed_client
     assert client.get(RECENT + "?" + query).status_code == 422
+
+
+def test_proven_admin_reads_past_the_member_page_and_a_failed_decision_keeps_it(
+    backed_client, monkeypatch
+):
+    client, store, _ = backed_client
+    total = MAX_PAGE_LIMIT * 2 + 7
+    for index in range(total):
+        insert(store, suffix=f"scale{index:04}",
+               turn="pcturn_" + hashlib.sha256(f"scale-{index}".encode()).hexdigest())
+    body = client.get(RECENT + f"?limit={total}").json()
+    assert body["limit"] == total
+    assert len(body["turns"]) == total
+    assert body["summary"]["turn_count"] == total
+    monkeypatch.setattr(
+        "app.pilot.pc_work_metrics_routes.limits_for_admin",
+        lambda _value: MEMBER_LIMITS,
+    )
+    assert client.get(RECENT + f"?limit={MAX_PAGE_LIMIT + 1}").status_code == 422
+    member = client.get(RECENT + f"?limit={MAX_PAGE_LIMIT}").json()
+    assert len(member["turns"]) == MAX_PAGE_LIMIT
+    assert len(asyncio.run(store.recent_pc_work_metrics(limit=total))) == MAX_PAGE_LIMIT
+
+
+def test_recent_read_refuses_a_proof_for_another_body(
+    backed_client, b14_service_proof_secret
+):
+    from app.pilot.service_proof import compute_service_proof
+
+    client, _, _ = backed_client
+    timestamp = str(int(time.time()))
+    proof = compute_service_proof(b14_service_proof_secret, timestamp, b"another-body")
+    response = client.get(RECENT, headers={
+        "x-padiem-b14-time": timestamp, "x-padiem-b14-proof": proof,
+    })
+    assert response.status_code == 401
+    assert response.json()["error"]["code"] == "b14_service_proof_required"
 
 
 def test_0003_upgrades_existing_b14_without_new_usage_store(tmp_path):

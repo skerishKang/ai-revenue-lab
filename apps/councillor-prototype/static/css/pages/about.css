@@ -1,6 +1,6 @@
 /* ── shared components kept for the inner pages ───────────────────────── */.intro-grid { display: grid; grid-template-columns: 360px minmax(0, 1fr); gap: 48px; align-items: start; }
 
-.intro-photo { width: 100%; aspect-ratio: 4 / 5; object-fit: cover; border-radius: var(--radius); background: var(--ivory); }
+.intro-photo { width: 100%; height: auto; aspect-ratio: 4 / 5; object-fit: cover; border-radius: var(--radius); background: var(--ivory); }
 
 .intro-bio p { color: var(--text); margin: 0 0 16px; font-size: calc(var(--fs-body) * 1.0625); line-height: 1.75; max-width: 40em; }
 

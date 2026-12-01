@@ -121,6 +121,8 @@ class PanelCellsOneColorContract(unittest.TestCase):
 
     def page(self):
         ctx = self.browser.new_context(viewport={"width": 1440, "height": 900}, locale="ko-KR")
+        # The recent list starts folded; the cell contract measures its rows, so start opened.
+        ctx.add_init_script("try { window.localStorage.setItem('padiem.chat.sidebar.historyExpanded', '1'); } catch (e) {}")
         page = ctx.new_page()
         page.on("pageerror", lambda err: self.fail(f"page error: {err}"))
         page.goto(f"http://127.0.0.1:{self.port}/index.html", wait_until="load", timeout=45000)

@@ -123,10 +123,30 @@ def test_d1_single_batch_adds_central_and_product_grant_then_revision():
     assert result.revision == 1
     assert result.lookup("central", "PLUS", GOOD) == "allow"
     assert result.lookup("chat", "PLUS", GOOD) == "allow"
-    assert db.batches == [9]  # INSERT state, UPDATE CAS, nonce, 4 rule writes, history, audit
+    assert db.batches == [7]  # INSERT state, UPDATE CAS, nonce, bulk delete/insert, history, audit
     assert len(asyncio.run(store.audit("padiem-global"))) == 1
     assert asyncio.run(store.previous_revision("padiem-global", 1)) == result
     assert read(store, "another-workspace").revision == 0
+
+
+def test_verified_admin_writes_and_reads_more_than_the_old_policy_bounds():
+    db = FakeD1()
+    store = D1CentralModelPolicyStore(db)
+    changes = [ModelChange("central", "PLUS", f"fixture/item-{i:04}", "block") for i in range(2049)]
+    catalog = {
+        change.model_id: CatalogModel(change.model_id, True, True, True, True, frozenset({"chat"}))
+        for change in changes
+    }
+    err("model_admin_forbidden", lambda: commit(
+        store, changes, 0, actor=grant(rights={"preview"}), catalog=catalog,
+    ))
+    assert not db.batches
+
+    result = commit(store, changes, 0, catalog=catalog)
+    assert result.revision == 1
+    assert result.rules == tuple(changes)
+    assert asyncio.run(store.previous_revision("padiem-global", 1)) == result
+    assert db.batches == [7]
 
 
 def test_multiple_tiers_models_and_tenants_isolated():
@@ -274,12 +294,15 @@ def test_audit_metadata_is_content_blind_no_credentials_or_prompts():
 
 
 # S3: signed global-admin write gateway; no model-dispatch activation.
-def test_s3_preview_confirm_d1_audit_rollback_and_replay():
+@pytest.mark.parametrize("extra_rules", [0, 21])
+def test_s3_preview_confirm_d1_audit_rollback_and_replay(extra_rules):
     from app.central_model_policy_write_routes import WORKSPACE
     from app.auth import SESSION_COOKIE, create_session_token
     from app.config import Settings
     from app.main import create_app
     import httpx
+
+    extra_ids = [f"fixture/rollback-{i:02}" for i in range(extra_rules)]
 
     class Admin:
         async def is_global_model_admin(self, *, user_id):
@@ -295,6 +318,9 @@ def test_s3_preview_confirm_d1_audit_rollback_and_replay():
                  "b14_enabled": True, "owner_excluded": False, "capabilities": ["chat"]},
                 {"model_id": BAD, "name": "Blocked test", "provider_id": "google",
                  "b14_enabled": False, "owner_excluded": True, "capabilities": ["chat"]},
+                *[{"model_id": mid, "name": "Fixture", "provider_id": "fixture",
+                   "b14_enabled": False, "owner_excluded": True, "capabilities": ["chat"]}
+                  for mid in extra_ids],
             ]
 
     settings = Settings.from_values(
@@ -361,22 +387,33 @@ def test_s3_preview_confirm_d1_audit_rollback_and_replay():
         assert (await req("POST", "/api/admin/models/change-preview",
                           body=bad)).status_code == 422
         assert (await store.snapshot(WORKSPACE)).revision == 1
+        before_rollback = 1
+        if extra_ids:
+            await store.commit(
+                grant=grant(workspace=WORKSPACE), workspace_id=WORKSPACE, expected_revision=1,
+                nonce=uuid.uuid4().hex, operation="apply", now=NOW,
+                changes=tuple(ModelChange("central", "PLUS", mid, "block") for mid in extra_ids),
+                catalog={mid: CatalogModel(mid, True, False, False, False, frozenset({"chat"}))
+                         for mid in extra_ids},
+            )
+            before_rollback += 1
         rollback = await req("POST", "/api/admin/models/rollback-preview",
                              body={"target_revision": 0})
         assert rollback.status_code == 200, rollback.text
+        assert len(rollback.json()["diff"]) == 2 + extra_rules
         done = await req("POST", "/api/admin/models/change-apply", body={
             "confirmation_receipt": rollback.json()["confirmation_receipt"]
         })
         assert done.status_code == 200, done.text
         final = await store.snapshot(WORKSPACE)
-        assert final.revision == 2 and not final.rules
+        assert final.revision == before_rollback + 1 and not final.rules
         audit = (await req("GET", "/api/admin/models/audit")).json()
-        assert [e["operation"] for e in audit["events"]] == ["rollback", "apply"]
+        assert [e["operation"] for e in audit["events"]] == ["rollback"] + ["apply"] * before_rollback
         assert (await req("POST", "/api/admin/models/change-apply", body={
             "confirmation_receipt": rollback.json()["confirmation_receipt"]
         })).status_code == 409
 
-    asyncio.run(case())
+    asyncio.run(asyncio.wait_for(case(), timeout=5))
 
 
 def test_s3_missing_signer_remains_off():

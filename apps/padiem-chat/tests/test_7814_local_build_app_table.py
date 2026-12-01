@@ -79,8 +79,8 @@ def _app_surface(app: object) -> dict:
 def test_golden_fixture_is_the_pre_refactor_surface():
     # A truncated golden would make every comparison below vacuous.
     golden = surface_golden()
-    assert len(golden["routes"]) == 344
-    assert len(golden["state"]) == 148
+    assert len(golden["routes"]) == 347
+    assert len(golden["state"]) == 150
 
 
 @pytest.mark.parametrize(
@@ -250,7 +250,7 @@ def _binding_kinds(app: object) -> dict:
 
 def test_bindings_golden_is_the_pre_refactor_table():
     golden = bindings_golden()
-    assert len(golden["routes"]) == 344
+    assert len(golden["routes"]) == 347
     assert set(golden["bindings"]) == {"base", *BINDING_TOGGLES}
     assert set(golden["states"]) == {"base", *BINDING_TOGGLES}
     # The voice lane is the only pair that changes the app.state NAME list.
@@ -317,8 +317,8 @@ def _record_state_order(monkeypatch: pytest.MonkeyPatch) -> list:
 def test_state_order_golden_is_the_pre_refactor_order():
     golden = state_order_golden()
     # Re-assignment is part of the contract, so the raw list keeps duplicates.
-    assert len(golden["base"]["order"]) == 153
-    assert len(set(golden["base"]["order"])) == 148
+    assert len(golden["base"]["order"]) == 155
+    assert len(set(golden["base"]["order"])) == 150
     assert golden["base"]["order"] == golden["identity_on"]["order"]
 
 

@@ -24,7 +24,7 @@
       "nav-connectors": "앱 연결",
       "nav-files": "라이브러리",
       "nav-calendar": "캘린더",
-      "nav-meeting": "회의록",
+      "nav-meeting": "회의 정리 — 녹음·기록",
       "app-switch-label": "앱 전환",
       "tools-menu": "도구·일정",
       "nav-automation": "자동화",

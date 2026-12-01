@@ -95,10 +95,12 @@ def test_the_two_new_tools_are_declared_read_only():
         assert tool["annotations"]["destructiveHint"] is False, name
         # 승인이 필요한 도구로 표시하지 않는다.
         assert tool["inputSchema"]["additionalProperties"] is False, name
-    assert set(MCP_TOOLS["pc_search_contents"]["inputSchema"]["properties"]) == {
-        "path", "query", "device",
+    schema = MCP_TOOLS["pc_search_contents"]["inputSchema"]
+    assert set(schema["properties"]) == {
+        "path", "query", "device", "job_id", "retry_key", "cursor", "page_size", "cancel",
     }
-    assert MCP_TOOLS["pc_search_contents"]["inputSchema"]["required"] == ["path", "query"]
+    assert schema["required"] == []
+    assert schema["properties"]["page_size"]["maximum"] == 50
     assert set(MCP_TOOLS["pc_file_info"]["inputSchema"]["properties"]) == {"path", "device"}
     assert MCP_TOOLS["pc_file_info"]["inputSchema"]["required"] == ["path"]
 
@@ -107,7 +109,7 @@ def test_pc_read_declares_exclusive_byte_line_pdf_or_xlsx_ranges():
     """The public tool exposes four closed modes: bytes, lines, PDF pages, XLSX cells."""
     read = MCP_TOOLS["pc_read"]["inputSchema"]["properties"]
     assert set(read) == {"path", "offset", "length", "start_line", "line_count",
-                         "page", "page_count", "sheet", "range", "job_id", "device"}
+                         "page", "page_count", "sheet", "range", "job_id", "device", "retry_key"}
     assert read["length"]["maximum"] == 1_000_000
     assert read["offset"]["minimum"] == 0
     assert read["start_line"]["minimum"] == 1
@@ -276,6 +278,8 @@ def test_a_query_cannot_leave_its_quoted_slot(monkeypatch, query):
     {"path": "docs"},                                            # 검색어 없음
     {"path": "docs", "query": "x", "extra": "y"},                # 닫힌 표 밖
     {"path": "docs", "query": 5},                                # 문자열 아님
+    {"path": "docs", "query": "x", "job_id": "dsp_" + "a" * 32}, # 작업 조회는 ID만
+    {"query": "x", "cancel": True},                              # 대상 커서 없음
 ])
 def test_bad_search_arguments_are_refused(monkeypatch, arguments):
     request, transport, _, _ = harness(monkeypatch)
@@ -304,8 +308,8 @@ def test_bad_range_arguments_are_refused(monkeypatch, arguments):
 
 def test_the_descriptions_state_the_engine_limits():
     search = MCP_TOOLS["pc_search_contents"]["description"]
-    assert "2,000" in search and "50" in search
-    assert "이어 읽기를 지원하지 않습니다" in search
+    assert "next_cursor" in search and "search_id" in search
+    assert "cancel=true" in search and "pc_shell_stop" in search
     read = MCP_TOOLS["pc_read"]["description"]
     assert "1,000,000" in read
 
@@ -445,12 +449,19 @@ def test_core_and_engine_client_verify_identical_pdf_xlsx_gateway_selectors(args
     }
     assert parse_pc_gateway(common)["arguments"]==args
     assert _parse_pc_gateway(common)["arguments"]==args
+    # #9098: the wire parser is syntax-only. A verified admin's selection over
+    # the member page/cell value passes both parsers identically; the member
+    # numeric cap is enforced in the Chat authority, not here.
+    for large in (
+        {"path":"sample.pdf","page":1,"page_count":23},
+        {"path":"sample.xlsx","sheet":"견적서","range":"A1:D1001"},
+    ):
+        for validator in (parse_pc_gateway,_parse_pc_gateway):
+            assert validator({**common,"arguments":large})["arguments"]==large
     for bad in (
         {**args, "offset":0},
         {**args,"start_line":1},
         {"path":"sample.pdf","page":0,"page_count":1},
-        {"path":"sample.pdf","page":1,"page_count":11},
-        {"path":"sample.xlsx","sheet":"견적서","range":"A1:Z100"},
         {"path":"sample.xlsx","sheet":"견적서","range":"A1:ZZZZ30"},
         {"path":"sample.xlsx","sheet":"견적서","range":"A0:D30"},
     ):

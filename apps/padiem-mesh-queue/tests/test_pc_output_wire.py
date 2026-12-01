@@ -7,7 +7,7 @@ import json
 from types import SimpleNamespace
 import pytest
 
-from test_queue_internal_store_rpc import _app, _handler, _Request, _body
+from _queue_store_support import _app, _handler, _Request, _body
 from app.queue_store_proxy import QueueForwardingHistoryStore
 from pc_output_store import PcOutputStore
 
@@ -44,11 +44,16 @@ def test_large_output_crosses_real_rpc_in_bounded_parts_and_survives_restart(tmp
         # Recreate the service: bytes and ownership are durable, not a process map.
         app.state.pc_output_store = PcOutputStore(tmp_path)
         restored = []
-        for offset in range(0, ref["size"], 65536):
-            result = await proxy.read_pc_output(**OWNER, handle=ref["handle"], offset=offset, length=65536)
-            # ASCII suffix plus UTF8 safe range semantics are pinned separately below.
+        offset = 0
+        while offset < ref["size"]:
+            result = await proxy.read_pc_output(**OWNER, handle=ref["handle"], offset=offset, length=65_536)
+            assert result["offset"] == offset < result["next_offset"]
+            assert result["bytes_returned"] == result["next_offset"] - offset
+            assert result["committed_bytes"] == ref["size"]
             restored.append(result["content"])
-        assert restored[0].startswith("첫머리") and restored[-1].endswith("끝 marker")
+            offset = result["next_offset"]
+            assert result["eof"] is (offset == ref["size"])
+        assert "".join(restored) == original
         assert await proxy.store_pc_output(**OWNER, content=original) == ref
         found = await proxy.search_pc_output(**OWNER, handle=ref["handle"], query="끝 marker")
         assert found["hits"][0]["offset"] == original.encode().index("끝 marker".encode())
@@ -56,8 +61,18 @@ def test_large_output_crosses_real_rpc_in_bounded_parts_and_survives_restart(tmp
             foreign = dict(OWNER, **{field: "different-owner-boundary"})
             with pytest.raises(RuntimeError, match="queue_store_failed"):
                 await proxy.read_pc_output(**foreign, handle=ref["handle"], offset=0, length=100)
-        with pytest.raises(RuntimeError):
-            await proxy.read_pc_output(**OWNER, handle=ref["handle"], offset=0, length=65537)
+        for length in (65_537, 90_000):
+            page = await proxy.read_pc_output(**OWNER, handle=ref["handle"], offset=0, length=length)
+            assert page["length"] == length and page["eof"] is False
+            assert 0 < page["bytes_returned"] == page["next_offset"] <= 65_536
+            assert page["content"].encode("utf-8") == stored_bytes[:page["next_offset"]]
+            resumed = await proxy.read_pc_output(
+                **OWNER, handle=ref["handle"], offset=page["next_offset"], length=length)
+            assert resumed["offset"] == page["next_offset"]
+            assert resumed["content"].encode("utf-8") == stored_bytes[resumed["offset"]:resumed["next_offset"]]
+        for length in (True, -1):
+            with pytest.raises(RuntimeError, match="queue_store_failed"):
+                await proxy.read_pc_output(**OWNER, handle=ref["handle"], offset=0, length=length)
     asyncio.run(run())
 
 

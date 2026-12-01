@@ -23,6 +23,11 @@ ORACLE_MESH_READ_BUSY_PATH = "/api/claw/connector/mesh-reads/busy"
 #: of running it, so the executor's taskkill never fires (R4 #7188 wires the process
 #: lane). No channel secret (the token is the only authority), no new port.
 ORACLE_MESH_READ_CANCEL_POLL_PATH = "/api/claw/connector/mesh-reads/cancel-poll"
+#: #9124: a PUBLIC, per-dispatch-key write of one job's own progress, output and end.
+#: The user helper on the PC posts here so the executor does not have to keep asking
+#: over the console. No channel secret and no user token: each request is signed with
+#: a key only this dispatch's claim handed out, and it can do nothing but report it.
+ORACLE_MESH_HELPER_REPORT_PATH = "/api/claw/connector/mesh-reads/helper-report"
 #: #82 monitoring read: the lane's own counts and ages, plus how recently each named
 #: device last reported its presence beat. Read-only, same channel proof as poll, and
 #: it claims nothing — a monitor may ask every few minutes forever.
@@ -160,10 +165,18 @@ _RESULT_BLOB_KEYS = frozenset({
     "content_blob_base64", "content_blob_sha256", "content_blob_bytes",
     "content_blob_media_type",
 })
-#: ``node_ref`` is the executor's own claim target. A submission that carries
-#: it is compared with the dispatch row; an executor from before this field is
-#: still readable, and the row's nonce remains the gate for it.
-_RESULT_OPTIONAL_KEYS = _RESULT_BLOB_KEYS | {"node_ref"}
+#: ``node_ref`` binds a durable result to the device named by the original claim.
+#: It remains a recognized compatibility field for legacy result stores.
+#: Set only on a command result whose output was not UTF-8: the executor shows
+#: the undecodable bytes as U+FFFD and reports how many bytes it replaced.
+_RESULT_LOSSY_KEYS = frozenset({"output_encoding_lossy", "output_original_bytes"})
+#: Set on a command result whose output arrived as UTF-16 (#42): the executor
+#: sends it as UTF-8 and names the encoding the PC wrote, so the record says why
+#: the text is not the raw console bytes.
+_RESULT_ENCODING_KEYS = frozenset({"output_encoding"})
+_RESULT_OPTIONAL_KEYS = (
+    _RESULT_BLOB_KEYS | {"node_ref"} | _RESULT_LOSSY_KEYS | _RESULT_ENCODING_KEYS
+)
 #: #4139 desktop lane. A desktop dispatch carries its op in the command_text
 #: field (``desktop:<op>`` plus an optional argument line) with the same file
 #: sentinels as a command dispatch, so neither lane can retarget the read

@@ -250,6 +250,8 @@ def test_a_long_sidebar_title_stays_one_cell_and_ellipsises(static_url):
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
         page = browser.new_page(viewport={"width": 390, "height": 844})
+        # The recent list starts folded; a row can only be measured once it is opened.
+        page.add_init_script("try { window.localStorage.setItem('padiem.chat.sidebar.historyExpanded', '1'); } catch (e) {}")
         try:
             page.goto(static_url, wait_until="domcontentloaded")
             page.wait_for_function("() => document.getElementById('historyList') !== null")

@@ -19,9 +19,10 @@ from starlette.applications import Starlette
 from starlette.routing import Route
 from starlette.testclient import TestClient
 
-from app import mcp_gateway_shell as shell
+from app import mcp_gateway_shell as shell, member_grade_access
 from app.mcp_gateway_execution import execute_mcp_pc_tool
 from app.mcp_gateway_transport import MCP_GATEWAY_PATH, mcp_gateway_endpoint
+from padiem_ai_core.output_store import OutputStore
 
 OWNER = "usr_" + "a" * 32
 DEVICE = "dev_" + "b" * 32
@@ -207,11 +208,12 @@ class _History:
             if row.get("run_id") == kwargs.get("run_id")
         )
         raw = row["output"].encode("utf-8")
-        start = kwargs.get("offset", 0)
-        return {
-            "handle": kwargs["handle"],
-            "content": raw[start:start + kwargs.get("length", 65536)].decode("utf-8"),
-        }
+        start = kwargs["offset"]
+        data = raw[start:start + kwargs["length"]]
+        end = start + len(data)
+        return {"handle": kwargs["handle"], "content": data.decode("utf-8"),
+                "offset": start, "bytes_returned": len(data), "next_offset": end,
+                "committed_bytes": len(raw), "eof": end == len(raw)}
 
     async def cancel_oracle_mesh_dispatches_for_run(self, *, user_id: str, run_id: str) -> int:
         self.cancel_calls.append((user_id, run_id))
@@ -257,6 +259,7 @@ def _install_owner_boundaries(monkeypatch: pytest.MonkeyPatch) -> None:
 def _app(monkeypatch: pytest.MonkeyPatch, *, user_mode: bool, complete_after: int,
          admin: bool = False, managed: bool = False):
     _install_owner_boundaries(monkeypatch)
+    monkeypatch.setattr(member_grade_access, "_PC_TOOL_LIMITS_CACHE", {})
     history = _History(complete_after=complete_after)
     gateway_store = _GatewayStore()
     app = Starlette(routes=[
@@ -277,32 +280,22 @@ def _app(monkeypatch: pytest.MonkeyPatch, *, user_mode: bool, complete_after: in
     return app, history, gateway_store
 
 
-def _call(client: TestClient, name: str, arguments: dict[str, Any]):
-    request_id = secrets.randbelow(1_000_000) + 1
-    body = {
-        "jsonrpc": "2.0",
-        "id": request_id,
-        "method": "tools/call",
-        "params": {
-            "name": name,
-            "arguments": arguments,
-            "_meta": {
-                PREFIX + "protocolVersion": MODERN,
-                PREFIX + "clientCapabilities": {},
-            },
-        },
+def _call(client: TestClient, name: str | None, arguments: dict[str, Any] | None = None):
+    method = "tools/list" if name is None else "tools/call"
+    params = {"_meta": {PREFIX + "protocolVersion": MODERN, PREFIX + "clientCapabilities": {}}}
+    headers = {
+        "Authorization": "Bearer " + TOKEN,
+        "Accept": "application/json, text/event-stream",
+        "MCP-Protocol-Version": MODERN,
+        "Mcp-Method": method,
     }
-    return client.post(
-        MCP_GATEWAY_PATH,
-        json=body,
-        headers={
-            "Authorization": "Bearer " + TOKEN,
-            "Accept": "application/json, text/event-stream",
-            "MCP-Protocol-Version": MODERN,
-            "Mcp-Method": "tools/call",
-            "Mcp-Name": name,
-        },
-    )
+    if name is not None:
+        params.update(name=name, arguments=arguments)
+        headers["Mcp-Name"] = name
+    return client.post(MCP_GATEWAY_PATH, headers=headers, json={
+        "jsonrpc": "2.0", "id": secrets.randbelow(1_000_000) + 1,
+        "method": method, "params": params,
+    })
 
 
 def test_pc_shell_omitting_mode_with_user_mode_on_queues_user_mode_without_timeout(
@@ -398,21 +391,15 @@ def test_pc_shell_stop_accepts_device_and_reaches_the_queued_run(
     assert history.rows[job_id]["termination"] == "cancelled"
 
 
-def test_pc_shell_wait_returns_when_the_consumer_result_arrives(
+def test_pc_shell_hands_back_a_receipt_before_the_consumer_result(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     app, history, _ = _app(monkeypatch, user_mode=True, complete_after=3)
     sleeps: list[float] = []
-    clock = [0.0]
-
-    def now() -> float:
-        return clock[0]
 
     async def recording_sleep(seconds: float) -> None:
         sleeps.append(seconds)
-        clock[0] += seconds
 
-    monkeypatch.setattr(shell, "_NOW", now)
     monkeypatch.setattr(shell.asyncio, "sleep", recording_sleep)
 
     with TestClient(app) as client:
@@ -421,13 +408,97 @@ def test_pc_shell_wait_returns_when_the_consumer_result_arrives(
             "pc_shell",
             {"command": "whoami", "mode": "user", "wait_seconds": 30},
         )
+        assert response.status_code == 200, response.text
+        receipt = response.json()["result"]["structuredContent"]
+        assert receipt["status"] == "queued"
+        job_id = receipt["job_id"]
+        assert history._public_reads == 1 and receipt["output"] == ""
 
-    assert response.status_code == 200, response.text
-    result = response.json()["result"]["structuredContent"]
-    assert result["status"] == "completed"
-    assert result["output"] == OUTPUT
-    assert sleeps == [0.5, 1.0]
-    assert sum(sleeps) < 30
+        # The server observes queued -> completed within one bounded read,
+        # so the client no longer needs to issue a second poll to see the result.
+        first_read = _call(client, "pc_shell_read", {"job_id": job_id})
+        assert first_read.status_code == 200, first_read.text
+        first_result = first_read.json()["result"]["structuredContent"]
+        assert (first_result["status"], first_result["job_id"], first_result["output"]) == (
+            "completed", job_id, OUTPUT,
+        )
+
+        final = _call(client, "pc_shell_read", {"job_id": job_id})
+        assert final.status_code == 200, final.text
+
+    result = final.json()["result"]["structuredContent"]
+    assert (result["status"], result["job_id"], result["output"]) == ("completed", job_id, OUTPUT)
+    assert history._public_reads == 4 and sleeps == [1.0]
+    assert len(history.queue) == 1 and history.cancel_calls == []
+
+
+@pytest.mark.parametrize("length", [65_537, 90_000])
+def test_admin_reads_a_large_range_through_the_mcp_gateway(monkeypatch, tmp_path, length):
+    app, history, _ = _app(monkeypatch, user_mode=True, complete_after=0, admin=True)
+    output = "a" * 65_534 + "한글🙂" + "b" * 24_440
+    raw = output.encode("utf-8")
+    store = OutputStore(tmp_path)
+    ref = store.store(raw, owner=OWNER, source="test")
+    reads = []
+
+    async def store_verified_output(**kwargs):
+        assert kwargs["content"] == output and kwargs["user_id"] == OWNER
+        return ref
+
+    async def read_page(**kwargs):
+        reads.append(kwargs["length"])
+        return store.read_page(kwargs["handle"], owner=kwargs["user_id"],
+                               offset=kwargs["offset"], length=min(kwargs["length"], 65_536))
+
+    monkeypatch.setattr(history, "store_pc_output", store_verified_output)
+    monkeypatch.setattr(history, "read_pc_output", read_page)
+    with TestClient(app) as client:
+        tools = _call(client, None).json()["result"]["tools"]
+        schema = next(tool["inputSchema"] for tool in tools if tool["name"] == "pc_shell_read")
+        assert "maximum" not in schema["properties"]["length"]
+
+        started = _call(client, "pc_shell_start", {"command": "echo synthetic"}).json()
+        job = started["result"]["structuredContent"]["job_id"]
+        history.rows[job].update(claimed=True, output=output)
+        args = {"job_id": job, "length": length}
+        running = _call(client, "pc_shell_read", args).json()["result"]["structuredContent"]
+        assert running["status"] == "running"
+        assert tuple(running[k] for k in ("offset", "bytes_returned", "next_offset",
+                                          "committed_bytes", "eof")) == (0, 0, 0, 0, False)
+        assert not reads
+
+        history.complete_after = 1
+        first = _call(client, "pc_shell_read", args).json()["result"]["structuredContent"]
+        repeated = _call(client, "pc_shell_read", args).json()["result"]["structuredContent"]
+        second = _call(client, "pc_shell_read", {**args, "offset": first["next_offset"]}).json()
+        final = second["result"]["structuredContent"]
+
+    assert first == repeated
+    assert reads == [length, length, length]
+    assert first["status"] == "completed" and first["eof"] is False
+    assert first["offset"] == 0 and first["bytes_returned"] == first["next_offset"] == 65_534
+    assert final["eof"] is True and final["offset"] == first["next_offset"]
+    assert final["offset"] + final["bytes_returned"] == final["next_offset"] == len(raw)
+    assert first["committed_bytes"] == final["committed_bytes"] == len(raw)
+    assert (first["output"] + final["output"]).encode("utf-8") == raw
+    assert len(history.queue) == 1
+
+
+def test_member_read_limit_is_preserved_in_tools_list_and_call(monkeypatch):
+    app, history, _ = _app(monkeypatch, user_mode=True, complete_after=1)
+    with TestClient(app) as client:
+        tools = _call(client, None).json()["result"]["tools"]
+        schema = next(tool["inputSchema"] for tool in tools if tool["name"] == "pc_shell_read")
+        assert schema["properties"]["length"]["maximum"] == 65_536
+        started = _call(client, "pc_shell_start", {"command": "echo synthetic"}).json()
+        args = {"job_id": started["result"]["structuredContent"]["job_id"], "length": 65_536}
+        boundary = _call(client, "pc_shell_read", args).json()["result"]["structuredContent"]
+        assert boundary["eof"] is True and boundary["output"] == OUTPUT
+        for length in (65_537, 90_000):
+            refused = _call(client, "pc_shell_read", {**args, "length": length}).json()
+            assert refused["error"]["code"] == -32602
+
+    assert [read["length"] for read in history.output_reads] == [65_536]
 
 
 def test_system_mode_runs_for_an_admin_on_a_managed_pc(
@@ -544,6 +615,158 @@ def test_system_default_runs_for_an_admin_on_a_managed_pc_with_user_mode_off(
         response = _call(client, "pc_shell_start", {"command": "whoami"})
 
     assert response.status_code == 200, response.text
-    assert response.json()["result"]["structuredContent"]["status"] == "running"
+    receipt = response.json()["result"]["structuredContent"]
+    assert receipt["status"] == "queued"
     assert len(history.queue) == 1
+    assert history.queue[0]["dispatch_id"] == receipt["job_id"]
     assert history.queue[0]["user_mode"] is False
+
+
+# #9214: a member's active ownership pairing grants that PC, not SYSTEM.
+# The real Mesh grant is used here (no deployment ownership-map row). This
+# checks the authorization boundary together with the real MCP shell dispatch.
+@pytest.mark.parametrize("admin,managed,mode,allowed", [
+    (False, False, "system", False),
+    (False, False, "user", True),
+    (True, True, "system", True),
+])
+def test_active_member_pairing_never_promotes_to_system(
+    monkeypatch: pytest.MonkeyPatch, admin: bool, managed: bool,
+    mode: str, allowed: bool,
+) -> None:
+    from app import chat_pc_drive, mcp_gateway_execution as execution
+
+    app, history, gateway_store = _app(
+        monkeypatch, user_mode=True, complete_after=1, admin=admin, managed=managed,
+    )
+
+    class PairedOnly(_Pairing):
+        async def links_for_owner(self, *, user_id: str):
+            if user_id != OWNER:
+                return []
+            return [{
+                "user_id": OWNER, "mesh_node_id": DEVICE,
+                "state": "active", "label": DISPLAY_NAME,
+            }]
+
+    class NoDeploymentGrant(_MeshSource):
+        def command_target(self, *, account_ref: str, device_id: str):
+            return None
+
+        def command_target_matches(self, *, account_ref: str, device_id: str):
+            return []
+
+    app.state.pc_device_pairing_store = PairedOnly(managed=managed)
+    # The administrator retains the historical deployment-map command grant.
+    # The member exercises the new owner-pairing-only USER dispatch path.
+    app.state.oracle_mesh_return_source = (
+        _MeshSource() if admin else NoDeploymentGrant()
+    )
+    # _app stubs the final grant for unrelated tests; use the actual pairing
+    # authorization here so the member reaches exactly the new #9214 path.
+    monkeypatch.setattr(execution, "_check_mesh_grant", chat_pc_drive._check_mesh_grant)
+
+    with TestClient(app) as client:
+        response = _call(
+            client, "pc_shell",
+            {"command": "whoami", "mode": mode, "wait_seconds": 1},
+        )
+
+    assert response.status_code == 200, response.text
+    result = response.json()["result"]["structuredContent"]
+    if allowed:
+        assert result["status"] in ("completed", "queued"), result
+        assert len(history.queue) == 1
+        assert history.queue[0]["user_mode"] is (mode == "user")
+        assert [row["status"] for row in gateway_store.audit_records] == [
+            "requested", "completed",
+        ]
+    else:
+        assert result["status"] == "denied"
+        assert result["deny_reason"] == "pc_shell_system_denied"
+        assert history.queue == []
+        assert [row["status"] for row in gateway_store.audit_records] == [
+            "requested", "denied",
+        ]
+
+
+@pytest.mark.parametrize("tool,arguments", [
+    ("pc_shell", {"command": "whoami", "mode": "system", "wait_seconds": 1}),
+    ("pc_shell_start", {"command": "whoami", "mode": "system"}),
+])
+def test_member_pairing_alone_refuses_both_system_shell_entrypoints(
+    monkeypatch: pytest.MonkeyPatch, tool: str, arguments: dict[str, Any],
+) -> None:
+    from app import chat_pc_drive, mcp_gateway_execution as execution
+
+    app, history, _ = _app(
+        monkeypatch, user_mode=True, complete_after=1, admin=False, managed=False,
+    )
+
+    class PairedOnly(_Pairing):
+        async def links_for_owner(self, *, user_id: str):
+            return ([{
+                "user_id": OWNER, "mesh_node_id": DEVICE,
+                "state": "active", "label": DISPLAY_NAME,
+            }] if user_id == OWNER else [])
+
+    app.state.pc_device_pairing_store = PairedOnly(managed=False)
+    monkeypatch.setattr(execution, "_check_mesh_grant", chat_pc_drive._check_mesh_grant)
+    with TestClient(app) as client:
+        response = _call(client, tool, arguments)
+    assert response.status_code == 200, response.text
+    result = response.json()["result"]["structuredContent"]
+    assert result["status"] == "denied"
+    assert result["deny_reason"] == "pc_shell_system_denied"
+    assert history.queue == []
+
+
+def test_active_pairing_runs_user_shell_without_connector_subject(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A verified owner may dispatch USER work without a shadow owner scope."""
+    from app import chat_pc_drive, mcp_gateway_execution as execution
+    from app import oracle_mesh_dispatch
+
+    app, history, _ = _app(
+        monkeypatch, user_mode=True, complete_after=1, admin=False, managed=False,
+    )
+
+    class PairedOnly(_Pairing):
+        async def links_for_owner(self, *, user_id: str):
+            return ([{
+                "mesh_node_id": DEVICE, "user_id": OWNER,
+                "state": "active", "label": DISPLAY_NAME,
+            }] if user_id == OWNER else [])
+
+    class NoMap(_MeshSource):
+        def command_target(self, *, account_ref: str, device_id: str):
+            return None
+
+    async def missing_subject(*_args, **_kwargs):
+        raise RuntimeError("subject_unavailable")
+
+    app.state.pc_device_pairing_store = PairedOnly()
+    app.state.oracle_mesh_return_source = NoMap()
+    # A fresh Broker receipt is connectivity evidence, not an owner grant.
+    app.state.mesh_device_presence_store = SimpleNamespace(
+        load=lambda *, device_id: {
+            "device_id": device_id,
+            "source": "broker",
+            "connected": True,
+            "received_at": datetime.now(timezone.utc).isoformat(),
+        },
+    )
+    monkeypatch.setattr(execution, "_check_mesh_grant", chat_pc_drive._check_mesh_grant)
+    monkeypatch.setattr(oracle_mesh_dispatch, "mode_connector_read", missing_subject)
+
+    with TestClient(app) as client:
+        response = _call(
+            client, "pc_shell",
+            {"command": "whoami", "mode": "user", "wait_seconds": 1},
+        )
+    assert response.status_code == 200, response.text
+    result = response.json()["result"]["structuredContent"]
+    assert result["status"] in {"queued", "completed"}, result
+    assert len(history.queue) == 1
+    assert history.queue[0]["user_mode"] is True

@@ -202,24 +202,29 @@ def test_bright_theme_chat_state_regression():
     assert sheets.rules_with_selector(
         "padiem-themes.css",
         'html[data-theme="light"] .app-shell[data-state="chat"] .composer')
-    # Dark and cinematic are preserved. #7811 C3: the note colour those two
-    # themes paint never came from padiem-themes.css — a themed !important in a
-    # later sheet always outranked it (dark: padiem-dark-contrast.css,
-    # cinematic: accessibility-polish.css). The never-winning copies are gone
-    # and the contract reads the painting rule — its place and its value —
-    # instead of the dead one.
-    painting = {
-        "dark": ("padiem-dark-contrast.css", "#bdcdda !important"),
-        "cinematic": ("accessibility-polish.css", "rgba(255, 255, 255, .72) !important"),
-    }
-    for theme, (owner, colour) in painting.items():
-        owned = [
-            rule for rule in sheets.rules_with_selector(owner, ".composer-note")
-            if f'html[data-theme="{theme}"]' in rule.selector
-            and "color" in sheets.decl_map(rule)
-        ]
-        assert len(owned) == 1, theme
-        assert sheets.decl_map(owned[0])["color"] == colour, theme
+    # Dark keeps its stronger theme-specific note. Cinematic now reads the
+    # historical .72 white ink from a role assigned to both dark/cinematic.
+    dark = [
+        rule for rule in sheets.rules_with_selector("padiem-dark-contrast.css", ".composer-note")
+        if 'html[data-theme="dark"]' in rule.selector and "color" in sheets.decl_map(rule)
+    ]
+    assert len(dark) == 1
+    assert sheets.decl_map(dark[0])["color"] == "#bdcdda !important"
+    notes = [
+        rule for rule in sheets.rules_with_selector("accessibility-polish.css", ".composer-note")
+        if "html:root" in rule.selector and "color" in sheets.decl_map(rule)
+    ]
+    assert len(notes) == 1
+    # First-use light surfaces must beat the global muted-text important rule.
+    assert sheets.decl_map(notes[0])["color"] == "var(--c3-small-copy-ink) !important"
+    palette = [
+        rule for rule in sheets.rules("accessibility-polish.css")
+        if rule.selector.strip() == 'html:is([data-theme="dark"], [data-theme="cinematic"])'
+        and "--c3-small-copy-ink" in sheets.decl_map(rule)
+    ]
+    assert len(palette) == 1
+    assert sheets.decl_map(palette[0])["--c3-small-copy-ink"] == "rgba(255, 255, 255, .72)"
+    for theme in ("dark", "cinematic"):
         assert not sheets.rules_with_selector(
             "padiem-themes.css", f'html[data-theme="{theme}"] .composer-note'), theme
 
@@ -241,20 +246,36 @@ def test_bright_theme_assistant_answer_subtree_contrast():
         ".answer-action",
         ".reference-note",
     ]
+    prefix = (
+        'html:is([data-theme="light"],[data-theme="padiem-home"]) '
+        '.app-shell:is([data-state="chat"],[data-state="claw"])'
+    )
+    # Exactly one themed important consumer, with the same specificity as
+    # both previous theme-specific selectors.
+    winning = sheets.rules_with_selector(
+        "padiem-themes.css", f"{prefix} {subtree[0]}")
+    assert len(winning) == 1
+    decls = sheets.decl_map(winning[0])
+    assert decls == {"color": "var(--themes-answer-ink) !important"}
+    for sel in subtree:
+        matches = sheets.rules_with_selector("padiem-themes.css", f"{prefix} {sel}")
+        assert len(matches) == 1, (sel, len(matches))
     for theme, token in bright_tokens.items():
-        prefix = f'html[data-theme="{theme}"] .app-shell:is([data-state="chat"],[data-state="claw"])'
+        # Redundant per-theme paint overrides must not return.
+        old_prefix = (
+            f'html[data-theme="{theme}"] '
+            '.app-shell:is([data-state="chat"],[data-state="claw"])'
+        )
         for sel in subtree:
-            assert sheets.rules_with_selector("padiem-themes.css",
-                                              f"{prefix} {sel}"), f"missing bright answer-subtree override {prefix} {sel}"
-        # The head rule must actually paint the bright readable token with
-        # !important — checked as a parsed declaration value, not prose.
-        head = sheets.rules_with_selector("padiem-themes.css", f"{prefix} {subtree[0]}")
-        values = [decl.value for rule in head for decl in rule.decls if decl.important]
-        assert "var(--themes-answer-ink) !important" in values, (theme, values)
-        # The same hardcoded expected color now belongs to the token owner.
+            assert not sheets.rules_with_selector(
+                "padiem-themes.css", f"{old_prefix} {sel}"), (theme, sel)
+        # The exact old five-theme palette is still tested at token ownership.
         owner = ":root" if theme == "light" else f'html[data-theme="{theme}"]'
-        token_values = [decl.value for rule in sheets.rules_with_selector("padiem-tokens.css", owner)
-                        for decl in rule.decls if decl.prop == "--themes-answer-ink"]
+        token_values = [
+            decl.value
+            for rule in sheets.rules_with_selector("padiem-tokens.css", owner)
+            for decl in rule.decls if decl.prop == "--themes-answer-ink"
+        ]
         assert token_values == [token], (theme, token, token_values)
     # Dark and cinematic must NOT have these descendant overrides — their dark
     # rules remain untouched so they stay visually unchanged.
