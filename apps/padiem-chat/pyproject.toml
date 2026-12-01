@@ -64,6 +64,9 @@ allow-build = true
 where = ["."]
 include = ["app*"]
 
+[tool.setuptools.package-data]
+app = ["claw_pc_search_pager.ps1", "claw_pc_walk*.ps1"]
+
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]

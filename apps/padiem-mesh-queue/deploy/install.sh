@@ -63,6 +63,15 @@ LEGACY_MAP_LANE=${LEGACY_MAP_LANE:-on}
 # someone switched on for a cutover window. Absence is today's behaviour ("off").
 REQUEST_LOG=$(grep -s '^MESH_QUEUE_REQUEST_LOG=' "$ROOT/queue.env" 2>/dev/null | cut -d= -f2)
 REQUEST_LOG=${REQUEST_LOG:-off}
+# #9124: the helper report lane and the public cancel read are two separate switches on
+# one public address. Same rule again: whatever queue.env already says is kept, and a
+# fresh install leaves both off, which is how the queue has always run.
+HELPER_REPORT=$(grep -s '^MESH_QUEUE_HELPER_REPORT=' "$ROOT/queue.env" 2>/dev/null | cut -d= -f2)
+HELPER_REPORT=${HELPER_REPORT:-off}
+CANCEL_POLL=$(grep -s '^MESH_QUEUE_CANCEL_POLL=' "$ROOT/queue.env" 2>/dev/null | cut -d= -f2)
+CANCEL_POLL=${CANCEL_POLL:-off}
+PUBLIC_BASE_LINE=$(grep -s '^MESH_QUEUE_PUBLIC_BASE_URL=' "$ROOT/queue.env" 2>/dev/null)
+REPORT_GUARD_LINE=$(grep -s '^MESH_QUEUE_HELPER_REPORT_JOB_BYTES=' "$ROOT/queue.env" 2>/dev/null)
 # Account deletion needs the executor's exact work root; keep a prior queue.env value.
 BACKGROUND_WORK_DIR=$(grep -s '^ORACLE_MESH_WORK_DIR=' "$ROOT/queue.env" 2>/dev/null | cut -d= -f2-)
 BACKGROUND_WORK_DIR=${ORACLE_MESH_WORK_DIR:-$BACKGROUND_WORK_DIR}
@@ -86,6 +95,10 @@ MESH_QUEUE_OWNERSHIP_MAP_FILE=$ROOT/ownership-map.json
 MESH_QUEUE_SERVICE_SECRET_FILE=$ROOT/service-secret.txt
 MESH_QUEUE_LEGACY_MAP_LANE=$LEGACY_MAP_LANE
 MESH_QUEUE_REQUEST_LOG=$REQUEST_LOG
+MESH_QUEUE_HELPER_REPORT=$HELPER_REPORT
+MESH_QUEUE_CANCEL_POLL=$CANCEL_POLL
+$PUBLIC_BASE_LINE
+$REPORT_GUARD_LINE
 $BACKGROUND_WORK_LINE
 $WATCH_LINE
 MESH_QUEUE_EXECUTION_MODE=mesh

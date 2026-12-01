@@ -39,6 +39,8 @@ from uuid import uuid4
 from .contracts import ContractError
 from .local_agent_verified_text_result import (
     MAX_VERIFIED_TEXT_RESULT_BYTES,
+    SINGLE_RECORD,
+    ContinuedTextResult,
     LocalAgentTextResultPublisher,
     VerifiedTextResult,
     VerifiedTextResultRefused,
@@ -133,6 +135,10 @@ class MeshCentralReadRefused(ValueError):
     """Bounded refusal of one private read. Never carries content or secrets."""
 
 
+class MeshCentralDownloadFailed(MeshCentralReadRefused):
+    """The client reported success without staging the requested download."""
+
+
 class MeshCentralReadRequestRefused(MeshCentralReadRefused):
     """This host refused the request before the official client ran.
 
@@ -142,6 +148,10 @@ class MeshCentralReadRequestRefused(MeshCentralReadRefused):
     2026-11-05 both arrived as ``read_failed``, and a report read that one body
     as a missing file or a path-rule violation.
     """
+
+
+class MeshCentralReadTimeout(MeshCentralReadRefused):
+    """The transfer stopped making progress, not a size ceiling."""
 
 
 class MeshCentralReadTooLarge(MeshCentralReadRefused):
@@ -258,7 +268,7 @@ def _stderr_note(detail: Any) -> str:
 class MeshCentralFileReadPort(Protocol):
     def read_bytes(
         self, *, node_ref: str, file_path: str, timeout_seconds: int,
-        max_bytes: int = MAX_READ_ENVELOPE_BYTES,
+        max_bytes: int | None = MAX_READ_ENVELOPE_BYTES,
     ) -> bytes: ...
 
 
@@ -345,7 +355,7 @@ class MeshCentralCliFileReadPort:
 
     def _run_monitored_download(
         self, *, argv: list[str], password: str, target: str,
-        max_bytes: int, timeout_seconds: int,
+        max_bytes: int | None, timeout_seconds: int,
     ) -> None:
         """Run the official download while observing the staged target size.
 
@@ -383,6 +393,7 @@ class MeshCentralCliFileReadPort:
                     "the official meshcentral client refused the credential channel"
                 ) from exc
             deadline = time.monotonic() + timeout_seconds
+            last_size = 0
             while True:
                 if process.poll() is not None:
                     break
@@ -390,14 +401,19 @@ class MeshCentralCliFileReadPort:
                     observed = os.path.getsize(target)
                 except OSError:
                     observed = 0
-                if observed > max_bytes:
+                if observed > last_size:
+                    # A steadily progressing download has no total-time wall.
+                    # Time out only after a full interval without new bytes.
+                    last_size = observed
+                    deadline = time.monotonic() + timeout_seconds
+                if max_bytes is not None and observed > max_bytes:
                     raise MeshCentralReadTooLarge(
                         "the read exceeds the bounded size and is refused, "
                         "never truncated"
                     )
                 if time.monotonic() >= deadline:
-                    raise MeshCentralReadRefused(
-                        "the official meshcentral client exceeded the read timeout"
+                    raise MeshCentralReadTimeout(
+                        "the official meshcentral client made no transfer progress"
                         + _stderr_note(tail.text())
                     )
                 time.sleep(_DOWNLOAD_MONITOR_SECONDS)
@@ -420,13 +436,19 @@ class MeshCentralCliFileReadPort:
         #: #4139: the read lane no longer carries a trial-era byte cap. The
         #: caller passes the wire envelope; an oversize read is refused whole
         #: (never truncated) so the caller can report it explicitly.
-        max_bytes: int = MAX_READ_ENVELOPE_BYTES,
+        #: 2026-11-29: ``None`` means the caller named no bound at all (the
+        #: administrator lane). The download is still streamed to a temporary
+        #: file by the official client; only this side's size gate is skipped,
+        #: so a real disk/memory refusal surfaces as itself.
+        max_bytes: int | None = MAX_READ_ENVELOPE_BYTES,
     ) -> bytes:
         request = MeshCentralFileReadRequest(node_ref=node_ref, file_path=file_path)
         if isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, int):
             raise MeshCentralReadRequestRefused("timeout_seconds must be an integer")
-        if isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or max_bytes < 1:
-            raise MeshCentralReadRequestRefused("max_bytes must be a positive integer")
+        if max_bytes is not None and (
+                isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or max_bytes < 1):
+            raise MeshCentralReadRequestRefused(
+                "max_bytes must be a positive integer or None")
         target = os.path.join(
             self._work_dir, f"padiem-mesh-read-{os.getpid()}-{uuid4().hex}.bin"
         )
@@ -486,15 +508,15 @@ class MeshCentralCliFileReadPort:
                     + _stderr_note(getattr(completed, "stderr", None))
                 )
             try:
-                if os.path.getsize(target) > max_bytes:
+                if max_bytes is not None and os.path.getsize(target) > max_bytes:
                     raise MeshCentralReadTooLarge(
                         "the read exceeds the bounded size and is refused, "
                         "never truncated"
                     )
                 with open(target, "rb") as staged:
-                    raw = staged.read(max_bytes + 1)
+                    raw = staged.read() if max_bytes is None else staged.read(max_bytes + 1)
             except FileNotFoundError:
-                raise MeshCentralReadRefused(
+                raise MeshCentralDownloadFailed(
                     "the official meshcentral client wrote no staged read"
                 ) from None
         finally:
@@ -502,7 +524,7 @@ class MeshCentralCliFileReadPort:
                 os.remove(target)
             except OSError:
                 pass
-        if len(raw) > max_bytes:
+        if max_bytes is not None and len(raw) > max_bytes:
             raise MeshCentralReadTooLarge(
                 "the read exceeds the bounded size and is refused, never truncated"
             )
@@ -557,15 +579,23 @@ class MeshCentralVerifiedTextReader:
         node_ref: str,
         file_path: str,
         timeout_seconds: int = 60,
-        max_bytes: int = MAX_READ_ENVELOPE_BYTES,
-    ) -> VerifiedTextResult:
-        """The one real read. The bytes are the authority; oversize refuses."""
+        max_bytes: Any = SINGLE_RECORD,
+    ) -> VerifiedTextResult | ContinuedTextResult:
+        """The one real read. The bytes are the authority; oversize refuses.
 
+        ``max_bytes`` is the caller's bound (#9124 item 18): administrator ``None``
+        (no bound), member the grade table's value. A text above one record and within
+        the bound comes back as a :class:`ContinuedTextResult`, whose parts carry the
+        whole digest and the last byte. Left out, the bound is one record (768 bytes),
+        exactly as before; the download itself is still bounded by the wire envelope.
+        """
+
+        single = max_bytes is SINGLE_RECORD
         raw = self._port.read_bytes(
             node_ref=_safe_ref(node_ref, "node_ref"),
             file_path=_windows_file_path(file_path),
             timeout_seconds=timeout_seconds,
-            max_bytes=max_bytes,
+            max_bytes=MAX_READ_ENVELOPE_BYTES if single else max_bytes,
         )
         if not isinstance(raw, (bytes, bytearray)) or not raw:
             raise MeshCentralReadRefused(
@@ -575,7 +605,7 @@ class MeshCentralVerifiedTextReader:
         return build_verified_text_result(
             command_id=command_id, run_id=run_id,
             request_fingerprint=request_fingerprint, content=bytes(raw),
-            max_bytes=max_bytes,
+            max_bytes=MAX_VERIFIED_TEXT_RESULT_BYTES if single else max_bytes,
         )
 
     def execute_verified_read(
@@ -590,8 +620,8 @@ class MeshCentralVerifiedTextReader:
         file_path: str,
         declare_timeout_seconds: int = 20,
         read_timeout_seconds: int = 60,
-        max_bytes: int = MAX_READ_ENVELOPE_BYTES,
-    ) -> tuple[dict[str, Any], VerifiedTextResult]:
+        max_bytes: Any = SINGLE_RECORD,
+    ) -> tuple[dict[str, Any], VerifiedTextResult | ContinuedTextResult]:
         """Declare pending first, then read and preserve the real bytes."""
 
         stored = self.declare_pending(
@@ -614,14 +644,19 @@ class MeshCentralVerifiedTextReader:
         *,
         binding_ref: str,
         credential: bytes,
-        result: VerifiedTextResult,
+        result: VerifiedTextResult | ContinuedTextResult,
         timeout_seconds: int = 20,
+        start_offset: int = 0,
     ) -> dict[str, Any]:
-        """Upload the preserved bytes. Success means the broker stored them."""
+        """Upload the preserved bytes. Success means the broker stored them.
+
+        A continued text goes as ordered parts and succeeds only when the broker
+        holds its last byte and the whole digest checked out.
+        """
 
         return self._publisher.deliver(
             binding_ref=binding_ref, credential=credential,
-            result=result, timeout_seconds=timeout_seconds,
+            result=result, timeout_seconds=timeout_seconds, start_offset=start_offset,
         )
 
     def replay(
@@ -629,14 +664,19 @@ class MeshCentralVerifiedTextReader:
         *,
         binding_ref: str,
         credential: bytes,
-        result: VerifiedTextResult,
+        result: VerifiedTextResult | ContinuedTextResult,
         timeout_seconds: int = 20,
+        start_offset: int = 0,
     ) -> dict[str, Any]:
-        """Retry the identical upload; never a second read of the file."""
+        """Retry the identical upload; never a second read of the file.
+
+        A continued text resumes at ``start_offset`` (a part boundary the broker
+        already holds; 0 replays every stored part inertly).
+        """
 
         return self._publisher.replay(
             binding_ref=binding_ref, credential=credential,
-            result=result, timeout_seconds=timeout_seconds,
+            result=result, timeout_seconds=timeout_seconds, start_offset=start_offset,
         )
 
 

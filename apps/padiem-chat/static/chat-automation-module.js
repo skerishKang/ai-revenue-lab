@@ -83,33 +83,40 @@
       // Server-projected metadata goes through a text sink only.
       title.textContent = rule.name;
       const meta = document.createElement("small");
-      const schedule = `${rule.schedule_expression} (${rule.schedule_timezone})`;
+      const schedule = `${rule.schedule_expression} (${rule.schedule_timezone === "Asia/Seoul" ? deps.uiT("automation-korean-time") : rule.schedule_timezone})`;
       // "Rule setting" wording, never a bare on/off that could be read as
       // "automatic execution is live" — #2833 is still HOLD for Production
       // scheduler activation.
       meta.textContent = [
         `${deps.uiT("automation-rule-setting")}: ${rule.enabled ? deps.uiT("automation-rule-on") : deps.uiT("automation-rule-off")}`,
         schedule,
-        rule.target_source,
-        rule.output_type,
+        rule.target_source === "workspace" ? deps.uiT("automation-workspace-label") : rule.target_source,
+        rule.output_type === "chat" ? deps.uiT("automation-chat-output-label") : rule.output_type,
       ].join(" · ");
       row.append(title, meta);
       // #3043: a legacy rule is quarantined — it can never run in the
       // background — so the row must say so rather than look like a live rule.
-      if (rule.background_eligible !== true || rule.authority_status !== "canonical") {
+      // Missing authority metadata is unknown, not a confirmed safety stop.
+      const isQuarantined = rule.background_eligible === false;
+      const isCanonical = rule.authority_status === "canonical"
+        && rule.background_eligible === true;
+      if (isQuarantined) {
         row.dataset.ruleAuthority = "legacy_quarantined";
         const notice = document.createElement("small");
         notice.className = "claw-automation-quarantine";
         notice.dataset.localeKey = "automation-rule-quarantined";
         notice.textContent = deps.uiT("automation-rule-quarantined");
+        notice.setAttribute("role", "status");
         row.appendChild(notice);
-      } else {
+      } else if (isCanonical) {
         // #3262: only canonical, background-eligible rows carry the toggle.
         // The action reflects the STORED setting only — turning a rule on is
         // not automatic execution going live (#2833 scheduler HOLD).
         const toggle = document.createElement("button");
         toggle.type = "button";
         toggle.className = "claw-automation-rule-toggle";
+        toggle.setAttribute("role", "switch");
+        toggle.setAttribute("aria-checked", rule.enabled === true ? "true" : "false");
         toggle.dataset.ruleToggleRuleId = rule.rule_id;
         toggle.dataset.localeKey = rule.enabled === true ? "claw-automation-rule-turn-off" : "claw-automation-rule-turn-on";
         toggle.textContent = deps.uiT(toggle.dataset.localeKey);
@@ -152,6 +159,14 @@
       }
       if (!response.ok || !data || data.ok !== true || !Array.isArray(data.rules)) {
         throw new Error("automation rules unavailable");
+      }
+      // A partial/mock projection cannot truthfully claim that rules are stopped.
+      // The real server always supplies the #3043 authority pair; fail closed.
+      if (!data.rules.every((rule) => rule && (
+        (rule.authority_status === "canonical" && rule.background_eligible === true)
+        || (rule.authority_status === "legacy_quarantined" && rule.background_eligible === false)
+      ))) {
+        throw new Error("automation authority projection incomplete");
       }
       resetClawAutomationState();
       renderClawAutomationRules(data.rules);

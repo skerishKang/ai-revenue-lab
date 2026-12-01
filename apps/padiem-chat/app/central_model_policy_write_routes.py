@@ -17,7 +17,7 @@ from starlette.responses import JSONResponse
 from padiem_control_plane.contracts import ControlPlaneContractError
 from padiem_control_plane.model_assignment_policy import (
     CatalogModel, ModelChange, VerifiedModelAdminGrant,
-    _check_changes, _pack, _unpack, _updated, MAX_CHANGES, RECEIPT_TTL,
+    _check_changes, _pack, _unpack, _updated, RECEIPT_TTL,
 )
 from .auth_routes import current_user_id
 from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
@@ -122,7 +122,7 @@ async def central_model_change_preview(request: Request) -> JSONResponse:
     if denied is not None:
         return denied
     body = await _body(request, {"model_id", "targets"})
-    if body is None or not isinstance(body["targets"], list) or not 1 <= len(body["targets"]) <= MAX_CHANGES:
+    if body is None or not isinstance(body["targets"], list) or not body["targets"]:
         return _error(400, "invalid_model_policy_batch")
     if not isinstance(body["model_id"], str):
         return _error(400, "invalid_model_policy_model")
@@ -191,7 +191,7 @@ async def central_model_rollback_preview(request: Request) -> JSONResponse:
             ModelChange(*k, b[k].action if k in b else "inherit")
             for k in sorted(a.keys() | b.keys()) if a.get(k) != b.get(k)
         )
-        if not 1 <= len(changes) <= MAX_CHANGES:
+        if not changes:
             return _error(422, "model_policy_rollback_batch_unavailable")
         payload = {
             "version": 1, "operation": "rollback", "workspace": WORKSPACE,
@@ -238,7 +238,7 @@ async def central_model_change_apply(request: Request) -> JSONResponse:
                 or re.fullmatch(r"[a-f0-9]{32}", data["nonce"]) is None):
             return _error(422, "model_policy_invalid_receipt")
         raw = data["changes"]
-        if not isinstance(raw, list) or not 1 <= len(raw) <= MAX_CHANGES:
+        if not isinstance(raw, list) or not raw:
             return _error(422, "model_policy_invalid_receipt")
         changes = tuple(
             ModelChange(**x) for x in raw

@@ -104,7 +104,7 @@ def test_pc_run_forwarders_execute_in_headless_chromium_with_zero_console_errors
   const origFetch = window.fetch.bind(window);
   window.fetch = async (url, init) => {{
     const s = String(url);
-    if (s.endsWith("/api/claw/runs")) {{
+    if (s.endsWith("/api/claw/runs?conversation_id=conv_b1&unfinished=1")) {{
       return new Response(JSON.stringify({{
         ok: true,
         runs: [{{

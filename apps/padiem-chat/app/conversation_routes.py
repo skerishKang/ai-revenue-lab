@@ -5,11 +5,18 @@ import json
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
+from padiem_ai_core.tier_limits import for_pc_limits
+
 from .auth_routes import auth_ready, current_user_id
 from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
-from .history import MAX_CONVERSATION_SEARCH_QUERY_CHARS, HistoryPinUnavailable, HistoryStore, validate_conversation_id
+from .member_grade_access import verified_pc_tool_limits
+from .history import HistoryPinUnavailable, HistoryStore, validate_conversation_id
 from .history import PRODUCT_SCOPE_CHAT
 from .history import MAX_HISTORY_TITLE_CHARS
+from .history_conversation_page import (
+    CONVERSATION_KINDS, CONVERSATION_PAGE_DEFAULT, CONVERSATION_PAGE_MAX, ConversationCursorError,
+    TOOL_PEEK_ROWS,
+)
 
 # #7175: a rename/pin body is two short fields, never an attachment.
 MAX_CONVERSATION_UPDATE_BODY_BYTES = 4096
@@ -26,11 +33,54 @@ async def api_conversations(request: Request) -> JSONResponse:
     if uid is None:
         return JSONResponse({"error": {"code": "unauthorized", "message": "로그인이 필요합니다."}}, status_code=401)
     store: HistoryStore = request.app.state.history_store
+    params = request.query_params
+    page_fn = getattr(store, "list_conversations_page", None)
+    if callable(page_fn) and any(name in params for name in ("limit", "cursor", "kind")):
+        return await _conversation_page(store, page_fn, uid, params)
     try:
         conversations = await store.list_conversations(uid, product_scope=PRODUCT_SCOPE_CHAT)
     except Exception:
         return _history_unavailable()
     return JSONResponse({"conversations": conversations})
+
+
+def _invalid(code: str, message: str) -> JSONResponse:
+    return JSONResponse({"error": {"code": code, "message": message}}, status_code=400)
+
+
+async def _conversation_page(store, page_fn, uid: str, params) -> JSONResponse:
+    """최근 대화 한 페이지(``limit``, ``cursor``, ``kind``).
+
+    첫 화면은 일반 대화(``kind=chat``)의 첫 20개만 받고, 외부 AI 작업은 묶음을 펼칠 때
+    ``kind=tool``로 따로 받는다. 첫 페이지에는 외부 AI 작업이 있는지(``has_tool``)만 실어
+    묶음 줄을 보일지 정한다. 인자가 하나도 없는 예전 호출은 위의 전체 목록 그대로다.
+    """
+
+    try:
+        limit = int(params.get("limit", CONVERSATION_PAGE_DEFAULT))
+    except ValueError:
+        return _invalid("invalid_limit", "limit 은 정수여야 합니다.")
+    if not 1 <= limit <= CONVERSATION_PAGE_MAX:
+        return _invalid("invalid_limit", f"limit 은 1 이상 {CONVERSATION_PAGE_MAX} 이하여야 합니다.")
+    kind = params.get("kind", "all")
+    if kind not in CONVERSATION_KINDS:
+        return _invalid("invalid_kind", "kind 는 chat, tool, all 중 하나여야 합니다.")
+    raw_cursor = params.get("cursor")
+    cursor = raw_cursor.strip() if isinstance(raw_cursor, str) and raw_cursor.strip() else None
+    try:
+        conversations, next_cursor = await page_fn(
+            uid, product_scope=PRODUCT_SCOPE_CHAT, limit=limit, cursor=cursor, kind=kind)
+        body: dict = {"conversations": conversations, "next_cursor": next_cursor}
+        if kind == "chat" and cursor is None:
+            tool_rows, _ = await page_fn(
+                uid, product_scope=PRODUCT_SCOPE_CHAT, limit=TOOL_PEEK_ROWS, cursor=None, kind="tool")
+            body["has_tool"] = bool(tool_rows)
+    except ConversationCursorError:
+        # 이 상점이 발급하지 않은 위치는 내용을 되풀이하지 않고 400으로만 답한다.
+        return _invalid("invalid_cursor", "목록을 이어 볼 위치가 올바르지 않습니다. 처음부터 다시 열어 주세요.")
+    except Exception:
+        return _history_unavailable()
+    return JSONResponse(body)
 
 
 async def api_conversation_search(request: Request) -> JSONResponse:
@@ -47,7 +97,10 @@ async def api_conversation_search(request: Request) -> JSONResponse:
     query = request.query_params.get("q", "")
     if not isinstance(query, str) or not query.strip():
         return JSONResponse({"conversations": [], "query": ""})
-    if len(query) > MAX_CONVERSATION_SEARCH_QUERY_CHARS * 4:
+    limits = for_pc_limits(await verified_pc_tool_limits(request, uid))
+    query_limit = limits.chat_search_query_chars
+    prescreen_limit = limits.chat_search_query_prescreen_chars
+    if prescreen_limit is not None and len(query) > prescreen_limit:
         return JSONResponse(
             {"error": {"code": "query_too_long", "message": "검색어가 너무 깁니다."}},
             status_code=400,
@@ -57,7 +110,10 @@ async def api_conversation_search(request: Request) -> JSONResponse:
         conversations = await store.search_conversations(uid, query, product_scope=PRODUCT_SCOPE_CHAT)
     except Exception:
         return _history_unavailable()
-    return JSONResponse({"conversations": conversations, "query": query.strip()[:MAX_CONVERSATION_SEARCH_QUERY_CHARS]})
+    response_query = query.strip()
+    if query_limit is not None:
+        response_query = response_query[:query_limit]
+    return JSONResponse({"conversations": conversations, "query": response_query})
 
 
 async def api_conversation_update(request: Request) -> JSONResponse:

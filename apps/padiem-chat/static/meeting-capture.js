@@ -258,14 +258,14 @@
       } catch (_) {
         serverTranscription = false;
         setComputerAudio("mic-only", copy("meeting-computer-audio-transcribe-start-failed",
-          "컴퓨터 소리 전사를 시작하지 못해 마이크만으로 계속합니다."));
+          "컴퓨터 소리 받아쓰기를 시작하지 못해 마이크만으로 계속합니다."));
       }
     }
     async function transcribeComputerChunk(blob, sequence) {
       if (!blob || !blob.size || typeof host.fetch !== "function") return;
       if (blob.size > COMPUTER_AUDIO_MAX_BYTES) {
         setComputerAudio(computerAudio, copy("meeting-computer-audio-chunk-too-large",
-          "컴퓨터 소리 한 조각이 전사 크기 한도를 넘어 건너뛰었습니다."));
+          "컴퓨터 소리 일부가 받아쓰기 용량을 넘어 건너뛰었습니다."));
         return;
       }
       const utteranceId = "meeting-" + Date.now() + "-" + sequence;
@@ -292,7 +292,7 @@
         }
       } catch (_) {
         setComputerAudio(computerAudio, copy("meeting-computer-audio-transcribe-failed",
-          "컴퓨터 소리 전사에 실패했습니다. 녹음은 계속됩니다."));
+          "컴퓨터 소리를 글로 받아 적지 못했습니다. 녹음은 계속됩니다."));
       }
     }
     async function start(selected, options) {
@@ -491,18 +491,18 @@
       recording: "녹음 중 · 마이크가 켜져 있습니다.",
       meeting_active: "회의 중 · 마이크가 켜져 있습니다.",
       meeting_stopped: "회의 종료 · 결과를 확인하고 다운로드하세요.",
-      meeting_stopped_with_transcription_error: "회의 종료 · 전사가 일부 중단됐습니다. 녹음 파일을 확인하세요.",
+      meeting_stopped_with_transcription_error: "회의 종료 · 받아쓰기가 일부 중단됐습니다. 녹음 파일을 확인하세요.",
       recording_error: "녹음 장치 오류가 발생했습니다. 자료를 확인하세요.",
       recording_size_limit: "녹음 용량 한도에 도달하여 종료합니다.",
       meeting_start_failed: "마이크를 시작하지 못했습니다. 권한 또는 브라우저를 확인하세요.",
-      transcription_start_failed: "실시간 전사 시작에 실패했습니다. 녹음이 켜져 있다면 계속 기록됩니다.",
-      transcription_restart_failed: "실시간 전사가 중단됐습니다. 녹음이 켜져 있다면 계속 기록됩니다.",
+      transcription_start_failed: "받아쓰기를 시작하지 못했습니다. 녹음이 켜져 있다면 계속 기록됩니다.",
+      transcription_restart_failed: "받아쓰기가 중단됐습니다. 녹음이 켜져 있다면 계속 기록됩니다.",
     };
     const say = (value) => {
       // The status paragraph keeps role=status/aria-live; the text lives in a
       // child span so the elapsed timer beside it never gets wiped.
       statusText.textContent = statuses[value] || (value.startsWith("transcription_error")
-        ? "실시간 전사가 중단됐습니다. 녹음이 켜져 있다면 계속 기록됩니다."
+        ? "받아쓰기가 중단됐습니다. 녹음이 켜져 있다면 계속 기록됩니다."
         : value);
     };
     const currentMode = () => dialog.querySelector('input[name="meetingMode"]:checked')?.value || "record";
@@ -616,7 +616,7 @@
       // Owner decision: a visitor may open the page. Recording, drafting and
       // Drive saving still require a session, so the note says what is missing
       // instead of the click doing nothing.
-      if (!signedIn) say("Padiem 로그인 후 회의록을 이용할 수 있습니다.");
+      if (!signedIn) say("파디엠 로그인 후 회의 정리를 이용할 수 있습니다.");
       // Use the same app.js view synchronizer as Claw, Calendar, Connectors.
       win.dispatchEvent(new win.CustomEvent("padiem:meeting-open"));
       shell?.classList.remove("sidebar-open");
@@ -718,7 +718,7 @@
     // the user's own Drive. A ledger failure must never stop, discard or falsely
     // complete a recording, so every call below degrades to a truthful note.
     const LEDGER = "/api/claw/meetings";
-    const MODE_LABEL = { record: "녹음만", transcribe: "실시간 전사만", both: "녹음 + 전사" };
+    const MODE_LABEL = { record: "녹음만", transcribe: "받아쓰기만", both: "녹음 + 받아쓰기" };
     const recordsList = find("meetingRecordsList"), recordsEmpty = find("meetingRecordsEmpty");
     const recordsStatus = find("meetingRecordsStatus"), recordsDetail = find("meetingRecordsDetail");
     const titleInput = find("meetingTitleInput"), saveTitleButton = find("meetingSaveTitle");
@@ -792,10 +792,10 @@
           link.target = "_blank"; link.rel = "noopener noreferrer";
           link.textContent = artifact.filename || artifact.kind;
           line.append((artifact.kind === "audio" ? "녹음 원본: "
-            : artifact.kind === "transcript" ? "전사문: " : "회의록: "), link);
+            : artifact.kind === "transcript" ? "받아쓴 글: " : "회의록: "), link);
         } else {
           line.textContent = (artifact.kind === "audio" ? "녹음 원본: "
-            : artifact.kind === "transcript" ? "전사문: " : "회의록: ")
+            : artifact.kind === "transcript" ? "받아쓴 글: " : "회의록: ")
             + (artifact.state === "local_only" ? "이 기기에만 있음 (Drive 미저장)"
                : "Drive 저장 실패");
         }
@@ -925,6 +925,7 @@
       } catch (error) {
         if (!signedIn) return;
         const code = error?.code || "";
+        if (provider?.reportUploadLimitError?.(error, say)) return;
         if (code === "drive_write_unavailable") {
           // The button stays visible by design; a missing Drive write grant
           // gets a short notice with the connection screen one click away.
@@ -940,7 +941,7 @@
           statusText.append(connect);
           statusText.append(doc.createTextNode(" · 파일을 먼저 다운로드하여 보관해 주세요."));
         } else {
-          say("Google Drive 저장에 실패했습니다. 녹음·전사 원본은 이 화면에 남아 있습니다. 파일을 다운로드해 보관해 주세요.");
+          say("Google Drive 저장에 실패했습니다. 녹음·받아쓰기 원본은 이 화면에 남아 있습니다. 파일을 다운로드해 보관해 주세요.");
         }
       } finally {
         uploadInFlight = false;

@@ -4,7 +4,7 @@ The pooled client (#6613/#6460 4-1) already survives the scope-cache window,
 but a quiet host still lets the connection and the identity Worker's isolate go
 cold, and the first identity RPC of a batch pays that again. The binding
 therefore runs an opt-in warm cycle (``PADIEM_CHAT_IDENTITY_KEEPWARM_SECONDS``,
-default 45, 0 off): one read-only ``resolve_product_user_for_subject`` for a
+off by default since #261201, 45 restores the previous period): one read-only ``resolve_product_user_for_subject`` for a
 synthetic canonical subject per period. The Durable Object reads the
 ``canonical_product_identity_link`` row for that exact pair, fails closed on a
 missing one and writes nothing (#3247), so the answer — and any failure — is

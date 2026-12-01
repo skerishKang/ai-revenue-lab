@@ -84,8 +84,9 @@
       connectedChip: "내 PC 연결됨",
       connectChip: "연결하기",
       starterConnected: "● 내 PC 연결됨",
-      starterOffline: "○ PC 오프라인",
+      starterOffline: "○ 현재 연결 끊김",
       starterDisconnected: "○ 연결 안 됨",
+      starterGuest: "로그인하면 쓸 수 있어요",
       // Fallbacks only. The shared connector vocabulary owns these four lines;
       // these exist for the moment before it loads, and say the same words.
       starterChecking: "확인 중…",
@@ -119,6 +120,7 @@
       starterConnected: "● My PC connected",
       starterOffline: "○ PC offline",
       starterDisconnected: "○ Not connected",
+      starterGuest: "Sign in to use",
       starterChecking: "Checking…",
       starterFailed: "Check failed · Try again",
     },
@@ -308,6 +310,7 @@
   // "연결 안 됨": a refused or failed lookup says the check failed, and a
   // session with no answer yet says it is still checking.
   function displayState() {
+    if (window.PadiemAuthGate?.authenticated?.() === false) return "guest";
     const kind = classifiedState();
     if (kind === "connected" || kind === "disconnected" || kind === "offline") return kind;
     if (kind === "connecting") return "checking";
@@ -434,10 +437,11 @@
           connected: t.starterConnected,
           offline: t.starterOffline,
           disconnected: t.starterDisconnected,
+          guest: t.starterGuest,
           checking: t.starterChecking,
           failed: t.starterFailed,
         }[shown];
-        const statusText = vocabStatus(shown, fallback);
+        const statusText = shown === "guest" ? t.starterGuest : vocabStatus(shown, fallback);
         if (shown === "connected" && statusText.startsWith("●")) {
           // The card has no separate status dot. Paint just the vocabulary's
           // existing bullet with the same success token as the composer dot.
@@ -644,6 +648,7 @@
         stopPoll();
         return;
       }
+      if (document.visibilityState === "hidden") return;
       handle.rounds += 1;
       // The poll exists to observe a change, so it always asks the server.
       await readPairings({ force: true });
@@ -801,7 +806,7 @@
   function rowStateLabel(link) {
     const labels = {
       active: ["연결됨", "Connected"],
-      offline: ["오프라인", "Offline"],
+      offline: ["현재 연결 끊김", "Offline"],
       paused: ["멈춤", "Paused"],
       pending_verification: ["확인 대기 중", "Waiting"],
       revoked: ["연결 끊기", "Revoked"],

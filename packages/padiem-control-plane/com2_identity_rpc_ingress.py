@@ -23,7 +23,7 @@ from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
-from canonical_connector_account_write_rpc import CONNECTOR_ACCOUNT_KEY_WRITE_METHODS
+from canonical_connector_account_write_rpc import CONNECTOR_ACCOUNT_KEY_WRITE_METHODS, CONNECTOR_CONTEXT_WRITE_METHODS
 
 from identity_authority_rpc_closure import without_closed_identity_rpcs
 from internal_rpc_ingress import (
@@ -59,10 +59,11 @@ COM2_IDENTITY_RPC_METHODS = without_closed_identity_rpcs(frozenset({
     "bind_connector_enrollment_challenge_for_subject",
     "authorize_connector_enrollment_redeem_for_subject",
     "issue_google_connect_ticket_for_subject",
+    "ensure_connector_context_for_product_user",
 }))
 
 SERVICE_ID_REPLAY_DB_ENV = "PADIEM_COM2_IDENTITY_REPLAY_DB"
-COM2_REQUIRED_SERVICE_ID_METHODS = CONNECTOR_ACCOUNT_KEY_WRITE_METHODS | IDENTITY_SUBJECT_WRITE_METHODS
+COM2_REQUIRED_SERVICE_ID_METHODS = CONNECTOR_ACCOUNT_KEY_WRITE_METHODS | IDENTITY_SUBJECT_WRITE_METHODS | CONNECTOR_CONTEXT_WRITE_METHODS
 
 _SCHEMA = (
     "CREATE TABLE IF NOT EXISTS service_request_ids ("

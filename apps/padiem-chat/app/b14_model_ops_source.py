@@ -14,7 +14,9 @@ from __future__ import annotations
 
 import json
 from typing import Any
+from urllib.parse import urlencode
 
+from .model_admin_source_limits import current_limits
 from .b14_service_proof import MIN_PROOF_SECRET_LENGTH, service_proof_headers
 
 B14_MODEL_ADMIN_PREFIX = "/api/pilot/v1/admin/model-ops"
@@ -32,7 +34,6 @@ ALLOWED_PATHS = frozenset({
 })
 MAX_REQUEST_BYTES = 64 * 1024
 MAX_RESPONSE_BYTES = 512 * 1024
-REQUEST_TIMEOUT_SECONDS = 20.0
 
 UNAVAILABLE = "b14_model_ops_unconfigured"
 PROOF_UNCONFIGURED = "b14_model_ops_proof_unconfigured"
@@ -67,6 +68,12 @@ def _parse(body: bytes) -> dict[str, Any]:
     return payload
 
 
+def _target_path(path: str, before: str | None, payload: dict[str, Any] | None) -> str:
+    if path not in ALLOWED_PATHS or (before is not None and (path != AUDIT_PATH or payload is not None)):
+        raise ValueError("unsupported model-admin target")
+    return path if before is None else f"{path}?{urlencode({'before': before})}"
+
+
 class HttpsModelOpsSource:
     """CPython host: the configured B14 origin over HTTPS."""
 
@@ -75,11 +82,12 @@ class HttpsModelOpsSource:
         self._secret = proof_secret
         self._client = client
 
-    async def call(self, path: str, payload: dict[str, Any] | None = None) -> tuple[int, dict[str, Any]]:
+    async def call(
+        self, path: str, payload: dict[str, Any] | None = None, *, before: str | None = None,
+    ) -> tuple[int, dict[str, Any]]:
         if not self._origin:
             raise ModelOpsUnavailable(UNAVAILABLE)
-        if path not in ALLOWED_PATHS:
-            raise ValueError("unsupported B14 model-admin path")
+        target = _target_path(path, before, payload)
         if not isinstance(self._secret, str) or len(self._secret) < MIN_PROOF_SECRET_LENGTH:
             raise ModelOpsUnavailable(PROOF_UNCONFIGURED)
         raw = _encode(payload)
@@ -91,9 +99,10 @@ class HttpsModelOpsSource:
         }
         import httpx
 
+        timeout = current_limits.get().model_ops_seconds
         owned = self._client is None
         client = self._client or httpx.AsyncClient(
-            timeout=REQUEST_TIMEOUT_SECONDS, follow_redirects=False,
+            timeout=timeout, follow_redirects=False,
         )
         method = "POST" if payload is not None else "GET"
         if payload is not None:
@@ -101,8 +110,9 @@ class HttpsModelOpsSource:
         raw_response = bytearray()
         try:
             async with client.stream(
-                method, self._origin + path, headers=headers,
+                method, self._origin + target, headers=headers,
                 content=raw if payload is not None else None,
+                **({"timeout": None} if timeout is None else {}),
             ) as response:
                 status = int(response.status_code)
                 async for chunk in response.aiter_bytes():
@@ -128,9 +138,10 @@ class ServiceBindingModelOpsSource:
         self._binding = binding
         self._secret = proof_secret
 
-    async def call(self, path: str, payload: dict[str, Any] | None = None) -> tuple[int, dict[str, Any]]:
-        if path not in ALLOWED_PATHS:
-            raise ValueError("unsupported B14 model-admin path")
+    async def call(
+        self, path: str, payload: dict[str, Any] | None = None, *, before: str | None = None,
+    ) -> tuple[int, dict[str, Any]]:
+        target = _target_path(path, before, payload)
         if not isinstance(self._secret, str) or len(self._secret) < MIN_PROOF_SECRET_LENGTH:
             raise ModelOpsUnavailable(PROOF_UNCONFIGURED)
         raw = _encode(payload)
@@ -152,7 +163,7 @@ class ServiceBindingModelOpsSource:
 
         try:
             request = Request(
-                "https://b14.internal" + path,
+                "https://b14.internal" + target,
                 method="POST" if payload is not None else "GET",
                 headers=headers,
                 body=raw.decode("utf-8") if payload is not None else None,

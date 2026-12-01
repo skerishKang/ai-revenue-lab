@@ -28,7 +28,8 @@ HANGUL_FIRST, HANGUL_LAST = "\uac00", "\ud7a3"
 
 CANONICAL_DEVICE = (
     "대상 PC입니다. pc_devices가 알려 준 표시 이름이나 id6를 씁니다. "
-    "비우면 연결의 기본 PC를 씁니다."
+    "비우면 연결의 기본 PC를 씁니다. 다른 PC는 SSH가 아니라 이 device 인자로 고릅니다. "
+    "목록은 pc_devices."
 )
 CANONICAL_SHELL_JOB_ID = "pc_shell 또는 pc_shell_start가 돌려준 Claw 작업 ID입니다."
 
@@ -80,7 +81,7 @@ def test_every_surfaced_mcp_tool_text_is_clean(shell_user_mode_enabled):
     tools = _static_tool_definitions(shell_user_mode_enabled=shell_user_mode_enabled)
     # Exact on purpose: #7654 added the two read-only tools and #7603 adds
     # pc_mkdir, so nineteen tools ship copy now.
-    assert len(tools) == 19, [tool["name"] for tool in tools]
+    assert len(tools) == 20, [tool["name"] for tool in tools]
 
     failures = []
     for tool in tools:

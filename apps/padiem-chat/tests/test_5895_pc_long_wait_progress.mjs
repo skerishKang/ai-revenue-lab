@@ -170,7 +170,12 @@ test("a PC answer that lands after minutes is a completed turn, never a failure"
   assert.equal(result.answer, "stored answer");
   assert.equal(calls.length, lateReads + 1);
   assert.ok(calls.every((call) => call.method === "GET"), "read-back is GET only");
-  assert.deepEqual(sleeps, new Array(lateReads).fill(2000), "the existing poll interval");
+  const expectedDelays = [];
+  for (let delay = 2000, n = 0; n < lateReads; n += 1) {
+    expectedDelays.push(delay);
+    delay = Math.min(10000, Math.ceil(delay * 1.5));
+  }
+  assert.deepEqual(sleeps, expectedDelays, "2s start, bounded 10s backoff without giving up");
   assert.equal(pendingStates.length, lateReads);
   assert.ok(pendingStates.every((state) => state.kind === "pending"));
 });
@@ -195,7 +200,8 @@ test("reopening the conversation keeps showing PC work in progress with elapsed 
   const harness = appHarness({ runs: [runRow()] });
   await harness.resume();
   assert.equal(harness.reads.length, 1);
-  assert.equal(harness.reads[0].url, "/api/claw/runs");
+  assert.equal(harness.reads[0].url,
+    "/api/claw/runs?conversation_id=" + CONVERSATION_ID + "&unfinished=1");
   assert.ok(!harness.reads[0].url.includes("limit="), "the server owns the page size");
   assert.ok(!("method" in harness.reads[0]), "nothing is submitted from the read");
   assert.equal(harness.notes.length, 1);

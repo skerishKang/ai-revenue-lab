@@ -20,7 +20,7 @@ from phone_scripts import ScriptStore, local_preview_path
 STATIC = Path(__file__).parent / "static"
 STORE = DurableMockPhoneTasks(local_history_path(local_preview_path()))
 SCRIPTS = ScriptStore(local_preview_path())
-MAX_JSON_BYTES = 8192
+MAX_JSON_BYTES = 8192  # tier-limit-keep: 4 loopback request body read into memory
 
 
 class PreviewHandler(BaseHTTPRequestHandler):

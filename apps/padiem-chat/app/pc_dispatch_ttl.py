@@ -19,13 +19,14 @@ import contextvars
 import functools
 import math
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable, TypeVar
 
 #: The PC executor polls and renews on a seconds-scale beat. Five seconds lets a
 #: dispatch that arrives just as the answer window closes still be claimed once,
 #: without keeping an abandoned write alive for another turn.
 PC_DISPATCH_TTL_SLACK_SECONDS = 5
+_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
 _T = TypeVar("_T")
 _CHAT_PC_DISPATCH = contextvars.ContextVar(
@@ -66,6 +67,22 @@ def _parse_iso(value: Any) -> datetime | None:
         return None
 
 
+def _stored_milliseconds(value: datetime) -> int:
+    delta = value.astimezone(timezone.utc) - _EPOCH
+    return (delta.days * 86_400 + delta.seconds) * 1000 + delta.microseconds // 1000
+
+
+def turn_bound_argument(history_store: Any) -> dict[str, bool]:
+    """``{"turn_bound": True}`` for a Chat PC turn's dispatch on a store that keeps the turn's end.
+
+    The queue then does not start the row once that turn is over (#7841). Work that no Chat
+    turn asked for, and a store that cannot keep the end, get nothing and behave as before.
+    """
+    if _CHAT_PC_DISPATCH.get() and getattr(history_store, "_mesh_turn_bound", False) is True:
+        return {"turn_bound": True}
+    return {}
+
+
 def dispatch_ttl_seconds(
     run_row: Any, *, now: float | None = None, max_seconds: float = 600,
 ) -> int | None:
@@ -87,14 +104,12 @@ def dispatch_ttl_seconds(
     # run: the model call and admission already happened before that write.
     from .orchestration_routes import ANSWER_BUDGET_MARGIN_MS, DEFAULT_ANSWER_BUDGET_MS
 
-    moment = time.time() if now is None else now
-    elapsed = max(0.0, moment - updated_at.timestamp())
-    remaining = (
-        DEFAULT_ANSWER_BUDGET_MS / 1000.0
-        - elapsed
-        - ANSWER_BUDGET_MARGIN_MS / 1000.0
-    )
-    if remaining <= 0:
+    moment = datetime.fromtimestamp(time.time() if now is None else now, tz=timezone.utc)
+    # Run timestamps are persisted to milliseconds. Use that same precision
+    # for the current time before applying the intentional whole-second ceiling.
+    elapsed_ms = max(0, _stored_milliseconds(moment) - _stored_milliseconds(updated_at))
+    remaining_ms = DEFAULT_ANSWER_BUDGET_MS - elapsed_ms - ANSWER_BUDGET_MARGIN_MS
+    if remaining_ms <= 0:
         return 1
-    ttl = math.ceil(remaining + PC_DISPATCH_TTL_SLACK_SECONDS)
+    ttl = math.ceil((remaining_ms + PC_DISPATCH_TTL_SLACK_SECONDS * 1000) / 1000)
     return max(1, min(int(max_seconds), ttl))

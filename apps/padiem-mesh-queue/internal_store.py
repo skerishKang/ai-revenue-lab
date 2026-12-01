@@ -49,6 +49,8 @@ MOMENT_ARGUMENTS = frozenset({"now", "issued_at", "received_at"})
 #: conversation, both of which stay with the Chat Worker.
 DISPATCH_METHODS = frozenset({
     "get_pc_output_dispatch_for_owner",
+    "list_recent_pc_command_dispatches",
+    "page_recent_pc_command_dispatches",
     "claim_oracle_mesh_dispatch",
     "cancel_oracle_mesh_dispatches_for_run",
     "consume_oracle_mesh_dispatch",
@@ -69,6 +71,9 @@ DISPATCH_METHODS = frozenset({
     "get_oracle_mesh_run_command",
     "get_oracle_mesh_run_open_state",
     "oracle_mesh_lane_status",
+    # One owner's command line on one PC, for the job status the owner reads. SELECT only.
+    "oracle_mesh_device_line",
+    "oracle_mesh_run_line",
 })
 
 #: The whole pairing directory, so every browser path reads one authority (#5573).
@@ -117,10 +122,14 @@ PAIRING_METHODS = frozenset({
 })
 
 PRESENCE_METHODS = frozenset({"upsert", "load"})
+#: The owners the presence beat marked for the Chat host to ensure (#261201).
+CONTEXT_MARK_METHODS = frozenset({"take_connector_context_owners"})
 #: #6460 step 2 — typed text travels once and is never written to the row.
 DESKTOP_TEXT_METHODS = frozenset({"deposit_desktop_text", "take_desktop_text"})
 DRIVE_METHODS = frozenset({
     "upsert_drives", "load_drives",
+    # A person asked for a PC's drives; the executor reads the list of asked-for PCs.
+    "request_drive_refresh", "requested_drive_devices",
     # #7987: the helper readiness kept beside the drive snapshot.
     "upsert_helper_ready", "load_helper_ready", "load_rollout_outcomes",
     "load_updater_registration", "reserve_updater_registration", "record_updater_registration",
@@ -160,7 +169,7 @@ def log_line(path: str, rpc: str, status: int, elapsed_ms: int, proof: str, run_
         path, rpc, status, elapsed_ms, proof, run_hash, dispatch_id)
 
 __all__ = [
-    "DESKTOP_TEXT_METHODS", "DISPATCH_METHODS", "DRIVE_METHODS", "MOMENT_ARGUMENTS",
+    "CONTEXT_MARK_METHODS", "DESKTOP_TEXT_METHODS", "DISPATCH_METHODS", "DRIVE_METHODS", "MOMENT_ARGUMENTS",
     "INTERNAL_STORE_PATH", "PAIRING_METHODS",
     "PRESENCE_METHODS", "QUEUE_SERVICE_SECRET_HEADER", "STORE_FAILURE_CLASSES",
     "STORE_FAILURE_PREFIX", "TXN_RECOVERY_PREFIX", "make_internal_handler",
@@ -347,7 +356,17 @@ def make_internal_handler(*, state: Any, service_secret: str,
         safe, decoded = _json_safe(result)
         if not safe:
             return _error(502, "queue_result_not_serializable")
-        return JSONResponse({"ok": True, "result": decoded}, headers=_NO_STORE)
+        body: dict[str, Any] = {"ok": True, "result": decoded}
+        # #261202: tell the Chat host that marks wait, on the answer it already gets, so
+        # it asks for them only then. The field is absent when nothing waits, which keeps
+        # an ordinary answer unchanged; the take itself always carries it, so a host can
+        # tell a queue that reports waiting marks from one that does not.
+        marks = getattr(state, "connector_context_marks", None)
+        counter = getattr(marks, "pending_count", None)
+        pending = counter() if callable(counter) else 0
+        if pending or name in CONTEXT_MARK_METHODS:
+            body["pending_context_marks"] = pending
+        return JSONResponse(body, headers=_NO_STORE)
 
     return handle
 

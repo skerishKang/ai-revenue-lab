@@ -34,7 +34,14 @@ def test_all_playwright_install_jobs_pin_hosted_ubuntu():
             if "self-hosted" in str(job["runs-on"]):
                 assert any("b62_playwright_host_platform.sh" in step.get("run", "")
                            for step in job["steps"]), (file.name, name)
-    assert len(installers) >= 40
+    # PR-B consolidates 17 B62 QA installers into 5 groups (-12), while every
+    # remaining installer still independently proves its pinned runner above.
+    assert len(installers) >= 35
+    grouped = {name for workflow, name in installers if workflow == "b62-browser-qa-unified.yml"}
+    assert grouped == {
+        "qa-shell-visual", "qa-session-conversation", "qa-project-workspace",
+        "qa-content-tools", "qa-a11y-contract",
+    }
     assert ("b62-padiem-chat-ci.yml", "b62-tests-only-tests") in installers
 
 

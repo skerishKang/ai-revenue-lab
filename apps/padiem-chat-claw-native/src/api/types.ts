@@ -29,6 +29,7 @@ export interface AuthStatus {
   user: PublicUser | null;
   model_requires_session?: boolean;
   member_grade?: Tier | string;
+  ui_limits?: { chat_message_chars?: number | null };
   session_state?: SessionState;
 }
 

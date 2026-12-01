@@ -211,14 +211,27 @@
     card.busy = true;
     card.controller = new AbortController();
     repaint(card);
+    const retryKey = op === "input" ? globalThis.crypto?.randomUUID?.() : null;
     let payload = { conversation_id: card.conversation, job_id: card.job, op,
       offset: card.next, length: LIMIT, ...input };
+    if (retryKey) payload.retry_key = retryKey;
     if (op === "read" || op === "status") payload.wait_ms = op === "read" ? 1000 : 0;
     try {
       const pending = window.PadiemChatTransport.requestPcSession(payload, card.controller.signal);
       // The transport serializes synchronously. Do not retain a secret draft.
       payload = null; input = null;
-      const data = await pending;
+      let data;
+      try {
+        data = await pending;
+      } catch (error) {
+        if (!retryKey || card.controller.signal.aborted || !current(scope, card.conversation)
+            || (error?.status >= 400 && error.status < 500)) {
+          throw error;
+        }
+        data = await window.PadiemChatTransport.requestPcSession({
+          conversation_id: card.conversation, job_id: card.job, op, retry_key: retryKey,
+        }, card.controller.signal);
+      }
       if (current(scope, card.conversation) && cards.get(card.job) === card) render(data, scope);
     } catch (error) {
       if (!current(scope, card.conversation) || cards.get(card.job) !== card) return;

@@ -48,7 +48,7 @@ def test_folder_listing_is_a_page_of_fifty_rows():
     assert "Select-Object -Skip 0 -First 200" in explicit
 
 
-def test_job_id_is_a_closed_argument_of_the_read_only_file_tools():
+def test_job_id_is_a_closed_argument_of_the_file_tools():
     assert transport.validate_tool_arguments("pc_list", {"job_id": JOB})
     assert transport.validate_tool_arguments("pc_read", {"job_id": JOB})
     # A continuation is the job id and nothing else.
@@ -58,13 +58,17 @@ def test_job_id_is_a_closed_argument_of_the_read_only_file_tools():
     # caller can name a relative path at all. Every other tool still needs one.
     assert transport.validate_tool_arguments("pc_list", {})
     assert not transport.validate_tool_arguments("pc_read", {})
-    # A mutation must report its own verification, so it never continues by id.
-    assert not transport.validate_tool_arguments("pc_write", {"job_id": JOB})
+    for name in ("pc_write", "pc_edit", "pc_search_contents"):
+        assert transport.validate_tool_arguments(name, {"job_id": JOB})
+        assert not transport.validate_tool_arguments(name, {"job_id": JOB, "path": "."})
+        assert not transport.validate_tool_arguments(name, {"job_id": JOB, "retry_key": "first"})
     # A search can outlast one request too; the same tool reads its own job.
     assert transport.validate_tool_arguments("pc_search", {"job_id": JOB})
     assert not transport.validate_tool_arguments("pc_search", {"path": ".", "job_id": JOB})
     # The existing path call is unchanged.
     assert transport.validate_tool_arguments("pc_list", {"path": "."})
+    assert transport.validate_tool_arguments("pc_list", {"path": ".", "retry_key": "first"})
+    assert not transport.validate_tool_arguments("pc_list", {"path": ".", "retry_key": "two words"})
 
 
 class _Transport:
@@ -229,7 +233,7 @@ def test_a_completed_file_answer_carries_no_receipt(monkeypatch):
     assert "_job_receipt" not in result
 
 
-def test_a_browser_answer_never_carries_a_receipt(monkeypatch):
+def test_an_unconfirmed_browser_job_id_cannot_create_a_receipt(monkeypatch):
     request, engine, history, principal = _harness(
         monkeypatch, row=None,
         answer={"status": "running", "answer": "페이지를 여는 중입니다.", "job_id": JOB})
@@ -237,9 +241,8 @@ def test_a_browser_answer_never_carries_a_receipt(monkeypatch):
     result = asyncio.run(execution.execute_mcp_pc_tool(
         request, principal, "pc_browser_open", {"url": "https://example.test/"}))
 
-    assert result["status"] == "running"
-    # A receipt on a browser row makes the audit store refuse the row, which
-    # cancels the run: the receipt stays a read-only file-tool fact.
+    assert result["status"] == "unavailable" and result["code"] == "pc_job_not_owned"
+    assert "job_id" not in result
     assert "_job_receipt" not in result
 
 

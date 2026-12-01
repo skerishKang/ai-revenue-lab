@@ -308,7 +308,8 @@
     deps.updateComposer();
   }
   function attachmentCountLimit() {
-    const configured = Number(window.PadiemAttachmentCapabilities?.maxPerMessage);
+    const configured = window.PadiemAttachmentCapabilities?.maxPerMessage;
+    if (configured === null && window.PadiemAttachmentCapabilities?.countLimitKnown) return null;
     return Number.isSafeInteger(configured) && configured >= 1
       ? Math.min(configured, 10) : 5;
   }
@@ -381,11 +382,14 @@
     // reach the send payload.
     const list = Array.from(files || []);
     if (!list.length) return;
+    if (!window.PadiemAttachmentCapabilities?.countLimitKnown && window.PadiemAttachmentCapabilities?.maxPerMessage == null) {
+      await window.PadiemFileLane?.available?.();
+    }
     const limit = deps.attachmentCountLimit();
     for (const file of list) {
       const validCount = deps.selectedAttachments.filter((item) => !item.invalid).length;
       try {
-        if (validCount >= limit) {
+        if (limit !== null && validCount >= limit) {
           throw new Error(deps.uiT("attachment-count-limit", { count: limit }));
         }
         let next;
@@ -534,6 +538,7 @@
     const status = response ? response.status : 0;
     if (code === "explicit_approval_required") return deps.clawT("claw-memory-error-approval");
     if (code === "invalid_proposal" || code === "invalid_payload" || code === "forbidden_owner_field") return deps.clawT("claw-memory-error-invalid");
+    if (code === "invalid_edit") return deps.clawT("claw-memory-error-invalid-edit");
     if (code === "unauthorized" || status === 401) return deps.clawT("claw-memory-error-auth");
     if (code === "approved_memory_unavailable" || code === "approved_memory_write_failed" || code === "approved_memory_read_failed" || status === 503) return deps.clawT("claw-memory-error-unavailable");
     if (code === "approved_memory_not_found" || status === 404) return deps.clawT("claw-memory-error-not-found");

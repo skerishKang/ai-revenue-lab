@@ -829,6 +829,7 @@ async def pc_file_exchange_browse(request: Request) -> JSONResponse:
         command=_share_command_prefix([root]) + _pc_files_command(
             op="list", root=root, relative=relative,
             offset=offset, page_size=_page_size(), filter_term=term,
+            registered_share_roots=_share_roots_of([root]),
         ),
         wire={"run_id": run[0], "device_id": link.get("mesh_node_id"), "confirmed": True},
         trusted_owner=(session, uid, workspace_id),
@@ -967,7 +968,7 @@ async def pc_file_exchange_cancel(request: Request) -> JSONResponse:
                     revision_ref="owner_stop",
                 ),
                 content=(
-                    "그만 요청을 받았습니다. 이 시각(" + stopped_at + ") 이후로는 "
+                    "중지 요청을 받았습니다. 이 시각(" + stopped_at + ") 이후로는 "
                     "PC에서 다음 동작을 보내지 않습니다. 이미 보낸 동작은 다시 "
                     "보내지 않습니다."
                 ),

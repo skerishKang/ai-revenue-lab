@@ -181,7 +181,7 @@ def test_callback_queue_rpc_disk_reference_roundtrip(monkeypatch, tmp_path, endp
     from pathlib import Path
     from app.queue_store_proxy import QueueForwardingHistoryStore
 
-    helper_path = Path(__file__).resolve().parents[2] / "padiem-mesh-queue/tests/test_queue_internal_store_rpc.py"
+    helper_path = Path(__file__).resolve().parents[2] / "padiem-mesh-queue/tests/_queue_store_support.py"
     spec = importlib.util.spec_from_file_location("chat_limits_queue_test_door", helper_path)
     queue_fixture = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(queue_fixture)

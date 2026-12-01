@@ -333,8 +333,8 @@
       const error = safeUiError(refusal && refusal.message ? refusal.message
         : reason === "unauthorized" ? "로그인한 후 다시 시도해 주세요."
         : reason === "web_xlsx_store_unavailable" ? "웹 파일 보관 기능이 아직 연결되지 않았습니다."
-        : reason === "web_xlsx_too_large" ? "XLSX 파일은 1 GiB 이하여야 합니다."
-        : reason === "invalid_web_xlsx_file" ? "안전하게 확인할 수 있는 XLSX 파일만 보관할 수 있습니다."
+        : reason === "web_xlsx_too_large" ? "엑셀 파일은 1 GiB 이하여야 합니다."
+        : reason === "invalid_web_xlsx_file" ? "안전하게 확인할 수 있는 엑셀 파일(.xlsx)만 보관할 수 있습니다."
         : "웹 파일 요청에 실패했습니다. 연결과 파일 상태를 확인해 주세요.");
       // The closed server error code stays available so a caller can tell a
       // retryable rejection from an ambiguous transport failure. It is never
@@ -534,7 +534,7 @@
         pdfPreviewObjectUrl = URL.createObjectURL(new Blob([bytes], {type: "application/pdf"}));
         pdfPreviewFrame.src = pdfPreviewObjectUrl;
         pdfPreviewFrame.hidden = false;
-        pdfPreviewStatus.textContent = "서버에서 확인한 PDF입니다. Excel 원본과 인쇄 서식이 다를 수 있습니다.";
+        pdfPreviewStatus.textContent = "서버에서 확인한 PDF입니다. 엑셀 원본과 인쇄 서식이 다를 수 있습니다.";
         pdfPreviewClose.focus?.();
       } catch (_error) {
         if (token === pdfPreviewToken && ref === selectedSelectionRef) {
@@ -1333,7 +1333,7 @@
         report(files.length
           ? files.length + "개 원본이 보관되어 있습니다. 처리에는 별도 P01 허락이 필요합니다."
             + (historyAvailable ? "" : " 기존 허락 이력은 현재 조회할 수 없습니다.")
-          : "보관된 Excel 원본이 없습니다. 파일을 직접 선택해 보관할 수 있습니다.");
+          : "보관된 엑셀 원본이 없습니다. 파일을 직접 선택해 보관할 수 있습니다.");
       } catch (error) {
         list.replaceChildren();
         lastFiles = [];
@@ -1374,11 +1374,11 @@
       // pick — there is no second upload path for this screen.
       const file = fileOverride || input.files?.[0];
       if (!file || !file.name.toLowerCase().endsWith(".xlsx")) {
-        report("XLSX 파일 하나를 먼저 선택해 주세요.");
+        report("엑셀 파일 하나를 먼저 선택해 주세요.");
         return;
       }
       if (!file.size || file.size > MAX_BYTES) {
-        report("XLSX 파일은 1 GiB 이하여야 합니다.");
+        report("엑셀 파일은 1 GiB 이하여야 합니다.");
         return;
       }
       setBusy(true);

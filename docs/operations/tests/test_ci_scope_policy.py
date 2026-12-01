@@ -29,7 +29,7 @@ def test_b62_browser_qa_does_not_fan_out_for_tests_or_worker_entrypoint_only() -
     unified = (WORKFLOWS / "b62-browser-qa-unified.yml").read_text(encoding="utf-8")
     assert not list(WORKFLOWS.glob("b62-*-browser-qa.yml"))
     for job, paths in manifest.items():
-        assert f"  {job}:" in unified, job
+        assert f"Record scenario: {job}" in unified, job
         assert isinstance(paths, list), job
         if "apps/padiem-chat/**" not in paths:
             continue
@@ -230,7 +230,7 @@ def test_timing_sensitive_browser_qa_jobs_stay_hosted() -> None:
     jobs = yaml.safe_load(
         (WORKFLOWS / "b62-browser-qa-unified.yml").read_text(encoding="utf-8")
     )["jobs"]
-    for name in ("accessibility-browser-qa", "browser-qa", "browser-contract-qa"):
+    for name in ("qa-shell-visual", "qa-a11y-contract"):
         assert jobs[name]["runs-on"] == "ubuntu-24.04", name
 
 
@@ -422,6 +422,35 @@ def test_chat_regression_is_not_duplicated_in_the_0430_nightly() -> None:
         assert job in jobs, job
 
 
+def test_claw_connect_contract_runs_share_the_document_dependencies() -> None:
+    shared_install = "./.github/actions/shared-python-install"
+    action_path = REPO / ".github/actions/shared-python-install/action.yml"
+    action = yaml.safe_load(action_path.read_text(encoding="utf-8"))
+    option = "claw_connect_documents"
+    assert action["inputs"][option]["default"] == "false"
+    document_step = next(
+        step for step in action["runs"]["steps"] if "[documents]" in step.get("run", "")
+    )
+    assert "inputs.lane == 'claw-connect'" in document_step["if"]
+    assert f"inputs.{option} == 'true'" in document_step["if"]
+    assert document_step["working-directory"] == "apps/claw-connect"
+    assert "openpyxl==3.1.5" in document_step["run"]
+
+    nightly = yaml.safe_load(NIGHTLY_MAIN.read_text(encoding="utf-8"))["jobs"]
+    pr = yaml.safe_load(
+        (WORKFLOWS / "claw-connect-contract-tests.yml").read_text(encoding="utf-8")
+    )
+    for job in (nightly["app-claw-connect"], pr["jobs"]["python-contract-tests"]):
+        install = next(step for step in job["steps"] if step.get("uses") == shared_install)
+        assert install["with"] == {"lane": "claw-connect", option: "true"}
+
+    helper_steps = pr["jobs"]["user-helper-single-file"]["steps"]
+    helper_install = next(step for step in helper_steps if step.get("uses") == shared_install)
+    assert option not in helper_install["with"]
+    events = pr.get("on", pr.get(True))
+    assert action_path.relative_to(REPO).as_posix() in events["pull_request"]["paths"]
+
+
 def test_nightly_failure_issue_names_the_per_tier_smoke_results() -> None:
     text = NIGHTLY_ISSUE.read_text(encoding="utf-8")
     assert "RUN_ID: ${{ github.event.workflow_run.id }}" in text
@@ -517,23 +546,28 @@ def test_light_pr_jobs_route_only_same_repository_to_self_hosted(
     # 실행기 분리: 브라우저 QA는 pytest·감사와 달리 GitHub 기본 실행기에서만 돌고,
     # self-hosted 전용 준비 단계는 runner.environment 조건으로 건너뛴다.
     ("b62-browser-qa-unified.yml", "plan", "ubuntu-24.04"),
-    ("b62-browser-qa-unified.yml", "accessibility-browser-qa", "ubuntu-24.04"),
-    ("b62-browser-qa-unified.yml", "auth-history-browser-qa", "ubuntu-24.04"),
-    ("b62-browser-qa-unified.yml", "browser-qa", "ubuntu-24.04"),
-    ("b62-browser-qa-unified.yml", "browser-contract-qa", "ubuntu-24.04"),
-    ("b62-browser-qa-unified.yml", "conversation-delete-browser-qa", "ubuntu-24.04"),
-    ("b62-browser-qa-unified.yml", "conversation-export-browser-qa", "ubuntu-24.04"),
-    ("b62-browser-qa-unified.yml", "deep-research-browser-qa", "ubuntu-24.04"),
-    ("b62-browser-qa-unified.yml", "document-browser-qa", "ubuntu-24.04"),
-    ("b62-browser-qa-unified.yml", "error-retry-browser-qa", "ubuntu-24.04"),
-    ("b62-browser-qa-unified.yml", "image-browser-qa", "ubuntu-24.04"),
-    ("b62-browser-qa-unified.yml", "mobile-touch-target-qa", "ubuntu-24.04"),
-    ("b62-browser-qa-unified.yml", "project-delete-browser-qa", "ubuntu-24.04"),
-    ("b62-browser-qa-unified.yml", "project-files-browser-qa", "ubuntu-24.04"),
-    ("b62-browser-qa-unified.yml", "projects-browser-qa", "ubuntu-24.04"),
-    ("b62-browser-qa-unified.yml", "saved-outputs-browser-qa", "ubuntu-24.04"),
-    ("b62-browser-qa-unified.yml", "structured-answer-browser-qa", "ubuntu-24.04"),
-    ("b62-browser-qa-unified.yml", "web-search-browser-qa", "ubuntu-24.04"),
+    ("b62-browser-qa-unified.yml", "qa-shell-visual", "ubuntu-24.04"),
+    ("b62-browser-qa-unified.yml", "qa-session-conversation", "ubuntu-24.04"),
+    ("b62-browser-qa-unified.yml", "qa-project-workspace", "ubuntu-24.04"),
+    ("b62-browser-qa-unified.yml", "qa-content-tools", "ubuntu-24.04"),
+    ("b62-browser-qa-unified.yml", "qa-a11y-contract", "ubuntu-24.04"),
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 ])
 def test_hosted_only_jobs_keep_existing_runner(workflow, job_id, image):
     jobs = yaml.safe_load((WORKFLOWS / workflow).read_text(encoding="utf-8"))["jobs"]
@@ -554,20 +588,25 @@ def test_hosted_only_jobs_keep_existing_runner(workflow, job_id, image):
     ("validate-b14-alpha.yml", "alpha-model-registry-contract"),
     ("ci-contract-tests.yml", "ci-contract-tests"),
     ("b62-browser-qa-unified.yml", "plan"),
-    ("b62-browser-qa-unified.yml", "auth-history-browser-qa"),
-    ("b62-browser-qa-unified.yml", "conversation-delete-browser-qa"),
-    ("b62-browser-qa-unified.yml", "conversation-export-browser-qa"),
-    ("b62-browser-qa-unified.yml", "deep-research-browser-qa"),
-    ("b62-browser-qa-unified.yml", "document-browser-qa"),
-    ("b62-browser-qa-unified.yml", "error-retry-browser-qa"),
-    ("b62-browser-qa-unified.yml", "image-browser-qa"),
-    ("b62-browser-qa-unified.yml", "mobile-touch-target-qa"),
-    ("b62-browser-qa-unified.yml", "project-delete-browser-qa"),
-    ("b62-browser-qa-unified.yml", "project-files-browser-qa"),
-    ("b62-browser-qa-unified.yml", "projects-browser-qa"),
-    ("b62-browser-qa-unified.yml", "saved-outputs-browser-qa"),
-    ("b62-browser-qa-unified.yml", "structured-answer-browser-qa"),
-    ("b62-browser-qa-unified.yml", "web-search-browser-qa"),
+    ("b62-browser-qa-unified.yml", "qa-shell-visual"),
+    ("b62-browser-qa-unified.yml", "qa-session-conversation"),
+    ("b62-browser-qa-unified.yml", "qa-project-workspace"),
+    ("b62-browser-qa-unified.yml", "qa-content-tools"),
+    ("b62-browser-qa-unified.yml", "qa-a11y-contract"),
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 ])
 def test_migrated_full_checkout_is_materialized_on_persistent_runners(workflow, job_id):
     steps = yaml.safe_load((WORKFLOWS / workflow).read_text(encoding="utf-8"))["jobs"][job_id]["steps"]

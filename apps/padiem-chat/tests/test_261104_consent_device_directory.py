@@ -94,8 +94,9 @@ async def test_consent_lists_the_queue_links_with_pc_devices_display(directory_c
     app, owner, _other, _store, _pairing, _db = directory_ctx
     # The presence receipt's own freshness window is proven elsewhere; here the
     # judgement is fixed so the assertion is about the consent projection only.
+    # The consent list reads the display judgement (#9124), so the fixed judgement patches that seam.
     monkeypatch.setattr(
-        "app.claw_local_access_source.mesh_presence_online",
+        "app.claw_local_access_source.mesh_presence_connected",
         lambda row, *, device_id, now: row is not None,
     )
     async with client_for(app) as external:

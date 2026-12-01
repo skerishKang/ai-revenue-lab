@@ -494,6 +494,15 @@ class ResidentProcess3140Test(unittest.TestCase):
             )
             lane = host._verified_text_lane
             self.assertIsInstance(lane, MeshCentralResidentTextLane)
+            from padiem_ai_core.pc_tool_limits import MEMBER_LIMITS
+
+            self.assertEqual(lane._read_max_bytes, MEMBER_LIMITS.read_max_bytes)
+            admin_host = build_resident_host(
+                redeemed, entry=entry,
+                meshcentral_trial_text_material=_TrialMaterial(),
+                meshcentral_trial_text_verified_admin=True,
+            )
+            self.assertIsNone(admin_host._verified_text_lane._read_max_bytes)
             safe = lane.safe_dict()
             self.assertTrue(safe["pending_before_read"])
             self.assertTrue(safe["read_before_ack"])

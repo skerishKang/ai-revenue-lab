@@ -25,13 +25,12 @@
       copyFailed: "복사하지 못했습니다.",
       regenerate: "다시 만들기",
       refineChat: "대화로 다듬기",
-      clawExecute: "Claw에서 작업 시작",
-      clawNote: "결과 화면의 보조 동작입니다. 작업은 기존 Claw 흐름에서 이어집니다.",
+      clawExecute: "클로에서 이어서 작업하기",
       requestLabel: "받은 원문",
       requestPlaceholder: "받은 메시지를 그대로 붙여넣어 주세요. 견적서·발주서·답장 초안을 만듭니다.",
       channelLabel: "채널",
       actionLabel: "작업",
-      senderLabel: "발신자 힌트 (선택)",
+      senderLabel: "보낸 사람 또는 거래처 (선택)",
       senderPlaceholder: "예: A상사 담당자",
       generate: "초안 만들기",
       authNeeded: "로그인이 필요합니다. 다시 로그인한 뒤 시도해 주세요.",
@@ -54,12 +53,11 @@
       regenerate: "Draft again",
       refineChat: "Refine in chat",
       clawExecute: "Run in Claw",
-      clawNote: "A secondary action on the result. Execution continues in the existing Claw flow.",
       requestLabel: "Request",
       requestPlaceholder: "Paste the request or message as received. This drafts a quotation, purchase order or reply.",
       channelLabel: "Channel",
       actionLabel: "Action",
-      senderLabel: "Sender hint (optional)",
+      senderLabel: "Sender or company (optional)",
       senderPlaceholder: "e.g. the contact at Company A",
       generate: "Draft it",
       authNeeded: "Sign in first, then try again.",
@@ -87,8 +85,8 @@
     ["extract_candidates", "후보 추출", "Extract candidates"],
   ]);
 
-  const MAX_REQUEST_CHARS = 12000;
-  const MAX_SENDER_CHARS = 120;
+  const MAX_REQUEST_CHARS = 12000; // tier-limit-keep: 3 P01 executable task receiving contract
+  const MAX_SENDER_CHARS = 120; // tier-limit-keep: 5 회원 발신자 힌트 기본값
 
   const QUOTE_CHAT_COPY = Object.freeze({
     ko: Object.freeze({
@@ -302,7 +300,24 @@
     sender.type = "text";
     sender.name = "sender_hint";
     sender.id = "utilQuoteField-sender_hint";
-    sender.maxLength = MAX_SENDER_CHARS;
+    sender.maxLength = MAX_SENDER_CHARS; // tier-limit-keep: 5 회원 기본 제한 (등급 검증 전)
+    let senderCap = MAX_SENDER_CHARS;
+    async function refreshSenderCap() {
+      try {
+        const response = await window.fetch("/api/util/quote/preview", {
+          method: "POST", credentials: "include",
+          headers: { "Content-Type": "application/json", "X-Padiem-Util-Limits": "quote" },
+          body: "{}",
+        });
+        if (!response.ok) return;
+        const payload = await response.json();
+        if (payload && payload.sender_hint_chars === null) {
+          senderCap = null;
+          sender.maxLength = -1;
+        }
+      } catch (_) { /* Unknown authority keeps member limits. */ }
+    }
+    sender.addEventListener("focus", () => { void refreshSenderCap(); }, { once: true });
     sender.placeholder = t("senderPlaceholder");
     form.appendChild(labelledField(t("senderLabel"), sender));
 
@@ -357,11 +372,9 @@
       resultActions.appendChild(refineBtn);
     }
     resultActions.appendChild(clawBtn);
-    const clawNote = element("p", "util-quote-note", t("clawNote"));
     result.appendChild(resultTitle);
     result.appendChild(output);
     result.appendChild(resultActions);
-    result.appendChild(clawNote);
     resultPane.appendChild(result);
 
     function setStatus(text, tone) {
@@ -389,7 +402,8 @@
         if (String(content.value || "").trim()) content.setAttribute("aria-invalid", "false");
       }
       if (Object.prototype.hasOwnProperty.call(incoming, "sender_hint")) {
-        sender.value = String(incoming.sender_hint == null ? "" : incoming.sender_hint).slice(0, MAX_SENDER_CHARS);
+        const senderText = String(incoming.sender_hint == null ? "" : incoming.sender_hint);
+        sender.value = senderCap === null ? senderText : senderText.slice(0, senderCap);
       }
       ["channel", "action"].forEach((fieldKey) => {
         if (!Object.prototype.hasOwnProperty.call(incoming, fieldKey)) return;

@@ -26,31 +26,27 @@ class SharedEnvContract(unittest.TestCase):
         lock = next(i for i, line in enumerate(lines) if line.startswith('exec 9>'))
         self.assertLess(mkdir, lock)
 
-    def test_every_browser_job_is_hosted_and_self_hosted_only_steps_are_guarded(self):
-        doc = yaml.safe_load(WORKFLOW.read_text(encoding='utf-8'))
-        browser_jobs = [name for name in doc['jobs'] if name != 'plan']
-        self.assertEqual(len(browser_jobs), 17)
+    def test_every_browser_group_is_hosted_and_self_hosted_only_steps_are_guarded(self):
+        doc=yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        browser_jobs=[name for name in doc['jobs'] if name!='plan']
+        self.assertEqual(len(browser_jobs),5)
         for name in browser_jobs:
-            job = doc['jobs'][name]
-            self.assertEqual(job['runs-on'], 'ubuntu-24.04', name)
-            steps = job['steps']
-            names = [step.get('name', '') for step in steps]
-            for step_name in ('Resolve B62', 'Install pinned Playwright'):
-                step = next(s for s in steps if s.get('name') == step_name)
-                self.assertNotIn('if', step, f'{name}/{step_name}')
-            # Jobs that carry COM2-only steps must prove checkout purity, and
-            # that proof must skip on hosted runners. Other lanes own no shared cache.
-            proofs = [s for s in steps if s.get('name') == 'Prove repository packages come from this checkout']
-            self.assertLessEqual(len(proofs), 1, name)
-            if 'Prepare reusable QA environment (self-hosted)' in names:
-                self.assertEqual(len(proofs), 1, name)
-                proof = proofs[0]
-                self.assertEqual(proof.get('if'), "runner.environment == 'self-hosted'", name)
-                self.assertIn('padiem_ai_core', proof['run'])
-                self.assertIn('padiem_control_plane', proof['run'])
-                self.assertIn('GITHUB_WORKSPACE', proof['run'])
-            else:
-                self.assertEqual(proofs, [], name)
+            job=doc['jobs'][name]
+            self.assertEqual(job['runs-on'],'ubuntu-24.04',name)
+            steps=job['steps']
+            for marker in ('Resolve B62','Install pinned Playwright'):
+                selected=[s for s in steps if s.get('name')==marker]
+                self.assertEqual(len(selected),1,name)
+                self.assertNotIn('if',selected[0],name)
+            proofs=[s for s in steps if s.get('name')=='Prove repository packages come from this checkout']
+            preps=[s for s in steps if s.get('name')=='Prepare reusable QA environment (self-hosted)']
+            self.assertEqual(len(proofs),len(preps),name)
+            for proof in proofs:
+                self.assertIn("runner.environment == 'self-hosted'",proof.get('if',''),name)
+                for token in ('padiem_ai_core','padiem_control_plane','GITHUB_WORKSPACE'):
+                    self.assertIn(token,proof['run'])
+            for prep in preps:
+                self.assertIn("runner.environment == 'self-hosted'",prep.get('if',''),name)
 
 
 if __name__ == '__main__':

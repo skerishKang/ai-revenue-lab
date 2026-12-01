@@ -10,7 +10,11 @@
   margin:auto; padding:28px; border:1px solid #d7d4cf; border-radius:20px;
   background:#fffdf8; color:#292925; font-family:inherit; line-height:1.65;
   overflow-y:auto; overscroll-behavior:contain;
+  word-break:keep-all; overflow-wrap:normal;
 }
+#bookaiDeleteStatus { margin:0 0 4px; }
+#bookaiDeleteStatus.error { color:#9f3037; font-weight:600; }
+#bookaiDeleteStatus.error::before { content:"⚠ "; }
 .bookai-delete-dialog::backdrop { background:rgb(20 24 30 / 55%); }
 .bookai-delete-dialog h2 { margin:16px 0; font-size:1.35rem; line-height:1.4; }
 .bookai-delete-dialog p { margin:12px 0; font-size:.95rem; }
@@ -28,4 +32,26 @@
   .bookai-delete-dialog { padding:20px; }
   .bookai-delete-actions { flex-direction:column-reverse; }
   .bookai-delete-actions button { width:100%; }
+}
+
+/* #8804: 북AI 창에서는 언어 선택칸을 숨긴다(공용 부품). */
+.bookai-delete-dialog .bookai-delete-language { display:none; }
+
+/* #8804: the account-delete and feedback dialogs share an opaque dark surface. */
+body:is(.smr-theme-dark,.smr-theme-glass) .bookai-delete-dialog{
+  background:#26211a;color:#f2eadc;border-color:rgba(233,225,210,.24);
+}
+body:is(.smr-theme-dark,.smr-theme-glass) .bookai-delete-dialog .bookai-delete-actions button:not(#bookaiDeleteSubmit){
+  background:#211c16;color:#f2eadc;border-color:rgba(233,225,210,.3);
+}
+body:is(.smr-theme-dark,.smr-theme-glass) .bookai-delete-dialog #bookaiDeleteStatus.error{color:#ffb8ab}
+
+body:is(.smr-theme-dark,.smr-theme-glass) .bookai-delete-dialog .bookai-delete-actions button:disabled{
+  opacity:1;cursor:not-allowed;
+}
+
+/* Pending action text still meets 4.5:1; pending state is conveyed by label and disabled property. */
+.bookai-delete-dialog .bookai-delete-actions button:disabled{opacity:1;cursor:not-allowed}
+body:not(.smr-theme-dark):not(.smr-theme-glass) .bookai-delete-dialog #bookaiDeleteCancel:disabled{
+  background:#fff;color:#42372c;
 }

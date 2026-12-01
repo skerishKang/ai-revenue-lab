@@ -454,7 +454,7 @@
     "ok": false,
     "error": {
      "code": "sender_hint_too_long",
-     "message": "발신자 힌트는 120자 이하로 입력해 주세요."
+     "message": "보낸 사람 또는 거래처는 120자 이하로 입력해 주세요."
     }
    },
    "headers": [

@@ -36,13 +36,13 @@
 }
 
 .util-mode-tab:hover:not([aria-pressed="true"]) {
-  background: var(--brand-soft, rgba(52, 104, 214, .10));
+  background: var(--brand-soft, var(--util-brand-soft-fallback));
 }
 
 .util-mode-tab[aria-pressed="true"] {
   background: var(--primary-bg);
   border-color: var(--primary-border);
-  color: #fff;
+  color: var(--util-tools-on-accent);
 }
 
 .util-mode-tab:focus-visible {
@@ -63,7 +63,7 @@
 
 .util-chat-intake[hidden],
 .util-form[hidden] {
-  display: none !important;
+  display: none;
 }
 
 .util-chat-summary {
@@ -153,7 +153,7 @@
   align-self: flex-end;
   border: 1px solid var(--primary-border);
   background: var(--primary-bg);
-  color: #fff;
+  color: var(--util-chat-mode-user-ink);
 }
 
 .util-chat-choices,

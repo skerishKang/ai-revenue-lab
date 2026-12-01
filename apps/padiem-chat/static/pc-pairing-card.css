@@ -121,7 +121,11 @@
   list-style: none;
 }
 
-.pc-pairing-none {
+.pc-pairing-none,
+.pc-pairing-detail {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 12px;
   color: var(--muted);
 }

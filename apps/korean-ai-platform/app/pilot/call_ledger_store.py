@@ -27,14 +27,15 @@ from typing import Any
 
 from app.pilot.call_ledger import CallLedgerError, CallRecord, _clean_ref, utc_now_iso
 from padiem_ai_core.pc_work_metrics import validate_pc_work_metrics
+from padiem_ai_core.tier_limits import MEMBER_LIMITS
 
 CALL_TABLE = "b14_model_call"
 ATTEMPT_TABLE = "b14_model_call_attempt"
 
 BINDING_NAME = "B14_CALL_LEDGER_D1"
 
-MAX_PAGE_LIMIT = 200
-DEFAULT_PAGE_LIMIT = 50
+MAX_PAGE_LIMIT = MEMBER_LIMITS.ledger_page_rows
+DEFAULT_PAGE_LIMIT = MEMBER_LIMITS.ledger_default_page_rows
 
 # Aggregate groupings are a fixed vocabulary. A free-form column name from a
 # request would be an injection vector and would also let a caller group by a
@@ -180,12 +181,24 @@ class CallLedgerStore:
     async def list_calls(
         self, *, filters: Mapping[str, Any] | None = None,
         since: str | None = None, until: str | None = None, limit: int = DEFAULT_PAGE_LIMIT,
+        before: tuple[str, str] | None = None, max_rows: int | None = MAX_PAGE_LIMIT,
     ) -> list[dict[str, Any]]:
         clause, params = self._where(filters, since, until)
-        bounded = max(1, min(int(limit), MAX_PAGE_LIMIT))
+        if before is not None:
+            stamp, log_id = before
+            clause += " AND " if clause else " WHERE "
+            if stamp:
+                clause += "((started_at, log_id) < (?, ?) OR started_at IS NULL)"
+                params.extend(before)
+            else:
+                clause += "(started_at IS NULL AND log_id < ?)"
+                params.append(log_id)
+        bounded = max(1, int(limit))
+        if max_rows is not None:
+            bounded = min(bounded, max_rows)
         sql = (
             f"SELECT {', '.join(_CALL_COLUMNS)} FROM {CALL_TABLE}"
-            f"{clause} ORDER BY started_at DESC LIMIT ?"
+            f"{clause} ORDER BY started_at DESC, log_id DESC LIMIT ?"
         )
         return await self._all(sql, *params, bounded)
 
@@ -214,6 +227,7 @@ class CallLedgerStore:
     async def aggregate(
         self, group_by: str, *, filters: Mapping[str, Any] | None = None,
         since: str | None = None, until: str | None = None, limit: int = DEFAULT_PAGE_LIMIT,
+        max_rows: int | None = MAX_PAGE_LIMIT,
     ) -> list[dict[str, Any]]:
         """Summarise consumption per dimension over the *logical* rows.
 
@@ -224,7 +238,9 @@ class CallLedgerStore:
         if group_by not in AGGREGATE_DIMENSIONS:
             raise ValueError("unsupported aggregate dimension")
         clause, params = self._where(filters, since, until)
-        bounded = max(1, min(int(limit), MAX_PAGE_LIMIT))
+        bounded = max(1, int(limit))
+        if max_rows is not None:
+            bounded = min(bounded, max_rows)
         sql = (
             f"SELECT {group_by} AS dimension, COUNT(*) AS calls, "
             "SUM(CASE WHEN token_source = 'measured' THEN 1 ELSE 0 END) AS calls_with_tokens, "
@@ -328,7 +344,7 @@ class CallLedgerStore:
     async def recent_pc_work_metrics(
         self, *, filters: Mapping[str, Any] | None = None,
         since: str | None = None, until: str | None = None,
-        limit: int = DEFAULT_PAGE_LIMIT,
+        limit: int = DEFAULT_PAGE_LIMIT, max_rows: int | None = MAX_PAGE_LIMIT,
     ) -> list[dict[str, Any]]:
         """The latest N PC turns, including turns without a final report.
 
@@ -342,7 +358,9 @@ class CallLedgerStore:
             "AND length(session_ref)=71 AND substr(session_ref,1,7)='pcturn_' "
             "AND substr(session_ref,8) NOT GLOB '*[^0-9a-f]*'"
         )
-        bounded = max(1, min(int(limit), MAX_PAGE_LIMIT))
+        bounded = max(1, int(limit))
+        if max_rows is not None:
+            bounded = min(bounded, max_rows)
         rows = await self._all(
             "WITH matching_turns AS (SELECT DISTINCT product,subject_ref,session_ref "
             f"FROM {CALL_TABLE}{clause}), "

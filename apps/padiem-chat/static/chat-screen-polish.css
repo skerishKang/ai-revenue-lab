@@ -19,13 +19,13 @@
  * band with the title, so the file card reserves that band for the badge: the
  * badge keeps its place at the top right and the icon, title and description
  * sit below it inside the same 145px card.
- * Waiting for: interaction-polish.css pins the phone card padding with an
- * id-scoped !important. The reserved badge band has to out-specify it or the
- * content stays under the badge, so this rule moves when that pin is resolved. */
+ * The phone card padding now has no priority flag; this rule's id-scoped
+ * selector is more specific, so the reserved badge band still wins without
+ * overriding the shared padding rule. */
 @media (max-width: 620px) {
   .app-shell[data-layout-variant="conversation"] #emptyState:not([hidden]) .starter-grid .document-starter-shell > .starter {
     align-items: flex-start;
-    padding-top: 60px !important;
+    padding-top: 60px;
   }
 }
 

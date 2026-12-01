@@ -58,6 +58,18 @@ AUTH_HINT_USAGE = re.compile(
     r'|setItem\(\s*LAST_SIGNED_IN_KEY\s*,\s*"1"\s*\))'
 )
 
+# 2026-12-02 owner decision: the recent-conversations list starts folded and is read from
+# the server only when it is opened, and the browser remembers whether the person opened
+# it. That is a UI-state hint, not data: ONE key, ONE file, ONE boolean ("1" opened,
+# "0" folded), exact call shapes. No name, id, title, conversation or token is ever
+# written. Every other localStorage use stays a violation.
+SIDEBAR_MEMORY_FILE = "apps/padiem-chat/static/sidebar-memory.js"
+SIDEBAR_MEMORY_DECLARATION = 'const HISTORY_EXPANDED_KEY = "padiem.chat.sidebar.historyExpanded";'
+SIDEBAR_MEMORY_USAGE = re.compile(
+    r'window\.localStorage\.(?:getItem\(\s*HISTORY_EXPANDED_KEY\s*\)'
+    r'|setItem\(\s*HISTORY_EXPANDED_KEY\s*,\s*"[01]"\s*\))'
+)
+
 
 def _line_slice(text: str, start: int) -> tuple[int, str]:
     line_start = text.rfind("\n", 0, start) + 1
@@ -83,6 +95,17 @@ def _is_reviewed_auth_hint(relative: str, text: str, start: int, declaration_cou
         return False
     _line_number, line = _line_slice(text, start)
     return bool(AUTH_HINT_USAGE.search(line))
+
+
+def _is_reviewed_sidebar_memory(relative: str, text: str, start: int, declaration_count: int) -> bool:
+    """2026-12-02: the one reviewed folded/opened flag of the recent list."""
+
+    if relative != SIDEBAR_MEMORY_FILE or declaration_count != 1:
+        return False
+    if SIDEBAR_MEMORY_DECLARATION not in text:
+        return False
+    _line_number, line = _line_slice(text, start)
+    return bool(SIDEBAR_MEMORY_USAGE.search(line))
 
 
 def _is_reviewed_push_client(relative: str, text: str, start: int, declaration_count: int) -> bool:
@@ -122,6 +145,7 @@ def main() -> None:
     handoff_allowances = 0
     push_client_allowances = 0
     auth_hint_allowances = 0
+    sidebar_memory_allowances = 0
 
     for path in files:
         relative = path.relative_to(ROOT).as_posix()
@@ -129,6 +153,7 @@ def main() -> None:
         declarations = text.count(HANDOFF_DECLARATION)
         push_declarations = text.count(PUSH_CLIENT_DECLARATION)
         hint_declarations = text.count(AUTH_HINT_DECLARATION)
+        memory_declarations = text.count(SIDEBAR_MEMORY_DECLARATION)
 
         for name, pattern in FORBIDDEN.items():
             for match in pattern.finditer(text):
@@ -141,6 +166,11 @@ def main() -> None:
                     relative, text, match.start(), hint_declarations
                 ):
                     auth_hint_allowances += 1
+                    continue
+                if name == "localStorage" and _is_reviewed_sidebar_memory(
+                    relative, text, match.start(), memory_declarations
+                ):
+                    sidebar_memory_allowances += 1
                     continue
                 if name == "serviceWorker" and _is_reviewed_push_client(
                     relative, text, match.start(), push_declarations
@@ -164,6 +194,8 @@ def main() -> None:
     print(f"android_handoff_scope={HANDOFF_FILE}:padiem.androidHandoff.v1")
     print(f"auth_hint_storage_lines={auth_hint_allowances}")
     print(f"auth_hint_scope={AUTH_HINT_FILE}:padiem.chat.auth.lastSignedIn=\"1\"")
+    print(f"sidebar_memory_storage_lines={sidebar_memory_allowances}")
+    print(f"sidebar_memory_scope={SIDEBAR_MEMORY_FILE}:padiem.chat.sidebar.historyExpanded=0|1")
     print(f"web_push_service_worker_lines={push_client_allowances}")
     print(f"web_push_client_scope={PUSH_CLIENT_FILE}:{PUSH_CLIENT_DECLARATION}")
     print(f"web_push_service_worker={PUSH_SW_FILE}")

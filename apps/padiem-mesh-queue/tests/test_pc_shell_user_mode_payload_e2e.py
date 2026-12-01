@@ -205,7 +205,7 @@ def test_mcp_user_mode_material_survives_dispatch_queue_and_reaches_the_pipe_cli
         session=_session(), conversation_id=CONVERSATION,
         arguments={"command": "whoami", "mode": "user"},
     ))
-    assert started["status"] == "running", started
+    assert started["status"] == "queued", started
     assert started["job_id"] == DISPATCH_ID
 
     staged = history.created[0]

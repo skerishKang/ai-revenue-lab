@@ -298,6 +298,7 @@ def run_share_bounded_command(
     phase: Callable[[str], None],
     cancel_probe: Callable[[], bool],
     run_kwargs: dict[str, Any],
+    run_command: Callable[..., Any] | None = None,
 ) -> tuple[Any, "ShareDeadline | None"]:
     """공유 선언 명령만 제한을 겹쳐 포트를 부른다. (관측, 제한)을 돌려준다.
 
@@ -312,7 +313,7 @@ def run_share_bounded_command(
             on_expire=lambda: stop_on_pc(port, dispatch, phase),
         )
         cancel_probe = deadline.wrap_cancel_probe(cancel_probe)
-    observed = port.run_command(cancel_probe=cancel_probe, **run_kwargs)
+    observed = (run_command or port.run_command)(cancel_probe=cancel_probe, **run_kwargs)
     return observed, deadline
 
 

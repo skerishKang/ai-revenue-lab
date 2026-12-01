@@ -18,7 +18,7 @@ from kagent.p01_run_flow import create_claw_run
 from .auth_routes import auth_ready, current_user_id
 from .binary_attachment_frame import decode_binary_attachment_frame
 from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
-from .byok_client import CustomProviderError, complete_owner_custom
+from .byok_client import CustomProviderError, complete_request_custom
 from .byok_credentials import CustomProviderSelectionError
 from .claw_attachment_context import (
     CLAW_IMAGE_ATTACHMENT_UNSUPPORTED,
@@ -103,8 +103,8 @@ async def _claw_custom_direct(
             "대화 문맥을 안전하게 확인할 수 없습니다.",
         )
     try:
-        result = await complete_owner_custom(
-            request.app.state,
+        result = await complete_request_custom(
+            request,
             uid=uid,
             selection=custom,
             messages=[{"role": "user", "content": model_user_text}],

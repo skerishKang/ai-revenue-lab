@@ -90,8 +90,10 @@ class AiCheckGateStaticContract(unittest.TestCase):
 
     def test_degraded_is_present_but_not_a_failure(self):
         """11-24: STEP2 names DEGRADED in the log and summary, and neither the
-        summary validation nor the verdict resolver turns it into a FAIL."""
-        validator = self.text.split('if ($summaryLine -match ":FAIL"', 1)[1].split("\n    }", 1)[0]
+        summary validation nor the verdict resolver turns it into a FAIL.
+        The summary validation now lives in Assert-Com2DeploySummary, so the
+        contract reads that function instead of the old inline block."""
+        validator = _extract_function("Assert-Com2DeploySummary")
         self.assertNotIn("DEGRADED", validator)
         self.assertIn("COM2 AI check DEGRADED", self.text)
         self.assertIn("AI_CHECK=DEGRADED (COM2 unit)", self.text)

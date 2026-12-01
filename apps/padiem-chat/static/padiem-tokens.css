@@ -55,6 +55,27 @@
  * 정의하지 않았다.
  */
 :root {
+  /* #7811 token-family --cancel sha256=d4e258e22e1f3e3c0c6ff587a7144e6c6250dbdbfa10e7fc9e43a16483baa3a2 */
+  --cancel-stream-hover-bg: rgba(255,92,92,.16);
+  /* #7811 token-family --help sha256=7c455db54b60a1b78c533e4ff1c204a383820563fd29d3b189620c0ed7122d9e */
+  --help-link-ink: color-mix(in srgb, var(--text) 80%, var(--primary-bg) 20%);
+  --help-navy-soft: rgba(53, 89, 119, .08);
+  --help-navy-line-soft: rgba(53, 89, 119, .22);
+  --help-on-navy: #fff;
+  --help-section-shadow: 0 10px 30px rgba(23, 33, 42, .04);
+  --help-fallback-text: #19191d;
+  --help-fallback-bg: #f8f8fb;
+  --help-fallback-panel: #fff;
+  --help-fallback-muted: #6f7079;
+  --help-fallback-gold: #efc984;
+  /* #7811 token-family --home sha256=b16a084a0177e1290c460fd5a65cb569cbe76799519533ca44da8090aeab2b71 */
+  --home-on-accent: #fff;
+  --home-focus-ring: rgba(101, 87, 232, .4);
+  /* #7811 token-family --shared-tooltip sha256=f59dbc84c3907eb946c34fb4859402a0b312f05c1fe8602fd694f286ad73aec4 */
+  --shared-tooltip-border: var(--line-veil-mist);
+  --shared-tooltip-bg: rgba(56, 65, 74, .92);
+  --shared-tooltip-text: #fff;
+  --shared-tooltip-shadow: 0 6px 18px rgba(17, 25, 33, .22), inset 0 1px 0 rgba(255, 255, 255, .16);
   /* #7811 C3: shared components keep the precise light/home painted values. */
   /* #7811 token-family --themes sha256=c4fda85534c7001968713af828e44fce7e47a7e67675d54847053b04e17d40d0 */
   --themes-answer-ink: #1e1e22;
@@ -205,7 +226,8 @@
      한 곳으로 모은다(화면 값은 그대로). 이 가족은 padiem-themes.css 같은
      전역 팔레트가 아니라 그 화면들의 구성 요소 지역 결정이므로, dark에서
      실제로 달라지던 값만 아래 dark 블록에서 덮어쓴다. */
-  /* #7811 token-family --pc sha256=0922342626f47b84b1506097f5a781f9529560da3de6704baf4b9004f3ada66b */
+  /* #7811 token-family --pc sha256=d2e741e7881a2424e4017ba25dac2180e33517620cf12df1c6d79873ca26d608 */
+  --pc-device-panel-shadow: 0 7px 30px rgba(20,51,73,.06);
   --pc-focus: #2a7db4;
   --pc-warning: #8a5a00;
   --pc-ack-surface: rgba(238,243,247,.6);
@@ -231,6 +253,8 @@
 
   /* #7811 C2 pc-connect-flow(261125): 고정 딤·그림자·잉크·워시. 다른 화면 계열에서
      빌려 쓰지 않고 이 시트의 값만 자기 계열 토큰으로 둔다. */
+  /* #7811 token-family --claw-pc-enrollment-consent sha256=d6730e81cc0eccceda2d28aee7501a15460c53abdbe3f2c4bd631115220a04b8 */
+  --claw-pc-enrollment-consent-confirm-ink: #fff;
   /* #7811 token-family --pc-connect-flow sha256=2dece9f81baebbaeba0c48a998480ad9a4f950f7bd6c74f1989b811f820a6ac2 */
   --pc-connect-flow-backdrop: rgba(15, 16, 20, .44);
   --pc-connect-flow-close-wash: rgba(127, 127, 127, .14);
@@ -627,6 +651,8 @@
      쓰임이 달라 재사용하지 않고 이 시트의 이름으로 새 값을 소유한다.
      카드 fallback(#fafafa)은 --settings-choice-fallback, 실패 상태(#b3261e)는
      --project-danger-text를 그대로 재사용한다(둘 다 :root 전용). */
+  /* #7811 token-family --capability-presentation sha256=c7c0f9145412228683286665951147c53e0cd566e00e611984861ede2f1a508a */
+  --capability-presentation-action-ink: #fff;
   /* #7811 token-family --capability-nav sha256=651250b04fd801f2554ab778307a978a4182f8684488b7dccb6912e0ab11dbd1 */
   --capability-nav-claw-edge: rgba(121, 188, 231, .28);
   --capability-nav-claw-wash: rgba(121, 188, 231, .10);
@@ -673,6 +699,9 @@
   --standalone-tagline-text: var(--muted);
 
   /* #7811 C2 meeting-capture(261125): fixed panel fallback colors. */
+  /* #7811 token-family --util-excel sha256=da0bea9c64211906e00a1b128b1317ba2d3f52b3faeb1c89fca8daed19e43cd7 */
+  --util-excel-edge-fallback: #d5d9e0;
+  --util-excel-header-fallback: #f4f6f9;
   /* #7811 token-family --meeting-capture sha256=50c5ea1fc8a05bed368863defcae661aa71e83efedffadcc70e323a74c0a3953 */
   --meeting-capture-panel-edge: rgba(128,128,128,.28);
   --meeting-capture-panel-shadow: 0 14px 45px rgba(20,30,44,.10);
@@ -697,9 +726,11 @@
   --rich-table-head-text: rgba(255, 255, 255, .9);
   --rich-research-text: rgba(255, 255, 255, .5);
   --rich-link-hover-bg: rgba(255, 255, 255, .065);
-  --rich-source-number: rgba(136, 201, 255, .62);
-  --rich-source-strong: rgba(248, 250, 253, .86);
-  --rich-source-small: rgba(255, 255, 255, .38);
+  /* #9183 design change (owner-reviewed screen): root is the light fallback;
+     all five themes override these five source-ink tokens with opaque colors. */
+  --rich-source-number: #252a35;
+  --rich-source-strong: #19191d;
+  --rich-source-small: #394150;
   --rich-card-hover-border: rgba(255, 255, 255, .20);
   --rich-composer-fade: linear-gradient(to bottom, transparent, rgba(6, 7, 9, .88) 39%, #06080d 76%);
   --rich-composer-border: rgba(255, 255, 255, .17);
@@ -771,6 +802,9 @@
   /* #7811 C2 pc-file-exchange(261124): 공유 PC 파일 대화상자의 고정 팔레트.
      값은 치환 전 폴백 리터럴 그대로이고 :root에만 둔다 — 테마가 덮지 않는다.
      .94·.8·#fff는 값이 같은 기존 :root 토큰을 재사용했다. */
+  /* #7811 token-family --chat-pc-session sha256=9220a3e28fc7c3e3aa516c783d6586c794012fd2c1ba3e02016198a6fde51dd6 */
+  --chat-pc-session-focus-fallback: #58a6ff;
+  --chat-pc-session-output-wash: rgba(0, 0, 0, .15);
   /* #7811 token-family --pc-file-exchange sha256=23ccb2a58ae697bf297a97967c4c36bd10dcbbb1dc8d7c56ef488a333cf190e6 */
   --pc-file-exchange-overlay-dim: rgba(16, 34, 48, 0.42);
   --pc-file-exchange-shadow: 0 12px 40px rgba(20, 51, 73, 0.16);
@@ -906,8 +940,8 @@
   --search-sources-answer-edge: rgba(31, 41, 55, 0.11);
   --search-sources-link-wash: rgba(31, 41, 55, 0.025);
   --search-sources-link-hover-wash: rgba(31, 41, 55, 0.055);
-  --search-sources-number-ink: rgba(31, 41, 55, 0.62);
-  --search-sources-copy-ink: rgba(31, 41, 55, 0.58);
+  --search-sources-number-ink: #253449;
+  --search-sources-copy-ink: #394150;
 
   /* #7811 C2 library(261124): 자료실 탭·카드·대화상자 딤의 고정 팔레트. 값은
      치환 전 선언마다 박혀 있던 리터럴 그대로이고 :root에만 둔다 — 다섯 테마에서
@@ -927,6 +961,8 @@
   --confirm-dialog-danger-hover-bg: #772626;
   --confirm-dialog-danger-text: #ffffff;
 
+  /* #7811 token-family --mcp-gateway-settings sha256=60989dbd35a87dfb70688d3bd8f0d074e357ebd10402bf06dea9b3c4af45c86a */
+  --mcp-gateway-settings-pc-status-fallback: rgba(239, 243, 246, .48);
   /* #7811 token-family --mcp sha256=714f691043668ee06d2e6ef4878af112be0f7f4b32d1b4ac9b43b0c5e2686f65 */
   /* #7811 C2 mcp-oauth-consent(261125): 동의 화면의 고정 팔레트. 값은 치환 전
      선언마다 박혀 있던 리터럴 그대로이고 :root에만 둔다 — 동의 화면은 테마가
@@ -950,6 +986,8 @@
   --sidebar-unified-hover-wash: rgba(127,127,127,.18);
   --sidebar-unified-action-hover-wash: rgba(127,127,127,.15);
 
+  /* #7811 token-family --util-app sha256=76f063bc32504478e8388577b41c8bc782369560c52406f0bc6bd69f37b1609f */
+  --util-app-meeting-hover-surface: rgba(255, 255, 255, 0.82);
   /* #7811 token-family --util-menu sha256=3f9c7a84406be51e1249a2c664987e0e2f53c559d647f5c071fa945fc370bc3e */
   /* #7811 C2 util-menu(261125): PDFMD 보기 화면의 고정 팔레트. 값은 치환 전
      선언마다 박혀 있던 리터럴 그대로이고 :root에만 둔다 — 다섯 테마에서 같은
@@ -959,6 +997,8 @@
   --util-menu-pdfmd-shell-wash: rgba(239, 243, 246, .48);
   --util-menu-pdfmd-warn-ink: #8a4b0f;
 
+  /* #7811 token-family --util-chat-mode sha256=285cd2bb8cd6f1362981f6515fbd225492b2e934ba2d6a8286e5a45c9af48fa7 */
+  --util-chat-mode-user-ink: #fff;
   /* #7811 token-family --util-tools sha256=f114a67c0efeb1d6f25493712df51139b37cf776873a13c370aff542b1cafb4f */
   /* #7811 C2 util-tools(261125): 도구 화면 강조 버튼·탭 위의 흰 글자. 값은 치환 전
      선언마다 박혀 있던 #fff 그대로이고 :root에만 둔다. 다섯 테마 모두 같은
@@ -972,6 +1012,8 @@
      테마 글자색 그대로라 light·padiem-home·padiem-glass의 계산값을 바꾸지
      않고, dark·cinematic 블록에서만 이 카드의 밝은 판용 잉크로 덮는다.
      소비 선언은 connector-pages.css의 타일 규칙과 상태 줄 규칙 두 곳이다. */
+  /* #7811 token-family --util sha256=805acce442a4d218529c667a4c1b46f8f4660bb45bcba78f54448a1ca0f8f885 */
+  --util-brand-soft-fallback: rgba(52, 104, 214, .10);
   /* #7811 token-family --connector sha256=2dfc9e7979e1cb2a2891a0f2783c00116fa62d6ecc49ac3731ecc084fe4612d1 */
   --connector-card-ink: var(--text);
   --connector-card-muted-ink: var(--muted);
@@ -1097,6 +1139,21 @@
   --admin-model-ext-status-warn-text: #b8731b;
   --admin-model-ext-status-bad-text: #bb4f55;
   --admin-model-ext-value-text: #8e9bad;
+  /* #7811 token-family --history sha256=a6e97d048ea5fea776125fac986ec3a2ed6bee6ecaa500a28a0b5702de596a6c */
+  /* #7811 sidebar / history and authentication status fixed colors; fallback is exempt. */
+  --history-account-name-ink: #5f6368;
+  --history-sidebar-muted-ink: #8a8f98;
+  --history-delete-hover-surface: rgba(255, 255, 255, 0.08);
+  --history-delete-hover-ink: #f0c0c0;
+  --history-neutral-field-edge: 1px solid rgba(127, 127, 127, 0.3);
+  --history-auth-panel-shadow: 0 24px 80px rgba(0, 0, 0, 0.28);
+  --history-auth-secondary-edge: 1px solid rgba(127, 127, 127, 0.28);
+  --history-auth-divider-edge: 1px solid rgba(127, 127, 127, 0.2);
+  --history-auth-status-success-ink: #067647;
+  --history-auth-error-ink: #b42318;
+  --history-skeleton-shimmer: linear-gradient(90deg, rgba(255, 255, 255, .10) 25%, rgba(255, 255, 255, .22) 45%, rgba(255, 255, 255, .10) 65%);
+  --history-rename-invalid-edge: #b3261e;
+  --history-actions-popup-shadow: 0 10px 26px rgba(13, 21, 28, .18);
   /* #7811 token-family --admin-models sha256=cd95f1204d7182cfee4620a9bc440d343caf90eb73f1b8aadedf8586114eb642 */
   --admin-models--focus: 3px solid #77a7ff;
   --admin-models-side-bg: #fff;
@@ -1359,12 +1416,79 @@
   --shared-six-panel-frame-narrow-edge: rgba(255, 255, 255, .58);
   /* #7811 token-family --glass-portrait sha256=cde5dcf0ef2e53ce5626830e8a25e28035899b8a364b792e674018138f447990 */
   --glass-portrait-answer-action-ink: #53606c;
+  /* #7811 mode-presentation.css(261129): pill·패널 그림자·상태 배지·사용자 키
+     입력칸·저장·위험 글자. 값은 치환 전 사용처 리터럴 그대로이고 :root에만
+     둔다 — 다른 부품(--control-wash-* 등)과 같은 값이라도 빌려 쓰지 않고
+     이 시트의 전용 토큰으로만 읽는다. :root만 둔다. */
+  /* #7811 token-family --mode-presentation sha256=e70a641036031883e8e5c0e757f1417b329b07a8dbd6a2a22515914ff6c6bf8d */
+  --mode-presentation-pill-bg: rgba(255, 255, 255, .68);
+  --mode-presentation-panel-shadow: 0 20px 60px rgba(0, 0, 0, .18);
+  --mode-presentation-state-neutral-bg: rgba(127, 127, 127, .12);
+  --mode-presentation-state-available-bg: rgba(79, 134, 173, .14);
+  --mode-presentation-state-muted-bg: rgba(127, 127, 127, .08);
+  --mode-presentation-option-hover-shadow: 0 4px 12px rgba(0, 0, 0, .08);
+  --mode-presentation-credential-bg: rgba(127, 127, 127, .06);
+  --mode-presentation-field-bg: rgba(255, 255, 255, .8);
+  --mode-presentation-save-ink: #fff;
+  --mode-presentation-danger-ink: #b3261e;
+  /* #7811 interaction-polish.css(261129): composer 진행 그림자 폴백과 최신
+     메시지 점프 단추의 테두리·잉크·그림자·호버·포커스. 값은 치환 전 사용처
+     리터럴 그대로이고 :root에만 둔다. --shadow-soft는 앱 어디에도 정의되지
+     않아 폴백이 항상 선택되므로, 그 폴백 자리를 이 시트 전용 토큰으로 둔다. */
+  /* #7811 token-family --interaction-polish sha256=54050fa4f71d64168452f0d03d56f68b0970012acf459f81e1bc9e02c026282d */
+  --interaction-polish-soft-shadow: 0 8px 30px rgba(0,0,0,.08);
+  --interaction-polish-jump-edge: rgba(45, 69, 87, .18);
+  --interaction-polish-jump-ink: #25333e;
+  --interaction-polish-jump-shadow: 0 8px 22px rgba(28, 38, 49, .16), inset 0 1px 0 rgba(255, 255, 255, .82);
+  --interaction-polish-jump-hover-bg: rgba(255, 255, 255, .92);
+  --interaction-polish-jump-focus-edge: rgba(79, 134, 173, .55);
+  /* #7811 sidebar-section-polish.css(261129): 프로젝트·히스토리 행과 섹션
+     토글의 흰 베일 스케일. 값은 치환 전 사용처 리터럴 그대로이고 :root에만
+     둔다. */
+  /* #7811 token-family --sidebar-section-polish sha256=ff22687a507305b7f1c0559baf5ef499ba01e42d10e314960cee2c181846bb8b */
+  --sidebar-section-polish-row-bg: rgba(255, 255, 255, .10);
+  --sidebar-section-polish-row-hover-bg: rgba(255, 255, 255, .16);
+  --sidebar-section-polish-row-current-bg: rgba(255, 255, 255, .20);
+  --sidebar-section-polish-toggle-hover-bg: rgba(255,255,255,.12);
+
+  /* #7811 token-family --claw-device-manager sha256=a46bd131bd8d8e80db146354d82fd1ab7157c111dc92644663fad44f4c8cedc3 */
+  --claw-device-manager-selected-edge: #19756b;
+  /* #7811 token-family --claw-connection-guide sha256=8d7dba4d41c20ecc8934dea68b5603b7a680281a916796d14fc3117ad849182a */
+  --claw-connection-guide-surface: var(--card-bg, #101827);
+  --claw-connection-guide-shadow: 0 24px 72px rgba(0,0,0,.34);
+  --claw-connection-guide-backdrop: rgba(3,8,18,.64);
+  --claw-connection-guide-continue-ink: #fff;
+
+  /* #7811 token-family --claw-focus-layout sha256=47be758a6ebf95915c2efed227911c5cb36c92263b954051d23fec2bd652def2 */
+  --claw-focus-layout-toggle-shadow: rgba(0,0,0,.15);
+  --claw-focus-layout-pc-online-ink: #168044;
+  --claw-focus-layout-connected-ink: #147d42;
+  --claw-focus-layout-connected-surface: rgba(26, 163, 81, .19);
+  --claw-focus-layout-pc-connected-glow: rgba(26, 163, 81, .34);
+  --claw-focus-layout-starter-icon-surface: rgba(34, 46, 57, .10);
+  --claw-focus-layout-starter-icon-edge: rgba(255, 255, 255, .42);
+  --claw-focus-layout-starter-icon-ink: #2d4557;
+  /* #7811 token-family --claw-local-handoff sha256=081050202575d0821994149836bc5f936f4609360701fb5a6e0521a6ef5b775e */
+  --claw-local-handoff-connected-ink: #0f766e;
+  --claw-local-handoff-pairing-ink: #1d4ed8;
+  --claw-local-handoff-attention-ink: #b45309;
+  --claw-local-handoff-cta-ink: #fff;
+
+  /* #7811 token-family --sidebar-history-scroll sha256=ebd8bfdd614905ebfc0c99471948648962417874e751cd5b6da0fadbb753d6a1 */
+  --sidebar-history-scroll-scrollbar: rgba(237,243,248,.35) transparent;
+  --sidebar-history-scroll-row-hover-bg: rgba(255,255,255,.065);
+  --sidebar-history-scroll-row-active-bg: rgba(255,255,255,.12);
+  --sidebar-history-scroll-section-edge: 1px solid rgba(230, 240, 250, .20);
 }
 
 /* ---- 테마별 값 ---- */
 /* light는 기본값과 같아 :root가 대신하지만, 테마 시트와 같은 모양으로
    명시 블록을 둔다(테마별 값은 이 파일 안에서만 정의된다). */
 html[data-theme="light"] {
+  --shared-tooltip-border: rgba(26, 34, 48, .10);
+  --shared-tooltip-bg: rgba(255, 255, 255, .94);
+  --shared-tooltip-text: var(--text-deep-ink);
+  --shared-tooltip-shadow: 0 6px 18px rgba(26, 34, 48, .12), inset 0 1px 0 rgba(255, 255, 255, .8);
   /* #7811 C3: 입력창. padiem-themes.css의 light 덮어쓰기가 갖던 값을, 바탕 규칙
      (padiem-surfaces.css · padiem-rich.css)이 읽는 토큰의 테마 값으로 옮겼다. */
   --surfaces-composer-text: var(--input-text);
@@ -1440,6 +1564,12 @@ html[data-theme="light"] {
   --sidebar-solid: #f1f1f5;
   --sidebar-menu-text: #19191d;
   --text: #19191d;
+  /* #9183: five-theme readable answer-source ink; values are intentional design changes. */
+  --rich-source-number: #252a35;
+  --rich-source-strong: #19191d;
+  --rich-source-small: #394150;
+  --search-sources-number-ink: #253449;
+  --search-sources-copy-ink: #394150;
   --muted: #6f7079;
   --hero-sub-color: var(--muted);
   --code-header-text: rgba(255, 255, 255, .8);
@@ -1534,6 +1664,12 @@ html[data-theme="dark"] {
   --sidebar-solid: #0e141b;
   --sidebar-menu-text: #e5f0f9;
   --text: #edf4fa;
+  /* #9183: five-theme readable answer-source ink; values are intentional design changes. */
+  --rich-source-number: #e5f2ff;
+  --rich-source-strong: #edf4fa;
+  --rich-source-small: #d0dce8;
+  --search-sources-number-ink: #e5f2ff;
+  --search-sources-copy-ink: #d0dce8;
   --muted: #b4c2d0;
   --hero-sub-color: rgba(255, 255, 255, .56);
   --code-header-text: rgba(255, 255, 255, .46);
@@ -1570,6 +1706,8 @@ html[data-theme="dark"] {
 }
 
 html[data-theme="cinematic"] {
+  --shared-tooltip-border: rgba(255, 255, 255, .28);
+  --shared-tooltip-bg: rgba(18, 22, 28, .92);
   /* #7811 C3: 입력창 뒤 바닥 페이드(.composer-wrap). padiem-themes.css의
      cinematic 덮어쓰기가 갖던 값을, 바탕 규칙(padiem-surfaces.css)이 읽는
      토큰의 테마 값으로 옮겼다. 값은 덮어쓰기 규칙의 리터럴 그대로다. */
@@ -1608,6 +1746,12 @@ html[data-theme="cinematic"] {
   --sidebar-solid: #0a0e16;
   --sidebar-menu-text: rgba(242, 246, 251, .72);
   --text: #f7f8fa;
+  /* #9183: five-theme readable answer-source ink; values are intentional design changes. */
+  --rich-source-number: #e6effa;
+  --rich-source-strong: #f7f8fa;
+  --rich-source-small: #ced8e4;
+  --search-sources-number-ink: #e6effa;
+  --search-sources-copy-ink: #ced8e4;
   --muted: rgba(255,255,255,.68);
   --hero-sub-color: rgba(255, 255, 255, .56);
   --code-header-text: rgba(255, 255, 255, .46);
@@ -1654,6 +1798,10 @@ html[data-theme="cinematic"] {
 }
 
 html[data-theme="padiem-home"] {
+  --shared-tooltip-border: rgba(26, 34, 48, .10);
+  --shared-tooltip-bg: rgba(255, 255, 255, .94);
+  --shared-tooltip-text: var(--text-deep-ink);
+  --shared-tooltip-shadow: 0 6px 18px rgba(26, 34, 48, .12), inset 0 1px 0 rgba(255, 255, 255, .8);
   --themes-answer-ink: #1e2a3a;
   --themes-card-surface: rgba(255,255,255,.62);
   --themes-message-stripe: linear-gradient(to bottom, rgba(26,34,48,.12), rgba(26,34,48,.04), transparent);
@@ -1730,6 +1878,12 @@ html[data-theme="padiem-home"] {
   --sidebar-solid: #f2f4f7;
   --sidebar-menu-text: #1a2230;
   --text: #1a2230;
+  /* #9183: five-theme readable answer-source ink; values are intentional design changes. */
+  --rich-source-number: #25344b;
+  --rich-source-strong: #1a2230;
+  --rich-source-small: #3d4d61;
+  --search-sources-number-ink: #25344b;
+  --search-sources-copy-ink: #3d4d61;
   --muted: #5a6578;
   --hero-sub-color: #4c5a6b;
   /* 독립 화면 공통 머리 대비 수리(261124): 이 테마의 기존 잉크를 재사용한다. */
@@ -1811,6 +1965,11 @@ html[data-theme="padiem-glass"] {
   --project-file-remove-hover-text: var(--danger);
   --project-file-row-edge: var(--line);
   --connector-card-hairline: color-mix(in srgb, var(--text-deep-ink) 50%, transparent);
+  /* #8873: the status pill's own 1px ring. Its row lands inside the text
+     box, so it must stay clear of the 4.5:1 body-text floor while still
+     outlining the fill: 40% composited keeps 5.4:1 against the status ink
+     and 2.3:1 against the pill fill at both measured widths. */
+  --connector-status-ring: color-mix(in srgb, var(--text-deep-ink) 40%, transparent);
   /* #6100: 38% 백색 --line은 카드 헤어라인으로 남는다(연결 화면이 이 값을
      쓴다). 입력칸은 이 테마가 실제로 합성되는 채움에 대해 3:1 이상인
      자체 테두리 토큰을 쓴다. */
@@ -1865,6 +2024,12 @@ html[data-theme="padiem-glass"] {
   --glass-cell-border-active: rgba(255, 255, 255, .32);
   --glass-cell-inset: inset 0 1px 0 rgba(255, 255, 255, .08);
   --text: #17202a;
+  /* #9183: five-theme readable answer-source ink; values are intentional design changes. */
+  --rich-source-number: #26384a;
+  --rich-source-strong: #17202a;
+  --rich-source-small: #334455;
+  --search-sources-number-ink: #26384a;
+  --search-sources-copy-ink: #334455;
   --muted: #53606c;
   --hero-sub-color: #56616b;
   --code-header-text: rgba(255, 255, 255, .8);

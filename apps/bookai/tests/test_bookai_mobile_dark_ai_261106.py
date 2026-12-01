@@ -215,7 +215,7 @@ def test_today_account_entry_and_auth_sheet_meet_touch_target(page, base_url):
     assert box and box["height"] >= 44 - 0.01, (cloud, box)
     page.locator(cloud).click()
     page.locator("#authGateSheet").wait_for(state="visible")
-    for selector in ["#authGatePrimary", "#authGateSecondary"]:
+    for selector in ["#authGatePrimary", "#authGateClose"]:
         page.locator(selector).wait_for(state="visible")
         box = _box(page, selector)
         assert box and box["height"] >= 44 - 0.01, (selector, box)

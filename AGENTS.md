@@ -199,6 +199,21 @@ focused load-bearing regression
 
 Do not turn every available/automatically-triggered test into a required gate. Do not wait for unrelated observational CI. Do not commission independent validation merely because an issue is P0/P1. Whole-product/repository testing requires an actual whole-surface blast radius or explicit gate.
 
+## 상한 값의 단일 권위와 관리자 기본값
+
+- 검증된 관리자에게는 우리 쪽 상한을 두지 않는다. 회원은 현재 값을 그대로 유지한다.
+- 상한 값은 `packages/padiem-ai-core/padiem_ai_core/pc_tool_limits.py`(PC 도구)와 `packages/padiem-ai-core/padiem_ai_core/tier_limits.py`(그 밖)에서만 정한다. 등급표를 거치지 않은 새 숫자 상한은 `.github/scripts/tier_limit_guard.py`가 CI에서 차단한다.
+- 남겨야 하는 상한은 해당 줄에 `# tier-limit-keep: N 이유`를 붙인다. N은 1 보안, 2 중복 방지, 3 받는 쪽 한계, 4 물리 보호, 5 회원 등급 값, 6 익명 남용 방지다.
+- 받는 쪽 한계는 상한으로 고정하지 않고 나눠 보내기·이어 받기로 해결한다.
+
+## PR·시험·마이그레이션 변경 규칙
+
+- PR은 main 기준으로 열고, 열기 전에 `gh pr view <번호> --json baseRefName`으로 base가 main인지 확인한다.
+- 새 시험에는 끝나는 조건(제한 시간)을 둔다.
+- 파일 크기 상한을 올릴 때는 해당 줄에 `파일 / 예전→새 상한 / PR / 나중에 리팩터링 대상` 주석을 남긴다.
+- 새 DB migration을 넣으면 백업 시험의 migration 개수·마지막 번호, 계정 삭제 대상 표, 구조 래칫을 함께 맞춘다.
+- PR마다 push는 한 번만 한다. CI 수리 push만 추가할 수 있으며 강제 push는 금지한다.
+
 ## Non-negotiable rules
 
 - Re-read current remote state immediately before mutation, review, and merge.

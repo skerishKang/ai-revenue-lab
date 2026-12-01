@@ -110,7 +110,7 @@ def test_public_method_names_are_unchanged() -> None:
 
 def test_mro_and_no_duplicate_definitions() -> None:
     assert [c.__name__ for c in D1HistoryStore.__mro__] == [
-        "D1HistoryStore", "RunStore", "RunEventStore", "MeshDispatchStore",
+        "D1HistoryStore", "RunStore", "RunEventStore", "JobMetaStore", "MeshDispatchStore",
         "ConversationStore", "AccountStore", "ApprovalHandoffStore", "StoreCore", "object",
     ]
     seen: dict[str, str] = {}

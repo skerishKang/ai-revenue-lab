@@ -63,7 +63,10 @@ class ApprovalHandoffStore(StoreCore):
         # never be consumed: the decision boundary fails closed instead.
         if p01_run_id is not None:
             p01_run_id = _safe_identifier("p01_run_id", p01_run_id)
-        encoded, fingerprint = _handoff_trusted_request_json(trusted_request)
+        limits = await self._history_tier_limits(user_id)
+        encoded, fingerprint = _handoff_trusted_request_json(
+            trusted_request, limits.claw_handoff_trusted_request_chars,
+        )
         existing = await self._first(
             "SELECT id, continuation_ref, pause_id, pause_expires_at, trusted_request_fingerprint, "
             "workspace_id, conversation_id, p01_run_id, consumed_at "
@@ -159,7 +162,10 @@ class ApprovalHandoffStore(StoreCore):
         if not isinstance(trusted, dict):
             return None
         try:
-            _encoded, recomputed_fingerprint = _handoff_trusted_request_json(trusted)
+            limits = await self._history_tier_limits(user_id)
+            _encoded, recomputed_fingerprint = _handoff_trusted_request_json(
+                trusted, limits.claw_handoff_trusted_request_chars,
+            )
         except HistoryError:
             return None
         stored_fingerprint = str(row.get("trusted_request_fingerprint") or "")
