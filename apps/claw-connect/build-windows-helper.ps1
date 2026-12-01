@@ -90,7 +90,7 @@ $ExeRoot = if ($System) { Join-Path $DistDir $Image } else { $DistDir }
 $Exe = Join-Path $ExeRoot ($Image + ".exe")
 if (-not (Test-Path -LiteralPath $Exe -PathType Leaf)) { throw "PyInstaller did not produce $Exe" }
 $File = Get-Item -LiteralPath $Exe
-$Hash = (Get-FileHash -LiteralPath $Exe -Algorithm SHA256).Hash
+$Hash = (Get-FileHash -LiteralPath $Exe -Algorithm SHA256).Hash.ToLowerInvariant()
 $Signed = $null -ne (Get-AuthenticodeSignature -FilePath $Exe).SignerCertificate
 $BuildSeconds = [math]::Round(((Get-Date) - $BuildStarted).TotalSeconds, 1)
 $PyInstallerSeconds = [math]::Round(((Get-Date) - $PyInstallerStarted).TotalSeconds, 1)
