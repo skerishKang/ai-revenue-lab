@@ -110,6 +110,8 @@ $ErrorActionPreference = 'Stop'
 . $Source -LibraryOnly
 function Assert($condition,$message) { if (-not $condition) { throw $message } }
 $script:Root = $TestRoot
+# The template's default log path is the real locked updater root; a test log stays under the test root.
+$script:LogPath = Join-Path $TestRoot 'updater.log'
 $script:Exe = Join-Path $TestRoot 'helper.exe'
 $script:Status = Join-Path $TestRoot 'status.json'
 $script:Candidate = Join-Path $TestRoot 'candidate.exe'

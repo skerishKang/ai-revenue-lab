@@ -9,6 +9,10 @@ owner is retried after a bounded wait. Logs carry no owner or device value.
 
 Operator-registered PCs (the deployment ownership map) are not targets of this hook: with no active,
 unpaused link the beat is counted as no_link and nothing is ensured.
+
+The queue process runs the presence beat with no identity authority (and no identity
+secret). There, a due owner is left as a mark (connector_context_marks) and the Chat host
+takes the marks with drain_context_marks, then ensures them under the same windows.
 """
 from __future__ import annotations
 
@@ -30,9 +34,14 @@ RETRY_TTL_SECONDS = 600.0  # tier-limit-keep: 2 a refused or in-flight owner wai
 #: so asking again within the hour would only repeat the same refusal.
 DISABLED_TTL_SECONDS = 21600.0  # tier-limit-keep: 2 a closed switch refuses every call until someone turns it on
 _DISABLED_CODE = "connector_context_ensure_rpc_disabled"
+_NOTED_ATTR = "pairing_connector_unavailable_noted"
 _CODE_TOKEN = re.compile(r"[a-z0-9_]{1,64}")
 CALL_TIMEOUT_SECONDS = 10.0  # tier-limit-keep: 3 bounded wait so the presence path never stalls on the authority
 _MAX_TRACKED_OWNERS = 10_000  # tier-limit-keep: 2 caps the in-memory owner table
+#: How often the Chat host takes the owners the queue marked.
+CONTEXT_MARK_DRAIN_SECONDS = 10.0  # tier-limit-keep: 3 the Chat host asks the queue for marks this often
+CONTEXT_MARK_TAKE_LIMIT = 50  # tier-limit-keep: 2 owners taken from the queue per drain
+_MARKS_ATTR = "connector_context_marks"
 _TABLE_ATTR = "pairing_connector_context_ttl"
 _BACKGROUND: set[asyncio.Future] = set()
 
@@ -49,6 +58,22 @@ def _authority_ensure(app: Any) -> Callable[..., Any] | None:
     authority = getattr(app.state, "control_plane_identity_authority", None)
     ensure = getattr(authority, "ensure_connector_context_for_product_user", None)
     return ensure if callable(ensure) else None
+
+
+def _note_unavailable(app: Any) -> None:
+    """Count every unavailable exit; name the reason once per app, never per beat."""
+    count_outcome(app, "unavailable")
+    try:
+        if getattr(app.state, _NOTED_ATTR, False):
+            return
+        setattr(app.state, _NOTED_ATTR, True)
+    except Exception:
+        return
+    # A fixed token only: no owner, device or authority value is ever logged.
+    reason = ("authority_missing"
+              if getattr(app.state, "control_plane_identity_authority", None) is None
+              else "method_missing")
+    _LOG.warning("pairing_connector_context=unavailable reason=%s", reason)
 
 
 def _claim(app: Any, owner: str, now: float) -> bool:
@@ -94,7 +119,7 @@ async def ensure_pairing_owner_context(app: Any, owner_user_id: Any, *, clock: C
         return "skipped"
     ensure = _authority_ensure(app)
     if ensure is None:
-        count_outcome(app, "unavailable")
+        _note_unavailable(app)
         return "unavailable"
     if not _claim(app, owner_user_id, clock()):
         count_outcome(app, "throttled")
@@ -108,7 +133,10 @@ def schedule_pairing_owner_context(app: Any, owner_user_id: Any, *, clock: Calla
         return False
     ensure = _authority_ensure(app)
     if ensure is None:
-        count_outcome(app, "unavailable")
+        sink = getattr(app.state, _MARKS_ATTR, None)
+        if sink is not None:
+            return _mark_for_chat(app, sink, owner_user_id, clock)
+        _note_unavailable(app)
         return False
     if not _claim(app, owner_user_id, clock()):
         count_outcome(app, "throttled")
@@ -133,3 +161,42 @@ def schedule_pairing_owner_context(app: Any, owner_user_id: Any, *, clock: Calla
         return False
     count_outcome(app, "scheduled")
     return True
+
+
+def _mark_for_chat(app: Any, sink: Any, owner: Any, clock: Callable[[], float]) -> bool:
+    """The queue holds no authority: leave the owner as a mark for the Chat host."""
+    try:
+        marked = bool(sink.mark(owner, now=clock()))
+    except Exception:
+        marked = False
+    count_outcome(app, "marked" if marked else "throttled")
+    return marked
+
+
+async def drain_context_marks(app: Any, queue_client: Any) -> int:
+    """Take the owners the queue marked, and ensure each one here under this host's rules.
+
+    Returns how many owners were taken. A queue that does not answer means no marks
+    this round, and nothing is counted.
+    """
+    try:
+        owners = await queue_client.call(
+            "take_connector_context_owners", limit=CONTEXT_MARK_TAKE_LIMIT)
+    except Exception:
+        return 0
+    if not isinstance(owners, list):
+        return 0
+    taken = 0
+    for owner in owners:
+        if isinstance(owner, str) and owner:
+            taken += 1
+            schedule_pairing_owner_context(app, owner)
+    return taken
+
+
+async def run_context_mark_drain(app: Any, queue_client: Any, *,
+                                 interval: float = CONTEXT_MARK_DRAIN_SECONDS) -> None:
+    """Background loop on the Chat host; cancelled at shutdown."""
+    while True:
+        await asyncio.sleep(interval)
+        await drain_context_marks(app, queue_client)
