@@ -103,7 +103,7 @@ def _refusal(exc: DocumentNormalizationError) -> JSONResponse:
         # "no readable values" wording — no new copy is introduced here.
         message = guidance_for_reason_code("xlsx_empty", XLSX_MEDIA_TYPE)
     if message is None:
-        message = "XLSX 파일을 안전하게 읽지 못했습니다."
+        message = "엑셀 파일을 안전하게 읽지 못했습니다."
     status = 413 if exc.code == "document_size_limit" else 422
     return _error(exc.code, message, status)
 
@@ -134,7 +134,7 @@ async def util_excel_review(request: Request) -> JSONResponse:
         or not encoded_name
         or len(encoded_name) > 512
     ):
-        return _error("invalid_document", "XLSX 파일만 업로드할 수 있습니다.", 422)
+        return _error("invalid_document", "엑셀 파일(.xlsx)만 올릴 수 있습니다.", 422)
     try:
         upload_name = unquote(encoded_name, encoding="utf-8", errors="strict")
     except (UnicodeDecodeError, ValueError):
@@ -155,7 +155,7 @@ async def util_excel_review(request: Request) -> JSONResponse:
     except RequestBodyTooLarge:
         return _error("document_too_large", "파일이 너무 큽니다.", 413)
     if not payload:
-        return _error("invalid_document", "XLSX 파일만 업로드할 수 있습니다.", 422)
+        return _error("invalid_document", "엑셀 파일(.xlsx)만 올릴 수 있습니다.", 422)
     if size_limit is not None and len(payload) > size_limit:
         return _error(
             "document_size_limit",

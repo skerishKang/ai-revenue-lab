@@ -21,10 +21,10 @@ from _support.util_sidebar_submenu_5608_source import (
 SUBMENU = [
     ("speech", "축사·인사말"),
     ("sns", "SNS 홍보"),
-    ("meeting", "회의정리·활동집"),
+    ("meeting", "회의 정리·활동집"),
     ("pdfmd", "PDF → Markdown"),
     ("quote", "견적서 초안"),
-    ("excel", "Excel 열기/검토"),
+    ("excel", "엑셀 파일 열기·검토"),
 ]
 
 

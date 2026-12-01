@@ -29,10 +29,10 @@ UTIL_APP_CSS = util_app_css()
 TOOLS = (
     ("speech", "축사·인사말", "행사 축사·인사말 초안 만들기·저장"),
     ("sns", "SNS 홍보", "블로그·페이스북·인스타그램 초안"),
-    ("meeting", "회의정리·활동집", "회의 요약·책/활동집 누적 만들기"),
+    ("meeting", "회의 정리·활동집", "회의 요약·책/활동집 누적 만들기"),
     ("pdfmd", "PDF → Markdown", "PDF·ZIP을 Markdown으로 바꾸고, 비교하고, 내려받아요"),
-    ("quote", "견적서 초안", "요청을 붙이면 견적서·발주서·답장 초안"),
-    ("excel", "Excel 열기/검토", "XLSX 원본을 이 화면에서 열어 검토·작업"),
+    ("quote", "견적서 초안", "받은 요청을 붙여 넣으면 견적서·발주서·답장 초안을 만들어요."),
+    ("excel", "엑셀 파일 열기·검토", "엑셀 파일을 열어 내용을 검토하고 작업할 수 있어요."),
 )
 
 
@@ -65,7 +65,7 @@ def test_card_copy_does_not_claim_a_claw_flow_for_quote_or_excel() -> None:
     assert "Claw" not in quote
     assert "Claw" not in excel
     assert "견적서·발주서·답장 초안" in quote
-    assert "이 화면에서 열어" in excel
+    assert "엑셀 파일을 열어 내용을 검토하고 작업할 수 있어요." in excel
 
 
 # ── CSS contract ───────────────────────────────────────────────────────────

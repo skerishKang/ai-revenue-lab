@@ -674,7 +674,7 @@ async function main() {
     && popover.allText().includes("집 PC") && popover.allText().includes("연결됨")
     && popover.allText().includes("회사 노트북") && popover.allText().includes("멈춤")
     && popover.allText().includes("사무실 PC")
-    && popover.allText().includes("오프라인")
+    && popover.allText().includes("현재 연결 끊김")
     && popover.allText().includes("마지막 접속"),
     popover ? popover.allText() : "no popover");
   const driveEntry = popover.querySelector(".pc-connect-popover-drives");

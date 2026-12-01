@@ -365,7 +365,7 @@ def test_non_xlsx_media_header_refuses() -> None:
         try:
             response = await _review(client, payload, media="application/pdf")
             assert response.status_code == 422, response.text
-            assert response.json()["error"]["message"] == "XLSX 파일만 업로드할 수 있습니다."
+            assert response.json()["error"]["message"] == "엑셀 파일(.xlsx)만 올릴 수 있습니다."
         finally:
             await client.aclose()
 

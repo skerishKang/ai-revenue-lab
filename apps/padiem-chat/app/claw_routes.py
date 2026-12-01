@@ -505,7 +505,7 @@ async def claw_manual_intake_preview(request: Request) -> JSONResponse:
         raw_sender = str(data["sender_hint"]).strip()
         cap = await _manual_sender_cap(request)
         if cap is not None and len(raw_sender) > cap:
-            return _error(400, "sender_hint_too_long", f"발신자 힌트는 {MAX_SENDER_CHARS}자 이하로 입력해 주세요.")
+            return _error(400, "sender_hint_too_long", f"보낸 사람 또는 거래처는 {MAX_SENDER_CHARS}자 이하로 입력해 주세요.")
         sender_hint = raw_sender or None
 
     req_id = f"prev_{uuid.uuid4().hex[:12]}"
@@ -946,7 +946,7 @@ async def _claw_manual_intake_validate(request: Request) -> tuple[JSONResponse |
         raw_sender = str(data["sender_hint"]).strip()
         cap = await _manual_sender_cap(request)
         if cap is not None and len(raw_sender) > cap:
-            return _error(400, "sender_hint_too_long", f"발신자 힌트는 {MAX_SENDER_CHARS}자 이하로 입력해 주세요."), None
+            return _error(400, "sender_hint_too_long", f"보낸 사람 또는 거래처는 {MAX_SENDER_CHARS}자 이하로 입력해 주세요."), None
         sender_hint = raw_sender or None
 
     raw_tier = data.get("tier", "free")

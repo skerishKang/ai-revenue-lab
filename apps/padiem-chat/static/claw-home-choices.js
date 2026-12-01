@@ -395,7 +395,7 @@
   // connection of its own and the two surfaces cannot disagree.
   const COMPUTER_STATE_COPY = {
     connected: ["연결된 PC가 있습니다.", "A PC is connected."],
-    offline: ["PC가 연결되어 있지만 현재 오프라인입니다.", "The paired PC is offline."],
+    offline: ["등록된 컴퓨터가 현재 연결 끊김 상태입니다.", "The paired PC is offline."],
     connecting: ["컴퓨터 연결 상태를 확인하는 중입니다.", "Checking the computer connection status."],
     disconnected: ["연결된 PC가 없습니다.", "No PC is connected."],
     unavailable: ["컴퓨터 연결 상태를 확인하지 못했습니다. 다시 시도해 주세요.", "The computer connection status could not be confirmed. Please retry."],
