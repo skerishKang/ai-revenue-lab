@@ -200,7 +200,8 @@ test("reopening the conversation keeps showing PC work in progress with elapsed 
   const harness = appHarness({ runs: [runRow()] });
   await harness.resume();
   assert.equal(harness.reads.length, 1);
-  assert.equal(harness.reads[0].url, "/api/claw/runs");
+  assert.equal(harness.reads[0].url,
+    "/api/claw/runs?conversation_id=" + CONVERSATION_ID + "&unfinished=1");
   assert.ok(!harness.reads[0].url.includes("limit="), "the server owns the page size");
   assert.ok(!("method" in harness.reads[0]), "nothing is submitted from the read");
   assert.equal(harness.notes.length, 1);
