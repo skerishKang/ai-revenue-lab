@@ -31,6 +31,7 @@ $script:DriftWindowHours = 24  # tier-limit-keep: 4 어긋남 복구 반복 감�
 $script:DriftLimit = 3  # tier-limit-keep: 4 같은 창 안에서 복구를 허용하는 최대 횟수
 $script:ForceActive = $false
 $script:Repair = $null
+$script:LogFailed = $false
 $script:Offered = $null
 $script:RootSddl = 'O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)'  # tier-limit-keep: 4 읽기·실행·동기화 비트(Users 읽기 전용)
 $script:FileSddl = 'O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x1200a9;;;BU)'  # tier-limit-keep: 4 같은 읽기 전용 비트(파일)
@@ -76,11 +77,42 @@ function New-PrivateRoot {
     } else {
         # An existing folder gets the same read-only access for Users, so what the updater leaves there can be read.
         Set-UpdateAcl $script:Root $script:RootSddl
+        if (-not (Test-RootInherits)) { throw 'root_acl_unverified' }
+        Repair-RootChildren
     }
     Assert-Locked $script:Root -Private
 }
+function Test-RootInherits {
+    # SYSTEM and Administrators must hold full control on the folder AND pass it down to what is created or already inside.
+    $acl = Get-Acl -LiteralPath $script:Root
+    foreach ($sid in $script:Trusted) {
+        $found = $false
+        foreach ($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])) {
+            if ($rule.IdentityReference.Value -eq $sid -and $rule.AccessControlType -eq 'Allow' -and
+                ([int64]$rule.FileSystemRights -band 0x1f01ff) -eq 0x1f01ff -and
+                ([int]$rule.InheritanceFlags -band 3) -eq 3) { $found = $true }
+        }
+        if (-not $found) { return $false }
+    }
+    return $true
+}
+function Repair-RootChildren {
+    # A file that does not inherit from the folder and does not give SYSTEM and Administrators full control (an empty
+    # list left by an earlier registration) gets the private file descriptor. Files that inherit are fixed by the folder.
+    foreach ($item in @(Get-ChildItem -LiteralPath $script:Root -Force -File)) {
+        try {
+            $acl = Get-Acl -LiteralPath $item.FullName
+            if (-not $acl.AreAccessRulesProtected) { continue }
+            $full = @($acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier]) | Where-Object {
+                $_.AccessControlType -eq 'Allow' -and ([int64]$_.FileSystemRights -band 0x1f01ff) -eq 0x1f01ff -and $script:Trusted -contains $_.IdentityReference.Value })
+            if ($full.Count -lt 2) { Set-UpdateAcl $item.FullName $script:FileSddl }
+        } catch { Write-UpdateLog 'acl' 'child_acl_repair_failed' ([string]$_.Exception.GetType().Name) }
+    }
+}
 function Set-UpdateAcl($path,$sddl) {
-    $security = New-Object Security.AccessControl.FileSecurity
+    # A folder takes a DirectorySecurity: a FileSecurity drops the inherit flags of its entries, and every file below
+    # the folder then inherits an empty list (#9309: SYSTEM could no longer open the updater's own files).
+    $security = if (Test-Path -LiteralPath $path -PathType Container) { New-Object Security.AccessControl.DirectorySecurity } else { New-Object Security.AccessControl.FileSecurity }
     $security.SetSecurityDescriptorSddlForm($sddl,[Security.AccessControl.AccessControlSections]'Owner,Group,Access')
     Set-Acl -LiteralPath $path -AclObject $security
 }
@@ -229,11 +261,21 @@ function Write-UpdateLog($step,$code,$exception,$hresult,$facts) {
                 if ($key -cmatch '^[a-z_]{1,20}$' -and $value -cmatch '^[0-9a-z_]{1,64}$') { $line += ' ' + $key + '=' + $value }
             }
         }
-        if (-not (Test-LogTarget $script:LogPath)) { return }
+        if (-not (Test-LogTarget $script:LogPath)) { $script:LogFailed = $true; return }
         if ((Test-Path -LiteralPath $script:LogPath) -and (Get-Item -LiteralPath $script:LogPath).Length -gt $script:LogMaxBytes) {
-            if (-not (Invoke-LogRotate)) { return }
+            if (-not (Invoke-LogRotate)) { $script:LogFailed = $true; return }
         }
         Add-Content -LiteralPath $script:LogPath -Value $line
+    } catch { $script:LogFailed = $true }
+}
+function Set-RunNote($code) {
+    # A run that could not leave its log still leaves one fixed word in the install record, so the cause is not silent.
+    try {
+        if (-not (Test-Path -LiteralPath $script:Status)) { return }
+        $word = if ([string]$code -cmatch '^[a-z_]{1,60}$') { [string]$code } else { 'unexpected' }
+        $record = Get-Content -LiteralPath $script:Status -Raw | ConvertFrom-Json
+        $record | Add-Member -NotePropertyName update_run_note -NotePropertyValue $word -Force
+        Write-AtomicJson $script:Status $record
     } catch { }
 }
 function Get-UpdateFailureCode($failure) {
@@ -241,6 +283,30 @@ function Get-UpdateFailureCode($failure) {
     $message = [string]$failure.Exception.Message
     if ($message -cmatch '^[a-z_]{1,60}$') { return $message }
     return 'unexpected'
+}
+function Get-SelfPath { $PSCommandPath }
+function Update-SelfScript {
+    # #9309: when the server names a pinned updater script, replace this installed copy by it. The file is checked
+    # against the pinned SHA-256 before anything is replaced; any refusal leaves this script as it is and the run goes on.
+    $m = Get-Manifest $null
+    if (-not $m.PSObject.Properties['updater_sha256'] -and -not $m.PSObject.Properties['updater_url']) { return }
+    $sha = [string]$m.updater_sha256
+    $url = [string]$m.updater_url
+    if ($sha -cnotmatch '^[0-9a-f]{64}$' -or $url -cne ('https://downloads.padiem.net/pc-helper-updater/' + $sha + '/update.ps1')) { throw 'invalid_updater_pin' }
+    $self = Get-SelfPath
+    # Only the installed copy replaces itself; a copy run from anywhere else (a person's -Force run) never does.
+    if (-not $self -or [IO.Path]::GetFullPath($self) -ine [IO.Path]::GetFullPath($script:ScriptFile)) { return }
+    Assert-Locked $script:ScriptFile
+    $current = Get-UpdateDigest $script:ScriptFile
+    if ($current -eq $sha) { return }
+    $new = Join-Path $script:Root 'update.refresh'
+    if (Test-Path -LiteralPath $new) { Remove-Item -LiteralPath $new -Force }
+    try {
+        Receive-UpdateFile $url 'downloads.padiem.net' $new 524288  # tier-limit-keep: 4 업데이터 스크립트 내려받기 크기 상한
+        if ((Get-UpdateDigest $new) -ne $sha) { throw 'updater_sha_mismatch' }
+        Replace-WithoutBackup $new $script:ScriptFile
+        Write-UpdateLog 'self' 'updater_refreshed' 'none' $null @{old=$current;new=$sha}
+    } finally { if (Test-Path -LiteralPath $new) { Remove-Item -LiteralPath $new -Force } }
 }
 function Invoke-UpdateRun {
     # -Force is a local administrator key: only SYSTEM or Administrators may use it, and it is refused before anything is read or written.
@@ -250,16 +316,23 @@ function Invoke-UpdateRun {
         if ($kind -eq 'user') { throw 'force_not_permitted' }
         $script:ForceActive = $true
     }
-    # The lock check comes first. The log lives in this root, so nothing is written to an unlocked root.
-    Assert-Locked $script:Root -Private
-    Write-UpdateLog 'run' 'started' 'none'
-    if ($Force) { Write-UpdateLog 'force' 'forced_run' 'none' $null @{forced='true';principal=$kind} }
+    # The lock check comes first. The log lives in this root, so nothing is written to an unlocked root; a refusal is
+    # still recorded as one fixed word in the install record, because the log cannot say it.
+    try { Assert-Locked $script:Root -Private } catch { Set-RunNote (Get-UpdateFailureCode $_); throw }
     try {
-        Invoke-HelperUpdate
-        Write-UpdateLog 'run' 'finished' 'none'
-    } catch {
-        Write-UpdateLog 'run' (Get-UpdateFailureCode $_) ([string]$_.Exception.GetType().Name)
-        throw
+        Write-UpdateLog 'run' 'started' 'none'
+        if ($Force) { Write-UpdateLog 'force' 'forced_run' 'none' $null @{forced='true';principal=$kind} }
+        try { Update-SelfScript } catch { Write-UpdateLog 'self' (Get-UpdateFailureCode $_) ([string]$_.Exception.GetType().Name) }
+        try {
+            Invoke-HelperUpdate
+            Write-UpdateLog 'run' 'finished' 'none'
+        } catch {
+            Write-UpdateLog 'run' (Get-UpdateFailureCode $_) ([string]$_.Exception.GetType().Name)
+            throw
+        }
+    } finally {
+        # A run whose log could not be written says so in the install record (and, when the run itself went well, by exit code 3).
+        if ($script:LogFailed) { Set-RunNote 'log_unwritable' }
     }
 }
 function Read-UpdateStatus([switch]$Recover) {
@@ -275,6 +348,7 @@ function Read-UpdateStatus([switch]$Recover) {
 function Set-Result($status,$result) {
     Write-UpdateLog 'result' $result 'none'
     $status | Add-Member -NotePropertyName update_result -NotePropertyValue $result -Force
+    $status.PSObject.Properties.Remove('update_run_note')
     if ($result -notin @('pending','drift_repaired')) {
         foreach ($name in @('drift_old_sha256','drift_new_sha256')) { $status.PSObject.Properties.Remove($name) }
     }
@@ -828,7 +902,7 @@ function Unregister-HelperUpdater {
     if ($task -and $task.State -eq 'Running') { throw 'updater_running' }
     if ($task) { Unregister-ScheduledTask -TaskPath $script:TaskFolder -TaskName $script:UpdateTask -Confirm:$false }
     if (Test-Path -LiteralPath $script:ScriptFile) { Assert-Locked $script:ScriptFile -Private; Remove-Item -LiteralPath $script:ScriptFile -Force }
-    foreach ($name in @('manifest-cache.json','manifest.json','candidate.exe','previous.exe','policy.json','updater.log','updater.log.1','drifted.exe','drift-repairs.json','official.sha256')) {
+    foreach ($name in @('manifest-cache.json','manifest.json','candidate.exe','previous.exe','policy.json','updater.log','updater.log.1','drifted.exe','drift-repairs.json','official.sha256','update.refresh')) {
         $file = Join-Path $script:Root $name
         if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file -Force }
     }
@@ -836,7 +910,7 @@ function Unregister-HelperUpdater {
 if (-not $LibraryOnly) {
     if ($Register) { Register-HelperUpdater $SourceText }
     elseif ($Unregister) { Unregister-HelperUpdater }
-    else { Invoke-UpdateRun }
+    else { Invoke-UpdateRun; if ($script:LogFailed) { exit 3 } }
 }
 '''
 
@@ -882,7 +956,7 @@ def helper_update_script() -> str:
 # its SHA-256 is exactly UPDATER_SHA256 below. A different file, an unreachable host or a bad answer changes
 # nothing on the PC. Release order is fixed: upload the file, verify the served bytes, then deploy the server
 # that carries the new UPDATER_SHA256 (python pc_helper_update.py --emit <path> prints the bytes to upload).
-UPDATER_SHA256 = "af29a5088b4f31cbb01e2a6929143eb3e77f8fa1069ac7b766421861d76b9e4b"
+UPDATER_SHA256 = "bb8085fd536e9b9da6109c3ea2a8c9f01c6ef69cd91ae16bd495a742f798c886"
 UPDATER_DOWNLOAD_BASE = "https://downloads.padiem.net/pc-helper-updater/"
 _BOOTSTRAP_LIMIT_BYTES = 262144  # tier-limit-keep: 4 start part download size protection
 _BOOTSTRAP_TIMEOUT_MS = 30000  # tier-limit-keep: 4 start part download time protection
