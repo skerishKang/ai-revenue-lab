@@ -327,6 +327,10 @@
       if (!current()) return;
       stopWatchingMore();
       drawConversationPage(data.conversations, []);
+      // The rows this page added are asked about once, like the first page was.
+      void enrichClawLabels(epoch, data.conversations
+        .filter((conversation) => conversation && historyButtons.has(conversation.id))
+        .map((conversation) => conversation.id));
       listState.cursor = typeof data.next_cursor === "string" && data.next_cursor ? data.next_cursor : null;
       listState.moreRow = drawMoreRow(deps.historyList, listState.toolGroup, listState.cursor,
         () => loadMoreConversations(epoch, sequence));
@@ -416,36 +420,59 @@
     }
   }
   // Which saved conversations are Claw threads decides which screen one opens on.
-  // The list reads it after it has drawn (never before), and a conversation opened
-  // while the list is folded and unread starts the same read (ensureClawConversationLabels).
-  function enrichClawLabels(epoch) {
+  // The list asks about the rows it has just drawn (never before drawing them), one
+  // read for the page, and a conversation opened from anywhere else asks about itself
+  // (ensureClawConversationLabels). Asking about the rows on screen, instead of looking
+  // among the newest runs, is what keeps the label when the account's newest runs are
+  // all other work.
+  function enrichClawLabels(epoch, conversationIds) {
     const current = () => epoch === deps.authViewEpoch && deps.authState.authenticated;
-    return (async () => {
+    // A connector work conversation is never a Claw thread, so it is not asked about.
+    const asked = (Array.isArray(conversationIds) ? conversationIds : [...historyButtons.keys()])
+      .filter((id) => !(historyButtons.has(id) && isToolRequestTitle(historyButtons.get(id).title)));
+    const promise = (async () => {
       const verifiedClawIds = new Set();
       try {
         const threadRunHistoryLimit = 30;
-        const { response: runsResponse, data: runsData } = await deps.readClawRuns(threadRunHistoryLimit, epoch);
-        if (!current()) return;
-        if (runsResponse.ok && runsData?.ok === true && Array.isArray(runsData.runs)) {
-          runsData.runs.forEach((run) => {
-            if (run?.channel === "web"
-                && (run?.action === "general" || String(run?.title || "").startsWith("Claw:"))
-                && run?.status === "completed"
-                && /^chat_[a-f0-9]{32}$/.test(run?.session?.conversation_id || "")) {
-              verifiedClawIds.add(run.session.conversation_id);
-            }
-          });
+        for (let start = 0; start < asked.length; start += HISTORY_PAGE_SIZE) {
+          const { response: runsResponse, data: runsData } = await deps.readClawRuns(
+            threadRunHistoryLimit, epoch, { clawThreads: asked.slice(start, start + HISTORY_PAGE_SIZE) });
+          if (!current()) return;
+          if (runsResponse.ok && runsData?.ok === true && Array.isArray(runsData.runs)) {
+            runsData.runs.forEach((run) => {
+              if (run?.channel === "web"
+                  && (run?.action === "general" || String(run?.title || "").startsWith("Claw:"))
+                  && run?.status === "completed"
+                  && /^chat_[a-f0-9]{32}$/.test(run?.session?.conversation_id || "")) {
+                verifiedClawIds.add(run.session.conversation_id);
+              }
+            });
+          }
         }
       } catch (_) { /* No Claw authority can be inferred from a failed read. */ }
       if (!current()) return;
-      deps.clawConversationIds.clear();
+      asked.forEach((id) => deps.clawConversationIds.delete(id));
       verifiedClawIds.forEach((id) => deps.clawConversationIds.add(id));
       historyButtons.forEach(({ button, title }, id) => {
         button.textContent = deps.clawConversationIds.has(id) ? `Claw · ${title}` : title;
       });
     })();
+    // A row remembers the read that answers for it, so opening it waits for that one.
+    asked.forEach((id) => {
+      const row = historyButtons.get(id);
+      if (row) row.labels = { epoch, promise };
+    });
+    return promise;
   }
-  function ensureClawConversationLabels(epoch) {
+  function ensureClawConversationLabels(epoch, conversationId) {
+    if (typeof conversationId === "string") {
+      const row = historyButtons.get(conversationId);
+      if (row && row.labels && row.labels.epoch === epoch) return row.labels;
+      if (!(row && isToolRequestTitle(row.title))) {
+        // Opened from a search, a project, or before its page was asked about.
+        return { epoch, promise: enrichClawLabels(epoch, [conversationId]) };
+      }
+    }
     const existing = deps.clawConversationLabelsRead;
     if (existing && existing.epoch === epoch) return existing;
     const read = { epoch, promise: enrichClawLabels(epoch) };

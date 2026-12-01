@@ -15,6 +15,7 @@ from typing import Any
 
 from .pc_command_confirmation import STATUS_AWAITING_CONFIRMATION, STATUS_EXPIRED
 from .workspace_storage import _safe_identifier
+from .history_claw_threads import claw_thread_runs
 from .history_constants import (
     MAX_CLAW_RUNS,
     MAX_HISTORY_TITLE_CHARS,
@@ -506,6 +507,12 @@ class RunStore(StoreCore):
             *values, bounded,
         )
         return [_run_history_public(row) for row in rows]
+
+    async def list_claw_thread_runs(
+        self, user_id: str, conversation_ids: list[str],
+    ) -> list[dict[str, Any]]:
+        """For each named conversation, the run that makes it a Claw thread, if it has one."""
+        return await claw_thread_runs(self, user_id, conversation_ids)
 
     async def update_claw_run_status(
         self,
