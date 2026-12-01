@@ -15,9 +15,9 @@ from collections import OrderedDict
 
 #: An owner is marked at most once per window. The window equals the Chat host's
 #: retry window, so a failed ensure is asked again on the same cadence.
-MARK_WINDOW_SECONDS = 600.0
-MAX_TRACKED_OWNERS = 10_000
-TAKE_LIMIT_MAX = 50
+MARK_WINDOW_SECONDS = 600.0  # tier-limit-keep: 2 an owner is marked once per retry window, so repeat beats do not re-mark
+MAX_TRACKED_OWNERS = 10_000  # tier-limit-keep: 2 caps the in-memory owner table
+TAKE_LIMIT_MAX = 50  # tier-limit-keep: 3 bounds how many marks one take RPC can return
 
 
 class ConnectorContextMarks:
@@ -37,7 +37,7 @@ class ConnectorContextMarks:
         self._pending[owner] = None
         return True
 
-    def take_connector_context_owners(self, *, limit: int = 50) -> list[str]:
+    def take_connector_context_owners(self, *, limit: int = 50) -> list[str]:  # tier-limit-keep: 3 default take size, same bound as the receiving side
         if type(limit) is not int or not 1 <= limit <= TAKE_LIMIT_MAX:
             raise ValueError("take limit out of range")
         taken: list[str] = []
