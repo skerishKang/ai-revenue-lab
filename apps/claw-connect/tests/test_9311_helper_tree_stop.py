@@ -29,6 +29,9 @@ $exe = Join-Path $Dir 'padiem-user-helper.exe'
 Copy-Item -LiteralPath (Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe') -Destination $exe
 $script:Exe = $exe
 $script:LogPath = Join-Path $Dir 'updater.log'
+# CI runners can run other helper-named processes with no readable path; the production listing refuses those (fail closed).
+# This test lists only the fixture's own copy, by its path.
+function Get-HelperProcesses { @(Get-CimInstance Win32_Process -Filter "Name='padiem-user-helper.exe'" | Where-Object { $_.ExecutablePath -eq $script:Exe }) }
 Set-Content -LiteralPath (Join-Path $Dir 'child.ps1') -Value 'Start-Sleep -Seconds 300'
 Set-Content -LiteralPath (Join-Path $Dir 'parent.ps1') -Value @(
     ('Start-Process -FilePath "' + $exe + '" -ArgumentList "-NoProfile","-NonInteractive","-File","' + (Join-Path $Dir 'child.ps1') + '" -WindowStyle Hidden'),
@@ -69,7 +72,7 @@ try {
         "LEFT=" + @(Get-HelperProcesses).Count
     }
 } finally {
-    foreach ($p in @(Get-CimInstance Win32_Process -Filter "Name='padiem-user-helper.exe'")) {
+    foreach ($p in @(Get-HelperProcesses)) {
         Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue
     }
 }
