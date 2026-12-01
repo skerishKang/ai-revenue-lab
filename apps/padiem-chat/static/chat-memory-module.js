@@ -257,11 +257,11 @@
         const nameInput = document.createElement("input");
         nameInput.type = "text";
         nameInput.className = "claw-approved-edit-name";
-        nameInput.maxLength = 120;
+        nameInput.maxLength = 120; // tier-limit-keep: 3 the same bound the server stores for a name
         nameInput.value = memory.name || "";
         const noteInput = document.createElement("textarea");
         noteInput.className = "claw-approved-edit-note";
-        noteInput.maxLength = 500;
+        noteInput.maxLength = 500; // tier-limit-keep: 3 the same bound the server stores for a note
         noteInput.value = memory.note || "";
         const form = document.createElement("div");
         form.className = "claw-approved-edit";
