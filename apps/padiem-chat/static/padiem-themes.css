@@ -357,24 +357,18 @@ html[data-theme="padiem-home"] .app-shell[data-state="chat"] .composer { backgro
    bright pages. Override the descendant that owns the visible glyphs with
    bright-theme tokens, scoped to active chat so DARK / CINEMATIC remain
    untouched. */
-html[data-theme="light"] .app-shell:is([data-state="chat"],[data-state="claw"]) .assistant-content .rich-response,
-html[data-theme="light"] .app-shell:is([data-state="chat"],[data-state="claw"]) .assistant-content .rich-response .rich-response-paragraph,
-html[data-theme="light"] .app-shell:is([data-state="chat"],[data-state="claw"]) .assistant-content .rich-response .rich-response-heading,
-html[data-theme="light"] .app-shell:is([data-state="chat"],[data-state="claw"]) .assistant-content .rich-response .rich-response-list,
-html[data-theme="light"] .app-shell:is([data-state="chat"],[data-state="claw"]) .assistant-content .rich-response .rich-response-quote,
-html[data-theme="light"] .app-shell:is([data-state="chat"],[data-state="claw"]) .assistant-content .rich-response .rich-response-source,
-html[data-theme="light"] .app-shell:is([data-state="chat"],[data-state="claw"]) .assistant-content .rich-response a,
-html[data-theme="light"] .app-shell:is([data-state="chat"],[data-state="claw"]) .answer-action,
-html[data-theme="light"] .app-shell:is([data-state="chat"],[data-state="claw"]) .reference-note { color: var(--themes-answer-ink) !important; }
-html[data-theme="padiem-home"] .app-shell:is([data-state="chat"],[data-state="claw"]) .assistant-content .rich-response,
-html[data-theme="padiem-home"] .app-shell:is([data-state="chat"],[data-state="claw"]) .assistant-content .rich-response .rich-response-paragraph,
-html[data-theme="padiem-home"] .app-shell:is([data-state="chat"],[data-state="claw"]) .assistant-content .rich-response .rich-response-heading,
-html[data-theme="padiem-home"] .app-shell:is([data-state="chat"],[data-state="claw"]) .assistant-content .rich-response .rich-response-list,
-html[data-theme="padiem-home"] .app-shell:is([data-state="chat"],[data-state="claw"]) .assistant-content .rich-response .rich-response-quote,
-html[data-theme="padiem-home"] .app-shell:is([data-state="chat"],[data-state="claw"]) .assistant-content .rich-response .rich-response-source,
-html[data-theme="padiem-home"] .app-shell:is([data-state="chat"],[data-state="claw"]) .assistant-content .rich-response a,
-html[data-theme="padiem-home"] .app-shell:is([data-state="chat"],[data-state="claw"]) .answer-action,
-html[data-theme="padiem-home"] .app-shell:is([data-state="chat"],[data-state="claw"]) .reference-note { color: var(--themes-answer-ink) !important; }
+/* #7811 C3: bright themes share one winning ink consumer; the unchanged
+   per-theme --themes-answer-ink values stay in padiem-tokens.css. The :is()
+   branch preserves the old attribute-selector specificity. */
+html:is([data-theme="light"],[data-theme="padiem-home"]) .app-shell:is([data-state="chat"],[data-state="claw"]) .assistant-content .rich-response,
+html:is([data-theme="light"],[data-theme="padiem-home"]) .app-shell:is([data-state="chat"],[data-state="claw"]) .assistant-content .rich-response .rich-response-paragraph,
+html:is([data-theme="light"],[data-theme="padiem-home"]) .app-shell:is([data-state="chat"],[data-state="claw"]) .assistant-content .rich-response .rich-response-heading,
+html:is([data-theme="light"],[data-theme="padiem-home"]) .app-shell:is([data-state="chat"],[data-state="claw"]) .assistant-content .rich-response .rich-response-list,
+html:is([data-theme="light"],[data-theme="padiem-home"]) .app-shell:is([data-state="chat"],[data-state="claw"]) .assistant-content .rich-response .rich-response-quote,
+html:is([data-theme="light"],[data-theme="padiem-home"]) .app-shell:is([data-state="chat"],[data-state="claw"]) .assistant-content .rich-response .rich-response-source,
+html:is([data-theme="light"],[data-theme="padiem-home"]) .app-shell:is([data-state="chat"],[data-state="claw"]) .assistant-content .rich-response a,
+html:is([data-theme="light"],[data-theme="padiem-home"]) .app-shell:is([data-state="chat"],[data-state="claw"]) .answer-action,
+html:is([data-theme="light"],[data-theme="padiem-home"]) .app-shell:is([data-state="chat"],[data-state="claw"]) .reference-note { color: var(--themes-answer-ink) !important; }
 html[data-theme="padiem-home"] .composer textarea::placeholder { color: #7a869a; }
 html[data-theme="padiem-home"] .source-card,
 html[data-theme="padiem-home"] .rich-block,

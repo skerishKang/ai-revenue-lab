@@ -246,20 +246,36 @@ def test_bright_theme_assistant_answer_subtree_contrast():
         ".answer-action",
         ".reference-note",
     ]
+    prefix = (
+        'html:is([data-theme="light"],[data-theme="padiem-home"]) '
+        '.app-shell:is([data-state="chat"],[data-state="claw"])'
+    )
+    # Exactly one themed important consumer, with the same specificity as
+    # both previous theme-specific selectors.
+    winning = sheets.rules_with_selector(
+        "padiem-themes.css", f"{prefix} {subtree[0]}")
+    assert len(winning) == 1
+    decls = sheets.decl_map(winning[0])
+    assert decls == {"color": "var(--themes-answer-ink) !important"}
+    for sel in subtree:
+        matches = sheets.rules_with_selector("padiem-themes.css", f"{prefix} {sel}")
+        assert len(matches) == 1, (sel, len(matches))
     for theme, token in bright_tokens.items():
-        prefix = f'html[data-theme="{theme}"] .app-shell:is([data-state="chat"],[data-state="claw"])'
+        # Redundant per-theme paint overrides must not return.
+        old_prefix = (
+            f'html[data-theme="{theme}"] '
+            '.app-shell:is([data-state="chat"],[data-state="claw"])'
+        )
         for sel in subtree:
-            assert sheets.rules_with_selector("padiem-themes.css",
-                                              f"{prefix} {sel}"), f"missing bright answer-subtree override {prefix} {sel}"
-        # The head rule must actually paint the bright readable token with
-        # !important — checked as a parsed declaration value, not prose.
-        head = sheets.rules_with_selector("padiem-themes.css", f"{prefix} {subtree[0]}")
-        values = [decl.value for rule in head for decl in rule.decls if decl.important]
-        assert "var(--themes-answer-ink) !important" in values, (theme, values)
-        # The same hardcoded expected color now belongs to the token owner.
+            assert not sheets.rules_with_selector(
+                "padiem-themes.css", f"{old_prefix} {sel}"), (theme, sel)
+        # The exact old five-theme palette is still tested at token ownership.
         owner = ":root" if theme == "light" else f'html[data-theme="{theme}"]'
-        token_values = [decl.value for rule in sheets.rules_with_selector("padiem-tokens.css", owner)
-                        for decl in rule.decls if decl.prop == "--themes-answer-ink"]
+        token_values = [
+            decl.value
+            for rule in sheets.rules_with_selector("padiem-tokens.css", owner)
+            for decl in rule.decls if decl.prop == "--themes-answer-ink"
+        ]
         assert token_values == [token], (theme, token, token_values)
     # Dark and cinematic must NOT have these descendant overrides — their dark
     # rules remain untouched so they stay visually unchanged.
