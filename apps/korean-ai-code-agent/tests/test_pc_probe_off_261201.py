@@ -51,7 +51,7 @@ def test_a_command_is_not_preceded_or_followed_by_a_console_probe_by_default():
     assert _line_probe_enabled(None, {}) is False
 
 
-def on_demand_reporter(requested, source, sent):
+def on_demand_reporter(requested, source, sent, **options):
     def post(path, payload):
         if path == DRIVE_TARGETS_PATH:
             return 200, {"ok": True, "device_ids": [NODE, OTHER], "requested": list(requested)}
@@ -59,7 +59,7 @@ def on_demand_reporter(requested, source, sent):
         sent.append(payload)
         return 200, {"ok": True}
 
-    return MeshDriveReporter(post=post, source=source, on_demand=True)
+    return MeshDriveReporter(post=post, source=source, on_demand=True, **options)
 
 
 def test_with_nothing_requested_no_command_goes_to_any_pc():
@@ -89,9 +89,10 @@ def test_a_failed_post_or_probe_adds_no_further_pc_command():
 
 def test_only_the_requested_pc_is_read_and_it_is_reported_even_when_unchanged():
     source = Mock(return_value=[{"device_id": NODE, "drives": [DRIVE]}])
-    sent = []
-    reporter = on_demand_reporter([NODE], source, sent)
+    sent, clock = [], [0.0]
+    reporter = on_demand_reporter([NODE], source, sent, clock=lambda: clock[0])
     assert reporter.tick() == 1
+    clock[0] += 121  # the next ask: the queue made a new request
     assert reporter.tick() == 1  # the receipt time restarts the ten-minute reuse
     assert [call.args[0] for call in source.call_args_list] == [[NODE], [NODE]]
     assert [payload["device_id"] for payload in sent] == [NODE, NODE]
@@ -200,8 +201,9 @@ def run_entry(env):
 def test_the_default_entrypoint_starts_no_readiness_round_and_reads_drives_on_demand():
     lane, source, line, enabled = run_entry(dict(ENTRY_ENV))
     lane.start_helper_ready_reporting.assert_not_called()
-    source.return_value.observe_helper_ready.assert_not_called()
-    lane.start_drive_reporting.assert_called_once_with(source.return_value, on_demand=True)
+    source.assert_not_called()  # no agent console bridge is even built
+    lane.start_drive_reporting.assert_called_once_with(
+        lane.drive_command_source.return_value, on_demand=True)
     line.assert_called_once_with()
     assert enabled is False
 
@@ -210,7 +212,9 @@ def test_the_default_entrypoint_starts_no_readiness_round_and_reads_drives_on_de
 def test_a_switch_that_is_not_yes_keeps_the_new_behaviour(value):
     lane, source, line, enabled = run_entry({**ENTRY_ENV, PC_PROBE_SWITCH: value})
     lane.start_helper_ready_reporting.assert_not_called()
-    lane.start_drive_reporting.assert_called_once_with(source.return_value, on_demand=True)
+    source.assert_not_called()
+    lane.start_drive_reporting.assert_called_once_with(
+        lane.drive_command_source.return_value, on_demand=True)
     assert enabled is False
 
 

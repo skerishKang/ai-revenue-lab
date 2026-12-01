@@ -3008,6 +3008,14 @@ class OracleMeshExecutor:
         reporter.start()
         return reporter
 
+    def drive_command_source(self):
+        """A drive list read with one ordinary remote command per asked-for PC."""
+        from .local_agent_mesh_concurrency import console_line_busy
+        from .local_agent_mesh_drive_command import MeshDriveCommandSource, run_drive_command
+
+        return MeshDriveCommandSource(
+            run=lambda node_ref: run_drive_command(self, node_ref), busy=console_line_busy)
+
     def start_helper_ready_reporting(self, source, env):
         """#7987: helper readiness rides the drive round; off unless the switch is set."""
         from .local_agent_mesh_helper_ready import attach_helper_ready
@@ -3552,28 +3560,31 @@ def main(environ: Optional[dict[str, str]] = None) -> int:
     executor.start_channel_watchdog()
 
     if queue_origin:
-        from .local_agent_mesh_drive_inventory import MeshDriveInventorySource
-
-        drive_source = MeshDriveInventorySource(
-            meshctrl_js=need("ORACLE_MESH_MESHCTRL_JS"), mesh_url=mesh_url,
-            login_user=need("ORACLE_MESH_LOGIN_USER"),
-            password_provider=password_provider,
-            login_key_file=env.get("ORACLE_MESH_LOGIN_KEY_FILE", "").strip() or None,
-        )
         from .local_agent_mesh_helper_ready import helper_ready_enabled
         from .local_agent_pc_probe import STATS, pc_probe_enabled, start_line_reporting
         # The server asks a PC nothing on its own unless MESH_QUEUE_PC_PROBE is on:
         # no readiness round, no status file download, and a drive list only for a
-        # PC somebody asked about. A probe-era switch left on in the environment
-        # (ORACLE_MESH_HELPER_READY_REPORT) does not bring the round back by itself.
+        # PC somebody asked about, read with one ordinary remote command. A probe-era
+        # switch left on in the environment (ORACLE_MESH_HELPER_READY_REPORT) does not
+        # bring the round back by itself.
         probing = pc_probe_enabled(env)
         STATS.configure(probing)
         if probing:
+            # The old rounds ride the agent console: the bridge sends one expression per
+            # PC and needs the operator account's agent console right.
+            from .local_agent_mesh_drive_inventory import MeshDriveInventorySource
+
+            drive_source = MeshDriveInventorySource(
+                meshctrl_js=need("ORACLE_MESH_MESHCTRL_JS"), mesh_url=mesh_url,
+                login_user=need("ORACLE_MESH_LOGIN_USER"),
+                password_provider=password_provider,
+                login_key_file=env.get("ORACLE_MESH_LOGIN_KEY_FILE", "").strip() or None,
+            )
             if helper_ready_enabled(env):
                 executor.start_helper_ready_reporting(drive_source, env)
             executor.start_drive_reporting(drive_source)
         else:
-            executor.start_drive_reporting(drive_source, on_demand=True)
+            executor.start_drive_reporting(executor.drive_command_source(), on_demand=True)
         start_line_reporting()
 
     # #7994: the opt-in flag selects the worker pool; 0 keeps the serial loop.

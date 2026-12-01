@@ -13,7 +13,7 @@
 | 이름 | 위치 | 예전 | 새 방식 |
 | --- | --- | --- | --- |
 | 도우미 점검 라운드 | `kagent/local_agent_oracle_mesh_executor.py` main, `local_agent_mesh_helper_ready.py` | 약 51초마다 PC마다 콘솔 식 2개와 상태 파일 다운로드 | 시작하지 않는다. `ORACLE_MESH_HELPER_READY_REPORT=1`이 남아 있어도 켜지지 않는다. |
-| 드라이브 목록 라운드 | `local_agent_mesh_drive_reporter.py` | 30초마다 활성 PC 전부 | 큐가 `requested`로 알려 준 PC만 읽는다. 요청이 없으면 PC에 0회 보낸다. |
+| 드라이브 목록 라운드 | `local_agent_mesh_drive_reporter.py` | 30초마다 활성 PC 전부를 에이전트 콘솔 식으로 | 큐가 `requested`로 알려 준 PC만, 일반 원격 명령 1번으로 읽는다. 요청이 없으면 PC에 0회 보낸다. |
 | 갱신 라운드 | `app/pc_helper_maintenance_host.py` `install_maintenance_timer` | 유휴 900초, 진행 중 60초마다 후보 선정과 갱신 명령 | 설치하지 않는다. PC 업데이터가 helper-version을 스스로 확인하는 흐름만 남는다. |
 | pc_read 지연 점검 | `deploy/host-com2/pc-read-metrics/run_cycle.sh` | 30분마다 PC 2대에 pc_read | 스위치가 꺼져 있으면 바로 끝낸다(`PC_READ_METRICS skipped=pc_probe_off`). |
 
@@ -25,7 +25,10 @@
 1. 소유자가 PC 목록(파일 찾기·드라이브 선택 화면)을 열면 Chat이 연결된 PC마다 목록이 없거나 10분이 지났는지 본다.
 2. 그런 PC만 `request_drive_refresh`로 큐에 요청한다. 같은 PC는 2분 안에 다시 요청하지 않는다.
 3. 실행기는 30초마다 큐의 `drives/targets` 응답에서 `requested`만 읽는다. 요청은 2분 안에 읽지 못하면 사라진다.
-4. 읽은 목록은 바뀌지 않았어도 보고한다. 받은 시각이 10분 재사용의 기준이다.
+4. 요청된 PC마다 일반 원격 명령(`runcommand`) 1번을 보낸다. 짧은 PowerShell이 Windows 논리 디스크(`Win32_LogicalDisk`)를 읽어 한 줄(`PADIEM_PC_DRIVES=<base64 JSON>`)로 돌려준다. 읽기 전용 파일 읽기 경로와 같은 명령 포트, 같은 PC별 콘솔 줄을 쓴다. 에이전트 콘솔 식은 보내지 않으므로 운영 계정의 에이전트 콘솔 권한이 필요 없고, PC에 상주하는 감시기도 설치하지 않는다.
+5. 명령이 실행 중이라 콘솔 줄이 잡혀 있는 PC, 응답이 없는 PC, 드라이브 목록이 아닌 응답은 행을 만들지 않는다. 읽기 실패는 빈 목록이 아니다.
+6. 한 요청은 한 번만 읽는다. 큐가 2분 동안 같은 PC를 계속 알려 줘도(읽기가 실패했거나 보고가 아직 닿지 않았을 때) 다시 읽지 않고, 새 요청이 와야 다시 읽는다.
+7. 읽은 목록은 바뀌지 않았어도 보고한다. 받은 시각이 10분 재사용의 기준이다.
 
 ## 관측 줄
 
@@ -33,7 +36,7 @@
 
     oracle-mesh-executor pc_probe mode=off sent=0 downloads=0 drive_on_demand=0
 
-`sent`는 예전 점검 라운드가 보낸 콘솔 명령 수, `downloads`는 상태 파일과 설치 기록 읽기 수, `drive_on_demand`는 사용자가 요청한 드라이브 목록의 콘솔 명령 수다.
+`sent`는 예전 점검 라운드가 보낸 콘솔 명령 수, `downloads`는 상태 파일과 설치 기록 읽기 수, `drive_on_demand`는 사용자가 요청한 드라이브 목록의 원격 명령 수다.
 
 ## 하루 PC로 가는 명령 수
 

@@ -10,7 +10,7 @@ when it fails or nobody answers, that failure is what the user is told.
 ``MESH_QUEUE_PC_PROBE`` selects the old behaviour. Unset or anything other than
 ``1``/``true``/``on`` is the new one, in which this executor sends a PC nothing
 it was not asked to: no readiness round, no status file download, and a drive list only
-for a PC the queue says a person asked about.
+for a PC the queue says a person asked about, read with one ordinary remote command.
 
 Every ten minutes one line says what the old paths sent in that window, so the new mode
 can be read from the journal and a regression shows as a number:
@@ -19,7 +19,7 @@ can be read from the journal and a regression shows as a number:
 
 ``sent`` is the console commands of the old probe round and ``downloads`` the status
 and installed-record file reads; both are 0 while the switch is off. ``drive_on_demand``
-counts console commands of a drive list somebody asked for. Counting only: no PC name, id
+counts the remote commands of a drive list somebody asked for. Counting only: no PC name, id
 or path is kept or printed, and a failure to count or print is swallowed.
 """
 from __future__ import annotations
@@ -68,6 +68,13 @@ class PcProbeStats:
                 self._sent += commands
             else:
                 self._on_demand += commands
+
+    def record_on_demand(self, count: int = 1) -> None:
+        """Remote commands sent for a drive list somebody asked for."""
+        if type(count) is not int or count <= 0:
+            return
+        with self._lock:
+            self._on_demand += count
 
     def record_download(self, count: int = 1) -> None:
         if type(count) is not int or count <= 0:

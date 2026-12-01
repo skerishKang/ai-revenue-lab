@@ -158,13 +158,16 @@ def test_production_entrypoint_automatically_wires_existing_mesh_credentials(log
          patch.object(inventory, "MeshDriveInventorySource") as source:
         with pytest.raises(Stop):
             entry.main(env)
-        source.assert_called_once_with(meshctrl_js="fixture-meshctrl.js",
-            mesh_url="wss://127.0.0.1:4443", login_user="synthetic", password_provider=password_provider,
-            login_key_file=login_key)
-        # The probing executor reads every active PC; without the switch it reads
-        # only the PCs somebody asked about.
         if probe:
+            # The probing executor reads every active PC over the agent console bridge.
+            source.assert_called_once_with(meshctrl_js="fixture-meshctrl.js",
+                mesh_url="wss://127.0.0.1:4443", login_user="synthetic", password_provider=password_provider,
+                login_key_file=login_key)
             lane.start_drive_reporting.assert_called_once_with(source.return_value)
         else:
-            lane.start_drive_reporting.assert_called_once_with(source.return_value, on_demand=True)
+            # Without the switch there is no console bridge at all: the executor reads
+            # only the PCs somebody asked about, with its own remote command.
+            source.assert_not_called()
+            lane.start_drive_reporting.assert_called_once_with(
+                lane.drive_command_source.return_value, on_demand=True)
         password_provider.assert_not_called()
