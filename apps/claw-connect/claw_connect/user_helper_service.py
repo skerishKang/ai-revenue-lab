@@ -484,7 +484,7 @@ class WindowsPipeListener:
         """Wait for one connection, or return ``None`` when the wait expired."""
         if self._handle is None or _is_invalid_handle(self._handle):
             self._handle = self._create_instance()
-        deadline = time.monotonic() + max(0.0, float(timeout_seconds))
+        deadline = time.monotonic() + float(timeout_seconds)
         while True:
             connected = self._kernel.ConnectNamedPipe(self._handle, None)
             if connected:
