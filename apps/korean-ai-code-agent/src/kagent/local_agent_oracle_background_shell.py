@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import ExitStack, nullcontext
 
+from .local_agent_mesh_console_minute import console_exchange
 from .local_agent_session_request import session_material
 
 
@@ -31,8 +32,9 @@ class _Stacked:
 
 
 def run_dispatch_command(executor, dispatch, *, renew_path, **options):
+    user_mode = getattr(dispatch, "user_mode", False) is True  # for the console minute line only
     if getattr(dispatch, "shell_detached", None) is not True:
-        with _console(executor, dispatch.node_ref):
+        with _console(executor, dispatch.node_ref), console_exchange("start", dispatch.node_ref, user_mode):
             return executor._command_port.run_command(**options)
     from .local_agent_mesh_concurrency import detached_console_turn
     from .local_agent_meshcentral_detached import run_detached_shell
@@ -59,6 +61,7 @@ def run_dispatch_command(executor, dispatch, *, renew_path, **options):
         on_started=release_console,
         cancel_probe=options["cancel_probe"], phase_observer=options["phase_observer"],
         keep_dispatch_ids=tuple(dict.fromkeys((carrier_id, dispatch.dispatch_id, *executor.active_dispatch_ids()))),
+        user_mode=user_mode,
     )
 
 
