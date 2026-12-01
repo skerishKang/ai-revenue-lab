@@ -1006,6 +1006,13 @@
     ]
    ],
    [
+    "/api/connectors/{connector_id}/dependents",
+    [
+     "GET",
+     "HEAD"
+    ]
+   ],
+   [
     "/api/connectors/google/drive/disconnect",
     [
      "POST"
@@ -3594,6 +3601,13 @@
    ],
    [
     "/api/connectors/status",
+    [
+     "GET",
+     "HEAD"
+    ]
+   ],
+   [
+    "/api/connectors/{connector_id}/dependents",
     [
      "GET",
      "HEAD"

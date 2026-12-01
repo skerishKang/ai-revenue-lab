@@ -38,14 +38,19 @@ class FakeRequest:
 
 
 class FakeHistory:
-    def __init__(self, projects=None, *, broken=False):
+    def __init__(self, projects=None, *, broken=False, pages=None):
         self.projects = projects or []
         self.broken = broken
+        self.pages = pages
+        self.calls = []
 
     async def list_projects_page(self, user_id, *, limit=50, cursor=None):
         assert user_id == "user-1"
+        self.calls.append((limit, cursor))
         if self.broken:
             raise RuntimeError("store down")
+        if self.pages is not None:
+            return self.pages[cursor]
         return self.projects, None
 
 
@@ -62,12 +67,15 @@ class FakeIdentity:
 
 
 class FakeEngine:
-    def __init__(self, configured: set[str]):
+    def __init__(self, configured: set[str], *, broken: set[str] | None = None):
         self.configured = configured
+        self.broken = broken or set()
         self.calls = []
 
     async def status(self, *, workspace_ref, project_id):
         self.calls.append((workspace_ref, project_id))
+        if project_id in self.broken:
+            raise RuntimeError("engine unavailable")
         return {"configured": project_id in self.configured}
 
 
@@ -81,33 +89,32 @@ class FakeAutomationStore:
         return self.rules
 
 
-class TenantSeam:
-    """The canonical-tenant seam this route consumes; None means a read failure."""
-
-    def __init__(self, tenant="tenant_user_1", *, broken=False):
-        self.tenant = tenant
+class IdentitySeam:
+    def __init__(self, identity=("tenant_user_1", "subject_user_1"), *, broken=False):
+        self.identity = identity
         self.broken = broken
 
     async def __call__(self, request):
         if self.broken:
             raise RuntimeError("identity down")
-        return self.tenant
+        return self.identity
 
 
-def _state(*, projects, configured, rules, tenant="tenant_user_1",
-           tenant_broken=False, history_broken=False):
+def _state(*, projects, configured, rules, identity=("tenant_user_1", "subject_user_1"),
+           identity_broken=False, history_broken=False, engine_broken=None, pages=None):
     return SimpleNamespace(
-        history_store=FakeHistory(projects, broken=history_broken),
+        history_store=FakeHistory(projects, broken=history_broken, pages=pages),
         identity_shadow_store=FakeShadow(),
         control_plane_identity_authority=FakeIdentity(),
-        drive_case_folder_engine_client=FakeEngine(configured),
+        drive_case_folder_engine_client=FakeEngine(configured, broken=engine_broken),
         claw_automation_store=FakeAutomationStore(rules),
-        connector_dependents_tenant=TenantSeam(tenant, broken=tenant_broken),
+        connector_dependents_identity=IdentitySeam(identity, broken=identity_broken),
     )
 
 
-def _rules(*targets):
-    return [SimpleNamespace(name=f"자동화 {i}", target_source=target)
+def _rules(*targets, subject="subject_user_1"):
+    return [SimpleNamespace(name=f"자동화 {i}", target_source=target,
+                            canonical_subject_id=subject)
             for i, target in enumerate(targets)]
 
 
@@ -143,24 +150,73 @@ def test_no_dependents_is_an_available_empty_answer():
 
 def test_lookup_failure_is_reported_without_blocking():
     state = _state(projects=[], configured=set(), rules=[],
-                   tenant_broken=True, history_broken=True)
+                   identity_broken=True, history_broken=True)
     payload = json.loads(run(connector_dependents(FakeRequest(state=state))).body)
     assert payload["ok"] is True
     assert payload["available"] is False
     assert payload["kinds"]["automations"]["availability"] == "unavailable"
     assert payload["kinds"]["projects"]["availability"] == "unavailable"
-    assert payload["total"] == 0
+    assert payload["total"] is None
+    assert payload["kinds"]["automations"]["count"] is None
+    assert payload["kinds"]["projects"]["count"] is None
 
 
 def test_foreign_rows_are_unreachable_by_construction():
-    """Only the caller's own tenant and own project page are ever read."""
-    state = _state(projects=[SimpleNamespace(project_id="proj_own", name="내 사건")],
-                   configured={"proj_own", "proj_foreign"}, rules=_rules("connectors"))
+    """Project ids are user-scoped and rules are subject-filtered."""
+    projects = [SimpleNamespace(project_id="proj_own", name="내 사건")]
+    rules = _rules("connectors") + _rules("connectors", subject="subject_foreign")
+    state = _state(projects=projects, configured={"proj_own", "proj_foreign"}, rules=rules)
     payload = json.loads(run(connector_dependents(FakeRequest(state=state))).body)
     assert [pid for _ws, pid in state.drive_case_folder_engine_client.calls] == ["proj_own"]
     assert state.claw_automation_store.tenants == ["tenant_user_1"]
     assert payload["kinds"]["projects"]["names"] == ["내 사건"]
     assert payload["kinds"]["automations"]["count"] == 1
+
+
+@pytest.mark.parametrize(
+    "legacy_subject", [None, "", 123], ids=["null", "empty", "non_string"]
+)
+def test_unattributable_connector_rules_make_automation_count_unavailable(legacy_subject):
+    state = _state(projects=[], configured=set(),
+                   rules=_rules("connectors") + [SimpleNamespace(
+                       name="legacy", target_source="connectors",
+                       canonical_subject_id=legacy_subject)])
+    payload = json.loads(run(connector_dependents(FakeRequest(state=state))).body)
+    assert payload["available"] is False
+    assert payload["total"] is None
+    assert payload["kinds"]["automations"]["availability"] == "unavailable"
+
+
+def test_project_cursor_pages_are_traversed_within_the_bound():
+    pages = {
+        None: ([SimpleNamespace(project_id="proj_a", name="사건 A")], "cursor-1"),
+        "cursor-1": ([SimpleNamespace(project_id="proj_b", name="사건 B")], None),
+    }
+    state = _state(projects=[], configured={"proj_a", "proj_b"}, rules=[], pages=pages)
+    payload = json.loads(run(connector_dependents(FakeRequest(state=state))).body)
+    assert payload["available"] is True
+    assert payload["kinds"]["projects"]["count"] == 2
+    assert [cursor for _limit, cursor in state.history_store.calls] == [None, "cursor-1"]
+
+
+def test_project_scan_cap_and_engine_failure_are_unavailable():
+    pages = {
+        None: ([], "cursor-1"),
+        "cursor-1": ([], "cursor-2"),
+        "cursor-2": ([], "cursor-3"),
+        "cursor-3": ([], "cursor-4"),
+    }
+    capped = _state(projects=[], configured=set(), rules=[], pages=pages)
+    cap_payload = json.loads(run(connector_dependents(FakeRequest(state=capped))).body)
+    assert cap_payload["available"] is False
+    assert cap_payload["total"] is None
+    assert cap_payload["kinds"]["projects"]["availability"] == "unavailable"
+
+    failed = _state(projects=[SimpleNamespace(project_id="proj_a", name="사건 A")],
+                    configured=set(), rules=[], engine_broken={"proj_a"})
+    failure_payload = json.loads(run(connector_dependents(FakeRequest(state=failed))).body)
+    assert failure_payload["available"] is False
+    assert failure_payload["kinds"]["projects"]["count"] is None
 
 
 def test_unsupported_connector_is_refused():

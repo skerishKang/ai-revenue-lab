@@ -7,14 +7,14 @@ else.
 Authority boundaries:
 
 * **Read only.** No disconnect, revoke, grant, write, provider call or send.
-* **Signed-in owner only.** Both sources are resolved from the caller's own
-  server-side identity: the canonical tenant for automations and the canonical
-  connector workspace for projects. No query/path/body/header value supplies a
-  tenant, workspace, project or automation, so a foreign project or a foreign
-  automation is structurally unreachable rather than filtered afterwards.
-* **Bounded and tolerant.** Each source has one short budget; a source that
-  fails or times out is reported as ``unavailable`` and the confirm flow keeps
-  going. Nothing here can block a disconnect.
+* **Signed-in owner only.** Automations are filtered by the caller's canonical
+  subject inside the caller's canonical tenant. Projects come only from the
+  caller's own product-user history page and are checked in the caller's
+  canonical connector workspace. Request values never supply these identities.
+* **Bounded and tolerant.** Each source has one short budget and bounded reads;
+  a source that fails, is incomplete, or times out is reported as
+  ``unavailable`` and the confirm flow keeps going. Nothing here can block a
+  disconnect.
 
 What actually references a connection (measured against the current schema):
 
@@ -56,6 +56,7 @@ CONNECTOR_TARGET_SOURCE = "connectors"
 MAX_NAMES_PER_KIND = 3  # tier-limit-keep: 3 확인 화면에 보여 주는 이름 개수
 MAX_NAME_CHARS = 80  # tier-limit-keep: 3 확인 화면 이름 길이
 PROJECT_SCAN_LIMIT = 50  # tier-limit-keep: 3 한 번에 확인하는 프로젝트 페이지
+MAX_PROJECT_SCAN_PAGES = 4  # tier-limit-keep: 4 확인 조회 스캔 페이지 상한
 LOOKUP_BUDGET_SECONDS = 1.5  # tier-limit-keep: 4 확인 조회 대기 상한(지연 보호)
 
 _HEADERS = {"Cache-Control": "no-store, max-age=0", "Pragma": "no-cache"}
@@ -84,7 +85,7 @@ def _kind(count: int, names: list[str]) -> dict[str, Any]:
 
 
 def _unavailable_kind() -> dict[str, Any]:
-    return {"count": 0, "names": [], "availability": "unavailable"}
+    return {"count": None, "names": [], "availability": "unavailable"}
 
 
 def _is_connector_target(rule: Any) -> bool:
@@ -92,35 +93,35 @@ def _is_connector_target(rule: Any) -> bool:
     return getattr(target, "value", target) == CONNECTOR_TARGET_SOURCE
 
 
-async def _canonical_tenant(request: Request) -> str | None:
-    """The caller's canonical tenant, via the automation list's strict resolver.
-
-    A deployment may inject the same resolver on ``app.state`` (tests/composition);
-    otherwise the existing strict resolver is used. There is no owner-derived
-    fallback in either case.
-    """
-    seam = getattr(request.app.state, "connector_dependents_tenant", None)
+async def _canonical_identity(request: Request) -> tuple[str, str] | None:
+    seam = getattr(request.app.state, "connector_dependents_identity", None)
     if callable(seam):
-        tenant_id = await seam(request)
+        identity = await seam(request)
     else:
-        from .claw_routes import _resolve_canonical_owner_strict
+        product_user_id = current_user_id(request)
+        shadow_store = getattr(request.app.state, "identity_shadow_store", None)
+        authority = getattr(request.app.state, "control_plane_identity_authority", None)
+        if not product_user_id or shadow_store is None or authority is None:
+            return None
+        from .control_plane_identity_shadow import resolve_refreshed_session
 
-        owner = await _resolve_canonical_owner_strict(request)
-        tenant_id = owner[1] if owner is not None else None
-    return tenant_id if isinstance(tenant_id, str) and tenant_id else None
+        session = await resolve_refreshed_session(
+            authority=authority, store=shadow_store, product_user_id=product_user_id,
+        )
+        identity = (session.tenant_id, session.subject.subject_id)
+    if (not isinstance(identity, tuple) or len(identity) != 2
+            or not all(isinstance(value, str) and value for value in identity)):
+        return None
+    return identity
 
 
 async def _automations(request: Request) -> dict[str, Any]:
-    """Count the caller's own connector-target automation rules.
-
-    The tenant resolves exactly like the automation list endpoint's strict
-    resolver — signed-in user -> identity shadow -> refreshed canonical session
-    -> ``AuthSessionSnapshot.tenant_id`` — with no owner-derived fallback.
-    """
+    """Count connector-target rules owned by the caller's canonical subject."""
     try:
-        tenant_id = await _canonical_tenant(request)
-        if not tenant_id:
+        identity = await _canonical_identity(request)
+        if identity is None:
             return _unavailable_kind()
+        tenant_id, subject_id = identity
         store = getattr(request.app.state, "claw_automation_store", None)
         if store is None or not callable(getattr(store, "list_rules", None)):
             return _unavailable_kind()
@@ -129,7 +130,17 @@ async def _automations(request: Request) -> dict[str, Any]:
             rules = await rules
         if not isinstance(rules, list):
             return _unavailable_kind()
-        matching = [rule for rule in rules if _is_connector_target(rule)]
+        matching = []
+        for rule in rules:
+            if not _is_connector_target(rule):
+                continue
+            subject = getattr(rule, "canonical_subject_id", None)
+            if not isinstance(subject, str) or not subject:
+                # A legacy or malformed connector rule cannot be attributed;
+                # counting the rest would silently undercount the caller.
+                return _unavailable_kind()
+            if subject == subject_id:
+                matching.append(rule)
         names = [name for name in (_name(getattr(rule, "name", None)) for rule in matching)
                  if name]
         return _kind(len(matching), names)
@@ -157,12 +168,27 @@ async def _projects(request: Request, connector_id: str) -> dict[str, Any]:
         if history is None or shadow_store is None or identity is None or client is None:
             return _unavailable_kind()
         page_fn = getattr(history, "list_projects_page", None)
-        if callable(page_fn):
-            projects, _cursor = await page_fn(uid, limit=PROJECT_SCAN_LIMIT)
-        else:
-            projects = await history.list_projects(uid)
-        if not isinstance(projects, list):
+        if not callable(page_fn):
             return _unavailable_kind()
+        projects = []
+        cursor = None
+        seen_cursors = set()
+        for _ in range(MAX_PROJECT_SCAN_PAGES):
+            page, next_cursor = await page_fn(
+                uid, limit=PROJECT_SCAN_LIMIT, cursor=cursor,
+            )
+            if not isinstance(page, list):
+                return _unavailable_kind()
+            projects.extend(page)
+            if next_cursor is None:
+                break
+            if not isinstance(next_cursor, str) or not next_cursor or next_cursor in seen_cursors:
+                return _unavailable_kind()
+            seen_cursors.add(next_cursor)
+            cursor = next_cursor
+        else:
+            return _unavailable_kind()
+
         shadow = await shadow_store.load_projection(uid)
         session_id = getattr(shadow, "auth_session_id", None) if shadow is not None else None
         if not isinstance(session_id, str) or not session_id:
@@ -171,20 +197,30 @@ async def _projects(request: Request, connector_id: str) -> dict[str, Any]:
         if not isinstance(workspace_ref, str) or not workspace_ref:
             return _unavailable_kind()
 
-        async def bound(project: Any) -> str | None:
+        project_ids = []
+        for project in projects:
             pid = getattr(project, "project_id", None) or getattr(project, "id", None)
             if not isinstance(pid, str) or not pid:
-                return None
-            body = await client.status(workspace_ref=workspace_ref, project_id=pid)
-            if isinstance(body, dict) and body.get("configured") is True:
-                return _name(getattr(project, "name", None))
-            return None
-
-        results = await asyncio.gather(*(bound(project) for project in projects),
-                                       return_exceptions=True)
-        matched = [name for name in results
-                   if isinstance(name, str) and name]
-        return _kind(len(matched), matched)
+                return _unavailable_kind()
+            project_ids.append(pid)
+        results = await asyncio.gather(
+            *(client.status(workspace_ref=workspace_ref, project_id=pid)
+              for pid in project_ids),
+            return_exceptions=True,
+        )
+        if any(isinstance(result, BaseException) for result in results):
+            return _unavailable_kind()
+        if any(not isinstance(result, dict) or type(result.get("configured")) is not bool
+               for result in results):
+            return _unavailable_kind()
+        matched = [
+            name for project, result in zip(projects, results)
+            if result["configured"] is True
+            for name in [_name(getattr(project, "name", None))]
+            if name
+        ]
+        count = sum(result["configured"] is True for result in results)
+        return _kind(count, matched)
     except DriveCaseFolderEngineError:
         return _unavailable_kind()
     except Exception:
@@ -220,7 +256,8 @@ async def connector_dependents(request: Request) -> JSONResponse:
         "ok": True,
         "connector_id": connector_id,
         "available": available,
-        "total": automations["count"] + projects["count"],
+        "total": (automations["count"] + projects["count"]
+                  if available else None),
         "kinds": {"automations": automations, "projects": projects},
     })
 
