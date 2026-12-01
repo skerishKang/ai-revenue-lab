@@ -176,7 +176,7 @@
     });
     const noteText = locale === "en"
       ? "Dedicated workbook open & review backend is being connected. Input and review results appear side by side here."
-      : "전용 백엔드 연결을 준비 중입니다. 연결 후 이 화면에서 XLSX 원본 선택과 검토 결과를 바로 다룹니다.";
+      : "엑셀 검토 기능을 준비 중입니다.";
     formBox.appendChild(element("p", "util-tool-placeholder", noteText));
     inputPane.appendChild(formBox);
 

@@ -10,6 +10,8 @@ from typing import Any, Callable
 from starlette.requests import Request
 from padiem_ai_core.pc_device_identity import is_pc_device_id
 from .pc_device_pairing_store import PcPairingError
+from .pairing_context_minute import count_outcome
+from .pairing_owner_connector_context import schedule_pairing_owner_context
 from .oracle_mesh_contract import (
     _MAX_PRESENCE_BODY_BYTES, _PRESENCE_BODY_KEYS,
     _PRESENCE_ENTRY_KEYS, _PRESENCE_ENTRY_OPTIONAL_KEYS,
@@ -123,6 +125,45 @@ class _PairingRefusalLog:
         self._windows[key] = (moment, 0)
 
 
+class _UnmappedLog:
+    """One warning per node per hour for a beat that names a PC nobody mapped.
+
+    Since #261202 the executor names every connected node of the device table, so a PC
+    that is in the mesh but in no pairing link and no ownership row reaches this branch on
+    every interval. The first beat in a window is warned with the node's last six
+    characters, which says which PC it is; the repeats are only counted, and the next
+    window opens by saying how many were swallowed.
+    """
+
+    _WINDOW_SECONDS = 3600  # tier-limit-keep: 2 one warning per node per hour
+
+    def __init__(self, now_func: Callable[[], float] | None = None) -> None:
+        self._now = time.monotonic if now_func is None else now_func
+        self._windows: dict[str, tuple[float, int]] = {}
+
+    def record(self, logger: logging.Logger, node_last6: str) -> None:
+        moment = self._now()
+        window = self._windows.get(node_last6)
+        if window is not None and moment - window[0] < self._WINDOW_SECONDS:
+            self._windows[node_last6] = (window[0], window[1] + 1)
+            return
+        if window is not None and window[1] > 0:
+            logger.warning(
+                "oracle_mesh_presence=device_unmapped_repeats node=%s count=%d",
+                node_last6, window[1],
+            )
+        logger.warning("oracle_mesh_presence=device_unmapped node=%s", node_last6)
+        self._windows[node_last6] = (moment, 0)
+
+
+def _unmapped_log(request: Request) -> _UnmappedLog:
+    tracker = getattr(request.app.state, "unmapped_presence_log", None)
+    if not isinstance(tracker, _UnmappedLog):
+        tracker = _UnmappedLog()
+        request.app.state.unmapped_presence_log = tracker
+    return tracker
+
+
 def _refusal_reason(exc: Exception) -> str:
     """The bounded refusal text a log line may carry.
 
@@ -146,14 +187,19 @@ def _pairing_refusal_log(request: Request) -> _PairingRefusalLog:
 
 async def _record_mesh_presence(
     request: Request, source: "OracleMeshReturnSource", entries: list[dict[str, Any]],
-) -> None:
-    """UPSERT the server-stamped receipt; every failure is log-only."""
+) -> list[str]:
+    """UPSERT the server-stamped receipt; every failure is log-only.
+
+    Returns one outcome word per entry (written, unmapped, write_failed, no_store)
+    for the diagnostic beat summary; nothing downstream reads it.
+    """
     store = getattr(request.app.state, "mesh_device_presence_store", None)
     if not callable(getattr(store, "upsert", None)):
-        return
+        return ["no_store"] * len(entries)
     resolver = getattr(request.app.state, "mesh_presence_generation_resolver", None)
     pairing = getattr(request.app.state, "pc_device_pairing_store", None)
     received_at = datetime.now(timezone.utc)
+    outcomes: list[str] = []
     for entry in entries:
         reported = entry["device_id"]
         # A name carrying this deployment's pairing tag is a claim attempt, and
@@ -213,13 +259,23 @@ async def _record_mesh_presence(
                 directory = await pairing.device_scope(device_id=reported)
             except Exception:
                 directory = None
+                count_outcome(request.app, "directory_error")
         if directory is not None:
             canonical = directory["device_id"]
             accounts = list(directory["account_refs"])
+            # PR-B: an active, unpaused link is the confirmed pairing; its owners
+            # get the connector context row ensured, at most once per window.
+            for owner in accounts:
+                try:
+                    schedule_pairing_owner_context(request.app, owner)
+                except Exception:  # best-effort: the presence receipt below must still be recorded
+                    logging.getLogger(__name__).warning("pairing_connector_context=schedule_failed")
         else:
+            count_outcome(request.app, "no_link")
             scope = source.device_scope(device_id=reported)
             if scope is None:
-                logging.getLogger(__name__).warning("oracle_mesh_presence=device_unmapped")
+                _unmapped_log(request).record(logging.getLogger(__name__), str(reported)[-6:])
+                outcomes.append("unmapped")
                 continue
             canonical = scope["device_id"]
             accounts = [scope["account_ref"]]
@@ -255,5 +311,8 @@ async def _record_mesh_presence(
                 # later reader never has to trust read-time discipline alone.
                 account_refs=accounts,
             )
+            outcomes.append("written")
         except Exception:
+            outcomes.append("write_failed")
             logging.getLogger(__name__).warning("oracle_mesh_presence=store_failed")
+    return outcomes

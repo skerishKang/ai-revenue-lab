@@ -22,6 +22,7 @@ from .local_agent_gate_left import GateLeft
 from .pc_correlation import run_hash as _pc_run_hash
 from . import local_agent_mesh_command_phases as phases, local_agent_mesh_stall_watch as stall
 from .pairing_tag_recarry import PAIRING_TAG_RECARRY_SECONDS, mark_carried, should_carry
+from .presence_connected_carry import connected_entries, connected_provider_for
 from .local_agent_result_payload import result_payload
 
 import base64
@@ -58,6 +59,7 @@ from .local_agent_meshcentral_command_port import (
 )
 from .local_agent_helper_attachment import pipe_client_template
 from .local_agent_mesh_user_heartbeat import USER_HELPER_TRANSPORT_HEARTBEAT_PS
+from .local_agent_mesh_console_minute import console_exchange
 from .local_agent_oracle_background_shell import run_background_with_console, run_dispatch_command
 from .local_agent_oracle_user_mode import (
     acknowledge_user_mode_result,
@@ -396,6 +398,10 @@ _PENDING_META_NAME = "pending-result.json"
 _PENDING_BODY_NAME = "pending-result.body"
 _PENDING_BODY_PREFIX = "pending-result-"
 _PENDING_BODY_SUFFIX = ".body"
+
+
+# #261201: one summary line per this many seconds of presence beats.
+PRESENCE_BEAT_SUMMARY_SECONDS = 600.0  # tier-limit-keep: 3 journal summary cadence only; it never gates a beat
 
 
 class OracleMeshChannelRefused(RuntimeError):
@@ -767,9 +773,10 @@ class OracleMeshExecutor:
         presence_provider: Optional[Callable[[], Any]] = None,
         pairing_provider: Optional[Callable[[], Any]] = None,
         presence_round_begin: Optional[Callable[[], None]] = None,
-        read_single_roundtrip: bool = True,
+        read_single_roundtrip: bool = True, connected_provider: Optional[Callable[[int], Any]] = None,
         session_enabled: bool | None = None,
         share_clock: Callable[[], float] | None = None,
+        presence_beat_log: str | None = None,
     ) -> None:
         # The result lane may be aimed at the Chat host on this machine — the one
         # origin shape the edge middleware guards, rather than the public Worker. The
@@ -894,6 +901,7 @@ class OracleMeshExecutor:
         if pairing_provider is not None and not callable(pairing_provider):
             raise ContractError("the pairing provider must be callable")
         self._pairing_provider = pairing_provider
+        self._connected_provider = connected_provider  # #261202, see presence_connected_carry
         # The round boundary of a shared device table, if the deployment hands one
         # over. It is called before either provider is read, never after.
         if presence_round_begin is not None and not callable(presence_round_begin):
@@ -905,6 +913,16 @@ class OracleMeshExecutor:
         if share_clock is not None and not callable(share_clock):
             raise ContractError("the share clock must be callable")
         self._share_clock = share_clock if callable(share_clock) else time.monotonic
+        # #261201: the beat line is written on a change of the carried state, with one
+        # summary per window. KAGENT_PRESENCE_BEAT_LOG=poll restores one line per beat.
+        mode = presence_beat_log if presence_beat_log is not None else os.environ.get(
+            "KAGENT_PRESENCE_BEAT_LOG", "changes")
+        self._beat_log_mode = "poll" if str(mode).strip().lower() == "poll" else "changes"
+        self._beat_clock = time.monotonic
+        self._beat_key = None
+        self._beat_polls = 0
+        self._beat_changes = 0
+        self._beat_window_at = self._beat_clock()
 
     # ---- channel -------------------------------------------------------
     def _origin_for(self, path: str) -> str:
@@ -1075,9 +1093,10 @@ class OracleMeshExecutor:
             # ordinary presence fills what is left. Anything that does not fit is
             # simply not carried, and its tag stays unreported until a later poll.
             carried_ids = {entry["device_id"] for entry in tagged}
-            entries = (tagged + [
+            stable = (tagged + [
                 entry for entry in configured if entry["device_id"] not in carried_ids
             ])[:MAX_PRESENCE_ENTRIES]
+            entries = stable + connected_entries(self, {e["device_id"] for e in stable}, MAX_PRESENCE_ENTRIES - len(stable))
             self._carried_pairing_tags = [
                 entry.pop("pairing_tag") for entry in entries if "pairing_tag" in entry
             ]
@@ -1090,15 +1109,43 @@ class OracleMeshExecutor:
         # #8043: a measurement line for the beat cadence, so an operator can
         # tell a slow beat from a slow refusal window in the journal. The values
         # the beat carries are never printed - only when it arrived and how many
-        # nodes it named.
-        print(
-            "oracle-mesh-executor presence_beat at=%s nodes=%d" % (
-                datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
-                len(entries),
-            ),
-            flush=True,
-        )
+        # nodes it named. #261201: the line is written when the carried state
+        # changes, and once per summary window otherwise (see _presence_beat_log).
+        self._presence_beat_log(entries, stable)
         return {"presence": entries}
+
+    def _presence_beat_log(self, entries: list[dict[str, Any]], stable: list | None = None) -> None:
+        """One journal line per change of the carried state, and one summary per window.
+
+        #261201: a quiet beat used to write a journal line on every poll. The beat
+        itself is sent exactly as before; only the line is quieter. The key is what
+        the server receives (device, connection, name), never the values printed.
+        KAGENT_PRESENCE_BEAT_LOG=poll restores one line per beat.
+        """
+        stamp = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        if self._beat_log_mode == "poll":
+            print("oracle-mesh-executor presence_beat at=%s nodes=%d" % (stamp, len(entries)), flush=True)
+            return
+        key = tuple(sorted(
+            (entry["device_id"], entry["connected"], entry.get("agent_name", ""))
+            for entry in (entries if stable is None else stable)
+        ))
+        self._beat_polls += 1
+        if key != self._beat_key:
+            self._beat_key = key
+            self._beat_changes += 1
+            print("oracle-mesh-executor presence_beat at=%s nodes=%d" % (stamp, len(entries)), flush=True)
+        now = self._beat_clock()
+        if now - self._beat_window_at >= PRESENCE_BEAT_SUMMARY_SECONDS:
+            print(
+                "oracle-mesh-executor presence_beat summary at=%s polls=%d changes=%d nodes=%d window_seconds=%d" % (
+                    stamp, self._beat_polls, self._beat_changes, len(entries),
+                    int(now - self._beat_window_at)),
+                flush=True,
+            )
+            self._beat_window_at = now
+            self._beat_polls = 0
+            self._beat_changes = 0
 
     def _presence_entry(self, row: Any) -> Optional[dict[str, Any]]:
         """One beat entry, or ``None`` when the row is not a well-formed beat.
@@ -1284,7 +1331,7 @@ class OracleMeshExecutor:
                 or not str(dispatch.file_path).lower().endswith((".png", ".jpg", ".jpeg", ".webp", ".gif"))):
             return None
         try:
-            with self._console_lock(dispatch.node_ref):
+            with self._console_lock(dispatch.node_ref), console_exchange("read", dispatch.node_ref):
                 result = self._command_port.run_command(
                     node_ref=dispatch.node_ref,
                     command=preview_script(dispatch.file_path),
@@ -1522,7 +1569,7 @@ class OracleMeshExecutor:
         )
         call_started = time.monotonic()
         try:
-            with self._console_lock(dispatch.node_ref):
+            with self._console_lock(dispatch.node_ref), console_exchange("read", dispatch.node_ref):
                 outcome = self._command_port.run_command(
                     node_ref=dispatch.node_ref,
                     command=script,
@@ -1656,7 +1703,7 @@ class OracleMeshExecutor:
             "Write-Output ('PADIEM_PC_REPARSE=' + $encoded);"
         )
         try:
-            with self._console_lock(node_ref):
+            with self._console_lock(node_ref), console_exchange("read", node_ref):
                 outcome = self._command_port.run_command(
                     node_ref=node_ref, command=script, timeout_seconds=30,
                 )
@@ -2990,8 +3037,11 @@ class OracleMeshExecutor:
         thread.start()
         return stop
 
-    def start_drive_reporting(self, source):
-        """Use the production queue channel; no Broker or PC grant is involved."""
+    def start_drive_reporting(self, source, *, on_demand=False):
+        """Use the production queue channel; no Broker or PC grant is involved.
+
+        ``on_demand`` asks a PC for its drives only when the queue lists it as requested.
+        """
         from .local_agent_mesh_drive_reporter import MeshDriveReporter
 
         if self._queue_origin is None:
@@ -2999,10 +3049,18 @@ class OracleMeshExecutor:
         reporter = getattr(self, "_drive_reporter", None)
         if reporter is None:
             reporter = MeshDriveReporter(post=self._post, source=source,
-                                         may_report=self._claim_gate)
+                                         may_report=self._claim_gate, on_demand=on_demand)
             self._drive_reporter = reporter
         reporter.start()
         return reporter
+
+    def drive_command_source(self):
+        """A drive list read with one ordinary remote command per asked-for PC."""
+        from .local_agent_mesh_concurrency import console_line_busy
+        from .local_agent_mesh_drive_command import MeshDriveCommandSource, run_drive_command
+
+        return MeshDriveCommandSource(
+            run=lambda node_ref: run_drive_command(self, node_ref), busy=console_line_busy)
 
     def start_helper_ready_reporting(self, source, env):
         """#7987: helper readiness rides the drive round; off unless the switch is set."""
@@ -3101,7 +3159,7 @@ def make_oracle_mesh_executor(
     presence_provider: Optional[Callable[[], Any]] = None,
     pairing_provider: Optional[Callable[[], Any]] = None,
     presence_round_begin: Optional[Callable[[], None]] = None,
-    read_single_roundtrip: bool = True,
+    read_single_roundtrip: bool = True, connected_provider: Optional[Callable[[int], Any]] = None,
     session_enabled: bool | None = None,
     # #7065: opt-in run-as-user. False keeps the argv an existing host already sends.
     run_as_user: bool = False,
@@ -3198,7 +3256,7 @@ def make_oracle_mesh_executor(
         pending_dir=work_dir,
         claim_gate=claim_gate,
         presence_provider=presence_provider,
-        pairing_provider=pairing_provider,
+        pairing_provider=pairing_provider, connected_provider=connected_provider,
         presence_round_begin=presence_round_begin,
     )
 
@@ -3353,7 +3411,13 @@ def main(environ: Optional[dict[str, str]] = None) -> int:
                                     poll carries one beat per device
       ORACLE_MESH_HELPER_READY_REPORT
                                     optional; 1 adds the user-session helper
-                                    readiness read to the drive round (#7987)
+                                    readiness read to the drive round (#7987),
+                                    and only while MESH_QUEUE_PC_PROBE is on
+      MESH_QUEUE_PC_PROBE           optional; on brings back the old rounds in
+                                    which this executor asks every paired PC
+                                    about its helper and drives. Unset, it asks
+                                    nothing on its own and fetches a drive list
+                                    only for a PC the queue lists as requested
     Secrets are read from files at call time; they never appear on argv.
     """
     import os
@@ -3375,8 +3439,7 @@ def main(environ: Optional[dict[str, str]] = None) -> int:
         )
         # #5553: observe presence only for the device this deployment names.
         # An unnamed target omits the field instead of guessing a device.
-        presence_provider = None
-        pairing_provider = None
+        presence_provider = pairing_provider = connected_provider = None
         beat = None
         raw_devices = env.get("MESH_FAILOVER_DEVICE_ID", "").strip()
         presence_device_ids = list(dict.fromkeys(part.strip() for part in raw_devices.split(","))) if raw_devices else []
@@ -3463,6 +3526,8 @@ def main(environ: Optional[dict[str, str]] = None) -> int:
                     entries.append(entry)
                 return entries
 
+            connected_provider = connected_provider_for(beat.rows, presence_device_ids)  # #261202
+
         queue_origin = env.get("ORACLE_MESH_QUEUE_ORIGIN", "").strip() or None
         default_idle_max = COM2_IDLE_POLL_MAX_SECONDS if queue_origin else IDLE_POLL_MAX_SECONDS
         raw_idle_max = env.get("ORACLE_MESH_IDLE_POLL_MAX_SECONDS")
@@ -3508,7 +3573,7 @@ def main(environ: Optional[dict[str, str]] = None) -> int:
             # the official client was ever started.
             timeout_seconds=_step_timeout_seconds(env),
             presence_provider=presence_provider,
-            pairing_provider=pairing_provider,
+            pairing_provider=pairing_provider, connected_provider=connected_provider,
             presence_round_begin=beat.begin_round if beat is not None else None,
             read_single_roundtrip=_single_roundtrip_enabled(env),
             # #7065: opt-in only. The connector keeps running its commands as the
@@ -3542,18 +3607,32 @@ def main(environ: Optional[dict[str, str]] = None) -> int:
     executor.start_channel_watchdog()
 
     if queue_origin:
-        from .local_agent_mesh_drive_inventory import MeshDriveInventorySource
-
-        drive_source = MeshDriveInventorySource(
-            meshctrl_js=need("ORACLE_MESH_MESHCTRL_JS"), mesh_url=mesh_url,
-            login_user=need("ORACLE_MESH_LOGIN_USER"),
-            password_provider=password_provider,
-            login_key_file=env.get("ORACLE_MESH_LOGIN_KEY_FILE", "").strip() or None,
-        )
         from .local_agent_mesh_helper_ready import helper_ready_enabled
-        if helper_ready_enabled(env):
-            executor.start_helper_ready_reporting(drive_source, env)
-        executor.start_drive_reporting(drive_source)
+        from .local_agent_pc_probe import STATS, pc_probe_enabled, start_line_reporting
+        # The server asks a PC nothing on its own unless MESH_QUEUE_PC_PROBE is on:
+        # no readiness round, no status file download, and a drive list only for a
+        # PC somebody asked about, read with one ordinary remote command. A probe-era
+        # switch left on in the environment (ORACLE_MESH_HELPER_READY_REPORT) does not
+        # bring the round back by itself.
+        probing = pc_probe_enabled(env)
+        STATS.configure(probing)
+        if probing:
+            # The old rounds ride the agent console: the bridge sends one expression per
+            # PC and needs the operator account's agent console right.
+            from .local_agent_mesh_drive_inventory import MeshDriveInventorySource
+
+            drive_source = MeshDriveInventorySource(
+                meshctrl_js=need("ORACLE_MESH_MESHCTRL_JS"), mesh_url=mesh_url,
+                login_user=need("ORACLE_MESH_LOGIN_USER"),
+                password_provider=password_provider,
+                login_key_file=env.get("ORACLE_MESH_LOGIN_KEY_FILE", "").strip() or None,
+            )
+            if helper_ready_enabled(env):
+                executor.start_helper_ready_reporting(drive_source, env)
+            executor.start_drive_reporting(drive_source)
+        else:
+            executor.start_drive_reporting(executor.drive_command_source(), on_demand=True)
+        start_line_reporting()
 
     # #7994: the opt-in flag selects the worker pool; 0 keeps the serial loop.
     from .local_agent_mesh_concurrency import run_service_loop

@@ -1252,6 +1252,7 @@ class MeshCentralCliCommandPort:
         console_chunk_chars: int | None = None,
         dispatch_expires_at: str | None = None,
         silent_cap_seconds: float | None = None,
+        reap_idle_on_timeout: bool = True,
     ) -> MeshCentralCommandOutcome:
         def phase(name: str) -> None:
             if callable(phase_observer):
@@ -1408,6 +1409,7 @@ class MeshCentralCliCommandPort:
             keep_dispatch_ids=_keep_id_literals(checked_dispatch, keep_dispatch_ids),
             line_guard=line_guard,
             line_probe=line_probe,
+            reap_idle_on_timeout=reap_idle_on_timeout,
             silent_wait_seconds=dispatch_silent_wait_seconds(
                 dispatch_expires_at, base_seconds=_silent_wait_seconds(),
                 cap_seconds=silent_cap_seconds,
@@ -1537,6 +1539,7 @@ class MeshCentralCliCommandPort:
         line_guard: Callable[[], bool] | None = None,
         line_probe: bool | None = None,
         silent_wait_seconds: float | None = None,
+        reap_idle_on_timeout: bool = True,
     ) -> MeshCentralCommandOutcome:
         """Run one command, and free the console line when something else holds it.
 
@@ -1579,14 +1582,9 @@ class MeshCentralCliCommandPort:
             if attempts >= 2:
                 break
             phase(phases.LINE_RETRY)
-        # #7180: an expired wait on a PC whose answer never came is the shape a
-        # lost dispatch's orphan console produces (measured 2026-11-08: one idle
-        # agent child silenced every PC command for 19 hours). The reaper ends
-        # exactly that process — agent's direct child, older than the age bound,
-        # conhost-only children, nothing of ours live — and it rides every
-        # timed_out completion of this wait, so the silent-wait bound reports the
-        # outage AND the lane actually frees.
-        if outcome.termination == "timed_out":
+        # #7180: recover orphaned consoles after ordinary timeouts. A short
+        # status/stop exchange releases its turn without a second exchange.
+        if outcome.termination == "timed_out" and reap_idle_on_timeout:
             self._reap_idle_console(
                 node_ref=node_ref, dispatch_id=dispatch_id,
                 keep_dispatch_ids=keep_dispatch_ids, phase=phase,

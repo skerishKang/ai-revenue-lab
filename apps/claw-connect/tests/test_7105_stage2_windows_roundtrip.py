@@ -58,6 +58,16 @@ pytestmark = pytest.mark.skipif(
 
 SECRET = b"deployment-secret-for-the-7105-round-trip"
 DEVICE = "dev_" + uuid.uuid4().hex
+
+
+def _accept_when_ready(listener, window=1.0, limit=60.0):
+    """accept() now gives control back when nobody has connected yet (#9308); these servers wait for their client."""
+    deadline = time.monotonic() + limit
+    while time.monotonic() < deadline:
+        connection = listener.accept(window)
+        if connection is not None:
+            return connection
+    raise AssertionError("no client connected")
 TASK_DEVICE = "dev_$D62t1_" + uuid.uuid4().hex
 
 
@@ -454,7 +464,7 @@ def test_real_client_reattaches_with_the_same_id_after_pipe_loss(tmp_path, cut, 
     def accept_requests():
         # start, attach, optional stop and repeat attach, delivery receipt
         for index in range(5 if stop else 3):
-            conn = listener.accept(1)
+            conn = _accept_when_ready(listener)
             if index == 0:
                 write = conn.write_all
 
@@ -529,7 +539,7 @@ def test_reattachable_client_falls_back_only_after_an_old_helper_refuses_the_fie
 
     def serve():
         for _ in range(2):
-            statuses.append(service.handle_connection(listener.accept(1), secret=SECRET, guard=guard,
+            statuses.append(service.handle_connection(_accept_when_ready(listener), secret=SECRET, guard=guard,
                                                       peer_verifier=lambda _: None))
 
     server = threading.Thread(target=serve, daemon=True)

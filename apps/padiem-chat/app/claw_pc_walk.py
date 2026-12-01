@@ -9,9 +9,11 @@ from pathlib import Path
 from padiem_ai_core.pc_walk_arguments import SEARCH_PAGE_ROWS, WALK_CURSOR
 from padiem_ai_core.powershell_literal import ps_utf8_literal
 
+from .claw_pc_parser_exe import pc_parser_function_lines, pc_parser_search_lines
 from .claw_pc_search_command import (
     PC_SEARCH_OFFICE_EXTENSIONS, PC_SEARCH_TEXT_EXTENSIONS, pc_search_query,
 )
+from .claw_pc_search_legacy import legacy_walk_document_function_lines
 from .claw_pc_search_pager import _root_ok
 from .pc_share_timeout import registered_share_search_path, share_roots_of
 
@@ -30,6 +32,7 @@ def pc_walk_command(
     depth: int = 1, page_size: int = SEARCH_PAGE_ROWS, cancel: bool = False,
     registered_share_roots: list[str] | None = None,
     test_state_root: str | None = None, slice_ms: int = PC_WALK_SLICE_MS,
+    parser_ready: bool = False,
 ) -> str:
     """The roots and identities come from the signed server-side PC grant."""
     if (mode not in {"list", "name", "content"} or not roots
@@ -56,7 +59,7 @@ def pc_walk_command(
                 raise ValueError("unregistered PC walk share")
         directories.append({"label": label, "path": path})
     binding = json.dumps(
-        [owner, device, directories, mode, query, depth],
+        [owner, device, directories, mode, query, depth, parser_ready],
         ensure_ascii=False, separators=(",", ":"),
     )
     fingerprint = hashlib.sha256(binding.encode("utf-8")).hexdigest()
@@ -67,7 +70,7 @@ def pc_walk_command(
             (fingerprint + "\n" + request_ref).encode("utf-8"),
         ).hexdigest()[:32],
         "page_size": page_size, "cancel": cancel, "test_state_root": test_state_root,
-        "slice_ms": slice_ms,
+        "slice_ms": slice_ms, "parser_ready": parser_ready,
     }
     setup = "$config=" + ps_utf8_literal(json.dumps(config)) + "|ConvertFrom-Json"
     snippets = []
@@ -76,8 +79,13 @@ def pc_walk_command(
         snippets.append("$textExtensions=@(" + ",".join(map(ps_utf8_literal, PC_SEARCH_TEXT_EXTENSIONS)) + ")")
         snippets.append("$officeExtensions=@(" + ",".join(map(ps_utf8_literal, PC_SEARCH_OFFICE_EXTENSIONS)) + ")")
     if mode == "content":
-        source = (_SOURCE / "claw_pc_walk_document.py").read_bytes()
-        snippets.append("$documentCode='" + base64.b64encode(source).decode("ascii") + "'")
+        if parser_ready:
+            snippets.extend(pc_parser_function_lines(source_max_bytes=None))
+            snippets.extend(pc_parser_search_lines())
+        else:
+            source = (_SOURCE / "claw_pc_walk_document.py").read_bytes()
+            snippets.append("$documentCode='" + base64.b64encode(source).decode("ascii") + "'")
+            snippets.extend(legacy_walk_document_function_lines())
     walker = (_SOURCE / "claw_pc_walk.ps1").read_text(encoding="utf-8")
     # The signed walk config carries the verified UNC paths. The legacy timed
     # share declaration is for the member command, not administrator pages.

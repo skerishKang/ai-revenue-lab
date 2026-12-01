@@ -19,15 +19,16 @@ APP = app_source() + chat_history_module_source() + project_module_source()  # R
 
 
 def test_project_and_recent_have_independent_explicit_collapse_controls():
-    for section, button, target in (
-        ("projectsSection", "projectsToggleButton", "projectsList projectsEmpty"),
-        ("historySection", "historyToggleButton", "historyList historyEmpty"),
+    # 2026-12-02: projects start open; the recent list starts folded and is read when opened.
+    for section, button, target, expanded in (
+        ("projectsSection", "projectsToggleButton", "projectsList projectsEmpty", "true"),
+        ("historySection", "historyToggleButton", "historyList historyEmpty", "false"),
     ):
         assert f'id="{section}"' in HTML
         match = re.search(r'<button[^>]+id="' + button + r'"[^>]*>', HTML)
         assert match is not None
         assert f'aria-controls="{target}"' in match.group()
-        assert 'aria-expanded="true"' in match.group()
+        assert f'aria-expanded="{expanded}"' in match.group()
         assert f'"{button}"' in JS
         assert f'"{section}"' in JS
     assert 'id="projectCreateButton"' in HTML

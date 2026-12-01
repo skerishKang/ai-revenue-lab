@@ -55,7 +55,7 @@
   const COPY = Object.freeze({
     ko: {
       heading: "이 계정과 연결된 PC",
-      help: "지금 쓰는 Windows PC에서 설치 파일을 한 번 열면 이 계정에 저절로 연결됩니다.",
+      help: "지금 쓰는 윈도우 컴퓨터에서 설치 파일을 한 번 열면 이 계정에 저절로 연결됩니다.",
       connect: "이 PC 연결하기",
       connecting: "PC 연결 파일을 준비하고 있습니다.",
       connected: "설치 파일을 내려받았습니다. 아래 여는 방법대로 해 주세요.",
@@ -418,20 +418,20 @@
     // the name is what a chat request addresses.
     const name = element("span", "pc-pairing-name", link.label || t.unnamed);
     name.title = name.textContent;
+    // The second line is rendered by the post-card detail module, keeping this
+    // card within its reviewed size cap without changing its name/menu contract.
+    // #8873: the identity column stays in the detail module's CSS sheet.
+    const identity = element("span", "pc-pairing-identity");
+    identity.append(name, element("small", "pc-pairing-detail",
+      window.PadiemPcPairingRowDetail?.text(link) || ""));
     // #6694 (A): an active link whose MeshCentral agent is not connected is a
     // PC that is offline right now - the pairing record is not the connection.
     // The badge says so, with the moment the node was last actually connected.
     const stateKey = link.state === "active" && link.online !== true ? "offline" : link.state;
     let stateText = t.linkState[stateKey] || link.state || "";
     if (stateKey === "offline") {
-      const at = new Date(link.last_seen_at || "");
-      if (!Number.isNaN(at.getTime())) {
-        const pad = (n) => String(n).padStart(2, "0");
-        const stamp = at.getFullYear() + "-" + String(at.getMonth() + 1).padStart(2, "0")
-          + "-" + String(at.getDate()).padStart(2, "0") + " "
-          + pad(at.getHours()) + ":" + pad(at.getMinutes());
-        stateText += " · " + t.offlineLastSeen + " " + stamp;
-      }
+      const stamp = window.PadiemPcPairingRowDetail?.timestamp(link.last_seen_at);
+      if (stamp) stateText += " · " + t.offlineLastSeen + " " + stamp;
     }
     const state = element("span", "pc-pairing-state", stateText);
     // A paused link arrives with state "paused": it is still connected, and the
@@ -474,7 +474,7 @@
     const nameCancel = element("button", "pc-pairing-name-cancel connector-retry", t.cancel);
     nameCancel.type = "button";
     editor.append(nameField, nameSave, nameCancel);
-    row.append(name, state, menu, editor);
+    row.append(identity, state, menu, editor);
     window.PadiemPcShareApproval?.mount(row, link, actions.shareApproved);
 
     toggle.addEventListener("click", () => {
@@ -635,7 +635,6 @@
     view.section.addEventListener("keydown", (event) => {
       if (event && event.key === "Escape") closeMenus();
     });
-
     function stopPoll() {
       if (poll) clearInterval(poll.id);
       poll = null;
@@ -653,6 +652,7 @@
           stopPoll();
           return;
         }
+        if (!surfaceOpen() || document.visibilityState === "hidden") return;
         handle.rounds += 1;
         await load(true);
         const fresh = lastLinks.find((link) =>

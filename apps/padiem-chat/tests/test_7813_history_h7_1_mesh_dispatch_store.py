@@ -120,7 +120,7 @@ def test_public_method_names_are_unchanged() -> None:
 
 def test_mro_is_fixed() -> None:
     assert [c.__name__ for c in D1HistoryStore.__mro__] == [
-        "D1HistoryStore", "RunStore", "RunEventStore", "MeshDispatchStore",
+        "D1HistoryStore", "RunStore", "RunEventStore", "JobMetaStore", "MeshDispatchStore",
         "ConversationStore", "AccountStore", "ApprovalHandoffStore", "StoreCore", "object",
     ]
     assert history_entry.MeshDispatchStore is mesh_module.MeshDispatchStore

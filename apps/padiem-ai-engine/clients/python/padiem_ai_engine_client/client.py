@@ -632,7 +632,7 @@ _PC_XLSX_RANGE_RE = re.compile(r"([A-Z]{1,3})([1-9][0-9]{0,6}):([A-Z]{1,3})([1-9
 
 def _valid_pdf_selection(page, count):
     return (type(page) is int and type(count) is int
-            and 1 <= page <= (1 << 40) and 1 <= count <= _PC_PDF_MAX_PAGES)
+            and 1 <= page <= (1 << 40) and count >= 1)  # syntax only; Chat verifies caller grade
 
 
 def _valid_xlsx_selection(sheet, cell_range):
@@ -652,7 +652,7 @@ def _valid_xlsx_selection(sheet, cell_range):
     x, y = number(a), number(b)
     row_start, row_end = int(start), int(end)
     return (1 <= x <= y <= 16384 and 1 <= row_start <= row_end <= 1048576
-            and (y - x + 1) * (row_end - row_start + 1) <= _PC_XLSX_MAX_CELLS)
+            )  # syntax only; Chat verifies caller grade
 
 
 _PC_GATEWAY_TOOLS = {
@@ -768,7 +768,7 @@ def _parse_pc_gateway(value):
         raise ValueError("Invalid PC gateway tool arguments")
     if tool in _PC_GATEWAY_PAGED_SEARCH_TOOLS and (
             ("cursor" in args and _PC_GATEWAY_SEARCH_CURSOR.fullmatch(args["cursor"]) is None)
-            or ("page_size" in args and (type(args["page_size"]) is not int or not 1 <= args["page_size"] <= 50))
+            or ("page_size" in args and (type(args["page_size"]) is not int or not 1 <= args["page_size"] <= 50))  # tier-limit-keep: 3 mirrors the receiving-side page rows (SEARCH_PAGE_ROWS); this package has no core dependency
             or ("cancel" in args and (type(args["cancel"]) is not bool
                                       or args["cancel"] and "cursor" not in args))):
         raise ValueError("Invalid PC gateway tool arguments")

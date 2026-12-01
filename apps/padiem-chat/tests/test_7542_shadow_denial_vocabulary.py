@@ -62,11 +62,17 @@ async def test_new_judge_denial_codes_now_get_a_verdict(code, cache, capsys):
 
 
 @pytest.mark.parametrize("cache", [False, True])
-async def test_identical_new_path_denial_is_a_match(cache, capsys):
-    """The same new-path code on both sides is a denial match."""
+@pytest.mark.parametrize("code", ["inactive_auth_session", "canonical_scope_not_established"])
+async def test_identical_new_path_denial_is_named_by_its_cause(code, cache, capsys):
+    """The same code on both sides keeps its verdict; the context-row refusal is named.
+
+    A missing connector context row refused on both sides is named, not left as a
+    generic match; every other shared code keeps its denial match.
+    """
+    reason = "connector_context_missing" if code == "canonical_scope_not_established" else "denial_match"
     binding = Binding()
-    binding.session_error = "canonical_scope_not_established"
-    binding.error = {"ok": False, "error": {"code": "canonical_scope_not_established", "message": "denied"}}
+    binding.session_error = code
+    binding.error = {"ok": False, "error": {"code": code, "message": "denied"}}
 
     async def call(authority, _request):
         with pytest.raises(IdentityBridgeError):
@@ -76,7 +82,7 @@ async def test_identical_new_path_denial_is_a_match(cache, capsys):
     await settled()
 
     out = capsys.readouterr().out.strip()
-    assert out.endswith("method=owner_scope reason=denial_match latency=lt100ms")
+    assert out.endswith("method=owner_scope reason=" + reason + " latency=lt100ms")
 
 
 @pytest.mark.parametrize("cache", [False, True])

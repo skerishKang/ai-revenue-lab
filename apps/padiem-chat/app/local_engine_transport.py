@@ -61,6 +61,10 @@ MODEL_REQUEST_PATHS = frozenset(
         ENGINE_ORCHESTRATE_STREAM_PATH,
     }
 )
+# #9098: a verified administrator's model-bound Engine work is not cut by our request
+# timeout. The research evidence lane and the attachment upload are that work too; health
+# and cancel answer in one reply and keep the member window.
+ADMIN_UNBOUNDED_PATHS = MODEL_REQUEST_PATHS | frozenset({ENGINE_RESEARCH_PATH, ENGINE_MULTIMODAL_ATTACHMENTS_PATH})
 _MAX_ATTACHMENT_BASE64_CHARS = ((MAX_B14_IMAGE_BYTES + 2) // 3) * 4 + 4
 MAX_ATTACHMENT_REQUEST_BYTES = _MAX_ATTACHMENT_BASE64_CHARS + (8 * 1024)
 ALLOWED_PATHS = frozenset(
@@ -197,7 +201,7 @@ class LocalEngineHttpTransport:
 
     def _request_timeout(self, path: str, body: bytes | None) -> float | None:
         """#7459: PC tool turns carry timeout_seconds=None (#5573) and may exceed 30s."""
-        if path in MODEL_REQUEST_PATHS and current_model_limits.get() is ADMIN_MODEL_LIMITS:
+        if path in ADMIN_UNBOUNDED_PATHS and current_model_limits.get() is ADMIN_MODEL_LIMITS:
             return None
         if path not in (ENGINE_ORCHESTRATE_PATH, ENGINE_ORCHESTRATE_RESUME_PATH) or not body:
             return self._timeout

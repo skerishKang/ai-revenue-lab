@@ -474,6 +474,11 @@ class _FakePipeKernel:
     def ConnectNamedPipe(self, handle, overlapped):  # noqa: N802 - Win32 name
         return 1
 
+    def SetNamedPipeHandleState(self, handle, mode, *rest):  # noqa: N802 - Win32 name
+        # #9308: an accepted instance is switched from the listening (non-blocking) mode to blocking.
+        self.modes_set = getattr(self, "modes_set", []) + [(handle, mode._obj.value)]
+        return 1
+
     def CloseHandle(self, handle):  # noqa: N802 - Win32 name
         self.closed.append(handle)
         return 1
@@ -503,6 +508,7 @@ def test_the_name_is_claimed_again_whenever_the_listener_holds_no_instance(monke
     assert listener._live == 1
 
     first = listener.accept(1)
+    assert kernel.modes_set and kernel.modes_set[-1][1] == 0   # the accepted instance is blocking again (#9308)
     assert not kernel.open_modes[-1] & flag      # own connection still open
     assert listener._live == 2
     first.close()

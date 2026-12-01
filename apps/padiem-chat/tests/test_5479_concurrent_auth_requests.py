@@ -178,8 +178,8 @@ def test_the_scheduled_export_releases_its_proxy_when_it_settles(monkeypatch):
 
     waited: list[object] = []
     worker = module.Default(
-        SimpleNamespace(),
         SimpleNamespace(waitUntil=waited.append),
+        SimpleNamespace(),
     )
     request = SimpleNamespace(url="https://example.invalid/health", js_object=object())
     response = asyncio.run(worker.fetch(request))

@@ -40,7 +40,7 @@ test("Chat and Claw share a group; the tool menu and meeting entry remain reacha
   assert.doesNotMatch(html, /id="meetingNavButton"[^>]*disabled/);
   assert.match(html, /data-locale-key="nav-meeting"/);
   assert.match(locale, /"nav-meeting": "Meeting notes"/);
-  assert.match(locale, /"nav-meeting": "회의록"/);
+  assert.match(locale, /"nav-meeting": "회의 정리 — 녹음·기록"/);
 });
 
 test("meeting is a central workspace, never modal or second site", () => {
@@ -81,7 +81,7 @@ test("meeting header reuses the shared standalone view pattern and carries its o
   // page follows the same rule instead of translating the brand.
   assert.equal((locale.match(/"meeting-kicker": "Padiem Meeting"/g) || []).length, 2);
   assert.match(locale, /"meeting-title": "Meeting notes"/);
-  assert.match(locale, /"meeting-title": "회의록"/);
+  assert.match(locale, /"meeting-title": "회의 정리 — 녹음·기록"/);
 });
 
 test("meeting first screen rises on the shared Chat/Claw curve", () => {
@@ -124,7 +124,7 @@ test("a visitor may open the meeting page while the session guard stays on the c
   // browsable without a session, so the guard moved from the nav to the actions.
   assert.doesNotMatch(capture, /trigger\.disabled/);
   assert.match(capture, /shell\.dataset\.state = "meeting";/);
-  assert.match(capture, /if \(!signedIn\) say\("Padiem 로그인 후 회의록을 이용할 수 있습니다\."\);/);
+  assert.match(capture, /if \(!signedIn\) say\("파디엠 로그인 후 회의 정리를 이용할 수 있습니다\."\);/);
   assert.match(capture, /startButton\.disabled = state\.active \|\| state\.pending \|\| !signedIn/);
   assert.match(capture, /startButton\.disabled = !signedIn \|\| controller\.snapshot\(\)\.active/);
   // 대표 결정 2026-11-08: results that do not exist are HIDDEN, not gray

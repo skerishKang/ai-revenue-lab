@@ -122,6 +122,9 @@
         ? details.maxAttempts : null;
       var intervalMs = Number.isInteger(details.intervalMs) && details.intervalMs >= 0
         ? details.intervalMs : 2000;
+      // Explicit caller-supplied intervals keep their existing contract.
+      var backoff = !Number.isInteger(details.intervalMs) || details.intervalMs < 0;
+      var nextDelayMs = intervalMs;
       var onPending = typeof details.onPending === "function" ? details.onPending : null;
       var last = {kind: "pending"};
       for (var attempt = 0; maxAttempts === null || attempt < maxAttempts; attempt += 1) {
@@ -135,7 +138,10 @@
         // The caller keeps its own wording truthful between reads; this cannot
         // end the turn and cannot start another one.
         if (onPending) onPending(last);
-        if (maxAttempts === null || attempt + 1 < maxAttempts) await sleep(intervalMs, signal);
+        if (maxAttempts === null || attempt + 1 < maxAttempts) {
+          await sleep(nextDelayMs, signal);
+          if (backoff) nextDelayMs = Math.min(10000, Math.ceil(nextDelayMs * 1.5)); // tier-limit-keep: 2 bounded backoff
+        }
       }
       return {kind: "pending", conversationId: last.conversationId || conversationId || null};
     }

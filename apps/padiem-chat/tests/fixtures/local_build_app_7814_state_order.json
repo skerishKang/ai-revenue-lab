@@ -152,6 +152,8 @@
    "pc_pairing_install_url",
    "pc_pairing_user_helper_url",
    "pc_pairing_user_helper_sha256",
+   "pc_pairing_user_parser_sha256",
+   "pc_pairing_user_manifest_sha256",
    "pdfmd_com2_ready",
    "queue_client"
   ],
@@ -276,6 +278,8 @@
    "pc_pairing_install_url",
    "pc_pairing_user_helper_sha256",
    "pc_pairing_user_helper_url",
+   "pc_pairing_user_manifest_sha256",
+   "pc_pairing_user_parser_sha256",
    "pdfmd_com2_ready",
    "platform_admin_authority",
    "platform_admin_role_store",
@@ -1000,6 +1004,13 @@
    ],
    [
     "/api/connectors/status",
+    [
+     "GET",
+     "HEAD"
+    ]
+   ],
+   [
+    "/api/connectors/{connector_id}/dependents",
     [
      "GET",
      "HEAD"
@@ -2204,6 +2215,18 @@
     [
      "GET",
      "HEAD"
+    ]
+   ],
+   [
+    "/api/claw/memory/{memory_id}",
+    [
+     "PATCH"
+    ]
+   ],
+   [
+    "/api/claw/memory/{memory_id}",
+    [
+     "DELETE"
     ]
    ],
    [
@@ -2746,6 +2769,8 @@
    "pc_pairing_install_url",
    "pc_pairing_user_helper_url",
    "pc_pairing_user_helper_sha256",
+   "pc_pairing_user_parser_sha256",
+   "pc_pairing_user_manifest_sha256",
    "pdfmd_com2_ready",
    "queue_client"
   ],
@@ -2870,6 +2895,8 @@
    "pc_pairing_install_url",
    "pc_pairing_user_helper_sha256",
    "pc_pairing_user_helper_url",
+   "pc_pairing_user_manifest_sha256",
+   "pc_pairing_user_parser_sha256",
    "pdfmd_com2_ready",
    "platform_admin_authority",
    "platform_admin_role_store",
@@ -3594,6 +3621,13 @@
    ],
    [
     "/api/connectors/status",
+    [
+     "GET",
+     "HEAD"
+    ]
+   ],
+   [
+    "/api/connectors/{connector_id}/dependents",
     [
      "GET",
      "HEAD"
@@ -4798,6 +4832,18 @@
     [
      "GET",
      "HEAD"
+    ]
+   ],
+   [
+    "/api/claw/memory/{memory_id}",
+    [
+     "PATCH"
+    ]
+   ],
+   [
+    "/api/claw/memory/{memory_id}",
+    [
+     "DELETE"
     ]
    ],
    [

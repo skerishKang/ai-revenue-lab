@@ -122,7 +122,7 @@ try{
   $stateInfo=Get-Item -LiteralPath $StateRoot -Force
   if(($stateInfo.Attributes -band 1024) -ne 0){Refuse 'search_state_invalid';return}
   $fingerprint=Digest ($script:Root+'|'+$Query+'|'+$Mode)
-  $constraints=Digest ([string]$PageSize+'|'+$PageScanCap+'|'+$TotalScanCap+'|'+$SessionTimeMs+'|'+$MaxResults+'|'+$MaxContentBytes)
+  $constraints=Digest ([string]$PageSize+'|'+$PageScanCap+'|'+$TotalScanCap+'|'+$SessionTimeMs+'|'+$MaxResults+'|'+$MaxContentBytes+'|'+$ParserReady)
   if(-not $Cursor){
     $existing=@(Get-ChildItem -LiteralPath $StateRoot -Filter 'search_*.json' -File -Force)
     foreach($oldFile in $existing){
@@ -187,6 +187,8 @@ try{
   }
   $script:CancelPath=Join-Path $StateRoot ("search_"+$state.id+".cancel")
   $script:DeferredFiles=[int]$state.deferred
+  $script:OfficeReader='none'
+  $script:ParserError=''
   $script:Watch=[Diagnostics.Stopwatch]::StartNew()
   $script:CreatedUtc=[DateTime]::Parse($state.created,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind)
   $script:Interrupted=$false
@@ -203,6 +205,12 @@ try{
   $status='running';$reason='page_full'
   $ext=@('.txt','.md','.csv','.log','.json','.xml','.yml','.yaml','.html','.css','.js','.ts','.py','.ps1','.sql','.ini','.cfg','.bat','.sh')
   $office=@('.pdf','.docx','.xlsx','.hwpx')
+  $officeMedia=@{
+    '.pdf'='application/pdf'
+    '.docx'='application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+    '.xlsx'='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    '.hwpx'='application/hwp+zip'
+  }
   while($stack.Count -gt 0){
     if(Test-Path -LiteralPath $script:CancelPath){$status='cancelled';$reason='cancelled';break}
     if($null -ne $SessionTimeMs -and
@@ -273,12 +281,14 @@ try{
     }
     $file=[IO.FileInfo]::new($path)
     $found=$null
+    $nameHit=$file.Name.IndexOf($Query,[StringComparison]::OrdinalIgnoreCase) -ge 0
     if($Mode -eq 'name'){
-      if($file.Name.IndexOf($Query,[StringComparison]::OrdinalIgnoreCase) -ge 0){
-        $found=@{line=$null;snippet=''}
+      if($nameHit){
+        $found=@{line=$null;snippet='';kind='name_only'}
       }
     }elseif($ext -contains $file.Extension.ToLowerInvariant()){
       $found=Text-Match $path $Query
+      if($null -ne $found){$found.kind='matched'}
       if($script:Interrupted){
         # The file was not finished: the next page reads it again from the start.
         $frame.index=[int]$frame.index-1
@@ -289,14 +299,39 @@ try{
       }
     }elseif($Mode -eq 'content' -and
             $office -contains $file.Extension.ToLowerInvariant()){
-      $script:DeferredFiles++
+      if(-not $ParserReady){
+        $script:OfficeReader='unavailable'
+        $script:ParserError='parser_not_installed'
+        $script:DeferredFiles++
+        if($nameHit){$found=@{line=$null;snippet='';kind='deferred'}}
+      }else{
+        $script:OfficeReader='parser'
+        $extension=$file.Extension.ToLowerInvariant()
+        $match=Invoke-PadiemDocumentSearch -path $file.FullName -name $file.Name `
+          -mediaType $officeMedia[$extension] -query $Query -size ([int64]$file.Length)
+        if(Test-Path -LiteralPath $script:CancelPath){
+          $frame.index=[int]$frame.index-1
+          $state.scanned=[int]$state.scanned-1
+          $status='cancelled';$reason='cancelled';break
+        }
+        if($match.ok){
+          if($null -ne $match.snippet){
+            $found=@{line=$null;snippet=[string]$match.snippet;kind='matched'}
+          }elseif($nameHit){
+            $found=@{line=$null;snippet='';kind='name_only'}
+          }
+        }else{
+          $script:DeferredFiles++
+          if($nameHit){$found=@{line=$null;snippet='';kind='deferred'}}
+        }
+      }
     }
     if($null -ne $found){
       [void]$rows.Add([ordered]@{
         path=$path.Substring($script:RootPrefix.Length)
         size_bytes=[int64]$file.Length
         modified_utc=$file.LastWriteTimeUtc.ToString('o')
-        content_state=$(if($Mode -eq 'name'){'name_only'}else{'matched'})
+        content_state=$found.kind
         line=$found.line;snippet=$found.snippet
       })
       $state.matches=[int]$state.matches+1
@@ -322,7 +357,8 @@ try{
     has_more=$more;truncated=($status -eq 'truncated')
     scan_truncated=(@('scan_total_limit','session_time_limit','directory_changed','result_limit','content_deferred') -contains $reason)
     engine=$(if($Mode -eq 'name'){'list'}else{'bounded-stream'})
-    office=$(if($script:DeferredFiles -gt 0){'unavailable'}else{'none'})
+    office=$script:OfficeReader
+    parser_error=$script:ParserError
     page_size=$PageSize;session_time_ms=$SessionTimeMs
     count=$rows.Count;total_results=[int]$state.matches
     scanned_page=$scannedPage;scanned_total=[int]$state.scanned
@@ -332,5 +368,9 @@ try{
     expires_utc=$state.expires;entries=@($rows)
   }|ConvertTo-Json -Compress -Depth 8
 }catch{
-  Refuse 'search_execution_failed'
+  $code=$_.Exception.Message
+  if($code -cnotmatch '^(parser_unavailable|parser_manifest_invalid|parser_hash_mismatch|parser_version_mismatch|parser_execution_failed|parser_timeout|extractor_unavailable|response_bytes_limit)$'){
+    $code='search_execution_failed'
+  }
+  Refuse $code
 }

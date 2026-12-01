@@ -56,9 +56,9 @@ workers_stub.Response = _Response
 
 
 class _WorkerEntrypoint:
-    def __init__(self, env=None, ctx=None):
-        self.env = env
+    def __init__(self, ctx, env):
         self.ctx = ctx
+        self.env = env
 
 
 workers_stub.WorkerEntrypoint = _WorkerEntrypoint
@@ -102,7 +102,7 @@ class _Request:
 import asyncio
 
 fake_env = SimpleNamespace()
-response = asyncio.run(module.Default(fake_env).fetch(_Request()))
+response = asyncio.run(module.Default(None, fake_env).fetch(_Request()))
 
 checks = {
     "WORKER_FIRST_INIT_COMPLETES": response is not None,

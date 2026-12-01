@@ -9,13 +9,17 @@ from __future__ import annotations
 
 from typing import Any
 
+from .history_conversation_page import (
+    CONVERSATION_PAGE_DEFAULT, CONVERSATION_PAGE_MAX, conversation_public,
+    decode_conversation_cursor, encode_conversation_cursor, kind_clause,
+)
 from .history_constants import MAX_HISTORY_TITLE_CHARS, MAX_PROJECTS, _APPEND_EXCHANGE_SQL, _require_product_scope, strip_pc_scope_marker
 from .history_errors import HistoryError, HistoryForbidden, HistoryPinUnavailable
 from .history_ids import _chat_id, _message_id, _message_reference, _project_id, validate_conversation_id, validate_project_fields
 from .history_pinned import _pinned_column_missing
 from .history_project_cursor import decode_project_cursor, encode_project_cursor
 from .history_rows import _changed_rows, _project_from_row
-from .history_search import MAX_CONVERSATION_SEARCH_RESULTS, MAX_CONVERSATION_SEARCH_SCAN_ROWS, _normalize_search_query, _search_snippet
+from .history_search import _normalize_search_query, _search_snippet
 from .history_store_core import StoreCore
 from .history_text import _bounded_text, _now_iso, _title_from_user_text
 from .history_types import ProjectProfile
@@ -63,6 +67,60 @@ class ConversationStore(StoreCore):
             "pinned": row.get("pinned") is not None and bool(row.get("pinned")),
         } for row in rows]
 
+    async def list_conversations_page(
+        self, user_id: str, *, product_scope: str, limit: int = CONVERSATION_PAGE_DEFAULT,
+        cursor: str | None = None, kind: str = "all",
+    ) -> tuple[list[dict[str, Any]], str | None]:
+        """최근 대화 한 페이지와 다음 위치(없으면 None).
+
+        정렬은 목록과 같은 "고정 먼저, 최근 수정 순"이고 같은 시각은 id 내림차순이다.
+        계정 등급의 최근 대화 상한(``chat_recent_conversations``)은 위치에 돌려준 개수를 실어
+        페이지를 넘겨도 지켜진다. ``kind``는 ``chat``(외부 AI 작업 제외), ``tool``(외부 AI
+        작업만), ``all``이다. 잘못된 위치는 ``ConversationCursorError``.
+        """
+
+        scope = _require_product_scope(product_scope)
+        size = CONVERSATION_PAGE_DEFAULT if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1 \
+            else min(limit, CONVERSATION_PAGE_MAX)
+        cap = (await self._history_tier_limits(user_id, scope)).chat_recent_conversations
+        pinned = updated_at = last_id = None
+        returned = 0
+        if cursor is not None:
+            pinned, updated_at, last_id, returned = decode_conversation_cursor(cursor)
+        remaining = size if cap is None else min(size, cap - returned)
+        if remaining < 1:
+            return [], None
+        kind_sql, kind_values = kind_clause(kind)
+        base_values: list[Any] = [user_id, scope, *kind_values]
+        sql = ("SELECT id, title, project_id, created_at, updated_at, pinned FROM conversations "
+               "WHERE user_id=? AND product_scope=? AND deleted_at IS NULL" + kind_sql)
+        fallback = ("SELECT id, title, project_id, created_at, updated_at FROM conversations "
+                    "WHERE user_id=? AND product_scope=? AND deleted_at IS NULL" + kind_sql)
+        values, fallback_values = list(base_values), list(base_values)
+        if cursor is not None:
+            sql += " AND (pinned < ? OR (pinned = ? AND (updated_at < ? OR (updated_at = ? AND id < ?))))"
+            values += [pinned, pinned, updated_at, updated_at, last_id]
+            fallback += " AND (updated_at < ? OR (updated_at = ? AND id < ?))"
+            fallback_values += [updated_at, updated_at, last_id]
+        sql += " ORDER BY pinned DESC, updated_at DESC, id DESC LIMIT ?"
+        fallback += " ORDER BY updated_at DESC, id DESC LIMIT ?"
+        values.append(remaining + 1)
+        fallback_values.append(remaining + 1)
+        try:
+            rows = await self._all(sql, *values)
+        except Exception as exc:
+            if not _pinned_column_missing(exc):
+                raise
+            rows = await self._all(fallback, *fallback_values)
+        page = rows[:remaining]
+        next_cursor = None
+        if len(rows) > remaining and page and (cap is None or returned + len(page) < cap):
+            last = page[-1]
+            next_cursor = encode_conversation_cursor(
+                last.get("pinned") is not None and bool(last.get("pinned")),
+                str(last["updated_at"]), str(last["id"]), returned + len(page))
+        return [conversation_public(row) for row in page], next_cursor
+
     async def search_conversations(
         self, user_id: str, query: str, *, product_scope: str,
         limit: int | None = None,
@@ -81,11 +139,13 @@ class ConversationStore(StoreCore):
         reason. `lower()` on both sides keeps the ASCII case-insensitivity that
         `LIKE` gave, and there is no wildcard left to escape.
         """
-        needle = _normalize_search_query(query)
-        if not needle:
+        if not isinstance(query, str) or not query.strip():
             return []
         scope = _require_product_scope(product_scope)
         limits = await self._history_tier_limits(user_id, scope)
+        needle = _normalize_search_query(query, limits.chat_search_query_chars)
+        if not needle:
+            return []
         result_cap = limits.chat_search_results
         scan_cap = limits.chat_search_scan_rows
         requested = result_cap if limit is None else max(1, int(limit))
@@ -117,7 +177,10 @@ class ConversationStore(StoreCore):
             "created_at": str(row.get("created_at", "")),
             "updated_at": str(row.get("updated_at", "")),
             "pinned": row.get("pinned") is not None and bool(row.get("pinned")),
-            "snippet": _search_snippet(strip_pc_scope_marker(str(row.get("hit") or "")), query),
+            "snippet": _search_snippet(
+                strip_pc_scope_marker(str(row.get("hit") or "")), query,
+                limits.chat_search_snippet_chars,
+            ),
         } for row in rows]
 
     async def list_project_conversations(
@@ -338,8 +401,11 @@ class ConversationStore(StoreCore):
 
     async def append_exchange(self, user_id: str, conversation_id: str | None, user_text: str, assistant_text: str, project_id: str | None = None, *, product_scope: str, assistant_message_id: str | None = None) -> str:
         scope = _require_product_scope(product_scope)
-        user_content = _bounded_text(user_text, "user_text")
-        assistant_content = _bounded_text(assistant_text, "assistant_text")
+        message_chars = await self._history_message_limit(user_id, scope)
+        user_content = _bounded_text(user_text, "user_text", max_chars=message_chars)
+        assistant_content = _bounded_text(
+            assistant_text, "assistant_text", max_chars=message_chars,
+        )
         now = _now_iso()
         cid = conversation_id
         creating = cid is None
@@ -375,7 +441,7 @@ class ConversationStore(StoreCore):
         persisted = False
         try:
             for msg_id, raw in ((user_msg_id, user_text.strip()), (answer_msg_id, assistant_text.strip())):
-                key = await self._put_full_message(cid, msg_id, raw)
+                key = await self._put_full_message(cid, msg_id, raw, preview_limit=message_chars)
                 if key is not None:
                     r2_keys.append((msg_id, key))
             if creating:

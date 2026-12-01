@@ -904,6 +904,15 @@
  },
  {
   "type": "Route",
+  "path": "/api/connectors/{connector_id}/dependents",
+  "methods": [
+   "GET",
+   "HEAD"
+  ],
+  "endpoint": "connector_dependents"
+ },
+ {
+  "type": "Route",
   "path": "/api/connectors/google/drive/disconnect",
   "methods": [
    "POST"
@@ -2458,6 +2467,22 @@
    "HEAD"
   ],
   "endpoint": "claw_memory_detail"
+ },
+ {
+  "type": "Route",
+  "path": "/api/claw/memory/{memory_id}",
+  "methods": [
+   "PATCH"
+  ],
+  "endpoint": "claw_memory_update"
+ },
+ {
+  "type": "Route",
+  "path": "/api/claw/memory/{memory_id}",
+  "methods": [
+   "DELETE"
+  ],
+  "endpoint": "claw_memory_delete"
  },
  {
   "type": "Route",

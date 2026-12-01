@@ -315,11 +315,11 @@ def _pc_files_wait_seconds() -> float | None:
     return float(PC_FILES_WAIT_SECONDS)
 
 
-def _pc_page_response_wait_seconds() -> float:
-    # Send the durable job receipt inside the reply window. This only ends
-    # the HTTP wait for a page; the PC can finish the same page later.
-    wait = _pc_files_wait_seconds()
-    return float(PC_FILES_WAIT_SECONDS) if wait is None else wait
+def _pc_page_response_wait_seconds() -> float | None:
+    # A member's page is answered inside a reply window with the durable job
+    # receipt; the PC can finish the same page later. A verified administrator
+    # has no such window (#9098), so the grade row decides, as for every read.
+    return _pc_files_wait_seconds()
 
 
 def _pc_files_resume_dispatch(arguments) -> str | None:
@@ -443,6 +443,11 @@ _PC_FILES_DOWNSTREAM_STAGE = {
     "oracle_mesh_workspace_unavailable": "pc_files_workspace_unavailable",
     "oracle_mesh_dispatch_unavailable": "pc_files_dispatch_unavailable",
     "oracle_mesh_unconfigured": "pc_files_unconfigured",
+    # #261202: the PC ran and the stored original could not be read back (a queue read that
+    # timed out). It is a lost result, not a refusal, and it must not read as pc_files_denied.
+    "oracle_mesh_original_unavailable": "pc_files_output_missing",
+    "pc_output_store_unavailable": "pc_files_output_missing",
+    "pc_output_unavailable": "pc_files_output_missing",
 }
 
 # --- temporary compatibility aliases (#5151) --------------------------------
@@ -2116,6 +2121,11 @@ def _make_pc_read_chunk_handler(*, service, request_factory, secret):
             )
         if not isinstance(arguments, Mapping):
             raise ToolHandlerError("pc_chunk_arguments_invalid", "Invalid range arguments")
+        scope = PC_QUERY_RUN_SCOPE.get()
+        # Only the server-authored MCP gateway sets unbounded_wait from its
+        # verified grade. Missing or non-True state keeps member selectors.
+        limits = (ADMIN_LIMITS if isinstance(scope, dict) and scope.get("unbounded_wait") is True
+                  else MEMBER_LIMITS)
         line_mode = "start_line" in arguments or "line_count" in arguments
         pdf_mode = "page" in arguments or "page_count" in arguments
         xlsx_mode = "sheet" in arguments or "range" in arguments
@@ -2132,7 +2142,9 @@ def _make_pc_read_chunk_handler(*, service, request_factory, secret):
         if pdf_mode:
             from padiem_ai_core.pc_document_selectors import valid_pdf_selection
             page, page_count = arguments["page"], arguments["page_count"]
-            if not valid_pdf_selection(page, page_count):
+            # Grammar only. Chat authorizes the actual grade before the PC
+            # command; the signed result states whether it was admin.
+            if not valid_pdf_selection(page, page_count, max_page_count=limits.read_pdf_max_pages):
                 raise ToolHandlerError("pc_chunk_arguments_invalid", "Invalid PDF page range")
             offset = length = start_line = line_count = sheet = cell_range = None
             reference = "%s\npdf\n%d\n%d" % (path, page, page_count)
@@ -2140,7 +2152,7 @@ def _make_pc_read_chunk_handler(*, service, request_factory, secret):
         elif xlsx_mode:
             from padiem_ai_core.pc_document_selectors import valid_xlsx_selection
             sheet, cell_range = arguments["sheet"], arguments["range"]
-            if not valid_xlsx_selection(sheet, cell_range):
+            if not valid_xlsx_selection(sheet, cell_range, max_cells=limits.read_xlsx_max_cells):
                 raise ToolHandlerError("pc_chunk_arguments_invalid", "Invalid XLSX sheet and cell range")
             offset = length = start_line = line_count = page = page_count = None
             reference = "%s\nxlsx\n%s\n%s" % (path, sheet, cell_range)
@@ -2261,6 +2273,7 @@ def _make_pc_read_chunk_handler(*, service, request_factory, secret):
                     final["output"], offset=offset, length=length,
                     start_line=start_line, line_count=line_count,
                     page=page, page_count=page_count, sheet=sheet, cell_range=cell_range,
+                    limits=(ADMIN_LIMITS if final.get("read_unbounded") is True else MEMBER_LIMITS),
                 )
                 emit_progress("result")
                 return {

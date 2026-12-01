@@ -281,3 +281,29 @@ def test_streamed_extractor_reads_bounded_blocks_and_keeps_utf16_cursor():
     assert page(2, 1)["error"] == "offset_not_character_boundary"
     for wrong in (raw[:-1], raw + b"x"):
         assert page(0, 5, wrong) == {"ok": False, "error": "source_changed"}
+
+
+def test_streamed_fixed_parser_search_returns_only_a_snippet():
+    import io
+    import struct
+    from kagent.pc_document_binary_wire import STREAM_MAGIC, parse_binary
+    from zipfile import ZipFile
+
+    source = io.BytesIO()
+    with ZipFile(source, "w") as archive:
+        archive.writestr("word/document.xml", (
+            "<document><body><p><r><t>nee</t></r><r><t>dle inside fixed parser</t></r></p></body></document>"
+        ))
+    raw = source.getvalue()
+
+    def search(query):
+        header = json.dumps({
+            "mode": "search", "name": "sample.docx",
+            "media_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "size_bytes": len(raw), "query": query,
+        }).encode("utf-8")
+        frame = STREAM_MAGIC + struct.pack("!I", len(header)) + header + raw
+        return parse_binary(io.BytesIO(frame))
+
+    assert search("needle") == {"ok": True, "snippet": "needle inside fixed parser"}
+    assert search("absent") == {"ok": True, "snippet": None}

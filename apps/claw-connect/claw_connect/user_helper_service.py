@@ -9,8 +9,8 @@ stage-1 functions, called unchanged.
 Three facts shape this module:
 
 * **One request, one process — for commands.** A command request never reuses a
-  child. Authenticated attachments admit each dispatch separately and run their
-  Job Objects side by side; the legacy non-attached path keeps its command lock.
+  child. Authenticated attachments run their Job Objects side by side when profile
+  admission is available; storage failure falls back to the legacy command lock.
   Since #7065 stage 3 each connection is served on its own thread, because a
   session operation (``shell=session``) is a short question to a program the
   helper already keeps and must be answered while a long command is still running.
@@ -34,7 +34,6 @@ from __future__ import annotations
 
 import base64
 import ctypes
-import hashlib
 import json
 import logging
 import os
@@ -46,7 +45,6 @@ import threading
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any, Callable, Protocol
 
 from .user_session_helper import (
@@ -69,7 +67,8 @@ from .user_session_helper import (
     verify_nonce,
     working_directory,
 )
-from .user_command_admission import UserCommandAdmission
+from .helper_job_cleanup import schedule_helper_job_cleanup
+from .user_command_admission import production_admission
 from .user_command_attachment import CommandAttachments
 from .user_session_manager import SessionManager, _job_for
 from .user_helper_peer import (
@@ -197,10 +196,17 @@ _FILE_FLAG_FIRST_PIPE_INSTANCE = 0x00080000
 _PIPE_TYPE_BYTE = 0x00000000
 _PIPE_READMODE_BYTE = 0x00000000
 _PIPE_WAIT = 0x00000000
+#: A listening instance is created non-blocking so that waiting for a client can be bounded (#9308). A blocking
+#: ConnectNamedPipe ignores every timeout: an idle helper then never reached its loop again, so it could neither
+#: announce readiness to the updater nor hear its request to stop. An accepted connection is switched back to
+#: blocking before anyone reads or writes it.
+_PIPE_NOWAIT = 0x00000001
 _PIPE_REJECT_REMOTE_CLIENTS = 0x00000008
 _PIPE_UNLIMITED_INSTANCES = 255
 _ERROR_INVALID_PARAMETER = 87
 _ERROR_PIPE_CONNECTED = 535
+_ERROR_PIPE_LISTENING = 536
+_ACCEPT_POLL_INTERVAL_SECONDS = 0.02  # tier-limit-keep: 4 접속 대기 확인 간격(바쁜 대기 방지)
 _ERROR_BROKEN_PIPE = 109
 _ERROR_NO_DATA = 232
 _ERROR_SEM_TIMEOUT = 121
@@ -239,6 +245,9 @@ def _kernel32():
         kernel.PeekNamedPipe.restype = ctypes.c_int
         kernel.PeekNamedPipe.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ulong,
                                          ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong), ctypes.c_void_p]
+        kernel.SetNamedPipeHandleState.restype = ctypes.c_int
+        kernel.SetNamedPipeHandleState.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong),
+                                                   ctypes.c_void_p, ctypes.c_void_p]
         kernel.CloseHandle.restype = ctypes.c_int
         kernel.CloseHandle.argtypes = [ctypes.c_void_p]
         kernel.WaitNamedPipeW.restype = ctypes.c_int
@@ -453,7 +462,7 @@ class WindowsPipeListener:
         handle = self._kernel.CreateNamedPipeW(
             ctypes.c_wchar_p("\\\\.\\pipe\\" + self._name),
             open_mode,
-            _PIPE_TYPE_BYTE | _PIPE_READMODE_BYTE | _PIPE_WAIT | _PIPE_REJECT_REMOTE_CLIENTS,
+            _PIPE_TYPE_BYTE | _PIPE_READMODE_BYTE | _PIPE_NOWAIT | _PIPE_REJECT_REMOTE_CLIENTS,
             _PIPE_UNLIMITED_INSTANCES,
             PIPE_BUFFER_BYTES,
             PIPE_BUFFER_BYTES,
@@ -475,16 +484,27 @@ class WindowsPipeListener:
         """Wait for one connection, or return ``None`` when the wait expired."""
         if self._handle is None or _is_invalid_handle(self._handle):
             self._handle = self._create_instance()
-        connected = self._kernel.ConnectNamedPipe(self._handle, None)
-        if not connected:
+        deadline = time.monotonic() + float(timeout_seconds)
+        while True:
+            connected = self._kernel.ConnectNamedPipe(self._handle, None)
+            if connected:
+                break
             error = ctypes.get_last_error()
             if error == _ERROR_PIPE_CONNECTED:
                 # A client connected between create and connect: already served.
-                pass
-            elif error == _ERROR_SEM_TIMEOUT:
-                return None
-            else:
-                raise UserHelperError(USER_HELPER_REFUSED, f"the pipe accept failed (winerr={error})")
+                break
+            if error in (_ERROR_PIPE_LISTENING, _ERROR_SEM_TIMEOUT):
+                # Nobody has connected yet: wait a little, and give control back once the window is over.
+                if time.monotonic() >= deadline:
+                    return None
+                time.sleep(_ACCEPT_POLL_INTERVAL_SECONDS)
+                continue
+            raise UserHelperError(USER_HELPER_REFUSED, f"the pipe accept failed (winerr={error})")
+        # From here on the connection behaves as it always did: reads and writes block.
+        wait_mode = ctypes.c_ulong(_PIPE_WAIT)
+        if not self._kernel.SetNamedPipeHandleState(self._handle, ctypes.byref(wait_mode), None, None):
+            error = ctypes.get_last_error()
+            raise UserHelperError(USER_HELPER_REFUSED, f"the pipe could not be made blocking (winerr={error})")
         connection = WindowsPipeConnection(self._handle, release=self._release_instance)
         # The instance now belongs to the connection; prepare next if possible.
         self._handle = None
@@ -778,7 +798,8 @@ def _kill_process_tree(process: subprocess.Popen) -> None:
 
 
 def _serve_streaming(connection: Connection | None, request, *, attachment=None,
-                     on_started: Callable[[], None] | None = None) -> str:
+                     on_started: Callable[[], None] | None = None,
+                     on_finished: Callable[[str, int | None], None] | None = None) -> str:
     """#7107: run one stage-2 command, stream its output, and never time it out.
 
     Legacy commands use the connection as their lifetime. An authenticated
@@ -882,16 +903,9 @@ def _serve_streaming(connection: Connection | None, request, *, attachment=None,
         "truncated": False,
         "duration_ms": int((time.monotonic() - started) * 1000),
     }
+    if on_finished is not None:
+        on_finished("cancelled" if cancelled else "ok", exit_code)
     return "served" if writer.send(final) and not cancelled else "refused"
-
-
-def _production_admission(device_id: str):
-    program_data = os.environ.get("ProgramData")
-    if os.name != "nt" or not program_data:
-        return None
-    directory = (Path(program_data) / "Padiem" / "user-helper-jobs"
-                 / hashlib.sha256(device_id.encode("utf-8")).hexdigest())
-    return UserCommandAdmission(directory, owner=device_id)
 
 
 def serve_pipe(*, device_id: str, secret: bytes, listener: Listener | None = None,
@@ -909,10 +923,10 @@ def serve_pipe(*, device_id: str, secret: bytes, listener: Listener | None = Non
     can be injected only by Python callers, never by the shipped entry point.
 
     #7065 stage 3: each accepted connection is served on its own thread (up to
-    ``MAX_CONNECTION_THREADS``). Attached commands use per-dispatch admission and
-    run independently; legacy commands keep the existing lock. The loop owns the
-    session manager for this run: when the loop ends, every session it kept is
-    ended with it. The returned counts cover every connection the loop accepted —
+    ``MAX_CONNECTION_THREADS``). Attached commands use per-dispatch profile admission
+    and run independently; unavailable storage keeps the serial fallback. The loop
+    owns the session manager for this run: when the loop ends, every session it kept
+    is ended with it. The returned counts cover every connection the loop accepted —
     it waits for the ones still being served.
     """
     if not isinstance(secret, (bytes, bytearray)) or not secret:
@@ -922,10 +936,11 @@ def serve_pipe(*, device_id: str, secret: bytes, listener: Listener | None = Non
     own_sessions = sessions is None
     session_manager = sessions if sessions is not None else SessionManager()
     guard = ReplayGuard()
-    admission = _production_admission(device_id) if listener is None else None
-    attachments = CommandAttachments(admission=admission)
-    stats = ServeStats()
     command_lock = threading.Lock()
+    admission = production_admission() if listener is None else None
+    attachments = CommandAttachments(admission=admission, command_lock=command_lock)
+    cleanup_stop = schedule_helper_job_cleanup(admission.directory) if admission is not None else None
+    stats = ServeStats()
     slots = threading.BoundedSemaphore(MAX_CONNECTION_THREADS)
     counter_lock = threading.Lock()
     in_flight = [0]
@@ -982,6 +997,8 @@ def serve_pipe(*, device_id: str, secret: bytes, listener: Listener | None = Non
             else:
                 serve(connection, False)
     finally:
+        if cleanup_stop is not None:
+            cleanup_stop.set()
         for worker in workers:
             worker.join()
         attachments.close()

@@ -1,6 +1,7 @@
 """#8192: public release manifest and administrator-only observed PC versions."""
 from __future__ import annotations
 
+import os
 import re
 from urllib.parse import urlsplit
 
@@ -11,7 +12,9 @@ from .central_model_control_routes import _central_admin
 from .pc_device_pairing_routes import _body, _now, user_helper_config
 from .auth_routes import current_user_id
 from .pc_helper_rollout import DEVICE_HEADER, change_plan, device_offer, load_plan, summarize
+from .pc_helper_pair_release import release_pair_from_helper
 from .pc_helper_registration_routes import PATH as ADMIN_REFRESH_PATH, admin_refresh_updaters, registration_view
+from .pc_helper_update import UPDATER_SHA256, updater_download_url
 
 HELPER_VERSION_PATH = "/api/pc/helper-version"
 ADMIN_PC_VERSIONS_PATH = "/api/admin/ops-pc-versions"
@@ -40,8 +43,20 @@ def helper_manifest(state):
             or _RELEASE_VERSION.fullmatch(parts[-2]) is None
             or any(part in (".", "..") for part in parts)):
         return None
+    parser_sha = getattr(state, "pc_pairing_user_parser_sha256", None) or ""
+    manifest_sha = getattr(state, "pc_pairing_user_manifest_sha256", None) or ""
+    if bool(parser_sha) != bool(manifest_sha):
+        return None  # A half-configured release cannot fall back to helper-only.
+    pair = release_pair_from_helper(url, parser_sha, manifest_sha) if parser_sha else {}
+    if pair is None:
+        return None
     return {"version": parts[-2], "sha256": sha, "download_url": url,
-            "min_supported_version": MIN_SUPPORTED_VERSION}
+            "min_supported_version": MIN_SUPPORTED_VERSION, **pair}
+
+
+def _updater_self_refresh_on() -> bool:
+    """#9309: off unless the server environment says on (1, true or on)."""
+    return (os.getenv("PC_HELPER_UPDATER_SELF_REFRESH") or "").strip().lower() in {"1", "true", "on"}
 
 
 async def pc_helper_version(request):
@@ -54,6 +69,9 @@ async def pc_helper_version(request):
                                       device_id=request.headers.get(DEVICE_HEADER), install_id=True)
     except Exception:
         return JSONResponse({"error": "helper_release_unavailable"}, status_code=503, headers=_NO_STORE)
+    if _updater_self_refresh_on():
+        # #9309: the PC's updater may replace its own script by this pinned file (checked against the SHA-256 there).
+        manifest = {**manifest, "updater_sha256": UPDATER_SHA256, "updater_url": updater_download_url()}
     # Device-specific and immediately revocable. No shared cached offer.
     return JSONResponse(manifest, headers=_NO_STORE)
 

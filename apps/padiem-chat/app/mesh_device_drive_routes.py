@@ -59,7 +59,11 @@ async def mesh_device_drive_report(request: Request) -> JSONResponse:
 
 
 async def mesh_device_drive_targets(request: Request) -> JSONResponse:
-    """Read-only executor target list; never reveals owners or approved roots."""
+    """Read-only executor target list; never reveals owners or approved roots.
+
+    ``device_ids`` is every active PC (the old, probing executor reads this) and
+    ``requested`` the PCs a person asked the drives of (the on-demand executor reads this).
+    """
     source = _channel_source(request)
     if source is None:
         return _error(503, "oracle_mesh_unconfigured")
@@ -72,7 +76,19 @@ async def mesh_device_drive_targets(request: Request) -> JSONResponse:
         devices = await pairing.list_active_device_ids()
     except Exception:
         return _error(503, "mesh_drives_unavailable")
-    return _response({"ok": True, "device_ids": devices})
+    # ``requested`` is the part an executor that probes nothing on its own reads: the
+    # active PCs a person asked about whose last list is older than ten minutes. A store
+    # that cannot say, or a failure, means nobody is asked for.
+    requested: list[str] = []
+    lister = getattr(getattr(request.app.state, "mesh_device_drive_store", None),
+                     "requested_drive_devices", None)
+    if callable(lister) and isinstance(devices, list):
+        try:
+            asked = await lister()
+            requested = [device for device in devices if device in set(asked)]
+        except Exception:
+            requested = []
+    return _response({"ok": True, "device_ids": devices, "requested": requested})
 
 
 __all__ = ["MESH_DEVICE_DRIVES_PATH", "MESH_DEVICE_DRIVE_TARGETS_PATH",

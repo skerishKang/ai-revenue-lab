@@ -10,6 +10,7 @@ REPO_ROOT = PORTFOLIO_DIR.parents[1]
 MANIFEST = PORTFOLIO_DIR / "business-manifest.js"
 APPS_README = REPO_ROOT / "apps" / "README.md"
 BACKLOG = REPO_ROOT / "docs" / "portfolio" / "BUSINESS_CANDIDATE_BACKLOG.md"
+VERTICAL_STACK = REPO_ROOT / "docs" / "architecture" / "PADIEM_AI_VERTICAL_STACK.md"
 
 
 class Business14And54IdentityTests(unittest.TestCase):
@@ -18,6 +19,7 @@ class Business14And54IdentityTests(unittest.TestCase):
         cls.manifest = MANIFEST.read_text(encoding="utf-8")
         cls.apps_readme = APPS_README.read_text(encoding="utf-8")
         cls.backlog = BACKLOG.read_text(encoding="utf-8")
+        cls.vertical_stack = VERTICAL_STACK.read_text(encoding="utf-8")
 
     def test_manifest_has_current_b14_and_b54_identity(self) -> None:
         self.assertRegex(
@@ -45,34 +47,36 @@ class Business14And54IdentityTests(unittest.TestCase):
         self.assertIn('w:"apps/korean-ai-code-agent/"', entry)
 
     def test_apps_readme_keeps_router_inside_b14_and_integrated_b54_as_client(self) -> None:
-        self.assertIn("Business 14 is the public model-access platform.", self.apps_readme)
-        self.assertIn("routing is an internal Business 14 capability", self.apps_readme)
+        # The stable workspace index replaced the older product narrative; the same
+        # facts now live at their current authority (workspace index, vertical stack).
         self.assertIn(
-            "Proposed Business 54 is **Korean AI Code Agent / 한국형 AI 코드 에이전트**",
+            "B14 Korean AI Platform remains a numbered Business and the Provider/model execution authority.",
             self.apps_readme,
         )
-        self.assertIn("consumes Business 14", self.apps_readme)
-        self.assertIn("`apps/korean-ai-code-agent/` is now present on current `main`", self.apps_readme)
-        self.assertIn("passed Linux and Windows exact-head CI", self.apps_readme)
-        self.assertIn("B54 remains proposed-number authority", self.apps_readme)
+        self.assertIn("B54 Padiem Claw / Korean AI Code Agent", self.apps_readme)
+        self.assertIn("canonical B54 source", self.apps_readme)
+        # Products reach B14 through the adapter path; the Router stays a B14 capability.
+        self.assertIn("Product / Business adapter", self.apps_readme)
+        self.assertIn(" -> B14\n", self.apps_readme)
+        self.assertIn(" -> Provider / Model\n", self.apps_readme)
+        self.assertIn("## 4. B14 Router and Provider rule", self.vertical_stack)
+        self.assertIn("general AI Router Platform", self.vertical_stack)
 
-    def test_candidate_backlog_uses_current_b54_slug_and_preserves_old_alias_only_as_history(self) -> None:
-        self.assertRegex(
-            self.backlog,
-            re.compile(
-                r'\| 54 \| `korean-ai-code-agent` \| Korean AI Code Agent / '
-                r'한국형 AI 코드 에이전트 \| proposed-number \|'
-            ),
-        )
+    def test_candidate_backlog_is_archived_and_identity_moved_to_the_manifest(self) -> None:
+        # Public business terms were deliberately withdrawn from the source head
+        # (private governance retains them), so the archived copy is asserted as
+        # an archive, and B54's current slug is asserted where it now lives.
+        self.assertIn("DOC_STATUS = PRIVATE_BUSINESS_REFERENCE", self.backlog)
+        self.assertIn("BUSINESS TERMS WITHDRAWN FROM CURRENT HEAD", self.backlog)
+        self.assertIn("private Governance", self.backlog)
         self.assertNotRegex(
             self.backlog,
             re.compile(r'\| 54 \| `ai-model-router` \|'),
         )
-        self.assertIn(
-            "The former B54 `ai-model-router / AI Model Router` identity is superseded historical terminology.",
-            self.backlog,
+        self.assertRegex(
+            self.manifest,
+            re.compile(r'n:54,\s*s:"korean-ai-code-agent"'),
         )
-        self.assertIn("internal **Router Core** of Business 14", self.backlog)
 
 
 if __name__ == "__main__":

@@ -34,8 +34,8 @@
     return {type: "document", name: file.name, mediaType: TYPES[extension(file)], byteSize: file.size,
       file, fileLane: true};
   }
-  function uploadError(data, fallback) {
-    const code = data?.error?.code;
+  function uploadError(data, fallback, status) {
+    const code = status === 413 ? "request_too_large" : data?.error?.code;
     const messages = {
       unauthorized: "로그인한 뒤 다시 붙여 주세요.",
       invalid_request: "붙일 파일을 확인한 뒤 다시 시도해 주세요.",
@@ -49,7 +49,7 @@
     const ticketResponse = await fetch("/api/files/ticket", {method: "POST", credentials: "same-origin",
       headers: {"Content-Type": "application/json"}, body: JSON.stringify({size_bytes: file.size}), signal});
     const ticket = await ticketResponse.json().catch(() => null);
-    if (!ticketResponse.ok || !ticket?.ok) throw uploadError(ticket, "파일 업로드를 준비하지 못했습니다. 다시 시도해 주세요.");
+    if (!ticketResponse.ok || !ticket?.ok) throw uploadError(ticket, "파일 업로드를 준비하지 못했습니다. 다시 시도해 주세요.", ticketResponse.status);
     const target = new URL(ticket.upload_url);
     if (target.protocol !== "https:" || target.username || target.password || target.search || target.hash
         || target.pathname !== "/files") throw new Error("파일 서버 주소를 확인하지 못했습니다.");
@@ -58,7 +58,7 @@
       body: file, signal}); // Native File body; never FileReader, arrayBuffer or base64.
     const data = await response.json().catch(() => null);
     if (!response.ok || !data?.ok || !/^file_[a-f0-9]{32}$/.test(data.file_id || "") || data.size_bytes !== file.size) {
-      throw uploadError(data, "붙인 파일을 파일 서버에 저장하지 못했습니다. 다시 시도해 주세요.");
+      throw uploadError(data, "붙인 파일을 파일 서버에 저장하지 못했습니다. 다시 시도해 주세요.", response.status);
     }
     return {fileId: data.file_id};
   }

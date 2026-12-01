@@ -85,11 +85,12 @@ def test_command_is_fixed_per_release_and_carries_only_the_pinned_release():
     assert "$PadiemUserHelperUrl='" + manifest["download_url"] + "'" in source
     assert "$PadiemUserHelperSha256='" + HELPER + "'" in source
     assert "-DeviceId (Get-PadiemHelperDeviceId -Tag '')" in source
-    # Nothing but the pinned release is fetched by this source (the updater it
-    # registers carries its own fixed manifest endpoint inside its payload); the
-    # only other "https" text is the installer's release-path pattern.
+    # Nothing but the pinned release and the pinned update.ps1 (#9293: the updater block downloads its script from
+    # the release host and checks the pinned SHA-256 before it runs it) is fetched by this source; the only other
+    # "https" text is the installer's release-path pattern.
+    from app.pc_helper_update import updater_download_url
     addresses = {found for found in re.findall(r"https://[^\s'\"]+", source) if "\\" not in found}
-    assert addresses == {manifest["download_url"]}
+    assert addresses == {manifest["download_url"], updater_download_url()}
     assert OTHER not in source
     for marker in ("PADIEM_HELPER_INSTALL:reinstall_required:system_denied",
                    "PADIEM_HELPER_INSTALL:skipped:already_installed",

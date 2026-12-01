@@ -176,6 +176,13 @@
   // ends a wait early is the owner's own 그만, which raises the token below.
   async function wait(id, onReady) {
     const token = waitToken;
+    let pollDelayMs = 2000; // tier-limit-keep: 2 prevent repeat requests
+    const waitNext = async (serverSeconds) => {
+      const recommendedMs = Number(serverSeconds) > 0 ? Number(serverSeconds) * 1000 : 0; // tier-limit-keep: 2 bounded retry pacing
+      await new Promise((resolve) => root.setTimeout(resolve,
+        Math.min(10000, Math.max(pollDelayMs, recommendedMs)))); // tier-limit-keep: 2 bounded request backoff
+      pollDelayMs = Math.min(10000, Math.ceil(pollDelayMs * 1.5)); // tier-limit-keep: 2 bounded backoff
+    };
     busy();
     for (;;) {
       if (token !== waitToken) return;
@@ -186,11 +193,13 @@
         answer = null;
       }
       if (token !== waitToken) return;
-      if (answer === null) continue;
+      if (answer === null) {
+        await waitNext();
+        continue;
+      }
       const body = answer.body;
       if (answer.status === 200 && body && body.state === "working") {
-        const seconds = Number(body.poll_seconds);
-        await new Promise((resolve) => root.setTimeout(resolve, (seconds > 0 ? seconds : 2) * 1000));
+        await waitNext(body.poll_seconds);
         continue;
       }
       if (answer.status === 200 && body && body.state === "ready") {

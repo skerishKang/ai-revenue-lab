@@ -14,6 +14,7 @@ from .pc_share_timeout import share_command_prefix, share_roots_of
 def search_pc_page(
     *, payload: dict, roots: list[dict], query: str, mode: str, limits: PcToolLimits,
     owner: str, device: str, legacy_device: str, request_ref: str,
+    parser_ready: bool = False,
 ) -> str:
     if not valid_search_page(payload):
         raise ValueError("invalid search page")
@@ -26,7 +27,7 @@ def search_pc_page(
     if limits.legacy_search_max_results is None and (cursor is None or WALK_CURSOR.fullmatch(cursor)):
         return pc_walk_command(
             roots=pairs, mode=mode, query=query, owner=owner, device=device, request_ref=request_ref,
-            cursor=cursor, page_size=size, cancel=cancel,
+            cursor=cursor, page_size=size, cancel=cancel, parser_ready=parser_ready,
         )
     if cursor is not None and WALK_CURSOR.fullmatch(cursor):
         raise ValueError("search page not available at this grade")
@@ -49,13 +50,15 @@ def search_pc_page(
             max_results=limits.search_max_results, max_content_file_bytes=limits.search_max_content_file_bytes,
             page_time_ms=None if seconds is None else seconds * 1000,
             session_time_ms=None if duration is None else duration * 1000,
+            parser_ready=parser_ready,
         )
     elif cursor is None:
         command = pc_search_command(
             roots=roots, query=query, mode=mode, limit=limits.legacy_search_max_results,
             time_limit_seconds=limits.legacy_search_seconds,
             office_file_limit=limits.legacy_search_max_office_files,
-            registered_share_roots=shares,
+            registered_share_roots=shares, parser_ready=parser_ready,
+            content_file_bytes=limits.search_max_content_file_bytes,
         )
     else:
         raise ValueError("invalid search cursor")

@@ -53,8 +53,9 @@ class PcToolLimits:
     engine_first_response_seconds: float | None = 21.0
     chat_engine_seconds: float | None = 30.0
     chat_engine_stream_seconds: float | None = 600.0
-    handler_seconds: float | None = 300.0
     shell_wait_seconds: int | None = 150
+    # One Chat turn's wait ceiling for a queued PC job: past it the answer asks the user.
+    ask_user_wait_seconds: float | None = field(default=21.0, compare=False)
     # Keep the legacy 12-field equality contract stable: these additional
     # bounds are explicitly tested as fields, not inferred from row equality.
     # An unknown caller is routed to MEMBER_LIMITS by limits_for_admin.
@@ -70,6 +71,11 @@ class PcToolLimits:
     list_max_depth: int | None = field(default=3, compare=False)
     list_max_rows: int | None = field(default=200, compare=False)
     list_max_offset: int | None = field(default=10_000, compare=False)
+    # #9098: these are member *request selectors*, not per-response memory quotas.
+    # The PC still delivers 10 PDF pages / 2,000 cells per response with
+    # next_cursor; verified administrators may select the complete range.
+    read_pdf_max_pages: int | None = field(default=10, compare=False)  # tier-limit-keep: 5 member selector value
+    read_xlsx_max_cells: int | None = field(default=2_000, compare=False)  # tier-limit-keep: 5 member selector value
     shell_read_max_bytes: int | None = field(default=65_536, compare=False)
     shell_input_max_chars: int | None = field(default=SHELL_INPUT_MAX_CHARS_MEMBER, compare=False)
     shell_input_wait_ms: int | None = field(default=SHELL_INPUT_WAIT_MS_MEMBER, compare=False)
@@ -115,8 +121,8 @@ ADMIN_LIMITS = PcToolLimits(
     engine_first_response_seconds=None,
     chat_engine_seconds=None,
     chat_engine_stream_seconds=None,
-    handler_seconds=None,
     shell_wait_seconds=None,
+    ask_user_wait_seconds=None,
     search_max_results=None,
     search_page_scan_cap=None,
     search_total_scan_cap=None,
@@ -129,6 +135,8 @@ ADMIN_LIMITS = PcToolLimits(
     list_max_depth=None,
     list_max_rows=None,
     list_max_offset=None,
+    read_pdf_max_pages=None,
+    read_xlsx_max_cells=None,
     shell_read_max_bytes=None,
     shell_input_max_chars=None,
     shell_input_wait_ms=None,

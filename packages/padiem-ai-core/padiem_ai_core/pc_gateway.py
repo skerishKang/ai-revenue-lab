@@ -16,7 +16,7 @@ from .pc_walk_arguments import valid_list_page, valid_search_page
 
 # Leave time for the gateway to record the receipt and return it through the edge.
 # This is an HTTP response window. It is never sent to a PC executor.
-MCP_RESPONSE_WAIT_SECONDS = 70
+MCP_RESPONSE_WAIT_SECONDS = 70  # tier-limit-keep: 3 gateway edge reply window; the job continues by handback
 
 #: Rows per queue RPC, independent of the caller's complete history length.
 PC_JOBS_RECENT_PAGE_SIZE = 200
@@ -138,11 +138,12 @@ def parse_pc_gateway(value):
             raise ValueError("Mixed PC range arguments")
         if pdf_mode:
             if (set(args) != {"path", "page", "page_count"}
-                    or not valid_pdf_selection(args["page"], args["page_count"])):
+                    # Syntax-only here; the Chat authority enforces the grade.
+                    or not valid_pdf_selection(args["page"], args["page_count"], max_page_count=None)):
                 raise ValueError("Invalid PC gateway PDF range")
         elif xlsx_mode:
             if (set(args) != {"path", "sheet", "range"}
-                    or not valid_xlsx_selection(args["sheet"], args["range"])):
+                    or not valid_xlsx_selection(args["sheet"], args["range"], max_cells=None)):
                 raise ValueError("Invalid PC gateway XLSX range")
         elif line_mode:
             if (set(args) != {"path", "start_line", "line_count"}

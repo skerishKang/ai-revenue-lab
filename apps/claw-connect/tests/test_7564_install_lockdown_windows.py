@@ -522,6 +522,8 @@ param($Source,$Folder,$TestRoot)
 $ErrorActionPreference = 'Stop'
 . $Source -LibraryOnly
 $script:Root = $TestRoot
+# The template's default log path is the real locked updater root; a test log stays under the test root.
+$script:LogPath = Join-Path $TestRoot 'updater.log'
 $script:Status = Join-Path $Folder 'helper-status.json'
 $script:Exe = Join-Path $Folder 'padiem-user-helper.exe'
 $script:Journal = Join-Path $TestRoot 'pending.json'

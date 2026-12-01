@@ -25,13 +25,12 @@
       copyFailed: "복사하지 못했습니다.",
       regenerate: "다시 만들기",
       refineChat: "대화로 다듬기",
-      clawExecute: "Claw에서 작업 시작",
-      clawNote: "결과 화면의 보조 동작입니다. 작업은 기존 Claw 흐름에서 이어집니다.",
+      clawExecute: "클로에서 이어서 작업하기",
       requestLabel: "받은 원문",
       requestPlaceholder: "받은 메시지를 그대로 붙여넣어 주세요. 견적서·발주서·답장 초안을 만듭니다.",
       channelLabel: "채널",
       actionLabel: "작업",
-      senderLabel: "발신자 힌트 (선택)",
+      senderLabel: "보낸 사람 또는 거래처 (선택)",
       senderPlaceholder: "예: A상사 담당자",
       generate: "초안 만들기",
       authNeeded: "로그인이 필요합니다. 다시 로그인한 뒤 시도해 주세요.",
@@ -54,12 +53,11 @@
       regenerate: "Draft again",
       refineChat: "Refine in chat",
       clawExecute: "Run in Claw",
-      clawNote: "A secondary action on the result. Execution continues in the existing Claw flow.",
       requestLabel: "Request",
       requestPlaceholder: "Paste the request or message as received. This drafts a quotation, purchase order or reply.",
       channelLabel: "Channel",
       actionLabel: "Action",
-      senderLabel: "Sender hint (optional)",
+      senderLabel: "Sender or company (optional)",
       senderPlaceholder: "e.g. the contact at Company A",
       generate: "Draft it",
       authNeeded: "Sign in first, then try again.",
@@ -374,11 +372,9 @@
       resultActions.appendChild(refineBtn);
     }
     resultActions.appendChild(clawBtn);
-    const clawNote = element("p", "util-quote-note", t("clawNote"));
     result.appendChild(resultTitle);
     result.appendChild(output);
     result.appendChild(resultActions);
-    result.appendChild(clawNote);
     resultPane.appendChild(result);
 
     function setStatus(text, tone) {

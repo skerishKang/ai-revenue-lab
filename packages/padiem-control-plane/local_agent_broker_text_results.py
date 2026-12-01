@@ -91,7 +91,7 @@ TEXT_RESULT_DEVICE_ROUTE = "/text-result"
 TEXT_RESULT_WIRE_VERSION = "claw-local-agent-text-result.v1"
 
 #: #4687's consumer bound: "First synthetic TXT only; never generic stdout".
-MAX_TEXT_RESULT_BYTES = 768
+MAX_TEXT_RESULT_BYTES = 768  # tier-limit-keep: 4 single-record payload only; continued parts store the complete digest
 
 #: Bounded retention in broker SQL, mirroring the Office staging lifetime.
 TEXT_RESULT_RETENTION = timedelta(days=1)

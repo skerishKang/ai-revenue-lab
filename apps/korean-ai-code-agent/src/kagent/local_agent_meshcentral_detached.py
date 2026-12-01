@@ -17,14 +17,18 @@ from .local_agent_meshcentral_command_port import (
     _wrap,
     parse_transcript,
 )
+from .local_agent_mesh_console_minute import console_exchange
 from .local_agent_meshcentral_dispatch_job import checked_dispatch_id, dispatch_job_stop_ps
 from .local_agent_meshcentral_stop import MeshCentralCommandRefused
 
 POLL_INTERVAL_SECONDS = 2
+STATUS_EXCHANGE_TIMEOUT_SECONDS = 12  # tier-limit-keep: 4 PC 콘솔을 점유하는 상태 확인과 중지 교환만 제한
+STATUS_NO_REPLY_SECONDS = 5 * 60  # tier-limit-keep: 4 무응답 PC에 콘솔 교환을 반복하는 시간 상한
 # How long a launch waits for a task that is already short before it answers. Long tasks
 # pay this once, before the console is handed on.
 LAUNCH_GRACE_MS = 1500  # tier-limit-keep: 4 PC 쪽 대기 상한(요금 등급 값이 아니라 장치의 프로세스 대기 시간)
 _STATE_PREFIX = b"PADIEM_DETACHED:"
+_ENDED = (_STATE_PREFIX + b"finished", _STATE_PREFIX + b"stopped")
 
 _FILES = r"""
 $base=[Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)
@@ -81,9 +85,13 @@ _OBSERVE = r"""
 if(-not (Test-Path -LiteralPath $receipt)){
   'PADIEM_DETACHED:missing'; return
 }
-$record=Get-Content -LiteralPath $receipt -Raw | ConvertFrom-Json
-$child=Get-Process -Id ([int]$record.pid) -ErrorAction SilentlyContinue
-if($child -and $child.StartTime.ToFileTimeUtc() -eq [int64]$record.created){
+try {
+  $record=Get-Content -LiteralPath $receipt -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+  if ([int]$record.pid -le 0 -or [int64]$record.created -le 0) { throw 'invalid receipt' }
+  $child=Get-Process -Id ([int]$record.pid) -ErrorAction SilentlyContinue
+  $running=$child -and $child.StartTime.ToFileTimeUtc() -eq [int64]$record.created
+} catch { 'PADIEM_DETACHED:unknown'; return }
+if($running){
   @@STOP@@
   'PADIEM_DETACHED:running'; return
 }
@@ -154,7 +162,8 @@ $temporary=Join-Path $PSScriptRoot 'output.tmp'
 def detached_status_script(dispatch_id: str, *, stop: bool = False) -> str:
     job = checked_dispatch_id(dispatch_id)
     stop_script = _STOP.replace("@@STOP_JOB@@", dispatch_job_stop_ps(job)) if stop else ""
-    return _FILES.replace("@@ID@@", job) + _OBSERVE.replace("@@STOP@@", stop_script)
+    files = _FILES.replace("@@ID@@", job)
+    return "try {\n" + files + "} catch { 'PADIEM_DETACHED:unknown'; return }\n" + _OBSERVE.replace("@@STOP@@", stop_script)
 
 
 
@@ -266,9 +275,16 @@ def _without_worker_location(output: bytes, job: str) -> bytes:
     return leftover.sub(b"", result)
 
 
+def _brought_the_ending(outcome) -> bool:
+    """True when a status answer says the task ended; its output comes in that same answer."""
+    output = getattr(outcome, "output", None)
+    return (getattr(outcome, "termination", None) in ("exited", "no_exit_code")
+            and isinstance(output, (bytes, bytearray)) and output.startswith(_ENDED))
+
+
 def run_detached_shell(
     port, *, node_ref, dispatch_id, nonce, command, console_lock, on_started,
-    cancel_probe, phase_observer, keep_dispatch_ids=(),
+    cancel_probe, phase_observer, keep_dispatch_ids=(), user_mode=False,
 ) -> MeshCentralCommandOutcome:
     """Use the console to start or inspect the process, with no execution deadline."""
     tag = detached_envelope_tag(dispatch_id, nonce)
@@ -276,17 +292,21 @@ def run_detached_shell(
     if cancel_probe():
         return MeshCentralCommandOutcome("cancelled", None, b"")
 
-    def exchange(script, **options):
-        with console_lock:
-            return port.run_command(
-                node_ref=node_ref, command=script, timeout_seconds=None,
+    def exchange(script, kind, *, timeout_seconds=None, **options):
+        # ``kind`` and ``seen`` only feed the console minute line; the exchange is unchanged.
+        with console_lock, console_exchange(kind, node_ref, user_mode) as seen:
+            outcome = port.run_command(
+                node_ref=node_ref, command=script, timeout_seconds=timeout_seconds,
                 phase_observer=phase_observer, keep_dispatch_ids=keep_dispatch_ids, **options,
             )
+            if kind == "status" and _brought_the_ending(outcome):
+                seen.kind = "output"
+            return outcome
 
     launch = detached_launch_script(command, dispatch_id, envelope_tag=tag,
                                     host_tag=getattr(port, "_host_tag", None))
     try:
-        started, launched = _observed(exchange(launch, deliver_as_file=True,
+        started, launched = _observed(exchange(launch, "start", deliver_as_file=True,
                                                dispatch_id="dsp_" + secrets.token_hex(16)))
     except MeshCentralCommandRefused:
         started, launched = b"", b""
@@ -296,6 +316,8 @@ def run_detached_shell(
         termination, code, output = parse_transcript(launched, tag)
         return MeshCentralCommandOutcome(termination, code, _without_worker_location(output, job))
     acknowledged = False
+    # Until the first running response, measure from the end of the launch exchange.
+    last_reply_at = time.monotonic()
     probe = detached_status_script(dispatch_id)
     stop = detached_status_script(dispatch_id, stop=True)
     while True:
@@ -304,7 +326,12 @@ def run_detached_shell(
         if started == b"started" and not acknowledged:
             acknowledged = on_started()
         try:
-            state, transcript = _observed(exchange(stop if cancel_probe() else probe))
+            stopping = cancel_probe()
+            state, transcript = _observed(exchange(
+                stop if stopping else probe, "control" if stopping else "status",
+                timeout_seconds=STATUS_EXCHANGE_TIMEOUT_SECONDS,
+                reap_idle_on_timeout=False,
+            ))
         except MeshCentralCommandRefused:
             state, transcript = b"", b""
         if state in (b"finished", b"stopped"):
@@ -316,4 +343,7 @@ def run_detached_shell(
             return MeshCentralCommandOutcome("no_reply", None, b"")
         if state == b"running":
             started = b"started"
+            last_reply_at = time.monotonic()
+        elif time.monotonic() - last_reply_at >= STATUS_NO_REPLY_SECONDS:
+            return MeshCentralCommandOutcome("no_reply", None, b"")
         time.sleep(POLL_INTERVAL_SECONDS)

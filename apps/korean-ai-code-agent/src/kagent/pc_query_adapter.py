@@ -310,15 +310,16 @@ def _pc_read_chunk_arguments_acceptable(arguments: Mapping[str, Any]) -> bool:
     keys = set(arguments)
     if keys == {"path", "start_line", "line_count"}:
         start_line, line_count = arguments["start_line"], arguments["line_count"]
-        return (type(start_line) is int and 1 <= start_line <= (1 << 40)
-                and type(line_count) is int and 1 <= line_count <= 1000)
+        return (type(start_line) is int and 1 <= start_line <= (1 << 40)  # tier-limit-keep: 4 seek-address guard, not a Windows limit
+                and type(line_count) is int and 1 <= line_count <= 1000)  # tier-limit-keep: 3 one read answer's line count; next_cursor continues the range
     if keys == {"path", "page", "page_count"}:
-        return valid_pdf_selection(arguments["page"], arguments["page_count"])
+        # Syntax-only adapter; Chat signs the run and applies the verified grade.
+        return valid_pdf_selection(arguments["page"], arguments["page_count"], max_page_count=None)
     if keys == {"path", "sheet", "range"}:
-        return valid_xlsx_selection(arguments["sheet"], arguments["range"])
+        return valid_xlsx_selection(arguments["sheet"], arguments["range"], max_cells=None)
     if keys in ({"path", "offset"}, {"path", "offset", "length"}):
         offset, length = arguments["offset"], arguments.get("length", 1)
-        return (type(offset) is int and 0 <= offset <= (1 << 40)
+        return (type(offset) is int and 0 <= offset <= (1 << 40)  # tier-limit-keep: 4 seek-address guard, not a Windows limit
                 and type(length) is int and 1 <= length <= 1_000_000)
     return False
 
@@ -705,8 +706,10 @@ def pc_read_chunk_tool_spec() -> ToolSpec:
         title="Read one range of a file on the verified PC",
         description=("Read a byte/character range or a UTF-8 text line range "
                      "(start_line and line_count, max 1000 lines and 256 KiB). "
-                     "PDF page/page_count (1-based, max 10), or XLSX sheet/range "
-                     "(A1:D30, max 2000 cells). All modes are mutually exclusive; "
+                     "PDF page/page_count (1-based, 10 pages per reply), or XLSX "
+                     "sheet/range (A1:D30, 2000 cells per reply). Verified "
+                     "administrators may select a larger total and follow "
+                     "next_cursor. All modes are mutually exclusive; "
                      "each result is bounded to 256 KiB and reports continuation."),
         owner="core", side_effect=ToolSideEffect.READ, approval_policy=ApprovalPolicy.NOT_REQUIRED,
         auth_scope=(PC_READ_CHUNK_SCOPE,),
@@ -717,7 +720,7 @@ def pc_read_chunk_tool_spec() -> ToolSpec:
             "start_line":{"type":"integer","minimum":1},
             "line_count":{"type":"integer","minimum":1,"maximum":1000},
             "page":{"type":"integer","minimum":1},
-            "page_count":{"type":"integer","minimum":1,"maximum":10},
+            "page_count":{"type":"integer","minimum":1},
             "sheet":{"type":"string","minLength":1,"maxLength":128},
             "range":{"type":"string","minLength":5,"maxLength":32}},
             "required":["path"],"additionalProperties":False},

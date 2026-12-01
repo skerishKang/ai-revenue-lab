@@ -73,6 +73,20 @@
   }
 }
 
+/* #8873: on tall desktop viewports the workspace list keeps the full tool stack
+   visible (no internal clip) while the util submenu is collapsed. Once the
+   submenu expands, or on a short viewport, it falls back to the shared scrollport
+   rule above so the pinned account/legal stack still fits (#7961 at 768,
+   #8954-3 expanded submenu, #8873 fix1 keeps 844 fully visible). */
+@media (min-width: 921px) and (min-height: 801px) {
+  html body .app-shell .sidebar #workspaceNav:not(:has(#utilSubmenu:not([hidden]))) {
+    flex: 0 0 auto;
+    min-height: 0;
+    max-height: none;
+    overflow: visible;
+  }
+}
+
 /* A single sidebar backdrop; no outlined or separately filled cells.
    Hover/selected/focus can still identify the active row. */
 html:not([data-glass-mode]) body .app-shell .sidebar :is(.project-row, .history-row) {
@@ -150,11 +164,6 @@ html body .app-shell .sidebar .sidebar-chat-claw-group {
   gap: 8px;
   flex-shrink: 0;
 }
-/* Text-only muted items in Claw still visible; unavailable actions remain disabled. */
-html[data-theme="padiem-glass"] body .app-shell[data-state="claw"] #workspaceNav .side-item:disabled {
-  display: flex;
-}
-
 /* Owner-confirmed workspace menu order is visible even where individual
  * features are still gated; disabled entries remain genuinely non-clickable. */
 html body .app-shell #workspaceNav .side-item:disabled {
