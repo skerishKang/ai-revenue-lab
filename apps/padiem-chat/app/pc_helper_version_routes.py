@@ -13,6 +13,7 @@ from .auth_routes import current_user_id
 from .pc_helper_rollout import DEVICE_HEADER, change_plan, device_offer, load_plan, summarize
 from .pc_helper_pair_release import release_pair_from_helper
 from .pc_helper_registration_routes import PATH as ADMIN_REFRESH_PATH, admin_refresh_updaters, registration_view
+from .pc_helper_update import UPDATER_SHA256, updater_download_url
 
 HELPER_VERSION_PATH = "/api/pc/helper-version"
 ADMIN_PC_VERSIONS_PATH = "/api/admin/ops-pc-versions"
@@ -62,6 +63,9 @@ async def pc_helper_version(request):
                                       device_id=request.headers.get(DEVICE_HEADER), install_id=True)
     except Exception:
         return JSONResponse({"error": "helper_release_unavailable"}, status_code=503, headers=_NO_STORE)
+    if getattr(request.app.state, "pc_helper_updater_self_refresh", False) is True:
+        # #9309: the PC's updater may replace its own script by this pinned file (checked against the SHA-256 there).
+        manifest = {**manifest, "updater_sha256": UPDATER_SHA256, "updater_url": updater_download_url()}
     # Device-specific and immediately revocable. No shared cached offer.
     return JSONResponse(manifest, headers=_NO_STORE)
 

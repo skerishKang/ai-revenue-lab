@@ -468,6 +468,10 @@ def _install_pc_helper_release_pins(app: Any) -> None:
     app.state.pc_pairing_user_manifest_sha256 = (
         os.getenv("PC_USER_HELPER_MANIFEST_SHA256") or ""
     ).strip()
+    # #9309: off unless set. When on, the public helper-version answer also names the pinned updater script.
+    app.state.pc_helper_updater_self_refresh = (
+        (os.getenv("PC_HELPER_UPDATER_SELF_REFRESH") or "").strip().lower() in {"1", "true", "on"}
+    )
 
 
 def _install_context_mark_drain(app, queue_client) -> None:
