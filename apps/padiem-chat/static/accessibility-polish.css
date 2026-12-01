@@ -39,14 +39,20 @@
 html[data-theme="padiem-home"] { --c3-small-copy-ink: #4e5968; }
 html:is([data-theme="dark"], [data-theme="cinematic"]) {
   --c3-small-copy-ink: rgba(255, 255, 255, .72);
-}
+  --c3-confirm-panel-bg: #1a1b1f;
+  --c3-confirm-panel-edge: rgba(255, 255, 255, .14);
+  --c3-confirm-panel-ink: #f4f5f6;
+  --c3-confirm-muted-ink: rgba(255, 255, 255, .72);
+  --c3-confirm-cancel-bg: #22242a;
+  --c3-confirm-cancel-edge: rgba(255, 255, 255, .16);
+  --c3-confirm-cancel-ink: #f4f5f6;}
 html[data-theme="padiem-glass"] { --c3-small-copy-ink: #394955; }
 html:root .starter small,
-html:root .composer-note,
 html:root:not([data-theme="padiem-glass"]) .mini-badge {
   color: var(--c3-small-copy-ink);
 }
-html:root .sidebar .mini-badge {
+html:root .sidebar .mini-badge,
+html:root .composer-note {
   color: var(--c3-small-copy-ink) !important;
 }
 html[data-theme="padiem-glass"] .research-summary,
@@ -222,23 +228,13 @@ html[data-theme="padiem-glass"] body .app-shell .sidebar-bottom .home-link [data
 
 /* #7811 C3: one palette assignment per theme; shared dialog selectors
    paint from roles with the same cascade, no per-theme property override. */
-html:is([data-theme="dark"], [data-theme="cinematic"]) {
-  --c3-confirm-panel-bg: #1a1b1f;
-  --c3-confirm-panel-edge: rgba(255, 255, 255, .14);
-  --c3-confirm-panel-ink: #f4f5f6;
-  --c3-confirm-muted-ink: rgba(255, 255, 255, .72);
-  --c3-confirm-cancel-bg: #22242a;
-  --c3-confirm-cancel-edge: rgba(255, 255, 255, .16);
-  --c3-confirm-cancel-ink: #f4f5f6;
-}
+
 html[data-theme="padiem-home"] {
   --c3-confirm-panel-bg: #f5f7f9;
   --c3-confirm-panel-ink: #1d2833;
 }
 html[data-theme="padiem-glass"] {
   --c3-confirm-panel-bg: linear-gradient(155deg, rgba(250, 252, 253, .96), rgba(236, 241, 244, .92));
-  --c3-confirm-panel-edge: var(--line-veil-haze);
-  --c3-confirm-panel-ink: var(--text-panel-ink);
   --c3-confirm-panel-shadow: 0 30px 90px rgba(17, 25, 33, .26), inset 0 1px 0 rgba(255, 255, 255, .86);
   --c3-confirm-panel-blur: blur(30px) saturate(106%);
   --c3-confirm-muted-ink: #46535f;
@@ -246,6 +242,15 @@ html[data-theme="padiem-glass"] {
   --c3-confirm-cancel-edge: rgba(73, 86, 98, .18);
   --c3-confirm-cancel-ink: #24313b;
 }
+
+/* Keep the existing haze-border and panel-ink token family contracts at
+   their actual consuming properties. These two themed values are deliberately
+   not moved through an intermediate custom property. */
+html[data-theme="padiem-glass"] .confirm-dialog-panel {
+  border-color: var(--line-veil-haze);
+  color: var(--text-panel-ink);
+}
+
 
 @media (max-width: 620px) {.composer-note {
     font-size: 12px;

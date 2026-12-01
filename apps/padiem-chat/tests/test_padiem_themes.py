@@ -215,7 +215,8 @@ def test_bright_theme_chat_state_regression():
         if "html:root" in rule.selector and "color" in sheets.decl_map(rule)
     ]
     assert len(notes) == 1
-    assert sheets.decl_map(notes[0])["color"] == "var(--c3-small-copy-ink)"
+    # First-use light surfaces must beat the global muted-text important rule.
+    assert sheets.decl_map(notes[0])["color"] == "var(--c3-small-copy-ink) !important"
     palette = [
         rule for rule in sheets.rules("accessibility-polish.css")
         if rule.selector.strip() == 'html:is([data-theme="dark"], [data-theme="cinematic"])'

@@ -111,8 +111,6 @@ def test_dialog_is_themed_for_every_product_theme() -> None:
         "--c3-confirm-panel-bg: #f5f7f9;",
         "--c3-confirm-panel-ink: #1d2833;",
         "--c3-confirm-panel-bg: linear-gradient(155deg, rgba(250, 252, 253, .96), rgba(236, 241, 244, .92));",
-        "--c3-confirm-panel-edge: var(--line-veil-haze);",
-        "--c3-confirm-panel-ink: var(--text-panel-ink);",
         "--c3-confirm-panel-shadow: 0 30px 90px rgba(17, 25, 33, .26), inset 0 1px 0 rgba(255, 255, 255, .86);",
         "--c3-confirm-panel-blur: blur(30px) saturate(106%);",
         "--c3-confirm-muted-ink: #46535f;",
@@ -127,6 +125,8 @@ def test_dialog_is_themed_for_every_product_theme() -> None:
         "color: var(--c3-confirm-muted-ink, var(--muted));",
         "background: var(--c3-confirm-cancel-bg, var(--panel));",
         "color: var(--c3-confirm-cancel-ink, inherit);",
+        "border-color: var(--line-veil-haze);",
+        "color: var(--text-panel-ink);",
         "backdrop-filter: var(--c3-confirm-panel-blur);",
     ):
         assert property_use in css
