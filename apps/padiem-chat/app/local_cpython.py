@@ -454,8 +454,14 @@ def _compose_local_service_bindings(
     )
 
 
-def _install_pc_helper_pair_hashes(app: Any) -> None:
-    """Set paired release pins without enlarging the host assembly function."""
+def _install_pc_helper_release_pins(app: Any) -> None:
+    """Set the helper release and paired pins without enlarging the host assembly function."""
+    app.state.pc_pairing_user_helper_url = (
+        os.getenv("PC_USER_HELPER_INSTALL_URL") or ""
+    ).strip()
+    app.state.pc_pairing_user_helper_sha256 = (
+        os.getenv("PC_USER_HELPER_SHA256") or ""
+    ).strip()
     app.state.pc_pairing_user_parser_sha256 = (
         os.getenv("PC_USER_HELPER_PARSER_SHA256") or ""
     ).strip()
@@ -723,13 +729,7 @@ def _install_local_host_state(
     app.state.account_ref_resolver = app.state.pc_device_pairing_store
     app.state.claw_pc_device_selection_store = D1PcDeviceSelectionStore(db)
     app.state.pc_pairing_install_url = (os.getenv("PC_AGENT_INSTALL_URL") or "").strip()
-    app.state.pc_pairing_user_helper_url = (
-        os.getenv("PC_USER_HELPER_INSTALL_URL") or ""
-    ).strip()
-    app.state.pc_pairing_user_helper_sha256 = (
-        os.getenv("PC_USER_HELPER_SHA256") or ""
-    ).strip()
-    _install_pc_helper_pair_hashes(app)
+    _install_pc_helper_release_pins(app)
     # #7108: while chat.padiem.net is served by padiem-chat-front, this COM2
     # host is the operating pairing authority; these values feed the handoff
     # and one-click install responses. The Worker reads the same names only
