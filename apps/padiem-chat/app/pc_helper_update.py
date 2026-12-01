@@ -90,10 +90,20 @@ function Move-Atomic($source,$target,$expectedHash) {
         # Move-Item이 IOException으로 실패한다(update.new가 남고 update.ps1은
         # 옛 날짜). 이름 변경이 거절되면 같은 볼륨에서 내용만 덮어쓴 뒤 아래에서
         # 해시와 ACL을 다시 확인한다.
-        try {
-            Move-Item -LiteralPath $staged -Destination $target -Force
-        } catch {
-            Copy-Item -LiteralPath $staged -Destination $target -Force
+        # #8772: a reader that holds the file for a moment refuses the rename and the copy alike. Retry the
+        # replacement a few times within a short bound (at most 1.6 s); a refusal that lasts still fails.
+        for ($attempt = 1; $attempt -le 5; $attempt++) {
+            try {
+                try {
+                    Move-Item -LiteralPath $staged -Destination $target -Force
+                } catch {
+                    Copy-Item -LiteralPath $staged -Destination $target -Force
+                }
+                break
+            } catch {
+                if ($attempt -ge 5) { throw }
+                Start-Sleep -Milliseconds 400
+            }
         }
         if ((Get-UpdateDigest $target) -ne $expectedHash) { throw 'replacement_digest_mismatch' }
         if (-not (Test-UpdateAcl $target $acl)) { throw 'replacement_acl_changed' }
@@ -107,9 +117,17 @@ function Replace-WithoutBackup($source,$target) {
     # 스테이징 원본을 여기서 지워야 다음 쓰기가 같은 이름으로 막히지 않는다.
     if (Test-Path -LiteralPath $source) { Remove-Item -LiteralPath $source -Force }
 }
+function Test-LockedLeftover($path) {
+    # #8772: a leftover staging file counts as ours only while it carries the locked ACL of this state folder.
+    try { Assert-Locked $path -Private; return $true } catch { return $false }
+}
 function Write-AtomicJson($path,$value) {
     $tmp = "$path.new"
-    if (Test-Path -LiteralPath $tmp) { throw 'unexpected_staging_file' }
+    if (Test-Path -LiteralPath $tmp) {
+        # #8772: a failed earlier write leaves its staging file and blocks every later write. Clear it only when locked.
+        if (-not (Test-LockedLeftover $tmp)) { throw 'unexpected_staging_file' }
+        Remove-Item -LiteralPath $tmp -Force
+    }
     $payload = ($value | ConvertTo-Json -Compress -Depth 8)
     [IO.File]::WriteAllText($tmp,$payload,[Text.UTF8Encoding]::new($false))
     if (Test-Path -LiteralPath $path) {
