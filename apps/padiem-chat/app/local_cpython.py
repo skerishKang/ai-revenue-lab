@@ -763,6 +763,7 @@ def _install_local_host_state(
     if host_flag and queue_client is not None and auto_update_enabled(os.environ):
         from .pc_helper_maintenance_host import install_maintenance_timer
         from .local_bootstrap import pc_maintenance_lock
+        # With MESH_QUEUE_PC_PROBE off the installer logs one line and installs nothing.
         install_maintenance_timer(app, env=os.environ, db=db,
                                   process_lock=pc_maintenance_lock(connection))
     # The same server-owned v2 loopback authority as the connector gateway.

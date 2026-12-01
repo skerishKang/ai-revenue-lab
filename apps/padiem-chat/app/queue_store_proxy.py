@@ -139,6 +139,8 @@ QUEUE_PRESENCE_METHODS = frozenset({"upsert", "load"})
 QUEUE_CONTEXT_MARK_METHODS = frozenset({"take_connector_context_owners"})
 QUEUE_DRIVE_METHODS = frozenset({
     "upsert_drives", "load_drives",
+    # A person asked for a PC's drives; the executor reads the list of asked-for PCs.
+    "request_drive_refresh", "requested_drive_devices",
     # #7987: the helper readiness the same executor round observes.
     "upsert_helper_ready", "load_helper_ready", "load_rollout_outcomes",
     "load_updater_registration", "reserve_updater_registration", "record_updater_registration",
@@ -450,6 +452,12 @@ class QueueBackedDriveStore:
 
     async def load_drives(self, **arguments: Any) -> Any:
         return await self._client.call("load_drives", **arguments)
+
+    async def request_drive_refresh(self, **arguments: Any) -> Any:
+        return await self._client.call("request_drive_refresh", **arguments)
+
+    async def requested_drive_devices(self, **arguments: Any) -> Any:
+        return await self._client.call("requested_drive_devices", **arguments)
 
     async def upsert_helper_ready(self, **arguments: Any) -> Any:
         return await self._client.call("upsert_helper_ready", **arguments)
