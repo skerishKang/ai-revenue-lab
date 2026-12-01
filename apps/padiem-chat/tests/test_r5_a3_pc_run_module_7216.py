@@ -194,7 +194,7 @@ let runsList = [];
 
 const ctx = vm.createContext({
   fetch: async (url) => {
-    if (url === "/api/claw/runs") {
+    if (url === "/api/claw/runs?conversation_id=conv_resume&unfinished=1") {
       return { ok: true, json: async () => ({ ok: true, runs: runsList }) };
     }
     const next = pollResponses.shift();

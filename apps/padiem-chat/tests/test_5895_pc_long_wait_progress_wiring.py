@@ -204,7 +204,7 @@ function makeHarness(waitOutcome) {
   const hPending = makeHarness({ kind: "pending", conversationId: "c1" });
   await hPending.mod.resumeUnfinishedPcRun("c1");
   assert.equal(hPending.fetches.length, 1);
-  assert.equal(hPending.fetches[0].url, "/api/claw/runs");
+  assert.equal(hPending.fetches[0].url, "/api/claw/runs?conversation_id=c1&unfinished=1");
   assert.equal(hPending.fetches[0].url.includes("limit="), false);
   assert.equal("method" in hPending.fetches[0].init, false);
   // R5 2부 B2: the resolved-run set is module-internal — "pending 은 resolved

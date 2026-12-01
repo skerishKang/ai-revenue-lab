@@ -1873,6 +1873,11 @@ async def claw_runs_history(request: Request) -> JSONResponse:
     Identity is server-derived only; a caller can never list another owner's
     runs because every read is filtered by the session user id, and a
     non-owner ``run_id`` is not distinguishable from a missing one.
+
+    ``conversation_id`` and ``unfinished=1`` narrow the read to one
+    conversation's runs and to runs that have not ended. Either may be given
+    alone. A narrowed read without ``limit`` is one page; a call that names
+    neither keeps its grade's list bound.
     """
     uid = current_user_id(request) if auth_ready(request) else None
     if uid is None:
@@ -1891,10 +1896,33 @@ async def claw_runs_history(request: Request) -> JSONResponse:
     if limit is not None and limit < 1:
         return _error(400, "invalid_limit", "limit 는 1 이상이어야 합니다.")
 
+    # A screen that needs one conversation's runs, or only the unfinished ones,
+    # names that here instead of reading the owner's whole history and picking
+    # from it. A call that names neither is the list it always was.
+    narrowed: dict[str, Any] = {}
+    raw_conversation = request.query_params.get("conversation_id")
+    if raw_conversation is not None:
+        try:
+            conversation_id = validate_conversation_id(raw_conversation)
+        except ValueError:
+            conversation_id = None
+        if conversation_id is None:
+            return _error(400, "invalid_conversation_id", "conversation_id 형식이 올바르지 않습니다.")
+        narrowed["conversation_id"] = conversation_id
+    raw_unfinished = request.query_params.get("unfinished")
+    if raw_unfinished is not None:
+        if raw_unfinished != "1":
+            return _error(400, "invalid_unfinished", "unfinished 는 1 이어야 합니다.")
+        narrowed["unfinished"] = True
+    if narrowed and limit is None:
+        # The server owns the page size: a narrowed read is one page for every
+        # grade, and ``has_more`` says when there is another.
+        limit = MAX_CLAW_RUNS
+
     try:
         # Read one additional row to prove whether the current page has more.
         # The store applies member/admin limits before D1; no client role flag.
-        runs = list_runs(uid, limit + 1 if limit is not None else None)
+        runs = list_runs(uid, limit + 1 if limit is not None else None, **narrowed)
         if inspect.isawaitable(runs):
             runs = await runs
     except Exception:
