@@ -114,7 +114,14 @@ def test_cinematic_defines_filmic_tokens_absent_from_dark():
     for token in FILMIC_TOKENS:
         assert token in cin, f"cinematic missing filmic token {token}"
         assert token not in dark, f"dark must not share filmic token {token}"
-        assert f"var({token})" in THEMES_CSS, f"{token} must be consumed by cinematic rules"
+        if token == "--film-vignette":
+            assert _token(cin, "--themes-c3-body-before-shadow") == "var(--film-vignette)"
+            assert "box-shadow: var(--themes-c3-body-before-shadow)" in THEMES_CSS
+        elif token == "--film-grain":
+            assert _token(cin, "--themes-c3-body-grain-opacity") == "var(--film-grain)"
+            assert "opacity: var(--themes-c3-body-grain-opacity)" in THEMES_CSS
+        else:
+            assert f"var({token})" in THEMES_CSS, f"{token} must be consumed by cinematic rules"
 
 
 def test_dark_canvas_is_flat_utility_without_atmosphere():
@@ -128,24 +135,38 @@ def test_dark_canvas_is_flat_utility_without_atmosphere():
 
 def test_cinematic_canvas_is_atmospheric_filmic():
     cin_rules = _rule_section("cinematic")
-    assert "radial-gradient" in cin_rules
+    cin_tokens = _token_block("cinematic")
+    dark_tokens = _token_block("dark")
+    canvas = _token(cin_tokens, "--themes-c3-page-background")
+    haze = _token(cin_tokens, "--themes-c3-body-before-surface")
+    assert "radial-gradient" in canvas
+    assert "radial-gradient" in haze
+    assert "rgba(108,190,255,.28)" in canvas
+    assert "rgba(239,201,132,.20)" in canvas
+    assert "rgba(136,201,255,.08)" in haze
+    assert _token(dark_tokens, "--themes-c3-page-background") == "#10151c"
+    assert "radial-gradient" not in _token(dark_tokens, "--themes-c3-page-background")
     assert "backdrop-filter: blur(" in cin_rules
-    assert "var(--film-vignette)" in cin_rules
-    assert "var(--film-grain)" in cin_rules
+    assert _token(cin_tokens, "--themes-c3-body-before-shadow") == "var(--film-vignette)"
+    assert _token(cin_tokens, "--themes-c3-body-grain-opacity") == "var(--film-grain)"
     assert "var(--film-edge)" in cin_rules
     assert "var(--film-blue-glow)" in cin_rules
 
 
 def test_cinematic_atmosphere_is_absorbed_into_theme_owner_only():
-    # #7811 C4: filmic body and pseudo-element gradients are owned by themes,
-    # not duplicated in the historical readability override sheet.
+    # The exact atmospheric colours remain in the theme-owned palette and
+    # the shared backdrop consumer, never in the readability override sheet.
     assert 'html[data-theme="cinematic"] body {' not in POLISH_CSS
     assert 'html[data-theme="cinematic"] body::before {' not in POLISH_CSS
-    assert 'html[data-theme="cinematic"] body {' in THEMES_CSS
-    assert 'html[data-theme="cinematic"] body::before {' in THEMES_CSS
-    assert "rgba(108,190,255,.28)" in THEMES_CSS
-    assert "rgba(239,201,132,.20)" in THEMES_CSS
-    assert "rgba(136,201,255,.08)" in THEMES_CSS
+    assert 'html[data-theme="cinematic"] body {' not in THEMES_CSS
+    assert 'html[data-theme="cinematic"] body::before {' not in THEMES_CSS
+    assert "var(--themes-c3-page-background)" in THEMES_CSS
+    assert "var(--themes-c3-body-before-surface)" in THEMES_CSS
+    tokens = _token_block("cinematic")
+    assert "rgba(108,190,255,.28)" in _token(tokens, "--themes-c3-page-background")
+    assert "rgba(239,201,132,.20)" in _token(tokens, "--themes-c3-page-background")
+    assert "rgba(136,201,255,.08)" in _token(tokens, "--themes-c3-body-before-surface")
+    assert _token(tokens, "--themes-c3-body-before-shadow") == "var(--film-vignette)"
     assert 'html[data-theme="dark"] body {' not in POLISH_CSS
     assert 'html[data-theme="dark"] .composer {' not in POLISH_CSS
 
