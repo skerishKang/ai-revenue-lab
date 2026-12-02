@@ -210,6 +210,9 @@ def pc_chunk_projection(
     text = parsed.get("text")
     partial = parsed.get("partial")
     text_chars = parsed.get("text_chars")
+    # A byte range is the file's own bytes, so a carriage return (the first half of a Windows line end) is text
+    # there; any other control character still means the answer is not text. Other units keep the old rule.
+    text_controls = "\n\r\t" if unit == "bytes" else "\n\t"
     if (
         unit not in ("bytes", "chars")
         or type(size) is not int or size < 0
@@ -218,7 +221,7 @@ def pc_chunk_projection(
         or not isinstance(eof, bool)
         or (not eof and next_offset == start)
         or not isinstance(text, str)
-        or any(ord(ch) < 32 and ch not in "\n\t" for ch in text)
+        or any(ord(ch) < 32 and ch not in text_controls for ch in text)
         or (partial is not None and not isinstance(partial, bool))
         or (text_chars is not None and (type(text_chars) is not int or text_chars < 0))
     ):
