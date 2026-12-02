@@ -265,7 +265,7 @@ def _static_tool_definitions(*, shell_user_mode_enabled: bool = False,
                   "받지 못했을 때 여기서 다시 찾습니다. 각 행에는 작업 ID·상태(대기·실행 중·완료·실패·중지·만료)·종료 코드·"
                   "출력 유무와 크기가 담깁니다. 출력은 pc_shell_read에 작업 ID를 넣어 읽습니다. "
                   "관리자는 next_cursor를 다음 호출의 cursor로 전달해 목록을 이어 봅니다.",
-                  PC_JOBS_RECENT_PROPERTIES),
+                  PC_JOBS_RECENT_PROPERTIES, required=[]),
         _tool("pc_search_contents", "파일 내용 검색",
                   "등록 폴더에서 파일 내용을 찾습니다. path를 생략하면 등록된 모든 폴더를 찾습니다. "
                   "관리자는 텍스트·코드·Office·PDF·HWPX 문서를 검색하고 next_cursor로 이어 받습니다. "

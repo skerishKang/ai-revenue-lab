@@ -171,6 +171,10 @@ def _pc_files_command(*, op: str, root: str, relative: str,
         # The engine can then answer pc_path_not_found instead of output_invalid.
         " @{error='path_not_found'} | ConvertTo-Json -Compress"
         " } else {"
+        # The listed path may itself name a file (pc_file_info asks for exactly
+        # one path). Carry that fact so the Engine does not append the row name
+        # to a path that already ends in it.
+        " $targetIsFile=(-not (Get-Item -LiteralPath $folder -Force).PSIsContainer);"
     )
     if recursive:
         # A recursive name search walks the granted subtree and keeps only the
@@ -326,7 +330,8 @@ def _pc_files_command(*, op: str, root: str, relative: str,
         + " | Select-Object Name, Length, "
         "@{n='Modified';e={$_.LastWriteTimeUtc.ToString('o')}}, PSIsContainer);"
         "@{offset=" + str(offset) + "; total=$n;"
-        " has_more=(($pg.Count + " + str(offset) + ") -lt $n); items=@($pg)}"
+        " has_more=(($pg.Count + " + str(offset) + ") -lt $n);"
+        " target_is_file=$targetIsFile; items=@($pg)}"
         " | ConvertTo-Json -Compress -Depth 3"
         + " }"
     )
