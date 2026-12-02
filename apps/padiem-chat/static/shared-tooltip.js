@@ -99,6 +99,12 @@
   }
 
   function show(anchor) {
+    // Some controls already show their guidance in an active form. Do not
+    // float the same long hint over the owner's typed text in that state.
+    if (anchor.dataset.padiemTooltipMuted === "true") {
+      hide();
+      return;
+    }
     const label = labelFor(anchor);
     if (!label) return;
     if (currentAnchor && currentAnchor !== anchor) {

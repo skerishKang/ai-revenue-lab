@@ -23,8 +23,8 @@ from .document_selection_child import (
 MAGIC = b"PADIEM-PC-DOC/1\n"
 STREAM_MAGIC = b"PADIEM-PC-DOC/2\n"
 STREAM_BLOCK_BYTES = 1024 * 1024  # tier-limit-keep: 4 one temporary-file spool chunk, not a whole-source limit
-MAX_EXTRACT_LENGTH = 1_000_000
-MAX_EXTRACT_REPORT_BYTES = 6 * MAX_EXTRACT_LENGTH + 4096
+MAX_EXTRACT_LENGTH = 1_000_000  # tier-limit-keep: 3 one extract chunk on the PC child wire; the caller continues with the offset
+MAX_EXTRACT_REPORT_BYTES = 6 * MAX_EXTRACT_LENGTH + 4096  # tier-limit-keep: 3 the report envelope of one extract chunk
 MAX_HEADER_BYTES = 4096
 MAX_WIRE_BYTES = len(MAGIC) + 4 + MAX_HEADER_BYTES + MAX_SELECTION_SOURCE_BYTES
 _MEDIA = {
@@ -116,7 +116,7 @@ def _header(stream) -> tuple[dict | None, str | None]:
         return None, "range_invalid"
     if mode == "extract" and magic == STREAM_MAGIC:
         offset, length = header["offset"], header["length"]
-        if (type(offset) is not int or not 0 <= offset <= (1 << 40)
+        if (type(offset) is not int or not 0 <= offset <= (1 << 40)  # tier-limit-keep: 4 seek-address guard, not a Windows limit
                 or type(length) is not int or not 1 <= length <= MAX_EXTRACT_LENGTH):
             return None, "range_invalid"
     if mode == "search":

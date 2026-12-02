@@ -84,7 +84,9 @@
   font: inherit; font-size: 14px; font-weight: 650;
   text-decoration: none; cursor: pointer;
 }
-.pdfmd-link:hover { background: var(--accent-soft); border-color: var(--accent); }
+.pdfmd-link:hover,
+.pdfmd-drop:hover,
+.pdfmd-drop.dragover { background: var(--accent-soft); border-color: var(--accent); }
 .pdfmd-link:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 2px; }
 .pdfmd-btn:hover:not(:disabled),
 .pdfmd-pc-pick:hover:not(:disabled),
@@ -106,8 +108,6 @@
   color: var(--accent-contrast);
 }
 .pdfmd-btn-primary:hover:not(:disabled) { filter: brightness(.96); border-color: transparent; }
-.pdfmd-btn:disabled,
-.pdfmd-menu-item:disabled,
 .pdfmd-drop {
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
   min-height: 150px; padding: 22px 18px;
@@ -116,8 +116,8 @@
   text-align: center; cursor: pointer;
   transition: background-color .16s ease, border-color .16s ease;
 }
-.pdfmd-drop:hover,
-.pdfmd-drop.dragover { background: var(--accent-soft); border-color: var(--accent); }
+.pdfmd-btn:disabled,
+.pdfmd-menu-item:disabled { opacity: .55; cursor: default; }
 .pdfmd-drop-title { font-size: 15px; font-weight: 700; line-height: 1.4; }
 .pdfmd-drop-sub { color: var(--muted); font-size: 13px; line-height: 1.5; }
 .pdfmd-drop-cta {
@@ -166,12 +166,12 @@ html[data-theme="dark"] .pdfmd-page-review-badge,
 html[data-theme="cinematic"] .pdfmd-page-review-badge,
 html[data-theme="dark"] .pdfmd-page-review-flag[data-review="true"],
 html[data-theme="cinematic"] .pdfmd-page-review-flag[data-review="true"] { color: #f0c48a; }
-.pdfmd-preview { margin-top: 18px; grid-column: 1 / -1; }
+.pdfmd-preview { margin-top: 18px; grid-column: 1 / -1; scroll-margin-top: 90px; }
 .pdfmd-preview h4 { margin: 0 0 10px; color: var(--text); font-size: 14px; }
 .pdfmd-preview-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .pdfmd-pane { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .pdfmd-pane-label { color: var(--muted); font-size: 12px; font-weight: 700; letter-spacing: .02em; }
-.pdfmd-original-page {
+.pdfmd-original-page:not([hidden]) {
   display: block; width: 100%; height: clamp(480px, 62vh, 760px);
   border: 1px solid var(--line); border-radius: var(--radius-sm);
   background: var(--voice-panel-bg); object-fit: contain;
@@ -347,7 +347,8 @@ html[data-theme="padiem-glass"] .side-item .side-chevron { color: rgba(255, 255,
   display: none; position: absolute; right: 0; top: calc(100% + 4px);
   min-width: 200px; padding: 6px; z-index: 30;
   border: 1px solid var(--line); border-radius: 12px;
-  background: var(--panel); color: var(--text);
+  /* This menu must be opaque even over Glass artwork. */
+  background: var(--bg); color: var(--text);
   box-shadow: var(--shadow);
 }
 .pdfmd-more[open] .pdfmd-more-menu { display: grid; gap: 2px; }
@@ -358,6 +359,9 @@ html[data-theme="padiem-glass"] .side-item .side-chevron { color: rgba(255, 255,
 .pdfmd-menu-danger { color: var(--danger); }
 
 /* 지난 변환: 접힌 한 줄, 펼치면 날짜·파일 이름·배지 */
-.pdfmd-history-fold { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 6px; }
+.pdfmd-history-fold {
+  margin-top: 18px; border-top: 1px solid var(--line); padding-top: 6px;
+  max-height: min(65dvh, 620px); overflow-y: auto; overscroll-behavior-y: contain;
+}
 .pdfmd-history-summary::after { content: "▾"; margin-left: auto; color: var(--muted); }
 .pdfmd-history-fold[open] .pdfmd-history-summary::after { content: "▴"; }

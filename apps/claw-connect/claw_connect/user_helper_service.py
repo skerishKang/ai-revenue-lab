@@ -196,10 +196,17 @@ _FILE_FLAG_FIRST_PIPE_INSTANCE = 0x00080000
 _PIPE_TYPE_BYTE = 0x00000000
 _PIPE_READMODE_BYTE = 0x00000000
 _PIPE_WAIT = 0x00000000
+#: A listening instance is created non-blocking so that waiting for a client can be bounded (#9308). A blocking
+#: ConnectNamedPipe ignores every timeout: an idle helper then never reached its loop again, so it could neither
+#: announce readiness to the updater nor hear its request to stop. An accepted connection is switched back to
+#: blocking before anyone reads or writes it.
+_PIPE_NOWAIT = 0x00000001
 _PIPE_REJECT_REMOTE_CLIENTS = 0x00000008
 _PIPE_UNLIMITED_INSTANCES = 255
 _ERROR_INVALID_PARAMETER = 87
 _ERROR_PIPE_CONNECTED = 535
+_ERROR_PIPE_LISTENING = 536
+_ACCEPT_POLL_INTERVAL_SECONDS = 0.02  # tier-limit-keep: 4 접속 대기 확인 간격(바쁜 대기 방지)
 _ERROR_BROKEN_PIPE = 109
 _ERROR_NO_DATA = 232
 _ERROR_SEM_TIMEOUT = 121
@@ -238,6 +245,9 @@ def _kernel32():
         kernel.PeekNamedPipe.restype = ctypes.c_int
         kernel.PeekNamedPipe.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ulong,
                                          ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong), ctypes.c_void_p]
+        kernel.SetNamedPipeHandleState.restype = ctypes.c_int
+        kernel.SetNamedPipeHandleState.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong),
+                                                   ctypes.c_void_p, ctypes.c_void_p]
         kernel.CloseHandle.restype = ctypes.c_int
         kernel.CloseHandle.argtypes = [ctypes.c_void_p]
         kernel.WaitNamedPipeW.restype = ctypes.c_int
@@ -452,7 +462,7 @@ class WindowsPipeListener:
         handle = self._kernel.CreateNamedPipeW(
             ctypes.c_wchar_p("\\\\.\\pipe\\" + self._name),
             open_mode,
-            _PIPE_TYPE_BYTE | _PIPE_READMODE_BYTE | _PIPE_WAIT | _PIPE_REJECT_REMOTE_CLIENTS,
+            _PIPE_TYPE_BYTE | _PIPE_READMODE_BYTE | _PIPE_NOWAIT | _PIPE_REJECT_REMOTE_CLIENTS,
             _PIPE_UNLIMITED_INSTANCES,
             PIPE_BUFFER_BYTES,
             PIPE_BUFFER_BYTES,
@@ -474,16 +484,27 @@ class WindowsPipeListener:
         """Wait for one connection, or return ``None`` when the wait expired."""
         if self._handle is None or _is_invalid_handle(self._handle):
             self._handle = self._create_instance()
-        connected = self._kernel.ConnectNamedPipe(self._handle, None)
-        if not connected:
+        deadline = time.monotonic() + float(timeout_seconds)
+        while True:
+            connected = self._kernel.ConnectNamedPipe(self._handle, None)
+            if connected:
+                break
             error = ctypes.get_last_error()
             if error == _ERROR_PIPE_CONNECTED:
                 # A client connected between create and connect: already served.
-                pass
-            elif error == _ERROR_SEM_TIMEOUT:
-                return None
-            else:
-                raise UserHelperError(USER_HELPER_REFUSED, f"the pipe accept failed (winerr={error})")
+                break
+            if error in (_ERROR_PIPE_LISTENING, _ERROR_SEM_TIMEOUT):
+                # Nobody has connected yet: wait a little, and give control back once the window is over.
+                if time.monotonic() >= deadline:
+                    return None
+                time.sleep(_ACCEPT_POLL_INTERVAL_SECONDS)
+                continue
+            raise UserHelperError(USER_HELPER_REFUSED, f"the pipe accept failed (winerr={error})")
+        # From here on the connection behaves as it always did: reads and writes block.
+        wait_mode = ctypes.c_ulong(_PIPE_WAIT)
+        if not self._kernel.SetNamedPipeHandleState(self._handle, ctypes.byref(wait_mode), None, None):
+            error = ctypes.get_last_error()
+            raise UserHelperError(USER_HELPER_REFUSED, f"the pipe could not be made blocking (winerr={error})")
         connection = WindowsPipeConnection(self._handle, release=self._release_instance)
         # The instance now belongs to the connection; prepare next if possible.
         self._handle = None

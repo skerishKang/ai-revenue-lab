@@ -13,6 +13,8 @@ from datetime import datetime, timezone
 from collections.abc import Mapping
 from typing import Any
 
+from padiem_ai_core.pc_tool_limits import MEMBER_LIMITS as _PC_MEMBER_LIMITS
+
 WAIT_STATES = ("queued", "running", "expired")
 WAIT_REASONS = ("pc_busy", "pc_offline", "approval_pending", "turn_budget")
 
@@ -20,8 +22,8 @@ WAIT_REASONS = ("pc_busy", "pc_offline", "approval_pending", "turn_budget")
 SKIPPED_TURN_ENDED = "skipped_turn_ended"
 SKIPPED_TURN_ENDED_ANSWER = "PC가 늦게 켜져서 이 작업은 하지 않았어요"
 
-#: One Chat turn's wait ceiling; a predicted wait beyond it asks the user.
-ASK_USER_WAIT_SECONDS = 21
+#: One Chat turn's wait ceiling for a member; a verified admin row is None (no ceiling).
+ASK_USER_WAIT_SECONDS = _PC_MEMBER_LIMITS.ask_user_wait_seconds
 
 
 def _parse_time(value: Any) -> datetime | None:
@@ -70,6 +72,7 @@ def pc_wait_block(
     *,
     queue: dict[str, Any] | None = None,
     now: datetime | None = None,
+    ask_user_after: float | None = ASK_USER_WAIT_SECONDS,
 ) -> dict[str, Any]:
     """The ``wait`` block for one dispatched PC job.
 
@@ -98,7 +101,10 @@ def pc_wait_block(
     reason = dispatch.get("wait_reason")
     if reason not in WAIT_REASONS:
         reason = None
-    ask_user = bool(wait_state == "queued" and isinstance(eta, int) and eta > ASK_USER_WAIT_SECONDS)
+    ask_user = bool(
+        wait_state == "queued" and ask_user_after is not None
+        and isinstance(eta, int) and eta > ask_user_after
+    )
     return {
         **({"code": SKIPPED_TURN_ENDED} if turn_ended(dispatch) else {}),
         "state": wait_state,

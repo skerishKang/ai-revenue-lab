@@ -53,8 +53,9 @@ class PcToolLimits:
     engine_first_response_seconds: float | None = 21.0
     chat_engine_seconds: float | None = 30.0
     chat_engine_stream_seconds: float | None = 600.0
-    handler_seconds: float | None = 300.0
     shell_wait_seconds: int | None = 150
+    # One Chat turn's wait ceiling for a queued PC job: past it the answer asks the user.
+    ask_user_wait_seconds: float | None = field(default=21.0, compare=False)
     # Keep the legacy 12-field equality contract stable: these additional
     # bounds are explicitly tested as fields, not inferred from row equality.
     # An unknown caller is routed to MEMBER_LIMITS by limits_for_admin.
@@ -120,8 +121,8 @@ ADMIN_LIMITS = PcToolLimits(
     engine_first_response_seconds=None,
     chat_engine_seconds=None,
     chat_engine_stream_seconds=None,
-    handler_seconds=None,
     shell_wait_seconds=None,
+    ask_user_wait_seconds=None,
     search_max_results=None,
     search_page_scan_cap=None,
     search_total_scan_cap=None,

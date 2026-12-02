@@ -29,6 +29,7 @@ from time import perf_counter
 from typing import Any
 
 from . import sqlite_settings as sqlite_policy
+from . import sqlite_write_phases as write_phases
 from .request_timing import record_duration
 
 
@@ -52,20 +53,34 @@ def _sql_operation_label(sql: str) -> str:
     return f'{verb}_{table.group(1).lower()}'
 
 
-def _log_slow_sql(sql: str | None, duration_ms: float, *, query_ms: float | None = None,
-                   reader_setup_ms: float | None = None) -> None:
-    if duration_ms < 50 or not sql:
-        return
+def _reportable_request_id() -> str | None:
+    """The current request's id when a slow line may carry it, else None."""
     from .request_telemetry import current_request_id, is_safe_request_id
     request_id = current_request_id()
-    if not is_safe_request_id(request_id):
+    return request_id if is_safe_request_id(request_id) else None
+
+
+def _log_slow_sql(sql: str | None, duration_ms: float, *, query_ms: float | None = None,
+                   reader_setup_ms: float | None = None, wait_ms: float | None = None,
+                   phases: write_phases.WritePhases | None = None) -> None:
+    # A write that queued behind another one in this process was slow for its
+    # caller even when its own execution was short, so the wait counts too.
+    label = _sql_operation_label(sql) if sql else getattr(phases, 'label', None)
+    if duration_ms + (wait_ms or 0) < 50 or not label:
+        return
+    request_id = _reportable_request_id()
+    if request_id is None:
         return
     components = ''
     if query_ms is not None and reader_setup_ms is not None:
         components = ' query_ms=%d reader_setup_ms=%d' % (
             int(round(query_ms)), int(round(reader_setup_ms)))
+    if wait_ms is not None:
+        components += ' wait_ms=%d' % int(round(wait_ms))
+    if phases is not None:
+        components += phases.detail()
     print('sqlite_slow_execute request_id=%s operation=%s duration_ms=%d%s' % (
-        request_id, _sql_operation_label(sql), int(round(duration_ms)), components), flush=True)
+        request_id, label, int(round(duration_ms)), components), flush=True)
 
 __all__ = ["SqliteD1", "connect"]
 
@@ -146,6 +161,21 @@ class _Statement:
 
 
 _SELECT = re.compile(r"\A\s*SELECT\b", re.IGNORECASE)
+_WRITE = re.compile(r"\A\s*(?:INSERT|UPDATE|DELETE|REPLACE)\b", re.IGNORECASE)
+
+
+def _autocommits(connection) -> bool:
+    """Whether each statement on this connection commits by itself.
+
+    Every connection this host opens does (``isolation_level=None``). One that
+    was opened otherwise has the sqlite3 module begin a transaction before a
+    write and keep it open, which is not this module's to end.
+    """
+
+    mode = getattr(connection, "autocommit", None)
+    if isinstance(mode, bool):
+        return mode
+    return connection.isolation_level is None
 _CONNECTION_LOCAL = re.compile(
     r"\b(?:changes|total_changes|last_insert_rowid)\s*\(|\btemp\s*\.|\bsqlite_temp_(?:master|schema)\b",
     re.IGNORECASE,
@@ -191,6 +221,11 @@ class SqliteD1:
         self._last_checkpoint = float("-inf")
         # Baseline for "did another connection commit since the last look".
         self._data_version = connection.execute("PRAGMA data_version").fetchone()[0]
+        # What the last transaction on the writer measured, for its slow line;
+        # written and read under the lock. The database file is looked up on
+        # first use ("" once it is known there is none to watch).
+        self._phases = None
+        self._watched_file = None
         if read_workers:
             path = next((row[2] for row in connection.execute("PRAGMA database_list") if row[1] == "main"), "")
             if not path or connection.execute("PRAGMA journal_mode").fetchone()[0].lower() != "wal":
@@ -300,7 +335,9 @@ class SqliteD1:
             started = perf_counter()
             # Includes executor scheduling and writer-lock contention.
             # Slow diagnostics expose only the statement verb and table label; never SQL/data.
-            record_duration("sqlite_wait", (started - submitted) * 1000)
+            waited = (started - submitted) * 1000
+            record_duration("sqlite_wait", waited)
+            self._phases = None
             try:
                 return invoke()
             finally:
@@ -308,10 +345,12 @@ class SqliteD1:
                 self._last_statement = finished
                 duration_ms = (finished - started) * 1000
                 record_duration("sqlite_execute", duration_ms)
-                _log_slow_sql(sql, duration_ms)
+                _log_slow_sql(sql, duration_ms, wait_ms=waited, phases=self._phases)
 
         def locked():
             with self._lock:
+                if self._writes_alone(sql):
+                    return timed(lambda: self._transaction(function))
                 return timed(function)
         if self._read_executor is not None and _independent_read(sql):
             # A dedicated executor avoids filling the writer/default executor
@@ -363,19 +402,65 @@ class SqliteD1:
         return await self._invoke(lambda: self._batch_sync(prepared))
 
     def _batch_sync(self, prepared: list["_Statement"]) -> list[dict[str, Any]]:
-        results: list[dict[str, Any]] = []
+        return self._transaction(
+            lambda: [statement._one_result() for statement in prepared],
+            label="batch", statements=len(prepared),
+            first=_sql_operation_label(prepared[0]._sql) if prepared else None)
+
+    def _writes_alone(self, sql: str | None) -> bool:
+        """A single write statement that no open transaction already holds.
+
+        On an autocommit connection such a statement is its own transaction
+        either way. Running it between an explicit BEGIN IMMEDIATE and COMMIT
+        changes nothing it does and lets the lock wait, the statement and the
+        commit be timed apart. A connection that opens transactions by itself
+        is left to do so.
+        """
+
+        return (isinstance(sql, str) and bool(_WRITE.match(sql))
+                and not self.connection.in_transaction and _autocommits(self.connection))
+
+    def _file_stamp(self):
+        try:
+            if self._watched_file is None:
+                self._watched_file = write_phases.wal_database_path(self.connection) or ""
+            return write_phases.file_stamp(self._watched_file)
+        except Exception:  # a diagnostic look never fails the write it describes
+            return None
+
+    def _transaction(self, body, *, label: str | None = None, statements: int | None = None,
+                     first: str | None = None):
+        """Run ``body`` as one transaction and keep where its time went.
+
+        Call under the lock. The database file is only looked at when a slow
+        line could be printed for this call, so a host that prints none pays
+        nothing.
+        """
+
+        watched = _reportable_request_id() is not None
+        phases = self._phases = write_phases.WritePhases(
+            perf_counter(), label=label, statements=statements, first=first)
         # The connection is opened in autocommit mode, so the explicit
         # transaction is what makes the whole batch all-or-nothing. IMMEDIATE
         # takes the write lock before the first statement, so the batch waits
         # its turn behind another process's writer (busy_timeout). A plain
         # BEGIN that starts by reading does not wait: it fails at once when
         # another process commits before the batch reaches its first write.
-        self.connection.execute("BEGIN IMMEDIATE")
         try:
-            for statement in prepared:
-                results.append(statement._one_result())
+            self.connection.execute("BEGIN IMMEDIATE")
+        except BaseException:
+            phases.ended = perf_counter()
+            raise
+        phases.began = perf_counter()
+        try:
+            result = body()
+            phases.ran = perf_counter()
+            if watched:
+                phases.before = self._file_stamp()
+            phases.committing = perf_counter()
             self.connection.execute("COMMIT")
         except BaseException:
+            phases.ended = perf_counter()
             # Not `Exception`: a call cancelled at this point raises CancelledError, which
             # is a BaseException. Leaking it past the rollback leaves the BEGIN open on the
             # one connection the whole process shares, and every later write then fails for
@@ -386,4 +471,7 @@ class SqliteD1:
             except sqlite3.Error:
                 pass
             raise
-        return results
+        phases.ended = perf_counter()
+        if watched:
+            phases.after = self._file_stamp()
+        return result

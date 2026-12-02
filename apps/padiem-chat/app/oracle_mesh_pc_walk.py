@@ -58,6 +58,7 @@ def search_pc_page(
             time_limit_seconds=limits.legacy_search_seconds,
             office_file_limit=limits.legacy_search_max_office_files,
             registered_share_roots=shares, parser_ready=parser_ready,
+            content_file_bytes=limits.search_max_content_file_bytes,
         )
     else:
         raise ValueError("invalid search cursor")

@@ -225,3 +225,54 @@ def test_page_one_table_readable_in_the_markdown_pane(base_url: str, theme: str,
     assert m["scrollTab"] == 0, f"table scroll box is not keyboard-focusable: {m}"
     assert m["broken"] is None, f"a word is broken across lines: {m}"
     assert m["minCol"] >= 30, f"a column is narrower than 30px: {m}"
+
+
+@pytest.mark.skipif(sync_playwright is None, reason="playwright not installed")
+@pytest.mark.parametrize("width,theme", ((390, "light"), (1440, "dark")))
+def test_compare_page_controls_do_not_hide_title_or_leave_blank_original(
+    base_url: str, width: int, theme: str
+) -> None:
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        try:
+            page = browser.new_page(viewport={"width": width, "height": 950})
+            page.route("**/*", _route)
+            _open_compare(page, base_url, theme)
+            previous = page.get_by_role("button", name="이전 페이지")
+            following = page.get_by_role("button", name="다음 페이지")
+            assert previous.is_disabled()
+            sizes = [previous.bounding_box(), following.bounding_box()]
+            assert all(box and 40 <= box["height"] < 80 for box in sizes), sizes
+            assert abs(sizes[0]["height"] - sizes[1]["height"]) <= 2, sizes
+            assert float(previous.evaluate("(el) => getComputedStyle(el).opacity")) < 0.8
+            top = page.locator(".pdfmd-preview h4").bounding_box()
+            assert top and 0 <= top["y"] <= page.viewport_size["height"] - 30, top
+            # First make the control visible so Playwright's automatic click
+            # scrolling is not confused with the comparison's own navigation.
+            following.scroll_into_view_if_needed()
+            page.evaluate("""() => {
+                window.__mdBlockScrollCalls = 0;
+                const original = Element.prototype.scrollIntoView;
+                Element.prototype.scrollIntoView = function (...args) {
+                    if (this.classList?.contains('pdfmd-page')) window.__mdBlockScrollCalls++;
+                    return original.apply(this, args);
+                };
+            }""")
+            before = page.evaluate("window.scrollY")
+            # The image failure only affects the comparison preview, not the
+            # underlying PDF. Never make a real conversion or connect an account.
+            page.route("**/original/2.jpeg", lambda route: route.fulfill(status=404))
+            following.click()
+            page.wait_for_function(
+                "() => document.querySelector('.pdfmd-original-page').hidden")
+            assert page.locator(".pdfmd-original-page").is_hidden()
+            assert page.locator(".pdfmd-pane .pdfmd-warn").first.is_visible()
+            assert page.locator(".pdfmd-page-input").input_value() == "2"
+            assert previous.is_enabled()
+            after = page.evaluate("window.scrollY")
+            assert page.evaluate("window.__mdBlockScrollCalls") == 0
+            # A failed original image changes the page's natural height; the
+            # browser may clamp the outer scroll by a few pixels on reflow.
+            assert abs(after - before) <= 40, (before, after)
+        finally:
+            browser.close()

@@ -3064,13 +3064,13 @@ class OracleMeshExecutor:
 
     def start_helper_ready_reporting(self, source, env):
         """#7987: helper readiness rides the drive round; off unless the switch is set."""
+        from .local_agent_mesh_evidence import round_helper_commands
         from .local_agent_mesh_helper_ready import attach_helper_ready
 
         if self._queue_origin is None:
             return None
-        return attach_helper_ready(source, env, post=self._post,
-                                   read_port=self._read_port,
-                                   sysinfo_port=getattr(self._command_port, "_sysinfo_port", None))
+        return attach_helper_ready(source, env, post=self._post, read_port=self._read_port, sysinfo_port=getattr(
+            self._command_port, "_sysinfo_port", None), command_rows=round_helper_commands(self))
 
     # ---- watchdog ------------------------------------------------------
     def channel_stalled(self, now: float | None = None) -> bool:
@@ -3609,6 +3609,7 @@ def main(environ: Optional[dict[str, str]] = None) -> int:
     if queue_origin:
         from .local_agent_mesh_helper_ready import helper_ready_enabled
         from .local_agent_pc_probe import STATS, pc_probe_enabled, start_line_reporting
+        from .local_agent_mesh_evidence import start_on_demand_evidence
         # The server asks a PC nothing on its own unless MESH_QUEUE_PC_PROBE is on:
         # no readiness round, no status file download, and a drive list only for a
         # PC somebody asked about, read with one ordinary remote command. A probe-era
@@ -3616,6 +3617,7 @@ def main(environ: Optional[dict[str, str]] = None) -> int:
         # bring the round back by itself.
         probing = pc_probe_enabled(env)
         STATS.configure(probing)
+        start_on_demand_evidence(executor, probing)
         if probing:
             # The old rounds ride the agent console: the bridge sends one expression per
             # PC and needs the operator account's agent console right.

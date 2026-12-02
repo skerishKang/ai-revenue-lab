@@ -627,7 +627,7 @@
       original.show(previewItem, page);
       if (scrollMarkdown) {
         const block = mdView.querySelector('[data-page="' + page + '"]');
-        if (block) block.scrollIntoView({ block: "start", behavior: "auto" });
+        if (block) { const distance = block.getBoundingClientRect().top - mdView.getBoundingClientRect().top + mdView.scrollTop; mdView.scrollTop = Math.max(0, distance - 8); }
       }
     }
 
@@ -1162,7 +1162,7 @@
           previewBtn.setAttribute("aria-label", item.name + " 원본과 바꾼 결과 비교");
           previewBtn.addEventListener("click", async () => {
             previewWrap.hidden = false;
-            previewWrap.scrollIntoView({ block: "nearest" });
+            previewWrap.scrollIntoView({ block: "start" });
             mdView.replaceChildren(el("p", "pdfmd-preview-loading", "Markdown을 불러오는 중..."));
             previewItem = item;
             original.show(previewItem, 1);
@@ -1349,11 +1349,11 @@
         }
         historyJobs = (data.jobs || []).slice().sort(
           (a, b) => String(b.created_at || "").localeCompare(String(a.created_at || "")));
-        syncHistoryFold();
-        renderHistory();
-        historyJobs.forEach((job) => {
-          if (job.status === "working") pollWorkingItemsOfJob(job.id);
-        });
+        historyJobs.forEach((job) => { if (!itemNames.has(job.id) && job.first_item_name) itemNames.set(job.id, [job.first_item_name]); });
+        syncHistoryFold(); renderHistory();
+        // Only restore a finished job when the owner-scoped list names its file.
+        const recent = !currentJobId && historyJobs.find((job) => job.first_item_name && /^(done|reviewed|failed)$/.test(job.status)); if (recent) { setJobId(recent.id); await loadJob(); }
+        historyJobs.forEach((job) => { if (job.status === "working") pollWorkingItemsOfJob(job.id); });
       } catch (e) {
         if (e.status === 401) {
           // A guest is not a pause: the work itself is open, this session is

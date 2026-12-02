@@ -111,6 +111,7 @@ from .history import (
     validate_chat_pc_run_id,
     validate_conversation_id,
 )
+from .history_conversation_page import CONVERSATION_PAGE_MAX
 from .usage_gate import UsageGate
 from kagent.document_export import (
     DocumentExportError,
@@ -1888,6 +1889,10 @@ async def claw_runs_history(request: Request) -> JSONResponse:
     if list_runs is None:
         return _error(503, "run_history_unavailable", "실행 이력을 사용할 수 없습니다.")
 
+    raw_threads = request.query_params.get("claw_threads")
+    if raw_threads is not None:
+        return await _claw_thread_runs(request, uid, history_store, raw_threads)
+
     raw_limit = request.query_params.get("limit")
     try:
         limit = None if raw_limit is None else int(raw_limit)
@@ -1941,6 +1946,43 @@ async def claw_runs_history(request: Request) -> JSONResponse:
     await _reconcile_local_runner_runs(request, uid, runs)
 
     return JSONResponse({"ok": True, "runs": runs, "has_more": has_more}, status_code=200, headers=_NO_STORE_HEADERS)
+
+
+async def _claw_thread_runs(request: Request, uid: str, history_store: Any, raw: str) -> JSONResponse:
+    """Which of the named conversations are Claw threads: one read for all of them.
+
+    ``claw_threads`` is a comma-separated list of the owner's conversation ids —
+    the ones the sidebar has drawn. The answer holds, for each that is a Claw
+    thread, the newest run that makes it one, in the usual run shape. It is its
+    own question, so it takes no other argument.
+    """
+    read = getattr(history_store, "list_claw_thread_runs", None)
+    if read is None:
+        return _error(503, "run_history_unavailable", "실행 이력을 사용할 수 없습니다.")
+    if any(name in request.query_params for name in ("limit", "conversation_id", "unfinished")):
+        return _error(400, "invalid_claw_threads", "claw_threads 는 다른 인자와 함께 쓸 수 없습니다.")
+    conversation_ids: list[str] = []
+    for part in raw.split(","):
+        try:
+            conversation_id = validate_conversation_id(part)
+        except ValueError:
+            conversation_id = None
+        if conversation_id is None:
+            return _error(400, "invalid_claw_threads", "claw_threads 형식이 올바르지 않습니다.")
+        if conversation_id not in conversation_ids:
+            conversation_ids.append(conversation_id)
+    if len(conversation_ids) > CONVERSATION_PAGE_MAX:
+        return _error(400, "invalid_claw_threads", "claw_threads 는 한 번에 50개까지입니다.")
+    try:
+        runs = read(uid, conversation_ids)
+        if inspect.isawaitable(runs):
+            runs = await runs
+    except Exception:
+        return _error(503, "run_history_read_failed", "실행 이력 읽기에 실패했습니다.")
+    if not isinstance(runs, list):
+        return _error(503, "run_history_read_failed", "실행 이력 읽기에 실패했습니다.")
+    return JSONResponse({"ok": True, "runs": runs, "has_more": False}, status_code=200,
+                        headers=_NO_STORE_HEADERS)
 
 
 async def _reconcile_local_runner_runs(request: Request, uid: str, runs: list) -> None:

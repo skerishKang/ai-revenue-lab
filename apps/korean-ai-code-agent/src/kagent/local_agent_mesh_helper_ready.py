@@ -467,16 +467,25 @@ class HelperStatusReadFallback:
     Every target gets one report attempt, even if both sources fail: in that
     case all facts are unknown. A missing or inaccessible file is not a claim
     that the PC is uninstalled. Never invent a version or forward file content.
+
+    With ``file_reads=False`` nothing is fetched through the agent's file transfer:
+    the rows it is given (one remote command per PC, local_agent_mesh_helper_command)
+    already carry what the status file, the updater script and the updater task say,
+    and a PC with no row is not reported. A file transfer that is cut short stays open
+    inside the agent and keeps the file from being replaced until the agent restarts,
+    so the status file and the updater script are no longer read that way.
     """
 
     def __init__(self, *, post: Any, read_port: Any,
                  reporter: MeshHelperReadyReporter | None = None,
-                 sysinfo_port: Any = None) -> None:
+                 sysinfo_port: Any = None, stats: Any = None, file_reads: bool = True) -> None:
         if not callable(post) or read_port is None:
             raise ValueError("a channel post and a private read port are required")
+        self._file_reads = bool(file_reads)
         self._reporter = reporter if reporter is not None else MeshHelperReadyReporter(post=post)
-        # Each file download is counted for the ten-minute pc_probe line.
-        self._read_port = CountedReadPort(read_port)
+        # Each file download is counted for the ten-minute pc_probe line, or, for a read somebody asked
+        # for, by the counter that read passes in (an asked-for read is not a probe).
+        self._read_port = CountedReadPort(read_port) if stats is None else CountedReadPort(read_port, stats)
         self._sysinfo_port = sysinfo_port
         self._agent_versions: dict[str, tuple[str, float]] = {}
         self._agent_version_diagnostics: dict[str, float] = {}
@@ -514,7 +523,7 @@ class HelperStatusReadFallback:
                 # still reads no exception text, node reference or host.
                 value, sysinfo_reason = None, sysinfo_failure_code(exc)
         reasons: list[str] = []
-        if value is None:
+        if value is None and self._file_reads:
             for path in _MESH_AGENT_VERSION_READ_PATHS:
                 try:
                     raw = self._read_port.read_bytes(
@@ -551,7 +560,8 @@ class HelperStatusReadFallback:
         What a read proved is reused for ``_UPDATER_EVIDENCE_CACHE_SECONDS`` as long
         as the installed record is the same; a failed read is never remembered.
         """
-        if state.get("helper_status_present") is not True or not state.get("helper_sha256"):
+        if (not self._file_reads or state.get("helper_status_present") is not True
+                or not state.get("helper_sha256")):
             return
         want_source = (state.get("updater_source_present") is not False
                        and not state.get("updater_source_sha256"))
@@ -639,7 +649,8 @@ class HelperStatusReadFallback:
                 # A legacy console reply must not reintroduce retired
                 # watcher evidence into new reports (#8895).
                 state.pop("self_heal_task_present", None)
-            if state is not None and (state.get("helper_status_present") is False
+            if state is not None and (not self._file_reads
+                                      or state.get("helper_status_present") is False
                                       or state.get("helper_sha256")):
                 console_ok += 1
                 self._complete_updater_evidence(node, state)
@@ -648,7 +659,15 @@ class HelperStatusReadFallback:
                 # same private read port as the file path, then report.
                 self._complete_mesh_agent_version(node, _node_ref(node), state)
                 reported += self._reporter.report(
-                    node, state, source="console", read="ok", reason=_state_reason(state))
+                    node, state, source="console" if self._file_reads else "command",
+                    read="ok", reason=_state_reason(state))
+                continue
+            if not self._file_reads:
+                # Nothing answered for this PC and no file is fetched through the agent:
+                # nothing is known, so nothing is reported and the stored report stays.
+                print(f"oracle-mesh-executor helper_ready_node pc={_pc_suffix(node)} "
+                      "source=command attempts=0 read=unavailable reason=no_valid_reply "
+                      "report=not_attempted status=-", flush=True)
                 continue
             file_attempts += 1
             # Strip only the known node/ envelope, never a character inside
@@ -705,10 +724,36 @@ class HelperStatusReadFallback:
         return reported
 
 
+def _with_command_rows(fallback: "HelperStatusReadFallback", command_rows: Any) -> Any:
+    """The round's observer when a PC the console did not describe is read with one remote command.
+
+    ``command_rows(nodes)`` answers ``(asked, rows)``: the PCs it read this round (it reads one only
+    every so often) and a row for each that answered. A PC that was neither described by the console
+    nor asked this round is left alone: its stored report is still inside the readers' window.
+    """
+    def observe(rows: Any, targets: Any) -> int:
+        nodes = _targets(targets) if isinstance(targets, (list, tuple, set)) else []
+        console = [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+        described = {row.get("device_id") for row in console}
+        try:
+            asked, extra = command_rows([node for node in nodes if node not in described])
+        except Exception:
+            asked, extra = [], []
+        asked = set(asked)
+        return fallback.observe(console + list(extra),
+                                [node for node in nodes if node in described or node in asked])
+    return observe
+
+
 def attach_helper_ready(source: Any, env: Any, *, post: Any,
                         read_port: Any = None,
-                        sysinfo_port: Any = None) -> MeshHelperReadyReporter | None:
-    """Ride the drive round when the deployment asks for it; otherwise change nothing."""
+                        sysinfo_port: Any = None,
+                        command_rows: Any = None) -> MeshHelperReadyReporter | None:
+    """Ride the drive round when the deployment asks for it; otherwise change nothing.
+
+    With ``command_rows`` the round fetches no file through the agent: a PC the console did not
+    describe is read with the one remote command instead (see HelperStatusReadFallback).
+    """
     if not helper_ready_enabled(env):
         return None
     observe = getattr(source, "observe_helper_ready", None)
@@ -718,9 +763,9 @@ def attach_helper_ready(source: Any, env: Any, *, post: Any,
     if read_port is not None:
         fallback = HelperStatusReadFallback(
             post=post, read_port=read_port, reporter=reporter,
-            sysinfo_port=sysinfo_port,
+            sysinfo_port=sysinfo_port, file_reads=not callable(command_rows),
         )
-        observer = fallback.observe
+        observer = _with_command_rows(fallback, command_rows) if callable(command_rows) else fallback.observe
     else:
         observer = reporter.observe
     # Historical senders are accepted, but new requests exclude watcher data.

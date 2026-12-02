@@ -178,8 +178,8 @@ function Invoke-PairedUpdate($m,$status,$sid,$drain,$ready) {
         if(-not(Wait-HelperIdle $drain ((Get-UpdateNow).AddMinutes(10)))){  # tier-limit-keep: 4 helper drain and cleanup protection
             $idle=$false
             if($Force){
-                Stop-ScheduledTask -TaskName $script:HelperTask -TaskPath $script:TaskFolder
-                $idle=Wait-HelperIdle $drain ((Get-UpdateNow).AddSeconds(30))
+                # #9311: the forced stop ends the helper's children too (see Stop-HelperTree).
+                $idle=Stop-HelperTree
             }
             if(-not $idle){ Set-Result $status 'deferred'; return }
         }

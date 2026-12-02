@@ -513,6 +513,35 @@ async def pc_pairing_list(request: Request) -> JSONResponse:
         view = await _presence_view(presence, device_id=node, now=now)
         link["online"] = view["online"]
         link["last_seen_at"] = view["last_seen_at"]
+        # Only what the executor's drive inventory already reported (#9301):
+        # a cached drive list, never a new PC command. The screen reads the same
+        # pairing response it already asks for; missing rows stay "pending".
+        snapshot = None
+        if callable(getattr(readiness, "load_drives", None)):
+            try:
+                snapshot = await readiness.load_drives(device_id=node)
+            except Exception:
+                snapshot = None
+                status = "unavailable"
+            else:
+                status = "ready" if snapshot is not None else "pending"
+        else:
+            status = "pending"
+        link["drivesStatus"] = status
+        if view["online"]:
+            # Looking at a connected PC is the ask: for a drive list that is missing or old, and for
+            # a helper report that is old. Neither waits here; the next look has them (#261202).
+            from .pc_helper_evidence import ask_for_drive_list, ensure_helper_report
+
+            await ask_for_drive_list(readiness, node, snapshot)
+            await ensure_helper_report(request.app.state, node, wait=False)
+        if snapshot is not None:
+            link["drives"] = [
+                {key: drive[key] for key in (
+                    "path", "name", "kind", "free_bytes", "total_bytes")}
+                for drive in snapshot["drives"]
+            ]
+            link["drivesUpdatedAt"] = snapshot["received_at"]
         link.update(
             await load_command_ready(readiness, device_id=node, now=now)
             if view["online"] else unknown_command_ready()

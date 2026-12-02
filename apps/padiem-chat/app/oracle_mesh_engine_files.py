@@ -205,7 +205,9 @@ async def _engine_pc_files_call(
     if requested_mode == "job_status":
         # #25: the wait block is a read-time judgment. An expired pending row was
         # never handed to a PC, so it is "not executed" and never "still queued".
-        wait = pc_wait_block(dispatch)
+        from .member_grade_access import verified_pc_tool_limits
+        wait_limits = await verified_pc_tool_limits(request, uid)
+        wait = pc_wait_block(dispatch, ask_user_after=wait_limits.ask_user_wait_seconds)
         expired = wait["state"] == "expired"
         result = {
             "job_id": dispatch_id,
@@ -307,7 +309,7 @@ async def _engine_pc_files_call(
             "file_path": folder["file_path"],
             "content_sha256": body["content_sha256"],
             "content_bytes": body["content_bytes"],
-            "wait": pc_wait_block(dispatch),
+            "wait": pc_wait_block(dispatch, ask_user_after=tool_limits.ask_user_wait_seconds),
             "output": body["output"],
             **({"_pc_image": image_block} if image_block else {}),
             **({"read_unbounded": True} if tool_limits.reads_unbounded else {}),

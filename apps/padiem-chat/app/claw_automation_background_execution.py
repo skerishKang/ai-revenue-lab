@@ -112,7 +112,7 @@ from .claw_automation_push_notification import (
 from .claw_automation_terminal_outcome_bridge import (
     execute_and_project_scheduled_occurrence,
 )
-from .history import MAX_HISTORY_MESSAGE_CHARS, HistoryStore
+from .history import HistoryStore
 
 __all__ = [
     "BackgroundExecutionCompositionError",
@@ -543,19 +543,13 @@ def _automation_result_message_text(
         if output is not None and isinstance(getattr(output, "content", None), str) \
                 and output.content.strip():
             header = getattr(output, "title", None) or rule.name
-            return _bounded_result_text(f"{header}\n\n{output.content.strip()}")
-        return _bounded_result_text(f"[{rule.name}] 예약 작업이 완료되었습니다.")
+            return f"{header}\n\n{output.content.strip()}"
+        return f"[{rule.name}] 예약 작업이 완료되었습니다."
     if status is ClawScheduledRunStatus.FAILED:
         detail = str(getattr(scheduled_run, "error_message", "") or "").strip()
         base = f"[{rule.name}] 예약 작업이 완료되지 못했습니다."
-        return _bounded_result_text(base + ("\n\n" + detail if detail else ""))
-    return _bounded_result_text(f"[{rule.name}] 예약 작업이 취소되었습니다.")
-
-
-def _bounded_result_text(text: str) -> str:
-    if len(text) <= MAX_HISTORY_MESSAGE_CHARS:
-        return text
-    return text[:MAX_HISTORY_MESSAGE_CHARS - 1] + "…"
+        return base + ("\n\n" + detail if detail else "")
+    return f"[{rule.name}] 예약 작업이 취소되었습니다."
 
 
 async def _project_terminal_run(

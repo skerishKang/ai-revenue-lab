@@ -101,7 +101,7 @@ from helper_inbox_routes import (
     HELPER_INBOX_OUTPUT_PATH, HELPER_INBOX_PATH, helper_inbox, helper_inbox_output,
 )
 from desktop_text_store import DesktopTextStore
-from app.mesh_device_presence_store import D1MeshDevicePresenceStore
+from app.mesh_device_presence_store import PRESENCE_REWRITE_SECONDS, D1MeshDevicePresenceStore
 from app.mesh_device_drive_store import D1MeshDeviceDriveStore
 from app.mesh_device_drive_routes import (
     MESH_DEVICE_DRIVES_PATH, MESH_DEVICE_DRIVE_TARGETS_PATH,
@@ -312,7 +312,8 @@ def create_app(*, db_path: str | None = None, channel_secret: str,
         helper_report_base_url=door_base if helper_report else "",
     )
     app.state.history_store = QueueHistoryStore(database, run_ownership=_forwarded_run_ownership)
-    app.state.mesh_device_presence_store = D1MeshDevicePresenceStore(database)
+    app.state.mesh_device_presence_store = D1MeshDevicePresenceStore(
+        database, rewrite_after_seconds=PRESENCE_REWRITE_SECONDS)
     # #261201: the presence beat marks owners here; the Chat host takes them. This
     # process holds no identity authority and no identity secret.
     app.state.connector_context_marks = ConnectorContextMarks()
