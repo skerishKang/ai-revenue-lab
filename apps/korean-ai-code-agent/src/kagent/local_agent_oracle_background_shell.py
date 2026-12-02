@@ -5,6 +5,7 @@ from __future__ import annotations
 from contextlib import ExitStack, nullcontext
 
 from .local_agent_mesh_console_minute import console_exchange
+from .local_agent_mesh_silent_release import run_with_silent_retry, turn_released_cleanup
 from .local_agent_session_request import session_material
 
 
@@ -34,8 +35,13 @@ class _Stacked:
 def run_dispatch_command(executor, dispatch, *, renew_path, **options):
     user_mode = getattr(dispatch, "user_mode", False) is True  # for the console minute line only
     if getattr(dispatch, "shell_detached", None) is not True:
-        with _console(executor, dispatch.node_ref), console_exchange("start", dispatch.node_ref, user_mode):
-            return executor._command_port.run_command(**options)
+        def one_turn(turn_options):
+            # #52: the cleanup a zero-byte silence moved out starts after the console
+            # line is left, so the context sits outside it.
+            with turn_released_cleanup(dispatch.node_ref), _console(executor, dispatch.node_ref), \
+                    console_exchange("start", dispatch.node_ref, user_mode):
+                return executor._command_port.run_command(**turn_options)
+        return run_with_silent_retry(executor, dispatch, one_turn, options)
     from .local_agent_mesh_concurrency import detached_console_turn
     from .local_agent_meshcentral_detached import run_detached_shell
 

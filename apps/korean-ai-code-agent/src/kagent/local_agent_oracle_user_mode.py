@@ -149,10 +149,10 @@ def _run_pipe_client(self, dispatch, *, material, req_id, status_scope,
     self._trace_command(dispatch, phases.START, started)
     seen_phase = False
 
-    def phase(name):
+    def phase(name, **fields):
         nonlocal seen_phase
         seen_phase = True
-        self._trace_command(dispatch, name, started)
+        self._trace_command(dispatch, name, started, **fields)
 
     try:
         observed = self._run_command_port(
