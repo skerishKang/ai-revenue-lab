@@ -17,6 +17,7 @@ from .connector_account_shadow import mode_connector_read
 from .claw_pc_browser_command import (
     PC_BROWSER_OPS, PcBrowserCommandError, browser_scope_claim, pc_browser_command,
 )
+from .claw_pc_browser_failure import failed_browser_dispatch
 
 BROWSER_CAPTURE_PATH = "/api/claw/connector/browser-captures/{dispatch_id}"
 _CALL_REF = re.compile(r"^[A-Za-z0-9_.:-]{1,80}$")
@@ -225,7 +226,9 @@ async def _browser_call(request: Request, *, product: str):
         # contract. A second text preview would split their JSON document.
         # Reuse the command terminal receipt and original pin, then return the
         # whole typed receipt (with private PNG bytes removed) to the Engine.
-        if dispatch.get("state") != "done":
+        # A refusing browser child exits non-zero; its stored answer is the reason.
+        failed = failed_browser_dispatch(dispatch)
+        if dispatch.get("state") != "done" and not failed:
             return mesh._error(409, "oracle_mesh_result_not_ready")
         if dispatch.get("termination") != "exited" or type(dispatch.get("exit_code")) is not int:
             return await existing(request)
@@ -233,11 +236,12 @@ async def _browser_call(request: Request, *, product: str):
             original = await public_browser_receipt(store, uid, dispatch, op)
             return mesh._response({"ok": True, "dispatch": {
                 "dispatch_id": dispatch["dispatch_id"], "run_id": payload["run_id"],
-                "kind": "command", "state": "done", "result_sha256": dispatch["result_sha256"],
+                "kind": "command", "state": dispatch["state"], "result_sha256": dispatch["result_sha256"],
                 "termination": dispatch["termination"], "exit_code": dispatch["exit_code"],
                 "output": json.dumps(original, ensure_ascii=False, separators=(",", ":"))}})
         except BrowserReceiptError as exc:
-            return mesh._error(503, exc.code)
+            no_answer = failed and exc.code == "browser_original_json_invalid"
+            return mesh._error(503, "browser_child_no_answer" if no_answer else exc.code)
         except Exception:
             return mesh._error(503, "browser_result_unavailable")
     device, error = await _device(request, session, selected, owner_ref=uid)

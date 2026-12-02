@@ -179,16 +179,24 @@ def pc_browser_command(op: str, *, page_url: str | None = None,
         # exact even on those hosts; the child restores Unicode when decoding.
         json.dumps(envelope, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8"),
     ).decode("ascii")
-    unavailable = json.dumps({"ok": "false", "code": "browser_unavailable"})
-    not_running = json.dumps({"ok": "false", "code": "browser_not_running"})
+    # When the child gives no answer of its own, the step still answers with a
+    # closed reason: no Python for this console account, a child that cannot
+    # be imported, or a child that ended without its JSON document.
+    no_python = json.dumps({"ok": "false", "code": "browser_runtime_missing"})
+    missing = json.dumps({"ok": "false", "code": "browser_child_missing"})
+    no_answer = json.dumps({"ok": "false", "code": "browser_child_no_answer"})
     return (
         "$ErrorActionPreference='SilentlyContinue';"
         "$py=Get-Command python -ErrorAction SilentlyContinue | Select-Object -First 1;"
-        "if($py -eq $null){" + _ps_literal(unavailable) + "}"
+        "if($py -eq $null){" + _ps_literal(no_python) + "}"
         "else{"
         "$req=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(" + _ps_literal(encoded) + "));"
         "$out=@($req | & $py.Source -P -m " + PC_BROWSER_CHILD_MODULE + " 2>$null);"
-        "if($out -eq $null){" + _ps_literal(not_running) + "}else{($out -join '')}"
+        # `$out` is always an array; an empty one never equals $null, so the
+        # count decides whether the child answered.
+        "if($out.Count -gt 0){($out -join '')}"
+        "else{& $py.Source -P -c " + _ps_literal("import " + PC_BROWSER_CHILD_MODULE) + " 2>$null | Out-Null;"
+        "if($LASTEXITCODE -ne 0){" + _ps_literal(missing) + "}else{" + _ps_literal(no_answer) + "}}"
         "}"
     )
 

@@ -3,16 +3,12 @@ from collections.abc import Mapping
 import json
 import re
 
+from .pc_browser_failure import BROWSER_CHILD_CODES, BROWSER_RUNTIME_CODES, browser_failure_answer
 from .web_runtime import normalize_public_url
 
 
 _HEX = re.compile(r"[0-9a-f]{64}\Z")
-_BROWSER_ERROR_CODES = frozenset({
-    "browser_unavailable", "browser_not_running", "browser_url_rejected",
-    "browser_target_not_found", "browser_target_ambiguous",
-    "browser_confirmation_required", "browser_action_unsupported",
-    "browser_internal_error",
-})
+_BROWSER_ERROR_CODES = BROWSER_CHILD_CODES | BROWSER_RUNTIME_CODES
 
 
 class PcBrowserResultError(ValueError):
@@ -93,4 +89,12 @@ def browser_gateway_result(output):
     answer = {"completed": "브라우저 작업의 실제 결과를 확인했습니다.",
               "failed": "브라우저 작업 결과가 요청과 다릅니다.",
               "unavailable": "브라우저 작업 결과를 확인하지 못했습니다."}[status]
+    if status == "unavailable" and isinstance(verification, Mapping):
+        # Name the stage and the reason at the top, so a caller never has to
+        # guess whether its arguments, the server or the PC stopped the step.
+        for key, source in (("code", "reason"), ("stage", "stage")):
+            if isinstance(verification.get(source), str):
+                fields[key] = verification[source]
+        answer = (browser_failure_answer(verification.get("diagnostic_code"))
+                  or browser_failure_answer(fields.get("code"), fields.get("stage")) or answer)
     return {"status": status, "answer": answer, **fields}
