@@ -70,6 +70,8 @@ PC_SHELL_READ_PROBE_SECONDS = 1.0  # tier-limit-keep: 2 avoid duplicate client c
 _RETRY_KEY = re.compile(r"[A-Za-z0-9._:-]{1,128}")
 _DISPATCH_ID = re.compile(r"dsp_[0-9a-f]{32}\Z")
 _OUTPUT_HANDLE = re.compile(r"[0-9a-f]{64}\Z")
+#: Ops issue 102: a finished large read whose stored copy is still being made.
+PC_OUTPUT_STAGING = "pc_output_staging"
 _LOGGER = logging.getLogger("padiem_chat.request")
 
 
@@ -999,6 +1001,12 @@ async def _job_snapshot(request, *, identity, subject_id, job_id, offset, length
              or (isinstance(operation, dict) and operation.get("op") == "read_chunk")
              or (private.get("_mcp_start_tool") == "pc_read" and private.get("kind") == "command"))
     if not chunk and (private.get("kind") == "read" or read_tool is not None):
+        # Ops issue 102: a finished large read pages through its stored copy.
+        from .mcp_pc_read_output import stored_read_page
+        page = await stored_read_page(request, identity=identity, subject_id=subject_id, private=private,
+                                      dispatch=dispatch, result=result, offset=offset, length=length)
+        if page is not None:
+            return page
         from .chat_pc_drive import _tool_arguments_for_plan, chat_pc_plan_for_tool
         scope, tool_id = read_tool or ("files", "claw.pc.read_file")
         page = await _resume_pc_files(
@@ -1034,7 +1042,13 @@ async def _job_snapshot(request, *, identity, subject_id, job_id, offset, length
         if dispatch.get("termination") == "cancelled":
             return {**result, "output_ref": None}
         return _terminal_without_output(result, "pc_output_unavailable")
-    reader = getattr(history, "read_pc_output", None)
+    return await _stored_output_page(request, identity=identity, subject_id=subject_id, dispatch=dispatch,
+                                     private=private, result=result, ref=ref, offset=offset, length=length)
+
+
+async def _stored_output_page(request, *, identity, subject_id, dispatch, private, result, ref, offset, length):
+    """One byte page of a stored output: a command's, or a large read's (ops issue 102)."""
+    reader = getattr(getattr(request.app.state, "history_store", None), "read_pc_output", None)
     if not callable(reader):
         return _terminal_without_output(result, "pc_output_read_failed")
     bounded_offset = min(offset, ref["size"])
@@ -1166,6 +1180,7 @@ async def execute_pc_shell(request, *, uid, subject_id, workspace_id, device_id,
 def _pc_shell_read_needs_wait(result, *, offset):
     """Only a pending job without new output should wait for an update."""
     return (result.get("status") in {"queued", "running"}
+            and result.get("code") != PC_OUTPUT_STAGING
             and not result.get("output")
             and not result.get("bytes_returned")
             and (result.get("committed_bytes") or 0) <= offset)

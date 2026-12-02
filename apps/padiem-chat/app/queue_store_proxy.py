@@ -598,7 +598,7 @@ class QueueForwardingHistoryStore:
             setter(self)
 
     async def store_pc_output(self, *, user_id, subject_id, run_id, device_id,
-                              content, dispatch_id="", source="pc_tool"):
+                              content, dispatch_id="", source="pc_tool", stop_when=None):
         if not isinstance(content, str):
             raise QueueUnavailable("output must be text")
         digest = hashlib.sha256()
@@ -609,7 +609,7 @@ class QueueForwardingHistoryStore:
         return await self.store_pc_output_parts(
             user_id=user_id, subject_id=subject_id, run_id=run_id, device_id=device_id,
             parts_at=lambda offset: _pc_text_parts(content, offset), size=size,
-            sha256=digest.hexdigest(), dispatch_id=dispatch_id, source=source)
+            sha256=digest.hexdigest(), dispatch_id=dispatch_id, source=source, stop_when=stop_when)
 
     async def reference_pc_original(self, *, user_id, subject_id, run_id, device_id,
                                     dispatch, conversation_id, message_id):
@@ -634,8 +634,14 @@ class QueueForwardingHistoryStore:
     async def store_pc_output_parts(self, *, user_id, subject_id, run_id, device_id,
                                     parts_at: Callable[[int], Iterable[bytes] | AsyncIterable[bytes]],
                                     size: int,
-                                    sha256: str, dispatch_id="", source="pc_tool"):
-        """Send bounded byte parts from the queue's durable resume position."""
+                                    sha256: str, dispatch_id="", source="pc_tool",
+                                    stop_when: Callable[[], bool] | None = None):
+        """Send bounded byte parts from the queue's durable resume position.
+
+        Ops issue 102: ``stop_when`` is asked after each part. Once it answers true the
+        parts end there, and ``{"pending": True, "offset": ..., "size": ...}`` names the
+        offset the queue has committed. The next call resumes from that offset.
+        """
         owner = dict(user_id=user_id, subject_id=subject_id, run_id=run_id, device_id=device_id)
         begin = await self._client.call(
             "begin_pc_output", **owner, source=source, size=size,
@@ -660,6 +666,8 @@ class QueueForwardingHistoryStore:
                 if not isinstance(receipt, dict) or type(receipt.get("offset")) is not int or receipt["offset"] != end:
                     raise QueueUnavailable("output upload offset mismatch")
                 offset = end
+                if stop_when is not None and offset < size and stop_when():
+                    return {"pending": True, "offset": offset, "size": size}
         if offset != size:
             raise QueueUnavailable("incomplete output source")
         return await self._client.call("finish_pc_output", **owner, upload_id=upload_id)
