@@ -18,7 +18,7 @@ from .history_constants import (
     ORACLE_MESH_COMMAND_SLOT_SQL, ORACLE_MESH_FAIR_ORDER_SQL, ORACLE_MESH_UNREDELIVERABLE_SQL,
 )
 from .history_errors import HistoryError, HistoryForbidden
-from .history_mesh_original import MAX_MESH_PATH_CHARS, MAX_MESH_REFERENCE_CHARS, MAX_MESH_ROW_BYTES, ORACLE_MESH_ORIGINAL_MAX_BYTES, _MESH_PATH_FIELDS, _oracle_mesh_original_max_bytes
+from .history_mesh_original import MAX_MESH_PATH_CHARS, MAX_MESH_REFERENCE_CHARS, MAX_MESH_ROW_BYTES, ORACLE_MESH_ORIGINAL_MAX_BYTES, _MESH_PATH_FIELDS
 from .history_rows import _changed_rows, _tagged
 from .history_text import _iso, _lane_count_age, _lane_node, _now_iso
 from .history_store_core import StoreCore
@@ -824,7 +824,7 @@ class MeshDispatchStore(StoreCore):
         if len(data) != expected_bytes or hashlib.sha256(data).hexdigest() != expected_sha256:
             raise HistoryError("mesh original bytes do not match the pinned result")
         key = await self._put_full_message(
-            conversation_id, message_id, raw, max_bytes=_oracle_mesh_original_max_bytes(row, self.mesh_command_output_max_bytes),
+            conversation_id, message_id, raw, max_bytes=await self._command_original_max_bytes(user_id, row),
         )
         if key is None:
             # _put_full_message only skips short texts; an over-budget output
@@ -867,7 +867,7 @@ class MeshDispatchStore(StoreCore):
         data = raw.encode("utf-8")
         if len(data) != expected_bytes or hashlib.sha256(data).hexdigest() != expected_sha256:
             raise HistoryError("mesh original bytes do not match the pinned result")
-        limit = _oracle_mesh_original_max_bytes(row, self.mesh_command_output_max_bytes)
+        limit = await self._command_original_max_bytes(user_id, row)
         if limit is not None and len(data) > limit:
             raise HistoryError("mesh original exceeds the bounded storage envelope")
         bucket = self.full_context_bucket
