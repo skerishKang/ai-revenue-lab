@@ -28,6 +28,16 @@ def _key(principal):
     return "mcp-browser-context/v1/" + _identity(principal) + ".json"
 
 
+async def _conversation_exists(history, owner_id, conversation_id):
+    """Only whether the owner still has it: the conversation's messages are never needed here."""
+    exists = getattr(history, "conversation_exists", None)
+    if callable(exists):
+        return bool(await exists(owner_id, conversation_id, product_scope=PRODUCT_SCOPE_CHAT))
+    conversation = await history.get_conversation(
+        owner_id, conversation_id, product_scope=PRODUCT_SCOPE_CHAT)
+    return conversation is not None
+
+
 async def load_browser_context(history, principal):
     bucket = getattr(history, "full_context_bucket", None)
     if bucket is None:
@@ -45,9 +55,7 @@ async def load_browser_context(history, principal):
         return None
     url = normalize_public_url(data["url"])
     # Deleting the owning conversation also abandons this browser context.
-    conversation = await history.get_conversation(
-        principal["owner_id"], data["conversation_id"], product_scope=PRODUCT_SCOPE_CHAT)
-    if conversation is None:
+    if not await _conversation_exists(history, principal["owner_id"], data["conversation_id"]):
         return None
     return {"url": url, "conversation_id": data["conversation_id"]}
 
