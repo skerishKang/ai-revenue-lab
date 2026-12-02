@@ -71,7 +71,7 @@ def _roster_owner(list_fn) -> object:
 
 def _validated_models(models: object) -> tuple[tuple[str, str], ...]:
     """B14 model rows, validated once; raises ``ValueError`` on any bad row."""
-    if not isinstance(models, list) or len(models) > 256:
+    if not isinstance(models, list):
         raise ValueError("invalid B14 model roster")
     rows: list[tuple[str, str]] = []
     seen: set[str] = set()

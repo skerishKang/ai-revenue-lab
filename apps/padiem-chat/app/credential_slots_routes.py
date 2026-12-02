@@ -24,11 +24,9 @@ from .model_admin_source_limits import use_source_limits
 
 SLOT_STATUS_ROUTE = "/api/admin/credential-slots"
 
-MAX_SLOTS = 14
-MAX_PROVIDERS_PER_SLOT = 8
-MAX_ERROR_CODES = 10
+MAX_ERROR_CODES = 10  # tier-limit-keep: 1 error-list format bound
 
-_SLOT = re.compile(r"\APADIEM_B14_CREDENTIAL_\d{2}\Z")
+_SLOT = re.compile(r"\APADIEM_B14_CREDENTIAL_(0[1-9]|[1-9]\d*)\Z")  # tier-limit-keep: 1 strict slot token format
 _IDENTIFIER = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._:/-]{0,63}\Z")
 _TIMESTAMP = re.compile(r"\A\d{4}-\d{2}-\d{2}T[0-9:.+-]{1,32}\Z")
 _STATES = frozenset({
@@ -57,9 +55,9 @@ def _safe_slot(row: Any) -> dict[str, Any] | None:
 
     if not isinstance(slot, str) or _SLOT.fullmatch(slot) is None:
         return None
-    if type(number) is not int or not 1 <= number <= MAX_SLOTS:
+    if type(number) is not int or number < 1:
         return None
-    if not isinstance(providers, list) or len(providers) > MAX_PROVIDERS_PER_SLOT:
+    if not isinstance(providers, list):
         return None
     if any(not isinstance(p, str) or _IDENTIFIER.fullmatch(p) is None for p in providers):
         return None
@@ -114,7 +112,7 @@ def _safe_slots(payload: Any) -> list[dict[str, Any]] | None:
     if not isinstance(payload, dict):
         return None
     rows = payload.get("slots")
-    if not isinstance(rows, list) or len(rows) != MAX_SLOTS:
+    if not isinstance(rows, list) or not rows:
         return None
     safe = [_safe_slot(row) for row in rows]
     if any(row is None for row in safe):
