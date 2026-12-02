@@ -30,6 +30,11 @@ async def paired_document_parser_ready(
     loader = getattr(getattr(state, "mesh_device_drive_store", None), "load_helper_ready", None)
     if not callable(loader):
         return False
+    # The parser is chosen from a report of this PC no older than the reuse window. No round keeps
+    # one, so this read asks for it (once per PC however many requests, and only when it is old).
+    from .pc_helper_evidence import ensure_helper_report
+
+    await ensure_helper_report(state, device_id)
     try:
         row = loader(device_id=device_id, include_versions=True)
         if inspect.isawaitable(row):

@@ -311,6 +311,60 @@ def test_monitor_recovers_a_lost_launch_reply_using_the_same_job(monkeypatch):
     assert (result.termination, result.exit_code, result.output) == ("exited", 7, b"finished")
 
 
+
+@requires_powershell
+def test_running_detached_worker_exposes_utf8_by_byte_cursor(run_job):
+    launch, status, release, tag = run_job
+    first = "\uD55C\uAE00"
+    cmd = _command(
+        "Write-Output '" + first + "'; "
+        "while(-not (Test-Path -LiteralPath " + _literal(release) + ")) "
+        "{ Start-Sleep -Milliseconds 50 }; Write-Output 'tail'; exit 7"
+    )
+    assert launch(cmd) == ("exited", 0, b"PADIEM_DETACHED:started\r\n")
+    folder = next(release.parent.glob("Padiem-Shell-*"))
+    job = folder.name.removeprefix("Padiem-Shell-")
+    early = first.encode("utf-8") + b"\r\n"
+    for _ in range(25):
+        _, _, raw = _ps(_wrap(detached.detached_output_page_script(job, 0, 4)))
+        part, committed = detached.parse_detached_output_page(raw, 0)
+        if committed >= len(early):
+            break
+        time.sleep(0.1)
+    assert committed >= len(early)
+    chunks = [part]
+    offset = len(part)
+    while offset < committed:
+        _, _, raw = _ps(_wrap(detached.detached_output_page_script(job, offset, 4)))
+        part, total = detached.parse_detached_output_page(raw, offset)
+        assert total >= committed and part
+        chunks.append(part)
+        offset += len(part)
+    assert b"".join(chunks) == early
+    assert (folder / "partial.bin").read_bytes() == early
+    release.touch()
+    for _ in range(20):
+        state, transcript = status()
+        if state == b"PADIEM_DETACHED:finished":
+            break
+        time.sleep(0.1)
+    assert state == b"PADIEM_DETACHED:finished"
+    assert parse_transcript(transcript, tag) == ("exited", 7, early + b"tail\r\n")
+
+
+def test_byte_cursor_rejects_gaps_and_corrupt_base64():
+    prefix = b"PADIEM_DETACHED_PART:"
+    assert detached.parse_detached_output_page(prefix + b"2:5:YQ==", 2) == (b"a", 5)
+    for frame, wanted in (
+        (prefix + b"2:5:YQ==", 1),
+        (prefix + b"2:2:YQ==", 2),
+        (prefix + b"2:5:???", 2),
+        (b"PADIEM_DETACHED_PART_GAP", 2),
+    ):
+        with pytest.raises(ValueError):
+            detached.parse_detached_output_page(frame, wanted)
+
+
 @pytest.mark.parametrize("request_stop", [False, True])
 def test_unanswered_exchanges_release_the_console_and_end_without_relaunch(monkeypatch, request_stop):
     lock = threading.Lock()

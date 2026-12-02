@@ -89,8 +89,12 @@ with sync_playwright() as p:
    document.addEventListener("padiem:drive-quick-connect",
      () => window.__driveQuickConnects++, {capture:true});
  }""")
+ # The guide only turns this owner gesture into the quick connect once the
+ # Claw home is showing and the account is signed in. Wait for both, then click.
+ page.wait_for_function("""() => document.getElementById('clawWorkspace')?.dataset.view==='general'
+    && document.querySelector('.sidebar-account')?.dataset.accountState==='signed_in'""",timeout=8000)
  page.locator('[data-claw-connection="drive"]').click()
- page.wait_for_function("() => window.__driveQuickConnects === 1",timeout=3000)
+ page.wait_for_function("() => window.__driveQuickConnects === 1",timeout=8000)
  assert not any("/api/connectors/google/drive/disconnect" in req for req in writes),writes
  page.close();ctx.close()
  ctx=b.new_context()

@@ -22,6 +22,11 @@ Deliberately absent, and the reason each stays absent:
   (captures live on the user's PC, the counter is a metric), so nothing here
   can date them. That is recorded in the enforcement doc, not guessed at.
 
+The connector's own leftovers (tool-call conversations, stored PC results,
+call records younger than 90 days) have a shorter, host-configured period. That
+is a separate pass, ``app.connector_retention``, which this command runs after
+its own only when the host names a period.
+
 The table list is explicit, never inferred from the schema. A run names only
 tables and row counts: never a row's content and never a row identifier. Each
 table sheds at most one batch per run so a backlog decays over several daily
@@ -197,7 +202,14 @@ def main(argv: list[str] | None = None) -> int:
     # The timer reads the exit status, not the line: a failed pass must not
     # leave a oneshot Result=success behind.
     if status.startswith(STATUS_PREFIX + "ok ") or status.startswith(STATUS_PREFIX + "dry_run "):
-        return 0
+        # #9315: what the external AI connector leaves behind, only where the
+        # host names a period for it. No period is no second line and no work.
+        from . import connector_retention
+
+        connector = connector_retention.run_once(dry_run=dry_run)
+        if connector is not None:
+            print(connector, flush=True)
+        return connector_retention.exit_code(connector)
     if status.startswith(STATUS_PREFIX + "ERROR") or status.startswith(
         STATUS_PREFIX + "STORAGE_ERROR"
     ):

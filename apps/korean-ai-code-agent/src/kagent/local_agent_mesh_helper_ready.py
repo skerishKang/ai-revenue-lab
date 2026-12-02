@@ -471,12 +471,13 @@ class HelperStatusReadFallback:
 
     def __init__(self, *, post: Any, read_port: Any,
                  reporter: MeshHelperReadyReporter | None = None,
-                 sysinfo_port: Any = None) -> None:
+                 sysinfo_port: Any = None, stats: Any = None) -> None:
         if not callable(post) or read_port is None:
             raise ValueError("a channel post and a private read port are required")
         self._reporter = reporter if reporter is not None else MeshHelperReadyReporter(post=post)
-        # Each file download is counted for the ten-minute pc_probe line.
-        self._read_port = CountedReadPort(read_port)
+        # Each file download is counted for the ten-minute pc_probe line, or, for a read somebody asked
+        # for, by the counter that read passes in (an asked-for read is not a probe).
+        self._read_port = CountedReadPort(read_port) if stats is None else CountedReadPort(read_port, stats)
         self._sysinfo_port = sysinfo_port
         self._agent_versions: dict[str, tuple[str, float]] = {}
         self._agent_version_diagnostics: dict[str, float] = {}

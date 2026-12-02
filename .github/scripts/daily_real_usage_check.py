@@ -63,11 +63,16 @@ from post_deploy_real_chat_smoke import (  # noqa: E402
     decide,
     turn_payload,
 )
-from pc_read_measure import send_probe  # noqa: E402
+from pc_read_measure import CONTINUING_STATUSES, continue_probe, send_probe  # noqa: E402
 import daily_usage_browser_checks as browser_checks  # noqa: E402
 
 PC_TOKEN_ENV = "PADIEM_QA_PC_TOKEN"
 PC_READ_PATH_ENV = "PADIEM_QA_PC_READ_PATH"
+# #9163: a PC file read answers queued with its job id and the same tool
+# continues it. The budget is how long the check waits for the PC to finish;
+# it is not a pass rule, and only a completed read with content passes.
+PC_READ_CONTINUE_BUDGET_SECONDS = 120  # tier-limit-keep: 3 upstream response budget
+PC_READ_CONTINUE_INTERVAL_SECONDS = 3  # tier-limit-keep: 2 avoid duplicate reads
 PC_READ_PATH_DEFAULT = "C:/Windows/win.ini"
 
 VOICE_LIVE_TOKEN = "/api/voice/live-token"
@@ -186,6 +191,18 @@ def flow_pc_read(flow: Flow) -> None:
     if probe.get("http_status") != 200:
         flow.fail(f"pc_read_http_{probe.get('http_status')}")
         return
+    if probe.get("call_status") in CONTINUING_STATUSES and probe.get("job_id"):
+        probe = continue_probe(
+            token, probe["job_id"],
+            budget_seconds=PC_READ_CONTINUE_BUDGET_SECONDS,
+            interval_seconds=PC_READ_CONTINUE_INTERVAL_SECONDS,
+        )
+        if probe.get("error"):
+            flow.fail(f"pc_read_transport_{probe['error']}")
+            return
+        if probe.get("http_status") != 200:
+            flow.fail(f"pc_read_http_{probe.get('http_status')}")
+            return
     if probe.get("call_status") != "completed":
         flow.fail(f"pc_read_status_{probe.get('call_status')}_{probe.get('call_code')}")
         return

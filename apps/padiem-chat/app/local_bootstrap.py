@@ -17,7 +17,8 @@ import threading
 import time
 
 __all__ = ["ProcessFileLock", "checkpoint_owner_lock", "migration_lock",
-           "ops_alert_delivery_lock", "pc_maintenance_lock", "lovetree_outbox_lock"]
+           "ops_alert_delivery_lock", "pc_maintenance_lock", "lovetree_outbox_lock",
+           "connector_retention_lock"]
 
 
 def _lock_descriptor(descriptor: int, *, wait: bool) -> bool:
@@ -140,3 +141,8 @@ def pc_maintenance_lock(connection) -> ProcessFileLock:
 def lovetree_outbox_lock(connection) -> ProcessFileLock:
     """One Lovetree outbox dispatch at a time across CPython workers."""
     return _lock_beside_database(connection, ".lovetree-outbox.lock")
+
+
+def connector_retention_lock(connection) -> ProcessFileLock:
+    """One connector retention pass at a time, whoever started it."""
+    return _lock_beside_database(connection, ".connector-retention.lock")

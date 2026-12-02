@@ -88,6 +88,7 @@ QUEUE_DISPATCH_METHODS = frozenset({
     "renew_oracle_mesh_claim",
     "oracle_mesh_device_line",
     "oracle_mesh_run_line",
+    "oracle_mesh_owner_in_flight",
 })
 
 QUEUE_PAIRING_METHODS = frozenset({
@@ -148,6 +149,8 @@ QUEUE_DRIVE_METHODS = frozenset({
     "upsert_drives", "load_drives",
     # A person asked for a PC's drives; the executor reads the list of asked-for PCs.
     "request_drive_refresh", "requested_drive_devices",
+    # A reader needs a PC's helper report; the executor reads the list of PCs waited on.
+    "request_helper_refresh", "requested_helper_devices",
     # #7987: the helper readiness the same executor round observes.
     "upsert_helper_ready", "load_helper_ready", "load_rollout_outcomes",
     "load_updater_registration", "reserve_updater_registration", "record_updater_registration",
@@ -508,6 +511,12 @@ class QueueBackedDriveStore:
 
     async def requested_drive_devices(self, **arguments: Any) -> Any:
         return await self._client.call("requested_drive_devices", **arguments)
+
+    async def request_helper_refresh(self, **arguments: Any) -> Any:
+        return await self._client.call("request_helper_refresh", **arguments)
+
+    async def requested_helper_devices(self, **arguments: Any) -> Any:
+        return await self._client.call("requested_helper_devices", **arguments)
 
     async def upsert_helper_ready(self, **arguments: Any) -> Any:
         return await self._client.call("upsert_helper_ready", **arguments)

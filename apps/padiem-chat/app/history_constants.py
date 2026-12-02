@@ -33,6 +33,11 @@ MAX_CLAW_RUNS = MEMBER_LIMITS.chat_recent_runs
 #: edited, which is what makes it a usable mark of who staged the run.
 CONNECTOR_RUN_TITLE_PREFIX = "외부 AI PC 작업: "
 
+#: How the connector gateway words the user turn it stages for a tool call. It is
+#: a record of an outside request, never something a person typed, and it is the
+#: only user turn a conversation the connector made ever holds.
+CONNECTOR_REQUEST_PREFIX = "외부 AI 도구 요청: "
+
 
 MAX_PROJECT_NAME_CHARS = 80  # tier-limit-keep: 2 DB 스키마 CHECK(002_projects.sql)와 맞춤
 
