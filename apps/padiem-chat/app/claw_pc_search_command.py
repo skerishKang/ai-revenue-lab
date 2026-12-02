@@ -375,7 +375,7 @@ def pc_search_command(
         " --no-messages --fixed-strings --max-count 1 -- $query $paths)",
         "      foreach($line in $hits){",
         "        if($rows.Count -ge $limit){ $flags.truncated=$true; break }",
-        "        if($line -match '^(.*?):(\\d+):(\d+):(.*)$'){",
+        "        if($line -match '^(.*?):(\\d+):(\\d+):(.*)$'){",
         "          $snippet=$matches[4].Trim()",
         "          if($snippet.Length -gt 200){ $snippet=$snippet.Substring(0,200) }",
         "          $entry=$byPath[$matches[1]]",
