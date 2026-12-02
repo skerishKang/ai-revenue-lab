@@ -36,7 +36,8 @@ def accepted_mcp_dispatch(dispatch_id: str) -> None:
         watch_mcp_dispatch(window.on_accept(dispatch_id))
 
 
-def bounded_mcp_response(handler, *, handback=None):
+def bounded_mcp_response(handler, *, handback=None, unanswered=None):
+    """Answer inside the response window; ``unanswered`` names a failure where Chat never replied."""
     @wraps(handler)
     async def run(arguments):
         outer = _window.get()
@@ -66,6 +67,14 @@ def bounded_mcp_response(handler, *, handback=None):
                 return await handler(arguments)
         except TimeoutError:
             if window.timer.expired() and window.running_answer is not None:
+                return window.running_answer
+            raise
+        except Exception as exc:
+            # #261202: Chat stops answering while it restarts. Once the PC queue holds this job
+            # (the window is armed), the caller gets the handback a due response gives and reads
+            # the same job again. Before that nothing runs yet and the failure stays a failure.
+            if (unanswered is not None and unanswered(exc)
+                    and window.running_answer is not None and window.timer.when() is not None):
                 return window.running_answer
             raise
         finally:
