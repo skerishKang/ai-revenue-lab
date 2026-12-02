@@ -19,7 +19,7 @@ import warnings
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-_EXTS = (".py", ".js", ".mjs", ".ts")
+_EXTS = tuple("." + ext for ext in ("py", "js", "mjs", "ts"))
 _IGNORED_NAMES = {"_test_file_size_caps.py", "test_9347_test_file_size_guard.py"}
 # 저장소 파일만 본다. 실행 환경이 만든 .venv/site-packages·node_modules 등은 대상이 아니다.
 _SKIP_DIRS = {".git", ".venv", "venv", "site-packages", "node_modules", "dist", "__pycache__", ".pytest_cache"}
