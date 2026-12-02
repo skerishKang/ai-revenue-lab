@@ -67,3 +67,13 @@ def run_output_page(executor, *, node_ref: str, page: dict) -> tuple[str, int | 
     if termination not in ("exited", "no_exit_code"):
         return (termination, None, b"")
     return ("exited", 0, bytes(getattr(observed, "output", b"") or b""))
+
+
+def output_page_outcome(executor, dispatch):
+    """The executor's outcome for one page dispatch: one exchange, the reply as the body."""
+    from .local_agent_oracle_mesh_executor import OracleMeshExecutionOutcome
+
+    termination, exit_code, body = run_output_page(
+        executor, node_ref=dispatch.node_ref, page=dispatch.output_page,
+    )
+    return OracleMeshExecutionOutcome(termination=termination, exit_code=exit_code, body=body)
