@@ -627,13 +627,7 @@
       original.show(previewItem, page);
       if (scrollMarkdown) {
         const block = mdView.querySelector('[data-page="' + page + '"]');
-        if (block) {
-          // Scroll only the Markdown pane; scrolling the whole page would hide
-          // the comparison title behind the sticky app header.
-          const distance = block.getBoundingClientRect().top
-            - mdView.getBoundingClientRect().top + mdView.scrollTop;
-          mdView.scrollTop = Math.max(0, distance - 8);
-        }
+        if (block) { const distance = block.getBoundingClientRect().top - mdView.getBoundingClientRect().top + mdView.scrollTop; mdView.scrollTop = Math.max(0, distance - 8); }
       }
     }
 
