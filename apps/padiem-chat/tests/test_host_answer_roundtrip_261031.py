@@ -162,7 +162,7 @@ class _B14:
         )
 
 
-def _serve(app, port: int) -> uvicorn.Server:
+def _serve(app, port: int) -> tuple[uvicorn.Server, threading.Thread]:
     server = uvicorn.Server(
         uvicorn.Config(
             app,
@@ -173,13 +173,23 @@ def _serve(app, port: int) -> uvicorn.Server:
             lifespan="off",
         )
     )
-    threading.Thread(target=server.run, daemon=True).start()
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
     deadline = time.monotonic() + 10
     while not server.started:
         if time.monotonic() > deadline:
+            server.should_exit = True
             raise RuntimeError("synthetic B14 did not start")
         time.sleep(0.02)
-    return server
+    return server, thread
+
+
+def _stop(server: uvicorn.Server, thread: threading.Thread) -> None:
+    # Left running, its event loop keeps ticking through asyncio.sleep for the
+    # rest of the run, and a later test that swaps asyncio.sleep catches those
+    # ticks too (the #9315 CI hang).
+    server.should_exit = True
+    thread.join(timeout=10)
 
 
 def _wait_tcp(port: int, seconds: float = 40.0) -> bool:
@@ -197,7 +207,14 @@ def _wait_tcp(port: int, seconds: float = 40.0) -> bool:
 def engine_host(tmp_path_factory):
     b14 = _B14()
     b14_port = _free_port()
-    _serve(b14, b14_port)
+    b14_server, b14_thread = _serve(b14, b14_port)
+    try:
+        yield from _engine_host(b14, b14_port, tmp_path_factory)
+    finally:
+        _stop(b14_server, b14_thread)
+
+
+def _engine_host(b14, b14_port: int, tmp_path_factory):
     engine_port = _free_port()
     env = dict(os.environ)
     env.pop("B14_SECRET_DIR", None)
