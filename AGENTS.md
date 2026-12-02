@@ -204,6 +204,7 @@ Do not turn every available/automatically-triggered test into a required gate. D
 - 검증된 관리자에게는 우리 쪽 상한을 두지 않는다. 회원은 현재 값을 그대로 유지한다.
 - 상한 값은 `packages/padiem-ai-core/padiem_ai_core/pc_tool_limits.py`(PC 도구)와 `packages/padiem-ai-core/padiem_ai_core/tier_limits.py`(그 밖)에서만 정한다. 등급표를 거치지 않은 새 숫자 상한은 `.github/scripts/tier_limit_guard.py`가 CI에서 차단한다.
 - 남겨야 하는 상한은 해당 줄에 `# tier-limit-keep: N 이유`를 붙인다. N은 1 보안, 2 중복 방지, 3 받는 쪽 한계, 4 물리 보호, 5 회원 등급 값, 6 익명 남용 방지다.
+- 가드는 이름에 상한 낱말이 든 값뿐 아니라 숫자와의 범위 비교(`1 <= x <= N`), 등급 조회 없이 쓴 회원 행(`MEMBER_LIMITS.x`, `*_MEMBER`), 크기·개수·시간 단위로 끝나는 상수(`*_PAGE_SIZE`, `*_CHARS`)도 잡는다(#9316). 무엇을 상한으로 보고 무엇을 보지 않는지는 `.github/scripts/tier_limit_scan.py` 머리말에 있다.
 - 받는 쪽 한계는 상한으로 고정하지 않고 나눠 보내기·이어 받기로 해결한다.
 
 ## PR·시험·마이그레이션 변경 규칙
