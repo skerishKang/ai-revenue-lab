@@ -29,8 +29,11 @@ __all__ = [
     "READER_IDLE_SECONDS",
     "IDLE_QUIET_SECONDS",
     "IDLE_CHECKPOINT_SECONDS",
+    "BACKSTOP_AUTOCHECKPOINT_PAGES",
+    "BACKGROUND_CHECK_PERIOD",
     "configure_writer",
     "configure_reader",
+    "configure_checkpointer",
 ]
 
 #: How long a writer waits for another writer before reporting "busy".
@@ -51,15 +54,28 @@ IDLE_QUIET_SECONDS = 60
 #: ...and at most this often.
 IDLE_CHECKPOINT_SECONDS = 300
 
+#: The Chat host checkpoints beside its requests (app/sqlite_background_checkpoint.py).
+#: Its request connections keep SQLite's own checkpoint only at this size (~8 MiB),
+#: so the WAL stays bounded even when no background checkpoint runs.
+BACKSTOP_AUTOCHECKPOINT_PAGES = 8 * AUTOCHECKPOINT_PAGES
 
-def configure_writer(connection) -> None:
-    """Apply the write-side policy to a connection this process owns."""
+#: How often, in seconds, the background checkpointer looks at the WAL size.
+BACKGROUND_CHECK_PERIOD = 1.0
+
+
+def configure_writer(connection, *, autocheckpoint_pages: int = AUTOCHECKPOINT_PAGES) -> None:
+    """Apply the write-side policy to a connection this process owns.
+
+    Only the Chat host passes another automatic checkpoint size: the backstop,
+    next to its background checkpointer. Every other writer, the queue's
+    included, keeps AUTOCHECKPOINT_PAGES.
+    """
 
     connection.execute("PRAGMA journal_mode = WAL")
     connection.execute("PRAGMA synchronous = NORMAL")
     connection.execute("PRAGMA busy_timeout = %d" % BUSY_TIMEOUT_MS)
     connection.execute("PRAGMA cache_size = %d" % CACHE_KIB)
-    connection.execute("PRAGMA wal_autocheckpoint = %d" % AUTOCHECKPOINT_PAGES)
+    connection.execute("PRAGMA wal_autocheckpoint = %d" % autocheckpoint_pages)
 
 
 def configure_reader(connection) -> None:
@@ -73,3 +89,17 @@ def configure_reader(connection) -> None:
     connection.execute("PRAGMA query_only=ON")
     connection.execute("PRAGMA busy_timeout = %d" % BUSY_TIMEOUT_MS)
     connection.execute("PRAGMA cache_size = %d" % CACHE_KIB)
+
+
+def configure_checkpointer(connection) -> None:
+    """Apply the background checkpointer's policy (app/sqlite_background_checkpoint.py).
+
+    Same durability as the writers (synchronous=NORMAL). It never waits for a
+    lock, never checkpoints by itself on its own commit, and trims the WAL file
+    to what it wrote whenever its write starts a new WAL.
+    """
+
+    connection.execute("PRAGMA synchronous = NORMAL")
+    connection.execute("PRAGMA busy_timeout = 0")
+    connection.execute("PRAGMA wal_autocheckpoint = 0")
+    connection.execute("PRAGMA journal_size_limit = 0")
