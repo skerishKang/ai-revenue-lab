@@ -77,11 +77,14 @@
     banner.hidden = eligible.length === 0;
     if (!banner.hidden && note) banner.append(el("p", note));
   }
-  async function refresh() {
+  // A person opened this screen or came back to it: the server may read the PCs for the list. The timer below
+  // only redraws what is stored, so a screen left open reads nobody.
+  async function refresh(look) {
     const token = epoch;
     if (!authed()) { rows = []; note = ""; render(); return; }
     try {
-      const response = await fetch(path, {credentials:"same-origin", headers:{Accept:"application/json"}});
+      const response = await fetch(path, {credentials:"same-origin", headers: look === true
+        ? {Accept:"application/json", "X-Padiem-Look":"1"} : {Accept:"application/json"}});
       const data = response.ok ? await response.json() : null;
       if (token !== epoch || !authed()) return;
       rows = Array.isArray(data?.devices) ? data.devices : [];
@@ -104,17 +107,17 @@
       if (token === epoch) { busy = false; await refresh(); }
     }
   }
-  function reset() { epoch++; busy = false; rows = []; note = ""; render(); void refresh(); }
+  function reset() { epoch++; busy = false; rows = []; note = ""; render(); void refresh(true); }
   for (const event of ["padiem:auth-state", "padiem:auth-changed", "padiem:account-changed"]) {
     window.addEventListener(event, reset);
   }
-  window.addEventListener("focus", refresh);
+  window.addEventListener("focus", () => { void refresh(true); });
   document.addEventListener("visibilitychange", () => {
-    if (visiblePcCard()) void refresh();
+    if (visiblePcCard()) void refresh(true);
   });
   document.addEventListener("padiem:connectors-pc-open", () => {
-    if (visiblePcCard()) void refresh();
+    if (visiblePcCard()) void refresh(true);
   });
-  setInterval(() => { if (visiblePcCard()) void refresh(); }, 60000);
+  setInterval(() => { if (visiblePcCard()) void refresh(); }, 300000);
   reset();
 })();

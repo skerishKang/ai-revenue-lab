@@ -372,7 +372,10 @@
     }
     const generation = ++pairingsGeneration;
     const run = (async () => {
-      const result = await request(PAIRINGS, { method: "GET" });
+      // A person opened or pressed something: the server may read the PC for this list. The install poll
+      // below only watches for a change and is shown what is stored.
+      const result = await request(PAIRINGS, options.poll === true ? { method: "GET" } : {
+        method: "GET", headers: { Accept: "application/json", "X-Padiem-Look": "1" } });
       if (generation !== pairingsGeneration) return result;
       if (result.ok && result.body && Array.isArray(result.body.links)) {
         state.links = result.body.links;
@@ -651,7 +654,7 @@
       if (document.visibilityState === "hidden") return;
       handle.rounds += 1;
       // The poll exists to observe a change, so it always asks the server.
-      await readPairings({ force: true });
+      await readPairings({ force: true, poll: true });
       const fresh = state.links.find((link) =>
         link && link.state === "active" && !baselineIds.has(link.link_id));
       if (fresh) {
