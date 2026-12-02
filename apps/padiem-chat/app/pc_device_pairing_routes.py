@@ -528,6 +528,13 @@ async def pc_pairing_list(request: Request) -> JSONResponse:
         else:
             status = "pending"
         link["drivesStatus"] = status
+        if view["online"]:
+            # Looking at a connected PC is the ask: for a drive list that is missing or old, and for
+            # a helper report that is old. Neither waits here; the next look has them (#261202).
+            from .pc_helper_evidence import ask_for_drive_list, ensure_helper_report
+
+            await ask_for_drive_list(readiness, node, snapshot)
+            await ensure_helper_report(request.app.state, node, wait=False)
         if snapshot is not None:
             link["drives"] = [
                 {key: drive[key] for key in (

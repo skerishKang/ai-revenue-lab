@@ -130,6 +130,8 @@ DRIVE_METHODS = frozenset({
     "upsert_drives", "load_drives",
     # A person asked for a PC's drives; the executor reads the list of asked-for PCs.
     "request_drive_refresh", "requested_drive_devices",
+    # A reader needs a PC's helper report; the executor reads the list of PCs waited on.
+    "request_helper_refresh", "requested_helper_devices",
     # #7987: the helper readiness kept beside the drive snapshot.
     "upsert_helper_ready", "load_helper_ready", "load_rollout_outcomes",
     "load_updater_registration", "reserve_updater_registration", "record_updater_registration",

@@ -130,6 +130,10 @@ async def admin_refresh_updaters(request):
         devices = await pairing.list_active_device_ids()
         links = {link["mesh_node_id"]: link for link in await pairing.list_helper_update_preferences(user_id=uid)}
         rows = []
+        from .pc_helper_evidence import ensure_helper_reports
+
+        await ensure_helper_reports(request.app.state, devices)  # the plan below is made from a fresh report
+        now = max(now, _now())  # a report that arrived meanwhile is newer than the moment taken above
         for device in devices:
             allowed = device in links and await _pc_system_mode_allowed(request, uid=uid, device_id=device)
             row = await store.load_helper_ready(device_id=device, include_versions=True)

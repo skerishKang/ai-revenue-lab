@@ -31,6 +31,15 @@ DRIVE_REQUEST_TTL_SECONDS = 120  # tier-limit-keep: 4 two executor rounds of thi
 #: A PC that did not answer is not asked about again inside this window.
 DRIVE_REQUEST_RETRY_SECONDS = 120  # tier-limit-keep: 6 an unreachable PC cannot be asked every round by an open screen
 _MAX_DRIVE_REQUESTS = 256  # tier-limit-keep: 4 one bounded in-memory table of asked-for PCs
+#: A helper report (readiness, versions, parser digest) is reused this long before the PC is read
+#: again. Every reader refuses a report older than 180 s, so a report taken at the edge of this
+#: window still has a minute left when the reader looks at it (2026-12-02).
+HELPER_REUSE_SECONDS = 120  # tier-limit-keep: 3 readers refuse a report older than 180 s
+#: An ask for a helper report waits this long for the executor, which listens for asks
+#: continuously, before it is forgotten.
+HELPER_REQUEST_TTL_SECONDS = 30  # tier-limit-keep: 4 one executor read: a status file, a short command
+#: A PC that did not answer is not asked again inside this window, so readers behind a dead path wait once.
+HELPER_REQUEST_RETRY_SECONDS = 60  # tier-limit-keep: 6 an unreachable PC cannot be read for every request
 
 
 class MeshDeviceDriveStoreError(RuntimeError):
@@ -48,6 +57,9 @@ class D1MeshDeviceDriveStore:
         # asks, and the next look at the device list asks again.
         self._drive_requests: dict[str, datetime] = {}
         self._drive_asked: dict[str, datetime] = {}
+        # The same, for the helper report: who is waiting on a read, and who was asked recently.
+        self._helper_requests: dict[str, datetime] = {}
+        self._helper_asked: dict[str, datetime] = {}
         self._now = lambda: datetime.now(timezone.utc)
 
     async def upsert_drives(
@@ -102,6 +114,48 @@ class D1MeshDeviceDriveStore:
                                 if now - value < ttl}
         return sorted(self._drive_requests)
 
+    async def request_helper_refresh(self, *, device_id: str) -> str:
+        """A reader needs this PC's helper report: say whether to wait for one.
+
+        ``fresh`` the stored report is inside the reuse window, nothing is asked.
+        ``asked`` a read is outstanding (this call made it, or joined one that another request
+        or worker made): the reader may wait for the report. ``backoff`` the PC was asked a
+        moment ago and did not answer, so nothing is asked and nobody should wait. One PC has
+        one outstanding ask, whoever and however many readers there are.
+        """
+        device = _device(device_id)
+        now = self._now()
+        try:
+            row = await self.load_helper_ready(device_id=device)
+        except MeshDeviceDriveStoreError:
+            row = None  # an unreadable row is replaced by the next report
+        if row is not None:
+            received = datetime.fromisoformat(row["received_at"].replace("Z", "+00:00"))
+            if timedelta(0) <= now - received < timedelta(seconds=HELPER_REUSE_SECONDS):
+                return "fresh"
+        ttl = timedelta(seconds=HELPER_REQUEST_TTL_SECONDS)
+        outstanding = self._helper_requests.get(device)
+        if outstanding is not None and now - outstanding < ttl:
+            return "asked"
+        asked = self._helper_asked.get(device)
+        if asked is not None and now - asked < timedelta(seconds=HELPER_REQUEST_RETRY_SECONDS):
+            return "backoff"
+        self._helper_asked = {key: value for key, value in self._helper_asked.items()
+                              if now - value < timedelta(seconds=HELPER_REQUEST_RETRY_SECONDS)}
+        self._helper_asked[device] = now
+        self._helper_requests[device] = now
+        while len(self._helper_requests) > _MAX_DRIVE_REQUESTS:
+            self._helper_requests.pop(min(self._helper_requests, key=self._helper_requests.get))
+        return "asked"
+
+    async def requested_helper_devices(self) -> list[str]:
+        """The PCs a reader is waiting on and the executor has not reported yet."""
+        now = self._now()
+        ttl = timedelta(seconds=HELPER_REQUEST_TTL_SECONDS)
+        self._helper_requests = {key: value for key, value in self._helper_requests.items()
+                                 if now - value < ttl}
+        return sorted(self._helper_requests)
+
     async def load_drives(self, *, device_id: str) -> dict[str, Any] | None:
         device = _device(device_id)
         row = _row_to_dict(await self.db.prepare(
@@ -155,7 +209,10 @@ class D1MeshDeviceDriveStore:
                 "WHERE julianday(excluded.received_at)>=julianday(pc_helper_rollout_outcomes.received_at)"
             ).bind(device, target, outcome, stamp).run()
         stored = await self.load_helper_ready(device_id=device)
-        return stored == {"device_id": device, "state": observed, "received_at": stamp}
+        written = stored == {"device_id": device, "state": observed, "received_at": stamp}
+        if written:
+            self._helper_requests.pop(device, None)
+        return written
 
     async def load_updater_registration(self, *, device_id: str, sha256: str) -> dict | None:
         row = await self.db.prepare(
