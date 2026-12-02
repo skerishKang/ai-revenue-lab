@@ -96,6 +96,7 @@ from app.d1_sqlite import SqliteD1
 from background_history import QueueHistoryStore
 from pc_output_store import PcOutputStore, PC_OUTPUT_METHODS
 from pc_shell_input_store import PcShellInputStore, SHELL_INPUT_METHODS
+from pc_page_store import PcPageStore, PAGE_METHODS
 from pc_helper_report_store import PcHelperReportStore, HELPER_REPORT_METHODS
 from helper_inbox_routes import (
     HELPER_INBOX_OUTPUT_PATH, HELPER_INBOX_PATH, helper_inbox, helper_inbox_output,
@@ -193,6 +194,8 @@ def store_resolvers():
         table[name] = by_holder("pc_output_store")
     for name in SHELL_INPUT_METHODS:
         table[name] = by_holder("pc_shell_input_store")
+    for name in PAGE_METHODS:
+        table[name] = by_holder("pc_page_store")
     for name in HELPER_REPORT_METHODS:
         table[name] = by_holder("pc_helper_report_store")
     for name in DESKTOP_TEXT_METHODS:
@@ -325,6 +328,7 @@ def create_app(*, db_path: str | None = None, channel_secret: str,
     app.state.pc_output_store = PcOutputStore(output_root, history_store=app.state.history_store)
     app.state.pc_shell_input_store = PcShellInputStore(pathlib.Path(output_root) / "shell-inputs", db=database)
     app.state.history_store.shell_inputs = app.state.pc_shell_input_store
+    app.state.pc_page_store = PcPageStore(db=database, history=app.state.history_store)
     app.state.pc_helper_report_store = PcHelperReportStore(
         pathlib.Path(output_root) / "helper-reports", db=database, enabled=helper_report,
         job_bytes=helper_report_job_bytes)

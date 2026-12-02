@@ -43,6 +43,17 @@ def polled_output_page(supplied, *, kind: str, background: bool, read_only: bool
     return {"job_id": job_id, "offset": supplied["offset"], "length": supplied["length"]}
 
 
+def polled_page_of(dispatch: dict, background: bool, read_only: bool, leg) -> dict | None:
+    """The checked page request of a poll reply; a malformed one is the channel's refusal."""
+    try:
+        return polled_output_page(dispatch.get("page"), kind=dispatch.get("kind"),
+                                  background=background, read_only=read_only)
+    except OutputPageRefused as exc:
+        from .local_agent_oracle_mesh_executor import OracleMeshChannelRefused
+
+        raise OracleMeshChannelRefused("invalid output page dispatch", leg=leg) from exc
+
+
 def run_output_page(executor, *, node_ref: str, page: dict) -> tuple[str, int | None, bytes]:
     """One page as one exchange on the PC console. Returns (termination, exit code, body).
 
@@ -67,3 +78,13 @@ def run_output_page(executor, *, node_ref: str, page: dict) -> tuple[str, int | 
     if termination not in ("exited", "no_exit_code"):
         return (termination, None, b"")
     return ("exited", 0, bytes(getattr(observed, "output", b"") or b""))
+
+
+def output_page_outcome(executor, dispatch):
+    """The executor's outcome for one page dispatch: one exchange, the reply as the body."""
+    from .local_agent_oracle_mesh_executor import OracleMeshExecutionOutcome
+
+    termination, exit_code, body = run_output_page(
+        executor, node_ref=dispatch.node_ref, page=dispatch.output_page,
+    )
+    return OracleMeshExecutionOutcome(termination=termination, exit_code=exit_code, body=body)

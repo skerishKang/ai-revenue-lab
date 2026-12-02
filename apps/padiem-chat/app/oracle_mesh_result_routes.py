@@ -1,9 +1,15 @@
 """Oracle Mesh result receipt, persistence and original retrieval."""
 from __future__ import annotations
 
+import base64
+import hashlib
 from typing import Any
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
+
+from padiem_ai_core.pc_detached_page import (
+    PAGE_COMMAND_TEXT, DetachedPageError, parse_detached_output_page,
+)
 
 from .auth_routes import current_user_id
 from .claw_local_task_result_projection import result_message_id
@@ -75,6 +81,9 @@ async def oracle_mesh_read_result(request: Request) -> JSONResponse:
     history_store = bundle["history_store"]
     dispatch = bundle["dispatch"]
     claim = bundle["claim"]
+    page = await _page_request_of(history_store, dispatch)
+    if page is not None:
+        return await _page_result(history_store, dispatch, wire, result_blob_raw, claim, page)
 
     resp, bundle = await _oracle_mesh_read_result_outcome(
         dispatch, result_blob_raw, wire,
@@ -313,6 +322,74 @@ async def oracle_mesh_read_result(request: Request) -> JSONResponse:
     if command_scope is not None and outcome != "failed" and receipt.status_code == 200:
         await _close_connector_run(history_store, dispatch, summary)
     return receipt
+
+
+async def _page_request_of(history, dispatch):
+    """The page request this result answers, or None for every other dispatch (#9124 item 11).
+
+    Only a command that carries the page command text is looked up; any other dispatch is
+    left to the normal result path without a lookup.
+    """
+    if dispatch.get("kind") != "command" or dispatch.get("command_text") != PAGE_COMMAND_TEXT:
+        return None
+    reader = getattr(history, "get_pc_output_dispatch_for_owner", None)
+    if not callable(reader):
+        return None
+    row = await reader(user_id=dispatch["user_id"], dispatch_id=dispatch["dispatch_id"])
+    operation = row.get("job_operation") if isinstance(row, dict) else None
+    if isinstance(operation, dict) and operation.get("op") == "output_page":
+        return operation
+    return None
+
+
+def _is_page_frame(raw, offset) -> bool:
+    try:
+        parse_detached_output_page(raw, offset)
+    except DetachedPageError:
+        return False
+    return True
+
+
+async def _page_result(history, dispatch, wire, raw, claim, page):
+    """#9124 item 11 part 2: the PC's reply to one page request is held for its waiting read.
+
+    It never becomes a conversation message, so it takes the legacy result pin (no attempt
+    row) whatever the claim type. The frame is kept only when it is the frame of this page;
+    any other reply finishes the request as failed, and the waiting read gives its own answer.
+    """
+    if raw is None:
+        # The JSON result shape carries its text in content_utf8, as the normal path reads it.
+        try:
+            raw = wire["content_utf8"].encode("utf-8")
+        except (KeyError, AttributeError, UnicodeEncodeError):
+            return _error(400, "oracle_mesh_result_untrusted")
+    digest = hashlib.sha256(raw).hexdigest()
+    if (type(wire.get("content_bytes")) is not int or wire["content_bytes"] != len(raw)
+            or wire.get("content_sha256") != digest):
+        return _error(400, "oracle_mesh_result_untrusted")
+    pinned = await pin_legacy_result(history, wire, digest, len(raw))
+    if pinned is not None:
+        return pinned
+    keep = wire.get("termination") == "exited" and _is_page_frame(raw, page["offset"])
+    if keep:
+        try:
+            await history.store_oracle_mesh_page_result(
+                dispatch_id=dispatch["dispatch_id"],
+                frame_base64=base64.b64encode(raw).decode("ascii"),
+            )
+        except Exception:
+            return _error(503, "oracle_mesh_dispatch_unavailable")
+    outcome = "done" if keep else "failed"
+    try:
+        finished = await history.finish_oracle_mesh_dispatch(
+            dispatch_id=dispatch["dispatch_id"], outcome=outcome,
+        )
+    except Exception:
+        finished = False
+    if finished is not True:
+        return _error(503, "oracle_mesh_dispatch_unavailable")
+    return result_receipt(dispatch, status="completed" if keep else "failed",
+                          appended=False, claim=claim)
 
 
 async def _close_connector_run(history_store, dispatch, summary) -> None:
