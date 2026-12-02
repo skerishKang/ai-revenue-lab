@@ -41,7 +41,7 @@ def pc_walk_command(
             or (mode != "list" and not pc_search_query(query))
             or (cursor is not None and WALK_CURSOR.fullmatch(cursor) is None)
             or (cancel and cursor is None)
-            or type(slice_ms) is not int or not 1 <= slice_ms <= 600_000):
+            or type(slice_ms) is not int or not 1 <= slice_ms <= 600_000):  # tier-limit-keep: 2 콘솔 차례 조각(페이지가 next_cursor로 이어짐)
         raise ValueError("invalid PC walk")
     shares = (
         share_roots_of(path for _, path in roots)

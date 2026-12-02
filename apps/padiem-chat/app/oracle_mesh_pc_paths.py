@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from padiem_ai_core.powershell_literal import ps_literal
+from padiem_ai_core.powershell_literal import ps_literal, ps_utf8_literal
 
 from .claw_pc_search_command import pc_search_mode, pc_search_path
 
@@ -210,7 +210,15 @@ def _pc_files_powershell_literal(value: str) -> str:
     # #7559: PowerShell closes a single-quoted string on five quote characters,
     # so doubling only ``'`` was not a boundary. The shared literal doubles all
     # five (PowerShell's own escaping rule).
-    return ps_literal(value)
+    # A value past ASCII rides as UTF-8 Base64 instead: the PC's agent hands the
+    # command to Windows PowerShell on standard input, which decodes it with the
+    # machine's legacy code page, so a Korean path or name written as characters
+    # reached the PC as other characters. The result is then an expression: it
+    # stands wherever a value does (an assignment, a method argument, an array
+    # element), never as a bare command argument.
+    if value.isascii():
+        return ps_literal(value)
+    return ps_utf8_literal(value)
 
 
 #: The closed operation set this lane serves: readers, one search, four writers.

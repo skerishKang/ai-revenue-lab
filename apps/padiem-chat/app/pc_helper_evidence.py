@@ -15,6 +15,11 @@ needs the report calls ensure_helper_report first:
 
 The readers keep their own freshness rule (180 s). This module only makes sure there is a report
 inside it when they look, so none of them changes what it decides.
+
+A screen is not a reason to read a PC. A page that stays open asks for its data again and again (every
+minute, every few seconds while a pairing is being installed), and that must show what is stored. A PC is
+read when a person looks (a screen is opened or brought back: the request carries LOOK_HEADER), when a person
+presses something, and when a real PC command needs the report. is_look says which requests are the first kind.
 """
 from __future__ import annotations
 
@@ -27,11 +32,22 @@ from typing import Any
 #: How long a reader that needs the report waits for the executor to read the PC. A read is a short
 #: command and a few small file reads (about two seconds in the 2026-12-02 journal); this leaves room
 #: for a slow PC, and a longer wait would hold a user's request for a report that is not coming.
+#: The request header a screen sends when a person has just opened or returned to it. A repeat request that only
+#: refreshes what is shown does not carry it.
+LOOK_HEADER = "x-padiem-look"
 HELPER_WAIT_SECONDS = 10.0  # tier-limit-keep: 4 a few small reads on one PC, with room for a slow one
 _LOOK_SECONDS = 0.5  # tier-limit-keep: 4 how often the stored report is looked at while waiting
 #: A lookup that follows a wait bounds a report by "no later than now" at millisecond precision, so a report
 #: stamped in the very millisecond the wait ended would not count. A moment is given before the reader looks.
 _SETTLE_SECONDS = 0.003  # tier-limit-keep: 4 one clock millisecond, so the report is not newer than the look that follows
+
+
+def is_look(request: Any) -> bool:
+    """True when a person looked at this screen just now, not when the page asked again by itself."""
+    try:
+        return request.headers.get(LOOK_HEADER) == "1"
+    except Exception:
+        return False
 
 
 async def _call(value: Any) -> Any:
@@ -85,8 +101,13 @@ def _table(state: Any, name: str) -> dict:
     return table
 
 
-async def ensure_helper_report(state: Any, device_id: Any, *, wait: bool = True) -> bool:
+async def ensure_helper_report(state: Any, device_id: Any, *, wait: bool = True,
+                                 closed_is_stale: bool = False) -> bool:
     """True when this PC's stored helper report is inside the reuse window when this returns.
+
+    `closed_is_stale`: a stored report that says the helper's pipe is closed is not trusted for the whole
+    window (a helper that has just started opens it within moments), so one new read is asked for; the
+    queue's retry window still keeps one PC from being read for every request.
 
     Never raises and never changes what a reader decides: a failure, a store that cannot ask, a PC
     that is not connected and a wait that ran out all answer False, and the reader then sees the
@@ -103,7 +124,8 @@ async def ensure_helper_report(state: Any, device_id: Any, *, wait: bool = True)
             before = _stamp(await _call(store.load_helper_ready(device_id=device_id)))
         except Exception:
             before = None
-        verdict = await _call(ask(device_id=device_id))
+        extra = {"stale_if_pipe_closed": True} if closed_is_stale else {}
+        verdict = await _call(ask(device_id=device_id, **extra))
         if verdict == "fresh":
             return True
         if verdict != "asked" or not wait:
@@ -165,4 +187,5 @@ async def ensure_helper_reports(state: Any, device_ids: Any, *, wait: bool = Tru
                              return_exceptions=True)
 
 
-__all__ = ["HELPER_WAIT_SECONDS", "ask_for_drive_list", "ensure_helper_report", "ensure_helper_reports"]
+__all__ = ["HELPER_WAIT_SECONDS", "LOOK_HEADER", "ask_for_drive_list", "ensure_helper_report",
+           "ensure_helper_reports", "is_look"]

@@ -85,8 +85,6 @@ from .claw_pc_read_command import (
     pc_read_offset,
 )
 from .claw_pc_search_command import (
-    PC_SEARCH_MAX_LIMIT,
-    PC_SEARCH_SCAN_MAX_FILES,
     pc_search_command,
     pc_search_mode,
     pc_search_path,
@@ -337,7 +335,7 @@ from .oracle_mesh_pc_write import (
     _pc_write_record_statements, _pc_write_command,
 )
 from .oracle_mesh_pc_read import (
-    _PC_LIST_DEPTH_ROW_CAP, _FILTER_PREFILTER_SAFE,
+    _FILTER_PREFILTER_SAFE,
     _pc_files_filter_prefilter, _pc_files_windows_folder, _pc_files_command,
 )
 

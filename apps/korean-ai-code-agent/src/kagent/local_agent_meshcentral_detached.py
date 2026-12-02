@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import base64
-import binascii
 import gzip
 import hashlib
 import re
 import secrets
 import time
 
+from padiem_ai_core.pc_detached_page import (  # noqa: F401 - re-exported for callers and tests
+    PART_PREFIX as _PART_PREFIX,
+    parse_detached_output_page,
+)
 from .local_agent_meshcentral_command_port import (
     ENVELOPE_PREFIX,
     MeshCentralCommandOutcome,
@@ -167,7 +170,6 @@ def detached_status_script(dispatch_id: str, *, stop: bool = False) -> str:
 
 
 
-_PART_PREFIX = b"PADIEM_DETACHED_PART:"
 
 
 def detached_output_page_script(dispatch_id: str, offset: int, length: int = 32768) -> str:
@@ -179,7 +181,7 @@ def detached_output_page_script(dispatch_id: str, offset: int, length: int = 327
     job = checked_dispatch_id(dispatch_id)
     if type(offset) is not int or offset < 0:
         raise ValueError("detached byte offset must be nonnegative")
-    if type(length) is not int or not 1 <= length <= 65536:
+    if type(length) is not int or not 1 <= length <= 65536:  # tier-limit-keep: 3 받는 쪽 한계(이어 읽기)
         raise ValueError("detached page must fit one transport exchange")
     script = r"""
 $pos=@@OFFSET@@
@@ -201,26 +203,6 @@ try {
 """
     return (_FILES.replace("@@ID@@", job)
             + script.replace("@@OFFSET@@", str(offset)).replace("@@LENGTH@@", str(length)))
-
-
-def parse_detached_output_page(raw: bytes, expected_offset: int) -> tuple[bytes, int]:
-    """Reject wrong-offset/replayed or malformed page replies before storing."""
-    frame = next((row for row in raw.splitlines() if row.startswith(_PART_PREFIX)), None)
-    if frame is None:
-        raise ValueError("detached output page missing")
-    parts = frame[len(_PART_PREFIX):].split(b":", 2)
-    if len(parts) != 3:
-        raise ValueError("detached output page malformed")
-    at_text, committed_text, encoded = parts
-    try:
-        at = int(at_text.decode("ascii"))
-        committed = int(committed_text.decode("ascii"))
-        data = base64.b64decode(encoded, validate=True)
-    except (ValueError, UnicodeError, binascii.Error) as exc:
-        raise ValueError("detached output page corrupt") from exc
-    if at != expected_offset or at < 0 or committed < at + len(data):
-        raise ValueError("detached output page offset mismatch")
-    return data, committed
 
 
 def _observed(outcome: MeshCentralCommandOutcome) -> tuple[bytes, bytes]:

@@ -24,7 +24,6 @@ PC_SHELL_INPUT_TOOL_NAME = "pc_shell_input"
 MAX_INPUT_CHARS = MEMBER_LIMITS.shell_input_max_chars
 # Read window accepted by the v1 PC helper protocol.
 MAX_READ_BYTES = 65_536
-MAX_WAIT_MS = MEMBER_LIMITS.shell_input_wait_ms
 # Existing helper frame bound applies to the base64 operation, not raw text.
 MAX_OPERATION_CHARS = 50000
 ROUNDTRIP_SECONDS = 150  # tier-limit-keep: 3 receiving-side reply window; the job keeps running and is read with pc_shell_read
@@ -33,7 +32,10 @@ _HEX32 = re.compile(r"[0-9a-f]{32}\Z")
 _KEYS = ("enter", "ctrl_c", "ctrl_d", "ctrl_z", "tab", "esc", "up", "down")
 _JOB = {"type": "string", "minLength": 36, "maxLength": 36,
         "description": "대화형 세션을 시작할 때 받은 작업 ID입니다."}
-_WAIT = {"type": "integer", "minimum": 0, "maximum": MAX_WAIT_MS,
+#: The wait's own ceiling belongs to one caller grade (#9098): the per-grade
+#: builder below writes it, a verified administrator row has none, and an
+#: unknown grade is the member row.
+_WAIT = {"type": "integer", "minimum": 0,
          "description": "새 출력을 기다릴 시간(밀리초)입니다."}
 
 
@@ -47,7 +49,7 @@ def _wait_property(max_ms):
     """The wait_ms schema for one caller grade: a verified administrator has no maximum."""
     prop = dict(_WAIT)
     if max_ms is None:
-        prop.pop("maximum")
+        prop.pop("maximum", None)
     else:
         prop["maximum"] = max_ms
     return prop
@@ -108,7 +110,7 @@ def session_input_properties(limits: PcToolLimits = MEMBER_LIMITS) -> dict:
     ):
         result[field] = result[field].copy()
         if bound is None:
-            result[field].pop(key)
+            result[field].pop(key, None)
         else:
             result[field][key] = bound
     return result
@@ -118,7 +120,8 @@ def _integer(value, minimum, maximum):
     return type(value) is int and minimum <= value and (maximum is None or value <= maximum)
 
 
-def _range_valid(arguments, *, max_length=MAX_READ_BYTES, max_wait=MAX_WAIT_MS):
+def _range_valid(arguments, *, max_length=MAX_READ_BYTES,
+                 max_wait: int | None = MEMBER_LIMITS.shell_input_wait_ms):
     length = arguments.get("length", 32768)
     return (_integer(arguments.get("offset", 0), 0, 2**63 - 1)
             and type(length) is int and length >= 1
@@ -126,7 +129,13 @@ def _range_valid(arguments, *, max_length=MAX_READ_BYTES, max_wait=MAX_WAIT_MS):
             and _integer(arguments.get("wait_ms", 0), 0, max_wait))
 
 
-def validate_pc_session_start_arguments(arguments):
+def validate_pc_session_start_arguments(arguments, *, limits: PcToolLimits = MEMBER_LIMITS):
+    """The start's shape for one caller grade (#9098).
+
+    ``wait_ms`` is judged against the caller's own row: a verified
+    administrator is not refused past the member's ten seconds, and an unknown
+    or unreadable grade keeps the member row.
+    """
     from .mcp_gateway_shell import PC_SHELL_START_PROPERTIES, PC_SHELL_MAX_CWD_CHARS
     if not isinstance(arguments, Mapping) or not set(arguments) <= (
             set(PC_SHELL_START_PROPERTIES) | set(session_start_properties())):
@@ -134,7 +143,7 @@ def validate_pc_session_start_arguments(arguments):
     command, cwd = arguments.get("command", ""), arguments.get("cwd")
     valid = (
         arguments.get("interactive") is True
-        and isinstance(command, str) and len(command) <= 50000
+        and isinstance(command, str) and len(command) <= 50000  # tier-limit-keep: 3 받는 쪽 한계(한 명령 프레임; 더 긴 명령은 파일로 실행)
         and not any(c in command for c in ("\x00", "\r"))
         and (cwd is None or (isinstance(cwd, str) and 0 < len(cwd) <= PC_SHELL_MAX_CWD_CHARS
                              and not any(ord(c) < 32 for c in cwd)))
@@ -145,7 +154,7 @@ def validate_pc_session_start_arguments(arguments):
         and _integer(arguments.get("rows", 50), 5, 200)
         and _integer(arguments.get("keep_minutes", 60), 1, 480)
         and arguments.get("input_encoding", "utf-8") in ("utf-8", "cp949")
-        and _integer(arguments.get("wait_ms", 1500), 0, MAX_WAIT_MS)
+        and _integer(arguments.get("wait_ms", 1500), 0, limits.shell_input_wait_ms)
         and ("device" not in arguments or isinstance(arguments["device"], str))
     )
     if not valid:
@@ -607,8 +616,12 @@ async def execute_authorized_session(request, *, tool_name, arguments, identity,
         return _failure("pc_session_disabled", status="tool_not_enabled")
     if starting and arguments.get("mode", "user") != "user":
         return _failure("pc_session_user_mode_only", status="denied")
-    if starting and not validate_pc_session_start_arguments(arguments):
-        return _failure("pc_session_bad_request")
+    if starting:
+        # The start's wait follows the caller's verified grade row (#9098), so a
+        # proven administrator is not refused past the member's ten seconds.
+        if not validate_pc_session_start_arguments(
+                arguments, limits=await verified_pc_tool_limits(request, identity["user_id"])):
+            return _failure("pc_session_bad_request")
     input_receipt = None
     if input_op:
         input_limits = await verified_pc_tool_limits(request, identity["user_id"])

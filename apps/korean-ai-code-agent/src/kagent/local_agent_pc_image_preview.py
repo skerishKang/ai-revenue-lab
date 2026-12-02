@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import base64
 
-from padiem_ai_core.powershell_literal import ps_literal
+from padiem_ai_core.powershell_literal import ps_literal, ps_utf8_literal
 
 _PREVIEW_MARKER = "PADIEM_PC_PREVIEW=image/jpeg:"
 
@@ -18,7 +18,9 @@ def preview_script(file_path: str) -> str:
     """Generate a compact JPEG from the requested image in PC memory."""
     return (
         "$ErrorActionPreference='Stop';"
-        "$path=" + ps_literal(file_path) + ";"
+        # The PC reads this script in its legacy code page: past ASCII the path
+        # rides as UTF-8 Base64 so a Korean file name is not garbled.
+        "$path=" + (ps_literal(file_path) if file_path.isascii() else ps_utf8_literal(file_path)) + ";"
         "Add-Type -AssemblyName System.Drawing;"
         "$src=[System.Drawing.Image]::FromFile($path);"
         "try {"

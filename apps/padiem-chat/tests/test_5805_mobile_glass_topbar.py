@@ -73,8 +73,16 @@ def test_the_glass_menu_stays_readable_on_the_dark_themes() -> None:
         assert declaration(token_rule, "--glass") is not None, theme
         assert declaration(token_rule, "--panel") is not None, theme
         assert declaration(token_rule, "--text") is not None, theme
-        if theme != "padiem-home":
-            assert find_rules_with_selector(themes, selector), theme
+        scheme_group = (
+            'html:is([data-theme="dark"],[data-theme="cinematic"])'
+            if theme in ("dark", "cinematic")
+            else 'html:is([data-theme="light"],[data-theme="padiem-home"])'
+        )
+        matching = find_rules_with_selector(themes, scheme_group)
+        assert len(matching) == 1, (theme, matching)
+        assert declaration(matching[0], "color-scheme") == (
+            "dark" if theme in ("dark", "cinematic") else "light"
+        ), theme
     selector = 'html[data-theme="padiem-glass"]'
     assert find_rules_with_selector(glass, selector)
     assert declaration(_token_rule(selector), "--glass") is not None

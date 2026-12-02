@@ -10,9 +10,7 @@ from __future__ import annotations
 
 import re
 
-from padiem_ai_core.powershell_literal import ps_literal
-
-from .claw_pc_parser_exe import pc_parser_lines
+from .claw_pc_parser_exe import pc_parser_lines, pc_text_literal
 
 PC_DOCUMENT_RESPONSE_MAX_BYTES = 256 * 1024  # tier-limit-keep: 3 one physical JSON response envelope
 PC_PDF_MAX_PAGES = 10  # tier-limit-keep: 4 pages per response; next_cursor resumes the original selection
@@ -60,7 +58,7 @@ def pc_document_lines(*, name: str, page: int | None = None,
                 or page_count < 1
                 or (not selection_unbounded and page_count > PC_PDF_MAX_PAGES)):
             raise ValueError("invalid PDF page range")
-        selector = "$frame=[ordered]@{mode='select';size_bytes=$size;name=" + ps_literal(name)
+        selector = "$frame=[ordered]@{mode='select';size_bytes=$size;name=" + pc_text_literal(name)
         selector += ";media_type='application/pdf';page=" + str(page)
         selector += ";page_count=" + str(page_count)
         header = {"mode": "select", "name": name, "media_type": "application/pdf",
@@ -72,10 +70,10 @@ def pc_document_lines(*, name: str, page: int | None = None,
                 or not valid_xlsx_range(
                     cell_range, max_cells=None if selection_unbounded else PC_XLSX_MAX_CELLS)):
             raise ValueError("invalid XLSX sheet or rectangle")
-        selector = "$frame=[ordered]@{mode='select';size_bytes=$size;name=" + ps_literal(name)
+        selector = "$frame=[ordered]@{mode='select';size_bytes=$size;name=" + pc_text_literal(name)
         selector += ";media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'"
-        selector += ";sheet=" + ps_literal(sheet)
-        selector += ";range=" + ps_literal(cell_range)
+        selector += ";sheet=" + pc_text_literal(sheet)
+        selector += ";range=" + pc_text_literal(cell_range)
         header = {
             "mode": "select", "name": name,
             "media_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -100,7 +98,7 @@ def pc_office_text_lines(*, name: str, media_type: str,
     if not parser_ready:
         frame = (
             "$frame=[ordered]@{mode='extract';size_bytes=$size;name="
-            + ps_literal(name) + ";media_type=" + ps_literal(media_type)
+            + pc_text_literal(name) + ";media_type=" + pc_text_literal(media_type)
             + ";offset=$offset;length=$length}"
         )
         return _legacy_document_stream_lines(frame, source_max_bytes=source_max_bytes)

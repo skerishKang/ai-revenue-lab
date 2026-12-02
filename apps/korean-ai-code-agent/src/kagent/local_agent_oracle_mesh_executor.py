@@ -8,7 +8,7 @@ and never re-reads the PC file on a retry: a transient store failure is
 answered by resending the bytes it already holds.
 """
 from __future__ import annotations
-from padiem_ai_core.powershell_literal import PS_SINGLE_QUOTES, ps_literal
+from padiem_ai_core.powershell_literal import PS_SINGLE_QUOTES, ps_literal, ps_utf8_literal
 from .local_agent_user_helper_guards import (
     USER_SESSION_UNAVAILABLE,
     USER_HELPER_PIPE_PREFIX,
@@ -545,12 +545,12 @@ def _safe_error_text(exc: BaseException) -> str:
 
 
 def _ps_literal_for_root(value: str) -> str:
-    """One single-quoted PowerShell literal for a path (#7559).
+    """One PowerShell value for a path: the #7559 literal (all five quotes doubled).
 
-    PowerShell closes a single-quoted string on five quote characters, not only
-    ``'``; the shared literal doubles all five.
+    Past ASCII it is UTF-8 Base64 rebuilt on the PC: the agent feeds this script to a
+    console that decodes it with the legacy code page, which garbled a Korean path.
     """
-    return ps_literal(value)
+    return ps_literal(value) if value.isascii() else ps_utf8_literal(value)
 
 
 def _pc_guard_root(value: str) -> str:
@@ -639,7 +639,7 @@ def _single_roundtrip_script(
         "   Write-Output 'PADIEM_READ=" + READ_VERDICT_TOO_LARGE + "'"
         "  } else {"
         "   try {"
-        "    $bytes = [IO.File]::ReadAllBytes($target);"
+        "    $fs = [IO.File]::Open($target,'Open','Read','ReadWrite,Delete'); try { $bytes = New-Object byte[] ([int]$fs.Length); $got = 0; while ($got -lt $bytes.Length) { $r = $fs.Read($bytes,$got,$bytes.Length-$got); if ($r -le 0) { break }; $got += $r }; if ($got -ne $bytes.Length) { throw 'short' } } finally { $fs.Dispose() };"
         "    $sha = [Security.Cryptography.SHA256]::Create();"
         "    $hash = ([BitConverter]::ToString($sha.ComputeHash($bytes))).Replace('-','').ToLowerInvariant();"
         "    Write-Output ('PADIEM_READ=' + $bytes.Length + ':' + $hash);"
@@ -2040,8 +2040,8 @@ class OracleMeshExecutor:
         started = time.monotonic()
         self._trace_command(dispatch, phases.START, started)
 
-        def phase(phase_name: str) -> None:
-            self._trace_command(dispatch, phase_name, started)
+        def phase(phase_name: str, **fields) -> None:
+            self._trace_command(dispatch, phase_name, started, **fields)
 
         owner_cancel = self._cancel_probe(dispatch)
         def cancelled():
@@ -3166,7 +3166,7 @@ def make_oracle_mesh_executor(
     run_as_user_only: bool = False,
     login_key_file: str | None = None,
 ) -> OracleMeshExecutor:
-    """Build the executor with the REAL official meshctrl read port.
+    """Build the executor with the REAL official meshctrl command port (reads ride it too).
 
     This is the operational composition: ``meshctrl_js`` is the official
     ``meshctrl.js`` shipped with the MeshCentral server, ``password_provider``
@@ -3175,8 +3175,8 @@ def make_oracle_mesh_executor(
     stand-in port is constructible from here.
     """
     from .local_agent_mesh_process_wiring import MeshCentralProcessCommandPort
+    from .local_agent_mesh_range_read import CommandRangeReadPort
     from .local_agent_meshcentral_desktop_port import MeshCentralDesktopPort
-    from .local_agent_meshcentral_private_reader import MeshCentralCliFileReadPort
 
     def _popen(argv, **kwargs):
         import subprocess
@@ -3202,19 +3202,6 @@ def make_oracle_mesh_executor(
             call["input"] = supplied
         return subprocess.run(argv, **call)
 
-    read_port = MeshCentralCliFileReadPort(
-        command_runner=_run,
-        meshctrl_js=meshctrl_js,
-        login_user=login_user,
-        password_provider=password_provider,
-        url=mesh_url,
-        work_dir=work_dir,
-        # #5015: observe the staged download while the official client runs.
-        # This is detection-then-abort, not a transport cap; the read still
-        # refuses an oversize file whole.
-        popen_factory=_popen,
-        login_key_file=login_key_file,
-    )
     # The terminal lane reuses the SAME official client, operator credential and
     # private tunnel; nothing new is opened for commands.
     command_port = MeshCentralProcessCommandPort(
@@ -3233,6 +3220,10 @@ def make_oracle_mesh_executor(
         run_as_user_only=run_as_user_only,
         login_key_file=login_key_file,
     )
+    # A file is read with ordinary commands over that same port, never with the agent's file
+    # transfer: a transfer that is cut short leaves the file open inside the agent until the agent
+    # restarts, and the owner can no longer save, rename or delete it.
+    read_port = CommandRangeReadPort(command_port)
     # The desktop lane reuses the SAME operator credential and private tunnel
     # over the official relay protocol; only the wire changes (MSC frames),
     # never the trust basis.

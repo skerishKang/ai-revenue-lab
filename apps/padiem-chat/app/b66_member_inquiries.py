@@ -56,7 +56,7 @@ class D1B66InquiryStore:
             "SELECT count(*) AS n FROM b66_member_inquiries WHERE user_id=? AND created_at>=?",
             user_id, threshold,
         )
-        if int((recent or {}).get("n") or 0) >= 3:
+        if int((recent or {}).get("n") or 0) >= 3:  # tier-limit-keep: 6 문의 남용 방지(1시간 3건)
             raise ValueError("inquiry_rate_limited")
         inquiry_id = "b66inq_" + uuid.uuid4().hex
         now = _now()

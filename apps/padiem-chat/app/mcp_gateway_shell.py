@@ -243,10 +243,12 @@ def validate_pc_shell_arguments(arguments, *, user_mode_enabled: bool | None = N
 
 
 def validate_pc_shell_start_arguments(arguments, *, user_mode_enabled: bool | None = None,
-                                      session_enabled: bool | None = None) -> bool:
+                                      session_enabled: bool | None = None,
+                                      session_limits=MEMBER_LIMITS) -> bool:
     if isinstance(arguments, Mapping) and arguments.get("interactive") is True:
         from .mcp_gateway_session import validate_pc_session_start_arguments
-        return session_enabled is not False and validate_pc_session_start_arguments(arguments)
+        return session_enabled is not False and validate_pc_session_start_arguments(
+            arguments, limits=session_limits)
     if isinstance(arguments, Mapping) and "interactive" in arguments:
         if session_enabled is False or arguments["interactive"] is not False:
             return False
@@ -307,7 +309,9 @@ def validate_shell_tool_arguments(
         return validate_pc_shell_arguments(arguments, user_mode_enabled=user_mode_enabled,
                                            max_wait_seconds=max_wait_seconds)
     if tool_name == PC_SHELL_START_TOOL_NAME:
-        return validate_pc_shell_start_arguments(arguments, user_mode_enabled=user_mode_enabled, session_enabled=session_enabled)
+        return validate_pc_shell_start_arguments(
+            arguments, user_mode_enabled=user_mode_enabled, session_enabled=session_enabled,
+            session_limits=session_limits)
     if tool_name == PC_SHELL_READ_TOOL_NAME:
         return validate_pc_shell_read_arguments(
             arguments, session_enabled=session_enabled, max_read_bytes=max_read_bytes,
@@ -343,8 +347,9 @@ def normalize_pc_shell_arguments(
 
 def normalize_pc_shell_start_arguments(
     arguments: Mapping, *, user_mode_enabled: bool = False,
+    session_limits=MEMBER_LIMITS,
 ) -> dict:
-    if not validate_pc_shell_start_arguments(arguments):
+    if not validate_pc_shell_start_arguments(arguments, session_limits=session_limits):
         raise ValueError("Invalid MCP PC shell start arguments")
     if arguments.get("interactive") is True:
         return {**arguments, "command": arguments.get("command", ""),
@@ -429,7 +434,7 @@ def build_pc_shell_command(arguments: Mapping, *, output_shell: str | None = Non
     rides in the command text so a dispatch row says which shell was chosen.
     #7188 R4 ③ — when the table carries candidates (bash: the Git Bash
     roots), the tail probes them in order instead of trusting the PATH: the
-    bare ``bash.exe`` hunt picks ``C:\Windows\System32\bash.exe`` (WSL)
+    bare ``bash.exe`` hunt picks ``C:\\Windows\\System32\x08ash.exe`` (WSL)
     first, which measured as a failed run on COM1 (#7266 manual check). No
     hit means the same ``shell_unavailable`` exit 127, with no PATH fallback.
     """

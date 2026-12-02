@@ -24,7 +24,7 @@ from padiem_ai_core.compaction import (
 
 # A single tool result bigger than this is reduced even inside the recent
 # window; its stored-output handle keeps the original bytes readable.
-TOOL_PREVIEW_CHARS = 4096
+TOOL_PREVIEW_CHARS = 4096  # tier-limit-keep: 3 표시 미리보기(원본은 output_ref로 이어 읽기)
 
 
 class PCContextCompactionError(ValueError):

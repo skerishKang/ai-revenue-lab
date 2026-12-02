@@ -115,7 +115,8 @@ class FakeEngineClient:
         )
 
 
-    async def review_pdf_extraction(self, *, workspace_ref, project_id, file_id, extraction):
+    async def review_pdf_extraction(self, *, workspace_ref, project_id, file_id, extraction,
+                                    max_pages=None):
         self.calls.append(
             (
                 "review",
@@ -124,6 +125,7 @@ class FakeEngineClient:
                     "project_id": project_id,
                     "file_id": file_id,
                     "extraction": extraction,
+                    "max_pages": max_pages,
                 },
             )
         )
@@ -321,6 +323,8 @@ def test_browser_extraction_review_uses_server_resolved_scope_and_closed_body():
                 "project_id": PROJECT_ID,
                 "file_id": FILE_ID,
                 "extraction": extraction,
+                # #9098: an unknown grade keeps the member row of the page scope.
+                "max_pages": 80,
             },
         )
     ]

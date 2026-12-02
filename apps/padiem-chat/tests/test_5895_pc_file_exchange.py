@@ -103,6 +103,16 @@ def test_another_account_cannot_use_the_owners_link(monkeypatch):
     assert captured == []
 
 
+def _carried(command: str) -> set[str]:
+    """The values a find carries as UTF-8 base64: past ASCII a path rides that way."""
+    return {base64.b64decode(value).decode("utf-8")
+            for value in re.findall(r"FromBase64String\('([A-Za-z0-9+/=]+)'\)", command)}
+
+
+def _mentions(command: str, path: str) -> bool:
+    return path in command or any(path in value for value in _carried(command))
+
+
 def test_two_pcs_ask_the_owner_instead_of_being_guessed(monkeypatch):
     pairing_store, created = _links(second=True)
     state, captured, first, second = _state(monkeypatch, links=(pairing_store, created))
@@ -118,7 +128,8 @@ def test_two_pcs_ask_the_owner_instead_of_being_guessed(monkeypatch):
         _Request(state, body={"name": "견적", "link_id": second})
     )))
     assert status == 200 and body["ok"] is True
-    assert PICTURES in captured[0]["command"] and QUARTERLY not in captured[0]["command"]
+    assert _mentions(captured[0]["command"], PICTURES)
+    assert not _mentions(captured[0]["command"], QUARTERLY)
 
 
 def test_a_revoked_link_cannot_be_used(monkeypatch):
@@ -154,7 +165,10 @@ def test_a_search_starts_at_the_granted_folders_and_caps_nothing(monkeypatch):
     # The CTO rule: an answer that silently stops at a number is a wrong answer.
     for forbidden in ("-First", "Select-Object -First"):
         assert forbidden not in command, forbidden
-    assert QUARTERLY in command and PICTURES not in command
+    # The granted folders are Korean, so they ride as UTF-8 base64 (the PC reads the
+    # script through its legacy code page console) and the command is ASCII only.
+    assert command.isascii()
+    assert QUARTERLY in _carried(command) and not _mentions(command, PICTURES)
     # The first look does not descend: its folder rows are the plan for the rest.
     assert " -Recurse " not in command and "$_.PSIsContainer -or" in command
     assert body["folder"] is None and body["remaining"] == []
@@ -163,8 +177,8 @@ def test_a_search_starts_at_the_granted_folders_and_caps_nothing(monkeypatch):
     status, body = _answer(pairing.run(exchange.pc_file_exchange_find(
         _Request(state, body={"name": "견적서", "link_id": second})
     )))
-    assert status == 200 and PICTURES in captured[1]["command"]
-    assert QUARTERLY not in captured[1]["command"]
+    assert status == 200 and PICTURES in _carried(captured[1]["command"])
+    assert not _mentions(captured[1]["command"], QUARTERLY)
 
 
 def test_a_search_sweeps_one_folder_at_a_time_inside_one_run(monkeypatch):
@@ -181,7 +195,8 @@ def test_a_search_sweeps_one_folder_at_a_time_inside_one_run(monkeypatch):
     )))
     assert status == 200 and body["ok"] is True, body
     command = captured[1]["command"]
-    assert " -Recurse " in command and QUARTERLY + "/2026" in command
+    assert " -Recurse " in command and QUARTERLY + "/2026" in _carried(command)
+    assert command.isascii()
     assert "-First" not in command
     assert body["run_id"] == run_id and body["folder"] == QUARTERLY + "/2026"
     assert body["remaining"] == [QUARTERLY + "/사진"]
@@ -254,8 +269,13 @@ def test_a_name_with_wildcards_stays_the_name_the_owner_typed(monkeypatch):
         _Request(state, body={"name": "2026*보고서", "link_id": link_id})
     )))
     assert status == 200
-    # #7560: the name is one quoted literal and is wildcard-escaped on the PC.
-    assert "WildcardPattern]::Escape('2026*보고서')" in captured[0]["command"]
+    # #7560: the name is one value and is wildcard-escaped on the PC. Past ASCII
+    # it rides as UTF-8 base64, so the PC's legacy code page cannot garble it.
+    command = captured[0]["command"]
+    assert command.isascii()
+    encoded = base64.b64encode("2026*보고서".encode("utf-8")).decode("ascii")
+    assert ("WildcardPattern]::Escape([Text.Encoding]::UTF8.GetString("
+            "[Convert]::FromBase64String('" + encoded + "')))") in command
     assert "-like $padiemFindPattern" in captured[0]["command"]
 
 
@@ -560,7 +580,12 @@ def test_save_writes_with_the_backup_that_the_write_lane_takes_first(monkeypatch
     assert status == 200 and body["ok"] is True, body
     assert body["name"] == "축사.txt"
     command = captured[0]["command"]
-    assert QUARTERLY + "/축사.txt" in command
+    # A Korean path crosses as UTF-8 Base64 (the PC reads the script through a
+    # legacy code page console), so the command is ASCII only.
+    assert command.isascii()
+    carried = {base64.b64decode(value).decode("utf-8")
+               for value in re.findall(r"FromBase64String\('([A-Za-z0-9+/=]+)'\)", command)}
+    assert any(value.replace("\\", "/").endswith(QUARTERLY + "/축사.txt") for value in carried)
     assert ".padiem-backup" in command
     # The copy that makes the change undoable comes before the bytes are written.
     assert 0 < command.index("Copy-Item") < command.index("[IO.File]::WriteAllBytes")

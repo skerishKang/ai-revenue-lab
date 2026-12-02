@@ -57,6 +57,7 @@ from .local_agent_mesh_silent_window import (
     dispatch_silent_wait_seconds,
 )
 from . import local_agent_mesh_command_phases as phases
+from .local_agent_mesh_silent_release import reap_deferred, relay_phase, silent_fields, stop_or_defer
 from .local_agent_mesh_user_heartbeat import (
     HELPER_HEARTBEAT, runcommand_heartbeat_bootstrap, staged_file_invocation,
 )
@@ -414,7 +415,7 @@ IDLE_CONSOLE_REAP_ENV = "PADIEM_MESH_IDLE_CONSOLE_REAP"
 #: How old a candidate console must be. Zero or less disables the reaper: an
 #: age bound of zero cannot tell a wedged console from work that just started.
 IDLE_CONSOLE_MIN_AGE_ENV = "PADIEM_MESH_IDLE_CONSOLE_MIN_AGE_SECONDS"
-IDLE_CONSOLE_MIN_AGE_SECONDS_DEFAULT = 900
+IDLE_CONSOLE_MIN_AGE_SECONDS_DEFAULT = 900  # tier-limit-keep: 4 유휴 콘솔 회수 기준(환경으로 조정)
 
 
 def _idle_console_reap_enabled(explicit: bool | None = None, environ=None) -> bool:
@@ -673,7 +674,7 @@ def _line_probe_enabled(explicit: bool | None, environ=None) -> bool:
 #: client is ended on this host and the dispatch reports ``timed_out`` like any
 #: other expired wait. 0 disables the bound, which is the operator's own choice.
 SILENT_WAIT_ENV = "PADIEM_MESH_SILENT_WAIT_SECONDS"
-SILENT_WAIT_SECONDS_DEFAULT = 600
+SILENT_WAIT_SECONDS_DEFAULT = 600  # tier-limit-keep: 3 무출력 대기(바이트마다 리셋, 0=무제한)
 
 
 def _silent_wait_seconds(explicit: float | None = None, environ=None) -> float:
@@ -1254,13 +1255,7 @@ class MeshCentralCliCommandPort:
         silent_cap_seconds: float | None = None,
         reap_idle_on_timeout: bool = True,
     ) -> MeshCentralCommandOutcome:
-        def phase(name: str) -> None:
-            if callable(phase_observer):
-                try:
-                    phase_observer(name)
-                except Exception:
-                    # Instrumentation must never alter command execution.
-                    pass
+        phase = relay_phase(phase_observer)  # never alters execution; fields reach observers taking them
 
         def cancelled() -> bool:
             if cancel_probe is None:
@@ -1584,7 +1579,9 @@ class MeshCentralCliCommandPort:
             phase(phases.LINE_RETRY)
         # #7180: recover orphaned consoles after ordinary timeouts. A short
         # status/stop exchange releases its turn without a second exchange.
-        if outcome.termination == "timed_out" and reap_idle_on_timeout:
+        # #52: after a zero-byte silence the reap runs once the console turn is handed back.
+        if outcome.termination == "timed_out" and reap_idle_on_timeout and not reap_deferred(
+                self, node_ref, dispatch_id, keep_dispatch_ids, phase):
             self._reap_idle_console(
                 node_ref=node_ref, dispatch_id=dispatch_id,
                 keep_dispatch_ids=keep_dispatch_ids, phase=phase,
@@ -1768,12 +1765,11 @@ class MeshCentralCliCommandPort:
                         # #7994: end the wedged remote shell before closing the
                         # local client. A silent console's child can outlive the
                         # client; the marker and this stop end its tree so the
-                        # next command starts in a fresh session.
-                        self._stop_on_pc(
-                            node_ref, dispatch_id, phase, recorded_pid=recorded_pid,
-                        )
+                        # next command starts in a fresh session. #52: a silence that
+                        # received no byte and no pid hands the turn back first.
+                        stop_or_defer(self, chunks, node_ref, dispatch_id, phase, recorded_pid)
                         process.kill()
-                        phase(phases.SILENT_TIMEOUT)
+                        relay_phase(phase)(phases.SILENT_TIMEOUT, **silent_fields(chunks, recorded_pid, dispatch_id))
                         # #7841: the reason rides the result body so the server
                         # and the operator can tell a silent console apart from
                         # an owner stop or an explicit timeout.

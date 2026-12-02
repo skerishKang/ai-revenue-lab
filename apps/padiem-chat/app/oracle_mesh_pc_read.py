@@ -3,14 +3,22 @@ from __future__ import annotations
 
 from typing import Iterable
 
-from padiem_ai_core.pc_tool_limits import MEMBER_LIMITS
+from padiem_ai_core.pc_tool_limits import MEMBER_LIMITS, PcToolLimits
 from padiem_ai_core.powershell_literal import ps_utf8_literal
-from .claw_pc_search_command import PC_SEARCH_MAX_LIMIT, PC_SEARCH_SCAN_MAX_FILES
 from .pc_share_timeout import registered_share_search_path
 from .oracle_mesh_pc_paths import PC_FILES_LIST_PAGE_SIZE
 
-#: One deep pc_list answer carries at most this many rows, whatever the depth.
-_PC_LIST_DEPTH_ROW_CAP = MEMBER_LIMITS.list_max_rows
+
+def _pc_count_bound(value: int | None) -> str:
+    """A row or scan count written into the script for one caller grade.
+
+    The grade table is the only place the number comes from (#9098): a verified
+    administrator row holds no count of ours, and ``[int64]::MaxValue`` is how
+    the script spells "not cut here". Nothing is refused and nothing of the
+    administrator's is dropped — the count is only compared, never used to
+    size a buffer, so an unbound count simply never matches.
+    """
+    return "[int64]::MaxValue" if value is None else str(value)
 
 
 
@@ -52,7 +60,8 @@ def _pc_files_command(*, op: str, root: str, relative: str,
                       offset: int = 0, page_size: int = PC_FILES_LIST_PAGE_SIZE,
                       filter_term: str | None = None,
                       recursive: bool = False, depth: int = 1,
-                      registered_share_roots: Iterable[str] | None = None) -> str:
+                      registered_share_roots: Iterable[str] | None = None,
+                      limits: PcToolLimits = MEMBER_LIMITS) -> str:
     """Build the one command this server will execute for a file tool call.
 
     Only ``list`` uses the PowerShell command lane. ``read`` uses the existing
@@ -71,14 +80,18 @@ def _pc_files_command(*, op: str, root: str, relative: str,
     stays truthful.
 
     depth > 1 walks that many levels in one answer: every row carries its
-    relative path and level, the walk stops at 200 rows with ``truncated``,
-    and offset paging does not apply (the walk is one bounded answer).
+    relative path and level, the walk stops at the caller grade's row count
+    (``list_max_rows``) with ``truncated``, and offset paging does not apply
+    (the walk is one answer).
     Hidden, system and reparse-point directories are listed but never
     descended into, so a shortcut cannot widen the walk past the granted
-    root. recursive keeps the pre-#7447 name search rules instead: it matches
-    the caller's name fragment while walking, stops at
-    ``PC_SEARCH_SCAN_MAX_FILES`` walked entries or ``PC_SEARCH_MAX_LIMIT``
-    matched rows and reports the cut through ``has_more``/``truncated``.
+        root.
+
+    recursive keeps the pre-#7447 name search rules instead: it matches
+    the caller's name fragment while walking, stops at the grade row's
+    ``legacy_search_scan_cap`` walked entries or its
+    ``legacy_search_max_results`` matched rows and reports the cut through
+    ``has_more``/``truncated``.
     """
     if op != "list":
         raise ValueError("only list uses the read-only command builder")
@@ -88,8 +101,10 @@ def _pc_files_command(*, op: str, root: str, relative: str,
         raise ValueError("a paging offset and a page size are required")
     if type(recursive) is not bool or type(depth) is not int or isinstance(depth, bool):
         raise ValueError("a depth and a recursive flag are validated booleans and integers")
-    if not 1 <= depth <= MEMBER_LIMITS.list_max_depth or (recursive and depth > 1):
-        raise ValueError("depth is 1..3 and cannot combine with a recursive name search")
+    if (depth < 1 or (limits.list_max_depth is not None and depth > limits.list_max_depth)
+            or (recursive and depth > 1)):
+        raise ValueError("a depth walk needs depth 1 or more and cannot combine "
+                         "with a recursive name search")
     if depth > 1 and (offset != 0 or filter_term is not None):
         raise ValueError("a deep walk is one bounded answer, not a page")
     if recursive and offset != 0:
@@ -156,11 +171,16 @@ def _pc_files_command(*, op: str, root: str, relative: str,
         # The engine can then answer pc_path_not_found instead of output_invalid.
         " @{error='path_not_found'} | ConvertTo-Json -Compress"
         " } else {"
+        # The listed path may itself name a file (pc_file_info asks for exactly
+        # one path). Carry that fact so the Engine does not append the row name
+        # to a path that already ends in it.
+        " $targetIsFile=(-not (Get-Item -LiteralPath $folder -Force).PSIsContainer);"
     )
     if recursive:
         # A recursive name search walks the granted subtree and keeps only the
-        # matching rows: at most PC_SEARCH_SCAN_MAX_FILES entries visited and
-        # PC_SEARCH_MAX_LIMIT rows returned, with both cuts reported. The
+        # matching rows: at most the grade row's legacy_search_scan_cap entries
+        # visited and its legacy_search_max_results rows returned, with both
+        # cuts reported. The
         # descent never enters hidden, system or reparse-point directories, so
         # a shortcut cannot carry the walk past the granted root.
         # A literal substring, never a wildcard pattern: IndexOf keeps every
@@ -174,8 +194,8 @@ def _pc_files_command(*, op: str, root: str, relative: str,
         walk = (
             "$ErrorActionPreference='SilentlyContinue';"
             "[Console]::OutputEncoding=New-Object Text.UTF8Encoding $false;"
-            "$cap=" + str(PC_SEARCH_MAX_LIMIT) + ";"
-            "$scan=" + str(PC_SEARCH_SCAN_MAX_FILES) + ";"
+            "$cap=" + _pc_count_bound(limits.legacy_search_max_results) + ";"
+            "$scan=" + _pc_count_bound(limits.legacy_search_scan_cap) + ";"
             "$skip=2 -bor 4 -bor 1024;"
             "$rows=New-Object System.Collections.ArrayList;"
             "$flags=@{truncated=$false;scan=$false};"
@@ -227,15 +247,16 @@ def _pc_files_command(*, op: str, root: str, relative: str,
         )
         return guard + match + walk
     if depth > 1:
-        # A depth walk answers in one bounded response: per level the children
-        # are listed with their relative path and level, the walk descends
-        # only into directories that are not hidden, system or reparse-point
-        # folders, and the whole answer stops at 200 rows with ``truncated``.
+        # A depth walk answers in one response: per level the children are
+        # listed with their relative path and level, the walk descends only
+        # into directories that are not hidden, system or reparse-point
+        # folders, and the whole answer stops at the caller grade's row count
+        # with ``truncated``.
         # Offset paging stays a depth-1 feature.
         walk = (
             "$ErrorActionPreference='SilentlyContinue';"
             "[Console]::OutputEncoding=New-Object Text.UTF8Encoding $false;"
-            "$cap=" + str(_PC_LIST_DEPTH_ROW_CAP) + ";"
+            "$cap=" + _pc_count_bound(limits.list_max_rows) + ";"
             "$maxDepth=" + str(depth) + ";"
             "$skip=2 -bor 4 -bor 1024;"
             "$rows=New-Object System.Collections.ArrayList;"
@@ -309,7 +330,8 @@ def _pc_files_command(*, op: str, root: str, relative: str,
         + " | Select-Object Name, Length, "
         "@{n='Modified';e={$_.LastWriteTimeUtc.ToString('o')}}, PSIsContainer);"
         "@{offset=" + str(offset) + "; total=$n;"
-        " has_more=(($pg.Count + " + str(offset) + ") -lt $n); items=@($pg)}"
+        " has_more=(($pg.Count + " + str(offset) + ") -lt $n);"
+        " target_is_file=$targetIsFile; items=@($pg)}"
         " | ConvertTo-Json -Compress -Depth 3"
         + " }"
     )

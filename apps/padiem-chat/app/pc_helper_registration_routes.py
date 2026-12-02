@@ -12,8 +12,8 @@ from .mcp_gateway_execution import _pc_system_mode_allowed
 from .mcp_gateway_shell import _read_original
 from .pc_device_pairing_routes import _body, _now
 from .pc_file_exchange_routes import _dispatch_target, _stage_run
-from .pc_helper_registration import (SOURCE_SHA256, command_finished, parse_receipt, plan_registration,
-                                     registration_command)
+from .pc_helper_registration import (RETRYABLE_FAILURES, SOURCE_SHA256, command_finished, parse_receipt,
+                                     plan_registration, registration_command)
 from .oracle_mesh_read_return_routes import _dispatch_workspace_id, dispatch_oracle_mesh_command_intent
 
 PATH = "/api/admin/ops-pc-versions/refresh-updaters"
@@ -56,7 +56,16 @@ async def registration_view(request, *, device, row, now, allowed=None):
         return plan
     store = request.app.state.mesh_device_drive_store
     receipt = await store.load_updater_registration(device_id=device, sha256=SOURCE_SHA256)
-    return await _receipt_view(request, receipt) if receipt else plan
+    if not receipt:
+        return plan
+    outcome = await _receipt_view(request, receipt)
+    # An attempt that ended in a definite failure no longer blocks this release for this PC: when the PC's
+    # report still says the updater needs registering, the administrator may try again (one new attempt).
+    # An attempt that is still running, or whose result is not known, is shown as it is and never sent again.
+    if (plan["action"] == "refresh" and outcome.get("action") == "failed"
+            and outcome.get("reason") in RETRYABLE_FAILURES):
+        return {"action": "refresh", "reason": "retry_after_failure", "previous": outcome["reason"]}
+    return outcome
 
 
 async def _execute(request, *, owner, device, link, plan, now):
@@ -72,6 +81,14 @@ async def _execute(request, *, owner, device, link, plan, now):
     # a browser retries the POST. An ambiguous dispatch is never retried blindly.
     attempt = uuid.uuid4().hex
     args = {"device_id": device, "sha256": SOURCE_SHA256, "attempt_id": attempt}
+    if plan.get("reason") == "retry_after_failure":
+        # The earlier attempt ended in a failure the PC reported: close its row, so the one-attempt-per-release
+        # guard hands the release to this attempt (and to nobody else: a second press finds this one open).
+        old = await store.load_updater_registration(device_id=device, sha256=SOURCE_SHA256)
+        if old and old.get("reason") is None:
+            await store.record_updater_registration(
+                device_id=device, sha256=SOURCE_SHA256, attempt_id=old["attempt_id"],
+                reason=plan["previous"] if plan.get("previous") in RETRYABLE_FAILURES else "registration_failed")
     if not await store.reserve_updater_registration(**args, actor=uid, now=now):
         return await registration_view(request, device=device, row=None, now=now, allowed=True)
     try:

@@ -27,6 +27,13 @@ DESIGNER_PROMPT_CHARS_MEMBER = 8_000
 DESIGNER_STATE_VALUE_CHARS_MEMBER = 4_000
 DESIGNER_STATE_VALUES_MEMBER = 200
 
+#: #9098 judgment A. A member usage allowance; the administrator row has no
+#: bound of ours. A receiving side that cannot take the work refuses it there,
+#: never by a number invented here.
+SCAN_DAILY_PAGES_MEMBER = 20
+OFFICE_CHOOSER_FILE_BYTES_MEMBER = 10 * 1024 * 1024
+CASE_FOLDER_REVIEW_PAGES_MEMBER = 80
+
 
 @dataclass(frozen=True)
 class TierLimits:
@@ -97,6 +104,9 @@ class TierLimits:
     ui_sidebar_search_chars: int | None = None
     ui_chat_message_chars: int | None = None
     local_task_result_chars: int | None = None
+    scan_daily_pages: int | None = None
+    office_chooser_file_bytes: int | None = None
+    case_folder_review_pages: int | None = None
 
 
 
@@ -162,6 +172,9 @@ MEMBER_LIMITS = TierLimits(
     ui_sidebar_search_chars=80,  # tier-limit-keep: 5 회원 검색어
     ui_chat_message_chars=8000,  # tier-limit-keep: 5 회원 대화 입력·저장 메시지(#9099, 관리자 행은 None)
     local_task_result_chars=1_000,  # tier-limit-keep: 5 회원 로컬 러너 결과 투영 메시지(#9098, 관리자 행은 None)
+    scan_daily_pages=SCAN_DAILY_PAGES_MEMBER,
+    office_chooser_file_bytes=OFFICE_CHOOSER_FILE_BYTES_MEMBER,
+    case_folder_review_pages=CASE_FOLDER_REVIEW_PAGES_MEMBER,
 
 )
 ADMIN_LIMITS = TierLimits(
@@ -203,7 +216,10 @@ ADMIN_LIMITS = TierLimits(
     saved_output_list=None,
     meeting_drive_audio_bytes=None,
     meeting_drive_text_bytes=None,
-    local_task_result_chars=None
+    local_task_result_chars=None,
+    scan_daily_pages=None,
+    office_chooser_file_bytes=None,
+    case_folder_review_pages=None,
 )
 
 

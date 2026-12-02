@@ -373,7 +373,7 @@ def store_text(text: str) -> dict[str, str]:
 def read_stored(handle: str, offset: int, length: int) -> dict[str, str]:
     if not isinstance(handle, str) or not _HANDLE.fullmatch(handle):
         raise PcBrowserError("browser_target_not_found", "Unknown stored page handle")
-    if type(offset) is not int or type(length) is not int or offset < 0 or not 0 < length <= 65536:
+    if type(offset) is not int or type(length) is not int or offset < 0 or not 0 < length <= 65536:  # tier-limit-keep: 3 받는 쪽 한계(이어 읽기)
         raise PcBrowserError("browser_action_unsupported", "Stored page range is invalid")
     path = output_dir() / "pages" / handle
     if not path.is_file():

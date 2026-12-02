@@ -171,10 +171,56 @@ def test_bright_theme_chat_state_regression():
     # parsed rule.
     for theme in ["light", "padiem-home"]:
         prefix = f'html[data-theme="{theme}"] .app-shell[data-state="chat"]'
-        for sel in [".message-bubble", ".assistant-avatar", ".assistant-meta",
-                    ".assistant-content", ".composer"]:
+        for sel in [".message-bubble", ".assistant-avatar", ".composer"]:
             assert sheets.rules_with_selector("padiem-themes.css",
                                               f"{prefix} {sel}"), f"missing bright chat override {prefix} {sel}"
+    # Chat answer text resolves through the original per-theme answer ink,
+    # in both the default and explicit chat surfaces.
+    bright_answer = 'html:is([data-theme="light"],[data-theme="padiem-home"])'
+    for suffix in (
+        " .assistant-content",
+        ' .app-shell[data-state="chat"] .assistant-content',
+    ):
+        assert [
+            sheets.decl_map(rule)
+            for rule in sheets.rules("padiem-themes.css")
+            if rule.selector.strip() == bright_answer + suffix
+        ] == [{"color": "var(--themes-answer-ink)"}], suffix
+    for theme, original_ink in (("light", "#1e1e22"), ("padiem-home", "#1e2a3a")):
+        ink_owner = ":root" if theme == "light" else f'html[data-theme="{theme}"]'
+        inks = [
+            declaration.value
+            for rule in sheets.rules("padiem-tokens.css")
+            if rule.selector.strip() == ink_owner
+            for declaration in rule.decls if declaration.prop == "--themes-answer-ink"
+        ]
+        assert inks == [original_ink], (theme, inks)
+        for suffix in (" .assistant-content",
+                       ' .app-shell[data-state="chat"] .assistant-content'):
+            assert not any(
+                rule.selector.strip() == f'html[data-theme="{theme}"]' + suffix
+                for rule in sheets.rules("padiem-themes.css")
+            ), (theme, suffix)
+
+    # Shared theme-match retains the old important-free consumer and each
+    # theme still resolves its exact original muted-text role.
+    common_meta = (
+        'html:is([data-theme="light"],[data-theme="padiem-home"]) '
+        '.app-shell[data-state="chat"] .assistant-meta'
+    )
+    meta = [
+        rule for rule in sheets.rules("padiem-themes.css")
+        if rule.selector.strip() == common_meta
+    ]
+    assert len(meta) == 1
+    assert sheets.decl_map(meta[0]) == {"color": "var(--muted)"}
+    for theme, expected in (("light", "#6f7079"), ("padiem-home", "#5a6578")):
+        assert sheets.token_value(theme, "--muted") == expected
+        assert not sheets.rules_with_selector(
+            "padiem-themes.css",
+            f'html[data-theme="{theme}"] .app-shell[data-state="chat"] .assistant-meta'
+        )
+
     # #7811 C3: the bright chat-state fade behind the composer and the note
     # colour are no longer override rules. The chat-state base rules in
     # padiem-rich.css read tokens, and each bright theme gives those tokens its
@@ -326,8 +372,6 @@ def test_bright_theme_status_badge_is_readable_in_chat_and_claw():
 def test_c3_home_answer_and_demo_label_no_important():
     """These theme-qualified rules outrank the later generic base owners."""
     wanted = {
-        'html[data-theme="padiem-home"] .app-shell[data-state="chat"] .assistant-meta': {'color': 'var(--muted)'},
-        'html[data-theme="padiem-home"] .app-shell[data-state="chat"] .assistant-content': {'color': '#1e2a3a'},
         'html[data-theme="padiem-home"] .app-shell:is([data-state="chat"],[data-state="claw"]) .demo-label': {
             'background': 'rgba(255,255,255,.62)',
             'border-color': 'rgba(26,34,48,.10)',
@@ -341,3 +385,20 @@ def test_c3_home_answer_and_demo_label_no_important():
     }
     assert actual == wanted
     assert all('!important' not in value for props in actual.values() for value in props.values())
+    # The chat answer uses the exact former home ink through its role token.
+    shared_answer = (
+        'html:is([data-theme="light"],[data-theme="padiem-home"]) '
+        '.app-shell[data-state="chat"] .assistant-content'
+    )
+    assert [
+        sheets.decl_map(rule) for rule in sheets.rules("padiem-themes.css")
+        if rule.selector.strip() == shared_answer
+    ] == [{"color": "var(--themes-answer-ink)"}]
+    assert sheets.token_value("padiem-home", "--themes-answer-ink") == "#1e2a3a"
+    meta = sheets.rules_with_selector(
+        "padiem-themes.css",
+        'html:is([data-theme="light"],[data-theme="padiem-home"]) '
+        '.app-shell[data-state="chat"] .assistant-meta'
+    )
+    assert len(meta) == 1
+    assert sheets.decl_map(meta[0]) == {"color": "var(--muted)"}

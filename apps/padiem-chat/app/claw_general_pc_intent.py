@@ -102,6 +102,24 @@ _NATURAL_PC_QUERY_VERBS = (
 )
 
 
+# Cmdlet-only: no native exit is observed, so the lane records the honest
+# no_exit_code termination. The drive list itself is carried as JSON in the transcript.
+_DRIVE_LIST_QUERY = (
+    "Get-PSDrive -PSProvider FileSystem | "
+    "Select-Object Name,Root,Used,Free | ConvertTo-Json"
+)
+_HOSTNAME_QUERY = "hostname.exe"
+#: #52: the natural queries that only read and answer at once. A dispatch whose text is
+#: exactly one of these carries the server's read_only mark. The database search also
+#: only reads but walks a whole drive, so it stays off the short read-only lane.
+_SHORT_READ_ONLY_QUERIES = frozenset({_DRIVE_LIST_QUERY, _HOSTNAME_QUERY})
+
+
+def natural_pc_query_is_read_only(command: object) -> bool:
+    """True only for the exact text of a fixed short read-only natural query."""
+    return isinstance(command, str) and command in _SHORT_READ_ONLY_QUERIES
+
+
 def _natural_pc_query_command(user_text: str) -> str | None:
     lowered = user_text.lower()
     compact = "".join(lowered.split())
@@ -112,15 +130,9 @@ def _natural_pc_query_command(user_text: str) -> str | None:
             "| ForEach-Object { $_.FullName }"
         )
     if any(marker in compact for marker in ("드라이브", "디스크", "drive", "disk")):
-        # Cmdlet-only: no native exit is observed, so the lane records the
-        # honest no_exit_code termination. The drive list itself is carried
-        # as JSON in the transcript.
-        return (
-            "Get-PSDrive -PSProvider FileSystem | "
-            "Select-Object Name,Root,Used,Free | ConvertTo-Json"
-        )
+        return _DRIVE_LIST_QUERY
     if "hostname" in lowered or "호스트" in lowered:
-        return "hostname.exe"
+        return _HOSTNAME_QUERY
     return None
 
 
