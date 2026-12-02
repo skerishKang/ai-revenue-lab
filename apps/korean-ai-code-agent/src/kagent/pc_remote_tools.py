@@ -94,7 +94,7 @@ def validate_remote_arguments(tool_id, arguments):
     for key in ("offset", "length"):
         if key in data and (type(data[key]) is not int or data[key] < 0):
             raise ValueError("Output byte range must be non-negative integers")
-    if data.get("length", 0) > 65536:
+    if data.get("length", 0) > 65536:  # tier-limit-keep: 3 받는 쪽 한계(이어 읽기)
         raise ValueError("Output range exceeds the transport page size")
     if "query" in data and (not isinstance(data["query"], str) or not data["query"]):
         raise ValueError("Output search requires text")
