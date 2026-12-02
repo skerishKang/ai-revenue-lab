@@ -1,8 +1,8 @@
 """#261202: a reader's need for a helper report becomes one read of that PC, through the real queue.
 
 The queue app with its SQLite tables, the Chat store proxy, the ask/wait module, the executor's loop, the
-helper command source and the status-file reader are the production code. Only the PC (the command port and
-the private read port) and the clock are fakes. Nobody probes: every read below starts with a reader's ask,
+helper command source and the reader are the production code. Only the PC (the command port and
+the private read port, which a helper report must never use) and the clock are fakes. Nobody probes: every read below starts with a reader's ask,
 and a round in which nobody asked sends the PC nothing.
 """
 from __future__ import annotations
@@ -27,8 +27,7 @@ from app.pc_helper_evidence import ensure_helper_report, ensure_helper_reports
 from app.queue_store_proxy import QueueBackedDriveStore, QueueStoreClient
 from kagent.local_agent_mesh_drive_reporter import MeshDriveReporter, TARGETS_WAIT_SECONDS
 from kagent.local_agent_mesh_evidence import helper_reader
-from kagent.local_agent_mesh_helper_command import HELPER_MARKER
-from kagent.local_agent_mesh_helper_ready import HELPER_STATUS_READ_PATH
+from kagent.local_agent_mesh_helper_command import HELPER_FILES_MARKER, HELPER_MARKER
 from test_mesh_device_drives import CHANNEL, DEVICE, OTHER, SERVICE, app_and_db, link, post
 
 SHA = "a" * 64
@@ -46,14 +45,16 @@ class FakePc:
 
     def run_command(self, *, node_ref, command, timeout_seconds=None, reap_idle_on_timeout=True):
         self.commands.append(node_ref)
-        out = HELPER_MARKER + base64.b64encode(json.dumps(FLAGS).encode()).decode()
+        files = {"status": base64.b64encode(STATUS).decode(), "updater_source_sha256": "c" * 64,
+                 "updater_task_present": True}
+        out = (HELPER_MARKER + base64.b64encode(json.dumps(FLAGS).encode()).decode() + "\r\n"
+               + HELPER_FILES_MARKER + base64.b64encode(json.dumps(files).encode()).decode())
         return SimpleNamespace(termination="exited", exit_code=0, output=("hi\r\n" + out + "\r\n").encode())
 
     def read_bytes(self, *, node_ref, file_path, timeout_seconds, max_bytes):
+        # The agent's file transfer. A helper report never uses it: a test that sees an entry here fails.
         self.reads.append((node_ref, file_path))
-        if file_path == HELPER_STATUS_READ_PATH:
-            return STATUS
-        raise FileNotFoundError(file_path)
+        raise AssertionError("a helper report fetched a file through the agent")
 
 
 def rig(*, wait_seconds=0):
@@ -114,8 +115,10 @@ def test_one_ask_is_one_read_and_the_report_is_reused_for_the_whole_window():
     assert arun(ensure_helper_report(state, DEVICE, wait=False)) is False  # asked, not there yet
     reporter.tick()
     assert len(pc.commands) == 1 and count_reports(db) == 1
+    assert pc.reads == [], "one command, and no file fetched through the agent"
     row = arun(proxy.load_helper_ready(device_id=DEVICE, include_versions=True))
     assert row["helper_sha256"] == SHA and row["state"]["pipe_open"] is True
+    assert row["state"]["updater_source_sha256"] == "c" * 64 and row["state"]["updater_task_present"] is True
     # Readers keep looking every five seconds for the whole window: nothing more is read.
     for second in range(5, HELPER_REUSE_SECONDS, 5):
         at(float(second))
