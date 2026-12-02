@@ -60,10 +60,19 @@ def test_cinematic_has_bounded_atmospheric_distinction_from_neutral_dark():
     themes_css = claw_static.sheet("padiem-themes.css")
     assert 'html[data-theme="cinematic"] body {' not in polish_css()
     assert 'html[data-theme="cinematic"] body::before {' not in polish_css()
-    assert 'html[data-theme="cinematic"] body {' in themes_css
-    assert 'html[data-theme="cinematic"] body::before {' in themes_css
-    assert "rgba(108,190,255,.28)" in themes_css
-    assert "rgba(239,201,132,.20)" in themes_css
+    # The consumer now reads the original cinematic canvas and haze roles
+    # from the theme token block; retain each historic atmospheric colour.
+    tokens_css = claw_static.sheet("padiem-tokens.css")
+    cinematic = tokens_css.split('html[data-theme="cinematic"] {', 1)[1].split("\n}", 1)[0]
+    assert 'html[data-theme="cinematic"] body {' not in themes_css
+    assert 'html[data-theme="cinematic"] body::before {' not in themes_css
+    assert "var(--themes-c3-page-background)" in themes_css
+    assert "var(--themes-c3-body-before-surface)" in themes_css
+    assert "--themes-c3-page-background:" in cinematic
+    assert "--themes-c3-body-before-surface:" in cinematic
+    assert "rgba(108,190,255,.28)" in cinematic
+    assert "rgba(239,201,132,.20)" in cinematic
+    assert "rgba(136,201,255,.08)" in cinematic
     # #7811 C3: the sidebar edge, topbar and top-rim glow are painted by the
     # theme sheet's own cinematic rules, which read the film tokens; only the
     # starter card and composer box stay in the readability layer.

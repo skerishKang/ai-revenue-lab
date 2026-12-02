@@ -16,7 +16,7 @@
   const COMPUTER_AUDIO_MAX_BYTES = 3 * 1024 * 1024;
   const TRANSCRIBE_PATH = "/api/voice/transcribe";
   const MIME_TYPES = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"];
-  const MEETING_INTENT = /^(?:(?:지금|이제|곧|오늘)\s*)?(?:(?:회의|미팅).{0,35})?(?:회의록\s*(?:준비|작성|만들)|녹음\s*(?:준비|시작)|전사\s*(?:준비|시작))(?:해\s*줘|해\s*주세요|해줘|해라|해|\s*부탁해|\s*시작해|\s*줘|\s*주세요)?[.!?\s]*$/u;
+  const MEETING_INTENT = /^(?:(?:지금|이제|곧|오늘)\s*)?(?:(?:회의|미팅).{0,35})?(?:회의(?:록| ?정리)\s*(?:준비|작성|만들)|녹음\s*(?:준비|시작)|전사\s*(?:준비|시작))(?:해\s*줘|해\s*주세요|해줘|해라|해|\s*부탁해|\s*시작해|\s*줘|\s*주세요)?[.!?\s]*$/u;
 
   function isMeetingIntent(text) {
     return typeof text === "string" && MEETING_INTENT.test(text.trim());
@@ -698,7 +698,7 @@
       if (!signedIn || uploadInFlight || controller.snapshot().active || !text.value.trim()) return;
       const composer = find("messageInput");
       const clawNav = find("clawNavButton");
-      const prompt = "다음 회의 전사문을 바탕으로 회의록 초안을 작성해 주세요. 원문에 없는 사실·담당자·기한을 추정하지 말고, 주요 논의·결정사항·할 일 후보·미정 사항을 구분해 주세요.\\n\\n" + text.value.trim();
+      const prompt = "다음 회의에서 받아쓴 글을 바탕으로 회의 정리 초안을 작성해 주세요. 원문에 없는 사실·담당자·기한을 추정하지 말고, 주요 논의·결정사항·할 일 후보·미정 사항을 구분해 주세요.\\n\\n" + text.value.trim();
       // #5895-C: no transcript length ceiling. The composer carries the whole
       // transcript; only a missing composer blocks the handoff.
       if (!composer || !clawNav) {

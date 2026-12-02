@@ -99,7 +99,7 @@ const chatPrivacy = `
 </ul>
 <h3>1-4. Google Drive · Google Calendar 읽기</h3>
 <ul>
-<li>연결한 회원에 한해 <strong>읽기 전용</strong>으로만 접근합니다 — Drive: <code>drive.readonly</code>, Calendar: <code>calendar.readonly</code>. 쓰기·삭제 권한은 요청하거나 저장하지 않습니다.</li>
+<li>연결한 회원에 한해 <strong>읽기 전용</strong>으로만 접근합니다 — <strong>Google 파일 읽기 전용 권한</strong>(<code>drive.readonly</code>), <strong>Google 일정 읽기 전용 권한</strong>(<code>calendar.readonly</code>). 쓰기·삭제 권한은 요청하거나 저장하지 않습니다.</li>
 <li>읽은 결과(파일 목록·일정)는 회원의 질문에 답하는 데만 사용되고, 다른 회원과 공유되지 않습니다.</li>
 <li>Google에서 받은 접근 토큰·갱신 토큰은 별도 OAuth 서버에 암호화(봉인)하여 보관하고, 도구 실행 시에는 단기 접근 권한만 발급해 전달합니다. 채팅 화면·모델·로그로 토큰이 노출되지 않습니다.</li>
 <li>연결을 끊거나 권한을 뺏으면(계정 삭제 포함) 저장된 권한 정보와 봉인 토큰은 더 이상 사용할 수 없습니다.</li>
@@ -153,7 +153,7 @@ const chatPrivacy = `
 <li><strong>Account:</strong> email (or Google sign-in: email, name, profile photo URL) stored to create your account.</li>
 <li><strong>Conversations:</strong> your questions and the assistant's answers are stored per account; you can delete each conversation or your whole account (Settings → Delete account).</li>
 <li><strong>Connected PC:</strong> device identifiers for a paired computer. File listing, reading, browser actions and writes run <strong>only when you ask for them in a conversation</strong>, with ownership re-verified each time.</li>
-<li><strong>Google Drive &amp; Calendar:</strong> read-only access (<code>drive.readonly</code>, <code>calendar.readonly</code>) for users who connect them. Tokens are stored sealed on a separate OAuth server; tool execution receives only short-lived access leases.</li>
+<li><strong>Google Drive &amp; Calendar:</strong> read-only access to Google files (<code>drive.readonly</code>) and Google Calendar data (<code>calendar.readonly</code>) for users who connect them. Tokens are stored sealed on a separate OAuth server; tool execution receives only short-lived access leases.</li>
 <li><strong>Web push:</strong> for opted-in devices, the subscription endpoint and keys are stored server-side only and never echoed to screens or logs.</li>
 <li><strong>Cookies:</strong> one authentication cookie (<code>padiem_session</code>). No advertising or tracking cookies.</li>
 <li><strong>Processors:</strong> hosting/storage is delegated to Cloudflare and Google Cloud; AI answer generation is delegated under contract (“AI 응답 생성을 위한 처리 위탁”, processor not named); Google sign-in/Drive/Calendar integration runs through Google. No personal data is sold or shared without a legal basis.</li>
@@ -240,7 +240,7 @@ const chatTerms = `
 <ul>
 <li>회원은 대화로 질문하고 AI 답변을 받습니다. 첨부한 문서·이미지의 내용도 답변에 활용될 수 있습니다.</li>
 <li>회원이 자신의 PC를 연결하면, 회원이 그 대화에서 요청한 경우에 한해 파일 조회·파일 읽기·브라우저 확인 같은 PC 작업을 실행합니다. 파일 변경 동작은 별도 확인 절차를 거칩니다.</li>
-<li>회원이 Google Drive·Google Calendar를 연결하면 읽기 전용(<code>drive.readonly</code>, <code>calendar.readonly</code>)으로 내용을 조회해 답변에 활용합니다. 쓰기·삭제는 하지 않습니다.</li>
+<li>회원이 Google Drive·Google Calendar를 연결하면 <strong>Google 파일 읽기 전용 권한(<code>drive.readonly</code>)</strong>과 <strong>Google 일정 읽기 전용 권한(<code>calendar.readonly</code>)</strong>으로 내용을 조회해 답변에 활용합니다. 쓰기·삭제는 하지 않습니다.</li>
 <li>알림 수신에 동의한 회원에게 웹 푸시로 알림을 보낼 수 있습니다.</li>
 </ul>
 <h3>2. 계정</h3>

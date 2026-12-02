@@ -51,6 +51,8 @@ test("Claw meeting setup recognizes intent and excludes unrelated questions", ()
   assert.equal(meeting.isMeetingIntent("지금 회의할 테니 회의록 준비해 줘"), true);
   assert.equal(meeting.isMeetingIntent("회의할테니 회의록 준비해줘"), true);
   assert.equal(meeting.isMeetingIntent("회의록 준비해 줘"), true);
+  assert.equal(meeting.isMeetingIntent("회의 정리 준비해 줘"), true);
+  assert.equal(meeting.isMeetingIntent("회의정리 준비해 줘"), true);
   assert.equal(meeting.isMeetingIntent("미팅 회의록 준비해줘"), true);
   assert.equal(meeting.isMeetingIntent("AI 모델을 검색해 줘"), false);
   assert.equal(meeting.isMeetingIntent("회의 날짜가 언제야?"), false);

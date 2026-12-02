@@ -69,8 +69,10 @@ def test_the_draft_states_only_what_the_code_does():
     assert "대화 기록" in PRIVACY and "삭제" in PRIVACY
     # PC: requested actions only, re-verified.
     assert "요청한 경우에만" in PRIVACY
-    # Read-only Google scopes, no write scope requested or stored.
-    assert "drive.readonly" in PRIVACY and "calendar.readonly" in PRIVACY
+    # Plain Korean labels wrap each requested Google read-only code, not a
+    # combine-and-write scope. Both names remain verbatim in the documents.
+    assert "Google 파일 읽기 전용 권한</strong>(<code>drive.readonly</code>)" in PRIVACY
+    assert "Google 일정 읽기 전용 권한</strong>(<code>calendar.readonly</code>)" in PRIVACY
     assert "읽기 전용" in PRIVACY
     assert "단기 접근 권한" in PRIVACY and "암호화(봉인)" in PRIVACY
     # Web push subscription stays server-side.

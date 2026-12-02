@@ -28,13 +28,31 @@ def test_connected_tile_uses_existing_success_rule() -> None:
 
 
 def _color_scheme(theme: str) -> str:
-    """The `color-scheme` each theme's own block declares."""
-    for name in ("padiem-themes.css", "padiem-glass.css"):
-        for rule in parse_rules(raw_sheet(name)):
-            if rule.media is None and rule.selectors == [f'html[data-theme="{theme}"]']:
-                if "color-scheme" in rule.declarations:
-                    return rule.declarations["color-scheme"]
-    raise AssertionError(f"{theme}: no color-scheme block")
+    """Read the exact shared scheme consumer rather than the old theme block."""
+    groups = {
+        "light": ('html:is([data-theme="light"],[data-theme="padiem-home"])', "light"),
+        "padiem-home": ('html:is([data-theme="light"],[data-theme="padiem-home"])', "light"),
+        "dark": ('html:is([data-theme="dark"],[data-theme="cinematic"])', "dark"),
+        "cinematic": ('html:is([data-theme="dark"],[data-theme="cinematic"])', "dark"),
+    }
+    if theme in groups:
+        selector, expected = groups[theme]
+        rules = [
+            rule for rule in parse_rules(raw_sheet("padiem-themes.css"))
+            if rule.media is None and rule.selectors == [selector]
+        ]
+        assert len(rules) == 1, (theme, selector, rules)
+        assert rules[0].declarations == {"color-scheme": expected}, theme
+        return expected
+    assert theme == "padiem-glass", theme
+    rules = [
+        rule for rule in parse_rules(raw_sheet("padiem-glass.css"))
+        if rule.media is None
+        and rule.selectors == ['html[data-theme="padiem-glass"]']
+    ]
+    assert len(rules) == 1
+    assert rules[0].declarations["color-scheme"] == "light"
+    return "light"
 
 
 def _card_surface(theme: str) -> tuple:

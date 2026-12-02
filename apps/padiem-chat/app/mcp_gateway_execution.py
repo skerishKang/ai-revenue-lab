@@ -412,9 +412,13 @@ async def _mcp_pc_tool_intake(
         ):
             raise ValueError("Invalid MCP PC arguments")
         if tool_name in {PC_SHELL_TOOL_NAME, PC_SHELL_START_TOOL_NAME}:
+            # #9098: a start's wait is judged against this caller's grade row
+            # here too, so a verified administrator is not refused past the
+            # member's ten seconds by the normalizing step.
+            grade = ({"max_wait_seconds": shell_wait}
+                     if tool_name == PC_SHELL_TOOL_NAME else {"session_limits": limits})
             arguments = _SHELL_TOOLS[tool_name](
-                arguments, user_mode_enabled=shell_user_enabled,
-                **({"max_wait_seconds": shell_wait} if tool_name == PC_SHELL_TOOL_NAME else {}),
+                arguments, user_mode_enabled=shell_user_enabled, **grade,
             )
         elif tool_name == PC_SHELL_READ_TOOL_NAME:
             arguments = _SHELL_TOOLS[tool_name](arguments, max_read_bytes=limits.shell_read_max_bytes)

@@ -14,14 +14,13 @@ from types import SimpleNamespace
 
 import pytest
 
+from padiem_ai_core.pc_tool_limits import MEMBER_LIMITS
+
 from app import oracle_mesh_read_return_routes as routes
 from app.claw_pc_search_command import (
-    PC_SEARCH_MAX_LIMIT,
     PC_SEARCH_MAX_OFFICE_FILES,
     PC_SEARCH_MAX_QUERY_CHARS,
-    PC_SEARCH_OFFICE_PREFIX_BYTES,
     PC_SEARCH_PROGRESS_INTERVAL_SECONDS,
-    PC_SEARCH_SCAN_MAX_FILES,
     PC_SEARCH_TIME_LIMIT_SECONDS,
     pc_search_command,
     pc_search_mode,
@@ -72,7 +71,7 @@ def test_name_search_prefers_everything_and_never_opens_a_cloud_file():
     # Offline (0x1000) and RecallOnDataAccess (0x400000) are reported, not read.
     assert "$offlineMask=4096 -bor 4194304" in script
     assert "'not_downloaded'" in script
-    assert "$limit=" + str(PC_SEARCH_MAX_LIMIT) in script
+    assert "$limit=" + str(MEMBER_LIMITS.legacy_search_max_results) in script
     assert "[Console]::OutputEncoding" in script
     assert "ConvertTo-Json -Compress -Depth 5" in script
 
@@ -101,7 +100,7 @@ def test_content_search_uses_ripgrep_and_defers_office_documents():
     assert "rg.Source -H --no-heading --line-number --byte-offset" in script
     assert "--fixed-strings --max-count 1 -- $query $paths" in script
     # The scan is bounded and says so instead of running unbounded.
-    assert "$scan=" + str(PC_SEARCH_SCAN_MAX_FILES) in script
+    assert "$scan=" + str(MEMBER_LIMITS.legacy_search_scan_cap) in script
     assert "scan_truncated" in script
     # Without ripgrep the same search still runs, through the shell's own cmdlet.
     assert "Select-String -LiteralPath $f.item.FullName -SimpleMatch" in script
@@ -125,7 +124,7 @@ def test_office_documents_are_read_by_the_reviewed_parser_child():
         assert "'" + ext + "'" in script
         assert media in script
     # Full binary stream with a hard source bound, never a 16 MiB prefix.
-    assert "$prefix=[int64]" + str(PC_SEARCH_OFFICE_PREFIX_BYTES) in script
+    assert "$prefix=[int64]" + str(MEMBER_LIMITS.legacy_search_office_prefix_bytes) in script
     assert "Invoke-PadiemDocumentParser -docHeader $header" in script
     assert "$o.item.Length -gt 67108864" in script
     assert "'source_limit_exceeded'" in script
@@ -161,7 +160,7 @@ def test_owner_root_and_query_reach_the_pc_as_exact_base64_values():
 def test_bad_shapes_are_refused_before_a_command_exists():
     with pytest.raises(ValueError):
         pc_search_command(roots=ROOTS, query="견적", mode="path")
-    for limit in (0, PC_SEARCH_MAX_LIMIT + 1, True, 1.5):
+    for limit in (0, MEMBER_LIMITS.legacy_search_max_results + 1, True, 1.5):
         with pytest.raises(ValueError):
             pc_search_command(roots=ROOTS, query="견적", mode="name", limit=limit)
     with pytest.raises(ValueError):
