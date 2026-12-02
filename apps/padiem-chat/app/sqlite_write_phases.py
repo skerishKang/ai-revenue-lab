@@ -13,68 +13,49 @@ statement used to give only their sum:
   write lock, and the commit that fills the WAL to the autocheckpoint size runs
   the checkpoint, which syncs the WAL and then the database file.
 
-SQLite does not say which of those a COMMIT did, and Python's sqlite3 module
-has no hook for it. The WAL index does: the small shared file every connection
-maps holds how many frames the WAL has, how many of them a checkpoint has
-already copied into the database, and which WAL generation this is. Read just
-before and just after a COMMIT, it tells the three cases apart.
+SQLite does not say whether a COMMIT ran a checkpoint, and Python's sqlite3
+module has no hook for it. The database file does: in WAL mode nothing but a
+checkpoint writes to it, so a database file whose size or write time changed
+across a COMMIT was checkpointed during that COMMIT.
 
-That read is a diagnostic and nothing depends on it. A file that is missing,
-short, in the middle of an update, or in a layout this module does not know
-answers ``None``, and the line then leaves the WAL fields out.
+Only the directory entry is asked (``os.stat``). Nothing here may open a
+database, WAL or WAL-index file: on POSIX, closing any descriptor of a file
+drops every lock the process holds on that file, SQLite's own included, and a
+write lock dropped in the middle of a transaction lets another process write
+over it.
 """
 from __future__ import annotations
 
-import struct
-from typing import NamedTuple
+import os
 
-__all__ = ["WalState", "WritePhases", "wal_index_path", "wal_state"]
-
-# The WAL-index header: the same 48 bytes twice (a reader that finds the two
-# copies different is looking at an update in progress), then the count of
-# frames already copied into the database. Layout as in SQLite's file-format
-# description; native byte order; the version below is the only one there is.
-_COPIES = struct.Struct("=48s48s")
-_FIELDS = struct.Struct("=I4x4xBx2xI4x8x8s8x48xI")
-_KNOWN_VERSION = 3007000
+__all__ = ["WritePhases", "file_stamp", "wal_database_path"]
 
 
-class WalState(NamedTuple):
-    frames: int        # frames in the WAL
-    copied: int        # frames a checkpoint has already copied into the database
-    generation: bytes  # changes each time the WAL starts again from its first frame
+def wal_database_path(connection) -> str | None:
+    """The connection's main database file when it is a file in WAL mode."""
 
-
-def wal_index_path(connection) -> str | None:
-    """The WAL-index file of the connection's main database, if it is a file."""
-
+    if str(connection.execute("PRAGMA journal_mode").fetchone()[0]).lower() != "wal":
+        return None
     for row in connection.execute("PRAGMA database_list"):
         if row[1] == "main":
-            return row[2] + "-shm" if row[2] else None
+            return row[2] or None
     return None
 
 
-def wal_state(path: str | None) -> WalState | None:
-    """What the WAL index says right now; ``None`` when it cannot be read as known."""
+def file_stamp(path: str | None) -> tuple[int, int] | None:
+    """When the file was last written and how big it is; ``None`` when unknown."""
 
     if not path:
         return None
     try:
-        with open(path, "rb", buffering=0) as stream:
-            raw = stream.read(_FIELDS.size)
+        status = os.stat(path)
     except OSError:
         return None
-    if len(raw) != _FIELDS.size:
-        return None
-    first, second = _COPIES.unpack_from(raw)
-    version, initialized, frames, generation, copied = _FIELDS.unpack(raw)
-    if first != second or version != _KNOWN_VERSION or not initialized:
-        return None
-    return WalState(frames, copied, generation)
+    return status.st_mtime_ns, status.st_size
 
 
 class WritePhases:
-    """One transaction's waits in order, and the WAL index around its COMMIT.
+    """One transaction's waits in order, and the database file around its COMMIT.
 
     The transaction marks each step as it passes it, so one that fails part way
     (a write lock it never got, a statement that raised) still says how far it
@@ -94,7 +75,7 @@ class WritePhases:
         self.ran = None         # statements done
         self.committing = None  # about to COMMIT
         self.ended = None       # committed, or gave up
-        self.before = None      # WAL index just before COMMIT
+        self.before = None      # database file just before COMMIT
         self.after = None       # ... and just after
 
     def detail(self) -> str:
@@ -115,15 +96,6 @@ class WritePhases:
             parts.append("statement_ms=%d" % round((ran - self.began) * 1000))
         if self.committing is not None:
             parts.append("commit_ms=%d" % round((ended - self.committing) * 1000))
-        before, after = self.before, self.after
-        if before is not None and after is not None:
-            restarted = after.generation != before.generation
-            # A new WAL counts its copied frames from zero again.
-            copied = after.copied - (0 if restarted else before.copied)
-            parts.append("wal_frames=%d" % after.frames)
-            parts.append("wal_pending=%d" % max(0, after.frames - after.copied))
-            if copied > 0:
-                parts.append("checkpoint_frames=%d" % copied)
-            if restarted:
-                parts.append("wal_restart=1")
+        if self.before is not None and self.after is not None and self.after != self.before:
+            parts.append("checkpoint=1")
         return "".join(" " + part for part in parts)

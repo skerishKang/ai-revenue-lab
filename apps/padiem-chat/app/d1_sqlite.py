@@ -222,10 +222,10 @@ class SqliteD1:
         # Baseline for "did another connection commit since the last look".
         self._data_version = connection.execute("PRAGMA data_version").fetchone()[0]
         # What the last transaction on the writer measured, for its slow line;
-        # written and read under the lock. The WAL-index path is looked up on
-        # first use ("" once it is known there is none).
+        # written and read under the lock. The database file is looked up on
+        # first use ("" once it is known there is none to watch).
         self._phases = None
-        self._wal_index = None
+        self._watched_file = None
         if read_workers:
             path = next((row[2] for row in connection.execute("PRAGMA database_list") if row[1] == "main"), "")
             if not path or connection.execute("PRAGMA journal_mode").fetchone()[0].lower() != "wal":
@@ -420,20 +420,21 @@ class SqliteD1:
         return (isinstance(sql, str) and bool(_WRITE.match(sql))
                 and not self.connection.in_transaction and _autocommits(self.connection))
 
-    def _wal_state(self):
+    def _file_stamp(self):
         try:
-            if self._wal_index is None:
-                self._wal_index = write_phases.wal_index_path(self.connection) or ""
-            return write_phases.wal_state(self._wal_index)
-        except Exception:  # a diagnostic read never fails the write it describes
+            if self._watched_file is None:
+                self._watched_file = write_phases.wal_database_path(self.connection) or ""
+            return write_phases.file_stamp(self._watched_file)
+        except Exception:  # a diagnostic look never fails the write it describes
             return None
 
     def _transaction(self, body, *, label: str | None = None, statements: int | None = None,
                      first: str | None = None):
         """Run ``body`` as one transaction and keep where its time went.
 
-        Call under the lock. The WAL index is only looked at when a slow line
-        could be printed for this call, so a host that prints none pays nothing.
+        Call under the lock. The database file is only looked at when a slow
+        line could be printed for this call, so a host that prints none pays
+        nothing.
         """
 
         watched = _reportable_request_id() is not None
@@ -455,7 +456,7 @@ class SqliteD1:
             result = body()
             phases.ran = perf_counter()
             if watched:
-                phases.before = self._wal_state()
+                phases.before = self._file_stamp()
             phases.committing = perf_counter()
             self.connection.execute("COMMIT")
         except BaseException:
@@ -472,5 +473,5 @@ class SqliteD1:
             raise
         phases.ended = perf_counter()
         if watched:
-            phases.after = self._wal_state()
+            phases.after = self._file_stamp()
         return result

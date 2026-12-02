@@ -7,12 +7,13 @@ fixes. These tests pin the line that tells them apart, and that splitting the
 time changes nothing a write does.
 """
 import asyncio
+import os
 import re
 import sqlite3
-import struct
+import subprocess
+import sys
 import threading
 import time
-from pathlib import Path
 
 import pytest
 
@@ -25,8 +26,7 @@ REQUEST = "synthetic-phase-request"
 LINE = re.compile(
     r"sqlite_slow_execute request_id=(?P<request>[a-z-]+) operation=(?P<operation>[a-z_]+) "
     r"duration_ms=(?P<duration_ms>\d+)(?P<rest>(?: [a-z_]+=[a-z0-9_]+)*)\Z")
-NUMBERS = {"wait_ms", "lock_ms", "statement_ms", "commit_ms", "statements", "wal_frames",
-           "wal_pending", "checkpoint_frames", "wal_restart"}
+NUMBERS = {"wait_ms", "lock_ms", "statement_ms", "commit_ms", "statements", "checkpoint"}
 INSERT = "INSERT INTO note (body, pause) VALUES (?, snooze(?))"
 
 
@@ -136,12 +136,12 @@ async def test_each_duration_is_the_time_of_its_own_step_and_no_other(
                 await db.prepare(insert).bind("one").run()
         single, batch, failed = _slow_lines(capsys)
         prefix = "sqlite_slow_execute request_id=%s operation=" % REQUEST
-        assert single["line"].startswith(
+        assert single["line"] == (
             prefix + "insert_note duration_ms=700 wait_ms=0 lock_ms=100 statement_ms=200 "
-            "commit_ms=400 wal_frames=")
-        assert batch["line"].startswith(
+            "commit_ms=400")
+        assert batch["line"] == (
             prefix + "batch duration_ms=900 wait_ms=0 statements=2 first=insert_note "
-            "lock_ms=100 statement_ms=400 commit_ms=400 wal_frames=")
+            "lock_ms=100 statement_ms=400 commit_ms=400")
         # The statement raised: its time is counted up to there, and it never committed.
         assert failed["line"] == (
             prefix + "insert_note duration_ms=350 wait_ms=0 lock_ms=100 statement_ms=200")
@@ -195,18 +195,21 @@ async def test_a_write_that_never_got_the_lock_says_how_long_it_asked(tmp_path, 
         await _close(db)
 
 
+def _wal_frames(path):
+    """Frames the WAL file has room for so far (it only grows until it is truncated)."""
+    return (os.path.getsize(path + "-wal") - 32) // (4096 + 24)
+
+
 @pytest.mark.asyncio
-async def test_the_commit_reports_what_the_wal_did_inside_it(tmp_path, capsys):
+async def test_the_commit_that_ran_a_checkpoint_says_so_and_the_others_do_not(tmp_path, capsys):
     db, path = _database(tmp_path)
     try:
         db.connection.execute("PRAGMA wal_autocheckpoint = 40")
-        index = path + "-shm"
         for count in range(200):
-            if phases_module.wal_state(index).frames >= 30:
+            if _wal_frames(path) >= 30:
                 break
             await db.prepare(INSERT).bind("filler %d" % count, 0).run()
-        state = phases_module.wal_state(index)
-        assert 30 <= state.frames < 40 and state.copied == 0
+        assert 30 <= _wal_frames(path) < 40
 
         with _InRequest():
             # Below the autocheckpoint size: the commit only appends to the WAL.
@@ -215,77 +218,47 @@ async def test_the_commit_reports_what_the_wal_did_inside_it(tmp_path, capsys):
             await db.prepare(INSERT).bind("x" * 100_000, 80).run()
             # The first commit after a complete checkpoint starts the WAL again.
             await db.prepare(INSERT).bind("fresh", 80).run()
-        appended, checkpointed, restarted = _slow_lines(capsys)
-
-        assert 30 < appended["wal_frames"] < 40
-        assert appended["wal_pending"] == appended["wal_frames"]
-        assert "checkpoint_frames" not in appended and "wal_restart" not in appended
-
-        assert checkpointed["wal_frames"] >= 40
-        assert checkpointed["checkpoint_frames"] == checkpointed["wal_frames"]
-        assert checkpointed["wal_pending"] == 0 and "wal_restart" not in checkpointed
-
-        assert restarted["wal_restart"] == 1
-        assert 0 < restarted["wal_frames"] < 10
-        assert restarted["wal_pending"] == restarted["wal_frames"]
-        assert "checkpoint_frames" not in restarted
+            # Starts the WAL again and fills it in one commit.
+            await db.prepare(INSERT).bind("y" * 200_000, 80).run()
+        appended, checkpointed, restarted, refilled = _slow_lines(capsys)
+        assert "checkpoint" not in appended
+        assert checkpointed["checkpoint"] == 1
+        assert "checkpoint" not in restarted
+        assert refilled["checkpoint"] == 1
+        for line in (appended, checkpointed, restarted, refilled):
+            assert {"lock_ms", "statement_ms", "commit_ms"} <= set(line)
     finally:
         await _close(db)
 
 
 @pytest.mark.asyncio
-async def test_a_checkpoint_a_reader_holds_back_reports_only_what_it_copied(tmp_path, capsys):
+async def test_a_checkpoint_is_reported_when_it_wrote_the_database_file(tmp_path, capsys):
     db, path = _database(tmp_path)
     reader = connect(path)
     try:
         db.connection.execute("PRAGMA wal_autocheckpoint = 40")
-        index = path + "-shm"
         for count in range(200):
-            if phases_module.wal_state(index).frames >= 30:
+            if _wal_frames(path) >= 30:
                 break
             await db.prepare(INSERT).bind("filler %d" % count, 0).run()
-        # A reader that keeps its snapshot: a checkpoint may copy up to here and no further.
+        # A reader that keeps its snapshot: a checkpoint may copy only pages
+        # nobody has written since. The next write rewrites every page there is.
         reader.execute("BEGIN")
         reader.execute("SELECT COUNT(*) FROM note").fetchone()
-        held = phases_module.wal_state(index).frames
-        assert 30 <= held < 40
+        size = os.path.getsize(path)
 
         with _InRequest():
             await db.prepare(INSERT).bind("x" * 100_000, 80).run()
             await db.prepare(INSERT).bind("behind the reader", 80).run()
+            assert os.path.getsize(path) == size
             reader.execute("ROLLBACK")
             await db.prepare(INSERT).bind("reader gone", 80).run()
-        partial, blocked, rest = _slow_lines(capsys)
-
-        assert partial["checkpoint_frames"] == held
-        assert partial["wal_pending"] == partial["wal_frames"] - held > 0
-        # Nothing more may be copied, and the WAL cannot start again either.
-        assert "checkpoint_frames" not in blocked and "wal_restart" not in blocked
-        assert blocked["wal_pending"] == blocked["wal_frames"] - held
-        # Only the frames this checkpoint moved, not the ones copied before it.
-        assert rest["checkpoint_frames"] == rest["wal_frames"] - held
-        assert rest["wal_pending"] == 0 and "wal_restart" not in rest
+        held_back, still_held, released = _slow_lines(capsys)
+        # SQLite tried twice and had no page it was allowed to copy.
+        assert "checkpoint" not in held_back and "checkpoint" not in still_held
+        assert released["checkpoint"] == 1 and os.path.getsize(path) > size
     finally:
         reader.close()
-        await _close(db)
-
-
-@pytest.mark.asyncio
-async def test_a_commit_that_starts_the_wal_again_and_fills_it_reports_both(tmp_path, capsys):
-    db, _ = _database(tmp_path)
-    try:
-        db.connection.execute("PRAGMA wal_autocheckpoint = 40")
-        with _InRequest():
-            await db.prepare(INSERT).bind("y" * 200_000, 80).run()
-            await db.prepare(INSERT).bind("z" * 200_000, 80).run()
-        filled, again = _slow_lines(capsys)
-        assert filled["checkpoint_frames"] == filled["wal_frames"] >= 40
-        assert "wal_restart" not in filled
-        # The copied count starts from zero with the new WAL.
-        assert again["wal_restart"] == 1
-        assert again["checkpoint_frames"] == again["wal_frames"] >= 40
-        assert again["wal_pending"] == 0
-    finally:
         await _close(db)
 
 
@@ -303,7 +276,7 @@ async def test_a_slow_batch_has_a_line_of_its_own(tmp_path, capsys):
         assert line["operation"] == "batch" and line["statements"] == 2
         assert line["first"] == "update_note"
         assert line["statement_ms"] >= 120 and line["lock_ms"] < 60
-        assert {"commit_ms", "wal_frames", "wal_pending"} <= set(line)
+        assert "commit_ms" in line and "checkpoint" not in line
     finally:
         await _close(db)
 
@@ -344,12 +317,12 @@ def test_the_line_is_printed_only_past_the_threshold_wait_included(capsys):
 
 
 @pytest.mark.asyncio
-async def test_outside_a_request_nothing_is_printed_and_the_wal_index_is_left_alone(
+async def test_outside_a_request_nothing_is_printed_and_the_file_is_not_looked_at(
         tmp_path, capsys, monkeypatch):
     db, _ = _database(tmp_path)
     reads = []
-    real = phases_module.wal_state
-    monkeypatch.setattr(phases_module, "wal_state", lambda path: reads.append(path) or real(path))
+    real = phases_module.file_stamp
+    monkeypatch.setattr(phases_module, "file_stamp", lambda path: reads.append(path) or real(path))
     try:
         await db.prepare(INSERT).bind("no request", 80).run()
         await db.batch([db.prepare(INSERT).bind("no request batch", 80)])
@@ -501,87 +474,85 @@ async def test_a_database_without_a_wal_still_gets_the_three_durations(tmp_path,
             await db.prepare(INSERT).bind("rollback journal", 80).run()
         (line,) = _slow_lines(capsys)
         assert {"lock_ms", "statement_ms", "commit_ms"} <= set(line)
-        assert not any(key.startswith(("wal_", "checkpoint_")) for key in line)
+        # Without a WAL every commit writes the database file; that is no checkpoint.
+        assert "checkpoint" not in line
     finally:
         await _close(db)
 
 
-@pytest.mark.asyncio
-async def test_the_wal_index_read_agrees_with_what_sqlite_reports(tmp_path):
-    db, path = _database(tmp_path)
-    try:
-        db.connection.execute("PRAGMA wal_autocheckpoint = 0")
-        for count in range(25):
-            await db.prepare(INSERT).bind("row %d" % count, 0).run()
-        index = phases_module.wal_index_path(db.connection)
-        assert index == path + "-shm"
-        before = phases_module.wal_state(index)
-        assert before.frames > 0 and before.copied == 0
-
-        busy, log, checkpointed = db.connection.execute("PRAGMA wal_checkpoint(PASSIVE)").fetchone()
-        after = phases_module.wal_state(index)
-        assert (busy, log, checkpointed) == (0, before.frames, before.frames)
-        assert after == before._replace(copied=checkpointed)
-
-        await db.prepare(INSERT).bind("starts the next WAL", 0).run()
-        fresh = phases_module.wal_state(index)
-        assert fresh.generation != after.generation
-        assert fresh.copied == 0 and 0 < fresh.frames < before.frames
-    finally:
-        await _close(db)
+_OTHER_PROCESS = """
+import sqlite3, sys
+connection = sqlite3.connect(sys.argv[1], isolation_level=None, timeout=0)
+try:
+    connection.execute("BEGIN IMMEDIATE")
+except sqlite3.OperationalError:
+    print("locked")
+else:
+    connection.execute("ROLLBACK")
+    print("got the write lock")
+"""
 
 
 @pytest.mark.asyncio
-async def test_a_wal_index_that_cannot_be_read_as_known_answers_nothing(tmp_path):
+async def test_looking_at_the_database_file_never_lets_go_of_this_process_s_write_lock(tmp_path):
+    """Closing any descriptor of a file drops this process's locks on it (POSIX).
+
+    So the look must not open the database, its WAL or its WAL index. Another
+    process is the only one that can tell: it must still find the database
+    locked after this process, holding the write lock, has looked.
+    """
     db, path = _database(tmp_path)
+
+    def other_process():
+        return subprocess.run([sys.executable, "-c", _OTHER_PROCESS, path], capture_output=True,
+                              text=True, timeout=60).stdout.strip()
+
     try:
         await db.prepare(INSERT).bind("row", 0).run()
-        real = Path(path + "-shm").read_bytes()
-        assert phases_module.wal_state(path + "-shm") is not None
-
-        def state_of(content):
-            copy = tmp_path / "copy-shm"
-            copy.write_bytes(content)
-            return phases_module.wal_state(str(copy))
-
-        head, tail = struct.unpack_from("=48s48s", real)
-        rest = real[96:]
-        assert state_of(real) == phases_module.wal_state(path + "-shm")
-        # Mid-update: the two header copies differ.
-        assert state_of(head + bytes(48) + rest) is None
-        # A layout this module does not know.
-        unknown = struct.pack("=I", 3007001) + head[4:]
-        assert state_of(unknown + unknown + rest) is None
-        # Not initialised yet, too short, empty, not there, no file at all.
-        blank = head[:12] + bytes(1) + head[13:]
-        assert state_of(blank + blank + rest) is None
-        assert state_of(real[:99]) is None
-        assert state_of(b"") is None
-        assert phases_module.wal_state(str(tmp_path / "absent-shm")) is None
-        assert phases_module.wal_state(None) is None and phases_module.wal_state("") is None
-        memory = sqlite3.connect(":memory:")
-        try:
-            assert phases_module.wal_index_path(memory) is None
-        finally:
-            memory.close()
+        assert other_process() == "got the write lock"
+        db.connection.execute("BEGIN IMMEDIATE")
+        assert other_process() == "locked"
+        watched = phases_module.wal_database_path(db.connection)
+        assert watched == path and phases_module.file_stamp(watched) is not None
+        assert db._file_stamp() == phases_module.file_stamp(watched)
+        assert other_process() == "locked"
+        db.connection.execute("ROLLBACK")
+        assert other_process() == "got the write lock"
     finally:
         await _close(db)
 
 
 @pytest.mark.asyncio
-async def test_a_wal_index_read_that_breaks_never_fails_the_write(tmp_path, capsys, monkeypatch):
+async def test_the_stamp_changes_when_the_file_is_written_and_is_unknown_without_a_file(tmp_path):
+    target = tmp_path / "plain.bin"
+    assert phases_module.file_stamp(str(target)) is None
+    assert phases_module.file_stamp(None) is None and phases_module.file_stamp("") is None
+    target.write_bytes(b"one")
+    first = phases_module.file_stamp(str(target))
+    assert first == phases_module.file_stamp(str(target))
+    target.write_bytes(b"three")
+    assert phases_module.file_stamp(str(target)) != first
+    memory = sqlite3.connect(":memory:")
+    try:
+        assert phases_module.wal_database_path(memory) is None
+    finally:
+        memory.close()
+
+
+@pytest.mark.asyncio
+async def test_a_look_that_breaks_never_fails_the_write(tmp_path, capsys, monkeypatch):
     db, _ = _database(tmp_path)
 
     def broken(path):
-        raise RuntimeError("diagnostic read failed")
+        raise RuntimeError("diagnostic look failed")
 
-    monkeypatch.setattr(phases_module, "wal_state", broken)
+    monkeypatch.setattr(phases_module, "file_stamp", broken)
     try:
         with _InRequest():
             await db.prepare(INSERT).bind("still written", 80).run()
         assert await db.prepare("SELECT body FROM note").all() == [{"body": "still written"}]
         (line,) = _slow_lines(capsys)
-        assert "commit_ms" in line and "wal_frames" not in line
+        assert "commit_ms" in line and "checkpoint" not in line
     finally:
         await _close(db)
 
