@@ -619,6 +619,8 @@ async def _mcp_pc_tool_response(
     본문은 리팩터 전 `execute_mcp_pc_tool`의 연속 구간을 글자 그대로 옮긴다.
     내부 raise와 예외→응답 변환, await 순서를 그대로 지킨다.
     """
+    if tool_name == "pc_file_info":
+        result = _pc_file_info_paths(result)
     receipt = result.get("job_id")
     result.pop("_job_receipt", None)
     valid_receipt = isinstance(receipt, str) and _JOB_RECEIPT_ID.fullmatch(receipt) is not None
@@ -675,6 +677,43 @@ async def _mcp_pc_tool_response(
 
 #: A picture this lane can deliver through the image projection.
 _IMAGE_READ_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".webp")
+
+
+def _pc_file_info_paths(result: dict) -> dict:
+    """One path per file-info row: the listed file's own name, not twice.
+
+    The info call stages a listing of the file path itself. A listing binds a
+    row to ``listed folder + row name``. When the listed path names a file,
+    that folder already ends in the file name, so the projection appends the
+    name again and hands back a path no later tool can open. Collapse exactly
+    one trailing repetition of the row's own name; every other row is left
+    as the Engine reported it.
+    """
+    output = result.get("output")
+    if not isinstance(output, dict):
+        return result
+    items = output.get("items")
+    if not isinstance(items, list):
+        return result
+    rows = []
+    for item in items:
+        if not isinstance(item, dict):
+            rows.append(item)
+            continue
+        path, name = item.get("path"), item.get("name")
+        if (isinstance(path, str) and isinstance(name, str) and name
+                and "/" not in name and "\\" not in name):
+            normalized = path.replace("\\", "/").rstrip("/")
+            leaf = normalized.rpartition("/")[2]
+            if leaf == name and normalized.endswith("/" + name + "/" + name):
+                cut = -(len(name) + 1)
+                prefix = normalized[:cut]
+                if path.count("\\") > path.count("/"):
+                    item = {**item, "path": prefix.replace("/", "\\")}
+                else:
+                    item = {**item, "path": prefix}
+        rows.append(item)
+    return {**result, "output": {**output, "items": rows}}
 
 
 def _is_image_path(value) -> bool:
