@@ -57,7 +57,7 @@ IDLE_CHECKPOINT_SECONDS = 300
 #: The Chat host checkpoints beside its requests (app/sqlite_background_checkpoint.py).
 #: Its request connections keep SQLite's own checkpoint only at this size (~8 MiB),
 #: so the WAL stays bounded even when no background checkpoint runs.
-BACKSTOP_AUTOCHECKPOINT_PAGES = 8 * AUTOCHECKPOINT_PAGES
+BACKSTOP_AUTOCHECKPOINT_PAGES = 8 * AUTOCHECKPOINT_PAGES  # tier-limit-keep: 4 WAL 파일 크기를 묶는 저장 엔진 값
 
 #: How often, in seconds, the background checkpointer looks at the WAL size.
 BACKGROUND_CHECK_PERIOD = 1.0
