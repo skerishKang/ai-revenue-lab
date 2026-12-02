@@ -24,20 +24,19 @@ _DISPATCH = re.compile(r"dsp_[0-9a-f]{32}")
 #: A page request the PC has not taken within this time expires; the next read asks again.
 PAGE_TTL_SECONDS = 60  # tier-limit-keep: 3 receiving-side reply window for one page request
 #: One reply frame is the prefix, two decimal fields, the Base64 of one page and a line end.
-_FRAME_MAX_BYTES = (  # tier-limit-keep: 4 one reply carries one page; the reply size is physical
-    len(PART_PREFIX) + 2 * 20 + 2 + (PAGE_MAX_BYTES + 2) // 3 * 4 + 1)
+_FRAME_MAX_BYTES = len(PART_PREFIX) + 2 * 20 + 2 + (PAGE_MAX_BYTES + 2) // 3 * 4 + 1  # tier-limit-keep: 4 one reply carries one page; the reply size is physical
 _FRAME_MAX_TEXT = (_FRAME_MAX_BYTES + 2) // 3 * 4  # tier-limit-keep: 4 Base64 of the same reply
 
 
 def _valid_frame(frame) -> bool:
     """A Base64 text of one reply frame, no larger than one page's frame."""
-    if not isinstance(frame, str) or not 0 < len(frame) <= _FRAME_MAX_TEXT:
+    if not isinstance(frame, str) or not 0 < len(frame) <= _FRAME_MAX_TEXT:  # tier-limit-keep: 4 one reply frame is physically bounded
         return False
     try:
         raw = base64.b64decode(frame.encode("ascii"), validate=True)
     except (UnicodeEncodeError, ValueError, binascii.Error):
         return False
-    return 0 < len(raw) <= _FRAME_MAX_BYTES
+    return 0 < len(raw) <= _FRAME_MAX_BYTES  # tier-limit-keep: 4 one reply frame is physically bounded
 
 
 class PcPageStore:
