@@ -414,7 +414,7 @@ IDLE_CONSOLE_REAP_ENV = "PADIEM_MESH_IDLE_CONSOLE_REAP"
 #: How old a candidate console must be. Zero or less disables the reaper: an
 #: age bound of zero cannot tell a wedged console from work that just started.
 IDLE_CONSOLE_MIN_AGE_ENV = "PADIEM_MESH_IDLE_CONSOLE_MIN_AGE_SECONDS"
-IDLE_CONSOLE_MIN_AGE_SECONDS_DEFAULT = 900
+IDLE_CONSOLE_MIN_AGE_SECONDS_DEFAULT = 900  # tier-limit-keep: 4 유휴 콘솔 회수 기준(환경으로 조정)
 
 
 def _idle_console_reap_enabled(explicit: bool | None = None, environ=None) -> bool:
@@ -673,7 +673,7 @@ def _line_probe_enabled(explicit: bool | None, environ=None) -> bool:
 #: client is ended on this host and the dispatch reports ``timed_out`` like any
 #: other expired wait. 0 disables the bound, which is the operator's own choice.
 SILENT_WAIT_ENV = "PADIEM_MESH_SILENT_WAIT_SECONDS"
-SILENT_WAIT_SECONDS_DEFAULT = 600
+SILENT_WAIT_SECONDS_DEFAULT = 600  # tier-limit-keep: 3 무출력 대기(바이트마다 리셋, 0=무제한)
 
 
 def _silent_wait_seconds(explicit: float | None = None, environ=None) -> float:

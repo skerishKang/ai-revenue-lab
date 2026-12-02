@@ -28,8 +28,11 @@ from urllib.parse import quote
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
+from padiem_ai_core.tier_limits import for_pc_limits, MEMBER_LIMITS
+
 from .drive_case_folder_engine import DriveCaseFolderEngineError
 from .drive_case_folder_routes import _resolve_context
+from .member_grade_access import verified_pc_tool_limits
 
 MAX_PDF_QUERY_CHARS = 200
 MAX_PDF_FILE_ID_CHARS = 200
@@ -176,11 +179,16 @@ async def drive_case_pdf_extraction_review(request: Request) -> JSONResponse:
         return _invalid("browser_pdf_extraction_invalid", "Browser PDF extraction is invalid.")
 
     try:
+        limits = for_pc_limits(await verified_pc_tool_limits(request, _uid))
+    except Exception:
+        limits = MEMBER_LIMITS
+    try:
         reviewed = await client.review_pdf_extraction(
             workspace_ref=workspace_ref,
             project_id=pid,
             file_id=file_id,
             extraction=extraction,
+            max_pages=limits.case_folder_review_pages,
         )
     except DriveCaseFolderEngineError as exc:
         return _engine_error(exc)

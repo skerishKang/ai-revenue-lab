@@ -31,7 +31,7 @@ IN_FLIGHT_METHOD = "oracle_mesh_owner_in_flight"
 
 #: One owner has a handful of PC commands unfinished at a time. An answer longer
 #: than this is not a list anyone should act on, so it is reported incomplete.
-IN_FLIGHT_ROWS = 500
+IN_FLIGHT_ROWS = 500  # tier-limit-keep: 4 진행 중 명령 조회 행 수(넘으면 불완전 표시)
 
 _IN_FLIGHT_SQL = (
     "SELECT run_id, dispatch_id FROM oracle_mesh_dispatch "

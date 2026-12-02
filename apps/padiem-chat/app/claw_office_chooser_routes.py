@@ -14,9 +14,12 @@ from typing import Any, Protocol
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
+from padiem_ai_core.tier_limits import for_pc_limits, MEMBER_LIMITS, TierLimits
+
 from .auth_routes import auth_ready, current_user_id
 from .bounded_request_body import read_bounded_request_body, RequestBodyTooLarge
 from .claw_memory_routes import _resolve_memory_workspace
+from .member_grade_access import verified_pc_tool_limits
 
 LIST_PATH = "/api/claw/office/candidates"
 SELECT_PATH = "/api/claw/office/candidates/select"
@@ -49,18 +52,22 @@ def _run(value: Any) -> str | None:
     return value if isinstance(value, str) and _RUN.fullmatch(value) else None
 
 
-def _candidate(item: Any) -> dict[str, Any] | None:
+def _candidate(item: Any, *, limits: TierLimits = MEMBER_LIMITS) -> dict[str, Any] | None:
     if not isinstance(item, dict):
         return None
     name = item.get("filename")
     kind = item.get("kind")
     size = item.get("size_bytes")
     token = item.get("candidate_ref")
+    # #9098: the file size is the caller's grade row. A verified administrator
+    # has no bound of ours; a file the Engine cannot open is refused there.
+    file_bound = limits.office_chooser_file_bytes
     # Drop all source fields outside the public metadata allowlist.
     if (not isinstance(name, str) or not 1 <= len(name) <= 160
             or any(ord(ch) < 32 or ch in "/\\:" for ch in name)
             or kind not in _FORMATS or not name.casefold().endswith("." + kind)
-            or type(size) is not int or not 0 < size <= 10 * 1024 * 1024
+            or type(size) is not int or not 0 < size
+            or (file_bound is not None and size > file_bound)
             or not isinstance(token, str) or not _TOKEN.fullmatch(token)):
         return None
     return {
@@ -92,7 +99,11 @@ async def candidates(request: Request) -> JSONResponse:
             or type(result.get("candidates")) is not list
             or len(result["candidates"]) > 40):
         return _error(503, "office_chooser_invalid_source")
-    projected = [_candidate(item) for item in result["candidates"]]
+    try:
+        limits = for_pc_limits(await verified_pc_tool_limits(request, owner_id))
+    except Exception:
+        limits = MEMBER_LIMITS
+    projected = [_candidate(item, limits=limits) for item in result["candidates"]]
     if any(item is None for item in projected) or len({
         item["candidate_ref"] for item in projected if item is not None
     }) != len(projected):

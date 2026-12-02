@@ -42,6 +42,8 @@ from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from typing import Any
 
+from padiem_ai_core.tier_limits import MEMBER_LIMITS
+
 from .document_convert_store import (
     JOB_STATUS_FAILED,
     JOB_STATUS_REVIEWED,
@@ -66,8 +68,11 @@ from .pdfmd_scan_ocr import (
 #: figure from the product decision; a deployment may raise it up to the hard
 #: ceiling without a code change.
 SCAN_DAILY_PAGES_ENV = "PADIEM_PDFMD_SCAN_DAILY_PAGES"
-DEFAULT_SCAN_DAILY_PAGES = 20
-HARD_SCAN_DAILY_PAGES = 500
+#: #9098: the member row is the one place this number lives. A verified
+#: administrator row carries None, which this module reads as "no daily bound".
+DEFAULT_SCAN_DAILY_PAGES = MEMBER_LIMITS.scan_daily_pages  # tier-limit-keep: 5 등급을 모를 때의 회원 기본값(호출자가 등급 행을 넘김)
+#: The most a deployment may raise the member allowance to.
+HARD_SCAN_DAILY_PAGES = 500  # tier-limit-keep: 4 배포 상한(운영자가 올릴 수 있는 최대)
 
 #: One page may spend at most this long. The adapter's own client timeout is
 #: set to the same number; the outer guard only stops a stuck thread from
@@ -90,16 +95,37 @@ B14_SCAN_READ_PATH = "/api/pilot/v1/scan-pages/read"
 _PAGE_ANCHOR = re.compile(r"(?m)^<!-- padiem:page (\d+) -->[ \t]*\r?\n?")
 
 
-def scan_daily_page_limit(environ: Mapping[str, str] | None = None) -> int:
-    """Read the day's page allowance; anything unusable keeps the default."""
+def scan_daily_page_limit(
+    environ: Mapping[str, str] | None = None, *,
+    member_default: int = DEFAULT_SCAN_DAILY_PAGES,
+) -> int:
+    """Read the day's page allowance; anything unusable keeps the default.
+
+    ``member_default`` is the grade row's member value: a deployment still may
+    raise it from the environment up to :data:`HARD_SCAN_DAILY_PAGES`.
+    """
 
     source = os.environ if environ is None else environ
     raw = source.get(SCAN_DAILY_PAGES_ENV)
     try:
         value = int(str(raw).strip())
     except (TypeError, ValueError):
-        return DEFAULT_SCAN_DAILY_PAGES
+        return member_default
     return max(1, min(value, HARD_SCAN_DAILY_PAGES))
+
+
+def scan_daily_limit_for_grade(member_pages: int | None) -> int | None:
+    """The verified grade's daily scan allowance. None is no bound of ours."""
+
+    if member_pages is None:
+        return None
+    return scan_daily_page_limit(member_default=member_pages)
+
+
+def daily_scan_pages_exceeded(used: int, remaining: int, limit: int | None) -> bool:
+    """Whether this document would read past the day. None is the admin row."""
+
+    return limit is not None and used + remaining > limit
 
 
 def scan_page_ceiling(page_limit: int | None) -> int:
@@ -209,7 +235,7 @@ class _ScanRun:
         plan: Any,
         reader: Any,
         base_markdown: str,
-        daily_limit: int,
+        daily_limit: int | None,
         now: Callable[[], datetime],
     ) -> None:
         self.ledger = ledger
@@ -382,7 +408,7 @@ class _ScanRun:
         used = await self.ledger.count_scan_pages_since(
             self.user_id, _utc_day_start(self.now())
         )
-        if remaining and used + len(remaining) > self.daily_limit:
+        if remaining and daily_scan_pages_exceeded(used, len(remaining), self.daily_limit):
             return await self.finish(failed=True, error_code=ERROR_DAILY_LIMIT)
         for page in self.scan_pages:
             row = self.rows[page.number]
@@ -408,6 +434,18 @@ class _ScanRun:
 
 _SCAN_DOCUMENT_LOCK = asyncio.Lock()
 
+#: A caller that names no allowance keeps the member row (and its environment
+#: override). An explicit ``None`` is the verified administrator: no bound.
+_MEMBER_DEFAULT = object()
+
+
+def _resolved_daily_limit(daily_limit: int | None | object) -> int | None:
+    if daily_limit is _MEMBER_DEFAULT:
+        return scan_daily_page_limit()
+    if daily_limit is None:
+        return None
+    return scan_daily_limit_for_grade(daily_limit if isinstance(daily_limit, int) else None)
+
 
 async def run_scan_pages(
     *,
@@ -419,7 +457,7 @@ async def run_scan_pages(
     plan: Any,
     reader: Any,
     base_markdown: str,
-    daily_limit: int | None = None,
+    daily_limit: int | None | object = _MEMBER_DEFAULT,
     now: Callable[[], datetime] | None = None,
 ) -> dict[str, Any]:
     """Read this document's scan pages sequentially and finalize the item.
@@ -439,7 +477,7 @@ async def run_scan_pages(
             plan=plan,
             reader=reader,
             base_markdown=base_markdown,
-            daily_limit=daily_limit or scan_daily_page_limit(),
+            daily_limit=_resolved_daily_limit(daily_limit),
             now=now or (lambda: datetime.now(UTC)),
         ).finish(failed=False, error_code=None)
     async with _SCAN_DOCUMENT_LOCK:
@@ -452,7 +490,7 @@ async def run_scan_pages(
             plan=plan,
             reader=reader,
             base_markdown=base_markdown,
-            daily_limit=daily_limit or scan_daily_page_limit(),
+            daily_limit=_resolved_daily_limit(daily_limit),
             now=now or (lambda: datetime.now(UTC)),
         ).run()
 
@@ -465,7 +503,9 @@ __all__ = [
     "SCAN_DAILY_PAGES_ENV",
     "SCAN_PAGE_TIMEOUT_SECONDS",
     "assemble_markdown",
+    "daily_scan_pages_exceeded",
     "run_scan_pages",
+    "scan_daily_limit_for_grade",
     "scan_daily_page_limit",
     "scan_page_ceiling",
 ]

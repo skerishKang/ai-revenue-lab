@@ -24,7 +24,7 @@ _READ_OPS = frozenset({"list", "search", "read", "stat",
                        "search_name", "search_content", "read_chunk"})
 _RISKY_OPS = frozenset({"write", "move", "delete", "mkdir"})
 _SERVICES = ContextVar("pc_batch_services", default=None)
-_PREVIEW_CHARS = 4096
+_PREVIEW_CHARS = 4096  # tier-limit-keep: 3 표시 미리보기(원본은 output_ref로 이어 읽기)
 
 
 @contextmanager
