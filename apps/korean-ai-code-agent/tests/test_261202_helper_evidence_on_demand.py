@@ -3,8 +3,9 @@
 The helper report (release, parser digest, whether the helper can take a command) was kept fresh by a
 round of the executor about every 51 seconds. With that round off, a reader that needs the report asks
 for it through the queue and the executor reads that one PC once. These tests fix what the executor side
-of that does, with no live PC: the one command that reads the helper's facts, the reader that merges it
-with the status file and reports it, the loop that listens for asks, and the probe line that stays at zero.
+of that does, with no live PC: the one command that reads the helper's facts and its small files, the
+reader that reports it (fetching no file through the agent), the loop that listens for asks, and the
+probe line that stays at zero.
 """
 from __future__ import annotations
 
@@ -28,10 +29,10 @@ from kagent.local_agent_mesh_evidence import (
     EvidenceCounter, helper_reader, start_on_demand_evidence,
 )
 from kagent.local_agent_mesh_helper_command import (
-    HELPER_COMMAND_SCRIPT, HELPER_MARKER, MeshHelperCommandSource, parse_helper_output,
-    run_helper_command,
+    HELPER_COMMAND_SCRIPT, HELPER_FILES_MARKER, HELPER_MARKER, MeshHelperCommandSource,
+    parse_helper_output, run_helper_command,
 )
-from kagent.local_agent_mesh_helper_ready import HELPER_READY_PATH, HELPER_STATUS_READ_PATH
+from kagent.local_agent_mesh_helper_ready import HELPER_READY_PATH
 from kagent.local_agent_pc_probe import PcProbeStats
 
 NODE = "node//synthetic-pc-one"
@@ -124,10 +125,19 @@ def test_run_helper_command_uses_the_executors_own_line_and_port_and_reaps_nothi
     assert run_helper_command(executor, NODE) is None
 
 
-# -- the reader: command facts + status file, reported once ------------------------------------
+# -- the reader: one command says everything, reported once ------------------------------------
 
 STATUS = json.dumps({"status": "installed", "sha256": SHA, "version": "0.3.0-rc5",
                      "parser_sha256": "b" * 64, "update_result": "current", "auto_update": True}).encode()
+UPDATER = "c" * 64
+
+
+def answer_output(flags=None):
+    """What a PC prints for the one command: its four facts, then what its small files say."""
+    files = {"status": base64.b64encode(STATUS).decode(), "updater_source_sha256": UPDATER,
+             "updater_task_present": True}
+    return marker_output(flags) + (
+        HELPER_FILES_MARKER + base64.b64encode(json.dumps(files).encode()).decode() + "\r\n").encode()
 
 
 class RigExecutor:
@@ -140,7 +150,7 @@ class RigExecutor:
         self._console_lock = lambda node: contextlib.nullcontext()
         self._read_port = SimpleNamespace(read_bytes=self._read)
         self._command_port = SimpleNamespace(run_command=self._command, _sysinfo_port=None)
-        self._flags_output = marker_output() if flags_output is None else flags_output
+        self._flags_output = answer_output() if flags_output is None else flags_output
         self.busy = busy
         self.drive_command_source = Mock(return_value=lambda ids: [])
 
@@ -149,41 +159,49 @@ class RigExecutor:
         return 200, {"ok": True}
 
     def _read(self, *, node_ref, file_path, timeout_seconds, max_bytes):
+        # The agent's file transfer: a helper report must never use it (a transfer that is cut short
+        # keeps the file from being replaced until the agent restarts).
         self.reads.append(file_path)
-        if file_path == HELPER_STATUS_READ_PATH:
-            return STATUS
-        raise FileNotFoundError(file_path)
+        raise AssertionError("a helper report fetched a file through the agent: " + file_path)
 
     def _command(self, *, node_ref, command, timeout_seconds=None, reap_idle_on_timeout=True):
         self.commands.append(command)
         return SimpleNamespace(termination="exited", exit_code=0, output=self._flags_output)
 
 
-def test_one_ask_is_one_command_plus_the_status_files_and_one_report_that_can_say_ready():
+# 2026-12-02 (same day, later): these three were written for a reader that fetched the status file
+# through the agent's file transfer. That transfer is what left an updater script open inside an agent
+# for days, so the reader no longer uses it. What they pin is the same (one command, one report that
+# can say ready, an ask that is not a probe); where the file facts come from changed, and a busy line
+# now reports nothing instead of a half-report made from a file transfer.
+def test_one_ask_is_one_command_and_one_report_that_can_say_ready_with_no_file_transfer():
     executor = RigExecutor()
     lines = []
     read = helper_reader(executor, print_line=lines.append)
     assert read([NODE]) == 1
     assert len(executor.commands) == 1 and executor.commands[0] == HELPER_COMMAND_SCRIPT
+    assert executor.reads == [], "no file is fetched through the agent"
     reports = [payload for path, payload in executor.posted if path == HELPER_READY_PATH]
     assert len(reports) == 1 and reports[0]["device_id"] == NODE
     helper = reports[0]["helper"]
-    # What only the command can say, and what only the file can say, in one report.
+    # The helper's own facts and what its files say, in one report from one command.
     assert helper["pipe_open"] is True and helper["task_present"] is True
     assert helper["helper_sha256"] == SHA and helper["helper_version"] == "0.3.0-rc5"
     assert helper["parser_sha256"] == "b" * 64
-    assert len(lines) == 1 and lines[0].startswith("oracle-mesh-executor evidence_read kind=helper pcs=1 commands=1 downloads=")
+    assert helper["updater_source_sha256"] == UPDATER and helper["updater_task_present"] is True
+    assert lines == ["oracle-mesh-executor evidence_read kind=helper pcs=1 commands=1 downloads=0 reports=1"]
     assert NODE not in lines[0] and "C:" not in lines[0]
 
 
-def test_a_busy_line_still_reports_the_file_half_and_leaves_the_flags_unknown():
+def test_a_busy_line_reads_nothing_and_reports_nothing():
     executor = RigExecutor()
+    lines = []
     with patch("kagent.local_agent_mesh_concurrency.console_line_busy", return_value=True):
-        read = helper_reader(executor, print_line=lambda line: None)
-        assert read([NODE]) == 1
-    assert executor.commands == []
-    helper = [payload for path, payload in executor.posted if path == HELPER_READY_PATH][0]["helper"]
-    assert helper["pipe_open"] is None and helper["helper_sha256"] == SHA
+        read = helper_reader(executor, print_line=lines.append)
+        assert read([NODE]) == 0
+    assert executor.commands == [] and executor.reads == []
+    assert [path for path, _ in executor.posted if path == HELPER_READY_PATH] == []
+    assert lines == ["oracle-mesh-executor evidence_read kind=helper pcs=1 commands=0 downloads=0 reports=0"]
 
 
 def test_an_ask_read_is_not_counted_as_a_probe():
@@ -193,7 +211,7 @@ def test_an_ask_read_is_not_counted_as_a_probe():
     STATS.take_line()  # start a window of our own
     executor = RigExecutor()
     helper_reader(executor, print_line=lambda line: None)([NODE])
-    assert executor.reads, "the status file was read"
+    assert len(executor.commands) == 1 and executor.reads == [], "the PC was read, with one command"
     # The ten-minute line is the probe's: an asked-for read leaves it at zero.
     assert STATS.take_line() == "oracle-mesh-executor pc_probe mode=off sent=0 downloads=0 drive_on_demand=0"
 

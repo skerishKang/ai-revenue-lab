@@ -3064,13 +3064,13 @@ class OracleMeshExecutor:
 
     def start_helper_ready_reporting(self, source, env):
         """#7987: helper readiness rides the drive round; off unless the switch is set."""
+        from .local_agent_mesh_evidence import round_helper_commands
         from .local_agent_mesh_helper_ready import attach_helper_ready
 
         if self._queue_origin is None:
             return None
-        return attach_helper_ready(source, env, post=self._post,
-                                   read_port=self._read_port,
-                                   sysinfo_port=getattr(self._command_port, "_sysinfo_port", None))
+        return attach_helper_ready(source, env, post=self._post, read_port=self._read_port, sysinfo_port=getattr(
+            self._command_port, "_sysinfo_port", None), command_rows=round_helper_commands(self))
 
     # ---- watchdog ------------------------------------------------------
     def channel_stalled(self, now: float | None = None) -> bool:
