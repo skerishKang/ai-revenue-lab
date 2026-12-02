@@ -315,7 +315,8 @@ def test_provider_apply_refuses_an_unknown_field(client):
     assert not read_overlay()
 
 
-def test_provider_apply_refuses_a_full_slot(client):
+def test_provider_apply_accepts_a_slot_shared_by_many_providers(client):
+    # #9346: a credential slot has no provider count of ours (was refused past 8).
     from app.pilot.model_registry_file import write_overlay
 
     filler = {
@@ -326,13 +327,15 @@ def test_provider_apply_refuses_a_full_slot(client):
             "credential_binding_name": SLOT_14,
             "enabled": False,
         }
-        for index in range(8)
+        for index in range(50)
     }
     write_overlay({"providers": filler})
     payload = {"provider": {**PROVIDER, "credential_binding_name": SLOT_14}}
     response = post(client, PROVIDER_APPLY, payload)
-    assert response.status_code == 409
-    assert response.json()["error"]["code"] == "credential_slot_full"
+    assert response.status_code == 200, response.text
+    assert read_overlay()["providers"]["example"]["credential_binding_name"] == SLOT_14
+    assert len([p for p in read_overlay()["providers"].values()
+                if p.get("credential_binding_name") == SLOT_14]) == 51
 
 
 def test_provider_apply_maps_a_registry_rejection(client, monkeypatch):

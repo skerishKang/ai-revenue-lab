@@ -55,7 +55,6 @@ CREDENTIAL_WRITE_PATH = "/v1/admin/model-ops/credential-write"
 AUDIT_PATH = "/v1/admin/model-ops/audit"
 
 MAX_BODY_BYTES = 32 * 1024
-MAX_PROVIDERS_PER_SLOT = 8
 PROBE_RECEIPT_TTL_SECONDS = 600
 
 _SLOT_BINDING = re.compile(r"\APADIEM_B14_CREDENTIAL_(0[1-9]|[1-9]\d*)\Z")  # tier-limit-keep: 1 strict slot token format
@@ -589,12 +588,6 @@ async def model_ops_model_apply(request: Request):
             return _error("b14_model_registry_unavailable", "모델 등록 정보를 읽지 못했습니다.", status=503)
         if model_row["id"] in (registry.get("retired_models") or []):
             return _error("model_is_retired", "퇴역한 모델 ID는 다시 등록할 수 없습니다.", status=409)
-        if provider_row is not None:
-            slots = _providers_by_slot({**registry["providers"],
-                                        model_row["provider_id"]: provider_row})
-            number = _slot_number(provider_row.get("credential_binding_name"))
-            if number is not None and slots.get(number, 0) > MAX_PROVIDERS_PER_SLOT:
-                return _error("credential_slot_full", "이 키 슬롯은 이미 가득 찼습니다.", status=409)
         write_row = model_row
         existing = next(
             (row for row in registry["models"] if row.get("id") == model_row["id"]), None
@@ -696,12 +689,6 @@ async def model_ops_provider_apply(request: Request):
         except Exception:
             return _error("b14_model_registry_unavailable", "모델 등록 정보를 읽지 못했습니다.", status=503)
         number = _slot_number(row.get("credential_binding_name"))
-        if number is not None:
-            others = {
-                pid: entry for pid, entry in registry["providers"].items() if pid != provider_id
-            }
-            if _providers_by_slot(others).get(number, 0) >= MAX_PROVIDERS_PER_SLOT:
-                return _error("credential_slot_full", "이 키 슬롯은 이미 가득 찼습니다.", status=409)
         try:
             effective = registry_file.write_overlay({"providers": {provider_id: row}})
             _install(effective)
