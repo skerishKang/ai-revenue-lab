@@ -35,6 +35,12 @@ def command_identity(command):
             return match.group(0)
         return "FromBase64String('" + hashlib.sha256(script.encode("utf-8")).hexdigest() + "')"
     return hashlib.sha256(_GZIP_PAYLOAD.sub(_script_hash, command).encode("utf-8")).hexdigest()
+#: How an attempt that ended in a failure the PC itself reported (or that was never sent) can be tried again: the
+#: fixed receipt's own failure words, and a dispatch the server refused before it left. An attempt whose result is not
+#: known (no receipt, an unreadable one, a dispatch that did not finish) is not in this set and is never sent again.
+RETRYABLE_FAILURES = frozenset({
+    "registration_failed", "updater_running", "digest_unverified", "watcher_unregistered", "dispatch_refused",
+})
 _DETAIL_PREFIX = "PADIEM_HELPER_REFRESH_DETAIL:"
 # 원인 토큰 + 스크립트 줄번호 + 명령이름. 전체가 [a-z0-9_]{1,80} 안에 들어와야
 # 한다(메시지 원문·경로는 절대 포함하지 않는다).

@@ -654,7 +654,7 @@
         }
         if (!surfaceOpen() || document.visibilityState === "hidden") return;
         handle.rounds += 1;
-        await load(true);
+        await load(true, true);
         const fresh = lastLinks.find((link) =>
           !baseline.has(link.link_id) && link.state !== "revoked"
           && link.state !== "replaced");
@@ -681,13 +681,13 @@
       view.wait.hidden = false;
     }
 
-    async function load(silent) {
+    async function load(silent, watching) {
       if (window.PadiemAuthGate?.authenticated() === false) {
         lastLinks = []; lastCodes = [];
         view.list.replaceChildren(); say(false, t.login); return;
       }
       if (!silent) say(true, t.loading);
-      const result = await request(PAIRINGS, { method: "GET" });
+      const result = await request(PAIRINGS, { method: "GET", headers: watching === true ? { Accept: "application/json" } : { Accept: "application/json", "X-Padiem-Look": "1" } }); // a person's look may read the PC; the install poll only watches
       if (!result.ok) {
         view.list.replaceChildren();
         say(false, messageFor(result, t), result.code || undefined);

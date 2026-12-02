@@ -252,7 +252,7 @@
     }
     try {
       var response = await fetch(PAIRINGS, {
-        credentials: "same-origin", headers: { Accept: "application/json" }
+        credentials: "same-origin", headers: { Accept: "application/json", "X-Padiem-Look": "1" }
       });
       if (!response.ok) return;
       var payload = await response.json();
