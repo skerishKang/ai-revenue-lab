@@ -81,4 +81,5 @@ def list_pc_page(
         )
     return share_command_prefix([root]) + _pc_files_command(
         op="list", root=root, relative=relative, depth=depth, offset=payload.get("offset", 0),
+        limits=limits,
     )

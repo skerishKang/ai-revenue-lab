@@ -20,6 +20,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from padiem_ai_core.pc_tool_limits import MEMBER_LIMITS
+
 from app import oracle_mesh_read_return_routes as routes
 from _support.mesh_dispatch import _dispatch_kwargs, fixture
 
@@ -33,7 +35,7 @@ READ_COMMANDS = {
     "list": routes._pc_files_command(op="list", root=ROOT, relative="."),
     "search": routes.pc_search_command(
         roots=[{"label": "문서", "path": ROOT}],
-        query="견적", mode="name", limit=routes.PC_SEARCH_MAX_LIMIT,
+        query="견적", mode="name", limit=MEMBER_LIMITS.legacy_search_max_results,
     ),
     "read_chunk": routes.pc_read_chunk_command(
         root=ROOT, relative="견적.txt", offset=0, length=1024,

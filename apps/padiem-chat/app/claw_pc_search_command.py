@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import unicodedata
 from typing import Any, Iterable, Mapping
-from padiem_ai_core.pc_tool_limits import MEMBER_LIMITS
+from padiem_ai_core.pc_tool_limits import MEMBER_LIMITS, PcToolLimits
 from padiem_ai_core.powershell_literal import ps_literal, ps_utf8_literal
 from .claw_pc_parser_exe import pc_parser_function_lines
 from .claw_pc_search_legacy import legacy_office_search_lines
@@ -30,16 +30,11 @@ from .claw_pc_search_office import fixed_office_search_lines
 from .claw_pc_search_safety import safe_search_gate_lines
 from .pc_share_timeout import registered_share_search_path
 
-PC_SEARCH_MAX_LIMIT = MEMBER_LIMITS.legacy_search_max_results
 PC_SEARCH_MAX_QUERY_CHARS = 200
 PC_SEARCH_MODES = ("name", "content")
-#: The most candidates one content search will look at across every root.
-PC_SEARCH_SCAN_MAX_FILES = MEMBER_LIMITS.legacy_search_scan_cap
 #: The most documents one content search opens with the parser child. Each one
 #: is a separate process, so this bounds both the answer and its latency.
 PC_SEARCH_MAX_OFFICE_FILES = MEMBER_LIMITS.legacy_search_max_office_files
-#: Wire compatibility only; the fixed EXE reads the complete grade-bounded source.
-PC_SEARCH_OFFICE_PREFIX_BYTES = MEMBER_LIMITS.legacy_search_office_prefix_bytes
 PC_SEARCH_OFFICE_EXTENSIONS = (".docx", ".xlsx", ".pdf", ".hwpx")
 PC_SEARCH_OFFICE_MEDIA = {
     ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -146,15 +141,20 @@ def _ps_array(values: Iterable[str]) -> str:
     return ",".join(_ps_literal(value) for value in values)
 
 
+#: The one-shot walk is the *bounded* lane (#9098): its rows, its scan budget
+#: and its office prefix come from the caller's grade row, and a grade whose row
+#: has no page bound (a verified administrator) is served by the cursor walk
+#: instead. Nothing here holds a member number of its own.
 def pc_search_command(
     *, roots: Iterable[Any], query: str, mode: str,
-    limit: int = PC_SEARCH_MAX_LIMIT,
+    limit: int | None = None,
     dispatch_id: str | None = None,
     time_limit_seconds: int | None = PC_SEARCH_TIME_LIMIT_SECONDS,
     office_file_limit: int | None = PC_SEARCH_MAX_OFFICE_FILES,
     registered_share_roots: Iterable[str] | None = None,
     parser_ready: bool = False,
     content_file_bytes: int | None = MEMBER_LIMITS.search_max_content_file_bytes,
+    limits: PcToolLimits = MEMBER_LIMITS,
 ) -> str:
     """Build the search script for the approved roots.
 
@@ -170,7 +170,14 @@ def pc_search_command(
     """
     if mode not in PC_SEARCH_MODES:
         raise ValueError("unsupported search mode")
-    if type(limit) is not int or not 0 < limit <= PC_SEARCH_MAX_LIMIT:
+    ceiling = limits.legacy_search_max_results
+    scan_cap = limits.legacy_search_scan_cap
+    office_prefix_bytes = limits.legacy_search_office_prefix_bytes
+    if limit is None:
+        limit = ceiling
+    if ceiling is None or scan_cap is None or office_prefix_bytes is None:
+        raise ValueError("the one-shot search needs a page bound; use the paged walk")
+    if type(limit) is not int or not 0 < limit <= ceiling:
         raise ValueError("search limit out of range")
     if time_limit_seconds is not None and (
         type(time_limit_seconds) is not int or time_limit_seconds < 1
@@ -222,9 +229,9 @@ def pc_search_command(
         "$query=" + ps_utf8_literal(text),
         "$mode=" + _ps_literal(mode),
         "$limit=" + str(limit),
-        "$scan=" + str(PC_SEARCH_SCAN_MAX_FILES),
+        "$scan=" + str(scan_cap),
         "$maxOffice=" + ("$null" if office_file_limit is None else str(office_file_limit)),
-        "$prefix=[int64]" + str(PC_SEARCH_OFFICE_PREFIX_BYTES),
+        "$prefix=[int64]" + str(office_prefix_bytes),
         "$roots=@(" + root_literals + ")",
         "$multi=($roots.Count -gt 1)",
         "$office=@(" + _ps_array(PC_SEARCH_OFFICE_EXTENSIONS) + ")",
@@ -390,8 +397,8 @@ def pc_search_command(
         "      }",
         "    }",
         "  }",
-        *(legacy_office_search_lines(PC_SEARCH_OFFICE_PREFIX_BYTES)
-          if not parser_ready else fixed_office_search_lines()),
+        *(legacy_office_search_lines(office_prefix_bytes)
+          if not parser_ready else fixed_office_search_lines(content_file_bytes)),
         "}",
         "[ordered]@{ok=$true;mode=$mode;query=$query;engine=$($flags.engine);"
         "office=$($flags.office);count=$($rows.Count);truncated=$($flags.truncated);"
@@ -409,15 +416,12 @@ def pc_search_command(
 __all__ = [
     "PC_SEARCH_CONTENT_STATES",
     "PC_SEARCH_ENGINES",
-    "PC_SEARCH_MAX_LIMIT",
     "PC_SEARCH_MAX_OFFICE_FILES",
     "PC_SEARCH_MAX_QUERY_CHARS",
     "PC_SEARCH_MODES",
     "PC_SEARCH_OFFICE_EXTENSIONS",
     "PC_SEARCH_OFFICE_MEDIA",
-    "PC_SEARCH_OFFICE_PREFIX_BYTES",
     "PC_SEARCH_OFFICE_READERS",
-    "PC_SEARCH_SCAN_MAX_FILES",
     "PC_SEARCH_TEXT_EXTENSIONS",
     "PC_SEARCH_TIME_LIMIT_SECONDS",
     "PC_SEARCH_PROGRESS_INTERVAL_SECONDS",
