@@ -31,8 +31,8 @@ A slow statement is one of three kinds:
 * writer: another statement on the writer connection (no phases).
 * read: a pooled read connection (query_ms / reader_setup_ms).
 
-Hours and --window clock ranges are local time at --utc-offset (default
-+09:00). Operation labels are counted only when they look like <verb>_<table>
+Times in the report are milliseconds. Hours and --window clock ranges are
+local time at --utc-offset (default +09:00). Operation labels are counted only when they look like <verb>_<table>
 or batch; anything else is summed under "other". The report holds labels,
 times and counts - never request ids or journal text.
 """
@@ -70,8 +70,7 @@ def _stamp(line: str) -> datetime | None:
     if match is None:
         return None
     text = match.group(1).replace("Z", "+00:00")
-    if re.search(r"[+-]\d{4}$", text):
-        text = text[:-2] + ":" + text[-2:]
+    text = re.sub(r"([+-]\d{2})(\d{2})$", r"\1:\2", text)
     try:
         value = datetime.fromisoformat(text)
     except ValueError:
@@ -163,7 +162,8 @@ def _percentile(values: list[int], share: float) -> int:
     if not values:
         return 0
     ordered = sorted(values)
-    return ordered[min(len(ordered) - 1, int(round(share * (len(ordered) - 1))))]
+    # share is at most 1, so the index stays inside the list.
+    return ordered[int(round(share * (len(ordered) - 1)))]
 
 
 def summarize(lines: Iterable[str], *, utc_offset: timedelta = DEFAULT_UTC_OFFSET,
@@ -174,11 +174,11 @@ def summarize(lines: Iterable[str], *, utc_offset: timedelta = DEFAULT_UTC_OFFSE
     counts = defaultdict(lambda: defaultdict(int))
     durations = defaultdict(list)
     hours = defaultdict(lambda: {"writes": 0, "reads": 0, "checkpoints": 0,
-                                 "checkpoint_ms": 0, **dict.fromkeys(COMPONENTS, 0)})
+                                 "checkpoint_time": 0, **dict.fromkeys(COMPONENTS, 0)})
     operations = defaultdict(lambda: {"count": 0, "checkpoint": 0, "durations": []})
-    checkpoints = {"count": 0, "busy": 0, "total_ms": 0, "max_ms": 0}
-    background = {"count": 0, "busy": 0, "complete": 0, "primed": 0, "total_ms": 0,
-                  "max_ms": 0, "prime_ms": 0, "prime_max_ms": 0}
+    checkpoints = {"count": 0, "busy": 0, "total": 0, "largest": 0}
+    background = {"count": 0, "busy": 0, "complete": 0, "primed": 0, "total": 0,
+                  "largest": 0, "prime_total": 0, "prime_largest": 0}
     first = last = None
     idle_since_write = False
     for event in parse(lines):
@@ -197,27 +197,27 @@ def summarize(lines: Iterable[str], *, utc_offset: timedelta = DEFAULT_UTC_OFFSE
             background["busy"] += int(event["busy"])
             background["complete"] += int(event["complete"])
             background["primed"] += int(event["primed"])
-            background["total_ms"] += event["duration"]
-            background["max_ms"] = max(background["max_ms"], event["duration"])
-            background["prime_ms"] += event["prime"]
-            background["prime_max_ms"] = max(background["prime_max_ms"], event["prime"])
+            background["total"] += event["duration"]
+            background["largest"] = max(background["largest"], event["duration"])
+            background["prime_total"] += event["prime"]
+            background["prime_largest"] = max(background["prime_largest"], event["prime"])
             hours[hour]["checkpoints"] += 1
-            hours[hour]["checkpoint_ms"] += event["duration"] + event["prime"]
+            hours[hour]["checkpoint_time"] += event["duration"] + event["prime"]
             continue
         if event["kind"] == "checkpoint":
             idle_since_write = True
             checkpoints["count"] += 1
             checkpoints["busy"] += int(event["busy"])
-            checkpoints["total_ms"] += event["duration"]
-            checkpoints["max_ms"] = max(checkpoints["max_ms"], event["duration"])
+            checkpoints["total"] += event["duration"]
+            checkpoints["largest"] = max(checkpoints["largest"], event["duration"])
             hours[hour]["checkpoints"] += 1
-            hours[hour]["checkpoint_ms"] += event["duration"]
+            hours[hour]["checkpoint_time"] += event["duration"]
             continue
         if event["type"] == "read":
             hours[hour]["reads"] += 1
             for scope in scopes:
                 counts[scope]["read"] += 1
-                counts[scope]["read_ms"] += event["duration"] + event["wait"]
+                counts[scope]["read_time"] += event["duration"] + event["wait"]
             continue
         after_idle = event["type"] == "write" and idle_since_write and not event["checkpoint"]
         if event["type"] == "write":
@@ -244,15 +244,15 @@ def summarize(lines: Iterable[str], *, utc_offset: timedelta = DEFAULT_UTC_OFFSE
         spent = sum(totals[scope].values())
         return {
             "writes": counts[scope]["write"],
-            "write_ms": spent,
-            "p50_ms": _percentile(durations[scope], 0.5),
-            "p95_ms": _percentile(durations[scope], 0.95),
-            "max_ms": max(durations[scope], default=0),
+            "write_time": spent,
+            "p50": _percentile(durations[scope], 0.5),
+            "p95": _percentile(durations[scope], 0.95),
+            "largest": max(durations[scope], default=0),
             "checkpoint_commits": counts[scope]["checkpoint_commits"],
             "after_idle_commits": counts[scope]["after_idle_commits"],
             "reads": counts[scope]["read"],
-            "read_ms": counts[scope]["read_ms"],
-            "components_ms": dict(totals[scope]),
+            "read_time": counts[scope]["read_time"],
+            "components": dict(totals[scope]),
             "components_share": {name: (round(100 * value / spent, 1) if spent else 0.0)
                                  for name, value in totals[scope].items()},
         }
@@ -265,10 +265,10 @@ def summarize(lines: Iterable[str], *, utc_offset: timedelta = DEFAULT_UTC_OFFSE
         "windows": {_window_name(window): scope_report(_window_name(window)) for window in windows},
         "hours": {key: dict(value) for key, value in sorted(hours.items())},
         "operations": {
-            name: {"count": row["count"], "total_ms": sum(row["durations"]),
-                   "p50_ms": _percentile(row["durations"], 0.5),
-                   "p95_ms": _percentile(row["durations"], 0.95),
-                   "max_ms": max(row["durations"], default=0),
+            name: {"count": row["count"], "total": sum(row["durations"]),
+                   "p50": _percentile(row["durations"], 0.5),
+                   "p95": _percentile(row["durations"], 0.95),
+                   "largest": max(row["durations"], default=0),
                    "checkpoint_commits": row["checkpoint"]}
             for name, row in sorted(operations.items(), key=lambda item: -sum(item[1]["durations"]))
         },
@@ -281,15 +281,15 @@ def render(report: dict) -> str:
     out = [f"# SQLite slow statements {report['from']} .. {report['to']}", ""]
 
     def cause_table(title: str, scope: dict) -> None:
-        out.append(f"## {title}: {scope['writes']} slow writes, {scope['write_ms']} ms "
-                   f"(p50 {scope['p50_ms']}, p95 {scope['p95_ms']}, max {scope['max_ms']}); "
+        out.append(f"## {title}: {scope['writes']} slow writes, {scope['write_time']} ms "
+                   f"(p50 {scope['p50']}, p95 {scope['p95']}, max {scope['largest']}); "
                    f"checkpoint=1 commits {scope['checkpoint_commits']}, "
                    f"first commits after a checkpoint {scope['after_idle_commits']}; "
-                   f"slow reads {scope['reads']} ({scope['read_ms']} ms)")
+                   f"slow reads {scope['reads']} ({scope['read_time']} ms)")
         out.append("| cause | ms | share % |")
         out.append("|---|---:|---:|")
         for name in COMPONENTS:
-            out.append(f"| {name} | {scope['components_ms'][name]} | {scope['components_share'][name]} |")
+            out.append(f"| {name} | {scope['components'][name]} | {scope['components_share'][name]} |")
         out.append("")
 
     cause_table("all", report["all"])
@@ -300,23 +300,23 @@ def render(report: dict) -> str:
     out.append("|---|---:|" + "---:|" * len(COMPONENTS) + "---:|---:|---:|")
     for hour, row in report["hours"].items():
         out.append(f"| {hour} | {row['writes']} | " + " | ".join(str(row[name]) for name in COMPONENTS)
-                   + f" | {row['reads']} | {row['checkpoints']} | {row['checkpoint_ms']} |")
+                   + f" | {row['reads']} | {row['checkpoints']} | {row['checkpoint_time']} |")
     out.append("")
     out.append("## by operation")
     out.append("| operation | count | total ms | p50 | p95 | max | checkpoint=1 |")
     out.append("|---|---:|---:|---:|---:|---:|---:|")
     for name, row in report["operations"].items():
-        out.append(f"| {name} | {row['count']} | {row['total_ms']} | {row['p50_ms']} | "
-                   f"{row['p95_ms']} | {row['max_ms']} | {row['checkpoint_commits']} |")
+        out.append(f"| {name} | {row['count']} | {row['total']} | {row['p50']} | "
+                   f"{row['p95']} | {row['largest']} | {row['checkpoint_commits']} |")
     idle = report["idle_checkpoints"]
     out.append("")
     out.append(f"idle checkpoints: {idle['count']} (busy {idle['busy']}), "
-               f"{idle['total_ms']} ms total, max {idle['max_ms']} ms")
+               f"{idle['total']} ms total, max {idle['largest']} ms")
     back = report["background_checkpoints"]
     out.append(f"background checkpoints: {back['count']} (busy {back['busy']}, complete "
-               f"{back['complete']}, next WAL started {back['primed']}), {back['total_ms']} ms "
-               f"total, max {back['max_ms']} ms; WAL starts {back['prime_ms']} ms total, "
-               f"max {back['prime_max_ms']} ms")
+               f"{back['complete']}, next WAL started {back['primed']}), {back['total']} ms "
+               f"total, max {back['largest']} ms; WAL starts {back['prime_total']} ms total, "
+               f"max {back['prime_largest']} ms")
     return "\n".join(out) + "\n"
 
 

@@ -43,8 +43,8 @@ LINES = [
 def test_each_cause_is_summed_apart_and_the_restart_after_a_checkpoint_is_named():
     report = _tool().summarize(LINES, windows=[(time(4, 0), time(5, 0))])
     every = report["all"]
-    assert every["writes"] == 6 and every["reads"] == 1 and every["read_ms"] == 80
-    parts = every["components_ms"]
+    assert every["writes"] == 6 and every["reads"] == 1 and every["read_time"] == 80
+    parts = every["components"]
     assert parts["commit_checkpoint"] == 899
     # 193 after the idle checkpoint, 15 after the commit that checkpointed, 70
     # after the background checkpoint that did not start the next WAL. The
@@ -55,10 +55,10 @@ def test_each_cause_is_summed_apart_and_the_restart_after_a_checkpoint_is_named(
     assert every["checkpoint_commits"] == 1
     assert round(sum(every["components_share"].values())) == 100
     window = report["windows"]["04:00-05:00"]
-    assert window["writes"] == 4 and window["components_ms"]["commit_checkpoint"] == 899
+    assert window["writes"] == 4 and window["components"]["commit_checkpoint"] == 899
     background = report["background_checkpoints"]
-    assert background == {"count": 2, "busy": 0, "complete": 2, "primed": 1, "total_ms": 790,
-                          "max_ms": 700, "prime_ms": 120, "prime_max_ms": 120}
+    assert background == {"count": 2, "busy": 0, "complete": 2, "primed": 1, "total": 790,
+                          "largest": 700, "prime_total": 120, "prime_largest": 120}
     assert report["idle_checkpoints"]["count"] == 1
     assert set(report["hours"]) == {"2026-12-02 19", "2026-12-03 04"}
 
