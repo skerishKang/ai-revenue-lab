@@ -143,7 +143,7 @@ def validate_pc_session_start_arguments(arguments, *, limits: PcToolLimits = MEM
     command, cwd = arguments.get("command", ""), arguments.get("cwd")
     valid = (
         arguments.get("interactive") is True
-        and isinstance(command, str) and len(command) <= 50000
+        and isinstance(command, str) and len(command) <= 50000  # tier-limit-keep: 3 받는 쪽 한계(한 명령 프레임; 더 긴 명령은 파일로 실행)
         and not any(c in command for c in ("\x00", "\r"))
         and (cwd is None or (isinstance(cwd, str) and 0 < len(cwd) <= PC_SHELL_MAX_CWD_CHARS
                              and not any(ord(c) < 32 for c in cwd)))

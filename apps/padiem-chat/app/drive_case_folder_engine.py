@@ -21,6 +21,7 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
+from padiem_ai_core.tier_limits import MEMBER_LIMITS
 from padiem_ai_engine_client import ENGINE_INTERNAL_ORIGIN
 
 from .service_binding_response import read_bounded_service_binding_body
@@ -58,6 +59,12 @@ MAX_FOLDER_QUERY_CHARS = 200
 MAX_CANDIDATE_FOLDERS = 25
 MAX_CANDIDATE_NAME_CHARS = 160
 MAX_PDF_QUERY_CHARS = 200
+
+
+def review_page_count_allowed(page_count: int, max_pages: int | None) -> bool:
+    """#9098: the page scope is the caller's grade row; None is the admin row."""
+
+    return page_count >= 1 and (max_pages is None or page_count <= max_pages)
 MAX_PDF_FILE_ID_CHARS = 200
 MAX_PDF_NAME_CHARS = 512
 MAX_PDF_CANDIDATES = 25
@@ -674,6 +681,7 @@ class CloudflareDriveCaseFolderEngineClient:
         project_id: str,
         file_id: object,
         extraction: object,
+        max_pages: int | None = MEMBER_LIMITS.case_folder_review_pages,
     ) -> dict[str, Any]:
         bounded_file_id = _bounded_text(file_id, MAX_PDF_FILE_ID_CHARS)
         if bounded_file_id is None or not isinstance(extraction, Mapping):
@@ -705,7 +713,8 @@ class CloudflareDriveCaseFolderEngineClient:
         if any(isinstance(value, bool) or not isinstance(value, int) or value < 0 for value in counts):
             raise self._malformed(PDF_REVIEW_OPERATION)
         page_count, indexed_count, blank_count = counts
-        if not 1 <= page_count <= 80 or indexed_count < 1 or indexed_count > page_count:
+        if (not review_page_count_allowed(page_count, max_pages)
+                or indexed_count < 1 or indexed_count > page_count):
             raise self._malformed(PDF_REVIEW_OPERATION)
         if blank_count != page_count - indexed_count:
             raise self._malformed(PDF_REVIEW_OPERATION)
@@ -741,7 +750,7 @@ class CloudflareDriveCaseFolderEngineClient:
                 or page_number <= previous_page
                 or isinstance(char_count, bool)
                 or not isinstance(char_count, int)
-                or not 1 <= char_count <= 16000
+                or not 1 <= char_count <= 16000  # tier-limit-keep: 3 한 쪽 텍스트 조각
             ):
                 raise self._malformed(PDF_REVIEW_OPERATION)
             previous_page = page_number
@@ -767,7 +776,7 @@ class CloudflareDriveCaseFolderEngineClient:
                 or item.get("provider") != "padiem_drive_index"
                 or isinstance(content_chars, bool)
                 or not isinstance(content_chars, int)
-                or not 1 <= content_chars <= 6000
+                or not 1 <= content_chars <= 6000  # tier-limit-keep: 3 항목 본문 조각
             ):
                 raise self._malformed(PDF_REVIEW_OPERATION)
             item_locator = checked_locator(item.get("document_locator"))

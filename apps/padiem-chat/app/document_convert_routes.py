@@ -43,6 +43,7 @@ from .document_convert_scan import (
     B14_SCAN_READ_PATH,
     SCAN_PAGE_TIMEOUT_SECONDS,
     run_scan_pages,
+    scan_daily_limit_for_grade,
     scan_page_ceiling,
 )
 from .document_convert_store import (
@@ -59,7 +60,7 @@ from .document_convert_store import (
     validate_job_id,
 )
 from .member_grade_access import verified_member_grade, verified_pc_tool_limits
-from padiem_ai_core.tier_limits import for_pc_limits, MEMBER_LIMITS
+from padiem_ai_core.tier_limits import for_pc_limits, MEMBER_LIMITS, TierLimits
 from .pdfmd_scan_ocr import B14PageReader, plan_scan_pages, scan_ocr_enabled
 from .platform_model_authority import is_model_admin
 from .usage_gate import UsageDecision
@@ -618,6 +619,7 @@ async def _run_conversion(
     job,
     page_limit: int | None = None,
     scan_model_id: str | None = None,
+    scan_limits: TierLimits = MEMBER_LIMITS,
 ) -> None:
     """Convert, store, record failure and roll the job up — the request-free
     half of convert_item_run. Every state change is the same ledger path the
@@ -666,6 +668,7 @@ async def _run_conversion(
                         plan=plan,
                         reader=reader,
                         base_markdown=result.markdown,
+                        daily_limit=scan_daily_limit_for_grade(scan_limits.scan_daily_pages),
                     )
                     return
             result = await asyncio.to_thread(
@@ -876,6 +879,10 @@ async def convert_item_run(request: Request):
         finally:
             if not started:
                 await _release_run_claim(ledger, uid, working, item)
+    try:
+        scan_limits = for_pc_limits(await verified_pc_tool_limits(request, uid))
+    except Exception:
+        scan_limits = MEMBER_LIMITS
     scan_model_id: str | None = None
     if scan_ocr_enabled() and grade is not None:
         try:
@@ -887,7 +894,8 @@ async def convert_item_run(request: Request):
     _RUNNING_ITEMS.add(item.id)
     task = asyncio.create_task(
         _run_conversion(
-            ledger, bucket, uid, working, job, page_limit, scan_model_id
+            ledger, bucket, uid, working, job, page_limit, scan_model_id,
+            scan_limits,
         )
     )
 

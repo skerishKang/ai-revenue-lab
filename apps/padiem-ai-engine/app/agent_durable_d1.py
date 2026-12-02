@@ -146,7 +146,7 @@ class D1AgentRunLedger:
 
     @staticmethod
     def _seconds(value: int) -> int:
-        if type(value) is not int or not 1 <= value <= 3600:
+        if type(value) is not int or not 1 <= value <= 3600:  # tier-limit-keep: 4 실행 임대(펜싱 창)
             raise AgentDurableLeaseError("invalid lease duration")
         return value
 

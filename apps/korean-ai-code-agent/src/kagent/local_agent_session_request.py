@@ -12,7 +12,7 @@ from padiem_ai_core.pc_tool_limits import SHELL_INPUT_MAX_CHARS_MEMBER
 
 _SESSION = re.compile(r"[0-9a-f]{32}\Z")
 _PREFIX = re.compile(r"[0-9a-f]{8}\Z")
-_INPUT_PART_CHARS = 3000
+_INPUT_PART_CHARS = 3000  # tier-limit-keep: 3 입력 조각(3,000자씩 나눠 보냄)
 _KEYS = {"enter", "ctrl_c", "ctrl_d", "ctrl_z", "tab", "esc", "up", "down"}
 _FIELDS = {
     "start": {"shell", "command", "terminal", "cols", "rows", "keep_minutes", "input_encoding", "wait_ms"},

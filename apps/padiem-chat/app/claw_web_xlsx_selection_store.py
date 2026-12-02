@@ -23,7 +23,7 @@ _TTL = timedelta(minutes=30)
 #: higher number would only let an owner queue work no panel can present.
 #: The count below filters on expires_at, so expired rows never consume the
 #: cap — the window can only fill with genuinely pending selections.
-_MAX_PENDING = 20
+_MAX_PENDING = 20  # tier-limit-keep: 4 대기 선택 보호 상한(패널이 보여줄 수 있는 수)
 
 
 class WebXlsxSelectionError(WorkspaceStorageError):
