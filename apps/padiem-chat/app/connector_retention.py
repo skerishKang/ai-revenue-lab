@@ -344,14 +344,45 @@ def _original_prefix(conversation_id: str) -> str | None:
     return f"{_FULL_KEY_PREFIX}{valid}/" if valid else None
 
 
+async def _original_page(
+    bucket: Any, prefix: str, cursor: str | None = None,
+) -> tuple[list[str], str | None]:
+    """One page of keys under ``prefix`` and the cursor of the next page, if there is one."""
+    options: dict[str, Any] = {"prefix": prefix, "limit": _LIST_PAGE_KEYS}
+    if cursor:
+        options["cursor"] = cursor
+    listing = await _maybe(bucket.list(options))
+    keys = [getattr(item, "key", None) for item in getattr(listing, "objects", None) or []]
+    following = getattr(listing, "cursor", None) if getattr(listing, "truncated", False) else None
+    return ([key for key in keys if isinstance(key, str) and key.startswith(prefix)],
+            following if isinstance(following, str) and following else None)
+
+
 async def _original_keys(bucket: Any, conversation_id: str) -> list[str]:
     """One page of the stored originals of one conversation."""
     prefix = _original_prefix(conversation_id)
     if bucket is None or prefix is None:
         return []
-    listing = await _maybe(bucket.list({"prefix": prefix, "limit": _LIST_PAGE_KEYS}))
-    keys = [getattr(item, "key", None) for item in getattr(listing, "objects", None) or []]
-    return [key for key in keys if isinstance(key, str) and key.startswith(prefix)]
+    return (await _original_page(bucket, prefix))[0]
+
+
+async def _count_originals(bucket: Any, conversation_id: str) -> int:
+    """How many stored originals ``_drop_originals`` would delete, for a dry run.
+
+    The delete lists the first page again after each page it removes, for at
+    most ``_LIST_ROUNDS`` pages. Nothing is removed here, so the count walks the
+    same pages forward by cursor instead, with the same bound.
+    """
+    prefix = _original_prefix(conversation_id)
+    if bucket is None or prefix is None:
+        return 0
+    counted, cursor = 0, None
+    for _ in range(_LIST_ROUNDS):
+        keys, cursor = await _original_page(bucket, prefix, cursor)
+        counted += len(keys)
+        if cursor is None:
+            break
+    return counted
 
 
 async def _drop_originals(bucket: Any, conversation_id: str) -> int:
@@ -522,7 +553,7 @@ async def _shed_conversations(
                         found = await _first(
                             binding, f"SELECT COUNT(*) AS n FROM {table} WHERE {scope}", *values)
                         counts[key] += int((found or {}).get("n") or 0)
-                    counts["originals"] += len(await _original_keys(bucket, conversation_id))
+                    counts["originals"] += await _count_originals(bucket, conversation_id)
                     continue
                 if not await _queue_conversation(
                         binding, writes, conversation_id=conversation_id, user_id=user_id,
@@ -568,8 +599,8 @@ async def _shed_originals(
             if not await _made_by_connector(binding, conversation_id, user_id):
                 foreign.add(conversation_id)
                 continue
-            counts["originals"] += (
-                len(keys) if dry_run else await _drop_originals(bucket, conversation_id))
+            counts["originals"] += await (
+                _count_originals if dry_run else _drop_originals)(bucket, conversation_id)
         if len(page) < _PAGE_ROWS:
             return
 
