@@ -842,6 +842,8 @@ async def pc_file_exchange_browse(request: Request) -> JSONResponse:
         tool_call_ref=_call_ref(run[0], "browse", root, relative, term or ""),
         files_target=target,
         share_roots=_share_roots_of([root]),
+        # #52: a listing only reads, so a silent console may be asked once more.
+        read_only=True,
     )
     return await _staged(answer, run=run,
                          extra={"path": path, "cursor": str(offset), "filter": term})
@@ -906,6 +908,8 @@ async def pc_file_exchange_find(request: Request) -> JSONResponse:
         tool_call_ref=_call_ref(run[0], "find", name, folder or "."),
         files_target=target,
         share_roots=_share_roots_of(sweep_roots),
+        # #52: a find only reads, so a silent console may be asked once more.
+        read_only=True,
     )
     return await _staged(answer, run=run, extra={
         "name": name, "folder": folder, "remaining": waiting,
