@@ -182,7 +182,7 @@ async def _browser_call(request: Request, *, product: str):
             not isinstance(payload["dispatch_id"], str) or not 0 < len(payload["dispatch_id"]) <= 128):
         return mesh._error(400, "pc_browser_body_invalid")
     if mode == "read_output" and (type(payload["offset"]) is not int or payload["offset"] < 0
-                                  or type(payload["length"]) is not int or not 0 <= payload["length"] <= 65536):
+                                  or type(payload["length"]) is not int or not 0 <= payload["length"] <= 65536):  # tier-limit-keep: 3 받는 쪽 한계(이어 읽기)
         return mesh._error(422, "pc_output_range_invalid")
     uid, session, error = await mesh._engine_pc_files_owner(request, product=product,
                                                          subject_id=payload["subject_id"])

@@ -774,7 +774,7 @@ async def _engine_pc_files_call_verify(
         return _error(422, "oracle_mesh_device_invalid"), {}
     if requested_mode in ("job_output", "read_output") and (
         type(payload.get("offset")) is not int or payload["offset"] < 0
-        or type(payload.get("length")) is not int or not 0 <= payload["length"] <= 65536
+        or type(payload.get("length")) is not int or not 0 <= payload["length"] <= 65536  # tier-limit-keep: 3 받는 쪽 한계(이어 읽기)
     ):
         return _error(422, "pc_output_range_invalid"), {}
     selected = payload.get("device_id")

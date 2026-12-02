@@ -179,7 +179,7 @@ def detached_output_page_script(dispatch_id: str, offset: int, length: int = 327
     job = checked_dispatch_id(dispatch_id)
     if type(offset) is not int or offset < 0:
         raise ValueError("detached byte offset must be nonnegative")
-    if type(length) is not int or not 1 <= length <= 65536:
+    if type(length) is not int or not 1 <= length <= 65536:  # tier-limit-keep: 3 받는 쪽 한계(이어 읽기)
         raise ValueError("detached page must fit one transport exchange")
     script = r"""
 $pos=@@OFFSET@@
