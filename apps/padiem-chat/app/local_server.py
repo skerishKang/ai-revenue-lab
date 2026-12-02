@@ -152,6 +152,28 @@ def door_listeners(host: str, main_port: int, env=None) -> list[socket.socket] |
     return listeners
 
 
+def _supervisor(config, listeners):
+    """uvicorn's process supervisor, except that it stops listening when it stops its workers.
+
+    A listener stays open for as long as any process holds it. A worker that is told to stop
+    closes its own copy and finishes the requests it already has, but the supervisor's copy kept
+    the port open: a connection made during the stop was taken by the system and never answered.
+    The Engine calls back into Chat while Chat waits for the Engine, so one such connection held
+    a request open, and with it the whole stop, until the service manager killed the process
+    (#261202). With the port closed that caller is refused at once and answers at once.
+    """
+    from uvicorn.supervisors import Multiprocess
+
+    class Supervisor(Multiprocess):
+        def terminate_all(self) -> None:
+            if self.should_exit.is_set():
+                for listener in self.sockets:
+                    listener.close()
+            super().terminate_all()
+
+    return Supervisor(config, sockets=list(listeners))
+
+
 def serve_listeners(listeners, host: str, port: int, workers: int, *, app=None,
                     factory: bool = True, log_config=None, on_server=None) -> int:
     """Serve one app on every given listener, with one worker process or several.
@@ -171,9 +193,7 @@ def serve_listeners(listeners, host: str, port: int, workers: int, *, app=None,
                             workers=workers, server_header=False, log_config=log_config)
     try:
         if workers > 1:
-            from uvicorn.supervisors import Multiprocess
-
-            Multiprocess(config, sockets=list(listeners)).run()
+            _supervisor(config, listeners).run()
             return 0
         server = uvicorn.Server(config)
         if on_server is not None:

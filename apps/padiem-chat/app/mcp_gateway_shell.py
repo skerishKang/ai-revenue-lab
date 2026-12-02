@@ -34,6 +34,7 @@ from .pc_jobs_cursor import (
 )
 from .pc_dispatch_wait import SKIPPED_TURN_ENDED, SKIPPED_TURN_ENDED_ANSWER, turn_ended
 from .pc_queue_line import attach_line_fields, pc_line_fields, wait_answer
+from .stop_notice import server_stopping
 
 PC_SHELL_TOOL_NAME = "pc_shell"
 PC_SHELL_START_TOOL_NAME = "pc_shell_start"
@@ -1178,9 +1179,11 @@ async def execute_pc_shell_read(request, *, identity, subject_id, arguments):
     http_deadline = getattr(getattr(request, "state", None), "mcp_response_deadline", None)
     if isinstance(http_deadline, (int, float)) and not isinstance(http_deadline, bool):
         deadline = min(deadline, http_deadline - 1.0)  # tier-limit-keep: 3 reserve transport margin
-    while (remaining := deadline - _NOW()) > 0:
+    # #261202: a server that was told to stop answers now with what is known. The job keeps
+    # running on its PC and the caller's next read continues from the same offset.
+    while not server_stopping() and (remaining := deadline - _NOW()) > 0:
         await asyncio.sleep(min(PC_SHELL_READ_PROBE_SECONDS, remaining))
-        if (remaining := deadline - _NOW()) <= 0:
+        if server_stopping() or (remaining := deadline - _NOW()) <= 0:
             break
         try:
             async with asyncio.timeout(remaining):

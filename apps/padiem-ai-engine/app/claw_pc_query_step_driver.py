@@ -417,6 +417,11 @@ def _pc_progress_emitter(owner, dispatch_id, kind):
     return emit
 
 
+def _chat_did_not_answer(exc) -> bool:
+    """The call to Chat itself failed, as it does while Chat restarts; nothing was refused."""
+    return isinstance(exc, ToolHandlerError) and exc.code == "pc_files_unavailable"
+
+
 def _bounded_pc_file_response(handler, tool_id):
     resumable = {PC_READ_FILE_TOOL_ID, PC_LIST_FILES_TOOL_ID, *PC_SEARCH_TOOL_IDS}
     resume = tool_id if tool_id in resumable else "pc_shell_read"
@@ -424,7 +429,7 @@ def _bounded_pc_file_response(handler, tool_id):
     def handback(dispatch_id, arguments):
         return _pc_files_running(dispatch_id, arguments.get("path", ""), resume)
 
-    return bounded_mcp_response(handler, handback=handback)
+    return bounded_mcp_response(handler, handback=handback, unanswered=_chat_did_not_answer)
 
 # Exact, reviewed Chat API codes may cross the trusted Engine boundary as
 # bounded diagnostic stages; unknown codes and messages never leave that
