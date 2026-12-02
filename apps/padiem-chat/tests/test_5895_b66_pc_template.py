@@ -181,13 +181,20 @@ def test_the_filled_copy_is_a_new_file_beside_the_form(monkeypatch):
     assert status == 200 and body["ok"] is True, body
     command = captured[-1]
     # The write targets the new name inside the form's own folder, and the backup
-    # #5573 takes still comes first.
-    assert base.QUARTERLY + "/견적서_두암중앙교회_2026-10-28.xlsx" in command
-    assert 0 < command.index("Copy-Item") < command.index("[IO.File]::WriteAllBytes")
+    # #5573 takes still comes first. A Korean path crosses as UTF-8 Base64 (the PC
+    # reads the script through a legacy code page console), so the command is
+    # ASCII only and the carried values are compared instead.
     import base64
+    import re
+    carried = [base64.b64decode(value).decode("utf-8", "replace").replace("\\", "/")
+               for value in re.findall(r"FromBase64String\('([A-Za-z0-9+/=]+)'\)", command)]
+    assert command.isascii()
+    assert any(value.endswith(base.QUARTERLY + "/견적서_두암중앙교회_2026-10-28.xlsx") for value in carried)
+    assert 0 < command.index("Copy-Item") < command.index("[IO.File]::WriteAllBytes")
     assert base64.b64encode(b"filled workbook bytes").decode() in command
     # The original form's own name is never the write target.
     assert "'" + base.QUARTERLY + "/" + TEMPLATE_NAME + "'" not in command
+    assert not any(value.endswith(base.QUARTERLY + "/" + TEMPLATE_NAME) for value in carried)
 
 
 def test_a_mapping_the_workbook_cannot_take_is_refused_not_filled(monkeypatch):
