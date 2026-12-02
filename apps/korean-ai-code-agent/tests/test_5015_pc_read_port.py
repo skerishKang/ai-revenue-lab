@@ -317,7 +317,8 @@ def test_popen_monitor_returns_the_exact_bytes_under_the_bound(tmp_path):
     assert raw == LIVE_TRIAL_BYTES
     assert hashlib.sha256(raw).hexdigest() == LIVE_TRIAL_SHA
     assert created[0].kwargs.get("stdin") is subprocess.PIPE
-    assert created[0].kwargs.get("stdout") is subprocess.DEVNULL
+    # Ops issue 102: the official client reports on standard output, so it is drained, not discarded.
+    assert created[0].kwargs.get("stdout") is subprocess.PIPE
     assert not any(tmp_path.iterdir())
 
 
