@@ -371,10 +371,8 @@ class RunStore(StoreCore):
             ("claw-automation-conversation:" + rule_ref).encode("utf-8")
         ).hexdigest()
         conversation_id = validate_conversation_id("chat_" + digest[:32])
-        existing = await self.get_conversation(
-            user_id, conversation_id, product_scope=PRODUCT_SCOPE_CHAT
-        )
-        if existing is not None:
+        if await self.conversation_exists(
+                user_id, conversation_id, product_scope=PRODUCT_SCOPE_CHAT):
             return conversation_id
         now = _now_iso()
         await self._run(
@@ -917,10 +915,10 @@ async def _ensure_chat_pc_drive_conversation(
         ("chat-pc-drive-conversation:" + user_id + ":" + scope_key + ":" + day_ref).encode("utf-8")
     ).hexdigest()
     conversation_id = validate_conversation_id("chat_" + digest[:32])
-    existing = await store.get_conversation(
-        user_id, conversation_id, product_scope=PRODUCT_SCOPE_CHAT
-    )
-    if existing is not None:
+    # Every connector tool call passes here; the day's conversation holds every
+    # PC result so far, so only its existence is read.
+    if await store.conversation_exists(
+            user_id, conversation_id, product_scope=PRODUCT_SCOPE_CHAT):
         return conversation_id
     now = _now_iso()
     await store._run(
@@ -963,11 +961,16 @@ async def _record_pc_receipt_run(
                  cid, user_id, PRODUCT_SCOPE_CHAT),
             ),
             (
-                _APPEND_USER_MESSAGE_SQL +
-                " WHERE EXISTS (SELECT 1 FROM claw_run_history "
+                # The next sequence is a scalar subquery here, not the shared CTE: with
+                # these guards on the outer SELECT the CTE's MAX walks every message
+                # of the conversation, inside the write transaction.
+                "INSERT INTO messages (id, conversation_id, sequence_number, role, content, created_at) "
+                "SELECT ?, ?, (SELECT COALESCE(MAX(sequence_number), -1) + 1 FROM messages "
+                "WHERE conversation_id = ?), 'user', ?, ? "
+                "WHERE EXISTS (SELECT 1 FROM claw_run_history "
                 "WHERE run_id=? AND user_id=? AND conversation_id=? AND workspace_id=?) "
                 "AND NOT EXISTS (SELECT 1 FROM messages WHERE id=?)",
-                (cid, message_id, cid, content, now, run_id, user_id, cid, workspace, message_id),
+                (message_id, cid, cid, content, now, run_id, user_id, cid, workspace, message_id),
             ),
             (
                 "UPDATE conversations SET updated_at=? WHERE id=? AND user_id=? AND updated_at<? "

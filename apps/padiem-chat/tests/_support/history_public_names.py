@@ -16,7 +16,7 @@ PUBLIC_NAMES = {
     'finish_chat_stream_turn', 'finish_oracle_mesh_dispatch',
     'get_claw_run', 'get_claw_run_for_artifact_document',
     'get_claw_run_result', 'get_claw_run_result_message',
-    'get_conversation', 'get_conversation_model_context',
+    'conversation_exists', 'get_conversation', 'get_conversation_model_context',
     'get_local_task_correlation', 'get_oracle_mesh_dispatch_for_owner',
     'get_pc_output_dispatch_for_owner',
     'get_oracle_mesh_dispatch_pin', 'get_oracle_mesh_run_command',

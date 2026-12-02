@@ -202,6 +202,24 @@ class ConversationStore(StoreCore):
             "created_at": str(row.get("created_at", "")), "updated_at": str(row.get("updated_at", "")),
         } for row in rows]
 
+    async def conversation_exists(
+        self, user_id: str, conversation_id: str, *, product_scope: str,
+    ) -> bool:
+        """Whether this owner still has the conversation, without reading its messages.
+
+        The same owner, product and not-deleted test ``get_conversation`` starts
+        with. A caller that only needs to know the conversation is there must not
+        pay for every message in it: a connector conversation holds a day of PC
+        results.
+        """
+        scope = _require_product_scope(product_scope)
+        row = await self._first(
+            "SELECT id FROM conversations "
+            "WHERE id=? AND user_id=? AND product_scope=? AND deleted_at IS NULL",
+            conversation_id, user_id, scope,
+        )
+        return row is not None
+
     async def get_conversation(
         self, user_id: str, conversation_id: str, *, product_scope: str,
     ) -> dict[str, Any] | None:
