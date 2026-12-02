@@ -19,6 +19,7 @@ import json
 from typing import Any
 
 from .history_errors import HistoryError
+from .history_mesh_in_flight import owner_in_flight
 from .history_rows import _tagged
 
 
@@ -106,3 +107,7 @@ class JobMetaStore:
         except (TypeError, ValueError):
             data["job_operation"] = None
         return _tagged(data)
+
+    async def oracle_mesh_owner_in_flight(self, *, user_id: str) -> dict[str, Any]:
+        """One owner's unfinished dispatches, by the lane's own columns (SELECT only)."""
+        return await owner_in_flight(self._all, user_id)

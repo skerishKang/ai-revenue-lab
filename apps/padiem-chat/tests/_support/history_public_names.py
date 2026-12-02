@@ -28,6 +28,7 @@ PUBLIC_NAMES = {
     'list_projects', 'list_projects_page', 'list_claw_thread_runs', 'list_recent_claw_runs',
     'load_claw_approval_handoff', 'local_task_result_char_limit', 'lock_pass' 'word_credential',
     'mark_oracle_mesh_store_failed', 'oldest_pending_oracle_mesh_dispatch',
+    'oracle_mesh_owner_in_flight',
     'oracle_mesh_dispatch_cancellation', 'oracle_mesh_lane_status',
     'oracle_mesh_node_live_claims', 'pin_pc_run_scope',
     'promote_chat_stream_pc_run', 'read_oracle_mesh_original',

@@ -88,6 +88,7 @@ QUEUE_DISPATCH_METHODS = frozenset({
     "renew_oracle_mesh_claim",
     "oracle_mesh_device_line",
     "oracle_mesh_run_line",
+    "oracle_mesh_owner_in_flight",
 })
 
 QUEUE_PAIRING_METHODS = frozenset({

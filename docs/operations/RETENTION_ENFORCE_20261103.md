@@ -147,3 +147,51 @@ Chat migrations와 앱 실행 코드의 DDL을 확인했다. Claw 전용 `CREATE
 Claw 결과 이력과 알림 목록은 서로 다른 저장소 표면이다. purge가 `claw_task_alert`에서 만료된 dismissed 행만 지우며, run history, result artifact index, task 정의를 건드리지 않는다. `claw_task_alert`에는 해당 표의 부모를 cascade 삭제하는 외래 키가 없고 다른 migration에도 이를 참조하는 외래 키가 없다. 회귀 시험은 purge 뒤 실제 `D1ClawTaskAlertStore`의 task/alert 조회와 PENDING/RUNNING 행 보존을 확인한다.
 
 90일 만료 조회는 workspace 전체에서 `kind`, `status`, `created_at` 범위로 실행된다. 기존 inbox 인덱스는 workspace로 시작해 이 조회를 지원하지 않으므로 migration `098_claw_task_alert_retention_index.sql`에서 `(kind, status, created_at)` 인덱스를 추가했다. 매 실행은 표당 최대 한 배치만 지우고, 표가 없으면 0으로 보고하며, 결과 줄에는 표 이름과 건수만 남긴다.
+
+## 7. 커넥터(외부 AI)가 남기는 것: 서버가 정하는 기간 (2026-12-02, #9315)
+
+대표 결정(2026-12-02): 개발 기간에는 커넥터가 만든 대화, 그 안의 PC 도구 결과 원문,
+커넥터 호출 기록을 서버가 정한 기간만 보관하고 지운다. Chat 화면에서 사람이 나눈
+대화는 대상이 아니다.
+
+구현은 `apps/padiem-chat/app/connector_retention.py`이다. 2단계 명령
+(`python -m app.retention_purge --once`)이 자기 일을 끝낸 뒤 이어서 돌린다. 타이머와
+실행 스크립트는 그대로다.
+
+| 설정 값 (단위: 일) | 지우는 것 |
+|---|---|
+| `PADIEM_CHAT_CONNECTOR_CONVERSATION_RETENTION_DAYS` | 커넥터 대화: 메시지, 그 대화의 실행 행(`claw_run_history`), 대화 행, 저장된 원문 |
+| `PADIEM_CHAT_CONNECTOR_ORIGINAL_RETENTION_DAYS` | 커넥터 대화의 저장된 원문만. 행은 화면이 보여 주는 미리보기로 남는다 |
+| `PADIEM_CHAT_CONNECTOR_CALL_RECORD_RETENTION_DAYS` | 커넥터 호출 기록(`padiem_mcp_audit`). 2.1의 90일은 그대로이고, 이 값이 더 짧으면 먼저 적용된다 |
+
+지키는 조건:
+
+- 값이 없거나 1 이상의 정수가 아니면 그 종류는 지우지 않는다. 세 값이 모두 없으면
+  명령의 출력과 동작은 이전과 같다.
+- 커넥터 대화인지는 제목만으로 정하지 않는다. 제목이 커넥터 문구로 시작하고, 실행이
+  하나 이상 있고, 모든 실행이 커넥터가 만든 것이고, 모든 사용자 차례가 커넥터의 요청
+  표시일 때만 커넥터 대화다. 사람이 제목을 같은 문구로 바꾼 대화는 남는다.
+- 기간은 마지막 활동부터 센다: 대화 행의 `updated_at`, 가장 새 메시지, 실행 행의
+  마지막 변경이 모두 기간보다 오래되어야 한다. 시각을 읽을 수 없는 행은 남긴다.
+- 사용자가 지운 대화는 건드리지 않는다(30일 뒤 `app.conversation_purge`가 지운다).
+  사람이 고정했거나 프로젝트에 넣은 대화도 남긴다.
+- 끝나지 않은 실행이 있는 대화는 남긴다. PC 작업 행을 가진 저장소(큐를 쓰는 호스트에서는
+  큐)에 "이 계정의 끝나지 않은 작업"을 묻는다(`oracle_mesh_owner_in_flight`). 답을 받지
+  못하면 실행 행이 `pending`·`running`인 대화를 남기고, 작업 영수증이 달린 호출 기록도
+  모두 남긴다.
+- 한 트랜잭션은 400행까지 지우고, 지우는 문장마다 위 조건을 다시 확인한다. 한 번
+  실행은 120초까지 일하고 남은 것은 다음 실행이 이어서 지운다(`left`가 1).
+- 결과 줄은 `CHAT_CONNECTOR_RETENTION=ok detail={...}`이고 건수만 담는다.
+  `PADIEM_CHAT_RETENTION_PURGE_DISABLED`는 이 단계도 함께 멈춘다.
+
+6절 (a)의 `claw_run_history` 보관은 그대로다. 지워지는 실행 행은 위 조건으로 지워지는
+커넥터 대화에 딸린 행뿐이다.
+
+DB 파일을 줄이는 일(VACUUM)은 코드에 없다. 지운 자리는 뒤의 쓰기가 다시 쓴다. 파일
+크기를 줄이려면 운영 절차로 한 번 돌린다.
+
+| 시험 | 확인하는 것 |
+|---|---|
+| `apps/padiem-chat/tests/test_connector_retention_261202.py` | 기간이 지난 커넥터 대화·원문·호출 기록 삭제, 사람이 나눈 대화 보존, 진행 중인 대화와 끝나지 않은 실행 보존, 설정 값이 없으면 무삭제, 사용자 삭제 30일 규칙 불변 |
+| `apps/padiem-chat/tests/test_connector_retention_run_261202.py` | 짧은 트랜잭션, 읽은 뒤에 생긴 활동, 시간 한도, 동시에 두 번 실행, dry-run, 매일 도는 명령의 출력과 종료 코드 |
+| `apps/padiem-chat/tests/test_mesh_owner_in_flight_261202.py`, `apps/padiem-mesh-queue/tests/test_owner_in_flight_261202.py` | 끝나지 않은 작업 읽기: 상태별 판정, 계정 범위, 큐 경계 |
