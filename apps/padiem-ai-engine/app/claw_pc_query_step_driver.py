@@ -1089,7 +1089,9 @@ async def _pc_normalize_path(
             _pc_path_against_verified_roots(value, ctx)), current
 
 
-def _pc_list_entries_with_paths(list_path: str, entries, granted_drives: tuple[str, ...] = ()):
+def _pc_list_entries_with_paths(
+    list_path: str, entries, granted_drives: tuple[str, ...] = (), *, target_is_file: bool = False,
+):
     """Bind every listed row to the exact path string read_file accepts.
 
     The PC listing command returns Select-Object rows that carry only ``Name``,
@@ -1105,6 +1107,10 @@ def _pc_list_entries_with_paths(list_path: str, entries, granted_drives: tuple[s
             and state.get("mcp_verified_list_path") == list_path and list_path):
         granted_drives = (list_path[:2].upper(),)
     prefix = _pc_list_folder_prefix(list_path, granted_drives)
+    # pc_file_info lists one path, which may itself be a file. The PC then
+    # returns that file as the single row, so the row's own path is the listed
+    # path — appending the row name would name a file inside a file.
+    file_path = prefix.rstrip("/") if target_is_file and prefix is not None else None
     rows = []
     for entry in entries:
         if not isinstance(entry, Mapping):
@@ -1114,8 +1120,7 @@ def _pc_list_entries_with_paths(list_path: str, entries, granted_drives: tuple[s
         existing = row.get("relative_path")
         name = row.get("Name")
         if (
-            prefix is not None
-            and not (isinstance(existing, str) and existing)
+            not (isinstance(existing, str) and existing)
             and isinstance(name, str)
             and name not in ("", ".", "..")
             and "/" not in name
@@ -1123,7 +1128,10 @@ def _pc_list_entries_with_paths(list_path: str, entries, granted_drives: tuple[s
             and ":" not in name
             and not any(ord(ch) < 32 for ch in name)
         ):
-            row["relative_path"] = prefix + name
+            if file_path is not None:
+                row["relative_path"] = file_path
+            elif prefix is not None:
+                row["relative_path"] = prefix + name
         rows.append(row)
     return rows
 
@@ -1378,7 +1386,10 @@ async def _project_pc_file_result(
                 "pc_list_failed",
                 "PC folder listing failed: " + str(code or "unknown"),
             )
-        rows = _pc_list_entries_with_paths(path, entries, granted)
+        target_is_file = isinstance(parsed, dict) and parsed.get("target_is_file") is True
+        rows = _pc_list_entries_with_paths(
+            path, entries, granted, target_is_file=target_is_file,
+        )
         items = [item for item in (_pc_list_item(row) for row in rows) if item]
         if cursor_page and len(items) != len(entries):
             raise ToolHandlerError("pc_list_output_invalid", "PC listing contains an invalid item")
