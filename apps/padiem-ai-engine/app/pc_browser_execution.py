@@ -20,6 +20,7 @@ from kagent.pc_browser_tools import (
     is_secret_target, needs_confirmation, validate_arguments,
 )
 from kagent.pc_query_adapter import CLAW_APP_ID, PC_QUERY_OWNER, PC_QUERY_RUN_SCOPE
+from padiem_ai_core.pc_browser_failure import browser_failure_stage, failed_browser_step_code, failed_command_code
 from padiem_ai_core.pc_browser_result import PcBrowserResultError, browser_observation
 from padiem_ai_core.tool_runtime import ToolHandlerError
 from padiem_ai_core.web_runtime import normalize_public_url
@@ -222,9 +223,9 @@ def _browser_diagnostic_code(stage, code=None):
     }.get(stage)
 
 
-def _unavailable(op, dispatch_id=None, *, reason="check_unavailable", diagnostic_code=None):
-    verification = {"operation": op, "status": "unavailable",
-                    "reason": reason, "label": "확인하지 못함"}
+def _unavailable(op, dispatch_id=None, *, reason="check_unavailable", diagnostic_code=None, step=None):
+    verification = {"operation": op, "status": "unavailable", "reason": reason,
+                    "stage": browser_failure_stage(step, reason), "label": "확인하지 못함"}
     if diagnostic_code is not None:
         verification["diagnostic_code"] = diagnostic_code
     return {"ok": False, "execution_confirmed": False, "dispatch_id": dispatch_id,
@@ -294,6 +295,7 @@ def _make_pc_browser_handler(*, tool_id, service, request_factory, secret, poll_
                     raise ValueError("browser confirmation already consumed")
                 used.append(key)
                 payload["confirmation"] = confirmation
+            stage = "dispatch"
             dispatched = await call("dispatch", payload)
             row = dispatched.get("dispatch")
             if (not isinstance(row, dict) or row.get("run_id") != owner[1] or row.get("kind") != "command"
@@ -333,15 +335,23 @@ def _make_pc_browser_handler(*, tool_id, service, request_factory, secret, poll_
                 if status == "received":
                     emit("picked_up")
                     emit("executing")
-                if status == "failed":
-                    raise ValueError("browser execution failed")
-                if status == "done":
+                if status in {"done", "failed"}:
+                    # A refusing browser child exits non-zero; its answer still
+                    # names the reason, so a failed step is read, never replayed.
                     break
                 if status not in {"pending", "received", "store_failed"}:
                     raise ValueError("browser status unknown")
+            if status == "failed" and observed.get("termination") != "exited":
+                # The console never finished the step (skipped, cancelled, ...).
+                raise PcBrowserResultError(failed_command_code(observed.get("termination")), "browser step not run")
             stage = "result"
             result = await call("result", {"dispatch_id": dispatch_id})
             final = result.get("dispatch")
+            if status == "failed":
+                stage = "pc_result"
+                text = await _result_text(final, call=call) if isinstance(final, dict) else None
+                raise PcBrowserResultError(failed_browser_step_code(
+                    final, dispatch_id=dispatch_id, run_id=owner[1], text=text), "browser step failed")
             if (not isinstance(final, dict) or final.get("dispatch_id") != dispatch_id
                     or final.get("run_id") != owner[1] or final.get("kind") != "command"
                     or final.get("termination") not in {"exited", "no_exit_code", "output_too_large"}
@@ -362,7 +372,7 @@ def _make_pc_browser_handler(*, tool_id, service, request_factory, secret, poll_
             emit("result")
             return answer
         except (PcBrowserResultError, PcBrowserError, ToolHandlerError) as exc:
-            return _unavailable(op, dispatch_id, reason=exc.code,
+            return _unavailable(op, dispatch_id, reason=exc.code, step=stage,
                                 diagnostic_code=_browser_diagnostic_code(stage, exc.code))
         except TimeoutError:
             return _unavailable(
@@ -370,6 +380,7 @@ def _make_pc_browser_handler(*, tool_id, service, request_factory, secret, poll_
                 reason="browser_result_unavailable" if dispatch_id else "pc_browser_unavailable",
                 diagnostic_code=_browser_diagnostic_code(
                     stage, "browser_command_status_timeout" if stage == "command_status" else None),
+                step=stage,
             )
         except Exception:
             # Preserve the old user-facing answer and do not replay uncertain work.
@@ -378,6 +389,7 @@ def _make_pc_browser_handler(*, tool_id, service, request_factory, secret, poll_
                 op, dispatch_id,
                 reason="browser_result_unavailable" if dispatch_id else "pc_browser_unavailable",
                 diagnostic_code=_browser_diagnostic_code(stage),
+                step=stage,
             )
 
     from app.pc_work_metrics import observe_pc_handler
