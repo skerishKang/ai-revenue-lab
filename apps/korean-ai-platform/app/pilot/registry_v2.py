@@ -25,9 +25,6 @@ import re
 from typing import Any, Mapping, Sequence
 
 REGISTRY_V2_SCHEMA = "b14.registry.v2"
-MAX_PROVIDERS = 128
-MAX_PUBLIC_MODELS = 512
-MAX_PROVIDER_ROUTES = 2048
 
 _PROVIDER_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 _REFERENCE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$")
@@ -129,16 +126,11 @@ def _optional_positive_limit(name: str, value: Any) -> int | None:
     return value
 
 
-def _bounded_sequence(name: str, value: Any, *, maximum: int) -> Sequence[Any]:
+def _non_empty_sequence(name: str, value: Any) -> Sequence[Any]:
     if not isinstance(value, list) or not value:
         raise RegistryV2Error(
             "invalid_registry_v2",
             f"{name} must be a non-empty array",
-        )
-    if len(value) > maximum:
-        raise RegistryV2Error(
-            "invalid_registry_v2",
-            f"{name} exceeds the bounded entry limit",
         )
     return value
 
@@ -253,20 +245,20 @@ class CanonicalRegistryV2:
         providers = tuple(self.providers)
         models = tuple(self.models)
         routes = tuple(self.routes)
-        if not providers or len(providers) > MAX_PROVIDERS:
+        if not providers:
             raise RegistryV2Error(
                 "invalid_registry_v2",
-                "registry must contain a bounded non-empty Provider set",
+                "registry must contain a non-empty Provider set",
             )
-        if not models or len(models) > MAX_PUBLIC_MODELS:
+        if not models:
             raise RegistryV2Error(
                 "invalid_registry_v2",
-                "registry must contain a bounded non-empty public-model set",
+                "registry must contain a non-empty public-model set",
             )
-        if not routes or len(routes) > MAX_PROVIDER_ROUTES:
+        if not routes:
             raise RegistryV2Error(
                 "invalid_registry_v2",
-                "registry must contain a bounded non-empty route set",
+                "registry must contain a non-empty route set",
             )
         if any(not isinstance(item, ProviderDefinition) for item in providers):
             raise RegistryV2Error("invalid_registry_v2", "providers contain invalid entries")
@@ -365,9 +357,9 @@ def registry_v2_from_dict(payload: Mapping[str, Any]) -> CanonicalRegistryV2:
             "registry schema_version is not supported",
         )
 
-    raw_providers = _bounded_sequence("providers", data["providers"], maximum=MAX_PROVIDERS)
-    raw_models = _bounded_sequence("models", data["models"], maximum=MAX_PUBLIC_MODELS)
-    raw_routes = _bounded_sequence("routes", data["routes"], maximum=MAX_PROVIDER_ROUTES)
+    raw_providers = _non_empty_sequence("providers", data["providers"])
+    raw_models = _non_empty_sequence("models", data["models"])
+    raw_routes = _non_empty_sequence("routes", data["routes"])
 
     providers: list[ProviderDefinition] = []
     for index, raw in enumerate(raw_providers):

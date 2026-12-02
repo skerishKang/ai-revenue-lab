@@ -31,10 +31,12 @@ async def paired_document_parser_ready(
     if not callable(loader):
         return False
     # The parser is chosen from a report of this PC no older than the reuse window. No round keeps
-    # one, so this read asks for it (once per PC however many requests, and only when it is old).
+    # one, so this read asks for it (once per PC however many requests, and only when it is old). A report
+    # that says the pipe is closed is asked for again even inside the window: a helper that has just
+    # started opens it within a minute or two, and a stored "closed" would send documents down the old path.
     from .pc_helper_evidence import ensure_helper_report
 
-    await ensure_helper_report(state, device_id)
+    await ensure_helper_report(state, device_id, closed_is_stale=True)
     try:
         row = loader(device_id=device_id, include_versions=True)
         if inspect.isawaitable(row):

@@ -506,6 +506,9 @@ async def pc_pairing_list(request: Request) -> JSONResponse:
     # both the queue-backed and the local store serve - and only for a PC that
     # is connected now; nothing here reads a dispatch or sends a PC command.
     readiness = getattr(request.app.state, "mesh_device_drive_store", None)
+    from .pc_helper_evidence import is_look
+
+    looked = is_look(request)
     for link in links:
         node = link.get("mesh_node_id") if isinstance(link, dict) else None
         if not isinstance(node, str) or not node:
@@ -528,9 +531,11 @@ async def pc_pairing_list(request: Request) -> JSONResponse:
         else:
             status = "pending"
         link["drivesStatus"] = status
-        if view["online"]:
-            # Looking at a connected PC is the ask: for a drive list that is missing or old, and for
-            # a helper report that is old. Neither waits here; the next look has them (#261202).
+        if view["online"] and looked:
+            # A person looking at a connected PC is the ask: for a drive list that is missing or old, and
+            # for a helper report that is old. Neither waits here; the next look has them (#261202). A page
+            # that only asks for this list again (every few seconds while a PC is being installed) carries no
+            # look and is shown what is stored.
             from .pc_helper_evidence import ask_for_drive_list, ensure_helper_report
 
             await ask_for_drive_list(readiness, node, snapshot)

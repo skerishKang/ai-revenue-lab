@@ -20,11 +20,13 @@ import zlib
 
 import pytest
 
+from padiem_ai_core.tool_runtime import ToolHandlerError
 from app.claw_pc_query_step_driver import (
     PC_IMAGE_ENVELOPE_PREFIX,
     _pc_image_projection,
     _pc_read_marker,
     _pc_refusal_hint,
+    _raise_pc_read_failure,
 )
 
 
@@ -110,3 +112,27 @@ def test_the_binary_refusal_marker_keeps_its_own_hint():
         "binary_not_supported")
     hint = _pc_refusal_hint("pc_file_binary_not_supported")
     assert "이진 파일" in hint
+
+
+def test_a_plain_xlsx_read_names_sheet_and_range_instead_of_binary():
+    with pytest.raises(ToolHandlerError) as caught:
+        _raise_pc_read_failure(
+            "PADIEM_PC_FILE_ERROR:binary_not_supported", "reports/Quote.XLSX")
+    assert caught.value.code == "pc_file_binary_xlsx_sheet_range"
+    hint = _pc_refusal_hint(caught.value.code)
+    assert "이진" not in hint
+    assert "sheet" in hint and "range" in hint
+
+
+def test_other_binary_reads_keep_the_binary_hint():
+    with pytest.raises(ToolHandlerError) as caught:
+        _raise_pc_read_failure(
+            "PADIEM_PC_FILE_ERROR:binary_not_supported", "tools/setup.exe")
+    assert caught.value.code == "pc_file_binary_not_supported"
+    assert "이진 파일" in _pc_refusal_hint(caught.value.code)
+
+
+def test_a_binary_read_without_a_path_keeps_the_binary_hint():
+    with pytest.raises(ToolHandlerError) as caught:
+        _raise_pc_read_failure("PADIEM_PC_FILE_ERROR:binary_not_supported")
+    assert caught.value.code == "pc_file_binary_not_supported"

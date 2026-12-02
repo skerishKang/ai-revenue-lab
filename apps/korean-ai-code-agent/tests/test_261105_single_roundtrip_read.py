@@ -147,9 +147,11 @@ class SingleRoundtripReadTests(unittest.TestCase):
         self._run(port)
         script = port.scripts[0]
         self.assertIn("ReparsePoint", script)
-        self.assertIn("ReadAllBytes", script)
+        # The file is opened allowing others to read, write, rename and delete it (2026-12-02).
+        self.assertIn("[IO.File]::Open($target,'Open','Read','ReadWrite,Delete')", script)
+        self.assertNotIn("ReadAllBytes", script)
         self.assertLess(
-            script.index("ReparsePoint"), script.index("ReadAllBytes"),
+            script.index("ReparsePoint"), script.index("[IO.File]::Open("),
             "the guard must be decided before the file is read",
         )
         self.assertIn(str(SINGLE_ROUNDTRIP_MAX_BYTES), script)
@@ -214,7 +216,7 @@ class SingleRoundtripReadTests(unittest.TestCase):
         self.assertEqual(outcome.body, DOWNLOAD_BODY)
         self.assertEqual(read_port.calls, 1)
         self.assertEqual(len(command_port.scripts), 1)
-        self.assertNotIn("ReadAllBytes", command_port.scripts[0])
+        self.assertNotIn("[IO.File]::Open(", command_port.scripts[0])
 
     def test_the_switch_is_a_boolean(self):
         with self.assertRaises(Exception):

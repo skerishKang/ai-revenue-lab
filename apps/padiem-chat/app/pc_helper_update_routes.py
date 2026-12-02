@@ -8,7 +8,7 @@ from starlette.routing import Route
 
 from .auth_routes import current_user_id
 from .pc_device_pairing_routes import _body, _now
-from .pc_helper_evidence import ensure_helper_report
+from .pc_helper_evidence import ensure_helper_report, is_look
 from .pc_helper_update_policy import load_update_view, version_parts
 
 PATH = "/api/pc/helper-updates"
@@ -74,16 +74,18 @@ async def _rows(request, uid):
     return await store.list_helper_update_preferences(user_id=uid)
 
 
-async def _view(request, row, *, wait=False):
+async def _view(request, row, *, wait=False, ask=False):
     from .pc_device_pairing_routes import _presence_view
 
     state = request.app.state
     now = _now()
     device = row["mesh_node_id"]
     presence = await _presence_view(getattr(state, "mesh_device_presence_store", None), device_id=device, now=now)
-    # A screen asks and moves on (the next look has the report); an action waits for it, and a report
-    # that arrived meanwhile is newer than the moment taken above, so the moment is taken again.
-    if await ensure_helper_report(state, device, wait=wait):
+    # Only a person's look or press reads the PC: a screen that is merely open asks for this list again and
+    # again and is shown what is stored. A look asks and moves on (the next look has the report); an action
+    # waits for it, and a report that arrived meanwhile is newer than the moment taken above, so the moment
+    # is taken again.
+    if ask and await ensure_helper_report(state, device, wait=wait):
         now = max(now, _now())
     update = await load_update_view(state, device_id=device, now=now)
     auto = row["auto_helper_update"] == 1
@@ -99,7 +101,9 @@ async def list_updates(request):
     if not uid:
         return failure("unauthorized", 401)
     try:
-        return response({"ok": True, "devices": [await _view(request, row) for row in await _rows(request, uid)]})
+        look = is_look(request)
+        return response({"ok": True, "devices": [
+            await _view(request, row, ask=look) for row in await _rows(request, uid)]})
     except Exception:
         return failure("pc_update_unavailable", 503)
 
@@ -126,7 +130,7 @@ async def change_update(request):
             return failure("pc_link_not_found", 404)
         state = request.app.state
         store = state.pc_device_pairing_store
-        view = await _view(request, row, wait=True)
+        view = await _view(request, row, wait=True, ask=True)
         if action == "dismiss":
             if not view["update_available"] or body["version"] != view["latest_version"]:
                 return failure("pc_update_not_available", 409)
