@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import binascii
 import gzip
 import hashlib
 import re
@@ -10,6 +11,7 @@ import secrets
 import time
 
 from .local_agent_meshcentral_command_port import (
+    ENVELOPE_PREFIX,
     MeshCentralCommandOutcome,
     _envelope_tag,
     _wrap,
@@ -127,10 +129,28 @@ def detached_launch_script(command: str, dispatch_id: str, *, envelope_tag: str,
     job = checked_dispatch_id(dispatch_id)
     # ShellExecute launches with its own handles. The worker writes its own
     # transcript, so the launch console has no redirected pipe to wait for.
-    wrapped = _wrap(command, job, host_tag, envelope_tag=envelope_tag)
-    worker = "$__detachedOutput=(& {\n" + wrapped + "\n} | Out-String)\n" + r"""
+    # Stream each completed PowerShell output record to a durable, flushed file
+    # while the detached worker is still running. The old final envelope is kept
+    # until the server-side byte-cursor consumer is integrated separately.
+    stream_command = (
+        "$__partial=[IO.File]::Open((Join-Path $PSScriptRoot 'partial.bin'),"
+        "'CreateNew','Write','ReadWrite');"
+        "$__writer=[IO.StreamWriter]::new($__partial,[Text.UTF8Encoding]::new($false));"
+        "try { & { " + command + " } 2>&1 | Out-String -Stream | ForEach-Object {"
+        "$__writer.WriteLine([string]$_);$__writer.Flush()"
+        "} } catch { $__writer.WriteLine(($_ | Out-String));$__writer.Flush() }"
+        "finally { $__writer.Dispose() }"
+    )
+    wrapped = _wrap(stream_command, job, host_tag, envelope_tag=envelope_tag)
+    marker = ENVELOPE_PREFIX + envelope_tag + ":"
+    worker = "$__detachedResult=(& {\n" + wrapped + "\n} | Out-String)\n" + (
+        "$__partialBytes=[IO.File]::ReadAllBytes((Join-Path $PSScriptRoot 'partial.bin'))\n"
+        "$__detachedResult=$__detachedResult.Replace("
+        + repr(marker) + "," + repr(marker)
+        + "+[Convert]::ToBase64String($__partialBytes))\n"
+    ) + r"""
 $temporary=Join-Path $PSScriptRoot 'output.tmp'
-[IO.File]::WriteAllText($temporary,$__detachedOutput,[Text.UTF8Encoding]::new($false))
+[IO.File]::WriteAllText($temporary,$__detachedResult,[Text.UTF8Encoding]::new($false))
 [IO.File]::Move($temporary,(Join-Path $PSScriptRoot 'stdout.txt'))
 """
     data = gzip.compress(worker.encode("utf-8-sig"), mtime=0)
@@ -144,6 +164,63 @@ def detached_status_script(dispatch_id: str, *, stop: bool = False) -> str:
     stop_script = _STOP.replace("@@STOP_JOB@@", dispatch_job_stop_ps(job)) if stop else ""
     files = _FILES.replace("@@ID@@", job)
     return "try {\n" + files + "} catch { 'PADIEM_DETACHED:unknown'; return }\n" + _OBSERVE.replace("@@STOP@@", stop_script)
+
+
+
+_PART_PREFIX = b"PADIEM_DETACHED_PART:"
+
+
+def detached_output_page_script(dispatch_id: str, offset: int, length: int = 32768) -> str:
+    """Read a bounded byte range while the detached worker is still writing.
+
+    The committed byte count is taken from the file handle opened with
+    FileShare.ReadWrite. Offsets are raw UTF-8 bytes, never text positions.
+    """
+    job = checked_dispatch_id(dispatch_id)
+    if type(offset) is not int or offset < 0:
+        raise ValueError("detached byte offset must be nonnegative")
+    if type(length) is not int or not 1 <= length <= 65536:
+        raise ValueError("detached page must fit one transport exchange")
+    script = r"""
+$pos=@@OFFSET@@
+$cap=@@LENGTH@@
+$part=Join-Path $dir 'partial.bin'
+if(-not (Test-Path -LiteralPath $part)){
+  Write-Output ('PADIEM_DETACHED_PART:'+ [string]$pos + ':0:'); return
+}
+$stream=[IO.File]::Open($part,'Open','Read','ReadWrite')
+try {
+  $total=$stream.Length
+  if($pos -gt $total){ Write-Output 'PADIEM_DETACHED_PART_GAP'; return }
+  $count=[int][Math]::Min([int64]$cap,($total-$pos))
+  $bytes=[byte[]]::new($count)
+  [void]$stream.Seek($pos,'Begin')
+  $actual=$stream.Read($bytes,0,$count)
+  Write-Output ('PADIEM_DETACHED_PART:'+ [string]$pos + ':' + [string]$total + ':' + [Convert]::ToBase64String($bytes,0,$actual))
+} finally { $stream.Dispose() }
+"""
+    return (_FILES.replace("@@ID@@", job)
+            + script.replace("@@OFFSET@@", str(offset)).replace("@@LENGTH@@", str(length)))
+
+
+def parse_detached_output_page(raw: bytes, expected_offset: int) -> tuple[bytes, int]:
+    """Reject wrong-offset/replayed or malformed page replies before storing."""
+    frame = next((row for row in raw.splitlines() if row.startswith(_PART_PREFIX)), None)
+    if frame is None:
+        raise ValueError("detached output page missing")
+    parts = frame[len(_PART_PREFIX):].split(b":", 2)
+    if len(parts) != 3:
+        raise ValueError("detached output page malformed")
+    at_text, committed_text, encoded = parts
+    try:
+        at = int(at_text.decode("ascii"))
+        committed = int(committed_text.decode("ascii"))
+        data = base64.b64decode(encoded, validate=True)
+    except (ValueError, UnicodeError, binascii.Error) as exc:
+        raise ValueError("detached output page corrupt") from exc
+    if at != expected_offset or at < 0 or committed < at + len(data):
+        raise ValueError("detached output page offset mismatch")
+    return data, committed
 
 
 def _observed(outcome: MeshCentralCommandOutcome) -> tuple[bytes, bytes]:
