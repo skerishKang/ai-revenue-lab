@@ -14,6 +14,11 @@ from types import SimpleNamespace
 import pytest
 from starlette.requests import Request
 
+from padiem_ai_core.pc_tool_limits import ADMIN_LIMITS as ADMIN_PC_TOOL_LIMITS
+from padiem_ai_core.pc_tool_limits import MEMBER_LIMITS as MEMBER_PC_TOOL_LIMITS
+from padiem_ai_core.tier_limits import ADMIN_LIMITS as ADMIN_MODEL_LIMITS
+from padiem_ai_core.tier_limits import MEMBER_LIMITS as MEMBER_MODEL_LIMITS
+
 from app import claw_meeting_routes as api
 from app.claw_meeting_store import D1ClawMeetingStore, MeetingRecordError
 
@@ -112,6 +117,11 @@ def patched(monkeypatch):
     async def workspace_of(request, user_id):
         return WORKSPACE
     monkeypatch.setattr(api, "_resolve_memory_workspace", workspace_of)
+    async def member_row(request, user_id):
+        # #9098: the artifact receipt's ceiling is the caller grade's row; this
+        # test's account is an ordinary member.
+        return MEMBER_PC_TOOL_LIMITS
+    monkeypatch.setattr(api, "verified_pc_tool_limits", member_row)
     return monkeypatch
 
 
@@ -429,4 +439,65 @@ def test_create_app_registers_each_ledger_route_once_and_wires_the_ledger():
     assert isinstance(app.state.claw_meeting_store, D1ClawMeetingStore)
     # No D1 binding means the route returns its bounded 503, never a memory fallback.
     assert create_app(settings=settings).state.claw_meeting_store is None
+    conn.close()
+
+
+@pytest.mark.asyncio
+async def test_artifact_receipt_ceiling_follows_the_grade(patched):
+    conn = connection()
+    ledger = store(conn)
+    ref = (await ledger.create(owner_id=OWNER, workspace_id=WORKSPACE,
+                                title="자료 회의", mode="record"))["meeting_ref"]
+    member_ceiling = MEMBER_MODEL_LIMITS.meeting_drive_audio_bytes
+    within = {"kind": "audio", "state": "local_only", "filename": "회의.webm",
+              "byte_size": member_ceiling}
+    over = {**within, "byte_size": member_ceiling + 1}
+
+    accepted = await call(api.claw_meeting_artifact,
+                          make_request(within, path=api.MEETING_ARTIFACT_PATH,
+                                        meeting_store=ledger, signed=ref))
+    assert accepted.status_code == 201
+    refused = await call(api.claw_meeting_artifact,
+                         make_request(over, path=api.MEETING_ARTIFACT_PATH,
+                                       meeting_store=ledger, signed=ref))
+    assert refused.status_code == 400
+
+    async def admin_row(request, user_id):
+        return ADMIN_PC_TOOL_LIMITS
+
+    patched.setattr(api, "verified_pc_tool_limits", admin_row)
+    # The grade row no longer refuses it: the artifact column's own declared
+    # domain (1..180 MiB) is what is left, and it still answers the clear
+    # "invalid artifact size" (400) instead of an unavailable 503.
+    domain = await call(api.claw_meeting_artifact,
+                        make_request(over, path=api.MEETING_ARTIFACT_PATH,
+                                      meeting_store=ledger, signed=ref))
+    assert domain.status_code == 400
+    conn.close()
+
+
+@pytest.mark.asyncio
+async def test_artifact_store_reads_the_grade_row_and_the_column_domain():
+    conn = connection()
+    ledger = store(conn)
+    ref = (await ledger.create(owner_id=OWNER, workspace_id=WORKSPACE,
+                                title="자료 회의", mode="record"))["meeting_ref"]
+    ceiling = MEMBER_MODEL_LIMITS.meeting_drive_audio_bytes
+    with pytest.raises(MeetingRecordError):
+        await ledger.put_artifact(owner_id=OWNER, workspace_id=WORKSPACE, meeting_ref=ref,
+                                   kind="audio", state="local_only",
+                                   filename="회의.webm", byte_size=ceiling + 1)
+    # With no grade bound left, the column's declared domain is the only
+    # ceiling; it is the table's own bound, so the store still refuses it as
+    # "invalid artifact size" and never lets an IntegrityError become a 503.
+    with pytest.raises(MeetingRecordError):
+        await ledger.put_artifact(owner_id=OWNER, workspace_id=WORKSPACE, meeting_ref=ref,
+                                   kind="audio", state="local_only",
+                                   filename="회의.webm", byte_size=ceiling + 1,
+                                   max_bytes=ADMIN_MODEL_LIMITS.meeting_drive_audio_bytes)
+    row = await ledger.put_artifact(owner_id=OWNER, workspace_id=WORKSPACE, meeting_ref=ref,
+                                     kind="audio", state="local_only",
+                                     filename="회의.webm", byte_size=ceiling,
+                                     max_bytes=ADMIN_MODEL_LIMITS.meeting_drive_audio_bytes)
+    assert row["byte_size"] == ceiling
     conn.close()

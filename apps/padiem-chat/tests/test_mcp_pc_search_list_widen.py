@@ -24,11 +24,9 @@ import pytest
 
 from app import mcp_gateway_execution as execution
 from app.chat_pc_drive import chat_pc_plan_for_tool
-from app.claw_pc_search_command import (
-    PC_SEARCH_MAX_LIMIT,
-    PC_SEARCH_SCAN_MAX_FILES,
-    pc_search_command,
-)
+from padiem_ai_core.pc_tool_limits import MEMBER_LIMITS
+
+from app.claw_pc_search_command import pc_search_command
 from app.mcp_gateway_transport import _TOOLS as MCP_TOOLS
 from app.oracle_mesh_read_return_routes import _pc_files_command
 from test_7601_mcp_read_tools import (
@@ -291,8 +289,8 @@ def test_the_depth_two_command_walks_two_levels_with_one_bounded_answer():
 def test_the_recursive_command_uses_the_existing_search_constants():
     script = _pc_files_command(op="list", root=r"E:\work", relative="docs",
                                recursive=True, filter_term="예산")
-    assert f"$cap={PC_SEARCH_MAX_LIMIT}" in script
-    assert f"$scan={PC_SEARCH_SCAN_MAX_FILES}" in script
+    assert f"$cap={MEMBER_LIMITS.legacy_search_max_results}" in script
+    assert f"$scan={MEMBER_LIMITS.legacy_search_scan_cap}" in script
     assert "$skip=2 -bor 4 -bor 1024" in script
     assert "relative_path=" in script
     assert "has_more=($flags.truncated -or $flags.scan)" in script

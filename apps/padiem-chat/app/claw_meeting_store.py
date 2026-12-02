@@ -15,6 +15,8 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
+from padiem_ai_core.tier_limits import MEMBER_LIMITS
+
 from .workspace_storage import _row_to_dict
 
 _MEETING_REF = re.compile(r"^mtg_[0-9a-f]{32}$")
@@ -32,6 +34,13 @@ _MAX_TITLE = 200
 _MAX_SUMMARY = 500
 _MAX_OWNER_LABEL = 120
 _MAX_LIST = 50
+#: The artifact column's own declared domain (056): the table cannot hold a
+#: larger receipt, so that refusal is the column's and not a member grade value
+#: (#9098). The product ceiling above it is the caller grade's row; widening
+#: this domain needs a migration of its own, because a CHECK cannot be widened
+#: in place. The check stays here so a size the table cannot store is the clear
+#: "invalid artifact size" instead of a 503 from an IntegrityError.
+_ARTIFACT_SIZE_DOMAIN = 188743680  # tier-limit-keep: 3 artifact column domain (056 CHECK), not a grade row
 
 
 class MeetingRecordError(ValueError):
@@ -206,11 +215,18 @@ class D1ClawMeetingStore:
                                meeting_ref=meeting_ref) is None
 
     async def put_artifact(self, *, owner_id: str, workspace_id: str, meeting_ref: str,
-                           kind: str, state: str, drive_file_id: str | None = None,
+                           kind: str, state: str,                            drive_file_id: str | None = None,
                            filename: str, mime_type: str | None = None,
                            byte_size: int | None = None,
+                           max_bytes: int | None = MEMBER_LIMITS.meeting_drive_audio_bytes,
                            now: str | None = None) -> dict[str, object]:
-        """Persist one reference per (meeting, kind); the latest receipt replaces the previous."""
+        """Persist one reference per (meeting, kind); the latest receipt replaces the previous.
+
+        ``max_bytes`` is the caller grade's row for a meeting recording (#9098):
+        a verified administrator row holds no bound of ours, so the receipt of
+        whatever that owner's Drive accepted is recorded as it is. An unknown
+        grade is the member row.
+        """
         owner, workspace = _owner(owner_id), _workspace(workspace_id)
         if kind not in _ARTIFACT_KINDS or state not in _ARTIFACT_STATES:
             raise MeetingRecordError("invalid meeting artifact classification")
@@ -223,8 +239,10 @@ class D1ClawMeetingStore:
         if drive_file_id is not None and (not isinstance(drive_file_id, str)
                                           or not _DRIVE_FILE_ID.fullmatch(drive_file_id)):
             raise MeetingRecordError("invalid Drive file id")
-        if byte_size is not None and (type(byte_size) is not int
-                                      or not 1 <= byte_size <= 188743680):
+        if byte_size is not None and (
+                type(byte_size) is not int or byte_size < 1
+                or byte_size > _ARTIFACT_SIZE_DOMAIN
+                or (max_bytes is not None and byte_size > max_bytes)):
             raise MeetingRecordError("invalid artifact size")
         stamp = now or _now()
         ref = "mfa_" + uuid.uuid4().hex

@@ -20,7 +20,9 @@ from .claw_meeting_store import (
     D1ClawMeetingStore, MeetingRecordError,
 )
 from .claw_memory_routes import _resolve_memory_workspace
+from .member_grade_access import verified_pc_tool_limits
 from .same_origin_guard import expected_browser_origin
+from padiem_ai_core.tier_limits import for_pc_limits
 
 MEETINGS_PATH = "/api/claw/meetings"
 MEETING_PATH = "/api/claw/meetings/{meeting_ref}"
@@ -246,15 +248,20 @@ async def claw_meeting_artifact(request: Request) -> Response:
                                                       r"[a-zA-Z0-9][a-zA-Z0-9.+-]*", mime_type)):
         return _error(400, "meeting_artifact_invalid")
     byte_size = data.get("byte_size")
-    if byte_size is not None and (type(byte_size) is not int
-                                  or not 1 <= byte_size <= 188743680):
+    # #9098: the recording receipt's ceiling is the caller grade's row. A
+    # verified administrator row holds none of ours, so the receipt of whatever
+    # that owner's Drive accepted is kept; an unknown grade is the member row.
+    limits = for_pc_limits(await verified_pc_tool_limits(request, owner))
+    max_bytes = limits.meeting_drive_audio_bytes
+    if byte_size is not None and (type(byte_size) is not int or byte_size < 1
+                                   or (max_bytes is not None and byte_size > max_bytes)):
         return _error(400, "meeting_artifact_invalid")
     try:
         row = await store.put_artifact(owner_id=owner, workspace_id=workspace,
                                        meeting_ref=meeting_ref, kind=kind, state=state,
                                        drive_file_id=drive_file_id if state == "drive_saved" else None,
                                        filename=filename, mime_type=mime_type,
-                                       byte_size=byte_size)
+                                       byte_size=byte_size, max_bytes=max_bytes)
     except MeetingRecordError as exc:
         code = str(exc)
         return _error(404 if code == "meeting not found" else 400, "meeting_artifact_invalid")
