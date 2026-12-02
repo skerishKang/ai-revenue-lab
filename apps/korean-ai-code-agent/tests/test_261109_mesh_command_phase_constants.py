@@ -45,6 +45,8 @@ FROZEN_PHASE_NAMES = frozenset({
     "line_probe_unobserved", "line_cleared", "line_running", "session_lane",
     "session_fallback", "session_open_refused", "session_open_timeout",
     "cancel_kill", "cancel_kill_unverified", "cancel_kill_refused",
+    # #52 (2026-12-03): a new phase, added on purpose — no existing name moved.
+    "silent_retry",
 })
 
 
@@ -129,6 +131,7 @@ class TestPhaseConstants(unittest.TestCase):
             "SESSION_FALLBACK": "session_fallback",
             "SESSION_OPEN_REFUSED": "session_open_refused",
             "SESSION_OPEN_TIMEOUT": "session_open_timeout",
+            "SILENT_RETRY": "silent_retry",
             "COMMAND_JOURNAL_MARKER": "oracle-mesh-command",
         }
         for name, literal in frozen.items():
