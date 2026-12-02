@@ -19,6 +19,10 @@ import binascii
 import re
 
 PART_PREFIX = b"PADIEM_DETACHED_PART:"
+#: The command text a page dispatch carries, because the queue's command gate needs one.
+#: It is a PowerShell comment, so a page that ever reached an executor which does not know
+#: pages would run nothing. A page-aware executor never sends it to the PC.
+PAGE_COMMAND_TEXT = "# padiem page request: nothing runs"
 #: One page is one transport exchange. The longest page a caller may ask for.
 PAGE_MAX_BYTES = 65_536  # tier-limit-keep: 4 one console reply carries one page; the reply size is physical
 _DECIMAL = re.compile(rb"0|[1-9][0-9]{0,18}")
@@ -113,6 +117,6 @@ def page_text(data: bytes, offset: int) -> tuple[str, int, int]:
 
 
 __all__ = [
-    "DetachedPageError", "PAGE_MAX_BYTES", "PART_PREFIX", "page_text",
+    "DetachedPageError", "PAGE_COMMAND_TEXT", "PAGE_MAX_BYTES", "PART_PREFIX", "page_text",
     "parse_detached_output_page", "utf8_window", "valid_page_request",
 ]

@@ -178,6 +178,21 @@ async def _claim(client):
     return response.json()["dispatch"]
 
 
+async def _claim_pages_only(client):
+    """Drain what the PC is handed now: only page requests that owner reads of a running job staged.
+
+    A read of a running detached job asks the PC for one page of its output (#9124 item 11
+    part 2). Such a request is read-only, carries its own page fields and never hands the job
+    out again. Returns how many page requests were handed out.
+    """
+    handed = 0
+    while (claim := await _claim(client)) is not None:
+        assert claim["kind"] == "command" and claim["read_only"] is True, claim
+        assert claim["tool_request_ref"].startswith("page_") and claim["page"]["job_id"], claim
+        handed += 1
+    return handed
+
+
 async def _renew_while_running(queue_store, claim):
     while True:
         await asyncio.sleep(25)
@@ -334,8 +349,15 @@ def test_silent_shell_keeps_one_dispatch_after_lost_receipt(receipt_system, monk
             assert (repeated["status"], repeated["job_id"], repeated["output"]) == (
                 "completed", job_id, EXPECTED_OUTPUT,
             )
-            assert await _claim(queue) is None
-            assert system.queue_db.execute("SELECT COUNT(*) FROM oracle_mesh_dispatch").fetchone()[0] == 1
+            # Two owner reads of the running job each staged one page request; the strangers'
+            # reads staged none. The job itself is still the one dispatch that is not a page.
+            assert await _claim_pages_only(queue) <= 2
+            assert system.queue_db.execute(
+                "SELECT COUNT(*) FROM oracle_mesh_dispatch WHERE tool_request_ref LIKE 'page_%'",
+            ).fetchone()[0] == 2
+            assert system.queue_db.execute(
+                "SELECT COUNT(*) FROM oracle_mesh_dispatch WHERE tool_request_ref NOT LIKE 'page_%'",
+            ).fetchone()[0] == 1
             assert system.chat_db.execute("SELECT COUNT(*) FROM messages WHERE role='user'").fetchone()[0] == 1
             assert (await system.history.get_claw_run(OWNER, claim["run_id"]))["status"] == "completed"
 
@@ -422,7 +444,8 @@ def test_verified_detach_admits_three_short_shells_and_keeps_the_original_result
             final = await _call(chat, token, "pc_shell_read", {"job_id": accepted["job_id"]}, 21)
             assert (final["status"], final["output"], final["exit_code"]) == ("failed", EXPECTED_OUTPUT, 7)
             assert final["termination"] == "exited"
-            assert await _claim(queue) is None
+            # The one read of the running job staged one page request, and nothing else is handed out.
+            assert await _claim_pages_only(queue) <= 1
 
     asyncio.run(run())
 
