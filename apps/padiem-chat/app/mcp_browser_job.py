@@ -1,7 +1,9 @@
 """Read an admitted browser dispatch through the shell's owner-checked job receipt."""
+from padiem_ai_core.pc_browser_failure import browser_failure_answer, browser_failure_stage, failed_command_code
 from padiem_ai_core.pc_browser_result import PcBrowserResultError, browser_gateway_result, browser_observation
 
 from .claw_pc_browser_command import browser_scope_claim
+from .claw_pc_browser_failure import failed_browser_code, failed_browser_dispatch
 from .claw_pc_browser_routes import _browser_op, public_browser_receipt
 
 
@@ -29,7 +31,12 @@ async def read_browser_job(request, *, identity, private, dispatch):
         queued = state == "pending" and dispatch.get("claimed") is not True
         return {**base, "status": "queued" if queued else "running",
                 "answer": "브라우저 작업이 대기 중입니다." if queued else "브라우저 작업이 실행 중입니다."}
-    if (state != "done" or dispatch.get("termination") not in {"exited", "no_exit_code", "output_too_large"}
+    failed = failed_browser_dispatch(dispatch)
+    if state == "failed" and not failed:
+        code = failed_command_code(dispatch.get("termination"))
+        return {**unavailable, "code": code, "stage": "pc_command",
+                "answer": browser_failure_answer(code, "pc_command")}
+    if not failed and (state != "done" or dispatch.get("termination") not in {"exited", "no_exit_code", "output_too_large"}
             or not (type(dispatch.get("exit_code")) is int and dispatch["exit_code"] == 0
                     or dispatch.get("exit_code") is None and dispatch["termination"] in {"no_exit_code", "output_too_large"})):
         return unavailable
@@ -48,6 +55,8 @@ async def read_browser_job(request, *, identity, private, dispatch):
             if not isinstance(metadata, dict) or metadata.get("op") != op or metadata.get("action") not in ("click", "type"):
                 return unavailable
             action = metadata["action"]
+        if failed:
+            raise PcBrowserResultError(await failed_browser_code(store, uid, dispatch, op), "browser step failed")
         receipt = await public_browser_receipt(store, uid, dispatch, op)
         observation = browser_observation(op, dispatch_id=job_id, receipt=receipt, expected_action=action)
         run = await store.get_claw_run(uid, private["run_id"])
@@ -58,7 +67,9 @@ async def read_browser_job(request, *, identity, private, dispatch):
             principal={"owner_id": uid, "token_id": identity["token_id"], "device_id": private["device_id"]},
         )
     except PcBrowserResultError as exc:
-        return {**unavailable, "code": exc.code}
+        stage = browser_failure_stage("pc_result" if failed else "postcondition", exc.code)
+        return {**unavailable, "code": exc.code, "stage": stage,
+                "answer": browser_failure_answer(exc.code, stage) or unavailable["answer"]}
     except Exception:
         return unavailable
     return {**result, **base}

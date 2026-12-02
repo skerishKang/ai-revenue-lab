@@ -303,3 +303,21 @@ def _finish_migrated_template_session():
     module = _sys.modules.get("_support.migrated_db_template")
     if module is not None:
         module.close_templates()
+
+@pytest.fixture(scope="module", autouse=True)
+def _no_test_server_outlives_its_module():
+    """A module may not leave a test server running on a thread (#9315).
+
+    Such a server keeps its event loop ticking through ``asyncio.sleep`` for
+    the rest of the run, and a later test that swaps ``asyncio.sleep`` catches
+    its ticks. It is stopped here and the module fails, by name.
+    """
+    from _support import server_threads
+
+    before = server_threads.threads_now()
+    yield
+    left = server_threads.left_running(before)
+    if left:
+        server_threads.stop(left)
+        pytest.fail("a test server was left running on a thread: "
+                    + ", ".join(thread.name for thread, _ in left), pytrace=False)
