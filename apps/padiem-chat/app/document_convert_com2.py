@@ -213,22 +213,28 @@ class Com2SqliteLedger:
 
         if not jobs:
             return jobs
-        wanted = {job.id for job in jobs}
+        wanted = [job.id for job in jobs]
         marks = ", ".join("?" for _ in wanted)
         rows = await self._all(
-            "SELECT job_id, status, updated_at FROM document_convert_items "
-            f"WHERE user_id = ? AND job_id IN ({marks})",
+            "SELECT job_id, name, status, updated_at FROM document_convert_items "
+            f"WHERE user_id = ? AND job_id IN ({marks}) ORDER BY rowid",
             user_id,
             *wanted,
         )
         grouped: dict[str, list[Any]] = {}
+        first_names: dict[str, str] = {}
         for row in rows:
             job_id = str(row.get("job_id", ""))
+            if job_id not in wanted:
+                continue
             grouped.setdefault(job_id, []).append(
                 _OutcomeRow(str(row.get("status", "")), row.get("updated_at"))
             )
+            if job_id not in first_names and row.get("name"):
+                first_names[job_id] = str(row["name"])
         return [
-            replace(job, outcomes=job_outcome_counts(grouped[job.id]))
+            replace(job, outcomes=job_outcome_counts(grouped[job.id]),
+                    first_item_name=first_names.get(job.id))
             if job.id in grouped
             else job
             for job in jobs
