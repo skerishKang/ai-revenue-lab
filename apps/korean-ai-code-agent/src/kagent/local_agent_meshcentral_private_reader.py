@@ -265,6 +265,45 @@ def _stderr_note(detail: Any) -> str:
     return f": {text}" if text else ""
 
 
+#: ops issue 102: how much of the client's own last words a download refusal carries. The executor
+#: traces a refusal as its class name and the first 160 characters of its message, so the
+#: client's latest lines have to fit after the fixed words in front of them.
+_CHILD_WORDS_IN_REFUSAL = 96
+#: Query values a client error may echo from the relay or login URL.
+_SECRET_VALUE = re.compile(r"(?i)\b(auth|rauth|key|token|cookie|pass|password)=[^&\s'\"]+")
+
+
+@dataclass(frozen=True, slots=True)
+class _ChildReport:
+    """How one official client ended: its exit code and the tail of what it printed."""
+
+    exit_code: int | None
+    words: str
+
+
+def _child_words(*texts: Any, secrets: tuple[str, ...] = ()) -> str:
+    """The client's printed tail on one line, with the credential and relay cookies removed.
+
+    ``meshctrl.js`` reports with ``console.log``, so its reasons ("Connection Closed.",
+    "Download canceled.", a server result line) are on standard output; standard error
+    is kept too for a client that writes there.
+    """
+    joined = " ".join(" ".join(str(text or "").split()) for text in texts if text)
+    for secret in secrets:
+        if secret:
+            joined = joined.replace(secret, "<redacted>")
+    return _SECRET_VALUE.sub(lambda found: found.group(1) + "=<redacted>", joined).strip()
+
+
+def _child_note(report: _ChildReport | None) -> str:
+    """``" (exit N): <last words>"`` for a refusal, empty when nothing was observed."""
+    if report is None:
+        return ""
+    note = "" if report.exit_code is None else f" (exit {report.exit_code})"
+    words = report.words[-_CHILD_WORDS_IN_REFUSAL:]
+    return note + (f": {words}" if words else "")
+
+
 class MeshCentralFileReadPort(Protocol):
     def read_bytes(
         self, *, node_ref: str, file_path: str, timeout_seconds: int,
@@ -356,7 +395,7 @@ class MeshCentralCliFileReadPort:
     def _run_monitored_download(
         self, *, argv: list[str], password: str, target: str,
         max_bytes: int | None, timeout_seconds: int,
-    ) -> None:
+    ) -> _ChildReport:
         """Run the official download while observing the staged target size.
 
         Detection-then-abort, not a strict transport cap: the child is stopped
@@ -370,15 +409,22 @@ class MeshCentralCliFileReadPort:
         process = self._popen_factory(
             argv,
             stdin=subprocess.PIPE,
-            stdout=subprocess.DEVNULL,
-            # The child's own reason is the only explanation a refused download
-            # has; it is drained into a bounded tail instead of a black hole.
+            # ops issue 102: the official client prints its reasons on standard output
+            # ("Connection Closed.", "Download canceled."); both streams are
+            # drained into bounded tails instead of a black hole.
+            stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
             encoding="utf-8",
         )
         tail = _ChildStderrTail(getattr(process, "stderr", None))
         tail.start()
+        said = _ChildStderrTail(getattr(process, "stdout", None))
+        said.start()
+
+        def words() -> str:
+            return _child_words(said.text(), tail.text(), secrets=(password,))
+
         try:
             stdin = getattr(process, "stdin", None)
             if stdin is None:
@@ -414,14 +460,16 @@ class MeshCentralCliFileReadPort:
                 if time.monotonic() >= deadline:
                     raise MeshCentralReadTimeout(
                         "the official meshcentral client made no transfer progress"
-                        + _stderr_note(tail.text())
+                        + _child_note(_ChildReport(None, words()))
                     )
                 time.sleep(_DOWNLOAD_MONITOR_SECONDS)
-            if getattr(process, "returncode", None) != 0:
+            report = _ChildReport(getattr(process, "returncode", None), words())
+            if report.exit_code != 0:
                 raise MeshCentralReadRefused(
                     "the official meshcentral client refused the private read"
-                    + _stderr_note(tail.text())
+                    + _child_note(report)
                 )
+            return report
         finally:
             # Always stop the child on every exit path, including the oversize
             # and timeout refusals above.
@@ -470,9 +518,11 @@ class MeshCentralCliFileReadPort:
             "--target", target,
         ])
         try:
+            report: _ChildReport | None = None
+            secret = ""
             if use_key:
                 if self._popen_factory is not None:
-                    self._run_monitored_download(
+                    report = self._run_monitored_download(
                         argv=argv, password="", target=target,
                         max_bytes=max_bytes, timeout_seconds=timeout_seconds,
                     )
@@ -489,10 +539,11 @@ class MeshCentralCliFileReadPort:
                     raise MeshCentralReadRefused(
                         "the protected MeshCentral operator credential is invalid"
                     )
+                secret = password
                 # The official CLI parses the credential only inside the child;
                 # neither the OS command line nor command logs contain it.
                 if self._popen_factory is not None:
-                    self._run_monitored_download(
+                    report = self._run_monitored_download(
                         argv=argv, password=password, target=target,
                         max_bytes=max_bytes, timeout_seconds=timeout_seconds,
                     )
@@ -502,11 +553,15 @@ class MeshCentralCliFileReadPort:
                         argv, input=password + "\n",
                         timeout=timeout_seconds,
                     )
-            if completed is not None and getattr(completed, "returncode", None) != 0:
-                raise MeshCentralReadRefused(
-                    "the official meshcentral client refused the private read"
-                    + _stderr_note(getattr(completed, "stderr", None))
-                )
+            if completed is not None:
+                report = _ChildReport(getattr(completed, "returncode", None), _child_words(
+                    getattr(completed, "stdout", None), getattr(completed, "stderr", None),
+                    secrets=(secret,)))
+                if report.exit_code != 0:
+                    raise MeshCentralReadRefused(
+                        "the official meshcentral client refused the private read"
+                        + _child_note(report)
+                    )
             try:
                 if max_bytes is not None and os.path.getsize(target) > max_bytes:
                     raise MeshCentralReadTooLarge(
@@ -516,8 +571,11 @@ class MeshCentralCliFileReadPort:
                 with open(target, "rb") as staged:
                     raw = staged.read() if max_bytes is None else staged.read(max_bytes + 1)
             except FileNotFoundError:
+                # ops issue 102: the client ended without the file. Its exit code and last words
+                # say why (a session it closed, a canceled download, a server result).
                 raise MeshCentralDownloadFailed(
                     "the official meshcentral client wrote no staged read"
+                    + _child_note(report)
                 ) from None
         finally:
             try:

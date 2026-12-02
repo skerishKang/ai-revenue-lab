@@ -114,7 +114,7 @@ class D1MeshDeviceDriveStore:
                                 if now - value < ttl}
         return sorted(self._drive_requests)
 
-    async def request_helper_refresh(self, *, device_id: str) -> str:
+    async def request_helper_refresh(self, *, device_id: str, stale_if_pipe_closed: bool = False) -> str:
         """A reader needs this PC's helper report: say whether to wait for one.
 
         ``fresh`` the stored report is inside the reuse window, nothing is asked.
@@ -122,6 +122,11 @@ class D1MeshDeviceDriveStore:
         or worker made): the reader may wait for the report. ``backoff`` the PC was asked a
         moment ago and did not answer, so nothing is asked and nobody should wait. One PC has
         one outstanding ask, whoever and however many readers there are.
+
+        With `stale_if_pipe_closed` a stored report that says the helper's pipe is closed is not answered
+        `fresh` inside the reuse window: a pipe closes and opens within moments (a helper that has just
+        started), so a reader that decides on it asks once more. The ask and retry windows below still apply, so
+        a PC whose pipe stays closed is read at most once per retry window however many requests come.
         """
         device = _device(device_id)
         now = self._now()
@@ -131,7 +136,11 @@ class D1MeshDeviceDriveStore:
             row = None  # an unreadable row is replaced by the next report
         if row is not None:
             received = datetime.fromisoformat(row["received_at"].replace("Z", "+00:00"))
-            if timedelta(0) <= now - received < timedelta(seconds=HELPER_REUSE_SECONDS):
+            inside = timedelta(0) <= now - received < timedelta(seconds=HELPER_REUSE_SECONDS)
+            observed = row.get("state")
+            closed = (stale_if_pipe_closed and isinstance(observed, dict)
+                      and observed.get("pipe_open") is False)
+            if inside and not closed:
                 return "fresh"
         ttl = timedelta(seconds=HELPER_REQUEST_TTL_SECONDS)
         outstanding = self._helper_requests.get(device)

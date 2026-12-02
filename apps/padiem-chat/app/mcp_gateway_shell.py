@@ -436,7 +436,7 @@ def build_pc_shell_command(arguments: Mapping, *, output_shell: str | None = Non
     rides in the command text so a dispatch row says which shell was chosen.
     #7188 R4 ③ — when the table carries candidates (bash: the Git Bash
     roots), the tail probes them in order instead of trusting the PATH: the
-    bare ``bash.exe`` hunt picks ``C:\Windows\System32\bash.exe`` (WSL)
+    bare ``bash.exe`` hunt picks ``C:\\Windows\\System32\x08ash.exe`` (WSL)
     first, which measured as a failed run on COM1 (#7266 manual check). No
     hit means the same ``shell_unavailable`` exit 127, with no PATH fallback.
     """

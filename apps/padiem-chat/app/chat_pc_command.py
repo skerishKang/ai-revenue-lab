@@ -257,6 +257,7 @@ async def dispatch_chat_pc_command(
         _new_lane_run_id,
     )
     from .history import HistoryForbidden
+    from .claw_general_pc_intent import natural_pc_query_is_read_only
     from .oracle_mesh_read_return_routes import dispatch_oracle_mesh_command_intent
 
     begin = getattr(store, "begin_chat_stream_turn", None)
@@ -304,6 +305,7 @@ async def dispatch_chat_pc_command(
         request,
         command=command,
         wire={"run_id": run_id, "device_id": device_id, "confirmed": True},
+        read_only=natural_pc_query_is_read_only(command),
     )
     if getattr(dispatched, "status_code", None) != 200:
         settle = getattr(store, "update_claw_run_status", None)
