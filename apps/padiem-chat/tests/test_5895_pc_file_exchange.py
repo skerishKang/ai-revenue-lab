@@ -560,7 +560,12 @@ def test_save_writes_with_the_backup_that_the_write_lane_takes_first(monkeypatch
     assert status == 200 and body["ok"] is True, body
     assert body["name"] == "축사.txt"
     command = captured[0]["command"]
-    assert QUARTERLY + "/축사.txt" in command
+    # A Korean path crosses as UTF-8 Base64 (the PC reads the script through a
+    # legacy code page console), so the command is ASCII only.
+    assert command.isascii()
+    carried = {base64.b64decode(value).decode("utf-8")
+               for value in re.findall(r"FromBase64String\('([A-Za-z0-9+/=]+)'\)", command)}
+    assert any(value.replace("\\", "/").endswith(QUARTERLY + "/축사.txt") for value in carried)
     assert ".padiem-backup" in command
     # The copy that makes the change undoable comes before the bytes are written.
     assert 0 < command.index("Copy-Item") < command.index("[IO.File]::WriteAllBytes")
