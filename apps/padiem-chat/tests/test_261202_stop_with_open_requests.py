@@ -1,13 +1,15 @@
 """#261202: a restart does not wait out the requests that are only waiting.
 
 Three days of restarts on the production host: 5 of 54 ended with the service manager killing
-the process at its 90 second limit and 15 took 10 to 57 seconds. Every slow stop had one
-connector tool call still open, of two kinds.
+the process at its 90 second limit and 10 more took 10 to 57 seconds. All five kills and most of
+the others had a connector tool call open that was only waiting, of two kinds.
 
 - Chat was waiting for the Engine while the Engine's own call back into Chat sat unanswered: the
   workers had stopped serving, but the supervisor still held the port open, so the call was taken
-  by the system and answered by nobody. Each side waited for the other until the kill.
-- A shell read was inside its 20 second long poll, with nothing to do but wait.
+  by the system and answered by nobody. Each side waited for the other until the kill, or until
+  the Engine's own 70 second response window.
+- Chat was waiting for a shell job's output, with nothing to do but wait: today that wait is the
+  20 second long poll of a shell read.
 
 A stop now closes the port for good and tells the long poll to answer with what it has. The
 real-process cases start the launcher with two workers, open one such request, send the stop the
