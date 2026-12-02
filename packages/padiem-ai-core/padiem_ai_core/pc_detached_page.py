@@ -23,6 +23,10 @@ PART_PREFIX = b"PADIEM_DETACHED_PART:"
 PAGE_MAX_BYTES = 65_536  # tier-limit-keep: 4 one console reply carries one page; the reply size is physical
 _DECIMAL = re.compile(rb"0|[1-9][0-9]{0,18}")
 _CONTINUATION_MASK = 0xC0
+#: A UTF-8 character is at most four bytes (RFC 3629), so a split one leaves at most
+#: three continuation bytes in front of the caller's offset.
+_UTF8_MAX_BYTES = 4  # tier-limit-keep: 3 UTF-8 character width is a protocol constant, not a product limit
+_UTF8_MAX_CONTINUATION = _UTF8_MAX_BYTES - 1  # tier-limit-keep: 3 continuation bytes in front of a split character
 _CONTINUATION = 0x80
 
 
@@ -71,10 +75,10 @@ def utf8_window(data: bytes) -> tuple[int, int]:
     character at the back, which the next page completes.
     """
     skip = 0
-    while skip < min(3, len(data)) and data[skip] & _CONTINUATION_MASK == _CONTINUATION:
+    while skip < min(_UTF8_MAX_CONTINUATION, len(data)) and data[skip] & _CONTINUATION_MASK == _CONTINUATION:
         skip += 1
     keep = len(data)
-    for back in range(1, min(4, len(data) - skip) + 1):
+    for back in range(1, min(_UTF8_MAX_BYTES, len(data) - skip) + 1):
         index = len(data) - back
         byte = data[index]
         if byte & _CONTINUATION_MASK == _CONTINUATION:
