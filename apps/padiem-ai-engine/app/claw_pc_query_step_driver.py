@@ -609,6 +609,10 @@ _PC_REFUSAL_HINTS = {
         "이미지가 아닌 이진 파일은 pc_read로 읽지 않습니다. "
         "텍스트 파일이나 이미지 파일로 다시 시도하세요."
     ),
+    "pc_file_binary_xlsx_sheet_range": (
+        "엑셀(.xlsx) 파일은 sheet와 range를 함께 주면 읽을 수 있습니다. "
+        "sheet에는 시트 이름, range에는 셀 범위(예: A1:D10)를 넣어 다시 요청하세요."
+    ),
     "pc_image_too_large": (
         "그림이 한 번에 읽는 상한을 넘어 텍스트 구간으로 대신 읽지 않습니다. "
         "그림을 줄이거나 작은 캡처로 다시 시도하세요. "
@@ -1152,10 +1156,15 @@ def _pc_file_call_ref(run_id: str, tool_id: str, path: str) -> str:
     return (run_id + ":" + tool_id.rsplit(".", 1)[-1] + ":" + digest)[:128]
 
 
-def _raise_pc_read_failure(output: str):
+def _raise_pc_read_failure(output: str, path: str | None = None):
     """Surface the existing marker, or the generic bounded failure."""
     code = _pc_read_marker(output)
     if code is not None:
+        # A plain .xlsx read (no sheet or range) is refused by the PC as binary.
+        # The stage names the selectors instead of calling the file binary.
+        if (code == "binary_not_supported" and isinstance(path, str)
+                and path.lower().endswith(".xlsx")):
+            code = "binary_xlsx_sheet_range"
         raise ToolHandlerError(
             "pc_file_" + code,
             "PC file read failed",
@@ -1201,7 +1210,7 @@ async def _project_pc_file_result(
     # text tools keep the stored-output reference.
     if output_ref is not None and op != "list":
         if op == "read" and (termination != "exited" or exit_code != 0):
-            _raise_pc_read_failure(output)
+            _raise_pc_read_failure(output, path)
         if op != "read" and (termination not in {"exited", "no_exit_code", "output_too_large"}
                 or (exit_code is None and termination == "exited")
                 or (exit_code is not None and type(exit_code) is not int)):
@@ -1245,7 +1254,7 @@ async def _project_pc_file_result(
         # A read success is exactly a clean exited/0 result. Every
         # other terminal state keeps its marker or fails bounded.
         if termination != "exited" or exit_code != 0:
-            _raise_pc_read_failure(output)
+            _raise_pc_read_failure(output, path)
         encoded = output.encode("utf-8")
         content_bytes = final.get("content_bytes")
         if (
@@ -1648,7 +1657,7 @@ def _make_pc_file_handler(*, tool_id: str, op: str, service, request_factory, se
                     if _pc_read_marker(final["output"]) == "too_large" and first_chunk is not None:
                         emit_progress("result")
                         return await _first_chunk_fallback(admin_read)
-                    _raise_pc_read_failure(final["output"])
+                    _raise_pc_read_failure(final["output"], path)
                 raise ToolHandlerError(
                     "pc_files_execution_failed",
                     "PC executor reported failure",
