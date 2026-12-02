@@ -11,7 +11,7 @@ from starlette.responses import JSONResponse, Response
 from kagent.p01_run_flow import create_claw_run
 
 from .auth_routes import auth_ready, current_user_id
-from .claw_general_pc_intent import _requested_local_command
+from .claw_general_pc_intent import _requested_local_command, natural_pc_query_is_read_only
 from .claw_general_response import _claw_general_sse
 from .claw_general_conversation import _settle_claw_run_failed
 from .claw_routes import _error, _resolve_intake_session_reference
@@ -172,6 +172,7 @@ async def _dispatch_user_command_request(
             "device_id": selected if isinstance(selected, str) and selected else None,
             "confirmed": True,  # derived from this authenticated user's own text
         },
+        read_only=natural_pc_query_is_read_only(command),
     )
     if dispatched.status_code != 200:
         mark_failed = getattr(history, "update_claw_run_status", None)
