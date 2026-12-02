@@ -15,6 +15,7 @@ import re
 import time
 from collections.abc import Mapping
 
+from padiem_ai_core.pc_detached_page import PAGE_MAX_BYTES
 from padiem_ai_core.pc_device_identity import is_pc_device_id
 from padiem_ai_core.pc_gateway import PC_JOBS_RECENT_PAGE_SIZE
 from padiem_ai_core.pc_tool_limits import JOBS_RECENT_MAX_RESULTS_MEMBER, MEMBER_LIMITS, limits_for_admin
@@ -34,6 +35,7 @@ from .pc_jobs_cursor import (
 )
 from .pc_dispatch_wait import SKIPPED_TURN_ENDED, SKIPPED_TURN_ENDED_ANSWER, turn_ended
 from .pc_queue_line import attach_line_fields, pc_line_fields, wait_answer
+from .pc_running_page import is_detached_shell_operation, read_running_job_page
 from .stop_notice import server_stopping
 
 PC_SHELL_TOOL_NAME = "pc_shell"
@@ -961,8 +963,25 @@ async def _settle_job_run(request, *, uid, run_id, state) -> None:
         return
 
 
+PAGE_RUNNING_ANSWER = ("PC 작업이 실행 중입니다. 아직 PC에서 새 출력이 도착하지 않았습니다. "
+                         "같은 offset으로 pc_shell_read를 다시 부르면 이어서 읽습니다.")
+PAGE_READ_ANSWER = ("PC 작업이 실행 중입니다. 출력의 이 범위를 읽었습니다. "
+                    "다음 범위는 next_offset을 offset에 넣어 pc_shell_read로 읽으세요.")
+PAGE_UNAVAILABLE_ANSWER = "PC 작업 출력 조각을 확인하지 못했습니다. 같은 job_id로 다시 읽으세요."
+
+
+def _running_page_result(result, state, page):
+    """The answer for one page read of a running detached job (#9124 item 11 part 2)."""
+    if "refused" in page:
+        return {**result, "status": "unavailable", "code": page["refused"],
+                "answer": PAGE_UNAVAILABLE_ANSWER, "_paged": True}
+    if page.get("running"):
+        return {**result, "status": state, "answer": PAGE_RUNNING_ANSWER, "_paged": True}
+    return {**result, **page, "status": state, "answer": PAGE_READ_ANSWER, "_paged": True}
+
+
 async def _job_snapshot(request, *, identity, subject_id, job_id, offset, length,
-                        require_receipt=True):
+                        require_receipt=True, paged=False):
     private = await _authorize_job(request, identity=identity, job_id=job_id,
                                    require_receipt=require_receipt, allow_read=require_receipt)
     if private is None:
@@ -984,6 +1003,13 @@ async def _job_snapshot(request, *, identity, subject_id, job_id, offset, length
     if state == "skipped":
         return {**result, "code": SKIPPED_TURN_ENDED, "answer": SKIPPED_TURN_ENDED_ANSWER}
     if state in {"queued", "running"}:
+        if paged and is_detached_shell_operation(private.get("job_operation")):
+            page = await read_running_job_page(
+                getattr(request.app.state, "history_store", None), user_id=identity["user_id"],
+                job_id=job_id, offset=offset, length=min(length, PAGE_MAX_BYTES),
+                wait_seconds=PC_SHELL_READ_LONG_POLL_SECONDS)
+            if page is not None:
+                return _running_page_result(result, state, page)
         fields = await pc_line_fields(
             getattr(request.app.state, "history_store", None), user_id=identity["user_id"],
             device_id=identity["device_id"], dispatch_id=job_id, status=state)
@@ -1190,10 +1216,12 @@ async def execute_pc_shell_read(request, *, identity, subject_id, arguments):
     offset = arguments.get("offset", 0)
     params = dict(identity=identity, subject_id=subject_id,
                   job_id=arguments["job_id"], offset=offset,
-                  length=arguments.get("length", PC_SHELL_READ_DEFAULT_BYTES))
+                  length=arguments.get("length", PC_SHELL_READ_DEFAULT_BYTES), paged=True)
     # Budget begins before the first status read, not after a slow DB lookup.
     deadline = _NOW() + PC_SHELL_READ_LONG_POLL_SECONDS
     latest = await _job_snapshot(request, **params)
+    if latest.pop("_paged", False):
+        return latest
     if not _pc_shell_read_needs_wait(latest, offset=offset):
         return latest
     http_deadline = getattr(getattr(request, "state", None), "mcp_response_deadline", None)

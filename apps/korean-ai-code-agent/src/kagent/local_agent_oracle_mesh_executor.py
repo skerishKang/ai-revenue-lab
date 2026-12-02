@@ -61,6 +61,7 @@ from .local_agent_helper_attachment import pipe_client_template
 from .local_agent_mesh_user_heartbeat import USER_HELPER_TRANSPORT_HEARTBEAT_PS
 from .local_agent_mesh_console_minute import console_exchange
 from .local_agent_oracle_background_shell import run_background_with_console, run_dispatch_command
+from .local_agent_output_page import output_page_outcome, polled_page_of
 from .local_agent_oracle_user_mode import (
     acknowledge_user_mode_result,
     end_user_mode_job as _end_user_mode_job_impl,
@@ -457,6 +458,7 @@ class OracleMeshDispatch:
     read_unbounded: bool = False
     #: The queue may mark list/search as non-mutating even when kind=command.
     read_only: bool = False
+    output_page: dict | None = None  # #9124-11: a page of a running job; never runs command text
     #: #6460 step 2: the typed value, delivered once by the poll that
     #: claimed this dispatch. Kept off every persisted record here.
     desktop_text: str | None = None
@@ -1203,7 +1205,7 @@ class OracleMeshExecutor:
         if kind not in ("read", "command", "desktop"):
             raise OracleMeshChannelRefused("chat channel returned an unknown dispatch kind", leg=leg)
         command_text = dispatch.get("command_text")
-        if kind in ("command", "desktop"):
+        if kind in ("command", "desktop") and dispatch.get("page") is None:
             # The server owns the command; the executor never invents one and
             # never falls back to the file lane when it is missing.
             if not isinstance(command_text, str) or not command_text.strip():
@@ -1249,6 +1251,7 @@ class OracleMeshExecutor:
         background = dispatch.get("background", False)
         if type(background) is not bool or (background and kind not in ("read", "command")):
             raise OracleMeshChannelRefused("invalid background dispatch", leg=leg)
+        output_page = polled_page_of(dispatch, background, read_only, leg)
         shell_detached = dispatch.get("shell_detached")
         if shell_detached is not None and (type(shell_detached) is not bool
                                            or not background or kind != "command"):
@@ -1299,6 +1302,7 @@ class OracleMeshExecutor:
             max_bytes=max_bytes,
             read_unbounded=unbounded,
             read_only=read_only,
+            output_page=output_page,
             granted_root=granted_root,
             background=background,
             shell_detached=shell_detached,
@@ -1313,6 +1317,8 @@ class OracleMeshExecutor:
 
     def execute(self, dispatch: OracleMeshDispatch) -> OracleMeshExecutionOutcome:
         """One real official-client execution. Failures are outcomes, not exceptions."""
+        if dispatch.output_page is not None:
+            return output_page_outcome(self, dispatch)
         if dispatch.kind == "command":
             return self._execute_command(dispatch)
         if dispatch.kind == "desktop":

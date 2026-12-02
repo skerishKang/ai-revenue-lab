@@ -309,6 +309,8 @@ async def _oracle_mesh_read_poll_answer(request: Request) -> JSONResponse:
                if pending.get("background") is True else {}),
             **({"shell_detached": pending["shell_detached"]}
                if type(pending.get("shell_detached")) is bool else {}),
+            # #9124 item 11 part 2: the one page of a running detached job the executor reads.
+            **({"page": pending["page"]} if isinstance(pending.get("page"), dict) else {}),
             "user_mode": user_mode,
             **cancel_fields,
             # #9124: the key this one job's helper reports with, only when asked for.

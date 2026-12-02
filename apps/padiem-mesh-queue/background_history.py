@@ -4,10 +4,12 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 import json
 import logging
+import re
 
 from padiem_ai_core.pc_chunk_result import valid_chunk_selectors
 from padiem_ai_core.pc_gateway import PC_JOBS_RECENT_PAGE_SIZE, is_pc_shell_job_operation
 from padiem_ai_core.pc_action_verification import FILE_MUTATION_OPERATIONS, valid_mutation_job
+from padiem_ai_core.pc_detached_page import valid_page_request
 
 from app.history import (
     D1HistoryStore, HistoryError, ORACLE_MESH_CLAIM_LEASE_SECONDS,
@@ -27,12 +29,23 @@ _COMMAND_SLOT_SQL = oracle_mesh_command_slot_sql(
 )
 
 
+_PAGE_JOB = re.compile(r"dsp_[0-9a-f]{32}")
+
+
 def _operation_json(operation):
     if operation is None:
         return None
     if not isinstance(operation, dict):
         raise HistoryError("invalid background operation")
     op = operation.get("op")
+    if op == "output_page":
+        # #9124 item 11 part 2: one page of a running detached job's output.
+        if (set(operation) != {"op", "job_id", "offset", "length"}
+                or not isinstance(operation["job_id"], str)
+                or _PAGE_JOB.fullmatch(operation["job_id"]) is None
+                or not valid_page_request(operation["offset"], operation["length"])):
+            raise HistoryError("invalid output page operation")
+        return json.dumps(operation, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
     if op == "shell":
         if not is_pc_shell_job_operation(operation):
             raise HistoryError("invalid shell execution mode")
@@ -129,8 +142,12 @@ class QueueHistoryStore(D1HistoryStore):
         operation_json = _operation_json(job_operation)
         if operation_json is not None and not background and (
                 arguments.get("kind") != "command"
-                or job_operation["op"] not in FILE_MUTATION_OPERATIONS | {"read_chunk", "list", "search", "browser_act"}):
+                or job_operation["op"] not in FILE_MUTATION_OPERATIONS | {
+                    "read_chunk", "list", "search", "browser_act", "output_page"}):
             raise HistoryError("invalid foreground job operation")
+        if operation_json is not None and job_operation["op"] == "output_page" and (
+                background or arguments.get("read_only") is not True or arguments.get("user_mode") is True):
+            raise HistoryError("output page requires a foreground read-only command")
         if is_pc_shell_job_operation(job_operation) and (
             not background or arguments.get("kind") != "command" or arguments.get("read_only") is True
         ):
@@ -200,6 +217,10 @@ class QueueHistoryStore(D1HistoryStore):
             operation = json.loads(metadata["job_operation_json"])
             if metadata["background"] == 1 and is_pc_shell_job_operation(operation):
                 row = {**row, "shell_detached": operation["detached"]}
+            if operation.get("op") == "output_page":
+                # The page the PC answers; the job's other operation data stays on the server.
+                row = {**row, "page": {"job_id": operation["job_id"], "offset": operation["offset"],
+                                       "length": operation["length"]}}
             if include_operation:
                 row = {**row, "job_operation": operation}
         return row

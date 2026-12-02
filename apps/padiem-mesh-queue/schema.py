@@ -112,6 +112,8 @@ QUEUE_MIGRATIONS = (
     # reads and writes through the queue path.
     "103_pc_managed_links.sql",
     "144_oracle_mesh_result_attempts.sql",
+    # #9124 item 11 part 2: the PC's held reply to one page request (additive table).
+    "149_oracle_mesh_page_result.sql",
 )
 
 QUEUE_TABLES = (
@@ -126,6 +128,7 @@ QUEUE_TABLES = (
     "pc_helper_rollout_outcomes",
     "pc_helper_registration",
     "oracle_mesh_result_attempts",
+    "oracle_mesh_page_result",
 )
 
 #: The ledger itself, plus the columns the queue's own SQL reads. A database that lacks any
@@ -161,6 +164,7 @@ REQUIRED_COLUMNS = {
     "mesh_device_helper_ready": ("device_id", "state_json", "received_at",
                                  "helper_sha256", "helper_version", "mesh_agent_version", "last_healthy_at"),
     "pc_install_tokens": ("token_id", "token_sha256", "code_id", "user_id", "expires_at", "revoked_at"),
+    "oracle_mesh_page_result": ("dispatch_id", "frame_base64", "stored_at"),
 }
 
 __all__ = [

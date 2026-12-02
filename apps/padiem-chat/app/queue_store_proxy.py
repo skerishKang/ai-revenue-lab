@@ -675,6 +675,16 @@ class QueueForwardingHistoryStore:
     async def read_pc_output(self, **arguments):
         return await self._client.call("read_pc_output", **arguments)
 
+    async def create_oracle_mesh_page_dispatch(self, **arguments):
+        # #9124 item 11 part 2: one page request for a running detached job (queue decides).
+        return await self._client.call("create_page_dispatch", **arguments)
+
+    async def read_oracle_mesh_page_result(self, **arguments):
+        return await self._client.call("read_page_result", **arguments)
+
+    async def store_oracle_mesh_page_result(self, **arguments):
+        return await self._client.call("store_page_result", **arguments)
+
     async def search_pc_output(self, **arguments):
         return await self._client.call("search_pc_output", **arguments)
 
