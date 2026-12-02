@@ -7,16 +7,56 @@
 """
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from .history_append_reason import APPEND_REASON_SAME_MESSAGE, APPEND_REASON_SUMMARY_GUARD, APPEND_REASON_SUMMARY_SAME, refused as _refused, stored as _stored
-from .history_constants import CONNECTOR_RUN_TITLE_PREFIX, MAX_HISTORY_MESSAGE_CHARS
+from .history_constants import CONNECTOR_RUN_TITLE_PREFIX
 from .history_errors import HistoryError, HistoryForbidden
 from .history_ids import _message_id
 from .history_rows import _batch_returned_row, _changed_rows
+from .history_store_core import _original_key_message_id
 from .history_text import _bounded_text, _now_iso
 from .history_run_summary import MAX_RUN_RESULT_SUMMARY_CHARS, _merge_run_result_summaries
 from .history_store_core import StoreCore
+
+_LOG = logging.getLogger(__name__)
+
+
+def _private_store_ready(bucket: Any) -> bool:
+    return bucket is not None and callable(getattr(bucket, "put", None))
+
+
+async def _batch_with_original(
+    store: "RunEventStore", statements: list[Any], *, conversation_id: str,
+    message_id: str | None = None, source: str | None = None,
+    message_chars: int | None = None,
+) -> list[dict[str, Any]]:
+    """Run one row's batch with its private original staged beside it (#9098).
+
+    A member's bounded preview lands only beside its full original: the original
+    is written before the batch and removed again when the row did not land. A
+    verified admin row has no preview (`message_chars` None), and a call without
+    a message stages nothing, so the statements run exactly as before.
+    """
+    staged = None
+    if message_id is not None and source is not None:
+        if _private_store_ready(store.full_context_bucket):
+            staged = await store._put_full_message(
+                conversation_id, _original_key_message_id(message_id), source,
+                preview_limit=message_chars,
+            )
+        elif message_chars is not None and len(source) > message_chars:
+            # No private original store is attached to this host. The row keeps its
+            # bounded preview, which every reader already marks as partial, so the PC
+            # result is not lost and the missing original stays visible (#9098).
+            _LOG.warning("pc result kept as its bounded preview: no private original store")
+    keys = [] if staged is None else [(message_id, staged)]
+    try:
+        return await store.db.batch(statements)
+    finally:
+        # A landed row keeps its original; an unlanded one leaves nothing behind.
+        await store._delete_orphan_full_keys(keys)
 
 
 class RunEventStore(StoreCore):
@@ -73,9 +113,15 @@ class RunEventStore(StoreCore):
             raise HistoryError("command_id must be a bounded safe reference")
         if status not in ("completed", "failed"):
             raise HistoryError("command result status must be completed or failed")
-        body = _bounded_text(content, "local_task_result", preserve_edges=preserve_edges)
-        if len(body) > MAX_HISTORY_MESSAGE_CHARS:
+        # #9098: the bound is the caller's grade. A verified admin row is None, so the
+        # whole result is stored; a member keeps the preview and the private original.
+        message_chars = await self._history_message_limit(user_id)
+        body = _bounded_text(
+            content, "local_task_result", max_chars=message_chars, preserve_edges=preserve_edges,
+        )
+        if message_chars is not None and len(body) > message_chars:
             raise HistoryError("local_task_result is not bounded")
+        source = content if preserve_edges else content.strip()
         owned = await self._first(
             "SELECT id, conversation_id, result_summary, status FROM claw_run_history "
             "WHERE run_id=? AND user_id=?",
@@ -140,7 +186,10 @@ class RunEventStore(StoreCore):
             ).bind(aggregate_status, now, aggregate_summary, str(owned.get("id")),
                    message_id, conversation_id),
         ]
-        results = await self.db.batch(statements)
+        results = await _batch_with_original(
+            self, statements, conversation_id=conversation_id, message_id=message_id,
+            source=source, message_chars=message_chars,
+        )
         if _batch_returned_row(results, 0) is None:
             return _refused(APPEND_REASON_SUMMARY_GUARD)
         await self._run(
@@ -214,9 +263,12 @@ class RunEventStore(StoreCore):
             "WHEN result_summary IS NULL THEN ? ELSE result_summary END "
             "WHERE id=? AND status != 'completed'"
         ).bind(status, now, bounded_summary, status, bounded_summary, bounded_summary, str(owned.get("id")))]
+        message_chars = None
         if message_id is not None and content is not None:
-            body = _bounded_text(content, "local_task_result")
-            if len(body) > MAX_HISTORY_MESSAGE_CHARS:
+            # #9098: the grade bound, as in append_command_result.
+            message_chars = await self._history_message_limit(user_id)
+            body = _bounded_text(content, "local_task_result", max_chars=message_chars)
+            if message_chars is not None and len(body) > message_chars:
                 raise HistoryError("local_task_result is not bounded")
             statements.append(self.db.prepare(
                 "INSERT OR IGNORE INTO messages (id, conversation_id, sequence_number, role, content, created_at) "
@@ -227,7 +279,10 @@ class RunEventStore(StoreCore):
                 "WHERE c.id = ? AND c.user_id = ? AND c.deleted_at IS NULL"
             ).bind(message_id, body, now, str(owned.get("id")),
                    conversation_id, user_id))
-        results = await self.db.batch(statements)
+        results = await _batch_with_original(
+            self, statements, conversation_id=conversation_id, message_id=message_id,
+            source=content.strip() if content is not None else None, message_chars=message_chars,
+        )
         if _batch_returned_row(results, 0) is None:
             return False
         await self._run(
@@ -348,6 +403,7 @@ class RunEventStore(StoreCore):
         )
         if message_chars is not None and len(body) > message_chars:
             raise HistoryError("local_task_result is not bounded")
+        source = content if preserve_edges else content.strip()
         owned = await self._first(
             "SELECT id, conversation_id, result_summary FROM claw_run_history WHERE run_id=? AND user_id=?",
             run_id, user_id,
@@ -392,7 +448,10 @@ class RunEventStore(StoreCore):
                 "AND (r.result_summary IS NULL OR r.result_summary = ?) RETURNING id"
             ).bind(message_id, body, now, str(owned.get("id")), conversation_id, user_id, bounded_summary),
         ]
-        results = await self.db.batch(statements)
+        results = await _batch_with_original(
+            self, statements, conversation_id=conversation_id, message_id=message_id,
+            source=source, message_chars=message_chars,
+        )
         if _batch_returned_row(results, 1) is None:
             # The identical result was already durable: an exact retry touches
             # nothing at all — no message, no timestamp, no state.
@@ -422,9 +481,12 @@ class RunEventStore(StoreCore):
             raise HistoryError("run_id is required")
         if not isinstance(message_id, str) or not message_id or len(message_id) > 128:
             raise HistoryError("message_id must be a bounded safe reference")
-        body = _bounded_text(content, "local_task_result")
-        if len(body) > MAX_HISTORY_MESSAGE_CHARS:
+        # #9098: the grade bound; a member's preview keeps its original beside it.
+        message_chars = await self._history_message_limit(user_id)
+        body = _bounded_text(content, "local_task_result", max_chars=message_chars)
+        if message_chars is not None and len(body) > message_chars:
             raise HistoryError("local_task_result is not bounded")
+        source = content.strip()
         owned = await self._first(
             "SELECT id, conversation_id FROM claw_run_history WHERE run_id=? AND user_id=?",
             run_id, user_id,
@@ -458,7 +520,10 @@ class RunEventStore(StoreCore):
                 "WHERE id=? AND user_id=? AND status!='completed'"
             ).bind(now, str(owned.get("id")), user_id),
         ]
-        results = await self.db.batch(statements)
+        results = await _batch_with_original(
+            self, statements, conversation_id=conversation_id, message_id=message_id,
+            source=source, message_chars=message_chars,
+        )
         appended = _batch_returned_row(results, 0) is not None
         if not appended:
             return _refused(APPEND_REASON_SUMMARY_GUARD)

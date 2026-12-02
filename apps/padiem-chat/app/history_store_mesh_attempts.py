@@ -5,7 +5,6 @@ import hashlib
 import inspect
 
 from .history_errors import HistoryError, HistoryForbidden
-from .history_mesh_original import _oracle_mesh_original_max_bytes
 from .history_rows import _tagged
 from .history_text import _now_iso
 
@@ -177,7 +176,7 @@ async def store_attempt_original(store, *, user_id, dispatch_id, conversation_id
         or row["result_sha256"] != expected_sha256 or row["result_bytes"] != expected_bytes
     ):
         raise HistoryError("mesh original bytes do not match the pinned attempt")
-    limit = _oracle_mesh_original_max_bytes(row, store.mesh_command_output_max_bytes)
+    limit = await store._command_original_max_bytes(user_id, row)
     if media_type == "image/jpeg":
         if not raw.startswith(bytes.fromhex("ffd8ff")):
             raise HistoryError("mesh original is not a JPEG screenshot")
