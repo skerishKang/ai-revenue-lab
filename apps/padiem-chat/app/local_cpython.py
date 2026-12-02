@@ -23,6 +23,7 @@ import secrets
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
+from time import perf_counter
 from types import SimpleNamespace
 from typing import Any
 
@@ -134,13 +135,15 @@ async def run_wal_checkpoint_loop(db, owner, *, period: float = sqlite_policy.ID
         try:
             if not owner.held and not await asyncio.to_thread(owner.acquire, wait=False):
                 continue
+            asked = perf_counter()
             report = await db.checkpoint_if_idle(**checkpoint_options)
         except Exception as exc:  # a checkpoint must never take the app down
             print(f"[local] wal_checkpoint=failed reason={type(exc).__name__}")
             continue
         if not report.get("skipped"):
-            print("[local] wal_checkpoint busy=%s log=%s checkpointed=%s" % (
-                report.get("busy"), report.get("log"), report.get("checkpointed")))
+            print("[local] wal_checkpoint busy=%s log=%s checkpointed=%s duration_ms=%d" % (
+                report.get("busy"), report.get("log"), report.get("checkpointed"),
+                (perf_counter() - asked) * 1000))
 
 
 def _ensure_session_secret(data_dir: Path) -> None:
