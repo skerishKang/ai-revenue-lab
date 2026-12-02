@@ -54,6 +54,8 @@ SESSION_LANE = "session_lane"
 SESSION_FALLBACK = "session_fallback"
 SESSION_OPEN_REFUSED = "session_open_refused"
 SESSION_OPEN_TIMEOUT = "session_open_timeout"
+#: #52: a read-only command whose console said nothing goes once more under a new id.
+SILENT_RETRY = "silent_retry"
 
 #: Every phase name the command journal may print, in one tuple so a test can
 #: pin the whole vocabulary at once. ``CANCEL_KILL`` phases are composed:
@@ -65,5 +67,5 @@ ALL_PHASES = (
     LINE_GATE_BUSY, LINE_PROBE, LINE_PROBE_REFUSED, LINE_PROBE_UNOBSERVED,
     LINE_CLEARED, LINE_RUNNING, SESSION_LANE, SESSION_FALLBACK,
     SESSION_OPEN_REFUSED, SESSION_OPEN_TIMEOUT, CANCEL_KILL,
-    CANCEL_KILL_UNVERIFIED, CANCEL_KILL_REFUSED,
+    CANCEL_KILL_UNVERIFIED, CANCEL_KILL_REFUSED, SILENT_RETRY,
 )

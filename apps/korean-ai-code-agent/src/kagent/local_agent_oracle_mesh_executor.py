@@ -2040,8 +2040,8 @@ class OracleMeshExecutor:
         started = time.monotonic()
         self._trace_command(dispatch, phases.START, started)
 
-        def phase(phase_name: str) -> None:
-            self._trace_command(dispatch, phase_name, started)
+        def phase(phase_name: str, **fields) -> None:
+            self._trace_command(dispatch, phase_name, started, **fields)
 
         owner_cancel = self._cancel_probe(dispatch)
         def cancelled():
