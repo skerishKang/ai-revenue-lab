@@ -28,7 +28,7 @@ from .claw_pc_read_command import PC_READ_OFFSET_MAX as _PC_READ_OFFSET_MAX
 from .pc_delegation_routes import load_pc_delegation
 from .pc_work_context import resolve_pc_work_context
 from .mcp_gateway_store import PC_ENGINE_JOB_TOOLS
-from .history_constants import CONNECTOR_RUN_TITLE_PREFIX
+from .history_constants import CONNECTOR_REQUEST_PREFIX, CONNECTOR_RUN_TITLE_PREFIX
 from .mcp_file_receipts import keyed_file_intent
 from padiem_ai_core.pc_file_receipts import MCP_FILE_RECEIPT_TOOLS
 from padiem_ai_core.pc_tool_limits import MEMBER_LIMITS
@@ -703,7 +703,7 @@ async def _stage_mcp_shell_run(
     store, *, uid, workspace_id, token_id, tool_name, retry_key, new_run_id,
 ):
     keys = _connector_scope(token_id=token_id)
-    label = "외부 AI 도구 요청: " + tool_name
+    label = CONNECTOR_REQUEST_PREFIX + tool_name
     run_id = (keyed_shell_run_id(uid=uid, token_id=token_id, retry_key=retry_key)
               if retry_key is not None else new_run_id())
     conversation_id = await store.record_chat_pc_drive_run(
@@ -914,7 +914,7 @@ async def execute_mcp_pc_tool(request, principal, tool_name, arguments, *, appro
     run_id = file_intent[0] if file_intent is not None else _new_lane_run_id()
     # This history label is explicitly an external-tool event; it is never
     # submitted as user intent to the first-stage harness.
-    label = "외부 AI 도구 요청: " + tool_name
+    label = CONNECTOR_REQUEST_PREFIX + tool_name
     conversation_id = await store.record_chat_pc_drive_run(user_id=uid, run_id=run_id,
         workspace_id=workspace_id, user_text=label,
         action="pc_browser_query" if browser else "pc_files_query", title_prefix=CONNECTOR_RUN_TITLE_PREFIX,
@@ -1170,7 +1170,7 @@ async def _resume_pc_files(
         try:
             outcome = await bridge.start(
                 user_id=uid, messages=messages, skill=get_task_mode("auto"),
-                model_id=policy.model_id, user_text="외부 AI 도구 요청: " + tool_name,
+                model_id=policy.model_id, user_text=CONNECTOR_REQUEST_PREFIX + tool_name,
                 conversation_id=conversation_id, subject_id=subject_id, session_id=run_id,
                 agent_plan=plan, tool_arguments=plan_arguments(plan, device_id),
                 pc_action_context=[], pc_delegation=await load_pc_delegation(request, uid),

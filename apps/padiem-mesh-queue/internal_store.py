@@ -74,6 +74,8 @@ DISPATCH_METHODS = frozenset({
     # One owner's command line on one PC, for the job status the owner reads. SELECT only.
     "oracle_mesh_device_line",
     "oracle_mesh_run_line",
+    # One owner's unfinished dispatches, for the Chat host's retention pass. SELECT only.
+    "oracle_mesh_owner_in_flight",
 })
 
 #: The whole pairing directory, so every browser path reads one authority (#5573).
