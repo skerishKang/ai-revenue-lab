@@ -8,7 +8,7 @@ and never re-reads the PC file on a retry: a transient store failure is
 answered by resending the bytes it already holds.
 """
 from __future__ import annotations
-from padiem_ai_core.powershell_literal import PS_SINGLE_QUOTES, ps_literal
+from padiem_ai_core.powershell_literal import PS_SINGLE_QUOTES, ps_literal, ps_utf8_literal
 from .local_agent_user_helper_guards import (
     USER_SESSION_UNAVAILABLE,
     USER_HELPER_PIPE_PREFIX,
@@ -545,12 +545,12 @@ def _safe_error_text(exc: BaseException) -> str:
 
 
 def _ps_literal_for_root(value: str) -> str:
-    """One single-quoted PowerShell literal for a path (#7559).
+    """One PowerShell value for a path: the #7559 literal (all five quotes doubled).
 
-    PowerShell closes a single-quoted string on five quote characters, not only
-    ``'``; the shared literal doubles all five.
+    Past ASCII it is UTF-8 Base64 rebuilt on the PC: the agent feeds this script to a
+    console that decodes it with the legacy code page, which garbled a Korean path.
     """
-    return ps_literal(value)
+    return ps_literal(value) if value.isascii() else ps_utf8_literal(value)
 
 
 def _pc_guard_root(value: str) -> str:

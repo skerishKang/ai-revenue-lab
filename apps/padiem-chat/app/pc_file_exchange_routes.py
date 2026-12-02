@@ -645,9 +645,10 @@ def _ps_name_pattern(name: str) -> str:
     """#7560: the statement that sets ``$padiemFindPattern`` for one find command.
 
     The typed name travels as one quoted literal (all five PowerShell quote
-    characters doubled) and is wildcard-escaped on the PC only after PowerShell
-    has read it (``[WildcardPattern]::Escape``), so a name typed with `*`, `?` or
-    `[` is that literal name and no quote character in it closes the string.
+    characters doubled), or past ASCII as its UTF-8 Base64, and is wildcard-escaped
+    on the PC only after PowerShell has read it (``[WildcardPattern]::Escape``), so a
+    name typed with `*`, `?` or `[` is that literal name and no quote character in it
+    closes the string.
     """
 
     return ("$padiemFindPattern = '*' + [System.Management.Automation.WildcardPattern]::Escape("
@@ -686,9 +687,12 @@ def _sweep_command(folder: str, name: str) -> str:
     every folder here is still swept, so no match is left out and no count is capped.
     """
 
+    # The folder is a variable first: past ASCII its value is an expression, which a
+    # bare command argument would read as text.
     return (
         _ps_name_pattern(name)
-        + "Get-ChildItem -LiteralPath " + _pc_files_powershell_literal(folder)
+        + "$padiemFindFolder = " + _pc_files_powershell_literal(folder) + "; "
+        + "Get-ChildItem -LiteralPath $padiemFindFolder"
         + " -Recurse -Force -ErrorAction SilentlyContinue"
         + " | Where-Object { $_.Name -like $padiemFindPattern }"
         + _FOUND_TAIL

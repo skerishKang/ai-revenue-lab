@@ -7,7 +7,7 @@ comes from the model. Raw file bytes use the PADIEM-PC-DOC/2 stdin frame.
 from __future__ import annotations
 
 from padiem_ai_core.pc_tool_limits import MEMBER_LIMITS
-from padiem_ai_core.powershell_literal import ps_literal
+from padiem_ai_core.powershell_literal import ps_literal, ps_utf8_literal
 
 PARSER_MAX_REPORT_BYTES = 256 * 1024  # tier-limit-keep: 3 one received JSON frame
 PARSER_MAX_HEADER_BYTES = 4096  # tier-limit-keep: 3 wire header and manifest receiver
@@ -171,11 +171,25 @@ def pc_parser_function_lines(
     return lines
 
 
+def pc_text_literal(value: str) -> str:
+    """A PowerShell value for server text: the quoted literal, or UTF-8 Base64 past ASCII.
+
+    The PC's agent hands the command to Windows PowerShell on standard input, which
+    decodes it with the machine's legacy code page (cp949 on a Korean installation).
+    A Korean file or sheet name written as characters arrived as other characters,
+    and one of them could swallow the closing quote so the whole command stopped
+    parsing. Past ASCII the value is rebuilt on the PC from its UTF-8 bytes. The
+    result is an expression: it stands wherever a value does (an assignment, a
+    hashtable entry), never as a bare command argument.
+    """
+    return ps_literal(value) if value.isascii() else ps_utf8_literal(value)
+
+
 def _ps_value(value: object) -> str:
     if type(value) is int:
         return str(value)
     if isinstance(value, str):
-        return ps_literal(value)
+        return pc_text_literal(value)
     raise ValueError("invalid fixed PC parser value")
 
 
