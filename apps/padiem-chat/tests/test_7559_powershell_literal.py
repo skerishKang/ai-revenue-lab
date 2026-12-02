@@ -28,7 +28,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from padiem_ai_core.powershell_literal import PS_SINGLE_QUOTES, ps_literal  # noqa: E402
+from padiem_ai_core.powershell_literal import PS_SINGLE_QUOTES, ps_literal, ps_utf8_literal  # noqa: E402
 
 import app.pc_file_exchange_routes as exchange  # noqa: E402
 from app.claw_pc_read_command import pc_read_chunk_command  # noqa: E402
@@ -156,16 +156,21 @@ BUILDERS = {
 @pytest.mark.parametrize("value", HOSTILE)
 def test_a_hostile_value_reaches_the_command_only_as_safe_data(name, value):
     command = BUILDERS[name](value)
-    if name == "read_chunk":
+    if name in ("read_chunk", "executor_read"):
         # #76: every path component is UTF-8 base64, never raw command text.
+        # The executor's path starts at the Korean test root, so the whole path
+        # rides as UTF-8 base64 there too.
         assert any(value in carried for carried in _carried_values(command))
         assert value not in command
-    elif name in ("files_list", "search") or (name.startswith("write_") and not value.isascii()):
+        if name == "executor_read":
+            assert command.isascii()
+    elif name in ("files_list", "search") or (
+            name.startswith(("write_", "find_")) and not value.isascii()):
         # #7973/#7974: a path or search term is carried as base64 of its UTF-8
         # bytes, so it never appears in the command text at all. This is at
         # least as safe as a doubled literal: no character can end a string.
-        # A write step carries every value beyond ASCII the same way: the PC
-        # reads that script through its legacy code page console.
+        # A write step and a find carry every value beyond ASCII the same way:
+        # the PC reads that script through its legacy code page console.
         assert value in _carried_values(command)
         assert command.isascii()
     else:
@@ -176,15 +181,20 @@ def test_a_hostile_value_reaches_the_command_only_as_safe_data(name, value):
 
 
 def test_the_executor_root_literal_is_the_shared_literal():
-    assert _ps_literal_for_root("C:\\a\u2019b") == "'C:\\a\u2019\u2019b'"
+    assert _ps_literal_for_root("C:\\a'b") == "'C:\\a''b'"
+    # Past ASCII the path is the UTF-8 base64 expression: no character of it can
+    # end a string, and the PC's legacy code page console cannot garble it.
+    assert _ps_literal_for_root("C:\\a\u2019b") == ps_utf8_literal("C:\\a\u2019b")
 
 
 def test_a_find_name_is_wildcard_escaped_on_the_pc_after_powershell_reads_it():
     command = _sweep("2026*보고서")
-    assert "WildcardPattern]::Escape('2026*보고서')" in command
+    assert "WildcardPattern]::Escape(" + ps_utf8_literal("2026*보고서") + ")" in command
     assert "-like $padiemFindPattern" in command
-    hostile = _seed("it\u2019s';" + INJECTED + ";'")
-    assert "Escape('" + _doubled("it\u2019s';" + INJECTED + ";'") + "')" in hostile
+    hostile = _seed("it's';" + INJECTED + ";'")
+    assert "Escape('" + _doubled("it's';" + INJECTED + ";'") + "')" in hostile
+    typographic = _seed("it\u2019s';" + INJECTED + ";'")
+    assert "Escape(" + ps_utf8_literal("it\u2019s';" + INJECTED + ";'") + ")" in typographic
 
 
 # --- the PowerShell parser ------------------------------------------------
