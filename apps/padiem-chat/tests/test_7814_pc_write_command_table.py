@@ -5,6 +5,8 @@
 #8953 2/5에서는 승인된 edit 동작 두 사례만 새 바이트·이유 코드로
 갱신했다. 그 밖의 write/move/delete/mkdir 6행은 이전 바이트 그대로이며,
 의도치 않게 바뀌면 이 시험이 실패한다.
+한글 경로 수리에서는 여덟 행 모두 바로가기 거절 문장 하나만 UTF-8 Base64로 바뀌었다
+(그 문장을 예전 글자로 되돌리면 이전 해시와 같다). 이유 목록은 그 문장을 풀어 읽는다.
 """
 from __future__ import annotations
 
@@ -138,7 +140,14 @@ _STAGE_MARKERS = [
     ("account", ("Write-Output ('PADIEM_PC_ACCOUNT='",)),
 ]
 
-_REASON = re.compile(r"\$reason = '([^']+)'")
+_REASON = re.compile(
+    r"\$reason = (?:'([^']+)'|\[Text\.Encoding\]::UTF8\.GetString\(\[Convert\]::FromBase64String\('([A-Za-z0-9+/=]+)'\)\))"
+)
+
+
+def _reasons(command: str) -> list[str]:
+    return [literal or base64.b64decode(encoded).decode("utf-8")
+            for literal, encoded in _REASON.findall(command)]
 
 
 def _table_row(name: str, command: str) -> dict:
@@ -152,7 +161,7 @@ def _table_row(name: str, command: str) -> dict:
     return {
         "case": name,
         "sha256": hashlib.sha256(command.encode("utf-8")).hexdigest(),
-        "reasons": _REASON.findall(command),
+        "reasons": _reasons(command),
         "stages": [stage for _, stage in sorted(found)],
         "one_line": "\n" not in command and "\r" not in command,
         "account_count": command.count("Write-Output ('PADIEM_PC_ACCOUNT='"),

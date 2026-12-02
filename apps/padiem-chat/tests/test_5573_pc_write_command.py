@@ -17,6 +17,7 @@ from __future__ import annotations
 import base64
 import json
 from pathlib import Path
+import re
 
 import pytest
 
@@ -122,9 +123,12 @@ def test_customer_characters_reach_the_pc_as_data_never_as_syntax():
     awkward = "C:" + BS + "고객" + BS + "팀's " + chr(128196) + " 파일.txt"
     command = _command("write", target=awkward, relative="고객/팀's " + chr(128196) + " 파일.txt",
                        content="가나다")
-    # One single-quoted literal with the apostrophe doubled: the only escape
-    # PowerShell needs, and the only one this builder applies.
-    assert "'C:" + BS + "고객" + BS + "팀''s " + chr(128196) + " 파일.txt'" in command
+    # A path with characters beyond ASCII crosses as UTF-8 Base64: the PC's
+    # console decodes the script with its legacy code page, so the command is
+    # ASCII only and the PC rebuilds exactly this path, apostrophe included.
+    assert command.isascii()
+    encoded = re.search(r"\$target = \[Text\.Encoding\]::UTF8\.GetString\(\[Convert\]::FromBase64String\('([A-Za-z0-9+/=]+)'\)\)", command)
+    assert encoded and base64.b64decode(encoded.group(1)).decode("utf-8") == awkward
     assert command.count("$ErrorActionPreference") == 1
     # The bytes cross as Base64, so no console code page can rewrite them.
     assert "[Convert]::FromBase64String('" in command

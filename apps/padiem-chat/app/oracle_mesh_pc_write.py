@@ -1,7 +1,7 @@
 """Build the PowerShell command for one verified PC write."""
 from __future__ import annotations
 
-from padiem_ai_core.powershell_literal import ps_literal
+from padiem_ai_core.powershell_literal import ps_literal, ps_utf8_literal
 from .oracle_mesh_pc_paths import _pc_files_powershell_literal
 
 
@@ -21,8 +21,17 @@ def _pc_backup_dir(root: str, day: str) -> str:
 
 
 def _pc_ps_literal(value: str) -> str:
-    """One single-quoted PowerShell literal (#7559: all five quote characters)."""
-    return _pc_files_powershell_literal(value)
+    """One PowerShell string for the write step.
+
+    ASCII stays the single-quoted literal it always was (#7559: all five quote
+    characters). Anything else crosses as UTF-8 Base64, like the search and
+    listing commands: the PC reads this script through a console whose decoder
+    is the machine's legacy code page, which turned a Korean path into
+    characters Windows refuses, so the step stopped before it could answer.
+    """
+    if value.isascii():
+        return _pc_files_powershell_literal(value)
+    return ps_utf8_literal(value)
 
 
 def _pc_write_backup_fragments(*, relative: str) -> tuple[str, str]:
