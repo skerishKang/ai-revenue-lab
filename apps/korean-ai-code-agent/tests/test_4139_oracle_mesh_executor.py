@@ -19,6 +19,8 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from kagent.contracts import ContractError
+from kagent.local_agent_mesh_range_read import CommandRangeReadPort
+from kagent.local_agent_meshcentral_command_port import ENVELOPE_PREFIX, EXIT_SENTINEL
 from kagent.local_agent_meshcentral_private_reader import (
     MeshCentralCliFileReadPort, MeshCentralDownloadFailed,
     MeshCentralReadRefused, _PASSWORD_MARKER,
@@ -240,48 +242,86 @@ class FactoryRunnerTests(unittest.TestCase):
             work_dir=str(work),
         )
 
-    def test_factory_builds_the_real_official_client_port(self):
+    def test_factory_builds_a_read_port_over_the_official_client_command_port(self):
+        # 2026-12-02: a file is no longer fetched with the agent's file transfer (a transfer that is cut
+        # short keeps the file open inside the agent until it restarts). The composition still uses the real
+        # official client, and the read port is built over that very command port, so no stand-in
+        # port and no second client is constructible from here.
         executor = self._factory()
         port = executor._read_port
-        self.assertIsInstance(port, MeshCentralCliFileReadPort)
-        self.assertTrue(port._meshctrl_js.endswith("meshctrl.js"))
+        self.assertIsInstance(port, CommandRangeReadPort)
+        self.assertNotIsInstance(port, MeshCentralCliFileReadPort)
+        self.assertIs(port._port, executor._command_port)
+        self.assertTrue(executor._command_port._meshctrl_js.endswith("meshctrl.js"))
+
+    class _BytesStdin:
+        """Records the one credential write (the streaming runner writes bytes) even after the real close."""
+
+        def __init__(self):
+            self.value = ""
+            self.closed = False
+
+        def write(self, data):
+            self.value += data.decode("utf-8") if isinstance(data, bytes) else data
+
+        def flush(self):
+            pass
+
+        def close(self):
+            self.closed = True
 
     class _FakePopen:
-        """A download child that stages the target and exits on first poll."""
+        """A runcommand child: answers with the transcript it was given and exits."""
 
-        def __init__(self, argv, *, staged=b"", returncode=0, **kwargs):
+        def __init__(self, argv, *, transcript=b"", returncode=0, **kwargs):
             self.argv = list(argv)
             self.kwargs = kwargs
-            self.stdin = _RecordingStdin()
+            self.stdin = FactoryRunnerTests._BytesStdin()
+            self.stdout = io.BytesIO(transcript)
+            self.stderr = io.BytesIO(b"")
             self.returncode = returncode
             self.terminated = False
-            self.target = argv[argv.index("--target") + 1]
-            if staged:
-                Path(self.target).write_bytes(staged)
 
         def poll(self):
             return self.returncode
 
         def terminate(self):
             self.terminated = True
-            self.returncode = -15
 
         def kill(self):
             self.terminated = True
-            self.returncode = -9
 
         def wait(self, timeout=None):
             del timeout
             return self.returncode
 
+    @staticmethod
+    def _tag_of(argv) -> str:
+        """The per-command envelope tag the wrapped script carries; the PC echoes it in its answer."""
+        import re as _re
+
+        return _re.search(r"dsp_[0-9a-f]{16,64}:[0-9a-f]{16,64}", " ".join(argv)).group(0)
+
+    @staticmethod
+    def _range_transcript(data: bytes, tag: str) -> bytes:
+        """What the PC prints for a one-range read of a file holding `data`, as the console returns it."""
+        import base64 as _b64
+        import hashlib as _hashlib
+
+        reply = ("PADIEM_RANGE=%d:%d:0:%d:raw:%d:%s\r\n%s\r\n" % (
+            len(data), 1, len(data), len(data), _hashlib.sha256(data).hexdigest(),
+            _b64.b64encode(data).decode("ascii")))
+        return (ENVELOPE_PREFIX + tag + ":" + _b64.b64encode(reply.encode("utf-8")).decode("ascii")
+                + "\n" + EXIT_SENTINEL + "0\n").encode("utf-8")
+
     def test_credential_reaches_the_child_on_stdin_and_never_on_argv(self):
         executor = self._factory()
         created: list = []
+        content = b"PADIEM MESH\r\nEND\n"
 
         def fake_popen(argv, **kwargs):
             process = self._FakePopen(
-                argv, staged=b"PADIEM MESH\r\nEND\n", **kwargs,
-            )
+                argv, transcript=self._range_transcript(content, self._tag_of(argv)), **kwargs)
             created.append(process)
             return process
 
@@ -290,26 +330,23 @@ class FactoryRunnerTests(unittest.TestCase):
                 node_ref=NODE, file_path=FILE_PATH, timeout_seconds=30,
             )
 
-        self.assertEqual(body, b"PADIEM MESH\r\nEND\n")
+        self.assertEqual(body, content)
         self.assertEqual(len(created), 1)
         process = created[0]
         # The credential is delivered as UTF-8 text on stdin, once.
         self.assertEqual(process.stdin.value, PASSWORD + "\n")
         self.assertIs(process.kwargs.get("stdin"), subprocess.PIPE)
-        self.assertIs(process.kwargs.get("stdout"), subprocess.DEVNULL)
-        # stderr is drained into a bounded tail: a refused download's only
-        # explanation is the child's own line, and DEVNULL erased it.
-        self.assertIs(process.kwargs.get("stderr"), subprocess.PIPE)
-        self.assertIs(process.kwargs.get("text"), True)
-        self.assertEqual(process.kwargs.get("encoding"), "utf-8")
-        # The argv carries the public marker, never the credential.
+        # The read is an ordinary command through the official client, never a file transfer.
         argv = process.argv
+        self.assertIn("runcommand", argv)
+        self.assertNotIn("download", argv)
+        self.assertNotIn("--target", argv)
+        # The argv carries the public marker, never the credential.
         self.assertIn(_PASSWORD_MARKER, argv)
         self.assertNotIn(PASSWORD, argv)
         self.assertNotIn(PASSWORD + "\n", argv)
         for token in argv:
             self.assertNotIn(PASSWORD, token)
-        self.assertFalse(Path(process.target).exists())
 
     def test_failed_client_run_still_refuses_without_leaking(self):
         executor = self._factory()
@@ -325,9 +362,13 @@ class FactoryRunnerTests(unittest.TestCase):
                 executor._read_port.read_bytes(
                     node_ref=NODE, file_path=FILE_PATH, timeout_seconds=30,
                 )
-        self.assertEqual(len(created), 1)
-        self.assertEqual(created[0].stdin.value, PASSWORD + "\n")
-        self.assertFalse(Path(created[0].target).exists())
+        # A range that was not answered is asked again with fewer bytes, then the read refuses; every
+        # child got the credential on stdin only, and none of them started a file transfer.
+        self.assertGreaterEqual(len(created), 1)
+        for process in created:
+            self.assertEqual(process.stdin.value, PASSWORD + "\n")
+            self.assertNotIn("download", process.argv)
+            self.assertNotIn(PASSWORD, " ".join(process.argv))
 
     def test_no_input_means_no_forced_pipe(self):
         """A runner call without input must not fabricate an empty stdin write."""
@@ -339,9 +380,9 @@ class FactoryRunnerTests(unittest.TestCase):
             return subprocess.CompletedProcess(argv, 0, "", "")
 
         runner = None
-        port = executor._read_port
-        # Reach the factory's own runner through the port's stored runner.
-        runner = getattr(port, "_command_runner")
+        port = executor._command_port
+        # Reach the factory's own runner through the command port's stored runner.
+        runner = getattr(port, "_run")
         assert callable(runner)
         with patch("subprocess.run", side_effect=fake_run):
             runner(["node", "--version"], timeout=5)
