@@ -10,20 +10,74 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
+import hmac
 import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
+import time
 from types import SimpleNamespace
 
 import pytest
+from starlette.applications import Starlette
+from starlette.routing import Route
+from starlette.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).parent))
-from test_3782_pc_browser_routes import dispatch, fixtures, lane, signed  # noqa: E402,F401
-from app.claw_pc_browser_command import pc_browser_command  # noqa: E402
+from _support import pc_read_dispatch as fixtures  # noqa: E402
+from app import claw_pc_browser_routes as browser  # noqa: E402
+from app.claw_pc_browser_command import PC_BROWSER_OPS, pc_browser_command  # noqa: E402
+from app.config import Settings  # noqa: E402
 from app.mcp_browser_job import read_browser_job  # noqa: E402
+
+
+class History(fixtures._History):
+    async def create_oracle_mesh_dispatch(self, **fields):
+        row = await super().create_oracle_mesh_dispatch(**fields)
+        self.rows.pop(row["dispatch_id"])
+        row["dispatch_id"] = "dsp_" + format(self._seq, "032x")
+        self.rows[row["dispatch_id"]] = row
+        return dict(row)
+
+    async def store_pc_output(self, **_):
+        raise AssertionError("typed browser JSON must not be text-previewed")
+
+
+@pytest.fixture
+def lane(monkeypatch):
+    state = fixtures._state(monkeypatch, History())
+    state.settings = Settings.from_values(runtime_mode="mock", auth_mode="password",
+                                         public_base_url="https://chat.example.com",
+                                         session_secret="synthetic-browser-test-session-secret")
+    app = Starlette(routes=[Route("/internal/chat/engine-pc-browser",
+                                  browser.oracle_mesh_engine_chat_browser_call, methods=["POST"])])
+    for key, value in vars(state).items():
+        setattr(app.state, key, value)
+    with TestClient(app) as client:
+        yield client, state
+
+
+def dispatch():
+    return {"subject_id": fixtures.SUBJECT, "run_id": fixtures.RUN, "device_id": fixtures.DEVICE,
+            "mode": "dispatch", "op": "browser_open", "arguments": {"url": "https://example.com"},
+            "page_url": None, "tool_call_ref": "pc_browser_" + "a" * 64}
+
+
+def signed(client, payload):
+    raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+    stamp = str(int(time.time()))
+    prefix = stamp.encode() + b"." + raw
+    scope = json.dumps({"version": 1, "requested": "browser", "admitted": "browser", "source": "declared",
+                        "ops": list(PC_BROWSER_OPS), "app_id": "padiem-chat"},
+                       sort_keys=True, separators=(",", ":"))
+    headers = {"Content-Type": "application/json", "X-Claw-Engine-Time": stamp,
+               "X-Claw-Engine-Proof": hmac.new(fixtures.SECRET.encode(), prefix, hashlib.sha256).hexdigest(),
+               "X-Claw-PC-Scope": scope,
+               "X-Claw-PC-Scope-Proof": hmac.new(fixtures.SECRET.encode(), prefix + b"." + scope.encode(),
+                                                 hashlib.sha256).hexdigest()}
+    return client.post("/internal/chat/engine-pc-browser", content=raw, headers=headers)
 
 
 def fail(state, dispatched, output: bytes, *, termination="exited", exit_code=1):
