@@ -10,7 +10,7 @@ on the executor's own machine, plus a **second vantage** on Chat:
 | process alive / restarted | `systemctl show ActiveState,NRestarts,ExecMainStatus` | systemd state is host-local |
 | watchdog restarts (#6099, exit 87) | the same properties | the exit code is host-local |
 | `line_blocked_total` / `line_cleared_total` (#6106) | the executor's own journal line | the counters never leave the process |
-| Chat health | `GET https://chat.padiem.net/health` from COM2 | a second region/network path |
+| Chat health | `GET http://127.0.0.1:8798/health` from the operations host | the public address answers 403 to this probe |
 | queue lane state | `POST http://127.0.0.1:8797/api/claw/connector/mesh-reads/lane-status` + `/health`, when `PC_QUEUE_BACKEND=com2` | the queue binds loopback, so only this host can read it |
 
 After the cutover the queue is the live store. The host then asks it with the same
