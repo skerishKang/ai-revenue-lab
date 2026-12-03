@@ -50,6 +50,8 @@ class Packaging(unittest.TestCase):
         self.assertIn("ReadOnlyPaths=/mnt/d/padiem /opt/padiem/backups", unit)
         # The D1 generation root is a read-only source, never a scratch directory.
         self.assertIn("/mnt/d/PADIEM-Servers", unit.split("ReadOnlyPaths", 1)[1].splitlines()[0])
+        # #9378: the lovetree dump folder is read by the same unit, read-only.
+        self.assertIn("/opt/padiem/lovetree-api/backups", unit.split("ReadOnlyPaths", 1)[1].splitlines()[0])
         self.assertIn("ReadWritePaths=/var/lib/padiem-offsite-backup", unit)
         self.assertIn("ProtectSystem=strict", unit)
         self.assertNotIn("0.0.0.0", unit)
@@ -66,6 +68,7 @@ class Packaging(unittest.TestCase):
             "/etc/padiem/r2-offsite-token-secret",
             "/var/lib/padiem-offsite-backup",
             "/opt/padiem/backups/mesh-queue",
+            "/opt/padiem/lovetree-api/backups/daily",
             "/mnt/d/padiem/chat-com2/backups",
             "/mnt/d/padiem/broker/backups",
             "/mnt/d/PADIEM-Servers/infrastructure/storage-migration/snapshots/generations",
@@ -79,6 +82,8 @@ class Packaging(unittest.TestCase):
             self.assertIn(value, allowed, name)
         # The D1 pair is a declared target, not an operator afterthought.
         self.assertIn("OFFSITE_D1_GENERATIONS_DIR=", text)
+        # #9378: the lovetree dump folder is a declared file-kind source.
+        self.assertIn("OFFSITE_LOVETREE_BACKUP_DIR=", text)
 
     def test_requirements_are_exact_pins_with_hashes(self):
         text = (HERE / "requirements.txt").read_text(encoding="utf-8")
