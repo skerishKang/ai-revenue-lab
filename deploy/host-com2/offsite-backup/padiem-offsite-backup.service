@@ -18,7 +18,8 @@ ProtectSystem=strict
 ProtectHome=true
 # The D1 generation root is backed up too, and only ever read: listing it here makes
 # a write into a published generation impossible rather than merely unintended.
-ReadOnlyPaths=/mnt/d/padiem /opt/padiem/backups /mnt/d/PADIEM-Servers
+# #9378: the lovetree dump folder is a file-kind source, read the same way.
+ReadOnlyPaths=/mnt/d/padiem /opt/padiem/backups /mnt/d/PADIEM-Servers /opt/padiem/lovetree-api/backups
 ReadWritePaths=/var/lib/padiem-offsite-backup
 StandardOutput=journal
 StandardError=journal
