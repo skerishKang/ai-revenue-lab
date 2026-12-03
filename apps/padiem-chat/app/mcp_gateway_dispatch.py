@@ -11,7 +11,10 @@ import time
 from padiem_ai_core.pc_file_receipts import MCP_FILE_RECEIPT_TOOLS
 
 from .chat_pc_errors import ChatPCDriveError
-from .mcp_device_selection import McpDeviceRefusal, device_id6, resolve_target_device
+from .mcp_device_selection import (
+    McpDeviceRefusal, device_id6, offline_default_refusal, resolve_default_device,
+    resolve_target_device,
+)
 from .mcp_file_receipts import keyed_file_intent, replay_file_receipt
 from .mcp_gateway_store import mcp_audit_arguments, mcp_request_digest
 from .mcp_gateway_shell import PC_SHELL_TOOL_NAMES, _exception_name
@@ -116,6 +119,21 @@ async def dispatch_mcp_tool(request, principal, tool_name, arguments, *, approva
                 principal = {**principal, "device_id": target["device_id"]}
             except McpDeviceRefusal as refusal:
                 device_refusal = refusal
+        elif "job_id" not in arguments:
+            # #94: a call that names no device runs on the token's default PC. That PC
+            # may have re-registered under a new node id; it then resolves to the
+            # owner's current PC with the same id6, or is refused with the candidates.
+            try:
+                default = await resolve_default_device(
+                    request, owner_id=principal["owner_id"], principal=principal)
+            except McpDeviceRefusal as refusal:
+                device_refusal = refusal
+            else:
+                if default["replaced"]:
+                    if default["online"]:
+                        principal = {**principal, "device_id": default["device_id"]}
+                    else:
+                        device_refusal = offline_default_refusal(default)
     identity = {"user_id": principal["owner_id"], "device_id": principal["device_id"],
                 "token_id": principal["token_id"]}
     shell_tool = tool_name in PC_SHELL_TOOL_NAMES

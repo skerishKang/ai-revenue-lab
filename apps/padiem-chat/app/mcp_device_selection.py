@@ -176,12 +176,73 @@ async def owner_devices(request: Any, *, owner_id: str) -> list[dict[str, Any]]:
     return devices
 
 
+def _with_candidates(lead: str, rows: list[dict[str, Any]]) -> str:
+    """A refusal sentence that names the PCs the caller may pass as device."""
+    if not rows:
+        return f"{lead} 이 계정에 연결된 PC가 없습니다."
+    names = ", ".join(f"{item['label'] or item['id6']}(id6 {item['id6']})" for item in rows[:_MAX_LINKS])
+    return f"{lead} device 인자에 고를 PC의 이름이나 id6를 넣어 주세요: {names}"
+
+
+async def resolve_default_device(request: Any, *, owner_id: str, principal: Any) -> dict[str, Any]:
+    """The PC a call that names no device runs on: the token default PC (#94).
+
+    The token keeps the PC it was issued for. A PC that re-registers under a new
+    node id keeps its name, so its id6 stays the same. When the bound id is no
+    longer one of the owner live PCs, the one live PC with that id6 is the same
+    PC. Any other case is refused with the candidates named, never guessed.
+
+    Returns device_id, replaced and online. replaced is False when the bound id
+    is itself live, or when the owner directory cannot be read: then the call keeps
+    the behaviour it had before this resolution existed.
+    """
+    bound = principal.get("device_id") if isinstance(principal, dict) else None
+    if not is_pc_device_id(bound):
+        return {"device_id": bound, "replaced": False, "online": None}
+    try:
+        targets = await _owner_targets(request, owner_id)
+    except McpDeviceRefusal:
+        return {"device_id": bound, "replaced": False, "online": None}
+    if any(item["device_id"] == bound for item in targets):
+        return {"device_id": bound, "replaced": False, "online": None}
+    same = [item for item in targets if item["id6"] == device_id6(bound)]
+    if not same:
+        raise McpDeviceRefusal("default_device_unavailable", _with_candidates(
+            "토큰의 기본 PC를 이 계정의 연결 PC에서 찾을 수 없습니다.", targets))
+    if len(same) > 1:
+        raise McpDeviceRefusal("device_ambiguous", _with_candidates(
+            "기본 PC와 같은 끝 6자를 가진 PC가 여러 대입니다.", same))
+    target = same[0]
+    allowed = _allowed_device_ids(principal, targets)
+    # The consent chose the PC this token was issued for; its replacement is that PC.
+    if allowed is None or (target["device_id"] not in allowed and bound not in allowed):
+        raise McpDeviceRefusal("device_not_in_token_scope",
+                               "이 연결(토큰)이 허용한 PC 범위 밖입니다.")
+    devices = await owner_devices(request, owner_id=owner_id)
+    online = any(item["device_id"] == target["device_id"] and item["online"] for item in devices)
+    return {"device_id": target["device_id"], "replaced": True, "online": online,
+            "label": target["label"], "id6": target["id6"]}
+
+
+def offline_default_refusal(default: dict[str, Any]) -> McpDeviceRefusal:
+    """The refusal for a default PC that was replaced and is switched off."""
+    name = default.get("label") or default.get("id6")
+    return McpDeviceRefusal(
+        "device_offline",
+        f"기본 PC({name}, id6 {default.get('id6')})가 꺼져 있습니다. 다른 PC를 쓰려면 "
+        "device 인자에 그 PC의 이름이나 id6를 넣어 주세요.")
+
 async def list_owner_devices(request: Any, *, owner_id: str, principal: Any) -> list[dict[str, Any]]:
     """``pc_devices`` 답변: 표시 이름·끝 6자·온라인 여부·기본 PC 여부."""
     devices = await owner_devices(request, owner_id=owner_id)
     targets = [{"device_id": item["device_id"]} for item in devices]
     allowed = _allowed_device_ids(principal, targets) or set()
     token_device = principal.get("device_id") if isinstance(principal, dict) else None
+    try:
+        default_device = (await resolve_default_device(
+            request, owner_id=owner_id, principal=principal))["device_id"]
+    except McpDeviceRefusal:
+        default_device = token_device
     from .chat_pc_drive import _resolve_chat_owner, pc_execution_readiness
     from .pc_work_context import resolve_pc_work_context
 
@@ -220,7 +281,7 @@ async def list_owner_devices(request: Any, *, owner_id: str, principal: Any) -> 
             "name": item["name"],
             "id6": item["id6"],
             "online": item["online"],
-            "default": item["device_id"] == token_device,
+            "default": item["device_id"] == default_device,
             "in_scope": in_scope,
             "ready": reason == "ready",
             "reason": reason,
