@@ -457,11 +457,10 @@ def test_nightly_failure_issue_names_the_per_tier_smoke_results() -> None:
     assert "filter=all" in text
     assert "GRADE_SMOKE tier=" in text
     assert "error_code=" in text
-    # A manual dispatch of the same night path must file the issue as well; the
-    # first manual verification run produced no issue while the gate was
-    # schedule-only.
+    # #9357: a manual dispatch never files the nightly issue. The scheduled
+    # run still does, and its red result is tracked as before.
     assert "github.event.workflow_run.event == 'schedule'" in text
-    assert "github.event.workflow_run.event == 'workflow_dispatch'" in text
+    assert "github.event.workflow_run.event == 'workflow_dispatch'" not in text
 
 
 CI_CONTRACT_TESTS = WORKFLOWS / "ci-contract-tests.yml"

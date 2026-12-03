@@ -1089,9 +1089,15 @@ jobs:
   # the shared product-tier declaration; there is no automatic selector route.
   # The call is signed with the existing B14 service proof; the secret value is
   # only referenced here and is never printed. B14 still spends its own provider keys.
+  # #9357: the grade-smoke environment deploys only from main (it holds the B14
+  # proof secret). A manual dispatch from any other branch was refused by that
+  # environment rule before a runner started, and GitHub recorded it as a failed
+  # job. Such a dispatch now leaves this job skipped; a scheduled run and a manual
+  # dispatch of main still run it. There is no continue-on-error here, so a smoke
+  # that actually runs and fails still fails the run.
   grade-live-smoke:
     name: Grade live smoke (${{ matrix.tier }})
-    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+    if: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') }}
     runs-on: [self-hosted, linux, x64, padiem-com2-ci]
     environment: grade-smoke
     timeout-minutes: 10
