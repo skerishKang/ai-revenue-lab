@@ -230,3 +230,56 @@ def test_pc_devices_marks_the_current_pc_that_replaced_the_default_as_default(ow
     by_name = {item["name"]: item for item in outcome["devices"]}
     assert by_name[NEW_LABEL]["default"] is True
     assert by_name[STUDIO_LABEL]["default"] is False
+
+
+# -- the explicit device names the same PC the token was issued for (CTO 2026-12-03) --
+
+
+@pytest.mark.parametrize("picker", ["id6", "label"])
+@pytest.mark.parametrize("scope, scope_json", [(None, None), ("selected", json.dumps([OLD_DEFAULT]))])
+def test_an_explicit_device_for_the_replaced_pc_of_a_token_is_allowed(owner_db, picker, scope, scope_json):
+    db, owner, store = owner_db
+    app = _app(store, owner, [(NEW_DEFAULT, NEW_LABEL), (STUDIO, STUDIO_LABEL)],
+               online=[NEW_DEFAULT, STUDIO])
+    token = _token(store, db, owner, OLD_DEFAULT, scope=scope, scope_json=scope_json)
+    principal = _principal(owner, OLD_DEFAULT, token, scope=scope, scope_json=scope_json)
+    value = {"id6": "a1b2c3", "label": NEW_LABEL}[picker]
+    outcome, executor = _run(app, principal, "pc_list", {"path": "docs", "device": value})
+    assert outcome["status"] == "completed", outcome
+    assert [call["device_id"] for call in executor.calls] == [NEW_DEFAULT]
+
+
+def test_an_explicit_other_owner_pc_is_refused_as_not_linked(owner_db):
+    db, owner, store = owner_db
+    other = "usr_" + "c" * 32
+    app = _app(store, owner, [], online=[])
+    app.state.pc_device_pairing_store = _TwoOwners(owner, other, NEW_DEFAULT)
+    token = _token(store, db, owner, OLD_DEFAULT)
+    for value in ("a1b2c3", STUDIO_LABEL):
+        outcome, executor = _run(app, _principal(owner, OLD_DEFAULT, token), "pc_list",
+                                 {"path": "docs", "device": value})
+        assert outcome["status"] == "denied" and outcome["code"] == "device_not_linked", value
+        assert executor.calls == []
+
+
+def test_an_explicit_replaced_pc_outside_a_selected_scope_is_refused(owner_db):
+    db, owner, store = owner_db
+    scope_json = json.dumps([STUDIO])  # the token holds other PCs, not the one it was issued for
+    app = _app(store, owner, [(NEW_DEFAULT, NEW_LABEL), (STUDIO, STUDIO_LABEL)],
+               online=[NEW_DEFAULT, STUDIO])
+    token = _token(store, db, owner, OLD_DEFAULT, scope="selected", scope_json=scope_json)
+    principal = _principal(owner, OLD_DEFAULT, token, scope="selected", scope_json=scope_json)
+    outcome, executor = _run(app, principal, "pc_list", {"path": "docs", "device": "a1b2c3"})
+    assert outcome["status"] == "denied" and outcome["code"] == "device_not_in_token_scope"
+    assert executor.calls == []
+
+
+def test_an_explicit_id6_matching_two_current_pcs_stays_ambiguous(owner_db):
+    db, owner, store = owner_db
+    app = _app(store, owner, [(NEW_DEFAULT, NEW_LABEL), (SECOND_NEW, STUDIO_LABEL)],
+               online=[NEW_DEFAULT, SECOND_NEW])
+    token = _token(store, db, owner, OLD_DEFAULT)
+    outcome, executor = _run(app, _principal(owner, OLD_DEFAULT, token), "pc_list",
+                             {"path": "docs", "device": "a1b2c3"})
+    assert outcome["status"] == "denied" and outcome["code"] == "device_ambiguous"
+    assert executor.calls == []

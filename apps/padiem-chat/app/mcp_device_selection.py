@@ -116,11 +116,40 @@ async def resolve_target_device(request: Any, *, owner_id: str, principal: Any,
         code = "device_ambiguous" if len(matches) > 1 else "device_not_linked"
         raise McpDeviceRefusal(code, "요청한 PC를 이 계정의 연결 PC로 확인할 수 없습니다.")
     target = matches[0]
-    allowed = _allowed_device_ids(principal, targets)
-    if allowed is None or target["device_id"] not in allowed:
+    if not _in_token_scope(principal, targets, target):
         raise McpDeviceRefusal("device_not_in_token_scope",
                                "이 연결(토큰)이 허용한 PC 범위 밖입니다.")
     return {"device_id": target["device_id"], "id6": target["id6"]}
+
+
+def _same_pc_replacement(principal: Any, targets: list[dict[str, Any]], target: dict[str, Any]) -> bool:
+    """True when target is the one live PC that replaced the token's bound PC (#94).
+
+    The bound id is no longer a live link, and exactly one live PC of this owner
+    carries its id6. A PC that re-registers keeps its name, so that PC is the same
+    machine the token was issued for.
+    """
+    bound = principal.get("device_id") if isinstance(principal, dict) else None
+    if not is_pc_device_id(bound) or any(item["device_id"] == bound for item in targets):
+        return False
+    same = [item["device_id"] for item in targets if item["id6"] == device_id6(bound)]
+    return same == [target["device_id"]]
+
+
+def _in_token_scope(principal: Any, targets: list[dict[str, Any]], target: dict[str, Any]) -> bool:
+    """The one scope rule for the explicit and the default device (#94).
+
+    A live PC is in scope when the token's allowed set holds it. A replacement of
+    the PC the token was issued for is in scope when that bound PC is in the set.
+    Other owners' PCs never reach this check: the owner's link list is the source.
+    """
+    allowed = _allowed_device_ids(principal, targets)
+    if allowed is None:
+        return False
+    if target["device_id"] in allowed:
+        return True
+    bound = principal.get("device_id") if isinstance(principal, dict) else None
+    return bound in allowed and _same_pc_replacement(principal, targets, target)
 
 
 async def owner_linked_ids(request: Any, *, owner_id: str) -> list[str]:
@@ -213,9 +242,7 @@ async def resolve_default_device(request: Any, *, owner_id: str, principal: Any)
         raise McpDeviceRefusal("device_ambiguous", _with_candidates(
             "기본 PC와 같은 끝 6자를 가진 PC가 여러 대입니다.", same))
     target = same[0]
-    allowed = _allowed_device_ids(principal, targets)
-    # The consent chose the PC this token was issued for; its replacement is that PC.
-    if allowed is None or (target["device_id"] not in allowed and bound not in allowed):
+    if not _in_token_scope(principal, targets, target):
         raise McpDeviceRefusal("device_not_in_token_scope",
                                "이 연결(토큰)이 허용한 PC 범위 밖입니다.")
     devices = await owner_devices(request, owner_id=owner_id)
