@@ -51,7 +51,10 @@ html[data-theme="dark"] body .app-shell .assistant-message .assistant-content { 
 html[data-theme="dark"] body .app-shell :is(.settings-dialog,.settings-panel,.dialog-panel,[role="dialog"]) {
   color: #edf5fc; border-color: #4b6478;
 }
-html[data-theme="dark"] body .app-shell :is(.settings-dialog,.settings-panel) :is(h2,h3,label,p,span) { color: inherit; }
+html[data-theme="dark"] body .app-shell :is(.settings-dialog,.settings-panel) :is(h2,h3,label,p,span),
+html[data-theme="dark"] body .app-shell :is(.settings-dialog, .settings-advanced-view) :is(.settings-action, .settings-done, .settings-close, .theme-option, .language-option) :is(span, p, label) {
+  color: inherit;
+}
 html[data-theme="dark"] body .app-shell :is(.settings-dialog,.settings-panel) :is(input,select,button:not(.close-button)) {
   border-color: #607a8e;
 }
@@ -85,33 +88,28 @@ html[data-theme="dark"] body .app-shell .settings-advanced-view :is(.settings-la
   color: #9fb3c4;
 }
 html[data-theme="dark"] body .app-shell .settings-dialog :is(.theme-option, .language-option):not([aria-pressed="true"]) {
-  background: rgba(255, 255, 255, .08);
-  border-color: rgba(159, 192, 221, .28);
-  color: #dbe8f3 !important;
+  background: var(--dark-contrast-control-surface);
+  border-color: var(--dark-contrast-control-edge);
+  color: var(--dark-contrast-control-ink) !important;
 }
-html[data-theme="dark"] body .app-shell .settings-dialog :is(.theme-option, .language-option):not([aria-pressed="true"]):hover {
-  background: rgba(255, 255, 255, .14);
+html[data-theme="dark"] body .app-shell .settings-dialog :is(.theme-option, .language-option):not([aria-pressed="true"]):hover,
+html[data-theme="dark"] body .app-shell :is(.settings-dialog, .settings-advanced-view) .settings-action:not(.settings-action-danger):hover {
+  background: var(--dark-contrast-control-surface-hover);
 }
 html[data-theme="dark"] body .app-shell :is(.settings-dialog, .settings-advanced-view) .settings-action:not(.settings-action-danger) {
-  background: rgba(255, 255, 255, .08);
-  border-color: rgba(159, 192, 221, .28);
-  color: #dbe8f3;
-}
-html[data-theme="dark"] body .app-shell :is(.settings-dialog, .settings-advanced-view) .settings-action:not(.settings-action-danger):hover {
-  background: rgba(255, 255, 255, .14);
+  background: var(--dark-contrast-control-surface);
+  border-color: var(--dark-contrast-control-edge);
+  color: var(--dark-contrast-control-ink);
 }
 html[data-theme="dark"] body .app-shell :is(.settings-dialog, .settings-advanced-view) .settings-action-danger {
   border-color: rgba(255, 138, 128, .45);
   color: #ff8a80;
 }
-html[data-theme="dark"] body .app-shell :is(.settings-dialog, .settings-advanced-view) :is(.settings-action, .settings-done, .settings-close, .theme-option, .language-option) :is(span, p, label) {
-  color: inherit;
-}
 html[data-theme="dark"] body .app-shell .settings-dialog .settings-close {
   /* #8001: 배경 덮음은 지웠다 — 닫기 단추는 이 판의 칸 바탕 var(--card-bg)
      하나로(#202d3a). 테두리·글자 토큰은 그대로다. */
-  border-color: rgba(159, 192, 221, .28);
-  color: #dbe8f3;
+  border-color: var(--dark-contrast-control-edge);
+  color: var(--dark-contrast-control-ink);
 }
 html[data-theme="dark"] body .app-shell .settings-advanced-view .advanced-menu-link.selected {
   background: rgba(159, 192, 221, .16);
