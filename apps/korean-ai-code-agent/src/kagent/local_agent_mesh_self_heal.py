@@ -15,6 +15,9 @@ DEFAULT_COOLDOWN_SECONDS = 600.0
 DEFAULT_MAX_RESTARTS_PER_DAY = 2
 DEFAULT_STALE_SHELL_AGE_SECONDS = 900.0
 
+#: Chat's route for the bounded result of one self-recovery (apps/padiem-chat ops_pc_self_heal).
+SELF_HEAL_PATH = "/api/ops/pc/self-heal"
+
 
 @dataclass(frozen=True, slots=True)
 class Shell:
@@ -117,7 +120,7 @@ def report_recovery(recovery, *, opener=None) -> bool:
     output is sent. ``opener`` is injected for tests.
     """
 
-    from .local_agent_mesh_stall_watch import StallNotice, loopback_notify, source_id
+    from .local_agent_mesh_stall_watch import StallNotice, chat_origin, loopback_notify, source_id
 
     notice = StallNotice(
         node=recovery.node,
@@ -128,12 +131,7 @@ def report_recovery(recovery, *, opener=None) -> bool:
         source_id=source_id("selfheal-" + recovery.node, recovery.at),
         guide="",
     )
-    return loopback_notify(notice, origin=_loopback_origin(), opener=opener)
-
-
-def _loopback_origin():
-    import os
-    return os.environ.get("PADIEM_MESH_CHAT_ORIGIN", "http://127.0.0.1:8788")
+    return loopback_notify(notice, origin=chat_origin(), opener=opener)
 
 
 
@@ -206,33 +204,27 @@ def windows_restart_service() -> bool:
     return result.returncode == 0
 
 
-def report_result(recovery) -> None:
-    """Send the bounded result to both existing ops paths; never raises."""
+def report_result(recovery, *, opener=None) -> None:
+    """Send the bounded result to both existing ops paths; never raises.
+
+    Both go out through the stall watch's one delivery: the public Chat address (or
+    ``PADIEM_MESH_CHAT_ORIGIN``), a named User-Agent, no redirect followed. This runs as a
+    scheduled task on each managed PC, and a PC has no ``PADIEM_OPS_NOTIFY_KEY_PC``: without
+    it neither report is sent.
+    """
 
     try:
-        report_recovery(recovery)
+        report_recovery(recovery, opener=opener)
     except Exception:
         pass
     try:
-        import json
-        import os
-        import urllib.request
+        from .local_agent_mesh_stall_watch import chat_origin, post_ops_json
 
-        key = os.environ.get("PADIEM_OPS_NOTIFY_KEY_PC", "")
-        if not key:
-            return
-        body = json.dumps({
+        post_ops_json(SELF_HEAL_PATH, {
             "node": recovery.node, "at": recovery.at, "action": recovery.action,
             "detail": recovery.detail, "result": "ok" if recovery.action in
             ("shell_stopped", "restarted", "none") else "limited",
-        }).encode("utf-8")
-        request = urllib.request.Request(
-            _loopback_origin().rstrip("/") + "/api/ops/pc/self-heal",
-            data=body, method="POST",
-            headers={"content-type": "application/json", "X-Padiem-Ops-Notify-Key": key},
-        )
-        with urllib.request.urlopen(request, timeout=3):
-            return
+        }, origin=chat_origin(), opener=opener)
     except Exception:
         return
 
