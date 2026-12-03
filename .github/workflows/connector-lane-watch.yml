@@ -20,6 +20,7 @@ on:
       - ".github/workflows/connector-lane-watch.yml"
       - ".github/scripts/connector_lane_watch.py"
       - ".github/tests/test_connector_lane_watch.py"
+      - ".github/tests/test_connector_watch_host.py"
 
 permissions:
   contents: read
@@ -53,6 +54,13 @@ jobs:
           python -m py_compile .github/scripts/connector_lane_watch.py
           python .github/tests/test_connector_lane_watch.py
           echo 'CONNECTOR_WATCH_OFFLINE_ONLY=YES'
+
+      - name: Host-side watch contract (offline)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python .github/tests/test_connector_watch_host.py
+          echo 'CONNECTOR_WATCH_HOST_OFFLINE_ONLY=YES'
 
       - name: The watch cannot change production and asks for no configured secret
         shell: bash
