@@ -196,7 +196,7 @@ claude.ai·ChatGPT 웹 사용자 지정 커넥터가 공통 로그인으로 연�
 ### 도구
 
 - **`pc_devices`** — 토큰 소유 계정의 연결 PC 목록. 항목: 표시 이름, 기기 ID 끝 6자(id6), 온라인 여부(mesh_device_presence 180초 규칙), 기본 PC 여부. 전체 기기 ID·메시 노드 ID는 응답에 내려가지 않는다.
-- **모든 pc_* 도구** — 선택 인자 `device`(표시 이름 또는 id6). 비우면 토큰의 기본 PC(기존 동작 그대로).
+- **모든 pc_* 도구** — 선택 인자 `device`(표시 이름 또는 id6). 비우면 토큰의 기본 PC다. 기본 PC가 다시 등록되어 연결 ID가 바뀌었으면(이름과 끝 6자는 같음) 이 계정의 현재 PC 한 대로 간다(#94). 현재 PC가 없거나 여럿이면 `default_device_unavailable`·`device_ambiguous`로 거절하고 고를 PC의 이름과 id6를 안내한다. 작업 ID가 있는 후속 호출은 기본 PC를 보지 않고 작업을 만든 PC로 간다.
 
 ### 토큰 기기 범위
 
@@ -204,7 +204,7 @@ OAuth 동의 화면에서 "내 PC 전부"(기본) 또는 "고른 PC만"을 고�
 
 ### 안전 규칙 (Desktop Commander 원격 다중 PC 사고 #586·#599 대응)
 
-1. **명시한 device로만 실행한다.** `device`를 명시했는데 그 PC가 꺼져 있으면 `device_offline`, 토큰 범위 밖이면 `device_not_in_token_scope`로 거절한다. 다른 온라인 PC나 기본 PC로 조용히 넘어가지 않는다 — 기본 PC가 온라인인 상태에서도 선택 PC가 오프라인이면 실행하지 않는다. 같은 id6·이름이 여러 대면 `device_ambiguous`로 거절한다.
+1. **명시한 device로만 실행한다.** `device`를 명시했는데 그 PC가 꺼져 있으면 `device_offline`, 토큰 범위 밖이면 `device_not_in_token_scope`로 거절한다. 다른 온라인 PC나 기본 PC로 조용히 넘어가지 않는다 — 기본 PC가 온라인인 상태에서도 선택 PC가 오프라인이면 실행하지 않는다. 같은 id6·이름이 여러 대면 `device_ambiguous`로 거절한다. 기본 PC와 같은 끝 6자의 현재 PC가 한 대뿐이면(#94), 단일 PC 토큰과 범위가 정해진 토큰도 그 PC를 명시할 수 있다. 다른 계정의 PC와 토큰 범위 밖의 PC는 그대로 거절한다.
 2. **작업 ID 후속 호출은 그 작업을 만든 PC로 간다.** `pc_shell_start`를 기본이 아닌 PC에서 시작해도, 그 작업 ID의 `pc_shell_read`·`pc_shell_stop`은 그 PC의 작업에 도달한다(호출의 `device`가 달라도 작업 행의 PC가 우선). 다른 사용자·다른 토큰의 작업 ID는 소유권 오류(`이 작업을 확인할 수 없습니다`/`이 작업을 중지할 수 없습니다`)로 거절한다.
 3. **거절은 이유 코드와 감사로 남긴다.** `mcp_operation` 로그와 `padiem_mcp_audit` 행에 대상 PC 끝 6자를 남긴다(명령 원문은 기존 digest 규칙 유지).
 
