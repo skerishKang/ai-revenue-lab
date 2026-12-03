@@ -22,11 +22,21 @@ if (( ! apply )); then
 fi
 fail() { echo "OFFSITE_INSTALL=$1" >&2; exit 1; }
 [[ ${EUID} -eq 0 ]] || fail ROOT_REQUIRED
+modules=(
+  offsite_common.py
+  offsite_store.py
+  offsite_sources.py
+  offsite_upload.py
+  offsite_recovery.py
+)
 for required in \
   deploy/host-com2/offsite-backup/offsite.py \
   scripts/ops/com2_backup.py \
   scripts/ops/com2_backup_schedule.py; do
   [[ -e "$source_root/$required" ]] || fail SOURCE_MISSING
+done
+for module in "${modules[@]}"; do
+  [[ -e "$here/$module" ]] || fail SOURCE_MISSING
 done
 [[ -s /etc/padiem/offsite-backup.key ]] || fail KEY_FILE_MISSING
 [[ "$(stat -c %a /etc/padiem/offsite-backup.key 2>/dev/null || echo '')" == "600" ]] || fail KEY_FILE_NOT_0600
@@ -36,6 +46,9 @@ install -d -m 0700 /var/lib/padiem-offsite-backup
 if [[ ! -x "$app/venv/bin/python" ]]; then (umask 022; python3 -m venv "$app/venv"); fi
 (umask 022; "$app/venv/bin/python" -m pip --isolated install --index-url https://pypi.org/simple --disable-pip-version-check --require-hashes -r "$here/requirements.txt")
 install -m 0755 "$here/offsite.py" "$app/offsite.py"
+for module in "${modules[@]}"; do
+  install -m 0644 "$here/$module" "$app/$module"
+done
 # Reuse the reviewed envelope helpers instead of a drifting copy.
 ln -sfn "$source_root/scripts/ops/com2_backup.py" "$app/com2_backup.py"
 # Same for the generation authority: it is what decides which D1 generation is
