@@ -122,6 +122,20 @@ async def test_a_stop_with_the_search_id_finds_the_search_and_drops_its_record()
 
 
 @pytest.mark.asyncio
+async def test_a_continuation_that_also_carries_a_retry_key_keeps_it_for_the_keyed_dispatch():
+    history = Recorder()
+    await remember_search_call(history, uid=OWNER, tool_call_ref=KEYED_RUN, query="보고서", path=".", mode="name")
+    await attach_search_cursor(history, uid=OWNER, tool_call_ref=KEYED_RUN, raw=_answer())
+    page = await resolve_search_continuation(
+        history, uid=OWNER, arguments={"cursor": NEXT, "retry_key": "page-2"}, tool_name="pc_search")
+    assert page["retry_key"] == "page-2" and page["query"] == "보고서"
+    stop = await resolve_search_continuation(
+        history, uid=OWNER, arguments={"cursor": SEARCH, "cancel": True, "retry_key": "stop-1"},
+        tool_name="pc_search")
+    assert stop["retry_key"] == "stop-1" and stop["cancel"] is True
+
+
+@pytest.mark.asyncio
 async def test_another_owners_search_id_is_refused():
     history = Recorder()
     await remember_search_call(history, uid=OWNER, tool_call_ref=CALL_REF, query="보고서", path=".", mode="name")
