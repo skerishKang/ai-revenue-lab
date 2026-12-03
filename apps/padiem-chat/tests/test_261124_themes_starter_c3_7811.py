@@ -221,13 +221,15 @@ def test_the_card_caption_colour_is_painted_by_the_accessibility_sheet():
 
 def test_the_dark_card_edge_and_text_are_painted_by_the_dark_contrast_sheet():
     group = [
-        rule for rule in sheets.rules_with_selector("padiem-dark-contrast.css", ".starter")
-        if 'html[data-theme="dark"] body .app-shell :is(' in _norm(rule.selector)
+        rule for rule in sheets.rules("padiem-dark-contrast.css")
+        if any(".starter" in selector for selector in _selectors(rule))
     ]
     assert len(group) == 1
+    assert _norm(group[0].selector) == (
+        'html[data-theme="dark"] body .app-shell '
+        ':is(.message-bubble,.starter,.model-pill,.login-button)')
     declared = {prop: _norm(value) for prop, value in sheets.decl_map(group[0]).items()}
-    assert declared["border-color"] == "#435d72"
-    assert declared["color"] == "#edf6fe"
+    assert declared == {"border-color": "#435d72", "color": "#edf6fe"}
     dark = REMAINING['html[data-theme="dark"] .starter']
     assert "border-color" not in dark and "color" not in dark
 

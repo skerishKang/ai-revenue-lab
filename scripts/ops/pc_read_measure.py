@@ -49,6 +49,7 @@ META = "io.modelcontextprotocol/"
 DEFAULT_CONFIG_DIR = "/opt/padiem/com2-secrets/pc-read-metrics"
 DEFAULT_STORE = "/var/lib/padiem-pc-read-metrics/metrics.jsonl"
 RETENTION_DAYS = 7
+REQUEST_TIMEOUT_SECONDS = 120  # tier-limit-keep: 3 upstream response budget
 UNITS = (
     "padiem-chat-com2.service",
     "padiem-p01.service",
@@ -129,7 +130,15 @@ def verify_qa_pc_setup(token_path: str, lookup=None) -> dict:
 
 
 # --------------------------------------------------------------------- send
-def _tools_call(token: str, arguments: dict) -> dict:
+def _tools_call(token: str, arguments: dict, *, timeout_seconds: float | None = None) -> dict:
+    if timeout_seconds is not None and timeout_seconds <= 0:
+        return {
+            "started_at": iso(), "started_epoch": time.time(),
+            "ended_epoch": time.time(), "http_status": 0, "request_id": "",
+            "error": "TimeoutError", "elapsed_ms": 0.0,
+            "call_status": None, "call_code": None,
+            "content_head20": None, "job_id": arguments.get("job_id"),
+        }
     body = json.dumps({
         "jsonrpc": "2.0", "id": 1, "method": "tools/call",
         "params": {
@@ -156,7 +165,9 @@ def _tools_call(token: str, arguments: dict) -> dict:
     structured: dict = {}
     error = ""
     try:
-        with urllib.request.urlopen(request, timeout=120) as response:
+        with urllib.request.urlopen(
+                request, timeout=(REQUEST_TIMEOUT_SECONDS if timeout_seconds is None
+                                  else timeout_seconds)) as response:
             status = response.status
             request_id = response.headers.get("X-Request-Id", "")
             payload = json.loads(response.read(4_000_000))
@@ -208,12 +219,23 @@ def continue_probe(token: str, job_id: str, *, budget_seconds: float,
     Returns the last reply. Only the caller's own pass rule decides a result;
     this function never turns a queued job into a success.
     """
-    deadline = clock() + budget_seconds
-    probe = _tools_call(token, {"job_id": job_id})
+    started = clock()
+    deadline = started + budget_seconds
+
+    def read_job() -> dict:
+        remaining = max(0.0, deadline - clock())
+        return _tools_call(
+            token, {"job_id": job_id},
+            timeout_seconds=min(REQUEST_TIMEOUT_SECONDS, remaining),
+        )
+
+    probe = read_job()
     while (probe.get("error") is None and probe.get("call_status") in CONTINUING_STATUSES
            and clock() < deadline):
-        sleep(interval_seconds)
-        probe = _tools_call(token, {"job_id": job_id})
+        remaining = deadline - clock()
+        sleep(min(interval_seconds, remaining))
+        probe = read_job()
+    probe["wait_elapsed_ms"] = round((clock() - started) * 1000.0, 1)
     return probe
 
 
@@ -500,7 +522,9 @@ STAGES = (
 
 def warn_if_needed(row: dict) -> bool:
     end_to_end = row.get("stages", {}).get("end_to_end_ms")
-    failed = row.get("http_status") != 200 or row.get("call_status") != "completed"
+    outcome = row.get("outcome")
+    failed = (outcome in {"failed", "timeout"} if outcome is not None else
+              row.get("http_status") != 200 or row.get("call_status") != "completed")
     slow = isinstance(end_to_end, (int, float)) and end_to_end > 30_000
     return failed or slow
 
@@ -527,25 +551,79 @@ def cmd_run(args) -> int:
         return 2
 
     probe = send_probe(token, path)
+    submitted_at = probe["started_epoch"]
+    submitted_iso = probe["started_at"]
+    submitted_request_id = probe["request_id"]
+    submitted_elapsed_ms = probe["elapsed_ms"]
+    timed_out = False
+    if (probe.get("error") is None and probe.get("http_status") == 200
+            and probe.get("call_status") in CONTINUING_STATUSES):
+        job_id = probe.get("job_id")
+        if job_id:
+            # The submission already used part of the existing HTTP wait limit.
+            remaining_budget = max(
+                0.0, REQUEST_TIMEOUT_SECONDS - probe["elapsed_ms"] / 1000.0,
+            )
+            wait_elapsed_ms = 0.0
+            if remaining_budget == 0.0:
+                timed_out = True
+            else:
+                settled = continue_probe(
+                    token, job_id, budget_seconds=remaining_budget,
+                    interval_seconds=3,  # tier-limit-keep: 2 avoid duplicate reads
+                )
+                wait_elapsed_ms = settled.get("wait_elapsed_ms", 0.0)
+                timed_out = (
+                    settled.get("call_status") in CONTINUING_STATUSES
+                    or settled.get("error") == "TimeoutError"
+                )
+                probe = settled
+            probe["started_epoch"] = submitted_at
+            probe["started_at"] = submitted_iso
+            probe["request_id"] = submitted_request_id
+            probe["elapsed_ms"] = round(
+                (submitted_elapsed_ms + wait_elapsed_ms) if timed_out else
+                (probe["ended_epoch"] - submitted_at) * 1000.0,
+                1,
+            )
+            if timed_out:
+                probe["ended_epoch"] = submitted_at + probe["elapsed_ms"] / 1000.0
+        else:
+            probe["error"] = "job_id_missing"
+
     time.sleep(1.5)  # let the result/telemetry lines land before reading
     lines = read_journal(probe["started_epoch"])
     stages = correlate(lines, probe)
+    if timed_out:
+        outcome, reason_code = "timeout", "timeout"
+    elif (probe.get("error") is not None or probe.get("http_status") != 200
+          or probe.get("call_status") != "completed"):
+        outcome = "failed"
+        if probe.get("call_status") in {"failed", "unavailable"}:
+            reason_code = probe.get("call_code") or probe["call_status"]
+        else:
+            reason_code = (probe.get("error") or
+                           ("http_%s" % probe.get("http_status")
+                            if probe.get("http_status") != 200 else
+                            probe.get("call_code") or probe.get("call_status") or "unknown"))
+    else:
+        outcome, reason_code = "success", None
     row = {
         "ts": iso(), "ts_epoch": time.time(), "device": args.device,
         "label": args.label, "http_status": probe["http_status"],
         "call_status": probe["call_status"], "call_code": probe["call_code"],
         "error": probe["error"], "request_id": probe["request_id"],
-        "elapsed_ms": probe["elapsed_ms"],
+        "elapsed_ms": probe["elapsed_ms"], "outcome": outcome,
+        "reason_code": reason_code,
         "content_head20": probe.get("content_head20"), "stages": stages,
     }
     append_row(args.store, row)
     print(json.dumps(row, ensure_ascii=False))
     if warn_if_needed(row):
+        warning_reason = (reason_code if outcome in {"failed", "timeout"} else "slow")
         print("PC_READ_METRICS WARN device=%s reason=%s end_to_end_ms=%s"
-              % (args.device, "failed" if probe["http_status"] != 200 or probe["call_status"] != "completed" else "slow",
-                 stages.get("end_to_end_ms")), file=sys.stderr)
-        return 1
-    return 0
+              % (args.device, warning_reason, stages.get("end_to_end_ms")), file=sys.stderr)
+    return 1 if outcome in {"failed", "timeout"} else 0
 
 
 def cmd_summarize(args) -> int:
@@ -565,9 +643,10 @@ def cmd_summarize(args) -> int:
     for row in rows:
         stages = row.get("stages", {})
         cells = " ".join("%s=%s" % (name, stages.get(key)) for name, key in STAGES)
-        print("%s device=%s label=%s http=%s call=%s %s"
+        print("%s device=%s label=%s http=%s call=%s outcome=%s reason=%s %s"
               % (row.get("ts"), row.get("device"), row.get("label"),
-                 row.get("http_status"), row.get("call_status"), cells))
+                 row.get("http_status"), row.get("call_status"),
+                 row.get("outcome"), row.get("reason_code"), cells))
     return 0
 
 

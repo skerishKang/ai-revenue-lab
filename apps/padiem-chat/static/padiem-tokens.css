@@ -1623,6 +1623,12 @@ html[data-theme="dark"] {
   --themes-c3-body-before-surface: none;
   --themes-c3-body-before-shadow: none;
   --themes-c3-body-grain-opacity: .03;
+  /* #7811 C3: padiem-dark-contrast.css 설정 칸의 표면·테두리·잉크 역할.
+     그 시트가 실제로 칠하던 값을 그대로 옮긴다. */
+  --dark-contrast-control-surface: rgba(255, 255, 255, .08);
+  --dark-contrast-control-surface-hover: rgba(255, 255, 255, .14);
+  --dark-contrast-control-edge: rgba(159, 192, 221, .28);
+  --dark-contrast-control-ink: #dbe8f3;
   /* #405365는 padiem-dark-contrast.css가 덮어쓰던 실제 값이다(그 시트의
      테마 수준 정의는 이쪽으로 옮김). */
   --line: #405365;
