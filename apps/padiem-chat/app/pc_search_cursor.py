@@ -1,9 +1,15 @@
 """#106: a search page or a stop names only its cursor; the search itself is recovered from the record.
 
 The first call of a search is recorded under its owner and tool call ref when it is dispatched.
-The PC answer that names next_cursor attaches that cursor to the record. A later page, or a stop,
-that names only the cursor is filled from that record, for the same owner only. The PC keeps its
-own binding check, so anything that does not match its state is still refused there.
+The PC answer that names next_cursor attaches that cursor to the record, and so does the search_id
+the same answer names when it is another id (a walk answer's search_id is the id the search started
+with; its next_cursor is new on every page; a stop is given the search_id). A later page, or a
+stop, that names only the cursor is filled from that record, for the same owner only. The PC keeps
+its own binding check, so anything that does not match its state is still refused there.
+
+A search started with a retry key has no call ref in the queue: the key is kept in the dispatch's
+tool_request_ref and tool_call_ref stays empty. One retry key is one run and one call, so such a
+search is recorded under its run, and its result finds the record by the same run.
 """
 from __future__ import annotations
 
@@ -11,6 +17,7 @@ import json
 import re
 from typing import Any
 
+from padiem_ai_core.pc_file_receipts import keyed_file_job_id
 from padiem_ai_core.pc_walk_arguments import SEARCH_CURSOR
 
 #: The MCP search tools that page. A name search pages as the recursive tool; a content search as its own.
@@ -64,9 +71,30 @@ async def resolve_search_continuation(history, *, uid, arguments, tool_name) -> 
     return filled
 
 
-async def remember_search_call(history, *, uid, tool_call_ref, query, path, mode) -> None:
+def search_record_ref(*, tool_call_ref, keyed_run_id=None):
+    """The name a search call is recorded under: its run when it carries a retry key, else its call ref."""
+    return keyed_run_id if isinstance(keyed_run_id, str) and keyed_run_id else tool_call_ref
+
+
+def dispatched_search_ref(dispatch) -> str | None:
+    """The name a result finds its record by: the dispatch's call ref, or the run of a keyed search."""
+    if not isinstance(dispatch, dict):
+        return None
+    ref = dispatch.get("tool_call_ref")
+    if isinstance(ref, str) and ref:
+        return ref
+    run = dispatch.get("run_id")
+    try:
+        keyed_file_job_id(run)  # only a keyed file run has no call ref and still carries a search record
+    except ValueError:
+        return None
+    return run
+
+
+async def remember_search_call(history, *, uid, tool_call_ref, query, path, mode, keyed_run_id=None) -> None:
     """Record a dispatched search call. Bookkeeping never fails the search itself."""
     remember = getattr(history, "remember_search_call", None)
+    tool_call_ref = search_record_ref(tool_call_ref=tool_call_ref, keyed_run_id=keyed_run_id)
     if remember is None or not isinstance(uid, str) or not uid or not tool_call_ref or not query:
         return
     try:
@@ -98,8 +126,12 @@ async def attach_search_cursor(history, *, uid, tool_call_ref, raw) -> None:
     cursor = next_cursor_of(raw)
     if attach is None or cursor is None or not isinstance(uid, str) or not uid or not tool_call_ref:
         return
+    search_id = search_id_of(raw)
     try:
-        await attach(user_id=uid, tool_call_ref=tool_call_ref, cursor=cursor)
+        if search_id is None or search_id == cursor:
+            await attach(user_id=uid, tool_call_ref=tool_call_ref, cursor=cursor)
+        else:
+            await attach(user_id=uid, tool_call_ref=tool_call_ref, cursor=cursor, search_id=search_id)
     except Exception:
         return
 
@@ -110,6 +142,15 @@ def search_ended_id(raw) -> str | None:
         if body.get("continuation_allowed") is False and body.get("next_cursor") is None:
             value = body.get("search_id")
             return value if isinstance(value, str) and SEARCH_CURSOR.fullmatch(value) else ""
+    return None
+
+
+def search_id_of(raw) -> str | None:
+    """The id of the whole search an answer names (its start id), when it is well formed."""
+    for body in _bodies(raw):
+        value = body.get("search_id")
+        if isinstance(value, str) and SEARCH_CURSOR.fullmatch(value):
+            return value
     return None
 
 

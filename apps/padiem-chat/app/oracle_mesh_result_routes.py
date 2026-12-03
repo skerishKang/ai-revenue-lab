@@ -109,9 +109,9 @@ async def oracle_mesh_read_result(request: Request) -> JSONResponse:
         if resp is not None:
             return resp
         # #106: a search answer that names next_cursor links that cursor to its recorded call.
-        from .pc_search_cursor import attach_search_cursor
+        from .pc_search_cursor import attach_search_cursor, dispatched_search_ref
         await attach_search_cursor(history_store, uid=dispatch.get("user_id"),
-                                   tool_call_ref=dispatch.get("tool_call_ref"), raw=raw)
+                                   tool_call_ref=dispatched_search_ref(dispatch), raw=raw)
         claim = dispatch["claim"]
         if dispatch["finished_at"]:
             return result_receipt(dispatch, status=status, appended=False, claim=claim)
