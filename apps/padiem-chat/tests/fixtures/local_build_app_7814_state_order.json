@@ -15,6 +15,7 @@
    "worker_cache_generation",
    "feedback_store",
    "ops_audit_store",
+   "persona_key_store",
    "ops_member_store",
    "ops_round_score_store",
    "ops_alert_store",
@@ -281,6 +282,7 @@
    "pc_pairing_user_manifest_sha256",
    "pc_pairing_user_parser_sha256",
    "pdfmd_com2_ready",
+   "persona_key_store",
    "platform_admin_authority",
    "platform_admin_role_store",
    "project_file_store",
@@ -374,6 +376,31 @@
     [
      "GET",
      "HEAD"
+    ]
+   ],
+   [
+    "/api/auth/persona-key",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/admin/persona-keys",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/admin/persona-keys",
+    [
+     "GET",
+     "HEAD"
+    ]
+   ],
+   [
+    "/api/admin/persona-keys/{key_id}/revoke",
+    [
+     "POST"
     ]
    ],
    [
@@ -2638,6 +2665,7 @@
    "worker_cache_generation",
    "feedback_store",
    "ops_audit_store",
+   "persona_key_store",
    "ops_member_store",
    "ops_round_score_store",
    "ops_alert_store",
@@ -2904,6 +2932,7 @@
    "pc_pairing_user_manifest_sha256",
    "pc_pairing_user_parser_sha256",
    "pdfmd_com2_ready",
+   "persona_key_store",
    "platform_admin_authority",
    "platform_admin_role_store",
    "project_file_store",
@@ -2997,6 +3026,31 @@
     [
      "GET",
      "HEAD"
+    ]
+   ],
+   [
+    "/api/auth/persona-key",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/admin/persona-keys",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/admin/persona-keys",
+    [
+     "GET",
+     "HEAD"
+    ]
+   ],
+   [
+    "/api/admin/persona-keys/{key_id}/revoke",
+    [
+     "POST"
     ]
    ],
    [

@@ -67,6 +67,31 @@
    ]
   ],
   [
+   "/api/auth/persona-key",
+   [
+    "POST"
+   ]
+  ],
+  [
+   "/api/admin/persona-keys",
+   [
+    "POST"
+   ]
+  ],
+  [
+   "/api/admin/persona-keys",
+   [
+    "GET",
+    "HEAD"
+   ]
+  ],
+  [
+   "/api/admin/persona-keys/{key_id}/revoke",
+   [
+    "POST"
+   ]
+  ],
+  [
    "/api/admin/round-scores",
    [
     "GET",
@@ -2435,6 +2460,7 @@
   "pc_pairing_user_manifest_sha256",
   "pc_pairing_user_parser_sha256",
   "pdfmd_com2_ready",
+  "persona_key_store",
   "platform_admin_authority",
   "platform_admin_role_store",
   "project_file_store",
