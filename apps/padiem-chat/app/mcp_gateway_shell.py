@@ -71,6 +71,16 @@ PC_SHELL_INLINE_READ_SECONDS = 1.0
 PC_SHELL_READ_LONG_POLL_SECONDS = 20.0  # tier-limit-keep: 3 upstream response budget
 _UTF8_MAX_BYTES = 4  # tier-limit-keep: 4 the longest UTF-8 character; a window the store cut is short by at most 3 bytes
 PC_SHELL_READ_PROBE_SECONDS = 1.0  # tier-limit-keep: 2 avoid duplicate client checks
+#: One pc_shell_read reply is the MCP message the client receives: the whole JSON-RPC body.
+#: 12-03 04:24 UTC: an admin's read of an 8,640,000-byte stored copy came back as one reply,
+#: and the receiving side refused it ("message too large"), closing the connection. The same
+#: copy read in 262,144-byte windows, one reply each, came back equal to the original. The
+#: receiving side's exact limit is not known here, so the reply is held to 256 KiB, the unit
+#: pc_chunk_result.py already checks a PC output against. The output sits in the reply twice,
+#: each copy escaped by the JSON encoder, so the window is sized by the measured reply.
+PC_SHELL_READ_REPLY_MAX_BYTES = 256 * 1024  # tier-limit-keep: 3 receiving-side MCP message size
+_REPLY_ENVELOPE_RESERVE_BYTES = 2 * 1024  # tier-limit-keep: 3 receiving-side MCP message size; room for the JSON-RPC id and protocol fields
+_MIN_REPLY_EXPANSION = 2  # the output is in the reply twice (text and structuredContent)
 _RETRY_KEY = re.compile(r"[A-Za-z0-9._:-]{1,128}")
 _DISPATCH_ID = re.compile(r"dsp_[0-9a-f]{32}\Z")
 _OUTPUT_HANDLE = re.compile(r"[0-9a-f]{64}\Z")
@@ -1074,55 +1084,106 @@ async def _job_snapshot(request, *, identity, subject_id, job_id, offset, length
                                      private=private, result=result, ref=ref, offset=offset, length=length)
 
 
+def _stored_page_outcome(result, ref, dispatch, output, start, end, committed, eof):
+    """The answer for the stored-output bytes [start, end), built the same way whether measured or sent."""
+    exit_code = dispatch.get("exit_code")
+    return {
+        **result, "output": output, "offset": start, "bytes_returned": end - start,
+        "next_offset": end, "committed_bytes": committed, "eof": eof, "output_ref": ref,
+        "answer": "PC 작업 출력을 읽었습니다." + _truncated_output_hint(ref, end),
+        "audit": {
+            "exit_code": (exit_code if isinstance(exit_code, int) and not isinstance(exit_code, bool)
+                          else None),
+            "output_bytes": ref["size"],
+            "output_truncated": ref["truncated"],
+        },
+    }
+
+
+def _reply_bytes(outcome) -> int:
+    """Bytes of the MCP reply that carries this outcome (the transport imports this module)."""
+    from .mcp_gateway_transport import reply_body_bytes
+    return reply_body_bytes(outcome)
+
+
 async def _stored_output_page(request, *, identity, subject_id, dispatch, private, result, ref, offset, length):
     """One byte range of a stored output: a command's, or a large read's (ops issue 102).
 
     The queue answers one transfer window per call, so a range longer than one window is
     joined from successive calls. Each call resumes at the previous next_offset, so the
     pieces meet on character boundaries. The join ends at the requested length, at the end
-    of the output, or when the response budget is spent; an answer that stops short carries
-    next_offset, where the next read goes on.
+    of the output, when the time budget is spent, or when the reply is full: one reply is
+    one MCP message, and its size is measured with the JSON escaping it really carries
+    (#9365 removed the 64 KiB cap on one reply, so the whole range came back as one reply;
+    a message past the receiving side's size closes the connection). An answer that stops short carries next_offset, where the next
+    read goes on.
     """
     reader = getattr(getattr(request.app.state, "history_store", None), "read_pc_output", None)
     if not callable(reader):
         return _terminal_without_output(result, "pc_output_read_failed")
     bounded_offset = min(offset, ref["size"])
     stop_at = _NOW() + PC_SHELL_READ_LONG_POLL_SECONDS
-    pieces, cursor, wanted = [], bounded_offset, length
+    budget = PC_SHELL_READ_REPLY_MAX_BYTES - _REPLY_ENVELOPE_RESERVE_BYTES
+    parts, start, cursor, wanted = [], bounded_offset, bounded_offset, length
+    committed, eof = ref["size"], False
+    size = _reply_bytes(_stored_page_outcome(result, ref, dispatch, "", cursor, cursor, committed, eof))
+    ratio = _MIN_REPLY_EXPANSION
+    accepted = None
     while True:
-        asked = wanted
-        try:
-            page = await reader(user_id=identity["user_id"], subject_id=subject_id,
-                                run_id=dispatch["run_id"], device_id=private["device_id"],
-                                handle=ref["handle"], offset=cursor, length=asked)
-        except Exception:
-            return _terminal_without_output(result, "pc_output_read_failed")
-        piece = _output_page_fields(page, offset=cursor, length=asked, size=ref["size"])
-        if piece is None:
-            return _terminal_without_output(result, "pc_output_read_failed")
-        if pieces and piece["bytes_returned"] > asked:
-            # The store finishes a character that the window cuts; past the requested
-            # length that character waits for the next read, which starts at cursor.
+        asked = int(max(budget - size, 0) / ratio)
+        if asked > PC_OUTPUT_PART_BYTES:
+            asked = PC_OUTPUT_PART_BYTES
+        if asked > wanted:
+            asked = wanted
+        if not parts:
+            if wanted > 0:
+                asked = max(asked, 1)  # the first piece always goes ahead
+        elif asked < 1:
             break
-        pieces.append(piece)
-        last = piece
+        piece = candidate = candidate_size = None
+        while True:
+            try:
+                page = await reader(user_id=identity["user_id"], subject_id=subject_id,
+                                    run_id=dispatch["run_id"], device_id=private["device_id"],
+                                    handle=ref["handle"], offset=cursor, length=asked)
+            except Exception:
+                return _terminal_without_output(result, "pc_output_read_failed")
+            fields = _output_page_fields(page, offset=cursor, length=asked, size=ref["size"])
+            if fields is None:
+                return _terminal_without_output(result, "pc_output_read_failed")
+            if parts and fields["bytes_returned"] > asked:
+                # The store finishes a character that the window cuts; past the requested
+                # length that character waits for the next read, which starts at cursor.
+                break
+            piece_start = start if parts else fields["offset"]
+            candidate = _stored_page_outcome(
+                result, ref, dispatch, "".join(parts) + fields["output"], piece_start,
+                fields["next_offset"], fields["committed_bytes"], fields["eof"])
+            candidate_size = _reply_bytes(candidate)
+            if candidate_size <= budget:
+                piece = fields
+                break
+            if asked <= 1:
+                break  # not even one more character fits this reply; the next reply starts here
+            asked = max(1, asked // 2)
+        if piece is None:
+            break
+        if not parts:
+            start = piece["offset"]
+        parts.append(piece["output"])
+        if piece["bytes_returned"]:
+            ratio = max(ratio, (candidate_size - size) / piece["bytes_returned"])
+        size, accepted = candidate_size, candidate
         cursor = piece["next_offset"]
-        wanted = asked - piece["bytes_returned"]
+        committed, eof = piece["committed_bytes"], piece["eof"]
+        wanted -= piece["bytes_returned"]
         # Only a window the store filled leaves more to read; a shorter page ends the answer.
         filled = min(asked, PC_OUTPUT_PART_BYTES) - piece["bytes_returned"] < _UTF8_MAX_BYTES
-        if piece["eof"] or wanted <= 0 or not piece["bytes_returned"] or not filled or _NOW() >= stop_at:
+        if eof or wanted <= 0 or not piece["bytes_returned"] or not filled or _NOW() >= stop_at:
             break
-    page_fields = {"output": "".join(part["output"] for part in pieces), "offset": pieces[0]["offset"],
-                   "bytes_returned": cursor - pieces[0]["offset"], "next_offset": cursor,
-                   "committed_bytes": last["committed_bytes"], "eof": last["eof"]}
-    return {**result, **page_fields, "output_ref": ref,
-            "answer": "PC 작업 출력을 읽었습니다." + _truncated_output_hint(ref, page_fields["next_offset"]),
-            "audit": {"exit_code": (dispatch.get("exit_code")
-                                     if isinstance(dispatch.get("exit_code"), int)
-                                     and not isinstance(dispatch.get("exit_code"), bool)
-                                     else None),
-                      "output_bytes": ref["size"],
-                      "output_truncated": ref["truncated"]}}
+    if accepted is None:
+        return _terminal_without_output(result, "pc_output_read_failed")
+    return accepted
 
 
 def _dispatch_refusal_code(payload) -> str | None:
