@@ -7,6 +7,7 @@ from typing import Any, Callable
 
 from app.pilot.catalog import get_catalog_by_id
 from app.pilot.errors import NoSafeRoute
+from padiem_ai_core.tier_limits import MEMBER_LIMITS
 
 # #4379: a pilot image carries no PADIEM byte total. The media type, the
 # magic bytes and the base64 shape stay. This symbol is retained for import
@@ -58,7 +59,9 @@ def validate_image_data_url(value: Any) -> str:
     return f"data:{media_type};base64,{payload}"
 
 
-def validate_user_multimodal_content(content: Any) -> list[dict[str, Any]]:
+def validate_user_multimodal_content(
+    content: Any, *, text_chars_limit: int | None = MEMBER_LIMITS.multimodal_text_chars,
+) -> list[dict[str, Any]]:
     if not isinstance(content, list) or not 2 <= len(content) <= 4:
         raise MultimodalContractError("multimodal user content must have 2–4 parts")
 
@@ -79,8 +82,9 @@ def validate_user_multimodal_content(content: Any) -> list[dict[str, Any]]:
                 raise MultimodalContractError("text part must contain non-empty text")
             text = text.strip()
             total_text_chars += len(text)
-            if total_text_chars > 32000:
-                raise MultimodalContractError("multimodal text must not exceed 32000 characters")
+            if text_chars_limit is not None and total_text_chars > text_chars_limit:
+                raise MultimodalContractError(
+                    f"multimodal text must not exceed {text_chars_limit} characters")
             text_count += 1
             normalized.append({"type": "text", "text": text})
             continue

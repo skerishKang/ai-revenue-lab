@@ -33,6 +33,13 @@ DESIGNER_STATE_VALUES_MEMBER = 200
 SCAN_DAILY_PAGES_MEMBER = 20
 OFFICE_CHOOSER_FILE_BYTES_MEMBER = 10 * 1024 * 1024
 CASE_FOLDER_REVIEW_PAGES_MEMBER = 80
+#: #9097: the connector read's JSON as model context. The member row keeps the cut
+#: that has always been there; the administrator row has no cut of ours, and an
+#: over-long context is refused by the model, which reports it as its own error.
+CONNECTOR_RESULT_CONTEXT_CHARS_MEMBER = 24_000
+#: #9097: one pilot (BYOK gateway) request's text total across its parts. The pilot has
+#: no administrator route, so the member value is the one every caller gets.
+MULTIMODAL_TEXT_CHARS_MEMBER = 32_000
 
 
 @dataclass(frozen=True)
@@ -107,6 +114,8 @@ class TierLimits:
     scan_daily_pages: int | None = None
     office_chooser_file_bytes: int | None = None
     case_folder_review_pages: int | None = None
+    connector_result_context_chars: int | None = None
+    multimodal_text_chars: int | None = None
 
 
 
@@ -175,6 +184,8 @@ MEMBER_LIMITS = TierLimits(
     scan_daily_pages=SCAN_DAILY_PAGES_MEMBER,
     office_chooser_file_bytes=OFFICE_CHOOSER_FILE_BYTES_MEMBER,
     case_folder_review_pages=CASE_FOLDER_REVIEW_PAGES_MEMBER,
+    connector_result_context_chars=CONNECTOR_RESULT_CONTEXT_CHARS_MEMBER,
+    multimodal_text_chars=MULTIMODAL_TEXT_CHARS_MEMBER,
 
 )
 ADMIN_LIMITS = TierLimits(
@@ -220,6 +231,8 @@ ADMIN_LIMITS = TierLimits(
     scan_daily_pages=None,
     office_chooser_file_bytes=None,
     case_folder_review_pages=None,
+    connector_result_context_chars=None,
+    multimodal_text_chars=None,
 )
 
 

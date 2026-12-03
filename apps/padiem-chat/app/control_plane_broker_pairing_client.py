@@ -354,7 +354,7 @@ class CloudflareCanonicalBrokerPairingClient:
             or type(result.get("devices")) is not list
             or type(result.get("device_count")) is not int
             or type(result.get("max_devices")) is not int
-            or not 0 < result["max_devices"] <= 256
+            or not 0 < result["max_devices"] <= 256  # tier-limit-keep: 1 원격 응답 크기 검사(보안): 목록을 메모리에 받기 전 길이 확인, 제품 상한 아님
             or result["device_count"] != len(result["devices"])
             or result["device_count"] > result["max_devices"]
         ):

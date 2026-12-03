@@ -750,7 +750,7 @@ class CloudflareDriveCaseFolderEngineClient:
                 or page_number <= previous_page
                 or isinstance(char_count, bool)
                 or not isinstance(char_count, int)
-                or not 1 <= char_count <= 16000  # tier-limit-keep: 3 한 쪽 텍스트 조각
+                or not 1 <= char_count <= 16000  # tier-limit-keep: 3 Engine 정규 한 쪽 기록 상한(Engine 이 같은 값으로 413 거절)
             ):
                 raise self._malformed(PDF_REVIEW_OPERATION)
             previous_page = page_number
@@ -776,7 +776,7 @@ class CloudflareDriveCaseFolderEngineClient:
                 or item.get("provider") != "padiem_drive_index"
                 or isinstance(content_chars, bool)
                 or not isinstance(content_chars, int)
-                or not 1 <= content_chars <= 6000  # tier-limit-keep: 3 항목 본문 조각
+                or not 1 <= content_chars <= 6000  # tier-limit-keep: 3 색인 항목 본문 조각 계약(생산 쪽 색인이 정한 값)
             ):
                 raise self._malformed(PDF_REVIEW_OPERATION)
             item_locator = checked_locator(item.get("document_locator"))
