@@ -303,3 +303,31 @@ def test_concurrent_deliveries_share_one_receipt_and_one_message(result_stack):
                 assert left.json()["receiptId"] == right.json()["receiptId"]
                 assert len(_attempts(system)) == len(_messages(system)) == 1
     asyncio.run(scenario())
+
+
+def test_cancel_ack_with_output_remains_current_and_replay_safe(result_stack):
+    async def scenario():
+        async with asyncio.timeout(10):
+            with result_stack() as system:
+                dispatch_id = await _claim(system)
+                assert await system.queue.cancel_oracle_mesh_dispatches_for_run(
+                    user_id=OWNER, run_id=RUN,
+                ) == 1
+                output = "STOP-TEST-01\r\nSTOP-TEST-02\r\n"
+                wire = {**_wire(dispatch_id, output), "termination": "cancelled", "exit_code": None}
+                result = await _post(system, wire)
+                assert result.status_code == 200, result.json()
+                receipt = result.json()["receiptId"]
+                [attempt] = _attempts(system)
+                assert attempt["disposition"] == "current"
+                assert attempt["receipt_kind"] == "cancel_ack"
+                assert _job(system, dispatch_id)[:3] == ("failed", "cancelled", _sha(output))
+                original = await system.history.read_oracle_mesh_original(
+                    user_id=OWNER, dispatch_id=dispatch_id, conversation_id=CONV,
+                    message_id=attempt["original_message_id"], attempt_ref=receipt,
+                )
+                assert original == (output.encode(), _sha(output))
+                replay = await _post(system, wire)
+                assert replay.status_code == 200 and replay.json()["receiptId"] == receipt
+                assert len(_attempts(system)) == 1
+    asyncio.run(scenario())

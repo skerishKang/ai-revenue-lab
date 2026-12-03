@@ -39,14 +39,12 @@ def parse_user_helper_outcome(raw: bytes) -> OracleMeshExecutionOutcome:
     if not isinstance(obj, dict):
         return OracleMeshExecutionOutcome(termination="exited", exit_code=1, body=raw if isinstance(raw,(bytes,bytearray)) else text.encode("utf-8","replace"))
     status = obj.get("status")
-    if status == "cancelled":
-        # The helper ended the child because the owner stopped the dispatch
-        # or the SYSTEM client went away. That is a stop, not a silent reply.
-        return OracleMeshExecutionOutcome(termination="cancelled", exit_code=None, body=b"")
-    if status == "ok":
+    if status in ("cancelled", "ok"):
         body = combine_process_streams(
             _helper_stream_bytes(obj.get("stdout_b64")), _helper_stream_bytes(obj.get("stderr_b64")),
         )
+        if status == "cancelled":
+            return OracleMeshExecutionOutcome(termination="cancelled", exit_code=None, body=body)
         code = obj.get("exit_code")
         if isinstance(code, bool) or not isinstance(code, int): code = 0
         return OracleMeshExecutionOutcome(termination="exited", exit_code=code, body=body)

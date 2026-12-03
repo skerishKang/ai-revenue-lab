@@ -71,7 +71,7 @@ async def receive_attempt(store, dispatch_id, nonce_digest, node_ref, result):
     termination = result["termination"]
     exit_code = result["exit_code"]
     fingerprint = result["fingerprint"]
-    receipt_kind = "cancel_ack" if termination == "cancelled" and size == 0 else "result"
+    receipt_kind = "cancel_ack" if termination == "cancelled" else "result"
     receipt = "mpr_" + hashlib.sha256(f"{dispatch_id}:{nonce_digest}:{receipt_kind}".encode()).hexdigest()
     await store._batch_run([
         (

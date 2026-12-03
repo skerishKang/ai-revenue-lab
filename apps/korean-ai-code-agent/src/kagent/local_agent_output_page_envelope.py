@@ -128,7 +128,7 @@ def _range_page(offset: int, length: int, fields) -> tuple[str, int, bytes]:
     # The rest of a complete reply says what follows the value (stderr), or what a refusal gives instead.
     after = _unwrapped(head + rest) if closed and rest is not None else None
     written, data = 0, b""
-    if _status(head) == "ok":
+    if _status(head) in ("ok", "cancelled"):
         part = _stdout_part(offset, length, chars, closed, last, window)
         if part is None:
             return _nothing_yet(offset)
