@@ -48,15 +48,26 @@ def check_out_path(out: str, *, repo_root: Path = REPO_ROOT) -> Path:
         raise ToolError("OUT_INSIDE_REPO")
     if path.exists():
         raise ToolError("OUT_EXISTS")
+    if key_id_path(path).exists():
+        raise ToolError("OUT_EXISTS")
     if not path.parent.is_dir():
         raise ToolError("OUT_DIR_MISSING")
     return path
 
 
-def write_key_file(path: Path, key: str) -> None:
+def key_id_path(path: Path) -> Path:
+    """Next to the key file: the key id (not the key, not its hash) for browser login."""
+    return path.with_name(path.name + ".id")
+
+
+def write_key_file(path: Path, key: str, key_id: str | None = None) -> None:
     fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w", encoding="ascii") as handle:
         handle.write(key + "\n")
+    if key_id is not None:
+        fd = os.open(str(key_id_path(path)), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="ascii") as handle:
+            handle.write(key_id + "\n")
 
 
 async def run_issue(store, audit, *, account, out, apply=False, repo_root: Path = REPO_ROOT):
@@ -74,7 +85,7 @@ async def run_issue(store, audit, *, account, out, apply=False, repo_root: Path 
     except PersonaKeyError as exc:
         raise ToolError(exc.code.upper()) from None
     try:
-        write_key_file(path, key)
+        write_key_file(path, key, row["id"])
     except Exception:
         await store.revoke(row["id"])      # a key nobody holds must not stay live
         raise ToolError("OUT_WRITE_FAILED") from None

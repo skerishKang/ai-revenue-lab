@@ -12,6 +12,15 @@ PERSONA_KEY_BLOCKED_ACTIONS = ("password_change", "account_delete", "payment")
 PERSONA_KEY_FORBIDDEN_CODE = "persona_key_session_forbidden"
 
 
+def persona_key_id_of(request) -> str | None:
+    """키 세션이면 그 키의 식별자(키 원본·해시가 아니다), 아니면 None."""
+    settings = getattr(request.app.state, "settings", None)
+    if settings is None:
+        return None
+    claims = decode_session_claims(settings, request.cookies.get(SESSION_COOKIE))
+    return None if claims is None else claims.persona_key_id
+
+
 def refuse_in_persona_key_session(request) -> JSONResponse | None:
     settings = getattr(request.app.state, "settings", None)
     if settings is None:

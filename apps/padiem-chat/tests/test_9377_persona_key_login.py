@@ -411,3 +411,32 @@ def test_session_marks_the_key_it_came_from():
     assert decode_session_claims(
         SETTINGS, create_session_token(
             SETTINGS, AI, canonical_session_id=None, persona_key_id='anything')) is None
+
+
+# ---- 9. 상태 응답: 키 세션일 때만 키 식별자 ---------------------------------------
+
+@scenario
+async def test_status_names_the_key_only_on_a_key_session(world):
+    from app.auth_routes import auth_status
+    from app.history_types import UserProfile
+
+    async def get_user(uid):
+        row = world.db.execute('SELECT id,email,display_name,picture_url FROM users WHERE id=?',
+                               (uid,)).fetchone()
+        return UserProfile(id=row[0], email=row[1], display_name=row[2], picture_url=row[3])
+    world.history.get_user = get_user
+
+    async def status(token):
+        return json.loads((await auth_status(world.request(
+            path='/api/auth/status', method='GET', cookie=token))).body)
+
+    _, issued = await _issue(world)
+    key, key_id = issued['key'], issued['persona_key']['id']
+    token, _ = _session_cookie(await _login(world, key))
+    data = await status(token)
+    assert data['authenticated'] is True and data['persona_key_id'] == key_id
+    text = json.dumps(data)
+    assert key not in text and hashlib.sha256(key.encode()).hexdigest() not in text
+    ordinary = create_session_token(SETTINGS, AI, canonical_session_id=None)
+    data = await status(ordinary)
+    assert data['authenticated'] is True and 'persona_key_id' not in data

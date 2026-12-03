@@ -13,18 +13,18 @@ built outside the browser.
 
 The key is read from the file only (never from argv: the process list would show it) and is
 handed to the browser through stdin / the automation channel, never through a temp file.
-The only output is one line: `persona-login: <result>`. Nothing else is printed or logged:
-no key, cookie value or e-mail. Exit code: 0 logged in / already logged in, 1 key refused,
-2 temporarily blocked, 3 site error, 4 another account is logged in (stopped, nothing
-overwritten), 64 bad input.
+Which key a logged-in browser holds is known from the site (the status reply names the key
+id on a key session); the key id of this key file is the one `persona_key_issue.py` wrote
+next to it (<file>.id). The only output is one line: `persona-login: <result>`. Nothing
+else is printed or logged: no key, cookie value or e-mail. Exit code: 0 logged in / already
+logged in, 1 key refused, 2 temporarily blocked, 3 site error, 4 another login is present
+(stopped, nothing overwritten), 64 bad input.
 
-Per-site differences are one line in SITES (paths and where the account shows in the status
-reply); another site adds a line and passes --site <name>.
+Per-site differences are one line in SITES; another site adds a line and passes --site <name>.
 """
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import re
@@ -34,11 +34,11 @@ import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
-# One line per site. login_path: POST {"key"}; status_path: GET, tells who is logged in;
-# who_field: dotted path of the field in the status reply that identifies the account.
+# One line per site. login_path: POST {"key"}; status_path: GET, tells whether the browser is
+# logged in; key_id_field: field of the status reply that names the key of a key session.
 SITES = {
     "chat": {"login_path": "/api/auth/persona-key", "status_path": "/api/auth/status",
-             "who_field": "user.email"},
+             "key_id_field": "persona_key_id"},
 }
 
 LOGGED_IN = "로그인됨"
@@ -51,15 +51,30 @@ EXIT = {LOGGED_IN: 0, ALREADY: 0, REFUSED: 1, BLOCKED: 2, SITE_ERROR: 3, OTHER_A
 
 _SPACE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 _KEY_RE = re.compile(r"^[!-~]{8,256}$")          # one printable token, no whitespace
+_KEY_ID_RE = re.compile(r"^pkey_[0-9a-f]{32}$")
+_RESULT_PREFIX = "PERSONA_LOGIN_RESULT "
 
-# The ego browser command. Kept in one place: only these two argument lists name its CLI.
-EGO_COMMAND = "ego-browser"
-EGO_OPEN = ("--space", "{space}", "open", "{url}")
-EGO_EVAL = ("--space", "{space}", "eval", "-")    # script on stdin, JSON on stdout
+EGO_EXE = "ego-browser.exe" if os.name == "nt" else "ego-browser"
 
 
 class InputError(Exception):
     pass
+
+
+def find_ego() -> str | None:
+    """PATH first, then the default install folder (newest version folder)."""
+    found = shutil.which("ego-browser")
+    if found:
+        return found
+    base = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Citro Labs" / "ego lite" / "Application"
+    try:
+        versions = [p for p in base.iterdir() if (p / EGO_EXE).is_file()]
+    except OSError:
+        return None
+
+    def order(path: Path):
+        return tuple(int(n) if n.isdigit() else 0 for n in re.split(r"[.\-]", path.name))
+    return str(max(versions, key=order) / EGO_EXE) if versions else None
 
 
 def read_key(path: str) -> str:
@@ -73,6 +88,15 @@ def read_key(path: str) -> str:
     return key
 
 
+def read_key_id(key_file: str) -> str | None:
+    """Key id written next to the key file by the issue tool; None when absent."""
+    try:
+        text = Path(key_file + ".id").read_text(encoding="ascii").strip()
+    except Exception:
+        return None
+    return text if _KEY_ID_RE.fullmatch(text) else None
+
+
 def check_site_url(url: str) -> str:
     parts = urlsplit(url)
     local = parts.hostname in ("127.0.0.1", "localhost")
@@ -80,24 +104,6 @@ def check_site_url(url: str) -> str:
             or (parts.scheme == "http" and not local):
         raise InputError("사이트 주소는 https 주소여야 한다")
     return f"{parts.scheme}://{parts.netloc}"
-
-
-def _dig(data, dotted: str):
-    for name in dotted.split("."):
-        if not isinstance(data, dict):
-            return None
-        data = data.get(name)
-    return data
-
-
-def who(site: dict, origin: str, status_json) -> str | None:
-    """Fingerprint of the logged-in account (hash, so no e-mail is ever stored or shown)."""
-    if not isinstance(status_json, dict) or status_json.get("authenticated") is not True:
-        return None
-    value = _dig(status_json, site["who_field"])
-    if not isinstance(value, str) or not value:
-        return None
-    return hashlib.sha256((origin + "|" + value).encode("utf-8")).hexdigest()
 
 
 def fetch_script(method: str, path: str, body) -> str:
@@ -112,36 +118,71 @@ def fetch_script(method: str, path: str, body) -> str:
     )
 
 
+def ego_script(space: str, origin: str, request, finish: str) -> str:
+    """Script for `ego-browser nodejs` (read from stdin). Touches only the named space."""
+    req = json.dumps(request) if request is not None else "null"
+    return f"""
+const NAME = {json.dumps(space)}, ORIGIN = {json.dumps(origin)}, REQ = {req};
+const entry = (await listTaskSpaces()).find((s) => s.name === NAME);
+const task = !entry ? await taskSpace(NAME)
+  : entry.ownership === "user" ? await claimTaskSpace(entry.id)
+  : entry.ownership === "agentDelegatedToUser" ? await takeOverTaskSpace(entry.id)
+  : await taskSpace(entry.id);
+let result = {{ s: 0, j: null }};
+try {{
+  if (REQ) {{
+    const page = (await task.pages())[0] ?? (await task.adopt((await task.tabs())[0].page));
+    if (!(await page.url()).startsWith(ORIGIN + "/")) await page.goto(ORIGIN + "/");
+    const r = await page.fetch(REQ.path, {{ method: REQ.method, credentials: "same-origin",
+      headers: {{ "content-type": "application/json", accept: "application/json" }},
+      body: REQ.body === null ? undefined : JSON.stringify(REQ.body) }});
+    let j = null;
+    try {{ j = JSON.parse(r.body); }} catch (e) {{}}
+    result = {{ s: r.status, j }};
+  }}
+}} finally {{
+  await task.finish({{ keep: {finish} }});
+}}
+console.log({json.dumps(_RESULT_PREFIX)} + JSON.stringify(result));
+"""
+
+
 class EgoDriver:
-    def __init__(self, space: str, command: str = EGO_COMMAND):
+    """Drives one named ego Space through `ego-browser nodejs` (script on stdin)."""
+
+    def __init__(self, space: str, origin: str, command=None, close_space: bool = False):
         if _SPACE_RE.fullmatch(space or "") is None:
             raise InputError("Space 이름이 틀리다")
-        self.space = space
-        self.command = [command] if isinstance(command, str) else list(command)
+        exe = command or find_ego()
+        if not exe:
+            raise InputError("ego 를 찾을 수 없다")
+        self.space, self.origin, self.close_space = space, origin, close_space
+        self.command = [exe] if isinstance(exe, str) else list(exe)
 
-    def _argv(self, template) -> list[str]:
-        return [*self.command, *(a.replace("{space}", self.space) for a in template)]
-
-    def _run(self, template, *, url=None, stdin=None) -> str:
-        argv = [a.replace("{url}", url) if url else a for a in self._argv(template)]
-        done = subprocess.run(argv, input=stdin, text=True, encoding="utf-8",
-                              capture_output=True, timeout=60)  # tier-limit-keep: 3 ego 명령이 응답하지 않을 때 회차가 멈추지 않게 하는 상한
+    def _run(self, script: str):
+        done = subprocess.run([*self.command, "nodejs"], input=script, text=True, encoding="utf-8",
+                              capture_output=True, timeout=120)  # tier-limit-keep: 3 ego 명령이 응답하지 않을 때 회차가 멈추지 않게 하는 상한
         if done.returncode != 0:
             raise RuntimeError("driver")
-        return done.stdout
+        for line in reversed((done.stdout + "\n" + done.stderr).splitlines()):   # ego prints on stderr when piped
+            if line.startswith(_RESULT_PREFIX):
+                parsed = json.loads(line[len(_RESULT_PREFIX):])
+                return parsed["s"], parsed["j"]
+        raise RuntimeError("driver")
 
     def open(self, url: str) -> None:
-        self._run(EGO_OPEN, url=url)
+        pass                                  # the page is opened by the first fetch
 
     def fetch(self, method: str, path: str, body=None):
-        out = self._run(EGO_EVAL, stdin=fetch_script(method, path, body))
-        parsed = json.loads(out.strip().splitlines()[-1])
-        if isinstance(parsed, str):               # the CLI may hand back the JSON as a string
-            parsed = json.loads(parsed)
-        return parsed["s"], parsed["j"]
+        request = {"method": method, "path": path, "body": body}
+        return self._run(ego_script(self.space, self.origin, request, '"all"'))
 
     def close(self) -> None:
-        pass
+        if self.close_space:
+            try:
+                self._run(ego_script(self.space, self.origin, None, "[]"))
+            except Exception:
+                pass
 
 
 class PlaywrightDriver:
@@ -169,33 +210,19 @@ class PlaywrightDriver:
             pass
 
 
-def marker_path(key_file: str) -> Path:
-    return Path(key_file + ".account")
-
-
-def read_marker(key_file: str) -> str | None:
-    try:
-        return marker_path(key_file).read_text(encoding="ascii").strip() or None
-    except Exception:
-        return None
-
-
-def write_marker(key_file: str, fingerprint: str) -> None:
-    fd = os.open(str(marker_path(key_file)), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="ascii") as handle:
-        handle.write(fingerprint + "\n")
-
-
 def login(driver, *, key: str, key_file: str, origin: str, site: dict) -> str:
     """Returns one of the result labels. Never raises, never prints."""
     try:
         driver.open(origin + "/")
         status, body = driver.fetch("GET", site["status_path"])
-        if status != 200:
+        if status != 200 or not isinstance(body, dict):
             return SITE_ERROR
-        current = who(site, origin, body)
-        if current is not None:
-            return ALREADY if current == read_marker(key_file) else OTHER_ACCOUNT
+        if body.get("authenticated") is True:
+            held = body.get(site["key_id_field"])
+            mine = read_key_id(key_file)
+            # Same key → nothing to do. A password login, another key, or a key whose id
+            # file is missing is not provably this account: stop, overwrite nothing.
+            return ALREADY if mine is not None and held == mine else OTHER_ACCOUNT
         status, _ = driver.fetch("POST", site["login_path"], {"key": key})
         if status == 401:
             return REFUSED
@@ -204,10 +231,8 @@ def login(driver, *, key: str, key_file: str, origin: str, site: dict) -> str:
         if status != 200:
             return SITE_ERROR
         status, body = driver.fetch("GET", site["status_path"])
-        current = who(site, origin, body) if status == 200 else None
-        if current is None:
+        if status != 200 or not isinstance(body, dict) or body.get("authenticated") is not True:
             return SITE_ERROR
-        write_marker(key_file, current)
         return LOGGED_IN
     except Exception:
         return SITE_ERROR
@@ -223,6 +248,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--profile-dir", default="")
     parser.add_argument("--driver", default="auto", choices=("auto", "ego", "playwright"))
     parser.add_argument("--headed", action="store_true")
+    parser.add_argument("--close-space", action="store_true",
+                        help="close the ego Space at the end (test spaces only)")
     try:
         args = parser.parse_args(argv)
     except SystemExit:
@@ -233,9 +260,9 @@ def main(argv: list[str] | None = None) -> int:
         origin = check_site_url(args.site_url)
         kind = args.driver
         if kind == "auto":
-            kind = "ego" if args.space and shutil.which(EGO_COMMAND) else "playwright"
-        driver = EgoDriver(args.space) if kind == "ego" else PlaywrightDriver(
-            args.profile_dir, args.headed)
+            kind = "ego" if args.space and find_ego() else "playwright"
+        driver = EgoDriver(args.space, origin, close_space=args.close_space) if kind == "ego" \
+            else PlaywrightDriver(args.profile_dir, args.headed)
     except InputError as exc:
         print("persona-login: 입력 오류 - " + str(exc))
         return 64
