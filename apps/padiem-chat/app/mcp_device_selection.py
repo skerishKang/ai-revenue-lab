@@ -209,7 +209,7 @@ async def resolve_default_device(request: Any, *, owner_id: str, principal: Any)
     if not same:
         raise McpDeviceRefusal("default_device_unavailable", _with_candidates(
             "토큰의 기본 PC를 이 계정의 연결 PC에서 찾을 수 없습니다.", targets))
-    if len(same) > 1:
+    if same[1:]:  # more than one live PC carries that id6
         raise McpDeviceRefusal("device_ambiguous", _with_candidates(
             "기본 PC와 같은 끝 6자를 가진 PC가 여러 대입니다.", same))
     target = same[0]
