@@ -1116,6 +1116,13 @@ async def _resume_pc_files(
         # and the PC happen to match.
         return {"status": "denied", "code": "pc_job_not_owned",
                 "answer": "이 작업을 확인할 수 없습니다."}
+    if row["kind"] == "read" and row.get("state") == "done":
+        # Ops issue 102: a finished large read is stored before the Engine is asked.
+        from .mcp_pc_read_output import stage_read_output
+        staged = await stage_read_output(request, uid=uid, subject_id=subject_id,
+                                         device_id=device_id, dispatch_id=job_id)
+        if staged is not None and "output_ref" not in staged:
+            return {**staged, "resume": {"tool": tool_name, "argument": "job_id", "job_id": job_id}}
     run_id = row.get("run_id")
     # #8048: the first call may have staged a recursive search
     # (claw.pc.search_files) while this continuation only carries a job_id, so
