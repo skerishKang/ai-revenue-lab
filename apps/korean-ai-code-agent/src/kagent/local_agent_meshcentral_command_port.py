@@ -50,7 +50,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, Callable
 
-from .contracts import ContractError
+from .contracts import ContractError; from .local_agent_meshcentral_staged_command import refusal_body, run_staged  # noqa: E702
 from .local_agent_mesh_silent_window import (
     SILENT_TIMEOUT_BODY,
     SILENT_TIMEOUT_REASON,
@@ -1254,6 +1254,7 @@ class MeshCentralCliCommandPort:
         dispatch_expires_at: str | None = None,
         silent_cap_seconds: float | None = None,
         reap_idle_on_timeout: bool = True,
+        stage_oversize: bool = False,
     ) -> MeshCentralCommandOutcome:
         phase = relay_phase(phase_observer)  # never alters execution; fields reach observers taking them
 
@@ -1324,6 +1325,12 @@ class MeshCentralCliCommandPort:
         # environment ceiling depends on this host's stack rlimit and is not
         # guessed at; it is far above the row a dispatch can ever carry.
         if len(wrapped.encode("utf-8")) + 1 > _MAX_ARGV_ELEMENT_BYTES:
+            if stage_oversize:  # #9395: a physical limit, so the command goes over in pieces
+                return run_staged(self, body, node_ref, timeout_seconds, cancel_probe, keep_dispatch_ids,
+                                  line_guard, dict(phase_observer=phase_observer, dispatch_id=dispatch_id, session_lane=session_lane,
+                                  line_probe=line_probe, deliver_as_file=deliver_as_file, console_chunk_chars=console_chunk_chars,
+                                  dispatch_expires_at=dispatch_expires_at, silent_cap_seconds=silent_cap_seconds,
+                                  reap_idle_on_timeout=reap_idle_on_timeout))
             raise MeshCentralCommandRefused(
                 "the wrapped command exceeds the OS single-argument limit"
             )

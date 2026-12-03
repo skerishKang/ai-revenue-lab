@@ -215,7 +215,7 @@ def _static_tool_definitions(*, shell_user_mode_enabled: bool = False,
         _tool("pc_read", "파일 읽기",
                   "연결 PC의 파일을 읽습니다. "
                   "offset과 length를 주면 그 파일의 그 바이트 구간만 읽고 전체 크기와 다음 offset을 함께 돌려줍니다"
-                  "(한 번에 1,000,000바이트까지). start_line(1부터)과 line_count(최대 1000)로 "
+                  "(한 번에 1,000,000바이트까지). length 는 대략의 최대값이며, UTF-8 문자가 중간에서 잘리지 않게 최대 3바이트 더 돌려줄 수 있습니다. start_line(1부터)과 line_count(최대 1000)로 "
                   "텍스트 줄도 읽습니다(응답 최대 256KiB). "
                   "PDF는 page(1부터)와 page_count, XLSX는 sheet와 range(A1:D30)로 쪽·셀을 읽습니다. "
                   "회원은 선택당 10쪽·2,000셀, 관리자는 제한 없이 응답마다 나눠 next_cursor로 이어 읽습니다"
