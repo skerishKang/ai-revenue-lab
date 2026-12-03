@@ -521,6 +521,7 @@ _USER_KEYED_TABLES: tuple[tuple[str, str], ...] = (
     ("b66_signup_alert_delivery", "user_id = ?"),
     ("b66_member_inquiries", "user_id = ?"),
     ("ai_tester_intro", "user_id = ?"),
+    ("persona_keys", "user_id = ?"),
     ("product_feedback", "user_id = ?"),
     ("b66_ai_conversation", "user_id = ?"),
     ("b66_ai_turn_attempt", "user_id = ?"),
@@ -726,6 +727,9 @@ def _delete_batch(
 
 
 async def _account_delete(request, *, delete_all_services: bool, bookai_subject_id: str | None = None) -> JSONResponse:
+    from .persona_key_session import refuse_in_persona_key_session
+    if (refused := refuse_in_persona_key_session(request)) is not None:
+        return refused
     preparation: dict[str, str] = {}
     try:
         return await _account_delete_impl(request, delete_all_services=delete_all_services,

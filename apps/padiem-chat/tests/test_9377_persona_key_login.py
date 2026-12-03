@@ -124,7 +124,6 @@ async def _issue(world, account=AI, user=ADMIN):
         world.request(path=ADMIN_PATH, user=user, body={'account_id': account}))
     return response, payload(response)
 
-
 async def _login(world, key, *, ip='203.0.113.7', raw=None, body=None):
     return await _routes().persona_key_login(world.request(
         path=LOGIN_PATH, body=body if body is not None else {'key': key}, raw=raw, ip=ip))
@@ -354,7 +353,7 @@ def test_raw_key_is_never_stored_listed_or_logged(caplog, capsys):
         # 발급·끊기는 운영 기록에 남는다(누가·언제·어느 키).
         actions = [row[0] for row in world.db.execute(
             "SELECT action FROM ops_audit_log WHERE target_id=? ORDER BY created_at, id", (key_id,))]
-        assert sorted(actions) == ['persona_key_issue', 'persona_key_revoke']
+        assert sorted(actions) == ['persona_key_issue', 'persona_key_login', 'persona_key_revoke']
         return key
 
     world = World()

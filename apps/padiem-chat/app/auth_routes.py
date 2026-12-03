@@ -1244,6 +1244,9 @@ async def password_change(request: Request) -> JSONResponse:
     proves the new password by signing in again and a stored copy of the old
     session stops working.
     """
+    from .persona_key_session import refuse_in_persona_key_session
+    if (refused := refuse_in_persona_key_session(request)) is not None:
+        return refused
     if not password_auth_ready(request) or not auth_ready(request):
         return _unavailable()
     user_id = current_user_id(request)

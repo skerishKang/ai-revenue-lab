@@ -43,6 +43,7 @@ _LOVETREE_LOGIN_REQUEST_RE = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
 # grammar, so a malformed claim invalidates the cookie instead of degrading
 # into an unbound session.
 _CANONICAL_SESSION_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+_PERSONA_KEY_ID_RE = re.compile(r"^pkey_[0-9a-f]{32}$")
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,6 +108,8 @@ class SessionClaims:
     # claim existed; a surface that needs a *recent* login treats that as stale
     # rather than guessing, so an old cookie can never satisfy it.
     issued_at: int | None = None
+    # #9377: the persona key this session was opened with; None for an ordinary login.
+    persona_key_id: str | None = None
 
 
 def create_session_token(
@@ -115,6 +118,7 @@ def create_session_token(
     now: int | None = None,
     *,
     canonical_session_id: str | None = None,
+    persona_key_id: str | None = None,
 ) -> str:
     if not settings.session_secret:
         raise AuthError(503, "auth_unavailable", "로그인을 현재 사용할 수 없습니다.")
@@ -125,6 +129,8 @@ def create_session_token(
     }
     if canonical_session_id is not None:
         payload["sid"] = canonical_session_id
+    if persona_key_id is not None:
+        payload["pk"] = persona_key_id
     return _signed_token(
         settings.session_secret,
         "padiem-chat/session/v1",
@@ -158,12 +164,15 @@ def decode_session_claims(
     iat = payload.get("iat")
     if iat is not None and (type(iat) is not int or iat < 0):
         return None
+    pk = payload.get("pk")
+    if pk is not None and (not isinstance(pk, str) or not _PERSONA_KEY_ID_RE.fullmatch(pk)):
+        return None
     sid = payload.get("sid")
     if sid is None:
-        return SessionClaims(user_id=uid, canonical_session_id=None, issued_at=iat)
+        return SessionClaims(user_id=uid, canonical_session_id=None, issued_at=iat, persona_key_id=pk)
     if not isinstance(sid, str) or not _CANONICAL_SESSION_ID_RE.fullmatch(sid):
         return None
-    return SessionClaims(user_id=uid, canonical_session_id=sid, issued_at=iat)
+    return SessionClaims(user_id=uid, canonical_session_id=sid, issued_at=iat, persona_key_id=pk)
 
 
 def decode_session_token(settings: Settings, token: str | None, now: int | None = None) -> str | None:
