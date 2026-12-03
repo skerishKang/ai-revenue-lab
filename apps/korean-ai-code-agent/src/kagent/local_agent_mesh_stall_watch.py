@@ -5,9 +5,21 @@ running commands: runcommands are sent, the terminal opens, then every file
 tool ends in ``silent_timeout`` with ``line_probe_unobserved``. The server and
 executor are healthy; only the agent process is wedged.
 
-This module owns the detection, the one-per-episode dedup, and the loopback
-notice to the local Chat service. It is clock-injected and transport-injected
-so tests never sleep and never touch a real service. It never restarts anything.
+This module owns the detection, the one-per-episode dedup, and the notice to
+Chat's service-key ingress. It is clock-injected and transport-injected so tests
+never sleep and never touch a real service. It never restarts anything.
+
+#9378: a command that ended ``timed_out`` or ``no_reply`` also prints a ``result``
+phase, and that result is the same silence, not the agent answering again. It
+is neither a failure nor a recovery: only a result that ended some other way
+clears the count. Before, the count went back to zero after every silent
+command and the notice could not fire on the production sequence (silence, sweep
+without an answer, result), while a read-only command, which runs that sequence
+twice before its result, fired for every command.
+
+The notice goes to the public Chat address by default (the executor's own host
+refuses unsigned requests on Chat's local port) with a named User-Agent: the
+edge refuses the default one. Without the key nothing is sent.
 """
 from __future__ import annotations
 
@@ -28,8 +40,14 @@ RECOVERY_PHASE = "result"
 
 DEFAULT_THRESHOLD = 3
 DEFAULT_WINDOW_SECONDS = 600.0
+#: Results that ended without the agent answering: they do not recover a node.
+NON_RECOVERY_TERMINATIONS = frozenset({"timed_out", "no_reply"})
+
 NOTIFY_PATH = "/api/ops/notify-event"
 NOTIFY_KEY_ENV = "PADIEM_OPS_NOTIFY_KEY_PC"
+CHAT_ORIGIN_ENV = "PADIEM_MESH_CHAT_ORIGIN"
+DEFAULT_CHAT_ORIGIN = "https://chat.padiem.net"
+NOTIFY_USER_AGENT = "PadiemStallWatch/1.0"
 NOTIFY_TIMEOUT_SECONDS = 3.0
 NOTIFY_SITE = "pc"
 NOTIFY_KIND = "agent_stall"
@@ -117,18 +135,25 @@ class MeshStallWatch:
         # duplicated alert.
         self._lock = threading.Lock()
 
-    def observe(self, node: object, phase: str, *, at: float | None = None) -> StallNotice | None:
-        """Feed one observed phase; return the notice when an alert is emitted."""
+    def observe(self, node: object, phase: str, *, at: float | None = None,
+                termination: str | None = None) -> StallNotice | None:
+        """Feed one observed phase; return the notice when an alert is emitted.
+
+        ``termination`` is how a ``result`` ended, when the caller knows it.
+        """
 
         key = display_name(node)
         moment = self._now() if at is None else at
         with self._lock:
-            return self._observe_locked(key, phase, moment)
+            return self._observe_locked(key, phase, moment, termination)
 
-    def _observe_locked(self, key: str, phase: str, moment: float) -> StallNotice | None:
+    def _observe_locked(self, key: str, phase: str, moment: float,
+                        termination: str | None = None) -> StallNotice | None:
         state = self._nodes.setdefault(key, _NodeState())
 
         if phase == RECOVERY_PHASE:
+            if termination in NON_RECOVERY_TERMINATIONS:
+                return None
             state.failures = 0
             state.alerted = False
             state.last_success = _stamp(moment)
@@ -156,9 +181,19 @@ class MeshStallWatch:
         return notice
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D102
+        return None
+
+
+def _open_without_redirect(request, timeout):
+    """The key rides this request: an address that redirects is not followed with it."""
+    return urllib.request.build_opener(_NoRedirect()).open(request, timeout=timeout)
+
+
 def loopback_notify(notice: StallNotice, *, origin: str, opener=None,
                     timeout: float = NOTIFY_TIMEOUT_SECONDS) -> bool:
-    """POST one notice to the local Chat ingress. No key => no send.
+    """POST one notice to Chat's notify ingress. No key => no send.
 
     Never raises: a notification failure must not touch executor behavior.
     ``opener`` is injected for tests (no real network, no sleep).
@@ -170,10 +205,11 @@ def loopback_notify(notice: StallNotice, *, origin: str, opener=None,
     body = json.dumps(notice.event(), ensure_ascii=True).encode("utf-8")
     request = urllib.request.Request(
         url, data=body, method="POST",
-        headers={"content-type": "application/json", "X-Padiem-Ops-Notify-Key": key},
+        headers={"content-type": "application/json", "X-Padiem-Ops-Notify-Key": key,
+                 "User-Agent": NOTIFY_USER_AGENT},
     )
     try:
-        opener = opener or urllib.request.urlopen
+        opener = opener or _open_without_redirect
         with opener(request, timeout=timeout):
             return True
     except Exception:
@@ -200,17 +236,16 @@ def get_bridge() -> MeshStallWatch:
 
 
 def _loopback_origin() -> str:
-    import os
-    return os.environ.get("PADIEM_MESH_CHAT_ORIGIN", "http://127.0.0.1:8788")
+    return os.environ.get(CHAT_ORIGIN_ENV) or DEFAULT_CHAT_ORIGIN
 
 
-def bridge_observe(node_ref: object, phase: str) -> None:
+def bridge_observe(node_ref: object, phase: str, termination: str | None = None) -> None:
     """Best-effort hook called from the executor's single phase funnel.
 
     Never raises: detection/notification must not affect command execution.
     """
     try:
-        (_BRIDGE or get_bridge()).observe(node_ref, phase)
+        (_BRIDGE or get_bridge()).observe(node_ref, phase, termination=termination)
     except Exception:
         pass
 
@@ -223,6 +258,7 @@ def set_bridge_for_test(watch: MeshStallWatch | None) -> None:
 
 __all__ = [
     "FAILURE_PHASES", "RECOVERY_PHASE", "RESTART_HINT", "NOTIFY_KEY_ENV",
+    "NON_RECOVERY_TERMINATIONS", "CHAT_ORIGIN_ENV", "DEFAULT_CHAT_ORIGIN", "NOTIFY_USER_AGENT",
     "StallNotice", "MeshStallWatch", "display_name", "source_id", "loopback_notify",
     "bridge_observe", "get_bridge", "set_bridge_for_test",
 ]

@@ -44,6 +44,33 @@ Facts that keep the verdict honest:
   A deploy restart is reported and is not a stop.
 - nothing here restarts, writes or claims anything in the lane.
 
+## What it needs before it can tell anyone
+
+A watch that runs is not the same as a watch that can tell somebody. Check these in the
+installed `/opt/padiem/connector-watch/.env` (names only here; the values live on the host):
+
+- **Chat health is read from inside the operations host:** `CONNECTOR_WATCH_CHAT_HEALTH_URL=http://127.0.0.1:8798/health`.
+  The public hostname answers 403 to this non-browser probe, so a `.env` that still points
+  at it reports `chat=unknown reason=chat_health_403` on every run and the state cannot
+  become `ok`.
+- **It tells somebody only through a notifier channel:** `B66_ALERT_TELEGRAM_BOT_TOKEN` with
+  `B66_ALERT_TELEGRAM_CHAT_ID`, and/or `B66_ALERT_DISCORD_WEBHOOK_URL`. With none of them
+  set it prints the verdict and `HOST_WATCH_NOTIFY=not_configured` and tells nobody; the
+  journal is then the only place a stop shows.
+- **The queue checks are off by default:** `queue`, `pc` and `queue_counts` are read only
+  with `PC_QUEUE_BACKEND=com2`, `CONNECTOR_WATCH_READ_SECRET` and
+  `CONNECTOR_WATCH_DEVICE_IDS` all set.
+
+This watch cannot see one PC whose agent answers nothing while the executor keeps claiming
+and ending its commands (nothing is left unclaimed, so there is no queue age to read). The
+executor reports that case itself (#9378): after three failure signs in a row on one PC (a
+silent command leaves one or two: the silence, and a sweep of that PC that gets no answer) it
+posts one `agent_stall` notice to Chat's `/api/ops/notify-event`, and posts nothing more
+until a command on that PC ends some other way than a timeout or no reply. It needs
+`PADIEM_OPS_NOTIFY_KEY_PC` in the executor's environment file **and** the same name in
+Chat's environment file (the key values must match); without it in the executor nothing is
+sent. The address is `PADIEM_MESH_CHAT_ORIGIN`, which defaults to the public Chat address.
+
 ## Install (on COM2, WSL2, as root)
 
 ```bash
