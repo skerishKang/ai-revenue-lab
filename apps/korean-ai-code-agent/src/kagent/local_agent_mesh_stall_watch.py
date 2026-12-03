@@ -191,29 +191,39 @@ def _open_without_redirect(request, timeout):
     return urllib.request.build_opener(_NoRedirect()).open(request, timeout=timeout)
 
 
-def loopback_notify(notice: StallNotice, *, origin: str, opener=None,
-                    timeout: float = NOTIFY_TIMEOUT_SECONDS) -> bool:
-    """POST one notice to Chat's notify ingress. No key => no send.
+def post_ops_json(path: str, body: dict, *, origin: str, opener=None,
+                  timeout: float = NOTIFY_TIMEOUT_SECONDS) -> bool:
+    """POST one JSON body to one of Chat's service-key ingress paths. No key => no send.
 
-    Never raises: a notification failure must not touch executor behavior.
+    The one delivery of everything this package says to Chat's ops ingress: the executor's
+    stall notice and the PC self-heal reports. The address comes from ``chat_origin()``
+    (the caller passes it), the key from ``PADIEM_OPS_NOTIFY_KEY_PC``, the request carries
+    the named User-Agent, and a redirect is never followed.
+
+    Never raises: a notification failure must not touch executor or PC behavior.
     ``opener`` is injected for tests (no real network, no sleep).
     """
     key = os.environ.get(NOTIFY_KEY_ENV, "")
     if not key:
         return False
-    url = origin.rstrip("/") + NOTIFY_PATH
-    body = json.dumps(notice.event(), ensure_ascii=True).encode("utf-8")
-    request = urllib.request.Request(
-        url, data=body, method="POST",
-        headers={"content-type": "application/json", "X-Padiem-Ops-Notify-Key": key,
-                 "User-Agent": NOTIFY_USER_AGENT},
-    )
     try:
+        request = urllib.request.Request(
+            origin.rstrip("/") + path,
+            data=json.dumps(body, ensure_ascii=True).encode("utf-8"), method="POST",
+            headers={"content-type": "application/json", "X-Padiem-Ops-Notify-Key": key,
+                     "User-Agent": NOTIFY_USER_AGENT},
+        )
         opener = opener or _open_without_redirect
         with opener(request, timeout=timeout):
             return True
     except Exception:
         return False
+
+
+def loopback_notify(notice: StallNotice, *, origin: str, opener=None,
+                    timeout: float = NOTIFY_TIMEOUT_SECONDS) -> bool:
+    """POST one notice to Chat's notify ingress. No key => no send."""
+    return post_ops_json(NOTIFY_PATH, notice.event(), origin=origin, opener=opener, timeout=timeout)
 
 
 #: One bridge per process, created lazily so importing the executor has zero
@@ -231,12 +241,16 @@ def get_bridge() -> MeshStallWatch:
     if _BRIDGE is None:
         _BRIDGE = MeshStallWatch(now=lambda: __import__("time").time(),
                                  notify=lambda notice: loopback_notify(
-                                     notice, origin=_loopback_origin()))
+                                     notice, origin=chat_origin()))
     return _BRIDGE
 
 
-def _loopback_origin() -> str:
+def chat_origin() -> str:
+    """Where Chat's ops ingress is: ``PADIEM_MESH_CHAT_ORIGIN``, else the public address."""
     return os.environ.get(CHAT_ORIGIN_ENV) or DEFAULT_CHAT_ORIGIN
+
+
+_loopback_origin = chat_origin  # the name the executor tests already use
 
 
 def bridge_observe(node_ref: object, phase: str, termination: str | None = None) -> None:
@@ -259,6 +273,7 @@ def set_bridge_for_test(watch: MeshStallWatch | None) -> None:
 __all__ = [
     "FAILURE_PHASES", "RECOVERY_PHASE", "RESTART_HINT", "NOTIFY_KEY_ENV",
     "NON_RECOVERY_TERMINATIONS", "CHAT_ORIGIN_ENV", "DEFAULT_CHAT_ORIGIN", "NOTIFY_USER_AGENT",
+    "post_ops_json", "chat_origin",
     "StallNotice", "MeshStallWatch", "display_name", "source_id", "loopback_notify",
     "bridge_observe", "get_bridge", "set_bridge_for_test",
 ]
