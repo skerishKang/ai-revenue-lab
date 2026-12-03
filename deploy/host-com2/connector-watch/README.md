@@ -44,6 +44,8 @@ Facts that keep the verdict honest:
   A deploy restart is reported and is not a stop.
 - nothing here restarts, writes or claims anything in the lane.
 
+Extra units: `CONNECTOR_WATCH_SERVICES` takes comma-separated `unit` or `unit=address` items; each unit is judged by its ActiveState and its address must answer 200, and it is told only when its own state word changes. Empty (the default) watches nothing extra.
+
 ## What it needs before it can tell anyone
 
 A watch that runs is not the same as a watch that can tell somebody. Check these in the
