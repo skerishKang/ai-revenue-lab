@@ -64,7 +64,7 @@ class _Clock:
 
 def _timed_syncs(monkeypatch, clock):
     """Every durable sync of the store costs what it cost on the queue host's disk."""
-    real_fsync, real_folder_sync = os.fsync, output_store._sync_directory
+    real_fsync = os.fsync
 
     def fsync(descriptor):
         clock.now += SYNC_SECONDS
@@ -72,10 +72,11 @@ def _timed_syncs(monkeypatch, clock):
         return real_fsync(descriptor)
 
     def folder_sync(path):
-        # Windows has no folder sync; the Linux host pays one per checkpoint all the same.
+        # One folder sync is one sync on every OS, so the real one is not run: Windows has no
+        # folder sync to run, and on Linux the real one ends in os.fsync, the counter above,
+        # which counted each folder sync twice there (4 syncs a checkpoint, not 3).
         clock.now += SYNC_SECONDS
         clock.syncs += 1
-        return real_folder_sync(path)
 
     monkeypatch.setattr(os, "fsync", fsync)
     monkeypatch.setattr(output_store, "_sync_directory", folder_sync)
@@ -218,16 +219,32 @@ def test_parts_in_one_call_are_one_durable_write_and_never_doubled(monkeypatch, 
         monkeypatch.setattr(pc_output_store, "write_output_state", real_state)
         again = await store.begin_pc_output(**OWNER, source="tool", size=len(content), sha256=digest)
         assert again == begin
+        # The same three parts sent one call each, on an upload of their own: what a call costs
+        # on this OS, whatever a durable write is made of here.
+        other = content[::-1]
+        other_begin = await store.begin_pc_output(**OWNER, source="tool", size=len(other),
+                                                  sha256=hashlib.sha256(other).hexdigest())
+        other_upload = dict(OWNER, upload_id=other_begin["upload_id"])
+        before = clock.syncs
+        for index in range(3):
+            piece = other[index * PC_OUTPUT_PART_BYTES:(index + 1) * PC_OUTPUT_PART_BYTES]
+            await store.append_pc_output(**other_upload, offset=index * PC_OUTPUT_PART_BYTES,
+                                         data=_encoded(piece))
+        one_call_each = clock.syncs - before
         before = clock.syncs
         end = 3 * PC_OUTPUT_PART_BYTES
         assert await store.append_pc_output_parts(**upload, offset=0, data=first) == {"offset": end}
-        assert clock.syncs - before == 3, "three parts, one durable write"
+        one_call = clock.syncs - before
+        assert 0 < one_call < one_call_each, "three parts, one durable write"
         # The same call again (its answer was lost) is checked, not written twice.
         assert await store.append_pc_output_parts(**upload, offset=0, data=first) == {"offset": end}
+        assert clock.syncs - before == one_call, "the same call again writes nothing more"
         # The queue sets no count of parts: the part size and the door's request size bound a call.
         rest = [_encoded(content[i:i + 8]) for i in range(end, len(content), 8)]
         assert len(rest) == 32
+        before = clock.syncs
         assert await store.append_pc_output_parts(**upload, offset=end, data=rest) == {"offset": len(content)}
+        assert clock.syncs - before == one_call, "32 parts cost what 3 parts cost: one durable write a call"
         ref = await store.finish_pc_output(**OWNER, upload_id=begin["upload_id"])
         assert ref["size"] == len(content)
         assert store.store.read_bytes(ref["handle"], owner=store._owner(**OWNER),
