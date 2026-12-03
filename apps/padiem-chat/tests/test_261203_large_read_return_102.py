@@ -110,14 +110,19 @@ class _Queue:
         return ref
 
     def read_pc_output(self, *, handle, offset, length, **owner):
+        # Mirrors the store's read_page: one window, and when no character completes in it,
+        # the character the window cut is finished, so a small request always advances.
         data, size = self.blobs[handle], len(self.blobs[handle])
         start = min(offset, size)
         while start < size and data[start] & 0xC0 == 0x80:
             start += 1
-        chunk = data[start:start + min(length, PC_OUTPUT_PART_BYTES)]
+        stop = min(size, start + min(length, PC_OUTPUT_PART_BYTES))
         decoder = codecs.getincrementaldecoder("utf-8")()
-        text = decoder.decode(chunk, final=start + len(chunk) == size)
-        end = start + len(chunk) - len(decoder.getstate()[0])
+        text = decoder.decode(data[start:stop], final=stop >= size)
+        while not text and start < stop < size:
+            stop += 1
+            text = decoder.decode(data[stop - 1:stop], final=stop == size)
+        end = stop - len(decoder.getstate()[0])
         return {"handle": handle, "content": text, "offset": start, "bytes_returned": end - start,
                 "next_offset": end, "committed_bytes": size, "eof": end == size}
 
@@ -186,10 +191,10 @@ class _World:
             tool_name="pc_read", scope="files", tool_id="claw.pc.read_file", job_id=JOB,
             plan_builder=lambda scope: {"scope": scope}, plan_arguments=lambda plan, device: {}))
 
-    def shell_read(self, offset):
+    def shell_read(self, offset, length=1_000_000):
         return asyncio.run(shell.execute_pc_shell_read(
             self.request, identity={"user_id": USER, "device_id": DEVICE, "token_id": TOKEN},
-            subject_id=SUBJECT, arguments={"job_id": JOB, "offset": offset, "length": 1_000_000}))
+            subject_id=SUBJECT, arguments={"job_id": JOB, "offset": offset, "length": length}))
 
 
 def _returns(value):
@@ -296,3 +301,66 @@ def test_the_cut_preview_names_the_tool_that_reads_on():
 
     note = read_continuation({"dispatch_id": JOB, "output_ref": {"size": 8_640_000}})
     assert "pc_shell_read" in note and JOB in note and "offset" in note
+
+
+
+def _whole_copy_read(world, *, offset, length):
+    """pc_shell_read on the finished read: the copy is staged on the first calls, then paged."""
+    for _ in range(200):
+        page = world.shell_read(offset, length=length)
+        if page["status"] != "running":
+            return page
+    raise AssertionError("the stored copy never finished staging")
+
+
+def test_an_admin_read_of_the_whole_stored_copy_comes_back_in_one_answer(monkeypatch):
+    world = _World(monkeypatch, text=_file_text(120_000))
+    assert len(world.raw) == 8_640_000
+    page = _whole_copy_read(world, offset=0, length=len(world.raw))
+    assert page["status"] == "completed", page
+    assert page["bytes_returned"] == len(world.raw)
+    assert page["next_offset"] == len(world.raw) and page["eof"] is True
+    assert page["output"] == world.text
+
+
+def test_a_long_read_from_the_middle_is_joined_at_character_boundaries(monkeypatch):
+    world = _World(monkeypatch, text=_file_text(120_000))
+    offset, length, raw = 100_001, 300_000, world.raw
+    page = _whole_copy_read(world, offset=offset, length=length)
+    assert page["status"] == "completed", page
+    start = offset
+    while raw[start] & 0xC0 == 0x80:
+        start += 1
+    end = offset + length
+    while raw[end] & 0xC0 == 0x80:
+        end -= 1
+    assert (page["offset"], page["next_offset"], page["bytes_returned"]) == (start, end, end - start)
+    assert page["output"] == raw[start:end].decode("utf-8")
+    assert page["eof"] is False
+
+
+def test_a_member_read_is_held_to_the_grade_value(monkeypatch):
+    from app.mcp_gateway_shell import validate_pc_shell_read_arguments
+    grade = MEMBER_LIMITS.shell_read_max_bytes
+    assert grade == 65_536
+    over = {"job_id": JOB, "offset": 0, "length": grade + 1}
+    assert validate_pc_shell_read_arguments(over, max_read_bytes=grade) is False
+    assert validate_pc_shell_read_arguments(over, max_read_bytes=None) is True
+    world = _World(monkeypatch, text=_file_text(120_000))
+    page = _whole_copy_read(world, offset=0, length=grade)
+    assert page["status"] == "completed", page
+    assert grade - 4 < page["bytes_returned"] <= grade
+    assert page["output"] == world.raw[:page["next_offset"]].decode("utf-8")
+    assert page["eof"] is False
+
+
+def test_a_long_read_stops_at_the_response_budget_and_names_where_to_go_on(monkeypatch):
+    world = _World(monkeypatch, text=_file_text(120_000))
+    _whole_copy_read(world, offset=0, length=len(world.raw))
+    monkeypatch.setattr(shell, "PC_SHELL_READ_LONG_POLL_SECONDS", 0)
+    page = world.shell_read(0, length=len(world.raw))
+    assert page["status"] == "completed", page
+    assert 0 < page["bytes_returned"] <= PC_OUTPUT_PART_BYTES
+    assert page["eof"] is False
+    assert page["next_offset"] == page["offset"] + page["bytes_returned"]
+    assert page["output"] == world.raw[:page["next_offset"]].decode("utf-8")
