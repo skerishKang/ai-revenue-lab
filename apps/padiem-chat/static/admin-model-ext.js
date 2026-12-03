@@ -54,6 +54,16 @@
     model_unexpected_fields: "입력 항목을 확인해 주세요.",
     b14_model_registry_unavailable: "모델 등록 정보를 읽지 못했습니다.",
     b14_model_registry_write_failed: "저장하지 못했습니다. 서버 로그를 확인해 주세요.",
+    register_scope_required: "회사 공용인지 내 개인 키인지 먼저 골라 주세요.",
+    provider_format_unsupported: "지금은 /chat/completions 형식만 등록할 수 있습니다.",
+    provider_register_unknown_field: "허용되지 않은 항목이 있습니다.",
+    provider_enabled_invalid: "사용 여부 값을 확인해 주세요.",
+    provider_headers_invalid: "추가 헤더를 확인해 주세요.",
+    test_model_invalid: "시험 모델 이름을 확인해 주세요.",
+    provider_save_failed: "키는 저장했지만 프로바이더를 저장하지 못했습니다. 다시 등록해 주세요.",
+    provider_register_audit_failed: "감사 기록을 남기지 못했습니다. 키와 프로바이더는 저장되었습니다.",
+    personal_byok_unavailable: "내 AI 키 저장소를 지금 쓸 수 없습니다.",
+    personal_byok_save_failed: "내 AI 키를 저장하지 못했습니다.",
   };
   const ACTION_LABELS = {
     provider_save: "프로바이더 저장",
@@ -62,9 +72,10 @@
     model_retire: "모델 퇴역",
     model_restore: "모델 복구",
     credential_write: "키 저장",
+    provider_register: "프로바이더 한 번에 등록",
   };
 
-  const state = { active: "policy", registry: null, probe: null, pendingSlotWrite: null, extraSlots: new Set() };
+  const state = { active: "policy", registry: null, probe: null, pendingSlotWrite: null, pendingRegister: null, extraSlots: new Set() };
 
   function node(tag, text, className) {
     const el = document.createElement(tag);
@@ -513,6 +524,7 @@
     $("reauthPanel").hidden = true;
     $("reauthPassword").value = "";
     state.pendingSlotWrite = null;
+    state.pendingRegister = null;
   }
 
   async function submitReauth() {
@@ -547,6 +559,7 @@
       }
       show(box, "다시 로그인했습니다. 저장을 이어서 진행합니다.", "info");
       if (state.pendingSlotWrite) await sendSlotWrite($("slotResult"));
+      else if (state.pendingRegister) await sendProviderRegister();
     } catch (error) {
       const code = String(error?.message || "unknown");
       show(box, code === "invalid_credentials"
@@ -684,10 +697,90 @@
     }
   }
 
+  // --- one-step registration (#9346) -------------------------------------------
+
+  function registerSummary(scope, data) {
+    const test = data.test || {};
+    if (!data.registered) {
+      const parts = ["시험 실패(" + (test.stage || "?") + ")", test.reason || "이유 미상"];
+      if (test.http_status) parts.push("HTTP " + test.http_status);
+      if (test.upstream_code) parts.push(test.upstream_code);
+      if (test.upstream_message) parts.push(test.upstream_message);
+      if (test.detail) parts.push(test.detail);
+      return [parts.join(" · ") + " · 아무것도 저장하지 않았습니다.", "error"];
+    }
+    if (scope === "personal") {
+      return ["내 개인 키로 저장됨 · " + data.provider_id + " · 끝 4자리 " + data.last4 +
+        " · 모델 " + data.models_count + "개 확인", ""];
+    }
+    const checked = test.stage === "chat" ? "대화 시험 통과" : "모델 " + (test.models_count ?? 0) + "개 확인";
+    return ["회사 공용으로 저장됨 · " + data.provider_id + " · 슬롯 " + data.slot +
+      (data.rotated ? " (키 교체)" : "") + " · 끝 4자리 " + data.last4 + " · " + checked, ""];
+  }
+
+  async function sendProviderRegister() {
+    const pending = state.pendingRegister;
+    if (!pending) return;
+    const box = $("registerResult");
+    const button = $("registerBtn");
+    button.disabled = true;
+    show(box, "키로 실제 호출을 시험하고 있습니다. 최대 20초 걸립니다.", "info");
+    try {
+      const data = await api("/provider-register", pending);
+      state.pendingRegister = null;
+      const [text, variant] = registerSummary(pending.scope, data);
+      show(box, text, variant);
+      closeReauth();
+      if (data.registered && pending.scope === "company") await loadRegistry();
+    } catch (error) {
+      if (error.code === "reauth_required") {
+        show(box, messageFor("reauth_required"), "error");
+        openReauth();
+        return;
+      }
+      state.pendingRegister = null;
+      fail(box, error);
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  function startProviderRegister() {
+    const box = $("registerResult");
+    const scopeField = $("registerScopeSelect");
+    const keyField = $("registerKeyInput");
+    const scope = scopeField.value;
+    const key = keyField.value.trim();
+    if (!scope) {
+      show(box, messageFor("register_scope_required"), "error");
+      return;
+    }
+    if (!key) {
+      show(box, "키를 입력해 주세요.", "error");
+      return;
+    }
+    // The key leaves the field at once and the scope is asked again next time.
+    keyField.value = "";
+    scopeField.value = "";
+    const testModel = $("registerTestModelInput").value.trim();
+    state.pendingRegister = {
+      scope,
+      provider: {
+        provider_id: $("registerProviderIdInput").value.trim(),
+        base_origin: $("registerOriginInput").value.trim(),
+        wire_format: $("registerFormatSelect").value,
+      },
+      api_key: key,
+      ...(testModel ? { test_model: testModel } : {}),
+    };
+    sendProviderRegister();
+  }
+
   // --- wiring ----------------------------------------------------------------
 
   $("providerSourceSelect").addEventListener("change", updateProviderSlotState);
   $("providerApplyBtn").addEventListener("click", saveProvider);
+  $("registerBtn").addEventListener("click", startProviderRegister);
   $("providerResetBtn").addEventListener("click", () => {
     for (const id of ["providerIdInput", "providerOriginInput", "providerHostsInput"]) $(id).value = "";
     $("providerSourceSelect").value = "platform_secret";

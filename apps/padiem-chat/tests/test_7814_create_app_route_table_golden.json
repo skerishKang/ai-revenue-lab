@@ -483,6 +483,14 @@
  },
  {
   "type": "Route",
+  "path": "/api/admin/model-admin/provider-register",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "model_admin_provider_register"
+ },
+ {
+  "type": "Route",
   "path": "/api/admin/session",
   "methods": [
    "GET",

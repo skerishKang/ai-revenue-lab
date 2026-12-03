@@ -373,6 +373,12 @@
    ]
   ],
   [
+   "/api/admin/model-admin/provider-register",
+   [
+    "POST"
+   ]
+  ],
+  [
    "/api/admin/session",
    [
     "GET",

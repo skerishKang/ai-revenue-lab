@@ -781,6 +781,87 @@ def _tempfile_for(path: Path) -> tuple[int, str]:
     return tempfile.mkstemp(dir=str(path.parent), prefix=path.name + ".")
 
 
+def _slot_write_refusal(binding: str) -> JSONResponse | None:
+    """The closed refusal for a slot this host cannot write now, or None.
+
+    A Worker keeps keys in its secret store, which has no writable source of
+    truth here. A host runtime binds file handles for the same names; those are
+    the very files a write replaces, so they are no reason to refuse (#9346).
+    """
+    from app.pilot.worker_env import request_uses_host_files, scoped_secret, secret_status
+
+    store_bound = secret_status(binding) != "" or scoped_secret(binding) is not None
+    if store_bound and not request_uses_host_files():
+        return _error(
+            "credential_write_store_managed",
+            "이 배포는 Cloudflare Secrets Store가 키를 관리하므로 화면에서 쓸 수 없습니다.",
+            status=409,
+        )
+    if _write_target()[0] is None:
+        return _error(
+            "credential_write_unconfigured",
+            "이 배포에는 키를 저장할 환경 파일이 설정되지 않았습니다.",
+            status=503,
+        )
+    return None
+
+
+def _write_slot(number: int, value: str) -> tuple[dict[str, Any] | None, JSONResponse | None]:
+    """Write one validated value into slot number; answer metadata, never the value."""
+    binding = _slot_binding(number)
+    refusal = _slot_write_refusal(binding)
+    if refusal is not None:
+        return None, refusal
+    location, kind = _write_target()
+    # The env file holds every binding; the secret directory holds one file per
+    # binding. Writing the directory itself would be a no-op at best.
+    target = location if kind == "env_file" else location / binding
+    last4 = value[-4:]
+    length = len(value)
+    with _write_lock:
+        try:
+            backup = _private_copy(target)
+            if target.is_file() and backup is None and os.name == "posix":
+                return None, _error("credential_backup_failed",
+                                    "이전 키 백업에 실패해 저장하지 않았습니다.", status=503)
+            if kind == "env_file":
+                current = ""
+                if target.is_file():
+                    if target.stat().st_size > _MAX_ENV_FILE_BYTES:
+                        return None, _error("credential_target_too_large",
+                                            "환경 파일이 너무 큽니다.", status=409)
+                    current = target.read_text(encoding="utf-8", errors="ignore")
+                text = _render_env_file(current, binding, value)
+            else:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                text = value + "\n"
+            _write_private(target, text)
+        except OSError:
+            return None, _error("credential_write_failed", "키를 저장하지 못했습니다.", status=503)
+        # The running process must spend the new value on its next request, not
+        # the value it read at boot. The durable file is for the next boot.
+        os.environ[binding] = value
+        try:
+            _append_audit({
+                "action": "credential_write", "result": "pass",
+                "slot_number": number, "slot": binding,
+                "last4": last4, "length": length, "target": kind,
+                "backup": bool(backup),
+            })
+        except OSError:
+            return None, _error("credential_audit_failed",
+                                "감사 기록을 남기지 못했습니다. 키는 저장되었습니다.", status=503)
+    return {
+        "slot_number": number,
+        "slot": binding,
+        "configured": True,
+        "length": length,
+        "last4": last4,
+        "target": kind,
+        "backup_kept": bool(backup),
+    }, None
+
+
 async def model_ops_credential_write(request: Request):
     guard = await _guard(request)
     if guard is not None:
@@ -796,73 +877,13 @@ async def model_ops_credential_write(request: Request):
         return _error("credential_value_invalid",
                       "키 값 형식을 확인해 주세요. 공백 없는 8~4096자여야 합니다.", status=400)
     from app.pilot.platform_secrets import looks_like_placeholder
-    from app.pilot.worker_env import scoped_secret, secret_status
 
     if looks_like_placeholder(value):
         return _error("credential_value_placeholder", "예시 값은 저장할 수 없습니다.", status=400)
-    binding = _slot_binding(number)
-    probe_status = secret_status(binding)
-    if probe_status != "" or scoped_secret(binding) is not None:
-        return _error(
-            "credential_write_store_managed",
-            "이 배포는 Cloudflare Secrets Store가 키를 관리하므로 화면에서 쓸 수 없습니다.",
-            status=409,
-        )
-
-    location, kind = _write_target()
-    if location is None:
-        return _error(
-            "credential_write_unconfigured",
-            "이 배포에는 키를 저장할 환경 파일이 설정되지 않았습니다.",
-            status=503,
-        )
-    # The env file holds every binding; the secret directory holds one file per
-    # binding. Writing the directory itself would be a no-op at best.
-    target = location if kind == "env_file" else location / binding
-    last4 = value[-4:]
-    length = len(value)
-    with _write_lock:
-        try:
-            backup = _private_copy(target)
-            if target.is_file() and backup is None and os.name == "posix":
-                return _error("credential_backup_failed",
-                              "이전 키 백업에 실패해 저장하지 않았습니다.", status=503)
-            if kind == "env_file":
-                current = ""
-                if target.is_file():
-                    if target.stat().st_size > _MAX_ENV_FILE_BYTES:
-                        return _error("credential_target_too_large",
-                                      "환경 파일이 너무 큽니다.", status=409)
-                    current = target.read_text(encoding="utf-8", errors="ignore")
-                text = _render_env_file(current, binding, value)
-            else:
-                target.parent.mkdir(parents=True, exist_ok=True)
-                text = value + "\n"
-            _write_private(target, text)
-        except OSError:
-            return _error("credential_write_failed", "키를 저장하지 못했습니다.", status=503)
-        # The running process must spend the new value on its next request, not
-        # the value it read at boot. The durable file is for the next boot.
-        os.environ[binding] = value
-        try:
-            _append_audit({
-                "action": "credential_write", "result": "pass",
-                "slot_number": number, "slot": binding,
-                "last4": last4, "length": length, "target": kind,
-                "backup": bool(backup),
-            })
-        except OSError:
-            return _error("credential_audit_failed",
-                          "감사 기록을 남기지 못했습니다. 키는 저장되었습니다.", status=503)
-    return _ok({
-        "slot_number": number,
-        "slot": binding,
-        "configured": True,
-        "length": length,
-        "last4": last4,
-        "target": kind,
-        "backup_kept": bool(backup),
-    })
+    written, refusal = _write_slot(number, value)
+    if refusal is not None:
+        return refusal
+    return _ok(written)
 
 
 async def model_ops_audit(request: Request):

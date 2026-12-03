@@ -458,7 +458,7 @@ class LocalRequestScopeMiddleware:
         # An empty scope is left unbound on purpose: with no binding on this host
         # the application must behave exactly as it does today (fail closed per
         # route) rather than as a Worker request that has lost its values.
-        request_token = bind_request_env(overrides) if overrides else None
+        request_token = bind_request_env(overrides, host_files=True) if overrides else None
         ledger = getattr(self.env, "B14_CALL_LEDGER_D1", None)
         ledger_token = bind_ledger_env(self.env) if ledger is not None else None
         writes_token = bind()
