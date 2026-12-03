@@ -21,8 +21,12 @@ cannot drift between the two watchers.
 Verdict: one `HOST_WATCH=<ok|unknown|stall> ... reasons=...` line in the journal, and a
 notification **only when the state word changes**. The notifier reuses the names the
 Chat worker already uses (`B66_ALERT_TELEGRAM_BOT_TOKEN` / `_CHAT_ID`,
-`B66_ALERT_DISCORD_WEBHOOK_URL`). With none configured it prints and reports
-`HOST_WATCH_NOTIFY=not_configured` — it never claims to have told anybody.
+`B66_ALERT_DISCORD_WEBHOOK_URL`), and can also send one Resend mail with
+`B66_ALERT_EMAIL_TO`, `PADIEM_RESEND_API_KEY` and `PADIEM_RESEND_EMAIL_FROM` — all
+three are needed, otherwise mail is skipped. With none configured it prints and reports
+`HOST_WATCH_NOTIFY=not_configured` — it never claims to have told anybody. When channels
+do go out the `HOST_WATCH_NOTIFY=` line names only the channels (`telegram,discord,email`),
+never their tokens, keys or addresses. A failed channel never changes the verdict.
 
 Alongside the verdict the watch prints one count line for the refused exchanges in the
 same journal window:
@@ -56,9 +60,11 @@ installed `/opt/padiem/connector-watch/.env` (names only here; the values live o
   at it reports `chat=unknown reason=chat_health_403` on every run and the state cannot
   become `ok`.
 - **It tells somebody only through a notifier channel:** `B66_ALERT_TELEGRAM_BOT_TOKEN` with
-  `B66_ALERT_TELEGRAM_CHAT_ID`, and/or `B66_ALERT_DISCORD_WEBHOOK_URL`. With none of them
-  set it prints the verdict and `HOST_WATCH_NOTIFY=not_configured` and tells nobody; the
-  journal is then the only place a stop shows.
+  `B66_ALERT_TELEGRAM_CHAT_ID`, and/or `B66_ALERT_DISCORD_WEBHOOK_URL`, and/or mail with
+  all of `B66_ALERT_EMAIL_TO`, `PADIEM_RESEND_API_KEY` and `PADIEM_RESEND_EMAIL_FROM`.
+  With none of them set it prints the verdict and `HOST_WATCH_NOTIFY=not_configured` and
+  tells nobody; the journal is then the only place a stop shows. A mail that fails does
+  not stop the other channels and does not change the verdict or exit code.
 - **The queue checks are off by default:** `queue`, `pc` and `queue_counts` are read only
   with `PC_QUEUE_BACKEND=com2`, `CONNECTOR_WATCH_READ_SECRET` and
   `CONNECTOR_WATCH_DEVICE_IDS` all set.

@@ -9,8 +9,10 @@ line that carries the verdict stays parseable by field.
 from __future__ import annotations
 
 import importlib.util
+import json
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 _spec = importlib.util.spec_from_file_location(
@@ -337,6 +339,123 @@ class TestServiceList(unittest.TestCase):
             ("entry#5", "address_invalid"),
         ])
         self.assertEqual(entries[0]["url"], "http://127.0.0.1:1/x")
+
+
+class TestEmailChannel(unittest.TestCase):
+    """The host can also tell the owner by mail, with Chat's Resend request shape."""
+
+    TO = "watch-owner@example.test"
+    FROM = "padiem-watch@example.test"
+    KEY = "re_test_key"
+    TEXT = "커넥터 감시(COM2): stall process=executor_failed"
+
+    def _env(self, **overrides: str) -> dict[str, str]:
+        values = {
+            "B66_ALERT_EMAIL_TO": self.TO,
+            "PADIEM_RESEND_API_KEY": self.KEY,
+            "PADIEM_RESEND_EMAIL_FROM": self.FROM,
+        }
+        values.update(overrides)
+        return values
+
+    def _opener(self) -> mock.MagicMock:
+        opener = mock.MagicMock()
+        opener.open.return_value.__enter__.return_value = mock.MagicMock()
+        return opener
+
+    def test_all_three_names_send_one_resend_request(self) -> None:
+        opener = self._opener()
+        with mock.patch.dict(host.os.environ, self._env(), clear=True), \
+                mock.patch.object(host.urllib.request, "build_opener", return_value=opener) as build:
+            self.assertTrue(host._send_email(self.TEXT))
+        build.assert_called_once()
+        request, = opener.open.call_args.args
+        self.assertEqual(request.full_url, "https://api.resend.com/emails")
+        self.assertEqual(request.get_method(), "POST")
+        self.assertEqual(opener.open.call_args.kwargs["timeout"], host.REQUEST_TIMEOUT_SECONDS)
+        self.assertEqual(request.get_header("Authorization"), "Bearer " + self.KEY)
+        self.assertEqual(request.get_header("Accept"), "application/json")
+        self.assertEqual(request.get_header("Content-type"), "application/json")
+        self.assertEqual(request.get_header("User-agent"), "padiem-connector-watch/1.0")
+        self.assertTrue(request.get_header("User-agent"), "a named user agent is required")
+        self.assertEqual(json.loads(request.data), {
+            "from": self.FROM, "to": [self.TO],
+            "subject": "[B66] 커넥터 감시 알림", "text": self.TEXT,
+        })
+
+    def test_a_missing_name_sends_no_mail(self) -> None:
+        for missing in ("B66_ALERT_EMAIL_TO", "PADIEM_RESEND_API_KEY",
+                        "PADIEM_RESEND_EMAIL_FROM"):
+            opener = self._opener()
+            with mock.patch.dict(host.os.environ, self._env(**{missing: ""}), clear=True), \
+                    mock.patch.object(host.urllib.request, "build_opener",
+                                      return_value=opener) as build:
+                self.assertFalse(host._send_email(self.TEXT), missing)
+            build.assert_not_called()
+            opener.open.assert_not_called()
+
+    def test_the_key_bearing_request_does_not_follow_a_redirect(self) -> None:
+        opener = self._opener()
+        with mock.patch.dict(host.os.environ, self._env(), clear=True), \
+                mock.patch.object(host.urllib.request, "build_opener",
+                                  return_value=opener) as build:
+            host._send_email(self.TEXT)
+        handler = build.call_args.args[0]()
+        self.assertIsInstance(handler, host.urllib.request.HTTPRedirectHandler)
+        self.assertIsNone(handler.redirect_request(
+            None, None, 302, "Found", {}, "https://elsewhere.example.test/"))
+        self.assertEqual(opener.open.call_count, 1, "one request, no second hop")
+
+    def test_mail_failure_leaves_other_channels_and_exit_code_alone(self) -> None:
+        import io
+
+        env = {
+            "B66_ALERT_TELEGRAM_BOT_TOKEN": "123456:abcdefghijklmnopqrstuvwxyzABCDEFGHIJ",
+            "B66_ALERT_TELEGRAM_CHAT_ID": "-1001234567890",
+            "B66_ALERT_DISCORD_WEBHOOK_URL": "https://discord.com/api/webhooks/123456789012345678/abcdefghijklmnopqrstuvwxyz",
+            **self._env(),
+        }
+        plain_env = {k: v for k, v in env.items() if k not in (
+            "B66_ALERT_EMAIL_TO", "PADIEM_RESEND_API_KEY", "PADIEM_RESEND_EMAIL_FROM")}
+        urls: list[str] = []
+
+        def urlopen(request, timeout=None):
+            urls.append(request.full_url)
+            return mock.MagicMock()
+
+        failing = mock.MagicMock()
+        failing.open.side_effect = RuntimeError("resend down")
+        unused = self._opener()
+
+        def run(values, opener):
+            with mock.patch.dict(host.os.environ, values, clear=True), \
+                    mock.patch.object(host.urllib.request, "urlopen", side_effect=urlopen), \
+                    mock.patch.object(host.urllib.request, "build_opener",
+                                      side_effect=lambda handlers: opener), \
+                    mock.patch.object(host, "read_properties",
+                                      lambda unit: {"ActiveState": "active", "NRestarts": 0,
+                                                    "ExecMainStatus": 0}), \
+                    mock.patch.object(host, "read_journal", lambda unit, minutes: ""), \
+                    mock.patch.object(host, "read_health", lambda url: 200), \
+                    mock.patch.object(host, "_previous", lambda: None), \
+                    mock.patch.object(host, "_remember", lambda payload: None), \
+                    mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+                code = host.run()
+            return code, out.getvalue()
+
+        with_mail, text_mail = run(env, failing)
+        without_mail, text_plain = run(plain_env, unused)
+        self.assertEqual(failing.open.call_count, 1, "the mail was attempted")
+        unused.open.assert_not_called()
+        self.assertEqual(urls, [
+            "https://api.telegram.org/bot" + env["B66_ALERT_TELEGRAM_BOT_TOKEN"] + "/sendMessage",
+            env["B66_ALERT_DISCORD_WEBHOOK_URL"],
+        ] * 2, "telegram and discord still go out")
+        self.assertEqual(with_mail, without_mail)
+        self.assertEqual([row for row in text_mail.splitlines() if row.startswith("HOST_WATCH=")],
+                         [row for row in text_plain.splitlines() if row.startswith("HOST_WATCH=")])
+        self.assertIn("HOST_WATCH_NOTIFY=telegram,discord", text_mail)
+        self.assertNotIn(self.KEY, text_mail)
 
 
 if __name__ == "__main__":
