@@ -15,6 +15,7 @@ import re
 import time
 from collections.abc import Mapping
 
+from padiem_ai_core.output_store import PC_OUTPUT_PART_BYTES
 from padiem_ai_core.pc_detached_page import PAGE_MAX_BYTES
 from padiem_ai_core.pc_device_identity import is_pc_device_id
 from padiem_ai_core.pc_gateway import PC_JOBS_RECENT_PAGE_SIZE
@@ -68,6 +69,7 @@ PC_SHELL_READ_DEFAULT_BYTES = 32_768
 PC_SHELL_RECEIPT_RESPONSE_SECONDS = 25  # tier-limit-keep: 3 receiving-side reply window; execution continues and is read with pc_shell_read
 PC_SHELL_INLINE_READ_SECONDS = 1.0
 PC_SHELL_READ_LONG_POLL_SECONDS = 20.0  # tier-limit-keep: 3 upstream response budget
+_UTF8_MAX_BYTES = 4  # tier-limit-keep: 4 the longest UTF-8 character; a window the store cut is short by at most 3 bytes
 PC_SHELL_READ_PROBE_SECONDS = 1.0  # tier-limit-keep: 2 avoid duplicate client checks
 _RETRY_KEY = re.compile(r"[A-Za-z0-9._:-]{1,128}")
 _DISPATCH_ID = re.compile(r"dsp_[0-9a-f]{32}\Z")
@@ -1073,20 +1075,46 @@ async def _job_snapshot(request, *, identity, subject_id, job_id, offset, length
 
 
 async def _stored_output_page(request, *, identity, subject_id, dispatch, private, result, ref, offset, length):
-    """One byte page of a stored output: a command's, or a large read's (ops issue 102)."""
+    """One byte range of a stored output: a command's, or a large read's (ops issue 102).
+
+    The queue answers one transfer window per call, so a range longer than one window is
+    joined from successive calls. Each call resumes at the previous next_offset, so the
+    pieces meet on character boundaries. The join ends at the requested length, at the end
+    of the output, or when the response budget is spent; an answer that stops short carries
+    next_offset, where the next read goes on.
+    """
     reader = getattr(getattr(request.app.state, "history_store", None), "read_pc_output", None)
     if not callable(reader):
         return _terminal_without_output(result, "pc_output_read_failed")
     bounded_offset = min(offset, ref["size"])
-    try:
-        page = await reader(user_id=identity["user_id"], subject_id=subject_id,
-                            run_id=dispatch["run_id"], device_id=private["device_id"],
-                            handle=ref["handle"], offset=bounded_offset, length=length)
-    except Exception:
-        return _terminal_without_output(result, "pc_output_read_failed")
-    page_fields = _output_page_fields(page, offset=bounded_offset, length=length, size=ref["size"])
-    if page_fields is None:
-        return _terminal_without_output(result, "pc_output_read_failed")
+    stop_at = _NOW() + PC_SHELL_READ_LONG_POLL_SECONDS
+    pieces, cursor, wanted = [], bounded_offset, length
+    while True:
+        asked = wanted
+        try:
+            page = await reader(user_id=identity["user_id"], subject_id=subject_id,
+                                run_id=dispatch["run_id"], device_id=private["device_id"],
+                                handle=ref["handle"], offset=cursor, length=asked)
+        except Exception:
+            return _terminal_without_output(result, "pc_output_read_failed")
+        piece = _output_page_fields(page, offset=cursor, length=asked, size=ref["size"])
+        if piece is None:
+            return _terminal_without_output(result, "pc_output_read_failed")
+        if pieces and piece["bytes_returned"] > asked:
+            # The store finishes a character that the window cuts; past the requested
+            # length that character waits for the next read, which starts at cursor.
+            break
+        pieces.append(piece)
+        last = piece
+        cursor = piece["next_offset"]
+        wanted = asked - piece["bytes_returned"]
+        # Only a window the store filled leaves more to read; a shorter page ends the answer.
+        filled = min(asked, PC_OUTPUT_PART_BYTES) - piece["bytes_returned"] < _UTF8_MAX_BYTES
+        if piece["eof"] or wanted <= 0 or not piece["bytes_returned"] or not filled or _NOW() >= stop_at:
+            break
+    page_fields = {"output": "".join(part["output"] for part in pieces), "offset": pieces[0]["offset"],
+                   "bytes_returned": cursor - pieces[0]["offset"], "next_offset": cursor,
+                   "committed_bytes": last["committed_bytes"], "eof": last["eof"]}
     return {**result, **page_fields, "output_ref": ref,
             "answer": "PC 작업 출력을 읽었습니다." + _truncated_output_hint(ref, page_fields["next_offset"]),
             "audit": {"exit_code": (dispatch.get("exit_code")

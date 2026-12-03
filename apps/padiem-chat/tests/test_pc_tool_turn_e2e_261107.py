@@ -474,12 +474,17 @@ def test_admin_reads_a_large_range_through_the_mcp_gateway(monkeypatch, tmp_path
         final = second["result"]["structuredContent"]
 
     assert first == repeated
-    assert reads == [length, length, length]
-    assert first["status"] == "completed" and first["eof"] is False
-    assert first["offset"] == 0 and first["bytes_returned"] == first["next_offset"] == 65_534
+    # The queue answers one window per call; the answer joins the windows, so the first
+    # answer carries the whole requested range (both ends here are character boundaries).
+    assert reads and max(reads) <= length
+    expected_first = min(length, len(raw))
+    assert first["status"] == "completed" and first["offset"] == 0
+    assert first["bytes_returned"] == first["next_offset"] == expected_first
+    assert first["eof"] is (expected_first == len(raw))
     assert final["eof"] is True and final["offset"] == first["next_offset"]
     assert final["offset"] + final["bytes_returned"] == final["next_offset"] == len(raw)
     assert first["committed_bytes"] == final["committed_bytes"] == len(raw)
+    assert first["output"] + final["output"] == output
     assert (first["output"] + final["output"]).encode("utf-8") == raw
     assert len(history.queue) == 1
 
