@@ -6,8 +6,10 @@ a stored byte flipped after upload, which must refuse before decryption.
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import importlib.util
+import io
 import json
 import os
 import sqlite3
@@ -17,6 +19,7 @@ import time
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 TOOL = HERE.parent / "offsite.py"
@@ -496,6 +499,73 @@ class GenerationTargets(unittest.TestCase):
         with self.assertRaises(offsite.OffsiteError) as caught:
             offsite.rehearse(env, service="d1-chat", now=MONDAY)
         self.assertEqual(str(caught.exception), "rehearse_requires_local_bucket")
+
+
+class CliOutputContract(unittest.TestCase):
+    """The exact stdout lines of upload/restore/rehearse, as written before the split."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.r2 = self.root / "r2"
+        self.state = self.root / "state"
+        key = self.root / "offsite.key"
+        key.write_text(SECRET_KEY_HEX, encoding="utf-8")
+        os.chmod(key, 0o600)
+        backups = self.root / "backups"
+        backups.mkdir()
+        self.db = backups / "chat-20261102T042000Z.sqlite3"
+        _make_db(self.db, 300)
+        self.env = {
+            "OFFSITE_R2_DIR": str(self.r2),
+            "OFFSITE_STATE_DIR": str(self.state),
+            "COM2_OFFSITE_KEY_FILE": str(key),
+            "COM2_OFFSITE_KEY_ID": "com2-2026-11",
+            "OFFSITE_CHAT_BACKUP_DIR": str(backups),
+        }
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_upload_restore_and_rehearse_lines_are_character_for_character_unchanged(self):
+        with mock.patch.object(offsite, "_now", lambda: MONDAY), \
+                mock.patch.dict(os.environ, self.env, clear=True):
+            uploaded = io.StringIO()
+            with contextlib.redirect_stdout(uploaded):
+                code = offsite.main(["upload", "--service", "chat"])
+            self.assertEqual(code, 0)
+            daily = self.r2 / "offsite/v1/chat/daily/20261102.cbe1"
+            cipher = daily.read_bytes()
+            self.assertEqual(uploaded.getvalue().splitlines(), [
+                f"OFFSITE_SERVICE=chat STATUS=OK BACKUP=20261102 SOURCE={self.db.name} "
+                f"BYTES={len(cipher)} SHA256={offsite._sha256(cipher)} "
+                "DAILY_PRUNED=0 WEEKLY_PRUNED=0",
+                "OFFSITE_RUN=PASS UPLOADED=1 FAILED=-",
+            ])
+
+            target = self.root / "restored.sqlite3"
+            restored = io.StringIO()
+            with contextlib.redirect_stdout(restored):
+                code = offsite.main([
+                    "restore", "--service", "chat", "--date", "20261102",
+                    "--target", str(target), "--replace",
+                ])
+            self.assertEqual(code, 0)
+            staged = self.state / "restore" / "chat-20261102.sqlite3"
+            self.assertEqual(restored.getvalue().splitlines(), [
+                "OFFSITE_RESTORE=PASS service=chat backup=20261102 "
+                f"bytes={self.db.stat().st_size} tables=1 rows=300 replaced=True staged={staged}",
+            ])
+
+            rehearsed = io.StringIO()
+            with contextlib.redirect_stdout(rehearsed):
+                code = offsite.main(["rehearse", "--service", "chat"])
+            self.assertEqual(code, 0)
+            self.assertEqual(rehearsed.getvalue().splitlines(), [
+                f"OFFSITE_REHEARSAL=PASS service=chat backup=20261102 source={self.db.name} "
+                f"generation=None bytes={len(daily.read_bytes())} tables=1 rows=300 "
+                f"integrity=ok sha256={offsite._sha256(self.db.read_bytes())} staged={staged}",
+            ])
 
 
 if __name__ == "__main__":

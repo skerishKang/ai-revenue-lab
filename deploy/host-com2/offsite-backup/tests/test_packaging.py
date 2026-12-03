@@ -44,6 +44,17 @@ class Packaging(unittest.TestCase):
         self.assertIn("  scripts/ops/com2_backup_schedule.py; do", source)
         self.assertIn("GENERATION_IMPORT_FAILED", source)
 
+    def test_installer_copies_every_split_module(self):
+        source = (HERE / "install.sh").read_text(encoding="utf-8")
+        for name in (
+            "offsite_common.py", "offsite_store.py", "offsite_sources.py",
+            "offsite_upload.py", "offsite_recovery.py",
+        ):
+            self.assertTrue((HERE / name).is_file(), name)
+            self.assertIn(name, source)
+        self.assertIn('for module in "${modules[@]}"; do', source)
+        self.assertIn('install -m 0644 "$here/$module" "$app/$module"', source)
+
     def test_unit_and_timer_are_bounded(self):
         unit = (HERE / "padiem-offsite-backup.service").read_text(encoding="utf-8")
         self.assertIn("EnvironmentFile=/etc/padiem/offsite-backup.env", unit)
