@@ -13,9 +13,10 @@ there at all:
 
 This script reads those three facts from the host, adds one health read taken from a
 **second vantage** (COM2 instead of a GitHub runner), and reports a single verdict
-line. It reuses the notification channel the product already configures
-(`B66_ALERT_TELEGRAM_*` / `B66_ALERT_DISCORD_WEBHOOK_URL`, the same names the Chat
-worker's notifier reads); no new service, no new paid resource, and with none of them
+line. It reuses the notification channels the product already configures
+(`B66_ALERT_TELEGRAM_*` / `B66_ALERT_DISCORD_WEBHOOK_URL`, plus Resend mail through
+`B66_ALERT_EMAIL_TO` / `PADIEM_RESEND_API_KEY` / `PADIEM_RESEND_EMAIL_FROM`, the same
+names the Chat worker reads); no new service, no new paid resource, and with none of them
 configured it prints and stays quiet instead of pretending to have told anyone.
 
 Dedup: the last state is kept in a small state file and a notification is sent only
@@ -63,6 +64,11 @@ except Exception:  # pragma: no cover
 STATE_DIR = Path(os.environ.get("CONNECTOR_WATCH_STATE_DIR", "/var/lib/padiem-connector-watch"))
 JOURNAL_MINUTES = int(os.environ.get("CONNECTOR_WATCH_JOURNAL_MINUTES", "90"))
 REQUEST_TIMEOUT_SECONDS = 20
+#: The same Resend request the Chat worker sends, kept local: this script is installed
+#: on the operations host on its own, so nothing is imported from the Chat app.
+RESEND_EMAIL_URL = "https://api.resend.com/emails"
+EMAIL_USER_AGENT = "padiem-connector-watch/1.0"
+EMAIL_SUBJECT = "[B66] 커넥터 감시 알림"
 
 OK, STALL, UNKNOWN = "ok", "stall", "unknown"
 _SEVERITY = {OK: 0, UNKNOWN: 1, STALL: 2}
@@ -401,13 +407,49 @@ def queue_checks(*, origin: str = QUEUE_ORIGIN, secret: str = READ_SECRET,
     }
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A key-bearing request must stay on the host it was sent to."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _send_email(text: str) -> bool:
+    """Send one Resend mail, or send nothing when a name is missing.
+
+    The URL, JSON fields, bearer header and Accept header match the Chat worker's
+    ``b66_signup_notifications`` adapter. This copy is local because the watch is
+    installed on the operations host by itself, without the Chat app around it.
+    """
+    recipient = os.environ.get("B66_ALERT_EMAIL_TO", "").strip()
+    key = os.environ.get("PADIEM_RESEND_API_KEY", "").strip()
+    sender = os.environ.get("PADIEM_RESEND_EMAIL_FROM", "").strip()
+    if not (recipient and key and sender):
+        return False
+    body = json.dumps({"from": sender, "to": [recipient],
+                       "subject": EMAIL_SUBJECT, "text": text}).encode("utf-8")
+    request = urllib.request.Request(
+        RESEND_EMAIL_URL, data=body, method="POST",
+        headers={"Accept": "application/json", "Content-Type": "application/json",
+                 "Authorization": "Bearer " + key, "User-Agent": EMAIL_USER_AGENT},
+    )
+    try:
+        with urllib.request.build_opener(_NoRedirect).open(
+                request, timeout=REQUEST_TIMEOUT_SECONDS):
+            return True
+    except Exception:
+        return False
+
+
 def _notify(text: str) -> str:
     """Reuse the notifier the product already configures. No channel, no new service."""
     token = os.environ.get("B66_ALERT_TELEGRAM_BOT_TOKEN", "").strip()
     chat_id = os.environ.get("B66_ALERT_TELEGRAM_CHAT_ID", "").strip()
     hook = os.environ.get("B66_ALERT_DISCORD_WEBHOOK_URL", "").strip()
-    sent = 0
+    configured = 0
+    sent: list[str] = []
     if token and chat_id:
+        configured += 1
         try:
             body = json.dumps({"chat_id": chat_id, "text": text[:3500]}).encode("utf-8")
             request = urllib.request.Request(
@@ -415,10 +457,11 @@ def _notify(text: str) -> str:
                 method="POST", headers={"Content-Type": "application/json"},
             )
             with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT_SECONDS):
-                sent += 1
+                sent.append("telegram")
         except Exception:
             pass
     if hook:
+        configured += 1
         try:
             body = json.dumps({"content": text[:1900]}).encode("utf-8")
             request = urllib.request.Request(
@@ -426,10 +469,20 @@ def _notify(text: str) -> str:
                 headers={"Content-Type": "application/json"},
             )
             with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT_SECONDS):
-                sent += 1
+                sent.append("discord")
         except Exception:
             pass
-    return "sent" if sent else "not_configured"
+    recipient = os.environ.get("B66_ALERT_EMAIL_TO", "").strip()
+    api_key = os.environ.get("PADIEM_RESEND_API_KEY", "").strip()
+    sender = os.environ.get("PADIEM_RESEND_EMAIL_FROM", "").strip()
+    if recipient and api_key and sender:
+        configured += 1
+        if _send_email(text):
+            sent.append("email")
+    # Names only: no token, webhook, key or address is ever written to the journal.
+    if sent:
+        return ",".join(sent)
+    return "failed" if configured else "not_configured"
 
 
 def run(*, unit: str = EXECUTOR_UNIT, journal_minutes: int = JOURNAL_MINUTES,
