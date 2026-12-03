@@ -321,7 +321,8 @@ def test_the_grade_job_calls_the_serving_origin_from_every_runner() -> None:
     import yaml
 
     job = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["grade-live-smoke"]
-    assert job["if"] == "${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}"
+    assert job["if"] == ("${{ github.event_name == 'schedule' || "
+                         "(github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') }}")
     assert job["environment"] == "grade-smoke"
     assert job["runs-on"] == ["self-hosted", "linux", "x64", "padiem-com2-ci"]
     assert job["strategy"]["matrix"]["tier"] == ["free", "plus", "pro", "max"]

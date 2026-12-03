@@ -1,9 +1,11 @@
 name: Nightly QA failure issue
 
 # CTO 2026-11-02: a failed nightly QA run must leave a tracked issue instead of
-# only a red run. This reacts to the nightly runs of the moved checks (schedule,
-# and a manual dispatch of the same night path) and opens one issue per failing
-# workflow, commenting on the existing open one.
+# only a red run. This reacts to the nightly runs of the moved checks and opens
+# one issue per failing workflow, commenting on the existing open one.
+# #9357: a scheduled run opens the issue, and so does a failed main push
+# (#7981). A manual workflow_dispatch never opens one; its red result stays on
+# the run itself.
 on:
   workflow_run:
     workflows:
@@ -24,7 +26,7 @@ concurrency:
 
 jobs:
   file:
-    if: ${{ (github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_dispatch' || (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main')) && github.event.workflow_run.conclusion == 'failure' }}
+    if: ${{ (github.event.workflow_run.event == 'schedule' || (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main')) && github.event.workflow_run.conclusion == 'failure' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
