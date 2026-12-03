@@ -313,6 +313,33 @@ def test_monitor_recovers_a_lost_launch_reply_using_the_same_job(monkeypatch):
 
 
 @requires_powershell
+def test_page_script_hands_over_the_start_of_a_helper_reply_and_only_then(run_job):
+    launch, status, release, tag = run_job
+    reply = ('{"request_id":"req_x","status":"ok","exit_code":0,"stdout_b64":"MQ0KMg0K","stderr_b64":""}')
+    cmd = _command(
+        "Write-Output '" + reply + "'; "
+        "while(-not (Test-Path -LiteralPath " + _literal(release) + ")) { Start-Sleep -Milliseconds 50 }"
+    )
+    assert launch(cmd) == ("exited", 0, b"PADIEM_DETACHED:started\r\n")
+    folder = next(release.parent.glob("Padiem-Shell-*"))
+    job = folder.name.removeprefix("Padiem-Shell-")
+    held = (folder / "partial.bin")
+    for _ in range(25):
+        if held.exists() and held.stat().st_size >= len(reply):
+            break
+        time.sleep(0.1)
+    size = held.stat().st_size
+    _, _, raw = _ps(_wrap(detached.detached_output_page_script(job, 5, 4)))
+    row = next(line for line in raw.splitlines() if line.startswith(b"PADIEM_DETACHED_ENVELOPE:"))
+    declared, encoded = row.split(b":", 2)[1:]
+    assert int(declared) == size and base64.b64decode(encoded) == held.read_bytes()
+    _, _, plain = _ps(_wrap(detached.detached_output_page_script(job, 5, 4, probe=False)))
+    part, total = detached.parse_detached_output_page(plain, 5)
+    assert part == held.read_bytes()[5:9] and total == size
+    release.touch()
+
+
+@requires_powershell
 def test_running_detached_worker_exposes_utf8_by_byte_cursor(run_job):
     launch, status, release, tag = run_job
     first = "\uD55C\uAE00"

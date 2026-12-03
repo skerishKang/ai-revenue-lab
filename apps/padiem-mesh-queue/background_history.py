@@ -18,7 +18,7 @@ from app.history import (
 from app.history_constants import ORACLE_MESH_FAIR_ORDER_SQL, oracle_mesh_command_slot_sql
 
 from command_line import device_line, run_line
-from page_expiry import settle_expired_pages
+from page_expiry import finish_open_page, settle_expired_pages
 from turn_end import TURN_NOT_ENDED_SQL, settle_turn_ended
 
 
@@ -116,6 +116,9 @@ class QueueHistoryStore(D1HistoryStore):
             dispatch_id=dispatch_id, outcome=outcome,
             receipt_ref=receipt_ref, original_message_id=original_message_id,
         )
+        if not finished and receipt_ref is None:
+            # A page reply is inspected, not consumed, so its row is still pending (see page_expiry).
+            finished = await finish_open_page(self, dispatch_id, outcome)
         if self.shell_inputs is not None:
             row = await self.db.prepare(
                 "SELECT command_text FROM oracle_mesh_dispatch WHERE dispatch_id=? AND state IN ('done','failed')"

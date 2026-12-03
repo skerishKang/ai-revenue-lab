@@ -13,13 +13,17 @@ from __future__ import annotations
 from app.history import _changed_rows, _now_iso
 
 PAGE_EXPIRED = "page_expired"
+#: What the queue answers when a page request has already ended: no later reply can be taken.
+PAGE_GONE = "page_gone"
 
-_SETTLE_SQL = (
-    "UPDATE oracle_mesh_dispatch SET state='failed', termination=? "
-    "WHERE state='pending' AND expires_at<=? "
-    "AND EXISTS (SELECT 1 FROM queue_background_dispatch AS page "
+_IS_PAGE = (
+    "EXISTS (SELECT 1 FROM queue_background_dispatch AS page "
     "WHERE page.dispatch_id=oracle_mesh_dispatch.dispatch_id "
     "AND json_extract(page.job_operation_json,'$.op')='output_page')"
+)
+_SETTLE_SQL = (
+    "UPDATE oracle_mesh_dispatch SET state='failed', termination=? "
+    "WHERE state='pending' AND expires_at<=? AND " + _IS_PAGE
 )
 
 
@@ -30,3 +34,22 @@ async def settle_expired_pages(store, *, dispatch_id=None) -> int:
         sql += " AND dispatch_id=?"
         values.append(dispatch_id)
     return _changed_rows(await store.db.prepare(sql).bind(*values).run())
+
+
+async def finish_open_page(store, dispatch_id, outcome):
+    """End a page request the PC has answered, from ``pending`` (the answer is inspected, not consumed).
+
+    True when this call ended it, PAGE_GONE when it is a page request that had already ended
+    (answered before, failed, or out of time), False for any other row. A request whose time ran
+    out is settled first, so it is never ended as answered.
+    """
+    await settle_expired_pages(store, dispatch_id=dispatch_id)
+    written = await store.db.prepare(
+        "UPDATE oracle_mesh_dispatch SET state=? WHERE dispatch_id=? AND state='pending' AND " + _IS_PAGE
+    ).bind(outcome, dispatch_id).run()
+    if _changed_rows(written) == 1:
+        return True
+    ended = await store.db.prepare(
+        "SELECT 1 AS ended FROM oracle_mesh_dispatch WHERE dispatch_id=? AND state<>'pending' AND " + _IS_PAGE
+    ).bind(dispatch_id).first()
+    return PAGE_GONE if ended is not None else False

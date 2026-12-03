@@ -61,7 +61,7 @@ from .local_agent_helper_attachment import pipe_client_template
 from .local_agent_mesh_user_heartbeat import USER_HELPER_TRANSPORT_HEARTBEAT_PS
 from .local_agent_mesh_console_minute import console_exchange
 from .local_agent_oracle_background_shell import run_background_with_console, run_dispatch_command
-from .local_agent_output_page import output_page_outcome, polled_page_of
+from .local_agent_output_page import dropped_gone_page, output_page_outcome, polled_page_of
 from .local_agent_oracle_user_mode import (
     acknowledge_user_mode_result,
     end_user_mode_job as _end_user_mode_job_impl,
@@ -2674,6 +2674,8 @@ class OracleMeshExecutor:
         """
         error = data.get("error")
         code = error.get("code") if isinstance(error, dict) else None
+        if (gone := dropped_gone_page(self, status, code, persist_error)) is not None:
+            return gone
         if status == 413:
             # The platform's own request-body limit: this path cannot carry the
             # result, so the caller shows exactly that reason. The bytes stay in
