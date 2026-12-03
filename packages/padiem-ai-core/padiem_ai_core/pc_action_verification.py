@@ -145,10 +145,17 @@ def verify_pc_action(*, operation: str, path: str, extra: Mapping[str, str],
         result["backup_exists"] = evidence["backup_exists"]
         if not evidence["backup_exists"]:
             return finish("failed", "backup_missing")
-        if type(evidence.get("backup_is_file")) is not bool:
-            return finish("unavailable", "evidence_invalid")
-        if not evidence["backup_is_file"]:
-            return finish("failed", "backup_missing")
+        if account.get("kind") == "folder":
+            # #71: a folder is backed up as a folder, so only a folder backup proves it.
+            if type(evidence.get("backup_is_dir")) is not bool:
+                return finish("unavailable", "evidence_invalid")
+            if not evidence["backup_is_dir"]:
+                return finish("failed", "backup_missing")
+        else:
+            if type(evidence.get("backup_is_file")) is not bool:
+                return finish("unavailable", "evidence_invalid")
+            if not evidence["backup_is_file"]:
+                return finish("failed", "backup_missing")
         if not isinstance(account.get("backup"), str) or not account["backup"].strip():
             return finish("unavailable", "evidence_invalid")
     else:
