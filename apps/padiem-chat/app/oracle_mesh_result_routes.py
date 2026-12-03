@@ -24,7 +24,7 @@ from .oracle_mesh_contract import (
 )
 from .oracle_mesh_http import _NO_STORE, _error, _ref
 from .oracle_mesh_log import (
-    _PC_RESULT_ACTION_WORDS, _PC_RESULT_STATUS_WORDS, _pc_result_word,
+    _RESULT_LOG, _PC_RESULT_ACTION_WORDS, _PC_RESULT_STATUS_WORDS, _pc_result_word,
     ensure_result_log_host_visible, log_pc_result_store_stage,
 )
 from .oracle_mesh_result_receipt import (
@@ -350,6 +350,19 @@ def _is_page_frame(raw, offset) -> bool:
     return True
 
 
+#: The queue's word for a page request that has already ended (padiem-mesh-queue page_expiry).
+PAGE_GONE = "page_gone"
+
+
+def _page_refused(dispatch, status, code):
+    """One line in the journal for a refused page reply (status and code only), then the answer."""
+    from .pc_correlation import dispatch_id as _dispatch_id
+
+    _RESULT_LOG.warning("pc_result stage=page_refused status=%s code=%s dispatch_id=%s",
+                        status, code, _dispatch_id(dispatch.get("dispatch_id")) or "none")
+    return _error(status, code)
+
+
 async def _page_result(history, dispatch, wire, raw, claim, page):
     """#9124 item 11 part 2: the PC's reply to one page request is held for its waiting read.
 
@@ -378,7 +391,7 @@ async def _page_result(history, dispatch, wire, raw, claim, page):
                 frame_base64=base64.b64encode(raw).decode("ascii"),
             )
         except Exception:
-            return _error(503, "oracle_mesh_dispatch_unavailable")
+            return _page_refused(dispatch, 503, "oracle_mesh_dispatch_unavailable")
     outcome = "done" if keep else "failed"
     try:
         finished = await history.finish_oracle_mesh_dispatch(
@@ -386,8 +399,12 @@ async def _page_result(history, dispatch, wire, raw, claim, page):
         )
     except Exception:
         finished = False
+    if finished == PAGE_GONE:
+        # The page request has ended (answered, failed or out of time): no resend can ever be taken,
+        # so the PC is told for good and drops what it holds, instead of a 503 it would retry.
+        return _page_refused(dispatch, 410, "oracle_mesh_page_gone")
     if finished is not True:
-        return _error(503, "oracle_mesh_dispatch_unavailable")
+        return _page_refused(dispatch, 503, "oracle_mesh_dispatch_unavailable")
     return result_receipt(dispatch, status="completed" if keep else "failed",
                           appended=False, claim=claim)
 

@@ -10,6 +10,7 @@ import secrets
 import time
 
 from padiem_ai_core.pc_detached_page import (  # noqa: F401 - re-exported for callers and tests
+    PAGE_MAX_BYTES,
     PART_PREFIX as _PART_PREFIX,
     parse_detached_output_page,
 )
@@ -172,7 +173,20 @@ def detached_status_script(dispatch_id: str, *, stop: bool = False) -> str:
 
 
 
-def detached_output_page_script(dispatch_id: str, offset: int, length: int = 32768) -> str:
+_ENVELOPE_PROBE = r"""  # The PC helper's reply is one JSON text. Its start is handed over so the executor can cut pages
+  # from the unwrapped output, which is what the finished job's output is made of.
+  $head=[byte[]]::new(14)
+  $seen=$stream.Read($head,0,14)
+  if($seen -eq 14 -and [Text.Encoding]::ASCII.GetString($head) -eq '{"request_id":'){
+    $take=[int][Math]::Min([int64]@@WHOLE@@,$total)
+    $whole=[byte[]]::new($take)
+    [void]$stream.Seek(0,'Begin')
+    $got=$stream.Read($whole,0,$take)
+    Write-Output ('PADIEM_DETACHED_ENVELOPE:'+ [string]$total + ':' + [Convert]::ToBase64String($whole,0,$got)); return
+  }"""
+
+
+def detached_output_page_script(dispatch_id: str, offset: int, length: int = 32768, *, probe: bool = True) -> str:
     """Read a bounded byte range while the detached worker is still writing.
 
     The committed byte count is taken from the file handle opened with
@@ -193,6 +207,7 @@ if(-not (Test-Path -LiteralPath $part)){
 $stream=[IO.File]::Open($part,'Open','Read','ReadWrite')
 try {
   $total=$stream.Length
+@@ENVELOPE@@
   if($pos -gt $total){ Write-Output 'PADIEM_DETACHED_PART_GAP'; return }
   $count=[int][Math]::Min([int64]$cap,($total-$pos))
   $bytes=[byte[]]::new($count)
@@ -202,7 +217,8 @@ try {
 } finally { $stream.Dispose() }
 """
     return (_FILES.replace("@@ID@@", job)
-            + script.replace("@@OFFSET@@", str(offset)).replace("@@LENGTH@@", str(length)))
+            + script.replace("@@OFFSET@@", str(offset)).replace("@@LENGTH@@", str(length))
+            .replace("@@ENVELOPE@@", _ENVELOPE_PROBE.replace("@@WHOLE@@", str(PAGE_MAX_BYTES)) if probe else ""))
 
 
 def _observed(outcome: MeshCentralCommandOutcome) -> tuple[bytes, bytes]:

@@ -12,9 +12,10 @@ The executor file is held at its size cap, so it only wires these in.
 
 from __future__ import annotations
 
-from padiem_ai_core.pc_detached_page import valid_page_request
+from padiem_ai_core.pc_detached_page import PAGE_COMMAND_TEXT, valid_page_request
 
 from .local_agent_mesh_console_minute import console_exchange
+from .local_agent_output_page_envelope import read_job_page
 from .local_agent_meshcentral_detached import (
     STATUS_EXCHANGE_TIMEOUT_SECONDS,
     detached_output_page_script,
@@ -54,7 +55,32 @@ def polled_page_of(dispatch: dict, background: bool, read_only: bool, leg) -> di
         raise OracleMeshChannelRefused("invalid output page dispatch", leg=leg) from exc
 
 
-def run_output_page(executor, *, node_ref: str, page: dict) -> tuple[str, int | None, bytes]:
+def _is_page_reply(dispatch) -> bool:
+    """A held result that answers a page request (also one restored after a restart)."""
+    return (getattr(dispatch, "output_page", None) is not None
+            or getattr(dispatch, "command_text", None) == PAGE_COMMAND_TEXT)
+
+
+def dropped_gone_page(executor, status, code, persist_error) -> dict | None:
+    """Drop a held page reply the server says can never be taken (410), or None for any other result.
+
+    A page request has a time limit and one answer. Once the server says it has ended, no resend can
+    succeed, so the held reply leaves memory and the pending folder, and the report says nothing is
+    left to resend. A reply that is not a page reply is not touched.
+    """
+    pending = executor._pending
+    if status != 410 or pending is None or not _is_page_reply(pending[0]):
+        return None
+    executor._clear_persisted_pending()
+    executor._pending = None
+    executor._rejections = 0
+    executor._transients = 0
+    return executor._with_persist_warning(
+        {"ok": False, "retryable": False, "resend_pending": False,
+         "reason": "page_request_gone", "status": status, "code": code}, persist_error)
+
+
+def run_output_page(executor, *, node_ref: str, page: dict, probe: bool = True) -> tuple[str, int | None, bytes]:
     """One page as one exchange on the PC console. Returns (termination, exit code, body).
 
     The exchange is the kind a status probe makes: the same console line, the same
@@ -63,7 +89,7 @@ def run_output_page(executor, *, node_ref: str, page: dict) -> tuple[str, int | 
     """
     if getattr(executor, "_command_port", None) is None:
         raise OutputPageRefused("command execution is not configured")
-    script = detached_output_page_script(page["job_id"], page["offset"], page["length"])
+    script = detached_output_page_script(page["job_id"], page["offset"], page["length"], probe=probe)
     try:
         with executor._console_lock(node_ref), console_exchange("read", node_ref):
             observed = executor._command_port.run_command(
@@ -84,7 +110,10 @@ def output_page_outcome(executor, dispatch):
     """The executor's outcome for one page dispatch: one exchange, the reply as the body."""
     from .local_agent_oracle_mesh_executor import OracleMeshExecutionOutcome
 
-    termination, exit_code, body = run_output_page(
-        executor, node_ref=dispatch.node_ref, page=dispatch.output_page,
+    page = dispatch.output_page
+    termination, exit_code, body = read_job_page(
+        lambda offset, length, probe=True: run_output_page(
+            executor, node_ref=dispatch.node_ref, page={**page, "offset": offset, "length": length}, probe=probe),
+        page,
     )
     return OracleMeshExecutionOutcome(termination=termination, exit_code=exit_code, body=body)

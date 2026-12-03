@@ -18,6 +18,7 @@ from app.history import (
 from app.history_constants import ORACLE_MESH_FAIR_ORDER_SQL, oracle_mesh_command_slot_sql
 
 from command_line import device_line, run_line
+from page_expiry import finish_open_page, settle_expired_pages
 from turn_end import TURN_NOT_ENDED_SQL, settle_turn_ended
 
 
@@ -115,6 +116,9 @@ class QueueHistoryStore(D1HistoryStore):
             dispatch_id=dispatch_id, outcome=outcome,
             receipt_ref=receipt_ref, original_message_id=original_message_id,
         )
+        if not finished and receipt_ref is None:
+            # A page reply is inspected, not consumed, so its row is still pending (see page_expiry).
+            finished = await finish_open_page(self, dispatch_id, outcome)
         if self.shell_inputs is not None:
             row = await self.db.prepare(
                 "SELECT command_text FROM oracle_mesh_dispatch WHERE dispatch_id=? AND state IN ('done','failed')"
@@ -232,6 +236,7 @@ class QueueHistoryStore(D1HistoryStore):
         # the owner stopped, is settled rather than handed out again.
         settled = await self.settle_unredeliverable_oracle_mesh_claims()
         await settle_turn_ended(self)
+        await settle_expired_pages(self)
         if self.shell_inputs is not None:
             try:
                 await self.shell_inputs.prune_abandoned(settled=settled > 0)
@@ -272,6 +277,7 @@ class QueueHistoryStore(D1HistoryStore):
             raise HistoryError("dispatch_id is required")
         if not isinstance(nonce_sha256, str) or not nonce_sha256:
             raise HistoryError("nonce_sha256 is required")
+        await settle_expired_pages(self, dispatch_id=dispatch_id)
         moment = datetime.now(timezone.utc)
         now = _iso(moment)
         written = await self.db.prepare(
@@ -426,6 +432,7 @@ class QueueHistoryStore(D1HistoryStore):
 
     async def get_oracle_mesh_dispatch_for_owner(self, *, user_id, dispatch_id):
         await settle_turn_ended(self, dispatch_id=dispatch_id)
+        await settle_expired_pages(self, dispatch_id=dispatch_id)
         row = await self._background_projection(
             await super().get_oracle_mesh_dispatch_for_owner(
                 user_id=user_id, dispatch_id=dispatch_id
