@@ -308,8 +308,11 @@ def _compose_local_settings_and_bindings() -> tuple[
     )
     connection.row_factory = sqlite3.Row
     # One policy for every SQLite connection on this host (WAL, NORMAL,
-    # busy_timeout, cache, autocheckpoint): app/sqlite_settings.py.
-    sqlite_policy.configure_writer(connection)
+    # busy_timeout, cache, autocheckpoint): app/sqlite_settings.py. The
+    # checkpoint runs beside the requests (#9315), so a request commit keeps
+    # SQLite's own checkpoint only as the backstop.
+    sqlite_policy.configure_writer(
+        connection, autocheckpoint_pages=sqlite_policy.BACKSTOP_AUTOCHECKPOINT_PAGES)
 
     applied = apply_migrations(connection)
     if applied:
@@ -550,14 +553,16 @@ def _install_local_host_state(
     wal_checkpoint_owner = checkpoint_owner_lock(connection)
 
     async def _bound_wal_on_startup(app=app):
-        """Keep the WAL file small: truncate it only while the database is idle."""
+        """Keep checkpoints out of the requests and the WAL file small (#9315)."""
         loop = asyncio.get_running_loop()
         current = wal_checkpoint_tasks.get(loop)
         if current is not None and not current.done():
             app.state.wal_checkpoint_task = current
             return
 
-        task = loop.create_task(run_wal_checkpoint_loop(db, wal_checkpoint_owner))
+        from .sqlite_background_checkpoint import host_checkpoint_loop
+        task = loop.create_task(host_checkpoint_loop(
+            db, connection, wal_checkpoint_owner, idle_loop=run_wal_checkpoint_loop))
         wal_checkpoint_tasks[loop] = task
         app.state.wal_checkpoint_task = task
 
