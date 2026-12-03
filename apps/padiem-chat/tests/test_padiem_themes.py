@@ -251,11 +251,16 @@ def test_bright_theme_chat_state_regression():
     # Dark keeps its stronger theme-specific note. Cinematic now reads the
     # historical .72 white ink from a role assigned to both dark/cinematic.
     dark = [
-        rule for rule in sheets.rules_with_selector("padiem-dark-contrast.css", ".composer-note")
+        rule for rule in sheets.rules("padiem-dark-contrast.css")
         if 'html[data-theme="dark"]' in rule.selector and "color" in sheets.decl_map(rule)
+        and ".composer-note" in rule.selector
     ]
     assert len(dark) == 1
-    assert sheets.decl_map(dark[0])["color"] == "#bdcdda !important"
+    assert " ".join(dark[0].selector.split()) == (
+        'html[data-theme="dark"] body .app-shell :is(.recent-section h2,'
+        '.section-heading-row h2,.sidebar-footer,.sidebar-bottom small,.eyebrow,'
+        '.assistant-meta,.empty-copy,.composer-note)')
+    assert sheets.decl_map(dark[0]) == {"color": "#bdcdda !important"}
     notes = [
         rule for rule in sheets.rules_with_selector("accessibility-polish.css", ".composer-note")
         if "html:root" in rule.selector and "color" in sheets.decl_map(rule)

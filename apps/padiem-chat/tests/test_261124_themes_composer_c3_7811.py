@@ -274,12 +274,16 @@ def test_the_note_colour_outside_the_chat_state_is_painted_by_a_later_sheet():
     # Dark is still painted by the dark contrast sheet, whose selector beats
     # the common role consumer by specificity while keeping the same value.
     dark = [
-        rule for rule in sheets.rules_with_selector("padiem-dark-contrast.css", ".composer-note")
+        rule for rule in sheets.rules("padiem-dark-contrast.css")
         if "color" in sheets.decl_map(rule)
+        and any(".composer-note" in selector for selector in _selectors(rule))
     ]
     assert len(dark) == 1
-    assert dark[0].selector.startswith('html[data-theme="dark"] body .app-shell :is(')
-    assert sheets.decl_map(dark[0])["color"] == "#bdcdda !important"
+    assert _norm(dark[0].selector) == (
+        'html[data-theme="dark"] body .app-shell :is(.recent-section h2,'
+        '.section-heading-row h2,.sidebar-footer,.sidebar-bottom small,.eyebrow,'
+        '.assistant-meta,.empty-copy,.composer-note)')
+    assert sheets.decl_map(dark[0]) == {"color": "#bdcdda !important"}
     assert _declared(THEME_SHEET, 'html[data-theme="dark"] .composer-note') == {}
 
 
