@@ -156,3 +156,19 @@ def test_the_daily_connector_run_also_drops_stale_search_records(monkeypatch, tm
     asyncio.run(connector_retention._run_once_async(connector_retention.Periods(conversations=2), dry_run=False))
     assert [method for method, _ in calls] == ["forget_stale_searches"]
     assert calls[0][1]["before"].endswith("Z")
+
+
+def test_an_account_deletion_drops_that_accounts_search_records_only():
+    import asyncio
+
+    from _support.account_deletion import seed_db
+    from app.pc_device_pairing_store import D1PcPairingStore
+
+    db, accounts = seed_db()
+    insert = ("INSERT INTO pc_search_cursor(user_id, tool_call_ref, search_query, search_path, search_mode, "
+              "cursor, stored_at) VALUES (?,?,?,?,?,?,?)")
+    for owner, ref in ((accounts["deleter"], REF), (accounts["other"], REF2)):
+        db.conn.execute(insert, (owner, ref, "보고서", ".", "name", CURSOR, "2026-12-03T00:00:00.000Z"))
+    assert asyncio.run(D1PcPairingStore(db).delete_account_pc_data(user_id=accounts["deleter"])) is True
+    owners = {row[0] for row in db.conn.execute("SELECT user_id FROM pc_search_cursor")}
+    assert accounts["deleter"] not in owners and accounts["other"] in owners
