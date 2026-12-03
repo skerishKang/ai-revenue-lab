@@ -230,6 +230,11 @@ def detached_output_page_script(dispatch_id: str, offset: int, length: int = 327
 
     The committed byte count is taken from the file handle opened with
     FileShare.ReadWrite. Offsets are raw UTF-8 bytes, never text positions.
+
+    #74: a job run through the PC helper leaves its reply in partial.bin only when the helper has
+    answered, so the client also spools the child's stdout to running.bin as it arrives. While that file
+    exists the page is cut from it as plain output (the bytes of the finished output, so offset and
+    committed mean the same before and after the job ends) and the reply probe is not applied to it.
     """
     job = checked_dispatch_id(dispatch_id)
     if type(offset) is not int or offset < 0:
@@ -240,13 +245,18 @@ def detached_output_page_script(dispatch_id: str, offset: int, length: int = 327
 $pos=@@OFFSET@@
 $cap=@@LENGTH@@
 $part=Join-Path $dir 'partial.bin'
+$live=Join-Path $dir 'running.bin'
+$raw=$false
+if(Test-Path -LiteralPath $live){ $part=$live; $raw=$true }
 if(-not (Test-Path -LiteralPath $part)){
   Write-Output ('PADIEM_DETACHED_PART:'+ [string]$pos + ':0:'); return
 }
 $stream=[IO.File]::Open($part,'Open','Read','ReadWrite')
 try {
   $total=$stream.Length
+  if(-not $raw){
 @@ENVELOPE@@
+  }
   if($pos -gt $total){ Write-Output 'PADIEM_DETACHED_PART_GAP'; return }
   $count=[int][Math]::Min([int64]$cap,($total-$pos))
   $bytes=[byte[]]::new($count)

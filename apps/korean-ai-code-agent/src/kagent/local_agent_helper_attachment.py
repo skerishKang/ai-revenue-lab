@@ -198,6 +198,7 @@ try {@@ARGUMENTS_SOURCE@@
   # keeps a healthy long command alive.
   $stdout=New-Object System.Collections.Generic.List[byte]
   $stderr=New-Object System.Collections.Generic.List[byte]
+  $__got=0
   while($true){
     if($__firstBy -gt 0 -and [Environment]::TickCount -gt $__firstBy){ throw 'user_helper_timeout: first-frame deadline expired' }
     if($__deadline -gt 0 -and [Environment]::TickCount -gt $__deadline){ throw 'user_helper_timeout: overall deadline expired' }
@@ -232,7 +233,27 @@ try {@@ARGUMENTS_SOURCE@@
     if($__queuedSeen){ $__queuedSeen=$false; if($__overall -gt 0){ $__deadline=[Environment]::TickCount + ($__overall*1000) } }
     if($frame.status -eq 'started' -or $frame.status -eq 'running'){ continue }
     if($frame.status -eq 'stdout'){
-      $stdout.AddRange([byte[]][Convert]::FromBase64String([string]$frame.data_b64)); continue
+      $__b=[byte[]][Convert]::FromBase64String([string]$frame.data_b64)
+      $stdout.AddRange($__b)
+      # #74: the one reply is printed after the last frame, so a read of the running job found nothing.
+      # Inside a job folder (the worker's partial.bin is there) the bytes are also spooled to running.bin
+      # as they arrive; the page script serves it while it exists. A re-attach replays the frames from
+      # the start, so only bytes past the end of the file are written. A spool that fails is switched
+      # off for good: it never touches the command or its reply.
+      if(-not $__spoolOff){
+        try {
+          if($null -eq $__live){
+            if(-not [IO.File]::Exists((Join-Path $PSScriptRoot 'partial.bin'))){ throw 'not a job folder' }
+            $__live=[IO.File]::Open((Join-Path $PSScriptRoot 'running.bin'),'Create','Write','ReadWrite')
+          }
+          if($__got+$__b.Length -gt $__live.Length){
+            $__from=[int][Math]::Max(0,$__live.Length-$__got)
+            $__live.Write($__b,$__from,$__b.Length-$__from); $__live.Flush()
+          }
+        } catch { $__spoolOff=$true; try { $__live.Dispose() } catch {}; $__live=$null }
+      }
+      $__got+=$__b.Length
+      continue
     }
     if($frame.status -eq 'stderr'){
       $stderr.AddRange([byte[]][Convert]::FromBase64String([string]$frame.data_b64)); continue
@@ -248,6 +269,7 @@ try {@@ARGUMENTS_SOURCE@@
     }
 @@CONTROL_FINAL@@
     Trace 'reply_received'
+    try { $__live.Dispose() } catch {}
     $client.Dispose()
     Write-Output ($reply | ConvertTo-Json -Compress)
     [Console]::Out.Flush()
@@ -256,6 +278,7 @@ try {@@ARGUMENTS_SOURCE@@
 @@CONTROL_RECOVER@@
 } catch {
   try { $client.Dispose() } catch {}
+  try { $__live.Dispose() } catch {}
   [Console]::Out.Flush()
   $detail=[string]$_.Exception.Message
   if($detail -eq 'padiem_cancelled'){
