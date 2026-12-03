@@ -44,5 +44,33 @@ class PostUpdate(unittest.TestCase):
             with self.assertRaises(ValueError):
                 verify_after(before, after, config, config)
 
+    def test_reviewed_switch_variables_are_expected_after_a_first_deploy(self):
+        names = ('PADIEM_AUTH_EMAIL_RECOVERY_ENABLED', 'PADIEM_AUTH_PASSWORD_FIND_ENABLED')
+        clients = json.dumps({'b62': {'value': 'existing'}})
+        plain = {'name': 'PADIEM_AUTH_CLIENTS', 'type': 'plain_text', 'sha256': digest(clients)}
+        before = {'success': True, 'result': {'bindings': [plain]}, 'client_fingerprints': fingerprints(clients)}
+        config = {'vars': {'PADIEM_AUTH_CLIENTS': clients, **{name: 'true' for name in names}}}
+        switches = [{'name': name, 'type': 'plain_text', 'sha256': digest('true')} for name in names]
+        after = {'success': True, 'result': {'bindings': [plain, *switches]}}
+        self.assertTrue(verify_after(before, after, config, config))
+        confirmation = {'name': 'PADIEM_AUTH_EMAIL_CONFIRMATION_ENABLED', 'type': 'plain_text', 'sha256': digest('true')}
+        # Served without the switches, with one of them, with another value, or with an extra name: refused.
+        for served in ([plain], [plain, switches[0]],
+                       [plain, switches[0], {**switches[1], 'sha256': digest('false')}],
+                       [plain, *switches, confirmation]):
+            with self.subTest(served=served), self.assertRaises(ValueError):
+                verify_after(before, {'success': True, 'result': {'bindings': served}}, config, config)
+        # A config value other than the reviewed one is refused.
+        with self.assertRaises(ValueError):
+            verify_after(before, after, {'vars': {**config['vars'], names[0]: 'false'}}, config)
+        # Already deployed with the reviewed value: nothing new is expected.
+        already = {**before, 'result': {'bindings': [plain, *switches]}}
+        self.assertTrue(verify_after(already, after, config, config))
+        # Already deployed with another value: the gate does not overwrite it.
+        flipped = {**before, 'result': {'bindings': [plain, switches[0], {**switches[1], 'sha256': digest('false')}]}}
+        with self.assertRaises(ValueError):
+            verify_after(flipped, after, config, config)
+
+
 if __name__ == '__main__':
     unittest.main()

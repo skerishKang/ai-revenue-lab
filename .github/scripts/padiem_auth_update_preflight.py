@@ -8,7 +8,7 @@ import re
 import sys
 import tomllib
 from pathlib import Path
-from padiem_auth_binding_check import verify
+from padiem_auth_binding_check import REVIEWED_SWITCH_VALUES, verify
 from padiem_auth_client_delta import verify_delta
 
 
@@ -24,6 +24,17 @@ def validate_config(config, baseline, live_clients=None, reviewed_config=None):
         raise ValueError('invalid declared vars')
     reviewed = {b.get('name'): b for b in bindings if b.get('type') == 'plain_text'}
     for name, value in declared.items():
+        if name in REVIEWED_SWITCH_VALUES:
+            # #9378: a reviewed on/off switch is only ever the exact reviewed
+            # string. The live Worker may not carry it yet (first introduction);
+            # when it does, the value must already be the reviewed one, so this
+            # gate never flips an existing value.
+            if value != REVIEWED_SWITCH_VALUES[name]:
+                raise ValueError('unreviewed declared variable')
+            live = reviewed.get(name)
+            if live is not None and live.get('sha256') != hashlib.sha256(value.encode('utf-8')).hexdigest():
+                raise ValueError('declared variable differs from reviewed baseline')
+            continue
         # PADIEM_CHAT_PASSWORD_RPC_ORIGIN: the shared-login email signup/login
         # lane's reviewed target origin for Chat's signed internal password
         # routes (no secret value is ever declared in [vars]).

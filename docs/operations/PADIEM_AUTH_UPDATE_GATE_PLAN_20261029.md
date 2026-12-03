@@ -34,3 +34,11 @@ COM1의 기존 OAuth로 승인 계정의 활성 배포가 단일 버전임을 �
 - `PADIEM_ACCOUNT_DELETE_RPC_SECRET` — #6994
 
 이 기록은 이름 승인만 뜻한다. 비밀 값은 저장하지 않으며, 런타임에 값이 설정됐거나 기능이 운영 활성화됐다는 근거로 사용하지 않는다.
+
+## 2026-12-03 — 선택 스위치 이름(#9378)
+
+`.github/binding_baselines/padiem-auth.json` 은 비밀번호 찾기 스위치 `PADIEM_AUTH_EMAIL_RECOVERY_ENABLED`, `PADIEM_AUTH_PASSWORD_FIND_ENABLED`(둘 다 plain_text)를 승인한다. 게이트는 이 두 이름만 "선택"으로 다룬다: 운영 Worker나 되돌아갈 옛 버전에 아직 없어도 통과하고(첫 도입·롤백), 있으면 종류가 plain_text 여야 한다. 다른 이름은 선택이 아니다.
+
+`wrangler.toml [vars]` 에는 이 두 이름을 문자열 `"true"` 로만 선언할 수 있다. 운영에 이미 다른 값이 있으면 게이트는 값을 뒤집지 않고 멈춘다. 배포 뒤 검사는 이 두 이름이 정확히 그 값으로 새로 나타난 것 말고는 바뀐 바인딩이 없어야 통과한다. 가입 확인 메일 스위치(`PADIEM_AUTH_EMAIL_CONFIRMATION_ENABLED`)는 승인 목록에 없다. 끄는 길은 롤백이다(옛 버전에는 이 이름이 없다).
+
+이 기록은 이름 승인이다. 값이 운영에서 켜졌다는 근거로 쓰지 않는다.
