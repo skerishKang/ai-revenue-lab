@@ -25,6 +25,7 @@ from .local_agent_mesh_console_minute import console_exchange
 from .local_agent_meshcentral_dispatch_job import checked_dispatch_id, dispatch_job_stop_ps
 from .local_agent_meshcentral_stop import MeshCentralCommandRefused
 from .local_agent_output_page_envelope import value_chars
+from .local_agent_pc_job_folder_retention import retention_days as job_folder_days, sweep_script
 
 POLL_INTERVAL_SECONDS = 2
 STATUS_EXCHANGE_TIMEOUT_SECONDS = 12  # tier-limit-keep: 4 PC 콘솔을 점유하는 상태 확인과 중지 교환만 제한
@@ -73,7 +74,7 @@ try {
   $data=@{pid=$child.Id;created=$stamp} | ConvertTo-Json -Compress
   $temporary=Join-Path $dir 'process.tmp'
   [IO.File]::WriteAllText($temporary,$data)
-  [IO.File]::Move($temporary,$receipt)
+  [IO.File]::Move($temporary,$receipt)@@SWEEP@@
   # A short task usually ends inside this grace. Its answer then comes back in
   # this same exchange, so the console is never handed on for it.
   $exited=$child.WaitForExit(@@GRACE_MS@@)
@@ -130,7 +131,11 @@ def detached_envelope_tag(dispatch_id: str, nonce: str) -> str:
     return _envelope_tag(dispatch_id, token)
 
 
-def detached_launch_script(command: str, dispatch_id: str, *, envelope_tag: str, host_tag=None) -> str:
+def detached_launch_script(
+    command: str, dispatch_id: str, *, envelope_tag: str, host_tag=None, retention_days=None,
+) -> str:
+    """The script that starts one job. ``retention_days`` (None: off) also removes this lane's old, ended job
+    folders on the PC, see local_agent_pc_job_folder_retention; None leaves the script as it always was."""
     job = checked_dispatch_id(dispatch_id)
     # ShellExecute launches with its own handles. The worker writes its own
     # transcript, so the launch console has no redirected pipe to wait for.
@@ -161,7 +166,8 @@ $temporary=Join-Path $PSScriptRoot 'output.tmp'
     data = gzip.compress(worker.encode("utf-8-sig"), mtime=0)
     payload = base64.b64encode(data).decode("ascii")
     grace = str(int(LAUNCH_GRACE_MS))
-    return _FILES.replace("@@ID@@", job) + _START.replace("@@BODY@@", payload).replace("@@GRACE_MS@@", grace)
+    start = _START.replace("@@BODY@@", payload).replace("@@GRACE_MS@@", grace)
+    return _FILES.replace("@@ID@@", job) + start.replace("@@SWEEP@@", sweep_script(retention_days))
 
 
 def detached_status_script(dispatch_id: str, *, stop: bool = False) -> str:
@@ -356,7 +362,7 @@ def run_detached_shell(
             return outcome
 
     launch = detached_launch_script(command, dispatch_id, envelope_tag=tag,
-                                    host_tag=getattr(port, "_host_tag", None))
+                                    host_tag=getattr(port, "_host_tag", None), retention_days=job_folder_days())
     try:
         started, launched = _observed(exchange(launch, "start", deliver_as_file=True,
                                                dispatch_id="dsp_" + secrets.token_hex(16)))
