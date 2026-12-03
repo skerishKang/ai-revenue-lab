@@ -34,13 +34,14 @@ def _pc_ps_literal(value: str) -> str:
     return ps_utf8_literal(value)
 
 
-def _pc_write_backup_fragments(*, relative: str) -> tuple[str, str]:
+def _pc_write_backup_fragments(*, relative: str, recurse: bool = False) -> tuple[str, str]:
     """백업·대상 없음 조각: 모든 변경이 같은 백업 단계로 시작한다."""
     backup_step = (
         "New-Item -ItemType Directory -Force -Path $backupDir | Out-Null; "
         "$backup = Join-Path $backupDir ($stamp + '-' + ("
         + _pc_ps_literal(relative) + " -replace '[^\\w.-]','_'));"
-        " try { Copy-Item -LiteralPath $source_to_keep -Destination $backup -Force }"
+        " try { Copy-Item -LiteralPath $source_to_keep -Destination $backup -Force"
+        + (" -Recurse" if recurse else "") + " }"
         " catch { $backup = $null; $reason = 'backup_failed'; throw 'padiem backup failed' }"
     )
     target_missing = (
@@ -91,7 +92,7 @@ def _pc_write_input_statements(
     return statements
 
 
-def _pc_write_scope_guard(statements: list[str], *, root: str) -> str:
+def _pc_write_scope_guard(statements: list[str], *, root: str, nested_links: bool = False) -> str:
     """권한·한도 단계: 허용 범위 밖 바로가기 경로를 백업 전에 막는다."""
     # #5994 D3: the guard walks every folder from the granted root down to the
     # target (and, for a move, down to the destination) and refuses the step
@@ -127,6 +128,20 @@ def _pc_write_scope_guard(statements: list[str], *, root: str) -> str:
         " if (-not $fullDestination.StartsWith($guardRoot, [System.StringComparison]::OrdinalIgnoreCase))"
         " { $guardHit = $guardRoot } };"
     )
+    if nested_links:
+        # #71: a folder delete looks for any link inside the folder before the
+        # backup or the Recycle Bin step, so no junction is ever followed out of
+        # the grant. An unreadable entry fails closed like the guard above.
+        statements.append(
+            "if (-not $guardHit -and (Test-Path -LiteralPath $target -PathType Container)) {"
+            " function Test-PadiemLinks($dir) { foreach ($entry in [IO.Directory]::GetFileSystemEntries($dir)) {"
+            " $attrs = [IO.File]::GetAttributes($entry);"
+            " if (($attrs -band [IO.FileAttributes]::ReparsePoint) -ne 0) { return $entry };"
+            " if (($attrs -band [IO.FileAttributes]::Directory) -ne 0) {"
+            " $inner = Test-PadiemLinks $entry; if ($inner) { return $inner } } };"
+            " return $null };"
+            " try { $guardHit = Test-PadiemLinks $target } catch { $guardHit = $guardRoot } }"
+        )
     return link_refusal
 
 
@@ -237,11 +252,18 @@ def _pc_write_operation_body(
             " catch { if ($reason -eq 'failed') { $reason = 'path_invalid' } }"
         )
     else:
+        # #71: a folder goes to the Recycle Bin after its folder backup. The scope
+        # guard already refused any link inside it, so this never follows a junction.
+        # A file keeps the original backup-then-remove path.
         body = (
             "try { $source_to_keep = $target;"
-            + target_missing
-            + "; " + backup_step +
-            "; Remove-Item -LiteralPath $target -Force;"
+            " if (-not (Test-Path -LiteralPath $source_to_keep)) {"
+            " $reason = 'path_invalid'; throw 'padiem target missing' };"
+            " " + backup_step +
+            "; $kind = if (Test-Path -LiteralPath $target -PathType Container) { 'folder' } else { 'file' };"
+            " if ($kind -eq 'folder') { Add-Type -AssemblyName Microsoft.VisualBasic;"
+            " [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($target, 'OnlyErrorDialogs', 'SendToRecycleBin') }"
+            " else { Remove-Item -LiteralPath $target -Force };"
             " $ok = $true; $reason = $null }"
             " catch { if ($reason -eq 'failed') { $reason = 'path_invalid' } }"
         )
@@ -250,6 +272,7 @@ def _pc_write_operation_body(
 
 def _pc_write_record_statements(
     statements: list[str], *, body: str, link_refusal: str, append: bool, edit: bool,
+    delete: bool = False,
 ) -> None:
     """기록·응답 단계: 거절 문장, 검증, 계정 줄을 같은 순서로 붙인다."""
     # A refused step changes nothing and still answers with one account line:
@@ -300,12 +323,13 @@ def _pc_write_record_statements(
         + " $backupExists = $null; $backupIsFile = $null;"
         " if ($null -ne $backup) {"
         " $backupExists = Test-Path -LiteralPath $backup -ErrorAction Stop;"
-        " $backupIsFile = Test-Path -LiteralPath $backup -PathType Leaf -ErrorAction Stop };"
+        " $backupIsFile = Test-Path -LiteralPath $backup -PathType Leaf -ErrorAction Stop"
+        + (" ; $backupIsDir = Test-Path -LiteralPath $backup -PathType Container -ErrorAction Stop" if delete else "") + " };"
         " $verification = [ordered]@{version=1; status='observed';"
         " source_exists=[bool]$sourceExists; target_exists=[bool]$targetExists;"
         " target_is_file=[bool]$targetIsFile; target_bytes=$targetBytes;"
         " target_sha256=$targetSha256; backup_exists=$backupExists;"
-        " backup_is_file=$backupIsFile}"
+        " backup_is_file=$backupIsFile" + ("; backup_is_dir=$backupIsDir" if delete else "") + "}"
         + ("" if not append else
            "; if ($null -ne $tailBytes) { $verification['append_bytes'] = $tailBytes;"
            " $verification['append_sha256'] = $tailSha256 }")
@@ -320,6 +344,8 @@ def _pc_write_record_statements(
         "$account = [ordered]@{ok=$ok; op=$op; reason=$reason; target=$target; "
         "backup=$backup; bytes=$bytes; verification=$verification}"
     )
+    if delete:
+        statements.append("$account['kind'] = $kind")
     if edit:
         statements.append(
             "if ($op -eq 'edit' -and $ok -and $editDetails) {"
@@ -374,7 +400,7 @@ def _pc_write_command(
     refusal. Both rules are about what the customer's PC actually accepts, so
     they are checked here where the script is built.
     """
-    backup_step, target_missing = _pc_write_backup_fragments(relative=relative)
+    backup_step, target_missing = _pc_write_backup_fragments(relative=relative, recurse=op == "delete")
     statements = _pc_write_input_statements(
         op=op,
         target=target,
@@ -387,7 +413,7 @@ def _pc_write_command(
     if allow_create_parents and op == "write":
         # The command guard compares against Windows' GetFullPath result.
         root = root.replace("/", "\\")
-    link_refusal = _pc_write_scope_guard(statements, root=root)
+    link_refusal = _pc_write_scope_guard(statements, root=root, nested_links=op == "delete")
     body = _pc_write_operation_body(
         op=op,
         append=append,
@@ -398,5 +424,6 @@ def _pc_write_command(
     )
     _pc_write_record_statements(
         statements, body=body, link_refusal=link_refusal, append=append, edit=op == "edit",
+        delete=op == "delete",
     )
     return "; ".join(statements)
