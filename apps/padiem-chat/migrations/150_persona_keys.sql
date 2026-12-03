@@ -2,9 +2,9 @@
 -- 서버에는 SHA-256 해시만 둔다(원본은 발급 응답에서 한 번만 나간다). 만료·자동 재발급은 없고,
 -- 끊기(revoked_at)만 있다. 끊긴 키로 연 세션은 요청마다 이 표를 보고 거절된다.
 CREATE TABLE IF NOT EXISTS persona_keys (
-    id TEXT PRIMARY KEY CHECK(length(id) = 37),
+    id TEXT PRIMARY KEY,
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    key_hash TEXT NOT NULL UNIQUE CHECK(length(key_hash) = 64),
+    key_hash TEXT NOT NULL UNIQUE,
     created_by TEXT NOT NULL CHECK(length(created_by) BETWEEN 1 AND 256),
     created_at TEXT NOT NULL,
     last_used_at TEXT,

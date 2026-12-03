@@ -279,7 +279,8 @@ async def test_revoking_a_key_ends_its_sessions(world):
     assert (await _login(world, issued['key'])).status_code == 401
     # 다른 키의 세션과 키 없이 연 보통 세션은 그대로.
     assert await _guarded_user(world, other_session) == AI
-    assert await _guarded_user(world, create_session_token(SETTINGS, AI)) == AI
+    assert await _guarded_user(
+        world, create_session_token(SETTINGS, AI, canonical_session_id=None)) == AI
     # 없는 키를 끊으려 하면 404, 두 번 끊어도 같은 답.
     assert (await _revoke(world, 'pkey_' + 'f' * 32)).status_code == 404
     assert (await _revoke(world, issued['persona_key']['id'])).status_code == 200
@@ -399,12 +400,14 @@ async def test_admin_addresses_refuse_everyone_but_the_administrator(world):
 # ---- 세션 표시 ---------------------------------------------------------------
 
 def test_session_marks_the_key_it_came_from():
-    plain = decode_session_claims(SETTINGS, create_session_token(SETTINGS, AI))
+    plain = decode_session_claims(SETTINGS, create_session_token(SETTINGS, AI, canonical_session_id=None))
     assert plain is not None and plain.persona_key_id is None
     key_id = 'pkey_' + '1' * 32
     marked = decode_session_claims(
-        SETTINGS, create_session_token(SETTINGS, AI, persona_key_id=key_id))
+        SETTINGS, create_session_token(
+            SETTINGS, AI, canonical_session_id=None, persona_key_id=key_id))
     assert marked is not None and marked.user_id == AI and marked.persona_key_id == key_id
     # 모양이 틀린 표시는 보통 세션으로 낮춰 읽지 않고 쿠키 전체를 버린다.
     assert decode_session_claims(
-        SETTINGS, create_session_token(SETTINGS, AI, persona_key_id='anything')) is None
+        SETTINGS, create_session_token(
+            SETTINGS, AI, canonical_session_id=None, persona_key_id='anything')) is None
