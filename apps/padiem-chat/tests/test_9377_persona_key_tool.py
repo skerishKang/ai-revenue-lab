@@ -45,6 +45,11 @@ def test_apply_writes_the_key_only_to_the_named_file(tmp_path, capsys):
     if os.name != "nt":
         assert stat.S_IMODE(out.stat().st_mode) == 0o600
     assert _run(store.find_live_by_key(key)) is not None
+    id_file = out.with_name("one.key.id")      # 브라우저 로그인 도구가 같은 키인지 알아보는 표식
+    key_id = db.execute("SELECT id FROM persona_keys").fetchone()[0]
+    assert id_file.read_text(encoding="ascii").strip() == key_id and key not in id_file.read_text()
+    if os.name != "nt":
+        assert stat.S_IMODE(id_file.stat().st_mode) == 0o600
     action = db.execute("SELECT actor_user_id FROM ops_audit_log WHERE action='persona_key_issue'").fetchone()
     assert action[0] == "ops-tool"
     # one file per customer: a second run never overwrites it.

@@ -367,6 +367,10 @@ async def auth_status(request: Request) -> JSONResponse:
     # UI hints are server-authoritative; unreadable admin state is the member row.
     payload["ui_limits"] = await verified_ui_limits(request, uid if authenticated else None)
     if authenticated:
+        from .persona_key_session import persona_key_id_of
+        key_id = persona_key_id_of(request)
+        if key_id is not None:
+            payload["persona_key_id"] = key_id      # #9377: 키 세션일 때만, 키 원본·해시 아님
         payload["member_grade"] = await verified_member_grade(request, uid)
         payload["account_method"] = await _account_method(store, uid)
     # Keep the legacy unavailable payload stable. Once auth is actually ready,
