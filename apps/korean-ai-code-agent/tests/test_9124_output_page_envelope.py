@@ -18,6 +18,7 @@ import pytest
 
 from kagent.local_agent_meshcentral_command_port import MeshCentralCommandOutcome
 from kagent.local_agent_output_page import output_page_outcome, run_output_page
+from kagent.local_agent_output_page_envelope import envelope_range_line
 from kagent.local_agent_user_helper_outcome import parse_user_helper_outcome
 from padiem_ai_core.pc_detached_page import PART_PREFIX, page_text, parse_detached_output_page
 
@@ -48,7 +49,12 @@ class _Pc:
         found = re.search(r"\[int64\](\d+),\$total", script)
         whole = int(found[1]) if found else 0
         if "PADIEM_DETACHED_ENVELOPE" in script and self.held[:14] == b'{"request_id":':
-            # The script hands over the start of the file when it holds the helper's reply.
+            # The script hands over the reply when it fits in one exchange, else the asked part of its
+            # value (the real script is held to envelope_range_line by a PowerShell test).
+            line = envelope_range_line(self.held, pos, cap) if (
+                "PADIEM_DETACHED_ENVELOPE_RANGE" in script and len(self.held) > whole) else None
+            if line is not None:
+                return MeshCentralCommandOutcome("exited", 0, line)
             return MeshCentralCommandOutcome(
                 "exited", 0, b"PADIEM_DETACHED_ENVELOPE:%d:" % len(self.held)
                 + base64.b64encode(self.held[:whole]))
