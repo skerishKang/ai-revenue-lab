@@ -301,3 +301,27 @@ def test_new_real_event_is_sent_before_an_older_backlog(service):
         assert (await state.ops_alert_store.status())["pending_by_site"]["chat"] == 3
 
     asyncio.run(scenario())
+
+
+def test_report_new_is_accepted_and_dispatched_with_server_link(service):
+    """신고(report_new)는 러브트리 실시간 이벤트로 202를 받고 운영센터 링크로 나간다."""
+    db, state, _ = service
+    event = {**BASE_EVENT, "kind": "report_new", "title": "새 신고", "source_id": "report-1"}
+
+    async def scenario():
+        assert (await submit(state, event)).status_code == 202
+        await drain_alert_tasks(state)
+        assert len(state.ops_alert_notifier.calls) == 2
+        for _, message in state.ops_alert_notifier.calls:
+            assert message.splitlines()[0] == "[운영센터] 러브트리 · 새 신고"
+            assert "제목: 새 신고" in message
+            assert "번호: report-1" in message
+            assert SITE_LINKS["lovetree"] in message
+        assert db.execute("SELECT COUNT(*) FROM ops_alert_outbox").fetchone()[0] == 1
+        # Near-miss spellings of the new kind stay refused and queue nothing.
+        for kind in ("report", "Report_New", "report_new "):
+            assert (await submit(state, {**event, "kind": kind})).status_code == 400
+        assert db.execute("SELECT COUNT(*) FROM ops_alert_outbox").fetchone()[0] == 1
+        assert len(state.ops_alert_notifier.calls) == 2
+
+    asyncio.run(scenario())

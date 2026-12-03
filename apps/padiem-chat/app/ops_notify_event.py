@@ -15,7 +15,7 @@ SITE_LINKS = {
     # is server-owned, never taken from the request.
     "pc": "https://lovetree-4-0.pages.dev/admin.html#ops-inbox",
 }
-EVENT_KINDS = ("feedback_new", "feedback_append", "ai_round_score", "agent_stall", "pc_maintenance")
+EVENT_KINDS = ("feedback_new", "feedback_append", "ai_round_score", "agent_stall", "pc_maintenance", "report_new")
 KEY_HEADER = "X-Padiem-Ops-Notify-Key"
 FIELDS = {"site", "kind", "audience", "title", "source_id"}
 SOURCE_ID = re.compile(r"[A-Za-z0-9_-]{1,128}\Z")

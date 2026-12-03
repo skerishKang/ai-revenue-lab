@@ -158,7 +158,7 @@ const chatPrivacy = `
 <li><strong>Cookies:</strong> one authentication cookie (<code>padiem_session</code>). No advertising or tracking cookies.</li>
 <li><strong>Processors:</strong> hosting/storage is delegated to Cloudflare and Google Cloud; AI answer generation is delegated under contract (“AI 응답 생성을 위한 처리 위탁”, processor not named); Google sign-in/Drive/Calendar integration runs through Google. No personal data is sold or shared without a legal basis.</li>
 <li><strong>Limited Use:</strong> Padiem's use and transfer of information received from Google APIs adheres to the Google API Services User Data Policy, including the Limited Use requirements.</li>
-<li><strong>Operator:</strong> PADIEM(파디엠), CEO 강혜림 — contact ceo@padiem.net. Privacy officer: 강혜림 (CEO). Effective date: 2026-11-10.</li>
+<li><strong>Operator:</strong> PADIEM(파디엠), CEO 강혜림 — contact ceo@padiem.net. Privacy officer: 강혜림 (CEO). Effective date: 2026-11-16.</li>
 </ul>
 </section>
 </section>`;
