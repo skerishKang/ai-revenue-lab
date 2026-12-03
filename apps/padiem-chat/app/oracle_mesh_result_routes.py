@@ -108,6 +108,10 @@ async def oracle_mesh_read_result(request: Request) -> JSONResponse:
         resp, dispatch, raw = await receive_result_attempt(history_store, wire, bundle)
         if resp is not None:
             return resp
+        # #106: a search answer that names next_cursor links that cursor to its recorded call.
+        from .pc_search_cursor import attach_search_cursor
+        await attach_search_cursor(history_store, uid=dispatch.get("user_id"),
+                                   tool_call_ref=dispatch.get("tool_call_ref"), raw=raw)
         claim = dispatch["claim"]
         if dispatch["finished_at"]:
             return result_receipt(dispatch, status=status, appended=False, claim=claim)

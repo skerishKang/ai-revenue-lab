@@ -685,6 +685,16 @@ class QueueForwardingHistoryStore:
     async def store_oracle_mesh_page_result(self, **arguments):
         return await self._client.call("store_page_result", **arguments)
 
+    async def remember_search_call(self, **arguments):
+        # #106: one dispatched search call, so a cursor-only page or stop can recover it.
+        return await self._client.call("remember_search_call", **arguments)
+
+    async def attach_search_cursor(self, **arguments):
+        return await self._client.call("attach_search_cursor", **arguments)
+
+    async def read_search_cursor(self, **arguments):
+        return await self._client.call("read_search_cursor", **arguments)
+
     async def search_pc_output(self, **arguments):
         return await self._client.call("search_pc_output", **arguments)
 
