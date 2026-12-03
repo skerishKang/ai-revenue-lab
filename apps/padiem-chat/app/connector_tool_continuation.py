@@ -42,10 +42,10 @@ from .orchestration_bridge import (
 )
 
 from .request_telemetry import emit_stage_event
+from .connector_result_context import connector_result_context_chars, cut_connector_result
 
 CONNECTOR_TOOL_PAUSE_LANE = "connector_tool"
 _SAFE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$")
-_CONNECTOR_RESULT_CONTEXT_CHARS = 24_000
 
 
 def _utc_iso_z() -> str:
@@ -295,6 +295,7 @@ async def _compose_resumed_connector_answer(
     tool_output: Any,
     saved_request: Mapping[str, Any],
     fallback_user_text: str,
+    uid: str | None = None,
 ) -> str:
     b14_client = getattr(request.app.state, "b14_client", None)
     stream_fn = getattr(b14_client, "stream_text_auto", None)
@@ -305,8 +306,8 @@ async def _compose_resumed_connector_answer(
         result_json = json.dumps(tool_output, ensure_ascii=False)
     except (TypeError, ValueError):
         result_json = json.dumps({"completed": True, "sent": False}, ensure_ascii=False)
-    if len(result_json) > _CONNECTOR_RESULT_CONTEXT_CHARS:
-        result_json = result_json[:_CONNECTOR_RESULT_CONTEXT_CHARS] + " …(잘림)"
+    result_json = cut_connector_result(
+        result_json, await connector_result_context_chars(request, uid))
     result_context = f"[connector:{tool_name} 결과]\n{result_json}"
     ref_ctx = saved_request.get("reference_context")
     additional = (f"{ref_ctx}\n\n" if isinstance(ref_ctx, str) and ref_ctx else "") + result_context
@@ -465,6 +466,7 @@ async def resume_connector_tool_pause(
         tool_output=tool_body.get("output"),
         saved_request=snapshot.engine_request,
         fallback_user_text=snapshot.user_text,
+        uid=snapshot.user_id,
     )
     raw_run_id = snapshot.engine_request.get("run_id")
     run_id = (

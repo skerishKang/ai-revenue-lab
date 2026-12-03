@@ -16,8 +16,8 @@ passed and whose lease ran out: the lane no longer offers it and no longer
 holds it for anyone.
 
 This only reads. The answer carries ids and nothing a command, a path or a
-result contained. More rows than the cap is reported as an incomplete answer,
-which a caller must treat as not knowing.
+result contained. The rows are read one page at a time, oldest first, and a
+short page ends the read, so no count of rows cuts the answer (#9097).
 """
 from __future__ import annotations
 
@@ -29,32 +29,57 @@ from .history_text import _now_iso
 #: The name the store method carries on both sides of the queue boundary.
 IN_FLIGHT_METHOD = "oracle_mesh_owner_in_flight"
 
-#: One owner has a handful of PC commands unfinished at a time. An answer longer
-#: than this is not a list anyone should act on, so it is reported incomplete.
-IN_FLIGHT_ROWS = 500  # tier-limit-keep: 4 진행 중 명령 조회 행 수(넘으면 불완전 표시)
+#: Rows per read: the size of one read's batch, which bounds the response and the
+#: memory held at once. It is not a count of unfinished commands; the next page
+#: is asked for while a page comes back full.
+IN_FLIGHT_PAGE_ROWS = 500  # tier-limit-keep: 4 한 번 읽는 행 묶음(응답·메모리 크기), 개수 상한 아님
 
-_IN_FLIGHT_SQL = (
-    "SELECT run_id, dispatch_id FROM oracle_mesh_dispatch "
+_IN_FLIGHT_WHERE = (
+    "FROM oracle_mesh_dispatch "
     "WHERE user_id=? AND state NOT IN ('done','failed') "
     "AND (state<>'pending' OR nonce_sha256 IS NULL OR expires_at>? "
-    "OR (claimed_until IS NOT NULL AND claimed_until>?)) "
-    "ORDER BY created_at, dispatch_id LIMIT ?"
+    "OR (claimed_until IS NOT NULL AND claimed_until>?))"
+)
+_IN_FLIGHT_FIRST_SQL = (
+    "SELECT run_id, dispatch_id, created_at " + _IN_FLIGHT_WHERE
+    + " ORDER BY created_at, dispatch_id LIMIT ?"
+)
+_IN_FLIGHT_NEXT_SQL = (
+    "SELECT run_id, dispatch_id, created_at " + _IN_FLIGHT_WHERE
+    + " AND (created_at>? OR (created_at=? AND dispatch_id>?))"
+    + " ORDER BY created_at, dispatch_id LIMIT ?"
 )
 
 
 async def owner_in_flight(
     all_rows: Callable[..., Awaitable[list[dict[str, Any]]]], user_id: str,
 ) -> dict[str, Any]:
-    """``{"complete": bool, "dispatches": [{"run_id", "dispatch_id"}, ...]}`` for one owner."""
+    """``{"complete": True, "dispatches": [{"run_id", "dispatch_id"}, ...]}`` for one owner."""
     if not isinstance(user_id, str) or not user_id:
         raise HistoryError("user_id is required")
     now = _now_iso()
-    rows = await all_rows(_IN_FLIGHT_SQL, user_id, now, now, IN_FLIGHT_ROWS + 1)
-    listed = [row for row in rows or [] if isinstance(row, dict)]
-    return {
-        "complete": len(listed) <= IN_FLIGHT_ROWS,
-        "dispatches": [
+    dispatches: list[dict[str, Any]] = []
+    after: tuple[str, str] | None = None
+    while True:
+        if after is None:
+            rows = await all_rows(_IN_FLIGHT_FIRST_SQL, user_id, now, now, IN_FLIGHT_PAGE_ROWS)
+        else:
+            created_at, dispatch_id = after
+            rows = await all_rows(
+                _IN_FLIGHT_NEXT_SQL, user_id, now, now,
+                created_at, created_at, dispatch_id, IN_FLIGHT_PAGE_ROWS,
+            )
+        page = list(rows or [])
+        dispatches.extend(
             {"run_id": row.get("run_id"), "dispatch_id": row.get("dispatch_id")}
-            for row in listed[:IN_FLIGHT_ROWS]
-        ],
-    }
+            for row in page if isinstance(row, dict)
+        )
+        if len(page) < IN_FLIGHT_PAGE_ROWS:
+            return {"complete": True, "dispatches": dispatches}
+        last = page[-1]
+        if (not isinstance(last, dict) or not isinstance(last.get("created_at"), str)
+                or not isinstance(last.get("dispatch_id"), str)):
+            raise HistoryError("in-flight page has no readable cursor")
+        if after == (last["created_at"], last["dispatch_id"]):
+            raise HistoryError("in-flight cursor did not advance")
+        after = (last["created_at"], last["dispatch_id"])

@@ -38,6 +38,7 @@ from .model_policy import model_supports, request_tier_context, resolve_request_
 from .central_model_route_runtime import chat_request_tier_context
 from .final_dispatch_guard_wiring import apply_guard_to_client, create_guard_from_request
 from .member_grade_access import selected_admin_denial, selected_grade_denial
+from .connector_result_context import connector_result_context_chars, cut_connector_result
 from .tier_identity_client import is_padiem_identity_question
 from .project_files import ProjectFileStore
 from .public_chat import public_chat_result
@@ -310,11 +311,6 @@ async def _chat_connector_tools_for_turn(
     return tools
 
 
-#: The tool output becomes model context; the bound keeps one connector read
-#: from crowding out the conversation the answer is written into.
-_CONNECTOR_RESULT_CONTEXT_CHARS = 24_000
-
-
 async def _connector_tool_lane(
     request: Request, *, tool_name: str, tool_arguments: Any,
     client: Any, messages: list, skill: Any,
@@ -428,8 +424,8 @@ async def _connector_tool_lane(
         result_json = json.dumps(output, ensure_ascii=False)
     except (TypeError, ValueError):
         result_json = json.dumps({"unreadable": True}, ensure_ascii=False)
-    if len(result_json) > _CONNECTOR_RESULT_CONTEXT_CHARS:
-        result_json = result_json[:_CONNECTOR_RESULT_CONTEXT_CHARS] + " …(잘림)"
+    result_json = cut_connector_result(
+        result_json, await connector_result_context_chars(request, uid))
     result_context = "[connector:" + tool_name + " 결과]\n" + result_json
 
     follow = client.stream_text_auto(

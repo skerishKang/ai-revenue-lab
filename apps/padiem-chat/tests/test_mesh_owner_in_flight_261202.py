@@ -132,16 +132,19 @@ async def test_the_answer_is_for_one_owner_and_carries_ids_only(host):
     assert await _listed(host, "usr_" + "c" * 32) == set()
 
 
-async def test_more_rows_than_the_cap_is_an_incomplete_answer_nobody_may_rely_on(
-        host, monkeypatch):
-    monkeypatch.setattr(in_flight_module, "IN_FLIGHT_ROWS", 2)
-    for number in (1, 2, 3):
-        _dispatch(host, number)
+@pytest.mark.parametrize("count", [0, 1, 2, 3, 4, 5])
+async def test_rows_past_one_read_are_listed_on_the_next_page_in_order(host, monkeypatch, count):
+    """#9097: no count is cut. A full page asks for the next one; a short page ends the read."""
+    monkeypatch.setattr(in_flight_module, "IN_FLIGHT_PAGE_ROWS", 2)
+    made = [_dispatch(host, number)[0] for number in range(1, count + 1)]
+    # Equal creation times force the tie-break: the page cursor must still move on.
+    host.connection.execute("UPDATE oracle_mesh_dispatch SET created_at=?", (_from_now(-3600),))
 
     answer = await host.store.oracle_mesh_owner_in_flight(user_id=OWNER)
 
-    assert answer["complete"] is False and len(answer["dispatches"]) == 2
-    assert flight_from_answer(answer) is None
+    assert answer["complete"] is True
+    assert [row["dispatch_id"] for row in answer["dispatches"]] == made
+    assert flight_from_answer(answer) is not None
 
 
 @pytest.mark.parametrize("user_id", ["", None, 7])
