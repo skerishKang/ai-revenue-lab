@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # One monitoring cycle: one pc_read probe per device. Both devices are always
-# attempted so one PC's failure never hides the other PC's data; a failing or
-# over-30s probe already printed its one journal warning line
-# (PC_READ_METRICS WARN ...) and makes this unit fail for systemd visibility.
+# attempted so one PC's failure never hides the other PC's data; failures,
+# timeouts, and slow completed probes print one journal warning line.
+# 고친 뒤 타이머를 켜도 된다.
 set -u
 # The server sends a PC nothing on its own while MESH_QUEUE_PC_PROBE is off. This timer
 # would read from each monitored PC every thirty minutes, so it runs only when the switch

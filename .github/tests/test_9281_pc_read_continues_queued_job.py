@@ -54,7 +54,7 @@ def _reply(**fields) -> dict:
 def test_send_probe_still_sends_only_the_path(monkeypatch):
     measure = _measure()
     sent = []
-    monkeypatch.setattr(measure, "_tools_call", lambda token, arguments: sent.append((token, arguments)) or _reply())
+    monkeypatch.setattr(measure, "_tools_call", lambda token, arguments, **kwargs: sent.append((token, arguments)) or _reply())
     measure.send_probe("tok", "C:/x.txt")
     assert sent == [("tok", {"path": "C:/x.txt"})]
 
@@ -63,7 +63,7 @@ def test_continue_probe_sends_only_the_job_id_and_stops_when_settled(monkeypatch
     measure = _measure()
     sent = []
     replies = iter([_reply(call_status="running", job_id=JOB), _reply(call_status="completed", job_id=JOB, content_head20=CONTENT)])
-    monkeypatch.setattr(measure, "_tools_call", lambda token, arguments: sent.append(dict(arguments)) or next(replies))
+    monkeypatch.setattr(measure, "_tools_call", lambda token, arguments, **kwargs: sent.append(dict(arguments)) or next(replies))
     out = measure.continue_probe("tok", JOB, budget_seconds=60, interval_seconds=1,
                                  clock=lambda: 0.0, sleep=lambda seconds: None)
     assert out["call_status"] == "completed"
@@ -75,7 +75,7 @@ def test_continue_probe_gives_up_at_the_budget_and_returns_the_last_status(monke
     state = {"now": 0.0}
     sent = []
     monkeypatch.setattr(measure, "_tools_call",
-                        lambda token, arguments: sent.append(dict(arguments)) or _reply(call_status="queued", job_id=JOB))
+                        lambda token, arguments, **kwargs: sent.append(dict(arguments)) or _reply(call_status="queued", job_id=JOB))
     out = measure.continue_probe("tok", JOB, budget_seconds=10, interval_seconds=4,
                                  clock=lambda: state["now"],
                                  sleep=lambda seconds: state.__setitem__("now", state["now"] + seconds))
@@ -88,7 +88,7 @@ def test_continue_probe_stops_on_a_transport_error(monkeypatch):
     measure = _measure()
     sent = []
     monkeypatch.setattr(measure, "_tools_call",
-                        lambda token, arguments: sent.append(dict(arguments)) or _reply(error="URLError", call_status=None))
+                        lambda token, arguments, **kwargs: sent.append(dict(arguments)) or _reply(error="URLError", call_status=None))
     out = measure.continue_probe("tok", JOB, budget_seconds=60, interval_seconds=1,
                                  clock=lambda: 0.0, sleep=lambda seconds: None)
     assert out["error"] == "URLError"
