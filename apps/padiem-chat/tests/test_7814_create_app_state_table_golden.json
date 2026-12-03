@@ -56,6 +56,10 @@
     "type": "NoneType"
   },
   {
+    "name": "persona_key_store",
+    "type": "NoneType"
+  },
+  {
     "name": "ops_member_store",
     "type": "NoneType"
   },

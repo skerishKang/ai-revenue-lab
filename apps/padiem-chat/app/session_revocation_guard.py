@@ -404,6 +404,27 @@ def _is_effective_active(session: Any, *, now: datetime) -> bool:
     return getattr(state, "value", state) == "active"
 
 
+async def _end_revoked_persona_key_session(scope, state, settings, verdict):
+    """#9377: a session opened with a persona key ends when that key is revoked.
+
+    Only cookies that carry the key marker cost one lookup; ordinary sessions are untouched.
+    """
+
+    if settings is None:
+        return verdict
+    claims = decode_session_claims(settings, _session_cookie(scope))
+    if claims is None or claims.persona_key_id is None:
+        return verdict
+    store = getattr(state, "persona_key_store", None)
+    try:
+        revoked = store is None or await store.is_revoked(claims.persona_key_id)
+    except Exception:
+        return SessionVerdict(authenticated=False, reason="unavailable")
+    if revoked:
+        return SessionVerdict(authenticated=False, reason="persona_key_revoked")
+    return verdict
+
+
 class SessionRevocationGuardMiddleware:
     """Resolve the canonical session behind the session cookie, once per request.
 
@@ -840,6 +861,7 @@ class SessionRevocationGuardMiddleware:
             _run_shadow(scope, verdict)
         except Exception:
             pass
+        verdict = await _end_revoked_persona_key_session(scope, state, settings, verdict)
         if verdict is None:
             await self.app(scope, receive, send)
             return

@@ -1,0 +1,119 @@
+"""#9377: AI 고객 전용 로그인 키 저장소와 발급 함수.
+
+일반 API 키가 아니다. 키 하나로 그 AI 고객 계정의 보통 세션만 얻는다. 서버에는 SHA-256
+해시만 저장하고, 원본은 발급 때 한 번 돌려줄 뿐 어디에도 남기지 않는다.
+관리자 화면 라우트와 운영 명령줄 도구가 같은 `issue_persona_key` 를 쓴다.
+"""
+from __future__ import annotations
+
+import hashlib
+import re
+import secrets
+from datetime import datetime, timezone
+from typing import Any
+
+from .d1_rows import rows_from_result
+
+KEY_RE = re.compile(r"pak_[A-Za-z0-9_-]{43}\Z")
+KEY_ID_RE = re.compile(r"pkey_[0-9a-f]{32}\Z")
+ACCOUNT_RE = re.compile(r"usr_[0-9a-f]{32}\Z")
+
+
+class PersonaKeyError(Exception):
+    def __init__(self, code: str, status: int = 400):
+        super().__init__(code)
+        self.code = code
+        self.status = status
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def hash_key(key: str) -> str:
+    return hashlib.sha256(key.encode("ascii")).hexdigest()
+
+
+def new_key() -> str:
+    return "pak_" + secrets.token_urlsafe(32)
+
+
+def public_row(row: dict) -> dict:
+    return {
+        "id": row["id"], "account_id": row["user_id"],
+        "account_name": row.get("display_name") or "",
+        "created_at": row["created_at"], "last_used_at": row.get("last_used_at"),
+        "revoked": bool(row.get("revoked_at")), "revoked_at": row.get("revoked_at"),
+    }
+
+
+_SELECT = ("SELECT k.id, k.user_id, k.created_at, k.last_used_at, k.revoked_at,"
+           " u.display_name, u.ai_tester FROM persona_keys k"
+           " LEFT JOIN users u ON u.id = k.user_id")
+
+
+class PersonaKeyStore:
+    def __init__(self, db: Any):
+        if db is None or not callable(getattr(db, "prepare", None)):
+            raise ValueError("persona key binding missing")
+        self._db = db
+
+    async def _rows(self, sql: str, *values):
+        result = await self._db.prepare(sql).bind(*values).run()
+        return [dict(row.to_py() if callable(getattr(row, "to_py", None)) else row)
+                for row in rows_from_result(result)]
+
+    async def is_ai_customer(self, user_id: str) -> bool:
+        rows = await self._rows("SELECT ai_tester FROM users WHERE id=?", user_id)
+        return bool(rows) and rows[0].get("ai_tester") == 1
+
+    async def create(self, user_id: str, key: str, created_by: str) -> dict:
+        key_id = "pkey_" + secrets.token_hex(16)
+        await self._db.prepare(
+            "INSERT INTO persona_keys (id, user_id, key_hash, created_by, created_at)"
+            " VALUES (?,?,?,?,?)").bind(key_id, user_id, hash_key(key), created_by, _now()).run()
+        return await self.get(key_id)
+
+    async def get(self, key_id: str) -> dict | None:
+        rows = await self._rows(_SELECT + " WHERE k.id=?", key_id)
+        return rows[0] if rows else None
+
+    async def find_live_by_key(self, key: str) -> dict | None:
+        """The live key row for this raw key, only while the account is still an AI customer."""
+        rows = await self._rows(
+            _SELECT + " WHERE k.key_hash=? AND k.revoked_at IS NULL", hash_key(key))
+        if not rows or rows[0].get("ai_tester") != 1:
+            return None
+        return rows[0]
+
+    async def is_revoked(self, key_id: str) -> bool:
+        rows = await self._rows("SELECT revoked_at FROM persona_keys WHERE id=?", key_id)
+        return not rows or bool(rows[0].get("revoked_at"))
+
+    async def touch(self, key_id: str) -> None:
+        await self._db.prepare("UPDATE persona_keys SET last_used_at=? WHERE id=?").bind(
+            _now(), key_id).run()
+
+    async def revoke(self, key_id: str) -> dict | None:
+        await self._db.prepare(
+            "UPDATE persona_keys SET revoked_at=? WHERE id=? AND revoked_at IS NULL").bind(
+            _now(), key_id).run()
+        return await self.get(key_id)
+
+    async def list_all(self) -> list[dict]:
+        return await self._rows(_SELECT + " ORDER BY k.created_at DESC, k.id DESC LIMIT 200")
+
+
+async def issue_persona_key(store: PersonaKeyStore, audit: Any, *, account_id: Any,
+                            actor: str) -> tuple[dict, str]:
+    """Issue one key for an AI customer account. Returns (public row, raw key)."""
+    if (not isinstance(account_id, str) or ACCOUNT_RE.fullmatch(account_id) is None
+            or not await store.is_ai_customer(account_id)):
+        raise PersonaKeyError("persona_key_account_not_ai_customer")
+    key = new_key()
+    row = await store.create(account_id, key, actor)
+    if audit is not None:
+        await audit.append(actor_user_id=actor, action="persona_key_issue",
+                           target_type="persona_key", target_id=row["id"],
+                           detail={"account_id": account_id})
+    return public_row(row), key

@@ -599,6 +599,8 @@ def build_routes(
     register_util_routes(routes)
     register_opinion_news_routes(routes)
     register_ops_member_routes(routes)
+    from .persona_key_routes import register_persona_key_routes
+    register_persona_key_routes(routes)
     register_ops_round_score_routes(routes)
     register_ops_alert_routes(routes)
     register_ops_pc_self_heal_routes(routes)
@@ -769,6 +771,8 @@ def install_core_state(
     # admin routes and the operations tools, read only by administrators.
     from .ops_audit_store import OpsAuditStore
     app.state.ops_audit_store = OpsAuditStore(d1_binding) if d1_binding is not None else None
+    from .persona_key_store import PersonaKeyStore
+    app.state.persona_key_store = PersonaKeyStore(d1_binding) if d1_binding is not None else None
     from .ops_member_store import D1OpsMemberStore
     app.state.ops_member_store = D1OpsMemberStore(d1_binding) if d1_binding is not None else None
     # #8035 ③ (#7718 흡수): 회차 점수 — 관리자가 앱 안에서 입력·수정·숨김.

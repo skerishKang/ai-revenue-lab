@@ -81,6 +81,39 @@
  },
  {
   "type": "Route",
+  "path": "/api/auth/persona-key",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "persona_key_login"
+ },
+ {
+  "type": "Route",
+  "path": "/api/admin/persona-keys",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "admin_persona_keys_issue"
+ },
+ {
+  "type": "Route",
+  "path": "/api/admin/persona-keys",
+  "methods": [
+   "GET",
+   "HEAD"
+  ],
+  "endpoint": "admin_persona_keys_list"
+ },
+ {
+  "type": "Route",
+  "path": "/api/admin/persona-keys/{key_id}/revoke",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "admin_persona_keys_revoke"
+ },
+ {
+  "type": "Route",
   "path": "/api/admin/round-scores",
   "methods": [
    "GET",

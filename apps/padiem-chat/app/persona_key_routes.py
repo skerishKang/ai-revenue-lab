@@ -1,0 +1,164 @@
+"""#9377: AI 고객 전용 키 로그인과 관리자 발급·목록·끊기.
+
+로그인은 `POST /api/auth/persona-key`. 실패는 이유를 구분하지 않고 모두 401, 같은 곳의 반복 실패는
+429 (기존 로그인 실패 계량기와 그 한도를 그대로 쓴다). 관리 주소는 기존 관리자 판정을 쓴다.
+"""
+from __future__ import annotations
+
+import logging
+from datetime import datetime, timedelta, timezone
+
+from starlette.responses import JSONResponse
+from starlette.routing import Route
+
+from .auth import SESSION_COOKIE, create_session_token, session_cookie_kwargs
+from .auth_abuse import IDENTIFIER_DAILY_FAILURE_LIMIT
+from .auth_routes import (CanonicalSessionEstablishmentFailed, _json_body, auth_ready,
+                          current_user_id, _write_identity_shadow_after_login)
+from .central_model_control_routes import _central_admin
+from .persona_key_store import (KEY_ID_RE, KEY_RE, PersonaKeyError, issue_persona_key,
+                                public_row)
+
+log = logging.getLogger(__name__)
+_NO_STORE = {"Cache-Control": "private, no-store, max-age=0", "Pragma": "no-cache",
+             "X-Content-Type-Options": "nosniff"}
+
+
+def _json(payload, status=200):
+    return JSONResponse(payload, status_code=status, headers=dict(_NO_STORE))
+
+
+def _error(code, status):
+    return _json({"ok": False, "error": {"code": code}}, status)
+
+
+def _store(request):
+    return getattr(request.app.state, "persona_key_store", None)
+
+
+def _audit(request):
+    return getattr(request.app.state, "ops_audit_store", None)
+
+
+async def _failure(request):
+    """401 for every failure; 429 once this origin keeps failing."""
+    gate = getattr(request.app.state, "auth_abuse_gate", None)
+    if gate is not None:
+        try:
+            ip = (request.headers.get("cf-connecting-ip") or "unavailable").strip()
+            window = await gate.record_failure_window(
+                identifier="persona-key:" + ip, raw_ip=ip)
+            if window.identifier_failures > IDENTIFIER_DAILY_FAILURE_LIMIT:
+                return _json({"error": {"code": "persona_key_rate_limited"}}, 429)
+        except Exception:
+            pass
+    return _json({"error": {"code": "persona_key_invalid"}}, 401)
+
+
+async def persona_key_login(request):
+    store = _store(request)
+    if store is None or not auth_ready(request):
+        return _json({"error": {"code": "auth_unavailable"}}, 503)
+    data = await _json_body(request)
+    key = data.get("key") if data is not None and set(data) == {"key"} else None
+    if not isinstance(key, str) or KEY_RE.fullmatch(key) is None:
+        return await _failure(request)
+    try:
+        row = await store.find_live_by_key(key)
+    except Exception:
+        return _json({"error": {"code": "auth_storage_error"}}, 503)
+    if row is None:
+        return await _failure(request)
+    settings = request.app.state.settings
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    expires_at = now + timedelta(seconds=settings.session_max_age_seconds)
+    try:
+        sid = await _write_identity_shadow_after_login(
+            request, product_user_id=row["user_id"], provider="password",
+            provider_subject=row["user_id"], authenticated_at=now, expires_at=expires_at)
+    except CanonicalSessionEstablishmentFailed:
+        return _json({"error": {"code": "auth_storage_error"}}, 503)
+    except Exception:
+        sid = None
+    token = create_session_token(settings, row["user_id"], canonical_session_id=sid,
+                                 persona_key_id=row["id"])
+    try:
+        await store.touch(row["id"])
+    except Exception:
+        pass
+    audit = _audit(request)
+    if audit is not None:
+        await audit.append(actor_user_id=row["user_id"], action="persona_key_login",
+                           target_type="persona_key", target_id=row["id"])
+    response = _json({"ok": True,
+                      "account": {"display_name": row.get("display_name") or "", "ai_customer": True},
+                      "session_expires_at": expires_at.isoformat().replace("+00:00", "Z")})
+    response.set_cookie(SESSION_COOKIE, token, **session_cookie_kwargs(settings))
+    return response
+
+
+async def admin_persona_keys_issue(request):
+    denied = await _central_admin(request)
+    if denied is not None:
+        return denied
+    store = _store(request)
+    if store is None:
+        return _error("persona_key_unavailable", 503)
+    data = await _json_body(request)
+    if data is None or not set(data) <= {"account_id"}:
+        return _error("persona_key_invalid_request", 400)
+    try:
+        row, key = await issue_persona_key(
+            store, _audit(request), account_id=data.get("account_id"),
+            actor=current_user_id(request))
+    except PersonaKeyError as exc:
+        return _error(exc.code, exc.status)
+    except Exception:
+        return _error("persona_key_unavailable", 503)
+    return _json({"ok": True, "key": key, "persona_key": row})
+
+
+async def admin_persona_keys_list(request):
+    denied = await _central_admin(request)
+    if denied is not None:
+        return denied
+    store = _store(request)
+    if store is None:
+        return _error("persona_key_unavailable", 503)
+    try:
+        rows = await store.list_all()
+    except Exception:
+        return _error("persona_key_unavailable", 503)
+    return _json({"ok": True, "persona_keys": [public_row(r) for r in rows]})
+
+
+async def admin_persona_keys_revoke(request):
+    denied = await _central_admin(request)
+    if denied is not None:
+        return denied
+    store = _store(request)
+    if store is None:
+        return _error("persona_key_unavailable", 503)
+    key_id = request.path_params.get("key_id", "")
+    if KEY_ID_RE.fullmatch(key_id) is None:
+        return _error("persona_key_not_found", 404)
+    try:
+        row = await store.revoke(key_id)
+    except Exception:
+        return _error("persona_key_unavailable", 503)
+    if row is None:
+        return _error("persona_key_not_found", 404)
+    audit = _audit(request)
+    if audit is not None:
+        await audit.append(actor_user_id=current_user_id(request), action="persona_key_revoke",
+                           target_type="persona_key", target_id=key_id)
+    return _json({"ok": True, "persona_key": public_row(row)})
+
+
+def register_persona_key_routes(routes: list) -> None:
+    routes.extend([
+        Route("/api/auth/persona-key", persona_key_login, methods=["POST"]),
+        Route("/api/admin/persona-keys", admin_persona_keys_issue, methods=["POST"]),
+        Route("/api/admin/persona-keys", admin_persona_keys_list, methods=["GET"]),
+        Route("/api/admin/persona-keys/{key_id}/revoke", admin_persona_keys_revoke, methods=["POST"]),
+    ])
