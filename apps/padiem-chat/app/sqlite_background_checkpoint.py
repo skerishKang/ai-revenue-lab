@@ -25,7 +25,10 @@ The Chat host keeps both out of its requests:
   header field rewritten with the value it already has) and trims the WAL file
   to what it wrote. The next request commit only appends. When another process
   holds the write lock at that moment the step is skipped, never waited for,
-  and that process's commit starts the WAL as before.
+  and that process's commit starts the WAL as before;
+* a step and its report line are one job on the checkpointer's thread, and the
+  loop waits for a step already running when the host cancels it (shutdown),
+  so a checkpoint that ran is never left unreported.
 
 Durability is unchanged: every connection keeps synchronous=NORMAL, and a
 background checkpoint syncs the WAL and then the database file exactly as
@@ -168,6 +171,15 @@ def _report_line(report: dict) -> str:
                 round(report["prime_took"] * 1000)))
 
 
+def _step_and_report(checkpointer: BackgroundCheckpointer) -> dict:
+    """One step and its line as one job, so a cancel between them cannot split them."""
+
+    report = checkpointer.step()
+    if "skipped" not in report:
+        print(_report_line(report), flush=True)
+    return report
+
+
 async def run_background_checkpoint_loop(checkpointer: BackgroundCheckpointer, owner, *,
                                          period: float = sqlite_policy.BACKGROUND_CHECK_PERIOD) -> None:
     """Checkpoint beside the requests from exactly one worker process.
@@ -186,12 +198,22 @@ async def run_background_checkpoint_loop(checkpointer: BackgroundCheckpointer, o
                 if not owner.held and not await loop.run_in_executor(
                         checkpointer.executor, lambda: owner.acquire(wait=False)):
                     continue
-                report = await loop.run_in_executor(checkpointer.executor, checkpointer.step)
+                job = loop.run_in_executor(checkpointer.executor, _step_and_report, checkpointer)
+                try:
+                    await asyncio.shield(job)
+                except asyncio.CancelledError:
+                    # The step already runs on its thread (the host cancels this
+                    # loop on shutdown): let it finish and print its line before
+                    # the cancellation takes the loop, so no checkpoint is unlogged.
+                    try:
+                        await job
+                    except Exception as exc:  # a checkpoint must never take the app down
+                        print(f"[local] wal_checkpoint_background=failed "
+                              f"reason={type(exc).__name__}", flush=True)
+                    raise
             except Exception as exc:  # a checkpoint must never take the app down
                 print(f"[local] wal_checkpoint_background=failed reason={type(exc).__name__}", flush=True)
                 continue
-            if "skipped" not in report:
-                print(_report_line(report), flush=True)
     finally:
         # The thread may still be inside a step: closing is queued behind it.
         checkpointer.executor.submit(checkpointer.close)
