@@ -581,6 +581,10 @@ async def _engine_pc_files_call_dispatch(
                 )
             except ValueError:
                 return _error(422, "oracle_mesh_file_search_invalid"), {}
+            # #106: the recorded search a later page or a stop of this cursor is filled from.
+            from .pc_search_cursor import history_of, remember_search_call
+            await remember_search_call(history_of(request), uid=uid, tool_call_ref=tool_call_ref,
+                                       query=query, path=payload.get("path"), mode=search_mode)
             return await dispatch_oracle_mesh_command_intent(
                 request, command=command,
                 wire={

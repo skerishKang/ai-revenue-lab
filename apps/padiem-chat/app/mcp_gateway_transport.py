@@ -204,7 +204,7 @@ def _static_tool_definitions(*, shell_user_mode_enabled: bool = False,
                   "각 행에는 상대 경로가 담기고, 숨김·시스템 폴더와 바로가기"
                   "(재분석 지점, 심볼릭 링크)는 따라 들어가지 않습니다. recursive에는 검색어가 필요합니다. "
                   "먼저 path 없이 pc_list로 등록 폴더와 표시 이름을 확인하세요. recursive 검색의 결과가 더 있으면 "
-                  "응답의 next_cursor와 같은 path·query로 다음 쪽을 받습니다. 검색을 중지하려면 search_id를 cursor에 넣고 cancel=true로 호출합니다. "
+                  "응답의 next_cursor로 다음 쪽을 받습니다. 이어 받기·멈추기는 cursor(와 cancel)만 주면 됩니다. 검색을 중지하려면 search_id를 cursor에 넣고 cancel=true로 호출합니다. "
                   "실행 중 받은 job_id는 이 도구로 조회하거나 pc_shell_stop으로 중지할 수 있습니다.",
                   {"path": _PATH, "query": {"type": "string", "minLength": 1},
                    "recursive": {"type": "boolean", "default": False,
@@ -269,7 +269,7 @@ def _static_tool_definitions(*, shell_user_mode_enabled: bool = False,
         _tool("pc_search_contents", "파일 내용 검색",
                   "등록 폴더에서 파일 내용을 찾습니다. path를 생략하면 등록된 모든 폴더를 찾습니다. "
                   "관리자는 텍스트·코드·Office·PDF·HWPX 문서를 검색하고 next_cursor로 이어 받습니다. "
-                  "다음 쪽은 같은 path·query로 호출하고, 검색을 중지하려면 search_id를 cursor에 넣고 cancel=true로 호출합니다. "
+                  "다음 쪽은 next_cursor를 cursor에 넣어 호출하고, 이어 받기·멈추기는 cursor(와 cancel)만 주면 됩니다. 검색을 중지하려면 search_id를 cursor에 넣고 cancel=true로 호출합니다. "
                   "실행 중 받은 job_id는 이 도구로 조회하거나 pc_shell_stop으로 중지할 수 있습니다.",
                   {"path": _PATH, "query": {"type": "string", "minLength": 1, "maxLength": 200},
                    **_SEARCH_PAGE_PROPERTIES, "job_id": _JOB_ID, "device": _DEVICE}, required=[]),
@@ -310,7 +310,7 @@ def _static_tool_definitions(*, shell_user_mode_enabled: bool = False,
         _tool("pc_move", "파일 이동", "파일을 다른 경로로 옮깁니다. 사전 위임 밖이면 PADIEM에서 확인합니다.",
                   {"path": _PATH, "destination": _PATH, "device": _DEVICE},
                   mutates=True, required=["path", "destination"]),
-        _tool("pc_delete", "파일 삭제", "기존 백업 절차를 거쳐 파일을 지웁니다. 사전 위임 밖이면 PADIEM에서 확인합니다.",
+        _tool("pc_delete", "파일 삭제", "기존 백업 절차를 거쳐 파일이나 폴더를 지웁니다(폴더는 휴지통으로). 사전 위임 밖이면 PADIEM에서 확인합니다.",
                   {"path": _PATH, "device": _DEVICE}, mutates=True, required=["path"]),
     ], key=lambda item: item["name"])
 
@@ -406,7 +406,11 @@ def validate_tool_arguments(name, arguments, *, user_mode_enabled: bool | None =
                 return False
         else:
             recursive = name == "pc_search_contents" or arguments.get("recursive") is True
-            if ("query" not in names or ("path" not in names and not recursive)
+            if "cursor" in names and "query" not in names and name in ("pc_search", "pc_search_contents"):
+                # #106: a page or a stop names its cursor only; the recorded search supplies the rest.
+                if not names <= {"cursor", "cancel", "page_size", "path", "recursive"} or not valid_search_page(arguments):
+                    return False
+            elif ("query" not in names or ("path" not in names and not recursive)
                     or (set(_SEARCH_PAGE_PROPERTIES) & names and not recursive)
                     or not valid_search_page(arguments)):
                 return False

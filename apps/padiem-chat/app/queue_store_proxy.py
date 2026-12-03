@@ -685,6 +685,21 @@ class QueueForwardingHistoryStore:
     async def store_oracle_mesh_page_result(self, **arguments):
         return await self._client.call("store_page_result", **arguments)
 
+    async def remember_search_call(self, **arguments):
+        # #106: one dispatched search call, so a cursor-only page or stop can recover it.
+        return await self._client.call("remember_search_call", **arguments)
+
+    async def attach_search_cursor(self, **arguments):
+        return await self._client.call("attach_search_cursor", **arguments)
+
+    async def forget_search(self, **arguments):
+        # #106: a search that finished or was stopped no longer needs its record.
+        return await self._client.call("forget_search", **arguments)
+
+    async def read_pc_search_cursor(self, **arguments):
+        # The name the Chat server asks for; the queue answers it as read_search_cursor.
+        return await self._client.call("read_search_cursor", **arguments)
+
     async def search_pc_output(self, **arguments):
         return await self._client.call("search_pc_output", **arguments)
 

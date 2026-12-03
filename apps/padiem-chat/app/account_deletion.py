@@ -549,6 +549,8 @@ _USER_KEYED_TABLES: tuple[tuple[str, str], ...] = (
     ("pc_install_tokens", "user_id = ?"),
     ("pc_device_links", "user_id = ?"),
     ("pc_helper_registration", "actor_user_id = ?"),
+    # #106: the searches a PC cursor belongs to; with an external PC queue the queue deletes them.
+    ("pc_search_cursor", "user_id = ?"),
     # #8359: the receipt journal identifies the owner and is Chat-local even
     # with an external PC queue. The separate audit and device/source attempt
     # guard retain no owner_id, so removing jobs cannot permit a retry.
@@ -651,6 +653,7 @@ _IDENTITY_SCRUBBED_USER_KEYED_TABLES: tuple[tuple[str, str], ...] = (
 )
 _PC_QUEUE_USER_TABLES = frozenset({
     "pc_pairing_codes", "pc_install_tokens", "pc_device_links", "pc_helper_registration",
+    "pc_search_cursor",
 })
 
 
