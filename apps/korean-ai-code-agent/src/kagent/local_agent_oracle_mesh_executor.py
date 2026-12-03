@@ -1641,7 +1641,7 @@ class OracleMeshExecutor:
                 file=sys.stderr,
                 flush=True,
             )
-            stall.bridge_observe(dispatch.node_ref, phase)
+            stall.bridge_observe(dispatch.node_ref, phase, fields.get("termination"))
         except Exception:
             pass
 

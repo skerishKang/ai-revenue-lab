@@ -81,5 +81,36 @@ class BindingCheck(unittest.TestCase):
         self.assertNotEqual(m.binding_pairs(a), m.binding_pairs(c))
 
 
+    def test_reviewed_switch_names_may_be_absent_but_are_never_retyped(self):
+        switches = ('PADIEM_AUTH_EMAIL_RECOVERY_ENABLED', 'PADIEM_AUTH_PASSWORD_FIND_ENABLED')
+        core = {'name': 'AUTH_STATE', 'type': 'durable_object_namespace', 'class_name': 'AuthStateObject'}
+        listed = [{'name': 'AUTH_STATE', 'type': 'durable_object_namespace'},
+                  *({'name': name, 'type': 'plain_text'} for name in switches)]
+        baseline = {'status': 'approved', 'bindings': listed}
+
+        def live(*extra):
+            return {'success': True, 'result': {'bindings': [core, *extra]}}
+
+        def switch(name, kind='plain_text'):
+            return {'name': name, 'type': kind, 'sha256': 'a' * 64}
+
+        # Absent, one present, both present: all accepted (first update, rollback).
+        for extra in ((), (switch(switches[0]),), (switch(switches[1]),),
+                      (switch(switches[0]), switch(switches[1]))):
+            self.assertTrue(m.verify(live(*extra), baseline))
+        # Present with another kind: refused, naming only the kind difference.
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr), self.assertRaises(ValueError):
+            m.verify(live(switch(switches[0], 'secret_text')), baseline)
+        self.assertIn('binding only in live: ' + switches[0] + ' (secret_text)', stderr.getvalue())
+        # A switch the baseline does not list is still refused when live carries it.
+        with self.assertRaises(ValueError):
+            m.verify(live(switch(switches[0])), {'status': 'approved', 'bindings': listed[:1]})
+        # No other approved name is optional.
+        ordinary = {'status': 'approved', 'bindings': [*listed, {'name': 'GOOGLE_CLIENT_ID', 'type': 'plain_text'}]}
+        with self.assertRaises(ValueError):
+            m.verify(live(), ordinary)
+
+
 if __name__ == '__main__':
     unittest.main()

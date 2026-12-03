@@ -161,9 +161,12 @@ _QUEUE_SHELL_INPUT_METHODS = frozenset({"deposit_shell_input", "take_shell_input
 #: #9124: one signed report from a PC helper, handed to the inbox beside the dispatch rows.
 _QUEUE_HELPER_REPORT_METHODS = frozenset({"accept_helper_report"})
 QUEUE_PC_OUTPUT_METHODS = frozenset({
-    "begin_pc_output", "append_pc_output", "finish_pc_output",
+    "begin_pc_output", "append_pc_output", "append_pc_output_parts", "finish_pc_output",
     "read_pc_output", "search_pc_output",
 })
+#: Ops issue 102: output parts one upload call carries. The queue makes each call one
+#: durable write, and on the queue host that write was nearly all of a call's 0.3 s.
+PC_OUTPUT_PARTS_PER_CALL = 8  # tier-limit-keep: 3 one call's body stays inside the queue door's request size; the next call carries the rest
 
 __all__ = [
     "INTERNAL_STORE_PATH", "build_queue_client", "QUEUE_BACKEND_COM2", "QUEUE_BACKEND_D1",
@@ -243,6 +246,10 @@ def _exception_diagnostic(exc: BaseException, stage: str) -> tuple[str, str]:
 
 class QueueStoreClient:
     """One call shape: a declared name, its keyword arguments, its answer."""
+
+    #: Ops issue 102: this client carries several output parts per call. A queue from
+    #: before that call answers 400 and then gets the parts one per call.
+    pc_output_parts_per_call = PC_OUTPUT_PARTS_PER_CALL
 
     def __init__(self, *, origin: Any, service_secret: Any,
                  client_factory: Callable[..., Any] | None = None,
@@ -573,6 +580,11 @@ async def _iter_output_parts(parts):
             yield part
 
 
+def _expect_output_offset(receipt, end):
+    if not isinstance(receipt, dict) or type(receipt.get("offset")) is not int or receipt["offset"] != end:
+        raise QueueUnavailable("output upload offset mismatch")
+
+
 class QueueForwardingHistoryStore:
     """The Chat store surface, with the dispatch names answered by the queue.
 
@@ -638,9 +650,10 @@ class QueueForwardingHistoryStore:
                                     stop_when: Callable[[], bool] | None = None):
         """Send bounded byte parts from the queue's durable resume position.
 
-        Ops issue 102: ``stop_when`` is asked after each part. Once it answers true the
-        parts end there, and ``{"pending": True, "offset": ..., "size": ...}`` names the
-        offset the queue has committed. The next call resumes from that offset.
+        Ops issue 102: ``stop_when`` is asked after each queue call. Once it answers true
+        the parts end there, and ``{"pending": True, "offset": ..., "size": ...}`` names the
+        offset the queue has committed. The next call resumes from that offset. A client
+        that carries several parts per call sends them together (one durable write).
         """
         owner = dict(user_id=user_id, subject_id=subject_id, run_id=run_id, device_id=device_id)
         begin = await self._client.call(
@@ -654,23 +667,52 @@ class QueueForwardingHistoryStore:
         if (not isinstance(upload_id, str) or not re.fullmatch(r"[0-9a-f]{64}", upload_id)
                 or type(offset) is not int or not 0 <= offset <= size):
             raise QueueUnavailable("invalid output upload receipt")
+        per_call = getattr(self._client, "pc_output_parts_per_call", 1)
+        per_call = per_call if type(per_call) is int and per_call > 1 else 1
+        batch, end = [], offset
         async with contextlib.aclosing(_iter_output_parts(parts_at(offset))) as parts:
             async for part in parts:
                 if (not isinstance(part, bytes) or not 0 < len(part) <= PC_OUTPUT_PART_BYTES
-                        or offset + len(part) > size):
+                        or end + len(part) > size):
                     raise QueueUnavailable("invalid output part")
-                receipt = await self._client.call(
-                    "append_pc_output", **owner, upload_id=upload_id, offset=offset,
-                    data=base64.b64encode(part).decode("ascii"))
-                end = offset + len(part)
-                if not isinstance(receipt, dict) or type(receipt.get("offset")) is not int or receipt["offset"] != end:
-                    raise QueueUnavailable("output upload offset mismatch")
-                offset = end
+                batch.append(part)
+                end += len(part)
+                if len(batch) < per_call:
+                    continue
+                per_call = await self._append_output_parts(owner, upload_id, offset, batch, per_call)
+                batch, offset = [], end
                 if stop_when is not None and offset < size and stop_when():
                     return {"pending": True, "offset": offset, "size": size}
+        if batch:
+            await self._append_output_parts(owner, upload_id, offset, batch, per_call)
+            offset = end
         if offset != size:
             raise QueueUnavailable("incomplete output source")
         return await self._client.call("finish_pc_output", **owner, upload_id=upload_id)
+
+    async def _append_output_parts(self, owner, upload_id, offset, parts, per_call):
+        """Commit consecutive parts from ``offset``; answers the parts per call to go on with."""
+        end = offset + sum(len(part) for part in parts)
+        if per_call > 1:
+            try:
+                receipt = await self._client.call(
+                    "append_pc_output_parts", **owner, upload_id=upload_id, offset=offset,
+                    data=[base64.b64encode(part).decode("ascii") for part in parts])
+            except QueueUnavailable as exc:
+                # The door refuses a method it does not list with 400 (an older queue).
+                if exc.status_code != 400:
+                    raise
+                per_call = 1
+            else:
+                _expect_output_offset(receipt, end)
+                return per_call
+        for part in parts:
+            receipt = await self._client.call(
+                "append_pc_output", **owner, upload_id=upload_id, offset=offset,
+                data=base64.b64encode(part).decode("ascii"))
+            offset += len(part)
+            _expect_output_offset(receipt, offset)
+        return per_call
 
     async def read_pc_output(self, **arguments):
         return await self._client.call("read_pc_output", **arguments)
@@ -684,6 +726,21 @@ class QueueForwardingHistoryStore:
 
     async def store_oracle_mesh_page_result(self, **arguments):
         return await self._client.call("store_page_result", **arguments)
+
+    async def remember_search_call(self, **arguments):
+        # #106: one dispatched search call, so a cursor-only page or stop can recover it.
+        return await self._client.call("remember_search_call", **arguments)
+
+    async def attach_search_cursor(self, **arguments):
+        return await self._client.call("attach_search_cursor", **arguments)
+
+    async def forget_search(self, **arguments):
+        # #106: a search that finished or was stopped no longer needs its record.
+        return await self._client.call("forget_search", **arguments)
+
+    async def read_pc_search_cursor(self, **arguments):
+        # The name the Chat server asks for; the queue answers it as read_search_cursor.
+        return await self._client.call("read_search_cursor", **arguments)
 
     async def search_pc_output(self, **arguments):
         return await self._client.call("search_pc_output", **arguments)

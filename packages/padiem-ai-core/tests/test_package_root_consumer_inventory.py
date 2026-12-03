@@ -297,6 +297,9 @@ EXPECTED_ROOT_SUBMODULE_IMPORTS = {
     # #9299 added this direct submodule import; pc_gateway.py is a real module of the package.
     ("apps/padiem-chat/tests/test_9124_connector_direct_door.py", "pc_gateway"),
     ("apps/padiem-chat/tests/test_claw_runs_read_cost_261202.py", "pc_tool_limits"),
+    # #9379 (ops 102): the copy-parts test replaces output_store._sync_directory to count each
+    # folder sync; output_store.py is a real module of the package.
+    ("apps/padiem-mesh-queue/tests/test_261203_output_copy_parts_102.py", "output_store"),
 }
 
 

@@ -8,6 +8,17 @@ import hashlib
 import sys
 
 
+#: Plain-text on/off switches that joined the approved contract after the first
+#: baseline (#9378). The value is the only one the update gate reviews for them.
+#: A live Worker, or an older version that a rollback returns to, may not carry
+#: them yet; that absence is accepted. Whenever one is present it must still be
+#: the kind the baseline names. No other binding is optional.
+REVIEWED_SWITCH_VALUES = {
+    'PADIEM_AUTH_EMAIL_RECOVERY_ENABLED': 'true',
+    'PADIEM_AUTH_PASSWORD_FIND_ENABLED': 'true',
+}
+
+
 def binding_pairs(bindings):
     if not isinstance(bindings, list):
         raise ValueError('bindings missing')
@@ -62,11 +73,17 @@ def verify(settings, baseline):
         if len({name for name, _ in pairs}) != len(pairs):
             raise ValueError('duplicate binding name')
         return sorted(pairs)
-    if metadata(settings['result'].get('bindings')) != metadata(baseline.get('bindings'), True):
+    live_list = metadata(settings['result'].get('bindings'))
+    live_names = {name for name, _ in live_list}
+    # The reviewed switches (#9378) may be absent live; every other approved name
+    # must be there with the approved kind.
+    approved_list = [pair for pair in metadata(baseline.get('bindings'), True)
+                     if pair[0] not in REVIEWED_SWITCH_VALUES or pair[0] in live_names]
+    if live_list != approved_list:
         # #8906: 이름·종류 차이만 출력한다. 값·목적지·비밀값은 이 함수가
         # 애초에 읽지 않으므로 출력될 수 없다. 판정 자체는 그대로 실패다.
-        live_pairs = set(metadata(settings['result'].get('bindings')))
-        baseline_pairs = set(metadata(baseline.get('bindings'), True))
+        live_pairs = set(live_list)
+        baseline_pairs = set(approved_list)
         for name, kind in sorted(live_pairs - baseline_pairs):
             print(f'binding only in live: {name} ({kind})', file=sys.stderr)
         for name, kind in sorted(baseline_pairs - live_pairs):

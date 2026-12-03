@@ -35,6 +35,7 @@ import re
 import subprocess
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -51,6 +52,8 @@ QUEUE_ORIGIN = os.environ.get("CONNECTOR_WATCH_QUEUE_ORIGIN", "http://127.0.0.1:
 QUEUE_BACKEND = os.environ.get("PC_QUEUE_BACKEND", "d1").strip().lower()
 READ_SECRET = os.environ.get("CONNECTOR_WATCH_READ_SECRET", "").strip()
 DEVICE_IDS = os.environ.get("CONNECTOR_WATCH_DEVICE_IDS", "")
+#: Extra units to watch: comma-separated "unit" or "unit=address" items. Empty watches nothing extra.
+SERVICES_SPEC = os.environ.get("CONNECTOR_WATCH_SERVICES", "")
 #: The same verdict code the GitHub-side watch uses, installed beside this file by
 #: install.sh. One implementation of "static queue", "silent PC" and "counts agree".
 try:  # pragma: no cover - exercised by the installed layout and by the tests' path
@@ -195,6 +198,93 @@ def combine(named: dict[str, tuple[str, str]]) -> tuple[str, list[str]]:
 def should_notify(state: str, previous: Any) -> bool:
     """Only a change of the state word is worth a message."""
     return state != (previous or {}).get("state") if isinstance(previous, dict) else True
+
+
+# ---- per-service watch -------------------------------------------------
+_UNIT_NAME = re.compile(r"[A-Za-z0-9@._:-]{1,128}\.(?:service|timer|socket)")
+
+
+def parse_services(text: str | None) -> list[dict[str, Any]]:
+    """The listed units, one entry per item. A bad item is kept as an entry, never dropped.
+
+    An item is `unit` or `unit=address`; the address is optional. A bad item is named by its
+    place in the list (`entry#N`) and by its reason, and is never echoed, so a mistyped
+    address is not written to the journal or to a notification.
+    """
+    entries: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for place, raw in enumerate((text or "").split(","), start=1):
+        item = raw.strip()
+        if not item:
+            continue
+        unit, _, address = item.partition("=")
+        unit, address = unit.strip(), address.strip()
+        error = None
+        if _UNIT_NAME.fullmatch(unit) is None:
+            error = "unit_name_invalid"
+        elif unit in seen:
+            error = "unit_duplicate"
+        elif address and not _is_http_address(address):
+            error = "address_invalid"
+        if error is not None:
+            entries.append({"key": f"entry#{place}", "unit": None, "url": None, "error": error})
+            continue
+        seen.add(unit)
+        entries.append({"key": unit, "unit": unit, "url": address or None, "error": None})
+    return entries
+
+
+def _is_http_address(value: str) -> bool:
+    parts = urllib.parse.urlsplit(value)
+    return parts.scheme in ("http", "https") and bool(parts.netloc) and not any(ch.isspace() for ch in value)
+
+
+def unit_verdict(props: dict[str, Any]) -> tuple[str, str]:
+    """Is the listed unit running? The same ActiveState rule the executor's process uses."""
+    active = props.get("active")
+    if active in ("active", "reloading", "activating", "deactivating"):
+        return OK, f"unit_{active}"
+    if active in ("failed", "inactive"):
+        return STALL, f"unit_{active}"
+    return UNKNOWN, "unit_state_unreadable"
+
+
+def address_verdict(status: int | None) -> tuple[str, str]:
+    """A listed address must answer 200. Anything else, including no answer, is a stall."""
+    if status == 200:
+        return OK, "http_200"
+    return STALL, f"http_{status if status is not None else 'none'}"
+
+
+def watch_services(watched: list[dict[str, Any]], previous: Any) -> dict[str, str]:
+    """One verdict line per listed item. Each item is told only when its own state word changes.
+
+    An item seen for the first time starts from ok, so it is told only when it is not ok.
+    Returns the states to remember for the next run.
+    """
+    before = previous.get("services") if isinstance(previous, dict) else None
+    before = before if isinstance(before, dict) else {}
+    remembered: dict[str, str] = {}
+    for entry in watched:
+        key = entry["key"]
+        if entry["error"] is not None:
+            state, reasons = combine({"entry": (UNKNOWN, entry["error"])})
+        else:
+            checks = {"unit": unit_verdict(parse_systemd(read_properties(entry["unit"])))}
+            if entry["url"] is not None:
+                checks["address"] = address_verdict(read_health(entry["url"]))
+            state, reasons = combine(checks)
+        print(f"HOST_WATCH_SERVICE={state} unit={key} reasons={','.join(reasons) if reasons else 'none'}")
+        remembered[key] = state
+        prior = before.get(key)
+        if prior not in _SEVERITY:
+            prior = OK
+        if should_notify(state, {"state": prior}):
+            told = _notify(f"커넥터 감시 서비스 {key}: {state} " + (", ".join(reasons) or "all ok"))
+            print(f"HOST_WATCH_SERVICE_NOTIFY unit={key} {told}")
+        else:
+            print(f"HOST_WATCH_SERVICE_NOTIFY unit={key} suppressed_unchanged")
+    return remembered
 
 
 # ---- host reads -------------------------------------------------------
@@ -343,7 +433,7 @@ def _notify(text: str) -> str:
 
 
 def run(*, unit: str = EXECUTOR_UNIT, journal_minutes: int = JOURNAL_MINUTES,
-        health_url: str = CHAT_HEALTH_URL) -> int:
+        health_url: str = CHAT_HEALTH_URL, services: str | None = None) -> int:
     props = parse_systemd(read_properties(unit))
     previous = _previous()
     window = read_journal(unit, journal_minutes)
@@ -370,7 +460,11 @@ def run(*, unit: str = EXECUTOR_UNIT, journal_minutes: int = JOURNAL_MINUTES,
         print(f"HOST_WATCH_NOTIFY={told}")
     else:
         print("HOST_WATCH_NOTIFY=suppressed_unchanged")
-    _remember({"state": state, "restarts": props.get("restarts")})
+    remembered: dict[str, Any] = {"state": state, "restarts": props.get("restarts")}
+    watched = parse_services(SERVICES_SPEC if services is None else services)
+    if watched:
+        remembered["services"] = watch_services(watched, previous)
+    _remember(remembered)
     return 1 if state == STALL else 0
 
 

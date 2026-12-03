@@ -4,7 +4,7 @@ import json
 import sys
 import tomllib
 from pathlib import Path
-from padiem_auth_binding_check import binding_pairs
+from padiem_auth_binding_check import REVIEWED_SWITCH_VALUES, binding_pairs
 from padiem_auth_client_delta import verify_delta
 
 
@@ -23,6 +23,21 @@ def expected_after(before, config, reviewed):
     if matches[0].get('sha256') != digest:
         verify_delta(before.get('client_fingerprints'), proposed, reviewed['vars']['PADIEM_AUTH_CLIENTS'])
         matches[0]['sha256'] = digest
+    declared = config.get('vars', {})
+    for name, reviewed_value in REVIEWED_SWITCH_VALUES.items():
+        if name not in declared:
+            continue
+        # #9378: a reviewed on/off switch the config declares is expected to be
+        # served with exactly the reviewed value; a live Worker that lacked it
+        # gains it with this update and nothing else.
+        if declared[name] != reviewed_value:
+            raise ValueError('unreviewed declared variable')
+        switch_digest = hashlib.sha256(reviewed_value.encode('utf-8')).hexdigest()
+        present = [b for b in desired if b.get('name') == name]
+        if not present:
+            desired.append({'name': name, 'type': 'plain_text', 'sha256': switch_digest})
+        elif len(present) != 1 or present[0].get('type') != 'plain_text' or present[0].get('sha256') != switch_digest:
+            raise ValueError('switch variable differs from reviewed value')
     return desired
 
 

@@ -12,6 +12,9 @@ newest one per service off the machine:
   authority `scripts/ops/com2_backup_schedule.resolve_generation`, which re-hashes
   each seed against the published pointer before anything reads it, so a torn or
   half-published generation is never uploaded;
+* the **lovetree DB dump** (`lovetree-db`, #9378) is the newest `lovetree-*.dump` in its
+  folder, carried as it is: nothing opens it, its restore check is the hashes, and its
+  rehearsal adds `pg_restore --list` when that tool is installed;
 * encryption uses the SAME reviewed envelope as `scripts/ops/com2_backup.py`
   (PADIEM-CBE1, AES-256-GCM; AAD binds the service and backup id). The key file
   stays on COM2 (0600) and is NEVER uploaded — a stolen bucket without the key
@@ -21,8 +24,9 @@ newest one per service off the machine:
 * retention keeps N daily and M weekly generations (defaults 7 / 4). Weekly
   copies reuse the daily ciphertext under a weekly name; the manifest still
   carries the daily backup id, which is what the AAD was bound to;
-* restore downloads, verifies the hash, decrypts, runs `PRAGMA integrity_check`
-  and only then replaces a target file (the previous file is kept beside it).
+* restore downloads, verifies the hash, decrypts and, for the SQLite kinds, runs
+  `PRAGMA integrity_check`; only then does it replace a target file (the previous file
+  is kept beside it).
 
 Per-service status is reported, not averaged. A service that is not installed
 (no unit file and no source path) is `NOT_INSTALLED`: reported, never a failure.
@@ -44,7 +48,9 @@ import hmac
 import importlib.util
 import json
 import os
+import shutil
 import sqlite3
+import subprocess
 import sys
 import time
 import urllib.error
@@ -87,7 +93,7 @@ class ServiceSource(NamedTuple):
     """Where one service's backupable SQLite lives, and how to tell it exists."""
 
     name: str
-    kind: str  # "glob": newest file in a directory, "d1": the published generation
+    kind: str  # "glob": newest SQLite copy, "file": newest file as-is, "d1": generation
     dir_env: str = ""
     default_dir: str = ""
     pattern: str = ""
@@ -111,11 +117,23 @@ SERVICES: dict[str, ServiceSource] = {
         "OFFSITE_BROKER_BACKUP_DIR", "/mnt/d/padiem/broker/backups", "broker-*.sqlite3",
         units=("padiem-broker.service", "padiem-broker-backup.service"),
     ),
+    # #9378: the lovetree DB dump. Its newest file is carried as it is; nothing opens it.
+    "lovetree-db": ServiceSource(
+        "lovetree-db", "file",
+        "OFFSITE_LOVETREE_BACKUP_DIR", "/opt/padiem/lovetree-api/backups/daily", "lovetree-*.dump",
+        units=("lovetree-api.service",),
+    ),
     # The D1 pair is the data the COM2 disk holds nowhere else. Windows paths are
     # read through /mnt/<drive>, and only ever read.
     "d1-chat": ServiceSource("d1-chat", "d1", label="chat"),
     "d1-engine": ServiceSource("d1-engine", "d1", label="engine"),
 }
+
+
+def _is_file_kind(service: str) -> bool:
+    source = SERVICES.get(service)
+    return source is not None and source.kind == "file"
+
 
 __all__ = [
     "FileSystemR2", "S3R2Store", "main", "prune_prefix", "restore_generation",
@@ -388,7 +406,9 @@ class SourceUnresolved(Exception):
 
 def _latest_backup(directory: str, pattern: str, *, max_age_hours: int) -> Path:
     base = Path(directory)
-    candidates = sorted(base.glob(pattern), key=lambda p: p.stat().st_mtime)
+    candidates = sorted(
+        (p for p in base.glob(pattern) if p.is_file()), key=lambda p: p.stat().st_mtime
+    )
     if not candidates:
         raise OffsiteError(f"backup_missing:{base.name}")
     newest = candidates[-1]
@@ -508,7 +528,7 @@ def _resolve_source(
     max_age_hours: int,
 ) -> tuple[Path, dict[str, Any]]:
     """Name the file this service's backup must carry, or raise SourceUnresolved."""
-    if source.kind == "glob":
+    if source.kind in ("glob", "file"):
         directory = env.get(source.dir_env, "").strip() or source.default_dir
         try:
             path = _latest_backup(directory, source.pattern, max_age_hours=max_age_hours)
@@ -653,7 +673,7 @@ def run_upload(
         if not service_installed(source, env, unit_dirs=unit_dirs):
             rows[name] = {
                 "service": name, "status": STATUS_NOT_INSTALLED,
-                "reason": "unit_and_path_absent" if source.kind == "glob" else "path_absent",
+                "reason": "unit_and_path_absent" if source.kind != "d1" else "path_absent",
             }
             continue
         if source.kind == "d1" and generation_error is not None:
@@ -751,12 +771,19 @@ def restore_generation(
 
     staging = Path(env.get(STATE_DIR_ENV, "/var/lib/padiem-offsite-backup")) / "restore"
     staging.mkdir(parents=True, exist_ok=True)
-    staged = staging / f"{service}-{manifest['backup_id']}.sqlite3"
+    # The file kind is opaque here: the hashes above are its whole check, so it is never
+    # opened as SQLite. The SQLite kinds keep their integrity gate.
+    file_kind = _is_file_kind(service)
+    suffix = "bin" if file_kind else "sqlite3"
+    staged = staging / f"{service}-{manifest['backup_id']}.{suffix}"
     staged.write_bytes(plaintext)
     os.chmod(staged, 0o600)
-    integrity, tables, rows = _verify_staged(staged)
-    if integrity != "ok":
-        raise OffsiteError("restore_integrity_failed")
+    counts: dict[str, Any] = {"check": "sha256"}
+    if not file_kind:
+        integrity, tables, rows = _verify_staged(staged)
+        if integrity != "ok":
+            raise OffsiteError("restore_integrity_failed")
+        counts = {"tables": int(tables), "rows": int(rows), "check": "sqlite_integrity"}
     replaced = False
     if replace:
         if target is None:
@@ -769,10 +796,67 @@ def restore_generation(
         replaced = True
     return {
         "service": service, "backup_id": manifest["backup_id"],
-        "bytes": len(plaintext), "tables": int(tables), "rows": int(rows),
+        "bytes": len(plaintext),
         "source_file": manifest.get("source_file"), "generation": manifest.get("generation"),
         "plaintext_sha256": manifest.get("plaintext_sha256"),
-        "staged": str(staged), "replaced": replaced,
+        "staged": str(staged), "replaced": replaced, **counts,
+    }
+
+
+#: `pg_restore --list` reads the archive's table of contents only; it connects to nothing.
+DUMP_LIST_TIMEOUT = 120
+
+
+def count_dump_items(listing: str) -> int:
+    """Entries in `pg_restore --list` output: every line that is not blank or a ';' comment."""
+    return sum(
+        1 for line in listing.splitlines()
+        if line.strip() and not line.lstrip().startswith(";")
+    )
+
+
+def dump_list(staged: Path) -> dict[str, Any]:
+    """`pg_restore --list` on the restored dump, when the tool is installed.
+
+    An absent tool is recorded as SKIPPED, not failed. A present tool must exit 0 and
+    list at least one entry.
+    """
+    binary = shutil.which("pg_restore")
+    if binary is None:
+        return {"status": "SKIPPED", "items": 0}
+    try:
+        completed = subprocess.run(
+            [binary, "--list", str(staged)], capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=DUMP_LIST_TIMEOUT, check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise OffsiteError("dump_list_unavailable") from exc
+    if completed.returncode != 0:
+        raise OffsiteError(f"dump_list_exit_{completed.returncode}")
+    items = count_dump_items(completed.stdout)
+    if items < 1:
+        raise OffsiteError("dump_list_empty")
+    return {"status": "PASS", "items": items}
+
+
+def _rehearse_file(
+    path: Path, evidence: dict[str, Any], row: dict[str, Any], restored: dict[str, Any]
+) -> dict[str, Any]:
+    """A file kind has no tables to count, so the proof is the restored file's SHA-256.
+
+    When pg_restore is installed its table of contents is read too: a dump whose hash
+    matches but whose archive cannot be listed is not a usable backup.
+    """
+    source_sha = _sha256(path.read_bytes())
+    staged = Path(restored["staged"])
+    if _sha256(staged.read_bytes()) != source_sha:
+        raise OffsiteError("rehearse_source_sha_mismatch")
+    listing = dump_list(staged)
+    return {
+        "service": row["service"], "backup_id": row["backup_id"],
+        "source_file": evidence["source_file"], "bytes": restored["bytes"],
+        "sha256": source_sha, "dump_list": listing["status"], "dump_items": listing["items"],
+        "staged": str(staged),
     }
 
 
@@ -803,6 +887,8 @@ def rehearse(env: dict[str, str], *, service: str, now: datetime | None = None) 
         env, service=service, backup_id=row["backup_id"], weekly_week=None,
         target=None, replace=False,
     )
+    if source.kind == "file":
+        return _rehearse_file(path, evidence, row, restored)
     source_counts = table_row_counts(path)
     restored_counts = table_row_counts(Path(restored["staged"]))
     source_sha = _sha256(path.read_bytes())
@@ -881,19 +967,35 @@ def main(argv: list[str] | None = None) -> int:
                 target=Path(args.target) if args.target else None,
                 replace=args.replace,
             )
-            print(
-                "OFFSITE_RESTORE=PASS service={service} backup={backup_id} bytes={bytes} "
-                "tables={tables} rows={rows} replaced={replaced} staged={staged}".format(**result)
-            )
+            if _is_file_kind(args.service):
+                print(
+                    "OFFSITE_RESTORE=PASS service={service} backup={backup_id} bytes={bytes} "
+                    "check={check} replaced={replaced} staged={staged}".format(**result)
+                )
+            else:
+                print(
+                    "OFFSITE_RESTORE=PASS service={service} backup={backup_id} bytes={bytes} "
+                    "tables={tables} rows={rows} replaced={replaced} staged={staged}".format(**result)
+                )
             return 0
         if args.command == "rehearse":
             result = rehearse(env, service=args.service)
-            print(
-                "OFFSITE_REHEARSAL=PASS service={service} backup={backup_id} "
-                "source={source_file} generation={generation} bytes={bytes} tables={tables} "
-                "rows={rows} integrity={integrity} sha256={plaintext_sha256} "
-                "staged={staged}".format(**result)
-            )
+            if _is_file_kind(args.service):
+                listed = f"DUMP_LIST={result['dump_list']}"
+                if result["dump_list"] == "PASS":
+                    listed += f" DUMP_ITEMS={result['dump_items']}"
+                print(
+                    "OFFSITE_REHEARSAL=PASS service={service} backup={backup_id} "
+                    "source={source_file} bytes={bytes} sha256={sha256} {listed} "
+                    "staged={staged}".format(listed=listed, **result)
+                )
+            else:
+                print(
+                    "OFFSITE_REHEARSAL=PASS service={service} backup={backup_id} "
+                    "source={source_file} generation={generation} bytes={bytes} tables={tables} "
+                    "rows={rows} integrity={integrity} sha256={plaintext_sha256} "
+                    "staged={staged}".format(**result)
+                )
             return 0
         if args.command == "list":
             store = _store_from_env(env)

@@ -234,5 +234,110 @@ class TestTheQueueSideOnTheHost(unittest.TestCase):
         self.assertTrue(seen.get("called"), "com2 asks the queue")
 
 
+class _ServiceHost:
+    """Runs the watch's run() with the host reads replaced; the state file is kept in memory."""
+
+    def __init__(self, *, units=None, urls=None):
+        self.units = {host.EXECUTOR_UNIT: "active", **(units or {})}
+        self.urls = dict(urls or {})
+        # The executor part reads as unknown here (no counter lines), so start from unknown too: it is not told.
+        self.saved = {"state": "unknown", "restarts": 0}
+        self.notes = []
+
+    def _save(self, payload):
+        self.saved = payload
+
+    def _notify(self, text):
+        self.notes.append(text)
+        return "sent"
+
+    def run(self, services):
+        import io
+        from unittest import mock
+
+        def props(unit):
+            state = self.units.get(unit)
+            return {} if state is None else {"ActiveState": state, "NRestarts": 0, "ExecMainStatus": 0}
+
+        with mock.patch.object(host, "read_properties", props), \
+                mock.patch.object(host, "read_journal", lambda unit, minutes: ""), \
+                mock.patch.object(host, "read_health", lambda url: self.urls.get(url, 200)), \
+                mock.patch.object(host, "_previous", lambda: self.saved), \
+                mock.patch.object(host, "_remember", self._save), \
+                mock.patch.object(host, "_notify", self._notify), \
+                mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            code = host.run(services=services)
+        return code, out.getvalue()
+
+
+class TestServiceList(unittest.TestCase):
+    """CONNECTOR_WATCH_SERVICES: each listed unit is judged on its own and told on its own."""
+
+    URL = "http://127.0.0.1:8080/api/community/shares"
+
+    def test_an_empty_list_parses_to_nothing_and_leaves_the_run_as_it_was(self) -> None:
+        self.assertEqual(host.parse_services(""), [])
+        self.assertEqual(host.parse_services(" , ,"), [])
+        h = _ServiceHost()
+        code, text = h.run(services="")
+        self.assertEqual(code, 0)
+        self.assertNotIn("HOST_WATCH_SERVICE", text)
+        self.assertEqual(sorted(h.saved), ["restarts", "state"])
+
+    def test_a_stopped_unit_is_a_stall_once_and_its_recovery_is_told_once(self) -> None:
+        h = _ServiceHost(units={"lovetree-api.service": "active"}, urls={self.URL: 200})
+        services = "lovetree-api.service=" + self.URL
+        h.run(services=services)
+        self.assertEqual(h.notes, [], "ok from the start is nothing to say")
+        h.units["lovetree-api.service"] = "failed"
+        _, text = h.run(services=services)
+        self.assertIn("HOST_WATCH_SERVICE=stall unit=lovetree-api.service", text)
+        self.assertEqual(len(h.notes), 1)
+        self.assertIn("lovetree-api.service", h.notes[0])
+        self.assertEqual(h.saved["services"]["lovetree-api.service"], "stall")
+        h.run(services=services)
+        self.assertEqual(len(h.notes), 1, "still stopped: no second message")
+        h.units["lovetree-api.service"] = "active"
+        _, text = h.run(services=services)
+        self.assertIn("HOST_WATCH_SERVICE=ok unit=lovetree-api.service reasons=none", text)
+        self.assertEqual(len(h.notes), 2, "the recovery is told once")
+
+    def test_an_address_that_does_not_answer_200_is_a_stall(self) -> None:
+        for answer in (500, 404, None):
+            h = _ServiceHost(units={"lovetree-api.service": "active"}, urls={self.URL: answer})
+            _, text = h.run(services="lovetree-api.service=" + self.URL)
+            self.assertIn(
+                f"HOST_WATCH_SERVICE=stall unit=lovetree-api.service reasons=address=http_{answer if answer is not None else 'none'}",
+                text, answer)
+        h = _ServiceHost(units={"lovetree-api.service": "active"}, urls={self.URL: 200})
+        _, text = h.run(services="lovetree-api.service=" + self.URL)
+        self.assertIn("HOST_WATCH_SERVICE=ok unit=lovetree-api.service reasons=none", text)
+
+    def test_a_unit_without_an_address_needs_only_its_state(self) -> None:
+        h = _ServiceHost(units={"lovetree-api.service": "active"})
+        _, text = h.run(services="lovetree-api.service")
+        self.assertIn("HOST_WATCH_SERVICE=ok unit=lovetree-api.service reasons=none", text)
+
+    def test_a_malformed_entry_is_unknown_and_the_others_are_still_watched(self) -> None:
+        h = _ServiceHost(units={"lovetree-api.service": "failed"})
+        _, text = h.run(services="bad name!.service, lovetree-api.service=ftp://nope/x, lovetree-api.service")
+        self.assertIn("HOST_WATCH_SERVICE=unknown unit=entry#1 reasons=entry=unit_name_invalid", text)
+        self.assertIn("HOST_WATCH_SERVICE=unknown unit=entry#2 reasons=entry=address_invalid", text)
+        self.assertIn("HOST_WATCH_SERVICE=stall unit=lovetree-api.service reasons=unit=unit_failed", text)
+        self.assertNotIn("bad name", text, "a bad entry is named by its place, never echoed")
+        self.assertNotIn("ftp://", text)
+
+    def test_parse_names_each_bad_entry_by_its_place(self) -> None:
+        entries = host.parse_services(
+            "lovetree-api.service=http://127.0.0.1:1/x,,x y.service,lovetree-api.service,a.service=gopher://h/")
+        self.assertEqual([(entry["key"], entry["error"]) for entry in entries], [
+            ("lovetree-api.service", None),
+            ("entry#3", "unit_name_invalid"),
+            ("entry#4", "unit_duplicate"),
+            ("entry#5", "address_invalid"),
+        ])
+        self.assertEqual(entries[0]["url"], "http://127.0.0.1:1/x")
+
+
 if __name__ == "__main__":
     unittest.main()

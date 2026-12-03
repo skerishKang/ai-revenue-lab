@@ -114,6 +114,8 @@ QUEUE_MIGRATIONS = (
     "144_oracle_mesh_result_attempts.sql",
     # #9124 item 11 part 2: the PC's held reply to one page request (additive table).
     "149_oracle_mesh_page_result.sql",
+    # #106: the search a PC search cursor belongs to (additive table).
+    "150_pc_search_cursor.sql",
 )
 
 QUEUE_TABLES = (
@@ -129,6 +131,7 @@ QUEUE_TABLES = (
     "pc_helper_registration",
     "oracle_mesh_result_attempts",
     "oracle_mesh_page_result",
+    "pc_search_cursor",
 )
 
 #: The ledger itself, plus the columns the queue's own SQL reads. A database that lacks any
@@ -165,6 +168,7 @@ REQUIRED_COLUMNS = {
                                  "helper_sha256", "helper_version", "mesh_agent_version", "last_healthy_at"),
     "pc_install_tokens": ("token_id", "token_sha256", "code_id", "user_id", "expires_at", "revoked_at"),
     "oracle_mesh_page_result": ("dispatch_id", "frame_base64", "stored_at"),
+    "pc_search_cursor": ("user_id", "tool_call_ref", "search_query", "search_path", "search_mode", "cursor", "stored_at"),
 }
 
 __all__ = [

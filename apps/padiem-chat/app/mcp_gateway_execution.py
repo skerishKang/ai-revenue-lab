@@ -431,6 +431,11 @@ async def _mcp_pc_tool_intake(
         browser = scope == "browser"
         arguments = dict(arguments)
         arguments.pop("device", None)
+        # #106: a page or a stop names its cursor only; the recorded search supplies the rest.
+        from .pc_search_cursor import continuation_named, history_of, resolve_search_continuation
+        if tool_name in _SEARCH_TOOLS and continuation_named(arguments):
+            arguments = await resolve_search_continuation(
+                history_of(request), uid=uid, arguments=arguments, tool_name=tool_name)
         if file_intent is not None:
             arguments.pop("retry_key")
         if (tool_name in _SEARCH_TOOLS

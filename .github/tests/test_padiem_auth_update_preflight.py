@@ -230,4 +230,83 @@ class Check(unittest.TestCase):
             m.validate_config(changed, live('production'))
 
 
+
+    def test_reviewed_switch_variables_are_exactly_true_and_may_be_new(self):
+        import hashlib
+        names = ('PADIEM_AUTH_EMAIL_RECOVERY_ENABLED', 'PADIEM_AUTH_PASSWORD_FIND_ENABLED')
+        both = {**config, 'vars': {name: 'true' for name in names}}
+        # First introduction: the live Worker does not carry them yet.
+        m.validate_config(both, base)
+        # The live Worker already carries the same reviewed value.
+        carried = {**base, 'bindings': [*base['bindings'], *(
+            {'name': name, 'type': 'plain_text', 'sha256': hashlib.sha256(b'true').hexdigest()} for name in names)]}
+        m.validate_config(both, carried)
+        # A different live value is never flipped silently by this gate.
+        other = {**base, 'bindings': [*base['bindings'], {
+            'name': names[0], 'type': 'plain_text', 'sha256': hashlib.sha256(b'false').hexdigest()}]}
+        with self.assertRaises(ValueError):
+            m.validate_config({**config, 'vars': {names[0]: 'true'}}, other)
+        # Only the exact reviewed string is accepted.
+        for bad in ('True', 'false', ' true', '1', '', True):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                m.validate_config({**config, 'vars': {names[0]: bad}}, base)
+        # The confirmation-mail switch stays unreviewed.
+        with self.assertRaises(ValueError):
+            m.validate_config({**config, 'vars': {'PADIEM_AUTH_EMAIL_CONFIRMATION_ENABLED': 'true'}}, base)
+
+    def test_real_files_let_the_two_switches_arrive_with_one_update_and_leave_with_a_rollback(self):
+        import hashlib, json, tempfile, tomllib
+        from unittest.mock import patch
+        from padiem_auth_client_delta import fingerprints
+        from padiem_auth_post_update_guard import verify_after
+        from padiem_auth_update_rollback_check import verify_rollback
+        repo = Path(__file__).resolve().parents[2]
+        baseline = json.loads((repo / '.github/binding_baselines/padiem-auth.json').read_text(encoding='utf-8'))
+        real = tomllib.loads((repo / 'apps/padiem-auth/wrangler.toml').read_text(encoding='utf-8'))
+        switches = {'PADIEM_AUTH_EMAIL_RECOVERY_ENABLED', 'PADIEM_AUTH_PASSWORD_FIND_ENABLED'}
+        # What the real files say.
+        self.assertEqual({name for name in real['vars'] if name.endswith('_ENABLED')}, switches)
+        self.assertEqual({real['vars'][name] for name in switches}, {'true'})
+        self.assertNotIn('PADIEM_AUTH_EMAIL_CONFIRMATION_ENABLED', real['vars'])
+        self.assertEqual({b['name']: b['type'] for b in baseline['bindings'] if b['name'] in switches},
+                         {name: 'plain_text' for name in switches})
+
+        def bindings_for(skip):
+            rows = []
+            for item in baseline['bindings']:
+                if item['name'] in skip:
+                    continue
+                entry = dict(item)
+                name, kind = item['name'], item['type']
+                if kind == 'plain_text':
+                    value = real.get('vars', {}).get(name, 'synthetic-' + name)
+                    entry['sha256'] = hashlib.sha256(value.encode()).hexdigest()
+                elif kind == 'service':
+                    entry.update({k: v for k, v in next(s for s in real['services'] if s['binding'] == name).items() if k != 'binding'})
+                elif kind == 'durable_object_namespace':
+                    entry.update(next(d for d in real['durable_objects']['bindings'] if d['name'] == name))
+                rows.append(entry)
+            return rows
+
+        clients = fingerprints(real['vars']['PADIEM_AUTH_CLIENTS'])
+        before = {'success': True, 'result': {'bindings': bindings_for(switches)}, 'client_fingerprints': clients}
+        after = {'success': True, 'result': {'bindings': bindings_for(())}}
+        deployments = [{'created_on': '2026-12-03', 'versions': [{'version_id': version, 'percentage': 100}]}]
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = [Path(tmp) / x for x in ('settings.json', 'baseline.json', 'deployments.json')]
+            for path, data in zip(paths, (before, baseline, deployments)):
+                path.write_text(json.dumps(data), encoding='utf-8')
+            # Before the update: the live Worker lacks the two switches; the gate passes.
+            with patch.object(sys, 'argv', ['preflight', *map(str, paths), version]):
+                m.main()
+        # After the update: exactly those two plain-text switches appear, nothing else.
+        self.assertTrue(verify_after(before, after, real, real))
+        extra = {'success': True, 'result': {'bindings': [*after['result']['bindings'], {
+            'name': 'PADIEM_AUTH_EMAIL_CONFIRMATION_ENABLED', 'type': 'plain_text', 'sha256': hashlib.sha256(b'true').hexdigest()}]}}
+        with self.assertRaises(ValueError):
+            verify_after(before, extra, real, real)
+        # Rolling back to the version that lacked them is a valid rollback.
+        old_version = {'id': version, 'resources': {'bindings': before['result']['bindings']}}
+        self.assertTrue(verify_rollback(baseline, old_version, version))
+
 if __name__ == '__main__': unittest.main()

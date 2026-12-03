@@ -42,6 +42,13 @@ PADIEM_AUTH_CLIENTS = '''{"lovetree-4-0":{"id":"lovetree-4-0","password_login":t
 # 기존 배포 승인 절차로 설치한다.
 PADIEM_CHAT_PASSWORD_RPC_ORIGIN = 'https://chat.padiem.net'
 
+# 공통 로그인 비밀번호 찾기(#7652 복구·#7679 찾기)를 켠다(#9378 E). 코드는 문자열 "true"
+# (공백·대소문자 무시)만 켜짐으로 읽는다(email-recovery.mjs 의 emailRecoveryEnabled).
+# 가입 확인 메일 스위치(PADIEM_AUTH_EMAIL_CONFIRMATION_ENABLED)는 여기에 두지 않는다.
+# 켜는 순서는 Chat 이 먼저다(docs/operations/PASSWORD_FIND_7679_20261114.md).
+PADIEM_AUTH_EMAIL_RECOVERY_ENABLED = "true"
+PADIEM_AUTH_PASSWORD_FIND_ENABLED = "true"
+
 # Bindings are not inherited by Wrangler environments. Staging uses its own
 # authority and auth state; the top-level SQLite migration is inherited.
 # Staging vars and secrets must be supplied for staging through the existing

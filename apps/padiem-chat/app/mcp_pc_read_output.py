@@ -11,7 +11,7 @@ source, dispatch id and sha256; the default "pc_tool" source used here is the on
 the Engine's result body uses. So a lookup carries the copy only as far as one reply
 window allows and says how far it got, and the Engine is asked once the copy is
 complete, which it then finds at once. pc_shell_read pages through the same copy by
-byte range, so the whole file can be read to its end. No size is capped.
+byte range, so the whole file can be read to its end, one MCP-sized reply at a time (see _stored_output_page).
 """
 from __future__ import annotations
 

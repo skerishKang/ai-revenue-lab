@@ -46,3 +46,9 @@ test('#7846: 처리방침·약관 모두 v1 그대로, 시행일 2026-11-16, 변
   assert.ok(!privacy.includes('변경 이력'), 'no change history line');
   assert.ok(!privacy.includes('러브트리 운영진 열람 추가'), 'no v2 change label');
 });
+
+test('영문 요약 시행일도 한글 본문과 같은 2026-11-16 이다', () => {
+  assert.ok(privacy.includes('Effective date: 2026-11-16.'), 'English summary carries the Korean effective date');
+  assert.ok(!privacy.includes('Effective date: 2026-11-10'), 'stale English effective date is gone');
+  assert.ok(!privacy.includes('2026-11-10'), 'no 2026-11-10 date left in the privacy page');
+});
