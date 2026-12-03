@@ -24,6 +24,7 @@ from .local_agent_meshcentral_command_port import (
 from .local_agent_mesh_console_minute import console_exchange
 from .local_agent_meshcentral_dispatch_job import checked_dispatch_id, dispatch_job_stop_ps
 from .local_agent_meshcentral_stop import MeshCentralCommandRefused
+from .local_agent_output_page_envelope import value_chars
 
 POLL_INTERVAL_SECONDS = 2
 STATUS_EXCHANGE_TIMEOUT_SECONDS = 12  # tier-limit-keep: 4 PC 콘솔을 점유하는 상태 확인과 중지 교환만 제한
@@ -173,8 +174,10 @@ def detached_status_script(dispatch_id: str, *, stop: bool = False) -> str:
 
 
 
-_ENVELOPE_PROBE = r"""  # The PC helper's reply is one JSON text. Its start is handed over so the executor can cut pages
-  # from the unwrapped output, which is what the finished job's output is made of.
+_ENVELOPE_PROBE = r"""  # The PC helper's reply is one JSON text; the executor cuts pages from its unwrapped output, which is
+  # what the finished job's output is made of. A reply that fits in one exchange is handed over whole.
+  # Of a larger one only the asked characters of the stdout_b64 value go, with the reply around it:
+  # output byte n is in character n/3*4 of the value. local_agent_output_page_envelope reads both lines.
   $head=[byte[]]::new(14)
   $seen=$stream.Read($head,0,14)
   if($seen -eq 14 -and [Text.Encoding]::ASCII.GetString($head) -eq '{"request_id":'){
@@ -182,7 +185,43 @@ _ENVELOPE_PROBE = r"""  # The PC helper's reply is one JSON text. Its start is h
     $whole=[byte[]]::new($take)
     [void]$stream.Seek(0,'Begin')
     $got=$stream.Read($whole,0,$take)
-    Write-Output ('PADIEM_DETACHED_ENVELOPE:'+ [string]$total + ':' + [Convert]::ToBase64String($whole,0,$got)); return
+    $key=[Text.Encoding]::ASCII.GetString($whole,0,$got).IndexOf('"stdout_b64":"',[StringComparison]::Ordinal)
+    if($got -ge $total -or $key -lt 0){
+      Write-Output ('PADIEM_DETACHED_ENVELOPE:'+ [string]$total + ':' + [Convert]::ToBase64String($whole,0,$got)); return
+    }
+    $value=[int64]$key+14
+    $before=[Convert]::ToBase64String($whole,0,[int]$value)
+    # The value is Base64, so its first quote closes it. Before that quote is written the value is open.
+    $end=[int64]-1; $at=$value
+    [void]$stream.Seek($value,'Begin')
+    while($end -lt 0 -and $at -lt $total){
+      $n=$stream.Read($whole,0,[int][Math]::Min([int64]$take,$total-$at))
+      if($n -le 0){ break }
+      $i=[Array]::IndexOf($whole,[byte]34,0,$n)
+      if($i -ge 0){ $end=$at+$i } else { $at+=$n }
+    }
+    if($end -ge 0){ $chars=$end-$value } else { $chars=$total-$value }
+    $upto=[Math]::Min([int64]@@UPTO@@,$chars); $piece=''
+    if(@@FROM@@ -lt $upto){
+      $cut=[byte[]]::new([int]($upto-@@FROM@@))
+      [void]$stream.Seek($value+@@FROM@@,'Begin')
+      $n=$stream.Read($cut,0,$cut.Length)
+      $piece=[Text.Encoding]::ASCII.GetString($cut,0,$n)
+    }
+    $full=$chars-($chars%4); $last=''
+    if($full -ge 4){
+      [void]$stream.Seek($value+$full-4,'Begin')
+      $n=$stream.Read($head,0,4)
+      $last=[Text.Encoding]::ASCII.GetString($head,0,$n)
+    }
+    $rest=''
+    if($end -ge 0 -and ($total-$end) -le @@WHOLE@@){
+      $tail=[byte[]]::new([int]($total-$end))
+      [void]$stream.Seek($end,'Begin')
+      $n=$stream.Read($tail,0,$tail.Length)
+      $rest=[Convert]::ToBase64String($tail,0,$n)
+    }
+    Write-Output ('PADIEM_DETACHED_ENVELOPE_RANGE:'+ [string]$chars + ':' + [string][int]($end -ge 0) + ':' + $before + ':' + $last + ':' + $piece + ':' + $rest); return
   }"""
 
 
@@ -216,9 +255,12 @@ try {
   Write-Output ('PADIEM_DETACHED_PART:'+ [string]$pos + ':' + [string]$total + ':' + [Convert]::ToBase64String($bytes,0,$actual))
 } finally { $stream.Dispose() }
 """
+    first, upto = value_chars(offset, length)
+    envelope = (_ENVELOPE_PROBE.replace("@@WHOLE@@", str(PAGE_MAX_BYTES))
+                .replace("@@FROM@@", str(first)).replace("@@UPTO@@", str(upto)))
     return (_FILES.replace("@@ID@@", job)
             + script.replace("@@OFFSET@@", str(offset)).replace("@@LENGTH@@", str(length))
-            .replace("@@ENVELOPE@@", _ENVELOPE_PROBE.replace("@@WHOLE@@", str(PAGE_MAX_BYTES)) if probe else ""))
+            .replace("@@ENVELOPE@@", envelope if probe else ""))
 
 
 def _observed(outcome: MeshCentralCommandOutcome) -> tuple[bytes, bytes]:
