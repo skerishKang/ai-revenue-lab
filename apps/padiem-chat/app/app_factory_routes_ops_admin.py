@@ -31,6 +31,9 @@ from .credential_slots_routes import (
     credential_slots_status,
 )
 from .model_admin_ext_routes import MODEL_ADMIN_ROUTES
+from .model_admin_provider_register import (
+    PROVIDER_REGISTER_ROUTE, model_admin_provider_register,
+)
 from .platform_admin_routes import (
     platform_admin_role_assign,
     platform_admin_role_revoke,
@@ -124,6 +127,7 @@ def register_admin_routes(routes: list) -> None:
             Route(path, handler, methods=[method])
             for path, handler, method in MODEL_ADMIN_ROUTES
         ],
+        Route(PROVIDER_REGISTER_ROUTE, model_admin_provider_register, methods=["POST"]),
         Route("/api/admin/session", platform_admin_session, methods=["GET"]),
         Route("/api/admin/roles", platform_admin_role_assign, methods=["POST"]),
         Route("/api/admin/roles/{user_id}", platform_admin_role_revoke, methods=["DELETE"]),

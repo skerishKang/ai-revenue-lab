@@ -25,10 +25,22 @@ _request_secret_status: ContextVar[dict[str, str] | None] = ContextVar(
     "b14_worker_request_secret_status", default=None
 )
 
+# True while a host runtime (no Worker) request is bound. Every handle such a
+# request carries reads the process environment or a host file, so no slot it
+# names is owned by a Worker secret store (#9346).
+_request_host_files: ContextVar[bool] = ContextVar(
+    "b14_worker_request_host_files", default=False
+)
 
-def bind_request_env(overrides: Mapping[str, Any]) -> Token:
-    """Isolate bindings and resolved keys between concurrent requests."""
+
+def bind_request_env(overrides: Mapping[str, Any], *, host_files: bool = False) -> Token:
+    """Isolate bindings and resolved keys between concurrent requests.
+
+    host_files is set only by the host runtime adapter: its handles read the
+    process environment or a host file, never a Worker secret store.
+    """
     _request_secret_status.set({})
+    _request_host_files.set(bool(host_files))
     return _request_bindings.set(dict(overrides))
 
 
@@ -36,6 +48,12 @@ def reset_request_env(token: Token) -> None:
     """Drop request bindings, resolved keys, and any stale secret references."""
     _request_bindings.reset(token)
     _request_secret_status.set(None)
+    _request_host_files.set(False)
+
+
+def request_uses_host_files() -> bool:
+    """Whether the bound request reads host files rather than a Worker store."""
+    return _request_host_files.get()
 
 
 def secret_status(binding_name: str) -> str:

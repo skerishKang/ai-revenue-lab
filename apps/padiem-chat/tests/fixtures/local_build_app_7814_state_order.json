@@ -683,6 +683,12 @@
     ]
    ],
    [
+    "/api/admin/model-admin/provider-register",
+    [
+     "POST"
+    ]
+   ],
+   [
     "/api/admin/session",
     [
      "GET",
@@ -3295,6 +3301,12 @@
    ],
    [
     "/api/admin/model-admin/credential-write",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/admin/model-admin/provider-register",
     [
      "POST"
     ]
