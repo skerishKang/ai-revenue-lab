@@ -38,6 +38,10 @@
       "type": "secret_text"
     },
     {
+      "name": "PADIEM_AUTH_EMAIL_RECOVERY_ENABLED",
+      "type": "plain_text"
+    },
+    {
       "name": "PADIEM_AUTH_ES256_PRIVATE_JWK",
       "type": "secret_text"
     },
@@ -47,6 +51,10 @@
     },
     {
       "name": "PADIEM_AUTH_JWKS",
+      "type": "plain_text"
+    },
+    {
+      "name": "PADIEM_AUTH_PASSWORD_FIND_ENABLED",
       "type": "plain_text"
     },
     {
