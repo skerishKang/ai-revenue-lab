@@ -767,6 +767,13 @@ async def _run_once_async(periods: Periods, *, dry_run: bool) -> str:
             connection, periods=periods, in_flight=reader,
             bucket=ThreadedLocalDiskR2(data_dir / "objects"), dry_run=dry_run,
         )
+        if counts is not None and client is not None and periods.call_records and not dry_run:
+            # #106: a search nobody finished or stopped leaves one queue row; the call-record period ends it.
+            try:
+                await client.call("forget_stale_searches",
+                                  before=_cutoff(datetime.now(timezone.utc), periods.call_records))
+            except Exception:
+                pass  # an older queue has no such method; the next daily run tries again
     finally:
         closer = getattr(client, "aclose", None)
         if callable(closer):

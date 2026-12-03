@@ -12,12 +12,15 @@ from datetime import datetime, timezone
 from app.history import _iso
 
 SEARCH_CURSOR_METHODS = frozenset({"remember_search_call", "attach_search_cursor", "read_search_cursor"})
+#: Removal calls, kept apart so a queue without them still answers the three above.
+SEARCH_CURSOR_CLEANUP_METHODS = frozenset({"forget_search", "forget_stale_searches"})
 _OWNER = re.compile(r"[\x21-\x7e]{1,128}")
 _REF = re.compile(r"[\x21-\x7e]{1,128}")
 _CURSOR = re.compile(r"(?:walk_)?[0-9a-f]{32}")
 _QUERY = re.compile(r"[^\x00-\x1f]{1,200}")
 _PATH = re.compile(r"[^\x00-\x1f]{0,2048}")
 _MODES = frozenset({"name", "content"})
+_STORED_AT = re.compile(r"\d{4}-\d{2}-\d{2}T[0-9:.]+Z")
 
 
 def _fits(pattern, value) -> bool:
@@ -47,6 +50,26 @@ class PcSearchCursorStore:
         await self.db.prepare(
             "UPDATE pc_search_cursor SET cursor=? WHERE user_id=? AND tool_call_ref=?"
         ).bind(cursor, user_id, tool_call_ref).run()
+        return True
+
+    async def forget_search(self, *, user_id, tool_call_ref=None, cursor=None):
+        """Drop one owner's rows of a search that is over: the call's own row, and the rows its cursor names."""
+        if not _fits(_OWNER, user_id):
+            return False
+        ref = tool_call_ref if _fits(_REF, tool_call_ref) else None
+        named = cursor if _fits(_CURSOR, cursor) else None
+        if ref is None and named is None:
+            return False
+        await self.db.prepare(
+            "DELETE FROM pc_search_cursor WHERE user_id=? AND (tool_call_ref=? OR cursor=?)"
+        ).bind(user_id, ref, named).run()
+        return True
+
+    async def forget_stale_searches(self, *, before):
+        """Drop every owner's rows stored before this time: searches nobody finished or stopped."""
+        if not _fits(_STORED_AT, before):
+            return False
+        await self.db.prepare("DELETE FROM pc_search_cursor WHERE stored_at<?").bind(before).run()
         return True
 
     async def read_search_cursor(self, *, user_id, cursor):

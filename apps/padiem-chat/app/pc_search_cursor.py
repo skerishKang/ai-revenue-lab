@@ -42,7 +42,10 @@ async def resolve_search_continuation(history, *, uid, arguments, tool_name) -> 
     read = getattr(history, "read_pc_search_cursor", None)
     stored = None
     if read is not None and isinstance(uid, str) and uid:
-        stored = await read(user_id=uid, cursor=arguments["cursor"])
+        try:
+            stored = await read(user_id=uid, cursor=arguments["cursor"])
+        except Exception:
+            stored = None  # a queue that cannot answer is the same refusal as no record
     if not isinstance(stored, dict) or stored.get("search_mode") != _MODE_BY_TOOL.get(tool_name):
         raise ValueError(_REFUSED)
     stored_path = _folder(stored.get("search_path")) or "."
@@ -55,6 +58,9 @@ async def resolve_search_continuation(history, *, uid, arguments, tool_name) -> 
     filled["path"] = stored_path
     if tool_name == "pc_search":
         filled["recursive"] = True
+    if arguments.get("cancel") is True:
+        # A stopped search needs no record; a failed removal never fails the stop.
+        await forget_search(history, uid=uid, cursor=arguments["cursor"])
     return filled
 
 
@@ -70,9 +76,25 @@ async def remember_search_call(history, *, uid, tool_call_ref, query, path, mode
         return
 
 
+async def forget_search(history, *, uid, tool_ref=None, cursor=None) -> None:
+    """Drop the records of a search that is over. Bookkeeping never fails the search itself."""
+    forget = getattr(history, "forget_search", None)
+    if forget is None or not isinstance(uid, str) or not uid or (tool_ref is None and cursor is None):
+        return
+    try:
+        await forget(user_id=uid, tool_call_ref=tool_ref, cursor=cursor)
+    except Exception:
+        return
+
+
 async def attach_search_cursor(history, *, uid, tool_call_ref, raw) -> None:
-    """Link the cursor the PC answered with to the recorded call, when the answer names one."""
+    """Link the cursor the PC answered with to the recorded call; drop the records of a search that ended."""
     attach = getattr(history, "attach_search_cursor", None)
+    ended = search_ended_id(raw)
+    if ended is not None:
+        if isinstance(tool_call_ref, str) and tool_call_ref:
+            await forget_search(history, uid=uid, tool_ref=tool_call_ref, cursor=ended or None)
+        return
     cursor = next_cursor_of(raw)
     if attach is None or cursor is None or not isinstance(uid, str) or not uid or not tool_call_ref:
         return
@@ -82,28 +104,40 @@ async def attach_search_cursor(history, *, uid, tool_call_ref, raw) -> None:
         return
 
 
+def search_ended_id(raw) -> str | None:
+    """"" for a paged search answer that cannot continue (finished or cut), its search_id when it names one, else None."""
+    for body in _bodies(raw):
+        if body.get("continuation_allowed") is False and body.get("next_cursor") is None:
+            value = body.get("search_id")
+            return value if isinstance(value, str) and SEARCH_CURSOR.fullmatch(value) else ""
+    return None
+
+
 def next_cursor_of(raw) -> str | None:
     """The search cursor an answer names, read from the answer or from its output text."""
+    for body in _bodies(raw):
+        for key in ("next_cursor", "search_id"):
+            value = body.get(key)
+            if isinstance(value, str) and SEARCH_CURSOR.fullmatch(value):
+                return value
+    return None
+
+
+def _bodies(raw) -> list[dict]:
+    """The answer, and the JSON its output text carries, as dicts."""
     if isinstance(raw, (bytes, bytearray)):
         try:
             raw = raw.decode("utf-8")
         except UnicodeDecodeError:
-            return None
+            return []
     try:
         parsed = json.loads(raw)
     except (TypeError, ValueError):
-        return None
+        return []
     bodies = [parsed]
     if isinstance(parsed, dict) and isinstance(parsed.get("output"), str):
         try:
             bodies.append(json.loads(parsed["output"]))
         except ValueError:
             pass
-    for body in bodies:
-        if not isinstance(body, dict):
-            continue
-        for key in ("next_cursor", "search_id"):
-            value = body.get(key)
-            if isinstance(value, str) and SEARCH_CURSOR.fullmatch(value):
-                return value
-    return None
+    return [body for body in bodies if isinstance(body, dict)]
