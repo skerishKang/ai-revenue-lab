@@ -182,3 +182,26 @@ def test_search_descriptions_say_that_continuing_and_stopping_need_only_the_curs
 
 def test_delete_description_says_folders_go_to_the_recycle_bin():
     assert "파일이나 폴더를 지웁니다(폴더는 휴지통으로)" in _TOOLS["pc_delete"]["description"]
+
+
+@pytest.mark.asyncio
+async def test_the_real_chat_store_reaches_the_queue_with_the_names_the_helpers_use():
+    from app.pc_search_cursor import attach_search_cursor, remember_search_call, resolve_search_continuation
+    from app.queue_store_proxy import QueueForwardingHistoryStore
+
+    calls = []
+
+    class Queue:
+        async def call(self, method, **arguments):
+            calls.append(method)
+            if method == "read_search_cursor":
+                return {"search_query": "보고서", "search_path": ".", "search_mode": "name"}
+            return True
+
+    store = QueueForwardingHistoryStore(object(), Queue())
+    await remember_search_call(store, uid=OWNER, tool_call_ref=REF, query="보고서", path=".", mode="name")
+    await attach_search_cursor(store, uid=OWNER, tool_call_ref=REF, raw=json.dumps({"next_cursor": CURSOR}))
+    filled = await resolve_search_continuation(
+        store, uid=OWNER, arguments={"cursor": CURSOR}, tool_name="pc_search")
+    assert filled["query"] == "보고서" and filled["recursive"] is True
+    assert calls == ["remember_search_call", "attach_search_cursor", "read_search_cursor"]

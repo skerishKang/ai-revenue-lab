@@ -692,7 +692,8 @@ class QueueForwardingHistoryStore:
     async def attach_search_cursor(self, **arguments):
         return await self._client.call("attach_search_cursor", **arguments)
 
-    async def read_search_cursor(self, **arguments):
+    async def read_pc_search_cursor(self, **arguments):
+        # The name the Chat server asks for; the queue answers it as read_search_cursor.
         return await self._client.call("read_search_cursor", **arguments)
 
     async def search_pc_output(self, **arguments):
