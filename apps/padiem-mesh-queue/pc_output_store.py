@@ -22,11 +22,20 @@ from padiem_ai_core.output_store import (
 )
 
 PC_OUTPUT_METHODS = frozenset({
-    "begin_pc_output", "append_pc_output", "finish_pc_output",
+    "begin_pc_output", "append_pc_output", "append_pc_output_parts", "finish_pc_output",
     "read_pc_output", "search_pc_output",
 })
 _CHUNK_BYTES = PC_OUTPUT_PART_BYTES
 _ID = re.compile(r"[0-9a-f]{64}\Z")
+
+
+def _decoded_part(data):
+    if len(data) > 4 * ((_CHUNK_BYTES + 2) // 3):
+        raise ValueError("upload part exceeds transport budget")
+    raw = base64.b64decode(data, validate=True)
+    if len(raw) > _CHUNK_BYTES:
+        raise ValueError("upload part exceeds transport budget")
+    return raw
 
 
 class PcOutputStore:
@@ -185,11 +194,27 @@ class PcOutputStore:
         if (not isinstance(upload_id, str) or not _ID.fullmatch(upload_id)
                 or type(offset) is not int or offset < 0 or not isinstance(data, str)):
             raise ValueError("invalid upload part")
-        if len(data) > 4 * ((_CHUNK_BYTES + 2) // 3):
-            raise ValueError("upload part exceeds transport budget")
-        raw = base64.b64decode(data, validate=True)
-        if len(raw) > _CHUNK_BYTES:
-            raise ValueError("upload part exceeds transport budget")
+        raw = _decoded_part(data)
+        return await asyncio.to_thread(
+            self._account_io, user_id, self._append, user_id, owner, upload_id, offset, raw)
+
+    async def append_pc_output_parts(self, *, user_id, subject_id, run_id, device_id,
+                                     upload_id, offset, data):
+        """Ops issue 102: consecutive parts in one call, made durable as one write.
+
+        A part's cost was its durable write: the part file, then the checkpoint file and
+        its folder, three syncs that took 0.3 s a call on the queue host's disk, so 8.6 MB took
+        about 70 s. The parts here are joined and go through the same append: the
+        checkpoint still moves only after their bytes are on disk, once for the call.
+        No count of parts is set here: each part keeps the single part's size rule, and
+        the door's request size is what bounds a call.
+        """
+        owner = self._owner(user_id, subject_id, run_id, device_id)
+        if (not isinstance(upload_id, str) or not _ID.fullmatch(upload_id)
+                or type(offset) is not int or offset < 0 or not isinstance(data, list)
+                or not all(isinstance(part, str) for part in data)):
+            raise ValueError("invalid upload parts")
+        raw = b"".join(_decoded_part(part) for part in data)
         return await asyncio.to_thread(
             self._account_io, user_id, self._append, user_id, owner, upload_id, offset, raw)
 
