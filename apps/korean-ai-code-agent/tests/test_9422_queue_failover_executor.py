@@ -88,4 +88,3 @@ def test_read_only_marked_shell_still_warns_before_retry():
         read_only = True
 
     assert "실제로 바뀌었는지" in outcome_text(Shell())
-
