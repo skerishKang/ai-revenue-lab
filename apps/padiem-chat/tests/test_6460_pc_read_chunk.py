@@ -371,3 +371,15 @@ def test_paired_parser_ready_fails_closed_when_the_report_store_is_unavailable(m
 
     state.mesh_device_drive_store = Broken()
     assert asyncio.run(ready(state, device_id="node//parser-ready", now=now)) is False
+
+
+def test_paired_parser_logs_mismatched_offer_fields_without_hashes(monkeypatch, caplog):
+    ready, state, now, row = _parser_ready_world(monkeypatch, parser_sha="d" * 64)
+    row["helper_version"] = row["state"]["helper_version"] = "0.3.0-rc2"
+    with caplog.at_level("INFO", logger="app.pc_document_parser_ready"):
+        assert asyncio.run(ready(state, device_id="node//parser-ready", now=now)) is False
+    assert "row_helper_version" in caplog.text
+    assert "observed_helper_version" in caplog.text
+    assert "observed_parser_sha256" in caplog.text
+    assert "d" * 64 not in caplog.text
+    assert "node//parser-ready" not in caplog.text

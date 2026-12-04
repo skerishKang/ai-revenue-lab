@@ -109,6 +109,48 @@ def pc_office_text_lines(*, name: str, media_type: str,
     ]
 
 
+_LEGACY_PROBE = """import importlib.util
+import sys
+
+modules = [
+    ('kagent', 'legacy_kagent_missing'),
+    ('padiem_ai_core', 'legacy_core_missing'),
+    ('kagent.pc_document_binary_wire', 'legacy_parser_module_missing'),
+]
+if sys.argv[1] == 'application/pdf':
+    modules.append(('pypdf', 'legacy_pdf_dependency_missing'))
+elif sys.argv[1] == 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':
+    modules.append(('openpyxl', 'legacy_xlsx_dependency_missing'))
+for name, code in modules:
+    if importlib.util.find_spec(name) is None:
+        print(code)
+        break
+else:
+    print('ready')
+"""
+
+
+def _legacy_python_probe_lines() -> list[str]:
+    """Check the exact selected interpreter before streaming any source bytes."""
+    return [
+        "$probeCode=" + pc_text_literal(_LEGACY_PROBE),
+        "$probe=@(& $py.Source -P -c $probeCode ([string]$frame.media_type) 2>$null)",
+        "if($LASTEXITCODE -ne 0 -or $probe.Count -ne 1){",
+        '  \'{"ok":false,"error":"legacy_python_probe_failed"}\'',
+        "  return",
+        "}",
+        "if($probe[0] -cne 'ready'){",
+        "  $probeError=[string]$probe[0]",
+        "  if($probeError -cnotin @('legacy_kagent_missing','legacy_core_missing',",
+        "      'legacy_parser_module_missing','legacy_pdf_dependency_missing','legacy_xlsx_dependency_missing')){",
+        "    $probeError='legacy_python_probe_failed'",
+        "  }",
+        "  [ordered]@{ok=$false;error=$probeError}|ConvertTo-Json -Compress",
+        "  return",
+        "}",
+    ]
+
+
 def _legacy_document_stream_lines(frame: str, *, source_max_bytes: int | None) -> list[str]:
     source_guard = []
     if source_max_bytes is not None:
@@ -124,10 +166,11 @@ def _legacy_document_stream_lines(frame: str, *, source_max_bytes: int | None) -
         *source_guard,
         "$py=Get-Command python -ErrorAction SilentlyContinue | Select-Object -First 1",
         "if($null -eq $py){",
-        '  \'{"ok":false,"error":"extractor_unavailable"}\'',
+        '  \'{"ok":false,"error":"legacy_python_missing"}\'',
         "  return",
         "}",
         frame,
+        *_legacy_python_probe_lines(),
         "$utf8=New-Object Text.UTF8Encoding $false",
         "$header=$utf8.GetBytes((ConvertTo-Json -InputObject $frame -Compress -Depth 4))",
         "$headerSize=[BitConverter]::GetBytes([Net.IPAddress]::HostToNetworkOrder([int]$header.Length))",
@@ -151,7 +194,7 @@ def _legacy_document_stream_lines(frame: str, *, source_max_bytes: int | None) -
         "  $child=New-Object Diagnostics.Process",
         "  $child.StartInfo=$info",
         "  $started=$child.Start()",
-        "  if(-not $started){throw 'extractor_unavailable'}",
+        "  if(-not $started){throw 'legacy_parser_execution_failed'}",
         "  $response=$child.StandardOutput.ReadToEndAsync()",
         "  $diagnostics=$child.StandardError.BaseStream.CopyToAsync([IO.Stream]::Null)",
         "  $pipe=$child.StandardInput.BaseStream",
@@ -164,16 +207,19 @@ def _legacy_document_stream_lines(frame: str, *, source_max_bytes: int | None) -
         "  }finally{$pipe.Dispose()}",
         "  $child.WaitForExit()",
         "  [void]$diagnostics.GetAwaiter().GetResult()",
-        "  if($child.ExitCode -ne 0){throw 'extractor_unavailable'}",
+        "  if($child.ExitCode -ne 0){throw 'legacy_parser_execution_failed'}",
         "  $raw=$response.GetAwaiter().GetResult().Trim()",
-        "  $report=ConvertFrom-Json -InputObject $raw -ErrorAction Stop",
-        "  if($report.ok -isnot [bool]){throw 'read_failed'}",
+        "  try{$report=ConvertFrom-Json -InputObject $raw -ErrorAction Stop}",
+        "  catch{throw 'legacy_parser_response_invalid'}",
+        "  if($report.ok -isnot [bool]){throw 'legacy_parser_response_invalid'}",
         "  $raw",
         "}catch{",
         "  if($source -eq $null){",
         '    \'{"ok":false,"error":"read_failed"}\'',
         "  }else{",
-        '    \'{"ok":false,"error":"extractor_unavailable"}\'',
+        "    $errorCode=$_.Exception.Message",
+        "    if($errorCode -cne 'legacy_parser_response_invalid'){$errorCode='legacy_parser_execution_failed'}",
+        "    [ordered]@{ok=$false;error=$errorCode}|ConvertTo-Json -Compress",
         "  }",
         "}finally{",
         "  if($source){$source.Dispose()}",

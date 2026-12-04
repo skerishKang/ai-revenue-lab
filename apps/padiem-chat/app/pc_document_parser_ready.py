@@ -2,10 +2,19 @@
 from __future__ import annotations
 
 import inspect
+import logging
 from datetime import datetime, timezone
 from typing import Any
 
 from .pc_command_ready import READY, command_ready_view
+
+logger = logging.getLogger(__name__)
+
+
+def _not_ready(reason: str) -> bool:
+    # Only server-defined reason/field names; no device IDs, hashes or paths.
+    logger.info("pc_document_parser_not_ready reason=%s", reason)
+    return False
 
 
 async def paired_document_parser_ready(
@@ -17,19 +26,19 @@ async def paired_document_parser_ready(
     from .pc_helper_version_routes import helper_manifest
 
     if not isinstance(device_id, str) or not device_id:
-        return False
+        return _not_ready("device_missing")
     manifest = helper_manifest(state)
     if manifest is None or not has_pair(manifest):
-        return False
+        return _not_ready("server_pair_missing")
     try:
         offered = await device_offer(state, manifest, device_id=device_id)
     except Exception:
-        return False
+        return _not_ready("offer_unavailable")
     if not isinstance(offered, dict) or not has_pair(offered):
-        return False
+        return _not_ready("offered_pair_missing")
     loader = getattr(getattr(state, "mesh_device_drive_store", None), "load_helper_ready", None)
     if not callable(loader):
-        return False
+        return _not_ready("report_store_missing")
     # The parser is chosen from a report of this PC no older than the reuse window. No round keeps
     # one, so this read asks for it (once per PC however many requests, and only when it is old). A report
     # that says the pipe is closed is asked for again even inside the window: a helper that has just
@@ -42,22 +51,28 @@ async def paired_document_parser_ready(
         if inspect.isawaitable(row):
             row = await row
     except Exception:
-        return False
+        return _not_ready("report_read_failed")
+    if not isinstance(row, dict):
+        return _not_ready("report_missing")
     view = command_ready_view(
         row, device_id=device_id, now=now or datetime.now(timezone.utc),
     )
-    if view["command_ready"] != READY or not isinstance(row, dict):
-        return False
+    if view["command_ready"] != READY:
+        return _not_ready("helper_report_" + (view["command_ready_reason"] or view["command_ready"]))
     observed = row.get("state")
     if not isinstance(observed, dict):
-        return False
-    return (
-        row.get("helper_sha256") == offered["sha256"]
-        and row.get("helper_version") == offered["version"]
-        and observed.get("helper_sha256") == offered["sha256"]
-        and observed.get("helper_version") == offered["version"]
-        and observed.get("parser_sha256") == offered["parser_sha256"]
+        return _not_ready("report_state_missing")
+    checks = (
+        ("row_helper_sha256", row.get("helper_sha256"), offered["sha256"]),
+        ("row_helper_version", row.get("helper_version"), offered["version"]),
+        ("observed_helper_sha256", observed.get("helper_sha256"), offered["sha256"]),
+        ("observed_helper_version", observed.get("helper_version"), offered["version"]),
+        ("observed_parser_sha256", observed.get("parser_sha256"), offered["parser_sha256"]),
     )
+    mismatches = [field for field, actual, expected in checks if actual != expected]
+    if mismatches:
+        return _not_ready("pair_mismatch:" + ",".join(mismatches))
+    return True
 
 
 __all__ = ["paired_document_parser_ready"]

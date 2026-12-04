@@ -12,6 +12,31 @@ from .pc_tool_limits import MEMBER_LIMITS, PcToolLimits
 from .tool_runtime import ToolHandlerError
 
 
+# Fixed explanations only: never relay PC stderr, paths or arbitrary text.
+_DOCUMENT_ERROR_ANSWERS = {
+    "pc_chunk_legacy_python_missing": "설치형 문서 파서가 준비되지 않았고 대체 실행용 Python도 PC에서 찾지 못했습니다.",
+    "pc_chunk_legacy_kagent_missing": "설치형 문서 파서가 준비되지 않았고 PC의 대체 Python에 kagent 모듈이 없습니다.",
+    "pc_chunk_legacy_core_missing": "PC의 대체 Python에 padiem_ai_core 모듈이 없습니다.",
+    "pc_chunk_legacy_parser_module_missing": "PC의 대체 Python에 kagent.pc_document_binary_wire 모듈이 없습니다.",
+    "pc_chunk_legacy_pdf_dependency_missing": "PC의 대체 Python에 PDF 읽기용 pypdf 모듈이 없습니다.",
+    "pc_chunk_legacy_xlsx_dependency_missing": "PC의 대체 Python에 XLSX 읽기용 openpyxl 모듈이 없습니다.",
+    "pc_chunk_legacy_python_probe_failed": "PC의 대체 Python에서 문서 파서 구성요소를 확인하지 못했습니다.",
+    "pc_chunk_legacy_parser_execution_failed": "PC의 대체 Python 문서 파서 실행에 실패했습니다.",
+    "pc_chunk_legacy_parser_response_invalid": "PC의 대체 Python 문서 파서가 올바른 읽기 결과를 반환하지 않았습니다.",
+    "pc_chunk_extractor_unavailable": "문서 파서 또는 필요한 문서 읽기 구성요소가 준비되지 않았습니다.",
+    "pc_chunk_parser_unavailable": "PC에 설치형 문서 파서 또는 필요한 설치 기록이 없습니다.",
+    "pc_chunk_parser_manifest_invalid": "PC의 문서 파서 설치 기록이 올바르지 않습니다.",
+    "pc_chunk_parser_hash_mismatch": "설치된 문서 파서 또는 도우미의 해시가 설치 기록과 일치하지 않습니다.",
+    "pc_chunk_parser_version_mismatch": "설치된 문서 파서 또는 도우미의 버전이 설치 기록과 일치하지 않습니다.",
+    "pc_chunk_parser_execution_failed": "PC의 설치형 문서 파서를 실행하지 못했습니다.",
+    "pc_chunk_parser_timeout": "PC의 설치형 문서 파서가 응답 시간을 초과했습니다.",
+}
+
+
+def pc_document_read_error_answer(code: str) -> str | None:
+    return _DOCUMENT_ERROR_ANSWERS.get(code)
+
+
 def valid_chunk_selectors(
     selectors: object, *, limits: PcToolLimits = MEMBER_LIMITS,
 ) -> bool:
@@ -65,9 +90,12 @@ def pc_chunk_projection(
         bounded = code if isinstance(code, str) and re.fullmatch(
             r"[a-z0-9_]{1,40}", code,
         ) else "read_failed"
-        raise ToolHandlerError(
+        error_code = (
             bounded if bounded in {"encrypted", "ocr_required", "source_limit_exceeded"}
-            else "pc_chunk_" + bounded, "PC range read failed",
+            else "pc_chunk_" + bounded
+        )
+        raise ToolHandlerError(
+            error_code, pc_document_read_error_answer(error_code) or "PC range read failed",
         )
     if xlsx_list is True:
         from .pc_xlsx_sheet_list import project_xlsx_sheet_list
