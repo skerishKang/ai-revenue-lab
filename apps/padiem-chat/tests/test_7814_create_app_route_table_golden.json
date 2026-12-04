@@ -2572,7 +2572,8 @@
   "methods": [
    "DELETE",
    "GET",
-   "HEAD"
+   "HEAD",
+   "PATCH"
   ],
   "endpoint": "skill_detail"
  },
