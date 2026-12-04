@@ -9,23 +9,7 @@ Ensures that API keys and Authorization headers are never:
 
 from __future__ import annotations
 
-import re
-
-_REDACTED = "[REDACTED]"
-
-# Patterns that look like API keys or secrets
-_SENSITIVE_PATTERNS: list[re.Pattern[str]] = [
-    re.compile(r"sk-[a-zA-Z0-9]{20,}"),
-    re.compile(r"Authorization:\s*\S+"),
-    re.compile(r"Bearer\s+\S+"),
-]
-
-
-def redact_sensitive(value: str) -> str:
-    """Replace sensitive patterns with [REDACTED]."""
-    for pattern in _SENSITIVE_PATTERNS:
-        value = pattern.sub(_REDACTED, value)
-    return value
+from padiem_ai_core.sensitive_redaction import REDACTED as _REDACTED, redact_sensitive
 
 
 def redact_headers(headers: dict[str, str]) -> dict[str, str]:

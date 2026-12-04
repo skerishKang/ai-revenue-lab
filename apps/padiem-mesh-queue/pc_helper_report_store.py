@@ -33,7 +33,9 @@ import time
 from app.history_text import _iso
 from app.oracle_mesh_helper_report import FINAL_STATUSES, OUTPUT_KINDS, PIECE_BYTES, REPORT_KINDS
 
-HELPER_REPORT_METHODS = frozenset({"accept_helper_report"})
+from padiem_ai_core.pc_detached_page import PART_PREFIX, valid_page_request
+
+HELPER_REPORT_METHODS = frozenset({"accept_helper_report", "read_helper_shell_page"})
 JOB_BYTES = 64 * 1024 * 1024  # tier-limit-keep: 4 disk guard on one job's reported output; past it the console carries the job as before
 _QUIET_SECONDS = 24 * 3600  # tier-limit-keep: 4 an inbox nobody wrote to for a day is taken off the disk
 _BLOCK = 1 << 20
@@ -256,6 +258,37 @@ class PcHelperReportStore:
         left = row[stream + "_bytes"] - offset
         return await asyncio.to_thread(
             self._read, self._path(dispatch_id, stream), offset, _BLOCK if left > _BLOCK else left)
+
+    async def read_helper_shell_page(self, *, user_id, dispatch_id, offset, length):
+        """Owner-scoped committed stdout only, without creating a dispatch.
+
+        stderr is appended (and rendered) at completion, so it cannot share
+        the running byte cursor. The existing per-job turn protects the row
+        and file against concurrent writes and pruning.
+        """
+        if (not self.enabled or not isinstance(user_id, str) or not user_id
+                or not isinstance(dispatch_id, str) or not _DISPATCH.fullmatch(dispatch_id)
+                or not valid_page_request(offset, length)):
+            return None
+        async with self._turn(dispatch_id):
+            job = await self.db.prepare(
+                "SELECT i.stdout_bytes FROM queue_helper_report_inbox i "
+                "JOIN oracle_mesh_dispatch d ON d.dispatch_id=i.dispatch_id "
+                "JOIN queue_background_dispatch b ON b.dispatch_id=d.dispatch_id "
+                "WHERE d.dispatch_id=? AND d.user_id=? AND d.kind='command' "
+                "AND d.user_mode=1 AND b.background=1 AND d.state IN ('pending','received') "
+                "AND json_extract(b.job_operation_json,'$.op')='shell' "
+                "AND json_extract(b.job_operation_json,'$.detached')=1 AND i.refused IS NULL"
+            ).bind(dispatch_id, user_id).first()
+            if job is None or offset > job["stdout_bytes"]:
+                return None
+            committed = job["stdout_bytes"]
+            count = min(length, committed - offset)
+            piece = await asyncio.to_thread(self._read, self._path(dispatch_id, "stdout"), offset, count)
+            if piece is None:
+                return None
+            frame = PART_PREFIX + b"%d:%d:" % (offset, committed) + base64.b64encode(piece)
+            return base64.b64encode(frame).decode("ascii")
 
     async def prune(self, *, force=False):
         """Drop inboxes whose result is recorded, and ones nobody wrote to for a day."""

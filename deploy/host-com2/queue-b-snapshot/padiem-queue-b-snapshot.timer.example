@@ -1,0 +1,12 @@
+# #9422 example ONLY; this timer is NOT enabled by the PR.
+[Unit]
+Description=Optional B-only queue snapshot schedule (disabled until approved)
+
+[Timer]
+OnCalendar=*:0/15
+AccuracySec=1min
+Persistent=true
+Unit=padiem-queue-b-snapshot.service
+
+[Install]
+WantedBy=timers.target

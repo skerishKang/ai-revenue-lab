@@ -155,6 +155,7 @@
           deps.conversationState.commitAssistant(outboundMessages, result.answer);
           deps.conversationState.setProduct?.(deps.conversationProduct);
           PadiemChatLifecycle.set(article, deps.MESSAGE_LIFECYCLE.COMPLETED);
+          if (product === "claw") void window.PadiemAccountSkills?.offerCompleted?.(article, runId);
           if (deps.authState.authenticated) deps.loadRecentConversations();
           return;
         }

@@ -310,3 +310,103 @@ def test_a_reply_whose_bytes_differ_from_its_declared_digest_is_untrusted_and_no
     response = asyncio.run(_page_result(store, DISPATCH, wire, raw, "first", PAGE_OP))
     assert response.status_code == 400
     assert not hasattr(store, "pinned") and store.stored == [] and store.finished == []
+
+
+class ReportQueue(FakeQueue):
+    def __init__(self, reports):
+        super().__init__()
+        self.reports = iter(reports)
+        self.reads = []
+        self.last = None
+
+    async def read_helper_shell_page(self, **arguments):
+        self.reads.append(arguments)
+        self.last = next(self.reports, self.last)
+        if self.last is None:
+            return None
+        return base64.b64encode(self.last).decode("ascii")
+
+
+def _wait_read(queue, *, wait=1, identity=IDENTITY, offset=6):
+    return shell.execute_pc_shell_read(
+        _request(queue), identity=identity, subject_id=OWNER,
+        arguments={"job_id": JOB, "offset": offset, "length": 6, "wait_seconds": wait})
+
+
+def test_wait_seconds_is_optional_and_uses_the_existing_reply_window():
+    base = {"job_id": JOB}
+    assert shell.normalize_pc_shell_read_arguments(base) == {
+        "job_id": JOB, "offset": 0, "length": shell.PC_SHELL_READ_DEFAULT_BYTES}
+    for seconds in (0, 1, int(shell.PC_SHELL_READ_LONG_POLL_SECONDS)):
+        assert shell.validate_pc_shell_read_arguments({**base, "wait_seconds": seconds})
+        assert shell.normalize_pc_shell_read_arguments({**base, "wait_seconds": seconds})["wait_seconds"] == seconds
+    for seconds in (-1, True, 0.5, int(shell.PC_SHELL_READ_LONG_POLL_SECONDS) + 1):
+        assert not shell.validate_pc_shell_read_arguments({**base, "wait_seconds": seconds})
+    assert not shell.validate_pc_shell_read_arguments(
+        {**base, "wait_seconds": 1, "wait_ms": 1}, session_enabled=True)
+
+
+def test_server_wait_returns_new_output_without_a_pc_page(running_job, monkeypatch):
+    monkeypatch.setattr(shell, "PC_SHELL_READ_PROBE_SECONDS", 0.01)
+    queue = ReportQueue([None, frame(6, b"abcdef", 12)])
+    result = asyncio.run(asyncio.wait_for(_wait_read(queue), 5))
+    assert result["status"] == "running"
+    assert result["output"] == "abcdef" and result["next_offset"] == 12
+    assert len(queue.reads) == 2 and queue.created == []
+    assert queue.reads[0] == {"user_id": OWNER, "dispatch_id": JOB, "offset": 6, "length": 6}
+
+
+def test_server_wait_returns_when_job_ends(running_job, monkeypatch):
+    monkeypatch.setattr(shell, "PC_SHELL_READ_PROBE_SECONDS", 0.01)
+    original = shell._dispatch_row
+    calls = []
+
+    async def row(*args, **kwargs):
+        current = await original(*args, **kwargs)
+        calls.append(current)
+        if len(calls) == 2:
+            return {**current, "state": "done", "termination": "exited", "exit_code": 0,
+                    "result_bytes": 0, "result_sha256": hashlib.sha256(b"").hexdigest()}
+        return current
+
+    monkeypatch.setattr(shell, "_dispatch_row", row)
+    queue = ReportQueue([None])
+    result = asyncio.run(asyncio.wait_for(_wait_read(queue, offset=0), 5))
+    assert result["status"] == "completed" and result["eof"] is True
+    assert result["exit_code"] == 0 and len(calls) == 2
+    assert len(queue.reads) == 1 and queue.created == []
+
+
+def test_server_wait_timeout_and_zero_wait_have_no_pc_calls(running_job, monkeypatch):
+    monkeypatch.setattr(shell, "PC_SHELL_READ_PROBE_SECONDS", 0.01)
+    queue = ReportQueue([None])
+    result = asyncio.run(asyncio.wait_for(_wait_read(queue), 5))
+    assert result["status"] == "running" and result["output"] == ""
+    assert result["next_offset"] == 6 and len(queue.reads) > 1 and queue.created == []
+    queue = ReportQueue([None])
+    result = asyncio.run(asyncio.wait_for(_wait_read(queue, wait=0), 5))
+    assert result["status"] == "running" and len(queue.reads) == 1 and queue.created == []
+
+
+def test_server_wait_rechecks_owner_and_never_reads_foreign_inbox(running_job):
+    queue = ReportQueue([frame(6, b"abcdef", 12)])
+    result = asyncio.run(asyncio.wait_for(_wait_read(
+        queue, identity={**IDENTITY, "user_id": "usr_" + "b" * 32}), 5))
+    assert result["status"] == "denied" and queue.reads == [] and queue.created == []
+
+
+def test_server_wait_does_not_return_a_partial_utf8_character(running_job, monkeypatch):
+    monkeypatch.setattr(shell, "PC_SHELL_READ_PROBE_SECONDS", 0.01)
+    data = "한".encode()
+    queue = ReportQueue([frame(6, data[:2], 8), frame(6, data, 9)])
+    result = asyncio.run(asyncio.wait_for(_wait_read(queue), 5))
+    assert result["output"] == "한" and result["next_offset"] == 9
+    assert len(queue.reads) == 2 and queue.created == []
+
+
+def test_server_wait_is_not_a_session_or_file_operation(running_job):
+    running_job["job_operation"] = {"op": "session"}
+    queue = ReportQueue([None])
+    result = asyncio.run(asyncio.wait_for(_wait_read(queue), 5))
+    assert result["code"] == "pc_shell_wait_not_supported"
+    assert queue.reads == [] and queue.created == []

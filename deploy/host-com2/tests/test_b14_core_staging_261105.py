@@ -81,6 +81,10 @@ class B14CoreStagingParity(unittest.TestCase):
         for name in _MODULES_ADDED_BY_6848:
             self.assertIn(name, expected)
 
+    def test_shared_redactor_is_staged(self) -> None:
+        self.assertIn("sensitive_redaction.py", deploy_sh_module_list())
+        self.assertIn("sensitive_redaction.py", installer_core_modules())
+
     def test_installer_no_longer_stages_a_single_hardcoded_module(self) -> None:
         text = INSTALL_SH.read_text(encoding="utf-8")
         self.assertNotIn(

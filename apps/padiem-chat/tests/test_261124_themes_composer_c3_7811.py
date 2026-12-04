@@ -38,6 +38,9 @@ THEMES = ("light", "dark", "cinematic", "padiem-home", "padiem-glass")
 
 HOME_COMPOSER_BG = "linear-gradient(180deg, rgba(255,255,255,.88), rgba(250,252,255,.78))"
 HOME_COMPOSER_SHADOW = "0 14px 40px rgba(26,34,48,.09), inset 0 1px 0 rgba(255,255,255,.85)"
+#: The rule reads the same values through the role tokens (#7811 C4).
+HOME_COMPOSER_SHADOW_RULE = "0 14px 40px rgba(26,34,48,.09), inset 0 1px 0 var(--themes-home-glint-strong)"
+HOME_COMPOSER_BG_RULE = "var(--themes-home-composer-fill)"
 HOME_FADE = "linear-gradient(to bottom, transparent, rgba(230,233,238,.84) 32%, var(--bg) 78%)"
 LIGHT_FADE = "linear-gradient(to bottom, transparent, var(--bg) 28%, var(--bg))"
 DARK_FADE = "linear-gradient(to bottom, transparent, rgba(19,20,23,.92) 34%, #131417 76%)"
@@ -58,15 +61,15 @@ REMAINING = {
     'html[data-theme="dark"] .composer': {"backdrop-filter": "none"},
     'html[data-theme="cinematic"] .composer': {"backdrop-filter": "blur(16px)"},
     'html[data-theme="padiem-home"] .composer': {
-        "background": HOME_COMPOSER_BG,
-        "border-color": "rgba(26,34,48,.10)",
+        "background": HOME_COMPOSER_BG_RULE,
+        "border-color": "var(--themes-home-ink-rule)",
         "border-top": "1px solid rgba(255,255,255,.9)",
-        "box-shadow": HOME_COMPOSER_SHADOW,
+        "box-shadow": HOME_COMPOSER_SHADOW_RULE,
         "backdrop-filter": "blur(18px)",
     },
     'html[data-theme="padiem-home"] .composer-wrap': {"background": HOME_FADE},
     'html[data-theme="padiem-home"] .app-shell[data-state="chat"] .composer': {
-        "background": HOME_COMPOSER_BG,
+        "background": HOME_COMPOSER_BG_RULE,
     },
     'html[data-theme="padiem-home"] .composer textarea::placeholder': {"color": "#7a869a"},
 }

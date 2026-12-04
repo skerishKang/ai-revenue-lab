@@ -4,10 +4,10 @@ The TSV stores a path fingerprint, original line, reason and expression fingerpr
 This keeps source literals out of the inventory. Position is diagnostic only: moving
 a line is harmless; adding a second copy consumes a second allowance.
 
-#9316: the list only shrinks, with one exception. When the scanner learns a new kind of
-bound, the sites that already exist are taken in once with --adopt --base. What opens
-the exception is the reason, not the PR: a row may be added only when its reason has
-never been in the base list, so no later change can add a row of a kind the list knows.
+#9316: the list only shrinks, with two tightly checked exceptions. A newly
+detected reason may be introduced once using --adopt --base. A moved source site
+may replace (never duplicate) one old allowance with the SAME reason and expression
+fingerprint under a different path. The allowance budget cannot grow.
 """
 from __future__ import annotations
 
@@ -88,10 +88,33 @@ def check_base(base, manifest):
     if known is None:
         return
     previous = git("show", f"{base}:{MANIFEST}").decode()
-    added = Counter(manifest.splitlines()) - Counter(previous.splitlines())
-    if any(row.split("\t")[2] in known for row in added):
-        raise SystemExit("The tier limit allowlist can only shrink. "
-                         "Only a reason the base list has never held may add rows (--adopt).")
+    before = Counter(previous.splitlines())
+    after = Counter(manifest.splitlines())
+    added = after - before
+    removed = before - after
+    # Relocation consumes one old allowance for exactly the same bound and
+    # reason. A path/line may move; a new numeric decision cannot be added.
+    moved_from = defaultdict(Counter)
+    for row, count in removed.items():
+        old_path, _, reason, expr = row.split("\t")
+        moved_from[reason, expr][old_path] += count
+    for row, count in added.items():
+        new_path, _, reason, expr = row.split("\t")
+        if reason not in known:
+            continue  # Existing --adopt rule for a genuinely new scanner reason.
+        available = moved_from[reason, expr]
+        for _ in range(count):
+            old_path = next(
+                (path for path, n in available.items() if path != new_path and n > 0),
+                None,
+            )
+            if old_path is None:
+                raise SystemExit(
+                    "The tier limit allowlist can only shrink or move an "
+                    "identical bound to another file. "
+                    "Only a reason the base list has never held may add rows (--adopt)."
+                )
+            available[old_path] -= 1
 
 
 def main():
