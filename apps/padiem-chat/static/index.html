@@ -85,6 +85,7 @@
   <link rel="stylesheet" href="./padiem-chat-ui-polish.css" />
   <link rel="stylesheet" href="./calendar.css" />
   <link rel="stylesheet" href="./library.css" />
+  <link rel="stylesheet" href="./claw-account-skills.css" />
   <link rel="stylesheet" href="./claw-task-hub.css" />
   <link rel="stylesheet" href="./padiem-shared-ui.css" />
   <link rel="stylesheet" href="./claw-connection-guide.css" />
@@ -943,6 +944,7 @@
         <div class="library-tabs" role="tablist">
           <button class="library-tab" id="libraryFilesTab" type="button" role="tab" aria-selected="true" aria-controls="libraryFilesPanel"></button>
           <button class="library-tab" id="libraryImagesTab" type="button" role="tab" aria-selected="false" aria-controls="libraryImagesPanel"></button>
+          <button class="library-tab" id="librarySkillsTab" type="button" role="tab" aria-selected="false" aria-controls="librarySkillsPanel">내 스킬</button>
         </div>
         <p class="library-note" id="libraryNote" role="status" aria-live="polite" hidden></p>
         <div class="library-panel" id="libraryFilesPanel" role="tabpanel" tabindex="-1" aria-labelledby="libraryFilesTab">
@@ -950,6 +952,13 @@
         </div>
         <div class="library-panel" id="libraryImagesPanel" role="tabpanel" tabindex="-1" aria-labelledby="libraryImagesTab" hidden>
           <div class="library-list" id="libraryImageList" role="list"></div>
+        </div>
+        <div class="library-panel" id="librarySkillsPanel" role="tabpanel" tabindex="-1" aria-labelledby="librarySkillsTab" hidden>
+          <section class="account-skill-library" aria-labelledby="accountSkillLibraryHeading">
+            <h3 id="accountSkillLibraryHeading" data-skill-locale="skill-library-heading">내 스킬</h3>
+            <p id="accountSkillLibraryStatus" class="account-skill-status" role="status" aria-live="polite"></p>
+            <div id="accountSkillList" class="account-skill-library-list" role="list"></div>
+          </section>
         </div>
       </section>
       <section class="conversation" aria-live="polite">
@@ -1403,6 +1412,7 @@
   <script src="./locale-common.js"></script>
   <script src="./locale-chat.js"></script>
   <script src="./locale-claw.js"></script>
+  <script src="./locale-account-skills.js"></script>
   <script src="./locale-pc-connect.js"></script>
   <script src="./locale-settings.js"></script>
   <script src="./locale-utility.js"></script>
@@ -1524,6 +1534,7 @@
   <!-- #4489: loads after app.js because it opens a file through the canonical
        project seam app.js publishes. -->
   <script src="./library.js" defer></script>
+  <script src="./claw-account-skills.js" defer></script>
   <script src="./library-file-viewer.js" defer></script>
   <script src="./a11y.js"></script>
   <script src="./search-sources.js"></script>
