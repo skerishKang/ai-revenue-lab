@@ -148,7 +148,7 @@ RESULT_WAIT_CEILING_SECONDS = 600
 #: A verdict reads one of these and nothing else: a safe-shaped string is not a safe
 #: value, and a long hex handle is exactly what was once misread out of log text.
 REPORTABLE_RUN_STATUSES = UNANSWERED_STATUSES | TERMINAL_FAILURE_STATUSES | frozenset({
-    "completed", "paused",
+    "completed", "paused", "result_unconfirmed",
 })
 #: The status word the server itself reported last, when it reported one of these.
 _UNKNOWN_STATUS = "unknown"
@@ -354,6 +354,10 @@ def pending_result_verdict(payload: Any) -> tuple[str, str, int, str]:
         if source != "pc_command_result" or not isinstance(answer, str) or not answer.strip():
             return "FAIL", "pc_no_dispatch_result", 0, source
         return "PASS", "none", count_entries(answer), source
+    if status == "result_unconfirmed":
+        # The browser stops presenting a queued job, but this monitor still
+        # waits inside its original bound so a valid late receipt can PASS.
+        return "WAIT", "pc_result_unconfirmed", 0, "none"
     if status == "failed" and result.get("reason") == "pc_result_window_expired":
         return "FAIL", "pc_result_window_expired", 0, "none"
     if isinstance(status, str) and status in TERMINAL_FAILURE_STATUSES:
@@ -861,6 +865,12 @@ def self_test() -> int:
                 "status": "failed", "reason": "pc_result_window_expired",
             },
         })[:2] == ("FAIL", "pc_result_window_expired"),
+        "expired_or_unredeliverable_pc_work_is_not_a_success": pending_result_verdict({
+            "ok": True, "result": {
+                "run_id": run_id, "conversation_id": cid,
+                "status": "result_unconfirmed", "reason": "pc_dispatch_expired",
+            },
+        })[:2] == ("WAIT", "pc_result_unconfirmed"),
         "late_verified_completion_warns_but_passes": (
             delayed_verified_completion({"verdict": "PASS"}, {"pc_pending": True})
             and not delayed_verified_completion({"verdict": "FAIL"}, {"pc_pending": True})
