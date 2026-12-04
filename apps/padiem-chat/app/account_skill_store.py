@@ -219,6 +219,7 @@ class AccountSkillStore:
     async def delete(self, uid, sid):
         # Explicit child deletion is required even on hosts without FK enforcement.
         result = await self.db.batch([
+            self._statement("DELETE FROM claw_account_skill_usage WHERE user_id=? AND skill_id=?", uid, sid),
             self._statement("DELETE FROM claw_account_skill_proposals WHERE user_id=? AND skill_id=?", uid, sid),
             self._statement("DELETE FROM claw_account_skill_versions WHERE user_id=? AND skill_id=?", uid, sid),
             self._statement("DELETE FROM claw_account_skills WHERE user_id=? AND id=?", uid, sid),
