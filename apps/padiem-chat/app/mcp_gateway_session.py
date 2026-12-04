@@ -299,6 +299,9 @@ def _failure(code, *, status="failed"):
         # #7975: keep the code; add the same plain-language remedy the PC card
         # shows. This is guidance text only, never a new permission or retry.
         answer += " " + PC_USER_SESSION_HELP
+    elif code == "cwd_not_found":
+        # #107-6: the working folder is missing on the PC; no path is shown.
+        answer += " 작업 위치가 이 PC 에 없습니다."
     return {"status": status, "code": code, "answer": answer}
 
 
@@ -349,7 +352,7 @@ def project_session_reply(body, *, op, session_id):
                 return _failure("pc_session_unsupported")
             if code in {"user_session_unavailable", "user_helper_timeout", "user_helper_refused",
                         "pc_session_input_uncertain", "pc_session_unsupported", "pc_session_bad_request",
-                        "pc_session_user_mode_only"}:
+                        "pc_session_user_mode_only", "cwd_not_found"}:
                 return _failure(code)
             raise ValueError
         if type(header.get("v")) is not int or header["v"] != 1 or header.get("op") != op or type(header.get("ok")) is not bool:
