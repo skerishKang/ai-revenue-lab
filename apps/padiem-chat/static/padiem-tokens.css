@@ -2100,4 +2100,7 @@ html[data-theme="padiem-glass"] {
   /* #7811 C2 foundation: glass의 바탕·푸터 선. */
   --app-root-bg: #aeb6bf;
   --sidebar-footer-border: rgba(255, 255, 255, .15);
+  /* #7811 C3: glass 브랜드/그리드 반복 값을 역할 토큰으로. 값은 기존 리터럴 그대로. */
+  --glass-brand-avatar: 32px;
+  --glass-gutter-content-width: calc(100% + var(--padiem-chat-inner-gutter));
 }
