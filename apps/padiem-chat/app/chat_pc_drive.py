@@ -1635,13 +1635,26 @@ async def _execute_chat_pc_files_lane(
             "chat_pc_engine_unavailable", exc.user_message, exc.status_code, cause=exc.code,
         ) from exc
     if not completed:
-        # #7841: the turn window ended before any orchestration result. Answer
-        # with the fixed notice instead of letting a model summarize the wait;
-        # the PC dispatch keeps running and its late result is still refused by
-        # the unchanged summary_guard.
+        # A Chat response window is not a PC execution verdict. An owner-scoped
+        # dispatch (or an unreadable correlation) may still deliver its verified
+        # result after this response returns. Do not write a terminal notice or
+        # summary: either would trip the existing exact-result summary guard.
+        from .pc_dispatch_wait_window import (
+            PC_RESULT_WAITING_TEXT,
+            PC_RESULT_WINDOW_EXPIRED,
+            dispatched_or_uncertain,
+            note_result_still_pending,
+        )
+
+        if await dispatched_or_uncertain(store, user_id=uid, run_id=lane_run_id):
+            note_result_still_pending()
+            return PC_RESULT_WAITING_TEXT, staged_conversation_id
+        # No dispatch exists in either owner-scoped queue lookup. This is a
+        # no-dispatch window expiry, not a helper/PC execution error.
         await _append_lane_notice(
             request, store, uid=uid, run_id=lane_run_id,
             content=PC_DISPATCH_NO_RESULT_TEXT, status="failed",
+            summary=PC_RESULT_WINDOW_EXPIRED,
         )
         return PC_DISPATCH_NO_RESULT_TEXT, staged_conversation_id
     orchestration_payload = getattr(outcome, "orchestration", None)
@@ -1768,7 +1781,7 @@ async def _append_lane_answer(
 
 async def _append_lane_notice(
     request: Request, store: HistoryStore, *, uid: str, run_id: str,
-    content: str, status: str,
+    content: str, status: str, summary: str | None = None,
 ) -> bool:
     """Best-effort terminal notice for a staged lane run with no answer."""
     _ = request
@@ -1783,7 +1796,10 @@ async def _append_lane_notice(
     if len(message_id) > 128:
         return False
     try:
-        notice_summary = stored if isinstance(stored, str) and stored else "failed"
+        notice_summary = (
+            stored if isinstance(stored, str) and stored
+            else summary if summary is not None else "failed"
+        )
         if is_multi_command_action(run_row.get("action")):
             # #5015: the notice is the run's own terminal, so it is sealed as
             # such. A run that already carries a failed command stays failed.

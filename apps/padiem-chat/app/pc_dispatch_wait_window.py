@@ -26,6 +26,14 @@ PC_DISPATCH_NO_RESULT_TEXT = (
 #: first. Same shape as the #7857 append reasons: a lower-case word only.
 PC_DISPATCH_NO_RESULT_CODE = "pc_dispatch_no_result_in_window"
 PC_DISPATCH_WAIT_NONE = "none"
+# A terminal no-dispatch outcome, distinct from a PC that started but is late.
+PC_RESULT_WINDOW_EXPIRED = "pc_result_window_expired"
+PC_RESULT_WAITING_TEXT = (
+    "?? PC ??? ???? ????. ?? ???? ??? ?? ??? ? ????."
+)
+_RESULT_STILL_PENDING = contextvars.ContextVar(
+    "pc_result_still_pending_after_chat_window", default=False,
+)
 _PC_DISPATCH_WAIT_CODES = frozenset({
     PC_DISPATCH_WAIT_NONE,
     PC_DISPATCH_NO_RESULT_CODE,
@@ -41,6 +49,48 @@ def reset_wait_reason() -> None:
     """Clear the reason so a reused context cannot inherit the previous turn."""
 
     _WAIT_REASON.set(PC_DISPATCH_WAIT_NONE)
+    _RESULT_STILL_PENDING.set(False)
+
+
+def note_result_still_pending() -> None:
+    """Mark only a verified dispatch surviving the Chat response window."""
+
+    _RESULT_STILL_PENDING.set(True)
+
+
+def result_still_pending() -> bool:
+    """Presentation flag for a late PC result, not a new execution deadline."""
+
+    return _RESULT_STILL_PENDING.get()
+
+
+async def dispatched_or_uncertain(store: object, *, user_id: str, run_id: str) -> bool:
+    """Fail closed against premature terminal failure.
+
+    Both owner-scoped queue lookups must be available and empty to establish no
+    dispatch. On a storage error or partial API, the run remains pending: it may
+    already have a verified receipt even when Chat has lost the response.
+    """
+
+    row = await store.get_claw_run(user_id, run_id)
+    if isinstance(row, dict) and row.get("status") == "completed":
+        return True
+    open_state = getattr(store, "get_oracle_mesh_run_open_state", None)
+    receipt = getattr(store, "get_oracle_mesh_run_correlation", None)
+    if not callable(open_state) or not callable(receipt):
+        return True
+    try:
+        state = await open_state(user_id=user_id, run_id=run_id)
+        done = await receipt(user_id=user_id, run_id=run_id)
+    except Exception:
+        return True
+    if not isinstance(state, dict):
+        return True
+    return bool(
+        state.get("pending_dispatch_id")
+        or state.get("failed_dispatch_id")
+        or done
+    )
 
 
 def note_wait_reason(code: str) -> None:
@@ -81,6 +131,11 @@ __all__ = [
     "PC_DISPATCH_NO_RESULT_CODE",
     "PC_DISPATCH_NO_RESULT_TEXT",
     "PC_DISPATCH_WAIT_NONE",
+    "PC_RESULT_WINDOW_EXPIRED",
+    "PC_RESULT_WAITING_TEXT",
+    "dispatched_or_uncertain",
+    "note_result_still_pending",
+    "result_still_pending",
     "await_pc_dispatch",
     "last_wait_reason",
     "note_wait_reason",

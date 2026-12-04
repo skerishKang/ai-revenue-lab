@@ -59,6 +59,7 @@ from .orchestration_timing import OrchestrationTiming
 from .pc_dispatch_wait_window import (
     PC_DISPATCH_WAIT_NONE,
     last_wait_reason,
+    result_still_pending,
     reset_wait_reason,
 )
 from .orchestration_stream import (
@@ -1533,6 +1534,7 @@ async def _model_first_ndjson(
                 {
                     "type": "done",
                     "done": True,
+                    **({"pc_pending": True} if result_still_pending() else {}),
                     **_model_first_done_fields(
                         saved_id, grounding_notice, grounded_evidence
                     ),
