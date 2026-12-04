@@ -36,7 +36,7 @@ from .pc_jobs_cursor import (
 )
 from .pc_dispatch_wait import SKIPPED_TURN_ENDED, SKIPPED_TURN_ENDED_ANSWER, turn_ended
 from .pc_queue_line import attach_line_fields, pc_line_fields, wait_answer
-from .pc_running_page import is_detached_shell_operation, read_running_job_page
+from .pc_running_page import is_detached_shell_operation, read_running_job_page, read_reported_shell_page
 from .stop_notice import server_stopping
 
 PC_SHELL_TOOL_NAME = "pc_shell"
@@ -162,6 +162,9 @@ PC_SHELL_READ_PROPERTIES = {
                "description": "출력 핸들의 시작 위치(바이트)입니다."},
     "length": {"type": "integer", "minimum": 1,
                "description": "읽을 바이트 수입니다. 응답이 나뉘면 next_offset부터 이어 읽습니다."},
+    "wait_seconds": {"type": "integer", "minimum": 0,  # tier-limit-keep: 3 existing shell-read reply window
+                     "maximum": int(PC_SHELL_READ_LONG_POLL_SECONDS),
+                     "description": "일반 명령의 서버 보관 출력만 기다리는 초. 0은 즉시 조회입니다."},
     "device": dict(PC_SHELL_DEVICE_PROPERTY),
 }
 PC_JOBS_RECENT_PROPERTIES = {
@@ -279,6 +282,11 @@ def validate_pc_shell_start_arguments(arguments, *, user_mode_enabled: bool | No
 def validate_pc_shell_read_arguments(arguments, *, session_enabled: bool | None = None,
                                      max_read_bytes: int | None = MEMBER_LIMITS.shell_read_max_bytes,
                                      max_wait: int | None = MEMBER_LIMITS.shell_input_wait_ms) -> bool:
+    if isinstance(arguments, Mapping) and "wait_seconds" in arguments:
+        wait = arguments["wait_seconds"]
+        if (type(wait) is not int or not 0 <= wait <= PC_SHELL_READ_LONG_POLL_SECONDS
+                or set(arguments) & {"wait_ms", "status_only"}):
+            return False
     if isinstance(arguments, Mapping) and set(arguments) & {"wait_ms", "status_only"}:
         from .mcp_gateway_session import _range_valid
         if (session_enabled is False or not _range_valid(arguments, max_length=max_read_bytes, max_wait=max_wait)
@@ -398,7 +406,7 @@ def normalize_pc_shell_read_arguments(
     return {"job_id": arguments["job_id"],
             "offset": arguments.get("offset", 0),
             "length": arguments.get("length", PC_SHELL_READ_DEFAULT_BYTES),
-            **{k: arguments[k] for k in ("wait_ms", "status_only") if k in arguments}}
+            **{k: arguments[k] for k in ("wait_ms", "status_only", "wait_seconds") if k in arguments}}
 
 
 def validate_pc_jobs_recent_arguments(arguments) -> bool:
@@ -993,7 +1001,7 @@ def _running_page_result(result, state, page):
 
 
 async def _job_snapshot(request, *, identity, subject_id, job_id, offset, length,
-                        require_receipt=True, paged=False):
+                        require_receipt=True, paged=False, stored_only=False):
     private = await _authorize_job(request, identity=identity, job_id=job_id,
                                    require_receipt=require_receipt, allow_read=require_receipt)
     if private is None:
@@ -1001,6 +1009,13 @@ async def _job_snapshot(request, *, identity, subject_id, job_id, offset, length
     dispatch = await _dispatch_row(request, uid=identity["user_id"], dispatch_id=job_id)
     if not isinstance(dispatch, dict) or dispatch.get("run_id") != private.get("run_id"):
         return {"status": "unavailable", "answer": "PC 작업 상태를 확인하지 못했습니다."}
+    if stored_only and not (
+            private.get("kind") == "command"
+            and isinstance(private.get("job_operation"), dict)
+            and private["job_operation"].get("op") == "shell"
+            and private.get("_mcp_start_tool") in (None, PC_SHELL_TOOL_NAME, PC_SHELL_START_TOOL_NAME)):
+        return {"status": "denied", "code": "pc_shell_wait_not_supported",
+                "answer": "wait_seconds는 일반 명령에만 사용할 수 있습니다."}
     from .mcp_browser_job import read_browser_job
     browser = await read_browser_job(request, identity=identity, private=private, dispatch=dispatch)
     if browser is not None:
@@ -1015,6 +1030,13 @@ async def _job_snapshot(request, *, identity, subject_id, job_id, offset, length
     if state == "skipped":
         return {**result, "code": SKIPPED_TURN_ENDED, "answer": SKIPPED_TURN_ENDED_ANSWER}
     if state in {"queued", "running"}:
+        if stored_only and is_detached_shell_operation(private.get("job_operation")):
+            page = await read_reported_shell_page(
+                getattr(request.app.state, "history_store", None), user_id=identity["user_id"],
+                job_id=job_id, offset=offset, length=min(length, PAGE_MAX_BYTES))
+            if page is not None:
+                return {**result, **page, "answer": PAGE_READ_ANSWER if page["bytes_returned"]
+                        else PAGE_RUNNING_ANSWER}
         if paged and is_detached_shell_operation(private.get("job_operation")):
             page = await read_running_job_page(
                 getattr(request.app.state, "history_store", None), user_id=identity["user_id"],
@@ -1292,26 +1314,30 @@ async def execute_pc_shell(request, *, uid, subject_id, workspace_id, device_id,
     return {**started, "output": "", "next_offset": 0}
 
 
-def _pc_shell_read_needs_wait(result, *, offset):
+def _pc_shell_read_needs_wait(result, *, offset, stored_only=False):
     """Only a pending job without new output should wait for an update."""
     return (result.get("status") in {"queued", "running"}
             and result.get("code") != PC_OUTPUT_STAGING
             and not result.get("output")
             and not result.get("bytes_returned")
-            and (result.get("committed_bytes") or 0) <= offset)
+            and (stored_only or (result.get("committed_bytes") or 0) <= offset))
 
 
 async def execute_pc_shell_read(request, *, identity, subject_id, arguments):
     offset = arguments.get("offset", 0)
+    stored_only = "wait_seconds" in arguments
     params = dict(identity=identity, subject_id=subject_id,
                   job_id=arguments["job_id"], offset=offset,
-                  length=arguments.get("length", PC_SHELL_READ_DEFAULT_BYTES), paged=True)
+                  length=arguments.get("length", PC_SHELL_READ_DEFAULT_BYTES), paged=not stored_only)
+    if stored_only:
+        params["stored_only"] = True
     # Budget begins before the first status read, not after a slow DB lookup.
-    deadline = _NOW() + PC_SHELL_READ_LONG_POLL_SECONDS
+    deadline = _NOW() + min(arguments.get("wait_seconds", PC_SHELL_READ_LONG_POLL_SECONDS),
+                            PC_SHELL_READ_LONG_POLL_SECONDS)
     latest = await _job_snapshot(request, **params)
     if latest.pop("_paged", False):
         return latest
-    if not _pc_shell_read_needs_wait(latest, offset=offset):
+    if not _pc_shell_read_needs_wait(latest, offset=offset, stored_only=stored_only):
         return latest
     http_deadline = getattr(getattr(request, "state", None), "mcp_response_deadline", None)
     if isinstance(http_deadline, (int, float)) and not isinstance(http_deadline, bool):
@@ -1327,7 +1353,7 @@ async def execute_pc_shell_read(request, *, identity, subject_id, arguments):
                 latest = await _job_snapshot(request, **params)
         except TimeoutError:
             break
-        if not _pc_shell_read_needs_wait(latest, offset=offset):
+        if not _pc_shell_read_needs_wait(latest, offset=offset, stored_only=stored_only):
             return latest
     return latest
 
