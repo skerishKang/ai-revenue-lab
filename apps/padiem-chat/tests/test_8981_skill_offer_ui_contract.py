@@ -40,7 +40,7 @@ def test_only_completed_verified_pc_work_can_propose():
     assert 'deps.applyStreamDone(article' in STREAM
     assert STREAM.index("deps.applyStreamDone(article") < STREAM.index("offerCompleted?.(article, pcProgressRunId)")
     assert 'observePcProgress?.(pcProgressRunId, value)' in STREAM
-    assert 'value.pc_run_id !== runId' in SKILLS
+    assert 'frame.pc_run_id !== runId' in SKILLS
     assert 'result.answer_source !== "pc_command_result"' in PC_RUN
     assert 'if (product === "claw")' in PC_RUN
 
