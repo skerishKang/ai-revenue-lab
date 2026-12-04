@@ -577,10 +577,13 @@
       // An explicit retry reuses the failed request's handle; the server
       // refuses to rewrite an existing run, so a retry cannot silently start a
       // second PC execution. A new submit gets a new snapshot/handle.
-      if (clawGeneralRequest && !customSelection && !attachment) {
-        const choice = await window.PadiemSkillReference?.prepareTurn?.(
-          article, outboundMessages, contextSnapshot, controller.signal,
-        ) || { mode: "off" };
+      if (clawGeneralRequest && !customSelection) {
+        const hasAttachment = Array.isArray(attachment) ? attachment.length > 0 : Boolean(attachment);
+        const choice = !hasAttachment
+          ? await window.PadiemSkillReference?.prepareTurn?.(
+              article, outboundMessages, contextSnapshot, controller.signal,
+            ) || { mode: "off" }
+          : { mode: "off" };
         if (controller.signal.aborted) return false;
         contextSnapshot.accountSkillChoice = choice;
         payload.account_skill = choice.mode === "select"
