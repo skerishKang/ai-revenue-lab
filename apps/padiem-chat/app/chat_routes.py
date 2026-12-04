@@ -1154,6 +1154,14 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
     calendar_response, util_scope, google_connector_turn = await _api_chat_stream_calendar(request, timing, uid, messages, conversation_id, store, latest_user_text, raw, browser_project_id)
     if calendar_response is not None: return calendar_response
     grounding_notice, auto_plan, reference_context, client = await _api_chat_stream_grounding(request, timing, messages, skill, reference_context, drive_context, identity_question, pc_work_result, util_scope, raw)
+    # Add account-approved procedure only as quoted reference data after
+    # grounding, never as an instruction with tool authority.
+    from .account_skill_search import lookup_for_request, with_skill_header
+    skill_error, skill_use = await lookup_for_request(request, raw, latest_user_text)
+    if skill_error is not None:
+        return skill_error
+    if skill_use is not None:
+        reference_context = join_system_context(reference_context, skill_use["context"])
     async with chat_request_tier_context(request, raw.get("tier", "free")) as tier_binding:
         tier_id, route_model = tier_binding
         tier_id, route_model, policy, client, stream, latest_user = await _api_chat_stream_dispatch_prepare(request, timing, client, messages, uid, browser_project_id, google_connector_turn, skill, reference_context, tier_binding)
@@ -1434,7 +1442,7 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                     await _close_stream(stream)
                     timing.emit()
 
-        return _api_chat_stream_response(body_iterator())
+        return with_skill_header(_api_chat_stream_response(body_iterator()), skill_use)
 
 
 # #2505: the frame decoder moved to ``app/binary_attachment_frame.py`` so the
