@@ -313,11 +313,11 @@
             steps.appendChild(li);
           });
           detailHost.appendChild(steps);
-          window.PadiemSkillVersions?.render?.(detailHost, row, data.skill);
           detailHost.appendChild(button("skill-library-close", false, () => {
             detailHost.hidden = true;
           }, "account-skill-library-action"));
           detailHost.hidden = false;
+          window.PadiemSkillVersions?.render?.(detailHost, row, data.skill);
         } catch (_) {
           libraryMessage("skill-library-error");
         }
