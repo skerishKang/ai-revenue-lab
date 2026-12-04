@@ -129,3 +129,30 @@ def test_existing_draft_never_becomes_searchable_before_approval(world):
     assert world.request("GET", "?query=Check%20files").json()["matches"] == []
     assert approve(world, draft)["version"] == 1
     assert world.request("GET", "?query=Check%20files").json()["mode"] == "auto"
+
+
+def test_global_reference_setting_is_account_owned_and_persistent(world):
+    skill = approve(world, propose(world, name="Check files"))
+    assert world.request("GET", "?view=preferences").json()["auto_reference_enabled"] is True
+    assert world.request("GET", "?view=preferences", uid=OTHER).json()["auto_reference_enabled"] is True
+
+    off = world.request("PATCH", "", {"auto_reference_enabled": False})
+    assert off.status_code == 200, off.text
+    assert off.json()["auto_reference_enabled"] is False
+    assert world.request("GET", "?view=preferences").json()["auto_reference_enabled"] is False
+    assert world.request("GET", "?query=Check%20files").json()["matches"] == []
+    assert world.request("GET", "?view=preferences", uid=OTHER).json()["auto_reference_enabled"] is True
+    assert world.request("PATCH", "", {"auto_reference_enabled": "false"}).status_code == 400
+    assert world.request("PATCH", "", {"auto_reference_enabled": True}, uid=None).status_code == 401
+    assert world.request("GET", "?view=preferences").json()["auto_reference_enabled"] is False
+
+    on = world.request("PATCH", "", {"auto_reference_enabled": True})
+    assert on.status_code == 200, on.text
+    found = world.request("GET", "?query=Check%20files").json()
+    assert found["selected"]["skill_id"] == skill["skill_id"]
+
+
+def test_another_account_cannot_change_the_original_account_setting(world):
+    assert world.request("PATCH", "", {"auto_reference_enabled": False}, uid=OTHER).status_code == 200
+    assert world.request("GET", "?view=preferences", uid=OTHER).json()["auto_reference_enabled"] is False
+    assert world.request("GET", "?view=preferences", uid=OWNER).json()["auto_reference_enabled"] is True
