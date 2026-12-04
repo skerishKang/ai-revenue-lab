@@ -34,6 +34,7 @@ $script:Repair = $null
 $script:LogFailed = $false
 $script:Step = 'run'
 $script:TargetSha = $null
+$script:ResultWord = $null
 $script:HelperStarted = $false
 $script:Offered = $null
 $script:RootSddl = 'O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)'  # tier-limit-keep: 4 읽기·실행·동기화 비트(Users 읽기 전용)
@@ -285,6 +286,9 @@ function Set-RunFailure($step,$code) {
     # #8961: a failed run left only exit code 1 and a log line, so the server's rollout count stayed at zero. Record the
     # stage and one fixed error word in the install record, together with the release the run was installing, and give
     # it the result word the server maps to a failed rollout outcome.
+    # A path that settled on a more specific result word of its own (drift_repair_limited and the like) keeps that
+    # word: the server already knows that outcome, and overwriting it with run_failed would lose the narrower cause.
+    if ($script:ResultWord) { return }
     if (-not (Test-Path -LiteralPath $script:Status)) { return }
     $stage = if ([string]$step -cmatch '^[a-z_]{1,24}$') { [string]$step } else { 'run' }
     $word = if ([string]$code -cmatch '^[a-z_]{1,60}$') { [string]$code } else { 'unexpected' }
@@ -337,6 +341,7 @@ function Invoke-UpdateRun {
     # still recorded as one fixed word in the install record, because the log cannot say it.
     try { Assert-Locked $script:Root -Private } catch { Set-RunNote (Get-UpdateFailureCode $_); throw }
     try {
+        $script:ResultWord = $null
         Write-UpdateLog 'run' 'started' 'none'
         if ($Force) { Write-UpdateLog 'force' 'forced_run' 'none' $null @{forced='true';principal=$kind} }
         try { Update-SelfScript } catch { Write-UpdateLog 'self' (Get-UpdateFailureCode $_) ([string]$_.Exception.GetType().Name) }
@@ -365,6 +370,7 @@ function Read-UpdateStatus([switch]$Recover) {
 }
 function Set-Result($status,$result) {
     Write-UpdateLog 'result' $result 'none'
+    $script:ResultWord = $result
     $status | Add-Member -NotePropertyName update_result -NotePropertyValue $result -Force
     $status.PSObject.Properties.Remove('update_run_note')
     # #8961: the stage of an earlier failed run is not kept once a run reaches a result of its own.
@@ -1066,7 +1072,7 @@ def helper_update_script() -> str:
 # its SHA-256 is exactly UPDATER_SHA256 below. A different file, an unreachable host or a bad answer changes
 # nothing on the PC. Release order is fixed: upload the file, verify the served bytes, then deploy the server
 # that carries the new UPDATER_SHA256 (python pc_helper_update.py --emit <path> prints the bytes to upload).
-UPDATER_SHA256 = "a2df6d010fa620afdb3737bdd95f5b851d46a32b30f962aeeb7f45c76d816a20"
+UPDATER_SHA256 = "a5933d6468df2528c446f3a625c65533984d0dca8a0efa6d24a6758c19ee8d1a"
 UPDATER_DOWNLOAD_BASE = "https://downloads.padiem.net/pc-helper-updater/"
 _BOOTSTRAP_LIMIT_BYTES = 262144  # tier-limit-keep: 4 start part download size protection
 _BOOTSTRAP_TIMEOUT_MS = 30000  # tier-limit-keep: 4 start part download time protection
