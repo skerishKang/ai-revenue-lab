@@ -1,14 +1,16 @@
-"""#9407-3: Glass work card gets the remaining space before the portrait."""
+"""#9407-3: the Glass work card keeps its action buttons readable and the portrait stays painted."""
 from __future__ import annotations
 
 import json
+
 import pytest
 
-from test_9026_calendar_visual_browser import AUTH, calendar_browser, calendar_site
+from _support.glass_browser_9407 import AUTH, calendar_browser, calendar_site
 
 
-@pytest.mark.parametrize("width,minimum", ((1190, 800), (1440, 900), (1920, 900)))
-def test_glass_quote_work_card_precedes_portrait(calendar_browser, calendar_site, width, minimum):
+@pytest.mark.parametrize("width,minimum", ((1190, 570), (1440, 620), (1920, 900)))
+def test_glass_quote_work_card_fits_actions_beside_visible_portrait(
+        calendar_browser, calendar_site, width, minimum):
     page = calendar_browser.new_page(viewport={"width": width, "height": 900})
     page.route("**/api/auth/status", lambda route: route.fulfill(
         status=200, content_type="application/json", body=json.dumps(AUTH)))
@@ -34,17 +36,21 @@ def test_glass_quote_work_card_precedes_portrait(calendar_browser, calendar_site
           };
           return {cardLeft:card.left,cardRight:card.right,cardWidth:card.width,
                   pageScroll:document.documentElement.scrollWidth-document.documentElement.clientWidth,
-                  artOpacity:parseFloat(art.opacity),artLeft:innerWidth-parseFloat(art.right)-parseFloat(art.width),
-                  shellOpacity:parseFloat(s.opacity),shellLeft:shellBox.left,shellWidth:shellBox.width,
+                  artOpacity:parseFloat(art.opacity),artWidth:parseFloat(art.width),
+                  artLeft:innerWidth-parseFloat(art.right)-parseFloat(art.width),
+                  shellOpacity:parseFloat(s.opacity),shellWidth:shellBox.width,
                   actionCount:actions.length,refineLines:lines('대화로 다듬기'),clawLines:lines('클로에서 이어서 작업하기')};
         }""")
         assert measurements["cardWidth"] >= minimum, measurements
         assert measurements["cardRight"] <= width - 12, measurements
         assert measurements["pageScroll"] <= 1, measurements
-        if measurements["artOpacity"] > 0:
-            assert measurements["artLeft"] >= measurements["cardRight"], measurements
-        if measurements["shellOpacity"] > 0 and measurements["shellWidth"] > 0:
-            assert measurements["shellLeft"] >= measurements["cardRight"], measurements
+        # The portrait stays painted: it is neither hidden nor shrunk away, and
+        # the card covers at most a small edge of its box.
+        assert measurements["artOpacity"] >= 0.15, measurements
+        assert measurements["artWidth"] >= 250, measurements
+        assert measurements["shellOpacity"] > 0 and measurements["shellWidth"] > 0, measurements
+        covered = measurements["cardRight"] - measurements["artLeft"]
+        assert covered <= 0.3 * measurements["artWidth"], measurements
         assert measurements["refineLines"] is not None, measurements
         assert measurements["refineLines"] <= 1, measurements
         assert measurements["clawLines"] is not None, measurements

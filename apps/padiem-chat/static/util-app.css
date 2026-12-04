@@ -20,6 +20,14 @@
     height: auto;
     min-height: 0;
     max-height: var(--padiem-six-panel-height);
+    /* #9407-3: below 1440px the work card (quote actions) wraps its buttons in
+       the narrow lane that reserves the portrait. Give the card up to 70px more,
+       fading to 0 at 1440px, so it grows only into the portrait box's own
+       56px tuck plus a small margin; the portrait declarations are untouched
+       and the art stays painted. */
+    min-width: min(
+      calc(var(--padiem-six-panel-width) + clamp(0px, calc((1440px - 100vw) * .28), 70px)),
+      calc(100vw - var(--workspace-rail, 252px) - var(--padiem-six-panel-left, 24px) - 24px));
   }
 }
 
