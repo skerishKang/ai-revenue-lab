@@ -7,6 +7,7 @@
   const SKILL = /^skl_[0-9a-f]{32}$/;
   const observed = new Map();
   const offered = new Set();
+  const revisionsOffered = new Set();
   const list = document.getElementById("accountSkillList");
   const libraryPanel = document.getElementById("librarySkillsPanel");
   const libraryStatus = document.getElementById("accountSkillLibraryStatus");
@@ -51,6 +52,7 @@
     ownerIdentity = key;
     observed.clear();
     offered.clear();
+    revisionsOffered.clear();
     rows = [];
     nextCursor = null;
     listGeneration += 1;
@@ -86,14 +88,14 @@
     observed.set(runId, refs);
   }
 
-  function reviewCard(article, initial, runId, ownerAtStart) {
+  function reviewCard(article, initial, runId, ownerAtStart, options = {}) {
     if (!article?.isConnected || currentOwner() !== ownerAtStart) return;
-    const body = article.querySelector(".assistant-body");
+    const body = options.host || article.querySelector(".assistant-body");
     if (!body || body.querySelector(".account-skill-offer")) return;
     const card = element("section", "account-skill-offer");
     card.dataset.skillRun = runId;
-    const heading = element("h3", "", "skill-offer-title");
-    const help = element("p", "", "skill-offer-note");
+    const heading = element("h3", "", options.titleKey || "skill-offer-title");
+    const help = element("p", "", options.helpKey || "skill-offer-note");
     const actions = element("div", "account-skill-actions");
     const editor = element("div", "account-skill-review");
     editor.hidden = true;
@@ -233,6 +235,40 @@
     }
   }
 
+  async function offerRevision(article, runId, skillId) {
+    resetOwner();
+    const owner = ownerIdentity;
+    if (!owner || !RUN.test(runId || "") || !SKILL.test(skillId || "")
+        || !article?.isConnected || revisionsOffered.has(runId)) return false;
+    const refs = [...(observed.get(runId) || [])];
+    if (!refs.length) return false;
+    revisionsOffered.add(runId);
+    try {
+      const result = await api("/proposals", "POST", {
+        skill_id: skillId, run_id: runId, dispatch_ids: refs,
+      });
+      if (!result.proposal || !article.isConnected || currentOwner() !== owner) return false;
+      reviewCard(article, result.proposal, runId, owner, {
+        titleKey: "skill-revision-offer-title",
+        helpKey: "skill-revision-offer-note",
+      });
+      return true;
+    } catch (_) {
+      // Without signed use and terminal evidence there is no suggestion.
+      return false;
+    }
+  }
+
+  function reviewProposal(host, proposal, options = {}) {
+    resetOwner();
+    const owner = ownerIdentity;
+    if (!owner || !host?.isConnected) return;
+    reviewCard(host, proposal, "", owner, {
+      host, titleKey: options.titleKey || "skill-version-review-title",
+      helpKey: options.helpKey || "skill-version-review-note",
+    });
+  }
+
   function libraryVisible() {
     return Boolean(libraryPanel && !libraryPanel.hidden
       && document.querySelector(".app-shell")?.dataset.state === "library");
@@ -281,6 +317,7 @@
             detailHost.hidden = true;
           }, "account-skill-library-action"));
           detailHost.hidden = false;
+          window.PadiemSkillVersions?.render?.(detailHost, row, data.skill);
         } catch (_) {
           libraryMessage("skill-library-error");
         }
@@ -362,6 +399,7 @@
     ownerIdentity = "";
     observed.clear();
     offered.clear();
+    revisionsOffered.clear();
     rows = [];
     nextCursor = null;
     listGeneration++;
@@ -385,6 +423,8 @@
   window.PadiemAccountSkills = Object.freeze({
     observePcProgress,
     offerCompleted,
+    offerRevision,
+    reviewProposal,
     openLibrary: loadLibrary,
     reset,
   });

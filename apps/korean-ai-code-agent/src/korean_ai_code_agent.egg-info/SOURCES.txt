@@ -97,6 +97,7 @@ src/kagent/local_agent_durable_run_store.py
 src/kagent/local_agent_management.py
 src/kagent/local_agent_mesh_connection_route.py
 src/kagent/local_agent_mesh_failover.py
+src/kagent/local_agent_mesh_ordered_handoff.py
 src/kagent/local_agent_meshcentral_command_port.py
 src/kagent/local_agent_meshcentral_desktop_port.py
 src/kagent/local_agent_meshcentral_private_reader.py

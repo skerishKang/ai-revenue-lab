@@ -141,7 +141,7 @@ def register_claw_routes(routes: list) -> None:
         Route("/api/claw/approvals/decision", claw_approval_decision, methods=["POST"]),
         Route("/api/claw/memory/approve", claw_memory_approve, methods=["POST"]),
         Route("/api/claw/memory/reject", claw_memory_reject, methods=["POST"]),
-        Route("/api/claw/memory", claw_memory_list, methods=["GET"]),
+        Route("/api/claw/memory", claw_memory_list, methods=["GET", "PATCH"]),
         Route("/api/claw/memory/{memory_id}", claw_memory_detail, methods=["GET"]),
         Route("/api/claw/memory/{memory_id}", claw_memory_update, methods=["PATCH"]),
         Route("/api/claw/memory/{memory_id}", claw_memory_delete, methods=["DELETE"]),

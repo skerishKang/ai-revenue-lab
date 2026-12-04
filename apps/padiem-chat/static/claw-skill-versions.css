@@ -1,0 +1,52 @@
+/* Version history uses only existing semantic theme roles. */
+.account-skill-versions {
+  box-sizing: border-box;
+  margin-top: 14px;
+  min-width: 0;
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+  color: var(--text);
+}
+.account-skill-versions h4 { margin: 0 0 10px; font-size: 15px; color: var(--text); }
+.account-skill-version-list {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+.account-skill-version-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+}
+.account-skill-version-meta {
+  display: flex;
+  flex: 1 1 175px;
+  flex-wrap: wrap;
+  gap: 3px 10px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+.account-skill-version-title { font-weight: 650; color: var(--text); }
+.account-skill-version-date,
+.account-skill-version-changes { font-size: 13px; color: var(--muted); }
+.account-skill-version-changes { flex: 1 1 100%; }
+.account-skill-versions .account-skill-library-action {
+  min-height: 44px;
+  min-width: 44px;
+  max-width: 100%;
+  white-space: normal;
+}
+@media (max-width: 430px) {
+  .account-skill-version-item { padding: 10px; align-items: stretch; }
+  .account-skill-version-item .account-skill-library-action { flex: 1 1 100%; }
+}
