@@ -29,6 +29,7 @@
       if (deps.projectsReady) deps.loadProjects();
       window.PadiemChatMemoryReview?.sync?.();
     }
+    if (!signal?.aborted) void window.PadiemMemorySuggestion?.afterTurn?.(article, data.conversation_id);
     article.scrollIntoView({ block: "nearest", behavior: "smooth" });
     return true;
   }
@@ -97,6 +98,7 @@
       article.dataset.completedAt = new Date().toISOString();
     }
     PadiemChatLifecycle.set(article, deps.MESSAGE_LIFECYCLE.COMPLETED);
+    void window.PadiemMemorySuggestion?.afterTurn?.(article, data.conversation_id);
     article.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }
   async function requestStreamingAnswer(article, payload, outboundMessages, skill, contextSnapshot, signal, route) {
@@ -417,6 +419,11 @@
           terminalError = true;
           const terminalFailure = deps.chatTransport.errorFor(data, message);
           deps.renderStreamError(article, message, outboundMessages, skill, contextSnapshot, clawGeneralRequest, deps.lifecycleForError(terminalFailure), clawFailure, terminalFailure.code);
+          if (clawGeneralRequest && contextSnapshot.accountSkillChoice?.mode === "select") {
+            void window.PadiemAccountSkills?.offerRevision?.(
+              article, pcProgressRunId, contextSnapshot.accountSkillChoice.skill_id,
+            );
+          }
           return true;
         }
         if (clawGeneralRequest && verifiedClawRecovery && !verifiedClawRecovery.completionAllowed()) {
@@ -444,7 +451,14 @@
         }
         deps.applyStreamDone(article, data, answer, outboundMessages, contextSnapshot);
         if (clawGeneralRequest && !signal?.aborted) {
-          void window.PadiemAccountSkills?.offerCompleted?.(article, pcProgressRunId);
+          const used = contextSnapshot.accountSkillUsed;
+          if (used?.mode === "select") {
+            void window.PadiemAccountSkills?.offerRevision?.(
+              article, pcProgressRunId, used.skill_id,
+            );
+          } else {
+            void window.PadiemAccountSkills?.offerCompleted?.(article, pcProgressRunId);
+          }
         }
         if (!signal?.aborted) window.PadiemChatPcSessionModule?.render?.(data, sessionScope);
         if (historicalStages.length) {
@@ -722,6 +736,11 @@
         clawFailure,
         error && typeof error.code === "string" ? error.code : "",
       );
+      if (clawGeneralRequest && contextSnapshot.accountSkillChoice?.mode === "select") {
+        void window.PadiemAccountSkills?.offerRevision?.(
+          article, contextSnapshot.pcRunId, contextSnapshot.accountSkillChoice.skill_id,
+        );
+      }
       return false;
     } finally {
       if (deps.activeRequestController === controller) {

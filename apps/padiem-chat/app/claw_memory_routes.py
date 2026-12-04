@@ -201,6 +201,10 @@ async def claw_memory_list(request: Request) -> JSONResponse:
     uid = _require_owner(request)
     if uid is None:
         return _error(401, "unauthorized", "인증이 필요합니다.")
+    if request.method == "PATCH" or request.query_params.get("view") in ("suggestion", "preferences"):
+        from .claw_memory_suggestion_routes import memory_suggestion_view
+
+        return await memory_suggestion_view(request, uid)
     store = _approved_store(request)
     list_fn = getattr(store, "list_approved_memories", None) if store is not None else None
     if list_fn is None:

@@ -144,6 +144,7 @@ class MeshFailoverController:
         initial_epoch: int = 1,
         initial_route: Optional[str] = None,
         initial_claim: Any = _UNSPECIFIED,
+        pending_handoff: bool = False,
     ) -> None:
         for name, value in (
             ("heartbeat_stale_seconds", heartbeat_stale_seconds),
@@ -161,6 +162,8 @@ class MeshFailoverController:
             raise ContractError("the initial epoch must be at least 1")
         if initial_target not in ACTIVE_TARGETS:
             raise ContractError("the initial target must be a known target")
+        if type(pending_handoff) is not bool:
+            raise ContractError("pending_handoff must be a boolean")
         self._heartbeat_stale_seconds = heartbeat_stale_seconds
         self._fault_confirmations = fault_confirmations
         self._restore_confirmations = restore_confirmations
@@ -178,6 +181,7 @@ class MeshFailoverController:
         # and never restarts from a lower value: a consumer that still holds
         # an older epoch must stay refused.
         self._epoch = initial_epoch
+        self._handoff_pending = pending_handoff
         self._fault_streak = fault_streak
         self._restore_streak = restore_streak
 
@@ -195,6 +199,11 @@ class MeshFailoverController:
     def epoch(self) -> int:
         """The current fencing token."""
         return self._epoch
+
+    @property
+    def handoff_pending(self) -> bool:
+        """The opt-in handoff cannot claim before route and presence agree."""
+        return self._handoff_pending
 
     @property
     def fault_streak(self) -> int:
@@ -221,6 +230,11 @@ class MeshFailoverController:
         com2_device_connected: bool,
         oracle_device_connected: bool,
         com2_heartbeat_age_seconds: Optional[float] = None,
+        ordered_handoff: bool = False,
+        route_acknowledged: bool = False,
+        oracle_connected_count: int = 0,
+        com2_connected_count: int = 0,
+        minimum_connected_devices: int = 1,
     ) -> MeshFailoverDecision:
         """Evaluate the state machine once and return the decision.
 
@@ -248,6 +262,13 @@ class MeshFailoverController:
         ):
             if not isinstance(value, bool):
                 raise ContractError(f"{name} must be a boolean")
+        if type(ordered_handoff) is not bool or type(route_acknowledged) is not bool:
+            raise ContractError("ordered handoff flags must be booleans")
+        if (type(oracle_connected_count) is not int or oracle_connected_count < 0
+                or type(com2_connected_count) is not int or com2_connected_count < 0):
+            raise ContractError("connected device count must be non-negative")
+        if type(minimum_connected_devices) is not int or minimum_connected_devices < 1:
+            raise ContractError("minimum connected count must be positive")
         stale = self.heartbeat_is_stale(com2_heartbeat_age_seconds)
         # COM2 is only trusted when it says it is restored AND its
         # heartbeat is fresh. A stale heartbeat alone does not fail COM2
@@ -269,7 +290,8 @@ class MeshFailoverController:
                 )
                 if self._fault_streak >= self._fault_confirmations:
                     self._route = ACTIVE_ORACLE
-                    self._epoch += 1
+                    if not ordered_handoff:
+                        self._epoch += 1
         else:
             # The route is on Oracle. COM2 comes back only after it has
             # claimed it is restored for the whole restore window.
@@ -280,18 +302,40 @@ class MeshFailoverController:
                 )
                 if self._restore_streak >= self._restore_confirmations:
                     self._route = ACTIVE_COM2
-                    self._epoch += 1
+                    if not ordered_handoff:
+                        self._epoch += 1
             else:
                 self._restore_streak = 0
                 self._fault_streak = min(
                     self._fault_streak + 1, self._fault_confirmations
                 )
 
+        route_moved = self._route != previous_route
+        if ordered_handoff and route_moved:
+            self._handoff_pending = True
         owner, blocked = claim_owner(
             self._route,
             com2_device_connected=com2_device_connected,
             oracle_device_connected=oracle_device_connected,
         )
+        if ordered_handoff and self._handoff_pending:
+            # A route intent is not a fencing epoch. The route adapter must
+            # first prove the old owner is fenced and report actual application;
+            # only a SUBSEQUENT probe of the destination can commit the epoch.
+            reconnected = (
+                oracle_device_connected
+                and oracle_connected_count >= minimum_connected_devices
+                if self._route == ACTIVE_ORACLE else (
+                    com2_device_connected
+                    and com2_connected_count >= minimum_connected_devices
+                )
+            )
+            if not route_moved and route_acknowledged and reconnected:
+                self._epoch += 1
+                self._handoff_pending = False
+            else:
+                owner = None
+                blocked = "awaiting fenced route application and a connected device"
         self._claim = owner
 
         events: list[str] = []
@@ -627,6 +671,9 @@ class MeshFailoverSupervisor:
     routes: Optional[dict[str, Any]] = None
     now: Callable[[], float] = time.time
     route_delivery: Optional[Callable[[dict[str, Any]], None]] = None
+    ordered_handoff: bool = False
+    fence_check: Optional[Callable[[str, int], bool]] = None
+    minimum_connected_devices: int = 1
     _last_events: tuple[str, ...] = field(default=(), init=False, repr=False)
 
     def _local_can_execute(self) -> bool:
@@ -677,6 +724,17 @@ class MeshFailoverSupervisor:
 
     def run_once(self) -> MeshFailoverDecision:
         """Evaluate once, persist the decision and emit any event.
+
+        The opt-in transport mode commits the fencing epoch only after
+        independently fenced route application and a fresh device probe.
+        """
+        if self.ordered_handoff:
+            from .local_agent_mesh_ordered_handoff import run_ordered_handoff
+            return run_ordered_handoff(self)
+        return self._run_legacy_once()
+
+    def _run_legacy_once(self) -> MeshFailoverDecision:
+        """Preserve the original disabled-by-default controller contract.
 
         The confirmation windows span several passes, and each pass is a fresh
         process, so the streaks are carried in the state file. A window that
@@ -766,6 +824,29 @@ class MeshFailoverSupervisor:
                     "tunnel_arguments": list(chosen.tunnel_arguments()),
                 }
         payload["connection_route"] = route
+        if self.ordered_handoff:
+            pending = self.controller.handoff_pending
+            was_pending = previous.get("handoff_pending") is True
+            same_route = previous.get("route_target") == decision.route_target
+            same_epoch = previous.get("epoch") == decision.epoch
+            payload["handoff_pending"] = pending
+            payload["handoff_route_acked"] = bool(
+                pending and was_pending and same_route and same_epoch
+                and previous.get("handoff_route_acked") is True
+            )
+            payload["handoff_route_target"] = (
+                decision.route_target if pending else None
+            )
+            if (was_pending and not pending and same_route
+                    and type(previous.get("epoch")) is int
+                    and decision.epoch > previous["epoch"]):
+                payload["handoff_verified_epoch"] = decision.epoch
+            elif not pending and same_epoch:
+                payload["handoff_verified_epoch"] = previous.get(
+                    "handoff_verified_epoch"
+                )
+            else:
+                payload["handoff_verified_epoch"] = None
         directory = os.path.dirname(self.state_path)
         if directory:
             os.makedirs(directory, exist_ok=True)
@@ -1038,6 +1119,7 @@ def main(environ: Optional[dict[str, str]] = None) -> int:
             initial_target=previous.get("route_target", ACTIVE_COM2),
             initial_route=previous.get("route_target", ACTIVE_COM2),
             initial_claim=previous.get("active_target"),
+            pending_handoff=previous.get("handoff_pending") is True,
             fault_streak=int(previous.get("fault_streak", 0) or 0),
             restore_streak=int(previous.get("restore_streak", 0) or 0),
             # The epoch is the fencing token and it must never go back, so it
@@ -1102,11 +1184,15 @@ def main(environ: Optional[dict[str, str]] = None) -> int:
                 ),
             }
         from .local_agent_mesh_failover_wiring import configured_route_delivery
+        from .local_agent_mesh_ordered_handoff import configured_fence_check
         route_delivery = configured_route_delivery(env)
         if route_delivery is not None and routes is None:
             raise ContractError("route delivery requires configured routes")
         supervisor = MeshFailoverSupervisor(
             route_delivery=route_delivery,
+            ordered_handoff=route_delivery is not None,
+            fence_check=(configured_fence_check(env)
+                         if route_delivery is not None else None),
             controller=controller,
             heartbeat_path=need("MESH_FAILOVER_HEARTBEAT_PATH"),
             presence=presence,
@@ -1115,6 +1201,9 @@ def main(environ: Optional[dict[str, str]] = None) -> int:
             notifier=notifier,
             local_target=need("MESH_FAILOVER_LOCAL_TARGET"),
             routes=routes,
+            minimum_connected_devices=optional_int(
+                "MESH_FAILOVER_MIN_CONNECTED_DEVICES", 1
+            ),
         )
     except (ContractError, ValueError) as exc:
         print(f"mesh-failover refused to start: {exc}", file=sys.stderr)

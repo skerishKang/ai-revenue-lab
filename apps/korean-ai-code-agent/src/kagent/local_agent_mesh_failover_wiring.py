@@ -43,6 +43,7 @@ def configured_claim_gate(
     """
     if not _enabled(environ, WIRING_ENABLED):
         return None
+    ordered_delivery = _enabled(environ, ROUTE_ENABLED)
     target = str(environ.get("MESH_FAILOVER_LOCAL_TARGET", "")).strip()
     state_path = str(environ.get("MESH_FAILOVER_STATE_PATH", "")).strip()
     if target != ACTIVE_ORACLE or not state_path:
@@ -66,6 +67,13 @@ def configured_claim_gate(
         if type(epoch) is not int or epoch <= 0 or epoch < latest_epoch:
             return False
         latest_epoch = epoch
+        if ordered_delivery:
+            if type(state.get("handoff_verified_epoch")) is not int:
+                return False
+            if state["handoff_verified_epoch"] != epoch:
+                return False
+            if state.get("handoff_pending") is True:
+                return False
         stamp = state.get("ts")
         if type(stamp) not in (int, float):
             return False
