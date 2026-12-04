@@ -108,6 +108,7 @@ src/kagent/local_agent_pairing.py
 src/kagent/local_agent_pairing_handoff.py
 src/kagent/local_agent_permissions.py
 src/kagent/local_agent_production_request_port.py
+src/kagent/local_agent_queue_failover.py
 src/kagent/local_agent_resident_process.py
 src/kagent/local_agent_restart_recovery.py
 src/kagent/local_agent_runtime_assembly.py

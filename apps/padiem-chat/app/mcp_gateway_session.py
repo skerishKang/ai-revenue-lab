@@ -541,6 +541,8 @@ async def execute_session_tool(request, *, tool_name, arguments, identity,
                 and identity["device_id"] != private["device_id"]):
             return {"status": "denied", "code": "pc_session_device_mismatch",
                     "answer": "지정한 PC가 이 세션을 시작한 PC와 다릅니다."}
+        if tool_name == "pc_shell_read" and "wait_seconds" in arguments:
+            return _failure("pc_shell_wait_not_supported", status="denied")
         identity = {**identity, "device_id": private["device_id"]}
     result = await execute_authorized_session(
         request, tool_name=tool_name, arguments=arguments,

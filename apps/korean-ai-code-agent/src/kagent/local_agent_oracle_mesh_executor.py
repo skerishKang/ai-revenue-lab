@@ -289,56 +289,10 @@ PC_FILE_BINARY_NOT_SUPPORTED_MARKER = PC_FILE_ERROR_PREFIX + "binary_not_support
 #: string, so raw image bytes are base64-framed here and the engine side owns
 #: the downscale and the MCP image projection.
 PC_IMAGE_ENVELOPE_PREFIX = "PADIEM_IMAGE_CONTENT:"
-_IMAGE_MAGIC: tuple[tuple[bytes, str], ...] = (
-    (b"\x89PNG\r\n\x1a\n", "image/png"),
-    (b"\xff\xd8\xff", "image/jpeg"),
-    (b"GIF87a", "image/gif"),
-    (b"GIF89a", "image/gif"),
+from .local_agent_oracle_mesh_media import (
+    _IMAGE_MAGIC, _BOM_TEXT_ENCODINGS, _bom_decoded_text, _sniff_image_mime,
 )
 
-
-_BOM_TEXT_ENCODINGS: tuple[tuple[bytes, str], ...] = (
-    (b"\xef\xbb\xbf", "utf-8"),
-    (b"\xff\xfe", "utf-16-le"),
-    (b"\xfe\xff", "utf-16-be"),
-)
-
-
-def _bom_decoded_text(raw: bytes) -> tuple[bytes, str] | None:
-    """#30: a BOM names the text encoding, so the answer is UTF-8 text.
-
-    Windows PowerShell 5.1 writes ``>`` and ``Out-File`` output as UTF-16LE, so a
-    log or build file is text that does not decode as UTF-8 and used to be
-    refused as binary. A file that starts with any of the three text BOMs is
-    decoded with that encoding's own codec and re-encoded as UTF-8 without the
-    BOM; ``None`` means "no BOM, keep the existing judgement". A BOM that does
-    not decode (an odd-length UTF-16 file) is not text either, and returns
-    ``None`` so the existing refusal keeps its wording.
-    """
-    for bom, codec in _BOM_TEXT_ENCODINGS:
-        if not raw.startswith(bom):
-            continue
-        try:
-            text = raw[len(bom):].decode(codec)
-        except UnicodeDecodeError:
-            return None
-        return text.encode("utf-8"), codec
-    return None
-
-
-def _sniff_image_mime(raw: bytes) -> str | None:
-    """The image wire format these bytes declare, or ``None`` for anything else.
-
-    Magic-byte sniffing only: a renamed text file is not an image and an image
-    extension on other bytes does not make one. RIFF counts as WebP only when
-    the container says WEBP at the fixed offset.
-    """
-    for magic, mime in _IMAGE_MAGIC:
-        if raw.startswith(magic):
-            return mime
-    if raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
-        return "image/webp"
-    return None
 #: A request this host refused before the client ran. Same read lane, but a
 #: different event: the PC was never asked, so the wording that surfaces it
 #: must not read as a missing file or a registered-root violation.
@@ -391,15 +345,10 @@ MAX_RESULT_REJECTIONS = 3
 #: flapping channel is not hammered at the poll cadence.
 _BACKOFF_FIRST_SECONDS = 5
 _BACKOFF_MAX_SECONDS = 60
-#: Pending-result files under the pending dir. The body travels as raw bytes
-#: beside the JSON meta so no hex/base64 copy inflates a large output. A body
-#: written by this revision is named after its own digest, so a new result
-#: never truncates the body an existing manifest still points at.
-_PENDING_META_NAME = "pending-result.json"
-_PENDING_BODY_NAME = "pending-result.body"
-_PENDING_BODY_PREFIX = "pending-result-"
-_PENDING_BODY_SUFFIX = ".body"
-
+from .local_agent_oracle_mesh_pending import (
+    PendingPersistenceMixin,
+    _PENDING_META_NAME, _PENDING_BODY_NAME, _PENDING_BODY_PREFIX, _PENDING_BODY_SUFFIX,
+)
 
 # #261201: one summary line per this many seconds of presence beats.
 PRESENCE_BEAT_SUMMARY_SECONDS = 600.0  # tier-limit-keep: 3 journal summary cadence only; it never gates a beat
@@ -484,6 +433,8 @@ class OracleMeshDispatch:
     #: #7841: the dispatch's own deadline as the poll response named it. Used
     #: only to cap the silent wait; absent keeps the configured bound.
     expires_at: str | None = None
+    #: #9422: queue-side creation instant; legacy responses may omit it.
+    created_at: str | None = None
     #: #8037: server-declared share addresses (poll only); absent = no bound.
     share_roots: tuple[str, ...] | None = None
 
@@ -700,25 +651,10 @@ def _effective_read_bound(dispatch: "OracleMeshDispatch") -> int | None:
     return MAX_READ_BYTES
 
 
-def _desktop_dispatch_text(dispatch: "OracleMeshDispatch") -> str | None:
-    """The typed value for a type op, and only from the claim that carried it.
-
-    A missing value is None: the caller refuses the op rather than typing the
-    marker or a value remembered from an earlier dispatch.
-    """
-    try:
-        from .local_agent_meshcentral_desktop_port import parse_desktop_op
-
-        op, _arg = parse_desktop_op(dispatch.command_text or "")
-    except Exception:
-        return None
-    if op != "type":
-        return None
-    text = dispatch.desktop_text
-    return text if isinstance(text, str) and text else None
+from .local_agent_oracle_mesh_desktop_text import _desktop_dispatch_text
 
 
-class OracleMeshExecutor:
+class OracleMeshExecutor(PendingPersistenceMixin):
     """Single-thread executor over one authenticated Chat channel.
 
     ``read_port`` is the merged private MeshCentral port: it owns the operator
@@ -1289,6 +1225,8 @@ class OracleMeshExecutor:
             cancel_poll_url=cancel_poll_url,
             cancel_token=cancel_token,
             expires_at=expires_at,
+            created_at=(_require_text(dispatch["created_at"], "created_at")
+                        if dispatch.get("created_at") is not None else None),
             share_roots=share_roots,
         )
 
@@ -2172,388 +2110,6 @@ class OracleMeshExecutor:
             termination=termination, exit_code=None, body=raw, note=note,
         )
 
-    # ---- held-result persistence -------------------------------------
-    def _pending_dir_path(self) -> Optional[str]:
-        import os
-
-        if not isinstance(self._pending_dir, str) or not self._pending_dir:
-            return None
-        return self._pending_dir
-
-    def _pending_meta_path(self) -> Optional[str]:
-        import os
-
-        directory = self._pending_dir_path()
-        if directory is None:
-            return None
-        return os.path.join(directory, _PENDING_META_NAME)
-
-    @staticmethod
-    def _pending_body_name(digest: str) -> str:
-        """The body file is named after its own digest.
-
-        A new held result therefore lands in a new file instead of truncating
-        the body an existing manifest still points at, which is what makes the
-        two-step commit below safe.
-        """
-        return _PENDING_BODY_PREFIX + digest[:32] + _PENDING_BODY_SUFFIX
-
-    @staticmethod
-    def _atomic_write(directory: str, name: str, payload: bytes) -> None:
-        """Create-or-replace one file, fully written, or leave the old one alone.
-
-        Node/POSIX guarantee ``os.replace`` is atomic within a directory, and
-        the fsyncs put both the bytes and the rename on disk before the executor
-        posts. The previous code opened the live file with ``O_TRUNC`` and
-        ignored the error, so a full disk or a crash mid-write destroyed the
-        only copy of an execution the PC had already performed.
-        """
-        import os
-        import tempfile
-
-        fd, temp = tempfile.mkstemp(dir=directory, prefix=".tmp-", suffix=".part")
-        try:
-            with os.fdopen(fd, "wb") as handle:
-                handle.write(payload)
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.replace(temp, os.path.join(directory, name))
-        except BaseException:
-            try:
-                os.unlink(temp)
-            except OSError:
-                pass
-            raise
-        try:
-            dir_fd = os.open(directory, os.O_RDONLY)
-        except OSError:
-            return  # not every platform lets a directory be fsynced
-        try:
-            os.fsync(dir_fd)
-        except OSError:
-            pass
-        finally:
-            os.close(dir_fd)
-
-    def _persist_pending(self) -> Optional[str]:
-        """Make the held result durable before submitting it.
-
-        Returns ``None`` when the result is durable (or already was), and the
-        OSError name when it is not — the caller reports that instead of
-        pretending a write that failed happened. A crash between a real
-        execution and the server's acceptance must never re-execute the PC
-        command on restart, so recovery only resends these exact bytes.
-
-        Commit order: the content-addressed body first, then the manifest that
-        names it. A crash between the two leaves the previous complete pair
-        readable and the new body unreferenced, never a manifest whose bytes
-        are gone.
-        """
-        import os
-
-        directory = self._pending_dir_path()
-        if directory is None or self._pending is None:
-            return None
-        dispatch, outcome = self._pending
-        digest = hashlib.sha256(outcome.body).hexdigest()
-        body_name = self._pending_body_name(digest)
-        meta = {
-            "dispatch_id": dispatch.dispatch_id,
-            "nonce": dispatch.nonce,
-            "node_ref": dispatch.node_ref,
-            "file_path": dispatch.file_path,
-            "command_id": dispatch.command_id,
-            "run_id": dispatch.run_id,
-            "kind": dispatch.kind,
-            "command_text": dispatch.command_text,
-            "max_bytes": dispatch.max_bytes,
-            "background": dispatch.background,
-            "shell_detached": dispatch.shell_detached,
-            "owner_ref": dispatch.owner_ref,
-            "termination": outcome.termination,
-            "exit_code": outcome.exit_code,
-            "note": outcome.note if isinstance(outcome.note, str) else "",
-            "content_sha256": digest,
-            "content_bytes": len(outcome.body),
-            "body_name": body_name,
-        }
-        if outcome.helper_receipt is not None:
-            meta["helper_receipt"] = outcome.helper_receipt
-        encoded = json.dumps(meta).encode("utf-8")
-        meta_path = os.path.join(directory, _PENDING_META_NAME)
-        if self._pending_body_name_matches(meta_path, encoded):
-            # The exact same held result is already durable. A plain resend
-            # rewrites nothing, so the good copy is never exposed to a write
-            # that cannot change it.
-            self._pending_body = body_name
-            return None
-        try:
-            if not os.path.exists(os.path.join(directory, body_name)):
-                self._atomic_write(directory, body_name, outcome.body)
-            self._atomic_write(directory, _PENDING_META_NAME, encoded)
-        except OSError as exc:
-            return type(exc).__name__
-        previous = self._pending_body
-        if previous is not None and previous != body_name:
-            try:
-                os.remove(os.path.join(directory, previous))
-            except OSError:
-                pass  # an unreferenced body is harmless; the manifest is current
-        self._pending_body = body_name
-        return None
-
-    def _pending_body_name_matches(self, meta_path: str, encoded: bytes) -> bool:
-        import os
-
-        try:
-            with open(meta_path, "rb") as handle:
-                current = handle.read()
-        except OSError:
-            return False
-        if current != encoded:
-            return False
-        try:
-            manifest = json.loads(current.decode("utf-8"))
-        except (ValueError, UnicodeDecodeError):
-            return False
-        name = manifest.get("body_name") if isinstance(manifest, dict) else None
-        if not isinstance(name, str) or not name:
-            return False
-        return os.path.exists(os.path.join(os.path.dirname(meta_path), name))
-
-    @staticmethod
-    def _safe_quarantine_stem(dispatch_id: str) -> str:
-        import hashlib as _hashlib
-
-        if (
-            isinstance(dispatch_id, str)
-            and dispatch_id
-            and len(dispatch_id) <= 128
-            and all(ch.isalnum() or ch in "-_." for ch in dispatch_id)
-        ):
-            return dispatch_id
-        return "id-" + _hashlib.sha256(str(dispatch_id).encode("utf-8")).hexdigest()[:16]
-
-    def _clear_persisted_pending(self) -> None:
-        """Drop the accepted manifest and the body it names, nothing newer.
-
-        Bodies are removed through the manifest that references them, so an
-        accepted result cannot delete a body another result still points at.
-        """
-        import os
-
-        directory = self._pending_dir_path()
-        if directory is None:
-            return
-        meta_path = os.path.join(directory, _PENDING_META_NAME)
-        names = [_PENDING_META_NAME]
-        try:
-            with open(meta_path, "rb") as handle:
-                manifest = json.loads(handle.read().decode("utf-8"))
-            if isinstance(manifest, dict) and isinstance(manifest.get("body_name"), str):
-                names.append(manifest["body_name"])
-        except (OSError, ValueError, UnicodeDecodeError):
-            pass
-        if self._pending_body:
-            names.append(self._pending_body)
-        names.append(_PENDING_BODY_NAME)  # pre-content-addressed layout
-        for name in dict.fromkeys(names):
-            try:
-                os.remove(os.path.join(directory, name))
-            except OSError:
-                pass
-        self._pending_body = None
-
-    def _quarantine_pending(self, *, reason: str, status: Any = None, code: Any = None) -> dict[str, Any]:
-        """Preserve a permanently refused result and release the queue.
-
-        The bytes, the dispatch identity and the refusal cause stay on disk
-        under a dispatch-derived name; nothing is re-executed and nothing is
-        silently discarded.
-        """
-        import os
-        import time
-
-        dispatch, outcome = self._pending if self._pending is not None else (None, None)
-        stem = self._safe_quarantine_stem(
-            dispatch.dispatch_id if dispatch is not None else "unknown"
-        )
-        record: dict[str, Any] = {
-            "reason": reason,
-            "status": status,
-            "code": code,
-            "quarantined_at": int(time.time()),
-        }
-        quarantine_path: Any = None
-        persist_error: Any = None
-        if self._pending is not None and self._pending_dir:
-            body = outcome.body if outcome is not None else b""
-            record.update({
-                "dispatch_id": dispatch.dispatch_id,
-                "nonce_sha256": hashlib.sha256(dispatch.nonce.encode("utf-8")).hexdigest(),
-                "node_ref": dispatch.node_ref,
-                "run_id": dispatch.run_id,
-                "kind": dispatch.kind,
-                "max_bytes": dispatch.max_bytes,
-                "termination": outcome.termination,
-                "exit_code": outcome.exit_code,
-                "note": outcome.note if isinstance(outcome.note, str) else "",
-                "content_sha256": hashlib.sha256(body).hexdigest(),
-                "content_bytes": len(body),
-            })
-            base = os.path.join(self._pending_dir, "quarantine-" + stem)
-            quarantine_path = base + ".json"
-            body_name = os.path.basename(base) + ".body"
-            record["body_name"] = body_name
-            persist_error: Any = None
-            try:
-                if not os.path.exists(base + ".body"):
-                    self._atomic_write(self._pending_dir, body_name, body)
-                if not os.path.exists(quarantine_path):
-                    self._atomic_write(
-                        self._pending_dir, os.path.basename(quarantine_path),
-                        json.dumps(record).encode("utf-8"),
-                    )
-            except OSError as exc:
-                # The cause is reported instead of swallowed: a quarantine that
-                # could not be written must not look like preserved evidence.
-                persist_error = type(exc).__name__
-                record["persist_error"] = persist_error
-                try:
-                    self._atomic_write(
-                        self._pending_dir, os.path.basename(quarantine_path),
-                        json.dumps(record).encode("utf-8"),
-                    )
-                except OSError:
-                    quarantine_path = None
-        self._pending = None
-        self._rejections = 0
-        self._transients = 0
-        self._clear_persisted_pending()
-        report: dict[str, Any] = {
-            "ok": False, "dropped": True, "quarantined": True,
-            "quarantine_path": quarantine_path, "status": status, "code": code,
-            "reason": reason,
-        }
-        if persist_error is not None:
-            report["persist_error"] = persist_error
-        return report
-
-    def load_pending(self) -> bool:
-        """Recover a result held across a restart: resend-only, never re-run.
-
-        Returns True when a held result was restored. A corrupt or foreign
-        file is quarantined aside, never executed: recovery resends bytes the
-        PC really produced, nothing else.
-        """
-        import os
-
-        directory = self._pending_dir_path()
-        if directory is None:
-            return False
-        meta_path = os.path.join(directory, _PENDING_META_NAME)
-        if not os.path.exists(meta_path):
-            return False
-        try:
-            with open(meta_path, "r", encoding="utf-8") as handle:
-                meta = json.load(handle)
-        except OSError:
-            return False
-        except (ValueError, UnicodeDecodeError):
-            stem = "corrupt-" + str(os.getpid())
-            try:
-                os.replace(meta_path, os.path.join(directory, "quarantine-" + stem + ".json"))
-            except OSError:
-                pass
-            return False
-        # The manifest names its own body, so a body is only ever read through
-        # the manifest that describes it. The fixed legacy name is still
-        # accepted: a result held by the previous executor revision must not be
-        # lost across this upgrade.
-        name = meta.get("body_name") if isinstance(meta, dict) else None
-        if not isinstance(name, str) or not name or os.path.dirname(name):
-            name = _PENDING_BODY_NAME
-        body_path = os.path.join(directory, name)
-        try:
-            with open(body_path, "rb") as handle:
-                body = handle.read()
-        except OSError:
-            return False
-        self._pending_body = name
-        try:
-            if not isinstance(meta, dict):
-                raise ValueError("pending meta is not an object")
-            body_hash = hashlib.sha256(body).hexdigest()
-            if meta.get("content_sha256") != body_hash or meta.get("content_bytes") != len(body):
-                raise ValueError("pending body does not match its manifest")
-            dispatch = OracleMeshDispatch(
-                dispatch_id=_require_text(meta.get("dispatch_id"), "dispatch_id"),
-                nonce=_require_text(meta.get("nonce"), "nonce"),
-                node_ref=_require_text(meta.get("node_ref"), "node_ref"),
-                file_path=_require_text(meta.get("file_path"), "file_path"),
-                command_id=_require_text(meta.get("command_id"), "command_id"),
-                run_id=_require_text(meta.get("run_id"), "run_id"),
-                kind=meta.get("kind") or "read",
-                command_text=meta.get("command_text"),
-                max_bytes=meta.get("max_bytes"),
-                background=meta.get("background", False),
-                shell_detached=meta.get("shell_detached"),
-                owner_ref=meta.get("owner_ref"),
-            )
-            if dispatch.kind not in ("read", "command", "desktop"):
-                raise ValueError("pending kind is unknown")
-            if dispatch.max_bytes is not None and (
-                dispatch.kind != "read"
-                or isinstance(dispatch.max_bytes, bool)
-                or not isinstance(dispatch.max_bytes, int)
-                or dispatch.max_bytes < 1
-            ):
-                raise ValueError("pending read limit is unbounded")
-            if dispatch.kind in ("command", "desktop") and (
-                not isinstance(dispatch.command_text, str) or not dispatch.command_text.strip()
-            ):
-                raise ValueError("pending command has no command")
-            termination = meta.get("termination")
-            if termination not in (
-                "exited", "cancelled", "timed_out", "no_reply", "no_exit_code",
-                "not_executed", "output_too_large", "bad_reply",
-                "captured", "acted", "desktop_unavailable",
-            ):
-                raise ValueError("pending termination is unknown")
-            exit_code = meta.get("exit_code")
-            if exit_code is not None and (
-                isinstance(exit_code, bool) or not isinstance(exit_code, int)
-            ):
-                raise ValueError("pending exit code is not an integer")
-            read_bound = _effective_read_bound(dispatch)
-            if (dispatch.kind == "read" and read_bound is not None
-                    and len(body) > read_bound):
-                raise ValueError("pending read body exceeds the requested amount")
-            note = meta.get("note", "")
-            if not isinstance(note, str):
-                raise ValueError("pending note is not text")
-            outcome = OracleMeshExecutionOutcome(
-                termination=termination, exit_code=exit_code, body=body,
-                note=note, helper_receipt=parse_user_helper_receipt(meta.get("helper_receipt")),
-            )
-        except (ValueError, OracleMeshChannelRefused, ContractError):
-            stem = "corrupt-" + str(os.getpid())
-            # Both halves move together, so a restart cannot re-quarantine the
-            # same unreadable pair over and over. A missing half is not an
-            # error: only the manifest is a commit marker.
-            for source, suffix in ((meta_path, ".json"), (body_path, ".body")):
-                try:
-                    os.replace(source, os.path.join(directory, "quarantine-" + stem + suffix))
-                except OSError:
-                    pass
-            self._pending = None
-            self._pending_body = None
-            return False
-        self._pending = (dispatch, outcome)
-        self._rejections = 0
-        self._transients = 0
-        return True
-
     def _transient_wait_seconds(self) -> int:
         wait = _BACKOFF_FIRST_SECONDS * (2 ** min(self._transients, 4))
         return max(1, min(_BACKOFF_MAX_SECONDS, wait))
@@ -2902,6 +2458,18 @@ class OracleMeshExecutor:
 
     def _run_claimed(self, dispatch: OracleMeshDispatch) -> Optional[dict[str, Any]]:
         """Everything after a claim: hand a background job over, or run it in its PC's turn."""
+        # An old queue claim must NEVER be executed after the standby epoch
+        # takes ownership. Submit an explicit unconfirmed outcome instead.
+        from .local_agent_queue_failover import is_prior_claim, outcome_text
+        claim_gate = getattr(self, "_claim_gate", None)
+        if ((claim_gate is not None and not claim_gate())
+                or is_prior_claim(dispatch)):
+            return self._with_line_observations(self.submit(
+                dispatch, OracleMeshExecutionOutcome(
+                    termination="no_reply", exit_code=None,
+                    body=outcome_text(dispatch).encode("utf-8"),
+                ),
+            ))
         # Claimed: the lane had something for this host, which is the one answer that
         # ends an idle stretch. Set before the work, not after the submission, so a
         # round that dies mid-command still says the queue was not empty.
@@ -3384,6 +2952,10 @@ def main(environ: Optional[dict[str, str]] = None) -> int:
                                     optional PC-step deadline in seconds, default
                                     30; the read and desktop lanes wait four times
                                     this, exactly as they did before 2026-10-17
+      PADIEM_MESH_FAILOVER_WIRING    1 enables the existing supervisor state
+                                    as a fail-closed standby claim gate; default off
+      MESH_FAILOVER_STATE_PATH      supervisor's existing decision state file
+      MESH_FAILOVER_LOCAL_TARGET    oracle, required for an enabled claim gate
       MESH_FAILOVER_DEVICE_ID       optional comma-separated devices (max 8);
                                     poll carries one beat per device
       ORACLE_MESH_HELPER_READY_REPORT
@@ -3531,7 +3103,9 @@ def main(environ: Optional[dict[str, str]] = None) -> int:
             if _is_loopback_channel_origin(chat_origin) else None
         )
 
+        from .local_agent_mesh_failover_wiring import configured_claim_gate
         executor_kwargs = dict(
+            claim_gate=configured_claim_gate(env),
             session_enabled=session_enabled_from_env(env),
             chat_origin=chat_origin,
             channel_secret=_read_secret_file(
