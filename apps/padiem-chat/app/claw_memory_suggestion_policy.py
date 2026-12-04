@@ -48,9 +48,9 @@ _PRIVATE = re.compile(
     re.IGNORECASE,
 )
 _EXTERNAL = re.compile(
-    r"(?:https?://|www\.|\b(?:출처|인용|붙여넣기|복사한\s*글|웹페이지|"
+    r"(?:https?://|www\.|(?:출처|인용|붙여넣기|복사한\s*글|웹페이지|"
     r"기사에\s*따르면|문서에\s*따르면|첨부파일|코드블록|"
-    r"quoted\s+text|copied\s+from|web\s*page|according\s+to)\b|"
+    r"quoted\s+text|copied\s+from|web\s*page|according\s+to)|"
     r"^\s*(?:>|\`\`\`|\x22|\x27|[\[{]))",
     re.IGNORECASE,
 )
