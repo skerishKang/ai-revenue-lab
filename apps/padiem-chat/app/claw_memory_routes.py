@@ -255,7 +255,7 @@ async def claw_memory_preferences(request: Request) -> JSONResponse:
     """Account-scoped suggestion settings; the memory list is GET-only."""
     uid = _require_owner(request)
     if uid is None:
-        return _error(401, "unauthorized", "???? ?????.")
+        return _error(401, "unauthorized", "인증이 필요합니다.")
     from .claw_memory_suggestion_routes import memory_suggestion_view
     return await memory_suggestion_view(request, uid, force_view="preferences")
 
