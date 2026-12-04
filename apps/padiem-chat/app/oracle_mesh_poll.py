@@ -282,6 +282,10 @@ async def _oracle_mesh_read_poll_answer(request: Request) -> JSONResponse:
             "dispatch_id": pending["dispatch_id"],
             "nonce": nonce,
             "expires_at": pending["expires_at"],
+            # #9422: the standby fences pre-transition jobs without guessing
+            # creation time from a renewed lease's expiration.
+            **({"created_at": pending["created_at"]}
+               if isinstance(pending.get("created_at"), str) else {}),
             "node_ref": pending["node_ref"],
             "file_path": pending["file_path"],
             "account_ref": pending["account_ref"],
