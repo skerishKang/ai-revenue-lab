@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from types import SimpleNamespace
 
 import httpx
@@ -164,6 +165,44 @@ def test_admin_does_not_inherit_member_search_scan_cap(setup_request):
     assert '"partial":true' in member_context
     assert '"partial":false' in admin_context
     assert len(admin_context) > len(member_context)
+
+
+def test_admin_overlong_source_uses_latest_messages_in_original_order(setup_request, monkeypatch):
+    # Administrator has no member row cap; the *byte* envelope still applies.
+    messages = [
+        {"role": "user", "content": f"Chronology {i} " + "memo " * 12}
+        for i in range(5)
+    ]
+    request = setup_request(Store(messages=messages), admin=True)
+    full_error, full_source, full_context = choose(request)
+    assert full_error is None and full_source is not None
+    header, encoded = full_context.rsplit("\n", 1)
+    full_payload = json.loads(encoded)
+    assert full_payload["partial"] is False
+    assert [m["text"] for m in full_payload["messages"]] == [
+        m["content"] for m in messages
+    ]
+
+    expected_messages = full_payload["messages"][-2:]
+    expected_payload = {**full_payload, "partial": True, "messages": expected_messages}
+    expected_context = header + "\n" + json.dumps(
+        expected_payload, ensure_ascii=False, separators=(",", ":"),
+    )
+    byte_limit = len(expected_context.encode("utf-8"))
+    assert len(full_context.encode("utf-8")) > byte_limit
+    monkeypatch.setattr(ref, "MAX_MODEL_CONTEXT_BYTES", byte_limit)
+
+    error, source, shortened = choose(request)
+    assert error is None
+    assert source == full_source
+    assert len(shortened.encode("utf-8")) <= byte_limit
+    assert shortened == expected_context
+    result = json.loads(shortened.rsplit("\n", 1)[1])
+    assert result["partial"] is True
+    assert result["messages"] == expected_messages
+    assert [m["text"] for m in result["messages"]] == [
+        messages[-2]["content"], messages[-1]["content"],
+    ]
 
 
 def test_context_overflow_is_refused_not_silently_cut(setup_request, monkeypatch):
