@@ -44,7 +44,7 @@ class Element {
 }
 
 let owner = "user-a";
-const store = new Map(), events = new Map(), calls = [];
+const preferences = new Map(), events = new Map(), calls = [];
 const ids = {
   accountSkillAutoReferenceSection: new Element("section"),
   accountSkillAutoReferenceToggle: new Element("button"),
@@ -60,16 +60,22 @@ let reply = {ok: true, mode: "auto", selected: {
 }, matches: [{skill_id: SKILL_A,name:"Check reports",version:1}]};
 const fetch = async (url, options) => {
   calls.push({url, options,owner});
+  if (url.endsWith("?view=preferences")) {
+    return {ok:true,json:async()=>({
+      ok:true,auto_reference_enabled:preferences.get(owner) ?? true,
+    })};
+  }
+  if (url.endsWith("/skills") && options.method === "PATCH") {
+    const value = JSON.parse(options.body).auto_reference_enabled;
+    preferences.set(owner,value);
+    return {ok:true,json:async()=>({ok:true,auto_reference_enabled:value})};
+  }
   return {ok:true,json:async()=>reply};
 };
 const window = {
   __padiemLocale: {text: (key, vars) => key === "skill-reference-used"
     ? "Referenced: " + vars.name : key},
   PadiemAuthSession: { get: () => ({authenticated:true, ownerKey:owner}) },
-  localStorage: {
-    getItem: key => store.get(key) ?? null,
-    setItem: (key,value) => store.set(key,value),
-  },
   addEventListener: (key,cb) => { events.set(key,[...(events.get(key)||[]),cb]); },
   removeEventListener: (key,cb) => events.set(key,(events.get(key)||[]).filter(v=>v!==cb)),
   dispatchEvent: event => { for(const cb of events.get(event.type)||[])cb(event); },
@@ -80,12 +86,14 @@ const api = window.PadiemSkillReference;
 const article = new Element("article"), body = new Element("div");
 body.className = "assistant-body"; article.appendChild(body);
 const message = [{role:"user",content:"Check reports next week"}];
+assert.equal(api.enabled(),false,"unknown setting must not auto-apply");
+await api.refreshSetting();
 assert.equal(api.enabled(),true);
 assert.equal(ids.accountSkillAutoReferenceToggle.attributes["aria-checked"],"true");
 const auto = await api.prepareTurn(article,message,{});
 assert.equal(auto.mode,"select");
 assert.equal(auto.skill_id,SKILL_A);
-assert.equal(calls.length,1);
+assert.equal(calls.length,2);
 
 let used = 0;
 api.renderUsed(article,auto,async()=>{used++;});
@@ -120,8 +128,9 @@ const buttons = decline.querySelector(".account-skill-actions").children;
 await buttons.at(-1).click();
 assert.equal((await declinePromise).mode,"off");
 
+await api.setEnabled(false);
+assert.equal(preferences.get(owner),false);
 const requestsBeforeOff = calls.length;
-api.setEnabled(false);
 assert.equal(api.enabled(),false);
 assert.equal(ids.accountSkillAutoReferenceToggle.attributes["aria-checked"],"false");
 assert.equal((await api.prepareTurn(article,message,{})).mode,"off");
@@ -130,10 +139,12 @@ assert.equal((await api.prepareTurn(article,message,{accountSkillOff:true})).mod
 
 owner = "user-b";
 window.dispatchEvent(new CustomEvent("padiem:auth-state"));
+await api.refreshSetting();
 assert.equal(api.enabled(),true,"other account must not inherit opt-out");
 owner = "user-a";
 window.dispatchEvent(new CustomEvent("padiem:auth-state"));
-assert.equal(api.enabled(),false,"opt-out persists only for original account");
-api.setEnabled(true);
+await api.refreshSetting();
+assert.equal(api.enabled(),false,"original account's server preference must persist");
+await api.setEnabled(true);
 assert.equal(api.enabled(),true);
 console.log("SKILL_REFERENCE_RUNTIME=PASS cases=12");
