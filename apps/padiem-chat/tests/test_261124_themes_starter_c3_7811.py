@@ -71,15 +71,15 @@ REMAINING = {
     },
     'html[data-theme="padiem-home"] .starter': {
         "background": "linear-gradient(180deg, rgba(255,255,255,.82), rgba(250,252,255,.68))",
-        "border": "1px solid rgba(26,34,48,.08)",
-        "border-top": "1px solid rgba(255,255,255,.85)",
+        "border": "1px solid var(--themes-home-ink-hairline)",
+        "border-top": "1px solid var(--themes-home-glint-strong)",
         "color": "var(--text-deep-ink)",
         "box-shadow": "0 10px 28px rgba(26,34,48,.07), inset 0 1px 0 rgba(255,255,255,.8)",
         "backdrop-filter": "blur(16px)",
     },
     'html[data-theme="padiem-home"] .starter-icon': {
-        "background": "rgba(26,34,48,.06)",
-        "border": "1px solid rgba(26,34,48,.08)",
+        "background": "var(--themes-home-ink-wash)",
+        "border": "1px solid var(--themes-home-ink-hairline)",
         "color": "#3a4a62",
     },
 }
