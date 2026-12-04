@@ -10,7 +10,7 @@ from unittest.mock import patch
 from kagent.local_agent_oracle_mesh_executor import (
     OracleMeshDispatch, OracleMeshExecutor, OracleMeshExecutionOutcome,
 )
-from kagent.local_agent_queue_failover import is_prior_claim
+from kagent.local_agent_queue_failover import is_prior_claim, outcome_text
 
 
 def state_file(tmp_path, *, epoch=34, switched=1000, stamp=1001,
@@ -81,4 +81,11 @@ def test_executor_rechecks_claim_gate_before_pc_execution(tmp_path):
     assert len(seen) == 1
     assert seen[0].termination == "no_reply"
     assert seen[0].exit_code is None
+
+def test_read_only_marked_shell_still_warns_before_retry():
+    class Shell:
+        kind = "command"
+        read_only = True
+
+    assert "실제로 바뀌었는지" in outcome_text(Shell())
 
