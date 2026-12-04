@@ -1,0 +1,60 @@
+/* Reuses the app's semantic role tokens, including dark and Glass themes. */
+.memory-suggestion-card {
+  box-sizing: border-box;
+  min-width: 0;
+  width: 100%;
+  margin-top: 12px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--card-bg);
+  color: var(--text);
+}
+.memory-suggestion-card h3 {
+  margin: 0 0 8px;
+  color: var(--text);
+  font-size: 16px;
+  line-height: 1.4;
+}
+.memory-suggestion-card p {
+  margin: 0 0 10px;
+  color: var(--muted);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.memory-suggestion-card .memory-suggestion-fact {
+  color: var(--text);
+  font-weight: 600;
+}
+.memory-suggestion-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.memory-suggestion-actions button {
+  min-height: 44px;
+  min-width: 44px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-weight: 650;
+  padding: 9px 14px;
+  cursor: pointer;
+}
+.memory-suggestion-actions button[data-primary="true"] {
+  background: var(--accent);
+  color: var(--accent-contrast);
+  border-color: var(--accent);
+}
+.memory-suggestion-actions button:disabled { opacity: .55; cursor: not-allowed; }
+.memory-suggestion-actions button:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+@media (max-width: 430px) {
+  .memory-suggestion-card { padding: 12px; }
+  .memory-suggestion-actions button { flex: 1 1 auto; white-space: normal; }
+}
