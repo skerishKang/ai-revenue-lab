@@ -179,15 +179,21 @@
     const key = id + ":" + conversationId;
     if (checkedConversations.has(key)) return;
     checkedConversations.add(key);
-    if (!(await refresh()) || !article.isConnected || resetOwner() !== id) return;
+    if (!(await refresh()) || !article.isConnected || resetOwner() !== id) {
+      checkedConversations.delete(key);
+      return;
+    }
     try {
       const result = await request(
         "?view=suggestion&conversation_id=" + encodeURIComponent(conversationId),
       );
       if (result.proposal && resetOwner() === id && enabled()) {
         show(article, result.proposal, id);
+      } else {
+        checkedConversations.delete(key); // Check again when this dialogue grows.
       }
     } catch (_) {
+      checkedConversations.delete(key);
       // Suggestions must never affect answer completion.
     }
   }
