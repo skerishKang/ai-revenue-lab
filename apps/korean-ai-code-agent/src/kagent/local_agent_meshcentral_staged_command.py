@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import re
 import secrets
+import sys
 from typing import Any, Callable
 
 from .local_agent_mesh_console_minute import console_exchange
@@ -127,6 +129,22 @@ _REST = ("phase_observer", "dispatch_id", "session_lane", "line_probe", "deliver
          "console_chunk_chars", "dispatch_expires_at", "silent_cap_seconds", "reap_idle_on_timeout")
 
 
+STAGE_JOURNAL_MARKER = "oracle-mesh-stage"
+_DISPATCH = re.compile(r"dsp_[0-9a-f]{32}")
+
+
+def _journal_stage(args, body: str, count: int) -> None:
+    """One line before the pieces go out: how many, how big the command is, which dispatch.
+    Never the command text, the path or the content (#9400)."""
+    try:
+        dispatch = args.get("dispatch_id")
+        shown = dispatch if isinstance(dispatch, str) and _DISPATCH.fullmatch(dispatch) else "-"
+        print(f"{STAGE_JOURNAL_MARKER} pieces={count} command_bytes={len(body.encode('utf-8'))}"
+              f" dispatch_id={shown}", file=sys.stderr, flush=True)
+    except Exception:
+        pass
+
+
 def run_staged(port, body, args):
     """Deliver an oversize command in pieces, then run it as the caller's own command (#9395).
 
@@ -136,6 +154,7 @@ def run_staged(port, body, args):
     from .local_agent_meshcentral_command_port import MeshCentralCommandRefused
 
     common = {name: args[name] for name in _COMMON}
+    _journal_stage(args, body, len(pieces(body)[0]))
 
     def one_round(script: str):
         with console_exchange("start", common["node_ref"]):

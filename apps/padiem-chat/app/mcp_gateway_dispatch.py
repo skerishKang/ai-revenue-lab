@@ -42,6 +42,24 @@ def _command_bytes(tool_name: str, arguments) -> int | None:
     return len(command.encode("utf-8")) if isinstance(command, str) else None
 
 
+_DISPATCH_ID = re.compile(r"dsp_[0-9a-f]{32}")
+_WRITE_MODES = ("overwrite", "append")
+
+
+def _write_metadata(tool_name: str, arguments) -> dict:
+    """pc_write: the body's UTF-8 length and the mode. Never the body, its path or a hash of either."""
+    if tool_name != "pc_write" or not isinstance(arguments, Mapping):
+        return {}
+    metadata = {}
+    content = arguments.get("content")
+    if isinstance(content, str):
+        metadata["content_bytes"] = len(content.encode("utf-8"))
+    mode = arguments.get("mode", "overwrite")
+    if isinstance(mode, str) and mode in _WRITE_MODES:
+        metadata["mode"] = mode
+    return metadata
+
+
 def refusal_code(exc) -> str | None:
     """The engine's own bounded refusal code, when the refusal names one.
 
@@ -66,6 +84,13 @@ def _log_operation(audit, status, *, outcome=None):
                        ("deny_reason", (outcome or {}).get("deny_reason"))):
         if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_.:-]{1,96}", value):
             event[key] = value
+    event.update(_write_metadata(audit["tool_name"], audit["arguments"]))
+    job = (outcome or {}).get("job_id")
+    if isinstance(job, str) and _DISPATCH_ID.fullmatch(job):
+        event["dispatch_id"] = job
+    run = (outcome or {}).get("run_id")
+    if "content_bytes" in event and isinstance(run, str):
+        event["lane"] = "file_lane" if run.startswith("mcp_file_") else "queue"
     # 대상 PC는 끝 6자만 남긴다. 전체 기기 ID·메시 노드 ID는 로그에도 쓰지 않는다.
     command_bytes = _command_bytes(audit["tool_name"], audit["arguments"])
     if command_bytes is not None:
