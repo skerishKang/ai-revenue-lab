@@ -99,6 +99,7 @@ def test_executor_never_runs_pre_epoch_pc_command(tmp_path):
     )
     seen = []
     executor = OracleMeshExecutor.__new__(OracleMeshExecutor)
+    executor._claim_gate = lambda: True
     executor.submit = lambda d, outcome: (
         seen.append((d, outcome)) or {"ok": True})
     executor._with_line_observations = lambda result: result
@@ -116,6 +117,27 @@ def test_executor_never_runs_pre_epoch_pc_command(tmp_path):
     assert seen[0][1].exit_code is None
     assert "실제로 바뀌었는지" in seen[0][1].body.decode("utf-8")
 
+
+
+def test_executor_rechecks_claim_gate_before_pc_execution(tmp_path):
+    """The initial gate may close while the authenticated poll is in flight."""
+    task = OracleMeshDispatch(
+        dispatch_id="test", nonce="n", node_ref="node", file_path="path",
+        command_id="cmd", run_id="run", kind="command",
+        command_text="a command that must not execute",
+    )
+    seen = []
+    executor = OracleMeshExecutor.__new__(OracleMeshExecutor)
+    executor._claim_gate = lambda: False
+    executor.submit = lambda d, outcome: (
+        seen.append(outcome) or {"ok": True})
+    executor._with_line_observations = lambda result: result
+    executor._trace_command = lambda *args: (
+        (_ for _ in ()).throw(AssertionError("inactive host executed a command")))
+    assert executor._run_claimed(task) == {"ok": True}
+    assert len(seen) == 1
+    assert seen[0].termination == "no_reply"
+    assert seen[0].exit_code is None
 
 def test_owner_checked_chat_status_is_persistently_failed(tmp_path, monkeypatch):
     from app import mcp_gateway_shell as shell
