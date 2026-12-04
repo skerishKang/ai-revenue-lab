@@ -48,7 +48,7 @@ from .claw_routes import (
 from .claw_telegram_routes import claw_telegram_ingest
 
 from .account_skill_routes import (
-    skill_propose, skill_edit_proposal, skill_approve, skill_reject, skill_list, skill_detail,
+    skill_propose, skill_edit_proposal, skill_approve, skill_reject, skill_list, skill_detail, skill_matches,
 )
 
 from .claw_memory_routes import (
@@ -150,7 +150,8 @@ def register_claw_routes(routes: list) -> None:
         Route("/api/claw/skills/approve", skill_approve, methods=["POST"]),
         Route("/api/claw/skills/reject", skill_reject, methods=["POST"]),
         Route("/api/claw/skills", skill_list, methods=["GET"]),
-        Route("/api/claw/skills/{skill_id}", skill_detail, methods=["GET", "DELETE"]),
+        Route("/api/claw/skills/matches", skill_matches, methods=["GET"]),
+        Route("/api/claw/skills/{skill_id}", skill_detail, methods=["GET", "PATCH", "DELETE"]),
         # #3237: read-only canonical automation rule catalogue. Owner-scoped and
         # tenant-resolved server-side; it creates, updates, deletes, enables,
         # runs nothing and activates no cron.
