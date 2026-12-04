@@ -107,6 +107,7 @@ presence까지 Chat batch에서 처리하고, COM2는 큐 DB를 먼저 정리한
 | byok_probe_windows | 125 | BYOK 키 확인 상한 창, 소유자 범위 명시 삭제 — 키 값·일부 없음 |
 | ai_tester_intro | 126 | AI 명예회원 소개(나이대·하는 일·기기), 소유자 범위 명시 삭제 — 사람 계정은 행 없음 |
 | persona_keys | 151 | AI 고객 전용 로그인 키(해시만 저장, 원본 없음), 계정 소유 행 삭제 |
+| persona_key_metadata | 156 | 키 표시용 라벨·앞 8자, FK CASCADE 및 키 삭제 전에 소유 행 명시 삭제 |
 | claw_pc_device_selection | 054 | FK CASCADE 선언, 명시 삭제 |
 | claw_meetings | 055 | FK CASCADE 선언, 명시 삭제 |
 | claw_meeting_artifacts | 056 | FK CASCADE 선언, 명시 삭제 |

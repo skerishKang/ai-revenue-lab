@@ -316,3 +316,39 @@ def test_real_ego_logs_in_is_already_and_refused(site, tmp_path, capsys):
     finally:
         cleaner.fetch("GET", "/logout")
         cleaner.close()
+
+
+
+def test_storage_state_mode_exports_working_session_without_key(site, tmp_path, capsys):
+    import json
+    sync_playwright = pytest.importorskip("playwright.sync_api").sync_playwright
+
+    key_file = tmp_path / "persona.key"
+    key_file.write_text(KEY_A)
+    target = tmp_path / "state.json"
+    origin = f"http://127.0.0.1:{site.server_port}"
+    assert tool.main(["--key-file", str(key_file), "--origin", origin, "--out", str(target)]) == 0
+    assert KEY_A not in target.read_text()
+    assert KEY_A not in capsys.readouterr().out
+    state = json.loads(target.read_text())
+    assert state["cookies"] and state["origins"] == []
+    with sync_playwright() as pw:
+        ctx = pw.request.new_context(base_url=origin, storage_state=str(target))
+        try:
+            assert ctx.get("/api/auth/status").json()["authenticated"] is True
+        finally:
+            ctx.dispose()
+
+
+def test_storage_state_failure_does_not_overwrite_existing_output(site, tmp_path, capsys):
+    pytest.importorskip("playwright.sync_api")
+    key_file = tmp_path / "persona.key"
+    key_file.write_text(BAD)
+    target = tmp_path / "state.json"
+    target.write_text("previous")
+    origin = f"http://127.0.0.1:{site.server_port}"
+    assert tool.main(["--key-file", str(key_file), "--origin", origin, "--out", str(target)]) == 1
+    assert target.read_text() == "previous"
+    assert BAD not in capsys.readouterr().out
+    assert tool.main(["--key-file", str(key_file), "--origin", origin, "--out", str(key_file)]) == 64
+    assert key_file.read_text() == BAD
