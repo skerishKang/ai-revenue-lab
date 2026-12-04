@@ -20,6 +20,9 @@ from .history_text import HISTORY_PREVIEW_SUFFIX
 from .member_grade_access import verified_pc_tool_limits
 
 
+JSON_COMMA_BYTES = len(b",")  # Actual JSON encoding width, not a grade limit.
+
+
 def _error(status: int, code: str) -> JSONResponse:
     return JSONResponse(
         {"error": {"code": code, "message": "지난 대화를 참고할 수 없습니다."}},
@@ -104,14 +107,13 @@ async def maybe_history_reference(request, raw, current_conversation_id, existin
         }
         prefix_context = (existing_context + "\n\n" if existing_context else "") + prefix
         envelope_bytes = len(prefix_context.encode("utf-8")) + len(_json_bytes(payload))
-        comma_bytes = len(b",")
         selected_newest_first = []
-        selected_bytes = len(b"")
+        selected_bytes = 0  # tier-limit-keep: 4 JSON byte counter starts empty, not a grade limit
         for index, message in enumerate(reversed(safe)):
-            extra_bytes = len(_json_bytes(message)) + (comma_bytes if selected_newest_first else len(b""))
+            extra_bytes = len(_json_bytes(message)) + (JSON_COMMA_BYTES if selected_newest_first else 0)  # tier-limit-keep: 4 JSON separator bytes, not a grade limit
             # JSON false is one byte longer than true. Charge it only if
             # all safe messages fit and the source was otherwise complete.
-            full_source_extra = (len(b"false") - len(b"true")) if index == len(safe) - comma_bytes and not excerpt else len(b"")
+            full_source_extra = (len(b"false") - len(b"true")) if index == len(safe) - 1 and not excerpt else 0
             if envelope_bytes + selected_bytes + extra_bytes + full_source_extra > MAX_MODEL_CONTEXT_BYTES:
                 excerpt = True
                 break
