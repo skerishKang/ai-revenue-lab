@@ -279,6 +279,7 @@
             if (window.PadiemChatLifecycle?.recordPcProgress?.(article, value, pcProgressRunId)) {
               revealStreamStatus();
               window.PadiemChatLifecycle?.recordTaskEvent?.(article, "pc_work");
+              window.PadiemAccountSkills?.observePcProgress?.(pcProgressRunId, value);
             }
           } else if (frame.event === "heartbeat") {
             window.PadiemChatLifecycle?.recordPcHeartbeat?.(article, value);
@@ -435,6 +436,9 @@
           return true;
         }
         deps.applyStreamDone(article, data, answer, outboundMessages, contextSnapshot);
+        if (clawGeneralRequest && !signal?.aborted) {
+          void window.PadiemAccountSkills?.offerCompleted?.(article, pcProgressRunId);
+        }
         if (!signal?.aborted) window.PadiemChatPcSessionModule?.render?.(data, sessionScope);
         if (historicalStages.length) {
           const details = document.createElement("details");
