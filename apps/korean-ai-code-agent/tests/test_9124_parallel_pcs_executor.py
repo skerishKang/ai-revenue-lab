@@ -50,7 +50,7 @@ def _iso(stamp):
 
 
 class _Queue:
-    """The claim lane: hands each scripted dispatch out once and keeps the results.
+    """The claim queue: hands each scripted dispatch out once and keeps the results.
 
     ``one_per_pc`` is the server's claim slot: no second command for a PC while one
     is active there. A short-only poll is answered with short (read-only) work only.
