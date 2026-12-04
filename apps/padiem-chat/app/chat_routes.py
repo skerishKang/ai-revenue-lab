@@ -29,6 +29,7 @@ from .byok_client import CustomProviderError, complete_request_custom
 from .byok_credentials import CustomProviderSelectionError
 from .chat_pc_note import PC_TOOLS_ABSENT_NOTE, PC_TOOLS_CONNECTED_NOTE, PC_TOOLS_PRESENT_NOTE, pc_note_applies, pc_turn_note
 from .chat_stream_timing import ChatStreamTiming
+from .account_skill_search import maybe_chat_skill_context, with_skill_header
 from .config import Settings
 from .conversation_routes import _history_unavailable
 from .documents import DocumentAttachment, build_documents_context, build_project_files_context, combine_reference_context
@@ -1154,14 +1155,11 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
     calendar_response, util_scope, google_connector_turn = await _api_chat_stream_calendar(request, timing, uid, messages, conversation_id, store, latest_user_text, raw, browser_project_id)
     if calendar_response is not None: return calendar_response
     grounding_notice, auto_plan, reference_context, client = await _api_chat_stream_grounding(request, timing, messages, skill, reference_context, drive_context, identity_question, pc_work_result, util_scope, raw)
-    # Add account-approved procedure only as quoted reference data after
-    # grounding, never as an instruction with tool authority.
-    from .account_skill_search import lookup_for_request, with_skill_header
-    skill_error, skill_use = await lookup_for_request(request, raw, latest_user_text)
+    skill_error, skill_use, reference_context = await maybe_chat_skill_context(
+        request, raw, latest_user_text, reference_context,
+    )
     if skill_error is not None:
         return skill_error
-    if skill_use is not None:
-        reference_context = join_system_context(reference_context, skill_use["context"])
     async with chat_request_tier_context(request, raw.get("tier", "free")) as tier_binding:
         tier_id, route_model = tier_binding
         tier_id, route_model, policy, client, stream, latest_user = await _api_chat_stream_dispatch_prepare(request, timing, client, messages, uid, browser_project_id, google_connector_turn, skill, reference_context, tier_binding)
