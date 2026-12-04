@@ -129,8 +129,15 @@ def _markers(folder: Path) -> list[tuple[str, bytes]]:
 
 
 def _crypto_module():
-    path = Path(__file__).resolve().parents[2] / "scripts/ops/com2_backup.py"
-    if not path.is_file():
+    # Source-tree test and the already installed offsite crypto are supported.
+    # The standalone deployed sender has a different parent directory than
+    # the source checkout and must not guess a repo root.
+    candidates = (
+        Path(__file__).resolve().parents[2] / "scripts/ops/com2_backup.py",
+        Path("/opt/padiem/offsite-backup/com2_backup.py"),
+    )
+    path = next((candidate for candidate in candidates if candidate.is_file()), None)
+    if path is None:
         raise SnapshotRefused("crypto_module_missing")
     spec = importlib.util.spec_from_file_location("_queue_b_offsite_crypto", path)
     if spec is None or spec.loader is None:
