@@ -268,8 +268,9 @@
               flushChunk(true, true);
             }
             const reason = error && error.message;
+            // Preserve the safe server code. The composer owns localized copy.
             emitError(reason === "audio_too_large" || reason === "request_too_large"
-              ? "voice-recording-too-large" : ERROR_CODES.TRANSCRIBE_FAILED);
+              ? reason : ERROR_CODES.TRANSCRIBE_FAILED);
           }
         );
       }

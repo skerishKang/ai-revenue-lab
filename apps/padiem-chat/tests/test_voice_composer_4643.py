@@ -902,6 +902,31 @@ function toolsContains(env, node) {
   R.sync_error_during_start = { failed, late, retry, retried, network: env.log.network.length };
 }
 
+/* #9442: raw 413 refusal codes render the shipped locale, not server prose. */
+{
+  R.audio_size_refusals = {};
+  for (const code of ["audio_too_large", "request_too_large"]) {
+    const ctx = readyEnv();
+    ctx.button.dispatchEvent(new ctx.env.win.Event("click"));
+    emit(ctx.env, 0, "error", code);
+    const korean = {
+      key: ctx.status.getAttribute("data-locale-key"),
+      text: ctx.status.textContent,
+      matches_shipped: ctx.status.textContent === copy.ko["voice-error-audio-size"],
+      active: ctx.composer.getStatus().active,
+      network: ctx.env.log.network.length,
+    };
+    ctx.env.setLang("en");
+    ctx.env.win.dispatchEvent(new ctx.env.win.Event("padiem:localechange"));
+    const english = {
+      key: ctx.status.getAttribute("data-locale-key"),
+      text: ctx.status.textContent,
+      matches_shipped: ctx.status.textContent === copy.en["voice-error-audio-size"],
+    };
+    R.audio_size_refusals[code] = { korean, english };
+  }
+}
+
 console.log(JSON.stringify({ ok: true, results: R }));
 """
 
@@ -945,6 +970,22 @@ def test_locale_copy_covers_every_composer_key_in_both_languages() -> None:
     module = voice_static.source("voice-composer.js")
     for key in VOICE_KEYS:
         assert f'"{key}"' in module, f"module fallback table is missing {key}"
+
+
+def test_bounded_audio_size_codes_render_shipped_korean_and_english_copy() -> None:
+    """Both safe server codes map to existing client locale without leaked text."""
+    for code in ("audio_too_large", "request_too_large"):
+        outcome = _results["audio_size_refusals"][code]
+        korean = outcome["korean"]
+        english = outcome["english"]
+        assert korean["key"] == "voice-error-audio-size"
+        assert korean["text"] == _shipped["ko"]["voice-error-audio-size"]
+        assert korean["matches_shipped"] is True
+        assert korean["active"] is False
+        assert korean["network"] == 0
+        assert english["key"] == "voice-error-audio-size"
+        assert english["text"] == _shipped["en"]["voice-error-audio-size"]
+        assert english["matches_shipped"] is True
 
 
 def test_module_owns_no_engine_transport_or_send_path() -> None:

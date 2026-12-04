@@ -88,7 +88,7 @@ async def voice_stt_rpc(request: Request) -> JSONResponse:
         try:
             audio = await read_bounded_binary_upload(request, max_bytes=GROQ_DIRECT_ATTACHMENT_BYTES)
         except RequestBodyTooLarge:
-            return _error(413, "request_too_large", "녹음 파일은 25MB까지 보낼 수 있습니다. 짧게 나누어 다시 시도해 주세요.")
+            return _error(413, "request_too_large", "request_too_large")
         verified = verify_binary_voice_rpc(
             request.headers, audio, secret, int(time.time())
         )

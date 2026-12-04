@@ -123,9 +123,9 @@ _MAX_RESPONSE_BYTES = 1024 * 1024
 
 
 def _error(code: str, status: int) -> JSONResponse:
-    # Only fixed 413 explanations; the provider response text is never exposed.
-    messages = {"audio_too_large": '녹음 파일은 25MB까지 보낼 수 있습니다. 녹음을 짧게 나누어 다시 시도해 주세요.', "request_too_large": '녹음 요청이 너무 큽니다. 녹음을 짧게 나누어 다시 시도해 주세요.'}
-    return JSONResponse({"error": {"code": code, "message": messages.get(code, code)}}, status_code=status)
+    # The public voice boundary carries fixed codes only. The browser locale
+    # maps known codes to user-facing copy without exposing provider details.
+    return JSONResponse({"error": {"code": code, "message": code}}, status_code=status)
 
 
 def _identity_key(settings: Any, canonical_session_id: str) -> str:

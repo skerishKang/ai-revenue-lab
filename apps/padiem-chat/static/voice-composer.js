@@ -94,6 +94,8 @@
     "unsupported": STATUS_KEYS.ERROR_UNSUPPORTED,
     "speech-recognition-unsupported": STATUS_KEYS.ERROR_UNSUPPORTED,
     "voice-recording-too-large": STATUS_KEYS.ERROR_AUDIO_SIZE,
+    "audio_too_large": STATUS_KEYS.ERROR_AUDIO_SIZE,
+    "request_too_large": STATUS_KEYS.ERROR_AUDIO_SIZE,
   });
 
   function makeToken(win) {
