@@ -13,7 +13,7 @@ Scope: Groq Whisper only. Gemini Live and browser speech are unchanged.
 | File formats | flac, mp3, mp4, mpeg, mpga, m4a, ogg, wav, webm | Existing browser formats retained |
 | Free Whisper model baseline | 20 RPM, 2K RPD, 7,200 ASH, 28,800 ASD | No new client rate quota |
 | Developer catalog | V3 300 RPM/200K ASH; Turbo 400 RPM/400K ASH | Organization limit unknown |
-| JSON request size | No numeric limit published | Physical base64 envelope budget only |
+| STT request transport | Groq multipart direct-file cap 25 MB | Binary audio, max 25 MB in every hop; only live-token control uses JSON |
 | Max audio duration | No hard maximum published | No invented time-length rejection |
 
 Official references checked on 2026-12-05:
@@ -28,7 +28,7 @@ model choices, but no verified Free/Developer subscription fact. This review
 does not read the key value. The direct-file 25 MB cap applies regardless of
 the 100 MB Developer model-level file allowance for URL-based uploads.
 
-Physical and security protections: bounded base64/JSON request memory,
-bounded upstream response body, finite stalled-provider deadline, and
+Physical and security protections: bounded binary request streams and
+incrementally checked 25 MB, bounded response body, finite provider deadline, and
 server-only account/authorization. The finite deadline is not a provider
 maximum audio duration. Provider account error text is never echoed.
