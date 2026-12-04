@@ -37,6 +37,7 @@ ROLES = {
     "--dark-contrast-control-surface-hover": "rgba(255, 255, 255, .14)",
     "--dark-contrast-control-edge": "rgba(159, 192, 221, .28)",
     "--dark-contrast-control-ink": "#dbe8f3",
+    "--dark-contrast-sidebar-footer-base-ink": "#bdcdda",
 }
 
 THEME_OPTION = (
@@ -173,6 +174,7 @@ def test_the_sheet_reads_each_role_exactly_as_often_as_the_literals_it_replaced(
         "--dark-contrast-control-surface-hover": 1,
         "--dark-contrast-control-edge": 3,
         "--dark-contrast-control-ink": 3,
+        "--dark-contrast-sidebar-footer-base-ink": 1,
     }
     assert important_ink == 1
 
@@ -192,7 +194,7 @@ def test_both_important_declarations_survive_the_token_migration():
         if "!important" in value
     }
     assert flagged == {
-        (MUTED_COPY, "color", "#bdcdda !important"),
+        (MUTED_COPY, "color", "var(--dark-contrast-sidebar-footer-base-ink) !important"),
         (THEME_OPTION, "color", "var(--dark-contrast-control-ink) !important"),
     }
 
