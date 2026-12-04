@@ -48,7 +48,7 @@ async def search_enabled_skills(store: AccountSkillStore, uid: str, query: str, 
     needle = _normalize_search_query(query, limits.chat_search_query_chars)
     if not needle:
         return {"mode": "none", "matches": [], "selected": None}
-    scan_limit = -1 if limits.chat_search_results is None else limits.chat_search_results
+    scan_limit = -1 if limits.chat_search_results is None else limits.chat_search_results  # tier-limit-keep: 3 SQLite/D1 LIMIT -1 means administrator has no member cap
     # Name in request OR request in name; likewise for 'when to use' copy.
     # All user text is a bound SQLite literal. Neither wildcard nor SQL grammar
     # can be interpreted as search commands.
@@ -85,9 +85,9 @@ async def search_enabled_skills(store: AccountSkillStore, uid: str, query: str, 
     # Exact or unique literal containment is a clear match. Competing equal
     # ranks must be selected by the user; never guess based on recency alone.
     best_rank = ranked[0][0]
-    mode = "auto" if best_rank <= 3 and sum(
-        rank == best_rank for rank, _ in ranked
-    ) == 1 else "choose"
+    mode = "auto" if best_rank <= 3 and not any(
+        rank == best_rank for rank, _ in ranked[1:]
+    ) else "choose"
     return {"mode": mode, "matches": matches,
             "selected": matches[0] if mode == "auto" else None}
 
