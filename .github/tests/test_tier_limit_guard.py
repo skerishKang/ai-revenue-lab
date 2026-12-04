@@ -229,6 +229,24 @@ class TierLimitGuardTests(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "only shrink"):
                 guard.check_base("base", previous + "d\t4\trange\th\n")
 
+    def test_existing_bound_can_move_but_cannot_gain_an_allowance(self):
+        previous = "old-path\t2256\tslice\tmatching-expression\n"
+
+        def base_git(*args):
+            return b"blob" if args[0] == "ls-tree" else previous.encode()
+
+        with patch.object(guard, "git", base_git):
+            guard.check_base("base", "new-path\t44\tslice\tmatching-expression\n")
+            with self.assertRaisesRegex(SystemExit, "only shrink"):
+                guard.check_base("base", "new-path\t44\tslice\tdifferent-expression\n")
+            with self.assertRaisesRegex(SystemExit, "only shrink"):
+                guard.check_base("base", previous + "new-path\t44\tslice\tmatching-expression\n")
+            with self.assertRaisesRegex(SystemExit, "only shrink"):
+                guard.check_base("base", "new-path\t44\tslice\tmatching-expression\n"
+                                         "other-path\t51\tslice\tmatching-expression\n")
+            with self.assertRaisesRegex(SystemExit, "only shrink"):
+                guard.check_base("base", "old-path\t45\tslice\tmatching-expression\n")
+
     def test_adopt_takes_in_only_the_sites_of_a_new_reason(self):
         known, fresh, same_reason = ("p", "slice", "e"), ("p", "range", "r"), ("p", "slice", "n")
         with TemporaryDirectory() as tmp:
