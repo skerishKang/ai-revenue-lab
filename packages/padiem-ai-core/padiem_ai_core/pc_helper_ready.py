@@ -27,7 +27,10 @@ _RELEASE = re.compile(r"[0-9][0-9A-Za-z._-]{0,63}")
 HELPER_UPDATE_RESULTS = frozenset({"current", "pending", "success", "hash_mismatch", "signature_mismatch",
                                    "manifest_rejected", "download_failed", "deferred", "rollback", "registration_failed", "available",
                                    # #9293: a recorded hash that was not the installed file was repaired / repair stopped after repeats.
-                                   "drift_repaired", "drift_repair_limited"})
+                                   "drift_repaired", "drift_repair_limited",
+                                   # #8961: the run stopped at a named stage (replace, restart, ...) and said so in the
+                                   # install record; the stage word itself stays local to the PC.
+                                   "run_failed"})
 REGISTRATION_ERRORS = frozenset({"updater_running", "excluded_computer", "missing_fixed_source",
                                  "invalid_install_record", "installed_digest_mismatch", "task_registration_failed",
                                  "task_registration_timeout", "task_process_start_failed", "version_unavailable"})
