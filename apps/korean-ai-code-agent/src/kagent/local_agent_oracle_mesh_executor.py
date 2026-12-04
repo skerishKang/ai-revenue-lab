@@ -2936,6 +2936,10 @@ def main(environ: Optional[dict[str, str]] = None) -> int:
                                     optional PC-step deadline in seconds, default
                                     30; the read and desktop lanes wait four times
                                     this, exactly as they did before 2026-10-17
+      PADIEM_MESH_FAILOVER_WIRING    1 enables the existing supervisor state
+                                    as a fail-closed standby claim gate; default off
+      MESH_FAILOVER_STATE_PATH      supervisor's existing decision state file
+      MESH_FAILOVER_LOCAL_TARGET    oracle, required for an enabled claim gate
       MESH_FAILOVER_DEVICE_ID       optional comma-separated devices (max 8);
                                     poll carries one beat per device
       ORACLE_MESH_HELPER_READY_REPORT
@@ -3083,7 +3087,9 @@ def main(environ: Optional[dict[str, str]] = None) -> int:
             if _is_loopback_channel_origin(chat_origin) else None
         )
 
+        from .local_agent_mesh_failover_wiring import configured_claim_gate
         executor_kwargs = dict(
+            claim_gate=configured_claim_gate(env),
             session_enabled=session_enabled_from_env(env),
             chat_origin=chat_origin,
             channel_secret=_read_secret_file(
