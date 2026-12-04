@@ -5,6 +5,11 @@ on:
       - 'deploy/host-com2/chat/**'
       - 'deploy/host-com2/b14/install.sh'
       - 'deploy/host-com2/deploy_from_main.sh'
+      # The host-side watch reads the installed module under connector-watch and
+      # the deploy copy of its contract under tests; a change to either must run
+      # both contract files even when no Chat packaging file moves.
+      - 'deploy/host-com2/connector-watch/**'
+      - '.github/tests/test_connector_watch_host.py'
       - 'deploy/host-com2/tests/**'
       - 'deploy/host-com2/README.md'
       - 'deploy/chat-release/**'
@@ -34,5 +39,9 @@ jobs:
         run: python -m unittest discover -s deploy/host-com2/chat/tests -q
       - name: Deploy-from-main plan, apply, rollback and migration stop
         run: python -m unittest discover -s deploy/host-com2/tests -q
+      # The discover above collects the deploy copy of the host watch contract.
+      # The .github copy lives outside that tree, so run it in its own step.
+      - name: Host-side watch contracts (offline)
+        run: python .github/tests/test_connector_watch_host.py
       - name: Chat release script contracts (parser, dry-run plan, no secret echo)
         run: python -m unittest discover -s deploy/chat-release/tests -q
