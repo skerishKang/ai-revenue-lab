@@ -202,6 +202,7 @@ from .claw_general_intake import (
     _claw_general_session_custom,
 )
 
+from .account_skill_revision import record_used_skill
 from .account_skill_search import (
     preflight_claw_reference, combine_claw_skill_context,
     finalize_skill_response, live_skill_response,
@@ -579,6 +580,7 @@ async def claw_general_execute(request: Request) -> JSONResponse | Response:
     combined_system_context = combine_claw_skill_context(context["combined_system_context"], skill_use)
     pc_action_context = context["pc_action_context"]
     pc_delegation = context["pc_delegation"]
+    await record_used_skill(request, skill_use, run.run_id, user_text)
 
     if live_requested:
         live_args = {"product_tier": product_tier, "subject_id": subject_id,
