@@ -495,17 +495,24 @@ async def _engine_pc_files_call_dispatch(
             parser_ready = await paired_document_parser_ready(
                 getattr(getattr(request, "app", None), "state", None),
                 device_id=target.get("device_id") or target.get("node_ref") or selected or "",
-            ) if is_office_name(relative) else False
+            ) if is_office_name(relative) and "xlsx_list" not in payload else False
             if job_operation is not None:
                 job_operation["selectors"] = {key: payload[key] for key in (
-                    "offset", "length", "start_line", "line_count", "page", "page_count", "sheet", "range",
+                    "offset", "length", "start_line", "line_count", "page", "page_count", "sheet", "range", "xlsx_list",
                 ) if key in payload}
             line_mode = "start_line" in payload or "line_count" in payload
             pdf_mode = "page" in payload or "page_count" in payload
             xlsx_mode = "sheet" in payload or "range" in payload
-            if sum((line_mode, pdf_mode, xlsx_mode)) > 1:
+            xlsx_list_mode = "xlsx_list" in payload
+            if sum((line_mode, pdf_mode, xlsx_mode, xlsx_list_mode)) > 1:
                 return _error(422, "oracle_mesh_file_range_invalid"), {}
-            if pdf_mode or xlsx_mode:
+            if xlsx_list_mode:
+                if (payload["xlsx_list"] is not True or not relative or not relative.lower().endswith(".xlsx")
+                        or "offset" in payload or "length" in payload):
+                    return _error(422, "oracle_mesh_file_range_invalid"), {}
+                command = pc_read_chunk_command(
+                    root=root, relative=relative, source_max_bytes=source_max_bytes, xlsx_list=True)
+            elif pdf_mode or xlsx_mode:
                 from padiem_ai_core.pc_document_selectors import valid_pdf_selection, valid_xlsx_selection
                 if ("offset" in payload or "length" in payload or not relative
                         or (pdf_mode and not valid_pdf_selection(
@@ -681,7 +688,7 @@ async def _engine_pc_files_call_verify(
         extra_fields = {"write": {"content"}, "move": {"destination"},
                         "edit": {"old_text", "new_text", "replace_all"},
                         "search": {"query", "search_mode"},
-                        "read_chunk": ({"page", "page_count"} if (
+                        "read_chunk": ({"xlsx_list"} if "xlsx_list" in payload else {"page", "page_count"} if (
                             "page" in payload or "page_count" in payload
                         ) else {"sheet", "range"} if (
                             "sheet" in payload or "range" in payload

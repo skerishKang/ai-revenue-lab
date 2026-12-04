@@ -17,6 +17,8 @@ def valid_chunk_selectors(
 ) -> bool:
     if not isinstance(selectors, dict):
         return False
+    if selectors == {"xlsx_list": True} and selectors["xlsx_list"] is True:
+        return True
     if set(selectors) == {"page", "page_count"}:
         return valid_pdf_selection(
             selectors["page"], selectors["page_count"], max_page_count=limits.read_pdf_max_pages)
@@ -38,6 +40,7 @@ def pc_chunk_projection(
     page: int | None = None, page_count: int | None = None,
     sheet: str | None = None, cell_range: str | None = None,
     limits: PcToolLimits = MEMBER_LIMITS,
+    xlsx_list: bool = False,
 ) -> dict[str, Any]:
     """Bound one range answer to the rows a model may see.
 
@@ -66,6 +69,11 @@ def pc_chunk_projection(
             bounded if bounded in {"encrypted", "ocr_required", "source_limit_exceeded"}
             else "pc_chunk_" + bounded, "PC range read failed",
         )
+    if xlsx_list is True:
+        from .pc_xlsx_sheet_list import project_xlsx_sheet_list
+        if any(v is not None for v in (offset, length, start_line, line_count, page, page_count, sheet, cell_range)):
+            raise ToolHandlerError("pc_chunk_output_invalid", "Mixed XLSX metadata selectors")
+        return project_xlsx_sheet_list(parsed, output)
     unit = parsed.get("unit")
     size = parsed.get("size_bytes")
     if page is not None or page_count is not None or sheet is not None or cell_range is not None:

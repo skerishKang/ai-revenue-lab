@@ -686,6 +686,14 @@ def _is_image_path(value) -> bool:
     return isinstance(value, str) and value.lower().endswith(_IMAGE_READ_SUFFIXES)
 
 
+def _is_xlsx_list_request(arguments: Mapping) -> bool:
+    path = arguments.get("path")
+    return (isinstance(path, str) and path.lower().endswith(".xlsx")
+            and not any(key in arguments for key in (
+                "offset", "length", "start_line", "line_count", "page", "page_count", "sheet", "range"
+            )))
+
+
 def _pc_read_chunk_wire_arguments(arguments: Mapping) -> dict:
     """Preserve the exact closed read selectors on the existing Engine wire.
 
@@ -693,6 +701,8 @@ def _pc_read_chunk_wire_arguments(arguments: Mapping) -> dict:
     projection keeps the public MCP handler below the structure ratchet's
     300-line function ceiling without widening any caller authority.
     """
+    if _is_xlsx_list_request(arguments):
+        return {"path": arguments["path"], "xlsx_list": True}
     if "start_line" in arguments:
         return {"path": arguments["path"],
                 "start_line": arguments["start_line"], "line_count": arguments["line_count"]}
@@ -943,12 +953,11 @@ async def execute_mcp_pc_tool(request, principal, tool_name, arguments, *, appro
                 "pc_search_contents": "files_search_contents",
                 "pc_file_info": "files_info"}.get(tool_name, scope)
     if tool_name == "pc_read" and (
-            "offset" in arguments or "length" in arguments
+            _is_xlsx_list_request(arguments) or "offset" in arguments or "length" in arguments
             or "start_line" in arguments or "line_count" in arguments
             or "page" in arguments or "page_count" in arguments
             or "sheet" in arguments or "range" in arguments):
-        # A range read is the Engine's own chunk tool. Without the two
-        # arguments this stays exactly the whole-file read it always was.
+        # A range or XLSX metadata read uses the existing read-only chunk tool.
         plan_key, tool_id = "files_chunk", "claw.pc.read_file_chunk"
     if tool_name == "pc_search" and arguments.get("recursive") is True:
         # The recursive search tool accepts every grant when no path is named.

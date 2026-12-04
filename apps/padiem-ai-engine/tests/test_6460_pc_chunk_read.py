@@ -318,3 +318,33 @@ def test_a_search_match_carries_the_byte_offset_of_the_text_file_match():
     projected = _pc_search_projection(answer, query="견적", mode="content")
     assert projected["entries"][0]["byte_offset"] == 83
     assert "byte_offset" not in projected["entries"][1]
+
+
+@pytest.mark.asyncio
+async def test_xlsx_metadata_dispatch_and_projection(monkeypatch):
+    captured = []
+    metadata = {"ok": True, "unit": "sheets", "size_bytes": 1200,
+                "sheets": [{"name": "One", "range": "A1:D30"}, {"name": "Two", "range": "알 수 없음"}]}
+    _install_wire(monkeypatch, [json.dumps(metadata, ensure_ascii=False)], captured=captured)
+    answer = await _chunk_handler()({"path": "book.xlsx", "xlsx_list": True})
+    assert captured[0]["op"] == "read_chunk"
+    assert captured[0]["xlsx_list"] is True
+    assert set(captured[0]) == {"op", "path", "xlsx_list", "tool_call_ref"}
+    projection = json.loads(answer["output"])
+    assert projection["sheets"] == metadata["sheets"]
+    assert projection["eof"] is True
+    assert "sheet 와 range 를 함께 주면 셀을 읽습니다" in projection["text"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("arguments", [
+    {"path": "book.xlsx", "xlsx_list": False},
+    {"path": "book.xlsx", "xlsx_list": True, "sheet": "One", "range": "A1:B2"},
+    {"path": "other.bin", "xlsx_list": True},
+])
+async def test_invalid_xlsx_metadata_selector_refused(monkeypatch, arguments):
+    captured = []
+    _install_wire(monkeypatch, [], captured=captured)
+    with pytest.raises(ToolHandlerError):
+        await _chunk_handler()(arguments)
+    assert not captured
