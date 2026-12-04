@@ -22,25 +22,25 @@ from test_8981_account_skill_api import (
 
 def test_unique_name_search_is_server_verified_and_owner_scoped(world):
     skill = approve(world, propose(world, name="Check files", description="Review files"))
-    exact = world.request("GET", "/matches?query=Check%20files")
+    exact = world.request("GET", "?query=Check%20files")
     assert exact.status_code == 200, exact.text
     assert exact.json()["mode"] == "auto"
     assert exact.json()["selected"]["skill_id"] == skill["skill_id"]
-    partial = world.request("GET", "/matches?query=Please%20Check%20files%20now")
+    partial = world.request("GET", "?query=Please%20Check%20files%20now")
     assert partial.status_code == 200, partial.text
     assert partial.json()["selected"]["skill_id"] == skill["skill_id"]
     # A named foreign account can search nothing belonging to this owner.
-    other = world.request("GET", "/matches?query=Check%20files", uid=OTHER)
+    other = world.request("GET", "?query=Check%20files", uid=OTHER)
     assert other.status_code == 200, other.text
     assert other.json()["matches"] == []
     assert other.json()["mode"] == "none"
-    assert world.request("GET", "/matches?query=Check%20files", uid=None).status_code == 401
+    assert world.request("GET", "?query=Check%20files", uid=None).status_code == 401
 
 
 def test_equal_rank_requires_choice_not_implicit_use(world):
     first = approve(world, propose(world, name="Check files", description="Files"))
     second = approve(world, propose(world, name="Check folders", description="Folders"))
-    ambiguous = world.request("GET", "/matches?query=Check%20files%20and%20Check%20folders")
+    ambiguous = world.request("GET", "?query=Check%20files%20and%20Check%20folders")
     assert ambiguous.status_code == 200
     data = ambiguous.json()
     assert data["mode"] == "choose"
@@ -56,20 +56,20 @@ def test_enabled_toggle_rejects_cross_account_and_immediately_hides_candidate(wo
     assert world.request("PATCH", "/" + sid, {"enabled": False}, uid=OTHER).status_code == 404
     assert world.request("PATCH", "/" + sid, {"enabled": "false"}).status_code == 400
     assert world.request("PATCH", "/" + sid, {"enabled": False}).json()["skill"]["enabled"] is False
-    assert world.request("GET", "/matches?query=Check%20files").json()["matches"] == []
+    assert world.request("GET", "?query=Check%20files").json()["matches"] == []
     assert world.request("GET", "/" + sid).json()["skill"]["enabled"] is False
     assert world.request("PATCH", "/" + sid, {"enabled": True}).json()["skill"]["enabled"] is True
-    assert world.request("GET", "/matches?query=Check%20files").json()["mode"] == "auto"
+    assert world.request("GET", "?query=Check%20files").json()["mode"] == "auto"
 
 
 def test_literal_korean_needle_and_long_query_are_not_sql_patterns(world):
     skill = approve(world, propose(world, name="한글 문서 정리", description="반복 서류 정리"))
-    found = world.request("GET", "/matches?query=" + "한글%20문서%20정리")
+    found = world.request("GET", "?query=" + "한글%20문서%20정리")
     assert found.status_code == 200
     assert found.json()["selected"]["skill_id"] == skill["skill_id"]
     # Wildcards are literal; unlike LIKE, % and _ are not query operators.
-    assert world.request("GET", "/matches?query=%25").json()["matches"] == []
-    assert world.request("GET", "/matches?query=_").json()["matches"] == []
+    assert world.request("GET", "?query=%25").json()["matches"] == []
+    assert world.request("GET", "?query=_").json()["matches"] == []
 
 
 @pytest.mark.parametrize("invalid", [
@@ -124,6 +124,6 @@ def test_untrusted_skill_text_is_json_reference_not_new_system_permission():
 
 def test_existing_draft_never_becomes_searchable_before_approval(world):
     draft = propose(world, name="Check files")
-    assert world.request("GET", "/matches?query=Check%20files").json()["matches"] == []
+    assert world.request("GET", "?query=Check%20files").json()["matches"] == []
     assert approve(world, draft)["version"] == 1
-    assert world.request("GET", "/matches?query=Check%20files").json()["mode"] == "auto"
+    assert world.request("GET", "?query=Check%20files").json()["mode"] == "auto"
