@@ -35,7 +35,7 @@ html[data-theme="padiem-glass"] body .app-shell[data-state="chat"] .assistant-co
 }
 
 html[data-theme="padiem-glass"] body .app-shell:is([data-state="chat"],[data-state="claw"]) .assistant-message {
-  grid-template-columns: 32px minmax(0, 1fr);
+  grid-template-columns: var(--glass-brand-avatar) minmax(0, 1fr);
   gap: var(--padiem-chat-meta-gap);
 }
 
@@ -60,9 +60,9 @@ html[data-theme="padiem-glass"] body .app-shell[data-state="chat"] .assistant-co
  * the opposite conversation padding: match left/right panel gutters. */
 html[data-theme="padiem-glass"] body .app-shell[data-state="chat"] .assistant-content > .error-box {
   box-sizing: border-box;
-  /* Left inset = conversation padding + avatar (32px) + meta gap.
+  /* Left inset = conversation padding + avatar + meta gap.
    * Reserve exactly avatar+gap on the right for symmetric panel gutters. */
-  width: calc(100% - 32px - var(--padiem-chat-meta-gap));
+  width: calc(100% - var(--glass-brand-avatar) - var(--padiem-chat-meta-gap));
   max-width: 100%;
   min-width: 0;
 }
