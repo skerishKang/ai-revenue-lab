@@ -1,7 +1,8 @@
 # Stage 2 (#9422): existing standby failover wiring
 
-This change is code-only and **disabled by default**. Nothing here installs,
-restarts, reconfigures, fails over or deploys a production service.
+This original stage-2 wiring change was code-only and **disabled by default**.
+The subsequently approved standby **source-only release upgrade** and its
+execution evidence are recorded below. Both failover switches remain off.
 
 ## Existing standby setup
 
@@ -41,7 +42,7 @@ The route can change before the standby sees a PC. The executor remains closed
 until the supervisor observes local_can_execute=true. Queue identity,
 primary-side fencing and duplicate-work safety need further end-to-end tests.
 
-## Bring standby to the exact approved main version (NOT EXECUTED)
+## Original approved release-upgrade proposal (see executed record below)
 
 1. In a separate staging checkout, resolve the approved origin/main full SHA.
    Compare its module blobs with installed files using git hash-object and
@@ -89,13 +90,13 @@ No production SSH forwarding, service restart, queue write or failover occurs.
 
 ---
 
-## 2026-12-04 verified standby version plan — pinned SHA, NOT APPLIED
+## 2026-12-04 standby version upgrade — approved and applied
 
-This is a **deployment proposal**, not an instruction to activate an untested
-takeover. The inventory was gathered read-only, and the candidate was cloned
-and imported under an auto-cleaned temporary directory only. No installed
-source, secret environment, systemd unit, timer, heartbeat receiver or live
-database was modified.
+This upgrade was approved separately after the read-only temporary checkout.
+Only a new versioned source tree, separate virtualenv and two existing service
+path overrides were created. The original installed source, existing virtualenv,
+secret EnvironmentFiles, persisted decision/epoch, monitor unit and heartbeat
+receiver were **not** modified. No actual failover or live job was performed.
 
 **Approved source commit:** f085fdaefd0f3fd72bcac7d75637c1c26925418b.
 
@@ -131,7 +132,7 @@ Do not publish the private host paths, host/address, credentials or any
 environment-file values. The variables below must be supplied privately from
 the verified systemd unit inventory. No example changes an existing env file.
 
-### A. Candidate preparation (future, separate approval only)
+### A. Candidate preparation (executed under approval)
 
 Use a **new versioned release directory**; leave the installed source,
 virtualenv and existing waiting wrapper intact. The following commands are
@@ -150,16 +151,19 @@ test -f "$LEGACY_CLAIM_WRAPPER" && test -x "$LEGACY_VENV_PYTHON"
 
 candidate="$RELEASES_ROOT/$TARGET_SHA"
 test ! -e "$candidate"
-mkdir -p "$candidate"
-git clone --filter=blob:none --no-checkout "$REPO_URL" "$candidate/repo"
-git -C "$candidate/repo" fetch --depth=1 --no-tags origin "$TARGET_SHA"
-git -C "$candidate/repo" checkout --detach "$TARGET_SHA"
+mkdir -p "$candidate/repo"
+git -C "$candidate/repo" init -q
+git -C "$candidate/repo" remote add origin "$REPO_URL"
+git -C "$candidate/repo" sparse-checkout init --cone
+git -C "$candidate/repo" sparse-checkout set   apps/korean-ai-code-agent packages/padiem-ai-core packages/padiem-control-plane
+git -C "$candidate/repo" -c protocol.version=2 fetch   --depth=1 --filter=blob:none --no-tags origin "$TARGET_SHA"
+git -C "$candidate/repo" checkout --detach -q "$TARGET_SHA"
 test "$(git -C "$candidate/repo" rev-parse HEAD)" = "$TARGET_SHA"
 
 python3.11 -m venv "$candidate/venv"
 export PIP_CACHE_DIR="$candidate/pip-cache"
 "$candidate/venv/bin/python" -m pip install --no-input 'httpx==0.28.1'
-"$candidate/venv/bin/python" -m pip install --no-input \
+"$candidate/venv/bin/python" -m pip install --no-input --no-deps \
   "$candidate/repo/apps/korean-ai-code-agent"
 ~~~
 
@@ -204,7 +208,8 @@ if not sep:
     raise SystemExit("wrapper_missing_newline")
 text = (first + "\n"
         + "export PYTHONPATH=" + pythonpath + "\n"
-        + "export PADIEM_MESH_FAILOVER_WIRING=0\n" + rest)
+        + "export PADIEM_MESH_FAILOVER_WIRING=0\n"
+        + "export PADIEM_MESH_FAILOVER_ROUTE_DELIVERY=0\n" + rest)
 candidate_wrapper = root / "claim-wait.sh"
 candidate_wrapper.write_text(text, encoding="utf-8")
 candidate_wrapper.chmod(0o700)
@@ -214,6 +219,7 @@ supervisor.write_text(
     "#!/usr/bin/env bash\nset -euo pipefail\n"
     + "export PYTHONPATH=" + pythonpath + "\n"
     + "export PADIEM_MESH_FAILOVER_ROUTE_DELIVERY=0\n"
+    + "export PADIEM_MESH_FAILOVER_WIRING=0\n"
     + "exec " + shlex.quote(str(venv_python))
     + " -m kagent.local_agent_mesh_failover\n",
     encoding="utf-8",
@@ -283,21 +289,24 @@ exec_drop="$SYSTEMD_UNIT_DIR/padiem-oracle-mesh-executor.service.d/90-pinned-rel
 super_drop="$SYSTEMD_UNIT_DIR/padiem-mesh-failover.service.d/90-pinned-release.conf"
 test ! -e "$exec_drop" && test ! -e "$super_drop"
 
-# First stop only the controller timer to avoid half-old / half-new passes.
-sudo systemctl stop padiem-mesh-failover.timer
-sudo install -d -m 0755 "$(dirname "$exec_drop")" "$(dirname "$super_drop")"
-
+# Stage exactly the two permitted service-path overrides in the versioned
+# candidate before stopping the periodic controller.
+exec_cfg="$candidate/padiem-oracle-mesh-executor-90.conf"
+super_cfg="$candidate/padiem-mesh-failover-90.conf"
 printf '[Service]\nWorkingDirectory=%s\nExecStart=\nExecStart=%s\n' \
-  "$candidate_source" "$candidate/claim-wait.sh" |
-  sudo tee "$exec_drop" >/dev/null
+  "$candidate_source" "$candidate/claim-wait.sh" > "$exec_cfg"
 printf '[Service]\nWorkingDirectory=%s\nExecStart=\nExecStart=%s\n' \
-  "$candidate_source" "$candidate/failover-start.sh" |
-  sudo tee "$super_drop" >/dev/null
+  "$candidate_source" "$candidate/failover-start.sh" > "$super_cfg"
 
-sudo systemctl daemon-reload
-sudo systemctl restart padiem-oracle-mesh-executor.service
-sudo systemctl start padiem-mesh-failover.service
-sudo systemctl start padiem-mesh-failover.timer
+# Do not pause the independent monitor or the heartbeat SSH receiver.
+sudo -n systemctl stop padiem-mesh-failover.timer
+sudo -n install -d -m 0755 "$(dirname "$exec_drop")" "$(dirname "$super_drop")"
+sudo -n install -m 0644 "$exec_cfg" "$exec_drop"
+sudo -n install -m 0644 "$super_cfg" "$super_drop"
+sudo -n systemctl daemon-reload
+sudo -n systemctl restart padiem-oracle-mesh-executor.service
+sudo -n systemctl start padiem-mesh-failover.service
+sudo -n systemctl start padiem-mesh-failover.timer
 sudo systemctl is-active --quiet padiem-oracle-mesh-executor.service
 sudo systemctl is-active --quiet padiem-mesh-failover.timer
 sudo systemctl is-active --quiet padiem-com2-monitor.timer
@@ -341,7 +350,9 @@ sudo systemctl is-active --quiet padiem-com2-monitor.timer
 ~~~
 
 Use an approved maintenance window with an independent operator ready to
-abort. These commands are intentionally **not executed by this PR**.
+abort. These rollback commands were **not** executed: the approved release switch
+passed its postchecks. They remain the tested logical reverse of the two
+overrides, with the original service definitions and source still intact.
 
 ### F. Disruption and false-failover controls
 
@@ -369,5 +380,54 @@ heartbeat receiver running at all times.
 **Gate for the later approval:** versioned candidate import, dependency
 inventory, waiting-wrapper parity, unit override diff, read-only device
 visibility, persisted epoch stability, healthy heartbeat, exact rollback
-and double-claim prevention must all be checked. This is a source-upgrade
-plan only, not a queue recovery or live failover rehearsal.
+and double-claim prevention must all be checked. This completed source upgrade is **not** a queue recovery or live failover
+rehearsal. Both opt-in failover switches remain disabled.
+
+### G. Approved execution evidence (2026-12-04, KST)
+
+| Event | Actual time/result |
+| --- | --- |
+| Initial guarded preflight | 21:42:44: heartbeat 36.1 seconds old; epoch 33, primary active/route, standby execution false, timers active |
+| Candidate source and new virtualenv | 21:43:39–21:44:13: exact pinned SHA; Python 3.11.15, httpx 0.28.1, code-agent package; four imports passed |
+| Candidate launchers and default-off assertions | 21:46:23: original waiting control flow preserved; both opt-in flags explicitly 0 in each launcher |
+| Immediate pre-cutover guard | 21:49:53: heartbeat 34.0 seconds old; epoch 33, primary route/claim, standby execution false |
+| Supervisor timer stopped | 21:49:53 |
+| Executor service restarted onto candidate launcher | 21:49:55 |
+| New supervisor one-pass completed | 21:50:00; successful |
+| Supervisor timer resumed | 21:50:00; **6.4 seconds** paused |
+| Immediate state/heartbeat | Epoch 33; primary claim and route retained; standby execution false; heartbeat 40.4 seconds old; secret EnvironmentFile metadata unchanged |
+| Subsequent supervisor timer tick | 21:52:00; successful, epoch 33 |
+| Subsequent monitor timer tick | 21:51:28; **healthy**, consecutive failures 0 |
+| Primary PC connector inventory | Read-only device availability check succeeded |
+| Rollback | **Not required / not executed** |
+
+**Preflight correction:** a first safeguarded cutover attempt stopped
+*before* changing units or stopping timers because the monitor's protected
+EnvironmentFile did not grant read permission. The successful cutover
+compared filesystem metadata (size, modification nanoseconds, inode and
+mode) rather than reading any secret values. The metadata was unchanged
+after the unit reload and restart. No environment file was edited.
+
+**Exact applied command differences from the earlier proposal:**
+- The checkout was built with Git init + cone sparse-checkout + pinned
+  filtered fetch rather than a full clone; the checked HEAD exactly
+  matched the approved SHA.
+- The candidate Python package was installed with --no-deps after
+  installing the necessary httpx dependency, instead of modifying the
+  existing virtualenv.
+- The two new launcher scripts each explicitly export **both** failover
+  switches as 0.
+- The two drop-in fragments were staged inside the versioned candidate
+  and installed with noninteractive sudo install, not piped through tee.
+- The stop/restart/one-pass/resume sequence ran as one guarded SSH command
+  with automatic drop-in disable/rollback on failure; all operational
+  checks passed, so the rollback branch was not run.
+- The independent monitor unit and heartbeat receiver were never
+  restarted. No decision state, epoch or received heartbeat file was
+  edited.
+
+**Operational conclusion:** the standby is running the pinned release's
+waiting wrapper and supervisor under the new virtualenv and source tree;
+it is deliberately **not claiming** the primary's work. This is not
+a demonstration that full automatic queue/PC failover is available.
+
