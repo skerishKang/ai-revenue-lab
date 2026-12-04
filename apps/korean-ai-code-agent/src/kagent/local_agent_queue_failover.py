@@ -80,8 +80,11 @@ def is_prior_claim(dispatch, environ: dict[str, str] | None = None,
 
 
 def outcome_text(dispatch) -> str:
-    if getattr(dispatch, "kind", None) == "read":
-        return UNCONFIRMED_READ
-    if getattr(dispatch, "read_only", False) is True:
+    kind = getattr(dispatch, "kind", None)
+    # A shell/desktop command warrants the double-execution warning even
+    # when its caller claimed it would only read. This is about side effects.
+    if kind in ("command", "desktop"):
+        return UNCONFIRMED_MUTATION
+    if kind == "read" or getattr(dispatch, "read_only", False) is True:
         return UNCONFIRMED_READ
     return UNCONFIRMED_MUTATION
