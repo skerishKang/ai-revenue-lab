@@ -103,12 +103,8 @@ def test_declared_over_limit_refused_before_stream_is_read():
     assert read_called == []
 
 
-def test_413_refusal_is_code_only_and_shipped_locale_preserves_korean_guidance():
-    """The public response remains private; the same Korean copy lives in UI."""
-    from pathlib import Path
-
-    expected_ko = "녹음 파일은 25MB까지 보낼 수 있습니다. 녹음을 짧게 나누어 다시 시도해 주세요."
-    expected_en = "Audio can be up to 25 MB. Record a shorter part and try again."
+def test_413_refusal_is_code_only_even_for_file_size_errors():
+    """Every public 413 response is a fixed code, never localized server prose."""
     for code in ("audio_too_large", "request_too_large"):
         response = voice._error(code, 413)
         assert response.status_code == 413
@@ -117,27 +113,6 @@ def test_413_refusal_is_code_only_and_shipped_locale_preserves_korean_guidance()
     assert json.loads(voice._error("invalid_audio", 400).body) == {
         "error": {"code": "invalid_audio", "message": "invalid_audio"}
     }
-    app_root = Path(__file__).resolve().parents[1]
-    for path in (app_root / "static" / "locale-chat.js",
-                 app_root / "tests" / "fixtures" / "locale_merged.js"):
-        shipped = path.read_text(encoding="utf-8")
-        assert shipped.count(f'"voice-error-audio-size": "{expected_ko}"') == 1, path
-        assert shipped.count(f'"voice-error-audio-size": "{expected_en}"') == 1, path
-    composer = (app_root / "static" / "voice-composer.js").read_text(encoding="utf-8")
-    for code in ("audio_too_large", "request_too_large"):
-        assert f'"{code}": STATUS_KEYS.ERROR_AUDIO_SIZE' in composer
-
-
-def test_recorded_wiring_preserves_bounded_server_codes_for_composer():
-    """Safe 413 codes travel through fetch rejection into the localized UI."""
-    from pathlib import Path
-
-    wiring = (Path(__file__).resolve().parents[1] / "static" /
-              "voice-stt-wiring.js").read_text(encoding="utf-8")
-    assert 'const code = payload && payload.error && payload.error.code;' in wiring
-    assert 'throw new Error(code || ERROR_CODES.TRANSCRIBE_FAILED);' in wiring
-    assert 'emitError(reason === "audio_too_large" || reason === "request_too_large"' in wiring
-    assert '? reason : ERROR_CODES.TRANSCRIBE_FAILED' in wiring
 
 
 def test_live_token_and_browser_speech_have_no_new_audio_guard():

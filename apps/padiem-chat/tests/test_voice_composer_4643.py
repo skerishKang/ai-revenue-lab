@@ -973,7 +973,16 @@ def test_locale_copy_covers_every_composer_key_in_both_languages() -> None:
 
 
 def test_bounded_audio_size_codes_render_shipped_korean_and_english_copy() -> None:
-    """Both safe server codes map to existing client locale without leaked text."""
+    """Both safe server codes map to exact shipped copy, in both locales."""
+    ko = "녹음 파일은 25MB까지 보낼 수 있습니다. 녹음을 짧게 나누어 다시 시도해 주세요."
+    en = "Audio can be up to 25 MB. Record a shorter part and try again."
+    # The fixture and the currently shipped locale group must agree. This
+    # checks semantic parsed keys; the real composer harness checks UI text.
+    assert locale_bundle.keys("ko")["voice-error-audio-size"] == ko
+    assert locale_bundle.keys("en")["voice-error-audio-size"] == en
+    assert _shipped["ko"]["voice-error-audio-size"] == ko
+    assert _shipped["en"]["voice-error-audio-size"] == en
+
     for code in ("audio_too_large", "request_too_large"):
         outcome = _results["audio_size_refusals"][code]
         korean = outcome["korean"]
