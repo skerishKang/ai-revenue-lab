@@ -45,6 +45,81 @@ concurrency:
   queue: max
 
 jobs:
+  diagnostic-dispatch:
+    # Independent, read-only: can report dispatch when a protected job has no steps.
+    name: Engine gate dispatch trace (no production access)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    env:
+      B54_TARGET_SHA: ${{ github.event.inputs.target_sha }}
+      B54_CONFIRMATION: ${{ github.event.inputs.confirmation }}
+    steps:
+      - name: Record target and admission without secrets
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "B54_GATE_DISPATCH=STARTED" | tee -a "${GITHUB_STEP_SUMMARY}"
+          echo "B54_GATE_RUN_ATTEMPT=${GITHUB_RUN_ATTEMPT}" | tee -a "${GITHUB_STEP_SUMMARY}"
+          if [[ "${B54_TARGET_SHA}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "B54_GATE_TARGET_SHA=${B54_TARGET_SHA}" | tee -a "${GITHUB_STEP_SUMMARY}"
+          else
+            echo "B54_GATE_TARGET_SHA=INVALID" | tee -a "${GITHUB_STEP_SUMMARY}"
+          fi
+          case "${B54_CONFIRMATION}" in
+            DEPLOY_B54_ENGINE_FROM_EXACT_MAIN) mode=DEPLOY ;;
+            ROLLBACK_B54_ENGINE_TO_PREVIOUS_VERSION) mode=ROLLBACK ;;
+            *) mode=UNRECOGNIZED ;;
+          esac
+          echo "B54_GATE_REQUEST_MODE=${mode}" | tee -a "${GITHUB_STEP_SUMMARY}"
+          echo "B54_GATE_PRODUCTION_APPROVAL=UNCHANGED" | tee -a "${GITHUB_STEP_SUMMARY}"
+
+  diagnostic-outcome:
+    # Must not authorize, delay or bypass the existing protected deploy jobs.
+    name: Engine gate terminal diagnosis (read-only)
+    if: ${{ always() }}
+    needs: [deploy-production-engine, smoke-idempotency, rollback-production-engine]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      B54_TARGET_SHA: ${{ github.event.inputs.target_sha }}
+      B54_DEPLOY_RESULT: ${{ needs.deploy-production-engine.result }}
+      B54_SMOKE_RESULT: ${{ needs.smoke-idempotency.result }}
+      B54_ROLLBACK_RESULT: ${{ needs.rollback-production-engine.result }}
+    steps:
+      - name: Preserve protected job conclusions before checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            echo "B54_GATE_DEPLOY_RESULT=${B54_DEPLOY_RESULT}"
+            echo "B54_GATE_SMOKE_RESULT=${B54_SMOKE_RESULT}"
+            echo "B54_GATE_ROLLBACK_RESULT=${B54_ROLLBACK_RESULT}"
+          } | tee -a "${GITHUB_STEP_SUMMARY}"
+      - name: Checkout diagnostics only
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Record failed job and step from exact run attempt
+        shell: bash
+        run: |
+          set -euo pipefail
+          jobs="${RUNNER_TEMP}/b54-gate-jobs.json"
+          if ! gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/attempts/${GITHUB_RUN_ATTEMPT}/jobs" > "${jobs}" 2>/dev/null; then
+            echo "B54_GATE_FAILURE_REASON=JOBS_API_UNAVAILABLE" | tee -a "${GITHUB_STEP_SUMMARY}"
+            exit 0
+          fi
+          python3 .github/scripts/b54_engine_gate_diagnostics.py \
+            --jobs "${jobs}" --target-sha "${B54_TARGET_SHA}" \
+            --deploy-result "${B54_DEPLOY_RESULT}" \
+            --smoke-result "${B54_SMOKE_RESULT}" \
+            --rollback-result "${B54_ROLLBACK_RESULT}"
+
   deploy-production-engine:
     if: github.event.inputs.confirmation == 'DEPLOY_B54_ENGINE_FROM_EXACT_MAIN'
     runs-on: ubuntu-latest
@@ -56,6 +131,25 @@ jobs:
         with:
           ref: ${{ github.event.inputs.target_sha }}
           persist-credentials: false
+
+      # Read-only presence check after production environment authorization.
+      # Environment-scoped secrets cannot be checked by diagnostic-dispatch.
+      - name: Record protected credential presence (no values)
+        shell: bash
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          QA_SMOKE_USERNAME: ${{ secrets.QA_SMOKE_USERNAME }}
+          QA_SMOKE_PASSWORD: ${{ secrets.QA_SMOKE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for name in CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN QA_SMOKE_USERNAME QA_SMOKE_PASSWORD; do
+            if [ -n "${!name:-}" ]; then state=SET; else state=EMPTY; fi
+            echo "B54_CREDENTIAL_${name}=${state}"
+            if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+              echo "B54_CREDENTIAL_${name}=${state}" >> "${GITHUB_STEP_SUMMARY}"
+            fi
+          done
 
       - name: Premutation exact-main and account assertions
         shell: bash
@@ -349,10 +443,14 @@ jobs:
             echo 'DEPLOY_EXECUTED=UNKNOWN'
             echo 'B54_ENGINE_DEPLOY_COMMAND=FAIL' >&2
             echo "B54_ENGINE_DEPLOY_EXIT_CODE=${deploy_rc}" >&2
+            if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+              echo "B54_ENGINE_DEPLOY_EXIT_CODE=${deploy_rc}" >> "${GITHUB_STEP_SUMMARY}"
+            fi
             python3 - "${RUNNER_TEMP}/b54-engine-deploy.log" <<'PY'
           import pathlib
           import re
           import sys
+          import os
           raw = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace")[-1000000:]
           codes = sorted(set(re.findall(
               r"(?i)(?:\berror\s+code\b|\bcode\b)\s*[:=#\[ ]\s*(\d{4,6})\b",
@@ -369,6 +467,12 @@ jobs:
           print("B54_ENGINE_DEPLOY_ERROR_CLASS=" + category)
           print("B54_ENGINE_DEPLOY_UPSTREAM_CODES=" + (",".join(codes[:5]) or "UNAVAILABLE"))
           print("B54_ENGINE_DEPLOY_RAW_LOG_EXPORTED=NO")
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as output:
+                  output.write("B54_ENGINE_DEPLOY_ERROR_CLASS=" + category + "\n")
+                  output.write("B54_ENGINE_DEPLOY_UPSTREAM_CODES=" + (",".join(codes[:5]) or "UNAVAILABLE") + "\n")
+                  output.write("B54_ENGINE_DEPLOY_RAW_LOG_EXPORTED=NO\n")
           PY
             exit 1
           fi
