@@ -79,11 +79,12 @@
     return stored;
   }
   async function submitPrompt(text, selectedSkill) {
-    const historyReference = pendingHistoryReference;
-    pendingHistoryReference = null;
     const prompt = text.trim();
     if (!prompt || deps.inFlight) return;
     if (!deps.requireSessionForModelUse()) return;
+    // The one-turn reference is consumed only after existing submit gates.
+    // Ordinary two-argument callers keep their routing contract unchanged.
+    const historyReference = window.PadiemHistorySummary?.consume?.() ?? null;
     // #3539: snapshot the canonical lane before changing presentation;
     // #3931: keep a general Claw request in the same Claw conversation.
     // Neither UI state nor the selected model ID may authorize fallback.
@@ -128,7 +129,7 @@
         return submitPrompt(
           document.documentElement.lang === "en"
             ? "Summarize the selected previous conversation as a reference and use it to continue helping with that topic."
-            : "??? ?? ??? ???? ????, ? ??? ??? ?????.",
+            : "선택한 지난 대화를 요약해서 참고하고, 그 주제를 이어서 도와주세요.",
         );
       }
       function renderHistorySummarySource(article, verified) {
@@ -140,10 +141,10 @@
         const label = document.createElement("span");
         label.textContent = document.documentElement.lang === "en"
           ? "Previous conversation summary (reference): "
-          : "?? ?? ??(??): ";
+          : "지난 대화 요약(참고): ";
         const link = document.createElement("a");
         link.href = "./?conversation_id=" + encodeURIComponent(verified.id);
-        link.textContent = verified.title || (document.documentElement.lang === "en" ? "Open source conversation" : "?? ?? ??");
+        link.textContent = verified.title || (document.documentElement.lang === "en" ? "Open source conversation" : "출처 대화 열기");
         link.addEventListener("click", (event) => {
           event.preventDefault();
           void openSavedConversation(verified.id); // canonical server-scoped loader
@@ -153,6 +154,11 @@
       }
       window.PadiemHistorySummary = Object.freeze({
         use: useHistorySummary, render: renderHistorySummarySource,
+        consume: () => {
+          const selected = pendingHistoryReference;
+          pendingHistoryReference = null;
+          return selected;
+        },
       });
       return { openSavedConversation, clawGeneralRequestActive, storedRegenerateRequest, submitPrompt };
     },
