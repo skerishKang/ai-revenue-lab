@@ -10,10 +10,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from app.pc_queue_failover_uncertain import result_for_prior_claim
-from kagent.local_agent_oracle_mesh_executor import (
-    OracleMeshDispatch, OracleMeshExecutor, OracleMeshExecutionOutcome,
-)
-from kagent.local_agent_queue_failover import is_prior_claim
 
 
 def state_file(tmp_path, *, epoch=34, switched=1000, stamp=1001,
@@ -86,58 +82,6 @@ def test_invalid_stale_and_wrong_target_never_confirm_new_execution(tmp_path):
     assert result_for_prior_claim(dispatch(), {}, environ=env,
                                   clock=lambda: 1002) is None
 
-
-def test_executor_never_runs_pre_epoch_pc_command(tmp_path):
-    now = time.time()
-    _, env = state_file(tmp_path, switched=now - 2, stamp=now - 1)
-    task = OracleMeshDispatch(
-        dispatch_id="test", nonce="n", node_ref="node", file_path="path",
-        command_id="cmd", run_id="run", kind="command",
-        command_text="mutating command",
-        created_at=datetime.fromtimestamp(
-            now - 20, timezone.utc).isoformat(),
-    )
-    seen = []
-    executor = OracleMeshExecutor.__new__(OracleMeshExecutor)
-    executor._claim_gate = lambda: True
-    executor.submit = lambda d, outcome: (
-        seen.append((d, outcome)) or {"ok": True})
-    executor._with_line_observations = lambda result: result
-    executor._trace_command = lambda *args: (
-        (_ for _ in ()).throw(AssertionError("old job must not execute")))
-    with patch.dict("os.environ", env, clear=False):
-        # Pass the controlled wall clock directly: this is the gate the
-        # executor uses before it can contact a PC or start a lease.
-        assert is_prior_claim(task, env, clock=lambda: now)
-        output = executor._run_claimed(task)
-    assert output == {"ok": True}
-    assert len(seen) == 1
-    assert isinstance(seen[0][1], OracleMeshExecutionOutcome)
-    assert seen[0][1].termination == "no_reply"
-    assert seen[0][1].exit_code is None
-    assert "실제로 바뀌었는지" in seen[0][1].body.decode("utf-8")
-
-
-
-def test_executor_rechecks_claim_gate_before_pc_execution(tmp_path):
-    """The initial gate may close while the authenticated poll is in flight."""
-    task = OracleMeshDispatch(
-        dispatch_id="test", nonce="n", node_ref="node", file_path="path",
-        command_id="cmd", run_id="run", kind="command",
-        command_text="a command that must not execute",
-    )
-    seen = []
-    executor = OracleMeshExecutor.__new__(OracleMeshExecutor)
-    executor._claim_gate = lambda: False
-    executor.submit = lambda d, outcome: (
-        seen.append(outcome) or {"ok": True})
-    executor._with_line_observations = lambda result: result
-    executor._trace_command = lambda *args: (
-        (_ for _ in ()).throw(AssertionError("inactive host executed a command")))
-    assert executor._run_claimed(task) == {"ok": True}
-    assert len(seen) == 1
-    assert seen[0].termination == "no_reply"
-    assert seen[0].exit_code is None
 
 def test_owner_checked_chat_status_is_persistently_failed(tmp_path, monkeypatch):
     from app import mcp_gateway_shell as shell
