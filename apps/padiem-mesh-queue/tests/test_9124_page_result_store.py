@@ -104,7 +104,10 @@ def test_only_a_page_dispatch_can_hold_a_page_reply(database):
         assert _run(store.read_page_result(dispatch_id=dispatch)) is None
 
 
-@pytest.mark.parametrize("frame", ["", "not base64!", base64.b64encode(b"x" * (PAGE_MAX_BYTES * 2)).decode("ascii"), 5])
+@pytest.mark.parametrize(
+    "frame", ["", "not base64!", base64.b64encode(b"x" * (PAGE_MAX_BYTES * 2)).decode("ascii"), 5],
+    ids=["empty", "malformed", "oversized", "wrong-type"],
+)
 def test_a_malformed_or_oversized_frame_is_refused(database, frame):
     store = PcPageStore(db=SqliteD1(database))
     dispatch = _stage(database, 4)
