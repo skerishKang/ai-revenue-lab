@@ -362,6 +362,12 @@ def pending_result_verdict(payload: Any) -> tuple[str, str, int, str]:
     return "FAIL", "pc_run_" + safe, 0, "none"
 
 
+def delayed_verified_completion(outcome: dict, stream: dict) -> bool:
+    """A verified durable result beat an earlier pending Chat response."""
+
+    return outcome.get("verdict") == "PASS" and stream.get("pc_pending") is True
+
+
 def last_reported_status(payload: Any) -> str:
     """The server's own status word for this run, or ``unknown``.
 
@@ -757,7 +763,7 @@ def run() -> int:
           f"PC_CANARY_STREAM_DONE={int(stream['done'])} PC_CANARY_STREAM_PENDING={int(stream['pc_pending'])} "
           f"PC_CANARY_STREAM_NDJSON={int(stream['ndjson'])} PC_CANARY_TOOL_FRAMES={stream['tool_frames']}")
     print("PC_CANARY_ANSWER_TEXT_LOGGED=0 PC_CANARY_DEVICE_NAMES_LOGGED=0 CREDENTIAL_VALUES_LOGGED=0")
-    if outcome["verdict"] == "PASS" and stream["pc_pending"]:
+    if delayed_verified_completion(outcome, stream):
         # The Chat response ended first, but the durable PC result later won
         # inside the monitor's existing wait window. This is a PASS with warning.
         print("PC_CANARY_DELAYED_RESULT=1")
@@ -849,6 +855,17 @@ def self_test() -> int:
         "failed_run_is_named": pending_result_verdict({"ok": True, "result": {
             "run_id": run_id, "conversation_id": cid, "status": "failed",
         }})[:2] == ("FAIL", "pc_run_failed"),
+        "expiry_without_dispatch_has_its_own_failure_code": pending_result_verdict({
+            "ok": True, "result": {
+                "run_id": run_id, "conversation_id": cid,
+                "status": "failed", "reason": "pc_result_window_expired",
+            },
+        })[:2] == ("FAIL", "pc_result_window_expired"),
+        "late_verified_completion_warns_but_passes": (
+            delayed_verified_completion({"verdict": "PASS"}, {"pc_pending": True})
+            and not delayed_verified_completion({"verdict": "FAIL"}, {"pc_pending": True})
+            and not delayed_verified_completion({"verdict": "PASS"}, {"pc_pending": False})
+        ),
         "unreadable_shape_waits_for_a_status": pending_result_verdict(
             {"error": {"code": "run_result_unavailable"}})[:2] == ("WAIT", "run_result_unavailable"),
         # The pairing test reads the server's own vocabulary: a granted root is

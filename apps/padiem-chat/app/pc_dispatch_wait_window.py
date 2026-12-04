@@ -72,7 +72,11 @@ async def dispatched_or_uncertain(store: object, *, user_id: str, run_id: str) -
     already have a verified receipt even when Chat has lost the response.
     """
 
-    row = await store.get_claw_run(user_id, run_id)
+    try:
+        row = await store.get_claw_run(user_id, run_id)
+    except Exception:
+        # A missing/failed owner read cannot prove no dispatch.
+        return True
     if isinstance(row, dict) and row.get("status") == "completed":
         return True
     open_state = getattr(store, "get_oracle_mesh_run_open_state", None)
