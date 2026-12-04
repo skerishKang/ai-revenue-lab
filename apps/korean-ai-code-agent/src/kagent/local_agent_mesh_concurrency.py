@@ -508,7 +508,8 @@ def short_only_seats(max_workers: int) -> int:
 
     if max_workers <= LONG_JOB_WORKERS_MIN:
         return 0
-    return min(max(1, max_workers // 4), max_workers - LONG_JOB_WORKERS_MIN)
+    reserved = max(1, max_workers // 4) if max_workers > 1 else 0
+    return min(reserved, max_workers - LONG_JOB_WORKERS_MIN)
 
 
 def run_concurrent(
