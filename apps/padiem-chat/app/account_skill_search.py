@@ -171,6 +171,12 @@ async def lookup_for_request(request, data: dict, user_text: str):
         return None, None
     store = AccountSkillStore(db)
     try:
+        # This is a server-owned account preference. A stale browser choice
+        # cannot override a disabled reference setting on a later request.
+        if await store.auto_reference_enabled(uid) is not True:
+            if mode == "select":
+                return reply({"ok": False, "error": {"code": "skill_auto_reference_off"}}, 409), None
+            return None, None
         limits = for_pc_limits(await verified_pc_tool_limits(request, uid))
         found = await search_enabled_skills(store, uid, user_text, limits=limits)
         if mode == "select":
