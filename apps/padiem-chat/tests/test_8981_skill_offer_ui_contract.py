@@ -27,7 +27,7 @@ def test_assets_loaded_in_order_and_view_is_a_library_tab():
 
 
 def test_only_completed_verified_pc_work_can_propose():
-    assert 'value.stage !== "result"' in SKILLS
+    assert 'frame.stage !== "result"' in SKILLS
     assert 'refs.length < 2' in SKILLS
     assert 'RECEIPT.test(frame.dispatch_id' in SKILLS
     assert 'offered.has(runId)' in SKILLS
