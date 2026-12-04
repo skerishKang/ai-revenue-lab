@@ -1829,6 +1829,14 @@ html[data-theme="cinematic"] {
   --composer-home-shadow: var(--composer-film-glow);
   --rich-composer-border: var(--composer-film-edge);
   --rich-composer-shadow: var(--composer-film-glow);
+  /* #7811 C3(261205): 같은 시트에 남아 있던 마지막 색 리터럴. .starter·.composer
+     규칙이 읽는다. 값은 그 리터럴 그대로다. 바탕 시트(styles.css)는 바이트 고정이라
+     규칙을 지우고 바탕 선언을 var()로 바꾸는 C3 절차를 못 쓰므로, 규칙은 이 시트에
+     남고 값만 토큰으로 옮겼다. */
+  --starter-film-canvas: linear-gradient(145deg, rgba(224,242,255,.10), rgba(255,255,255,.024)), rgba(7,11,18,.62);
+  --starter-film-edge: rgba(136,201,255,.24);
+  --starter-film-glow: 0 0 26px rgba(96,178,242,.10), inset 0 1px 0 rgba(255,255,255,.08);
+  --composer-film-canvas: linear-gradient(145deg, rgba(18,30,46,.8), rgba(8,11,17,.76));
   /* #7811 C4: padiem-themes.css 의 반복 색을 역할 토큰으로. 값은 기존 리터럴 그대로. */
   --themes-ink-strong: rgba(255,255,255,.92);
 }

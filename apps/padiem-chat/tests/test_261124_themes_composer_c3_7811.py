@@ -247,7 +247,7 @@ def test_the_cinematic_composer_box_is_painted_by_the_readability_sheet():
     # chat state rules that used to lose to an !important read the same tokens
     # through --composer-home-edge/-shadow and --rich-composer-border/-shadow.
     assert box == {
-        "background": "linear-gradient(145deg, rgba(18,30,46,.8), rgba(8,11,17,.76))",
+        "background": "var(--composer-film-canvas)",
         "border-color": "var(--composer-film-edge)",
         "box-shadow": "var(--composer-film-glow)",
     }
