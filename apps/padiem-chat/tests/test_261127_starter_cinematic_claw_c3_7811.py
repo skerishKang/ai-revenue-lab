@@ -60,13 +60,12 @@ def _declared(sheet_name: str, selector: str) -> dict[str, str]:
 
 
 def test_the_cinematic_starter_rule_keeps_its_values_without_flags():
+    # #7811 C3(261205): 값은 padiem-tokens.css cinematic 블록의 토큰이 갖는다
+    # (새 시험 test_261205_bright_readability_c3_7811.py가 토큰 값을 고정한다).
     box = _declared(BRIGHT, CIN_STARTER)
-    assert box["background"] == (
-        "linear-gradient(145deg, rgba(224,242,255,.10), rgba(255,255,255,.024)),"
-        " rgba(7,11,18,.62)")
-    assert box["border-color"] == "rgba(136,201,255,.24)"
-    assert box["box-shadow"] == (
-        "0 0 26px rgba(96,178,242,.10), inset 0 1px 0 rgba(255,255,255,.08)")
+    assert box["background"] == "var(--starter-film-canvas)"
+    assert box["border-color"] == "var(--starter-film-edge)"
+    assert box["box-shadow"] == "var(--starter-film-glow)"
     for prop, value in box.items():
         assert "!important" not in value, (prop, value)
 
