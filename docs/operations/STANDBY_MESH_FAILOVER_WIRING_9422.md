@@ -325,8 +325,12 @@ state; epoch must remain monotonic.
 
 ~~~bash
 sudo systemctl stop padiem-mesh-failover.timer
-sudo mv "$exec_drop" "$exec_drop.disabled"
-sudo mv "$super_drop" "$super_drop.disabled"
+if test -f "$exec_drop"; then
+  sudo mv "$exec_drop" "$exec_drop.disabled"
+fi
+if test -f "$super_drop"; then
+  sudo mv "$super_drop" "$super_drop.disabled"
+fi
 sudo systemctl daemon-reload
 sudo systemctl restart padiem-oracle-mesh-executor.service
 sudo systemctl start padiem-mesh-failover.service
