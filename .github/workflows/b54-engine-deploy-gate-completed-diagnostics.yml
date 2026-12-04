@@ -1,0 +1,98 @@
+name: B54 Engine Deploy Gate Completed Diagnostics
+
+# The production gate stays unchanged. This watcher observes finished runs only.
+on:
+  workflow_run:
+    workflows: ["B54 Engine Production Deploy Gate"]
+    types: [completed]
+
+permissions:
+  actions: read
+
+jobs:
+  summarize-completed-run:
+    name: Diagnose completed Engine gate (read-only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Record completed run and source revision
+        shell: bash
+        env:
+          B54_SOURCE_RUN_ID: ${{ github.event.workflow_run.id }}
+          B54_SOURCE_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          B54_SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+          B54_SOURCE_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${B54_SOURCE_RUN_ID}" =~ ^[0-9]+$ ]] ||
+             [[ ! "${B54_SOURCE_ATTEMPT}" =~ ^[0-9]+$ ]]; then
+            echo 'B54_GATE_DIAG=INVALID_RUN_METADATA' | tee -a "${GITHUB_STEP_SUMMARY}"
+            exit 1
+          fi
+          echo "B54_GATE_WATCHER=COMPLETED_RUN" | tee -a "${GITHUB_STEP_SUMMARY}"
+          echo "B54_GATE_ORIGINAL_RUN_ID=${B54_SOURCE_RUN_ID}" | tee -a "${GITHUB_STEP_SUMMARY}"
+          echo "B54_GATE_ORIGINAL_ATTEMPT=${B54_SOURCE_ATTEMPT}" | tee -a "${GITHUB_STEP_SUMMARY}"
+          # The completed-run payload exposes head_sha, not the exact
+          # workflow_dispatch input. Never assert an unverified deploy target.
+          if [[ "${B54_SOURCE_SHA}" =~ ^[a-f0-9]{40}$ ]]; then
+            echo "B54_GATE_WORKFLOW_HEAD_SHA=${B54_SOURCE_SHA}" | tee -a "${GITHUB_STEP_SUMMARY}"
+          else
+            echo 'B54_GATE_WORKFLOW_HEAD_SHA=INVALID' | tee -a "${GITHUB_STEP_SUMMARY}"
+          fi
+          case "${B54_SOURCE_CONCLUSION}" in
+            success|failure|cancelled|skipped|neutral|timed_out|action_required|stale)
+              echo "B54_GATE_ORIGINAL_CONCLUSION=${B54_SOURCE_CONCLUSION}" | tee -a "${GITHUB_STEP_SUMMARY}" ;;
+            *)
+              echo 'B54_GATE_ORIGINAL_CONCLUSION=unknown' | tee -a "${GITHUB_STEP_SUMMARY}" ;;
+          esac
+          echo 'B54_GATE_PRODUCTION_MUTATION=NO' | tee -a "${GITHUB_STEP_SUMMARY}"
+
+      - name: Read jobs and steps for original run attempt
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          B54_SOURCE_RUN_ID: ${{ github.event.workflow_run.id }}
+          B54_SOURCE_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          set -euo pipefail
+          if ! gh api --paginate --slurp \
+            "repos/${GITHUB_REPOSITORY}/actions/runs/${B54_SOURCE_RUN_ID}/attempts/${B54_SOURCE_ATTEMPT}/jobs?per_page=100" \
+            > "${RUNNER_TEMP}/b54-original-jobs.json" 2>/dev/null; then
+            echo 'B54_GATE_DIAG=JOBS_API_UNAVAILABLE' | tee -a "${GITHUB_STEP_SUMMARY}"
+            exit 1
+          fi
+          echo 'B54_GATE_DIAG=JOBS_API_RECEIVED' | tee -a "${GITHUB_STEP_SUMMARY}"
+
+      - name: Read trusted parser from current default-branch commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          # workflow_run executes this workflow from the trusted default branch.
+          # Use its exact GITHUB_SHA, never the triggering run's head SHA.
+          if [[ ! "${GITHUB_SHA}" =~ ^[a-f0-9]{40}$ ]]; then
+            echo 'B54_GATE_DIAG=PARSER_REVISION_INVALID' | tee -a "${GITHUB_STEP_SUMMARY}"
+            exit 1
+          fi
+          source="https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${GITHUB_SHA}/.github/scripts/b54_engine_gate_diagnostics.py"
+          if ! curl --fail --silent --show-error --location \
+            --proto '=https' --tlsv1.2 --retry 2 --max-time 30 \
+            "${source}" -o "${RUNNER_TEMP}/b54_gate_diagnostics.py"; then
+            echo 'B54_GATE_DIAG=TRUSTED_PARSER_UNAVAILABLE' | tee -a "${GITHUB_STEP_SUMMARY}"
+            exit 1
+          fi
+
+      - name: Summarize original jobs, steps, attempt and SHA
+        shell: bash
+        env:
+          B54_SOURCE_RUN_ID: ${{ github.event.workflow_run.id }}
+          B54_SOURCE_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          B54_SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+          B54_SOURCE_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+        run: |
+          set -euo pipefail
+          python3 "${RUNNER_TEMP}/b54_gate_diagnostics.py" \
+            --jobs "${RUNNER_TEMP}/b54-original-jobs.json" \
+            --run-id "${B54_SOURCE_RUN_ID}" \
+            --attempt "${B54_SOURCE_ATTEMPT}" \
+            --conclusion "${B54_SOURCE_CONCLUSION}" \
+            --head-sha "${B54_SOURCE_SHA}"
