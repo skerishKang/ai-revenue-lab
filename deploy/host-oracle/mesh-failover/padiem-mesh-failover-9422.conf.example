@@ -1,0 +1,12 @@
+# #9422: example drop-in for the ALREADY INSTALLED standby supervisor.
+# The existing timer, monitoring service and decision state file are reused.
+# No new timer, service or tunnel is created by this PR.
+# The transport adapter must be separately implemented, authenticated,
+# tested against epoch rollback, and approved before activation.
+[Service]
+Environment=PADIEM_MESH_FAILOVER_ROUTE_DELIVERY=0
+# After separate approval ONLY:
+# Environment=PADIEM_MESH_FAILOVER_ROUTE_DELIVERY=1
+# PADIEM_MESH_ROUTE_COMMAND must be an approved ABSOLUTE executable path.
+# The executable is responsible for delivery to the existing forward owner,
+# not for creating another tunnel on the standby.
