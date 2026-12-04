@@ -1,8 +1,11 @@
 """#106: the search a PC search cursor belongs to, so a later page or a stop needs only the cursor.
 
 The Chat server records each search call under its owner and tool call ref when it is
-dispatched, and attaches the next_cursor the PC answers with. Every read and write is scoped
-to one owner: another owner's cursor, or one that was never recorded, finds no record.
+dispatched, and attaches the next_cursor the PC answers with. A walk answer also names the id of
+the whole search (search_id), which is not the next_cursor: a stop is given that id. It is kept as
+a second row of the same call, under the call's ref plus a suffix, so the table keeps its shape.
+Every read and write is scoped to one owner: another owner's cursor, or one that was never
+recorded, finds no record.
 """
 from __future__ import annotations
 
@@ -21,6 +24,8 @@ _QUERY = re.compile(r"[^\x00-\x1f]{1,200}")
 _PATH = re.compile(r"[^\x00-\x1f]{0,2048}")
 _MODES = frozenset({"name", "content"})
 _STORED_AT = re.compile(r"\d{4}-\d{2}-\d{2}T[0-9:.]+Z")
+#: The ref of the second row that answers to a search's own id.
+_SEARCH_ID_ROW = "#id"
 
 
 def _fits(pattern, value) -> bool:
@@ -43,13 +48,23 @@ class PcSearchCursorStore:
                _iso(datetime.now(timezone.utc))).run()
         return True
 
-    async def attach_search_cursor(self, *, user_id, tool_call_ref, cursor):
-        """Name the cursor the PC answered a recorded call with."""
+    async def attach_search_cursor(self, *, user_id, tool_call_ref, cursor, search_id=None):
+        """Name the cursor the PC answered a recorded call with, and the search's own id when it differs."""
         if not _fits(_OWNER, user_id) or not _fits(_REF, tool_call_ref) or not _fits(_CURSOR, cursor):
+            return False
+        if search_id is not None and not _fits(_CURSOR, search_id):
             return False
         await self.db.prepare(
             "UPDATE pc_search_cursor SET cursor=? WHERE user_id=? AND tool_call_ref=?"
         ).bind(cursor, user_id, tool_call_ref).run()
+        if search_id is not None and search_id != cursor:
+            # A copy of the recorded call that answers to the search id; nothing is copied for a call
+            # that was never recorded.
+            await self.db.prepare(
+                "INSERT OR IGNORE INTO pc_search_cursor(user_id, tool_call_ref, search_query, search_path, "
+                "search_mode, cursor, stored_at) SELECT user_id, ?, search_query, search_path, search_mode, "
+                "?, stored_at FROM pc_search_cursor WHERE user_id=? AND tool_call_ref=?"
+            ).bind(tool_call_ref + _SEARCH_ID_ROW, search_id, user_id, tool_call_ref).run()
         return True
 
     async def forget_search(self, *, user_id, tool_call_ref=None, cursor=None):
@@ -61,8 +76,8 @@ class PcSearchCursorStore:
         if ref is None and named is None:
             return False
         await self.db.prepare(
-            "DELETE FROM pc_search_cursor WHERE user_id=? AND (tool_call_ref=? OR cursor=?)"
-        ).bind(user_id, ref, named).run()
+            "DELETE FROM pc_search_cursor WHERE user_id=? AND (tool_call_ref=? OR tool_call_ref=? OR cursor=?)"
+        ).bind(user_id, ref, None if ref is None else ref + _SEARCH_ID_ROW, named).run()
         return True
 
     async def forget_stale_searches(self, *, before):
