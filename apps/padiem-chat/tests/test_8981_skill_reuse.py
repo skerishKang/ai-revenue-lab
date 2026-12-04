@@ -15,7 +15,7 @@ from app.account_skill_search import (
 from padiem_ai_core.tier_limits import for_pc_limits
 from padiem_ai_core.pc_tool_limits import limits_for_admin
 
-from test_8981_account_skill_api import (
+from _support.account_skill_fixture_8981 import (
     world, propose, approve, OWNER, OTHER,
 )
 
