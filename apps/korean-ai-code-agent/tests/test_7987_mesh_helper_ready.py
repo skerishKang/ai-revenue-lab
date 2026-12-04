@@ -76,8 +76,12 @@ def test_parser_digest_requires_an_installed_helper_digest():
     installed = {**READY, "helper_build": "a" * 12,
                  "helper_sha256": "a" * 64,
                  "helper_status_present": True, "parser_sha256": "b" * 64}
+    installed["release_manifest_sha256"] = "c" * 64
     assert validate_helper_ready(installed)["parser_sha256"] == "b" * 64
+    assert validate_helper_ready(installed)["release_manifest_sha256"] == "c" * 64
     for state in (
+        {**READY, "release_manifest_sha256": "c" * 64},
+        {**installed, "release_manifest_sha256": "c" * 63},
         {**READY, "helper_status_present": True, "parser_sha256": "b" * 64},
         {**READY, "helper_sha256": "a" * 64, "parser_sha256": "b" * 64},
         {**installed, "parser_sha256": "not-a-digest"},
@@ -350,10 +354,12 @@ for (const secret of ['PRIVATE', 'Padiem', 'C:\\\\', 'Console', 'Services', HELP
 def test_paired_parser_digest_is_reported_only_from_installed_status():
     run_js(r"""
 const parser = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
-const seen = run({files: installed({[RECORD]: record({parser_sha256: parser})}),
+const manifest = 'c'.repeat(64);
+const seen = run({files: installed({[RECORD]: record({parser_sha256: parser, release_manifest_sha256: manifest})}),
                   pipes: SYSTEM_PIPES.concat([HELPER_PIPE]),
                   sessions: {0: SERVICES, 1: SIGNED_IN}});
 assert.equal(seen.result.parser_sha256, parser);
+assert.equal(seen.result.release_manifest_sha256, manifest);
 assert.equal(seen.text.includes('PRIVATE-USER'), false);
 """)
 
@@ -1117,7 +1123,7 @@ def test_three_pcs_missing_file_legacy_record_and_current_record_each_report(cap
         record = {"status": "installed", "sha256": digest, "user": "PRIVATE-USER"}
         if node_ref.endswith("current"):
             record.update(version="1.2.3", auto_update=True, update_result="current",
-                          parser_sha256="b" * 64)
+                          parser_sha256="b" * 64, release_manifest_sha256="c" * 64)
         return json.dumps(record).encode()
 
     port = Mock(read_bytes=Mock(side_effect=read_bytes))
@@ -1148,6 +1154,7 @@ def test_three_pcs_missing_file_legacy_record_and_current_record_each_report(cap
     assert records[current]["update_result"] == "current"
     assert records[current]["auto_update"] is True
     assert records[current]["parser_sha256"] == "b" * 64
+    assert records[current]["release_manifest_sha256"] == "c" * 64
     assert "PRIVATE-USER" not in repr(sent)
     logs = capsys.readouterr().out
     assert "reason=no_staged_read" in logs

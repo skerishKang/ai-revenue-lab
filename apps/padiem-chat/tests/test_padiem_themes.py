@@ -378,8 +378,8 @@ def test_c3_home_answer_and_demo_label_no_important():
     """These theme-qualified rules outrank the later generic base owners."""
     wanted = {
         'html[data-theme="padiem-home"] .app-shell:is([data-state="chat"],[data-state="claw"]) .demo-label': {
-            'background': 'rgba(255,255,255,.62)',
-            'border-color': 'rgba(26,34,48,.10)',
+            'background': 'var(--themes-home-glass-wash)',
+            'border-color': 'var(--themes-home-ink-rule)',
             'color': 'var(--muted)',
         },
     }

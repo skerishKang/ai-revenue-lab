@@ -22,7 +22,7 @@ async def paired_document_parser_ready(
 ) -> bool:
     """Whether this PC reported the server-selected helper and parser digests."""
     from .pc_helper_pair_release import has_pair
-    from .pc_helper_rollout import device_offer
+    from .pc_helper_rollout import device_document_offers
     from .pc_helper_version_routes import helper_manifest
 
     if not isinstance(device_id, str) or not device_id:
@@ -31,7 +31,7 @@ async def paired_document_parser_ready(
     if manifest is None or not has_pair(manifest):
         return _not_ready("server_pair_missing")
     try:
-        offered = await device_offer(state, manifest, device_id=device_id)
+        offered, previous = await device_document_offers(state, manifest, device_id=device_id)
     except Exception:
         return _not_ready("offer_unavailable")
     if not isinstance(offered, dict) or not has_pair(offered):
@@ -45,7 +45,7 @@ async def paired_document_parser_ready(
     # started opens it within a minute or two, and a stored "closed" would send documents down the old path.
     from .pc_helper_evidence import ensure_helper_report
 
-    await ensure_helper_report(state, device_id, closed_is_stale=True)
+    await ensure_helper_report(state, device_id, closed_is_stale=True, manifest_missing_is_stale=True)
     try:
         row = loader(device_id=device_id, include_versions=True)
         if inspect.isawaitable(row):
@@ -62,12 +62,17 @@ async def paired_document_parser_ready(
     observed = row.get("state")
     if not isinstance(observed, dict):
         return _not_ready("report_state_missing")
+    # Select exactly one server-known snapshot by the reported version.
+    # Both stored versions and every full digest must agree with that pair.
+    expected = previous if previous and row.get("helper_version") == previous["version"] else offered
     checks = (
-        ("row_helper_sha256", row.get("helper_sha256"), offered["sha256"]),
-        ("row_helper_version", row.get("helper_version"), offered["version"]),
-        ("observed_helper_sha256", observed.get("helper_sha256"), offered["sha256"]),
-        ("observed_helper_version", observed.get("helper_version"), offered["version"]),
-        ("observed_parser_sha256", observed.get("parser_sha256"), offered["parser_sha256"]),
+        ("row_helper_sha256", row.get("helper_sha256"), expected["sha256"]),
+        ("row_helper_version", row.get("helper_version"), expected["version"]),
+        ("observed_helper_sha256", observed.get("helper_sha256"), expected["sha256"]),
+        ("observed_helper_version", observed.get("helper_version"), expected["version"]),
+        ("observed_parser_sha256", observed.get("parser_sha256"), expected["parser_sha256"]),
+        ("observed_release_manifest_sha256", observed.get("release_manifest_sha256"),
+         expected["release_manifest_sha256"]),
     )
     mismatches = [field for field, actual, expected in checks if actual != expected]
     if mismatches:

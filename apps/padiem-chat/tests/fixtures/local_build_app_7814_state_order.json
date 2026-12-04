@@ -2263,6 +2263,47 @@
     ]
    ],
    [
+    "/api/claw/skills/proposals",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/claw/skills/proposals",
+    [
+     "PATCH"
+    ]
+   ],
+   [
+    "/api/claw/skills/approve",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/claw/skills/reject",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/claw/skills",
+    [
+     "GET",
+     "HEAD",
+     "PATCH"
+    ]
+   ],
+   [
+    "/api/claw/skills/{skill_id}",
+    [
+     "DELETE",
+     "GET",
+     "HEAD",
+     "PATCH"
+    ]
+   ],
+   [
     "/api/claw/automation/rules",
     [
      "GET",
@@ -4910,6 +4951,47 @@
     "/api/claw/memory/{memory_id}",
     [
      "DELETE"
+    ]
+   ],
+   [
+    "/api/claw/skills/proposals",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/claw/skills/proposals",
+    [
+     "PATCH"
+    ]
+   ],
+   [
+    "/api/claw/skills/approve",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/claw/skills/reject",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/claw/skills",
+    [
+     "GET",
+     "HEAD",
+     "PATCH"
+    ]
+   ],
+   [
+    "/api/claw/skills/{skill_id}",
+    [
+     "DELETE",
+     "GET",
+     "HEAD",
+     "PATCH"
     ]
    ],
    [

@@ -79,6 +79,7 @@ QUEUE_DISPATCH_METHODS = frozenset({
     "consume_oracle_mesh_dispatch",
     "create_oracle_mesh_dispatch",
     "finish_oracle_mesh_dispatch",
+    "fail_unconfirmed_pending_dispatch",
     "get_oracle_mesh_dispatch_for_owner",
     "mark_oracle_mesh_store_failed",
     "oldest_pending_oracle_mesh_dispatch",
@@ -159,7 +160,7 @@ QUEUE_DRIVE_METHODS = frozenset({
 QUEUE_DESKTOP_TEXT_METHODS = frozenset({"deposit_desktop_text", "take_desktop_text"})
 _QUEUE_SHELL_INPUT_METHODS = frozenset({"deposit_shell_input", "take_shell_input", "discard_shell_input"})
 #: #9124: one signed report from a PC helper, handed to the inbox beside the dispatch rows.
-_QUEUE_HELPER_REPORT_METHODS = frozenset({"accept_helper_report"})
+_QUEUE_HELPER_REPORT_METHODS = frozenset({"accept_helper_report", "read_helper_shell_page"})
 QUEUE_PC_OUTPUT_METHODS = frozenset({
     "begin_pc_output", "append_pc_output", "append_pc_output_parts", "finish_pc_output",
     "read_pc_output", "search_pc_output",
@@ -716,6 +717,9 @@ class QueueForwardingHistoryStore:
 
     async def read_pc_output(self, **arguments):
         return await self._client.call("read_pc_output", **arguments)
+
+    async def read_helper_shell_page(self, **arguments):
+        return await self._client.call("read_helper_shell_page", **arguments)
 
     async def create_oracle_mesh_page_dispatch(self, **arguments):
         # #9124 item 11 part 2: one page request for a running detached job (queue decides).

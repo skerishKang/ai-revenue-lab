@@ -2527,6 +2527,59 @@
  },
  {
   "type": "Route",
+  "path": "/api/claw/skills/proposals",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "skill_propose"
+ },
+ {
+  "type": "Route",
+  "path": "/api/claw/skills/proposals",
+  "methods": [
+   "PATCH"
+  ],
+  "endpoint": "skill_edit_proposal"
+ },
+ {
+  "type": "Route",
+  "path": "/api/claw/skills/approve",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "skill_approve"
+ },
+ {
+  "type": "Route",
+  "path": "/api/claw/skills/reject",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "skill_reject"
+ },
+ {
+  "type": "Route",
+  "path": "/api/claw/skills",
+  "methods": [
+   "GET",
+   "HEAD",
+   "PATCH"
+  ],
+  "endpoint": "skill_list"
+ },
+ {
+  "type": "Route",
+  "path": "/api/claw/skills/{skill_id}",
+  "methods": [
+   "DELETE",
+   "GET",
+   "HEAD",
+   "PATCH"
+  ],
+  "endpoint": "skill_detail"
+ },
+ {
+  "type": "Route",
   "path": "/api/claw/automation/rules",
   "methods": [
    "GET",

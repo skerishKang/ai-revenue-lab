@@ -250,7 +250,7 @@ def test_c3_film_grain_retains_exact_opacity_and_home_texture() -> None:
     expected = {'dark': {'opacity': '.03'},
  'cinematic': {'opacity': 'var(--film-grain)'},
  'padiem-home': {'opacity': '.10',
-                 'background-image': 'linear-gradient(rgba(26,34,48,.06) 1px, transparent '
+                 'background-image': 'linear-gradient(var(--themes-home-ink-wash) 1px, transparent '
                                      '1px),\n'
                                      '    linear-gradient(90deg, rgba(26,34,48,.04) 1px, '
                                      'transparent 1px)',

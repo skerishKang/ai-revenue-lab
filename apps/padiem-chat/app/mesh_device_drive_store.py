@@ -114,7 +114,10 @@ class D1MeshDeviceDriveStore:
                                 if now - value < ttl}
         return sorted(self._drive_requests)
 
-    async def request_helper_refresh(self, *, device_id: str, stale_if_pipe_closed: bool = False) -> str:
+    async def request_helper_refresh(
+        self, *, device_id: str, stale_if_pipe_closed: bool = False,
+        stale_if_manifest_missing: bool = False,
+    ) -> str:
         """A reader needs this PC's helper report: say whether to wait for one.
 
         ``fresh`` the stored report is inside the reuse window, nothing is asked.
@@ -140,7 +143,11 @@ class D1MeshDeviceDriveStore:
             observed = row.get("state")
             closed = (stale_if_pipe_closed and isinstance(observed, dict)
                       and observed.get("pipe_open") is False)
-            if inside and not closed:
+            # Old reports predate the paired manifest digest. Document readers
+            # ask for a new report through the same deduplication/backoff path.
+            manifest_missing = (stale_if_manifest_missing and isinstance(observed, dict)
+                                and not observed.get("release_manifest_sha256"))
+            if inside and not closed and not manifest_missing:
                 return "fresh"
         ttl = timedelta(seconds=HELPER_REQUEST_TTL_SECONDS)
         outstanding = self._helper_requests.get(device)
