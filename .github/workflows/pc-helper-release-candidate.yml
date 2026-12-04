@@ -1,0 +1,95 @@
+name: Windows PC helper release candidate
+
+# Build the exact three-member release for review. No production credentials or publishing.
+on:
+  pull_request:
+    paths:
+      - "apps/claw-connect/**"
+      - "packages/padiem-ai-core/**"
+      - "apps/padiem-chat/app/pc_helper_paired_update.py"
+      - ".github/workflows/pc-helper-release-candidate.yml"
+  push:
+    branches: [main]
+    paths:
+      - "apps/claw-connect/**"
+      - "packages/padiem-ai-core/**"
+      - "apps/padiem-chat/app/pc_helper_paired_update.py"
+      - ".github/workflows/pc-helper-release-candidate.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pc-helper-release-candidate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  paired-candidate:
+    name: Build helper, parser and manifest (offline candidate)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: apps/claw-connect
+    steps:
+      - name: Check out exact revision
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up build Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Verify release contract (stdlib only)
+        run: python -m unittest discover -s tests -p test_9410_helper_release_candidate.py
+
+      - name: Build paired release without publishing
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'pc-helper-release'
+          $receipt = .\release-windows-paired-helper.ps1 -OutRoot $root | ConvertFrom-Json
+          if ($receipt.ok -ne $true -or $receipt.published -ne $false -or
+              $receipt.production_config_changed -ne $false) {
+            throw 'Candidate must not publish or change production configuration'
+          }
+          $versionLine = Select-String -LiteralPath 'claw_connect\__init__.py' -Pattern '^CONNECT_VERSION = "([^"]+)"' | Select-Object -First 1
+          if (-not $versionLine) { throw 'Missing source release version' }
+          $version = $versionLine.Matches[0].Groups[1].Value
+          $bundle = Join-Path $root 'release\bundle'
+          $manifestPath = Join-Path $bundle 'pc-helper-manifest.json'
+          $manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+          if ($manifest.schema -ne 1 -or $manifest.version -cne $version -or
+              $receipt.version -cne $version -or $manifest.artifacts.Count -ne 2) {
+            throw 'Source, receipt and manifest versions disagree'
+          }
+          $expected = @('padiem-user-helper.exe', 'padiem-document-parser.exe')
+          for ($i = 0; $i -lt $expected.Count; $i++) {
+            $item = $manifest.artifacts[$i]
+            $file = Join-Path $bundle $expected[$i]
+            if ($item.filename -cne $expected[$i] -or
+                (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -cne $item.sha256 -or
+                (Get-Item -LiteralPath $file).Length -ne $item.size_bytes) {
+              throw 'Candidate member digest or size disagrees with manifest'
+            }
+          }
+          $manifestHash = (Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($manifestHash -cne $receipt.manifest_sha256 -or
+              $manifest.artifacts[0].sha256 -cne $receipt.helper_sha256 -or
+              $manifest.artifacts[1].sha256 -cne $receipt.parser_sha256) {
+            throw 'Candidate digest receipt disagrees with build artifacts'
+          }
+          Write-Output "CANDIDATE_VERSION=$version"
+          Write-Output 'CANDIDATE_MEMBER_COUNT=3'
+          Write-Output 'CANDIDATE_PUBLISHED=NO'
+
+      - name: Retain reviewed candidate bytes
+        uses: actions/upload-artifact@v4
+        with:
+          name: pc-helper-paired-candidate
+          path: ${{ runner.temp }}/pc-helper-release/release/bundle/
+          if-no-files-found: error
+          retention-days: 7
