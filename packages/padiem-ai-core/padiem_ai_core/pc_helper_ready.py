@@ -38,9 +38,9 @@ REGISTRATION_ERRORS = frozenset({"updater_running", "excluded_computer", "missin
 #: share unit (``\\server\share``), optionally under the letter the user mapped it
 #: to (``Z:=\\server\share``). Names only: no credential, folder listing or local
 #: path has a shape here, so none can ride this field.
-_MAX_SHARE_CANDIDATES = 8
-_SHARE_CANDIDATE_MAX_CHARS = 200
-_SHARE_CANDIDATE_PATH_MAX_CHARS = 512
+_MAX_SHARE_CANDIDATES = 8  # tier-limit-keep: 3 the report may name at most this many share units
+_SHARE_CANDIDATE_MAX_CHARS = 200  # tier-limit-keep: 3 one server\share value, no free text
+_SHARE_CANDIDATE_PATH_MAX_CHARS = 512  # tier-limit-keep: 3 the same bound a stored root path has
 _SHARE_LETTER = re.compile(r"[A-Za-z]:")
 HELPER_READY_OPTIONAL_KEYS = frozenset({"helper_sha256", "helper_version", "mesh_agent_version", "share_candidates",
                                       "update_result", "update_registration_error", "auto_update", "update_target_sha256",

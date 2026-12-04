@@ -542,7 +542,7 @@ def _current_user() -> str:
 
 
 #: #7978 PR-B: one share unit per line, and never more than this many.
-SHARE_CANDIDATES_MAX = 8
+SHARE_CANDIDATES_MAX = 8  # tier-limit-keep: 3 the server takes at most eight share units per report
 #: The drives this signed-in user has mapped, as ``letter=//server/share``. It
 #: reads this session's own mappings only (a SYSTEM or another user's mapping is
 #: not visible to it), opens no connection, lists no folder and reads no
@@ -561,7 +561,7 @@ SHARE_CANDIDATES_SCRIPT = (
 def _share_candidate(line: str) -> str | None:
     """One reported mapping reduced to its share unit, or ``None`` for anything else."""
     text = line.strip()
-    if not text or len(text) > 200 or any(ord(ch) < 32 for ch in text):
+    if not text or len(text) > 200 or any(ord(ch) < 32 for ch in text):  # tier-limit-keep: 3 one mapping line, no free text
         return None
     drive, marker, remainder = text.partition("=")
     if not marker or re.fullmatch(r"[A-Za-z]:", drive.strip()) is None:
