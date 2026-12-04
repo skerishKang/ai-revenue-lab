@@ -139,7 +139,16 @@ async def _reject(request, uid, workspace, store, limits):
 
 
 async def _list(request, uid, workspace, store, limits):
+    if request.query_params.get("view") == "preferences":
+        enabled = await store.auto_reference_enabled(uid)
+        if enabled is None:
+            raise SkillError("skill_not_found", 404)
+        return reply({"ok": True, "auto_reference_enabled": enabled})
     if "query" in request.query_params:
+        enabled = await store.auto_reference_enabled(uid)
+        if enabled is False:
+            return reply({"ok": True, "mode": "none", "matches": [],
+                          "selected": None, "skills": [], "next_cursor": None})
         from .account_skill_search import search_enabled_skills
 
         found = await search_enabled_skills(
@@ -210,8 +219,18 @@ async def skill_reject(request):
     return await _route(request, _reject)
 
 
+async def _update_preferences(request, uid, workspace, store, limits):
+    data = await _body(request)
+    _exact(data, {"auto_reference_enabled"})
+    if type(data["auto_reference_enabled"]) is not bool:
+        raise SkillError("invalid_skill_payload")
+    if not await store.set_auto_reference_enabled(uid, data["auto_reference_enabled"]):
+        raise SkillError("skill_not_found", 404)
+    return reply({"ok": True, "auto_reference_enabled": data["auto_reference_enabled"]})
+
+
 async def skill_list(request):
-    return await _route(request, _list)
+    return await _route(request, _update_preferences if request.method == "PATCH" else _list)
 
 
 async def skill_detail(request):
