@@ -28,7 +28,7 @@ MCP_OAUTH_ACCESS_SECONDS = 3600
 MCP_OAUTH_REFRESH_SECONDS = 30 * 24 * 60 * 60
 MCP_OAUTH_CODE_SECONDS = 600
 #: Last-use telemetry is not an authorization or token expiry clock.
-MCP_LAST_USED_REFRESH_SECONDS = 60
+MCP_LAST_USED_REFRESH_SECONDS = 60  # tier-limit-keep: 2 deduplicate last-use telemetry writes
 #: Default lifetime of a newly issued personal token. Deployments can move it
 #: with PADIEM_MCP_PAT_TTL_DAYS; the value is never read from a request body.
 MCP_PAT_TTL_DAYS = 90
