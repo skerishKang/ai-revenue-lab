@@ -51,7 +51,8 @@ def public_row(row: dict) -> dict:
 
 
 _SELECT = ("SELECT k.id, k.user_id, k.created_at, k.last_used_at, k.revoked_at,"
-           " k.label, k.key_prefix, u.display_name, u.ai_tester FROM persona_keys k"
+           " m.label, m.key_prefix, u.display_name, u.ai_tester FROM persona_keys k"
+           " LEFT JOIN persona_key_metadata m ON m.key_id = k.id"
            " LEFT JOIN users u ON u.id = k.user_id")
 
 
@@ -74,10 +75,14 @@ class PersonaKeyStore:
 
     async def create(self, user_id: str, key: str, created_by: str, label: str = "") -> dict:
         key_id = "pkey_" + secrets.token_hex(16)
-        await self._db.prepare(
-            "INSERT INTO persona_keys (id, user_id, key_hash, created_by, created_at, label, key_prefix)"
-            " VALUES (?,?,?,?,?,?,?)").bind(
-                key_id, user_id, hash_key(key), created_by, _now(), label, key[:KEY_PREFIX_CHARS]).run()
+        await self._db.batch([
+            self._db.prepare(
+                "INSERT INTO persona_keys (id, user_id, key_hash, created_by, created_at)"
+                " VALUES (?,?,?,?,?)").bind(key_id, user_id, hash_key(key), created_by, _now()),
+            self._db.prepare(
+                "INSERT INTO persona_key_metadata (key_id, label, key_prefix) VALUES (?,?,?)"
+            ).bind(key_id, label, key[:KEY_PREFIX_CHARS]),
+        ])
         return await self.get(key_id)
 
     async def get(self, key_id: str) -> dict | None:

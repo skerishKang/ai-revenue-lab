@@ -28,7 +28,7 @@ from _support.account_isolation_sweep import ThreadSafeSqliteD1, apply_all_migra
 ROOT = Path(__file__).resolve().parents[3]
 BACKUP = ROOT / "deploy" / "host-com2" / "chat" / "backup.py"
 MIGRATIONS = ROOT / "apps" / "padiem-chat" / "migrations"
-COUNTED_TABLES = ("users", "conversations", "messages", "projects", "product_feedback", "claw_account_skill_preferences", "claw_memory_suggestion_state", "persona_keys")
+COUNTED_TABLES = ("users", "conversations", "messages", "projects", "product_feedback", "claw_account_skill_preferences", "claw_memory_suggestion_state", "persona_keys", "persona_key_metadata")
 LEDGER = "padiem_local_migration_ledger"
 # Tripwire: adding a migration must update BOTH values, so a schema
 # change is never silently absorbed into the backup/restore fixture.
@@ -91,9 +91,13 @@ def _seed(db_path: Path) -> dict[str, object]:
              "2026-11-01T00:00:00Z", "2026-11-01T00:00:00Z", 0, None),
         )
         db.conn.execute(
-            "INSERT INTO persona_keys (id,user_id,key_hash,created_by,created_at,label,key_prefix) "
-            "VALUES (?,?,?,?,?,?,?)",
-            ("pkey_" + "a" * 32, user_id, "a" * 64, user_id, "2026-11-01T00:00:00Z", "backup", "pak_test"),
+            "INSERT INTO persona_keys (id,user_id,key_hash,created_by,created_at) "
+            "VALUES (?,?,?,?,?)",
+            ("pkey_" + "a" * 32, user_id, "a" * 64, user_id, "2026-11-01T00:00:00Z"),
+        )
+        db.conn.execute(
+            "INSERT INTO persona_key_metadata (key_id,label,key_prefix) VALUES (?,?,?)",
+            ("pkey_" + "a" * 32, "backup", "pak_test"),
         )
         # Verify that this account preference survives the exact same backup.
         db.conn.execute(
@@ -167,7 +171,7 @@ def test_backup_snapshot_restores_into_a_working_database(tmp_path):
     db_path = tmp_path / "chat.sqlite3"
     seeded = _seed(db_path)
     assert seeded["counts"] == {
-        "users": 1, "conversations": 1, "messages": 1, "projects": 1, "product_feedback": 1, "claw_account_skill_preferences": 1, "claw_memory_suggestion_state": 1, "persona_keys": 1,
+        "users": 1, "conversations": 1, "messages": 1, "projects": 1, "product_feedback": 1, "claw_account_skill_preferences": 1, "claw_memory_suggestion_state": 1, "persona_keys": 1, "persona_key_metadata": 1,
     }
 
     dest = tmp_path / "backups"
@@ -198,8 +202,10 @@ def test_backup_snapshot_restores_into_a_working_database(tmp_path):
         ).fetchone()[0] == "백업할 질문"
         assert conn.execute("SELECT content_text FROM project_files").fetchone()[0] == "백업 본문"
         assert conn.execute("SELECT name FROM projects").fetchone()[0] == "백업 프로젝트"
-        assert conn.execute("SELECT key_hash,label,key_prefix FROM persona_keys").fetchone() == (
-            "a" * 64, "backup", "pak_test")
+        assert conn.execute(
+            "SELECT k.key_hash,m.label,m.key_prefix FROM persona_keys k "
+            "JOIN persona_key_metadata m ON m.key_id=k.id"
+        ).fetchone() == ("a" * 64, "backup", "pak_test")
         assert conn.execute(
             "SELECT auto_reference_enabled FROM claw_account_skill_preferences"
         ).fetchone()[0] == 0
