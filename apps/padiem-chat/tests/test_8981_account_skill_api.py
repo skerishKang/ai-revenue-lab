@@ -82,7 +82,8 @@ def world(monkeypatch):
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=BASE,
                                          timeout=10) as client:
                 if uid:
-                    client.cookies.set(SESSION_COOKIE, create_session_token(settings, uid))
+                    client.cookies.set(SESSION_COOKIE, create_session_token(
+                        settings, uid, canonical_session_id="session_test_" + uid))
                 return await client.request(method, PATH + path, json=data, headers={"Origin": origin})
         return asyncio.run(inner())
 

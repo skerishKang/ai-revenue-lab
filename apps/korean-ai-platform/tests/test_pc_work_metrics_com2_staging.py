@@ -47,7 +47,7 @@ def staged_installer(tmp_path):
     core_source = ROOT / "packages/padiem-ai-core/padiem_ai_core"
     for name in ("pc_work_metrics.py", "document_semantics.py", "document_normalization.py",
                  "document_parser_boundary.py", "conversation_bounds.py", "evidence_blocks.py",
-                 "tier_limits.py", "pc_tool_limits.py"):
+                 "tier_limits.py", "pc_tool_limits.py", "sensitive_redaction.py"):
         shutil.copy2(core_source / name, core_dir / name)
     source = core_dir / "pc_work_metrics.py"
     app_root = tmp_path / "b14"
@@ -103,6 +103,7 @@ def test_dry_run_does_not_stage_module_or_package(staged_installer):
     assert "evidence_blocks.py" in result.stdout
     assert "tier_limits.py" in result.stdout
     assert "pc_tool_limits.py" in result.stdout
+    assert "sensitive_redaction.py" in result.stdout
     assert not (app_root / "app/padiem_ai_core").exists()
 
 
@@ -130,7 +131,7 @@ def test_temp_install_copies_only_validator_and_keeps_existing_package_initializ
     assert {path.name for path in package.glob("*.py")} == {
         "pc_work_metrics.py", "document_semantics.py", "document_normalization.py",
         "document_parser_boundary.py", "conversation_bounds.py", "evidence_blocks.py",
-        "tier_limits.py", "pc_tool_limits.py", "__init__.py",
+        "tier_limits.py", "pc_tool_limits.py", "sensitive_redaction.py", "__init__.py",
     }
     assert "staged:core_modules=" in result.stdout
     assert "NO_SERVICE_STARTED=YES" in result.stdout
