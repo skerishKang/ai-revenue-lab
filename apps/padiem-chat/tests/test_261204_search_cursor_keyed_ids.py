@@ -273,7 +273,9 @@ def test_the_result_of_a_plain_search_still_links_through_its_call_ref(route):
 
 
 def _dispatch_search(monkeypatch, recorder, payload):
-    grade._PC_TOOL_LIMITS_CACHE.clear()
+    # 한도 저장소는 이 시험 동안만 새것으로 바꾼다(끝나면 원래 것이 돌아온다). 비우기만 하면 이 시험이
+    # 남긴 관리자 한도가 같은 계정을 쓰는 뒤 시험으로 샌다.
+    monkeypatch.setattr(grade, "_PC_TOOL_LIMITS_CACHE", {})
 
     async def is_admin(request, user_id):
         return True
@@ -309,3 +311,14 @@ def test_a_search_without_a_retry_key_is_recorded_under_its_call_ref(monkeypatch
                "search_mode": "name", "tool_call_ref": CALL_REF}
     _dispatch_search(monkeypatch, recorder, payload)
     assert recorder.calls == [("remember", CALL_REF)]
+
+
+def test_the_call_path_leaves_no_admin_limits_behind_for_the_next_test(monkeypatch):
+    # 한도 판정은 계정마다 1분간 이 프로세스에 저장된다. 이 시험이 같은 계정의 관리자 판정을 남기면
+    # 뒤에 도는 게이트웨이 시험(도구 목록 한도, 이미지 상한)이 관리자 한도를 받는다.
+    monkeypatch.setattr(grade, "_PC_TOOL_LIMITS_CACHE", {})
+    payload = {"run_id": KEYED_RUN, "op": "search", "path": ".", "query": "보고서", "search_mode": "name",
+               "tool_call_ref": KEYED_REF, "file_retry_fingerprint": "f" * 64}
+    with pytest.MonkeyPatch.context() as inner:
+        _dispatch_search(inner, Recorder(), payload)
+    assert grade._PC_TOOL_LIMITS_CACHE == {}
