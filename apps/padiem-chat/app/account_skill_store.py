@@ -185,17 +185,26 @@ class AccountSkillStore:
             "enabled": bool(row["enabled"])} for row in page], next_cursor
 
     async def auto_reference_enabled(self, uid):
-        """Read one account-owned preference, never client-supplied identity."""
+        """Read the account row first; an absent preference means enabled."""
         row = await self._first(
-            "SELECT skill_auto_reference_enabled FROM users WHERE id=?", uid,
+            "SELECT p.auto_reference_enabled AS configured "
+            "FROM users u LEFT JOIN claw_account_skill_preferences p "
+            "ON p.user_id=u.id WHERE u.id=?", uid,
         )
-        return None if row is None else bool(row["skill_auto_reference_enabled"])
+        if row is None:
+            return None
+        return row["configured"] is None or bool(row["configured"])
 
     async def set_auto_reference_enabled(self, uid, enabled):
-        """Persist reference preference without changing any skill or approval."""
+        """Upsert only under an existing canonical user, not browser identity."""
         result = await self._statement(
-            "UPDATE users SET skill_auto_reference_enabled=? WHERE id=?",
-            int(enabled), uid,
+            "INSERT INTO claw_account_skill_preferences "
+            "(user_id,auto_reference_enabled,updated_at) "
+            "SELECT id,?,? FROM users WHERE id=? "
+            "ON CONFLICT(user_id) DO UPDATE SET "
+            "auto_reference_enabled=excluded.auto_reference_enabled,"
+            "updated_at=excluded.updated_at",
+            int(enabled), _now_iso(), uid,
         ).run()
         return _changed_rows(result) == 1
 
