@@ -139,6 +139,13 @@ async def _reject(request, uid, workspace, store, limits):
 
 
 async def _list(request, uid, workspace, store, limits):
+    if "query" in request.query_params:
+        from .account_skill_search import search_enabled_skills
+
+        found = await search_enabled_skills(
+            store, uid, request.query_params.get("query", ""), limits=limits,
+        )
+        return reply({"ok": True, **found, "skills": found["matches"], "next_cursor": None})
     raw = request.query_params.get("limit")
     page_size = MAX_OUTPUT_LIST if raw is None else int(raw)
     if page_size < 1:
@@ -148,16 +155,6 @@ async def _list(request, uid, workspace, store, limits):
     skills, cursor = await store.list_skills(uid, page_size=page_size,
                                             cursor=request.query_params.get("cursor"))
     return reply({"ok": True, "skills": skills, "next_cursor": cursor})
-
-
-async def _matches(request, uid, workspace, store, limits):
-    # #4471's exact query normalizer and verified per-grade search-result count.
-    from .account_skill_search import search_enabled_skills
-
-    found = await search_enabled_skills(
-        store, uid, request.query_params.get("query", ""), limits=limits,
-    )
-    return reply({"ok": True, **found})
 
 
 async def _detail(request, uid, workspace, store, limits):
@@ -220,5 +217,3 @@ async def skill_list(request):
 async def skill_detail(request):
     return await _route(request, _detail)
 
-async def skill_matches(request):
-    return await _route(request, _matches)
