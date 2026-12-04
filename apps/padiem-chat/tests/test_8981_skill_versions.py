@@ -237,3 +237,34 @@ def test_revision_draft_uses_current_version_cas_against_concurrent_edit(world):
     assert [v["version"] for v in world.request(
         "GET", "/" + sid + "?view=versions",
     ).json()["versions"]] == [2, 1]
+
+
+def test_account_closure_clears_versions_and_usage_but_not_other_account():
+    from _support.account_deletion import (
+        DELETER_EMAIL, build_app, call, seed_db, token_for,
+    )
+
+    db, accounts = seed_db()
+    deleted, other = accounts["deleter"], accounts["other"]
+    for uid in (deleted, other):
+        assert db.conn.execute(
+            "SELECT count(*) FROM claw_account_skill_versions WHERE user_id=?", (uid,),
+        ).fetchone()[0] == 1
+        assert db.conn.execute(
+            "SELECT count(*) FROM claw_account_skill_usage WHERE user_id=?", (uid,),
+        ).fetchone()[0] == 1
+    app, settings = build_app(db)
+    response = call(
+        app, settings, "POST", "/api/account/delete",
+        token=token_for(settings, deleted),
+        body={"confirm": DELETER_EMAIL},
+    )
+    assert response.status_code == 200, response.text
+    for table in ("claw_account_skill_versions", "claw_account_skill_usage"):
+        assert db.conn.execute(
+            "SELECT count(*) FROM " + table + " WHERE user_id=?", (deleted,),
+        ).fetchone()[0] == 0
+        assert db.conn.execute(
+            "SELECT count(*) FROM " + table + " WHERE user_id=?", (other,),
+        ).fetchone()[0] == 1
+    db.conn.close()
