@@ -36,7 +36,7 @@ HELPER_READY_OPTIONAL_KEYS = frozenset({"helper_sha256", "helper_version", "mesh
                                       "helper_status_present", "updater_source_present", "updater_source_sha256", "updater_task_present",
                                       # #8359 F7: the SYSTEM self-heal watcher task (#8193) is observed like the updater task.
                                       "self_heal_task_present", "helper_install_ref_sha256",
-                                      "parser_sha256",
+                                      "parser_sha256", "release_manifest_sha256",
                                       # #9293: both hashes of a drift repair (the file that was replaced, the official file now installed).
                                       "drift_old_sha256", "drift_new_sha256",
                                       # #9124: the PC observed the SYSTEM job runner's installed bundle. Only
@@ -127,12 +127,14 @@ def validate_helper_ready(value: Any) -> dict[str, Any]:
                 or not result.get("helper_sha256") or result.get("helper_status_present") is not True):
             raise HelperReadyError("invalid helper install reference")
         result["helper_install_ref_sha256"] = ref
-    if "parser_sha256" in value:
-        parser_sha = value["parser_sha256"]
-        if (not isinstance(parser_sha, str) or _SHA256.fullmatch(parser_sha) is None
+    for key in ("parser_sha256", "release_manifest_sha256"):
+        if key not in value:
+            continue
+        digest = value[key]
+        if (not isinstance(digest, str) or _SHA256.fullmatch(digest) is None
                 or not result.get("helper_sha256") or result.get("helper_status_present") is not True):
             raise HelperReadyError("invalid parser digest")
-        result["parser_sha256"] = parser_sha
+        result[key] = digest
     if "auto_update" in value:
         if type(value["auto_update"]) is not bool:
             raise HelperReadyError("invalid helper update preference")

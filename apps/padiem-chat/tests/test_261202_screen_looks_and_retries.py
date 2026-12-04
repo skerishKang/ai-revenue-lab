@@ -45,7 +45,8 @@ MANIFEST = {**OFFER, "download_url": "https://downloads.padiem.net/pc-helper/0.3
 def ready(**extra):
     return {"task_present": True, "install_dir_present": True, "pipe_open": True,
             "interactive_session": True, "helper_build": SHA[:12], "helper_sha256": SHA,
-            "helper_version": "0.3.0-rc1", "helper_status_present": True, "parser_sha256": PARSER, **extra}
+            "helper_version": "0.3.0-rc1", "helper_status_present": True, "parser_sha256": PARSER,
+            "release_manifest_sha256": OFFER["release_manifest_sha256"], **extra}
 
 
 class World:
@@ -85,8 +86,12 @@ def paired_release(monkeypatch):
     async def selected(*args, **kwargs):
         return OFFER
 
+    async def document_offers(*args, **kwargs):
+        return OFFER, None
+
     monkeypatch.setattr(versions, "helper_manifest", lambda state: MANIFEST)
     monkeypatch.setattr(rollout, "device_offer", selected)
+    monkeypatch.setattr(rollout, "device_document_offers", document_offers)
 
 
 def run_with_executor(world, body):
