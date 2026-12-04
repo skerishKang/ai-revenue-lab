@@ -7,6 +7,7 @@ import tempfile
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
+NO_REDIRECTS = 0  # tier-limit-keep: 1 Never forward a login key to another origin.
 
 
 def output_path(key_file: str, out: str) -> Path | None:
@@ -33,7 +34,7 @@ class StorageStateDriver:
         pass
 
     def fetch(self, method: str, path: str, body=None):
-        response = self._ctx.fetch(path, method=method, data=body, max_redirects=0)
+        response = self._ctx.fetch(path, method=method, data=body, max_redirects=NO_REDIRECTS)
         try:
             try:
                 payload = response.json()

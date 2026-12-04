@@ -18,6 +18,7 @@ from .d1_rows import rows_from_result
 KEY_RE = re.compile(r"pak_[A-Za-z0-9_-]{43}\Z")
 KEY_ID_RE = re.compile(r"pkey_[0-9a-f]{32}\Z")
 ACCOUNT_RE = re.compile(r"usr_[0-9a-f]{32}\Z")
+KEY_PREFIX_CHARS = 8  # tier-limit-keep: 1 #9377 public key prefix; never disclose the full credential.
 
 
 class PersonaKeyError(Exception):
@@ -76,7 +77,7 @@ class PersonaKeyStore:
         await self._db.prepare(
             "INSERT INTO persona_keys (id, user_id, key_hash, created_by, created_at, label, key_prefix)"
             " VALUES (?,?,?,?,?,?,?)").bind(
-                key_id, user_id, hash_key(key), created_by, _now(), label, key[:8]).run()
+                key_id, user_id, hash_key(key), created_by, _now(), label, key[:KEY_PREFIX_CHARS]).run()
         return await self.get(key_id)
 
     async def get(self, key_id: str) -> dict | None:

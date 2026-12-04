@@ -321,7 +321,7 @@ def test_real_ego_logs_in_is_already_and_refused(site, tmp_path, capsys):
 
 def test_storage_state_mode_exports_working_session_without_key(site, tmp_path, capsys):
     import json
-    from playwright.sync_api import sync_playwright
+    sync_playwright = pytest.importorskip("playwright.sync_api").sync_playwright
 
     key_file = tmp_path / "persona.key"
     key_file.write_text(KEY_A)
@@ -341,6 +341,7 @@ def test_storage_state_mode_exports_working_session_without_key(site, tmp_path, 
 
 
 def test_storage_state_failure_does_not_overwrite_existing_output(site, tmp_path, capsys):
+    pytest.importorskip("playwright.sync_api")
     key_file = tmp_path / "persona.key"
     key_file.write_text(BAD)
     target = tmp_path / "state.json"
