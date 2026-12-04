@@ -414,18 +414,21 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def _send_email(text: str) -> bool:
+def _send_email(text: str) -> str | None:
     """Send one Resend mail, or send nothing when a name is missing.
 
     The URL, JSON fields, bearer header and Accept header match the Chat worker's
     ``b66_signup_notifications`` adapter. This copy is local because the watch is
     installed on the operations host by itself, without the Chat app around it.
+
+    Returns None on success, or one failure word: a missing name, an HTTP status,
+    or the error class - never the address or the key.
     """
     recipient = os.environ.get("B66_ALERT_EMAIL_TO", "").strip()
     key = os.environ.get("PADIEM_RESEND_API_KEY", "").strip()
     sender = os.environ.get("PADIEM_RESEND_EMAIL_FROM", "").strip()
     if not (recipient and key and sender):
-        return False
+        return "not_configured"
     body = json.dumps({"from": sender, "to": [recipient],
                        "subject": EMAIL_SUBJECT, "text": text}).encode("utf-8")
     request = urllib.request.Request(
@@ -436,9 +439,17 @@ def _send_email(text: str) -> bool:
     try:
         with urllib.request.build_opener(_NoRedirect).open(
                 request, timeout=REQUEST_TIMEOUT_SECONDS):
-            return True
-    except Exception:
-        return False
+            return None
+    except Exception as exc:
+        return _failure_kind(exc)
+
+
+def _failure_kind(exc: Exception) -> str:
+    """One word per failure: an HTTP status or the error class, never the address."""
+    code = getattr(exc, "code", None)
+    if isinstance(code, int) and code > 0:
+        return f"http_{code}"
+    return type(exc).__name__
 
 
 def _notify(text: str) -> str:
@@ -448,38 +459,46 @@ def _notify(text: str) -> str:
     hook = os.environ.get("B66_ALERT_DISCORD_WEBHOOK_URL", "").strip()
     configured = 0
     sent: list[str] = []
+    failures: list[str] = []
     if token and chat_id:
         configured += 1
         try:
             body = json.dumps({"chat_id": chat_id, "text": text[:3500]}).encode("utf-8")
             request = urllib.request.Request(
                 f"https://api.telegram.org/bot{token}/sendMessage", data=body,
-                method="POST", headers={"Content-Type": "application/json"},
+                method="POST", headers={"Content-Type": "application/json",
+                                        "User-Agent": EMAIL_USER_AGENT},
             )
             with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT_SECONDS):
                 sent.append("telegram")
-        except Exception:
-            pass
+        except Exception as exc:
+            failures.append("telegram:" + _failure_kind(exc))
     if hook:
         configured += 1
         try:
             body = json.dumps({"content": text[:1900]}).encode("utf-8")
             request = urllib.request.Request(
                 hook, data=body, method="POST",
-                headers={"Content-Type": "application/json"},
+                headers={"Content-Type": "application/json",
+                         "User-Agent": EMAIL_USER_AGENT},
             )
             with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT_SECONDS):
                 sent.append("discord")
-        except Exception:
-            pass
+        except Exception as exc:
+            failures.append("discord:" + _failure_kind(exc))
     recipient = os.environ.get("B66_ALERT_EMAIL_TO", "").strip()
     api_key = os.environ.get("PADIEM_RESEND_API_KEY", "").strip()
     sender = os.environ.get("PADIEM_RESEND_EMAIL_FROM", "").strip()
     if recipient and api_key and sender:
         configured += 1
-        if _send_email(text):
+        email_failure = _send_email(text)
+        if email_failure is None:
             sent.append("email")
+        else:
+            failures.append("email:" + email_failure)
     # Names only: no token, webhook, key or address is ever written to the journal.
+    if failures:
+        print("HOST_WATCH_NOTIFY_FAILED=" + ",".join(failures))
     if sent:
         return ",".join(sent)
     return "failed" if configured else "not_configured"
