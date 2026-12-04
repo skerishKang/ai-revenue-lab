@@ -214,8 +214,10 @@ class D1MeshDeviceDriveStore:
                stamp, sha, release, version, healthy).run()
         target = observed.get("update_target_sha256")
         result = observed.get("update_result")
+        # #8961: a run that stopped at a named stage (`run_failed`, with `update_failed_step` in the same record) is a
+        # failure of this release for the rollout count, not silently absent as before.
         outcome = ("rollback" if result == "rollback" else
-                   "failed" if result in ("hash_mismatch", "signature_mismatch", "download_failed") else
+                   "failed" if result in ("hash_mismatch", "signature_mismatch", "download_failed", "run_failed") else
                    "updated" if target == sha and result in ("success", "current") else None)
         if target and outcome:
             await self.db.prepare(

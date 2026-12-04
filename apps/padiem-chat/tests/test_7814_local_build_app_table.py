@@ -79,7 +79,7 @@ def _app_surface(app: object) -> dict:
 def test_golden_fixture_is_the_pre_refactor_surface():
     # A truncated golden would make every comparison below vacuous.
     golden = surface_golden()
-    assert len(golden["routes"]) == 358
+    assert len(golden["routes"]) == 359  # #8981 explicit memory preference route
     assert len(golden["state"]) == 151
 
 
@@ -250,7 +250,7 @@ def _binding_kinds(app: object) -> dict:
 
 def test_bindings_golden_is_the_pre_refactor_table():
     golden = bindings_golden()
-    assert len(golden["routes"]) == 358
+    assert len(golden["routes"]) == 359  # #8981 explicit memory preference route
     assert set(golden["bindings"]) == {"base", *BINDING_TOGGLES}
     assert set(golden["states"]) == {"base", *BINDING_TOGGLES}
     # The voice lane is the only pair that changes the app.state NAME list.

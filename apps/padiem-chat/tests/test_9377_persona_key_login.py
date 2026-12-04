@@ -119,9 +119,9 @@ def _session_cookie(response):
     return found[0].split(';', 1)[0].split('=', 1)[1], found[0]
 
 
-async def _issue(world, account=AI, user=ADMIN):
+async def _issue(world, account=AI, user=ADMIN, label="round runner"):
     response = await _routes().admin_persona_keys_issue(
-        world.request(path=ADMIN_PATH, user=user, body={'account_id': account}))
+        world.request(path=ADMIN_PATH, user=user, body={'account_id': account, 'label': label}))
     return response, payload(response)
 
 async def _login(world, key, *, ip='203.0.113.7', raw=None, body=None):
@@ -178,6 +178,8 @@ async def test_correct_key_opens_the_accounts_ordinary_session(world):
     key = issued['key']
     assert re.fullmatch(r'pak_[A-Za-z0-9_-]{43}', key)
     assert len(base64.urlsafe_b64decode(key[4:] + '=')) == 32
+    assert issued['persona_key']['label'] == 'round runner'
+    assert issued['persona_key']['key_prefix'] == key[:8]
     login = await _login(world, key)
     assert login.status_code == 200
     body = payload(login)
@@ -339,8 +341,9 @@ def test_raw_key_is_never_stored_listed_or_logged(caplog, capsys):
         rows = payload(listing)['persona_keys']
         assert [set(row) for row in rows] == [
             {'id', 'account_id', 'account_name', 'created_at', 'last_used_at',
-             'revoked', 'revoked_at'}]
+             'revoked', 'revoked_at', 'label', 'key_prefix'}]
         assert rows[0]['id'] == key_id and rows[0]['account_id'] == AI
+        assert rows[0]['label'] == 'round runner' and rows[0]['key_prefix'] == key[:8]
         assert rows[0]['created_at'] and rows[0]['last_used_at']
         assert rows[0]['revoked'] is False
         revoked = await _revoke(world, key_id)
@@ -440,3 +443,36 @@ async def test_status_names_the_key_only_on_a_key_session(world):
     ordinary = create_session_token(SETTINGS, AI, canonical_session_id=None)
     data = await status(ordinary)
     assert data['authenticated'] is True and 'persona_key_id' not in data
+
+
+@scenario
+async def test_admin_role_cannot_be_combined_with_persona_key_login(world):
+    world.db.execute("UPDATE users SET ai_tester=1 WHERE id=?", (ADMIN,))
+    refused, _ = await _issue(world, account=ADMIN)
+    assert refused.status_code == 400
+    # Even a key issued before the admin grant must stop authenticating.
+    _, issued = await _issue(world)
+    session, _ = _session_cookie(await _login(world, issued['key']))
+    world.db.execute(
+        "INSERT INTO platform_admin_roles VALUES (?,'ADMIN',?,'','')", (AI, ADMIN))
+    assert (await _login(world, issued['key'])).status_code == 401
+    assert await _guarded_user(world, session) is None
+
+
+@scenario
+async def test_metadata_legacy_rows_and_no_list_truncation(world):
+    # Legacy hash-only rows cannot be assigned an invented key prefix.
+    world.db.executemany(
+        "INSERT INTO persona_keys (id,user_id,key_hash,created_by,created_at) VALUES (?,?,?,?,?)",
+        [(f"pkey_{i:032x}", AI, f"{i:064x}", ADMIN, "2026-01-01T00:00:00Z")
+         for i in range(201)])
+    listing = payload(await _routes().admin_persona_keys_list(
+        world.request(path=ADMIN_PATH, method='GET', user=ADMIN)))['persona_keys']
+    assert len(listing) == 201
+    assert all(row['key_prefix'] is None and row['label'] == '' for row in listing)
+    refused, _ = await _issue(world, label=123)
+    assert refused.status_code == 400
+    _, issued = await _issue(world)
+    session, _ = _session_cookie(await _login(world, issued['key']))
+    world.db.execute("UPDATE users SET ai_tester=0 WHERE id=?", (AI,))
+    assert await _guarded_user(world, session) is None

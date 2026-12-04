@@ -102,7 +102,7 @@ def test_desktop_sidebar_history_and_help_do_not_overlap(browser, local_url, the
 
 @pytest.mark.parametrize("theme", THEMES)
 def test_expanded_util_submenu_and_history_error_fit_before_account(browser, local_url, theme):
-    """#8876 판정 4: only the expanded tool rows scroll; account remains reachable."""
+    """#9407-5 (owner decision 2026-12-05, option A): expanded, the whole sidebar scrolls and the submenu is never cut; account stays reachable."""
     page = browser.new_page(viewport={"width": 1440, "height": 844})
     page.add_init_script(OPEN_HISTORY_INIT)  # the recent list starts folded; this measures its rows
     page.route("**/api/auth/status", lambda route: route.fulfill(
@@ -143,6 +143,8 @@ def test_expanded_util_submenu_and_history_error_fit_before_account(browser, loc
             menuOverflow: getComputedStyle(menu).overflowY,
             navScrollable: nav.scrollHeight > nav.clientHeight + 1,
             navOverflow: getComputedStyle(nav).overflowY,
+            navTop: nav.getBoundingClientRect().top, navBottom: nav.getBoundingClientRect().bottom,
+            menuTop: menuRect.top,
             errorTop: errorRect.top, errorBottom: errorRect.bottom,
             historyTop: history.getBoundingClientRect().top,
             historyBottom: history.getBoundingClientRect().bottom,
@@ -154,24 +156,28 @@ def test_expanded_util_submenu_and_history_error_fit_before_account(browser, loc
           };
         }""")
         assert not state["menuScroll"] and state["menuOverflow"] != "auto", state
-        assert state["navScrollable"] and state["navOverflow"] == "auto", state
+        # Option A: no scroller inside the workspace menu; every submenu row is shown.
+        assert not state["navScrollable"] and state["navOverflow"] != "auto", state
+        assert state["menuTop"] >= state["navTop"] - 1 and state["menuBottom"] <= state["navBottom"] + 1, state
         assert state["errorTop"] >= state["historyTop"], state
         assert state["errorBottom"] <= state["historyBottom"], state
         assert state["historyBottom"] <= state["toolTop"], state
         assert state["toolBottom"] <= state["accountTop"], state
-        assert state["accountBottom"] <= state["viewportHeight"], state
-        assert not state["sidebarScrollable"], state
-        # The whole workspace menu scrolls, not the six-item submenu itself.
+        # The sidebar itself scrolls, and the account stack is reachable at its end.
+        assert state["sidebarScrollable"], state
         after = page.evaluate("""() => {
           const menu = document.getElementById('utilSubmenu');
           const nav = document.getElementById('workspaceNav');
           const sidebar = document.getElementById('sidebar');
-          const previous = sidebar.scrollTop;
           nav.scrollTop = nav.scrollHeight;
-          return {navScrollTop:nav.scrollTop,menuScrollTop:menu.scrollTop,
-                  sidebarUnchanged:sidebar.scrollTop === previous};
+          const navScrollTop = nav.scrollTop;
+          sidebar.scrollTop = sidebar.scrollHeight;
+          return {navScrollTop, menuScrollTop: menu.scrollTop, sidebarScrollTop: sidebar.scrollTop,
+                  accountBottom: document.querySelector('.sidebar-bottom').getBoundingClientRect().bottom,
+                  viewportHeight: innerHeight};
         }""")
-        assert after["navScrollTop"] > 0 and after["menuScrollTop"] == 0
-        assert after["sidebarUnchanged"], (state, after)
+        assert after["navScrollTop"] == 0 and after["menuScrollTop"] == 0, after
+        assert after["sidebarScrollTop"] > 0, (state, after)
+        assert after["accountBottom"] <= after["viewportHeight"] + 1, (state, after)
     finally:
         page.close()
