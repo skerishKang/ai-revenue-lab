@@ -51,60 +51,13 @@ jobs:
     timeout-minutes: 30
     environment: production
     steps:
-      - name: Record engine gate start before checkout
-        id: b54_deploy_01
-        shell: bash
-        env:
-          B54_TARGET_SHA: ${{ github.event.inputs.target_sha }}
-          B54_CONFIRMATION: ${{ github.event.inputs.confirmation }}
-        run: |
-          set -euo pipefail
-          if [[ "${B54_TARGET_SHA}" =~ ^[0-9a-f]{40}$ ]]; then
-            target="${B54_TARGET_SHA}"
-          else
-            target="INVALID"
-          fi
-          case "${B54_CONFIRMATION}" in
-            DEPLOY_B54_ENGINE_FROM_EXACT_MAIN) mode=DEPLOY ;;
-            ROLLBACK_B54_ENGINE_TO_PREVIOUS_VERSION) mode=ROLLBACK ;;
-            *) mode=UNRECOGNIZED ;;
-          esac
-          {
-            echo "B54_GATE_STARTED=YES"
-            echo "B54_GATE_TARGET_SHA=${target}"
-            echo "B54_GATE_REQUEST_MODE=${mode}"
-            echo "B54_GATE_PROTECTED_APPROVAL=UNCHANGED"
-          } | tee -a "${GITHUB_STEP_SUMMARY}"
-
       - name: Checkout exact target SHA
-        id: b54_deploy_02
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event.inputs.target_sha }}
           persist-credentials: false
 
-      # Read-only presence check after production environment authorization.
-      # Environment-scoped secrets cannot be checked by diagnostic-dispatch.
-      - name: Record protected credential presence (no values)
-        id: b54_deploy_03
-        shell: bash
-        env:
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          QA_SMOKE_USERNAME: ${{ secrets.QA_SMOKE_USERNAME }}
-          QA_SMOKE_PASSWORD: ${{ secrets.QA_SMOKE_PASSWORD }}
-        run: |
-          set -euo pipefail
-          for name in CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN QA_SMOKE_USERNAME QA_SMOKE_PASSWORD; do
-            if [ -n "${!name:-}" ]; then state=SET; else state=EMPTY; fi
-            echo "B54_CREDENTIAL_${name}=${state}"
-            if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
-              echo "B54_CREDENTIAL_${name}=${state}" >> "${GITHUB_STEP_SUMMARY}"
-            fi
-          done
-
       - name: Premutation exact-main and account assertions
-        id: b54_deploy_04
         shell: bash
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -125,18 +78,15 @@ jobs:
           echo 'PREMUTATION_TARGET_ACCOUNT=PASS'
 
       - name: Install uv
-        id: b54_deploy_05
         uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
         with:
           version: '0.13.5'
 
       - name: Resolve engine environment with dev tools
-        id: b54_deploy_06
         working-directory: apps/padiem-ai-engine
         run: uv sync --extra dev
 
       - name: Sync engine worker bundle
-        id: b54_deploy_07
         working-directory: apps/padiem-ai-engine
         run: uv run pywrangler sync --force
 
@@ -144,7 +94,6 @@ jobs:
       # version (deployments API -> versions/{active} detail), not the mutable
       # settings plane. GET-only, NAME/TYPE-only, fail-closed before any mutation.
       - name: Pre-deploy served-version secret guard
-        id: b54_deploy_08
         shell: bash
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -174,7 +123,6 @@ jobs:
       # #4383: immutable served-version names/types + explicit Wrangler
       # keep_vars guard BEFORE the rollout anchor or any mutation.
       - name: Verify six live XLSX flags will be retained before deploy
-        id: b54_deploy_09
         shell: bash
         run: |
           set -euo pipefail
@@ -187,7 +135,6 @@ jobs:
           echo 'PRODUCTION_MUTATION=0'
 
       - name: Pre-deploy A7 Control Plane admission readiness
-        id: b54_deploy_10
         shell: bash
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -225,7 +172,6 @@ jobs:
       # served version in a runner-only Wrangler config, then let existing
       # post-deploy immutable binding parity attest no drift.
       - name: Stage exact served XLSX flags into transient Engine deploy config
-        id: b54_deploy_11
         shell: bash
         run: |
           set -euo pipefail
@@ -258,7 +204,6 @@ jobs:
       # the gate can make it. A refused read ends the job here, which is what
       # makes DEPLOY_EXECUTED=NO true rather than merely printed.
       - name: Pre-deploy canonical served-version rollback anchor
-        id: b54_deploy_12
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -356,7 +301,6 @@ jobs:
       # the run died mid-flight and the deploy outcome is UNKNOWN -- never a
       # silent success, never a claimed non-deploy.
       - name: Publish the pre-mutation rollback anchor artifact (hard deploy precondition)
-        id: b54_deploy_13
         uses: actions/upload-artifact@v4
         with:
           name: b54-engine-rollback-anchor-${{ github.run_id }}
@@ -365,7 +309,6 @@ jobs:
           retention-days: 90
 
       - name: Deploy engine to production
-        id: b54_deploy_14
         working-directory: apps/padiem-ai-engine
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -406,14 +349,10 @@ jobs:
             echo 'DEPLOY_EXECUTED=UNKNOWN'
             echo 'B54_ENGINE_DEPLOY_COMMAND=FAIL' >&2
             echo "B54_ENGINE_DEPLOY_EXIT_CODE=${deploy_rc}" >&2
-            if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
-              echo "B54_ENGINE_DEPLOY_EXIT_CODE=${deploy_rc}" >> "${GITHUB_STEP_SUMMARY}"
-            fi
             python3 - "${RUNNER_TEMP}/b54-engine-deploy.log" <<'PY'
           import pathlib
           import re
           import sys
-          import os
           raw = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace")[-1000000:]
           codes = sorted(set(re.findall(
               r"(?i)(?:\berror\s+code\b|\bcode\b)\s*[:=#\[ ]\s*(\d{4,6})\b",
@@ -430,12 +369,6 @@ jobs:
           print("B54_ENGINE_DEPLOY_ERROR_CLASS=" + category)
           print("B54_ENGINE_DEPLOY_UPSTREAM_CODES=" + (",".join(codes[:5]) or "UNAVAILABLE"))
           print("B54_ENGINE_DEPLOY_RAW_LOG_EXPORTED=NO")
-          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
-          if summary_path:
-              with open(summary_path, "a", encoding="utf-8") as output:
-                  output.write("B54_ENGINE_DEPLOY_ERROR_CLASS=" + category + "\n")
-                  output.write("B54_ENGINE_DEPLOY_UPSTREAM_CODES=" + (",".join(codes[:5]) or "UNAVAILABLE") + "\n")
-                  output.write("B54_ENGINE_DEPLOY_RAW_LOG_EXPORTED=NO\n")
           PY
             exit 1
           fi
@@ -448,7 +381,6 @@ jobs:
       # the caller-registry secrets on that exact new version. If the overlay
       # existed on the pre-deploy served version it must survive the deploy.
       - name: Post-deploy served-version secret guard
-        id: b54_deploy_15
         shell: bash
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -577,7 +509,6 @@ jobs:
           echo 'B54_ENGINE_PRODUCTION_DEPLOY=PASS'
 
       - name: Post-deploy smoke
-        id: b54_deploy_16
         run: |
           set -euo pipefail
           sleep 15
@@ -610,7 +541,6 @@ jobs:
       # model is named or checked. This job has no failure()-based rollback
       # and none is added here, so a failed proof leaves the gate red to read.
       - name: Post-deploy real chat
-        id: b54_deploy_17
         shell: bash
         env:
           QA_SMOKE_USERNAME: ${{ secrets.QA_SMOKE_USERNAME }}
@@ -630,7 +560,6 @@ jobs:
       # pre-mutation anchor but no final outcome artifact is read as
       # DEPLOY_EXECUTED=UNKNOWN, never as a success or a non-deploy.
       - name: Publish the bounded run-outcome evidence artifact
-        id: b54_deploy_18
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -639,54 +568,6 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
-      - name: Summarize deploy gate outcome
-        if: always()
-        shell: bash
-        env:
-          B54_JOB_RESULT: ${{ job.status }}
-          B54_TARGET_SHA: ${{ github.event.inputs.target_sha }}
-        run: |
-          set -euo pipefail
-          failed_step="NONE"
-          while IFS='|' read -r stage outcome; do
-            if [ "${outcome}" = "failure" ] || [ "${outcome}" = "cancelled" ]; then
-              failed_step="${stage}"
-              break
-            fi
-          done <<'B54_GATE_STEP_OUTCOMES'
-          Record_engine_gate_start_before_checkout|${{ steps.b54_deploy_01.outcome }}
-          Checkout_exact_target_SHA|${{ steps.b54_deploy_02.outcome }}
-          Record_protected_credential_presence_no_values|${{ steps.b54_deploy_03.outcome }}
-          Premutation_exact_main_and_account_assertions|${{ steps.b54_deploy_04.outcome }}
-          Install_uv|${{ steps.b54_deploy_05.outcome }}
-          Resolve_engine_environment_with_dev_tools|${{ steps.b54_deploy_06.outcome }}
-          Sync_engine_worker_bundle|${{ steps.b54_deploy_07.outcome }}
-          Pre_deploy_served_version_secret_guard|${{ steps.b54_deploy_08.outcome }}
-          Verify_six_live_XLSX_flags_will_be_retained_before_deploy|${{ steps.b54_deploy_09.outcome }}
-          Pre_deploy_A7_Control_Plane_admission_readiness|${{ steps.b54_deploy_10.outcome }}
-          Stage_exact_served_XLSX_flags_into_transient_Engine_deploy_config|${{ steps.b54_deploy_11.outcome }}
-          Pre_deploy_canonical_served_version_rollback_anchor|${{ steps.b54_deploy_12.outcome }}
-          Publish_the_pre_mutation_rollback_anchor_artifact_hard_deploy_precondi|${{ steps.b54_deploy_13.outcome }}
-          Deploy_engine_to_production|${{ steps.b54_deploy_14.outcome }}
-          Post_deploy_served_version_secret_guard|${{ steps.b54_deploy_15.outcome }}
-          Post_deploy_smoke|${{ steps.b54_deploy_16.outcome }}
-          Post_deploy_real_chat|${{ steps.b54_deploy_17.outcome }}
-          Publish_the_bounded_run_outcome_evidence_artifact|${{ steps.b54_deploy_18.outcome }}
-          B54_GATE_STEP_OUTCOMES
-          if [ "${B54_JOB_RESULT}" != "success" ] && [ "${failed_step}" = "NONE" ]; then
-            failed_step="UNRECORDED"
-          fi
-          if [[ "${B54_TARGET_SHA}" =~ ^[0-9a-f]{40}$ ]]; then
-            target="${B54_TARGET_SHA}"
-          else
-            target="INVALID"
-          fi
-          {
-            echo "B54_GATE_JOB=deploy-production-engine"
-            echo "B54_GATE_TARGET_SHA=${target}"
-            echo "B54_GATE_JOB_RESULT=${B54_JOB_RESULT}"
-            echo "B54_GATE_FAILURE_STEP=${failed_step}"
-          } | tee -a "${GITHUB_STEP_SUMMARY}"
   smoke-idempotency:
     # A7 activation reconciliation (#3340): authenticated-user entitlement is now
     # mandatory for orchestration, so the legacy A9 account-level success probe
@@ -727,23 +608,19 @@ jobs:
       GITHUB_RUN_ID: ${{ github.run_id }}
     steps:
       - name: Checkout exact target SHA
-        id: b54_smoke_01
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event.inputs.target_sha }}
           persist-credentials: false
 
       - uses: actions/setup-python@v5
-        id: b54_smoke_02
         with:
           python-version: "3.12"
 
       - name: Install padiem-ai-core
-        id: b54_smoke_03
         run: python -m pip install --quiet -e packages/padiem-ai-core
 
       - name: Fail honestly when smoke secrets are missing
-        id: b54_smoke_04
         shell: bash
         run: |
           set -euo pipefail
@@ -754,7 +631,6 @@ jobs:
           echo 'SMOKE_SECRETS_PRESENT=1'
 
       - name: Run A7 unscoped admission fail-closed smoke
-        id: b54_smoke_05
         shell: bash
         run: |
           set -euo pipefail
@@ -764,7 +640,6 @@ jobs:
           grep -q '^AUTHENTICATED_USER_LIVE_PROOF=NOT_CLAIMED$' /tmp/a7_unscoped_smoke.log
 
       - name: Run A10 continuation fail-closed smoke
-        id: b54_smoke_06
         shell: bash
         run: |
           set -euo pipefail
@@ -786,7 +661,6 @@ jobs:
       # DEFERRED. A 5xx (including tool_execution_failed) or any FAIL means
       # contradictory/unexpected production behaviour and fails the gate.
       - name: Run A11 Gmail tool_runtime smoke
-        id: b54_smoke_07
         shell: bash
         run: |
           set -euo pipefail
@@ -805,7 +679,6 @@ jobs:
           grep 'A11_GMAIL_TOOL_RUNTIME_SMOKE=' /tmp/a11_smoke.log | tail -1
 
       - name: Run A12 streaming idempotency replay smoke
-        id: b54_smoke_08
         shell: bash
         run: |
           set -euo pipefail
@@ -842,44 +715,6 @@ jobs:
           A12_REPLAY_EVIDENCE="$(grep 'A12_STREAM_REPLAY_SMOKE=' /tmp/a12_smoke.log | tail -1 | cut -d= -f2-)"
           echo "A12_REPLAY_EVIDENCE=${A12_REPLAY_EVIDENCE}"
 
-      - name: Summarize smoke gate outcome
-        if: always()
-        shell: bash
-        env:
-          B54_JOB_RESULT: ${{ job.status }}
-          B54_TARGET_SHA: ${{ github.event.inputs.target_sha }}
-        run: |
-          set -euo pipefail
-          failed_step="NONE"
-          while IFS='|' read -r stage outcome; do
-            if [ "${outcome}" = "failure" ] || [ "${outcome}" = "cancelled" ]; then
-              failed_step="${stage}"
-              break
-            fi
-          done <<'B54_GATE_STEP_OUTCOMES'
-          Checkout_exact_target_SHA|${{ steps.b54_smoke_01.outcome }}
-          actions_setup_python_v5|${{ steps.b54_smoke_02.outcome }}
-          Install_padiem_ai_core|${{ steps.b54_smoke_03.outcome }}
-          Fail_honestly_when_smoke_secrets_are_missing|${{ steps.b54_smoke_04.outcome }}
-          Run_A7_unscoped_admission_fail_closed_smoke|${{ steps.b54_smoke_05.outcome }}
-          Run_A10_continuation_fail_closed_smoke|${{ steps.b54_smoke_06.outcome }}
-          Run_A11_Gmail_tool_runtime_smoke|${{ steps.b54_smoke_07.outcome }}
-          Run_A12_streaming_idempotency_replay_smoke|${{ steps.b54_smoke_08.outcome }}
-          B54_GATE_STEP_OUTCOMES
-          if [ "${B54_JOB_RESULT}" != "success" ] && [ "${failed_step}" = "NONE" ]; then
-            failed_step="UNRECORDED"
-          fi
-          if [[ "${B54_TARGET_SHA}" =~ ^[0-9a-f]{40}$ ]]; then
-            target="${B54_TARGET_SHA}"
-          else
-            target="INVALID"
-          fi
-          {
-            echo "B54_GATE_JOB=smoke-idempotency"
-            echo "B54_GATE_TARGET_SHA=${target}"
-            echo "B54_GATE_JOB_RESULT=${B54_JOB_RESULT}"
-            echo "B54_GATE_FAILURE_STEP=${failed_step}"
-          } | tee -a "${GITHUB_STEP_SUMMARY}"
   rollback-production-engine:
     if: github.event.inputs.confirmation == 'ROLLBACK_B54_ENGINE_TO_PREVIOUS_VERSION'
     runs-on: ubuntu-latest
@@ -887,13 +722,11 @@ jobs:
     environment: production
     steps:
       - name: Checkout
-        id: b54_rollback_01
         uses: actions/checkout@v4
         with:
           persist-credentials: false
 
       - name: Install uv
-        id: b54_rollback_02
         uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
         with:
           version: '0.13.5'
@@ -904,7 +737,6 @@ jobs:
       # body's `.github/scripts/...` adapter calls could not resolve and the step
       # aborted before any mutation, so the Engine rollback could never execute.
       - name: Rollback engine worker to previous version
-        id: b54_rollback_03
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -1003,36 +835,3 @@ jobs:
           echo 'POST_ROLLBACK_SERVED_EQUALS_TARGET=PASS'
           echo 'ROLLBACK_COMMAND_EXIT_ZERO_AS_FINAL_PASS=NO'
           echo 'B54_ENGINE_PRODUCTION_ROLLBACK=PASS'
-      - name: Summarize rollback gate outcome
-        if: always()
-        shell: bash
-        env:
-          B54_JOB_RESULT: ${{ job.status }}
-          B54_TARGET_SHA: ${{ github.event.inputs.target_sha }}
-        run: |
-          set -euo pipefail
-          failed_step="NONE"
-          while IFS='|' read -r stage outcome; do
-            if [ "${outcome}" = "failure" ] || [ "${outcome}" = "cancelled" ]; then
-              failed_step="${stage}"
-              break
-            fi
-          done <<'B54_GATE_STEP_OUTCOMES'
-          Checkout|${{ steps.b54_rollback_01.outcome }}
-          Install_uv|${{ steps.b54_rollback_02.outcome }}
-          Rollback_engine_worker_to_previous_version|${{ steps.b54_rollback_03.outcome }}
-          B54_GATE_STEP_OUTCOMES
-          if [ "${B54_JOB_RESULT}" != "success" ] && [ "${failed_step}" = "NONE" ]; then
-            failed_step="UNRECORDED"
-          fi
-          if [[ "${B54_TARGET_SHA}" =~ ^[0-9a-f]{40}$ ]]; then
-            target="${B54_TARGET_SHA}"
-          else
-            target="INVALID"
-          fi
-          {
-            echo "B54_GATE_JOB=rollback-production-engine"
-            echo "B54_GATE_TARGET_SHA=${target}"
-            echo "B54_GATE_JOB_RESULT=${B54_JOB_RESULT}"
-            echo "B54_GATE_FAILURE_STEP=${failed_step}"
-          } | tee -a "${GITHUB_STEP_SUMMARY}"
