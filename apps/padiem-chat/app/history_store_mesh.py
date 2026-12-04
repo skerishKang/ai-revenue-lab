@@ -27,6 +27,7 @@ from .history_store_mesh_attempts import (
 )
 from .history_store_mesh_file_receipts import validate_file_receipt, retained_file_dispatch
 from .history_store_mesh_job_meta import JobMetaStore
+from .history_store_mesh_failover import fail_unconfirmed_pending
 
 
 class MeshDispatchStore(StoreCore):
@@ -775,20 +776,8 @@ class MeshDispatchStore(StoreCore):
         return parked is not None and parked.get("state") == "store_failed"
 
     async def fail_unconfirmed_pending_dispatch(self, *, dispatch_id: str) -> bool:
-        """#9422: settle ONLY an already claimed, still-pending pre-epoch job.
-
-        Never return it to the claim queue, and keep the nonce as the audit
-        proof that the operation may have executed before the connection fell.
-        A finished/received/unclaimed job cannot be overwritten here.
-        """
-        if not isinstance(dispatch_id, str) or not dispatch_id:
-            raise HistoryError("dispatch_id is required")
-        written = await self._run(
-            "UPDATE oracle_mesh_dispatch SET state='failed', termination='unconfirmed', "
-            "exit_code=NULL WHERE dispatch_id=? AND state='pending' "
-            "AND nonce_sha256 IS NOT NULL", dispatch_id,
-        )
-        return _changed_rows(written) == 1
+        """#9422: allow only the claimed, pending -> unconfirmed transition."""
+        return await fail_unconfirmed_pending(self, dispatch_id)
 
     async def finish_oracle_mesh_dispatch(
         self, *, dispatch_id: str, outcome: str,
