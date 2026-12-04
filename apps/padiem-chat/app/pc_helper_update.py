@@ -32,6 +32,9 @@ $script:DriftLimit = 3  # tier-limit-keep: 4 같은 창 안에서 복구를 허�
 $script:ForceActive = $false
 $script:Repair = $null
 $script:LogFailed = $false
+$script:Step = 'run'
+$script:TargetSha = $null
+$script:HelperStarted = $false
 $script:Offered = $null
 $script:RootSddl = 'O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)'  # tier-limit-keep: 4 읽기·실행·동기화 비트(Users 읽기 전용)
 $script:FileSddl = 'O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x1200a9;;;BU)'  # tier-limit-keep: 4 같은 읽기 전용 비트(파일)
@@ -278,6 +281,20 @@ function Set-RunNote($code) {
         Write-AtomicJson $script:Status $record
     } catch { }
 }
+function Set-RunFailure($step,$code) {
+    # #8961: a failed run left only exit code 1 and a log line, so the server's rollout count stayed at zero. Record the
+    # stage and one fixed error word in the install record, together with the release the run was installing, and give
+    # it the result word the server maps to a failed rollout outcome.
+    if (-not (Test-Path -LiteralPath $script:Status)) { return }
+    $stage = if ([string]$step -cmatch '^[a-z_]{1,24}$') { [string]$step } else { 'run' }
+    $word = if ([string]$code -cmatch '^[a-z_]{1,60}$') { [string]$code } else { 'unexpected' }
+    $record = Get-Content -LiteralPath $script:Status -Raw | ConvertFrom-Json
+    $record | Add-Member -NotePropertyName update_result -NotePropertyValue 'run_failed' -Force
+    $record | Add-Member -NotePropertyName update_failed_step -NotePropertyValue $stage -Force
+    $record | Add-Member -NotePropertyName update_failed_error -NotePropertyValue $word -Force
+    if ([string]$script:TargetSha -cmatch '^[0-9a-f]{64}$') { $record | Add-Member -NotePropertyName update_target_sha256 -NotePropertyValue $script:TargetSha -Force }
+    Write-AtomicJson $script:Status $record
+}
 function Get-UpdateFailureCode($failure) {
     # Only the fixed refusal words in the thrown message are kept; any other message may carry a path or a value.
     $message = [string]$failure.Exception.Message
@@ -328,6 +345,7 @@ function Invoke-UpdateRun {
             Write-UpdateLog 'run' 'finished' 'none'
         } catch {
             Write-UpdateLog 'run' (Get-UpdateFailureCode $_) ([string]$_.Exception.GetType().Name)
+            try { Set-RunFailure $script:Step (Get-UpdateFailureCode $_) } catch { }
             throw
         }
     } finally {
@@ -349,6 +367,8 @@ function Set-Result($status,$result) {
     Write-UpdateLog 'result' $result 'none'
     $status | Add-Member -NotePropertyName update_result -NotePropertyValue $result -Force
     $status.PSObject.Properties.Remove('update_run_note')
+    # #8961: the stage of an earlier failed run is not kept once a run reaches a result of its own.
+    foreach ($name in @('update_failed_step','update_failed_error')) { $status.PSObject.Properties.Remove($name) }
     if ($result -notin @('pending','drift_repaired')) {
         foreach ($name in @('drift_old_sha256','drift_new_sha256')) { $status.PSObject.Properties.Remove($name) }
     }
@@ -462,6 +482,49 @@ function Stop-HelperTree {
         Wait-UpdateTick
     } while ($true)
 }
+function Stop-HelperForReplace {
+    # #8961: a running image keeps the executable open, so a replacement either fails or is deferred forever. End every
+    # process of this exact path before the name changes: end the task, ask each process to stop, wait a grace period,
+    # then force what is left. True only when none is left.
+    if (@(Get-HelperProcesses).Count -eq 0) { return $true }
+    Stop-ScheduledTask -TaskName $script:HelperTask -TaskPath $script:TaskFolder -ErrorAction SilentlyContinue
+    foreach ($p in @(Get-HelperProcesses)) { Stop-Process -Id $p.ProcessId -ErrorAction SilentlyContinue }
+    $grace = (Get-UpdateNow).AddSeconds(20)  # tier-limit-keep: 4 정상 종료 대기 상한(물리 보호)
+    do {
+        if (@(Get-HelperProcesses).Count -eq 0) { Write-UpdateLog 'helper' 'stopped' 'none'; return $true }
+        if ((Get-UpdateNow) -ge $grace) { break }
+        Wait-UpdateTick
+    } while ($true)
+    foreach ($p in @(Get-HelperProcesses)) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
+    $deadline = (Get-UpdateNow).AddSeconds(30)  # tier-limit-keep: 4 강제 종료 확인 상한(물리 보호)
+    do {
+        if (@(Get-HelperProcesses).Count -eq 0) { Write-UpdateLog 'helper' 'killed' 'none'; return $true }
+        if ((Get-UpdateNow) -ge $deadline) { Write-UpdateLog 'helper' 'still_running' 'none'; return $false }
+        Wait-UpdateTick
+    } while ($true)
+}
+function Swap-InByRename($newPath,$target,$expectedHash,$acl) {
+    # #8961: two names change, no copy over a live image: current -> .old, new -> current. A refusal at the second
+    # rename, or a bad result after it, puts .old back before the run reports the failure, so the PC never keeps a
+    # half-replaced helper.
+    if (Test-Path -LiteralPath $script:Backup) {
+        if (-not (Test-LockedLeftover $script:Backup) -and -not (Test-ForceLeftover $script:Backup)) { throw 'unexpected_backup' }
+        Remove-Item -LiteralPath $script:Backup -Force
+    }
+    Move-Item -LiteralPath $target -Destination $script:Backup -Force
+    try { Move-Item -LiteralPath $newPath -Destination $target -Force }
+    catch {
+        Move-Item -LiteralPath $script:Backup -Destination $target -Force
+        Write-UpdateLog 'replace' 'restored' 'none'
+        throw 'replace_failed'
+    }
+    if ((Get-UpdateDigest $target) -ne $expectedHash -or -not (Test-UpdateAcl $target $acl)) {
+        Remove-Item -LiteralPath $target -Force
+        Move-Item -LiteralPath $script:Backup -Destination $target -Force
+        Write-UpdateLog 'replace' 'restored' 'none'
+        throw 'replace_failed'
+    }
+}
 function Test-HelperPipe($status) {
     $sha = [Security.Cryptography.SHA256]::Create()
     try { $hash = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($status.device_id))).Replace('-','').ToLowerInvariant() }
@@ -506,7 +569,18 @@ function Wait-HelperReady($status,$ready,$deadline) {
         Wait-UpdateTick
     } while ($true)
 }
-function Start-OriginalHelper { Start-ScheduledTask -TaskName $script:HelperTask -TaskPath $script:TaskFolder }
+function Start-OriginalHelper {
+    # #8961: one start per update. A helper that is already running (the task says Running, or a process of this path
+    # exists) is left alone, so a second run cannot stack a second helper beside it.
+    if ($script:HelperStarted) { return }
+    $running = $false
+    try { $running = ((Get-HelperTask).State -eq 'Running') } catch { $running = $true }
+    if (-not $running) { try { $running = (@(Get-HelperProcesses).Count -ne 0) } catch { $running = $true } }
+    if ($running) { Write-UpdateLog 'restart' 'already_running' 'none'; return }
+    Start-ScheduledTask -TaskName $script:HelperTask -TaskPath $script:TaskFolder
+    $script:HelperStarted = $true
+    Write-UpdateLog 'restart' 'started' 'none'
+}
 function Disable-OriginalHelper { Disable-ScheduledTask -TaskName $script:HelperTask -TaskPath $script:TaskFolder | Out-Null }
 function Enable-OriginalHelper { Enable-ScheduledTask -TaskName $script:HelperTask -TaskPath $script:TaskFolder | Out-Null }
 function Restore-Previous($journal) {
@@ -699,6 +773,7 @@ function Get-RepairTarget($status,$m,$choice) {
 function Invoke-HelperUpdate {
     $task = Get-HelperTask
     $journaled = Test-Path -LiteralPath $script:Journal
+    $script:Step = 'status'
     $status = Read-UpdateStatus -Recover
     # A recorded hash that is not the installed file is repaired from the official release, not refused. -Force repairs without it.
     $drifted = (-not $journaled) -and ((Get-UpdateDigest $script:Exe) -ne $status.sha256)
@@ -741,6 +816,7 @@ function Invoke-HelperUpdate {
             }
             return
         }
+        $script:Step = 'manifest'
         try { $m = Get-Manifest $status.device_id } catch { Set-Result $status 'manifest_rejected'; return }
         $offered = $m
         $script:Offered = $m
@@ -786,13 +862,33 @@ function Invoke-HelperUpdate {
         }
         $status.PSObject.Properties.Remove('update_available_version')
         if (-not $repair -and $status.update_target_sha256 -eq $m.sha256 -and $status.update_result -in @('hash_mismatch','signature_mismatch','rollback')) { return }
+        $script:TargetSha = $m.sha256
         $status | Add-Member -NotePropertyName update_target_sha256 -NotePropertyValue $m.sha256 -Force
         if ($repair -and $Force) {
             foreach ($leftover in @($script:Candidate,$script:Backup)) { if (Test-Path -LiteralPath $leftover) { Remove-Item -LiteralPath $leftover -Force } }
         }
+        $script:Step = 'download'
         try {
-            try { Receive-UpdateFile $m.download_url 'downloads.padiem.net' $script:Candidate 268435456 }
-            catch { Set-Result $status 'download_failed'; return }
+            # #8961: a candidate an earlier run left behind is used when it already is the target; otherwise it is
+            # removed and fetched again.
+            $downloaded = $false
+            if (Test-Path -LiteralPath $script:Candidate) {
+                if ((Get-UpdateDigest $script:Candidate) -eq $m.sha256) {
+                    $downloaded = $true
+                    Write-UpdateLog 'download' 'reused' 'none' $null @{target=$m.sha256}
+                } else {
+                    if (-not (Test-LockedLeftover $script:Candidate)) { throw 'unexpected_candidate' }
+                    Remove-Item -LiteralPath $script:Candidate -Force
+                    Write-UpdateLog 'download' 'discarded' 'none'
+                }
+            }
+            if (-not $downloaded) {
+                Write-UpdateLog 'download' 'started' 'none'
+                try { Receive-UpdateFile $m.download_url 'downloads.padiem.net' $script:Candidate 268435456 }
+                catch { Set-Result $status 'download_failed'; return }
+                Write-UpdateLog 'download' 'finished' 'none'
+            }
+            $script:Step = 'hash'
             if ((Get-UpdateDigest $script:Candidate) -ne $m.sha256) { Set-Result $status 'hash_mismatch'; return }
             # When the current helper has a valid signer, the candidate must
             # also be valid and carry exactly the same certificate.
@@ -808,11 +904,11 @@ function Invoke-HelperUpdate {
             # offline; the logon trigger verifies the pending transaction.
             $waitMinutes = if ($status.version -and (Compare-Version $status.version $m.min_supported_version) -lt 0) { 345 } else { 10 }
             if (-not (Wait-HelperIdle $drain ((Get-UpdateNow).AddMinutes($waitMinutes)))) {
+                # #8961: a helper that is still running holds the image, so the run ended as "deferred" and the release
+                # never arrived. End every process of this exact path and wait; only a helper that will not end defers.
                 $idle = $false
-                if ($Force) {
-                    # #9311: the forced stop ends the helper's children too (see Stop-HelperTree).
-                    $idle = Stop-HelperTree
-                }
+                try { $idle = Stop-HelperForReplace } catch { $idle = $false }
+                if (-not $idle -and $Force) { $idle = Stop-HelperTree }
                 if (-not $idle) { Set-Result $status 'deferred'; return }
             }
             # A pause or changed cohort while waiting for idle must prevent
@@ -846,20 +942,19 @@ function Invoke-HelperUpdate {
                 $journal = [PSCustomObject]@{old=$oldRecord;next=$next;acl=$acl;repair=$script:Repair}
                 if ($repair -and $drifted) { Save-DriftedExe }
                 if ($drifted -and -not $Force) { Add-DriftRepairRecord }
+                # #8961: stop every process of this path and wait first; a stop that cannot finish leaves no journal, so
+                # the next run starts clean instead of reading an unverified transaction.
+                $script:Step = 'replace'
+                Write-UpdateLog 'replace' 'started' 'none'
+                $stopped = $false
+                try { $stopped = Stop-HelperForReplace } catch { $stopped = $false }
+                if (-not $stopped) { Set-Result $status 'deferred'; return }
                 Write-AtomicJson $script:Journal $journal
                 Set-UpdateAcl $script:Candidate $acl
-                # #8359 후속3: .NET Replace 대신 같은 폴더 임시 파일 + Move-Item.
-                 # 롤백용 이전 실행 파일은 임시 파일을 복사해 먼저 보존한다.
-                 if ((Get-UpdateDigest $script:Candidate) -ne $m.sha256) { throw 'candidate_digest_mismatch' }
-                 if (Test-Path -LiteralPath $script:Backup) { throw 'unexpected_backup' }
-                 Copy-Item -LiteralPath $script:Exe -Destination $script:Backup -Force
-                 Set-UpdateAcl $script:Backup $acl
-                 if ((Get-UpdateDigest $script:Backup) -ne (Get-UpdateDigest $script:Exe)) { throw 'backup_copy_mismatch' }
-                 Move-Atomic $script:Candidate $script:Exe $m.sha256
-                if (-not (Test-UpdateAcl $script:Exe $acl) -or (Get-UpdateDigest $script:Exe) -ne $m.sha256) {
-                    Restore-Previous $journal
-                    throw 'replacement_unverified'
-                }
+                if ((Get-UpdateDigest $script:Candidate) -ne $m.sha256) { throw 'candidate_digest_mismatch' }
+                # 이름 바꾸기로 교체한다(현재 -> .old, 새 파일 -> 현재). 되돌리기는 .old가 맡는다.
+                Swap-InByRename $script:Candidate $script:Exe $m.sha256 $acl
+                Write-UpdateLog 'replace' 'replaced' 'none' $null @{new=$m.sha256}
                 Set-Result $next 'pending'
                 [void]$drain.Reset()
                 Enable-OriginalHelper
@@ -971,7 +1066,7 @@ def helper_update_script() -> str:
 # its SHA-256 is exactly UPDATER_SHA256 below. A different file, an unreachable host or a bad answer changes
 # nothing on the PC. Release order is fixed: upload the file, verify the served bytes, then deploy the server
 # that carries the new UPDATER_SHA256 (python pc_helper_update.py --emit <path> prints the bytes to upload).
-UPDATER_SHA256 = "575d10a0c0e5953f0626951f00d4f3b81d549018b8d8319d82e1d017d0332dc8"
+UPDATER_SHA256 = "a2df6d010fa620afdb3737bdd95f5b851d46a32b30f962aeeb7f45c76d816a20"
 UPDATER_DOWNLOAD_BASE = "https://downloads.padiem.net/pc-helper-updater/"
 _BOOTSTRAP_LIMIT_BYTES = 262144  # tier-limit-keep: 4 start part download size protection
 _BOOTSTRAP_TIMEOUT_MS = 30000  # tier-limit-keep: 4 start part download time protection
