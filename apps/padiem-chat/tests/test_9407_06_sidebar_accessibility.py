@@ -1,80 +1,109 @@
-"""#9407-6: empty states cannot leak to the accessibility tree; collapse is self-named."""
+"""#9407-6: a signed-in sidebar never announces a false "nothing saved"; guests and the collapse control keep their contract."""
 from __future__ import annotations
+
 import json
-from pathlib import Path
+
 import pytest
-from test_9026_calendar_visual_browser import AUTH,calendar_browser,calendar_site
 
-STATIC=Path(__file__).resolve().parents[1]/"static"
+from _support.glass_browser_9407 import AUTH, calendar_browser, calendar_site
+from _support.sidebar_history_open import OPEN_HISTORY_INIT
+
+GUEST = {"ready": True, "authenticated": False, "history_ready": False}
+PROJECT_NOTE = "아직 프로젝트가 없습니다"
+HISTORY_NOTE = "저장된 대화가 없습니다"
+WIDTHS = (390, 1190, 1440, 1920)
 
 
-@pytest.mark.parametrize("width", (390,1190,1440,1920))
-def test_signed_in_sidebar_empty_states_and_collapse_name(
-        calendar_browser, calendar_site, width):
-    page=calendar_browser.new_page(viewport={"width":width,"height":900})
-    page.route("**/api/auth/status",lambda route:route.fulfill(
-        status=200,content_type="application/json",body=json.dumps(AUTH)))
+def _json(route, body, status=200):
+    route.fulfill(status=status, content_type="application/json", body=json.dumps(body))
+
+
+def _open(browser, site, width, auth, projects, conversations):
+    """Open the app; both list reads answer through *projects* and *conversations*."""
+    page = browser.new_page(viewport={"width": width, "height": 900})
+    page.add_init_script(OPEN_HISTORY_INIT)
+    page.route("**/api/auth/status", lambda route: _json(route, auth))
+    page.route("**/api/projects*", lambda route: projects(route))
+    page.route("**/api/conversations*", lambda route: conversations(route))
+    with page.expect_response(lambda r: "/api/auth/status" in r.url):
+        page.goto(site + "?theme=padiem-glass", wait_until="domcontentloaded")
+    if auth["authenticated"]:
+        page.locator(".sidebar-account[data-account-state='signed_in']").wait_for(timeout=15000)
+        page.evaluate("new Promise(resolve => setTimeout(resolve, 400))")
+    if width <= 920:
+        page.evaluate("document.getElementById('mobileMenu').click()")
+    return page
+
+
+def _note_state(page):
+    return page.evaluate("""() => Object.fromEntries(['projectsEmpty', 'historyEmpty'].map(id => {
+      const node = document.getElementById(id);
+      return [id, {rendered: node.getClientRects().length > 0, display: getComputedStyle(node).display}];
+    }))""")
+
+
+@pytest.mark.parametrize("width", WIDTHS)
+def test_signed_in_failed_reads_do_not_announce_empty_lists(calendar_browser, calendar_site, width):
+    page = _open(calendar_browser, calendar_site, width, AUTH,
+                 lambda route: _json(route, {"ok": False}, 503),
+                 lambda route: _json(route, {"ok": False}, 503))
     try:
-        page.goto(calendar_site+"?theme=padiem-glass",wait_until="domcontentloaded")
-        page.locator("#sidebarCollapseButton").wait_for(state="attached")
-        if width<=920:
-            page.evaluate("document.getElementById('mobileMenu').click()")
-        signed_in=page.evaluate("""() => {
-          const section=document.querySelector('.sidebar-account');
-          return section?.dataset.accountState === 'signed_in';
-        }""")
-        if not signed_in:
-            page.locator(".sidebar-account[data-account-state='signed_in']").wait_for(timeout=15000)
-        # An authenticated session loading its lists does not advertise a false
-        # "nothing saved" announcement in the interim.
-        status=page.evaluate("""() => {
-          const p=document.getElementById('projectsEmpty'), h=document.getElementById('historyEmpty');
-          return {projectHidden:p.hidden,historyHidden:h.hidden};
-        }""")
-        assert status["projectHidden"],status
-        assert status["historyHidden"],status
-        # Once data is visible the obsolete empty paragraphs stay hidden and
-        # must not remain as accessible text.
-        page.evaluate("""() => {
-          const projects=document.getElementById('projectsSection');
-          const history=document.getElementById('historySection');
-          projects.hidden=false; history.hidden=false;
-          projects.classList.remove('is-collapsed');
-          history.classList.remove('is-collapsed');
-          document.getElementById('projectsList').innerHTML=
-            '<button class="project-item" type="button">Existing project</button>';
-          document.getElementById('historyList').innerHTML=
-            '<button class="history-item" type="button">Existing conversation</button>';
-          document.getElementById('projectsEmpty').hidden=true;
-          document.getElementById('historyEmpty').hidden=true;
-        }""")
-        snapshot=page.locator("#sidebar").aria_snapshot()
-        assert "Existing project" in snapshot,snapshot
-        assert "Existing conversation" in snapshot,snapshot
-        assert "아직 프로젝트가 없습니다" not in snapshot,snapshot
-        assert "저장된 대화가 없습니다" not in snapshot,snapshot
-        for identifier in ("projectsEmpty","historyEmpty"):
-            data=page.locator("#"+identifier).evaluate("""el => ({
-              hidden:el.hidden,display:getComputedStyle(el).display,
-              visible:el.getClientRects().length>0
-            })""")
-            assert data=={"hidden":True,"display":"none","visible":False},data
-        collapse=page.locator("#sidebarCollapseButton")
-        assert collapse.get_attribute("aria-label") == "사이드바 접기"
-        assert collapse.get_attribute("aria-controls") is None
-        if width>=921:
-            assert collapse.aria_snapshot().strip()=='- button "사이드바 접기" [expanded]'
+        snapshot = page.locator("#sidebar").aria_snapshot()
+        assert PROJECT_NOTE not in snapshot, snapshot
+        assert HISTORY_NOTE not in snapshot, snapshot
+        states = _note_state(page)
+        assert not states["projectsEmpty"]["rendered"], states
+        assert not states["historyEmpty"]["rendered"], states
     finally:
         page.close()
 
 
-def test_signed_in_pending_empty_states_are_explicitly_hidden_at_source():
-    projects=(STATIC/"chat-project-module.js").read_text(encoding="utf-8")
-    auth=(STATIC/"chat-auth-module.js").read_text(encoding="utf-8")
-    html=(STATIC/"index.html").read_text(encoding="utf-8")
-    assert "projectsEmpty.hidden = Boolean(deps.authState.authenticated);" in projects
-    assert "projectsEmpty.hidden = !deps.projectsReady || projects.length !== 0;" in projects
-    assert "deps.historyEmpty.hidden = true;" in auth
-    assert 'id="sidebarCollapseButton" type="button" aria-expanded="true"' in html
-    assert 'aria-label="사이드바 접기"' in html
-    assert '<span aria-hidden="true">⇤</span>' in html
+@pytest.mark.parametrize("width", WIDTHS)
+def test_signed_in_lists_with_data_show_rows_and_no_empty_notes(calendar_browser, calendar_site, width):
+    page = _open(
+        calendar_browser, calendar_site, width, AUTH,
+        lambda route: _json(route, {"projects": [{"id": "p1", "name": "Existing project"}]}),
+        lambda route: _json(route, {"conversations": [{
+            "id": "c1", "title": "Existing conversation", "pinned": False,
+            "updated_at": "2026-12-04T00:00:00Z"}], "next_cursor": None, "has_tool": False}))
+    try:
+        snapshot = page.locator("#sidebar").aria_snapshot()
+        assert "Existing project" in snapshot, snapshot
+        assert "Existing conversation" in snapshot, snapshot
+        assert PROJECT_NOTE not in snapshot, snapshot
+        assert HISTORY_NOTE not in snapshot, snapshot
+        states = _note_state(page)
+        assert not states["projectsEmpty"]["rendered"], states
+        assert not states["historyEmpty"]["rendered"], states
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize("width", (1190, 1440, 1920))
+def test_guest_still_sees_the_honestly_empty_groups(calendar_browser, calendar_site, width):
+    page = _open(calendar_browser, calendar_site, width, GUEST,
+                 lambda route: _json(route, {"ok": False}, 401),
+                 lambda route: _json(route, {"ok": False}, 401))
+    try:
+        page.locator(".sidebar-account[data-account-state='guest']").wait_for(timeout=15000)
+        states = _note_state(page)
+        assert states["projectsEmpty"]["rendered"], states
+        assert states["historyEmpty"]["rendered"], states
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize("width", (1190, 1440, 1920))
+def test_sidebar_collapse_control_stays_wired_to_the_sidebar(calendar_browser, calendar_site, width):
+    page = _open(calendar_browser, calendar_site, width, AUTH,
+                 lambda route: _json(route, {"projects": []}),
+                 lambda route: _json(route, {"conversations": [], "next_cursor": None, "has_tool": False}))
+    try:
+        collapse = page.locator("#sidebarCollapseButton")
+        assert collapse.get_attribute("aria-controls") == "sidebar"
+        assert page.locator("#sidebar").count() == 1
+        assert collapse.get_attribute("aria-label") == "사이드바 접기"
+        assert collapse.get_attribute("aria-expanded") == "true"
+        assert collapse.aria_snapshot().strip() == '- button "사이드바 접기" [expanded]'
+    finally:
+        page.close()
