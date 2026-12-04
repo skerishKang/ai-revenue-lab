@@ -722,6 +722,15 @@ class MeshFailoverSupervisor:
         com2_device_connected: bool,
         heartbeat_age: Optional[float],
     ) -> None:
+        # The supervisor writes `ts` every tick. Record a SEPARATE instant
+        # only when the epoch changes; otherwise older jobs could look new.
+        stamp = self.now()
+        previous = read_heartbeat(self.state_path)
+        if previous and previous.get("epoch") != decision.epoch:
+            epoch_changed_at = stamp
+        else:
+            old = previous.get("epoch_changed_at")
+            epoch_changed_at = old if type(old) in (float, int) else None
         payload = {
             "schema": "padiem_mesh_failover/v1",
             # Who may claim. None means the device is connected nowhere yet,
@@ -731,6 +740,7 @@ class MeshFailoverSupervisor:
             # transport applies, and it moves BEFORE the claim.
             "route_target": decision.route_target,
             "epoch": decision.epoch,
+            "epoch_changed_at": epoch_changed_at,
             "local_target": self.local_target,
             "local_can_execute": self._local_can_execute(),
             "com2_restored": com2_restored,
@@ -743,7 +753,7 @@ class MeshFailoverSupervisor:
             # streaks are part of the persisted decision.
             "fault_streak": self.controller.fault_streak,
             "restore_streak": self.controller.restore_streak,
-            "ts": self.now(),
+            "ts": stamp,
         }
         route = None
         if self.routes:

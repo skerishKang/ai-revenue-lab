@@ -1016,6 +1016,37 @@ async def _job_snapshot(request, *, identity, subject_id, job_id, offset, length
             and private.get("_mcp_start_tool") in (None, PC_SHELL_TOOL_NAME, PC_SHELL_START_TOOL_NAME)):
         return {"status": "denied", "code": "pc_shell_wait_not_supported",
                 "answer": "wait_seconds는 일반 명령에만 사용할 수 있습니다."}
+    # #9422: ownership and dispatch correlation were checked above. Only
+    # an already claimed pre-epoch job may be marked result-unconfirmed.
+    from .pc_queue_failover_uncertain import result_for_prior_claim, CODE as UNKNOWN_CODE
+    if dispatch.get("termination") == "unconfirmed":
+        from .pc_queue_failover_uncertain import TEXT, MUTATION
+        operation = private.get("job_operation")
+        op = operation.get("op") if isinstance(operation, dict) else None
+        mutating = (op in {"shell", "write", "edit", "delete", "move", "rename", "desktop"}
+                    or dispatch.get("kind") in {"command", "desktop"}
+                    and dispatch.get("read_only") not in (True, 1))
+        return {"status": "failed", "job_id": job_id, "code": UNKNOWN_CODE,
+                "termination": "unconfirmed", "exit_code": None,
+                "retryable": False, "automatic_retry": False,
+                "answer": TEXT + (MUTATION if mutating else ""),
+                "output": "", "output_ref": None, "eof": True, "_job_receipt": job_id}
+    uncertain = result_for_prior_claim(dispatch, private)
+    if uncertain is not None:
+        history = getattr(request.app.state, "history_store", None)
+        finish = getattr(history, "fail_unconfirmed_pending_dispatch", None)
+        persisted = False
+        if callable(finish):
+            try:
+                persisted = await finish(dispatch_id=job_id) is True
+            except Exception:
+                persisted = False
+        if persisted:
+            await _settle_job_run(request, uid=identity["user_id"],
+                                  run_id=dispatch["run_id"], state="failed")
+        # A failed DB write is NOT misrepresented as a durable terminal state.
+        return {**uncertain, "status": "failed" if persisted else "unavailable",
+                "persisted": persisted, "job_id": job_id, "_job_receipt": job_id}
     from .mcp_browser_job import read_browser_job
     browser = await read_browser_job(request, identity=identity, private=private, dispatch=dispatch)
     if browser is not None:

@@ -79,6 +79,7 @@ QUEUE_DISPATCH_METHODS = frozenset({
     "consume_oracle_mesh_dispatch",
     "create_oracle_mesh_dispatch",
     "finish_oracle_mesh_dispatch",
+    "fail_unconfirmed_pending_dispatch",
     "get_oracle_mesh_dispatch_for_owner",
     "mark_oracle_mesh_store_failed",
     "oldest_pending_oracle_mesh_dispatch",
