@@ -1,4 +1,4 @@
-"""#16 — a failing PowerShell 5.1 command with a bash-style escape gets a hint."""
+"""PowerShell 5.1 quoting advice covers native argument splitting."""
 from __future__ import annotations
 
 from kagent.local_agent_oracle_mesh_executor import OracleMeshExecutionOutcome, _ps_quote_hint
