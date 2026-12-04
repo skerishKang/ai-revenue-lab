@@ -69,7 +69,7 @@ def _populate(page):
 @pytest.mark.parametrize("theme", THEMES)
 def test_desktop_sidebar_history_and_help_do_not_overlap(browser, local_url, theme):
     page=browser.new_page(viewport={"width":1440,"height":844})
-    page.add_init_script(OPEN_HISTORY_INIT)  # the recent list starts folded; this measures its rows
+    page.add_init_script(OPEN_HISTORY_INIT)
     page.route("**/api/auth/status", lambda r:r.fulfill(
         status=200, content_type="application/json",body=json.dumps(MEMBER)))
     try:
@@ -80,31 +80,33 @@ def test_desktop_sidebar_history_and_help_do_not_overlap(browser, local_url, the
           const help=document.getElementById('helpNavLink');
           const account=document.querySelector('.sidebar-bottom');
           const list=document.getElementById('historyList');
+          const sidebar=document.getElementById('sidebar');
           const h=help.getBoundingClientRect(),a=account.getBoundingClientRect();
           const s=getComputedStyle(list);
           return {helpBottom:h.bottom, accountTop:a.top, mask:s.maskImage,
             historyScroll:list.scrollHeight>list.clientHeight,
+            sidebarScroll:sidebar.scrollHeight>sidebar.clientHeight,
+            historyOverflow:s.overflowY,
+            sidebarOverflow:getComputedStyle(sidebar).overflowY,
             accountPosition:getComputedStyle(account).position};
         }""")
-        assert result["historyScroll"], result
+        assert not result["historyScroll"], result
+        assert result["sidebarScroll"], result
+        assert result["historyOverflow"] == "visible", result
+        assert result["sidebarOverflow"] == "auto", result
         assert result["helpBottom"] <= result["accountTop"], result
-        if theme == "padiem-glass":
-            assert result["mask"] == "none", result
-        else:
-            assert result["mask"] != "none", result
+        assert result["mask"] == "none", result
         page.locator("#helpNavLink").scroll_into_view_if_needed(timeout=3000)
         assert page.locator("#helpNavLink").is_visible()
-        # Pointer hit-testing must succeed; an overlay may obscure a visible link.
         page.locator("#helpNavLink").click(trial=True, timeout=3000)
     finally:
         page.close()
 
-
 @pytest.mark.parametrize("theme", THEMES)
 def test_expanded_util_submenu_and_history_error_fit_before_account(browser, local_url, theme):
-    """#8876 판정 4: only the expanded tool rows scroll; account remains reachable."""
+    """Expanded utility rows, errors and account share the single sidebar scrollport."""
     page = browser.new_page(viewport={"width": 1440, "height": 844})
-    page.add_init_script(OPEN_HISTORY_INIT)  # the recent list starts folded; this measures its rows
+    page.add_init_script(OPEN_HISTORY_INIT)
     page.route("**/api/auth/status", lambda route: route.fulfill(
         status=200, content_type="application/json", body=json.dumps(MEMBER)))
     try:
@@ -148,30 +150,34 @@ def test_expanded_util_submenu_and_history_error_fit_before_account(browser, loc
             historyBottom: history.getBoundingClientRect().bottom,
             toolTop: toolRect.top, toolBottom: toolRect.bottom,
             accountTop: accountRect.top, accountBottom: accountRect.bottom,
-            menuBottom: menuRect.bottom, sidebarScroll: sidebar.scrollTop,
+            menuBottom: menuRect.bottom,
+            sidebarScroll: sidebar.scrollTop,
             sidebarScrollable: sidebar.scrollHeight > sidebar.clientHeight + 1,
+            sidebarOverflow: getComputedStyle(sidebar).overflowY,
             viewportHeight: innerHeight
           };
         }""")
         assert not state["menuScroll"] and state["menuOverflow"] != "auto", state
-        assert state["navScrollable"] and state["navOverflow"] == "auto", state
+        assert not state["navScrollable"] and state["navOverflow"] == "visible", state
         assert state["errorTop"] >= state["historyTop"], state
         assert state["errorBottom"] <= state["historyBottom"], state
         assert state["historyBottom"] <= state["toolTop"], state
         assert state["toolBottom"] <= state["accountTop"], state
-        assert state["accountBottom"] <= state["viewportHeight"], state
-        assert not state["sidebarScrollable"], state
-        # The whole workspace menu scrolls, not the six-item submenu itself.
+        assert state["sidebarScrollable"], state
+        assert state["sidebarOverflow"] == "auto", state
         after = page.evaluate("""() => {
           const menu = document.getElementById('utilSubmenu');
           const nav = document.getElementById('workspaceNav');
           const sidebar = document.getElementById('sidebar');
-          const previous = sidebar.scrollTop;
           nav.scrollTop = nav.scrollHeight;
-          return {navScrollTop:nav.scrollTop,menuScrollTop:menu.scrollTop,
-                  sidebarUnchanged:sidebar.scrollTop === previous};
+          const navScrollTop = nav.scrollTop;
+          sidebar.scrollTop = sidebar.scrollHeight;
+          const accountBottom = document.querySelector('.sidebar-bottom').getBoundingClientRect().bottom;
+          return {navScrollTop,menuScrollTop:menu.scrollTop,
+                  sidebarScrollTop:sidebar.scrollTop, accountBottom, viewportHeight:innerHeight};
         }""")
-        assert after["navScrollTop"] > 0 and after["menuScrollTop"] == 0
-        assert after["sidebarUnchanged"], (state, after)
+        assert after["navScrollTop"] == 0 and after["menuScrollTop"] == 0, after
+        assert after["sidebarScrollTop"] > 0, (state,after)
+        assert after["accountBottom"] <= after["viewportHeight"] + 1, (state,after)
     finally:
         page.close()
