@@ -111,6 +111,31 @@ def test_snapshot_contains_exactly_b_and_deletion_tombstones(tmp_path):
     assert not list(tmp_path.rglob("*.zip"))
 
 
+
+def test_live_wal_rows_are_included_consistently(tmp_path):
+    """The online backup API includes committed, uncheckpointed WAL rows."""
+    db, _markers = fixture(tmp_path)
+    writer = sqlite3.connect(db)
+    try:
+        writer.execute("PRAGMA journal_mode=WAL")
+        writer.execute("PRAGMA wal_autocheckpoint=0")
+        writer.execute(
+            "INSERT INTO pc_helper_rollout(value) VALUES (?)",
+            ("committed-in-wal",),
+        )
+        writer.commit()
+        assert Path(str(db) + "-wal").is_file()
+        data, counts = snapshot.b_only_sqlite(db)
+        assert counts["pc_helper_rollout"] == 2
+        restore = sqlite3.connect(":memory:")
+        try:
+            restore.deserialize(data)
+            assert snapshot._counts(restore)["pc_helper_rollout"] == 2
+        finally:
+            restore.close()
+    finally:
+        writer.close()
+
 def test_corrupt_source_never_reaches_sender(tmp_path):
     db, markers = fixture(tmp_path)
     connection = sqlite3.connect(db)
