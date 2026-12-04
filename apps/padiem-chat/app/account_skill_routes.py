@@ -150,8 +150,26 @@ async def _list(request, uid, workspace, store, limits):
     return reply({"ok": True, "skills": skills, "next_cursor": cursor})
 
 
+async def _matches(request, uid, workspace, store, limits):
+    # #4471's exact query normalizer and verified per-grade search-result count.
+    from .account_skill_search import search_enabled_skills
+
+    found = await search_enabled_skills(
+        store, uid, request.query_params.get("query", ""), limits=limits,
+    )
+    return reply({"ok": True, **found})
+
+
 async def _detail(request, uid, workspace, store, limits):
     sid = require_ref(request.path_params.get("skill_id"), "skl")
+    if request.method == "PATCH":
+        data = await _body(request)
+        _exact(data, {"enabled"})
+        if type(data["enabled"]) is not bool:
+            raise SkillError("invalid_skill_payload")
+        if not await store.set_enabled(uid, sid, data["enabled"]):
+            raise SkillError("skill_not_found", 404)
+        return reply({"ok": True, "skill": await store.detail(uid, sid)})
     if request.method == "DELETE":
         if not await store.delete(uid, sid):
             raise SkillError("skill_not_found", 404)
@@ -201,3 +219,6 @@ async def skill_list(request):
 
 async def skill_detail(request):
     return await _route(request, _detail)
+
+async def skill_matches(request):
+    return await _route(request, _matches)
