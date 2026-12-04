@@ -139,6 +139,11 @@ async def revision_proposal(store, history, uid, workspace, data, *, admin):
 
 async def reverify_revision(store, history, uid, workspace, draft):
     """A reviewed draft must still have the same actual owner evidence."""
+    current_snapshot = await store.detail(uid, draft["skill_id"])
+    if current_snapshot is None:
+        raise SkillError("skill_not_found", 404)
+    if current_snapshot["version"] != draft["base_version"]:
+        raise SkillError("skill_proposal_conflict", 409)
     current, conversation, reason = await verify_used_revision(
         store, history, uid, workspace, draft["skill_id"],
         draft["source_run_id"], draft["source_revision_dispatch_ids"],
