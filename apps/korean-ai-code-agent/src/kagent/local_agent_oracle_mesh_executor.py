@@ -2860,19 +2860,24 @@ class _PresenceBeat:
         self._fresh_for = float(fresh_for_seconds)
         self._rows: Optional[list[dict[str, Any]]] = None
         self._taken_at = 0.0
+        # #9124: the workers of a pool share one table; a round boundary from one
+        # worker must not empty the table another worker is reading.
+        self._lock = threading.Lock()
 
     def begin_round(self) -> None:
-        self._rows = None
+        with self._lock:
+            self._rows = None
 
     def rows(self) -> Optional[list[dict[str, Any]]]:
         listing = getattr(self._presence, "listing", None)
         if not callable(listing):
             return None
-        now = time.monotonic()
-        if self._rows is None or now - self._taken_at >= self._fresh_for:
-            self._rows = [_beat_row(row) for row in listing() or ()]
-            self._taken_at = now
-        return self._rows
+        with self._lock:
+            now = time.monotonic()
+            if self._rows is None or now - self._taken_at >= self._fresh_for:
+                self._rows = [_beat_row(row) for row in listing() or ()]
+                self._taken_at = now
+            return self._rows
 
 
 def _beat_row(row: Any) -> dict[str, Any]:
@@ -2962,6 +2967,10 @@ def main(environ: Optional[dict[str, str]] = None) -> int:
                                     optional; 1 adds the user-session helper
                                     readiness read to the drive round (#7987),
                                     and only while MESH_QUEUE_PC_PROBE is on
+      ORACLE_MESH_CONCURRENCY       optional number of workers; unset, 0 or 1 is
+                                    the serial loop, 2 or more runs that many
+                                    (on = 16, ceiling 16). Different PCs run in
+                                    parallel; one PC stays one command at a time
       MESH_QUEUE_PC_PROBE           optional; on brings back the old rounds in
                                     which this executor asks every paired PC
                                     about its helper and drives. Unset, it asks
