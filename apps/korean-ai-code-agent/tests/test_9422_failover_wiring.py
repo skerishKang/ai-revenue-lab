@@ -233,5 +233,55 @@ class RouteWiringTests(unittest.TestCase):
             self.assertEqual(observed[0]["connection_route"]["target"], "oracle")
 
 
+    def test_failed_route_delivery_does_not_hide_a_transition_event(self):
+        class Controller:
+            fault_streak = 1
+            restore_streak = 0
+            def heartbeat_is_stale(self, age):
+                return False
+            def evaluate(self, **kw):
+                return MeshFailoverDecision(
+                    active_target=None, route_target="oracle", epoch=35,
+                    changed=True, events=("ORACLE_ACTIVE",), reason="fault",
+                )
+
+        class Presence:
+            def is_connected(self, _device):
+                return False
+
+        class Route:
+            target = "oracle"
+            agent_url = "wss://example.test/agent.ashx"
+            def identity(self):
+                return "route-id"
+            def tunnel_arguments(self):
+                return ["-N"]
+
+        notices = []
+        with tempfile.TemporaryDirectory() as tmp:
+            hb = str(Path(tmp) / "heartbeat.json")
+            state = str(Path(tmp) / "state.json")
+            Path(hb).write_text(json.dumps({
+                "target": "com2", "executor_alive": False,
+                "device_connected": False, "ts": time.time(),
+            }), encoding="utf-8")
+
+            def refused(_state):
+                raise ContractError("transport unavailable")
+
+            supervisor = MeshFailoverSupervisor(
+                controller=Controller(), heartbeat_path=hb,
+                presence=Presence(), device_id="synthetic",
+                state_path=state, local_target="oracle",
+                routes={"oracle": Route()},
+                notifier=lambda event, message: notices.append(event),
+                route_delivery=refused,
+            )
+            with self.assertRaises(ContractError):
+                supervisor.run_once()
+            self.assertEqual(notices, ["ORACLE_ACTIVE"])
+            self.assertEqual(json.loads(Path(state).read_text())["epoch"], 35)
+
+
 if __name__ == "__main__":
     unittest.main()
