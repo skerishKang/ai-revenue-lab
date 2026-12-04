@@ -1155,9 +1155,7 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
     calendar_response, util_scope, google_connector_turn = await _api_chat_stream_calendar(request, timing, uid, messages, conversation_id, store, latest_user_text, raw, browser_project_id)
     if calendar_response is not None: return calendar_response
     grounding_notice, auto_plan, reference_context, client = await _api_chat_stream_grounding(request, timing, messages, skill, reference_context, drive_context, identity_question, pc_work_result, util_scope, raw)
-    skill_error, skill_use, reference_context = await maybe_chat_skill_context(
-        request, raw, latest_user_text, reference_context,
-    )
+    skill_error, skill_use, reference_context = await maybe_chat_skill_context(request, raw, latest_user_text, reference_context)
     if skill_error is not None:
         return skill_error
     async with chat_request_tier_context(request, raw.get("tier", "free")) as tier_binding:
