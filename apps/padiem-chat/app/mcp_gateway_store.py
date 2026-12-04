@@ -27,6 +27,8 @@ MCP_APPROVAL_TTL_SECONDS = int(MAX_APPROVAL_WINDOW.total_seconds())
 MCP_OAUTH_ACCESS_SECONDS = 3600
 MCP_OAUTH_REFRESH_SECONDS = 30 * 24 * 60 * 60
 MCP_OAUTH_CODE_SECONDS = 600
+#: Last-use telemetry is not an authorization or token expiry clock.
+MCP_LAST_USED_REFRESH_SECONDS = 60  # tier-limit-keep: 2 deduplicate last-use telemetry writes
 #: Default lifetime of a newly issued personal token. Deployments can move it
 #: with PADIEM_MCP_PAT_TTL_DAYS; the value is never read from a request body.
 MCP_PAT_TTL_DAYS = 90
@@ -218,30 +220,25 @@ class D1McpGatewayStore:
             return None
         moment = now or datetime.now(timezone.utc)
         stamp = _stamp(moment)
-        row = await self._first("SELECT id,user_id,device_id,name,token_sha256,kind,expires_at,created_at,resource,scope,"
-                                "device_scope,device_scope_json "
-                                "FROM padiem_mcp_tokens WHERE id=? AND revoked_at IS NULL", token_id)
-        if not row or not hmac.compare_digest(row["token_sha256"], hashlib.sha256(token.encode()).hexdigest()):
-            return None
-        expires_at = row.get("expires_at")
-        if row.get("kind") == "oauth" and (
-                not isinstance(expires_at, str) or expires_at <= stamp):
-            return None
         cutoff = self._pat_cutoff(moment)
-        if row.get("kind") != "oauth" and expires_at is None:
-            # Transition rule: a personal token minted before expiry existed
-            # carries no expires_at and is treated as created_at + TTL, never
-            # as living forever. A row already past that point is rejected
-            # here; nothing is deleted in bulk.
-            created = row.get("created_at")
-            if isinstance(created, str) and created <= cutoff:
-                return None
-        active = await self._first(
-            "UPDATE padiem_mcp_tokens SET last_used_at=? WHERE id=? AND revoked_at IS NULL "
-            "AND (expires_at>? OR (expires_at IS NULL AND created_at>?)) RETURNING id",
-            stamp, token_id, stamp, cutoff)
-        if active is None:
+        refresh_before = _stamp(moment - timedelta(seconds=MCP_LAST_USED_REFRESH_SECONDS))
+        digest = hashlib.sha256(token.encode()).hexdigest()
+        row = await self._active_token(token_id, stamp, cutoff)
+        if not row or not hmac.compare_digest(row["token_sha256"], digest):
             return None
+        last_used = row.get("last_used_at")
+        if last_used is None or last_used < refresh_before:
+            # A concurrent refresh may already have recorded a newer use.
+            # Never authenticate from the UPDATE result or cache a token.
+            await self._run(
+                "UPDATE padiem_mcp_tokens SET last_used_at=? WHERE id=? AND token_sha256=? "
+                "AND revoked_at IS NULL AND "
+                "(expires_at>? OR (kind!='oauth' AND expires_at IS NULL AND created_at>?)) "
+                "AND (last_used_at IS NULL OR last_used_at<?)",
+                stamp, token_id, digest, stamp, cutoff, refresh_before)
+            row = await self._active_token(token_id, stamp, cutoff)
+            if not row or not hmac.compare_digest(row["token_sha256"], digest):
+                return None
         return {"token_id": row["id"], "user_id": row["user_id"], "device_id": row["device_id"],
                 "name": row["name"], "kind": row.get("kind") or "pat",
                 "resource": row.get("resource"), "scope": row.get("scope"),
@@ -249,6 +246,15 @@ class D1McpGatewayStore:
                 # single-PC token and means exactly the bound device.
                 "device_scope": row.get("device_scope"),
                 "device_scope_json": row.get("device_scope_json")}
+
+    async def _active_token(self, token_id, stamp, cutoff):
+        # A fresh read for every authentication; OAuth has no legacy PAT fallback.
+        return await self._first(
+            "SELECT id,user_id,device_id,name,token_sha256,kind,expires_at,created_at,resource,scope,"
+            "device_scope,device_scope_json,last_used_at FROM padiem_mcp_tokens "
+            "WHERE id=? AND revoked_at IS NULL "
+            "AND (expires_at>? OR (kind!='oauth' AND expires_at IS NULL AND created_at>?))",
+            token_id, stamp, cutoff)
 
     async def revoke_token(self, *, user_id: str, token_id: str, now=None) -> bool:
         owner = _owner(user_id)
