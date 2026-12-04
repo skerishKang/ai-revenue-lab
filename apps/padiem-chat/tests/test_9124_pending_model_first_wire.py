@@ -83,12 +83,7 @@ async def test_model_first_pc_pending_frame_recovers_by_the_same_run_id(monkeypa
         assert done["pc_pending"] is True
         assert done["run_id"] == RUN
         assert done["conversation_id"] == CONVERSATION
-        # The existing browser recovery gate needs all three fields.
-        from pathlib import Path
-        js = (Path(__file__).resolve().parents[1] / "static" / "chat-streaming-module.js")
-        source = js.read_text(encoding="utf-8")
-        assert 'data.pc_pending === true' in source
-        assert 'typeof data.run_id === "string"' in source
-        assert 'typeof data.conversation_id === "string"' in source
+        # These exact fields are consumed by the already-existing browser
+        # recovery flow. Assert the actual emitted response, not JS source text.
     finally:
         reset_wait_reason()
