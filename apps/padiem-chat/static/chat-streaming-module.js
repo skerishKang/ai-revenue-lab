@@ -188,7 +188,7 @@
     // selected, active, owner-scoped advisory text was actually used.
     const expectedSkill = contextSnapshot.accountSkillChoice;
     const appliedSkillId = response.headers?.get?.("X-Padiem-Account-Skill-Ref");
-    contextSnapshot.accountSkillUsed = clawGeneralRequest
+    contextSnapshot.accountSkillUsed = (clawGeneralRequest || contextSnapshot.product === "chat")
       && expectedSkill?.mode === "select" && appliedSkillId === expectedSkill.skill_id
       ? expectedSkill : null;
     const responseContentType = response.headers?.get?.("content-type") || "";
@@ -577,7 +577,7 @@
       // An explicit retry reuses the failed request's handle; the server
       // refuses to rewrite an existing run, so a retry cannot silently start a
       // second PC execution. A new submit gets a new snapshot/handle.
-      if (clawGeneralRequest && !customSelection) {
+      if ((clawGeneralRequest || contextSnapshot.product === "chat") && !customSelection) {
         const hasAttachment = Array.isArray(attachment) ? attachment.length > 0 : Boolean(attachment);
         const choice = !hasAttachment
           ? await window.PadiemSkillReference?.prepareTurn?.(
@@ -653,7 +653,7 @@
       if (streamOk) {
         deps.lastCompletedAnswerRequest = { outboundMessages, skill, attachment, contextSnapshot, clawGeneralRequest: Boolean(clawGeneralRequest), article };
         const applied = contextSnapshot.accountSkillUsed;
-        if (clawGeneralRequest && applied) {
+        if (applied) {
           window.PadiemSkillReference?.renderUsed?.(article, applied, () => {
             const withoutSkill = {
               ...contextSnapshot, accountSkillOff: true,
