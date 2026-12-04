@@ -1,165 +1,191 @@
-"""Offline regression tests for diagnostics INSIDE three protected Engine jobs."""
+"""Read-only completed-run diagnostics must not alter the protected B54 gate."""
 from __future__ import annotations
 
-import re
+import importlib.util
+import json
 from pathlib import Path
-import shutil
-import subprocess
-import sys
 
 import pytest
 import yaml
 
-
 ROOT = Path(__file__).resolve().parents[2]
-WORKFLOW = ROOT / ".github" / "workflows" / "b54-engine-production-deploy-gate.yml"
-THREE_JOBS = {
-    "deploy-production-engine": "deploy",
-    "smoke-idempotency": "smoke",
-    "rollback-production-engine": "rollback",
-}
+WATCHER = ROOT / ".github/workflows/b54-engine-deploy-gate-completed-diagnostics.yml"
+PARSER = ROOT / ".github/scripts/b54_engine_gate_diagnostics.py"
+GATE = ROOT / ".github/workflows/b54-engine-production-deploy-gate.yml"
 SHA = "d7aa573d6d79781a008813082baa40cc54f788d4"
+JOBS = ("deploy-production-engine", "smoke-idempotency", "rollback-production-engine")
+
+spec = importlib.util.spec_from_file_location("b54_gate_diag", PARSER)
+assert spec is not None and spec.loader is not None
+diag = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(diag)
 
 
-def _gate():
-    source = WORKFLOW.read_text(encoding="utf-8")
-    parsed = yaml.safe_load(source)
-    assert isinstance(parsed, dict)
-    return parsed, source
+def watcher():
+    return yaml.safe_load(WATCHER.read_text(encoding="utf-8"))
 
 
-def _steps(job: str):
-    parsed, _ = _gate()
-    return parsed["jobs"][job]["steps"]
+def report(payload, result="failure", attempt=1, sha=SHA):
+    return diag.render(payload, run_id=47027603192, attempt=attempt,
+                       run_conclusion=result, head_sha=sha)
 
 
-def test_only_the_three_original_jobs_remain():
-    parsed, text = _gate()
-    assert set(parsed["jobs"]) == set(THREE_JOBS)
-    assert "  diagnostic-dispatch:" not in text
-    assert "  diagnostic-outcome:" not in text
-    assert parsed["permissions"] == {"contents": "read"}
-    assert parsed["concurrency"] == {
+def test_watcher_triggers_only_on_completed_engine_gate():
+    source = watcher()
+    event = source.get("on", source.get(True))
+    assert event == {"workflow_run": {
+        "workflows": ["B54 Engine Production Deploy Gate"],
+        "types": ["completed"]}}
+    assert source["permissions"] == {"actions": "read"}
+    assert len(source["jobs"]) == 1
+
+
+def test_watcher_cannot_deploy_or_approve():
+    source = watcher()
+    job = next(iter(source["jobs"].values()))
+    assert job["runs-on"] == "ubuntu-latest"
+    assert job["timeout-minutes"] <= 5
+    assert "environment" not in job
+    assert "permissions" not in job
+    assert "needs" not in job
+    raw = WATCHER.read_text(encoding="utf-8")
+    for forbidden in ("secrets.", "actions/checkout", "workflow_dispatch:",
+                      "pywrangler deploy", "wrangler rollback", "npx wrangler",
+                      "gh workflow run", "git push", "curl -X POST", "curl -X PUT"):
+        assert forbidden not in raw
+    assert "GITHUB_STEP_SUMMARY" in raw
+
+
+def test_exact_attempt_jobs_api_and_trusted_parser():
+    steps = next(iter(watcher()["jobs"].values()))["steps"]
+    assert [item["name"] for item in steps] == [
+        "Record completed run and source revision",
+        "Read jobs and steps for original run attempt",
+        "Read trusted parser from current default-branch commit",
+        "Summarize original jobs, steps, attempt and SHA",
+    ]
+    api = steps[1]["run"]
+    assert "gh api --paginate --slurp" in api
+    assert "/attempts/" + chr(36) + "{B54_SOURCE_ATTEMPT}/jobs?per_page=100" in api
+    assert "JOBS_API_UNAVAILABLE" in api
+    assert steps[1]["env"]["GH_TOKEN"] == chr(36) + "{{ github.token }}"
+    retrieve = steps[2]["run"]
+    assert "raw.githubusercontent.com/" + chr(36) + "{GITHUB_REPOSITORY}/" + chr(36) + "{GITHUB_SHA}" in retrieve
+    assert "b54_engine_gate_diagnostics.py" in retrieve
+    assert "TRUSTED_PARSER_UNAVAILABLE" in retrieve
+    assert "python3" in steps[3]["run"]
+    assert "--attempt" in steps[3]["run"]
+    assert "--head-sha" in steps[3]["run"]
+
+
+def test_original_gate_retains_three_jobs_protection_and_mutex():
+    gate = yaml.safe_load(GATE.read_text(encoding="utf-8"))
+    assert set(gate["jobs"]) == set(JOBS)
+    assert gate["permissions"] == {"contents": "read"}
+    assert gate["concurrency"] == {
         "group": "b54-engine-production-deploy-gate",
-        "cancel-in-progress": False,
-        "queue": "max",
-    }
+        "cancel-in-progress": False, "queue": "max"}
+    for name in JOBS:
+        assert gate["jobs"][name]["environment"] == "production"
+    assert gate["jobs"]["smoke-idempotency"]["needs"] == "deploy-production-engine"
 
 
-def test_workflow_dispatch_inputs_keep_reviewed_contract():
-    parsed, _ = _gate()
-    events = parsed.get("on", parsed.get(True))
-    assert set(events) == {"workflow_dispatch"}
-    inputs = events["workflow_dispatch"]["inputs"]
-    assert set(inputs) == {"target_sha", "confirmation", "rollback_version_id"}
-    assert inputs["target_sha"]["required"] is True
-    assert inputs["confirmation"]["required"] is True
-    assert inputs["rollback_version_id"]["required"] is False
-
-def test_first_deploy_step_reports_safe_target_before_checkout():
-    steps = _steps("deploy-production-engine")
-    assert steps[0]["name"] == "Record engine gate start before checkout"
-    assert steps[1]["name"] == "Checkout exact target SHA"
-    first = steps[0]["run"]
-    assert first.startswith("set -euo pipefail\n")
-    for key in ("B54_GATE_STARTED=YES", "B54_GATE_TARGET_SHA=", "B54_GATE_REQUEST_MODE=",
-                "GITHUB_STEP_SUMMARY", "B54_GATE_PROTECTED_APPROVAL=UNCHANGED"):
-        assert key in first
-    assert "[0-9a-f]{40}" in first
-    assert "secrets." not in first
+def test_fail_step_matches_december_run():
+    data = {"total_count": 3, "jobs": [
+        {"id": 1, "name": "deploy-production-engine", "conclusion": "failure",
+         "started_at": "2026-12-03T03:26:06Z",
+         "steps": [{"name": "Checkout exact target SHA", "conclusion": "success"},
+                   {"name": "Deploy engine to production", "conclusion": "failure"}]},
+        {"id": 2, "name": "smoke-idempotency", "conclusion": "skipped"},
+        {"id": 3, "name": "rollback-production-engine", "conclusion": "skipped"}]}
+    lines = report(data)
+    assert "B54_GATE_RUN_ID=47027603192" in lines
+    assert "B54_GATE_ATTEMPT=1" in lines
+    assert "B54_GATE_TARGET_SHA=" + SHA in lines
+    assert "B54_GATE_SHA_SOURCE=WORKFLOW_RUN_HEAD_SHA_NOT_VERIFIED_DISPATCH_INPUT" in lines
+    assert "B54_GATE_JOB_DEPLOY_PRODUCTION_ENGINE=failure" in lines
+    assert ("B54_GATE_FAILURE=job:deploy-production-engine "
+            "step:Deploy_engine_to_production reason:STEP_FAILURE") in lines
 
 
-@pytest.mark.parametrize("job,prefix", THREE_JOBS.items())
-def test_last_step_is_always_diagnostic_with_no_privilege_changes(job, prefix):
-    parsed, _ = _gate()
-    steps = parsed["jobs"][job]["steps"]
-    last = steps[-1]
-    assert last["name"] == f"Summarize {prefix} gate outcome"
-    assert last["if"] == "always()"
-    assert "GITHUB_STEP_SUMMARY" in last["run"]
-    assert "B54_GATE_FAILURE_STEP=" in last["run"]
-    assert "B54_GATE_JOB_RESULT=" in last["run"]
-    assert "B54_JOB_RESULT" in last["env"]
-    assert "secrets." not in last["run"]
-    assert "permissions" not in parsed["jobs"][job]
-    assert parsed["jobs"][job]["environment"] == "production"
+def test_success_does_not_invent_a_failure():
+    data = {"jobs": [
+        {"name": "deploy-production-engine", "conclusion": "success"},
+        {"name": "smoke-idempotency", "conclusion": "success"},
+        {"name": "rollback-production-engine", "conclusion": "skipped"}]}
+    lines = report(data, result="success", attempt=2)
+    assert "B54_GATE_ATTEMPT=2" in lines
+    assert "B54_GATE_FAILURE=NONE" in lines
 
 
-@pytest.mark.parametrize("job,prefix", THREE_JOBS.items())
-def test_every_original_step_has_unique_recorded_outcome(job, prefix):
-    steps = _steps(job)
-    summary = steps[-1]["run"]
-    recorded = steps[:-1]
-    ids = [step.get("id") for step in recorded]
-    assert all(isinstance(value, str) for value in ids)
-    assert len(ids) == len(set(ids))
-    assert all(value.startswith("b54_" + prefix + "_") for value in ids)
-    for value in ids:
-        assert "${{ steps." + value + ".outcome }}" in summary
-    assert "outcome" in summary and 'if [ "${outcome}" = "failure" ]' in summary
-    assert 'if [ "${B54_JOB_RESULT}" != "success" ]' in summary
+def test_no_job_started_and_missing_api_results_are_explicit():
+    assert "reason:RUN_WITHOUT_JOBS" in report({"total_count": 0, "jobs": []})[-1]
+    assert "reason:JOBS_API_INCOMPLETE" in report({"total_count": 3, "jobs": []})[-1]
+    for bad in (None, {}, [], [{"jobs": 1}], {"jobs": [None]}):
+        lines = report(bad)
+        assert "B54_GATE_JOBS=UNAVAILABLE" in lines
+        assert "reason:JOBS_API_INVALID" in lines[-1]
 
 
-def test_preserves_rollback_anchor_deploy_and_existing_safety_checks():
-    parsed, _ = _gate()
-    steps = _steps("deploy-production-engine")
-    names = [step["name"] for step in steps]
-    assert names.index("Pre-deploy canonical served-version rollback anchor") < names.index(
-        "Publish the pre-mutation rollback anchor artifact (hard deploy precondition)"
-    ) < names.index("Deploy engine to production")
-    assert names.index("Post-deploy served-version secret guard") < names.index("Post-deploy smoke")
-    assert names.index("Post-deploy smoke") < names.index(
-        "Publish the bounded run-outcome evidence artifact")
-    assert parsed["jobs"]["smoke-idempotency"]["needs"] == "deploy-production-engine"
-    assert parsed["jobs"]["deploy-production-engine"]["if"] == (
-        "github.event.inputs.confirmation == 'DEPLOY_B54_ENGINE_FROM_EXACT_MAIN'")
-    assert parsed["jobs"]["rollback-production-engine"]["if"] == (
-        "github.event.inputs.confirmation == 'ROLLBACK_B54_ENGINE_TO_PREVIOUS_VERSION'")
-    original_deploy = next(s for s in steps if s["name"] == "Deploy engine to production")
-    assert "uv run pywrangler deploy --keep-vars" in original_deploy["run"]
+@pytest.mark.parametrize("started,expected", [
+    (None, "JOB_NOT_STARTED"),
+    ("2026-12-03T00:00:00Z", "JOB_WITHOUT_FAILED_STEP")])
+def test_failed_job_without_failed_step_reports_observed_state(started, expected):
+    lines = report({"jobs": [
+        {"name": "deploy-production-engine", "conclusion": "failure",
+         "started_at": started, "steps": []}]})
+    assert "reason:" + expected in "\n".join(lines)
 
 
-def test_secret_values_still_never_appear_in_summary():
-    deploy_steps = _steps("deploy-production-engine")
-    presence = next(s for s in deploy_steps
-                    if s["name"] == "Record protected credential presence (no values)")
-    run = presence["run"]
-    assert "B54_CREDENTIAL_" in run
-    assert "state=SET" in run and "state=EMPTY" in run
-    assert "GITHUB_STEP_SUMMARY" in run
-    assert not any(word in run for word in ("cat /", "printenv", "env |"))
-    for job in THREE_JOBS:
-        summary = _steps(job)[-1]
-        assert "GH_TOKEN" not in str(summary)
-        assert "gh api" not in summary["run"]
+def test_pagination_and_duplicate_job_ids():
+    pages = [
+        {"total_count": 3, "jobs": [
+            {"id": 1, "name": "deploy-production-engine", "conclusion": "success"},
+            {"id": 2, "name": "smoke-idempotency", "conclusion": "success"}]},
+        {"total_count": 3, "jobs": [
+            {"id": 2, "name": "smoke-idempotency", "conclusion": "success"},
+            {"id": 3, "name": "rollback-production-engine", "conclusion": "failure",
+             "started_at": "yes", "steps": [
+                 {"name": "Rollback engine worker to previous version",
+                  "conclusion": "failure"}]}]}]
+    lines = report(pages)
+    assert "B54_GATE_JOB_COUNT=3" in lines
+    assert "step:Rollback_engine_worker_to_previous_version" in "\n".join(lines)
 
 
-@pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"),
-                    reason="Bash runtime check runs in Linux CI")
-@pytest.mark.parametrize("job,prefix,failed_stage", (
-    ("deploy-production-engine", "deploy", "Deploy_engine_to_production"),
-    ("smoke-idempotency", "smoke", "Run_A10_continuation_fail_closed_smoke"),
-    ("rollback-production-engine", "rollback", "Rollback_engine_worker_to_previous_version"),
-))
-def test_summary_identifies_failed_step_without_job_api(tmp_path, job, prefix, failed_stage):
-    steps = _steps(job)
-    original = steps[-1]["run"]
-    values = {step["id"]: ("failure" if step["name"].replace("-", "_").replace(" ", "_")
-                          == failed_stage else "success") for step in steps[:-1]}
-    def replace(match):
-        return values[match.group(1)]
-    shell = re.sub(r"\$\{\{ steps\.(b54_[a-z]+_\d+)\.outcome \}\}", replace, original)
-    assert "${{" not in shell
-    summary_file = tmp_path / "summary.txt"
-    env = {
-        "B54_JOB_RESULT": "failure",
-        "B54_TARGET_SHA": SHA,
-        "GITHUB_STEP_SUMMARY": str(summary_file),
-        "PATH": __import__("os").environ.get("PATH", ""),
-    }
-    run = subprocess.run(["bash", "-c", shell], text=True, capture_output=True, env=env)
-    assert run.returncode == 0, run.stderr
-    summary = summary_file.read_text(encoding="utf-8")
-    assert "B54_GATE_JOB=" + job in summary
-    assert "B54_GATE_FAILURE_STEP=" + failed_stage in summary
-    assert "B54_GATE_TARGET_SHA=" + SHA in summary
+def test_untrusted_api_metadata_cannot_leak_values():
+    secret_shaped = "DO_NOT_PUBLISH_VALUE"
+    lines = report({"jobs": [
+        {"name": "deploy-production-engine", "conclusion": "failure",
+         "started_at": "yes", "private": secret_shaped,
+         "steps": [{"name": "private=" + secret_shaped + chr(36),
+                    "conclusion": "failure"}]}]}, sha="broken-" + secret_shaped)
+    assert "B54_GATE_TARGET_SHA=INVALID" in lines
+    assert "step:UNRECORDED reason:STEP_FAILURE" in "\n".join(lines)
+    assert secret_shaped not in "\n".join(lines)
+
+
+def test_render_writes_summary_without_mutation(tmp_path, monkeypatch):
+    input_file = tmp_path / "jobs.json"
+    input_file.write_text(json.dumps({"jobs": [
+        {"name": "deploy-production-engine", "conclusion": "success"},
+        {"name": "smoke-idempotency", "conclusion": "success"},
+        {"name": "rollback-production-engine", "conclusion": "skipped"}]}),
+        encoding="utf-8")
+    summary = tmp_path / "summary.txt"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    assert diag.main([
+        "--jobs", str(input_file), "--run-id", "47264676082",
+        "--attempt", "1", "--conclusion", "success", "--head-sha", SHA]) == 0
+    text = summary.read_text(encoding="utf-8")
+    assert "B54_GATE_RUN_ID=47264676082" in text
+    assert "B54_GATE_FAILURE=NONE" in text
+
+
+def test_missing_job_api_file_fails_loudly(tmp_path, monkeypatch):
+    summary = tmp_path / "summary.txt"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    assert diag.main([
+        "--jobs", str(tmp_path / "absent.json"), "--run-id", "47027603192",
+        "--attempt", "1", "--conclusion", "failure", "--head-sha", SHA]) == 1
+    assert "B54_GATE_JOBS=UNAVAILABLE" in summary.read_text(encoding="utf-8")
