@@ -2154,17 +2154,25 @@ def _make_pc_read_chunk_handler(*, service, request_factory, secret):
         line_mode = "start_line" in arguments or "line_count" in arguments
         pdf_mode = "page" in arguments or "page_count" in arguments
         xlsx_mode = "sheet" in arguments or "range" in arguments
+        xlsx_list_mode = "xlsx_list" in arguments
         keys = set(arguments)
-        if sum((line_mode, pdf_mode, xlsx_mode)) > 1:
+        if sum((line_mode, pdf_mode, xlsx_mode, xlsx_list_mode)) > 1:
             raise ToolHandlerError("pc_chunk_arguments_invalid", "Mixed range selectors")
         if (line_mode and keys != {"path", "start_line", "line_count"}) or (
                 pdf_mode and keys != {"path", "page", "page_count"}) or (
                 xlsx_mode and keys != {"path", "sheet", "range"}) or (
-                not any((line_mode, pdf_mode, xlsx_mode))
+                xlsx_list_mode and (keys != {"path", "xlsx_list"} or arguments["xlsx_list"] is not True)) or (
+                not any((line_mode, pdf_mode, xlsx_mode, xlsx_list_mode))
                 and keys not in ({"path", "offset"}, {"path", "offset", "length"})):
             raise ToolHandlerError("pc_chunk_arguments_invalid", "Mixed or incomplete ranges")
         path = _validate_pc_file_arguments({"path": arguments.get("path")})
-        if pdf_mode:
+        if xlsx_list_mode:
+            if not path.lower().endswith(".xlsx"):
+                raise ToolHandlerError("pc_chunk_arguments_invalid", "XLSX metadata requires an XLSX path")
+            offset = length = start_line = line_count = page = page_count = sheet = cell_range = None
+            reference = "%s\nxlsx_list" % path
+            payload_range = {"xlsx_list": True}
+        elif pdf_mode:
             from padiem_ai_core.pc_document_selectors import valid_pdf_selection
             page, page_count = arguments["page"], arguments["page_count"]
             # Grammar only. Chat authorizes the actual grade before the PC
@@ -2298,7 +2306,7 @@ def _make_pc_read_chunk_handler(*, service, request_factory, secret):
                     final["output"], offset=offset, length=length,
                     start_line=start_line, line_count=line_count,
                     page=page, page_count=page_count, sheet=sheet, cell_range=cell_range,
-                    limits=(ADMIN_LIMITS if final.get("read_unbounded") is True else MEMBER_LIMITS),
+                    xlsx_list=xlsx_list_mode, limits=(ADMIN_LIMITS if final.get("read_unbounded") is True else MEMBER_LIMITS),
                 )
                 emit_progress("result")
                 return {

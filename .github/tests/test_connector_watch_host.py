@@ -367,7 +367,7 @@ class TestEmailChannel(unittest.TestCase):
         opener = self._opener()
         with mock.patch.dict(host.os.environ, self._env(), clear=True), \
                 mock.patch.object(host.urllib.request, "build_opener", return_value=opener) as build:
-            self.assertTrue(host._send_email(self.TEXT))
+            self.assertIsNone(host._send_email(self.TEXT))
         build.assert_called_once()
         request, = opener.open.call_args.args
         self.assertEqual(request.full_url, "https://api.resend.com/emails")
@@ -390,7 +390,7 @@ class TestEmailChannel(unittest.TestCase):
             with mock.patch.dict(host.os.environ, self._env(**{missing: ""}), clear=True), \
                     mock.patch.object(host.urllib.request, "build_opener",
                                       return_value=opener) as build:
-                self.assertFalse(host._send_email(self.TEXT), missing)
+                self.assertIsNotNone(host._send_email(self.TEXT), missing)
             build.assert_not_called()
             opener.open.assert_not_called()
 
@@ -456,6 +456,112 @@ class TestEmailChannel(unittest.TestCase):
                          [row for row in text_plain.splitlines() if row.startswith("HOST_WATCH=")])
         self.assertIn("HOST_WATCH_NOTIFY=telegram,discord", text_mail)
         self.assertNotIn(self.KEY, text_mail)
+
+
+class TestNotifyRequestShapeAndFailures(unittest.TestCase):
+    """Discord is told by a named user agent, and a failed channel says so by name.
+
+    The webhook edge blocks the default "Python-urllib/3.x" agent (the same refusal
+    the health probe hit once), and a swallowed send failure left no reason behind.
+    """
+
+    DISCORD_HOOK = "https://discord.com/api/webhooks/123456789012345678/abcdefghijklmnopqrstuvwxyz"
+    TEXT = "커넥터 감시(COM2): stall process=executor_failed"
+
+    def test_the_discord_request_sends_the_named_user_agent(self) -> None:
+        response = mock.MagicMock()
+        with mock.patch.dict(host.os.environ,
+                            {"B66_ALERT_DISCORD_WEBHOOK_URL": self.DISCORD_HOOK},
+                            clear=True), \
+                mock.patch.object(host.urllib.request, "urlopen",
+                                  return_value=response) as urlopen:
+            host._notify(self.TEXT)
+        (call,) = urlopen.call_args_list
+        request = call.args[0]
+        self.assertEqual(request.full_url, self.DISCORD_HOOK)
+        self.assertEqual(request.get_method(), "POST")
+        self.assertEqual(request.get_header("Content-type"), "application/json")
+        self.assertEqual(request.get_header("User-agent"), "padiem-connector-watch/1.0",
+                         "the default Python-urllib agent is refused by the edge")
+        self.assertEqual(json.loads(request.data), {"content": self.TEXT})
+
+    def test_a_failed_channel_leaves_one_failure_line_without_values(self) -> None:
+        import io
+        import urllib.error
+        env = {
+            "B66_ALERT_TELEGRAM_BOT_TOKEN": "123456:abcdefghijklmnopqrstuvwxyzABCDEFGHIJ",
+            "B66_ALERT_TELEGRAM_CHAT_ID": "-1001234567890",
+            "B66_ALERT_DISCORD_WEBHOOK_URL": self.DISCORD_HOOK,
+        }
+
+        def urlopen(request, timeout=None):
+            if "discord.com" in request.full_url:
+                raise urllib.error.HTTPError(request.full_url, 403, "Forbidden", {}, None)
+            return mock.MagicMock()
+
+        with mock.patch.dict(host.os.environ, env, clear=True), \
+                mock.patch.object(host.urllib.request, "urlopen", side_effect=urlopen), \
+                mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            told = host._notify(self.TEXT)
+        self.assertEqual(told, "telegram", "the other channel is untouched")
+        lines = [row for row in out.getvalue().splitlines()
+                 if row.startswith("HOST_WATCH_NOTIFY_FAILED")]
+        self.assertEqual(lines, ["HOST_WATCH_NOTIFY_FAILED=discord:http_403"])
+        self.assertNotIn(self.DISCORD_HOOK, out.getvalue())
+        self.assertNotIn(env["B66_ALERT_TELEGRAM_BOT_TOKEN"], out.getvalue())
+
+    def test_a_transport_error_names_its_kind_not_the_address(self) -> None:
+        import io
+        import urllib.error
+        env = {"B66_ALERT_DISCORD_WEBHOOK_URL": self.DISCORD_HOOK}
+
+        def urlopen(request, timeout=None):
+            raise urllib.error.URLError("connection refused")
+
+        with mock.patch.dict(host.os.environ, env, clear=True), \
+                mock.patch.object(host.urllib.request, "urlopen", side_effect=urlopen), \
+                mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            told = host._notify(self.TEXT)
+        self.assertEqual(told, "failed")
+        lines = [row for row in out.getvalue().splitlines()
+                 if row.startswith("HOST_WATCH_NOTIFY_FAILED")]
+        self.assertEqual(lines, ["HOST_WATCH_NOTIFY_FAILED=discord:URLError"])
+        self.assertNotIn(self.DISCORD_HOOK, out.getvalue())
+
+    def test_no_failure_line_when_every_configured_channel_succeeds(self) -> None:
+        import io
+        env = {
+            "B66_ALERT_TELEGRAM_BOT_TOKEN": "123456:abcdefghijklmnopqrstuvwxyzABCDEFGHIJ",
+            "B66_ALERT_TELEGRAM_CHAT_ID": "-1001234567890",
+            "B66_ALERT_DISCORD_WEBHOOK_URL": self.DISCORD_HOOK,
+        }
+        with mock.patch.dict(host.os.environ, env, clear=True), \
+                mock.patch.object(host.urllib.request, "urlopen",
+                                  return_value=mock.MagicMock()), \
+                mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            told = host._notify(self.TEXT)
+        self.assertEqual(told, "telegram,discord")
+        self.assertNotIn("HOST_WATCH_NOTIFY_FAILED", out.getvalue())
+
+    def test_an_email_failure_names_its_kind(self) -> None:
+        import io
+        env = {
+            "B66_ALERT_EMAIL_TO": "owner@example.test",
+            "PADIEM_RESEND_API_KEY": "re_test_key",
+            "PADIEM_RESEND_EMAIL_FROM": "watch@example.test",
+        }
+        failing = mock.MagicMock()
+        failing.open.side_effect = RuntimeError("resend down")
+        with mock.patch.dict(host.os.environ, env, clear=True), \
+                mock.patch.object(host.urllib.request, "build_opener",
+                                  return_value=failing), \
+                mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            told = host._notify(self.TEXT)
+        self.assertEqual(told, "failed")
+        lines = [row for row in out.getvalue().splitlines()
+                 if row.startswith("HOST_WATCH_NOTIFY_FAILED")]
+        self.assertEqual(lines, ["HOST_WATCH_NOTIFY_FAILED=email:RuntimeError"])
+        self.assertNotIn("re_test_key", out.getvalue())
 
 
 if __name__ == "__main__":
