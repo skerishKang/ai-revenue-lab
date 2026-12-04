@@ -668,7 +668,7 @@ _PC_GATEWAY_TOOLS = {
     # search and range read.
     "claw.pc.search_files": {"path", "cursor", "page_size", "cancel"},
     "claw.pc.search_contents": {"path", "cursor", "page_size", "cancel"},
-    "claw.pc.read_file_chunk": {"path", "offset", "length", "start_line", "line_count", "page", "page_count", "sheet", "range"},
+    "claw.pc.read_file_chunk": {"path", "offset", "length", "start_line", "line_count", "page", "page_count", "sheet", "range", "xlsx_list"},
     "claw.pc.browser_open": {"url"},
     "claw.pc.browser_read": set(),
     "claw.pc.browser_screenshot": set(),
@@ -728,6 +728,7 @@ def _parse_pc_gateway(value):
                             and isinstance(item, bool))
                    and not (tool == "claw.pc.read_file_chunk" and key in {"offset", "length", "start_line", "line_count", "page", "page_count"}
                             and type(item) is int)
+                   and not (tool == "claw.pc.read_file_chunk" and key == "xlsx_list" and item is True)
                    and not (tool == "claw.pc.list_files" and key in {"depth", "offset"}
                             and type(item) is int)
                    and not (tool in _PC_GATEWAY_PAGED_SEARCH_TOOLS and (
@@ -783,9 +784,14 @@ def _parse_pc_gateway(value):
         line_mode = "start_line" in args or "line_count" in args
         pdf_mode = "page" in args or "page_count" in args
         xlsx_mode = "sheet" in args or "range" in args
-        if sum((line_mode, pdf_mode, xlsx_mode)) > 1:
+        xlsx_list_mode = "xlsx_list" in args
+        if sum((line_mode, pdf_mode, xlsx_mode, xlsx_list_mode)) > 1:
             raise ValueError("Mixed PC range arguments")
-        if pdf_mode:
+        if xlsx_list_mode:
+            if (set(args) != {"path", "xlsx_list"} or args["xlsx_list"] is not True
+                    or not args["path"].lower().endswith(".xlsx")):
+                raise ValueError("Invalid PC gateway XLSX metadata request")
+        elif pdf_mode:
             if (set(args) != {"path", "page", "page_count"}
                     or not _valid_pdf_selection(args["page"], args["page_count"])):
                 raise ValueError("Invalid PC gateway PDF range")

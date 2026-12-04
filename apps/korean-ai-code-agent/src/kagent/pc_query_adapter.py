@@ -308,6 +308,8 @@ def _pc_read_chunk_arguments_acceptable(arguments: Mapping[str, Any]) -> bool:
     from padiem_ai_core.pc_document_selectors import valid_pdf_selection, valid_xlsx_selection
 
     keys = set(arguments)
+    if keys == {"path", "xlsx_list"}:
+        return arguments["xlsx_list"] is True and arguments["path"].lower().endswith(".xlsx")
     if keys == {"path", "start_line", "line_count"}:
         start_line, line_count = arguments["start_line"], arguments["line_count"]
         return (type(start_line) is int and 1 <= start_line <= (1 << 40)  # tier-limit-keep: 4 seek-address guard, not a Windows limit
@@ -707,7 +709,7 @@ def pc_read_chunk_tool_spec() -> ToolSpec:
         description=("Read a byte/character range or a UTF-8 text line range "
                      "(start_line and line_count, max 1000 lines and 256 KiB). "
                      "PDF page/page_count (1-based, 10 pages per reply), or XLSX "
-                     "sheet/range (A1:D30, 2000 cells per reply). Verified "
+                     "sheet/range (A1:D30, 2000 cells per reply); xlsx_list=true lists metadata only. Verified "
                      "administrators may select a larger total and follow "
                      "next_cursor. All modes are mutually exclusive; "
                      "each result is bounded to 256 KiB and reports continuation."),
@@ -722,7 +724,8 @@ def pc_read_chunk_tool_spec() -> ToolSpec:
             "page":{"type":"integer","minimum":1},
             "page_count":{"type":"integer","minimum":1},
             "sheet":{"type":"string","minLength":1,"maxLength":128},
-            "range":{"type":"string","minLength":5,"maxLength":32}},
+            "range":{"type":"string","minLength":5,"maxLength":32},
+            "xlsx_list":{"type":"boolean","enum":[True]}},
             "required":["path"],"additionalProperties":False},
         output_contract={"type":"object"}, timeout_seconds=None)
 

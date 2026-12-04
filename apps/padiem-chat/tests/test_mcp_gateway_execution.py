@@ -151,3 +151,17 @@ def test_text_range_read_keeps_the_chunk_tool(monkeypatch):
     gateway = json.loads(transport.calls[0]["body"])["pc_gateway"]
     assert gateway["tool_id"] == "claw.pc.read_file_chunk"
     assert gateway["arguments"] == {"path": "notes.txt", "offset": 0, "length": 1000}
+
+
+@pytest.mark.parametrize("path,selector,tool_id,wire", [
+    ("Book.XLSX", {}, "claw.pc.read_file_chunk", {"xlsx_list": True}),
+    ("Book.xlsx", {"sheet": "Sheet1", "range": "A1:B2"}, "claw.pc.read_file_chunk",
+     {"sheet": "Sheet1", "range": "A1:B2"}),
+    ("other.bin", {}, "claw.pc.read_file", {}),
+])
+def test_xlsx_metadata_routing_keeps_existing_reads(monkeypatch, path, selector, tool_id, wire):
+    request, transport, _, _ = harness(monkeypatch)
+    asyncio.run(execution.execute_mcp_pc_tool(request, PRINCIPAL, "pc_read", {"path": path, **selector}))
+    gateway = json.loads(transport.calls[0]["body"])["pc_gateway"]
+    assert gateway["tool_id"] == tool_id
+    assert gateway["arguments"] == {"path": path, **wire}

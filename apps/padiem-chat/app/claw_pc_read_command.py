@@ -105,6 +105,7 @@ def pc_read_chunk_command(
     source_max_bytes: int | None = MEMBER_LIMITS.read_max_bytes,
     parser_ready: bool = False,
     selection_unbounded: bool = False,
+    xlsx_list: bool = False,
 ) -> str:
     """Build the one range-read script for ``root/relative``.
 
@@ -126,6 +127,11 @@ def pc_read_chunk_command(
         page, page_count, sheet, cell_range))
     if type(selection_unbounded) is not bool or (selection_unbounded and not document_mode):
         raise ValueError("document selection grade must be server-owned")
+    if type(xlsx_list) is not bool or (xlsx_list and (
+        not relative.lower().endswith(".xlsx") or line_mode or document_mode
+        or offset is not None or length is not None
+    )):
+        raise ValueError("invalid XLSX metadata selection")
     if document_mode:
         if line_mode or offset is not None or length is not None:
             raise ValueError("PDF/XLSX selectors cannot be mixed with other ranges")
@@ -134,7 +140,7 @@ def pc_read_chunk_command(
                 or type(start_line) is not int or not 1 <= start_line <= PC_READ_OFFSET_MAX
                 or type(line_count) is not int or not 1 <= line_count <= PC_READ_LINE_MAX_COUNT):
             raise ValueError("start_line and line_count require a bounded pair without bytes")
-    elif pc_read_offset(offset) is None or pc_read_length(length) is None:
+    elif not xlsx_list and (pc_read_offset(offset) is None or pc_read_length(length) is None):
         raise ValueError("offset and length require a bounded pair")
     file_name = relative.replace("\\", "/").rsplit("/", 1)[-1]
     office = is_office_name(file_name)
@@ -152,7 +158,7 @@ def pc_read_chunk_command(
         "[Console]::OutputEncoding=New-Object Text.UTF8Encoding $false",
         "$OutputEncoding=New-Object Text.UTF8Encoding $false",
         "$path=" + _ps_utf8_base64(root.rstrip("/") + "/" + relative.replace("\\", "/")),
-        *([] if document_mode else [
+        *([] if document_mode or xlsx_list else [
             ("$startLine=[int64]" + str(start_line) if line_mode
              else "$offset=[int64]" + str(offset)),
             ("$lineCount=[int64]" + str(line_count) if line_mode
@@ -187,7 +193,10 @@ def pc_read_chunk_command(
         "}",
         "$size=[int64]$items.Length",
     ]
-    if document_mode:
+    if xlsx_list:
+        from .claw_pc_xlsx_sheet_list import xlsx_sheet_list_lines
+        lines.extend(xlsx_sheet_list_lines(source_max_bytes))
+    elif document_mode:
         lines.extend(selector_lines)
     elif line_mode:
         lines.extend(pc_read_line_lines())
