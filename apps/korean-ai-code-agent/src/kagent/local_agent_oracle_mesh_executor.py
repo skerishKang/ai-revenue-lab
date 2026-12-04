@@ -433,6 +433,8 @@ class OracleMeshDispatch:
     #: #7841: the dispatch's own deadline as the poll response named it. Used
     #: only to cap the silent wait; absent keeps the configured bound.
     expires_at: str | None = None
+    #: #9422: queue-side creation instant; legacy responses may omit it.
+    created_at: str | None = None
     #: #8037: server-declared share addresses (poll only); absent = no bound.
     share_roots: tuple[str, ...] | None = None
 
@@ -1223,6 +1225,8 @@ class OracleMeshExecutor(PendingPersistenceMixin):
             cancel_poll_url=cancel_poll_url,
             cancel_token=cancel_token,
             expires_at=expires_at,
+            created_at=(_require_text(dispatch["created_at"], "created_at")
+                        if dispatch.get("created_at") is not None else None),
             share_roots=share_roots,
         )
 
@@ -2454,6 +2458,16 @@ class OracleMeshExecutor(PendingPersistenceMixin):
 
     def _run_claimed(self, dispatch: OracleMeshDispatch) -> Optional[dict[str, Any]]:
         """Everything after a claim: hand a background job over, or run it in its PC's turn."""
+        # An old queue claim must NEVER be executed after the standby epoch
+        # takes ownership. Submit an explicit unconfirmed outcome instead.
+        from .local_agent_queue_failover import is_prior_claim, outcome_text
+        if is_prior_claim(dispatch):
+            return self._with_line_observations(self.submit(
+                dispatch, OracleMeshExecutionOutcome(
+                    termination="no_reply", exit_code=None,
+                    body=outcome_text(dispatch).encode("utf-8"),
+                ),
+            ))
         # Claimed: the lane had something for this host, which is the one answer that
         # ends an idle stretch. Set before the work, not after the submission, so a
         # round that dies mid-command still says the queue was not empty.
