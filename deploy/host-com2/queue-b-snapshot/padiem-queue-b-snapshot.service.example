@@ -12,7 +12,7 @@ Group=root
 Environment=PADIEM_MESH_QUEUE_B_SNAPSHOT_ENABLED=0
 EnvironmentFile=-/etc/padiem/offsite-backup.env
 EnvironmentFile=-/etc/padiem/queue-b-snapshot.env
-ExecStart=/usr/bin/python3 /opt/padiem/queue-b-snapshot/queue_b_snapshot.py
+ExecStart=/usr/bin/python3 /opt/padiem/queue-b-snapshot/scripts/ops/queue_b_snapshot.py
 UMask=0077
 NoNewPrivileges=true
 PrivateTmp=true
