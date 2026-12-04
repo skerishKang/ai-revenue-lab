@@ -22,20 +22,20 @@ from .history_search import _normalize_search_query
 from .member_grade_access import verified_pc_tool_limits
 
 
-def _rank(row: dict[str, Any], needle: str) -> int | None:
+def _rank(row: dict[str, Any], needle: str) -> str | None:
     name = " ".join(str(row.get("name") or "").split()).casefold()
     use_when = " ".join(str(row.get("description") or "").split()).casefold()
     exact = needle.casefold()
     if name and name == exact:
-        return 0
+        return "a_exact_name"
     if name and name in exact:
-        return 1
+        return "b_name_in_request"
     if name and exact in name:
-        return 2
+        return "c_query_in_name"
     if use_when and use_when in exact:
-        return 3
+        return "d_use_when_in_request"
     if use_when and exact in use_when:
-        return 4
+        return "e_query_in_description"
     return None
 
 
@@ -85,7 +85,7 @@ async def search_enabled_skills(store: AccountSkillStore, uid: str, query: str, 
     # Exact or unique literal containment is a clear match. Competing equal
     # ranks must be selected by the user; never guess based on recency alone.
     best_rank = ranked[0][0]
-    mode = "auto" if best_rank <= 3 and not any(
+    mode = "auto" if best_rank != "e_query_in_description" and not any(
         rank == best_rank for rank, _ in ranked[1:]
     ) else "choose"
     return {"mode": mode, "matches": matches,
