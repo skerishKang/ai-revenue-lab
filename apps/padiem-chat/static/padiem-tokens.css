@@ -2106,5 +2106,4 @@ html[data-theme="padiem-glass"] {
   --glass-brand-stop: 42px;
   --glass-brand-avatar: 32px;
   --glass-brand-blur: blur(16px);
-  --glass-gutter-content-width: calc(100% + var(--padiem-chat-inner-gutter));
 }

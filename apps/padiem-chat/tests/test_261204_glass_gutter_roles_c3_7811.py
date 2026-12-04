@@ -4,8 +4,9 @@
 
 * 아바타 폭 ``32px``는 ``--glass-brand-avatar``(32px)로 이미 정의돼 있어
   재사용한다(``grid-template-columns``와 계산식 각 1회).
-* 반복되는 내용 영역 폭 계산식 ``calc(100% + var(--padiem-chat-inner-gutter))``
-  2회를 ``--glass-gutter-content-width``로 새로 정의해 ``var()``로 소비한다.
+* ``var()``를 품은 ``calc(100% + var(--padiem-chat-inner-gutter))``는 토큰으로 빼지 않는다.
+  사용자 정의 속성 안의 ``var()``는 그 속성을 정의한 요소(``html``)의 값으로 정해져서, 안쪽
+  요소가 ``--padiem-chat-inner-gutter``를 바꿔도 따라가지 않는다(#7811 C3 1920 화면 시험 실패).
 
 ``!important``는 없으며 추가하지 않았다. 동일한 선언 블록은 없어 병합 대상이 없다.
 시트는 기존 ``--padiem-chat-meta-gap``·``--padiem-chat-inner-gutter`` 토큰을
@@ -23,7 +24,6 @@ THEME = "padiem-glass"
 
 ROLES = {
     "--glass-brand-avatar": "32px",
-    "--glass-gutter-content-width": "calc(100% + var(--padiem-chat-inner-gutter))",
 }
 
 APP_SHELL = (
@@ -93,7 +93,7 @@ def test_each_control_reads_the_roles_and_keeps_its_exact_body():
             "gap": "var(--padiem-chat-meta-gap)",
         },
         RICH_RESPONSE: {
-            "width": "var(--glass-gutter-content-width)",
+            "width": "calc(100% + var(--padiem-chat-inner-gutter))",
             "max-width": "none",
         },
         ERROR_BOX_CONTENT: {
@@ -103,7 +103,7 @@ def test_each_control_reads_the_roles_and_keeps_its_exact_body():
             "min-width": "0",
         },
         USER_MESSAGE: {
-            "width": "var(--glass-gutter-content-width)",
+            "width": "calc(100% + var(--padiem-chat-inner-gutter))",
             "padding-left": "clamp(36px, 8vw, 96px)",
         },
     }
@@ -120,10 +120,7 @@ def test_the_sheet_reads_each_role_exactly_as_often_as_the_literals_it_replaced(
             for token in ROLES:
                 if re.search(rf"var\({re.escape(token)}\)", value):
                     counts[token] += 1
-    assert counts == {
-        "--glass-brand-avatar": 2,
-        "--glass-gutter-content-width": 2,
-    }
+    assert counts == {"--glass-brand-avatar": 2}
 
 
 def test_the_replaced_literals_no_longer_appear_in_the_sheet():

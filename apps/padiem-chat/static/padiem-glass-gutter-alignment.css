@@ -52,7 +52,7 @@ html[data-theme="padiem-glass"] body .app-shell:is([data-state="chat"],[data-sta
  * Wide answer/error cards then recover that right-side padding so their outer
  * edge lands on the same boundary as the composer. */
 html[data-theme="padiem-glass"] body .app-shell[data-state="chat"] .assistant-content > .rich-response {
-  width: var(--glass-gutter-content-width);
+  width: calc(100% + var(--padiem-chat-inner-gutter));
   max-width: none;
 }
 
@@ -83,7 +83,7 @@ html[data-theme="padiem-glass"] body .app-shell[data-state="chat"] .assistant-co
  * portrait sheet's user-turn rules win on higher specificity, and these
  * declarations matter only where the portrait sheet does not speak. */
 html[data-theme="padiem-glass"] body .app-shell[data-state="chat"] .user-message {
-  width: var(--glass-gutter-content-width);
+  width: calc(100% + var(--padiem-chat-inner-gutter));
   padding-left: clamp(36px, 8vw, 96px);
 }
 
