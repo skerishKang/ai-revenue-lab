@@ -67,7 +67,7 @@
         // empty-state note are the honest empty answer (a guest sees the same
         // group a signed-in account sees).
         projectsSection.hidden = false;
-        projectsEmpty.hidden = false;
+        projectsEmpty.hidden = Boolean(deps.authState.authenticated);
         setProjectsListNote("");
         if (projectsNavButton) {
           projectsNavButton.disabled = true;

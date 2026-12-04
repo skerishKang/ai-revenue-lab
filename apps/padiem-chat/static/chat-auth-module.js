@@ -172,6 +172,7 @@
       deps.accountName.textContent = name || deps.uiT("signed-in");
       deps.accountName.hidden = false;
       deps.historySection.hidden = false;
+      deps.historyEmpty.hidden = true;
       if (deps.projectsBadge) deps.projectsBadge.textContent = deps.uiT("checking");
       return;
     }
