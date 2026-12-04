@@ -2124,4 +2124,13 @@ html[data-theme="padiem-glass"] {
   --glass-brand-stop: 42px;
   --glass-brand-avatar: 32px;
   --glass-brand-blur: blur(16px);
+  /* #7811 C3: padiem-glass.css only; pure repeated paint/size roles. */
+  --glass-content-ink: #17212a;
+  --glass-home-link-size: 36px;
+  --glass-control-mist: rgba(255, 255, 255, .26);
+  --glass-heading-ink: #16212a;
+  --glass-secondary-copy-ink: #44515d;
+  --glass-card-ink: #18232c;
+  --glass-input-placeholder-ink: rgba(37, 48, 58, .48);
+  --glass-control-ink: #25333e;
 }
