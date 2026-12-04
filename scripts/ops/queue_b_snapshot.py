@@ -64,40 +64,81 @@ def _check(db: sqlite3.Connection) -> None:
 
 
 def b_only_sqlite(source_path: Path) -> tuple[bytes, dict[str, int]]:
-    """Online backup includes WAL; prune A only in memory; serialize in memory."""
+    """Capture a WAL-consistent online backup, then copy ONLY B tables in memory.
+
+    Never mutate the captured backup: some SQLite builds cannot safely
+    re-check it after dropping tables from a WAL-origin snapshot. A separate
+    memory-only projection also preserves all B indexes without A data.
+    """
     if not source_path.is_file():
         raise SnapshotRefused("source_missing")
     src = sqlite3.connect("file:" + quote(str(source_path), safe="/:") + "?mode=ro",
                           uri=True, timeout=10)
-    copy = sqlite3.connect(":memory:")
+    captured = sqlite3.connect(":memory:")
+    projected = sqlite3.connect(":memory:")
     try:
         src.execute("PRAGMA query_only=ON")
-        src.backup(copy, pages=256, sleep=0.05)
-        _check(copy)
-        names = _tables(copy)
-        if not set(B_TABLES).issubset(names):
+        src.backup(captured, pages=256, sleep=0.05)
+        _check(captured)
+        if not set(B_TABLES).issubset(_tables(captured)):
             raise SnapshotRefused("b_table_missing")
-        expected = _counts(copy)
-        copy.execute("PRAGMA foreign_keys=OFF")
-        for kind, name in copy.execute(
-            "SELECT type,name FROM sqlite_master "
-            "WHERE type IN ('view','trigger') ORDER BY type,name"
-        ).fetchall():
-            copy.execute("DROP " + kind.upper() + " " + _quote(name))
-        for name in sorted(names - set(B_TABLES)):
-            if name.startswith("sqlite_"):
-                raise SnapshotRefused("unexpected_system_table")
-            copy.execute("DROP TABLE " + _quote(name))
-        copy.execute(
-            "DELETE FROM sqlite_sequence WHERE name NOT IN (%s)"
-            % ",".join("?" for _ in B_TABLES[:-1]), B_TABLES[:-1],
+        expected = _counts(captured)
+
+        # Explicit CREATE statements retain column types, keys, constraints
+        # and defaults. No A table exists in the projected database.
+        names = B_TABLES[:-1]
+        placeholders = ",".join("?" for _ in names)
+        tables = captured.execute(
+            "SELECT name,sql FROM sqlite_master WHERE type='table' "
+            "AND name IN (" + placeholders + ") ORDER BY name", names,
+        ).fetchall()
+        if len(tables) != len(names) or any(not sql for _, sql in tables):
+            raise SnapshotRefused("b_schema_missing")
+        projected.execute("PRAGMA foreign_keys=OFF")
+        for _, sql in tables:
+            projected.execute(sql)
+        for name in names:
+            columns = [
+                row[1] for row in captured.execute(
+                    "PRAGMA table_xinfo(" + _quote(name) + ")"
+                ) if row[6] == 0
+            ]
+            if not columns:
+                raise SnapshotRefused("b_columns_missing")
+            column_sql = ",".join(map(_quote, columns))
+            binds = ",".join("?" for _ in columns)
+            select_sql = "SELECT " + column_sql + " FROM " + _quote(name)
+            insert_sql = (
+                "INSERT INTO " + _quote(name) + "(" + column_sql + ")"
+                " VALUES (" + binds + ")"
+            )
+            projected.executemany(insert_sql, captured.execute(select_sql))
+        if "sqlite_sequence" not in _tables(projected):
+            # SQLite forbids creating sqlite_sequence directly. A temporary
+            # AUTOINCREMENT table creates that internal table in memory.
+            projected.execute(
+                "CREATE TABLE __b_sequence_init(id INTEGER PRIMARY KEY AUTOINCREMENT)"
+            )
+            projected.execute("DROP TABLE __b_sequence_init")
+        seq = captured.execute(
+            "SELECT name,seq FROM sqlite_sequence WHERE name IN ("
+            + placeholders + ")", names,
+        ).fetchall()
+        projected.execute("DELETE FROM sqlite_sequence")
+        projected.executemany(
+            "INSERT INTO sqlite_sequence(name,seq) VALUES (?,?)", seq
         )
-        copy.commit()
-        _check(copy)
-        if _tables(copy) != set(B_TABLES) or _counts(copy) != expected:
+        for (sql,) in captured.execute(
+            "SELECT sql FROM sqlite_master WHERE type='index' "
+            "AND tbl_name IN (" + placeholders + ") AND sql IS NOT NULL "
+            "ORDER BY name", names,
+        ):
+            projected.execute(sql)
+        projected.commit()
+        _check(projected)
+        if _tables(projected) != set(B_TABLES) or _counts(projected) != expected:
             raise SnapshotRefused("projection_mismatch")
-        body = copy.serialize()
-        # The on-disk backup API is never given a plaintext destination.
+        body = projected.serialize()
         verify = sqlite3.connect(":memory:")
         try:
             verify.deserialize(body)
@@ -110,9 +151,9 @@ def b_only_sqlite(source_path: Path) -> tuple[bytes, dict[str, int]]:
     except sqlite3.Error:
         raise SnapshotRefused("sqlite_snapshot_error") from None
     finally:
-        copy.close()
+        projected.close()
+        captured.close()
         src.close()
-
 
 def _markers(folder: Path) -> list[tuple[str, bytes]]:
     """Account deletion tombstones are inside the same encrypted envelope."""
