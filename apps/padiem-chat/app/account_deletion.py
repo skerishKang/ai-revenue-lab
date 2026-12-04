@@ -490,6 +490,7 @@ _USER_KEYED_TABLES: tuple[tuple[str, str], ...] = (
     ("orchestration_continuations", "user_id = ?"),
     ("orchestration_decisions", "user_id = ?"),
     ("claw_run_history", "user_id = ?"),
+    ("claw_memory_suggestion_state", "user_id = ?"),
     ("claw_approved_memory", "user_id = ?"),
     ("claw_account_skill_usage", "user_id = ?"),
     ("claw_account_skill_proposals", "user_id = ?"),
