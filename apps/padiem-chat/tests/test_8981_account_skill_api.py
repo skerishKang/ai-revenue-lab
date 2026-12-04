@@ -12,7 +12,8 @@ import pytest
 from app import account_skill_routes as routes
 from app.account_skill_store import AccountSkillStore
 from app.approved_memory import MAX_MEMORY_NAME_CHARS, MAX_MEMORY_NOTE_CHARS
-from app.auth import SESSION_COOKIE, create_session_token
+from app.auth import SESSION_COOKIE
+from sid_session_helper import sid_session_token
 from app.config import Settings
 from app.d1_sqlite import SqliteD1
 from app.history import D1HistoryStore, PRODUCT_SCOPE_CHAT
@@ -82,8 +83,8 @@ def world(monkeypatch):
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=BASE,
                                          timeout=10) as client:
                 if uid:
-                    client.cookies.set(SESSION_COOKIE, create_session_token(
-                        settings, uid, canonical_session_id="session_test_" + uid))
+                    client.cookies.set(SESSION_COOKIE, sid_session_token(
+                        settings, uid, session_id="session_test_" + uid))
                 return await client.request(method, PATH + path, json=data, headers={"Origin": origin})
         return asyncio.run(inner())
 
