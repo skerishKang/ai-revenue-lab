@@ -1,0 +1,87 @@
+/* Owner-scoped account-skill review and library surfaces. Only shared theme roles. */
+.account-skill-offer,
+.account-skill-library-item,
+.account-skill-detail {
+  box-sizing: border-box;
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+  padding: 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line);
+  background: var(--card-bg);
+  color: var(--text);
+}
+.account-skill-offer { margin: 14px 0 2px; }
+.account-skill-offer h3,
+.account-skill-library-item h3,
+.account-skill-detail h3 { margin: 0 0 8px; font-size: 16px; line-height: 1.4; color: var(--text); overflow-wrap: anywhere; }
+.account-skill-offer p,
+.account-skill-library-item p,
+.account-skill-detail p { margin: 4px 0 10px; color: var(--muted); line-height: 1.5; overflow-wrap: anywhere; }
+.account-skill-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.account-skill-action,
+.account-skill-library-action {
+  box-sizing: border-box;
+  min-height: 44px;
+  min-width: 44px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  color: var(--text);
+  padding: 9px 14px;
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+}
+.account-skill-action[data-primary="true"],
+.account-skill-library-action[data-primary="true"] {
+  background: var(--accent);
+  color: var(--accent-contrast);
+  border-color: var(--accent);
+}
+.account-skill-action:disabled,
+.account-skill-library-action:disabled { opacity: .55; cursor: not-allowed; }
+.account-skill-action:focus-visible,
+.account-skill-library-action:focus-visible,
+.account-skill-field input:focus-visible,
+.account-skill-field textarea:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 2px; }
+.account-skill-review { display: grid; gap: 12px; margin-top: 14px; }
+.account-skill-field { display: grid; gap: 6px; min-width: 0; font-weight: 650; color: var(--text); }
+.account-skill-field input,
+.account-skill-field textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  padding: 11px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--input-border-strong);
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  line-height: 1.5;
+}
+.account-skill-field textarea { resize: vertical; min-height: 76px; }
+.account-skill-review-steps { display: grid; gap: 10px; padding: 0; margin: 0; list-style: none; }
+.account-skill-status { display: block; font-size: 13px; line-height: 1.5; color: var(--muted); }
+.account-skill-status[data-error="true"] { color: var(--text); font-weight: 700; }
+.account-skill-library { display: grid; gap: 12px; min-width: 0; width: 100%; }
+.account-skill-library-list { display: grid; gap: 10px; width: 100%; min-width: 0; }
+.account-skill-library-item .account-skill-actions { margin-top: 12px; }
+.account-skill-detail { margin-top: 12px; }
+.account-skill-detail-steps { display: grid; gap: 10px; margin: 10px 0 16px; padding-left: 24px; overflow-wrap: anywhere; }
+.account-skill-detail-steps li { padding-left: 2px; color: var(--text); }
+.account-skill-library[hidden],
+.account-skill-offer[hidden],
+.account-skill-review[hidden],
+.account-skill-detail[hidden] { display: none; }
+@media (max-width: 430px) {
+  .account-skill-offer,
+  .account-skill-library-item,
+  .account-skill-detail { padding: 12px; border-radius: 12px; }
+  .account-skill-actions { gap: 6px; }
+  .account-skill-action,
+  .account-skill-library-action { flex: 1 1 auto; white-space: normal; overflow-wrap: anywhere; }
+  .account-skill-review { gap: 10px; }
+}

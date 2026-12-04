@@ -224,7 +224,7 @@ def _validate_payload_parts(
     # can grow a mode-shaped promise again.
     # The tail order below is a load-bearing literal: test_5015 pins
     # `"pc_run_id", "web_search"}` as the end of this set.
-    unsupported = set(raw) - {"messages", "tier", "skill", "tool", "tool_input", "attachments", "conversation_id", "project_id", "timezone", "calendar_turn_id", "custom", "device_id", "util", "product", "surface", "pc_run_id", "web_search"}
+    unsupported = set(raw) - {"messages", "tier", "skill", "tool", "tool_input", "attachments", "conversation_id", "project_id", "timezone", "calendar_turn_id", "custom", "device_id", "util", "product", "surface", "account_skill", "pc_run_id", "web_search"}
     if unsupported:
         raise BrowserRequestError("지원하지 않는 요청 항목이 있습니다.", reason=_unsupported_key_reason(unsupported))
     if "product" in raw:

@@ -28,12 +28,12 @@ from _support.account_isolation_sweep import ThreadSafeSqliteD1, apply_all_migra
 ROOT = Path(__file__).resolve().parents[3]
 BACKUP = ROOT / "deploy" / "host-com2" / "chat" / "backup.py"
 MIGRATIONS = ROOT / "apps" / "padiem-chat" / "migrations"
-COUNTED_TABLES = ("users", "conversations", "messages", "projects", "product_feedback")
+COUNTED_TABLES = ("users", "conversations", "messages", "projects", "product_feedback", "claw_account_skill_preferences")
 LEDGER = "padiem_local_migration_ledger"
 # Tripwire: adding a migration must update BOTH values, so a schema
 # change is never silently absorbed into the backup/restore fixture.
-EXPECTED_MIGRATION_COUNT = 150
-EXPECTED_LAST_MIGRATION = "151_persona_keys.sql"
+EXPECTED_MIGRATION_COUNT = 152
+EXPECTED_LAST_MIGRATION = "153_skill_auto_reference_preference.sql"
 
 
 class FileSqliteD1(ThreadSafeSqliteD1):
@@ -89,6 +89,12 @@ def _seed(db_path: Path) -> dict[str, object]:
             "INSERT INTO users VALUES (?,?,?,?,?,?,?,?,?,?)",
             (user_id, "google", "backup-subject", "owner@example.test", "백업 사용자", "",
              "2026-11-01T00:00:00Z", "2026-11-01T00:00:00Z", 0, None),
+        )
+        # Verify that this account preference survives the exact same backup.
+        db.conn.execute(
+            "INSERT INTO claw_account_skill_preferences "
+            "(user_id, auto_reference_enabled, updated_at) VALUES (?,?,?)",
+            (user_id, 0, "2026-11-01T00:00:00Z"),
         )
         db.conn.execute(
             "INSERT INTO projects (id, user_id, name, instructions, created_at, updated_at)"
@@ -150,7 +156,7 @@ def test_backup_snapshot_restores_into_a_working_database(tmp_path):
     db_path = tmp_path / "chat.sqlite3"
     seeded = _seed(db_path)
     assert seeded["counts"] == {
-        "users": 1, "conversations": 1, "messages": 1, "projects": 1, "product_feedback": 1,
+        "users": 1, "conversations": 1, "messages": 1, "projects": 1, "product_feedback": 1, "claw_account_skill_preferences": 1,
     }
 
     dest = tmp_path / "backups"
@@ -181,6 +187,9 @@ def test_backup_snapshot_restores_into_a_working_database(tmp_path):
         ).fetchone()[0] == "백업할 질문"
         assert conn.execute("SELECT content_text FROM project_files").fetchone()[0] == "백업 본문"
         assert conn.execute("SELECT name FROM projects").fetchone()[0] == "백업 프로젝트"
+        assert conn.execute(
+            "SELECT auto_reference_enabled FROM claw_account_skill_preferences"
+        ).fetchone()[0] == 0
         assert conn.execute(
             "SELECT body,status,fixed_version,read_version FROM product_feedback"
         ).fetchone() == ("복원 확인용 의견", "fixed", 2, 1)

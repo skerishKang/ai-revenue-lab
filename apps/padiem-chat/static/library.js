@@ -31,9 +31,11 @@
   const closeButton = document.getElementById("libraryCloseButton");
   const filesTab = document.getElementById("libraryFilesTab");
   const imagesTab = document.getElementById("libraryImagesTab");
+  const skillsTab = document.getElementById("librarySkillsTab");
   const note = document.getElementById("libraryNote");
   const filesPanel = document.getElementById("libraryFilesPanel");
   const imagesPanel = document.getElementById("libraryImagesPanel");
+  const skillsPanel = document.getElementById("librarySkillsPanel");
   const fileList = document.getElementById("libraryFileList");
   const imageList = document.getElementById("libraryImageList");
   const messageList = document.getElementById("messageList");
@@ -316,13 +318,17 @@
     closeButton.title = TEXT.close();
     filesTab.textContent = TEXT.files();
     imagesTab.textContent = TEXT.images();
+    if (skillsTab) skillsTab.textContent = window.__padiemLocale?.text?.("skill-library-tab") || TEXT.files();
+    if (activeTab === "skills") subtitle.textContent = window.__padiemLocale?.text?.("skill-library-help") || TEXT.subtitle();
     filesTab.setAttribute("aria-selected", activeTab === "files" ? "true" : "false");
     imagesTab.setAttribute("aria-selected", activeTab === "images" ? "true" : "false");
+    skillsTab?.setAttribute("aria-selected", activeTab === "skills" ? "true" : "false");
     filesPanel.hidden = activeTab !== "files";
     imagesPanel.hidden = activeTab !== "images";
+    if (skillsPanel) skillsPanel.hidden = activeTab !== "skills";
     if (activeTab === "files") {
       renderFiles();
-    } else {
+    } else if (activeTab === "images") {
       renderImages();
     }
   }
@@ -361,7 +367,8 @@
     shell.dataset.state = "library";
     syncVisibility();
     closeSidebar();
-    filesPanel.focus();
+    (activeTab === "skills" ? skillsPanel : filesPanel).focus();
+    if (activeTab === "skills") void window.PadiemAccountSkills?.openLibrary?.();
     // The fragment table belongs to app.js; this screen asks it to publish the
     // destination the state above just chose.
     window.PadiemChatRouting?.syncRouteHash?.();
@@ -542,13 +549,17 @@
     // Login as well as logout crosses here, so a new account can never inherit
     // the previous owner's rendered rows. invalidate() empties the rows before
     // the fresh owner-scoped request below.
-    if (changed) invalidate();
+    if (changed) {
+      invalidate();
+      window.PadiemAccountSkills?.reset?.();
+    }
     if (!signedIn && isOpen()) leaveLibrary();
     // The sidebar no longer lists recent project files, so a signed-in
     // projection must not spend a first-screen read on a page nobody opened.
     if (isOpen()) {
       render();
       if (changed && signedIn && activeTab === "files") loadFiles();
+      if (changed && signedIn && activeTab === "skills") void window.PadiemAccountSkills?.openLibrary?.();
     }
   }
 
@@ -569,10 +580,12 @@
     activeTab = next;
     render();
     if (next === "files") loadFiles();
+    if (next === "skills") void window.PadiemAccountSkills?.openLibrary?.();
   }
 
   filesTab.addEventListener("click", () => selectTab("files"));
   imagesTab.addEventListener("click", () => selectTab("images"));
+  skillsTab?.addEventListener("click", () => selectTab("skills"));
   navButton.addEventListener("click", openLibrary);
   // 11-03 audit: a shared #padiem-library link opens this screen. app.js owns
   // the fragment table and publishes the request; the entry and its open path
