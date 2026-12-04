@@ -1933,6 +1933,14 @@
    ]
   ],
   [
+   "/api/claw/memory/preferences",
+   [
+    "GET",
+    "HEAD",
+    "PATCH"
+   ]
+  ],
+  [
    "/api/claw/memory/{memory_id}",
    [
     "GET",

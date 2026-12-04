@@ -77,7 +77,7 @@
     if (!items.length || items[items.length - 1] !== article) return null;
     return stored;
   }
-  async function submitPrompt(text, selectedSkill) {
+  async function submitPrompt(text, selectedSkill, historyReference = null) {
     const prompt = text.trim();
     if (!prompt || deps.inFlight) return;
     if (!deps.requireSessionForModelUse()) return;
@@ -94,6 +94,9 @@
     if (selectedSkill) deps.conversationState.setSkill(selectedSkill);
     const attachmentSnapshot = deps.selectedAttachments;
     const contextSnapshot = { product, conversationId: deps.conversationState.getConversationId(product), project: deps.activeProject };
+    if (historyReference && /^chat_[0-9a-f]{32}$/.test(historyReference.id)) {
+      contextSnapshot.historyReference = { id: historyReference.id, title: String(historyReference.title || "") };
+    }
     // PADIEM Custom is text-only on both Chat and Claw. Refuse attachments
     // here, with the typed prompt preserved.
     const customSelected = Boolean(window.PadiemCustomSelection?.get?.());
@@ -114,6 +117,40 @@
     const success = await deps.requestAnswer(outbound, deps.conversationState.getSkill(), attachmentSnapshot, contextSnapshot, clawGeneralRequest);
     if (success && deps.selectedAttachments === attachmentSnapshot) deps.clearAttachment();
   }
+      // The selected source is consumed by this ONE explicit new submit.
+      // Ordinary future Chat/Claw turns have no history_reference selector.
+      function useHistorySummary(id, title) {
+        if (typeof id !== "string" || !/^chat_[0-9a-f]{32}$/.test(id)) return;
+        return submitPrompt(
+          document.documentElement.lang === "en"
+            ? "Summarize the selected previous conversation as a reference and use it to continue helping with that topic."
+            : "??? ?? ??? ???? ????, ? ??? ??? ?????.",
+          undefined, { id, title },
+        );
+      }
+      function renderHistorySummarySource(article, verified) {
+        if (!verified || !/^chat_[0-9a-f]{32}$/.test(verified.id)) return;
+        const host = article?.querySelector(".assistant-body");
+        if (!host || host.querySelector(".history-reference-used")) return;
+        const box = document.createElement("p");
+        box.className = "history-reference-used reference-note";
+        const label = document.createElement("span");
+        label.textContent = document.documentElement.lang === "en"
+          ? "Previous conversation summary (reference): "
+          : "?? ?? ??(??): ";
+        const link = document.createElement("a");
+        link.href = "./?conversation_id=" + encodeURIComponent(verified.id);
+        link.textContent = verified.title || (document.documentElement.lang === "en" ? "Open source conversation" : "?? ?? ??");
+        link.addEventListener("click", (event) => {
+          event.preventDefault();
+          void openSavedConversation(verified.id); // canonical server-scoped loader
+        });
+        box.append(label, link);
+        host.appendChild(box);
+      }
+      window.PadiemHistorySummary = Object.freeze({
+        use: useHistorySummary, render: renderHistorySummarySource,
+      });
       return { openSavedConversation, clawGeneralRequestActive, storedRegenerateRequest, submitPrompt };
     },
   };

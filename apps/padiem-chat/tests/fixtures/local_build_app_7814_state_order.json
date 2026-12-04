@@ -2245,6 +2245,14 @@
     ]
    ],
    [
+    "/api/claw/memory/preferences",
+    [
+     "GET",
+     "HEAD",
+     "PATCH"
+    ]
+   ],
+   [
     "/api/claw/memory/{memory_id}",
     [
      "GET",
@@ -4930,6 +4938,14 @@
    ],
    [
     "/api/claw/memory",
+    [
+     "GET",
+     "HEAD",
+     "PATCH"
+    ]
+   ],
+   [
+    "/api/claw/memory/preferences",
     [
      "GET",
      "HEAD",

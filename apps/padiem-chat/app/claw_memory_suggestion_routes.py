@@ -9,6 +9,10 @@ from __future__ import annotations
 from starlette.responses import JSONResponse
 
 from .approved_memory import MAX_APPROVED_MEMORIES
+
+# Keep the shipped threshold, but name it for the user-turn cadence rather
+# than coupling the policy name to the approved-memory list page size.
+MIN_USER_TURNS_FOR_SUGGESTION = 30  # tier-limit-keep: 3 existing suggestion cadence from #9435, not a new grade limit
 from .claw_memory_routes import (
     _NO_STORE_HEADERS, _read_json_body, _resolve_memory_workspace,
 )
@@ -38,7 +42,7 @@ async def _enabled(db, uid):
     return row["enabled"] is None or bool(row["enabled"])
 
 
-async def memory_suggestion_view(request, uid):
+async def memory_suggestion_view(request, uid, *, force_view=None):
     db = getattr(request.app.state, "account_data_db", None)
     if db is None or getattr(request.app.state, "history_store", None) is None:
         return _reply({"ok": False, "error": {"code": "suggestion_unavailable"}}, 503)
@@ -67,7 +71,7 @@ async def memory_suggestion_view(request, uid):
         enabled = await _enabled(db, uid)
         if enabled is None:
             return _reply({"ok": False, "error": {"code": "suggestion_unavailable"}}, 503)
-        if request.query_params.get("view") == "preferences":
+        if force_view == "preferences" or request.query_params.get("view") == "preferences":
             return _reply({"ok": True, "enabled": enabled})
         if request.query_params.get("view") != "suggestion" or not enabled:
             return _reply({"ok": True, "proposal": None})
@@ -85,9 +89,9 @@ async def memory_suggestion_view(request, uid):
             "WHERE c.id=? AND c.user_id=? AND c.product_scope=? "
             "AND c.deleted_at IS NULL AND m.role='user' "
             "ORDER BY m.sequence_number DESC LIMIT ?",
-            cid, uid, PRODUCT_SCOPE_CHAT, MAX_APPROVED_MEMORIES,
+            cid, uid, PRODUCT_SCOPE_CHAT, MIN_USER_TURNS_FOR_SUGGESTION,
         ).all())
-        if len(rows) < MAX_APPROVED_MEMORIES:
+        if len(rows) < MIN_USER_TURNS_FOR_SUGGESTION:
             return _reply({"ok": True, "proposal": None})
         proposal = candidate_from_owner_rows(rows)
         if proposal is None:
