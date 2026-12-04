@@ -184,6 +184,14 @@ class AccountSkillStore:
             "source_conversation_id", "source_run_id", "approved_at")},
             "enabled": bool(row["enabled"])} for row in page], next_cursor
 
+    async def set_enabled(self, uid, sid, enabled):
+        """Toggle advisory availability only; never change or execute the steps."""
+        result = await self._statement(
+            "UPDATE claw_account_skills SET enabled=?,updated_at=? "
+            "WHERE id=? AND user_id=?", int(enabled), _now_iso(), sid, uid,
+        ).run()
+        return _changed_rows(result) == 1
+
     async def delete(self, uid, sid):
         # Explicit child deletion is required even on hosts without FK enforcement.
         result = await self.db.batch([
