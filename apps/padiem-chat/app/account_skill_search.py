@@ -201,3 +201,34 @@ def with_skill_header(response, selected):
         response.headers["X-Padiem-Account-Skill-Ref"] = selected["id"]
         response.headers["X-Padiem-Account-Skill-Version"] = str(selected["version"])
     return response
+
+async def preflight_claw_reference(request, data, user_text):
+    """Keep skill intake outside the large protected Claw dispatcher."""
+    if "custom" in data:
+        return None, None
+    return await lookup_for_request(request, data, user_text)
+
+
+def combine_claw_skill_context(existing, selected):
+    """Preserve the established fixed-order server context composition."""
+    from .claw_general_context import _combine_system_context
+
+    return _combine_system_context(
+        existing, selected["context"] if selected is not None else None,
+    )
+
+
+async def maybe_chat_skill_context(request, raw, user_text, existing):
+    """Return the unchanged context unless an owner-bound reference exists."""
+    error, selected = await lookup_for_request(request, raw, user_text)
+    if selected is None:
+        return error, None, existing
+    context = (existing + "\n\n" if existing else "") + selected["context"]
+    return error, selected, context
+
+
+def finalize_skill_response(response, selected):
+    """Return only a successful response with the attested reference header."""
+    if response is None or response.status_code != 200:
+        return response
+    return with_skill_header(response, selected)
