@@ -36,6 +36,8 @@ on:
       - ".github/scripts/b62_binding_state_guard.py"
       - ".github/tests/test_b54_engine_served_version_guard.py"
       - ".github/tests/test_b54_engine_pre_deploy_anchor_gate.py"
+      - ".github/workflows/b54-engine-deploy-gate-completed-diagnostics.yml"
+      - ".github/scripts/b54_engine_gate_diagnostics.py"
       - ".github/tests/test_b54_engine_gate_diagnostics.py"
       - ".github/tests/test_cloudflare_served_version.py"
       - ".github/tests/test_cloudflare_mutation_evidence.py"
