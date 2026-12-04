@@ -52,6 +52,10 @@ html[data-theme="padiem-glass"][data-glass-mode="reading"] .assistant-meta {
   color: #46535f;
 }
 
+/* #7811 C3: this !important stays. padiem-rich.css repaints the same card on
+ * hover (.source-card:hover) with a background !important of its own; this
+ * selector is more specific, so the calm fill only wins that
+ * important-vs-important comparison while this declaration stays important. */
 html[data-theme="padiem-glass"][data-glass-mode="reading"] .source-card,
 html[data-theme="padiem-glass"][data-glass-mode="reading"] .rich-block,
 html[data-theme="padiem-glass"][data-glass-mode="reading"] .output-card,
@@ -87,6 +91,12 @@ html[data-theme="padiem-glass"][data-glass-mode="reading"] .reference-note {
   }
 }
 
+/* #7811 C3: both !importants here stay. shared-six-panel-frame.css owns the
+ * reading composition with a more specific normal transform on this same
+ * pseudo-element, so reduced motion keeps transform: none only while the
+ * declaration is important. transition: none stays important with it — the
+ * reduced-motion contract test pins both important forms, and the issue's
+ * !important classification keeps this pair as reduced-motion authority. */
 @media (prefers-reduced-motion: reduce) {
   html[data-theme="padiem-glass"][data-glass-mode="reading"] .main-panel::before {
     transform: none !important;
