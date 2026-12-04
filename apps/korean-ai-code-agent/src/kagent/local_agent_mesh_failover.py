@@ -698,20 +698,20 @@ class MeshFailoverSupervisor:
             com2_device_connected=com2_device_connected,
             heartbeat_age=age,
         )
+        if decision.events:
+            for event in decision.events:
+                self._emit(event, decision)
+            self._last_events = decision.events
         if self.route_delivery is not None:
-            # The decision has already been atomically persisted. Delivery is
-            # retried on each pass, not only on a changed route, so a failed
-            # forward-owner handoff is never silently treated as applied.
+            # Record the existing transition event first; failed delivery must
+            # not suppress its one-shot operator signal. Retry reconciliation
+            # on every pass, even when the requested route did not change.
             with open(self.state_path, "r", encoding="utf-8") as handle:
                 saved = json.load(handle)
             if (saved.get("epoch") != decision.epoch
                     or saved.get("route_target") != decision.route_target):
                 raise ContractError("route delivery decision changed")
             self.route_delivery(saved)
-        if decision.events:
-            for event in decision.events:
-                self._emit(event, decision)
-            self._last_events = decision.events
         return decision
 
     def _persist(
