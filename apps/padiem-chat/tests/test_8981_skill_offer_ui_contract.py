@@ -64,7 +64,7 @@ def test_no_persistent_skill_until_explicit_approve():
 def test_library_is_owner_scoped_and_deletion_uses_product_dialog():
     assert 'window.PadiemConfirmDialog.confirm' in SKILLS
     assert 'window.confirm(' not in SKILLS
-    assert re.search(r"(?<![.])\\bconfirm\\s*\\(", SKILLS) is None
+    assert re.search(r"(?<![.])\bconfirm\s*\(", SKILLS) is None
     assert 'api("/" + encodeURIComponent(row.skill_id), "DELETE")' in SKILLS
     assert 'api("/" + encodeURIComponent(row.skill_id))' in SKILLS
     assert 'currentOwner() !== ownerIdentity' in SKILLS
