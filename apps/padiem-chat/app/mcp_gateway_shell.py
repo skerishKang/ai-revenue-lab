@@ -162,7 +162,7 @@ PC_SHELL_READ_PROPERTIES = {
                "description": "출력 핸들의 시작 위치(바이트)입니다."},
     "length": {"type": "integer", "minimum": 1,
                "description": "읽을 바이트 수입니다. 응답이 나뉘면 next_offset부터 이어 읽습니다."},
-    "wait_seconds": {"type": "integer", "minimum": 0,
+    "wait_seconds": {"type": "integer", "minimum": 0,  # tier-limit-keep: 3 existing shell-read reply window
                      "maximum": int(PC_SHELL_READ_LONG_POLL_SECONDS),
                      "description": "일반 명령의 서버 보관 출력만 기다리는 초. 0은 즉시 조회입니다."},
     "device": dict(PC_SHELL_DEVICE_PROPERTY),
