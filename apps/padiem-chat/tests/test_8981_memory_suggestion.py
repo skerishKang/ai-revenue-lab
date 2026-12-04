@@ -178,3 +178,30 @@ def test_admin_sees_same_ux_cadence_without_member_grade_cap(world, monkeypatch)
     response = call(world, path="?view=suggestion&conversation_id=" + CONV)
     assert response.status_code == 200
     assert response.json()["proposal"]["note"] == "I prefer concise replies"
+
+
+def test_account_deletion_erases_suggestion_state_but_keeps_other_owner():
+    from _support.account_deletion import (
+        DELETER_EMAIL, build_app, call as delete_call, seed_db, token_for,
+    )
+
+    db, users = seed_db()
+    leaving, other = users["deleter"], users["other"]
+    for uid in (leaving, other):
+        assert db.conn.execute(
+            "SELECT count(*) FROM claw_memory_suggestion_state WHERE user_id=?",
+            (uid,),
+        ).fetchone()[0] == 1
+    app, settings = build_app(db)
+    result = delete_call(
+        app, settings, "POST", "/api/account/delete",
+        token=token_for(settings, leaving), body={"confirm": DELETER_EMAIL},
+    )
+    assert result.status_code == 200, result.text
+    assert db.conn.execute(
+        "SELECT count(*) FROM claw_memory_suggestion_state WHERE user_id=?", (leaving,),
+    ).fetchone()[0] == 0
+    assert db.conn.execute(
+        "SELECT count(*) FROM claw_memory_suggestion_state WHERE user_id=?", (other,),
+    ).fetchone()[0] == 1
+    db.conn.close()
