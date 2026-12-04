@@ -1993,10 +1993,10 @@ class OracleMeshExecutor:
             # started under it is a member of this dispatch's job. Ending the job by the
             # dispatch's own name is what reaches those, and it is the only step that
             # does - a user-mode stop never asked the executor for a tree end before.
-            # A dispatch from before this change has no job and this changes nothing.
             self._end_user_mode_job(dispatch, phase)
-            return OracleMeshExecutionOutcome(termination="cancelled", exit_code=None, body=b"",
-                                              helper_receipt=run.helper_receipt)
+            stopped = self._parse_user_helper_outcome(bytes(out))
+            return OracleMeshExecutionOutcome(termination="cancelled", exit_code=None,
+                body=stopped.body if stopped.termination == "cancelled" else b"", helper_receipt=run.helper_receipt)
         # #7182b: the wrapped client ends with cmdlet-only work, so PowerShell
         # records no $LASTEXITCODE and the sentinel prints an empty value
         # (``no_exit_code``). That is a completed answer, not a silent console:
