@@ -649,11 +649,6 @@ html[data-theme="padiem-glass"] body .app-shell[data-state="calendar"] .calendar
   background: #e3edf5;
   color: #315c7a;
 }
-.app-shell[data-state="calendar"] #calendarMonthTab { order: 1; }
-.app-shell[data-state="calendar"] #calendarWeekTab { order: 2; }
-.app-shell[data-state="calendar"] #calendarDayTab { order: 3; }
-.app-shell[data-state="calendar"] #calendarTodayTab { order: 4; }
-.app-shell[data-state="calendar"] #calendarUpcomingTab { order: 5; }
 @media (min-width: 1440px) {
  html[data-theme="padiem-glass"] body .app-shell[data-state="calendar"] .calendar-view {
    width: min(1200px, calc(100vw - var(--workspace-rail, 252px) - clamp(48px, 4vw, 72px) - clamp(360px, 32vw, 560px) - 48px));
