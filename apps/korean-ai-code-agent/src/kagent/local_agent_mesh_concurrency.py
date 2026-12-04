@@ -1,7 +1,9 @@
 """#7994 — feature-flagged concurrent execution for the Oracle mesh executor.
 
-The serial service loop is the default. ``ORACLE_MESH_CONCURRENCY`` (default 0)
-turns on N workers (default 16, ceiling 16). With the flag on:
+The serial service loop is the default. ``ORACLE_MESH_CONCURRENCY`` is the number of
+workers: unset, 0 or 1 keeps the serial loop (#9124: one worker is the serial loop
+itself), 2 or more runs that many workers (``on`` means 16, ceiling 16). With two
+or more:
 
 * each worker owns its own executor, and therefore its own ``urllib`` opener,
   pending result and background directory — nothing mutable is shared between
@@ -27,6 +29,11 @@ from typing import Any, Callable, Optional
 
 from .local_agent_gate_left import GateLeft
 from .local_agent_mesh_console_minute import reporting as console_minute_reporting
+from .local_agent_mesh_worker_state import (
+    prepare_worker_dir,
+    restore_held_result,
+    share_worker_state,
+)
 from .local_agent_oracle_mesh_executor import (
     IDLE_HEARTBEAT_SECONDS,
     IDLE_POLL_BASE_SECONDS,
@@ -41,6 +48,9 @@ CONCURRENCY_ENV = "ORACLE_MESH_CONCURRENCY"
 DEFAULT_MAX_WORKERS = 16
 #: A typo must not start hundreds of clients against one host.
 MAX_WORKERS_CEILING = 16
+#: Workers that take any job however long, whatever the pool size (#9124): two PCs'
+#: long commands never wait for each other; only the rest may be kept for short jobs.
+LONG_JOB_WORKERS_MIN = 2
 #: How often a claim waiting for its PC's turn asks whether its owner stopped it. This is how
 #: soon a stop is noticed, not how long a job may wait: nothing here gives up on a job by time,
 #: so a long command ahead is waited for and only the owner can take a job out of the line.
@@ -493,6 +503,15 @@ def _worker_kwargs(base: dict[str, Any], index: int) -> dict[str, Any]:
     return kwargs
 
 
+def short_only_seats(max_workers: int) -> int:
+    """Seats kept for short jobs: a quarter, at least one, after two take long jobs."""
+
+    if max_workers <= LONG_JOB_WORKERS_MIN:
+        return 0
+    reserved = max(1, max_workers // 4) if max_workers > 1 else 0
+    return min(reserved, max_workers - LONG_JOB_WORKERS_MIN)
+
+
 def run_concurrent(
     *,
     executor: Any,
@@ -519,15 +538,22 @@ def run_concurrent(
         from .local_agent_oracle_mesh_executor import make_oracle_mesh_executor
 
         def worker_factory(index):  # noqa: F811 - production default
-            built = make_oracle_mesh_executor(**_worker_kwargs(executor_kwargs, index))
+            kwargs = _worker_kwargs(executor_kwargs, index)
+            # #9124: the private folder exists before a held result needs it, and a
+            # result this worker executed before a restart is sent again.
+            prepare_worker_dir(kwargs.get("work_dir"))
+            built = make_oracle_mesh_executor(**kwargs)
+            restore_held_result(built)
             built.start_channel_watchdog()
             return built
 
     workers.extend(worker_factory(i) for i in range(1, max_workers))
-    reserved = max(1, max_workers // 4) if max_workers > 1 else 0
+    reserved = short_only_seats(max_workers)
     for index, worker in enumerate(workers):
         worker._short_only = index >= max_workers - reserved if reserved else False
         install_thread_hooks(worker)
+    # #9124: a PC's node lock, the running dispatches and the line counters are the process's.
+    share_worker_state(workers)
     threads = [
         threading.Thread(
             target=_worker_round, args=(worker, stop, idle, clock),
@@ -551,7 +577,8 @@ def run_service_loop(
     # Console exchanges are counted only while the service loop runs: one journal
     # line a minute, and no change to what either loop does.
     with console_minute_reporting():
-        if not enabled:
+        # #9124: one worker is the serial loop itself, the default every deployment runs.
+        if not enabled or max_workers <= 1:
             return _serial_round(executor, idle)
         return run_concurrent(
             executor=executor, executor_kwargs=executor_kwargs,
@@ -562,6 +589,7 @@ def run_service_loop(
 __all__ = [
     "CONCURRENCY_ENV",
     "DEFAULT_MAX_WORKERS",
+    "LONG_JOB_WORKERS_MIN",
     "MAX_WORKERS_CEILING",
     "concurrency_config",
     "install_thread_hooks",
@@ -571,5 +599,6 @@ __all__ = [
     "pc_gate",
     "run_concurrent",
     "run_service_loop",
+    "short_only_seats",
     "_worker_kwargs",
 ]
