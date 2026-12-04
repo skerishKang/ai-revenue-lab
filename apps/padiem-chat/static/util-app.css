@@ -31,6 +31,16 @@
   }
 }
 
+/* #9407 follow-up: under 1190px the quote actions need a 580px work card.
+   Let the decoration tuck behind the card up to 40% at this small viewport;
+   the 1190px+ panel and portrait geometry remain unchanged. */
+@media (min-width: 921px) and (max-width: 1189px) {
+  html[data-theme="padiem-glass"] body .app-shell[data-state="util"] #utilView.util-view {
+    min-width: min(580px,
+      calc(100vw - var(--workspace-rail, 252px) - var(--padiem-six-panel-left, 24px) - 24px));
+  }
+}
+
 .util-header[hidden],
 .util-view[data-util-screen="tool"] > .util-header {
   display: none;
