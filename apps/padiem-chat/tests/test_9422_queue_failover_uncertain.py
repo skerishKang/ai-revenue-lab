@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime, timezone
 import json
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -87,13 +88,14 @@ def test_invalid_stale_and_wrong_target_never_confirm_new_execution(tmp_path):
 
 
 def test_executor_never_runs_pre_epoch_pc_command(tmp_path):
-    _, env = state_file(tmp_path)
+    now = time.time()
+    _, env = state_file(tmp_path, switched=now - 2, stamp=now - 1)
     task = OracleMeshDispatch(
         dispatch_id="test", nonce="n", node_ref="node", file_path="path",
         command_id="cmd", run_id="run", kind="command",
         command_text="mutating command",
         created_at=datetime.fromtimestamp(
-            999, timezone.utc).isoformat(),
+            now - 20, timezone.utc).isoformat(),
     )
     seen = []
     executor = OracleMeshExecutor.__new__(OracleMeshExecutor)
@@ -102,12 +104,10 @@ def test_executor_never_runs_pre_epoch_pc_command(tmp_path):
     executor._with_line_observations = lambda result: result
     executor._trace_command = lambda *args: (
         (_ for _ in ()).throw(AssertionError("old job must not execute")))
-    with patch.dict("os.environ", env, clear=False), patch(
-        "kagent.local_agent_queue_failover.time.time", return_value=1002,
-    ):
+    with patch.dict("os.environ", env, clear=False):
         # Pass the controlled wall clock directly: this is the gate the
         # executor uses before it can contact a PC or start a lease.
-        assert is_prior_claim(task, env, clock=lambda: 1002)
+        assert is_prior_claim(task, env, clock=lambda: now)
         output = executor._run_claimed(task)
     assert output == {"ok": True}
     assert len(seen) == 1
@@ -120,7 +120,8 @@ def test_executor_never_runs_pre_epoch_pc_command(tmp_path):
 def test_owner_checked_chat_status_is_persistently_failed(tmp_path, monkeypatch):
     from app import mcp_gateway_shell as shell
 
-    _, env = state_file(tmp_path)
+    now = time.time()
+    _, env = state_file(tmp_path, switched=now - 2, stamp=now - 1)
     seen = []
 
     class Store:
@@ -135,12 +136,10 @@ def test_owner_checked_chat_status_is_persistently_failed(tmp_path, monkeypatch)
         app=SimpleNamespace(state=SimpleNamespace(history_store=Store())))
     private = {"run_id": "run", "kind": "command",
                "job_operation": {"op": "shell"}}
-    row = {**dispatch(), "dispatch_id": "job", "run_id": "run", "user_id": "u"}
+    row = {**dispatch(created=now - 20), "dispatch_id": "job", "run_id": "run", "user_id": "u"}
     monkeypatch.setattr(shell, "_authorize_job", AsyncMock(return_value=private))
     monkeypatch.setattr(shell, "_dispatch_row", AsyncMock(return_value=row))
-    with patch.dict("os.environ", env, clear=False), patch(
-        "app.pc_queue_failover_uncertain.time.time", return_value=1002,
-    ):
+    with patch.dict("os.environ", env, clear=False):
         result = asyncio.run(shell._job_snapshot(
             request,
             identity={"user_id": "u", "device_id": "dev", "token_id": "token"},
@@ -157,7 +156,8 @@ def test_owner_checked_chat_status_is_persistently_failed(tmp_path, monkeypatch)
 def test_failed_settlement_does_not_claim_durable_end(tmp_path, monkeypatch):
     from app import mcp_gateway_shell as shell
 
-    _, env = state_file(tmp_path)
+    now = time.time()
+    _, env = state_file(tmp_path, switched=now - 2, stamp=now - 1)
 
     class Store:
         async def fail_unconfirmed_pending_dispatch(self, *, dispatch_id):
@@ -166,7 +166,7 @@ def test_failed_settlement_does_not_claim_durable_end(tmp_path, monkeypatch):
     request = SimpleNamespace(
         app=SimpleNamespace(state=SimpleNamespace(history_store=Store())))
     private = {"run_id": "run", "kind": "read"}
-    row = {**dispatch(kind="read"), "run_id": "run", "user_id": "u"}
+    row = {**dispatch(created=now - 20, kind="read"), "run_id": "run", "user_id": "u"}
     monkeypatch.setattr(shell, "_authorize_job", AsyncMock(return_value=private))
     monkeypatch.setattr(shell, "_dispatch_row", AsyncMock(return_value=row))
     with patch.dict("os.environ", env, clear=False), patch(
