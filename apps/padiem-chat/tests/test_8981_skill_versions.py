@@ -215,3 +215,25 @@ def test_direct_user_correction_marks_only_the_real_account_run(world, monkeypat
         "WHERE user_id=? AND run_id=?", (OWNER, "run_" + "f" * 24),
     ).fetchone()
     assert row is not None and row[0] == 1
+
+
+def test_revision_draft_uses_current_version_cas_against_concurrent_edit(world):
+    first = approve(world, propose(world))
+    sid = first["skill_id"]
+    _usage(world, first, corrective=True)
+    revision_candidate = world.request("POST", "/proposals", {
+        "skill_id": sid, "run_id": RUN, "dispatch_ids": REFS,
+    }).json()["proposal"]
+    second = _approve_edited(
+        world, world.request("POST", "/proposals", {"skill_id": sid}).json()["proposal"],
+        name="Reviewed by another edit",
+    )
+    stale = world.request("POST", "/approve", {
+        "proposal_id": revision_candidate["proposal_id"],
+        "digest": revision_candidate["digest"], "approved": True,
+    })
+    assert stale.status_code == 409
+    assert world.request("GET", "/" + sid).json()["skill"] == second
+    assert [v["version"] for v in world.request(
+        "GET", "/" + sid + "?view=versions",
+    ).json()["versions"]] == [2, 1]
