@@ -92,6 +92,7 @@ assert.equal(calls.filter(x=>x.url.endsWith("/approve")).length,0);
 const actionRow = section.children.find(x=>x.className==="account-skill-actions");
 const editButton = actionRow.children.find(x=>x.tag==="button");
 await editButton.click();
+await new Promise(r=>setImmediate(r));
 assert.equal(calls.filter(x=>x.method==="POST").length,2);
 assert.deepEqual(calls.filter(x=>x.method==="POST")[1].body,{skill_id:sid});
 assert.equal(reviews.length,2);
