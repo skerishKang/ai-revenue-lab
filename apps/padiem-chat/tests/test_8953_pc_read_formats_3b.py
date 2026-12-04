@@ -360,7 +360,7 @@ def test_unpaired_pc_without_python_gets_explicit_extractor_error(tmp_path):
     row = run_pc(tmp_path, "example.docx", b"not-an-archive",
                  {"offset": 0, "length": 16}, extractor=False,
                  parser_ready=False, python_available=False)
-    assert row == {"ok": False, "error": "extractor_unavailable"}
+    assert row == {"ok": False, "error": "legacy_python_missing"}
 
 
 @pytest.mark.skipif(not POWERSHELL, reason="Windows PowerShell required")

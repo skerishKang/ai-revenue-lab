@@ -1,7 +1,9 @@
 """Recover a completed PC range read using its original trusted selectors."""
 import json
 
-from padiem_ai_core.pc_chunk_result import pc_chunk_projection, valid_chunk_selectors
+from padiem_ai_core.pc_chunk_result import (
+    pc_chunk_projection, pc_document_read_error_answer, valid_chunk_selectors,
+)
 from padiem_ai_core.tool_runtime import ToolHandlerError
 from .member_grade_access import verified_pc_tool_limits
 
@@ -39,7 +41,8 @@ async def read_chunk_job_result(request, *, identity, private, dispatch, run):
     try:
         result = pc_chunk_projection(body, **selectors, limits=limits)
     except ToolHandlerError as exc:
-        return {**unavailable, "code": exc.code}
+        answer = pc_document_read_error_answer(exc.code) or unavailable["answer"]
+        return {**unavailable, "code": exc.code, "answer": answer}
     counts = {}
     if result.get("unit") == "bytes":
         # The caller's counts are the range's own, not the empty-read defaults of the job answer.
