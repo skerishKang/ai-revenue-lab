@@ -724,9 +724,10 @@ class MeshFailoverSupervisor:
     ) -> None:
         # The supervisor writes `ts` every tick. Record a SEPARATE instant
         # only when the epoch changes; otherwise older jobs could look new.
+        stamp = self.now()
         previous = read_heartbeat(self.state_path)
         if previous and previous.get("epoch") != decision.epoch:
-            epoch_changed_at = self.now()
+            epoch_changed_at = stamp
         else:
             old = previous.get("epoch_changed_at")
             epoch_changed_at = old if type(old) in (float, int) else None
@@ -752,7 +753,7 @@ class MeshFailoverSupervisor:
             # streaks are part of the persisted decision.
             "fault_streak": self.controller.fault_streak,
             "restore_streak": self.controller.restore_streak,
-            "ts": self.now(),
+            "ts": stamp,
         }
         route = None
         if self.routes:
