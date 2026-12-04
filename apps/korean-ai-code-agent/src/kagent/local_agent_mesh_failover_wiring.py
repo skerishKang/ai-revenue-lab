@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import threading
 import time
 from typing import Any, Callable, Mapping
 
@@ -51,6 +52,10 @@ def configured_claim_gate(
 
     target_gate = decision_file_claim_gate(state_path, target)
     latest_epoch = 0
+    # #9124: every worker of the pool asks this one gate. Comparing with the latest
+    # epoch and raising it is one step, so two workers that read the file at nearly
+    # the same time can never lower it again.
+    epoch_guard = threading.Lock()
 
     def gate() -> bool:
         nonlocal latest_epoch
@@ -64,9 +69,12 @@ def configured_claim_gate(
         if not isinstance(state, dict) or state.get("schema") != DECISION_SCHEMA:
             return False
         epoch = state.get("epoch")
-        if type(epoch) is not int or epoch <= 0 or epoch < latest_epoch:
+        if type(epoch) is not int or epoch <= 0:
             return False
-        latest_epoch = epoch
+        with epoch_guard:
+            if epoch < latest_epoch:
+                return False
+            latest_epoch = epoch
         if ordered_delivery:
             if type(state.get("handoff_verified_epoch")) is not int:
                 return False
