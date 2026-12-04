@@ -1647,7 +1647,7 @@ async def _execute_chat_pc_files_lane(
         )
 
         if await dispatched_or_uncertain(store, user_id=uid, run_id=lane_run_id):
-            note_result_still_pending()
+            note_result_still_pending(lane_run_id)
             return PC_RESULT_WAITING_TEXT, staged_conversation_id
         # No dispatch exists in either owner-scoped queue lookup. This is a
         # no-dispatch window expiry, not a helper/PC execution error.

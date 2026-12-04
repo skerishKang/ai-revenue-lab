@@ -140,6 +140,7 @@ async def test_a_real_dispatch_stays_pending_and_late_verified_output_completes(
     assert result == (window.PC_RESULT_WAITING_TEXT, "chat_conv")
     assert window.last_wait_reason() == window.PC_DISPATCH_NO_RESULT_CODE
     assert window.result_still_pending() is True
+    assert window.pending_run_id().startswith("chat_pcq_")
     assert store.status == "pending" and store.summary is None
     assert store.records == []  # No poisoning terminal notice/summary.
     # The same owner-scoped result leg may arrive after the Chat response.

@@ -32,7 +32,7 @@ PC_RESULT_WAITING_TEXT = (
     "?? PC ??? ???? ????. ?? ???? ??? ?? ??? ? ????."
 )
 _RESULT_STILL_PENDING = contextvars.ContextVar(
-    "pc_result_still_pending_after_chat_window", default=False,
+    "pc_result_still_pending_after_chat_window", default=None,
 )
 _PC_DISPATCH_WAIT_CODES = frozenset({
     PC_DISPATCH_WAIT_NONE,
@@ -49,19 +49,26 @@ def reset_wait_reason() -> None:
     """Clear the reason so a reused context cannot inherit the previous turn."""
 
     _WAIT_REASON.set(PC_DISPATCH_WAIT_NONE)
-    _RESULT_STILL_PENDING.set(False)
+    _RESULT_STILL_PENDING.set(None)
 
 
-def note_result_still_pending() -> None:
-    """Mark only a verified dispatch surviving the Chat response window."""
+def note_result_still_pending(run_id: str) -> None:
+    """Carry the original run identity needed by browser result recovery."""
 
-    _RESULT_STILL_PENDING.set(True)
+    _RESULT_STILL_PENDING.set(run_id)
+
+
+def pending_run_id() -> str | None:
+    """The run admitted by the owner-scoped PC lane, never a client guess."""
+
+    value = _RESULT_STILL_PENDING.get()
+    return value if isinstance(value, str) and value else None
 
 
 def result_still_pending() -> bool:
-    """Presentation flag for a late PC result, not a new execution deadline."""
+    """Presentation flag for late work, without adding a wait deadline."""
 
-    return _RESULT_STILL_PENDING.get()
+    return pending_run_id() is not None
 
 
 async def dispatched_or_uncertain(store: object, *, user_id: str, run_id: str) -> bool:
@@ -139,6 +146,7 @@ __all__ = [
     "PC_RESULT_WAITING_TEXT",
     "dispatched_or_uncertain",
     "note_result_still_pending",
+    "pending_run_id",
     "result_still_pending",
     "await_pc_dispatch",
     "last_wait_reason",
