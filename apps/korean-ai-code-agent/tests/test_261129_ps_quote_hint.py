@@ -1,4 +1,4 @@
-"""PowerShell quoting advice requires a real parser error."""
+"""PowerShell 5.1 quoting advice covers native argument splitting."""
 from __future__ import annotations
 
 from kagent.local_agent_oracle_mesh_executor import OracleMeshExecutionOutcome, _ps_quote_hint
@@ -11,15 +11,10 @@ def _outcome(code: int, body: bytes = b"accepts 1 arg(s), received 3") -> Oracle
 
 
 def test_a_failing_escaped_command_gets_the_correct_spelling():
-    hint = _ps_quote_hint(QUOTED, _outcome(1, b"ParserError: missing terminator"))
+    hint = _ps_quote_hint(QUOTED, _outcome(1))
     assert "[힌트]".encode("utf-8") in hint.body
     assert "작은따옴표".encode("utf-8") in hint.body
-    assert hint.body.startswith(b"ParserError: missing terminator")
-
-
-def test_native_argument_error_is_untouched():
-    outcome = _outcome(1)
-    assert _ps_quote_hint(QUOTED, outcome) is outcome
+    assert hint.body.startswith(b"accepts 1 arg")
 
 
 def test_a_successful_command_is_untouched():
@@ -28,7 +23,7 @@ def test_a_successful_command_is_untouched():
 
 
 def test_a_command_without_the_bash_escape_is_untouched():
-    outcome = _outcome(1, b"ParserError: missing terminator")
+    outcome = _outcome(1)
     assert _ps_quote_hint('Write-Output "abc""def"', outcome) is outcome
 
 

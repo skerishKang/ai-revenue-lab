@@ -1,4 +1,4 @@
-"""The server preserves refusal details and explains only real parse failures."""
+"""Preserve refusal details and apply quoting advice to actual PowerShell commands."""
 import base64
 import json
 from types import SimpleNamespace
@@ -42,8 +42,10 @@ def test_explicit_detail_wins():
     b"The string is missing the terminator: \"",
     "문자열에 ' 종결자가 없습니다.".encode(),
     b"Missing terminator",
+    b"accepts 1 arg(s), received 3",
+    b"CommandNotFoundException",
 ])
-def test_real_parser_error_gets_hint(output):
+def test_escaped_powershell_failure_gets_hint(output):
     outcome = OracleMeshExecutionOutcome(termination="exited", exit_code=1, body=output)
     result = _ps_quote_hint(QUOTED, outcome)
     assert result.body.startswith(output)
@@ -52,11 +54,10 @@ def test_real_parser_error_gets_hint(output):
 
 
 @pytest.mark.parametrize("output", [
-    b"CommandNotFoundException",
-    b"accepts 1 arg(s), received 3",
     b'{"ok":false,"error_code":"user_helper_refused","detail":"ParserError"}',
+    b'{"ok":false,"error_code":"user_helper_refused","detail":"the executable is not on this PC"}',
 ])
-def test_other_failures_get_no_hint(output):
+def test_refusal_json_gets_no_hint(output):
     outcome = OracleMeshExecutionOutcome(termination="exited", exit_code=1, body=output)
     assert _ps_quote_hint(QUOTED, outcome) is outcome
 
@@ -85,9 +86,17 @@ def test_no_cwd_advice_without_cwd(monkeypatch):
     assert json.loads(result.body)["detail"] == "the executable is not on this PC"
 
 
-def test_json_escaping_is_not_a_user_backslash_quote(monkeypatch):
-    result = execute(monkeypatch, 'Write-Output "a"', frame(b"ParserError", status="ok"))
-    assert result.body == b"ParserError"
+@pytest.mark.parametrize("output", [b"ParserError", b"CommandNotFoundException", b"accepts 1 arg(s), received 3"])
+def test_json_escaping_is_not_a_user_backslash_quote(monkeypatch, output):
+    result = execute(monkeypatch, 'Write-Output "a"', frame(output, status="ok"))
+    assert result.body == output
+
+
+def test_native_argument_error_in_actual_powershell_command_gets_hint(monkeypatch):
+    output = b"accepts 1 arg(s), received 3"
+    result = execute(monkeypatch, QUOTED, frame(output, status="ok"))
+    assert result.body.startswith(output)
+    assert HINT in result.body
 
 
 def test_non_powershell_failure_has_no_hint(monkeypatch):

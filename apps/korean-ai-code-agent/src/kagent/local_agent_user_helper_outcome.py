@@ -65,15 +65,8 @@ def parse_user_helper_outcome(raw: bytes, *, cwd: str | None = None) -> OracleMe
         body=_json.dumps({"ok": False, "error_code": err, "detail": detail}, ensure_ascii=True).encode("utf-8"))
 
 
-_PS_PARSE_ERROR = re.compile(
-    r"\bParserError\b|\bTerminatorExpectedAtEndOfString\b|missing (?:the )?terminator"
-    r"|문자열에[^\r\n]*종결자가 없습니다",
-    re.IGNORECASE,
-)
-
-
 def _ps_quote_hint(command: Any, outcome: "OracleMeshExecutionOutcome") -> "OracleMeshExecutionOutcome":
-    """Explain a backslash-quote only when PowerShell reports a parse failure."""
+    """Explain backslash-quote failures, including native argument splitting in PS 5.1."""
     if not isinstance(command, str) or '\\"' not in command:
         return outcome
     if getattr(outcome, "termination", None) != "exited":
@@ -83,8 +76,6 @@ def _ps_quote_hint(command: Any, outcome: "OracleMeshExecutionOutcome") -> "Orac
         return outcome
     body = getattr(outcome, "body", b"") or b""
     text = body.decode("utf-8", errors="replace")
-    if not _PS_PARSE_ERROR.search(text):
-        return outcome
     # A refused helper frame is not PowerShell output. Keep its JSON intact
     # even when the refusal message happens to mention a parser error.
     if text.lstrip().startswith("{"):
