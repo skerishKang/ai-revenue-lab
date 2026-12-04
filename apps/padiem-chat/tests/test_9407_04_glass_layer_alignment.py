@@ -2,7 +2,7 @@
 from __future__ import annotations
 import json
 import pytest
-from test_9026_calendar_visual_browser import AUTH, calendar_browser, calendar_site
+from _support.glass_browser_9407 import AUTH, calendar_browser, calendar_site
 
 def _art_metrics(page):
     return page.evaluate("""() => {
