@@ -1,30 +1,51 @@
 """#9407-8: readable connection-state headlines for the Claw cards."""
-from pathlib import Path
-import re
+from __future__ import annotations
 
-STATIC = Path(__file__).resolve().parents[1] / "static"
-CSS = (STATIC / "claw-focus-layout.css").read_text(encoding="utf-8")
-HTML = (STATIC / "index.html").read_text(encoding="utf-8")
-SELECTOR = (
-    '.app-shell[data-state="claw"] .claw-workspace[data-view="general"] '
-    '~ .conversation .claw-home-card > .claw-card-status'
-)
+import json
 
+import pytest
 
-def test_claw_connection_headline_has_at_least_twelve_px():
-    match = re.search(re.escape(SELECTOR) + r"\s*\{([^{}]+)\}", CSS)
-    assert match is not None
-    declarations = dict(re.findall(r"([\w-]+)\s*:\s*([^;]+);", match.group(1)))
-    assert float(declarations["font-size"].removesuffix("px")) >= 12
-    assert float(declarations["max-width"].removesuffix("px")) >= 100
-    assert float(declarations["line-height"]) >= 1.3
-    assert declarations["position"].strip() == "absolute"
-    assert declarations["text-align"].strip() == "right"
-    assert "!important" not in match.group(1)
+from _support.glass_browser_9407 import AUTH, calendar_browser, calendar_site
+
+IDS = ("clawPcCardStatus", "clawDriveCardStatus", "clawGithubCardStatus")
 
 
-def test_connection_status_headlines_keep_real_state_and_accessible_controls():
-    for key in ("clawPcCardStatus", "clawDriveCardStatus", "clawGithubCardStatus"):
-        assert HTML.count(f'id="{key}"') == 1
-    assert "claw-connection-toggle" in HTML
-    assert "claw-connection-label" in CSS
+@pytest.mark.parametrize("width", (1440, 1920))
+def test_claw_connection_headline_is_readable_and_keeps_real_state_and_controls(
+        calendar_browser, calendar_site, width):
+    page = calendar_browser.new_page(viewport={"width": width, "height": 900})
+    page.route("**/api/auth/status", lambda route: route.fulfill(
+        status=200, content_type="application/json", body=json.dumps(AUTH)))
+    try:
+        page.goto(calendar_site + "?theme=padiem-glass", wait_until="domcontentloaded")
+        page.wait_for_selector("#clawNavButton", state="attached", timeout=15000)
+        page.evaluate("document.getElementById('clawNavButton').click()")
+        for identifier in IDS:
+            page.locator("#" + identifier).wait_for(state="visible", timeout=15000)
+        facts = page.evaluate("""(ids) => ({
+          counts: Object.fromEntries(ids.map(id => [id, document.querySelectorAll('#' + id).length])),
+          toggles: document.querySelectorAll('.claw-connection-toggle').length,
+          labels: document.querySelectorAll('.claw-connection-label').length,
+          headlines: ids.map(id => {
+            const node = document.getElementById(id);
+            const style = getComputedStyle(node);
+            const box = node.getBoundingClientRect();
+            return {id, text: node.textContent.trim(), fontSize: parseFloat(style.fontSize),
+                    lineHeight: parseFloat(style.lineHeight), maxWidth: parseFloat(style.maxWidth),
+                    position: style.position, textAlign: style.textAlign,
+                    width: box.width, height: box.height};
+          }),
+        })""", list(IDS))
+        # The three headlines stay single, real-state elements next to their controls.
+        assert facts["counts"] == {identifier: 1 for identifier in IDS}, facts
+        assert facts["toggles"] >= 3 and facts["labels"] >= 3, facts
+        for headline in facts["headlines"]:
+            assert headline["text"], headline
+            assert headline["fontSize"] >= 12, headline
+            assert headline["lineHeight"] >= headline["fontSize"] * 1.3 - 0.01, headline
+            assert headline["maxWidth"] >= 100, headline
+            assert headline["position"] == "absolute", headline
+            assert headline["textAlign"] == "right", headline
+            assert headline["width"] > 0 and headline["height"] > 0, headline
+    finally:
+        page.close()
