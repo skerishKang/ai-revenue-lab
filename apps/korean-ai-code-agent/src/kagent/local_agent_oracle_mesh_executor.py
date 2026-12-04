@@ -2461,7 +2461,8 @@ class OracleMeshExecutor(PendingPersistenceMixin):
         # An old queue claim must NEVER be executed after the standby epoch
         # takes ownership. Submit an explicit unconfirmed outcome instead.
         from .local_agent_queue_failover import is_prior_claim, outcome_text
-        if ((self._claim_gate is not None and not self._claim_gate())
+        claim_gate = getattr(self, "_claim_gate", None)
+        if ((claim_gate is not None and not claim_gate())
                 or is_prior_claim(dispatch)):
             return self._with_line_observations(self.submit(
                 dispatch, OracleMeshExecutionOutcome(
