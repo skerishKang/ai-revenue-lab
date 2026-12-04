@@ -230,8 +230,12 @@ def test_a_running_helper_job_shows_its_output_before_it_ends(real_lane, case):
     _, _, state = _ps(_wrap(detached.detached_status_script(job)))
     assert state.startswith(b"PADIEM_DETACHED:running"), state
     # pc_shell_read's page script answers from it, and the reply file has nothing yet.
+    # The spool is append-only, so the page must match the spool as it is now. `mid` is only the first
+    # non-empty snapshot, whose length depends on timing; it has to be a prefix of the spool, not the page.
     part, committed = _page(job, 0)
-    assert part and committed >= len(part) and mid.startswith(part)
+    now = spool.read_bytes()
+    assert part and committed >= len(part) and committed <= len(now)
+    assert now.startswith(part) and now.startswith(mid)
     assert (folder / "partial.bin").stat().st_size == 0
 
     # When the job has ended the finished output is the same bytes.

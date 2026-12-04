@@ -21,6 +21,14 @@ from typing import Any, Callable
 from .local_agent_search_silent_cap import recursive_search_silent_cap
 
 
+def _port_names_parameter(port: Any, name: str) -> bool:
+    """True only when ``port.run_command`` names this parameter itself (a ``**kwargs`` double does not count)."""
+    try:
+        return name in inspect.signature(port.run_command).parameters
+    except (TypeError, ValueError):
+        return False
+
+
 def _port_accepts_silent_cap(port: Any) -> bool:
     """True when ``port.run_command`` accepts ``silent_cap_seconds`` (#8048).
 
@@ -266,6 +274,8 @@ def command_run_kwargs(
     cap = recursive_search_silent_cap(getattr(dispatch, "command_text", None))
     if cap is not None and _port_accepts_silent_cap(executor._command_port):
         kwargs["silent_cap_seconds"] = cap
+    if _port_names_parameter(executor._command_port, "stage_oversize"):
+        kwargs["stage_oversize"] = True   # #9395: a command over the 131,072-byte argument goes in pieces
     return kwargs
 
 
