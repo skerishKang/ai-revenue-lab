@@ -666,8 +666,8 @@ class LiveTailFlush:
 #: once a minimum window is captured, with a hard maximum that bounds payload.
 GROQ_MIN_CHUNK_MS = 4_000
 GROQ_SILENCE_CUT_MS = 700
-#: tier-limit-keep: 3 폴백 한 요청의 크기·지연 경계(분할 동작)
-GROQ_MAX_CHUNK_MS = 20_000
+#: tier-limit-keep: 3 Groq Whisper optimized 30-second chunk boundary
+GROQ_MAX_CHUNK_MS = 30_000
 
 
 def should_cut_groq_chunk(elapsed_ms: int, silence_ms: int) -> bool:
@@ -734,12 +734,17 @@ GROQ_STT_ENDPOINT = "https://api.groq.com/openai/v1/audio/transcriptions"
 GROQ_STT_MODELS: tuple[str, ...] = ("whisper-large-v3-turbo", "whisper-large-v3")
 GROQ_STT_ALLOWED_HOST = "api.groq.com"
 
-#: Decoded-audio ceiling, matching Global Classroom's 3 MiB guard.
-#: tier-limit-keep: 4 디코딩 오디오 메모리
-MAX_AUDIO_BYTES = 3 * 1024 * 1024
-#: Base64 inflates by ~4/3, so the JSON envelope gets a little headroom.
-#: tier-limit-keep: 4 base64 봉투 메모리
-MAX_REQUEST_BYTES = 5 * 1024 * 1024
+#: Groq Speech to Text (checked 2026-12-05) limits the direct file
+#: attachment to 25 MB in Free and Developer. Developer 100 MB needs URL.
+#: tier-limit-keep: 3 official Groq 25 MB decimal direct attachment maximum
+MAX_AUDIO_BYTES = 25_000_000
+#: JSON/base64 ingress is not the provider multipart file size. A bounded
+#: 64-KiB metadata allowance permits a complete 25 MB audio recording.
+#: tier-limit-keep: 4 JSON metadata memory allowance
+GROQ_JSON_ENVELOPE_BYTES = 65_536
+#: Base64 has four output bytes per rounded-up three input bytes.
+#: tier-limit-keep: 4 bounded JSON/base64 ingress for official audio maximum
+MAX_REQUEST_BYTES = 4 * ((MAX_AUDIO_BYTES + 2) // 3) + GROQ_JSON_ENVELOPE_BYTES
 
 #: Upstream budget in milliseconds. A stalled provider must not pin a Worker
 #: request forever, and a browser must not wait on a socket that never answers.

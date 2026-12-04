@@ -21,8 +21,8 @@ def _data_url(mime: str, payload: bytes) -> str:
     return f"data:{mime};base64," + base64.b64encode(payload).decode("ascii")
 
 
-def test_audio_ceiling_matches_global_classroom():
-    assert c.MAX_AUDIO_BYTES == 3 * 1024 * 1024
+def test_audio_ceiling_matches_groq_direct_attachment_limit():
+    assert c.MAX_AUDIO_BYTES == 25_000_000
 
 
 def test_parse_audio_data_url_decodes_and_maps_extension():

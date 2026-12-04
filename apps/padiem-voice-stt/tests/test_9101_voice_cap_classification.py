@@ -23,7 +23,8 @@ WORKER = APP_ROOT / "worker.py"
 
 #: (file, constant) -> the classification number that must be recorded.
 KEPT = {
-    (CONTRACT, "MAX_AUDIO_BYTES"): "4",
+    (CONTRACT, "MAX_AUDIO_BYTES"): "3",
+    (CONTRACT, "GROQ_JSON_ENVELOPE_BYTES"): "4",
     (CONTRACT, "MAX_REQUEST_BYTES"): "4",
     (CONTRACT, "GROQ_REQUEST_TIMEOUT_MS"): "4",
     (CONTRACT, "LIVE_TOKEN_REQUEST_TIMEOUT_MS"): "4",
@@ -54,9 +55,10 @@ def test_each_bound_records_its_classification_and_reason():
         assert _classification(path, name) == expected, f"{path.name}:{name}"
 
 
-def test_member_values_are_unchanged():
-    assert c.MAX_AUDIO_BYTES == 3 * 1024 * 1024
-    assert c.MAX_REQUEST_BYTES == 5 * 1024 * 1024
+def test_provider_and_physical_limits_match_official_upload_cap():
+    assert c.MAX_AUDIO_BYTES == 25_000_000
+    assert c.GROQ_JSON_ENVELOPE_BYTES == 65_536
+    assert c.MAX_REQUEST_BYTES == 4 * ((25_000_000 + 2) // 3) + 65_536
     assert c.GROQ_REQUEST_TIMEOUT_MS == 25_000
     assert c.LIVE_TOKEN_REQUEST_TIMEOUT_MS == 8_000
     assert c.MAX_UPSTREAM_RESPONSE_BYTES == 256 * 1024
@@ -65,10 +67,10 @@ def test_member_values_are_unchanged():
 
 def test_the_fallback_chunk_boundary_is_unchanged():
     assert (c.GROQ_MIN_CHUNK_MS, c.GROQ_SILENCE_CUT_MS, c.GROQ_MAX_CHUNK_MS) == (
-        4_000, 700, 20_000,
+        4_000, 700, 30_000,
     )
-    assert c.should_cut_groq_chunk(19_999, 0) is False
-    assert c.should_cut_groq_chunk(20_000, 0) is True
+    assert c.should_cut_groq_chunk(29_999, 0) is False
+    assert c.should_cut_groq_chunk(30_000, 0) is True
     assert c.should_cut_groq_chunk(4_000, 699) is False
     assert c.should_cut_groq_chunk(4_000, 700) is True
 

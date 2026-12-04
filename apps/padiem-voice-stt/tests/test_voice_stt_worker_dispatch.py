@@ -346,7 +346,7 @@ async def test_negative_or_malformed_content_length_is_rejected(runtime, declare
 
 
 # ---------------------------------------------------------------------------
-# The real 5 MiB request boundary (not a 4 KiB stand-in)
+# The real JSON/base64 boundary (25 MB decoded audio plus metadata)
 # ---------------------------------------------------------------------------
 
 
@@ -362,7 +362,7 @@ async def test_body_of_exactly_max_request_bytes_passes_the_size_guard(runtime):
     env = fw.enabled_env()
     budget = fw.FetchBudget()
     exact = _transcribe_body_of_exact_size(c.MAX_REQUEST_BYTES)
-    assert len(exact) == c.MAX_REQUEST_BYTES == 5 * 1024 * 1024
+    assert len(exact) == c.MAX_REQUEST_BYTES == 4 * ((25_000_000 + 2) // 3) + 65_536
     request = fw.FakeRequest("POST", "https://voice.internal/internal/v1/voice/transcribe", {"content-type": "application/json"}, exact)
     request.body = fw._Stream(exact, chunk=len(exact))  # one undivided chunk
     body = await _run_paid(runtime, env, budget, request, TRANSCRIBE_ROUTE)
@@ -370,6 +370,30 @@ async def test_body_of_exactly_max_request_bytes_passes_the_size_guard(runtime):
     assert body == {"ok": False, "error": {"code": "audio_too_large"}}
     assert budget.calls == []
     assert env.PADIEM_GROQ_API_KEY.reads == 0
+
+
+async def test_groq_audio_exact_25mb_and_plus_one_boundary(runtime):
+    """A full legal multipart attachment reaches the provider; +1 is rejected."""
+    env = fw.enabled_env()
+    budget = fw.FetchBudget()
+    budget.response = fw.FakeUpstream(200, {"text": "test"})
+    legal_audio = b"x" * c.MAX_AUDIO_BYTES
+    success = await _run_paid(
+        runtime, env, budget, _transcribe_request(audio=legal_audio), TRANSCRIBE_ROUTE
+    )
+    assert success["ok"] is True and success["text"] == "test"
+    assert len(budget.calls) == 1
+    assert len(budget.calls[0]["body"]) > c.MAX_AUDIO_BYTES
+
+    refused_env = fw.enabled_env()
+    refused_budget = fw.FetchBudget()
+    refused = await _run_paid(
+        runtime, refused_env, refused_budget,
+        _transcribe_request(audio=legal_audio + b"x"), TRANSCRIBE_ROUTE,
+    )
+    assert refused == {"ok": False, "error": {"code": "audio_too_large"}}
+    assert refused_budget.calls == []
+    assert refused_env.PADIEM_GROQ_API_KEY.reads == 0
 
 
 async def test_body_one_byte_over_max_request_bytes_is_rejected(runtime):
