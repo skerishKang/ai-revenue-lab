@@ -4,6 +4,8 @@
   window.PadiemLocaleGroups = window.PadiemLocaleGroups || {};
   window.PadiemLocaleGroups["accountSkills"] = {
     ko: {
+      "skill-default-name": "완료한 PC 작업",
+      "skill-default-when": "비슷한 작업을 다시 할 때 참고하세요.",
       "skill-offer-title": "이 방법을 저장할까요?",
       "skill-offer-note": "완료한 작업의 기록을 확인했습니다. 직접 내용을 보고 저장할 수 있어요.",
       "skill-offer-review": "내용 보기",
@@ -41,6 +43,8 @@
       "skill-library-cancel": "취소"
     },
     en: {
+      "skill-default-name": "Completed PC work",
+      "skill-default-when": "Use this as a reference for a similar task.",
       "skill-offer-title": "Save this method?",
       "skill-offer-note": "We checked the completed work record. Review it before saving.",
       "skill-offer-review": "Review",
