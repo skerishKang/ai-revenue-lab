@@ -304,7 +304,25 @@
           libraryMessage("skill-library-delete-error");
         }
       }, "account-skill-library-action");
-      actions.append(detailBtn, deleteBtn);
+      const enabled = row.enabled !== false;
+      const toggleBtn = button(enabled ? "skill-library-disable" : "skill-library-enable", false, async () => {
+        if (!libraryVisible() || currentOwner() !== ownerIdentity) return;
+        toggleBtn.disabled = true;
+        try {
+          const response = await api("/" + encodeURIComponent(row.skill_id), "PATCH", {
+            enabled: !enabled,
+          });
+          if (!response.skill || currentOwner() !== ownerIdentity || !libraryVisible()) return;
+          row.enabled = response.skill.enabled === true;
+          drawLibrary();
+          libraryMessage(row.enabled ? "skill-library-enabled" : "skill-library-disabled");
+        } catch (_) {
+          libraryMessage("skill-library-error");
+        } finally {
+          toggleBtn.disabled = false;
+        }
+      }, "account-skill-library-action");
+      actions.append(detailBtn, toggleBtn, deleteBtn);
       card.append(actions, detailHost);
       list.appendChild(card);
     });

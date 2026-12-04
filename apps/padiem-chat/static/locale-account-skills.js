@@ -40,7 +40,20 @@
       "skill-library-deleted": "스킬을 지웠습니다.",
       "skill-library-delete-error": "스킬을 지우지 못했습니다.",
       "skill-library-version": "현재 판 {version}",
-      "skill-library-cancel": "취소"
+      "skill-library-cancel": "취소",
+      "skill-auto-title": "스킬 자동 참고",
+      "skill-auto-local-setting": "이 계정에 저장됩니다. 끄면 스킬을 자동으로 참고하거나 고르라고 묻지 않아요.",
+      "skill-auto-unavailable": "스킬 설정을 확인하지 못했습니다. 설정을 다시 열어 주세요.",
+      "skill-reference-choose-title": "이 스킬을 참고할까요?",
+      "skill-reference-choose-note": "이 요청과 맞는 방법이 여럿 있어요. 필요한 것을 고르거나 참고하지 않을 수 있습니다.",
+      "skill-reference-choose": "이 스킬 참고",
+      "skill-reference-no": "이번에는 참고 안 함",
+      "skill-reference-used": "참고한 스킬: {name}",
+      "skill-reference-exclude": "이번 요청에서 빼기",
+      "skill-library-disable": "사용 중지",
+      "skill-library-enable": "다시 사용",
+      "skill-library-disabled": "이 스킬을 자동 참고에서 뺐습니다.",
+      "skill-library-enabled": "이 스킬을 다시 참고할 수 있습니다.",
     },
     en: {
       "skill-default-name": "Completed PC work",
@@ -79,7 +92,20 @@
       "skill-library-deleted": "Skill deleted.",
       "skill-library-delete-error": "Could not delete the skill.",
       "skill-library-version": "Current version {version}",
-      "skill-library-cancel": "Cancel"
+      "skill-library-cancel": "Cancel",
+      "skill-auto-title": "Automatically reference skills",
+      "skill-auto-local-setting": "Saved to your account. Turning it off also hides skill choices.",
+      "skill-auto-unavailable": "Could not check this skill setting. Open Settings again.",
+      "skill-reference-choose-title": "Reference one of these skills?",
+      "skill-reference-choose-note": "Several methods may fit. Choose one or continue without a skill.",
+      "skill-reference-choose": "Reference this skill",
+      "skill-reference-no": "Continue without skills",
+      "skill-reference-used": "Referenced skill: {name}",
+      "skill-reference-exclude": "Exclude for this request",
+      "skill-library-disable": "Stop using",
+      "skill-library-enable": "Use again",
+      "skill-library-disabled": "This skill will no longer be referenced.",
+      "skill-library-enabled": "This skill can be referenced again.",
     }
   };
 })();

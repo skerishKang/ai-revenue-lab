@@ -184,6 +184,38 @@ class AccountSkillStore:
             "source_conversation_id", "source_run_id", "approved_at")},
             "enabled": bool(row["enabled"])} for row in page], next_cursor
 
+    async def auto_reference_enabled(self, uid):
+        """Read the account row first; an absent preference means enabled."""
+        row = await self._first(
+            "SELECT p.auto_reference_enabled AS configured "
+            "FROM users u LEFT JOIN claw_account_skill_preferences p "
+            "ON p.user_id=u.id WHERE u.id=?", uid,
+        )
+        if row is None:
+            return None
+        return row["configured"] is None or bool(row["configured"])
+
+    async def set_auto_reference_enabled(self, uid, enabled):
+        """Upsert only under an existing canonical user, not browser identity."""
+        result = await self._statement(
+            "INSERT INTO claw_account_skill_preferences "
+            "(user_id,auto_reference_enabled,updated_at) "
+            "SELECT id,?,? FROM users WHERE id=? "
+            "ON CONFLICT(user_id) DO UPDATE SET "
+            "auto_reference_enabled=excluded.auto_reference_enabled,"
+            "updated_at=excluded.updated_at",
+            int(enabled), _now_iso(), uid,
+        ).run()
+        return _changed_rows(result) == 1
+
+    async def set_enabled(self, uid, sid, enabled):
+        """Toggle advisory availability only; never change or execute the steps."""
+        result = await self._statement(
+            "UPDATE claw_account_skills SET enabled=?,updated_at=? "
+            "WHERE id=? AND user_id=?", int(enabled), _now_iso(), sid, uid,
+        ).run()
+        return _changed_rows(result) == 1
+
     async def delete(self, uid, sid):
         # Explicit child deletion is required even on hosts without FK enforcement.
         result = await self.db.batch([

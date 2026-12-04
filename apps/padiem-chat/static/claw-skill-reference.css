@@ -1,0 +1,51 @@
+/* #8981 PR 3. Distinct advisory components; shared semantic theme roles only. */
+.account-skill-choice,
+.account-skill-used {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--card-bg);
+  color: var(--text);
+}
+.account-skill-choice {
+  padding: 14px;
+  margin-bottom: 12px;
+}
+.account-skill-choice h3 {
+  font-size: 15px;
+  line-height: 1.45;
+  margin: 0 0 6px;
+  color: var(--text);
+}
+.account-skill-choice p {
+  margin: 0 0 10px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.account-skill-used {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 8px 11px;
+  margin-bottom: 10px;
+  font-size: 13px;
+}
+.account-skill-used-label { flex: 1 1 auto; min-width: 0; }
+.account-skill-used .account-skill-action {
+  flex: 0 1 auto;
+  font-size: 13px;
+}
+.account-skill-library-item .account-skill-action {
+  min-width: 44px;
+  min-height: 44px;
+}
+@media (max-width: 430px) {
+  .account-skill-choice { padding: 12px; }
+  .account-skill-used { align-items: stretch; }
+  .account-skill-used .account-skill-action { flex: 1 1 100%; }
+  .account-skill-choice .account-skill-action { flex: 1 1 100%; }
+}

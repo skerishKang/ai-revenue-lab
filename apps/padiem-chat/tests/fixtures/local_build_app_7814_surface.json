@@ -1978,7 +1978,8 @@
    "/api/claw/skills",
    [
     "GET",
-    "HEAD"
+    "HEAD",
+    "PATCH"
    ]
   ],
   [
@@ -1986,7 +1987,8 @@
    [
     "DELETE",
     "GET",
-    "HEAD"
+    "HEAD",
+    "PATCH"
    ]
   ],
   [

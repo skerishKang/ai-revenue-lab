@@ -86,6 +86,7 @@
   <link rel="stylesheet" href="./calendar.css" />
   <link rel="stylesheet" href="./library.css" />
   <link rel="stylesheet" href="./claw-account-skills.css" />
+  <link rel="stylesheet" href="./claw-skill-reference.css" />
   <link rel="stylesheet" href="./claw-task-hub.css" />
   <link rel="stylesheet" href="./padiem-shared-ui.css" />
   <link rel="stylesheet" href="./claw-connection-guide.css" />
@@ -385,6 +386,13 @@
               <button class="settings-switch" id="clawPushToggle" type="button" role="switch" aria-checked="false" aria-labelledby="clawPushTitle"><span class="settings-switch-track" aria-hidden="true"></span></button>
             </div>
             <p class="claw-push-status" id="clawPushStatus" aria-live="polite" aria-atomic="true"></p>
+          </section>
+          <section class="settings-section" id="accountSkillAutoReferenceSection" aria-labelledby="accountSkillAutoReferenceTitle" hidden>
+            <div class="settings-section-head">
+              <h3 id="accountSkillAutoReferenceTitle" data-skill-locale="skill-auto-title">스킬 자동 참고</h3>
+              <button class="settings-switch" id="accountSkillAutoReferenceToggle" type="button" role="switch" aria-checked="true" aria-labelledby="accountSkillAutoReferenceTitle"><span class="settings-switch-track" aria-hidden="true"></span></button>
+            </div>
+            <p class="claw-push-status" id="accountSkillAutoReferenceNote" aria-live="polite"></p>
           </section>
           <section class="settings-section" id="accountSettingsSection" aria-labelledby="accountSettingsTitle" hidden>
             <h3 id="accountSettingsTitle" data-locale-key="account-section">계정</h3>
@@ -1535,6 +1543,7 @@
        project seam app.js publishes. -->
   <script src="./library.js" defer></script>
   <script src="./claw-account-skills.js" defer></script>
+  <script src="./claw-skill-reference.js" defer></script>
   <script src="./library-file-viewer.js" defer></script>
   <script src="./a11y.js"></script>
   <script src="./search-sources.js"></script>
