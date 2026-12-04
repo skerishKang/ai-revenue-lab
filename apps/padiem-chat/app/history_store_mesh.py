@@ -27,7 +27,6 @@ from .history_store_mesh_attempts import (
 )
 from .history_store_mesh_file_receipts import validate_file_receipt, retained_file_dispatch
 from .history_store_mesh_job_meta import JobMetaStore
-from .history_store_mesh_failover import fail_unconfirmed_pending
 
 
 class MeshDispatchStore(StoreCore):
@@ -774,10 +773,6 @@ class MeshDispatchStore(StoreCore):
             dispatch_id,
         )
         return parked is not None and parked.get("state") == "store_failed"
-
-    async def fail_unconfirmed_pending_dispatch(self, *, dispatch_id: str) -> bool:
-        """#9422: allow only the claimed, pending -> unconfirmed transition."""
-        return await fail_unconfirmed_pending(self, dispatch_id)
 
     async def finish_oracle_mesh_dispatch(
         self, *, dispatch_id: str, outcome: str,
