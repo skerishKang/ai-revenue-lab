@@ -104,7 +104,7 @@
     if (!currentOwner || !latest?.content?.trim()) return skip();
     let result;
     try {
-      const url = "/api/claw/skills/matches?query=" + encodeURIComponent(latest.content);
+      const url = "/api/claw/skills?query=" + encodeURIComponent(latest.content);
       const response = await fetch(url, {
         credentials: "same-origin", cache: "no-store",
         headers: { Accept: "application/json" }, signal,
