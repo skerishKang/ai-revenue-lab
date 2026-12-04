@@ -10,3 +10,4 @@ def test_pc_read_description_says_length_is_approximate():
         text = tools["pc_read"]["description"]
         assert "length 는 대략의 최대값이며, UTF-8 문자가 중간에서 잘리지 않게 최대 3바이트 더 돌려줄 수 있습니다." in text
         assert "한 번에 1,000,000바이트까지" in text
+        assert "그림 파일은 이 응답 한도(256KiB) 밖입니다" in text

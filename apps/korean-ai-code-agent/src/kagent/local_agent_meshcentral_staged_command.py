@@ -13,9 +13,13 @@ import hashlib
 import secrets
 from typing import Any, Callable
 
+from .local_agent_mesh_console_minute import console_exchange
+
 #: Base64 characters per round trip. Far below the 131,072-byte argument ceiling, so the PC script
 #: around a piece and the reply envelope always fit (measured: 120 KB of text reaches the console).
-STAGE_PIECE_CHARS = 60_000  # tier-limit-keep: 4 one piece plus its script must fit one 131,072-byte OS argument
+#: Measured with the real command wrapper (dispatch marker included): a piece of N characters makes an
+#: argument of N + 3,262 bytes, so 120,000 leaves about 7.8 KB of room under the 131,072-byte OS argument.
+STAGE_PIECE_CHARS = 120_000  # tier-limit-keep: 4 one piece plus its wrapper must fit one 131,072-byte OS argument
 STAGE_OK = "PADIEM_STAGE_OK:"
 STAGE_ERROR = "PADIEM_STAGE_ERROR:"
 #: What the PC-side result says when nothing could be run; the executor puts it in the body.
@@ -118,23 +122,31 @@ def refusal_body(exc: BaseException) -> bytes:
     return b""
 
 
-def run_staged(port, body, node_ref, timeout_seconds, cancel_probe, keep_dispatch_ids, line_guard, rest):
-    """Deliver an oversize command in pieces, then run it as the caller's own command (#9395)."""
+_COMMON = ("node_ref", "timeout_seconds", "cancel_probe", "keep_dispatch_ids", "line_guard")
+_REST = ("phase_observer", "dispatch_id", "session_lane", "line_probe", "deliver_as_file",
+         "console_chunk_chars", "dispatch_expires_at", "silent_cap_seconds", "reap_idle_on_timeout")
+
+
+def run_staged(port, body, args):
+    """Deliver an oversize command in pieces, then run it as the caller's own command (#9395).
+
+    ``args`` is the caller's run_command arguments as the port received them. Every piece and the
+    loader is a console exchange of its own, wrapped in console_exchange so the minute line counts it.
+    """
     from .local_agent_meshcentral_command_port import MeshCentralCommandRefused
 
+    common = {name: args[name] for name in _COMMON}
+
     def one_round(script: str):
-        return port.run_command(
-            node_ref=node_ref, command=script, timeout_seconds=timeout_seconds,
-            cancel_probe=cancel_probe, keep_dispatch_ids=keep_dispatch_ids,
-            line_guard=line_guard, stage_oversize=False)
+        with console_exchange("start", common["node_ref"]):
+            return port.run_command(**common, command=script, stage_oversize=False)
 
     try:
-        loader = stage_command(one_round, body, cancelled=cancel_probe)
+        loader = stage_command(one_round, body, cancelled=common["cancel_probe"])
     except StagedDeliveryFailed as exc:
         refused = MeshCentralCommandRefused("the command could not be delivered in pieces")
         refused.stage_code = "stage_" + exc.code
         raise refused from None
-    return port.run_command(
-        node_ref=node_ref, command=loader, timeout_seconds=timeout_seconds,
-        keep_dispatch_ids=keep_dispatch_ids, line_guard=line_guard, stage_oversize=False,
-        cancel_probe=cancel_probe, **rest)
+    with console_exchange("start", common["node_ref"]):
+        return port.run_command(**common, command=loader, stage_oversize=False,
+                                **{name: args[name] for name in _REST})

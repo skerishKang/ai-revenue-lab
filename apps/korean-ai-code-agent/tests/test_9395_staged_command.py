@@ -170,7 +170,7 @@ class StagedScriptsRunInPowerShell(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             parts, digest = staged.pieces(command)
-            token = "ab12cd34ef56ab12"
+            token = "stagefixture"
             offset = 0
             for part in parts:
                 self.assertIn(staged.STAGE_OK + str(offset + len(part)),
@@ -186,7 +186,7 @@ class StagedScriptsRunInPowerShell(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             parts, digest = staged.pieces("'RAN'")
-            token = "cd34ef56ab12cd34"
+            token = "stagefixture"
             self._ps(tmp, staged.append_script(token, 0, parts[0]))
             out = self._ps(tmp, staged.loader_script(token, len(parts[0]), "0" * 64))
             self.assertIn(staged.STAGE_ERROR + "digest", out)
