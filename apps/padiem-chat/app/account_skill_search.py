@@ -151,9 +151,21 @@ async def lookup_for_request(request, data: dict, user_text: str):
     if mode == "off":
         return None, None
 
+    # The optional skill feature is absent in narrowly composed PC/session
+    # applications. Do not invoke the account auth adapter unless its actual
+    # settings and database authority are installed; existing PC refusals and
+    # confirmation paths retain their original order.
+    state = request.app.state
+    db = getattr(state, "account_data_db", None)
+    settings = getattr(state, "settings", None)
+    history_store = getattr(state, "history_store", None)
+    if (db is None or settings is None
+            or not hasattr(settings, "auth_mode") or history_store is None):
+        if mode == "select":
+            return reply({"ok": False, "error": {"code": "skill_unavailable"}}, 503), None
+        return None, None
     uid = current_user_id(request) if auth_ready(request) else None
-    db = getattr(request.app.state, "account_data_db", None)
-    if not uid or db is None:
+    if not uid:
         if mode == "select":
             return reply({"ok": False, "error": {"code": "skill_unavailable"}}, 503), None
         return None, None
