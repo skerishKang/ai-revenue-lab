@@ -253,7 +253,8 @@ def test_real_account_delete_removes_all_versions_and_preserves_other():
                     body={"confirm": DELETER_EMAIL})
     assert response.status_code == 200, response.text
     for table, expected in (("claw_account_skills", 1), ("claw_account_skill_versions", 2),
-                            ("claw_account_skill_proposals", 1)):
+                            ("claw_account_skill_proposals", 1),
+                            ("claw_account_skill_preferences", 1)):
         assert db.conn.execute("SELECT count(*) FROM " + table + " WHERE user_id=?", (owner,)).fetchone()[0] == 0
         assert db.conn.execute("SELECT count(*) FROM " + table + " WHERE user_id=?", (other,)).fetchone()[0] == expected
     db.conn.close()

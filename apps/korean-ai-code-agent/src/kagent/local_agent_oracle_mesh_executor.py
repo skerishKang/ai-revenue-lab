@@ -433,6 +433,8 @@ class OracleMeshDispatch:
     #: #7841: the dispatch's own deadline as the poll response named it. Used
     #: only to cap the silent wait; absent keeps the configured bound.
     expires_at: str | None = None
+    #: #9422: queue-side creation instant; legacy responses may omit it.
+    created_at: str | None = None
     #: #8037: server-declared share addresses (poll only); absent = no bound.
     share_roots: tuple[str, ...] | None = None
 
@@ -1223,6 +1225,8 @@ class OracleMeshExecutor(PendingPersistenceMixin):
             cancel_poll_url=cancel_poll_url,
             cancel_token=cancel_token,
             expires_at=expires_at,
+            created_at=(_require_text(dispatch["created_at"], "created_at")
+                        if dispatch.get("created_at") is not None else None),
             share_roots=share_roots,
         )
 
@@ -2454,6 +2458,18 @@ class OracleMeshExecutor(PendingPersistenceMixin):
 
     def _run_claimed(self, dispatch: OracleMeshDispatch) -> Optional[dict[str, Any]]:
         """Everything after a claim: hand a background job over, or run it in its PC's turn."""
+        # An old queue claim must NEVER be executed after the standby epoch
+        # takes ownership. Submit an explicit unconfirmed outcome instead.
+        from .local_agent_queue_failover import is_prior_claim, outcome_text
+        claim_gate = getattr(self, "_claim_gate", None)
+        if ((claim_gate is not None and not claim_gate())
+                or is_prior_claim(dispatch)):
+            return self._with_line_observations(self.submit(
+                dispatch, OracleMeshExecutionOutcome(
+                    termination="no_reply", exit_code=None,
+                    body=outcome_text(dispatch).encode("utf-8"),
+                ),
+            ))
         # Claimed: the lane had something for this host, which is the one answer that
         # ends an idle stretch. Set before the work, not after the submission, so a
         # round that dies mid-command still says the queue was not empty.
@@ -2936,6 +2952,10 @@ def main(environ: Optional[dict[str, str]] = None) -> int:
                                     optional PC-step deadline in seconds, default
                                     30; the read and desktop lanes wait four times
                                     this, exactly as they did before 2026-10-17
+      PADIEM_MESH_FAILOVER_WIRING    1 enables the existing supervisor state
+                                    as a fail-closed standby claim gate; default off
+      MESH_FAILOVER_STATE_PATH      supervisor's existing decision state file
+      MESH_FAILOVER_LOCAL_TARGET    oracle, required for an enabled claim gate
       MESH_FAILOVER_DEVICE_ID       optional comma-separated devices (max 8);
                                     poll carries one beat per device
       ORACLE_MESH_HELPER_READY_REPORT
@@ -3083,7 +3103,9 @@ def main(environ: Optional[dict[str, str]] = None) -> int:
             if _is_loopback_channel_origin(chat_origin) else None
         )
 
+        from .local_agent_mesh_failover_wiring import configured_claim_gate
         executor_kwargs = dict(
+            claim_gate=configured_claim_gate(env),
             session_enabled=session_enabled_from_env(env),
             chat_origin=chat_origin,
             channel_secret=_read_secret_file(

@@ -1,0 +1,12 @@
+# #9422: example drop-in for the ALREADY INSTALLED standby executor.
+# This is not a new service and is never installed by this PR.
+# The existing EnvironmentFile may override Environment values; inspect
+# the effective environment names (never values) before an approved rollout.
+# Keep disabled until the controller, authenticated route transport, queue
+# handoff and single-claim proof have passed an isolated rehearsal.
+[Service]
+Environment=PADIEM_MESH_FAILOVER_WIRING=0
+# After separate approval ONLY:
+# Environment=PADIEM_MESH_FAILOVER_WIRING=1
+# MESH_FAILOVER_LOCAL_TARGET and MESH_FAILOVER_STATE_PATH must point to
+# the existing supervisor's persisted decision. Do not create a new state.

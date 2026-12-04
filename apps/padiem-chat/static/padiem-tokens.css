@@ -1609,6 +1609,9 @@ html[data-theme="light"] {
   /* #7811 C2 foundation: light가 실제로 쓰는 아이콘·푸터 선. */
   --side-icon-text: #6f7079;
   --sidebar-footer-border: rgba(101, 87, 232, .06);
+  /* #7811 C4: padiem-themes.css 의 반복 색을 역할 토큰으로. 값은 기존 리터럴 그대로. */
+  --themes-light-avatar-fill: linear-gradient(135deg, #7768ee, #4f40ce);
+  --themes-light-white: #fff;
 }
 
 html[data-theme="dark"] {
@@ -1719,6 +1722,9 @@ html[data-theme="dark"] {
   --auth-panel-border: #4b6478;
   --auth-primary-bg: #a2d5f5;
   --auth-primary-text: #132637;
+  /* #7811 C4: padiem-themes.css 의 반복 색을 역할 토큰으로. 값은 기존 리터럴 그대로. */
+  --themes-dark-chip-fill: #1b1d21;
+  --themes-ink-strong: rgba(255,255,255,.92);
 }
 
 html[data-theme="cinematic"] {
@@ -1823,6 +1829,8 @@ html[data-theme="cinematic"] {
   --composer-home-shadow: var(--composer-film-glow);
   --rich-composer-border: var(--composer-film-edge);
   --rich-composer-shadow: var(--composer-film-glow);
+  /* #7811 C4: padiem-themes.css 의 반복 색을 역할 토큰으로. 값은 기존 리터럴 그대로. */
+  --themes-ink-strong: rgba(255,255,255,.92);
 }
 
 html[data-theme="padiem-home"] {
@@ -1951,6 +1959,16 @@ html[data-theme="padiem-home"] {
   --glass: var(--panel);
   /* #7811 C2 foundation: padiem-home의 아이콘. */
   --side-icon-text: #5a6578;
+  /* #7811 C4: padiem-themes.css 의 반복 색을 역할 토큰으로. 값은 기존 리터럴 그대로. */
+  --themes-home-ink-hairline: rgba(26,34,48,.08);
+  --themes-home-ink-rule: rgba(26,34,48,.10);
+  --themes-home-ink-wash: rgba(26,34,48,.06);
+  --themes-home-glass-fill: rgba(255,255,255,.72);
+  --themes-home-glass-fill-soft: rgba(255,255,255,.68);
+  --themes-home-glass-wash: rgba(255,255,255,.62);
+  --themes-home-glint: rgba(255,255,255,.7);
+  --themes-home-glint-strong: rgba(255,255,255,.85);
+  --themes-home-composer-fill: linear-gradient(180deg, rgba(255,255,255,.88), rgba(250,252,255,.78));
 }
 
 /* #7811 C2b: 시스템 다크에서 light·cinematic·padiem-home의 로그인 창이 쓰던
@@ -2106,4 +2124,13 @@ html[data-theme="padiem-glass"] {
   --glass-brand-stop: 42px;
   --glass-brand-avatar: 32px;
   --glass-brand-blur: blur(16px);
+  /* #7811 C3: padiem-glass.css only; pure repeated paint/size roles. */
+  --glass-content-ink: #17212a;
+  --glass-home-link-size: 36px;
+  --glass-control-mist: rgba(255, 255, 255, .26);
+  --glass-heading-ink: #16212a;
+  --glass-secondary-copy-ink: #44515d;
+  --glass-card-ink: #18232c;
+  --glass-input-placeholder-ink: rgba(37, 48, 58, .48);
+  --glass-control-ink: #25333e;
 }
