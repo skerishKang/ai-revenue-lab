@@ -184,6 +184,21 @@ class AccountSkillStore:
             "source_conversation_id", "source_run_id", "approved_at")},
             "enabled": bool(row["enabled"])} for row in page], next_cursor
 
+    async def auto_reference_enabled(self, uid):
+        """Read one account-owned preference, never client-supplied identity."""
+        row = await self._first(
+            "SELECT skill_auto_reference_enabled FROM users WHERE id=?", uid,
+        )
+        return None if row is None else bool(row["skill_auto_reference_enabled"])
+
+    async def set_auto_reference_enabled(self, uid, enabled):
+        """Persist reference preference without changing any skill or approval."""
+        result = await self._statement(
+            "UPDATE users SET skill_auto_reference_enabled=? WHERE id=?",
+            int(enabled), uid,
+        ).run()
+        return _changed_rows(result) == 1
+
     async def set_enabled(self, uid, sid, enabled):
         """Toggle advisory availability only; never change or execute the steps."""
         result = await self._statement(
