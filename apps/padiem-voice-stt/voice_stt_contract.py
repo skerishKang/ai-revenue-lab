@@ -738,14 +738,6 @@ GROQ_STT_ALLOWED_HOST = "api.groq.com"
 #: attachment to 25 MB in Free and Developer. Developer 100 MB needs URL.
 #: tier-limit-keep: 3 official Groq 25 MB decimal direct attachment maximum
 MAX_AUDIO_BYTES = 25_000_000  # tier-limit-keep: 3 official direct file attachment ceiling
-#: JSON/base64 ingress is not the provider multipart file size. A bounded
-#: 64-KiB metadata allowance permits a complete 25 MB audio recording.
-#: tier-limit-keep: 4 JSON metadata memory allowance
-GROQ_JSON_ENVELOPE_BYTES = 65_536  # tier-limit-keep: 4 bounded JSON metadata memory
-#: Base64 has four output bytes per rounded-up three input bytes.
-#: tier-limit-keep: 4 bounded JSON/base64 ingress for official audio maximum
-MAX_REQUEST_BYTES = 4 * ((MAX_AUDIO_BYTES + 2) // 3) + GROQ_JSON_ENVELOPE_BYTES  # tier-limit-keep: 4 bounded encoded audio request memory
-
 #: Upstream budget in milliseconds. A stalled provider must not pin a Worker
 #: request forever, and a browser must not wait on a socket that never answers.
 #: tier-limit-keep: 4 멈춘 공급자가 Worker 요청을 붙잡지 못하게
@@ -839,11 +831,12 @@ _AUDIO_MIME_EXTENSION: tuple[tuple[str, str], ...] = (
 class AudioPayload:
     mime_type: str
     extension: str
-    data: bytes
+    data: bytes | bytearray | tuple[object, ...]
+    raw_size: int | None = None
 
     @property
     def size(self) -> int:
-        return len(self.data)
+        return self.raw_size if self.raw_size is not None else len(self.data)
 
 
 def _extension_for(mime_type: str) -> str | None:
@@ -852,33 +845,6 @@ def _extension_for(mime_type: str) -> str | None:
          if allowed_mime == mime_type),
         None,
     )
-
-
-def parse_audio_data_url(data_url: object) -> AudioPayload | None:
-    """Decode a ``data:audio/...;base64,...`` URL, or ``None`` when unsupported."""
-    if not isinstance(data_url, str):
-        return None
-    prefix = "data:"
-    if not data_url.startswith(prefix):
-        return None
-    header, sep, payload = data_url[len(prefix):].partition(",")
-    if not sep or ";base64" not in header:
-        return None
-    media_type = header.split(";", 1)[0].strip().lower()
-    if not media_type.startswith("audio/"):
-        return None
-    import base64
-
-    try:
-        raw = base64.b64decode(payload, validate=True)
-    except Exception:
-        return None
-    if not raw:
-        return None
-    extension = _extension_for(media_type)
-    if extension is None:
-        return None
-    return AudioPayload(mime_type=media_type, extension=extension, data=raw)
 
 
 def normalize_language(value: object) -> str | None:
@@ -891,78 +857,95 @@ def normalize_language(value: object) -> str | None:
     return candidate if candidate in SUPPORTED_LANGUAGES else None
 
 
-#: Fields the browser may send to the transcription endpoint. Anything else is
-#: rejected so a client cannot smuggle a provider URL, model or key through.
-TRANSCRIBE_REQUEST_FIELDS: frozenset[str] = frozenset(
-    {"audioDataUrl", "language", "sessionId", "utteranceId"}
-)
-
-
-def validate_transcribe_request(payload: object) -> tuple[str, AudioPayload]:
-    """Validate a transcription request body, or raise :class:`VoiceSttError`.
-
-    Returns ``(language, audio)``. The caller never learns a provider URL, model
-    or credential from this path; those stay server-side constants.
-    """
-    if not isinstance(payload, dict):
-        raise VoiceSttError("invalid_json", 400)
-    if set(payload) - TRANSCRIBE_REQUEST_FIELDS:
-        raise VoiceSttError("unsupported_field", 400)
-    language = normalize_language(payload.get("language"))
-    if language is None:
+def validate_binary_transcribe(
+    data: bytes | bytearray | tuple[object, ...], mime_type: str,
+    language: str, *, raw_size: int | None = None,
+) -> tuple[str, AudioPayload]:
+    """Validate a bounded raw upload without forcing JS stream data into Python."""
+    normalized = normalize_language(language)
+    if normalized is None:
         raise VoiceSttError("invalid_language", 400)
-    audio = parse_audio_data_url(payload.get("audioDataUrl"))
-    if audio is None:
+    extension = _extension_for(mime_type)
+    if extension is None:
         raise VoiceSttError("invalid_audio", 400)
-    if audio.size > MAX_AUDIO_BYTES:
+    if isinstance(data, tuple):
+        if not data or isinstance(raw_size, bool) or not isinstance(raw_size, int):
+            raise VoiceSttError("invalid_audio", 400)
+        actual_size = raw_size
+    elif isinstance(data, (bytes, bytearray)):
+        actual_size = len(data)
+    else:
+        raise VoiceSttError("invalid_audio", 400)
+    if actual_size <= 0:
+        raise VoiceSttError("invalid_audio", 400)
+    if actual_size > MAX_AUDIO_BYTES:
         raise VoiceSttError("audio_too_large", 413)
-    return language, audio
+    return normalized, AudioPayload(
+        mime_type=mime_type, extension=extension, data=data,
+        raw_size=actual_size if isinstance(data, tuple) else None,
+    )
 
 
-def build_groq_multipart_body(
-    model: str,
-    audio: AudioPayload,
-    language: str,
-    boundary: str,
-) -> tuple[str, bytes]:
-    """Build the multipart/form-data body for one Groq transcription request.
+async def read_bounded_binary(read_chunk, max_bytes: int) -> bytearray:
+    """Accumulate at most one bounded recording; reject before copying oversize."""
+    result = bytearray()
+    while True:
+        part = read_chunk(max_bytes - len(result) + 1)
+        if hasattr(part, "__await__"):
+            part = await part
+        if part is None or part == b"":
+            break
+        if not isinstance(part, (bytes, bytearray, memoryview)):
+            raise VoiceSttError("invalid_audio", 400)
+        if len(part) > max_bytes - len(result):
+            raise VoiceSttError("request_too_large", 413)
+        result.extend(part)
+    return result
 
-    Pure bytes so the Workers adapter performs no encoding logic of its own and
-    the exact payload shape is unit-testable without the Workers runtime.
-    """
+
+def groq_multipart_parts(
+    model: str, audio: AudioPayload, language: str, boundary: str,
+) -> tuple[str, tuple[object, ...]]:
+    """Multipart pieces that reuse the one decoded audio buffer (no join)."""
     if model not in GROQ_STT_MODELS:
         raise ValueError("unregistered Groq STT model")
     if language not in SUPPORTED_LANGUAGES:
         raise ValueError("unsupported language")
-
     crlf = b"\r\n"
-    out = bytearray()
-
-    def part(headers: Sequence[tuple[str, str]], body: bytes) -> None:
-        out.extend(b"--" + boundary.encode("ascii") + crlf)
+    boundary_bytes = boundary.encode("ascii")
+    pieces: list[object] = []
+    def part(headers: Sequence[tuple[str, str]], content: bytes | bytearray | tuple[object, ...]) -> None:
+        small = bytearray(b"--" + boundary_bytes + crlf)
         for name, value in headers:
-            out.extend(f"{name}: {value}".encode("utf-8") + crlf)
-        out.extend(crlf)
-        out.extend(body)
-        out.extend(crlf)
-
-    filename = f"padiem-voice.{audio.extension}"
-    part(
-        (
-            ("Content-Disposition", f'form-data; name="file"; filename="{filename}"'),
-            ("Content-Type", audio.mime_type),
-        ),
-        audio.data,
-    )
+            small.extend(f"{name}: {value}".encode("utf-8") + crlf)
+        small.extend(crlf)
+        pieces.append(bytes(small))
+        if isinstance(content, tuple):
+            # JS Uint8Array pieces keep their JS backing stores; Blob accepts
+            # the sequence directly without a second Python audio buffer.
+            pieces.extend(content)
+        else:
+            pieces.append(content)
+        pieces.append(crlf)
+    part((
+        ("Content-Disposition", f'form-data; name="file"; filename="padiem-voice.{audio.extension}"'),
+        ("Content-Type", audio.mime_type),
+    ), audio.data)
     part((("Content-Disposition", 'form-data; name="model"'),), model.encode("utf-8"))
     if language != "auto":
         part((("Content-Disposition", 'form-data; name="language"'),), language.encode("utf-8"))
     part((("Content-Disposition", 'form-data; name="response_format"'),), b"json")
     part((("Content-Disposition", 'form-data; name="temperature"'),), b"0")
-    out.extend(b"--" + boundary.encode("ascii") + b"--" + crlf)
+    pieces.append(b"--" + boundary_bytes + b"--" + crlf)
+    return f"multipart/form-data; boundary={boundary}", tuple(pieces)
 
-    content_type = f"multipart/form-data; boundary={boundary}"
-    return content_type, bytes(out)
+
+def build_groq_multipart_body(
+    model: str, audio: AudioPayload, language: str, boundary: str,
+) -> tuple[str, bytes]:
+    """Unit-test compatibility; production uses scatter/gather Blob parts."""
+    content_type, parts = groq_multipart_parts(model, audio, language, boundary)
+    return content_type, b"".join(parts)
 
 
 def parse_groq_transcription_response(status: int, body: object) -> tuple[bool, str, str]:

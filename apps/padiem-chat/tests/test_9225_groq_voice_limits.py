@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import asyncio
-import base64
 import json
 
 import httpx
@@ -42,18 +41,62 @@ def test_25mb_binary_bridge_admits_exact_and_refuses_plus_one():
     assert over.json()["error"]["code"] == "request_too_large"
 
 
-def test_25mb_base64_decoded_bridge_admits_exact_and_refuses_plus_one():
-    limit = voice.GROQ_DIRECT_ATTACHMENT_BYTES
-    encoded = base64.b64encode(b"a" * limit).decode("ascii")
-    assert len(encoded) == voice.MAX_AUDIO_BASE64_CHARS
-    mime, admitted = voice._read_audio({"audio_base64": encoded, "mime_type": "audio/webm"})
-    assert mime == "audio/webm" and admitted == encoded
-    assert voice.MAX_VOICE_TRANSCRIBE_BYTES >= len(encoded) + len('{"audio_base64":""}')
-    assert voice.VOICE_TRANSCRIBE_METADATA_BYTES == 65_536
+def test_legacy_json_audio_is_rejected_before_auth_or_provider():
+    body = b'{"audio_base64":"QUJD","mime_type":"audio/webm"}'
+    response = _run("POST", body, "application/json")
+    assert response.status_code == 415
+    assert response.json()["error"]["code"] == "unsupported_media_type"
 
-    extra = base64.b64encode(b"a" * (limit + 1)).decode("ascii")
-    with pytest.raises(ValueError, match="audio_too_large"):
-        voice._read_audio({"audio_base64": extra, "mime_type": "audio/webm"})
+
+def test_no_content_length_stream_rejects_exactly_one_byte_over():
+    """A chunked body has no Content-Length; accumulating must stop at +1."""
+    limit = voice.GROQ_DIRECT_ATTACHMENT_BYTES
+    observed = []
+    async def upload():
+        yield b"x" * limit
+        yield b"y"
+    async def endpoint(request):
+        observed.append(request.headers.get("content-length"))
+        return await voice.voice_transcribe(request)
+    app = Starlette(routes=[
+        Route("/api/voice/transcribe", endpoint, methods=["POST"])
+    ])
+    async def go():
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="https://unit.invalid"
+        ) as client:
+            return await client.post(
+                "/api/voice/transcribe", content=upload(),
+                headers={"Content-Type": "application/octet-stream"},
+            )
+    resp = asyncio.run(go())
+    assert observed == [None]
+    assert resp.status_code == 413
+    assert resp.json()["error"]["code"] == "request_too_large"
+    assert "다시" in resp.json()["error"]["message"]
+
+
+def test_declared_over_limit_refused_before_stream_is_read():
+    from starlette.requests import Request
+    read_called = []
+    async def do_not_read():
+        read_called.append(True)
+        raise AssertionError("reader must not be used")
+    # A valid declared size above 25 MB is rejected before accessing receive.
+    scope = {
+        "type": "http", "method": "POST", "path": "/api/voice/transcribe",
+        "app": Starlette(),
+        "headers": [
+            (b"content-type", b"application/octet-stream"),
+            (b"content-length", str(voice.GROQ_DIRECT_ATTACHMENT_BYTES + 1).encode()),
+        ],
+    }
+    async def receive():
+        await do_not_read()
+    response = asyncio.run(voice.voice_transcribe(Request(scope, receive=receive)))
+    assert response.status_code == 413
+    assert json.loads(response.body)["error"]["code"] == "request_too_large"
+    assert read_called == []
 
 
 def test_korean_413_guidance_is_a_fixed_safe_message():
@@ -74,4 +117,4 @@ def test_live_token_and_browser_speech_have_no_new_audio_guard():
     import inspect
     source = inspect.getsource(voice.voice_live_token)
     assert "GROQ_DIRECT_ATTACHMENT_BYTES" not in source
-    assert "MAX_AUDIO_BASE64_CHARS" not in source
+    assert "MAX_VOICE_TRANSCRIBE_BYTES" not in source

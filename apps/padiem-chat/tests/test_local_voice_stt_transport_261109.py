@@ -33,6 +33,12 @@ class FakeBinding:
             raise self.error
         return dict(self.answer)
 
+    async def voice_stt_binary(self, **kwargs):
+        self.calls.append({"op": "transcribe", **kwargs})
+        if self.error is not None:
+            raise self.error
+        return dict(self.answer)
+
 
 def call(transport, op="live_token", **kwargs):
     async def inner():
@@ -40,7 +46,7 @@ def call(transport, op="live_token", **kwargs):
             return await transport.live_token(
                 body={"sessionId": "s1"}, product_id="p1", session_id="s1")
         return await transport.transcribe(
-            body={"language": "ko", "audioDataUrl": "data:audio/pcm;base64,AAA"},
+            body={"language": "ko", "mime_type": "audio/webm", "audio": b"abc"},
             product_id="p1", session_id="s1")
     return asyncio.run(inner())
 
@@ -55,7 +61,8 @@ def test_live_token_and_transcribe_round_trip_the_envelope():
     assert status == 200
     assert binding.calls[1]["op"] == "transcribe"
     assert binding.calls[1]["language"] == "ko"
-    assert binding.calls[1]["audioDataUrl"].startswith("data:")
+    assert binding.calls[1]["audio"] == b"abc"
+    assert binding.calls[1]["mime_type"] == "audio/webm"
 
 
 def test_rpc_refusal_surfaces_as_service_binding_response_error():

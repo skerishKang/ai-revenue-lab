@@ -40,8 +40,6 @@ any of those gates is an operational change, not a source change.
 
 from __future__ import annotations
 
-import base64
-import binascii
 import hashlib
 import hmac
 import json
@@ -59,6 +57,7 @@ from .service_binding_response import (
 )
 
 from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
+from .voice_stt_binary_proof import read_bounded_binary_upload
 from .same_origin_guard import expected_browser_origin
 
 __all__ = [
@@ -72,8 +71,6 @@ __all__ = [
     "STT_TRANSCRIBE_PATH",
     "STT_LIVE_TOKEN_PATH",
     "VOICE_STT_LANGUAGE",
-    "MAX_AUDIO_BASE64_CHARS",
-    "MAX_VOICE_TRANSCRIBE_BYTES",
     "MAX_VOICE_LIVE_TOKEN_BYTES",
     "CALLER_PRODUCT_HEADER",
     "CALLER_SESSION_HEADER",
@@ -104,16 +101,6 @@ VOICE_STT_LANGUAGE = "auto"
 #: Groq's direct multipart file attachment is at most 25 MB, decimal.
 #: tier-limit-keep: 3 official Groq 25 MB direct upload ceiling
 GROQ_DIRECT_ATTACHMENT_BYTES = 25_000_000  # tier-limit-keep: 3 official direct file attachment ceiling
-#: Base64 is 4 encoded bytes per 3 decoded bytes, rounded upward.
-#: tier-limit-keep: 4 bounded browser base64 transport memory
-MAX_AUDIO_BASE64_CHARS = 4 * ((GROQ_DIRECT_ATTACHMENT_BYTES + 2) // 3)  # tier-limit-keep: 4 base64 transport memory for provider-legal audio
-
-#: The browser request is JSON/base64, not Groq multipart. Keep the envelope
-#: bounded without rejecting a full 25 MB recording encoded as base64.
-#: tier-limit-keep: 4 physical JSON metadata allowance
-VOICE_TRANSCRIBE_METADATA_BYTES = 65_536  # tier-limit-keep: 4 bounded JSON metadata memory
-MAX_VOICE_TRANSCRIBE_BYTES = MAX_AUDIO_BASE64_CHARS + VOICE_TRANSCRIBE_METADATA_BYTES
-
 #: The live-token request carries no audio. It is one small JSON object, and
 #: the STT Worker's own live-token route is bounded far below this.
 MAX_VOICE_LIVE_TOKEN_BYTES = 8 * 1024
@@ -123,9 +110,13 @@ MAX_VOICE_LIVE_TOKEN_BYTES = 8 * 1024
 CALLER_PRODUCT_HEADER = "x-padiem-product-id"
 CALLER_SESSION_HEADER = "x-padiem-auth-session-id"
 
-_ALLOWED_BROWSER_FIELDS = frozenset({"audio_base64", "mime_type", "utterance_id"})
-_BASE64_RE = re.compile(r"^[A-Za-z0-9+/]+={0,2}$")
 _MIME_RE = re.compile(r"^audio/[A-Za-z0-9.+-]{1,60}$")
+# Exactly the Groq-file MIME types, excluding unsupported audio codecs.
+_GROQ_RECORDING_MIME_TYPES = frozenset((
+    "audio/webm", "audio/mp4", "audio/m4a", "audio/x-m4a",
+    "audio/wav", "audio/x-wav", "audio/mpeg", "audio/mp3",
+    "audio/mpga", "audio/ogg", "audio/flac", "audio/x-flac",
+))
 _ID_CHARS = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,127}$")
 _MAX_UTTERANCE_ID_CHARS = 96
 _MAX_RESPONSE_BYTES = 1024 * 1024
@@ -221,41 +212,6 @@ async def voice_identity(request: Request) -> JSONResponse:
     return JSONResponse({"identity_key": key}, status_code=200)
 
 
-def _read_audio(payload: object) -> tuple[str, str]:
-    """Validate the browser envelope into ``(mime_type, audio_base64)``."""
-    if not isinstance(payload, Mapping):
-        raise ValueError("invalid_json")
-    if not _ALLOWED_BROWSER_FIELDS.issuperset(set(payload)):
-        raise ValueError("unsupported_field")
-    audio_base64 = payload.get("audio_base64")
-    if not isinstance(audio_base64, str) or not audio_base64:
-        raise ValueError("invalid_audio")
-    if len(audio_base64) > MAX_AUDIO_BASE64_CHARS:
-        raise ValueError("audio_too_large")
-    stripped = audio_base64.strip()
-    if not _BASE64_RE.fullmatch(stripped):
-        raise ValueError("invalid_audio")
-    try:
-        decoded = base64.b64decode(stripped, validate=True)
-    except (binascii.Error, ValueError):
-        raise ValueError("invalid_audio") from None
-    if not decoded:
-        raise ValueError("invalid_audio")
-    if len(decoded) > GROQ_DIRECT_ATTACHMENT_BYTES:
-        raise ValueError("audio_too_large")
-    mime_type = payload.get("mime_type")
-    if mime_type is not None:
-        if not isinstance(mime_type, str):
-            raise ValueError("invalid_audio")
-        # MediaRecorder reports its container with codec parameters, e.g.
-        # ``audio/webm;codecs=opus``. The forwarding contract carries a bare
-        # media type, so validate that and drop the parameters.
-        mime_type = mime_type.split(";", 1)[0].strip()
-        if not _MIME_RE.fullmatch(mime_type):
-            raise ValueError("invalid_audio")
-    return (mime_type or "audio/webm"), stripped
-
-
 def _utterance_id(payload: object) -> str | None:
     """Echo the caller's own turn id back, bounded.
 
@@ -289,34 +245,23 @@ async def voice_transcribe(request: Request) -> JSONResponse:
 
     content_type = request.headers.get("content-type") if getattr(request, "headers", None) is not None else None
     media_type = "" if content_type is None else str(content_type).split(";", 1)[0].strip().lower()
-    if media_type not in ("application/json", "application/octet-stream"):
+    if media_type != "application/octet-stream":
+        # JSON/base64 transcription is retired; no oversized string is parsed.
         return _error("unsupported_media_type", 415)
 
     try:
-        raw_body = await read_bounded_request_body(
-            request,
-            max_bytes=(GROQ_DIRECT_ATTACHMENT_BYTES if media_type == "application/octet-stream" else MAX_VOICE_TRANSCRIBE_BYTES),
+        raw_audio = await read_bounded_binary_upload(
+            request, max_bytes=GROQ_DIRECT_ATTACHMENT_BYTES
         )
     except RequestBodyTooLarge:
         return _error("request_too_large", 413)
-    if media_type == "application/octet-stream":
-        if not raw_body:
-            return _error("invalid_audio", 400)
-        raw_mime = request.headers.get("x-padiem-audio-type", "audio/webm").split(";", 1)[0].strip()
-        if not _MIME_RE.fullmatch(raw_mime):
-            return _error("invalid_audio", 400)
-        payload = {"utterance_id": request.headers.get("x-padiem-utterance-id", "")}
-        mime_type, audio_base64 = raw_mime, base64.b64encode(raw_body).decode("ascii")
-    else:
-        try:
-            payload = json.loads(raw_body.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
-            return _error("invalid_json", 400)
-        try:
-            mime_type, audio_base64 = _read_audio(payload)
-        except ValueError as exc:
-            code = str(exc)
-            return _error(code, 413 if code == "audio_too_large" else 400)
+    if not raw_audio:
+        return _error("invalid_audio", 400)
+    mime_type = request.headers.get("x-padiem-audio-type", "audio/webm").split(";", 1)[0].strip().lower()
+    if not _MIME_RE.fullmatch(mime_type) or mime_type not in _GROQ_RECORDING_MIME_TYPES:
+        return _error("invalid_audio", 400)
+    # No encoded duplicate: transport receives these original bytes.
+    utterance = _utterance_id({"utterance_id": request.headers.get("x-padiem-utterance-id", "")})
 
     try:
         session = await _canonical_session(request)
@@ -331,10 +276,7 @@ async def voice_transcribe(request: Request) -> JSONResponse:
         return _error("voice_stt_unavailable", 503)
 
     auth_session = session.auth_session
-    body = {
-        "language": VOICE_STT_LANGUAGE,
-        "audioDataUrl": f"data:{mime_type};base64,{audio_base64}",
-    }
+    body = {"language": VOICE_STT_LANGUAGE, "mime_type": mime_type, "audio": raw_audio}
     try:
         status, raw = await transport.transcribe(
             body=body,
@@ -368,7 +310,6 @@ async def voice_transcribe(request: Request) -> JSONResponse:
         return _error("voice_stt_empty", 200)
 
     payload_out: dict[str, Any] = {"text": text.strip()}
-    utterance = _utterance_id(payload)
     if utterance is not None:
         payload_out["utterance_id"] = utterance
     return JSONResponse(payload_out, status_code=200)
@@ -491,16 +432,22 @@ class CloudflareVoiceSttServiceTransport:
     async def transcribe(
         self, *, body: dict[str, Any], product_id: str, session_id: str
     ) -> tuple[int, bytes]:
+        # The private service binding carries the recording as binary, never JSON.
+        audio = body.get("audio")
+        if not isinstance(audio, bytes) or not audio or len(audio) > GROQ_DIRECT_ATTACHMENT_BYTES:
+            raise ServiceBindingResponseError("invalid voice audio size")
         request = self._request_factory(
             STT_INTERNAL_ORIGIN + STT_TRANSCRIBE_PATH,
             method="POST",
             headers={
-                "Content-Type": "application/json",
+                "Content-Type": "application/octet-stream",
                 "Accept": "application/json",
+                "X-Padiem-Audio-Type": str(body.get("mime_type") or ""),
+                "X-Padiem-Voice-Language": str(body.get("language") or ""),
                 CALLER_PRODUCT_HEADER: product_id,
                 CALLER_SESSION_HEADER: session_id,
             },
-            body=json.dumps(body, ensure_ascii=False),
+            body=audio,
         )
         response = await self._binding.fetch(request.js_object)
         status = int(response.status)

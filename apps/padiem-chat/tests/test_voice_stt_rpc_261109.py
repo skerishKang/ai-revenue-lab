@@ -31,6 +31,7 @@ from app.config import Settings
 from app.history import D1HistoryStore
 from app.main import create_app
 from app.service_binding_response import ServiceBindingResponseError
+from app.voice_stt_binary_proof import voice_binary_hmac
 
 from _support.account_isolation_sweep import apply_all_migrations
 
@@ -150,6 +151,37 @@ def rpc(app, payload, *, secret=SECRET, at=None, service_id=None, raw=None, path
     return asyncio.run(inner())
 
 
+def rpc_binary(app, audio, *, mime_type="audio/webm", language="ko",
+               secret=SECRET, service_id=None, at=None, tamper=None,
+               signed_audio=None):
+    """One signed binary RPC, including all metadata fields and exact audio."""
+    at = int(time.time()) if at is None else at
+    service_id = str(uuid.uuid4()) if service_id is None else service_id
+    fields = {
+        "x-padiem-product-id": "p1",
+        "x-padiem-auth-session-id": "s1",
+        "x-padiem-audio-type": mime_type,
+        "x-padiem-voice-language": language,
+    }
+    signature = voice_binary_hmac(secret, str(at), service_id, fields,
+                                  audio if signed_audio is None else signed_audio)
+    headers = {
+        "content-type": "application/octet-stream",
+        **fields,
+        "x-padiem-service-at": str(at),
+        "x-padiem-service-id": service_id,
+        "x-padiem-service-proof": signature,
+    }
+    if tamper:
+        headers.update(tamper)
+    async def inner():
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url=BASE
+        ) as client:
+            return await client.post(PATH, content=audio, headers=headers)
+    return asyncio.run(inner())
+
+
 def test_valid_proof_live_token_returns_status_and_body():
     transport = FakeSttTransport()
     app, _ = build(transport=transport)
@@ -161,37 +193,52 @@ def test_valid_proof_live_token_returns_status_and_body():
     assert transport.calls == [("live_token", {"sessionId": "s1"}, "p1", "s1")]
 
 
-def test_transcribe_forwards_language_and_audio_and_enforces_the_audio_bound():
+def test_transcribe_forwards_raw_audio_and_exact_25mb_boundary():
     transport = FakeSttTransport(body=b'{"text":"ok"}')
     app, _ = build(transport=transport)
-    response = rpc(app, {"op": "transcribe", "productId": "p1", "sessionId": "s1",
-                         "language": "ko", "audioDataUrl": AUDIO_DATA_URL})
+    audio = b"some audio"
+    response = rpc_binary(app, audio)
     assert response.status_code == 200
-    assert transport.calls[0][1] == {"language": "ko", "audioDataUrl": AUDIO_DATA_URL}
+    assert transport.calls[0][1] == {
+        "language": "ko", "mime_type": "audio/webm", "audio": audio,
+    }
 
-    # The old 5 MiB threshold is narrower than Groq's direct-file cap.
-    # A valid base64 field above that retired value now passes unchanged.
-    accepted = "data:audio/pcm;base64," + "A" * (5 * 1024 * 1024 + 4)
-    response = rpc(app, {"op": "transcribe", "productId": "p1", "sessionId": "s1",
-                         "language": "ko", "audioDataUrl": accepted})
+    # Exactly 25,000,000 decoded bytes are legal; no base64 inflation exists.
+    legal = b"a" * 25_000_000
+    response = rpc_binary(app, legal)
     assert response.status_code == 200
-    assert transport.calls[1][1]["audioDataUrl"] == accepted
+    assert transport.calls[1][1]["audio"] is not None
+    assert len(transport.calls[1][1]["audio"]) == 25_000_000
 
-    # The exact maximum legal base64 length includes a data URL prefix;
-    # the prefix must not accidentally reduce the actual file allowance.
-    from app.voice_stt_routes import MAX_AUDIO_BASE64_CHARS
-    exact = "data:audio/webm;base64," + "A" * MAX_AUDIO_BASE64_CHARS
-    response = rpc(app, {"op": "transcribe", "productId": "p1", "sessionId": "s1",
-                         "language": "ko", "audioDataUrl": exact})
-    assert response.status_code == 200
-    assert transport.calls[2][1]["audioDataUrl"] == exact
+    refused = rpc_binary(app, legal + b"b")
+    assert refused.status_code == 413
+    assert refused.json()["error"]["code"] == "request_too_large"
+    assert len(transport.calls) == 2
 
-    oversized = "data:audio/webm;base64," + "A" * (MAX_AUDIO_BASE64_CHARS + 1)
-    response = rpc(app, {"op": "transcribe", "productId": "p1", "sessionId": "s1",
-                         "language": "ko", "audioDataUrl": oversized})
-    assert response.status_code == 400
-    assert response.json()["error"]["code"] == "invalid_request"
-    assert len(transport.calls) == 3
+
+def test_binary_rpc_hmac_binds_metadata_and_body_and_refuses_replay():
+    transport = FakeSttTransport(body=b'{"text":"ok"}')
+    app, _ = build(transport=transport)
+    service_id = str(uuid.uuid4())
+    first = rpc_binary(app, b"one", service_id=service_id)
+    assert first.status_code == 200
+    assert rpc_binary(app, b"one", service_id=service_id).status_code == 409
+    tampered = rpc_binary(
+        app, b"one", tamper={"x-padiem-audio-type": "audio/ogg"}
+    )
+    assert tampered.status_code == 401
+    forged_content = rpc_binary(app, b"two", signed_audio=b"one")
+    assert forged_content.status_code == 401
+    assert len(transport.calls) == 1
+
+
+def test_legacy_json_transcription_is_not_accepted():
+    transport = FakeSttTransport(body=b'{"text":"ok"}')
+    app, _ = build(transport=transport)
+    legacy = rpc(app, {"op": "transcribe", "productId": "p1", "sessionId": "s1",
+                       "language": "ko", "audioDataUrl": AUDIO_DATA_URL})
+    assert legacy.status_code == 415
+    assert not transport.calls
 
 
 def test_bad_proof_and_replayed_service_id_are_refused():

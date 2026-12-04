@@ -24,8 +24,6 @@ WORKER = APP_ROOT / "worker.py"
 #: (file, constant) -> the classification number that must be recorded.
 KEPT = {
     (CONTRACT, "MAX_AUDIO_BYTES"): "3",
-    (CONTRACT, "GROQ_JSON_ENVELOPE_BYTES"): "4",
-    (CONTRACT, "MAX_REQUEST_BYTES"): "4",
     (CONTRACT, "GROQ_REQUEST_TIMEOUT_MS"): "4",
     (CONTRACT, "LIVE_TOKEN_REQUEST_TIMEOUT_MS"): "4",
     (CONTRACT, "MAX_UPSTREAM_RESPONSE_BYTES"): "4",
@@ -57,8 +55,6 @@ def test_each_bound_records_its_classification_and_reason():
 
 def test_provider_and_physical_limits_match_official_upload_cap():
     assert c.MAX_AUDIO_BYTES == 25_000_000
-    assert c.GROQ_JSON_ENVELOPE_BYTES == 65_536
-    assert c.MAX_REQUEST_BYTES == 4 * ((25_000_000 + 2) // 3) + 65_536
     assert c.GROQ_REQUEST_TIMEOUT_MS == 25_000
     assert c.LIVE_TOKEN_REQUEST_TIMEOUT_MS == 8_000
     assert c.MAX_UPSTREAM_RESPONSE_BYTES == 256 * 1024

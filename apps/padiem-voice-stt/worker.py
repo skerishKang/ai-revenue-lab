@@ -237,6 +237,78 @@ def _require_json_content_type(request) -> None:
         raise contract.VoiceSttError("unsupported_media_type", 415)
 
 
+def _require_binary_audio_metadata(request) -> tuple[str, str]:
+    """A private service-binding caller supplies typed headers, no client URL."""
+    content_type = request.headers.get("content-type") if request.headers is not None else None
+    if not isinstance(content_type, str) or content_type.split(";", 1)[0].strip().lower() != "application/octet-stream":
+        raise contract.VoiceSttError("unsupported_media_type", 415)
+    mime_type = request.headers.get("x-padiem-audio-type", "")
+    language = request.headers.get("x-padiem-voice-language", "auto")
+    if not isinstance(mime_type, str) or contract._extension_for(mime_type) is None:
+        raise contract.VoiceSttError("invalid_audio", 400)
+    if contract.normalize_language(language) is None:
+        raise contract.VoiceSttError("invalid_language", 400)
+    return mime_type, language
+
+
+async def _read_binary_audio(request):
+    """Read bounded raw audio with JS Uint8Array chunks held only in JS memory.
+
+    Python Worker production reuses native JS stream chunks directly as Blob
+    parts. The CPython test fallback retains one bytearray for identical
+    authorization, cost and oversize tests.
+    """
+    declared = contract.parse_declared_content_length(
+        request.headers.get("content-length") if request.headers is not None else None
+    )
+    if declared is not None and declared > contract.MAX_AUDIO_BYTES:
+        raise contract.VoiceSttError("request_too_large", 413)
+    try:
+        from js import Blob  # type: ignore[import-not-found]  # noqa: F401
+    except ImportError:
+        raw = await contract.read_bounded_binary(
+            _chunk_reader(request, 8192), contract.MAX_AUDIO_BYTES
+        )
+        if not raw:
+            raise contract.VoiceSttError("invalid_audio", 400)
+        return raw, None
+
+    reader = request.body.getReader()
+    parts = []
+    total = 0
+    try:
+        while True:
+            item = await reader.read()
+            if item.done:
+                break
+            chunk = item.value
+            size = int(chunk.byteLength)
+            if size < 0 or total + size > contract.MAX_AUDIO_BYTES:
+                raise contract.VoiceSttError("request_too_large", 413)
+            if size:
+                total += size
+                parts.append(chunk)
+    finally:
+        try:
+            reader.releaseLock()
+        except Exception:
+            pass
+    if not total:
+        raise contract.VoiceSttError("invalid_audio", 400)
+    return tuple(parts), total
+
+
+def _provider_body(parts):
+    """Use a Blob with parts in the Pyodide runtime, without joining 25 MB."""
+    try:
+        from js import Blob  # type: ignore[import-not-found]
+        from pyodide.ffi import to_js  # type: ignore[import-not-found]
+    except ImportError:
+        # Only the CPython fake runtime uses the materialized testing body.
+        return b"".join(parts)
+    return Blob.new(to_js(list(parts)))
+
+
 # ---------------------------------------------------------------------------
 # Deployment gate — fail closed BEFORE any Secret read or provider call
 # ---------------------------------------------------------------------------
@@ -469,9 +541,10 @@ async def _handle_transcribe(
     last_code = "stt_failed"
     for model in contract.groq_model_sequence():
         boundary = "----padiemvoice" + uuid.uuid4().hex
-        content_type, body = contract.build_groq_multipart_body(
+        content_type, parts = contract.groq_multipart_parts(
             model=model, audio=audio, language=language, boundary=boundary
         )
+        body = _provider_body(parts)
         status, parsed = await _upstream_json(
             contract.GROQ_STT_ENDPOINT,
             method="POST",
@@ -562,9 +635,11 @@ class Default(WorkerEntrypoint):
                 # cost units are computed from the audio length validated here.
                 # Nothing below reads a Secret or calls a provider before that.
                 clues = _require_caller_clues(request)
-                _require_json_content_type(request)
-                payload = await _read_json(request, contract.MAX_REQUEST_BYTES)
-                language, audio = contract.validate_transcribe_request(payload)
+                mime_type, preferred_language = _require_binary_audio_metadata(request)
+                raw_audio, raw_size = await _read_binary_audio(request)
+                language, audio = contract.validate_binary_transcribe(
+                    raw_audio, mime_type, preferred_language, raw_size=raw_size
+                )
                 authorization = await _require_caller_authorization(
                     self.env,
                     route=TRANSCRIBE_PATH,
