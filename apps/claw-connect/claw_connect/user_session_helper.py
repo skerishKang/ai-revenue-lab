@@ -115,6 +115,10 @@ USER_HELPER_NOT_READ_ONLY = "user_helper_not_read_only"
 #: candidate order (registry, PATH git.exe relatives, fixed standard
 #: roots). The same fact the SYSTEM lane reports as shell_unavailable 127.
 USER_HELPER_BASH_MISSING = "user_helper_bash_missing"
+#: #107-6: the request names a working folder this PC does not have. Its own
+#: fact, never mistaken for a missing program; the detail carries no path.
+USER_HELPER_CWD_NOT_FOUND = "cwd_not_found"
+CWD_NOT_FOUND_DETAIL = "작업 위치가 이 PC 에 없습니다"
 
 SHELL_WHOAMI = "whoami"
 SHELL_BASH = "bash"
@@ -460,12 +464,23 @@ def parse_request(payload: Mapping[str, Any]) -> HelperRequest:
 # ---------------------------------------------------------------------------
 # Execution: one request, one process, no reuse.
 # ---------------------------------------------------------------------------
+#: #107-2: an error that would end the script (a throw, a -ErrorAction Stop error,
+#: a statement error) only sets a flag, and the trailer still runs.
+_POWERSHELL_TRAP_HEAD = (
+    "$__padiem_fail=$false\n"
+    "trap { $__padiem_fail=$true; [Console]::Error.WriteLine([string]$_); continue }\n"
+)
 #: The trailer that makes a stage-2 PowerShell request report the exit code of
 #: the last native command it ran, the same rule the SYSTEM lane applies. A
 #: command that ends in its own ``exit`` never reaches it, which is correct.
+#: #107-2: it picks the code. A native command that failed keeps its own code;
+#: otherwise a failed last statement or an error that ended a statement is 1;
+#: otherwise 0.
 _POWERSHELL_EXIT_TAIL = (
-    "\n$__padiem_exit=0\n"
-    "if($null -ne $LASTEXITCODE){$__padiem_exit=[int]$LASTEXITCODE}\n"
+    "\n$__padiem_q=$?\n"
+    "$__padiem_exit=0\n"
+    "if($null -ne $LASTEXITCODE -and [int]$LASTEXITCODE -ne 0){$__padiem_exit=[int]$LASTEXITCODE}\n"
+    "elseif($__padiem_fail -eq $true -or -not $__padiem_q){$__padiem_exit=1}\n"
     "exit $__padiem_exit\n"
 )
 
@@ -481,7 +496,8 @@ def powershell_envelope(command: str) -> str:
     return (
         "$ErrorActionPreference='Continue'\n"
         "$ProgressPreference='SilentlyContinue'\n"
-        "try{[Console]::OutputEncoding=[Text.Encoding]::UTF8}catch{}\n"
+        + _POWERSHELL_TRAP_HEAD
+        + "try{[Console]::OutputEncoding=[Text.Encoding]::UTF8}catch{}\n"
         + command
         + _POWERSHELL_EXIT_TAIL
     )
@@ -692,10 +708,14 @@ def run_process(argv: Sequence[str], cwd: str | None, timeout_seconds: int | Non
     answer — the request's own, else the user profile, never the install
     folder this helper happens to have been started in.
     """
+    workdir = working_directory(cwd)
+    if not os.path.isdir(workdir):
+        # #107-6: said before anything starts, as its own fact.
+        raise UserHelperError(USER_HELPER_CWD_NOT_FOUND, CWD_NOT_FOUND_DETAIL)
     try:
         completed = subprocess.run(  # noqa: S603 - argv is built from validated parts
             list(argv),
-            cwd=working_directory(cwd),
+            cwd=workdir,
             capture_output=True,
             timeout=None,
             check=False,

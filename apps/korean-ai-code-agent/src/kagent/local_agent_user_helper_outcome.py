@@ -55,7 +55,11 @@ def parse_user_helper_outcome(raw: bytes, *, cwd: str | None = None) -> OracleMe
         detail = combine_process_streams(b"", _helper_stream_bytes(obj.get("stderr_b64"))).decode(
             "utf-8", errors="replace"
         )
-    if err == "user_helper_refused" and isinstance(cwd, str) and cwd.strip() and (
+    if err == "cwd_not_found":
+        # #107-6: the helper names the missing working folder itself. Its
+        # detail carries no path; the fixed text covers an empty detail.
+        detail = detail or "작업 위치가 이 PC 에 없습니다"
+    elif err == "user_helper_refused" and isinstance(cwd, str) and cwd.strip() and (
         detail.strip() == "the executable is not on this PC"
     ):
         # The current helper uses this reason for both missing executables and
