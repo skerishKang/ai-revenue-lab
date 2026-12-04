@@ -2562,7 +2562,8 @@
   "path": "/api/claw/skills",
   "methods": [
    "GET",
-   "HEAD"
+   "HEAD",
+   "PATCH"
   ],
   "endpoint": "skill_list"
  },
