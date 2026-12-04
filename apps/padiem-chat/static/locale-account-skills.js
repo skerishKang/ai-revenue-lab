@@ -40,7 +40,7 @@
       "skill-library-deleted": "스킬을 지웠습니다.",
       "skill-library-delete-error": "스킬을 지우지 못했습니다.",
       "skill-library-version": "현재 판 {version}",
-      "skill-library-cancel": "취소"
+      "skill-library-cancel": "취소",
       "skill-auto-title": "스킬 자동 참고",
       "skill-auto-local-setting": "이 브라우저에서만 적용됩니다. 끄면 스킬을 자동으로 참고하거나 고르라고 묻지 않아요.",
       "skill-reference-choose-title": "이 스킬을 참고할까요?",
@@ -91,7 +91,7 @@
       "skill-library-deleted": "Skill deleted.",
       "skill-library-delete-error": "Could not delete the skill.",
       "skill-library-version": "Current version {version}",
-      "skill-library-cancel": "Cancel"
+      "skill-library-cancel": "Cancel",
       "skill-auto-title": "Automatically reference skills",
       "skill-auto-local-setting": "Saved for this browser only. Turning it off also hides skill choices.",
       "skill-reference-choose-title": "Reference one of these skills?",
