@@ -149,7 +149,7 @@ def register_claw_routes(routes: list) -> None:
         Route("/api/claw/skills/proposals", skill_edit_proposal, methods=["PATCH"]),
         Route("/api/claw/skills/approve", skill_approve, methods=["POST"]),
         Route("/api/claw/skills/reject", skill_reject, methods=["POST"]),
-        Route("/api/claw/skills", skill_list, methods=["GET"]),
+        Route("/api/claw/skills", skill_list, methods=["GET", "PATCH"]),
         Route("/api/claw/skills/{skill_id}", skill_detail, methods=["GET", "PATCH", "DELETE"]),
         # #3237: read-only canonical automation rule catalogue. Owner-scoped and
         # tenant-resolved server-side; it creates, updates, deletes, enables,
