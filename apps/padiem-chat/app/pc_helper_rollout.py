@@ -60,17 +60,25 @@ def effective_plan(row, candidate):
         raise ValueError("release is below the minimum")
     if row is None:
         return {"initialized": False, "revision": 0, "stage": "all",
-                "percent": DEFAULT_PERCENT, "stable": candidate, "target": candidate}
+                "percent": DEFAULT_PERCENT, "stable": candidate, "target": candidate,
+                "parser_previous_verified": False}
     plan = row["plan"]
-    if (not isinstance(plan, dict) or set(plan) != {"stage", "percent", "stable", "target"}
+    required = {"stage", "percent", "stable", "target"}
+    if (not isinstance(plan, dict) or not required <= set(plan)
+            or set(plan) - required - {"parser_previous_verified"}
+            or type(plan.get("parser_previous_verified", False)) is not bool
             or plan["stage"] not in STAGES or type(plan["percent"]) is not int
             or not 1 <= plan["percent"] <= 99):
         raise ValueError("invalid rollout")
     stable = _checked_snapshot(plan["stable"], minimum)
     target = _checked_snapshot(plan["target"], minimum)
     stage, percent = plan["stage"], plan["percent"]
+    previous_verified = plan.get("parser_previous_verified", False)
     if _snapshot(target) != _snapshot(candidate):
-        if stage == "all":
+        # Only an all-stage target proves the immediately preceding fully
+        # offered release. Superseding an unfinished rollout loses that proof.
+        previous_verified = stage == "all"
+        if previous_verified:
             stable = target
         if version_parts(candidate["version"]) <= version_parts(stable["version"]):
             # A versioned artifact must not silently change bytes or go backwards.
@@ -80,7 +88,8 @@ def effective_plan(row, candidate):
             raise ValueError("release identity changed")
         target, stage = candidate, "paused" if stage == "paused" else "internal"
     return {"initialized": True, "revision": row["revision"], "stage": stage,
-            "percent": percent, "stable": stable, "target": target}
+            "percent": percent, "stable": stable, "target": target,
+            "parser_previous_verified": previous_verified}
 
 
 def offer(plan, *, device_id=None, managed=False):
@@ -112,7 +121,8 @@ def change_plan(plan, action, percent):
     elif action != "percentage":
         raise ValueError("invalid rollout action")
     return {"stage": stage, "percent": percent,
-            "stable": _snapshot(plan["stable"]), "target": _snapshot(plan["target"])}
+            "stable": _snapshot(plan["stable"]), "target": _snapshot(plan["target"]),
+            "parser_previous_verified": plan.get("parser_previous_verified", False)}
 
 
 async def load_plan(state, candidate):
@@ -145,6 +155,10 @@ async def _read_reports_for_install_lookup(state, pairing, device_id):
 
 async def device_offer(state, candidate, *, device_id=None, install_id=False):
     plan = await load_plan(state, candidate)
+    return await _device_offer_from_plan(state, plan, device_id=device_id, install_id=install_id)
+
+
+async def _device_offer_from_plan(state, plan, *, device_id=None, install_id=False):
     if not plan["initialized"] or plan["stage"] in ("all", "paused"):
         return offer(plan)
     pairing = state.pc_device_pairing_store
@@ -155,6 +169,29 @@ async def device_offer(state, candidate, *, device_id=None, install_id=False):
         if isinstance(resolved, dict):
             return offer(plan, device_id=resolved["device_id"], managed=resolved["managed"])
     return offer(plan)
+
+
+async def device_document_offers(state, candidate, *, device_id):
+    """The device offer and its one trusted, fully rolled-out predecessor.
+
+    Stable is the persisted last all-stage release, promoted by effective_plan
+    on rollover. Do not infer old hashes from the device or version arithmetic.
+    A paused/older offer must not admit the unoffered target, and a raised
+    minimum must not be bypassed. A legacy or superseded incomplete rollout
+    without proof of its predecessor cannot admit an older release.
+    """
+    from .pc_helper_pair_release import has_pair
+
+    plan = await load_plan(state, candidate)
+    offered = await _device_offer_from_plan(state, plan, device_id=device_id)
+    stable = plan["stable"]
+    previous = None
+    if (plan["initialized"] and plan.get("parser_previous_verified") is True
+            and offered == plan["target"] and has_pair(stable)
+            and version_parts(offered["min_supported_version"]) <= version_parts(stable["version"])
+            < version_parts(offered["version"])):
+        previous = stable
+    return offered, previous
 
 
 def summarize(plan, devices, managed_ids, observations, outcomes):
