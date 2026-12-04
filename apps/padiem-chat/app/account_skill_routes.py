@@ -216,4 +216,3 @@ async def skill_list(request):
 
 async def skill_detail(request):
     return await _route(request, _detail)
-
