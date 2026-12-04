@@ -576,9 +576,7 @@ async def claw_general_execute(request: Request) -> JSONResponse | Response:
         drive_context, initial_pc_drive_query, pc_files_requested,
         pc_browser_requested, stage_uid,
     )
-    combined_system_context = combine_claw_skill_context(
-        context["combined_system_context"], skill_use,
-    )
+    combined_system_context = combine_claw_skill_context(context["combined_system_context"], skill_use)
     pc_action_context = context["pc_action_context"]
     pc_delegation = context["pc_delegation"]
 
