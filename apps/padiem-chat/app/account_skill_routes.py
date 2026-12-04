@@ -10,6 +10,8 @@ from .account_skill_contract import (
     SkillError, checked_document, edited_document, require_ref, verified_run_steps,
 )
 from .account_skill_store import AccountSkillStore
+from .account_skill_versions import list_versions, restore_proposal
+from .account_skill_revision import revision_proposal, reverify_revision
 from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
 from .claw_memory_routes import _require_owner, _resolve_memory_workspace, _NO_STORE_HEADERS
 from .history_project_cursor import ProjectCursorError
@@ -68,7 +70,17 @@ def _check_digest(data, draft):
 async def _create(request, uid, workspace, store, limits):
     data = await _body(request)
     admin = limits.saved_output_list is None
-    if set(data) == {"skill_id"}:
+    if set(data) == {"skill_id", "restore_version"}:
+        draft = await restore_proposal(
+            store, uid, workspace, require_ref(data["skill_id"], "skl"),
+            data["restore_version"], admin=admin,
+        )
+    elif set(data) == {"skill_id", "run_id", "dispatch_ids"}:
+        draft = await revision_proposal(
+            store, request.app.state.history_store, uid, workspace, data,
+            admin=admin,
+        )
+    elif set(data) == {"skill_id"}:
         current = await store.detail(uid, require_ref(data["skill_id"], "skl"))
         if current is None:
             raise SkillError("skill_not_found", 404)
@@ -95,7 +107,8 @@ async def _edit(request, uid, workspace, store, limits):
     draft = await _owned_draft(store, uid, workspace, data["proposal_id"])
     _check_digest(data, draft)
     doc = edited_document(data["document"], draft, admin=limits.saved_output_list is None)
-    for key in ("source_run_id", "source_conversation_id", "source_dispatch_ids"):
+    for key in ("source_run_id", "source_conversation_id", "source_dispatch_ids",
+                "source_revision_dispatch_ids", "source_revision_reason"):
         if key in draft:
             doc[key] = draft[key]
     edited = await store.edit_proposal(uid, workspace, draft, doc)
@@ -119,6 +132,10 @@ async def _approve(request, uid, workspace, store, limits):
                           draft, admin=limits.saved_output_list is None)
     if any(doc[key] != draft[key] for key in doc):
         raise SkillError("skill_proposal_conflict", 409)
+    if "source_revision_dispatch_ids" in draft:
+        await reverify_revision(
+            store, request.app.state.history_store, uid, workspace, draft,
+        )
     if draft["base_version"] is None:
         conversation, _ = await verified_run_steps(
             request.app.state.history_store, user_id=uid, workspace_id=workspace,
@@ -180,6 +197,13 @@ async def _detail(request, uid, workspace, store, limits):
         if not await store.delete(uid, sid):
             raise SkillError("skill_not_found", 404)
         return reply({"ok": True, "deleted": True})
+    if request.query_params.get("view") == "versions":
+        result = await list_versions(
+            store, uid, sid, limits=limits,
+            raw_limit=request.query_params.get("limit"),
+            cursor=request.query_params.get("cursor"),
+        )
+        return reply({"ok": True, **result})
     raw = request.query_params.get("version")
     version = None if raw is None else int(raw)
     if version is not None and version < 1:
