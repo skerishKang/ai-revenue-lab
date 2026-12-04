@@ -361,6 +361,9 @@
     });
   });
   resetOwner();
+  document.querySelectorAll("[data-skill-locale]").forEach(node => {
+    node.textContent = text(node.dataset.skillLocale);
+  });
   window.PadiemAccountSkills = Object.freeze({
     observePcProgress,
     offerCompleted,
