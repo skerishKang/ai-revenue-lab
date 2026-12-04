@@ -349,6 +349,78 @@ async def _admin_can_create_write_parents(request: Request, uid: str) -> bool:
     return (await verified_pc_tool_limits(request, uid)) is ADMIN_LIMITS
 
 
+async def _prepare_pc_read_chunk_command(
+    request, *, uid, target, selected, root, relative, payload, job_operation,
+) -> str | None:
+    """Validate selectors and prepare a read-only chunk command."""
+    from .member_grade_access import verified_pc_tool_limits
+
+    from padiem_ai_core.pc_tool_limits import ADMIN_LIMITS
+    read_limits = await verified_pc_tool_limits(request, uid)
+    source_max_bytes = read_limits.read_max_bytes
+    parser_ready = await paired_document_parser_ready(
+        getattr(getattr(request, "app", None), "state", None),
+        device_id=target.get("device_id") or target.get("node_ref") or selected or "",
+    ) if is_office_name(relative) and "xlsx_list" not in payload else False
+    if job_operation is not None:
+        job_operation["selectors"] = {key: payload[key] for key in (
+            "offset", "length", "start_line", "line_count", "page", "page_count", "sheet", "range", "xlsx_list",
+        ) if key in payload}
+    line_mode = "start_line" in payload or "line_count" in payload
+    pdf_mode = "page" in payload or "page_count" in payload
+    xlsx_mode = "sheet" in payload or "range" in payload
+    xlsx_list_mode = "xlsx_list" in payload
+    if sum((line_mode, pdf_mode, xlsx_mode, xlsx_list_mode)) > 1:
+        return None
+    if xlsx_list_mode:
+        if (payload["xlsx_list"] is not True or not relative or not relative.lower().endswith(".xlsx")
+                or "offset" in payload or "length" in payload):
+            return None
+        command = pc_read_chunk_command(
+            root=root, relative=relative, source_max_bytes=source_max_bytes, xlsx_list=True)
+    elif pdf_mode or xlsx_mode:
+        from padiem_ai_core.pc_document_selectors import valid_pdf_selection, valid_xlsx_selection
+        if ("offset" in payload or "length" in payload or not relative
+                or (pdf_mode and not valid_pdf_selection(
+                    payload.get("page"), payload.get("page_count"),
+                    max_page_count=read_limits.read_pdf_max_pages))
+                or (xlsx_mode and not valid_xlsx_selection(
+                    payload.get("sheet"), payload.get("range"),
+                    max_cells=read_limits.read_xlsx_max_cells))):
+            return None
+        try:
+            command = pc_read_chunk_command(
+                root=root, relative=relative, source_max_bytes=source_max_bytes,
+                parser_ready=parser_ready,
+                selection_unbounded=read_limits is ADMIN_LIMITS,
+                **({"page": payload["page"], "page_count": payload["page_count"]}
+                   if pdf_mode else {"sheet": payload["sheet"], "cell_range": payload["range"]}))
+        except ValueError:
+            return None
+    elif line_mode:
+        start_line, count = payload.get("start_line"), payload.get("line_count")
+        if (not relative or "offset" in payload or "length" in payload
+                or type(start_line) is not int or not 1 <= start_line <= (1 << 40)
+                or type(count) is not int or not 1 <= count <= 1000):
+            return None
+        try:
+            command = pc_read_chunk_command(
+                root=root, relative=relative, start_line=start_line, line_count=count,
+                parser_ready=parser_ready)
+        except ValueError:
+            return None
+    else:
+        offset = pc_read_offset(payload.get("offset"))
+        length = pc_read_length(payload.get("length"))
+        if offset is None or length is None or not relative:
+            return None
+        command = pc_read_chunk_command(
+            root=root, relative=relative, offset=offset, length=length,
+            source_max_bytes=source_max_bytes, parser_ready=parser_ready,
+        )
+    return command
+
+
 async def _engine_pc_files_call_dispatch(
     request: Request, *, payload: dict, requested_mode: str, mode: str,
     scope_claim: dict | None, roots: list, selected: str | None,
@@ -487,71 +559,12 @@ async def _engine_pc_files_call_dispatch(
             )
             return _engine_pc_job_response(response, requested_mode), {}
         if op == "read_chunk":
-            from .member_grade_access import verified_pc_tool_limits
-
-            from padiem_ai_core.pc_tool_limits import ADMIN_LIMITS
-            read_limits = await verified_pc_tool_limits(request, uid)
-            source_max_bytes = read_limits.read_max_bytes
-            parser_ready = await paired_document_parser_ready(
-                getattr(getattr(request, "app", None), "state", None),
-                device_id=target.get("device_id") or target.get("node_ref") or selected or "",
-            ) if is_office_name(relative) and "xlsx_list" not in payload else False
-            if job_operation is not None:
-                job_operation["selectors"] = {key: payload[key] for key in (
-                    "offset", "length", "start_line", "line_count", "page", "page_count", "sheet", "range", "xlsx_list",
-                ) if key in payload}
-            line_mode = "start_line" in payload or "line_count" in payload
-            pdf_mode = "page" in payload or "page_count" in payload
-            xlsx_mode = "sheet" in payload or "range" in payload
-            xlsx_list_mode = "xlsx_list" in payload
-            if sum((line_mode, pdf_mode, xlsx_mode, xlsx_list_mode)) > 1:
+            command = await _prepare_pc_read_chunk_command(
+                request, uid=uid, target=target, selected=selected, root=root,
+                relative=relative, payload=payload, job_operation=job_operation,
+            )
+            if command is None:
                 return _error(422, "oracle_mesh_file_range_invalid"), {}
-            if xlsx_list_mode:
-                if (payload["xlsx_list"] is not True or not relative or not relative.lower().endswith(".xlsx")
-                        or "offset" in payload or "length" in payload):
-                    return _error(422, "oracle_mesh_file_range_invalid"), {}
-                command = pc_read_chunk_command(
-                    root=root, relative=relative, source_max_bytes=source_max_bytes, xlsx_list=True)
-            elif pdf_mode or xlsx_mode:
-                from padiem_ai_core.pc_document_selectors import valid_pdf_selection, valid_xlsx_selection
-                if ("offset" in payload or "length" in payload or not relative
-                        or (pdf_mode and not valid_pdf_selection(
-                            payload.get("page"), payload.get("page_count"),
-                            max_page_count=read_limits.read_pdf_max_pages))
-                        or (xlsx_mode and not valid_xlsx_selection(
-                            payload.get("sheet"), payload.get("range"),
-                            max_cells=read_limits.read_xlsx_max_cells))):
-                    return _error(422, "oracle_mesh_file_range_invalid"), {}
-                try:
-                    command = pc_read_chunk_command(
-                        root=root, relative=relative, source_max_bytes=source_max_bytes,
-                        parser_ready=parser_ready,
-                        selection_unbounded=read_limits is ADMIN_LIMITS,
-                        **({"page": payload["page"], "page_count": payload["page_count"]}
-                           if pdf_mode else {"sheet": payload["sheet"], "cell_range": payload["range"]}))
-                except ValueError:
-                    return _error(422, "oracle_mesh_file_range_invalid"), {}
-            elif line_mode:
-                start_line, count = payload.get("start_line"), payload.get("line_count")
-                if (not relative or "offset" in payload or "length" in payload
-                        or type(start_line) is not int or not 1 <= start_line <= (1 << 40)
-                        or type(count) is not int or not 1 <= count <= 1000):
-                    return _error(422, "oracle_mesh_file_range_invalid"), {}
-                try:
-                    command = pc_read_chunk_command(
-                        root=root, relative=relative, start_line=start_line, line_count=count,
-                        parser_ready=parser_ready)
-                except ValueError:
-                    return _error(422, "oracle_mesh_file_range_invalid"), {}
-            else:
-                offset = pc_read_offset(payload.get("offset"))
-                length = pc_read_length(payload.get("length"))
-                if offset is None or length is None or not relative:
-                    return _error(422, "oracle_mesh_file_range_invalid"), {}
-                command = pc_read_chunk_command(
-                    root=root, relative=relative, offset=offset, length=length,
-                    source_max_bytes=source_max_bytes, parser_ready=parser_ready,
-                )
             return await dispatch_oracle_mesh_command_intent(
                 request, command=share_command_prefix([root]) + command,
                 wire={
