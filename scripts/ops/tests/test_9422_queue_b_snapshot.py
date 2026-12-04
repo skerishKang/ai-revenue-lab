@@ -200,6 +200,38 @@ def test_sender_reuses_heartbeat_identity_and_receiver_ack(tmp_path):
     assert b"active" not in kw["input"]
 
 
+
+def test_integrity_refusal_makes_zero_ssh_calls(tmp_path, monkeypatch):
+    pytest.importorskip("cryptography")
+    db, markers = fixture(tmp_path)
+    secret = tmp_path / "key"
+    secret.write_text("11" * 32)
+    ssh_key = tmp_path / "existing-heartbeat-key"
+    ssh_key.write_bytes(b"synthetic")
+    known = tmp_path / "known_hosts"
+    known.write_bytes(b"synthetic")
+    calls = []
+    def forbidden(*args, **kwargs):
+        calls.append(True)
+        raise AssertionError("corrupt snapshots must not reach SSH")
+    env = {
+        snapshot.ENABLE: "1",
+        "MESH_QUEUE_DB_PATH": str(db),
+        "PADIEM_OUTPUT_STORE_DIR": str(markers.parent),
+        "COM2_OFFSITE_KEY_FILE": str(secret),
+        "COM2_OFFSITE_KEY_ID": "test-key",
+        "PADIEM_MESH_HEARTBEAT_SSH_KEY": str(ssh_key),
+        "PADIEM_MESH_HEARTBEAT_KNOWN_HOSTS": str(known),
+        "PADIEM_MESH_ORACLE_HOST": "standby.example.test",
+        "PADIEM_MESH_ORACLE_USER": "standby",
+    }
+    monkeypatch.setattr(snapshot, "_check",
+                        lambda _: (_ for _ in ()).throw(
+                            snapshot.SnapshotRefused("integrity_check_failed")))
+    with pytest.raises(snapshot.SnapshotRefused, match="integrity_check_failed"):
+        snapshot.send_if_enabled(env, runner=forbidden, crypto=crypto)
+    assert calls == []
+
 def test_standby_stores_only_ciphertext_and_prevents_overwrite(tmp_path):
     pytest.importorskip("cryptography")
     db, markers = fixture(tmp_path)
