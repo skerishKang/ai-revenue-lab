@@ -201,6 +201,19 @@
       }
       row.addEventListener("click", () => openHit(conversation.id));
       results.appendChild(row);
+      const use = document.createElement("button");
+      use.type = "button";
+      use.className = "recent-item history-item conversation-search-use";
+      use.textContent = copy("이 대화 요약해서 쓰기", "Summarize and use this conversation");
+      use.setAttribute("aria-label", use.textContent + ": " + conversation.title);
+      use.addEventListener("click", () => {
+        if (!available || !/^chat_[a-f0-9]{32}$/.test(conversation.id)) return;
+        const summary = window.PadiemHistorySummary;
+        if (!summary || typeof summary.use !== "function") return;
+        closeSearch();
+        void summary.use(conversation.id, conversation.title);
+      });
+      results.appendChild(use);
     });
   }
 

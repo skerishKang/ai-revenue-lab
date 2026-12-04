@@ -203,6 +203,7 @@ from .claw_general_intake import (
 )
 
 from .account_skill_revision import record_used_skill
+from .history_reference import maybe_history_reference, with_history_reference_header
 from .account_skill_search import (
     preflight_claw_reference, combine_claw_skill_context,
     finalize_skill_response, live_skill_response,
@@ -499,6 +500,8 @@ async def claw_general_execute(request: Request) -> JSONResponse | Response:
     claw_route = route["claw_route"]
     central_route_model_id = route["central_route_model_id"]
     conversation_id = route["conversation_id"]
+    history_error, history_use, history_context = await maybe_history_reference(request, data, conversation_id, None)
+    if history_error is not None: return history_error
     adapter = route["adapter"]
     has_identity_lane = route["has_identity_lane"]
     model_user_text = route["model_user_text"]
@@ -578,6 +581,8 @@ async def claw_general_execute(request: Request) -> JSONResponse | Response:
         pc_browser_requested, stage_uid,
     )
     combined_system_context = combine_claw_skill_context(context["combined_system_context"], skill_use)
+    if history_context:
+        combined_system_context = (combined_system_context + "\n\n" if combined_system_context else "") + history_context
     pc_action_context = context["pc_action_context"]
     pc_delegation = context["pc_delegation"]
     await record_used_skill(request, skill_use, run.run_id, user_text)
@@ -588,8 +593,6 @@ async def claw_general_execute(request: Request) -> JSONResponse | Response:
         if initial_pc_capture:
             live_args["desktop_capture"] = True
             live_args["desktop_device_id"] = desktop_device_id
-        if initial_pc_drive_query:
-            live_args["pc_drive_query"] = True
         if initial_pc_drive_query:
             live_args["pc_drive_query"] = True
             if desktop_device_id is not None:
@@ -634,10 +637,10 @@ async def claw_general_execute(request: Request) -> JSONResponse | Response:
             elif terminal_class == "verified_cancelled":
                 await _settle_staged_run_status(request, run.run_id, "cancelled")
 
-        return live_skill_response(
+        return with_history_reference_header(live_skill_response(
             adapter, run, live_args, after_verified_live_completion,
             after_live_terminal_without_answer, search_sources, skill_use,
-        )
+        ), history_use)
 
     try:
         dispatch_args = {"product_tier": product_tier, "subject_id": subject_id,
@@ -645,8 +648,6 @@ async def claw_general_execute(request: Request) -> JSONResponse | Response:
         if initial_pc_capture:
             dispatch_args["desktop_capture"] = True
             dispatch_args["desktop_device_id"] = desktop_device_id
-        if initial_pc_drive_query:
-            dispatch_args["pc_drive_query"] = True
         if initial_pc_drive_query:
             dispatch_args["pc_drive_query"] = True
             if desktop_device_id is not None:
@@ -741,6 +742,6 @@ async def claw_general_execute(request: Request) -> JSONResponse | Response:
         conversation_id, user_text, authorized_workspace_id,
         first_turn_context, outcome, search_sources,
     )
-    return finalize_skill_response(terminal_error, skill_use)
+    return with_history_reference_header(finalize_skill_response(terminal_error, skill_use), history_use)
 
 __all__ = ["claw_general_execute"]

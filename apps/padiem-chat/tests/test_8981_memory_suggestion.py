@@ -113,16 +113,16 @@ def test_existing_memory_reject_and_explicit_approve_are_only_write_paths(world)
 
 def test_account_opt_out_persists_and_never_crosses_to_another_owner(world):
     fill_long_conversation(world, "저는 깔끔한 답변을 좋아해요")
-    assert call(world, path="?view=preferences").json()["enabled"] is True
-    disabled = call(world, "PATCH", "", {"enabled": False})
+    assert call(world, path="/preferences").json()["enabled"] is True
+    disabled = call(world, "PATCH", "/preferences", {"enabled": False})
     assert disabled.status_code == 200 and disabled.json()["enabled"] is False
-    assert call(world, path="?view=preferences").json()["enabled"] is False
+    assert call(world, path="/preferences").json()["enabled"] is False
     assert call(world, path="?view=suggestion&conversation_id=" + CONV).json()["proposal"] is None
-    assert call(world, path="?view=preferences", uid=OTHER).json()["enabled"] is True
-    assert call(world, "PATCH", "", {"enabled": "false"}).status_code == 400
-    assert call(world, "PATCH", "", {"enabled": True}, uid=None).status_code == 401
-    assert call(world, path="?view=preferences").json()["enabled"] is False
-    enabled = call(world, "PATCH", "", {"enabled": True})
+    assert call(world, path="/preferences", uid=OTHER).json()["enabled"] is True
+    assert call(world, "PATCH", "/preferences", {"enabled": "false"}).status_code == 400
+    assert call(world, "PATCH", "/preferences", {"enabled": True}, uid=None).status_code == 401
+    assert call(world, path="/preferences").json()["enabled"] is False
+    enabled = call(world, "PATCH", "/preferences", {"enabled": True})
     assert enabled.status_code == 200 and enabled.json()["enabled"] is True
     assert call(world, path="?view=suggestion&conversation_id=" + CONV).json()["proposal"] is not None
 
