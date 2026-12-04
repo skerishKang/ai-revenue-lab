@@ -2,11 +2,15 @@
 (() => {
   "use strict";
   const SKILL_ID = /^skl_[0-9a-f]{32}$/;
-  const SETTINGS_PREFIX = "padiem:skill-auto-reference:";
+  const SETTINGS_API = "/api/claw/skills";
   const root = document.getElementById("accountSkillAutoReferenceSection");
   const toggle = document.getElementById("accountSkillAutoReferenceToggle");
   const note = document.getElementById("accountSkillAutoReferenceNote");
-  const listeners = new Set();
+  let selectedOwner = "";
+  let loaded = false;
+  let allowReference = false;
+  let loading = null;
+  let updating = false;
 
   const t = (key, vars) => window.__padiemLocale?.text?.(key, vars) || key;
   function owner() {
@@ -14,32 +18,90 @@
     return current?.authenticated === true && typeof current.ownerKey === "string"
       ? current.ownerKey : "";
   }
-  function storageKey() {
+  function syncOwner() {
     const id = owner();
-    return id ? SETTINGS_PREFIX + encodeURIComponent(id) : "";
+    if (id !== selectedOwner) {
+      selectedOwner = id;
+      loaded = false;
+      allowReference = false;
+      loading = null;
+      updating = false;
+    }
+    return id;
   }
   function enabled() {
-    const key = storageKey();
-    if (!key) return false;
-    try { return window.localStorage?.getItem(key) !== "off"; }
-    catch (_) { return false; }
+    return Boolean(syncOwner() && loaded && allowReference);
   }
   function paintSettings() {
-    const signedIn = !!owner();
+    const signedIn = Boolean(syncOwner());
     if (root) root.hidden = !signedIn;
     if (toggle) {
       toggle.setAttribute("aria-checked", String(signedIn && enabled()));
-      toggle.disabled = !signedIn;
+      toggle.disabled = !signedIn || !loaded || updating;
     }
-    if (note) note.textContent = t("skill-auto-local-setting");
+    if (note) note.textContent = t(
+      signedIn && !loaded ? "skill-auto-unavailable" : "skill-auto-local-setting",
+    );
   }
-  function setEnabled(value) {
-    const key = storageKey();
-    if (!key) return;
-    try { window.localStorage?.setItem(key, value ? "on" : "off"); }
-    catch (_) { return; }
+  async function refreshSetting() {
+    const id = syncOwner();
+    if (!id) { paintSettings(); return false; }
+    if (loaded) return enabled();
+    if (loading) return loading;
+    const pending = (async () => {
+      try {
+        const response = await fetch(SETTINGS_API + "?view=preferences", {
+          credentials: "same-origin", cache: "no-store",
+          headers: { Accept: "application/json" },
+        });
+        const data = await response.json().catch(() => null);
+        if (!response.ok || data?.ok !== true
+            || typeof data.auto_reference_enabled !== "boolean") return false;
+        if (syncOwner() !== id) return false;
+        allowReference = data.auto_reference_enabled;
+        loaded = true;
+        return enabled();
+      } catch (_) {
+        return false; // Unknown preference never grants automatic use.
+      } finally {
+        if (selectedOwner === id) {
+          loading = null;
+          paintSettings();
+        }
+      }
+    })();
+    loading = pending;
+    return pending;
+  }
+  async function setEnabled(value) {
+    if (typeof value !== "boolean" || !syncOwner()) return false;
+    if (!loaded) await refreshSetting();
+    const id = selectedOwner;
+    if (!loaded || id !== owner() || updating) return false;
+    updating = true;
     paintSettings();
-    window.dispatchEvent(new CustomEvent("padiem:skill-auto-change"));
+    try {
+      const response = await fetch(SETTINGS_API, {
+        method: "PATCH", credentials: "same-origin", cache: "no-store",
+        headers: { Accept: "application/json", "Content-Type": "application/json" },
+        body: JSON.stringify({ auto_reference_enabled: value }),
+      });
+      const data = await response.json().catch(() => null);
+      if (!response.ok || data?.ok !== true
+          || data.auto_reference_enabled !== value || syncOwner() !== id) {
+        return false;
+      }
+      allowReference = value;
+      window.dispatchEvent(new CustomEvent("padiem:skill-auto-change"));
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      if (selectedOwner === id) {
+        updating = false;
+        paintSettings();
+      }
+    }
   }
   function make(tag, cls, textKey) {
     const node = document.createElement(tag);
@@ -97,7 +159,8 @@
   }
 
   async function prepareTurn(article, messages, context, signal) {
-    if (context?.accountSkillOff || !enabled() || signal?.aborted) return skip();
+    if (context?.accountSkillOff || signal?.aborted
+        || !(await refreshSetting())) return skip();
     const currentOwner = owner();
     const latest = [...(Array.isArray(messages) ? messages : [])].reverse()
       .find(item => item?.role === "user" && typeof item.content === "string");
@@ -148,12 +211,15 @@
     });
     paintSettings();
   }
-  toggle?.addEventListener("click", () => setEnabled(!enabled()));
+  toggle?.addEventListener("click", () => { void setEnabled(!enabled()); });
+  document.getElementById("settingsButton")?.addEventListener("click", () => {
+    void refreshSetting(); // No extra first-screen account request.
+  });
   window.addEventListener("padiem:auth-state", paintSettings);
   window.addEventListener("padiem:account-changed", paintSettings);
   window.addEventListener("padiem:localechange", updateLocale);
   updateLocale();
   window.PadiemSkillReference = Object.freeze({
-    enabled, setEnabled, prepareTurn, renderUsed,
+    enabled, setEnabled, refreshSetting, prepareTurn, renderUsed,
   });
 })();
