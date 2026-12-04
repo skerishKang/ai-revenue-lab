@@ -46,6 +46,16 @@ def test_only_the_three_original_jobs_remain():
     }
 
 
+def test_workflow_dispatch_inputs_keep_reviewed_contract():
+    parsed, _ = _gate()
+    events = parsed.get("on", parsed.get(True))
+    assert set(events) == {"workflow_dispatch"}
+    inputs = events["workflow_dispatch"]["inputs"]
+    assert set(inputs) == {"target_sha", "confirmation", "rollback_version_id"}
+    assert inputs["target_sha"]["required"] is True
+    assert inputs["confirmation"]["required"] is True
+    assert inputs["rollback_version_id"]["required"] is False
+
 def test_first_deploy_step_reports_safe_target_before_checkout():
     steps = _steps("deploy-production-engine")
     assert steps[0]["name"] == "Record engine gate start before checkout"
