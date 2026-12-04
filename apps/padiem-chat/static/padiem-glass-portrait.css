@@ -287,7 +287,7 @@ html[data-theme="padiem-glass"] body .app-shell:is([data-state="chat"],[data-sta
   html[data-theme="padiem-glass"] .main-panel::before {
     width: calc(clamp(360px, 32vw, 560px) + 56px);
     right: max(0px, calc((100vw - 1740px) / 2));
-    background-size: auto min(88vh, 900px);
+    background-size: auto min(90vh, 900px);
     opacity: var(--glass-art-opacity);
   }
 }
@@ -545,7 +545,7 @@ html[data-theme="padiem-glass"] .app-shell[data-state="chat"] .composer-note {
   html[data-theme="padiem-glass"] .main-panel::before {
     right: 0;
     width: calc(clamp(300px, 32vw, 380px) + 56px);
-    background-size: auto min(78vh, 780px);
+    background-size: auto min(90vh, 900px);
     opacity: var(--glass-art-opacity);
   }
 }
