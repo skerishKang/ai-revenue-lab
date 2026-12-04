@@ -175,56 +175,9 @@ class D1HistoryStore(RunStore, RunEventStore, JobMetaStore, MeshDispatchStore, C
         return await run_command(self, user_id, run_id, command_id, request_fingerprint)
 
     async def get_oracle_mesh_run_open_state(self, *, user_id: str, run_id: str) -> dict:
-        """Which of this run's dispatches still lack a terminal result, and which failed."""
-
-        pending = await self._first(
-            "SELECT dispatch_id FROM oracle_mesh_dispatch "
-            "WHERE user_id=? AND run_id=? AND state NOT IN ('done', 'failed') LIMIT 1",
-            user_id, run_id,
-        )
-        failed = await self._first(
-            "SELECT dispatch_id FROM oracle_mesh_dispatch "
-            "WHERE user_id=? AND run_id=? AND state='failed' LIMIT 1",
-            user_id, run_id,
-        )
-        # A response-window timeout does not close the PC run. A single
-        # dispatch that reaches the queue's *existing* expiry, or a claimed
-        # command settled as no_reply, must nevertheless stop the UI polling.
-        # This owner-scoped read cannot seal the run: an accepted late receipt
-        # may still complete it. Multiple-command runs are excluded because
-        # one expired step does not establish the status of the whole run.
-        one = await self._first(
-            "SELECT candidate.state, candidate.nonce_sha256, "
-            "candidate.expires_at, candidate.termination "
-            "FROM oracle_mesh_dispatch AS candidate "
-            "WHERE candidate.user_id=? AND candidate.run_id=? "
-            "AND NOT EXISTS (SELECT 1 FROM oracle_mesh_dispatch AS other "
-            "WHERE other.user_id=candidate.user_id AND other.run_id=candidate.run_id "
-            "AND other.dispatch_id<>candidate.dispatch_id) LIMIT 1",
-            user_id, run_id,
-        )
-        reason = None
-        if isinstance(one, dict):
-            if one.get("state") == "failed" and one.get("termination") == "no_reply":
-                reason = "pc_result_unconfirmed"
-            elif one.get("state") == "pending":
-                try:
-                    raw_expiry = one.get("expires_at")
-                    expiry = datetime.fromisoformat(raw_expiry.replace("Z", "+00:00"))
-                    if expiry.tzinfo is None:
-                        expiry = expiry.replace(tzinfo=timezone.utc)
-                except (AttributeError, TypeError, ValueError):
-                    expiry = None
-                if expiry is not None and datetime.now(timezone.utc) >= expiry:
-                    reason = (
-                        "pc_result_unconfirmed" if one.get("nonce_sha256")
-                        else "pc_dispatch_expired"
-                    )
-        return {
-            "pending_dispatch_id": (pending or {}).get("dispatch_id"),
-            "failed_dispatch_id": (failed or {}).get("dispatch_id"),
-            "result_unconfirmed_reason": reason,
-        }
+        """Read the owner run state and existing expiry evidence."""
+        from .history_pc_run_state import run_open_state
+        return await run_open_state(self, user_id=user_id, run_id=run_id)
 
     async def _mesh_dispatch_pin(self, *, user_id: str, dispatch_id: str,
                                  expected_sha256: str, expected_bytes: int,
