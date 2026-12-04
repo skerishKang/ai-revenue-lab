@@ -92,14 +92,9 @@ catch(e){out.install_dir_present=null;}
 try{
 var ns=fs.readdirSync('\\\\.\\pipe\\*');
 if(Array.isArray(ns)&&ns.length>0){
-var open=false;
-for(var n=0;n<ns.length;n++){
-if(typeof ns[n]==='string'&&ns[n].toLowerCase().indexOf('padiem-user-helper-dev_') === 0){
-open=true;
-break;
-}
-}
-out.pipe_open=open;
+out.pipe_open=ns.some(function(n){
+return typeof n==='string'&&n.toLowerCase().indexOf('padiem-user-helper-dev_') === 0;
+});
 }
 }catch(e){out.pipe_open=null;}
 try{
@@ -129,8 +124,10 @@ if(typeof installId==='string'&&/^[0-9a-fA-F]{32}$|^[0-9a-fA-F]{8}(-[0-9a-fA-F]{
 out.helper_install_ref_sha256=sha256(Buffer.from(installId.toLowerCase()));
 }catch(e){}
 var ver=status.version,r=status.update_result,err=status.update_registration_error,target=status.update_target_sha256;
-var p=status.parser_sha256;
-if(typeof p==='string'&&/^[0-9a-fA-F]{64}$/.test(p))out.parser_sha256=p.toLowerCase();
+for(var k in {parser_sha256:1,release_manifest_sha256:1}){
+var p=status[k];
+if(typeof p==='string'&&/^[0-9a-fA-F]{64}$/.test(p))out[k]=p.toLowerCase();
+}
 if(typeof ver==='string'&&/^[0-9][0-9A-Za-z._-]{0,63}$/.test(ver))out.helper_version=ver;
 if(typeof r==='string'&&/^[a-z_]{1,24}$/.test(r))out.update_result=r;
 var H=/^[0-9a-f]{64}$/;
@@ -318,6 +315,9 @@ def _file_state(raw: Any) -> tuple[dict[str, Any], str]:
     parser_sha = text.get("parser_sha256")
     if isinstance(parser_sha, str) and _STATUS_SHA.fullmatch(parser_sha):
         state["parser_sha256"] = parser_sha.lower()
+    manifest_sha = text.get("release_manifest_sha256")
+    if isinstance(manifest_sha, str) and _STATUS_SHA.fullmatch(manifest_sha):
+        state["release_manifest_sha256"] = manifest_sha.lower()
     install_id = text.get("device_id")
     if isinstance(install_id, str) and re.fullmatch(
             r"[0-9a-fA-F]{32}|[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", install_id):
