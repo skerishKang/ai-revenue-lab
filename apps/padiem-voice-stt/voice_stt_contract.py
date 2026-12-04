@@ -667,7 +667,7 @@ class LiveTailFlush:
 GROQ_MIN_CHUNK_MS = 4_000
 GROQ_SILENCE_CUT_MS = 700
 #: tier-limit-keep: 3 Groq Whisper optimized 30-second chunk boundary
-GROQ_MAX_CHUNK_MS = 30_000
+GROQ_MAX_CHUNK_MS = 30_000  # tier-limit-keep: 3 provider-recommended fallback segment boundary
 
 
 def should_cut_groq_chunk(elapsed_ms: int, silence_ms: int) -> bool:
@@ -737,14 +737,14 @@ GROQ_STT_ALLOWED_HOST = "api.groq.com"
 #: Groq Speech to Text (checked 2026-12-05) limits the direct file
 #: attachment to 25 MB in Free and Developer. Developer 100 MB needs URL.
 #: tier-limit-keep: 3 official Groq 25 MB decimal direct attachment maximum
-MAX_AUDIO_BYTES = 25_000_000
+MAX_AUDIO_BYTES = 25_000_000  # tier-limit-keep: 3 official direct file attachment ceiling
 #: JSON/base64 ingress is not the provider multipart file size. A bounded
 #: 64-KiB metadata allowance permits a complete 25 MB audio recording.
 #: tier-limit-keep: 4 JSON metadata memory allowance
-GROQ_JSON_ENVELOPE_BYTES = 65_536
+GROQ_JSON_ENVELOPE_BYTES = 65_536  # tier-limit-keep: 4 bounded JSON metadata memory
 #: Base64 has four output bytes per rounded-up three input bytes.
 #: tier-limit-keep: 4 bounded JSON/base64 ingress for official audio maximum
-MAX_REQUEST_BYTES = 4 * ((MAX_AUDIO_BYTES + 2) // 3) + GROQ_JSON_ENVELOPE_BYTES
+MAX_REQUEST_BYTES = 4 * ((MAX_AUDIO_BYTES + 2) // 3) + GROQ_JSON_ENVELOPE_BYTES  # tier-limit-keep: 4 bounded encoded audio request memory
 
 #: Upstream budget in milliseconds. A stalled provider must not pin a Worker
 #: request forever, and a browser must not wait on a socket that never answers.

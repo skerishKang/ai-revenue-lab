@@ -79,7 +79,7 @@ def test_the_drive_pdf_bound_is_the_workers_memory_and_admits_a_scanned_pdf() ->
 def test_the_voice_stt_envelope_still_covers_the_provider_audio_ceiling() -> None:
     """The browser's JSON envelope admits an entire provider-legal file."""
     contract = (REPO / "apps/padiem-voice-stt/voice_stt_contract.py").read_text(encoding="utf-8")
-    match = re.search(r"^MAX_AUDIO_BYTES = ([\d_]+)$", contract, re.M)
+    match = re.search(r"^MAX_AUDIO_BYTES = ([\d_]+)  # tier-limit-keep: 3 [^\n]+$", contract, re.M)
     assert match is not None, "provider's direct-file ceiling must remain explicit"
     decoded_ceiling = int(match.group(1))
     assert decoded_ceiling == 25_000_000

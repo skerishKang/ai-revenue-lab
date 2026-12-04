@@ -103,15 +103,15 @@ VOICE_STT_LANGUAGE = "auto"
 
 #: Groq's direct multipart file attachment is at most 25 MB, decimal.
 #: tier-limit-keep: 3 official Groq 25 MB direct upload ceiling
-GROQ_DIRECT_ATTACHMENT_BYTES = 25_000_000
+GROQ_DIRECT_ATTACHMENT_BYTES = 25_000_000  # tier-limit-keep: 3 official direct file attachment ceiling
 #: Base64 is 4 encoded bytes per 3 decoded bytes, rounded upward.
 #: tier-limit-keep: 4 bounded browser base64 transport memory
-MAX_AUDIO_BASE64_CHARS = 4 * ((GROQ_DIRECT_ATTACHMENT_BYTES + 2) // 3)
+MAX_AUDIO_BASE64_CHARS = 4 * ((GROQ_DIRECT_ATTACHMENT_BYTES + 2) // 3)  # tier-limit-keep: 4 base64 transport memory for provider-legal audio
 
 #: The browser request is JSON/base64, not Groq multipart. Keep the envelope
 #: bounded without rejecting a full 25 MB recording encoded as base64.
 #: tier-limit-keep: 4 physical JSON metadata allowance
-VOICE_TRANSCRIBE_METADATA_BYTES = 65_536
+VOICE_TRANSCRIBE_METADATA_BYTES = 65_536  # tier-limit-keep: 4 bounded JSON metadata memory
 MAX_VOICE_TRANSCRIBE_BYTES = MAX_AUDIO_BASE64_CHARS + VOICE_TRANSCRIBE_METADATA_BYTES
 
 #: The live-token request carries no audio. It is one small JSON object, and
