@@ -18,11 +18,13 @@ Contract (the password_rpc receiver shape, one dedicated secret):
     x-padiem-service-proof:  v2=<hex(hmac_sha256(secret,
         "v2\\nPOST\\n" + path + "\\n" + at + "\\n" + service_id + "\\n" + body))>
 
-Body is one JSON object: ``{"op": "live_token"|"transcribe", "productId",
-"sessionId"}`` plus, for transcribe, ``language`` and ``audioDataUrl`` under
-the same bounds the public route enforces. The answer is
+Only ``live_token`` uses a small signed JSON v2 RPC envelope. Transcription
+uses ``application/octet-stream`` (at most 25 MB) with four authenticated
+metadata headers (product, session, MIME, language). Its v2 HMAC binds those
+headers and the raw audio incrementally; no JSON/base64 audio is transported.
+The replay-protected service id is still consumed. Both operations return
 ``{"status": <upstream status>, "body": "<upstream utf-8 json>"}`` so the
-caller can pass the STT Worker's own bounded codes through unchanged.
+caller can propagate the STT Worker's bounded codes without disclosing secrets.
 
 An unconfigured secret keeps this route answering 404 like every other
 internal RPC receiver — never a silent downgrade.
@@ -49,7 +51,7 @@ VOICE_RPC_PATH = "/internal/rpc/voice_stt"
 
 # JSON RPC is now only the tiny live-token envelope, never audio.
 #: tier-limit-keep: 4 bounded non-audio control-plane JSON input
-VOICE_RPC_BODY_LIMIT = 4096
+VOICE_RPC_BODY_LIMIT = 4096  # tier-limit-keep: 4 bounded non-audio live-token JSON memory
 
 _IDENTITY_FIELD_LIMIT = 256
 _LIVE_TOKEN_OPS = ("live_token", "transcribe")

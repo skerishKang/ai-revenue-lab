@@ -66,7 +66,7 @@ def verify_binary_voice_rpc(
     if not isinstance(presented, str) or not VOICE_PROOF_RE.fullmatch(presented):
         return None
     at = int(at_text)
-    if abs(now_epoch - at) > 300 or not audio:
+    if abs(now_epoch - at) > 300 or not audio:  # tier-limit-keep: 1 signed RPC replay timestamp security
         return None
     expected = voice_binary_hmac(secret, at_text, service_id, headers, audio)
     if expected is None or not hmac.compare_digest(expected, presented):

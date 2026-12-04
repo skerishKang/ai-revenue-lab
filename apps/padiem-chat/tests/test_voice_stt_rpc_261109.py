@@ -271,3 +271,28 @@ def test_oversized_upstream_body_is_a_502_not_a_leak():
     response = rpc(app, {"op": "live_token", "productId": "p1", "sessionId": "s1"})
     assert response.status_code == 502
     assert "x" * 16 not in response.text
+
+
+
+def test_real_rpc_binding_signs_raw_audio_without_json_copy():
+    """Drive the real host client through the real signed Chat RPC receiver."""
+    from app.local_service_bridge import HttpRpcBinding
+    transport = FakeSttTransport(body=b'{"text":"ok"}')
+    app, _ = build(transport=transport)
+
+    async def call():
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url=BASE
+        ) as client:
+            binding = HttpRpcBinding(BASE, SECRET, client=client, sign_request_id=True)
+            return await binding.voice_stt_binary(
+                audio=b"real binary", mime_type="audio/webm", language="ko",
+                product_id="p1", session_id="s1",
+            )
+
+    response = asyncio.run(call())
+    assert response["status"] == 200
+    assert json.loads(response["body"])["text"] == "ok"
+    assert transport.calls[0][1] == {
+        "audio": b"real binary", "mime_type": "audio/webm", "language": "ko",
+    }
