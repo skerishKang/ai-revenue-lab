@@ -47,7 +47,8 @@ MANIFEST = {**OFFER, "download_url": "https://downloads.padiem.net/pc-helper/0.3
 def ready(**extra):
     return {"task_present": True, "install_dir_present": True, "pipe_open": True,
             "interactive_session": True, "helper_build": SHA[:12], "helper_sha256": SHA,
-            "helper_version": "0.3.0-rc1", "helper_status_present": True, "parser_sha256": PARSER, **extra}
+            "helper_version": "0.3.0-rc1", "helper_status_present": True, "parser_sha256": PARSER,
+            "release_manifest_sha256": OFFER["release_manifest_sha256"], **extra}
 
 
 class World:
@@ -267,8 +268,12 @@ def paired_release(monkeypatch):
     async def selected(*args, **kwargs):
         return OFFER
 
+    async def document_offers(*args, **kwargs):
+        return OFFER, None
+
     monkeypatch.setattr(versions, "helper_manifest", lambda state: MANIFEST)
     monkeypatch.setattr(rollout, "device_offer", selected)
+    monkeypatch.setattr(rollout, "device_document_offers", document_offers)
 
 
 def test_a_document_read_goes_to_the_fixed_parser_when_the_pc_reports_ready_on_demand(quick, paired_release):
@@ -299,6 +304,21 @@ def test_it_still_falls_back_to_the_old_path_when_the_report_says_the_parser_can
         assert await paired_document_parser_ready(world.state, device_id=PC) is False
 
     run_with_executor(world, body)
+
+
+def test_old_report_without_manifest_is_refreshed_once_for_document_read(quick, paired_release):
+    world = World()
+
+    async def body():
+        assert await world.drive.upsert_helper_ready(
+            device_id=PC, state=without("release_manifest_sha256"),
+            received_at=datetime.now(timezone.utc))
+        assert await world.drive.request_helper_refresh(device_id=PC) == "fresh"
+        assert await paired_document_parser_ready(world.state, device_id=PC) is True
+        assert await paired_document_parser_ready(world.state, device_id=PC) is True
+
+    run_with_executor(world, body)
+    assert world.reads == [PC]
 
 
 def test_with_nobody_answering_the_document_read_takes_the_old_path_after_one_short_wait(quick, paired_release):

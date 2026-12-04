@@ -66,3 +66,22 @@ async def read_running_job_page(history, *, user_id, job_id, offset, length, wai
         if time.monotonic() >= deadline:
             return {"running": True}
         await asyncio.sleep(PAGE_PROBE_SECONDS)
+
+async def read_reported_shell_page(history, *, user_id, job_id, offset, length):
+    """Read the server's verified stdout inbox, never stage a PC exchange.
+
+    Its bytes are the same prefix as the helper's running.bin and the final
+    stdout+rendered-stderr result. An absent report or partial UTF-8 character
+    is not a bad PC page; the caller can keep waiting for a committed result.
+    """
+    reader = getattr(history, "read_helper_shell_page", None)
+    if not callable(reader):
+        return None
+    try:
+        frame = await reader(user_id=user_id, dispatch_id=job_id, offset=offset, length=length)
+    except Exception:
+        return None
+    if not isinstance(frame, str):
+        return None
+    page = _page_fields(frame, offset)
+    return None if "refused" in page else page

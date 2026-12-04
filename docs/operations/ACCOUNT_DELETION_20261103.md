@@ -65,6 +65,9 @@ presence까지 Chat batch에서 처리하고, COM2는 큐 DB를 먼저 정리한
 | claw_run_history | 009 | FK 없음 → 명시 삭제 |
 | claw_document_metadata | 008(060 리빌드, 080 user_id 추가·080a 백필) | FK 없음 → `user_id = ?` 명시 삭제 |
 | claw_approved_memory | 011 | FK 없음 → 명시 삭제 |
+| claw_account_skill_proposals | 152 | 계정의 임시 검토 후보 명시 삭제 |
+| claw_account_skill_versions | 152 | 모든 판 명시 삭제 |
+| claw_account_skills | 152 | 계정 스킬 명시 삭제 |
 | claw_approval_handoff | 016 | FK 없음 → 명시 삭제 |
 | claw_local_task_correlation | 020 | FK 없음 → 명시 삭제 |
 | b66_saved_quote_skill | 021 | FK CASCADE 선언, 명시 삭제 |

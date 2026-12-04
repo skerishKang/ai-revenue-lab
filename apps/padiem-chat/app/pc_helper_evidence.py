@@ -102,7 +102,8 @@ def _table(state: Any, name: str) -> dict:
 
 
 async def ensure_helper_report(state: Any, device_id: Any, *, wait: bool = True,
-                                 closed_is_stale: bool = False) -> bool:
+                                 closed_is_stale: bool = False,
+                                 manifest_missing_is_stale: bool = False) -> bool:
     """True when this PC's stored helper report is inside the reuse window when this returns.
 
     `closed_is_stale`: a stored report that says the helper's pipe is closed is not trusted for the whole
@@ -125,6 +126,8 @@ async def ensure_helper_report(state: Any, device_id: Any, *, wait: bool = True,
         except Exception:
             before = None
         extra = {"stale_if_pipe_closed": True} if closed_is_stale else {}
+        if manifest_missing_is_stale:
+            extra["stale_if_manifest_missing"] = True
         verdict = await _call(ask(device_id=device_id, **extra))
         if verdict == "fresh":
             return True

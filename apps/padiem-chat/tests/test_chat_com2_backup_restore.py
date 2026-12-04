@@ -32,8 +32,8 @@ COUNTED_TABLES = ("users", "conversations", "messages", "projects", "product_fee
 LEDGER = "padiem_local_migration_ledger"
 # Tripwire: adding a migration must update BOTH values, so a schema
 # change is never silently absorbed into the backup/restore fixture.
-EXPECTED_MIGRATION_COUNT = 150
-EXPECTED_LAST_MIGRATION = "151_persona_keys.sql"
+EXPECTED_MIGRATION_COUNT = 151
+EXPECTED_LAST_MIGRATION = "152_claw_account_skills.sql"
 
 
 class FileSqliteD1(ThreadSafeSqliteD1):

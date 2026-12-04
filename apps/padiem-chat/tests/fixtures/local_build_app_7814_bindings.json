@@ -1951,6 +1951,45 @@
    ]
   ],
   [
+   "/api/claw/skills/proposals",
+   [
+    "POST"
+   ]
+  ],
+  [
+   "/api/claw/skills/proposals",
+   [
+    "PATCH"
+   ]
+  ],
+  [
+   "/api/claw/skills/approve",
+   [
+    "POST"
+   ]
+  ],
+  [
+   "/api/claw/skills/reject",
+   [
+    "POST"
+   ]
+  ],
+  [
+   "/api/claw/skills",
+   [
+    "GET",
+    "HEAD"
+   ]
+  ],
+  [
+   "/api/claw/skills/{skill_id}",
+   [
+    "DELETE",
+    "GET",
+    "HEAD"
+   ]
+  ],
+  [
    "/api/claw/automation/rules",
    [
     "GET",

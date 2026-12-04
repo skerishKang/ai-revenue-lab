@@ -325,12 +325,17 @@ def _parser_ready_world(monkeypatch, *, parser_sha="b" * 64, age=5, helper_sha="
         return offer
 
     monkeypatch.setattr(versions, "helper_manifest", lambda state: manifest)
+    async def document_offers(*args, **kwargs):
+        return await selected(*args, **kwargs), None
+
     monkeypatch.setattr(rollout, "device_offer", selected)
+    monkeypatch.setattr(rollout, "device_document_offers", document_offers)
     observed = {
         "task_present": True, "install_dir_present": True, "pipe_open": True,
         "interactive_session": True, "helper_build": helper_sha[:12],
         "helper_sha256": helper_sha, "helper_version": offer["version"],
         "helper_status_present": True, "parser_sha256": parser_sha,
+        "release_manifest_sha256": offer["release_manifest_sha256"],
     }
     row = {
         "device_id": "node//parser-ready", "state": observed,

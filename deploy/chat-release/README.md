@@ -5,6 +5,10 @@
 화면 자산을 배송하지 않는다(위상 문서:
 `docs/operations/CHAT_PADIEM_NET_REQUEST_TOPOLOGY_20261108.md`).
 
+## PC 도우미 릴리스 (별도 승인 절차)
+
+도우미·문서 파서 EXE 묶음의 후보 빌드, 해시 검증, 별도 게시, 서버 버전 제안 및 배포 434 순서는 [PC_HELPER_RELEASE.md](PC_HELPER_RELEASE.md)에 따른다. 이 화면 배포 스크립트만 실행해서는 PC 도우미가 업데이트되지 않는다.
+
 ## 배포 6단계(스크립트가 하는 일)
 
 1. `git fetch origin` 후 배포할 SHA 를 고정하고(`-Sha`, 없으면 main), 컴2의

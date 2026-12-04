@@ -303,7 +303,7 @@ def test_deployment_stages_the_same_shared_validator_source():
     assert "document_parser_boundary.py pc_work_metrics.py" in preflight
     # #6842: the model-native input bound stages with the same list, in both
     # places, so a deployed Worker resolves the module platform.py imports.
-    for module in ("conversation_bounds.py", "evidence_blocks.py"):
+    for module in ("conversation_bounds.py", "evidence_blocks.py", "sensitive_redaction.py"):
         assert module in deploy
         assert module in preflight
 

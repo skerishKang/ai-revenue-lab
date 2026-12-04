@@ -32,7 +32,8 @@ from test_mesh_device_drives import CHANNEL, DEVICE, OTHER, SERVICE, app_and_db,
 
 SHA = "a" * 64
 STATUS = json.dumps({"status": "installed", "sha256": SHA, "version": "0.3.0-rc5",
-                     "parser_sha256": "b" * 64, "update_result": "current"}).encode()
+                     "parser_sha256": "b" * 64, "release_manifest_sha256": "d" * 64,
+                     "update_result": "current"}).encode()
 FLAGS = {"task_present": True, "install_dir_present": True, "pipe_open": True, "interactive_session": True}
 
 
@@ -118,6 +119,7 @@ def test_one_ask_is_one_read_and_the_report_is_reused_for_the_whole_window():
     assert pc.reads == [], "one command, and no file fetched through the agent"
     row = arun(proxy.load_helper_ready(device_id=DEVICE, include_versions=True))
     assert row["helper_sha256"] == SHA and row["state"]["pipe_open"] is True
+    assert row["state"]["release_manifest_sha256"] == "d" * 64
     assert row["state"]["updater_source_sha256"] == "c" * 64 and row["state"]["updater_task_present"] is True
     # Readers keep looking every five seconds for the whole window: nothing more is read.
     for second in range(5, HELPER_REUSE_SECONDS, 5):
