@@ -61,8 +61,13 @@ async def search_enabled_skills(store: AccountSkillStore, uid: str, query: str, 
         "AND (instr(lower(v.name),lower(?))>0 OR instr(lower(?),lower(v.name))>0 "
         "OR instr(lower(v.description),lower(?))>0 "
         "OR instr(lower(?),lower(v.description))>0) "
-        "ORDER BY s.updated_at DESC,s.id DESC LIMIT ?",
-        uid, needle, needle, needle, needle, scan_limit,
+        "ORDER BY CASE WHEN lower(v.name)=lower(?) THEN 0 "
+        "WHEN instr(lower(?),lower(v.name))>0 THEN 1 "
+        "WHEN instr(lower(v.name),lower(?))>0 THEN 2 "
+        "WHEN instr(lower(?),lower(v.description))>0 THEN 3 "
+        "ELSE 4 END,s.updated_at DESC,s.id DESC LIMIT ?",
+        uid, needle, needle, needle, needle,
+        needle, needle, needle, needle, scan_limit,
     ).all())
     ranked = []
     for row in rows:
