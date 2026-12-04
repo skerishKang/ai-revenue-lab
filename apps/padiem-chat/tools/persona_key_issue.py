@@ -70,7 +70,8 @@ def write_key_file(path: Path, key: str, key_id: str | None = None) -> None:
             handle.write(key_id + "\n")
 
 
-async def run_issue(store, audit, *, account, out, apply=False, repo_root: Path = REPO_ROOT):
+async def run_issue(store, audit, *, account, out, apply=False, label="", admin_authority=None,
+                    repo_root: Path = REPO_ROOT):
     if not isinstance(account, str) or ACCOUNT_RE.fullmatch(account) is None:
         raise ToolError("ACCOUNT_INVALID")
     path = check_out_path(out, repo_root=repo_root)
@@ -81,7 +82,8 @@ async def run_issue(store, audit, *, account, out, apply=False, repo_root: Path 
     if store is None:
         raise ToolError("PERSONA_KEY_STORE_UNAVAILABLE")
     try:
-        row, key = await issue_persona_key(store, audit, account_id=account, actor="ops-tool")
+        row, key = await issue_persona_key(store, audit, account_id=account, actor="ops-tool",
+                                           label=label, admin_authority=admin_authority)
     except PersonaKeyError as exc:
         raise ToolError(exc.code.upper()) from None
     try:
@@ -96,10 +98,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--account", required=True)
     parser.add_argument("--out", required=True)
+    parser.add_argument("--label", default="")
     parser.add_argument("--apply", action="store_true")
     args = parser.parse_args(argv)
     try:
-        store = audit = None
+        store = audit = admin_authority = None
         if args.apply:
             _assert_root()
             _load_env_file(CHAT_ENV_PATH)
@@ -108,8 +111,9 @@ def main(argv: list[str] | None = None) -> int:
             state = _load_state()
             store = getattr(state, "persona_key_store", None)
             audit = getattr(state, "ops_audit_store", None)
+            admin_authority = getattr(state, "central_model_admin_authorizer", None)
         lines = asyncio.run(run_issue(store, audit, account=args.account, out=args.out,
-                                      apply=args.apply))
+                                      apply=args.apply, label=args.label, admin_authority=admin_authority))
     except (ToolError, OpsToolError) as exc:
         print("STOP " + exc.code)
         return 1

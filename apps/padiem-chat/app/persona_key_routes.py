@@ -17,7 +17,7 @@ from .auth_routes import (CanonicalSessionEstablishmentFailed, _json_body, auth_
                           current_user_id, _write_identity_shadow_after_login)
 from .central_model_control_routes import _central_admin
 from .persona_key_store import (KEY_ID_RE, KEY_RE, PersonaKeyError, issue_persona_key,
-                                public_row)
+                                public_row, account_is_admin)
 
 log = logging.getLogger(__name__)
 _NO_STORE = {"Cache-Control": "private, no-store, max-age=0", "Pragma": "no-cache",
@@ -65,6 +65,9 @@ async def persona_key_login(request):
         return await _failure(request)
     try:
         row = await store.find_live_by_key(key)
+        if row is not None and await account_is_admin(
+                getattr(request.app.state, "central_model_admin_authorizer", None), row["user_id"]):
+            row = None
     except Exception:
         return _json({"error": {"code": "auth_storage_error"}}, 503)
     if row is None:
@@ -105,12 +108,13 @@ async def admin_persona_keys_issue(request):
     if store is None:
         return _error("persona_key_unavailable", 503)
     data = await _json_body(request)
-    if data is None or not set(data) <= {"account_id"}:
+    if data is None or not set(data) <= {"account_id", "label"}:
         return _error("persona_key_invalid_request", 400)
     try:
         row, key = await issue_persona_key(
             store, _audit(request), account_id=data.get("account_id"),
-            actor=current_user_id(request))
+            actor=current_user_id(request), label=data.get("label", ""),
+            admin_authority=getattr(request.app.state, "central_model_admin_authorizer", None))
     except PersonaKeyError as exc:
         return _error(exc.code, exc.status)
     except Exception:

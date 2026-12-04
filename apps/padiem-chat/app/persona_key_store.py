@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import hashlib
+import inspect
 import re
 import secrets
 from datetime import datetime, timezone
@@ -42,13 +43,14 @@ def public_row(row: dict) -> dict:
     return {
         "id": row["id"], "account_id": row["user_id"],
         "account_name": row.get("display_name") or "",
+        "label": row.get("label") or "", "key_prefix": row.get("key_prefix"),
         "created_at": row["created_at"], "last_used_at": row.get("last_used_at"),
         "revoked": bool(row.get("revoked_at")), "revoked_at": row.get("revoked_at"),
     }
 
 
 _SELECT = ("SELECT k.id, k.user_id, k.created_at, k.last_used_at, k.revoked_at,"
-           " u.display_name, u.ai_tester FROM persona_keys k"
+           " k.label, k.key_prefix, u.display_name, u.ai_tester FROM persona_keys k"
            " LEFT JOIN users u ON u.id = k.user_id")
 
 
@@ -64,14 +66,17 @@ class PersonaKeyStore:
                 for row in rows_from_result(result)]
 
     async def is_ai_customer(self, user_id: str) -> bool:
-        rows = await self._rows("SELECT ai_tester FROM users WHERE id=?", user_id)
+        rows = await self._rows(
+            "SELECT ai_tester FROM users WHERE id=? AND NOT EXISTS "
+            "(SELECT 1 FROM platform_admin_roles a WHERE a.user_id=users.id)", user_id)
         return bool(rows) and rows[0].get("ai_tester") == 1
 
-    async def create(self, user_id: str, key: str, created_by: str) -> dict:
+    async def create(self, user_id: str, key: str, created_by: str, label: str = "") -> dict:
         key_id = "pkey_" + secrets.token_hex(16)
         await self._db.prepare(
-            "INSERT INTO persona_keys (id, user_id, key_hash, created_by, created_at)"
-            " VALUES (?,?,?,?,?)").bind(key_id, user_id, hash_key(key), created_by, _now()).run()
+            "INSERT INTO persona_keys (id, user_id, key_hash, created_by, created_at, label, key_prefix)"
+            " VALUES (?,?,?,?,?,?,?)").bind(
+                key_id, user_id, hash_key(key), created_by, _now(), label, key[:8]).run()
         return await self.get(key_id)
 
     async def get(self, key_id: str) -> dict | None:
@@ -81,14 +86,17 @@ class PersonaKeyStore:
     async def find_live_by_key(self, key: str) -> dict | None:
         """The live key row for this raw key, only while the account is still an AI customer."""
         rows = await self._rows(
-            _SELECT + " WHERE k.key_hash=? AND k.revoked_at IS NULL", hash_key(key))
+            _SELECT + " WHERE k.key_hash=? AND k.revoked_at IS NULL AND NOT EXISTS "
+            "(SELECT 1 FROM platform_admin_roles a WHERE a.user_id=k.user_id)", hash_key(key))
         if not rows or rows[0].get("ai_tester") != 1:
             return None
         return rows[0]
 
     async def is_revoked(self, key_id: str) -> bool:
-        rows = await self._rows("SELECT revoked_at FROM persona_keys WHERE id=?", key_id)
-        return not rows or bool(rows[0].get("revoked_at"))
+        rows = await self._rows(
+            _SELECT + " WHERE k.id=? AND NOT EXISTS "
+            "(SELECT 1 FROM platform_admin_roles a WHERE a.user_id=k.user_id)", key_id)
+        return not rows or rows[0].get("ai_tester") != 1 or bool(rows[0].get("revoked_at"))
 
     async def touch(self, key_id: str) -> None:
         await self._db.prepare("UPDATE persona_keys SET last_used_at=? WHERE id=?").bind(
@@ -101,17 +109,29 @@ class PersonaKeyStore:
         return await self.get(key_id)
 
     async def list_all(self) -> list[dict]:
-        return await self._rows(_SELECT + " ORDER BY k.created_at DESC, k.id DESC LIMIT 200")
+        return await self._rows(_SELECT + " ORDER BY k.created_at DESC, k.id DESC")
+
+
+async def account_is_admin(authority: Any, account_id: str) -> bool:
+    """Reuse the host-verified legacy/central administrator authority."""
+    verify = getattr(authority, "is_global_model_admin", None)
+    if not callable(verify):
+        return False
+    value = verify(user_id=account_id)
+    return (await value if inspect.isawaitable(value) else value) is True
 
 
 async def issue_persona_key(store: PersonaKeyStore, audit: Any, *, account_id: Any,
-                            actor: str) -> tuple[dict, str]:
+                            actor: str, label: Any = "", admin_authority: Any = None) -> tuple[dict, str]:
     """Issue one key for an AI customer account. Returns (public row, raw key)."""
     if (not isinstance(account_id, str) or ACCOUNT_RE.fullmatch(account_id) is None
-            or not await store.is_ai_customer(account_id)):
+            or not await store.is_ai_customer(account_id)
+            or await account_is_admin(admin_authority, account_id)):
         raise PersonaKeyError("persona_key_account_not_ai_customer")
+    if not isinstance(label, str) or re.search(r"pak_[A-Za-z0-9_-]{43}", label):
+        raise PersonaKeyError("persona_key_invalid_label")
     key = new_key()
-    row = await store.create(account_id, key, actor)
+    row = await store.create(account_id, key, actor, label)
     if audit is not None:
         await audit.append(actor_user_id=actor, action="persona_key_issue",
                            target_type="persona_key", target_id=row["id"],
