@@ -1986,7 +1986,8 @@
    [
     "DELETE",
     "GET",
-    "HEAD"
+    "HEAD",
+    "PATCH"
    ]
   ],
   [
