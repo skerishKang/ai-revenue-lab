@@ -77,7 +77,6 @@ def store_packet(packet: bytes, directory: Path) -> str:
             writer.write(ciphertext)
             writer.flush()
             os.fsync(writer.fileno())
-        os.chmod(temp, 0o400)
         if hashlib.sha256(temp.read_bytes()).hexdigest() != digest:
             raise ReceiverRefused("stored_checksum_mismatch")
         # Link-without-replace prevents two senders from overwriting a generation.
@@ -85,11 +84,17 @@ def store_packet(packet: bytes, directory: Path) -> str:
             os.link(temp, target)
         except FileExistsError:
             raise ReceiverRefused("generation_conflict") from None
-        fd = os.open(directory, os.O_RDONLY)
-        try:
-            os.fsync(fd)
-        finally:
-            os.close(fd)
+        # Unlink the writable temporary name *before* setting the ciphertext
+        # read-only. Windows cannot unlink a 0400 temporary file.
+        temp.unlink()
+        temp = None
+        os.chmod(target, 0o400)
+        if os.name != "nt":
+            fd = os.open(directory, os.O_RDONLY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
         return "QUEUE_B_STORED " + digest
     finally:
         if temp is not None:
