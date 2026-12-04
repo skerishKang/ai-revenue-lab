@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import logging
+import os
 import secrets
 from time import monotonic as _monotonic
 from typing import Any
@@ -285,7 +286,8 @@ async def _oracle_mesh_read_poll_answer(request: Request) -> JSONResponse:
             # #9422: the standby fences pre-transition jobs without guessing
             # creation time from a renewed lease's expiration.
             **({"created_at": pending["created_at"]}
-               if isinstance(pending.get("created_at"), str) else {}),
+               if (os.environ.get("PADIEM_MESH_FAILOVER_WIRING") == "1"
+                   and isinstance(pending.get("created_at"), str)) else {}),
             "node_ref": pending["node_ref"],
             "file_path": pending["file_path"],
             "account_ref": pending["account_ref"],
