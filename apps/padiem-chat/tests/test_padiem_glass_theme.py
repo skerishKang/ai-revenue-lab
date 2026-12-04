@@ -83,7 +83,8 @@ def test_glass_theme_keeps_readability_and_reduced_transparency_fallback() -> No
     assert theme_sheets.token_value("padiem-glass", "--text") == "#17202a"
     assert theme_sheets.token_value("padiem-glass", "--user-bubble-text") == "#ffffff"
     # #8008 9차: 값만 단정한다. 중요도 캡은 계산값을 바꾸지 않는 구현 detail.
-    assert _decls('html[data-theme="padiem-glass"] .assistant-content').get("color") == "#17212a"
+    assert theme_sheets.token_value("padiem-glass", "--glass-content-ink") == "#17212a"
+    assert _decls('html[data-theme="padiem-glass"] .assistant-content').get("color") == "var(--glass-content-ink)"
     assert "(prefers-reduced-transparency: reduce)" in source.css_at_rules()
     assert _any_value("backdrop-filter", "none")
 
@@ -137,7 +138,7 @@ def test_glass_file_button_keeps_dark_foreground_on_interaction() -> None:
     assert _rule(hover)
     assert _rule(focus)
     assert _rule(active)
-    assert _decls(hover).get("color") == "#17212a"
+    assert _decls(hover).get("color") == "var(--glass-content-ink)"
 
 
 def test_glass_second_home_headline_line_stays_readable_on_bright_surface() -> None:

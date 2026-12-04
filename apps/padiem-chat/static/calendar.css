@@ -682,7 +682,7 @@ html[data-theme="padiem-glass"] body .app-shell[data-state="calendar"] .calendar
 .calendar-week-grid {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
-  min-width: 495px;
+  min-width: 0;
 }
 @media (max-width: 480px) {
   .calendar-visual-weekdays,

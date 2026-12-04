@@ -626,6 +626,7 @@ class MeshFailoverSupervisor:
     #: does not have to know how a route is built.
     routes: Optional[dict[str, Any]] = None
     now: Callable[[], float] = time.time
+    route_delivery: Optional[Callable[[dict[str, Any]], None]] = None
     _last_events: tuple[str, ...] = field(default=(), init=False, repr=False)
 
     def _local_can_execute(self) -> bool:
@@ -701,6 +702,16 @@ class MeshFailoverSupervisor:
             for event in decision.events:
                 self._emit(event, decision)
             self._last_events = decision.events
+        if self.route_delivery is not None:
+            # Record the existing transition event first; failed delivery must
+            # not suppress its one-shot operator signal. Retry reconciliation
+            # on every pass, even when the requested route did not change.
+            with open(self.state_path, "r", encoding="utf-8") as handle:
+                saved = json.load(handle)
+            if (saved.get("epoch") != decision.epoch
+                    or saved.get("route_target") != decision.route_target):
+                raise ContractError("route delivery decision changed")
+            self.route_delivery(saved)
         return decision
 
     def _persist(
@@ -711,6 +722,15 @@ class MeshFailoverSupervisor:
         com2_device_connected: bool,
         heartbeat_age: Optional[float],
     ) -> None:
+        # The supervisor writes `ts` every tick. Record a SEPARATE instant
+        # only when the epoch changes; otherwise older jobs could look new.
+        stamp = self.now()
+        previous = read_heartbeat(self.state_path)
+        if previous and previous.get("epoch") != decision.epoch:
+            epoch_changed_at = stamp
+        else:
+            old = previous.get("epoch_changed_at")
+            epoch_changed_at = old if type(old) in (float, int) else None
         payload = {
             "schema": "padiem_mesh_failover/v1",
             # Who may claim. None means the device is connected nowhere yet,
@@ -720,6 +740,7 @@ class MeshFailoverSupervisor:
             # transport applies, and it moves BEFORE the claim.
             "route_target": decision.route_target,
             "epoch": decision.epoch,
+            "epoch_changed_at": epoch_changed_at,
             "local_target": self.local_target,
             "local_can_execute": self._local_can_execute(),
             "com2_restored": com2_restored,
@@ -732,7 +753,7 @@ class MeshFailoverSupervisor:
             # streaks are part of the persisted decision.
             "fault_streak": self.controller.fault_streak,
             "restore_streak": self.controller.restore_streak,
-            "ts": self.now(),
+            "ts": stamp,
         }
         route = None
         if self.routes:
@@ -969,6 +990,8 @@ def main(environ: Optional[dict[str, str]] = None) -> int:
       MESH_FAILOVER_FAULT_CONFIRMATIONS
       MESH_FAILOVER_RESTORE_CONFIRMATIONS
       MESH_FAILOVER_NOTIFY_COMMAND  optional delivery command (argv)
+      PADIEM_MESH_FAILOVER_ROUTE_DELIVERY 1 enables optional transport handoff (off by default)
+      PADIEM_MESH_ROUTE_COMMAND    absolute path of approved forward-owner delivery executable
       ORACLE_MESH_MESHCTRL_JS       the OFFICIAL meshctrl client path
       ORACLE_MESH_URL               this host's MeshCentral url
       ORACLE_MESH_LOGIN_USER        the MeshCentral operator account
@@ -1078,7 +1101,12 @@ def main(environ: Optional[dict[str, str]] = None) -> int:
                     ),
                 ),
             }
+        from .local_agent_mesh_failover_wiring import configured_route_delivery
+        route_delivery = configured_route_delivery(env)
+        if route_delivery is not None and routes is None:
+            raise ContractError("route delivery requires configured routes")
         supervisor = MeshFailoverSupervisor(
+            route_delivery=route_delivery,
             controller=controller,
             heartbeat_path=need("MESH_FAILOVER_HEARTBEAT_PATH"),
             presence=presence,

@@ -16,6 +16,7 @@ from app.history import (
     ORACLE_MESH_CLAIMABLE_SQL, _changed_rows, _iso, _now_iso,
 )
 from app.history_constants import ORACLE_MESH_FAIR_ORDER_SQL, oracle_mesh_command_slot_sql
+from app.history_store_mesh_failover import fail_unconfirmed_pending
 
 from command_line import device_line, run_line
 from page_expiry import finish_open_page, settle_expired_pages
@@ -100,6 +101,10 @@ class QueueHistoryStore(D1HistoryStore):
     shell_inputs = None
     #: #9124: the helper report inbox, so what it no longer needs leaves with the same poll.
     helper_reports = None
+
+    async def fail_unconfirmed_pending_dispatch(self, *, dispatch_id: str) -> bool:
+        """Settle only an already claimed, pending pre-epoch queue job."""
+        return await fail_unconfirmed_pending(self, dispatch_id)
 
     async def _discard_shell_input(self, row):
         if self.shell_inputs is not None and row is not None:

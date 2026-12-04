@@ -27,13 +27,13 @@ html[data-theme="light"] .app-shell::before { display: none; }
 html[data-theme="light"] .brand { color: var(--text); letter-spacing: -.02em; font-weight: 750; }
 html[data-theme="light"] .brand-mark,
 html[data-theme="light"] .assistant-avatar {
-  background: linear-gradient(135deg, #7768ee, #4f40ce);
+  background: var(--themes-light-avatar-fill);
   border: none;
   box-shadow: 0 6px 18px rgba(85,70,214,.18);
 }
 
 html[data-theme="light"] .new-chat {
-  background: #fff; border: 1px solid var(--line); color: var(--text);
+  background: var(--themes-light-white); border: 1px solid var(--line); color: var(--text);
   box-shadow: 0 3px 10px rgba(33,33,49,.03);
 }
 html[data-theme="light"] .topbar {
@@ -52,6 +52,9 @@ html[data-theme="light"] .login-button {
 
 /* 흰 두 번째 줄(rgba 흰색)이 라이트에서 묻힌다. 밝은 표면에서는 보조 토큰을 쓴다.
    #7817: 이 테마의 값은 padiem-tokens.css의 --hero-sub-color가 갖는다. */
+/* #7811 C4: this !important stays. padiem-cinematic-workspace.css sets the same
+   text with !important (var(--ws-control-muted-text)); this selector is more
+   specific, so the declaration has to be important to win. */
 html[data-theme="light"] .sidebar .history-empty { color: var(--text) !important; }
 
 
@@ -60,7 +63,7 @@ html[data-theme="light"] .composer { background: var(--composer-bg); border: 1px
 html[data-theme="light"] .composer-wrap { background: linear-gradient(to bottom, transparent, var(--bg) 28%, var(--bg)); }
 /* LIGHT chat-state — override dark cinematic chat selectors (padiem-editorial/rich) */
 html[data-theme="light"] .app-shell[data-state="chat"] .message-bubble { background: var(--user-bubble-bg); color: var(--user-bubble-text); border-color: var(--user-bubble-border); box-shadow: 0 2px 10px rgba(101,87,232,.06); backdrop-filter: none; }
-html[data-theme="light"] .app-shell[data-state="chat"] .assistant-avatar { background: linear-gradient(135deg, #7768ee, #4f40ce); border: none; color: #fff; box-shadow: 0 6px 18px rgba(85,70,214,.12); }
+html[data-theme="light"] .app-shell[data-state="chat"] .assistant-avatar { background: var(--themes-light-avatar-fill); border: none; color: var(--accent-contrast); box-shadow: 0 6px 18px rgba(85,70,214,.12); }
 
 html[data-theme="light"] .app-shell:is([data-state="chat"],[data-state="claw"]) .demo-label { background: var(--accent-soft); border-color: var(--line); color: var(--muted); }
 
@@ -86,7 +89,7 @@ html[data-theme="light"] .starter:hover { border-color: rgba(101,87,232,.16); bo
 html[data-theme="light"] .starter-icon { color: #6b6b7a; background: linear-gradient(180deg, #f3f2f8, #eceaf6); border: 1px solid rgba(101,87,232,.10); }
 html[data-theme="light"] .empty-state h1 { color: var(--text); text-shadow: none; letter-spacing: -.03em; }
 
-html[data-theme="light"] .sidebar-footer { border-top: 1px solid rgba(101,87,232,.06); }
+html[data-theme="light"] .sidebar-footer { border-top: 1px solid var(--sidebar-footer-border); }
 html[data-theme="light"] .composer textarea::placeholder { color: var(--placeholder); }
 html[data-theme="light"] .message-bubble {
   background: var(--user-bubble-bg); color: var(--user-bubble-text);
@@ -128,7 +131,7 @@ html[data-theme="dark"] .assistant-avatar {
 }
 html:is([data-theme="light"],[data-theme="dark"]) :is(.brand-mark,.assistant-avatar)::after { display: none; }
 html[data-theme="dark"] .new-chat {
-  background: #1b1d21; border-color: var(--utility-edge); color: rgba(255,255,255,.88);
+  background: var(--themes-dark-chip-fill); border-color: var(--utility-edge); color: rgba(255,255,255,.88);
   box-shadow: none;
   backdrop-filter: none;
 }
@@ -140,7 +143,7 @@ html[data-theme="dark"] .topbar {
 }
 html[data-theme="dark"] .model-pill,
 html[data-theme="dark"] .login-button {
-  background: #1b1d21; border-color: var(--utility-edge); color: rgba(255,255,255,.76);
+  background: var(--themes-dark-chip-fill); border-color: var(--utility-edge); color: rgba(255,255,255,.76);
   box-shadow: none;
   backdrop-filter: none;
 }
@@ -159,7 +162,7 @@ html[data-theme="dark"] .starter:not(:disabled):hover {
   box-shadow: 0 2px 8px rgba(0,0,0,.20);
 }
 html[data-theme="dark"] .message-bubble {
-  background: var(--user-bubble-bg); color: rgba(255,255,255,.92); border-color: var(--card-border);
+  background: var(--user-bubble-bg); color: var(--themes-ink-strong); border-color: var(--card-border);
   box-shadow: none;
   backdrop-filter: none;
 }
@@ -192,7 +195,7 @@ html[data-theme="cinematic"] .assistant-avatar {
 }
 html[data-theme="cinematic"] .new-chat {
   background: linear-gradient(145deg, rgba(200,230,255,.10), var(--surface-veil-panel)), rgba(8,12,20,.7);
-  border-color: var(--film-edge); color: rgba(255,255,255,.92);
+  border-color: var(--film-edge); color: var(--themes-ink-strong);
   backdrop-filter: blur(14px);
 }
 html[data-theme="cinematic"] .topbar {
@@ -211,7 +214,7 @@ html[data-theme="cinematic"] .preview-dot { box-shadow: 0 0 14px rgba(136,201,25
 html[data-theme="cinematic"] .empty-state h1 { color: #fff; text-shadow: 0 16px 36px rgba(0,0,0,.5), 0 0 32px var(--film-blue-glow); letter-spacing: -.04em; }
 
 html[data-theme="cinematic"] .message-bubble {
-  background: rgba(255,255,255,.085); color: rgba(255,255,255,.92); border-color: var(--film-edge);
+  background: rgba(255,255,255,.085); color: var(--user-bubble-text); border-color: var(--film-edge);
   box-shadow: 0 0 18px var(--film-blue-glow), inset 0 1px 0 rgba(255,255,255,.05);
   backdrop-filter: blur(14px);
 }
@@ -225,7 +228,7 @@ html:is([data-theme="light"],[data-theme="dark"],[data-theme="padiem-home"]) bod
 html:is([data-theme="dark"],[data-theme="cinematic"],[data-theme="padiem-home"]) body::before { background: var(--themes-c3-body-before-surface); box-shadow: var(--themes-c3-body-before-shadow); }
 html:is([data-theme="dark"],[data-theme="cinematic"],[data-theme="padiem-home"]) body::after { opacity: var(--themes-c3-body-grain-opacity); }
 html[data-theme="padiem-home"] body::after {
-  background-image: linear-gradient(rgba(26,34,48,.06) 1px, transparent 1px),
+  background-image: linear-gradient(var(--themes-home-ink-wash) 1px, transparent 1px),
     linear-gradient(90deg, rgba(26,34,48,.04) 1px, transparent 1px);
   background-size: 72px 72px, 72px 72px;
 }
@@ -235,9 +238,9 @@ html[data-theme="padiem-home"] .app-shell::before {
 }
 html[data-theme="padiem-home"] .sidebar {
   background: linear-gradient(180deg, var(--surface-veil-haze), rgba(250,252,255,.58));
-  border-right: 1px solid rgba(26,34,48,.08);
+  border-right: 1px solid var(--themes-home-ink-hairline);
   border-top: 1px solid rgba(255,255,255,.6);
-  box-shadow: 14px 0 44px rgba(26,34,48,.08), inset 0 1px 0 rgba(255,255,255,.7);
+  box-shadow: 14px 0 44px var(--themes-home-ink-hairline), inset 0 1px 0 var(--themes-home-glint);
   backdrop-filter: blur(20px) saturate(110%);
   /* #8954-8: bright sidebar muted text needs its existing dark text role. */
   --ws-control-muted-text: var(--text);
@@ -245,10 +248,10 @@ html[data-theme="padiem-home"] .sidebar {
 html[data-theme="padiem-home"] .brand { color: var(--text-deep-ink); letter-spacing: .02em; font-weight: 600; }
 html[data-theme="padiem-home"] .brand-mark,
 html[data-theme="padiem-home"] .assistant-avatar {
-  background: rgba(255,255,255,.72);
+  background: var(--themes-home-glass-fill);
   border: 1px solid var(--line);
   color: var(--text-deep-ink);
-  box-shadow: 0 6px 18px rgba(26,34,48,.08);
+  box-shadow: 0 6px 18px var(--themes-home-ink-hairline);
 }
 html[data-theme="padiem-home"] .brand-mark::after,
 html[data-theme="padiem-home"] .assistant-avatar::after {
@@ -260,55 +263,54 @@ html[data-theme="padiem-home"] .new-chat {
   backdrop-filter: blur(12px);
 }
 html[data-theme="padiem-home"] .topbar {
-  background: linear-gradient(180deg, rgba(255,255,255,.68), rgba(250,252,255,.45));
-  border-bottom: 1px solid rgba(26,34,48,.08);
-  box-shadow: inset 0 1px 0 rgba(255,255,255,.7), 0 4px 18px rgba(26,34,48,.06);
+  background: linear-gradient(180deg, var(--themes-home-glass-fill-soft), rgba(250,252,255,.45));
+  border-bottom: 1px solid var(--themes-home-ink-hairline);
+  box-shadow: inset 0 1px 0 var(--themes-home-glint), 0 4px 18px var(--themes-home-ink-wash);
   backdrop-filter: blur(20px) saturate(115%);
 }
 html[data-theme="padiem-home"] .model-pill,
 html[data-theme="padiem-home"] .login-button {
-  background: rgba(255,255,255,.68); border-color: var(--line); color: #2a3446;
+  background: var(--themes-home-glass-fill-soft); border-color: var(--line); color: #2a3446;
 }
 html:is([data-theme="light"],[data-theme="padiem-home"]) .eyebrow { color: var(--accent); letter-spacing: .14em; }
 html:is([data-theme="light"],[data-theme="dark"],[data-theme="cinematic"],[data-theme="padiem-home"]) .eyebrow::before { background: var(--accent); box-shadow: var(--themes-c3-eyebrow-glow); }
-html[data-theme="padiem-home"] .empty-state h1 { color: var(--text-deep-ink); text-shadow: 0 6px 18px rgba(26,34,48,.08); }
+html[data-theme="padiem-home"] .empty-state h1 { color: var(--text-deep-ink); text-shadow: 0 6px 18px var(--themes-home-ink-hairline); }
 html:is([data-theme="light"],[data-theme="dark"],[data-theme="cinematic"],[data-theme="padiem-home"]) .empty-copy { color: var(--themes-c3-empty-copy-ink); }
 html[data-theme="padiem-home"] .starter {
   background: linear-gradient(180deg, rgba(255,255,255,.82), rgba(250,252,255,.68));
-  border: 1px solid rgba(26,34,48,.08);
-  border-top: 1px solid rgba(255,255,255,.85);
+  border: 1px solid var(--themes-home-ink-hairline);
+  border-top: 1px solid var(--themes-home-glint-strong);
   color: var(--text-deep-ink);
   box-shadow: 0 10px 28px rgba(26,34,48,.07), inset 0 1px 0 rgba(255,255,255,.8);
   backdrop-filter: blur(16px);
 }
 html[data-theme="padiem-home"] .starter-icon {
-  background: rgba(26,34,48,.06); border: 1px solid rgba(26,34,48,.08); color: #3a4a62;
+  background: var(--themes-home-ink-wash); border: 1px solid var(--themes-home-ink-hairline); color: #3a4a62;
 }
 html[data-theme="padiem-home"] .message-bubble {
   background: var(--user-bubble-bg); color: var(--user-bubble-text);
   border-color: transparent;
-  box-shadow: 0 4px 16px rgba(26,34,48,.10);
+  box-shadow: 0 4px 16px var(--themes-home-ink-rule);
 }
 html:is([data-theme="light"],[data-theme="padiem-home"]) .assistant-content { color: var(--themes-answer-ink); }
 html[data-theme="padiem-home"] .assistant-meta { color: #5a6578; }
-html[data-theme="padiem-home"] .composer { background: linear-gradient(180deg, rgba(255,255,255,.88), rgba(250,252,255,.78)); border-color: rgba(26,34,48,.10); border-top: 1px solid rgba(255,255,255,.9); box-shadow: 0 14px 40px rgba(26,34,48,.09), inset 0 1px 0 rgba(255,255,255,.85); backdrop-filter: blur(18px); }
+html[data-theme="padiem-home"] .composer { background: var(--themes-home-composer-fill); border-color: var(--themes-home-ink-rule); border-top: 1px solid rgba(255,255,255,.9); box-shadow: 0 14px 40px rgba(26,34,48,.09), inset 0 1px 0 var(--themes-home-glint-strong); backdrop-filter: blur(18px); }
 html[data-theme="padiem-home"] .composer-wrap { background: linear-gradient(to bottom, transparent, rgba(230,233,238,.84) 32%, var(--bg) 78%); }
 /* PADIEM_HOME chat-state — override dark cinematic chat selectors */
-html[data-theme="padiem-home"] .app-shell[data-state="chat"] .message-bubble { background: var(--user-bubble-bg); color: var(--user-bubble-text); border-color: transparent; box-shadow: 0 4px 16px rgba(26,34,48,.10); }
-html[data-theme="padiem-home"] .app-shell[data-state="chat"] .assistant-avatar { background: rgba(255,255,255,.72); border: 1px solid var(--line); color: var(--text-deep-ink); box-shadow: 0 6px 18px rgba(26,34,48,.08); }
+html[data-theme="padiem-home"] .app-shell[data-state="chat"] .message-bubble { background: var(--user-bubble-bg); color: var(--user-bubble-text); border-color: transparent; box-shadow: 0 4px 16px var(--themes-home-ink-rule); }
+html[data-theme="padiem-home"] .app-shell[data-state="chat"] .assistant-avatar { background: var(--themes-home-glass-fill); border: 1px solid var(--line); color: var(--text-deep-ink); box-shadow: 0 6px 18px rgba(26,34,48,.08); }
 html:is([data-theme="light"],[data-theme="padiem-home"]) .app-shell[data-state="chat"] .assistant-meta { color: var(--muted); }
-html[data-theme="padiem-home"] .app-shell:is([data-state="chat"],[data-state="claw"]) .demo-label { background: rgba(255,255,255,.62); border-color: rgba(26,34,48,.10); color: var(--muted); }
+html[data-theme="padiem-home"] .app-shell:is([data-state="chat"],[data-state="claw"]) .demo-label { background: var(--themes-home-glass-wash); border-color: var(--themes-home-ink-rule); color: var(--muted); }
 html:is([data-theme="light"],[data-theme="padiem-home"]) .app-shell[data-state="chat"] .assistant-content { color: var(--themes-answer-ink); }
 html:is([data-theme="light"],[data-theme="padiem-home"]) .app-shell[data-state="chat"] .assistant-message::before { background: var(--themes-message-stripe); }
-html[data-theme="padiem-home"] .app-shell[data-state="chat"] .composer { background: linear-gradient(180deg, rgba(255,255,255,.88), rgba(250,252,255,.78)); }
+html[data-theme="padiem-home"] .app-shell[data-state="chat"] .composer { background: var(--themes-home-composer-fill); }
 /* Bright chat — assistant answer subtree.
-   .rich-response (and answer-action / reference-note) hold an
-   !important near-white color from padiem-surfaces.css, loaded via @import
-   in padiem-cinematic-chat.css, so the parent .assistant-content alone was
-   insufficient — the actual paragraph and button text stayed near-white on
-   bright pages. Override the descendant that owns the visible glyphs with
-   bright-theme tokens, scoped to active chat so DARK / CINEMATIC remain
-   untouched. */
+   The descendants that own the visible glyphs get bright-theme ink, scoped to
+   active chat so DARK / CINEMATIC remain untouched.
+   The !important stays (#7811 C4, measured in a browser with the declaration
+   made normal): .answer-action then lost to a competing color rule in light and
+   padiem-home (its computed color changed from the answer ink to a white veil).
+   The other selectors in this list already win on specificity alone. */
 /* #7811 C3: bright themes share one winning ink consumer; the unchanged
    per-theme --themes-answer-ink values stay in padiem-tokens.css. The :is()
    branch preserves the old attribute-selector specificity. */
