@@ -231,7 +231,11 @@ def test_a_running_helper_job_shows_its_output_before_it_ends(real_lane, case):
     assert state.startswith(b"PADIEM_DETACHED:running"), state
     # pc_shell_read's page script answers from it, and the reply file has nothing yet.
     part, committed = _page(job, 0)
-    assert part and committed >= len(part) and mid.startswith(part)
+    # The page is read after the first sample while the spool keeps growing (an 80 KB line arrives in frames,
+    # so the first sample can hold only the front of the first line). The page is raw spool bytes: it must be
+    # a prefix of the spool as it is after the page was read, which only ever grows.
+    later = spool.read_bytes()
+    assert part and committed >= len(part) and later.startswith(part)
     assert (folder / "partial.bin").stat().st_size == 0
 
     # When the job has ended the finished output is the same bytes.

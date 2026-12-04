@@ -55,7 +55,7 @@ from .local_agent_meshcentral_private_reader import (
 from .local_agent_pc_image_transport import image_for_transport, IMAGE_WIRE_PREVIEW_THRESHOLD
 from .local_agent_pc_image_preview import preview_script, preview_bytes
 from .local_agent_meshcentral_command_port import (
-    _MAX_ARGV_ELEMENT_BYTES as _OS_ARGV_ELEMENT_BYTES,
+    _MAX_ARGV_ELEMENT_BYTES as _OS_ARGV_ELEMENT_BYTES, refusal_body as _refusal_body,
 )
 from .local_agent_helper_attachment import pipe_client_template
 from .local_agent_mesh_user_heartbeat import USER_HELPER_TRANSPORT_HEARTBEAT_PS
@@ -2073,9 +2073,10 @@ class OracleMeshExecutor:
                 # The port refused before the PC was asked. Collapsing that into
                 # ``no_reply`` would report a silent console for a command that
                 # never ran, so the two observations stay separate.
-                self._trace_command(dispatch, phases.REFUSED, started, reason="port")
+                self._trace_command(dispatch, phases.REFUSED, started, reason="port",
+                                    code=getattr(exc, "stage_code", None))
                 return OracleMeshExecutionOutcome(
-                    termination="not_executed", exit_code=None, body=b"",
+                    termination="not_executed", exit_code=None, body=_refusal_body(exc),
                 )
             self._trace_command(
                 dispatch, phases.ERROR, started, error_type=type(exc).__name__,
