@@ -170,6 +170,10 @@ class PcPairingStore(Protocol):
         self, *, user_id: str, link_id: str, root_ref: str, now: datetime,
     ) -> dict[str, Any]: ...
 
+    async def seed_reported_share_candidates(
+        self, *, device_id: Any, candidates: list[dict[str, Any]], moment: str,
+    ) -> int: ...
+
     async def links_for_owner(self, *, user_id: str) -> list[dict[str, Any]]: ...
 
     async def list_active_device_ids(self) -> list[str]: ...
@@ -2159,6 +2163,40 @@ class D1PcPairingStore:
         await self._write_roots(owner, link["link_id"], link["roots"] + added, moment)
         stored = await self._read_link(owner, link["link_id"])
         return stored if stored is not None else link
+
+    async def seed_reported_share_candidates(
+        self, *, device_id: Any, candidates: list[dict[str, Any]], moment: str,
+    ) -> int:
+        """#7978 PR-B: keep a PC's reported share units as candidates on its live links.
+
+        The report names an active, unpaused pairing, so the candidates land on the
+        accounts that already own this PC. Nothing is approved or granted here: an
+        owner still has to pick each share. The same share under two mapped letters
+        is one candidate (``seed_share_candidates`` dedupes by share address), and
+        a revoked or pending link is left exactly as its owner left it.
+        """
+        if not is_pc_device_id(device_id) or not isinstance(candidates, list) or not candidates:
+            return 0
+        rows = await self._all(
+            "SELECT user_id, link_id FROM pc_device_links "
+            "WHERE mesh_node_id=? AND state='active' AND paused_at IS NULL LIMIT 100",
+            device_id,
+        )
+        seeded = 0
+        for row in rows:
+            owner, link_id = row.get("user_id"), row.get("link_id")
+            if not isinstance(owner, str) or not isinstance(link_id, str):
+                continue
+            link = await self._read_link(owner, link_id)
+            if link is None:
+                continue
+            before = len(link["roots"])
+            updated = await self.seed_share_candidates(
+                owner=owner, link=link, candidates=candidates, moment=moment,
+            )
+            if len(updated["roots"]) > before:
+                seeded += 1
+        return seeded
 
     async def approve_share_candidate(
         self, *, user_id: str, link_id: str, root_ref: str, now: datetime,

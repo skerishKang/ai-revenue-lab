@@ -541,6 +541,77 @@ def _current_user() -> str:
     return f"{domain}{os.sep}{name}" if domain else name
 
 
+#: #7978 PR-B: one share unit per line, and never more than this many.
+SHARE_CANDIDATES_MAX = 8
+#: The drives this signed-in user has mapped, as ``letter=//server/share``. It
+#: reads this session's own mappings only (a SYSTEM or another user's mapping is
+#: not visible to it), opens no connection, lists no folder and reads no
+#: credential; a session with nothing mapped prints nothing.
+SHARE_CANDIDATES_SCRIPT = (
+    "$ErrorActionPreference = 'SilentlyContinue';"
+    "$b = [char]92;"
+    "@(Get-PSDrive -PSProvider FileSystem |"
+    " Where-Object { $_.DisplayRoot -and $_.DisplayRoot.StartsWith([string]$b + $b) } |"
+    " ForEach-Object { $_.Name.ToUpperInvariant() + ':=' + ('//' + $_.DisplayRoot.TrimStart($b).Replace($b, '/')) } |"
+    " Select-Object -First " + str(SHARE_CANDIDATES_MAX) + ")"
+    " -join [Environment]::NewLine"
+)
+
+
+def _share_candidate(line: str) -> str | None:
+    """One reported mapping reduced to its share unit, or ``None`` for anything else."""
+    text = line.strip()
+    if not text or len(text) > 200 or any(ord(ch) < 32 for ch in text):
+        return None
+    drive, marker, remainder = text.partition("=")
+    if not marker or re.fullmatch(r"[A-Za-z]:", drive.strip()) is None:
+        return None
+    path = remainder.strip().replace("\\", "/")
+    if not path.startswith("//"):
+        return None
+    parts = [part for part in path[2:].split("/") if part]
+    if len(parts) < 2 or any(part in {".", ".."} for part in parts):
+        return None
+    # A mapped drive can point inside a share; the approval unit is the share.
+    host, share = parts[0], parts[1]
+    if ":" in host or "@" in host or ":" in share:
+        return None
+    return drive.strip().upper() + "=//" + host + "/" + share
+
+
+def read_share_candidates(run: Runner, powershell: str) -> list[str]:
+    """The share units this user's own session can see (#7978 PR-B).
+
+    Candidates only: nothing here grants a share, the owner approves each one
+    separately, and the entries carry a share name - never a credential, a folder
+    listing or a local path. Best effort and read-only: a failed or empty read
+    reports no candidate at all, which is what a signed-out session looks like.
+    """
+    try:
+        completed = run([
+            powershell, "-NoProfile", "-NonInteractive",
+            "-ExecutionPolicy", "Bypass", "-Command", SHARE_CANDIDATES_SCRIPT,
+        ])
+    except Exception:
+        return []
+    if getattr(completed, "returncode", 1) != 0:
+        return []
+    candidates: list[str] = []
+    seen: set[str] = set()
+    for line in str(getattr(completed, "stdout", "") or "").splitlines():
+        entry = _share_candidate(line)
+        if entry is None:
+            continue
+        key = entry.split("=", 1)[1].casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        candidates.append(entry)
+        if len(candidates) >= SHARE_CANDIDATES_MAX:
+            break
+    return candidates
+
+
 def provision_user_helper(
     *,
     device_id: str,
@@ -591,6 +662,8 @@ def provision_user_helper(
     shell = powershell or windows_powershell_executable()
     if not shell:
         return done(STATUS_NOT_INSTALLED, "powershell_missing")
+    # #7978 PR-B: what this user's session can see, recorded as candidates only.
+    base["share_candidates"] = read_share_candidates(runner, shell)
 
     secret_created = False
     try:

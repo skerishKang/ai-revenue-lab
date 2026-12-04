@@ -34,7 +34,15 @@ HELPER_UPDATE_RESULTS = frozenset({"current", "pending", "success", "hash_mismat
 REGISTRATION_ERRORS = frozenset({"updater_running", "excluded_computer", "missing_fixed_source",
                                  "invalid_install_record", "installed_digest_mismatch", "task_registration_failed",
                                  "task_registration_timeout", "task_process_start_failed", "version_unavailable"})
-HELPER_READY_OPTIONAL_KEYS = frozenset({"helper_sha256", "helper_version", "mesh_agent_version",
+#: #7978 PR-B: share units the signed-in user's session can see. Each entry is one
+#: share unit (``\\server\share``), optionally under the letter the user mapped it
+#: to (``Z:=\\server\share``). Names only: no credential, folder listing or local
+#: path has a shape here, so none can ride this field.
+_MAX_SHARE_CANDIDATES = 8
+_SHARE_CANDIDATE_MAX_CHARS = 200
+_SHARE_CANDIDATE_PATH_MAX_CHARS = 512
+_SHARE_LETTER = re.compile(r"[A-Za-z]:")
+HELPER_READY_OPTIONAL_KEYS = frozenset({"helper_sha256", "helper_version", "mesh_agent_version", "share_candidates",
                                       "update_result", "update_registration_error", "auto_update", "update_target_sha256",
                                       "helper_status_present", "updater_source_present", "updater_source_sha256", "updater_task_present",
                                       # #8359 F7: the SYSTEM self-heal watcher task (#8193) is observed like the updater task.
@@ -49,6 +57,70 @@ HELPER_READY_OPTIONAL_KEYS = frozenset({"helper_sha256", "helper_version", "mesh
 
 class HelperReadyError(ValueError):
     """Malformed readiness; messages never contain a reported value."""
+
+
+def share_candidate(value: Any) -> dict[str, Any] | None:
+    r"""One reported share unit in the one spelling the grant stores (#7978 PR-B).
+
+    ``\\server\share`` becomes ``//server/share``; a mapped letter is kept beside
+    it as ``mapped_drive`` and never replaces the share address, because the
+    scope is judged on the share, not on the letter. Anything that is not a
+    share unit - a bare server, a relative path, a folder outside a share - is
+    ``None``. No credential, user name or file path has a shape here.
+    """
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if (not text or len(text) > _SHARE_CANDIDATE_MAX_CHARS
+            or any(ord(ch) < 32 or ord(ch) == 0x7F for ch in text)
+            or "*" in text or "?" in text):
+        return None
+    mapped = None
+    if not (text.startswith("\\\\") or text.startswith("//")):
+        drive, marker, remainder = text.partition("=")
+        if not marker or _SHARE_LETTER.fullmatch(drive.strip()) is None:
+            return None
+        mapped = drive.strip().upper()
+        text = remainder.strip()
+    path = text.replace("\\", "/")
+    if not path.startswith("//"):
+        return None
+    path = "//" + path[2:].replace("//", "/").lstrip("/").rstrip("/")
+    parts = [part for part in path[2:].split("/") if part]
+    if len(parts) < 2 or len(path) > _SHARE_CANDIDATE_PATH_MAX_CHARS:
+        return None
+    if any(part in {".", ".."} for part in parts):
+        return None
+    # The approval unit is the share, so a report that names a folder inside one
+    # names its share. A host is a name, never a credential: no user:pass@host.
+    host, share = parts[0], parts[1]
+    if ":" in host or "@" in host or ":" in share:
+        return None
+    unit = "//" + host + "/" + share
+    return {"path": unit, "mapped_drive": mapped, "label": share}
+
+
+def validate_share_candidates(value: Any) -> list[dict[str, Any]]:
+    """The share units one report may carry, deduplicated by share address.
+
+    A report that names any entry that is not a share unit is refused whole, the
+    same way every other optional field is: the reporter must not be able to
+    smuggle free text in beside a valid share. The same share under two letters
+    is one candidate, and the first letter seen is kept as the hint.
+    """
+    if not isinstance(value, (list, tuple)) or len(value) > _MAX_SHARE_CANDIDATES:
+        raise HelperReadyError("invalid share candidates")
+    kept: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for entry in value:
+        candidate = share_candidate(entry)
+        if candidate is None:
+            raise HelperReadyError("invalid share candidate")
+        if candidate["path"].casefold() in seen:
+            continue
+        seen.add(candidate["path"].casefold())
+        kept.append(candidate)
+    return kept
 
 
 def validate_mesh_agent_version(value: Any) -> str | None:
@@ -152,8 +224,11 @@ def validate_helper_ready(value: Any) -> dict[str, Any]:
         # Any value other than a real boolean is "not known": it never rejects the whole report.
         flag = value["system_helper_present"]
         result["system_helper_present"] = flag if type(flag) is bool else None
+    if "share_candidates" in value:
+        result["share_candidates"] = validate_share_candidates(value["share_candidates"])
     return result
 
 
 __all__ = ["HELPER_READY_FLAGS", "HELPER_READY_KEYS", "HELPER_READY_OPTIONAL_KEYS",
-           "HelperReadyError", "validate_helper_ready", "validate_mesh_agent_version"]
+           "HelperReadyError", "share_candidate", "validate_helper_ready",
+           "validate_mesh_agent_version", "validate_share_candidates"]
