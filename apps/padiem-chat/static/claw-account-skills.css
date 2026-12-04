@@ -76,9 +76,6 @@
 .account-skill-offer[hidden],
 .account-skill-review[hidden],
 .account-skill-detail[hidden] { display: none; }
-html[data-theme="padiem-glass"] .account-skill-offer,
-html[data-theme="padiem-glass"] .account-skill-library-item,
-html[data-theme="padiem-glass"] .account-skill-detail { box-shadow: 0 6px 28px rgba(15, 23, 42, .08); }
 @media (max-width: 430px) {
   .account-skill-offer,
   .account-skill-library-item,
