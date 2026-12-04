@@ -232,3 +232,17 @@ def finalize_skill_response(response, selected):
     if response is None or response.status_code != 200:
         return response
     return with_skill_header(response, selected)
+
+def live_skill_response(
+    adapter, run, args, completed, unverified_terminal, sources, selected,
+):
+    """Keep the original verified live callbacks and decorate only response."""
+    from .claw_live_events import live_claw_sse
+
+    response = live_claw_sse(
+        adapter, run, args,
+        on_completed=completed,
+        on_terminal_without_answer=unverified_terminal,
+        sources=sources,
+    )
+    return with_skill_header(response, selected)
