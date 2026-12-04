@@ -22,7 +22,7 @@ def test_active_chat_keeps_bright_glass_composer_surface() -> None:
     assert background is not None and "rgba(255, 255, 255, .94)" in background
     assert background is not None and "var(--glass-composer-surface)" in background
     # #8008 15차: 값만 단정한다. 중요도 캡은 계산값을 바꾸지 않는 구현 detail.
-    assert declaration(rule, "color") == "#17202a"
+    assert declaration(rule, "color") == "var(--glass-brand-ink)"
 
 
 def test_active_chat_textarea_stays_transparent_with_dark_foreground() -> None:
@@ -30,8 +30,8 @@ def test_active_chat_textarea_stays_transparent_with_dark_foreground() -> None:
         'html[data-theme="padiem-glass"] body .app-shell[data-state="chat"] .composer textarea'
     )
     assert declaration(rule, "background") == "transparent"
-    assert declaration(rule, "color") == "#17202a"
-    assert declaration(rule, "caret-color") == "#17202a"
+    assert declaration(rule, "color") == "var(--glass-brand-ink)"
+    assert declaration(rule, "caret-color") == "var(--glass-brand-ink)"
     assert "#ffffff" not in " ".join(rule.declarations.values())
 
 
