@@ -101,15 +101,18 @@ STT_LIVE_TOKEN_PATH = "/internal/v1/voice/live-token"
 #: contract's own default and avoids pinning a wrong language onto a customer.
 VOICE_STT_LANGUAGE = "auto"
 
-#: The STT contract caps decoded audio at 3 MiB; base64 inflates by ~4/3, so the
-#: browser envelope is bounded slightly above that and still fails closed here
-#: before anything is forwarded.
-MAX_AUDIO_BASE64_CHARS = 5 * 1024 * 1024
+#: Groq's direct multipart file attachment is at most 25 MB, decimal.
+#: tier-limit-keep: 3 official Groq 25 MB direct upload ceiling
+GROQ_DIRECT_ATTACHMENT_BYTES = 25_000_000
+#: Base64 is 4 encoded bytes per 3 decoded bytes, rounded upward.
+#: tier-limit-keep: 4 bounded browser base64 transport memory
+MAX_AUDIO_BASE64_CHARS = 4 * ((GROQ_DIRECT_ATTACHMENT_BYTES + 2) // 3)
 
-#: Maximum size of the raw voice transcription request body. It must cover the
-#: reviewed 5 MiB base64 envelope plus a modest JSON wrapper; larger bodies
-#: are rejected before they are materialized into memory.
-MAX_VOICE_TRANSCRIBE_BYTES = MAX_AUDIO_BASE64_CHARS + 65536
+#: The browser request is JSON/base64, not Groq multipart. Keep the envelope
+#: bounded without rejecting a full 25 MB recording encoded as base64.
+#: tier-limit-keep: 4 physical JSON metadata allowance
+VOICE_TRANSCRIBE_METADATA_BYTES = 65_536
+MAX_VOICE_TRANSCRIBE_BYTES = MAX_AUDIO_BASE64_CHARS + VOICE_TRANSCRIBE_METADATA_BYTES
 
 #: The live-token request carries no audio. It is one small JSON object, and
 #: the STT Worker's own live-token route is bounded far below this.
@@ -129,7 +132,9 @@ _MAX_RESPONSE_BYTES = 1024 * 1024
 
 
 def _error(code: str, status: int) -> JSONResponse:
-    return JSONResponse({"error": {"code": code, "message": code}}, status_code=status)
+    # Only fixed 413 explanations; the provider response text is never exposed.
+    messages = {"audio_too_large": '녹음 파일은 25MB까지 보낼 수 있습니다. 녹음을 짧게 나누어 다시 시도해 주세요.', "request_too_large": '녹음 요청이 너무 큽니다. 녹음을 짧게 나누어 다시 시도해 주세요.'}
+    return JSONResponse({"error": {"code": code, "message": messages.get(code, code)}}, status_code=status)
 
 
 def _identity_key(settings: Any, canonical_session_id: str) -> str:
@@ -236,6 +241,8 @@ def _read_audio(payload: object) -> tuple[str, str]:
         raise ValueError("invalid_audio") from None
     if not decoded:
         raise ValueError("invalid_audio")
+    if len(decoded) > GROQ_DIRECT_ATTACHMENT_BYTES:
+        raise ValueError("audio_too_large")
     mime_type = payload.get("mime_type")
     if mime_type is not None:
         if not isinstance(mime_type, str):
@@ -288,7 +295,7 @@ async def voice_transcribe(request: Request) -> JSONResponse:
     try:
         raw_body = await read_bounded_request_body(
             request,
-            max_bytes=(3 * 1024 * 1024 if media_type == "application/octet-stream" else MAX_VOICE_TRANSCRIBE_BYTES),
+            max_bytes=(GROQ_DIRECT_ATTACHMENT_BYTES if media_type == "application/octet-stream" else MAX_VOICE_TRANSCRIBE_BYTES),
         )
     except RequestBodyTooLarge:
         return _error("request_too_large", 413)
@@ -308,7 +315,8 @@ async def voice_transcribe(request: Request) -> JSONResponse:
         try:
             mime_type, audio_base64 = _read_audio(payload)
         except ValueError as exc:
-            return _error(str(exc), 400)
+            code = str(exc)
+            return _error(code, 413 if code == "audio_too_large" else 400)
 
     try:
         session = await _canonical_session(request)
@@ -349,7 +357,7 @@ async def voice_transcribe(request: Request) -> JSONResponse:
                 code = candidate
         except Exception:
             pass
-        return _error(code, 403 if status in (401, 403) else 502)
+        return _error(code, 413 if status == 413 and code in ("audio_too_large", "request_too_large") else 403 if status in (401, 403) else 502)
 
     try:
         parsed = json.loads(raw.decode("utf-8"))

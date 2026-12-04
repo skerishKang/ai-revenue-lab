@@ -114,8 +114,13 @@ async def voice_stt_rpc(request: Request) -> JSONResponse:
             language = payload.get("language")
             audio = payload.get("audioDataUrl")
             if not isinstance(language, str) or not language.strip() or \
-                    not isinstance(audio, str) or not audio.startswith("data:") or \
-                    len(audio) > MAX_AUDIO_BASE64_CHARS:
+                    not isinstance(audio, str) or not audio.startswith("data:"):
+                return _error(400, "invalid_request", "invalid request body")
+            # Only the encoded audio counts against the base64 bound.
+            # A full provider-legal attachment must not be refused because its
+            # data:audio/...;base64, MIME header adds characters to the field.
+            prefix, comma, encoded = audio.partition(",")
+            if not comma or not prefix or not encoded or len(encoded) > MAX_AUDIO_BASE64_CHARS:
                 return _error(400, "invalid_request", "invalid request body")
             status, raw = await transport.transcribe(
                 body={"language": language, "audioDataUrl": audio},

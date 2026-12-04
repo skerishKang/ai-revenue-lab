@@ -38,6 +38,11 @@ def test_parse_audio_data_url_decodes_and_maps_extension():
 
     mp3 = c.parse_audio_data_url(_data_url("audio/mpeg", b"abcd"))
     assert mp3 is not None and mp3.extension == "mp3"
+    flac = c.parse_audio_data_url(_data_url("audio/flac", b"abcd"))
+    assert flac is not None and flac.extension == "flac"
+    mpga = c.parse_audio_data_url(_data_url("audio/mpga", b"abcd"))
+    assert mpga is not None and mpga.extension == "mpga"
+    assert c.parse_audio_data_url(_data_url("audio/aac", b"abcd")) is None
 
 
 def test_parse_audio_data_url_rejects_bad_input():

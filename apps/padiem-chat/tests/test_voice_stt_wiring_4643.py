@@ -135,7 +135,7 @@ def test_constants_match_reviewed_chunking_contract():
         console.log([m.RECORDED_MIN_CHUNK_MS, m.RECORDED_SILENCE_CUT_MS, m.RECORDED_MAX_CHUNK_MS].join(','));
         """
     )
-    assert out == "4000,700,20000"
+    assert out == "4000,700,30000"
 
 
 # ---------------------------------------------------------------------------

@@ -94,6 +94,7 @@ VOICE_KEYS = (
     "voice-error",
     "voice-error-permission",
     "voice-error-unsupported",
+    "voice-error-audio-size",
 )
 
 FORBIDDEN_SOURCE_TOKENS = (

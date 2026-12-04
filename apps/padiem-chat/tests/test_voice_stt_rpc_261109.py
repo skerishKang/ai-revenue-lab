@@ -169,12 +169,29 @@ def test_transcribe_forwards_language_and_audio_and_enforces_the_audio_bound():
     assert response.status_code == 200
     assert transport.calls[0][1] == {"language": "ko", "audioDataUrl": AUDIO_DATA_URL}
 
-    oversized = "data:audio/pcm;base64," + "A" * (5 * 1024 * 1024 + 1)
+    # The old 5 MiB threshold is narrower than Groq's direct-file cap.
+    # A valid base64 field above that retired value now passes unchanged.
+    accepted = "data:audio/pcm;base64," + "A" * (5 * 1024 * 1024 + 4)
+    response = rpc(app, {"op": "transcribe", "productId": "p1", "sessionId": "s1",
+                         "language": "ko", "audioDataUrl": accepted})
+    assert response.status_code == 200
+    assert transport.calls[1][1]["audioDataUrl"] == accepted
+
+    # The exact maximum legal base64 length includes a data URL prefix;
+    # the prefix must not accidentally reduce the actual file allowance.
+    from app.voice_stt_routes import MAX_AUDIO_BASE64_CHARS
+    exact = "data:audio/webm;base64," + "A" * MAX_AUDIO_BASE64_CHARS
+    response = rpc(app, {"op": "transcribe", "productId": "p1", "sessionId": "s1",
+                         "language": "ko", "audioDataUrl": exact})
+    assert response.status_code == 200
+    assert transport.calls[2][1]["audioDataUrl"] == exact
+
+    oversized = "data:audio/webm;base64," + "A" * (MAX_AUDIO_BASE64_CHARS + 1)
     response = rpc(app, {"op": "transcribe", "productId": "p1", "sessionId": "s1",
                          "language": "ko", "audioDataUrl": oversized})
     assert response.status_code == 400
     assert response.json()["error"]["code"] == "invalid_request"
-    assert len(transport.calls) == 1
+    assert len(transport.calls) == 3
 
 
 def test_bad_proof_and_replayed_service_id_are_refused():

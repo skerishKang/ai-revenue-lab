@@ -817,14 +817,21 @@ async def read_bounded_body(
 SUPPORTED_LANGUAGES: tuple[str, ...] = ("ko", "en", "auto")
 DEFAULT_LANGUAGE = "auto"
 
+# Groq Speech to Text's published file formats (2026-12-05).
+# Browser codec parameters are stripped before this exact MIME lookup.
 _AUDIO_MIME_EXTENSION: tuple[tuple[str, str], ...] = (
-    ("webm", "webm"),
-    ("mp4", "m4a"),
-    ("m4a", "m4a"),
-    ("wav", "wav"),
-    ("mpeg", "mp3"),
-    ("mp3", "mp3"),
-    ("ogg", "ogg"),
+    ("audio/webm", "webm"),
+    ("audio/mp4", "m4a"),
+    ("audio/m4a", "m4a"),
+    ("audio/x-m4a", "m4a"),
+    ("audio/wav", "wav"),
+    ("audio/x-wav", "wav"),
+    ("audio/mpeg", "mp3"),
+    ("audio/mp3", "mp3"),
+    ("audio/mpga", "mpga"),
+    ("audio/ogg", "ogg"),
+    ("audio/flac", "flac"),
+    ("audio/x-flac", "flac"),
 )
 
 
@@ -839,11 +846,12 @@ class AudioPayload:
         return len(self.data)
 
 
-def _extension_for(mime_type: str) -> str:
-    for needle, extension in _AUDIO_MIME_EXTENSION:
-        if needle in mime_type:
-            return extension
-    return "webm"
+def _extension_for(mime_type: str) -> str | None:
+    return next(
+        (extension for allowed_mime, extension in _AUDIO_MIME_EXTENSION
+         if allowed_mime == mime_type),
+        None,
+    )
 
 
 def parse_audio_data_url(data_url: object) -> AudioPayload | None:
@@ -867,7 +875,10 @@ def parse_audio_data_url(data_url: object) -> AudioPayload | None:
         return None
     if not raw:
         return None
-    return AudioPayload(mime_type=media_type, extension=_extension_for(media_type), data=raw)
+    extension = _extension_for(media_type)
+    if extension is None:
+        return None
+    return AudioPayload(mime_type=media_type, extension=extension, data=raw)
 
 
 def normalize_language(value: object) -> str | None:
