@@ -71,6 +71,36 @@ class PcConnectorCanaryVerdictTests(unittest.TestCase):
             ("FAIL", "pc_run_unknown_state"),
         )
 
+    def test_no_dispatch_window_expiry_is_not_a_generic_pc_failure(self) -> None:
+        self.assertEqual(
+            canary.pending_result_verdict(result(
+                status="failed", reason="pc_result_window_expired",
+            ))[:2],
+            ("FAIL", "pc_result_window_expired"),
+        )
+
+    def test_late_verified_pass_warns_without_new_wait_limits(self) -> None:
+        self.assertTrue(canary.delayed_verified_completion(
+            {"verdict": "PASS"}, {"pc_pending": True},
+        ))
+        for verdict, pending in (("FAIL", True), ("PASS", False)):
+            self.assertFalse(canary.delayed_verified_completion(
+                {"verdict": verdict}, {"pc_pending": pending},
+            ))
+        self.assertEqual(canary.RESULT_WAIT_CEILING_SECONDS, 600)
+
+    def test_expired_claim_is_result_unconfirmed_not_generic_failure(self) -> None:
+        self.assertEqual(
+            canary.pending_result_verdict(result(
+                status="result_unconfirmed", reason="pc_dispatch_expired",
+            ))[:2],
+            ("WAIT", "pc_result_unconfirmed"),
+        )
+        self.assertEqual(
+            canary.last_reported_status(result(status="result_unconfirmed")),
+            "result_unconfirmed",
+        )
+
     def test_no_paired_pc_is_reported_as_its_own_end(self) -> None:
         self.assertEqual(canary.active_pairing({"ok": True, "links": []}),
                          (None, canary.NO_ACTIVE_PAIRING))

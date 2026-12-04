@@ -1820,9 +1820,33 @@ async def claw_pending_result(request: Request) -> JSONResponse:
             await _reconcile_local_runner_runs(request, uid, [row])
             row = await history.get_claw_run(uid, run_id)
             status = row.get("status")
+        # The existing queue has a hard dispatch expiry and a no_reply
+        # settlement for claims that cannot be redelivered. Neither by itself
+        # changes the Chat run-history row. On an owner-scoped result read,
+        # project those facts as *unconfirmed*, never as a final PC failure:
+        # a late verified completion may still arrive.
+        uncertainty = None
+        if status in ("pending", "running") and row.get("action") in (
+            "pc_drive_query", "pc_files_query", "pc_browser_query",
+        ):
+            queue_state_reader = getattr(history, "get_oracle_mesh_run_open_state", None)
+            if callable(queue_state_reader):
+                try:
+                    queue_state = await queue_state_reader(user_id=uid, run_id=run_id)
+                except Exception:
+                    queue_state = None
+                if isinstance(queue_state, dict) and queue_state.get(
+                    "result_unconfirmed_reason"
+                ) in ("pc_dispatch_expired", "pc_result_unconfirmed"):
+                    uncertainty = queue_state["result_unconfirmed_reason"]
+                    status = "result_unconfirmed"
         result = {"run_id": run_id, "conversation_id": cid, "status": status}
-        if (status == "failed" and row.get("action") == "pc_files_query"
-                and row.get("result_summary") == "pc_read_failed"):
+        if uncertainty is not None:
+            result["reason"] = uncertainty
+        if status == "failed" and row.get("result_summary") == "pc_result_window_expired":
+            result["reason"] = "pc_result_window_expired"
+        elif (status == "failed" and row.get("action") == "pc_files_query"
+              and row.get("result_summary") == "pc_read_failed"):
             result["reason"] = "pc_read_failed"
         notice_reader = getattr(history, "get_pc_run_scope_notice", None)
         if callable(notice_reader):
