@@ -202,6 +202,11 @@ from .claw_general_intake import (
     _claw_general_session_custom,
 )
 
+from .account_skill_search import (
+    preflight_claw_reference, combine_claw_skill_context,
+    with_skill_header, finalize_skill_response,
+)
+
 from .claw_general_context import (
     _combine_system_context,
     _claw_general_grounding,
@@ -462,14 +467,9 @@ async def claw_general_execute(request: Request) -> JSONResponse | Response:
     user_text = intake["user_text"]
     document_context = intake["document_context"]
     attachment_conflict = intake["attachment_conflict"]
-    from .account_skill_search import lookup_for_request, with_skill_header
-    # Only the server-selected, owner-scoped approved data may be referenced.
-    # A direct custom-provider turn remains on its established context lane.
-    skill_use = None
-    if "custom" not in data:
-        skill_error, skill_use = await lookup_for_request(request, data, user_text)
-        if skill_error is not None:
-            return skill_error
+    skill_error, skill_use = await preflight_claw_reference(request, data, user_text)
+    if skill_error is not None:
+        return skill_error
     session_custom_error, _session_custom = await _claw_general_session_custom(
         request, data, user_text, document_context, attachment_conflict)
     if session_custom_error is not None:
@@ -576,9 +576,8 @@ async def claw_general_execute(request: Request) -> JSONResponse | Response:
         drive_context, initial_pc_drive_query, pc_files_requested,
         pc_browser_requested, stage_uid,
     )
-    combined_system_context = _combine_system_context(
-        context["combined_system_context"],
-        skill_use["context"] if skill_use is not None else None,
+    combined_system_context = combine_claw_skill_context(
+        context["combined_system_context"], skill_use,
     )
     pc_action_context = context["pc_action_context"]
     pc_delegation = context["pc_delegation"]
@@ -636,13 +635,12 @@ async def claw_general_execute(request: Request) -> JSONResponse | Response:
             elif terminal_class == "verified_cancelled":
                 await _settle_staged_run_status(request, run.run_id, "cancelled")
 
-        response = live_claw_sse(
+        return with_skill_header(live_claw_sse(
             adapter, run, live_args,
             on_completed=after_verified_live_completion,
             on_terminal_without_answer=after_live_terminal_without_answer,
             sources=search_sources,
-        )
-        return with_skill_header(response, skill_use)
+        ), skill_use)
 
     try:
         dispatch_args = {"product_tier": product_tier, "subject_id": subject_id,
@@ -746,8 +744,6 @@ async def claw_general_execute(request: Request) -> JSONResponse | Response:
         conversation_id, user_text, authorized_workspace_id,
         first_turn_context, outcome, search_sources,
     )
-    if terminal_error is not None and terminal_error.status_code == 200:
-        return with_skill_header(terminal_error, skill_use)
-    return terminal_error
+    return finalize_skill_response(terminal_error, skill_use)
 
 __all__ = ["claw_general_execute"]
