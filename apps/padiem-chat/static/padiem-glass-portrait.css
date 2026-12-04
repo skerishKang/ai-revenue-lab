@@ -285,7 +285,7 @@ html[data-theme="padiem-glass"] body .app-shell:is([data-state="chat"],[data-sta
    * only pushes the box's left edge behind the conversation surface and closes
    * the page-coloured gap that otherwise reads as an outline. */
   html[data-theme="padiem-glass"] .main-panel::before {
-    width: calc(clamp(360px, 32vw, 560px) + 56px);
+    width: max(0px, min(calc(clamp(360px, 32vw, 560px) + 56px), calc(100vw - var(--workspace-rail, 252px) - var(--padiem-six-panel-left) - var(--padiem-six-panel-width) - 24px)));
     right: max(0px, calc((100vw - 1740px) / 2));
     background-size: auto min(88vh, 900px);
     opacity: var(--glass-art-opacity);
@@ -293,9 +293,11 @@ html[data-theme="padiem-glass"] body .app-shell:is([data-state="chat"],[data-sta
 }
 
 @media (max-width: 1279px) {
-  html[data-theme="padiem-glass"] .main-panel::before {
-    width: min(52vw, 560px);
-    opacity: .44;
+  html[data-theme="padiem-glass"] .main-panel::before,
+  html[data-theme="padiem-glass"] .glass-shell-portrait,
+  html[data-theme="padiem-glass"] .glass-shell-field {
+    width: 0;
+    opacity: 0;
   }
 }
 
@@ -544,9 +546,9 @@ html[data-theme="padiem-glass"] .app-shell[data-state="chat"] .composer-note {
 
   html[data-theme="padiem-glass"] .main-panel::before {
     right: 0;
-    width: calc(clamp(300px, 32vw, 380px) + 56px);
+    width: 0;
     background-size: auto min(78vh, 780px);
-    opacity: var(--glass-art-opacity);
+    opacity: 0;
   }
 }
 
@@ -580,7 +582,7 @@ html[data-theme="padiem-glass"] .glass-shell-field {
   top: 68px;
   right: 0;
   bottom: 0;
-  width: min(48vw, 680px);
+  width: min(48vw, 680px, max(0px, calc(100vw - var(--workspace-rail, 252px) - var(--padiem-six-panel-left, 24px) - var(--padiem-six-panel-width, 960px) - 24px)));
   pointer-events: none;
   transform:
     translate3d(

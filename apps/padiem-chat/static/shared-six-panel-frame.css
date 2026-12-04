@@ -10,7 +10,7 @@ html[data-theme="padiem-glass"] body .app-shell {
      artwork grew with every wider screen. 960px is the measured stable lane
      (the hero, the four starters and the composer all fit without reflow). */
   --padiem-six-panel-width: min(960px,
-    calc(100vw - var(--workspace-rail, 252px) - var(--padiem-six-panel-left) - clamp(360px, 32vw, 560px) - 48px));
+    calc(100vw - var(--workspace-rail, 252px) - var(--padiem-six-panel-left) - 48px));
   --padiem-six-panel-pad-x: clamp(18px, 2.4vw, 34px);
   /* The Chat/Claw composer is inset this far from the frame edge, and the amount
    * it overlaps the portrait artwork is part of the locked first-screen look. */
@@ -59,8 +59,8 @@ html[data-theme="padiem-glass"] body .app-shell {
 @media (min-width: 1024px) and (max-width: 1439px) {
   html[data-theme="padiem-glass"] body .app-shell {
     --padiem-six-panel-left: 24px;
-    --padiem-six-panel-width: min(700px,
-      calc(100vw - var(--workspace-rail, 252px) - clamp(300px, 32vw, 380px) - 48px));
+    --padiem-six-panel-width: min(960px,
+      calc(100vw - var(--workspace-rail, 252px) - var(--padiem-six-panel-left) - 48px));
   }
 }
 @media (min-width: 921px) and (max-width: 1023px) {
