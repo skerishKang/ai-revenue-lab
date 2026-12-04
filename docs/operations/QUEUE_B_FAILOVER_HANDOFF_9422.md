@@ -51,6 +51,26 @@
 한 세대를 다시 보낼 때 동일 SHA이면 동일 보관본으로 인정하고
 내용이 다르면 절대 덮어쓰지 않는다.
 
+## 독립 배포 묶음과 staging 목록 (아직 설치하지 않음)
+
+송신기 배포 묶음은 저장소의 상대경로를 그대로 유지해야 한다.
+
+- scripts/ops/queue_b_snapshot.py — 새 송신기
+- scripts/ops/com2_backup.py — 기존 AES-256-GCM 형식 구현
+- apps/com2-backup/backup_contract.py — 기존 암호화 코드의 import 계약
+
+이 세 파일로 만든 독립 묶음을 동일한 버전으로 옮겨야 한다.
+com2_backup.py는 import 시 backup_contract.py를 위 상대 경로에서 읽으므로,
+송신기 파일만 복사하면 암호화 의존성이 충족되지 않는다. 묶음용
+Python은 cryptography와 sqlite3.serialize/deserialize 지원이 필요하며,
+배포 전에 독립 디렉터리에서 모듈 import 및 암호화 round-trip을 검증한다.
+
+수신기는 scripts/ops/queue_b_receiver.py 한 파일로 구성하며
+heartbeat의 기존 SSH forced command 디스패처를 별도 승인하에
+확장할 때만 연결한다. 실제 원격 수신 디렉터리는 읽기 전용 보관 영역
+(~/.oracle-mesh/queue-b-snapshots)을 사용한다. 수신기는 복호화 키를
+보관하거나 실제 DB를 가동하지 않는다.
+
 ## A 작업: epoch 전환 시 결과 미확인
 
 - Supervisor의 epoch_changed_at은 매 1분 반복되는 단순 상태 ts가 아니라
