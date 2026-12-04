@@ -586,7 +586,8 @@ def test_an_older_helper_reaches_the_server_as_user_helper_refused(monkeypatch):
     relayed = _executor()._parse_user_helper_outcome(json.dumps(reply).encode("utf-8"))
     assert relayed.exit_code == 1
     body = json.loads(relayed.body)
-    assert body == {"ok": False, "error_code": "user_helper_refused", "detail": ""}
+    assert body == {"ok": False, "error_code": "user_helper_refused",
+                    "detail": "shell is not one this helper runs"}
     assert "v" not in body
 
 

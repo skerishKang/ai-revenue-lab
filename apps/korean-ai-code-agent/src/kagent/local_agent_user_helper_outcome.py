@@ -5,6 +5,7 @@ import json
 import base64
 import re
 from dataclasses import replace
+from typing import Any
 
 from .local_agent_mesh_user_heartbeat import strip_helper_reply_progress
 from .local_agent_shell_streams import combine_process_streams
@@ -20,7 +21,7 @@ def _helper_stream_bytes(encoded) -> bytes:
         return b""
 
 
-def parse_user_helper_outcome(raw: bytes) -> OracleMeshExecutionOutcome:
+def parse_user_helper_outcome(raw: bytes, *, cwd: str | None = None) -> OracleMeshExecutionOutcome:
     from .local_agent_oracle_mesh_executor import OracleMeshExecutionOutcome
     import json as _json
     if isinstance(raw, (bytes, bytearray)):
@@ -50,8 +51,54 @@ def parse_user_helper_outcome(raw: bytes) -> OracleMeshExecutionOutcome:
         return OracleMeshExecutionOutcome(termination="exited", exit_code=code, body=body)
     err = obj.get("error_code") if isinstance(obj.get("error_code"), str) else "user_helper_refused"
     detail = obj.get("detail") if isinstance(obj.get("detail"), str) else ""
+    if not detail:
+        detail = combine_process_streams(b"", _helper_stream_bytes(obj.get("stderr_b64"))).decode(
+            "utf-8", errors="replace"
+        )
+    if err == "user_helper_refused" and isinstance(cwd, str) and cwd.strip() and (
+        detail.strip() == "the executable is not on this PC"
+    ):
+        # The current helper uses this reason for both missing executables and
+        # Popen failures, so advise checking cwd without asserting the cause.
+        detail += "\n작업 위치(cwd)가 PC 에 있는지도 확인하세요"
     return OracleMeshExecutionOutcome(termination="exited", exit_code=1,
         body=_json.dumps({"ok": False, "error_code": err, "detail": detail}, ensure_ascii=True).encode("utf-8"))
+
+
+_PS_PARSE_ERROR = re.compile(
+    r"\bParserError\b|\bTerminatorExpectedAtEndOfString\b|missing (?:the )?terminator"
+    r"|문자열에[^\r\n]*종결자가 없습니다",
+    re.IGNORECASE,
+)
+
+
+def _ps_quote_hint(command: Any, outcome: "OracleMeshExecutionOutcome") -> "OracleMeshExecutionOutcome":
+    """Explain a backslash-quote only when PowerShell reports a parse failure."""
+    if not isinstance(command, str) or '\\"' not in command:
+        return outcome
+    if getattr(outcome, "termination", None) != "exited":
+        return outcome
+    code = getattr(outcome, "exit_code", None)
+    if not isinstance(code, int) or isinstance(code, bool) or code == 0:
+        return outcome
+    body = getattr(outcome, "body", b"") or b""
+    text = body.decode("utf-8", errors="replace")
+    if not _PS_PARSE_ERROR.search(text):
+        return outcome
+    # A refused helper frame is not PowerShell output. Keep its JSON intact
+    # even when the refusal message happens to mention a parser error.
+    if text.lstrip().startswith("{"):
+        try:
+            refusal = json.loads(text)
+        except ValueError:
+            refusal = None
+        if isinstance(refusal, dict) and refusal.get("ok") is False and "error_code" in refusal:
+            return outcome
+    hint = ('\n[힌트] PowerShell 5.1에서는 인자 안의 \\" 대신 `\\" 또는 작은따옴표를 쓰세요.').encode("utf-8")
+    if body.endswith(hint):
+        return outcome
+    return replace(outcome, body=body + hint)
+
 
 def session_refused(code: str) -> OracleMeshExecutionOutcome:
     from .local_agent_oracle_mesh_executor import OracleMeshExecutionOutcome
