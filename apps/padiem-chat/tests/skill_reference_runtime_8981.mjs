@@ -103,7 +103,7 @@ reply = {ok: true,mode:"choose",selected:null,matches:[
   {skill_id:SKILL_B,name:"Check receipts",version:2}
 ]};
 const choicePromise = api.prepareTurn(article,message,{});
-await Promise.resolve(); await Promise.resolve();
+await new Promise(resolve => setImmediate(resolve));
 const choice = body.querySelector(".account-skill-choice");
 assert.ok(choice,"ambiguous candidates must wait for a user choice");
 assert.match(choice.textContent,/skill-reference-choose-title/);
@@ -114,7 +114,7 @@ assert.equal((await choicePromise).skill_id,SKILL_A);
 assert.equal(body.querySelector(".account-skill-choice"),null);
 
 const declinePromise = api.prepareTurn(article,message,{});
-await Promise.resolve(); await Promise.resolve();
+await new Promise(resolve => setImmediate(resolve));
 const decline = body.querySelector(".account-skill-choice");
 const buttons = decline.querySelector(".account-skill-actions").children;
 await buttons.at(-1).click();
