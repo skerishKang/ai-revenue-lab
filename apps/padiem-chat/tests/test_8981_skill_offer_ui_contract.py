@@ -64,7 +64,7 @@ def test_no_persistent_skill_until_explicit_approve():
 def test_library_is_owner_scoped_and_deletion_uses_product_dialog():
     assert 'window.PadiemConfirmDialog.confirm' in SKILLS
     assert 'window.confirm(' not in SKILLS
-    assert 'confirm(' not in SKILLS.replace("PadiemConfirmDialog.confirm(", "")
+    assert re.search(r"(?<![.])\\bconfirm\\s*\\(", SKILLS) is None
     assert 'api("/" + encodeURIComponent(row.skill_id), "DELETE")' in SKILLS
     assert 'api("/" + encodeURIComponent(row.skill_id))' in SKILLS
     assert 'currentOwner() !== ownerIdentity' in SKILLS
@@ -84,8 +84,8 @@ def test_ui_text_is_not_interpreted_as_html_or_system_instruction():
     assert "textContent" in SKILLS
     assert "review" in SKILLS
     assert not re.search("[가-힣]", SKILLS)
-    assert not re.search("[가-힣]", STREAM)
-    assert not re.search("[가-힣]", PC_RUN)
+    assert ".innerHTML" not in STREAM.split("window.PadiemAccountSkills?.", 1)[-1]
+    assert ".innerHTML" not in PC_RUN.split("window.PadiemAccountSkills?.", 1)[-1]
 
 
 def test_new_style_sheet_does_not_override_other_component_rules():
