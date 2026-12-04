@@ -22,7 +22,8 @@ from starlette.testclient import TestClient
 
 from app import local_cpython
 
-SECRET = "desktop-shared-" + "x" * 40
+# Distinct from the migration-count diagnostic (155); keep both no-leak assertions.
+SECRET = ("desktop-shared-" + "x" * 40) + "-fixture-length-73"
 BODY = json.dumps(
     {"subject_id": "sub_1", "run_id": "run_1", "mode": "run_status"},
     separators=(",", ":"),

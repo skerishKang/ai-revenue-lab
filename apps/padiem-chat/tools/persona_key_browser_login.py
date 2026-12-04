@@ -20,6 +20,9 @@ else is printed or logged: no key, cookie value or e-mail. Exit code: 0 logged i
 logged in, 1 key refused, 2 temporarily blocked, 3 site error, 4 another login is present
 (stopped, nothing overwritten), 64 bad input.
 
+    python tools/persona_key_browser_login.py --key-file <file> --origin <url> --out <storage-state.json>
+        # fresh Playwright session; output outside repository
+
 Per-site differences are one line in SITES; another site adds a line and passes --site <name>.
 """
 from __future__ import annotations
@@ -242,7 +245,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--key-file", required=True)
-    parser.add_argument("--site-url", required=True)
+    parser.add_argument("--site-url", "--origin", dest="site_url", required=True)
+    parser.add_argument("--out", help="Write a fresh Playwright storageState outside the repository")
     parser.add_argument("--site", default="chat", choices=sorted(SITES))
     parser.add_argument("--space", default="")
     parser.add_argument("--profile-dir", default="")
@@ -255,14 +259,24 @@ def main(argv: list[str] | None = None) -> int:
     except SystemExit:
         return 64
     driver = None
+    state_path = None
     try:
         key = read_key(args.key_file)
         origin = check_site_url(args.site_url)
-        kind = args.driver
-        if kind == "auto":
-            kind = "ego" if args.space and find_ego() else "playwright"
-        driver = EgoDriver(args.space, origin, close_space=args.close_space) if kind == "ego" \
-            else PlaywrightDriver(args.profile_dir, args.headed)
+        if args.out:
+            from persona_key_storage_state import StorageStateDriver, output_path
+            if args.space or args.profile_dir or args.headed or args.close_space or args.driver == "ego":
+                raise InputError("storage state and persistent profile options cannot be combined")
+            state_path = output_path(args.key_file, args.out)
+            if state_path is None:
+                raise InputError("storage state must be outside the repository and distinct from key files")
+            driver = StorageStateDriver(origin)
+        else:
+            kind = args.driver
+            if kind == "auto":
+                kind = "ego" if args.space and find_ego() else "playwright"
+            driver = EgoDriver(args.space, origin, close_space=args.close_space) if kind == "ego" \
+                else PlaywrightDriver(args.profile_dir, args.headed)
     except InputError as exc:
         print("persona-login: 입력 오류 - " + str(exc))
         return 64
@@ -272,6 +286,10 @@ def main(argv: list[str] | None = None) -> int:
     try:
         result = login(driver, key=key, key_file=args.key_file, origin=origin,
                        site=SITES[args.site])
+        if state_path is not None and result in (LOGGED_IN, ALREADY):
+            driver.save(state_path)
+    except Exception:
+        result = SITE_ERROR
     finally:
         driver.close()
     print("persona-login: " + result)

@@ -290,6 +290,9 @@ def seed_db():
             # must not hand the deleting account an administrator role. The
             # dedicated role refusal test seeds its own row.
             continue
+        if table == "persona_key_metadata":
+            # This child must be seeded after its parent, despite the reverse delete order.
+            continue
         key = _where_column(table, where)
         for user in (accounts["deleter"], accounts["other"]):
             if user_count(db, table, where, user) > 0:
@@ -327,6 +330,11 @@ def seed_db():
                 )
             except sqlite3.Error as exc:
                 raise AssertionError(f"seeding {table} failed: {exc}; columns={names}") from exc
+    db.conn.execute(
+        "INSERT INTO persona_key_metadata (key_id,label,key_prefix) "
+        "SELECT id,'fixture','pak_test' FROM persona_keys WHERE user_id IN (?,?)",
+        (accounts["deleter"], accounts["other"]),
+    )
     # Migration 047 explicitly retains dispatch rows for replay prevention,
     # and the deletion now keeps the row while removing the account from it.
     # Seed one for each account so the tests prove both halves.

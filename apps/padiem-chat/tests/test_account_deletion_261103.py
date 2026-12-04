@@ -192,6 +192,13 @@ def test_successful_deletion_clears_every_surveyed_table_and_keeps_the_other_use
         ("mcp-event-job-receipt", uid, "mcp-token-hash", "device-hash",
          "pc_shell_start", "a" * 64, "running", "2026-11-03T00:00:00Z", "b" * 64),
     )
+    persona_metadata = {
+        row["user_id"]: row["key_id"] for row in db.conn.execute(
+            "SELECT k.user_id,m.key_id FROM persona_keys k "
+            "JOIN persona_key_metadata m ON m.key_id=k.id"
+        )
+    }
+    assert set(persona_metadata) == {uid, other}
     # Rotate each owner's claim to seed a result attempt through migration 144.
     for nonce in ("c" * 64, "d" * 64):
         db.conn.execute("UPDATE oracle_mesh_dispatch SET nonce_sha256=?", (nonce,))
@@ -214,6 +221,11 @@ def test_successful_deletion_clears_every_surveyed_table_and_keeps_the_other_use
     assert db.conn.execute(
         "SELECT COUNT(*) AS n FROM padiem_mcp_audit WHERE user_id = ?", (uid,)
     ).fetchone()["n"] == 0
+    # Check child rows directly, even with foreign keys disabled: an orphan would
+    # not appear in a user-scoped join after its parent has been removed.
+    assert [row["key_id"] for row in db.conn.execute(
+        "SELECT key_id FROM persona_key_metadata"
+    )] == [persona_metadata[other]]
     remaining = sorted(row["id"] for row in db.conn.execute("SELECT id FROM users").fetchall())
     assert uid not in remaining
     # Replay-prevention rows stay — one per account — but the deleting

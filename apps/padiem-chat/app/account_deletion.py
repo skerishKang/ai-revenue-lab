@@ -527,6 +527,7 @@ _USER_KEYED_TABLES: tuple[tuple[str, str], ...] = (
     ("b66_signup_alert_delivery", "user_id = ?"),
     ("b66_member_inquiries", "user_id = ?"),
     ("ai_tester_intro", "user_id = ?"),
+    ("persona_key_metadata", "key_id IN (SELECT id FROM persona_keys WHERE user_id = ?)"),
     ("persona_keys", "user_id = ?"),
     ("product_feedback", "user_id = ?"),
     ("b66_ai_conversation", "user_id = ?"),
