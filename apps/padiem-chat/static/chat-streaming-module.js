@@ -184,6 +184,13 @@
     // #7297: Chat and Claw share the Chat direct execution path; only the
     // product label differs.
     const response = await deps.chatTransport.requestStreaming(payload, signal);
+    // This is only a display claim. The server alone decides whether the
+    // selected, active, owner-scoped advisory text was actually used.
+    const expectedSkill = contextSnapshot.accountSkillChoice;
+    const appliedSkillId = response.headers?.get?.("X-Padiem-Account-Skill-Ref");
+    contextSnapshot.accountSkillUsed = clawGeneralRequest
+      && expectedSkill?.mode === "select" && appliedSkillId === expectedSkill.skill_id
+      ? expectedSkill : null;
     const responseContentType = response.headers?.get?.("content-type") || "";
     const shouldFollowStream = !/\bapplication\/json\b/i.test(responseContentType);
     const pcProgressRunId = window.PadiemPcBrowserSurface?.runIdForProgress?.(
@@ -570,6 +577,16 @@
       // An explicit retry reuses the failed request's handle; the server
       // refuses to rewrite an existing run, so a retry cannot silently start a
       // second PC execution. A new submit gets a new snapshot/handle.
+      if (clawGeneralRequest && !customSelection && !attachment) {
+        const choice = await window.PadiemSkillReference?.prepareTurn?.(
+          article, outboundMessages, contextSnapshot, controller.signal,
+        ) || { mode: "off" };
+        if (controller.signal.aborted) return false;
+        contextSnapshot.accountSkillChoice = choice;
+        payload.account_skill = choice.mode === "select"
+          ? { mode: "select", skill_id: choice.skill_id }
+          : { mode: "off" };
+      }
       const pcRunId = !customSelection
         ? (contextSnapshot.pcRunId || deps.chatTransport.createChatPcRunId?.()) : null;
       if (pcRunId) {
@@ -632,6 +649,19 @@
       );
       if (streamOk) {
         deps.lastCompletedAnswerRequest = { outboundMessages, skill, attachment, contextSnapshot, clawGeneralRequest: Boolean(clawGeneralRequest), article };
+        const applied = contextSnapshot.accountSkillUsed;
+        if (clawGeneralRequest && applied) {
+          window.PadiemSkillReference?.renderUsed?.(article, applied, () => {
+            const withoutSkill = {
+              ...contextSnapshot, accountSkillOff: true,
+              accountSkillChoice: null, accountSkillUsed: null,
+              pcRunId: null, calendarTurnId: null,
+            };
+            // A user click makes a NEW request; it never reuses a PC run
+            // handle or the earlier task's confirmation/authorization.
+            return requestAnswer(outboundMessages, skill, attachment, withoutSkill, clawGeneralRequest);
+          });
+        }
       }
       return streamOk;
     } catch (error) {
