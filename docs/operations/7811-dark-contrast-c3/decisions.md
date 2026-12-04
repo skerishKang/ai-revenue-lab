@@ -3,42 +3,42 @@
 One source sheet plus dark token definitions. Exact-value token migration: 52/52 colored declarations.
 The dark selector overrides are intentionally still present pending shared component absorption.
 
-| Base line | Selector | Tokenized paints | Unchanged layout/inheritance | Priority decision |
+| Rule ? | Selector | Tokenized paints | Unchanged layout/inheritance | Priority decision |
 |---:|---|---:|---|---|
 | 1 | `html[data-theme="dark"] body .app-shell .sidebar` | 2 | none | no priority; base owner not yet absorbed |
-| 6 | `html[data-theme="dark"] body .app-shell :is(.side-item,.recent-item,.new-chat,.settings-button,.sidebar-account)` | 1 | none | no priority; base owner not yet absorbed |
-| 9 | `html[data-theme="dark"] body .app-shell :is(.side-item,.recent-item,.new-chat,.settings-button):not(:disabled):hover` | 2 | none | no priority; base owner not yet absorbed |
-| 12 | `html[data-theme="dark"] body .app-shell :is(.recent-section h2,.section-heading-row h2,.sidebar-footer,.sidebar-bott...` | 1 | none | original priority retained (observed pixel difference) |
-| 15 | `html[data-theme="dark"] body .app-shell .topbar` | 2 | none | no priority; base owner not yet absorbed |
-| 16 | `html[data-theme="dark"] body .app-shell :is(.brand,.empty-state h1,.assistant-content,.claw-workspace-title)` | 1 | none | no priority; base owner not yet absorbed |
-| 17 | `html[data-theme="dark"] body .app-shell .composer, html[data-theme="dark"] body .app-shell[data-state="chat"] .compo...` | 4 | border-radius | no priority; base owner not yet absorbed |
-| 26 | `html[data-theme="dark"] body .app-shell .composer:focus-within` | 2 | none | no priority; base owner not yet absorbed |
-| 29 | `html[data-theme="dark"] body .app-shell .composer textarea, html[data-theme="dark"] body .app-shell #messageInput` | 2 | background | no priority; base owner not yet absorbed |
-| 33 | `html[data-theme="dark"] body .app-shell .composer textarea::placeholder, html[data-theme="dark"] body .app-shell #me...` | 1 | opacity | no priority; base owner not yet absorbed |
-| 37 | `html[data-theme="dark"] body .app-shell .composer :is(.tool-button,.model-picker,.claw-model-choice select)` | 3 | none | no priority; base owner not yet absorbed |
-| 40 | `html[data-theme="dark"] body .app-shell .composer :is(.tool-button,.model-picker):hover:not(:disabled)` | 1 | none | no priority; base owner not yet absorbed |
-| 43 | `html[data-theme="dark"] body .app-shell .composer .send-button:not(:disabled)` | 3 | none | no priority; base owner not yet absorbed |
-| 46 | `html[data-theme="dark"] body .app-shell :is(.message-bubble,.starter,.model-pill,.login-button)` | 2 | none | no priority; base owner not yet absorbed |
-| 49 | `html[data-theme="dark"] body .app-shell .assistant-message .assistant-content` | 1 | none | no priority; base owner not yet absorbed |
-| 50 | `html[data-theme="dark"] body .app-shell :is(.settings-dialog,.settings-panel,.dialog-panel,[role="dialog"])` | 2 | none | no priority; base owner not yet absorbed |
-| 53 | `html[data-theme="dark"] body .app-shell :is(.settings-dialog,.settings-panel) :is(h2,h3,label,p,span), html[data-the...` | 0 | color | no priority; base owner not yet absorbed |
-| 57 | `html[data-theme="dark"] body .app-shell :is(.settings-dialog,.settings-panel) :is(input,select,button:not(.close-but...` | 1 | none | no priority; base owner not yet absorbed |
-| 60 | `html[data-theme="dark"] body .app-shell :is(.source-card,.rich-block,.output-card,.document-card,.project-card,.proj...` | 3 | none | no priority; base owner not yet absorbed |
-| 63 | `html[data-theme="dark"] body .app-shell :is(.source-card,.rich-block,.output-card,.document-card,.project-card) :is(...` | 1 | none | no priority; base owner not yet absorbed |
-| 66 | `html[data-theme="dark"] body .app-shell :is(.error-box,.error-banner)` | 3 | none | no priority; base owner not yet absorbed |
-| 67 | `html[data-theme="dark"] body .app-shell :is(button,input,textarea,select):focus-visible` | 1 | outline-offset | no priority; base owner not yet absorbed |
-| 68 | `html[data-theme="dark"] body .app-shell .settings-panel` | 3 | none | no priority; base owner not yet absorbed |
-| 78 | `html[data-theme="dark"] body .app-shell .settings-dialog :is(.settings-header, .settings-section, .settings-footer)` | 1 | none | no priority; base owner not yet absorbed |
-| 81 | `html[data-theme="dark"] body .app-shell .settings-dialog :is(h2, h3), html[data-theme="dark"] body .app-shell .setti...` | 1 | none | no priority; base owner not yet absorbed |
-| 85 | `html[data-theme="dark"] body .app-shell .settings-dialog :is(.settings-header p, .settings-label), html[data-theme="...` | 1 | none | no priority; base owner not yet absorbed |
-| 89 | `html[data-theme="dark"] body .app-shell .settings-dialog :is(.theme-option, .language-option):not([aria-pressed="tru...` | 0 | background,border-color,color | original priority retained (observed pixel difference) |
-| 94 | `html[data-theme="dark"] body .app-shell .settings-dialog :is(.theme-option, .language-option):not([aria-pressed="tru...` | 0 | background | no priority; base owner not yet absorbed |
-| 98 | `html[data-theme="dark"] body .app-shell :is(.settings-dialog, .settings-advanced-view) .settings-action:not(.setting...` | 0 | background,border-color,color | no priority; base owner not yet absorbed |
-| 103 | `html[data-theme="dark"] body .app-shell :is(.settings-dialog, .settings-advanced-view) .settings-action-danger` | 2 | none | no priority; base owner not yet absorbed |
-| 107 | `html[data-theme="dark"] body .app-shell .settings-dialog .settings-close` | 0 | border-color,color | no priority; base owner not yet absorbed |
-| 113 | `html[data-theme="dark"] body .app-shell .settings-advanced-view .advanced-menu-link.selected` | 2 | none | no priority; base owner not yet absorbed |
-| 117 | `html[data-theme="dark"] body .app-shell .settings-advanced-view :is(.settings-delete-description)` | 1 | none | no priority; base owner not yet absorbed |
-| 120 | `html[data-theme="dark"] body .app-shell .settings-advanced-view .settings-delete-input` | 2 | background | no priority; base owner not yet absorbed |
+| 2 | `html[data-theme="dark"] body .app-shell :is(.side-item,.recent-item,.new-chat,.settings-button,.sidebar-account)` | 1 | none | no priority; base owner not yet absorbed |
+| 3 | `html[data-theme="dark"] body .app-shell :is(.side-item,.recent-item,.new-chat,.settings-button):not(:disabled):hover` | 2 | none | no priority; base owner not yet absorbed |
+| 4 | `html[data-theme="dark"] body .app-shell :is(.recent-section h2,.section-heading-row h2,.sidebar-footer,.sidebar-bott...` | 1 | none | original priority retained (observed pixel difference) |
+| 5 | `html[data-theme="dark"] body .app-shell .topbar` | 2 | none | no priority; base owner not yet absorbed |
+| 6 | `html[data-theme="dark"] body .app-shell :is(.brand,.empty-state h1,.assistant-content,.claw-workspace-title)` | 1 | none | no priority; base owner not yet absorbed |
+| 7 | `html[data-theme="dark"] body .app-shell .composer, html[data-theme="dark"] body .app-shell[data-state="chat"] .compo...` | 4 | border-radius | no priority; base owner not yet absorbed |
+| 8 | `html[data-theme="dark"] body .app-shell .composer:focus-within` | 2 | none | no priority; base owner not yet absorbed |
+| 9 | `html[data-theme="dark"] body .app-shell .composer textarea, html[data-theme="dark"] body .app-shell #messageInput` | 2 | background | no priority; base owner not yet absorbed |
+| 10 | `html[data-theme="dark"] body .app-shell .composer textarea::placeholder, html[data-theme="dark"] body .app-shell #me...` | 1 | opacity | no priority; base owner not yet absorbed |
+| 11 | `html[data-theme="dark"] body .app-shell .composer :is(.tool-button,.model-picker,.claw-model-choice select)` | 3 | none | no priority; base owner not yet absorbed |
+| 12 | `html[data-theme="dark"] body .app-shell .composer :is(.tool-button,.model-picker):hover:not(:disabled)` | 1 | none | no priority; base owner not yet absorbed |
+| 13 | `html[data-theme="dark"] body .app-shell .composer .send-button:not(:disabled)` | 3 | none | no priority; base owner not yet absorbed |
+| 14 | `html[data-theme="dark"] body .app-shell :is(.message-bubble,.starter,.model-pill,.login-button)` | 2 | none | no priority; base owner not yet absorbed |
+| 15 | `html[data-theme="dark"] body .app-shell .assistant-message .assistant-content` | 1 | none | no priority; base owner not yet absorbed |
+| 16 | `html[data-theme="dark"] body .app-shell :is(.settings-dialog,.settings-panel,.dialog-panel,[role="dialog"])` | 2 | none | no priority; base owner not yet absorbed |
+| 17 | `html[data-theme="dark"] body .app-shell :is(.settings-dialog,.settings-panel) :is(h2,h3,label,p,span), html[data-the...` | 0 | color | no priority; base owner not yet absorbed |
+| 18 | `html[data-theme="dark"] body .app-shell :is(.settings-dialog,.settings-panel) :is(input,select,button:not(.close-but...` | 1 | none | no priority; base owner not yet absorbed |
+| 19 | `html[data-theme="dark"] body .app-shell :is(.source-card,.rich-block,.output-card,.document-card,.project-card,.proj...` | 3 | none | no priority; base owner not yet absorbed |
+| 20 | `html[data-theme="dark"] body .app-shell :is(.source-card,.rich-block,.output-card,.document-card,.project-card) :is(...` | 1 | none | no priority; base owner not yet absorbed |
+| 21 | `html[data-theme="dark"] body .app-shell :is(.error-box,.error-banner)` | 3 | none | no priority; base owner not yet absorbed |
+| 22 | `html[data-theme="dark"] body .app-shell :is(button,input,textarea,select):focus-visible` | 1 | outline-offset | no priority; base owner not yet absorbed |
+| 23 | `html[data-theme="dark"] body .app-shell .settings-panel` | 3 | none | no priority; base owner not yet absorbed |
+| 24 | `html[data-theme="dark"] body .app-shell .settings-dialog :is(.settings-header, .settings-section, .settings-footer)` | 1 | none | no priority; base owner not yet absorbed |
+| 25 | `html[data-theme="dark"] body .app-shell .settings-dialog :is(h2, h3), html[data-theme="dark"] body .app-shell .setti...` | 1 | none | no priority; base owner not yet absorbed |
+| 26 | `html[data-theme="dark"] body .app-shell .settings-dialog :is(.settings-header p, .settings-label), html[data-theme="...` | 1 | none | no priority; base owner not yet absorbed |
+| 27 | `html[data-theme="dark"] body .app-shell .settings-dialog :is(.theme-option, .language-option):not([aria-pressed="tru...` | 0 | background,border-color,color | original priority retained (observed pixel difference) |
+| 28 | `html[data-theme="dark"] body .app-shell .settings-dialog :is(.theme-option, .language-option):not([aria-pressed="tru...` | 0 | background | no priority; base owner not yet absorbed |
+| 29 | `html[data-theme="dark"] body .app-shell :is(.settings-dialog, .settings-advanced-view) .settings-action:not(.setting...` | 0 | background,border-color,color | no priority; base owner not yet absorbed |
+| 30 | `html[data-theme="dark"] body .app-shell :is(.settings-dialog, .settings-advanced-view) .settings-action-danger` | 2 | none | no priority; base owner not yet absorbed |
+| 31 | `html[data-theme="dark"] body .app-shell .settings-dialog .settings-close` | 0 | border-color,color | no priority; base owner not yet absorbed |
+| 32 | `html[data-theme="dark"] body .app-shell .settings-advanced-view .advanced-menu-link.selected` | 2 | none | no priority; base owner not yet absorbed |
+| 33 | `html[data-theme="dark"] body .app-shell .settings-advanced-view :is(.settings-delete-description)` | 1 | none | no priority; base owner not yet absorbed |
+| 34 | `html[data-theme="dark"] body .app-shell .settings-advanced-view .settings-delete-input` | 2 | background | no priority; base owner not yet absorbed |
 
 ## Measured priority and deferred scope
 
