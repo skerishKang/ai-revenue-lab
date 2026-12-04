@@ -2496,7 +2496,8 @@
   "path": "/api/claw/memory",
   "methods": [
    "GET",
-   "HEAD"
+   "HEAD",
+   "PATCH"
   ],
   "endpoint": "claw_memory_list"
  },

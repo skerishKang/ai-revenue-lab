@@ -28,12 +28,12 @@ from _support.account_isolation_sweep import ThreadSafeSqliteD1, apply_all_migra
 ROOT = Path(__file__).resolve().parents[3]
 BACKUP = ROOT / "deploy" / "host-com2" / "chat" / "backup.py"
 MIGRATIONS = ROOT / "apps" / "padiem-chat" / "migrations"
-COUNTED_TABLES = ("users", "conversations", "messages", "projects", "product_feedback", "claw_account_skill_preferences")
+COUNTED_TABLES = ("users", "conversations", "messages", "projects", "product_feedback", "claw_account_skill_preferences", "claw_memory_suggestion_state")
 LEDGER = "padiem_local_migration_ledger"
 # Tripwire: adding a migration must update BOTH values, so a schema
 # change is never silently absorbed into the backup/restore fixture.
-EXPECTED_MIGRATION_COUNT = 153
-EXPECTED_LAST_MIGRATION = "154_claw_account_skill_usage.sql"
+EXPECTED_MIGRATION_COUNT = 154
+EXPECTED_LAST_MIGRATION = "155_memory_suggestion_state.sql"
 
 
 class FileSqliteD1(ThreadSafeSqliteD1):
@@ -96,6 +96,12 @@ def _seed(db_path: Path) -> dict[str, object]:
             "(user_id, auto_reference_enabled, updated_at) VALUES (?,?,?)",
             (user_id, 0, "2026-11-01T00:00:00Z"),
         )
+        # A disabled memory suggestion is an account setting, not a memory row.
+        db.conn.execute(
+            "INSERT INTO claw_memory_suggestion_state "
+            "(user_id,scope,enabled,recorded_at) VALUES (?,?,?,?)",
+            (user_id, "account", 0, "2026-11-01T00:00:00Z"),
+        )
         db.conn.execute(
             "INSERT INTO projects (id, user_id, name, instructions, created_at, updated_at)"
             " VALUES (?,?,?,?,?,?)",
@@ -156,7 +162,7 @@ def test_backup_snapshot_restores_into_a_working_database(tmp_path):
     db_path = tmp_path / "chat.sqlite3"
     seeded = _seed(db_path)
     assert seeded["counts"] == {
-        "users": 1, "conversations": 1, "messages": 1, "projects": 1, "product_feedback": 1, "claw_account_skill_preferences": 1,
+        "users": 1, "conversations": 1, "messages": 1, "projects": 1, "product_feedback": 1, "claw_account_skill_preferences": 1, "claw_memory_suggestion_state": 1,
     }
 
     dest = tmp_path / "backups"
@@ -189,6 +195,9 @@ def test_backup_snapshot_restores_into_a_working_database(tmp_path):
         assert conn.execute("SELECT name FROM projects").fetchone()[0] == "백업 프로젝트"
         assert conn.execute(
             "SELECT auto_reference_enabled FROM claw_account_skill_preferences"
+        ).fetchone()[0] == 0
+        assert conn.execute(
+            "SELECT enabled FROM claw_memory_suggestion_state WHERE scope='account'"
         ).fetchone()[0] == 0
         assert conn.execute(
             "SELECT body,status,fixed_version,read_version FROM product_feedback"

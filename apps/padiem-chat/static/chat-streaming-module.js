@@ -29,6 +29,7 @@
       if (deps.projectsReady) deps.loadProjects();
       window.PadiemChatMemoryReview?.sync?.();
     }
+    if (!signal?.aborted) void window.PadiemMemorySuggestion?.afterTurn?.(article, data.conversation_id);
     article.scrollIntoView({ block: "nearest", behavior: "smooth" });
     return true;
   }
@@ -97,6 +98,7 @@
       article.dataset.completedAt = new Date().toISOString();
     }
     PadiemChatLifecycle.set(article, deps.MESSAGE_LIFECYCLE.COMPLETED);
+    void window.PadiemMemorySuggestion?.afterTurn?.(article, data.conversation_id);
     article.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }
   async function requestStreamingAnswer(article, payload, outboundMessages, skill, contextSnapshot, signal, route) {
