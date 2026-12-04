@@ -626,6 +626,7 @@ class MeshFailoverSupervisor:
     #: does not have to know how a route is built.
     routes: Optional[dict[str, Any]] = None
     now: Callable[[], float] = time.time
+    route_delivery: Optional[Callable[[dict[str, Any]], None]] = None
     _last_events: tuple[str, ...] = field(default=(), init=False, repr=False)
 
     def _local_can_execute(self) -> bool:
@@ -697,6 +698,16 @@ class MeshFailoverSupervisor:
             com2_device_connected=com2_device_connected,
             heartbeat_age=age,
         )
+        if self.route_delivery is not None:
+            # The decision has already been atomically persisted. Delivery is
+            # retried on each pass, not only on a changed route, so a failed
+            # forward-owner handoff is never silently treated as applied.
+            with open(self.state_path, "r", encoding="utf-8") as handle:
+                saved = json.load(handle)
+            if (saved.get("epoch") != decision.epoch
+                    or saved.get("route_target") != decision.route_target):
+                raise ContractError("route delivery decision changed")
+            self.route_delivery(saved)
         if decision.events:
             for event in decision.events:
                 self._emit(event, decision)
@@ -969,6 +980,8 @@ def main(environ: Optional[dict[str, str]] = None) -> int:
       MESH_FAILOVER_FAULT_CONFIRMATIONS
       MESH_FAILOVER_RESTORE_CONFIRMATIONS
       MESH_FAILOVER_NOTIFY_COMMAND  optional delivery command (argv)
+      PADIEM_MESH_FAILOVER_ROUTE_DELIVERY 1 enables optional transport handoff (off by default)
+      PADIEM_MESH_ROUTE_COMMAND    absolute path of approved forward-owner delivery executable
       ORACLE_MESH_MESHCTRL_JS       the OFFICIAL meshctrl client path
       ORACLE_MESH_URL               this host's MeshCentral url
       ORACLE_MESH_LOGIN_USER        the MeshCentral operator account
@@ -1078,7 +1091,12 @@ def main(environ: Optional[dict[str, str]] = None) -> int:
                     ),
                 ),
             }
+        from .local_agent_mesh_failover_wiring import configured_route_delivery
+        route_delivery = configured_route_delivery(env)
+        if route_delivery is not None and routes is None:
+            raise ContractError("route delivery requires configured routes")
         supervisor = MeshFailoverSupervisor(
+            route_delivery=route_delivery,
             controller=controller,
             heartbeat_path=need("MESH_FAILOVER_HEARTBEAT_PATH"),
             presence=presence,
