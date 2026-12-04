@@ -2496,10 +2496,19 @@
   "path": "/api/claw/memory",
   "methods": [
    "GET",
+   "HEAD"
+  ],
+  "endpoint": "claw_memory_list"
+ },
+ {
+  "type": "Route",
+  "path": "/api/claw/memory/preferences",
+  "methods": [
+   "GET",
    "HEAD",
    "PATCH"
   ],
-  "endpoint": "claw_memory_list"
+  "endpoint": "claw_memory_preferences"
  },
  {
   "type": "Route",

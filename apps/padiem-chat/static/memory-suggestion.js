@@ -2,6 +2,7 @@
 (() => {
   "use strict";
   const ENDPOINT = "/api/claw/memory";
+  const SETTINGS_ENDPOINT = "/api/claw/memory/preferences";
   const section = document.getElementById("memorySuggestionSettingsSection");
   const toggle = document.getElementById("memorySuggestionSettingsToggle");
   const note = document.getElementById("memorySuggestionSettingsNote");
@@ -52,7 +53,8 @@
       options.headers["Content-Type"] = "application/json";
       options.body = JSON.stringify(body);
     }
-    const response = await fetch(ENDPOINT + path, options);
+    const settings = path === "?view=preferences" || method === "PATCH";
+    const response = await fetch(settings ? SETTINGS_ENDPOINT : ENDPOINT + path, options);
     const result = await response.json().catch(() => null);
     if (!response.ok || result?.ok !== true) throw new Error("memory_suggestion_request_failed");
     return result;

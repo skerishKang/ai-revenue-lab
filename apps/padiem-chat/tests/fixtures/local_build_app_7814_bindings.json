@@ -1928,6 +1928,13 @@
    "/api/claw/memory",
    [
     "GET",
+    "HEAD"
+   ]
+  ],
+  [
+   "/api/claw/memory/preferences",
+   [
+    "GET",
     "HEAD",
     "PATCH"
    ]

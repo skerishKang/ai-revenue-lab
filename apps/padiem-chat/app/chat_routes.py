@@ -30,6 +30,7 @@ from .byok_credentials import CustomProviderSelectionError
 from .chat_pc_note import PC_TOOLS_ABSENT_NOTE, PC_TOOLS_CONNECTED_NOTE, PC_TOOLS_PRESENT_NOTE, pc_note_applies, pc_turn_note
 from .chat_stream_timing import ChatStreamTiming
 from .account_skill_search import maybe_chat_skill_context, with_skill_header
+from .history_reference import maybe_history_reference, with_history_reference_header
 from .config import Settings
 from .conversation_routes import _history_unavailable
 from .documents import DocumentAttachment, build_documents_context, build_project_files_context, combine_reference_context
@@ -682,7 +683,7 @@ async def _api_chat_stream_intake(request: Request, timing: ChatStreamTiming):
         return JSONResponse({"error": {"code": "unauthorized", "message": "프로젝트를 사용하려면 로그인이 필요합니다."}}, status_code=401), None
     return None, (raw, messages, skill, tool_request, attachments, conversation_id, browser_project_id, custom, selected_model, uid, store, project_file_store)
 
-async def _api_chat_stream_context(request: Request, timing: ChatStreamTiming, uid, store, project_file_store, messages, conversation_id, browser_project_id):
+async def _api_chat_stream_context(request: Request, timing: ChatStreamTiming, uid, store, project_file_store, messages, conversation_id, browser_project_id, raw):
     effective_project_id = browser_project_id
     if uid is not None and store is not None and conversation_id is not None:
         # The existence check and the private full-context projection are two
@@ -767,7 +768,9 @@ async def _api_chat_stream_context(request: Request, timing: ChatStreamTiming, u
     timing.mark("project")
 
     reference_context = combine_reference_context(project_context, project_files_context, None)
-    return None, (effective_project_id, project, project_context, project_files_context, project_files_used, reference_context, messages)
+    history_error, history_use, reference_context = await maybe_history_reference(request, raw, conversation_id, reference_context)
+    if history_error is not None: return history_error, None
+    return None, (effective_project_id, project, project_context, project_files_context, project_files_used, reference_context, messages, history_use)
 
 async def _api_chat_stream_custom(request, timing, custom, uid, store, conversation_id, effective_project_id, messages, reference_context):
     # PADIEM Custom: the owner's key goes directly to the explicitly selected
@@ -1144,11 +1147,11 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
     intake_response, intake_values = await _api_chat_stream_intake(request, timing)
     if intake_response is not None: return intake_response
     raw, messages, skill, tool_request, attachments, conversation_id, browser_project_id, custom, selected_model, uid, store, project_file_store = intake_values
-    context_response, context_values = await _api_chat_stream_context(request, timing, uid, store, project_file_store, messages, conversation_id, browser_project_id)
+    context_response, context_values = await _api_chat_stream_context(request, timing, uid, store, project_file_store, messages, conversation_id, browser_project_id, raw)
     if context_response is not None: return context_response
-    effective_project_id, project, project_context, project_files_context, project_files_used, reference_context, messages = context_values
+    effective_project_id, project, project_context, project_files_context, project_files_used, reference_context, messages, history_use = context_values
     custom_response = await _api_chat_stream_custom(request, timing, custom, uid, store, conversation_id, effective_project_id, messages, reference_context)
-    if custom_response is not None: return custom_response
+    if custom_response is not None: return with_history_reference_header(custom_response, history_use)
     preflight_response, preflight_values = await _api_chat_stream_preflight(request, timing, uid, messages, reference_context)
     if preflight_response is not None: return preflight_response
     latest_user_text, identity_question, drive_context, drive_sources, pc_work_result, reference_context = preflight_values
@@ -1438,7 +1441,7 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                     await _close_stream(stream)
                     timing.emit()
 
-        return with_skill_header(_api_chat_stream_response(body_iterator()), skill_use)
+        return with_history_reference_header(with_skill_header(_api_chat_stream_response(body_iterator()), skill_use), history_use)
 
 
 # #2505: the frame decoder moved to ``app/binary_attachment_frame.py`` so the
@@ -1590,6 +1593,8 @@ async def api_chat(request: Request) -> JSONResponse:
     document_attachments = tuple(item for item in attachments if isinstance(item, DocumentAttachment))
     document_context = build_documents_context(document_attachments)
     reference_context = combine_reference_context(project_context, project_files_context, document_context)
+    history_error, history_use, reference_context = await maybe_history_reference(request, raw, conversation_id, reference_context)
+    if history_error is not None: return history_error
 
     # PADIEM Custom: owner key -> explicitly selected provider model. The B14
     # client, router, registry, default/fallback policy and platform secret
@@ -1632,7 +1637,7 @@ async def api_chat(request: Request) -> JSONResponse:
                 if effective_project_id is not None:
                     result["project_id"] = effective_project_id
         from .claw_general_run_history import project_completed_chat_turn as _p7297; await _p7297(request, user_text=latest_user, answer=result["answer"], conversation_id=saved_id)  # #7297 공통 실행 기록 투영
-        return JSONResponse(public_chat_result(result))
+        return with_history_reference_header(JSONResponse(public_chat_result(result)), history_use)
 
     latest_user_text = next((m["content"] for m in reversed(messages) if m["role"] == "user"), "")
     identity_question = is_padiem_identity_question(latest_user_text)
@@ -1724,7 +1729,7 @@ async def api_chat(request: Request) -> JSONResponse:
                 saved_id = None
             if saved_id is not None:
                 result["conversation_id"] = saved_id
-            return JSONResponse(public_chat_result(result))
+            return with_history_reference_header(JSONResponse(public_chat_result(result)), history_use)
 
     try:
         async with chat_request_tier_context(request, raw.get("tier", "free")):
@@ -1822,4 +1827,4 @@ async def api_chat(request: Request) -> JSONResponse:
                     result["project_id"] = effective_project_id
                     result["project"] = {"id": project.id, "name": project.name} if project is not None else None
             from .claw_general_run_history import project_completed_chat_turn as _p7297; await _p7297(request, user_text=latest_user, answer=result["answer"], conversation_id=saved_id, action=(tool_request.tool.id if tool_request else "web_search" if result.get("answer_status") == "answered_with_evidence" else "general"))  # #7297 공통 실행 기록 투영
-    return JSONResponse(public_chat_result(result))
+    return with_history_reference_header(JSONResponse(public_chat_result(result)), history_use)

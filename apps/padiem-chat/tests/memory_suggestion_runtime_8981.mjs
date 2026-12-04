@@ -60,7 +60,7 @@ const window = {
 const fetch = async(url,opts)=>{
   const body=opts.body?JSON.parse(opts.body):null;
   calls.push({url,method:opts.method,body,account});
-  if (url.endsWith("?view=preferences")) return {
+  if (url.endsWith("/preferences") && opts.method === "GET") return {
     ok:true,json:async()=>({ok:true,enabled:pref.get(account)??true}),
   };
   if (opts.method==="PATCH") {
