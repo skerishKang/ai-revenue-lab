@@ -186,6 +186,9 @@
           projectsNavButton.setAttribute("aria-disabled", "true");
         }
         if (projectsBadge) projectsBadge.textContent = deps.uiT("checking");
+        // A read in flight is not an empty answer: the note stays out of the
+        // accessibility tree until the read answers (a guest never gets here).
+        projectsEmpty.hidden = true;
         try {
           const response = await deps.fetch("/api/projects", { headers: { "Accept": "application/json" }, cache: "no-store" });
           const data = await response.json().catch(() => null);
@@ -204,6 +207,8 @@
         } catch (_) {
           if (epoch !== deps.authViewEpoch || !deps.authState.authenticated) return false;
           clearProjectsUI();
+          // The read failed: that is "unavailable", not "no projects".
+          projectsEmpty.hidden = true;
           return false;
         }
       }
