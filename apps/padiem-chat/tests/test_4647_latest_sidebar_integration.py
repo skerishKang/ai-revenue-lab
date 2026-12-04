@@ -107,17 +107,24 @@ def test_single_divider_only_between_project_and_history_preserves_scroll():
     assert ("border-top", "var(--sidebar-history-scroll-section-edge)") in sheet_css["declarations"]
     assert any("#historyList" in s for s in sheet_css["selectors"])
     assert ("overflow-y", "auto") in sheet_css["declarations"]
-    assert ("overflow-y", "visible") in sheet_css["declarations"]
-    assert ("overflow-x", "visible") in sheet_css["declarations"]
     assert any(".sidebar-bottom" in s for s in sheet_css["selectors"])
     assert ("margin-top", "auto") in sheet_css["declarations"]
-    assert ("max-height", "none") in sheet_css["declarations"]
+    assert ("max-height", "min(44dvh, 360px)") in sheet_css["declarations"]
+
 
 def test_desktop_history_section_can_never_spill_under_the_pinned_account_stack():
+    # #4905 regression: the owner-ordered menus plus the pinned account/home
+    # stack exceeded the viewport, so #historySection collapsed and its rows
+    # were painted underneath .sidebar-bottom. The desktop parsed block proves
+    # the section hides overflow, keeps a real height floor, and the sidebar
+    # itself scrolls when the pinned layout cannot fit.
     history = _declarations_for("#historySection:not([hidden])")
-    assert history.get("overflow") == "visible"
-    assert history.get("flex") == "0 0 auto"
-    assert history.get("min-height") == "0"
+    assert history.get("overflow") == "hidden"
+    assert history.get("overflow") != "visible"
+    floor = re.search(r"min-height:\s*(\d+)px;", "; ".join(
+        f"{prop}: {value};" for prop, value in history.items()
+    ))
+    assert floor and int(floor.group(1)) >= 120, history
     sidebar_rules = [
         rule for rule in _desktop_rules()
         if "html body .app-shell .sidebar" in rule.selectors
@@ -128,17 +135,13 @@ def test_desktop_history_section_can_never_spill_under_the_pinned_account_stack(
     assert ("margin-top", "auto") in {
         prop_value for rule in _desktop_rules() for prop_value in rule.declarations.items()
     }
-    history_list = _declarations_for("#historyList")
-    assert history_list.get("overflow-y") == "visible"
-    assert history_list.get("overflow-x") == "visible"
-    assert history_list.get("min-height") == "0"
+
 
 def test_history_list_remains_the_single_desktop_conversation_scrollport():
     declarations = _declarations_for("#historyList")
-    assert declarations.get("overflow-y") == "visible"
-    assert declarations.get("overflow-x") == "visible"
+    assert declarations.get("overflow-y") == "auto"
     assert declarations.get("min-height") == "0"
-    assert _declarations_for("#historySection:not([hidden])").get("overflow") == "visible"
+
 
 def test_drive_is_fail_closed_without_registered_host_port():
     from app import meeting_drive_upload_routes as routes

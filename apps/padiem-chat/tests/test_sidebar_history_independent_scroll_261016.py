@@ -29,19 +29,21 @@ def test_new_scroll_rules_load_last_without_modifying_auth_or_handlers():
 def test_desktop_scrollport_and_nonoverlapping_account_are_explicit():
     facts = css_facts()
     assert MEDIA_DESKTOP in facts["media"]
+    # #4905: keep the pinned layout while it fits and let the sidebar scroll
+    # itself when it cannot, so history rows are not covered by the pinned stack.
     declarations = facts["declarations"]
     assert ("overflow", "hidden") in declarations
     assert ("overflow-y", "auto") in declarations
     assert _has_selector(facts, "#historySection:not([hidden])")
-    assert ("flex", "0 0 auto") in declarations
-    assert ("min-height", "0") in declarations
+    assert ("flex", "1 1 auto") in declarations
+    # The smaller desktop history floor shares height with the help/account stack.
+    assert ("min-height", "120px") in declarations
     assert _has_selector(facts, "#historyList")
-    assert ("overflow-y", "visible") in declarations
-    assert ("overflow-x", "visible") in declarations
+    assert ("overflow-y", "auto") in declarations
     assert _has_selector(facts, ".sidebar-bottom")
     assert ("margin-top", "auto") in declarations
-    assert ("max-height", "none") in declarations
-    assert ("mask-image", "none") in declarations
+    assert ("max-height", "min(32dvh, 290px)") in declarations
+
 
 def test_mobile_drawer_can_scroll_both_level_and_recent_history():
     facts = css_facts()
@@ -49,11 +51,9 @@ def test_mobile_drawer_can_scroll_both_level_and_recent_history():
     declarations = facts["declarations"]
     assert ("overflow-y", "auto") in declarations
     assert ("max-height", "100dvh") in declarations
-    assert ("max-height", "none") in declarations
-    assert ("overflow-y", "visible") in declarations
-    assert ("overflow-x", "visible") in declarations
+    assert ("max-height", "min(44dvh, 360px)") in declarations
     assert ("overscroll-behavior-y", "contain") in declarations
-    assert ("overscroll-behavior-y", "auto") in declarations
+
 
 def test_clean_rows_keep_secondary_actions_and_interactive_states():
     facts = css_facts()
