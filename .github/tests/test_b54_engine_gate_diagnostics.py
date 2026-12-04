@@ -189,3 +189,9 @@ def test_missing_job_api_file_fails_loudly(tmp_path, monkeypatch):
         "--jobs", str(tmp_path / "absent.json"), "--run-id", "47027603192",
         "--attempt", "1", "--conclusion", "failure", "--head-sha", SHA]) == 1
     assert "B54_GATE_JOBS=UNAVAILABLE" in summary.read_text(encoding="utf-8")
+
+@pytest.mark.parametrize("run_id,attempt", [(0, 1), (1, 0), (-1, 1)])
+def test_rejects_invalid_run_identifiers(run_id, attempt):
+    with pytest.raises(ValueError):
+        diag.render({"jobs": []}, run_id=run_id, attempt=attempt,
+                    run_conclusion="failure", head_sha=SHA)
