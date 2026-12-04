@@ -204,7 +204,7 @@ from .claw_general_intake import (
 
 from .account_skill_search import (
     preflight_claw_reference, combine_claw_skill_context,
-    with_skill_header, finalize_skill_response,
+    finalize_skill_response, live_skill_response,
 )
 
 from .claw_general_context import (
@@ -581,7 +581,6 @@ async def claw_general_execute(request: Request) -> JSONResponse | Response:
     pc_delegation = context["pc_delegation"]
 
     if live_requested:
-        from .claw_live_events import live_claw_sse
         live_args = {"product_tier": product_tier, "subject_id": subject_id,
                      "identity_tier_id": identity_tier_id}
         if initial_pc_capture:
@@ -633,12 +632,10 @@ async def claw_general_execute(request: Request) -> JSONResponse | Response:
             elif terminal_class == "verified_cancelled":
                 await _settle_staged_run_status(request, run.run_id, "cancelled")
 
-        return with_skill_header(live_claw_sse(
-            adapter, run, live_args,
-            on_completed=after_verified_live_completion,
-            on_terminal_without_answer=after_live_terminal_without_answer,
-            sources=search_sources,
-        ), skill_use)
+        return live_skill_response(
+            adapter, run, live_args, after_verified_live_completion,
+            after_live_terminal_without_answer, search_sources, skill_use,
+        )
 
     try:
         dispatch_args = {"product_tier": product_tier, "subject_id": subject_id,
