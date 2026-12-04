@@ -2290,7 +2290,8 @@
     "/api/claw/skills",
     [
      "GET",
-     "HEAD"
+     "HEAD",
+     "PATCH"
     ]
    ],
    [
@@ -4980,7 +4981,8 @@
     "/api/claw/skills",
     [
      "GET",
-     "HEAD"
+     "HEAD",
+     "PATCH"
     ]
    ],
    [
