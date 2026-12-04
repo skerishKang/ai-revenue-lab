@@ -71,7 +71,7 @@ async def memory_suggestion_view(request, uid, *, force_view=None):
         enabled = await _enabled(db, uid)
         if enabled is None:
             return _reply({"ok": False, "error": {"code": "suggestion_unavailable"}}, 503)
-        if force_view == "preferences" or request.query_params.get("view") == "preferences":
+        if force_view == "preferences":
             return _reply({"ok": True, "enabled": enabled})
         if request.query_params.get("view") != "suggestion" or not enabled:
             return _reply({"ok": True, "proposal": None})

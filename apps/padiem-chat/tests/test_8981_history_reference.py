@@ -225,7 +225,7 @@ def call_memory(world, method="GET", path="/api/claw/memory/preferences", body=N
     return asyncio.run(send())
 
 
-def test_memory_preference_owns_a_separate_route_with_old_client_compatibility(world):
+def test_memory_preference_is_only_on_explicit_route_and_legacy_patch_is_405(world):
     assert MIN_USER_TURNS_FOR_SUGGESTION == MAX_APPROVED_MEMORIES
     assert call_memory(world).json()["enabled"] is True
     off = call_memory(world, "PATCH", body={"enabled": False})
@@ -234,5 +234,10 @@ def test_memory_preference_owns_a_separate_route_with_old_client_compatibility(w
     assert call_memory(world, uid=OTHER).json()["enabled"] is True
     assert call_memory(world, method="PATCH", body={"enabled": "false"}).status_code == 400
     assert call_memory(world, method="PATCH", body={"enabled": True}, uid=None).status_code == 401
-    assert call_memory(world, path="/api/claw/memory?view=preferences").json()["enabled"] is False
-    assert call_memory(world, "PATCH", path="/api/claw/memory", body={"enabled": True}).json()["enabled"] is True
+    old_read = call_memory(world, path="/api/claw/memory?view=preferences")
+    assert old_read.status_code == 200
+    assert "memories" in old_read.json() and "enabled" not in old_read.json()
+    old_write = call_memory(world, "PATCH", path="/api/claw/memory", body={"enabled": True})
+    assert old_write.status_code == 405
+    assert call_memory(world).json()["enabled"] is False
+    assert call_memory(world, "PATCH", body={"enabled": True}).json()["enabled"] is True

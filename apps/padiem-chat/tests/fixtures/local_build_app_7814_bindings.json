@@ -1928,8 +1928,7 @@
    "/api/claw/memory",
    [
     "GET",
-    "HEAD",
-    "PATCH"
+    "HEAD"
    ]
   ],
   [
