@@ -595,8 +595,6 @@ async def claw_general_execute(request: Request) -> JSONResponse | Response:
             live_args["desktop_device_id"] = desktop_device_id
         if initial_pc_drive_query:
             live_args["pc_drive_query"] = True
-        if initial_pc_drive_query:
-            live_args["pc_drive_query"] = True
             if desktop_device_id is not None:
                 # Carries the SAME server-verified target the context named;
                 # the Engine forwards it to the signed Mesh dispatch.
@@ -650,8 +648,6 @@ async def claw_general_execute(request: Request) -> JSONResponse | Response:
         if initial_pc_capture:
             dispatch_args["desktop_capture"] = True
             dispatch_args["desktop_device_id"] = desktop_device_id
-        if initial_pc_drive_query:
-            dispatch_args["pc_drive_query"] = True
         if initial_pc_drive_query:
             dispatch_args["pc_drive_query"] = True
             if desktop_device_id is not None:

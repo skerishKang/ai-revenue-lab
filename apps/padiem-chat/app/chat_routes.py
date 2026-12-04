@@ -683,7 +683,7 @@ async def _api_chat_stream_intake(request: Request, timing: ChatStreamTiming):
         return JSONResponse({"error": {"code": "unauthorized", "message": "프로젝트를 사용하려면 로그인이 필요합니다."}}, status_code=401), None
     return None, (raw, messages, skill, tool_request, attachments, conversation_id, browser_project_id, custom, selected_model, uid, store, project_file_store)
 
-async def _api_chat_stream_context(request: Request, timing: ChatStreamTiming, uid, store, project_file_store, messages, conversation_id, browser_project_id):
+async def _api_chat_stream_context(request: Request, timing: ChatStreamTiming, uid, store, project_file_store, messages, conversation_id, browser_project_id, raw):
     effective_project_id = browser_project_id
     if uid is not None and store is not None and conversation_id is not None:
         # The existence check and the private full-context projection are two
@@ -768,7 +768,9 @@ async def _api_chat_stream_context(request: Request, timing: ChatStreamTiming, u
     timing.mark("project")
 
     reference_context = combine_reference_context(project_context, project_files_context, None)
-    return None, (effective_project_id, project, project_context, project_files_context, project_files_used, reference_context, messages)
+    history_error, history_use, reference_context = await maybe_history_reference(request, raw, conversation_id, reference_context)
+    if history_error is not None: return history_error, None
+    return None, (effective_project_id, project, project_context, project_files_context, project_files_used, reference_context, messages, history_use)
 
 async def _api_chat_stream_custom(request, timing, custom, uid, store, conversation_id, effective_project_id, messages, reference_context):
     # PADIEM Custom: the owner's key goes directly to the explicitly selected
@@ -1145,11 +1147,9 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
     intake_response, intake_values = await _api_chat_stream_intake(request, timing)
     if intake_response is not None: return intake_response
     raw, messages, skill, tool_request, attachments, conversation_id, browser_project_id, custom, selected_model, uid, store, project_file_store = intake_values
-    context_response, context_values = await _api_chat_stream_context(request, timing, uid, store, project_file_store, messages, conversation_id, browser_project_id)
+    context_response, context_values = await _api_chat_stream_context(request, timing, uid, store, project_file_store, messages, conversation_id, browser_project_id, raw)
     if context_response is not None: return context_response
-    effective_project_id, project, project_context, project_files_context, project_files_used, reference_context, messages = context_values
-    history_error, history_use, reference_context = await maybe_history_reference(request, raw, conversation_id, reference_context)
-    if history_error is not None: return history_error
+    effective_project_id, project, project_context, project_files_context, project_files_used, reference_context, messages, history_use = context_values
     custom_response = await _api_chat_stream_custom(request, timing, custom, uid, store, conversation_id, effective_project_id, messages, reference_context)
     if custom_response is not None: return with_history_reference_header(custom_response, history_use)
     preflight_response, preflight_values = await _api_chat_stream_preflight(request, timing, uid, messages, reference_context)

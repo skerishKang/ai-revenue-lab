@@ -104,13 +104,14 @@ async def maybe_history_reference(request, raw, current_conversation_id, existin
         }
         prefix_context = (existing_context + "\n\n" if existing_context else "") + prefix
         envelope_bytes = len(prefix_context.encode("utf-8")) + len(_json_bytes(payload))
+        comma_bytes = len(b",")
         selected_newest_first = []
-        selected_bytes = 0
+        selected_bytes = len(b"")
         for index, message in enumerate(reversed(safe)):
-            extra_bytes = len(_json_bytes(message)) + (1 if selected_newest_first else 0)
+            extra_bytes = len(_json_bytes(message)) + (comma_bytes if selected_newest_first else len(b""))
             # JSON false is one byte longer than true. Charge it only if
             # all safe messages fit and the source was otherwise complete.
-            full_source_extra = 1 if index == len(safe) - 1 and not excerpt else 0
+            full_source_extra = (len(b"false") - len(b"true")) if index == len(safe) - comma_bytes and not excerpt else len(b"")
             if envelope_bytes + selected_bytes + extra_bytes + full_source_extra > MAX_MODEL_CONTEXT_BYTES:
                 excerpt = True
                 break

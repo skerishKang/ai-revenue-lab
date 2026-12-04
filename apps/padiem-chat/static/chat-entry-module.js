@@ -3,6 +3,7 @@
   "use strict";
   window.PadiemChatEntryModule = {
     create(deps) {
+      let pendingHistoryReference = null;
   async function openSavedConversation(id) {
     if (!deps.authState.authenticated || deps.inFlight) return;
     const epoch = deps.authViewEpoch;
@@ -77,7 +78,9 @@
     if (!items.length || items[items.length - 1] !== article) return null;
     return stored;
   }
-  async function submitPrompt(text, selectedSkill, historyReference = null) {
+  async function submitPrompt(text, selectedSkill) {
+    const historyReference = pendingHistoryReference;
+    pendingHistoryReference = null;
     const prompt = text.trim();
     if (!prompt || deps.inFlight) return;
     if (!deps.requireSessionForModelUse()) return;
@@ -121,11 +124,11 @@
       // Ordinary future Chat/Claw turns have no history_reference selector.
       function useHistorySummary(id, title) {
         if (typeof id !== "string" || !/^chat_[0-9a-f]{32}$/.test(id)) return;
+        pendingHistoryReference = { id, title };
         return submitPrompt(
           document.documentElement.lang === "en"
             ? "Summarize the selected previous conversation as a reference and use it to continue helping with that topic."
             : "??? ?? ??? ???? ????, ? ??? ??? ?????.",
-          undefined, { id, title },
         );
       }
       function renderHistorySummarySource(article, verified) {

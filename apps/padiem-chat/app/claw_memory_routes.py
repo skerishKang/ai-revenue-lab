@@ -252,7 +252,7 @@ async def claw_memory_list(request: Request) -> JSONResponse:
 
 
 async def claw_memory_preferences(request: Request) -> JSONResponse:
-    """Canonical account-scoped suggestion setting; list PATCH is legacy alias."""
+    """Account-scoped suggestion settings; the memory list is GET-only."""
     uid = _require_owner(request)
     if uid is None:
         return _error(401, "unauthorized", "???? ?????.")
