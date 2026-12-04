@@ -52,7 +52,7 @@ async def test_model_first_pc_pending_frame_recovers_by_the_same_run_id(monkeypa
 
     async def execute(*args, **kwargs):
         note_result_still_pending(RUN)
-        return "?? PC ??? ???? ????.", CONVERSATION
+        return "PC 작업은 계속 진행 중입니다. 결과가 오면 이 대화에서 다시 볼 수 있습니다.", CONVERSATION
 
     monkeypatch.setattr(routes, "_model_first_open_stream", open_stream)
     monkeypatch.setattr(routes, "execute_model_first_tool", execute)
@@ -70,7 +70,7 @@ async def test_model_first_pc_pending_frame_recovers_by_the_same_run_id(monkeypa
             context=None,
             tools=(SimpleNamespace(name="files_list"),),
             uid="owner",
-            user_text="???? ??",
+            user_text="드라이브 목록",
             conversation_id=None,
             store=None,
             grounding_notice={},

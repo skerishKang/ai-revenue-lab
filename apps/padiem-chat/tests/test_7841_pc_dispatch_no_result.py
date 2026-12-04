@@ -132,7 +132,7 @@ async def test_a_real_dispatch_stays_pending_and_late_verified_output_completes(
     result = await _execute_chat_pc_files_lane(
         _request(_NoResultBridge()), store=store,
         uid="usr_" + "1" * 32, subject_id="sub_1", workspace_id="ws_1",
-        user_text="? PC D???? ?? ???",
+        user_text="내 PC D드라이브 목록 보여줘",
         skill=SimpleNamespace(id="auto"), model_id="test/model",
         conversation_id=None, device_id=DEVICE_ID, agent_plan=PLAN,
         result_wait_seconds=0.02,
@@ -147,14 +147,14 @@ async def test_a_real_dispatch_stays_pending_and_late_verified_output_completes(
     assert await store.append_local_task_result(
         user_id="usr_" + "1" * 32, run_id="chat_pcq_" + "a" * 32,
         message_id="synthetic_verified_result", summary="verified",
-        content="???? ??", status="completed",
+        content="드라이브 결과", status="completed",
     )
     assert store.status == "completed"
     assert store.summary == "verified"
     assert not await store.append_local_task_result(
         user_id="usr_" + "1" * 32, run_id="chat_pcq_" + "a" * 32,
         message_id="late_failure", summary="other",
-        content="??", status="failed",
+        content="실패", status="failed",
     )
     assert store.status == "completed"  # Terminal completion never regresses.
 
@@ -169,7 +169,7 @@ async def test_unreadable_dispatch_correlations_stay_pending():
     result = await _execute_chat_pc_files_lane(
         _request(_NoResultBridge()), store=store,
         uid="usr_" + "1" * 32, subject_id="sub_1", workspace_id="ws_1",
-        user_text="? PC D???? ?? ???",
+        user_text="내 PC D드라이브 목록 보여줘",
         skill=SimpleNamespace(id="auto"), model_id="test/model",
         conversation_id=None, device_id=DEVICE_ID, agent_plan=PLAN,
         result_wait_seconds=0.02,

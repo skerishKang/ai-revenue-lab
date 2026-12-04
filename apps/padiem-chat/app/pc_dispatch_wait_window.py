@@ -29,7 +29,7 @@ PC_DISPATCH_WAIT_NONE = "none"
 # A terminal no-dispatch outcome, distinct from a PC that started but is late.
 PC_RESULT_WINDOW_EXPIRED = "pc_result_window_expired"
 PC_RESULT_WAITING_TEXT = (
-    "?? PC ??? ???? ????. ?? ???? ??? ?? ??? ? ????."
+    "PC 작업은 계속 진행 중입니다. 결과가 오면 이 대화에서 다시 볼 수 있습니다."
 )
 _RESULT_STILL_PENDING = contextvars.ContextVar(
     "pc_result_still_pending_after_chat_window", default=None,
