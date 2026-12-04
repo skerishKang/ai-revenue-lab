@@ -58,7 +58,7 @@ def result_for_prior_claim(
             or type(checked) not in (int, float)):
         return None
     now = clock()
-    if not 0 <= now - checked <= 180 or transition <= 0 or transition > checked:
+    if not 0 <= now - checked <= 180 or transition <= 0 or transition > checked:  # tier-limit-keep: 1 stale supervisor proof must never authorize a PC command
         return None
     created = _time(dispatch.get("created_at"))
     if created is not None and created >= transition:
