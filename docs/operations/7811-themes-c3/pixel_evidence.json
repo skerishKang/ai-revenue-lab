@@ -1,0 +1,241 @@
+{
+  "comparison_tool": "tools/chat_pixel_compare.py",
+  "base_sha": "ddbdfdd4b133c80a3e7ab819de25de181bdee7b9",
+  "candidate_css_sha256": {
+    "padiem-themes.css": "0af8f58005348d0337854468c44e20c5ecfeafb86b2de385d5d049de4772789c",
+    "padiem-editorial.css": "27596b0d56df2697b4b6c7b46d72a16d38f97debc923fa9892a06f1c7e742fa1",
+    "padiem-tokens.css": "b55fddc51efc803c2c30ff2225bd8511d0ff501ccb840679908c0a00a78bb6b9"
+  },
+  "viewports": [
+    "1440x950",
+    "390x844"
+  ],
+  "screens": [
+    "meeting-capture",
+    "conversation",
+    "claw-conversation",
+    "home-logout",
+    "home-login",
+    "claw",
+    "util",
+    "calendar",
+    "automation",
+    "library",
+    "settings-dialog",
+    "profile-menu",
+    "feedback-dialog",
+    "project-dialog",
+    "auth-dialog"
+  ],
+  "control_pair": {
+    "theme": "light",
+    "viewport": "1440x950",
+    "screen": "conversation",
+    "raw_pixels": 0,
+    "noise_filtered_pixels": 0
+  },
+  "meeting_control_pair": {
+    "theme": "light",
+    "viewport": "1440x950",
+    "screen": "meeting-capture",
+    "raw_pixels": 0,
+    "noise_filtered_pixels": 0
+  },
+  "tamper": {
+    "theme": "light",
+    "viewport": "1440x950",
+    "screen": "conversation",
+    "raw_pixels": 3252,
+    "noise_filtered_pixels": 3248,
+    "token": "--editorial-status-badge-surface",
+    "original": "var(--accent-soft)",
+    "mutation": "#ff00ff",
+    "before_background": "rgb(239, 237, 255) none repeat scroll 0% 0% / auto padding-box border-box",
+    "mutated_background": "rgb(255, 0, 255) none repeat scroll 0% 0% / auto padding-box border-box"
+  },
+  "browser_left": 0,
+  "local_servers_left": 0,
+  "seconds": 2278.7,
+  "total_combinations": 150,
+  "themes": [
+    {
+      "name": "light",
+      "combinations": 30
+    },
+    {
+      "name": "dark",
+      "combinations": 30
+    },
+    {
+      "name": "padiem-glass",
+      "combinations": 30
+    },
+    {
+      "name": "cinematic",
+      "combinations": 30
+    },
+    {
+      "name": "padiem-home",
+      "combinations": 30
+    }
+  ],
+  "raw_nonzero_combinations": 0,
+  "noise_nonzero_combinations": 0,
+  "forced_badge_views": {
+    "screen_set": [
+      "conversation",
+      "claw-conversation"
+    ],
+    "states": [
+      "chat",
+      "claw general"
+    ],
+    "visible_state_pairs_with_matching_computed_values": 20,
+    "fixture": "The stock messages fixture clones four messages from the app templates. Force app state chat or claw general, and hide the empty state."
+  },
+  "badge_values_by_theme_and_viewport": {
+    "light": {
+      "1440x950": {
+        "background": "rgb(239, 237, 255) none repeat scroll 0% 0% / auto padding-box border-box",
+        "border-color": "rgb(227, 227, 233)",
+        "border-style": "solid",
+        "border-width": "1px",
+        "color": "rgb(111, 112, 121)",
+        "font-size": "11px"
+      },
+      "390x844": {
+        "background": "rgb(239, 237, 255) none repeat scroll 0% 0% / auto padding-box border-box",
+        "border-color": "rgb(227, 227, 233)",
+        "border-style": "solid",
+        "border-width": "1px",
+        "color": "rgb(111, 112, 121)",
+        "font-size": "14px"
+      }
+    },
+    "dark": {
+      "1440x950": {
+        "background": "rgba(255, 255, 255, 0.05) none repeat scroll 0% 0% / auto padding-box border-box",
+        "border-color": "rgba(255, 255, 255, 0.1)",
+        "border-style": "solid",
+        "border-width": "1px",
+        "color": "rgba(255, 255, 255, 0.54)",
+        "font-size": "11px"
+      },
+      "390x844": {
+        "background": "rgba(255, 255, 255, 0.05) none repeat scroll 0% 0% / auto padding-box border-box",
+        "border-color": "rgba(255, 255, 255, 0.1)",
+        "border-style": "solid",
+        "border-width": "1px",
+        "color": "rgba(255, 255, 255, 0.54)",
+        "font-size": "14px"
+      }
+    },
+    "padiem-glass": {
+      "1440x950": {
+        "background": "rgba(72, 84, 94, 0.08) none repeat scroll 0% 0% / auto padding-box border-box",
+        "border-color": "rgba(54, 68, 79, 0.1)",
+        "border-style": "solid",
+        "border-width": "1px",
+        "color": "rgb(120, 131, 140)",
+        "font-size": "11px"
+      },
+      "390x844": {
+        "background": "rgba(72, 84, 94, 0.08) none repeat scroll 0% 0% / auto padding-box border-box",
+        "border-color": "rgba(54, 68, 79, 0.1)",
+        "border-style": "solid",
+        "border-width": "1px",
+        "color": "rgb(120, 131, 140)",
+        "font-size": "14px"
+      }
+    },
+    "cinematic": {
+      "1440x950": {
+        "background": "rgba(255, 255, 255, 0.05) none repeat scroll 0% 0% / auto padding-box border-box",
+        "border-color": "rgba(255, 255, 255, 0.1)",
+        "border-style": "solid",
+        "border-width": "1px",
+        "color": "rgba(255, 255, 255, 0.54)",
+        "font-size": "11px"
+      },
+      "390x844": {
+        "background": "rgba(255, 255, 255, 0.05) none repeat scroll 0% 0% / auto padding-box border-box",
+        "border-color": "rgba(255, 255, 255, 0.1)",
+        "border-style": "solid",
+        "border-width": "1px",
+        "color": "rgba(255, 255, 255, 0.54)",
+        "font-size": "14px"
+      }
+    },
+    "padiem-home": {
+      "1440x950": {
+        "background": "rgba(255, 255, 255, 0.62) none repeat scroll 0% 0% / auto padding-box border-box",
+        "border-color": "rgba(26, 34, 48, 0.1)",
+        "border-style": "solid",
+        "border-width": "1px",
+        "color": "rgb(90, 101, 120)",
+        "font-size": "11px"
+      },
+      "390x844": {
+        "background": "rgba(255, 255, 255, 0.62) none repeat scroll 0% 0% / auto padding-box border-box",
+        "border-color": "rgba(26, 34, 48, 0.1)",
+        "border-style": "solid",
+        "border-width": "1px",
+        "color": "rgb(90, 101, 120)",
+        "font-size": "14px"
+      }
+    }
+  },
+  "glass_baseline_contrast": {
+    "theme": "padiem-glass",
+    "screen": "conversation",
+    "viewport": "1440x950",
+    "font_size": "11px",
+    "text": "#78838c",
+    "sampled_painted_background": "#e1e5e7",
+    "ratio": 3.05,
+    "capture": "glass-baseline-badge.png"
+  },
+  "first_attempt": {
+    "screen": "meeting-capture",
+    "theme": "light",
+    "viewport": "1440x950",
+    "raw_pixels": 71078,
+    "cause": "The meeting opened before or after the mock auth event, and the default stub returned an error to the meetings ledger read.",
+    "repeat": "Both captures apply the same signed-in event before clicking the meeting navigation and use a successful empty meetings ledger mock. Keep the rendered meeting panel and compare raw pixels."
+  },
+  "main_refresh_glass": {
+    "main_sha": "4cde4b57efe6fd963bb02d8a1771247a9be50e7b",
+    "combinations": [
+      {
+        "theme": "padiem-glass",
+        "viewport": "1440x950",
+        "screen": "conversation",
+        "raw_pixels": 0,
+        "noise_filtered_pixels": 0
+      },
+      {
+        "theme": "padiem-glass",
+        "viewport": "390x844",
+        "screen": "conversation",
+        "raw_pixels": 0,
+        "noise_filtered_pixels": 0
+      },
+      {
+        "theme": "padiem-glass",
+        "viewport": "1440x950",
+        "screen": "claw-conversation",
+        "raw_pixels": 0,
+        "noise_filtered_pixels": 0
+      },
+      {
+        "theme": "padiem-glass",
+        "viewport": "390x844",
+        "screen": "claw-conversation",
+        "raw_pixels": 0,
+        "noise_filtered_pixels": 0
+      }
+    ],
+    "browser_left": 0,
+    "local_servers_left": 0
+  }
+}

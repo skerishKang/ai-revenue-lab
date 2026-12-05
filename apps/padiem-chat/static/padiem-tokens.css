@@ -1492,6 +1492,10 @@
 /* light는 기본값과 같아 :root가 대신하지만, 테마 시트와 같은 모양으로
    명시 블록을 둔다(테마별 값은 이 파일 안에서만 정의된다). */
 html[data-theme="light"] {
+  /* #7811 C3: 답변 준비 배지는 Chat과 Claw에서 같은 역할을 읽는다. */
+  --editorial-status-badge-surface: var(--accent-soft);
+  --editorial-status-badge-edge: var(--line);
+  --editorial-status-badge-ink: var(--muted);
   --shared-tooltip-border: rgba(26, 34, 48, .10);
   --shared-tooltip-bg: rgba(255, 255, 255, .94);
   --shared-tooltip-text: var(--text-deep-ink);
@@ -1900,6 +1904,9 @@ html[data-theme="cinematic"] {
 }
 
 html[data-theme="padiem-home"] {
+  --editorial-status-badge-surface: var(--themes-home-glass-wash);
+  --editorial-status-badge-edge: var(--themes-home-ink-rule);
+  --editorial-status-badge-ink: var(--muted);
   --shared-tooltip-border: rgba(26, 34, 48, .10);
   --shared-tooltip-bg: rgba(255, 255, 255, .94);
   --shared-tooltip-text: var(--text-deep-ink);

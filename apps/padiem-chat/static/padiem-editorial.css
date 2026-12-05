@@ -273,10 +273,10 @@
 
 .app-shell:is([data-state="chat"],[data-state="claw"]) .demo-label {
   padding: 3px 8px 2px;
-  border: 1px solid var(--editorial-chip-edge);
+  border: 1px solid var(--editorial-status-badge-edge, var(--editorial-chip-edge));
   border-radius: 6px;
-  background: var(--surface-veil-faint);
-  color: var(--editorial-faint-text);
+  background: var(--editorial-status-badge-surface, var(--surface-veil-faint));
+  color: var(--editorial-status-badge-ink, var(--editorial-faint-text));
   font-size: 11px;
   font-weight: 550;
   letter-spacing: .025em;

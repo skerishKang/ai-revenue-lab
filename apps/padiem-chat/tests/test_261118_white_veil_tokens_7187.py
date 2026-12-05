@@ -141,7 +141,8 @@ CHANGED = {
         ("background", "rgba(255, 255, 255, .06)", "var(--surface-veil-soft)"),
     ],
     "padiem-editorial.css": [
-        ("background", "rgba(255, 255, 255, .05)", "var(--surface-veil-faint)"),
+        ("background", "rgba(255, 255, 255, .05)",
+         "var(--editorial-status-badge-surface, var(--surface-veil-faint))"),
         ("background", "rgba(255, 255, 255, .035)", "var(--surface-veil-ghost)"),
     ],
     # #7811 C3(bright-readability): home 입력창 테두리는 --composer-home-edge
@@ -251,6 +252,10 @@ DYNAMIC_SHEETS = {
     "mode-presentation.css": "product-capabilities.js",
 }
 
+ROLE_FALLBACKS = {
+    "var(--editorial-status-badge-surface, var(--surface-veil-faint))": "var(--surface-veil-faint)",
+}
+
 
 def _norm(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
@@ -287,7 +292,7 @@ def test_changed_declarations_consume_the_tokens() -> None:
         expected: Counter = Counter((prop, new) for prop, _old, new in items)
         assert actual == expected, f"{sheet}: {actual - expected} / missing {expected - actual}"
         for prop, old, new in set(items):
-            swapped = new
+            swapped = ROLE_FALLBACKS.get(new, new)
             for name, literal in {**ROOT_TOKENS, **PANEL_TOKENS, **SURFACES_TOKENS}.items():
                 swapped = swapped.replace(f"var({name})", literal)
             assert swapped == old, (sheet, prop, new)
