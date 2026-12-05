@@ -213,7 +213,8 @@ Do not turn every available/automatically-triggered test into a required gate. D
 - 새 시험에는 끝나는 조건(제한 시간)을 둔다.
 - 파일 크기 상한을 올릴 때는 해당 줄에 `파일 / 예전→새 상한 / PR / 나중에 리팩터링 대상` 주석을 남긴다.
 - 새 DB migration을 넣으면 백업 시험의 migration 개수·마지막 번호, 계정 삭제 대상 표, 구조 래칫을 함께 맞춘다.
-- PR마다 push는 한 번만 한다. CI 수리 push만 추가할 수 있으며 강제 push는 금지한다.
+- PR마다 push는 한 번만 한다 — 고칠 것을 다 끝낸 뒤 한 번에 보낸다. CI 수리 push만 추가할 수 있으며 강제 push는 금지한다.
+- Ready 전환으로 같은 커밋의 검사를 다시 돌리지 않는다. 초안에서 Ready로 바꿀 때 다시 도는 워크플로를 두지 않는다(검사 종류는 줄이지 않고, 같은 커밋을 두 번 돌리는 것만 없앤다).
 
 ## Non-negotiable rules
 
