@@ -326,6 +326,7 @@
 
 /* Keep long AI answers as an editorial reading surface, not one giant card. */
 .assistant-content .rich-response {
+  --rich-answer-ink: var(--conversation-answer-ink);
   border-color: transparent;
   background: transparent;
   box-shadow: none;
@@ -340,6 +341,7 @@
 }
 
 .answer-action {
+  --ws-small-text-ink: var(--conversation-answer-ink);
   min-height: 30px;
   padding-inline: 9px;
   border-color: var(--line-veil-dim);
@@ -386,7 +388,7 @@ html:not([data-glass-mode]) .answer-action,
 .answer-source-copy small,
 .composer-note,
 .sidebar-footer {
-  color: var(--ws-control-muted-text) !important;
+  color: var(--ws-small-text-ink, var(--ws-control-muted-text)) !important;
 }
 
 .demo-label,

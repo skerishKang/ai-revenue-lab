@@ -1492,6 +1492,23 @@
 /* light는 기본값과 같아 :root가 대신하지만, 테마 시트와 같은 모양으로
    명시 블록을 둔다(테마별 값은 이 파일 안에서만 정의된다). */
 html[data-theme="light"] {
+  /* #7811 C3: message, answer and result card roles. */
+  --surfaces-message-bubble-fill: var(--user-bubble-bg);
+  --surfaces-message-bubble-ink: var(--user-bubble-text);
+  --surfaces-message-bubble-edge: var(--user-bubble-border);
+  --editorial-chat-bubble-fill: var(--surfaces-message-bubble-fill);
+  --editorial-chat-bubble-ink: var(--surfaces-message-bubble-ink);
+  --editorial-chat-bubble-edge: var(--surfaces-message-bubble-edge);
+  --editorial-chat-bubble-shadow: 0 2px 10px rgba(101,87,232,.06);
+  --editorial-chat-bubble-filter: none;
+  --editorial-chat-avatar-ink: var(--accent-contrast);
+  --editorial-chat-avatar-shadow: 0 6px 18px rgba(85,70,214,.12);
+  --surfaces-answer-ink: var(--themes-answer-ink);
+  --editorial-chat-meta-ink: var(--muted);
+  --editorial-chat-message-stripe: var(--themes-message-stripe);
+  --surfaces-result-card-fill: var(--themes-card-surface);
+  --surfaces-result-card-edge: var(--line);
+  --surfaces-result-card-ink: var(--text);
   /* #7811 C3: 답변 준비 배지는 Chat과 Claw에서 같은 역할을 읽는다. */
   --editorial-status-badge-surface: var(--accent-soft);
   --editorial-status-badge-edge: var(--line);
@@ -1622,6 +1639,10 @@ html[data-theme="light"] {
 }
 
 html[data-theme="dark"] {
+  /* #7811 C3: message, answer and result card roles. */
+  --surfaces-message-bubble-fill: var(--user-bubble-bg);
+  --surfaces-message-bubble-shadow: none;
+  --surfaces-message-bubble-filter: none;
   /* #7811 C3: 입력창 뒤 바닥 페이드. padiem-themes.css의 dark 덮어쓰기가 갖던 값을
      바탕 규칙이 읽는 토큰의 테마 값으로 옮겼다(홈·대화 상태 같은 값). */
   --surface-fade-deep: rgba(19,20,23,.92);
@@ -1789,6 +1810,12 @@ html[data-theme="dark"] {
 }
 
 html[data-theme="cinematic"] {
+  /* #7811 C3: message, answer and result card roles. */
+  --surfaces-message-bubble-fill: var(--user-bubble-bg);
+  --surfaces-message-bubble-ink: var(--user-bubble-text);
+  --surfaces-message-bubble-edge: var(--film-edge);
+  --surfaces-message-bubble-shadow: 0 0 18px var(--film-blue-glow), inset 0 1px 0 rgba(255,255,255,.05);
+  --surfaces-message-bubble-filter: blur(14px);
   --themes-c3-brand-ink: #fff;
   --themes-c3-empty-copy-ink: rgba(255,255,255,.66);
   --themes-c3-eyebrow-glow: 0 0 14px rgba(136,201,255,.6);
@@ -1904,6 +1931,24 @@ html[data-theme="cinematic"] {
 }
 
 html[data-theme="padiem-home"] {
+  /* #7811 C3: message, answer and result card roles. */
+  --surfaces-message-bubble-fill: var(--user-bubble-bg);
+  --surfaces-message-bubble-ink: var(--user-bubble-text);
+  --surfaces-message-bubble-edge: transparent;
+  --surfaces-message-bubble-shadow: 0 4px 16px var(--themes-home-ink-rule);
+  --editorial-chat-bubble-fill: var(--surfaces-message-bubble-fill);
+  --editorial-chat-bubble-ink: var(--surfaces-message-bubble-ink);
+  --editorial-chat-bubble-edge: var(--surfaces-message-bubble-edge);
+  --editorial-chat-bubble-shadow: var(--surfaces-message-bubble-shadow);
+  --editorial-chat-avatar-shadow: 0 6px 18px rgba(26,34,48,.08);
+  --surfaces-answer-ink: var(--themes-answer-ink);
+  --surfaces-assistant-meta-ink: var(--muted);
+  --editorial-chat-meta-ink: var(--muted);
+  --editorial-chat-message-stripe: var(--themes-message-stripe);
+  --surfaces-result-card-fill: var(--themes-card-surface);
+  --surfaces-result-card-edge: var(--card-border);
+  --surfaces-result-card-ink: var(--text-deep-ink);
+  --surfaces-result-card-filter: blur(10px);
   --editorial-status-badge-surface: var(--themes-home-glass-wash);
   --editorial-status-badge-edge: var(--themes-home-ink-rule);
   --editorial-status-badge-ink: var(--muted);

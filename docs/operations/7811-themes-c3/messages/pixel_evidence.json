@@ -1,0 +1,815 @@
+{
+  "comparison_tool": "tools/chat_pixel_compare.py",
+  "base_sha": "c7589b14e6220268d8e82365a217928053c1f798",
+  "candidate_css_sha256": {
+    "claw-workspace.css": "d85b235e6e0b79af4f0307f0ccfa82aa3fecce616a8c5bb4bffcb013956bea30",
+    "padiem-cinematic-workspace.css": "a76135fad74371cba95f1511a562f961367355a3249a629c660021cf96378092",
+    "padiem-editorial.css": "1848b6d3eb1dfa68b7691ef4b248098c6e87ce22a039723ae7b29255d11f5bf9",
+    "padiem-foundation.css": "2ba630c2e788623309aa96ecb01c6990efa13d2c7ea4756d5659e1e604e42527",
+    "padiem-rich.css": "6bbc9e460a0451c573ef1e491743137a93e8e1b4409de217eaa731486d523343",
+    "padiem-surfaces.css": "26f1e3dd0aa1200b227a479bfb19bbdc5d98951032e3df4c79a4cff963942582",
+    "padiem-themes.css": "4cb8e8cb0eeda7ccb96d6759f593ceca0c5b5444beee61f6431e20e95bb08c56",
+    "padiem-tokens.css": "d82a4bc09888e8980ed58e088fb215d50fda6d329fd7fe11448bf15f9d44e345"
+  },
+  "screens": [
+    "chat-conversation",
+    "claw-conversation",
+    "chat-attachments",
+    "claw-attachments",
+    "meeting-capture",
+    "home-logout",
+    "home-login",
+    "claw",
+    "util",
+    "calendar",
+    "automation",
+    "library",
+    "settings-dialog",
+    "profile-menu",
+    "feedback-dialog",
+    "project-dialog",
+    "auth-dialog"
+  ],
+  "viewports": [
+    "1440x950",
+    "390x844"
+  ],
+  "themes": {
+    "light": 34,
+    "dark": 34,
+    "padiem-glass": 34,
+    "cinematic": 34,
+    "padiem-home": 34
+  },
+  "total_combinations": 170,
+  "raw_nonzero_combinations": 0,
+  "noise_nonzero_combinations": 0,
+  "forced_conversation_and_attachments": {
+    "screens": [
+      "chat-conversation",
+      "claw-conversation",
+      "chat-attachments",
+      "claw-attachments"
+    ],
+    "combinations_with_matching_computed_styles": 40,
+    "fixture": "Clone a user and assistant message from the shipped templates. Finish the answer through the lifecycle API. Render the result-card variants in a separate viewport. Use normal scroll to show the answer action or result card.",
+    "controls_observed": {
+      "light": {
+        "chat-conversation": {
+          ".answer-action": "rgb(30, 30, 34)",
+          ".assistant-body .reference-note": "rgb(30, 30, 34)",
+          ":scope > .reference-note": "rgb(30, 30, 34)",
+          ".rich-response a": "rgb(30, 30, 34)"
+        },
+        "claw-conversation": {
+          ".answer-action": "rgb(30, 30, 34)",
+          ".assistant-body .reference-note": "rgb(30, 30, 34)",
+          ":scope > .reference-note": "rgb(30, 30, 34)",
+          ".rich-response a": "rgb(30, 30, 34)"
+        }
+      },
+      "padiem-home": {
+        "chat-conversation": {
+          ".answer-action": "rgb(30, 42, 58)",
+          ".assistant-body .reference-note": "rgb(30, 42, 58)",
+          ":scope > .reference-note": "rgb(30, 42, 58)",
+          ".rich-response a": "rgb(30, 42, 58)"
+        },
+        "claw-conversation": {
+          ".answer-action": "rgb(30, 42, 58)",
+          ".assistant-body .reference-note": "rgb(30, 42, 58)",
+          ":scope > .reference-note": "rgb(30, 42, 58)",
+          ".rich-response a": "rgb(30, 42, 58)"
+        }
+      }
+    }
+  },
+  "control_raw_pixels": 0,
+  "tamper": {
+    "token": "--editorial-chat-bubble-shadow",
+    "from": "--editorial-chat-bubble-shadow: 0 2px 10px rgba(101,87,232,.06);",
+    "to": "--editorial-chat-bubble-shadow: 0 0 0 8px #ff00ff;",
+    "raw_pixels": 6192,
+    "noise_filtered_pixels": 5929
+  },
+  "important_removal_probe": {
+    "glass_mobile_claw_control": {
+      "raw_pixels": 0,
+      "supplementary_note_before": {
+        "visible": true,
+        "values": {
+          "background": "rgba(249, 250, 251, 0.94) none repeat scroll 0% 0% / auto padding-box border-box",
+          "border-color": "rgba(73, 86, 98, 0.12)",
+          "border-width": "0px",
+          "border-style": "none",
+          "box-shadow": "rgba(26, 35, 44, 0.11) 0px 18px 48px 0px, rgba(255, 255, 255, 0.48) 0px 1px 0px 0px inset",
+          "color": "rgb(57, 73, 85)",
+          "backdrop-filter": "none"
+        }
+      },
+      "supplementary_note_after": {
+        "visible": false,
+        "values": {
+          "background": "rgba(249, 250, 251, 0.94) none repeat scroll 0% 0% / auto padding-box border-box",
+          "border-color": "rgba(73, 86, 98, 0.12)",
+          "border-width": "0px",
+          "border-style": "none",
+          "box-shadow": "rgba(26, 35, 44, 0.11) 0px 18px 48px 0px, rgba(255, 255, 255, 0.48) 0px 1px 0px 0px inset",
+          "color": "rgb(57, 73, 85)",
+          "backdrop-filter": "none"
+        }
+      }
+    },
+    "light": {
+      ".answer-action": {
+        "if_only_priority_is_removed": "rgba(255, 255, 255, 0.52)",
+        "candidate": "rgb(30, 30, 34)"
+      },
+      ".assistant-body .reference-note": {
+        "if_only_priority_is_removed": "rgba(255, 255, 255, 0.52)",
+        "candidate": "rgb(30, 30, 34)"
+      },
+      ":scope > .reference-note": {
+        "if_only_priority_is_removed": "rgba(255, 255, 255, 0.52)",
+        "candidate": "rgb(30, 30, 34)"
+      }
+    },
+    "padiem-home": {
+      ".answer-action": {
+        "if_only_priority_is_removed": "rgba(255, 255, 255, 0.52)",
+        "candidate": "rgb(30, 42, 58)"
+      },
+      ".assistant-body .reference-note": {
+        "if_only_priority_is_removed": "rgba(255, 255, 255, 0.52)",
+        "candidate": "rgb(30, 42, 58)"
+      },
+      ":scope > .reference-note": {
+        "if_only_priority_is_removed": "rgba(255, 255, 255, 0.52)",
+        "candidate": "rgb(30, 42, 58)"
+      }
+    },
+    "browser_left": 0
+  },
+  "claw_unobscured_action_and_result_cards": {
+    "total_combinations": 20,
+    "raw_nonzero_combinations": 0,
+    "combos": [
+      {
+        "theme": "light",
+        "viewport": "1440x950",
+        "screen": "claw-conversation",
+        "raw_pixels": 0
+      },
+      {
+        "theme": "light",
+        "viewport": "1440x950",
+        "screen": "claw-attachments",
+        "raw_pixels": 0
+      },
+      {
+        "theme": "light",
+        "viewport": "390x844",
+        "screen": "claw-conversation",
+        "raw_pixels": 0
+      },
+      {
+        "theme": "light",
+        "viewport": "390x844",
+        "screen": "claw-attachments",
+        "raw_pixels": 0
+      },
+      {
+        "theme": "padiem-home",
+        "viewport": "1440x950",
+        "screen": "claw-conversation",
+        "raw_pixels": 0
+      },
+      {
+        "theme": "padiem-home",
+        "viewport": "1440x950",
+        "screen": "claw-attachments",
+        "raw_pixels": 0
+      },
+      {
+        "theme": "padiem-home",
+        "viewport": "390x844",
+        "screen": "claw-conversation",
+        "raw_pixels": 0
+      },
+      {
+        "theme": "padiem-home",
+        "viewport": "390x844",
+        "screen": "claw-attachments",
+        "raw_pixels": 0
+      },
+      {
+        "theme": "padiem-glass",
+        "viewport": "1440x950",
+        "screen": "claw-conversation",
+        "raw_pixels": 0
+      },
+      {
+        "theme": "padiem-glass",
+        "viewport": "1440x950",
+        "screen": "claw-attachments",
+        "raw_pixels": 0
+      },
+      {
+        "theme": "padiem-glass",
+        "viewport": "390x844",
+        "screen": "claw-conversation",
+        "raw_pixels": 0
+      },
+      {
+        "theme": "padiem-glass",
+        "viewport": "390x844",
+        "screen": "claw-attachments",
+        "raw_pixels": 0
+      },
+      {
+        "theme": "dark",
+        "viewport": "1440x950",
+        "screen": "claw-conversation",
+        "raw_pixels": 0
+      },
+      {
+        "theme": "dark",
+        "viewport": "1440x950",
+        "screen": "claw-attachments",
+        "raw_pixels": 0
+      },
+      {
+        "theme": "dark",
+        "viewport": "390x844",
+        "screen": "claw-conversation",
+        "raw_pixels": 0
+      },
+      {
+        "theme": "dark",
+        "viewport": "390x844",
+        "screen": "claw-attachments",
+        "raw_pixels": 0
+      },
+      {
+        "theme": "cinematic",
+        "viewport": "1440x950",
+        "screen": "claw-conversation",
+        "raw_pixels": 0
+      },
+      {
+        "theme": "cinematic",
+        "viewport": "1440x950",
+        "screen": "claw-attachments",
+        "raw_pixels": 0
+      },
+      {
+        "theme": "cinematic",
+        "viewport": "390x844",
+        "screen": "claw-conversation",
+        "raw_pixels": 0
+      },
+      {
+        "theme": "cinematic",
+        "viewport": "390x844",
+        "screen": "claw-attachments",
+        "raw_pixels": 0
+      }
+    ],
+    "browser_left": 0
+  },
+  "claw_frame_replay": "Forcing a centered scroll in mobile Glass moved the conversation frame edge by 56px while the message CSS values were equal. The replay centers only a target that would otherwise be clipped or sit behind the composer, then checks the target with hit testing.",
+  "supplementary_note_visibility": "The optional list-level note in Glass mobile Claw straddles the scroll boundary. Its computed CSS properties are equal, and both the full run and the same-browser replay have zero raw difference.",
+  "existing_glass_link_contrast": {
+    "theme": "padiem-glass",
+    "screen": "chat-conversation",
+    "viewport": "1440x950",
+    "text": "rgb(185, 220, 255)",
+    "sampled_background": [
+      232,
+      237,
+      240
+    ],
+    "contrast": 1.21,
+    "capture": "glass-baseline-link.png"
+  },
+  "existing_claw_meta_contrast": {
+    "light": {
+      "capture": "light-claw-baseline-meta.png",
+      "computed_text": "rgba(255, 255, 255, 0.78)",
+      "sampled_background": [
+        248,
+        248,
+        251
+      ],
+      "composited_text": [
+        253,
+        253,
+        254
+      ],
+      "contrast": 1.04
+    },
+    "padiem-home": {
+      "capture": "padiem-home-claw-baseline-meta.png",
+      "computed_text": "rgba(255, 255, 255, 0.78)",
+      "sampled_background": [
+        231,
+        232,
+        230
+      ],
+      "composited_text": [
+        250,
+        250,
+        250
+      ],
+      "contrast": 1.18
+    }
+  },
+  "matching_desktop_computed_values": {
+    "light": {
+      "chat": {
+        "bubble": {
+          "background": "rgb(101, 87, 232) none repeat scroll 0% 0% / auto padding-box border-box",
+          "border-color": "rgba(0, 0, 0, 0)",
+          "color": "rgb(255, 255, 255)",
+          "box-shadow": "rgba(101, 87, 232, 0.06) 0px 2px 10px 0px",
+          "backdrop-filter": "none"
+        },
+        "avatar": {
+          "background": "rgba(0, 0, 0, 0) linear-gradient(135deg, rgb(119, 104, 238), rgb(79, 64, 206)) repeat scroll 0% 0% / auto padding-box border-box",
+          "border-color": "rgb(255, 255, 255)",
+          "border-width": "0px",
+          "color": "rgb(255, 255, 255)",
+          "box-shadow": "rgba(85, 70, 214, 0.12) 0px 6px 18px 0px"
+        },
+        "answer_colors": {
+          ".assistant-content": "rgb(30, 30, 34)",
+          ".assistant-meta": "rgb(111, 112, 121)",
+          ".rich-response": "rgb(30, 30, 34)",
+          ".rich-response-paragraph": "rgb(30, 30, 34)",
+          ".rich-response-heading": "rgb(30, 30, 34)",
+          ".rich-response-list": "rgb(30, 30, 34)",
+          ".rich-response-quote": "rgb(30, 30, 34)",
+          ".rich-response a": "rgb(30, 30, 34)"
+        },
+        "stripe": "rgba(0, 0, 0, 0) linear-gradient(rgba(101, 87, 232, 0.18), rgba(0, 0, 0, 0.04), rgba(0, 0, 0, 0)) repeat scroll 0% 0% / auto padding-box border-box",
+        "result_cards": {
+          ".source-card": {
+            "background": "rgb(255, 255, 255) none repeat scroll 0% 0% / auto padding-box border-box",
+            "border-color": "rgb(227, 227, 233)",
+            "color": "rgb(25, 25, 29)",
+            "backdrop-filter": "none"
+          },
+          ".rich-block": {
+            "background": "rgb(255, 255, 255) none repeat scroll 0% 0% / auto padding-box border-box",
+            "border-color": "rgb(227, 227, 233)",
+            "color": "rgb(25, 25, 29)",
+            "backdrop-filter": "none"
+          },
+          ".output-card": {
+            "background": "rgb(255, 255, 255) none repeat scroll 0% 0% / auto padding-box border-box",
+            "border-color": "rgb(227, 227, 233)",
+            "color": "rgb(25, 25, 29)",
+            "backdrop-filter": "none"
+          }
+        }
+      },
+      "claw": {
+        "bubble": {
+          "background": "rgb(101, 87, 232) none repeat scroll 0% 0% / auto padding-box border-box",
+          "border-color": "rgba(0, 0, 0, 0)",
+          "color": "rgb(255, 255, 255)",
+          "box-shadow": "rgba(255, 255, 255, 0.04) 0px 1px 0px 0px inset",
+          "backdrop-filter": "none"
+        },
+        "avatar": {
+          "background": "rgba(0, 0, 0, 0) linear-gradient(135deg, rgb(119, 104, 238), rgb(79, 64, 206)) repeat scroll 0% 0% / auto padding-box border-box",
+          "border-color": "rgb(255, 255, 255)",
+          "border-width": "0px",
+          "color": "rgb(255, 255, 255)",
+          "box-shadow": "rgba(255, 255, 255, 0.12) 0px 1px 0px 0px inset, rgba(6, 8, 13, 0.82) 0px 0px 0px 4px, rgba(0, 0, 0, 0.2) 0px 8px 26px 0px"
+        },
+        "answer_colors": {
+          ".assistant-content": "rgba(247, 249, 252, 0.93)",
+          ".assistant-meta": "rgba(255, 255, 255, 0.78)",
+          ".rich-response": "rgb(30, 30, 34)",
+          ".rich-response-paragraph": "rgb(30, 30, 34)",
+          ".rich-response-heading": "rgb(30, 30, 34)",
+          ".rich-response-list": "rgb(30, 30, 34)",
+          ".rich-response-quote": "rgb(30, 30, 34)",
+          ".rich-response a": "rgb(30, 30, 34)"
+        },
+        "stripe": "rgba(0, 0, 0, 0) linear-gradient(rgba(136, 201, 255, 0.26), rgba(255, 255, 255, 0.08), rgba(0, 0, 0, 0)) repeat scroll 0% 0% / auto padding-box border-box",
+        "result_cards": {
+          ".source-card": {
+            "background": "rgb(255, 255, 255) none repeat scroll 0% 0% / auto padding-box border-box",
+            "border-color": "rgb(227, 227, 233)",
+            "color": "rgb(25, 25, 29)",
+            "backdrop-filter": "none"
+          },
+          ".rich-block": {
+            "background": "rgb(255, 255, 255) none repeat scroll 0% 0% / auto padding-box border-box",
+            "border-color": "rgb(227, 227, 233)",
+            "color": "rgb(25, 25, 29)",
+            "backdrop-filter": "none"
+          },
+          ".output-card": {
+            "background": "rgb(255, 255, 255) none repeat scroll 0% 0% / auto padding-box border-box",
+            "border-color": "rgb(227, 227, 233)",
+            "color": "rgb(25, 25, 29)",
+            "backdrop-filter": "none"
+          }
+        }
+      }
+    },
+    "dark": {
+      "chat": {
+        "bubble": {
+          "background": "linear-gradient(135deg, rgba(255, 255, 255, 0.086), rgba(255, 255, 255, 0.043)) repeat scroll 0% 0% / auto padding-box border-box, rgba(10, 11, 13, 0.64) none repeat scroll 0% 0% / auto padding-box border-box",
+          "border-color": "rgb(67, 93, 114)",
+          "color": "rgb(237, 246, 254)",
+          "box-shadow": "rgba(255, 255, 255, 0.043) 0px 1px 0px 0px inset, rgba(0, 0, 0, 0.13) 0px 14px 44px 0px",
+          "backdrop-filter": "none"
+        },
+        "avatar": {
+          "background": "rgb(26, 27, 31) none repeat scroll 0% 0% / auto padding-box border-box",
+          "border-color": "rgba(255, 255, 255, 0.12)",
+          "border-width": "1px",
+          "color": "rgb(255, 255, 255)",
+          "box-shadow": "rgba(255, 255, 255, 0.12) 0px 1px 0px 0px inset, rgba(6, 8, 13, 0.82) 0px 0px 0px 4px, rgba(0, 0, 0, 0.2) 0px 8px 26px 0px"
+        },
+        "answer_colors": {
+          ".assistant-content": "rgb(235, 244, 252)",
+          ".assistant-meta": "rgb(189, 205, 218)",
+          ".rich-response": "rgba(247, 249, 252, 0.91)",
+          ".rich-response-paragraph": "rgba(247, 249, 252, 0.91)",
+          ".rich-response-heading": "rgb(255, 255, 255)",
+          ".rich-response-list": "rgba(247, 249, 252, 0.91)",
+          ".rich-response-quote": "rgba(255, 255, 255, 0.78)",
+          ".rich-response a": "rgb(185, 220, 255)"
+        },
+        "stripe": "rgba(0, 0, 0, 0) linear-gradient(rgba(136, 201, 255, 0.26), rgba(255, 255, 255, 0.08), rgba(0, 0, 0, 0)) repeat scroll 0% 0% / auto padding-box border-box",
+        "result_cards": {
+          ".source-card": {
+            "background": "rgb(32, 47, 61) none repeat scroll 0% 0% / auto padding-box border-box",
+            "border-color": "rgb(75, 99, 117)",
+            "color": "rgb(232, 243, 251)",
+            "backdrop-filter": "none"
+          },
+          ".rich-block": {
+            "background": "rgb(32, 47, 61) none repeat scroll 0% 0% / auto padding-box border-box",
+            "border-color": "rgb(75, 99, 117)",
+            "color": "rgb(232, 243, 251)",
+            "backdrop-filter": "none"
+          },
+          ".output-card": {
+            "background": "rgb(32, 47, 61) none repeat scroll 0% 0% / auto padding-box border-box",
+            "border-color": "rgb(75, 99, 117)",
+            "color": "rgb(232, 243, 251)",
+            "backdrop-filter": "none"
+          }
+        }
+      },
+      "claw": {
+        "bubble": {
+          "background": "rgb(38, 53, 69) none repeat scroll 0% 0% / auto padding-box border-box",
+          "border-color": "rgb(67, 93, 114)",
+          "color": "rgb(237, 246, 254)",
+          "box-shadow": "none",
+          "backdrop-filter": "none"
+        },
+        "avatar": {
+          "background": "rgb(26, 27, 31) none repeat scroll 0% 0% / auto padding-box border-box",
+          "border-color": "rgba(255, 255, 255, 0.12)",
+          "border-width": "1px",
+          "color": "rgb(255, 255, 255)",
+          "box-shadow": "rgba(255, 255, 255, 0.12) 0px 1px 0px 0px inset, rgba(6, 8, 13, 0.82) 0px 0px 0px 4px, rgba(0, 0, 0, 0.2) 0px 8px 26px 0px"
+        },
+        "answer_colors": {
+          ".assistant-content": "rgb(235, 244, 252)",
+          ".assistant-meta": "rgb(189, 205, 218)",
+          ".rich-response": "rgba(247, 249, 252, 0.91)",
+          ".rich-response-paragraph": "rgba(247, 249, 252, 0.91)",
+          ".rich-response-heading": "rgb(255, 255, 255)",
+          ".rich-response-list": "rgba(247, 249, 252, 0.91)",
+          ".rich-response-quote": "rgba(255, 255, 255, 0.78)",
+          ".rich-response a": "rgb(185, 220, 255)"
+        },
+        "stripe": "rgba(0, 0, 0, 0) linear-gradient(rgba(136, 201, 255, 0.26), rgba(255, 255, 255, 0.08), rgba(0, 0, 0, 0)) repeat scroll 0% 0% / auto padding-box border-box",
+        "result_cards": {
+          ".source-card": {
+            "background": "rgb(32, 47, 61) none repeat scroll 0% 0% / auto padding-box border-box",
+            "border-color": "rgb(75, 99, 117)",
+            "color": "rgb(232, 243, 251)",
+            "backdrop-filter": "none"
+          },
+          ".rich-block": {
+            "background": "rgb(32, 47, 61) none repeat scroll 0% 0% / auto padding-box border-box",
+            "border-color": "rgb(75, 99, 117)",
+            "color": "rgb(232, 243, 251)",
+            "backdrop-filter": "none"
+          },
+          ".output-card": {
+            "background": "rgb(32, 47, 61) none repeat scroll 0% 0% / auto padding-box border-box",
+            "border-color": "rgb(75, 99, 117)",
+            "color": "rgb(232, 243, 251)",
+            "backdrop-filter": "none"
+          }
+        }
+      }
+    },
+    "padiem-glass": {
+      "chat": {
+        "bubble": {
+          "background": "rgba(0, 0, 0, 0) none repeat scroll 0% 0% / auto padding-box border-box",
+          "border-color": "rgb(17, 26, 34)",
+          "color": "rgb(17, 26, 34)",
+          "box-shadow": "none",
+          "backdrop-filter": "none"
+        },
+        "avatar": {
+          "background": "rgba(73, 84, 94, 0.52) none repeat scroll 0% 0% / auto padding-box border-box",
+          "border-color": "rgba(255, 255, 255, 0.48)",
+          "border-width": "1px",
+          "color": "rgb(255, 255, 255)",
+          "box-shadow": "rgba(17, 25, 33, 0.12) 0px 10px 26px 0px, rgba(255, 255, 255, 0.16) 0px 1px 0px 0px inset"
+        },
+        "answer_colors": {
+          ".assistant-content": "rgb(17, 26, 34)",
+          ".assistant-meta": "rgb(83, 96, 108)",
+          ".rich-response": "rgb(23, 33, 42)",
+          ".rich-response-paragraph": "rgb(23, 33, 42)",
+          ".rich-response-heading": "rgb(23, 33, 42)",
+          ".rich-response-list": "rgb(23, 33, 42)",
+          ".rich-response-quote": "rgb(23, 33, 42)",
+          ".rich-response a": "rgb(185, 220, 255)"
+        },
+        "stripe": "rgba(0, 0, 0, 0) linear-gradient(rgba(136, 201, 255, 0.26), rgba(255, 255, 255, 0.08), rgba(0, 0, 0, 0)) repeat scroll 0% 0% / auto padding-box border-box",
+        "result_cards": {
+          ".source-card": {
+            "background": "rgba(249, 250, 251, 0.94) none repeat scroll 0% 0% / auto padding-box border-box",
+            "border-color": "rgba(73, 86, 98, 0.12)",
+            "color": "rgb(23, 33, 42)",
+            "backdrop-filter": "none"
+          },
+          ".rich-block": {
+            "background": "rgba(249, 250, 251, 0.94) none repeat scroll 0% 0% / auto padding-box border-box",
+            "border-color": "rgba(73, 86, 98, 0.12)",
+            "color": "rgb(23, 33, 42)",
+            "backdrop-filter": "none"
+          },
+          ".output-card": {
+            "background": "rgba(249, 250, 251, 0.94) none repeat scroll 0% 0% / auto padding-box border-box",
+            "border-color": "rgba(73, 86, 98, 0.12)",
+            "color": "rgb(23, 33, 42)",
+            "backdrop-filter": "none"
+          }
+        }
+      },
+      "claw": {
+        "bubble": {
+          "background": "rgba(0, 0, 0, 0) none repeat scroll 0% 0% / auto padding-box border-box",
+          "border-color": "rgb(17, 26, 34)",
+          "color": "rgb(17, 26, 34)",
+          "box-shadow": "none",
+          "backdrop-filter": "none"
+        },
+        "avatar": {
+          "background": "rgba(73, 84, 94, 0.52) none repeat scroll 0% 0% / auto padding-box border-box",
+          "border-color": "rgba(255, 255, 255, 0.48)",
+          "border-width": "1px",
+          "color": "rgb(255, 255, 255)",
+          "box-shadow": "rgba(17, 25, 33, 0.12) 0px 10px 26px 0px, rgba(255, 255, 255, 0.16) 0px 1px 0px 0px inset"
+        },
+        "answer_colors": {
+          ".assistant-content": "rgb(17, 26, 34)",
+          ".assistant-meta": "rgb(83, 96, 108)",
+          ".rich-response": "rgb(23, 33, 42)",
+          ".rich-response-paragraph": "rgb(23, 33, 42)",
+          ".rich-response-heading": "rgb(23, 33, 42)",
+          ".rich-response-list": "rgb(23, 33, 42)",
+          ".rich-response-quote": "rgb(23, 33, 42)",
+          ".rich-response a": "rgb(185, 220, 255)"
+        },
+        "stripe": "rgba(0, 0, 0, 0) linear-gradient(rgba(136, 201, 255, 0.26), rgba(255, 255, 255, 0.08), rgba(0, 0, 0, 0)) repeat scroll 0% 0% / auto padding-box border-box",
+        "result_cards": {
+          ".source-card": {
+            "background": "rgba(249, 250, 251, 0.94) none repeat scroll 0% 0% / auto padding-box border-box",
+            "border-color": "rgba(73, 86, 98, 0.12)",
+            "color": "rgb(23, 33, 42)",
+            "backdrop-filter": "none"
+          },
+          ".rich-block": {
+            "background": "rgba(249, 250, 251, 0.94) none repeat scroll 0% 0% / auto padding-box border-box",
+            "border-color": "rgba(73, 86, 98, 0.12)",
+            "color": "rgb(23, 33, 42)",
+            "backdrop-filter": "none"
+          },
+          ".output-card": {
+            "background": "rgba(249, 250, 251, 0.94) none repeat scroll 0% 0% / auto padding-box border-box",
+            "border-color": "rgba(73, 86, 98, 0.12)",
+            "color": "rgb(23, 33, 42)",
+            "backdrop-filter": "none"
+          }
+        }
+      }
+    },
+    "cinematic": {
+      "chat": {
+        "bubble": {
+          "background": "linear-gradient(135deg, rgba(255, 255, 255, 0.086), rgba(255, 255, 255, 0.043)) repeat scroll 0% 0% / auto padding-box border-box, rgba(10, 11, 13, 0.64) none repeat scroll 0% 0% / auto padding-box border-box",
+          "border-color": "rgba(255, 255, 255, 0.14)",
+          "color": "rgba(249, 251, 253, 0.92)",
+          "box-shadow": "rgba(255, 255, 255, 0.043) 0px 1px 0px 0px inset, rgba(0, 0, 0, 0.13) 0px 14px 44px 0px",
+          "backdrop-filter": "none"
+        },
+        "avatar": {
+          "background": "linear-gradient(145deg, rgba(210, 235, 255, 0.14), rgba(255, 255, 255, 0.04)) repeat scroll 0% 0% / auto padding-box border-box, rgba(8, 12, 20, 0.78) none repeat scroll 0% 0% / auto padding-box border-box",
+          "border-color": "rgba(136, 201, 255, 0.18)",
+          "border-width": "1px",
+          "color": "rgb(255, 255, 255)",
+          "box-shadow": "rgba(255, 255, 255, 0.12) 0px 1px 0px 0px inset, rgba(6, 8, 13, 0.82) 0px 0px 0px 4px, rgba(0, 0, 0, 0.2) 0px 8px 26px 0px"
+        },
+        "answer_colors": {
+          ".assistant-content": "rgba(247, 249, 252, 0.93)",
+          ".assistant-meta": "rgba(255, 255, 255, 0.78)",
+          ".rich-response": "rgba(247, 249, 252, 0.91)",
+          ".rich-response-paragraph": "rgba(247, 249, 252, 0.91)",
+          ".rich-response-heading": "rgb(255, 255, 255)",
+          ".rich-response-list": "rgba(247, 249, 252, 0.91)",
+          ".rich-response-quote": "rgba(255, 255, 255, 0.78)",
+          ".rich-response a": "rgb(185, 220, 255)"
+        },
+        "stripe": "rgba(0, 0, 0, 0) linear-gradient(rgba(136, 201, 255, 0.26), rgba(255, 255, 255, 0.08), rgba(0, 0, 0, 0)) repeat scroll 0% 0% / auto padding-box border-box",
+        "result_cards": {
+          ".source-card": {
+            "background": "rgba(255, 255, 255, 0.043) none repeat scroll 0% 0% / auto padding-box border-box",
+            "border-color": "rgba(255, 255, 255, 0.12)",
+            "color": "rgba(248, 250, 253, 0.9)",
+            "backdrop-filter": "none"
+          },
+          ".rich-block": {
+            "background": "rgba(255, 255, 255, 0.043) none repeat scroll 0% 0% / auto padding-box border-box",
+            "border-color": "rgba(255, 255, 255, 0.12)",
+            "color": "rgba(248, 250, 253, 0.9)",
+            "backdrop-filter": "none"
+          },
+          ".output-card": {
+            "background": "rgba(255, 255, 255, 0.043) none repeat scroll 0% 0% / auto padding-box border-box",
+            "border-color": "rgba(255, 255, 255, 0.12)",
+            "color": "rgba(248, 250, 253, 0.9)",
+            "backdrop-filter": "none"
+          }
+        }
+      },
+      "claw": {
+        "bubble": {
+          "background": "rgba(255, 255, 255, 0.086) none repeat scroll 0% 0% / auto padding-box border-box",
+          "border-color": "rgba(136, 201, 255, 0.18)",
+          "color": "rgba(255, 255, 255, 0.92)",
+          "box-shadow": "rgba(108, 190, 255, 0.16) 0px 0px 18px 0px, rgba(255, 255, 255, 0.05) 0px 1px 0px 0px inset",
+          "backdrop-filter": "none"
+        },
+        "avatar": {
+          "background": "linear-gradient(145deg, rgba(210, 235, 255, 0.14), rgba(255, 255, 255, 0.04)) repeat scroll 0% 0% / auto padding-box border-box, rgba(8, 12, 20, 0.78) none repeat scroll 0% 0% / auto padding-box border-box",
+          "border-color": "rgba(136, 201, 255, 0.18)",
+          "border-width": "1px",
+          "color": "rgb(255, 255, 255)",
+          "box-shadow": "rgba(255, 255, 255, 0.12) 0px 1px 0px 0px inset, rgba(6, 8, 13, 0.82) 0px 0px 0px 4px, rgba(0, 0, 0, 0.2) 0px 8px 26px 0px"
+        },
+        "answer_colors": {
+          ".assistant-content": "rgba(247, 249, 252, 0.93)",
+          ".assistant-meta": "rgba(255, 255, 255, 0.78)",
+          ".rich-response": "rgba(247, 249, 252, 0.91)",
+          ".rich-response-paragraph": "rgba(247, 249, 252, 0.91)",
+          ".rich-response-heading": "rgb(255, 255, 255)",
+          ".rich-response-list": "rgba(247, 249, 252, 0.91)",
+          ".rich-response-quote": "rgba(255, 255, 255, 0.78)",
+          ".rich-response a": "rgb(185, 220, 255)"
+        },
+        "stripe": "rgba(0, 0, 0, 0) linear-gradient(rgba(136, 201, 255, 0.26), rgba(255, 255, 255, 0.08), rgba(0, 0, 0, 0)) repeat scroll 0% 0% / auto padding-box border-box",
+        "result_cards": {
+          ".source-card": {
+            "background": "rgba(255, 255, 255, 0.043) none repeat scroll 0% 0% / auto padding-box border-box",
+            "border-color": "rgba(255, 255, 255, 0.12)",
+            "color": "rgba(248, 250, 253, 0.9)",
+            "backdrop-filter": "none"
+          },
+          ".rich-block": {
+            "background": "rgba(255, 255, 255, 0.043) none repeat scroll 0% 0% / auto padding-box border-box",
+            "border-color": "rgba(255, 255, 255, 0.12)",
+            "color": "rgba(248, 250, 253, 0.9)",
+            "backdrop-filter": "none"
+          },
+          ".output-card": {
+            "background": "rgba(255, 255, 255, 0.043) none repeat scroll 0% 0% / auto padding-box border-box",
+            "border-color": "rgba(255, 255, 255, 0.12)",
+            "color": "rgba(248, 250, 253, 0.9)",
+            "backdrop-filter": "none"
+          }
+        }
+      }
+    },
+    "padiem-home": {
+      "chat": {
+        "bubble": {
+          "background": "rgb(26, 34, 48) none repeat scroll 0% 0% / auto padding-box border-box",
+          "border-color": "rgba(0, 0, 0, 0)",
+          "color": "rgb(255, 255, 255)",
+          "box-shadow": "rgba(26, 34, 48, 0.1) 0px 4px 16px 0px",
+          "backdrop-filter": "none"
+        },
+        "avatar": {
+          "background": "rgba(255, 255, 255, 0.72) none repeat scroll 0% 0% / auto padding-box border-box",
+          "border-color": "rgba(26, 34, 48, 0.12)",
+          "border-width": "1px",
+          "color": "rgb(26, 34, 48)",
+          "box-shadow": "rgba(26, 34, 48, 0.08) 0px 6px 18px 0px"
+        },
+        "answer_colors": {
+          ".assistant-content": "rgb(30, 42, 58)",
+          ".assistant-meta": "rgb(90, 101, 120)",
+          ".rich-response": "rgb(30, 42, 58)",
+          ".rich-response-paragraph": "rgb(30, 42, 58)",
+          ".rich-response-heading": "rgb(30, 42, 58)",
+          ".rich-response-list": "rgb(30, 42, 58)",
+          ".rich-response-quote": "rgb(30, 42, 58)",
+          ".rich-response a": "rgb(30, 42, 58)"
+        },
+        "stripe": "rgba(0, 0, 0, 0) linear-gradient(rgba(26, 34, 48, 0.12), rgba(26, 34, 48, 0.04), rgba(0, 0, 0, 0)) repeat scroll 0% 0% / auto padding-box border-box",
+        "result_cards": {
+          ".source-card": {
+            "background": "rgba(255, 255, 255, 0.62) none repeat scroll 0% 0% / auto padding-box border-box",
+            "border-color": "rgba(26, 34, 48, 0.1)",
+            "color": "rgb(26, 34, 48)",
+            "backdrop-filter": "none"
+          },
+          ".rich-block": {
+            "background": "rgba(255, 255, 255, 0.62) none repeat scroll 0% 0% / auto padding-box border-box",
+            "border-color": "rgba(26, 34, 48, 0.1)",
+            "color": "rgb(26, 34, 48)",
+            "backdrop-filter": "none"
+          },
+          ".output-card": {
+            "background": "rgba(255, 255, 255, 0.62) none repeat scroll 0% 0% / auto padding-box border-box",
+            "border-color": "rgba(26, 34, 48, 0.1)",
+            "color": "rgb(26, 34, 48)",
+            "backdrop-filter": "none"
+          }
+        }
+      },
+      "claw": {
+        "bubble": {
+          "background": "rgb(26, 34, 48) none repeat scroll 0% 0% / auto padding-box border-box",
+          "border-color": "rgba(0, 0, 0, 0)",
+          "color": "rgb(255, 255, 255)",
+          "box-shadow": "rgba(26, 34, 48, 0.1) 0px 4px 16px 0px",
+          "backdrop-filter": "none"
+        },
+        "avatar": {
+          "background": "rgba(255, 255, 255, 0.72) none repeat scroll 0% 0% / auto padding-box border-box",
+          "border-color": "rgba(26, 34, 48, 0.12)",
+          "border-width": "1px",
+          "color": "rgb(26, 34, 48)",
+          "box-shadow": "rgba(255, 255, 255, 0.12) 0px 1px 0px 0px inset, rgba(6, 8, 13, 0.82) 0px 0px 0px 4px, rgba(0, 0, 0, 0.2) 0px 8px 26px 0px"
+        },
+        "answer_colors": {
+          ".assistant-content": "rgba(247, 249, 252, 0.93)",
+          ".assistant-meta": "rgba(255, 255, 255, 0.78)",
+          ".rich-response": "rgb(30, 42, 58)",
+          ".rich-response-paragraph": "rgb(30, 42, 58)",
+          ".rich-response-heading": "rgb(30, 42, 58)",
+          ".rich-response-list": "rgb(30, 42, 58)",
+          ".rich-response-quote": "rgb(30, 42, 58)",
+          ".rich-response a": "rgb(30, 42, 58)"
+        },
+        "stripe": "rgba(0, 0, 0, 0) linear-gradient(rgba(136, 201, 255, 0.26), rgba(255, 255, 255, 0.08), rgba(0, 0, 0, 0)) repeat scroll 0% 0% / auto padding-box border-box",
+        "result_cards": {
+          ".source-card": {
+            "background": "rgba(255, 255, 255, 0.62) none repeat scroll 0% 0% / auto padding-box border-box",
+            "border-color": "rgba(26, 34, 48, 0.1)",
+            "color": "rgb(26, 34, 48)",
+            "backdrop-filter": "none"
+          },
+          ".rich-block": {
+            "background": "rgba(255, 255, 255, 0.62) none repeat scroll 0% 0% / auto padding-box border-box",
+            "border-color": "rgba(26, 34, 48, 0.1)",
+            "color": "rgb(26, 34, 48)",
+            "backdrop-filter": "none"
+          },
+          ".output-card": {
+            "background": "rgba(255, 255, 255, 0.62) none repeat scroll 0% 0% / auto padding-box border-box",
+            "border-color": "rgba(26, 34, 48, 0.1)",
+            "color": "rgb(26, 34, 48)",
+            "backdrop-filter": "none"
+          }
+        }
+      }
+    }
+  },
+  "browser_left": 0,
+  "local_servers_left": 0,
+  "capture_seconds": {
+    "before": 1246.8,
+    "after": 1235.4
+  }
+}
