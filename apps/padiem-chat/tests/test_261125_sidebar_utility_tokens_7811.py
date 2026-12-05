@@ -1,17 +1,10 @@
-"""#7811 C2 sidebar-utility.css — account avatar palette tokens.
-
-The 6 colour declarations in ``sidebar-utility.css`` paint the same values in
-all five themes. Three declarations reuse existing root-only tokens; three new
-``--sidebar-utility-*`` tokens live only in ``:root`` of ``padiem-tokens.css``
-and carry their own family SHA-256 marker. This pins the declared values and
-the exact token the sheet must read, without editing shared test rosters.
-"""
+"""Account avatar colour ownership and the existing sidebar palette contract."""
 
 from __future__ import annotations
 
 import re
 
-from _support.calendar_palette import tokens as token_values
+from _support.calendar_palette import theme_declarations, tokens as token_values
 from _support.claw_static import sheet as _sheet
 from css_rules import parse_rules
 
@@ -22,7 +15,7 @@ NEW_TOKENS = {
 }
 
 REUSED_TOKENS = frozenset({
-    "--editorial-typing-dot", "--calendar-visual-bg", "--calendar-paper",
+    "--editorial-typing-dot", "--calendar-visual-bg",
 })
 
 DECLARATIONS = (
@@ -31,9 +24,9 @@ DECLARATIONS = (
     (".account-avatar", "background",
      "var(--calendar-visual-bg)", "rgba(255,255,255,.62)"),
     (".sidebar-account .account-avatar", "color",
-     "var(--sidebar-utility-avatar-ink)", "#17324a"),
+     "var(--sidebar-avatar-ink)", "#17324a"),
     (".sidebar-account .account-avatar", "background-color",
-     "var(--calendar-paper)", "#ffffff"),
+     "var(--sidebar-avatar-fill)", "#ffffff"),
     (".sidebar-account .account-avatar", "border-color",
      "var(--sidebar-utility-avatar-edge)", "#52677a"),
     ('.sidebar-account[data-account-state="expired"] .account-avatar', "color",
@@ -85,10 +78,48 @@ def test_every_new_token_is_read_by_the_sheet():
     painted = {name for rule in _rules()
                for value in rule.declarations.values()
                for name in VAR_RX.findall(value)}
-    assert set(NEW_TOKENS) <= painted
+    root, _ = token_values()
+    palette_aliases = {ref for name in painted if name in root
+                       for ref in VAR_RX.findall(root[name])}
+    assert set(NEW_TOKENS) <= painted | palette_aliases
     assert REUSED_TOKENS <= painted
 
 
 def test_tokens_are_defined_only_in_the_token_file():
     for name in NEW_TOKENS:
         assert f"{name}:" not in _sheet("sidebar-utility.css"), name
+
+
+def test_avatar_palette_defaults_reuse_the_original_ink_and_opaque_fill():
+    root, overridden = token_values()
+    expected = {
+        "--sidebar-avatar-fill": "var(--calendar-paper)",
+        "--sidebar-avatar-ink": "var(--sidebar-utility-avatar-ink)",
+        "--sidebar-avatar-signed-in-fill": "color-mix(in srgb, var(--accent) 12%, transparent)",
+        "--sidebar-avatar-signed-in-ink": "var(--sidebar-utility-avatar-ink)",
+    }
+    assert {name: root.get(name) for name in expected} == expected
+    assert root["--calendar-paper"] == "#fff"
+    assert "--calendar-paper" not in overridden
+
+
+def test_signed_in_rule_selects_roles_without_overriding_the_avatar_paint():
+    selector = '.sidebar-account[data-account-state="signed_in"] .account-avatar'
+    rule, = (rule for rule in _rules() if selector in rule.selectors)
+    assert rule.declarations["--sidebar-avatar-fill"] == "var(--sidebar-avatar-signed-in-fill)"
+    assert rule.declarations["--sidebar-avatar-ink"] == "var(--sidebar-avatar-signed-in-ink)"
+    assert not rule.declarations.keys() & {"background", "background-color", "color"}
+
+
+def test_avatar_signed_in_ink_reuses_the_dark_and_cinematic_user_avatar_accent():
+    for theme in ("dark", "cinematic"):
+        assert theme_declarations(theme)["--sidebar-avatar-signed-in-ink"] == "var(--accent)"
+    for theme in ("light", "padiem-home"):
+        assert "--sidebar-avatar-signed-in-ink" not in theme_declarations(theme)
+        assert "--sidebar-avatar-signed-in-fill" not in theme_declarations(theme)
+
+
+def test_glass_avatar_face_reuses_only_the_existing_opaque_sidebar_fill():
+    theme = theme_declarations("padiem-glass")
+    assert theme["--sidebar-avatar-signed-in-fill"] == "var(--sidebar-solid)"
+    assert "--sidebar-avatar-signed-in-ink" not in theme

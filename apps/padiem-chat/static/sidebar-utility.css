@@ -130,7 +130,8 @@ html[data-theme="padiem-glass"] .sidebar-bottom-divider {
   border-color: color-mix(in srgb, var(--danger) 36%, var(--line));
 }
 .sidebar-account[data-account-state="signed_in"] .account-avatar {
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  --sidebar-avatar-fill: var(--sidebar-avatar-signed-in-fill);
+  --sidebar-avatar-ink: var(--sidebar-avatar-signed-in-ink);
   border-color: color-mix(in srgb, var(--accent) 28%, var(--line));
 }
 .sidebar-bottom .login-button[aria-busy="true"] {
@@ -594,11 +595,10 @@ a.side-item:focus-visible {
   text-decoration: none;
 }
 
-/* The avatar face stays readable on the dark sidebar and on bright themes.
- * An opaque white face makes initials pass 4.5:1 in every supported theme. */
+/* The account state selects a palette; this rule paints the avatar face. */
 .sidebar-account .account-avatar {
-  color: var(--sidebar-utility-avatar-ink);
-  background-color: var(--calendar-paper);
+  color: var(--sidebar-avatar-ink);
+  background-color: var(--sidebar-avatar-fill);
   border-color: var(--sidebar-utility-avatar-edge);
 }
 .sidebar-account[data-account-state="expired"] .account-avatar {

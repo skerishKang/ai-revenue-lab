@@ -9,6 +9,7 @@ real calls against a sandbox folder.
 """
 from __future__ import annotations
 
+import json
 import os
 import sys
 from pathlib import Path
@@ -372,6 +373,9 @@ def test_the_runtime_provisions_after_enrollment(monkeypatch, tmp_path):
         return {"status": "installed"}
 
     monkeypatch.setattr(provisioning, "provision_user_helper", fake_provision)
+    monkeypatch.setattr(
+        provisioning, "collect_share_candidates",
+        lambda: ["Z:=//fileserver/sharename"])
 
     class Enrollment:
         def committed_record(self):
@@ -379,7 +383,38 @@ def test_the_runtime_provisions_after_enrollment(monkeypatch, tmp_path):
 
     fake = SimpleNamespace(_enrollment=Enrollment(), _state_dir=tmp_path)
     _runtime_class(runtime)._provision_user_helper(fake)
-    assert called == {"device_id": DEVICE, "state_dir": tmp_path}
+    assert called == {
+        "device_id": DEVICE,
+        "state_dir": tmp_path,
+        "share_candidates": ["Z:=//fileserver/sharename"],
+    }
+
+
+def test_a_failed_share_read_records_no_candidate_and_still_provisions(monkeypatch, tmp_path):
+    runtime = pytest.importorskip("claw_connect.runtime")
+    called: dict = {}
+
+    def fake_provision(**kwargs):
+        called.update(kwargs)
+        return {"status": "installed"}
+
+    def broken_read():
+        raise OSError("synthetic share read failure")
+
+    monkeypatch.setattr(provisioning, "provision_user_helper", fake_provision)
+    monkeypatch.setattr(provisioning, "collect_share_candidates", broken_read)
+
+    class Enrollment:
+        def committed_record(self):
+            return SimpleNamespace(device_id=DEVICE, is_enrolled=lambda: True)
+
+    fake = SimpleNamespace(_enrollment=Enrollment(), _state_dir=tmp_path)
+    _runtime_class(runtime)._provision_user_helper(fake)
+    assert called == {
+        "device_id": DEVICE,
+        "state_dir": tmp_path,
+        "share_candidates": [],
+    }
 
 
 def test_a_missing_record_does_not_provision(monkeypatch, tmp_path):
@@ -395,3 +430,43 @@ def test_a_missing_record_does_not_provision(monkeypatch, tmp_path):
     fake = SimpleNamespace(_enrollment=Enrollment(), _state_dir=tmp_path)
     _runtime_class(runtime)._provision_user_helper(fake)
     assert called == []
+
+
+# -- #7978 PR-B: candidates ride the status; the registration steps do not move --
+
+def test_reported_candidates_ride_the_status_without_an_extra_shell_call(tmp_path):
+    root = _state(tmp_path)
+    calls: list[list[str]] = []
+    result = _provision(
+        tmp_path, root, run=_runner(calls),
+        share_candidates=["Z:=//fileserver/sharename"],
+    )
+    assert result["status"] == "installed"
+    assert result["share_candidates"] == ["Z:=//fileserver/sharename"]
+    # Exactly the two steps the order contract pins, in the same order.
+    stop, script = _scripts(calls)
+    assert "Stop-ScheduledTask" in stop and "Register-ScheduledTask" not in stop
+    assert "Register-ScheduledTask" in script
+    status = (root / "helper-status.json").read_text(encoding="utf-8")
+    assert json.loads(status)["share_candidates"] == ["Z:=//fileserver/sharename"]
+    secret = (tmp_path / "ProgramData" / "helper.secret").read_text(encoding="ascii")
+    assert secret.strip() not in status
+
+
+def test_candidates_never_open_a_folder_this_user_does_not_own(tmp_path):
+    root = _state(tmp_path)
+    folder = tmp_path / "ProgramData"
+    folder.mkdir()
+    (folder / "helper.secret").write_text("5" * 64 + "\n", encoding="ascii")
+    security = FakeSecurity(existing_owner=OTHER_SID)
+    calls: list[list[str]] = []
+
+    result = _provision(
+        tmp_path, root, run=_runner(calls), security=security,
+        share_candidates=["Z:=//fileserver/sharename"],
+    )
+
+    assert result["status"] == "not_installed"
+    assert result["reason"] == "state_dir_owner_untrusted"
+    assert calls == []
+    assert [child.name for child in folder.iterdir()] == ["helper.secret"]

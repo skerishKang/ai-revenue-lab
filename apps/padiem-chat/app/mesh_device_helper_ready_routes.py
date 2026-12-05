@@ -62,7 +62,27 @@ async def mesh_device_helper_ready_report(request: Request) -> JSONResponse:
         return _error(503, "mesh_helper_ready_unavailable")
     if written is not True:
         return _error(503, "mesh_helper_ready_unavailable")
+    await _seed_reported_shares(pairing, scope, state, received_at)
     return _response({"ok": True, "received_at": received_at.isoformat().replace("+00:00", "Z")})
+
+
+async def _seed_reported_shares(pairing, scope, state, received_at) -> None:
+    """#7978 PR-B: keep a reported share as a candidate; never approve one here.
+
+    The report already names an active, unpaused pairing, so the candidates reach
+    exactly the accounts that own this PC. Recording them grants nothing: each
+    needs its owner's own approval, and a store or seeding failure must not cost
+    the readiness receipt that was just stored.
+    """
+    candidates = state.get("share_candidates")
+    seed = getattr(pairing, "seed_reported_share_candidates", None)
+    if not callable(seed) or not candidates:
+        return
+    moment = received_at.isoformat().replace("+00:00", "Z")
+    try:
+        await seed(device_id=scope["device_id"], candidates=candidates, moment=moment)
+    except Exception:
+        return
 
 
 __all__ = ["MESH_DEVICE_HELPER_READY_PATH", "mesh_device_helper_ready_report"]

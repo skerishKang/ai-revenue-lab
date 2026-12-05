@@ -19,6 +19,7 @@ attachment contracts are untouched by this file.
 from __future__ import annotations
 
 import http.server
+import io
 import json
 import re
 import threading
@@ -346,47 +347,90 @@ def test_the_settled_composer_is_the_composer_of_today(browser, server):
     page.close()
 
 
+AVATAR_THEMES = ("light", "dark", "cinematic", "padiem-home", "padiem-glass")
+AVATAR_PALETTE = """node => {
+    const {color, backgroundColor} = getComputedStyle(node);
+    const canvas = document.createElement('canvas');
+    canvas.width = 2;
+    canvas.height = 1;
+    const ctx = canvas.getContext('2d', {willReadFrequently: true});
+    ctx.fillStyle = color;
+    ctx.fillRect(0, 0, 1, 1);
+    ctx.fillStyle = backgroundColor;
+    ctx.fillRect(1, 0, 1, 1);
+    return [[...ctx.getImageData(0, 0, 1, 1).data], [...ctx.getImageData(1, 0, 1, 1).data]];
+}"""
+
+
+def _avatar_contrast(foreground, background):
+    def luminance(rgb):
+        def linear(channel):
+            channel /= 255
+            return channel / 12.92 if channel <= 0.04045 else ((channel + 0.055) / 1.055) ** 2.4
+
+        r, g, b = (linear(channel) for channel in rgb)
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+    low, high = sorted((luminance(foreground), luminance(background)))
+    return (high + 0.05) / (low + 0.05)
+
+
 @requires_browser
-@pytest.mark.parametrize("theme", ("padiem-home", "light", "dark", "padiem-glass"))
-@pytest.mark.parametrize("account_state", ("guest", "signed_in", "expired"))
-def test_sidebar_avatar_text_contrast_is_at_least_4_5(browser, server, theme, account_state):
-    page = browser.new_page(viewport={"width": 1440, "height": 900})
+@pytest.mark.parametrize("theme", AVATAR_THEMES)
+@pytest.mark.parametrize("width,height", ((1440, 950), (390, 844)))
+def test_sidebar_avatar_text_contrast_is_at_least_4_5(browser, server, theme, width, height):
+    """Read the real signed-in initial and sample the composited avatar face."""
+    from PIL import Image
+
+    page = browser.new_page(viewport={"width": width, "height": height}, reduced_motion="reduce")
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     try:
-        page.goto(server, wait_until="domcontentloaded")
-        page.wait_for_timeout(int(CAPABILITY_DELAY_SECONDS * 1000) + 150)
-        page.evaluate(
-            """({theme, state}) => {
-                document.documentElement.dataset.theme = theme;
-                const account = document.querySelector('.sidebar-account');
-                const avatar = document.getElementById('accountAvatar');
-                account.hidden = false;
-                account.dataset.accountState = state;
-                avatar.textContent = '게';
-                avatar.hidden = false;
-            }""",
-            {"theme": theme, "state": account_state},
-        )
-        page.wait_for_timeout(100)
-        value = page.evaluate(
-            """() => {
-                const avatar = document.getElementById('accountAvatar');
-                const style = getComputedStyle(avatar);
-                const rgb = value => value.match(/[\\d.]+/g).slice(0, 3).map(Number);
-                const luminance = color => {
-                    const channels = rgb(color).map(v => v / 255).map(v =>
-                        v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
-                    return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
-                };
-                const fg = luminance(style.color);
-                const bg = luminance(style.backgroundColor);
-                return {color: style.color, background: style.backgroundColor,
-                    contrast: (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05)};
-            }"""
-        )
-        assert value["contrast"] >= 4.5, (theme, account_state, value)
+        page.route("**/health", lambda route: route.fulfill(json=HEALTH))
+        page.goto(server.partition("?")[0] + "?theme=" + theme, wait_until="load")
+        avatar = page.locator(".sidebar-account[data-account-state='signed_in'] > .account-avatar:not([hidden])")
+        avatar.wait_for(state="visible")
+        if width == 390:
+            page.locator("#mobileMenu").click()
+            page.wait_for_function("document.getElementById('sidebar').getBoundingClientRect().left >= -0.1")
+        page.wait_for_function("document.fonts.status === 'loaded'")
+        assert avatar.inner_text() == AUTH["user"]["name"][0]
+        assert page.locator("html").get_attribute("data-theme") == theme
+        foreground, _ = avatar.evaluate(AVATAR_PALETTE)
+        assert foreground[3] == 255
+        with Image.open(io.BytesIO(avatar.screenshot(animations="disabled"))) as capture:
+            image = capture.convert("RGB")
+            # The sides of the face at mid-height are clear of the initial and border.
+            patches = [image.getpixel((x, image.height // 2)) for x in (8, image.width - 9)]
+        ratios = [_avatar_contrast(foreground[:3], patch) for patch in patches]
+        assert min(ratios) >= 4.5, (theme, width, foreground, patches, ratios)
         assert not errors, errors
+    finally:
+        page.close()
+
+
+@requires_browser
+@pytest.mark.parametrize("theme", AVATAR_THEMES)
+@pytest.mark.parametrize("account_state", ("guest", "expired"))
+def test_sidebar_avatar_fallback_palette_contrast(browser, server, theme, account_state):
+    """The default and expired palettes keep the opaque plate and legible ink."""
+    page = browser.new_page()
+    try:
+        page.route("**/health", lambda route: route.fulfill(json=HEALTH))
+        page.goto(server.partition("?")[0] + "?theme=" + theme, wait_until="load")
+        page.evaluate("""state => {
+            const row = document.createElement('div');
+            row.className = 'sidebar-account';
+            row.dataset.accountState = state;
+            const avatar = document.createElement('span');
+            avatar.id = 'avatarFallbackFixture';
+            avatar.className = 'account-avatar';
+            row.append(avatar);
+            document.querySelector('.sidebar').append(row);
+        }""", account_state)
+        foreground, background = page.locator("#avatarFallbackFixture").evaluate(AVATAR_PALETTE)
+        assert foreground[3] == background[3] == 255
+        assert _avatar_contrast(foreground[:3], background[:3]) >= 4.5
     finally:
         page.close()
 

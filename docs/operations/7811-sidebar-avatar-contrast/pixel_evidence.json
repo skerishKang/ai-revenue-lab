@@ -1,0 +1,124 @@
+{
+  "base_sha": "a28e479f3d26c4aa57efbec8cfe4fef957e53eeb",
+  "surface": "Synthetic signed-in sidebar, actual CSS backdrop",
+  "styles_sha256": {
+    "padiem-tokens.css": "252d42d41a20863fd6b482a9f93734cbd293fb7332c3a17f615f29acc91fb220",
+    "sidebar-utility.css": "6ab25c7622ded82b213152a7fb41f9ce42ae714e2a296210be218832b5b94ace"
+  },
+  "samples": [
+    {
+      "theme": "light",
+      "viewport": "1440x950",
+      "before_ratio": 9.88,
+      "after_ratio": 9.88,
+      "raw_pixels": 0,
+      "noise_pixels": 0,
+      "outside_avatar_pixels": 0
+    },
+    {
+      "theme": "light",
+      "viewport": "390x844",
+      "before_ratio": 9.88,
+      "after_ratio": 9.88,
+      "raw_pixels": 0,
+      "noise_pixels": 0,
+      "outside_avatar_pixels": 0
+    },
+    {
+      "theme": "dark",
+      "viewport": "1440x950",
+      "before_ratio": 1.11,
+      "after_ratio": 8.61,
+      "raw_pixels": 82,
+      "noise_pixels": 82,
+      "outside_avatar_pixels": 0
+    },
+    {
+      "theme": "dark",
+      "viewport": "390x844",
+      "before_ratio": 1.11,
+      "after_ratio": 8.61,
+      "raw_pixels": 82,
+      "noise_pixels": 82,
+      "outside_avatar_pixels": 0
+    },
+    {
+      "theme": "padiem-glass",
+      "viewport": "1440x950",
+      "before_ratio": 3.53,
+      "after_ratio": 6.44,
+      "raw_pixels": 1036,
+      "noise_pixels": 1026,
+      "outside_avatar_pixels": 0
+    },
+    {
+      "theme": "padiem-glass",
+      "viewport": "390x844",
+      "before_ratio": 2.47,
+      "after_ratio": 6.44,
+      "raw_pixels": 1031,
+      "noise_pixels": 1030,
+      "outside_avatar_pixels": 0
+    },
+    {
+      "theme": "cinematic",
+      "viewport": "1440x950",
+      "before_ratio": 1.24,
+      "after_ratio": 9.26,
+      "raw_pixels": 82,
+      "noise_pixels": 82,
+      "outside_avatar_pixels": 0
+    },
+    {
+      "theme": "cinematic",
+      "viewport": "390x844",
+      "before_ratio": 1.26,
+      "after_ratio": 9.34,
+      "raw_pixels": 82,
+      "noise_pixels": 82,
+      "outside_avatar_pixels": 0
+    },
+    {
+      "theme": "padiem-home",
+      "viewport": "1440x950",
+      "before_ratio": 10.98,
+      "after_ratio": 10.98,
+      "raw_pixels": 0,
+      "noise_pixels": 0,
+      "outside_avatar_pixels": 0
+    },
+    {
+      "theme": "padiem-home",
+      "viewport": "390x844",
+      "before_ratio": 10.95,
+      "after_ratio": 10.95,
+      "raw_pixels": 0,
+      "noise_pixels": 0,
+      "outside_avatar_pixels": 0
+    }
+  ],
+  "targeted_pixels": {
+    "cases": 40,
+    "changed_avatar_only": 12,
+    "zero_diff": 28,
+    "outside_avatar": 0
+  },
+  "control": {
+    "raw": 0,
+    "noise": 0,
+    "outside_raw": 0,
+    "outside_noise": 0
+  },
+  "tamper": {
+    "theme": "dark",
+    "size": "1440x950",
+    "token": "--sidebar-avatar-signed-in-ink",
+    "mutation": "var(--sidebar-utility-avatar-ink)",
+    "ratio": 8.61,
+    "mutated_ratio": 1.11,
+    "raw": 82,
+    "noise": 82,
+    "outside_raw": 0,
+    "outside_noise": 0
+  }
+}
