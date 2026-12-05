@@ -53,7 +53,9 @@ _FEEDBACK_NO = re.compile(r"(?:feedback[-_])?([0-9]{1,12})\Z")
 KIND_LABELS = {
     "feedback_new": "새 의견",
     "feedback_append": "의견 덧붙임",
-    "ai_round_score": "AI 회차 점수",
+    # 러브트리 운영센터는 같은 것을 '사용 일지'라고 부른다. 알림·요약·화면이
+    # 같은 이름을 쓴다(대표 지적: 'AI 회차 점수'를 보고 무엇인지 알 수 없었다).
+    "ai_round_score": "사용 일지",
     "agent_stall": "PC 에이전트 응답 없음",
     "pc_maintenance": "PC 자동 유지보수",
     "report_new": "새 신고",
