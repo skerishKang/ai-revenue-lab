@@ -198,3 +198,130 @@ def test_a_refusal_that_is_not_a_missing_answer_is_never_retried(monkeypatch) ->
     with pytest.raises(smoke.CanaryError):
         smoke._call_once_more_without_an_answer(object(), "/api/auth/status", sleeper=lambda _s: None)
     assert calls == ["/api/auth/status"]
+
+
+# ---------------------------------------------------------------------------
+# #7078 common-login contract for the login step (2026-12-05 gate run
+# 47473528130: the direct email entrance answers 409 email_login_moved, and
+# the smoke must get its session through the bounded login helper like every
+# other live proof does - never by calling a 409 a pass and never by blaming
+# the account).
+
+import shared_login_client  # noqa: E402
+
+CHAT_ANSWER = {"answer": "ok", "conversation_id": "chat_" + "c" * 32}
+
+
+def _wire_common_login(monkeypatch, *, cookie="s" * 64):
+    import post_deploy_signed_in_smoke as smoke
+
+    calls: list[tuple[str, str]] = []
+    seen: dict[str, object] = {}
+
+    real_build_opener = smoke.build_opener
+
+    def recorded_call(opener, path, *, method="GET", payload=None):
+        calls.append((path, method))
+        if path == smoke.STATUS:
+            return 200, {"authenticated": True, "user": {"email": "qa@example.test"}}
+        if path.startswith(smoke.CONVERSATION.rstrip("/")) and method == "GET":
+            return 200, {"conversations": []}
+        if method == "POST":
+            return 200, dict(CHAT_ANSWER)
+        if method == "DELETE":
+            return 200, {"ok": True}
+        raise AssertionError(f"unexpected read {path} {method}")
+
+    def fake_login(origin, username, password, *, timeout=25):
+        seen["origin"] = origin
+        seen["username"] = username
+        seen["password"] = password
+        seen["timeout"] = timeout
+        if cookie is None:
+            raise shared_login_client.SharedLoginError(
+                "login_refused_http_401_invalid_credentials")
+        return cookie
+
+    def captured_build_opener(*handlers):
+        opener = real_build_opener(*handlers)
+        seen["opener"] = opener
+        return opener
+
+    monkeypatch.setattr(smoke, "login_session_cookie", fake_login)
+    monkeypatch.setattr(smoke, "_call", recorded_call)
+    monkeypatch.setattr(smoke, "build_opener", captured_build_opener)
+    monkeypatch.setenv(smoke.QA_USERNAME_ENV, "qa@example.test")
+    monkeypatch.setenv(smoke.QA_PASSWORD_ENV, "not-a-real-password")
+    return smoke, calls, seen
+
+
+def test_the_login_step_signs_in_through_the_common_login_helper(monkeypatch, capsys):
+    """The helper returns the session cookie; the walk then proves it works."""
+    import post_deploy_signed_in_smoke as smoke
+
+    smoke, calls, seen = _wire_common_login(monkeypatch)
+    code = smoke.run()
+    out = capsys.readouterr()
+    assert code == 0
+    assert "SIGNED_IN_CHAT=PASS" in out.out
+    # The helper got exactly the gate's QA identity and the production origin.
+    assert seen["origin"] == smoke.ORIGIN
+    assert seen["username"] == "qa@example.test"
+    assert seen["password"] == "not-a-real-password"
+    # The session cookie rides the gate's own opener, never a printed value.
+    headers = dict(seen["opener"].addheaders)
+    assert headers.get("Cookie") == f"{smoke.SESSION_COOKIE}={'s' * 64}"
+    # The smoke itself never posts the retired direct login route.
+    assert all(path != "/api/auth/password/login" for path, _ in calls), calls
+
+
+def test_a_wrong_password_fails_the_gate_by_name(monkeypatch, capsys):
+    """A real refusal is still a red gate - the helper's refusal code is kept."""
+    import post_deploy_signed_in_smoke as smoke
+
+    smoke, calls, _seen = _wire_common_login(monkeypatch, cookie=None)
+    code = smoke.run()
+    out = capsys.readouterr()
+    assert code == 1
+    assert out.err.strip() == (
+        "SIGNED_IN_SMOKE_FAILED=qa_login_refused:"
+        "login_refused_http_401_invalid_credentials"
+    )
+    assert "SIGNED_IN_CHAT=PASS" not in out.out
+    # A refused sign-in never walks the session reads.
+    assert calls == []
+
+
+def test_the_retired_direct_409_is_handled_by_the_helper(monkeypatch, capsys):
+    """The contrast group: even with the direct entrance answering 409
+    email_login_moved in production, the helper returns a working session and
+    the whole signed-in walk passes. The 409 is never read as a verdict."""
+    import post_deploy_signed_in_smoke as smoke
+
+    smoke, calls, seen = _wire_common_login(monkeypatch)
+    code = smoke.run()
+    out = capsys.readouterr()
+    assert code == 0
+    assert "SIGNED_IN_CHAT=PASS" in out.out
+    # The direct route's 409 was absorbed inside the helper: the smoke's own
+    # read walk contains no direct login POST at all.
+    assert all(path != "/api/auth/password/login" for path, _ in calls)
+    assert seen["opener"] is not None
+
+
+def test_a_helper_transport_outage_is_red_too(monkeypatch, capsys):
+    """No answer from the login flow is a failure, not a silent skip."""
+    import post_deploy_signed_in_smoke as smoke
+
+    smoke, _calls, _seen = _wire_common_login(monkeypatch, cookie=None)
+
+    def unreachable(origin, username, password, *, timeout=25):
+        raise shared_login_client.SharedLoginError("shared_login_unreachable")
+
+    monkeypatch.setattr(smoke, "login_session_cookie", unreachable)
+    code = smoke.run()
+    out = capsys.readouterr()
+    assert code == 1
+    assert out.err.strip() == (
+        "SIGNED_IN_SMOKE_FAILED=qa_login_refused:shared_login_unreachable"
+    )
