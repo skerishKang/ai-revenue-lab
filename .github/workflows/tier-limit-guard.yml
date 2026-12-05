@@ -8,6 +8,11 @@ on:
       - '.github/tests/test_tier_limit_guard.py'
       - '.github/ci/tier_limit_allowlist.tsv'
       - '.github/workflows/tier-limit-guard.yml'
+# A newer push to the same PR supersedes the guard run for the older head.
+concurrency:
+  group: tier-limit-guard-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 jobs:

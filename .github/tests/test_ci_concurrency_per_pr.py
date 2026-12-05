@@ -50,3 +50,29 @@ def test_pr_checks_use_a_per_pr_group_and_cancel_superseded_runs() -> None:
 def test_the_corrected_workflows_still_trigger_on_pull_request() -> None:
     for name in CASES:
         assert "pull_request" in _triggers(_load(name)), name
+
+
+#: PR-only checks: one run per head commit, superseded PR runs cancelled.
+PR_ONLY_CASES = {
+    "ci-impact-observation.yml": "ci-impact-observation",
+    "tier-limit-guard.yml": "tier-limit-guard",
+}
+
+
+def test_pr_only_checks_cancel_superseded_runs() -> None:
+    for name, prefix in PR_ONLY_CASES.items():
+        concurrency = _load(name)["concurrency"]
+        group = concurrency["group"]
+        assert group.startswith(prefix + "-"), name
+        assert "github.event.pull_request.number" in group, name
+        assert concurrency["cancel-in-progress"] is True, name
+
+
+def test_pr_only_checks_do_not_rerun_the_same_commit_on_ready_for_review() -> None:
+    # A draft -> ready conversion keeps the head commit, so a ready_for_review
+    # trigger repeats work already done for that commit at opened/synchronize.
+    for name in PR_ONLY_CASES:
+        triggers = _triggers(_load(name))
+        assert "pull_request" in triggers, name
+        types = (triggers["pull_request"] or {}).get("types") or []
+        assert "ready_for_review" not in types, name
