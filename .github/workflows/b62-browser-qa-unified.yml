@@ -6,7 +6,9 @@ name: B62 Unified Browser QA
 # Playwright 1.55.0 headless-shell binary instead of the unused full browser.
 on:
   pull_request:
-    types: [opened, reopened, synchronize, labeled, unlabeled]
+    # CTO 2026-12-06: draft PRs skip the seventeen QA lanes; ready_for_review
+    # starts them. label events (move-only) keep working on ready PRs.
+    types: [opened, reopened, synchronize, labeled, unlabeled, ready_for_review]
     paths-ignore:
       - "apps/padiem-chat/tests/**"
   workflow_dispatch:
@@ -46,6 +48,9 @@ concurrency:
 
 jobs:
   plan:
+    # Draft PR: skip. Every QA lane reads this job's outputs, so a draft also
+    # skips the lanes that would otherwise run on empty outputs.
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     outputs:

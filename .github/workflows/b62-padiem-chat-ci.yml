@@ -11,6 +11,11 @@ on:
   push:
     branches: [main]
   pull_request:
+    # CTO 2026-12-06: draft PRs skip the heavy lanes; the first run starts when
+    # the PR becomes ready (files are unchanged, so ready_for_review starts it).
+    # Draft feedback stays with DEV_FAST_GATE and local tests. main push,
+    # schedule and workflow_dispatch are unchanged.
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "apps/padiem-chat/**"
       - "apps/korean-ai-platform/**"
@@ -87,6 +92,9 @@ concurrency:
 jobs:
   registry-ci-plan:
     name: B14 changeset classifier (fail-closed)
+    # Draft PR: skip. Every PR lane reads this job's outputs, so a draft also
+    # skips the lanes that would otherwise run on empty outputs.
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && fromJSON('["self-hosted","padiem-com2-ci"]') || (github.event_name == 'pull_request' && 'ubuntu-24.04' || 'ubuntu-latest') }}
     outputs:
       lane: ${{ steps.classify.outputs.lane }}
@@ -517,6 +525,7 @@ jobs:
   # keep on the PR path; the complete suite stays event-scoped below.
   b62-date-golden-contract:
     name: B62 date-dependent golden contract
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
@@ -544,7 +553,8 @@ jobs:
 
   b62-test:
     name: b62-test
-    if: always()
+    # Draft PR: skip, so a draft never reports a failed required aggregator.
+    if: ${{ always() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
     needs: [registry-ci-plan, b62-static-ui, b62-ui-contract-tests, b62-ui-mixed-tests, b62-tests-only-tests, b62-source-read-tests, b62-chat-pytest, b62-core-parser-focused, b62-b14-attempt-focused, b62-full-suite, b62-worker-suite, b14-multimodal-test, b62-registry-contract]
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && fromJSON('["self-hosted","padiem-com2-ci"]') || (github.event_name == 'pull_request' && 'ubuntu-24.04' || 'ubuntu-latest') }}
     steps:
@@ -882,7 +892,9 @@ jobs:
   b62-worker-suite:
     name: B62 Worker/Pyodide contract
     needs: registry-ci-plan
-    if: ${{ github.event_name != 'push' && needs.registry-ci-plan.outputs.lane != 'model_registration_only' && needs.registry-ci-plan.outputs.scope != 'static_only' && needs.registry-ci-plan.outputs.scope != 'b14_tests_only' && needs.registry-ci-plan.outputs.scope != 'ui_mixed' && needs.registry-ci-plan.outputs.scope != 'core_focused_only' && needs.registry-ci-plan.outputs.scope != 'b14_attempt_only' && needs.registry-ci-plan.outputs.scope != 'css_token_only' }}
+    # The != chain below passes on empty outputs, so this job states the draft
+    # skip itself instead of inheriting it from registry-ci-plan.
+    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && github.event_name != 'push' && needs.registry-ci-plan.outputs.lane != 'model_registration_only' && needs.registry-ci-plan.outputs.scope != 'static_only' && needs.registry-ci-plan.outputs.scope != 'b14_tests_only' && needs.registry-ci-plan.outputs.scope != 'ui_mixed' && needs.registry-ci-plan.outputs.scope != 'core_focused_only' && needs.registry-ci-plan.outputs.scope != 'b14_attempt_only' && needs.registry-ci-plan.outputs.scope != 'css_token_only' }}
     runs-on: ubuntu-latest
     timeout-minutes: 12
     defaults:
@@ -947,7 +959,7 @@ jobs:
     needs: registry-ci-plan
     # Only the proven static-only B62 surface can omit the source-invariant B14 pilot runner.
     # All Python, shared-Core, B14, registry-mixed and uncertain changes keep B14 coverage.
-    if: ${{ github.event_name != 'push' && needs.registry-ci-plan.outputs.lane != 'model_registration_only' && needs.registry-ci-plan.outputs.scope != 'static_only' && needs.registry-ci-plan.outputs.scope != 'ui_mixed' && needs.registry-ci-plan.outputs.scope != 'core_focused_only' && needs.registry-ci-plan.outputs.scope != 'b14_attempt_only' && needs.registry-ci-plan.outputs.scope != 'css_token_only' }}
+    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && github.event_name != 'push' && needs.registry-ci-plan.outputs.lane != 'model_registration_only' && needs.registry-ci-plan.outputs.scope != 'static_only' && needs.registry-ci-plan.outputs.scope != 'ui_mixed' && needs.registry-ci-plan.outputs.scope != 'core_focused_only' && needs.registry-ci-plan.outputs.scope != 'b14_attempt_only' && needs.registry-ci-plan.outputs.scope != 'css_token_only' }}
     runs-on: ubuntu-latest
     timeout-minutes: 12
     defaults:
