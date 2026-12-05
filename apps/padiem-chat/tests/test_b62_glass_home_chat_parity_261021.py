@@ -120,8 +120,14 @@ def test_the_chat_composer_carries_the_first_screen_surface() -> None:
     assert "border-color: var(--line-veil-faint);" in block
     tokens = tokens_text()
     assert f"--line-veil-faint: {FIRST_SCREEN_BORDER};" in tokens
-    assert "0 22px 64px rgba(0, 0, 0, .22)" in block
-    assert "0 0 0 1px rgba(136, 201, 255, .035)" in block
+    # #7811 C3(261205): 그림자는 첫 화면 토큰 --composer-home-shadow를 그대로
+    # 읽는다. 값은 치환 전 그림자와 같아야 하며(:root, #8007), 유리 블록은
+    # 이 토큰을 덮지 않는다.
+    assert "box-shadow: var(--composer-home-shadow);" in block
+    assert (
+        "--composer-home-shadow: inset 0 1px 0 rgba(255, 255, 255, .07), "
+        "0 22px 64px rgba(0, 0, 0, .22), 0 0 0 1px rgba(136, 201, 255, .035);" in tokens
+    )
     # The Glass surface stays the Glass surface.
     assert "linear-gradient(165deg, rgba(255, 255, 255, .94), var(--glass-composer-surface))" in block
     textarea = _block(
