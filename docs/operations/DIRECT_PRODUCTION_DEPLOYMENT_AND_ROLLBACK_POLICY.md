@@ -1,4 +1,4 @@
-# Production Deployment and Recovery Policy — Pages Automatic / B62 Worker Manual
+# Production Deployment and Recovery Policy — Pages Automatic / PADIEM Chat Bundle Manual
 
 - Status: portfolio operating policy
 - Document steward: Web CTO (execution delegated by Product Owner)
@@ -8,7 +8,7 @@
 
 ## Applicability, authority, and conflict resolution
 
-- **Two different deployment paths:** Sections 1–14 govern Git-connected **Cloudflare Pages** automatic deployment. Section 15 is the existing **B62 `padiem-chat` Worker** protected GitHub Actions manual release exception. Neither path may be substituted for the other; this document does not create a manual deployment path for any other product.
+- **Two different deployment paths:** Sections 1–14 govern Git-connected **Cloudflare Pages** automatic deployment and its direct-upload prohibition. Section 15 is the existing **PADIEM Chat release bundle**: the `deploy/chat-release/release_chat.ps1` procedure for the non-Git-connected Chat Pages mirror together with the protected GitHub Actions workflows for the Chat Workers. Neither path may be substituted for the other; this document does not create a manual deployment path for any other product.
 - **One-person Owner governance (decision dated 2026-10-13):** The Product Owner has delegated routine source review, merge, and release execution to CENTRAL CTO under the existing workflow. Do **not** demand a second independent GitHub account, an unrelated reviewer, a new required-reviewer setting, or a repeated ceremonial Owner approval. Absence of unconfigured GitHub environment reviewers is not a blocker. Respect any real, currently configured GitHub protection and any named, task-specific Owner-reserved decision.
 - **Technical verification is not second-person approval:** `independent runtime evidence` means independently checking what Production actually serves against the reviewed source and binding state. `independent local validation` is a separately scoped test role when explicitly necessary. Neither term silently requires a second *human* GitHub deployment reviewer.
 - **Precedence:** Current explicit Owner decision → authorized non-public business governance for business decisions → `AGENTS.md` and canonical engineering/deployment policies → product-specific release documentation → historical issue/PR comments. When a lower-priority text conflicts, correct that text before adding a new gate; never infer missing security permissions or bypass protections that GitHub actually enforces.
@@ -46,6 +46,8 @@ For a Git-connected project, the following are prohibited unless a new explicit 
 - Preview creation, deployment, or promotion;
 - staging-project substitution;
 - cancellation and replacement of a Git-triggered deployment.
+
+**Scope of this prohibition (clarified 2026-12-06):** the list above governs a Pages project whose Production is produced by a Git integration. Before applying it, check whether the project is actually Git-connected: the Cloudflare dashboard shows a Git Provider under Workers & Pages → the project → Settings → Build & deployments, and `GET /client/v4/accounts/<account id>/pages/projects/<project>` returns a `source` object only for a Git-connected project. The Chat mirror `padiem-chat` (`https://padiem-chat.pages.dev`) is **not** Git-connected (`Git Provider: No`, no `source` in the API response), so no Git integration can deploy it and this list does not describe its release path. That mirror is deployed only from a pinned `main` SHA by `deploy/chat-release/release_chat.ps1` step 4 (`wrangler pages deploy dist --project-name padiem-chat --branch main`), which is the canonical Chat procedure in §15. A direct upload to a Git-connected project remains prohibited.
 
 A queued or failed automatic deployment is a platform/deployment-pipeline state to observe and report. It is not permission to create another deployment path.
 
@@ -286,17 +288,57 @@ Portfolio Console operation must:
 
 ## 14. Relationship to phase gates
 
-UI, UX, and backend gates define what work is authorized. Sections 1–14 define how an authorized merge reaches Production through the existing Pages Git integration and how failures are recovered; §15 separately controls the existing B62 Worker manual release. Neither path adds a second human approval.
+UI, UX, and backend gates define what work is authorized. Sections 1–14 define how an authorized merge reaches Production through the existing Pages Git integration and how failures are recovered; §15 separately controls the existing PADIEM Chat release bundle (COM2 backend, front Worker, Pages mirror, Chat edge Worker, private STT and control-plane grant). Neither path adds a second human approval.
 
 A phase document must not imply that Preview, staging, or manual deployment is available unless it links to a new explicit owner decision or an already approved Business-specific exception.
 
-## 15. PADIEM B62 Worker — single-owner protected manual release (owner decision 2026-10-13)
+## 15. PADIEM Chat release bundle — single-owner protected manual release (owner decision 2026-10-13; bundle scope 2026-12-06)
 
-**Scope:** `skerishKang/ai-revenue-lab` / B62 `padiem-chat` production **Worker code deployment** under [#4522](https://github.com/skerishKang/ai-revenue-lab/issues/4522) and [#4549](https://github.com/skerishKang/ai-revenue-lab/issues/4549), plus its existing P01 SSE-only settings gate under [#3930](https://github.com/skerishKang/ai-revenue-lab/issues/3930). This is a **product-specific, existing GitHub Actions manual code/configuration release contract**, not a change to §1–14's Git-connected **Pages** automatic deployment policy, nor authorization to deploy B14, B54, Engine or any other Worker.
+**Scope:** `skerishKang/ai-revenue-lab` Chat production. It covers the B62 `padiem-chat` production **Worker code deployment** under [#4522](https://github.com/skerishKang/ai-revenue-lab/issues/4522) and [#4549](https://github.com/skerishKang/ai-revenue-lab/issues/4549) with its existing P01 SSE-only settings gate under [#3930](https://github.com/skerishKang/ai-revenue-lab/issues/3930), and — since 2026-12-06 — the other surfaces that the single Chat release command `deploy/chat-release/release_chat.ps1` already deploys: the COM2 application, the `padiem-chat-front` Worker, the `padiem-chat.pages.dev` mirror, and the private STT / control-plane grant Workers connected to the release by [#9457](https://github.com/skerishKang/ai-revenue-lab/pull/9457). This is a **product-specific, existing GitHub Actions manual code/configuration release contract**, not a change to §1–14's Git-connected **Pages** automatic deployment policy, nor authorization to deploy B14, B54, Engine or any other Worker.
+
+This section records the procedure already in use. It creates no new permission and no new approval step.
+
+### 15.1 What the release bundle contains
+
+`deploy/chat-release/release_chat.ps1` is the only command that releases Chat end to end. Its steps are the canonical route for every surface below; the step numbers match the script and `deploy/chat-release/README.md`.
+
+| Surface | What it deploys | Canonical route | Approval | Reversal |
+|---|---|---|---|---|
+| Backend | COM2 Chat application (API, SSE; no static assets) | Step 2: the script's ssh launcher runs `deploy/host-com2/deploy_from_main.sh <sha> --apply` on COM2 inside a `systemd-run` unit and requires `chat:PASS` or `chat:SKIP` | Standing Owner-to-CTO delegation; the first real run belongs to the CTO | Re-run the same script with the last known-good `main` SHA recorded in `release_<n>.log` |
+| Front Worker | `padiem-chat-front` — the `chat.padiem.net` entry point, including its `[assets]` static tree | Step 3: `node --test`, record the previous Version ID, then `wrangler deploy --keep-vars --assets <stamped static>` | Same | Step 6 automatic `wrangler rollback <recorded version>` (`FRONT_ROLLED_BACK_TO` in the summary); the same command manually when a later surface failed |
+| Pages mirror | Project `padiem-chat` → `https://padiem-chat.pages.dev` | Step 4: `node build.mjs`, then `wrangler pages deploy dist --project-name padiem-chat --branch main` | Same | A mirror-only failure is recorded as `PAGES_VERIFY_FAIL` and must not roll the front back; reversal is a redeploy of the previous SHA's `dist` |
+| Chat edge Worker | `padiem-chat` (Python Worker, D1 and bindings) | Step 2b: `release_workers.py` dispatches `.github/workflows/b62-production-code-deploy-gate.yml` mode `deploy_production_code`, confirmation `DEPLOY_B62_PRODUCTION_CODE_FROM_EXACT_MAIN` | Same, through the existing protected `production` environment | The same gate's `rollback_production_code` with `WORKER_PREVIOUS_VERSION` |
+| Private STT and control-plane grant | `padiem-voice-stt`, `padiem-control-plane-engine-admission` | Step 2b: `release_workers.py` dispatches `.github/workflows/padiem-voice-mode1-production-release.yml` mode `activate`, confirmation `ACTIVATE_PADIEM_MODE1_PRIVATE_STT_FROM_EXACT_MAIN` (grant first, STT second) | Same | The workflow has no restore mode: use the approved Cloudflare version-restore procedure with the previous versions recorded before the run |
+
+A failure in any stage stops the release: the later steps are not attempted, and the summary plus `release_<n>.log` is the deploy record. Releases 437–439 were run exactly this way on `main` (their audit logs `release_437.log`–`release_439.log`), which is the evidence for recording these steps here.
+
+### 15.2 Cloudflare accounts — name the account in every command
+
+Chat lives in one Cloudflare account. The second account in the same login holds unrelated products, so a command that does not name an account can fail or read the wrong one.
+
+| Account name | ID last 4 (already public in this repository) | Resources used by this bundle |
+|---|---|---|
+| `Charliekant` (display name in the Cloudflare dashboard: Charliekant Gmail account) | `6932` | `padiem-chat`, `padiem-chat-front`, `padiem-voice-stt`, `padiem-control-plane-engine-admission`, Pages project `padiem-chat` |
+| Padiem | `a41d` | Nothing in this bundle (`padiem-danjion-api-*`, `cgi`, `padiem-contact-verification` and others) |
+
+Source: `docs/operations/CLOUDFLARE_USAGE_20261103.md`. The full Chat account ID is the public `$Script:CloudflareAccountId` value in `deploy/chat-release/release_chat.ps1`; do not add another copy of it to new documents.
+
+- Every read or write command names its account: `CLOUDFLARE_ACCOUNT_ID` (the script pins the Chat account and stops with `STEP1_FAIL` when a different value is already set), `--account-id` where the command supports it, or `/accounts/<id>/...` in an API path.
+- With more than one account in the stored Wrangler login, an account-less `wrangler deployments list` fails. Report that state as an account-selection failure, not as a permission or product failure.
+- A missing resource in the `Padiem` account is not evidence that it is missing from the Chat account, or the reverse.
+
+### 15.3 Pre-deploy shell check — names, never values
+
+A Cloudflare credential variable left over from another account or another token makes readback fail or point at the wrong account. Check the **names** before a release and run it from a clean shell.
+
+- Names to check: `CLOUDFLARE_API_TOKEN`, `CF_API_TOKEN`, `CLOUDFLARE_API_KEY`, `CF_API_KEY`, `CLOUDFLARE_EMAIL`, `CF_EMAIL`, `CLOUDFLARE_ACCOUNT_ID`.
+- List the names only; never print, copy or log a value.
+- Clearing them in a child process, and the `.env` reload caveat, follow [CLOUDFLARE_CREDENTIAL_OPERATIONS.md](CLOUDFLARE_CREDENTIAL_OPERATIONS.md) §3.
+- `release_chat.ps1` stops with `STEP1_FAIL` when `CLOUDFLARE_ACCOUNT_ID` is set to anything but the Chat account. `release_workers.py` stops with `WORKER_RELEASE=UNRESOLVED` when `CLOUDFLARE_ACCOUNT_ID` or read credentials are missing.
 
 The owner has confirmed that this repository is operated predominantly by one person. **A second account owned and controlled by that same person is not an independent human reviewer.** An unconfigured GitHub `production` Required Reviewer rule (`required_reviewers=0`) is **not a release blocker** and the owner must not be asked to invent a second GitHub identity or authorize an additional reviewer. Older #4522 commentary stating independent required reviewers are mandatory for this specific rollout is superseded by this dated owner decision. **Do not delete the `production` environment, disable or bypass an actual existing protection, add collaborators, change repo settings, or claim a review gate was satisfied.** If GitHub enforces a protection at execution, satisfy it legitimately or stop; this policy is not a technical bypass.
 
-### Mandatory substitute controls — fail closed
+### 15.4 Mandatory substitute controls — fail closed
 
 1. **Authority and scope:** Rely on the recorded standing Owner-to-CTO execution delegation for routine work; additionally record a specific Owner permission, scope or release window only when actually reserved or specified. Do not manufacture a new approval step or time window. CENTRAL owns exact-head review and execution; local agents do not deploy, and source PR merge alone is not production verification. Preserve all existing authentication, model, D1 and customer-entitlement feature holds.
 2. **Revision and checks:** Require reviewed source merged to current `main`, relevant required exact-HEAD CI and GitGuardian success, plus no conflicting deployment; re-check exact `main` SHA before any write. Do not infer readiness from historical CI or source green alone.

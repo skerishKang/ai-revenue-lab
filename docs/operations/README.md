@@ -36,7 +36,7 @@ For a numbered internal user-facing web Business, read in this order:
 9. `EVIDENCE_REQUIREMENTS.md` — exact-SHA and visual/contact-sheet evidence.
 10. `WORKFLOW_STATUS_MODEL.md` — implementation, visual-gate, owner, merge and Production statuses.
 11. `LIVE_PRODUCTION_UI_REVIEW_POLICY.md` — when live owner review is allowed and when an art-direction reset must pass design gates first.
-12. `DIRECT_PRODUCTION_DEPLOYMENT_AND_ROLLBACK_POLICY.md` — Git-connected Production and recovery.
+12. `DIRECT_PRODUCTION_DEPLOYMENT_AND_ROLLBACK_POLICY.md` — Git-connected Production and recovery; §15 is the PADIEM Chat release bundle (script route, Cloudflare accounts, reversal).
 
 Technology-adoption invariant:
 
