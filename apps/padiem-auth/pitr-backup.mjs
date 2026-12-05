@@ -26,7 +26,7 @@ export function restoreConfirmationAdoption(state, { runId, confirmedAt, apply =
   if (!validConfirmationRunId(runId) || !Number.isSafeInteger(confirmedAt) || apply !== false && apply !== true) return null;
   return state.storage.transactionSync(() => {
     const marked = state.sql.exec('SELECT fingerprint FROM email_confirmations WHERE adoption_id=? AND confirmed_at=?', runId, confirmedAt).toArray();
-    const changed = state.sql.exec('SELECT fingerprint FROM email_confirmations WHERE adoption_id=? AND confirmed_at<>?', runId, confirmedAt).toArray().length > 0;
+    const changed = Boolean(state.sql.exec('SELECT fingerprint FROM email_confirmations WHERE adoption_id=? AND confirmed_at<>?', runId, confirmedAt).toArray()[0]);
     if (changed) return { ok: true, apply, removed: 0, conflict: 1 };
     const removed = apply ? state.sql.exec('DELETE FROM email_confirmations WHERE adoption_id=? AND confirmed_at=? RETURNING fingerprint', runId, confirmedAt).toArray().length : marked.length;
     return { ok: true, apply, conflict: 0, removed };
