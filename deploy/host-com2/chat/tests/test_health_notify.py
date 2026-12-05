@@ -2,9 +2,11 @@
 import importlib.util
 import json
 import re
+import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -62,6 +64,63 @@ class Target(unittest.TestCase):
             Handler.fail = True
             ok, _ = health.check(f"http://127.0.0.1:{server.server_port}/healthz")
             self.assertFalse(ok)
+        finally:
+            server.shutdown()
+            server.server_close()
+
+
+class Switch(unittest.TestCase):
+    def test_lovetree_is_off_unless_the_switch_is_set(self):
+        self.assertEqual(health.targets_from(["chat=" + CHAT_URL], None, {}),
+                         [("chat", CHAT_URL)])
+        both = health.targets_from(["chat=" + CHAT_URL], None,
+                                   {health.LOVETREE_SWITCH: LOVE_URL})
+        self.assertEqual(both, [("chat", CHAT_URL), ("lovetree", LOVE_URL)])
+
+    def test_the_switch_must_be_a_loopback_health_url(self):
+        for bad in ("http://example.com/healthz", "https://127.0.0.1:8790/healthz",
+                    "http://127.0.0.1:8790/other"):
+            with self.assertRaises(ValueError):
+                health.targets_from(["chat=" + CHAT_URL], None,
+                                    {health.LOVETREE_SWITCH: bad})
+        self.assertEqual(
+            health.targets_from(["chat=" + CHAT_URL], None,
+                                {health.LOVETREE_SWITCH: "   "}),
+            [("chat", CHAT_URL)])
+
+    def test_a_duplicate_site_is_refused(self):
+        with self.assertRaises(ValueError):
+            health.targets_from(["lovetree=" + LOVE_URL], None,
+                                {health.LOVETREE_SWITCH: LOVE_URL})
+
+
+class LegacyRead(unittest.TestCase):
+    def test_url_only_is_a_pure_read_with_no_state_and_no_notice(self):
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                body = json.dumps({"status": "ok"}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        server = HTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                state = Path(tmp) / "state.json"
+                argv = ["health.py", "--url",
+                        f"http://127.0.0.1:{server.server_port}/health",
+                        "--state-file", str(state)]
+                with mock.patch.object(sys, "argv", argv):
+                    code = health.main()
+                self.assertEqual(code, 0)
+                self.assertFalse(state.exists())
         finally:
             server.shutdown()
             server.server_close()

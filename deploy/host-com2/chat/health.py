@@ -33,6 +33,9 @@ NOTIFY_USER_AGENT = "PadiemServerHealth/1.0"
 NOTIFY_TIMEOUT_SECONDS = 3.0
 KEY_ENV_PREFIX = "PADIEM_OPS_NOTIFY_KEY_"
 STATE_FILE_DEFAULT = "/var/lib/padiem-chat-com2-health/state.json"
+#: Lovetree is checked only when the operator puts this URL in the health
+#: environment file. Absent means: no request and no notice for that site.
+LOVETREE_SWITCH = "PADIEM_HEALTH_TARGET_LOVETREE"
 STATE_NAME = "state.json"
 SERVER_SITES = ("chat", "lovetree")
 SITE_LABELS = {"chat": "Chat", "lovetree": "러브트리"}
@@ -238,6 +241,26 @@ def default_state_file():
     return STATE_FILE_DEFAULT
 
 
+def targets_from(entries, url_alias, environ):
+    """--target entries plus the optional Lovetree switch; site-unique.
+
+    ``environ`` is read only here: without ``LOVETREE_SWITCH`` the Lovetree
+    server is neither checked nor mentioned in a notice.
+    """
+    targets = [parse_target(value) for value in entries]
+    if url_alias:
+        targets.append(parse_target("chat=" + url_alias))
+    switch = (environ.get(LOVETREE_SWITCH) or "").strip()
+    if switch:
+        targets.append(parse_target("lovetree=" + switch))
+    if not targets:
+        raise ValueError("missing target")
+    sites = [site for site, _ in targets]
+    if len(set(sites)) != len(sites):
+        raise ValueError("duplicate target")
+    return targets
+
+
 class SafeParser(argparse.ArgumentParser):
     def error(self, message):
         self.exit(2, "CHAT_COM2_HEALTH=INVALID_ARGUMENT\n")
@@ -281,17 +304,16 @@ def main():
     parser.add_argument("--notify-url", default=os.environ.get(
         "PADIEM_OPS_NOTIFY_URL", NOTIFY_DEFAULT))
     args = parser.parse_args()
-    targets = []
+    if args.url and not args.target:
+        # Deployment readiness probes call --url directly. That path stays a
+        # pure read: no state file, no notice, and the same legacy line.
+        ok, status = check(args.url)
+        print("CHAT_COM2_HEALTH=" + ("PASS" if ok else "FAIL") + f" STATUS={status}")
+        return 0 if ok else 1
     try:
-        targets = [parse_target(value) for value in args.target]
-        if args.url:
-            targets.append(parse_target("chat=" + args.url))
+        targets = targets_from(args.target, args.url, os.environ)
     except ValueError:
         parser.error("invalid target")
-    if not targets:
-        parser.error("missing target")
-    if len({site for site, _ in targets}) != len(targets):
-        parser.error("duplicate target")
     return run(targets, args.state_file, args.notify_url)
 
 

@@ -7,15 +7,22 @@ response carries `status` and the CTO approves.
 ## What runs
 
 One oneshot checker (`deploy/host-com2/chat/health.py`, installed to
-`/opt/padiem/chat-com2/health.py`) checks two loopback targets per timer tick:
+`/opt/padiem/chat-com2/health.py`) runs from the existing five-minute timer.
 
-| Site | URL | Healthy body |
-| --- | --- | --- |
-| Chat | `http://127.0.0.1:8798/health` | `{"status":"ok"}` with HTTP 200 |
-| Lovetree | `http://127.0.0.1:8790/healthz` | `{"status":"ok"}` with HTTP 200 |
+| Site | Default | URL | Healthy body |
+| --- | --- | --- | --- |
+| Chat | on | `http://127.0.0.1:8798/health` | `{"status":"ok"}` with HTTP 200 |
+| Lovetree | **off** | `http://127.0.0.1:8790/healthz` | `{"status":"ok"}` with HTTP 200 |
 
-The existing timer `padiem-chat-com2-health.timer` keeps its five-minute
-cadence; the unit name and timer are unchanged.
+The unit's default `ExecStart` names the Chat target only. Lovetree is checked
+— and can alert — only when `/etc/padiem/com2-health.env` sets
+`PADIEM_HEALTH_TARGET_LOVETREE=http://127.0.0.1:8790/healthz`. Without the
+switch the checker makes no Lovetree request and sends no Lovetree notice, even
+though `PADIEM_OPS_NOTIFY_KEY_LOVETREE` already exists in the environment.
+
+The deployment readiness probes (`deploy/host-com2/deploy_from_main.sh` calling
+`health.py --url`) keep their original meaning: `--url` alone is a pure read.
+It prints the legacy verdict line, writes no state file and sends no notice.
 
 ## Alert policy
 
@@ -44,20 +51,25 @@ the checker writes `state.json` there with an atomic replace. The file holds
 one entry per site: failure count, up/down, episode start, last alert time and
 a pending notice id. A corrupt file is treated as empty.
 
-## Environment names
+## Environment file
 
-The unit reads `EnvironmentFile=-/opt/padiem/chat-com2/.env` (systemd reads it
-as root; the checker prints no value).
+The service reads one operator-owned file, `/etc/padiem/com2-health.env`
+(root:root, mode 0600). It holds only the names this checker uses:
 
-- `PADIEM_OPS_NOTIFY_KEY_LOVETREE` — existing name, reused for the Lovetree
-  site. The same name must exist in the Chat ingress environment.
 - `PADIEM_OPS_NOTIFY_KEY_CHAT` — **new key name; not created by this change.**
   It must be set with the same value in the production Chat ingress
-  environment and in this host's environment file before the Chat site can
-  send. Until it exists, the Chat check runs and records `ALERT=no_key`.
+  environment and in this file. Until it exists, the Chat check runs and
+  records `ALERT=no_key`.
+- `PADIEM_OPS_NOTIFY_KEY_LOVETREE` — existing name, reused for the Lovetree
+  site; the same value must also exist in the Chat ingress environment.
+- `PADIEM_HEALTH_TARGET_LOVETREE` — optional Lovetree switch (see above).
 - `PADIEM_OPS_NOTIFY_URL` — optional override of the notice address. Default
   `https://chat.padiem.net/api/ops/notify-event`. Only `https`, or loopback
   `http` for tests, is accepted.
+
+The Chat runtime environment `/opt/padiem/chat-com2/.env` is **not** read by
+this service. The installer never creates or rewrites
+`/etc/padiem/com2-health.env`; the CTO creates it with the values.
 
 ## Chat side
 
@@ -73,26 +85,47 @@ Delivery is the existing outbox: the inbound event is stored, then sent to the
 configured channels (Telegram, Discord, e-mail) with per-channel receipts and
 retries; the admin view is Chat's `/admin#ops-inbox`.
 
+## Automatic installation on the next release
+
+`deploy/chat-release/release_chat.ps1` runs
+`deploy/host-com2/deploy_from_main.sh`, whose `deploy_chat()` calls
+`bash deploy/host-com2/chat/install.sh --apply`. That installer already copies
+`health.py` and the unit files and runs `daemon-reload`; it never starts or
+enables units. So the next release can update this unit without a separate
+manual step.
+
+Even when that happens automatically:
+
+- the default unit checks Chat only, so no Lovetree request happens before the
+  switch is set and no false "Lovetree down" notice can fire;
+- no environment file is created by the installer, so the Chat runtime `.env`
+  is not read and no key value is exposed; with no key file the checker only
+  records `ALERT=no_key`;
+- the readiness probe path (`--url`) stays a pure read with no state and no
+  notice.
+
 ## Install (not performed here)
 
 1. Merge and deploy the Chat ingress change; confirm a service-key POST with a
    `server_health_down` body is accepted (a test key is fine).
-2. Wait until the Lovetree `/healthz` response includes `status`.
-3. Add `PADIEM_OPS_NOTIFY_KEY_CHAT` (and the existing
-   `PADIEM_OPS_NOTIFY_KEY_LOVETREE`) to the production Chat environment and to
-   `/opt/padiem/chat-com2/.env`; keep mode 0600 root:root.
-4. Install the reviewed package: `deploy/host-com2/chat/install.sh --apply`
-   installs `health.py` and the unit files; it never starts or enables units.
-5. `systemctl daemon-reload` and confirm the timer is active:
+2. Wait until the Lovetree `/healthz` response includes `status`. Only then
+   create `/etc/padiem/com2-health.env` (0600 root:root) with
+   `PADIEM_OPS_NOTIFY_KEY_CHAT`, `PADIEM_OPS_NOTIFY_KEY_LOVETREE` and
+   `PADIEM_HEALTH_TARGET_LOVETREE=http://127.0.0.1:8790/healthz`.
+   The same key values must exist in the Chat ingress environment.
+3. Install the reviewed package (`install.sh --apply`, or the next release
+   path above). It installs `health.py` and the unit files, never starts or
+   enables them.
+4. `systemctl daemon-reload` and confirm the timer is active:
    `systemctl list-timers padiem-chat-com2-health.timer`.
-6. Read the journal after two ticks:
+5. Read the journal after two ticks:
    `journalctl -u padiem-chat-com2-health.service -n 10`. Each line is
-   `CHAT_COM2_HEALTH=PASS|FAIL SITE=… STATUS=… ALERT=…`.
-7. To prove delivery, trigger one real alert only with CTO approval; otherwise
-   leave the test notice to a later maintenance window.
+   `CHAT_COM2_HEALTH=PASS|FAIL SITE=… STATUS=… ALERT=…`. With the switch still
+   absent, only `SITE=chat` appears.
 
 ## Rollback
 
 Restore the previous `health.py` and unit file, `systemctl daemon-reload`, and
 optionally remove `/var/lib/padiem-chat-com2-health`. The timer and the Chat
-service are untouched.
+service are untouched. `/etc/padiem/com2-health.env` is operator-owned and is
+left in place.

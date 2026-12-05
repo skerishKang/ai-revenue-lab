@@ -4,9 +4,9 @@ Description=PADIEM COM2 loopback health check with operator notice
 [Service]
 Type=oneshot
 User=padiem-chat
-# systemd reads the environment file as root; the checker only reads the
-# PADIEM_OPS_NOTIFY_KEY_* names it needs and prints no value.
-EnvironmentFile=-/opt/padiem/chat-com2/.env
+# Operator-owned names only (the two notify keys and the Lovetree switch).
+# The installer never creates or rewrites this file; missing = no notices.
+EnvironmentFile=-/etc/padiem/com2-health.env
 # /var/lib/padiem-chat-com2-health, owned by this service user.
 StateDirectory=padiem-chat-com2-health
-ExecStart=/opt/padiem/chat-com2/venv/bin/python /opt/padiem/chat-com2/health.py --target chat=http://127.0.0.1:8798/health --target lovetree=http://127.0.0.1:8790/healthz
+ExecStart=/opt/padiem/chat-com2/venv/bin/python /opt/padiem/chat-com2/health.py --target chat=http://127.0.0.1:8798/health
