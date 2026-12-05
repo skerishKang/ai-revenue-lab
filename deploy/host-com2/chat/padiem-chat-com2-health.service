@@ -1,7 +1,12 @@
 [Unit]
-Description=PADIEM COM2 Chat loopback health check
+Description=PADIEM COM2 loopback health check with operator notice
 
 [Service]
 Type=oneshot
 User=padiem-chat
-ExecStart=/opt/padiem/chat-com2/venv/bin/python /opt/padiem/chat-com2/health.py --url http://127.0.0.1:8798/health
+# Operator-owned names only (the two notify keys and the Lovetree switch).
+# The installer never creates or rewrites this file; missing = no notices.
+EnvironmentFile=-/etc/padiem/com2-health.env
+# /var/lib/padiem-chat-com2-health, owned by this service user.
+StateDirectory=padiem-chat-com2-health
+ExecStart=/opt/padiem/chat-com2/venv/bin/python /opt/padiem/chat-com2/health.py --target chat=http://127.0.0.1:8798/health

@@ -14,8 +14,14 @@ SITE_LINKS = {
     # #8140: the local PC agent posts here over loopback. The ops-center link
     # is server-owned, never taken from the request.
     "pc": "https://lovetree-4-0.pages.dev/admin.html#ops-inbox",
+    # #9378: the COM2 host reports its own server health. The inbox is Chat's
+    # admin ops view; the link is server-owned like the others.
+    "chat": "https://chat.padiem.net/admin#ops-inbox",
 }
-EVENT_KINDS = ("feedback_new", "feedback_append", "ai_round_score", "agent_stall", "pc_maintenance", "report_new")
+SERVER_HEALTH_KINDS = frozenset({"server_health_down", "server_health_recovered"})
+EVENT_KINDS = ("feedback_new", "feedback_append", "ai_round_score", "agent_stall",
+               "pc_maintenance", "report_new", "server_health_down",
+               "server_health_recovered")
 KEY_HEADER = "X-Padiem-Ops-Notify-Key"
 FIELDS = {"site", "kind", "audience", "title", "source_id"}
 SOURCE_ID = re.compile(r"[A-Za-z0-9_-]{1,128}\Z")
@@ -60,6 +66,11 @@ def valid_event(data):
         data["site"] in SITE_LINKS
         and data["kind"] in EVENT_KINDS
         and (data["kind"] != "pc_maintenance" or data["site"] == "pc")
+        # #9378: a server health notice is only about the two COM2 servers,
+        # and the chat site carries nothing else.
+        and (data["kind"] not in SERVER_HEALTH_KINDS
+             or data["site"] in ("chat", "lovetree"))
+        and (data["site"] != "chat" or data["kind"] in SERVER_HEALTH_KINDS)
         and data["audience"] in ("real", "ai")
         and 0 < len(title) <= 80
         and bool(title.strip())
