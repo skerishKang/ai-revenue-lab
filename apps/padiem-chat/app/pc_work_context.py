@@ -863,6 +863,15 @@ async def resolve_pc_work_context(
             )
         )
         if selected_is_offline:
+            # #9342: a stale receipt is confirmed once, now, before the selection is
+            # called offline. The same owner/scope checks run either way; this only
+            # decides whether this PC is connected at this second.
+            from .pc_presence_instant import pc_online_now
+
+            if await pc_online_now(state, selected_device_id, now=moment):
+                selected_is_offline = False
+                presence_online = True
+        if selected_is_offline:
             # Only Mesh-confirmed, owner-linked PCs can replace an offline target.
             linked_devices: list[PcWorkDevice] = []
             if links:
