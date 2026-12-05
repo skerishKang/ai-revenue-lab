@@ -1,0 +1,40 @@
+{
+  "comparison_tool": "tools/chat_pixel_compare.py",
+  "compare_against": "origin/main (6d2f6e25a0b4769b4765d85f6fb48575b08d6be5)",
+  "themes": [
+    {"name": "light", "combinations": 28, "raw_different": 0, "noise_different": 0},
+    {"name": "dark", "combinations": 28, "raw_different": 0, "noise_different": 0},
+    {"name": "padiem-glass", "combinations": 28, "raw_different": 0, "noise_different": 0},
+    {"name": "cinematic", "combinations": 28, "raw_different": 0, "noise_different": 0},
+    {"name": "padiem-home", "combinations": 28, "raw_different": 0, "noise_different": 0}
+  ],
+  "screens_per_theme": 14,
+  "viewports": ["1440x950", "390x844"],
+  "total_combinations": 140,
+  "raw_nonzero_combinations": 0,
+  "control_pair": {
+    "theme": "padiem-glass",
+    "screen": "conversation",
+    "viewport": "1440x950",
+    "raw_different": 0,
+    "noise_different": 0,
+    "seconds": 16.0
+  },
+  "tamper": {
+    "token": "--padiem-chat-meta-gap",
+    "mutation": "12px -> 80px",
+    "screen": "padiem-glass conversation 1440x950 with data-state=chat forced",
+    "raw_pixels": 12312,
+    "noise_pixels": 12218,
+    "report": "docs/operations/7811-glass-gutter-c3/tamper_glass_report.json",
+    "note": "The stock conversation screen captures data-state=home (state marker measured), so this sheet's chat-only rules are not exercised there. The tamper forces the chat state through the harness force slot; a reading-measure-only mutation produced no pixels because the fixture prose is shorter than the reduced measure."
+  },
+  "first_attempt": {
+    "status": "capture_timeout",
+    "detail": "One capture timed out at 126/140 under concurrent machine load. A fresh, isolated full sweep completed all 140 combinations with zero differences; the timeout was not a pixel difference."
+  },
+  "browser_left": 0,
+  "runner_left": 0,
+  "status": "PASS_ZERO_RAW_DIFF_ALL_FIVE_THEMES",
+  "evidence_head": "static assets identical to base main 6d2f6e25a0b4769b4765d85f6fb48575b08d6be5; this change adds tests and evidence only"
+}
