@@ -1,0 +1,130 @@
+{
+  "base_sha": "0242ea3dc9c6944d15d919d3205aeff41ff6989b",
+  "merged_main_sha": "ee8a82c895f140804709dee15bf6f4bfa7b77b59",
+  "base_static_tree": "f3fbbbec45cfb3569216142cd2b27fe1d3d91a13",
+  "asset_sha256": {
+    "apps/padiem-chat/static/sidebar.css": "6998e5452b990218b72f10a685716bb5873b1f3f14f937d325cd31c07ab89169",
+    "apps/padiem-chat/static/sidebar-section-polish.css": "1a175235e156b37e0f798ad94d2cced0a55f5c6cad02e5b3b46b90af707b114f",
+    "apps/padiem-chat/static/sidebar-unified.css": "4f64c71f1822f89e38b0431a85e4582391f1531d3772e0e344f716089b7232fe",
+    "apps/padiem-chat/static/history.css": "b34ec26e5a2537c86b867cb32e859983e0e1ba6db1c09561f7821b0a4bbcf613",
+    "apps/padiem-chat/static/padiem-tokens.css": "5ddc3b81f984e8c3c26bac498b41435d5cd91773cc8ce5b9964d2944c1ffd00a",
+    "apps/padiem-chat/static/index.html": "e53de5c5b6c080ab0a45d7b4833439c88804bfa0ab11d4213b2b8d5c7dd00adf",
+    "apps/padiem-chat-react/src/styles/operational.css": "9050034ec7e034f3f0a7962f98e74f6be8f83bb8d58b8b85a8e17743e618fe13"
+  },
+  "verified_static_asset_count": 310,
+  "retired_runtime_stylesheet": "sidebar-history-scroll.css",
+  "stylesheet_load": {
+    "sidebar_css_elements_per_document": 1,
+    "deleted_css_elements_per_document": 0,
+    "duplicate_local_stylesheet_urls": 0,
+    "react_operational_imports_of_sidebar_css": 1,
+    "react_operational_imports_of_deleted_css": 0
+  },
+  "standard_matrix": {
+    "cases": 140,
+    "raw_pixel_max": 0,
+    "noise_pixel_max": 0,
+    "themes": [
+      "light",
+      "dark",
+      "padiem-glass",
+      "cinematic",
+      "padiem-home"
+    ],
+    "viewports": [
+      "1440x950",
+      "390x844"
+    ],
+    "screen_count": 14
+  },
+  "signed_in_sidebar": {
+    "cases": 80,
+    "raw_pixel_max": 0,
+    "noise_pixel_max": 0,
+    "states": [
+      "sidebar-history",
+      "sidebar-collapsed",
+      "sidebar-util",
+      "sidebar-util-end",
+      "sidebar-history-scrolled",
+      "sidebar-history-folded",
+      "sidebar-history-menu",
+      "sidebar-project-current"
+    ],
+    "history_rows": 26,
+    "computed_values_equal": true,
+    "inner_history_scroll_checked": 10,
+    "mobile_drawer_outer_scroll_checked": 5,
+    "scroll_examples": [
+      {
+        "combo": "light__1440x950__sidebar-history-scrolled",
+        "list_scroll_top": 594,
+        "sidebar_scroll_top": 0,
+        "visible_history_rows": 2
+      },
+      {
+        "combo": "light__390x844__sidebar-history-scrolled",
+        "list_scroll_top": 456,
+        "sidebar_scroll_top": 782,
+        "visible_history_rows": 8
+      }
+    ]
+  },
+  "logged_out_footer": {
+    "cases": 20,
+    "raw_pixel_max": 0,
+    "noise_pixel_max": 0,
+    "account_states": [
+      "guest",
+      "expired"
+    ],
+    "mobile_drawer_open": true,
+    "computed_values_equal": true,
+    "inline_padding": [
+      "4px",
+      "4px"
+    ]
+  },
+  "breakpoint_samples": {
+    "cases": 15,
+    "raw_pixel_max": 0,
+    "noise_pixel_max": 0,
+    "theme": "light",
+    "viewports": [
+      "1440x768",
+      "920x800",
+      "920x801",
+      "921x800",
+      "921x801"
+    ],
+    "states": [
+      "sidebar-history",
+      "sidebar-util",
+      "sidebar-history-scrolled"
+    ]
+  },
+  "control": {
+    "cases": 2,
+    "raw_pixel_max": 0,
+    "noise_pixel_max": 0,
+    "combos": [
+      "padiem-glass__1440x950__sidebar-history-scrolled",
+      "padiem-glass__390x844__sidebar-history-scrolled"
+    ]
+  },
+  "tamper": {
+    "combo": "dark__390x844__sidebar-history-scrolled",
+    "selector": "html body .app-shell .sidebar #historyList",
+    "property": "max-height",
+    "computed_before": "360px",
+    "computed_after": "80px",
+    "raw_pixels": 34843,
+    "noise_pixels": 34835
+  },
+  "initial_divider_difference": {
+    "combo": "light__1440x950__home-logout",
+    "raw_pixels": 217,
+    "noise_pixels": 217,
+    "correction": "Keep the two divider rules and their distinct margins. Consolidate identical visibility declarations."
+  }
+}

@@ -102,14 +102,17 @@ def test_meeting_interception_does_not_fork_the_shared_composer_submit():
 
 
 def test_single_divider_only_between_project_and_history_preserves_scroll():
-    sheet_css = css_facts("sidebar-history-scroll.css")
-    assert any("#historySection:not([hidden])" in s for s in sheet_css["selectors"])
-    assert ("border-top", "var(--sidebar-history-scroll-section-edge)") in sheet_css["declarations"]
-    assert any("#historyList" in s for s in sheet_css["selectors"])
-    assert ("overflow-y", "auto") in sheet_css["declarations"]
-    assert any(".sidebar-bottom" in s for s in sheet_css["selectors"])
-    assert ("margin-top", "auto") in css_facts("sidebar.css")["declarations"]
-    assert ("max-height", "min(44dvh, 360px)") in sheet_css["declarations"]
+    rules = css_media_view("sidebar.css")
+    selector = "html body .app-shell .sidebar"
+    edge = "var(--sidebar-history-scroll-section-edge)"
+    divider, = (rule for rule in rules[""] if rule.declarations.get("border-top") == edge)
+    assert divider.selectors == [f"{selector} #historySection:not([hidden])"]
+
+    mobile = {name: rule.declarations for rule in rules["(max-width: 920px)"] for name in rule.selectors}
+    assert mobile[f"{selector} #historyList"]["overflow-y"] == "auto"
+    assert mobile[f"{selector} #historyList"]["max-height"] == "min(44dvh, 360px)"
+    assert mobile[f"{selector} .sidebar-bottom"]["margin-top"] == "0"
+    assert _declarations_for(".sidebar-bottom")["margin-top"] == "auto"
 
 
 def test_desktop_history_section_can_never_spill_under_the_pinned_account_stack():
