@@ -614,10 +614,22 @@ class ConnectApp:
         record = self._enrollment.committed_record()
         if record is None or not record.is_enrolled():
             return
-        from .user_helper_provisioning import provision_user_helper
+        from .user_helper_provisioning import (
+            collect_share_candidates, provision_user_helper,
+        )
 
+        # #7978 PR-B: the report sits beside the registration steps, so a share
+        # read that fails records no candidate and never blocks the helper.
         try:
-            provision_user_helper(device_id=record.device_id, state_dir=self._state_dir)
+            share_candidates = collect_share_candidates()
+        except Exception:
+            share_candidates = []
+        try:
+            provision_user_helper(
+                device_id=record.device_id,
+                state_dir=self._state_dir,
+                share_candidates=share_candidates,
+            )
         except Exception:
             pass
 

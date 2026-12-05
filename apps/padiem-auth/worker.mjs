@@ -107,6 +107,23 @@ async function diagnosed(stage, operation) {
     }
 }
 
+// #9455: bound the identity-authority RPC so a call that never answers cannot
+// hold the gate open, and name its failure class without a message or value.
+const IDENTITY_RPC_TIMEOUT_MS = 5000; // tier-limit-keep: 3 the identity call must answer inside the login budget
+function identityRpcTimeoutMs(env) {
+  const configured = Number(env?.PADIEM_AUTH_IDENTITY_RPC_TIMEOUT_MS);
+  return Number.isFinite(configured) && configured >= 10 ? configured : IDENTITY_RPC_TIMEOUT_MS;
+}
+export function withIdentityRpcTimeout(promise, ms = IDENTITY_RPC_TIMEOUT_MS) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(Object.assign(new Error('identity_rpc_timeout'), { name: 'IdentityRpcTimeout' })), ms);
+  });
+  // The losing branch must never surface as an unhandled rejection.
+  promise.catch(() => {});
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
 // #7542: one countable line per account check — whether the identity authority
 // was asked for this sign-in, and how it answered. Only the client id, the
 // sign-in method and closed words travel; never a fingerprint, subject, user id
@@ -492,10 +509,10 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
       serviceState: pending.service_state, serviceChallenge: pending.service_challenge,
       ltTheme: pending.lt_theme || null,
     };
-    await stateFor('google-age-confirmation').createAgeConfirmation({
+    await diagnosed('age_confirm_store_failed', async () => stateFor('google-age-confirmation').createAgeConfirmation({
       handleDigest: await digest(handle), browserDigest: await digest(browser),
       payload: JSON.stringify(record), expires: current + AGE_CONFIRM_TTL_SECONDS, now: current,
-    });
+    }));
     return passwordPage(200, ageConfirmRender({ brand, theme, lang, handle, action }), lang,
       { 'set-cookie': cookieHeader(browser, AGE_CONFIRM_TTL_SECONDS) });
   }
@@ -549,7 +566,7 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
       }
       return refuse('claimed_pending');
     };
-    const raw = await store.readAgeConfirmation({ handleDigest, browserDigest, now: current });
+    const raw = await diagnosed('age_confirm_store_failed', () => store.readAgeConfirmation({ handleDigest, browserDigest, now: current }));
     if (!raw) return (await repeated()) || refuse('record_not_found');
     let data;
     try { data = JSON.parse(raw); } catch { return refuse('record_unreadable'); }
@@ -574,10 +591,21 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
     }
     // First-wins claim: a concurrent second submit that read the open record
     // too loses here and follows the first one's result instead.
-    if (!await store.claimAgeConfirmation({ handleDigest, browserDigest, now: current })) {
+    const claimed = await diagnosed('age_confirm_claim_failed', () => store.claimAgeConfirmation({ handleDigest, browserDigest, now: current }));
+    if (!claimed) {
       return (await repeated()) || refuse('record_not_found');
     }
-    const response = await resume({ data, brand, theme, lang, handle });
+    let response;
+    try {
+      response = await diagnosed('age_confirm_resume_failed', () => resume({ data, brand, theme, lang, handle }));
+    } catch (error) {
+      // #9455: a failed resume must not burn the form. Reopen the unrecorded
+      // claim so the same browser can submit again; the pending account and
+      // the single age row are reused, never duplicated.
+      try { await store.releaseAgeConfirmation({ handleDigest, browserDigest }); }
+      catch { console.error(JSON.stringify({ auth_stage: 'age_confirm_release_failed', provider: expectProvider })); }
+      throw error;
+    }
     const location = response.status >= 300 && response.status < 400 ? response.headers.get('location') : null;
     // Kept only for the issued code's lifetime (60 s), server-side.
     if (location) await store.recordAgeConfirmationResult({ handleDigest, browserDigest, result: location, expires: current + 60 });
@@ -1214,7 +1242,7 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
   return { async fetch(request) { try { return await app(request); } catch { return json(503, { error: 'authentication_unavailable' }); } } };
 }
 
-export const AUTH_STATE_METHODS = new Set(['createLogin', 'consumeLogin', 'beginPasswordAttempt', 'claimAssertion', 'loginFailureBudget', 'resetLoginFailureBudget', 'createCode', 'exchangeCode', 'inspectRefresh', 'rotate', 'revoke', 'forceRevokeForAccountDeletion', 'indexAccountSession', 'beginAccountDeletion', 'indexedAccountSessions', 'releaseAccountDeletion', 'finalizeAccountDeletion', 'pruneAccountDeletionAudit', 'nextAccountDeletionAuditExpiry', 'resolveAccount', 'accountById', 'accountCreatedAt', 'ageConfirmedAt', 'putAccount', 'createAgeConfirmation', 'readAgeConfirmation', 'consumeAgeConfirmation', 'claimAgeConfirmation', 'recordAgeConfirmationResult', 'readAgeConfirmationResult', 'setAccountStatus', 'identityIsDeleted', 'clearIdentityDeletion', 'recordAccountChatUsers', 'accountIdsForChatUser', 'pendingChatAccountDeletions', 'completeChatAccountDeletion', 'passwordBindingRefused', 'emailRecoveryCandidate', 'completeEmailRecovery', 'passwordEmailConfirmed', 'reserveEmailConfirmation', 'recordEmailConfirmationToken', 'completeEmailConfirmation', 'emailConfirmationBackfill']);
+export const AUTH_STATE_METHODS = new Set(['createLogin', 'consumeLogin', 'beginPasswordAttempt', 'claimAssertion', 'loginFailureBudget', 'resetLoginFailureBudget', 'createCode', 'exchangeCode', 'inspectRefresh', 'rotate', 'revoke', 'forceRevokeForAccountDeletion', 'indexAccountSession', 'beginAccountDeletion', 'indexedAccountSessions', 'releaseAccountDeletion', 'finalizeAccountDeletion', 'pruneAccountDeletionAudit', 'nextAccountDeletionAuditExpiry', 'resolveAccount', 'accountById', 'accountCreatedAt', 'ageConfirmedAt', 'putAccount', 'createAgeConfirmation', 'readAgeConfirmation', 'consumeAgeConfirmation', 'claimAgeConfirmation', 'releaseAgeConfirmation', 'recordAgeConfirmationResult', 'readAgeConfirmationResult', 'setAccountStatus', 'identityIsDeleted', 'clearIdentityDeletion', 'recordAccountChatUsers', 'accountIdsForChatUser', 'pendingChatAccountDeletions', 'completeChatAccountDeletion', 'passwordBindingRefused', 'emailRecoveryCandidate', 'completeEmailRecovery', 'passwordEmailConfirmed', 'reserveEmailConfirmation', 'recordEmailConfirmationToken', 'completeEmailConfirmation', 'emailConfirmationBackfill']);
 async function revokeMappedAccountSessionsWith({ registry, stateFor, productUserId, except }) {
   try {
     for (const accountId of await registry.accountIdsForChatUser({ productUserId })) {
@@ -1432,7 +1460,20 @@ export class AuthStateObject extends AuthState {
     const linked = await diagnosed('identity_authority_rpc_failed', async () => {
       const request = { product_id: productId, product_user_id: userId, auth_provider: provider, provider_subject: subject };
       if (current) request.expected_canonical_subject_id = current.account_id;
-      const result = plainRpc(await this.env.IDENTITY_AUTHORITY.resolve_or_create_product_link(request));
+      let raw;
+      try {
+        raw = await withIdentityRpcTimeout(
+          this.env.IDENTITY_AUTHORITY.resolve_or_create_product_link(request),
+          identityRpcTimeoutMs(this.env),
+        );
+      } catch (error) {
+        // #9455: closed outcome words only - never a message or identifier.
+        const outcome = error?.name === 'IdentityRpcTimeout' ? 'timeout'
+          : error?.name === 'NetworkConnectionLost' ? 'disconnected' : 'threw';
+        console.error(JSON.stringify({ auth_stage: 'identity_authority_rpc_error', product: productId, outcome }));
+        throw error;
+      }
+      const result = plainRpc(raw);
       if (result?.ok !== true || result?.link?.state !== 'active' || result?.link?.product_id !== productId || result?.link?.product_user_id !== userId || !/^sub_[A-Za-z0-9_-]+$/.test(result?.link?.canonical_subject_id ?? '')) {
         // Only the authority's closed error code and the product id: no subject, fingerprint or user id.
         const code = typeof result?.error?.code === 'string' && /^[a-z0-9_]{1,64}$/.test(result.error.code) ? result.error.code : (result?.ok === true ? 'link_shape_mismatch' : 'unknown');
@@ -1484,7 +1525,16 @@ export class AuthStateObject extends AuthState {
     if (request.method !== 'POST' || !AUTH_STATE_METHODS.has(action)) return json(404, { error: 'not_found' });
     if (['emailRecoveryCandidate', 'completeEmailRecovery'].includes(action) && !recoverySwitch(this.env.PADIEM_AUTH_EMAIL_RECOVERY_ENABLED)) return json(404, { error: 'not_found' });
     if (['passwordEmailConfirmed', 'reserveEmailConfirmation', 'recordEmailConfirmationToken', 'completeEmailConfirmation'].includes(action) && !recoverySwitch(this.env.PADIEM_AUTH_EMAIL_CONFIRMATION_ENABLED)) return json(404, { error: 'not_found' });
-    try { this._ensureSchemaFor(action); return json(200, { value: (await this[action](await request.json())) ?? null }); } catch { return json(500, { error: 'state_failure' }); }
+    try {
+      this._ensureSchemaFor(action);
+      return json(200, { value: (await this[action](await request.json())) ?? null });
+    } catch (error) {
+      // #9455: the method name (closed set) and the error's own name only.
+      // Never a message, value, fingerprint or token.
+      const name = typeof error?.name === 'string' ? error.name.slice(0, 64) : 'Error'; // tier-limit-keep: 1 error names are code-defined and capped for log safety
+      console.error(JSON.stringify({ auth_stage: 'auth_state_failure', action, error: name }));
+      return json(500, { error: 'state_failure' });
+    }
   }
 }
 

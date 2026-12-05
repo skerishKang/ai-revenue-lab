@@ -288,12 +288,12 @@ jobs:
           echo "B62_OBSERVABILITY_DEPLOY_CONTRACT=PASS"
           echo "PRODUCTION_MUTATION=0"
 
-      - name: Verify repository binding authority and private variable controls
+      - name: Verify repository binding authority and staged rollout contracts
         shell: bash
         run: |
           set -euo pipefail
           python -m pip install --quiet pyyaml
-          python -m pytest .github/tests/test_b62_repo_binding_authority.py -q
+          python -m pytest .github/tests/test_b62_repo_binding_authority.py .github/tests/test_b62_staged_chat_rollout.py -q
           echo "B62_WEB_SECRETS_STORE_SOURCE_GUARD=PASS"
           echo "PRODUCTION_MUTATION=0"
 
@@ -1596,6 +1596,7 @@ jobs:
           python3 ../../.github/scripts/b62_staged_chat_rollout.py \
             --config "${generated}" \
             --previous-version "${PREVIOUS_VERSION_ID}" \
+            --target-sha "${TARGET_SHA}" \
             --percent "${STAGED_TRAFFIC_PERCENT}" \
             --settle-seconds "${STAGED_SETTLE_SECONDS}" \
             --smoke "python3 ../../.github/scripts/post_deploy_real_chat_smoke.py --lane chat" \
