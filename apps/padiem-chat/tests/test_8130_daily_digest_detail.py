@@ -59,8 +59,9 @@ def test_the_count_line_names_each_kind_and_marks_ai_customers():
     lines = message.splitlines()
     assert lines[0] == "[운영센터] 러브트리 일일 요약 (2026-12-05)"
     assert lines[1] == "AI 이벤트: 3건"
-    assert lines[2] == "종류: %s 1건 (AI 고객 1) · %s 2건 (AI 고객 2)" % (
-        KIND_LABELS["ai_round_score"], KIND_LABELS["feedback_new"])
+    assert lines[2] == "종류: 사용 일지 1건 (AI 고객 1) · %s 2건 (AI 고객 2)" % (
+        KIND_LABELS["feedback_new"],)
+    assert KIND_LABELS["ai_round_score"] == "사용 일지"
 
 
 def test_kinds_without_events_are_left_out():

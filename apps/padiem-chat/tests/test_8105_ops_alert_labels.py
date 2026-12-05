@@ -58,6 +58,8 @@ def _expected(entry):
 
 
 def test_the_table_covers_the_requested_codes():
+    # 러브트리 운영센터와 같은 이름 — 요약·실시간 알림·화면이 이 한 값을 쓴다(#8130 후속).
+    assert KIND_LABELS["ai_round_score"] == "사용 일지"
     assert SITE_LABELS["lovetree"] == "러브트리"
     assert SITE_LABELS["pc"] == "PC"
     for kind in EVENT_KINDS:
