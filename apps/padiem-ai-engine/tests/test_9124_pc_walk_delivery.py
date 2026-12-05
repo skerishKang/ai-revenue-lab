@@ -90,6 +90,45 @@ def test_content_search_projects_empty_progress_page_and_cancels(monkeypatch):
     assert cb.dispatches[0]["tool_call_ref"] != cb.dispatches[1]["tool_call_ref"]
 
 
+def test_a_stopped_name_search_hands_back_its_resume_cursor(monkeypatch):
+    """#106: a stop says how the remaining rows are still received."""
+    tool = driver.PC_SEARCH_FILES_TOOL_ID
+    resume = "walk_" + "c" * 32
+    cb = _Callback({
+        "ok": True, "status": "cancellation_requested",
+        "search_id": resume, "next_cursor": resume, "continuation_allowed": True,
+    })
+    monkeypatch.setattr(driver, "_signed_files_call", cb)
+    handler = driver._make_pc_search_handler(
+        tool_id=tool, search_mode="name", service=None, request_factory=None, secret="",
+    )
+    cancel_args = {"path": ".", "cursor": SESSION, "cancel": True}
+    stopped = asyncio.run(_invoke(_gateway(tool, cancel_args, "needle"), handler, {
+        **cancel_args, "query": "needle",
+    }))
+    assert stopped["status"] == "completed"
+    assert "멈췄습니다" in stopped["answer"] and "next_cursor" in stopped["answer"]
+    output = stopped["output"]
+    assert output["status"] == "cancellation_requested"
+    assert output["next_cursor"] == resume and output["search_id"] == resume
+    assert output["continuation_allowed"] is True and output["has_more"] is True
+    assert output["entries"] == [] and cb.dispatches[0]["cancel"] is True
+
+    # The resume cursor is an ordinary page cursor: the remaining rows come
+    # back from it, so the stop did not strand the search.
+    cb.output = {
+        "ok": True, "engine": "bounded-stream", "office": "none", "status": "running",
+        "truncation_reason": "page_full", "entries": [], "count": 0, "has_more": True,
+        "next_cursor": CURSOR, "continuation_allowed": True, "search_id": resume,
+    }
+    page_args = {"path": ".", "cursor": resume}
+    page = asyncio.run(_invoke(_gateway(tool, page_args, "needle"), handler, {
+        **page_args, "query": "needle",
+    }))
+    assert page["output"]["status"] == "running"
+    assert cb.dispatches[1]["cursor"] == resume and "cancel" not in cb.dispatches[1]
+
+
 def test_list_keeps_cursor_and_final_total_in_the_gateway_response(monkeypatch):
     tool = driver.PC_LIST_FILES_TOOL_ID
     args = {"path": "docs", "depth": 4}
