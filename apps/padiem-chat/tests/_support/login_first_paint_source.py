@@ -29,4 +29,4 @@ def capabilities() -> str:
 
 
 def sidebar_css() -> str:
-    return claw_static.sheet("sidebar-utility.css")
+    return claw_static.sheet("sidebar.css")

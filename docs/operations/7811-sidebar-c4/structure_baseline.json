@@ -1,6 +1,6 @@
 {
-  "base_sha": "a28e479f3d26c4aa57efbec8cfe4fef957e53eeb",
-  "status": "plan_complete_existing_visual_defect",
+  "role": "C4 first implementation snapshot",
+  "base_sha": "e0a2b35d521c3b04abdaecb39d45d4c4b62777ea",
   "measurement": "tools/chat_structure_audit.py --json",
   "before": {
     "css_files": 106,
@@ -12,193 +12,223 @@
     "css_color_literals_unthemed": 4,
     "css_local_imports": 0
   },
-  "implementation_after": null,
-  "baseline_sidebar_captures": 20,
-  "control": {
-    "combos": 1,
-    "raw_pixels": 0,
-    "noise_pixels": 0
+  "after": {
+    "css_files": 105,
+    "css_rules": 4396,
+    "css_important": 91,
+    "css_themed_rules": 729,
+    "css_themed_important": 16,
+    "css_color_literals": 413,
+    "css_color_literals_unthemed": 4,
+    "css_local_imports": 0
   },
-  "avatar_contrast_samples": [
-    {
-      "theme": "light",
-      "viewport": [
-        1440,
-        950
-      ],
-      "initial_rgb": [
-        23,
-        50,
-        74
-      ],
-      "rendered_fill_rgb": [
-        222,
-        221,
-        241
-      ],
-      "contrast_ratio": 9.88
+  "receiver": {
+    "before": "sidebar-utility.css",
+    "after": "sidebar.css",
+    "unchanged_rules": 93,
+    "unchanged_declarations": 320
+  },
+  "moved_rules": 1,
+  "moved_declarations": 4,
+  "merged_rules": 0,
+  "discarded_rules": 0,
+  "deleted_sheets": 1,
+  "deleted_direct_links": 1,
+  "removed_important": 0,
+  "sidebar_css_sha256": "b863f962de962196ebd509772f58cbed2d5b0b18235194cb77757f1f89f7b678",
+  "planning_snapshot": {
+    "base_sha": "a28e479f3d26c4aa57efbec8cfe4fef957e53eeb",
+    "before": {
+      "css_files": 106,
+      "css_rules": 4396,
+      "css_important": 91,
+      "css_themed_rules": 729,
+      "css_themed_important": 16,
+      "css_color_literals": 413,
+      "css_color_literals_unthemed": 4,
+      "css_local_imports": 0
     },
-    {
-      "theme": "light",
-      "viewport": [
-        390,
-        844
-      ],
-      "initial_rgb": [
-        23,
-        50,
-        74
-      ],
-      "rendered_fill_rgb": [
-        222,
-        221,
-        241
-      ],
-      "contrast_ratio": 9.88
-    },
-    {
-      "theme": "dark",
-      "viewport": [
-        1440,
-        950
-      ],
-      "initial_rgb": [
-        23,
-        50,
-        74
-      ],
-      "rendered_fill_rgb": [
-        31,
-        42,
-        52
-      ],
-      "contrast_ratio": 1.11
-    },
-    {
-      "theme": "dark",
-      "viewport": [
-        390,
-        844
-      ],
-      "initial_rgb": [
-        23,
-        50,
-        74
-      ],
-      "rendered_fill_rgb": [
-        31,
-        42,
-        52
-      ],
-      "contrast_ratio": 1.11
-    },
-    {
-      "theme": "padiem-glass",
-      "viewport": [
-        1440,
-        950
-      ],
-      "initial_rgb": [
-        23,
-        50,
-        74
-      ],
-      "rendered_fill_rgb": [
-        120,
-        134,
-        146
-      ],
-      "contrast_ratio": 3.53
-    },
-    {
-      "theme": "padiem-glass",
-      "viewport": [
-        390,
-        844
-      ],
-      "initial_rgb": [
-        23,
-        50,
-        74
-      ],
-      "rendered_fill_rgb": [
-        93,
-        109,
-        120
-      ],
-      "contrast_ratio": 2.47
-    },
-    {
-      "theme": "cinematic",
-      "viewport": [
-        1440,
-        950
-      ],
-      "initial_rgb": [
-        23,
-        50,
-        74
-      ],
-      "rendered_fill_rgb": [
-        22,
-        32,
-        45
-      ],
-      "contrast_ratio": 1.24
-    },
-    {
-      "theme": "cinematic",
-      "viewport": [
-        390,
-        844
-      ],
-      "initial_rgb": [
-        23,
-        50,
-        74
-      ],
-      "rendered_fill_rgb": [
-        22,
-        31,
-        45
-      ],
-      "contrast_ratio": 1.26
-    },
-    {
-      "theme": "padiem-home",
-      "viewport": [
-        1440,
-        950
-      ],
-      "initial_rgb": [
-        23,
-        50,
-        74
-      ],
-      "rendered_fill_rgb": [
-        226,
-        235,
-        248
-      ],
-      "contrast_ratio": 10.98
-    },
-    {
-      "theme": "padiem-home",
-      "viewport": [
-        390,
-        844
-      ],
-      "initial_rgb": [
-        23,
-        50,
-        74
-      ],
-      "rendered_fill_rgb": [
-        225,
-        235,
-        247
-      ],
-      "contrast_ratio": 10.95
-    }
-  ]
+    "avatar_contrast_samples": [
+      {
+        "theme": "light",
+        "viewport": [
+          1440,
+          950
+        ],
+        "initial_rgb": [
+          23,
+          50,
+          74
+        ],
+        "rendered_fill_rgb": [
+          222,
+          221,
+          241
+        ],
+        "contrast_ratio": 9.88
+      },
+      {
+        "theme": "light",
+        "viewport": [
+          390,
+          844
+        ],
+        "initial_rgb": [
+          23,
+          50,
+          74
+        ],
+        "rendered_fill_rgb": [
+          222,
+          221,
+          241
+        ],
+        "contrast_ratio": 9.88
+      },
+      {
+        "theme": "dark",
+        "viewport": [
+          1440,
+          950
+        ],
+        "initial_rgb": [
+          23,
+          50,
+          74
+        ],
+        "rendered_fill_rgb": [
+          31,
+          42,
+          52
+        ],
+        "contrast_ratio": 1.11
+      },
+      {
+        "theme": "dark",
+        "viewport": [
+          390,
+          844
+        ],
+        "initial_rgb": [
+          23,
+          50,
+          74
+        ],
+        "rendered_fill_rgb": [
+          31,
+          42,
+          52
+        ],
+        "contrast_ratio": 1.11
+      },
+      {
+        "theme": "padiem-glass",
+        "viewport": [
+          1440,
+          950
+        ],
+        "initial_rgb": [
+          23,
+          50,
+          74
+        ],
+        "rendered_fill_rgb": [
+          120,
+          134,
+          146
+        ],
+        "contrast_ratio": 3.53
+      },
+      {
+        "theme": "padiem-glass",
+        "viewport": [
+          390,
+          844
+        ],
+        "initial_rgb": [
+          23,
+          50,
+          74
+        ],
+        "rendered_fill_rgb": [
+          93,
+          109,
+          120
+        ],
+        "contrast_ratio": 2.47
+      },
+      {
+        "theme": "cinematic",
+        "viewport": [
+          1440,
+          950
+        ],
+        "initial_rgb": [
+          23,
+          50,
+          74
+        ],
+        "rendered_fill_rgb": [
+          22,
+          32,
+          45
+        ],
+        "contrast_ratio": 1.24
+      },
+      {
+        "theme": "cinematic",
+        "viewport": [
+          390,
+          844
+        ],
+        "initial_rgb": [
+          23,
+          50,
+          74
+        ],
+        "rendered_fill_rgb": [
+          22,
+          31,
+          45
+        ],
+        "contrast_ratio": 1.26
+      },
+      {
+        "theme": "padiem-home",
+        "viewport": [
+          1440,
+          950
+        ],
+        "initial_rgb": [
+          23,
+          50,
+          74
+        ],
+        "rendered_fill_rgb": [
+          226,
+          235,
+          248
+        ],
+        "contrast_ratio": 10.98
+      },
+      {
+        "theme": "padiem-home",
+        "viewport": [
+          390,
+          844
+        ],
+        "initial_rgb": [
+          23,
+          50,
+          74
+        ],
+        "rendered_fill_rgb": [
+          225,
+          235,
+          247
+        ],
+        "contrast_ratio": 10.95
+      }
+    ]
+  }
 }

@@ -8,7 +8,7 @@
  * The order below reproduces the operational cascade exactly, including the two
  * glass sheets that `theme-init.js` appends before the static links are
  * parsed and the two sheets that `theme.js` appends last. The order is not
- * cosmetic: `padiem-glass.css` and `sidebar-utility.css` both set the
+ * cosmetic: `padiem-glass.css` and `sidebar.css` both set the
  * sidebar brand row, and the later sheet wins.
  */
 
@@ -40,7 +40,7 @@
 /* 14 — the four-theme token system (light / dark / cinematic / padiem-home) */
 @import "../../../padiem-chat/static/padiem-themes.css";
 /* 15 — sidebar utility + collapse */
-@import "../../../padiem-chat/static/sidebar-utility.css";
+@import "../../../padiem-chat/static/sidebar.css";
 /* 16 — capability navigation */
 @import "../../../padiem-chat/static/capability-nav.css";
 /* 17 — claw manual intake */

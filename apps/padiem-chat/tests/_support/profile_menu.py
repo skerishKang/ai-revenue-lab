@@ -1,6 +1,6 @@
 """#8060: raw reads for the profile menu contracts.
 
-index.html, app.js, chat-profile-menu-module.js, sidebar-utility.css,
+index.html, app.js, chat-profile-menu-module.js, sidebar.css,
 padiem-tokens.css, padiem-themes.css, padiem-cinematic-workspace.css and
 chat-connectors-module.js are read here, so the contract tests receive the
 shipped sources without opening static files themselves.
@@ -17,7 +17,7 @@ HTML = sheet("index.html")
 APP = sheet("app.js")
 SETTINGS = sheet("chat-settings-module.js")
 MODULE = sheet("chat-profile-menu-module.js")
-CSS = sheet("sidebar-utility.css")
+CSS = sheet("sidebar.css")
 TOKENS = sheet("padiem-tokens.css")
 THEMES = sheet("padiem-themes.css")
 CINEMATIC = sheet("padiem-cinematic-workspace.css")

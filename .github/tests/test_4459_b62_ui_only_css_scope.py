@@ -34,7 +34,7 @@ spec.loader.exec_module(planner)
 
 CSS_A = "apps/padiem-chat/static/padiem-first-use.css"
 CSS_B = "apps/padiem-chat/static/padiem-glass.css"
-CSS_C = "apps/padiem-chat/static/sidebar-utility.css"
+CSS_C = "apps/padiem-chat/static/sidebar.css"
 
 SMOKE = {
     "accessibility-browser-qa",

@@ -100,7 +100,7 @@ silently changing products.
 `src/styles/operational.css` reproduces the operational cascade order exactly,
 including the two glass sheets the operational theme bootstrap prepends and the
 two it appends last. The order is load-bearing: `padiem-glass.css` and
-`sidebar-utility.css` both set the sidebar brand row, and the later sheet wins.
+`sidebar.css` both set the sidebar brand row, and the later sheet wins.
 
 The clone therefore follows the operational stylesheets instead of copying
 them. A pinned snapshot is a separate decision and is not taken here.

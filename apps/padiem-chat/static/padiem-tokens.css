@@ -86,8 +86,7 @@
   --themes-c3-empty-copy-ink: var(--muted);
   --themes-c3-page-background: var(--bg);
   /* #8210: 왼쪽 메뉴의 칸 규격 — 여백·모서리·높이를 한 곳에서 정한다. */
-  /* #7811 token-family --sidebar sha256=34af5ebbb243fe6118a5dbcc4001962e74aa38dc12616ac217075c09bfb7c38b */
-  /* #7811 token-family --sidebar-utility sha256=9842aeb7b9faa4f0acade8a83a5f20be5a10f13cde01b25a1305bc51aef08c11 */
+  /* #7811 token-family --sidebar sha256=a2e9ba1c6e1754c62af8e193513eebcf544aaf71c16e04c5f70a0984bc177070 */
   --sidebar-utility-avatar-ink: #17324a;
   --sidebar-utility-avatar-edge: #52677a;
   --sidebar-utility-expired-ink: #7f1d1d;

@@ -21,7 +21,7 @@ from css_rules import declaration, parse_rules
 STATIC = Path(__file__).resolve().parents[1] / "static"
 GLASS_CSS = claw_static.sheet("padiem-glass.css")
 TOKENS_CSS = claw_static.sheet("padiem-tokens.css")
-UTILITY_CSS = claw_static.sheet("sidebar-utility.css")
+UTILITY_CSS = claw_static.sheet("sidebar.css")
 DARK_CSS = claw_static.sheet("padiem-dark-contrast.css")
 SCROLL_CSS = claw_static.sheet("sidebar-history-scroll.css")
 HTML = claw_static.sheet("index.html")

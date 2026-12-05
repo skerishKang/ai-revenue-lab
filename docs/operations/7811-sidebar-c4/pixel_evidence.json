@@ -1,0 +1,91 @@
+{
+  "base_sha": "e0a2b35d521c3b04abdaecb39d45d4c4b62777ea",
+  "sidebar_css_sha256": "b863f962de962196ebd509772f58cbed2d5b0b18235194cb77757f1f89f7b678",
+  "standard_matrix": {
+    "cases": 140,
+    "themes": [
+      "light",
+      "dark",
+      "padiem-glass",
+      "cinematic",
+      "padiem-home"
+    ],
+    "viewports": [
+      "1440x950",
+      "390x844"
+    ],
+    "screen_count": 14,
+    "raw_pixel_max": 0,
+    "noise_pixel_max": 0,
+    "initial_differences": [
+      {
+        "combo": "padiem-home__390x844__meeting-capture",
+        "raw_pixels": 48897,
+        "noise_pixels": 48593
+      }
+    ],
+    "meeting_cases_recaptured": 10,
+    "meeting_capture": "Authenticated fixture response follows script mounting. Open via the meeting control and verify that the ledger has settled."
+  },
+  "forced_states": {
+    "cases": 40,
+    "nonzero": 0,
+    "raw_pixel_max": 0,
+    "noise_pixel_max": 0,
+    "themes": [
+      "cinematic",
+      "dark",
+      "light",
+      "padiem-glass",
+      "padiem-home"
+    ],
+    "viewports": [
+      "1440x950",
+      "390x844"
+    ],
+    "states": [
+      "desktop or drawer with 26 history rows",
+      "sidebar collapsed or drawer closed",
+      "utility expanded with all six items",
+      "scrolled to the last utility item"
+    ],
+    "signed_in_and_state_verified": true
+  },
+  "breakpoint_samples": {
+    "cases": 10,
+    "theme": "light",
+    "viewports": [
+      "1440x768",
+      "920x800",
+      "920x801",
+      "921x800",
+      "921x801"
+    ],
+    "states": [
+      "history shown",
+      "utility expanded"
+    ],
+    "raw_pixel_max": 0,
+    "noise_pixel_max": 0
+  },
+  "control": [
+    {
+      "combo": "padiem-glass__1440x950__sidebar-util",
+      "raw_pixels": 0,
+      "noise_pixels": 0
+    },
+    {
+      "combo": "padiem-glass__390x844__sidebar-util",
+      "raw_pixels": 0,
+      "noise_pixels": 0
+    }
+  ],
+  "tamper": {
+    "combo": "dark__1440x950__sidebar-util",
+    "property": "max-height",
+    "computed_before": "none",
+    "computed_after": "52px",
+    "raw_pixels": 60347,
+    "noise_pixels": 58203
+  }
+}

@@ -612,3 +612,18 @@ html body .app-shell .sidebar .sidebar-bottom {
   background-image: inherit;
   border-top: 1px solid var(--line);
 }
+
+/* #9407-5 (owner decision 2026-12-05, option A): while the utility submenu is
+   expanded the whole sidebar is the scrollport, so the six submenu rows are never
+   cut by the workspace list budget. Collapsed, nothing here applies: the
+   conversation list keeps its own scrollport and token, and the account and
+   legal stack stay pinned (sidebar-history-scroll.css). Mobile drawers already
+   scroll as a whole. */
+@media (min-width: 921px) {
+  html body .app-shell .sidebar:has(#utilSubmenu:not([hidden])) #workspaceNav {
+    flex: 0 0 auto;
+    min-height: 0;
+    max-height: none;
+    overflow: visible;
+  }
+}
