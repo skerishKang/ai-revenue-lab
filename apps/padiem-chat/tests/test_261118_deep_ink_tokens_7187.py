@@ -14,7 +14,8 @@
 from __future__ import annotations
 
 # #8060: shipped reads live in _support; assertions stay here.
-from _support.token_foundation_source import foundation_css, index_html, read, read_static, tokens_css
+from _support.theme_sheets import rule_declarations, token_value
+from _support.token_foundation_source import index_html, read_static, tokens_css
 
 import re
 from collections import Counter
@@ -41,7 +42,8 @@ CHANGED = {
         # --panel-text-max 의 padiem-home 값(var(--text) = #1a2230)과 같은 값을
         # 되풀이하던 줄이다. #7811 후속: 남은 카드 잉크 1곳의 불필요한
         # !important만 제거해 정상 선언 7곳으로 합쳤다(전체 사용처는 여전히 7곳).
-        ("color", "var(--text-deep-ink)"): 7,
+        # Message C3 shares the avatar declaration and moves result-card ink to its role.
+        ("color", "var(--text-deep-ink)"): 5,
     },
     # #7811 C6: padiem-home 선택 칸의 두 선언은 ID 특이성 규칙에 늘 져서
     # 칠해진 적이 없다. 덮개 규칙을 지웠고 토큰 값은 아래 계약에서 그대로 핀다.
@@ -77,7 +79,22 @@ def test_the_declarations_consume_the_right_role() -> None:
         assert actual == Counter(expected), sheet
         total += sum(actual.values())
     # 13선언으로 옮겼고(#7187 6차), #7811 C3에서 3선언, C6에서 2선언이 떠났다.
-    assert total == 7  # Tooltip now consumes a component-owned palette token.
+    assert total == 5
+
+
+def test_home_avatar_and_result_cards_keep_the_original_deep_ink() -> None:
+    shared_avatar = (
+        'html[data-theme="padiem-home"] .brand-mark,\n'
+        'html[data-theme="padiem-home"] .assistant-avatar'
+    )
+    assert rule_declarations("padiem-themes.css", shared_avatar)["color"] == "var(--text-deep-ink)"
+
+    cards = rule_declarations("padiem-surfaces.css", ".source-card,\n.rich-block,\n.output-card")
+    assert cards["color"] == "var(--surfaces-result-card-ink, var(--surfaces-card-text))"
+    assert token_value("padiem-home", "--surfaces-result-card-ink") == "var(--text-deep-ink)"
+    assert token_value("light", "--surfaces-result-card-ink") == "var(--text)"
+    for theme in ("dark", "padiem-glass", "cinematic"):
+        assert token_value(theme, "--surfaces-result-card-ink") is None
 
 
 def test_swapping_the_tokens_back_returns_the_original_literal() -> None:

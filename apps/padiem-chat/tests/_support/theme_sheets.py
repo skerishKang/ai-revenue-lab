@@ -52,6 +52,17 @@ def decl_map(rule) -> dict[str, str]:
     return {decl.prop: decl.value for decl in rule.decls}
 
 
+def rule_declarations(sheet_name: str, selector: str, *, property_name: str | None = None) -> dict[str, str]:
+    """Declarations of a single exact selector in a shipped sheet."""
+    matches = [
+        rule for rule in rules(sheet_name)
+        if rule.selector.strip() == selector
+        and (property_name is None or any(decl.prop == property_name for decl in rule.decls))
+    ]
+    assert len(matches) == 1, (sheet_name, selector, property_name, len(matches))
+    return decl_map(matches[0])
+
+
 def any_declaration(sheet_name: str, prop: str, value: str) -> bool:
     for rule in rules(sheet_name):
         for decl in rule.decls:

@@ -19,6 +19,8 @@ from _support.turn_projects_calendar_source import (
 
 from pathlib import Path
 
+from _support import theme_sheets
+
 
 STATIC = Path(__file__).resolve().parents[1] / "static"
 
@@ -53,7 +55,6 @@ SHARED_TURN_SURFACES = [
     (POLISH, f"{SHARED} .error-box {{"),
     (POLISH, f"{SHARED} .retry-button {{"),
     (GUTTER, f"{SHARED} .error-box {{"),
-    (THEMES, f"{SHARED} .answer-action,"),
     (RICH, f"{SHARED} .message-list {{"),
     (RICH, f"{SHARED} .user-message {{"),
     (RICH, f"{SHARED} .message-bubble {{"),
@@ -69,6 +70,12 @@ def test_turn_and_state_surfaces_are_shared():
 
 
 def test_light_and_home_answer_ink_is_shared():
+    owner = theme_sheets.rule_declarations("padiem-cinematic-workspace.css", f".app-shell{SHARED} .conversation")
+    assert owner["--conversation-answer-ink"] == "var(--surfaces-answer-ink)"
+    action = theme_sheets.rule_declarations("padiem-cinematic-workspace.css", ".answer-action")
+    assert action["--ws-small-text-ink"] == "var(--conversation-answer-ink)"
+    for theme in ("light", "padiem-home"):
+        assert theme_sheets.token_value(theme, "--surfaces-answer-ink") == "var(--themes-answer-ink)"
     assert "html[data-theme=\"light\"] .app-shell[data-state=\"chat\"] .answer-action," not in THEMES
     assert "html[data-theme=\"padiem-home\"] .app-shell[data-state=\"chat\"] .answer-action," not in THEMES
 

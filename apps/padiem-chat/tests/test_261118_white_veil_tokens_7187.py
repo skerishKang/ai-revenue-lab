@@ -217,6 +217,8 @@ CHANGED = {
          "linear-gradient(145deg, rgba(255, 255, 255, .105), rgba(255, 255, 255, .04)), rgba(13, 14, 16, .68)",
          # #7811 C2 surfaces 1차: .105는 전용 쓰임새 토큰으로 옮겼다.
          "linear-gradient(145deg, var(--surfaces-starter-hover-wash), var(--surface-veil-panel)), var(--surface-card-solid)"),
+        ("box-shadow", "inset 0 1px 0 rgba(255, 255, 255, .04)",
+         "var(--surfaces-message-bubble-shadow, inset 0 1px 0 var(--inset-veil-panel))"),
         ("box-shadow", "inset 0 1px 0 rgba(255, 255, 255, .04)", "inset 0 1px 0 var(--inset-veil-panel)"),
         ("box-shadow", "inset 0 1px 0 rgba(255, 255, 255, .04)", "inset 0 1px 0 var(--inset-veil-panel)"),
         ("box-shadow", "inset 0 1px 0 rgba(255, 255, 255, .04)", "inset 0 1px 0 var(--inset-veil-panel)"),
@@ -253,6 +255,8 @@ DYNAMIC_SHEETS = {
 }
 
 ROLE_FALLBACKS = {
+    "var(--surfaces-message-bubble-shadow, inset 0 1px 0 var(--inset-veil-panel))":
+        "inset 0 1px 0 var(--inset-veil-panel)",
     "var(--editorial-status-badge-surface, var(--surface-veil-faint))": "var(--surface-veil-faint)",
 }
 
@@ -383,8 +387,9 @@ def test_this_round_replaced_exactly_44_declarations() -> None:
     4차 1선언은 #7811 C3에서 칠하지 못하던 줄로 지워지며 계약에서 빠졌다.
     first-use 1선언은 #7811 C3(bright-readability)에서 --composer-home-edge를 읽게 되며 빠졌다.
     workspace primary hover 테두리 1선언은 7811 C5에서 칠하지 못하던 줄로 지워지며 빠졌다.
-    설정 시트의 .34 mist 테두리 1선언은 7811 C6에서 칠하지 못하던 줄로 지워지며 빠졌다.)"""
-    assert sum(len(items) for items in CHANGED.values()) == 84  # Tooltip now has its own exact palette contract.
+    설정 시트의 .34 mist 테두리 1선언은 7811 C6에서 칠하지 못하던 줄로 지워지며 빠졌다.
+    C3에서 결과 카드와 문서·응답을 분리해 두 그룹이 같은 inset 값을 읽는다.)"""
+    assert sum(len(items) for items in CHANGED.values()) == 85
     ghost = sum(
         1
         for items in CHANGED.values()
@@ -398,7 +403,7 @@ def test_this_round_replaced_exactly_44_declarations() -> None:
         for _prop, _old, new in items
         if "veil-panel" in new
     )
-    assert panel == 10
+    assert panel == 11
     dim = sum(
         1
         for items in CHANGED.values()

@@ -41,7 +41,8 @@ CHANGED = {
     },
     "padiem-cinematic-workspace.css": {
         # #8340: 이 시트의 mist 캡을 제거했다(다른 시트 규칙이 이긴다).
-        ("color", "var(--text-veil-mist)"): 2,
+        # The attachment caption already uses the workspace contrast rule.
+        ("color", "var(--text-veil-mist)"): 1,
         # 7811 C5: primary 단추 hover 테두리는 기본 규칙의 우선 표시에 늘 져서
         # 칠해진 적이 없어 지웠다.
     },
@@ -82,7 +83,20 @@ def test_the_twelve_declarations_consume_the_right_role() -> None:
                     actual[(prop, normalized)] += 1
         assert actual == Counter(expected), sheet
         total += sum(actual.values())
-    assert total == 9  # Tooltip border now consumes its component-owned token; C6 removed one dead settings override.
+    assert total == 8
+
+
+def test_attachment_caption_keeps_the_workspace_contrast_color() -> None:
+    rules = parse_rules(read_static("padiem-cinematic-workspace.css"))
+    colors = [
+        (rule.media, rule.declarations["color"])
+        for rule in rules
+        if ".attachment-copy small" in rule.selectors and "color" in rule.declarations
+    ]
+    assert colors == [(None, "var(--ws-small-text-ink, var(--ws-control-muted-text)) !important")]
+
+    root = next(rule for rule in parse_rules(tokens_css()) if rule.media is None and ":root" in rule.selectors)
+    assert root.declarations["--ws-control-muted-text"] == "rgba(255, 255, 255, .52)"
 
 
 def test_swapping_the_tokens_back_returns_the_original_literal() -> None:

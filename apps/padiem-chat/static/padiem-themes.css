@@ -62,8 +62,6 @@ html[data-theme="light"] .sidebar .history-empty { color: var(--text) !important
 html[data-theme="light"] .composer { background: var(--composer-bg); border: 1px solid var(--composer-border); box-shadow: var(--composer-shadow); }
 html[data-theme="light"] .composer-wrap { background: linear-gradient(to bottom, transparent, var(--bg) 28%, var(--bg)); }
 /* LIGHT chat-state — override dark cinematic chat selectors (padiem-editorial/rich) */
-html[data-theme="light"] .app-shell[data-state="chat"] .message-bubble { background: var(--user-bubble-bg); color: var(--user-bubble-text); border-color: var(--user-bubble-border); box-shadow: 0 2px 10px rgba(101,87,232,.06); backdrop-filter: none; }
-html[data-theme="light"] .app-shell[data-state="chat"] .assistant-avatar { background: var(--themes-light-avatar-fill); border: none; color: var(--accent-contrast); box-shadow: 0 6px 18px rgba(85,70,214,.12); }
 
 html[data-theme="light"] .app-shell[data-state="chat"] .composer { background: var(--composer-bg); backdrop-filter: none; }
 /* LIGHT refinement — subtle hierarchy, pearl cues */
@@ -88,16 +86,7 @@ html[data-theme="light"] .empty-state h1 { color: var(--text); text-shadow: none
 
 html[data-theme="light"] .sidebar-footer { border-top: 1px solid var(--sidebar-footer-border); }
 html[data-theme="light"] .composer textarea::placeholder { color: var(--placeholder); }
-html[data-theme="light"] .message-bubble {
-  background: var(--user-bubble-bg); color: var(--user-bubble-text);
-  border-color: var(--user-bubble-border);
-}
 
-html[data-theme="light"] .source-card,
-html[data-theme="light"] .rich-block,
-html[data-theme="light"] .output-card {
-  background: var(--themes-card-surface); border-color: var(--line); color: var(--text);
-}
 
 /* ---- DARK — clean neutral charcoal utility mode (#1273) ----
  * Flat, low-chroma surfaces: solid panels, no radial atmosphere, no glow,
@@ -158,11 +147,6 @@ html[data-theme="dark"] .starter:not(:disabled):hover {
   border-color: rgba(255,255,255,.18);
   box-shadow: 0 2px 8px rgba(0,0,0,.20);
 }
-html[data-theme="dark"] .message-bubble {
-  background: var(--user-bubble-bg); color: var(--themes-ink-strong); border-color: var(--card-border);
-  box-shadow: none;
-  backdrop-filter: none;
-}
 html[data-theme="dark"] .composer { backdrop-filter: none; }
 
 /* ---- CINEMATIC — filmic atmospheric mode (#1273) ----
@@ -210,11 +194,6 @@ html[data-theme="cinematic"] .eyebrow { color: rgba(214,235,250,.92); }
 html[data-theme="cinematic"] .preview-dot { box-shadow: 0 0 14px rgba(136,201,255,.66); }
 html[data-theme="cinematic"] .empty-state h1 { color: #fff; text-shadow: 0 16px 36px rgba(0,0,0,.5), 0 0 32px var(--film-blue-glow); letter-spacing: -.04em; }
 
-html[data-theme="cinematic"] .message-bubble {
-  background: rgba(255,255,255,.085); color: var(--user-bubble-text); border-color: var(--film-edge);
-  box-shadow: 0 0 18px var(--film-blue-glow), inset 0 1px 0 rgba(255,255,255,.05);
-  backdrop-filter: blur(14px);
-}
 html[data-theme="cinematic"] .composer { backdrop-filter: blur(16px); }
 
 /* ---- PADIEM HOME — homepage continuity (padiem.net: cool gray/blue-gray atmospheric) ---- */
@@ -284,48 +263,11 @@ html[data-theme="padiem-home"] .starter {
 html[data-theme="padiem-home"] .starter-icon {
   background: var(--themes-home-ink-wash); border: 1px solid var(--themes-home-ink-hairline); color: #3a4a62;
 }
-html[data-theme="padiem-home"] .message-bubble {
-  background: var(--user-bubble-bg); color: var(--user-bubble-text);
-  border-color: transparent;
-  box-shadow: 0 4px 16px var(--themes-home-ink-rule);
-}
-html:is([data-theme="light"],[data-theme="padiem-home"]) .assistant-content { color: var(--themes-answer-ink); }
-html[data-theme="padiem-home"] .assistant-meta { color: #5a6578; }
 html[data-theme="padiem-home"] .composer { background: var(--themes-home-composer-fill); border-color: var(--themes-home-ink-rule); border-top: 1px solid rgba(255,255,255,.9); box-shadow: 0 14px 40px rgba(26,34,48,.09), inset 0 1px 0 var(--themes-home-glint-strong); backdrop-filter: blur(18px); }
 html[data-theme="padiem-home"] .composer-wrap { background: linear-gradient(to bottom, transparent, rgba(230,233,238,.84) 32%, var(--bg) 78%); }
 /* PADIEM_HOME chat-state — override dark cinematic chat selectors */
-html[data-theme="padiem-home"] .app-shell[data-state="chat"] .message-bubble { background: var(--user-bubble-bg); color: var(--user-bubble-text); border-color: transparent; box-shadow: 0 4px 16px var(--themes-home-ink-rule); }
-html[data-theme="padiem-home"] .app-shell[data-state="chat"] .assistant-avatar { background: var(--themes-home-glass-fill); border: 1px solid var(--line); color: var(--text-deep-ink); box-shadow: 0 6px 18px rgba(26,34,48,.08); }
-html:is([data-theme="light"],[data-theme="padiem-home"]) .app-shell[data-state="chat"] .assistant-meta { color: var(--muted); }
-html:is([data-theme="light"],[data-theme="padiem-home"]) .app-shell[data-state="chat"] .assistant-content { color: var(--themes-answer-ink); }
-html:is([data-theme="light"],[data-theme="padiem-home"]) .app-shell[data-state="chat"] .assistant-message::before { background: var(--themes-message-stripe); }
 html[data-theme="padiem-home"] .app-shell[data-state="chat"] .composer { background: var(--themes-home-composer-fill); }
-/* Bright chat — assistant answer subtree.
-   The descendants that own the visible glyphs get bright-theme ink, scoped to
-   active chat so DARK / CINEMATIC remain untouched.
-   The !important stays (#7811 C4, measured in a browser with the declaration
-   made normal): .answer-action then lost to a competing color rule in light and
-   padiem-home (its computed color changed from the answer ink to a white veil).
-   The other selectors in this list already win on specificity alone. */
-/* #7811 C3: bright themes share one winning ink consumer; the unchanged
-   per-theme --themes-answer-ink values stay in padiem-tokens.css. The :is()
-   branch preserves the old attribute-selector specificity. */
-html:is([data-theme="light"],[data-theme="padiem-home"]) .app-shell:is([data-state="chat"],[data-state="claw"]) .assistant-content .rich-response,
-html:is([data-theme="light"],[data-theme="padiem-home"]) .app-shell:is([data-state="chat"],[data-state="claw"]) .assistant-content .rich-response .rich-response-paragraph,
-html:is([data-theme="light"],[data-theme="padiem-home"]) .app-shell:is([data-state="chat"],[data-state="claw"]) .assistant-content .rich-response .rich-response-heading,
-html:is([data-theme="light"],[data-theme="padiem-home"]) .app-shell:is([data-state="chat"],[data-state="claw"]) .assistant-content .rich-response .rich-response-list,
-html:is([data-theme="light"],[data-theme="padiem-home"]) .app-shell:is([data-state="chat"],[data-state="claw"]) .assistant-content .rich-response .rich-response-quote,
-html:is([data-theme="light"],[data-theme="padiem-home"]) .app-shell:is([data-state="chat"],[data-state="claw"]) .assistant-content .rich-response .rich-response-source,
-html:is([data-theme="light"],[data-theme="padiem-home"]) .app-shell:is([data-state="chat"],[data-state="claw"]) .assistant-content .rich-response a,
-html:is([data-theme="light"],[data-theme="padiem-home"]) .app-shell:is([data-state="chat"],[data-state="claw"]) .answer-action,
-html:is([data-theme="light"],[data-theme="padiem-home"]) .app-shell:is([data-state="chat"],[data-state="claw"]) .reference-note { color: var(--themes-answer-ink) !important; }
 html[data-theme="padiem-home"] .composer textarea::placeholder { color: #7a869a; }
-html[data-theme="padiem-home"] .source-card,
-html[data-theme="padiem-home"] .rich-block,
-html[data-theme="padiem-home"] .output-card {
-  background: var(--themes-card-surface); border-color: var(--card-border); color: var(--text-deep-ink);
-  backdrop-filter: blur(10px);
-}
 
 @media (max-width: 640px) {
   .topbar { flex-wrap: wrap; gap: 8px; min-height: auto; padding-block: 8px; }

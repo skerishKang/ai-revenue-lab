@@ -5,9 +5,8 @@ padiem-tokens.css, and the sheet reads them with var(). A value that itself cont
 (a calc or a gradient with a token) stays where it is: a custom property that holds var() is
 resolved on the element that declares it (html), not on the element that uses it.
 
-The two !important declarations are kept on purpose and are checked by selector here:
-the history line outranks padiem-cinematic-workspace.css's own !important of the same text,
-and the answer-ink rule outranks a competing colour for .answer-action in light and padiem-home.
+The history line keeps its priority over the workspace floor. The answer
+ink reaches that floor through the conversation and component roles.
 """
 from __future__ import annotations
 
@@ -85,18 +84,17 @@ def test_no_colour_literal_repeats_in_a_declaration_of_the_sheet():
     assert repeated == {}, repeated
 
 
-def test_exactly_two_important_declarations_remain_and_they_are_the_two_documented_ones():
+def test_only_the_history_override_remains_important():
     flagged = [
-        (_norm(rule.selector), decl.prop)
+        (_norm(rule.selector), decl.prop, decl.value)
         for rule in sheets.rules(SHEET)
         for decl in rule.decls if decl.important
     ]
-    assert len(flagged) == 2, flagged
-    assert any(selector.endswith('.sidebar .history-empty') for selector, _prop in flagged), flagged
-    assert any(selector.endswith('.reference-note') for selector, _prop in flagged), flagged
+    assert flagged == [('html[data-theme="light"] .sidebar .history-empty', "color", "var(--text) !important")]
 
 
 def test_the_sheet_keeps_its_rule_count():
-    # C3 absorbed two bright-theme preparation badge overrides into their component.
-    assert not sheets.rules_with_selector(SHEET, ".demo-label")
-    assert len(sheets.rules(SHEET)) == 85
+    for target in (".demo-label", ".message-bubble", ".source-card", ".rich-block", ".output-card",
+                   ".assistant-content", ".assistant-meta", ".answer-action", ".reference-note"):
+        assert not sheets.rules_with_selector(SHEET, target), target
+    assert len(sheets.rules(SHEET)) == 69

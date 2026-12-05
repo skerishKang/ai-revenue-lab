@@ -1,12 +1,12 @@
 /* Rich answer typography -------------------------------------------------- */
 .rich-response {
   gap: 14px;
-  color: var(--rich-text);
+  color: var(--rich-answer-ink, var(--rich-text));
 }
 
 .rich-response-heading {
   margin: 20px 0 3px;
-  color: var(--rich-heading-text);
+  color: var(--rich-answer-ink, var(--rich-heading-text));
   font-family: var(--font-display);
   font-size: 19px;
   font-weight: 560;
@@ -28,7 +28,7 @@
   border-left: 2px solid var(--rich-quote-border);
   border-radius: 0 9px 9px 0;
   background: var(--surface-veil-ghost);
-  color: var(--text-veil-haze);
+  color: var(--rich-answer-ink, var(--text-veil-haze));
 }
 
 .rich-code-block,

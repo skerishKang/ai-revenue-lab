@@ -44,17 +44,17 @@ CHANGED = {
         ("background", "var(--surface-veil-haze)"): 1,
     },
     "padiem-editorial.css": {
-        ("color", "var(--text-veil-haze)"): 1,
+        ("color", "var(--chat-meta-ink, var(--text-veil-haze))"): 1,
     },
     "padiem-glass-reading.css": {
         # #8008 10차: 값만 단정한다. 중요도 캡은 계산값을 바꾸지 않는 구현 detail.
         ("border-color", "var(--line-veil-haze)"): 1,
     },
     "padiem-rich.css": {
-        ("color", "var(--text-veil-haze)"): 1,
+        ("color", "var(--rich-answer-ink, var(--text-veil-haze))"): 1,
     },
     "padiem-surfaces.css": {
-        ("color", "var(--text-veil-haze)"): 1,
+        ("color", "var(--surfaces-assistant-meta-ink, var(--text-veil-haze))"): 1,
     },
     "padiem-settings.css": {
         ("border-color", "var(--line-veil-haze)"): 1,

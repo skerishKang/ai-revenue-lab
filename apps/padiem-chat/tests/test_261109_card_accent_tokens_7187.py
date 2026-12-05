@@ -41,6 +41,7 @@ import unittest
 from pathlib import Path
 
 from css_rules import parse_rules, find_rules_with_selector, declaration
+from _support import theme_sheets
 
 ROOT = Path(__file__).resolve().parents[1]
 STATIC = ROOT / "static"
@@ -218,8 +219,11 @@ class TestCardAccentTokens(unittest.TestCase):
         self.assertIn("var(--accent-contrast)", workspace)
         util = (STATIC / "util-menu.css").read_text(encoding="utf-8")
         self.assertIn("var(--card-border)", util)
-        themes = (STATIC / "padiem-themes.css").read_text(encoding="utf-8")
-        self.assertIn("border-color: var(--card-border);", themes)
+        self.assertEqual(
+            theme_sheets.token_value("padiem-home", "--surfaces-result-card-edge"), "var(--card-border)"
+        )
+        results = theme_sheets.rule_declarations("padiem-surfaces.css", ".source-card,\n.rich-block,\n.output-card")
+        self.assertEqual(results["border-color"], "var(--surfaces-result-card-edge, var(--surfaces-card-border))")
 
     def test_the_literal_accent_copies_now_reference_the_token(self) -> None:
         """패밀리 숫자를 글자로 쓰던 대표 규칙이 토큰을 가리킨다.

@@ -138,7 +138,7 @@ def test_light_theme_hero_second_line_and_empty_text_contrast() -> None:
     assert len(floor_rules) == 1
     floor = floor_rules[0]
     assert floor.selectors[0] == ".history-empty" and len(floor.selectors) > 1
-    assert declaration(floor, "color") == "var(--ws-control-muted-text) !important"
+    assert declaration(floor, "color") == "var(--ws-small-text-ink, var(--ws-control-muted-text)) !important"
     token_root = next(r for r in rules_for_sheet("padiem-tokens.css")
                       if r.selectors == [":root"] and r.media is None)
     assert token_root.declarations["--ws-control-muted-text"] == "rgba(255, 255, 255, .52)"
