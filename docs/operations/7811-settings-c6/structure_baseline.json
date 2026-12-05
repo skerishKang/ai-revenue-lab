@@ -1,0 +1,22 @@
+{
+  "tracked": "padiem-settings.css",
+  "base_revision": "e0a2b35d521c3b04abdaecb39d45d4c4b62777ea",
+  "scope": "first portion: 52 of 62 target declarations (audit list order, through the pre-existing accessibility block). 10 trailing declarations remain for a follow-up change.",
+  "metrics": {
+    "css_files": {"before": 106, "after": 106},
+    "css_rules": {"before": 4396, "after": 4380},
+    "css_important": {"before": 91, "after": 87},
+    "css_themed_important": {"before": 16, "after": 12},
+    "css_themed_rules": {"before": 729, "after": 713},
+    "css_color_literals": {"before": 413, "after": 385},
+    "css_color_literals_unthemed": {"before": 4, "after": 4},
+    "css_local_imports": {"before": 0, "after": 0},
+    "target_sheet_rules": {"before": 112, "after": 96},
+    "target_sheet_themed_rules": {"before": 24, "after": 8},
+    "target_sheet_important": {"before": 4, "after": 0},
+    "target_sheet_themed_declarations": {"before": 62, "after": 30},
+    "target_sheet_color_declarations": {"before": 34, "after": 6}
+  },
+  "counting_rule": "tools/chat_structure_audit.py, comments removed, @media rules included, custom-property definitions excluded from color literals",
+  "no_allowlist_or_threshold_change": true
+}

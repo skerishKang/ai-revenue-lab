@@ -2226,4 +2226,11 @@ html[data-theme="padiem-glass"] {
   --glass-error-retry-ink: #762626;
   --glass-error-retry-glint: inset 0 1px 0 rgba(255, 255, 255, .80);
   --glass-error-retry-hover-edge: rgba(126, 48, 48, .40);
+  /* #7811 C6 1차: padiem-settings.css의 glass 전용 칠 값을 역할 토큰으로.
+     치환 전 리터럴 그대로이며 glass 블록에서만 정의한다. */
+  --settings-glass-dialog-dim: rgba(22, 30, 38, .32);
+  --settings-glass-choice-ink: #24313b;
+  --settings-glass-variant-label-ink: #53606c;
+  --settings-glass-variant-option-edge: rgba(29, 39, 48, .14);
+  --settings-glass-variant-option-surface: rgba(255,255,255,.54);
 }
