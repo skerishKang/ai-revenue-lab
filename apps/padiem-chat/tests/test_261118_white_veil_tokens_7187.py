@@ -200,7 +200,8 @@ CHANGED = {
         ("border-color", "rgba(255, 255, 255, .54)", "var(--line-veil-strong)"),
         # background mist 1선언(glass 닫기 단추)은 #8001(대표 11-18 08:38)로
         # 칸 바탕 var(--card-bg) 한 판 토큰이 되며 선언 자체가 사라졌다.
-        ("border-color", "rgba(255, 255, 255, .34)", "var(--line-veil-mist)"),
+        # #7811 C6: .34 테두리 덮개는 ID 특이성 규칙에 늘 져서 사라졌고, 값은
+        # 아래 별도 계약에서 원래 리터럴 그대로 핀다.
         ("border-color", "rgba(255, 255, 255, .78)", "var(--line-veil-haze)"),
     ],
     "padiem-surfaces.css": [
@@ -303,6 +304,19 @@ def test_veil_tokens_keep_their_role_discipline() -> None:
                     assert prop.startswith("background"), (sheet, prop, value)
 
 
+def test_settings_mist_border_contract_after_dead_override_removal() -> None:
+    """#7811 C6: 죽은 .34 덮개를 지웠어도 토큰 값과 role 규율은 그대로다."""
+    settings = read_static("padiem-settings.css")
+    assert "var(--line-veil-mist)" not in settings
+    assert 'html[data-theme="padiem-glass"] .theme-option[aria-pressed="true"]' not in settings
+    rules = parse_rules(tokens_css())
+    root = next(r for r in rules if r.media is None and ":root" in r.selectors)
+    assert root.declarations.get("--line-veil-mist") == "rgba(255, 255, 255, .34)"
+    for rule in rules:
+        if rule.media is not None or any("data-theme" in s for s in rule.selectors):
+            assert "--line-veil-mist" not in rule.declarations, rule.selectors
+
+
 def test_excluded_sheets_stay_literal() -> None:
     """토큰을 로드하지 않는 페이지가 쓰는 시트는 리터럴을 유지한다."""
     for sheet in EXCLUDED_SHEETS:
@@ -363,8 +377,9 @@ def test_this_round_replaced_exactly_44_declarations() -> None:
     (7차 1선언은 #8001에서 --card-bg 한 판 토큰으로 바뀌며 계약에서 빠졌다.
     4차 1선언은 #7811 C3에서 칠하지 못하던 줄로 지워지며 계약에서 빠졌다.
     first-use 1선언은 #7811 C3(bright-readability)에서 --composer-home-edge를 읽게 되며 빠졌다.
-    workspace primary hover 테두리 1선언은 7811 C5에서 칠하지 못하던 줄로 지워지며 빠졌다.)"""
-    assert sum(len(items) for items in CHANGED.values()) == 85  # Tooltip now has its own exact palette contract.
+    workspace primary hover 테두리 1선언은 7811 C5에서 칠하지 못하던 줄로 지워지며 빠졌다.
+    설정 시트의 .34 mist 테두리 1선언은 7811 C6에서 칠하지 못하던 줄로 지워지며 빠졌다.)"""
+    assert sum(len(items) for items in CHANGED.values()) == 84  # Tooltip now has its own exact palette contract.
     ghost = sum(
         1
         for items in CHANGED.values()
@@ -392,7 +407,7 @@ def test_this_round_replaced_exactly_44_declarations() -> None:
         for _prop, _old, new in items
         if "veil-mist" in new
     )
-    assert mist == 8  # Tooltip mist border is pinned by test_7811_shared_tooltip_palette.
+    assert mist == 7  # Tooltip mist border is pinned by test_7811_shared_tooltip_palette; one dead settings border removed in C6.
 
 
 UTIL_MENU_CSS = (STATIC / "util-menu.css").read_bytes().decode("utf-8", errors="replace")
