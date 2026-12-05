@@ -30,6 +30,11 @@
       window.PadiemChatMemoryReview?.sync?.();
     }
     if (!signal?.aborted) void window.PadiemMemorySuggestion?.afterTurn?.(article, data.conversation_id);
+    if (!signal?.aborted && contextSnapshot.historyReference?.id) {
+      // Completed-attachment requests return a parsed JSON body, not the SSE
+      // response header. A successful server response already verified the id.
+      window.PadiemHistorySummary?.render?.(article, contextSnapshot.historyReference);
+    }
     article.scrollIntoView({ block: "nearest", behavior: "smooth" });
     return true;
   }
@@ -98,6 +103,7 @@
       article.dataset.completedAt = new Date().toISOString();
     }
     PadiemChatLifecycle.set(article, deps.MESSAGE_LIFECYCLE.COMPLETED);
+    window.PadiemHistorySummary?.render?.(article, contextSnapshot.historyReferenceUsed);
     void window.PadiemMemorySuggestion?.afterTurn?.(article, data.conversation_id);
     article.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }
@@ -193,6 +199,9 @@
     contextSnapshot.accountSkillUsed = (clawGeneralRequest || contextSnapshot.product === "chat")
       && expectedSkill?.mode === "select" && appliedSkillId === expectedSkill.skill_id
       ? expectedSkill : null;
+    const historyRefId = response.headers?.get?.("X-Padiem-History-Ref");
+    contextSnapshot.historyReferenceUsed = historyRefId && historyRefId === contextSnapshot.historyReference?.id
+      ? contextSnapshot.historyReference : null;
     const responseContentType = response.headers?.get?.("content-type") || "";
     const shouldFollowStream = !/\bapplication\/json\b/i.test(responseContentType);
     const pcProgressRunId = window.PadiemPcBrowserSurface?.runIdForProgress?.(
@@ -566,6 +575,7 @@
       // for this account yet.
       await window.PadiemTierSelection?.ready?.();
       const payload = { messages: outboundMessages, tier: deps.selectedProductTier(), skill };
+      if (contextSnapshot.historyReference?.id) payload.history_reference = contextSnapshot.historyReference.id;
       if (clawGeneralRequest || contextSnapshot?.product === "claw") payload.product = "claw";
       // #4745: retain the exact user-turn claim for a manual retry. A new
       // submitPrompt receives a new contextSnapshot, so a separate identical

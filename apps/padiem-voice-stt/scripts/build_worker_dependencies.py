@@ -25,7 +25,7 @@ RUNTIME_FILES = ("worker.py", "voice_stt_contract.py", "voice_stt_caller_auth.py
 #: The only non-stdlib imports the runtime files may use. ``js`` is the Pyodide
 #: runtime module used behind a guarded ``import js`` for the abort signal.
 ALLOWED_THIRD_PARTY = frozenset(
-    {"workers", "voice_stt_contract", "voice_stt_caller_auth", "js"}
+    {"workers", "voice_stt_contract", "voice_stt_caller_auth", "js", "pyodide"}
 )
 
 STDLIB = frozenset(getattr(__import__("sys"), "stdlib_module_names", ()))

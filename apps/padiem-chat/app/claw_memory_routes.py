@@ -201,7 +201,7 @@ async def claw_memory_list(request: Request) -> JSONResponse:
     uid = _require_owner(request)
     if uid is None:
         return _error(401, "unauthorized", "인증이 필요합니다.")
-    if request.method == "PATCH" or request.query_params.get("view") in ("suggestion", "preferences"):
+    if request.query_params.get("view") == "suggestion":
         from .claw_memory_suggestion_routes import memory_suggestion_view
 
         return await memory_suggestion_view(request, uid)
@@ -249,6 +249,15 @@ async def claw_memory_list(request: Request) -> JSONResponse:
         {"ok": True, "memories": memories, "next_cursor": next_cursor},
         status_code=200, headers=_NO_STORE_HEADERS,
     )
+
+
+async def claw_memory_preferences(request: Request) -> JSONResponse:
+    """Account-scoped suggestion settings; the memory list is GET-only."""
+    uid = _require_owner(request)
+    if uid is None:
+        return _error(401, "unauthorized", "인증이 필요합니다.")
+    from .claw_memory_suggestion_routes import memory_suggestion_view
+    return await memory_suggestion_view(request, uid, force_view="preferences")
 
 
 async def claw_memory_detail(request: Request) -> JSONResponse:

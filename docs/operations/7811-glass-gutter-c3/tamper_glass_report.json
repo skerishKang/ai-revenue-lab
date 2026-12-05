@@ -1,0 +1,14 @@
+{
+  "phase": "tamper",
+  "token": "--padiem-chat-meta-gap",
+  "mutation": "12px -> 80px",
+  "screen": "conversation",
+  "theme": "padiem-glass",
+  "viewport": "1440x950",
+  "forced_state": "chat",
+  "raw_pixel": 12312,
+  "noise_pixel": 12218,
+  "source_bytes_restored": true,
+  "working_tree_clean_after": true,
+  "note": "The token is defined by padiem-glass-gutter-alignment.css and consumed by the assistant grid gap; the trial used the harness in-memory override, so the shipped file was never modified."
+}

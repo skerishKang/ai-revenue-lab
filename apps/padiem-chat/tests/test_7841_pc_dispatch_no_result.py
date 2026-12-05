@@ -27,16 +27,37 @@ PLAN = {
 
 
 class _Store:
-    def __init__(self) -> None:
+    def __init__(self, *, has_dispatch: bool = False) -> None:
         self.records: list[dict] = []
+        self.has_dispatch = has_dispatch
+        self.status = "pending"
+        self.summary = None
 
     async def record_chat_pc_drive_run(self, **kwargs):
         return "chat_conv"
 
     async def get_claw_run(self, uid, run_id):
-        return {"run_id": run_id, "conversation_id": "chat_conv", "result_summary": "pending"}
+        return {
+            "run_id": run_id, "conversation_id": "chat_conv",
+            "status": self.status, "result_summary": self.summary,
+        }
+
+    async def get_oracle_mesh_run_open_state(self, *, user_id, run_id):
+        return {
+            "pending_dispatch_id": "dsp_synthetic" if self.has_dispatch else None,
+            "failed_dispatch_id": None,
+        }
+
+    async def get_oracle_mesh_run_correlation(self, *, user_id, run_id):
+        return None
 
     async def append_local_task_result(self, **kwargs):
+        if self.status == "completed" or (
+            self.summary is not None and self.summary != kwargs["summary"]
+        ):
+            return False
+        self.status = kwargs["status"]
+        self.summary = kwargs["summary"]
         self.records.append(kwargs)
         return True
 
@@ -103,6 +124,58 @@ async def test_no_result_inside_the_window_answers_the_fixed_notice():
     assert len(store.records) == 1
     assert store.records[0]["content"] == GUIDANCE
     assert store.records[0]["status"] == "failed"
+    assert store.records[0]["summary"] == window.PC_RESULT_WINDOW_EXPIRED
+
+
+async def test_a_real_dispatch_stays_pending_and_late_verified_output_completes():
+    store = _Store(has_dispatch=True)
+    result = await _execute_chat_pc_files_lane(
+        _request(_NoResultBridge()), store=store,
+        uid="usr_" + "1" * 32, subject_id="sub_1", workspace_id="ws_1",
+        user_text="내 PC D드라이브 목록 보여줘",
+        skill=SimpleNamespace(id="auto"), model_id="test/model",
+        conversation_id=None, device_id=DEVICE_ID, agent_plan=PLAN,
+        result_wait_seconds=0.02,
+    )
+    assert result == (window.PC_RESULT_WAITING_TEXT, "chat_conv")
+    assert window.last_wait_reason() == window.PC_DISPATCH_NO_RESULT_CODE
+    assert window.result_still_pending() is True
+    assert window.pending_run_id().startswith("chat_pcq_")
+    assert store.status == "pending" and store.summary is None
+    assert store.records == []  # No poisoning terminal notice/summary.
+    # The same owner-scoped result leg may arrive after the Chat response.
+    assert await store.append_local_task_result(
+        user_id="usr_" + "1" * 32, run_id="chat_pcq_" + "a" * 32,
+        message_id="synthetic_verified_result", summary="verified",
+        content="드라이브 결과", status="completed",
+    )
+    assert store.status == "completed"
+    assert store.summary == "verified"
+    assert not await store.append_local_task_result(
+        user_id="usr_" + "1" * 32, run_id="chat_pcq_" + "a" * 32,
+        message_id="late_failure", summary="other",
+        content="실패", status="failed",
+    )
+    assert store.status == "completed"  # Terminal completion never regresses.
+
+
+async def test_unreadable_dispatch_correlations_stay_pending():
+    store = _Store(has_dispatch=False)
+
+    async def unavailable(**kwargs):
+        raise RuntimeError("temporary queue read failure")
+
+    store.get_oracle_mesh_run_open_state = unavailable
+    result = await _execute_chat_pc_files_lane(
+        _request(_NoResultBridge()), store=store,
+        uid="usr_" + "1" * 32, subject_id="sub_1", workspace_id="ws_1",
+        user_text="내 PC D드라이브 목록 보여줘",
+        skill=SimpleNamespace(id="auto"), model_id="test/model",
+        conversation_id=None, device_id=DEVICE_ID, agent_plan=PLAN,
+        result_wait_seconds=0.02,
+    )
+    assert result == (window.PC_RESULT_WAITING_TEXT, "chat_conv")
+    assert store.records == []
 
 
 async def test_no_result_notice_carries_no_english_code_or_dispatch_id():
@@ -113,6 +186,9 @@ async def test_no_result_notice_carries_no_english_code_or_dispatch_id():
 
 async def test_result_inside_the_window_keeps_the_existing_answer(monkeypatch):
     store = _Store()
+    # The verified result leg has already recorded its summary before Chat
+    # composes the final answer, just as the original fixture represented.
+    store.summary = "pending"
     result = await _execute_chat_pc_files_lane(
         _request(_ResultBridge("정상 PC 결과")), store=store,
         uid="usr_" + "1" * 32, subject_id="sub_1", workspace_id="ws_1",

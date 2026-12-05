@@ -150,3 +150,47 @@ def test_the_sheet_totals_are_pinned():
         1 for rule in rules
         for value in sheets.decl_map(rule).values() if "!important" in value)
     assert important == 0
+
+
+def test_every_selector_is_rooted_in_the_glass_theme():
+    selectors = [part for rule in _rules() for part in _split(rule.selector)]
+    assert selectors
+    assert all(
+        part.startswith('html[data-theme="padiem-glass"]') for part in selectors
+    ), [part for part in selectors if not part.startswith('html[data-theme="padiem-glass"]')]
+
+
+def test_the_sheet_has_no_colour_literals():
+    for rule in _rules():
+        for prop, value in sheets.decl_map(rule).items():
+            value = _norm(value)
+            assert not re.search(r"#[0-9a-fA-F]{3,8}\b", value), (prop, value)
+            assert not re.search(r"\b(?:rgba?|hsla?)\(", value), (prop, value)
+
+
+def _all_values(prop: str, selector: str | None = None) -> list[str]:
+    return [
+        _norm(value)
+        for rule in _rules()
+        if selector is None or _norm(rule.selector) == selector
+        for name, value in sheets.decl_map(rule).items()
+        if name == prop
+    ]
+
+
+def test_layout_token_definitions_and_media_overrides_keep_their_exact_values():
+    assert _all_values("--padiem-chat-meta-gap") == ["12px", "10px"]
+    assert _all_values("--padiem-chat-inner-gutter") == [
+        "clamp(24px, 2.5vw, 35px)",
+        "clamp(14px, 4vw, 24px)",
+    ]
+    assert _all_values("--padiem-chat-reading-measure") == ["76ch"]
+    assert _all_values("padding-left", USER_MESSAGE) == [
+        "clamp(36px, 8vw, 96px)",
+        "30px",
+        "24px",
+    ]
+    assert _all_values("max-width", MESSAGE_BUBBLE) == [
+        "min(660px, 88%)",
+        "min(620px, 92%)",
+    ]

@@ -50,7 +50,7 @@ def runtime():
 
 def _caller_authenticated(headers=None, *, clues=True, **overrides):
     """Content-type plus the two opaque caller clues a product Worker presents."""
-    merged = {"content-type": "application/json"}
+    merged = {"content-type": "application/octet-stream"}
     if clues:
         merged.update(fw.caller_headers())
     merged.update(headers or {})
@@ -59,15 +59,20 @@ def _caller_authenticated(headers=None, *, clues=True, **overrides):
 
 
 def _transcribe_request(audio=b"voice-bytes", language="ko", url="https://voice.internal/internal/v1/voice/transcribe", headers=None, **kw):
-    payload = {
-        "audioDataUrl": "data:audio/webm;base64," + base64.b64encode(audio).decode("ascii"),
-        "language": language,
-    }
-    return fw.FakeRequest("POST", url, _caller_authenticated(headers, **kw), json.dumps(payload).encode("utf-8"))
+    return fw.FakeRequest(
+        "POST", url,
+        _caller_authenticated({
+            "content-type": "application/octet-stream",
+            "x-padiem-audio-type": "audio/webm",
+            "x-padiem-voice-language": language,
+            **(headers or {}),
+        }, **kw),
+        audio,
+    )
 
 
 def _live_token_request(body=b'{"sessionId":"s"}', headers=None, **kw):
-    return fw.FakeRequest("POST", "https://voice.internal/internal/v1/voice/live-token", _caller_authenticated(headers, **kw), body)
+    return fw.FakeRequest("POST", "https://voice.internal/internal/v1/voice/live-token", _caller_authenticated({"content-type": "application/json", **(headers or {})}, **kw), body)
 
 
 def _test_authorization(route: str) -> c.CallerAuthorization:
@@ -108,14 +113,17 @@ async def _run_paid(worker, env, budget, request, route):
     """
     worker.fetch = budget.make_fetch()
     try:
-        worker._require_json_content_type(request)
         if route == TRANSCRIBE_ROUTE:
-            payload = await worker._read_json(request, c.MAX_REQUEST_BYTES)
-            language, audio = c.validate_transcribe_request(payload)
+            mime_type, preferred_language = worker._require_binary_audio_metadata(request)
+            raw_audio, raw_size = await worker._read_binary_audio(request)
+            language, audio = c.validate_binary_transcribe(
+                raw_audio, mime_type, preferred_language, raw_size=raw_size,
+            )
             response = await worker._handle_transcribe(
                 env, _test_authorization(route), language, audio
             )
         else:
+            worker._require_json_content_type(request)
             payload = await worker._read_json(request, worker.LIVE_TOKEN_MAX_BYTES)
             if not isinstance(payload, dict) or set(payload) - {"sessionId"}:
                 raise c.VoiceSttError("unsupported_field", 400)
@@ -126,22 +134,8 @@ async def _run_paid(worker, env, budget, request, route):
 
 
 def _transcribe_body_of_exact_size(total: int) -> bytes:
-    """A syntactically valid transcribe body of exactly ``total`` bytes.
-
-    The base64 payload is a multiple of 4 characters and the remaining slack is
-    filled with JSON whitespace, so the byte count is exact without inventing
-    unknown fields.
-    """
-    prefix = b'{"audioDataUrl":"data:audio/webm;base64,'
-    tail = b',"language":"ko"}'
-    # The base64 payload must stay clean (it is decoded with validate=True), so
-    # the slack is filled with JSON whitespace *outside* the string value.
-    b64_budget = total - len(prefix) - 1 - len(tail)  # 1 = the closing quote
-    assert b64_budget > 4, "requested size must leave room for the envelope"
-    audio_len = (b64_budget // 4) * 3  # base64 expands 3 bytes to 4 characters
-    encoded = base64.b64encode(b"\x00" * audio_len)
-    padding = total - len(prefix) - len(encoded) - 1 - len(tail)
-    return prefix + encoded + b'"' + b" " * padding + tail
+    """A raw recording of exactly total bytes, with no JSON/base64 envelope."""
+    return b"\x00" * total
 
 
 # ---------------------------------------------------------------------------
@@ -301,7 +295,7 @@ async def test_oversized_chunked_body_without_content_length_is_rejected(runtime
     """No Content-Length at all: the stream reader must still bound the body."""
     env = fw.enabled_env()
     budget = fw.FetchBudget()
-    oversize = c.MAX_REQUEST_BYTES + 512
+    oversize = c.MAX_AUDIO_BYTES + 512
     request = _transcribe_request(audio=b"a" * oversize, language="ko")
     body = await _run_paid(runtime, env, budget, request, TRANSCRIBE_ROUTE)
     assert body == {"ok": False, "error": {"code": "request_too_large"}}
@@ -314,7 +308,7 @@ async def test_oversized_declared_content_length_is_rejected(runtime):
     env = fw.enabled_env()
     budget = fw.FetchBudget()
     request = _transcribe_request(audio=b"x")
-    request.headers["content-length"] = str(c.MAX_REQUEST_BYTES + 4096)
+    request.headers["content-length"] = str(c.MAX_AUDIO_BYTES + 4096)
     body = await _run_paid(runtime, env, budget, request, TRANSCRIBE_ROUTE)
     assert body == {"ok": False, "error": {"code": "request_too_large"}}
     assert budget.calls == []
@@ -325,7 +319,7 @@ async def test_declared_content_length_lie_is_rejected(runtime):
     """A header that understates the real body must not lower the guard."""
     env = fw.enabled_env()
     budget = fw.FetchBudget()
-    request = _transcribe_request(audio=b"a" * (c.MAX_REQUEST_BYTES + 1024))
+    request = _transcribe_request(audio=b"a" * (c.MAX_AUDIO_BYTES + 1024))
     request.headers["content-length"] = "1024"  # lies about the real size
     body = await _run_paid(runtime, env, budget, request, TRANSCRIBE_ROUTE)
     assert body == {"ok": False, "error": {"code": "request_too_large"}}
@@ -346,38 +340,55 @@ async def test_negative_or_malformed_content_length_is_rejected(runtime, declare
 
 
 # ---------------------------------------------------------------------------
-# The real 5 MiB request boundary (not a 4 KiB stand-in)
+# The real JSON/base64 boundary (25 MB decoded audio plus metadata)
 # ---------------------------------------------------------------------------
 
 
 async def test_body_of_exactly_max_request_bytes_passes_the_size_guard(runtime):
-    """Exactly ``MAX_REQUEST_BYTES`` (5 MiB) is admitted by the byte ceiling.
-
-    The body is deliberately delivered as ONE chunk with no Content-Length, so
-    a single JS-sized read of the whole 5 MiB must be accounted correctly and
-    must not be truncated into a falsely legal size. The request then fails on
-    the *semantic* audio ceiling (3 MiB) — which is the proof that the byte
-    ceiling let it through rather than rejecting it as too large.
-    """
+    """An entire 25 MB raw audio chunk is allowed and reaches the provider."""
     env = fw.enabled_env()
     budget = fw.FetchBudget()
-    exact = _transcribe_body_of_exact_size(c.MAX_REQUEST_BYTES)
-    assert len(exact) == c.MAX_REQUEST_BYTES == 5 * 1024 * 1024
-    request = fw.FakeRequest("POST", "https://voice.internal/internal/v1/voice/transcribe", {"content-type": "application/json"}, exact)
-    request.body = fw._Stream(exact, chunk=len(exact))  # one undivided chunk
-    body = await _run_paid(runtime, env, budget, request, TRANSCRIBE_ROUTE)
-    assert body["error"]["code"] != "request_too_large", body
-    assert body == {"ok": False, "error": {"code": "audio_too_large"}}
-    assert budget.calls == []
-    assert env.PADIEM_GROQ_API_KEY.reads == 0
+    budget.response = fw.FakeUpstream(200, {"text": "yes"})
+    exact = _transcribe_body_of_exact_size(c.MAX_AUDIO_BYTES)
+    assert len(exact) == c.MAX_AUDIO_BYTES == 25_000_000
+    request = _transcribe_request(audio=exact)
+    request.body = fw._Stream(exact, chunk=len(exact))
+    result = await _run_paid(runtime, env, budget, request, TRANSCRIBE_ROUTE)
+    assert result["ok"] is True and result["text"] == "yes"
+    assert len(budget.calls) == 1
+    assert env.PADIEM_GROQ_API_KEY.reads == 1
+
+
+async def test_groq_audio_exact_25mb_and_plus_one_boundary(runtime):
+    """A full legal multipart attachment reaches the provider; +1 is rejected."""
+    env = fw.enabled_env()
+    budget = fw.FetchBudget()
+    budget.response = fw.FakeUpstream(200, {"text": "test"})
+    legal_audio = b"x" * c.MAX_AUDIO_BYTES
+    success = await _run_paid(
+        runtime, env, budget, _transcribe_request(audio=legal_audio), TRANSCRIBE_ROUTE
+    )
+    assert success["ok"] is True and success["text"] == "test"
+    assert len(budget.calls) == 1
+    assert len(budget.calls[0]["body"]) > c.MAX_AUDIO_BYTES
+
+    refused_env = fw.enabled_env()
+    refused_budget = fw.FetchBudget()
+    refused = await _run_paid(
+        runtime, refused_env, refused_budget,
+        _transcribe_request(audio=legal_audio + b"x"), TRANSCRIBE_ROUTE,
+    )
+    assert refused == {"ok": False, "error": {"code": "request_too_large"}}
+    assert refused_budget.calls == []
+    assert refused_env.PADIEM_GROQ_API_KEY.reads == 0
 
 
 async def test_body_one_byte_over_max_request_bytes_is_rejected(runtime):
     env = fw.enabled_env()
     budget = fw.FetchBudget()
-    over = _transcribe_body_of_exact_size(c.MAX_REQUEST_BYTES + 1)
-    assert len(over) == c.MAX_REQUEST_BYTES + 1
-    request = fw.FakeRequest("POST", "https://voice.internal/internal/v1/voice/transcribe", {"content-type": "application/json"}, over)
+    over = _transcribe_body_of_exact_size(c.MAX_AUDIO_BYTES + 1)
+    assert len(over) == c.MAX_AUDIO_BYTES + 1
+    request = fw.FakeRequest("POST", "https://voice.internal/internal/v1/voice/transcribe", {"content-type": "application/octet-stream", "x-padiem-audio-type": "audio/webm", "x-padiem-voice-language": "ko"}, over)
     request.body = fw._Stream(over, chunk=len(over))
     body = await _run_paid(runtime, env, budget, request, TRANSCRIBE_ROUTE)
     assert body == {"ok": False, "error": {"code": "request_too_large"}}
@@ -389,8 +400,8 @@ async def test_body_one_byte_over_the_limit_in_small_chunks_is_rejected(runtime)
     """The +1 case split across ordinary 4 KiB chunks is still caught."""
     env = fw.enabled_env()
     budget = fw.FetchBudget()
-    over = _transcribe_body_of_exact_size(c.MAX_REQUEST_BYTES + 1)
-    request = fw.FakeRequest("POST", "https://voice.internal/internal/v1/voice/transcribe", {"content-type": "application/json"}, over)
+    over = _transcribe_body_of_exact_size(c.MAX_AUDIO_BYTES + 1)
+    request = fw.FakeRequest("POST", "https://voice.internal/internal/v1/voice/transcribe", {"content-type": "application/octet-stream", "x-padiem-audio-type": "audio/webm", "x-padiem-voice-language": "ko"}, over)
     request.body = fw._Stream(over, chunk=4096)
     body = await _run_paid(runtime, env, budget, request, TRANSCRIBE_ROUTE)
     assert body == {"ok": False, "error": {"code": "request_too_large"}}
@@ -411,9 +422,9 @@ async def test_nominal_small_body_succeeds_smoke(runtime):
 async def test_empty_body_is_rejected(runtime):
     env = fw.enabled_env()
     budget = fw.FetchBudget()
-    request = fw.FakeRequest("POST", "https://voice.internal/internal/v1/voice/transcribe", {"content-type": "application/json"}, b"")
+    request = fw.FakeRequest("POST", "https://voice.internal/internal/v1/voice/transcribe", {"content-type": "application/octet-stream", "x-padiem-audio-type": "audio/webm", "x-padiem-voice-language": "ko"}, b"")
     body = await _run_paid(runtime, env, budget, request, TRANSCRIBE_ROUTE)
-    assert body == {"ok": False, "error": {"code": "invalid_json"}}
+    assert body == {"ok": False, "error": {"code": "invalid_audio"}}
     assert budget.calls == []
 
 
@@ -434,7 +445,7 @@ async def test_unsupported_field_is_rejected(runtime):
         "POST", "https://voice.internal/internal/v1/voice/transcribe", {"content-type": "application/json"}, json.dumps(payload).encode()
     )
     body = await _run_paid(runtime, env, budget, request, TRANSCRIBE_ROUTE)
-    assert body == {"ok": False, "error": {"code": "unsupported_field"}}
+    assert body == {"ok": False, "error": {"code": "unsupported_media_type"}}
 
 
 async def test_invalid_language_is_rejected(runtime):
@@ -492,12 +503,7 @@ async def test_transcribe_falls_through_the_model_sequence(runtime):
 
     budget.calls = []
     runtime.fetch = _fetch
-    _, audio = c.validate_transcribe_request(
-        {
-            "audioDataUrl": "data:audio/webm;base64,"
-            + base64.b64encode(b"x").decode("ascii")
-        }
-    )
+    _, audio = c.validate_binary_transcribe(b"x", "audio/webm", "ko")
     response = await runtime._handle_transcribe(
         env, _test_authorization(TRANSCRIBE_ROUTE), "ko", audio
     )
@@ -1047,9 +1053,7 @@ async def test_capabilities_needs_no_caller_identity(runtime):
 async def _run_handler(worker, env, budget, authorization):
     """Call the transcribe handler with an arbitrary claimed authorization."""
     worker.fetch = budget.make_fetch()
-    _, audio = c.validate_transcribe_request(
-        {"audioDataUrl": "data:audio/webm;base64," + base64.b64encode(b"x").decode("ascii")}
-    )
+    _, audio = c.validate_binary_transcribe(b"x", "audio/webm", "ko")
     try:
         response = await worker._handle_transcribe(env, authorization, "ko", audio)
     except c.VoiceSttError as exc:
@@ -1130,7 +1134,7 @@ async def test_single_giant_chunk_is_accounted_and_rejected_not_truncated(runtim
     """
     env = fw.enabled_env()
     budget = fw.FetchBudget()
-    oversize = c.MAX_REQUEST_BYTES + 1
+    oversize = c.MAX_AUDIO_BYTES + 1
     request = _transcribe_request(audio=b"a" * oversize)
     # One undivided read, exactly like a single large Workers/JS chunk.
     request.body = fw._Stream(request._body, chunk=len(request._body))
@@ -1155,7 +1159,7 @@ async def test_chunk_reader_one_byte_over_budget_is_rejected(runtime):
     """Many small chunks whose total is one byte past the ceiling are rejected."""
     env = fw.enabled_env()
     budget = fw.FetchBudget()
-    oversize = c.MAX_REQUEST_BYTES + 1
+    oversize = c.MAX_AUDIO_BYTES + 1
     request = _transcribe_request(audio=b"a" * oversize)
     request.body = fw._Stream(request._body, chunk=4096)
     body = await _run_paid(runtime, env, budget, request, TRANSCRIBE_ROUTE)

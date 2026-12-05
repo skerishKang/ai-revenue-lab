@@ -8,7 +8,6 @@ Cloudflare Workers runtime.
 
 from __future__ import annotations
 
-import base64
 import datetime
 import re
 
@@ -17,38 +16,33 @@ import pytest
 import voice_stt_contract as c
 
 
-def _data_url(mime: str, payload: bytes) -> str:
-    return f"data:{mime};base64," + base64.b64encode(payload).decode("ascii")
+def test_audio_ceiling_matches_groq_direct_attachment_limit():
+    assert c.MAX_AUDIO_BYTES == 25_000_000
 
 
-def test_audio_ceiling_matches_global_classroom():
-    assert c.MAX_AUDIO_BYTES == 3 * 1024 * 1024
+@pytest.mark.parametrize("mime,extension", (
+    ("audio/webm", "webm"), ("audio/mp4", "m4a"),
+    ("audio/m4a", "m4a"), ("audio/wav", "wav"),
+    ("audio/mpeg", "mp3"), ("audio/mpga", "mpga"),
+    ("audio/ogg", "ogg"), ("audio/flac", "flac"),
+))
+def test_binary_mime_is_in_groq_supported_formats(mime, extension):
+    language, audio = c.validate_binary_transcribe(b"abcd", mime, "ko")
+    assert language == "ko"
+    assert audio.mime_type == mime and audio.extension == extension
+    assert audio.data == b"abcd" and audio.size == 4
 
 
-def test_parse_audio_data_url_decodes_and_maps_extension():
-    webm = c.parse_audio_data_url(_data_url("audio/webm;codecs=opus", b"\x00\x01\x02"))
-    assert webm is not None and webm.mime_type == "audio/webm" and webm.extension == "webm"
-    assert webm.data == b"\x00\x01\x02"
-
-    m4a = c.parse_audio_data_url(_data_url("audio/mp4", b"abcd"))
-    assert m4a is not None and m4a.extension == "m4a"
-
-    wav = c.parse_audio_data_url(_data_url("audio/wav", b"abcd"))
-    assert wav is not None and wav.extension == "wav"
-
-    mp3 = c.parse_audio_data_url(_data_url("audio/mpeg", b"abcd"))
-    assert mp3 is not None and mp3.extension == "mp3"
-
-
-def test_parse_audio_data_url_rejects_bad_input():
-    assert c.parse_audio_data_url(None) is None
-    assert c.parse_audio_data_url(1234) is None
-    assert c.parse_audio_data_url("https://example.test/audio.webm") is None
-    assert c.parse_audio_data_url("data:audio/webm,notbase64") is None
-    assert c.parse_audio_data_url(_data_url("image/png", b"abcd")) is None
-    assert c.parse_audio_data_url(_data_url("audio/webm", b"")) is None
-    # Invalid base64 payload.
-    assert c.parse_audio_data_url("data:audio/webm;base64,@@@not-base64@@@") is None
+@pytest.mark.parametrize("data,mime", (
+    (b"", "audio/webm"), (None, "audio/webm"),
+    (b"file", "audio/aac"), (b"file", "text/html"),
+    (b"file", "https://example.test/audio.webm"),
+    (b"file", "audio/webm;codecs=opus"),
+))
+def test_binary_audio_rejects_unsupported_input(data, mime):
+    with pytest.raises(c.VoiceSttError) as error:
+        c.validate_binary_transcribe(data, mime, "ko")
+    assert error.value.code == "invalid_audio"
 
 
 def test_normalize_language():
@@ -61,41 +55,15 @@ def test_normalize_language():
     assert c.normalize_language(5) is None
 
 
-def test_validate_transcribe_request_happy_path():
-    language, audio = c.validate_transcribe_request(
-        {"audioDataUrl": _data_url("audio/webm", b"voice"), "language": "en", "utteranceId": "s:0:0"}
-    )
-    assert language == "en"
-    assert audio.size == 5
-
-
-def test_validate_transcribe_request_rejects_unknown_field():
-    with pytest.raises(c.VoiceSttError) as exc:
-        c.validate_transcribe_request(
-            {"audioDataUrl": _data_url("audio/webm", b"voice"), "url": "https://evil.test"}
-        )
-    assert exc.value.code == "unsupported_field"
-
-
-def test_validate_transcribe_request_rejects_bad_language_audio_and_size():
-    with pytest.raises(c.VoiceSttError) as bad_lang:
-        c.validate_transcribe_request({"audioDataUrl": _data_url("audio/webm", b"x"), "language": "fr"})
-    assert bad_lang.value.code == "invalid_language"
-
-    with pytest.raises(c.VoiceSttError) as bad_audio:
-        c.validate_transcribe_request({"audioDataUrl": "nope", "language": "ko"})
-    assert bad_audio.value.code == "invalid_audio"
-
-    with pytest.raises(c.VoiceSttError) as too_big:
-        c.validate_transcribe_request(
-            {"audioDataUrl": _data_url("audio/webm", b"x" * (c.MAX_AUDIO_BYTES + 1))}
-        )
-    assert too_big.value.code == "audio_too_large"
-
-    with pytest.raises(c.VoiceSttError) as not_json:
-        c.validate_transcribe_request(["not", "a", "dict"])
-    assert not_json.value.code == "invalid_json"
-
+def test_validate_binary_transcribe_language_and_size():
+    language, audio = c.validate_binary_transcribe(b"voice", "audio/webm", "en")
+    assert language == "en" and audio.size == 5
+    with pytest.raises(c.VoiceSttError) as invalid_language:
+        c.validate_binary_transcribe(b"x", "audio/webm", "fr")
+    assert invalid_language.value.code == "invalid_language"
+    with pytest.raises(c.VoiceSttError) as oversize:
+        c.validate_binary_transcribe(b"x" * (c.MAX_AUDIO_BYTES + 1), "audio/webm", "ko")
+    assert oversize.value.code == "audio_too_large"
 
 def test_groq_model_sequence_is_turbo_then_full():
     assert c.groq_model_sequence() == ("whisper-large-v3-turbo", "whisper-large-v3")
@@ -104,10 +72,13 @@ def test_groq_model_sequence_is_turbo_then_full():
 
 
 def test_multipart_body_carries_audio_model_and_language():
-    audio = c.parse_audio_data_url(_data_url("audio/webm", b"\x00\x01\x02"))
+    _, audio = c.validate_binary_transcribe(b"\x00\x01\x02", "audio/webm", "ko")
     assert audio is not None
     content_type, body = c.build_groq_multipart_body("whisper-large-v3-turbo", audio, "ko", "BOUNDARY")
     assert content_type == "multipart/form-data; boundary=BOUNDARY"
+    streamed_type, parts = c.groq_multipart_parts("whisper-large-v3-turbo", audio, "ko", "BOUNDARY")
+    assert streamed_type == content_type and b"".join(parts) == body
+    assert any(piece is audio.data for piece in parts), "raw buffer must not be recopied"
     assert b'name="file"; filename="padiem-voice.webm"' in body
     assert b"Content-Type: audio/webm" in body
     assert b'name="model"' in body and b"whisper-large-v3-turbo" in body
@@ -118,14 +89,14 @@ def test_multipart_body_carries_audio_model_and_language():
 
 
 def test_multipart_body_omits_language_when_auto():
-    audio = c.parse_audio_data_url(_data_url("audio/webm", b"x"))
+    _, audio = c.validate_binary_transcribe(b"x", "audio/webm", "ko")
     assert audio is not None
     _ct, body = c.build_groq_multipart_body("whisper-large-v3", audio, "auto", "B")
     assert b'name="language"' not in body
 
 
 def test_multipart_body_rejects_unregistered_model_and_language():
-    audio = c.parse_audio_data_url(_data_url("audio/webm", b"x"))
+    _, audio = c.validate_binary_transcribe(b"x", "audio/webm", "ko")
     assert audio is not None
     with pytest.raises(ValueError):
         c.build_groq_multipart_body("whisper-tiny", audio, "ko", "B")

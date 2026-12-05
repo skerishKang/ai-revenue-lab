@@ -260,7 +260,15 @@ def test_bright_theme_chat_state_regression():
         'html[data-theme="dark"] body .app-shell :is(.recent-section h2,'
         '.section-heading-row h2,.sidebar-footer,.sidebar-bottom small,.eyebrow,'
         '.assistant-meta,.empty-copy,.composer-note)')
-    assert sheets.decl_map(dark[0]) == {"color": "#bdcdda !important"}
+    # #7811 C3: the dark note colour now lives in a dark-only role token, so
+    # the bright themes cannot pick it up. The rule still reads it with the
+    # flag that outranks the shared role consumer, and the token keeps the
+    # exact pre-move value and exists in the dark block only.
+    assert sheets.decl_map(dark[0]) == {
+        "color": "var(--dark-contrast-sidebar-footer-base-ink) !important"}
+    assert sheets.token_value("dark", "--dark-contrast-sidebar-footer-base-ink") == "#bdcdda"
+    assert sheets.token_value("light", "--dark-contrast-sidebar-footer-base-ink") is None
+    assert sheets.token_value("padiem-home", "--dark-contrast-sidebar-footer-base-ink") is None
     notes = [
         rule for rule in sheets.rules_with_selector("accessibility-polish.css", ".composer-note")
         if "html:root" in rule.selector and "color" in sheets.decl_map(rule)

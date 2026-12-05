@@ -75,10 +75,18 @@ async def persona_key_login(request):
     settings = request.app.state.settings
     now = datetime.now(timezone.utc).replace(microsecond=0)
     expires_at = now + timedelta(seconds=settings.session_max_age_seconds)
+    # The key authenticates an existing account, not a new password subject.
+    # Reuse the server-stored provider evidence used by that account's normal
+    # login. The account id is never a password provider subject (#9377).
+    password_username = row.get("password_username")
+    provider = "password" if password_username else row.get("auth_provider")
+    provider_subject = password_username or row.get("provider_subject")
+    if provider not in {"password", "google"} or not isinstance(provider_subject, str) or not provider_subject:
+        return _json({"error": {"code": "auth_storage_error"}}, 503)
     try:
         sid = await _write_identity_shadow_after_login(
-            request, product_user_id=row["user_id"], provider="password",
-            provider_subject=row["user_id"], authenticated_at=now, expires_at=expires_at)
+            request, product_user_id=row["user_id"], provider=provider,
+            provider_subject=provider_subject, authenticated_at=now, expires_at=expires_at)
     except CanonicalSessionEstablishmentFailed:
         return _json({"error": {"code": "auth_storage_error"}}, 503)
     except Exception:

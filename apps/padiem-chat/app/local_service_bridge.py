@@ -420,6 +420,52 @@ class HttpRpcBinding:
                 break
         return response
 
+    async def voice_stt_binary(
+        self, *, audio: bytes, mime_type: str, language: str,
+        product_id: str, session_id: str,
+    ) -> dict[str, Any]:
+        """One replay-protected binary voice RPC; HMAC streams over the bytes.
+
+        No JSON/body encoding, no concatenated 25-MB signing buffer and no
+        additional trust route. Its four metadata headers are covered by HMAC.
+        """
+        from .voice_stt_binary_proof import (
+            VOICE_RPC_PATH, voice_binary_hmac, signed_voice_metadata,
+        )
+        if not self._sign_request_id or not isinstance(audio, bytes):
+            raise ServiceProofConfigError("voice binary RPC requires v2 signed bytes")
+        metadata = {
+            "x-padiem-product-id": product_id,
+            "x-padiem-auth-session-id": session_id,
+            "x-padiem-audio-type": mime_type,
+            "x-padiem-voice-language": language,
+        }
+        if signed_voice_metadata(metadata) is None:
+            raise ValueError("invalid voice binary metadata")
+        client = self._shared_client()
+        attempts = RPC_MAX_ATTEMPTS
+        for attempt in range(attempts):
+            at_text = str(int(time.time()))
+            service_id = new_service_id()
+            signature = voice_binary_hmac(self._secret, at_text, service_id, metadata, audio)
+            headers = {
+                "Content-Type": "application/octet-stream",
+                "Accept": "application/json",
+                **metadata,
+                PROOF_AT_HEADER: at_text,
+                SERVICE_ID_HEADER: service_id,
+                PROOF_HEADER: signature,
+            }
+            response = await client.post(self._origin + VOICE_RPC_PATH, content=audio, headers=headers)
+            if response.status_code != RPC_REPLAY_STATUS:
+                break
+        if response.status_code != 200:
+            raise ServiceRpcHttpError(response.status_code)
+        data = response.json()
+        if not isinstance(data, dict):
+            raise RuntimeError("voice binary RPC returned invalid response")
+        return data
+
     def __getattr__(self, method: str):
         if method.startswith("_") or not _METHOD_RE.fullmatch(method):
             raise AttributeError(method)

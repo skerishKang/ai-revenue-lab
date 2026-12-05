@@ -229,7 +229,15 @@ def test_the_dark_card_edge_and_text_are_painted_by_the_dark_contrast_sheet():
         'html[data-theme="dark"] body .app-shell '
         ':is(.message-bubble,.starter,.model-pill,.login-button)')
     declared = {prop: _norm(value) for prop, value in sheets.decl_map(group[0]).items()}
-    assert declared == {"border-color": "#435d72", "color": "#edf6fe"}
+    # #7811 C3: the card edge and ink moved into dark-block role tokens; the
+    # rule must still read them and the tokens must keep the exact pre-move
+    # values.
+    assert declared == {
+        "border-color": "var(--dark-contrast-message-card-base-edge)",
+        "color": "var(--dark-contrast-message-card-base-ink)",
+    }
+    assert sheets.token_value("dark", "--dark-contrast-message-card-base-edge") == "#435d72"
+    assert sheets.token_value("dark", "--dark-contrast-message-card-base-ink") == "#edf6fe"
     dark = REMAINING['html[data-theme="dark"] .starter']
     assert "border-color" not in dark and "color" not in dark
 

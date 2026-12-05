@@ -3,6 +3,7 @@
   "use strict";
   window.PadiemChatEntryModule = {
     create(deps) {
+      let pendingHistoryReference = null;
   async function openSavedConversation(id) {
     if (!deps.authState.authenticated || deps.inFlight) return;
     const epoch = deps.authViewEpoch;
@@ -81,6 +82,9 @@
     const prompt = text.trim();
     if (!prompt || deps.inFlight) return;
     if (!deps.requireSessionForModelUse()) return;
+    // The one-turn reference is consumed only after existing submit gates.
+    // Ordinary two-argument callers keep their routing contract unchanged.
+    const historyReference = window.PadiemHistorySummary?.consume?.() ?? null;
     // #3539: snapshot the canonical lane before changing presentation;
     // #3931: keep a general Claw request in the same Claw conversation.
     // Neither UI state nor the selected model ID may authorize fallback.
@@ -94,6 +98,9 @@
     if (selectedSkill) deps.conversationState.setSkill(selectedSkill);
     const attachmentSnapshot = deps.selectedAttachments;
     const contextSnapshot = { product, conversationId: deps.conversationState.getConversationId(product), project: deps.activeProject };
+    if (historyReference && /^chat_[0-9a-f]{32}$/.test(historyReference.id)) {
+      contextSnapshot.historyReference = { id: historyReference.id, title: String(historyReference.title || "") };
+    }
     // PADIEM Custom is text-only on both Chat and Claw. Refuse attachments
     // here, with the typed prompt preserved.
     const customSelected = Boolean(window.PadiemCustomSelection?.get?.());
@@ -114,6 +121,45 @@
     const success = await deps.requestAnswer(outbound, deps.conversationState.getSkill(), attachmentSnapshot, contextSnapshot, clawGeneralRequest);
     if (success && deps.selectedAttachments === attachmentSnapshot) deps.clearAttachment();
   }
+      // The selected source is consumed by this ONE explicit new submit.
+      // Ordinary future Chat/Claw turns have no history_reference selector.
+      function useHistorySummary(id, title) {
+        if (typeof id !== "string" || !/^chat_[0-9a-f]{32}$/.test(id)) return;
+        pendingHistoryReference = { id, title };
+        return submitPrompt(
+          document.documentElement.lang === "en"
+            ? "Summarize the selected previous conversation as a reference and use it to continue helping with that topic."
+            : "선택한 지난 대화를 요약해서 참고하고, 그 주제를 이어서 도와주세요.",
+        );
+      }
+      function renderHistorySummarySource(article, verified) {
+        if (!verified || !/^chat_[0-9a-f]{32}$/.test(verified.id)) return;
+        const host = article?.querySelector(".assistant-body");
+        if (!host || host.querySelector(".history-reference-used")) return;
+        const box = document.createElement("p");
+        box.className = "history-reference-used reference-note";
+        const label = document.createElement("span");
+        label.textContent = document.documentElement.lang === "en"
+          ? "Previous conversation summary (reference): "
+          : "지난 대화 요약(참고): ";
+        const link = document.createElement("a");
+        link.href = "./?conversation_id=" + encodeURIComponent(verified.id);
+        link.textContent = verified.title || (document.documentElement.lang === "en" ? "Open source conversation" : "출처 대화 열기");
+        link.addEventListener("click", (event) => {
+          event.preventDefault();
+          void openSavedConversation(verified.id); // canonical server-scoped loader
+        });
+        box.append(label, link);
+        host.appendChild(box);
+      }
+      window.PadiemHistorySummary = Object.freeze({
+        use: useHistorySummary, render: renderHistorySummarySource,
+        consume: () => {
+          const selected = pendingHistoryReference;
+          pendingHistoryReference = null;
+          return selected;
+        },
+      });
       return { openSavedConversation, clawGeneralRequestActive, storedRegenerateRequest, submitPrompt };
     },
   };

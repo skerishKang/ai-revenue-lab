@@ -34,13 +34,22 @@ def health_verdict(plane: str, code: str, body: str) -> None:
 
 
 def _exact_health_envelope(body: str) -> bool:
+    """The public /health contract since #8909: the bounded two-field liveness
+    body and nothing else — exactly ``{"status": "ok", "app": "padiem-chat"}``.
+
+    The readiness detail (``runtime`` and the other configuration booleans)
+    stays behind the machine's own view (loopback, the in-process harness and
+    a signed-in admin) and never reaches a request forwarded through the
+    public edge. So the envelope check is exact on both sides: a missing or
+    wrong field fails, and any extra field — an old ``runtime`` value or a
+    readiness boolean leaking back out — fails under the same named refusal
+    instead of being waved through.
+    """
     try:
         obj = json.loads(body)
     except (TypeError, ValueError):
         return False
-    return (isinstance(obj, dict) and obj.get("status") == "ok"
-            and obj.get("app") == "padiem-chat"
-            and obj.get("runtime") == "b14")
+    return obj == {"status": "ok", "app": "padiem-chat"}
 
 
 def _workers_verdict(code: str, body: str, subdomain_enabled: bool | None) -> None:
