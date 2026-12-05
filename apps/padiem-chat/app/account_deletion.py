@@ -555,6 +555,7 @@ _USER_KEYED_TABLES: tuple[tuple[str, str], ...] = (
     ("claw_push_subscription", "member_id = ?"),
     ("pc_pairing_codes", "user_id = ?"),
     ("pc_install_tokens", "user_id = ?"),
+    # The link deletion cascades to the device verifier and its replay rows (157).
     ("pc_device_links", "user_id = ?"),
     ("pc_helper_registration", "actor_user_id = ?"),
     # #106: the searches a PC cursor belongs to; with an external PC queue the queue deletes them.

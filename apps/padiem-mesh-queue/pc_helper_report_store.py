@@ -31,7 +31,9 @@ import re
 import time
 
 from app.history_text import _iso
-from app.oracle_mesh_helper_report import FINAL_STATUSES, OUTPUT_KINDS, PIECE_BYTES, REPORT_KINDS
+from app.oracle_mesh_helper_report import (
+    BODY_BYTES, FINAL_STATUSES, OUTPUT_KINDS, PIECE_BYTES, REPORT_KINDS, read_report,
+)
 
 from padiem_ai_core.pc_detached_page import PART_PREFIX, valid_page_request
 
@@ -78,12 +80,13 @@ def _piece(dispatch_id, seq, body_sha256, kind, data, final) -> bytes:
 
 
 class PcHelperReportStore:
-    def __init__(self, directory, *, db, enabled=False, job_bytes=None, now=None):
+    def __init__(self, directory, *, db, enabled=False, job_bytes=None, now=None, device_keys=None):
         if job_bytes is not None and (type(job_bytes) is not int or job_bytes < 1):
             raise ValueError("the helper report job guard must be a positive byte count")
         self.directory = Path(directory)
         self.db = db
         self.enabled = enabled is True
+        self.device_keys = device_keys
         self.job_bytes = JOB_BYTES if job_bytes is None else job_bytes
         self._now = now or (lambda: datetime.now(timezone.utc))
         self._turns = {}
@@ -181,15 +184,47 @@ class PcHelperReportStore:
             % (", ".join(_COLUMNS), ",?" * len(_COLUMNS))
         ).bind(dispatch_id, *(values[column] for column in _COLUMNS)).run()
 
-    async def accept_helper_report(self, *, dispatch_id, seq, body_sha256, kind,
-                                   data=None, final=None):
+    async def accept_helper_report(self, *, dispatch_id, seq, body_sha256=None, kind=None,
+                                   data=None, final=None, encoded_body=None, device_proof=None):
         """Take one verified report; the answer is what the helper needs to send next."""
+        if self.device_keys is not None or device_proof is not None or encoded_body is not None:
+            return await self._accept_device_report(dispatch_id, seq, encoded_body, device_proof)
         piece = _piece(dispatch_id, seq, body_sha256, kind, data, final)
         if not self.enabled:
             return {"outcome": "unknown"}
         await self.prune()
         async with self._turn(dispatch_id):
             return await self._accept(dispatch_id, seq, body_sha256, kind, piece, final)
+
+    async def _accept_device_report(self, dispatch_id, seq, encoded_body, device_proof):
+        if (
+            not self.enabled or self.device_keys is None or device_proof is None
+            or not isinstance(dispatch_id, str) or not _DISPATCH.fullmatch(dispatch_id)
+            or type(seq) is not int or seq < 1
+            or not isinstance(encoded_body, str)
+            or len(encoded_body) > ((BODY_BYTES + 2) // 3) * 4  # tier-limit-keep: 6 bounded report envelope
+        ):
+            return {"outcome": "unknown"}
+        try:
+            raw = base64.b64decode(encoded_body, validate=True)
+        except ValueError:
+            return {"outcome": "unknown"}
+        if len(raw) > BODY_BYTES:
+            return {"outcome": "unknown"}
+        digest = hashlib.sha256(raw).hexdigest()
+        async with self._turn(dispatch_id):
+            auth = await self.device_keys.authorize_report(
+                dispatch_id=dispatch_id, seq=seq, body_sha256=digest, device_proof=device_proof,
+            )
+            if auth["outcome"] != "verified":
+                return auth
+            report = read_report(raw)
+            if report is None:
+                return {"outcome": "invalid"}
+            kind = report["kind"]
+            final = report.get("final")
+            piece = _piece(dispatch_id, seq, digest, kind, report.get("data"), final)
+            return await self._accept(dispatch_id, seq, digest, kind, piece, final)
 
     async def _accept(self, dispatch_id, seq, body_sha256, kind, piece, final):
         job = await self.db.prepare(
@@ -315,9 +350,12 @@ class PcHelperReportStore:
 
     async def delete_account(self, user_id):
         """Remove what one account's jobs reported; its dispatch rows are erased after this."""
+        # Admission is blocked for this owner. Include turns that were already
+        # authenticated and have not created a row or file yet.
+        in_flight = set(self._turns) if self.device_keys is not None else set()
         rows = await self.db.prepare("SELECT dispatch_id FROM queue_helper_report_inbox").all()
         held = await asyncio.to_thread(self._held)
-        for dispatch_id in sorted({row["dispatch_id"] for row in rows} | held):
+        for dispatch_id in sorted({row["dispatch_id"] for row in rows} | held | in_flight):
             owned = await self.db.prepare(
                 "SELECT 1 AS owned FROM oracle_mesh_dispatch WHERE dispatch_id=? AND user_id=?"
             ).bind(dispatch_id, user_id).first()

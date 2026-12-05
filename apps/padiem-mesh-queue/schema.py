@@ -116,6 +116,7 @@ QUEUE_MIGRATIONS = (
     "149_oracle_mesh_page_result.sql",
     # #106: the search a PC search cursor belongs to (additive table).
     "150_pc_search_cursor.sql",
+    "157_pc_device_keys.sql",
 )
 
 QUEUE_TABLES = (
@@ -132,6 +133,9 @@ QUEUE_TABLES = (
     "oracle_mesh_result_attempts",
     "oracle_mesh_page_result",
     "pc_search_cursor",
+    "pc_device_keys",
+    "pc_device_key_nonces",
+    "pc_device_key_failures",
 )
 
 #: The ledger itself, plus the columns the queue's own SQL reads. A database that lacks any
@@ -155,10 +159,11 @@ REQUIRED_COLUMNS = {
         "device_id", "connected", "received_at", "source", "last_connected_at",
         "account_refs_json",
     ),
-    "pc_pairing_codes": ("code_id", "state", "mesh_node_id", "expires_at"),
+    "pc_pairing_codes": ("code_id", "state", "mesh_node_id", "expires_at",
+                         "device_key_observed_link_id", "device_key_issued_at"),
     "pc_device_links": (
         "link_id", "state", "roots_json", "paused_at", "superseded_at", "superseded_by",
-        "auto_helper_update", "helper_update_dismissed_version",
+        "auto_helper_update", "helper_update_dismissed_version", "device_keys_disabled",
     ),
     "mesh_device_drives": ("device_id", "drives_json", "received_at"),
     "pc_helper_rollout": ("singleton", "revision", "plan_json", "updated_at"),
@@ -169,6 +174,9 @@ REQUIRED_COLUMNS = {
     "pc_install_tokens": ("token_id", "token_sha256", "code_id", "user_id", "expires_at", "revoked_at"),
     "oracle_mesh_page_result": ("dispatch_id", "frame_base64", "stored_at"),
     "pc_search_cursor": ("user_id", "tool_call_ref", "search_query", "search_path", "search_mode", "cursor", "stored_at"),
+    "pc_device_keys": ("link_id", "current_sha256", "previous_sha256", "previous_until", "paired_at"),
+    "pc_device_key_nonces": ("nonce_sha256", "link_id", "expires_at"),
+    "pc_device_key_failures": ("window_start", "source_sha256", "surface", "failure_count"),
 }
 
 __all__ = [
