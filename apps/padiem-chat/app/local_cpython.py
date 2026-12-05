@@ -500,10 +500,9 @@ def _install_pc_queue_stores(app: Any):
     # #6460 step 2: the desktop lane deposits a one-shot typed value through
     # this same declared store door, so the value never enters the row.
     app.state.queue_client = queue_client
-    app.state.pc_device_keys_enabled = (
-        queue_client is not None and os.getenv("MESH_QUEUE_PC_DEVICE_KEYS", "").strip().lower() == "on"
-    )
     if queue_client is not None:
+        if os.getenv("MESH_QUEUE_PC_DEVICE_KEYS", "").strip().lower() == "on":
+            app.state.pc_device_keys_enabled = True
         # #6617: the queue client is pooled for the life of the host.
         lifespan_hooks(app).on_shutdown.append(queue_client.aclose)
         _install_context_mark_drain(app, queue_client)

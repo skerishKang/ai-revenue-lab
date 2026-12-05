@@ -91,7 +91,9 @@ class Lane:
             Route(REGISTER, pc_pairing_claim, methods=["POST"]),
             Route(REPORT, oracle_mesh_helper_report, methods=["POST"]),
         ])
-        self.chat.state.pc_device_keys_enabled = device_keys if chat_flag is None else chat_flag
+        chat_keys_enabled = device_keys if chat_flag is None else chat_flag
+        if chat_keys_enabled:
+            self.chat.state.pc_device_keys_enabled = True
         self.chat.state.oracle_mesh_return_source = self.queue.state.oracle_mesh_return_source
         self.client = QueueStoreClient(
             origin="https://queue.invalid", service_secret=service_proof,

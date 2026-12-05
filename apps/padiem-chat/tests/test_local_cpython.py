@@ -243,7 +243,10 @@ def test_queue_wiring_stays_off_by_default(local_env, monkeypatch):
     assert isinstance(app.state.mesh_device_presence_store, D1MeshDevicePresenceStore)
 
 
-def test_staging_queue_wiring_reads_the_secret_from_a_file(staging_host_env, monkeypatch):
+@pytest.mark.parametrize("device_keys_switch", ["off", "on"])
+def test_staging_queue_wiring_reads_the_secret_from_a_file(
+    staging_host_env, monkeypatch, device_keys_switch,
+):
     secret_file = staging_host_env / "queue-service-secret.txt"
     secret_file.write_text("queue-service-secret-0123456789", encoding="utf-8")
     monkeypatch.delenv("PC_QUEUE_SERVICE_SECRET", raising=False)
@@ -251,11 +254,16 @@ def test_staging_queue_wiring_reads_the_secret_from_a_file(staging_host_env, mon
     monkeypatch.setenv("PC_QUEUE_ORIGIN", "http://127.0.0.1:8830")
     monkeypatch.setenv("PADIEM_CHAT_QUEUE_ALLOW_LOOPBACK_HTTP", "1")
     monkeypatch.setenv("PC_QUEUE_SERVICE_SECRET_FILE", str(secret_file))
+    monkeypatch.setenv("MESH_QUEUE_PC_DEVICE_KEYS", device_keys_switch)
 
     app = build_app()
     assert isinstance(app.state.history_store, QueueForwardingHistoryStore)
     assert isinstance(app.state.pc_device_pairing_store, QueueBackedPairingStore)
     assert isinstance(app.state.mesh_device_presence_store, QueueBackedPresenceStore)
+    if device_keys_switch == "on":
+        assert app.state.pc_device_keys_enabled is True
+    else:
+        assert not hasattr(app.state, "pc_device_keys_enabled")
 
 
 def test_staging_queue_wiring_fails_closed_without_a_readable_secret(staging_host_env, monkeypatch):
