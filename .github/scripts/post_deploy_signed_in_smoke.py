@@ -8,7 +8,10 @@ no signed-in owner could use for two hours.
 
 This step is the missing proof, in the order the browser actually walks it:
 
-    login            QA identity, the same account the long-context canary uses
+    login            QA identity, through the bounded #7078 login helper - the
+                     direct email entrance first, then the common login screen
+                     when the deployment moved email login there; either way a
+                     real session cookie is required
     /api/auth/status the session read that answers for the whole UI
     /api/conversations
     /api/orchestration   one real signed-in turn
@@ -42,7 +45,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from b62_live_long_context_canary import (  # noqa: E402
     CHAT_TIMEOUT_SECONDS,
     CONVERSATION,
-    LOGIN,
     ORIGIN,
     STATUS,
     _ID as CONVERSATION_ID,
@@ -56,6 +58,11 @@ from post_deploy_real_chat_smoke import (  # noqa: E402
     decide,
     error_code,
     turn_payload,
+)
+from shared_login_client import (  # noqa: E402
+    SESSION_COOKIE,
+    SharedLoginError,
+    login_session_cookie,
 )
 
 STEP_ORDER = ("login", "auth_status", "conversations", "chat")
@@ -179,10 +186,27 @@ def run() -> int:
     results: list[tuple[str, int, Any]] = []
     saved: str | None = None
     try:
-        results.append(("login", *_call_once_more_without_an_answer(
-            opener, LOGIN, method="POST",
-            payload={"identifier": username, "password": password},
-        )))
+        # #7078: the QA identity signs in through the bounded login helper,
+        # the same entrance the free-composer proof uses. The direct email
+        # route is tried first; when the deployment has moved email login to
+        # the common screen (409 email_login_moved), the helper walks that one
+        # form with the same QA identity. Either way the helper returns a real
+        # Chat session cookie or raises - so a 409 from the retired route is
+        # never by itself a verdict about the deploy, and a wrong password is
+        # still a named refusal. The session itself is judged by the
+        # auth_status step below, which must report itself authenticated.
+        try:
+            cookie = login_session_cookie(ORIGIN, username, password)
+        except SharedLoginError as failure:
+            raise CanaryError(f"qa_login_refused:{failure.public_code}") from None
+        if not cookie:
+            raise CanaryError("qa_login_refused")
+        opener.addheaders = [
+            (name, value) for name, value in opener.addheaders
+            if name.lower() != "cookie"
+        ]
+        opener.addheaders.append(("Cookie", f"{SESSION_COOKIE}={cookie}"))
+        results.append(("login", 200, {"ok": True}))
         results.append(("auth_status", *_call_once_more_without_an_answer(opener, STATUS)))
         results.append(("conversations", *_call_once_more_without_an_answer(
             opener, CONVERSATION.rstrip("/"))))

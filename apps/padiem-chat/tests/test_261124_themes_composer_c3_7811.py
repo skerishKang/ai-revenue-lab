@@ -233,11 +233,15 @@ def test_the_dark_composer_box_and_text_are_painted_by_the_dark_contrast_sheet()
     assert {"background", "border", "box-shadow"} <= set(box)
     text = _declared(
         "padiem-dark-contrast.css", 'html[data-theme="dark"] body .app-shell .composer textarea')
-    assert text["color"] == "#f5faff"
+    # #7811 C3: the textarea ink moved into a dark-block role token, so the
+    # rule must still read it and the token must keep the exact pre-move value.
+    assert text["color"] == "var(--dark-contrast-composer-base-ink-2)"
+    assert sheets.token_value("dark", "--dark-contrast-composer-base-ink-2") == "#f5faff"
     placeholder = _declared(
         "padiem-dark-contrast.css",
         'html[data-theme="dark"] body .app-shell .composer textarea::placeholder')
-    assert placeholder["color"] == "#b9ccdb"
+    assert placeholder["color"] == "var(--dark-contrast-composer-placeholder-ink)"
+    assert sheets.token_value("dark", "--dark-contrast-composer-placeholder-ink") == "#b9ccdb"
 
 
 def test_the_cinematic_composer_box_is_painted_by_the_readability_sheet():
@@ -286,7 +290,12 @@ def test_the_note_colour_outside_the_chat_state_is_painted_by_a_later_sheet():
         'html[data-theme="dark"] body .app-shell :is(.recent-section h2,'
         '.section-heading-row h2,.sidebar-footer,.sidebar-bottom small,.eyebrow,'
         '.assistant-meta,.empty-copy,.composer-note)')
-    assert sheets.decl_map(dark[0]) == {"color": "#bdcdda !important"}
+    # #7811 C3: the dark note colour moved into a dark-block role token. The
+    # retained !important still outranks the shared role consumer, and the
+    # token must keep the exact pre-move value.
+    assert sheets.decl_map(dark[0]) == {
+        "color": "var(--dark-contrast-sidebar-footer-base-ink) !important"}
+    assert sheets.token_value("dark", "--dark-contrast-sidebar-footer-base-ink") == "#bdcdda"
     assert _declared(THEME_SHEET, 'html[data-theme="dark"] .composer-note') == {}
 
 

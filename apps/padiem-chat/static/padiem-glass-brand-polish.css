@@ -5,11 +5,11 @@
 html[data-theme="padiem-glass"] body .app-shell:is([data-state="chat"],[data-state="claw"]) .assistant-message .assistant-avatar {
   width: var(--glass-brand-avatar);
   height: var(--glass-brand-avatar);
-  border: 1px solid rgba(255, 255, 255, .48);
+  border: 1px solid var(--glass-brand-avatar-edge);
   border-radius: var(--radius-sm);
-  background: rgba(73, 84, 94, .52);
+  background: var(--glass-brand-avatar-fill);
   color: var(--glass-brand-white);
-  box-shadow: 0 10px 26px rgba(17, 25, 33, .12), inset 0 1px 0 rgba(255, 255, 255, .16);
+  box-shadow: var(--glass-brand-avatar-shadow);
   backdrop-filter: var(--glass-brand-blur);
   -webkit-backdrop-filter: var(--glass-brand-blur);
   font-size: 15px;
@@ -105,7 +105,7 @@ html[data-theme="padiem-glass"] body .app-shell .composer textarea:focus-visible
 
 html[data-theme="padiem-glass"] body .app-shell .composer:focus-within,
 html[data-theme="padiem-glass"] body .app-shell[data-state="chat"] .composer:focus-within {
-  border-color: rgba(79, 91, 101, .22);
+  border-color: var(--glass-composer-focus-edge);
   box-shadow:
     0 20px 54px rgba(28, 36, 44, .16),
     inset 0 1px 0 rgba(255, 255, 255, .80),
@@ -149,10 +149,7 @@ html[data-theme="padiem-glass"] body .app-shell[data-state="chat"] .user-message
 html[data-theme="padiem-glass"] body .app-shell[data-state="chat"] .composer {
   background: linear-gradient(165deg, rgba(255, 255, 255, .94), var(--glass-composer-surface));
   border-color: var(--line-veil-faint);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, .07),
-    0 22px 64px rgba(0, 0, 0, .22),
-    0 0 0 1px rgba(136, 201, 255, .035);
+  box-shadow: var(--composer-home-shadow);
   color: var(--glass-brand-ink);
 }
 
@@ -166,7 +163,7 @@ html[data-theme="padiem-glass"] body .app-shell[data-state="chat"] .composer-wra
  * chat state uses the same one instead of the wide-window gradient. */
 @media (max-width: 920px) {
   html[data-theme="padiem-glass"] body .app-shell[data-state="chat"] .composer {
-    background: rgba(249, 251, 252, .94);
+    background: var(--glass-composer-flat-fill);
   }
 }
 
@@ -187,15 +184,15 @@ html[data-theme="padiem-glass"] body .app-shell[data-state="chat"] .composer tex
 }
 
 html[data-theme="padiem-glass"] body .app-shell[data-state="chat"] .composer textarea::placeholder {
-  color: rgba(37, 48, 58, .48);
+  color: var(--glass-input-placeholder-ink);
 }
 
 /* The composer buttons keep the first screen's skin, so the input row reads
  * the same before and after the conversation starts. */
 html[data-theme="padiem-glass"] body .app-shell[data-state="chat"] .composer .tool-button {
-  background: rgba(255, 255, 255, .26);
-  color: #25333e;
-  border-color: rgba(45, 69, 87, .08);
+  background: var(--glass-control-mist);
+  color: var(--glass-control-ink);
+  border-color: var(--glass-control-edge-faint);
 }
 
 /* During generation, the cancel action occupies the send-control position as
@@ -215,9 +212,9 @@ html[data-theme="padiem-glass"] body .app-shell[data-state="chat"] .cancel-strea
   padding: 0;
   border: 0;
   border-radius: var(--radius-circle);
-  background: rgba(47, 57, 66, .90);
+  background: var(--glass-stop-fill);
   color: var(--glass-brand-white);
-  box-shadow: 0 8px 22px rgba(16, 24, 32, .18);
+  box-shadow: var(--glass-stop-shadow);
   font-size: 0;
 }
 
@@ -228,38 +225,38 @@ html[data-theme="padiem-glass"] body .app-shell[data-state="chat"] .cancel-strea
 }
 
 html[data-theme="padiem-glass"] body .app-shell[data-state="chat"] .cancel-stream-button:hover:not(:disabled) {
-  background: rgba(37, 46, 54, .96);
+  background: var(--glass-stop-hover-fill);
 }
 
 /* Quota/provider/runtime failures must remain legible on a bright translucent
  * frame. Avoid pale text on a low-opacity pink card: keep the red signal but
  * use a near-white tint and dark burgundy foreground. */
 html[data-theme="padiem-glass"] body .error-box {
-  border: 1px solid rgba(126, 48, 48, .24);
-  background: linear-gradient(155deg, rgba(255, 249, 249, .96), rgba(246, 229, 229, .90));
+  border: 1px solid var(--glass-error-edge);
+  background: var(--glass-error-canvas);
   background-color: var(--surfaces-error-bg);
-  color: #5f2929;
-  box-shadow: 0 12px 28px rgba(73, 35, 35, .08);
+  color: var(--glass-error-ink);
+  box-shadow: var(--glass-error-shadow);
 }
 
 html[data-theme="padiem-glass"] body .error-box strong {
-  color: #7f2828;
+  color: var(--glass-error-strong-ink);
 }
 
 html[data-theme="padiem-glass"] body .error-box p {
-  color: #633333;
+  color: var(--glass-error-copy-ink);
 }
 
 html[data-theme="padiem-glass"] body .error-box .retry-button {
-  border-color: rgba(126, 48, 48, .28);
-  background: rgba(255, 255, 255, .82);
-  color: #762626;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .80);
+  border-color: var(--glass-error-retry-edge);
+  background: var(--glass-error-retry-fill);
+  color: var(--glass-error-retry-ink);
+  box-shadow: var(--glass-error-retry-glint);
 }
 
 html[data-theme="padiem-glass"] body .error-box .retry-button:hover:not(:disabled) {
   background: var(--glass-brand-white);
-  border-color: rgba(126, 48, 48, .40);
+  border-color: var(--glass-error-retry-hover-edge);
 }
 
 /* Canned starter prompts belong on the home surface. Once a real conversation
