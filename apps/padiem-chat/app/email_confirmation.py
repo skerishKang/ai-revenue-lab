@@ -30,6 +30,8 @@ EMAIL_CONFIRMATION_PATH = "/internal/email-confirmation/send"
 PERSONA_KEY_STATUS_PATH = "/internal/email-confirmation/persona-key-status"
 PERSONA_KEY_CONFIRM_PATH = "/internal/email-confirmation/persona-key"
 PERSONA_KEY_CONFIRM_URL = "https://auth.padiem.net" + PERSONA_KEY_CONFIRM_PATH
+_PERSONA_STATUS_BODY_BYTES = 512  # tier-limit-keep: 1 #9378 signed account-id request bound
+_PERSONA_CONFIRM_TIMEOUT_SECONDS = 5.0  # tier-limit-keep: 3 #9378 adoption response bound
 CONFIRMATION_LINK = "https://auth.padiem.net/email/confirm#token="
 _DIGEST_DOMAIN = "padiem-email-confirmation:v1\0"
 _LOG = logging.getLogger(__name__)
@@ -153,7 +155,7 @@ async def persona_key_status_rpc(request) -> JSONResponse:
     if request.method != "POST":
         return _error(405, "method_not_allowed", "method not allowed")
     try:
-        body = await read_bounded_request_body(request, max_bytes=512)
+        body = await read_bounded_request_body(request, max_bytes=_PERSONA_STATUS_BODY_BYTES)
     except RequestBodyTooLarge:
         return _error(401, "unauthorized", "unauthorized")
     verified = _verify_service_proof(headers=request.headers, path=request.url.path, body=body,
@@ -220,7 +222,8 @@ async def confirm_persona_key_email(state, product_user_id: str) -> dict:
             response = await transport(url=PERSONA_KEY_CONFIRM_URL, method="POST",
                                        path=PERSONA_KEY_CONFIRM_PATH, body=body, headers=headers)
         else:
-            async with httpx.AsyncClient(timeout=5.0, follow_redirects=False) as client:
+            async with httpx.AsyncClient(
+                    timeout=_PERSONA_CONFIRM_TIMEOUT_SECONDS, follow_redirects=False) as client:
                 response = await client.post(PERSONA_KEY_CONFIRM_URL, content=body, headers=headers)
         data = response.json() if response.status_code == 200 else None
     except Exception as exc:
