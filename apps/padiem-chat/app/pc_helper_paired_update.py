@@ -176,8 +176,14 @@ function Invoke-PairedUpdate($m,$status,$sid,$drain,$ready) {
             Set-Result $status 'signature_mismatch'; return
         }
         if(-not(Wait-HelperIdle $drain ((Get-UpdateNow).AddMinutes(10)))){  # tier-limit-keep: 4 helper drain and cleanup protection
+            # #8961: a helper that will not drain holds the image, so a paired release never arrives
+            # and the run says nothing. Give the same handoff the single-file path uses: end this
+            # exact path's processes (task stop, stop request, grace, force, confirm) and only a
+            # helper that will not end defers - saying so in the journal instead of silently.
+            Write-UpdateLog 'helper' 'idle_wait_timeout' 'none' $null @{processes=@(Get-HelperProcesses).Count}
             $idle=$false
-            if($Force){
+            try { $idle=Stop-HelperForReplace } catch { $idle=$false }
+            if(-not $idle -and $Force){
                 # #9311: the forced stop ends the helper's children too (see Stop-HelperTree).
                 $idle=Stop-HelperTree
             }
