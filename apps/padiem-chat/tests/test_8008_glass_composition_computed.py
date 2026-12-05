@@ -170,49 +170,84 @@ def _booted(page):
 
 
 _BASELINE_JS = """() => {
-  const list = document.getElementById('messageList');
-  const empty = document.getElementById('emptyState');
-  const shell = document.querySelector('.app-shell');
-  window.__ltBaseline = {
-    nodes: list ? [...list.childNodes] : [],
-    listHidden: list ? list.hidden : null,
-    emptyDisplay: empty ? empty.style.display : null,
-    shellState: shell && shell.dataset.state ? shell.dataset.state : null,
-    glassNodes: [...document.querySelectorAll('[data-glass-mode]')],
-  };
+  const nodes = new WeakSet();
+  const attrs = new WeakMap();
+  const all = [...document.querySelectorAll('*')];
+  for (const el of all) {
+    nodes.add(el);
+    attrs.set(el, [...el.attributes].map((a) => [a.name, a.value]).sort());
+  }
+  window.__ltBaseline = { nodes, attrs, count: all.length };
 }"""
 
 _RESET_JS = """() => {
   const base = window.__ltBaseline;
-  const list = document.getElementById('messageList');
-  if (list) {
-    list.replaceChildren(...base.nodes);
-    list.hidden = base.listHidden;
+  for (const el of [...document.querySelectorAll('*')]) {
+    if (!base.nodes.has(el)) el.remove();
   }
-  const empty = document.getElementById('emptyState');
-  if (empty) {
-    if (base.emptyDisplay) empty.style.display = base.emptyDisplay;
-    else empty.style.removeProperty('display');
-  }
-  const shell = document.querySelector('.app-shell');
-  if (shell) {
-    if (base.shellState) shell.dataset.state = base.shellState;
-    else delete shell.dataset.state;
-  }
-  for (const el of document.querySelectorAll('[data-glass-mode]')) {
-    if (!base.glassNodes.includes(el)) el.removeAttribute('data-glass-mode');
+  for (const el of document.querySelectorAll('*')) {
+    const want = base.attrs.get(el) || [];
+    const keep = new Set(want.map((a) => a[0]));
+    for (const a of [...el.attributes]) {
+      if (!keep.has(a.name)) el.removeAttribute(a.name);
+    }
+    for (const [name, value] of want) {
+      if (el.getAttribute(name) !== value) el.setAttribute(name, value);
+    }
   }
   if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
   window.scrollTo(0, 0);
 }"""
 
+_ISOLATION_JS = """() => {
+  const base = window.__ltBaseline;
+  const all = [...document.querySelectorAll('*')];
+  const extra = all.filter((el) => !base.nodes.has(el));
+  const samples = [];
+  let attrDiffs = 0;
+  for (const el of all) {
+    if (!base.nodes.has(el)) continue;
+    const want = base.attrs.get(el) || [];
+    const cur = [...el.attributes].map((a) => [a.name, a.value]).sort();
+    if (JSON.stringify(cur) !== JSON.stringify(want)) {
+      attrDiffs += 1;
+      if (samples.length < 3) samples.push(el.tagName + ' ' + JSON.stringify(cur) + ' != ' + JSON.stringify(want));
+    }
+  }
+  return {
+    extra: extra.length,
+    extraSamples: extra.slice(0, 3).map((el) => el.tagName + '.' + (el.className || '')),
+    attrDiffs,
+    samples,
+    count: all.length,
+    baseCount: base.count,
+    active: document.activeElement ? document.activeElement.tagName : '',
+  };
+}"""
 
-def _open(page, url):
-    """탭의 문서를 다시 받지 않고, 앞 시험이 넣은 것만 처음 상태로 되돌린다."""
-    target = url + "?theme=padiem-glass"
-    if page.url == target:
+
+@pytest.fixture(autouse=True)
+def _dom_isolated():
+    """앞 시험이 넣은 요소·바꾼 속성을 걷어 내고, 처음 기준과 같은지 단언한다."""
+    for page in list(_PAGES.values()):
+        if page.is_closed():
+            continue
+        if not page.evaluate("() => !!window.__ltBaseline"):
+            continue
         page.evaluate(_RESET_JS)
         _frames(page)
+        state = page.evaluate(_ISOLATION_JS)
+        assert state["extra"] == 0, state
+        assert state["attrDiffs"] == 0, state
+        assert state["count"] == state["baseCount"], state
+        assert state["active"] in ("", "BODY"), state
+    yield
+
+
+def _open(page, url):
+    """탭의 문서를 처음 한 번만 받고, 이후에는 앞 시험이 넣은 것만 걷어 낸다."""
+    target = url + "?theme=padiem-glass"
+    if page.url == target:
         return
     page.goto(target, wait_until="load")
     _booted(page)
