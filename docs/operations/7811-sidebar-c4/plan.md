@@ -10,7 +10,7 @@
 | 첫 묶음 허용 경로 | `apps/padiem-chat/static/{index.html,sidebar-utility.css,sidebar-util-expanded-scroll.css,sidebar.css,padiem-tokens.css}`, React의 `src/styles/operational.css`, 관련 로더·회귀 가드의 시트 참조, 이 계획과 검증 증거 |
 | 제외 | `styles.css`, 관리자·단독 페이지 시트, 서버·JS 동작·운영 배포, 두 번째 구현 |
 | 수락 조건 | 한 시트에서 최대 60개 선언 처리. 다섯 테마 두 폭의 해당 화면에서 원시·보정 픽셀 차이 각각 0, 대조쌍 0, 변경 규칙 변조 검출, 구조 래칫과 관련 시험·CI 통과 후 Ready |
-| 실행 상태 | 첫 묶음 #9464가 `2b4902b9`에 병합됐다. 두 번째 묶음은 준비 배지 정리 #9472를 포함한 `c7589b14`를 기준으로 검증한다. |
+| 실행 상태 | 두 번째 묶음 #9477이 `0242ea3d`에 병합됐다. 세 번째 묶음은 그 화면을 기준으로 남은 기록 스크롤 시트를 흡수한다. |
 
 ## 로드 순서와 현재 규모
 
@@ -162,6 +162,14 @@ PR 1 검증은 공식 픽셀 조합과 강제 상태 조합을 사용한다. 데
 받는 시트의 계정 이름, 숨김 상태, 회전 표시, 만료 아바타와 접힌 입력창 너비에 반복된 규칙을 9개 줄였다. 받는 시트는 94규칙을 유지했다. 원본 42선언과 받는 시트의 18선언을 처리했다. 남은 모바일 스크롤과 행 페인트 규칙은 세 번째 묶음의 범위다.
 
 최근 대화 26개를 넣은 뒤 목록 자체의 스크롤 위치, 화면에 보이는 기록 행, 기록 접힘을 확인한다. 로그인·로그아웃·만료 계정과 920/921px, 800/801px 경계도 검증했다. 후속 CI 규칙 #9476에 따라 로컬 검증을 마친 뒤 Ready로 전환해 무거운 두 검사를 시작한다. [구조 실측](structure_baseline.json) · [픽셀 결과](history-scroll-pixel-evidence.json) · [상태 캡처](history-scroll-state-evidence.png)
+
+### 세 번째 묶음 구현
+
+모바일 서랍·기록 목록의 두 스크롤 영역과 하단 여백을 `sidebar.css`로 옮겼다. 이 폭에서는 기록 목록 높이 한도 `min(44dvh, 360px)`를 유지한다. 기록 구분선과 비활성 도구를 옮기고, Chat·Claw 묶음은 기존 규칙에 `flex-shrink: 0`을 합쳤다.
+
+행 바탕·호버·선택은 `sidebar-section-polish.css`의 같은 대상에 뒤 시트의 최종값을 반영했다. 팝업 바탕은 `sidebar-unified.css`의 같은 선택자에 합쳤다. 행 안쪽 버튼의 투명 배경·테두리·그림자는 기존 규칙이 유지한다. 두 구분선의 서로 다른 여백을 보존하고, 받는 시트에서 값이 같은 숨김·호버·초점·링크 규칙을 6개 줄였다. 기존 94규칙의 상한을 지켰다.
+
+`sidebar-history-scroll.css`와 정적 HTML 링크, React import를 각각 하나 지웠다. 두 진입점 모두 `sidebar.css`를 한 번 로드한다. 이름과 값을 유지한 기록 역할 토큰 4개는 `--sidebar` 가족 지문에 포함했다. [구조 실측](structure_baseline.json) · [픽셀 결과](history-scroll-mobile-pixel-evidence.json) · [상태 캡처](history-scroll-mobile-state-evidence.png)
 
 ## 계획 당시 아바타 대비
 
