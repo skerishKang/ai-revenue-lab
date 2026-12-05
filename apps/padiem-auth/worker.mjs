@@ -11,6 +11,7 @@ import { PLAIN_SIGNUP_COMPLETE_CSS, signupCompleteBody, signupCompleteRefresh, s
 import { addRecoveryLink, emailRecoveryEnabled as recoverySwitch, recoveryBody, recoveryPage, recoveryStrings, validRecoveryEmail, validRecoveryToken } from './email-recovery.mjs';
 import { EMAIL_CONFIRMATION_TTL_SECONDS, confirmationPage, confirmationStrings, confirmationTokenDigest, emailConfirmationRedirectFor, validConfirmationDigest, validConfirmationToken } from './email-confirmation.mjs';
 import { accountProposal, accountProvisioningMode, logProvisioningShadow, plainRpc, registerAccountProposal } from './account-provisioning.mjs';
+import { AUTH_STATE_ADOPTION_SCOPE, exportAuthStateBundle, restoreEmailConfirmationAdoption, verifyAuthStateBackup } from './state-backup.mjs';
 
 const ORIGIN = 'https://auth.padiem.net';
 const CALLBACK = `${ORIGIN}/oauth/google/callback`;
@@ -402,6 +403,15 @@ export function stateBindingFor(env, fetcher = fetch) {
   if (!configured || configured === 'do') return durableStateBindingFor(env);
   if (configured === 'com2') return com2StateBindingFor(env, fetcher);
   throw new Error('invalid auth state backend');
+}
+
+async function adminAuthorized(request, adminSecret) {
+  const presented = request.headers.get('authorization') || '';
+  const expected = `Bearer ${adminSecret}`;
+  if (presented.length !== expected.length) return false;
+  let mismatch = 0;
+  for (let index = 0; index < expected.length; index++) mismatch |= presented.charCodeAt(index) ^ expected.charCodeAt(index);
+  return mismatch === 0;
 }
 
 const deletedGoogleAccountResponse = (request) => htmlPage(403, messagePage('탈퇴한 계정입니다. 다시 시작하려면 새 계정으로 가입해 주세요.', resolveLang(request.headers.get('accept-language'))));
@@ -895,6 +905,36 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
       }
       return json(200, { ok: true });
     }
+    // Administrator-only backup. The read carries no customer-facing switch:
+    // adopting recovery data cannot happen unless this exact call authorizes it.
+    if (url.pathname === '/internal/admin/state-export' && request.method === 'POST') {
+      if (!adminSecret) return json(404, { error: 'not_found' });
+      if (!await adminAuthorized(request, adminSecret)) return json(401, { error: 'unauthorized' });
+      let body;
+      try { body = await request.json(); } catch { return json(400, { error: 'invalid_request' }); }
+      if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length) return json(400, { error: 'invalid_request' });
+      try { return json(200, await exportAuthStateBundle({ stateFor, adminSecret, now: current })); }
+      catch { return json(503, { error: 'backup_unavailable' }); }
+    }
+    // Bounded live recovery: restore only the confirmations a pre-adoption
+    // backup did not contain. PITR bookmark restoration is intentionally not an
+    // online operation because it can discard unrelated, newer sessions.
+    if (url.pathname === '/internal/admin/state-restore/email-confirmation-adoption' && request.method === 'POST') {
+      if (!adminSecret) return json(404, { error: 'not_found' });
+      if (!await adminAuthorized(request, adminSecret)) return json(401, { error: 'unauthorized' });
+      let payload;
+      try { payload = await request.json(); } catch { return json(400, { error: 'invalid_request' }); }
+      if (!payload || typeof payload !== 'object' || Array.isArray(payload) || Object.keys(payload).some(key => key !== 'apply' && key !== 'backup') ||
+          Object.hasOwn(payload, 'apply') && payload.apply !== true || payload.backup?.scope !== AUTH_STATE_ADOPTION_SCOPE) return json(400, { error: 'invalid_request' });
+      try { await verifyAuthStateBackup(payload.backup, adminSecret); }
+      catch { return json(400, { error: 'backup_signature_invalid' }); }
+      const registryObject = payload.backup.objects.find(object => object.name === 'google-account-registry');
+      const result = await stateFor('google-account-registry').restoreEmailConfirmationAdoption({
+        backupObject: registryObject, ...(payload.apply === true ? { apply: true } : {}),
+      });
+      if (!result?.ok) return json(503, { error: 'restore_unavailable' });
+      return json(200, result);
+    }
     // Existing-account confirmation adoption (#9378). The endpoint exists
     // while the customer feature is off: the operator script defaults to
     // dry-run, and only the exact {apply:true} payload mutates the registry.
@@ -1242,7 +1282,7 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
   return { async fetch(request) { try { return await app(request); } catch { return json(503, { error: 'authentication_unavailable' }); } } };
 }
 
-export const AUTH_STATE_METHODS = new Set(['createLogin', 'consumeLogin', 'beginPasswordAttempt', 'claimAssertion', 'loginFailureBudget', 'resetLoginFailureBudget', 'createCode', 'exchangeCode', 'inspectRefresh', 'rotate', 'revoke', 'forceRevokeForAccountDeletion', 'indexAccountSession', 'beginAccountDeletion', 'indexedAccountSessions', 'releaseAccountDeletion', 'finalizeAccountDeletion', 'pruneAccountDeletionAudit', 'nextAccountDeletionAuditExpiry', 'resolveAccount', 'accountById', 'accountCreatedAt', 'ageConfirmedAt', 'putAccount', 'createAgeConfirmation', 'readAgeConfirmation', 'consumeAgeConfirmation', 'claimAgeConfirmation', 'releaseAgeConfirmation', 'recordAgeConfirmationResult', 'readAgeConfirmationResult', 'setAccountStatus', 'identityIsDeleted', 'clearIdentityDeletion', 'recordAccountChatUsers', 'accountIdsForChatUser', 'pendingChatAccountDeletions', 'completeChatAccountDeletion', 'passwordBindingRefused', 'emailRecoveryCandidate', 'completeEmailRecovery', 'passwordEmailConfirmed', 'reserveEmailConfirmation', 'recordEmailConfirmationToken', 'completeEmailConfirmation', 'emailConfirmationBackfill']);
+export const AUTH_STATE_METHODS = new Set(['createLogin', 'consumeLogin', 'beginPasswordAttempt', 'claimAssertion', 'loginFailureBudget', 'resetLoginFailureBudget', 'createCode', 'exchangeCode', 'inspectRefresh', 'rotate', 'revoke', 'forceRevokeForAccountDeletion', 'indexAccountSession', 'beginAccountDeletion', 'indexedAccountSessions', 'releaseAccountDeletion', 'finalizeAccountDeletion', 'pruneAccountDeletionAudit', 'nextAccountDeletionAuditExpiry', 'resolveAccount', 'accountById', 'accountCreatedAt', 'ageConfirmedAt', 'putAccount', 'createAgeConfirmation', 'readAgeConfirmation', 'consumeAgeConfirmation', 'claimAgeConfirmation', 'releaseAgeConfirmation', 'recordAgeConfirmationResult', 'readAgeConfirmationResult', 'setAccountStatus', 'identityIsDeleted', 'clearIdentityDeletion', 'recordAccountChatUsers', 'accountIdsForChatUser', 'pendingChatAccountDeletions', 'completeChatAccountDeletion', 'passwordBindingRefused', 'emailRecoveryCandidate', 'completeEmailRecovery', 'passwordEmailConfirmed', 'reserveEmailConfirmation', 'recordEmailConfirmationToken', 'completeEmailConfirmation', 'emailConfirmationBackfill', 'exportStateBackup', 'restoreEmailConfirmationAdoption', 'authSessionObjectIds']);
 async function revokeMappedAccountSessionsWith({ registry, stateFor, productUserId, except }) {
   try {
     for (const accountId of await registry.accountIdsForChatUser({ productUserId })) {
@@ -1310,6 +1350,16 @@ export class AuthStateObject extends AuthState {
     super(state, { lazySchema: Boolean(state.id) }); this.state = state; this.env = env;
     this.recoveryFetcher = recoveryFetcher; this.recoveryStateFor = recoveryStateFor; this.deletedAccountCleanup = deletedAccountCleanup;
   }
+  async exportStateBackup() {
+    const bookmark = typeof this.storage.getCurrentBookmark === 'function' ? await this.storage.getCurrentBookmark() : null;
+    const result = await super.exportStateBackup();
+    return { ...result, bookmark };
+  }
+
+  restoreEmailConfirmationAdoption({ backupObject, apply = false }) {
+    return restoreEmailConfirmationAdoption(this, backupObject, { apply });
+  }
+
   // The one judgment for a mailed proof. 'restore' (#7606) brings back the
   // credential of a Chat-only withdrawal; 'reset' (#7679 password find) changes
   // the password of a live credential and exists only while its switch is on.

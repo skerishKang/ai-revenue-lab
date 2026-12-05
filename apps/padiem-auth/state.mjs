@@ -1,5 +1,7 @@
 // Storage primitive only. Callers must authenticate the client and hash tokens first.
 // One Durable Object per session serializes code consumption and refresh rotation.
+import { snapshotSql } from './state-backup.mjs';
+
 export class AuthState {
   constructor(state, { lazySchema = false } = {}) {
     this.storage = state.storage;
@@ -138,6 +140,12 @@ export class AuthState {
       try { this.sql.exec('ALTER TABLE age_confirmations ADD COLUMN result TEXT'); } catch { /* already migrated */ }
     }
     this._schemaGroups.add(group);
+  }
+
+  // Read-only, transactional bytes used by the separately authenticated admin
+  // export endpoint. No password or token ever enters an application log line.
+  exportStateBackup() {
+    return this.storage.transactionSync(() => ({ snapshot: snapshotSql(this.sql) }));
   }
 
   // Whether the address of this password account was confirmed by its mail
@@ -573,6 +581,10 @@ export class AuthState {
       ).toArray();
       return rows.length === 1;
     });
+  }
+
+  authSessionObjectIds() {
+    return this.sql.exec('SELECT DISTINCT object_id FROM auth_session_index ORDER BY object_id').toArray().map(row => row.object_id);
   }
 
   indexedAccountSessions({ accountId }) {

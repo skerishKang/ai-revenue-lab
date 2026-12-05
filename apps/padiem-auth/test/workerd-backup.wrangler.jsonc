@@ -1,0 +1,12 @@
+{
+  "name": "padiem-auth-backup-local-test",
+  "main": "./workerd-backup-harness.mjs",
+  "compatibility_date": "2026-08-27",
+  "workers_dev": false,
+  "observability": { "enabled": false },
+  "vars": { "TEST_ADMIN_SECRET": "local-test-only-admin-secret-at-least-32-bytes" },
+  "durable_objects": {
+    "bindings": [{ "name": "AUTH_STATE", "class_name": "AuthStateObject" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["AuthStateObject"] }]
+}

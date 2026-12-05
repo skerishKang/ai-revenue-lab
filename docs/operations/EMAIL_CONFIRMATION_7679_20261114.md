@@ -35,12 +35,36 @@
 `apps/padiem-auth/tools/backfill-email-confirmations.mjs`와 같은 관리자 자격으로만 호출하는 내부 경로가 있다. 스크립트 기본값은 dry-run이며 전체·기존 확인·처리 후 확인·남은 계정 수만 출력한다. 개인정보와 자격값은 출력하지 않는다.
 `--apply`일 때만 현재 미확인 계정의 확인 기록을 만들고, 반복 실행해도 이미 처리한 계정은 다시 바꾸지 않는다. 메일은 보내지 않는다. 기능 스위치가 꺼져 있어도 미리 실행할 수 있다.
 
+## DO 저장소 백업과 되돌리기 (#2150)
+
+`AuthStateObject`는 SQLite-backed Durable Object다. 납출은 admin Bearer만 허용하는 `POST /internal/admin/state-export`가 맡는다. `google-account-registry`·`google-age-confirmation`·`password-login-gate`·`client-assertion-replay`와 세션 인덱스의 랜덤 43자 객체까지 모두 포함한다. 객체 하나의 여러 표·인덱스 선언문·행은 하나의 읽기 트랜잭션에서 얻는다. 객체 사이의 납출은 순차적이므로 백필 준비 중에는 관련 입력을 멈춘다. D1처럼 원시 파일을 직접 납출하는 공식 명령은 확인하지 못했고, 공식 SQLite DO PITR 북마크도 묶음에 보존한다.
+
+묶음은 행 데이터와 HMAC 서명과 SHA-256을 가진다. HMAC은 암호화가 아니다. 계정 지문·확인 기록·토큰·암호화된 프로필이 있으므로 운영 쪽 Chat 백업과 같은 제한 폴더에만 둔다. 폴더 권한 0700, 파일 권한 0600이며 Git·메일·일반 보고·화면·로그에 원문이나 행 값을 두지 않는다. 도구 출력은 개수·번들 SHA-256·서명 검증 결과·저장/권한 결과뿐이다.
+
+```sh
+# 화면에는 개수·해시만: 기본 dry-run, 파일을 쓰지 않는다.
+node apps/padiem-auth/tools/backup-auth-state.mjs
+
+# 이 인수 하나만 파일을 만든다. 이미 있는 파일은 덮어쓰지 않는다.
+node apps/padiem-auth/tools/backup-auth-state.mjs --save <운영-백업-폴더>/before-adoption.json
+```
+
+백필 직후 되돌릴 때는 `POST /internal/admin/state-restore/email-confirmation-adoption`이 기존 확인 기록의 내용을 그대로 유지하는지 검사하고, 백업에 없던 확인 기록만 삭제한다. 변경된 기존 기록이 있으면 쓰기 전에 거절한다. 무제한 전체 복원이나 PITR 복원은 실시간에서 다른 로그인·확인·삭제 상태까지 지울 수 있다. 서비스 정지·운영 승인·대상 version 확인·복원 후 수와 해시 비교가 필요한 별도 절차다. 이 납출 경로가 제공하는 실시간 복원 범위는 확인 기록 채택만이다.
+
+```sh
+node apps/padiem-auth/tools/restore-auth-state.mjs --file <운영-백업-폴더>/before-adoption.json
+node apps/padiem-auth/tools/restore-auth-state.mjs --file <운영-백업-폴더>/before-adoption.json --apply
+```
+
+처리 수·테스트 가입·복귀 주소·재현 확인이 모두 끝나고 되돌릴 필요가 사라진 뒤에만 이 파일을 삭제한다. `rm -- <운영-백업-폴더>/before-adoption.json`. 삭제 완료가 보존 규칙의 마지막 단계다. 관련 스위치가 꺼져 있어도 백업 코드와 읽기 경로는 별도로 유지된다.
+
 ## 켜는 순서
 
-1. Chat 과 인증 서버에 이 변경을 모두 배포한다. 스위치가 꺼져 있으면 동작이 바뀌지 않는다.
+1. Chat 과 인증 서버에 이 변경을 모두 배포한다. 스위치가 꺼져 있으면 동작이 바뀌지 않는다. 입력을 멈추고 위의 백업을 저장·검증한다.
 2. 기존 계정 일괄 처리를 dry-run으로 수 확인한 뒤 --apply로 실행하고 수를 다시 확인한다.
 3. Chat 에서 먼저 켠다(경로가 생긴다). 그다음 인증 서버에서 켠다.
 4. 시험 계정으로 가입 → 메일 → 버튼 → 클라이언트 복귀 주소 → 다시 로그인해 프로필을 확인한다.
+5. 확인이 끝나기 전에 실패하면 백필 확인 기록만 되돌린 뒤 스위치를 끈다. 모두 확인되면 0600 백업 파일을 삭제한다.
 
 끄는 순서는 반대다. 코드를 이전 버전으로 되돌려도 일괄 처리한 확인 기록은 지워지지 않으므로 스위치부터 내린다.
 
