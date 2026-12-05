@@ -64,3 +64,48 @@ def test_no_read_no_mapping_or_a_failure_reports_no_candidate():
     assert len(read_share_candidates(
         _run("\n".join(f"{chr(65 + index)}:=//fileserver/share{index}"
                        for index in range(SHARE_CANDIDATES_MAX + 4))), "powershell")) == SHARE_CANDIDATES_MAX
+
+
+def test_windows_and_linux_spellings_reduce_to_the_same_share_unit():
+    output = (
+        r"Z:=\\fileserver\sharename\team" + "\n"
+        "Z:=//fileserver/sharename/other\n"
+        "Y:=//FILESERVER/ShareName\n"
+    )
+    assert read_share_candidates(_run(output), "powershell") == [
+        "Z:=//fileserver/sharename",
+    ]
+
+
+def test_collect_share_candidates_without_a_shell_reports_nothing(monkeypatch):
+    from claw_connect import user_helper_provisioning as provisioning
+
+    monkeypatch.setattr(provisioning, "windows_powershell_executable", lambda: None)
+    assert provisioning.collect_share_candidates() == []
+
+
+def test_collect_share_candidates_absorbs_a_failed_read(monkeypatch):
+    from claw_connect import user_helper_provisioning as provisioning
+
+    def broken(argv, **kwargs):
+        raise OSError("synthetic shell failure")
+
+    monkeypatch.setattr(provisioning, "windows_powershell_executable",
+                        lambda: "C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe")
+    monkeypatch.setattr(provisioning, "_default_run", broken)
+    assert provisioning.collect_share_candidates() == []
+
+
+def test_collect_share_candidates_reads_through_the_default_runner(monkeypatch):
+    from claw_connect import user_helper_provisioning as provisioning
+    seen = []
+
+    def output(argv, **kwargs):
+        seen.append(list(argv))
+        return SimpleNamespace(returncode=0, stdout="Q:=//fileserver/share\n")
+
+    monkeypatch.setattr(provisioning, "windows_powershell_executable",
+                        lambda: "C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe")
+    monkeypatch.setattr(provisioning, "_default_run", output)
+    assert provisioning.collect_share_candidates() == ["Q:=//fileserver/share"]
+    assert seen and seen[0][-2] == "-Command"

@@ -612,6 +612,23 @@ def read_share_candidates(run: Runner, powershell: str) -> list[str]:
     return candidates
 
 
+def collect_share_candidates() -> list[str]:
+    """Read this user's own session mappings for the next provisioning report.
+
+    The read happens beside the registration, not inside its lock/stop/secret/
+    register steps: a failure here records no candidate and registration still
+    runs. Only this signed-in user's session is read; a SYSTEM or another
+    user's mapping is not visible to it.
+    """
+    try:
+        shell = windows_powershell_executable()
+    except Exception:
+        return []
+    if not shell:
+        return []
+    return read_share_candidates(_default_run, shell)
+
+
 def provision_user_helper(
     *,
     device_id: str,
@@ -623,13 +640,19 @@ def provision_user_helper(
     platform: str | None = None,
     security: Any = None,
     powershell: str | None = None,
+    share_candidates: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """Best-effort helper provisioning; always returns a status, never raises."""
     root = Path(state_dir)
     runner = run or _default_run
     secret_path = (Path(secret_dir) if secret_dir is not None else SECRET_DIR) / SECRET_NAME
     executable = python_executable or registration.default_python_executable()
-    base: dict[str, Any] = {"device_id": device_id, "task": registration.TASK_NAME}
+    base: dict[str, Any] = {
+        "device_id": device_id,
+        "task": registration.TASK_NAME,
+        # #7978 PR-B: candidates only, recorded beside the registration outcome.
+        "share_candidates": list(share_candidates or ()),
+    }
 
     def done(status: str, reason: str | None = None, **extra: Any) -> dict[str, Any]:
         payload = {**base, "status": status}
@@ -662,8 +685,6 @@ def provision_user_helper(
     shell = powershell or windows_powershell_executable()
     if not shell:
         return done(STATUS_NOT_INSTALLED, "powershell_missing")
-    # #7978 PR-B: what this user's session can see, recorded as candidates only.
-    base["share_candidates"] = read_share_candidates(runner, shell)
 
     secret_created = False
     try:
