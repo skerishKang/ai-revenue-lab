@@ -32,7 +32,14 @@ from app.sqlite_background_checkpoint import (
 )
 
 FIXTURE = Path(__file__).parent / "fixtures/sqlite_background_checkpoint_9315.py"
-ROUNDS = 400
+#: Two writers make about 2.5 frames per row, so these rounds stay well below
+#: the request connection's backstop (BACKSTOP_AUTOCHECKPOINT_PAGES). The two
+#: numbers used to be almost equal (400 rounds, ~2,050 frames against a 2,048
+#: frame backstop), so whether the backstop checkpointed inside a request came
+#: down to whether the background checkpointer kept up on that machine. The
+#: assertions below are unchanged: the peak must stay under the backstop and no
+#: request write may carry a checkpoint.
+ROUNDS = 200
 #: Requests write with gaps between them; back-to-back writes from two
 #: processes leave no moment for any WAL to start over (SQLite's own included).
 PAUSE = 0.002
@@ -50,9 +57,24 @@ def _database(tmp_path) -> str:
     return str(path)
 
 
+CHAT_ROOT = Path(__file__).resolve().parents[1]
+
+
 def _spawn(mode, *arguments):
+    """Run the fixture with this app importable, wherever the suite is started.
+
+    The child is a new interpreter: pytest's import path does not reach it and
+    the app is not installed as a package, so without this the fixture died with
+    `No module named 'app'` and the test failed on a missing import rather than
+    on what it checks.
+    """
+    environment = dict(os.environ)
+    inherited = environment.get("PYTHONPATH")
+    environment["PYTHONPATH"] = (str(CHAT_ROOT) + os.pathsep + inherited
+                                 if inherited else str(CHAT_ROOT))
     return subprocess.Popen([sys.executable, "-u", str(FIXTURE), mode, *map(str, arguments)],
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8")
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                            encoding="utf-8", env=environment)
 
 
 def _wait_until(predicate, seconds=30):

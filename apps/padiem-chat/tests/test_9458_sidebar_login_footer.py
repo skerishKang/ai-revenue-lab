@@ -20,7 +20,7 @@ from _support import claw_static
 from css_rules import declaration, parse_rules
 
 GLASS_CSS = claw_static.sheet("padiem-glass.css")
-UTILITY_CSS = claw_static.sheet("sidebar-utility.css")
+UTILITY_CSS = claw_static.sheet("sidebar.css")
 TOKENS_CSS = claw_static.sheet("padiem-tokens.css")
 
 ACCOUNT = ".sidebar-account"

@@ -46,10 +46,9 @@
   <link rel="stylesheet" href="./padiem-cinematic-chat.css" />
   <link rel="stylesheet" href="./padiem-cinematic-workspace.css" />
   <link rel="stylesheet" href="./padiem-themes.css" />
-  <!-- #7811 C1: sidebar-utility.css가 @import로 부르던 시트를 같은 방법으로
-       sidebar-utility.css 바로 앞에 link로 펼쳤다. -->
+  <!-- #7811 C1: 이전 utility 시트의 @import 순서대로 접근성 시트를 로드한다. -->
   <link rel="stylesheet" href="./accessibility-polish.css" />
-  <link rel="stylesheet" href="./sidebar-utility.css" />
+  <link rel="stylesheet" href="./sidebar.css" />
   <link rel="stylesheet" href="./capability-nav.css" />
   <link rel="stylesheet" href="./pc-pairing-card.css" />
   <link rel="stylesheet" href="./pc-pairing-detail.css" />
@@ -116,7 +115,6 @@
        approved single-cell design is lost. Restored to its #4892 position. -->
   <link rel="stylesheet" href="./sidebar-section-polish.css" />
   <link rel="stylesheet" href="./sidebar-history-scroll.css" />
-  <link rel="stylesheet" href="./sidebar-util-expanded-scroll.css" />
   <!-- The composer clearance that keeps the last turn/home card above the
        fixed input is a layout rule, so it is linked statically instead of
        being injected at runtime. A runtime-injected sheet applies only after

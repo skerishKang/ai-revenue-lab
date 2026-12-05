@@ -58,8 +58,8 @@ def markup_facts() -> dict:
     }
 
 
-def css_facts() -> dict:
-    css = re.sub(r"/\*.*?\*/", "", _read("sidebar-history-scroll.css"), flags=re.DOTALL)
+def css_facts(sheet_name: str) -> dict:
+    css = re.sub(r"/\*.*?\*/", "", _read(sheet_name), flags=re.DOTALL)
     return {
         "selectors": tuple(selector.strip() for selector in re.findall(r"([^{}]+)\{", css)),
         "declarations": frozenset((prop.strip(), value.strip()) for prop, value in

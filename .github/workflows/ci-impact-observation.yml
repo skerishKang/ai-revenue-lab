@@ -2,8 +2,18 @@ name: CI impact observation
 
 on:
   pull_request:
-    types: [opened, reopened, synchronize, ready_for_review]
+    # A ready-for-review conversion keeps the same head commit, and the map for
+    # that commit is already produced by opened/synchronize. Re-running it on
+    # `ready_for_review` classified the same diff a second time (15 duplicate
+    # runs in the 24h before 2026-12-05T16:20Z). This is an observational check,
+    # not a required status, so no merge gate depends on the re-run.
+    types: [opened, reopened, synchronize]
   workflow_dispatch:
+
+# A newer push to the same PR supersedes the observation for the older head.
+concurrency:
+  group: ci-impact-observation-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 permissions:
   contents: read

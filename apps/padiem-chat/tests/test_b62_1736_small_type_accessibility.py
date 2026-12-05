@@ -19,11 +19,11 @@ INDEX = index_html()
 
 
 def test_accessibility_polish_is_loaded_after_base_theme_stack() -> None:
-    # #7811 C1: sidebar-utility.css의 @import가 index.html <link>로 펼쳐졌다.
+    # #7811 C1: 기존 utility 시트의 @import가 index.html <link>로 펼쳐졌다.
     # (@import는 부르는 시트보다 앞에 온다.) 기본 테마 스택 뒤에 로드되고
     # 부르는 시트 바로 앞에 오는 위치를 그대로 확인한다.
     polish = 'href="./accessibility-polish.css"'
-    utility = 'href="./sidebar-utility.css"'
+    utility = 'href="./sidebar.css"'
     themes = 'href="./padiem-themes.css"'
     assert polish in INDEX
     assert INDEX.index(themes) < INDEX.index(polish)

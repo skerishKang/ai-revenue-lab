@@ -125,7 +125,7 @@ class StampIndexHtmlContract(unittest.TestCase):
         for name in ("padiem-foundation", "padiem-surfaces", "padiem-editorial", "padiem-rich",
                      "padiem-first-use", "padiem-bright-readability",
                      "padiem-glass-brand-polish", "padiem-glass-gutter-alignment",
-                     "sidebar-utility", "accessibility-polish",
+                     "sidebar", "accessibility-polish",
                      "padiem-glass", "padiem-glass-portrait",
                      "padiem-cinematic-chat", "padiem-cinematic-workspace", "padiem-themes",
                      "styles"):

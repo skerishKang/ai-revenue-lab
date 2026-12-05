@@ -65,9 +65,6 @@ html[data-theme="light"] .composer-wrap { background: linear-gradient(to bottom,
 html[data-theme="light"] .app-shell[data-state="chat"] .message-bubble { background: var(--user-bubble-bg); color: var(--user-bubble-text); border-color: var(--user-bubble-border); box-shadow: 0 2px 10px rgba(101,87,232,.06); backdrop-filter: none; }
 html[data-theme="light"] .app-shell[data-state="chat"] .assistant-avatar { background: var(--themes-light-avatar-fill); border: none; color: var(--accent-contrast); box-shadow: 0 6px 18px rgba(85,70,214,.12); }
 
-html[data-theme="light"] .app-shell:is([data-state="chat"],[data-state="claw"]) .demo-label { background: var(--accent-soft); border-color: var(--line); color: var(--muted); }
-
-
 html[data-theme="light"] .app-shell[data-state="chat"] .composer { background: var(--composer-bg); backdrop-filter: none; }
 /* LIGHT refinement — subtle hierarchy, pearl cues */
 html[data-theme="light"] .sidebar {
@@ -300,7 +297,6 @@ html[data-theme="padiem-home"] .composer-wrap { background: linear-gradient(to b
 html[data-theme="padiem-home"] .app-shell[data-state="chat"] .message-bubble { background: var(--user-bubble-bg); color: var(--user-bubble-text); border-color: transparent; box-shadow: 0 4px 16px var(--themes-home-ink-rule); }
 html[data-theme="padiem-home"] .app-shell[data-state="chat"] .assistant-avatar { background: var(--themes-home-glass-fill); border: 1px solid var(--line); color: var(--text-deep-ink); box-shadow: 0 6px 18px rgba(26,34,48,.08); }
 html:is([data-theme="light"],[data-theme="padiem-home"]) .app-shell[data-state="chat"] .assistant-meta { color: var(--muted); }
-html[data-theme="padiem-home"] .app-shell:is([data-state="chat"],[data-state="claw"]) .demo-label { background: var(--themes-home-glass-wash); border-color: var(--themes-home-ink-rule); color: var(--muted); }
 html:is([data-theme="light"],[data-theme="padiem-home"]) .app-shell[data-state="chat"] .assistant-content { color: var(--themes-answer-ink); }
 html:is([data-theme="light"],[data-theme="padiem-home"]) .app-shell[data-state="chat"] .assistant-message::before { background: var(--themes-message-stripe); }
 html[data-theme="padiem-home"] .app-shell[data-state="chat"] .composer { background: var(--themes-home-composer-fill); }

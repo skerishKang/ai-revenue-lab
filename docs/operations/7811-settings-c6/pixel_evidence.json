@@ -1,0 +1,30 @@
+{
+  "control_pair": {
+    "scope": "padiem-settings.css: claw + settings-dialog, 5 themes x 2 viewports",
+    "combos": 20,
+    "raw_nonzero": 0,
+    "noise_nonzero": 0
+  },
+  "scoped_before_after": {
+    "before": "e0a2b35d521c3b04abdaecb39d45d4c4b62777ea",
+    "scope": "padiem-settings.css: claw + settings-dialog, 5 themes x 2 viewports",
+    "combos": 20,
+    "raw_nonzero": 0,
+    "noise_nonzero": 0
+  },
+  "computed_probe": {
+    "method": "settings dialog forced open, 5 themes, computed style before vs after",
+    "differences_on_visible_elements": 0,
+    "note": "glass-variant-option is hidden outside the glass theme; its inherited ink changes there without any painted pixel."
+  },
+  "full_suite": {
+    "before": "origin/main",
+    "themes": 5,
+    "screens_per_theme": 14,
+    "viewports": ["1440x950", "390x844"],
+    "combos": 140,
+    "raw_nonzero": 0,
+    "noise_nonzero": 0,
+    "seconds": 1963.7
+  }
+}

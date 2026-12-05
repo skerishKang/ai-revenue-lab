@@ -63,7 +63,9 @@ from post_deploy_real_chat_smoke import (  # noqa: E402
     decide,
     turn_payload,
 )
-from pc_read_measure import CONTINUING_STATUSES, continue_probe, send_probe  # noqa: E402
+from pc_read_measure import (  # noqa: E402
+    CONTINUING_STATUSES, continue_probe, send_devices, send_probe,
+)
 import daily_usage_browser_checks as browser_checks  # noqa: E402
 
 PC_TOKEN_ENV = "PADIEM_QA_PC_TOKEN"
@@ -126,8 +128,8 @@ class Flow:
     def skip(self, code: str) -> None:
         self.verdict, self.code, self.head = "SKIPPED", code, ""
 
-    def fail(self, code: str) -> None:
-        self.verdict, self.code, self.head = "FAIL", code, ""
+    def fail(self, code: str, head: str = "") -> None:
+        self.verdict, self.code, self.head = "FAIL", code, head
 
     def line(self) -> str:
         return (f"USAGE_FLOW name={self.name} verdict={self.verdict} "
@@ -176,6 +178,35 @@ def flow_chat_turn(flow: Flow, opener) -> str | None:
 
 
 # ------------------------------------------------------------------ flow 2
+def _pc_presence_facts(token: str, code: str) -> str:
+    """Masked device facts when a PC was judged offline (#9342).
+
+    The failure code says only that a PC was judged offline, which is the same
+    text for "the PC is not running" and "the PC is running but the online
+    judgment missed it". This asks the read-only ``pc_devices`` tool once and
+    records each PC's last six id characters and online flag, so the next run
+    distinguishes the two without anybody reaching the production host. It
+    never changes the verdict and never records a name or a secret.
+    """
+    if "offline" not in code:
+        return ""
+    try:
+        reply = send_devices(token)
+    except Exception:
+        return "devices=unreadable"
+    structured = reply.get("structured")
+    rows = structured.get("devices") if isinstance(structured, dict) else None
+    if not isinstance(rows, list):
+        return "devices=no_rows call_status=%s" % (reply.get("call_status"),)
+    listed = []
+    for row in rows[:8]:
+        if not isinstance(row, dict):
+            continue
+        id6 = str(row.get("id6") or "")[:6]
+        listed.append("%s:%s" % (id6, "on" if row.get("online") else "off"))
+    return "devices=%d %s" % (len(rows), " ".join(listed))
+
+
 def flow_pc_read(flow: Flow) -> None:
     """커넥터 경로 pc_read. 실제 파일 내용을 받는다(앞 20자 기록)."""
     token = os.environ.get(PC_TOKEN_ENV, "")
@@ -204,7 +235,8 @@ def flow_pc_read(flow: Flow) -> None:
             flow.fail(f"pc_read_http_{probe.get('http_status')}")
             return
     if probe.get("call_status") != "completed":
-        flow.fail(f"pc_read_status_{probe.get('call_status')}_{probe.get('call_code')}")
+        code = f"pc_read_status_{probe.get('call_status')}_{probe.get('call_code')}"
+        flow.fail(code, head=_pc_presence_facts(token, code))
         return
     head = _head(probe.get("content_head20"), HEAD_PC)
     if not head:

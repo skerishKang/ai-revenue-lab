@@ -265,3 +265,22 @@ class Backup(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HealthUnit(unittest.TestCase):
+    def test_health_unit_defaults_to_chat_and_uses_its_own_environment_file(self):
+        text = (HERE / "padiem-chat-com2-health.service").read_text(encoding="utf-8")
+        self.assertIn("User=padiem-chat", text)
+        self.assertIn("StateDirectory=padiem-chat-com2-health", text)
+        self.assertIn("EnvironmentFile=-/etc/padiem/com2-health.env", text)
+        # The Chat runtime environment (all of its secrets) is not read here.
+        self.assertNotIn("/opt/padiem/chat-com2/.env", text)
+        # Starting this unit never checks or alerts for Lovetree by itself.
+        self.assertIn("--target chat=http://127.0.0.1:8798/health", text)
+        self.assertNotIn("lovetree", text)
+        self.assertNotIn("chat.padiem.net", text)
+        self.assertNotIn("0.0.0.0", text)
+
+    def test_the_installer_never_creates_the_health_environment_file(self):
+        source = (HERE / "install.sh").read_text(encoding="utf-8")
+        self.assertNotIn("com2-health.env", source)

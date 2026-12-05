@@ -8,7 +8,7 @@
 ``:root`` 기본값만 둔다(테마 블록 덮어쓰기 없음). 6차의 ``--text-deep-ink``
 (#1a2230)와 값이 달라 병합하지 않는다.
 
-사이드바 시트(``sidebar-utility.css``)·``padiem-glass.css``·``claw-focus-layout.css``·
+사이드바 시트(``sidebar.css``)·``padiem-glass.css``·``claw-focus-layout.css``·
 ``help.css``의 같은 값 선언은 이번 묶음 밖이라 그대로 둔다.
 """
 from __future__ import annotations
@@ -125,6 +125,6 @@ def test_consumers_load_tokens_first() -> None:
 def test_the_excluded_sheets_keep_their_local_literals() -> None:
     # 이번 묶음에서 뺀 시트는 손대지 않았음을 고정한다(다음 라운드 후보).
     for sheet in ("padiem-glass.css", "claw-focus-layout.css",
-                  "sidebar-utility.css", "help.css"):
+                  "sidebar.css", "help.css"):
         text = (STATIC / sheet).read_text(encoding="utf-8")
         assert TOKEN_NAME not in text, sheet

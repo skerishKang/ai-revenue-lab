@@ -21,7 +21,7 @@ from css_rules import declaration, parse_rules
 STATIC = Path(__file__).resolve().parents[1] / "static"
 GLASS_CSS = claw_static.sheet("padiem-glass.css")
 TOKENS_CSS = claw_static.sheet("padiem-tokens.css")
-UTILITY_CSS = claw_static.sheet("sidebar-utility.css")
+UTILITY_CSS = claw_static.sheet("sidebar.css")
 DARK_CSS = claw_static.sheet("padiem-dark-contrast.css")
 SCROLL_CSS = claw_static.sheet("sidebar-history-scroll.css")
 HTML = claw_static.sheet("index.html")
@@ -201,15 +201,19 @@ def test_legal_links_share_the_upper_menu_text_token() -> None:
         assert _value(block, "--sidebar-solid"), f"{theme}: 불투명 바탕 토큰 없음"
 
 
-def test_every_width_pins_account_and_legal_together() -> None:
-    bottom = _only(
-        parse_rules(UTILITY_CSS),
-        lambda rule: rule.selectors == ["html body .app-shell .sidebar .sidebar-bottom"]
-        and rule.media is None,
-        "전체 너비 하단 고정 영역",
-    )
-    assert _value(bottom, "position") == "sticky"
-    assert _value(bottom, "bottom") == "0"
+def test_account_and_legal_share_one_footer_at_each_width() -> None:
+    selector = ["html body .app-shell .sidebar .sidebar-bottom"]
+    footer_rules = [rule for rule in parse_rules(UTILITY_CSS) if rule.selectors == selector]
+    bottom = _only(footer_rules, lambda rule: rule.media is None, "공통 하단 바탕")
+    assert "position" not in bottom.declarations
+    assert "bottom" not in bottom.declarations
+    for condition, position, offset in (
+        ("not all and (min-width: 921px)", "sticky", "0"),
+        ("(min-width: 921px)", "static", "auto"),
+    ):
+        layout = _only(footer_rules, lambda rule: rule.media == condition, condition)
+        assert _value(layout, "position") == position
+        assert _value(layout, "bottom") == offset
     assert _value(bottom, "background-color") == "var(--sidebar-solid)"
     assert _value(bottom, "background-image") == "inherit"
     assert _value(bottom, "border-top") == "1px solid var(--line)"

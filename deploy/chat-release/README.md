@@ -5,6 +5,13 @@
 화면 자산을 배송하지 않는다(위상 문서:
 `docs/operations/CHAT_PADIEM_NET_REQUEST_TOPOLOGY_20261108.md`).
 
+## Cloudflare 계정과 배포 정책
+
+- 이 스크립트가 쓰는 계정은 **Workers 계정(`release_chat.ps1`에 고정된 계정)**(ID 끝 4자리 `6932`) 하나다. `padiem-chat`·`padiem-chat-front`·`padiem-voice-stt`·`padiem-control-plane-engine-admission`·Pages `padiem-chat` 가 모두 이 계정에 있다. 목록에 없는 `Padiem`(끝 4자리 `a41d`) 계정 자원은 이 스크립트가 만지지 않는다. 계정 표와 규칙: [정책 §15.2](../../docs/operations/DIRECT_PRODUCTION_DEPLOYMENT_AND_ROLLBACK_POLICY.md).
+- Pages `padiem-chat` 는 **Git 연결이 아니다**(Git Provider: No). 정책 §2의 `wrangler pages deploy` 금지는 Git 연결 Pages 프로젝트에만 해당하므로, 이 거울은 이 스크립트 4단계가 정식 경로다([정책 §2](../../docs/operations/DIRECT_PRODUCTION_DEPLOYMENT_AND_ROLLBACK_POLICY.md)).
+- 배포 전 셸에 다른 Cloudflare 자격 환경 변수가 잡혀 있으면 조회가 실패하거나 다른 계정을 본다. 값이 아니라 **이름만** 확인하고 깨끗한 셸에서 실행한다([정책 §15.3](../../docs/operations/DIRECT_PRODUCTION_DEPLOYMENT_AND_ROLLBACK_POLICY.md), [CLOUDFLARE_CREDENTIAL_OPERATIONS.md](../../docs/operations/CLOUDFLARE_CREDENTIAL_OPERATIONS.md) §3). 스크립트는 계정 ID가 다르면 `STEP1_FAIL` 로 멈춘다.
+- 이 스크립트 6단계의 정식 경로·승인·되돌리기는 [정책 §15.1](../../docs/operations/DIRECT_PRODUCTION_DEPLOYMENT_AND_ROLLBACK_POLICY.md) 표에 있다.
+
 ## PC 도우미 릴리스 (별도 승인 절차)
 
 도우미·문서 파서 EXE 묶음의 후보 빌드, 해시 검증, 별도 게시, 서버 버전 제안 및 배포 434 순서는 [PC_HELPER_RELEASE.md](PC_HELPER_RELEASE.md)에 따른다. 이 화면 배포 스크립트만 실행해서는 PC 도우미가 업데이트되지 않는다.

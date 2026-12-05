@@ -57,7 +57,7 @@ def section_lacks(name: str, start: str, end: str, fragment: str) -> bool:
 
 
 def css_rules():
-    return rules_for_sheet("sidebar-utility.css")
+    return rules_for_sheet("sidebar.css")
 
 
 def has_selector(selector: str) -> bool:
