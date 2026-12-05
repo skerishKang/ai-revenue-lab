@@ -139,6 +139,7 @@ html[data-theme="padiem-glass"] .new-chat,
 html[data-theme="padiem-glass"] .side-item,
 html[data-theme="padiem-glass"] .recent-item,
 html[data-theme="padiem-glass"] .sidebar-bottom .settings-button,
+html[data-theme="padiem-glass"] .sidebar-account,
 html[data-theme="padiem-glass"] .sidebar-account[data-account-state="signed_in"] .account-profile-toggle,
 html[data-theme="padiem-glass"] .login-button {
   background: var(--glass-cell-bg);
@@ -180,10 +181,17 @@ html[data-theme="padiem-glass"] body .app-shell .sidebar .history-row:has(.histo
   background: var(--glass-cell-bg-active);
   border-color: var(--glass-cell-border-active);
 }
-/* #7953: 계정 칸은 한 겹이다. 겉 상자(.sidebar-account)는 어느 계정 상태에서도
-   칠하지 않고, 안쪽 토글(가입)이나 로그인·▾ 단추(게스트·만료)가 유리 칸을
-   이어 받는다(#9458 — 겉 상자를 함께 칠하면 테두리·바탕이 두 겹으로 겹쳐
-   보였다. 나머지 네 테마와 같은 한 겹 모양으로 맞춘다). */
+/* #7953·#9458: 계정 칸은 한 겹이다. 겉 상자는 어느 계정 상태에서도 칠하지 않고
+   (아래 초기화 규칙이 위 셀 규칙보다 명시도가 높아 이긴다), 안쪽 토글(가입)이나
+   로그인·▾ 단추(게스트·만료)가 유리 칸을 이어 받는다. 겉 상자를 함께 칠하면
+   테두리·바탕이 두 겹으로 겹쳐 보였다 — 나머지 네 테마와 같은 한 겹 모양. */
+html[data-theme="padiem-glass"] .sidebar-bottom .sidebar-account {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
 
 html[data-theme="padiem-glass"] .sidebar-footer,
 html[data-theme="padiem-glass"] .recent-section,

@@ -388,15 +388,6 @@ html[data-theme="padiem-glass"] .brand-row {
   line-height: 1.4;
   color: var(--sidebar-menu-text, var(--sidebar-text, var(--text)));
 }
-/* #9458: 로그아웃 상태의 계정 줄은 로그인·▾ 단추가 겉 상자의 안쪽 들여쓰기
-   (--sidebar-control-inset) 안에 서므로 약관 줄도 같은 들여쓰기로 맞춘다(왼쪽
-   끝에 붙지 않는다). 로그인 상태 칸은 겉 상자 패딩 없이 칸 전체가 한 단추라
-   (#7953) 지금 자리를 지킨다 — 로그인 상태 사이드바 아래는 바뀌지 않는다.
-   두 상태 모두 계정 줄 바로 아래 상시 한 줄이라는 자리는 그대로다. */
-.sidebar-account[data-account-state="guest"] + .sidebar-legal,
-.sidebar-account[data-account-state="expired"] + .sidebar-legal {
-  margin-inline: var(--sidebar-control-inset);
-}
 /* 11px 작은 글자지만 링크의 터치 영역은 24×24 를 채운다(데스크톱·모바일
    a11y QA 최소 목표 크기). 글자 크기·색은 그대로다. */
 .sidebar-legal a {
@@ -479,6 +470,11 @@ html[data-theme="padiem-glass"] .sidebar-account .profile-menu .home-link-mark {
   display: flex;
   align-items: center;
   gap: 8px;
+  /* #9458: 로그인·▾ 단추의 왼쪽 끝을 바로 아래 약관 줄(4px 들여쓰기)과 같은
+     자리에 세운다 — 약관 줄과 단추 묶음의 가로 기준이 어긋나지 않는다.
+     로그인 상태 칸(겉 패딩 없이 칸 전체가 한 단추)은 이 규칙을 받지 않아
+     지금 자리를 지킨다. */
+  padding-inline: 4px;
 }
 .sidebar-account[data-account-state="guest"] .account-avatar,
 .sidebar-account[data-account-state="guest"] .account-name,

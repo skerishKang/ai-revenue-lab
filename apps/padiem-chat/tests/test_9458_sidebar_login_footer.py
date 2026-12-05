@@ -7,10 +7,11 @@
 2. `개인정보처리방침 · 이용약관` 줄이 단추 묶음과 다른 들여쓰기로 왼쪽 끝에 붙었다.
 
 계약: 겉 상자는 어느 계정 상태에서도 칠하지 않고(안쪽 토글·로그인·▾ 단추만 칠한다),
-로그아웃 상태의 약관 줄은 단추 칸의 안쪽 들여쓰기와 같은 가로 기준을 쓴다. 로그인
-상태 칸은 칸 전체가 한 단추라(#7953) 약관 줄 자리를 지금대로 둔다 — 이슈의 확인
-항목인 "로그인 상태 사이드바 아래는 바뀌지 않는다"를 지킨다. 시험은 시트의 선언
-값과 토큰 값만 읽는다(계산값 대조는 browser_7961 의 계산값 시험이 맡는다).
+로그아웃 상태의 단추 묶음은 바로 아래 약관 줄과 같은 왼쪽 기준(4px)에 선다. 로그인
+상태 칸은 칸 전체가 한 단추라(#7953) 지금 자리를 지킨다 — 이슈의 확인 항목인
+"로그인 상태 사이드바 아래는 바뀌지 않는다"를 약관 줄까지 포함해 지킨다. 새 규칙을
+늘리지 않고(구조 래칫) 이미 있는 게스트·만료 규칙의 안쪽 여백만 고칩니다. 시험은
+시트의 선언 값과 토큰 값만 읽는다(계산값 대조는 browser_7961 의 계산값 시험이 맡는다).
 """
 
 from __future__ import annotations
@@ -24,10 +25,11 @@ TOKENS_CSS = claw_static.sheet("padiem-tokens.css")
 
 ACCOUNT = ".sidebar-account"
 GLASS_ACCOUNT = 'html[data-theme="padiem-glass"] .sidebar-account'
-GUEST_LEGAL = (
-    '.sidebar-account[data-account-state="guest"] + .sidebar-legal',
-    '.sidebar-account[data-account-state="expired"] + .sidebar-legal',
-)
+GLASS_RESET = 'html[data-theme="padiem-glass"] .sidebar-bottom .sidebar-account'
+LOGGED_OUT = [
+    '.sidebar-account[data-account-state="guest"]',
+    '.sidebar-account[data-account-state="expired"]',
+]
 
 
 def _value(rule, prop: str) -> str:
@@ -43,13 +45,23 @@ def _find(rules: list, predicate, label: str):
 
 
 def test_glass_never_paints_the_account_wrapper() -> None:
-    """유리 테마도 계정 겉 상자는 칠하지 않는다 — 겹 테두리가 다시 들어오지 못한다."""
-    painted = [
-        rule.selectors
-        for rule in parse_rules(GLASS_CSS)
-        if GLASS_ACCOUNT in rule.selectors
-    ]
-    assert not painted, painted
+    """유리 테마도 계정 겉 상자는 칠하지 않는다 — 겉 칸·안쪽 단추 겹 테두리가
+    다시 들어오지 못한다. 겉 상자를 안쪽 단추와 같은 셀 목록에 두지 않고,
+    계정 상태와 무관한 초기화 규칙이 더 높은 명시도로 덮는다."""
+    rules = parse_rules(GLASS_CSS)
+    reset = _find(
+        rules,
+        lambda rule: rule.selectors == [GLASS_RESET],
+        "유리 계정 겉 상자 초기화",
+    )
+    for prop in ("background", "border-color", "backdrop-filter", "-webkit-backdrop-filter"):
+        assert _value(reset, prop) in ("transparent", "none"), (prop, _value(reset, prop))
+    assert _value(reset, "box-shadow") == "none"
+    # 초기화는 셀 규칙 뒤에 있어야 하고, 선택자도 한 단계 더 좁아야 한다.
+    group_at = next(
+        index for index, rule in enumerate(rules) if GLASS_ACCOUNT in rule.selectors
+    )
+    assert group_at < rules.index(reset)
 
 
 def test_glass_still_paints_the_one_inner_cell_per_account_state() -> None:
@@ -73,20 +85,20 @@ def test_the_account_wrapper_keeps_an_invisible_edge() -> None:
     assert declaration(box, "background") is None
 
 
-def test_the_logged_out_legal_line_shares_the_account_controls_inset() -> None:
-    """로그아웃 상태 약관 줄의 좌우 기준은 단추 칸의 안쪽 들여쓰기와 같다."""
+def test_the_logged_out_button_row_shares_the_legal_lines_left_edge() -> None:
+    """로그아웃 단추 묶음의 왼쪽 끝은 약관 줄과 같은 4px 자리에 선다."""
     legal = _find(
         parse_rules(UTILITY_CSS),
         lambda rule: ".sidebar-legal" in rule.selectors,
         "약관 줄",
     )
     assert _value(legal, "margin") == "8px 4px 0"
-    guest_legal = _find(
+    logged_out = _find(
         parse_rules(UTILITY_CSS),
-        lambda rule: rule.selectors == list(GUEST_LEGAL),
-        "로그아웃 상태 약관 줄",
+        lambda rule: rule.selectors == LOGGED_OUT,
+        "로그아웃 계정 줄",
     )
-    assert _value(guest_legal, "margin-inline") == "var(--sidebar-control-inset)"
+    assert _value(logged_out, "padding-inline") == "4px"
     box = _find(
         parse_rules(UTILITY_CSS),
         lambda rule: ACCOUNT in rule.selectors and declaration(rule, "padding") is not None,
