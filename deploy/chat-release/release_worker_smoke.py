@@ -17,6 +17,9 @@ from shared_login_client import SESSION_COOKIE, SharedLoginError, login_session_
 
 
 ORIGIN = "https://chat.padiem.net"
+# The edge refuses the default urllib agent (403), so the smoke names itself
+# the way the B62 signed-in smoke does.
+USER_AGENT = "PADIEM-chat-release-worker-smoke/1.0"
 SAMPLE = Path(__file__).with_name("smoke_voice.wav.zlib.b64")
 
 
@@ -60,7 +63,7 @@ def smoke(username: str, password: str) -> None:
         raise SmokeError("login_session_unavailable")
 
     opener = build_opener(NoRedirect())
-    headers = {"Origin": ORIGIN, "Cookie": f"{SESSION_COOKIE}={cookie}"}
+    headers = {"Origin": ORIGIN, "User-Agent": USER_AGENT, "Cookie": f"{SESSION_COOKIE}={cookie}"}
     status = fetch_object(opener, Request(ORIGIN + "/api/auth/status", headers=headers), "auth_status")
     if status.get("authenticated") is not True:
         raise SmokeError("auth_status:session_not_authenticated")

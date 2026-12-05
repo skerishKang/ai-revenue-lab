@@ -202,6 +202,9 @@ secret_name = "PADIEM_CHAT_SHARED_AUTH_COMPARE_STATE_KEY"
 B14_UPSTREAM_MODE = "https"
 B14_UPSTREAM_URL = "https://b14.padiem.net"
 
+# #9378: optional signup confirmation mail; activation happens separately.
+PADIEM_AUTH_EMAIL_CONFIRMATION_ENABLED = "false"
+
 PADIEM_CHAT_SHARED_AUTH_COMPARE_ENABLED = "false"
 PADIEM_CHAT_SHARED_LOGIN_ENABLED = "false"
 PADIEM_CHAT_SHARED_AUTH_CLIENT_KID = "b62-42c57a6725c907f7f3cf"

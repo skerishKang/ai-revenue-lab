@@ -30,6 +30,22 @@ export const confirmationStrings = lang => strings[lang === 'en' ? 'en' : 'ko'];
 export const validConfirmationToken = token => typeof token === 'string' && /^[A-Za-z0-9_-]{43}$/.test(token);
 export const validConfirmationDigest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 
+// The browser never chooses a return address. Each client carries its own
+// exact HTTPS allowlist in verified server configuration; its first entry is
+// used for the mail. An unknown, non-HTTPS or unlisted address is refused.
+export function emailConfirmationRedirectFor(client, requested = null) {
+  const allowed = client?.email_confirmation_redirect_uris;
+  if (!Array.isArray(allowed) || !allowed.length) return null;
+  const secure = value => {
+    if (typeof value !== 'string') return false;
+    try { const url = new URL(value); return url.protocol === 'https:' && !url.username && !url.password && !url.hash; }
+    catch { return false; }
+  };
+  if (allowed.some(value => !secure(value))) return null;
+  const candidate = requested === null ? allowed[0] : requested;
+  return secure(candidate) && allowed.includes(candidate) ? candidate : null;
+}
+
 // The same digest Chat reports for the link it mailed. Only this is stored.
 export async function confirmationTokenDigest(token) {
   const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(DIGEST_DOMAIN + token)));
@@ -48,5 +64,5 @@ export function confirmationPage(lang) {
 function confirmationClient(text) {
   // A URL fragment is never sent in the page request or in a Referer. It is
   // cleared before anything else; only the confirming POST carries the token.
-  return `(()=>{const token=new URLSearchParams(location.hash.slice(1)).get('token')||'';history.replaceState(null,'',location.pathname);const form=document.getElementById('confirm'),result=document.getElementById('result');form.addEventListener('submit',async event=>{event.preventDefault();const button=form.querySelector('button');button.disabled=true;try{const response=await fetch('/email/confirm',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({token})});const data=await response.json();result.textContent=data.message||${JSON.stringify(text.unavailable)};if(data.ok||response.status===400){form.hidden=true;}}catch{result.textContent=${JSON.stringify(text.unavailable)};}finally{button.disabled=false;}});})();`;
+  return `(()=>{const token=new URLSearchParams(location.hash.slice(1)).get('token')||'';history.replaceState(null,'',location.pathname);const form=document.getElementById('confirm'),result=document.getElementById('result');form.addEventListener('submit',async event=>{event.preventDefault();const button=form.querySelector('button');button.disabled=true;try{const response=await fetch('/email/confirm',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({token})});const data=await response.json();if(data.redirect_uri){location.replace(data.redirect_uri);return;}result.textContent=data.message||${JSON.stringify(text.unavailable)};if(data.ok||response.status===400){form.hidden=true;}}catch{result.textContent=${JSON.stringify(text.unavailable)};}finally{button.disabled=false;}});})();`;
 }

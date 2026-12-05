@@ -9,7 +9,7 @@ import { AUTH_SKIN_ASSET_PREFIX, authSkinAsset, brandLoginPage, brandSignupCompl
 import { privacyPage, termsPage } from './shared-docs.mjs';
 import { PLAIN_SIGNUP_COMPLETE_CSS, signupCompleteBody, signupCompleteRefresh, signupCompleteText } from './signup-complete.mjs';
 import { addRecoveryLink, emailRecoveryEnabled as recoverySwitch, recoveryBody, recoveryPage, recoveryStrings, validRecoveryEmail, validRecoveryToken } from './email-recovery.mjs';
-import { EMAIL_CONFIRMATION_TTL_SECONDS, confirmationPage, confirmationStrings, confirmationTokenDigest, validConfirmationDigest, validConfirmationToken } from './email-confirmation.mjs';
+import { EMAIL_CONFIRMATION_TTL_SECONDS, confirmationPage, confirmationStrings, confirmationTokenDigest, emailConfirmationRedirectFor, validConfirmationDigest, validConfirmationToken } from './email-confirmation.mjs';
 import { accountProposal, accountProvisioningMode, logProvisioningShadow, plainRpc, registerAccountProposal } from './account-provisioning.mjs';
 
 const ORIGIN = 'https://auth.padiem.net';
@@ -427,15 +427,15 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
   const confirmEnabled = passwordRpcConfigured && recoverySwitch(emailConfirmationEnabled);
   // Asks Chat to mail one link and keeps only the digest Chat reports for it.
   // The registry admits the mail first (live account, not confirmed, budgets).
-  async function sendEmailConfirmation({ registry, fingerprint, epoch, email, lang, source, current }) {
+  async function sendEmailConfirmation({ registry, fingerprint, epoch, email, userId, lang, source, current, redirectUri }) {
     const sourceDigest = b64(new Uint8Array(await crypto.subtle.sign('HMAC', identityKey, encoder.encode(`padiem-auth:email-confirmation-source:v1\0${source || 'unknown'}`))));
     if (await registry.reserveEmailConfirmation({ fingerprint, epoch, sourceDigest, now: current }) !== true) return;
     const path = '/internal/email-confirmation/send';
-    const body = encoder.encode(JSON.stringify({ email, lang: lang === 'en' ? 'en' : 'ko' }));
+    const body = encoder.encode(JSON.stringify({ email, lang: lang === 'en' ? 'en' : 'ko', product_user_id: userId }));
     const response = await fetcher(passwordRpcOrigin.replace(/\/+$/, '') + path, { method: 'POST', redirect: 'manual', headers: await passwordRpcHeaders(passwordRpcSecret, path, body, current), body });
     const data = response.status === 200 ? await response.json() : null;
     if (data?.ok !== true || !validConfirmationDigest(data.token_digest)) return;
-    await registry.recordEmailConfirmationToken({ fingerprint, epoch, tokenDigest: data.token_digest, expires: current + EMAIL_CONFIRMATION_TTL_SECONDS, now: current });
+    await registry.recordEmailConfirmationToken({ fingerprint, epoch, tokenDigest: data.token_digest, expires: current + EMAIL_CONFIRMATION_TTL_SECONDS, now: current, redirectUri });
   }
   const flushPendingChatDeletions = chatDeletionFlusher({ passwordRpcSecret, passwordRpcOrigin, fetcher, now });
   async function verifyClient(params, client, current) {
@@ -658,7 +658,7 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
     // is written; putAccount is first-wins and never overwrites an older value.
     if (confirm) await registry.putAccount({ fingerprint, accountId: account.account_id, ageConfirmedAt: current, now: current });
     if (register && confirmEnabled) {
-      const mail = sendEmailConfirmation({ registry, fingerprint, epoch: credentialEpoch, email, lang, source: request.headers.get('cf-connecting-ip'), current })
+      const mail = sendEmailConfirmation({ registry, fingerprint, epoch: credentialEpoch, email, userId, lang, source: request.headers.get('cf-connecting-ip'), current, redirectUri: emailConfirmationRedirectFor(clients[pending.client]) })
         .catch(() => { console.error(JSON.stringify({ auth_stage: 'email_confirmation_unavailable' })); });
       if (typeof defer === 'function') defer(mail); else await mail;
     }
@@ -775,7 +775,7 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
       let confirmed;
       try { confirmed = await stateFor('google-account-registry').completeEmailConfirmation({ tokenDigest: await confirmationTokenDigest(data.token), now: current }); }
       catch { return json(503, { ok: false, error: 'email_confirmation_unavailable', message: text.unavailable }); }
-      return confirmed === true ? json(200, { ok: true, message: text.complete }) : refused();
+      return confirmed?.confirmed === true ? json(200, { ok: true, message: text.complete, ...(confirmed.redirect_uri ? { redirect_uri: confirmed.redirect_uri } : {}) }) : refused();
     }
     const tokenTiming = url.pathname === '/token' && request.method === 'POST'
       ? { started: performance.now(), requestId: '', bodyParseMs: 0, clientAuthMs: 0, codeExchangeMs: 0, tokenSignMs: 0 }
@@ -894,6 +894,25 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
         }
       }
       return json(200, { ok: true });
+    }
+    // Existing-account confirmation adoption (#9378). The endpoint exists
+    // while the customer feature is off: the operator script defaults to
+    // dry-run, and only the exact {apply:true} payload mutates the registry.
+    if (url.pathname === '/internal/email-confirmation/backfill' && request.method === 'POST') {
+      if (!adminSecret) return json(404, { error: 'not_found' });
+      const presented = request.headers.get('authorization') || '';
+      const expected = `Bearer ${adminSecret}`;
+      if (presented.length !== expected.length) return json(401, { error: 'unauthorized' });
+      let mismatch = 0;
+      for (let i = 0; i < expected.length; i++) mismatch |= presented.charCodeAt(i) ^ expected.charCodeAt(i);
+      if (mismatch) return json(401, { error: 'unauthorized' });
+      let body;
+      try { body = await request.json(); } catch { return json(400, { error: 'invalid_request' }); }
+      if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some(key => key !== 'apply') ||
+          Object.hasOwn(body, 'apply') && body.apply !== true) return json(400, { error: 'invalid_request' });
+      const result = await stateFor('google-account-registry').emailConfirmationBackfill({ apply: body.apply === true, now: current });
+      if (!result?.ok) return json(503, { error: 'backfill_unavailable' });
+      return json(200, result);
     }
     // Owner decision 2026-11-24: an operator can clear today's failed-login
     // count for one address (our own office address tripped the #7789 limit
@@ -1223,7 +1242,7 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
   return { async fetch(request) { try { return await app(request); } catch { return json(503, { error: 'authentication_unavailable' }); } } };
 }
 
-export const AUTH_STATE_METHODS = new Set(['createLogin', 'consumeLogin', 'beginPasswordAttempt', 'claimAssertion', 'loginFailureBudget', 'resetLoginFailureBudget', 'createCode', 'exchangeCode', 'inspectRefresh', 'rotate', 'revoke', 'forceRevokeForAccountDeletion', 'indexAccountSession', 'beginAccountDeletion', 'indexedAccountSessions', 'releaseAccountDeletion', 'finalizeAccountDeletion', 'pruneAccountDeletionAudit', 'nextAccountDeletionAuditExpiry', 'resolveAccount', 'accountById', 'accountCreatedAt', 'ageConfirmedAt', 'putAccount', 'createAgeConfirmation', 'readAgeConfirmation', 'consumeAgeConfirmation', 'claimAgeConfirmation', 'releaseAgeConfirmation', 'recordAgeConfirmationResult', 'readAgeConfirmationResult', 'setAccountStatus', 'identityIsDeleted', 'clearIdentityDeletion', 'recordAccountChatUsers', 'accountIdsForChatUser', 'pendingChatAccountDeletions', 'completeChatAccountDeletion', 'passwordBindingRefused', 'emailRecoveryCandidate', 'completeEmailRecovery', 'passwordEmailConfirmed', 'reserveEmailConfirmation', 'recordEmailConfirmationToken', 'completeEmailConfirmation']);
+export const AUTH_STATE_METHODS = new Set(['createLogin', 'consumeLogin', 'beginPasswordAttempt', 'claimAssertion', 'loginFailureBudget', 'resetLoginFailureBudget', 'createCode', 'exchangeCode', 'inspectRefresh', 'rotate', 'revoke', 'forceRevokeForAccountDeletion', 'indexAccountSession', 'beginAccountDeletion', 'indexedAccountSessions', 'releaseAccountDeletion', 'finalizeAccountDeletion', 'pruneAccountDeletionAudit', 'nextAccountDeletionAuditExpiry', 'resolveAccount', 'accountById', 'accountCreatedAt', 'ageConfirmedAt', 'putAccount', 'createAgeConfirmation', 'readAgeConfirmation', 'consumeAgeConfirmation', 'claimAgeConfirmation', 'releaseAgeConfirmation', 'recordAgeConfirmationResult', 'readAgeConfirmationResult', 'setAccountStatus', 'identityIsDeleted', 'clearIdentityDeletion', 'recordAccountChatUsers', 'accountIdsForChatUser', 'pendingChatAccountDeletions', 'completeChatAccountDeletion', 'passwordBindingRefused', 'emailRecoveryCandidate', 'completeEmailRecovery', 'passwordEmailConfirmed', 'reserveEmailConfirmation', 'recordEmailConfirmationToken', 'completeEmailConfirmation', 'emailConfirmationBackfill']);
 async function revokeMappedAccountSessionsWith({ registry, stateFor, productUserId, except }) {
   try {
     for (const accountId of await registry.accountIdsForChatUser({ productUserId })) {

@@ -52,6 +52,7 @@ def test_actual_declared_inventory_adds_only_the_reviewed_unserved_variable(caps
     #     "helper not configured" until a deploy injects the reviewed versioned
     #     URL and SHA-256; an empty or mismatched pair omits only the helper
     #     step and leaves the MeshCentral agent install untouched.
+    #   - #9378 adds the signup-confirmation switch in the default-OFF state.
     #   - The 2026-11-09 voice recovery (ii) declares
     #     PADIEM_CHAT_VOICE_RPC_SECRET, the receiver-side proof secret for the
     #     signed /internal/rpc/voice_stt calls the COM2 host makes. It is
@@ -66,6 +67,7 @@ def test_actual_declared_inventory_adds_only_the_reviewed_unserved_variable(caps
         # and reviewed here like every other pending addition.
         'added': [{'name': 'B14_UPSTREAM_MODE', 'type': 'plain_text'},
                   {'name': 'B14_UPSTREAM_URL', 'type': 'plain_text'},
+                  {'name': 'PADIEM_AUTH_EMAIL_CONFIRMATION_ENABLED', 'type': 'plain_text'},
                   {'name': 'PADIEM_CHAT_FILE_LANE_ORIGIN', 'type': 'plain_text'},
                   {'name': 'PADIEM_CHAT_FILE_LANE_TICKET_SECRET',
                    'type': 'secrets_store_secret'},

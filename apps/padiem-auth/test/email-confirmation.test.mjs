@@ -8,12 +8,15 @@ import { createHash, createHmac } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { AuthState } from '../state.mjs';
 import worker, { createApp, AuthStateObject } from '../worker.mjs';
-import { EMAIL_CONFIRMATION_TTL_SECONDS, confirmationTokenDigest } from '../email-confirmation.mjs';
+import { EMAIL_CONFIRMATION_TTL_SECONDS, confirmationTokenDigest, emailConfirmationRedirectFor } from '../email-confirmation.mjs';
+import { emailConfirmationBackfill } from '../tools/backfill-email-confirmations.mjs';
 import { withProductBoundary } from './authority-products.mjs';
 import { passPasswordAgeGate } from './google-age-gate.mjs';
 
 const url = 'https://auth.padiem.net';
 const REDIRECT = 'https://lovetree.example/auth/callback';
+const CHAT_RETURN = 'https://chat.padiem.net/';
+const LOVETREE_RETURN = 'https://lovetree-4-0.pages.dev/v41/';
 const SECRET = 'synthetic-password-rpc-secret-32chars-min';
 const EPOCH = '2026-11-12T00:00:00+00:00';
 const PASSWORD = 'correct-horse-battery';
@@ -30,7 +33,7 @@ function storage() {
     transactionSync(fn) { db.exec('BEGIN'); try { const out = fn(); db.exec('COMMIT'); return out; } catch (e) { db.exec('ROLLBACK'); throw e; } } };
 }
 
-async function setup({ confirm = true, defer, mailDown = false } = {}) {
+async function setup({ confirm = true, defer, mailDown = false, clientId = 'b62', callback = REDIRECT, returnTo = CHAT_RETURN, adminSecret } = {}) {
   const signing = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
   const refreshKey = await crypto.subtle.importKey('raw', new Uint8Array(32).fill(8), 'AES-GCM', false, ['encrypt', 'decrypt']);
   const identityKey = await crypto.subtle.importKey('raw', new Uint8Array(32).fill(9), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
@@ -46,8 +49,8 @@ async function setup({ confirm = true, defer, mailDown = false } = {}) {
   const env = { IDENTITY_AUTHORITY: authority, PADIEM_AUTH_EMAIL_CONFIRMATION_ENABLED: confirm };
   const stateFor = id => { if (!objects.has(id)) { const state = { storage: storage(), blockConcurrencyWhile(fn) { const next = queue.then(fn); queue = next.catch(() => {}); return next; } }; objects.set(id, id === 'google-account-registry' ? new AuthStateObject(state, env) : new AuthState(state)); } return objects.get(id); };
   const app = createApp({
-    clients: { b62: { id: 'b62', password_login: true, profile_claims: ['email', 'email_verified', 'name', 'picture'], redirect_uris: [REDIRECT], jwks: { keys: [publicClient] } } },
-    googleClientId: 'google-client', googleClientSecret: 'synthetic', identityKey, refreshKey,
+    clients: { [clientId]: { id: clientId, password_login: true, profile_claims: ['email', 'email_verified', 'name', 'picture'], ...(returnTo ? { email_confirmation_redirect_uris: [returnTo] } : {}), redirect_uris: [callback], jwks: { keys: [publicClient] } } },
+    googleClientId: 'google-client', googleClientSecret: 'synthetic', identityKey, refreshKey, adminSecret,
     passwordRpcSecret: SECRET, passwordRpcOrigin: 'https://chat.padiem.net', emailConfirmationEnabled: confirm, defer,
     signingKey: signing.privateKey, signingKid: 'auth', jwks: { keys: [publicSigning] }, stateFor, now: () => clock,
     async fetcher(address, options) {
@@ -70,13 +73,13 @@ async function setup({ confirm = true, defer, mailDown = false } = {}) {
     },
   });
   async function assertion() {
-    const input = `${j64({ alg: 'ES256', kid: 'client' })}.${j64({ iss: 'b62', sub: 'b62', aud: `${url}/token`, iat: clock, exp: clock + 100, jti: rand() })}`;
+    const input = `${j64({ alg: 'ES256', kid: 'client' })}.${j64({ iss: clientId, sub: clientId, aud: `${url}/token`, iat: clock, exp: clock + 100, jti: rand() })}`;
     return `${input}.${b64(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, clientKey.privateKey, new TextEncoder().encode(input)))}`;
   }
   // One whole email signup or sign-in, ending in the profile a service receives.
   async function enter(kind, email, { ip = '192.0.2.7', lang } = {}) {
     const verifier = rand();
-    const q = new URLSearchParams({ client_id: 'b62', redirect_uri: REDIRECT, state: rand(), code_challenge: await sum(verifier), code_challenge_method: 'S256' });
+    const q = new URLSearchParams({ client_id: clientId, redirect_uri: callback, state: rand(), code_challenge: await sum(verifier), code_challenge_method: 'S256' });
     const form = await app.fetch(new Request(`${url}/${kind}?${q}`));
     const action = (await form.text()).match(new RegExp(`action="(/${kind}/password\\?state=[^"]+)"`))[1];
     const cookie = form.headers.get('set-cookie').split(';')[0];
@@ -86,10 +89,10 @@ async function setup({ confirm = true, defer, mailDown = false } = {}) {
     const response = await passPasswordAgeGate((r) => app.fetch(r), raw, cookie, url);
     const text = await response.text();
     // Either the immediate return or a page that carries the same address.
-    const location = response.headers.get('location') || text.match(/href="(https:\/\/lovetree\.example[^"]+)"/)?.[1].replaceAll('&amp;', '&');
+    const location = response.headers.get('location') || text.match(/href="(https:[^"]+)"/)?.[1].replaceAll('&amp;', '&');
     if (!location) return { response, text };
     const code = new URL(location).searchParams.get('code');
-    const params = new URLSearchParams({ client_id: 'b62', client_assertion_type: 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer', client_assertion: await assertion(), grant_type: 'authorization_code', code, code_verifier: verifier, redirect_uri: REDIRECT });
+    const params = new URLSearchParams({ client_id: clientId, client_assertion_type: 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer', client_assertion: await assertion(), grant_type: 'authorization_code', code, code_verifier: verifier, redirect_uri: callback });
     const tokens = await (await app.fetch(new Request(`${url}/token`, { method: 'POST', body: params }))).json();
     return { response, text, profile: tokens.profile, accountId: tokens.account_id };
   }
@@ -129,7 +132,7 @@ test('a signup asks Chat for one mail in the browser language and keeps only the
   const f = await setup();
   const signup = await f.enter('signup', 'new@example.invalid', { lang: 'en-US,en;q=0.9' });
   assert.equal(signup.profile.email_verified, false, 'a new account starts unconfirmed');
-  assert.deepEqual(sends(f).map(call => call.payload), [{ email: 'new@example.invalid', lang: 'en' }]);
+  assert.deepEqual(sends(f).map(call => call.payload), [{ email: 'new@example.invalid', lang: 'en', product_user_id: userFor('new@example.invalid') }]);
   assert.equal(f.mails.length, 1);
   const rows = f.registry.sql.exec('SELECT * FROM email_confirmation_tokens').toArray();
   assert.equal(rows.length, 1);
@@ -148,13 +151,78 @@ test('the account works without the link, and pressing the button verifies the n
   assert.equal((await f.enter('login', 'new@example.invalid')).profile.email_verified, false);
   const pressed = await f.press(f.mails[0].token);
   assert.equal(pressed.status, 200);
-  assert.deepEqual(await pressed.json(), { ok: true, message: '이메일을 확인했습니다. 이 창은 닫으셔도 됩니다.' });
+  assert.deepEqual(await pressed.json(), { ok: true, message: '이메일을 확인했습니다. 이 창은 닫으셔도 됩니다.', redirect_uri: CHAT_RETURN });
   const login = await f.enter('login', 'new@example.invalid');
   assert.deepEqual(login.profile, { email: 'new@example.invalid', email_verified: true, name: '', picture: '' });
   assert.equal(f.registry.sql.exec('SELECT * FROM email_confirmation_tokens').toArray().length, 0);
   // Another person's account is untouched.
   await f.enter('signup', 'other@example.invalid', { ip: '192.0.2.8' });
   assert.equal((await f.enter('login', 'other@example.invalid')).profile.email_verified, false);
+});
+
+test('each client returns only to its exact allowlisted HTTPS first screen', async () => {
+  assert.equal(emailConfirmationRedirectFor({ email_confirmation_redirect_uris: [LOVETREE_RETURN, CHAT_RETURN] }), LOVETREE_RETURN);
+  for (const client of [
+    { email_confirmation_redirect_uris: [LOVETREE_RETURN] },
+    { email_confirmation_redirect_uris: [CHAT_RETURN] },
+  ]) {
+    assert.equal(emailConfirmationRedirectFor(client, 'https://outside.example/'), null, 'outside URL is refused');
+    assert.equal(emailConfirmationRedirectFor(client, 'http://chat.padiem.net/'), null, 'plain HTTP is refused');
+    assert.equal(emailConfirmationRedirectFor(client, null), client.email_confirmation_redirect_uris[0]);
+  }
+  assert.equal(emailConfirmationRedirectFor({ email_confirmation_redirect_uris: ['https://user@example.com/'] }), null);
+  assert.equal(emailConfirmationRedirectFor({ email_confirmation_redirect_uris: ['https://example.com/#fragment'] }), null);
+  const f = await setup({ clientId: 'lovetree-4-0', callback: 'https://lovetree-4-0.pages.dev/auth/callback', returnTo: LOVETREE_RETURN });
+  await f.enter('signup', 'new@example.invalid');
+  const pressed = await f.press(f.mails[0].token);
+  assert.deepEqual(await pressed.json(), { ok: true, message: '이메일을 확인했습니다. 이 창은 닫으셔도 됩니다.', redirect_uri: LOVETREE_RETURN });
+  const page = await (await f.app.fetch(new Request(`${url}/email/confirm`))).text();
+  assert.match(page, /location\.replace\(data\.redirect_uri\)/);
+  assert.equal((await f.enter('login', 'new@example.invalid')).profile.email_verified, true);
+});
+
+test('an unconfigured client keeps the existing completion message', async () => {
+  const f = await setup({ returnTo: null });
+  await f.enter('signup', 'new@example.invalid');
+  const pressed = await f.press(f.mails[0].token);
+  assert.deepEqual(await pressed.json(), { ok: true, message: '이메일을 확인했습니다. 이 창은 닫으셔도 됩니다.' });
+});
+
+test('existing-account adoption is dry-run first, idempotent, authenticated and works while the feature is off', async () => {
+  const adminSecret = 'synthetic-admin-secret-32chars-minimum';
+  const f = await setup({ confirm: false, adminSecret });
+  const post = body => f.app.fetch(new Request(`${url}/internal/email-confirmation/backfill`, { method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminSecret}` }, body: JSON.stringify(body) }));
+  await f.enter('signup', 'first@example.invalid');
+  await f.enter('signup', 'second@example.invalid', { ip: '192.0.2.8' });
+  const dry = await post({});
+  assert.equal(dry.status, 200);
+  assert.deepEqual(await dry.json(), { ok: true, apply: false, total_accounts: 2, already_verified: 0, updated: 0, verified: 0, remaining: 2 });
+  assert.equal(f.registry.sql.exec('SELECT COUNT(*) AS count FROM email_confirmations').toArray()[0].count, 0);
+  for (const bad of [{ apply: false }, { apply: true, extra: 1 }, null, []]) assert.equal((await post(bad)).status, 400);
+  const applied = await post({ apply: true });
+  assert.deepEqual(await applied.json(), { ok: true, apply: true, total_accounts: 2, already_verified: 0, updated: 2, verified: 2, remaining: 0 });
+  const repeated = await post({ apply: true });
+  assert.equal((await repeated.json()).updated, 0);
+  assert.equal(sends(f).length, 0, 'adoption never sends mail');
+  const otherAdmin = await f.app.fetch(new Request(`${url}/internal/email-confirmation/backfill`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer wrong-secret-that-is-long-enough' }, body: '{}' }));
+  assert.equal(otherAdmin.status, 401);
+});
+
+test('the operator helper defaults to dry-run and only --apply changes its payload', async () => {
+  const secret = 'synthetic-admin-secret-32chars-minimum';
+  const calls = [];
+  const fetcher = async (address, options) => {
+    calls.push({ address: String(address), options });
+    const apply = JSON.parse(options.body).apply === true;
+    return Response.json({ ok: true, apply, total_accounts: 2, already_verified: 1, updated: apply ? 1 : 0, verified: apply ? 2 : 1, remaining: apply ? 0 : 1 });
+  };
+  assert.equal((await emailConfirmationBackfill({ secret, fetcher })).updated, 0);
+  assert.equal((await emailConfirmationBackfill({ secret, apply: true, fetcher })).remaining, 0);
+  assert.deepEqual(calls.map(call => call.options.body), ['{}', '{"apply":true}']);
+  for (const origin of ['https://outside.example/path', 'http://auth.padiem.net']) {
+    await assert.rejects(() => emailConfirmationBackfill({ secret, origin, fetcher }), /invalid_origin/);
+  }
 });
 
 test('used, expired, unknown and malformed links share one refusal and verify nothing', async () => {
