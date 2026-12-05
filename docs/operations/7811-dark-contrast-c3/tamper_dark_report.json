@@ -1,0 +1,11 @@
+{
+ "phase": "tamper",
+ "token": "--dark-contrast-sidebar-base-surface",
+ "mutation": "#101b26->#ff00ff",
+ "screen": "conversation",
+ "theme": "dark",
+ "viewport": "1440x950",
+ "raw_pixel": 193014,
+ "noise_pixel": 192988,
+ "seconds": 11.5
+}

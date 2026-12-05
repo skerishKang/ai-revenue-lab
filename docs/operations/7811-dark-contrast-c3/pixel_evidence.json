@@ -1,78 +1,85 @@
 {
-  "comparison_tool": "tools/chat_pixel_compare.py",
-  "compare_against": "origin/main",
-  "themes": [
-    {
-      "name": "dark",
-      "combinations": 28,
-      "raw_different": 0,
-      "noise_different": 0,
-      "seconds": 398.0
-    },
-    {
-      "name": "light",
-      "combinations": 28,
-      "raw_different": 0,
-      "noise_different": 0,
-      "seconds": 383.2
-    },
-    {
-      "name": "cinematic",
-      "combinations": 28,
-      "raw_different": 0,
-      "noise_different": 0,
-      "seconds": 392.0
-    },
-    {
-      "name": "padiem-home",
-      "combinations": 28,
-      "raw_different": 0,
-      "noise_different": 0,
-      "seconds": 395.3
-    },
-    {
-      "name": "padiem-glass",
-      "combinations": 28,
-      "raw_different": 0,
-      "noise_different": 0,
-      "seconds": 413.8
-    }
-  ],
-  "screens_per_theme": 14,
-  "viewports": [
-    "1440x950",
-    "390x844"
-  ],
-  "total_combinations": 140,
-  "raw_nonzero_combinations": 0,
-  "control_pair": {
-    "theme": "dark",
-    "screen": "conversation",
-    "viewport": "1440x950",
-    "raw_different": 0
+ "comparison_tool": "tools/chat_pixel_compare.py",
+ "compare_against": "origin/main (3135ff95eaddc8c5f6c705ce1215eb0099e6f9a2)",
+ "themes": [
+  {
+   "name": "dark",
+   "combinations": 28,
+   "raw_different": 0,
+   "noise_different": 0,
+   "seconds": 411.7
   },
-  "priority_removal_negative_checks": [
-    {
-      "role": "secondary-copy",
-      "changed_pixels": 2185,
-      "decision": "original_priority_retained"
-    },
-    {
-      "role": "unpressed-settings-choice",
-      "changed_pixels": 1694,
-      "decision": "original_priority_retained"
-    }
-  ],
-  "token_tamper": {
-    "token": "--dark-contrast-sidebar-base-surface",
-    "temporary_paint": "#ff00ff",
-    "changed_pixels": 193014,
-    "comparison_exit": 1,
-    "original_bytes_restored": true,
-    "working_tree_clean_after": true
+  {
+   "name": "light",
+   "combinations": 28,
+   "raw_different": 0,
+   "noise_different": 0,
+   "seconds": 378.7
   },
-  "browser_left": 0,
-  "runner_left": 0,
-  "status": "PASS_ZERO_RAW_DIFF_ALL_FIVE_THEMES",
-  "important_note": "The 34 original dark-specific override selectors remain; this is paint-token migration only."
+  {
+   "name": "cinematic",
+   "combinations": 28,
+   "raw_different": 0,
+   "noise_different": 0,
+   "seconds": 383.5
+  },
+  {
+   "name": "padiem-home",
+   "combinations": 28,
+   "raw_different": 0,
+   "noise_different": 0,
+   "seconds": 367.4
+  },
+  {
+   "name": "padiem-glass",
+   "combinations": 28,
+   "raw_different": 0,
+   "noise_different": 0,
+   "seconds": 395.0
+  }
+ ],
+ "screens_per_theme": 14,
+ "viewports": [
+  "1440x950",
+  "390x844"
+ ],
+ "total_combinations": 140,
+ "raw_nonzero_combinations": 0,
+ "control_pair": {
+  "theme": "dark",
+  "screen": "conversation",
+  "viewport": "1440x950",
+  "raw_different": 0,
+  "seconds": 15.4
+ },
+ "priority_removal_negative_checks": [
+  {
+   "role": "secondary-copy",
+   "changed_pixels": 2185,
+   "decision": "original_priority_retained"
+  },
+  {
+   "role": "unpressed-settings-choice",
+   "changed_pixels": 1694,
+   "decision": "original_priority_retained"
+  }
+ ],
+ "token_tamper": {
+  "token": "--dark-contrast-sidebar-base-surface",
+  "temporary_paint": "#ff00ff",
+  "changed_pixels": 193014,
+  "comparison_exit": 0,
+  "original_bytes_restored": true,
+  "working_tree_clean_after": true,
+  "report": "docs/operations/7811-dark-contrast-c3/tamper_dark_report.json"
+ },
+ "browser_left": 0,
+ "runner_left": 0,
+ "status": "PASS_ZERO_RAW_DIFF_ALL_FIVE_THEMES",
+ "evidence_head": "00e44e93b0443ff4f6b1d36a16c489b42bb90736",
+ "refreshed_after_merge": {
+  "note": "re-measured after merging origin/main (3135ff95e) into the branch; all five theme sweeps and the control pair were re-run at this HEAD",
+  "main_merged": "3135ff95eaddc8c5f6c705ce1215eb0099e6f9a2"
+ },
+ "important_note": "The 34 original dark-specific override selectors remain; this is paint-token migration only."
 }
