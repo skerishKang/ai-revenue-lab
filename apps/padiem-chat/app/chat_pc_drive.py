@@ -960,26 +960,13 @@ async def pc_execution_readiness(
     if getattr(context, "selection_offline", False):
         return False, "device_offline"
     # A pinned device clears the screen-selection offline flag. Check its
-    # connection receipt independently before checking the owner's grant.
-    from datetime import datetime, timezone
-    from .claw_local_access_source import mesh_presence_connected
+    # connection independently before checking the owner's grant. #9342: a
+    # stale receipt is not refused on the spot - this PC is asked once, now, and
+    # only an answer inside the budget lets the call go on.
+    from .pc_presence_instant import pc_online_now
 
-    presence_store = getattr(request.app.state, "mesh_device_presence_store", None)
-    loader = getattr(presence_store, "load", None)
-    if callable(loader):
-        try:
-            receipt = loader(device_id=device_id)
-            if hasattr(receipt, "__await__"):
-                receipt = await receipt
-        except Exception:
-            receipt = None
-        # Missing/unreadable evidence is unknown; a disconnected or stale
-        # recorded receipt is offline. Liveness never grants execution.
-        if isinstance(receipt, Mapping) and receipt.get("device_id") == device_id:
-            if not mesh_presence_connected(
-                receipt, device_id=device_id, now=datetime.now(timezone.utc),
-            ):
-                return False, "device_offline"
+    if not await pc_online_now(request.app.state, device_id):
+        return False, "device_offline"
     # The explicit MCP execution pin outranks the saved Chat screen choice.
     # selected_confirmed already reflects the server's mapping verdict; the
     # exact execution_device_id comparison below still binds this call's PC.
