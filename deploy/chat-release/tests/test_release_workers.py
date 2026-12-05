@@ -286,6 +286,9 @@ class PostWorkerSmoke(unittest.TestCase):
         self.assertEqual(voice.method, "POST")
         self.assertEqual(voice.get_header("Content-type"), "application/octet-stream")
         self.assertEqual(voice.get_header("X-padiem-audio-type"), "audio/wav")
+        for request in (status, voice):
+            self.assertEqual(request.get_header("User-agent"), smoke.USER_AGENT)
+            self.assertEqual(request.get_header("Origin"), smoke.ORIGIN)
         with wave.open(io.BytesIO(voice.data), "rb") as sample:
             self.assertEqual((sample.getnchannels(), sample.getframerate()), (1, 16000))
             self.assertLess(sample.getnframes(), sample.getframerate() * 3)
