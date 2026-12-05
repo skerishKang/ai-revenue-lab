@@ -328,8 +328,14 @@ READ_R5_JS = """() => {
     demo: read('.demo-label', ['border-color', 'background-color', 'text-transform']),
     bodyP: read('.assistant-content > p', ['padding', 'border-radius']),
     bodyRich: read('.assistant-content > .rich-response', ['padding', 'border-radius']),
-    icon: read('.assistant-message .answer-actions .answer-action',
+    // #8680 이후 메뉴 항목(.answer-more-menu .answer-action)은 글자 라벨이라
+    // pill(999px)이 의도값이다. 'icon'은 아이콘 단추 — .answer-actions 바로
+    // 아래(메뉴 밖)의 .answer-action 으로 한정해 읽는다(CTO 결정, #7811).
+    icon: read('.assistant-message .answer-actions > .answer-action',
                ['border', 'border-radius', 'background-color']),
+    menuItems: [...document.querySelectorAll(
+        '.assistant-message .answer-actions .answer-more-menu .answer-action')]
+      .map((el) => getComputedStyle(el).borderRadius),
   };
 }"""
 
@@ -376,6 +382,12 @@ def test_r5_cells_keep_their_computed_values_without_importance(site, width, hei
         for prop, want in props.items():
             got = observed[group][prop]
             assert got == want, (width, height, group, prop, want, got)
+    # 메뉴 항목은 글자 라벨이라 pill(--radius-pill)이 의도값이다(#8680, CTO 결정).
+    # 숨김 상태에도 getComputedStyle은 값을 주므로 열지 않고 읽는다.
+    menu_items = observed["menuItems"]
+    assert menu_items, (width, height, "menuItems")
+    for radius in menu_items:
+        assert radius == "999px", (width, height, "menuItems", radius)
 
 
 # #8008 6차 — brand polish 오류 카드·도구 단추·안내·목록 캡 15개를 걷어 낸 뒤의 계산 값.
