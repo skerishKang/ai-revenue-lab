@@ -51,9 +51,12 @@ def public_row(row: dict) -> dict:
 
 
 _SELECT = ("SELECT k.id, k.user_id, k.created_at, k.last_used_at, k.revoked_at,"
-           " m.label, m.key_prefix, u.display_name, u.ai_tester FROM persona_keys k"
+           " m.label, m.key_prefix, u.display_name, u.ai_tester,"
+           " u.auth_provider, u.provider_subject, c.username AS password_username"
+           " FROM persona_keys k"
            " LEFT JOIN persona_key_metadata m ON m.key_id = k.id"
-           " LEFT JOIN users u ON u.id = k.user_id")
+           " LEFT JOIN users u ON u.id = k.user_id"
+           " LEFT JOIN password_credentials c ON c.user_id = k.user_id")
 
 
 class PersonaKeyStore:
