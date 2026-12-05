@@ -89,7 +89,7 @@
     if (deps.advancedAccountSection) {
       deps.advancedAccountSection.hidden = !authenticated;
     }
-    // #9482: a persona-key session (AI 명예회원) is signed in, but the server
+    // #9482: a persona-key session (an AI honorary member) is signed in, but the
     // refuses the password change and both deletion routes. The account tab keeps
     // only the one-line notice there; the gate below is presentation, never
     // authority (the routes answer 403 persona_key_session_forbidden).
@@ -102,9 +102,8 @@
     if (deps.accountDeleteActions) {
       deps.accountDeleteActions.hidden = !(authenticated && !keySession);
     }
-    if (deps.accountPersonaKeyNotice) {
-      deps.accountPersonaKeyNotice.hidden = !keySession;
-    }
+    const accountPersonaKeyNotice = document.getElementById("accountPersonaKeyNotice");
+    if (accountPersonaKeyNotice) accountPersonaKeyNotice.hidden = !keySession;
     if (deps.accountDeleteConfirm) {
       deps.accountDeleteConfirm.hidden = true;
       deps.resetAccountDeleteConfirm();

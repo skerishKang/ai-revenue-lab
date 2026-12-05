@@ -36,7 +36,7 @@
       const passwordResetBack = document.getElementById("passwordResetBack");
       const passwordResetConfirmBack = document.getElementById("passwordResetConfirmBack");
 
-  // #9482: a persona-key session (AI 명예회원) is refused by the server on the
+  // #9482: a persona-key session (an AI honorary member) is refused by the server
   // password change and both deletion routes. A screen that still offers them
   // (an older cached bundle) answers with the same one-line notice.
   const PERSONA_KEY_FORBIDDEN = "persona_key_session_forbidden";

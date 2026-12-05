@@ -206,7 +206,6 @@
         get accountAvatar() { return accountAvatar; },
         get accountDeleteActions() { return accountDeleteActions; },
         get accountPasswordActions() { return accountPasswordActions; },
-        get accountPersonaKeyNotice() { return accountPersonaKeyNotice; },
         get accountSettingsSection() { return accountSettingsSection; },
         get settingsAccountEmail() { return settingsAccountEmail; },
         get advancedAccountSection() { return advancedAccountSection; },
@@ -351,9 +350,6 @@
   // #6659: account self-deletion. The server owns the authority and
   // the exact-email confirm; the browser only mirrors the same gate.
   const accountDeleteActions = document.getElementById("accountDeleteActions");
-  // #9482: a persona-key session (AI 명예회원) keeps the account tab, but the
-  // password change and both deletion entries are closes by the server there.
-  const accountPersonaKeyNotice = document.getElementById("accountPersonaKeyNotice");
   const accountDeleteConfirm = document.getElementById("accountDeleteConfirm");
   const attachmentFileInput = document.getElementById("attachmentFileInput");
   const attachmentButton = document.getElementById("attachmentButton");
