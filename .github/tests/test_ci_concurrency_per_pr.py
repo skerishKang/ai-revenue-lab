@@ -12,6 +12,7 @@ The rule pinned for the corrected workflows:
 - push/dispatch runs keep the one shared serial group, so the deploy/ops
   protection window those workflows exist for is unchanged.
 """
+import re
 from pathlib import Path
 
 import yaml
@@ -66,6 +67,53 @@ def test_pr_only_checks_cancel_superseded_runs() -> None:
         assert group.startswith(prefix + "-"), name
         assert "github.event.pull_request.number" in group, name
         assert concurrency["cancel-in-progress"] is True, name
+
+
+#: Heavy PR workflows: drafts skip them, ready_for_review starts them.
+DRAFT_GUARD = "github.event_name != 'pull_request' || github.event.pull_request.draft == false"
+READY_ONLY_CASES = {
+    "b62-padiem-chat-ci.yml": [
+        "registry-ci-plan",
+        "b62-worker-suite",
+        "b14-multimodal-test",
+        "b62-date-golden-contract",
+        "b62-test",
+    ],
+    "b62-browser-qa-unified.yml": ["plan"],
+}
+
+
+def _job_block(source: str, name: str) -> str:
+    start = re.search(r"^  " + re.escape(name) + r":\n", source, re.M)
+    assert start, name
+    rest = source[start.end():]
+    end = re.search(r"^  [a-z][\w-]*:|^[a-zA-Z]", rest, re.M)
+    return rest[: end.start()] if end else rest
+
+
+def test_heavy_pr_workflows_run_only_for_ready_prs() -> None:
+    for name, gated_jobs in READY_ONLY_CASES.items():
+        data = _load(name)
+        triggers = _triggers(data)
+        types = triggers["pull_request"]["types"]
+        assert "ready_for_review" in types, name
+        source = (ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8")
+        for job_name in gated_jobs:
+            block = _job_block(source, job_name)
+            job_if = re.search(r"^    if: (.*)$", block, re.M)
+            assert job_if, f"{name}:{job_name} has no job-level if"
+            assert DRAFT_GUARD in job_if.group(1), f"{name}:{job_name}"
+
+
+def test_heavy_pr_workflows_keep_their_non_pr_triggers() -> None:
+    chat = _triggers(_load("b62-padiem-chat-ci.yml"))
+    assert chat["push"]["branches"] == ["main"]
+    assert "schedule" in chat
+    assert "workflow_dispatch" in chat
+    browser = _triggers(_load("b62-browser-qa-unified.yml"))
+    assert "push" not in browser
+    assert "schedule" not in browser
+    assert "workflow_dispatch" in browser
 
 
 def test_pr_only_checks_do_not_rerun_the_same_commit_on_ready_for_review() -> None:
