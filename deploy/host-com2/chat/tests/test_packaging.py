@@ -265,3 +265,15 @@ class Backup(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HealthUnit(unittest.TestCase):
+    def test_health_unit_carries_state_environment_and_both_targets(self):
+        text = (HERE / "padiem-chat-com2-health.service").read_text(encoding="utf-8")
+        self.assertIn("User=padiem-chat", text)
+        self.assertIn("StateDirectory=padiem-chat-com2-health", text)
+        self.assertIn("EnvironmentFile=-/opt/padiem/chat-com2/.env", text)
+        self.assertIn("--target chat=http://127.0.0.1:8798/health", text)
+        self.assertIn("--target lovetree=http://127.0.0.1:8790/healthz", text)
+        self.assertNotIn("chat.padiem.net", text)
+        self.assertNotIn("0.0.0.0", text)
