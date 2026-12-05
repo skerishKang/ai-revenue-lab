@@ -49,11 +49,8 @@ CHANGED = {
         # #8008 16차: 값만 단정한다. 중요도 캡은 계산값을 바꾸지 않는 구현 detail.
         ("box-shadow", "0 20px 54px rgba(28, 36, 44, .16), inset 0 1px 0 rgba(255, 255, 255, .80), 0 0 0 1px var(--inset-veil-mist)"): 1,
     },
-    "padiem-settings.css": {
-        # background mist 1선언(glass 닫기 단추)은 #8001(대표 11-18 08:38)로
-        # 칸 바탕 var(--card-bg) 한 판 토큰이 되며 선언 자체가 사라졌다.
-        ("border-color", "var(--line-veil-mist)"): 1,
-    },
+    # #7811 C6: 설정 시트의 mist 테두리 선언은 ID 특이성 규칙에 늘 져서
+    # 칠해진 적이 없다. 덮개 규칙을 지웠고 토큰 값은 아래 계약에서 그대로 핀다.
 }
 
 LITERALS = ("rgba(255, 255, 255, .34)", "rgba(255,255,255,.34)")
@@ -85,7 +82,7 @@ def test_the_twelve_declarations_consume_the_right_role() -> None:
                     actual[(prop, normalized)] += 1
         assert actual == Counter(expected), sheet
         total += sum(actual.values())
-    assert total == 10  # Tooltip border now consumes its component-owned token.
+    assert total == 9  # Tooltip border now consumes its component-owned token; C6 removed one dead settings override.
 
 
 def test_swapping_the_tokens_back_returns_the_original_literal() -> None:
@@ -131,3 +128,21 @@ def test_sidebar_sheets_and_glass_sheet_stay_out() -> None:
         text = read_static(sheet)
         for name in ROOT_TOKENS:
             assert name not in text, (sheet, name)
+
+
+def test_mist_role_survives_the_removed_dead_selector() -> None:
+    # #7811 C6: the settings-sheet mist border could never win against the
+    # ID-specificity .settings-choice rule. Its role keeps the exact original
+    # value, no theme block redefines it, and the painted glass chip reads
+    # --accent-strong from the glass block.
+    settings = read_static("padiem-settings.css")
+    assert "var(--line-veil-mist)" not in settings
+    assert 'html[data-theme="padiem-glass"] .theme-option[aria-pressed="true"]' not in settings
+    rules = parse_rules(tokens_css())
+    root = next(r for r in rules if r.media is None and ":root" in r.selectors)
+    assert root.declarations.get("--line-veil-mist") == "rgba(255, 255, 255, .34)"
+    for rule in rules:
+        if rule.media is not None or any("data-theme" in s for s in rule.selectors):
+            assert "--line-veil-mist" not in rule.declarations, rule.selectors
+    glass = next(r for r in rules if 'html[data-theme="padiem-glass"]' in r.selectors)
+    assert glass.declarations.get("--accent-strong") == "#2f6f99"
