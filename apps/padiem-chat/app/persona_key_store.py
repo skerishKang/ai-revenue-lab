@@ -76,6 +76,14 @@ class PersonaKeyStore:
             "(SELECT 1 FROM platform_admin_roles a WHERE a.user_id=users.id)", user_id)
         return bool(rows) and rows[0].get("ai_tester") == 1
 
+    async def has_key_for_ai_customer(self, user_id: str) -> bool:
+        """Whether persona access applies, including accounts with only revoked keys."""
+        rows = await self._rows(
+            "SELECT 1 FROM users u JOIN persona_keys k ON k.user_id=u.id "
+            "WHERE u.id=? AND u.ai_tester=1 AND NOT EXISTS "
+            "(SELECT 1 FROM platform_admin_roles a WHERE a.user_id=u.id) LIMIT 1", user_id)
+        return bool(rows)
+
     async def create(self, user_id: str, key: str, created_by: str, label: str = "") -> dict:
         key_id = "pkey_" + secrets.token_hex(16)
         await self._db.batch([

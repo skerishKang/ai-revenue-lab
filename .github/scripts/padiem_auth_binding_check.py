@@ -14,6 +14,7 @@ import sys
 #: them yet; that absence is accepted. Whenever one is present it must still be
 #: the kind the baseline names. No other binding is optional.
 REVIEWED_SWITCH_VALUES = {
+    'PADIEM_AUTH_EMAIL_CONFIRMATION_ENABLED': 'true',
     'PADIEM_AUTH_EMAIL_RECOVERY_ENABLED': 'true',
     'PADIEM_AUTH_PASSWORD_FIND_ENABLED': 'true',
 }

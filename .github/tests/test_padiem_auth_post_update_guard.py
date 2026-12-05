@@ -45,7 +45,7 @@ class PostUpdate(unittest.TestCase):
                 verify_after(before, after, config, config)
 
     def test_reviewed_switch_variables_are_expected_after_a_first_deploy(self):
-        names = ('PADIEM_AUTH_EMAIL_RECOVERY_ENABLED', 'PADIEM_AUTH_PASSWORD_FIND_ENABLED')
+        names = ('PADIEM_AUTH_EMAIL_CONFIRMATION_ENABLED', 'PADIEM_AUTH_EMAIL_RECOVERY_ENABLED', 'PADIEM_AUTH_PASSWORD_FIND_ENABLED')
         clients = json.dumps({'b62': {'value': 'existing'}})
         plain = {'name': 'PADIEM_AUTH_CLIENTS', 'type': 'plain_text', 'sha256': digest(clients)}
         before = {'success': True, 'result': {'bindings': [plain]}, 'client_fingerprints': fingerprints(clients)}

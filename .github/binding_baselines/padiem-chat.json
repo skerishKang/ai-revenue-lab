@@ -92,6 +92,10 @@
       "type": "secret_text"
     },
     {
+      "name": "PADIEM_AUTH_EMAIL_CONFIRMATION_ENABLED",
+      "type": "plain_text"
+    },
+    {
       "name": "PADIEM_CHAT_ANONYMOUS_BURST_LIMIT",
       "type": "plain_text"
     },

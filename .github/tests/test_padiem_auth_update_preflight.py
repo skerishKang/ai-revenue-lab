@@ -233,7 +233,7 @@ class Check(unittest.TestCase):
 
     def test_reviewed_switch_variables_are_exactly_true_and_may_be_new(self):
         import hashlib
-        names = ('PADIEM_AUTH_EMAIL_RECOVERY_ENABLED', 'PADIEM_AUTH_PASSWORD_FIND_ENABLED')
+        names = ('PADIEM_AUTH_EMAIL_CONFIRMATION_ENABLED', 'PADIEM_AUTH_EMAIL_RECOVERY_ENABLED', 'PADIEM_AUTH_PASSWORD_FIND_ENABLED')
         both = {**config, 'vars': {name: 'true' for name in names}}
         # First introduction: the live Worker does not carry them yet.
         m.validate_config(both, base)
@@ -250,9 +250,9 @@ class Check(unittest.TestCase):
         for bad in ('True', 'false', ' true', '1', '', True):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 m.validate_config({**config, 'vars': {names[0]: bad}}, base)
-        # The confirmation-mail switch stays unreviewed.
-        with self.assertRaises(ValueError):
-            m.validate_config({**config, 'vars': {'PADIEM_AUTH_EMAIL_CONFIRMATION_ENABLED': 'true'}}, base)
+        # Confirmation is reviewed too; the real config keeps it absent/off
+        # until a separately reviewed activation change.
+        m.validate_config({**config, 'vars': {'PADIEM_AUTH_EMAIL_CONFIRMATION_ENABLED': 'true'}}, base)
 
     def test_real_files_let_the_two_switches_arrive_with_one_update_and_leave_with_a_rollback(self):
         import hashlib, json, tempfile, tomllib
