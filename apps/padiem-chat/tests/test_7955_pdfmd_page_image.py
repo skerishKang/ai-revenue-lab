@@ -349,7 +349,7 @@ _BAND_HTML = """<!DOCTYPE html>
 <html lang="ko" data-theme="padiem-home"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="./padiem-themes.css">
-<link rel="stylesheet" href="./sidebar-utility.css">
+<link rel="stylesheet" href="./sidebar.css">
 <link rel="stylesheet" href="./standalone-views.css">
 <link rel="stylesheet" href="./util-menu.css">
 <link rel="stylesheet" href="./util-app.css">

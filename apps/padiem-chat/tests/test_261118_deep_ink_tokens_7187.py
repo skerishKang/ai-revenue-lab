@@ -43,10 +43,8 @@ CHANGED = {
         # !important만 제거해 정상 선언 7곳으로 합쳤다(전체 사용처는 여전히 7곳).
         ("color", "var(--text-deep-ink)"): 7,
     },
-    "padiem-settings.css": {
-        ("background", "var(--swatch-deep-ink)"): 1,
-        ("border-color", "var(--swatch-deep-ink)"): 1,
-    },
+    # #7811 C6: padiem-home 선택 칸의 두 선언은 ID 특이성 규칙에 늘 져서
+    # 칠해진 적이 없다. 덮개 규칙을 지웠고 토큰 값은 아래 계약에서 그대로 핀다.
 }
 
 LITERAL = "#1a2230"
@@ -78,8 +76,8 @@ def test_the_declarations_consume_the_right_role() -> None:
                     actual[(prop, normalized)] += 1
         assert actual == Counter(expected), sheet
         total += sum(actual.values())
-    # 13선언으로 옮겼고(#7187 6차), #7811 C3에서 3선언이 이 시트들을 떠나 10선언이다.
-    assert total == 9  # Tooltip now consumes a component-owned palette token.
+    # 13선언으로 옮겼고(#7187 6차), #7811 C3에서 3선언, C6에서 2선언이 떠났다.
+    assert total == 7  # Tooltip now consumes a component-owned palette token.
 
 
 def test_swapping_the_tokens_back_returns_the_original_literal() -> None:
@@ -116,7 +114,25 @@ def test_consumers_load_tokens_first() -> None:
 
 
 def test_sidebar_sheets_and_glass_sheet_stay_out() -> None:
-    for sheet in ("padiem-glass.css", "sidebar-unified.css", "sidebar-utility.css"):
+    for sheet in ("padiem-glass.css", "sidebar-unified.css", "sidebar.css"):
         text = read_static(sheet)
         for name in ROOT_TOKENS:
             assert name not in text, (sheet, name)
+
+
+def test_deep_ink_roles_survive_the_removed_dead_selector() -> None:
+    # #7811 C6: the two settings-sheet consumers were dead declarations.
+    # The role keeps its exact pre-change value, the painted home chip now
+    # resolves through --accent-strong in its own block, and the role is not
+    # redefined by any other theme block.
+    settings = read_static("padiem-settings.css")
+    assert "var(--swatch-deep-ink)" not in settings
+    assert 'html[data-theme="padiem-home"] .theme-option[aria-pressed="true"]' not in settings
+    rules = parse_rules(tokens_css())
+    root = next(r for r in rules if r.media is None and ":root" in r.selectors)
+    assert root.declarations.get("--swatch-deep-ink") == "#1a2230"
+    for rule in rules:
+        if rule.media is not None or any("data-theme" in s for s in rule.selectors):
+            assert "--swatch-deep-ink" not in rule.declarations, rule.selectors
+    home = next(r for r in rules if 'html[data-theme="padiem-home"]' in r.selectors)
+    assert home.declarations.get("--accent-strong") == "#2a5fa8"

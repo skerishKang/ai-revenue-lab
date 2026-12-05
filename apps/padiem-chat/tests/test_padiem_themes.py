@@ -345,26 +345,38 @@ def test_bright_theme_assistant_answer_subtree_contrast():
 
 
 def test_bright_theme_status_badge_is_readable_in_chat_and_claw():
-    # Status badge: the runtime status badge (.demo-label) carried near-white
-    # text on a bright page in the Claw shell. The same rule now covers both
-    # product states, and the dark/cinematic surfaces keep their near-white
-    # badge on their dark background.
-    for theme in ["light", "padiem-home"]:
-        selector = (
-            f'html[data-theme="{theme}"] '
-            '.app-shell:is([data-state="chat"],[data-state="claw"]) .demo-label'
-        )
-        head = sheets.rules_with_selector("padiem-themes.css", selector)
-        assert head, f"missing bright status badge override {selector}"
-        decls = [decl for rule in head for decl in rule.decls]
-        assert any(decl.prop == "color" for decl in decls), selector
-        # The Chat-only selector was the source of the defect.
-        chat_only = f'html[data-theme="{theme}"] .app-shell[data-state="chat"] .demo-label'
-        assert not sheets.rules_with_selector("padiem-themes.css", chat_only), chat_only
-    glass = (
-        'html[data-theme="padiem-glass"] '
-        '.app-shell:is([data-state="chat"],[data-state="claw"]) .demo-label'
-    )
+    # A shared badge rule keeps Claw on the same bright palette as Chat.
+    badge = '.app-shell:is([data-state="chat"],[data-state="claw"]) .demo-label'
+    assert not sheets.rules_with_selector("padiem-themes.css", ".demo-label")
+    base_badge = sheets.rules_with_selector("padiem-editorial.css", ".demo-label")
+    assert [rule.selector for rule in base_badge] == [badge]
+    assert sheets.decl_map(base_badge[0]) == {
+        "padding": "3px 8px 2px",
+        "border": "1px solid var(--editorial-status-badge-edge, var(--editorial-chip-edge))",
+        "border-radius": "6px",
+        "background": "var(--editorial-status-badge-surface, var(--surface-veil-faint))",
+        "color": "var(--editorial-status-badge-ink, var(--editorial-faint-text))",
+        "font-size": "11px",
+        "font-weight": "550",
+        "letter-spacing": ".025em",
+    }
+
+    token_values = {
+        "--editorial-status-badge-surface": ("var(--accent-soft)", "var(--themes-home-glass-wash)"),
+        "--editorial-status-badge-edge": ("var(--line)", "var(--themes-home-ink-rule)"),
+        "--editorial-status-badge-ink": ("var(--muted)", "var(--muted)"),
+    }
+    for token, values in token_values.items():
+        owners = [
+            (rule.selector, decl.value)
+            for rule in sheets.rules("padiem-tokens.css")
+            for decl in rule.decls if decl.prop == token
+        ]
+        assert owners == [
+            (f'html[data-theme="{theme}"]', value)
+            for theme, value in zip(("light", "padiem-home"), values, strict=True)
+        ], token
+    glass = f'html[data-theme="padiem-glass"] {badge}'
     glass_head = sheets.rules_with_selector("padiem-glass-portrait.css", glass)
     assert glass_head, "missing glass status badge override"
     assert any(decl.prop == "color" and "#78838c" in decl.value
@@ -372,32 +384,11 @@ def test_bright_theme_status_badge_is_readable_in_chat_and_claw():
     assert not sheets.rules_with_selector(
         "padiem-glass-portrait.css",
         'html[data-theme="padiem-glass"] .app-shell[data-state="chat"] .demo-label')
-    # The shared editorial badge shape covers both product states.
-    assert sheets.rules_with_selector(
-        "padiem-editorial.css",
-        '.app-shell:is([data-state="chat"],[data-state="claw"]) .demo-label')
-    assert not sheets.rules_with_selector(
-        "padiem-editorial.css", '.app-shell[data-state="chat"] .demo-label')
     # The unscoped dark-surface badge stays: dark and cinematic themes still
     # need a near-white badge on their dark background.
     assert sheets.rules_with_selector("padiem-surfaces.css", ".demo-label")
 
-def test_c3_home_answer_and_demo_label_no_important():
-    """These theme-qualified rules outrank the later generic base owners."""
-    wanted = {
-        'html[data-theme="padiem-home"] .app-shell:is([data-state="chat"],[data-state="claw"]) .demo-label': {
-            'background': 'var(--themes-home-glass-wash)',
-            'border-color': 'var(--themes-home-ink-rule)',
-            'color': 'var(--muted)',
-        },
-    }
-    actual = {
-        rule.selector: sheets.decl_map(rule)
-        for rule in sheets.rules('padiem-themes.css')
-        if rule.selector in wanted
-    }
-    assert actual == wanted
-    assert all('!important' not in value for props in actual.values() for value in props.values())
+def test_c3_home_answer_ink_and_meta_no_important():
     # The chat answer uses the exact former home ink through its role token.
     shared_answer = (
         'html:is([data-theme="light"],[data-theme="padiem-home"]) '

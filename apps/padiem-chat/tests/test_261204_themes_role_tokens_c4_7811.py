@@ -58,14 +58,20 @@ def test_no_new_token_is_defined_outside_its_themes():
             assert sheets.token_value(theme, token) is None, (token, theme)
 
 
-def test_the_sheet_reads_each_new_token_where_the_literal_was():
+def test_each_role_token_reaches_its_original_consumer():
     reads = {}
     for rule in sheets.rules(SHEET):
         for decl in rule.decls:
             for token in NEW_TOKENS:
                 if re.search(rf"var\({re.escape(token)}\)", decl.value):
                     reads[token] = reads.get(token, 0) + 1
-    assert set(reads) == set(NEW_TOKENS), sorted(set(NEW_TOKENS) - set(reads))
+    badge_fill = "--themes-home-glass-wash"
+    assert set(reads) == set(NEW_TOKENS) - {badge_fill}
+    assert sheets.token_value("padiem-home", "--editorial-status-badge-surface") == f"var({badge_fill})"
+    badge = sheets.rules_with_selector("padiem-editorial.css", ".demo-label")
+    assert [sheets.decl_map(rule)["background"] for rule in badge] == [
+        "var(--editorial-status-badge-surface, var(--surface-veil-faint))"
+    ]
 
 
 def test_no_colour_literal_repeats_in_a_declaration_of_the_sheet():
@@ -91,5 +97,6 @@ def test_exactly_two_important_declarations_remain_and_they_are_the_two_document
 
 
 def test_the_sheet_keeps_its_rule_count():
-    # A repeated literal is replaced in place; no rule is added, merged or moved.
-    assert len(sheets.rules(SHEET)) == 87  # the parser count before this pass, unchanged
+    # C3 absorbed two bright-theme preparation badge overrides into their component.
+    assert not sheets.rules_with_selector(SHEET, ".demo-label")
+    assert len(sheets.rules(SHEET)) == 85

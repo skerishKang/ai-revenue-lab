@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import re
 
+from css_rules import parse_rules
+
 # #8060: sheet reads live in the _support accessor. The assertions below stay
 # unchanged: parsed token values, computed luma and source-structure ownership.
 from _support import claw_static
@@ -172,15 +174,35 @@ def test_cinematic_atmosphere_is_absorbed_into_theme_owner_only():
 
 
 def test_settings_theme_controls_differ_between_dark_and_cinematic():
-    # #7476-14: the picker rules now live in the consolidated settings sheet.
-    css = THEMES_CSS + "\n" + SETTINGS_CSS
-    selector = 'html[data-theme="{theme}"] .theme-option[aria-pressed="true"] {{'
-    dark_active = css.split(selector.format(theme="dark"))[1].split("}")[0]
-    cin_active = css.split(selector.format(theme="cinematic"))[1].split("}")[0]
-    assert dark_active.strip() != cin_active.strip()
-    # Dark active chip stays flat; cinematic active chip carries the film glow.
-    assert "box-shadow: none" in dark_active
-    assert "rgba(136,201,255" in cin_active
+    # #7811 C6: the old data-theme selected-chip overrides never painted —
+    # the ID-specificity .settings-choice rule won in every theme. Those dead
+    # blocks are gone, so this test now pins the rule that actually paints and
+    # the exact dark/cinematic role values it resolves to. The assertion is
+    # narrower in source location and no weaker: a leaked, changed or missing
+    # role still fails it.
+    selected = [
+        rule for rule in parse_rules(SETTINGS_CSS)
+        if '#settingsDialog .settings-choice[aria-pressed="true"]' in rule.selectors
+    ]
+    assert len(selected) == 1
+    declared = selected[0].declarations
+    assert declared["background"] == "var(--accent-soft)"
+    assert declared["border-color"] == "var(--accent-strong)"
+    assert declared["box-shadow"] == "inset 0 0 0 1px var(--accent-strong)"
+    assert declared["color"] == "var(--accent-strong)"
+    assert "!important" not in " ".join(declared.values())
+
+    dark = _token_block("dark")
+    cinematic = _token_block("cinematic")
+    assert _token(dark, "--accent-soft") == "rgba(159,192,221,.08)"
+    assert _token(dark, "--accent-strong") == "#d1ebfb"
+    assert _token(cinematic, "--accent-soft") == "rgba(136,201,255,.10)"
+    assert _token(cinematic, "--accent-strong") == "#d7ebfa"
+    assert _token(dark, "--accent-strong") != _token(cinematic, "--accent-strong")
+    for theme in ("light", "padiem-home", "padiem-glass"):
+        assert _token(_token_block(theme), "--accent-strong") not in ("#d1ebfb", "#d7ebfa")
+    for theme in ("dark", "cinematic"):
+        assert f'html[data-theme="{theme}"] .theme-option[aria-pressed="true"]' not in SETTINGS_CSS
 
 
 def test_theme_color_meta_map_matches_updated_backgrounds():

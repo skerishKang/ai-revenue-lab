@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 
@@ -11,18 +12,14 @@ from _support.sidebar_history_open import OPEN_HISTORY_INIT
 VIEWPORTS = ((1440, 844), (1440, 900), (1920, 1080), (1440, 768), (768, 1024))
 THEMES = ("padiem-glass", "light")
 
-FILL = """() => {
-  const projects = document.getElementById('projectsSection');
-  const history = document.getElementById('historySection');
-  projects.hidden = false; projects.classList.remove('is-collapsed');
-  history.hidden = false; history.classList.remove('is-collapsed');
-  document.getElementById('projectsList').innerHTML = Array.from({length: 10}, (_, i) =>
-    '<div class="project-row"><button type="button" class="project-item">Project ' + i + '</button></div>').join('');
-  document.getElementById('historyList').innerHTML = Array.from({length: 20}, (_, i) =>
-    '<div class="history-row"><button type="button" class="history-item">History ' + i + '</button></div>').join('');
-  document.getElementById('projectsEmpty').hidden = true;
-  document.getElementById('historyEmpty').hidden = true;
-}"""
+PROJECTS = {"projects": [
+    {"id": f"proj_{index:032x}", "name": f"Project {index}"}
+    for index in range(10)
+]}
+HISTORY = {"conversations": [
+    {"id": f"chat_{index:032x}", "title": f"History {index}"}
+    for index in range(20)
+]}
 
 MEASURE = """() => {
   const rect = (node) => { const r = node.getBoundingClientRect(); return {top: r.top, bottom: r.bottom}; };
@@ -87,10 +84,17 @@ def test_sidebar_scrolls_as_a_whole_only_while_the_util_submenu_is_expanded(
     page.add_init_script(OPEN_HISTORY_INIT)
     page.route("**/api/auth/status", lambda route: route.fulfill(
         status=200, content_type="application/json", body=json.dumps(AUTH)))
+    # Seed the server responses so an in-flight read cannot replace the lists
+    # between the initial and restored layout measurements.
+    page.route("**/api/projects", lambda route: route.fulfill(status=200, json=PROJECTS))
+    page.route(re.compile(r"/api/conversations(?:\?.*)?$"),
+               lambda route: route.fulfill(status=200, json=HISTORY))
     try:
         page.goto(calendar_site + "?theme=" + theme, wait_until="domcontentloaded")
         page.locator(".sidebar-account[data-account-state='signed_in']").wait_for(timeout=15000)
-        page.evaluate(FILL)
+        page.wait_for_function("""() =>
+            document.querySelectorAll('#projectsList .project-row').length === 10 &&
+            document.querySelectorAll('#historyList .history-row').length === 20""")
         if not desktop:
             page.evaluate("document.getElementById('mobileMenu').click()")
         collapsed = page.evaluate(MEASURE)
