@@ -196,8 +196,13 @@ async def pc_online_now(
     sleep = sleep or asyncio.sleep
     monotonic = monotonic or time.monotonic
     row = await _load(state, device_id)
+    # #261202: a receipt written while this read was in flight is not in the
+    # future. The reader judged a fresh PC offline because it compared the row
+    # with a moment taken before the read; judge with the later of the two.
+    read_at = datetime.now(timezone.utc)
+    judged = read_at if read_at > moment else moment
     if isinstance(row, Mapping) and row.get("device_id") == device_id:
-        if mesh_presence_connected(row, device_id=device_id, now=moment):
+        if mesh_presence_connected(row, device_id=device_id, now=judged):
             return True
         absent = False
     else:
@@ -219,7 +224,7 @@ async def pc_online_now(
     task = pending.get(device_id)
     if task is None or task.done():
         task = asyncio.ensure_future(_confirm_and_store(
-            state, device_id, now=moment, budget_seconds=budget_seconds,
+            state, device_id, now=judged, budget_seconds=budget_seconds,
             sleep=sleep, monotonic=monotonic,
         ))
         pending[device_id] = task

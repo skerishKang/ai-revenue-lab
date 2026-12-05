@@ -111,6 +111,20 @@ def test_fresh_receipt_is_not_asked_about():
     assert drive.asks == 0
 
 
+def test_a_receipt_written_while_the_read_was_in_flight_is_fresh():
+    """#261202: a row stamped after the caller's moment is not in the future."""
+    stamped = datetime.now(timezone.utc)
+    presence = PresenceStore({DEVICE: {**receipt(), "received_at": stamped.isoformat()}})
+    drive = DriveStore()
+    clock = Clock()
+    asked_at = stamped - timedelta(milliseconds=5)
+    assert asyncio.run(instant.pc_online_now(
+        state(presence=presence, drive=drive), DEVICE, now=asked_at,
+        sleep=clock.sleep, monotonic=clock.monotonic,
+    )) is True
+    assert drive.asks == 0
+
+
 def test_stale_receipt_is_confirmed_once_and_stamped():
     presence = PresenceStore({DEVICE: receipt(seconds_ago=600)})
     drive = DriveStore()
