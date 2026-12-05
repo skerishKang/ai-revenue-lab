@@ -7,10 +7,10 @@
 | 저장소 · 기준 리비전 | `ai-revenue-lab` · `a28e479f3d26c4aa57efbec8cfe4fef957e53eeb` |
 | 작업 브랜치 | `refactor/7811-c4-sidebar-261205` |
 | 작업 유형 | CSS 구조 정리. 새 화면 설계 없음 |
-| 첫 묶음 허용 경로 | `apps/padiem-chat/static/{index.html,sidebar-history-scroll.css,sidebar-util-expanded-scroll.css,sidebar.css}`, React의 `src/styles/operational.css`, 관련 로더·회귀 가드의 시트 참조, 이 계획과 검증 증거 |
+| 첫 묶음 허용 경로 | `apps/padiem-chat/static/{index.html,sidebar-utility.css,sidebar-util-expanded-scroll.css,sidebar.css,padiem-tokens.css}`, React의 `src/styles/operational.css`, 관련 로더·회귀 가드의 시트 참조, 이 계획과 검증 증거 |
 | 제외 | `styles.css`, 관리자·단독 페이지 시트, 서버·JS 동작·운영 배포, 두 번째 구현 |
 | 수락 조건 | 한 시트에서 최대 60개 선언 처리. 다섯 테마 두 폭의 해당 화면에서 원시·보정 픽셀 차이 각각 0, 대조쌍 0, 변경 규칙 변조 검출, 구조 래칫과 관련 시험·CI 통과 후 Ready |
-| 실행 상태 | 기준 화면 대비 결함을 재현해 CSS 구현을 보류했다. |
+| 실행 상태 | 아바타 대비 수리를 별도 진행한다. 수리 병합 후 C4 분기에 최신 main을 일반 병합한다. |
 
 ## 로드 순서와 현재 규모
 
@@ -79,87 +79,77 @@
 
 아래 승자는 여섯 시트 안에서의 동일 대상 경쟁 결과다. 상태·구체도가 다른 선언이나 다른 시트가 이기는 경우는 위 표에 따로 적었다.
 
-| 선택자 | 속성 | 앞 값 → 승자 | 승리 이유 |
-| --- | --- | --- | --- |
+| 선택자 | 속성 | 앞 값 → 승자 | 승리 이유 | 정리 PR |
+| --- | --- | --- | --- | --- |
 
-| `html body .app-shell .sidebar .history-actions > .history-more` | `background` | sidebar-unified.css:143 `transparent` → sidebar-history-scroll.css:112 `transparent` | 같은 구체도의 뒤 시트 |
-| `html body .app-shell .sidebar .history-actions > .history-more` | `border` | sidebar-unified.css:141 `0` → sidebar-history-scroll.css:114 `0` | 같은 구체도의 뒤 시트 |
-| `html body .app-shell .sidebar .history-actions > .history-more` | `box-shadow` | sidebar-unified.css:144 `none` → sidebar-history-scroll.css:115 `none` | 같은 구체도의 뒤 시트 |
-| `html body .app-shell .sidebar .project-row > .project-manage svg` | `display` | sidebar-unified.css:132 `block` → sidebar-section-polish.css:145 `block` | 같은 구체도의 뒤 시트 |
-| `html body .app-shell .sidebar .project-row > .project-manage svg` | `flex` | sidebar-unified.css:133 `0 0 19px` → sidebar-section-polish.css:146 `0 0 19px` | 같은 구체도의 뒤 시트 |
-| `html body .app-shell .sidebar .project-row > .project-manage svg` | `height` | sidebar-unified.css:131 `19px` → sidebar-section-polish.css:148 `19px` | 같은 구체도의 뒤 시트 |
-| `html body .app-shell .sidebar .project-row > .project-manage svg` | `width` | sidebar-unified.css:130 `19px` → sidebar-section-polish.css:147 `19px` | 같은 구체도의 뒤 시트 |
-| `html body .app-shell .sidebar .project-row > .project-manage` | `display` | sidebar-unified.css:126 `grid` → sidebar-section-polish.css:138 `flex !important` | !important |
-| `html body .app-shell .sidebar .project-row > .project-manage` | `font-size` | sidebar-unified.css:125 `0` → sidebar-section-polish.css:142 `0` | 같은 구체도의 뒤 시트 |
-| `html body .app-shell .sidebar .sidebar-bottom` | `bottom` | sidebar-utility.css:609 `0` → sidebar-history-scroll.css:71 `auto` | 921px 이상 뒤 시트. 모바일은 앞 선언 |
-| `html body .app-shell .sidebar .sidebar-bottom` | `position` | sidebar-utility.css:608 `sticky` → sidebar-history-scroll.css:70 `static` | 921px 이상 뒤 시트. 모바일은 앞 선언 |
-| `html body .app-shell .sidebar :is(.project-row, .history-row) > :is(.project-item, .history-item)` | `flex` | sidebar-unified.css:91 `1 1 0` → sidebar-section-polish.css:123 `1 1 0` | 같은 구체도의 뒤 시트 |
-| `html body .app-shell .sidebar :is(.project-row, .history-row) > :is(.project-item, .history-item)` | `height` | sidebar-unified.css:94 `44px` → sidebar-section-polish.css:124 `44px` | 같은 구체도의 뒤 시트 |
-| `html body .app-shell .sidebar :is(.project-row, .history-row) > :is(.project-item, .history-item)` | `min-height` | sidebar-unified.css:95 `44px` → sidebar-section-polish.css:125 `44px` | 같은 구체도의 뒤 시트 |
-| `html body .app-shell .sidebar :is(.project-row, .history-row) > :is(.project-item, .history-item)` | `padding` | sidebar-unified.css:96 `0 10px` → sidebar-section-polish.css:126 `0 10px` | 같은 구체도의 뒤 시트 |
-| `html body .app-shell .sidebar :is(.project-row, .history-row) > :is(.project-item, .history-item, .project-manage, .history-actions)` | `background` | sidebar-section-polish.css:18 `transparent` · sidebar-section-polish.css:114 `transparent` → sidebar-history-scroll.css:112 `transparent` | 같은 구체도의 뒤 시트 |
-| `html body .app-shell .sidebar :is(.project-row, .history-row) > :is(.project-item, .history-item, .project-manage, .history-actions)` | `background-color` | sidebar-section-polish.css:19 `transparent` · sidebar-section-polish.css:115 `transparent` → sidebar-history-scroll.css:113 `transparent` | 같은 구체도의 뒤 시트 |
-| `html body .app-shell .sidebar :is(.project-row, .history-row) > :is(.project-item, .history-item, .project-manage, .history-actions)` | `border` | sidebar-history-scroll.css:114 `0` → sidebar-section-polish.css:116 `0 !important` | !important |
-| `html body .app-shell .sidebar :is(.project-row, .history-row) > :is(.project-item, .history-item, .project-manage, .history-actions)` | `box-shadow` | sidebar-section-polish.css:21 `none` · sidebar-section-polish.css:118 `none` → sidebar-history-scroll.css:115 `none` | 같은 구체도의 뒤 시트 |
-| `html body .app-shell .sidebar :is(.project-row, .history-row) > :is(.project-manage, .history-actions)` | `border-radius` | sidebar-unified.css:119 `0 10px 10px 0` → sidebar-section-polish.css:135 `0 10px 10px 0` | 같은 구체도의 뒤 시트 |
-| `html body .app-shell .sidebar :is(.project-row, .history-row) > :is(.project-manage, .history-actions)` | `color` | sidebar-unified.css:122 `inherit` → sidebar-section-polish.css:171 `inherit` | 같은 구체도의 뒤 시트 |
-| `html body .app-shell .sidebar :is(.project-row, .history-row) > :is(.project-manage, .history-actions)` | `flex` | sidebar-unified.css:111 `0 0 44px` → sidebar-section-polish.css:129 `0 0 44px` | 같은 구체도의 뒤 시트 |
-| `html body .app-shell .sidebar :is(.project-row, .history-row) > :is(.project-manage, .history-actions)` | `height` | sidebar-unified.css:113 `44px` → sidebar-section-polish.css:132 `44px` | 같은 구체도의 뒤 시트 |
-| `html body .app-shell .sidebar :is(.project-row, .history-row) > :is(.project-manage, .history-actions)` | `min-height` | sidebar-unified.css:115 `44px` → sidebar-section-polish.css:133 `44px` | 같은 구체도의 뒤 시트 |
-| `html body .app-shell .sidebar :is(.project-row, .history-row) > :is(.project-manage, .history-actions)` | `min-width` | sidebar-unified.css:114 `44px` → sidebar-section-polish.css:130 `44px` | 같은 구체도의 뒤 시트 |
-| `html body .app-shell .sidebar :is(.project-row, .history-row) > :is(.project-manage, .history-actions)` | `padding` | sidebar-unified.css:116 `0` → sidebar-section-polish.css:134 `0` | 같은 구체도의 뒤 시트 |
-| `html body .app-shell .sidebar :is(.project-row, .history-row) > :is(.project-manage, .history-actions)` | `width` | sidebar-unified.css:112 `44px` → sidebar-section-polish.css:131 `44px` | 같은 구체도의 뒤 시트 |
-| `html body .app-shell .sidebar :is(.project-row, .history-row)` | `align-items` | sidebar-unified.css:73 `center` → sidebar-section-polish.css:101 `center` | 같은 구체도의 뒤 시트 |
-| `html body .app-shell .sidebar :is(.project-row, .history-row)` | `background` | sidebar-unified.css:80 `var(--sidebar-unified-row-wash)` → sidebar-section-polish.css:105 `var(--sidebar-section-polish-row-bg)` | 같은 구체도의 뒤 시트 |
-| `html body .app-shell .sidebar :is(.project-row, .history-row)` | `border` | sidebar-unified.css:78 `1px solid transparent` → sidebar-section-polish.css:106 `1px solid var(--line)` | 같은 구체도의 뒤 시트 |
-| `html body .app-shell .sidebar :is(.project-row, .history-row)` | `border-radius` | sidebar-unified.css:79 `var(--radius-sm)` → sidebar-section-polish.css:107 `11px` | 같은 구체도의 뒤 시트 |
-| `html body .app-shell .sidebar :is(.project-row, .history-row)` | `display` | sidebar-unified.css:72 `flex` → sidebar-section-polish.css:100 `flex` | 같은 구체도의 뒤 시트 |
-| `html body .app-shell .sidebar :is(.project-row, .history-row)` | `gap` | sidebar-unified.css:74 `0` → sidebar-section-polish.css:102 `0` | 같은 구체도의 뒤 시트 |
-| `html body .app-shell .sidebar :is(.project-row, .history-row)` | `min-height` | sidebar-unified.css:77 `44px` → sidebar-section-polish.css:103 `46px` | 같은 구체도의 뒤 시트 |
-| `html:not([data-glass-mode]) body .app-shell .sidebar .project-row:has(.project-item[aria-current="true"])` | `background` | sidebar-section-polish.css:13 `var(--sidebar-section-polish-row-current-bg)` → sidebar-history-scroll.css:106 `var(--sidebar-history-scroll-row-active-bg)` | 같은 구체도의 뒤 시트 |
-| `html:not([data-glass-mode]) body .app-shell .sidebar :is(.project-row, .history-row)` | `background` | sidebar-section-polish.css:4 `var(--sidebar-section-polish-row-bg)` → sidebar-history-scroll.css:93 `transparent` | 같은 구체도의 뒤 시트 |
-| `html:not([data-glass-mode]) body .app-shell .sidebar :is(.project-row, .history-row)` | `border` | sidebar-section-polish.css:5 `1px solid var(--line)` → sidebar-history-scroll.css:95 `0` | 같은 구체도의 뒤 시트 |
+| `html body .app-shell .sidebar .history-actions > .history-more` | `background` | sidebar-unified.css:143 `transparent` → sidebar-history-scroll.css:112 `transparent` | 같은 구체도의 뒤 시트 | 9 |
+| `html body .app-shell .sidebar .history-actions > .history-more` | `border` | sidebar-unified.css:141 `0` → sidebar-history-scroll.css:114 `0` | 같은 구체도의 뒤 시트 | 9 |
+| `html body .app-shell .sidebar .history-actions > .history-more` | `box-shadow` | sidebar-unified.css:144 `none` → sidebar-history-scroll.css:115 `none` | 같은 구체도의 뒤 시트 | 9 |
+| `html body .app-shell .sidebar .project-row > .project-manage svg` | `display` | sidebar-unified.css:132 `block` → sidebar-section-polish.css:145 `block` | 같은 구체도의 뒤 시트 | 9 |
+| `html body .app-shell .sidebar .project-row > .project-manage svg` | `flex` | sidebar-unified.css:133 `0 0 19px` → sidebar-section-polish.css:146 `0 0 19px` | 같은 구체도의 뒤 시트 | 9 |
+| `html body .app-shell .sidebar .project-row > .project-manage svg` | `height` | sidebar-unified.css:131 `19px` → sidebar-section-polish.css:148 `19px` | 같은 구체도의 뒤 시트 | 9 |
+| `html body .app-shell .sidebar .project-row > .project-manage svg` | `width` | sidebar-unified.css:130 `19px` → sidebar-section-polish.css:147 `19px` | 같은 구체도의 뒤 시트 | 9 |
+| `html body .app-shell .sidebar .project-row > .project-manage` | `display` | sidebar-unified.css:126 `grid` → sidebar-section-polish.css:138 `flex !important` | !important | 8 |
+| `html body .app-shell .sidebar .project-row > .project-manage` | `font-size` | sidebar-unified.css:125 `0` → sidebar-section-polish.css:142 `0` | 같은 구체도의 뒤 시트 | 8 |
+| `html body .app-shell .sidebar .sidebar-bottom` | `bottom` | sidebar-utility.css:609 `0` → sidebar-history-scroll.css:71 `auto` | 921px 이상 뒤 시트. 모바일은 앞 선언 | 2 |
+| `html body .app-shell .sidebar .sidebar-bottom` | `position` | sidebar-utility.css:608 `sticky` → sidebar-history-scroll.css:70 `static` | 921px 이상 뒤 시트. 모바일은 앞 선언 | 2 |
+| `html body .app-shell .sidebar :is(.project-row, .history-row) > :is(.project-item, .history-item)` | `flex` | sidebar-unified.css:91 `1 1 0` → sidebar-section-polish.css:123 `1 1 0` | 같은 구체도의 뒤 시트 | 8 |
+| `html body .app-shell .sidebar :is(.project-row, .history-row) > :is(.project-item, .history-item)` | `height` | sidebar-unified.css:94 `44px` → sidebar-section-polish.css:124 `44px` | 같은 구체도의 뒤 시트 | 8 |
+| `html body .app-shell .sidebar :is(.project-row, .history-row) > :is(.project-item, .history-item)` | `min-height` | sidebar-unified.css:95 `44px` → sidebar-section-polish.css:125 `44px` | 같은 구체도의 뒤 시트 | 8 |
+| `html body .app-shell .sidebar :is(.project-row, .history-row) > :is(.project-item, .history-item)` | `padding` | sidebar-unified.css:96 `0 10px` → sidebar-section-polish.css:126 `0 10px` | 같은 구체도의 뒤 시트 | 8 |
+| `html body .app-shell .sidebar :is(.project-row, .history-row) > :is(.project-item, .history-item, .project-manage, .history-actions)` | `background` | sidebar-section-polish.css:18 `transparent` · sidebar-section-polish.css:114 `transparent` → sidebar-history-scroll.css:112 `transparent` | 같은 구체도의 뒤 시트 | 4 |
+| `html body .app-shell .sidebar :is(.project-row, .history-row) > :is(.project-item, .history-item, .project-manage, .history-actions)` | `background-color` | sidebar-section-polish.css:19 `transparent` · sidebar-section-polish.css:115 `transparent` → sidebar-history-scroll.css:113 `transparent` | 같은 구체도의 뒤 시트 | 4 |
+| `html body .app-shell .sidebar :is(.project-row, .history-row) > :is(.project-item, .history-item, .project-manage, .history-actions)` | `border` | sidebar-history-scroll.css:114 `0` → sidebar-section-polish.css:116 `0 !important` | !important | 4 |
+| `html body .app-shell .sidebar :is(.project-row, .history-row) > :is(.project-item, .history-item, .project-manage, .history-actions)` | `box-shadow` | sidebar-section-polish.css:21 `none` · sidebar-section-polish.css:118 `none` → sidebar-history-scroll.css:115 `none` | 같은 구체도의 뒤 시트 | 4 |
+| `html body .app-shell .sidebar :is(.project-row, .history-row) > :is(.project-manage, .history-actions)` | `border-radius` | sidebar-unified.css:119 `0 10px 10px 0` → sidebar-section-polish.css:135 `0 10px 10px 0` | 같은 구체도의 뒤 시트 | 8 |
+| `html body .app-shell .sidebar :is(.project-row, .history-row) > :is(.project-manage, .history-actions)` | `color` | sidebar-unified.css:122 `inherit` → sidebar-section-polish.css:171 `inherit` | 같은 구체도의 뒤 시트 | 8 |
+| `html body .app-shell .sidebar :is(.project-row, .history-row) > :is(.project-manage, .history-actions)` | `flex` | sidebar-unified.css:111 `0 0 44px` → sidebar-section-polish.css:129 `0 0 44px` | 같은 구체도의 뒤 시트 | 8 |
+| `html body .app-shell .sidebar :is(.project-row, .history-row) > :is(.project-manage, .history-actions)` | `height` | sidebar-unified.css:113 `44px` → sidebar-section-polish.css:132 `44px` | 같은 구체도의 뒤 시트 | 8 |
+| `html body .app-shell .sidebar :is(.project-row, .history-row) > :is(.project-manage, .history-actions)` | `min-height` | sidebar-unified.css:115 `44px` → sidebar-section-polish.css:133 `44px` | 같은 구체도의 뒤 시트 | 8 |
+| `html body .app-shell .sidebar :is(.project-row, .history-row) > :is(.project-manage, .history-actions)` | `min-width` | sidebar-unified.css:114 `44px` → sidebar-section-polish.css:130 `44px` | 같은 구체도의 뒤 시트 | 8 |
+| `html body .app-shell .sidebar :is(.project-row, .history-row) > :is(.project-manage, .history-actions)` | `padding` | sidebar-unified.css:116 `0` → sidebar-section-polish.css:134 `0` | 같은 구체도의 뒤 시트 | 8 |
+| `html body .app-shell .sidebar :is(.project-row, .history-row) > :is(.project-manage, .history-actions)` | `width` | sidebar-unified.css:112 `44px` → sidebar-section-polish.css:131 `44px` | 같은 구체도의 뒤 시트 | 8 |
+| `html body .app-shell .sidebar :is(.project-row, .history-row)` | `align-items` | sidebar-unified.css:73 `center` → sidebar-section-polish.css:101 `center` | 같은 구체도의 뒤 시트 | 8 |
+| `html body .app-shell .sidebar :is(.project-row, .history-row)` | `background` | sidebar-unified.css:80 `var(--sidebar-unified-row-wash)` → sidebar-section-polish.css:105 `var(--sidebar-section-polish-row-bg)` | 같은 구체도의 뒤 시트 | 8 |
+| `html body .app-shell .sidebar :is(.project-row, .history-row)` | `border` | sidebar-unified.css:78 `1px solid transparent` → sidebar-section-polish.css:106 `1px solid var(--line)` | 같은 구체도의 뒤 시트 | 8 |
+| `html body .app-shell .sidebar :is(.project-row, .history-row)` | `border-radius` | sidebar-unified.css:79 `var(--radius-sm)` → sidebar-section-polish.css:107 `11px` | 같은 구체도의 뒤 시트 | 8 |
+| `html body .app-shell .sidebar :is(.project-row, .history-row)` | `display` | sidebar-unified.css:72 `flex` → sidebar-section-polish.css:100 `flex` | 같은 구체도의 뒤 시트 | 8 |
+| `html body .app-shell .sidebar :is(.project-row, .history-row)` | `gap` | sidebar-unified.css:74 `0` → sidebar-section-polish.css:102 `0` | 같은 구체도의 뒤 시트 | 8 |
+| `html body .app-shell .sidebar :is(.project-row, .history-row)` | `min-height` | sidebar-unified.css:77 `44px` → sidebar-section-polish.css:103 `46px` | 같은 구체도의 뒤 시트 | 8 |
+| `html:not([data-glass-mode]) body .app-shell .sidebar .project-row:has(.project-item[aria-current="true"])` | `background` | sidebar-section-polish.css:13 `var(--sidebar-section-polish-row-current-bg)` → sidebar-history-scroll.css:106 `var(--sidebar-history-scroll-row-active-bg)` | 같은 구체도의 뒤 시트 | 4 |
+| `html:not([data-glass-mode]) body .app-shell .sidebar :is(.project-row, .history-row)` | `background` | sidebar-section-polish.css:4 `var(--sidebar-section-polish-row-bg)` → sidebar-history-scroll.css:93 `transparent` | 같은 구체도의 뒤 시트 | 4 |
+| `html:not([data-glass-mode]) body .app-shell .sidebar :is(.project-row, .history-row)` | `border` | sidebar-section-polish.css:5 `1px solid var(--line)` → sidebar-history-scroll.css:95 `0` | 같은 구체도의 뒤 시트 | 4 |
 
-## 최종 시트와 PR 순서
+## 최종 시트와 13개 PR
 
-`sidebar-history-scroll.css`와 `sidebar-util-expanded-scroll.css`가 연속된 자리에서 `sidebar.css`를 새 부품 진입점으로 연다. 기존 스크롤 22규칙의 상대 순서와 유틸 펼침 4선언의 조건을 그대로 보존한다. 남은 덮어쓰기는 뒤 시트부터 역순으로 해결한다. 이 위치는 다른 시트를 가로질러 4선언을 이동하는 위험을 없앤다. 초기 확인 범위를 스크롤로 제한하고 계정·접기·프로필 메뉴는 각 원본의 순번에서 검증한다.
+기존 `sidebar-utility.css`를 같은 링크 위치에서 `sidebar.css`로 이름을 바꿔 받는 시트로 삼는다. 기준 319선언의 내용과 소스 순서는 유지한다. 첫 묶음에서 옮기는 선언은 유틸 펼침 예외 4개다. 해당 선택자의 구체도 `(2,3,2)`는 바탕의 `(1,2,2)`보다 높고 닫힌 분기와 상호 배타적이다. React의 사이드바에는 `#utilSubmenu`가 없어 이 예외가 적용되지 않는다.
 
-각 행의 선언 수는 기준 트리 원본에서 확인한 작업량이다. 실제 diff에서 이전·합침·삭제 및 토큰 정의까지 합쳐 60개를 넘기기 전에 분할한다. 하나의 원본 시트를 대상으로 하며, 받는 시트와 그 참조는 같은 PR에서 맞춘다.
+`history.css`의 사이드바 부분은 161선언과 키프레임 2선언이다. 검색·로그인·복구 등 220선언은 같은 로드 자리의 `chat-dialogs.css`에 보존한다. 원본 집계에서 유틸 펼침만 60선언 이내의 독립 시트다. `sidebar-history-scroll.css` 84, `sidebar-section-polish.css` 129, `sidebar-unified.css` 122선언은 한도에 맞춰 나눈다. 표의 원본 선언은 실제로 처리할 구간의 수이며, 수신 시트에서 함께 바꾸거나 삭제하는 선언과 토큰 정의도 60개 한도에 포함한다.
 
-| PR 순번 | 대상 시트 | 원본 선언 | 옮김 · 합침 · 삭제 | 확인할 위험 |
+| PR | 대상 시트 | 원본 선언 | 작업 | 확인할 위험 |
 | ---: | --- | ---: | --- | --- |
-| 1 | `sidebar-util-expanded-scroll.css` | 4 | 데스크톱 유틸 펼침의 스크롤 예외 4개를 마지막 스크롤 슬롯의 sidebar.css에 배치. 기존 history-scroll 22규칙은 원문 순서를 보존. 두 소비자의 옛 링크·import를 정리. | 짧은 데스크톱에서 네비가 다시 잘리거나 모바일에 예외가 적용되는지 확인 |
-| 2 | `sidebar-section-polish.css` | 54 | 행 공통 배경·테두리·내부 셀·프로젝트 톱니를 바탕과 합치고 중복 선언 제거. 행 경계 및 톱니 display 우선순위 해소. | Glass와 비Glass의 행 페인트, active·focus-within, 톱니 구체도 |
-| 3 | `sidebar-section-polish.css` | 53 | 섹션 제목·+/접기 표시·닫힘 규칙을 통합. 기존 초점 하한을 accessibility-floor.css로 이관. +의 border·color·background 우선순위 해소. | 줄바꿈, 타깃 크기, aria-expanded, 포커스 링 |
-| 4 | `sidebar-section-polish.css` | 22 | 홈 카드는 padiem-first-use.css의 스타터 규칙과 합치고 기록 더보기 셀·Glass 행의 필터를 역할 토큰으로 정리. 비면 링크 제거. | 145px 카드 높이와 모바일, Glass 블러, 더보기 메뉴 열림 |
-| 5 | `sidebar-unified.css` | 43 | 새 채팅+검색 복합 셀과 숨김 라벨을 옮겨 기본 선택자와 통합. 하위 셀 box-shadow 우선순위 해소. | 게스트 비활성 검색, 키보드, 공유 테마 시트의 shadow |
-| 6 | `sidebar-unified.css` | 57 | 프로젝트·기록 행과 하위 버튼을 합치고 뒤 시트에 중복된 값 제거. 관리 셀 배경 우선순위 해소. | Glass·비Glass 일반/호버/선택 셀, 44px 행동 영역 |
-| 7 | `sidebar-unified.css` | 22 | 행 메뉴 앵커·제목·섹션 토글을 합치고 초점 하한을 이관. 비면 링크 제거. | 팝업 위치·z-index·포커스 |
-| 8 | `sidebar-utility.css` | 40 | 사이드바 바깥 틀·푸터·도구 버튼·하단 스택을 합침. sticky는 모바일에서 유지. Glass 구분선은 값과 배치 용도를 확인해 이관. | 모바일 하단 고정과 데스크톱 flex 흐름, 전역 사이드 링크 |
-| 9 | `sidebar-utility.css` | 45 | 계정 바탕·상태별 표시·640px 규칙을 병합. 뒤 계정 상태의 값을 우선 확인. | pending/guest/expired/signed-in 및 좁은 폭 |
-| 10 | `sidebar-utility.css` | 46 | 접기/복원 공통부를 통합. Glass 전용 브랜드·접힌 Chat/Claw의 폭과 여백은 padiem-glass-panel-layout.css에서 배치. 실제 초점 하한 이관. | 920/921px, 접힌 Chat/Claw, 닫기·복원 후 포커스 |
-| 11 | `sidebar-utility.css` | 57 | 계정 아바타·게스트 버튼·프로필 펼침 버튼 규칙을 병합. | 표시/숨김, 사진 없는 아바타와 화살표 |
-| 12 | `sidebar-utility.css` | 55 | Claw 힌트와 프로필 메뉴 바탕의 크기·배치 병합. 역할 토큰과 초점 하한을 연결. | 화면 경계 메뉴, 호버·포커스, 항목 순서 |
-| 13 | `sidebar-utility.css` | 27 | 약관 링크·화살표·Glass 프로필 색을 합침. 테마별 그라디언트·글자·테두리·그림자 토큰의 실제 값 보존. | Glass 로그인/게스트 메뉴 색과 backdrop, 다른 테마의 상속 |
-| 14 | `sidebar-utility.css` | 49 | 로그인 계정 메뉴/패널·마지막 아바타/이름 덮어쓰기를 합침. 비면 링크 제거. | 계정 상태 전환, 동적 버튼, 문구의 말줄임 |
-| 15 | `history.css` | 38 | 계정 바탕과 최근 대화 행·삭제 동작을 합침. | 가려진 행과 실제 버튼, 반응형 이름 말줄임 |
-| 16 | `history.css` | 37 | 대화 검색창과 결과 규칙을 검색 부품 시트로 독립. 같은 순서 슬롯에서 로드. | 검색창 입력/결과/빈 상태 |
-| 17 | `history.css` | 39 | 대화상자 바탕·Glass backdrop·제목을 인증 부품 시트로 이관. 프로젝트 backdrop은 프로젝트 부품 소유. 실제 색 토큰화. | 두 대화상자 backdrop과 Glass 패널의 실제 합성색 |
-| 18 | `history.css` | 50 | 로그인 버튼과 첫 화면 로그인 안내를 각각 인증·첫 화면 부품의 기존 값과 병합. | 활성/비활성 버튼과 게스트 진입 |
-| 19 | `history.css` | 43 | 링크, 로그아웃 복구, 재설정·상태·인계 레이아웃을 인증 부품 시트로 이관. | 포커스·숨김, 비정상 상태 및 안내 본문 |
-| 20 | `history.css` | 51 | 인계 코드·구분선·가입 폼을 인증 부품으로 옮김. CSS 원문 시험의 소유 시트 변경. | 폼 입력·포커스·좁은 폭·가입 접힘 |
-| 21 | `history.css` | 49 + 키프레임 2 | 스켈레톤·실패/재시도·도구 요청 그룹을 옮김. 세 개의 스켈레톤 우선순위는 실제 행 경쟁 규칙을 정리해 제거. | 스켈레톤 애니메이션과 reduced motion, 오류와 접힌 기록 |
-| 22 | `history.css` | 45 | 기록 메뉴 동작·이름 변경 입력·상태를 합침. 기존 초점 하한 보존. | 메뉴와 이름 편집의 focus·invalid·disabled |
-| 23 | `history.css` | 29 | 기록 메뉴 열림·삭제의 위치와 시각 규칙을 병합하고 빈 history.css와 두 로더 참조 제거. | 삭제 동작 표시, 마지막 CSS/React 참조와 자산 로드 |
-| 24 | `sidebar.css` | ≤60 | 앵커에 남은 투명 페인트·마스크·스크롤바를 역할 토큰으로 통일하고 기존 초점·터치·글자 하한 잔여를 floor 시트로 이관. 여섯 시트 최종 흔적 확인. | 토큰 역할 동일성, 기존 mobile floor·공용 로더와의 우선순위 |
+| 1 | `sidebar-util-expanded-scroll.css` | 4 | utility 시트는 같은 위치에서 `sidebar.css`로 이름을 바꾼다. 펼침 규칙을 옮기고 빈 시트와 링크를 지운다. | 낮은 데스크톱에서 네비가 잘리는지, 모바일 920/921px, React import와 파일 참조 |
+| 2 | `sidebar-history-scroll.css` | 42 | 데스크톱 스크롤·프로젝트/기록 목록·닫힌 유틸 규칙을 옮긴다. 하단 `position/bottom` 겹침 2개를 폭별로 정리한다. | 계정·약관과 내부 스크롤, 높이 801px 경계 |
+| 3 | `sidebar-history-scroll.css` | 42 | 행 페인트와 팝업·모바일 서랍·그룹 경계를 옮긴다. 빈 시트와 참조를 지운다. | Glass 행, 메뉴 z-index, 모바일 스크롤 도달 |
+| 4 | `sidebar-section-polish.css` | 47 | 행·동작 셀·프로젝트 관리 버튼을 합친다. history-scroll과 겹치는 7개를 제거한다. | 행 선택/호버/포커스, 테두리와 관리 버튼 표시 |
+| 5 | `sidebar-section-polish.css` | 53 | 섹션 제목·프로젝트 추가·접기를 합치고 초점 하한을 옮긴다. 추가 버튼 페인트의 우선순위를 해소한다. | 더하기 버튼과 제목, 초점 링, 펼침 표식 |
+| 6 | `sidebar-section-polish.css` | 29 | 남은 아이콘·더보기·Glass 필터를 합친다. 홈 카드 145px 규칙은 `padiem-first-use.css`로 옮기고 빈 링크를 지운다. | 모바일 홈 카드, 블러, 더보기 |
+| 7 | `sidebar-unified.css` | 43 | 새 채팅+검색 셀과 숨김 라벨을 합친다. 하위 셀 그림자의 우선순위를 해소한다. | 비활성 검색, 키보드, 셀 그림자 |
+| 8 | `sidebar-unified.css` | 42 | 프로젝트·기록 행과 하위 버튼을 합쳐 section-polish 겹침 21개를 제거한다. | 행 상태, 44px 동작 영역, 관리 셀 배경 |
+| 9 | `sidebar-unified.css` | 37 | 아이콘·메뉴 앵커·섹션 토글과 초점 표시를 합친다. section-polish 4개와 history-scroll 3개 겹침, 빈 링크를 지운다. | 더보기·메뉴 위치·포커스·섹션 제목 |
+| 10 | `history.css` | 57 | 계정·기록 행·삭제·분류·도구 그룹을 합친다. | 로그인 상태, 기록 행과 접힘 |
+| 11 | `history.css` | 55 | 스켈레톤·실패·재시도와 메뉴 동작을 옮긴다. 키프레임 2선언을 포함하고 스켈레톤 우선순위 3개를 해소한다. | reduced motion과 실제 스켈레톤·실패 표시 |
+| 12 | `history.css` | 51 | 기록 편집과 남은 메뉴를 합친다. 비사이드바 220선언은 같은 위치의 `chat-dialogs.css`에 남긴다. | 이름 편집, 검색·인증·프로젝트 backdrop |
+| 13 | `sidebar.css`의 기존 utility 부분 | ≤60 | Glass 전용 배치를 기존 테마 배치 시트로 보낸다. 테마별 계정 메뉴 페인트를 역할 토큰으로 연결하고 남은 접근성 하한을 옮긴다. | 데스크톱 접기, Glass 메뉴, 키보드와 계정 상태 |
 
-`sidebar.css`에 남길 페인트는 역할 토큰으로 연결한다. 같은 의미와 다섯 테마의 적용값이 맞을 때 기존 토큰을 재사용한다. Glass 접힘 배치나 다른 테마에 존재하지 않는 배치는 기존 테마 전용 배치 시트를 사용한다. 적용 조건이 다른 두 토큰 역할을 같은 이름으로 합쳐야 할 경우 중단한다. `accessibility-floor.css`에는 기존 최소 글자 크기·터치 크기·초점 하한과 적용 이유를 기록한다. `!important`는 해당 하한에 필요한 경우의 기존 의미를 보존하며 행 페인트·스켈레톤·표시를 맞추기 위해 늘리지 않는다. 이번 여섯 시트의 우선순위 10개는 모두 페인트 또는 배치에 해당한다.
+`sidebar.css`는 같은 역할의 색 토큰을 읽는다. Glass 전용 배치는 기존 테마 배치 시트에, 글자·터치·초점 하한은 이유와 함께 `accessibility-floor.css`에 둔다. 여섯 시트의 기존 `!important` 10개는 행 페인트·스켈레톤·표시의 경쟁 규칙을 합쳐 해소한다. 아바타 대비 수리에서 확정한 팔레트는 C4의 기준 화면으로 포함한다.
+
 
 ## 구조 래칫과 검증
 
 `test_structure_ratchet.py`는 기준 트리에 이미 있는 파일의 규칙 수가 늘면 실패한다. 기존 `sidebar.css`가 생긴 뒤에는 중복 규칙을 실제로 줄여 그 검사를 통과할 수 있는 묶음부터 적용한다. 순수 이동에 필요한 새 규칙이 여전히 막히는 묶음은 선행 검토가 필요하다. 동일 선택자·미디어 문맥·선언의 제공 시트 감소와 수신 시트 증가를 1:1로 증명할 때만 이동으로 인정하는 래칫 개선이 후보이며, 전체 우선순위·색 수치와 미상쇄 규칙 증가는 계속 검사해야 한다. 첫 묶음은 기존 가드와 허용 목록을 사용한다.
 
-PR 1에서 원본 유틸 시트의 1규칙·4선언을 옮긴다. 합침 0, 삭제는 빈 유틸 시트 1개 및 직접 링크 1개다. 수신 스크롤 시트의 22규칙은 같은 로드 위치에서 유지한다. CSS 시트 수는 106→105로 예상한다. 기준 `css_important` 91, `css_themed_important` 16, `css_color_literals_unthemed` 4와 CSS 규칙 수 4,396은 그대로일 것으로 예상한다.
+PR 1은 펼침 시트 1규칙·4선언을 옮기고 빈 시트와 직접 링크를 각각 1개 지운다. 받는 utility 시트의 선언과 위치는 유지한다. 파일 경로를 확인하는 기존 회귀 계약과 `--sidebar-utility`의 토큰 가족 지문도 새 이름의 실제 그룹에 맞춘다. CSS 시트 수는 1개 줄어들며 다른 구조 수치는 수리 병합 후 기준과 대조한다.
 
 PR 1 검증은 공식 픽셀 조합과 강제 상태 조합을 사용한다. 데스크톱 사이드바 열림·접힘, 26개 기록이 있는 목록, 유틸을 연 네비, 마지막 유틸 항목까지 스크롤, 모바일 서랍 열림을 확인한다. 원시·보정 픽셀 차이 0과 상태 표식을 각각 확인한다. 대조쌍에서는 같은 리비전을 다시 캡처한다. 변조는 대상 규칙의 `max-height: none`을 인메모리 응답에서 `52px`로 바꾸고 데스크톱 유틸 화면에서 차이를 검출한다.
 
