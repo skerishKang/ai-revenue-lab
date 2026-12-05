@@ -438,11 +438,76 @@ async def test_status_names_the_key_only_on_a_key_session(world):
     token, _ = _session_cookie(await _login(world, key))
     data = await status(token)
     assert data['authenticated'] is True and data['persona_key_id'] == key_id
+    # #9482: 화면은 이 불린 하나로 계정 탭을 가린다.
+    assert data['persona_key_session'] is True
     text = json.dumps(data)
     assert key not in text and hashlib.sha256(key.encode()).hexdigest() not in text
     ordinary = create_session_token(SETTINGS, AI, canonical_session_id=None)
     data = await status(ordinary)
     assert data['authenticated'] is True and 'persona_key_id' not in data
+    assert data['persona_key_session'] is False
+    # 키 관련으로 실리는 것은 그 둘뿐이다: 이름·라벨·접두 같은 다른 정보 없음.
+    assert {k for k in data if k.startswith('persona')} == {'persona_key_session'}
+
+
+# ---- 10. #9482 화면이 쓰는 불린과 서버 403 유지 --------------------------------
+
+@scenario
+async def test_status_carries_the_boolean_for_both_kinds_of_session(world):
+    """#9482: 계정 탭은 이 불린 하나만 보고, 키 이름·라밸·접두는 싣지 않는다."""
+    from app.auth_routes import auth_status
+    from app.history_types import UserProfile
+
+    async def get_user(uid):
+        row = world.db.execute('SELECT id,email,display_name,picture_url FROM users WHERE id=?',
+                               (uid,)).fetchone()
+        return UserProfile(id=row[0], email=row[1], display_name=row[2], picture_url=row[3])
+    world.history.get_user = get_user
+
+    async def status(token):
+        return json.loads((await auth_status(world.request(
+            path='/api/auth/status', method='GET', cookie=token))).body)
+
+    _, issued = await _issue(world)
+    key_session, _ = _session_cookie(await _login(world, issued['key']))
+    data = await status(key_session)
+    assert data['authenticated'] is True and data['persona_key_session'] is True
+    assert set(data['user']) == {'email', 'name', 'picture'}
+    assert not {k for k in data if k.startswith('persona')} - {'persona_key_session',
+                                                              'persona_key_id'}
+    text = json.dumps(data, ensure_ascii=False)
+    assert issued['persona_key']['label'] not in text
+    assert issued['persona_key']['key_prefix'] not in text
+
+    ordinary = create_session_token(SETTINGS, AI, canonical_session_id=None)
+    data = await status(ordinary)
+    assert data['authenticated'] is True and data['persona_key_session'] is False
+    assert {k for k in data if k.startswith('persona')} == {'persona_key_session'}
+    assert data['user'] is not None and 'persona_key_id' not in data
+
+
+@scenario
+async def test_the_three_routes_keep_refusing_a_key_session(world):
+    """화면이 감추는 것과 무관하게 서버는 그대로 막는다(안내는 권한이 아니다)."""
+    from app.account_deletion import account_delete, shared_account_delete
+    from app.auth_routes import password_change
+    _, issued = await _issue(world)
+    session, _ = _session_cookie(await _login(world, issued['key']))
+    targets = (
+        (password_change, '/api/auth/password/change',
+         {'current_password': 'a', 'new_password': 'b'}),
+        (account_delete, '/api/account/delete', {'confirm': 'fixture@example.test'}),
+        (shared_account_delete, '/api/account/shared-delete',
+         {'confirm': 'fixture@example.test'}),
+    )
+    for handler, path, body in targets:
+        refused = await handler(world.request(path=path, cookie=session, body=body))
+        assert refused.status_code == 403
+        assert payload(refused)['error']['code'] == FORBIDDEN_IN_KEY_SESSION
+        ordinary = await handler(world.request(path=path, user=AI, body=body))
+        assert payload(ordinary)['error']['code'] != FORBIDDEN_IN_KEY_SESSION
+    assert world.db.execute('SELECT COUNT(*) FROM users WHERE id=?',
+                            (AI,)).fetchone()[0] == 1
 
 
 @scenario

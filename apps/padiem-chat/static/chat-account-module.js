@@ -36,6 +36,15 @@
       const passwordResetBack = document.getElementById("passwordResetBack");
       const passwordResetConfirmBack = document.getElementById("passwordResetConfirmBack");
 
+  // #9482: a persona-key session (an AI honorary member) is refused by the server
+  // password change and both deletion routes. A screen that still offers them
+  // (an older cached bundle) answers with the same one-line notice.
+  const PERSONA_KEY_FORBIDDEN = "persona_key_session_forbidden";
+  function accountActionError(error) {
+    if (error && error.code === PERSONA_KEY_FORBIDDEN) return deps.uiT("account-persona-key-notice");
+    return error instanceof Error ? error.message : deps.uiT("auth-error-generic");
+  }
+
   function passwordResetTokenFromLocation() {
     try {
       const raw = window.location.hash || "";
@@ -220,10 +229,7 @@
       if (deps.authDialog && !deps.authDialog.open) deps.openAuthDialog();
       deps.setAuthFormError(deps.passwordLoginError, deps.uiT("password-change-done"));
     } catch (error) {
-      deps.setAuthFormError(
-        passwordChangeError,
-        error instanceof Error ? error.message : deps.uiT("auth-error-generic"),
-      );
+      deps.setAuthFormError(passwordChangeError, accountActionError(error));
     } finally {
       passwordChangeSubmit.disabled = false;
     }
@@ -302,10 +308,7 @@
         deps.uiT(cleanupMessageKey),
       );
     } catch (error) {
-      deps.setAuthFormError(
-        errorElement,
-        error instanceof Error ? error.message : deps.uiT("auth-error-generic"),
-      );
+      deps.setAuthFormError(errorElement, accountActionError(error));
       button.disabled = false;
     }
   }

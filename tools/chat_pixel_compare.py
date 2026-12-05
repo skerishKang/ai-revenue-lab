@@ -83,6 +83,9 @@ SCREENS = (
     ("automation", "index.html", "", ("automation", "automationView"), "nav:automationNavButton", "guest"),
     ("library", "index.html", "", ("library", "libraryView"), "nav:filesNavButton", "signed_in"),
     ("settings-dialog", "index.html", "", None, "open:settingsButton", "guest"),
+    ("settings-account", "index.html", "", None,
+     "open:settingsButton,open:settingsAdvancedOpen,click:.advanced-menu-link[data-advanced-menu=account]",
+     "signed_in"),
     ("profile-menu", "index.html", "", None, "open:profileGuestMenuButton", "guest"),
     ("feedback-dialog", "index.html", "", None, "open:feedbackButton", "guest"),
     ("project-dialog", "index.html", "", None, "dialog:projectDialog", "guest"),
@@ -140,7 +143,7 @@ SIGNED_STATUS = {
     "session_state": "active", "shared_login_enabled": False,
     "shared_session_present": False, "status_reachable": True,
     "history_ready": True, "project_files_ready": True,
-    "model_requires_session": False,
+    "model_requires_session": False, "account_method": "password",
 }
 MOCK_PROJECTS = {"projects": [
     {"id": "proj_qa0000000000000000000000000001", "name": "반도체 특허 검토"},
@@ -237,6 +240,14 @@ CLICK_JS = """(arg) => {
   const button = document.getElementById(arg.buttonId);
   if (!button) return null;
   button.click();
+  return true;
+}"""
+
+# #9482: 화면 안 요소(예: 고급 설정의 계정 탭)를 CSS 선택자로 연다.
+CLICK_SELECTOR_JS = """(arg) => {
+  const target = document.querySelector(arg.selector);
+  if (!target) return null;
+  target.click();
   return true;
 }"""
 
@@ -561,6 +572,10 @@ class Compare:
             elif step.startswith("open:"):
                 marker["clicked"] = page.evaluate(CLICK_JS, {"buttonId": step[5:]})
                 page.wait_for_timeout(500)
+            elif step.startswith("click:"):
+                marker["clicked_selector"] = page.evaluate(
+                    CLICK_SELECTOR_JS, {"selector": step[6:]})
+                page.wait_for_timeout(600)
             elif step.startswith("dialog:"):
                 marker["dialog_open"] = page.evaluate(OPEN_DIALOG_JS, {"dialogId": step[7:]})
                 page.wait_for_timeout(500)
@@ -582,6 +597,8 @@ class Compare:
         """화면이 의도한 상태로 찍혔는지 확인하는 표식."""
         checks = {
             "settings-dialog": "() => ({open: document.getElementById('settingsDialog')?.open === true})",
+            "settings-account": "() => ({visible: !!document.querySelector("
+                "'.advanced-page-block[data-advanced-block=account]:not([hidden])')})",
             "profile-menu": "() => ({open: document.getElementById('profileMenu')?.hidden === false})",
             "feedback-dialog": "() => ({open: document.getElementById('feedbackDialog')?.open === true})",
             "project-dialog": "() => ({open: document.getElementById('projectDialog')?.open === true})",
@@ -604,6 +621,7 @@ class Compare:
             "conversation": lambda m: m.get("messages", 0) >= 4,
             "meeting-capture": lambda m: m.get("visible") is True,
             "settings-dialog": lambda m: m.get("open") is True,
+            "settings-account": lambda m: m.get("visible") is True,
             "profile-menu": lambda m: m.get("open") is True,
             "feedback-dialog": lambda m: m.get("open") is True,
             "project-dialog": lambda m: m.get("open") is True,
