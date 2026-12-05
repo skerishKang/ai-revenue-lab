@@ -169,10 +169,59 @@ def _booted(page):
     _frames(page)
 
 
+_BASELINE_JS = """() => {
+  const list = document.getElementById('messageList');
+  const empty = document.getElementById('emptyState');
+  const shell = document.querySelector('.app-shell');
+  window.__ltBaseline = {
+    nodes: list ? [...list.childNodes] : [],
+    listHidden: list ? list.hidden : null,
+    emptyDisplay: empty ? empty.style.display : null,
+    shellState: shell && shell.dataset.state ? shell.dataset.state : null,
+    glassNodes: [...document.querySelectorAll('[data-glass-mode]')],
+  };
+}"""
+
+_RESET_JS = """() => {
+  const base = window.__ltBaseline;
+  const list = document.getElementById('messageList');
+  if (list) {
+    list.replaceChildren(...base.nodes);
+    list.hidden = base.listHidden;
+  }
+  const empty = document.getElementById('emptyState');
+  if (empty) {
+    if (base.emptyDisplay) empty.style.display = base.emptyDisplay;
+    else empty.style.removeProperty('display');
+  }
+  const shell = document.querySelector('.app-shell');
+  if (shell) {
+    if (base.shellState) shell.dataset.state = base.shellState;
+    else delete shell.dataset.state;
+  }
+  for (const el of document.querySelectorAll('[data-glass-mode]')) {
+    if (!base.glassNodes.includes(el)) el.removeAttribute('data-glass-mode');
+  }
+  if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  window.scrollTo(0, 0);
+}"""
+
+
+def _open(page, url):
+    """탭의 문서를 다시 받지 않고, 앞 시험이 넣은 것만 처음 상태로 되돌린다."""
+    target = url + "?theme=padiem-glass"
+    if page.url == target:
+        page.evaluate(_RESET_JS)
+        _frames(page)
+        return
+    page.goto(target, wait_until="load")
+    _booted(page)
+    page.evaluate(_BASELINE_JS)
+
+
 def _read_computed(url, width, height):
     page = _page(width, height)
-    page.goto(url + "?theme=padiem-glass", wait_until="load")
-    _booted(page)
+    _open(page, url)
     marker = page.evaluate(FILL_JS)
     assert marker.get("ready") is True, marker
     _frames(page)
@@ -298,8 +347,7 @@ CHROME_EXPECTED = {
 
 def _read_chat_chrome(url, width, height):
     page = _page(width, height)
-    page.goto(url + "?theme=padiem-glass", wait_until="load")
-    _booted(page)
+    _open(page, url)
     marker = page.evaluate(FILL_CHAT_JS)
     assert marker.get("ready") is True, marker
     _frames(page)
@@ -395,8 +443,7 @@ EXPECTED_R5 = {
 
 def _read_r5(url, width, height):
     page = _page(width, height)
-    page.goto(url + "?theme=padiem-glass", wait_until="load")
-    _booted(page)
+    _open(page, url)
     marker = page.evaluate(FILL_R5_JS)
     assert marker.get("ready") is True, marker
     _frames(page)
@@ -502,8 +549,7 @@ EXPECTED_R6 = {
 
 def _read_r6(url, width, height):
     page = _page(width, height)
-    page.goto(url + "?theme=padiem-glass", wait_until="load")
-    _booted(page)
+    _open(page, url)
     marker = page.evaluate(FILL_R6_JS)
     assert marker.get("ready") is True, marker
     _frames(page)
@@ -569,8 +615,7 @@ EXPECTED_R7 = {
 
 def _read_r7(url, width, height):
     page = _page(width, height)
-    page.goto(url + "?theme=padiem-glass", wait_until="load")
-    _booted(page)
+    _open(page, url)
     marker = page.evaluate(FILL_CHAT_JS)
     assert marker.get("ready") is True, marker
     _frames(page)
@@ -692,8 +737,7 @@ EXPECTED_R8 = {
 
 def _read_r8(url, width, height):
     page = _page(width, height)
-    page.goto(url + "?theme=padiem-glass", wait_until="load")
-    _booted(page)
+    _open(page, url)
     marker = page.evaluate(FILL_R8_JS)
     assert marker.get("ready") is True, marker
     _frames(page)
@@ -808,8 +852,7 @@ EXPECTED_R9 = {
 
 def _read_r9(url, width, height):
     page = _page(width, height)
-    page.goto(url + "?theme=padiem-glass", wait_until="load")
-    _booted(page)
+    _open(page, url)
     marker = page.evaluate(FILL_R9_JS)
     assert marker.get("ready") is True, marker
     _frames(page)
@@ -874,8 +917,7 @@ EXPECTED_R10 = {
 
 def _read_r10(url, width, height):
     page = _page(width, height)
-    page.goto(url + "?theme=padiem-glass", wait_until="load")
-    _booted(page)
+    _open(page, url)
     marker = page.evaluate(FILL_R9_JS)
     assert marker.get("ready") is True, marker
     _frames(page)
@@ -953,8 +995,7 @@ EXPECTED_R11 = {
 
 def _read_r11(url, width, height):
     page = _page(width, height)
-    page.goto(url + "?theme=padiem-glass", wait_until="load")
-    _booted(page)
+    _open(page, url)
     marker = page.evaluate(FILL_R9_JS)
     assert marker.get("ready") is True, marker
     page.evaluate("""() => {
@@ -1032,8 +1073,7 @@ EXPECTED_R12 = {
 
 def _read_r12(url, width, height, active=False):
     page = _page(width, height)
-    page.goto(url + "?theme=padiem-glass", wait_until="load")
-    _booted(page)
+    _open(page, url)
     marker = page.evaluate(FILL_R9_JS)
     assert marker.get("ready") is True, marker
     if active:
@@ -1078,8 +1118,7 @@ EXPECTED_R13 = {
 
 def _read_r13(url, width, height):
     page = _page(width, height)
-    page.goto(url + "?theme=padiem-glass", wait_until="load")
-    _booted(page)
+    _open(page, url)
     marker = page.evaluate(FILL_CHAT_JS)
     assert marker.get("ready") is True, marker
     _frames(page)
@@ -1123,8 +1162,7 @@ EXPECTED_R14A = {
 
 def _read_r14a(url, width, height):
     page = _page(width, height)
-    page.goto(url + "?theme=padiem-glass", wait_until="load")
-    _booted(page)
+    _open(page, url)
     marker = page.evaluate(FILL_CHAT_JS)
     assert marker.get("ready") is True, marker
     _frames(page)
@@ -1197,8 +1235,7 @@ EXPECTED_R15 = {
 
 def _read_r15(url, width, height):
     page = _page(width, height)
-    page.goto(url + "?theme=padiem-glass", wait_until="load")
-    _booted(page)
+    _open(page, url)
     marker = page.evaluate(FILL_CHAT_JS)
     assert marker.get("ready") is True, marker
     page.evaluate("""() => {
@@ -1256,8 +1293,7 @@ EXPECTED_R16 = {
 
 def _read_r16(url, width, height):
     page = _page(width, height)
-    page.goto(url + "?theme=padiem-glass", wait_until="load")
-    _booted(page)
+    _open(page, url)
     page.evaluate("() => { const t = document.querySelector('.composer textarea'); if (t) t.focus(); }")
     _frames(page)
     return page.evaluate(READ_R16_JS)
@@ -1296,8 +1332,7 @@ R17_BASE = {
 
 def _read_r17(url, width, height):
     page = _page(width, height)
-    page.goto(url + "?theme=padiem-glass", wait_until="load")
-    _frames(page)
+    _open(page, url)
     marker = page.evaluate(FILL_CHAT_JS)
     assert marker.get("ready") is True, marker
     return page.evaluate(READ_R17_JS)
@@ -1344,8 +1379,7 @@ EXPECTED_R17_READING = {
 
 def _read_r17_reading(url, width, height):
     page = _page(width, height)
-    page.goto(url + "?theme=padiem-glass", wait_until="load")
-    _booted(page)
+    _open(page, url)
     marker = page.evaluate(FILL_R9_JS)
     assert marker.get("ready") is True, marker
     _frames(page)
