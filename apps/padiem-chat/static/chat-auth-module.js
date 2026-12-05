@@ -89,18 +89,27 @@
     if (deps.advancedAccountSection) {
       deps.advancedAccountSection.hidden = !authenticated;
     }
+    // #9482: a persona-key session (AI 명예회원) is signed in, but the server
+    // refuses the password change and both deletion routes. The account tab keeps
+    // only the one-line notice there; the gate below is presentation, never
+    // authority (the routes answer 403 persona_key_session_forbidden).
+    const keySession = authenticated && deps.authState.persona_key_session === true;
     if (deps.accountPasswordActions) {
-      deps.accountPasswordActions.hidden = !(authenticated && deps.authState.account_method === "password");
+      deps.accountPasswordActions.hidden = !(authenticated && !keySession && deps.authState.account_method === "password");
     }
     // The deletion entry follows the account section itself (every signed-in
     // account); the confirm block always resets when the auth state moves.
     if (deps.accountDeleteActions) {
-      deps.accountDeleteActions.hidden = !authenticated;
+      deps.accountDeleteActions.hidden = !(authenticated && !keySession);
+    }
+    if (deps.accountPersonaKeyNotice) {
+      deps.accountPersonaKeyNotice.hidden = !keySession;
     }
     if (deps.accountDeleteConfirm) {
       deps.accountDeleteConfirm.hidden = true;
       deps.resetAccountDeleteConfirm();
     }
+    if (deps.accountSharedDeleteConfirm) deps.accountSharedDeleteConfirm.hidden = true;
     if (!authenticated) {
       // Auth loss hides the standalone Connectors/Automation pages the same
       // way the Claw automation panel never outlives its session. The moved

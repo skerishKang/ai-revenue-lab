@@ -438,11 +438,16 @@ async def test_status_names_the_key_only_on_a_key_session(world):
     token, _ = _session_cookie(await _login(world, key))
     data = await status(token)
     assert data['authenticated'] is True and data['persona_key_id'] == key_id
+    # #9482: 화면은 이 불린 하나로 계정 탭을 가린다.
+    assert data['persona_key_session'] is True
     text = json.dumps(data)
     assert key not in text and hashlib.sha256(key.encode()).hexdigest() not in text
     ordinary = create_session_token(SETTINGS, AI, canonical_session_id=None)
     data = await status(ordinary)
     assert data['authenticated'] is True and 'persona_key_id' not in data
+    assert data['persona_key_session'] is False
+    # 키 관련으로 실리는 것은 그 둘뿐이다: 이름·라벨·접두 같은 다른 정보 없음.
+    assert {k for k in data if k.startswith('persona')} == {'persona_key_session'}
 
 
 @scenario
