@@ -946,6 +946,13 @@ class OrchestrationEngineService:
         }.get(shape)
         if pc_gateway is not None and shape == (("search_contents", "claw.pc.search_contents"),):
             ceiling = "files_search_contents"
+        if pc_gateway is not None and shape == (("search_files", "claw.pc.search_files"),):
+            # #106: the external name search and every continuation of it send
+            # the same closed plan. Admitting it here keeps the first signed
+            # context call claimed; otherwise that call arrives without the
+            # claim its own run already pinned and Chat answers
+            # pc_scope_required — one internal 403 per search.
+            ceiling = "files_search"
         if ceiling == "browser" and declared_plan is None:
             # Chat's coarse plan and the Claw P01 wire already select this exact
             # four-tool lane. Admit that scope before the first context/model

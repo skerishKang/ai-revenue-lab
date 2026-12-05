@@ -329,6 +329,8 @@ def settings_from_worker_bindings(
          conversion_max_pages=binding_value(env, "PADIEM_CHAT_CONVERSION_MAX_PAGES"),
          lovetree_account_delete_url=binding_value(env, "PADIEM_CHAT_LOVETREE_ACCOUNT_DELETE_URL"),
         account_delete_rpc_secret=binding_value(env, "PADIEM_CHAT_ACCOUNT_DELETE_RPC_SECRET"),
+        password_rpc_secret=binding_value(env, "PADIEM_CHAT_PASSWORD_RPC_SECRET"),
+        auth_admin_secret=binding_value(env, "PADIEM_AUTH_ADMIN_SECRET"),
         email_login_via_shared=binding_value(env, "PADIEM_CHAT_EMAIL_LOGIN_VIA_SHARED"),
         local_verify_enabled=binding_value(env, "PADIEM_CHAT_LOCAL_VERIFY_ENABLED"),
         email_recovery_enabled=binding_value(env, "PADIEM_AUTH_EMAIL_RECOVERY_ENABLED"),

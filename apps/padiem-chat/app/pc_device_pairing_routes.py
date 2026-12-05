@@ -31,6 +31,7 @@ from .auth_routes import current_user_id
 from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
 from .claw_local_access_source import MESH_PRESENCE_MAX_AGE_SECONDS
 from .pc_command_ready import load_command_ready, unknown_command_ready
+from .pc_device_key_wire import WRAP_PUBLIC_FIELD, hex_32_bytes, source_digest, valid_key_envelope
 from .pc_device_pairing_store import (
     INSTALL_TOKEN_HEX_CHARS,
     INSTALL_TOKEN_PREFIX,
@@ -136,6 +137,9 @@ _MESSAGES = {
     "pc_pairing_code_used": "이 연결 코드는 이미 사용되었습니다. 새 코드를 발급해 주세요.",
     "pc_pairing_code_expired": "연결 코드가 만료되었습니다. 새 코드로 다시 시도해 주세요.",
     "pc_pairing_claim_throttled": "연결 코드 입력이 너무 많습니다. 잠시 후 다시 시도해 주세요.",
+    "pc_device_key_pending": "PC 연결 확인이 진행 중입니다.",
+    "pc_device_key_unavailable": "PC 도우미 키를 발급할 수 없습니다.",
+    "pc_device_key_throttled": "PC 도우미 등록 시도가 너무 많습니다. 잠시 후 다시 시도해 주세요.",
     "pc_pairing_claim_unavailable": "연결 코드 확인이 지금 불가합니다. 잠시 후 다시 시도해 주세요.",
     "pc_pairing_node_invalid": "PC 식별 형식이 올바르지 않습니다.",
     "pc_pairing_root_invalid": "승인할 폴더 경로를 사용할 수 없습니다.",
@@ -1384,6 +1388,38 @@ async def pc_pairing_install_exe(request: Request) -> Response:
     )
 
 
+async def _register_device_key(request: Request, store: Any, body: dict[str, Any]) -> JSONResponse:
+    if set(body) != {"code", "install_token", WRAP_PUBLIC_FIELD} or not hex_32_bytes(
+        body[WRAP_PUBLIC_FIELD],
+    ):
+        return _error(400, "pc_pairing_body_invalid")
+    code, token = body["code"], body["install_token"]
+    if not isinstance(code, str) or not isinstance(token, str):
+        return _error(400, "pc_pairing_body_invalid")
+    result, refused = await _await_store(
+        store.redeem_code, code=code, install_token=token, now=_now(),
+        device_key_registration={"wrap_public": body[WRAP_PUBLIC_FIELD],
+                                 "source_sha256": source_digest(request)},
+    )
+    if refused is not None:
+        return refused
+    if not isinstance(result, dict):
+        return _error(503, "pc_pairing_unavailable")
+    outcome = result.get("outcome")
+    if outcome == "issued":
+        envelope = result.get("device_key")
+        if not valid_key_envelope(envelope):
+            return _error(503, "pc_pairing_unavailable")
+        return _json({"ok": True, "device_key": envelope}, 201)
+    if outcome == "pending":
+        return _error(409, "pc_device_key_pending")
+    if outcome == "throttled":
+        response = _error(429, "pc_device_key_throttled")
+        response.headers["Retry-After"] = str(result["retry_after"])
+        return response
+    return _error(404, "pc_device_key_unavailable")
+
+
 async def pc_pairing_claim(request: Request) -> JSONResponse:
     """One PC redeems the code it was given (R2, R3).
 
@@ -1401,6 +1437,9 @@ async def pc_pairing_claim(request: Request) -> JSONResponse:
     if store is None:
         return _error(503, "pc_pairing_unavailable")
     body = await _body(request)
+    if (getattr(request.app.state, "pc_device_keys_enabled", False) is True
+            and body is not None and WRAP_PUBLIC_FIELD in body):
+        return await _register_device_key(request, store, body)
     # #6695 PR-4 adds one optional member to the same claim: `install_token`,
     # the value the install URL carried. It is checked against the code's own
     # binding in the store; a claim without it keeps working for an install

@@ -156,7 +156,8 @@ from .site_feedback_routes import (admin_site_feedback, admin_site_feedback_repl
 from .account_deletion import account_delete, chat_account_delete_rpc, shared_account_delete
 from .password_rpc import password_register_rpc, password_verify_rpc
 from .password_recovery import RECOVERY_PATHS, password_recovery_rpc
-from .email_confirmation import EMAIL_CONFIRMATION_PATH, email_confirmation_rpc
+from .email_confirmation import (EMAIL_CONFIRMATION_PATH, PERSONA_KEY_STATUS_PATH,
+                                 email_confirmation_rpc, persona_key_status_rpc)
 from .auth_routes import (
     auth_status,
     google_callback,

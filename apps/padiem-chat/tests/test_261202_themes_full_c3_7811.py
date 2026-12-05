@@ -113,12 +113,25 @@ def test_bright_eyebrow_and_chat_targets_share_original_roles() -> None:
         "color": "var(--accent)",
         "letter-spacing": ".14em",
     }
-    assert declarations(bright + ' .app-shell[data-state="chat"] .assistant-meta') == {
-        "color": "var(--muted)",
-    }
-    assert declarations(bright + ' .app-shell[data-state="chat"] .assistant-message::before') == {
-        "background": "var(--themes-message-stripe)",
-    }
+    assert not sheets.rules_with_selector(SHEET, ".assistant-meta")
+    assert not sheets.rules_with_selector(SHEET, ".assistant-message::before")
+    editorial = "padiem-editorial.css"
+    shared = '.app-shell:is([data-state="chat"],[data-state="claw"])'
+    stripe = declarations(f"{shared} .assistant-message::before", editorial)["background"]
+    assert " ".join(stripe.split()) == (
+        "var(--chat-message-stripe, linear-gradient(to bottom, var(--editorial-line-accent), "
+        "var(--editorial-meta-edge), transparent))"
+    )
+    chat = declarations('.app-shell[data-state="chat"] .conversation', editorial)
+    assert chat["--chat-message-stripe"] == "var(--editorial-chat-message-stripe)"
+    assert chat["--chat-meta-ink"] == "var(--editorial-chat-meta-ink)"
+    assert declarations(f"{shared} .assistant-meta", editorial)["color"] == "var(--chat-meta-ink, var(--text-veil-haze))"
+    for theme in ("light", "padiem-home"):
+        assert sheets.token_value(theme, "--editorial-chat-message-stripe") == "var(--themes-message-stripe)"
+        assert sheets.token_value(theme, "--editorial-chat-meta-ink") == "var(--muted)"
+    assert role_value(":root", "--themes-message-stripe") == (
+        "linear-gradient(to bottom, rgba(101,87,232,.18), rgba(0,0,0,.04), transparent)"
+    )
     assert declarations(
         'html:is([data-theme="light"],[data-theme="dark"]) '
         ':is(.brand-mark,.assistant-avatar)::after'
@@ -160,28 +173,17 @@ def test_light_refinement_layers_are_one_final_winning_rule_each() -> None:
         assert declarations(selector) == expected
 
 
-def test_two_importants_are_still_required_for_winning_contrast() -> None:
-    declared = [
+def test_only_the_sidebar_override_still_needs_important():
+    assert [
         (rule.selector, decl.prop, decl.value)
         for rule in sheets.rules(SHEET)
         for decl in rule.decls if decl.important
-    ]
-    assert len(declared) == 2
-    assert (
-        declarations('html[data-theme="light"] .sidebar .history-empty')
-        == {"color": "var(--text) !important"}
-    )
-    answer_rules = [
-        rule for rule in sheets.rules(SHEET)
-        if rule.selector.startswith(
-            'html:is([data-theme="light"],[data-theme="padiem-home"]) '
-            '.app-shell:is([data-state="chat"],[data-state="claw"])'
-        )
-    ]
-    assert len(answer_rules) == 1
-    assert sheets.decl_map(answer_rules[0]) == {
-        "color": "var(--themes-answer-ink) !important"
-    }
+    ] == [('html[data-theme="light"] .sidebar .history-empty', "color", "var(--text) !important")]
+    workspace = "padiem-cinematic-workspace.css"
+    floor = sheets.rules_with_selector(workspace, 'html:not([data-glass-mode]) .answer-action,\n.reference-note,')
+    assert len(floor) == 1
+    assert sheets.decl_map(floor[0]) == {"color": "var(--ws-small-text-ink, var(--ws-control-muted-text)) !important"}
+    assert role_value(":root", "--ws-control-muted-text") == "rgba(255, 255, 255, .52)"
     assert role_value(":root", "--themes-answer-ink") == "#1e1e22"
     assert role_value('html[data-theme="padiem-home"]', "--themes-answer-ink") == "#1e2a3a"
 
@@ -273,14 +275,88 @@ def test_c3_film_grain_retains_exact_opacity_and_home_texture() -> None:
 
 
 def test_c3_answer_body_keeps_original_two_bright_inks() -> None:
-    prefix='html:is([data-theme="light"],[data-theme="padiem-home"])'
-    for suffix in (' .assistant-content',
-                   ' .app-shell[data-state="chat"] .assistant-content'):
-        assert declarations(prefix+suffix)=={"color":"var(--themes-answer-ink)"}
-        for theme in ("light","padiem-home"):
-            assert not any(
-                r.selector.strip()==f'html[data-theme="{theme}"]'+suffix
-                for r in sheets.rules(SHEET)
-            )
-    assert role_value(":root","--themes-answer-ink")=="#1e1e22"
-    assert role_value('html[data-theme="padiem-home"]',"--themes-answer-ink")=="#1e2a3a"
+    assert declarations(".assistant-content", "padiem-surfaces.css")["color"] == (
+        "var(--surfaces-answer-ink, var(--surfaces-assistant-text))"
+    )
+    selector = '.app-shell:is([data-state="chat"],[data-state="claw"]) .assistant-content'
+    assert sheets.rule_declarations("padiem-editorial.css", selector, property_name="color")["color"] == (
+        "var(--chat-content-ink, var(--editorial-assistant-text))"
+    )
+    assert not sheets.rules_with_selector(SHEET, ".assistant-content")
+    for theme in ("light", "padiem-home"):
+        assert sheets.token_value(theme, "--surfaces-answer-ink") == "var(--themes-answer-ink)"
+    assert role_value(":root", "--themes-answer-ink") == "#1e1e22"
+    assert role_value('html[data-theme="padiem-home"]', "--themes-answer-ink") == "#1e2a3a"
+
+
+def test_message_roles_keep_their_exact_theme_values_and_owners() -> None:
+    expected = {'light': {'--surfaces-message-bubble-fill': 'var(--user-bubble-bg)',
+               '--surfaces-message-bubble-ink': 'var(--user-bubble-text)',
+               '--surfaces-message-bubble-edge': 'var(--user-bubble-border)',
+               '--editorial-chat-bubble-fill': 'var(--surfaces-message-bubble-fill)',
+               '--editorial-chat-bubble-ink': 'var(--surfaces-message-bubble-ink)',
+               '--editorial-chat-bubble-edge': 'var(--surfaces-message-bubble-edge)',
+               '--editorial-chat-bubble-shadow': '0 2px 10px rgba(101,87,232,.06)',
+               '--editorial-chat-bubble-filter': 'none',
+               '--editorial-chat-avatar-ink': 'var(--accent-contrast)',
+               '--editorial-chat-avatar-shadow': '0 6px 18px rgba(85,70,214,.12)',
+               '--surfaces-answer-ink': 'var(--themes-answer-ink)',
+               '--editorial-chat-meta-ink': 'var(--muted)',
+               '--editorial-chat-message-stripe': 'var(--themes-message-stripe)',
+               '--surfaces-result-card-fill': 'var(--themes-card-surface)',
+               '--surfaces-result-card-edge': 'var(--line)',
+               '--surfaces-result-card-ink': 'var(--text)'},
+     'dark': {'--surfaces-message-bubble-fill': 'var(--user-bubble-bg)',
+              '--surfaces-message-bubble-shadow': 'none',
+              '--surfaces-message-bubble-filter': 'none'},
+     'cinematic': {'--surfaces-message-bubble-fill': 'var(--user-bubble-bg)',
+                   '--surfaces-message-bubble-ink': 'var(--user-bubble-text)',
+                   '--surfaces-message-bubble-edge': 'var(--film-edge)',
+                   '--surfaces-message-bubble-shadow': '0 0 18px var(--film-blue-glow), inset 0 1px 0 '
+                                                       'rgba(255,255,255,.05)',
+                   '--surfaces-message-bubble-filter': 'blur(14px)'},
+     'padiem-home': {'--surfaces-message-bubble-fill': 'var(--user-bubble-bg)',
+                     '--surfaces-message-bubble-ink': 'var(--user-bubble-text)',
+                     '--surfaces-message-bubble-edge': 'transparent',
+                     '--surfaces-message-bubble-shadow': '0 4px 16px var(--themes-home-ink-rule)',
+                     '--editorial-chat-bubble-fill': 'var(--surfaces-message-bubble-fill)',
+                     '--editorial-chat-bubble-ink': 'var(--surfaces-message-bubble-ink)',
+                     '--editorial-chat-bubble-edge': 'var(--surfaces-message-bubble-edge)',
+                     '--editorial-chat-bubble-shadow': 'var(--surfaces-message-bubble-shadow)',
+                     '--editorial-chat-avatar-shadow': '0 6px 18px rgba(26,34,48,.08)',
+                     '--surfaces-answer-ink': 'var(--themes-answer-ink)',
+                     '--surfaces-assistant-meta-ink': 'var(--muted)',
+                     '--editorial-chat-meta-ink': 'var(--muted)',
+                     '--editorial-chat-message-stripe': 'var(--themes-message-stripe)',
+                     '--surfaces-result-card-fill': 'var(--themes-card-surface)',
+                     '--surfaces-result-card-edge': 'var(--card-border)',
+                     '--surfaces-result-card-ink': 'var(--text-deep-ink)',
+                     '--surfaces-result-card-filter': 'blur(10px)'}}
+    wanted = {(f'html[data-theme="{theme}"]', token): value
+              for theme, roles in expected.items() for token, value in roles.items()}
+    names = {token for _, token in wanted}
+    actual = [(rule.selector, decl.prop, decl.value)
+              for rule in sheets.rules(TOKENS) for decl in rule.decls if decl.prop in names]
+    assert sorted(actual) == sorted((selector, token, value) for (selector, token), value in wanted.items())
+
+    surfaces = "padiem-surfaces.css"
+    assert declarations(".source-card,\n.rich-block,\n.output-card", surfaces) == {
+        "border-color": "var(--surfaces-result-card-edge, var(--surfaces-card-border))",
+        "background": "var(--surfaces-result-card-fill, var(--surfaces-card-bg))",
+        "color": "var(--surfaces-result-card-ink, var(--surfaces-card-text))",
+        "box-shadow": "inset 0 1px 0 var(--inset-veil-panel)",
+        "backdrop-filter": "var(--surfaces-result-card-filter, blur(14px))",
+    }
+    assert declarations(".rich-response,\n.document-card", surfaces) == {
+        "border-color": "var(--surfaces-card-border)",
+        "background": "var(--surfaces-card-bg)",
+        "color": "var(--surfaces-card-text)",
+        "box-shadow": "inset 0 1px 0 var(--inset-veil-panel)",
+        "backdrop-filter": "blur(14px)",
+    }
+    bubble = declarations(".message-bubble", surfaces)
+    assert bubble["background"] == "var(--surfaces-message-bubble-fill, var(--surfaces-bubble-bg))"
+    assert bubble["color"] == "var(--surfaces-message-bubble-ink, var(--panel-text-strong))"
+    assert bubble["border"] == "1px solid var(--surfaces-message-bubble-edge, var(--surfaces-bubble-border))"
+    assert bubble["box-shadow"] == "var(--surfaces-message-bubble-shadow, inset 0 1px 0 var(--inset-veil-panel))"
+    assert bubble["backdrop-filter"] == "var(--surfaces-message-bubble-filter, blur(14px))"

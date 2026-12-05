@@ -70,6 +70,9 @@ function Save-Checkpoint([string]$file, $record) {
     $tempFile = [IO.Path]::Combine($stateRoot, [guid]::NewGuid().ToString('N') + '.tmp')
     try {
         [IO.File]::WriteAllText($tempFile, ($record | ConvertTo-Json -Depth 8 -Compress), $utf8)
+        # #106: the session checkpoint is updated in place as pages advance;
+        # Windows PowerShell's two-argument Move refuses an existing target.
+        if ([IO.File]::Exists($file)) { [IO.File]::Delete($file) }
         [IO.File]::Move($tempFile, $file)
     } finally {
         if ([IO.File]::Exists($tempFile)) { [IO.File]::Delete($tempFile) }
@@ -200,6 +203,12 @@ function Invoke-Page($state) {
             rows_sent=$state.rows_sent + $page.rows.Count; deferred=$state.deferred + $page.deferred
         }
         Save-Checkpoint (Join-Path $stateRoot ($next + '.json')) $following
+        # #106: the session's own checkpoint follows the page, so a stop given
+        # the search id resumes from where the sent rows ended instead of
+        # replaying the whole walk from its first page.
+        if ($state.session -cne $next) {
+            Save-Checkpoint (Join-Path $stateRoot ($state.session + '.json')) $following
+        }
     }
     return Format-Page $state $page $next
 }
@@ -240,7 +249,26 @@ try {
             # alone is the signal to this session's current and future pages.
             try { ([IO.File]::Open($cancelFile, 'CreateNew', 'Write', 'Read')).Dispose() }
             catch [IO.IOException] { if (-not [IO.File]::Exists($cancelFile)) { throw } }
-            @{ok=$true; status='cancellation_requested'} | ConvertTo-Json -Compress
+            # #106: a stop that still has rows to scan hands back a resume
+            # cursor at the same position under a new session id. The old
+            # session stays cancelled, so the stop is final for it; the caller
+            # continues the remaining rows with the cursor like a page.
+            $resume = $null
+            if ($state.root_index -lt $config.roots.Count) {
+                $resume = 'walk_' + [guid]::NewGuid().ToString('N')
+                $following = @{
+                    version=$checkpointVersion; binding=$config.binding; session=$resume;
+                    root_index=$state.root_index; stack=$state.stack; page_size=$state.page_size;
+                    rows_sent=$state.rows_sent; deferred=$state.deferred
+                }
+                Save-Checkpoint (Join-Path $stateRoot ($resume + '.json')) $following
+            }
+            if ($null -ne $resume) {
+                [ordered]@{ok=$true; status='cancellation_requested'; search_id=$resume;
+                    next_cursor=$resume; continuation_allowed=$true} | ConvertTo-Json -Compress
+            } else {
+                @{ok=$true; status='cancellation_requested'} | ConvertTo-Json -Compress
+            }
             return
         }
         $answer = Read-Checkpoint $receipt

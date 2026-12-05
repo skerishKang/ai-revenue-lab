@@ -494,6 +494,30 @@ def _install_context_mark_drain(app, queue_client) -> None:
     lifespan_hooks(app).on_shutdown.append(_stop_context_mark_drain)
 
 
+def _install_pc_queue_stores(app: Any):
+    """Connect the host to the queue authority and its opt-in device key routes."""
+    queue_client = build_queue_client(_queue_env())
+    # #6460 step 2: the desktop lane deposits a one-shot typed value through
+    # this same declared store door, so the value never enters the row.
+    app.state.queue_client = queue_client
+    if queue_client is not None:
+        if os.getenv("MESH_QUEUE_PC_DEVICE_KEYS", "").strip().lower() == "on":
+            app.state.pc_device_keys_enabled = True
+        # #6617: the queue client is pooled for the life of the host.
+        lifespan_hooks(app).on_shutdown.append(queue_client.aclose)
+        _install_context_mark_drain(app, queue_client)
+        # The same three replacements worker.py performs when its env selects
+        # the queue. Production still defaults to D1; only a deployment that
+        # explicitly sets PC_QUEUE_BACKEND=com2 takes this path.
+        app.state.pc_device_pairing_store = QueueBackedPairingStore(queue_client)
+        app.state.mesh_device_presence_store = QueueBackedPresenceStore(queue_client)
+        app.state.mesh_device_drive_store = QueueBackedDriveStore(queue_client)
+        app.state.history_store = QueueForwardingHistoryStore(
+            app.state.history_store, queue_client
+        )
+    return queue_client
+
+
 def _install_local_host_state(
     app: Any,
     build_oracle_mesh_return_source_from_env: Any,
@@ -748,23 +772,7 @@ def _install_local_host_state(
     import importlib.util
     app.state.pdfmd_com2_ready = host_flag and importlib.util.find_spec("pypdf") is not None
 
-    queue_client = build_queue_client(_queue_env())
-    # #6460 step 2: the desktop lane deposits a one-shot typed value through
-    # this same declared store door, so the value never enters the row.
-    app.state.queue_client = queue_client
-    if queue_client is not None:
-        # #6617: the queue client is pooled for the life of the host.
-        lifespan_hooks(app).on_shutdown.append(queue_client.aclose)
-        _install_context_mark_drain(app, queue_client)
-        # The same three replacements worker.py performs when its env selects
-        # the queue. Production still defaults to D1; only a deployment that
-        # explicitly sets PC_QUEUE_BACKEND=com2 takes this path.
-        app.state.pc_device_pairing_store = QueueBackedPairingStore(queue_client)
-        app.state.mesh_device_presence_store = QueueBackedPresenceStore(queue_client)
-        app.state.mesh_device_drive_store = QueueBackedDriveStore(queue_client)
-        app.state.history_store = QueueForwardingHistoryStore(
-            app.state.history_store, queue_client
-        )
+    queue_client = _install_pc_queue_stores(app)
     # #8359: only the Chat CPython host with its authenticated queue proxy
     # may run automatic maintenance. No Worker fallback or queue scheduler.
     from .pc_helper_auto_update import auto_update_enabled

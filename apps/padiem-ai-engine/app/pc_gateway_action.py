@@ -73,10 +73,16 @@ class PcGatewayAction:
                 if not isinstance(listing, list) and isinstance(raw, Mapping) \
                         and raw.get("ok") is True and isinstance(raw.get("entries"), list):
                     raw["search_scope"] = "recursive_folder"
-                    if raw.get("has_more") is True and raw.get("next_cursor"):
+                    if raw.get("status") == "cancellation_requested":
+                        # #106: a stopped search says how its remaining rows
+                        # are still received; the resume cursor rides along.
+                        answer = (
+                            "검색을 멈췄습니다. next_cursor를 cursor로 넣어 다음 쪽을 이어서 받을 수 있습니다."
+                            if raw.get("next_cursor") else
+                            "검색을 멈췄습니다. 받은 페이지 뒤로 남은 결과가 없습니다."
+                        )
+                    elif raw.get("has_more") is True and raw.get("next_cursor"):
                         answer = "검색할 항목이 더 있습니다. next_cursor로 다음 페이지를 읽을 수 있습니다."
-                    elif raw.get("status") == "cancellation_requested":
-                        answer = "검색 중지를 요청했습니다."
                     elif raw.get("status") == "cancelled":
                         answer = "검색을 중지했습니다."
                     return {"action": "complete", "answer": gateway_answer(

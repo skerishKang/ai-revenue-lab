@@ -107,6 +107,7 @@ const live = {
   accountSettingsSection: makeElement("accountSettingsSection"),
   accountPasswordActions: makeElement("accountPasswordActions"),
   accountDeleteActions: makeElement("accountDeleteActions"),
+  accountPersonaKeyNotice: makeElement("accountPersonaKeyNotice"),
   accountDeleteButton: makeElement("accountDeleteButton"),
   accountDeleteConfirm: makeElement("accountDeleteConfirm"),
   accountDeleteConfirmEmail: makeElement("accountDeleteConfirmEmail"),
@@ -499,7 +500,54 @@ function surfaces() {
   }
   // 골든 스냅샷(observations())의 키 집합은 그대로 둔다. 이 관찰은 별도 모드로만
   // 출력해 #8699 회귀 시험이 쓴다.
-  if (process.argv[5] === "status-flight") {
+  // #9482: persona-key session → the three account entries are hidden and one
+  // notice line shows. The branch reads the boolean only, never the key id.
+  if (process.argv[5] === "persona-key") {
+    const answer = (extra) => ({ ready: true, authenticated: true,
+      user: { name: "Kim", email: "member@example.com" },
+      session_state: "signed_in", history_ready: true, account_method: "password",
+      methods: { password: true, google: false }, ...extra });
+    const read = () => ({
+      passwordActionsHidden: live.accountPasswordActions.hidden,
+      deleteActionsHidden: live.accountDeleteActions.hidden,
+      noticeHidden: live.accountPersonaKeyNotice.hidden,
+      accountSectionHidden: live.advancedAccountSection.hidden,
+    });
+    api.applyAuthState(answer({}));
+    const ordinary = read();
+    api.applyAuthState(answer({ persona_key_session: true }));
+    const key = read();
+    api.applyAuthState(answer({ persona_key_session: true, persona_key_id: "pkey_synthetic" }));
+    const keyWithId = read();
+    api.applyAuthState({ ready: true, authenticated: false, user: null,
+      persona_key_session: true, methods: { password: true, google: false } });
+    const guest = read();
+    api.applyAuthState(answer({ persona_key_session: true }));
+    const refused403 = async () => ({ ok: false, status: 403,
+      json: async () => ({ error: { code: "persona_key_session_forbidden",
+        message: "raw server copy" } }) });
+    live.fetchImpl = refused403;
+    live.passwordChangeCurrent.value = "synthetic-pass";
+    live.passwordChangeNew.value = "synthetic-next";
+    live.passwordChangeConfirm.value = "synthetic-next";
+    live.fetchCalls = [];
+    await api.submitPasswordChange({ preventDefault() {} });
+    const changeError = { text: live.passwordChangeError.textContent,
+      hidden: live.passwordChangeError.hidden, calls: live.fetchCalls.length };
+    live.fetchImpl = refused403;
+    live.accountDeleteConfirmEmail.value = "member@example.com";
+    live.accountDeleteButton.disabled = false;
+    await api.submitAccountDelete(false);
+    const deleteError = { text: live.accountDeleteError.textContent,
+      hidden: live.accountDeleteError.hidden };
+    live.fetchImpl = refused403;
+    live.accountSharedDeleteConfirmEmail.value = "member@example.com";
+    live.accountSharedDeleteButton.disabled = false;
+    await api.submitAccountDelete(true);
+    const sharedError = { text: live.accountSharedDeleteError.textContent };
+    process.stdout.write(JSON.stringify({ ordinary, key, keyWithId, guest,
+      changeError, deleteError, sharedError }));
+  } else if (process.argv[5] === "status-flight") {
     const signedInAnswer = { ready: true, authenticated: true,
       user: { name: "Kim", email: "member@example.com" },
       session_state: "signed_in", history_ready: true, account_method: "password",
@@ -543,6 +591,13 @@ def observations() -> dict:
     """모듈을 실제 실행해 얻은 한 번의 관찰(시험 파일 간 공유)."""
 
     return _run_harness()
+
+
+@lru_cache(maxsize=1)
+def persona_key_observations() -> dict:
+    """#9482: 키 세션 계정 탭 분기와 403 문구 관찰."""
+
+    return _run_harness("persona-key")
 
 
 @lru_cache(maxsize=1)

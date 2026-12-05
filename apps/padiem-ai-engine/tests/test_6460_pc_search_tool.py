@@ -281,6 +281,26 @@ def test_projection_refuses_oversize_and_malformed_answers():
             _pc_search_projection(answer, query="견적", mode="name")
 
 
+def test_a_stopped_walk_is_projected_with_its_resume_cursor():
+    resume = "walk_" + "c" * 32
+    stopped = _pc_search_projection(json.dumps({
+        "ok": True, "status": "cancellation_requested",
+        "search_id": resume, "next_cursor": resume, "continuation_allowed": True,
+    }), query="견적", mode="name")
+    assert stopped["status"] == "cancellation_requested"
+    assert stopped["next_cursor"] == resume and stopped["continuation_allowed"] is True
+    assert stopped["has_more"] is True and stopped["entries"] == []
+    ended = _pc_search_projection(
+        json.dumps({"ok": True, "status": "cancellation_requested"}),
+        query="견적", mode="name",
+    )
+    assert ended["continuation_allowed"] is False and "next_cursor" not in ended
+    with pytest.raises(Exception):
+        _pc_search_projection(json.dumps({
+            "ok": True, "status": "cancellation_requested", "next_cursor": "walk_short",
+        }), query="견적", mode="name")
+
+
 def test_failed_dispatch_is_never_reported_as_a_result(monkeypatch):
     _install_wire(monkeypatch, "", state="failed")
     with pytest.raises(Exception):

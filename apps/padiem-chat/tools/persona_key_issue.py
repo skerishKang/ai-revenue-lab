@@ -24,6 +24,7 @@ for _path in (_TOOLS_DIR, _APP_ROOT):
     if str(_path) not in sys.path:
         sys.path.insert(0, str(_path))
 
+from app.email_confirmation import confirm_persona_key_email
 from app.persona_key_store import ACCOUNT_RE, PersonaKeyError, issue_persona_key
 from feedback_ops import (CHAT_ENV_PATH, ToolError as OpsToolError, _assert_root,
                           _become_service_user, _load_env_file, _load_state,
@@ -71,7 +72,7 @@ def write_key_file(path: Path, key: str, key_id: str | None = None) -> None:
 
 
 async def run_issue(store, audit, *, account, out, apply=False, label="", admin_authority=None,
-                    repo_root: Path = REPO_ROOT):
+                    auth_state=None, repo_root: Path = REPO_ROOT):
     if not isinstance(account, str) or ACCOUNT_RE.fullmatch(account) is None:
         raise ToolError("ACCOUNT_INVALID")
     path = check_out_path(out, repo_root=repo_root)
@@ -87,11 +88,20 @@ async def run_issue(store, audit, *, account, out, apply=False, label="", admin_
     except PersonaKeyError as exc:
         raise ToolError(exc.code.upper()) from None
     try:
+        confirmation = await confirm_persona_key_email(auth_state, account)
+    except Exception:
+        try:
+            await store.revoke(row["id"])  # auth failed: no usable key may survive
+        except Exception:
+            raise ToolError("PERSONA_KEY_ROLLBACK_FAILED") from None
+        raise ToolError("PERSONA_EMAIL_CONFIRMATION_FAILED") from None
+    try:
         write_key_file(path, key, row["id"])
     except Exception:
         await store.revoke(row["id"])      # a key nobody holds must not stay live
         raise ToolError("OUT_WRITE_FAILED") from None
-    return [f"persona_key={row['id']}", *lines, "ok=true"]
+    return [f"persona_key={row['id']}", *lines,
+            f"email_confirmation_updated={confirmation['updated']}", "ok=true"]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -113,7 +123,8 @@ def main(argv: list[str] | None = None) -> int:
             audit = getattr(state, "ops_audit_store", None)
             admin_authority = getattr(state, "central_model_admin_authorizer", None)
         lines = asyncio.run(run_issue(store, audit, account=args.account, out=args.out,
-                                      apply=args.apply, label=args.label, admin_authority=admin_authority))
+                                       apply=args.apply, label=args.label, admin_authority=admin_authority,
+                                       auth_state=state if args.apply else None))
     except (ToolError, OpsToolError) as exc:
         print("STOP " + exc.code)
         return 1

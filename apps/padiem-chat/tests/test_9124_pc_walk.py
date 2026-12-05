@@ -221,12 +221,21 @@ def test_cancel_is_bound_to_original_account_device_and_query(tmp_path):
             "ok": False, "error": "walk_cursor_invalid",
         }
     next_id = first["next_cursor"]
-    assert _run(tmp_path, roots, cursor=search_id, cancel=True) == {
-        "ok": True, "status": "cancellation_requested",
-    }
+    stopped = _run(tmp_path, roots, cursor=search_id, cancel=True)
+    assert stopped["ok"] is True and stopped["status"] == "cancellation_requested"
+    resume = stopped["next_cursor"]
+    assert stopped["continuation_allowed"] is True and resume and resume != search_id
     last = _run(tmp_path, roots, cursor=next_id)
     assert last["status"] == "cancelled" and not last["has_more"]
     assert last["entries"] == [] and last["next_cursor"] is None
+    # #106: the stop hands back the rows it had not sent; they are received
+    # with the resume cursor full pages use, and the resumed walk ends cleanly.
+    resumed = _run(tmp_path, roots, cursor=resume)
+    assert resumed["ok"] is True
+    rows, end = _finish(tmp_path, roots, resumed)
+    first_paths = {row["path"] for row in first["entries"]}
+    assert {row["path"] for row in rows} == {"needle-one.txt", "needle-two.txt"} - first_paths
+    assert end["status"] == "completed"
 
 
 @WINDOWS

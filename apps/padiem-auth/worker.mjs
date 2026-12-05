@@ -145,7 +145,7 @@ async function verifyAccountDeletionRpc(request, secret, current) {
   const atText = request.headers.get('x-padiem-service-at') || '';
   const serviceId = request.headers.get('x-padiem-service-id') || '';
   const presented = request.headers.get('x-padiem-service-proof') || '';
-  if (!new Set(['/internal/account-delete/prepare', '/internal/account-delete/complete', '/internal/account-delete/abort', '/internal/account-sessions/revoke']).has(path) ||
+  if (!new Set(['/internal/account-delete/prepare', '/internal/account-delete/complete', '/internal/account-delete/abort', '/internal/account-sessions/revoke', '/internal/email-confirmation/persona-key']).has(path) ||
       request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json' ||
       !/^(0|[1-9][0-9]{0,10})$/.test(atText) ||
       !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(serviceId) ||
@@ -676,7 +676,9 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
     const fields = profileClaimAllowlist(clients[pending.client]);
     let encryptedProfile;
     if (fields.length) {
-      const emailConfirmed = confirmEnabled && !register && fields.includes('email_verified') &&
+      // Recorded decisions remain authoritative in either mail-switch phase.
+      // The switch controls the mail flow, not an already adopted credential.
+      const emailConfirmed = !register && fields.includes('email_verified') &&
         await registry.passwordEmailConfirmed({ fingerprint, epoch: credentialEpoch }) === true;
       const claims = { email, email_verified: emailConfirmed, name: '', picture: '' };
       const profile = Object.fromEntries(fields.map((field) => [field, claims[field]]));
@@ -942,6 +944,51 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
           !validConfirmationRunId(payload.run_id) || !Number.isSafeInteger(payload.confirmed_at)) return json(400, { error: 'invalid_request' });
       const result = await stateFor('google-account-registry').rollbackConfirmationAdoption({ runId: payload.run_id, confirmedAt: payload.confirmed_at, apply: payload.apply === true });
       return result ? json(200, result) : json(400, { error: 'invalid_request' });
+    }
+    // A new Chat persona key adopts the password identity's existing address.
+    // The operator credential admits this internal call; the second signed hop
+    // makes Chat re-check the live key and non-admin identity at write time.
+    // This adoption remains available while the public mail feature is off.
+    if (url.pathname === '/internal/email-confirmation/persona-key' && request.method === 'POST') {
+      if (!adminSecret || !passwordRpcConfigured) return json(404, { error: 'not_found' });
+      const presented = request.headers.get('authorization') || '';
+      const expected = `Bearer ${adminSecret}`;
+      if (presented.length !== expected.length) return json(401, { error: 'unauthorized' });
+      let mismatch = 0;
+      for (let i = 0; i < expected.length; i++) mismatch |= presented.charCodeAt(i) ^ expected.charCodeAt(i);
+      if (mismatch) return json(401, { error: 'unauthorized' });
+      const verified = await verifyAccountDeletionRpc(request, passwordRpcSecret, current);
+      if (!verified) return json(401, { error: 'unauthorized' });
+      const claimed = await stateFor('client-assertion-replay').claimAssertion({
+        key: `persona-email-confirmation:${verified.serviceId}`, expires: verified.at + 600, now: current,
+      });
+      if (claimed !== true) return json(409, { error: 'request_replayed' });
+      const payload = verified.payload;
+      if (!payload || typeof payload !== 'object' || Array.isArray(payload) ||
+          Object.keys(payload).length !== 1 || !/^usr_[0-9a-f]{32}$/.test(payload.product_user_id ?? '')) {
+        return json(400, { error: 'invalid_request' });
+      }
+      const path = '/internal/email-confirmation/persona-key-status';
+      const body = encoder.encode(JSON.stringify({ product_user_id: payload.product_user_id }));
+      const response = await fetcher(passwordRpcOrigin.replace(/\/+$/, '') + path, {
+        method: 'POST', redirect: 'manual', body,
+        headers: await passwordRpcHeaders(passwordRpcSecret, path, body, current),
+      });
+      const proof = response.status === 200 || response.status === 403 ? await response.json() : null;
+      if (response.status === 403) return json(403, { error: 'persona_key_account_not_ai_customer' });
+      if (response.status !== 200) return json(503, { error: 'persona_email_confirmation_unavailable' });
+      if (!proof || Object.keys(proof).length !== 3 || proof.ok !== true ||
+          !validRecoveryEmail(proof.email) || proof.email !== proof.email.trim().toLowerCase() ||
+          !CREDENTIAL_EPOCH.test(proof.credential_epoch ?? '')) {
+        return json(503, { error: 'persona_email_confirmation_unavailable' });
+      }
+      const fingerprint = await passwordIdentityFingerprint(identityKey, proof.email);
+      const result = await stateFor('google-account-registry').confirmPersonaKeyEmail({
+        productUserId: payload.product_user_id, fingerprint,
+        credentialEpoch: proof.credential_epoch, now: current,
+      });
+      if (result?.ok !== true) return json(403, { error: 'persona_key_account_not_ai_customer' });
+      return json(200, { ok: true, updated: result.updated });
     }
     // Existing-account confirmation adoption (#9378). The endpoint exists
     // while the customer feature is off: the operator script defaults to
@@ -1293,7 +1340,7 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
   return { async fetch(request) { try { return await app(request); } catch { return json(503, { error: 'authentication_unavailable' }); } } };
 }
 
-export const AUTH_STATE_METHODS = new Set(['createLogin', 'consumeLogin', 'beginPasswordAttempt', 'claimAssertion', 'loginFailureBudget', 'resetLoginFailureBudget', 'createCode', 'exchangeCode', 'inspectRefresh', 'rotate', 'revoke', 'forceRevokeForAccountDeletion', 'indexAccountSession', 'beginAccountDeletion', 'indexedAccountSessions', 'releaseAccountDeletion', 'finalizeAccountDeletion', 'pruneAccountDeletionAudit', 'nextAccountDeletionAuditExpiry', 'resolveAccount', 'accountById', 'accountCreatedAt', 'ageConfirmedAt', 'putAccount', 'createAgeConfirmation', 'readAgeConfirmation', 'consumeAgeConfirmation', 'claimAgeConfirmation', 'releaseAgeConfirmation', 'recordAgeConfirmationResult', 'readAgeConfirmationResult', 'setAccountStatus', 'identityIsDeleted', 'clearIdentityDeletion', 'recordAccountChatUsers', 'accountIdsForChatUser', 'pendingChatAccountDeletions', 'completeChatAccountDeletion', 'passwordBindingRefused', 'emailRecoveryCandidate', 'completeEmailRecovery', 'passwordEmailConfirmed', 'reserveEmailConfirmation', 'recordEmailConfirmationToken', 'completeEmailConfirmation', 'emailConfirmationBackfill', 'getCurrentBookmark', 'onNextSessionRestoreBookmark', 'abort', 'rollbackConfirmationAdoption']);
+export const AUTH_STATE_METHODS = new Set(['createLogin', 'consumeLogin', 'beginPasswordAttempt', 'claimAssertion', 'loginFailureBudget', 'resetLoginFailureBudget', 'createCode', 'exchangeCode', 'inspectRefresh', 'rotate', 'revoke', 'forceRevokeForAccountDeletion', 'indexAccountSession', 'beginAccountDeletion', 'indexedAccountSessions', 'releaseAccountDeletion', 'finalizeAccountDeletion', 'pruneAccountDeletionAudit', 'nextAccountDeletionAuditExpiry', 'resolveAccount', 'accountById', 'accountCreatedAt', 'ageConfirmedAt', 'putAccount', 'createAgeConfirmation', 'readAgeConfirmation', 'consumeAgeConfirmation', 'claimAgeConfirmation', 'releaseAgeConfirmation', 'recordAgeConfirmationResult', 'readAgeConfirmationResult', 'setAccountStatus', 'identityIsDeleted', 'clearIdentityDeletion', 'recordAccountChatUsers', 'accountIdsForChatUser', 'pendingChatAccountDeletions', 'completeChatAccountDeletion', 'passwordBindingRefused', 'emailRecoveryCandidate', 'completeEmailRecovery', 'passwordEmailConfirmed', 'reserveEmailConfirmation', 'recordEmailConfirmationToken', 'completeEmailConfirmation', 'emailConfirmationBackfill', 'getCurrentBookmark', 'onNextSessionRestoreBookmark', 'abort', 'confirmPersonaKeyEmail', 'rollbackConfirmationAdoption']);
 async function revokeMappedAccountSessionsWith({ registry, stateFor, productUserId, except }) {
   try {
     for (const accountId of await registry.accountIdsForChatUser({ productUserId })) {

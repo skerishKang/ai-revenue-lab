@@ -1,4 +1,4 @@
-"""#7811 sidebar-history-scroll.css token contract (261129)."""
+"""#7811 history scroll roles in the sidebar and its row paint."""
 from collections import Counter
 import re
 
@@ -15,17 +15,17 @@ EXPECTED_TOKENS = {
 
 EXPECTED_CONSUMERS = [
     ("sidebar.css", "html body .app-shell .sidebar #historyList", "scrollbar-color", "var(--sidebar-history-scroll-scrollbar)"),
-    ("sidebar-history-scroll.css", "html:not([data-glass-mode]) body .app-shell .sidebar :is(.project-row, .history-row):hover", "background", "var(--sidebar-history-scroll-row-hover-bg)"),
-    ("sidebar-history-scroll.css", "html:not([data-glass-mode]) body .app-shell .sidebar :is(.project-row, .history-row):focus-within", "background", "var(--sidebar-history-scroll-row-hover-bg)"),
-    ("sidebar-history-scroll.css", 'html:not([data-glass-mode]) body .app-shell .sidebar .project-row:has(.project-item[aria-current="true"])', "background", "var(--sidebar-history-scroll-row-active-bg)"),
-    ("sidebar-history-scroll.css", 'html body .app-shell .sidebar .history-row:has(.history-item[aria-current="page"])', "background", "var(--sidebar-history-scroll-row-active-bg)"),
-    ("sidebar-history-scroll.css", "html body .app-shell .sidebar #historySection:not([hidden])", "border-top", "var(--sidebar-history-scroll-section-edge)"),
+    ("sidebar-section-polish.css", "html:not([data-glass-mode]) body .app-shell .sidebar :is(.project-row, .history-row):is(:hover, :focus-within)", "background", "var(--sidebar-history-scroll-row-hover-bg)"),
+    ("sidebar-section-polish.css", 'html:not([data-glass-mode]) body .app-shell .sidebar .project-row:has(.project-item[aria-current="true"])', "background", "var(--sidebar-history-scroll-row-active-bg)"),
+    ("sidebar-section-polish.css", 'html body .app-shell .sidebar .history-row:has(.history-item[aria-current="page"])', "background", "var(--sidebar-history-scroll-row-active-bg)"),
+    ("sidebar.css", "html body .app-shell .sidebar #historySection:not([hidden])", "border-top", "var(--sidebar-history-scroll-section-edge)"),
 ]
 
 
 def test_family_roster_hash_and_original_values():
     groups = root_token_families()
-    assert groups["--sidebar-history-scroll"] == set(EXPECTED_TOKENS)
+    members = {name for name in groups["--sidebar"] if name.startswith("--sidebar-history-scroll-")}
+    assert members == set(EXPECTED_TOKENS)
     roots = root_declarations()
     for name, value in EXPECTED_TOKENS.items():
         assert roots.get(name) == value, (name, value)
@@ -37,7 +37,7 @@ def test_exact_original_selector_property_and_role_ownership():
     token_values = {f"var({name})" for name in EXPECTED_TOKENS}
     actual = [
         (name, selector, prop, value)
-        for name in ("sidebar.css", "sidebar-history-scroll.css")
+        for name in ("sidebar.css", "sidebar-section-polish.css", "sidebar-unified.css")
         for rule in parse_rules(sheet(name))
         for selector in rule.selectors
         for prop, value in rule.declarations.items()
@@ -48,10 +48,10 @@ def test_exact_original_selector_property_and_role_ownership():
 
 
 def test_no_remaining_unthemed_colors():
-    rules = parse_rules(sheet("sidebar-history-scroll.css"))
-    rules += [
-        rule for rule in parse_rules(sheet("sidebar.css"))
-        if rule.media and rule.media.startswith("(min-width: 921px)")
+    rules = [
+        rule
+        for name in ("sidebar.css", "sidebar-section-polish.css", "sidebar-unified.css")
+        for rule in parse_rules(sheet(name))
     ]
     raw = re.compile(r"#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(", re.I)
     for rule in rules:

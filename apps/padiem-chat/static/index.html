@@ -114,7 +114,6 @@
        and conversation row, so the cell splits into two boxes and the
        approved single-cell design is lost. Restored to its #4892 position. -->
   <link rel="stylesheet" href="./sidebar-section-polish.css" />
-  <link rel="stylesheet" href="./sidebar-history-scroll.css" />
   <!-- The composer clearance that keeps the last turn/home card above the
        fixed input is a layout rule, so it is linked statically instead of
        being injected at runtime. A runtime-injected sheet applies only after
@@ -908,6 +907,7 @@
             <div class="settings-actions" id="dataSettingsActions"></div>
           </section>
           <section class="settings-section" aria-labelledby="accountTitle" id="advancedAccountSection" hidden>
+            <p class="settings-label" id="accountPersonaKeyNotice" role="note" hidden data-locale-key="account-persona-key-notice">AI 명예회원 계정에서는 쓸 수 없어요</p>
             <div class="settings-actions" id="accountPasswordActions" hidden>
               <button class="settings-action" id="passwordChangeOpen" type="button" data-locale-key="password-change-open">비밀번호 변경</button>
             </div>

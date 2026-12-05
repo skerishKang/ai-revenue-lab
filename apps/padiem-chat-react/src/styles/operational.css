@@ -95,8 +95,6 @@
 @import "../../../padiem-chat/static/padiem-dark-contrast.css";
 /* 42 — sidebar single cell polish (#4890/#4894/#4897) */
 @import "../../../padiem-chat/static/sidebar-section-polish.css";
-/* 43 — sidebar history scroll */
-@import "../../../padiem-chat/static/sidebar-history-scroll.css";
 /* 44 — interaction polish + composer clearance */
 @import "../../../padiem-chat/static/interaction-polish.css";
 /* 45–46 — appended last by the operational theme controller */

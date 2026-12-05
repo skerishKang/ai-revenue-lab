@@ -84,6 +84,17 @@ class PersonaKeyStore:
             "(SELECT 1 FROM platform_admin_roles a WHERE a.user_id=u.id) LIMIT 1", user_id)
         return bool(rows)
 
+    async def live_persona_key_identity(self, user_id: str) -> dict | None:
+        """The password identity behind a current key, only for a non-admin AI customer."""
+        rows = await self._rows(
+            "SELECT u.id, u.email, c.created_at AS credential_epoch FROM users u "
+            "LEFT JOIN password_credentials c ON c.user_id=u.id "
+            "WHERE u.id=? AND u.ai_tester=1 AND NOT EXISTS "
+            "(SELECT 1 FROM platform_admin_roles a WHERE a.user_id=u.id) AND EXISTS "
+            "(SELECT 1 FROM persona_keys k WHERE k.user_id=u.id AND k.revoked_at IS NULL) "
+            "LIMIT 1", user_id)
+        return rows[0] if rows else None
+
     async def create(self, user_id: str, key: str, created_by: str, label: str = "") -> dict:
         key_id = "pkey_" + secrets.token_hex(16)
         await self._db.batch([

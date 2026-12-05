@@ -369,6 +369,10 @@ async def auth_status(request: Request) -> JSONResponse:
     if authenticated:
         from .persona_key_session import persona_key_id_of
         key_id = persona_key_id_of(request)
+        # #9482: the account tab only needs to know whether this session was opened
+        # with a persona key. One boolean, judged by the same server function that
+        # refuses those routes; no key identity rides on it.
+        payload["persona_key_session"] = key_id is not None
         if key_id is not None:
             payload["persona_key_id"] = key_id      # #9377: 키 세션일 때만, 키 원본·해시 아님
         payload["member_grade"] = await verified_member_grade(request, uid)

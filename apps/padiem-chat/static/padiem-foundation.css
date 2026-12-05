@@ -136,7 +136,7 @@ a:focus-visible {
   position: relative;
   overflow: hidden;
   border: 1px solid var(--foundation-mark-edge);
-  color: var(--foundation-strong-text);
+  color: var(--chat-avatar-ink, var(--foundation-strong-text));
   background:
     linear-gradient(145deg, var(--foundation-hairline), var(--foundation-subtle-wash)),
     var(--foundation-mark-base);

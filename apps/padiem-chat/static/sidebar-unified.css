@@ -154,6 +154,7 @@ html body .app-shell .sidebar .history-actions[open] { z-index: 10; }
 html body .app-shell .sidebar .history-actions-menu {
   right: 0;
   top: calc(100% + 4px);
+  background: var(--sidebar);
 }
 html body .app-shell .sidebar :is(.project-row, .history-row) svg {
   color: inherit;
