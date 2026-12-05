@@ -18,7 +18,7 @@ def rows(*paths):
 
 class ImpactObservationTests(unittest.TestCase):
     def test_css_only_is_static(self):
-        result = classify(rows("apps/padiem-chat/static/sidebar-history-scroll.css"))
+        result = classify(rows("apps/padiem-chat/static/sidebar.css"))
         self.assertEqual(result["kind"], "chat_static")
         self.assertEqual(result["b62_scope"], "static_only")
         self.assertLess(result["browser_selected"], result["browser_total"])

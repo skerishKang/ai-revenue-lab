@@ -88,8 +88,8 @@ def test_both_languages_ship_the_two_labels():
 
 
 def test_the_skeleton_paints_through_the_sidebar_row_wipe():
-    # sidebar-history-scroll.css wipes .history-row backgrounds with
-    # !important; the skeleton must out-specify it or it is invisible.
+    # The sidebar row paint also matches skeleton rows. The scoped skeleton
+    # rule keeps the loading indicator visible through that paint.
     assert "html body .app-shell .sidebar .history-row.history-skeleton {" in CSS
     rule = CSS.split("html body .app-shell .sidebar .history-row.history-skeleton {", 1)[1].split("}", 1)[0]
     assert "background:" in rule and "!important" in rule

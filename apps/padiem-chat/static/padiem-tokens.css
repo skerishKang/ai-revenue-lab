@@ -86,7 +86,7 @@
   --themes-c3-empty-copy-ink: var(--muted);
   --themes-c3-page-background: var(--bg);
   /* #8210: 왼쪽 메뉴의 칸 규격 — 여백·모서리·높이를 한 곳에서 정한다. */
-  /* #7811 token-family --sidebar sha256=a2e9ba1c6e1754c62af8e193513eebcf544aaf71c16e04c5f70a0984bc177070 */
+  /* #7811 token-family --sidebar sha256=2fcac6ae3dfcbcbb64a31072baff7a01312af4fdc119f2cdf0457337f3486158 */
   --sidebar-utility-avatar-ink: #17324a;
   --sidebar-utility-avatar-edge: #52677a;
   --sidebar-utility-expired-ink: #7f1d1d;
@@ -1481,7 +1481,6 @@
   --claw-local-handoff-attention-ink: #b45309;
   --claw-local-handoff-cta-ink: #fff;
 
-  /* #7811 token-family --sidebar-history-scroll sha256=ebd8bfdd614905ebfc0c99471948648962417874e751cd5b6da0fadbb753d6a1 */
   --sidebar-history-scroll-scrollbar: rgba(237,243,248,.35) transparent;
   --sidebar-history-scroll-row-hover-bg: rgba(255,255,255,.065);
   --sidebar-history-scroll-row-active-bg: rgba(255,255,255,.12);

@@ -13,9 +13,6 @@ EXPECTED_TOKENS = {
 }
 
 EXPECTED_CONSUMERS = [
-    ('html:not([data-glass-mode]) body .app-shell .sidebar :is(.project-row, .history-row)', 'background', 'var(--sidebar-section-polish-row-bg)'),
-    ('html:not([data-glass-mode]) body .app-shell .sidebar :is(.project-row, .history-row):is(:hover, :focus-within)', 'background', 'var(--sidebar-section-polish-row-hover-bg)'),
-    ('html:not([data-glass-mode]) body .app-shell .sidebar .project-row:has(.project-item[aria-current="true"])', 'background', 'var(--sidebar-section-polish-row-current-bg)'),
     ('.sidebar .sidebar-section-toggle:hover', 'background', 'var(--sidebar-section-polish-toggle-hover-bg)'),
     ('.sidebar .sidebar-section-toggle:focus-visible', 'background', 'var(--sidebar-section-polish-toggle-hover-bg)'),
     ('html body .app-shell .sidebar :is(.project-row, .history-row)', 'background', 'var(--sidebar-section-polish-row-bg)'),
@@ -32,7 +29,7 @@ def test_family_roster_hash_and_original_color_values():
         assert not set(theme_declarations(theme)).intersection(EXPECTED_TOKENS), theme
 
 
-def test_exact_original_selector_property_and_role_ownership():
+def test_exact_remaining_selector_property_and_role_ownership():
     rules = parse_rules(sheet("sidebar-section-polish.css"))
     actual = [(selector, prop, val)
               for rule in rules for selector in rule.selectors

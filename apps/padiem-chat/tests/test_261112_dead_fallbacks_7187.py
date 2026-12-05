@@ -55,7 +55,7 @@ EDITED = (
     STATIC / "mode-presentation.css",
     STATIC / "pc-file-exchange.css",
     STATIC / "projects.css",
-    STATIC / "sidebar-history-scroll.css",
+    STATIC / "sidebar.css",
     STATIC / "sidebar-section-polish.css",
     COUNCIL / "council-app.css",
     # 8차: 유틸·연결 화면 시트. index.html 안에서만 열리고 padiem-tokens.css를
