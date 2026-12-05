@@ -743,7 +743,7 @@ def parse_sweep_reply(raw: bytes) -> dict[str, Any] | None:
 
 def _wrap(command: str, dispatch_id: str | None = None, host_tag: str | None = None,
           split_markers: bool = False, envelope_tag: str | None = None,
-          pid_token: str | None = None) -> str:
+          pid_token: str | None = None, progress: bool = False) -> str:
     """Run one command on the PC and bring its output back as ASCII Base64.
 
     Three rules carry it:
@@ -767,6 +767,18 @@ def _wrap(command: str, dispatch_id: str | None = None, host_tag: str | None = N
     or never returns a transcript at all. ``$LASTEXITCODE`` is PowerShell's
     record of the last native command, so the sentinel reports the real remote
     exit code, and a cmdlet-only pipeline still leaves it empty rather than 0.
+
+    ``progress`` makes a talking command visible on the console while it runs.
+    The captured body is one ``Out-String`` collected over the whole run, so the
+    console emits nothing between the pid handshake and the final envelope; a
+    command that prints every second still looks byte-silent to the console and
+    the 60 s silence bound ends it before its output can arrive (#74, measured
+    2026-12-06). With ``progress`` each output record also prints one short
+    ``PADIEM_PROGRESS=<n>`` line (at most one a second, the counter changing so
+    the agent never sees repeated identical lines), while the record itself is
+    passed through unchanged: the envelope bytes are exactly the no-progress
+    bytes. A command that prints nothing emits no progress line and is still a
+    silent console.
 
     With a dispatch id the wrapped script also leaves, and removes, that
     dispatch's marker file - see ``cancel_kill_command``. The marker is three
@@ -816,10 +828,26 @@ def _wrap(command: str, dispatch_id: str | None = None, host_tag: str | None = N
             " if ($__padiem_pidfile) {"
             " Remove-Item -LiteralPath $__padiem_pidfile -Force -ErrorAction SilentlyContinue };"
         )
+    progress_init = ""
+    tap = " | Out-String"
+    if progress:
+        # The counter changes every line, so the agent's "30 identical console
+        # lines" limit can never see a repeated payload; one line a second keeps
+        # a huge table from adding more than the work itself did.
+        progress_init = (
+            " $__padiemProgress=0; $__padiemProgressAt=[Environment]::TickCount-1000;"
+        )
+        tap = (
+            " | ForEach-Object { $__pp=[Environment]::TickCount;"
+            " if(($__pp-$__padiemProgressAt) -ge 1000){"
+            " [Console]::WriteLine('PADIEM_PROGRESS='+[string]$__padiemProgress);"
+            " [Console]::Out.Flush(); $__padiemProgress++; $__padiemProgressAt=$__pp }; $_ }"
+            " | Out-String"
+        )
     return (
         "[Console]::OutputEncoding=[Text.Encoding]::UTF8;"
-        " $__padiem=$null;" + ("" if pid_token is None else " " + pid_handshake_statement(pid_token)) + marks +
-        " try { $__padiem=(& { " + command + " } 2>&1 | Out-String)"
+        " $__padiem=$null;" + progress_init + ("" if pid_token is None else " " + pid_handshake_statement(pid_token)) + marks +
+        " try { $__padiem=(& { " + command + " } 2>&1" + tap + ")"
         " } catch { $__padiem=($_ | Out-String) };" + clears +
         # #7646: the body is over, and the limit is what makes the job's destruction
         # destructive. A command that ran to completion is not a stop, so the wrapper
@@ -1256,6 +1284,7 @@ class MeshCentralCliCommandPort:
         silent_cap_seconds: float | None = None,
         reap_idle_on_timeout: bool = True,
         stage_oversize: bool = False,
+        console_progress: bool = False,
     ) -> MeshCentralCommandOutcome:
         phase = relay_phase(phase_observer)  # never alters execution; fields reach observers taking them
 
@@ -1319,6 +1348,7 @@ class MeshCentralCliCommandPort:
             wrapped = _wrap(
                 body, checked_dispatch, self._host_tag,
                 envelope_tag=envelope_tag, pid_token=pid_token,
+                progress=bool(console_progress),
             )
         wrapped = console_script_terminator(wrapped)
         # The NUL the C execve boundary appends is counted, so a refusal here

@@ -276,6 +276,12 @@ def command_run_kwargs(
         kwargs["silent_cap_seconds"] = cap
     if _port_names_parameter(executor._command_port, "stage_oversize"):
         kwargs["stage_oversize"] = True   # #9395: a command over the 131,072-byte argument goes in pieces
+    if _port_names_parameter(executor._command_port, "console_progress"):
+        # #74: the console lane captures the whole run with one Out-String, so a
+        # talking command is byte-silent on the console until the end and the
+        # silence bound used to cut it first. Progress lines give it a voice;
+        # the envelope bytes are unchanged.
+        kwargs["console_progress"] = True
     return kwargs
 
 
