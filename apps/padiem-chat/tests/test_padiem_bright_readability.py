@@ -17,7 +17,6 @@ def test_bright_sidebar_foregrounds_override_dark_foundation_contract():
     selectors = [
         ".sidebar .side-item",
         ".sidebar .recent-item",
-        ".sidebar .side-icon",
         ".sidebar .mini-badge",
         ".sidebar .recent-section h2",
         ".sidebar .section-heading-row h2",

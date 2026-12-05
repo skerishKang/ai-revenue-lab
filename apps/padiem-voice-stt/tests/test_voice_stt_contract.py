@@ -206,7 +206,8 @@ def test_groq_chunk_is_cut_at_a_pause_not_a_fixed_clock():
     # Real pause after the minimum window: cut.
     assert c.should_cut_groq_chunk(elapsed_ms=5_000, silence_ms=800) is True
     # Hard maximum always cuts so the payload stays bounded.
-    assert c.should_cut_groq_chunk(elapsed_ms=20_000, silence_ms=0) is True
+    assert c.should_cut_groq_chunk(elapsed_ms=30_000, silence_ms=0) is True
+    assert c.should_cut_groq_chunk(elapsed_ms=29_999, silence_ms=0) is False
 
 
 def test_stall_flush_only_with_pending_text():

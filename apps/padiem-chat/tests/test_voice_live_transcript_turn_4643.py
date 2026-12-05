@@ -24,7 +24,8 @@ ADAPTER_JS = STATIC / "voice-stt-input.js"
 INDEX_HTML = STATIC / "index.html"
 NODE_SPEC = Path(__file__).with_name("voice_live_transcript_turn_4643.cjs")
 
-# Values recorded in global-classroom @ ffa27e6a utils/liveTranscriptTurn.ts.
+# Values recorded in global-classroom @ ffa27e6a except the reviewed Groq-only
+# fallback chunk duration, now 30 seconds (#9225).
 # A drift here is the two repos diverging, which is the failure #87 was about.
 GC_CONTRACT = {
     "LIVE_VAD_SILENCE_MS": "1300",
@@ -33,7 +34,7 @@ GC_CONTRACT = {
     "LIVE_TAIL_FLUSH_DRAIN_MS": "1200",
     "RECORDED_MIN_CHUNK_MS": "4000",
     "RECORDED_SILENCE_CUT_MS": "700",
-    "RECORDED_MAX_CHUNK_MS": "20000",
+    "RECORDED_MAX_CHUNK_MS": "30000",
     "TRANSCRIPT_TURN_STALL_MS": "2500",
 }
 
@@ -63,7 +64,7 @@ def test_ported_global_classroom_gates_pass() -> None:
     assert int(passed.group(1)) == 31, result.stdout[-1500:]
 
 
-def test_authority_ships_the_global_classroom_values_verbatim() -> None:
+def test_authority_preserves_original_values_except_reviewed_groq_chunk() -> None:
     source = read(AUTHORITY_JS)
     for name, value in GC_CONTRACT.items():
         pattern = rf"const {name} = {re.escape(value)};"

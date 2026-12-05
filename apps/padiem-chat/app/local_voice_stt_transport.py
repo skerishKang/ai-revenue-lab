@@ -33,15 +33,28 @@ class HostVoiceSttRpcTransport:
     async def transcribe(
         self, *, body: dict[str, Any], product_id: str, session_id: str
     ) -> tuple[int, bytes]:
-        return await self._call(
-            {
-                "op": "transcribe",
-                "productId": product_id,
-                "sessionId": session_id,
-                "language": body.get("language"),
-                "audioDataUrl": body.get("audioDataUrl"),
-            }
-        )
+        """The host sends raw bytes with authenticated metadata, never base64."""
+        try:
+            data = await self._binding.voice_stt_binary(
+                audio=body.get("audio"), mime_type=body.get("mime_type"),
+                language=body.get("language"), product_id=product_id, session_id=session_id,
+            )
+        except ServiceBindingResponseError:
+            raise
+        except Exception as exc:
+            raise ServiceBindingResponseError(
+                f"voice binary RPC refused: {type(exc).__name__}"
+            ) from exc
+        return self._decode(data)
+
+    @staticmethod
+    def _decode(data: object) -> tuple[int, bytes]:
+        if not isinstance(data, dict):
+            raise ServiceBindingResponseError("voice RPC answered a bad envelope")
+        status, text = data.get("status"), data.get("body")
+        if not isinstance(status, int) or isinstance(status, bool) or not isinstance(text, str):
+            raise ServiceBindingResponseError("voice RPC answered a bad envelope")
+        return status, text.encode("utf-8")
 
     async def _call(self, payload: dict[str, Any]) -> tuple[int, bytes]:
         try:
@@ -54,9 +67,4 @@ class HostVoiceSttRpcTransport:
             raise ServiceBindingResponseError(
                 f"voice stt rpc refused: {type(exc).__name__}"
             ) from exc
-        status = data.get("status")
-        text = data.get("body")
-        if not isinstance(status, int) or isinstance(status, bool) or \
-                not isinstance(text, str):
-            raise ServiceBindingResponseError("voice stt rpc answered a bad envelope")
-        return status, text.encode("utf-8")
+        return self._decode(data)

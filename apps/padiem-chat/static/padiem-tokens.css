@@ -1882,6 +1882,14 @@ html[data-theme="cinematic"] {
   --composer-home-shadow: var(--composer-film-glow);
   --rich-composer-border: var(--composer-film-edge);
   --rich-composer-shadow: var(--composer-film-glow);
+  /* #7811 C3(261205): 같은 시트에 남아 있던 마지막 색 리터럴. .starter·.composer
+     규칙이 읽는다. 값은 그 리터럴 그대로다. 바탕 시트(styles.css)는 바이트 고정이라
+     규칙을 지우고 바탕 선언을 var()로 바꾸는 C3 절차를 못 쓰므로, 규칙은 이 시트에
+     남고 값만 토큰으로 옮겼다. */
+  --starter-film-canvas: linear-gradient(145deg, rgba(224,242,255,.10), rgba(255,255,255,.024)), rgba(7,11,18,.62);
+  --starter-film-edge: rgba(136,201,255,.24);
+  --starter-film-glow: 0 0 26px rgba(96,178,242,.10), inset 0 1px 0 rgba(255,255,255,.08);
+  --composer-film-canvas: linear-gradient(145deg, rgba(18,30,46,.8), rgba(8,11,17,.76));
   /* #7811 C4: padiem-themes.css 의 반복 색을 역할 토큰으로. 값은 기존 리터럴 그대로. */
   --themes-ink-strong: rgba(255,255,255,.92);
 }
@@ -2186,4 +2194,29 @@ html[data-theme="padiem-glass"] {
   --glass-card-ink: #18232c;
   --glass-input-placeholder-ink: rgba(37, 48, 58, .48);
   --glass-control-ink: #25333e;
+  /* #7811 C3(261205): padiem-glass-brand-polish.css에 남은 색 리터럴을 역할
+     토큰으로. 값은 치환 전 리터럴 그대로다. 바탕이 styles.css(바이트 고정)나
+     상태별 시트라 덮개 규칙을 지우는 절차를 쓰지 못하는 선언은 규칙이 이 시트에
+     남고 값만 여기 온다. var()를 품은 값(작성기 그라디언트·포커스 그림자)은
+     토큰으로 옮기지 않는다. */
+  --glass-brand-avatar-edge: rgba(255, 255, 255, .48);
+  --glass-brand-avatar-fill: rgba(73, 84, 94, .52);
+  --glass-brand-avatar-shadow: 0 10px 26px rgba(17, 25, 33, .12), inset 0 1px 0 rgba(255, 255, 255, .16);
+  --glass-composer-focus-edge: rgba(79, 91, 101, .22);
+  --glass-composer-flat-fill: rgba(249, 251, 252, .94);
+  --glass-control-edge-faint: rgba(45, 69, 87, .08);
+  --glass-stop-fill: rgba(47, 57, 66, .90);
+  --glass-stop-shadow: 0 8px 22px rgba(16, 24, 32, .18);
+  --glass-stop-hover-fill: rgba(37, 46, 54, .96);
+  --glass-error-edge: rgba(126, 48, 48, .24);
+  --glass-error-canvas: linear-gradient(155deg, rgba(255, 249, 249, .96), rgba(246, 229, 229, .90));
+  --glass-error-ink: #5f2929;
+  --glass-error-shadow: 0 12px 28px rgba(73, 35, 35, .08);
+  --glass-error-strong-ink: #7f2828;
+  --glass-error-copy-ink: #633333;
+  --glass-error-retry-edge: rgba(126, 48, 48, .28);
+  --glass-error-retry-fill: rgba(255, 255, 255, .82);
+  --glass-error-retry-ink: #762626;
+  --glass-error-retry-glint: inset 0 1px 0 rgba(255, 255, 255, .80);
+  --glass-error-retry-hover-edge: rgba(126, 48, 48, .40);
 }

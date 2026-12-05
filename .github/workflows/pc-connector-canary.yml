@@ -158,6 +158,12 @@ jobs:
             status=1
           fi
           printf '%s\n' "${line}" | tee -a "${GITHUB_STEP_SUMMARY}"
+          # A verified result may arrive after Chat's answer window.
+          # Preserve the PASS and surface the delayed completion to the reviewer.
+          if grep -Fxq 'PC_CANARY_DELAYED_RESULT=1' "${RUNNER_TEMP}/pc-connector-canary.log"; then
+            echo 'PC_CANARY_DELAYED_RESULT=1' | tee -a "${GITHUB_STEP_SUMMARY}"
+            echo '::warning::Verified PC result completed after the Chat response window'
+          fi
           echo "PC_CONNECTOR_CANARY_MUTATIONS=NONE_EXCEPT_OWNER_PC_SELECTION_PREFERENCE" >> "${GITHUB_STEP_SUMMARY}"
           verdict="$(printf '%s' "${line}" | sed -nE 's/^CANARY=([A-Z_]+).*/\1/p')"
           code="$(printf '%s' "${line}" | sed -nE 's/.* code=([a-z0-9_]+).*/\1/p')"

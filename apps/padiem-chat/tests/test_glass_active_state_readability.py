@@ -36,17 +36,20 @@ def test_active_chat_textarea_stays_transparent_with_dark_foreground() -> None:
 
 
 def test_glass_error_surface_uses_dark_foreground_on_light_tint() -> None:
+    # #7811 C3(261205): 값은 glass 블록 토큰이 갖고(새 시험
+    # test_261205_glass_brand_paint_roles_c3_7811.py가 토큰 값을 고정한다),
+    # 규칙은 그 토큰을 읽는다.
     rule = _base_rule('html[data-theme="padiem-glass"] body .error-box')
     background = declaration(rule, "background")
-    assert background is not None and "rgba(255, 249, 249, .96)" in background
-    assert declaration(rule, "color") == "#5f2929"
+    assert background == "var(--glass-error-canvas)"
+    assert declaration(rule, "color") == "var(--glass-error-ink)"
     assert (
         declaration(_base_rule('html[data-theme="padiem-glass"] body .error-box strong'), "color")
-        == "#7f2828"
+        == "var(--glass-error-strong-ink)"
     )
     assert (
         declaration(
             _base_rule('html[data-theme="padiem-glass"] body .error-box .retry-button'), "color"
         )
-        == "#762626"
+        == "var(--glass-error-retry-ink)"
     )

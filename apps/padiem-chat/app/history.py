@@ -175,22 +175,9 @@ class D1HistoryStore(RunStore, RunEventStore, JobMetaStore, MeshDispatchStore, C
         return await run_command(self, user_id, run_id, command_id, request_fingerprint)
 
     async def get_oracle_mesh_run_open_state(self, *, user_id: str, run_id: str) -> dict:
-        """Which of this run's dispatches still lack a terminal result, and which failed."""
-
-        pending = await self._first(
-            "SELECT dispatch_id FROM oracle_mesh_dispatch "
-            "WHERE user_id=? AND run_id=? AND state NOT IN ('done', 'failed') LIMIT 1",
-            user_id, run_id,
-        )
-        failed = await self._first(
-            "SELECT dispatch_id FROM oracle_mesh_dispatch "
-            "WHERE user_id=? AND run_id=? AND state='failed' LIMIT 1",
-            user_id, run_id,
-        )
-        return {
-            "pending_dispatch_id": (pending or {}).get("dispatch_id"),
-            "failed_dispatch_id": (failed or {}).get("dispatch_id"),
-        }
+        """Read the owner run state and existing expiry evidence."""
+        from .history_pc_run_state import run_open_state
+        return await run_open_state(self, user_id=user_id, run_id=run_id)
 
     async def _mesh_dispatch_pin(self, *, user_id: str, dispatch_id: str,
                                  expected_sha256: str, expected_bytes: int,

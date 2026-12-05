@@ -476,3 +476,101 @@ async def test_metadata_legacy_rows_and_no_list_truncation(world):
     session, _ = _session_cookie(await _login(world, issued['key']))
     world.db.execute("UPDATE users SET ai_tester=0 WHERE id=?", (AI,))
     assert await _guarded_user(world, session) is None
+
+
+# ---- Production regression: migrated DB + bound canonical/shared session ----
+
+def test_key_login_uses_existing_password_identity_for_canonical_session(monkeypatch):
+    """#9438: an issued key must not invent a password subject from usr_<id>."""
+    from app import auth_routes
+
+    world = World()  # full migrated schema, including persona_key_metadata
+    try:
+        username = "fixture@example.test"
+        world.db.execute(
+            "INSERT INTO password_credentials "
+            "(user_id,username,password_hash,failed_attempts,locked_until,created_at,updated_at)"
+            " VALUES (?,?,?,0,NULL,?,?)",
+            (AI, username, "irrelevant-fixture-hash", "2026-12-05", "2026-12-05"),
+        )
+        assert world.db.execute(
+            "SELECT COUNT(*) FROM sqlite_master WHERE name='persona_key_metadata'"
+        ).fetchone()[0] == 1
+        seen = []
+        canonical_sid = "canonical-session-persona-test"
+
+        async def canonical_bridge(_authority, evidence, *, now, ensure_personal_tenant=False):
+            assert evidence.product_user_id == AI
+            assert evidence.provider == "password"
+            assert evidence.provider_subject == username
+            assert evidence.provider_subject != AI
+            seen.append("bridge")
+            return SimpleNamespace(auth_session=SimpleNamespace(session_id=canonical_sid))
+
+        async def save_projection(_bridged):
+            seen.append("shadow")
+
+        monkeypatch.setattr(auth_routes, "bridge_trusted_product_auth", canonical_bridge)
+        original_state = world.state
+
+        def bound_state():
+            state = original_state()
+            state.control_plane_identity_authority = object()
+            state.identity_shadow_store = SimpleNamespace(save_projection=save_projection)
+            state.shared_login_flow = object()
+            return state
+
+        world.state = bound_state
+        _, issued = asyncio.run(_issue(world))
+        login = asyncio.run(_login(world, issued["key"]))
+        assert login.status_code == 200
+        assert seen == ["bridge", "shadow"]
+        token, _ = _session_cookie(login)
+        claims = decode_session_claims(SETTINGS, token)
+        assert claims is not None
+        assert claims.canonical_session_id == canonical_sid
+        assert claims.persona_key_id == issued["persona_key"]["id"]
+        assert claims.user_id == AI
+    finally:
+        world.db.close()
+
+
+def test_key_login_uses_original_google_identity_when_no_password_credential(monkeypatch):
+    """Google-only key accounts retain the original server-verified subject."""
+    from app import auth_routes
+
+    world = World()
+    try:
+        seen = []
+
+        async def canonical_bridge(_authority, evidence, *, now, ensure_personal_tenant=False):
+            assert evidence.product_user_id == AI
+            assert evidence.provider == "google"
+            assert evidence.provider_subject == AI
+            seen.append("bridge")
+            return SimpleNamespace(auth_session=SimpleNamespace(session_id="canonical-persona-google"))
+
+        async def save_projection(_bridged):
+            seen.append("shadow")
+
+        monkeypatch.setattr(auth_routes, "bridge_trusted_product_auth", canonical_bridge)
+        original_state = world.state
+
+        def bound_state():
+            state = original_state()
+            state.control_plane_identity_authority = object()
+            state.identity_shadow_store = SimpleNamespace(save_projection=save_projection)
+            state.shared_login_flow = object()
+            return state
+
+        world.state = bound_state
+        _, issued = asyncio.run(_issue(world))
+        login = asyncio.run(_login(world, issued["key"]))
+        assert login.status_code == 200
+        assert seen == ["bridge", "shadow"]
+        token, _ = _session_cookie(login)
+        claims = decode_session_claims(SETTINGS, token)
+        assert claims is not None and claims.canonical_session_id == "canonical-persona-google"
+        assert claims.persona_key_id == issued["persona_key"]["id"]
+    finally:
+        world.db.close()

@@ -148,7 +148,7 @@ RESULT_WAIT_CEILING_SECONDS = 600
 #: A verdict reads one of these and nothing else: a safe-shaped string is not a safe
 #: value, and a long hex handle is exactly what was once misread out of log text.
 REPORTABLE_RUN_STATUSES = UNANSWERED_STATUSES | TERMINAL_FAILURE_STATUSES | frozenset({
-    "completed", "paused",
+    "completed", "paused", "result_unconfirmed",
 })
 #: The status word the server itself reported last, when it reported one of these.
 _UNKNOWN_STATUS = "unknown"
@@ -354,10 +354,22 @@ def pending_result_verdict(payload: Any) -> tuple[str, str, int, str]:
         if source != "pc_command_result" or not isinstance(answer, str) or not answer.strip():
             return "FAIL", "pc_no_dispatch_result", 0, source
         return "PASS", "none", count_entries(answer), source
+    if status == "result_unconfirmed":
+        # The browser stops presenting a queued job, but this monitor still
+        # waits inside its original bound so a valid late receipt can PASS.
+        return "WAIT", "pc_result_unconfirmed", 0, "none"
+    if status == "failed" and result.get("reason") == "pc_result_window_expired":
+        return "FAIL", "pc_result_window_expired", 0, "none"
     if isinstance(status, str) and status in TERMINAL_FAILURE_STATUSES:
         return "FAIL", "pc_run_" + status, 0, "none"
     safe = status if isinstance(status, str) and _SAFE_CODE.fullmatch(status) else "unknown_state"
     return "FAIL", "pc_run_" + safe, 0, "none"
+
+
+def delayed_verified_completion(outcome: dict, stream: dict) -> bool:
+    """A verified durable result beat an earlier pending Chat response."""
+
+    return outcome.get("verdict") == "PASS" and stream.get("pc_pending") is True
 
 
 def last_reported_status(payload: Any) -> str:
@@ -755,6 +767,10 @@ def run() -> int:
           f"PC_CANARY_STREAM_DONE={int(stream['done'])} PC_CANARY_STREAM_PENDING={int(stream['pc_pending'])} "
           f"PC_CANARY_STREAM_NDJSON={int(stream['ndjson'])} PC_CANARY_TOOL_FRAMES={stream['tool_frames']}")
     print("PC_CANARY_ANSWER_TEXT_LOGGED=0 PC_CANARY_DEVICE_NAMES_LOGGED=0 CREDENTIAL_VALUES_LOGGED=0")
+    if delayed_verified_completion(outcome, stream):
+        # The Chat response ended first, but the durable PC result later won
+        # inside the monitor's existing wait window. This is a PASS with warning.
+        print("PC_CANARY_DELAYED_RESULT=1")
     if outcome["code"] in RUN_ABSENT_CODES:
         # No run exists for this id, so no PC tool ran on this turn. The reporting
         # name stays the one this canary has always used for that end.
@@ -843,6 +859,23 @@ def self_test() -> int:
         "failed_run_is_named": pending_result_verdict({"ok": True, "result": {
             "run_id": run_id, "conversation_id": cid, "status": "failed",
         }})[:2] == ("FAIL", "pc_run_failed"),
+        "expiry_without_dispatch_has_its_own_failure_code": pending_result_verdict({
+            "ok": True, "result": {
+                "run_id": run_id, "conversation_id": cid,
+                "status": "failed", "reason": "pc_result_window_expired",
+            },
+        })[:2] == ("FAIL", "pc_result_window_expired"),
+        "expired_or_unredeliverable_pc_work_is_not_a_success": pending_result_verdict({
+            "ok": True, "result": {
+                "run_id": run_id, "conversation_id": cid,
+                "status": "result_unconfirmed", "reason": "pc_dispatch_expired",
+            },
+        })[:2] == ("WAIT", "pc_result_unconfirmed"),
+        "late_verified_completion_warns_but_passes": (
+            delayed_verified_completion({"verdict": "PASS"}, {"pc_pending": True})
+            and not delayed_verified_completion({"verdict": "FAIL"}, {"pc_pending": True})
+            and not delayed_verified_completion({"verdict": "PASS"}, {"pc_pending": False})
+        ),
         "unreadable_shape_waits_for_a_status": pending_result_verdict(
             {"error": {"code": "run_result_unavailable"}})[:2] == ("WAIT", "run_result_unavailable"),
         # The pairing test reads the server's own vocabulary: a granted root is

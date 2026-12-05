@@ -60,6 +60,7 @@
     ERROR: "voice-error",
     ERROR_PERMISSION: "voice-error-permission",
     ERROR_UNSUPPORTED: "voice-error-unsupported",
+    ERROR_AUDIO_SIZE: "voice-error-audio-size",
     MIC_START: "voice-mic-start",
     MIC_STOP: "voice-mic-stop",
   });
@@ -83,6 +84,7 @@
     "voice-error": "Voice input failed. Try again or type instead.",
     "voice-error-permission": "Microphone permission was denied. Check the browser settings or type instead.",
     "voice-error-unsupported": "This browser does not support voice input. Please type instead.",
+    "voice-error-audio-size": "Audio can be up to 25 MB. Record a shorter part and try again.",
   });
 
   const ERROR_KEY_BY_CODE = Object.freeze({
@@ -91,6 +93,9 @@
     "user-denied": STATUS_KEYS.ERROR_PERMISSION,
     "unsupported": STATUS_KEYS.ERROR_UNSUPPORTED,
     "speech-recognition-unsupported": STATUS_KEYS.ERROR_UNSUPPORTED,
+    "voice-recording-too-large": STATUS_KEYS.ERROR_AUDIO_SIZE,
+    "audio_too_large": STATUS_KEYS.ERROR_AUDIO_SIZE,
+    "request_too_large": STATUS_KEYS.ERROR_AUDIO_SIZE,
   });
 
   function makeToken(win) {
