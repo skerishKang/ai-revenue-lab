@@ -181,10 +181,11 @@ html[data-theme="padiem-glass"] body .app-shell .sidebar .history-row:has(.histo
   background: var(--glass-cell-bg-active);
   border-color: var(--glass-cell-border-active);
 }
-/* #7953: 로그인 칸(가입 상태)은 겉 상자를 칠하지 않는다 — 안쪽 토글이 위
-   규칙의 유리 칠을 이어 받아 한 칸 단추가 된다(색 리터럴 증가 없음).
-   게스트·만료 상자는 위 규칙을 그대로 유지한다. */
-html[data-theme="padiem-glass"] .sidebar-account[data-account-state="signed_in"] {
+/* #7953·#9458: 계정 칸은 한 겹이다. 겉 상자는 어느 계정 상태에서도 칠하지 않고
+   (아래 초기화 규칙이 위 셀 규칙보다 명시도가 높아 이긴다), 안쪽 토글(가입)이나
+   로그인·▾ 단추(게스트·만료)가 유리 칸을 이어 받는다. 겉 상자를 함께 칠하면
+   테두리·바탕이 두 겹으로 겹쳐 보였다 — 나머지 네 테마와 같은 한 겹 모양. */
+html[data-theme="padiem-glass"] .sidebar-bottom .sidebar-account {
   background: transparent;
   border-color: transparent;
   box-shadow: none;

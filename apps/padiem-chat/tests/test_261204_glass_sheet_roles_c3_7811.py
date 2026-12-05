@@ -2,9 +2,12 @@
 
 Only whole colour/px declarations are moved. Mixed var()/calc()/gradient values
 are deliberately left on their original element, so element-local variable
-resolution cannot change. The baseline digest covers all 69 selectors and
+resolution cannot change. The baseline digest covers all 69 rule blocks and
 213 declarations in source order, including duplicated blocks that must not
-be folded across selectors or reordered.
+be folded across selectors or reordered. The digest was re-pinned once, in
+#9458, after the glass wrapper reset was widened from the signed-in state to
+`.sidebar-bottom .sidebar-account` so the account wrapper stops painting a
+second cell inside the login button cell (rule count and declarations unchanged).
 """
 from __future__ import annotations
 
@@ -17,7 +20,7 @@ from _support import theme_sheets as sheets
 SHEET = "padiem-glass.css"
 TOKENS = "padiem-tokens.css"
 GLASS = 'html[data-theme="padiem-glass"]'
-BASELINE = "2df0f8c3b4b6ef50d57d5ce5fb6b846dccd548819a8e2282165d5e84b7633909"
+BASELINE = "0ba96a179d8fe77ed074dca3990c124e3350b21883e06f82bc70cfe6349b50c2"
 
 NEW_ROLES = {
     "--glass-content-ink": ("#17212a", 8),

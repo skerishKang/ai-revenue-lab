@@ -471,6 +471,11 @@ html[data-theme="padiem-glass"] .sidebar-account .profile-menu .home-link-mark {
   display: flex;
   align-items: center;
   gap: 8px;
+  /* #9458: 로그인·▾ 단추의 왼쪽 끝을 바로 아래 약관 줄(4px 들여쓰기)과 같은
+     자리에 세운다 — 약관 줄과 단추 묶음의 가로 기준이 어긋나지 않는다.
+     로그인 상태 칸(겉 패딩 없이 칸 전체가 한 단추)은 이 규칙을 받지 않아
+     지금 자리를 지킨다. */
+  padding-inline: 4px;
 }
 .sidebar-account[data-account-state="guest"] .account-avatar,
 .sidebar-account[data-account-state="guest"] .account-name,
