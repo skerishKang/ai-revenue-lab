@@ -11,7 +11,14 @@ assert spec and spec.loader
 gate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gate)
 
-HEALTH = json.dumps({"status": "ok", "app": "padiem-chat", "runtime": "b14"})
+# The public /health contract since #8909: the bounded two-field liveness
+# body. The readiness detail (``runtime`` and the rest) is the machine's own
+# view and must never reappear on a public plane.
+HEALTH = json.dumps({"status": "ok", "app": "padiem-chat"})
+#: The retired pre-#8909 envelope. It carries internal configuration detail,
+#: so serving it on a public plane is a leak — the contrast group below pins
+#: that the gate refuses it by name instead of accepting it.
+RETIRED_HEALTH = json.dumps({"status": "ok", "app": "padiem-chat", "runtime": "b14"})
 METADATA = json.dumps({"success": True, "result": {"enabled": True}})
 DISABLED = json.dumps({"success": True, "result": {"enabled": False}})
 
@@ -74,11 +81,17 @@ def test_an_absent_enabled_flag_is_an_anomaly_and_never_a_pass():
             "200", HEALTH, "200", HEALTH), "SUBDOMAIN_FLAG_ABSENT")
 
 
-def test_both_health_responses_must_match_exact_app_and_runtime():
+def test_both_health_responses_must_match_the_exact_public_envelope():
     mismatched = [
         ("200", "{}"), ("200", "invalid json"),
-        ("200", json.dumps({"status":"ok","app":"fake","runtime":"b14"})),
+        ("200", json.dumps({"status":"ok","app":"fake"})),
+        ("200", json.dumps({"status":"fail","app":"padiem-chat"})),
+        ("200", json.dumps({"status":"ok"})),
+        # A leaked detail field is a contract break, not a pass: the retired
+        # pre-#8909 body and a stray readiness boolean are both refused.
+        ("200", RETIRED_HEALTH),
         ("200", json.dumps({"status":"ok","app":"padiem-chat","runtime":"mock"})),
+        ("200", json.dumps({"status":"ok","app":"padiem-chat","live_enabled":True})),
     ]
     for offset, plane in ((2, "WORKERS_DEV"), (4, "CUSTOM_DOMAIN")):
         for status, content in mismatched:
@@ -93,6 +106,13 @@ def test_both_health_responses_must_match_exact_app_and_runtime():
             args = ["504", "timeout", "200", HEALTH, "200", HEALTH]
             args[offset:offset + 2] = [status, ""]
             refuse(tuple(args), f"HEALTH_{plane}_NO_RESPONSE")
+
+
+def test_the_current_two_field_envelope_is_accepted_on_every_plane():
+    """#8909 contract: the bounded public body passes on both data planes."""
+    assert gate.prove("200", METADATA, "200", HEALTH, "200", HEALTH) == "CONTROL_AND_DATA_PLANE"
+    assert gate.prove("504", "gateway timeout", "200", HEALTH, "200", HEALTH) == "DATAPLANE_504_FALLBACK"
+    assert gate.prove("200", DISABLED, "404", "no route", "200", HEALTH) == "CONTROL_AND_DATA_PLANE"
 
 
 def test_workers_dev_failure_is_not_masked_by_a_healthy_custom_domain():
