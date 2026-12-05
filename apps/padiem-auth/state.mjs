@@ -108,7 +108,7 @@ export class AuthState {
     const login = new Set(['createLogin','consumeLogin','beginPasswordAttempt',
       'createCode','exchangeCode','inspectRefresh','rotate','revoke','forceRevokeForAccountDeletion']);
     const age = new Set(['createAgeConfirmation','readAgeConfirmation','claimAgeConfirmation',
-      'recordAgeConfirmationResult','readAgeConfirmationResult','consumeAgeConfirmation']);
+      'releaseAgeConfirmation','recordAgeConfirmationResult','readAgeConfirmationResult','consumeAgeConfirmation']);
     let group = 'full';
     if (login.has(action)) group = 'login';
     else if (action === 'claimAssertion') group = 'assertions';
@@ -403,6 +403,14 @@ export class AuthState {
 
   recordAgeConfirmationResult({ handleDigest, browserDigest, result, expires }) {
     this.sql.exec('UPDATE age_confirmations SET result=?, expires=? WHERE handle_digest=? AND browser_digest=? AND claimed=1', result, expires, handleDigest, browserDigest);
+  }
+
+  // #9455: a resume failure after a successful claim used to leave the form
+  // claimed with no result, so the same browser could never submit it again.
+  // Release only an unrecorded claim; a recorded first-win result keeps its
+  // own redirect and is never reopened.
+  releaseAgeConfirmation({ handleDigest, browserDigest }) {
+    this.sql.exec('UPDATE age_confirmations SET claimed=0 WHERE handle_digest=? AND browser_digest=? AND result IS NULL', handleDigest, browserDigest);
   }
 
   readAgeConfirmationResult({ handleDigest, browserDigest, now }) {
