@@ -29,7 +29,7 @@ def sidebar_module_source() -> str:
 
 
 def sidebar_utility_css() -> str:
-    return (_STATIC / "sidebar-utility.css").read_text(encoding="utf-8")
+    return (_STATIC / "sidebar.css").read_text(encoding="utf-8")
 
 
 def locale_source() -> str:

@@ -465,12 +465,12 @@ class TestRound9RemainingSheets(unittest.TestCase):
                 self.assertEqual(
                     consumer, "index.html", f"{path.name} loaded by {consumer}"
                 )
-        # #7811 C1: accessibility-polish.css는 sidebar-utility.css의 @import로
-        # 들어오지 않고 index.html이 sidebar-utility.css 바로 앞에 직접
+        # #7811 C1: accessibility-polish.css는 예전 utility 시트의 @import로
+        # 들어오지 않고 index.html이 sidebar.css 바로 앞에 직접
         # 링크한다(@import는 부르는 시트보다 앞에 온다). 로드 위치는 그대로다.
         index = (STATIC / "index.html").read_text(encoding="utf-8")
         polish = 'href="./accessibility-polish.css"'
-        utility = 'href="./sidebar-utility.css"'
+        utility = 'href="./sidebar.css"'
         self.assertIn(polish, index)
         self.assertLess(index.index(polish), index.index(utility))
 
@@ -486,7 +486,7 @@ class TestRound9RemainingSheets(unittest.TestCase):
                 )
         self.assertLess(
             index.index("padiem-tokens.css"),
-            index.index("./sidebar-utility.css"),
+            index.index("./sidebar.css"),
         )
 
 

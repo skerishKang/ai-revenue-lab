@@ -38,7 +38,7 @@ VAR_RX = re.compile(r"var\((--[a-zA-Z0-9-]+)\)")
 
 
 def _rules():
-    return parse_rules(_sheet("sidebar-utility.css"))
+    return parse_rules(_sheet("sidebar.css"))
 
 
 def test_new_tokens_hold_the_pre_change_literals():
@@ -86,8 +86,16 @@ def test_every_new_token_is_read_by_the_sheet():
 
 
 def test_tokens_are_defined_only_in_the_token_file():
-    for name in NEW_TOKENS:
-        assert f"{name}:" not in _sheet("sidebar-utility.css"), name
+    sheets = {"sidebar.css": _sheet("sidebar.css")}
+    try:
+        sheets["sidebar-utility.css"] = _sheet("sidebar-utility.css")
+    except FileNotFoundError:
+        # The legacy filename is retired on the consolidated tree.
+        pass
+
+    for filename, css in sheets.items():
+        for name in NEW_TOKENS:
+            assert not re.search(rf"{re.escape(name)}\s*:", css), (filename, name)
 
 
 def test_avatar_palette_defaults_reuse_the_original_ink_and_opaque_fill():
