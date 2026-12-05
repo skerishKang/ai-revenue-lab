@@ -16,6 +16,7 @@ from .auth_abuse import IDENTIFIER_DAILY_FAILURE_LIMIT
 from .auth_routes import (CanonicalSessionEstablishmentFailed, _json_body, auth_ready,
                           current_user_id, _write_identity_shadow_after_login)
 from .central_model_control_routes import _central_admin
+from .email_confirmation import PersonaEmailConfirmationError, confirm_persona_key_email
 from .persona_key_store import (KEY_ID_RE, KEY_RE, PersonaKeyError, issue_persona_key,
                                 public_row, account_is_admin)
 
@@ -127,7 +128,16 @@ async def admin_persona_keys_issue(request):
         return _error(exc.code, exc.status)
     except Exception:
         return _error("persona_key_unavailable", 503)
-    return _json({"ok": True, "key": key, "persona_key": row})
+    try:
+        confirmation = await confirm_persona_key_email(request.app.state, row["account_id"])
+    except PersonaEmailConfirmationError:
+        try:
+            await store.revoke(row["id"])  # fail closed: no key without the auth decision
+        except Exception:
+            return _error("persona_key_rollback_failed", 503)
+        return _error("persona_email_confirmation_failed", 503)
+    return _json({"ok": True, "key": key, "persona_key": row,
+                  "email_confirmation_updated": confirmation["updated"]})
 
 
 async def admin_persona_keys_list(request):

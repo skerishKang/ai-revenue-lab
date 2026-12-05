@@ -37,7 +37,9 @@ from sid_session_helper import sid_session_token
 BASE = 'https://chat.example.test'
 # 서명 키는 실행 때 만든다 — 시험 파일에 비밀값처럼 보이는 글자를 두지 않는다.
 SETTINGS = Settings(auth_mode='password', public_base_url=BASE,
-                    session_secret=secrets.token_urlsafe(32))
+                    session_secret=secrets.token_urlsafe(32),
+                    password_rpc_secret=secrets.token_urlsafe(32),
+                    auth_admin_secret=secrets.token_urlsafe(32))
 AI = 'usr_' + 'c' * 32            # AI 고객 역할 계정
 ADMIN, MEMBER = OTHER, OWNER      # 시험 관리자 판정: OTHER 만 관리자
 LOGIN_PATH = '/api/auth/persona-key'
@@ -66,6 +68,7 @@ class World:
         self.keys = PersonaKeyStore(adapter)
         self.audit = OpsAuditStore(adapter)
         self.gate = AuthAbuseGate(SETTINGS, InMemoryAuthAbuseStore())
+        self.confirmation_failures = 0
         # 비밀번호 바꾸기 라우트가 요구하는 저장소 모양(시험에서는 자격 없음으로 답한다).
         self.history = SimpleNamespace(
             register_password_user=_none, find_password_credential=_none,
@@ -79,11 +82,18 @@ class World:
             (user_id, user_id, name))
         self.db.execute('UPDATE users SET ai_tester=? WHERE id=?', (1 if ai_customer else 0, user_id))
 
+    async def confirm_email(self, **_kwargs):
+        self.confirmation_calls = getattr(self, 'confirmation_calls', 0) + 1
+        if self.confirmation_failures:
+            self.confirmation_failures -= 1
+            return SimpleNamespace(status_code=503, json=lambda: {})
+        return SimpleNamespace(status_code=200, json=lambda: {'ok': True, 'updated': 1})
+
     def state(self):
         return SimpleNamespace(
             settings=SETTINGS, history_store=self.history, persona_key_store=self.keys,
             ops_audit_store=self.audit, central_model_admin_authorizer=AdminAuthority(),
-            auth_abuse_gate=self.gate)
+            auth_abuse_gate=self.gate, persona_email_confirmation_transport=self.confirm_email)
 
     def request(self, *, path, method='POST', body=None, raw=None, user=None, cookie=None,
                 ip='203.0.113.7', key_id=''):
@@ -262,6 +272,18 @@ async def test_issue_refuses_accounts_without_the_ai_customer_role(world):
         assert response.status_code == 400
         assert body == {'ok': False, 'error': {'code': 'persona_key_account_not_ai_customer'}}
     assert world.key_rows() == 0
+
+
+@scenario
+async def test_auth_confirmation_failure_revokes_the_new_key_instead_of_failing_open(world):
+    world.confirmation_failures = 1
+    response, body = await _issue(world)
+    assert response.status_code == 503
+    assert body == {'ok': False, 'error': {'code': 'persona_email_confirmation_failed'}}
+    assert 'key' not in body and 'pak_' not in response.body.decode()
+    assert world.key_rows() == 1
+    assert world.db.execute('SELECT revoked_at IS NOT NULL FROM persona_keys').fetchone()[0] == 1
+    assert world.db.execute('SELECT COUNT(*) FROM persona_keys WHERE revoked_at IS NULL').fetchone()[0] == 0
 
 
 # ---- 5. 끊으면 그 키의 세션도 끝난다 -----------------------------------------
