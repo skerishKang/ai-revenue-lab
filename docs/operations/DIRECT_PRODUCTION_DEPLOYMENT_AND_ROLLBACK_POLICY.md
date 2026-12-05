@@ -318,7 +318,7 @@ Chat lives in one Cloudflare account. The second account in the same login holds
 
 | Account name | ID last 4 (already public in this repository) | Resources used by this bundle |
 |---|---|---|
-| `Charliekant` (display name in the Cloudflare dashboard: Charliekant Gmail account) | `6932` | `padiem-chat`, `padiem-chat-front`, `padiem-voice-stt`, `padiem-control-plane-engine-admission`, Pages project `padiem-chat` |
+| Workers account (the one pinned in `release_chat.ps1`) | `6932` | `padiem-chat`, `padiem-chat-front`, `padiem-voice-stt`, `padiem-control-plane-engine-admission`, Pages project `padiem-chat` |
 | Padiem | `a41d` | Nothing in this bundle (`padiem-danjion-api-*`, `cgi`, `padiem-contact-verification` and others) |
 
 Source: `docs/operations/CLOUDFLARE_USAGE_20261103.md`. The full Chat account ID is the public `$Script:CloudflareAccountId` value in `deploy/chat-release/release_chat.ps1`; do not add another copy of it to new documents.

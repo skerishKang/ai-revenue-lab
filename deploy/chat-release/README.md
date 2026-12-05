@@ -7,7 +7,7 @@
 
 ## Cloudflare 계정과 배포 정책
 
-- 이 스크립트가 쓰는 계정은 **`Charliekant`**(ID 끝 4자리 `6932`) 하나다. `padiem-chat`·`padiem-chat-front`·`padiem-voice-stt`·`padiem-control-plane-engine-admission`·Pages `padiem-chat` 가 모두 이 계정에 있다. 목록에 없는 `Padiem`(끝 4자리 `a41d`) 계정 자원은 이 스크립트가 만지지 않는다. 계정 표와 규칙: [정책 §15.2](../../docs/operations/DIRECT_PRODUCTION_DEPLOYMENT_AND_ROLLBACK_POLICY.md).
+- 이 스크립트가 쓰는 계정은 **Workers 계정(`release_chat.ps1`에 고정된 계정)**(ID 끝 4자리 `6932`) 하나다. `padiem-chat`·`padiem-chat-front`·`padiem-voice-stt`·`padiem-control-plane-engine-admission`·Pages `padiem-chat` 가 모두 이 계정에 있다. 목록에 없는 `Padiem`(끝 4자리 `a41d`) 계정 자원은 이 스크립트가 만지지 않는다. 계정 표와 규칙: [정책 §15.2](../../docs/operations/DIRECT_PRODUCTION_DEPLOYMENT_AND_ROLLBACK_POLICY.md).
 - Pages `padiem-chat` 는 **Git 연결이 아니다**(Git Provider: No). 정책 §2의 `wrangler pages deploy` 금지는 Git 연결 Pages 프로젝트에만 해당하므로, 이 거울은 이 스크립트 4단계가 정식 경로다([정책 §2](../../docs/operations/DIRECT_PRODUCTION_DEPLOYMENT_AND_ROLLBACK_POLICY.md)).
 - 배포 전 셸에 다른 Cloudflare 자격 환경 변수가 잡혀 있으면 조회가 실패하거나 다른 계정을 본다. 값이 아니라 **이름만** 확인하고 깨끗한 셸에서 실행한다([정책 §15.3](../../docs/operations/DIRECT_PRODUCTION_DEPLOYMENT_AND_ROLLBACK_POLICY.md), [CLOUDFLARE_CREDENTIAL_OPERATIONS.md](../../docs/operations/CLOUDFLARE_CREDENTIAL_OPERATIONS.md) §3). 스크립트는 계정 ID가 다르면 `STEP1_FAIL` 로 멈춘다.
 - 이 스크립트 6단계의 정식 경로·승인·되돌리기는 [정책 §15.1](../../docs/operations/DIRECT_PRODUCTION_DEPLOYMENT_AND_ROLLBACK_POLICY.md) 표에 있다.
