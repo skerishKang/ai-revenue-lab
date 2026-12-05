@@ -120,5 +120,28 @@
       "--surfaces-result-card-filter": "blur(10px)"
     }
   },
-  "measurement": "tools/chat_structure_audit.py css_metrics and parse_css"
+  "measurement": "tools/chat_structure_audit.py css_metrics and parse_css",
+  "integrated_main_comparison": {
+    "base_main_sha": "7e320099103d6c7492cd6c04cd586088f062638f",
+    "before": {
+      "css_files": 105,
+      "css_rules": 4368,
+      "css_themed_rules": 710,
+      "css_important": 87,
+      "css_themed_important": 12,
+      "css_color_literals": 385,
+      "css_color_literals_unthemed": 4,
+      "css_local_imports": 0
+    },
+    "after": {
+      "css_files": 105,
+      "css_rules": 4352,
+      "css_themed_rules": 694,
+      "css_important": 86,
+      "css_themed_important": 11,
+      "css_color_literals": 379,
+      "css_color_literals_unthemed": 4,
+      "css_local_imports": 0
+    }
+  }
 }

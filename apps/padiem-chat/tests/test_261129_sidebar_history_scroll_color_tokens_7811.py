@@ -14,12 +14,12 @@ EXPECTED_TOKENS = {
 }
 
 EXPECTED_CONSUMERS = [
-    ("html body .app-shell .sidebar #historyList", "scrollbar-color", "var(--sidebar-history-scroll-scrollbar)"),
-    ("html:not([data-glass-mode]) body .app-shell .sidebar :is(.project-row, .history-row):hover", "background", "var(--sidebar-history-scroll-row-hover-bg)"),
-    ("html:not([data-glass-mode]) body .app-shell .sidebar :is(.project-row, .history-row):focus-within", "background", "var(--sidebar-history-scroll-row-hover-bg)"),
-    ('html:not([data-glass-mode]) body .app-shell .sidebar .project-row:has(.project-item[aria-current="true"])', "background", "var(--sidebar-history-scroll-row-active-bg)"),
-    ('html body .app-shell .sidebar .history-row:has(.history-item[aria-current="page"])', "background", "var(--sidebar-history-scroll-row-active-bg)"),
-    ("html body .app-shell .sidebar #historySection:not([hidden])", "border-top", "var(--sidebar-history-scroll-section-edge)"),
+    ("sidebar.css", "html body .app-shell .sidebar #historyList", "scrollbar-color", "var(--sidebar-history-scroll-scrollbar)"),
+    ("sidebar-history-scroll.css", "html:not([data-glass-mode]) body .app-shell .sidebar :is(.project-row, .history-row):hover", "background", "var(--sidebar-history-scroll-row-hover-bg)"),
+    ("sidebar-history-scroll.css", "html:not([data-glass-mode]) body .app-shell .sidebar :is(.project-row, .history-row):focus-within", "background", "var(--sidebar-history-scroll-row-hover-bg)"),
+    ("sidebar-history-scroll.css", 'html:not([data-glass-mode]) body .app-shell .sidebar .project-row:has(.project-item[aria-current="true"])', "background", "var(--sidebar-history-scroll-row-active-bg)"),
+    ("sidebar-history-scroll.css", 'html body .app-shell .sidebar .history-row:has(.history-item[aria-current="page"])', "background", "var(--sidebar-history-scroll-row-active-bg)"),
+    ("sidebar-history-scroll.css", "html body .app-shell .sidebar #historySection:not([hidden])", "border-top", "var(--sidebar-history-scroll-section-edge)"),
 ]
 
 
@@ -34,13 +34,14 @@ def test_family_roster_hash_and_original_values():
 
 
 def test_exact_original_selector_property_and_role_ownership():
-    rules = parse_rules(sheet("sidebar-history-scroll.css"))
+    token_values = {f"var({name})" for name in EXPECTED_TOKENS}
     actual = [
-        (selector, prop, value)
-        for rule in rules
+        (name, selector, prop, value)
+        for name in ("sidebar.css", "sidebar-history-scroll.css")
+        for rule in parse_rules(sheet(name))
         for selector in rule.selectors
         for prop, value in rule.declarations.items()
-        if value in {f"var({name})" for name in EXPECTED_TOKENS}
+        if value in token_values
     ]
     assert Counter(actual) == Counter(EXPECTED_CONSUMERS)
     assert len(actual) == len(EXPECTED_CONSUMERS)
@@ -48,6 +49,10 @@ def test_exact_original_selector_property_and_role_ownership():
 
 def test_no_remaining_unthemed_colors():
     rules = parse_rules(sheet("sidebar-history-scroll.css"))
+    rules += [
+        rule for rule in parse_rules(sheet("sidebar.css"))
+        if rule.media and rule.media.startswith("(min-width: 921px)")
+    ]
     raw = re.compile(r"#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(", re.I)
     for rule in rules:
         for prop, value in rule.declarations.items():

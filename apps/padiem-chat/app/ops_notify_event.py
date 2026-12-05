@@ -9,11 +9,14 @@ import re
 
 from .bounded_request_body import read_bounded_request_body
 
+#: 러브트리 운영센터 주소 — 러브트리 정식 주소로 옮길 때(#169) 이 한 줄만 고친다.
+#: 일일 요약의 종류별 바로가기(#8130)도 이 값에서 만든다.
+LOVETREE_ADMIN = "https://lovetree-4-0.pages.dev/admin.html"
 SITE_LINKS = {
-    "lovetree": "https://lovetree-4-0.pages.dev/admin.html",
+    "lovetree": LOVETREE_ADMIN,
     # #8140: the local PC agent posts here over loopback. The ops-center link
     # is server-owned, never taken from the request.
-    "pc": "https://lovetree-4-0.pages.dev/admin.html#ops-inbox",
+    "pc": LOVETREE_ADMIN + "#ops-inbox",
     # #9378: the COM2 host reports its own server health. The inbox is Chat's
     # admin ops view; the link is server-owned like the others.
     "chat": "https://chat.padiem.net/admin#ops-inbox",

@@ -811,5 +811,86 @@
   "capture_seconds": {
     "before": 1246.8,
     "after": 1235.4
+  },
+  "full_matrix_candidate_sha": "a3352ca8950cb660fe51678ac0706032ef8e9e9e",
+  "merged_main_single_case": {
+    "base_main_sha": "7e320099103d6c7492cd6c04cd586088f062638f",
+    "feature_parent_sha": "8b0b22c4d62a3df218e3caa5046c9982a2a8cfad",
+    "tested_tree_before_evidence": "b3b21a5036ff6f1e88bfe5783c4760d5ceebe8ae",
+    "candidate_css_sha256": {
+      "padiem-cinematic-workspace.css": "d9207d3e182efe5706858f77195713acb215b34ea69208167ec0a72fb1620991",
+      "padiem-editorial.css": "113d7105f7f187cd62e11d06833f92ec42f87af5d6ce5575dd0edf1be3535395",
+      "padiem-foundation.css": "2ba630c2e788623309aa96ecb01c6990efa13d2c7ea4756d5659e1e604e42527",
+      "padiem-rich.css": "6bbc9e460a0451c573ef1e491743137a93e8e1b4409de217eaa731486d523343",
+      "padiem-surfaces.css": "26f1e3dd0aa1200b227a479bfb19bbdc5d98951032e3df4c79a4cff963942582",
+      "padiem-themes.css": "4cb8e8cb0eeda7ccb96d6759f593ceca0c5b5444beee61f6431e20e95bb08c56",
+      "padiem-tokens.css": "d82a4bc09888e8980ed58e088fb215d50fda6d329fd7fe11448bf15f9d44e345"
+    },
+    "screen": "claw-conversation",
+    "theme": "padiem-glass",
+    "viewport": "390x844",
+    "raw_pixels": 0,
+    "noise_filtered_pixels": 0,
+    "computed_values_equal": true,
+    "before_geometry": {
+      "page_scroll": 0,
+      "frame": {
+        "top": 0,
+        "bottom": 844,
+        "scroll": 0
+      },
+      "conversation": {
+        "top": 44,
+        "bottom": 844,
+        "scroll": 9
+      },
+      "action": {
+        "top": 559.765625,
+        "bottom": 603.765625,
+        "scroll": 0
+      },
+      "reference_note": {
+        "top": 527.171875,
+        "bottom": 545.765625,
+        "scroll": 0
+      },
+      "composer": {
+        "top": 717,
+        "bottom": 837,
+        "scroll": 0
+      },
+      "action_visible": true
+    },
+    "after_geometry": {
+      "page_scroll": 0,
+      "frame": {
+        "top": 0,
+        "bottom": 844,
+        "scroll": 0
+      },
+      "conversation": {
+        "top": 44,
+        "bottom": 844,
+        "scroll": 9
+      },
+      "action": {
+        "top": 559.765625,
+        "bottom": 603.765625,
+        "scroll": 0
+      },
+      "reference_note": {
+        "top": 527.171875,
+        "bottom": 545.765625,
+        "scroll": 0
+      },
+      "composer": {
+        "top": 717,
+        "bottom": 837,
+        "scroll": 0
+      },
+      "action_visible": true
+    },
+    "fixture": "Start both pages at the same outer scroll position. Scroll inside the conversation only if the completed answer action would be clipped or covered by the composer.",
+    "browser_left": 0
   }
 }

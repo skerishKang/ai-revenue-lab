@@ -57,8 +57,11 @@ class MoveOnlyBrowserQALabelContract(unittest.TestCase):
         trigger = self.workflow.split("on:\n  pull_request:\n", 1)[1].split(
             "\n  workflow_dispatch:", 1
         )[0]
+        # CTO 2026-12-06: ready_for_review starts the lanes for a ready PR;
+        # the label events keep working on ready PRs only.
         self.assertRegex(
-            trigger, r"(?m)^    types: \[opened, reopened, synchronize, labeled, unlabeled\]$"
+            trigger,
+            r"(?m)^    types: \[opened, reopened, synchronize, labeled, unlabeled, ready_for_review\]$",
         )
         self.assertIn('    paths-ignore:\n      - "apps/padiem-chat/tests/**"', trigger)
         self.assertIn("  workflow_dispatch:", self.workflow)
@@ -102,7 +105,13 @@ class MoveOnlyBrowserQALabelContract(unittest.TestCase):
             self.jobs["plan"],
         )
         required = CHAT.read_text(encoding="utf-8")
-        self.assertIn("  b62-test:\n    name: b62-test\n    if: always()", required)
+        self.assertIn(
+            "  b62-test:\n    name: b62-test\n"
+            "    # Draft PR: skip, so a draft never reports a failed required aggregator.\n"
+            "    if: ${{ always() && (github.event_name != 'pull_request' "
+            "|| github.event.pull_request.draft == false) }}",
+            required,
+        )
         self.assertIn('test "$PLAN_RESULT" = success', required)
         self.assertIn('test "${SOURCE_READ_RESULT:-}" = success', required)
         # A skipped browser leaf must not be falsely counted as a passed

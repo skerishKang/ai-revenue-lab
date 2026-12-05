@@ -12,10 +12,11 @@ def _has_selector(facts, needle):
     return any(needle in selector for selector in facts["selectors"])
 
 
-def test_new_scroll_rules_load_last_without_modifying_auth_or_handlers():
+def test_sidebar_scroll_sheets_keep_their_load_order_and_handlers():
     markup = markup_facts()
     styles = markup["stylesheets"]
     assert "./sidebar-history-scroll.css" in styles
+    assert styles.index("./sidebar.css") < styles.index("./sidebar-history-scroll.css")
     assert styles.index("./sidebar-history-scroll.css") > styles.index("./sidebar-section-polish.css")
     assert {"historySection", "historyList"}.issubset(markup["ids"])
     assert "sidebar-bottom" in markup["classes"]
@@ -27,7 +28,7 @@ def test_new_scroll_rules_load_last_without_modifying_auth_or_handlers():
 
 
 def test_desktop_scrollport_and_nonoverlapping_account_are_explicit():
-    facts = css_facts()
+    facts = css_facts("sidebar.css")
     assert MEDIA_DESKTOP in facts["media"]
     # #4905: keep the pinned layout while it fits and let the sidebar scroll
     # itself when it cannot, so history rows are not covered by the pinned stack.
@@ -46,7 +47,7 @@ def test_desktop_scrollport_and_nonoverlapping_account_are_explicit():
 
 
 def test_mobile_drawer_can_scroll_both_level_and_recent_history():
-    facts = css_facts()
+    facts = css_facts("sidebar-history-scroll.css")
     assert MEDIA_MOBILE in facts["media"]
     declarations = facts["declarations"]
     assert ("overflow-y", "auto") in declarations
@@ -56,7 +57,7 @@ def test_mobile_drawer_can_scroll_both_level_and_recent_history():
 
 
 def test_clean_rows_keep_secondary_actions_and_interactive_states():
-    facts = css_facts()
+    facts = css_facts("sidebar-history-scroll.css")
     assert _has_selector(facts, ":is(.project-row, .history-row)")
     declarations = facts["declarations"]
     assert ("border", "0") in declarations
@@ -68,7 +69,8 @@ def test_clean_rows_keep_secondary_actions_and_interactive_states():
 
 
 def test_css_only_no_session_storage_or_server_modification():
-    facts = css_facts()
+    assert css_facts("sidebar.css")["storage_tokens"] == ()
+    facts = css_facts("sidebar-history-scroll.css")
     assert facts["storage_tokens"] == ()
     # #7187 R3 6차: --sidebar is defined in the token sheets for all themes.
     assert ("background", "var(--sidebar)") in facts["declarations"]

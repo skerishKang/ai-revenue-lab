@@ -16,7 +16,7 @@ from app import worker_config
 
 
 def _desktop_rules():
-    return css_media_view("sidebar-history-scroll.css")["(min-width: 921px)"]
+    return css_media_view("sidebar.css")["(min-width: 921px)"]
 
 
 def _declarations_for(fragment: str) -> dict[str, str]:
@@ -108,7 +108,7 @@ def test_single_divider_only_between_project_and_history_preserves_scroll():
     assert any("#historyList" in s for s in sheet_css["selectors"])
     assert ("overflow-y", "auto") in sheet_css["declarations"]
     assert any(".sidebar-bottom" in s for s in sheet_css["selectors"])
-    assert ("margin-top", "auto") in sheet_css["declarations"]
+    assert ("margin-top", "auto") in css_facts("sidebar.css")["declarations"]
     assert ("max-height", "min(44dvh, 360px)") in sheet_css["declarations"]
 
 
@@ -131,9 +131,9 @@ def test_desktop_history_section_can_never_spill_under_the_pinned_account_stack(
     ]
     assert sidebar_rules
     assert dict(sidebar_rules[0].declarations).get("overflow-y") == "auto"
-    assert any(".sidebar-bottom" in s for r in _desktop_rules() for s in r.selectors)
-    assert ("margin-top", "auto") in {
-        prop_value for rule in _desktop_rules() for prop_value in rule.declarations.items()
+    footer = _declarations_for(".sidebar-bottom")
+    assert {key: footer[key] for key in ("position", "bottom", "margin-top")} == {
+        "position": "static", "bottom": "auto", "margin-top": "auto"
     }
 
 
