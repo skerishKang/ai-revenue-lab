@@ -38,6 +38,7 @@ from typing import Any, Callable, Iterable
 from padiem_ai_core.pc_helper_ready import (
     HELPER_READY_KEYS, HELPER_READY_OPTIONAL_KEYS, HELPER_UPDATE_RESULTS,
     REGISTRATION_ERRORS, HelperReadyError, validate_helper_ready,
+    validate_share_candidates,
 )
 from .local_agent_meshcentral_sysinfo_port import (
     SYSINFO_REASON_CODES, sysinfo_failure_code,
@@ -59,18 +60,17 @@ HELPER_READY_SWITCH = "ORACLE_MESH_HELPER_READY_REPORT"
 # refused and every round falls back to the file reads.
 AGENT_HELPER_READY_JS = r"""
 (function(rid){
-var out={protocol:'padiem-helper-ready-v1',request_id: rid,ok: false,
+var out={protocol:'padiem-helper-ready-v1',request_id:rid,ok:false,
 task_present: null,install_dir_present: null,pipe_open: null,
 interactive_session: null,helper_build: null};
 if(process.platform!=='win32') return out;
 try{
 var versions=process.versions||{};
 var date=new Date(versions.commitDate||versions.meshAgent);
-if(!isNaN(date.getTime())) out.mesh_agent_version=date.toISOString();
+if(!isNaN(date.getTime()))out.mesh_agent_version=date.toISOString();
 }catch(e){}
-var fs;
-function sha256(data){ return require('SHA256Stream').create().syncHash(data).toString('hex').toLowerCase(); }
-try{ fs=require('fs'); }catch(e){ return out; }
+var fs;function sha256(data){return require('SHA256Stream').create().syncHash(data).toString('hex').toLowerCase();}
+try{fs=require('fs');}catch(e){return out;}
 function env(ns,fallback){
 try{for(var i=0;i<ns.length;i++){var v=process.env[ns[i]];if(v)return v;}}
 catch(e){}return fallback;
@@ -103,15 +103,13 @@ var counted=0,active=false;
 for(var id in sessions){
 var session=sessions[id];
 if(!session||typeof session.State!=='string')continue;
-counted++;
-if(session.State==='Active'&&Number(session.SessionId)!==0)active=true;
+counted++;if(session.State==='Active'&&Number(session.SessionId)!==0)active=true;
 }
 if(counted>0)out.interactive_session=active;
 }catch(e){out.interactive_session=null;}
 try{
 var record=folder+'\\helper-status.json';
-out.helper_status_present=exists(record);
-if(out.helper_status_present&&fs.statSync(record).size<=4096){
+out.helper_status_present=exists(record);if(out.helper_status_present&&fs.statSync(record).size<=4096){
 var text=fs.readFileSync(record).toString();
 if(text.charCodeAt(0)===0xFEFF)text=text.substring(1);
 var status=JSON.parse(text),sha=status&&status.sha256;
@@ -134,6 +132,7 @@ var H=/^[0-9a-f]{64}$/;
 if(r==='drift_repaired')for(var k in {drift_old_sha256:1,drift_new_sha256:1})if(H.test(status[k]))out[k]=status[k];
 if(typeof target==='string'&&H.test(target))out.update_target_sha256=target;
 if(typeof status.auto_update==='boolean')out.auto_update=status.auto_update;
+out.share_candidates=status.share_candidates
 if(r==='registration_failed'&&typeof err==='string'&&/^(updater_running|excluded_computer|missing_fixed_source|invalid_install_record|installed_digest_mismatch|task_registration_failed|task_registration_timeout|task_process_start_failed|version_unavailable)$/.test(err))out.update_registration_error=err;
 }
 }
@@ -146,8 +145,7 @@ if(out.updater_source_present&&fs.statSync(up).size<=131072)
 out.updater_source_sha256=sha256(fs.readFileSync(up));
 }catch(e){}
 try{var h=folder+'\\padiem-system-helper';if(exists(h+'\\padiem-system-helper.exe')&&exists(h+'\\_internal'))out.system_helper_present=true;}catch(e){}
-out.ok=true;
-return out;
+out.ok=true;return out;
 })(__PADIEM_REQUEST_ID__)
 """
 
@@ -180,8 +178,15 @@ def _console_states(rows: Any, targets: list[str]) -> dict[str, dict[str, Any]]:
         try:
             states[node] = validate_helper_ready(row["helper"])
         except HelperReadyError:
-            print(f"oracle-mesh-executor helper_ready_console pc={_pc_suffix(node)} "
-                  "read=failed reason=invalid_observation", flush=True)
+            # #7978 PR-B: a reported share list the wire refuses costs the share
+            # list, not the rest of what the PC just said.
+            without_shares = {key: value for key, value in row["helper"].items()
+                              if key != "share_candidates"}
+            try:
+                states[node] = validate_helper_ready(without_shares)
+            except HelperReadyError:
+                print(f"oracle-mesh-executor helper_ready_console pc={_pc_suffix(node)} "
+                      "read=failed reason=invalid_observation", flush=True)
     return states
 
 
@@ -342,6 +347,15 @@ def _file_state(raw: Any) -> tuple[dict[str, Any], str]:
             state.update(drift_old_sha256=old, drift_new_sha256=new)
     if type(text.get("auto_update")) is bool:
         state["auto_update"] = text["auto_update"]
+    # #7978 PR-B: the share units the signed-in user's own session reported. A
+    # list the wire refuses is dropped rather than allowed to cost the whole
+    # readiness report; nothing here grants a share.
+    try:
+        share_candidates = validate_share_candidates(text.get("share_candidates"))
+    except HelperReadyError:
+        share_candidates = []
+    if share_candidates:
+        state["share_candidates"] = share_candidates
     return state, reason
 
 
