@@ -1,0 +1,41 @@
+{
+  "base_sha": "6d2f6e25a0b4769b4765d85f6fb48575b08d6be5",
+  "target_sheet": "padiem-glass-gutter-alignment.css",
+  "sheet": {
+    "rules": 18,
+    "declarations": 29,
+    "themed_selector_references": 23,
+    "color_declarations": 0,
+    "important_declarations": 0,
+    "local_imports": 0
+  },
+  "rule_decisions": {
+    "layout_retained": 18,
+    "paint_tokenized": 0,
+    "deleted": 0
+  },
+  "new_tokens": [],
+  "retained_important": 0,
+  "before": {
+    "css_files": 106,
+    "css_rules": 4396,
+    "css_important": 91,
+    "css_themed_rules": 729,
+    "css_themed_important": 16,
+    "css_color_literals": 413,
+    "css_color_literals_unthemed": 4,
+    "css_local_imports": 0
+  },
+  "after": {
+    "css_files": 106,
+    "css_rules": 4396,
+    "css_important": 91,
+    "css_themed_rules": 729,
+    "css_themed_important": 16,
+    "css_color_literals": 413,
+    "css_color_literals_unthemed": 4,
+    "css_local_imports": 0
+  },
+  "measurement": "tools/chat_structure_audit.py --json (before: --root on a git archive of base main; after: working tree)",
+  "before_source": "git archive origin/main"
+}
