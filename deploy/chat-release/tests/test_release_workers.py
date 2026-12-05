@@ -146,25 +146,26 @@ class WorkerProvenance(unittest.TestCase):
         candidate = {"head_sha": PREVIOUS_SHA, "id": 51, "run_attempt": 2, "event": "workflow_dispatch",
                      "head_branch": "main", "conclusion": "success"}
         jobs = {"jobs": [{"name": "deploy-production-code", "id": 100, "conclusion": "success"}]}
-        prefix = "2026-12-05T08:35:01.000Z "
+        prefix = "deploy-production-code\tUNKNOWN STEP\t2026-12-05T08:35:01.000Z "
         log = "\n".join(prefix + line for line in (
             f"STAGED_VERSION_ID={VERSION}", "STAGED_PROMOTED=YES", f"DEPLOYED_VERSION_ID={VERSION}",
         ))
         with patch.object(self.release, "active_version", return_value=VERSION), \
                 patch.object(self.release, "read_version", return_value={"metadata": CREATED}), \
                 patch.object(self.release, "github", side_effect=[json.dumps({"workflow_runs": [candidate]}),
-                                                                json.dumps(jobs), log]) as github, \
+                                                                json.dumps(jobs)]) as github, \
+                patch.object(self.release, "job_log", return_value=log) as job_log, \
                 patch.object(release, "changed_paths", return_value=[]) as compare:
             result = self.release.plan(release.EDGE)
         compare.assert_called_once_with(REPO, release.EDGE, PREVIOUS_SHA, TARGET_SHA)
         self.assertEqual((result.sha, result.evidence, result.changed), (PREVIOUS_SHA, "workflow-run-51", False))
         self.assertIn("b62-production-code-deploy-gate.yml/runs?", github.call_args_list[0].args[0])
-        self.assertEqual(github.call_args_list[-1].args, ("jobs/100/logs",))
+        job_log.assert_called_once_with(51, 2, 100)
 
         for bad_log in (log.replace(VERSION, NEW_VERSION), log.replace("STAGED_PROMOTED=YES", "STAGED_PROMOTED=NO")):
             with self.subTest(bad_log=bad_log), patch.object(self.release, "github", side_effect=[
-                json.dumps({"workflow_runs": [candidate]}), json.dumps(jobs), bad_log,
-            ]):
+                json.dumps({"workflow_runs": [candidate]}), json.dumps(jobs),
+            ]), patch.object(self.release, "job_log", return_value=bad_log):
                 self.assertIsNone(self.release.legacy_edge_sha(VERSION, CREATED))
 
     def test_unattributed_manual_version_stops_plan_before_any_dispatch(self):

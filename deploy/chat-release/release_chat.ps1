@@ -445,7 +445,14 @@ function Get-FrontVersionIds {
         # wrangler's text output has no "Version ID:" label and lists the oldest
         # deployment first, so read --json and take the newest deployment's
         # versions (highest traffic share first). Full 36-char UUIDs.
-        $out = (& $Script:Npx wrangler deployments list --json 2>$null | Out-String)
+        $preference = $ErrorActionPreference
+        try {
+            # Windows PowerShell can throw for native stderr even when it is
+            # redirected. This read is judged by Wrangler's exit code.
+            $ErrorActionPreference = "Continue"
+            $out = (& $Script:Npx wrangler deployments list --json 2>$null | Out-String)
+        }
+        finally { $ErrorActionPreference = $preference }
         if ($LASTEXITCODE -ne 0) { return @() }
         try { $deps = @($out | ConvertFrom-Json | ForEach-Object { $_ }) } catch { return @() }
         if ($deps.Count -eq 0) { return @() }

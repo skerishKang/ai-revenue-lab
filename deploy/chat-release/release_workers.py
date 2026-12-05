@@ -168,10 +168,6 @@ class Release:
 
     def github(self, path: str, *, payload: dict | None = None) -> str:
         args = ["gh", "api", "-H", "X-GitHub-Api-Version: 2026-03-10"]
-        if path.endswith("/logs"):
-            # Job logs may contain ANSI sequences. Consume them in memory and
-            # report only the exact deployment markers, never the log itself.
-            args.append("--allow-escape-sequences")
         if payload is not None:
             args += ["--method", "POST", "--input", "-"]
         return run([*args, f"repos/{REPO}/actions/{path}"], "GitHub Actions API",
@@ -180,6 +176,10 @@ class Release:
     def production_job(self, stage: Stage, run_id: int, attempt: int) -> dict | None:
         jobs = json_object(self.github(f"runs/{run_id}/attempts/{attempt}/jobs"), "workflow jobs")
         return next((job for job in jobs.get("jobs", []) if job.get("name") == stage.job), None)
+
+    def job_log(self, run_id: int, attempt: int, job_id: int) -> str:
+        return run(["gh", "run", "view", str(run_id), "--repo", REPO, "--attempt", str(attempt),
+                    "--job", str(job_id), "--log"], "historical B62 deploy log")
 
     def legacy_edge_sha(self, version: str, metadata: dict) -> tuple[str, str] | None:
         # B62 uploads predating the version tag can be linked through their
@@ -206,10 +206,11 @@ class Release:
             job = self.production_job(EDGE_STAGE, run_id, attempt)
             if not job or job.get("conclusion") != "success" or type(job.get("id")) is not int:
                 continue
-            log = self.github(f"jobs/{job['id']}/logs")
-            # Job logs contain timestamp-prefixed stdout and shell traces.
-            # Only accept complete version and promotion result lines.
-            verdicts = {line.partition(" ")[2].strip() for line in log.splitlines()
+            log = self.job_log(run_id, attempt, job["id"])
+            # gh prefixes each line with the job and step names. Accept only
+            # complete timestamped result lines, without logging the source.
+            output = (line.rsplit("\t", 1)[-1] for line in log.splitlines())
+            verdicts = {line.partition(" ")[2].strip() for line in output
                         if re.match(r"^\d{4}-\d{2}-\d{2}T\S+ ", line)}
             if {f"STAGED_VERSION_ID={version}", "STAGED_PROMOTED=YES",
                     f"DEPLOYED_VERSION_ID={version}"} <= verdicts:
