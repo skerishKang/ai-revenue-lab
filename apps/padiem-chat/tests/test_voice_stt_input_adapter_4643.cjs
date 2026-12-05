@@ -21,12 +21,12 @@ test("exports ported merge and turn-buffer", () => {
   assert.equal(tb.finishTurn(), null);
 });
 
-test("constants match Global Classroom #87", () => {
+test("reviewed turn constants preserve Live values and use Groq fallback segments", () => {
   const c = adapter.constants;
   assert.equal(c.LIVE_VAD_SILENCE_MS, 1300);
   assert.equal(c.RECORDED_MIN_CHUNK_MS, 4000);
   assert.equal(c.RECORDED_SILENCE_CUT_MS, 700);
-  assert.equal(c.RECORDED_MAX_CHUNK_MS, 20000);
+  assert.equal(c.RECORDED_MAX_CHUNK_MS, 30000);
   assert.equal(c.TRANSCRIPT_TURN_STALL_MS, 2500);
 });
 

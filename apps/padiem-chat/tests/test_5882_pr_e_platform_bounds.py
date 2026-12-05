@@ -77,17 +77,14 @@ def test_the_drive_pdf_bound_is_the_workers_memory_and_admits_a_scanned_pdf() ->
 
 
 def test_the_voice_stt_envelope_still_covers_the_provider_audio_ceiling() -> None:
-    """Kept, not removed: the STT contract refuses more than 3 MiB of decoded audio."""
-
+    """The binary public route and private Worker share the official bound."""
     contract = (REPO / "apps/padiem-voice-stt/voice_stt_contract.py").read_text(encoding="utf-8")
-    match = re.search(r"^MAX_AUDIO_BYTES = (\d+) \* (\d+) \* (\d+)", contract, re.M)
-    assert match is not None, "the STT contract's decoded-audio ceiling moved or was renamed"
-    first, second, third = (int(value) for value in match.groups())
-    decoded_ceiling = first * second * third
-    assert decoded_ceiling == 3 * 1024 * 1024
-
-    # base64 inflates by 4/3, so this envelope must be able to carry the ceiling.
-    carryable = voice_stt_routes.MAX_AUDIO_BASE64_CHARS * 3 // 4
-    assert carryable >= decoded_ceiling
-    # And it must not be an unbounded multiple of it.
-    assert carryable < decoded_ceiling * 2
+    match = re.search(r"^MAX_AUDIO_BYTES = ([\d_]+)  # tier-limit-keep: 3 [^\n]+$", contract, re.M)
+    assert match is not None, "provider's direct-file ceiling must remain explicit"
+    decoded_ceiling = int(match.group(1))
+    assert decoded_ceiling == 25_000_000
+    assert voice_stt_routes.GROQ_DIRECT_ATTACHMENT_BYTES == decoded_ceiling
+    assert voice_stt_routes.GROQ_DIRECT_ATTACHMENT_BYTES == decoded_ceiling
+    from inspect import getsource
+    assert "max_bytes=GROQ_DIRECT_ATTACHMENT_BYTES" in getsource(voice_stt_routes.voice_transcribe)
+    assert "base64.b64encode(raw_body)" not in getsource(voice_stt_routes.voice_transcribe)

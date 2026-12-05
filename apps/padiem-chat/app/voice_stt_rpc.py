@@ -18,11 +18,13 @@ Contract (the password_rpc receiver shape, one dedicated secret):
     x-padiem-service-proof:  v2=<hex(hmac_sha256(secret,
         "v2\\nPOST\\n" + path + "\\n" + at + "\\n" + service_id + "\\n" + body))>
 
-Body is one JSON object: ``{"op": "live_token"|"transcribe", "productId",
-"sessionId"}`` plus, for transcribe, ``language`` and ``audioDataUrl`` under
-the same bounds the public route enforces. The answer is
+Only ``live_token`` uses a small signed JSON v2 RPC envelope. Transcription
+uses ``application/octet-stream`` (at most 25 MB) with four authenticated
+metadata headers (product, session, MIME, language). Its v2 HMAC binds those
+headers and the raw audio incrementally; no JSON/base64 audio is transported.
+The replay-protected service id is still consumed. Both operations return
 ``{"status": <upstream status>, "body": "<upstream utf-8 json>"}`` so the
-caller can pass the STT Worker's own bounded codes through unchanged.
+caller can propagate the STT Worker's bounded codes without disclosing secrets.
 
 An unconfigured secret keeps this route answering 404 like every other
 internal RPC receiver — never a silent downgrade.
@@ -42,14 +44,14 @@ from .service_binding_response import (
     ServiceBindingResponseError,
     ServiceBindingResponseTooLarge,
 )
-from .voice_stt_routes import MAX_AUDIO_BASE64_CHARS, _MAX_RESPONSE_BYTES
+from .voice_stt_routes import _MAX_RESPONSE_BYTES
+from .voice_stt_binary_proof import read_bounded_binary_upload
 
 VOICE_RPC_PATH = "/internal/rpc/voice_stt"
 
-# The transcribe op carries the same base64 audio the public route accepts;
-# the envelope around it (op/productId/sessionId/language) is bounded too.
-_VOICE_RPC_ENVELOPE_BYTES = 4096
-VOICE_RPC_BODY_LIMIT = MAX_AUDIO_BASE64_CHARS + 65536 + _VOICE_RPC_ENVELOPE_BYTES
+# JSON RPC is now only the tiny live-token envelope, never audio.
+#: tier-limit-keep: 4 bounded non-audio control-plane JSON input
+VOICE_RPC_BODY_LIMIT = 4096  # tier-limit-keep: 4 bounded non-audio live-token JSON memory
 
 _IDENTITY_FIELD_LIMIT = 256
 _LIVE_TOKEN_OPS = ("live_token", "transcribe")
@@ -77,14 +79,32 @@ async def voice_stt_rpc(request: Request) -> JSONResponse:
         return _error(404, "not_found", "not found")
     if request.url.path != VOICE_RPC_PATH:
         return _error(404, "not_found", "not found")
-    try:
-        body = await read_bounded_request_body(request, max_bytes=VOICE_RPC_BODY_LIMIT)
-    except RequestBodyTooLarge:
-        return _error(401, "unauthorized", "unauthorized")
-    verified = _verify_service_proof(
-        headers=request.headers, path=VOICE_RPC_PATH, body=body, secret=secret,
-        now_epoch=int(time.time()), max_body_bytes=VOICE_RPC_BODY_LIMIT,
-    )
+    media_type = (request.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
+    is_binary = media_type == "application/octet-stream"
+    if is_binary:
+        # A signed raw recording: verify all metadata and the exact binary body.
+        from .voice_stt_binary_proof import verify_binary_voice_rpc
+        from .voice_stt_routes import GROQ_DIRECT_ATTACHMENT_BYTES
+        try:
+            audio = await read_bounded_binary_upload(request, max_bytes=GROQ_DIRECT_ATTACHMENT_BYTES)
+        except RequestBodyTooLarge:
+            return _error(413, "request_too_large", "request_too_large")
+        verified = verify_binary_voice_rpc(
+            request.headers, audio, secret, int(time.time())
+        )
+    elif media_type == "application/json":
+        # Only Live token requests remain JSON. A legacy transcribe JSON request
+        # is rejected after proof verification rather than silently decoded.
+        try:
+            body = await read_bounded_request_body(request, max_bytes=VOICE_RPC_BODY_LIMIT)
+        except RequestBodyTooLarge:
+            return _error(401, "unauthorized", "unauthorized")
+        verified = _verify_service_proof(
+            headers=request.headers, path=VOICE_RPC_PATH, body=body, secret=secret,
+            now_epoch=int(time.time()), max_body_bytes=VOICE_RPC_BODY_LIMIT,
+        )
+    else:
+        return _error(415, "unsupported_media_type", "unsupported media type")
     if verified is None:
         return _error(401, "unauthorized", "unauthorized")
     try:
@@ -104,24 +124,21 @@ async def voice_stt_rpc(request: Request) -> JSONResponse:
         return _error(400, "invalid_request", "invalid request body")
 
     try:
-        if op == "live_token":
+        if op == "live_token" and not is_binary:
             status, raw = await transport.live_token(
                 body={"sessionId": session_id},
                 product_id=product_id,
                 session_id=session_id,
             )
-        else:
-            language = payload.get("language")
-            audio = payload.get("audioDataUrl")
-            if not isinstance(language, str) or not language.strip() or \
-                    not isinstance(audio, str) or not audio.startswith("data:") or \
-                    len(audio) > MAX_AUDIO_BASE64_CHARS:
-                return _error(400, "invalid_request", "invalid request body")
+        elif op == "transcribe" and is_binary:
             status, raw = await transport.transcribe(
-                body={"language": language, "audioDataUrl": audio},
+                body={"language": payload["language"], "mime_type": payload["mime_type"],
+                      "audio": payload["audio"]},
                 product_id=product_id,
                 session_id=session_id,
             )
+        else:
+            return _error(415, "unsupported_media_type", "legacy audio JSON is unsupported")
     except (ServiceBindingResponseError, ServiceBindingResponseTooLarge):
         return _error(503, "voice_stt_unavailable", "voice stt unavailable")
     except Exception:
