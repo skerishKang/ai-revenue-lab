@@ -41,10 +41,12 @@ class _SearchPc(_WritePcEndpoint):
     def __init__(self):
         super().__init__()
         self.search_dispatches = []
+        self.context_claims = []
 
     async def fetch(self, request):
         body = json.loads(request.body)
         if body["mode"] == "context":
+            self.context_claims.append(request.headers.get("X-Claw-PC-Scope"))
             # The owner's registered roots, as the signed Chat context returns
             # them. Absolute connector paths fold against these whole drives.
             return _Response({
@@ -156,6 +158,29 @@ def test_the_closed_plan_hint_accepts_both_step_and_scope_keys():
     for named_plan, key in cases:
         OrchestrationEngineService._validate_pc_plan_tool_arguments(
             _parse_agent_plan(named_plan), {key: {"device_id": DEVICE_ID}})
+
+
+def test_external_search_context_calls_always_carry_the_admitted_scope():
+    """#106: the name-search plan is admitted before any signed context call.
+
+    A continuation runs the same closed plan with its run already pinned. When
+    the plan was not admitted up front, the model-context call went out without
+    the claim and Chat answered pc_scope_required — one internal 403 per search.
+    """
+    pc = _SearchPc()
+    payload = _recursive_payload()
+    payload.pop("declared_plan", None)
+    payload["pc_gateway"]["arguments"] = {"path": "E:"}
+    service = _service(_ScriptedModel([]), pc)
+
+    async def scenario():
+        with patch.object(asyncio, "sleep", _instant_sleep):
+            return await service.orchestrate_payload(payload)
+
+    response = asyncio.run(scenario())
+    assert response.status_code == 200
+    assert pc.context_claims, "the signed context call never ran"
+    assert all(claim for claim in pc.context_claims), pc.context_claims
 
 
 def test_the_signed_search_arguments_are_not_treated_as_a_mutated_request():

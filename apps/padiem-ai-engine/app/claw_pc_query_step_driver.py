@@ -1777,6 +1777,34 @@ def _pc_search_fields(parsed, *, query: str, mode: str) -> dict[str, Any]:
         return {"ok": True, "query": query, "mode": mode, "engine": "list",
                 "status": "cancellation_requested", "has_more": False, "continuation_allowed": False,
                 "count": 0, "entries": [], "truncated": False, "scan_truncated": False}
+    if parsed.get("status") == "cancellation_requested" and parsed.get("ok") is True:
+        # #106: a stopped walk hands back a resume cursor for the rows it had
+        # not sent yet. The caller continues with it exactly like a page cursor;
+        # without that cursor the search really did have nothing left.
+        next_cursor = parsed.get("next_cursor")
+        search_id = parsed.get("search_id")
+        if (
+            (next_cursor is not None and (
+                not isinstance(next_cursor, str) or not SEARCH_CURSOR.fullmatch(next_cursor)))
+            or (search_id is not None and (
+                not isinstance(search_id, str) or not SEARCH_CURSOR.fullmatch(search_id)))
+        ):
+            raise ToolHandlerError(
+                "pc_search_output_invalid", "PC search paging shape is invalid",
+            )
+        stopped = {
+            "ok": True, "query": query, "mode": mode, "engine": "bounded-stream",
+            "status": "cancellation_requested",
+            "has_more": next_cursor is not None,
+            "continuation_allowed": next_cursor is not None,
+            "truncation_reason": "cancelled",
+            "count": 0, "entries": [], "truncated": False, "scan_truncated": False,
+        }
+        if next_cursor is not None:
+            stopped["next_cursor"] = next_cursor
+        if isinstance(search_id, str):
+            stopped["search_id"] = search_id
+        return stopped
     entries = parsed.get("entries") if isinstance(parsed, dict) else None
     engine = parsed.get("engine") if isinstance(parsed, dict) else None
     office = parsed.get("office") if isinstance(parsed, dict) else None
