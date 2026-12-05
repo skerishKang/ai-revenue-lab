@@ -1,0 +1,305 @@
+"""Exercise the Chat release planner, workflow contract and post-release proof offline."""
+
+import ast
+import contextlib
+import io
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import tomllib
+import unittest
+from unittest.mock import patch
+import wave
+
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[2]
+sys.path.insert(0, str(HERE.parent))
+import release_worker_smoke as smoke
+import release_workers as release
+
+
+PREVIOUS_SHA = "a" * 40
+TARGET_SHA = "b" * 40
+VERSION = "11111111-1111-1111-1111-111111111111"
+NEW_VERSION = "22222222-2222-2222-2222-222222222222"
+CREATED = {"created_on": "2026-12-05T08:34:30.889679Z"}
+
+
+class BundleInputs(unittest.TestCase):
+    def test_exact_stt_files_and_edge_path_packages_match_build_declarations(self):
+        build_path = REPO / release.STT_ROOT / "scripts/build_worker_dependencies.py"
+        assignments = ast.parse(build_path.read_text(encoding="utf-8")).body
+        runtime = next(node for node in assignments if isinstance(node, ast.Assign)
+                       and any(getattr(target, "id", None) == "RUNTIME_FILES" for target in node.targets))
+        self.assertEqual({f"{release.STT_ROOT}/{name}" for name in ast.literal_eval(runtime.value)},
+                         {path for path in release.STT.paths if "/scripts/" not in path and path.endswith(".py")})
+
+        chat_root = REPO / release.CHAT_ROOT
+        lock = tomllib.loads((chat_root / "pylock.toml").read_text(encoding="utf-8"))
+        packages = {(chat_root / pkg["directory"]["path"]).resolve().relative_to(REPO).as_posix()
+                    for pkg in lock["packages"] if "directory" in pkg}
+        classified = {path.rsplit("/", 1)[0] for path in release.EDGE.paths
+                      if path.endswith("/pyproject.toml") and not path.startswith(release.CHAT_ROOT + "/")}
+        self.assertEqual(packages, classified)
+        for package in packages:
+            config = tomllib.loads((REPO / package / "pyproject.toml").read_text(encoding="utf-8"))
+            find = config["tool"]["setuptools"]["packages"]["find"]
+            expected = (f"{package}/{name.rstrip('*')}/" for name in find.get("include", find["where"]))
+            self.assertTrue(set(expected) <= set(release.EDGE.paths), package)
+
+    def test_grant_entrypoint_and_local_imports_are_included(self):
+        root = REPO / release.CP_ROOT
+        entry = "engine_admission_authority_worker.py"
+        worker = ast.parse((root / entry).read_text(encoding="utf-8"))
+        roots = {f"{release.CP_ROOT}/{entry}"}
+        for node in ast.walk(worker):
+            if isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+                module = node.module.split(".")[0]
+                if (root / f"{module}.py").is_file():
+                    roots.add(f"{release.CP_ROOT}/{module}.py")
+                if (root / module / "__init__.py").is_file():
+                    roots.add(f"{release.CP_ROOT}/{module}/")
+        self.assertTrue(roots <= set(release.GRANT.paths))
+
+    def test_endpoint_diff_covers_added_removed_and_changed_bundle_inputs(self):
+        def git(repo, *args):
+            return subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True,
+                                  text=True, timeout=20).stdout.strip()
+
+        changes = {
+            "apps/padiem-voice-stt/voice_stt_caller_auth.py": {release.STT},
+            "apps/padiem-voice-stt/tests/test_voice_stt_contract.py": set(),
+            "packages/padiem-control-plane/service_id_replay.py": {release.GRANT},
+            "packages/padiem-control-plane/padiem_control_plane/auth_sessions.py": {release.GRANT, release.EDGE},
+            "packages/padiem-control-plane/local_agent_broker_worker.py": set(),
+            "apps/padiem-chat/app/new_voice_module.py": {release.EDGE},
+            "apps/padiem-chat/static/padiem-tokens.css": {release.EDGE},
+            "apps/padiem-chat/tests/test_voice.py": set(),
+            "apps/padiem-chat-front/worker.mjs": set(),
+            "apps/padiem-chat/pylock.toml": {release.EDGE},
+            "apps/padiem-council-apps/static/index.html": {release.EDGE},
+            "apps/padiem-council-apps/app/app_factory.py": set(),
+            "apps/korean-ai-code-agent/src/kagent/policy.py": {release.EDGE},
+            "apps/padiem-ai-engine/clients/python/padiem_ai_engine_client/types.py": {release.EDGE},
+            "packages/padiem-ai-core/padiem_ai_core/new_resource.json": {release.EDGE},
+            "packages/padiem-ai-core/tests/test_unrelated.py": set(),
+        }
+        with tempfile.TemporaryDirectory() as temp:
+            repo = Path(temp)
+            git(repo, "init", "-q")
+            git(repo, "config", "user.name", "test")
+            git(repo, "config", "user.email", "test@invalid.example")
+            removed = "apps/padiem-voice-stt/worker.py"
+            (repo / removed).parent.mkdir(parents=True)
+            (repo / removed).write_text("old\n", encoding="utf-8")
+            git(repo, "add", ".")
+            git(repo, "commit", "-qm", "base")
+            base = git(repo, "rev-parse", "HEAD")
+            expected = {release.STT: {removed}, release.GRANT: set(), release.EDGE: set()}
+            (repo / removed).unlink()
+            for path, workers in changes.items():
+                file = repo / path
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text("new\n", encoding="utf-8")
+                for worker in workers:
+                    expected[worker].add(path)
+            git(repo, "add", "-A")
+            git(repo, "commit", "-qm", "candidate")
+            target = git(repo, "rev-parse", "HEAD")
+            for worker, paths in expected.items():
+                self.assertEqual(set(release.changed_paths(repo, worker, base, target)), paths)
+                self.assertEqual(release.changed_paths(repo, worker, target, target), [])
+            with self.assertRaisesRegex(release.ReleaseError, "outside target history"):
+                release.changed_paths(repo, release.STT, target, base)
+
+
+class WorkerProvenance(unittest.TestCase):
+    def setUp(self):
+        self.release = release.Release(REPO, "npx", REPO, TARGET_SHA)
+
+    def test_full_version_tag_and_exact_message(self):
+        worker = release.STT
+        self.assertEqual(release.annotated_sha(worker, {"workers/tag": f"git-{PREVIOUS_SHA}"}),
+                         (PREVIOUS_SHA, "version-tag"))
+        self.assertEqual(release.annotated_sha(worker, {"workers/message": worker.message_prefix + PREVIOUS_SHA}),
+                         (PREVIOUS_SHA, "version-message"))
+        self.assertIsNone(release.annotated_sha(worker, {"workers/message": "manual " + PREVIOUS_SHA}))
+        with self.assertRaisesRegex(release.ReleaseError, "conflicting"):
+            release.annotated_sha(worker, {"workers/tag": f"git-{PREVIOUS_SHA}",
+                                           "workers/message": worker.message_prefix + TARGET_SHA})
+        with self.assertRaisesRegex(release.ReleaseError, "malformed"):
+            release.annotated_sha(worker, {"workers/tag": "git-aabbccdd"})
+
+    def test_split_or_unmatched_active_version_stops(self):
+        with patch.object(self.release, "cloudflare", return_value={"versions": [
+            {"version_id": VERSION, "percentage": 90}, {"version_id": NEW_VERSION, "percentage": 10},
+        ]}):
+            with self.assertRaisesRegex(release.ReleaseError, "expected one active version at 100%"):
+                self.release.active_version(release.EDGE)
+            with self.assertRaisesRegex(release.ReleaseError, "metadata ID does not match"):
+                self.release.read_version(release.EDGE, VERSION)
+
+    def test_untagged_edge_requires_exact_promoted_version_in_successful_run(self):
+        candidate = {"head_sha": PREVIOUS_SHA, "id": 51, "run_attempt": 2, "event": "workflow_dispatch",
+                     "head_branch": "main", "conclusion": "success"}
+        jobs = {"jobs": [{"name": "deploy-production-code", "id": 100, "conclusion": "success"}]}
+        prefix = "2026-12-05T08:35:01.000Z "
+        log = "\n".join(prefix + line for line in (
+            f"STAGED_VERSION_ID={VERSION}", "STAGED_PROMOTED=YES", f"DEPLOYED_VERSION_ID={VERSION}",
+        ))
+        with patch.object(self.release, "active_version", return_value=VERSION), \
+                patch.object(self.release, "read_version", return_value={"metadata": CREATED}), \
+                patch.object(self.release, "github", side_effect=[json.dumps({"workflow_runs": [candidate]}),
+                                                                json.dumps(jobs), log]) as github, \
+                patch.object(release, "changed_paths", return_value=[]) as compare:
+            result = self.release.plan(release.EDGE)
+        compare.assert_called_once_with(REPO, release.EDGE, PREVIOUS_SHA, TARGET_SHA)
+        self.assertEqual((result.sha, result.evidence, result.changed), (PREVIOUS_SHA, "workflow-run-51", False))
+        self.assertIn("b62-production-code-deploy-gate.yml/runs?", github.call_args_list[0].args[0])
+        self.assertEqual(github.call_args_list[-1].args, ("jobs/100/logs",))
+
+        for bad_log in (log.replace(VERSION, NEW_VERSION), log.replace("STAGED_PROMOTED=YES", "STAGED_PROMOTED=NO")):
+            with self.subTest(bad_log=bad_log), patch.object(self.release, "github", side_effect=[
+                json.dumps({"workflow_runs": [candidate]}), json.dumps(jobs), bad_log,
+            ]):
+                self.assertIsNone(self.release.legacy_edge_sha(VERSION, CREATED))
+
+    def test_unattributed_manual_version_stops_plan_before_any_dispatch(self):
+        with patch.object(self.release, "active_version", return_value=VERSION), \
+                patch.object(self.release, "read_version", return_value={"metadata": CREATED}), \
+                patch.object(self.release, "dispatch") as dispatch:
+            with self.assertRaisesRegex(release.ReleaseError, "no verified Git commit"):
+                self.release.execute(apply=True)
+            dispatch.assert_not_called()
+
+
+class WorkflowExecution(unittest.TestCase):
+    def setUp(self):
+        self.release = release.Release(REPO, "npx", REPO, TARGET_SHA)
+
+    def test_both_dispatches_pin_main_and_send_only_exact_inputs(self):
+        for stage, workflow, mode, confirmation in (
+            (release.VOICE_STAGE, "padiem-voice-mode1-production-release.yml", "activate",
+             "ACTIVATE_PADIEM_MODE1_PRIVATE_STT_FROM_EXACT_MAIN"),
+            (release.EDGE_STAGE, "b62-production-code-deploy-gate.yml", "deploy_production_code",
+             "DEPLOY_B62_PRODUCTION_CODE_FROM_EXACT_MAIN"),
+        ):
+            with self.subTest(mode=mode), patch.object(release, "run", return_value=f"{TARGET_SHA}\trefs/heads/main\n"), \
+                    patch.object(self.release, "github", return_value='{"workflow_run_id": 123}') as github:
+                self.assertEqual(self.release.dispatch(stage), 123)
+                github.assert_called_once_with(f"workflows/{workflow}/dispatches", payload={
+                    "ref": "main", "inputs": {"mode": mode, "target_sha": TARGET_SHA, "confirmation": confirmation},
+                })
+
+    def test_dry_run_outputs_only_the_changed_stage_and_never_dispatches(self):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), patch.object(self.release, "plan", side_effect=lambda worker:
+                release.Plan(worker, VERSION, PREVIOUS_SHA, "version-tag", worker == release.EDGE)), \
+                patch.object(self.release, "dispatch") as dispatch:
+            self.release.execute(apply=False)
+        self.assertIn("WORKER_PLAN=padiem-voice-stt UNCHANGED", output.getvalue())
+        self.assertIn("WORKER_PLAN=padiem-chat CHANGED", output.getvalue())
+        self.assertIn("padiem-voice-mode1-production-release.yml SKIP", output.getvalue())
+        self.assertIn("b62-production-code-deploy-gate.yml WOULD_DISPATCH mode=deploy_production_code", output.getvalue())
+        self.assertNotIn("WORKER_RUN=", output.getvalue())
+        dispatch.assert_not_called()
+
+    def test_real_mode_skips_both_unchanged_and_retry_of_same_sha_rechecks_smoke(self):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), patch.object(self.release, "plan", side_effect=lambda worker:
+                release.Plan(worker, VERSION, TARGET_SHA if worker == release.EDGE else PREVIOUS_SHA,
+                             "version-tag", False)), patch.object(self.release, "dispatch") as dispatch:
+            self.release.execute(apply=True)
+        dispatch.assert_not_called()
+        self.assertEqual(output.getvalue().count(" SKIP"), 2)
+        self.assertIn("WORKER_SMOKE_REQUIRED=YES", output.getvalue())
+
+    def test_wait_or_readback_failure_stops_before_dispatching_edge(self):
+        for method in ("wait", "verify"):
+            output = io.StringIO()
+            with self.subTest(method=method), contextlib.redirect_stdout(output), \
+                    patch.object(self.release, "plan", side_effect=lambda worker:
+                                 release.Plan(worker, VERSION, PREVIOUS_SHA, "version-tag", True)), \
+                    patch.object(self.release, "active_version", return_value=VERSION), \
+                    patch.object(self.release, "dispatch", return_value=123) as dispatch, \
+                    patch.object(self.release, "wait"), patch.object(self.release, "verify"), \
+                    patch.object(self.release, method, side_effect=release.ReleaseError("workflow proof failed")):
+                with self.assertRaisesRegex(release.ReleaseError, "workflow proof failed"):
+                    self.release.execute(apply=True)
+                dispatch.assert_called_once_with(release.VOICE_STAGE)
+                self.assertIn(f"WORKER_PREVIOUS_VERSION={release.GRANT.name} {VERSION}", output.getvalue())
+                self.assertIn("/actions/runs/123", output.getvalue())
+                self.assertNotIn("WORKER_SMOKE_REQUIRED=", output.getvalue())
+
+    def test_wait_requires_the_returned_run_and_successful_production_job(self):
+        result = {"head_sha": TARGET_SHA, "head_branch": "main", "event": "workflow_dispatch",
+                  "path": f".github/workflows/{release.VOICE_STAGE.workflow}", "status": "completed",
+                  "conclusion": "success", "run_attempt": 1}
+        with patch.object(self.release, "github", return_value=json.dumps(result)) as github, \
+                patch.object(self.release, "production_job", return_value={"conclusion": "skipped"}) as job:
+            with self.assertRaisesRegex(release.ReleaseError, "production job did not succeed"):
+                self.release.wait(release.VOICE_STAGE, 123)
+            github.assert_called_once_with("runs/123")
+            job.assert_called_once_with(release.VOICE_STAGE, 123, 1)
+        with patch.object(self.release, "github", return_value=json.dumps({**result, "head_sha": PREVIOUS_SHA})):
+            with self.assertRaisesRegex(release.ReleaseError, "SHA mismatch"):
+                self.release.wait(release.VOICE_STAGE, 123)
+
+    def test_both_stages_wait_and_read_back_in_order(self):
+        output = io.StringIO()
+        calls = []
+        with contextlib.redirect_stdout(output), patch.object(self.release, "plan", side_effect=lambda worker:
+                release.Plan(worker, VERSION, PREVIOUS_SHA, "version-tag", worker != release.GRANT)), \
+                patch.object(self.release, "active_version", return_value=VERSION), \
+                patch.object(self.release, "dispatch", side_effect=lambda stage: calls.append(stage.mode) or 123), \
+                patch.object(self.release, "wait", side_effect=lambda stage, _: calls.append(stage.job)), \
+                patch.object(self.release, "verify", side_effect=lambda worker, _: calls.append(worker.name)):
+            self.release.execute(apply=True)
+        self.assertEqual(calls, ["activate", "activate", release.STT.name, release.GRANT.name,
+                                 "deploy_production_code", "deploy-production-code", release.EDGE.name])
+        self.assertIn("WORKER_SMOKE_REQUIRED=YES", output.getvalue())
+
+    def test_powershell_calls_the_same_planner_before_front_and_keeps_dry_run_read_only(self):
+        source = (HERE.parent / "release_chat.ps1").read_text(encoding="utf-8-sig")
+        worker_step = source.split('Write-Step "2b/6 ', 1)[1].split('Write-Step "3/6 ', 1)[0]
+        self.assertIn('if (-not $DryRun) { $workerArgs += "--apply" }', worker_step)
+        self.assertIn('& python -B -u $workerScript @workerArgs', worker_step)
+        self.assertLess(worker_step.index('$LASTEXITCODE -ne 0'), worker_step.index('Invoke-WorkerReleaseSmoke'))
+        self.assertIn('elseif (-not $DryRun', worker_step)
+
+
+class PostWorkerSmoke(unittest.TestCase):
+    def test_common_login_and_binary_transcription_use_one_synthetic_sample(self):
+        output = io.StringIO()
+        with patch.object(smoke, "login_session_cookie", return_value="private-qa-cookie") as login, \
+                patch.object(smoke, "fetch_object", side_effect=[{"authenticated": True}, {"text": "private result"}]) as fetch, \
+                contextlib.redirect_stdout(output):
+            smoke.smoke("qa-username", "qa-password")
+        login.assert_called_once_with(smoke.ORIGIN, "qa-username", "qa-password")
+        status, voice = (call.args[1] for call in fetch.call_args_list)
+        self.assertEqual(status.full_url, smoke.ORIGIN + "/api/auth/status")
+        self.assertEqual(voice.full_url, smoke.ORIGIN + "/api/voice/transcribe")
+        self.assertEqual(voice.method, "POST")
+        self.assertEqual(voice.get_header("Content-type"), "application/octet-stream")
+        self.assertEqual(voice.get_header("X-padiem-audio-type"), "audio/wav")
+        with wave.open(io.BytesIO(voice.data), "rb") as sample:
+            self.assertEqual((sample.getnchannels(), sample.getframerate()), (1, 16000))
+            self.assertLess(sample.getnframes(), sample.getframerate() * 3)
+        self.assertEqual(output.getvalue(), "WORKER_SMOKE_LOGIN=PASS\nWORKER_SMOKE_VOICE=PASS\n")
+
+    def test_login_failure_stops_before_voice_and_http_200_empty_voice_fails(self):
+        for payloads, code in (([{"authenticated": False}], "auth_status"),
+                               ([{"authenticated": True}, {"error": {"code": "voice_stt_empty"}}], "voice_transcribe")):
+            with self.subTest(code=code), patch.object(smoke, "login_session_cookie", return_value="fake-cookie"), \
+                    patch.object(smoke, "fetch_object", side_effect=payloads) as fetch, \
+                    contextlib.redirect_stdout(io.StringIO()):
+                with self.assertRaisesRegex(smoke.SmokeError, code):
+                    smoke.smoke("qa", "password")
+                self.assertEqual(fetch.call_count, len(payloads))
+
+
+if __name__ == "__main__":
+    unittest.main()

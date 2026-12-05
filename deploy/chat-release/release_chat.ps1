@@ -17,6 +17,10 @@
 #      $OPS/deploy/host-com2/deploy_from_main.sh <sha> --apply
 #      --ops-checkout $OPS". Poll the journal for COM2_DEPLOY_SUMMARY and
 #      require chat:PASS or chat:SKIP (no chat change) and no :FAIL.
+#   2b. Resolve the actively served Worker commits and compare their bundle
+#       inputs to the pinned SHA. Run only the needed production workflows,
+#       private STT/CP grant first and Chat edge next. Verify their results,
+#       then check signed-in status and one voice transcription.
 #   3. front Worker (padiem-chat-front): node --test, record the previous
 #      Version ID (rollback point), npx wrangler deploy --keep-vars — all
 #      from the SHA-extracted folder, never from the work folder. The front
@@ -583,7 +587,7 @@ function Test-ReleaseLogFinished([string]$Path) {
     # A later progress marker supersedes the earlier termination marker.
     $finished = $false
     foreach ($line in $tail) {
-        if ($line -match '^\s*(?:STEP [1-5]/6(?:\s|$)|rolling the front back to\s)') {
+        if ($line -match '^\s*(?:STEP (?:[1-5]|2b)/6(?:\s|$)|rolling the front back to\s)') {
             $finished = $false
         }
         elseif ($line -match '^\s*(?:STEP 6/6 report\s*$|release complete(?:;|$))' -or
@@ -686,6 +690,22 @@ function Invoke-PostDeployAiCheck {
     throw "STEP2_FAIL: post-deploy AI check did not pass (output: $head)"
 }
 
+function Invoke-WorkerReleaseSmoke([string]$SmokeScript) {
+    $credentials = Get-Com2QaCredentials
+    $savedUsername = $env:QA_SMOKE_USERNAME
+    $savedPassword = $env:QA_SMOKE_PASSWORD
+    try {
+        $env:QA_SMOKE_USERNAME = $credentials["QA_DEPLOY_USERNAME"]
+        $env:QA_SMOKE_PASSWORD = $credentials["QA_DEPLOY_PASSWORD"]
+        & python -B $SmokeScript | ForEach-Object { Write-Info $_; Add-Summary $_ }
+        if ($LASTEXITCODE -ne 0) { throw "STEP2_FAIL: post-Worker login or voice smoke failed" }
+    }
+    finally {
+        $env:QA_SMOKE_USERNAME = $savedUsername
+        $env:QA_SMOKE_PASSWORD = $savedPassword
+    }
+}
+
 $Script:LogDir = $env:USERPROFILE
 if (-not $Script:LogDir) { $Script:LogDir = $env:HOME }
 if (-not $Script:LogDir) {
@@ -719,6 +739,9 @@ Write-Info "npx runner = $Script:Npx (host probe: $([System.Environment]::OSVers
 # stored wrangler login a bare call fails there and the release stops without
 # a rollback point (release_32, 2026-11-10). The value stays local to this
 # process and is never printed.
+if ($env:CLOUDFLARE_ACCOUNT_ID -and $env:CLOUDFLARE_ACCOUNT_ID -ne $Script:CloudflareAccountId) {
+    throw "STEP1_FAIL: configured Cloudflare account does not match the Chat release account"
+}
 $env:CLOUDFLARE_ACCOUNT_ID = $Script:CloudflareAccountId
 
 # -- pre-flight freshness (SHA-staleness guard) -----------------------------
@@ -896,6 +919,26 @@ else {
     else {
         Write-Info "post-deploy AI check = PASS (the COM2 deploy unit produced the verdict)"
         Add-Summary "AI_CHECK=PASS (COM2 unit)"
+    }
+}
+
+# ── step 2b ──────────────────────────────────────────────────────────────────
+Write-Step "2b/6 private STT and Chat edge Worker workflows"
+$workerScript = Join-Path $PSScriptRoot "release_workers.py"
+$workerArgs = @("--repo", $RepoRoot, "--target-sha", $shaCommit, "--npx", $Script:Npx)
+if (-not $DryRun) { $workerArgs += "--apply" }
+& python -B -u $workerScript @workerArgs | ForEach-Object { Write-Info $_; Add-Summary $_ }
+if ($LASTEXITCODE -ne 0) { throw "STEP2_FAIL: Worker release stopped; see the recorded run and recovery guidance" }
+if ($DryRun -and $Script:Summary.Contains("WORKER_SMOKE_REQUIRED=YES")) {
+    Write-Info "[DRYRUN] would verify signed-in status and voice transcription after the Worker workflows"
+}
+elseif (-not $DryRun -and $Script:Summary.Contains("WORKER_SMOKE_REQUIRED=YES")) {
+    try {
+        Invoke-WorkerReleaseSmoke (Join-Path $PSScriptRoot "release_worker_smoke.py")
+    }
+    catch {
+        Write-Info "WORKER_RECOVERY=Use the recorded previous versions and the release README."
+        throw
     }
 }
 

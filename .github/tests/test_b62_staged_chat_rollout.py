@@ -18,6 +18,7 @@ spec.loader.exec_module(roll)
 
 PREV = "11111111-1111-1111-1111-111111111111"
 NEW = "22222222-2222-2222-2222-222222222222"
+TARGET_SHA = "ab" * 20
 WRANGLER = ["wrangler"]
 
 
@@ -52,11 +53,15 @@ def _deploy_calls(runner: _FakeRunner) -> list[list[str]]:
 def test_a_passing_smoke_promotes_the_new_version_to_full_traffic() -> None:
     runner = _FakeRunner(smoke_rc=0)
     version = roll.rollout(
-        wrangler=WRANGLER, config="cfg.toml", previous_version=PREV,
+        wrangler=WRANGLER, config="cfg.toml", previous_version=PREV, target_sha=TARGET_SHA,
         percent=10, settle_seconds=0,
         smokes=[["smoke-a"], ["smoke-b"]], runner=runner, sleep=lambda _s: None,
     )
     assert version == NEW
+    assert runner.calls[0] == [
+        "wrangler", "versions", "upload", "--config", "cfg.toml",
+        "--tag", f"git-{TARGET_SHA}", "--message", f"PADIEM Chat edge {TARGET_SHA}",
+    ]
     deploys = _deploy_calls(runner)
     assert deploys[0] == ["wrangler", "versions", "deploy", f"{PREV}@90", f"{NEW}@10", "--yes", "--config", "cfg.toml"]
     assert deploys[-1] == ["wrangler", "versions", "deploy", f"{NEW}@100", "--yes", "--config", "cfg.toml"]
@@ -72,7 +77,7 @@ def test_a_failing_smoke_restores_the_previous_version_and_never_promotes() -> N
     runner = _FakeRunner(smoke_rc=1)
     with pytest.raises(roll.StagedRolloutError, match="STAGED_SMOKE_FAILED"):
         roll.rollout(
-            wrangler=WRANGLER, config="cfg.toml", previous_version=PREV,
+            wrangler=WRANGLER, config="cfg.toml", previous_version=PREV, target_sha=TARGET_SHA,
             percent=10, settle_seconds=0,
             smokes=[["smoke-a"]], runner=runner, sleep=lambda _s: None,
         )
@@ -82,9 +87,18 @@ def test_a_failing_smoke_restores_the_previous_version_and_never_promotes() -> N
     assert all(f"{NEW}@100" not in c for c in runner.calls)
 
 
+def test_an_unpinned_source_is_refused_before_upload() -> None:
+    runner = _FakeRunner(smoke_rc=0)
+    with pytest.raises(roll.StagedRolloutError, match="STAGED_TARGET_SHA_INVALID"):
+        roll.rollout(wrangler=WRANGLER, config="cfg.toml", previous_version=PREV,
+                     target_sha="f59a01d3", runner=runner)
+    assert runner.calls == []
+
+
 def test_the_gate_step_runs_the_staged_rollout_with_one_constant_pair() -> None:
     text = WORKFLOW.read_text(encoding="utf-8")
     assert "b62_staged_chat_rollout.py" in text
+    assert '--target-sha "${TARGET_SHA}"' in text
     assert 'STAGED_TRAFFIC_PERCENT: "10"' in text
     assert 'STAGED_SETTLE_SECONDS: "20"' in text
     assert "post_deploy_real_chat_smoke.py --lane chat" in text
@@ -114,7 +128,7 @@ def test_a_failing_smoke_reports_why_it_refused(capsys) -> None:
 
     with pytest.raises(roll.StagedRolloutError, match="STAGED_SMOKE_FAILED"):
         roll.rollout(
-            wrangler=WRANGLER, config="cfg.toml", previous_version=PREV,
+            wrangler=WRANGLER, config="cfg.toml", previous_version=PREV, target_sha=TARGET_SHA,
             percent=10, settle_seconds=0,
             smokes=[["signed-in smoke"]], runner=_Refusing(1), sleep=lambda _s: None,
         )

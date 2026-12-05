@@ -1,0 +1,358 @@
+"""Plan Chat Worker releases from the versions currently serving traffic."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from dataclasses import dataclass
+from datetime import date, timedelta
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / ".github/scripts"))
+from cloudflare_served_version import ServedVersionResolutionError, resolve_served_version_id
+
+
+REPO = "skerishKang/ai-revenue-lab"
+SHA_RE = re.compile(r"[0-9a-f]{40}")
+WORKFLOW_WAIT = 65 * 60  # Includes the production jobs and time in the runner queue.
+CP_ROOT = "packages/padiem-control-plane"
+STT_ROOT = "apps/padiem-voice-stt"
+CHAT_ROOT = "apps/padiem-chat"
+
+
+@dataclass(frozen=True)
+class Worker:
+    name: str
+    paths: tuple[str, ...]
+    message_prefix: str = ""
+
+
+STT = Worker("padiem-voice-stt", (
+    f"{STT_ROOT}/wrangler.toml", f"{STT_ROOT}/pyproject.toml", f"{STT_ROOT}/uv.lock",
+    f"{STT_ROOT}/scripts/build_worker_dependencies.py",
+    f"{STT_ROOT}/worker.py", f"{STT_ROOT}/voice_stt_contract.py", f"{STT_ROOT}/voice_stt_caller_auth.py",
+), "PADIEM private Mode1 STT ")
+GRANT = Worker("padiem-control-plane-engine-admission", (
+    f"{CP_ROOT}/wrangler.engine-admission-authority.jsonc", f"{CP_ROOT}/pyproject.toml",
+    f"{CP_ROOT}/engine_admission_authority_worker.py", f"{CP_ROOT}/internal_rpc_ingress.py",
+    f"{CP_ROOT}/service_id_replay.py", f"{CP_ROOT}/padiem_control_plane/",
+), "PADIEM Mode1 CP grant ")
+EDGE = Worker("padiem-chat", (
+    # The build stages the entire app and both static asset trees. It installs
+    # the four local packages declared in pylock.toml via their setuptools roots.
+    f"{CHAT_ROOT}/wrangler.toml", f"{CHAT_ROOT}/worker.py", f"{CHAT_ROOT}/app/", f"{CHAT_ROOT}/static/",
+    f"{CHAT_ROOT}/pyproject.toml", f"{CHAT_ROOT}/pylock.toml", f"{CHAT_ROOT}/uv.lock",
+    f"{CHAT_ROOT}/scripts/build_b66_worker_dependencies.py", "apps/padiem-council-apps/static/",
+    "apps/korean-ai-code-agent/pyproject.toml", "apps/korean-ai-code-agent/src/",
+    "apps/padiem-ai-engine/clients/python/pyproject.toml",
+    "apps/padiem-ai-engine/clients/python/padiem_ai_engine_client/",
+    "packages/padiem-ai-core/pyproject.toml", "packages/padiem-ai-core/padiem_ai_core/",
+    f"{CP_ROOT}/pyproject.toml", f"{CP_ROOT}/padiem_control_plane/",
+), "PADIEM Chat edge ")
+
+
+@dataclass(frozen=True)
+class Stage:
+    workflow: str
+    mode: str
+    confirmation: str
+    job: str
+    workers: tuple[Worker, ...]
+
+
+VOICE_STAGE = Stage(
+    "padiem-voice-mode1-production-release.yml", "activate",
+    "ACTIVATE_PADIEM_MODE1_PRIVATE_STT_FROM_EXACT_MAIN", "activate", (STT, GRANT),
+)
+EDGE_STAGE = Stage(
+    "b62-production-code-deploy-gate.yml", "deploy_production_code",
+    "DEPLOY_B62_PRODUCTION_CODE_FROM_EXACT_MAIN", "deploy-production-code", (EDGE,),
+)
+STAGES = (VOICE_STAGE, EDGE_STAGE)
+
+
+class ReleaseError(RuntimeError):
+    """A bounded message safe for the release transcript."""
+
+
+@dataclass(frozen=True)
+class Plan:
+    worker: Worker
+    version: str
+    sha: str
+    evidence: str
+    changed: bool
+
+
+def run(argv, label, *, cwd=None, data=None):
+    try:
+        output = subprocess.run(
+            argv, input=data, stdin=subprocess.DEVNULL if data is None else None,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd, timeout=60,
+            text=True, encoding="utf-8", errors="replace", check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        raise ReleaseError(f"{label}: command unavailable or timed out") from None
+    if output.returncode != 0:
+        raise ReleaseError(f"{label}: command failed (exit {output.returncode})")
+    return output.stdout
+
+
+def json_object(output, label):
+    try:
+        value = json.loads(output)
+    except ValueError:
+        raise ReleaseError(f"{label}: invalid JSON response") from None
+    if not isinstance(value, dict):
+        raise ReleaseError(f"{label}: expected a JSON object")
+    return value
+
+
+def changed_paths(repo: Path, worker: Worker, deployed: str, target: str) -> list[str]:
+    run(["git", "merge-base", "--is-ancestor", deployed, target],
+        f"{worker.name}: baseline commit missing or outside target history", cwd=repo)
+    diff = run(["git", "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only", "-z",
+                deployed, target, "--", *worker.paths],
+               f"{worker.name}: compare release inputs", cwd=repo)
+    return diff.rstrip("\0").split("\0") if diff else []
+
+
+def annotated_sha(worker: Worker, annotations: dict) -> tuple[str, str] | None:
+    if not isinstance(annotations, dict):
+        raise ReleaseError(f"{worker.name}: invalid version annotations")
+    tag = annotations.get("workers/tag")
+    message = annotations.get("workers/message")
+    tagged = tag[4:] if isinstance(tag, str) and tag.startswith("git-") else None
+    messaged = (message[len(worker.message_prefix):]
+                if isinstance(message, str) and message.startswith(worker.message_prefix) else None)
+    if tagged is not None and not SHA_RE.fullmatch(tagged):
+        raise ReleaseError(f"{worker.name}: malformed Git version tag")
+    if messaged is not None and not SHA_RE.fullmatch(messaged):
+        raise ReleaseError(f"{worker.name}: malformed Git version message")
+    if tagged and messaged and tagged != messaged:
+        raise ReleaseError(f"{worker.name}: conflicting Git version annotations")
+    if tagged:
+        return tagged, "version-tag"
+    if messaged:
+        return messaged, "version-message"
+    return None
+
+
+class Release:
+    def __init__(self, repo: Path, npx: str, cloudflare_cwd: Path, target: str):
+        self.repo = repo
+        installed_wrangler = shutil.which("wrangler.cmd" if os.name == "nt" else "wrangler")
+        self.wrangler = [installed_wrangler] if installed_wrangler else [npx, "--yes", "wrangler@4"]
+        self.cloudflare_cwd = cloudflare_cwd
+        self.target = target
+
+    def cloudflare(self, worker: Worker, *args: str) -> dict:
+        label = f"{worker.name}: Wrangler {' '.join(args[:2])}"
+        output = run([*self.wrangler, *args, "--name", worker.name, "--json"],
+                     label, cwd=self.cloudflare_cwd)
+        return json_object(output, label)
+
+    def active_version(self, worker: Worker) -> str:
+        current = self.cloudflare(worker, "deployments", "status")
+        try:
+            return resolve_served_version_id({"success": True, "result": {"deployments": [current]}})
+        except ServedVersionResolutionError:
+            raise ReleaseError(f"{worker.name}: expected one active version at 100% traffic") from None
+
+    def github(self, path: str, *, payload: dict | None = None) -> str:
+        args = ["gh", "api", "-H", "X-GitHub-Api-Version: 2026-03-10"]
+        if path.endswith("/logs"):
+            # Job logs may contain ANSI sequences. Consume them in memory and
+            # report only the exact deployment markers, never the log itself.
+            args.append("--allow-escape-sequences")
+        if payload is not None:
+            args += ["--method", "POST", "--input", "-"]
+        return run([*args, f"repos/{REPO}/actions/{path}"], "GitHub Actions API",
+                   data=json.dumps(payload) if payload is not None else None)
+
+    def production_job(self, stage: Stage, run_id: int, attempt: int) -> dict | None:
+        jobs = json_object(self.github(f"runs/{run_id}/attempts/{attempt}/jobs"), "workflow jobs")
+        return next((job for job in jobs.get("jobs", []) if job.get("name") == stage.job), None)
+
+    def legacy_edge_sha(self, version: str, metadata: dict) -> tuple[str, str] | None:
+        # B62 uploads predating the version tag can be linked through their
+        # successful staged-promotion log. The date only narrows the API query.
+        if not isinstance(metadata, dict):
+            return None
+        try:
+            day = date.fromisoformat(metadata.get("created_on", "")[:10])
+        except (TypeError, ValueError):
+            return None
+        start, end = day - timedelta(days=1), day + timedelta(days=1)
+        path = (f"workflows/{EDGE_STAGE.workflow}/runs?event=workflow_dispatch&branch=main"
+                f"&status=success&created={start}..{end}&per_page=100")
+        runs = json_object(self.github(path), "historical B62 runs")
+        matches = []
+        for candidate in runs.get("workflow_runs", []):
+            sha = candidate.get("head_sha", "")
+            run_id, attempt = candidate.get("id"), candidate.get("run_attempt")
+            if (not isinstance(sha, str) or not SHA_RE.fullmatch(sha)
+                    or candidate.get("event") != "workflow_dispatch"
+                    or candidate.get("head_branch") != "main" or candidate.get("conclusion") != "success"
+                    or type(run_id) is not int or type(attempt) is not int):
+                continue
+            job = self.production_job(EDGE_STAGE, run_id, attempt)
+            if not job or job.get("conclusion") != "success" or type(job.get("id")) is not int:
+                continue
+            log = self.github(f"jobs/{job['id']}/logs")
+            # Job logs contain timestamp-prefixed stdout and shell traces.
+            # Only accept complete version and promotion result lines.
+            verdicts = {line.partition(" ")[2].strip() for line in log.splitlines()
+                        if re.match(r"^\d{4}-\d{2}-\d{2}T\S+ ", line)}
+            if {f"STAGED_VERSION_ID={version}", "STAGED_PROMOTED=YES",
+                    f"DEPLOYED_VERSION_ID={version}"} <= verdicts:
+                matches.append((sha, f"workflow-run-{run_id}"))
+        if matches and len({sha for sha, _ in matches}) == 1:
+            return matches[0]
+        return None
+
+    def read_version(self, worker: Worker, version: str) -> dict:
+        data = self.cloudflare(worker, "versions", "view", version)
+        if data.get("id") != version:
+            raise ReleaseError(f"{worker.name}: version metadata ID does not match active deployment")
+        return data
+
+    def plan(self, worker: Worker) -> Plan:
+        version = self.active_version(worker)
+        data = self.read_version(worker, version)
+        baseline = annotated_sha(worker, data.get("annotations") or {})
+        if not baseline and worker == EDGE:
+            baseline = self.legacy_edge_sha(version, data.get("metadata") or {})
+        if not baseline:
+            raise ReleaseError(f"{worker.name}: active version {version} has no verified Git commit")
+        sha, evidence = baseline
+        changes = changed_paths(self.repo, worker, sha, self.target)
+        return Plan(worker, version, sha, evidence, bool(changes))
+
+    def dispatch(self, stage: Stage) -> int:
+        main = run(["git", "ls-remote", "--exit-code", "origin", "refs/heads/main"],
+                   "refresh GitHub main before dispatch", cwd=self.repo)
+        if main.split() != [self.target, "refs/heads/main"]:
+            raise ReleaseError("main advanced before dispatch; rerun with the current main SHA")
+        payload = {"ref": "main", "inputs": {"mode": stage.mode, "target_sha": self.target,
+                                             "confirmation": stage.confirmation}}
+        receipt = json_object(self.github(f"workflows/{stage.workflow}/dispatches", payload=payload),
+                              "workflow dispatch receipt")
+        run_id = receipt.get("workflow_run_id")
+        if type(run_id) is not int or run_id <= 0:
+            raise ReleaseError("dispatch returned no run ID; inspect Actions before retrying")
+        return run_id
+
+    def wait(self, stage: Stage, run_id: int) -> None:
+        deadline = time.monotonic() + WORKFLOW_WAIT
+        next_update = 0.0
+        while time.monotonic() < deadline:
+            result = json_object(self.github(f"runs/{run_id}"), "workflow run")
+            if (result.get("head_sha") != self.target or result.get("head_branch") != "main"
+                    or result.get("event") != "workflow_dispatch"
+                    or result.get("path") != f".github/workflows/{stage.workflow}"):
+                raise ReleaseError(f"run {run_id}: workflow or release SHA mismatch")
+            if result.get("status") == "completed":
+                attempt = result.get("run_attempt")
+                if result.get("conclusion") != "success" or type(attempt) is not int:
+                    raise ReleaseError(f"run {run_id}: workflow did not succeed")
+                job = self.production_job(stage, run_id, attempt)
+                if not job or job.get("conclusion") != "success":
+                    raise ReleaseError(f"run {run_id}: production job did not succeed")
+                return
+            if time.monotonic() >= next_update:
+                print(f"WORKER_WAIT=run-{run_id} awaiting completion", flush=True)
+                next_update = time.monotonic() + 60
+            time.sleep(10)
+        raise ReleaseError(f"run {run_id}: wait timed out; inspect its conclusion before retrying")
+
+    def verify(self, worker: Worker, previous: str) -> None:
+        # A successful run must leave a newly active, SHA-tagged version.
+        for attempt in range(6):
+            version = self.active_version(worker)
+            if version != previous:
+                data = self.read_version(worker, version)
+                source = annotated_sha(worker, data.get("annotations") or {})
+                if source and source[0] == self.target:
+                    print(f"WORKER_VERIFIED={worker.name} version={version} sha={self.target}", flush=True)
+                    return
+                raise ReleaseError(f"{worker.name}: active version does not identify the release SHA")
+            if attempt < 5:
+                time.sleep(5)
+        raise ReleaseError(f"{worker.name}: active version did not advance after the workflow")
+
+    def execute(self, *, apply: bool) -> None:
+        plan = {worker: self.plan(worker) for stage in STAGES for worker in stage.workers}
+        print(f"WORKER_PLAN_TARGET={self.target}", flush=True)
+        for stage in STAGES:
+            for worker in stage.workers:
+                item = plan[worker]
+                print(f"WORKER_PLAN={worker.name} {'CHANGED' if item.changed else 'UNCHANGED'}"
+                      f" sha={item.sha} version={item.version} via={item.evidence}", flush=True)
+
+        for stage in STAGES:
+            if not any(plan[worker].changed for worker in stage.workers):
+                print(f"WORKER_WORKFLOW={stage.workflow} SKIP", flush=True)
+                continue
+            if not apply:
+                print(f"WORKER_WORKFLOW={stage.workflow} WOULD_DISPATCH mode={stage.mode}"
+                      f" target_sha={self.target}", flush=True)
+                continue
+            for worker in stage.workers:
+                if self.active_version(worker) != plan[worker].version:
+                    raise ReleaseError(f"{worker.name}: active version changed while planning; rerun preflight")
+                print(f"WORKER_PREVIOUS_VERSION={worker.name} {plan[worker].version}", flush=True)
+            print(f"WORKER_DISPATCH={stage.workflow} mode={stage.mode} target_sha={self.target}", flush=True)
+            run_id = self.dispatch(stage)
+            print(f"WORKER_RUN=https://github.com/{REPO}/actions/runs/{run_id}", flush=True)
+            self.wait(stage, run_id)
+            for worker in stage.workers:
+                self.verify(worker, plan[worker].version)
+        # A retry of the same SHA must repeat a smoke that may have failed
+        # after the workflows already succeeded.
+        smoke_required = any(item.changed or item.sha == self.target for item in plan.values())
+        print(f"WORKER_SMOKE_REQUIRED={'YES' if smoke_required else 'NO'}", flush=True)
+
+
+def has_cloudflare_credentials() -> bool:
+    home = Path.home()
+    config = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config")
+    return bool(os.environ.get("CLOUDFLARE_API_TOKEN") or any(
+        (root / ".wrangler/config/default.toml").is_file() for root in (home, config)
+    ))
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--repo", type=Path, required=True)
+    parser.add_argument("--target-sha", required=True)
+    parser.add_argument("--npx", required=True)
+    parser.add_argument("--apply", action="store_true", help="Run official production workflows")
+    args = parser.parse_args()
+    if not SHA_RE.fullmatch(args.target_sha):
+        parser.error("target SHA must be the full Git commit")
+    try:
+        if not os.environ.get("CLOUDFLARE_ACCOUNT_ID") or not has_cloudflare_credentials():
+            raise ReleaseError("Cloudflare account configuration or read credentials unavailable")
+        os.environ.update({"GH_PROMPT_DISABLED": "1", "WRANGLER_SEND_METRICS": "false", "NO_COLOR": "1"})
+        # An empty cwd keeps Wrangler from loading a checkout's .env or config.
+        with tempfile.TemporaryDirectory(prefix="chat-worker-read-") as directory:
+            Release(args.repo.resolve(), args.npx, Path(directory), args.target_sha).execute(apply=args.apply)
+    except ReleaseError as error:
+        print(f"WORKER_RELEASE={'FAILED' if args.apply else 'UNRESOLVED'} {error}", flush=True)
+        if args.apply:
+            print("WORKER_RECOVERY=Inspect the exact run and previous versions. See the release README for recovery.",
+                  flush=True)
+            return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
