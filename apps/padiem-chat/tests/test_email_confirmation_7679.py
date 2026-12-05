@@ -14,7 +14,8 @@ import httpx
 import pytest
 
 from app.config import Settings
-from app.email_confirmation import EMAIL_CONFIRMATION_PATH, confirmation_token_digest
+from app.email_confirmation import (EMAIL_CONFIRMATION_PATH, PERSONA_KEY_STATUS_PATH,
+                                    confirmation_token_digest)
 from _support.email_recovery import BASE, EMAIL, SECRET, build
 from _support.password_rpc import proof_headers
 
@@ -65,6 +66,25 @@ def add_persona_key(db, *, revoked=False):
         "VALUES (?,?,?,?,?,?)",
         ("pkey_" + "c" * 32, ACCOUNT_ID, "d" * 64, "fixture", "2026-01-01T00:00:00Z",
          "2026-01-02T00:00:00Z" if revoked else None))
+
+
+def add_password_epoch(db):
+    db.connection.execute(
+        "INSERT INTO password_credentials "
+        "(user_id,username,password_hash,failed_attempts,locked_until,created_at,updated_at) "
+        "VALUES (?,'fixture@example.test','not-a-verifiable-fixture',0,NULL,?,?)",
+        (ACCOUNT_ID, "2026-01-01T00:00:00+00:00", "2026-01-01T00:00:00+00:00"))
+
+
+def key_status(app, *, secret=SECRET, headers=None, account_id=ACCOUNT_ID):
+    body = json.dumps({'product_user_id': account_id}, separators=(',', ':')).encode()
+    signed = proof_headers(secret, PERSONA_KEY_STATUS_PATH, body) if headers is None else headers
+
+    async def call():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=BASE) as client:
+            return await client.post(PERSONA_KEY_STATUS_PATH, content=body, headers=signed)
+
+    return asyncio.run(call())
 
 
 def test_one_mail_with_the_link_and_only_its_digest_in_the_answer():
@@ -196,6 +216,83 @@ def test_switch_off_the_route_does_not_exist_and_no_mail_or_replay_row_is_writte
     assert send(app, payload(), method=method).status_code == 404
     assert mail.messages == []
     assert db.connection.execute("SELECT COUNT(*) FROM password_rpc_service_ids").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize('enabled', [False, True])
+def test_persona_status_rechecks_a_live_non_admin_key_in_both_switch_phases(enabled):
+    app, db, mail = build_confirm(enabled=enabled)
+    add_account(db)
+    add_password_epoch(db)
+    add_persona_key(db)
+    answer = key_status(app)
+    assert (answer.status_code, answer.json()) == (200, {
+        'ok': True, 'email': 'fixture@example.test',
+        'credential_epoch': '2026-01-01T00:00:00+00:00'})
+    assert mail.messages == []
+
+
+@pytest.mark.parametrize(('admin', 'revoked', 'with_key'), [
+    (False, False, False), (False, True, True), (True, False, True),
+])
+def test_persona_status_refuses_missing_revoked_or_admin_keyholders(admin, revoked, with_key):
+    app, db, mail = build_confirm(enabled=False)
+    add_account(db, admin=admin)
+    add_password_epoch(db)
+    if with_key:
+        add_persona_key(db, revoked=revoked)
+    answer = key_status(app)
+    assert answer.status_code == 403
+    assert answer.json()['error']['code'] == 'persona_key_account_not_ai_customer'
+    assert mail.messages == []
+
+
+def test_persona_status_rejects_bad_proofs_body_substitution_and_replay():
+    app, db, _ = build_confirm(enabled=False)
+    add_account(db)
+    add_password_epoch(db)
+    add_persona_key(db)
+    body = json.dumps({'product_user_id': ACCOUNT_ID}, separators=(',', ':')).encode()
+    signed = proof_headers(SECRET, PERSONA_KEY_STATUS_PATH, body)
+    assert key_status(app, secret='another-secret-that-is-long-enough-000').status_code == 401
+    assert key_status(app, headers={'content-type': 'application/json'}).status_code == 401
+    substituted = proof_headers(SECRET, EMAIL_CONFIRMATION_PATH, body)
+    assert key_status(app, headers=substituted).status_code == 401
+    assert key_status(app, headers=signed).status_code == 200
+    assert key_status(app, headers=signed).status_code == 409
+    other_body = json.dumps({'product_user_id': 'usr_' + 'b' * 32}, separators=(',', ':')).encode()
+
+    async def substituted_body():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=BASE) as client:
+            return await client.post(PERSONA_KEY_STATUS_PATH, content=other_body, headers=signed)
+
+    assert asyncio.run(substituted_body()).status_code == 401
+
+
+def test_persona_status_refuses_an_ordinary_account_even_with_a_live_key_row():
+    app, db, mail = build_confirm(enabled=False)
+    add_account(db, ai_tester=0)
+    add_password_epoch(db)
+    add_persona_key(db)
+    answer = key_status(app)
+    assert (answer.status_code, answer.json()) == (403, {
+        'error': {'code': 'persona_key_account_not_ai_customer',
+                  'message': 'persona key account refused'}})
+    assert mail.messages == []
+
+
+def test_persona_status_store_failure_does_not_claim_customer_status():
+    class BrokenKeys:
+        async def live_persona_key_identity(self, _account_id):
+            raise RuntimeError('synthetic')
+
+    app, db, _ = build_confirm(enabled=False)
+    add_account(db)
+    add_password_epoch(db)
+    add_persona_key(db)
+    app.state.persona_key_store = BrokenKeys()
+    answer = key_status(app)
+    assert answer.status_code == 503
+    assert answer.json()['error']['code'] == 'persona_key_status_unavailable'
 
 
 def test_switch_defaults_off_and_is_read_from_the_host_and_the_worker(monkeypatch):

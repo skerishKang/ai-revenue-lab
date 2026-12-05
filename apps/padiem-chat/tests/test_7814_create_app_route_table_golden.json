@@ -800,14 +800,28 @@
   ],
   "endpoint": "email_confirmation_rpc"
  },
- {
-  "type": "Route",
-  "path": "/internal/account-delete",
-  "methods": [
-   "POST"
-  ],
-  "endpoint": "chat_account_delete_rpc"
- },
+  {
+   "type": "Route",
+   "path": "/internal/email-confirmation/persona-key-status",
+   "methods": [
+    "DELETE",
+    "GET",
+    "HEAD",
+    "OPTIONS",
+    "PATCH",
+    "POST",
+    "PUT"
+   ],
+   "endpoint": "persona_key_status_rpc"
+  },
+  {
+   "type": "Route",
+   "path": "/internal/account-delete",
+   "methods": [
+    "POST"
+   ],
+   "endpoint": "chat_account_delete_rpc"
+  },
  {
   "type": "Route",
   "path": "/api/auth/password/change",

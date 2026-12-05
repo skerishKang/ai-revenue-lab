@@ -4,6 +4,7 @@ import os
 import stat
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -32,13 +33,24 @@ def _run(coro):
     return asyncio.run(coro)
 
 
+def _auth(*, status=200, updated=1):
+    async def transport(**_kwargs):
+        return SimpleNamespace(status_code=status,
+                               json=lambda: {'ok': True, 'updated': updated} if status == 200 else {})
+    return SimpleNamespace(
+        settings=SimpleNamespace(password_rpc_secret='synthetic-rpc-secret-32chars-minimum',
+                                 auth_admin_secret='synthetic-admin-secret-32chars-minimum'),
+        persona_email_confirmation_transport=transport)
+
+
 def test_apply_writes_the_key_only_to_the_named_file(tmp_path, capsys):
     db, store, audit = _stores()
     repo = tmp_path / "repo"
     repo.mkdir()
     out = tmp_path / "keys" / "one.key"
     out.parent.mkdir()
-    lines = _run(tool.run_issue(store, audit, account=AI, out=str(out), apply=True, repo_root=repo))
+    lines = _run(tool.run_issue(store, audit, account=AI, out=str(out), apply=True,
+                                auth_state=_auth(), repo_root=repo))
     key = out.read_text(encoding="ascii").strip()
     assert KEY_RE.fullmatch(key)
     assert all(key not in line and key[4:] not in line for line in lines)
@@ -59,6 +71,33 @@ def test_apply_writes_the_key_only_to_the_named_file(tmp_path, capsys):
     assert out.read_text(encoding="ascii").strip() == key
     assert db.execute("SELECT COUNT(*) FROM persona_keys").fetchone()[0] == 1
     assert key not in capsys.readouterr().out
+
+
+def test_reissue_reports_an_idempotent_auth_update_and_keeps_both_keys_live(tmp_path):
+    db, store, audit = _stores()
+    first, second = tmp_path / 'first.key', tmp_path / 'second.key'
+    one = _run(tool.run_issue(store, audit, account=AI, out=str(first), apply=True,
+                              auth_state=_auth(updated=1), repo_root=tmp_path / 'repo'))
+    two = _run(tool.run_issue(store, audit, account=AI, out=str(second), apply=True,
+                              auth_state=_auth(updated=0), repo_root=tmp_path / 'repo'))
+    assert one[-2:] == ['email_confirmation_updated=1', 'ok=true']
+    assert two[-2:] == ['email_confirmation_updated=0', 'ok=true']
+    assert db.execute('SELECT COUNT(*) FROM persona_keys WHERE revoked_at IS NULL').fetchone()[0] == 2
+    assert _run(store.find_live_by_key(first.read_text().strip())) is not None
+    assert _run(store.find_live_by_key(second.read_text().strip())) is not None
+
+
+@pytest.mark.parametrize('status', [401, 403, 503])
+def test_auth_failure_revokes_the_new_key_and_writes_no_file(tmp_path, status):
+    db, store, audit = _stores()
+    out = tmp_path / 'refused.key'
+    with pytest.raises(tool.ToolError) as exc:
+        _run(tool.run_issue(store, audit, account=AI, out=str(out), apply=True,
+                            auth_state=_auth(status=status), repo_root=tmp_path / 'repo'))
+    assert exc.value.code == 'PERSONA_EMAIL_CONFIRMATION_FAILED'
+    assert not out.exists() and not out.with_name(out.name + '.id').exists()
+    assert db.execute('SELECT COUNT(*) FROM persona_keys WHERE revoked_at IS NULL').fetchone()[0] == 0
+    assert db.execute('SELECT COUNT(*) FROM persona_keys WHERE revoked_at IS NOT NULL').fetchone()[0] == 1
 
 
 def test_preview_writes_nothing_and_inside_repo_is_refused(tmp_path):

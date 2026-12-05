@@ -196,6 +196,35 @@ export class AuthState {
     });
   }
 
+  // A live, non-admin Chat persona key has just been re-checked over the signed
+  // server RPC. Attach the password fingerprint to the ONE common account that
+  // already maps this product user, bind its credential epoch first, then make
+  // the confirmation idempotent. An existing row and its timestamp never move.
+  confirmPersonaKeyEmail({ productUserId, fingerprint, credentialEpoch, now }) {
+    if (!/^usr_[0-9a-f]{32}$/.test(productUserId ?? '') || !/^[A-Za-z0-9_-]{43}$/.test(fingerprint ?? '') ||
+        !/^[0-9][0-9T:.+\-Z]{9,39}$/.test(credentialEpoch ?? '') || !Number.isSafeInteger(now)) return null;
+    return this.storage.transactionSync(() => {
+      const mappings = this.sql.exec(
+        'SELECT DISTINCT g.account_id FROM google_accounts g JOIN account_chat_users c ON c.account_id=g.account_id ' +
+        'WHERE c.product_user_id=? AND g.state=?', productUserId, 'active').toArray();
+      if (mappings.length !== 1 || this.identityIsDeleted({ fingerprint })) return null;
+      const accountId = mappings[0].account_id;
+      if (this.sql.exec('SELECT account_id FROM blocked_accounts WHERE account_id=?', accountId).toArray().length ||
+          this.sql.exec('SELECT account_id FROM account_deletion_locks WHERE account_id=? AND expires>?', accountId, now).toArray().length) return null;
+      const existing = this.accountByFingerprint(fingerprint);
+      if (existing && (existing.account_id !== accountId || existing.state !== 'active')) return null;
+      this.sql.exec("INSERT INTO google_accounts(fingerprint,account_id,state) VALUES(?,?,'active') ON CONFLICT(fingerprint) DO NOTHING", fingerprint, accountId);
+      this.sql.exec('INSERT INTO account_chat_users(account_id,product_user_id) VALUES(?,?) ON CONFLICT DO NOTHING', accountId, productUserId);
+      const knownEpoch = this.passwordCredentialEpoch({ fingerprint });
+      if (knownEpoch !== null && knownEpoch !== credentialEpoch) return null;
+      this.recordPasswordCredentialEpoch({ fingerprint, epoch: credentialEpoch });
+      const before = this.sql.exec('SELECT confirmed_at FROM email_confirmations WHERE fingerprint=?', fingerprint).toArray()[0];
+      this.sql.exec('INSERT INTO email_confirmations(fingerprint,epoch,confirmed_at) VALUES(?,?,?) ON CONFLICT(fingerprint) DO NOTHING',
+        fingerprint, credentialEpoch, now);
+      return { ok: true, updated: before ? 0 : 1 };
+    });
+  }
+
   // One operator-controlled adoption of existing accounts. Dry-run is the
   // default; only apply=true inserts and only for rows not already confirmed.
   // Password confirmations use their current credential epoch. A Google-only

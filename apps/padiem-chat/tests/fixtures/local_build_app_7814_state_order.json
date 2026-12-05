@@ -933,12 +933,24 @@
      "PUT"
     ]
    ],
-   [
-    "/internal/account-delete",
     [
-     "POST"
-    ]
-   ],
+     "/internal/email-confirmation/persona-key-status",
+     [
+      "DELETE",
+      "GET",
+      "HEAD",
+      "OPTIONS",
+      "PATCH",
+      "POST",
+      "PUT"
+     ]
+    ],
+    [
+     "/internal/account-delete",
+     [
+      "POST"
+     ]
+    ],
    [
     "/api/auth/password/change",
     [
@@ -3632,12 +3644,24 @@
      "PUT"
     ]
    ],
-   [
-    "/internal/account-delete",
     [
-     "POST"
-    ]
-   ],
+     "/internal/email-confirmation/persona-key-status",
+     [
+      "DELETE",
+      "GET",
+      "HEAD",
+      "OPTIONS",
+      "PATCH",
+      "POST",
+      "PUT"
+     ]
+    ],
+    [
+     "/internal/account-delete",
+     [
+      "POST"
+     ]
+    ],
    [
     "/api/auth/password/change",
     [

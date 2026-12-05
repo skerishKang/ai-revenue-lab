@@ -18,6 +18,7 @@ const REDIRECT = 'https://lovetree.example/auth/callback';
 const CHAT_RETURN = 'https://chat.padiem.net/';
 const LOVETREE_RETURN = 'https://lovetree-4-0.pages.dev/v41/';
 const SECRET = 'synthetic-password-rpc-secret-32chars-min';
+const ADMIN_SECRET = 'synthetic-admin-secret-32chars-minimum';
 const EPOCH = '2026-11-12T00:00:00+00:00';
 const PASSWORD = 'correct-horse-battery';
 const b64 = x => Buffer.from(x).toString('base64url');
@@ -42,6 +43,8 @@ async function setup({ confirm = true, defer, mailDown = false, clientId = 'b62'
   const publicClient = await crypto.subtle.exportKey('jwk', clientKey.publicKey); publicClient.kid = 'client';
   const calls = [], mails = [];
   let clock = 1000, queue = Promise.resolve(), gate = null, failSend = false;
+  let personaStatus = null;
+  const passwordEmails = new Map();
   const authority = withProductBoundary({ async resolve_or_create_product_link(v) {
     return { ok: true, link: { state: 'active', product_id: v.product_id, product_user_id: v.product_user_id, canonical_subject_id: `sub_${v.product_user_id.slice(4)}` } };
   } });
@@ -68,7 +71,17 @@ async function setup({ confirm = true, defer, mailDown = false, clientId = 'b62'
         return Response.json({ ok: true, token_digest: sha('padiem-email-confirmation:v1\0' + token) });
       }
       calls.push({ path, payload: { ...payload, password: undefined } });
-      if (path === '/internal/password-register' || payload.password === PASSWORD) return Response.json({ ok: true, product_user_id: userFor(payload.email), credential_epoch: EPOCH });
+      if (path === '/internal/email-confirmation/persona-key-status') {
+        if (personaStatus) return personaStatus(payload);
+        const email = passwordEmails.get(payload.product_user_id);
+        if (!email) return Response.json({ error: { code: 'persona_key_account_not_ai_customer' } }, { status: 403 });
+        return Response.json({ ok: true, email, credential_epoch: EPOCH });
+      }
+      if (path === '/internal/password-register' || payload.password === PASSWORD) {
+        const productUserId = userFor(payload.email);
+        if (path === '/internal/password-register') passwordEmails.set(productUserId, payload.email);
+        return Response.json({ ok: true, product_user_id: productUserId, credential_epoch: EPOCH });
+      }
       return Response.json({ error: { code: 'invalid_credentials' } }, { status: 401 });
     },
   });
@@ -99,7 +112,8 @@ async function setup({ confirm = true, defer, mailDown = false, clientId = 'b62'
   const press = (token, headers = {}) => app.fetch(new Request(`${url}/email/confirm`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify({ token }) }));
   return { app, enter, press, calls, mails, registry: stateFor('google-account-registry'),
     time(value) { clock = value; }, now: () => clock, failSend(value) { failSend = value; },
-    hold() { let open; gate = new Promise(resolve => { open = resolve; }); return () => { gate = null; open(); }; } };
+    hold() { let open; gate = new Promise(resolve => { open = resolve; }); return () => { gate = null; open(); }; },
+    setPersonaStatus(value) { personaStatus = value; } };
 }
 const picture = async response => ({ status: response.status, headers: [...response.headers], body: await response.text() });
 
@@ -110,7 +124,22 @@ test('this Worker and Chat compute the same digest for a link (shared vector)', 
 
 const sends = f => f.calls.filter(call => call.path === '/internal/email-confirmation/send');
 
-test('switch off: no mail is asked for, the page does not exist and a profile is never verified', async () => {
+function personaConfirmation(f, productUserId, {
+  adminSecret = ADMIN_SECRET, proofSecret = SECRET, serviceId = crypto.randomUUID(), at = f.now(),
+} = {}) {
+  const path = '/internal/email-confirmation/persona-key';
+  const body = Buffer.from(JSON.stringify({ product_user_id: productUserId }));
+  const canonical = Buffer.concat([
+    Buffer.from(`v2\nPOST\n${path}\n${at}\n${serviceId}\n`, 'utf8'), body,
+  ]);
+  return new Request(`${url}${path}`, { method: 'POST', body, headers: {
+    'content-type': 'application/json', authorization: `Bearer ${adminSecret}`,
+    'x-padiem-service-at': String(at), 'x-padiem-service-id': serviceId,
+    'x-padiem-service-proof': 'v2=' + createHmac('sha256', proofSecret).update(canonical).digest('hex'),
+  } });
+}
+
+test('switch off: no mail or page, while a recorded confirmation still verifies the matching login', async () => {
   const f = await setup({ confirm: false });
   const signup = await f.enter('signup', 'new@example.invalid');
   assert.deepEqual(signup.profile, { email: 'new@example.invalid', email_verified: false, name: '', picture: '' });
@@ -123,9 +152,9 @@ test('switch off: no mail is asked for, the page does not exist and a profile is
   for (const method of ['passwordEmailConfirmed', 'reserveEmailConfirmation', 'recordEmailConfirmationToken', 'completeEmailConfirmation']) {
     assert.equal((await f.registry.fetch(new Request('https://internal/' + method, { method: 'POST', body: '{}' }))).status, 404);
   }
-  // Even a confirmation recorded earlier is not claimed while the switch is off.
+  // Mail delivery is switched off; the stored operator adoption is independent.
   f.registry.sql.exec('INSERT INTO email_confirmations SELECT fingerprint,?,? FROM google_accounts', EPOCH, 1000);
-  assert.equal((await f.enter('login', 'new@example.invalid')).profile.email_verified, false);
+  assert.equal((await f.enter('login', 'new@example.invalid')).profile.email_verified, true);
 });
 
 test('a signup asks Chat for one mail in the browser language and keeps only the digest of its link', async () => {
@@ -222,6 +251,77 @@ test('the operator helper defaults to dry-run and only --apply changes its paylo
   assert.deepEqual(calls.map(call => call.options.body), ['{}', '{"apply":true}']);
   for (const origin of ['https://outside.example/path', 'http://auth.padiem.net']) {
     await assert.rejects(() => emailConfirmationBackfill({ secret, origin, fetcher }), /invalid_origin/);
+  }
+});
+
+for (const confirm of [false, true]) test(`persona-key adoption binds the login fingerprint and epoch with mail switch ${confirm ? 'on' : 'off'}`, async () => {
+  const f = await setup({ confirm, adminSecret: ADMIN_SECRET });
+  const productUserId = userFor('new@example.invalid');
+  await f.enter('signup', 'new@example.invalid');
+  const adopted = await f.app.fetch(personaConfirmation(f, productUserId));
+  assert.equal(adopted.status, 200);
+  assert.deepEqual(await adopted.json(), { ok: true, updated: 1 });
+  const { fingerprint } = f.registry.sql.exec('SELECT fingerprint FROM google_accounts').toArray()[0];
+  assert.equal(f.registry.passwordCredentialEpoch({ fingerprint }), EPOCH);
+  assert.equal(f.registry.passwordEmailConfirmed({ fingerprint, epoch: EPOCH }), true);
+  const first = f.registry.sql.exec('SELECT * FROM email_confirmations').toArray()[0];
+  const repeated = await f.app.fetch(personaConfirmation(f, productUserId));
+  assert.deepEqual(await repeated.json(), { ok: true, updated: 0 }, 'a fresh key request does not duplicate the write');
+  const second = f.registry.sql.exec('SELECT * FROM email_confirmations').toArray()[0];
+  assert.deepEqual(second, first, 'idempotency preserves the original decision and timestamp');
+  assert.equal((await f.enter('login', 'new@example.invalid')).profile.email_verified, true);
+  assert.equal(f.registry.sql.exec('SELECT * FROM email_confirmations').toArray().length, 1);
+});
+
+test('persona-key adoption requires admin and signed proofs, rejects replay and ordinary accounts', async () => {
+  const f = await setup({ confirm: false, adminSecret: ADMIN_SECRET });
+  const productUserId = userFor('new@example.invalid');
+  await f.enter('signup', 'new@example.invalid');
+  assert.equal((await f.app.fetch(personaConfirmation(f, productUserId, { adminSecret: 'wrong-admin-secret-that-is-long-enough' }))).status, 401);
+  assert.equal((await f.app.fetch(personaConfirmation(f, productUserId, { proofSecret: 'wrong-rpc-secret-that-is-long-enough' }))).status, 401);
+  const unsigned = new Request(`${url}/internal/email-confirmation/persona-key`, { method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${ADMIN_SECRET}` },
+    body: JSON.stringify({ product_user_id: productUserId }) });
+  assert.equal((await f.app.fetch(unsigned)).status, 401);
+  assert.equal(f.registry.sql.exec('SELECT * FROM email_confirmations').toArray().length, 0);
+  const serviceId = crypto.randomUUID();
+  assert.equal((await f.app.fetch(personaConfirmation(f, productUserId, { serviceId }))).status, 200);
+  const replay = await f.app.fetch(personaConfirmation(f, productUserId, { serviceId }));
+  assert.equal(replay.status, 409);
+  assert.deepEqual(await replay.json(), { error: 'request_replayed' });
+  assert.equal(f.registry.sql.exec('SELECT * FROM email_confirmations').toArray().length, 1);
+
+  const general = await setup({ confirm: true, adminSecret: ADMIN_SECRET });
+  assert.equal((await general.app.fetch(personaConfirmation(general, productUserId))).status, 403);
+  assert.equal(general.registry.sql.exec('SELECT * FROM email_confirmations').toArray().length, 0);
+});
+
+test('persona-key adoption cannot attach another user or replace the recorded credential epoch', async () => {
+  const f = await setup({ confirm: false, adminSecret: ADMIN_SECRET });
+  const first = userFor('first@example.invalid'), second = userFor('second@example.invalid');
+  await f.enter('signup', 'first@example.invalid');
+  await f.enter('signup', 'second@example.invalid', { ip: '192.0.2.8' });
+  f.setPersonaStatus(() => Response.json({ ok: true, email: 'second@example.invalid', credential_epoch: EPOCH }));
+  assert.equal((await f.app.fetch(personaConfirmation(f, first))).status, 403);
+  assert.equal(f.registry.sql.exec('SELECT * FROM email_confirmations').toArray().length, 0);
+
+  const changed = await setup({ confirm: false, adminSecret: ADMIN_SECRET });
+  await changed.enter('signup', 'new@example.invalid');
+  changed.setPersonaStatus(() => Response.json({ ok: true, email: 'new@example.invalid', credential_epoch: '2026-11-13T00:00:00+00:00' }));
+  assert.equal((await changed.app.fetch(personaConfirmation(changed, userFor('new@example.invalid')))).status, 403);
+  assert.equal(changed.registry.sql.exec('SELECT * FROM email_confirmations').toArray().length, 0);
+});
+
+test('persona-key adoption reports Chat or registry store failures without confirming', async () => {
+  for (const failure of ['chat', 'registry']) {
+    const f = await setup({ confirm: false, adminSecret: ADMIN_SECRET });
+    const productUserId = userFor('new@example.invalid');
+    await f.enter('signup', 'new@example.invalid');
+    if (failure === 'chat') f.setPersonaStatus(() => Response.json({ error: { code: 'persona_key_status_unavailable' } }, { status: 503 }));
+    else f.registry.confirmPersonaKeyEmail = () => { throw new Error('synthetic storage failure'); };
+    const response = await f.app.fetch(personaConfirmation(f, productUserId));
+    assert.equal(response.status, 503);
+    assert.equal(f.registry.sql.exec('SELECT * FROM email_confirmations').toArray().length, 0);
   }
 });
 
