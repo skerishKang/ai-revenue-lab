@@ -1,0 +1,31 @@
+{
+  "base_sha": "8fb2bac1f7e7d7e487cc65f6e6bb1b06b0eab7b4",
+  "target_sheet": "padiem-dark-contrast.css",
+  "rule_decisions": 34,
+  "moved_paint_declarations": 52,
+  "new_dark_tokens": 52,
+  "retained_important": 2,
+  "deleted_rules": 0,
+  "before": {
+    "css_files": 106,
+    "css_rules": 4397,
+    "css_important": 91,
+    "css_themed_rules": 730,
+    "css_themed_important": 16,
+    "css_color_literals": 493,
+    "css_color_literals_unthemed": 4,
+    "css_local_imports": 0
+  },
+  "after": {
+    "css_files": 106,
+    "css_rules": 4397,
+    "css_important": 91,
+    "css_themed_rules": 730,
+    "css_themed_important": 16,
+    "css_color_literals": 441,
+    "css_color_literals_unthemed": 4,
+    "css_local_imports": 0
+  },
+  "paint_value_digest_sha256": "2354efc6708d6281d4e290c79b34533672e71a9e5027bb2d60e23469075c0ef8",
+  "measurement": "tools/chat_structure_audit.py --json"
+}

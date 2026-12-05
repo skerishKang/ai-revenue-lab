@@ -3,90 +3,98 @@
 /* #7187 R3 5차: 테마 팔레트(dark)는 padiem-tokens.css가 소유한다. 이 시트는
    dark 표면의 구성 요소 규칙만 갖는다. */
 
-html[data-theme="dark"] body .app-shell .sidebar { background: #101b26; border-right-color: #354d61; }
+html[data-theme="dark"] body .app-shell .sidebar { background: var(--dark-contrast-sidebar-base-surface); border-right-color: var(--dark-contrast-sidebar-base-edge); }
 html[data-theme="dark"] body .app-shell :is(.side-item,.recent-item,.new-chat,.settings-button,.sidebar-account) {
-  color: #e5f0f9;
+  color: var(--dark-contrast-sidebar-nav-base-ink);
 }
 html[data-theme="dark"] body .app-shell :is(.side-item,.recent-item,.new-chat,.settings-button):not(:disabled):hover {
-  color: #fff; background: #293e4f;
+  color: var(--dark-contrast-sidebar-nav-hover-ink); background: var(--dark-contrast-sidebar-nav-hover-surface);
 }
+/* #7811 C3: original priority retained. The dark secondary-copy paint loses
+   to later component declarations when this priority is removed (measured
+   2,185 changed pixels on the dark conversation). Move the competing component
+   declarations to this role token in a separate base-sheet round first. */
 html[data-theme="dark"] body .app-shell :is(.recent-section h2,.section-heading-row h2,.sidebar-footer,.sidebar-bottom small,.eyebrow,.assistant-meta,.empty-copy,.composer-note) {
-  color: #bdcdda !important;
+  color: var(--dark-contrast-sidebar-footer-base-ink) !important;
 }
-html[data-theme="dark"] body .app-shell .topbar { background: #141e28; border-color: #354e62; }
-html[data-theme="dark"] body .app-shell :is(.brand,.empty-state h1,.assistant-content,.claw-workspace-title) { color: #f0f6fb; }
+html[data-theme="dark"] body .app-shell .topbar { background: var(--dark-contrast-topbar-base-surface); border-color: var(--dark-contrast-topbar-base-edge); }
+html[data-theme="dark"] body .app-shell :is(.brand,.empty-state h1,.assistant-content,.claw-workspace-title) { color: var(--dark-contrast-assistant-base-ink); }
 html[data-theme="dark"] body .app-shell .composer,
 html[data-theme="dark"] body .app-shell[data-state="chat"] .composer,
 html[data-theme="dark"] body .app-shell[data-state="claw"] .composer {
-  background: #263440;
-  border: 1px solid #597285;
+  background: var(--dark-contrast-composer-base-surface);
+  border: var(--dark-contrast-composer-base-border);
   border-radius: 24px;
-  box-shadow: 0 10px 34px rgba(0,0,0,.31);
-  color: #f0f7fc;
+  box-shadow: var(--dark-contrast-composer-base-shadow);
+  color: var(--dark-contrast-composer-base-ink);
 }
 html[data-theme="dark"] body .app-shell .composer:focus-within {
-  border-color: #a6d9f8; box-shadow: 0 0 0 3px rgba(150,205,240,.22),0 10px 34px rgba(0,0,0,.31);
+  border-color: var(--dark-contrast-composer-focus-edge); box-shadow: var(--dark-contrast-composer-focus-shadow);
 }
 html[data-theme="dark"] body .app-shell .composer textarea,
 html[data-theme="dark"] body .app-shell #messageInput {
-  color: #f5faff; caret-color: #f5faff; background: transparent;
+  color: var(--dark-contrast-composer-base-ink-2); caret-color: var(--dark-contrast-composer-base-caret); background: transparent;
 }
 html[data-theme="dark"] body .app-shell .composer textarea::placeholder,
 html[data-theme="dark"] body .app-shell #messageInput::placeholder {
-  color: #b9ccdb; opacity: 1;
+  color: var(--dark-contrast-composer-placeholder-ink); opacity: 1;
 }
 html[data-theme="dark"] body .app-shell .composer :is(.tool-button,.model-picker,.claw-model-choice select) {
-  color: #e7f3fc; background: #334655; border-color: #61788b;
+  color: var(--dark-contrast-composer-base-ink-3); background: var(--dark-contrast-composer-base-surface-2); border-color: var(--dark-contrast-composer-base-edge);
 }
 html[data-theme="dark"] body .app-shell .composer :is(.tool-button,.model-picker):hover:not(:disabled) {
-  background: #405b70;
+  background: var(--dark-contrast-composer-hover-surface);
 }
 html[data-theme="dark"] body .app-shell .composer .send-button:not(:disabled) {
-  color: #132637; background: #a2d5f5; border-color: #a2d5f5;
+  color: var(--dark-contrast-composer-send-base-ink); background: var(--dark-contrast-composer-send-base-surface); border-color: var(--dark-contrast-composer-send-base-edge);
 }
 html[data-theme="dark"] body .app-shell :is(.message-bubble,.starter,.model-pill,.login-button) {
-  border-color: #435d72; color: #edf6fe;
+  border-color: var(--dark-contrast-message-card-base-edge); color: var(--dark-contrast-message-card-base-ink);
 }
-html[data-theme="dark"] body .app-shell .assistant-message .assistant-content { color: #ebf4fc; }
+html[data-theme="dark"] body .app-shell .assistant-message .assistant-content { color: var(--dark-contrast-assistant-base-ink-2); }
 html[data-theme="dark"] body .app-shell :is(.settings-dialog,.settings-panel,.dialog-panel,[role="dialog"]) {
-  color: #edf5fc; border-color: #4b6478;
+  color: var(--dark-contrast-settings-panel-base-ink); border-color: var(--dark-contrast-settings-panel-base-edge);
 }
 html[data-theme="dark"] body .app-shell :is(.settings-dialog,.settings-panel) :is(h2,h3,label,p,span),
 html[data-theme="dark"] body .app-shell :is(.settings-dialog, .settings-advanced-view) :is(.settings-action, .settings-done, .settings-close, .theme-option, .language-option) :is(span, p, label) {
   color: inherit;
 }
 html[data-theme="dark"] body .app-shell :is(.settings-dialog,.settings-panel) :is(input,select,button:not(.close-button)) {
-  border-color: #607a8e;
+  border-color: var(--dark-contrast-settings-panel-base-edge-2);
 }
 html[data-theme="dark"] body .app-shell :is(.source-card,.rich-block,.output-card,.document-card,.project-card,.project-file-card) {
-  color: #e8f3fb; background: #202f3d; border-color: #4b6375;
+  color: var(--dark-contrast-rich-card-base-ink); background: var(--dark-contrast-rich-card-base-surface); border-color: var(--dark-contrast-rich-card-base-edge);
 }
 html[data-theme="dark"] body .app-shell :is(.source-card,.rich-block,.output-card,.document-card,.project-card) :is(p,small,time) {
-  color: #c4d5e2;
+  color: var(--dark-contrast-rich-card-base-ink-2);
 }
-html[data-theme="dark"] body .app-shell :is(.error-box,.error-banner) { color: #ffdedb; background: #432b2d; border-color: #a95c62; }
-html[data-theme="dark"] body .app-shell :is(button,input,textarea,select):focus-visible { outline-color: #a2d6f7; outline-offset: 2px; }
+html[data-theme="dark"] body .app-shell :is(.error-box,.error-banner) { color: var(--dark-contrast-error-base-ink); background: var(--dark-contrast-error-base-surface); border-color: var(--dark-contrast-error-base-edge); }
+html[data-theme="dark"] body .app-shell :is(button,input,textarea,select):focus-visible { outline-color: var(--dark-contrast-focus-focus-outline); outline-offset: 2px; }
 
 /* #7159: the settings modal and the advanced settings page are dark surfaces
  * in the dark theme. The modal panel used to stay light while this sheet made
  * its text white; the advanced page kept its light-theme text colours on the
  * dark shell. Both now use the same surface, muted copy and control palette. */
 html[data-theme="dark"] body .app-shell .settings-panel {
-  background: #16212b;
-  border-color: #3d566b;
-  box-shadow: 0 34px 100px rgba(0, 0, 0, .55);
+  background: var(--dark-contrast-settings-panel-base-surface);
+  border-color: var(--dark-contrast-settings-panel-base-edge-3);
+  box-shadow: var(--dark-contrast-settings-panel-base-shadow);
 }
 html[data-theme="dark"] body .app-shell .settings-dialog :is(.settings-header, .settings-section, .settings-footer) {
-  border-color: rgba(159, 192, 221, .14);
+  border-color: var(--dark-contrast-settings-dialog-base-edge);
 }
 html[data-theme="dark"] body .app-shell .settings-dialog :is(h2, h3),
 html[data-theme="dark"] body .app-shell .settings-advanced-view :is(h2, h3) {
-  color: #f2f7fb;
+  color: var(--dark-contrast-settings-advanced-base-ink);
 }
 html[data-theme="dark"] body .app-shell .settings-dialog :is(.settings-header p, .settings-label),
 html[data-theme="dark"] body .app-shell .settings-advanced-view :is(.settings-label, small) {
-  color: #9fb3c4;
+  color: var(--dark-contrast-settings-advanced-base-ink-2);
 }
+/* #7811 C3: original priority retained for unpressed settings choices.
+   Removing it changes 1,694 pixels in the dark settings dialog; the shared
+   control skin still competes for this ink. Defer until that base rule is
+   absorbed by its component role token. No new priority was introduced. */
 html[data-theme="dark"] body .app-shell .settings-dialog :is(.theme-option, .language-option):not([aria-pressed="true"]) {
   background: var(--dark-contrast-control-surface);
   border-color: var(--dark-contrast-control-edge);
@@ -102,8 +110,8 @@ html[data-theme="dark"] body .app-shell :is(.settings-dialog, .settings-advanced
   color: var(--dark-contrast-control-ink);
 }
 html[data-theme="dark"] body .app-shell :is(.settings-dialog, .settings-advanced-view) .settings-action-danger {
-  border-color: rgba(255, 138, 128, .45);
-  color: #ff8a80;
+  border-color: var(--dark-contrast-settings-danger-base-edge);
+  color: var(--dark-contrast-settings-danger-base-ink);
 }
 html[data-theme="dark"] body .app-shell .settings-dialog .settings-close {
   /* #8001: 배경 덮음은 지웠다 — 닫기 단추는 이 판의 칸 바탕 var(--card-bg)
@@ -112,14 +120,14 @@ html[data-theme="dark"] body .app-shell .settings-dialog .settings-close {
   color: var(--dark-contrast-control-ink);
 }
 html[data-theme="dark"] body .app-shell .settings-advanced-view .advanced-menu-link.selected {
-  background: rgba(159, 192, 221, .16);
-  color: #fff;
+  background: var(--dark-contrast-settings-advanced-selected-surface);
+  color: var(--dark-contrast-settings-advanced-selected-ink);
 }
 html[data-theme="dark"] body .app-shell .settings-advanced-view :is(.settings-delete-description) {
-  color: #c4aa9f;
+  color: var(--dark-contrast-settings-delete-note-base-ink);
 }
 html[data-theme="dark"] body .app-shell .settings-advanced-view .settings-delete-input {
   background: var(--surface-veil-soft);
-  border-color: rgba(159, 192, 221, .26);
-  color: #e8f1f9;
+  border-color: var(--dark-contrast-settings-delete-input-base-edge);
+  color: var(--dark-contrast-settings-delete-input-base-ink);
 }
