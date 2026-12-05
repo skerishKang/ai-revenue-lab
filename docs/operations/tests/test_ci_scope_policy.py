@@ -159,7 +159,10 @@ def _assert_b62_chat_ci_scope(document: dict) -> None:
     assert isinstance(push, dict) and isinstance(review, dict)
     assert set(push) == {"branches"}, "main push must have no path/type filter"
     assert push["branches"] == ["main"], "only main may trigger push CI"
-    assert set(review) == {"paths"}, "preserve review trigger semantics"
+    assert set(review) == {"paths", "types"}, "preserve review trigger semantics"
+    # CTO 2026-12-06: draft PRs skip the heavy lanes; ready_for_review starts
+    # the first run for the same head commit, so the action list is pinned too.
+    assert review["types"] == ["opened", "synchronize", "reopened", "ready_for_review"]
     for name, block in (("pull_request", review),):
         paths = block["paths"]
         assert isinstance(paths, list)
@@ -211,7 +214,12 @@ def test_b62_main_push_ci_coalescing_preserves_stable_required_gate() -> None:
     # security/JS checks for proven static-only changes.
     aggregate = workflow["jobs"]["b62-test"]
     assert aggregate["name"] == "b62-test"
-    assert aggregate["if"] == "always()"
+    # CTO 2026-12-06: always() stands, but a draft PR skips the aggregator so it
+    # never reports a failed required status on empty plan outputs.
+    assert aggregate["if"] == (
+        "${{ always() && (github.event_name != 'pull_request' "
+        "|| github.event.pull_request.draft == false) }}"
+    )
     assert "b62-full-suite" in aggregate["needs"]
     assert "b62-worker-suite" in aggregate["needs"]
     assert "b62-static-ui" in aggregate["needs"]
