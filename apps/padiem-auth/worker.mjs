@@ -11,6 +11,7 @@ import { PLAIN_SIGNUP_COMPLETE_CSS, signupCompleteBody, signupCompleteRefresh, s
 import { addRecoveryLink, emailRecoveryEnabled as recoverySwitch, recoveryBody, recoveryPage, recoveryStrings, validRecoveryEmail, validRecoveryToken } from './email-recovery.mjs';
 import { EMAIL_CONFIRMATION_TTL_SECONDS, confirmationPage, confirmationStrings, confirmationTokenDigest, emailConfirmationRedirectFor, validConfirmationDigest, validConfirmationToken } from './email-confirmation.mjs';
 import { accountProposal, accountProvisioningMode, logProvisioningShadow, plainRpc, registerAccountProposal } from './account-provisioning.mjs';
+import { currentPitrBookmark, restoreConfirmationAdoption, schedulePitrRestore, validConfirmationRunId, validPitrBookmark } from './pitr-backup.mjs';
 
 const ORIGIN = 'https://auth.padiem.net';
 const CALLBACK = `${ORIGIN}/oauth/google/callback`;
@@ -402,6 +403,15 @@ export function stateBindingFor(env, fetcher = fetch) {
   if (!configured || configured === 'do') return durableStateBindingFor(env);
   if (configured === 'com2') return com2StateBindingFor(env, fetcher);
   throw new Error('invalid auth state backend');
+}
+
+async function adminAuthorized(request, adminSecret) {
+  const presented = request.headers.get('authorization') || '';
+  const expected = `Bearer ${adminSecret}`;
+  if (presented.length !== expected.length) return false;
+  let mismatch = 0;
+  for (let index = 0; index < expected.length; index++) mismatch |= presented.charCodeAt(index) ^ expected.charCodeAt(index);
+  return mismatch === 0;
 }
 
 const deletedGoogleAccountResponse = (request) => htmlPage(403, messagePage('탈퇴한 계정입니다. 다시 시작하려면 새 계정으로 가입해 주세요.', resolveLang(request.headers.get('accept-language'))));
@@ -895,6 +905,44 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
       }
       return json(200, { ok: true });
     }
+    if (url.pathname === '/internal/admin/pitr/bookmark' && request.method === 'POST') {
+      if (!adminSecret) return json(404, { error: 'not_found' });
+      if (!await adminAuthorized(request, adminSecret)) return json(401, { error: 'unauthorized' });
+      const body = await request.json().catch(() => null);
+      if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length) return json(400, { error: 'invalid_request' });
+      try {
+        const bookmark = await currentPitrBookmark(stateFor('google-account-registry'));
+        return bookmark ? json(200, { ok: true, object: 'google-account-registry', bookmark }) : json(503, { error: 'pitr_unavailable' });
+      } catch { return json(503, { error: 'pitr_unavailable' }); }
+    }
+    if (url.pathname === '/internal/admin/pitr/restore' && request.method === 'POST') {
+      if (!adminSecret) return json(404, { error: 'not_found' });
+      if (!await adminAuthorized(request, adminSecret)) return json(401, { error: 'unauthorized' });
+      const payload = await request.json().catch(() => null);
+      if (!payload || typeof payload !== 'object' || Array.isArray(payload) ||
+          Object.keys(payload).sort().join(',') !== 'apply,bookmark' || payload.apply !== true || !validPitrBookmark(payload.bookmark)) return json(400, { error: 'invalid_request' });
+      const registry = stateFor('google-account-registry');
+      try {
+        const scheduled = await schedulePitrRestore(registry, payload.bookmark);
+        if (!scheduled) return json(503, { error: 'pitr_restore_unavailable' });
+        if (typeof registry.abort !== 'function') return json(503, { error: 'pitr_restart_unavailable' });
+        // ctx.abort will normally end this RPC with a reset response. A fresh DO
+        // receives the next request and applies the reserved persistent bookmark.
+        await registry.abort();
+        return json(200, { ok: true, ...scheduled });
+      } catch { return json(503, { error: 'pitr_restore_unavailable' }); }
+    }
+    if (url.pathname === '/internal/admin/confirmation-adoption/rollback' && request.method === 'POST') {
+      if (!adminSecret) return json(404, { error: 'not_found' });
+      if (!await adminAuthorized(request, adminSecret)) return json(401, { error: 'unauthorized' });
+      const payload = await request.json().catch(() => null);
+      if (!payload || typeof payload !== 'object' || Array.isArray(payload) ||
+          Object.keys(payload).some(key => !['apply', 'run_id', 'confirmed_at'].includes(key)) ||
+          payload.apply !== true && payload.apply !== false ||
+          !validConfirmationRunId(payload.run_id) || !Number.isSafeInteger(payload.confirmed_at)) return json(400, { error: 'invalid_request' });
+      const result = await stateFor('google-account-registry').rollbackConfirmationAdoption({ runId: payload.run_id, confirmedAt: payload.confirmed_at, apply: payload.apply === true });
+      return result ? json(200, result) : json(400, { error: 'invalid_request' });
+    }
     // Existing-account confirmation adoption (#9378). The endpoint exists
     // while the customer feature is off: the operator script defaults to
     // dry-run, and only the exact {apply:true} payload mutates the registry.
@@ -908,9 +956,12 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
       if (mismatch) return json(401, { error: 'unauthorized' });
       let body;
       try { body = await request.json(); } catch { return json(400, { error: 'invalid_request' }); }
-      if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some(key => key !== 'apply') ||
-          Object.hasOwn(body, 'apply') && body.apply !== true) return json(400, { error: 'invalid_request' });
-      const result = await stateFor('google-account-registry').emailConfirmationBackfill({ apply: body.apply === true, now: current });
+      if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some(key => !['apply', 'pitrBookmark', 'confirmationRunId'].includes(key)) ||
+          Object.hasOwn(body, 'apply') && body.apply !== true ||
+          Object.hasOwn(body, 'pitrBookmark') && typeof body.pitrBookmark !== 'string' ||
+          Object.hasOwn(body, 'confirmationRunId') && typeof body.confirmationRunId !== 'string' ||
+          body.apply === true && (!validPitrBookmark(body.pitrBookmark) || !validConfirmationRunId(body.confirmationRunId))) return json(400, { error: 'invalid_request' });
+      const result = await stateFor('google-account-registry').emailConfirmationBackfill({ apply: body.apply === true, now: current, pitrBookmark: body.pitrBookmark ?? null, confirmationRunId: body.confirmationRunId ?? null });
       if (!result?.ok) return json(503, { error: 'backfill_unavailable' });
       return json(200, result);
     }
@@ -1242,7 +1293,7 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
   return { async fetch(request) { try { return await app(request); } catch { return json(503, { error: 'authentication_unavailable' }); } } };
 }
 
-export const AUTH_STATE_METHODS = new Set(['createLogin', 'consumeLogin', 'beginPasswordAttempt', 'claimAssertion', 'loginFailureBudget', 'resetLoginFailureBudget', 'createCode', 'exchangeCode', 'inspectRefresh', 'rotate', 'revoke', 'forceRevokeForAccountDeletion', 'indexAccountSession', 'beginAccountDeletion', 'indexedAccountSessions', 'releaseAccountDeletion', 'finalizeAccountDeletion', 'pruneAccountDeletionAudit', 'nextAccountDeletionAuditExpiry', 'resolveAccount', 'accountById', 'accountCreatedAt', 'ageConfirmedAt', 'putAccount', 'createAgeConfirmation', 'readAgeConfirmation', 'consumeAgeConfirmation', 'claimAgeConfirmation', 'releaseAgeConfirmation', 'recordAgeConfirmationResult', 'readAgeConfirmationResult', 'setAccountStatus', 'identityIsDeleted', 'clearIdentityDeletion', 'recordAccountChatUsers', 'accountIdsForChatUser', 'pendingChatAccountDeletions', 'completeChatAccountDeletion', 'passwordBindingRefused', 'emailRecoveryCandidate', 'completeEmailRecovery', 'passwordEmailConfirmed', 'reserveEmailConfirmation', 'recordEmailConfirmationToken', 'completeEmailConfirmation', 'emailConfirmationBackfill']);
+export const AUTH_STATE_METHODS = new Set(['createLogin', 'consumeLogin', 'beginPasswordAttempt', 'claimAssertion', 'loginFailureBudget', 'resetLoginFailureBudget', 'createCode', 'exchangeCode', 'inspectRefresh', 'rotate', 'revoke', 'forceRevokeForAccountDeletion', 'indexAccountSession', 'beginAccountDeletion', 'indexedAccountSessions', 'releaseAccountDeletion', 'finalizeAccountDeletion', 'pruneAccountDeletionAudit', 'nextAccountDeletionAuditExpiry', 'resolveAccount', 'accountById', 'accountCreatedAt', 'ageConfirmedAt', 'putAccount', 'createAgeConfirmation', 'readAgeConfirmation', 'consumeAgeConfirmation', 'claimAgeConfirmation', 'releaseAgeConfirmation', 'recordAgeConfirmationResult', 'readAgeConfirmationResult', 'setAccountStatus', 'identityIsDeleted', 'clearIdentityDeletion', 'recordAccountChatUsers', 'accountIdsForChatUser', 'pendingChatAccountDeletions', 'completeChatAccountDeletion', 'passwordBindingRefused', 'emailRecoveryCandidate', 'completeEmailRecovery', 'passwordEmailConfirmed', 'reserveEmailConfirmation', 'recordEmailConfirmationToken', 'completeEmailConfirmation', 'emailConfirmationBackfill', 'getCurrentBookmark', 'onNextSessionRestoreBookmark', 'abort', 'rollbackConfirmationAdoption']);
 async function revokeMappedAccountSessionsWith({ registry, stateFor, productUserId, except }) {
   try {
     for (const accountId of await registry.accountIdsForChatUser({ productUserId })) {
@@ -1309,6 +1360,21 @@ export class AuthStateObject extends AuthState {
   constructor(state, env, { recoveryFetcher = fetch, recoveryStateFor = (name) => durableStateBindingFor(env)(name), deletedAccountCleanup = null } = {}) {
     super(state, { lazySchema: Boolean(state.id) }); this.state = state; this.env = env;
     this.recoveryFetcher = recoveryFetcher; this.recoveryStateFor = recoveryStateFor; this.deletedAccountCleanup = deletedAccountCleanup;
+  }
+  async getCurrentBookmark() {
+    if (typeof this.storage.getCurrentBookmark !== 'function') throw new Error('pitr_unavailable');
+    return this.storage.getCurrentBookmark();
+  }
+  async onNextSessionRestoreBookmark(bookmark) {
+    if (typeof this.storage.onNextSessionRestoreBookmark !== 'function') throw new Error('pitr_unavailable');
+    return this.storage.onNextSessionRestoreBookmark(bookmark);
+  }
+  async abort() {
+    if (typeof this.state.abort !== 'function') throw new Error('pitr_restart_unavailable');
+    return this.state.abort();
+  }
+  rollbackConfirmationAdoption({ runId, confirmedAt, apply = false }) {
+    return restoreConfirmationAdoption(this, { runId, confirmedAt, apply });
   }
   // The one judgment for a mailed proof. 'restore' (#7606) brings back the
   // credential of a Chat-only withdrawal; 'reset' (#7679 password find) changes
