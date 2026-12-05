@@ -268,6 +268,18 @@ def test_persona_status_rejects_bad_proofs_body_substitution_and_replay():
     assert asyncio.run(substituted_body()).status_code == 401
 
 
+def test_persona_status_refuses_an_ordinary_account_even_with_a_live_key_row():
+    app, db, mail = build_confirm(enabled=False)
+    add_account(db, ai_tester=0)
+    add_password_epoch(db)
+    add_persona_key(db)
+    answer = key_status(app)
+    assert (answer.status_code, answer.json()) == (403, {
+        'error': {'code': 'persona_key_account_not_ai_customer',
+                  'message': 'persona key account refused'}})
+    assert mail.messages == []
+
+
 def test_persona_status_store_failure_does_not_claim_customer_status():
     class BrokenKeys:
         async def live_persona_key_identity(self, _account_id):

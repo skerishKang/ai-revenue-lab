@@ -666,7 +666,9 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
     const fields = profileClaimAllowlist(clients[pending.client]);
     let encryptedProfile;
     if (fields.length) {
-      const emailConfirmed = confirmEnabled && !register && fields.includes('email_verified') &&
+      // Recorded decisions remain authoritative in either mail-switch phase.
+      // The switch controls the mail flow, not an already adopted credential.
+      const emailConfirmed = !register && fields.includes('email_verified') &&
         await registry.passwordEmailConfirmed({ fingerprint, epoch: credentialEpoch }) === true;
       const claims = { email, email_verified: emailConfirmed, name: '', picture: '' };
       const profile = Object.fromEntries(fields.map((field) => [field, claims[field]]));

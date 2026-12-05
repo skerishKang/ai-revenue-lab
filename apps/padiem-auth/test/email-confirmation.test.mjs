@@ -139,7 +139,7 @@ function personaConfirmation(f, productUserId, {
   } });
 }
 
-test('switch off: no mail is asked for, the page does not exist and a profile is never verified', async () => {
+test('switch off: no mail or page, while a recorded confirmation still verifies the matching login', async () => {
   const f = await setup({ confirm: false });
   const signup = await f.enter('signup', 'new@example.invalid');
   assert.deepEqual(signup.profile, { email: 'new@example.invalid', email_verified: false, name: '', picture: '' });
@@ -152,9 +152,9 @@ test('switch off: no mail is asked for, the page does not exist and a profile is
   for (const method of ['passwordEmailConfirmed', 'reserveEmailConfirmation', 'recordEmailConfirmationToken', 'completeEmailConfirmation']) {
     assert.equal((await f.registry.fetch(new Request('https://internal/' + method, { method: 'POST', body: '{}' }))).status, 404);
   }
-  // Even a confirmation recorded earlier is not claimed while the switch is off.
+  // Mail delivery is switched off; the stored operator adoption is independent.
   f.registry.sql.exec('INSERT INTO email_confirmations SELECT fingerprint,?,? FROM google_accounts', EPOCH, 1000);
-  assert.equal((await f.enter('login', 'new@example.invalid')).profile.email_verified, false);
+  assert.equal((await f.enter('login', 'new@example.invalid')).profile.email_verified, true);
 });
 
 test('a signup asks Chat for one mail in the browser language and keeps only the digest of its link', async () => {
@@ -269,7 +269,7 @@ for (const confirm of [false, true]) test(`persona-key adoption binds the login 
   assert.deepEqual(await repeated.json(), { ok: true, updated: 0 }, 'a fresh key request does not duplicate the write');
   const second = f.registry.sql.exec('SELECT * FROM email_confirmations').toArray()[0];
   assert.deepEqual(second, first, 'idempotency preserves the original decision and timestamp');
-  assert.equal((await f.enter('login', 'new@example.invalid')).profile.email_verified, confirm);
+  assert.equal((await f.enter('login', 'new@example.invalid')).profile.email_verified, true);
   assert.equal(f.registry.sql.exec('SELECT * FROM email_confirmations').toArray().length, 1);
 });
 
