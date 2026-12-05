@@ -42,7 +42,12 @@ class ParallelB62JobsContract(unittest.TestCase):
 
     def test_stable_required_status_aggregates_both_independent_jobs(self):
         self.assertIn("name: b62-test", self.aggregate)
-        self.assertIn("if: always()", self.aggregate)
+        # CTO 2026-12-06: a draft PR skips the heavy lanes, so the aggregator
+        # skips with them instead of failing on the empty plan outputs.
+        self.assertIn(
+            "if: ${{ always() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}",
+            self.aggregate,
+        )
         self.assertIn(
             "needs: [registry-ci-plan, b62-static-ui, b62-ui-contract-tests, b62-ui-mixed-tests, b62-tests-only-tests, b62-source-read-tests, b62-chat-pytest, b62-core-parser-focused, b62-b14-attempt-focused, b62-full-suite, b62-worker-suite, b14-multimodal-test, b62-registry-contract]",
             self.aggregate,
@@ -53,7 +58,7 @@ class ParallelB62JobsContract(unittest.TestCase):
         self.assertIn('test "$PLAN_RESULT" = success', self.aggregate)
 
     def test_parallel_jobs_preserve_pr_plan_with_nightly_host_override(self):
-        condition = "if: ${{ github.event_name != 'push' && needs.registry-ci-plan.outputs.lane != 'model_registration_only' && needs.registry-ci-plan.outputs.scope != 'static_only' && needs.registry-ci-plan.outputs.scope != 'b14_tests_only' && needs.registry-ci-plan.outputs.scope != 'ui_mixed' && needs.registry-ci-plan.outputs.scope != 'core_focused_only' && needs.registry-ci-plan.outputs.scope != 'b14_attempt_only' && needs.registry-ci-plan.outputs.scope != 'css_token_only' }}"
+        condition = "if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && github.event_name != 'push' && needs.registry-ci-plan.outputs.lane != 'model_registration_only' && needs.registry-ci-plan.outputs.scope != 'static_only' && needs.registry-ci-plan.outputs.scope != 'b14_tests_only' && needs.registry-ci-plan.outputs.scope != 'ui_mixed' && needs.registry-ci-plan.outputs.scope != 'core_focused_only' && needs.registry-ci-plan.outputs.scope != 'b14_attempt_only' && needs.registry-ci-plan.outputs.scope != 'css_token_only' }}"
         for block in [self.host, self.worker]:
             self.assertIn("needs: registry-ci-plan", block)
             self.assertIn("runs-on: ubuntu-latest", block)

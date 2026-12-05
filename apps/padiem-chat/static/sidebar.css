@@ -82,7 +82,15 @@ html[data-theme="padiem-glass"] .sidebar-bottom-divider {
   border: 1px solid transparent;
   border-radius: var(--sidebar-control-radius);
 }
-.sidebar-account[hidden] {
+.sidebar-account[hidden],
+.sidebar-account[data-account-state="pending"][data-account-hint="signed_in"] #loginPending,
+.sidebar-account .profile-menu[hidden],
+.sidebar-account[data-account-state="guest"] .account-avatar,
+.sidebar-account[data-account-state="guest"] .account-name,
+.sidebar-account[data-account-state="expired"] .account-avatar,
+.sidebar-account[data-account-state="expired"] .account-name,
+.sidebar-account[data-account-state="guest"] .account-profile-toggle,
+.sidebar-account[data-account-state="expired"] .account-profile-toggle {
   display: none;
 }
 .account-avatar {
@@ -100,7 +108,7 @@ html[data-theme="padiem-glass"] .sidebar-bottom-divider {
   line-height: 1;
 }
 .sidebar-account .account-name {
-  flex: 1;
+  flex: 1 1 0;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -128,6 +136,7 @@ html[data-theme="padiem-glass"] .sidebar-bottom-divider {
 }
 .sidebar-account[data-account-state="expired"] .account-avatar {
   border-color: color-mix(in srgb, var(--danger) 36%, var(--line));
+  color: var(--sidebar-utility-expired-ink);
 }
 .sidebar-account[data-account-state="signed_in"] .account-avatar {
   --sidebar-avatar-fill: var(--sidebar-avatar-signed-in-fill);
@@ -144,9 +153,6 @@ html[data-theme="padiem-glass"] .sidebar-bottom-divider {
 .sidebar-account[data-account-state="pending"] #loginPending {
   border-radius: var(--radius-pill);
   background: color-mix(in srgb, var(--text) 10%, transparent);
-}
-.sidebar-account[data-account-state="pending"][data-account-hint="signed_in"] #loginPending {
-  display: none;
 }
 
 @media (max-width: 640px) {
@@ -222,16 +228,8 @@ html[data-theme="padiem-glass"] .brand-row {
   font-size: 15px;
   background: var(--accent-soft);
 }
-.sidebar-account .account-name {
-  font-size: 13px;
-  min-width: 0;
-}
 .sidebar-account {
   width: 100%;
-  min-width: 0;
-}
-.sidebar-account .account-name {
-  flex: 1 1 0;
   min-width: 0;
 }
 .sidebar-account .login-button {
@@ -266,16 +264,8 @@ html[data-theme="padiem-glass"] .brand-row {
     grid-column: 2;
     min-width: 0;
   }
-  html body .app-shell.sidebar-collapsed .composer-wrap {
-    left: 50%;
-    width: min(920px, calc(100vw - 48px));
-    transform: translateX(-50%);
-  }
-  html[data-theme="padiem-glass"] body .app-shell.sidebar-collapsed[data-state="claw"] .composer-wrap {
-    left: 50%;
-    width: min(920px, calc(100vw - 48px));
-    transform: translateX(-50%);
-  }
+  html body .app-shell.sidebar-collapsed .composer-wrap,
+  html[data-theme="padiem-glass"] body .app-shell.sidebar-collapsed[data-state="claw"] .composer-wrap,
   html[data-theme="padiem-glass"] body .app-shell.sidebar-collapsed[data-state="chat"] .composer-wrap {
     left: 50%;
     width: min(920px, calc(100vw - 48px));
@@ -322,9 +312,6 @@ html[data-theme="padiem-glass"] .brand-row {
   background: var(--panel);
   box-shadow: var(--shadow);
   color: var(--text);
-}
-.sidebar-account .profile-menu[hidden] {
-  display: none;
 }
 .sidebar-account .profile-menu-divider {
   border: none;
@@ -408,9 +395,6 @@ html[data-theme="padiem-glass"] .brand-row {
   color: inherit;
   transition: transform .15s ease;
 }
-.sidebar-account .account-profile-toggle[aria-expanded="true"]::after {
-  transform: rotate(180deg);
-}
 /* Glass에서는 겹침 메뉴가 뒤 항목을 비치지 않도록 설정 창과 같은
    불투명 표면을 쓴다. */
 html[data-theme="padiem-glass"] .sidebar-account .profile-menu {
@@ -459,6 +443,7 @@ html[data-theme="padiem-glass"] .sidebar-account .profile-menu .home-link-mark {
   display: inline-block;
   transition: transform .15s ease;
 }
+.sidebar-account .account-profile-toggle[aria-expanded="true"]::after,
 .sidebar-account .profile-guest-menu-button[aria-expanded="true"] > span {
   transform: rotate(180deg);
 }
@@ -476,14 +461,6 @@ html[data-theme="padiem-glass"] .sidebar-account .profile-menu .home-link-mark {
      로그인 상태 칸(겉 패딩 없이 칸 전체가 한 단추)은 이 규칙을 받지 않아
      지금 자리를 지킨다. */
   padding-inline: 4px;
-}
-.sidebar-account[data-account-state="guest"] .account-avatar,
-.sidebar-account[data-account-state="guest"] .account-name,
-.sidebar-account[data-account-state="expired"] .account-avatar,
-.sidebar-account[data-account-state="expired"] .account-name,
-.sidebar-account[data-account-state="guest"] .account-profile-toggle,
-.sidebar-account[data-account-state="expired"] .account-profile-toggle {
-  display: none;
 }
 .sidebar-account[data-account-state="guest"] .login-button,
 .sidebar-account[data-account-state="expired"] .login-button {
@@ -606,14 +583,112 @@ a.side-item:focus-visible {
   background-color: var(--sidebar-avatar-fill);
   border-color: var(--sidebar-utility-avatar-edge);
 }
-.sidebar-account[data-account-state="expired"] .account-avatar {
-  color: var(--sidebar-utility-expired-ink);
-}
 html body .app-shell .sidebar .sidebar-bottom {
-  position: sticky;
-  bottom: 0;
   z-index: 8;
   background-color: var(--sidebar-solid);
   background-image: inherit;
   border-top: 1px solid var(--line);
+}
+
+/* The drawer footer stays sticky. On desktop it stays in sidebar flex flow. */
+@media not all and (min-width: 921px) {
+  html body .app-shell .sidebar .sidebar-bottom {
+    position: sticky;
+    bottom: 0;
+  }
+}
+
+@media (min-width: 921px) {
+  html body .app-shell .sidebar {
+    /* #4905 regression guard: when menus, projects and history exceed a short
+       desktop viewport, permit the sidebar to scroll instead of letting rows
+       escape and be painted underneath the account stack. #8954-3 budgets
+       height for the two lists while preserving the pinned account. */
+    overflow: hidden;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    height: 100dvh;
+    box-sizing: border-box;
+    /* Fit the pinned controls above the account stack before lists scroll. */
+    gap: 0;
+    padding-block: 4px;
+  }
+  html body .app-shell .sidebar > :not(#historySection) {
+    flex-shrink: 0;
+  }
+  html body .app-shell .sidebar :is(#projectsSection, #workspaceNav) {
+    flex: 0 1 auto;
+    min-height: 90px;
+    /* Long project lists scroll inside the budget shared with history. */
+    max-height: min(32dvh, 290px);
+    overflow-y: auto;
+    overflow-x: hidden;
+  }
+  html body .app-shell .sidebar #historySection:not([hidden]) {
+    flex: 1 1 0;
+    display: flex;
+    flex-direction: column;
+    /* The list owns scrolling, the heading remains visible, and pinned tools fit. */
+    min-height: 120px;
+    /* Must never be `visible`. Rows that escape this box are painted below
+       .sidebar-bottom and then intercept every pointer event aimed at the row.
+       #historyList below stays the single scrollport for the conversation list. */
+    overflow: hidden;
+  }
+  html body .app-shell .sidebar #historySection.is-collapsed:not([hidden]),
+  html body .app-shell .sidebar #historySection > .section-heading-row {
+    flex: 0 0 auto;
+  }
+  html body .app-shell .sidebar #historyList {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    scrollbar-width: thin;
+    scrollbar-color: var(--sidebar-history-scroll-scrollbar);
+    scroll-padding-block: 8px 34px;
+    padding-bottom: 28px;
+    /* Fade only the last few pixels; glass disables this mask to preserve backdrop contrast. */
+    -webkit-mask-image: var(--sidebar-history-edge-mask, linear-gradient(to bottom, black calc(100% - 8px), transparent));
+    mask-image: var(--sidebar-history-edge-mask, linear-gradient(to bottom, black calc(100% - 8px), transparent));
+  }
+  html body .app-shell .sidebar .sidebar-bottom {
+    flex: 0 0 auto;
+    margin-top: auto;
+    position: static;
+    bottom: auto;
+    /* Account stays in flex flow instead of covering the error row when lists expand. */
+  }
+}
+
+/* #8873: on tall desktop viewports the workspace list keeps the full tool stack
+   visible (no internal clip) while the util submenu is collapsed. Once the
+   submenu expands, or on a short viewport, it falls back to the shared scrollport
+   rule above so the pinned account/legal stack still fits (#7961 at 768,
+   #8954-3 expanded submenu, #8873 fix1 keeps 844 fully visible). */
+@media (min-width: 921px) and (min-height: 801px) {
+  html body .app-shell .sidebar #workspaceNav:not(:has(#utilSubmenu:not([hidden]))) {
+    flex: 0 0 auto;
+    min-height: 0;
+    max-height: none;
+    overflow: visible;
+  }
+}
+
+/* #9407-5 (owner decision 2026-12-05, option A): while the utility submenu is
+   expanded the whole sidebar is the scrollport, so the six submenu rows are never
+   cut by the workspace list budget. Collapsed, nothing here applies: the
+   conversation list keeps its own scrollport and token, and the account and
+   legal stack stay pinned (sidebar-history-scroll.css). Mobile drawers already
+   scroll as a whole. */
+@media (min-width: 921px) {
+  html body .app-shell .sidebar:has(#utilSubmenu:not([hidden])) #workspaceNav {
+    flex: 0 0 auto;
+    min-height: 0;
+    max-height: none;
+    overflow: visible;
+  }
 }

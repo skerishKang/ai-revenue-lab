@@ -119,7 +119,7 @@ def test_the_app_links_both_pages_on_the_pre_login_screen():
     # wrapped the line and squeezed the topbar login target under 44px.
     assert 'sidebar-footer"><span class="preview-dot" aria-hidden="true"></span><span data-locale-key="footer">편하게 질문해 보세요</span> <a href="./third-party-licenses.html">오픈소스 고지</a></div>' in INDEX
     # The line rides the sidebar utility layer, not the polish layer.
-    utility = sheets.sheet("sidebar-utility.css")
+    utility = sheets.sheet("sidebar.css")
     assert ".sidebar-legal" in utility
     assert ".profile-menu-legal" not in utility
     polish = sheets.sheet("padiem-chat-ui-polish.css")

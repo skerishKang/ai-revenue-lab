@@ -1,0 +1,12 @@
+{
+  "phase": "tamper",
+  "token": "--settings-glass-choice-ink",
+  "mutation": "#24313b->#ff00ff",
+  "theme": "padiem-glass",
+  "screen": "settings-dialog",
+  "viewport": "1440x950",
+  "raw_pixels": 86,
+  "noise_pixels": 72,
+  "dialog_open": true,
+  "method": "browser route override; source file unchanged"
+}

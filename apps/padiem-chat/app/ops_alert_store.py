@@ -24,6 +24,7 @@ CHANNELS = ("telegram", "discord", "email")
 MAX_ATTEMPTS = 5
 ABANDON_AFTER = timedelta(hours=24)
 _LABEL = re.compile(r"[A-Za-z0-9_-]{1,40}\Z")
+_DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}\Z")
 _COLUMNS = (
     "alert_id, kind, target_id, label, created_at, delivered_at,"
     " notify_site, notify_audience, notify_kind, notify_title,"
@@ -117,6 +118,21 @@ class D1OpsAlertStore:
             " GROUP BY notify_site,notify_day"
             " ON CONFLICT(kind,target_id) DO NOTHING",
             _stamp(lambda: moment), moment.astimezone(_KST).date().isoformat())
+
+    async def summary_breakdown(self, site: str, day: str) -> list[dict]:
+        """닫힌 날의 AI 고객 이벤트를 종류별로 센다 — 일일 요약 본문에만 쓴다.
+
+        `delivered_at`으로 거르지 않는다. 요약 발송이 `complete()`로 그날 행을
+        닫은 뒤에도 같은 숫자가 나와야 채널 재시도가 같은 본문을 보낸다.
+        요약 행(`notify_audience='summary'`)과 사이트가 없는 옛 행은 뺀다.
+        """
+        if site not in SITE_LINKS or not isinstance(day, str) or _DAY.fullmatch(day) is None:
+            return []
+        return await self._rows(
+            "SELECT notify_kind AS kind, COUNT(*) AS n,"
+            " MIN(notify_source_id) AS source_id FROM ops_alert_outbox"
+            " WHERE notify_site=? AND notify_day=? AND notify_audience='ai'"
+            " AND notify_kind IS NOT NULL GROUP BY notify_kind", site, day)
 
     async def pending(self, limit: int = 5, *, preferred: str | None = None) -> list[dict]:
         bounded = limit if type(limit) is int and 0 < limit <= 20 else 5

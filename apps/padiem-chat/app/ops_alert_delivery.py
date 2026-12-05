@@ -18,10 +18,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from typing import Any
 
 from .lifespan_hooks import lifespan_hooks
-from .ops_notify_event import SITE_LINKS
+from .ops_notify_event import LOVETREE_ADMIN, SITE_LINKS
 
 logger = logging.getLogger(__name__)
 
@@ -35,10 +36,26 @@ SITE_LABELS = {
     "chat": "Chat",
 }
 CHAT_SITE_LABEL = "Chat"
+#: 러브트리 운영센터 목록 바로가기 — 러브트리 CTO가 정한 앵커만 쓴다(새 앵커 없음).
+#: 일일 요약은 종류별로 이 주소를 안내한다(#8130).
+LOVETREE_BOARD = {
+    "ai_round_score": LOVETREE_ADMIN + "#board?kind=journal",
+    "feedback_new": LOVETREE_ADMIN + "#board",
+    "feedback_append": LOVETREE_ADMIN + "#board",
+    "report_new": LOVETREE_ADMIN + "#board?kind=report",
+}
+#: 요약의 종류 순서. 표에 없는 종류는 코드 이름 순서로 뒤에 붙는다.
+SUMMARY_KIND_ORDER = ("ai_round_score", "feedback_new", "feedback_append", "report_new")
+#: 한 건짜리 글로 바로 갈 수 있는 종류 — `#feedback/<번호>`는 의견 글 주소다.
+SINGLE_POST_KINDS = ("feedback_new",)
+#: 기록에 남은 의견 번호만 쓸 수 있다. 없는 번호를 지어내지 않는다.
+_FEEDBACK_NO = re.compile(r"(?:feedback[-_])?([0-9]{1,12})\Z")
 KIND_LABELS = {
     "feedback_new": "새 의견",
     "feedback_append": "의견 덧붙임",
-    "ai_round_score": "AI 회차 점수",
+    # 러브트리 운영센터는 같은 것을 '사용 일지'라고 부른다. 알림·요약·화면이
+    # 같은 이름을 쓴다(대표 지적: 'AI 회차 점수'를 보고 무엇인지 알 수 없었다).
+    "ai_round_score": "사용 일지",
     "agent_stall": "PC 에이전트 응답 없음",
     "pc_maintenance": "PC 자동 유지보수",
     "report_new": "새 신고",
@@ -66,11 +83,77 @@ def alert_title(entry: dict) -> str:
     return f"[운영센터] {CHAT_SITE_LABEL} · {_label(KIND_LABELS, entry.get('kind'))}"
 
 
-def alert_message(entry: dict, *, base_url: str) -> str:
-    """종류·분류·번호·링크만. 본문·이메일·회원 정보는 절대 넣지 않는다."""
+def feedback_number(item: dict) -> str | None:
+    """알림 기록에 남은 의견 번호만 돌려준다 — 없으면 None(추측 금지)."""
+    explicit = item.get("feedback_id")
+    if type(explicit) is int and 0 < explicit < 10 ** 12:
+        return str(explicit)
+    source = item.get("source_id")
+    if isinstance(source, str):
+        match = _FEEDBACK_NO.fullmatch(source.strip())
+        if match is not None:
+            return match.group(1)
+    return None
+
+
+def _summary_items(details: Any) -> list[dict]:
+    """0건 종류는 싣지 않는다 — 그날 없는 종류로 줄을 늘리지 않는다."""
+    order = {kind: index for index, kind in enumerate(SUMMARY_KIND_ORDER)}
+    items = []
+    for item in details or ():
+        if not isinstance(item, dict) or not isinstance(item.get("kind"), str):
+            continue
+        try:
+            count = int(item.get("n"))
+        except (TypeError, ValueError):
+            continue
+        if count > 0:
+            items.append({**item, "n": count})
+    return sorted(items, key=lambda item: (order.get(item["kind"], len(order)), item["kind"]))
+
+
+def _kind_link(item: dict, site: str) -> str:
+    """한 건이고 번호가 확실하면 그 글로, 아니면 그 종류의 목록으로."""
+    if item["kind"] in SINGLE_POST_KINDS and item["n"] == 1:
+        number = feedback_number(item)
+        if number is not None:
+            return f"{LOVETREE_ADMIN}#feedback/{number}"
+    return LOVETREE_BOARD.get(item["kind"], SITE_LINKS[site])
+
+
+def lovetree_summary_lines(entry: dict, details: Any) -> list[str]:
+    """종류별 개수 + 종류별 바로가기. 본문·이메일·회원 정보는 넣지 않는다."""
+    items = _summary_items(details)
+    if not items:
+        return []
+    counts = " · ".join(
+        f"{_label(KIND_LABELS, item['kind'])} {item['n']}건 (AI 고객 {item['n']})"
+        for item in items)
+    # 같은 목록으로 가는 종류는 한 줄로 묶는다 — 같은 주소를 두 번 적지 않는다.
+    grouped: dict[str, list[str]] = {}
+    for item in items:
+        grouped.setdefault(_kind_link(item, "lovetree"), []).append(
+            _label(KIND_LABELS, item["kind"]))
+    lines = [alert_title(entry), f"AI 이벤트: {entry['notify_count']}건", "종류: " + counts,
+             "바로가기:"]
+    lines.extend(f"- {' · '.join(labels)}: {link}" for link, labels in grouped.items())
+    lines.append("운영센터: " + SITE_LINKS["lovetree"])
+    return lines
+
+
+def alert_message(entry: dict, *, base_url: str, details: Any = None) -> str:
+    """종류·분류·번호·링크만. 본문·이메일·회원 정보는 절대 넣지 않는다.
+
+    `details`는 그날 대기함에서 센 종류별 건수다. 러브트리 요약만 쓰고,
+    다른 사이트 요약과 실시간 알림은 지금 모양을 그대로 둔다.
+    """
     site = entry.get("notify_site")
     if site in SITE_LINKS:
         if entry.get("notify_audience") == "summary":
+            if site == "lovetree":
+                lines = lovetree_summary_lines(entry, details)
+                if lines:
+                    return "\n".join(lines)
             return "\n".join((
                 alert_title(entry),
                 f"AI 이벤트: {entry['notify_count']}건",
@@ -100,6 +183,25 @@ def base_url_of(state: Any) -> str:
     return str(getattr(getattr(state, "settings", None), "public_base_url", "") or "")
 
 
+async def summary_details(store: Any, entry: dict) -> list[dict]:
+    """그날 종류별 건수를 대기함에서 다시 센다. 못 읽으면 지금 모양 그대로 둔다.
+
+    숫자를 요약 행에 따로 저장하지 않는다. 요약 행을 만든 그날의 행이 대기함에
+    그대로 남아 있어서 발송·재시도 때마다 같은 값을 센다(마이그레이션 없음).
+    """
+    if entry.get("notify_audience") != "summary" or entry.get("notify_site") != "lovetree":
+        return []
+    read = getattr(store, "summary_breakdown", None)
+    if read is None:
+        return []
+    try:
+        rows = await read(entry.get("notify_site"), entry.get("notify_day"))
+    except Exception as exc:
+        logger.warning("ops_alert_summary_detail_failed error=%s", type(exc).__name__)
+        return []
+    return list(rows or ())
+
+
 async def deliver_alert(store: Any, notifier: Any, entry: dict, *,
                         base_url: str) -> dict:
     """채널별 영수증으로 한 번만 보낸다(B66 deliver_inquiry와 같은 방식)."""
@@ -107,7 +209,8 @@ async def deliver_alert(store: Any, notifier: Any, entry: dict, *,
     if notifier is None or not getattr(notifier, "channels", None):
         return result
     alert_id = entry["alert_id"]
-    message = alert_message(entry, base_url=base_url)
+    message = alert_message(entry, base_url=base_url,
+                            details=await summary_details(store, entry))
     subject = alert_title(entry)
     for channel in tuple(notifier.channels):
         if await store.receipt_exists(alert_id, channel):

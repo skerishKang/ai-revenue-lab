@@ -130,7 +130,8 @@ def verify_qa_pc_setup(token_path: str, lookup=None) -> dict:
 
 
 # --------------------------------------------------------------------- send
-def _tools_call(token: str, arguments: dict, *, timeout_seconds: float | None = None) -> dict:
+def _tools_call(token: str, arguments: dict, *, timeout_seconds: float | None = None,
+                tool_name: str = "pc_read") -> dict:
     if timeout_seconds is not None and timeout_seconds <= 0:
         return {
             "started_at": iso(), "started_epoch": time.time(),
@@ -142,7 +143,7 @@ def _tools_call(token: str, arguments: dict, *, timeout_seconds: float | None = 
     body = json.dumps({
         "jsonrpc": "2.0", "id": 1, "method": "tools/call",
         "params": {
-            "name": "pc_read", "arguments": arguments,
+            "name": tool_name, "arguments": arguments,
             "_meta": {META + "protocolVersion": PROTO, META + "clientCapabilities": {}},
         },
     }).encode("utf-8")
@@ -155,7 +156,7 @@ def _tools_call(token: str, arguments: dict, *, timeout_seconds: float | None = 
             "Accept": "application/json, text/event-stream",
             "MCP-Protocol-Version": PROTO,
             "Mcp-Method": "tools/call",
-            "Mcp-Name": "pc_read",
+            "Mcp-Name": tool_name,
         },
     )
     started = time.perf_counter()
@@ -198,6 +199,9 @@ def _tools_call(token: str, arguments: dict, *, timeout_seconds: float | None = 
         "call_code": structured.get("code") or (structured.get("output") or {}).get("stage"),
         "content_head20": _content_head(structured),
         "job_id": structured.get("job_id") or None,
+        #: The whole structured answer, so a caller can read facts a probe does
+        #: not summarise (the read-only pc_devices listing, #9342).
+        "structured": structured,
     }
 
 
@@ -209,6 +213,15 @@ CONTINUING_STATUSES = frozenset({"queued", "running"})
 
 def send_probe(token: str, path: str) -> dict:
     return _tools_call(token, {"path": path})
+
+
+def send_devices(token: str) -> dict:
+    """Read-only ``pc_devices`` listing: each PC's id6 and online flag.
+
+    Same connector contract as :func:`send_probe`, no PC is asked anything and
+    no file is read. #9342 uses it only to record why a PC was judged offline.
+    """
+    return _tools_call(token, {}, tool_name="pc_devices")
 
 
 def continue_probe(token: str, job_id: str, *, budget_seconds: float,

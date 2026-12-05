@@ -20,13 +20,8 @@
 
 /* from padiem-glass.css */
   html[data-theme="padiem-glass"] .settings-dialog::backdrop {
-    background: rgba(22, 30, 38, .32);
+    background: var(--settings-glass-dialog-dim);
     backdrop-filter: blur(8px);
-  }
-
-/* from padiem-glass.css */
-  html[data-theme="padiem-glass"] .settings-panel {
-    border: 1px solid rgba(255, 255, 255, .66);
   }
 
 /* from padiem-glass.css */
@@ -36,34 +31,14 @@ html[data-theme="padiem-glass"] .settings-done,
 html[data-theme="padiem-glass"] .settings-close {
     /* #8001: 배경은 지웠다 — 닫기 단추는 이 판의 칸 바탕 var(--card-bg) 하나로.
        (glass --card-bg = rgba(239,243,246,.48), 좁은 화면은 portrait .92) */
-    color: #24313b;
+    color: var(--settings-glass-choice-ink);
     border-color: var(--line-veil-strong);
-  }
-
-/* from padiem-glass.css */
-  html[data-theme="padiem-glass"] .theme-option[aria-pressed="true"],
-html[data-theme="padiem-glass"] .language-option[aria-pressed="true"] {
-    background: rgba(38, 54, 67, .82);
-    color: #ffffff;
-    border-color: var(--line-veil-mist);
-  }
-
-/* from padiem-glass-portrait.css */
-  html[data-theme="padiem-glass"] .glass-variant-control {
-    margin-top: 16px;
-    padding-top: 14px;
-    border-top: 1px solid rgba(29, 39, 48, .12);
-  }
-
-/* from padiem-glass-portrait.css */
-  html[data-theme="padiem-glass"] .glass-variant-control[hidden] {
-    display: none !important;
   }
 
 /* from padiem-glass-portrait.css */
   html[data-theme="padiem-glass"] .glass-variant-label {
     margin: 0 0 8px;
-    color: #53606c;
+    color: var(--settings-glass-variant-label-ink);
     font-size: 12px;
     font-weight: 750;
     letter-spacing: .08em;
@@ -79,35 +54,12 @@ html[data-theme="padiem-glass"] .language-option[aria-pressed="true"] {
 /* from padiem-glass-portrait.css */
   html[data-theme="padiem-glass"] .glass-variant-option {
     min-height: 44px;
-    border: 1px solid rgba(29, 39, 48, .14);
+    border: 1px solid var(--settings-glass-variant-option-edge);
     border-radius: 13px;
-    background: rgba(255,255,255,.54);
-    color: #24313b;
+    background: var(--settings-glass-variant-option-surface);
+    color: var(--settings-glass-choice-ink);
     cursor: pointer;
     font-weight: 700;
-  }
-
-/* from padiem-glass-portrait.css */
-  html[data-theme="padiem-glass"] .glass-variant-option[aria-pressed="true"] {
-    background: rgba(33, 45, 56, .84);
-    border-color: rgba(33, 45, 56, .90);
-    color: #fff;
-    box-shadow: 0 10px 24px rgba(27,35,43,.14);
-  }
-
-/* from padiem-glass-portrait.css */
-  html[data-theme="padiem-glass"] .glass-variant-option:focus-visible {
-    outline-color: rgba(62, 111, 143, .48);
-  }
-
-/* from padiem-glass-portrait.css */
-  html[data-theme="padiem-glass"] .glass-shell-control {
-    margin-top: 12px;
-  }
-
-/* from padiem-glass-portrait.css */
-  html[data-theme="padiem-glass"] .glass-shell-control[hidden] {
-    display: none !important;
   }
 
 /* from padiem-glass-portrait.css */
@@ -165,35 +117,6 @@ html[data-theme="padiem-glass"] .language-option[aria-pressed="true"] {
     border-color: var(--accent);
     color: var(--settings-selected-text);
     box-shadow: 0 2px 8px var(--settings-selected-shadow);
-  }
-
-/* from padiem-themes.css */
-  html[data-theme="light"] .theme-option[aria-pressed="true"] {
-    background: var(--accent);
-    color: #fff;
-  }
-
-/* from padiem-themes.css */
-  html[data-theme="dark"] .theme-option[aria-pressed="true"] {
-    background: #fff;
-    color: #131417;
-    border-color: #fff;
-    box-shadow: none;
-  }
-
-/* from padiem-themes.css */
-  html[data-theme="cinematic"] .theme-option[aria-pressed="true"] {
-    background: linear-gradient(145deg, #eaf5ff, #bfe0ff);
-    color: #04070d;
-    border-color: rgba(136,201,255,.55);
-    box-shadow: 0 0 16px rgba(136,201,255,.28);
-  }
-
-/* from padiem-themes.css */
-  html[data-theme="padiem-home"] .theme-option[aria-pressed="true"] {
-    background: var(--swatch-deep-ink);
-    color: #fff;
-    border-color: var(--swatch-deep-ink);
   }
 
 /* from padiem-themes.css */
@@ -263,38 +186,6 @@ html[data-theme="padiem-glass"] .language-option[aria-pressed="true"] {
 .settings-label {
     font-size: 12px;
     line-height: 1.45;
-  }
-
-/* from accessibility-polish.css */
-  html[data-theme="light"] .theme-picker-label,
-html[data-theme="light"] #settingsDialog .theme-option:not([aria-pressed="true"]),
-html[data-theme="light"] #settingsDialog .language-option:not([aria-pressed="true"]) {
-    color: #565e69;
-  }
-
-/* from accessibility-polish.css */
-  html[data-theme="padiem-home"] .theme-picker-label,
-html[data-theme="padiem-home"] .theme-option:not([aria-pressed="true"]),
-html[data-theme="padiem-home"] .language-option:not([aria-pressed="true"]) {
-    color: #4e5968 !important;
-  }
-
-/* from accessibility-polish.css */
-  html[data-theme="dark"] .theme-picker-label,
-html[data-theme="dark"] #settingsDialog .theme-option:not([aria-pressed="true"]),
-html[data-theme="dark"] #settingsDialog .language-option:not([aria-pressed="true"]),
-html[data-theme="cinematic"] .theme-picker-label,
-html[data-theme="cinematic"] #settingsDialog .theme-option:not([aria-pressed="true"]),
-html[data-theme="cinematic"] #settingsDialog .language-option:not([aria-pressed="true"]) {
-    color: rgba(255, 255, 255, .72);
-  }
-
-/* from accessibility-polish.css */
-  html[data-theme="padiem-glass"] .theme-picker-label,
-html[data-theme="padiem-glass"] .theme-option:not([aria-pressed="true"]),
-html[data-theme="padiem-glass"] .language-option:not([aria-pressed="true"]),
-html[data-theme="padiem-glass"] .glass-variant-option:not([aria-pressed="true"]) {
-    color: #394955 !important;
   }
 
 /* from accessibility-polish.css */
@@ -463,7 +354,9 @@ html[data-theme="padiem-glass"] .glass-variant-option:not([aria-pressed="true"])
     border: 1px solid var(--line);
     border-radius: var(--radius-sm);
     background: var(--card-bg, var(--settings-choice-fallback));
-    color: var(--text);
+    /* #7811 C6: unselected chip ink is a per-theme role; the four former
+       data-theme overrides and their !important are no longer needed. */
+    color: var(--c3-small-copy-ink);
     font: inherit;
     font-size: 13px;
     font-weight: 650;

@@ -86,8 +86,7 @@
   --themes-c3-empty-copy-ink: var(--muted);
   --themes-c3-page-background: var(--bg);
   /* #8210: 왼쪽 메뉴의 칸 규격 — 여백·모서리·높이를 한 곳에서 정한다. */
-  /* #7811 token-family --sidebar sha256=34af5ebbb243fe6118a5dbcc4001962e74aa38dc12616ac217075c09bfb7c38b */
-  /* #7811 token-family --sidebar-utility sha256=9842aeb7b9faa4f0acade8a83a5f20be5a10f13cde01b25a1305bc51aef08c11 */
+  /* #7811 token-family --sidebar sha256=a2e9ba1c6e1754c62af8e193513eebcf544aaf71c16e04c5f70a0984bc177070 */
   --sidebar-utility-avatar-ink: #17324a;
   --sidebar-utility-avatar-edge: #52677a;
   --sidebar-utility-expired-ink: #7f1d1d;
@@ -1493,6 +1492,10 @@
 /* light는 기본값과 같아 :root가 대신하지만, 테마 시트와 같은 모양으로
    명시 블록을 둔다(테마별 값은 이 파일 안에서만 정의된다). */
 html[data-theme="light"] {
+  /* #7811 C3: 답변 준비 배지는 Chat과 Claw에서 같은 역할을 읽는다. */
+  --editorial-status-badge-surface: var(--accent-soft);
+  --editorial-status-badge-edge: var(--line);
+  --editorial-status-badge-ink: var(--muted);
   --shared-tooltip-border: rgba(26, 34, 48, .10);
   --shared-tooltip-bg: rgba(255, 255, 255, .94);
   --shared-tooltip-text: var(--text-deep-ink);
@@ -1901,6 +1904,9 @@ html[data-theme="cinematic"] {
 }
 
 html[data-theme="padiem-home"] {
+  --editorial-status-badge-surface: var(--themes-home-glass-wash);
+  --editorial-status-badge-edge: var(--themes-home-ink-rule);
+  --editorial-status-badge-ink: var(--muted);
   --shared-tooltip-border: rgba(26, 34, 48, .10);
   --shared-tooltip-bg: rgba(255, 255, 255, .94);
   --shared-tooltip-text: var(--text-deep-ink);
@@ -2226,4 +2232,11 @@ html[data-theme="padiem-glass"] {
   --glass-error-retry-ink: #762626;
   --glass-error-retry-glint: inset 0 1px 0 rgba(255, 255, 255, .80);
   --glass-error-retry-hover-edge: rgba(126, 48, 48, .40);
+  /* #7811 C6 1차: padiem-settings.css의 glass 전용 칠 값을 역할 토큰으로.
+     치환 전 리터럴 그대로이며 glass 블록에서만 정의한다. */
+  --settings-glass-dialog-dim: rgba(22, 30, 38, .32);
+  --settings-glass-choice-ink: #24313b;
+  --settings-glass-variant-label-ink: #53606c;
+  --settings-glass-variant-option-edge: rgba(29, 39, 48, .14);
+  --settings-glass-variant-option-surface: rgba(255,255,255,.54);
 }
