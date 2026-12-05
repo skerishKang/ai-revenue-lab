@@ -95,12 +95,11 @@ def test_each_control_reads_the_roles_and_keeps_its_exact_body():
         AVATAR: {
             "width": "var(--glass-brand-avatar)",
             "height": "var(--glass-brand-avatar)",
-            "border": "1px solid rgba(255, 255, 255, .48)",
+            "border": "1px solid var(--glass-brand-avatar-edge)",
             "border-radius": "var(--radius-sm)",
-            "background": "rgba(73, 84, 94, .52)",
+            "background": "var(--glass-brand-avatar-fill)",
             "color": "var(--glass-brand-white)",
-            "box-shadow": "0 10px 26px rgba(17, 25, 33, .12), inset 0 1px 0 "
-            "rgba(255, 255, 255, .16)",
+            "box-shadow": "var(--glass-brand-avatar-shadow)",
             "backdrop-filter": "var(--glass-brand-blur)",
             "-webkit-backdrop-filter": "var(--glass-brand-blur)",
             "font-size": "15px",
@@ -110,8 +109,7 @@ def test_each_control_reads_the_roles_and_keeps_its_exact_body():
             "background": "linear-gradient(165deg, rgba(255, 255, 255, .94), "
             "var(--glass-composer-surface))",
             "border-color": "var(--line-veil-faint)",
-            "box-shadow": "inset 0 1px 0 rgba(255, 255, 255, .07), 0 22px 64px "
-            "rgba(0, 0, 0, .22), 0 0 0 1px rgba(136, 201, 255, .035)",
+            "box-shadow": "var(--composer-home-shadow)",
             "color": "var(--glass-brand-ink)",
         },
         TEXTAREA: {
@@ -135,14 +133,14 @@ def test_each_control_reads_the_roles_and_keeps_its_exact_body():
             "padding": "0",
             "border": "0",
             "border-radius": "var(--radius-circle)",
-            "background": "rgba(47, 57, 66, .90)",
+            "background": "var(--glass-stop-fill)",
             "color": "var(--glass-brand-white)",
-            "box-shadow": "0 8px 22px rgba(16, 24, 32, .18)",
+            "box-shadow": "var(--glass-stop-shadow)",
             "font-size": "0",
         },
         RETRY_HOVER: {
             "background": "var(--glass-brand-white)",
-            "border-color": "rgba(126, 48, 48, .40)",
+            "border-color": "var(--glass-error-retry-hover-edge)",
         },
     }
     for selector, declarations in expected.items():
