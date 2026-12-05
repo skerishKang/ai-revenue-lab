@@ -109,7 +109,7 @@ async function diagnosed(stage, operation) {
 
 // #9455: bound the identity-authority RPC so a call that never answers cannot
 // hold the gate open, and name its failure class without a message or value.
-const IDENTITY_RPC_TIMEOUT_MS = 5000;
+const IDENTITY_RPC_TIMEOUT_MS = 5000; // tier-limit-keep: 3 the identity call must answer inside the login budget
 function identityRpcTimeoutMs(env) {
   const configured = Number(env?.PADIEM_AUTH_IDENTITY_RPC_TIMEOUT_MS);
   return Number.isFinite(configured) && configured >= 10 ? configured : IDENTITY_RPC_TIMEOUT_MS;
@@ -1512,7 +1512,7 @@ export class AuthStateObject extends AuthState {
     } catch (error) {
       // #9455: the method name (closed set) and the error's own name only.
       // Never a message, value, fingerprint or token.
-      const name = typeof error?.name === 'string' ? error.name.slice(0, 64) : 'Error';
+      const name = typeof error?.name === 'string' ? error.name.slice(0, 64) : 'Error'; // tier-limit-keep: 1 error names are code-defined and capped for log safety
       console.error(JSON.stringify({ auth_stage: 'auth_state_failure', action, error: name }));
       return json(500, { error: 'state_failure' });
     }
