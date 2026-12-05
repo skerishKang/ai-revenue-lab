@@ -113,23 +113,70 @@ def site():
         thread.join(timeout=5)
 
 
-def _read_computed(url, width, height):
+_BROWSER = None
+_CONTEXT = None
+_PAGES = {}
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _browser_pool():
+    """브라우저·문맥을 한 번만 띄운다 — 시험마다 새 Chromium을 띄우던 값을 없앤다."""
+    global _BROWSER, _CONTEXT
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch()
-        try:
-            page = browser.new_page(viewport={"width": width, "height": height},
-                                    reduced_motion="reduce")
-            page.route("**/*", lambda route_obj: route_obj.continue_()
+        _BROWSER = playwright.chromium.launch()
+        _CONTEXT = _BROWSER.new_context(reduced_motion="reduce")
+        _CONTEXT.route("**/*", lambda route_obj: route_obj.continue_()
                        if "127.0.0.1" in route_obj.request.url else route_obj.abort())
-            page.add_init_script(FETCH_STUB)
-            page.goto(url + "?theme=padiem-glass", wait_until="load")
-            page.wait_for_timeout(2500)
-            marker = page.evaluate(FILL_JS)
-            assert marker.get("ready") is True, marker
-            page.wait_for_timeout(600)
-            return page.evaluate(READ_JS)
+        _CONTEXT.add_init_script(FETCH_STUB)
+        try:
+            yield
         finally:
-            browser.close()
+            for page in _PAGES.values():
+                page.close()
+            _PAGES.clear()
+            _CONTEXT.close()
+            _BROWSER.close()
+            _BROWSER = None
+            _CONTEXT = None
+
+
+def _page(width, height):
+    """화면 크기마다 탭 하나를 다시 쓴다 — 문서는 시험마다 다시 연다."""
+    page = _PAGES.get((width, height))
+    if page is None:
+        page = _CONTEXT.new_page()
+        page.set_viewport_size({"width": width, "height": height})
+        _PAGES[(width, height)] = page
+    else:
+        # 탭을 다시 쓰면 마지막 포인터 자리가 남아 새 문서에서도 그 자리가 :hover가 된다.
+        # 새 탭을 열 때와 같게 만들려고 포인터를 구석으로 옮긴다(시험 값 불변).
+        page.mouse.move(0, 0)
+    return page
+
+
+def _frames(page, count=2):
+    """고정 대기 대신 실제로 그린 프레임을 기다린다 — 계산 값은 그 뒤에 확정된다."""
+    page.evaluate(
+        "count => new Promise((done) => {"
+        " const step = (left) => (left ? requestAnimationFrame(() => step(left - 1)) : done());"
+        " step(count); })", count)
+
+
+def _booted(page):
+    """문서·글꼴이 준비된 신호를 기다린다 — 고정 2500ms 대신 실제 신호를 쓴다."""
+    page.wait_for_function("document.fonts.status === 'loaded'")
+    page.wait_for_function("document.querySelector('.app-shell') !== null")
+    _frames(page)
+
+
+def _read_computed(url, width, height):
+    page = _page(width, height)
+    page.goto(url + "?theme=padiem-glass", wait_until="load")
+    _booted(page)
+    marker = page.evaluate(FILL_JS)
+    assert marker.get("ready") is True, marker
+    _frames(page)
+    return page.evaluate(READ_JS)
 
 
 # 계산 값은 폭에 따라 달라지는 배치값이다. 세 구간에서 실측한 값을 그대로 고정한다.
@@ -250,22 +297,13 @@ CHROME_EXPECTED = {
 
 
 def _read_chat_chrome(url, width, height):
-    with sync_playwright() as playwright:
-        browser = playwright.chromium.launch()
-        try:
-            page = browser.new_page(viewport={"width": width, "height": height},
-                                    reduced_motion="reduce")
-            page.route("**/*", lambda route_obj: route_obj.continue_()
-                       if "127.0.0.1" in route_obj.request.url else route_obj.abort())
-            page.add_init_script(FETCH_STUB)
-            page.goto(url + "?theme=padiem-glass", wait_until="load")
-            page.wait_for_timeout(2500)
-            marker = page.evaluate(FILL_CHAT_JS)
-            assert marker.get("ready") is True, marker
-            page.wait_for_timeout(1200)
-            return page.evaluate(READ_CHAT_JS)
-        finally:
-            browser.close()
+    page = _page(width, height)
+    page.goto(url + "?theme=padiem-glass", wait_until="load")
+    _booted(page)
+    marker = page.evaluate(FILL_CHAT_JS)
+    assert marker.get("ready") is True, marker
+    _frames(page)
+    return page.evaluate(READ_CHAT_JS)
 
 
 @pytest.mark.parametrize("width,height", [(1440, 950), (1100, 900), (390, 844)])
@@ -356,22 +394,13 @@ EXPECTED_R5 = {
 
 
 def _read_r5(url, width, height):
-    with sync_playwright() as playwright:
-        browser = playwright.chromium.launch()
-        try:
-            page = browser.new_page(viewport={"width": width, "height": height},
-                                    reduced_motion="reduce")
-            page.route("**/*", lambda route_obj: route_obj.continue_()
-                       if "127.0.0.1" in route_obj.request.url else route_obj.abort())
-            page.add_init_script(FETCH_STUB)
-            page.goto(url + "?theme=padiem-glass", wait_until="load")
-            page.wait_for_timeout(2500)
-            marker = page.evaluate(FILL_R5_JS)
-            assert marker.get("ready") is True, marker
-            page.wait_for_timeout(1200)
-            return page.evaluate(READ_R5_JS)
-        finally:
-            browser.close()
+    page = _page(width, height)
+    page.goto(url + "?theme=padiem-glass", wait_until="load")
+    _booted(page)
+    marker = page.evaluate(FILL_R5_JS)
+    assert marker.get("ready") is True, marker
+    _frames(page)
+    return page.evaluate(READ_R5_JS)
 
 
 @pytest.mark.parametrize("width,height", [(1440, 950), (1100, 900), (390, 844)])
@@ -472,22 +501,13 @@ EXPECTED_R6 = {
 
 
 def _read_r6(url, width, height):
-    with sync_playwright() as playwright:
-        browser = playwright.chromium.launch()
-        try:
-            page = browser.new_page(viewport={"width": width, "height": height},
-                                    reduced_motion="reduce")
-            page.route("**/*", lambda route_obj: route_obj.continue_()
-                       if "127.0.0.1" in route_obj.request.url else route_obj.abort())
-            page.add_init_script(FETCH_STUB)
-            page.goto(url + "?theme=padiem-glass", wait_until="load")
-            page.wait_for_timeout(2500)
-            marker = page.evaluate(FILL_R6_JS)
-            assert marker.get("ready") is True, marker
-            page.wait_for_timeout(1200)
-            return page.evaluate(READ_R6_JS)
-        finally:
-            browser.close()
+    page = _page(width, height)
+    page.goto(url + "?theme=padiem-glass", wait_until="load")
+    _booted(page)
+    marker = page.evaluate(FILL_R6_JS)
+    assert marker.get("ready") is True, marker
+    _frames(page)
+    return page.evaluate(READ_R6_JS)
 
 
 @pytest.mark.parametrize("width,height", [(1440, 950), (1100, 900), (390, 844)])
@@ -548,27 +568,18 @@ EXPECTED_R7 = {
 
 
 def _read_r7(url, width, height):
-    with sync_playwright() as playwright:
-        browser = playwright.chromium.launch()
-        try:
-            page = browser.new_page(viewport={"width": width, "height": height},
-                                    reduced_motion="reduce")
-            page.route("**/*", lambda route_obj: route_obj.continue_()
-                       if "127.0.0.1" in route_obj.request.url else route_obj.abort())
-            page.add_init_script(FETCH_STUB)
-            page.goto(url + "?theme=padiem-glass", wait_until="load")
-            page.wait_for_timeout(2500)
-            marker = page.evaluate(FILL_CHAT_JS)
-            assert marker.get("ready") is True, marker
-            page.wait_for_timeout(1000)
-            plain = page.evaluate(READ_R7_JS)
-            page.evaluate("() => { const t = document.querySelector('.composer textarea'); if (t) t.focus(); }")
-            page.wait_for_timeout(500)
-            focus = page.evaluate(READ_R7_JS)
-            return {"text": focus["text"], "placeholder": plain["placeholder"],
-                    "composerPlain": plain["composer"], "composerFocus": focus["composer"]}
-        finally:
-            browser.close()
+    page = _page(width, height)
+    page.goto(url + "?theme=padiem-glass", wait_until="load")
+    _booted(page)
+    marker = page.evaluate(FILL_CHAT_JS)
+    assert marker.get("ready") is True, marker
+    _frames(page)
+    plain = page.evaluate(READ_R7_JS)
+    page.evaluate("() => { const t = document.querySelector('.composer textarea'); if (t) t.focus(); }")
+    _frames(page)
+    focus = page.evaluate(READ_R7_JS)
+    return {"text": focus["text"], "placeholder": plain["placeholder"],
+            "composerPlain": plain["composer"], "composerFocus": focus["composer"]}
 
 
 @pytest.mark.parametrize("width,height", [(1440, 950), (1100, 900), (390, 844)])
@@ -680,22 +691,13 @@ EXPECTED_R8 = {
 
 
 def _read_r8(url, width, height):
-    with sync_playwright() as playwright:
-        browser = playwright.chromium.launch()
-        try:
-            page = browser.new_page(viewport={"width": width, "height": height},
-                                    reduced_motion="reduce")
-            page.route("**/*", lambda route_obj: route_obj.continue_()
-                       if "127.0.0.1" in route_obj.request.url else route_obj.abort())
-            page.add_init_script(FETCH_STUB)
-            page.goto(url + "?theme=padiem-glass", wait_until="load")
-            page.wait_for_timeout(2500)
-            marker = page.evaluate(FILL_R8_JS)
-            assert marker.get("ready") is True, marker
-            page.wait_for_timeout(1200)
-            return page.evaluate(READ_R8_JS)
-        finally:
-            browser.close()
+    page = _page(width, height)
+    page.goto(url + "?theme=padiem-glass", wait_until="load")
+    _booted(page)
+    marker = page.evaluate(FILL_R8_JS)
+    assert marker.get("ready") is True, marker
+    _frames(page)
+    return page.evaluate(READ_R8_JS)
 
 
 @pytest.mark.parametrize("width,height", sorted(EXPECTED_R8))
@@ -805,22 +807,13 @@ EXPECTED_R9 = {
 
 
 def _read_r9(url, width, height):
-    with sync_playwright() as playwright:
-        browser = playwright.chromium.launch()
-        try:
-            page = browser.new_page(viewport={"width": width, "height": height},
-                                    reduced_motion="reduce")
-            page.route("**/*", lambda route_obj: route_obj.continue_()
-                       if "127.0.0.1" in route_obj.request.url else route_obj.abort())
-            page.add_init_script(FETCH_STUB)
-            page.goto(url + "?theme=padiem-glass", wait_until="load")
-            page.wait_for_timeout(2500)
-            marker = page.evaluate(FILL_R9_JS)
-            assert marker.get("ready") is True, marker
-            page.wait_for_timeout(1200)
-            return page.evaluate(READ_R9_JS)
-        finally:
-            browser.close()
+    page = _page(width, height)
+    page.goto(url + "?theme=padiem-glass", wait_until="load")
+    _booted(page)
+    marker = page.evaluate(FILL_R9_JS)
+    assert marker.get("ready") is True, marker
+    _frames(page)
+    return page.evaluate(READ_R9_JS)
 
 
 @pytest.mark.parametrize("width,height", [(1440, 950), (1100, 900), (390, 844)])
@@ -880,22 +873,13 @@ EXPECTED_R10 = {
 
 
 def _read_r10(url, width, height):
-    with sync_playwright() as playwright:
-        browser = playwright.chromium.launch()
-        try:
-            page = browser.new_page(viewport={"width": width, "height": height},
-                                    reduced_motion="reduce")
-            page.route("**/*", lambda route_obj: route_obj.continue_()
-                       if "127.0.0.1" in route_obj.request.url else route_obj.abort())
-            page.add_init_script(FETCH_STUB)
-            page.goto(url + "?theme=padiem-glass", wait_until="load")
-            page.wait_for_timeout(2500)
-            marker = page.evaluate(FILL_R9_JS)
-            assert marker.get("ready") is True, marker
-            page.wait_for_timeout(1200)
-            return page.evaluate(READ_R10_JS)
-        finally:
-            browser.close()
+    page = _page(width, height)
+    page.goto(url + "?theme=padiem-glass", wait_until="load")
+    _booted(page)
+    marker = page.evaluate(FILL_R9_JS)
+    assert marker.get("ready") is True, marker
+    _frames(page)
+    return page.evaluate(READ_R10_JS)
 
 
 @pytest.mark.parametrize("width,height", sorted(EXPECTED_R10))
@@ -968,28 +952,19 @@ EXPECTED_R11 = {
 
 
 def _read_r11(url, width, height):
-    with sync_playwright() as playwright:
-        browser = playwright.chromium.launch()
-        try:
-            page = browser.new_page(viewport={"width": width, "height": height},
-                                    reduced_motion="reduce")
-            page.route("**/*", lambda route_obj: route_obj.continue_()
-                       if "127.0.0.1" in route_obj.request.url else route_obj.abort())
-            page.add_init_script(FETCH_STUB)
-            page.goto(url + "?theme=padiem-glass", wait_until="load")
-            page.wait_for_timeout(2500)
-            marker = page.evaluate(FILL_R9_JS)
-            assert marker.get("ready") is True, marker
-            page.evaluate("""() => {
-              const badge = document.createElement('div');
-              badge.className = 'demo-label';
-              badge.textContent = '상태';
-              document.querySelector('.app-shell').appendChild(badge);
-            }""")
-            page.wait_for_timeout(1200)
-            return page.evaluate(READ_R11_JS)
-        finally:
-            browser.close()
+    page = _page(width, height)
+    page.goto(url + "?theme=padiem-glass", wait_until="load")
+    _booted(page)
+    marker = page.evaluate(FILL_R9_JS)
+    assert marker.get("ready") is True, marker
+    page.evaluate("""() => {
+      const badge = document.createElement('div');
+      badge.className = 'demo-label';
+      badge.textContent = '상태';
+      document.querySelector('.app-shell').appendChild(badge);
+    }""")
+    _frames(page)
+    return page.evaluate(READ_R11_JS)
 
 
 @pytest.mark.parametrize("width,height", sorted(EXPECTED_R11))
@@ -1056,24 +1031,15 @@ EXPECTED_R12 = {
 
 
 def _read_r12(url, width, height, active=False):
-    with sync_playwright() as playwright:
-        browser = playwright.chromium.launch()
-        try:
-            page = browser.new_page(viewport={"width": width, "height": height},
-                                    reduced_motion="reduce")
-            page.route("**/*", lambda route_obj: route_obj.continue_()
-                       if "127.0.0.1" in route_obj.request.url else route_obj.abort())
-            page.add_init_script(FETCH_STUB)
-            page.goto(url + "?theme=padiem-glass", wait_until="load")
-            page.wait_for_timeout(2500)
-            marker = page.evaluate(FILL_R9_JS)
-            assert marker.get("ready") is True, marker
-            if active:
-                page.hover('.project-row')
-            page.wait_for_timeout(900)
-            return page.evaluate(READ_R12_JS)
-        finally:
-            browser.close()
+    page = _page(width, height)
+    page.goto(url + "?theme=padiem-glass", wait_until="load")
+    _booted(page)
+    marker = page.evaluate(FILL_R9_JS)
+    assert marker.get("ready") is True, marker
+    if active:
+        page.hover('.project-row')
+    _frames(page)
+    return page.evaluate(READ_R12_JS)
 
 
 @pytest.mark.parametrize("width,height,state", sorted(EXPECTED_R12))
@@ -1111,22 +1077,13 @@ EXPECTED_R13 = {
 
 
 def _read_r13(url, width, height):
-    with sync_playwright() as playwright:
-        browser = playwright.chromium.launch()
-        try:
-            page = browser.new_page(viewport={"width": width, "height": height},
-                                    reduced_motion="reduce")
-            page.route("**/*", lambda route_obj: route_obj.continue_()
-                       if "127.0.0.1" in route_obj.request.url else route_obj.abort())
-            page.add_init_script(FETCH_STUB)
-            page.goto(url + "?theme=padiem-glass", wait_until="load")
-            page.wait_for_timeout(2500)
-            marker = page.evaluate(FILL_CHAT_JS)
-            assert marker.get("ready") is True, marker
-            page.wait_for_timeout(1200)
-            return page.evaluate(READ_R13_JS)
-        finally:
-            browser.close()
+    page = _page(width, height)
+    page.goto(url + "?theme=padiem-glass", wait_until="load")
+    _booted(page)
+    marker = page.evaluate(FILL_CHAT_JS)
+    assert marker.get("ready") is True, marker
+    _frames(page)
+    return page.evaluate(READ_R13_JS)
 
 
 @pytest.mark.parametrize("width,height", sorted(EXPECTED_R13))
@@ -1165,22 +1122,13 @@ EXPECTED_R14A = {
 
 
 def _read_r14a(url, width, height):
-    with sync_playwright() as playwright:
-        browser = playwright.chromium.launch()
-        try:
-            page = browser.new_page(viewport={"width": width, "height": height},
-                                    reduced_motion="reduce")
-            page.route("**/*", lambda route_obj: route_obj.continue_()
-                       if "127.0.0.1" in route_obj.request.url else route_obj.abort())
-            page.add_init_script(FETCH_STUB)
-            page.goto(url + "?theme=padiem-glass", wait_until="load")
-            page.wait_for_timeout(2500)
-            marker = page.evaluate(FILL_CHAT_JS)
-            assert marker.get("ready") is True, marker
-            page.wait_for_timeout(1200)
-            return page.evaluate(READ_R14A_JS)
-        finally:
-            browser.close()
+    page = _page(width, height)
+    page.goto(url + "?theme=padiem-glass", wait_until="load")
+    _booted(page)
+    marker = page.evaluate(FILL_CHAT_JS)
+    assert marker.get("ready") is True, marker
+    _frames(page)
+    return page.evaluate(READ_R14A_JS)
 
 
 @pytest.mark.parametrize("width,height", [(1440, 950), (1100, 900), (390, 844)])
@@ -1248,41 +1196,32 @@ EXPECTED_R15 = {
 
 
 def _read_r15(url, width, height):
-    with sync_playwright() as playwright:
-        browser = playwright.chromium.launch()
-        try:
-            page = browser.new_page(viewport={"width": width, "height": height},
-                                    reduced_motion="reduce")
-            page.route("**/*", lambda route_obj: route_obj.continue_()
-                       if "127.0.0.1" in route_obj.request.url else route_obj.abort())
-            page.add_init_script(FETCH_STUB)
-            page.goto(url + "?theme=padiem-glass", wait_until="load")
-            page.wait_for_timeout(2500)
-            marker = page.evaluate(FILL_CHAT_JS)
-            assert marker.get("ready") is True, marker
-            page.evaluate("""() => {
-              const l = document.getElementById('messageList');
-              if (l) {
-                const eb = document.createElement('div');
-                eb.className = 'error-box';
-                eb.innerHTML = '<button class=retry-button>retry</button>';
-                l.appendChild(eb);
-              }
-              const actions = document.querySelector('.composer-actions');
-              if (actions) {
-                const sb = document.createElement('button');
-                sb.className = 'send-button';
-                sb.textContent = 'send';
-                actions.appendChild(sb);
-              }
-              const rc = document.createElement('div');
-              rc.className = 'recent-section';
-              document.body.appendChild(rc);
-            }""")
-            page.wait_for_timeout(1200)
-            return page.evaluate(READ_R15_JS)
-        finally:
-            browser.close()
+    page = _page(width, height)
+    page.goto(url + "?theme=padiem-glass", wait_until="load")
+    _booted(page)
+    marker = page.evaluate(FILL_CHAT_JS)
+    assert marker.get("ready") is True, marker
+    page.evaluate("""() => {
+      const l = document.getElementById('messageList');
+      if (l) {
+        const eb = document.createElement('div');
+        eb.className = 'error-box';
+        eb.innerHTML = '<button class=retry-button>retry</button>';
+        l.appendChild(eb);
+      }
+      const actions = document.querySelector('.composer-actions');
+      if (actions) {
+        const sb = document.createElement('button');
+        sb.className = 'send-button';
+        sb.textContent = 'send';
+        actions.appendChild(sb);
+      }
+      const rc = document.createElement('div');
+      rc.className = 'recent-section';
+      document.body.appendChild(rc);
+    }""")
+    _frames(page)
+    return page.evaluate(READ_R15_JS)
 
 
 @pytest.mark.parametrize("width,height", sorted(EXPECTED_R15))
@@ -1316,21 +1255,12 @@ EXPECTED_R16 = {
 
 
 def _read_r16(url, width, height):
-    with sync_playwright() as playwright:
-        browser = playwright.chromium.launch()
-        try:
-            page = browser.new_page(viewport={"width": width, "height": height},
-                                    reduced_motion="reduce")
-            page.route("**/*", lambda route_obj: route_obj.continue_()
-                       if "127.0.0.1" in route_obj.request.url else route_obj.abort())
-            page.add_init_script(FETCH_STUB)
-            page.goto(url + "?theme=padiem-glass", wait_until="load")
-            page.wait_for_timeout(2500)
-            page.evaluate("() => { const t = document.querySelector('.composer textarea'); if (t) t.focus(); }")
-            page.wait_for_timeout(900)
-            return page.evaluate(READ_R16_JS)
-        finally:
-            browser.close()
+    page = _page(width, height)
+    page.goto(url + "?theme=padiem-glass", wait_until="load")
+    _booted(page)
+    page.evaluate("() => { const t = document.querySelector('.composer textarea'); if (t) t.focus(); }")
+    _frames(page)
+    return page.evaluate(READ_R16_JS)
 
 
 @pytest.mark.parametrize("width,height", [(1440, 950), (1100, 900), (390, 844)])
@@ -1365,21 +1295,12 @@ R17_BASE = {
 
 
 def _read_r17(url, width, height):
-    with sync_playwright() as playwright:
-        browser = playwright.chromium.launch()
-        try:
-            page = browser.new_page(viewport={"width": width, "height": height},
-                                    reduced_motion="reduce")
-            page.route("**/*", lambda route_obj: route_obj.continue_()
-                       if "127.0.0.1" in route_obj.request.url else route_obj.abort())
-            page.add_init_script(FETCH_STUB)
-            page.goto(url + "?theme=padiem-glass", wait_until="load")
-            page.wait_for_timeout(2000)
-            marker = page.evaluate(FILL_CHAT_JS)
-            assert marker.get("ready") is True, marker
-            return page.evaluate(READ_R17_JS)
-        finally:
-            browser.close()
+    page = _page(width, height)
+    page.goto(url + "?theme=padiem-glass", wait_until="load")
+    _frames(page)
+    marker = page.evaluate(FILL_CHAT_JS)
+    assert marker.get("ready") is True, marker
+    return page.evaluate(READ_R17_JS)
 
 
 @pytest.mark.parametrize("width,height", sorted(R17_BASE))
@@ -1422,22 +1343,13 @@ EXPECTED_R17_READING = {
 
 
 def _read_r17_reading(url, width, height):
-    with sync_playwright() as playwright:
-        browser = playwright.chromium.launch()
-        try:
-            page = browser.new_page(viewport={"width": width, "height": height},
-                                    reduced_motion="reduce")
-            page.route("**/*", lambda route_obj: route_obj.continue_()
-                       if "127.0.0.1" in route_obj.request.url else route_obj.abort())
-            page.add_init_script(FETCH_STUB)
-            page.goto(url + "?theme=padiem-glass", wait_until="load")
-            page.wait_for_timeout(2500)
-            marker = page.evaluate(FILL_R9_JS)
-            assert marker.get("ready") is True, marker
-            page.wait_for_timeout(1200)
-            return page.evaluate(READ_R17_READING_JS)
-        finally:
-            browser.close()
+    page = _page(width, height)
+    page.goto(url + "?theme=padiem-glass", wait_until="load")
+    _booted(page)
+    marker = page.evaluate(FILL_R9_JS)
+    assert marker.get("ready") is True, marker
+    _frames(page)
+    return page.evaluate(READ_R17_READING_JS)
 
 
 @pytest.mark.parametrize("width,height", [(1440, 950), (1100, 900), (390, 844)])
