@@ -231,8 +231,11 @@ async def pc_online_now(
     except Exception:
         confirmed = False
     cache[device_id] = (monotonic(), confirmed)
-    if len(cache) > 64:
-        for key in sorted(cache, key=lambda name: cache[name][0])[:-64]:
+    # One short entry per PC, capped so a long-lived process keeps no list of
+    # PCs it once asked about. The oldest entries go first; a request for one of
+    # them simply asks once more.
+    if len(cache) > 64:  # tier-limit-keep: 4 a bounded per-process table, no user data
+        for key in sorted(cache, key=lambda name: cache[name][0])[:-64]:  # tier-limit-keep: 4 same cap, oldest first
             cache.pop(key, None)
     if confirmed:
         return True
