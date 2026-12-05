@@ -231,15 +231,16 @@ def create_app(*, db_path: str | None = None, channel_secret: str,
                mcp_pc_session_enabled: bool = False,
                public_base_url: str | None = None, helper_report: bool = False,
                cancel_poll: bool = False,
-               helper_report_job_bytes: int | None = None) -> Starlette:
+               helper_report_job_bytes: int | None = None,
+               pc_device_keys: bool = False) -> Starlette:
     """Assemble the queue app on the real route functions, with the store on SQLite."""
 
     if not isinstance(channel_secret, str) or not 16 <= len(channel_secret) <= 256:
         raise ValueError("the deployment channel secret is required")
     if type(mcp_pc_session_enabled) is not bool:
         raise ValueError("PADIEM_MCP_PC_SESSION_ENABLED must be true or false")
-    if type(helper_report) is not bool or type(cancel_poll) is not bool:
-        raise ValueError("the helper report and cancel poll switches must be true or false")
+    if type(helper_report) is not bool or type(cancel_poll) is not bool or type(pc_device_keys) is not bool:
+        raise ValueError("the helper report, cancel poll and device key switches must be true or false")
     door_base = public_base_url.rstrip("/") if isinstance(public_base_url, str) else ""
     if (helper_report or cancel_poll) and public_report_url(door_base) is None:
         # A PC would be handed an address: refuse to start on one that is not ours to name.
@@ -316,6 +317,7 @@ def create_app(*, db_path: str | None = None, channel_secret: str,
         # switch turns the other on, and neither touches the large-command callback.
         cancel_poll_base_url=door_base if cancel_poll else "",
         helper_report_base_url=door_base if helper_report else "",
+        pc_device_keys_enabled=pc_device_keys,
     )
     app.state.history_store = QueueHistoryStore(database, run_ownership=_forwarded_run_ownership)
     app.state.mesh_device_presence_store = D1MeshDevicePresenceStore(
@@ -333,9 +335,14 @@ def create_app(*, db_path: str | None = None, channel_secret: str,
     app.state.history_store.shell_inputs = app.state.pc_shell_input_store
     app.state.pc_page_store = PcPageStore(db=database, history=app.state.history_store)
     app.state.pc_search_cursor_store = PcSearchCursorStore(db=database)
+    device_keys = None
+    if pc_device_keys:
+        from pc_device_key_store import PcDeviceKeyStore
+
+        device_keys = PcDeviceKeyStore(database)
     app.state.pc_helper_report_store = PcHelperReportStore(
         pathlib.Path(output_root) / "helper-reports", db=database, enabled=helper_report,
-        job_bytes=helper_report_job_bytes)
+        job_bytes=helper_report_job_bytes, device_keys=device_keys)
     app.state.history_store.helper_reports = app.state.pc_helper_report_store
     if helper_report:
         # The executor's two reads of that inbox. Unmounted while the lane is off.
@@ -350,7 +357,7 @@ def create_app(*, db_path: str | None = None, channel_secret: str,
     app.state.pc_device_pairing_store = QueuePcAccountDataStore(
         database, background_jobs_directory=background_jobs_directory,
         pc_output_store=app.state.pc_output_store,
-        helper_report_store=app.state.pc_helper_report_store,
+        helper_report_store=app.state.pc_helper_report_store, device_keys=device_keys,
     )
     # #6460 step 2: typed text lives only here, until the executor takes it
     # once; it is never written to the queue database.
@@ -501,6 +508,7 @@ def app_from_environment() -> Starlette:
         public_base_url=os.environ.get("MESH_QUEUE_PUBLIC_BASE_URL", "").strip() or None,
         helper_report=switch("MESH_QUEUE_HELPER_REPORT"),
         cancel_poll=switch("MESH_QUEUE_CANCEL_POLL"),
+        pc_device_keys=switch("MESH_QUEUE_PC_DEVICE_KEYS"),
         helper_report_job_bytes=int(job_guard) if job_guard else None,
     )
     start_liveness_watchdog(app.state.queue_database)

@@ -1,7 +1,9 @@
-"""Queue-owned filesystem cleanup layered onto the existing PC account store."""
+"""Queue pairing observations and account cleanup layered onto the PC directory."""
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime
+import logging
 from pathlib import Path
 
 from app.pc_device_pairing_store import D1PcPairingStore, _user_id
@@ -12,20 +14,53 @@ class QueuePcAccountDataStore(D1PcPairingStore):
     """Use one idempotent queue RPC for account-bound SQL and disk cleanup."""
 
     def __init__(self, database, *, background_jobs_directory, pc_output_store,
-                 helper_report_store=None):
+                 helper_report_store=None, device_keys=None):
         super().__init__(database)
         self.background_jobs_directory = (
             Path(background_jobs_directory) if background_jobs_directory else None
         )
         self.pc_output_store = pc_output_store
         self.helper_report_store = helper_report_store
+        self.device_keys = device_keys
+
+    async def complete_claim_from_observation(self, *, agent_name, mesh_node_id, now: datetime):
+        link = await super().complete_claim_from_observation(
+            agent_name=agent_name, mesh_node_id=mesh_node_id, now=now,
+        )
+        if self.device_keys is not None:
+            try:
+                await self.device_keys.observe_pairing(
+                    agent_name=agent_name, mesh_node_id=mesh_node_id, now=now,
+                )
+            except Exception:
+                # A failed evidence write blocks issuance. The existing pairing
+                # was already recorded and its result still belongs to the caller.
+                logging.getLogger(__name__).warning("pc_device_key_observation=unavailable")
+        return link
+
+    async def redeem_code(self, *, code, mesh_node_id=None, label=None, now: datetime,
+                          verified=False, drives=None, install_token=None, device_key_registration=None):
+        if device_key_registration is not None:
+            if self.device_keys is None:
+                return {"outcome": "unknown"}
+            return await self.device_keys.register(
+                code=code, install_token=install_token, registration=device_key_registration,
+            )
+        return await super().redeem_code(
+            code=code, mesh_node_id=mesh_node_id, label=label, now=now, verified=verified,
+            drives=drives, install_token=install_token,
+        )
 
     async def delete_account_pc_data(self, *, user_id: str) -> bool:
         user_id = _user_id(user_id)
         if self.background_jobs_directory is None:
             raise RuntimeError("shared background jobs directory is not configured")
-        # The files are removed before SQL so an unavailable shared filesystem fails
-        # closed and leaves the account's queue rows available for a retry.
+        if self.device_keys is not None:
+            # Close admission first so an in-flight report can be drained and
+            # erased before the account's dispatch identities are scrubbed.
+            await self.device_keys.block_account(user_id)
+        # The files are removed before deleting the account's queue rows so
+        # an unavailable shared filesystem leaves them available for a retry.
         delete_account_background_jobs(self.background_jobs_directory, user_id)
         await asyncio.to_thread(self.pc_output_store.delete_account, user_id)
         if self.helper_report_store is not None:

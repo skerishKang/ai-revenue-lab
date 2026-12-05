@@ -5,7 +5,10 @@ start it, ask whether it ended, read its output, tell the helper the result was 
 The console takes one exchange per PC at a time, so those questions queue behind each
 other. This door lets the helper answer them before they are asked.
 
-Who may post: nobody holds a standing credential. The claim hands the executor one key
+With device keys enabled, a helper signs each report with its registered Ed25519 key.
+The queue verifies that proof and the active link for the job's owner and actual PC.
+
+In the legacy mode, the claim hands the executor one key
 per dispatch (`OracleMeshReturnSource.helper_report_key`), the executor passes it to the
 PC with the start of that job, and the helper signs every report with it. The key is not
 the channel secret, not a user token and not a device key: it names one job and can only
@@ -24,8 +27,8 @@ One report is one POST:
           {"kind": "final", "status": "ok" | "error" | "cancelled", "exit_code": ...,
            "stdout_bytes": n, "stdout_sha256": "...", "stderr_bytes": n, "stderr_sha256": "..."}
 
-The proof is checked on the headers and the body's digest, so nothing is parsed and no
-store is touched for a caller who cannot sign. The answer names the next sequence the
+The proof covers the headers and the body's digest. The report is parsed and stored
+after authentication. The answer names the next sequence the
 inbox expects, which is where a helper that lost an answer resumes. Sending a sequence
 again with the same body is how it asks "is the result stored?": the answer says
 `released` once Chat has recorded the result, and only then may the helper drop its copy.
@@ -48,6 +51,9 @@ from starlette.responses import JSONResponse
 
 from .oracle_mesh_contract import ORACLE_MESH_HELPER_REPORT_PATH
 from .oracle_mesh_http import _channel_source, _error, _response
+from .pc_device_key_wire import (
+    REPORT_NONCE_HEADER, REPORT_PUBLIC_HEADER, REPORT_TIME_HEADER, source_digest, valid_report_proof,
+)
 
 HELPER_REPORT_PATH = ORACLE_MESH_HELPER_REPORT_PATH
 DISPATCH_HEADER = "X-Padiem-Report-Dispatch"
@@ -115,6 +121,10 @@ def helper_report_fields(request: Request, mesh_source: Any, dispatch: dict[str,
     url = public_report_url(getattr(settings, "helper_report_base_url", None))
     if url is None:
         return {}
+    if getattr(settings, "pc_device_keys_enabled", False) is True:
+        # Direct helpers authenticate with the key from registration. The claim
+        # no longer carries a second credential for the same report lane.
+        return {"helper_report_url": url}
     return {
         "helper_report_url": url,
         "helper_report_key": mesh_source.helper_report_key(dispatch["dispatch_id"]),
@@ -179,6 +189,12 @@ def _answer(outcome: Any) -> JSONResponse:
     if not isinstance(outcome, dict):
         return _error(503, "helper_report_unavailable")
     word = outcome.get("outcome")
+    if word == "invalid":
+        return _error(400, "helper_report_invalid")
+    if word == "throttled":
+        response = _error(429, "helper_report_throttled")
+        response.headers["Retry-After"] = str(outcome["retry_after"])
+        return response
     if word == "released":
         return _response({"ok": True, "released": True})
     next_seq = outcome.get("next_seq")
@@ -191,16 +207,37 @@ def _answer(outcome: Any) -> JSONResponse:
     return _response({"ok": False, "error": {"code": code}, "next_seq": next_seq}, status)
 
 
+def _device_proof(request: Request) -> dict[str, str] | None:
+    names = (REPORT_PUBLIC_HEADER, REPORT_TIME_HEADER, REPORT_NONCE_HEADER, PROOF_HEADER)
+    if any(len(request.headers.getlist(name)) != 1 for name in (
+        DISPATCH_HEADER, SEQ_HEADER, *names,
+    )):
+        return None
+    public, sent_at, nonce, signature = (request.headers[name] for name in names)
+    if not valid_report_proof(public, sent_at, nonce, signature):
+        return None
+    return {"public": public, "sent_at": sent_at, "nonce": nonce, "signature": signature,
+            "source_sha256": source_digest(request)}
+
+
 async def oracle_mesh_helper_report(request: Request) -> JSONResponse:
     """Verify one signed report and hand it to the inbox; see the module text."""
-    mesh_source = _channel_source(request)
+    device_keys_on = getattr(request.app.state, "pc_device_keys_enabled", False) is True
+    mesh_source = None if device_keys_on else _channel_source(request)
     call = getattr(getattr(request.app.state, "queue_client", None), "call", None)
-    if mesh_source is None or not callable(call):
+    if not callable(call) or (not device_keys_on and mesh_source is None):
         return _error(404, "not_found")
     dispatch_id = request.headers.get(DISPATCH_HEADER, "")
     seq = request.headers.get(SEQ_HEADER, "")
+    if not (_DISPATCH.fullmatch(dispatch_id) and _SEQ.fullmatch(seq)):
+        return _error(404, "not_found")
     proof = request.headers.get(PROOF_HEADER, "")
-    if not (_DISPATCH.fullmatch(dispatch_id) and _SEQ.fullmatch(seq) and _DIGEST.fullmatch(proof)):
+    device_proof = None
+    if device_keys_on:
+        device_proof = _device_proof(request)
+        if device_proof is None:
+            return _error(404, "not_found")
+    elif not _DIGEST.fullmatch(proof):
         return _error(404, "not_found")
     try:
         raw = await _bounded_body(request)
@@ -208,6 +245,14 @@ async def oracle_mesh_helper_report(request: Request) -> JSONResponse:
         return _error(400, "helper_report_invalid")
     if raw is None:
         return _error(413, "helper_report_too_large")
+    if device_proof is not None:
+        try:
+            outcome = await call("accept_helper_report", dispatch_id=dispatch_id, seq=int(seq),
+                                 encoded_body=base64.b64encode(raw).decode("ascii"),
+                                 device_proof=device_proof)
+        except Exception:
+            return _error(503, "helper_report_unavailable")
+        return _answer(outcome)
     body_sha256 = hashlib.sha256(raw).hexdigest()
     if not mesh_source.helper_report_proof_matches(dispatch_id, seq, body_sha256, proof):
         return _error(404, "not_found")

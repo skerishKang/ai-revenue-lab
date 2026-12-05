@@ -1,0 +1,231 @@
+"""The queue owns device credential issuance, scope, rotation and replay state."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import hashlib
+import secrets
+
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+
+from app.pc_device_key_wire import KEY_WRAP_CONTEXT, hex_32_bytes, report_message, valid_report_proof
+from app.pc_device_pairing_store import _hash, _mesh_node_id, _stamp, tag_from_agent_name
+
+ROTATION_GRACE_SECONDS = 300  # tier-limit-keep: 1 old signing key may finish reports briefly
+REPORT_SKEW_SECONDS = 120  # tier-limit-keep: 1 bounded signature freshness and replay lifetime
+FAILURE_WINDOW_SECONDS = 600  # tier-limit-keep: 6 per-source authentication failure window
+FAILURE_LIMIT = 10  # tier-limit-keep: 6 per-source authentication failures per surface
+
+_FRESH_PAIRING = """
+    FROM pc_pairing_codes AS c
+    JOIN pc_install_tokens AS t ON t.code_id=c.code_id AND t.user_id=c.user_id
+    WHERE c.code_sha256=? AND t.token_sha256=?
+      AND c.expires_at>? AND t.expires_at>? AND t.revoked_at IS NULL
+      AND c.state IN ('pending', 'claimed') AND c.device_key_issued_at IS NULL
+"""
+
+
+def _seal_device_key(wrap_public: str) -> tuple[str, dict[str, str]]:
+    recipient = X25519PublicKey.from_public_bytes(bytes.fromhex(wrap_public))
+    ephemeral = X25519PrivateKey.generate()
+    sender_public = ephemeral.public_key().public_bytes_raw()
+    wrap_key = HKDF(algorithm=hashes.SHA256(), length=32, salt=None,
+                   info=KEY_WRAP_CONTEXT).derive(ephemeral.exchange(recipient))
+    device_key = Ed25519PrivateKey.generate()
+    public_sha256 = hashlib.sha256(device_key.public_key().public_bytes_raw()).hexdigest()
+    nonce = secrets.token_bytes(12)
+    aad = KEY_WRAP_CONTEXT + sender_public + recipient.public_bytes_raw()
+    ciphertext = AESGCM(wrap_key).encrypt(nonce, device_key.private_bytes_raw(), aad)
+    return public_sha256, {
+        "version": "1",
+        "ephemeral_public": sender_public.hex(),
+        "nonce": nonce.hex(),
+        "ciphertext": ciphertext.hex(),
+    }
+
+
+def _valid_signature(public: str, signature: str, message: bytes) -> bool:
+    try:
+        Ed25519PublicKey.from_public_bytes(bytes.fromhex(public)).verify(
+            bytes.fromhex(signature), message,
+        )
+    except (InvalidSignature, ValueError):
+        return False
+    return True
+
+
+class PcDeviceKeyStore:
+    def __init__(self, db, *, now=None):
+        self.db = db
+        self._now = now or (lambda: datetime.now(timezone.utc))
+
+    async def observe_pairing(self, *, agent_name, mesh_node_id, now):
+        """Remember the trusted Mesh observation, with the existing owner and node pair."""
+        tag = tag_from_agent_name(agent_name)
+        if tag is None:
+            return
+        # The original link code is replaced on a re-pair after revoke. A beat
+        # carrying a code from before that grant can never make it eligible again.
+        await self.db.prepare("""
+            UPDATE pc_pairing_codes AS c SET device_key_observed_link_id=(
+                SELECT l.link_id FROM pc_device_links AS l
+                LEFT JOIN pc_pairing_codes AS original ON original.code_id=l.pairing_code_id
+                WHERE l.user_id=c.user_id AND l.mesh_node_id=c.mesh_node_id
+                  AND l.state='active' AND l.paused_at IS NULL AND l.device_keys_disabled=0
+                  AND (c.code_id=l.pairing_code_id
+                       OR c.claimed_at > COALESCE(original.claimed_at, l.created_at))
+            )
+            WHERE c.tag_sha256=? AND c.mesh_node_id=? AND c.state='claimed' AND c.expires_at>?
+              AND c.device_key_observed_link_id IS NULL AND c.device_key_issued_at IS NULL
+        """).bind(_hash(tag), _mesh_node_id(mesh_node_id), _stamp(now)).run()
+
+    async def block_account(self, user_id: str) -> None:
+        """Stop new auth before the account's pending report files are drained."""
+        await self.db.batch([
+            self.db.prepare(
+                "UPDATE pc_device_links SET device_keys_disabled=1 WHERE user_id=?"
+            ).bind(user_id),
+            self.db.prepare(
+                "DELETE FROM pc_device_keys WHERE link_id IN "
+                "(SELECT link_id FROM pc_device_links WHERE user_id=?)"
+            ).bind(user_id),
+        ])
+
+    async def _retry_after(self, surface: str, source: str, epoch: int) -> int:
+        window = epoch - epoch % FAILURE_WINDOW_SECONDS
+        row = await self.db.prepare(
+            "SELECT 1 FROM pc_device_key_failures "
+            "WHERE window_start=? AND source_sha256=? AND surface=? AND failure_count>=?"
+        ).bind(window, source, surface, FAILURE_LIMIT).first()
+        return window + FAILURE_WINDOW_SECONDS - epoch if row else 0
+
+    async def _record_failure(self, surface: str, source: str, epoch: int) -> None:
+        window = epoch - epoch % FAILURE_WINDOW_SECONDS
+        await self.db.batch([
+            self.db.prepare(
+                "DELETE FROM pc_device_key_failures WHERE window_start<?"
+            ).bind(window),
+            self.db.prepare(
+                "INSERT INTO pc_device_key_failures(window_start,source_sha256,surface,failure_count) "
+                "VALUES (?,?,?,1) ON CONFLICT(window_start,source_sha256,surface) "
+                "DO UPDATE SET failure_count=failure_count+1 WHERE failure_count<?"
+            ).bind(window, source, surface, FAILURE_LIMIT),
+        ])
+
+    async def register(self, *, code, install_token, registration):
+        """Redeem a fresh observed pairing once and return only a sealed signing key."""
+        if not isinstance(registration, dict) or set(registration) != {"wrap_public", "source_sha256"}:
+            return {"outcome": "unknown"}
+        wrap_public = registration["wrap_public"]
+        source = registration["source_sha256"]
+        if not hex_32_bytes(source):
+            return {"outcome": "unknown"}
+        now = self._now()
+        epoch, stamp = int(now.timestamp()), _stamp(now)
+        retry_after = await self._retry_after("registration", source, epoch)
+        if retry_after:
+            return {"outcome": "throttled", "retry_after": retry_after}
+        if not (isinstance(code, str) and isinstance(install_token, str) and hex_32_bytes(wrap_public)):
+            await self._record_failure("registration", source, epoch)
+            return {"outcome": "unknown"}
+        proof = (_hash(code), _hash(install_token), stamp, stamp)
+        pairing = await self.db.prepare(
+            "SELECT c.code_id, c.device_key_observed_link_id " + _FRESH_PAIRING
+        ).bind(*proof).first()
+        if pairing is None:
+            await self._record_failure("registration", source, epoch)
+            return {"outcome": "unknown"}
+        if pairing["device_key_observed_link_id"] is None:
+            return {"outcome": "pending"}
+        try:
+            fingerprint, sealed = _seal_device_key(wrap_public)
+        except ValueError:
+            await self._record_failure("registration", source, epoch)
+            return {"outcome": "unknown"}
+
+        # Repeat the eligibility check in the write. Both generations and the
+        # consumed code commit together, including under concurrent registration.
+        insert = self.db.prepare("""
+            INSERT INTO pc_device_keys(link_id, current_sha256, paired_at)
+            SELECT c.device_key_observed_link_id, ?, c.claimed_at
+        """ + _FRESH_PAIRING + """
+            AND c.state='claimed' AND EXISTS (
+                SELECT 1 FROM pc_device_links AS l
+                WHERE l.link_id=c.device_key_observed_link_id
+                  AND l.user_id=c.user_id AND l.mesh_node_id=c.mesh_node_id
+                  AND l.state='active' AND l.paused_at IS NULL AND l.device_keys_disabled=0
+            )
+            ON CONFLICT(link_id) DO UPDATE SET
+                previous_sha256=pc_device_keys.current_sha256,
+                previous_until=?,
+                current_sha256=excluded.current_sha256,
+                paired_at=excluded.paired_at
+            WHERE excluded.paired_at > pc_device_keys.paired_at
+            RETURNING link_id
+        """).bind(fingerprint, *proof, epoch + ROTATION_GRACE_SECONDS)
+        consumed = self.db.prepare("""
+            UPDATE pc_pairing_codes SET device_key_issued_at=?
+            WHERE code_id=? AND device_key_issued_at IS NULL
+              AND EXISTS (
+                  SELECT 1 FROM pc_device_keys
+                  WHERE link_id=pc_pairing_codes.device_key_observed_link_id AND current_sha256=?
+              )
+        """).bind(stamp, pairing["code_id"], fingerprint)
+        written, _ = await self.db.batch([insert, consumed])
+        if not written["results"]:
+            return {"outcome": "unknown"}
+        return {"outcome": "issued", "device_key": sealed}
+
+    async def authorize_report(self, *, dispatch_id, seq, body_sha256, device_proof):
+        """Consume one signed report nonce within the active link and dispatch scope."""
+        if not isinstance(device_proof, dict) or set(device_proof) != {
+            "public", "sent_at", "nonce", "signature", "source_sha256",
+        }:
+            return {"outcome": "unknown"}
+        public = device_proof["public"]
+        sent_at = device_proof["sent_at"]
+        nonce = device_proof["nonce"]
+        signature = device_proof["signature"]
+        source = device_proof["source_sha256"]
+        if not hex_32_bytes(source) or not valid_report_proof(public, sent_at, nonce, signature):
+            return {"outcome": "unknown"}
+        epoch = int(self._now().timestamp())
+        retry_after = await self._retry_after("report", source, epoch)
+        if retry_after:
+            return {"outcome": "throttled", "retry_after": retry_after}
+        timestamp = int(sent_at)
+        if abs(epoch - timestamp) > REPORT_SKEW_SECONDS or not _valid_signature(
+            public, signature, report_message(dispatch_id, seq, sent_at, nonce, body_sha256),
+        ):
+            await self._record_failure("report", source, epoch)
+            return {"outcome": "unknown"}
+
+        fingerprint = hashlib.sha256(bytes.fromhex(public)).hexdigest()
+        nonce_sha256 = _hash(fingerprint + nonce)
+        # The signed job's owner and actual target are from the queue. The
+        # caller supplies neither. The insert and the live-scope check are one write.
+        cleanup = self.db.prepare(
+            "DELETE FROM pc_device_key_nonces WHERE expires_at<?"
+        ).bind(epoch)
+        consume = self.db.prepare("""
+            INSERT INTO pc_device_key_nonces(nonce_sha256, link_id, expires_at)
+            SELECT ?, l.link_id, ?
+            FROM oracle_mesh_dispatch AS d
+            JOIN pc_device_links AS l ON l.user_id=d.user_id AND l.mesh_node_id=d.node_ref
+            JOIN pc_device_keys AS k ON k.link_id=l.link_id
+            WHERE d.dispatch_id=? AND d.kind='command' AND d.user_mode=1 AND d.nonce_sha256 IS NOT NULL
+              AND l.state='active' AND l.paused_at IS NULL AND l.device_keys_disabled=0
+              AND (k.current_sha256=? OR (k.previous_sha256=? AND k.previous_until>?))
+            ON CONFLICT(nonce_sha256) DO NOTHING RETURNING link_id
+        """).bind(nonce_sha256, timestamp + REPORT_SKEW_SECONDS,
+                  dispatch_id, fingerprint, fingerprint, epoch)
+        _, written = await self.db.batch([cleanup, consume])
+        if not written["results"]:
+            await self._record_failure("report", source, epoch)
+            return {"outcome": "unknown"}
+        return {"outcome": "verified"}
