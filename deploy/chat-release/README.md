@@ -15,6 +15,7 @@
    origin/main 과 같은지 검증한다.
 2. 컴2(OPS 체크아웃)에서 `deploy_from_main.sh <sha> --apply` 를 격리 유닛으로
    실행하고 `chat:PASS` 또는 `chat:SKIP` 을 요구한다.
+   - **2b. 음성 STT와 Chat 엣지 Worker.** 대상 SHA와 운영 번들을 비교한다. 필요한 경우 음성 STT·제어면 grant, Chat 엣지 순으로 각 공식 워크플로를 실행한다. 요청한 실행의 성공과 운영 버전을 확인한 뒤 공통 로그인·음성 전사를 점검한다.
 3. 화면 Worker(`padiem-chat-front`): node --test → 직전 Version ID 기록
    (롤백 지점) → `wrangler deploy --keep-vars`.
 4. pages 거울(`padiem-chat.pages.dev`): build + `wrangler pages deploy`.
@@ -23,6 +24,19 @@
 
 첫 실행은 `-DryRun` 이다(배포 없이 계획만 출력). 감사 로그는
 `release_<n>.log` 로 남고, 최근 10분 안에 쓰인 로그에 종료 표지가 없을 때만 실제 재실행에 `-Force` 가 필요하다. 성공·실패 종료 로그는 재실행을 막지 않는다.
+
+### 2b. Worker 변경 판정과 복구
+
+Cloudflare에서 100% 트래픽을 처리하는 버전을 조회하고 그 버전의 `git-<전체 SHA>` 태그 또는 공식 배포 메시지를 읽는다. 태그가 없는 옛 Chat 엣지 버전은 성공한 B62 실행 로그의 업로드·승격 버전 ID가 현재 버전과 모두 일치할 때 그 실행의 커밋을 사용한다. 출처가 확인되지 않은 버전이나 트래픽이 분할된 상태에서는 실제 Worker 단계를 중지한다. `-DryRun`은 근거 부족을 `UNRESOLVED`로 표시하고, 확인된 계획은 `SKIP` 또는 `WOULD_DISPATCH`로 출력한다. 조회에는 기존 Cloudflare 인증이 필요하고, 태그 없는 엣지 버전의 대조에는 GitHub Actions 읽기 권한도 필요하다.
+
+두 커밋의 트리에서 실제 릴리스 입력만 비교한다.
+
+- **음성 STT**는 `apps/padiem-voice-stt`의 빌드 스크립트가 복사하는 세 모듈과 빌드 설정·잠금 파일이다. 제어면 grant는 엔트리포인트, 로컬 RPC·재생 방지 모듈, `padiem_control_plane` 패키지와 배포 설정을 별도로 비교한다. 어느 쪽이든 바뀌면 공식 활성화 워크플로가 두 Worker를 함께 갱신하고 바인딩과 비공개 라우팅을 검증한다. [음성 STT 워크플로](../../.github/workflows/padiem-voice-mode1-production-release.yml)
+- **Chat 엣지**는 `apps/padiem-chat`의 `worker.py`, `app/`, Wrangler·빌드 설정, 두 정적 자산 트리와 `pylock.toml`의 네 로컬 패키지 소스다. 화면 배포와 같은 Chat 정적 파일도 엣지 Worker의 자산 묶음에 포함된다. B62 게이트가 10%에서 비로그인·로그인 점검을 거쳐 100%로 승격하고 바인딩과 운영 상태를 확인한다. [B62 배포 게이트](../../.github/workflows/b62-production-code-deploy-gate.yml)
+
+실제 배포 요청은 `main`과 고정된 전체 SHA, 각 워크플로의 확인 문구를 사용한다. 실행 ID, 운영 작업 결과, 활성 버전의 SHA를 기록한다. Worker 갱신 후에는 QA 로그인으로 인증 상태와 짧은 합성 음성의 전사를 확인한다. 같은 SHA로 재실행하면 Worker 변경이 이미 반영된 경우에도 이 점검을 다시 수행한다.
+
+실패하면 다음 배포 단계로 넘어가지 않는다. 기록된 실행과 `WORKER_PREVIOUS_VERSION`으로 현재 버전을 대조한다. B62의 단계 배포 실패 시 실행 로그에서 자동 복원을 확인한다. 승격 후 별도 복원이 필요하면 기존 B62 게이트의 `rollback_production_code`로 기록된 버전을 복원한다. 음성 활성화 워크플로에는 복원 모드가 없으므로, 승인된 Cloudflare 버전 복원 절차에서 실제로 갱신된 STT·grant의 기록된 이전 버전을 사용한다. 같은 SHA의 재실행에서 문제가 난 경우 최초 갱신을 기록한 로그에서 이전 버전을 찾는다.
 
 ## 배포마다 새 소식 쓰기 규칙 (#7847 4번, 운영 기준 6-4)
 

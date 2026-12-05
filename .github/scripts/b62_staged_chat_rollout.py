@@ -72,6 +72,7 @@ def rollout(
     wrangler: Sequence[str],
     config: str,
     previous_version: str | None,
+    target_sha: str,
     percent: int = STAGED_TRAFFIC_PERCENT,
     settle_seconds: int = STAGED_SETTLE_SECONDS,
     smokes: Sequence[Sequence[str]] = (),
@@ -88,8 +89,13 @@ def rollout(
 
     if not 1 <= percent < 100:
         raise StagedRolloutError("STAGED_PERCENT_INVALID")
+    if re.fullmatch(r"[0-9a-f]{40}", target_sha) is None:
+        raise StagedRolloutError("STAGED_TARGET_SHA_INVALID")
 
-    upload = runner([*wrangler, "versions", "upload", "--config", config])
+    upload = runner([
+        *wrangler, "versions", "upload", "--config", config,
+        "--tag", f"git-{target_sha}", "--message", f"PADIEM Chat edge {target_sha}",
+    ])
     if upload.returncode != 0:
         log("COMMAND=versions_upload RESULT=FAILED")
         log(_last_lines(getattr(upload, "stderr", "")))
@@ -154,6 +160,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="b62_staged_chat_rollout.py")
     parser.add_argument("--config", required=True)
     parser.add_argument("--previous-version", default="")
+    parser.add_argument("--target-sha", required=True)
     parser.add_argument("--percent", type=int, default=STAGED_TRAFFIC_PERCENT)
     parser.add_argument("--settle-seconds", type=int, default=STAGED_SETTLE_SECONDS)
     parser.add_argument("--smoke", action="append", default=[])
@@ -165,6 +172,7 @@ def main(argv: list[str] | None = None) -> int:
             wrangler=shlex.split(args.wrangler),
             config=args.config,
             previous_version=args.previous_version or None,
+            target_sha=args.target_sha,
             percent=args.percent,
             settle_seconds=args.settle_seconds,
             smokes=[shlex.split(command) for command in args.smoke],
