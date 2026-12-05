@@ -1,47 +1,95 @@
 {
-  "role": "C4 first implementation after the main merge",
-  "base_sha": "48071ab8948dd8ba1526bb7cfc0e72e248c536f9",
+  "role": "C4 desktop history scroll, first half",
+  "base_sha": "c7589b14e6220268d8e82365a217928053c1f798",
   "measurement": "tools/chat_structure_audit.py --json",
   "before": {
-    "css_files": 106,
-    "css_rules": 4396,
-    "css_important": 91,
-    "css_themed_rules": 729,
-    "css_themed_important": 16,
-    "css_color_literals": 413,
+    "css_files": 105,
+    "css_rules": 4378,
+    "css_important": 87,
+    "css_themed_rules": 711,
+    "css_themed_important": 12,
+    "css_color_literals": 385,
     "css_color_literals_unthemed": 4,
     "css_local_imports": 0
   },
   "after": {
     "css_files": 105,
-    "css_rules": 4396,
-    "css_important": 91,
-    "css_themed_rules": 729,
-    "css_themed_important": 16,
-    "css_color_literals": 413,
+    "css_rules": 4368,
+    "css_important": 87,
+    "css_themed_rules": 710,
+    "css_themed_important": 12,
+    "css_color_literals": 385,
     "css_color_literals_unthemed": 4,
     "css_local_imports": 0
   },
-  "receiver": {
-    "before": "sidebar-utility.css",
-    "after": "sidebar.css",
-    "unchanged_rules": 93,
-    "unchanged_declarations": 321
+  "sheets": {
+    "sidebar.css": {
+      "before": {
+        "rules": 94,
+        "declarations": 325
+      },
+      "after": {
+        "rules": 94,
+        "declarations": 351
+      }
+    },
+    "sidebar-history-scroll.css": {
+      "before": {
+        "rules": 22,
+        "declarations": 84
+      },
+      "after": {
+        "rules": 12,
+        "declarations": 42
+      }
+    }
   },
-  "moved_rules": 1,
-  "moved_declarations": 4,
-  "merged_rules": 0,
-  "discarded_rules": 0,
-  "deleted_sheets": 1,
-  "deleted_direct_links": 1,
+  "declaration_budget": {
+    "donor": 42,
+    "receiver": 18,
+    "total": 60
+  },
+  "moved_desktop_rules": 8,
+  "moved_desktop_declarations": 40,
+  "moved_receiver_footer_declarations": 2,
+  "consolidated_rules": {
+    "desktop_flex": 1,
+    "receiver": 9
+  },
+  "deleted_redundant_rule": 1,
+  "declarations_reduced": 16,
+  "stylesheet_overlap_targets_resolved": 2,
+  "deleted_sheets": 0,
   "removed_important": 0,
-  "sidebar_css_sha256": "5bde2bf6bc56621899bcafe18cc3f9ae72a0fe0095a2c0661b403a8eb50e7eb0",
-  "upstream_contracts": {
-    "avatar_contrast_pr": 9460,
-    "logged_out_footer_pr": 9462,
-    "guest_and_expired_row_padding_inline": "4px",
-    "glass_account_wrapper": "html[data-theme=\"padiem-glass\"] .sidebar-bottom .sidebar-account",
-    "token_definition_mutations_rejected": 6
+  "css_sha256": {
+    "sidebar.css": "c1bd6ef3d9e10e01ba93700615594437865ce300945aa50992cda5e99f878eb2",
+    "sidebar-history-scroll.css": "928cbf7b1e3ac232e22fb4da5954b4aff884c7efdf2b18d31e1a75f26a14f889"
+  },
+  "first_slice_snapshot": {
+    "base_sha": "48071ab8948dd8ba1526bb7cfc0e72e248c536f9",
+    "before": {
+      "css_files": 106,
+      "css_rules": 4396,
+      "css_important": 91,
+      "css_themed_rules": 729,
+      "css_themed_important": 16,
+      "css_color_literals": 413,
+      "css_color_literals_unthemed": 4,
+      "css_local_imports": 0
+    },
+    "after": {
+      "css_files": 105,
+      "css_rules": 4396,
+      "css_important": 91,
+      "css_themed_rules": 729,
+      "css_themed_important": 16,
+      "css_color_literals": 413,
+      "css_color_literals_unthemed": 4,
+      "css_local_imports": 0
+    },
+    "moved_rules": 1,
+    "moved_declarations": 4,
+    "pr": 9464
   },
   "planning_snapshot": {
     "base_sha": "a28e479f3d26c4aa57efbec8cfe4fef957e53eeb",

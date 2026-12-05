@@ -183,7 +183,9 @@ def test_daily_summary_uses_closed_kst_day_and_counts_only_unique_events(service
     db, state, clock = service
 
     async def scenario():
-        event = {**BASE_EVENT, "audience": "ai"}
+        # 제목은 KIND_LABELS와 겹치지 않는 고유 문자열이어야 "제목을 싣지 않는다"를
+        # 의미 있게 검사한다(종류 이름표는 공개 값이라 본문에 나와도 된다).
+        event = {**BASE_EVENT, "audience": "ai", "title": "비공개 알림 제목"}
         for item in (event, event, {**event, "kind": "ai_round_score", "source_id": "score-1"}):
             assert (await submit(state, item)).status_code == 202
         assert state.ops_alert_notifier.calls == []
@@ -199,7 +201,7 @@ def test_daily_summary_uses_closed_kst_day_and_counts_only_unique_events(service
         assert len(state.ops_alert_notifier.calls) == 2
         for _, message in state.ops_alert_notifier.calls:
             assert "2건" in message and "2026-11-20" in message
-            assert BASE_EVENT["title"] not in message
+            assert event["title"] not in message
             assert SITE_LINKS["lovetree"] in message
         assert (await state.ops_alert_store.status())["pending"] == 0
         assert (await dispatch_pending_alerts(state))["processed"] == 0

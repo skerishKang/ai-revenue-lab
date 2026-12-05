@@ -1,0 +1,125 @@
+{
+  "base_sha": "c7589b14e6220268d8e82365a217928053c1f798",
+  "base_static_tree": "95a35f7d3de651cdaa00d51a96337bdf14591700",
+  "css_sha256": {
+    "sidebar.css": "c1bd6ef3d9e10e01ba93700615594437865ce300945aa50992cda5e99f878eb2",
+    "sidebar-history-scroll.css": "928cbf7b1e3ac232e22fb4da5954b4aff884c7efdf2b18d31e1a75f26a14f889"
+  },
+  "standard_matrix": {
+    "cases": 140,
+    "raw_pixel_max": 0,
+    "noise_pixel_max": 0,
+    "themes": [
+      "light",
+      "dark",
+      "padiem-glass",
+      "cinematic",
+      "padiem-home"
+    ],
+    "viewports": [
+      "1440x950",
+      "390x844"
+    ],
+    "screen_count": 14
+  },
+  "signed_in_sidebar": {
+    "cases": 60,
+    "raw_pixel_max": 0,
+    "noise_pixel_max": 0,
+    "states": [
+      "sidebar-history",
+      "sidebar-collapsed",
+      "sidebar-util",
+      "sidebar-util-end",
+      "sidebar-history-scrolled",
+      "sidebar-history-folded"
+    ],
+    "history_rows": 26,
+    "inner_history_scroll_checked": 10,
+    "mobile_and_desktop_scroll_examples": [
+      {
+        "viewport": "1440x950",
+        "scroll_top": 594,
+        "visible_rows": 2,
+        "footer": "static"
+      },
+      {
+        "viewport": "390x844",
+        "scroll_top": 456,
+        "visible_rows": 8,
+        "footer": "sticky"
+      }
+    ],
+    "computed_values_equal": true
+  },
+  "logged_out_footer": {
+    "cases": 20,
+    "raw_pixel_max": 0,
+    "noise_pixel_max": 0,
+    "account_states": [
+      "guest",
+      "expired"
+    ],
+    "mobile_drawer_open": true,
+    "computed_values_equal": true,
+    "inline_padding": [
+      "4px",
+      "4px"
+    ]
+  },
+  "breakpoint_samples": {
+    "cases": 15,
+    "raw_pixel_max": 0,
+    "noise_pixel_max": 0,
+    "theme": "light",
+    "viewports": [
+      "1440x768",
+      "920x800",
+      "920x801",
+      "921x800",
+      "921x801"
+    ],
+    "states": [
+      "sidebar-history",
+      "sidebar-util",
+      "sidebar-history-scrolled"
+    ]
+  },
+  "control": [
+    {
+      "combo": "padiem-glass__1440x950__sidebar-history-scrolled",
+      "raw_pixels": 0,
+      "noise_pixels": 0
+    },
+    {
+      "combo": "padiem-glass__390x844__sidebar-history-scrolled",
+      "raw_pixels": 0,
+      "noise_pixels": 0
+    }
+  ],
+  "tamper": {
+    "combo": "dark__1440x950__sidebar-history",
+    "property": "min-height",
+    "selector": "html body .app-shell .sidebar #historySection:not([hidden])",
+    "computed_before": "120px",
+    "computed_after": "220px",
+    "raw_pixels": 5817,
+    "noise_pixels": 5817
+  },
+  "initial_capture": {
+    "base_sha": "2b4902b9caedd8f1a79c68e40bec5eab74de5f25",
+    "differing_pairs": [
+      {
+        "combo": "padiem-glass__390x844__home-login",
+        "raw_pixels": 144,
+        "noise_pixels": 142
+      },
+      {
+        "combo": "light__390x844__sidebar-history",
+        "raw_pixels": 144,
+        "noise_pixels": 143
+      }
+    ],
+    "recheck_method": "Deliver the fixture auth response after DOM listeners mount, and wait for visible connection status and fonts before capture."
+  }
+}
