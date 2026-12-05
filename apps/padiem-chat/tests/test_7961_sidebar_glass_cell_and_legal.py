@@ -23,7 +23,6 @@ GLASS_CSS = claw_static.sheet("padiem-glass.css")
 TOKENS_CSS = claw_static.sheet("padiem-tokens.css")
 UTILITY_CSS = claw_static.sheet("sidebar.css")
 DARK_CSS = claw_static.sheet("padiem-dark-contrast.css")
-SCROLL_CSS = claw_static.sheet("sidebar-history-scroll.css")
 HTML = claw_static.sheet("index.html")
 
 ROW_BASE = (
@@ -217,13 +216,10 @@ def test_account_and_legal_share_one_footer_at_each_width() -> None:
     assert _value(bottom, "background-color") == "var(--sidebar-solid)"
     assert _value(bottom, "background-image") == "inherit"
     assert _value(bottom, "border-top") == "1px solid var(--line)"
-    narrow = [
-        rule
-        for rule in parse_rules(SCROLL_CSS)
-        if rule.selectors == ["html body .app-shell .sidebar .sidebar-bottom"]
-        and rule.media == "(max-width: 920px)"
-    ]
-    assert all("position" not in rule.declarations for rule in narrow)
+    narrow = _only(footer_rules, lambda rule: rule.media == "(max-width: 920px)", "모바일 하단")
+    assert "position" not in narrow.declarations
+    assert "bottom" not in narrow.declarations
+    assert _value(narrow, "margin-top") == "0"
 
 
 def test_utility_buttons_scroll_outside_the_pinned_area() -> None:

@@ -1,16 +1,20 @@
-/* #4890 follow-up. Exactly one shared visual cell for each project/history
- * action pair; separate native controls retain keyboard, click and menu roles. */
+/* #4890: projects and recent conversations share the sidebar backdrop.
+ * Each row still shows hover, focus, and selection across its native controls. */
 html:not([data-glass-mode]) body .app-shell .sidebar :is(.project-row, .history-row) {
-  background: var(--sidebar-section-polish-row-bg);
-  border: 1px solid var(--line);
+  background: transparent;
+  border: 0;
   border-radius: 11px;
   overflow: visible;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 html:not([data-glass-mode]) body .app-shell .sidebar :is(.project-row, .history-row):is(:hover, :focus-within) {
-  background: var(--sidebar-section-polish-row-hover-bg);
+  background: var(--sidebar-history-scroll-row-hover-bg);
 }
-html:not([data-glass-mode]) body .app-shell .sidebar .project-row:has(.project-item[aria-current="true"]) {
-  background: var(--sidebar-section-polish-row-current-bg);
+html:not([data-glass-mode]) body .app-shell .sidebar .project-row:has(.project-item[aria-current="true"]),
+html body .app-shell .sidebar .history-row:has(.history-item[aria-current="page"]) {
+  background: var(--sidebar-history-scroll-row-active-bg);
 }
 html body .app-shell .sidebar :is(.project-row, .history-row)
   > :is(.project-item, .history-item, .project-manage, .history-actions),

@@ -7,10 +7,11 @@ from __future__ import annotations
 
 import re
 from html.parser import HTMLParser
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[2]
 STATIC = ROOT / "static"
+REACT_STYLES = ROOT.parent / "padiem-chat-react/src/styles/operational.css"
 
 MEDIA_DESKTOP = "min-width: 921px"
 MEDIA_MOBILE = "max-width: 920px"
@@ -50,8 +51,10 @@ def markup_facts() -> dict:
     parser = _Markup()
     parser.feed(_read("index.html"))
     parser.close()
+    react_imports = re.findall(r'@import\s+"([^"]+)"', REACT_STYLES.read_text(encoding="utf-8"))
     return {
-        "stylesheets": tuple(parser.stylesheets),
+        "stylesheets": tuple(PurePosixPath(href).name for href in parser.stylesheets),
+        "react_stylesheets": tuple(PurePosixPath(href).name for href in react_imports),
         "ids": frozenset(parser.ids),
         "classes": frozenset(parser.classes),
         "aria_controls": tuple(parser.aria_controls),
