@@ -278,6 +278,52 @@ class AccountMenuAndLegalContract(unittest.TestCase):
                 finally:
                     ctx.close()
 
+    def test_guest_login_row_is_one_layer_on_the_legal_lines_inset(self):
+        """#9458 로그아웃 상태의 계산값: 겉 상자는 칠하지 않고(한 겹), 약관 줄은
+        로그인 단추와 같은 왼쪽 기준에 선다."""
+        layers = """() => {
+          const q = s => document.querySelector(s);
+          const cs = el => getComputedStyle(el);
+          const left = el => el.getBoundingClientRect().left;
+          const size = el => el.getBoundingClientRect();
+          const account = q('.sidebar-account');
+          const login = q('.login-button');
+          const guest = q('.profile-guest-menu-button');
+          const legal = q('.sidebar-legal a');
+          return {
+            accountBackground: cs(account).backgroundColor,
+            accountBorder: cs(account).borderTopColor,
+            accountShadow: cs(account).boxShadow,
+            loginBorder: cs(login).borderTopColor,
+            loginHeight: size(login).height,
+            guestBorder: cs(guest).borderTopColor,
+            guestWidth: size(guest).width,
+            guestHeight: size(guest).height,
+            loginLeft: left(login),
+            legalLeft: left(legal),
+          };
+        }"""
+        transparent = ("rgba(0, 0, 0, 0)", "transparent")
+        for width, height in ((1440, 900), (390, 844)):
+            ctx, page = self.page(width, height, GUEST)
+            try:
+                for theme in THEMES:
+                    self.set_theme(page, theme)
+                    measured = page.evaluate(layers)
+                    label = f"{theme} {width}x{height}"
+                    self.assertIn(measured["accountBackground"], transparent, label)
+                    self.assertIn(measured["accountBorder"], transparent, label)
+                    self.assertEqual(measured["accountShadow"], "none", label)
+                    self.assertNotIn(measured["loginBorder"], transparent, label)
+                    self.assertNotIn(measured["guestBorder"], transparent, label)
+                    self.assertGreaterEqual(measured["loginHeight"], 44, label)
+                    self.assertGreaterEqual(measured["guestWidth"], 44, label)
+                    self.assertGreaterEqual(measured["guestHeight"], 44, label)
+                    self.assertAlmostEqual(
+                        measured["loginLeft"], measured["legalLeft"], delta=2, msg=label)
+            finally:
+                ctx.close()
+
     def test_first_conversation_and_legal_visible_without_scroll(self):
         for width, height in ((1440, 768), (390, 844)):
             ctx, page = self.page(width, height, SIGNED_IN)
