@@ -1,8 +1,12 @@
 {
-  "base_sha": "e0a2b35d521c3b04abdaecb39d45d4c4b62777ea",
-  "sidebar_css_sha256": "b863f962de962196ebd509772f58cbed2d5b0b18235194cb77757f1f89f7b678",
+  "base_sha": "9cc6b1941a8495feeae5e53b7ddba61a9412b8cb",
+  "merged_main_sha": "48071ab8948dd8ba1526bb7cfc0e72e248c536f9",
+  "matching_base_static_tree": "94c0cf708ef3848a8753d8239f2c590e94f37c8b",
+  "sidebar_css_sha256": "5bde2bf6bc56621899bcafe18cc3f9ae72a0fe0095a2c0661b403a8eb50e7eb0",
   "standard_matrix": {
     "cases": 140,
+    "raw_pixel_max": 0,
+    "noise_pixel_max": 0,
     "themes": [
       "light",
       "dark",
@@ -15,44 +19,54 @@
       "390x844"
     ],
     "screen_count": 14,
-    "raw_pixel_max": 0,
-    "noise_pixel_max": 0,
-    "initial_differences": [
-      {
-        "combo": "padiem-home__390x844__meeting-capture",
-        "raw_pixels": 48897,
-        "noise_pixels": 48593
-      }
-    ],
-    "meeting_cases_recaptured": 10,
-    "meeting_capture": "Authenticated fixture response follows script mounting. Open via the meeting control and verify that the ledger has settled."
+    "meeting_capture": "Respond to the authenticated fixture after script mounting, open from its control, and verify the ledger has settled."
   },
   "forced_states": {
     "cases": 40,
-    "nonzero": 0,
     "raw_pixel_max": 0,
     "noise_pixel_max": 0,
-    "themes": [
-      "cinematic",
-      "dark",
-      "light",
-      "padiem-glass",
-      "padiem-home"
-    ],
-    "viewports": [
-      "1440x950",
-      "390x844"
-    ],
     "states": [
-      "desktop or drawer with 26 history rows",
+      "sidebar or drawer shown with 26 history rows",
       "sidebar collapsed or drawer closed",
-      "utility expanded with all six items",
-      "scrolled to the last utility item"
+      "utility expanded",
+      "last utility item visible"
     ],
-    "signed_in_and_state_verified": true
+    "signed_in_and_state_verified": true,
+    "initial_differences": [
+      {
+        "combo": "padiem-glass__1440x950__sidebar-collapsed",
+        "raw_pixels": 323,
+        "noise_pixels": 322
+      }
+    ],
+    "glass_recheck": {
+      "cases": 8,
+      "capture_method": "Wait for the Glass transition target and font readiness after applying each sidebar state.",
+      "collapsed_same_revision_pairs": 2,
+      "collapsed_before_after_pairs": 2,
+      "collapsed_label_computed_styles_equal": true
+    }
+  },
+  "logged_out_footer": {
+    "cases": 20,
+    "raw_pixel_max": 0,
+    "noise_pixel_max": 0,
+    "account_states": [
+      "guest",
+      "expired"
+    ],
+    "mobile_drawer_open": true,
+    "computed_styles_and_layout_equal": true,
+    "computed_padding_inline": [
+      "4px",
+      "4px"
+    ],
+    "maximum_login_to_legal_left_offset_px": 1
   },
   "breakpoint_samples": {
     "cases": 10,
+    "raw_pixel_max": 0,
+    "noise_pixel_max": 0,
     "theme": "light",
     "viewports": [
       "1440x768",
@@ -64,9 +78,7 @@
     "states": [
       "history shown",
       "utility expanded"
-    ],
-    "raw_pixel_max": 0,
-    "noise_pixel_max": 0
+    ]
   },
   "control": [
     {

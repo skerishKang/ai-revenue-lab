@@ -1,6 +1,6 @@
 {
-  "role": "C4 first implementation snapshot",
-  "base_sha": "e0a2b35d521c3b04abdaecb39d45d4c4b62777ea",
+  "role": "C4 first implementation after the main merge",
+  "base_sha": "48071ab8948dd8ba1526bb7cfc0e72e248c536f9",
   "measurement": "tools/chat_structure_audit.py --json",
   "before": {
     "css_files": 106,
@@ -26,7 +26,7 @@
     "before": "sidebar-utility.css",
     "after": "sidebar.css",
     "unchanged_rules": 93,
-    "unchanged_declarations": 320
+    "unchanged_declarations": 321
   },
   "moved_rules": 1,
   "moved_declarations": 4,
@@ -35,7 +35,14 @@
   "deleted_sheets": 1,
   "deleted_direct_links": 1,
   "removed_important": 0,
-  "sidebar_css_sha256": "b863f962de962196ebd509772f58cbed2d5b0b18235194cb77757f1f89f7b678",
+  "sidebar_css_sha256": "5bde2bf6bc56621899bcafe18cc3f9ae72a0fe0095a2c0661b403a8eb50e7eb0",
+  "upstream_contracts": {
+    "avatar_contrast_pr": 9460,
+    "logged_out_footer_pr": 9462,
+    "guest_and_expired_row_padding_inline": "4px",
+    "glass_account_wrapper": "html[data-theme=\"padiem-glass\"] .sidebar-bottom .sidebar-account",
+    "token_definition_mutations_rejected": 6
+  },
   "planning_snapshot": {
     "base_sha": "a28e479f3d26c4aa57efbec8cfe4fef957e53eeb",
     "before": {

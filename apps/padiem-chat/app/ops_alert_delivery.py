@@ -32,6 +32,7 @@ RETRY_BATCH = 5
 SITE_LABELS = {
     "lovetree": "러브트리",
     "pc": "PC",
+    "chat": "Chat",
 }
 CHAT_SITE_LABEL = "Chat"
 KIND_LABELS = {
@@ -41,6 +42,8 @@ KIND_LABELS = {
     "agent_stall": "PC 에이전트 응답 없음",
     "pc_maintenance": "PC 자동 유지보수",
     "report_new": "새 신고",
+    "server_health_down": "서버 상태 점검 실패",
+    "server_health_recovered": "서버 상태 회복",
     "product_feedback": "새 의견",
     "site_feedback": "사이트 의견",
     "round_score": "회차 점수",
