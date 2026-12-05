@@ -177,7 +177,6 @@
 
 /* Conversation mode ------------------------------------------------------- */
 .app-shell[data-state="chat"] .conversation {
-  --conversation-answer-ink: var(--surfaces-answer-ink);
   --chat-content-ink: var(--surfaces-answer-ink);
   --chat-meta-ink: var(--editorial-chat-meta-ink);
   --chat-avatar-ink: var(--editorial-chat-avatar-ink);

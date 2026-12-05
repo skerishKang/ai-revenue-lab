@@ -293,9 +293,10 @@ def test_bright_theme_assistant_answer_subtree_contrast():
     for selector in (".rich-response", ".answer-action", ".reference-note"):
         assert not sheets.rules_with_selector("padiem-themes.css", selector), selector
 
-    for sheet, mode in (("padiem-editorial.css", "chat"), ("claw-workspace.css", "claw")):
-        owner = f'.app-shell[data-state="{mode}"] .conversation'
-        assert sheets.rule_declarations(sheet, owner)["--conversation-answer-ink"] == "var(--surfaces-answer-ink)"
+    owner = '.app-shell:is([data-state="chat"],[data-state="claw"]) .conversation'
+    assert sheets.rule_declarations(workspace, owner) == {
+        "--conversation-answer-ink": "var(--surfaces-answer-ink)",
+    }
     for sheet, selector in ((workspace, ".answer-action"), ("padiem-editorial.css", ".reference-note")):
         assert sheets.rule_declarations(sheet, selector)["--ws-small-text-ink"] == "var(--conversation-answer-ink)"
     floor = sheets.rules_with_selector(workspace, 'html:not([data-glass-mode]) .answer-action,\n.reference-note,')

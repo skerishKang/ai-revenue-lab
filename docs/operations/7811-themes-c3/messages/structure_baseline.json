@@ -49,6 +49,8 @@
   },
   "consolidated_component_rules": {
     "redundant_mobile_avatar_size_rule_in_surfaces": 1,
+    "shared_chat_and_claw_answer_ink_owner": 1,
+    "shadowed_attachment_caption_color_rule_in_workspace": 1,
     "new_result_card_consumer_split_from_rich_response_and_document_card": 1
   },
   "removed_important": {

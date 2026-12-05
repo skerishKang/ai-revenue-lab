@@ -70,9 +70,8 @@ def test_turn_and_state_surfaces_are_shared():
 
 
 def test_light_and_home_answer_ink_is_shared():
-    for state, sheet in (("chat", "padiem-editorial.css"), ("claw", "claw-workspace.css")):
-        owner = theme_sheets.rule_declarations(sheet, f'.app-shell[data-state="{state}"] .conversation')
-        assert owner["--conversation-answer-ink"] == "var(--surfaces-answer-ink)"
+    owner = theme_sheets.rule_declarations("padiem-cinematic-workspace.css", f".app-shell{SHARED} .conversation")
+    assert owner["--conversation-answer-ink"] == "var(--surfaces-answer-ink)"
     action = theme_sheets.rule_declarations("padiem-cinematic-workspace.css", ".answer-action")
     assert action["--ws-small-text-ink"] == "var(--conversation-answer-ink)"
     for theme in ("light", "padiem-home"):

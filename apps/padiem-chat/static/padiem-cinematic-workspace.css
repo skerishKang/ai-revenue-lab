@@ -310,10 +310,6 @@
   font-weight: 560;
 }
 
-.attachment-copy small {
-  color: var(--text-veil-mist);
-}
-
 .attachment-remove {
   color: var(--text-veil-faint);
 }
@@ -322,6 +318,10 @@
 .attachment-remove:focus-visible {
   background: var(--ws-control-hover-wash);
   color: var(--panel-text-max);
+}
+
+.app-shell:is([data-state="chat"],[data-state="claw"]) .conversation {
+  --conversation-answer-ink: var(--surfaces-answer-ink);
 }
 
 /* Keep long AI answers as an editorial reading surface, not one giant card. */

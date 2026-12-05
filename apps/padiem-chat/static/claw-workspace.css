@@ -19,7 +19,6 @@
  * generic Chat empty-state is replaced; the inbox stays a dedicated workspace view
  * (hidden conversation), while result / memory / approved-memory render inline. */
 .app-shell[data-state="claw"] .conversation {
-  --conversation-answer-ink: var(--surfaces-answer-ink);
   display: block;
   /* The Claw result/forms live in this shared column while the composer is
    * fixed. Own the long manual surface here instead of letting the column
