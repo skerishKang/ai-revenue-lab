@@ -16,7 +16,6 @@ export async function emailConfirmationBackfill({ secret, apply = false, origin 
     method: 'POST',
     headers: { authorization: `Bearer ${secret}`, 'content-type': 'application/json' },
     body: JSON.stringify(apply ? { apply: true } : {}),
-    signal: AbortSignal.timeout(30_000),
   });
   const body = await response.json().catch(() => null);
   const fields = ['ok', 'apply', 'total_accounts', 'already_verified', 'updated', 'verified', 'remaining'];
