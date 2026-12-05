@@ -87,6 +87,7 @@ export class AuthState {
     this.sql.exec(`CREATE TABLE IF NOT EXISTS email_confirmation_tokens (
       token_digest TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, epoch TEXT NOT NULL, expires INTEGER NOT NULL
     )`);
+    try { this.sql.exec('ALTER TABLE email_confirmation_tokens ADD COLUMN redirect_uri TEXT'); } catch { /* column already exists */ }
     this.sql.exec(`CREATE TABLE IF NOT EXISTS email_confirmations (
       fingerprint TEXT PRIMARY KEY, epoch TEXT NOT NULL, confirmed_at INTEGER NOT NULL
     )`);
@@ -169,12 +170,13 @@ export class AuthState {
 
   // Keeps the digest of the one link that was mailed; an older link for the
   // same account stops working.
-  recordEmailConfirmationToken({ fingerprint, epoch, tokenDigest, expires, now }) {
+  recordEmailConfirmationToken({ fingerprint, epoch, tokenDigest, expires, now, redirectUri = null }) {
     if (typeof fingerprint !== 'string' || typeof epoch !== 'string' || !epoch || !/^[a-f0-9]{64}$/.test(tokenDigest ?? '') ||
-        !Number.isSafeInteger(expires) || !Number.isSafeInteger(now) || expires <= now) return false;
+        !Number.isSafeInteger(expires) || !Number.isSafeInteger(now) || expires <= now ||
+        !(redirectUri === null || (typeof redirectUri === 'string' && /^https:\/\//.test(redirectUri)))) return false;
     return this.storage.transactionSync(() => {
       this.sql.exec('DELETE FROM email_confirmation_tokens WHERE expires<=? OR fingerprint=?', now, fingerprint);
-      this.sql.exec('INSERT INTO email_confirmation_tokens(token_digest,fingerprint,epoch,expires) VALUES(?,?,?,?) ON CONFLICT(token_digest) DO NOTHING', tokenDigest, fingerprint, epoch, expires);
+      this.sql.exec('INSERT INTO email_confirmation_tokens(token_digest,fingerprint,epoch,expires,redirect_uri) VALUES(?,?,?,?,?) ON CONFLICT(token_digest) DO NOTHING', tokenDigest, fingerprint, epoch, expires, redirectUri);
       return true;
     });
   }
@@ -184,13 +186,35 @@ export class AuthState {
   completeEmailConfirmation({ tokenDigest, now }) {
     if (!/^[a-f0-9]{64}$/.test(tokenDigest ?? '') || !Number.isSafeInteger(now)) return false;
     return this.storage.transactionSync(() => {
-      const row = this.sql.exec('DELETE FROM email_confirmation_tokens WHERE token_digest=? AND expires>? RETURNING fingerprint,epoch', tokenDigest, now).toArray()[0];
+      const row = this.sql.exec('DELETE FROM email_confirmation_tokens WHERE token_digest=? AND expires>? RETURNING fingerprint,epoch,redirect_uri', tokenDigest, now).toArray()[0];
       if (!row) return false;
       const account = this.accountByFingerprint(row.fingerprint);
       if (!account || account.state !== 'active' || this.identityIsDeleted({ fingerprint: row.fingerprint }) ||
           this.passwordCredentialEpoch({ fingerprint: row.fingerprint }) !== row.epoch) return false;
       this.sql.exec('INSERT INTO email_confirmations(fingerprint,epoch,confirmed_at) VALUES(?,?,?) ON CONFLICT(fingerprint) DO UPDATE SET epoch=excluded.epoch,confirmed_at=excluded.confirmed_at', row.fingerprint, row.epoch, now);
-      return true;
+      return { confirmed: true, redirect_uri: row.redirect_uri || null };
+    });
+  }
+
+  // One operator-controlled adoption of existing accounts. Dry-run is the
+  // default; only apply=true inserts and only for rows not already confirmed.
+  // Password confirmations use their current credential epoch. A Google-only
+  // historical identity has no password epoch and intentionally gets ''.
+  emailConfirmationBackfill({ apply = false, now }) {
+    if (apply !== false && apply !== true || !Number.isSafeInteger(now)) return null;
+    return this.storage.transactionSync(() => {
+      const count = sql => this.sql.exec(sql).toArray()[0].count;
+      const before = {
+        total_accounts: count('SELECT COUNT(*) AS count FROM google_accounts'),
+        already_verified: count('SELECT COUNT(*) AS count FROM email_confirmations WHERE fingerprint IN (SELECT fingerprint FROM google_accounts)'),
+      };
+      if (apply) this.sql.exec(`INSERT INTO email_confirmations(fingerprint,epoch,confirmed_at)
+        SELECT a.fingerprint,COALESCE(e.epoch,''),? FROM google_accounts a
+        LEFT JOIN password_credential_epochs e ON e.fingerprint=a.fingerprint
+        WHERE NOT EXISTS (SELECT 1 FROM email_confirmations c WHERE c.fingerprint=a.fingerprint)`, now);
+      const verifiedAfter = count('SELECT COUNT(*) AS count FROM email_confirmations WHERE fingerprint IN (SELECT fingerprint FROM google_accounts)');
+      return { ok: true, apply, ...before, updated: verifiedAfter - before.already_verified,
+        verified: verifiedAfter, remaining: before.total_accounts - verifiedAfter };
     });
   }
 

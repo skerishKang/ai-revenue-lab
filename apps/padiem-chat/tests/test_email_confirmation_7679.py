@@ -18,6 +18,12 @@ from app.email_confirmation import EMAIL_CONFIRMATION_PATH, confirmation_token_d
 from _support.email_recovery import BASE, EMAIL, SECRET, build
 from _support.password_rpc import proof_headers
 
+ACCOUNT_ID = "usr_" + "a" * 32
+
+
+def payload(*, lang="ko", account_id=ACCOUNT_ID):
+    return {"email": EMAIL, "lang": lang, "product_user_id": account_id}
+
 
 def build_confirm(*, enabled=True):
     app, db, mail = build(enabled=False)  # independent of the recovery switch
@@ -42,10 +48,31 @@ def snapshot(db):
     return {name: db.connection.execute(f'SELECT COUNT(*) FROM "{name}"').fetchone()[0] for name in names}
 
 
+def add_account(db, *, ai_tester=1, admin=False):
+    db.connection.execute(
+        "INSERT INTO users (id,auth_provider,provider_subject,email,display_name,picture_url,"
+        "created_at,updated_at,ai_tester) VALUES (?,'google',?,'fixture@example.test','','','','',?)",
+        (ACCOUNT_ID, ACCOUNT_ID, ai_tester))
+    if admin:
+        db.connection.execute(
+            "INSERT INTO platform_admin_roles (user_id,role,granted_by,created_at,updated_at) "
+            "VALUES (?,'ADMIN',?,'','')", (ACCOUNT_ID, "usr_" + "b" * 32))
+
+
+def add_persona_key(db, *, revoked=False):
+    db.connection.execute(
+        "INSERT INTO persona_keys (id,user_id,key_hash,created_by,created_at,revoked_at) "
+        "VALUES (?,?,?,?,?,?)",
+        ("pkey_" + "c" * 32, ACCOUNT_ID, "d" * 64, "fixture", "2026-01-01T00:00:00Z",
+         "2026-01-02T00:00:00Z" if revoked else None))
+
+
 def test_one_mail_with_the_link_and_only_its_digest_in_the_answer():
     app, db, mail = build_confirm()
+    assert app.state.persona_key_store is not None, "build binds the real persona key authority"
+    add_account(db, ai_tester=0)
     before = snapshot(db)
-    answer = send(app, {"email": EMAIL, "lang": "ko"})
+    answer = send(app, payload())
     assert answer.status_code == 200
     (message,) = mail.messages
     assert message["to"] == EMAIL and message["subject"] == "[PADIEM] 이메일 확인"
@@ -62,10 +89,29 @@ def test_chat_and_the_auth_worker_compute_the_same_digest_for_a_link():
     assert confirmation_token_digest("t" * 43) == "afe9bf3d6c203d28561b28b427cdd6abc285ab1c5b8158a7212e6336644b6d80"
 
 
+@pytest.mark.parametrize("revoked", [False, True])
+def test_ai_customer_with_a_live_or_revoked_persona_key_is_not_mailed(revoked):
+    app, db, mail = build_confirm()
+    add_account(db)
+    add_persona_key(db, revoked=revoked)
+    answer = send(app, payload())
+    assert (answer.status_code, answer.json()) == (200, {"ok": False})
+    assert mail.messages == []
+
+
+def test_admin_is_not_excluded_even_with_an_ai_customer_flag_and_a_persona_key():
+    app, db, mail = build_confirm()
+    add_account(db, admin=True)
+    add_persona_key(db)
+    answer = send(app, payload())
+    assert answer.status_code == 200 and answer.json()["ok"] is True
+    assert len(mail.messages) == 1
+
+
 def test_english_mail_and_a_fresh_token_each_time():
     app, _, mail = build_confirm()
-    first = send(app, {"email": EMAIL, "lang": "en"}).json()
-    second = send(app, {"email": EMAIL, "lang": "en"}).json()
+    first = send(app, payload(lang="en")).json()
+    second = send(app, payload(lang="en")).json()
     assert mail.messages[0]["subject"] == "[PADIEM] Confirm your email"
     assert "Your account keeps working even if you do not." in mail.messages[0]["text"]
     assert first["token_digest"] != second["token_digest"]
@@ -79,47 +125,75 @@ def test_a_mail_that_was_not_sent_is_reported_and_names_no_digest(result, caplog
     else:
         mail.result = result
     with caplog.at_level(logging.WARNING):
-        answer = send(app, {"email": EMAIL, "lang": "ko"})
+        answer = send(app, payload())
     assert (answer.status_code, answer.json()) == (200, {"ok": False})
     lines = [r.getMessage() for r in caplog.records if r.name.endswith("email_confirmation")]
     assert lines == ["email_confirmation reason=" + ("delivery_unconfigured" if result is None else "delivery_failed")]
     assert EMAIL not in " ".join(lines)
 
 
+@pytest.mark.parametrize(("store_failure", "reason"), [
+    (None, "persona_key_store_unavailable"),
+    (RuntimeError("synthetic"), "persona_key_check_failed"),
+])
+def test_persona_key_lookup_failure_closes_the_mail_path(store_failure, reason, caplog):
+    class BrokenStore:
+        async def has_key_for_ai_customer(self, _account_id):
+            raise store_failure
+
+    app, _, mail = build_confirm()
+    if store_failure is not None:
+        app.state.persona_key_store = BrokenStore()
+    else:
+        app.state.persona_key_store = None
+    with caplog.at_level(logging.WARNING):
+        answer = send(app, payload())
+    assert (answer.status_code, answer.json()) == (200, {"ok": False})
+    assert mail.messages == []
+    lines = [r.getMessage() for r in caplog.records if r.name.endswith("email_confirmation")]
+    assert lines == ["email_confirmation reason=" + reason]
+    assert ACCOUNT_ID not in " ".join(lines) and EMAIL not in " ".join(lines)
+
+
 def test_the_token_and_the_address_never_reach_a_log_line(caplog):
     app, _, mail = build_confirm()
     with caplog.at_level(logging.DEBUG):
-        send(app, {"email": EMAIL, "lang": "ko"})
+        send(app, payload())
     token = mail.messages[0]["text"].split("#token=", 1)[1].split()[0]
     assert all(token not in record.getMessage() and EMAIL not in record.getMessage() for record in caplog.records)
 
 
-@pytest.mark.parametrize("payload", [
-    {"email": EMAIL}, {"email": EMAIL, "lang": "fr"}, {"email": "not-an-address", "lang": "ko"},
-    {"email": EMAIL, "lang": "ko", "token": "x"}, ["list"],
+@pytest.mark.parametrize("request_payload", [
+    {"email": EMAIL}, payload(lang="fr"),
+    {"email": "not-an-address", "lang": "ko", "product_user_id": ACCOUNT_ID},
+    payload() | {"token": "x"}, ["list"],
+    payload(account_id="sub_existing_account_7606"),
+    payload(account_id="usr_" + "A" * 32),
+    payload(account_id="usr_" + "a" * 31),
+    payload(account_id=None),
 ])
-def test_a_malformed_request_sends_nothing(payload):
+def test_a_malformed_request_sends_nothing(request_payload):
     app, _, mail = build_confirm()
-    assert send(app, payload).status_code == 400
+    assert send(app, request_payload).status_code == 400
     assert mail.messages == []
 
 
 def test_unsigned_wrong_secret_and_replayed_calls_are_refused():
     app, _, mail = build_confirm()
-    payload = {"email": EMAIL, "lang": "ko"}
-    body = json.dumps(payload, separators=(",", ":")).encode()
-    assert send(app, payload, headers={"content-type": "application/json"}).status_code == 401
-    assert send(app, payload, secret="another-secret-that-is-long-enough-000").status_code == 401
+    request_payload = payload()
+    body = json.dumps(request_payload, separators=(",", ":")).encode()
+    assert send(app, request_payload, headers={"content-type": "application/json"}).status_code == 401
+    assert send(app, request_payload, secret="another-secret-that-is-long-enough-000").status_code == 401
     signed = proof_headers(SECRET, EMAIL_CONFIRMATION_PATH, body)
-    assert send(app, payload, headers=signed).status_code == 200
-    assert send(app, payload, headers=signed).status_code == 409
+    assert send(app, request_payload, headers=signed).status_code == 200
+    assert send(app, request_payload, headers=signed).status_code == 409
     assert len(mail.messages) == 1
 
 
 @pytest.mark.parametrize("method", ["GET", "POST", "PUT", "DELETE"])
 def test_switch_off_the_route_does_not_exist_and_no_mail_or_replay_row_is_written(method):
     app, db, mail = build_confirm(enabled=False)
-    assert send(app, {"email": EMAIL, "lang": "ko"}, method=method).status_code == 404
+    assert send(app, payload(), method=method).status_code == 404
     assert mail.messages == []
     assert db.connection.execute("SELECT COUNT(*) FROM password_rpc_service_ids").fetchone()[0] == 0
 

@@ -20,6 +20,7 @@ from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
 from .password_auth import PasswordAuthError, normalize_email
 from .password_reset import PASSWORD_RESET_TOKEN_BYTES
 from .password_rpc import _consume_service_id, _verify_service_proof
+from .persona_key_store import ACCOUNT_RE
 
 EMAIL_CONFIRMATION_PATH = "/internal/email-confirmation/send"
 CONFIRMATION_LINK = "https://auth.padiem.net/email/confirm#token="
@@ -89,12 +90,27 @@ async def email_confirmation_rpc(request) -> JSONResponse:
         _LOG.warning("email_confirmation reason=storage_failed")
         return _error(503, "email_confirmation_unavailable", "confirmation mail unavailable")
     payload = verified["payload"]
-    if not isinstance(payload, dict) or set(payload) != {"email", "lang"} or payload["lang"] not in _MAIL:
+    if (not isinstance(payload, dict) or set(payload) != {"email", "lang", "product_user_id"}
+            or not isinstance(payload["email"], str)
+            or not isinstance(payload["lang"], str) or payload["lang"] not in _MAIL
+            or not isinstance(payload["product_user_id"], str)
+            or ACCOUNT_RE.fullmatch(payload["product_user_id"]) is None):
         return _error(400, "invalid_request", "invalid request body")
     try:
         email = normalize_email(payload["email"])
     except PasswordAuthError:
         return _error(400, "invalid_request", "invalid request body")
+    persona_keys = getattr(request.app.state, "persona_key_store", None)
+    if persona_keys is None:
+        _LOG.warning("email_confirmation reason=persona_key_store_unavailable")
+        return _answer({"ok": False})
+    try:
+        has_persona_key = await persona_keys.has_key_for_ai_customer(payload["product_user_id"])
+    except Exception:
+        _LOG.warning("email_confirmation reason=persona_key_check_failed")
+        return _answer({"ok": False})
+    if has_persona_key is True:
+        return _answer({"ok": False})
     delivery = getattr(request.app.state, "password_reset_delivery", None)
     if delivery is None:
         _LOG.warning("email_confirmation reason=delivery_unconfigured")
