@@ -86,11 +86,15 @@
   --themes-c3-empty-copy-ink: var(--muted);
   --themes-c3-page-background: var(--bg);
   /* #8210: 왼쪽 메뉴의 칸 규격 — 여백·모서리·높이를 한 곳에서 정한다. */
-  /* #7811 token-family --sidebar sha256=065efae7ca7a5c1b9a70dd285a484bab255864f98b4dd865334bb2bc6dde848c */
+  /* #7811 token-family --sidebar sha256=34af5ebbb243fe6118a5dbcc4001962e74aa38dc12616ac217075c09bfb7c38b */
   /* #7811 token-family --sidebar-utility sha256=9842aeb7b9faa4f0acade8a83a5f20be5a10f13cde01b25a1305bc51aef08c11 */
   --sidebar-utility-avatar-ink: #17324a;
   --sidebar-utility-avatar-edge: #52677a;
   --sidebar-utility-expired-ink: #7f1d1d;
+  --sidebar-avatar-fill: var(--calendar-paper);
+  --sidebar-avatar-ink: var(--sidebar-utility-avatar-ink);
+  --sidebar-avatar-signed-in-fill: color-mix(in srgb, var(--accent) 12%, transparent);
+  --sidebar-avatar-signed-in-ink: var(--sidebar-utility-avatar-ink);
   --sidebar-control-inset: 12px;
   --sidebar-control-radius: 12px;
   --sidebar-control-height: 44px;
@@ -1694,6 +1698,7 @@ html[data-theme="dark"] {
      덮어쓰던 실제 값이다(그 시트의 테마 수준 정의는 이쪽으로 옮김).
      --accent-contrast·--accent-soft는 padiem-themes.css dark 블록의 값. */
   --accent: #9bcdf0;
+  --sidebar-avatar-signed-in-ink: var(--accent);
   --accent-contrast: #131417;
   --accent-soft: rgba(159,192,221,.08);
   --accent-strong: #d1ebfb;
@@ -1804,6 +1809,7 @@ html[data-theme="cinematic"] {
   --input-border-strong: rgba(255,255,255,.45);
   --focus-ring: rgba(136,201,255,.70);
   --accent: #88c9ff;
+  --sidebar-avatar-signed-in-ink: var(--accent);
   --accent-contrast: #04070d;
   --accent-soft: rgba(136,201,255,.10);
   --accent-strong: #d7ebfa;
@@ -2132,6 +2138,7 @@ html[data-theme="padiem-glass"] {
   --sidebar: rgba(42, 50, 59, .46);
   --sidebar-text: #f7f9fb;
   --sidebar-solid: #aeb6bf;
+  --sidebar-avatar-signed-in-fill: var(--sidebar-solid);
   --sidebar-menu-text: var(--text-veil-strong);
   /* #7953: 사이드바 유리 셀(위 메뉴·대화 행 공용). padiem-glass.css의 기존
      셀 칠을 그대로 옮겼다 — 행 규칙이 같은 값을 var로 재사용해 색 리터럴
