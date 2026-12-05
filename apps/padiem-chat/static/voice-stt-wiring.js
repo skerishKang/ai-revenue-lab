@@ -62,7 +62,7 @@
   /* #87 chunking constants, verbatim from global-classroom/utils/liveTranscriptTurn.ts */
   const RECORDED_MIN_CHUNK_MS = 4000;
   const RECORDED_SILENCE_CUT_MS = 700;
-  const RECORDED_MAX_CHUNK_MS = 20000;
+  const RECORDED_MAX_CHUNK_MS = 30000; // tier-limit-keep: 3 Groq optimized segment
 
   const TRANSCRIBE_PATH = "/api/voice/transcribe";
   const IDENTITY_PATH = "/api/voice/identity";
@@ -260,14 +260,17 @@
               callbacks.onTurnComplete({ accepted: true, endOfTurn: true, finalId: utteranceId });
             }
           },
-          function () {
+          function (error) {
             sending = false;
             if (cancelled) return;
             if (finalFlushPending) {
               finalFlushPending = false;
               flushChunk(true, true);
             }
-            emitError(ERROR_CODES.TRANSCRIBE_FAILED);
+            const reason = error && error.message;
+            // Preserve the safe server code. The composer owns localized copy.
+            emitError(reason === "audio_too_large" || reason === "request_too_large"
+              ? reason : ERROR_CODES.TRANSCRIBE_FAILED);
           }
         );
       }

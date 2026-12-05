@@ -23,7 +23,8 @@
    *   utils/liveTranscriptTurn.ts (added by the #87 fix commit 8c61e0d9)
    * Translated from TypeScript to plain JavaScript only: types, generics and
    * non-null assertions are erased. Every constant value, comparison and side
-   * effect is the original's. Do not "improve" a value here; the numbers below
+   * effect is the original's except the recorded-only 30-second Groq fallback
+   * chunk boundary (#9225). Do not change other values here; those numbers
    * are measurements recorded against the live provider, and the original's
    * tests gate them.
    *
@@ -274,7 +275,7 @@
    */
   const RECORDED_MIN_CHUNK_MS = 4000;
   const RECORDED_SILENCE_CUT_MS = 700;
-  const RECORDED_MAX_CHUNK_MS = 20000;
+  const RECORDED_MAX_CHUNK_MS = 30000; // tier-limit-keep: 3 Groq 30s fallback segment guidance
 
   function shouldCutRecordedChunk(input) {
     const elapsedMs = input.elapsedMs;

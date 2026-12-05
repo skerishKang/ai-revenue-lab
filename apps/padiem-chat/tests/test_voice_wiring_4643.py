@@ -222,7 +222,7 @@ def test_factory_session_reports_one_final_per_cut_and_exposes_stop():
     # The #87 chunking constants the proof's controllable clock crossed.
     assert "const RECORDED_MIN_CHUNK_MS = 4000;" in wiring
     assert "const RECORDED_SILENCE_CUT_MS = 700;" in wiring
-    assert "const RECORDED_MAX_CHUNK_MS = 20000;" in wiring
+    assert "const RECORDED_MAX_CHUNK_MS = 30000;" in wiring
     assert (
         "idle >= RECORDED_SILENCE_CUT_MS || (chunkStartedAt && at - chunkStartedAt >= RECORDED_MAX_CHUNK_MS)"
         in wiring

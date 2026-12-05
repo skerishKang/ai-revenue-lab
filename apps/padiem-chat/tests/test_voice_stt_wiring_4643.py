@@ -135,7 +135,7 @@ def test_constants_match_reviewed_chunking_contract():
         console.log([m.RECORDED_MIN_CHUNK_MS, m.RECORDED_SILENCE_CUT_MS, m.RECORDED_MAX_CHUNK_MS].join(','));
         """
     )
-    assert out == "4000,700,20000"
+    assert out == "4000,700,30000"
 
 
 # ---------------------------------------------------------------------------
@@ -160,81 +160,106 @@ def test_voice_routes_are_registered_on_the_app():
     assert "voice_transcribe" in app_source
 
 
+def _voice_binary_request(raw=b"ABC", mime_type="audio/webm"):
+    """Exercise the shipped public voice route with a real raw HTTP request."""
+    import asyncio
+    import httpx
+    from starlette.applications import Starlette
+    from starlette.routing import Route
+
+    routes = _routes_module()
+    app = Starlette(routes=[
+        Route("/api/voice/transcribe", routes.voice_transcribe, methods=["POST"])
+    ])
+    async def run():
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="https://unit.invalid",
+        ) as client:
+            return await client.post(
+                "/api/voice/transcribe", content=raw,
+                headers={"Content-Type": "application/octet-stream",
+                         "x-padiem-audio-type": str(mime_type)},
+            )
+    return asyncio.run(run())
+
+
 def test_transcribe_rejects_anonymous_caller_before_any_forward():
     routes = _routes_module()
-    assert routes.MAX_AUDIO_BASE64_CHARS > 0
-    # An unsigned caller can never reach the paid STT route: the route resolves
-    # a canonical session first and answers 401 without a transport.
-    app_source = source("app/voice_stt_routes.py")
-    assert "voice_signin_required" in app_source
+    assert routes.GROQ_DIRECT_ATTACHMENT_BYTES == 25_000_000
+    response = _voice_binary_request()
+    assert response.status_code == 401
+    assert response.json()["error"]["code"] == "voice_signin_required"
 
 
 def test_browser_fields_are_closed_and_no_authority_field_exists():
     routes = _routes_module()
-    assert routes._ALLOWED_BROWSER_FIELDS == {
-        "audio_base64",
-        "mime_type",
-        "utterance_id",
-    }
-    # No caller-supplied identity, tenant, entitlement or cost field is accepted.
-    for forbidden in ("product_id", "tenant_id", "entitlement", "cost", "budget", "plan"):
-        assert forbidden not in routes._ALLOWED_BROWSER_FIELDS
+    import inspect
+    src = inspect.getsource(routes.voice_transcribe)
+    assert 'media_type != "application/octet-stream"' in src
+    assert 'GROQ_DIRECT_ATTACHMENT_BYTES' in src
+    assert 'auth_session.product_id' in src and 'auth_session.session_id' in src
+    # No product, tenant or cost value is projected from browser JSON fields.
+    for forbidden in ('payload.get("product_id")', 'payload.get("tenant_id")',
+                      'payload.get("entitlement")', 'payload.get("plan")'):
+        assert forbidden not in src
 
 
 def test_unsupported_browser_field_is_rejected():
+    response = _voice_binary_request(
+        b'{"audio_base64":"QUJD","product_id":"forged"}',
+        "audio/webm",
+    )
+    # JSON is never parsed or granted an authority surface; no canonical
+    # session means the fake still fails before any paid provider work.
+    assert response.status_code == 401
+    from starlette.applications import Starlette
+    # A client cannot opt into a JSON audio envelope to supply authority.
+    import asyncio
+    import httpx
     routes = _routes_module()
-    base = {"audio_base64": "QUJD"}
-    with pytest.raises(ValueError):
-        routes._read_audio({**base, "product_id": "attacker"})
-    with pytest.raises(ValueError):
-        routes._read_audio({**base, "estimated_units": 999999})
+    app = Starlette()
+    from starlette.routing import Route
+    app.router.routes.append(Route("/api/voice/transcribe", routes.voice_transcribe, methods=["POST"]))
+    async def check():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+                                    base_url="https://unit.invalid") as client:
+            return await client.post("/api/voice/transcribe",
+                                     content=b'{"audio_base64":"QUJD","product_id":"forged"}',
+                                     headers={"Content-Type": "application/json"})
+    rejected = asyncio.run(check())
+    assert rejected.status_code == 415
+    assert rejected.json()["error"]["code"] == "unsupported_media_type"
 
 
 def test_invalid_audio_is_rejected_before_forwarding():
-    routes = _routes_module()
-    with pytest.raises(ValueError):
-        routes._read_audio({"audio_base64": "not base64!!"})
-    with pytest.raises(ValueError):
-        routes._read_audio({"audio_base64": ""})
-    with pytest.raises(ValueError):
-        routes._read_audio({"audio_base64": "QUJD", "mime_type": "text/html"})
+    for mime in ("text/html", "image/png", "audio/", "audio/a", ""):
+        result = _voice_binary_request(b"ABC", mime)
+        assert result.status_code == 400, mime
+        assert result.json()["error"]["code"] == "invalid_audio"
+    blank = _voice_binary_request(b"")
+    assert blank.status_code == 400
+    assert blank.json()["error"]["code"] == "invalid_audio"
 
 
-def test_valid_audio_is_accepted():
-    routes = _routes_module()
-    mime, b64 = routes._read_audio({"audio_base64": "QUJD", "mime_type": "audio/webm"})
-    assert mime == "audio/webm"
-    assert b64 == "QUJD"
+def test_valid_audio_is_accepted_by_validation_then_blocked_by_login():
+    response = _voice_binary_request(b"ABC", "audio/webm")
+    assert response.status_code == 401
+    assert response.json()["error"]["code"] == "voice_signin_required"
 
 
 def test_mediarecorder_codec_parameter_envelope_is_accepted():
-    """#3404: real MediaRecorder blobs carry the codec in their media type.
-
-    ``b66-voice-wiring.js`` posts ``blob.type`` unchanged, so the Worker
-    receives ``audio/webm;codecs=opus``. The payload is otherwise valid; only
-    the forwarded data URL must use the bare media type.
-    """
-    import base64
-
-    routes = _routes_module()
-    # Synthetic WebM-shaped bytes only; no customer audio is stored here.
-    audio = b"\x1aE\xdf\xa3" + b"\x00" * 2044
-    envelope = {
-        "audio_base64": base64.b64encode(audio).decode("ascii"),
-        "mime_type": "audio/webm;codecs=opus",
-        "utterance_id": "u1-real-chunk",
-    }
-    mime, b64 = routes._read_audio(envelope)
-    assert mime == "audio/webm"
-    assert b64 == envelope["audio_base64"]
-    assert base64.b64decode(b64, validate=True) == audio
+    """MIME parameters on real MediaRecorder Blob must be discarded."""
+    recorded = b"\x1aE\xdf\xa3" + b"\x00" * 2044
+    response = _voice_binary_request(recorded, "audio/webm;codecs=opus")
+    assert response.status_code == 401
+    assert response.json()["error"]["code"] == "voice_signin_required"
 
 
 def test_media_type_parameters_cannot_smuggle_a_non_audio_type():
-    routes = _routes_module()
     for mime in ("text/html;codecs=opus", "audio/;codecs=opus", "", 123):
-        with pytest.raises(ValueError):
-            routes._read_audio({"audio_base64": "QUJD", "mime_type": mime})
+        rejected = _voice_binary_request(b"ABC", mime)
+        assert rejected.status_code == 400, mime
+        assert rejected.json()["error"]["code"] == "invalid_audio"
 
 
 def test_utterance_id_is_bounded_and_never_used_for_authority():
@@ -278,7 +303,8 @@ def test_language_is_a_server_constant_not_a_browser_field():
     assert "VOICE_STT_LANGUAGE" in app_source
     assert routes.VOICE_STT_LANGUAGE == "auto"
     # The forwarded envelope carries exactly the STT contract's two fields.
-    assert "audioDataUrl" in app_source
+    assert '"audio": raw_audio' in app_source
+    assert "base64.b64encode(raw_body)" not in app_source
     assert '"language"' in app_source
 
 
@@ -298,6 +324,7 @@ def test_service_binding_transport_sends_both_opaque_clues():
     class FakeBinding:
         async def fetch(self, req):
             seen["headers"] = req["headers"]
+            seen["body"] = req["body"]
             return FakeResponse(json.dumps({"text": "안녕하세요"}, ensure_ascii=False))
 
     class FakeRequest:
@@ -321,7 +348,7 @@ def test_service_binding_transport_sends_both_opaque_clues():
     transport = routes.CloudflareVoiceSttServiceTransport(FakeBinding(), FakeRequest)
     status, raw = asyncio.run(
         transport.transcribe(
-            body={"language": "auto", "audioDataUrl": "data:audio/webm;base64,QUJD"},
+            body={"language": "auto", "mime_type": "audio/webm", "audio": b"ABC"},
             product_id="b62",
             session_id="sess-xyz",
         )
@@ -330,6 +357,9 @@ def test_service_binding_transport_sends_both_opaque_clues():
     assert json.loads(raw.decode("utf-8"))["text"] == "안녕하세요"
     assert seen["headers"]["x-padiem-product-id"] == "b62"
     assert seen["headers"]["x-padiem-auth-session-id"] == "sess-xyz"
+    assert seen["headers"]["Content-Type"] == "application/octet-stream"
+    assert seen["headers"]["X-Padiem-Audio-Type"] == "audio/webm"
+    assert seen["body"] == b"ABC"
     # The internal STT origin/path is never exposed to the browser.
     assert routes.STT_INTERNAL_ORIGIN.startswith("https://")
 

@@ -51,6 +51,7 @@ def test_worker_imports_only_stdlib_and_the_shared_contract():
         "urllib",
         "__future__",
         "js",
+        "pyodide",  # provided inside Python Workers runtime, not vendored
         # stdlib: wall-clock fail-closed timeout for the upstream fetch even
         # when the runtime has no AbortSignal.
         "asyncio",
@@ -99,8 +100,8 @@ def test_worker_never_hardcodes_a_provider_url_or_key():
 
 def test_worker_delegates_validation_and_parsing_to_the_contract():
     source = _source()
-    assert "contract.validate_transcribe_request" in source
-    assert "contract.build_groq_multipart_body" in source
+    assert "contract.validate_binary_transcribe" in source
+    assert "contract.groq_multipart_parts" in source
     assert "contract.parse_groq_transcription_response" in source
     assert "contract.build_live_token_request_body" in source
     assert "contract.extract_live_token" in source
@@ -116,7 +117,7 @@ def test_worker_uses_the_bounded_error_envelope():
 def test_build_script_allowlist_matches_worker_imports():
     build = BUILD.read_text(encoding="utf-8")
     assert (
-        'ALLOWED_THIRD_PARTY = frozenset(\n    {"workers", "voice_stt_contract", "voice_stt_caller_auth", "js"}\n)'
+        'ALLOWED_THIRD_PARTY = frozenset(\n    {"workers", "voice_stt_contract", "voice_stt_caller_auth", "js", "pyodide"}\n)'
         in build
     )
     assert (
@@ -154,6 +155,7 @@ def test_worker_uses_bounded_body_reading():
     source = _source()
     assert "await request.text()" not in source
     assert "contract.read_bounded_body" in source
+    assert "contract.read_bounded_binary" in source
     assert "contract.parse_declared_content_length" in source
     assert "body.getReader()" in source
 
@@ -203,7 +205,9 @@ def test_paid_routes_are_authorized_only_by_the_canonical_control_plane():
     ):
         assert forbidden not in source, forbidden
     # Nothing client-supplied is treated as identity: only the two opaque clues.
-    assert 'request.headers.get("x-padiem' not in source
+    assert 'request.headers.get("x-padiem-tier' not in source
+    assert 'request.headers.get("x-padiem-cost' not in source
+    assert 'request.headers.get("x-padiem-grant' not in source
     # The pipeline additionally insists on the documented authorization object.
     assert "isinstance(authorization, contract.CallerAuthorization)" in source
 
