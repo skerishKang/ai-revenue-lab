@@ -50,6 +50,10 @@ on:
       - "apps/padiem-chat/app/pc_device_pairing_store.py"
       - "apps/padiem-chat/app/queue_store_proxy.py"
       - "apps/padiem-chat/migrations/**"
+      # #9124 step 7: the helper's own door client runs against the real door here.
+      - "apps/claw-connect/claw_connect/helper_door_client.py"
+      - "apps/claw-connect/claw_connect/helper_device_key.py"
+      - "apps/claw-connect/claw_connect/enrollment_http.py"
   workflow_dispatch:
 
 permissions:
