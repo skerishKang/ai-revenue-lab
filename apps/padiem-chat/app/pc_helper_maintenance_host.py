@@ -823,8 +823,14 @@ async def maintenance_round(app, env, store):
         finally:
             # The service journal is visible even with the default WARNING
             # level. Never log the device itself or the exception payload.
-            logger.warning("pc_maintenance_candidate round=%s slot=%d %s", stamp, slot,
-                           " ".join(f"{key}={value}" for key, value in report.items()))
+            line = " ".join(f"{key}={value}" for key, value in report.items())
+            if (heal is not None and device not in managed and report["outcome"] != "dispatch_attempted"
+                    and not report["outcome"].startswith("error_")):
+                # #9496: the same verdict for the same PC is one line per hour, not one per round.
+                _log_once(app.state, device, "candidate:" + report["outcome"],
+                          "pc_maintenance_candidate round=%s slot=%d %s", stamp, slot, line)
+            else:
+                logger.warning("pc_maintenance_candidate round=%s slot=%d %s", stamp, slot, line)
 
 
 async def next_delay(store):

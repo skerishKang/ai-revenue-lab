@@ -34,12 +34,22 @@ def _waiting(state):
     return table
 
 
-def _owner_held(state):
-    """When each PC whose owner session could not be resolved may be tried again (one identity read per hour)."""
-    table = getattr(state, "pc_self_heal_owner_held", None)
+#: Verdicts that stay true for hours (a shared PC stays shared, a current PC stays current, an owner without a
+#: session stays without one): the PC is not read again for one retry period and its round line is written once
+#: per period. Offline and the transient refusals are not held, so a PC that comes back is healed on the next round.
+HELD = frozenset({
+    "owner_missing", "owner_ambiguous", "link_missing", "owner_setting_missing", "owner_setting_invalid",
+    "owner_auto_update_off", "owner_unresolved", "device_unverified", "managed_pc", "helper_not_installed",
+    "already_current", "already_verified", "reinstall_required", "attempts_exhausted", "retry_waits",
+})
+
+
+def _holds(state):
+    """Per PC: the held verdict and the moment it is looked at again."""
+    table = getattr(state, "pc_self_heal_holds", None)
     if not isinstance(table, dict):
         table = {}
-        state.pc_self_heal_owner_held = table
+        state.pc_self_heal_holds = table
     return table
 
 
@@ -125,57 +135,56 @@ async def consider_unmanaged_device(app, env, store, device, *, now=None, report
     if not self_heal_enabled(env):
         report["outcome"] = "switch_off"
         return
+    holds = _holds(state)
+    held = holds.get(device)
+    if held is not None and held[1] > now:
+        report["outcome"] = held[0]
+        return
+
+    def verdict(reason):
+        """The PC is not sent to now. A stable reason holds it; any other reason is looked at again next round."""
+        report["outcome"] = reason
+        _note(state, device, reason)
+        if reason in HELD:
+            holds[device] = (reason, now + RETRY_AFTER)
+        else:
+            holds.pop(device, None)
+
     history = await load_history(store, device)
     ordinal, why = plan_attempt(history, now=now)
     if ordinal is None:
-        report["outcome"] = why
-        _note(state, device, why)
-        return
+        return verdict(why)
     observation = await state.mesh_device_drive_store.load_helper_ready(device_id=device, include_versions=True)
     host._observation_diagnostic(report, observation, device, now)
     verified_at = latest_verified(history)
     seen = evidence(observation, device, newer_than=verified_at)
     report["maintenance_candidate"] = "self_heal_" + seen
     if seen in ("current", "not_installed") or (seen == "unknown" and verified_at is not None):
-        report["outcome"] = {"current": "already_current", "not_installed": "helper_not_installed"}.get(
-            seen, "already_verified")
-        _note(state, device, None)
-        return
+        return verdict({"current": "already_current", "not_installed": "helper_not_installed"}.get(
+            seen, "already_verified"))
     facts = await collect_authority_facts(request, device, now, report)
     intent, reason = admit_self_heal(env=env, **facts, observation=observation, ordinal=ordinal,
                                      verified_at=verified_at)
     if intent is None:
-        report["outcome"] = reason
-        _note(state, device, reason)
-        return
+        return verdict(reason)
     if not await store.reservable(device_id=device, source_sha256=intent.source_sha256):
-        report["outcome"] = "reservation_denied"
-        _note(state, device, "reservation_denied")
-        return
+        return verdict("reservation_denied")
     lane = lane_for(intent.source_sha256)
-    held = _owner_held(state)
-    if held.get(device) is not None and held[device] > now:
-        report.update(owner_session="no", outcome="owner_unresolved")
-        _note(state, device, "owner_unresolved")
-        return
     try:
         report["outcome"] = "resolve_owner_session"
         async with host.maintenance_owner_context(app, intent.user_id) as session:
-            held.pop(device, None)
             report.update(owner_session="yes", outcome="check_owner_authority")
             target, refusal = await self_heal_target(request, session, intent)
             if target is None:
-                report.update(owner_authority="denied", outcome=refusal)
-                _note(state, device, refusal)
-                return
+                report["owner_authority"] = "denied"
+                return verdict(refusal)
             report.update(owner_authority="passed", outcome="reserve_attempt")
             claim = await store.reserve(device_id=device, source_sha256=intent.source_sha256,
                                         now=host._stamp(now))
             if claim is None:
-                report["outcome"] = "reservation_denied"
-                _note(state, device, "reservation_denied")
-                return
+                return verdict("reservation_denied")
             await store.begin(claim, intent, now)
+            holds.pop(device, None)
             _note(state, device, None)
             # The audit row names what the decision rested on, before anything is sent.
             await host._notice(state, device, claim.token, "evidence_" + seen, failure=False, lane=lane)
@@ -183,9 +192,8 @@ async def consider_unmanaged_device(app, env, store, device, *, now=None, report
             await host._dispatch(request, env, store, claim, intent, target, session, None, now)
     except ValueError as exc:
         if str(exc) == "maintenance_owner_unresolved":
-            held[device] = now + RETRY_AFTER
-            report.update(owner_session="no", outcome="owner_unresolved")
-            _note(state, device, "owner_unresolved")
+            report["owner_session"] = "no"
+            verdict("owner_unresolved")
         else:
             raise
 
