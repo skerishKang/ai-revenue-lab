@@ -11,7 +11,7 @@ platform or provider numbers they are derived from.
 | project file request body | derived | one row's text + a bounded JSON envelope |
 | `MAX_PROJECT_FILES` / `MAX_PROJECT_TOTAL_CHARS` | removed | never enforced |
 | Drive case PDF | derived | Workers memory limit (128 MB) at ~2.33x peak |
-| voice STT envelope | kept + rationale | the STT contract's own 3 MiB decoded-audio ceiling |
+| voice STT envelope | kept + rationale | the provider's 25 MB direct-attachment ceiling |
 """
 from __future__ import annotations
 

@@ -456,6 +456,52 @@ async def test_invalid_language_is_rejected(runtime):
     assert budget.calls == []
 
 
+def _json_body_of_exact_size(total: int, payload: bytes = b'{"sessionId":"s"}') -> bytes:
+    """A valid JSON body padded with spaces to exactly ``total`` bytes."""
+    assert total >= len(payload)
+    return payload + b" " * (total - len(payload))
+
+
+async def test_live_token_body_boundary_is_its_own_8kib_ceiling(runtime):
+    """#9225: the Gemini token path keeps its small body bound, not the audio cap.
+
+    Drives the shipped ``Default.fetch`` so the route's own bound is exercised:
+    a mutation that applies the 25 MB transcription ceiling here accepts the
+    8 KiB + 1 body and fails this test. The matching transcription mutation is
+    caught by ``test_groq_audio_above_the_token_bound_still_reaches_groq``.
+    """
+    env = fw.enabled_env()
+    budget = fw.FetchBudget()
+    budget.response = fw.FakeUpstream(200, {"name": "auth_tokens/opaque-token"})
+    exact = _json_body_of_exact_size(runtime.LIVE_TOKEN_MAX_BYTES)
+    assert len(exact) == runtime.LIVE_TOKEN_MAX_BYTES == 8 * 1024
+    body = await _dispatch(runtime, env, budget, _live_token_request(exact))
+    assert body["ok"] is True and body["token"] == "auth_tokens/opaque-token"
+
+    over_env = fw.enabled_env()
+    over_budget = fw.FetchBudget()
+    over = _json_body_of_exact_size(runtime.LIVE_TOKEN_MAX_BYTES + 1)
+    body = await _dispatch(
+        runtime, over_env, over_budget, _live_token_request(over)
+    )
+    assert body == {"ok": False, "error": {"code": "request_too_large"}}
+    assert over_budget.calls == []
+    assert over_env.PADIEM_GEMINI_API_KEY.reads == 0
+
+
+async def test_groq_audio_above_the_token_bound_still_reaches_groq(runtime):
+    """The 8 KiB token bound is never reused as the transcription bound (#9225)."""
+    env = fw.enabled_env()
+    budget = fw.FetchBudget()
+    budget.response = fw.FakeUpstream(200, {"text": "네"})
+    audio = b"a" * (runtime.LIVE_TOKEN_MAX_BYTES + 1)
+    body = await _run_paid(
+        runtime, env, budget, _transcribe_request(audio=audio), TRANSCRIBE_ROUTE
+    )
+    assert body["ok"] is True and body["text"] == "네"
+    assert len(budget.calls) == 1
+
+
 # ---------------------------------------------------------------------------
 # Provider key presence and provider failure
 # ---------------------------------------------------------------------------
