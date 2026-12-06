@@ -110,6 +110,9 @@ $Script:PagesAliasRetrySeconds = 5
 # records FRONT_ROLLBACK_TIMEOUT and continues; the front then still serves the
 # failed deployment, which the summary states explicitly.
 $Script:RollbackTimeoutSeconds = 120
+# GitHub reads (git fetch here and on the deploy server) that fail for a moment are tried again
+# after a growing pause, at most five times. A definite answer stops at once.
+$Script:GithubRetryDelays = @(2, 4, 8, 16, 30)
 
 # Every npx call is npx.cmd on purpose: npm ships an npx.ps1 that runs
 # Set-StrictMode and re-parses $MyInvocation.Line, re-evaluating the ORIGINAL
@@ -278,14 +281,68 @@ function Assert-Com2DeploySummary([string]$Summary) {
     }
 }
 
+function Get-GithubFailureReason([string]$Text, [int]$ExitCode) {
+    # "" = a definite failure that another try cannot fix; otherwise a short reason
+    # for a transient one. Only the reason is ever printed, never the text.
+    $lowered = $Text.ToLowerInvariant()
+    $status = $null
+    if ($lowered -match 'http[/ ]?(?:\d(?:\.\d)?\s+)?(\d{3})') { $status = [int]$Matches[1] }
+    elseif ($lowered -match 'returned error:\s*(\d{3})') { $status = [int]$Matches[1] }
+    if ($null -ne $status) {
+        if ($status -eq 403) {
+            if ($lowered -match 'secondary rate limit|abuse') { return "http_403_secondary_rate_limit" }
+            return ""
+        }
+        if ($status -eq 408 -or $status -eq 429 -or ($status -ge 500 -and $status -le 599)) { return "http_$status" }
+        return ""
+    }
+    if ($lowered -match 'authentication failed|could not read username|permission denied|repository not found|bad credentials') { return "" }
+    if ($lowered -match 'connection (reset|refused|timed out|closed)|timed out|could not resolve host|network is unreachable|failed to connect|unexpected eof|rpc failed|broken pipe|tls handshake') { return "connection_error" }
+    return "exit_$ExitCode"
+}
+
+function Invoke-GithubRead([string]$Call, [scriptblock]$Action, [scriptblock]$Pause = { param($Seconds) Start-Sleep -Seconds $Seconds }, [int]$MaxRetries = -1) {
+    # A READ that may be repeated safely. Returns Code and Output; the caller keeps
+    # its own failure message. One line per retry: GITHUB_RETRY=<call> attempt=<n> reason=<kind>.
+    # MaxRetries -1 = every pause in the list; a dry run asks for 0 (it pins from local refs).
+    $limit = if ($MaxRetries -ge 0) { [Math]::Min($MaxRetries, $Script:GithubRetryDelays.Count) } else { $Script:GithubRetryDelays.Count }
+    $attempt = 0
+    while ($true) {
+        $savedPreference = $ErrorActionPreference
+        $ErrorActionPreference = "Continue"
+        try { $output = & $Action 2>&1 } finally { $ErrorActionPreference = $savedPreference }
+        $code = $LASTEXITCODE
+        if ($code -eq 0) { return [pscustomobject]@{ Code = 0; Output = $output } }
+        $reason = Get-GithubFailureReason ([string]($output | Out-String)) $code
+        if (-not $reason -or $attempt -ge $limit) {
+            return [pscustomobject]@{ Code = $code; Output = $output }
+        }
+        Write-Info "GITHUB_RETRY=$Call attempt=$($attempt + 1) reason=$reason"
+        & $Pause $Script:GithubRetryDelays[$attempt]
+        $attempt++
+    }
+}
+
+function Stop-ReleaseShaNotMain([string]$Given, [string]$ShaCommit, [string]$MainCommit) {
+    # One explicit line, then a non-zero exit. The STEP1_FAIL line stays: it is the
+    # terminal marker the concurrency guard looks for.
+    Write-Host "RELEASE_ABORT=sha_not_main sha=$ShaCommit main=$MainCommit"
+    $name = if ($Given) { $Given } else { "the default ref" }
+    Write-Host "STEP1_FAIL: $name ($ShaCommit) is not main ($MainCommit). Merge or pass the merged main."
+    try { Stop-Transcript | Out-Null } catch { }
+    exit 2
+}
+
 function Get-Com2OriginMain {
     # Read-only COM2-side freshness probe (the step-2 pin guard): fetch origin
     # in the OPS checkout, then read origin/main. Same cmd.exe->wsl rule as
     # Invoke-Com2 (quote-free lines only). Output is a single 40-char SHA;
     # never secrets (git refs only).
-    $fetch = & ssh -i $Script:Com2SshKey -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=30 $Script:Com2SshTarget "wsl git -C $Script:Com2OpsCheckout fetch -q origin" 2>$null
-    if ($LASTEXITCODE -ne 0) {
-        throw "COM2 origin fetch failed (exit $LASTEXITCODE)"
+    $fetch = Invoke-GithubRead "com2_git_fetch" {
+        & ssh -i $Script:Com2SshKey -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=30 $Script:Com2SshTarget "wsl git -C $Script:Com2OpsCheckout fetch -q origin"
+    }
+    if ($fetch.Code -ne 0) {
+        throw "COM2 origin fetch failed (exit $($fetch.Code))"
     }
     $out = & ssh -i $Script:Com2SshKey -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=10 $Script:Com2SshTarget "wsl git -C $Script:Com2OpsCheckout rev-parse origin/main" 2>$null
     if ($LASTEXITCODE -ne 0) {
@@ -761,8 +818,8 @@ $env:CLOUDFLARE_ACCOUNT_ID = $Script:CloudflareAccountId
 # COM2-side origin/main (which the launcher would fetch anyway) and abort in
 # seconds with an actionable message if COM2 has already moved past us.
 function Fetch-OriginFresh {
-    & git -C $RepoRoot fetch -q origin 2>$null
-    if ($LASTEXITCODE -ne 0) {
+    $fetched = Invoke-GithubRead "git_fetch" { & git -C $RepoRoot fetch -q origin } -MaxRetries $(if ($DryRun) { 0 } else { -1 })
+    if ($fetched.Code -ne 0) {
         if ($DryRun) {
             # No deploy risk in dry-run: pin from the refs we have.
             Write-Info "[DRYRUN] git fetch origin failed; pinning from the local refs (the COM2 origin/main check still guards every real run)."
@@ -792,7 +849,7 @@ function Resolve-CommitRef([string]$Ref) {
 $mainCommit = Resolve-CommitRef "origin/main"
 $shaCommit = Resolve-CommitRef $Sha
 if ($shaCommit -ne $mainCommit) {
-    throw "STEP1_FAIL: $Sha ($shaCommit) is not main ($mainCommit). Merge or pass the merged main."
+    Stop-ReleaseShaNotMain $Sha $shaCommit $mainCommit
 }
 Write-Info "release SHA = $shaCommit (== main)"
 Add-Summary "SHA=$shaCommit"
@@ -815,7 +872,14 @@ set -eu
 OPS=/opt/padiem/com2-deploy/ops
 SHA="__SHA__"
 UNIT="__UNIT__"
-git -C "$OPS" fetch -q origin
+n=0
+until git -C "$OPS" fetch -q origin; do
+  rc=$?
+  n=$((n + 1))
+  [ "$n" -le 5 ] || exit 1
+  echo "GITHUB_RETRY=com2_launcher_git_fetch attempt=$n reason=exit_$rc"
+  sleep $((n * 3))
+done
 git -C "$OPS" cat-file -e "$SHA^{commit}"
 systemd-run --unit="$UNIT" --collect --quiet -p "WorkingDirectory=$OPS" \
   /bin/bash -c "bash $OPS/deploy/host-com2/deploy_from_main.sh $SHA --apply --ops-checkout $OPS"

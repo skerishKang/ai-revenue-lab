@@ -6,7 +6,7 @@ import argparse
 import json
 import os
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 import re
 import shutil
@@ -22,6 +22,19 @@ from cloudflare_served_version import ServedVersionResolutionError, resolve_serv
 REPO = "skerishKang/ai-revenue-lab"
 SHA_RE = re.compile(r"[0-9a-f]{40}")
 WORKFLOW_WAIT = 65 * 60  # Includes the production jobs and time in the runner queue.
+COMMAND_TIMEOUT = 60
+# GitHub reads that fail for a moment (5xx, dropped connection, secondary rate limit)
+# are tried again after a growing pause, at most five times. Definite answers
+# (401, 404, 422 ...) stop at once.
+RETRY_DELAYS = (2, 4, 8, 16, 30)
+# A dispatch that may or may not have been accepted is looked up, never re-sent blindly:
+# the run needs a moment to appear in the listing, so the lookup is made twice.
+SETTLE_SECONDS = 15
+# Runs that started this long before the dispatch still count as "already started".
+STARTED_WINDOW = 600
+# The GitHub CLI, so a test can stand a fake in for it.
+GH = ("gh",)
+SLEEP = time.sleep
 CP_ROOT = "packages/padiem-control-plane"
 STT_ROOT = "apps/padiem-voice-stt"
 CHAT_ROOT = "apps/padiem-chat"
@@ -82,6 +95,52 @@ class ReleaseError(RuntimeError):
     """A bounded message safe for the release transcript."""
 
 
+class GithubError(ReleaseError):
+    """A failed GitHub call: ``transient`` says whether another try could help."""
+
+    def __init__(self, message: str, *, transient: bool, reason: str):
+        super().__init__(message)
+        self.transient = transient
+        self.reason = reason
+
+
+HTTP_STATUS = re.compile(r"HTTP[/ ]?(?:\d(?:\.\d)?\s+)?(\d{3})")
+GIT_STATUS = re.compile(r"returned error:\s*(\d{3})")
+AUTH_MARKERS = ("gh auth login", "bad credentials", "authentication failed",
+                "could not read username", "permission denied (publickey)",
+                "repository not found")
+CONNECTION_MARKERS = (
+    "connection reset", "connection refused", "connection timed out", "connection closed",
+    "i/o timeout", "tls handshake", "unexpected eof", "eof", "no such host", "dial tcp",
+    "temporary failure in name resolution", "could not resolve host", "network is unreachable",
+    "error connecting to", "failed to connect", "context deadline exceeded", "broken pipe",
+    "rpc failed", "timed out", "stream was not closed cleanly",
+)
+
+
+def classify_github_failure(returncode: int, stderr: str | None) -> tuple[bool, str]:
+    """(worth another try, short reason). Only the reason is ever printed."""
+    text = stderr or ""
+    lowered = text.lower()
+    found = HTTP_STATUS.search(text) or GIT_STATUS.search(text)
+    if found:
+        status = int(found.group(1))
+        if status == 403:
+            if "secondary rate limit" in lowered or "abuse" in lowered:
+                return True, "http_403_secondary_rate_limit"
+            if "rate limit" in lowered:
+                return False, "rate_limit_exhausted"
+            return False, "http_403"
+        if status in (408, 429) or 500 <= status <= 599:
+            return True, f"http_{status}"
+        return False, f"http_{status}"
+    if returncode == 4 or any(marker in lowered for marker in AUTH_MARKERS):
+        return False, "auth"
+    if any(marker in lowered for marker in CONNECTION_MARKERS):
+        return True, "connection_error"
+    return True, f"exit_{returncode}"
+
+
 @dataclass(frozen=True)
 class Plan:
     worker: Worker
@@ -91,18 +150,54 @@ class Plan:
     changed: bool
 
 
-def run(argv, label, *, cwd=None, data=None):
-    try:
-        output = subprocess.run(
-            argv, input=data, stdin=subprocess.DEVNULL if data is None else None,
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd, timeout=60,
-            text=True, encoding="utf-8", errors="replace", check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        raise ReleaseError(f"{label}: command unavailable or timed out") from None
-    if output.returncode != 0:
-        raise ReleaseError(f"{label}: command failed (exit {output.returncode})")
-    return output.stdout
+def run(argv, label, *, cwd=None, data=None, github=None, retry=True):
+    """Run one command. ``github`` names a GitHub call: its transient failures are tried
+    again (``retry``), and a line ``GITHUB_RETRY=<name> attempt=<n> reason=<kind>`` is
+    printed per retry. Neither the token nor any response text is ever printed."""
+    for attempt in range(len(RETRY_DELAYS) + 1):
+        try:
+            output = subprocess.run(
+                argv, input=data, stdin=subprocess.DEVNULL if data is None else None,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd, timeout=COMMAND_TIMEOUT,
+                text=True, encoding="utf-8", errors="replace", check=False,
+            )
+        except OSError:
+            if github is None:
+                raise ReleaseError(f"{label}: command unavailable or timed out") from None
+            raise GithubError(f"{label}: command unavailable", transient=False,
+                              reason="command_unavailable") from None
+        except subprocess.TimeoutExpired:
+            if github is None:
+                raise ReleaseError(f"{label}: command unavailable or timed out") from None
+            transient, reason, exit_code = True, "timeout", None
+        else:
+            if output.returncode == 0:
+                return output.stdout
+            if github is None:
+                raise ReleaseError(f"{label}: command failed (exit {output.returncode})")
+            transient, reason = classify_github_failure(output.returncode, output.stderr)
+            exit_code = output.returncode
+        shown = f"exit {exit_code}, {reason}" if exit_code is not None else reason
+        if not transient or not retry:
+            raise GithubError(f"{label}: command failed ({shown})", transient=transient, reason=reason)
+        if attempt == len(RETRY_DELAYS):
+            raise GithubError(f"{label}: still failing after {attempt} retries ({reason})",
+                              transient=True, reason=reason)
+        print(f"GITHUB_RETRY={github} attempt={attempt + 1} reason={reason}", flush=True)
+        SLEEP(RETRY_DELAYS[attempt])
+    raise AssertionError("unreachable")  # pragma: no cover
+
+
+def github_call_name(path: str) -> str:
+    if path.endswith("/dispatches"):
+        return "workflow_dispatch"
+    if "/attempts/" in path and "/jobs" in path:
+        return "run_jobs"
+    if path.startswith("workflows/") and "/runs" in path:
+        return "workflow_runs"
+    if path.startswith("runs/"):
+        return "run_status"
+    return "actions_api"
 
 
 def json_object(output, label):
@@ -167,19 +262,22 @@ class Release:
             raise ReleaseError(f"{worker.name}: expected one active version at 100% traffic") from None
 
     def github(self, path: str, *, payload: dict | None = None) -> str:
-        args = ["gh", "api", "-H", "X-GitHub-Api-Version: 2026-03-10"]
+        # A read is tried again on a transient failure. A write is sent exactly once
+        # here: re-sending it could start the workflow twice, so the caller decides.
+        args = [*GH, "api", "-H", "X-GitHub-Api-Version: 2026-03-10"]
         if payload is not None:
             args += ["--method", "POST", "--input", "-"]
         return run([*args, f"repos/{REPO}/actions/{path}"], "GitHub Actions API",
-                   data=json.dumps(payload) if payload is not None else None)
+                   data=json.dumps(payload) if payload is not None else None,
+                   github=github_call_name(path), retry=payload is None)
 
     def production_job(self, stage: Stage, run_id: int, attempt: int) -> dict | None:
         jobs = json_object(self.github(f"runs/{run_id}/attempts/{attempt}/jobs"), "workflow jobs")
         return next((job for job in jobs.get("jobs", []) if job.get("name") == stage.job), None)
 
     def job_log(self, run_id: int, attempt: int, job_id: int) -> str:
-        return run(["gh", "run", "view", str(run_id), "--repo", REPO, "--attempt", str(attempt),
-                    "--job", str(job_id), "--log"], "historical B62 deploy log")
+        return run([*GH, "run", "view", str(run_id), "--repo", REPO, "--attempt", str(attempt),
+                    "--job", str(job_id), "--log"], "historical B62 deploy log", github="run_log")
 
     def legacy_edge_sha(self, version: str, metadata: dict) -> tuple[str, str] | None:
         # B62 uploads predating the version tag can be linked through their
@@ -237,19 +335,71 @@ class Release:
         changes = changed_paths(self.repo, worker, sha, self.target)
         return Plan(worker, version, sha, evidence, bool(changes))
 
+    def started_run(self, stage: Stage, since: float) -> int | None:
+        """The run this dispatch already started, if any. Looked up twice because a run
+        takes a moment to show up. Several candidates are never guessed between."""
+        path = (f"workflows/{stage.workflow}/runs?event=workflow_dispatch&branch=main"
+                f"&head_sha={self.target}&per_page=30")
+        for _ in range(2):
+            SLEEP(SETTLE_SECONDS)
+            listing = json_object(self.github(path), "started workflow runs")
+            found = []
+            for candidate in listing.get("workflow_runs", []):
+                try:
+                    created = datetime.fromisoformat(
+                        str(candidate.get("created_at", "")).replace("Z", "+00:00")).timestamp()
+                except ValueError:
+                    continue
+                if (type(candidate.get("id")) is int and candidate.get("head_sha") == self.target
+                        and candidate.get("head_branch") == "main"
+                        and candidate.get("event") == "workflow_dispatch"
+                        and candidate.get("path") == f".github/workflows/{stage.workflow}"
+                        and created >= since):
+                    found.append(candidate["id"])
+            if len(found) > 1:
+                raise ReleaseError("several runs started for this dispatch; inspect Actions before retrying")
+            if found:
+                return found[0]
+        return None
+
     def dispatch(self, stage: Stage) -> int:
         main = run(["git", "ls-remote", "--exit-code", "origin", "refs/heads/main"],
-                   "refresh GitHub main before dispatch", cwd=self.repo)
+                   "refresh GitHub main before dispatch", cwd=self.repo, github="git_ls_remote")
         if main.split() != [self.target, "refs/heads/main"]:
             raise ReleaseError("main advanced before dispatch; rerun with the current main SHA")
         payload = {"ref": "main", "inputs": {"mode": stage.mode, "target_sha": self.target,
                                              "confirmation": stage.confirmation}}
-        receipt = json_object(self.github(f"workflows/{stage.workflow}/dispatches", payload=payload),
-                              "workflow dispatch receipt")
-        run_id = receipt.get("workflow_run_id")
-        if type(run_id) is not int or run_id <= 0:
-            raise ReleaseError("dispatch returned no run ID; inspect Actions before retrying")
-        return run_id
+        path = f"workflows/{stage.workflow}/dispatches"
+        since = datetime.now(timezone.utc).timestamp() - STARTED_WINDOW
+        for attempt in range(len(RETRY_DELAYS) + 1):
+            accepted = False
+            try:
+                output = self.github(path, payload=payload)
+            except GithubError as error:
+                if not error.transient:
+                    raise
+                reason = error.reason
+            else:
+                try:
+                    run_id = json_object(output, "workflow dispatch receipt").get("workflow_run_id")
+                except ReleaseError:
+                    run_id = None
+                if type(run_id) is int and run_id > 0:
+                    return run_id
+                accepted, reason = True, "receipt_unreadable"
+            # The request may have been accepted even though the answer was lost. Look
+            # for the run it started BEFORE anything is sent again.
+            started = self.started_run(stage, since)
+            if started is not None:
+                print(f"GITHUB_RESUME=workflow_dispatch run={started}", flush=True)
+                return started
+            if accepted:
+                raise ReleaseError("dispatch returned no run ID; inspect Actions before retrying")
+            if attempt == len(RETRY_DELAYS):
+                raise ReleaseError(f"workflow dispatch still failing after {attempt} retries ({reason})")
+            print(f"GITHUB_RETRY=workflow_dispatch attempt={attempt + 1} reason={reason}", flush=True)
+            SLEEP(RETRY_DELAYS[attempt])
+        raise AssertionError("unreachable")  # pragma: no cover
 
     def wait(self, stage: Stage, run_id: int) -> None:
         deadline = time.monotonic() + WORKFLOW_WAIT
