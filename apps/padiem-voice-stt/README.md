@@ -176,7 +176,7 @@ reproduce it:
   inside one turn (`test_voice_stt_long_utterance_87.py`);
 - one Live turn is one row — chunks merge and commit only at the turn boundary;
 - the Groq fallback cuts at a **real speech pause** (min 4s, silence 700ms, hard
-  max 20s), never at a fixed 5500ms clock;
+  max 30s), never at a fixed 5500ms clock;
 - a retired session's cached tail is drained with `audioStreamEnd`;
 - audio captured during a session rotation is replayed into the new session;
 - a re-finalised utterance is dropped by deterministic utterance identity.
@@ -185,15 +185,17 @@ reproduce it:
 
 ```bash
 cd apps/padiem-voice-stt
-python -m pytest -q          # 254 tests, no Cloudflare runtime required
+python -m pytest -q          # 277 tests, no Cloudflare runtime required
 ```
 
 `tests/test_voice_stt_worker_dispatch.py` drives the real `Default.fetch`
 through a fake Workers runtime and fake Control Plane bindings, so the OFF gate,
 the caller-authority denials, body bounds, missing keys and malformed inputs are
 exercised as behaviour rather than as static string checks. The size boundary is
-tested at the **real 5 MiB** `MAX_REQUEST_BYTES` (exact, +1 byte, single
-undivided chunk, declared-length lie), not at a small stand-in size.
+tested at the **real 25,000,000-byte** `MAX_AUDIO_BYTES` raw binary body (exact,
++1 byte, single undivided chunk, declared-length lie), not at a small stand-in
+size. The live-token route keeps its own 8 KiB body bound, so the audio ceiling
+never applies to the Gemini token path.
 
 ## Not implemented in this slice
 

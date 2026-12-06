@@ -122,3 +122,41 @@ def test_live_token_and_browser_speech_have_no_new_audio_guard():
     source = inspect.getsource(voice.voice_live_token)
     assert "GROQ_DIRECT_ATTACHMENT_BYTES" not in source
     assert "MAX_VOICE_TRANSCRIBE_BYTES" not in source
+
+
+def _live_token_body_of_exact_size(total: int) -> bytes:
+    payload = b'{"sessionId":"s"}'
+    assert total >= len(payload)
+    return payload + b" " * (total - len(payload))
+
+
+def test_live_token_keeps_its_own_8kib_bound_not_the_audio_ceiling():
+    """#9225: the Gemini token route is not widened with the Groq audio cap.
+
+    A mutation that reuses ``GROQ_DIRECT_ATTACHMENT_BYTES`` for this route would
+    accept the 8 KiB + 1 body and fail here; the matching Worker-side boundary
+    lives in ``test_voice_stt_worker_dispatch.py``.
+    """
+    limit = voice.MAX_VOICE_LIVE_TOKEN_BYTES
+    assert limit == 8 * 1024
+    app = Starlette(routes=[
+        Route("/api/voice/live-token", voice.voice_live_token, methods=["POST"])
+    ])
+
+    async def post(body):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="https://unit.invalid",
+        ) as client:
+            return await client.post(
+                "/api/voice/live-token", content=body,
+                headers={"Content-Type": "application/json"},
+            )
+
+    exact = asyncio.run(post(_live_token_body_of_exact_size(limit)))
+    # Past the byte check: the unsigned test request stops at authentication.
+    assert exact.status_code == 401
+    assert exact.json()["error"]["code"] == "voice_signin_required"
+
+    over = asyncio.run(post(_live_token_body_of_exact_size(limit + 1)))
+    assert over.status_code == 413
+    assert over.json()["error"]["code"] == "request_too_large"
