@@ -87,10 +87,11 @@ class Rig:
     """One supervisor timer pass at a time, each in a 'fresh process' like main()."""
 
     def __init__(self, folder, *, stability, ordered=False, start=1_800_000_000.0,
-                 marker=None, monitor=None):
+                 marker=None, monitor=None, run_log=None):
         root = Path(folder)
         self.state, self.beat = str(root / "d.json"), str(root / "h.json")
         self.marker, self.monitor = marker, monitor
+        self.run_log = run_log
         self.stability, self.ordered = stability, ordered
         self.now, self.pc = start, _PC()
         self.events, self.errors, self.route_calls = [], [], []
@@ -139,6 +140,9 @@ class Rig:
             return None
         for event in decision.events:
             self.events.append((self.now, event))
+        if self.run_log is not None:
+            with self.run_log.open("a", encoding="utf-8") as handle:
+                handle.write(supervisor.log_line(decision) + "\n")
         return decision
 
     def faults(self):
