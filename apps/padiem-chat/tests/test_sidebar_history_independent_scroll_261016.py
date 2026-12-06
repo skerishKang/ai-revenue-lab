@@ -16,10 +16,11 @@ def test_sidebar_stylesheets_load_once_and_keep_their_handlers():
         assert styles.count("sidebar.css") == 1
         assert "sidebar-history-scroll.css" not in styles
         assert len(styles) == len(set(styles))
-        assert styles.index("sidebar.css") < styles.index("sidebar-section-polish.css")
+        assert styles.index("sidebar.css") < styles.index("sidebar-unified.css")
+        assert "sidebar-section-polish.css" not in styles
         assert styles.count("sidebar-section-controls.css") == 1
         assert styles.index("sidebar-unified.css") < styles.index("sidebar-section-controls.css")
-        assert styles.index("sidebar-section-controls.css") < styles.index("sidebar-section-polish.css")
+        assert styles.index("sidebar-section-controls.css") < styles.index("interaction-polish.css")
     assert {"historySection", "historyList"}.issubset(markup["ids"])
     assert "sidebar-bottom" in markup["classes"]
     assert "historyList historyEmpty" in markup["aria_controls"]
@@ -61,7 +62,7 @@ def test_mobile_drawer_can_scroll_both_level_and_recent_history():
 
 
 def test_clean_rows_keep_secondary_actions_and_interactive_states():
-    rules = rules_for_sheet("sidebar-section-polish.css")
+    rules = rules_for_sheet("sidebar-unified.css")
     layout = "html:not([data-glass-mode]) body .app-shell .sidebar :is(.project-row, .history-row)"
     row, = (rule.declarations for rule in rules if layout in rule.selectors)
     assert row["border"] == "0"
@@ -83,11 +84,22 @@ def test_clean_rows_keep_secondary_actions_and_interactive_states():
     assert any(controls in rule.selectors and rule.declarations.get("border") == "0"
                and rule.declarations.get("background") == "transparent"
                for rule in rules_for_sheet("sidebar-unified.css"))
+    parent_actions = "html body .app-shell .sidebar .history-row .history-actions"
+    open_actions = "html body .app-shell .sidebar .history-actions[open]"
+    positioned, = (rule.declarations for rule in rules_for_sheet("sidebar-unified.css")
+                   if rule.selectors == [parent_actions])
+    assert positioned == {"position": "relative"}
+    opened, = (rule.declarations for rule in rules_for_sheet("sidebar-unified.css")
+               if rule.selectors == [open_actions])
+    assert opened == {"z-index": "10"}
 
 
 def test_css_only_no_session_storage_or_server_modification():
-    for name in ("sidebar.css", "sidebar-section-polish.css", "sidebar-unified.css"):
+    for name in ("sidebar.css", "history.css", "sidebar-unified.css"):
         assert css_facts(name)["storage_tokens"] == ()
-    menu, = (rule.declarations for rule in rules_for_sheet("sidebar-unified.css")
-             if "html body .app-shell .sidebar .history-actions-menu" in rule.selectors)
+    menu, = (rule.declarations for rule in rules_for_sheet("history.css")
+             if ".history-actions-menu" in rule.selectors)
+    assert menu["right"] == "0"
+    assert menu["top"] == "calc(100% + 4px)"
     assert menu["background"] == "var(--sidebar)"
+    assert menu["z-index"] == "12"

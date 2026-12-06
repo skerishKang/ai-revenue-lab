@@ -8,6 +8,7 @@ be folded across selectors or reordered. The digest was re-pinned once, in
 #9458, after the glass wrapper reset was widened from the signed-in state to
 `.sidebar-bottom .sidebar-account` so the account wrapper stops painting a
 second cell inside the login button cell (rule count and declarations unchanged).
+The C4 digest also includes the title-filter selector absorbed into that same reset.
 """
 from __future__ import annotations
 
@@ -20,7 +21,7 @@ from _support import theme_sheets as sheets
 SHEET = "padiem-glass.css"
 TOKENS = "padiem-tokens.css"
 GLASS = 'html[data-theme="padiem-glass"]'
-BASELINE = "0ba96a179d8fe77ed074dca3990c124e3350b21883e06f82bc70cfe6349b50c2"
+BASELINE = "2e25101de3561fb3786f07b2cb24866cfe5c715679fa838781f5e86e5ba92ff6"
 
 NEW_ROLES = {
     "--glass-content-ink": ("#17212a", 8),
@@ -86,6 +87,21 @@ def test_each_pure_role_read_expands_back_to_the_original_declaration():
     assert reads == Counter({name: n for name, (_literal, n) in ROLES.items()})
     encoded = json.dumps(restored, ensure_ascii=False, separators=(",", ":"))
     assert hashlib.sha256(encoded.encode("utf-8")).hexdigest() == BASELINE
+
+
+def test_c4_title_filter_reuses_the_account_reset_with_exact_values():
+    account = 'html[data-theme="padiem-glass"] .sidebar-bottom .sidebar-account'
+    titles = ':is(.project-row > .project-item, .history-row > .history-item)'
+    reset, = (rule for rule in sheets.rules(SHEET)
+              if account in rule.selector and titles in rule.selector
+              and 'html[data-theme="padiem-glass"] body .app-shell .sidebar' in rule.selector)
+    assert [(decl.prop, decl.value) for decl in reset.decls] == [
+        ("background", "transparent"),
+        ("border-color", "transparent"),
+        ("box-shadow", "none"),
+        ("backdrop-filter", "none"),
+        ("-webkit-backdrop-filter", "none"),
+    ]
 
 
 def test_sheet_retains_original_rule_declaration_count_and_no_important():

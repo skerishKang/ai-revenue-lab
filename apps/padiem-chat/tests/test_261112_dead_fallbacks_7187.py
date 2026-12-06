@@ -56,7 +56,6 @@ EDITED = (
     STATIC / "pc-file-exchange.css",
     STATIC / "projects.css",
     STATIC / "sidebar.css",
-    STATIC / "sidebar-section-polish.css",
     COUNCIL / "council-app.css",
     # 8차: 유틸·연결 화면 시트. index.html 안에서만 열리고 padiem-tokens.css를
     # 먼저 로드하므로 같은 기준(다섯 테마 공통 정의 토큰)을 적용했다.

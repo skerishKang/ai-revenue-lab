@@ -86,7 +86,7 @@
   --themes-c3-empty-copy-ink: var(--muted);
   --themes-c3-page-background: var(--bg);
   /* #8210: 왼쪽 메뉴의 칸 규격 — 여백·모서리·높이를 한 곳에서 정한다. */
-  /* #7811 token-family --sidebar sha256=2fcac6ae3dfcbcbb64a31072baff7a01312af4fdc119f2cdf0457337f3486158 */
+  /* #7811 token-family --sidebar sha256=5fac2d2c2fcc8e810b3bc28c327c4b140a00ef3825eefa9269f6adc60aee2a5e */
   --sidebar-utility-avatar-ink: #17324a;
   --sidebar-utility-avatar-edge: #52677a;
   --sidebar-utility-expired-ink: #7f1d1d;
@@ -1443,10 +1443,8 @@
   --interaction-polish-jump-shadow: 0 8px 22px rgba(28, 38, 49, .16), inset 0 1px 0 rgba(255, 255, 255, .82);
   --interaction-polish-jump-hover-bg: rgba(255, 255, 255, .92);
   --interaction-polish-jump-focus-edge: rgba(79, 134, 173, .55);
-  /* #7811 sidebar-section-polish.css(261129): 프로젝트·히스토리 행과 섹션
-     토글의 흰 베일 스케일. 값은 치환 전 사용처 리터럴 그대로이고 :root에만
-     둔다. */
-  /* #7811 token-family --sidebar-section-polish sha256=ff22687a507305b7f1c0559baf5ef499ba01e42d10e314960cee2c181846bb8b */
+  /* #7811 sidebar 역할: 프로젝트·히스토리 행과 섹션 토글의 흰 베일
+     스케일. 값은 치환 전 사용처 리터럴 그대로이고 :root에만 둔다. */
   --sidebar-section-polish-row-bg: rgba(255, 255, 255, .10);
   --sidebar-section-polish-row-hover-bg: rgba(255, 255, 255, .16);
   --sidebar-section-polish-row-current-bg: rgba(255, 255, 255, .20);

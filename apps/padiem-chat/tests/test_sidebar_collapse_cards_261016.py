@@ -1,8 +1,11 @@
 """Focused #4890 follow-up: one-cell project/history controls and equal home cards."""
 import re
 
+import pytest
+
 from _support.claw_static import sheet
-from css_rules import rules_for_sheet
+from _support.sidebar_history_scroll import markup_facts
+from css_rules import parse_rules, rules_for_sheet
 from _support.sidebar_collapse import (
     app_source,
     chat_history_module_source,
@@ -10,12 +13,10 @@ from _support.sidebar_collapse import (
     index_html,
     project_module_source,
     sidebar_section_collapse_js,
-    sidebar_section_polish_css,
 )
 
 HTML = index_html()
 JS = sidebar_section_collapse_js()
-CSS = sidebar_section_polish_css()
 APP = app_source() + chat_history_module_source() + project_module_source()  # R5 module-owned rows
 
 
@@ -62,16 +63,101 @@ def test_both_action_pairs_share_background_and_transparent_child_controls():
     assert hidden == {"display": "none"}
 
 
+HOME_CARD_SIZING_PROPS = frozenset({"grid-auto-rows", "height", "min-height", "max-height"})
+HOME_GRID = '.app-shell[data-state="home"] .starter-grid'
+HOME_CARDS = [
+    f'{HOME_GRID} > .starter',
+    f'{HOME_GRID} > .document-starter-shell',
+    f'{HOME_GRID} .document-starter-shell > .starter',
+]
+HOME_CARD_SIZING_CONTRACT = [
+    {
+        "sheet": "padiem-first-use.css", "media": None, "selectors": [HOME_GRID],
+        "declarations": {"grid-auto-rows": "145px"},
+    },
+    {
+        "sheet": "padiem-first-use.css", "media": None, "selectors": HOME_CARDS,
+        "declarations": {"height": "100%", "min-height": "0", "max-height": "none"},
+    },
+    {
+        "sheet": "voice-composer.css", "media": None,
+        "selectors": [
+            '.app-shell[data-state="chat"] .starter-grid > .starter',
+            '.app-shell[data-state="chat"] .starter-grid > .document-starter-shell',
+        ],
+        "declarations": {"height": "145px", "min-height": "145px", "max-height": "145px"},
+    },
+    {
+        "sheet": "voice-composer.css", "media": None,
+        "selectors": ['.starter-grid .document-starter-shell > .starter'],
+        "declarations": {"height": "100%", "min-height": "145px", "max-height": "145px"},
+    },
+    {
+        "sheet": "voice-composer.css", "media": "(max-width: 620px)",
+        "selectors": [
+            '.app-shell[data-state="chat"] .starter-grid > .starter',
+            '.app-shell[data-state="chat"] .starter-grid > .document-starter-shell',
+            '.starter-grid .document-starter-shell > .starter',
+        ],
+        "declarations": {"height": "145px", "min-height": "145px", "max-height": "145px"},
+    },
+    {
+        "sheet": "shared-six-panel-frame.css", "media": None, "selectors": ['.starter-grid'],
+        "declarations": {"grid-auto-rows": "minmax(145px, auto)"},
+    },
+    {
+        "sheet": "interaction-polish.css", "media": "(max-width: 620px)",
+        "selectors": ['.app-shell[data-layout-variant="conversation"] #emptyState:not([hidden]) .starter'],
+        "declarations": {"min-height": "84px"},
+    },
+]
+
+
+def _home_card_sizing_facts(read=sheet):
+    """Every sizing declaration that can affect home cards after first-use loads."""
+    markup = markup_facts()
+    ordered = list(dict.fromkeys(markup["stylesheets"] + markup["react_stylesheets"]))
+    facts = []
+    for name in ordered[ordered.index("padiem-first-use.css"):]:
+        for rule in parse_rules(read(name)):
+            sizing = {prop: value for prop, value in rule.declarations.items()
+                      if prop in HOME_CARD_SIZING_PROPS}
+            if not sizing:
+                continue
+            is_card = any(
+                ".document-formats-toggle" not in selector
+                and (".starter-grid" in selector
+                     or ".document-starter-shell" in selector
+                     or selector.endswith(".starter"))
+                for selector in rule.selectors
+            )
+            if is_card:
+                facts.append({
+                    "sheet": name, "media": rule.media, "selectors": rule.selectors,
+                    "declarations": sizing,
+                })
+    return facts
+
+
 def test_four_home_cards_equal_while_upload_button_remains_nested():
-    assert CSS.count('grid-auto-rows: 145px;') == 1
-    assert 'grid-auto-rows: 116px;' not in CSS
-    assert 'grid-auto-rows: 88px;' not in CSS
-    assert 'No narrower viewport override' in CSS
-    assert '.document-starter-shell > .starter' in CSS
-    assert 'data-state="home"' in CSS
-    assert 'href="./sidebar-section-polish.css"' in HTML
-    assert HTML.index('href="./sidebar-section-polish.css"') > HTML.index('href="./sidebar-unified.css"')
+    # Includes @media and every later sheet. There is exactly one home-specific
+    # grid-auto-rows override; the pre-existing compatible rules are pinned too.
+    assert _home_card_sizing_facts() == HOME_CARD_SIZING_CONTRACT
+    assert 'href="./padiem-first-use.css"' in HTML
+    assert 'href="./sidebar-section-polish.css"' not in HTML
     assert HTML.index('src="./sidebar-section-collapse.js"') > HTML.index('src="./app.js"')
+
+
+def test_home_card_height_guard_rejects_a_narrow_media_override():
+    mutated = sheet("interaction-polish.css") + """
+@media (max-width: 768px) {
+  .app-shell[data-state="home"] .starter-grid { grid-auto-rows: 116px; }
+}
+"""
+    with pytest.raises(AssertionError, match="116px"):
+        assert _home_card_sizing_facts(
+            lambda name: mutated if name == "interaction-polish.css" else sheet(name)
+        ) == HOME_CARD_SIZING_CONTRACT
 
 def test_owner_seamless_sidebar_cells_and_centered_secondary_controls():
     """One visible row surface; gear/menu controls share its paint & center axis."""
@@ -97,10 +183,15 @@ def test_owner_seamless_sidebar_cells_and_centered_secondary_controls():
     assert action["min-width"] == "44px"
     assert action["min-height"] == "44px"
 
-    # Bundle 6 keeps SVG/Glass filters here. The create contract is parsed in controls.
-    assert ".project-row > .project-manage svg" in CSS
-    assert ".history-row .history-more svg" in CSS
-    assert "transform: none;" in CSS
+    # Bundle 6 keeps exact per-selector SVG contracts in unified.
+    manage_svg = f"{manage_selector} svg"
+    more_svg = "html body .app-shell .sidebar .history-row .history-more svg"
+    common_svg, = (rule.declarations for rule in unified
+                   if rule.selectors == [manage_svg, more_svg])
+    assert common_svg == {
+        "display": "block", "flex": "0 0 19px", "width": "19px", "height": "19px",
+        "margin": "0", "transform": "none", "vertical-align": "middle",
+    }
     create_selector = "html body .app-shell .sidebar #projectsSection #projectCreateButton"
     create, = (rule.declarations for rule in rules_for_sheet("sidebar-section-controls.css")
                if rule.selectors == [create_selector])
@@ -158,8 +249,13 @@ def test_project_and_history_title_do_not_blur_half_of_single_cell():
     assert "backdrop-filter: blur(" in theme
     # A transparent title button still creates a separate backdrop-blur region.
     # Disable the effect on the two titles, not on the entire sidebar.
-    assert ":is(.project-row > .project-item, .history-row > .history-item)" in CSS
+    glass_selector = (
+        'html[data-theme="padiem-glass"] body .app-shell .sidebar '
+        ':is(.project-row > .project-item, .history-row > .history-item)'
+    )
+    glass_filter, = (rule.declarations for rule in rules_for_sheet("padiem-glass.css")
+                     if glass_selector in rule.selectors)
     # #8340: no other glass rule sets these on the title buttons, so !important is gone.
-    assert "-webkit-backdrop-filter: none;" in CSS
-    assert "backdrop-filter: none;" in CSS
+    assert glass_filter["-webkit-backdrop-filter"] == "none"
+    assert glass_filter["backdrop-filter"] == "none"
     assert "backdrop-filter: none" not in JS

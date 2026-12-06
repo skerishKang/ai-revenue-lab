@@ -1,0 +1,88 @@
+{
+  "bundle": 6,
+  "role": "C4 remaining row states, icons, Glass filters and home cards",
+  "base_sha": "72902bed69d8b1188fa61f4b669ef9fe54230de4",
+  "merged_main_sha": "11a8eea9b3b3b24a7970a9d619ae9bdab2457dd9",
+  "method": {
+    "server": "two fixed local static trees",
+    "browser": "Chromium with synthetic signed-in API responses",
+    "external_requests": "aborted",
+    "history_rows": 26,
+    "require_raw_pixels": 0,
+    "require_noise_pixels": 0,
+    "require_equal_computed_markers": true
+  },
+  "state_matrix": {
+    "cases": 165,
+    "raw_pixel_max": 0,
+    "noise_pixel_max": 0,
+    "state_failures": 0,
+    "computed_mismatches": 0,
+    "seconds": 2111.3,
+    "themes": ["light", "dark", "padiem-glass", "cinematic", "padiem-home"],
+    "viewports": ["1440x950", "768x900", "390x844"],
+    "states": [
+      "drawer-closed",
+      "history",
+      "collapsed",
+      "history-scrolled",
+      "history-folded",
+      "history-menu",
+      "util",
+      "project-current",
+      "history-focus",
+      "action-focus",
+      "section-focus"
+    ],
+    "scroll_assertions": "history list scrollTop > 0 and mobile drawer opened for each relevant state",
+    "section_focus_assertion": "projectsToggleButton has focus-visible",
+    "home_card_assertion": "gridAutoRows is 145px in every case; card height also matches the base",
+    "menu_assertion": "open history menu paint, position, background and stacking match the base"
+  },
+  "standard_home_login": {
+    "tool": "tools/chat_pixel_compare.py --only screen=home-login",
+    "cases": 10,
+    "raw_pixel_max": 0,
+    "noise_pixel_max": 0,
+    "seconds": 132.4
+  },
+  "control": {
+    "cases": 2,
+    "combos": ["padiem-glass__768x900__history-scrolled", "dark__390x844__history-menu"],
+    "raw_pixel_max": 0,
+    "noise_pixel_max": 0,
+    "seconds": 26.3
+  },
+  "tamper": {
+    "combo": "dark__768x900__project-current",
+    "token": "--sidebar-history-scroll-row-active-bg",
+    "mutation": "rgba(255,255,255,.12) to rgba(255,0,0,1)",
+    "raw_pixels": 10022,
+    "noise_pixels": 10020,
+    "computed_mismatch_detected": true,
+    "seconds": 31.4
+  },
+  "stylesheet_load": {
+    "retired_stylesheet_elements_per_document": 0,
+    "retired_react_operational_imports": 0,
+    "controls_css_elements_per_document": 1,
+    "react_operational_imports_of_controls_css": 1,
+    "order": "sidebar-unified.css < sidebar-section-controls.css < interaction-polish.css",
+    "duplicate_local_stylesheet_urls": 0
+  },
+  "main_drift_overlap": {
+    "added_main_commits": 6,
+    "sidebar_css_or_pixel_contract_overlap": false,
+    "decision": "Carry forward unrelated drift; validate the exact CSS revision against the pinned base."
+  },
+  "asset_sha256": {
+    "apps/padiem-chat/static/sidebar-unified.css": "b2d00aca7df459d6936ac3150be7ab57dd2c18bee6452b676a18fd4dfea7678f",
+    "apps/padiem-chat/static/padiem-first-use.css": "fcf43e95c7f248eb1221ca3be4f3c0c0cdd240bab0803713945751d04ea50514",
+    "apps/padiem-chat/static/history.css": "d7e45da62a19b32dc457acbdb6c463eef797c943d2b0ea8a889a82c9cbbdc8c2",
+    "apps/padiem-chat/static/padiem-glass.css": "d51f007e1a9300b6e0016c97d110b38fa14a591d26dbaea5a33f6139d864d058",
+    "apps/padiem-chat/static/padiem-tokens.css": "6d2fe18ef30e9c09baead0fbcd7b320b5e85bbb3ffe3849d8eeaa7454737d865",
+    "apps/padiem-chat/static/index.html": "769cd3e1f60bfe79cbc9fd701dba54327e08cfe9da2355246db8f4f07beabbb3",
+    "apps/padiem-chat-react/src/styles/operational.css": "189d7bba0ee169ee35fa69b956a5612e0307c0d9346ad0e959c2ac3863a89973"
+  },
+  "contrast_changes": "none found or made"
+}

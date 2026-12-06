@@ -82,6 +82,18 @@ html body .app-shell .sidebar :is(.project-row, .history-row) {
   background: var(--sidebar-section-polish-row-bg);
   position: relative;
 }
+html:not([data-glass-mode]) body .app-shell .sidebar :is(.project-row, .history-row) {
+  background: transparent;
+  border: 0;
+  border-radius: 11px;
+  overflow: visible;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+html:not([data-glass-mode]) body .app-shell .sidebar :is(.project-row, .history-row):is(:hover, :focus-within) {
+  background: var(--sidebar-history-scroll-row-hover-bg);
+}
 html body .app-shell .sidebar :is(.project-row, .history-row)
   > :is(.project-item, .history-item, .project-manage, .history-actions),
 html body .app-shell .sidebar .history-row .history-actions > .history-more {
@@ -129,11 +141,19 @@ html body .app-shell .sidebar .project-row > .project-manage {
   line-height: 1;
   font-size: 0;
 }
-html body .app-shell .sidebar .project-row > .project-manage svg {
-  width: 19px;
-  height: 19px;
+html:not([data-glass-mode]) body .app-shell .sidebar .project-row:has(.project-item[aria-current="true"]),
+html body .app-shell .sidebar .history-row:has(.history-item[aria-current="page"]) {
+  background: var(--sidebar-history-scroll-row-active-bg);
+}
+html body .app-shell .sidebar .project-row > .project-manage svg,
+html body .app-shell .sidebar .history-row .history-more svg {
   display: block;
   flex: 0 0 19px;
+  width: 19px;
+  height: 19px;
+  margin: 0;
+  transform: none;
+  vertical-align: middle;
 }
 html body .app-shell .sidebar .history-actions > .history-more {
   display: flex;
@@ -157,22 +177,6 @@ html body .app-shell .sidebar .history-row .history-more:hover {
 }
 html body .app-shell .sidebar .history-row .history-actions { position: relative; }
 html body .app-shell .sidebar .history-actions[open] { z-index: 10; }
-/* Original delete popup remains a distinct temporary menu, not a second
- * permanent cell; anchor it directly to the integrated right-hand icon. */
-html body .app-shell .sidebar .history-actions-menu {
-  right: 0;
-  top: calc(100% + 4px);
-  background: var(--sidebar);
-  z-index: 12;
-}
-/* Project and recent-section headings now share the same baseline.
- * Preserve each section's plus-button and existing rendering. */
-
-html body .app-shell .sidebar #historySection > h2 {
-  margin: 12px 10px 8px;
-  padding: 0;
-}
-html body .app-shell .sidebar #projectsSection .section-heading-row h2 { margin: 0; }
 /* Keep focused action elements accessible without changing the theme. */
 .sidebar .sidebar-unified-row :is(button):focus-visible,
 .sidebar :is(.project-row, .history-row) :is(button, summary):focus-visible {

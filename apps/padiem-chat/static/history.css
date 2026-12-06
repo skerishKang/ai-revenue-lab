@@ -489,7 +489,7 @@ html[data-theme="padiem-glass"] .auth-panel {
 /* #6119: the recent list is loading, never blank — gray rows while the read
    is in flight, and one honest failure row with its retry button when the
    read produced no answer. Keep the skeleton visible through the row paint in
-   sidebar-section-polish.css. The shimmer uses the sidebar row-state alphas. */
+   sidebar-unified.css. The shimmer uses the sidebar row-state alphas. */
 html body .app-shell .sidebar .history-row.history-skeleton {
   min-height: 44px;
   margin: 2px 0;
@@ -665,7 +665,9 @@ html body .app-shell .sidebar .history-row.history-skeleton {
   padding: 5px;
   border: 1px solid var(--line);
   border-radius: 11px;
+  background: var(--sidebar);
   box-shadow: var(--history-actions-popup-shadow);
+  z-index: 12;
 }
 /* Only an open row draws the menu. An absolutely positioned child of a closed
  * <details> still gets a hit-test box in Chromium, so it would otherwise sit

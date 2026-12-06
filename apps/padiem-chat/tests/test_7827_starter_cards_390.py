@@ -22,12 +22,14 @@ from __future__ import annotations
 # #8060: shipped reads live in _support; assertions stay here.
 from _support.ui_sheet_source_261103 import (
     chat_screen_polish_css, dark_contrast_css, first_use_css, history_css, index_html,
-    mode_presentation_css, read, settings_css, sidebar_section_polish_css, six_panel_css,
+    mode_presentation_css, read, settings_css, six_panel_css,
     tokens_css, util_app_css, util_app_js, util_manifest_js, voice_composer_css,
 )
 
 import re
 from pathlib import Path
+
+from css_rules import parse_rules
 
 STATIC = Path(__file__).resolve().parents[1] / "static"
 POLISH = chat_screen_polish_css()
@@ -37,7 +39,6 @@ LANDING = read("interaction-polish.css")
 BAND_SELECTOR = ".starter-grid .document-starter-shell > .starter"
 VOICE = voice_composer_css()
 FIRST_USE = first_use_css()
-SIDEBAR_POLISH = sidebar_section_polish_css()
 THEME_SHEETS = {
     name: read(name)
     for name in (
@@ -103,10 +104,9 @@ def test_chip_band_and_card_height_are_untouched() -> None:
     assert "position: absolute;" in shell_rule
     assert "top: 10px;" in shell_rule
     assert "right: 11px;" in shell_rule
-    home_rows = _rule_block(
-        SIDEBAR_POLISH, ".app-shell[data-state=\"home\"] .starter-grid"
-    )
-    assert "grid-auto-rows: 145px;" in home_rows
+    home_rows, = (rule.declarations for rule in parse_rules(FIRST_USE)
+                  if rule.selectors == ['.app-shell[data-state="home"] .starter-grid'])
+    assert home_rows == {"grid-auto-rows": "145px", "align-items": "stretch"}
 
 
 def test_wide_layout_has_no_clamp_or_ellipsis_rule() -> None:

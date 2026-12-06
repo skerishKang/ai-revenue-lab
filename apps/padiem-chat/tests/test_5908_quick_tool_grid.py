@@ -11,7 +11,7 @@ from __future__ import annotations
 # #8060: shipped reads live in _support; assertions stay here.
 from _support.ui_sheet_source_261103 import (
     chat_screen_polish_css, dark_contrast_css, first_use_css, history_css, index_html,
-    mode_presentation_css, read, settings_css, sidebar_section_polish_css, six_panel_css,
+    mode_presentation_css, read, settings_css, six_panel_css,
     tokens_css, util_app_css, util_app_js, util_manifest_js, voice_composer_css,
 )
 
