@@ -46,8 +46,6 @@ def _safe_slot(row: Any) -> dict[str, Any] | None:
     configured = row.get("configured")
     state = row.get("state")
     detail = row.get("state_detail", "")
-    length = row.get("length")
-    last4 = row.get("last4")
     modified_at = row.get("file_modified_at")
     modified_source = row.get("file_modified_source")
     last_success = row.get("last_success_at")
@@ -64,10 +62,6 @@ def _safe_slot(row: Any) -> dict[str, Any] | None:
     if type(configured) is not bool or state not in _STATES:
         return None
     if not isinstance(detail, str) or len(detail) > 64:
-        return None
-    if length is not None and (type(length) is not int or not 0 <= length <= 4096):
-        return None
-    if last4 is not None and (not isinstance(last4, str) or len(last4) > 4):
         return None
     if modified_source not in _MODIFIED_SOURCES:
         return None
@@ -99,8 +93,6 @@ def _safe_slot(row: Any) -> dict[str, Any] | None:
         "configured": configured,
         "state": state,
         "state_detail": detail,
-        "length": length,
-        "last4": last4,
         "file_modified_at": modified_at,
         "file_modified_source": modified_source,
         "last_success_at": last_success,

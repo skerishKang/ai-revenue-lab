@@ -260,8 +260,6 @@ async def _credential(binding: str) -> dict[str, Any]:
         "configured": configured,
         "state": state,
         "state_detail": detail,
-        "length": len(value) if configured else None,
-        "last4": value[-4:] if configured and len(value) >= 4 else None,
     }
 
 
@@ -371,8 +369,6 @@ def _credential_payload(state: dict[str, Any]) -> dict[str, Any]:
         "configured": bool(state.get("configured")),
         "state": str(state.get("state", "missing")),
         "state_detail": str(state.get("state_detail", "")),
-        "length": state.get("length"),
-        "last4": state.get("last4"),
     }
 
 

@@ -78,7 +78,7 @@ def built_app(*, admin=None, source=None, store=None):
     return app, settings
 
 
-def send(app, settings, body, *, owner=OWNER, age=0):
+def send(app, settings, body, *, owner=OWNER, age=0, origin=BASE):
     async def inner():
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url=BASE,
@@ -90,7 +90,7 @@ def send(app, settings, body, *, owner=OWNER, age=0):
                 ))
             raw = body if isinstance(body, bytes) else json.dumps(body).encode("utf-8")
             return await client.post(ROUTE, content=raw,
-                                     headers={"Content-Type": "application/json"})
+                                     headers={"Content-Type": "application/json", "Origin": origin})
     return asyncio.run(inner())
 
 
@@ -103,8 +103,7 @@ PASSED = {
     "slot": "PADIEM_B14_CREDENTIAL_15", "configured": True, "length": len(KEY),
     "last4": KEY[-4:], "target": "secret_file", "backup_kept": False, "rotated": False,
     "provider_count": 3,
-    "test": {"status": "PASS", "stage": "models", "http_status": 200, "models_count": 2,
-             "model_ids": ["m-a", "m-b"]},
+    "test": {"status": "PASS", "latency_ms": 23, "sample": KEY},
 }
 
 
@@ -149,24 +148,30 @@ def test_company_scope_is_relayed_to_b14_without_the_scope(caplog):
     response = send(app, settings, company(test_model="m-a"))
     assert response.status_code == 200, response.text
     assert source.calls == [(PROVIDER_REGISTER_PATH,
-                             {"provider": PROVIDER, "api_key": KEY, "test_model": "m-a"})]
+                             {"provider": PROVIDER, "api_key": KEY, "test_model": "m-a", "actor_id": OWNER})]
     body = response.json()
     assert body["registered"] is True and body["slot"] == "PADIEM_B14_CREDENTIAL_15"
-    assert body["last4"] == KEY[-4:]
+    assert body["configured"] is True
+    assert {"last4", "length", "target", "backup_kept", "rotated"}.isdisjoint(body)
+    assert body["test"] == {"status": "PASS", "latency_ms": 23}
+    assert KEY[-4:] not in response.text
     assert KEY not in response.text
     assert KEY not in caplog.text
 
 
-def test_a_failed_provider_call_is_shown_as_b14_reported_it():
+def test_a_failed_provider_call_shows_only_the_classification():
     blocked = {"ok": True, "registered": False, "provider_id": "new-provider", "test": {
-        "status": "BLOCKED", "stage": "models", "reason": "provider_key_rejected",
+        "status": "BLOCKED", "reason": "authentication_failed", "latency_ms": 11,
         "http_status": 401, "upstream_code": "invalid_api_key",
-        "upstream_message": "Incorrect key provided: [가림].",
+        "upstream_message": f"Incorrect key: {KEY}",
     }}
     app, settings = built_app(source=Source(200, blocked), store=Store())
     response = send(app, settings, company())
     assert response.status_code == 200
-    assert response.json() == blocked
+    assert response.json() == {**blocked, "test": {
+        "status": "BLOCKED", "reason": "authentication_failed", "latency_ms": 11,
+    }}
+    assert KEY not in response.text and "Incorrect key" not in response.text
 
 
 def test_a_b14_answer_carrying_a_key_field_is_withheld():
@@ -260,3 +265,13 @@ def test_a_personal_branch_without_the_byok_store_is_reported(monkeypatch):
     response = send(app, settings, company(scope="personal"))
     assert response.status_code == 503
     assert response.json()["error"]["code"] == "personal_byok_unavailable"
+
+
+def test_other_origins_cannot_register_company_or_personal_keys():
+    source, store = Source(200, PASSED), Store()
+    app, settings = built_app(source=source, store=store)
+    for scope in ("company", "personal"):
+        response = send(app, settings, company(scope=scope), origin="https://untrusted.example")
+        assert response.status_code == 403
+        assert response.json()["error"]["code"] == "origin_rejected"
+    assert source.calls == [] and store.saved == []

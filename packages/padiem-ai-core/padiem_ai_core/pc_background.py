@@ -139,7 +139,7 @@ class RemoteBackgroundJobs:
     that dispatcher and checked on every public receipt/output operation.
     """
 
-    def __init__(self, directory, *, runner, retention_seconds=None, clock=time.time):
+    def __init__(self, directory, *, runner, reconnect=None, retention_seconds=None, clock=time.time):
         if not callable(runner):
             raise TypeError("an authorized remote runner is required")
         self.root = Path(directory)
@@ -155,6 +155,16 @@ class RemoteBackgroundJobs:
                 try:
                     record = json.loads(path.read_text(encoding="utf-8"))
                     if record.get("state") == "running":
+                        # A runner can opt in to observing an existing remote job. It
+                        # must never launch on recovery, even if the PC has no receipt.
+                        resume = reconnect(record["dispatch"]) if reconnect and not record.get("completion") else None
+                        if resume is not None:
+                            try:
+                                self._start_watch(record, resume)
+                            except RuntimeError:
+                                _LOG.warning("claw background reconnect worker unavailable")
+                            else:
+                                continue
                         self._recover_interrupted(record)
                         self._save(record)
                 except (OSError, ValueError, TypeError, KeyError):
@@ -233,7 +243,7 @@ class RemoteBackgroundJobs:
             raise TypeError("a trusted claimed dispatch is required")
         dispatch = deepcopy(dispatch)
         job_id = dispatch.get("dispatch_id")
-        key = self._identity(job_id, owner)
+        self._identity(job_id, owner)
         with self._guard():
             account_id = _owner_user_id(owner)
             if account_id is not None:
@@ -260,25 +270,35 @@ class RemoteBackgroundJobs:
                       "output_size": 0, "cancel_requested": False}
             self._atomic(self._path(job_id, owner, ".log"), b"")
             self._save(record)
-            cancel = threading.Event()
-            self.active[key] = cancel
-            worker = threading.Thread(target=self._watch_remote,
-                                      args=(dispatch, owner, cancel), daemon=True)
             try:
-                worker.start()
+                self._start_watch(record, self.runner)
             except BaseException:
-                self.active.pop(key, None)
                 record.update(state="failed", termination="not_executed",
                               finished_at=self.clock())
                 self._save(record)
                 raise
             return {"job_id": job_id, "state": "running"}
 
-    def _watch_remote(self, dispatch, owner, cancel):
+    def _start_watch(self, record, runner):
+        key = self._identity(record["job_id"], record["owner"])
+        cancel = threading.Event()
+        if record.get("cancel_requested") is True:
+            cancel.set()
+        self.active[key] = cancel
+        worker = threading.Thread(
+            target=self._watch_remote, args=(record["dispatch"], record["owner"], cancel, runner), daemon=True,
+        )
+        try:
+            worker.start()
+        except BaseException:
+            self.active.pop(key, None)
+            raise
+
+    def _watch_remote(self, dispatch, owner, cancel, runner):
         job_id = dispatch["dispatch_id"]
         helper_receipt = None
         try:
-            result = self.runner(dispatch, cancel_probe=cancel.is_set)
+            result = runner(dispatch, cancel_probe=cancel.is_set)
             if not isinstance(result, dict):
                 raise TypeError("remote runner result must be a mapping")
             body = result.get("body", b"")

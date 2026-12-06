@@ -400,6 +400,7 @@ class QueueHistoryStore(D1HistoryStore):
 
     async def renew_oracle_mesh_claim(self, *, dispatch_id, nonce_sha256, console_released=False):
         if console_released is True:
+            now = _now_iso()
             written = await self.db.prepare(
                 "UPDATE queue_background_dispatch SET console_released=1, "
                 "console_released_at=COALESCE(console_released_at, ?) "
@@ -408,8 +409,8 @@ class QueueHistoryStore(D1HistoryStore):
                 "AND json_type(job_operation_json,'$.detached')='true' "
                 "AND EXISTS (SELECT 1 FROM oracle_mesh_dispatch AS claimed "
                 "WHERE claimed.dispatch_id=queue_background_dispatch.dispatch_id "
-                "AND claimed.state='pending' AND claimed.nonce_sha256=?)"
-            ).bind(_now_iso(), dispatch_id, nonce_sha256).run()
+                "AND claimed.state='pending' AND claimed.nonce_sha256=? AND claimed.claimed_until>?)"
+            ).bind(now, dispatch_id, nonce_sha256, now).run()
             if _changed_rows(written) != 1:
                 return None
         return await super().renew_oracle_mesh_claim(

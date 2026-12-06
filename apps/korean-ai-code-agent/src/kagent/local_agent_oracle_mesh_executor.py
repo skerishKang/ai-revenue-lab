@@ -437,6 +437,7 @@ class OracleMeshDispatch:
     created_at: str | None = None
     #: #8037: server-declared share addresses (poll only); absent = no bound.
     share_roots: tuple[str, ...] | None = None
+    system_shell_detached: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -914,7 +915,7 @@ class OracleMeshExecutor(PendingPersistenceMixin):
                 _NoRedirect(), urllib.request.HTTPSHandler(context=self._ssl_context)
             )
         timeout = self._channel_timeout
-        if path == LEASE_RENEW_PATH:
+        if path in (LEASE_RENEW_PATH, CANCEL_PATH):
             timeout = min(timeout, RENEW_REQUEST_TIMEOUT_SECONDS)
         try:
             with self._opener.open(request, timeout=timeout) as response:
@@ -1188,6 +1189,17 @@ class OracleMeshExecutor(PendingPersistenceMixin):
         user_mode = dispatch.get("user_mode", False)
         if type(user_mode) is not bool or (user_mode and kind != "command"):
             raise OracleMeshChannelRefused("invalid user_mode dispatch", leg=leg)
+        system_detached = dispatch.get("system_shell_detached", False)
+        if type(system_detached) is not bool or (system_detached and (
+            user_mode or shell_detached is not False
+            or not background or kind != "command" or read_only
+            or not dispatch.get("device_id") or not (command_text or "").startswith("$env:PADIEM_MCP_COMMAND_B64=")
+        )):
+            raise OracleMeshChannelRefused("invalid SYSTEM shell execution mode", leg=leg)
+        if not user_mode and shell_detached is True:
+            # Older servers sent an unleased SYSTEM detach bit. Use the console
+            # path until a scoped job can be renewed by this executor.
+            shell_detached = False
         session_input_text = dispatch.get("session_input_text")
         if session_input_text is not None:
             if (not user_mode or background
@@ -1223,7 +1235,8 @@ class OracleMeshExecutor(PendingPersistenceMixin):
             output_page=output_page,
             granted_root=granted_root,
             background=background,
-            shell_detached=shell_detached,
+            shell_detached=True if system_detached else shell_detached,
+            system_shell_detached=system_detached,
             owner_ref=owner_ref,
             user_mode=user_mode,
             device_id=_require_text(dispatch.get("device_id"), "device_id") if dispatch.get("device_id") is not None else None,
@@ -1945,7 +1958,7 @@ class OracleMeshExecutor(PendingPersistenceMixin):
         return _end_user_mode_job_impl(self, dispatch, phase)
 
     def _execute_command(
-        self, dispatch: OracleMeshDispatch, *, additional_cancel_probe=None
+        self, dispatch: OracleMeshDispatch, *, additional_cancel_probe=None, reconnect=False,
     ) -> OracleMeshExecutionOutcome:
         if getattr(dispatch, "user_mode", False):
             return self._execute_user_mode_command(dispatch, additional_cancel_probe=additional_cancel_probe)
@@ -1980,7 +1993,9 @@ class OracleMeshExecutor(PendingPersistenceMixin):
         try:
             observed, share_deadline = run_share_bounded_command(
                 port=self._command_port, dispatch=dispatch,
-                run_command=lambda **options: self._run_command_port(dispatch, **options),
+                run_command=lambda **options: self._run_command_port(
+                    dispatch, **options, **({"reconnect": True} if reconnect else {}),
+                ),
                 share_seconds=share_bound_seconds(dispatch),
                 clock=getattr(self, "_share_clock", None),
                 stop_on_pc=stop_share_command, phase=phase, cancel_probe=cancelled,
@@ -2386,7 +2401,8 @@ class OracleMeshExecutor(PendingPersistenceMixin):
             if directory is None:
                 raise OracleMeshChannelRefused("background receipt directory is not configured")
             self._background_jobs = RemoteBackgroundJobs(
-                os.path.join(directory, "background-jobs"), runner=self._run_background_dispatch
+                os.path.join(directory, "background-jobs"), runner=self._run_background_dispatch,
+                reconnect=self._background_reconnector,
             )
         return self._background_jobs
 
@@ -2401,8 +2417,17 @@ class OracleMeshExecutor(PendingPersistenceMixin):
     def _run_command_port(self, dispatch, **options):
         return run_dispatch_command(self, dispatch, renew_path=LEASE_RENEW_PATH, **options)
 
-    def _run_background_dispatch(self, payload, *, cancel_probe):
-        return run_background_with_console(self, OracleMeshDispatch(**payload), cancel_probe=cancel_probe)
+    def _background_reconnector(self, payload):
+        from functools import partial
+
+        if payload.get("system_shell_detached") is True:
+            return partial(self._run_background_dispatch, reconnect=True)
+        return None
+
+    def _run_background_dispatch(self, payload, *, cancel_probe, reconnect=False):
+        return run_background_with_console(
+            self, OracleMeshDispatch(**payload), cancel_probe=cancel_probe, reconnect=reconnect,
+        )
 
     def _ack_background_delivery(self, dispatch, report):
         if dispatch.background and self._pending is None:
@@ -2498,6 +2523,8 @@ class OracleMeshExecutor(PendingPersistenceMixin):
             payload.pop("session_input_text", None)
             if dispatch.shell_detached is None:
                 payload.pop("shell_detached", None)
+            if not dispatch.system_shell_detached:
+                payload.pop("system_shell_detached", None)
             started = self._background_manager().start(
                 payload, owner=self._background_owner(dispatch)
             )

@@ -142,12 +142,21 @@
     updateSelection();
   }
 
+  function assignedToGrade(model, grade) {
+    return !model.visible_tiers || !grade || model.visible_tiers.includes(grade.toLowerCase());
+  }
+
   function renderCatalog() {
     const root = $("modelList");
     root.replaceChildren();
     const query = $("modelSearch").value.trim().toLowerCase();
-    const models = state.catalog.filter((m) =>
-      m.model_id.toLowerCase().includes(query) || m.name.toLowerCase().includes(query));
+    const grade = $("catalogGrade").value;
+    const models = state.catalog.filter((model) => {
+      const matches = model.model_id.toLowerCase().includes(query) || model.name.toLowerCase().includes(query);
+      if (!matches || !assignedToGrade(model, grade)) return false;
+      return (!grade && !model.visible_tiers) ||
+        (model.b14_enabled !== false && model.owner_excluded !== true);
+    });
     if (!models.length) {
       root.append(node("p", state.catalog.length ? "검색 결과가 없습니다." :
         "선택 가능한 모델이 없습니다.", "placeholder"));
@@ -160,7 +169,7 @@
       row.setAttribute("aria-pressed", String(selected));
       row.classList.toggle("model-inactive", model.b14_enabled === false || model.owner_excluded === true);
       const words = node("span", null, "model-words");
-      words.append(node("strong", model.name), node("small", model.model_id));
+      words.append(node("strong", model.name + (model.default_candidate ? " · 기본 후보" : "")), node("small", model.model_id));
       const status = model.owner_excluded === true ? "제외" :
         model.b14_enabled === false ? "OFF" : state.fullInventory ? "ON" : "";
       row.append(node("span", "●", "model-dot"), words);
@@ -350,19 +359,21 @@
     return state.catalog.find((row) => row.model_id === modelId)?.name || modelId;
   }
 
-  function fillModelSelect(select, selected, allowNone) {
+  function fillModelSelect(select, selected, allowNone, tier) {
+    const options = state.catalog.filter((row) =>
+      state.selectableIds.has(row.model_id) && assignedToGrade(row, tier));
     select.replaceChildren();
     if (allowNone) {
       const empty = node("option", "없음");
       empty.value = "";
       select.append(empty);
     }
-    if (selected && !state.selectableIds.has(selected)) {
+    if (selected && !options.some((row) => row.model_id === selected)) {
       const missing = node("option", (modelName(selected)) + " (선택 불가)");
       missing.value = selected;
       select.append(missing);
     }
-    for (const model of state.catalog.filter((row) => state.selectableIds.has(row.model_id))) {
+    for (const model of options) {
       const option = node("option", model.name + " · " + model.model_id);
       option.value = model.model_id;
       select.append(option);
@@ -392,8 +403,8 @@
     const configured = routeConfigured(product, tier);
     const effective = configured || routeStatic(product, tier);
     $("routeEnabled").checked = configured ? configured.enabled : true;
-    fillModelSelect($("routePrimary"), effective?.primary_model_id || null, false);
-    fillModelSelect($("routeFallback"), effective?.fallback_model_id || null, true);
+    fillModelSelect($("routePrimary"), effective?.primary_model_id || null, false, tier);
+    fillModelSelect($("routeFallback"), effective?.fallback_model_id || null, true, tier);
     $("routeResetBtn").disabled = !state.routeWriteEnabled || !configured;
     $("routePreviewBtn").disabled = !state.routeWriteEnabled;
   }
@@ -806,6 +817,8 @@
   }
 
   $("modelSearch").addEventListener("input", renderCatalog);
+  $("catalogGrade").addEventListener("change", renderCatalog);
+  window.addEventListener("padiem:b14-catalog-change", load);
   $("tierSelect").addEventListener("change", updateSelection);
   for (const input of document.querySelectorAll('input[name="action"]')) {
     input.addEventListener("change", updateSelection);

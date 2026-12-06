@@ -140,7 +140,8 @@ async def shell_input_launch(request: Request, dispatch: dict, nonce: str, mesh_
     wrapper = {"shell": "powershell", "command": script}
     if dispatch["user_mode"]:
         return build_pc_shell_user_material(wrapper)
-    return build_pc_shell_command(wrapper, output_shell=marker.shell)
+    return build_pc_shell_command(wrapper, output_shell=marker.shell,
+                                  capture_progress=dispatch.get("shell_detached") is True)
 
 
 def _valid_fetch(body, mesh_source) -> ShellInput | None:

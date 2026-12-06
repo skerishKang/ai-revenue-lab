@@ -83,6 +83,27 @@ def test_an_ordinary_command_without_command_text_is_still_refused():
         _poll(_poll_reply(page=None, command_text=""))
 
 
+def test_system_detach_requires_an_explicit_scoped_poll_projection():
+    legacy = _poll_reply(
+        page=None, command_text="$env:PADIEM_MCP_COMMAND_B64='fixture';exit 0",
+        background=True, read_only=False, owner_ref="owner-fixture", shell_detached=True,
+    )
+    for older in (legacy, {**legacy, "system_shell_detached": False}):
+        assert _poll(older).shell_detached is False
+
+    protected = {**legacy, "shell_detached": False, "system_shell_detached": True}
+    claimed = _poll(protected)
+    assert claimed.shell_detached is True and claimed.system_shell_detached is True
+    assert (claimed.dispatch_id, claimed.nonce, claimed.owner_ref, claimed.device_id, claimed.node_ref) == (
+        protected["dispatch_id"], protected["nonce"], protected["owner_ref"],
+        protected["device_id"], protected["node_ref"],
+    )
+    for invalid in ({"system_shell_detached": None}, {"device_id": None},
+                    {"user_mode": True}, {"shell_detached": True}):
+        with pytest.raises(OracleMeshChannelRefused, match="invalid SYSTEM shell execution mode"):
+            _poll({**protected, **invalid})
+
+
 class _SlowPort:
     def __init__(self):
         self.calls = []

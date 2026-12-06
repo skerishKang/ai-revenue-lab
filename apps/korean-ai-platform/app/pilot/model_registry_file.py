@@ -165,7 +165,7 @@ _REQUIRED_PROVIDER_KEYS = {
     "base_origin", "allowed_hosts", "credential_source",
     "credential_binding_name", "enabled",
 }
-_OPTIONAL_PROVIDER_KEYS = {"extra_headers"}
+_OPTIONAL_PROVIDER_KEYS = {"extra_headers", "display_name", "wire_format"}
 _REQUIRED_ROOT_KEYS = {"schema_version", "comment", "providers", "models", "groups"}
 _OPTIONAL_ROOT_KEYS = {"retired_models"}
 _HEADER_NAME = re.compile(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]{1,64}$")
@@ -389,8 +389,7 @@ def write_overlay(update: dict, path: Path | None = None) -> dict:
     """
     if not isinstance(update, dict) or set(update) - {"providers", "models", "retired_models"}:
         raise ModelRegistryError("overlay: invalid update")
-    base = path or registry_path()
-    current = read_overlay(base)
+    current = read_overlay(path)
     merged_overlay = {
         "schema_version": 1,
         "providers": dict(current.get("providers") or {}),
@@ -422,7 +421,7 @@ def write_overlay(update: dict, path: Path | None = None) -> dict:
 
     effective = merge_overlay(_current_base_document(path), merged_overlay)
     validate_registry(effective)
-    target = overlay_path(base)
+    target = overlay_path(path)
     text = json.dumps(merged_overlay, ensure_ascii=False, indent=2) + "\n"
     try:
         handle, temp_path = tempfile.mkstemp(dir=str(target.parent), prefix=target.name + ".")
@@ -431,7 +430,7 @@ def write_overlay(update: dict, path: Path | None = None) -> dict:
                 stream.write(text)
                 stream.flush()
                 os.fsync(stream.fileno())
-            os.chmod(temp_path, 0o644)
+            os.chmod(temp_path, 0o600)
             os.replace(temp_path, target)
         except BaseException:
             try:
@@ -572,10 +571,27 @@ def write_registry(data: dict, path: Path | None = None) -> None:
         global _PRIVATE_SNAPSHOT
         _PRIVATE_SNAPSHOT = None
 
+def validate_model_visibility(row: dict) -> None:
+    from .tier_fallback import _ROSTER_GRADES
+
+    if "visible_tiers" not in row and "default_candidate" not in row:
+        return
+    tiers = row.get("visible_tiers")
+    if (
+        not isinstance(tiers, list) or not tiers
+        or any(not isinstance(tier, str) or tier not in _ROSTER_GRADES for tier in tiers)
+        or len(set(tiers)) != len(tiers)
+        or type(row.get("default_candidate")) is not bool
+    ):
+        raise ModelRegistryError("invalid model visibility")
+
+
 def validate_registry(data: dict) -> dict:
     """Validate any trusted source before modifying the active catalog."""
     if not isinstance(data, dict):
         raise ModelRegistryError("root: unexpected/missing keys")
+    from .model_admin_probe import CHAT_COMPLETIONS
+
     root_keys = set(data)
     if not _REQUIRED_ROOT_KEYS <= root_keys or root_keys - _REQUIRED_ROOT_KEYS - _OPTIONAL_ROOT_KEYS:
         raise ModelRegistryError("root: unexpected/missing keys")
@@ -594,6 +610,13 @@ def validate_registry(data: dict) -> dict:
         if not _REQUIRED_PROVIDER_KEYS <= keys or keys - _REQUIRED_PROVIDER_KEYS - _OPTIONAL_PROVIDER_KEYS:
             raise ModelRegistryError("provider: unexpected/missing keys")
         _validated_headers(entry.get("extra_headers"))
+        if "wire_format" in entry and entry["wire_format"] != CHAT_COMPLETIONS:
+            raise ModelRegistryError("unsupported configurable provider format")
+        if "display_name" in entry and (
+            not isinstance(entry["display_name"], str) or not entry["display_name"].strip()
+            or not entry["display_name"].isprintable()
+        ):
+            raise ModelRegistryError("invalid provider display name")
         if not isinstance(pid,str) or not _ID.fullmatch(pid) or type(entry["enabled"]) is not bool:
             raise ModelRegistryError("invalid or disabled provider")
         if not isinstance(entry["allowed_hosts"],list) or not entry["allowed_hosts"] or not all(isinstance(x,str) and x for x in entry["allowed_hosts"]):
@@ -621,8 +644,9 @@ def validate_registry(data: dict) -> dict:
         # #6858: the Owner overlay carries the per-model reasoning block on an
         # otherwise exact row. Everything outside {expected, +reasoning} stays a
         # hard error, and the block itself must normalise or the boot aborts.
-        if not expected <= keys or keys - expected - {"reasoning"}:
+        if not expected <= keys or keys - expected - {"reasoning", "visible_tiers", "default_candidate"}:
             raise ModelRegistryError("model: unexpected/missing keys")
+        validate_model_visibility(m)
         if "reasoning" in m:
             try:
                 normalize_policy(m["reasoning"])
@@ -759,6 +783,8 @@ def install_models(data:dict|None=None) -> None:
             source=raw["source"],source_checked_at=raw["source_checked_at"],
             reasoning_supported=supported, reasoning_default=default,
             thought_summary_enabled=thought_summary,
+            visible_tiers=tuple(raw["visible_tiers"]) if "visible_tiers" in raw else None,
+            default_candidate=raw.get("default_candidate", False),
             sort_order=index,enabled=(raw["enabled"] and data["providers"][raw["provider_id"]]["enabled"]),
         ))
     CATALOG_BY_ID.clear()

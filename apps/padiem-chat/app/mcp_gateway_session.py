@@ -437,6 +437,10 @@ async def _roundtrip(request, *, identity, session, workspace_id, operation,
         await history.record_claw_run(user_id=identity["user_id"], run_id=run_id,
             workspace_id=workspace_id, conversation_id=conversation_id,
             channel="web", action="pc_session", status="pending", title="PC 세션 상태 확인")
+    # The helper keeps the session process after the start reply. Start needs
+    # that first reply for the session ID and initial state. An input must get
+    # its own write receipt and output offset from the same live session, so
+    # neither exchange is staged as a detached one-shot shell.
     starting = operation["op"] == "start"
     response = await dispatch_oracle_mesh_command_intent(
         request, command=build_session_material(operation, cwd=cwd, marker=marker,

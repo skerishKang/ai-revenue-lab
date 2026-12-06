@@ -104,17 +104,30 @@ class _LocalConsole:
 
     _host_tag = None
 
-    def __init__(self):
+    def __init__(self, folder):
         self.exchanges = 0
+        self.folder = folder
 
-    def run_command(self, *, command, **_options):
+    def run_command(self, *, command, deliver_as_file=False, dispatch_id=None, **_options):
         self.exchanges += 1
-        encoded = base64.b64encode(command.encode("utf-16-le")).decode("ascii")
-        reply = subprocess.run(
-            [POWERSHELL, "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
-            capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW, timeout=25,
-        )
-        return MeshCentralCommandOutcome("exited", 0, reply.stdout)
+        tag = None
+        args = [POWERSHELL, "-NoProfile", "-NonInteractive"]
+        if deliver_as_file:
+            # Keep a second encoding off the process command line: the actual
+            # command port stages a file for this exchange.
+            tag = dispatch_id + ":" + secrets.token_hex(16)
+            script = _file_dispatch_console_script(command, dispatch_id, None, envelope_tag=tag)
+            path = self.folder / f"exchange-{self.exchanges}.ps1"
+            path.write_text(script, encoding="utf-8-sig")
+            args += ["-ExecutionPolicy", "Bypass", "-File", str(path)]
+        else:
+            encoded = base64.b64encode(command.encode("utf-16-le")).decode("ascii")
+            args += ["-EncodedCommand", encoded]
+        reply = subprocess.run(args, capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW, timeout=25)
+        if tag is None:
+            return MeshCentralCommandOutcome("exited", 0, reply.stdout)
+        termination, code, output = parse_transcript(reply.stdout, tag)
+        return MeshCentralCommandOutcome(termination, code, output)
 
 
 @requires_powershell
@@ -125,7 +138,7 @@ def test_a_short_task_is_answered_in_the_launch_exchange_with_korean_output_and_
     monkeypatch.setattr(detached, "_FILES", detached._FILES.replace(local_profile, _literal(tmp_path)))
     # The grace is what lets a short task finish inside the launch; a slow machine gets a wide one here.
     monkeypatch.setattr(detached, "LAUNCH_GRACE_MS", 20000)
-    port = _LocalConsole()
+    port = _LocalConsole(tmp_path)
     released = []
     command = _command("Write-Output '한글 출력'; exit 3")
     outcome = detached.run_detached_shell(
@@ -237,7 +250,7 @@ def test_a_failing_line_in_the_detached_answer_is_located_like_the_synchronous_a
     local_profile = "[Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)"
     monkeypatch.setattr(detached, "_FILES", detached._FILES.replace(local_profile, _literal(tmp_path)))
     monkeypatch.setattr(detached, "LAUNCH_GRACE_MS", 20000)
-    port = _LocalConsole()
+    port = _LocalConsole(tmp_path)
     command = _command("Write-Output '한글 출력'; [Console]::Error.WriteLine('한글 오류'); exit 3")
     outcome = detached.run_detached_shell(
         port, node_ref="fixture", dispatch_id="dsp_" + secrets.token_hex(16),

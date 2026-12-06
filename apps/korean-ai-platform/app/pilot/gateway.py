@@ -456,6 +456,8 @@ def _registered_route_dicts() -> list[dict]:
             # models as auto-eligible for B66 or another product consumer.
             "owner_excluded": owner_excluded,
             "auto_eligible": is_public and is_free and not owner_excluded,
+            **({"visible_tiers": list(model.visible_tiers),
+                "default_candidate": model.default_candidate} if model.visible_tiers is not None else {}),
         })
     return entries
 
