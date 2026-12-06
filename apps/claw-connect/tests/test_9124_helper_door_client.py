@@ -430,10 +430,10 @@ def test_a_key_folder_somebody_else_made_is_never_adopted(tmp_path):
 
 
 def test_the_node_grammar_is_the_cores_own():
-    from padiem_ai_core import pc_device_identity as core
+    from padiem_ai_core.pc_device_identity import PC_DEVICE_ID_PATTERN, PC_MESH_NODE_ID_PATTERN
 
-    assert keys.PC_DEVICE_ID_PATTERN == core.PC_DEVICE_ID_PATTERN
-    assert keys.PC_MESH_NODE_ID_PATTERN == core.PC_MESH_NODE_ID_PATTERN
+    assert keys.PC_DEVICE_ID_PATTERN == PC_DEVICE_ID_PATTERN
+    assert keys.PC_MESH_NODE_ID_PATTERN == PC_MESH_NODE_ID_PATTERN
 
 
 # -- the key file with the real Windows calls and real DPAPI --------------------------------
@@ -443,16 +443,22 @@ ICACLS = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "
 
 @windows
 def test_on_windows_the_key_file_names_this_user_and_nobody_else(tmp_path):
-    from claw_connect.user_helper_provisioning import WindowsSecurity, descriptor_facts
+    from claw_connect.user_helper_provisioning import (
+        WindowsSecurity, descriptor_facts, user_only_folder_sddl,
+    )
 
     path, security = _key_path(tmp_path), WindowsSecurity()
     keys.store_device_key(path, node=NODE, seed=SEED)
     assert keys.load_device_key(path).public_hex == _key().public_hex
     me = security.current_user_sid()
-    for target in (path, path.parent):
-        owner, protected, entries = descriptor_facts(security.describe(str(target)))
-        assert owner == me and protected
-        assert {account for account, _, _ in entries} == {me}
+    # Windows may spell this account with an alias of its own (the built-in administrator
+    # is "LA"), so the owner is read as an exact SID and the entries compared as Windows spells them.
+    for target, wanted in ((path, keys.key_file_sddl(me)), (path.parent, user_only_folder_sddl(me))):
+        assert security.owner_sid(str(target)) == me
+        _, protected, entries = descriptor_facts(security.describe(str(target)))
+        assert protected
+        assert entries == descriptor_facts(security.canonical(wanted))[2]
+        assert len({account for account, _, _ in entries}) == 1
     assert SEED not in path.read_bytes()
 
 
