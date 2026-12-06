@@ -1,19 +1,9 @@
 {
-  "role": "C4 remaining row states, icons, Glass filters and home cards",
-  "base_sha": "72902bed69d8b1188fa61f4b669ef9fe54230de4",
-  "merged_main_sha": "11a8eea9b3b3b24a7970a9d619ae9bdab2457dd9",
-  "measurement": "tools/chat_structure_audit.py --json",
+  "role": "C4 unified new-chat and search cells with hidden labels",
+  "base_sha": "f10a09572ff6d29891ad4310257a8a3865bbbc68",
+  "merged_main_sha": "6a29f214da1fbfd277a4ad504d547eb845e1ccb2",
+  "measurement": "tools/chat_structure_audit.py --json and detached base audit",
   "before": {
-    "css_files": 106,
-    "css_rules": 4343,
-    "css_important": 81,
-    "css_themed_rules": 696,
-    "css_themed_important": 11,
-    "css_color_literals": 379,
-    "css_color_literals_unthemed": 4,
-    "css_local_imports": 0
-  },
-  "after": {
     "css_files": 105,
     "css_rules": 4334,
     "css_important": 81,
@@ -23,87 +13,62 @@
     "css_color_literals_unthemed": 4,
     "css_local_imports": 0
   },
+  "after": {
+    "css_files": 105,
+    "css_rules": 4326,
+    "css_important": 80,
+    "css_themed_rules": 694,
+    "css_themed_important": 11,
+    "css_color_literals": 379,
+    "css_color_literals_unthemed": 4,
+    "css_local_imports": 0
+  },
   "sheets": {
-    "sidebar-section-polish.css": {
-      "before": {
-        "rules": 8,
-        "declarations": 29
-      },
-      "after": {
-        "rules": 0,
-        "declarations": 0
-      }
-    },
     "sidebar-unified.css": {
       "before": {
         "rules": 24,
-        "declarations": 128
-      },
-      "after": {
-        "rules": 24,
         "declarations": 133
-      }
-    },
-    "padiem-first-use.css": {
-      "before": {
-        "rules": 14,
-        "declarations": 25
       },
       "after": {
-        "rules": 13,
-        "declarations": 28
+        "rules": 16,
+        "declarations": 90
       }
     },
-    "history.css": {
+    "sidebar.css": {
       "before": {
-        "rules": 87,
-        "declarations": 381
+        "rules": 94,
+        "declarations": 369
       },
       "after": {
-        "rules": 87,
-        "declarations": 383
-      }
-    },
-    "padiem-glass.css": {
-      "before": {
-        "rules": 69,
-        "declarations": 213
-      },
-      "after": {
-        "rules": 69,
-        "declarations": 213
+        "rules": 94,
+        "declarations": 384
       }
     }
   },
   "declaration_budget": {
-    "donor": 29,
-    "receivers": 0,
-    "total": 29
+    "donor": 43,
+    "receiver": 0,
+    "total": 43
   },
   "donor_rules_removed": 8,
-  "donor_declarations_moved": 29,
-  "unified_rules_unchanged": 24,
-  "first_use_rules_reduced": 1,
-  "history_rules_unchanged": 87,
-  "deleted_static_links": 1,
-  "deleted_react_imports": 1,
-  "shadowed_heading_declarations_removed": 3,
-  "shared_menu_declarations_reused": 2,
-  "first_use_hide_rules_consolidated": "4 to 1",
+  "donor_declarations_moved": 43,
+  "receiver_rules_unchanged": 94,
+  "receiver_declarations": 384,
+  "shadowed_previous_action_rules_removed": 3,
+  "login_rules_consolidated": "2 to 1",
+  "account_flex_and_grid_rules_consolidated": "2 to 1",
+  "profile_logout_shared_rule_reused": true,
+  "glass_hover_shared_rule_reused": true,
+  "inherited_glass_icon_color_removed": 1,
   "removed_important": 0,
   "asset_sha256": {
-    "apps/padiem-chat/static/sidebar-unified.css": "b2d00aca7df459d6936ac3150be7ab57dd2c18bee6452b676a18fd4dfea7678f",
-    "apps/padiem-chat/static/padiem-first-use.css": "fcf43e95c7f248eb1221ca3be4f3c0c0cdd240bab0803713945751d04ea50514",
-    "apps/padiem-chat/static/history.css": "d7e45da62a19b32dc457acbdb6c463eef797c943d2b0ea8a889a82c9cbbdc8c2",
-    "apps/padiem-chat/static/padiem-glass.css": "d51f007e1a9300b6e0016c97d110b38fa14a591d26dbaea5a33f6139d864d058",
-    "apps/padiem-chat/static/padiem-tokens.css": "6d2fe18ef30e9c09baead0fbcd7b320b5e85bbb3ffe3849d8eeaa7454737d865",
-    "apps/padiem-chat/static/index.html": "769cd3e1f60bfe79cbc9fd701dba54327e08cfe9da2355246db8f4f07beabbb3",
-    "apps/padiem-chat-react/src/styles/operational.css": "189d7bba0ee169ee35fa69b956a5612e0307c0d9346ad0e959c2ac3863a89973"
+    "apps/padiem-chat/static/sidebar.css": "ca4c712a6d86057bbd1ead92255e9979024e691e3b35002ed911adc94f5dd7d8",
+    "apps/padiem-chat/static/sidebar-unified.css": "0405b8a25b69d298a0ccef5f16c0efb9ff65cacf1571bb5a328b6c26f7cee8c6"
   },
   "main_drift_overlap": {
-    "added_main_commits": 6,
+    "added_main_commits": 23,
     "sidebar_css_or_pixel_contract_overlap": false,
-    "decision": "Carry forward unrelated drift; validate the exact CSS revision against the pinned base."
+    "decision": "Carry forward unrelated account-settings and runtime drift; validate the exact CSS revision against the pinned base."
   },
   "second_slice_snapshot": {
     "role": "C4 desktop history scroll, first half",
@@ -167,7 +132,7 @@
     "declarations_reduced": 16,
     "stylesheet_overlap_targets_resolved": 2,
     "deleted_sheets": 0,
-    "removed_important": 0,
+"removed_important": 1,
     "css_sha256": {
       "sidebar.css": "c1bd6ef3d9e10e01ba93700615594437865ce300945aa50992cda5e99f878eb2",
       "sidebar-history-scroll.css": "928cbf7b1e3ac232e22fb4da5954b4aff884c7efdf2b18d31e1a75f26a14f889"

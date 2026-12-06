@@ -1,0 +1,95 @@
+{
+  "bundle": 7,
+  "role": "C4 unified new-chat and search cells with hidden labels",
+  "base_sha": "f10a09572ff6d29891ad4310257a8a3865bbbc68",
+  "merged_main_sha": "6a29f214da1fbfd277a4ad504d547eb845e1ccb2",
+  "method": {
+    "server": "two fixed local static trees",
+    "browser": "Chromium with synthetic signed-in API responses",
+    "external_requests": "aborted",
+    "history_rows": 26,
+    "require_raw_pixels": 0,
+    "require_noise_pixels": 0,
+    "require_equal_computed_markers": true
+  },
+  "state_matrix": {
+    "cases": 210,
+    "raw_pixel_max": 0,
+    "noise_pixel_max": 0,
+    "state_failures": 0,
+    "computed_mismatches": 0,
+    "seconds": 3295.4,
+    "themes": ["light", "dark", "padiem-glass", "cinematic", "padiem-home"],
+    "viewports": ["1440x950", "768x900", "390x844"],
+    "states": [
+      "drawer-closed",
+      "history",
+      "collapsed",
+      "history-scrolled",
+      "history-folded",
+      "history-menu",
+      "util",
+      "project-current",
+      "history-focus",
+      "action-focus",
+      "section-focus",
+      "new-chat-focus",
+      "search-focus",
+      "search-disabled"
+    ],
+    "scroll_assertions": "history list scrollTop > 0 and mobile drawer opened for each relevant state",
+    "section_focus_assertion": "projectsToggleButton has focus-visible",
+    "home_card_assertion": "gridAutoRows is 145px in every case; card height also matches the base",
+    "unified_cell_assertions": "new-chat/search display, minimum height, width, opacity, background and box-shadow match the base",
+    "account_assertions": "mobile account and login heights match the base"
+  },
+  "standard_home_login": {
+    "tool": "tools/chat_pixel_compare.py --only screen=home-login",
+    "cases": 10,
+    "raw_pixel_max": 0,
+    "noise_pixel_max": 0,
+    "seconds": 139.5
+  },
+  "control": {
+    "cases": 2,
+    "combos": ["padiem-glass__768x900__new-chat-focus", "dark__390x844__search-disabled"],
+    "raw_pixel_max": 0,
+    "noise_pixel_max": 0,
+    "seconds": 31.2
+  },
+  "verification_rerun": {
+    "project_current_cases": 15,
+    "repeat_combos": ["padiem-glass__1440x950__action-focus", "padiem-glass__390x844__history-menu", "padiem-glass__768x900__new-chat-focus"],
+    "repeat_rounds_per_combo": 5,
+    "raw_pixel_max": 0,
+    "noise_pixel_max": 0,
+    "seconds": 498.0,
+    "flake_note": "직전 관찰된 62픽셀 차이는 조합이 기록되지 않아 같은 조합을 다시 돌릴 수 없었다. 전 210쌍이 0이었고, 흔들림이 보고된 글래스 포커스·히스토리 조합을 5회씩 반복해 모두 0임을 확인했다(허용 오차는 그대로)."
+  },
+  "tamper": {
+    "combo": "dark__768x900__new-chat-focus",
+    "token": "--editorial-chip-edge",
+    "mutation": "rgba(255,255,255,.10) to rgba(255,0,0,1)",
+    "raw_pixels": 9720,
+    "noise_pixels": 9716,
+    "computed_mismatch_detected": true,
+    "seconds": 23.9
+  },
+  "stylesheet_load": {
+    "new_static_links_or_react_imports": 0,
+    "removed_static_links_or_react_imports": 0,
+    "sidebar_css_elements_per_document": 1,
+    "react_operational_imports_of_sidebar_css": 1,
+    "duplicate_local_stylesheet_urls": 0
+  },
+  "main_drift_overlap": {
+    "added_main_commits": 23,
+    "sidebar_css_or_pixel_contract_overlap": false,
+    "decision": "Carry forward unrelated account-settings and runtime drift; validate the exact CSS revision against the pinned base."
+  },
+  "asset_sha256": {
+    "apps/padiem-chat/static/sidebar.css": "ca4c712a6d86057bbd1ead92255e9979024e691e3b35002ed911adc94f5dd7d8",
+    "apps/padiem-chat/static/sidebar-unified.css": "0405b8a25b69d298a0ccef5f16c0efb9ff65cacf1571bb5a328b6c26f7cee8c6"
+  },
+  "contrast_changes": "none found or made"
+}

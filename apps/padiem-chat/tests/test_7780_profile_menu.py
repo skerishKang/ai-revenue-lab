@@ -148,8 +148,18 @@ def test_light_theme_hero_second_line_and_empty_text_contrast() -> None:
 
 
 def test_glass_connectors_icon_inherits_menu_text_color() -> None:
-    block = pm.CSS.split('html[data-theme="padiem-glass"] .sidebar-account .profile-menu .side-icon,', 1)[1].split("}", 1)[0]
-    assert "color: inherit" in block
+    from css_rules import rules_for_sheet
+
+    menu_selector = 'html[data-theme="padiem-glass"] .sidebar-account .profile-menu'
+    menu, = (rule.declarations for rule in rules_for_sheet("sidebar.css")
+             if rule.selectors == [menu_selector])
+    assert menu["color"] == "#17212a"
+    overrides = [rule.declarations for rule in rules_for_sheet("sidebar.css")
+                 if any((".profile-menu .side-icon" in selector
+                         or ".profile-menu .home-link-mark" in selector)
+                        and "color" in rule.declarations
+                        for selector in rule.selectors)]
+    assert overrides == []
 
 
 HARNESS = r'''
