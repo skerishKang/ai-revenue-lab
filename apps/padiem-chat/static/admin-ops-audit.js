@@ -31,7 +31,7 @@
       node("td", row.actor_label || "확인 불가", "ops-audit-cell"),
       node("td", ACTION_LABELS[row.action] || row.action, "ops-audit-cell"),
       node("td", row.target_type === "member"
-        ? (row.target_id.slice(0, 10) + "…")
+        ? (row.target_id.slice(0, 10) + "…") // tier-limit-keep: 3 표 칸에 맞춘 표시 절단
         : row.target_id, "ops-audit-cell")
     );
     return tr;
