@@ -17,11 +17,8 @@ import json
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import threading
-
-import pytest
 import unittest
 
-pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import sync_playwright
 
 STATIC = Path(__file__).resolve().parents[1] / "static"
