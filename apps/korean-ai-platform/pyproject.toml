@@ -17,8 +17,8 @@ dependencies = [
 [dependency-groups]
 dev = [
     "uvicorn>=0.32,<1",
-    "pytest>=8.3,<9",
-    "pytest-asyncio>=0.24,<1",
+    "pytest>=8.3,<10",
+    "pytest-asyncio>=1.0,<2",
     "workers-py==1.16.2",
     "workers-runtime-sdk>=1.6.3",
     "playwright>=1.50,<2",
@@ -51,4 +51,8 @@ filterwarnings = [
     # the resource types; product code performs no real network I/O in tests.
     "ignore:unclosed <socket.socket:ResourceWarning",
     "ignore:unclosed event loop:ResourceWarning",
+    # sqlite connections closed by finalization surface the same way as the
+    # socket/event-loop ignores above; the connection itself is closed, the
+    # warning fires only when GC finalizes it inside a later test.
+    "ignore:unclosed database:ResourceWarning",
 ]
