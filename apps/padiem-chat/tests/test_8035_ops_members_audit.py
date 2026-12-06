@@ -387,7 +387,7 @@ def test_opened_detail_hides_the_member_list():
                                               content_type="application/json",
                                               body=json.dumps({"ok": True,
                                                                "member": DETAIL})))
-            page.goto(base + "?theme=light", wait_until="domcontentloaded",
+            page.goto(base + "?theme=light#ops-members", wait_until="domcontentloaded",
                       timeout=30000)
             page.click("#opsTabMembers")
             page.wait_for_selector("#opsMembersList li", timeout=15000)
@@ -416,7 +416,7 @@ def test_administrator_sees_the_members_tab_and_guest_makes_zero_calls():
             admin_member_calls: list[str] = []
             page.on("request", lambda req: admin_member_calls.append(req.url) if
                     "/api/admin/members" in req.url else None)
-            page.goto(server.base, wait_until="domcontentloaded", timeout=30000)
+            page.goto(server.base + "#ops", wait_until="domcontentloaded", timeout=30000)
             page.wait_for_selector("#opsCenterPanel", timeout=15000)
             page.click("#opsTabMembers")
             page.wait_for_selector("#opsMembersList li", timeout=15000)

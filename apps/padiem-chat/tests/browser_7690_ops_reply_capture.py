@@ -95,6 +95,8 @@ def test_ops_reply_field_visible_at_theme_and_width(theme, width, height, tmp_pa
             _stub_api(page)
             page.goto(server.base + f"?theme={theme}#ops-inbox", wait_until="domcontentloaded")
             assert page.locator("html").get_attribute("data-theme") == theme
+            # #9494: 받은함은 기본으로 접혀 있다 — 입력칸은 항목을 펼친 뒤에 보인다.
+            page.locator("#opsInboxList .ops-row .ops-row-toggle").first.click()
             reply_box = page.locator("#opsInboxList .ops-row [aria-label=\"고객에게 보일 답글 입력\"]")
             reply_box.wait_for(state="visible", timeout=15000)
             page.locator(".ops-row p", has_text="운영 메모와 다릅니다").first.wait_for(state="visible", timeout=5000)
