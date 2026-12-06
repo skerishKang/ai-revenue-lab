@@ -27,9 +27,12 @@ def available_version(path: Path) -> str | None:
 
 
 class UpdateNotice:
-    def __init__(self, path, *, clock=time.monotonic, notified, mark, show):
+    def __init__(self, path, *, clock=time.monotonic, notified, mark, show, also=None):
         self.path, self.clock = path, clock
         self.notified, self.mark, self.show = notified, mark, show
+        # #7978: the same 30-second tick also refreshes this user's share
+        # candidates. It is not a second timer and never delays the notice.
+        self.also = also
         self.next_poll = 0
 
     def __call__(self):
@@ -41,10 +44,20 @@ class UpdateNotice:
         if version and version != self.notified():
             self.show(version)
             self.mark(version)
+        if self.also is not None:
+            try:
+                self.also()
+            except Exception:
+                # A share refresh must never end the notice or the helper loop.
+                pass
 
 
-def windows_notice():
-    """No elevation, no new executable and no update shell action."""
+def windows_notice(also=None):
+    """No elevation, no new executable and no update shell action.
+
+    ``also`` is the callable the same 30-second poll invokes (the share
+    candidate refresh); it is optional so every existing caller is unchanged.
+    """
     import ctypes
     import winreg
 
@@ -73,4 +86,4 @@ def windows_notice():
         threading.Thread(target=display, daemon=True, name="padiem-update-notice").start()
 
     return UpdateNotice(Path(os.environ.get("ProgramData", r"C:\ProgramData")) / "Padiem" / "helper-status.json",
-                        notified=notified, mark=mark, show=show)
+                        notified=notified, mark=mark, show=show, also=also)

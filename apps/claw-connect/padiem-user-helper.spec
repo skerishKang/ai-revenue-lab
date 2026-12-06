@@ -24,6 +24,7 @@ a = Analysis(
     datas=[],
     hiddenimports=[] if SYSTEM_BUILD else [
         "claw_connect.user_helper_service",
+        "claw_connect.user_helper_share_candidates",
         "claw_connect.user_session_helper",
         "claw_connect.user_session_manager",
         "claw_connect.conpty_backend",
