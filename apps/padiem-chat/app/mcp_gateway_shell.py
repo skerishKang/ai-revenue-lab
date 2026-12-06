@@ -32,7 +32,8 @@ from padiem_ai_core.pc_shell_selection import (
 )
 
 from .pc_jobs_cursor import (
-    CURSOR_CHARS, decode_recent_jobs_cursor, encode_recent_jobs_cursor, valid_admission_id,
+    CURSOR_CHARS, decode_recent_jobs_cursor, encode_recent_jobs_cursor,
+    recent_jobs_cursor_key, valid_admission_id, valid_recent_jobs_cursor_shape,
 )
 from .pc_dispatch_wait import SKIPPED_TURN_ENDED, SKIPPED_TURN_ENDED_ANSWER, turn_ended
 from .pc_queue_line import attach_line_fields, pc_line_fields, wait_answer
@@ -418,11 +419,8 @@ def validate_pc_jobs_recent_arguments(arguments) -> bool:
     limit = arguments.get("limit", PC_JOBS_RECENT_DEFAULT_LIMIT)
     if type(limit) is not int or limit < 1:
         return False
-    if "cursor" in arguments:
-        try:
-            decode_recent_jobs_cursor(arguments["cursor"])
-        except ValueError:
-            return False
+    if "cursor" in arguments and not valid_recent_jobs_cursor_shape(arguments["cursor"]):
+        return False
     return True
 
 
@@ -775,8 +773,15 @@ async def execute_pc_jobs_recent(request, *, identity: Mapping, arguments: Mappi
 
     grade_limit = limits_for_admin(await _pc_jobs_recent_admin(request, identity)).jobs_recent_max_results
     paginating = grade_limit is None and callable(page_reader)
+    key = None
+    if paginating:
+        settings = getattr(getattr(request.app, "state", None), "settings", None)
+        try:
+            key = recent_jobs_cursor_key(getattr(settings, "session_secret", None))
+        except ValueError:
+            return unavailable
     cursor = arguments.get("cursor")
-    before = None
+    before, total = None, 0
     if cursor is not None:
         if grade_limit is not None:
             return {"status": "denied", "code": "pc_jobs_cursor_admin_required",
@@ -784,7 +789,7 @@ async def execute_pc_jobs_recent(request, *, identity: Mapping, arguments: Mappi
         if not paginating:
             return unavailable
         try:
-            before = decode_recent_jobs_cursor(cursor, identity)
+            before, total = decode_recent_jobs_cursor(cursor, identity, key)
         except ValueError:
             return {"status": "denied", "code": "pc_jobs_cursor_invalid",
                     "answer": "이 토큰과 기기에서 받은 다음 페이지 커서를 사용하세요."}
@@ -835,6 +840,7 @@ async def execute_pc_jobs_recent(request, *, identity: Mapping, arguments: Mappi
             "created_at": row.get("created_at"),
             "expires_at": row.get("expires_at"),
         })
+        total += 1
         if len(jobs) >= limit:
             break
 
@@ -843,7 +849,7 @@ async def execute_pc_jobs_recent(request, *, identity: Mapping, arguments: Mappi
     next_cursor = None
     if paginating and (visited < len(rows) or has_more):
         try:
-            next_cursor = encode_recent_jobs_cursor(position, identity)
+            next_cursor = encode_recent_jobs_cursor(position, total, identity, key)
         except ValueError:
             return unavailable
     if jobs:
@@ -857,6 +863,10 @@ async def execute_pc_jobs_recent(request, *, identity: Mapping, arguments: Mappi
     result = {"status": "completed", "jobs": jobs, "answer": answer}
     if paginating:
         result.update(next_cursor=next_cursor, eof=next_cursor is None)
+        if next_cursor is None:
+            # #9124 16a: the last page states the whole list size accumulated
+            # from the cursor; earlier pages do not.
+            result["total"] = total
     return result
 
 

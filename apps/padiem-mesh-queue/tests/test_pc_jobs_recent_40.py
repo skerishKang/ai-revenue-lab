@@ -225,6 +225,7 @@ def test_admin_follows_cursor_past_200_while_same_time_jobs_arrive(database, tmp
 
     request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(
         history_store=history, mcp_gateway_store=SimpleNamespace(owns_job_receipt=owns),
+        settings=SimpleNamespace(session_secret="fixture-session-secret-for-recent-cursor"),
     )))
 
     async def job(n, **scope):
@@ -264,6 +265,7 @@ def test_admin_follows_cursor_past_200_while_same_time_jobs_arrive(database, tmp
                 received.extend(row["job_id"] for row in next_page["jobs"])
                 if next_page["eof"]:
                     assert next_page["next_cursor"] is None
+                    assert next_page["total"] == len(received)
                     break
                 assert next_page["next_cursor"] != cursor
                 cursor = next_page["next_cursor"]
@@ -297,3 +299,34 @@ def test_new_admissions_do_not_reuse_deleted_order(database):
         assert rest["rows"][0]["dispatch_id"] == oldest["dispatch_id"] and rest["has_more"] is False
 
     asyncio.run(run())
+
+def test_same_time_legacy_rows_keep_the_dispatch_id_order(database):
+    """같은 시각이면 작업 ID로 — 이관된 순서가 기존 첫 페이지와 같다."""
+    database.execute("DROP TRIGGER queue_record_command_admission")
+    database.execute("DROP TABLE queue_command_admission")
+    store = _store(database)
+
+    async def seed():
+        first = await store.create_oracle_mesh_dispatch(**_arguments(n=1))
+        second = await store.create_oracle_mesh_dispatch(**_arguments(n=2))
+        stamp = "2026-11-01T00:00:00.000Z"
+        database.execute(
+            "UPDATE oracle_mesh_dispatch SET created_at=? WHERE dispatch_id IN (?,?)",
+            (stamp, first["dispatch_id"], second["dispatch_id"]),
+        )
+        return first["dispatch_id"], second["dispatch_id"]
+
+    first, second = asyncio.run(seed())
+    schema.apply(database)
+    page = asyncio.run(store.page_recent_pc_command_dispatches(
+        user_id=USER, device_id=DEVICE, limit=1,
+    ))
+    expected = sorted([first, second], reverse=True)
+    assert page["rows"][0]["dispatch_id"] == expected[0]
+    assert page["has_more"] is True
+    rest = asyncio.run(store.page_recent_pc_command_dispatches(
+        user_id=USER, device_id=DEVICE, limit=1,
+        before=page["rows"][0]["admission_id"],
+    ))
+    assert [row["dispatch_id"] for row in rest["rows"]] == [expected[1]]
+    assert rest["has_more"] is False

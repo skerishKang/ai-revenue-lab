@@ -23,6 +23,10 @@ from app.mcp_gateway_shell import (
     validate_pc_jobs_recent_arguments,
     validate_shell_tool_arguments,
 )
+from app.pc_jobs_cursor import recent_jobs_cursor_key
+
+TEST_SECRET = "fixture-session-secret-for-recent-cursor"
+TEST_KEY = recent_jobs_cursor_key(TEST_SECRET)
 
 USER = "usr_" + "b" * 32
 DEVICE = "dev_" + "d" * 24
@@ -71,7 +75,10 @@ class _Owns:
 
 
 def _request(history_store=None, mcp_store=None):
-    state = SimpleNamespace(history_store=history_store, mcp_gateway_store=mcp_store)
+    state = SimpleNamespace(
+        history_store=history_store, mcp_gateway_store=mcp_store,
+        settings=SimpleNamespace(session_secret=TEST_SECRET),
+    )
     return SimpleNamespace(app=SimpleNamespace(state=state))
 
 
@@ -288,9 +295,11 @@ def test_admin_cursor_resumes_after_last_visited_queue_row(monkeypatch):
     second = _run(reader, owns, args)
     assert [job["job_id"] for job in second["jobs"]] == [_job(4), _job(3)]
     assert second["eof"] is False and first["next_cursor"] != second["next_cursor"]
+    assert "total" not in first and "total" not in second
     last = _run(reader, owns, {"limit": 2, "cursor": second["next_cursor"]})
     assert [job["job_id"] for job in last["jobs"]] == [_job(1)]
     assert last["eof"] is True and last["next_cursor"] is None
+    assert last["total"] == 5
 
     sparse = _Owns({_job(1)})
     page = _run(reader, sparse, {"limit": 2})
@@ -300,6 +309,7 @@ def test_admin_cursor_resumes_after_last_visited_queue_row(monkeypatch):
     page = _run(reader, sparse, {"limit": 2, "cursor": page["next_cursor"]})
     assert [row["job_id"] for row in page["jobs"]] == [_job(1)]
     assert page["eof"] and page["next_cursor"] is None
+    assert page["total"] == 1
 
 
 @pytest.mark.parametrize("field", ["user_id", "device_id", "token_id"])
@@ -319,7 +329,7 @@ def test_another_scope_cannot_reuse_the_recent_cursor(monkeypatch, field):
     request = _request(Paged(), _Owns([]))
     denied = asyncio.run(execute_pc_jobs_recent(
         request, identity={**IDENTITY, field: "different"},
-        arguments={"cursor": encode_recent_jobs_cursor(3, IDENTITY)},
+        arguments={"cursor": encode_recent_jobs_cursor(3, 0, IDENTITY, TEST_KEY)},
     ))
     assert denied["status"] == "denied" and denied["code"] == "pc_jobs_cursor_invalid"
 
@@ -328,6 +338,90 @@ def test_uncertain_grade_cannot_use_admin_cursor():
     from app.pc_jobs_cursor import encode_recent_jobs_cursor
 
     reader = _Reader([])
-    denied = _run(reader, _Owns([]), {"cursor": encode_recent_jobs_cursor(3, IDENTITY)})
+    denied = _run(reader, _Owns([]),
+                  {"cursor": encode_recent_jobs_cursor(3, 0, IDENTITY, TEST_KEY)})
     assert denied["status"] == "denied" and denied["code"] == "pc_jobs_cursor_admin_required"
     assert not reader.calls
+
+
+def test_member_first_page_keeps_the_original_shape():
+    result = _run(_Reader([_row(1)]), _Owns({_job(1)}))
+    assert set(result) == {"status", "jobs", "answer"}
+
+
+def _admin(monkeypatch):
+    async def is_admin(*, user_id):
+        return True
+
+    monkeypatch.setattr("app.platform_admin_authority.platform_authority_for",
+                        lambda request: SimpleNamespace(is_global_model_admin=is_admin))
+
+
+def test_tampered_cursor_is_refused_before_the_queue(monkeypatch):
+    from app.pc_jobs_cursor import encode_recent_jobs_cursor, valid_recent_jobs_cursor_shape
+
+    _admin(monkeypatch)
+    cursor = encode_recent_jobs_cursor(3, 0, IDENTITY, TEST_KEY)
+    at = -10
+    replacement = "B" if cursor[at] != "B" else "C"
+    tampered = cursor[:at] + replacement + cursor[at + 1:]
+    assert valid_recent_jobs_cursor_shape(tampered)
+    assert normalize_pc_jobs_recent_arguments({"cursor": tampered}) == {
+        "limit": PC_JOBS_RECENT_DEFAULT_LIMIT, "cursor": tampered}
+
+    class Paged(_Reader):
+        async def page_recent_pc_command_dispatches(self, **kwargs):
+            pytest.fail("a tampered cursor must never reach the queue")
+
+    denied = asyncio.run(execute_pc_jobs_recent(
+        _request(Paged(), _Owns([])), identity=IDENTITY,
+        arguments={"cursor": tampered},
+    ))
+    assert denied["status"] == "denied" and denied["code"] == "pc_jobs_cursor_invalid"
+
+
+def test_disabling_scope_binding_would_accept_a_foreign_cursor(monkeypatch):
+    """변형: 범위 검사를 상수로 바꾸면 다른 계정 커서가 통과한다."""
+    import app.pc_jobs_cursor as cursor_module
+
+    _admin(monkeypatch)
+    cursor = cursor_module.encode_recent_jobs_cursor(3, 0, IDENTITY, TEST_KEY)
+    original_scope = cursor_module._scope
+    monkeypatch.setattr(cursor_module, "_scope", lambda identity: original_scope(IDENTITY))
+
+    class Paged(_Reader):
+        def __init__(self):
+            super().__init__([])
+            self.reached = 0
+
+        async def page_recent_pc_command_dispatches(self, **kwargs):
+            self.reached += 1
+            return {"rows": [], "has_more": False}
+
+    reader = Paged()
+    result = asyncio.run(execute_pc_jobs_recent(
+        _request(reader, _Owns([])), identity={**IDENTITY, "user_id": "usr_" + "e" * 32},
+        arguments={"cursor": cursor},
+    ))
+    # The disabled check lets the foreign cursor through to the queue.
+    assert reader.reached == 1
+    assert result["status"] == "completed"
+
+
+def test_an_unstable_reader_is_caught_by_the_admission_boundary(monkeypatch):
+    """변형: 큐가 before를 무시하면 같은 행이 반복되므로 경계 검사가 거절한다."""
+    _admin(monkeypatch)
+    row = _row(1, admission_id=5)
+
+    class Unstable(_Reader):
+        async def page_recent_pc_command_dispatches(self, **kwargs):
+            return {"rows": [row], "has_more": True}
+
+    reader = Unstable()
+    first = _run(reader, _Owns({_job(1)}), {"limit": 1})
+    assert first["status"] == "completed" and first["next_cursor"]
+    second = asyncio.run(execute_pc_jobs_recent(
+        _request(reader, _Owns({_job(1)})), identity=IDENTITY,
+        arguments={"limit": 1, "cursor": first["next_cursor"]},
+    ))
+    assert second["status"] == "unavailable"
