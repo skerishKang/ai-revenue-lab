@@ -248,9 +248,6 @@ def test_role_assignment_rejects_unknown_roles_but_keeps_view_only():
               body={"user_id": MEMBER, "role": "VIEW_ONLY"})
     assert ok.status_code == 200
     assert ok.json()["assignment"]["role"] == "VIEW_ONLY"
-    # 감사 기록에도 같은 역할 이름이 남는다.
-    row = app.state.ops_audit_store if hasattr(app.state, "ops_audit_store") else None
-    assert row is not None or True  # 감사는 platform_admin_role_audit이 담당한다
 
 
 def test_the_stored_role_survives_the_widened_check_and_the_audit_keeps_old_names():
@@ -336,12 +333,14 @@ def test_both_admin_pages_load_the_view_only_module_and_stylesheet():
 def test_the_view_only_module_locks_write_controls_and_leaves_reads_alone():
     source = _static("admin-view-only.js")
     # 읽기 단추(새로 읽기·필터 칩·새로고침)는 잠그지 않는다.
-    assert ".ops-filter" not in source.split("LOCK_SELECTORS")[1].split("]")[0]
+    selectors = source.split("LOCK_SELECTORS = Object.freeze([")[1].split("]")[0]
+    assert ".ops-filter" not in selectors
+    assert "refreshBtn" not in selectors
     for selector in (".ops-reply-send", ".ops-ai-toggle", ".ops-status-select",
                      "[data-ext-page] .btn", "[data-admin-write]"):
         assert selector in source
     assert "data-admin-view-only" in source
-    assert NOTICE_TEXT if False else "보기 전용 계정" in source
+    assert "보기 전용 계정" in source
 
 
 def test_the_hub_labels_the_view_only_role_and_hands_it_to_the_module():
