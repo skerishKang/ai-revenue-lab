@@ -884,7 +884,6 @@ def install_maintenance_timer(app, *, env, db, process_lock):
         return
     task = None
     store = HostMaintenanceStore(db)
-    app.state.pc_maintenance_store = store  # the admin column reads the self-heal journal through it
 
     async def loop():
         while True:
@@ -897,6 +896,7 @@ def install_maintenance_timer(app, *, env, db, process_lock):
 
     async def start():
         nonlocal task
+        app.state.pc_maintenance_store = store  # the admin column reads the self-heal journal through it
         logger.warning("pc_maintenance_timer_started")
         task = asyncio.create_task(loop())
 

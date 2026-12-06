@@ -180,11 +180,12 @@ def rig(monkeypatch):
     session = SimpleNamespace(session_id="session-fixture", tenant_id=TENANT,
                               subject=SimpleNamespace(subject_id=SUB))
     flags = {"session": True, "scope": True, "subject": SUB, "receipt": REFRESH_UPDATED, "reads": [],
-             "owners": {UID}}
+             "owners": {UID}, "owner_calls": 0}
 
     @asynccontextmanager
     async def owner(app, uid):
         assert uid in flags["owners"]
+        flags["owner_calls"] += 1
         if not flags["session"]:
             raise ValueError("maintenance_owner_unresolved")
         yield session
@@ -216,7 +217,7 @@ def _rounds(app, store, queue, count, *, env=HEAL, step=timedelta(seconds=60)):
 
 def _audit(conn):
     return [(row["action"], json.loads(row["detail_json"]))
-            for row in conn.execute("SELECT action, detail_json FROM ops_audit_log ORDER BY created_at, id")]
+            for row in conn.execute("SELECT action, detail_json FROM ops_audit_log ORDER BY rowid")]
 
 
 def _finish_with(history, queue, receipt, flags):
@@ -567,3 +568,17 @@ def test_self_heal_never_resolves_its_target_from_the_deployment_map(rig):
     # ... with it, the target must be the owner's own link: the map cannot stand in.
     assert _dispatch_direct(app, queue, history, fixed, files_target=None).status_code == 403
     assert len(history.rows) == 1
+
+
+def test_an_unresolved_owner_session_is_looked_up_once_an_hour_not_every_round(rig):
+    app, queue, history, flags, store, conn = rig
+    flags["session"] = False
+    _rounds(app, store, queue, 3, step=timedelta(minutes=15))
+    assert flags["owner_calls"] == 1 and not history.rows
+    queue.now += RETRY_AFTER
+    _rounds(app, store, queue, 1)
+    assert flags["owner_calls"] == 2 and not history.rows
+    flags["session"] = True
+    queue.now += RETRY_AFTER
+    _rounds(app, store, queue, 1)
+    assert flags["owner_calls"] > 2 and len(history.rows) == 1  # the dispatch re-reads the session itself

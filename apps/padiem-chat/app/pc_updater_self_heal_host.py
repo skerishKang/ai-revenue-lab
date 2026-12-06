@@ -14,7 +14,8 @@ from . import pc_helper_maintenance_host as host
 from .oracle_mesh_contract import EXECUTION_MODE_MESH
 from .pc_helper_auto_update import self_heal_enabled
 from .pc_updater_self_heal import (
-    admit_self_heal, authorize_self_heal, evidence, lane_for, latest_verified, load_history, plan_attempt,
+    RETRY_AFTER, admit_self_heal, authorize_self_heal, evidence, lane_for, latest_verified, load_history,
+    plan_attempt,
 )
 
 #: Reasons an expected, ordinary state keeps a PC waiting; the admin column shows the last one.
@@ -30,6 +31,15 @@ def _waiting(state):
     if not isinstance(table, dict):
         table = {}
         state.pc_self_heal_waiting = table
+    return table
+
+
+def _owner_held(state):
+    """When each PC whose owner session could not be resolved may be tried again (one identity read per hour)."""
+    table = getattr(state, "pc_self_heal_owner_held", None)
+    if not isinstance(table, dict):
+        table = {}
+        state.pc_self_heal_owner_held = table
     return table
 
 
@@ -143,9 +153,15 @@ async def consider_unmanaged_device(app, env, store, device, *, now=None, report
         _note(state, device, "reservation_denied")
         return
     lane = lane_for(intent.source_sha256)
+    held = _owner_held(state)
+    if held.get(device) is not None and held[device] > now:
+        report.update(owner_session="no", outcome="owner_unresolved")
+        _note(state, device, "owner_unresolved")
+        return
     try:
         report["outcome"] = "resolve_owner_session"
         async with host.maintenance_owner_context(app, intent.user_id) as session:
+            held.pop(device, None)
             report.update(owner_session="yes", outcome="check_owner_authority")
             target, refusal = await self_heal_target(request, session, intent)
             if target is None:
@@ -167,6 +183,7 @@ async def consider_unmanaged_device(app, env, store, device, *, now=None, report
             await host._dispatch(request, env, store, claim, intent, target, session, None, now)
     except ValueError as exc:
         if str(exc) == "maintenance_owner_unresolved":
+            held[device] = now + RETRY_AFTER
             report.update(owner_session="no", outcome="owner_unresolved")
             _note(state, device, "owner_unresolved")
         else:
