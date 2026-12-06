@@ -275,7 +275,7 @@ exit 0
       [IO.File]::WriteAllText($file,[string]$material.command,$utf8)
       $start.FileName=[IO.Path]::Combine([Environment]::SystemDirectory,'cmd.exe')
       $start.EnvironmentVariables['PADIEM_SHELL_INPUT_FILE']=$file
-      $start.Arguments='/d /s /c "chcp 65001>nul && "%PADIEM_SHELL_INPUT_FILE%""'
+      $start.Arguments='/q /d /s /c "chcp 65001>nul && "%PADIEM_SHELL_INPUT_FILE%""'
     }
     bash {
       $start.FileName=$gitBash | Where-Object {
