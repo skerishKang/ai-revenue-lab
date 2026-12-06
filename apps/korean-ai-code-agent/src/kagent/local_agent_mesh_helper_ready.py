@@ -190,6 +190,28 @@ def _console_states(rows: Any, targets: list[str]) -> dict[str, dict[str, Any]]:
     return states
 
 
+def _wire_share_candidates(value: Any) -> list[str] | None:
+    """The share list in the wire's own spelling, or None when it is not one.
+
+    ``_console_states`` returns canonical entries (``path``/``mapped_drive``);
+    the wire takes the original strings and validates them again on arrival.
+    Rebuilding the strings here keeps one validation at each boundary instead of
+    handing canonical objects to a grammar that only accepts strings.
+    """
+    if not isinstance(value, (list, tuple)):
+        return None
+    if value and isinstance(value[0], dict):
+        rebuilt: list[str] = []
+        for entry in value:
+            if not isinstance(entry, dict) or not isinstance(entry.get("path"), str):
+                return None
+            letter = entry.get("mapped_drive")
+            rebuilt.append((str(letter) + "=" if isinstance(letter, str) and letter else "")
+                           + entry["path"])
+        return rebuilt
+    return [entry for entry in value if isinstance(entry, str)]
+
+
 class MeshHelperReadyReporter:
     """Submit one closed observation per PC per round, including repeats."""
 
@@ -198,14 +220,40 @@ class MeshHelperReadyReporter:
             raise ValueError("a channel post is required")
         self._post = post
         self._agent_version_diagnostics: dict[str, float] = {}
+        # #7978: the last accepted share list per PC. A repeated list is not
+        # sent again; a failed report forgets the entry so the next round retries.
+        self._reported_shares: dict[str, str] = {}
 
     def report(self, node: str, state: dict[str, Any], *, source: str,
                read: str, reason: str, attempts: int = 0) -> bool:
         status = "-"
         result = "rejected"
+        fingerprint: str | None = None
         try:
-            state = validate_helper_ready(state)
-            code, ack = self._post(HELPER_READY_PATH, {"device_id": node, "helper": state})
+            wire = dict(state)
+            shares = _wire_share_candidates(wire.get("share_candidates"))
+            if shares is None:
+                wire.pop("share_candidates", None)
+            else:
+                wire["share_candidates"] = shares
+            try:
+                canonical = validate_helper_ready(wire)
+            except HelperReadyError:
+                # A share list the wire refuses costs the list, not the rest of
+                # the readiness observation.
+                wire.pop("share_candidates", None)
+                canonical = validate_helper_ready(wire)
+                shares = None
+            kept = canonical.get("share_candidates")
+            if kept:
+                fingerprint = json.dumps(kept, ensure_ascii=False, sort_keys=True,
+                                         separators=(",", ":"))
+            payload = dict(canonical)
+            if shares and fingerprint and self._reported_shares.get(node) != fingerprint:
+                payload["share_candidates"] = shares
+            else:
+                payload.pop("share_candidates", None)
+            code, ack = self._post(HELPER_READY_PATH, {"device_id": node, "helper": payload})
             if type(code) is int and 100 <= code <= 599:
                 status = str(code)
             if code == 200 and isinstance(ack, dict) and ack.get("ok") is True:
@@ -216,6 +264,11 @@ class MeshHelperReadyReporter:
             result = "invalid_observation"
         except Exception:
             result = "post_error"
+        if fingerprint is not None:
+            if result == "accepted":
+                self._reported_shares[node] = fingerprint
+            else:
+                self._reported_shares.pop(node, None)
         print(f"oracle-mesh-executor helper_ready_node pc={_pc_suffix(node)} "
               f"source={source} attempts={attempts} read={read} reason={reason} "
               f"report={result} status={status}", flush=True)

@@ -135,7 +135,7 @@ def _wire_success(monkeypatch, *, opened, dispatches, session):
         assert uid == ADMIN
         return device_id == PC
 
-    async def target(request, *, session, uid, link):
+    async def target(request, *, session, uid, link, owner_ref=None):
         assert uid == ADMIN and session is not None
         return {"node_ref": link["mesh_node_id"], "device_id": link["mesh_node_id"],
                 "link_id": link["link_id"]}, None
@@ -219,8 +219,10 @@ def test_a_pc_that_loses_the_managed_mark_before_execution_is_not_dispatched(mon
             response = await _post(app, {"dry_run": False, "source_sha256": SOURCE_SHA256})
             assert response.status_code == 200, response.text
             body = response.json()
+            # #9531 후속: 실행 단계의 거절은 설치 판정이 아니다. 이 PC의 상태는
+            # 미리 보기와 같은 "갱신 대상"이고, 보내지 못한 이유만 실패로 남는다.
             assert [(row["device_id"], row["action"], row["reason"]) for row in body["devices"]] == [
-                (PC, "reinstall_required", "system_denied"),
+                (PC, "failed", "system_denied"),
                 (UNMANAGED_PC, "reinstall_required", "system_denied")]
             assert dispatches == []
         finally:

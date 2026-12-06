@@ -40,6 +40,7 @@ def command_identity(command):
 #: known (no receipt, an unreadable one, a dispatch that did not finish) is not in this set and is never sent again.
 RETRYABLE_FAILURES = frozenset({
     "registration_failed", "updater_running", "digest_unverified", "watcher_unregistered", "dispatch_refused",
+    "dispatch_denied",
 })
 _DETAIL_PREFIX = "PADIEM_HELPER_REFRESH_DETAIL:"
 # 원인 토큰 + 스크립트 줄번호 + 명령이름. 전체가 [a-z0-9_]{1,80} 안에 들어와야

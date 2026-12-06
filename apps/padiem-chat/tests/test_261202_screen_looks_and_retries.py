@@ -268,7 +268,7 @@ def test_a_failed_registration_is_tried_again_once_and_a_running_or_unknown_one_
             async def allowed(req, *, uid, device_id):
                 return uid == OTHER
 
-            async def target(req, *, session, uid, link):
+            async def target(req, *, session, uid, link, owner_ref=None):
                 return {"node_ref": link["mesh_node_id"]}, None
 
             async def stage(req, **kwargs):

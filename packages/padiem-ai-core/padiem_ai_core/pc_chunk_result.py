@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+from codecs import BOM_UTF16_LE
 from typing import Any
 
 from .pc_document_selectors import (
@@ -37,6 +38,12 @@ def pc_document_read_error_answer(code: str) -> str | None:
     return _DOCUMENT_ERROR_ANSWERS.get(code)
 
 
+#: A byte range answer names the source encoding only when it is UTF-16; a
+#: UTF-8 range carries no field. Anything else is not a range this lane read.
+_UTF16_ENCODINGS = frozenset({"utf-16-le", "utf-16-be"})
+_RANGE_ENCODINGS = frozenset({"utf-8"}) | _UTF16_ENCODINGS
+
+
 def valid_chunk_selectors(
     selectors: object, *, limits: PcToolLimits = MEMBER_LIMITS,
 ) -> bool:
@@ -69,9 +76,9 @@ def pc_chunk_projection(
 ) -> dict[str, Any]:
     """Bound one range answer to the rows a model may see.
 
-    The unit is bytes for a UTF-8 text file and characters for a document's
-    extracted text; a byte range may end up to three bytes past the requested
-    length so it never splits a character, and nothing larger is accepted.
+    Byte ranges count the source encoding. UTF-8 can finish a character
+    just past the requested end. UTF-16 cuts before a split surrogate pair.
+    Extracted document text uses UTF-16 code units for its cursor.
     """
     try:
         parsed = json.loads(output)
@@ -246,6 +253,7 @@ def pc_chunk_projection(
     text = parsed.get("text")
     partial = parsed.get("partial")
     text_chars = parsed.get("text_chars")
+    encoding = parsed.get("encoding")
     # A byte range is the file's own bytes, so a carriage return (the first half of a Windows line end) is text
     # there; any other control character still means the answer is not text. Other units keep the old rule.
     text_controls = "\n\r\t" if unit == "bytes" else "\n\t"
@@ -260,24 +268,63 @@ def pc_chunk_projection(
         or any(ord(ch) < 32 and ch not in text_controls for ch in text)
         or (partial is not None and not isinstance(partial, bool))
         or (text_chars is not None and (type(text_chars) is not int or text_chars < 0))
+        or (encoding is not None
+            and (not isinstance(encoding, str) or encoding not in _RANGE_ENCODINGS))
     ):
         raise ToolHandlerError(
             "pc_chunk_output_invalid", "PC range answer shape is invalid",
         )
+    if (unit == "bytes" and next_offset > size) or (unit == "chars" and len(text) > length):
+        raise ToolHandlerError(
+            "pc_chunk_output_invalid", "PC range answer shape is invalid",
+        )
+    consumed = next_offset - start
+    try:
+        if unit == "bytes":
+            delivered = len(text.encode(encoding or "utf-8"))
+        else:
+            delivered = len(text.encode("utf-16-le")) // 2
+    except UnicodeEncodeError as exc:
+        raise ToolHandlerError(
+            "pc_chunk_output_invalid", "PC range answer carries an unpaired surrogate",
+        ) from exc
     if unit == "bytes":
-        if next_offset > size or len(text.encode("utf-8")) > length + 3:
+        if encoding in _UTF16_ENCODINGS:
+            # The reader detects UTF-16 by its BOM. It skips the BOM at file
+            # start and reports only the text bytes in length_bytes.
+            code_unit_bytes = len(BOM_UTF16_LE)
+            payload_start = max(start, code_unit_bytes)
+            contiguous = start % code_unit_bytes == 0 and next_offset == payload_start + delivered
+            exceeds_request = delivered > length
+            expected_declared = delivered
+        else:
+            # UTF-8 may finish one sequence past the end of the request, or
+            # skip leading continuation bytes (or a BOM) at the start.
+            exceeds_request = len(text.encode("utf-8")) > length + 3
+            contiguous = delivered <= consumed <= delivered + 3
+            expected_declared = consumed
+        declared = parsed.get("length_bytes", expected_declared)
+        if exceeds_request or type(declared) is not int or declared != expected_declared:
             raise ToolHandlerError(
                 "pc_chunk_output_invalid", "PC range answer shape is invalid",
             )
     else:
-        if len(text) > length:
-            raise ToolHandlerError(
-                "pc_chunk_output_invalid", "PC range answer shape is invalid",
-            )
+        contiguous = consumed == delivered
+    if not contiguous:
+        raise ToolHandlerError(
+            "pc_chunk_output_invalid", "PC range answer skips or repeats its own range",
+        )
+    source_end = size if unit == "bytes" else text_chars
+    if eof and source_end is not None and next_offset != source_end:
+        raise ToolHandlerError(
+            "pc_chunk_output_invalid", "PC range answer ends before the source",
+        )
     projection = {
         "ok": True, "unit": unit, "size_bytes": size,
         "offset": start, "next_offset": next_offset, "eof": eof, "text": text,
     }
+    if encoding is not None:
+        projection["encoding"] = encoding
     if partial is not None:
         projection["partial"] = partial
     if text_chars is not None:

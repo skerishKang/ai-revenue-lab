@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import uuid
 
@@ -18,6 +19,17 @@ from .pc_helper_registration import (RETRYABLE_FAILURES, SOURCE_SHA256, command_
 from .oracle_mesh_read_return_routes import _dispatch_workspace_id, dispatch_oracle_mesh_command_intent
 
 PATH = "/api/admin/ops-pc-versions/refresh-updaters"
+_LOG = logging.getLogger(__name__)
+
+
+def _denial_code(denial):
+    """The closed error code a refusal carries, never a device or account value."""
+    try:
+        body = json.loads(denial.body)
+        code = (body.get("error") or {}).get("code") if isinstance(body, dict) else None
+    except Exception:
+        code = None
+    return code if isinstance(code, str) and code else "dispatch_denied"
 
 
 def _response(body, status=200):
@@ -77,14 +89,31 @@ async def registration_view(request, *, device, row, now, allowed=None):
 
 
 async def _execute(request, *, owner, device, link, plan, now):
+    """Carry out the plan's own verdict; never turn a dispatch problem into an install verdict.
+
+    The PC's state was decided once, by ``plan_registration``, and the preview shows that
+    same verdict. A refusal that belongs to this attempt (the PC is no longer managed, or
+    the Mesh target cannot be proved) is a failure with its own reason: the helper and the
+    updater are still there, so reporting ``reinstall_required`` here would contradict the
+    preview and tell the operator to reinstall a PC whose only defect is an old pinned
+    updater source.
+    """
     state = request.app.state
     session, uid, workspace = owner
     store = state.mesh_device_drive_store
     if link is None or not await _pc_system_mode_allowed(request, uid=uid, device_id=device):
-        return {"action": "reinstall_required", "reason": "system_denied"}
-    target, denial = await _dispatch_target(request, session=session, uid=uid, link=link)
+        return {"action": "failed", "reason": "system_denied"}
+    # The canonical owner behind this write was proved by maintenance_owner_context;
+    # hand that proof to the target check so a link-only managed PC (one the
+    # deployment ownership map does not name) is not refused as unverified.
+    target, denial = await _dispatch_target(
+        request, session=session, uid=uid, link=link, owner_ref=uid)
     if denial is not None:
-        return {"action": "reinstall_required", "reason": "system_denied"}
+        # #9550: the exact refusal (403 target/verification, 503 directory) is what an
+        # operator needs; the log keeps only the status and the closed code.
+        _LOG.warning("pc_updater_dispatch_denied status=%s code=%s",
+                     getattr(denial, "status_code", None), _denial_code(denial))
+        return {"action": "failed", "reason": "dispatch_denied"}
     # A release/device UNIQUE key prevents multiple dispatches, including when
     # a browser retries the POST. An ambiguous dispatch is never retried blindly.
     attempt = uuid.uuid4().hex
@@ -105,7 +134,7 @@ async def _execute(request, *, owner, device, link, plan, now):
             raise ValueError("run refused")
         if not await _pc_system_mode_allowed(request, uid=uid, device_id=device):
             await store.record_updater_registration(**args, reason="system_denied")
-            return {"action": "reinstall_required", "reason": "system_denied"}
+            return {"action": "failed", "reason": "system_denied"}
         result = await dispatch_oracle_mesh_command_intent(
             request, command=registration_command(),
             wire={"run_id": run[0], "device_id": device, "confirmed": True},

@@ -101,8 +101,10 @@ from pc_search_cursor_store import PcSearchCursorStore, SEARCH_CURSOR_CLEANUP_ME
 from pc_helper_report_store import PcHelperReportStore, HELPER_REPORT_METHODS
 from pc_helper_door_store import HELPER_DOOR_METHODS, PcHelperDoorStore
 from pc_helper_job_store import HELPER_JOB_METHODS, PcHelperJobStore
+from pc_helper_command_store import PcHelperCommandStore
 from helper_inbox_routes import (
-    HELPER_INBOX_OUTPUT_PATH, HELPER_INBOX_PATH, helper_inbox, helper_inbox_output,
+    HELPER_FINALS_PATH, HELPER_INBOX_OUTPUT_PATH, HELPER_INBOX_PATH, helper_finals, helper_inbox,
+    helper_inbox_output,
 )
 from desktop_text_store import DesktopTextStore
 from app.mesh_device_presence_store import PRESENCE_REWRITE_SECONDS, D1MeshDevicePresenceStore
@@ -239,7 +241,7 @@ def create_app(*, db_path: str | None = None, channel_secret: str,
                cancel_poll: bool = False,
                helper_report_job_bytes: int | None = None,
                pc_device_keys: bool = False, pc_helper_door: bool = False,
-               pc_helper_jobs: bool = False) -> Starlette:
+               pc_helper_jobs: bool = False, pc_helper_commands: bool = False) -> Starlette:
     """Assemble the queue app on the real route functions, with the store on SQLite."""
 
     if not isinstance(channel_secret, str) or not 16 <= len(channel_secret) <= 256:
@@ -248,10 +250,10 @@ def create_app(*, db_path: str | None = None, channel_secret: str,
         raise ValueError("PADIEM_MCP_PC_SESSION_ENABLED must be true or false")
     if (type(helper_report) is not bool or type(cancel_poll) is not bool
             or type(pc_device_keys) is not bool or type(pc_helper_door) is not bool
-            or type(pc_helper_jobs) is not bool):
+            or type(pc_helper_jobs) is not bool or type(pc_helper_commands) is not bool):
         raise ValueError(
-            "the helper report, cancel poll, device key, helper door and helper jobs switches "
-            "must be true or false")
+            "the helper report, cancel poll, device key, helper door, helper jobs and helper "
+            "commands switches must be true or false")
     door_base = public_base_url.rstrip("/") if isinstance(public_base_url, str) else ""
     if (helper_report or cancel_poll) and public_report_url(door_base) is None:
         # A PC would be handed an address: refuse to start on one that is not ours to name.
@@ -376,6 +378,20 @@ def create_app(*, db_path: str | None = None, channel_secret: str,
             Route(HELPER_INBOX_PATH, helper_inbox, methods=["POST"]),
             Route(HELPER_INBOX_OUTPUT_PATH, helper_inbox_output, methods=["POST"]),
         ])
+    # #9124 step six: the helper runs commands itself only on top of the job table and the inbox.
+    helper_commands = None
+    if pc_helper_commands and helper_jobs is None:
+        print("pc_helper_commands=off reason=helper_jobs_off", flush=True)
+    elif pc_helper_commands and not helper_report:
+        print("pc_helper_commands=off reason=helper_report_off", flush=True)
+    elif pc_helper_commands:
+        helper_commands = PcHelperCommandStore(
+            database, app.state.history_store, helper_jobs, app.state.pc_helper_report_store)
+        app.state.history_store.helper_commands = helper_commands
+        app.state.pc_helper_report_store.helper_commands = helper_commands
+        helper_jobs.release_console = True
+        app.routes.append(Route(HELPER_FINALS_PATH, helper_finals, methods=["POST"]))
+    app.state.pc_helper_command_store = helper_commands
     if background_jobs_directory is None:
         work_dir = os.environ.get("ORACLE_MESH_WORK_DIR", "").strip()
         if work_dir:
@@ -537,6 +553,7 @@ def app_from_environment() -> Starlette:
         pc_device_keys=switch("MESH_QUEUE_PC_DEVICE_KEYS"),
         pc_helper_door=switch("MESH_QUEUE_PC_HELPER_DOOR"),
         pc_helper_jobs=switch("MESH_QUEUE_PC_HELPER_JOBS"),
+        pc_helper_commands=switch("MESH_QUEUE_PC_HELPER_COMMANDS"),
         helper_report_job_bytes=int(job_guard) if job_guard else None,
     )
     start_liveness_watchdog(app.state.queue_database)

@@ -59,6 +59,7 @@
 #   PADIEM_COM2_SYSTEMCTL        systemctl wrapper
 #   PADIEM_COM2_PYTHON           python3
 #   PADIEM_COM2_GIT              git
+#   PADIEM_COM2_MESH_MAINTENANCE_COMMAND  executable forwarding the marker commands
 #   QA_DEPLOY_USERNAME / QA_DEPLOY_PASSWORD  existing QA account
 #                                (also auto-loaded from the root-only
 #                                /etc/padiem/qa-smoke.env below)
@@ -216,6 +217,40 @@ release_deploy_lock() {
   return 0
 }
 
+maintenance_id=''
+maintenance_warned=0
+
+send_maintenance() {
+  local command=${PADIEM_COM2_MESH_MAINTENANCE_COMMAND:-"$state_dir/mesh-maintenance"}
+  # Bound both phases even if the connection has already been established.
+  # The command's output can contain connection details, so keep it private.
+  if ! timeout --kill-after="$unit_wait_timeout" "$unit_wait_timeout" \
+      "$command" "$@" --operation-id "$maintenance_id" 9>&- >/dev/null 2>&1; then
+    if (( ! maintenance_warned )); then
+      say 'MESH_MAINTENANCE=WARN'
+      maintenance_warned=1
+    fi
+  fi
+}
+
+begin_deploy_maintenance() {
+  maintenance_id="$resolved-$BASHPID-${EPOCHREALTIME/./}"
+  send_maintenance begin max deploy
+}
+
+end_deploy_maintenance() {
+  [[ -n $maintenance_id ]] || return 0
+  # A connection can fail after begin reached the supervisor. Always try end.
+  send_maintenance end
+  maintenance_id=''
+}
+
+cleanup_deploy() {
+  end_deploy_maintenance
+  release_deploy_lock
+  rm -f -- "$PADIEM_COM2_DEPLOY_REEXEC_COPY"
+}
+
 acquire_deploy_lock() {
   local lock_path=${PADIEM_COM2_DEPLOY_LOCK:-"$state_dir/deploy.lock"} holder
   if command -v flock >/dev/null 2>&1; then
@@ -263,7 +298,9 @@ main() {
   parse_args "$@"
   if [[ -n ${PADIEM_COM2_DEPLOY_REEXEC_COPY:-} ]]; then
     # This process is the immutable copy; remove it when the run ends.
-    trap 'release_deploy_lock; rm -f -- "$PADIEM_COM2_DEPLOY_REEXEC_COPY"' EXIT
+    trap cleanup_deploy EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
   fi
   if [[ -z ${PADIEM_COM2_DEPLOY_REEXEC:-} ]]; then
     export PADIEM_COM2_DEPLOY_REEXEC=1
@@ -2150,6 +2187,9 @@ run_deploy() {
       queue) if unit_running_or_restarting "$QUEUE_UNIT"; then was_active[queue]=1; fi ;;
       executor) if unit_running_or_restarting "$EXECUTOR_UNIT"; then was_active[executor]=1; fi ;;
     esac
+    if [[ -z $maintenance_id && ( $line == chat || $line == queue || $line == executor ) ]]; then
+      begin_deploy_maintenance
+    fi
     if "deploy_$line"; then
       result[$line]=PASS
     elif "rollback_$line"; then
@@ -2236,6 +2276,7 @@ run_deploy() {
   elif [[ $ai_status == SKIP && $ai_code != none ]]; then
     ai_word="ai:SKIP reason=$ai_code"
   fi
+  end_deploy_maintenance
   # Reported only: an installer this run does not call may be behind the code.
   report_sidecar_drift || true
   local file_lane_word; file_lane_word=$(file_lane_summary_word)
