@@ -16,10 +16,8 @@
     // when the user navigated to the other product while it was in flight.
     deps.conversationState.setProduct?.(contextSnapshot.product);
     deps.conversationState.commitAssistant(outboundMessages, data.answer);
-    if (typeof data.conversation_id === "string") {
-      window.PadiemConversationOptions?.saveForNewConversation(data.conversation_id, contextSnapshot);
-      deps.conversationState.setConversationId(data.conversation_id);
-    }
+    window.PadiemConversationOptions?.saveForNewConversation(data.conversation_id, contextSnapshot);
+    if (typeof data.conversation_id === "string") deps.conversationState.setConversationId(data.conversation_id);
     deps.conversationState.setProduct?.(deps.conversationProduct);
     if (!signal?.aborted) window.PadiemChatPcSessionModule?.render?.(data, sessionScope);
     if (typeof data.project_id === "string") {
@@ -50,10 +48,8 @@
     // when the user navigated to the other product while it was in flight.
     deps.conversationState.setProduct?.(contextSnapshot.product);
     deps.conversationState.commitAssistant(outboundMessages, answer);
-    if (typeof data.conversation_id === "string") {
-      window.PadiemConversationOptions?.saveForNewConversation(data.conversation_id, contextSnapshot);
-      deps.conversationState.setConversationId(data.conversation_id);
-    }
+    window.PadiemConversationOptions?.saveForNewConversation(data.conversation_id, contextSnapshot);
+    if (typeof data.conversation_id === "string") deps.conversationState.setConversationId(data.conversation_id);
     deps.conversationState.setProduct?.(deps.conversationProduct);
     // #4469: render the terminal sources the backend already validated and sent
     // (https url + title + retrieved_at). Nothing here trusts or re-requests

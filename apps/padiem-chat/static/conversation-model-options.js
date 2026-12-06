@@ -166,6 +166,7 @@
       if (!contextSnapshot.conversationId) contextSnapshot.conversationOptionsDraft = selection;
     },
     saveForNewConversation(cid, contextSnapshot) {
+      if (typeof cid !== "string" || !cid) return;
       const draft = contextSnapshot.conversationOptionsDraft;
       if (!draft) return;
       contextSnapshot.conversationOptionsDraft = null;
