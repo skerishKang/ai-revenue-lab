@@ -176,8 +176,14 @@
       passwordResetConfirmSubmit.disabled = false;
     }
   }
+  // #9482: in a persona-key session the three entries stay visible but inert.
+  // The server refuses those routes regardless; this keeps a click from even
+  // opening a dialog or sending a request.
+  function personaKeySession() {
+    return Boolean(deps.authState && deps.authState.persona_key_session === true);
+  }
   function openPasswordChangeDialog() {
-    if (!passwordChangeDialog) return;
+    if (!passwordChangeDialog || personaKeySession()) return;
     deps.setAuthFormError(passwordChangeError);
     if (passwordChangeCurrent) passwordChangeCurrent.value = "";
     if (passwordChangeNew) passwordChangeNew.value = "";
@@ -196,6 +202,10 @@
   async function submitPasswordChange(event) {
     event.preventDefault();
     if (!passwordChangeForm) return;
+    if (personaKeySession()) {
+      deps.setAuthFormError(passwordChangeError, deps.uiT("account-persona-key-notice"));
+      return;
+    }
     deps.setAuthFormError(passwordChangeError);
     const currentPassword = passwordChangeCurrent?.value || "";
     const newPassword = passwordChangeNew?.value || "";
@@ -247,7 +257,7 @@
     deps.setAuthFormError(accountSharedDeleteError);
   }
   function openAccountDeleteConfirm() {
-    if (!deps.accountDeleteConfirm) return;
+    if (!deps.accountDeleteConfirm || personaKeySession()) return;
     resetAccountDeleteConfirm();
     resetAccountSharedDeleteConfirm();
     if (accountSharedDeleteConfirm) accountSharedDeleteConfirm.hidden = true;
@@ -255,7 +265,7 @@
     accountDeleteConfirmEmail?.focus();
   }
   function openAccountSharedDeleteConfirm() {
-    if (!accountSharedDeleteConfirm) return;
+    if (!accountSharedDeleteConfirm || personaKeySession()) return;
     resetAccountDeleteConfirm();
     resetAccountSharedDeleteConfirm();
     if (deps.accountDeleteConfirm) deps.accountDeleteConfirm.hidden = true;
@@ -272,7 +282,7 @@
     const button = deleteAllServices ? accountSharedDeleteButton : accountDeleteButton;
     const inputElement = deleteAllServices ? accountSharedDeleteConfirmEmail : accountDeleteConfirmEmail;
     const errorElement = deleteAllServices ? accountSharedDeleteError : accountDeleteError;
-    if (!button || button.disabled) return;
+    if (!button || button.disabled || personaKeySession()) return;
     deps.setAuthFormError(errorElement);
     const typed = inputElement?.value || "";
     button.disabled = true;
