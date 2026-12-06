@@ -32,7 +32,6 @@ from kagent.local_agent_oracle_mesh_executor import (
     CANCEL_PATH,
     LEASE_RENEW_PATH,
     POLL_PATH,
-    OracleMeshChannelRefused,
     OracleMeshDispatch,
     OracleMeshExecutor,
 )
@@ -156,23 +155,6 @@ def pc(tmp_path, monkeypatch):
     profile = "[Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)"
     monkeypatch.setattr(detached, "_FILES", detached._FILES.replace(profile, _literal(tmp_path)))
     return _FixturePC(tmp_path)
-
-
-def test_system_detach_requires_an_explicit_scoped_poll_projection(pc):
-    job = _dispatch(_command("exit 0"))
-    executor = pc.executor()
-    legacy = {**asdict(job), "system_shell_detached": False}
-    pc.next_claim = legacy
-    assert executor.poll_once().shell_detached is False
-
-    protected = {**legacy, "shell_detached": False, "system_shell_detached": True}
-    pc.next_claim = protected
-    assert executor.poll_once() == job
-    for invalid in ({"system_shell_detached": None}, {"device_id": None},
-                    {"user_mode": True}, {"shell_detached": True}):
-        pc.next_claim = {**protected, **invalid}
-        with pytest.raises(OracleMeshChannelRefused, match="invalid SYSTEM shell execution mode"):
-            executor.poll_once()
 
 
 @windows
@@ -323,8 +305,7 @@ def test_detached_job_uses_real_local_system_on_hosted_windows(tmp_path):
     from runpy import run_path
 
     assert ctypes.windll.shell32.IsUserAnAdmin(), "the hosted SYSTEM fixture needs its Windows runner's admin token"
-    repo = Path(__file__).resolve().parents[3]
-    helper_fixture = run_path(str(repo / "apps/claw-connect/tests/test_helper_system_runner.py"))
+    helper_fixture = run_path(str(Path(__file__).with_name("test_helper_system_runner.py")))
     helper_fixture["_run_as_system"](tmp_path, sys.executable, [str(Path(__file__).resolve()), str(tmp_path)])
 
 

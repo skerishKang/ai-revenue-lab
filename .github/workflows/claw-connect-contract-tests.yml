@@ -166,6 +166,13 @@ jobs:
       - name: Probe the packaged SYSTEM token gate
         run: python -m pytest -q tests/test_helper_system_runner.py -k packaged
 
+      # The real 130-second silence and LocalSystem checks belong with the
+      # Windows PC process tests. Keep the ordinary KAgent suites intact.
+      - name: Run the detached SYSTEM shell on Windows
+        env:
+          PYTHONPATH: ../korean-ai-code-agent/src;../../packages/padiem-control-plane
+        run: python -m pytest -v tests/system_shell_console_9124.py
+
       - name: Record helper build receipt
         shell: powershell
         run: |
