@@ -8,6 +8,7 @@ import re
 
 # #8060: shipped reads live in _support; the markup and CSS checks stay here.
 from _support import sidebar_single_cell_source as sheets
+from css_rules import rules_for_sheet
 
 HTML = sheets.html()
 CSS = sheets.css()
@@ -64,9 +65,21 @@ def test_css_loaded_last_and_both_section_headings_start_on_same_axis():
     assert HTML.index('href="./sidebar-unified.css"') > HTML.index(
         'href="./shared-six-panel-frame.css"'
     )
-    assert "#projectsSection .section-heading-row" in CSS
-    assert "#historySection > h2" in CSS
-    assert "#projectsSection .section-heading-row h2 { margin: 0; }" in CSS
+    assert HTML.index('href="./sidebar-section-controls.css"') > HTML.index(
+        'href="./sidebar-unified.css"'
+    )
+    rules = rules_for_sheet("sidebar-section-controls.css")
+    heading, = (rule.declarations for rule in rules if rule.selectors == [
+        "html body .app-shell .sidebar :is(#projectsSection, #historySection) > .section-heading-row"
+    ])
+    assert heading == {
+        "display": "flex", "align-items": "center", "justify-content": "flex-start",
+        "gap": "6px", "margin": "12px 10px 8px", "padding": "0",
+    }
+    h2, = (rule.declarations for rule in rules if rule.selectors == [
+        "html body .app-shell .sidebar :is(#projectsSection, #historySection) > .section-heading-row > h2"
+    ])
+    assert h2 == {"margin": "0"}
     assert "#workspaceNav" not in CSS
     assert "calendarNavButton" not in CSS
     assert "connectorsNavButton" not in CSS

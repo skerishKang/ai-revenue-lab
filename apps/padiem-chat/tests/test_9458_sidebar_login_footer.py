@@ -51,7 +51,7 @@ def test_glass_never_paints_the_account_wrapper() -> None:
     rules = parse_rules(GLASS_CSS)
     reset = _find(
         rules,
-        lambda rule: rule.selectors == [GLASS_RESET],
+        lambda rule: GLASS_RESET in rule.selectors,
         "유리 계정 겉 상자 초기화",
     )
     for prop in ("background", "border-color", "backdrop-filter", "-webkit-backdrop-filter"):
