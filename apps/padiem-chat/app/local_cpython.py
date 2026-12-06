@@ -504,6 +504,9 @@ def _install_pc_queue_stores(app: Any):
     if queue_client is not None:
         if os.getenv("MESH_QUEUE_PC_DEVICE_KEYS", "").strip().lower() == "on":
             app.state.pc_device_keys_enabled = True
+        # #9124 step four: the helper's own door, only on top of the device keys.
+        from .pc_helper_door import install_pc_helper_door
+        install_pc_helper_door(app, os.environ)
         # #6617: the queue client is pooled for the life of the host.
         lifespan_hooks(app).on_shutdown.append(queue_client.aclose)
         _install_context_mark_drain(app, queue_client)
@@ -1055,7 +1058,11 @@ def _install_direct_door(app: Any, settings: Settings) -> None:
     doors = {}
     if address is not None:
         app.state.mcp_connector_address = address
-        doors[address.host] = address.paths()
+        paths = address.paths()
+        if getattr(app.state, "pc_helper_door_enabled", False) is True:
+            from .pc_helper_door import PC_HELPER_CONNECT_PATH
+            paths = paths | {PC_HELPER_CONNECT_PATH}
+        doors[address.host] = paths
     elif refused:
         print("direct_door=open hosts=0 refused=" + CONNECTOR_BASE_ENV, flush=True)
     app.add_middleware(DirectDoorMiddleware, port=port, doors=doors)

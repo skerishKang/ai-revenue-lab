@@ -13,7 +13,10 @@ from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-from app.pc_device_key_wire import KEY_WRAP_CONTEXT, hex_32_bytes, report_message, valid_report_proof
+from app.pc_device_key_wire import (
+    CONNECT_SIGNATURE_DOMAIN, KEY_WRAP_CONTEXT, connect_message, hex_32_bytes, report_message,
+    valid_report_proof,
+)
 from app.pc_device_pairing_store import _hash, _mesh_node_id, _stamp, tag_from_agent_name
 
 ROTATION_GRACE_SECONDS = 300  # tier-limit-keep: 1 old signing key may finish reports briefly
@@ -229,3 +232,72 @@ class PcDeviceKeyStore:
             await self._record_failure("report", source, epoch)
             return {"outcome": "unknown"}
         return {"outcome": "verified"}
+
+    async def authorize_connect(self, *, node, body_sha256, device_proof):
+        """Consume one signed connect nonce for the link of exactly this PC.
+
+        The helper door (#9124) reuses the report door's checks: the same signature
+        verification, the same two-minute freshness and single-use nonce table, the same
+        live-link scope (active, not paused, not disabled). Two things differ on purpose.
+        Only the CURRENT key is taken: a rotated key is refused at once, without the
+        report door's grace. And the key must belong to the link of the PC the request
+        names, so the key of another PC or another account's PC is a refusal.
+
+        The outcome is "verified" or "unknown". An "unknown" carries ``reason`` and
+        ``device6`` for the audit line; the caller never repeats them to the requester.
+        """
+        if not isinstance(device_proof, dict) or set(device_proof) != {
+            "public", "sent_at", "nonce", "signature", "source_sha256",
+        } or not isinstance(node, str) or not hex_32_bytes(body_sha256):
+            return {"outcome": "unknown", "reason": "bad_format"}
+        public, sent_at = device_proof["public"], device_proof["sent_at"]
+        nonce, signature = device_proof["nonce"], device_proof["signature"]
+        if not hex_32_bytes(device_proof["source_sha256"]) or not valid_report_proof(
+            public, sent_at, nonce, signature,
+        ):
+            return {"outcome": "unknown", "reason": "bad_format"}
+        epoch = int(self._now().timestamp())
+        if abs(epoch - int(sent_at)) > REPORT_SKEW_SECONDS:
+            return {"outcome": "unknown", "reason": "stale_time"}
+        if not _valid_signature(public, signature, connect_message(sent_at, nonce, body_sha256)):
+            return {"outcome": "unknown", "reason": "bad_signature"}
+
+        fingerprint = hashlib.sha256(bytes.fromhex(public)).hexdigest()
+        nonce_sha256 = _hash(CONNECT_SIGNATURE_DOMAIN + fingerprint + nonce)
+        cleanup = self.db.prepare(
+            "DELETE FROM pc_device_key_nonces WHERE expires_at<?"
+        ).bind(epoch)
+        consume = self.db.prepare("""
+            INSERT INTO pc_device_key_nonces(nonce_sha256, link_id, expires_at)
+            SELECT ?, l.link_id, ?
+            FROM pc_device_keys AS k
+            JOIN pc_device_links AS l ON l.link_id=k.link_id
+            WHERE l.mesh_node_id=? AND k.current_sha256=?
+              AND l.state='active' AND l.paused_at IS NULL AND l.device_keys_disabled=0
+            ON CONFLICT(nonce_sha256) DO NOTHING RETURNING link_id
+        """).bind(nonce_sha256, int(sent_at) + REPORT_SKEW_SECONDS, node, fingerprint)
+        _, written = await self.db.batch([cleanup, consume])
+        if written["results"]:
+            return {"outcome": "verified", "link_id": written["results"][0]["link_id"]}
+        reason, device = await self._connect_refusal(fingerprint, node, nonce_sha256)
+        return {"outcome": "unknown", "reason": reason, "device_node": device}
+
+    async def _connect_refusal(self, fingerprint, node, nonce_sha256):
+        """Which check refused, for the audit line only. Never part of an answer."""
+        row = await self.db.prepare("""
+            SELECT l.mesh_node_id, l.state, l.paused_at, l.device_keys_disabled,
+                   k.current_sha256,
+                   (SELECT 1 FROM pc_device_key_nonces WHERE nonce_sha256=?) AS seen
+            FROM pc_device_keys AS k JOIN pc_device_links AS l ON l.link_id=k.link_id
+            WHERE k.current_sha256=? OR k.previous_sha256=?
+        """).bind(nonce_sha256, fingerprint, fingerprint).first()
+        if row is None:
+            return "unknown_or_revoked_key", None
+        if row["current_sha256"] != fingerprint:
+            return "rotated_key", row["mesh_node_id"]
+        if (row["state"] != "active" or row["paused_at"] is not None
+                or row["device_keys_disabled"]):
+            return "link_inactive", row["mesh_node_id"]
+        if row["mesh_node_id"] != node:
+            return "wrong_pc", row["mesh_node_id"]
+        return ("replay" if row["seen"] else "refused"), row["mesh_node_id"]

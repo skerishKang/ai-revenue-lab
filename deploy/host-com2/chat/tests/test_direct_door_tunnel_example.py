@@ -58,7 +58,9 @@ class DirectDoorTunnelExample(unittest.TestCase):
             pattern = re.compile(expression)
             for refused in ("/", "/health", "/api/chat", "/oauth/authorize",
                             "/api/mcp/", "/api/mcp/extra", "/x/api/mcp",
-                            "/api/account/mcp/tokens", "/internal/store"):
+                            "/api/account/mcp/tokens", "/internal/store",
+                            "/api/pc/helper/connect/extra", "/api/pc/helper", "/api/pc/pairings/claim",
+                            "/api/claw/connector/mesh-reads/helper-report"):
                 self.assertIsNone(pattern.search(refused), refused)
 
     def test_everything_else_falls_to_the_final_404(self):

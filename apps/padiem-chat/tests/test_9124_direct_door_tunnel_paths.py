@@ -10,6 +10,7 @@ import re
 from pathlib import Path
 
 from app.mcp_connector_address import ConnectorAddress
+from app.pc_helper_door import PC_HELPER_CONNECT_PATH
 
 EXAMPLE = (Path(__file__).resolve().parents[3] / "deploy" / "host-com2" / "chat"
            / "cloudflared-chat-direct-door.example.yml")
@@ -21,10 +22,12 @@ def test_the_tunnel_example_names_exactly_the_paths_the_app_answers():
     (expression,) = [line.split(":", 1)[1].strip().strip("'") for line in lines
                      if line.strip().startswith("path:")]
     assert "service: http://127.0.0.1:%d" % DOOR_PORT in [line.strip() for line in lines]
-    answered = ConnectorAddress("https://mcp.padiem.test", True).paths()
+    answered = ConnectorAddress("https://mcp.padiem.test", True).paths() | {PC_HELPER_CONNECT_PATH}
     resource_document = "/.well-known/oauth-protected-resource"
     server_document = "/.well-known/oauth-authorization-server"
     probes = set(answered) | {"/", "/health", "/api/chat", "/oauth/authorize", "/api/mcp/",
                               "/api/mcp/x", server_document + "/api/mcp",
-                              resource_document + "/x", "/oauth/tokens"}
+                              resource_document + "/x", "/oauth/tokens",
+                              PC_HELPER_CONNECT_PATH + "/x", "/api/pc/helper",
+                              "/api/pc/pairings/claim"}
     assert {path for path in probes if re.search(expression, path)} == set(answered)
