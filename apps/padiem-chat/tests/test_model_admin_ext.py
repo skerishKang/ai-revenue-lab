@@ -72,7 +72,7 @@ def built_app(*, admin="default", source="absent"):
 
 
 def call(app, settings, path, *, method="GET", body=None, cookie=None,
-         owner="usr_model_owner"):
+         owner="usr_model_owner", origin=BASE):
     async def inner():
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url=BASE
@@ -84,7 +84,9 @@ def call(app, settings, path, *, method="GET", body=None, cookie=None,
             if method == "GET":
                 return await client.get(path)
             return await client.post(
-                path, content=body, headers={"Content-Type": "application/json"},
+                path, content=body, headers={
+                    "Content-Type": "application/json", **({"Origin": origin} if origin is not None else {"x-test-no-origin": "1"}),
+                },
             )
     return asyncio.run(inner())
 
@@ -337,9 +339,13 @@ def test_credential_write_accepts_a_fresh_login_and_returns_no_value():
         body=json.dumps({"slot_number": 5, "value": CREDENTIAL_VALUE}),
     )
     assert response.status_code == 200
-    assert response.json()["last4"] == CREDENTIAL_VALUE[-4:]
+    assert response.json() == {
+        "ok": True, "slot_number": 5, "slot": "PADIEM_B14_CREDENTIAL_05", "configured": True,
+    }
+    assert CREDENTIAL_VALUE[-4:] not in response.text
     assert CREDENTIAL_VALUE not in response.text
     assert source.calls[0][1]["slot_number"] == 5
+    assert source.calls[0][1]["actor_id"] == "usr_model_owner"
 
 
 def test_other_write_routes_do_not_require_a_fresh_login():
@@ -347,10 +353,11 @@ def test_other_write_routes_do_not_require_a_fresh_login():
     app, settings = built_app(source=source)
     response = call(
         app, settings, "/api/admin/model-admin/provider-apply", method="POST",
-        body=json.dumps({"provider": {"provider_id": "example"}}),
+        body=json.dumps({"provider": {"provider_id": "example"}, "actor_id": "spoofed"}),
         cookie=stale_cookie(settings),
     )
     assert response.status_code == 200
+    assert source.calls[0][1]["actor_id"] == "usr_model_owner"
 
 
 # --- the session claim -------------------------------------------------------
@@ -392,3 +399,75 @@ def test_a_malformed_issue_time_invalidates_the_token(bad):
         {"v": 1, "uid": "usr_bad", "iat": bad, "exp": 5_000},
     )
     assert decode_session_claims(settings, token, now=1_000) is None
+
+@pytest.mark.parametrize("endpoint", ["provider-apply", "model-apply", "model-retire", "model-probe", "credential-write"])
+@pytest.mark.parametrize("origin", [None, "https://untrusted.example", "null", BASE + "/path"])
+def test_each_write_and_trial_checks_same_origin_before_reading_the_body(endpoint, origin):
+    source = Source()
+    app, settings = built_app(source=source)
+    response = call(app, settings, f"/api/admin/model-admin/{endpoint}",
+                    method="POST", body="invalid body", origin=origin)
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "origin_rejected"
+    assert source.calls == []
+
+
+def test_non_admin_cannot_submit_a_same_origin_model_or_a_key():
+    source = Source()
+    app, settings = built_app(admin=GlobalAdmin(False), source=source)
+    for endpoint, payload in (
+        ("provider-apply", {"provider": {"provider_id": "fixture-provider"}}),
+        ("credential-write", {"slot_number": 5, "value": CREDENTIAL_VALUE}),
+        ("model-probe", {"model_id": "fixture-provider/fixture-model"}),
+    ):
+        response = call(app, settings, f"/api/admin/model-admin/{endpoint}",
+                        method="POST", body=json.dumps(payload))
+        assert response.status_code == 403
+        assert response.json()["error"]["code"] == "global_model_admin_forbidden"
+    assert not source.calls
+
+
+def test_trial_projection_drops_provider_text_and_the_stored_key(caplog):
+    caplog.set_level("DEBUG")
+    source = Source(payload={
+        "ok": True, "registered": True,
+        "probe": {"status": "BLOCKED", "reason": "model_not_found", "latency_ms": 13,
+                  "sample": CREDENTIAL_VALUE, "upstream_message": CREDENTIAL_VALUE,
+                  "http_status": 404},
+    })
+    app, settings = built_app(source=source)
+    response = call(app, settings, "/api/admin/model-admin/model-probe",
+                    method="POST", body=json.dumps({"model_id": "fixture-provider/fixture-model"}))
+    assert response.status_code == 200
+    assert response.json() == {"ok": True, "registered": True, "probe": {
+        "status": "BLOCKED", "reason": "model_not_found", "latency_ms": 13,
+    }}
+    assert CREDENTIAL_VALUE not in response.text and CREDENTIAL_VALUE not in caplog.text
+
+
+def test_sensitive_errors_relay_only_a_fixed_code():
+    source = Source(503, {"error": {"code": "credential_write_failed", "message": CREDENTIAL_VALUE}})
+    app, settings = built_app(source=source)
+    response = call(app, settings, "/api/admin/model-admin/credential-write",
+                    method="POST", body=json.dumps({"slot_number": 5, "value": CREDENTIAL_VALUE}))
+    assert response.status_code == 503
+    assert response.json() == {"ok": False, "error": {"code": "credential_write_failed"}}
+    assert CREDENTIAL_VALUE not in response.text
+
+
+def test_old_audit_and_registry_rows_do_not_expose_key_fingerprints():
+    audit = Source(payload={"ok": True, "entries": [{
+        "action": "credential_write", "slot": "PADIEM_B14_CREDENTIAL_05",
+        "last4": CREDENTIAL_VALUE[-4:], "length": len(CREDENTIAL_VALUE),
+    }], "next_cursor": None})
+    app, settings = built_app(source=audit)
+    result = call(app, settings, "/api/admin/model-admin/audit")
+    assert result.json()["entries"] == [{"action": "credential_write", "slot": "PADIEM_B14_CREDENTIAL_05"}]
+
+    slots = Source(payload={"ok": True, "slot_usage": [{
+        "slot_number": 5, "providers": 1, "configured": True,
+        "last4": CREDENTIAL_VALUE[-4:], "length": len(CREDENTIAL_VALUE),
+    }]})
+    app, settings = built_app(source=slots)
+    result = call(app, settings, "/api/admin/model-admin/registry")
+    assert result.json()["slot_usage"] == [{"slot_number": 5, "providers": 1, "configured": True}]

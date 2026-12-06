@@ -16,13 +16,18 @@ and lives in a temporary directory.
 
 from __future__ import annotations
 
+from functools import partial
 import json
 import os
 import stat
 import time
 from pathlib import Path
 
+import httpx
 import pytest
+from starlette.applications import Starlette
+from starlette.responses import JSONResponse
+from starlette.routing import Route
 from starlette.testclient import TestClient
 
 from app.factory import create_app
@@ -225,11 +230,14 @@ def get(client, path, *, secret=PROOF_SECRET):
 
 
 def _receipt(model_row, provider_row=None):
+    if provider_row is None:
+        provider_row = read_registry()["providers"][model_row["provider_id"]]
     return {
         "expires": time.time() + 600,
         "fingerprint": ops._fingerprint(model_row),
         "model_id": model_row["id"],
-        "provider_fingerprint": ops._fingerprint(provider_row) if provider_row else None,
+        "provider_fingerprint": ops._fingerprint(provider_row),
+        "actor_id": "service",
     }
 
 
@@ -505,6 +513,7 @@ def test_credential_write_and_read_accept_higher_slot_numbers(client, tmp_path, 
     from app.pilot.model_admin_ops import _slot_number
 
     monkeypatch.setenv("B14_CREDENTIAL_ENV_FILE", str(tmp_path / "b14.env"))
+    monkeypatch.setenv(ops._slot_binding(number), "")
     response = post(client, CREDENTIAL_WRITE, {"slot_number": number, "value": SYNTHETIC_VALUE})
     assert response.status_code == 200, response.text
     assert response.json()["slot"] == f"PADIEM_B14_CREDENTIAL_{number:02d}"
@@ -590,12 +599,9 @@ def test_env_file_write_preserves_other_lines_backs_up_and_never_echoes(
     response = post(client, CREDENTIAL_WRITE, {"slot_number": 5, "value": SYNTHETIC_VALUE})
     assert response.status_code == 200, response.text
     body = response.json()
-    assert body["slot"] == SLOT_5
-    assert body["length"] == len(SYNTHETIC_VALUE)
-    assert body["last4"] == SYNTHETIC_VALUE[-4:]
-    assert body["target"] == "env_file"
-    assert body["backup_kept"] is True
+    assert body == {"ok": True, "slot": SLOT_5, "slot_number": 5, "configured": True}
     assert SYNTHETIC_VALUE not in response.text
+    assert SYNTHETIC_VALUE[-4:] not in response.text
 
     text = env_file.read_text(encoding="utf-8")
     assert "OTHER_SETTING=keep-me" in text
@@ -618,7 +624,7 @@ def test_secret_file_write_targets_one_slot_file(client, tmp_path, monkeypatch):
 
     response = post(client, CREDENTIAL_WRITE, {"slot_number": 6, "value": SYNTHETIC_VALUE})
     assert response.status_code == 200, response.text
-    assert response.json()["target"] == "secret_file"
+    assert response.json() == {"ok": True, "slot": SLOT_6, "slot_number": 6, "configured": True}
     written = secrets / SLOT_6
     assert written.read_text(encoding="utf-8").strip() == SYNTHETIC_VALUE
     assert [p.name for p in secrets.iterdir() if p.name.startswith("PADIEM_")] == [
@@ -626,28 +632,35 @@ def test_secret_file_write_targets_one_slot_file(client, tmp_path, monkeypatch):
     ]
 
 
-def test_the_value_never_reaches_the_audit_log(client, tmp_path, monkeypatch):
+def test_the_value_never_reaches_the_audit_log(client, tmp_path, monkeypatch, caplog):
     env_file = tmp_path / "b14.env"
     monkeypatch.setenv("B14_CREDENTIAL_ENV_FILE", str(env_file))
-    assert post(client, CREDENTIAL_WRITE, {"slot_number": 5, "value": SYNTHETIC_VALUE}).status_code == 200
-
+    actor = "usr_fixture_admin"
+    caplog.set_level("DEBUG")
+    result = post(client, CREDENTIAL_WRITE, {
+        "slot_number": 5, "value": SYNTHETIC_VALUE, "actor_id": actor,
+    })
+    assert result.status_code == 200
     audit = get(client, AUDIT)
     assert audit.status_code == 200
     entries = audit.json()["entries"]
     assert any(entry["action"] == "credential_write" for entry in entries)
     record = next(e for e in entries if e["action"] == "credential_write")
-    assert record["last4"] == SYNTHETIC_VALUE[-4:]
-    assert SYNTHETIC_VALUE not in json.dumps(entries)
-
+    assert record == {"at": record["at"], "action": "credential_write",
+                      "result": "requested", "actor_id": actor, "slot": SLOT_5}
     audit_file = Path(os.environ["B14_REGISTRY_OVERLAY_PATH"]).with_name("model_admin_audit.jsonl")
-    assert SYNTHETIC_VALUE not in audit_file.read_text(encoding="utf-8")
+    for text in (audit.text, result.text, audit_file.read_text(encoding="utf-8"), caplog.text):
+        assert SYNTHETIC_VALUE not in text
+        assert SYNTHETIC_VALUE[-4:] not in text
+
+
 def test_admin_audit_read_is_uncapped_and_member_fallback_keeps_paging(client, monkeypatch):
     path = ops._overlay_audit_path()
-    old_rows = [{"index": i, "detail": "x" * 1800} for i in range(120)]
+    old_rows = [{"model_id": f"fixture/{i}", "detail": "x" * 1800} for i in range(120)]
     path.write_bytes(b"".join(json.dumps(row).encode() + b"\n" for row in old_rows))
     whole = get(client, AUDIT)
     assert whole.status_code == 200
-    assert [row["index"] for row in whole.json()["entries"]] == list(reversed(range(120)))
+    assert [int(row["model_id"].split("/")[1]) for row in whole.json()["entries"]] == list(reversed(range(120)))
     assert whole.json()["next_cursor"] is None
     monkeypatch.setattr(
         "app.pilot.model_audit_pages.limits_for_admin",
@@ -660,17 +673,17 @@ def test_admin_audit_read_is_uncapped_and_member_fallback_keeps_paging(client, m
         assert page.status_code == 200
         data = page.json()
         assert len(data["entries"]) == size
-        seen.extend(row["index"] for row in data["entries"])
+        seen.extend(int(row["model_id"].split("/")[1]) for row in data["entries"])
         cursor = data["next_cursor"]
         if len(seen) == 50:
             with path.open("ab") as stream:
-                stream.write(b'{"index":120}\n')
+                stream.write(b'{"model_id":"fixture/120"}\n')
         endpoint = f"{AUDIT}?before={cursor}"
 
     assert cursor is None
     assert seen == list(reversed(range(120)))
     assert get(client, f"{AUDIT}?before=invalid").status_code == 400
-    assert get(client, AUDIT).json()["entries"][0]["index"] == 120
+    assert get(client, AUDIT).json()["entries"][0]["model_id"] == "fixture/120"
     assert client.get(AUDIT).status_code == 401
 
 
@@ -678,3 +691,186 @@ def test_audit_refuses_a_proof_for_another_body(client):
     response = client.get(AUDIT, headers=_proof(PROOF_SECRET, b"another-body"))
     assert response.status_code == 401
     assert response.json()["error"]["code"] == "b14_service_proof_required"
+
+
+@pytest.fixture
+def fake_provider(monkeypatch):
+    from app.pilot.model_admin_probe import check_connection
+
+    state = {"requests": [], "status": 200, "error": None}
+
+    async def complete(request):
+        state["requests"].append((request.url.path, request.headers.get("authorization"), await request.json()))
+        if state["error"]:
+            raise state["error"]
+        body = {"choices": [{"message": {"content": SYNTHETIC_VALUE}}]}
+        if state["status"] != 200:
+            body = {"error": {"message": SYNTHETIC_VALUE}}
+        return JSONResponse(body, status_code=state["status"])
+
+    provider = Starlette(routes=[Route("/v1/chat/completions", complete, methods=["POST"])])
+    monkeypatch.setattr(ops, "check_connection", partial(check_connection, transport=httpx.ASGITransport(app=provider)))
+    return state
+
+
+def _register_fixture_provider(client, monkeypatch, tmp_path, **overrides):
+    monkeypatch.setenv("B14_SECRET_DIR", str(tmp_path / "secrets"))
+    result = post(client, CREDENTIAL_WRITE, {
+        "slot_number": 7, "value": SYNTHETIC_VALUE, "actor_id": "usr_fixture",
+    })
+    assert result.status_code == 200
+    provider = {
+        "provider_id": "fixture-provider", "display_name": "시험 프로바이더",
+        "base_origin": "https://provider.example/v1", "wire_format": "chat_completions",
+        "credential_source": "platform_secret", "credential_binding_name": SLOT_7,
+        "enabled": True, **overrides,
+    }
+    saved = post(client, PROVIDER_APPLY, {"provider": provider, "actor_id": "usr_fixture"})
+    assert saved.status_code == 200, saved.text
+    return provider
+
+
+def _draft(**changes):
+    return {
+        "provider_id": "fixture-provider", "upstream_model": "fixture-model",
+        "display_name": "시험 모델", "visible_tiers": ["plus", "admin"],
+        "default_candidate": True, "enabled": True, **changes,
+    }
+
+
+def test_compact_registration_applies_to_the_private_overlay_and_served_catalog(
+    client, fake_provider, tmp_path, registry, monkeypatch, caplog,
+):
+    from app.pilot import model_registry_file
+    from app.pilot.tier_fallback import effective_tier_primaries
+
+    monkeypatch.setattr(ops, "_install", model_registry_file.install_models)
+    monkeypatch.setenv("B14_REGISTRY_PATH", str(tmp_path / "unused.json"))
+    monkeypatch.delenv("B14_REGISTRY_OVERLAY_PATH")
+    caplog.set_level("DEBUG")
+    primaries = effective_tier_primaries()
+    original_document = registry.read_bytes()
+
+    provider = _register_fixture_provider(client, monkeypatch, tmp_path)
+    assert model_registry_file.overlay_path().name == "b14_models.overrides.json"
+    assert model_registry_file.overlay_path().is_file()
+    assert registry.read_bytes() == original_document
+
+    payload = {"model": _draft(), "actor_id": "usr_fixture"}
+    assert post(client, MODEL_APPLY, payload).json()["error"]["code"] == "model_probe_required"
+    probe = post(client, PROBE, payload)
+    assert probe.json()["probe"] == {"status": "PASS", "latency_ms": probe.json()["probe"]["latency_ms"]}
+    assert len(fake_provider["requests"]) == 1
+    path, auth, body = fake_provider["requests"][0]
+    assert path == "/v1/chat/completions"
+    assert auth == "Bearer " + SYNTHETIC_VALUE and body["model"] == "fixture-model"
+    assert len(body["messages"]) == 1 and body.get("stream") is not True
+
+    receipt = {**payload, "probe_id": probe.json()["probe_id"]}
+    assert post(client, MODEL_APPLY, {**receipt, "actor_id": "another_admin"}).json()["error"]["code"] == "model_probe_stale"
+    saved = post(client, MODEL_APPLY, receipt)
+    assert saved.status_code == 200, saved.text
+    model_id = saved.json()["model"]["id"]
+    assert model_id == "fixture-provider/fixture-model"
+    assert saved.json()["model"]["context_window"] == 0
+    assert saved.json()["model"]["input_price_usd_per_1m"] is None
+    assert post(client, MODEL_APPLY, receipt).status_code == 409
+
+    def snapshot():
+        result = get(client, PREFIX + "/admin/models")
+        assert result.status_code == 200
+        return result.json()
+
+    view = snapshot()
+    row = next(row for row in view["registered_routes"] if row["id"] == model_id)
+    assert row["visible_tiers"] == ["plus", "admin"]
+    assert row["default_candidate"] is True
+    assert model_id not in get(client, PREFIX + "/models").text
+    assert effective_tier_primaries() == primaries
+
+    edited = post(client, MODEL_APPLY, {"model": _draft(
+        id=model_id, display_name="수정한 이름", visible_tiers=["max"], default_candidate=False,
+    ), "actor_id": "usr_fixture"})
+    assert edited.status_code == 200
+    model_registry_file.install_models()
+    updated = next(row for row in snapshot()["registered_routes"] if row["id"] == model_id)
+    assert updated["visible_tiers"] == ["max"] and updated["default_candidate"] is False
+
+    registered_probe = post(client, PROBE, {"model_id": model_id, "actor_id": "usr_fixture"})
+    assert registered_probe.json()["registered"] is True
+    assert set(registered_probe.json()["probe"]) == {"status", "latency_ms"}
+    assert len(fake_provider["requests"]) == 2
+
+    switched_off = post(client, MODEL_APPLY, {"model_id": model_id, "enabled": False, "actor_id": "usr_fixture"})
+    assert switched_off.status_code == 200
+    assert post(client, PROBE, {"model_id": model_id}).json()["error"]["code"] == "model_disabled"
+    assert post(client, PROBE, {"model": _draft(id=model_id)}).json()["error"]["code"] == "model_disabled"
+    normal = post(client, PREFIX + "/v1/chat/completions", {
+        "model": model_id, "messages": [{"role": "user", "content": "fixture"}],
+    })
+    assert normal.status_code == 503
+    assert normal.json()["error"]["reason_code"] == "model_disabled"
+    assert normal.json()["error"]["upstream_called"] is False
+    assert model_id not in {row["id"] for row in snapshot()["catalog"]}
+    assert len(fake_provider["requests"]) == 2
+
+    assert post(client, MODEL_APPLY, {"model_id": model_id, "enabled": True}).status_code == 200
+    provider["enabled"] = False
+    provider["display_name"] = "수정한 프로바이더"
+    assert post(client, PROVIDER_APPLY, {"provider": provider, "actor_id": "usr_fixture"}).status_code == 200
+    assert read_registry()["providers"]["fixture-provider"]["display_name"] == "수정한 프로바이더"
+    assert post(client, PROBE, {"model_id": model_id}).json()["error"]["code"] == "model_disabled"
+    assert model_id not in {row["id"] for row in snapshot()["catalog"]}
+    assert len(fake_provider["requests"]) == 2
+
+    audit = get(client, AUDIT)
+    rows = audit.json()["entries"]
+    changed = [row for row in rows if row["action"] == "model_update" and row.get("actor_id") == "usr_fixture"]
+    assert {row["enabled"] for row in changed} == {True, False}
+    assert next(row for row in rows if row["action"] == "credential_write")["slot"] == SLOT_7
+    for surface in (probe.text, registered_probe.text, saved.text, audit.text, caplog.text,
+                    ops._overlay_audit_path().read_text(encoding="utf-8"),
+                    model_registry_file.overlay_path().read_text(encoding="utf-8")):
+        assert SYNTHETIC_VALUE not in surface and SYNTHETIC_VALUE[-4:] not in surface
+
+
+@pytest.mark.parametrize(("status", "error", "reason"), [
+    (401, None, "authentication_failed"),
+    (404, None, "model_not_found"),
+    (200, httpx.ReadTimeout("synthetic timeout"), "timeout"),
+    (200, httpx.ConnectError("synthetic address error"), "address_error"),
+])
+def test_trial_provides_only_a_classification_and_never_retries(
+    client, fake_provider, monkeypatch, tmp_path, caplog, status, error, reason,
+):
+    _register_fixture_provider(client, monkeypatch, tmp_path)
+    fake_provider.update(status=status, error=error)
+    response = post(client, PROBE, {"model": _draft(), "actor_id": "usr_fixture"})
+    assert response.status_code == 200
+    data = response.json()
+    assert data == {"ok": True, "probe": {
+        "status": "BLOCKED", "reason": reason, "latency_ms": data["probe"]["latency_ms"],
+    }, "registered": False}
+    assert len(fake_provider["requests"]) == 1
+    assert SYNTHETIC_VALUE not in response.text and SYNTHETIC_VALUE not in caplog.text
+    assert not any(row["id"] == "fixture-provider/fixture-model" for row in read_registry()["models"])
+
+
+def test_probe_receipt_cannot_follow_a_provider_change(client, fake_provider, monkeypatch, tmp_path):
+    provider = _register_fixture_provider(client, monkeypatch, tmp_path)
+    payload = {"model": _draft()}
+    probe = post(client, PROBE, payload)
+    assert probe.json()["probe"]["status"] == "PASS"
+    provider["base_origin"] = "https://provider.example/next"
+    assert post(client, PROVIDER_APPLY, {"provider": provider}).status_code == 200
+    response = post(client, MODEL_APPLY, {**payload, "probe_id": probe.json()["probe_id"]})
+    assert response.status_code == 409 and response.json()["error"]["code"] == "model_probe_stale"
+
+
+@pytest.mark.parametrize("value", [None, [], ["plus", "plus"], ["unknown"], [1]])
+def test_visibility_rejects_invalid_tier_permissions(client, fake_provider, monkeypatch, tmp_path, value):
+    _register_fixture_provider(client, monkeypatch, tmp_path)
+    response = post(client, PROBE, {"model": _draft(visible_tiers=value)})
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "model_visibility_invalid"
+    assert not fake_provider["requests"]

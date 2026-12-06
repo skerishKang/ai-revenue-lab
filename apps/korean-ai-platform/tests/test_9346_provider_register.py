@@ -128,7 +128,7 @@ def test_a_host_runtime_writes_a_credential_slot(registry, secret_dir, monkeypat
     with TestClient(app) as client:
         response = post(client, CREDENTIAL_WRITE, {"slot_number": 5, "value": KEY})
     assert response.status_code == 200, response.text
-    assert response.json()["target"] == "secret_file"
+    assert response.json()["configured"] is True
     assert (secret_dir / slot).read_text(encoding="utf-8").strip() == KEY
     assert KEY not in response.text
 
@@ -194,13 +194,14 @@ def test_registration_tries_the_key_then_stores_it_in_a_new_slot(register, secre
     body = response.json()
     assert body["registered"] is True
     assert body["test"]["status"] == "PASS"
-    assert body["test"]["stage"] == "models"
-    assert body["test"]["models_count"] == 2
+    assert set(body["test"]) == {"status", "latency_ms"}
+    assert body["test"]["latency_ms"] >= 0
     # The new slot sits past every slot this host already knows.
     from app.pilot.credential_slots_admin import _BASE_SLOT_COUNT
     assert body["slot_number"] > _BASE_SLOT_COUNT
     assert body["slot"] == ops._slot_binding(body["slot_number"])
-    assert body["length"] == len(KEY) and body["last4"] == KEY[-4:]
+    assert body["configured"] is True
+    assert {"length", "last4", "target", "backup_kept"}.isdisjoint(body)
 
     sent = upstream.requests[0]
     assert sent.method == "GET" and str(sent.url) == ORIGIN + "/models"
@@ -213,7 +214,7 @@ def test_registration_tries_the_key_then_stores_it_in_a_new_slot(register, secre
     assert installed, "the running catalog was not reinstalled"
 
     for text in (response.text, json.dumps(read_overlay()), _audit_text(registry), caplog.text):
-        assert KEY not in text
+        assert KEY not in text and KEY[-4:] not in text
     assert '"action": "provider_register"' in _audit_text(registry)
 
 
@@ -222,13 +223,15 @@ def test_a_test_model_is_tried_with_one_short_chat_call(register):
     upstream.body = {"choices": [{"message": {"role": "assistant", "content": "통과"}}]}
     response = post(client, REGISTER, _body(test_model="m-a"))
     assert response.status_code == 200, response.text
-    assert response.json()["test"] == {**response.json()["test"], "status": "PASS", "stage": "chat"}
+    outcome = response.json()["test"]
+    assert outcome == {"status": "PASS", "latency_ms": outcome["latency_ms"]}
+    assert len(upstream.requests) == 1
     sent = upstream.requests[0]
     assert sent.method == "POST" and str(sent.url) == ORIGIN + "/chat/completions"
     assert json.loads(sent.content)["model"] == "m-a"
 
 
-def test_a_rejected_key_stores_nothing_and_shows_the_provider_answer(register, secret_dir, registry, caplog):
+def test_a_rejected_key_stores_nothing_and_only_shows_the_classification(register, secret_dir, registry, caplog):
     client, upstream, installed = register
     upstream.status = 401
     upstream.body = {"error": {"message": f"Incorrect key provided: {KEY}.", "type": "invalid_request_error",
@@ -238,10 +241,9 @@ def test_a_rejected_key_stores_nothing_and_shows_the_provider_answer(register, s
     body = response.json()
     assert body["registered"] is False
     test = body["test"]
-    assert test["status"] == "BLOCKED" and test["stage"] == "models"
-    assert test["reason"] == "provider_key_rejected" and test["http_status"] == 401
-    assert test["upstream_code"] == "invalid_api_key"
-    assert test["upstream_message"].startswith("Incorrect key provided:")
+    assert test == {"status": "BLOCKED", "reason": "authentication_failed",
+                    "latency_ms": test["latency_ms"]}
+    assert "Incorrect key provided" not in response.text
     assert _stored_slots(secret_dir) == []
     assert "new-provider" not in (read_overlay().get("providers") or {})
     assert installed == []
@@ -250,22 +252,20 @@ def test_a_rejected_key_stores_nothing_and_shows_the_provider_answer(register, s
         assert KEY[:12] not in text
 
 
-def test_a_server_error_keeps_its_status_and_text(register, secret_dir):
+def test_a_server_error_exposes_only_the_classification(register, secret_dir):
     client, upstream, _ = register
     upstream.status = 503
     upstream.body = "upstream overloaded, retry later"
     test = post(client, REGISTER, _body()).json()["test"]
-    assert test["reason"] == "provider_http_error" and test["http_status"] == 503
-    assert test["upstream_message"] == "upstream overloaded, retry later"
+    assert test == {"status": "BLOCKED", "reason": "address_error", "latency_ms": test["latency_ms"]}
     assert _stored_slots(secret_dir) == []
 
 
-def test_an_unreachable_provider_is_reported_by_stage(register, secret_dir):
+def test_an_unreachable_provider_is_reported_by_classification(register, secret_dir):
     client, upstream, _ = register
     upstream.fail = httpx.ConnectError("synthetic connect failure")
     test = post(client, REGISTER, _body()).json()["test"]
-    assert test == {**test, "status": "BLOCKED", "stage": "connect", "reason": "provider_unreachable",
-                    "detail": "ConnectError"}
+    assert test == {"status": "BLOCKED", "reason": "address_error", "latency_ms": test["latency_ms"]}
     assert _stored_slots(secret_dir) == []
 
 

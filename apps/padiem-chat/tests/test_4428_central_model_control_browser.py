@@ -74,7 +74,7 @@ def _mock(page, *, authorized=True, snapshot=None):
 
     def route_handler(route):
         path = urlparse(route.request.url).path
-        if path in ("/admin-models.html", "/admin-models.js", "/admin-models.css"):
+        if path in ("/admin-models.html", "/admin-models.js", "/admin-models.css", "/padiem-tokens.css", "/admin-theme.css"):
             return route.fulfill(
                 status=200,
                 content_type=("text/html" if path.endswith(".html")

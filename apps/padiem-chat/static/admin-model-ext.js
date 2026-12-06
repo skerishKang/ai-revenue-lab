@@ -1,13 +1,12 @@
-/* Owner write surface for the B14 model console: providers, key slots and
-   model registration. Read-only policy editing stays in admin-models.js; this
-   file only talks to /api/admin/model-admin/* and never renders a key value
-   that a server did not return as length/last4 metadata. */
+/* B14 provider and model registration, key-slot writes, and administrator audit. */
 (() => {
   "use strict";
 
   const $ = (id) => document.getElementById(id);
   const API = "/api/admin/model-admin";
   const POLICY_BLOCKS = [
+    ".content > .intro",
+    "#modeBadge",
     ".content > .route-panel",
     ".content > .work-grid",
     ".content > .route-editor",
@@ -28,11 +27,17 @@
     reauth_required: "최근 5분 안에 로그인한 기록이 필요합니다. 아래에서 다시 로그인해 주세요.",
     request_body_invalid: "입력 내용을 확인해 주세요.",
     request_body_too_large: "입력 내용이 너무 큽니다.",
-    provider_binding_not_a_governed_slot: "배정표에 있는 키 슬롯만 고를 수 있습니다.",
+    provider_binding_not_a_governed_slot: "키 슬롯을 선택해 주세요.",
     provider_credential_source_invalid: "키 사용 방식을 확인해 주세요.",
     provider_origin_invalid: "기본 주소는 https:// 로 시작해야 합니다.",
     provider_hosts_invalid: "허용 호스트를 쉼표로 구분해 주세요.",
     provider_id_invalid: "프로바이더 ID를 확인해 주세요.",
+    provider_name_invalid: "프로바이더 표시 이름을 확인해 주세요.",
+    model_display_name_invalid: "모델 표시 이름을 확인해 주세요.",
+    model_visibility_invalid: "보일 등급을 하나 이상 선택해 주세요.",
+    model_disabled: "꺼진 모델이나 프로바이더는 시험할 수 없습니다.",
+    model_already_registered: "등록된 모델은 목록에서 수정해 주세요.",
+    origin_rejected: "모델 관리 화면에서 다시 시도해 주세요.",
     provider_invalid: "프로바이더 정보를 확인해 주세요.",
     provider_unknown_field: "허용되지 않은 항목이 있습니다.",
     provider_not_registered: "프로바이더를 먼저 저장해 주세요.",
@@ -67,7 +72,8 @@
   };
   const ACTION_LABELS = {
     provider_save: "프로바이더 저장",
-    model_probe: "모델 점검",
+    model_probe: "시험 호출",
+    model_update: "모델 수정",
     model_register: "모델 등록",
     model_retire: "모델 퇴역",
     model_restore: "모델 복구",
@@ -75,7 +81,16 @@
     provider_register: "프로바이더 한 번에 등록",
   };
 
-  const state = { active: "policy", registry: null, probe: null, pendingSlotWrite: null, pendingRegister: null, extraSlots: new Set() };
+  const failureLabels = {
+    authentication_failed: "인증 실패", model_not_found: "모델 없음",
+    timeout: "시간 초과", address_error: "주소 오류",
+  };
+  const gradeNames = { free: "Free", plus: "Plus", pro: "Pro", max: "Max", admin: "관리자" };
+  const state = {
+    active: "policy", registry: null, probe: null, probeRevision: 0,
+    editingModel: null, providerId: "", pendingSlotWrite: null,
+    pendingRegister: null, extraSlots: new Set(),
+  };
 
   function node(tag, text, className) {
     const el = document.createElement(tag);
@@ -146,6 +161,7 @@
   // --- tabs ------------------------------------------------------------------
 
   function activate(name) {
+    if (state.active !== name) closeReauth();
     state.active = name;
     for (const tab of document.querySelectorAll("[data-ext-tab]")) {
       tab.setAttribute("aria-selected", tab.dataset.extTab === name ? "true" : "false");
@@ -183,13 +199,19 @@
     return [...numbers].sort((a, b) => a - b);
   }
 
+  function slotConfigured(number) {
+    return state.registry?.slot_usage?.some((slot) =>
+      slot.slot_number === number && slot.configured === true) ?? false;
+  }
+
   function renderSlotSelects() {
     const select = $("providerSlotSelect");
     const previous = select.value;
-    select.replaceChildren();
+    select.replaceChildren(new Option("선택하세요", ""), new Option("키 없음", "none"));
     for (const number of slotNumbers()) {
       const value = "PADIEM_B14_CREDENTIAL_" + String(number).padStart(2, "0");
-      const option = node("option", "슬롯 " + String(number).padStart(2, "0"));
+      const status = slotConfigured(number) ? "설정됨" : "비어 있음";
+      const option = node("option", "슬롯 " + String(number).padStart(2, "0") + " · " + status);
       option.value = value;
       select.append(option);
     }
@@ -201,47 +223,41 @@
     body.replaceChildren();
     const rows = providerRows();
     if (!rows.length) {
-      const tr = node("tr");
       const td = node("td", "등록된 프로바이더가 없습니다.", "placeholder");
-      td.colSpan = 4;
-      tr.append(td);
-      body.append(tr);
+      td.colSpan = 5;
+      const row = node("tr");
+      row.append(td);
+      body.append(row);
       return;
     }
     for (const row of rows) {
       const tr = node("tr");
-      tr.append(cell(node("strong", row.provider_id, "slot-name")));
-      const origin = node("div", null, "tail");
-      origin.append(node("div", row.base_origin));
-      if (Array.isArray(row.allowed_hosts) && row.allowed_hosts.length) {
-        origin.append(node("small", row.allowed_hosts.join(", "), "dim"));
-      }
-      tr.append(cell(origin));
+      const name = node("div", null, "slot-name");
+      name.append(node("strong", row.display_name || row.provider_id));
+      if (row.display_name) name.append(node("small", row.provider_id, "dim"));
+      tr.append(cell(name), cell(node("span", row.base_origin, "tail")));
       tr.append(cell(node("span",
         row.credential_source === "platform_secret" ? slotLabel(row.credential_binding_name) : "키 없음",
-        row.credential_source === "platform_secret" ? "tail" : "dim")));
-      tr.append(cell(node("span", row.enabled ? "사용" : "중지", "state " + (row.enabled ? "good" : "idle"))));
-      tr.title = "이 프로바이더의 값을 폼에 채웁니다";
-      tr.addEventListener("click", () => fillProviderForm(row));
+        "dim")));
+      tr.append(cell(node("span", row.enabled ? "사용" : "꺼짐", "state " + (row.enabled ? "good" : "idle"))));
+      const edit = node("button", "수정", "btn");
+      edit.type = "button";
+      edit.addEventListener("click", () => fillProviderForm(row));
+      tr.append(cell(edit));
       body.append(tr);
     }
   }
 
-  function fillProviderForm(row) {
-    $("providerIdInput").value = row.provider_id || "";
-    $("providerOriginInput").value = row.base_origin || "";
-    $("providerHostsInput").value = Array.isArray(row.allowed_hosts) ? row.allowed_hosts.join(", ") : "";
-    $("providerSourceSelect").value = row.credential_source === "none" ? "none" : "platform_secret";
-    $("providerEnabledInput").checked = row.enabled !== false;
-    if (row.credential_source === "platform_secret" && row.credential_binding_name) {
-      $("providerSlotSelect").value = row.credential_binding_name;
-    }
-    updateProviderSlotState();
-  }
-
-  function updateProviderSlotState() {
-    const disabled = $("providerSourceSelect").value === "none";
-    $("providerSlotSelect").disabled = disabled;
+  function fillProviderForm(row = null) {
+    $("providerIdInput").value = row?.provider_id || "";
+    $("providerIdInput").readOnly = !!row;
+    $("providerNameInput").value = row?.display_name || row?.provider_id || "";
+    $("providerOriginInput").value = row?.base_origin || "";
+    $("providerSlotSelect").value = row ? row.credential_binding_name || "none" : "";
+    $("providerEnabledInput").checked = row?.enabled !== false;
+    state.providerId = row?.provider_id || "";
+    show($("providerResult"), "");
+    $(row ? "providerNameInput" : "providerIdInput").focus();
   }
 
   function renderSlotWriteTable() {
@@ -261,7 +277,7 @@
       const strong = node("strong", "슬롯 " + String(number).padStart(2, "0"), "slot-name");
       strong.append(node("small", binding));
       name.append(strong);
-      tr.append(name);
+      tr.append(name, cell(node("span", slotConfigured(number) ? "설정됨" : "비어 있음")));
 
       const ids = grouped.get(binding) || [];
       const providers = node("div", null, "provider-list");
@@ -303,7 +319,7 @@
     if (!models.length) {
       const tr = node("tr");
       const td = node("td", "등록된 모델이 없습니다.", "placeholder");
-      td.colSpan = 4;
+      td.colSpan = 5;
       tr.append(td);
       body.append(tr);
     }
@@ -314,12 +330,26 @@
       name.append(node("small", model.id, "dim"));
       tr.append(name);
       tr.append(cell(node("span", model.provider_id, "provider-tag")));
-      tr.append(cell(node("span", model.enabled ? "사용" : "중지", "state " + (model.enabled ? "good" : "idle"))));
+      const tiers = model.visible_tiers?.map((tier) => gradeNames[tier]).join(" · ") || "기존 등급 설정";
+      tr.append(cell(node("span", tiers + (model.default_candidate ? " · 기본 후보" : ""))));
+      const provider = providerRows().find((row) => row.provider_id === model.provider_id);
+      const live = model.enabled && provider?.enabled;
+      tr.append(cell(node("span", live ? "사용" : "꺼짐", "state " + (live ? "good" : "idle"))));
+      const edit = node("button", "수정", "btn");
+      edit.type = "button";
+      edit.addEventListener("click", () => fillModelForm(model));
+      const test = node("button", "시험 호출", "btn");
+      test.type = "button";
+      test.disabled = !live;
+      test.addEventListener("click", () => testRegisteredModel(model.id, test));
+      const toggle = node("button", model.enabled ? "끄기" : "켜기", "btn");
+      toggle.type = "button";
+      toggle.addEventListener("click", () => setModelEnabled(model.id, !model.enabled, toggle));
       const retire = node("button", "퇴역", "btn");
       retire.type = "button";
       retire.addEventListener("click", () => retireModel(model.id, model.display_name || model.id));
       const action = node("div", null, "ext-inline");
-      action.append(retire);
+      action.append(edit, test, toggle, retire);
       tr.append(cell(action));
       body.append(tr);
     }
@@ -358,7 +388,8 @@
       return;
     }
     for (const row of rows) {
-      const option = node("option", row.provider_id);
+      const suffix = row.enabled ? "" : " (꺼짐)";
+      const option = node("option", (row.display_name || row.provider_id) + suffix);
       option.value = row.provider_id;
       select.append(option);
     }
@@ -397,8 +428,8 @@
     state.registry = data;
     $("providerStatus").textContent = providerRows().length + "개 프로바이더";
     const slots = Array.isArray(data.slot_usage) ? data.slot_usage : [];
-    const used = slots.filter((slot) => Number(slot.providers) > 0).length;
-    $("slotsStatus").textContent = used + "개 사용";
+    const configured = slots.filter((slot) => slot.configured === true).length;
+    $("slotsStatus").textContent = configured + "개 설정됨";
     $("modelsStatus").textContent = (data.models?.length || 0) + "개 등록 · " +
       (data.retired_models?.length || 0) + "개 퇴역";
     ensureSlotAdder();
@@ -440,31 +471,36 @@
 
   // --- providers -------------------------------------------------------------
 
-  function providerPayload() {
-    const providerId = $("providerIdInput").value.trim();
-    const hosts = $("providerHostsInput").value.split(",")
-      .map((value) => value.trim()).filter(Boolean);
-    const source = $("providerSourceSelect").value;
-    return {
-      provider: {
-        provider_id: providerId,
-        base_origin: $("providerOriginInput").value.trim(),
-        allowed_hosts: hosts,
-        credential_source: source,
-        credential_binding_name: source === "none" ? "" : $("providerSlotSelect").value,
-        enabled: $("providerEnabledInput").checked,
-      },
-    };
+  async function catalogChanged() {
+    if (loading) await loading;
+    await loadRegistry();
+    window.dispatchEvent(new Event("padiem:b14-catalog-change"));
   }
 
   async function saveProvider() {
     const box = $("providerResult");
     const button = $("providerApplyBtn");
+    const slot = $("providerSlotSelect").value;
+    if (!slot) {
+      show(box, messageFor("provider_binding_not_a_governed_slot"), "error");
+      return;
+    }
+    const provider = {
+      provider_id: $("providerIdInput").value.trim(),
+      display_name: $("providerNameInput").value.trim(),
+      base_origin: $("providerOriginInput").value.trim(),
+      wire_format: $("providerFormatSelect").value,
+      credential_source: slot === "none" ? "none" : "platform_secret",
+      credential_binding_name: slot === "none" ? "" : slot,
+      enabled: $("providerEnabledInput").checked,
+    };
     button.disabled = true;
     try {
-      const data = await api("/provider-apply", providerPayload());
-      show(box, "프로바이더 " + data.provider_id + " 저장됨 · 전체 " + data.provider_count + "개");
-      await loadRegistry();
+      const data = await api("/provider-apply", { provider });
+      state.providerId = data.provider_id;
+      $("providerIdInput").readOnly = true;
+      show(box, provider.display_name + " 저장됨");
+      await catalogChanged();
     } catch (error) {
       fail(box, error);
     } finally {
@@ -490,16 +526,14 @@
     const pending = state.pendingSlotWrite;
     if (!pending) return;
     try {
-      const data = await api("/credential-write", {
+      await api("/credential-write", {
         slot_number: pending.number,
         value: pending.value,
       });
       state.pendingSlotWrite = null;
-      show(box, "슬롯 " + String(pending.number).padStart(2, "0") + " 저장됨 · 길이 " +
-        data.length + " · 끝 4자리 " + data.last4 + " · " +
-        (data.target === "secret_file" ? "시크릿 파일" : "환경 파일") +
-        (data.backup_kept ? " · 이전 값 백업됨" : ""));
+      show(box, "슬롯 " + String(pending.number).padStart(2, "0") + " · 설정됨");
       closeReauth();
+      if (loading) await loading;
       await loadRegistry();
     } catch (error) {
       if (error.code === "reauth_required") {
@@ -572,60 +606,105 @@
 
   // --- models ----------------------------------------------------------------
 
+  function tierFields() {
+    return Array.from(document.querySelectorAll('input[name="modelVisibleTier"]'));
+  }
+
   function modelPayload() {
-    const providerId = $("modelProviderSelect").value;
-    const capabilities = $("modelCapabilitiesInput").value.split(",")
-      .map((value) => value.trim()).filter(Boolean)
-      .filter((value, index, all) => all.indexOf(value) === index);
-    const price = (id) => {
-      const raw = $(id).value.trim();
-      return raw === "" ? null : Number(raw);
-    };
     return {
-      id: $("modelIdInput").value.trim(),
-      provider_id: providerId,
+      ...(state.editingModel ? { id: state.editingModel.id } : {}),
+      provider_id: $("modelProviderSelect").value,
       upstream_model: $("modelUpstreamInput").value.trim(),
       display_name: $("modelDisplayNameInput").value.trim(),
-      provider_name: $("modelProviderNameInput").value.trim() || providerId,
-      capabilities,
-      context_window: Number($("modelContextInput").value),
-      input_price_usd_per_1m: price("modelInputPriceInput"),
-      output_price_usd_per_1m: price("modelOutputPriceInput"),
-      source: $("modelSourceInput").value.trim(),
-      source_checked_at: $("modelCheckedInput").value,
+      visible_tiers: tierFields().filter((field) => field.checked).map((field) => field.value),
+      default_candidate: $("modelDefaultInput").checked,
       enabled: $("modelEnabledInput").checked,
     };
   }
 
+  function fillModelForm(model = null) {
+    state.editingModel = model;
+    if (model) $("modelProviderSelect").value = model.provider_id;
+    $("modelProviderSelect").disabled = !!model;
+    $("modelUpstreamInput").value = model?.upstream_model || "";
+    $("modelDisplayNameInput").value = model?.display_name || "";
+    $("modelEnabledInput").checked = model?.enabled !== false;
+    $("modelDefaultInput").checked = model?.default_candidate === true;
+    for (const field of tierFields()) field.checked = model?.visible_tiers?.includes(field.value) ?? false;
+    show($("modelResult"), "");
+    clearProbe();
+    $("modelUpstreamInput").focus();
+  }
+
   function clearProbe() {
     state.probe = null;
-    $("modelApplyBtn").disabled = true;
+    state.probeRevision += 1;
+    $("modelApplyBtn").textContent = state.editingModel ? "모델 수정 저장" : "모델 등록";
+    const sameId = state.editingModel &&
+      $("modelUpstreamInput").value.trim() === state.editingModel.upstream_model;
+    $("modelApplyBtn").disabled = !sameId;
+    $("modelProbeBtn").disabled = !$("modelEnabledInput").checked;
+  }
+
+  function outcomeText(probe) {
+    const time = probe.latency_ms + " ms";
+    return probe.status === "PASS" ? "시험 성공 · " + time :
+      "시험 실패 · " + (failureLabels[probe.reason] || "주소 오류") + " · " + time;
   }
 
   async function probeModel() {
     const box = $("modelResult");
     const button = $("modelProbeBtn");
     const model = modelPayload();
-    if (!model.provider_id) {
-      show(box, "프로바이더를 먼저 저장한 뒤 골라 주세요.", "error");
+    if (!model.provider_id || !model.upstream_model || !model.display_name || !model.visible_tiers.length) {
+      show(box, "프로바이더, 모델 ID, 표시 이름과 보일 등급을 입력해 주세요.", "error");
       return;
     }
     clearProbe();
+    const revision = state.probeRevision;
     button.disabled = true;
-    show(box, "모델을 점검하고 있습니다. 실제 호출이라 최대 20초 걸립니다.", "info");
+    show(box, "시험 호출 중", "info");
     try {
       const data = await api("/model-probe", { model });
-      const probe = data.probe || {};
-      if (probe.status === "PASS") {
-        state.probe = { id: data.probe_id, model };
+      if (revision !== state.probeRevision) return;
+      const passed = data.probe.status === "PASS";
+      if (passed && data.probe_id) {
+        state.probe = data.probe_id;
         $("modelApplyBtn").disabled = false;
-        const latency = probe.latency_ms || {};
-        show(box, "점검 통과 · 첫 토큰 " + (latency.first_token ?? "—") + "ms · 전체 " +
-          (latency.stream_total ?? "—") + "ms · 10분 안에 등록하세요.");
-      } else {
-        show(box, "점검 실패(" + (probe.stage || "?") + ") · " + (probe.reason || "이유 미상") +
-          " · 모델은 등록되지 않았습니다.", "error");
       }
+      show(box, outcomeText(data.probe), passed ? "" : "error");
+    } catch (error) {
+      if (revision === state.probeRevision) fail(box, error);
+    } finally {
+      if (revision === state.probeRevision) button.disabled = !$("modelEnabledInput").checked;
+    }
+  }
+
+  async function applyModel() {
+    const box = $("modelResult");
+    const button = $("modelApplyBtn");
+    const editing = !!state.editingModel;
+    const model = modelPayload();
+    button.disabled = true;
+    try {
+      const data = await api("/model-apply", { model, ...(state.probe ? { probe_id: state.probe } : {}) });
+      await catalogChanged();
+      const saved = state.registry?.models?.find((row) => row.id === data.model.id) || data.model;
+      fillModelForm(saved);
+      show(box, model.display_name + (editing ? " 수정됨" : " 등록됨"));
+    } catch (error) {
+      clearProbe();
+      fail(box, error);
+    }
+  }
+
+  async function testRegisteredModel(id, button) {
+    const box = $("modelResult");
+    button.disabled = true;
+    show(box, "시험 호출 중", "info");
+    try {
+      const data = await api("/model-probe", { model_id: id });
+      show(box, outcomeText(data.probe), data.probe.status === "PASS" ? "" : "error");
     } catch (error) {
       fail(box, error);
     } finally {
@@ -633,22 +712,18 @@
     }
   }
 
-  async function applyModel() {
+  async function setModelEnabled(id, enabled, button) {
     const box = $("modelResult");
-    const button = $("modelApplyBtn");
-    if (!state.probe) {
-      show(box, messageFor("model_probe_required"), "error");
-      return;
-    }
     button.disabled = true;
     try {
-      const data = await api("/model-apply", { model: state.probe.model, probe_id: state.probe.id });
-      state.probe = null;
-      show(box, "모델 " + data.model.id + " 등록됨 · 전체 " + data.model_count + "개");
-      await loadRegistry();
+      await api("/model-apply", { model_id: id, enabled });
+      await catalogChanged();
+      if (state.editingModel?.id === id) {
+        fillModelForm(state.registry?.models?.find((row) => row.id === id));
+      }
+      show(box, enabled ? "모델 켜짐" : "모델 꺼짐");
     } catch (error) {
       fail(box, error);
-      if (error.code !== "reauth_required") clearProbe();
     } finally {
       button.disabled = false;
     }
@@ -661,7 +736,8 @@
     try {
       const data = await api("/model-retire", { model_id: modelId, retire });
       show(box, modelId + " " + verb + "됨 · 전체 " + data.model_count + "개");
-      await loadRegistry();
+      if (state.editingModel?.id === modelId) fillModelForm();
+      await catalogChanged();
     } catch (error) {
       fail(box, error);
     }
@@ -682,13 +758,15 @@
         return;
       }
       const list = node("div");
-      for (const entry of entries.slice(0, 20)) {
+      for (const entry of entries) {
         const line = node("div", null, "ext-inline");
         line.append(node("span", ACTION_LABELS[entry.action] || entry.action, "provider-tag"));
-        line.append(node("span", (entry.model_id || entry.provider_id || entry.slot_number || "") + "", "dim"));
-        line.append(node("span", entry.result === "pass" ? "성공" : "차단",
-          "state " + (entry.result === "pass" ? "good" : "bad")));
-        if (entry.last4) line.append(node("span", "끝 4자리 " + entry.last4, "dim"));
+        line.append(node("span", entry.model_id || entry.provider_id || entry.slot || "", "dim"));
+        if (entry.slot && entry.provider_id) line.append(node("span", entry.slot, "dim"));
+        if (entry.actor_id) line.append(node("span", entry.actor_id, "dim"));
+        if (entry.at) line.append(node("time", entry.at, "dim"));
+        const result = { pass: "성공", blocked: "차단", requested: "변경 요청" }[entry.result];
+        line.append(node("span", result || "기록", "state " + (entry.result === "blocked" ? "bad" : "good")));
         list.append(line);
       }
       target.append(list);
@@ -700,22 +778,12 @@
   // --- one-step registration (#9346) -------------------------------------------
 
   function registerSummary(scope, data) {
-    const test = data.test || {};
-    if (!data.registered) {
-      const parts = ["시험 실패(" + (test.stage || "?") + ")", test.reason || "이유 미상"];
-      if (test.http_status) parts.push("HTTP " + test.http_status);
-      if (test.upstream_code) parts.push(test.upstream_code);
-      if (test.upstream_message) parts.push(test.upstream_message);
-      if (test.detail) parts.push(test.detail);
-      return [parts.join(" · ") + " · 아무것도 저장하지 않았습니다.", "error"];
-    }
     if (scope === "personal") {
-      return ["내 개인 키로 저장됨 · " + data.provider_id + " · 끝 4자리 " + data.last4 +
-        " · 모델 " + data.models_count + "개 확인", ""];
+      return data.registered ? ["내 개인 키 설정됨 · 모델 " + data.models_count + "개 확인", ""]
+        : ["내 개인 키를 확인하지 못했습니다.", "error"];
     }
-    const checked = test.stage === "chat" ? "대화 시험 통과" : "모델 " + (test.models_count ?? 0) + "개 확인";
-    return ["회사 공용으로 저장됨 · " + data.provider_id + " · 슬롯 " + data.slot +
-      (data.rotated ? " (키 교체)" : "") + " · 끝 4자리 " + data.last4 + " · " + checked, ""];
+    if (!data.registered) return [outcomeText(data.test), "error"];
+    return ["회사 공용 " + slotLabel(data.slot) + " 설정됨 · " + outcomeText(data.test), ""];
   }
 
   async function sendProviderRegister() {
@@ -724,14 +792,17 @@
     const box = $("registerResult");
     const button = $("registerBtn");
     button.disabled = true;
-    show(box, "키로 실제 호출을 시험하고 있습니다. 최대 20초 걸립니다.", "info");
+    show(box, "시험 호출 중", "info");
     try {
       const data = await api("/provider-register", pending);
       state.pendingRegister = null;
       const [text, variant] = registerSummary(pending.scope, data);
       show(box, text, variant);
       closeReauth();
-      if (data.registered && pending.scope === "company") await loadRegistry();
+      if (data.registered && pending.scope === "company") {
+        state.providerId = data.provider_id;
+        await catalogChanged();
+      }
     } catch (error) {
       if (error.code === "reauth_required") {
         show(box, messageFor("reauth_required"), "error");
@@ -767,6 +838,8 @@
       scope,
       provider: {
         provider_id: $("registerProviderIdInput").value.trim(),
+        ...($("registerProviderNameInput").value.trim()
+          ? { display_name: $("registerProviderNameInput").value.trim() } : {}),
         base_origin: $("registerOriginInput").value.trim(),
         wire_format: $("registerFormatSelect").value,
       },
@@ -778,15 +851,13 @@
 
   // --- wiring ----------------------------------------------------------------
 
-  $("providerSourceSelect").addEventListener("change", updateProviderSlotState);
   $("providerApplyBtn").addEventListener("click", saveProvider);
   $("registerBtn").addEventListener("click", startProviderRegister);
-  $("providerResetBtn").addEventListener("click", () => {
-    for (const id of ["providerIdInput", "providerOriginInput", "providerHostsInput"]) $(id).value = "";
-    $("providerSourceSelect").value = "platform_secret";
-    $("providerEnabledInput").checked = true;
-    updateProviderSlotState();
-    show($("providerResult"), "");
+  $("providerResetBtn").addEventListener("click", () => fillProviderForm());
+  $("providerModelBtn").addEventListener("click", () => {
+    activate("models");
+    fillModelForm();
+    if (state.providerId) $("modelProviderSelect").value = state.providerId;
   });
   $("extAuditBox").addEventListener("toggle", () => { if (!$("extAuditBox").open) return; loadAudit(); });
 
@@ -798,24 +869,8 @@
 
   $("modelProbeBtn").addEventListener("click", probeModel);
   $("modelApplyBtn").addEventListener("click", applyModel);
-  for (const id of ["modelIdInput", "modelProviderSelect", "modelProviderNameInput",
-    "modelUpstreamInput", "modelDisplayNameInput", "modelCapabilitiesInput",
-    "modelContextInput", "modelInputPriceInput", "modelOutputPriceInput",
-    "modelSourceInput", "modelCheckedInput", "modelEnabledInput"]) {
-    const field = $(id);
-    if (field) field.addEventListener("input", clearProbe);
-    if (field) field.addEventListener("change", clearProbe);
-  }
-  $("modelProviderSelect").addEventListener("change", () => {
-    const providerId = $("modelProviderSelect").value;
-    if (providerId && !$("modelProviderNameInput").value.trim()) {
-      $("modelProviderNameInput").value = providerId;
-    }
-    const idField = $("modelIdInput");
-    if (providerId && !idField.value.trim()) idField.value = providerId + "/";
-  });
-  $("modelCheckedInput").value = new Date().toISOString().slice(0, 10);
-
+  $("modelRegistrationFields").addEventListener("input", clearProbe);
+  $("modelResetBtn").addEventListener("click", () => fillModelForm());
   const refresh = $("refreshBtn");
   if (refresh) {
     refresh.addEventListener("click", () => {
@@ -825,5 +880,4 @@
   }
 
   renderSlotSelects();
-  updateProviderSlotState();
 })();
