@@ -3,6 +3,7 @@
 // the real login/signup screens: four registered clients, a password RPC stub,
 // and an in-memory SQLite state object. No real account, cookie or network
 // request is involved.
+import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { AuthState } from '../state.mjs';
 import { createApp, AuthStateObject } from '../worker.mjs';
@@ -35,6 +36,7 @@ export async function createSkinHarness(overrides = {}) {
   const clientKey = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
   const publicClient = await crypto.subtle.exportKey('jwk', clientKey.publicKey); publicClient.kid = 'client';
   const objects = new Map();
+  const mails = [];
   let queue = Promise.resolve();
   let registered = 0;
   const authority = {
@@ -62,10 +64,17 @@ export async function createSkinHarness(overrides = {}) {
     passwordRpcSecret: 'synthetic-password-rpc-secret-32chars-min', passwordRpcOrigin: 'https://chat.padiem.net',
     signingKey: signing.privateKey, signingKid: 'auth', jwks: { keys: [publicSigning] },
     stateFor, now: () => 1000,
-    // Only the signup confirmation screen (#7679) reaches the password RPC.
-    async fetcher(address) {
-      if (new URL(address).pathname === '/internal/password-register') {
+    // Only the signup confirmation flows (#7679) reach the password RPC.
+    async fetcher(address, options = {}) {
+      const path = new URL(address).pathname;
+      if (path === '/internal/password-register') {
         return Response.json({ ok: true, product_user_id: `usr_${String(++registered).padStart(32, '0')}`, credential_epoch: '2026-11-12T00:00:00+00:00' });
+      }
+      if (path === '/internal/email-confirmation/send') {
+        const payload = JSON.parse(Buffer.from(options.body).toString('utf8'));
+        const token = b64(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`mail-${mails.length}`)));
+        mails.push({ ...payload, token });
+        return Response.json({ ok: true, token_digest: createHash('sha256').update(`padiem-email-confirmation:v1\0${token}`).digest('hex') });
       }
       throw new Error('unexpected fetch');
     },
@@ -88,5 +97,14 @@ export async function createSkinHarness(overrides = {}) {
     }));
     return { response, html: await response.text() };
   }
-  return { app, begin, signup, stateObjects: objects };
+  // Posts back the opaque resend value the signup screen rendered.
+  async function resend(html, headers = {}) {
+    const handle = html.match(/name="resend" value="([^"]+)"/)?.[1] ?? '';
+    const response = await app.fetch(new Request(`${url}/signup/confirmation/resend`, {
+      method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', ...headers },
+      body: new URLSearchParams({ resend: handle }),
+    }));
+    return { response, html: await response.text(), handle };
+  }
+  return { app, begin, signup, resend, mails, stateObjects: objects };
 }

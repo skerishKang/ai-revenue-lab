@@ -459,15 +459,18 @@ test('the signup complete screen names the confirmation mail only while the swit
   assert.equal(offDone.response.status, 200);
   assert.ok(!offDone.html.includes('class="done-mail"'), 'no mail notice while the switch is off');
   assert.ok(!offDone.html.includes('확인 메일을 보냈어요.'), 'no mail notice text while the switch is off');
+  assert.ok(!offDone.html.includes('/signup/confirmation/resend'), 'no resend button while the switch is off');
 
   const on = await createSkinHarness({ emailConfirmationEnabled: true });
   const onDone = await on.signup('new@example.invalid', 'b62');
   assert.equal(onDone.response.status, 200);
-  assert.ok(onDone.html.includes('확인 메일을 보냈어요. 누르지 않아도 계정은 그대로 쓸 수 있어요.'));
+  assert.ok(onDone.html.includes('확인 메일을 보냈어요. 메일함에서 링크를 눌러 주세요. (7일 동안 쓸 수 있어요) 누르지 않아도 계정은 그대로 쓸 수 있어요.'));
   assert.ok(onDone.html.includes('class="done-mail"'));
+  assert.ok(onDone.html.includes('메일이 안 왔나요? 다시 보내기'));
 
   const onPlain = await on.signup('new2@example.invalid', 'brandless');
   assert.equal(onPlain.response.status, 200);
-  assert.ok(onPlain.html.includes('확인 메일을 보냈어요. 누르지 않아도 계정은 그대로 쓸 수 있어요.'));
+  assert.ok(onPlain.html.includes('확인 메일을 보냈어요. 메일함에서 링크를 눌러 주세요. (7일 동안 쓸 수 있어요) 누르지 않아도 계정은 그대로 쓸 수 있어요.'));
   assert.ok(onPlain.html.includes('class="done-mail"'));
+  assert.ok(onPlain.html.includes('메일이 안 왔나요? 다시 보내기'));
 });
