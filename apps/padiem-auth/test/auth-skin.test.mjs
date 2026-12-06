@@ -11,8 +11,9 @@ import { AuthState } from '../state.mjs';
 import { createApp, AuthStateObject } from '../worker.mjs';
 import { withProductBoundary } from './authority-products.mjs';
 import { passPasswordAgeGate } from './google-age-gate.mjs';
-import { AUTH_BRANDS, resolveBrand, resolveLang, resolveTheme } from '../skin.mjs';
+import { AUTH_BRANDS, AUTH_CHAT_SKIN_CSS, AUTH_SKIN_CSS, resolveBrand, resolveLang, resolveTheme } from '../skin.mjs';
 import { AUTH_SKIN_ASSETS } from '../skin-assets.mjs';
+import { createSkinHarness } from './skin-harness.mjs';
 
 const url = 'https://auth.padiem.net';
 const REDIRECT = 'https://lovetree.example/auth/callback';
@@ -32,7 +33,7 @@ function storage() {
     transactionSync(fn) { db.exec('BEGIN'); try { const out = fn(); db.exec('COMMIT'); return out; } catch (e) { db.exec('ROLLBACK'); throw e; } } };
 }
 
-async function setup() {
+async function setup(overrides = {}) {
   const signing = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
   const refreshKey = await crypto.subtle.importKey('raw', new Uint8Array(32).fill(8), 'AES-GCM', false, ['encrypt', 'decrypt']);
   const identityKey = await crypto.subtle.importKey('raw', new Uint8Array(32).fill(9), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
@@ -54,6 +55,7 @@ async function setup() {
     return objects.get(id);
   };
   const app = createApp({
+    ...overrides,
     clients: {
       // The production client id the LoveTree pages send.
       'lovetree-4-0': { id: 'lovetree-4-0', password_login: true, redirect_uris: [REDIRECT], jwks: { keys: [publicClient] } },
@@ -68,6 +70,7 @@ async function setup() {
     signingKey: signing.privateKey, signingKid: 'auth', jwks: { keys: [publicSigning] },
     stateFor, now: () => 1000,
     async fetcher(address, options) {
+      if (overrides.fetcher) return overrides.fetcher(address, options);
       const path = new URL(address).pathname;
       if (path === '/internal/password-verify') {
         const payload = JSON.parse(Buffer.from(options.body).toString());
@@ -177,6 +180,12 @@ test('chat light: Chat skin, official Google mark, PADIEM account line, zero ext
   assert.ok(html.includes('<span>PADIEM Chat</span></p>'));
   assert.ok(!html.includes('card-1.webp') && !html.includes('class="orbit'));
   assert.ok(html.includes("--ui:Pretendard,'Noto Sans KR',Inter"));
+  // #9504: the Chat skin paints with Chat's own tokens — the navy primary
+  // button and the glass login panel — and the old purple accent is gone.
+  assert.ok(html.includes('--primary-bg:#355977'));
+  assert.ok(html.includes('--panel-bg:linear-gradient(160deg,rgba(246,249,251,.76),rgba(216,224,229,.56))'));
+  assert.ok(html.includes('--stage:linear-gradient(180deg,rgba(26,34,42,.20)'));
+  assert.ok(!html.includes('#6557e8'));
   assertNoExternalRequest(html);
 
   const assets = referencedUrls(html).filter((value) => value.startsWith('/assets/auth-skin/'));
@@ -190,7 +199,11 @@ test('chat dark: dark tokens ride on lt_theme, invalid stays on light', async ()
   const f = await setup();
   const dark = await f.begin('/login', 'b62', { lt_theme: 'dark' });
   assert.ok(dark.html.includes('<body class="dark">'));
-  assert.ok(dark.html.includes('--accent:#9bcdf0'));
+  // #9504: the dark variant keeps Chat's own dark auth tokens — the light
+  // blue primary and the dark panel from padiem-tokens.css.
+  assert.ok(dark.html.includes('--primary-bg:#a2d5f5'));
+  assert.ok(dark.html.includes('--panel-bg:#1a232d'));
+  assert.ok(dark.html.includes('--bg:#10151c'));
   assert.ok(dark.html.includes(ACCOUNT_LINE_KO));
   assertNoExternalRequest(dark.html);
   for (const extra of [{}, { lt_theme: 'evil' }, { lt_theme: 'garden' }, { lt_theme: 'day' }]) {
@@ -393,4 +406,68 @@ test('brand, theme and language resolution are closed tables', () => {
   assert.equal(resolveLang('en-US,en;q=0.9,ko;q=0.8'), 'en');
   assert.equal(resolveLang('fr-FR,en;q=0.4'), 'en');
   assert.equal(resolveLang('fr-FR'), 'ko');
+});
+
+// #9504: every screen that never knows a client wears the same Chat glass
+// surface, and the LoveTree skin keeps its own tokens byte for byte.
+test('the email confirmation and recovery pages paint the shared Chat glass surface', async () => {
+  const f = await setup({ emailConfirmationEnabled: true, emailRecoveryEnabled: true });
+  for (const path of ['/email/confirm', '/password/recovery', '/password/recovery/confirm']) {
+    const html = await (await f.app.fetch(new Request(`${url}${path}`))).text();
+    assert.ok(html.includes('--primary-bg:#355977'), `${path} carries the navy primary token`);
+    assert.ok(html.includes("--ui:Pretendard,'Noto Sans KR',Inter"), `${path} carries the Chat font stack`);
+    assert.ok(html.includes('--panel-bg:linear-gradient(160deg,rgba(246,249,251,.76)'), `${path} carries the glass login panel`);
+    assert.ok(!html.includes('#1a73e8'), `${path} lost the old Google blue`);
+    assert.ok(!html.includes('system-ui,sans-serif;background:#f5f6f8'), `${path} lost the bare grey body`);
+  }
+  // The result states keep their closed wording and gain the success/error paints.
+  const confirm = await (await f.app.fetch(new Request(`${url}/email/confirm`))).text();
+  assert.ok(confirm.includes("result.className=data.ok===true?'ok':'error'"));
+  assert.ok(confirm.includes('#result.ok{'));
+  assert.ok(confirm.includes('#result.error{'));
+});
+
+test('the error and notice screens paint the same Chat glass surface', async () => {
+  const f = await setup();
+  // A signup from a brandless client without the age confirmation re-renders
+  // the brandless form with the notice — one plain screen, same tokens.
+  const begun = await f.begin('/signup', 'brandless');
+  const refused = await f.postForm('/signup/password', begun.formState, begun.cookie, { name: '', email: 'new@example.invalid', password: 'synthetic-safe-password' });
+  assert.equal(refused.status, 200);
+  const html = await refused.text();
+  assert.ok(html.includes('--primary-bg:#355977'), 'the plain screen carries the navy primary token');
+  assert.ok(html.includes('--stage:linear-gradient(180deg,rgba(26,34,42,.20)'), 'the plain screen carries the glass atmosphere');
+  assert.ok(!html.includes('#1a73e8'));
+});
+
+test('the LoveTree skin keeps its own tokens while Chat wears the glass tokens', () => {
+  // Pin the LoveTree skin bytes the owner approved: stage, gold and the serif
+  // reading font stay exactly as they were.
+  assert.ok(AUTH_SKIN_CSS.includes('--lt-stage:#040407'));
+  assert.ok(AUTH_SKIN_CSS.includes("--lt-reading:'Gowun Batang'"));
+  assert.ok(AUTH_SKIN_CSS.includes('--lt-gold:#ffe6a6'));
+  assert.ok(!AUTH_SKIN_CSS.includes('#355977'));
+  assert.ok(AUTH_CHAT_SKIN_CSS.includes('--primary-bg:#355977'));
+  assert.ok(!AUTH_CHAT_SKIN_CSS.includes('--lt-stage'));
+});
+
+test('the signup complete screen names the confirmation mail only while the switch is on', async () => {
+  // The skin harness walks a full email signup for both a registered brand and
+  // a brandless client; the plain fixture's authority refuses synthetic ids.
+  const off = await createSkinHarness();
+  const offDone = await off.signup('new@example.invalid', 'b62');
+  assert.equal(offDone.response.status, 200);
+  assert.ok(!offDone.html.includes('class="done-mail"'), 'no mail notice while the switch is off');
+  assert.ok(!offDone.html.includes('확인 메일을 보냈어요.'), 'no mail notice text while the switch is off');
+
+  const on = await createSkinHarness({ emailConfirmationEnabled: true });
+  const onDone = await on.signup('new@example.invalid', 'b62');
+  assert.equal(onDone.response.status, 200);
+  assert.ok(onDone.html.includes('확인 메일을 보냈어요. 누르지 않아도 계정은 그대로 쓸 수 있어요.'));
+  assert.ok(onDone.html.includes('class="done-mail"'));
+
+  const onPlain = await on.signup('new2@example.invalid', 'brandless');
+  assert.equal(onPlain.response.status, 200);
+  assert.ok(onPlain.html.includes('확인 메일을 보냈어요. 누르지 않아도 계정은 그대로 쓸 수 있어요.'));
+  assert.ok(onPlain.html.includes('class="done-mail"'));
 });
