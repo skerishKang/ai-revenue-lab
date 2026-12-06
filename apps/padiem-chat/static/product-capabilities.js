@@ -96,17 +96,6 @@
   const TIER_LIST = Object.freeze(["free", "plus", "pro", "max"]);
 
   let selectedTier = "free";
-  // #9500: until the server's own answers settle this account's tier, the pill
-  // draws a neutral, width-stable placeholder instead of a tier name. The
-  // browser's boot default is not a fact about the account, so writing it on
-  // the button made every signed-in reload flash the wrong grade first. The
-  // server stays the only authority (#5222): nothing is remembered locally and
-  // drawn ahead of the answers, and the placeholder is the fail-closed side -
-  // a late or failed verification draws the best server-verified value at the
-  // deadline below, never an unverified higher tier.
-  let tierLabelVerified = false;
-  let tierVerifyDeadlineTimer = null;
-  const TIER_VERIFY_DEADLINE_MS = 8000;
   // Administrator entry visibility is proven per session by the server-side
   // global model admin gate; it is never derived from a username or grade.
   let adminAvailable = false;
@@ -377,62 +366,6 @@
 
   function setText(element, value) {
     if (element && element.textContent !== value) element.textContent = value;
-  }
-
-  // #9500: one measured width covers every tier name and the verifying
-  // placeholder alike, so the pill's box never changes while the first screen
-  // settles and the composer does not shift (CLS). A document without layout
-  // (the behaviour harness) keeps today's natural width.
-  let tierLabelReservePx = 0;
-  let tierLabelReserveKey = "";
-
-  function tierLabelReserveWidth(copy) {
-    if (!modePill) return 0;
-    const names = TIER_LIST.map((tier) => copy[tier])
-      .filter((name) => typeof name === "string" && name);
-    if (typeof copy.admin === "string" && copy.admin) names.push(copy.admin);
-    const key = names.join("\u0000");
-    if (key === tierLabelReserveKey) return tierLabelReservePx;
-    const label = modePill.querySelector("span:last-child");
-    if (!label || typeof label.getBoundingClientRect !== "function") return tierLabelReservePx;
-    const previous = label.textContent;
-    let widest = 0;
-    names.forEach((name) => {
-      label.textContent = name;
-      const width = label.getBoundingClientRect().width;
-      if (typeof width === "number" && width > widest) widest = width;
-    });
-    label.textContent = previous;
-    if (widest > 0) {
-      tierLabelReserveKey = key;
-      tierLabelReservePx = Math.ceil(widest);
-    }
-    return tierLabelReservePx;
-  }
-
-  function settleTierLabel() {
-    if (tierLabelVerified) return;
-    tierLabelVerified = true;
-    if (tierVerifyDeadlineTimer !== null) {
-      window.clearTimeout(tierVerifyDeadlineTimer);
-      tierVerifyDeadlineTimer = null;
-    }
-    // The one draw the verified account gets: the label goes from the neutral
-    // placeholder straight to the server-verified tier, with no tier name in
-    // between.
-    syncModeCopy();
-  }
-
-  function scheduleTierVerifyDeadline() {
-    // A verification that never answers cannot hold the placeholder forever:
-    // at the deadline the pill draws the best server-verified value so far,
-    // which for a browser the server has not answered at all is the guest
-    // default it shows today.
-    if (tierVerifyDeadlineTimer !== null) return;
-    tierVerifyDeadlineTimer = window.setTimeout(() => {
-      tierVerifyDeadlineTimer = null;
-      settleTierLabel();
-    }, TIER_VERIFY_DEADLINE_MS);
   }
 
   function projectDeployment(data) {
@@ -1912,21 +1845,7 @@
     const custom = customSelection ? customCopy() : null;
     const activeLabel = custom ? custom.option : copy[selectedTier];
     const label = modePill.querySelector("span:last-child");
-    if (label) {
-      // #9500: the pill names a tier only once the server has verified one.
-      // Before that the label is the neutral placeholder; the reserved width
-      // keeps the button's box identical across the whole first draw.
-      const reserve = tierLabelReserveWidth(copy);
-      if (reserve > 0) label.style.minWidth = reserve + "px";
-      if (tierLabelVerified) {
-        label.removeAttribute("data-tier-verifying");
-        setText(label, activeLabel);
-      } else {
-        label.setAttribute("data-tier-verifying", "true");
-        setText(label, "");
-      }
-    }
-    modePill.setAttribute("aria-label", tierLabelVerified ? `${copy.label}: ${activeLabel}` : copy.label);
+    if (window.PadiemTierLabelGate) window.PadiemTierLabelGate.draw(label, modePill, copy, activeLabel); // #9500 확인 전 중립 자리 표시·폭 예약
     modePill.dataset.modelSelection = custom ? "custom" : selectedTier;
     const title = modePanel.querySelector("[data-mode-title]");
     const description = modePanel.querySelector("[data-mode-description]");
@@ -2140,7 +2059,6 @@
     // One common Chat/Claw tier picker. The composer keeps exactly the Chat
     // visual hierarchy; Claw shows only the chosen grade (no model picker).
     modeHost.appendChild(modePanel);
-    scheduleTierVerifyDeadline();
     syncModeCopy();
 
     modePill.addEventListener("click", toggleModePanel);
@@ -2251,11 +2169,7 @@
       selectedTier = highestAvailableTier();
       window.dispatchEvent(new CustomEvent("padiem:tierchange", { detail: { tier: selectedTier } }));
     }
-    // #9500: this generation's server answers have settled - the verified
-    // grade, the administrator lane and the account's own stored selection -
-    // so this is the moment the pill may name a tier.
-    settleTierLabel();
-    syncModeCopy();
+    if (window.PadiemTierLabelGate) window.PadiemTierLabelGate.settle(); syncModeCopy(); // #9500: 이 세대 서버 응답이 끝났으므로 여기서 한 번 그린다
     syncAll();
     if (auth.authenticated) void refreshCustomStatus();
     return auth;

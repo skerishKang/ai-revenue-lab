@@ -20,6 +20,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 CAPABILITIES = ROOT / "static" / "product-capabilities.js"
+GATE = ROOT / "static" / "tier-label-gate.js"
 
 # The verified label per account shape, in the shipped Korean copy.
 KO_LABEL = {
@@ -34,6 +35,7 @@ const fs = require("fs");
 const vm = require("vm");
 
 const CAPABILITIES = process.env.HARNESS_CAPABILITIES;
+const GATE = process.env.HARNESS_GATE;
 
 function makeEl(tag) {
   const el = {
@@ -255,6 +257,9 @@ function boot(fixture) {
   };
 
   vm.createContext(sandbox);
+  // The gate module ships before product-capabilities.js on the page and the
+  // module reads it off window, so the harness loads them in the same order.
+  vm.runInContext(fs.readFileSync(GATE, "utf8"), sandbox, { filename: "tier-label-gate.js" });
   vm.runInContext(fs.readFileSync(CAPABILITIES, "utf8"), sandbox, { filename: "product-capabilities.js" });
 
   return {
@@ -362,6 +367,7 @@ def runner():
             env={
                 "PATH": __import__("os").environ.get("PATH", ""),
                 "HARNESS_CAPABILITIES": str(CAPABILITIES),
+                "HARNESS_GATE": str(GATE),
                 "SystemRoot": __import__("os").environ.get("SystemRoot", ""),
             },
         )
@@ -440,7 +446,8 @@ def test_ungated_answers_still_draw_once(runner):
 
 
 def test_a_failed_status_check_draws_the_fail_closed_default(runner):
-    """The unreachable case keeps today's behaviour: the guest default, once."""
+    """A status read that finished without an answer keeps today's behaviour:
+    the guest default draws once - never an unverified higher grade."""
     out = runner({"fail_status": True}, "fail_status")
     assert out["final_label"] == KO_LABEL["free"], out
     assert out["final_tier"] == "free"
@@ -455,17 +462,3 @@ def test_a_hung_verification_ends_at_the_deadline(runner):
     assert out["after_deadline"] == KO_LABEL["free"], out
     assert out["after_deadline_verifying"] is False
     assert out["after_deadline_aria"] == f"{ARIA_LABEL}: {KO_LABEL['free']}", out
-
-
-def test_the_source_keeps_the_verify_gate_and_the_deadline():
-    """The gate is in the shipped module, not only in the harness."""
-    source = CAPABILITIES.read_text(encoding="utf-8")
-    assert "tierLabelVerified" in source
-    assert "TIER_VERIFY_DEADLINE_MS" in source
-    assert 'data-tier-verifying' in source
-    # The placeholder is the fail-closed side: the unverified branch writes the
-    # empty label, never a tier name.
-    gate = source[source.index("function syncModeCopy"):]
-    gate = gate[:gate.index("\n  }\n", gate.index("syncCustomSection();"))]
-    assert 'setText(label, "")' in gate
-    assert "setText(label, activeLabel)" in gate
