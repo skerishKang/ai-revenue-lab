@@ -2,7 +2,7 @@
   "bundle": 5,
   "role": "C4 section controls, headings and fold states",
   "base_sha": "eeed49fcd8bb36f5c39da6c6dfe950281bd345ae",
-  "merged_main_sha": "624c6ef9ffc14650b415963aef12aeb06b53471d",
+  "merged_main_sha": "350ea92fa1987a9ab358119da7ac39aef9b30a1d",
   "method": {
     "server": "two fixed local static trees",
     "browser": "Chromium with synthetic signed-in API responses",
@@ -67,7 +67,7 @@
     "duplicate_local_stylesheet_urls": 0
   },
   "main_drift_overlap": {
-    "added_main_commits": 3,
+    "added_main_commits": 4,
     "sidebar_css_or_pixel_contract_overlap": false,
     "decision": "Carry forward exact-CSS evidence and merge-forward without rebasing."
   },
