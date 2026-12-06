@@ -471,7 +471,7 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
     return `${b64(iv)}.${b64(new Uint8Array(cipher))}`;
   }
   async function readConfirmationResend(value, current) {
-    if (typeof value !== 'string' || value.length > 4096) return null;
+    if (typeof value !== 'string') return null;
     const parts = value.split('.');
     if (parts.length !== 2) return null;
     let data;
@@ -482,13 +482,13 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
     let secureHref = false;
     try { secureHref = new URL(data?.continueHref).protocol === 'https:'; } catch { /* malformed */ }
     if (!data || data.v !== 1 || !Number.isSafeInteger(data.exp) || data.exp <= current ||
-        typeof data.fingerprint !== 'string' || data.fingerprint.length > 100 ||
-        typeof data.epoch !== 'string' || !data.epoch || data.epoch.length > 64 ||
+        typeof data.fingerprint !== 'string' ||
+        !CREDENTIAL_EPOCH.test(data.epoch ?? '') ||
         !validRecoveryEmail(data.email) ||
         !/^usr_[A-Za-z0-9_-]{1,79}$/.test(data.userId ?? '') ||
         !Object.hasOwn(clients, data.client ?? '') ||
         !['ko', 'en'].includes(data.lang) ||
-        typeof data.theme !== 'string' || data.theme.length > 32 ||
+        typeof data.theme !== 'string' ||
         typeof data.continueHref !== 'string' || !secureHref ||
         !(data.redirectUri === null || (typeof data.redirectUri === 'string' && /^https:\/\//.test(data.redirectUri)))) return null;
     return data;
