@@ -472,5 +472,7 @@ export function brandSignupCompletePage({ brand, theme, lang, email, continueHre
   const text = signupCompleteText(lang);
   const body = `<p class="eyebrow">${esc(s.eyebrow)}</p>${signupCompleteBody({ text, action: s.completeAction, email, href: continueHref, buttonClass: 'btn primary', headingId: 'signup-complete-title', mailNotice, resend, resendStatus })}`;
   const completeCss = (brand.skin === 'chat' ? AUTH_CHAT_COMPLETE_CSS : AUTH_SKIN_COMPLETE_CSS) + (resend ? SIGNUP_RESEND_CSS : '');
-  return shell({ brand, headingId: 'signup-complete-title', title: `${text.title} · ${brand.wordmark}`, lang, theme, body, head: `${signupCompleteRefresh(continueHref)}<style>${completeCss}</style>` });
+  // While the confirmation mail is named, the person leaves by the primary
+  // button; the timed refresh stays on the screens that have no mail notice.
+  return shell({ brand, headingId: 'signup-complete-title', title: `${text.title} · ${brand.wordmark}`, lang, theme, body, head: `${mailNotice ? '' : signupCompleteRefresh(continueHref)}<style>${completeCss}</style>` });
 }

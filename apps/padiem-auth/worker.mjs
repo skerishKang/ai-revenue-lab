@@ -269,7 +269,7 @@ const signupCompletePage = ({ brand, theme, lang, email, continueHref, mailNotic
   if (brand) return brandSignupCompletePage({ brand, theme, lang, email, continueHref, mailNotice, resend, resendStatus });
   const text = signupCompleteText(lang);
   const completeCss = `${PLAIN_SIGNUP_COMPLETE_CSS}${resend ? SIGNUP_RESEND_CSS : ''}`;
-  return page(text.title, signupCompleteBody({ text, action: text.action, email, href: continueHref, buttonClass: 'btn btn-primary', mailNotice, resend, resendStatus }), lang, `${signupCompleteRefresh(continueHref)}<style>${completeCss}</style>`);
+  return page(text.title, signupCompleteBody({ text, action: text.action, email, href: continueHref, buttonClass: 'btn btn-primary', mailNotice, resend, resendStatus }), lang, `${mailNotice ? '' : signupCompleteRefresh(continueHref)}<style>${completeCss}</style>`);
 };
 const loginChoicePage = (googleHref, formAction, signupHref, lang = 'ko') => page('로그인', `<h1>PADIEM 로그인</h1><a class="btn" href="${esc(googleHref)}"><img class="g-logo" src="/assets/auth-skin/googleg-standard-color.svg" alt="" width="18" height="18">Google 계정으로 계속</a><div class="divider"><span>또는 이메일로</span></div><form method="post" action="${esc(formAction)}">${emailFields('')}<button class="btn btn-primary" type="submit">이메일로 로그인</button></form><a class="link" href="${esc(signupHref)}">이메일로 회원가입</a>`, lang);
 

@@ -6,11 +6,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createSkinHarness, url, EN } from './skin-harness.mjs';
 import { confirmationTokenDigest } from '../email-confirmation.mjs';
+import { SIGNUP_COMPLETE_DELAY_SECONDS } from '../signup-complete.mjs';
 import { createApp } from '../worker.mjs';
 
 const IP = { 'cf-connecting-ip': '192.0.2.7' };
-const NOTICE_KO = '확인 메일을 보냈어요. 메일함에서 링크를 눌러 주세요. (7일 동안 쓸 수 있어요)';
-const NOTICE_EN = 'We sent you a confirmation email. Please open the link in it. (Valid for 7 days)';
+const NOTICE_KO = '확인 메일을 보냈어요. 메일함에서 링크를 눌러 주세요. (7일 동안 쓸 수 있어요) 누르지 않아도 계정은 그대로 쓸 수 있어요.';
+const NOTICE_EN = 'We sent you a confirmation email. Please open the link in it. (Valid for 7 days) You can keep using your account even without confirming.';
+const AUTO_KO = `${SIGNUP_COMPLETE_DELAY_SECONDS}초 뒤 자동으로 이동합니다.`;
+const AUTO_EN = `You will be taken back in ${SIGNUP_COMPLETE_DELAY_SECONDS} seconds.`;
 const RESEND_KO = '메일이 안 왔나요? 다시 보내기';
 
 test('switch on and a reserved mail show the Korean notice, the masked address and the resend button', async () => {
@@ -26,6 +29,11 @@ test('switch on and a reserved mail show the Korean notice, the masked address a
   assert.ok(html.includes('action="/signup/confirmation/resend"'));
   assert.ok(html.includes('name="resend" value="'));
   assert.ok(!html.includes('!important'));
+  // The screen waits for the person: no timed refresh, no countdown line, and
+  // the primary return button is the only way out.
+  assert.ok(!html.includes('http-equiv="refresh"'));
+  assert.ok(!html.includes(AUTO_KO));
+  assert.ok(html.includes('<a class="btn primary" href="'));
   assert.equal(f.mails.length, 1);
   assert.equal(f.mails[0].email, 'minji.kim@example.com');
   assert.equal(f.mails[0].lang, 'ko');
@@ -35,9 +43,14 @@ test('the switch off keeps the screen and sends nothing', async () => {
   const f = await createSkinHarness();
   const { response, html } = await f.signup('minji.kim@example.com', 'b62', {}, IP);
   assert.equal(response.status, 200);
-  for (const marker of ['class="done-mail"', NOTICE_KO, RESEND_KO, '/signup/confirmation/resend', 'name="resend"']) {
+  for (const marker of ['class="done-mail"', NOTICE_KO, '누르지 않아도 계정은 그대로 쓸 수 있어요.', RESEND_KO, '/signup/confirmation/resend', 'name="resend"']) {
     assert.ok(!html.includes(marker), marker);
   }
+  // Without a mail notice the screen keeps returning on its own after five
+  // seconds, exactly as before.
+  assert.ok(html.includes('http-equiv="refresh"'));
+  assert.equal(html.match(/<meta http-equiv="refresh" content="([^"]+)">/)[1].split(';')[0], String(SIGNUP_COMPLETE_DELAY_SECONDS));
+  assert.ok(html.includes(AUTO_KO));
   assert.equal(f.mails.length, 0);
 });
 
@@ -48,6 +61,7 @@ test('the notice and the resend button follow the browser language', async () =>
   assert.ok(html.includes('Didn&#39;t get the email? Send it again'), 'the apostrophe is escaped in the button label');
   assert.ok(html.includes('mi***@example.com'));
   assert.ok(!html.includes('확인 메일을 보냈어요.'));
+  assert.ok(!html.includes('http-equiv="refresh"') && !html.includes(AUTO_EN));
 });
 
 test('a refused reservation shows no notice and no resend button', async () => {
@@ -72,6 +86,8 @@ test('resend reserves one more mail for the same account and keeps the existing 
   assert.equal(second.response.status, 200);
   assert.ok(second.html.includes('확인 메일을 다시 보냈어요.'));
   assert.ok(second.html.includes(NOTICE_KO));
+  assert.ok(!second.html.includes('http-equiv="refresh"'), 'the resend answer also waits for the person');
+  assert.ok(!second.html.includes(AUTO_KO));
   assert.equal(f.mails.length, 2);
   assert.equal(f.mails[1].email, f.mails[0].email);
   assert.equal(f.mails[1].lang, f.mails[0].lang);
