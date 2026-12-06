@@ -18,12 +18,12 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route, Router
 
-from app.pilot.model_audit_pages import InvalidAuditCursor, read_audit_page
-from app.pilot.model_admin_probe import CHAT_COMPLETIONS, check_connection, probe_outcome
-from app.pilot.reasoning_policy import normalize_policy
+from padiem_ai_core.conversation_bounds import CONVERSATION_GRADES, model_input_budget, model_selection_enabled
+
 from app.pilot.conversation_policy import input_char_ceiling, supported_depth_wires, validate_model_policies
-from padiem_ai_core.conversation_options import CONVERSATION_GRADES, model_selection_enabled
-from padiem_ai_core.conversation_bounds import model_input_budget
+from app.pilot.model_admin_probe import CHAT_COMPLETIONS, check_connection, probe_outcome
+from app.pilot.model_audit_pages import InvalidAuditCursor, read_audit_page
+from app.pilot.reasoning_policy import normalize_policy
 from app.pilot.service_proof import service_proof_denial
 
 REGISTRY_PATH = "/v1/admin/model-ops/registry"

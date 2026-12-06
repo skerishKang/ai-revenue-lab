@@ -4,13 +4,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from padiem_ai_core.conversation_bounds import model_input_budget
-from padiem_ai_core.conversation_options import (
+from padiem_ai_core.conversation_bounds import (
     CONVERSATION_GRADES,
     DEPTHS,
     ConversationTurnOptions,
     input_length,
     input_too_long_message,
+    model_input_budget,
     model_selection_enabled,
     thinking_depth,
 )
@@ -22,6 +22,7 @@ from .errors import PilotError
 class ConversationInputTooLong(PilotError):
     def __init__(self, length: int | None = None) -> None:
         super().__init__("input_too_long", input_too_long_message(length), 422)
+
 
 # Only adapters that already serve platform completions can take a depth profile.
 # The native level API cannot disable reasoning. A budget model may declare an

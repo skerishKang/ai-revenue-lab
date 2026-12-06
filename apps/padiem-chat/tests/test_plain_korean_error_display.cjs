@@ -42,6 +42,8 @@ for (const [code, status, expected] of [
   ["byok_auth_failed", 400, "API 키를 확인해 주세요."],
   ["entitlement_unavailable", 503, "지금은 서비스를 이용할 수 없습니다. 잠시 후 다시 시도해 주세요."],
   ["invalid_request", 400, "보낸 내용을 확인할 수 없습니다. 내용을 확인한 뒤 다시 시도해 주세요."],
+  ["input_too_long", 422, "보낼 수 있는 입력 길이를 넘었어요. 핵심만 남기거나 여러 메시지로 나눠 보내 주세요."],
+  ["conversation_options_unavailable", 503, "대화 옵션을 확인하지 못했어요. 잠시 후 다시 시도해 주세요."],
   ["chat_pc_b54_session_expired", 401, "로그인이 오래돼 PC 연결 확인이 필요합니다. 로그아웃 후 다시 로그인해 주세요."],
   ["unknown_failure", 500, "요청을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요."],
 ]) {

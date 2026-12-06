@@ -396,7 +396,7 @@ def _validate_b14_options(raw: Any) -> dict:
         opts["product_tier"] = tier
 
     if "conversation_options" in raw:
-        from padiem_ai_core.conversation_options import ConversationTurnOptions
+        from padiem_ai_core.conversation_bounds import ConversationTurnOptions
 
         try:
             turn = ConversationTurnOptions.parse(raw["conversation_options"])

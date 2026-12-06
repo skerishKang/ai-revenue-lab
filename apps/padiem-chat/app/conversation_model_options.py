@@ -4,15 +4,13 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
-from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 from typing import Any
 
 from starlette.responses import JSONResponse
 
-from padiem_ai_core.conversation_options import (
+from padiem_ai_core.conversation_bounds import (
     ConversationTurnOptions,
-    conversation_turn_scope,
     input_length,
     input_too_long_message,
     model_selection_enabled,
@@ -21,9 +19,10 @@ from padiem_ai_core.conversation_options import (
 
 from .auth_routes import auth_ready, current_user_id
 from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
-from .central_model_route_runtime import _blocked_models_from_store, chat_request_tier_context, resolve_chat_tier_route
+from .central_model_route_runtime import _blocked_models_from_store, resolve_chat_tier_route
 from .history_constants import PRODUCT_SCOPE_CHAT
 from .history_ids import validate_conversation_id
+from .history_store_conversations import ConversationStore, read_conversation_options, save_conversation_options
 from .member_grade_access import selected_admin_denial, selected_grade_denial
 from .b14_model_ops_source import MAX_REQUEST_BYTES
 from .model_policy import ADMIN_B14_MODEL_ID
@@ -195,10 +194,10 @@ async def load_grade_options(request, user_id: str, grade: str, route=None) -> G
 async def _stored_choice(request, uid: str, cid: str | None) -> dict:
     if cid is None:
         return {}
-    read = getattr(request.app.state.history_store, "conversation_model_options", None)
-    if not callable(read):
+    store = request.app.state.history_store
+    if not isinstance(store, ConversationStore):
         return {}
-    value = await read(uid, cid, product_scope=PRODUCT_SCOPE_CHAT)
+    value = await read_conversation_options(store, uid, cid, product_scope=PRODUCT_SCOPE_CHAT)
     if value is None:
         raise OptionsConversationNotFound
     return value
@@ -228,8 +227,8 @@ async def prepare_conversation_turn(
         if normalized != saved:
             store = request.app.state.history_store
             try:
-                await store.save_conversation_model_options(
-                    uid, cid, normalized, product_scope=PRODUCT_SCOPE_CHAT, previous=saved,
+                await save_conversation_options(
+                    store, uid, cid, normalized, product_scope=PRODUCT_SCOPE_CHAT, previous=saved,
                 )
             except Exception:
                 return options_unavailable(), None
@@ -241,22 +240,19 @@ async def prepare_conversation_turn(
     return None, plan
 
 
-@asynccontextmanager
-async def chat_conversation_route(request, grade: str, plan: ConversationPlan | None):
-    model = plan.model_id if plan is not None else None
-    with conversation_turn_scope(plan.wire if plan is not None else None):
-        async with chat_request_tier_context(request, grade, model_id=model) as binding:
-            yield binding
+def turn_options_for_request(request) -> ConversationTurnOptions | None:
+    plan = getattr(getattr(request, "state", None), "conversation_model_plan", None)
+    return plan.wire if plan is not None else None
 
 
 def turn_dispatch_kwargs(request) -> dict:
-    plan = getattr(request.state, "conversation_model_plan", None)
-    return {"conversation_options": plan.wire} if plan is not None else {}
+    turn = turn_options_for_request(request)
+    return {"conversation_options": turn} if turn is not None else {}
 
 
 def fallback_turn_options(request) -> ConversationTurnOptions | None:
-    plan = getattr(request.state, "conversation_model_plan", None)
-    return replace(plan.wire, depth=None, input_chars=None, model_override=False) if plan is not None else None
+    turn = turn_options_for_request(request)
+    return replace(turn, depth=None, input_chars=None, model_override=False) if turn is not None else None
 
 
 async def conversation_options_endpoint(request) -> JSONResponse:
@@ -284,8 +280,10 @@ async def conversation_options_endpoint(request) -> JSONResponse:
                 return _response("invalid_request", "대화 옵션 형식을 확인해 주세요.", 422)
             _, normalized = options.selection(raw)
             store = request.app.state.history_store
-            changed = await store.save_conversation_model_options(
-                uid, cid, normalized, product_scope=PRODUCT_SCOPE_CHAT,
+            if not isinstance(store, ConversationStore):
+                return options_unavailable()
+            changed = await save_conversation_options(
+                store, uid, cid, normalized, product_scope=PRODUCT_SCOPE_CHAT,
             )
             if not changed:
                 return _missing_conversation()

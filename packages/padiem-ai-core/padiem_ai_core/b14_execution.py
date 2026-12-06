@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from .conversation_options import ConversationTurnOptions
+from .conversation_bounds import ConversationTurnOptions
 
 from dataclasses import dataclass, field
 import json

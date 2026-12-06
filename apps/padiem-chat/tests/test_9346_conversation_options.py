@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 from starlette.testclient import TestClient
 
-from padiem_ai_core.conversation_options import current_turn_options
+from padiem_ai_core.conversation_bounds import current_turn_options
 from padiem_control_plane.model_tier_routes import TierRoute, TierRouteSnapshot
 
 from app.auth import SESSION_COOKIE, create_session_token
@@ -66,6 +66,9 @@ class Reply:
 @pytest.fixture
 def scene(monkeypatch):
     from app import conversation_model_options as options
+    from app import member_grade_access
+
+    monkeypatch.setattr(member_grade_access, "_PC_TOOL_LIMITS_CACHE", {})
 
     async def admin(*, user_id):
         return user_id == OWNER
@@ -91,7 +94,7 @@ def scene(monkeypatch):
         return user_id == OWNER
     app.state.b66_member_admin_store = SimpleNamespace(is_google_admin=verified)
     with TestClient(app, base_url=ORIGIN) as client:
-        client.cookies.set(SESSION_COOKIE, create_session_token(settings, OTHER_OWNER))
+        client.cookies.set(SESSION_COOKIE, create_session_token(settings, OTHER_OWNER, canonical_session_id="session_fixture_member"))
         yield client, app.state, settings
     db.close()
 
@@ -164,7 +167,7 @@ def test_grade_switch_and_owner_scoped_saved_choices_reset(scene):
     disabled = client.get(OPTIONS, params=query).json()
     assert len(disabled["models"]) == 1 and disabled["selection"]["model"] is None
     assert client.put(OPTIONS, params=query, json=selection, headers={"Origin": "https://foreign.invalid"}).status_code == 403
-    client.cookies.set(SESSION_COOKIE, create_session_token(settings, OWNER))
+    client.cookies.set(SESSION_COOKIE, create_session_token(settings, OWNER, canonical_session_id="session_fixture_admin"))
     assert client.get(OPTIONS, params=query).status_code == 404
 
 
@@ -172,7 +175,7 @@ def test_admin_uses_the_model_limit_without_a_member_length_cap(scene):
     client, state, settings = scene
     reply = _chat(client, "x" * 400, tier="admin")
     assert reply.status_code == 403
-    client.cookies.set(SESSION_COOKIE, create_session_token(settings, OWNER))
+    client.cookies.set(SESSION_COOKIE, create_session_token(settings, OWNER, canonical_session_id="session_fixture_admin"))
     assert _chat(client, "x" * 8500, {"input_chars": 85}, tier="admin").status_code == 200
     sent = state.b14_client.calls[-1]
     assert sent[1].administrator and sent[1].input_chars is None and len(sent[2]) == 8500

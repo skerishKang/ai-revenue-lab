@@ -24,10 +24,11 @@ from .b14_client import (
 )
 from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
 from .conversation_model_options import (
-    chat_conversation_route, fallback_turn_options, prepare_conversation_turn, turn_dispatch_kwargs,
+    fallback_turn_options, prepare_conversation_turn, turn_dispatch_kwargs,
 )
-from padiem_ai_core.conversation_options import conversation_turn_scope
+from padiem_ai_core.conversation_bounds import conversation_turn_scope
 from .central_model_route_runtime import (
+    chat_request_tier_context,
     resolve_chat_fallback_model_id,
 )
 from .grounding import GroundingError, grounding_fallback_fields
@@ -468,7 +469,7 @@ async def _answer_orchestration_intake(
             return refusal, {}
         request.state.conversation_model_plan = plan
         if "tier" in raw or plan is not None:
-            async with chat_conversation_route(request, raw.get("tier", "free"), plan):
+            async with chat_request_tier_context(request, raw.get("tier", "free")):
                 policy = resolve_request_model_policy(messages)
                 product_identity = _chat_product_identity_instruction()
         else:
@@ -1249,8 +1250,7 @@ async def _model_first_json(
         needs_fallback = False
         pending_exc: Exception | None = None
         try:
-            plan = getattr(request.state, "conversation_model_plan", None)
-            async with chat_conversation_route(request, raw.get("tier", "free"), plan):
+            async with chat_request_tier_context(request, raw.get("tier", "free")):
                 await _consume_json_stream(policy, tools)
         except Exception as first_exc:
             if parts or tool_call is not None or not _is_model_first_retryable(first_exc):
@@ -1448,8 +1448,7 @@ async def _model_first_ndjson(
         needs_fallback = False
         pending_exc: Exception | None = None
         try:
-            plan = getattr(request.state, "conversation_model_plan", None)
-            async with chat_conversation_route(request, raw.get("tier", "free"), plan):
+            async with chat_request_tier_context(request, raw.get("tier", "free")):
                 async for chunk in _iter_ndjson_attempt(policy, tools):
                     yield chunk
         except Exception as first_exc:

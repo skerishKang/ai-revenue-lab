@@ -269,7 +269,7 @@ def _normalize_model_policy(
     ):
         raise ValueError("model_policy.max_retries must be an integer or None")
 
-    from .conversation_options import ConversationTurnOptions
+    from .conversation_bounds import ConversationTurnOptions
 
     options = policy.get("conversation_options")
     routing = B14RoutingOptions(

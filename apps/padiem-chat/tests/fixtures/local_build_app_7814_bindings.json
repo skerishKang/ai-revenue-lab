@@ -1107,6 +1107,14 @@
    ]
   ],
   [
+   "/api/chat/conversation-options",
+   [
+    "GET",
+    "HEAD",
+    "PUT"
+   ]
+  ],
+  [
    "/api/byok/detect",
    [
     "POST"

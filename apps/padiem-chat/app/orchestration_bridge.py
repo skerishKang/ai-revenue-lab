@@ -7,7 +7,7 @@ server-side so browser input cannot alter the paused execution identity.
 
 from __future__ import annotations
 
-from padiem_ai_core.conversation_options import ConversationTurnOptions, input_too_long_message
+from padiem_ai_core.conversation_bounds import ConversationTurnOptions, input_too_long_message
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from padiem_ai_core.conversation_options import ConversationTurnOptions
+from padiem_ai_core.conversation_bounds import ConversationTurnOptions
 
 import asyncio
 from collections.abc import Awaitable, Callable, Mapping, Sequence

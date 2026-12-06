@@ -221,42 +221,6 @@ class ConversationStore(StoreCore):
         )
         return row is not None
 
-    async def conversation_model_options(
-        self, user_id: str, conversation_id: str, *, product_scope: str,
-    ) -> dict | None:
-        scope = _require_product_scope(product_scope)
-        try:
-            row = await self._first(
-                "SELECT model_options_json FROM conversations "
-                "WHERE id=? AND user_id=? AND product_scope=? AND deleted_at IS NULL",
-                conversation_id, user_id, scope,
-            )
-        except Exception as exc:
-            if "no such column: model_options_json" not in str(exc).lower():
-                raise
-            exists = await self.conversation_exists(user_id, conversation_id, product_scope=scope)
-            return {} if exists else None
-        if row is None:
-            return None
-        raw = json.loads(row["model_options_json"]) if row.get("model_options_json") else {}
-        return raw if isinstance(raw, dict) else {}
-
-    async def save_conversation_model_options(
-        self, user_id: str, conversation_id: str, options: dict, *, product_scope: str,
-        previous: dict | None = None,
-    ) -> bool:
-        scope = _require_product_scope(product_scope)
-        sql = (
-            "UPDATE conversations SET model_options_json=? "
-            "WHERE id=? AND user_id=? AND product_scope=? AND deleted_at IS NULL"
-        )
-        values: list[Any] = [json.dumps(options, separators=(",", ":")), conversation_id, user_id, scope]
-        if previous is not None:
-            sql += " AND model_options_json=?"
-            values.append(json.dumps(previous, separators=(",", ":")))
-        result = await self._run(sql, *values)
-        return _changed_rows(result) > 0
-
     async def get_conversation(
         self, user_id: str, conversation_id: str, *, product_scope: str,
     ) -> dict[str, Any] | None:
@@ -704,3 +668,40 @@ class ConversationStore(StoreCore):
             "ORDER BY a.ordinal DESC LIMIT ?",
             user_id, cid, scope, limit,
         )
+
+
+async def read_conversation_options(
+    store: ConversationStore, user_id: str, conversation_id: str, *, product_scope: str,
+) -> dict | None:
+    scope = _require_product_scope(product_scope)
+    try:
+        row = await store._first(
+            "SELECT model_options_json FROM conversations "
+            "WHERE id=? AND user_id=? AND product_scope=? AND deleted_at IS NULL",
+            conversation_id, user_id, scope,
+        )
+    except Exception as exc:
+        if "no such column: model_options_json" not in str(exc).lower():
+            raise
+        exists = await store.conversation_exists(user_id, conversation_id, product_scope=scope)
+        return {} if exists else None
+    if row is None:
+        return None
+    raw = json.loads(row["model_options_json"]) if row.get("model_options_json") else {}
+    return raw if isinstance(raw, dict) else {}
+
+async def save_conversation_options(
+    store: ConversationStore, user_id: str, conversation_id: str, options: dict, *, product_scope: str,
+    previous: dict | None = None,
+) -> bool:
+    scope = _require_product_scope(product_scope)
+    sql = (
+        "UPDATE conversations SET model_options_json=? "
+        "WHERE id=? AND user_id=? AND product_scope=? AND deleted_at IS NULL"
+    )
+    values: list[Any] = [json.dumps(options, separators=(",", ":")), conversation_id, user_id, scope]
+    if previous is not None:
+        sql += " AND model_options_json=?"
+        values.append(json.dumps(previous, separators=(",", ":")))
+    result = await store._run(sql, *values)
+    return _changed_rows(result) > 0

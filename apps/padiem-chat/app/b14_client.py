@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from padiem_ai_core.conversation_options import current_turn_options, input_too_long_message
+from padiem_ai_core.conversation_bounds import current_turn_options, input_too_long_message
 
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass

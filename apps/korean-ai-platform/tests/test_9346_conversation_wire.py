@@ -11,7 +11,7 @@ from app.factory import create_app
 from app.pilot import model_admin_ops as ops, model_registry_file, platform
 from app.pilot.conversation_policy import turn_depth, validate_model_policies
 from app.pilot.google_provider import GOOGLE_PROVIDER_ID
-from padiem_ai_core.conversation_options import ConversationTurnOptions
+from padiem_ai_core.conversation_bounds import ConversationTurnOptions
 
 from _pilot_lane_paths import chat_surface
 from test_9346_provider_register import _signed, post, registry, secret_dir
