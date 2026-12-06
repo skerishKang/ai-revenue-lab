@@ -1,0 +1,19 @@
+/* #9555 0단계 — 보기 전용 관리자 화면의 한 줄 안내와 잠긴 단추 모양.
+   서버가 쓰기를 403으로 막는 것의 화면 약속일 뿐이다(admin-view-only.js). */
+
+.admin-view-only-note {
+  margin: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--border, #d4d4d8);
+  border-radius: 8px;
+  background: var(--surface-muted, #f4f4f5);
+  color: var(--text-secondary, #52525b);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+html[data-admin-view-only="1"] [data-view-only-locked],
+html[data-admin-view-only="1"] .ops-status-select[data-view-only-locked] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}

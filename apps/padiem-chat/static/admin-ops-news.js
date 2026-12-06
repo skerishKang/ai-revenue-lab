@@ -68,6 +68,7 @@
       "ops-news-meta"));
     const button = node("button", "고치기", "ops-reload");
     button.type = "button";
+    button.dataset.adminWrite = "1"; // #9555 0단계: 보기 전용에서 잠근다
     button.addEventListener("click", () => { if (allowed() && !state.busy) edit(row); });
     li.append(button);
     return li;

@@ -31,6 +31,10 @@ TIERS = ("FREE", "PLUS", "PRO", "MAX")
 ACTIONS = ("allow", "block", "inherit")
 
 
+from .platform_admin_authority import platform_authority_for
+from .platform_admin_roles import ROLE_VIEW_ONLY
+
+
 def _error(status: int, code: str) -> JSONResponse:
     return JSONResponse(
         {"ok": False, "error": {"code": code}},
@@ -54,7 +58,16 @@ async def _central_admin(request: Request) -> JSONResponse | None:
     except Exception:
         return _error(503, "central_admin_authority_unavailable")
     if is_admin is not True:
-        return _error(403, "global_model_admin_forbidden")
+        # #9555 0단계: 저장된 보기 전용 관리자는 읽기만 연다. 판정은 하나의 저장된
+        # 역할에서만 나오고, 실패는 곧바로 거절이다(기존 계정·기존 권한은 그대로).
+        try:
+            stored = await platform_authority_for(request).stored_role_for(owner)
+        except Exception:
+            stored = None
+        if stored != ROLE_VIEW_ONLY:
+            return _error(403, "global_model_admin_forbidden")
+        if request.method != "GET":
+            return _error(403, "view_only_admin_forbidden")
     request.state.catalog_limits = tier_limits.limits_for_admin(is_admin)
     return None
 

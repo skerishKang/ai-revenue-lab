@@ -79,9 +79,11 @@
     const bar = node("div", null, "ops-score-bar");
     const edit = node("button", "고치기", "ops-reload");
     edit.type = "button";
+    edit.dataset.adminWrite = "1"; // #9555 0단계: 보기 전용에서 잠근다
     edit.addEventListener("click", () => startEdit(row));
     const hide = node("button", "지우기", "ops-reload");
     hide.type = "button";
+    hide.dataset.adminWrite = "1"; // #9555 0단계: 보기 전용에서 잠근다
     hide.addEventListener("click", () => { void hideScore(row.id); });
     bar.append(edit, hide);
     li.append(bar);

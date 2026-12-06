@@ -15,6 +15,9 @@
   <link rel="stylesheet" href="./credential-slots.css">
   <link rel="stylesheet" href="./admin-model-ext.css">
   <link rel="stylesheet" href="./conversation-model-options.css">
+  <!-- #9555 0단계: 보기 전용 관리자 안내와 쓰기 단추 비활성 표시. -->
+  <link rel="stylesheet" href="./admin-view-only.css">
+  <script src="./admin-view-only.js" defer></script>
   <script src="./admin-models.js" defer></script>
   <script src="./admin-model-ext.js" defer></script>
   <script src="./admin-conversation-options.js" defer></script>
@@ -80,9 +83,9 @@
             <label class="ext-check" for="providerEnabledInput"><input type="checkbox" id="providerEnabledInput" checked>사용</label>
           </div>
           <div class="ext-actions">
-            <button type="button" class="btn primary" id="providerApplyBtn">프로바이더 저장</button>
-            <button type="button" class="btn" id="providerResetBtn">새로 입력</button>
-            <button type="button" class="btn" id="providerModelBtn">모델 등록으로 이동</button>
+            <button type="button" class="btn primary" id="providerApplyBtn" data-admin-write="1">프로바이더 저장</button>
+            <button type="button" class="btn" id="providerResetBtn" data-view-only-keep="1">새로 입력</button>
+            <button type="button" class="btn" id="providerModelBtn" data-view-only-keep="1">모델 등록으로 이동</button>
           </div>
           <div class="preview" id="providerResult" aria-live="polite" hidden></div>
           <div class="ext-scroll"><table class="slot-table ext-table"><thead><tr><th>프로바이더</th><th>주소</th><th>키 슬롯</th><th>상태</th><th>관리</th></tr></thead><tbody id="providerBody"><tr><td colspan="5" class="placeholder">불러오는 중입니다.</td></tr></tbody></table></div>
@@ -98,7 +101,7 @@
               <label for="registerKeyInput">API 키<input id="registerKeyInput" type="password" autocomplete="new-password" spellcheck="false"></label>
               <label for="registerTestModelInput">시험 모델 (선택)<input id="registerTestModelInput" autocomplete="off" spellcheck="false" placeholder="비우면 모델 목록 확인"></label>
             </div>
-            <div class="ext-actions"><button type="button" class="btn primary" id="registerBtn">시험 후 등록</button></div>
+            <div class="ext-actions"><button type="button" class="btn primary" id="registerBtn" data-admin-write="1">시험 후 등록</button></div>
             <div class="preview" id="registerResult" aria-live="polite" hidden></div>
           </details>
           <details class="advanced" id="extAuditBox">
@@ -137,9 +140,9 @@
           </div>
           <p class="route-note" id="modelDefaultNote">실제 기본 모델은 등급별 실행 경로에서 설정합니다.</p>
           <div class="ext-actions">
-            <button type="button" class="btn" id="modelProbeBtn">시험 호출</button>
-            <button type="button" class="btn primary" id="modelApplyBtn" disabled>모델 등록</button>
-            <button type="button" class="btn" id="modelResetBtn">새로 입력</button>
+            <button type="button" class="btn" id="modelProbeBtn" data-admin-write="1">시험 호출</button>
+            <button type="button" class="btn primary" id="modelApplyBtn" disabled data-admin-write="1">모델 등록</button>
+            <button type="button" class="btn" id="modelResetBtn" data-view-only-keep="1">새로 입력</button>
           </div>
           <div class="preview" id="modelResult" aria-live="polite" hidden></div>
           <h3 class="ext-subhead">등록된 모델</h3>
@@ -154,7 +157,7 @@
             <label>등급<select id="conversationPolicyGrade"><option value="free">Free</option><option value="plus">Plus</option><option value="pro">Pro</option><option value="max">Max</option><option value="admin">관리자</option></select></label>
             <label class="ext-check"><input type="checkbox" id="conversationPolicySelectModel">이 등급에 모델 선택 허용</label>
           </div>
-          <div class="ext-actions"><button type="button" class="btn" id="conversationPolicySaveGrade" disabled>등급 옵션 저장</button></div>
+          <div class="ext-actions"><button type="button" class="btn" id="conversationPolicySaveGrade" disabled data-admin-write="1">등급 옵션 저장</button></div>
           <p class="route-note">등급 기본 모델은 모델·정책 탭의 등급별 실행 경로에서 지정합니다.</p>
           <form id="conversationPolicyForm">
             <div class="ext-form"><label>모델<select id="conversationPolicyModel"><option value="">등록된 모델 선택</option></select></label></div>
@@ -183,7 +186,7 @@
                 <label>사용자 허용 최대 (자)<input type="number" id="conversationPolicyInputMax" min="1" step="1"></label>
               </div>
               <p class="route-note" id="conversationPolicyLimitNote"></p>
-              <div class="ext-actions"><button type="submit" class="btn primary" id="conversationPolicySave" disabled>모델 옵션 저장</button></div>
+              <div class="ext-actions"><button type="submit" class="btn primary" id="conversationPolicySave" disabled data-admin-write="1">모델 옵션 저장</button></div>
             </div>
           </form>
           <p class="preview" id="conversationPolicyResult" role="status" hidden></p>
@@ -236,14 +239,14 @@
                 </div>
               </div>
             </fieldset>
-            <button type="button" id="previewBtn" class="btn primary" disabled>변경안 미리보기 <span aria-hidden="true">→</span></button>
+            <button type="button" id="previewBtn" class="btn primary" disabled data-admin-write="1">변경안 미리보기 <span aria-hidden="true">→</span></button>
             <div id="previewResult" class="preview" aria-live="polite" hidden></div>
-            <button type="button" id="applyBtn" class="btn primary" hidden>확인 후 정책 저장</button>
+            <button type="button" id="applyBtn" class="btn primary" hidden data-admin-write="1">확인 후 정책 저장</button>
             <details id="policyHistory" class="advanced" hidden><summary>변경 이력 · 롤백</summary>
               <div id="policyAudit" aria-live="polite"></div>
               <label for="rollbackRevision">되돌릴 리비전</label>
               <input type="number" id="rollbackRevision" min="0" step="1" value="0">
-              <button type="button" id="rollbackPreviewBtn" class="btn">롤백 미리보기</button>
+              <button type="button" id="rollbackPreviewBtn" class="btn" data-admin-write="1">롤백 미리보기</button>
             </details>
             <p class="caption-note" id="writeNote">미리보기 단계에서는 설정이 바뀌지 않습니다. <button type="button" class="inline-help" id="previewInfoBtn">왜 그런가요?</button></p>
           </section>
@@ -263,11 +266,11 @@
             <label class="route-toggle"><input type="checkbox" id="routeEnabled" checked> 경로 사용</label>
           </div>
           <div class="route-actions">
-            <button type="button" id="routePreviewBtn" class="btn">변경안 미리보기</button>
-            <button type="button" id="routeResetBtn" class="btn">정적 기본값 복원</button>
+            <button type="button" id="routePreviewBtn" class="btn" data-admin-write="1">변경안 미리보기</button>
+            <button type="button" id="routeResetBtn" class="btn" data-view-only-keep="1">정적 기본값 복원</button>
           </div>
           <div id="routePreviewResult" class="preview" aria-live="polite" hidden></div>
-          <button type="button" id="routeApplyBtn" class="btn primary" hidden>확인 후 실행 경로 저장</button>
+          <button type="button" id="routeApplyBtn" class="btn primary" hidden data-admin-write="1">확인 후 실행 경로 저장</button>
           <div id="routeTable" class="route-table" aria-live="polite"></div>
           <details class="route-history" id="routeHistory">
             <summary>경로 변경 이력</summary>

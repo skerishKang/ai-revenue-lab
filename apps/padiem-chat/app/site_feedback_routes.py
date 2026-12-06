@@ -488,14 +488,12 @@ async def admin_site_feedback_status(request):
         return _error('feedback_unavailable', 503)
 
 
-async def _load_site_row(request, store, feedback_id):
+async def _load_site_row(request, store, feedback_id, *, role, sites):
     """Fetch one site feedback with the same site-scope rule as the status route.
 
-    Returns (record, None) on success or (None, error_response).
+    Returns (record, None) on success or (None, error_response). The access
+    verdict comes resolved from the handler's first-line guard (#9555).
     """
-    role, sites, denied = await _site_access(request)
-    if denied is not None:
-        return None, denied
     record = await store.get_record(feedback_id)
     if record is None or (role == 'site' and record.site not in sites):
         return None, _error('feedback_not_found', 404)
@@ -510,6 +508,11 @@ async def admin_site_feedback_reply(request):
     러브트리 정방향으로 들어온 의견에만 받고, 답글은 줄(outbox)에 넣고
     백그라운드로 보낸다. 비밀·주소가 없으면 줄에 대기한다.
     """
+    # #9555: 다른 관리자 쓰기와 같은 "가드 첫 줄" 계약. 본문을 읽기 전에 역할을
+    # 판정하므로 보기 전용 계정의 어떤 요청도 400이 아니라 403으로 답한다.
+    role, sites, denied = await _site_access(request)
+    if denied is not None:
+        return denied
     store = _store(request)
     if store is None:
         return _error('feedback_unavailable', 503)
@@ -520,7 +523,7 @@ async def admin_site_feedback_reply(request):
     if (not SITE_FEEDBACK_ID.fullmatch(feedback_id) or not value
             or set(value) != {'body'} or not _ingest_text(value['body'], 2000)):
         return _error('feedback_invalid_request', 400)
-    record, error = await _load_site_row(request, store, feedback_id)
+    record, error = await _load_site_row(request, store, feedback_id, role=role, sites=sites)
     if error is not None:
         return error
     outbox_store = _outbox(request)
@@ -540,6 +543,10 @@ async def admin_site_feedback_reply(request):
 
 async def admin_site_feedback_resend(request):
     """#7690 역방향: '보내기 실패' 행을 다시 보내게 돌린다."""
+    # #9555: reply와 같은 "가드 첫 줄" 계약.
+    role, sites, denied = await _site_access(request)
+    if denied is not None:
+        return denied
     store = _store(request)
     if store is None:
         return _error('feedback_unavailable', 503)
@@ -552,7 +559,7 @@ async def admin_site_feedback_resend(request):
             or not isinstance(event_key, str) or not event_key
             or set(value or {}) - {'eventKey'}):
         return _error('feedback_invalid_request', 400)
-    record, error = await _load_site_row(request, store, feedback_id)
+    record, error = await _load_site_row(request, store, feedback_id, role=role, sites=sites)
     if error is not None:
         return error
     outbox_store = _outbox(request)

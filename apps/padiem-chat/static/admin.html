@@ -21,7 +21,10 @@
   <link rel="stylesheet" href="./admin-ops-news.css">
   <!-- #9494: 주제별 페이지 셸(페이지 전환·접힌 받은함·모바일 메뉴). -->
   <link rel="stylesheet" href="./admin-pages.css">
+  <!-- #9555 0단계: 보기 전용 관리자 안내와 쓰기 단추 비활성 표시. -->
+  <link rel="stylesheet" href="./admin-view-only.css">
   <script src="./admin-config.js"></script>
+  <script src="./admin-view-only.js" defer></script>
   <script src="./admin-pages.js" defer></script>
   <script src="./admin.js" defer></script>
   <script src="./admin-ops-scores.js" defer></script>
@@ -144,7 +147,7 @@
                     <label class="ops-score-field ops-score-memo-field"><span class="ops-score-label">짧은 메모</span>
                       <input class="ops-score-input" id="opsScoreMemo" type="text" maxlength="400" autocomplete="off"></label>
                     <div class="ops-score-actions">
-                      <button class="ops-reload" id="opsScoreSubmit" type="button">점수 저장</button>
+                      <button class="ops-reload" id="opsScoreSubmit" type="button" data-admin-write="1">점수 저장</button>
                       <button class="ops-reload" id="opsScoreCancel" type="button" hidden>고치기 취소</button>
                       <button class="ops-reload" id="opsScoresReload" type="button">새로고침</button>
                     </div>
@@ -184,7 +187,7 @@
                       <textarea id="opsNewsFeedback" class="ops-news-input" rows="2" placeholder="fb_…"></textarea></label>
                     <p class="caption-note ops-news-wide" id="opsNewsLinked" hidden></p>
                     <div class="ops-news-actions ops-news-wide">
-                      <button class="ops-reload" id="opsNewsSubmit" type="submit">새 소식 작성</button>
+                      <button class="ops-reload" id="opsNewsSubmit" type="submit" data-admin-write="1">새 소식 작성</button>
                       <button class="ops-reload" id="opsNewsCancel" type="button" hidden>고치기 취소</button>
                       <button class="ops-reload" id="opsNewsReload" type="button">새로고침</button>
                     </div>
@@ -232,10 +235,10 @@
                     <p class="caption-note">내부 PC는 관리 PC 목록을 사용합니다. 새 버전을 올리기 전에 현재 안정 버전을 기준으로 등록하세요. 최소 지원 버전은 모든 PC에 적용됩니다.</p>
                     <label for="opsPcRolloutPercent">일부 배포 비율 (%)</label>
                     <input id="opsPcRolloutPercent" type="number" min="1" max="99" step="1" size="3">
-                    <button class="ops-reload" id="opsPcRolloutInitialize" type="button">기준 버전 등록</button>
-                    <button class="ops-reload" id="opsPcRolloutSave" type="button">비율 저장</button>
-                    <button class="ops-reload" id="opsPcRolloutNext" type="button">다음 단계로</button>
-                    <button class="ops-reload" id="opsPcRolloutPause" type="button">멈춤</button>
+                    <button class="ops-reload" id="opsPcRolloutInitialize" type="button" data-admin-write="1">기준 버전 등록</button>
+                    <button class="ops-reload" id="opsPcRolloutSave" type="button" data-admin-write="1">비율 저장</button>
+                    <button class="ops-reload" id="opsPcRolloutNext" type="button" data-admin-write="1">다음 단계로</button>
+                    <button class="ops-reload" id="opsPcRolloutPause" type="button" data-admin-write="1">멈춤</button>
                     <table class="ops-alert-table" aria-label="배포 단계별 PC 상태">
                       <thead><tr><th scope="col">묶음</th><th scope="col">PC</th><th scope="col">새 버전</th><th scope="col">실패</th><th scope="col">롤백</th></tr></thead>
                       <tbody id="opsPcRolloutBody"></tbody>
@@ -243,8 +246,8 @@
                     <p class="ops-status" id="opsPcRolloutStatus" role="status" hidden></p>
                   </div>
                   <div>
-                    <button class="ops-reload" id="opsPcRefreshPreview" type="button">업데이터 갱신 미리 보기</button>
-                    <button class="ops-reload" id="opsPcRefreshApply" type="button" disabled>갱신 실행</button>
+                    <button class="ops-reload" id="opsPcRefreshPreview" type="button" data-admin-write="1">업데이터 갱신 미리 보기</button>
+                    <button class="ops-reload" id="opsPcRefreshApply" type="button" data-admin-write="1" disabled>갱신 실행</button>
                     <p class="ops-status" id="opsPcRefreshStatus" role="status" hidden></p>
                   </div>
                   <table class="ops-alert-table" aria-labelledby="opsPcVersionsHeading">

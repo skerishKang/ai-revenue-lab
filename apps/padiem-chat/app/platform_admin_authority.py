@@ -15,7 +15,7 @@ from __future__ import annotations
 import inspect
 from typing import Any
 
-from .platform_admin_roles import ROLE_SUPER_ADMIN, ROLES
+from .platform_admin_roles import POWER_ROLES, ROLE_SUPER_ADMIN, ROLES
 
 
 async def _call(authority: object, method: str, *args: Any, keyword: bool = False) -> bool:
@@ -45,6 +45,15 @@ class PlatformAdminAuthority:
             return None
         return role if role in ROLES else None
 
+    async def stored_role_for(self, user_id: str) -> str | None:
+        """The stored integrated role only, never the legacy central verdict.
+
+        #9555: the admin screen's shared door asks for the stored view-only
+        role on its own, so a denied read does not re-ask the legacy
+        authorizer (one authority read per request stays one).
+        """
+        return await self._stored_role(user_id)
+
     async def role_for(self, user_id: str) -> str | None:
         if await _call(
             self._legacy_model_admin, "is_global_model_admin", user_id, keyword=True
@@ -56,12 +65,22 @@ class PlatformAdminAuthority:
         return await self.role_for(user_id) == ROLE_SUPER_ADMIN
 
     async def is_global_model_admin(self, *, user_id: str) -> bool:
-        """Existing central model-management guard: ADMIN or SUPER_ADMIN."""
-        return await self.role_for(user_id) in ROLES
+        """Existing central model-management guard: ADMIN or SUPER_ADMIN.
+
+        #9555: the stored view-only role is deliberately not here. The admin
+        screen's shared door (_central_admin) admits it from the stored role on
+        reads and refuses its writes, while the persona-key lane and the B66
+        platform policy keep treating it as a non-admin.
+        """
+        return await self.role_for(user_id) in POWER_ROLES
 
     async def is_b66_platform_admin(self, user_id: str) -> bool:
-        """B66 platform policy management, never B66 customer data."""
-        if await self.role_for(user_id) in ROLES:
+        """B66 platform policy management, never B66 customer data.
+
+        #9555: the view-only role opens only the pages the redesign issue
+        names, and the B66 policy surface is not one of them.
+        """
+        if await self.role_for(user_id) in POWER_ROLES:
             return True
         return await _call(self._legacy_b66_admin, "is_google_admin", user_id)
 
