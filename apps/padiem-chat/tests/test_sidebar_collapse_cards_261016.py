@@ -1,8 +1,11 @@
 """Focused #4890 follow-up: one-cell project/history controls and equal home cards."""
 import re
 
+import pytest
+
 from _support.claw_static import sheet
-from css_rules import rules_for_sheet
+from _support.sidebar_history_scroll import markup_facts
+from css_rules import parse_rules, rules_for_sheet
 from _support.sidebar_collapse import (
     app_source,
     chat_history_module_source,
@@ -60,23 +63,101 @@ def test_both_action_pairs_share_background_and_transparent_child_controls():
     assert hidden == {"display": "none"}
 
 
+HOME_CARD_SIZING_PROPS = frozenset({"grid-auto-rows", "height", "min-height", "max-height"})
+HOME_GRID = '.app-shell[data-state="home"] .starter-grid'
+HOME_CARDS = [
+    f'{HOME_GRID} > .starter',
+    f'{HOME_GRID} > .document-starter-shell',
+    f'{HOME_GRID} .document-starter-shell > .starter',
+]
+HOME_CARD_SIZING_CONTRACT = [
+    {
+        "sheet": "padiem-first-use.css", "media": None, "selectors": [HOME_GRID],
+        "declarations": {"grid-auto-rows": "145px"},
+    },
+    {
+        "sheet": "padiem-first-use.css", "media": None, "selectors": HOME_CARDS,
+        "declarations": {"height": "100%", "min-height": "0", "max-height": "none"},
+    },
+    {
+        "sheet": "voice-composer.css", "media": None,
+        "selectors": [
+            '.app-shell[data-state="chat"] .starter-grid > .starter',
+            '.app-shell[data-state="chat"] .starter-grid > .document-starter-shell',
+        ],
+        "declarations": {"height": "145px", "min-height": "145px", "max-height": "145px"},
+    },
+    {
+        "sheet": "voice-composer.css", "media": None,
+        "selectors": ['.starter-grid .document-starter-shell > .starter'],
+        "declarations": {"height": "100%", "min-height": "145px", "max-height": "145px"},
+    },
+    {
+        "sheet": "voice-composer.css", "media": "(max-width: 620px)",
+        "selectors": [
+            '.app-shell[data-state="chat"] .starter-grid > .starter',
+            '.app-shell[data-state="chat"] .starter-grid > .document-starter-shell',
+            '.starter-grid .document-starter-shell > .starter',
+        ],
+        "declarations": {"height": "145px", "min-height": "145px", "max-height": "145px"},
+    },
+    {
+        "sheet": "shared-six-panel-frame.css", "media": None, "selectors": ['.starter-grid'],
+        "declarations": {"grid-auto-rows": "minmax(145px, auto)"},
+    },
+    {
+        "sheet": "interaction-polish.css", "media": "(max-width: 620px)",
+        "selectors": ['.app-shell[data-layout-variant="conversation"] #emptyState:not([hidden]) .starter'],
+        "declarations": {"min-height": "84px"},
+    },
+]
+
+
+def _home_card_sizing_facts(read=sheet):
+    """Every sizing declaration that can affect home cards after first-use loads."""
+    markup = markup_facts()
+    ordered = list(dict.fromkeys(markup["stylesheets"] + markup["react_stylesheets"]))
+    facts = []
+    for name in ordered[ordered.index("padiem-first-use.css"):]:
+        for rule in parse_rules(read(name)):
+            sizing = {prop: value for prop, value in rule.declarations.items()
+                      if prop in HOME_CARD_SIZING_PROPS}
+            if not sizing:
+                continue
+            is_card = any(
+                ".document-formats-toggle" not in selector
+                and (".starter-grid" in selector
+                     or ".document-starter-shell" in selector
+                     or selector.endswith(".starter"))
+                for selector in rule.selectors
+            )
+            if is_card:
+                facts.append({
+                    "sheet": name, "media": rule.media, "selectors": rule.selectors,
+                    "declarations": sizing,
+                })
+    return facts
+
+
 def test_four_home_cards_equal_while_upload_button_remains_nested():
-    rules = rules_for_sheet("padiem-first-use.css")
-    rows, = (rule.declarations for rule in rules
-             if rule.selectors == ['.app-shell[data-state="home"] .starter-grid'])
-    assert rows == {"grid-auto-rows": "145px", "align-items": "stretch"}
-    card_selectors = [
-        '.app-shell[data-state="home"] .starter-grid > .starter',
-        '.app-shell[data-state="home"] .starter-grid > .document-starter-shell',
-        '.app-shell[data-state="home"] .starter-grid .document-starter-shell > .starter',
-    ]
-    cards, = (rule.declarations for rule in rules if rule.selectors == card_selectors)
-    assert cards == {
-        "box-sizing": "border-box", "height": "100%", "min-height": "0", "max-height": "none",
-    }
+    # Includes @media and every later sheet. There is exactly one home-specific
+    # grid-auto-rows override; the pre-existing compatible rules are pinned too.
+    assert _home_card_sizing_facts() == HOME_CARD_SIZING_CONTRACT
     assert 'href="./padiem-first-use.css"' in HTML
     assert 'href="./sidebar-section-polish.css"' not in HTML
     assert HTML.index('src="./sidebar-section-collapse.js"') > HTML.index('src="./app.js"')
+
+
+def test_home_card_height_guard_rejects_a_narrow_media_override():
+    mutated = sheet("interaction-polish.css") + """
+@media (max-width: 768px) {
+  .app-shell[data-state="home"] .starter-grid { grid-auto-rows: 116px; }
+}
+"""
+    with pytest.raises(AssertionError, match="116px"):
+        assert _home_card_sizing_facts(
+            lambda name: mutated if name == "interaction-polish.css" else sheet(name)
+        ) == HOME_CARD_SIZING_CONTRACT
 
 def test_owner_seamless_sidebar_cells_and_centered_secondary_controls():
     """One visible row surface; gear/menu controls share its paint & center axis."""
