@@ -15,7 +15,7 @@
   // 응답이 아예 오지 않는 상황에서 플레이스홀더를 영원히 붙잡아 두지 않는다:
   // 기한 뒤에는 서버가 확인한 범위의 최선 값(아무 확인도 없으면 게스트 기본값)을
   // 한 번 그린다. 실패 닫힘 방향이며 확인 전 값을 실행 가능하게 보이지 않는다.
-  const TIER_VERIFY_DEADLINE_MS = 8000;
+  const TIER_VERIFY_DEADLINE_MS = 8000; // tier-limit-keep: 2 확인 읽기 전체(재시도·관리자 판정 5초)보다 긴 상한
   const TIER_NAMES = ["free", "plus", "pro", "max", "admin"];
 
   let verified = false;
