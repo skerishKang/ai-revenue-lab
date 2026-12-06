@@ -1,0 +1,83 @@
+{
+  "bundle": 5,
+  "role": "C4 section controls, headings and fold states",
+  "base_sha": "eeed49fcd8bb36f5c39da6c6dfe950281bd345ae",
+  "merged_main_sha": "350ea92fa1987a9ab358119da7ac39aef9b30a1d",
+  "method": {
+    "server": "two fixed local static trees",
+    "browser": "Chromium with synthetic signed-in API responses",
+    "external_requests": "aborted",
+    "history_rows": 26,
+    "require_raw_pixels": 0,
+    "require_noise_pixels": 0,
+    "require_equal_computed_markers": true
+  },
+  "state_matrix": {
+    "cases": 165,
+    "raw_pixel_max": 0,
+    "noise_pixel_max": 0,
+    "state_failures": 0,
+    "computed_mismatches": 0,
+    "seconds": 2424.4,
+    "themes": ["light", "dark", "padiem-glass", "cinematic", "padiem-home"],
+    "viewports": ["1440x950", "768x900", "390x844"],
+    "states": [
+      "drawer-closed",
+      "history",
+      "collapsed",
+      "history-scrolled",
+      "history-folded",
+      "history-menu",
+      "util",
+      "project-current",
+      "history-focus",
+      "action-focus",
+      "section-focus"
+    ],
+    "scroll_assertions": "history list scrollTop > 0 and mobile drawer opened for each relevant state",
+    "section_focus_assertion": "projectsToggleButton has focus-visible"
+  },
+  "standard_home_login": {
+    "tool": "tools/chat_pixel_compare.py --only screen=home-login",
+    "cases": 10,
+    "raw_pixel_max": 0,
+    "noise_pixel_max": 0,
+    "seconds": 200.1
+  },
+  "control": {
+    "cases": 2,
+    "combos": ["padiem-glass__768x900__history-scrolled", "dark__390x844__history-menu"],
+    "raw_pixel_max": 0,
+    "noise_pixel_max": 0,
+    "seconds": 46.8
+  },
+  "tamper": {
+    "combo": "dark__768x900__section-focus",
+    "token": "--sidebar-section-polish-toggle-hover-bg",
+    "mutation": "rgba(255,255,255,.12) to rgba(255,0,0,1)",
+    "raw_pixels": 1884,
+    "noise_pixels": 1882,
+    "computed_mismatch_detected": true,
+    "seconds": 30.1
+  },
+  "stylesheet_load": {
+    "controls_css_elements_per_document": 1,
+    "react_operational_imports_of_controls_css": 1,
+    "order": "sidebar-unified.css < sidebar-section-controls.css < sidebar-section-polish.css",
+    "duplicate_local_stylesheet_urls": 0
+  },
+  "main_drift_overlap": {
+    "added_main_commits": 4,
+    "sidebar_css_or_pixel_contract_overlap": false,
+    "decision": "Carry forward exact-CSS evidence and merge-forward without rebasing."
+  },
+  "asset_sha256": {
+    "apps/padiem-chat/static/sidebar-section-controls.css": "6d0736c61ce0e3d36e17f1911f875f80eed7086bfeceda50a11bc20650641de9",
+    "apps/padiem-chat/static/sidebar-section-polish.css": "e4671a9741c68f3aa032c4f7f6cbe45681149347fd9eb92f122c7e23ac399530",
+    "apps/padiem-chat/static/sidebar.css": "17870cdb35ab361d5fc413d2067d62ad121a778f14b9d0af5950ca7b770da42b",
+    "apps/padiem-chat/static/interaction-polish.css": "756bb3922fcae335e0e2648032d00b364a7a2b4b456719dd775eee0f825b8f16",
+    "apps/padiem-chat/static/index.html": "8531235f0ddb630feaa28ba47bea68ed48d043b7cdc659028ce1f5c8e9a4bdd9",
+    "apps/padiem-chat-react/src/styles/operational.css": "8e00fc163f6d7425be5777bfa8c4c6cac21d60aa48b230bdce47bf0602122e36"
+  },
+  "contrast_changes": "none found or made"
+}

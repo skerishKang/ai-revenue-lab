@@ -138,6 +138,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .sidebar .sidebar-section-toggle > span,
   .composer[data-interaction-phase],
   .cancel-stream-button,
   .retry-button {

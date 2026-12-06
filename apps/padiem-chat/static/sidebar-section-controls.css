@@ -1,0 +1,65 @@
+/* #4890: section headings, create action and independent fold controls.
+ * Same load position and final values as the former section-polish rules.
+ * The two section controls share a backdrop; only their states change it. */
+html body .app-shell .sidebar :is(#projectsSection, #historySection) > .section-heading-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  margin: 12px 10px 8px;
+  padding: 0;
+}
+html body .app-shell .sidebar :is(#projectsSection, #historySection) > .section-heading-row > h2 {
+  margin: 0;
+}
+.sidebar .sidebar-section-toggle:hover,
+.sidebar .sidebar-section-toggle:focus-visible {
+  background: var(--sidebar-section-polish-toggle-hover-bg);
+}
+.sidebar .sidebar-section-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* Project (+): inline action at the far right, without the raised tile. */
+html body .app-shell .sidebar #projectsSection #projectCreateButton {
+  display: grid;
+  place-items: center;
+  align-self: center;
+  flex: 0 0 28px;
+  margin: 0 0 0 auto;
+  padding: 0;
+  width: 28px;
+  min-width: 28px;
+  max-width: 28px;
+  height: 28px;
+  min-height: 28px;
+  border: 0;
+  border-radius: 0;
+  color: inherit;
+  background: transparent;
+  box-shadow: none;
+  line-height: 1;
+}
+
+/* Expanded = minus (−), collapsed = right chevron (›). */
+html body .app-shell .sidebar .sidebar-section-toggle > span {
+  display: block;
+  width: 12px;
+  height: 2px;
+  border: 0;
+  border-radius: 1px;
+  background: currentColor;
+  transform: none;
+  transition: transform .12s ease;
+}
+html body .app-shell .sidebar .recent-section.is-collapsed .sidebar-section-toggle > span {
+  width: 9px;
+  height: 9px;
+  border: 0;
+  border-top: 2px solid currentColor;
+  border-right: 2px solid currentColor;
+  border-radius: 0;
+  background: transparent;
+  transform: translateX(-2px) rotate(45deg);
+}
