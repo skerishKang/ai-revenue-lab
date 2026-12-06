@@ -263,11 +263,10 @@ class Check(unittest.TestCase):
         repo = Path(__file__).resolve().parents[2]
         baseline = json.loads((repo / '.github/binding_baselines/padiem-auth.json').read_text(encoding='utf-8'))
         real = tomllib.loads((repo / 'apps/padiem-auth/wrangler.toml').read_text(encoding='utf-8'))
-        switches = {'PADIEM_AUTH_EMAIL_RECOVERY_ENABLED', 'PADIEM_AUTH_PASSWORD_FIND_ENABLED'}
-        # What the real files say.
+        switches = {'PADIEM_AUTH_EMAIL_CONFIRMATION_ENABLED', 'PADIEM_AUTH_EMAIL_RECOVERY_ENABLED', 'PADIEM_AUTH_PASSWORD_FIND_ENABLED'}
+        # What the real files say: all three reviewed switches are on (#9378, signup confirmation since 2026-12-06).
         self.assertEqual({name for name in real['vars'] if name.endswith('_ENABLED')}, switches)
         self.assertEqual({real['vars'][name] for name in switches}, {'true'})
-        self.assertNotIn('PADIEM_AUTH_EMAIL_CONFIRMATION_ENABLED', real['vars'])
         self.assertEqual({b['name']: b['type'] for b in baseline['bindings'] if b['name'] in switches},
                          {name: 'plain_text' for name in switches})
 
