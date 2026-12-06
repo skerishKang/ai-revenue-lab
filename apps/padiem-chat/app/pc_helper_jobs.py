@@ -1,0 +1,130 @@
+"""The door a PC helper takes its own jobs at, with its own key (#9124, step five).
+
+Step five of the helper's direct connection: key (#9480) -> door (#9520) -> job table -> commands.
+This is the way out of the job table and nothing behind it: the helper is handed a job, it runs
+nothing here (step six). The request is the connect door's, under a signing context of its own.
+
+* It exists only when the operator sets MESH_QUEUE_PC_HELPER_JOBS=on in the Chat host AND the
+  helper door is open (MESH_QUEUE_PC_HELPER_DOOR=on on top of MESH_QUEUE_PC_DEVICE_KEYS=on).
+  With any of the three off the route is not registered at all, so the path answers exactly
+  what any unknown path answers today.
+* It answers only on the dedicated direct door, like the connect door.
+* A refusal is always the same 404, whichever check failed. Which check it was is written to
+  the queue's audit line and nowhere a caller can read. A request that is allowed and has no
+  job is not a refusal: it is a 200 with ``"job": null``.
+
+    POST /api/pc/helper/jobs/take
+    X-Padiem-Device-Public-Key / -Time / -Nonce / X-Padiem-Device-Proof   (as the connect door)
+    body: {"node": "<the PC's own Mesh node identity>"}
+
+The signed text joins, with newlines and no trailing one: the jobs domain, POST, this path, the
+time, the nonce and the SHA-256 of the body. The key must belong to the link of that very PC.
+
+    200 {"ok": true, "job": null, "server_time": <Unix seconds>}
+    200 {"ok": true, "job": {"dispatch_id", "attempt", "lease_until", "kind", "command_text",
+         "operation", "read_only", "expires_at"}, "server_time": <Unix seconds>}
+
+A job's command text of a large command is the reference the queue stores, not its body;
+handing the body over is step six.
+"""
+from __future__ import annotations
+
+import hashlib
+import os
+from typing import Any
+
+from starlette.requests import Request
+from starlette.responses import JSONResponse
+from starlette.routing import Route
+
+from .direct_door import door_host
+from .oracle_mesh_http import _error, _response
+from .pc_device_key_wire import JOBS_TAKE_PATH, hex_32_bytes
+from .pc_helper_door import bounded_body, door_proof, node_of_body, waiting_answer
+
+HELPER_JOBS_ENV = "MESH_QUEUE_PC_HELPER_JOBS"
+PC_HELPER_JOBS_TAKE_PATH = JOBS_TAKE_PATH
+_JOB_FIELDS = (
+    "dispatch_id", "attempt", "lease_until", "kind", "command_text", "operation",
+    "read_only", "expires_at",
+)
+
+__all__ = [
+    "HELPER_JOBS_ENV", "PC_HELPER_JOBS_TAKE_PATH", "helper_jobs_requested",
+    "install_pc_helper_jobs", "pc_helper_take",
+]
+
+
+def helper_jobs_requested(env: Any) -> bool:
+    return str(env.get(HELPER_JOBS_ENV, "") or "").strip().lower() == "on"
+
+
+def install_pc_helper_jobs(app: Any, env: Any = None) -> bool:
+    """Register the jobs door only when its switch and the helper door are on; else change nothing."""
+    env = os.environ if env is None else env
+    if not helper_jobs_requested(env):
+        return False
+    if getattr(app.state, "pc_helper_door_enabled", False) is not True:
+        print("pc_helper_jobs=off reason=helper_door_off", flush=True)
+        return False
+    app.router.routes.insert(0, Route(PC_HELPER_JOBS_TAKE_PATH, pc_helper_take, methods=["POST"]))
+    app.state.pc_helper_jobs_enabled = True
+    return True
+
+
+def _job(value: Any) -> dict[str, Any] | None:
+    if not isinstance(value, dict) or not set(_JOB_FIELDS) <= set(value):
+        return None
+    job = {name: value[name] for name in _JOB_FIELDS}
+    if (not isinstance(job["dispatch_id"], str) or not job["dispatch_id"]
+            or type(job["attempt"]) is not int or job["attempt"] < 1
+            or type(job["lease_until"]) is not int or job["lease_until"] <= 0
+            or not isinstance(job["kind"], str) or type(job["read_only"]) is not bool
+            or not (job["command_text"] is None or isinstance(job["command_text"], str))
+            or not (job["operation"] is None or isinstance(job["operation"], dict))
+            or not isinstance(job["expires_at"], str)):
+        return None
+    return job
+
+
+def _answer(outcome: Any) -> JSONResponse:
+    if not isinstance(outcome, dict):
+        return _error(503, "pc_helper_door_unavailable")
+    waiting = waiting_answer(outcome)
+    if waiting is not None:
+        return waiting
+    word, moment = outcome.get("outcome"), outcome.get("server_time")
+    if type(moment) is not int or moment <= 0:
+        return _error(404, "not_found")
+    if word == "empty":
+        return _response({"ok": True, "job": None, "server_time": moment})
+    job = _job(outcome.get("job")) if word == "taken" else None
+    if job is not None:
+        return _response({"ok": True, "job": job, "server_time": moment})
+    return _error(404, "not_found")
+
+
+async def pc_helper_take(request: Request) -> JSONResponse:
+    """Verify one signed take request and ask the queue for this PC's next job."""
+    if (getattr(request.app.state, "pc_helper_jobs_enabled", False) is not True
+            or door_host(request.scope) is None):
+        return _error(404, "not_found")
+    call = getattr(getattr(request.app.state, "queue_client", None), "call", None)
+    proof = door_proof(request)
+    if not callable(call) or proof is None or not hex_32_bytes(proof["public"]):
+        return _error(404, "not_found")
+    try:
+        raw = await bounded_body(request)
+    except Exception:
+        return _error(400, "pc_helper_door_invalid")
+    if raw is None:
+        return _error(413, "pc_helper_door_too_large")
+    node = node_of_body(raw)
+    if node is None:
+        return _error(404, "not_found")
+    try:
+        outcome = await call("take_pc_helper_job", node=node,
+                             body_sha256=hashlib.sha256(raw).hexdigest(), device_proof=proof)
+    except Exception:
+        return _error(503, "pc_helper_door_unavailable")
+    return _answer(outcome)

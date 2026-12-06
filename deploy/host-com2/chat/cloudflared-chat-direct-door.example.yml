@@ -8,8 +8,10 @@
 #
 # What it is for: callers that must not pass the front, which counts every request
 # it forwards. Two callers use it: the AI connector, and a PC helper knocking at its
-# own door with its device key (/api/pc/helper/connect; the app answers it only when
-# MESH_QUEUE_PC_HELPER_DOOR and MESH_QUEUE_PC_DEVICE_KEYS are both on). The hostname reaches the Chat process on its SECOND loopback
+# own door with its device key. The app answers /api/pc/helper/connect only when
+# MESH_QUEUE_PC_HELPER_DOOR and MESH_QUEUE_PC_DEVICE_KEYS are both on, and
+# /api/pc/helper/jobs/take (step five) only when MESH_QUEUE_PC_HELPER_JOBS is on as well.
+# The hostname reaches the Chat process on its SECOND loopback
 # listener (PADIEM_CHAT_DIRECT_DOOR_PORT), never on 8798, and only for the paths
 # named here. A request for any other path matches no rule and is answered 404 by
 # the catch-all; the app refuses it again on its own.
@@ -26,10 +28,10 @@ credentials-file: /etc/cloudflared/CHAT_COM2_TUNNEL_UUID.json
 
 ingress:
   # The AI connector: the MCP endpoint and what its clients call server to server.
-  # The consent page is a browser page and stays on the browser origin. The PC helper
-  # door is the one path after api/mcp; pairing and every other helper path stay on the front.
+  # The consent page is a browser page and stays on the browser origin. The two PC helper
+  # paths come right after api/mcp; pairing and every other helper path stay on the front.
   - hostname: mcp.padiem.net
-    path: '^/(api/mcp|api/pc/helper/connect|oauth/(token|register|revoke)|\.well-known/oauth-authorization-server|\.well-known/oauth-protected-resource(/api/mcp)?)$'
+    path: '^/(api/mcp|api/pc/helper/(connect|jobs/take)|oauth/(token|register|revoke)|\.well-known/oauth-authorization-server|\.well-known/oauth-protected-resource(/api/mcp)?)$'
     service: http://127.0.0.1:8805
     originRequest:
       connectTimeout: 15s

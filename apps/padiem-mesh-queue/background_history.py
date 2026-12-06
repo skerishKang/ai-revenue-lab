@@ -33,6 +33,20 @@ _COMMAND_SLOT_SQL = oracle_mesh_command_slot_sql(
 
 _PAGE_JOB = re.compile(r"dsp_[0-9a-f]{32}")
 
+#: #9124 step five: a job in the helper jobs table belongs to the helper path while it is
+#: waiting or its lease is live, so the executor's poll and claim skip it. These fragments
+#: are used only while the jobs switch is on; with it off the statements are the old ones.
+_NOT_HELPER_OWNED_SQL = (
+    "AND NOT EXISTS (SELECT 1 FROM queue_helper_jobs AS owned "
+    "WHERE owned.dispatch_id=candidate.dispatch_id "
+    "AND (owned.state='assigned' OR (owned.state='leased' AND owned.lease_until>?)))"
+)
+_HELPER_OWNED_BY_LINK_SQL = (
+    "AND EXISTS (SELECT 1 FROM queue_helper_jobs AS owned "
+    "WHERE owned.dispatch_id=candidate.dispatch_id AND owned.link_id=? "
+    "AND (owned.state='assigned' OR (owned.state='leased' AND owned.lease_until<=?)))"
+)
+
 
 def _operation_json(operation):
     if operation is None:
@@ -101,6 +115,8 @@ class QueueHistoryStore(D1HistoryStore):
     shell_inputs = None
     #: #9124: the helper report inbox, so what it no longer needs leaves with the same poll.
     helper_reports = None
+    #: #9124 step five: set only while the helper jobs switch is on.
+    helper_jobs = None
 
     async def fail_unconfirmed_pending_dispatch(self, *, dispatch_id: str) -> bool:
         """Settle only an already claimed, pending pre-epoch queue job."""
@@ -255,7 +271,14 @@ class QueueHistoryStore(D1HistoryStore):
             except Exception:
                 # Tried again on a later poll; cleanup must never cost a claim.
                 logging.getLogger(__name__).warning("pc_helper_report_cleanup=deferred")
+        if self.helper_jobs is not None:
+            try:
+                await self.helper_jobs.sweep()
+            except Exception:
+                # Tried again on a later poll; the sweep must never cost a claim.
+                logging.getLogger(__name__).warning("pc_helper_jobs_sweep=deferred")
         now = _now_iso()
+        owned = ("", ()) if self.helper_jobs is None else (_NOT_HELPER_OWNED_SQL, (now,))
         row = await self.db.prepare(
             "SELECT dispatch_id, user_id, run_id, kind, command_text, command_id, tool_request_ref, "
             "request_id, revision_ref, evidence_ref, request_fingerprint, account_ref, "
@@ -273,11 +296,26 @@ class QueueHistoryStore(D1HistoryStore):
             "AND active.nonce_sha256 IS NOT NULL "
             "AND (active.claimed_until IS NULL OR active.claimed_until>?) "
             "AND (active.node_ref=candidate.node_ref OR active.device_id=candidate.device_id)) "
+            f"{owned[0] + ' ' if owned[0] else ''}"
             f"ORDER BY {ORACLE_MESH_FAIR_ORDER_SQL} LIMIT 1"
-        ).bind(now, int(short_only is True), now, now, MAX_ACTIVE_PER_DEVICE, now).first()
+        ).bind(now, int(short_only is True), now, now, MAX_ACTIVE_PER_DEVICE, now, *owned[1]).first()
         return await self._background_projection(row)
 
     async def claim_oracle_mesh_dispatch(self, *, dispatch_id, nonce_sha256):
+        owned_sql = "" if self.helper_jobs is None else _NOT_HELPER_OWNED_SQL
+        return await self._claim(dispatch_id, nonce_sha256, owned_sql, ()) is not None
+
+    async def claim_for_helper_link(self, *, dispatch_id, nonce_sha256, link_id):
+        """The helper path's claim (#9124 step five): the executor's own claim gate.
+
+        The same conditional UPDATE decides, so a job is handed to exactly one claimer per
+        round, the nonce rolls (the replaced attempt is kept by the existing trigger) and
+        the per-PC console line is respected. Not an allowlisted RPC name: only the jobs
+        store calls it. Returns the lease instant, or None when the claim was not won.
+        """
+        return await self._claim(dispatch_id, nonce_sha256, _HELPER_OWNED_BY_LINK_SQL, (link_id,))
+
+    async def _claim(self, dispatch_id, nonce_sha256, owned_sql, owned_args):
         if not isinstance(dispatch_id, str) or not dispatch_id:
             raise HistoryError("dispatch_id is required")
         if not isinstance(nonce_sha256, str) or not nonce_sha256:
@@ -285,6 +323,8 @@ class QueueHistoryStore(D1HistoryStore):
         await settle_expired_pages(self, dispatch_id=dispatch_id)
         moment = datetime.now(timezone.utc)
         now = _iso(moment)
+        lease = _iso(moment + timedelta(seconds=ORACLE_MESH_CLAIM_LEASE_SECONDS))
+        owned_args = (*owned_args, now) if owned_sql else ()
         written = await self.db.prepare(
             "UPDATE oracle_mesh_dispatch AS candidate SET nonce_sha256=?, claimed_until=?, "
             "expires_at=CASE WHEN nonce_sha256 IS NULL AND "
@@ -301,14 +341,15 @@ class QueueHistoryStore(D1HistoryStore):
             "AND active.nonce_sha256 IS NOT NULL "
             "AND (active.claimed_until IS NULL OR active.claimed_until>?) "
             "AND (active.node_ref=candidate.node_ref OR active.device_id=candidate.device_id))"
+            f"{' ' + owned_sql if owned_sql else ''}"
         ).bind(
-            nonce_sha256, _iso(moment + timedelta(seconds=ORACLE_MESH_CLAIM_LEASE_SECONDS)),
-            now, dispatch_id, now, now, now, MAX_ACTIVE_PER_DEVICE, now,
+            nonce_sha256, lease,
+            now, dispatch_id, now, now, now, MAX_ACTIVE_PER_DEVICE, now, *owned_args,
         ).run()
         if _changed_rows(written) != 1:
-            return False
+            return None
         await self._note_first_claim(dispatch_id, now)
-        return True
+        return lease
 
     async def _note_first_claim(self, dispatch_id, instant):
         """Keep the first claim's instant: the start of the run, apart from the wait in line.

@@ -1,0 +1,231 @@
+"""The jobs one PC helper may take (#9124, step five): the table and the way out of it.
+
+Step five of the helper's direct connection: key (#9480) -> door (#9520) -> job table -> commands.
+This is the table and the take. The helper does not run anything here (step six).
+
+What a job is stays where it already is. ``oracle_mesh_dispatch`` holds the claim: the lease
+(``claimed_until``), the attempt identity (``nonce_sha256``, rolled on every claim, the replaced
+attempt kept by the existing trigger) and the result rules of #9122 and #9146. A second table
+for the same facts would be a second authority, so ``queue_helper_jobs`` holds only what the
+dispatch row cannot say: which PC link may take the job, and how many times it did.
+
+    assigned  waiting for its link to take it. The executor's poll and claim skip it.
+    leased    taken; the claim is live. Skipped by the executor while the lease lasts.
+    ended     not takeable any more (finished, stopped, taken over, or its link is gone).
+
+* Assignment is one conditional INSERT: only a user-mode command nobody ever claimed, whose
+  account has a live link with a device key for exactly that PC. A claimed job is never
+  assigned, and an assigned job is never claimed by the executor (while the jobs switch is
+  on), so one job has one owner at a time. Nothing in this change calls assignment; the
+  caller is step six.
+* A take is the executor's own claim gate (``claim_for_helper_link``): one conditional UPDATE
+  decides per round, the per-PC console line is respected, and the lease is the shared 60
+  seconds. A lost response is not repaired by a second run: a write whose lease ran out ends
+  as ``no_reply`` (#7562), exactly as for the executor.
+* After a lease runs out a read is offered again (to the helper or, once the lease is past, the
+  executor); a write is settled, never run twice. A late result of the replaced attempt lands
+  in that attempt's own history, not on the current one.
+* The attempt's nonce is derived from the job, the attempt number and the link. It is not a
+  secret and not an authority: who may act on an attempt is decided by the device key and
+  this table. It lets step six name any attempt, old or current, without storing more.
+
+Audit lines (standard output, like the door): ``pc_helper_job action=<take|assign> result=...``
+with the internal reason, the PC's last six characters, a short source digest and the attempt
+number. Never a key, a signature, a nonce, a token or a command body.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import hashlib
+import json
+
+from app.history import _changed_rows, _now_iso
+from app.history_constants import ORACLE_MESH_FAIR_ORDER_SQL
+from app.mcp_device_selection import device_id6
+
+HELPER_JOB_METHODS = frozenset({"assign_pc_helper_job", "take_pc_helper_job"})
+TAKES_PER_WINDOW = 60  # tier-limit-keep: 1 a PC's own jobs-door budget; a helper that asks faster is told to wait
+TAKE_CANDIDATES = 8  # tier-limit-keep: 4 how many waiting jobs one take looks at before it answers "none"
+ATTEMPT_DOMAIN = "padiem-helper-attempt:v1"
+
+
+def attempt_nonce(dispatch_id: str, attempt: int, link_id: str) -> str:
+    """The claim nonce of one helper attempt, in the shape the executor's nonce has."""
+    return hashlib.sha256(
+        "\n".join((ATTEMPT_DOMAIN, dispatch_id, str(attempt), link_id)).encode("utf-8")
+    ).hexdigest()
+
+
+def attempt_nonce_sha256(dispatch_id: str, attempt: int, link_id: str) -> str:
+    return hashlib.sha256(attempt_nonce(dispatch_id, attempt, link_id).encode("utf-8")).hexdigest()
+
+
+def _epoch(instant: str) -> int:
+    return int(datetime.fromisoformat(instant.replace("Z", "+00:00")).astimezone(timezone.utc).timestamp())
+
+
+_ASSIGN = """
+    INSERT INTO queue_helper_jobs(dispatch_id, link_id, mesh_node_id, state, attempt, assigned_at)
+    SELECT d.dispatch_id, l.link_id, l.mesh_node_id, 'assigned', 0, ?
+    FROM oracle_mesh_dispatch AS d
+    JOIN pc_device_links AS l ON l.user_id=d.user_id AND l.mesh_node_id=d.node_ref
+    JOIN pc_device_keys AS k ON k.link_id=l.link_id
+    WHERE d.dispatch_id=? AND d.state='pending' AND d.nonce_sha256 IS NULL
+      AND d.kind='command' AND COALESCE(d.user_mode,0)=1
+      AND COALESCE(d.termination,'')<>'cancelled'
+      AND l.state='active' AND l.paused_at IS NULL AND l.device_keys_disabled=0
+    LIMIT 1
+    ON CONFLICT(dispatch_id) DO NOTHING RETURNING link_id
+"""
+
+_LIVE_LINK = """
+    EXISTS (SELECT 1 FROM pc_device_links AS l JOIN pc_device_keys AS k ON k.link_id=l.link_id
+            WHERE l.link_id=queue_helper_jobs.link_id AND l.state='active'
+              AND l.paused_at IS NULL AND l.device_keys_disabled=0)
+"""
+
+_SWEEP = f"""
+    UPDATE queue_helper_jobs SET state='ended'
+    WHERE state IN ('assigned', 'leased') AND (
+        NOT EXISTS (SELECT 1 FROM oracle_mesh_dispatch AS d
+                    WHERE d.dispatch_id=queue_helper_jobs.dispatch_id AND d.state='pending')
+        OR (state='assigned' AND EXISTS (
+            SELECT 1 FROM oracle_mesh_dispatch AS d
+            WHERE d.dispatch_id=queue_helper_jobs.dispatch_id AND d.nonce_sha256 IS NOT NULL))
+        OR (state='leased' AND NOT EXISTS (
+            SELECT 1 FROM oracle_mesh_dispatch AS d
+            WHERE d.dispatch_id=queue_helper_jobs.dispatch_id
+              AND d.nonce_sha256=queue_helper_jobs.nonce_sha256))
+        OR (state='assigned' AND NOT {_LIVE_LINK})
+    )
+"""
+
+_CANDIDATES = f"""
+    SELECT h.dispatch_id, h.attempt FROM queue_helper_jobs AS h
+    JOIN oracle_mesh_dispatch AS candidate ON candidate.dispatch_id=h.dispatch_id
+    WHERE h.link_id=? AND h.state IN ('assigned', 'leased') AND candidate.state='pending'
+    ORDER BY {ORACLE_MESH_FAIR_ORDER_SQL} LIMIT ?
+"""
+
+_JOB = """
+    SELECT d.dispatch_id, d.kind, d.command_text, d.expires_at,
+           COALESCE(d.read_only, CASE WHEN d.kind='read' THEN 1 ELSE 0 END) AS read_only,
+           b.job_operation_json
+    FROM oracle_mesh_dispatch AS d
+    LEFT JOIN queue_background_dispatch AS b ON b.dispatch_id=d.dispatch_id
+    WHERE d.dispatch_id=?
+"""
+
+
+class PcHelperJobStore:
+    def __init__(self, db, history, door):
+        self.db = db
+        self.history = history
+        self.door = door
+
+    async def sweep(self) -> None:
+        """End the rows nobody can take any more; a row that was waiting for a gone link goes back."""
+        await self.db.prepare(_SWEEP).run()
+
+    async def assign_pc_helper_job(self, *, dispatch_id):
+        """Give one never-claimed user-mode command to the helper path (internal RPC, step six calls it)."""
+        if not isinstance(dispatch_id, str) or not dispatch_id:
+            return {"outcome": "unknown"}
+        written = await self.db.prepare(_ASSIGN).bind(_now_iso(), dispatch_id).first()
+        if written is not None:
+            self.door._audit("assigned", "ok", await self._node_of(dispatch_id), "",
+                             head="pc_helper_job action=assign", tail=" attempt=0")
+            return {"outcome": "assigned"}
+        reason = await self._assign_refusal(dispatch_id)
+        self.door._audit("refused", reason, await self._node_of(dispatch_id), "",
+                         head="pc_helper_job action=assign", tail=" attempt=none")
+        return {"outcome": "unknown"}
+
+    async def _node_of(self, dispatch_id):
+        row = await self.db.prepare(
+            "SELECT node_ref FROM oracle_mesh_dispatch WHERE dispatch_id=?").bind(dispatch_id).first()
+        return row["node_ref"] if row is not None else None
+
+    async def _assign_refusal(self, dispatch_id):
+        """Which condition refused, for the audit line only."""
+        row = await self.db.prepare(
+            "SELECT d.state, d.nonce_sha256, d.kind, COALESCE(d.user_mode,0) AS user_mode, "
+            "COALESCE(d.termination,'') AS termination, "
+            "(SELECT 1 FROM queue_helper_jobs AS h WHERE h.dispatch_id=d.dispatch_id) AS assigned, "
+            "(SELECT 1 FROM pc_device_links AS l JOIN pc_device_keys AS k ON k.link_id=l.link_id "
+            " WHERE l.user_id=d.user_id AND l.mesh_node_id=d.node_ref AND l.state='active' "
+            " AND l.paused_at IS NULL AND l.device_keys_disabled=0) AS live_link "
+            "FROM oracle_mesh_dispatch AS d WHERE d.dispatch_id=?"
+        ).bind(dispatch_id).first()
+        if row is None:
+            return "unknown_job"
+        if row["assigned"]:
+            return "already_assigned"
+        if row["state"] != "pending" or row["termination"] == "cancelled":
+            return "not_pending"
+        if row["nonce_sha256"] is not None:
+            return "already_claimed"
+        if row["kind"] != "command" or not row["user_mode"]:
+            return "not_a_user_mode_command"
+        return "no_live_link" if not row["live_link"] else "refused"
+
+    async def take_pc_helper_job(self, *, node, body_sha256, device_proof):
+        """The jobs door's call: a signed request names the PC; the queue answers with its job or none."""
+        async def take(link_id, epoch):
+            job = await self._take(link_id)
+            if job is None:
+                reply = {"outcome": "empty", "server_time": epoch}
+                return reply, "empty", "none_waiting", " attempt=none"
+            reply = {"outcome": "taken", "job": job, "server_time": epoch}
+            return reply, "taken", "leased", " attempt=%d" % job["attempt"]
+
+        return await self.door.guarded(
+            kind="take", head="pc_helper_job action=take",
+            authorize=self.door.device_keys.authorize_take, per_window=TAKES_PER_WINDOW,
+            node=node, body_sha256=body_sha256, device_proof=device_proof, work=take)
+
+    async def _take(self, link_id):
+        # The rules an executor's poll applies first: a write whose lease ran out is settled,
+        # never offered again; then the rows nobody can take are ended.
+        await self.history.settle_unredeliverable_oracle_mesh_claims()
+        await self.sweep()
+        waiting = await self.db.prepare(_CANDIDATES).bind(link_id, TAKE_CANDIDATES).all()
+        connection = self.db.connection
+        for row in waiting:
+            dispatch_id, attempt = row["dispatch_id"], row["attempt"] + 1
+            digest = attempt_nonce_sha256(dispatch_id, attempt, link_id)
+            # The claim and the row change together or not at all.
+            connection.execute("SAVEPOINT queue_helper_take")
+            try:
+                lease = await self.history.claim_for_helper_link(
+                    dispatch_id=dispatch_id, nonce_sha256=digest, link_id=link_id)
+                kept = lease is not None
+                if kept:
+                    written = await self.db.prepare(
+                        "UPDATE queue_helper_jobs SET state='leased', attempt=?, nonce_sha256=?, "
+                        "lease_until=?, taken_at=? WHERE dispatch_id=? AND link_id=? AND attempt=? "
+                        "AND state IN ('assigned', 'leased')"
+                    ).bind(attempt, digest, lease, _now_iso(), dispatch_id, link_id,
+                           row["attempt"]).run()
+                    kept = _changed_rows(written) == 1
+                if kept:
+                    connection.execute("RELEASE SAVEPOINT queue_helper_take")
+                    return await self._job(dispatch_id, attempt, lease)
+                connection.execute("ROLLBACK TO SAVEPOINT queue_helper_take")
+                connection.execute("RELEASE SAVEPOINT queue_helper_take")
+            except BaseException:
+                connection.execute("ROLLBACK TO SAVEPOINT queue_helper_take")
+                connection.execute("RELEASE SAVEPOINT queue_helper_take")
+                raise
+        return None
+
+    async def _job(self, dispatch_id, attempt, lease):
+        row = await self.db.prepare(_JOB).bind(dispatch_id).first()
+        operation = row["job_operation_json"]
+        return {
+            "dispatch_id": dispatch_id, "attempt": attempt, "lease_until": _epoch(lease),
+            "kind": row["kind"], "command_text": row["command_text"],
+            "operation": json.loads(operation) if operation else None,
+            "read_only": bool(row["read_only"]), "expires_at": row["expires_at"],
+        }

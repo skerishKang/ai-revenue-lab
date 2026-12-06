@@ -385,6 +385,31 @@ def _ensure_helper_report_inbox(connection) -> None:
     _settle(connection)
 
 
+def _ensure_helper_jobs(connection) -> None:
+    # #9124 step five, queue-only: the jobs one PC helper may take. One row per job; the
+    # claim itself (lease, attempt identity) stays in oracle_mesh_dispatch, so a job has a
+    # single claim authority. Kept out of QUEUE_TABLES like the inbox above.
+    if "queue_helper_jobs" in _table_names(connection):
+        return
+    connection.execute(
+        "CREATE TABLE queue_helper_jobs ("
+        "dispatch_id TEXT PRIMARY KEY NOT NULL "
+        "REFERENCES oracle_mesh_dispatch(dispatch_id) ON DELETE CASCADE, "
+        "link_id TEXT NOT NULL REFERENCES pc_device_links(link_id) ON DELETE CASCADE, "
+        "mesh_node_id TEXT NOT NULL, "
+        "state TEXT NOT NULL CHECK(state IN ('assigned', 'leased', 'ended')), "
+        "attempt INTEGER NOT NULL DEFAULT 0 CHECK(attempt >= 0), "
+        "nonce_sha256 TEXT CHECK(nonce_sha256 IS NULL OR length(nonce_sha256) = 64), "
+        "lease_until TEXT, assigned_at TEXT NOT NULL, taken_at TEXT, "
+        "CHECK((state = 'leased') = (nonce_sha256 IS NOT NULL AND lease_until IS NOT NULL)"
+        " OR state = 'ended'))"
+    )
+    connection.execute(
+        "CREATE INDEX queue_helper_jobs_link ON queue_helper_jobs(link_id, state)"
+    )
+    _settle(connection)
+
+
 def _ensure_command_admission_order(connection) -> None:
     # An AUTOINCREMENT key is never reused after an account or dispatch is
     # deleted. Older jobs keep the order the legacy recent list used.
@@ -475,6 +500,7 @@ def apply(connection, *, migrations: tuple[str, ...] = QUEUE_MIGRATIONS) -> None
 
     _ensure_background_metadata(connection)
     _ensure_helper_report_inbox(connection)
+    _ensure_helper_jobs(connection)
     _require_shape(connection)
     _ensure_command_admission_order(connection)
 
