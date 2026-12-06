@@ -75,6 +75,7 @@ class Composer:
     def __init__(self):
         self.saves = {}
         self.fixed = False
+        self.refuse = False
         self.sent = []
         self.grade = "max"
 
@@ -106,6 +107,8 @@ class Composer:
             return route.fulfill(json={"tier": tier, "models": self.options(tier), "selection": selection})
         if path == "/api/chat/stream":
             self.sent.append(route.request.post_data_json)
+            if self.refuse:
+                return route.fulfill(status=422, json={"error": {"code": "input_too_long"}})
             return route.fulfill(content_type="text/event-stream", body=(
                 'event: meta\ndata: {"stream":true}\n\n'
                 'event: delta\ndata: {"delta":"시험 답변"}\n\n'
@@ -189,3 +192,23 @@ def test_composer_options_are_conversation_scoped_and_hidden_if_fixed(width):
         fixture.fixed = True
         page.evaluate("window.dispatchEvent(new Event('focus'))")
         expect(controls).to_be_hidden()
+
+
+def test_failed_draft_does_not_save_options_to_the_next_opened_thread():
+    fixture = Composer()
+    fixture.refuse = True
+    with sync_playwright() as playwright, playwright.chromium.launch(headless=True) as browser:
+        page = browser.new_page(viewport={"width": 1440, "height": 900}, service_workers="block")
+        page.route("**/*", fixture.route)
+        page.goto(ORIGIN + "/")
+        depth = page.locator("#conversationDepth")
+        expect(depth).to_be_visible()
+        depth.select_option("deep")
+        page.locator("#messageInput").fill("새 대화에서 실패하는 시험 요청")
+        page.locator("#sendButton").click()
+        expect(page.get_by_text("보낼 수 있는 입력 길이를 넘었어요.", exact=False)).to_be_visible()
+        assert fixture.sent[-1]["conversation_options"]["depth"] == "deep"
+
+        page.evaluate(f"window.PadiemChatConversationState.setConversationId('{CID}')")
+        expect(depth).to_have_value("normal")
+        assert CID not in fixture.saves

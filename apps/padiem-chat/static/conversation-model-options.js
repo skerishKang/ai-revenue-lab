@@ -16,7 +16,6 @@
   const labels = { off: "끔", normal: "보통", deep: "깊게" };
   let data;
   let selection;
-  let sentDraft;
   let fetchGeneration = 0;
   let saveQueue = Promise.resolve();
   let customActive = custom();
@@ -111,7 +110,7 @@
           display();
         }
       } catch {
-        if (currentId() === cid && currentTier() === chosen.tier && selection === chosen) {
+        if (currentId() === cid && currentTier() === chosen.tier && (!selection || selection === chosen)) {
           error.textContent = "이 대화의 옵션을 저장하지 못했어요. 다시 선택해 주세요.";
           error.hidden = false;
         }
@@ -134,26 +133,20 @@
   length.addEventListener("change", () => {
     change({ input_chars: length.validity.valid && Number.isSafeInteger(length.valueAsNumber) ? length.valueAsNumber : null });
   });
-  window.addEventListener("padiem:conversation-state", (event) => {
-    const cid = currentId();
-    if (event.detail?.reset) {
-      sentDraft = null;
-      data = selection = null;
-    } else if (cid && sentDraft) {
-      persist(cid, sentDraft);
-      sentDraft = null;
-    }
+  window.addEventListener("padiem:conversation-state", () => {
+    data = selection = null;
     error.hidden = true;
+    display();
     void refresh();
   });
   window.addEventListener("padiem:auth-state", () => {
-    data = selection = sentDraft = null;
+    data = selection = null;
     error.hidden = true;
     display();
     void refresh();
   });
   window.addEventListener("padiem:tierchange", () => {
-    data = selection = sentDraft = null;
+    data = selection = null;
     display();
     void refresh();
   });
@@ -166,10 +159,17 @@
 
   window.PadiemConversationOptions = Object.freeze({
     addToRequest(payload, contextSnapshot) {
-      if (!data?.models?.length || !selection || selection.tier !== payload.tier || custom()) return;
+      contextSnapshot.conversationOptionsDraft = null;
+      if (!data?.models?.length || !selection || selection.tier !== payload.tier || payload.custom || custom()) return;
       if (contextSnapshot.conversationId !== currentId()) return;
       payload.conversation_options = { ...selection };
-      if (!contextSnapshot.conversationId) sentDraft = selection;
+      if (!contextSnapshot.conversationId) contextSnapshot.conversationOptionsDraft = selection;
+    },
+    saveForNewConversation(cid, contextSnapshot) {
+      const draft = contextSnapshot.conversationOptionsDraft;
+      if (!draft) return;
+      contextSnapshot.conversationOptionsDraft = null;
+      persist(cid, draft);
     },
     afterTurn() {
       void refresh({ preserveDraft: true });
