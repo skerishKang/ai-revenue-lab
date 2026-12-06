@@ -27,6 +27,11 @@ function Find-TextMatch([string]$path) {
 }
 
 function Find-DocumentMatch($entry) {
+    # The member grade row's content file ceiling; a verified administrator
+    # sends None for it, so nothing is cut there.
+    if ($null -ne $config.content_max_bytes -and $entry.Length -gt [int64]$config.content_max_bytes) {
+        return @{ok=$false; reason='source_limit_exceeded'; snippet=$null}
+    }
     $media = @{
         '.pdf'='application/pdf'
         '.docx'='application/vnd.openxmlformats-officedocument.wordprocessingml.document'

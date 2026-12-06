@@ -32,7 +32,9 @@ def pc_walk_command(
     depth: int = 1, page_size: int = SEARCH_PAGE_ROWS, cancel: bool = False,
     registered_share_roots: list[str] | None = None,
     test_state_root: str | None = None, slice_ms: int = PC_WALK_SLICE_MS,
-    parser_ready: bool = False,
+    parser_ready: bool = False, max_results: int | None = None,
+    total_scan_cap: int | None = None, session_seconds: int | None = None,
+    content_max_bytes: int | None = None,
 ) -> str:
     """The roots and identities come from the signed server-side PC grant."""
     if (mode not in {"list", "name", "content"} or not roots
@@ -43,6 +45,12 @@ def pc_walk_command(
             or (cancel and cursor is None)
             or type(slice_ms) is not int or not 1 <= slice_ms <= 600_000):  # tier-limit-keep: 2 콘솔 차례 조각(페이지가 next_cursor로 이어짐)
         raise ValueError("invalid PC walk")
+    # A grade row's whole-search budget. None (the verified administrator row)
+    # means our totals do not cut the search; the page still ends with
+    # next_cursor, so an unbounded search is served in slices.
+    for value in (max_results, total_scan_cap, session_seconds, content_max_bytes):
+        if value is not None and (type(value) is not int or value < 1):
+            raise ValueError("invalid PC walk budget")
     shares = (
         share_roots_of(path for _, path in roots)
         if registered_share_roots is None else registered_share_roots
@@ -71,6 +79,8 @@ def pc_walk_command(
         ).hexdigest()[:32],
         "page_size": page_size, "cancel": cancel, "test_state_root": test_state_root,
         "slice_ms": slice_ms, "parser_ready": parser_ready,
+        "max_results": max_results, "total_scan_cap": total_scan_cap,
+        "session_s": session_seconds, "content_max_bytes": content_max_bytes,
     }
     setup = "$config=" + ps_utf8_literal(json.dumps(config)) + "|ConvertFrom-Json"
     snippets = []
@@ -80,7 +90,7 @@ def pc_walk_command(
         snippets.append("$officeExtensions=@(" + ",".join(map(ps_utf8_literal, PC_SEARCH_OFFICE_EXTENSIONS)) + ")")
     if mode == "content":
         if parser_ready:
-            snippets.extend(pc_parser_function_lines(source_max_bytes=None))
+            snippets.extend(pc_parser_function_lines(source_max_bytes=content_max_bytes))
             snippets.extend(pc_parser_search_lines())
         else:
             source = (_SOURCE / "claw_pc_walk_document.py").read_bytes()
