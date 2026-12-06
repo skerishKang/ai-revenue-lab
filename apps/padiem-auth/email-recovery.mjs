@@ -1,4 +1,6 @@
 // Mailbox recovery UI and bounded input helpers. No token appears in server HTML.
+// #9504: the pages wear the shared Chat glass surface from skin.mjs.
+import { CHAT_GLASS_PAGE_CSS } from './skin.mjs';
 const strings = {
   ko: {
     title: '이메일 계정 복구', email: '이메일', request: '복구 링크 요청',
@@ -66,13 +68,13 @@ export function recoveryPage(kind, lang, find = false) {
     : kind === 'confirm'
       ? `<form id="recovery" method="post" action="/password/recovery/confirm"><label for="new-password">${esc(text.password)}</label><input id="new-password" name="new_password" type="password" required minlength="8" maxlength="128" autocomplete="new-password"><button type="submit">${esc(text.submit)}</button></form><p id="result" role="status"></p><script>${recoveryClient(text)}</script>`
       : `<p role="status">${esc(text.requested)}</p>${hint}`;
-  return `<!doctype html><html lang="${lang === 'en' ? 'en' : 'ko'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>${esc(text.title)}</title><style>body{font-family:system-ui,sans-serif;background:#f5f6f8;margin:0;padding:24px;color:#1c1e21}main{max-width:360px;margin:10vh auto;padding:28px;background:white;border-radius:12px}h1{font-size:22px}label,input,button{display:block;width:100%;box-sizing:border-box}input,button{padding:12px;margin:10px 0 18px;border:1px solid #dadce0;border-radius:8px}button{background:#1a73e8;color:white;cursor:pointer}p{line-height:1.6}${find ? 'p{word-break:keep-all}.hint{font-size:13px;color:#5f6368}' : ''}</style></head><body><main><h1>${esc(text.title)}</h1>${form}</main></body></html>`;
+  return `<!doctype html><html lang="${lang === 'en' ? 'en' : 'ko'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>${esc(text.title)}</title><style>${CHAT_GLASS_PAGE_CSS}</style></head><body><main><h1>${esc(text.title)}</h1>${form}</main></body></html>`;
 }
 
 function recoveryClient(text) {
   // A URL fragment is never sent in the initial HTTP request or Referer. Clear
   // it before any network activity; only the confirming POST sends the proof.
-  return `(()=>{const token=new URLSearchParams(location.hash.slice(1)).get('token')||'';history.replaceState(null,'',location.pathname);const form=document.getElementById('recovery'),result=document.getElementById('result');form.addEventListener('submit',async event=>{event.preventDefault();const button=form.querySelector('button');button.disabled=true;try{const response=await fetch('/password/recovery/confirm',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({token,new_password:form.elements.new_password.value})});const data=await response.json();result.textContent=data.message||${JSON.stringify(text.unavailable)};if(data.ok){form.reset();form.hidden=true;}}catch{result.textContent=${JSON.stringify(text.unavailable)};}finally{button.disabled=false;}});})();`;
+  return `(()=>{const token=new URLSearchParams(location.hash.slice(1)).get('token')||'';history.replaceState(null,'',location.pathname);const form=document.getElementById('recovery'),result=document.getElementById('result');form.addEventListener('submit',async event=>{event.preventDefault();const button=form.querySelector('button');button.disabled=true;try{const response=await fetch('/password/recovery/confirm',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({token,new_password:form.elements.new_password.value})});const data=await response.json();result.className=data.ok===true?'ok':'error';result.textContent=data.message||${JSON.stringify(text.unavailable)};if(data.ok){form.reset();form.hidden=true;}}catch{result.className='error';result.textContent=${JSON.stringify(text.unavailable)};}finally{button.disabled=false;}});})();`;
 }
 
 export async function recoveryBody(request) {

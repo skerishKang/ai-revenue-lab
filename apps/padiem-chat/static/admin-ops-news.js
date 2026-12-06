@@ -135,7 +135,8 @@
     }
     if (refresh) {
       await load();
-      $("opsAuditReload").click();
+      // #9494: 감사 표는 그 페이지가 열려 있을 때만 다시 읽는다.
+      window.PadiemOpsAudit?.refreshIfOpen?.();
     }
   }
 

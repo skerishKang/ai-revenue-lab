@@ -69,6 +69,14 @@
     $("roleCaption").textContent = role ? ROLE_LABELS[role] : "관리자 권한 없음";
   }
 
+  // #9494: 권한 없는 세션에는 관리 메뉴와 권한 상태 표시를 그리지 않는다.
+  function setChromeVisible(visible) {
+    for (const id of ["adminNav", "roleBadge", "roleCaption"]) {
+      const el = $(id);
+      if (el) el.hidden = !visible;
+    }
+  }
+
   function renderCards(capabilities) {
     const grid = $("hubGrid");
     grid.textContent = "";
@@ -108,6 +116,7 @@
   function showGate(capabilities, authenticated) {
     $("adminContent").hidden = true;
     $("gatePanel").hidden = false;
+    setChromeVisible(false);
     // #8312: 두 상태를 한 장의 카드에서 갈린다. 비로그인은 Chat 로그인 흐름으로
     // 곧장 들어가고(?admin_return=1 → 로그인 후 이 화면 복귀), 로그인했지만
     // 관리자가 아닌 계정은 권한 없음 안내와 다른 계정 로그인을 제공한다.
@@ -155,13 +164,16 @@
         return;
       }
       $("gatePanel").hidden = true;
+      setChromeVisible(true);
       renderCards(capabilities);
       renderCapabilities(capabilities);
       $("adminContent").hidden = false;
+      showPcPage();
     } catch (_) {
       setNotice("관리자 권한을 확인하는 중 연결이 끊겼습니다. 새로고침해 주세요.", "error");
       showGate({}, false);
     } finally {
+      $("contentBody").hidden = false;
       $("refreshBtn").disabled = false;
     }
   }
@@ -327,13 +339,14 @@
     }
   }
 
-  const adminLoad = load;
-  load = async function () {
-    await adminLoad();
-    if (!$("adminContent").hidden) {
-      $("pcManagedPanel").hidden = false;
-      await loadManaged();
-    }
-  };
+  // #9494: PC 페이지를 열 때만 계약된 PC 목록을 읽는다(개요·운영센터에서는 0건).
+  function showPcPage() {
+    if ($("adminContent").hidden) return;
+    if (!window.PadiemAdminPages || window.PadiemAdminPages.current() !== "pc") return;
+    $("pcManagedPanel").hidden = false;
+    void loadManaged();
+  }
+
+  if (window.PadiemAdminPages) window.PadiemAdminPages.onShow(showPcPage);
   void load();
 })();

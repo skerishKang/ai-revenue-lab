@@ -130,16 +130,16 @@ html:is([data-theme="light"],[data-theme="dark"],[data-theme="cinematic"],[data-
 html:is([data-theme="light"],[data-theme="dark"],[data-theme="cinematic"],[data-theme="padiem-home"]) .policy-list{color:var(--muted)}
 html:is([data-theme="light"],[data-theme="dark"],[data-theme="cinematic"],[data-theme="padiem-home"]) .policy-list a{color:var(--brand)}
 
-/* 게이트 배치 — 권한 확인 전·후의 한 장 카드가 화면 한가운데 오르고 아래가
-   비어 보이지 않게 한다. 본문(허브)이 열리면 이 규칙은 적용되지 않는다. */
-.content:has(#adminContent[hidden]){display:grid;align-content:center;min-height:calc(100vh - 67px)}
-.gate-panel{max-width:660px;justify-self:center;width:100%}
+/* 게이트 배치 — #9494: 카드를 화면 위쪽 기준으로 배치한다(가운데 정렬로
+   위쪽이 비어 보이던 문제). 본문(허브)이 열리면 이 규칙은 적용되지 않는다. */
+.content:has(#adminContent[hidden]){display:grid;align-content:start}
+.gate-panel{max-width:660px;justify-self:center;width:100%;margin:0 auto}
 .gate-panel h2{font-size:19px}
 .gate-panel p{font-size:13px}
 /* .btn.gate-button의 display가 [hidden]의 UA 규칙을 이겨 legacyB66Link가
    항상 보이던 것을 고친다. 게이트 안의 토글은 모두 이 규칙으로 숨긴다. */
 .gate-actions .gate-button[hidden]{display:none}
 @media (max-width:650px){
-  /* 모바일 .shell은 block이고 사이드바가 54px 띠가 되므로 머리줄 52px과 같이 뺀다. */
-  .content:has(#adminContent[hidden]){min-height:calc(100vh - 106px)}
+  /* 모바일 .shell은 block이고 사이드바가 54px 띠가 되므로 위 여백만 줄인다. */
+  .content:has(#adminContent[hidden]){padding-top:14px}
 }

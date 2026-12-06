@@ -4,20 +4,21 @@
     "signup-success": "#7679: a finished email signup shows one confirmation screen instead of redirecting at once. The other ten responses are the original capture.",
     "chat-skin": "#7777: b62 (PADIEM Chat) is now a registered brand, so every b62 response renders the Chat skin instead of the plain screen; the plain (brandless) screen also adopted the approved basic skin.",
     "age-gate-7818": "#7818: every signup and login screen carries the 14-or-older checkbox (signup) and the shared privacy/terms links; signup POSTs require age_confirm=yes and record age_confirmed_at.",
-    "auth-primary-button-7818": "#7818: heading and primary button use the body gothic stack (concrete gothic family first) at 25px/700 and 44px/12px; byte baselines recaptured."
+    "auth-primary-button-7818": "#7818: heading and primary button use the body gothic stack (concrete gothic family first) at 25px/700 and 44px/12px; byte baselines recaptured.",
+    "skin-9504": "#9504: the Chat (b62) and plain screens adopted the shared Chat glass surface (navy primary button, glass panel, atmospheric background from the Chat token sheets); wording, fields, statuses and headers are unchanged, and the LoveTree responses keep their bytes except the shared signup-complete notice rules."
   },
   "responses": [
     {
       "name": "plain-login-ko",
       "status": 200,
       "headers_sha256": "a2e82583ef2d02753fe4c941a4c21367d0f8ebf765130a094063cc937d796878",
-      "body_sha256": "e2bcf30f1f47bee14d99502d279c7920666ec348dac757b12a9df48349a31d2b"
+      "body_sha256": "c28e113b1f6e695918cb38a079ddfc52289c8ee82f9dbe771d80a08bd3597587"
     },
     {
       "name": "plain-signup-ko",
       "status": 200,
       "headers_sha256": "a2e82583ef2d02753fe4c941a4c21367d0f8ebf765130a094063cc937d796878",
-      "body_sha256": "9d0f50fb8a4eb6219937883ce40c6cfc5a3fa1b4ed203f56c1082fffffbca9f1"
+      "body_sha256": "47dd9854f8630c06a6c511edf4474e15b4700d2da60407303105e64809a9a5bd"
     },
     {
       "name": "brand-login-en",
@@ -35,37 +36,37 @@
       "name": "signup-ownership-refused",
       "status": 200,
       "headers_sha256": "35d5a8af0ca7f09e6830ba225ef0cea3a47b5864cb95b768782c8cb9aabc6f42",
-      "body_sha256": "39fdfad400458e28751b4946f3275e7a327f567dfd0019e2f419445a381fb62e"
+      "body_sha256": "625fcb12df92fa021cead2a3f85ba3a68f443f9f39743eef8b5c53b36c0fffbb"
     },
     {
       "name": "signup-existing-chat",
       "status": 200,
       "headers_sha256": "35d5a8af0ca7f09e6830ba225ef0cea3a47b5864cb95b768782c8cb9aabc6f42",
-      "body_sha256": "dbef97a45e30a9b04dd08a650134bc63f57d7b8fb01a81fa756f4187c2a5f320"
+      "body_sha256": "9a342b87240d91b0c2cd1a61a0cc8774cd93afcb731e148a877d1c1fe044a47a"
     },
     {
       "name": "login-wrong-password",
       "status": 200,
       "headers_sha256": "35d5a8af0ca7f09e6830ba225ef0cea3a47b5864cb95b768782c8cb9aabc6f42",
-      "body_sha256": "0ec3ad8226ff34569d75a1026509dc3b3683b325ce55a809899f59fc87c75a94"
+      "body_sha256": "b098e130b05393b9a2f919d019571c00e66b7a547bb75f1813dbee127a1b13e9"
     },
     {
       "name": "login-epoch-refused",
       "status": 200,
       "headers_sha256": "35d5a8af0ca7f09e6830ba225ef0cea3a47b5864cb95b768782c8cb9aabc6f42",
-      "body_sha256": "71d3be2e28f4a7ecc6965e5e77ab7227bd52f553f0ca850407f3d1eed2f04b05"
+      "body_sha256": "bfa943344600005881fe8bf9219a34fa888b3d16aa8ee33929035a1329142edc"
     },
     {
       "name": "login-deleted",
       "status": 200,
       "headers_sha256": "35d5a8af0ca7f09e6830ba225ef0cea3a47b5864cb95b768782c8cb9aabc6f42",
-      "body_sha256": "80eb8b928fc8d8b9832094034a498c55ac5d165a3c7f32fd91327dca1ac63933"
+      "body_sha256": "80e77bbc74dda90b554bbedf589ab7b2132a2a223d68303905c0f9638e9167c4"
     },
     {
       "name": "signup-success",
       "status": 200,
       "headers_sha256": "694a7e06b3a10d4fccacb2d25717c330f5e9dcf84793237d1441d47891f5d57c",
-      "body_sha256": "0247ab5de957f7220905d0beadd24ac63d392728f9d07790a877fc4ab97b1f86"
+      "body_sha256": "ed0da303b0f39c9d7aa412137af43df406bba8681cceb235a8e830b72de77260"
     },
     {
       "name": "login-success",

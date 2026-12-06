@@ -222,7 +222,7 @@ def test_administrator_sees_the_ops_center_and_inbox():
             page = context.new_page()
             _stub_api(page, ADMIN_SESSION)
             calls = _ops_calls(page)
-            page.goto(server.base, wait_until="domcontentloaded", timeout=30000)
+            page.goto(server.base + "#ops", wait_until="domcontentloaded", timeout=30000)
             page.wait_for_selector("#opsCenterPanel", timeout=15000)
             page.wait_for_selector("#opsInboxList .ops-row", timeout=15000)
             page.wait_for_timeout(500)

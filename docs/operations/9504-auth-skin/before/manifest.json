@@ -1,0 +1,347 @@
+{
+  "shots": [
+    {
+      "screen": "chat-login",
+      "width": 1440,
+      "file": "chat-login-1440.jpg",
+      "pageErrors": []
+    },
+    {
+      "screen": "chat-signup",
+      "width": 1440,
+      "file": "chat-signup-1440.jpg",
+      "pageErrors": []
+    },
+    {
+      "screen": "chat-signup-needcheck",
+      "width": 1440,
+      "file": "chat-signup-needcheck-1440.jpg",
+      "pageErrors": []
+    },
+    {
+      "screen": "chat-signup-complete",
+      "width": 1440,
+      "file": "chat-signup-complete-1440.jpg",
+      "pageErrors": []
+    },
+    {
+      "screen": "chat-age",
+      "width": 1440,
+      "file": "chat-age-1440.jpg",
+      "pageErrors": []
+    },
+    {
+      "screen": "plain-login",
+      "width": 1440,
+      "file": "plain-login-1440.jpg",
+      "pageErrors": []
+    },
+    {
+      "screen": "plain-signup",
+      "width": 1440,
+      "file": "plain-signup-1440.jpg",
+      "pageErrors": []
+    },
+    {
+      "screen": "plain-signup-needcheck",
+      "width": 1440,
+      "file": "plain-signup-needcheck-1440.jpg",
+      "pageErrors": []
+    },
+    {
+      "screen": "plain-signup-complete",
+      "width": 1440,
+      "file": "plain-signup-complete-1440.jpg",
+      "pageErrors": []
+    },
+    {
+      "screen": "plain-age",
+      "width": 1440,
+      "file": "plain-age-1440.jpg",
+      "pageErrors": []
+    },
+    {
+      "screen": "lovetree-login",
+      "width": 1440,
+      "file": "lovetree-login-1440.jpg",
+      "pageErrors": []
+    },
+    {
+      "screen": "lovetree-signup",
+      "width": 1440,
+      "file": "lovetree-signup-1440.jpg",
+      "pageErrors": []
+    },
+    {
+      "screen": "lovetree-signup-needcheck",
+      "width": 1440,
+      "file": "lovetree-signup-needcheck-1440.jpg",
+      "pageErrors": []
+    },
+    {
+      "screen": "lovetree-signup-complete",
+      "width": 1440,
+      "file": "lovetree-signup-complete-1440.jpg",
+      "pageErrors": []
+    },
+    {
+      "screen": "lovetree-age",
+      "width": 1440,
+      "file": "lovetree-age-1440.jpg",
+      "pageErrors": []
+    },
+    {
+      "screen": "notice-503",
+      "width": 1440,
+      "file": "notice-503-1440.jpg",
+      "pageErrors": []
+    },
+    {
+      "screen": "email-confirm",
+      "width": 1440,
+      "file": "email-confirm-1440.jpg",
+      "pageErrors": []
+    },
+    {
+      "screen": "recovery-request",
+      "width": 1440,
+      "file": "recovery-request-1440.jpg",
+      "pageErrors": []
+    },
+    {
+      "screen": "recovery-confirm",
+      "width": 1440,
+      "file": "recovery-confirm-1440.jpg",
+      "pageErrors": []
+    },
+    {
+      "screen": "chat-login",
+      "width": 768,
+      "file": "chat-login-768.jpg",
+      "pageErrors": []
+    },
+    {
+      "screen": "chat-signup",
+      "width": 768,
+      "file": "chat-signup-768.jpg",
+      "pageErrors": []
+    },
+    {
+      "screen": "chat-signup-needcheck",
+      "width": 768,
+      "file": "chat-signup-needcheck-768.jpg",
+      "pageErrors": []
+    },
+    {
+      "screen": "chat-signup-complete",
+      "width": 768,
+      "file": "chat-signup-complete-768.jpg",
+      "pageErrors": []
+    },
+    {
+      "screen": "chat-age",
+      "width": 768,
+      "file": "chat-age-768.jpg",
+      "pageErrors": []
+    },
+    {
+      "screen": "plain-login",
+      "width": 768,
+      "file": "plain-login-768.jpg",
+      "pageErrors": []
+    },
+    {
+      "screen": "plain-signup",
+      "width": 768,
+      "file": "plain-signup-768.jpg",
+      "pageErrors": []
+    },
+    {
+      "screen": "plain-signup-needcheck",
+      "width": 768,
+      "file": "plain-signup-needcheck-768.jpg",
+      "pageErrors": []
+    },
+    {
+      "screen": "plain-signup-complete",
+      "width": 768,
+      "file": "plain-signup-complete-768.jpg",
+      "pageErrors": []
+    },
+    {
+      "screen": "plain-age",
+      "width": 768,
+      "file": "plain-age-768.jpg",
+      "pageErrors": []
+    },
+    {
+      "screen": "lovetree-login",
+      "width": 768,
+      "file": "lovetree-login-768.jpg",
+      "pageErrors": []
+    },
+    {
+      "screen": "lovetree-signup",
+      "width": 768,
+      "file": "lovetree-signup-768.jpg",
+      "pageErrors": []
+    },
+    {
+      "screen": "lovetree-signup-needcheck",
+      "width": 768,
+      "file": "lovetree-signup-needcheck-768.jpg",
+      "pageErrors": []
+    },
+    {
+      "screen": "lovetree-signup-complete",
+      "width": 768,
+      "file": "lovetree-signup-complete-768.jpg",
+      "pageErrors": []
+    },
+    {
+      "screen": "lovetree-age",
+      "width": 768,
+      "file": "lovetree-age-768.jpg",
+      "pageErrors": []
+    },
+    {
+      "screen": "notice-503",
+      "width": 768,
+      "file": "notice-503-768.jpg",
+      "pageErrors": []
+    },
+    {
+      "screen": "email-confirm",
+      "width": 768,
+      "file": "email-confirm-768.jpg",
+      "pageErrors": []
+    },
+    {
+      "screen": "recovery-request",
+      "width": 768,
+      "file": "recovery-request-768.jpg",
+      "pageErrors": []
+    },
+    {
+      "screen": "recovery-confirm",
+      "width": 768,
+      "file": "recovery-confirm-768.jpg",
+      "pageErrors": []
+    },
+    {
+      "screen": "chat-login",
+      "width": 390,
+      "file": "chat-login-390.jpg",
+      "pageErrors": []
+    },
+    {
+      "screen": "chat-signup",
+      "width": 390,
+      "file": "chat-signup-390.jpg",
+      "pageErrors": []
+    },
+    {
+      "screen": "chat-signup-needcheck",
+      "width": 390,
+      "file": "chat-signup-needcheck-390.jpg",
+      "pageErrors": []
+    },
+    {
+      "screen": "chat-signup-complete",
+      "width": 390,
+      "file": "chat-signup-complete-390.jpg",
+      "pageErrors": []
+    },
+    {
+      "screen": "chat-age",
+      "width": 390,
+      "file": "chat-age-390.jpg",
+      "pageErrors": []
+    },
+    {
+      "screen": "plain-login",
+      "width": 390,
+      "file": "plain-login-390.jpg",
+      "pageErrors": []
+    },
+    {
+      "screen": "plain-signup",
+      "width": 390,
+      "file": "plain-signup-390.jpg",
+      "pageErrors": []
+    },
+    {
+      "screen": "plain-signup-needcheck",
+      "width": 390,
+      "file": "plain-signup-needcheck-390.jpg",
+      "pageErrors": []
+    },
+    {
+      "screen": "plain-signup-complete",
+      "width": 390,
+      "file": "plain-signup-complete-390.jpg",
+      "pageErrors": []
+    },
+    {
+      "screen": "plain-age",
+      "width": 390,
+      "file": "plain-age-390.jpg",
+      "pageErrors": []
+    },
+    {
+      "screen": "lovetree-login",
+      "width": 390,
+      "file": "lovetree-login-390.jpg",
+      "pageErrors": []
+    },
+    {
+      "screen": "lovetree-signup",
+      "width": 390,
+      "file": "lovetree-signup-390.jpg",
+      "pageErrors": []
+    },
+    {
+      "screen": "lovetree-signup-needcheck",
+      "width": 390,
+      "file": "lovetree-signup-needcheck-390.jpg",
+      "pageErrors": []
+    },
+    {
+      "screen": "lovetree-signup-complete",
+      "width": 390,
+      "file": "lovetree-signup-complete-390.jpg",
+      "pageErrors": []
+    },
+    {
+      "screen": "lovetree-age",
+      "width": 390,
+      "file": "lovetree-age-390.jpg",
+      "pageErrors": []
+    },
+    {
+      "screen": "notice-503",
+      "width": 390,
+      "file": "notice-503-390.jpg",
+      "pageErrors": []
+    },
+    {
+      "screen": "email-confirm",
+      "width": 390,
+      "file": "email-confirm-390.jpg",
+      "pageErrors": []
+    },
+    {
+      "screen": "recovery-request",
+      "width": 390,
+      "file": "recovery-request-390.jpg",
+      "pageErrors": []
+    },
+    {
+      "screen": "recovery-confirm",
+      "width": 390,
+      "file": "recovery-confirm-390.jpg",
+      "pageErrors": []
+    }
+  ],
+  "external_requests": []
+}
