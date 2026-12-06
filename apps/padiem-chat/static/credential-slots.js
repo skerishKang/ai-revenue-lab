@@ -122,8 +122,6 @@
       tr.append(name);
       tr.append(cell(providersCell(row.provider_ids)));
       tr.append(cell(stateCell(row)));
-      tr.append(node("td", row.length === null ? "—" : row.length, row.length === null ? "dim" : "tail"));
-      tr.append(node("td", row.last4 ? "••••" + row.last4 : "—", row.last4 ? "tail" : "dim"));
       const modified = node("td", null, "mtime");
       if (row.file_modified_at) {
         modified.append(node("div", stamp(row.file_modified_at)));

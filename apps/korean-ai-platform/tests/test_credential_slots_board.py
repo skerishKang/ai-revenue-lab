@@ -169,14 +169,12 @@ def test_slot_shape_comes_from_the_dispatch_registry(monkeypatch, tmp_path):
     assert filled["configured"] is True
     assert filled["state"] == "configured"
     assert filled["provider_ids"] == EXPECTED_PROVIDERS[_KEY_SLOTS[0]]
-    assert filled["length"] == len(KEY_BY_SLOT[_KEY_SLOTS[0]])
-    assert filled["last4"] == KEY_BY_SLOT[_KEY_SLOTS[0]][-TAIL_LENGTH:]
+    assert {"length", "last4"}.isdisjoint(filled)
 
     empty = slots[EMPTY_SLOT]
     assert empty["configured"] is False
     assert empty["state"] == "empty"
-    assert empty["length"] is None
-    assert empty["last4"] is None
+    assert {"length", "last4"}.isdisjoint(empty)
 
 
 def test_file_backed_slot_reports_file_mtime(monkeypatch, tmp_path):
@@ -191,7 +189,7 @@ def test_file_backed_slot_reports_file_mtime(monkeypatch, tmp_path):
     from_file = {row["slot"]: row for row in response.json()["slots"]}[_FILE_SLOT]
     assert from_file["configured"] is True
     assert from_file["provider_ids"] == EXPECTED_PROVIDERS[_FILE_SLOT]
-    assert from_file["last4"] == KEY_BY_SLOT[_FILE_SLOT][-TAIL_LENGTH:]
+    assert {"length", "last4"}.isdisjoint(from_file)
     assert from_file["file_modified_source"] == "secret_file"
     assert from_file["file_modified_at"] is not None
     assert abs(
@@ -269,8 +267,7 @@ def test_placeholder_value_is_not_configurable_and_exposes_no_tail(monkeypatch, 
     assert placeholder["configured"] is False
     assert placeholder["provider_ids"] == EXPECTED_PROVIDERS[_PLACEHOLDER_SLOT]
     assert placeholder["state"] == "placeholder"
-    assert placeholder["length"] is None
-    assert placeholder["last4"] is None
+    assert {"length", "last4"}.isdisjoint(placeholder)
 
 
 def test_anonymous_and_unproven_callers_are_refused(monkeypatch, tmp_path):
@@ -317,4 +314,4 @@ def test_no_key_value_reaches_the_response_or_a_log_record(monkeypatch, tmp_path
     slots = {row["slot"]: row for row in response.json()["slots"]}
     assert KEY_BY_SLOT[_KEY_SLOTS[0]][-TAIL_LENGTH:] in body
     for index, slot in enumerate(_KEY_SLOTS):
-        assert slots[slot]["length"] == len(KEY_VALUES[index])
+        assert {"length", "last4"}.isdisjoint(slots[slot])

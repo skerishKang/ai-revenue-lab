@@ -18,6 +18,7 @@ import padiem_ai_core.tier_limits as tier_limits
 
 from .auth_routes import auth_ready, current_user_id
 from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
+from .member_grade_access import GRADES
 
 _NO_STORE = {
     "Cache-Control": "private, no-store, max-age=0",
@@ -96,6 +97,18 @@ async def _catalog(request: Request) -> list[dict[str, str]] | None:
         return None
 
 
+def registered_model_visibility(row: dict[str, Any]) -> dict[str, Any]:
+    """Explicit registration visibility travels only through the admin catalog."""
+    if "visible_tiers" not in row and "default_candidate" not in row:
+        return {}
+    tiers = row.get("visible_tiers")
+    if (not isinstance(tiers, list) or not tiers
+            or any(not isinstance(tier, str) or tier not in (*GRADES, "admin") for tier in tiers)
+            or len(set(tiers)) != len(tiers) or type(row.get("default_candidate")) is not bool):
+        raise ValueError("invalid model visibility")
+    return {"visible_tiers": list(tiers), "default_candidate": row["default_candidate"]}
+
+
 async def _registered_catalog(request: Request) -> list[dict[str, Any]] | None:
     """Trusted B14 complete registration metadata; unavailable is never zero."""
     resolver = getattr(request.app.state, "b14_model_choice_resolver", None)
@@ -131,6 +144,7 @@ async def _registered_catalog(request: Request) -> list[dict[str, Any]] | None:
                 "model_id": mid, "name": name, "provider_id": pid,
                 "b14_enabled": enabled, "owner_excluded": excluded,
                 "capabilities": sorted(set(tags)),
+                **registered_model_visibility(row),
             })
         return sorted(safe, key=lambda row: row["model_id"])
     except Exception:

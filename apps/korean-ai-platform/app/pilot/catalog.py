@@ -46,6 +46,8 @@ class CatalogModel:
     # decision above: the value lives in the model's reasoning block, and a
     # model that declares nothing never gets a thought request on the wire.
     thought_summary_enabled: bool = False
+    visible_tiers: tuple[str, ...] | None = None
+    default_candidate: bool = False
 
     @property
     def price_is_known(self) -> bool:

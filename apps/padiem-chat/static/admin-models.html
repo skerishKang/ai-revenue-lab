@@ -11,6 +11,7 @@
        below consume var(--radius-*) and the numbers live in one file. -->
   <link rel="stylesheet" href="./padiem-tokens.css">
   <link rel="stylesheet" href="./admin-models.css">
+  <link rel="stylesheet" href="./admin-theme.css">
   <link rel="stylesheet" href="./credential-slots.css">
   <link rel="stylesheet" href="./admin-model-ext.css">
   <script src="./admin-models.js" defer></script>
@@ -67,73 +68,78 @@
 
         <section class="panel ext-page" id="extPageProviders" data-ext-page="providers" hidden aria-labelledby="providersHeading">
           <div class="section-head"><h2 id="providersHeading">프로바이더</h2><span class="tiny-status" id="providerStatus">확인 중</span></div>
-          <p class="route-note">B14가 호출하는 공급자 주소·허용 호스트·키 슬롯을 관리합니다. 저장하면 오버레이 파일에 기록되고 다음 요청부터 적용됩니다.</p>
-          <h3 class="ext-subhead">프로바이더 한 번에 등록</h3>
-          <p class="route-note">키로 실제 호출을 먼저 시험하고 통과하면 저장합니다. 실패하면 아무것도 저장하지 않고 공급자 응답을 그대로 보여 줍니다. 회사 공용은 새 키 슬롯에, 내 개인 키는 내 계정의 내 AI 키에 저장됩니다. 저장 전 5분 이내 재로그인이 필요합니다.</p>
           <div class="ext-form">
-            <label for="registerScopeSelect">등록 범위<select id="registerScopeSelect"><option value="">매번 고르세요</option><option value="company">회사 공용 (B14 키 슬롯)</option><option value="personal">내 개인 키 (내 AI 키)</option></select></label>
-            <label for="registerProviderIdInput">프로바이더 ID<input id="registerProviderIdInput" autocomplete="off" spellcheck="false" placeholder="예: example-ai"></label>
-            <label for="registerOriginInput">주소 (https)<input id="registerOriginInput" autocomplete="off" spellcheck="false" placeholder="https:// 공급자 주소 (경로 포함)"></label>
-            <label for="registerFormatSelect">형식<select id="registerFormatSelect"><option value="chat_completions">/chat/completions 형식</option></select></label>
-            <label for="registerKeyInput">키<input id="registerKeyInput" type="password" autocomplete="off" spellcheck="false"></label>
-            <label for="registerTestModelInput">시험 모델 (선택)<input id="registerTestModelInput" autocomplete="off" spellcheck="false" placeholder="비우면 모델 목록으로 시험"></label>
-          </div>
-          <div class="ext-actions">
-            <button type="button" class="btn primary" id="registerBtn">시험 후 등록</button>
-          </div>
-          <div class="preview" id="registerResult" aria-live="polite" hidden></div>
-          <div class="ext-scroll"><table class="slot-table ext-table"><thead><tr><th>프로바이더</th><th>주소</th><th>키 슬롯</th><th>상태</th></tr></thead><tbody id="providerBody"><tr><td colspan="4" class="placeholder">불러오는 중입니다.</td></tr></tbody></table></div>
-          <details class="advanced" id="extAuditBox">
-            <summary>최근 작업 기록 <span class="advanced-meta" id="extAuditCount">—</span></summary>
-            <div id="extAudit" aria-live="polite"><p class="placeholder">불러오는 중입니다.</p></div>
-          </details>
-          <h3 class="ext-subhead">프로바이더 추가·수정</h3>
-          <div class="ext-form">
-            <label for="providerIdInput">프로바이더 ID<input id="providerIdInput" autocomplete="off" spellcheck="false" placeholder="예: example-ai"></label>
-            <label for="providerOriginInput">기본 주소 (https)<input id="providerOriginInput" autocomplete="off" spellcheck="false" placeholder="https:// 공급자 주소"></label>
-            <label for="providerHostsInput">허용 호스트 (쉼표)<input id="providerHostsInput" autocomplete="off" spellcheck="false" placeholder="api.example.com"></label>
-            <label for="providerSourceSelect">키 사용 방식<select id="providerSourceSelect"><option value="platform_secret">플랫폼 키 슬롯 사용</option><option value="none">키 없음</option></select></label>
+            <label for="providerNameInput">표시 이름<input id="providerNameInput" autocomplete="off"></label>
+            <label for="providerIdInput">프로바이더 ID<input id="providerIdInput" autocomplete="off" spellcheck="false" placeholder="예: fixture-provider"></label>
+            <label for="providerOriginInput">기본 주소<input id="providerOriginInput" type="url" autocomplete="off" spellcheck="false" placeholder="https://provider.example/v1"></label>
+            <label for="providerFormatSelect">호환 방식<select id="providerFormatSelect"><option value="chat_completions">Chat Completions</option></select></label>
             <label for="providerSlotSelect">키 슬롯<select id="providerSlotSelect"></select></label>
             <label class="ext-check" for="providerEnabledInput"><input type="checkbox" id="providerEnabledInput" checked>사용</label>
           </div>
           <div class="ext-actions">
             <button type="button" class="btn primary" id="providerApplyBtn">프로바이더 저장</button>
-            <button type="button" class="btn" id="providerResetBtn">입력 지우기</button>
+            <button type="button" class="btn" id="providerResetBtn">새로 입력</button>
+            <button type="button" class="btn" id="providerModelBtn">모델 등록으로 이동</button>
           </div>
           <div class="preview" id="providerResult" aria-live="polite" hidden></div>
+          <div class="ext-scroll"><table class="slot-table ext-table"><thead><tr><th>프로바이더</th><th>주소</th><th>키 슬롯</th><th>상태</th><th>관리</th></tr></thead><tbody id="providerBody"><tr><td colspan="5" class="placeholder">불러오는 중입니다.</td></tr></tbody></table></div>
+          <details class="advanced">
+            <summary>새 키와 함께 등록</summary>
+            <p class="route-note">키로 한 번 시험하고 통과하면 저장합니다. 저장에는 기존 재로그인 확인이 적용됩니다.</p>
+            <div class="ext-form">
+              <label for="registerScopeSelect">등록 범위<select id="registerScopeSelect"><option value="">선택하세요</option><option value="company">회사 공용 (B14 키 슬롯)</option><option value="personal">내 개인 키 (내 AI 키)</option></select></label>
+              <label for="registerProviderNameInput">프로바이더 표시 이름<input id="registerProviderNameInput" autocomplete="off"></label>
+              <label for="registerProviderIdInput">프로바이더 ID<input id="registerProviderIdInput" autocomplete="off" spellcheck="false" placeholder="예: fixture-provider"></label>
+              <label for="registerOriginInput">기본 주소<input id="registerOriginInput" type="url" autocomplete="off" spellcheck="false" placeholder="https://provider.example/v1"></label>
+              <label for="registerFormatSelect">호환 방식<select id="registerFormatSelect"><option value="chat_completions">Chat Completions</option></select></label>
+              <label for="registerKeyInput">API 키<input id="registerKeyInput" type="password" autocomplete="new-password" spellcheck="false"></label>
+              <label for="registerTestModelInput">시험 모델 (선택)<input id="registerTestModelInput" autocomplete="off" spellcheck="false" placeholder="비우면 모델 목록 확인"></label>
+            </div>
+            <div class="ext-actions"><button type="button" class="btn primary" id="registerBtn">시험 후 등록</button></div>
+            <div class="preview" id="registerResult" aria-live="polite" hidden></div>
+          </details>
+          <details class="advanced" id="extAuditBox">
+            <summary>작업 기록 <span class="advanced-meta" id="extAuditCount">—</span></summary>
+            <div id="extAudit" aria-live="polite"><p class="placeholder">불러오는 중입니다.</p></div>
+          </details>
         </section>
 
         <section class="panel ext-page" id="extPageSlots" data-ext-page="slots" hidden aria-labelledby="slotsHeading">
           <div class="section-head"><h2 id="slotsHeading">키 슬롯</h2><span class="tiny-status" id="slotsStatus">확인 중</span></div>
-          <p class="route-note">키 값은 저장 요청에만 쓰이고 응답·화면·감사 기록에 남지 않습니다. 배정표에 있는 슬롯만 저장할 수 있고, 저장 전 5분 이내 재로그인이 필요합니다. 기존 값은 저장 전에 백업됩니다.</p>
-          <div class="ext-scroll"><table class="slot-table ext-table"><thead><tr><th>슬롯</th><th>연결된 프로바이더</th><th>새 값</th><th>저장</th></tr></thead><tbody id="slotWriteBody"><tr><td colspan="4" class="placeholder">불러오는 중입니다.</td></tr></tbody></table></div>
+          <p class="route-note">새 키를 입력하고 저장하면 설정 여부가 갱신됩니다. 기존 재로그인 확인이 적용됩니다.</p>
+          <div class="ext-scroll"><table class="slot-table ext-table"><thead><tr><th>슬롯</th><th>키 상태</th><th>연결된 프로바이더</th><th>새 값</th><th>저장</th></tr></thead><tbody id="slotWriteBody"><tr><td colspan="5" class="placeholder">불러오는 중입니다.</td></tr></tbody></table></div>
           <div class="preview" id="slotResult" aria-live="polite" hidden></div>
         </section>
 
         <section class="panel ext-page" id="extPageModels" data-ext-page="models" hidden aria-labelledby="modelsHeading">
           <div class="section-head"><h2 id="modelsHeading">모델 등록</h2><span class="tiny-status" id="modelsStatus">확인 중</span></div>
-          <p class="route-note">모델은 점검(실제 호출·한국어 응답·스트리밍)을 통과한 뒤 같은 내용으로만 등록됩니다. 내용을 고치면 다시 점검해야 합니다.</p>
-          <div class="ext-form">
-            <label for="modelIdInput">모델 ID<input id="modelIdInput" autocomplete="off" spellcheck="false" placeholder="provider/model-name"></label>
+          <p class="route-note">프로바이더와 모델 ID를 지정하고 짧은 시험 호출을 한 번 실행하세요.</p>
+          <div class="ext-form" id="modelRegistrationFields">
             <label for="modelProviderSelect">프로바이더<select id="modelProviderSelect"></select></label>
-            <label for="modelProviderNameInput">공급자 표시 이름<input id="modelProviderNameInput" autocomplete="off"></label>
-            <label for="modelUpstreamInput">업스트림 모델명<input id="modelUpstreamInput" autocomplete="off" spellcheck="false"></label>
-            <label for="modelDisplayNameInput">모델 표시 이름<input id="modelDisplayNameInput" autocomplete="off"></label>
-            <label for="modelCapabilitiesInput">기능 (쉼표)<input id="modelCapabilitiesInput" value="chat" autocomplete="off"></label>
-            <label for="modelContextInput">컨텍스트 창<input id="modelContextInput" type="number" min="1" step="1" value="8192"></label>
-            <label for="modelInputPriceInput">입력 단가 (1M, USD)<input id="modelInputPriceInput" type="number" min="0" step="0.0001"></label>
-            <label for="modelOutputPriceInput">출력 단가 (1M, USD)<input id="modelOutputPriceInput" type="number" min="0" step="0.0001"></label>
-            <label for="modelSourceInput">가격 근거 URL<input id="modelSourceInput" autocomplete="off" spellcheck="false" placeholder="https://"></label>
-            <label for="modelCheckedInput">근거 확인일<input id="modelCheckedInput" type="date"></label>
+            <label for="modelUpstreamInput">모델 ID<input id="modelUpstreamInput" autocomplete="off" spellcheck="false" placeholder="fixture-model"></label>
+            <label for="modelDisplayNameInput">표시 이름<input id="modelDisplayNameInput" autocomplete="off"></label>
             <label class="ext-check" for="modelEnabledInput"><input type="checkbox" id="modelEnabledInput" checked>사용</label>
+            <fieldset class="ext-grades">
+              <legend>보일 등급</legend>
+              <div class="ext-inline">
+                <label class="ext-check"><input type="checkbox" name="modelVisibleTier" value="free">Free</label>
+                <label class="ext-check"><input type="checkbox" name="modelVisibleTier" value="plus">Plus</label>
+                <label class="ext-check"><input type="checkbox" name="modelVisibleTier" value="pro">Pro</label>
+                <label class="ext-check"><input type="checkbox" name="modelVisibleTier" value="max">Max</label>
+                <label class="ext-check"><input type="checkbox" name="modelVisibleTier" value="admin">관리자</label>
+              </div>
+            </fieldset>
+            <label class="ext-check" for="modelDefaultInput"><input type="checkbox" id="modelDefaultInput" aria-describedby="modelDefaultNote">기본 후보로 표시</label>
           </div>
+          <p class="route-note" id="modelDefaultNote">실제 기본 모델은 등급별 실행 경로에서 설정합니다.</p>
           <div class="ext-actions">
-            <button type="button" class="btn" id="modelProbeBtn">점검</button>
-            <button type="button" class="btn primary" id="modelApplyBtn" disabled>등록</button>
+            <button type="button" class="btn" id="modelProbeBtn">시험 호출</button>
+            <button type="button" class="btn primary" id="modelApplyBtn" disabled>모델 등록</button>
+            <button type="button" class="btn" id="modelResetBtn">새로 입력</button>
           </div>
           <div class="preview" id="modelResult" aria-live="polite" hidden></div>
           <h3 class="ext-subhead">등록된 모델</h3>
-          <div class="ext-scroll"><table class="slot-table ext-table"><thead><tr><th>모델</th><th>프로바이더</th><th>상태</th><th>관리</th></tr></thead><tbody id="modelAdminBody"><tr><td colspan="4" class="placeholder">불러오는 중입니다.</td></tr></tbody></table></div>
+          <div class="ext-scroll"><table class="slot-table ext-table"><thead><tr><th>모델</th><th>프로바이더</th><th>등급</th><th>상태</th><th>관리</th></tr></thead><tbody id="modelAdminBody"><tr><td colspan="5" class="placeholder">불러오는 중입니다.</td></tr></tbody></table></div>
           <h3 class="ext-subhead">퇴역한 모델</h3>
           <div class="ext-scroll"><table class="slot-table ext-table"><thead><tr><th>모델 ID</th><th>관리</th></tr></thead><tbody id="retiredBody"><tr><td colspan="2" class="placeholder">불러오는 중입니다.</td></tr></tbody></table></div>
         </section>
@@ -153,7 +159,11 @@
           <section class="panel catalog" aria-labelledby="catalogHeading">
             <div class="section-head"><h2 id="catalogHeading">모델 선택</h2><span id="catalogStatus" class="tiny-status">확인 중</span></div>
             <label class="search"><span aria-hidden="true">⌕</span><input id="modelSearch" placeholder="모델 이름 검색" type="search" autocomplete="off" aria-label="모델 검색"></label>
-            <div id="modelList" class="model-list" aria-label="B14 전체 등록 모델"><p class="placeholder">모델 목록을 확인하고 있습니다.</p></div>
+            <label class="setting-item" for="catalogGrade"><span>등급별 모델</span><select id="catalogGrade">
+              <option value="">전체 등급</option><option value="free">Free</option><option value="plus">Plus</option>
+              <option value="pro">Pro</option><option value="max">Max</option><option value="admin">관리자</option>
+            </select></label>
+            <div id="modelList" class="model-list" aria-label="B14 등록 모델"><p class="placeholder">모델 목록을 확인하고 있습니다.</p></div>
             <button type="button" class="text-button catalog-note" id="catalogInfoBtn">목록 기준 <span aria-hidden="true">ⓘ</span></button>
           </section>
 
