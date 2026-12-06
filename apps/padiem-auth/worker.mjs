@@ -360,7 +360,9 @@ function durableStateBindingFor(env) {
   if (!env.AUTH_STATE?.get || !env.AUTH_STATE?.idFromName) throw new Error('auth state binding missing');
   return (name) => new Proxy({}, { get(_target, method) { return async (args) => {
     const stub = env.AUTH_STATE.get(env.AUTH_STATE.idFromName(name));
-    const response = await stub.fetch(`https://internal/${method}`, { method: 'POST', body: JSON.stringify(args) });
+    // #9489: the DO side always parses a JSON body, so a missing args object
+    // must still arrive as {} and never as an empty body.
+    const response = await stub.fetch(`https://internal/${method}`, { method: 'POST', body: JSON.stringify(args ?? {}) });
     if (!response.ok) throw new Error('state failed');
     return (await response.json()).value;
   }; } });
@@ -374,7 +376,9 @@ function com2StateBindingFor(env, fetcher) {
   const base = origin.replace(/\/+$/, '');
   const request = async (name, method, args) => {
     const path = `/rpc/${method}`;
-    const body = encoder.encode(JSON.stringify({ name, args }));
+    // #9489: the state server requires exactly the keys args,name, so a
+    // missing args object must still arrive as {} and never be dropped.
+    const body = encoder.encode(JSON.stringify({ name, args: args ?? {} }));
     const headers = await signStateRpc({ secret, path, at: epoch(), nonce: crypto.randomUUID(), body });
     const response = await fetcher(base + path, { method: 'POST', redirect: 'manual', headers, body, signal: AbortSignal.timeout(10_000) });
     if (!response.ok) throw new Error('state failed');
