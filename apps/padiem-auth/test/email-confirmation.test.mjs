@@ -6,6 +6,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, createHmac } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { saveBookmarkMarker } from '../tools/pitr.mjs';
 import { AuthState } from '../state.mjs';
 import worker, { createApp, AuthStateObject } from '../worker.mjs';
 import { EMAIL_CONFIRMATION_TTL_SECONDS, confirmationTokenDigest, emailConfirmationRedirectFor } from '../email-confirmation.mjs';
@@ -152,8 +156,9 @@ test('switch off: no mail or page, while a recorded confirmation still verifies 
   for (const method of ['passwordEmailConfirmed', 'reserveEmailConfirmation', 'recordEmailConfirmationToken', 'completeEmailConfirmation']) {
     assert.equal((await f.registry.fetch(new Request('https://internal/' + method, { method: 'POST', body: '{}' }))).status, 404);
   }
-  // Mail delivery is switched off; the stored operator adoption is independent.
-  f.registry.sql.exec('INSERT INTO email_confirmations SELECT fingerprint,?,? FROM google_accounts', EPOCH, 1000);
+  // Both persona adoption and PITR adoption remain readable when mail delivery
+  // is off. adoption_id is nullable for these directly recorded decisions.
+  f.registry.sql.exec('INSERT INTO email_confirmations SELECT fingerprint,?,?,NULL FROM google_accounts', EPOCH, 1000);
   assert.equal((await f.enter('login', 'new@example.invalid')).profile.email_verified, true);
 });
 
@@ -226,31 +231,41 @@ test('existing-account adoption is dry-run first, idempotent, authenticated and 
   await f.enter('signup', 'second@example.invalid', { ip: '192.0.2.8' });
   const dry = await post({});
   assert.equal(dry.status, 200);
-  assert.deepEqual(await dry.json(), { ok: true, apply: false, total_accounts: 2, already_verified: 0, updated: 0, verified: 0, remaining: 2 });
+  assert.deepEqual(await dry.json(), { ok: true, apply: false, total_accounts: 2, already_verified: 0, updated: 0, verified: 0, remaining: 2, confirmation_run_id: null, confirmed_at: 1000 });
   assert.equal(f.registry.sql.exec('SELECT COUNT(*) AS count FROM email_confirmations').toArray()[0].count, 0);
   for (const bad of [{ apply: false }, { apply: true, extra: 1 }, null, []]) assert.equal((await post(bad)).status, 400);
-  const applied = await post({ apply: true });
-  assert.deepEqual(await applied.json(), { ok: true, apply: true, total_accounts: 2, already_verified: 0, updated: 2, verified: 2, remaining: 0 });
-  const repeated = await post({ apply: true });
+  const applied = await post({ apply: true, pitrBookmark: 'a'.repeat(43), confirmationRunId: crypto.randomUUID() });
+  const appliedBody = await applied.json();
+  assert.deepEqual(appliedBody, { ok: true, apply: true, total_accounts: 2, already_verified: 0, updated: 2, verified: 2, remaining: 0, confirmation_run_id: appliedBody.confirmation_run_id, confirmed_at: 1000 });
+  assert.match(appliedBody.confirmation_run_id, /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  const repeated = await post({ apply: true, pitrBookmark: 'a'.repeat(43), confirmationRunId: appliedBody.confirmation_run_id });
   assert.equal((await repeated.json()).updated, 0);
   assert.equal(sends(f).length, 0, 'adoption never sends mail');
   const otherAdmin = await f.app.fetch(new Request(`${url}/internal/email-confirmation/backfill`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer wrong-secret-that-is-long-enough' }, body: '{}' }));
   assert.equal(otherAdmin.status, 401);
 });
 
-test('the operator helper defaults to dry-run and only --apply changes its payload', async () => {
+test('the operator helper defaults to dry-run and only --apply changes its payload', async t => {
   const secret = 'synthetic-admin-secret-32chars-minimum';
+  const temp = mkdtempSync(join(tmpdir(), 'auth-backfill-meta-'));
+  t.after(() => rmSync(temp, { recursive: true, force: true }));
+  const bookmarkFile = join(temp, 'before.json');
+  await saveBookmarkMarker({ file: bookmarkFile, bookmark: 'a'.repeat(43) });
   const calls = [];
   const fetcher = async (address, options) => {
     calls.push({ address: String(address), options });
-    const apply = JSON.parse(options.body).apply === true;
-    return Response.json({ ok: true, apply, total_accounts: 2, already_verified: 1, updated: apply ? 1 : 0, verified: apply ? 2 : 1, remaining: apply ? 0 : 1 });
+    const payload = JSON.parse(options.body);
+    const apply = payload.apply === true;
+    return Response.json({ ok: true, apply, total_accounts: 2, already_verified: 1, updated: apply ? 1 : 0, verified: apply ? 2 : 1, remaining: apply ? 0 : 1, confirmation_run_id: payload.confirmationRunId ?? null, confirmed_at: apply ? 1000 : 1000 });
   };
-  assert.equal((await emailConfirmationBackfill({ secret, fetcher })).updated, 0);
-  assert.equal((await emailConfirmationBackfill({ secret, apply: true, fetcher })).remaining, 0);
-  assert.deepEqual(calls.map(call => call.options.body), ['{}', '{"apply":true}']);
+  assert.equal((await emailConfirmationBackfill({ secret, bookmarkFile, fetcher })).updated, 0);
+  assert.equal((await emailConfirmationBackfill({ secret, apply: true, bookmarkFile, fetcher })).remaining, 0);
+  assert.deepEqual(calls.map(call => call.options.body), ['{}', `{"apply":true,"pitrBookmark":"${'a'.repeat(43)}","confirmationRunId":"${calls[1] ? JSON.parse(calls[1].options.body).confirmationRunId : ''}"}`]);
+  const marker = await import('../tools/pitr.mjs').then(({ loadBookmarkMarker }) => loadBookmarkMarker(bookmarkFile, { adoptionRequired: true }));
+  assert.equal(marker.confirmed_at, 1000);
+  assert.match(marker.confirmation_run_id, /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
   for (const origin of ['https://outside.example/path', 'http://auth.padiem.net']) {
-    await assert.rejects(() => emailConfirmationBackfill({ secret, origin, fetcher }), /invalid_origin/);
+    await assert.rejects(() => emailConfirmationBackfill({ secret, origin, bookmarkFile, fetcher }), /invalid_origin/);
   }
 });
 

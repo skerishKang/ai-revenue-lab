@@ -1,5 +1,7 @@
 // Storage primitive only. Callers must authenticate the client and hash tokens first.
 // One Durable Object per session serializes code consumption and refresh rotation.
+import { validConfirmationRunId, validPitrBookmark } from './pitr-backup.mjs';
+
 export class AuthState {
   constructor(state, { lazySchema = false } = {}) {
     this.storage = state.storage;
@@ -91,6 +93,7 @@ export class AuthState {
     this.sql.exec(`CREATE TABLE IF NOT EXISTS email_confirmations (
       fingerprint TEXT PRIMARY KEY, epoch TEXT NOT NULL, confirmed_at INTEGER NOT NULL
     )`);
+    try { this.sql.exec('ALTER TABLE email_confirmations ADD COLUMN adoption_id TEXT'); } catch { /* column already exists */ }
     this.sql.exec(`CREATE TABLE IF NOT EXISTS email_confirmation_budget (
       scope TEXT NOT NULL, bucket INTEGER NOT NULL, used INTEGER NOT NULL, PRIMARY KEY(scope, bucket)
     )`);
@@ -229,21 +232,22 @@ export class AuthState {
   // default; only apply=true inserts and only for rows not already confirmed.
   // Password confirmations use their current credential epoch. A Google-only
   // historical identity has no password epoch and intentionally gets ''.
-  emailConfirmationBackfill({ apply = false, now }) {
-    if (apply !== false && apply !== true || !Number.isSafeInteger(now)) return null;
+  emailConfirmationBackfill({ apply = false, now, pitrBookmark = null, confirmationRunId = null }) {
+    if (apply !== false && apply !== true || !Number.isSafeInteger(now) ||
+        apply && (!validPitrBookmark(pitrBookmark) || !validConfirmationRunId(confirmationRunId))) return null;
     return this.storage.transactionSync(() => {
       const count = sql => this.sql.exec(sql).toArray()[0].count;
       const before = {
         total_accounts: count('SELECT COUNT(*) AS count FROM google_accounts'),
         already_verified: count('SELECT COUNT(*) AS count FROM email_confirmations WHERE fingerprint IN (SELECT fingerprint FROM google_accounts)'),
       };
-      if (apply) this.sql.exec(`INSERT INTO email_confirmations(fingerprint,epoch,confirmed_at)
-        SELECT a.fingerprint,COALESCE(e.epoch,''),? FROM google_accounts a
+      if (apply) this.sql.exec(`INSERT INTO email_confirmations(fingerprint,epoch,confirmed_at,adoption_id)
+        SELECT a.fingerprint,COALESCE(e.epoch,''),?,? FROM google_accounts a
         LEFT JOIN password_credential_epochs e ON e.fingerprint=a.fingerprint
-        WHERE NOT EXISTS (SELECT 1 FROM email_confirmations c WHERE c.fingerprint=a.fingerprint)`, now);
+        WHERE NOT EXISTS (SELECT 1 FROM email_confirmations c WHERE c.fingerprint=a.fingerprint)`, now, confirmationRunId);
       const verifiedAfter = count('SELECT COUNT(*) AS count FROM email_confirmations WHERE fingerprint IN (SELECT fingerprint FROM google_accounts)');
       return { ok: true, apply, ...before, updated: verifiedAfter - before.already_verified,
-        verified: verifiedAfter, remaining: before.total_accounts - verifiedAfter };
+        verified: verifiedAfter, remaining: before.total_accounts - verifiedAfter, confirmation_run_id: confirmationRunId, confirmed_at: now };
     });
   }
 
