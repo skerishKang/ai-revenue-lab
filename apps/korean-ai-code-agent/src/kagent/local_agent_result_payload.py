@@ -15,6 +15,8 @@ from .local_agent_shell_streams import combine_process_streams, read_system_shel
 
 _UTF16_LE = "utf-16-le"
 _UTF16_BE = "utf-16-be"
+_UTF8_BOM = b"\xef\xbb\xbf"
+_UTF8_BOM_CODEC = "utf-8-sig"
 _BOM_CODECS = ((b"\xff\xfe", _UTF16_LE), (b"\xfe\xff", _UTF16_BE))
 _LINE_FEED = re.compile(b"\n")
 _DISPLAY_CONTROLS = {
@@ -72,6 +74,14 @@ def _wide_tail_codec(body: bytes) -> str | None:
 
 
 def _decode_line(body: bytes, codec: str | None) -> tuple[str, str | None, bool]:
+    if body.startswith(_UTF8_BOM):
+        # A UTF-8 BOM names the encoding before any NUL or fallback guess, and
+        # its marker is not part of what the command printed.
+        body = body[len(_UTF8_BOM):]
+        try:
+            return body.decode("utf-8"), _UTF8_BOM_CODEC, False
+        except UnicodeDecodeError:
+            return body.decode("utf-8", errors="replace"), _UTF8_BOM_CODEC, True
     if codec is not None:
         for bom, bom_codec in _BOM_CODECS:
             if codec == bom_codec and body.startswith(bom):
@@ -97,13 +107,15 @@ def _decode_line(body: bytes, codec: str | None) -> tuple[str, str | None, bool]
 def _command_text(body: bytes) -> tuple[str, str | None, bool]:
     # Keep the common clean UTF-8 path whole, including every newline and edge.
     if b"\x00" not in body:
+        codec = _UTF8_BOM_CODEC if body.startswith(_UTF8_BOM) else "utf-8"
         try:
-            text = body.decode("utf-8")
+            text = body.decode(codec)
         except UnicodeDecodeError:
             pass
         else:
             display = text.translate(_DISPLAY_CONTROLS)
-            return display, None, display != text
+            encoding = _UTF8_BOM_CODEC if codec == _UTF8_BOM_CODEC else None
+            return display, encoding, display != text
 
     lines = []
     encodings = set()
