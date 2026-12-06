@@ -37,6 +37,12 @@ def pc_document_read_error_answer(code: str) -> str | None:
     return _DOCUMENT_ERROR_ANSWERS.get(code)
 
 
+#: A byte range answer names the source encoding only when it is UTF-16; a
+#: UTF-8 range carries no field. Anything else is not a range this lane read.
+_UTF16_ENCODINGS = frozenset({"utf-16-le", "utf-16-be"})
+_RANGE_ENCODINGS = frozenset({"utf-8"}) | _UTF16_ENCODINGS
+
+
 def valid_chunk_selectors(
     selectors: object, *, limits: PcToolLimits = MEMBER_LIMITS,
 ) -> bool:
@@ -246,6 +252,7 @@ def pc_chunk_projection(
     text = parsed.get("text")
     partial = parsed.get("partial")
     text_chars = parsed.get("text_chars")
+    encoding = parsed.get("encoding")
     # A byte range is the file's own bytes, so a carriage return (the first half of a Windows line end) is text
     # there; any other control character still means the answer is not text. Other units keep the old rule.
     text_controls = "\n\r\t" if unit == "bytes" else "\n\t"
@@ -260,6 +267,7 @@ def pc_chunk_projection(
         or any(ord(ch) < 32 and ch not in text_controls for ch in text)
         or (partial is not None and not isinstance(partial, bool))
         or (text_chars is not None and (type(text_chars) is not int or text_chars < 0))
+        or (encoding is not None and encoding not in _RANGE_ENCODINGS)
     ):
         raise ToolHandlerError(
             "pc_chunk_output_invalid", "PC range answer shape is invalid",
@@ -274,10 +282,43 @@ def pc_chunk_projection(
             raise ToolHandlerError(
                 "pc_chunk_output_invalid", "PC range answer shape is invalid",
             )
+    # #9124 17: 조각 공급은 순서대로 이어져야 한다 — 한 답은 자기 offset 부터
+    # next_offset 전까지의 원본을 하나도 빠뜨리지 않고, 겹쳐 보내지도 않는다.
+    # 빠진 구간(누락)과 되돌아온 구간(중복)은 모델이 읽지 못한 바이트를 넘긴
+    # 것과 같으므로 결과가 아니라 거부다. 허용되는 차이는 시작 정렬뿐이다:
+    # UTF-8 바이트 답은 임의 offset 의 앞 최대 3바이트(연속 바이트), UTF-16 답은
+    # BOM 자리 2바이트. eof 는 원본의 끝에서만 참일 수 있다.
+    consumed = next_offset - start
+    try:
+        if unit == "bytes" and encoding in _UTF16_ENCODINGS:
+            # UTF-16 답의 한 글자는 원본 2바이트이고, 첫 답은 BOM 2바이트를
+            # 건너뛰고 시작할 수 있다.
+            delivered, slack = len(text.encode("utf-16-le")), 2
+        elif unit == "bytes":
+            delivered, slack = len(text.encode("utf-8")), 3
+        else:
+            # 문서 추출 텍스트의 offset 은 UTF-16 코드 단위다. 대리 쌍을 두 단위로
+            # 세지 않으면 다음 조각의 offset 과 어긋난다.
+            delivered, slack = len(text.encode("utf-16-le")) // 2, 0
+    except UnicodeEncodeError as exc:
+        raise ToolHandlerError(
+            "pc_chunk_output_invalid", "PC range answer carries an unpaired surrogate",
+        ) from exc
+    if not delivered <= consumed <= delivered + slack:
+        raise ToolHandlerError(
+            "pc_chunk_output_invalid", "PC range answer skips or repeats its own range",
+        )
+    source_end = size if unit == "bytes" else text_chars
+    if eof and source_end is not None and next_offset != source_end:
+        raise ToolHandlerError(
+            "pc_chunk_output_invalid", "PC range answer ends before the source",
+        )
     projection = {
         "ok": True, "unit": unit, "size_bytes": size,
         "offset": start, "next_offset": next_offset, "eof": eof, "text": text,
     }
+    if encoding is not None:
+        projection["encoding"] = encoding
     if partial is not None:
         projection["partial"] = partial
     if text_chars is not None:

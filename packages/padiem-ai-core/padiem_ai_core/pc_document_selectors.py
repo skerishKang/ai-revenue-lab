@@ -14,7 +14,20 @@ _RANGE = re.compile(r"([A-Z]{1,3})([1-9][0-9]{0,6}):([A-Z]{1,3})([1-9][0-9]{0,6}
 def valid_pdf_selection(
     page: object, page_count: object, *, max_page_count: int | None = PDF_MAX_PAGE_COUNT,
 ) -> bool:
-    """Validate the selector; None is reserved for a server-verified admin."""
+    """Validate the selector; None is reserved for a server-verified admin.
+
+    ``max_page_count=None`` widens how many pages one answer *requests*.
+
+    #9124 17a: the ``1 << 40`` address ceiling below is kept for every grade,
+    including the verified administrator whose row has no product bound of ours
+    (``ADMIN_LIMITS.read_pdf_max_pages is None``). It is not a document limit — a
+    real page number is far below it. It is the parse-time refusal that stops an
+    extreme sparse page number from reaching the PC as a signed seek, and it is
+    applied where the selector is parsed (Core, Engine client, Chat, PC child),
+    not where a grade is decided. Removing it for administrators would delete
+    that refusal without widening any real read, so it stays; the grade decision
+    (``max_page_count``) remains separate and is the only thing a grade changes.
+    """
     return (type(page) is int and type(page_count) is int
             and 1 <= page <= (1 << 40) and 1 <= page_count
             and (max_page_count is None or page_count <= max_page_count))
