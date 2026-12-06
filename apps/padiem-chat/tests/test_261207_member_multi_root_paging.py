@@ -23,6 +23,7 @@ import pytest
 from app import claw_pc_walk as walk_module
 from app.claw_pc_walk import pc_walk_command
 
+CHECKPOINT_SUFFIX = "json"
 POWERSHELL = shutil.which("powershell.exe")
 WINDOWS = pytest.mark.skipif(not POWERSHELL, reason="Windows PowerShell required")
 REPO = Path(__file__).resolve().parents[3]
@@ -150,7 +151,7 @@ def test_member_session_budget_stops_the_next_page(tmp_path):
     # The session clock is carried in the checkpoint: age both checkpoints the
     # page would read next, then ask for the next page of the same session.
     for session in (first["search_id"], first["next_cursor"]):
-        file = tmp_path / "checkpoints" / (session + ".json")
+        file = tmp_path / "checkpoints" / f"{session}.{CHECKPOINT_SUFFIX}"
         record = json.loads(file.read_text(encoding="utf-8"))
         record["started"] = "2020-01-01T00:00:00.0000000Z"
         file.write_text(json.dumps(record), encoding="utf-8")

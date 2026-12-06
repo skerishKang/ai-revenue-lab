@@ -30,10 +30,14 @@ def search_pc_page(
     # the whole-search totals (None for the administrator). A member's
     # single-root search keeps its established pager.
     multiple = bool(pairs[1:])
+    # #8037: a command that touches a registered share names it before any
+    # folder operation, so the connector can time the share call. The walk
+    # lane carries the same declaration as the one-shot command it replaces.
+    prefix = share_command_prefix(roots)
     if ((multiple or limits.legacy_search_max_results is None)
             and (cursor is None or WALK_CURSOR.fullmatch(cursor))):
         seconds = limits.search_session_seconds
-        return pc_walk_command(
+        return prefix + pc_walk_command(
             roots=pairs, mode=mode, query=query, owner=owner, device=device, request_ref=request_ref,
             cursor=cursor, page_size=size, cancel=cancel, parser_ready=parser_ready,
             max_results=limits.search_max_results,
@@ -67,7 +71,7 @@ def search_pc_page(
         session_time_ms=None if duration is None else duration * 1000,
         parser_ready=parser_ready,
     )
-    return share_command_prefix(roots) + command
+    return prefix + command
 
 
 def list_pc_page(
