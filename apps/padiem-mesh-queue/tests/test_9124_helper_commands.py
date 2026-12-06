@@ -212,7 +212,7 @@ class Loop:
         loop = self
 
         class NoRead:
-            def read_bytes(self, **_):
+            def read_bytes(self, *, node_ref, file_path, timeout_seconds=30, max_bytes=None):
                 raise AssertionError("the PC is never read on this path")
 
         def transport(path, payload):
