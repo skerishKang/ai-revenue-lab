@@ -141,4 +141,4 @@ def test_the_new_code_is_listed_with_the_others():
 
 def test_the_helper_version_is_the_one_this_change_ships():
     from claw_connect import CONNECT_VERSION
-    assert CONNECT_VERSION == "0.3.0-rc6"
+    assert CONNECT_VERSION == "0.3.0-rc7"
