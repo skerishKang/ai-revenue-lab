@@ -285,12 +285,20 @@ exit 0
       if(-not $start.FileName){ [Console]::Error.WriteLine('shell_unavailable'); exit 127 }
       $file=[IO.Path]::Combine($folder,'command.sh')
       [IO.File]::WriteAllText($file,[string]$material.command,$utf8)
+      # Same login environment as the short inline bash (-lc). A profile that
+      # reads stdin waits forever on an inherited pipe, so that pipe is closed
+      # before the shell starts its work.
+      $start.EnvironmentVariables['PADIEM_SHELL_INPUT_FILE']=$file
+      $start.RedirectStandardInput=$true
       $start.Arguments='--login "'+$file+'"'
     }
     default {throw 'shell_unavailable'}
   }
   $process=[Diagnostics.Process]::Start($start)
-  try { $process.WaitForExit(); exit $process.ExitCode } finally { $process.Dispose() }
+  try {
+    if($material.shell -eq 'bash'){ try{$process.StandardInput.Close()}catch{} }
+    $process.WaitForExit(); exit $process.ExitCode
+  } finally { $process.Dispose() }
 } catch {
   $reason=$_.Exception.GetBaseException()
   $code=if($reason -is [ComponentModel.Win32Exception]) { 'windows_error_'+$reason.NativeErrorCode+': ' } else { '' }
