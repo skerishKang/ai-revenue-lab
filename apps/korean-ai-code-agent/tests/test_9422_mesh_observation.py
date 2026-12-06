@@ -19,7 +19,7 @@ from kagent.local_agent_mesh_failover import (
 from kagent.local_agent_mesh_judgement import MAINTENANCE_CAP_SECONDS, maintenance_active
 from kagent.local_agent_mesh_judgement import main as maintenance_main
 from kagent.local_agent_mesh_observation import main as report_main
-from tests.test_9422_fault_judgement import FIXTURE, Rig, _Folder, utc
+from test_9422_fault_judgement import FIXTURE, Rig, _Folder, utc
 
 
 def iso(stamp):
