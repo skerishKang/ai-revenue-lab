@@ -24,6 +24,13 @@ from .local_agent_meshcentral_command_port import (
 from .local_agent_mesh_console_minute import console_exchange
 from .local_agent_meshcentral_dispatch_job import checked_dispatch_id, dispatch_job_stop_ps
 from .local_agent_meshcentral_stop import MeshCentralCommandRefused
+from .local_agent_meshcentral_system_shell import (
+    LAUNCH_RECEIPT_CHECK,
+    SystemShellLease,
+    protected_launch_directory,
+    protected_observation,
+    protected_worker,
+)
 from .local_agent_output_page_envelope import value_chars
 from .local_agent_pc_job_folder_retention import retention_days as job_folder_days, sweep_script
 
@@ -47,12 +54,23 @@ $receipt=Join-Path $dir 'process.json'
 $stdout=Join-Path $dir 'stdout.txt'
 """
 
-_START = r"""
-$ErrorActionPreference='Stop'
+_USER_DIRECTORY = r"""
 if(Test-Path -LiteralPath $receipt){
   'PADIEM_DETACHED:started'; return
 }
 [void][IO.Directory]::CreateDirectory($dir)
+"""
+_USER_RECEIPT = r"""
+  $stamp=$child.StartTime.ToFileTimeUtc()
+  $data=@{pid=$child.Id;created=$stamp} | ConvertTo-Json -Compress
+  $temporary=Join-Path $dir 'process.tmp'
+  [IO.File]::WriteAllText($temporary,$data)
+  [IO.File]::Move($temporary,$receipt)
+"""
+
+_START = r"""
+$ErrorActionPreference='Stop'
+@@DIRECTORY@@
 $claim=Join-Path $dir 'launch'
 try {
   $reservation=[IO.File]::Open($claim,'CreateNew','Write','None')
@@ -70,15 +88,13 @@ $child=Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -WindowStyle
 )
 $exited=$false
 try {
-  $stamp=$child.StartTime.ToFileTimeUtc()
-  $data=@{pid=$child.Id;created=$stamp} | ConvertTo-Json -Compress
-  $temporary=Join-Path $dir 'process.tmp'
-  [IO.File]::WriteAllText($temporary,$data)
-  [IO.File]::Move($temporary,$receipt)@@SWEEP@@
+  @@RECEIPT@@
+  @@SWEEP@@
   # A short task usually ends inside this grace. Its answer then comes back in
   # this same exchange, so the console is never handed on for it.
   $exited=$child.WaitForExit(@@GRACE_MS@@)
 } finally { $child.Dispose() }
+@@CHECK@@
 if($exited){
   'PADIEM_DETACHED:finished'
   if(Test-Path -LiteralPath $stdout){ [IO.File]::ReadAllText($stdout,[Text.Encoding]::UTF8) }
@@ -94,6 +110,7 @@ if(-not (Test-Path -LiteralPath $receipt)){
 try {
   $record=Get-Content -LiteralPath $receipt -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
   if ([int]$record.pid -le 0 -or [int64]$record.created -le 0) { throw 'invalid receipt' }
+  @@SCOPE@@
   $child=Get-Process -Id ([int]$record.pid) -ErrorAction SilentlyContinue
   $running=$child -and $child.StartTime.ToFileTimeUtc() -eq [int64]$record.created
 } catch { 'PADIEM_DETACHED:unknown'; return }
@@ -102,6 +119,7 @@ if($running){
   'PADIEM_DETACHED:running'; return
 }
 $stopped=Join-Path $dir 'stopped'
+@@EXPIRED@@
 if(Test-Path -LiteralPath $stopped){ 'PADIEM_DETACHED:stopped' }
 else { 'PADIEM_DETACHED:finished' }
 if(Test-Path -LiteralPath $stdout){ [IO.File]::ReadAllText($stdout,[Text.Encoding]::UTF8) }
@@ -133,6 +151,7 @@ def detached_envelope_tag(dispatch_id: str, nonce: str) -> str:
 
 def detached_launch_script(
     command: str, dispatch_id: str, *, envelope_tag: str, host_tag=None, retention_days=None,
+    system_lease: SystemShellLease | None = None,
 ) -> str:
     """The script that starts one job. ``retention_days`` (None: off) also removes this lane's old, ended job
     folders on the PC, see local_agent_pc_job_folder_retention; None leaves the script as it always was."""
@@ -151,7 +170,9 @@ def detached_launch_script(
         "} } catch { $__writer.WriteLine(($_ | Out-String));$__writer.Flush() }"
         "finally { $__writer.Dispose() }"
     )
-    wrapped = _wrap(stream_command, job, host_tag, envelope_tag=envelope_tag)
+    # SYSTEM's supervisor owns the Windows job. The inner worker only writes
+    # the same output envelope and never drops the supervisor's kill-on-close.
+    wrapped = _wrap(stream_command, job if system_lease is None else None, host_tag, envelope_tag=envelope_tag)
     marker = ENVELOPE_PREFIX + envelope_tag + ":"
     worker = "$__detachedResult=(& {\n" + wrapped + "\n} | Out-String)\n" + (
         "$__partialBytes=[IO.File]::ReadAllBytes((Join-Path $PSScriptRoot 'partial.bin'))\n"
@@ -163,21 +184,30 @@ $temporary=Join-Path $PSScriptRoot 'output.tmp'
 [IO.File]::WriteAllText($temporary,$__detachedResult,[Text.UTF8Encoding]::new($false))
 [IO.File]::Move($temporary,(Join-Path $PSScriptRoot 'stdout.txt'))
 """
-    data = gzip.compress(worker.encode("utf-8-sig"), mtime=0)
-    payload = base64.b64encode(data).decode("ascii")
-    grace = str(int(LAUNCH_GRACE_MS))
-    start = _START.replace("@@BODY@@", payload).replace("@@GRACE_MS@@", grace)
-    return _FILES.replace("@@ID@@", job) + start.replace("@@SWEEP@@", sweep_script(retention_days))
+    directory, receipt, check = _USER_DIRECTORY, _USER_RECEIPT, ""
+    if system_lease is not None:
+        directory, receipt, check = protected_launch_directory(system_lease), "", LAUNCH_RECEIPT_CHECK
+        worker = protected_worker(job, worker, system_lease, poll_seconds=POLL_INTERVAL_SECONDS)
+    payload = base64.b64encode(gzip.compress(worker.encode("utf-8-sig"), mtime=0)).decode("ascii")
+    return _FILES.replace("@@ID@@", job) + (
+        _START.replace("@@BODY@@", payload).replace("@@GRACE_MS@@", str(int(LAUNCH_GRACE_MS)))
+        .replace("@@SWEEP@@", sweep_script(retention_days))
+        .replace("@@DIRECTORY@@", directory).replace("@@RECEIPT@@", receipt).replace("@@CHECK@@", check)
+    )
 
 
-def detached_status_script(dispatch_id: str, *, stop: bool = False) -> str:
+def detached_status_script(dispatch_id: str, *, stop: bool = False, system_lease: SystemShellLease | None = None) -> str:
     job = checked_dispatch_id(dispatch_id)
-    stop_script = _STOP.replace("@@STOP_JOB@@", dispatch_job_stop_ps(job)) if stop else ""
     files = _FILES.replace("@@ID@@", job)
-    return "try {\n" + files + "} catch { 'PADIEM_DETACHED:unknown'; return }\n" + _OBSERVE.replace("@@STOP@@", stop_script)
-
-
-
+    scope, expired = "", ""
+    if system_lease is not None:
+        scope, control = protected_observation(system_lease, stop=stop)
+        expired = ("if([IO.File]::Exists($stopped) -and [IO.File]::ReadAllText($stopped) -ceq 'lease_expired')"
+                   "{ 'PADIEM_DETACHED:expired'; return }")
+    else:
+        control = _STOP.replace("@@STOP_JOB@@", dispatch_job_stop_ps(job)) if stop else ""
+    observe = _OBSERVE.replace("@@STOP@@", control).replace("@@SCOPE@@", scope).replace("@@EXPIRED@@", expired)
+    return "try {\n" + files + "} catch { 'PADIEM_DETACHED:unknown'; return }\n" + observe
 
 
 _ENVELOPE_PROBE = r"""  # The PC helper's reply is one JSON text; the executor cuts pages from its unwrapped output, which is
@@ -343,12 +373,17 @@ def _brought_the_ending(outcome) -> bool:
 def run_detached_shell(
     port, *, node_ref, dispatch_id, nonce, command, console_lock, on_started,
     cancel_probe, phase_observer, keep_dispatch_ids=(), user_mode=False,
+    system_lease: SystemShellLease | None = None, reconnect=False,
 ) -> MeshCentralCommandOutcome:
     """Use the console to start or inspect the process, with no execution deadline."""
     tag = detached_envelope_tag(dispatch_id, nonce)
     job = checked_dispatch_id(dispatch_id)
-    if cancel_probe():
+    if not reconnect and cancel_probe():
         return MeshCentralCommandOutcome("cancelled", None, b"")
+    if system_lease is not None and not reconnect:
+        system_lease.refresh()
+        if not system_lease.live:
+            return MeshCentralCommandOutcome("not_executed", None, b"")
 
     def exchange(script, kind, *, timeout_seconds=None, **options):
         # ``kind`` and ``seen`` only feed the console minute line; the exchange is unchanged.
@@ -361,13 +396,20 @@ def run_detached_shell(
                 seen.kind = "output"
             return outcome
 
-    launch = detached_launch_script(command, dispatch_id, envelope_tag=tag,
-                                    host_tag=getattr(port, "_host_tag", None), retention_days=job_folder_days())
-    try:
-        started, launched = _observed(exchange(launch, "start", deliver_as_file=True,
-                                               dispatch_id="dsp_" + secrets.token_hex(16)))
-    except MeshCentralCommandRefused:
-        started, launched = b"", b""
+    started, launched = b"", b""
+    if not reconnect:
+        launch = detached_launch_script(
+            command, dispatch_id, envelope_tag=tag, host_tag=getattr(port, "_host_tag", None),
+            retention_days=job_folder_days(), system_lease=system_lease,
+        )
+        try:
+            start_options = ({"timeout_seconds": STATUS_EXCHANGE_TIMEOUT_SECONDS, "reap_idle_on_timeout": False}
+                             if system_lease is not None else {})
+            started, launched = _observed(exchange(
+                launch, "start", deliver_as_file=True, dispatch_id="dsp_" + secrets.token_hex(16), **start_options,
+            ))
+        except MeshCentralCommandRefused:
+            pass
     if started == b"finished":
         # The task ended inside the launch exchange: its answer is already here,
         # and the console was never released, so there is nothing to hand back.
@@ -376,28 +418,30 @@ def run_detached_shell(
     acknowledged = False
     # Until the first running response, measure from the end of the launch exchange.
     last_reply_at = time.monotonic()
-    probe = detached_status_script(dispatch_id)
-    stop = detached_status_script(dispatch_id, stop=True)
     while True:
         # A transport failure during launch is ambiguous. Inspect the same job
         # instead of issuing the command a second time.
         if started == b"started" and not acknowledged:
             acknowledged = on_started()
+        stopping = cancel_probe()
+        if system_lease is not None and not stopping:
+            system_lease.refresh()
+        revoked = system_lease is not None and system_lease.revoked
+        control = stopping or revoked
         try:
-            stopping = cancel_probe()
+            script = detached_status_script(dispatch_id, stop=control, system_lease=system_lease)
             state, transcript = _observed(exchange(
-                stop if stopping else probe, "control" if stopping else "status",
-                timeout_seconds=STATUS_EXCHANGE_TIMEOUT_SECONDS,
-                reap_idle_on_timeout=False,
+                script, "control" if control else "status",
+                timeout_seconds=STATUS_EXCHANGE_TIMEOUT_SECONDS, reap_idle_on_timeout=False,
             ))
         except MeshCentralCommandRefused:
             state, transcript = b"", b""
         if state in (b"finished", b"stopped"):
             termination, code, output = parse_transcript(transcript, tag)
             if state == b"stopped" and termination in ("no_reply", "bad_reply"):
-                return MeshCentralCommandOutcome("cancelled", None, b"")
+                return MeshCentralCommandOutcome("no_reply" if revoked and not stopping else "cancelled", None, b"")
             return MeshCentralCommandOutcome(termination, code, _without_worker_location(output, job))
-        if state == b"missing":
+        if state in (b"missing", b"expired"):
             return MeshCentralCommandOutcome("no_reply", None, b"")
         if state == b"running":
             started = b"started"

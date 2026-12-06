@@ -443,7 +443,7 @@ def _b64(value: str) -> str:
     return base64.b64encode(value.encode("utf-8")).decode("ascii")
 
 
-def build_pc_shell_command(arguments: Mapping, *, output_shell: str | None = None) -> str:
+def build_pc_shell_command(arguments: Mapping, *, output_shell: str | None = None, capture_progress=False) -> str:
     """Encode command material into a static PowerShell dispatcher command.
 
     The command remains a parameter to the common Claw executor. Long-running
@@ -551,6 +551,10 @@ if($cands){[IO.File]::WriteAllText($tmp,$c);$args=@('--login',$tmp)}else{$tmp+='
   exit $code
 } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }
 """.replace("@@STREAMS@@", PC_SHELL_STREAMS_PREFIX)
+    if capture_progress:
+        from .pc_system_shell_progress import with_stdout_progress
+
+        script = with_stdout_progress(script)
     script_b64 = base64.b64encode(script.strip().encode("utf-16-le")).decode("ascii")
     # PowerShell command text is fixed, and user values are base64 data only.
     # The executor runs this command inside its own PowerShell envelope and
@@ -1288,7 +1292,7 @@ async def execute_pc_shell_start(request, *, uid, workspace_id, device_id, run_i
         )
     else:
         command = (build_pc_shell_user_material(arguments) if user_mode
-                   else build_pc_shell_command(arguments))
+                   else build_pc_shell_command(arguments, capture_progress=detach_console))
     keyed = "retry_key" in arguments
     response = await _dispatch_command(
         request, command=command, run_id=run_id, device_id=device_id,
@@ -1323,10 +1327,8 @@ async def execute_pc_shell_start(request, *, uid, workspace_id, device_id, run_i
 
 
 def _pc_shell_detaches_console(mode) -> bool:
-    """A user-mode one-shot shell runs detached: the PC holds its console only for
-    the launch and each status exchange, so other commands are not held behind it.
-    System mode keeps the console for its whole run (unchanged)."""
-    return mode == "user"
+    """One-shot shells give the console back between execution and status exchanges."""
+    return mode in (None, "user", "system")
 
 
 async def execute_pc_shell(request, *, uid, subject_id, workspace_id, device_id,
