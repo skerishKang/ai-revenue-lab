@@ -18,9 +18,14 @@ def test_the_free_platform_lane_allows_one_same_route_retry():
 
 
 def test_the_local_host_reads_the_central_admin_email_setting():
+    # #4428 follow-up: the host applies the same single operator bootstrap as
+    # the Worker entrypoint, so B66 is no longer silently unconfigured there.
     assert (
-        'central_model_admin_google_email=os.getenv(\n'
-        '            "PADIEM_CENTRAL_MODEL_ADMIN_GOOGLE_EMAIL", ""\n'
-        '        ).strip(),'
-        in LOCAL
-    )
+        'b66_admin_google_email, central_model_admin_google_email = resolve_super_admin_bootstrap(\n'
+        '        shared=os.getenv("PADIEM_SUPER_ADMIN_GOOGLE_EMAIL"),\n'
+        '        legacy_b66=os.getenv("B66_ADMIN_GOOGLE_EMAIL"),\n'
+        '        legacy_central=os.getenv("PADIEM_CENTRAL_MODEL_ADMIN_GOOGLE_EMAIL"),\n'
+        '    )'
+    ) in LOCAL
+    assert 'b66_admin_google_email=b66_admin_google_email,' in LOCAL
+    assert 'central_model_admin_google_email=central_model_admin_google_email,' in LOCAL

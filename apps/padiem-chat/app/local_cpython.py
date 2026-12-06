@@ -48,6 +48,7 @@ from .control_plane_identity_worker import CloudflareControlPlaneIdentityAuthori
 from . import sqlite_settings as sqlite_policy
 from .d1_sqlite import SqliteD1
 from .dispatch_quota import DispatchAwareB14Client, _refund_active_reservation
+from .padiem_super_admin_bootstrap import resolve_super_admin_bootstrap
 from .push_http_transport import build_host_push_transport
 from .grounding import GroundedChatService
 from .history import D1HistoryStore
@@ -1147,6 +1148,16 @@ def build_app(*, outbound_http_client: httpx.AsyncClient | None = None):
         "[local] engine_lanes="
         + ("mounted_pending_source" if oracle_mesh_return_source is not None else "unmounted")
     )
+    # The same single operator bootstrap the Worker entrypoint applies: one
+    # shared binding wins only when every explicitly present legacy binding
+    # agrees, and any conflict or invalid shared value fails BOTH products
+    # closed. Environment variables map exactly like Worker bindings: an unset
+    # name is absent (None), a set-but-empty value is present and invalid.
+    b66_admin_google_email, central_model_admin_google_email = resolve_super_admin_bootstrap(
+        shared=os.getenv("PADIEM_SUPER_ADMIN_GOOGLE_EMAIL"),
+        legacy_b66=os.getenv("B66_ADMIN_GOOGLE_EMAIL"),
+        legacy_central=os.getenv("PADIEM_CENTRAL_MODEL_ADMIN_GOOGLE_EMAIL"),
+    )
 
     app = create_app(
         shared_login_flow=shared_login_flow,
@@ -1166,9 +1177,8 @@ def build_app(*, outbound_http_client: httpx.AsyncClient | None = None):
         b66_pdf_renderer_client=pdf_renderer,
         github_oauth_store=github_oauth_store,
         github_oauth_provider=github_oauth_provider,
-        central_model_admin_google_email=os.getenv(
-            "PADIEM_CENTRAL_MODEL_ADMIN_GOOGLE_EMAIL", ""
-        ).strip(),
+        b66_admin_google_email=b66_admin_google_email,
+        central_model_admin_google_email=central_model_admin_google_email,
         # The central route dashboard signs its confirmation receipts with this
         # server-only key. The Worker reads it from a secret binding; the host
         # reads the same name from its EnvironmentFile. Absent or malformed

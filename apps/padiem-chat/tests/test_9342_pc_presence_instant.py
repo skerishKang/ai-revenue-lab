@@ -18,7 +18,11 @@ from app import pc_presence_instant as instant
 from app.chat_pc_drive import pc_execution_readiness
 from app.claw_local_access_source import mesh_presence_connected
 
-NOW = datetime(2026, 12, 6, 0, 0, 0, tzinfo=timezone.utc)
+# The fixture used to pin a fixed instant (2026-12-06 midnight); once the real
+# clock passed it by more than the 180 s window, every read judged its receipts
+# stale and the asks assertions broke - a date-dependent failure, not a rule
+# change. Anchor NOW to the running clock so the ages below stay what they mean.
+NOW = datetime.now(timezone.utc)
 DEVICE = "node//memberpc@Dd2cdFixture"
 OTHER = "node//otherpc@Dd2cdFixture"
 
@@ -132,7 +136,12 @@ def test_stale_receipt_is_confirmed_once_and_stamped():
     assert drive.asks == 1
     assert [write["connected"] for write in presence.writes] == [True]
     # The display rule (#9222) reads the same stamped receipt: access and display agree.
-    assert mesh_presence_connected(presence.rows[DEVICE], device_id=DEVICE, now=NOW) is True
+    # The stamp lands on the judged moment - the later of the read and the call (#261202
+    # keeps the row out of the past) - which can sit past NOW by however long the import
+    # and the test are apart, so judge exactly at the stamp, as a reader right then does.
+    stamped = presence.rows[DEVICE]["received_at"]
+    assert mesh_presence_connected(presence.rows[DEVICE], device_id=DEVICE,
+                                  now=datetime.fromisoformat(stamped)) is True
 
 
 def test_stale_receipt_without_an_answer_is_refused():
@@ -211,7 +220,9 @@ def test_a_missing_receipt_is_written_when_the_pc_answers():
     drive = DriveStore()
     assert asyncio.run(online(state(presence=presence, drive=drive))) is True
     assert drive.asks == 1
-    assert mesh_presence_connected(presence.rows[DEVICE], device_id=DEVICE, now=NOW) is True
+    stamped = presence.rows[DEVICE]["received_at"]
+    assert mesh_presence_connected(presence.rows[DEVICE], device_id=DEVICE,
+                                  now=datetime.fromisoformat(stamped)) is True
 
 
 def test_a_broker_receipt_keeps_its_source_and_generation():
