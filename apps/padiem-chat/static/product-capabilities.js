@@ -1845,8 +1845,8 @@
     const custom = customSelection ? customCopy() : null;
     const activeLabel = custom ? custom.option : copy[selectedTier];
     const label = modePill.querySelector("span:last-child");
-    if (label) label.textContent = activeLabel;
-    modePill.setAttribute("aria-label", `${copy.label}: ${activeLabel}`);
+    if (window.PadiemTierLabelGate) window.PadiemTierLabelGate.draw(label, modePill, copy, activeLabel); // #9500 확인 전 중립 자리 표시·폭 예약
+    else { if (label) label.textContent = activeLabel; modePill.setAttribute("aria-label", `${copy.label}: ${activeLabel}`); }
     modePill.dataset.modelSelection = custom ? "custom" : selectedTier;
     const title = modePanel.querySelector("[data-mode-title]");
     const description = modePanel.querySelector("[data-mode-description]");
@@ -2170,7 +2170,7 @@
       selectedTier = highestAvailableTier();
       window.dispatchEvent(new CustomEvent("padiem:tierchange", { detail: { tier: selectedTier } }));
     }
-    syncModeCopy();
+    if (window.PadiemTierLabelGate) window.PadiemTierLabelGate.settle(); syncModeCopy(); // #9500: 이 세대 서버 응답이 끝났으므로 여기서 한 번 그린다
     syncAll();
     if (auth.authenticated) void refreshCustomStatus();
     return auth;
