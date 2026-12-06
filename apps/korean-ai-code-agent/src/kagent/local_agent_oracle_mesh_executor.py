@@ -693,6 +693,7 @@ class OracleMeshExecutor(PendingPersistenceMixin):
         session_enabled: bool | None = None,
         share_clock: Callable[[], float] | None = None,
         presence_beat_log: str | None = None,
+        helper_results: bool = False,
     ) -> None:
         # The result lane may be aimed at the Chat host on this machine — the one
         # origin shape the edge middleware guards, rather than the public Worker. The
@@ -759,6 +760,10 @@ class OracleMeshExecutor(PendingPersistenceMixin):
             raise ContractError("the single-roundtrip read switch must be a boolean")
         self._read_port = read_port
         self._read_single_roundtrip = read_single_roundtrip
+        if type(helper_results) is not bool:
+            raise ContractError("the helper results switch must be a boolean")
+        #: #9124 step six: carry finished helper jobs to the result route (off by default).
+        self._helper_results = helper_results
         self._command_port = command_port
         self._session_enabled = (session_enabled_from_env() if session_enabled is None else session_enabled is True)
         self._desktop_port = desktop_port
@@ -2468,6 +2473,12 @@ class OracleMeshExecutor(PendingPersistenceMixin):
         if self._claim_gate is not None and not self._claim_gate():
             self.last_round = ROUND_SKIPPED
             return None
+        if getattr(self, "_helper_results", False) is True:
+            from .local_agent_helper_results import completed_helper_job
+            relayed = completed_helper_job(self)
+            if relayed is not None:
+                self.last_round = ROUND_WORKED
+                return self._with_line_observations(self.submit(*relayed))
         dispatch = self.poll_once()
         if dispatch is None:
             self.last_round = ROUND_IDLE
@@ -2746,6 +2757,7 @@ def make_oracle_mesh_executor(
     run_as_user: bool = False,
     run_as_user_only: bool = False,
     login_key_file: str | None = None,
+    helper_results: bool = False,
 ) -> OracleMeshExecutor:
     """Build the executor with the REAL official meshctrl command port (reads ride it too).
 
@@ -2814,6 +2826,7 @@ def make_oracle_mesh_executor(
         url=mesh_url,
     )
     return OracleMeshExecutor(
+        helper_results=helper_results,
         session_enabled=session_enabled,
         chat_origin=chat_origin,
         channel_secret=channel_secret,
@@ -2998,6 +3011,9 @@ def main(environ: Optional[dict[str, str]] = None) -> int:
                                     the serial loop, 2 or more runs that many
                                     (on = 16, ceiling 16). Different PCs run in
                                     parallel; one PC stays one command at a time
+      ORACLE_MESH_HELPER_RESULTS    optional; on carries a job a PC helper ran itself
+                                    (#9124) from the queue's finals route to the result
+                                    route. Needs ORACLE_MESH_QUEUE_ORIGIN; default off
       MESH_QUEUE_PC_PROBE           optional; on brings back the old rounds in
                                     which this executor asks every paired PC
                                     about its helper and drives. Unset, it asks
@@ -3171,6 +3187,7 @@ def main(environ: Optional[dict[str, str]] = None) -> int:
             in {"1", "true"},
             run_as_user_only=str(env.get("PADIEM_MESH_RUN_AS_USER_ONLY", "")).strip().lower()
             in {"1", "true"},
+            helper_results=str(env.get("ORACLE_MESH_HELPER_RESULTS", "")).strip().lower() == "on",
         )
         executor = make_oracle_mesh_executor(**executor_kwargs)
         idle = max(1, min(int(env.get("ORACLE_MESH_POLL_SECONDS", "5") or 5), 300))

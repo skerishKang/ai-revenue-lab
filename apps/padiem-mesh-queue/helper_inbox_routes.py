@@ -12,6 +12,10 @@ claim poll takes. Nothing here claims, renews or changes a dispatch.
            after_seq is there, or the hold runs out.
     POST .../mesh-reads/helper-inbox/output   {"dispatch_id", "stream", "offset"}
         -> the bytes of that stream from offset; an empty body at its end.
+    POST .../mesh-reads/helper-finals         {}
+        -> #9124 step six, only while MESH_QUEUE_PC_HELPER_COMMANDS is on: the oldest whole
+           final of a job the helper ran itself, with what the executor submits it with
+           (the attempt's nonce, the node, status, exit code, both streams), or null.
 """
 from __future__ import annotations
 
@@ -25,10 +29,14 @@ from app.oracle_mesh_http import _channel_proof, _channel_source, _error, _read_
 
 HELPER_INBOX_PATH = "/api/claw/connector/mesh-reads/helper-inbox"
 HELPER_INBOX_OUTPUT_PATH = HELPER_INBOX_PATH + "/output"
+HELPER_FINALS_PATH = "/api/claw/connector/mesh-reads/helper-finals"
 WAIT_SECONDS = 5  # tier-limit-keep: 3 the claim poll's own hold; the executor asks again at once
 _WAIT_STEP = 0.2
 
-__all__ = ["HELPER_INBOX_OUTPUT_PATH", "HELPER_INBOX_PATH", "helper_inbox", "helper_inbox_output"]
+__all__ = [
+    "HELPER_FINALS_PATH", "HELPER_INBOX_OUTPUT_PATH", "HELPER_INBOX_PATH", "helper_finals",
+    "helper_inbox", "helper_inbox_output",
+]
 
 
 def _refusal(request: Request):
@@ -73,3 +81,15 @@ async def helper_inbox_output(request: Request):
         return _error(404, "helper_inbox_unknown")
     return Response(data, media_type="application/octet-stream",
                     headers={"Cache-Control": "no-store"})
+
+
+async def helper_finals(request: Request):
+    refused = _refusal(request)
+    if refused is not None:
+        return refused
+    if await _read_body(request, frozenset()) is None:
+        return _error(400, "helper_finals_invalid")
+    store = getattr(request.app.state, "pc_helper_command_store", None)
+    if store is None:
+        return _error(404, "not_found")
+    return _response({"ok": True, "job": await store.next_final()})

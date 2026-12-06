@@ -117,6 +117,8 @@ class QueueHistoryStore(D1HistoryStore):
     helper_reports = None
     #: #9124 step five: set only while the helper jobs switch is on.
     helper_jobs = None
+    #: #9124 step six: set only while the helper commands switch is on.
+    helper_commands = None
 
     async def fail_unconfirmed_pending_dispatch(self, *, dispatch_id: str) -> bool:
         """Settle only an already claimed, pending pre-epoch queue job."""
@@ -218,6 +220,13 @@ class QueueHistoryStore(D1HistoryStore):
                 "(dispatch_id, background, job_operation_json, turn_ends_at) VALUES (?,?,?,?)"
             ).bind(row["dispatch_id"], int(background), operation_json,
                    row.get("expires_at") if turn_bound else None).run()
+            if self.helper_commands is not None and row["dispatch_id"] not in existing:
+                # #9124 step six: in the same savepoint, so no poll claims it in between. A
+                # failure here leaves the command with the executor, never unstaged.
+                try:
+                    await self.helper_commands.offer(row, arguments, job_operation)
+                except Exception:
+                    logging.getLogger(__name__).warning("pc_helper_commands_assign=deferred")
             connection.execute("RELEASE SAVEPOINT queue_background_dispatch_create")
         except BaseException:
             connection.execute("ROLLBACK TO SAVEPOINT queue_background_dispatch_create")

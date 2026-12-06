@@ -41,7 +41,7 @@ import hashlib
 import json
 
 from app.history import _changed_rows, _now_iso
-from app.history_constants import ORACLE_MESH_FAIR_ORDER_SQL
+from app.history_constants import ORACLE_MESH_CLAIM_LEASE_SECONDS, ORACLE_MESH_FAIR_ORDER_SQL
 from app.mcp_device_selection import device_id6
 
 HELPER_JOB_METHODS = frozenset({"assign_pc_helper_job", "take_pc_helper_job"})
@@ -123,6 +123,19 @@ class PcHelperJobStore:
         self.db = db
         self.history = history
         self.door = door
+        #: When each link's helper last asked this door, verified and within budget (step six).
+        self._asked: dict[str, int] = {}
+
+    def present(self, link_id) -> bool:
+        """Whether this link's helper asked its jobs door within one claim lease."""
+        asked = self._asked.get(link_id)
+        epoch = int(self.door._now().timestamp())
+        return asked is not None and asked > epoch - ORACLE_MESH_CLAIM_LEASE_SECONDS
+
+    def _note_asked(self, link_id, epoch) -> None:
+        self._asked = {link: at for link, at in self._asked.items()
+                       if at > epoch - ORACLE_MESH_CLAIM_LEASE_SECONDS}
+        self._asked[link_id] = epoch
 
     async def sweep(self) -> None:
         """End the rows nobody can take any more; a row that was waiting for a gone link goes back."""
@@ -173,6 +186,7 @@ class PcHelperJobStore:
     async def take_pc_helper_job(self, *, node, body_sha256, device_proof):
         """The jobs door's call: a signed request names the PC; the queue answers with its job or none."""
         async def take(link_id, epoch):
+            self._note_asked(link_id, epoch)
             job = await self._take(link_id)
             if job is None:
                 reply = {"outcome": "empty", "server_time": epoch}

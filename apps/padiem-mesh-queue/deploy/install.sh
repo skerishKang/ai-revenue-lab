@@ -76,6 +76,9 @@ PC_HELPER_DOOR=${PC_HELPER_DOOR:-off}
 # #9124 step five: the helper's job table. Same rule: a prior value is kept, a fresh install is off.
 PC_HELPER_JOBS=$(grep -s '^MESH_QUEUE_PC_HELPER_JOBS=' "$ROOT/queue.env" 2>/dev/null | cut -d= -f2)
 PC_HELPER_JOBS=${PC_HELPER_JOBS:-off}
+# #9124 step six: the helper runs commands itself. Same rule: a prior value is kept, a fresh install is off.
+PC_HELPER_COMMANDS=$(grep -s '^MESH_QUEUE_PC_HELPER_COMMANDS=' "$ROOT/queue.env" 2>/dev/null | cut -d= -f2)
+PC_HELPER_COMMANDS=${PC_HELPER_COMMANDS:-off}
 CANCEL_POLL=$(grep -s '^MESH_QUEUE_CANCEL_POLL=' "$ROOT/queue.env" 2>/dev/null | cut -d= -f2)
 CANCEL_POLL=${CANCEL_POLL:-off}
 PUBLIC_BASE_LINE=$(grep -s '^MESH_QUEUE_PUBLIC_BASE_URL=' "$ROOT/queue.env" 2>/dev/null)
@@ -107,6 +110,7 @@ MESH_QUEUE_HELPER_REPORT=$HELPER_REPORT
 MESH_QUEUE_PC_DEVICE_KEYS=$PC_DEVICE_KEYS
 MESH_QUEUE_PC_HELPER_DOOR=$PC_HELPER_DOOR
 MESH_QUEUE_PC_HELPER_JOBS=$PC_HELPER_JOBS
+MESH_QUEUE_PC_HELPER_COMMANDS=$PC_HELPER_COMMANDS
 MESH_QUEUE_CANCEL_POLL=$CANCEL_POLL
 $PUBLIC_BASE_LINE
 $REPORT_GUARD_LINE
