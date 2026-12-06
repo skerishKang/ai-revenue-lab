@@ -78,6 +78,36 @@ def test_more_than_50000_characters_run_using_the_original_shell(tmp_path, shell
 
 
 @pytest.mark.skipif(not POWERSHELL, reason="Windows PowerShell required")
+@pytest.mark.parametrize("shell", ["powershell", "bash"])
+def test_50000_korean_characters_execute_the_received_bytes(tmp_path, shell):
+    """The run file's own SHA-256 equals the staged material, Korean included."""
+    padding = "#" + "가" * 50_000 + "\n"
+    if shell == "powershell":
+        command = padding + (
+            "$b=[IO.File]::ReadAllBytes($env:PADIEM_SHELL_INPUT_FILE)\n"
+            "$h=[Security.Cryptography.SHA256]::Create()\n"
+            "[Console]::WriteLine([BitConverter]::ToString("
+            "$h.ComputeHash($b)).Replace('-','').ToLower())\n"
+            "[Console]::WriteLine('한글 완료')\n"
+        )
+        # PowerShell 5.1 reads the file through its UTF-8 BOM.
+        expected = hashlib.sha256(b"\xef\xbb\xbf" + command.encode("utf-8")).hexdigest()
+    else:
+        command = padding + (
+            'sha256sum < "$PADIEM_SHELL_INPUT_FILE" | cut -d" " -f1\n'
+            "printf '한글 완료\\n'\n"
+        )
+        expected = hashlib.sha256(command.encode("utf-8")).hexdigest()
+    assert len(command) > 50_000
+    result = run_reference(tmp_path, shell=shell, command=command, cwd=tmp_path)
+    if shell == "bash" and result.returncode == 127 and not shutil.which("git.exe"):
+        pytest.skip("Git for Windows is unavailable")
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stdout.decode("utf-8").splitlines() == [expected, "한글 완료"]
+    assert result.stderr == b""
+
+
+@pytest.mark.skipif(not POWERSHELL, reason="Windows PowerShell required")
 def test_process_refusal_exposes_native_error_for_the_complete_working_directory(tmp_path):
     long_path = tmp_path / ("folder" * 600)
     with pytest.raises(OSError) as native:

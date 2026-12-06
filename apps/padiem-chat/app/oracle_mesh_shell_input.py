@@ -285,7 +285,10 @@ exit 0
       if(-not $start.FileName){ [Console]::Error.WriteLine('shell_unavailable'); exit 127 }
       $file=[IO.Path]::Combine($folder,'command.sh')
       [IO.File]::WriteAllText($file,[string]$material.command,$utf8)
-      $start.Arguments='--login "'+$file+'"'
+      # A login profile can wait on the user's own setup; this one-shot script
+      # needs only the inherited environment, so skip both profile files.
+      $start.EnvironmentVariables['PADIEM_SHELL_INPUT_FILE']=$file
+      $start.Arguments='--login --noprofile --norc "'+$file+'"'
     }
     default {throw 'shell_unavailable'}
   }
