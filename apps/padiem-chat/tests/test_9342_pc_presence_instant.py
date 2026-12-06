@@ -18,13 +18,16 @@ from app import pc_presence_instant as instant
 from app.chat_pc_drive import pc_execution_readiness
 from app.claw_local_access_source import mesh_presence_connected
 
-# The fixture used to pin a fixed instant (2026-12-06 midnight); once the real
-# clock passed it by more than the 180 s window, every read judged its receipts
-# stale and the asks assertions broke - a date-dependent failure, not a rule
-# change. Anchor NOW to the running clock so the ages below stay what they mean.
-NOW = datetime.now(timezone.utc)
+NOW: datetime
 DEVICE = "node//memberpc@Dd2cdFixture"
 OTHER = "node//otherpc@Dd2cdFixture"
+
+
+@pytest.fixture(autouse=True)
+def _anchor_receipt_time(monkeypatch):
+    # The presence check compares with the wall clock after reading the row.
+    # A long suite may wait past the freshness window after collection.
+    monkeypatch.setitem(globals(), "NOW", datetime.now(timezone.utc))
 
 
 def receipt(*, device_id: str = DEVICE, seconds_ago: float = 0.0,
