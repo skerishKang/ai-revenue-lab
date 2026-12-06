@@ -26,15 +26,82 @@ from app.config import Settings
 from app.b66_admin_routes import b66_admin_me
 from app.b66_member_admin import D1B66MemberAdminStore
 
-import sys
-
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_b66_admin_membership import seed_db  # noqa: E402
-
 OPERATOR = "owner@example.test"
 SEEDED_OPERATOR = "admin@example.test"
 OTHER = "central@example.test"
 B66_ONLY = "b66@example.test"
+
+
+# --- a minimal SQLite D1 and the identity rows the admin gate judges ------
+# (kept inline: the structure ratchet forbids new test-to-test import edges)
+
+class _Statement:
+    def __init__(self, db, sql, args=()):
+        self.db, self.sql, self.args = db, sql, args
+
+    def bind(self, *args):
+        return _Statement(self.db, self.sql, args)
+
+    async def first(self):
+        row = self.db.conn.execute(self.sql, self.args).fetchone()
+        return dict(row) if row else None
+
+    async def run(self):
+        from types import SimpleNamespace
+
+        cursor = self.db.conn.execute(self.sql, self.args)
+        return SimpleNamespace(
+            results=[dict(row) for row in cursor.fetchall()],
+            meta={"changes": cursor.rowcount},
+        )
+
+
+class _SqliteD1:
+    def __init__(self):
+        import sqlite3
+
+        self.conn = sqlite3.connect(":memory:")
+        self.conn.row_factory = sqlite3.Row
+
+    def prepare(self, sql):
+        return _Statement(self, sql)
+
+    async def batch(self, statements):
+        with self.conn:
+            return [await stmt.run() for stmt in statements]
+
+
+def _seed_admin_gate_db():
+    from app.history import _password_user_id, _user_id
+
+    ROOT = Path(__file__).resolve().parents[1]
+    migration = ROOT / "migrations" / "037_b66_admin_memberships.sql"
+    db = _SqliteD1()
+    db.conn.executescript("""
+        CREATE TABLE users(
+            id TEXT PRIMARY KEY, auth_provider TEXT NOT NULL,
+            provider_subject TEXT NOT NULL,email TEXT NOT NULL,
+            display_name TEXT NOT NULL,picture_url TEXT NOT NULL,
+            created_at TEXT NOT NULL,updated_at TEXT NOT NULL
+        );
+        CREATE TABLE password_credentials(user_id TEXT PRIMARY KEY, username TEXT);
+    """)
+    admin = _user_id("google-subject-real")
+    legacy = _user_id("google-subject-cgi")
+    fake = _password_user_id("fake-admin")
+    for uid, subj, email in [
+        (admin, "google-subject-real", SEEDED_OPERATOR),
+        (legacy, "google-subject-cgi", "cgi1003@cgi1003.test"),
+        (fake, "password:fake-admin", SEEDED_OPERATOR),
+    ]:
+        db.conn.execute(
+            "INSERT INTO users VALUES (?,?,?,?,?,?,?,?)",
+            (uid, "google", subj, email, "QA user", "",
+             "2026-10-01T00:00:00Z", "2026-10-01T00:00:00Z"),
+        )
+    db.conn.execute("INSERT INTO password_credentials VALUES (?,?)", (fake, "fake-admin"))
+    db.conn.executescript(migration.read_text(encoding="utf-8"))
+    return db, admin, legacy, fake
 
 HOST_ENV = {
     "PADIEM_CHAT_CPYTHON_HOST": "1",
@@ -145,7 +212,7 @@ def test_the_admin_gate_admits_only_the_google_operator_account(monkeypatch):
             monkeypatch.delenv(name)
     # The seeded operator identity carries this email; the bootstrap wires it.
     monkeypatch.setenv("PADIEM_SUPER_ADMIN_GOOGLE_EMAIL", SEEDED_OPERATOR)
-    db, admin, legacy, password_impostor = seed_db()
+    db, admin, legacy, password_impostor = _seed_admin_gate_db()
     resolved = asyncio.run(_resolved_b66_email())
     assert resolved == SEEDED_OPERATOR
     app, settings = _admin_gate_app(db, resolved)
