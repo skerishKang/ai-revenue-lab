@@ -15,9 +15,12 @@ import json
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import threading
+
+import pytest
 import unittest
 from urllib.parse import parse_qs, urlsplit
 
+pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import sync_playwright
 
 ORIGIN = "https://chat.test"
