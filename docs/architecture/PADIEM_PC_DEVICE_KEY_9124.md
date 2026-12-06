@@ -6,7 +6,7 @@
 
 1. 사용자가 기존 방식으로 PC를 페어링한다. 서버가 Mesh에서 코드의 태그를 관측하고 해당 계정과 노드의 활성 링크를 확인하면 그 코드에 발급 자격을 기록한다.
 2. 등록하는 쪽은 임시 X25519 키 쌍을 만든다. 기존 HTTPS `POST /api/pc/pairings/claim`에 `code`, `install_token`, `device_key_wrap_public`만 보낸다. 공개키는 32바이트 소문자 hex다. 서버는 두 일회용 증명을 각각 해시로 조회하고, 같은 코드와 계정에 발급됐고 만료·폐기되지 않았는지 확인한다. 활성 링크가 일시정지됐거나 계정 삭제가 시작되면 발급을 거절한다.
-3. 성공 응답은 `201`과 `Cache-Control: no-store`를 사용한다. `{"ok":true,"device_key":{"version":"1","ephemeral_public":…,"nonce":…,"ciphertext":…}}`가 응답 형식이다. 서버가 생성한 Ed25519 비밀키의 32바이트 시드를 X25519/HKDF-SHA256/AES-256-GCM으로 봉인한다. `info`는 ASCII `padiem-pc-device-key-wrap:v1`, salt는 비어 있고 AAD는 `info || 서버 임시 공개키 || 등록자 임시 공개키`다. 임시 공개키·12바이트 nonce·인증 태그를 포함한 암호문은 소문자 hex다.
+3. 성공 응답은 `201`과 `Cache-Control: no-store`를 사용한다. `{"ok":true,"device_key":{"version":"1","ephemeral_public":…,"nonce":…,"ciphertext":…},"node":"<링크의 mesh_node_id>"}`가 응답 형식이다. `node`는 그 키가 속한 PC를 링크에 저장된 글자 그대로 알려 준다(대표 결정, 2026-12-07). 도우미는 이 값을 접속·받기 본문에 그대로 쓴다. 서버가 생성한 Ed25519 비밀키의 32바이트 시드를 X25519/HKDF-SHA256/AES-256-GCM으로 봉인한다. `info`는 ASCII `padiem-pc-device-key-wrap:v1`, salt는 비어 있고 AAD는 `info || 서버 임시 공개키 || 등록자 임시 공개키`다. 임시 공개키·12바이트 nonce·인증 태그를 포함한 암호문은 소문자 hex다.
 4. 활성 링크가 관측되기 전 유효한 증명에는 `409 pc_device_key_pending`을 반환한다. 소비되거나 무효한 증명에는 `404 pc_device_key_unavailable`을 반환한다. 응답이 유실되면 새 페어링 코드로 발급을 다시 진행한다. 서버는 봉투와 비밀키를 보관하지 않는다.
 5. 도우미 0.4는 시드를 전용 ACL 보호 파일에 원자적으로 저장한다. 서버는 계정과 PC 쌍에 해당하는 `pc_device_links.link_id` 및 서명 공개키의 SHA-256 지문으로 인증한다. 동일 PC를 여러 계정이 쓰는 경우 연결마다 별도 키를 받는다.
 

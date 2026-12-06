@@ -182,7 +182,13 @@ class PcDeviceKeyStore:
         written, _ = await self.db.batch([insert, consumed])
         if not written["results"]:
             return {"outcome": "unknown"}
-        return {"outcome": "issued", "device_key": sealed}
+        # #9124 (owner decision): the issuance names the PC the key belongs to, exactly as the
+        # link stores it, so the helper's connect and take bodies match the link letter for letter.
+        link = await self.db.prepare(
+            "SELECT mesh_node_id FROM pc_device_links WHERE link_id=?"
+        ).bind(written["results"][0]["link_id"]).first()
+        return {"outcome": "issued", "device_key": sealed,
+                "node": link["mesh_node_id"] if link is not None else None}
 
     async def authorize_report(self, *, dispatch_id, seq, body_sha256, device_proof):
         """Consume one signed report nonce within the active link and dispatch scope."""

@@ -16,3 +16,7 @@ anyio==4.15.1
 idna==3.20
 certifi==2026.10.19
 h11==0.16.0
+# #9124: helper 0.4 signs with its per-PC Ed25519 key and opens its #9480 key envelope.
+cryptography==50.0.2
+cffi==2.1.1
+pycparser==3.12
