@@ -101,9 +101,10 @@ REASON_LABELS = {
     "owner_ambiguous": "소유자 확인 불가",
     "verified": "확인됨",
 }
-MAX_TITLE_CHARS = 80
+#: 알림 접수 계약(`ops_notify_event.valid_event`)의 제목 80자 상한과 같은 값이다.
+MAX_TITLE_CHARS = 80  # tier-limit-keep: 3 ops notify ingress title cap, not a member grade
 #: 표에 없는 코드를 제목에 실을 때 남기는 코드 길이 상한 — 80자 안에 넣는다.
-_MAX_UNKNOWN_CODE_CHARS = 48
+_MAX_UNKNOWN_CODE_CHARS = 48  # tier-limit-keep: 3 keeps an unknown code inside that ingress cap
 
 
 def _now():
