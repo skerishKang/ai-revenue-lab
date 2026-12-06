@@ -24,7 +24,7 @@ TEST_PORT = 13_080  # Chat's documented 8080 + 5000.
 CLAIM = {"dispatch_id": "fixture"}
 
 
-def run_reference(tmp_path, *, shell, command, cwd, expected=None, env=None):
+def run_reference(tmp_path, *, shell, command, cwd, expected=None, env=None, stdin=None):
     # A clean HOME keeps user profile files out of the expected bytes; the
     # system-wide login profile still runs, as it does for the short path.
     home = tmp_path / "home"
@@ -62,7 +62,7 @@ def run_reference(tmp_path, *, shell, command, cwd, expected=None, env=None):
             result = subprocess.run(
                 [POWERSHELL, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
                  "-File", str(path)],
-                capture_output=True, timeout=25, check=False, env=run_env,
+                capture_output=True, timeout=25, check=False, env=run_env, stdin=stdin,
             )
         finally:
             thread.join(timeout=16)
@@ -169,9 +169,15 @@ def test_a_login_profile_that_reads_stdin_does_not_hold_the_reference(tmp_path):
     home = tmp_path / "home"
     home.mkdir(exist_ok=True)
     (home / ".bash_profile").write_text("read -r ignored || true\n", encoding="utf-8")
-    result = run_reference(
-        tmp_path, shell="bash", command="echo finished", cwd=tmp_path,
-    )
+    read_fd, write_fd = os.pipe()
+    try:
+        result = run_reference(
+            tmp_path, shell="bash", command="echo finished", cwd=tmp_path,
+            stdin=read_fd,
+        )
+    finally:
+        os.close(read_fd)
+        os.close(write_fd)
     if result.returncode == 127 and not shutil.which("git.exe"):
         pytest.skip("Git for Windows is unavailable")
     assert result.returncode == 0, (result.stdout, result.stderr)
