@@ -168,6 +168,42 @@ function Show-Summary {
     foreach ($line in $Script:Summary) { Write-Host "  $line" }
 }
 
+function Write-NewsDraftCandidates([string]$RepoRoot, [string]$Sha, [string]$ReleaseLogPath) {
+    # #7847 4번: 성공한 배포 뒤 그 배포분 '새 소식' 초안 후보를 파일로 남긴다.
+    # 게시(운영 DB 쓰기)는 하지 않는다. 이 단계는 배포 결과에 영향을 주지
+    # 않는다: 무엇이 실패해도 경고 한 줄만 남기고 돌아온다(종료 코드 그대로).
+    $candidateScript = Join-Path $PSScriptRoot "news_draft_candidates.py"
+    if (-not (Test-Path -LiteralPath $candidateScript -PathType Leaf)) {
+        Write-Info "NEWS_DRAFT_SKIP: candidate script missing (candidate draft not written; the release result is unchanged)"
+        return
+    }
+    $savedPreference = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        # Windows PowerShell turns a redirected native stderr into an ErrorRecord
+        # under Stop, so this call is judged by the exit code alone.
+        $output = (& python $candidateScript --repo $RepoRoot --sha $Sha --release-log $ReleaseLogPath 2>&1 | Out-String).Trim()
+        $exit = $LASTEXITCODE
+    }
+    catch {
+        $output = ""
+        $exit = -1
+    }
+    finally { $ErrorActionPreference = $savedPreference }
+    $draftPath = ""
+    $reason = "script_failed"
+    foreach ($line in ($output -split "`r?`n")) {
+        if ($line -match '^draft=(.+)$') { $draftPath = $Matches[1].Trim() }
+        elseif ($line -match '^news_draft=skipped\s+reason=(\S+)') { $reason = $Matches[1] }
+    }
+    if ($exit -eq 0 -and $draftPath) {
+        Write-Info "NEWS_DRAFT=$draftPath"
+        Write-Info "next: review the candidate draft and publish it (deploy/chat-release/README.md)"
+        return
+    }
+    Write-Info "NEWS_DRAFT_SKIP: $reason (candidate draft not written; the release result is unchanged)"
+}
+
 function Get-FileSha256Hex([string]$Path) {
     # .NET SHA256 on purpose: the built-in hash cmdlet is banned in this lane.
     $sha = [System.Security.Cryptography.SHA256]::Create()
@@ -1318,10 +1354,9 @@ if ($Script:PagesVerifyFailed.Count -gt 0) {
 Write-Info "release complete; the summary below is the deploy record"
 Show-Summary
 if (-not $DryRun -and $Script:PagesVerifyFailed.Count -eq 0) {
-    # #7847 4번: 성공한 배포마다 그 배포분 새 소식 초안을 쓰는 자리표시.
-    # 절차는 deploy/chat-release/README.md, 발행은
-    # apps/padiem-chat/tools/chat_news_publish.py (dry-run 먼저).
-    Write-Info "next: write the release '새 소식' draft and publish it (deploy/chat-release/README.md)"
+    # #7847 4번: 성공한 배포분 '새 소식' 초안 후보를 파일로 남긴다. 게시는 하지
+    # 않는다. 이 단계가 실패해도 배포 결과(종료 코드)는 바뀌지 않는다.
+    Write-NewsDraftCandidates -RepoRoot $Script:RepoRoot -Sha $shaCommit -ReleaseLogPath $Script:ReleaseLogPath
 }
 if ($DryRun) {
     Write-Host "DRYRUN: nothing was deployed."

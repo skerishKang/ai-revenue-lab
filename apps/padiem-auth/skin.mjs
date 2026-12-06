@@ -9,7 +9,7 @@
 // and the small fixed line states that this is a PADIEM account, in both
 // languages.
 import { AUTH_SKIN_ASSETS } from './skin-assets.mjs';
-import { signupCompleteBody, signupCompleteRefresh, signupCompleteText } from './signup-complete.mjs';
+import { SIGNUP_RESEND_CSS, signupCompleteBody, signupCompleteRefresh, signupCompleteText } from './signup-complete.mjs';
 
 export const AUTH_SKIN_ASSET_PREFIX = '/assets/auth-skin/';
 
@@ -467,10 +467,12 @@ label{display:block;margin:12px 0 4px;font-size:12px;font-weight:600;color:var(-
 @media (max-width:680px){body{align-items:flex-start}main{margin:16px 12px;max-width:none}}
 `;
 
-export function brandSignupCompletePage({ brand, theme, lang, email, continueHref, mailNotice = false }) {
+export function brandSignupCompletePage({ brand, theme, lang, email, continueHref, mailNotice = false, resend = '', resendStatus = '' }) {
   const s = brand.strings[lang] || brand.strings.ko;
   const text = signupCompleteText(lang);
-  const body = `<p class="eyebrow">${esc(s.eyebrow)}</p>${signupCompleteBody({ text, action: s.completeAction, email, href: continueHref, buttonClass: 'btn primary', headingId: 'signup-complete-title', mailNotice })}`;
-  const completeCss = brand.skin === 'chat' ? AUTH_CHAT_COMPLETE_CSS : AUTH_SKIN_COMPLETE_CSS;
-  return shell({ brand, headingId: 'signup-complete-title', title: `${text.title} · ${brand.wordmark}`, lang, theme, body, head: `${signupCompleteRefresh(continueHref)}<style>${completeCss}</style>` });
+  const body = `<p class="eyebrow">${esc(s.eyebrow)}</p>${signupCompleteBody({ text, action: s.completeAction, email, href: continueHref, buttonClass: 'btn primary', headingId: 'signup-complete-title', mailNotice, resend, resendStatus })}`;
+  const completeCss = (brand.skin === 'chat' ? AUTH_CHAT_COMPLETE_CSS : AUTH_SKIN_COMPLETE_CSS) + (resend ? SIGNUP_RESEND_CSS : '');
+  // While the confirmation mail is named, the person leaves by the primary
+  // button; the timed refresh stays on the screens that have no mail notice.
+  return shell({ brand, headingId: 'signup-complete-title', title: `${text.title} · ${brand.wordmark}`, lang, theme, body, head: `${mailNotice ? '' : signupCompleteRefresh(continueHref)}<style>${completeCss}</style>` });
 }

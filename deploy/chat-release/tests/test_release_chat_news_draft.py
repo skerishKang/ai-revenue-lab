@@ -1,0 +1,151 @@
+"""배포 스크립트의 새 소식 후보 단계 계약.
+
+(가) 성공한 실제 배포의 마지막(검증 통과 뒤)에서만 후보 스크립트를 부르고,
+     만든 파일 경로를 출력한다.
+(나) 후보 스크립트가 없거나 실패해도 배포 종료 코드는 바뀌지 않는다 — 경고
+     한 줄만 남기고 계속한다.
+(다) 게시(운영 DB 쓰기)는 부르지 않는다.
+"""
+from __future__ import annotations
+
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+SCRIPT = HERE.parent / "release_chat.ps1"
+
+
+def _powershell_exe() -> str | None:
+    for name in ("pwsh", "powershell"):
+        exe = shutil.which(name)
+        if exe:
+            return exe
+    return None
+
+
+def _function(text: str, name: str) -> str:
+    start = text.index(f"function {name}")
+    body = text[start:]
+    end = body.index("\n}\n") + 3
+    return body[:end]
+
+
+def _driver(tmp: Path, code: str) -> tuple[int, str]:
+    text = SCRIPT.read_text(encoding="utf-8")
+    driver = tmp / "driver.ps1"
+    driver.write_text(
+        "$ErrorActionPreference = \"Stop\"\n"
+        + _function(text, "Write-Info") + "\n"
+        + _function(text, "Write-NewsDraftCandidates") + "\n"
+        + code,
+        encoding="utf-8-sig",
+    )
+    exe = _powershell_exe()
+    if not exe:
+        raise unittest.SkipTest("PowerShell is not available")
+    script_arg = str(driver) if Path(exe).name.lower().startswith("powershell") else driver.as_posix()
+    result = subprocess.run(
+        [exe, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script_arg],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
+    )
+    return result.returncode, (result.stdout or "") + (result.stderr or "")
+
+
+class NewsDraftStepContracts(unittest.TestCase):
+    def setUp(self):
+        self.text = SCRIPT.read_text(encoding="utf-8")
+
+    def test_step_runs_only_after_a_successful_real_release(self):
+        call = self.text.index("Write-NewsDraftCandidates -RepoRoot")
+        summary = self.text.index("Show-Summary")
+        guard = self.text.index(
+            "if (-not $DryRun -and $Script:PagesVerifyFailed.Count -eq 0) {")
+        self.assertLess(summary, call)
+        self.assertLess(guard, call)
+        # 성공 조건 블록 안에서만 불린다: 다음 닫는 중괄호 전에 호출이 있다.
+        block = self.text[guard:self.text.index("\n}", guard)]
+        self.assertIn("Write-NewsDraftCandidates -RepoRoot", block)
+        self.assertNotIn("[DRYRUN]", block)
+
+    def test_failure_path_has_one_warning_destination_and_no_exit(self):
+        helper = _function(self.text, "Write-NewsDraftCandidates")
+        self.assertIn("catch {", helper)
+        self.assertIn("NEWS_DRAFT_SKIP:", helper)
+        # 함수 안에서 종료 코드를 바꾸는 문장이 없어야 한다($exit 변수는 무관).
+        self.assertIsNone(re.search(r'(?m)^\s*exit\b', helper))
+        self.assertNotIn("throw ", helper)
+
+    def test_release_exit_code_path_is_unchanged(self):
+        tail = self.text[self.text.index("Write-NewsDraftCandidates -RepoRoot"):]
+        self.assertIn("if ($Script:PagesVerifyFailed.Count -gt 0) { exit 1 }", tail)
+        self.assertNotIn("exit 2", tail)
+
+    def test_placeholder_line_is_replaced_by_the_candidate_step(self):
+        self.assertNotIn("next: write the release '새 소식' draft and publish it", self.text)
+        self.assertIn("news_draft_candidates.py", self.text)
+
+    def test_publishing_tool_is_never_invoked(self):
+        self.assertNotIn("chat_news_publish.py", self.text)
+
+
+class NewsDraftStepRuntimeContracts(unittest.TestCase):
+    FAILURE_CODE = (
+        "function global:python {\n"
+        "    param([Parameter(ValueFromRemainingArguments=$true)][string[]]$Rest)\n"
+        "    Write-Output \"news_draft=skipped reason=synthetic_failure\"\n"
+        "    $global:LASTEXITCODE = 3\n"
+        "}\n"
+        "Write-NewsDraftCandidates -RepoRoot \"R\" -Sha \"a\" -ReleaseLogPath \"L\"\n"
+        "Write-Host \"AFTER_CALL\"\n"
+    )
+
+    def _prepare(self, tmp: Path, with_script: bool = True) -> None:
+        if with_script:
+            (tmp / "news_draft_candidates.py").write_text("", encoding="utf-8")
+
+    def test_script_failure_only_warns_and_the_driver_still_exits_zero(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            self._prepare(tmp)
+            code, output = _driver(tmp, self.FAILURE_CODE)
+            self.assertEqual(code, 0, output)
+            self.assertIn("AFTER_CALL", output)
+            self.assertIn("NEWS_DRAFT_SKIP: synthetic_failure", output)
+            self.assertNotIn("NEWS_DRAFT=", output)
+
+    def test_missing_script_only_warns(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            code, output = _driver(
+                tmp,
+                "Write-NewsDraftCandidates -RepoRoot \"R\" -Sha \"a\" -ReleaseLogPath \"L\"\n"
+                "Write-Host \"AFTER_CALL\"\n",
+            )
+            self.assertEqual(code, 0, output)
+            self.assertIn("AFTER_CALL", output)
+            self.assertIn("NEWS_DRAFT_SKIP:", output)
+
+    def test_written_path_is_printed(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            self._prepare(tmp)
+            code, output = _driver(
+                tmp,
+                "function global:python {\n"
+                "    param([Parameter(ValueFromRemainingArguments=$true)][string[]]$Rest)\n"
+                "    Write-Output \"draft=/tmp/2026-12-06-abcdef12.md\"\n"
+                "    $global:LASTEXITCODE = 0\n"
+                "}\n"
+                "Write-NewsDraftCandidates -RepoRoot \"R\" -Sha \"a\" -ReleaseLogPath \"L\"\n",
+            )
+            self.assertEqual(code, 0, output)
+            self.assertIn("NEWS_DRAFT=/tmp/2026-12-06-abcdef12.md", output)
+            self.assertNotIn("NEWS_DRAFT_SKIP", output)
+
+
+if __name__ == "__main__":
+    unittest.main()
