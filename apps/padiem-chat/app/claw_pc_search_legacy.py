@@ -63,6 +63,7 @@ def legacy_office_search_lines(prefix: int) -> list[str]:
 def legacy_walk_document_function_lines() -> list[str]:
     return [
         "function Find-DocumentMatch($entry) {",
+        "  if($null -ne $config.content_max_bytes -and $entry.Length -gt [int64]$config.content_max_bytes){return @{ok=$false;reason='source_limit_exceeded'}}",
         "  $python=Get-Command python -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1",
         "  if(-not $python){return @{ok=$false;reason='extractor_unavailable'}}",
         "  $inputJson=@{path=$entry.FullName;query=$config.query;cancel=$cancelFile}|ConvertTo-Json -Compress",
