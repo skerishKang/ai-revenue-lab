@@ -140,7 +140,7 @@ def run_ordered_handoff(supervisor: Any) -> Any:
         # Existing heartbeat verifies the requested target's presence only.
         com2_count = 1 if com2_connected else 0
     age = heartbeat_age_seconds(supervisor.heartbeat_path, now=supervisor.now())
-    monitor_fault, monitor_holds_restore = supervisor.monitor_flags()
+    judgement = supervisor.judgement_kwargs(com2_restored)
 
     decision = controller.evaluate(
         com2_restored=com2_restored,
@@ -152,8 +152,7 @@ def run_ordered_handoff(supervisor: Any) -> Any:
         oracle_connected_count=oracle_count,
         com2_connected_count=com2_count,
         minimum_connected_devices=supervisor.minimum_connected_devices,
-        monitor_fault=monitor_fault,
-        monitor_holds_restore=monitor_holds_restore,
+        **judgement,
     )
     supervisor._persist(
         decision,
@@ -175,12 +174,28 @@ def run_ordered_handoff(supervisor: Any) -> Any:
             raise ContractError("old work owner fencing proof expired")
         return decision
 
+    if supervisor.stability:
+        from .local_agent_mesh_judgement import delivery_confirmed
+
+        # Judged is not switched: while the primary looks steady, or a planned
+        # restart is announced, nothing is applied and nothing moves.
+        if not delivery_confirmed(current, supervisor.now()):
+            return decision
+
     # This independent approval MUST prove that the former executor cannot
     # accept a command. An unreachable primary is not itself that proof.
     if not fenced(decision.route_target, decision.epoch):
         raise ContractError("old work owner not confirmed fenced")
     if current.get("active_target") is not None:
         raise ContractError("route intent must close all claim gates")
+    if supervisor.stability:
+        # Recorded BEFORE the attempt: a route that was tried is no longer "never applied".
+        current["handoff_delivery_attempted"] = True
+        marker = supervisor.state_path + ".attempt.tmp"
+        with open(marker, "w", encoding="utf-8") as handle:
+            json.dump(current, handle, ensure_ascii=False, indent=2, sort_keys=True)
+            handle.write("\n")
+        os.replace(marker, supervisor.state_path)
     supervisor.route_delivery(current)  # exit 0 must confirm actual application
 
     # Persist the acknowledgement atomically. A later timer pass must make a

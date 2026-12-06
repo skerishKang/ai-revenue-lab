@@ -15,7 +15,10 @@ only when ``MESH_FAILOVER_MONITOR_STATE_PATH`` names it:
   handoff as any other fault;
 * a monitor that is not clearly healthy holds the automatic failback, because
   returning to a primary whose public paths are unproven is the riskier move;
-* a missing, unreadable or old verdict is "unknown": it never starts a switch.
+* a missing, unreadable or old verdict is "unknown": it never starts a switch;
+* a verdict whose only reasons are about the heartbeat means the public addresses
+  answered while the heartbeat channel is silent (``heartbeat_silent``); the
+  steadier judgement then waits for a longer silence before it counts a fault.
 
 The monitor alone can never move the route. The state schema is the monitor's own.
 """
@@ -34,13 +37,14 @@ HEALTHY = "healthy"
 PENDING = "pending"
 FAULT = "fault"
 MESH_FAULT = "mesh_fault"
+HEARTBEAT_SILENT = "heartbeat_silent"
 UNKNOWN = "unknown"
 
 
 def read_monitor_verdict(
     path: str, *, clock: Callable[[], float] = time.time,
 ) -> str:
-    """One of healthy, pending, fault, mesh_fault or unknown."""
+    """One of healthy, pending, fault, mesh_fault, heartbeat_silent or unknown."""
     if not isinstance(path, str) or not path.strip():
         return UNKNOWN
     state = read_heartbeat(path)
@@ -54,12 +58,15 @@ def read_monitor_verdict(
     status = state.get("status")
     if status == HEALTHY:
         return HEALTHY
+    if status not in (PENDING, FAULT):
+        return UNKNOWN
+    reasons = [r.strip() for r in str(state.get("last_error", "")).split(",") if r.strip()]
+    # The public addresses answered; only the heartbeat channel is silent.
+    if reasons and all(reason.startswith("heartbeat_") for reason in reasons):
+        return HEARTBEAT_SILENT
     if status == PENDING:
         return PENDING
-    if status != FAULT:
-        return UNKNOWN
-    reasons = str(state.get("last_error", "")).split(",")
-    if any(reason.strip().startswith("mesh_") for reason in reasons):
+    if any(reason.startswith("mesh_") for reason in reasons):
         return MESH_FAULT
     return FAULT
 

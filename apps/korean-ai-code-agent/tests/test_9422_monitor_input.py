@@ -46,6 +46,18 @@ class VerdictTests(unittest.TestCase):
             self.verdict(monitor_state("fault", "heartbeat_stale,mesh_http_502")), "mesh_fault")
         self.assertEqual(self.verdict(monitor_state("other")), "unknown")
 
+    def test_only_the_heartbeat_silent_means_the_public_addresses_answered(self):
+        self.assertEqual(self.verdict(monitor_state("pending", "heartbeat_stale")),
+                         "heartbeat_silent")
+        self.assertEqual(self.verdict(monitor_state("fault", "heartbeat_missing")),
+                         "heartbeat_silent")
+        self.assertEqual(self.verdict(monitor_state("fault", "heartbeat_stale,chat_http_503")),
+                         "fault")
+        self.assertEqual(self.verdict(monitor_state("pending", "heartbeat_stale,mesh_unreachable")),
+                         "pending")
+        self.assertEqual(self.verdict(monitor_state("fault", "")), "fault")
+        self.assertEqual(monitor_inputs("heartbeat_silent"), (False, True))
+
     def test_missing_corrupt_foreign_old_or_future_verdicts_are_unknown(self):
         self.assertEqual(read_monitor_verdict(self.path, clock=lambda: NOW), "unknown")
         self.assertEqual(read_monitor_verdict("", clock=lambda: NOW), "unknown")
