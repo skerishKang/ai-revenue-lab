@@ -209,7 +209,9 @@ def test_the_first_existing_candidate_runs(tmp_path):
     git_root = tmp_path / "gitroot"
     first = git_root / "bin" / "bash.cmd"
     first.parent.mkdir(parents=True)
-    first.write_text("@echo FIRST_HIT %*\r\n", encoding="ascii")
+    # The command is no longer a native argument: the runner receives
+    # --login <file>, so the fake shell prints its args and that file.
+    first.write_text("@echo FIRST_HIT %*\r\n@type \"%~2\"\r\n", encoding="ascii")
     second_dir = tmp_path / "second"
     second_dir.mkdir()
     second = second_dir / "bash.cmd"
@@ -231,8 +233,8 @@ def test_the_first_existing_candidate_runs(tmp_path):
     assert "FIRST_HIT" in done.stdout
     # (3)은 실행되지 않았고 — break 순서 검증.
     assert "SECOND_HIT" not in done.stdout
-    # 받은 인자가 그대로 — prefix_args(-lc)와 명령 전달(@args) 검증.
-    assert "-lc" in done.stdout
+    # 받은 인자 — 로그인 실행 파일 경로와, 명령이 담긴 파일 내용 검증.
+    assert "--login" in done.stdout
     assert "echo ok" in done.stdout
 
 
