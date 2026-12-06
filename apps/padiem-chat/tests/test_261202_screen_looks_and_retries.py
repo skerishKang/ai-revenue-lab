@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -256,8 +257,10 @@ def test_a_failed_registration_is_tried_again_once_and_a_running_or_unknown_one_
             history = History()
             sent = []
 
-            async def canonical(req):
-                return SimpleNamespace(tenant_id="tenant"), None
+            @asynccontextmanager
+            async def owner(app, uid):
+                assert uid == OTHER
+                yield SimpleNamespace(session_id="session-fixture", tenant_id="tenant")
 
             async def workspace(req, uid, session):
                 return "workspace"
@@ -283,7 +286,7 @@ def test_a_failed_registration_is_tried_again_once_and_a_running_or_unknown_one_
             async def original(req, *, uid, dispatch, run_row):
                 return history.receipts.get(dispatch["dispatch_id"], "")
 
-            monkeypatch.setattr(registration, "_verified_owner_request", canonical)
+            monkeypatch.setattr(registration, "maintenance_owner_context", owner)
             monkeypatch.setattr(registration, "_dispatch_workspace_id", workspace)
             monkeypatch.setattr(registration, "_pc_system_mode_allowed", allowed)
             monkeypatch.setattr(registration, "_dispatch_target", target)

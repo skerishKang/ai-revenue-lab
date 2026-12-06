@@ -8,7 +8,7 @@ import uuid
 from starlette.responses import JSONResponse
 from .auth_routes import current_user_id
 from .central_model_control_routes import _central_admin
-from .claw_connector_enrollment_routes import _verified_owner_request
+from .connector_account_subject import maintenance_owner_context
 from .mcp_gateway_execution import _pc_system_mode_allowed
 from .mcp_gateway_shell import _read_original
 from .pc_device_pairing_routes import _body, _now
@@ -126,29 +126,7 @@ async def _execute(request, *, owner, device, link, plan, now):
         return {"action": "failed", "reason": "dispatch_unconfirmed"}
 
 
-async def admin_refresh_updaters(request):
-    denial = await _central_admin(request)
-    if denial is not None:
-        return denial
-    body = await _body(request)
-    if (not isinstance(body, dict) or type(body.get("dry_run")) is not bool
-            or set(body) != ({"dry_run"} if body.get("dry_run") else {"dry_run", "source_sha256"})):
-        return _response({"error": "invalid_refresh"}, 400)
-    dry = body["dry_run"]
-    if not dry and body["source_sha256"] != SOURCE_SHA256:
-        return _response({"error": "release_changed"}, 409)
-    uid = current_user_id(request)
-    # Preview projects exactly the same read-only facts as the admin versions
-    # GET. The canonical owner/CSRF dependency is needed for creating a run,
-    # not for an already-authorized administrator to inspect the plan.
-    session = workspace = None
-    if not dry:
-        session, denial = await _verified_owner_request(request)
-        if denial is not None:
-            return denial
-        workspace = await _dispatch_workspace_id(request, uid, session)
-        if not workspace:
-            return _response({"error": "canonical_session_required"}, 401)
+async def _refresh_rows(request, *, uid, dry, owner):
     pairing, store = request.app.state.pc_device_pairing_store, request.app.state.mesh_device_drive_store
     now = _now()
     try:
@@ -164,9 +142,41 @@ async def admin_refresh_updaters(request):
             row = await store.load_helper_ready(device_id=device, include_versions=True)
             plan = await registration_view(request, device=device, row=row, now=now, allowed=allowed)
             if not dry and plan["action"] == "refresh":
-                plan = await _execute(request, owner=(session, uid, workspace), device=device,
+                plan = await _execute(request, owner=owner, device=device,
                                       link=links.get(device), plan=plan, now=now)
             rows.append({"device_id": device, **plan})
         return _response({"ok": True, "dry_run": dry, "source_sha256": SOURCE_SHA256, "devices": rows})
     except Exception:
         return _response({"error": "refresh_unavailable"}, 503)
+
+
+async def admin_refresh_updaters(request):
+    denial = await _central_admin(request)
+    if denial is not None:
+        return denial
+    body = await _body(request)
+    if (not isinstance(body, dict) or type(body.get("dry_run")) is not bool
+            or set(body) != ({"dry_run"} if body.get("dry_run") else {"dry_run", "source_sha256"})):
+        return _response({"error": "invalid_refresh"}, 400)
+    dry = body["dry_run"]
+    if not dry and body["source_sha256"] != SOURCE_SHA256:
+        return _response({"error": "release_changed"}, 409)
+    uid = current_user_id(request)
+    # Preview projects exactly the same read-only facts as the admin versions
+    # GET, so it needs no owner session at all. Creating a run and a dispatch
+    # does, but that owner is the administrator's own server-known paired PC
+    # owner: the maintenance lane's existing context resolves the current B54
+    # session and active membership behind the signed Chat cookie. The Broker
+    # enrollment port (and its browser CSRF check) is not required here; the
+    # browser CSRF guard is the app-wide exact-origin check every administrator
+    # write already passes through.
+    if dry:
+        return await _refresh_rows(request, uid=uid, dry=True, owner=None)
+    try:
+        async with maintenance_owner_context(request.app, uid) as session:
+            workspace = await _dispatch_workspace_id(request, uid, session)
+            if not workspace:
+                return _response({"error": "canonical_session_required"}, 401)
+            return await _refresh_rows(request, uid=uid, dry=False, owner=(session, uid, workspace))
+    except ValueError:
+        return _response({"error": "canonical_session_required"}, 401)
