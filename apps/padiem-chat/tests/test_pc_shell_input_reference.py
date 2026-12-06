@@ -1,23 +1,35 @@
 """Run the exact reference launcher under Windows PowerShell."""
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
+import os
+import re
 import shutil
 import subprocess
+import sys
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 
 import pytest
 
+from app.mcp_gateway_shell import build_pc_shell_command
 from app.oracle_mesh_shell_input import shell_input_script
 
+REPO = Path(__file__).resolve().parents[3]
 POWERSHELL = shutil.which("powershell.exe")
 TEST_PORT = 13_080  # Chat's documented 8080 + 5000.
 CLAIM = {"dispatch_id": "fixture"}
 
 
-def run_reference(tmp_path, *, shell, command, cwd, expected=None):
+def run_reference(tmp_path, *, shell, command, cwd, expected=None, env=None):
+    # A clean HOME keeps user profile files out of the expected bytes; the
+    # system-wide login profile still runs, as it does for the short path.
+    home = tmp_path / "home"
+    home.mkdir(exist_ok=True)
+    run_env = {**os.environ, "HOME": str(home), **(env or {})}
     raw = json.dumps({"shell": shell, "command": command, "cwd": str(cwd)},
                      ensure_ascii=False).encode("utf-8")
     digest = hashlib.sha256(raw).hexdigest()
@@ -50,7 +62,7 @@ def run_reference(tmp_path, *, shell, command, cwd, expected=None):
             result = subprocess.run(
                 [POWERSHELL, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
                  "-File", str(path)],
-                capture_output=True, timeout=25, check=False,
+                capture_output=True, timeout=25, check=False, env=run_env,
             )
         finally:
             thread.join(timeout=16)
@@ -105,6 +117,65 @@ def test_50000_korean_characters_execute_the_received_bytes(tmp_path, shell):
     assert result.returncode == 0, (result.stdout, result.stderr)
     assert result.stdout.decode("utf-8").splitlines() == [expected, "한글 완료"]
     assert result.stderr == b""
+
+
+@pytest.mark.skipif(not POWERSHELL, reason="Windows PowerShell required")
+def test_short_and_long_bash_run_in_the_same_login_environment(tmp_path):
+    """The inline (`-lc`) and reference (`--login file`) paths agree on PATH."""
+    # No backslashes: the inline path passes the command as one native argument.
+    probe = (
+        'echo "PATH=$PATH"; command -v ls; command -v grep; command -v sed; '
+        'echo "PROBE_ENV=$PADIEM_ENV_PROBE"; echo "PROFILE_MARK=$PROFILE_MARK"'
+    )
+    env = {"PADIEM_ENV_PROBE": "shared-9124"}
+    home = tmp_path / "home"
+    home.mkdir(exist_ok=True)
+    (home / ".bash_profile").write_text("export PROFILE_MARK=loaded\n", encoding="utf-8")
+    sys.path.insert(0, str(REPO / "apps/korean-ai-code-agent/src"))
+    from kagent.local_agent_meshcentral_command_port import _wrap
+    from kagent.local_agent_shell_streams import read_system_shell_streams
+
+    wrapped = build_pc_shell_command(
+        {"command": probe, "cwd": str(tmp_path), "shell": "bash"})
+    encoded = base64.b64encode(_wrap(wrapped).encode("utf-16-le")).decode("ascii")
+    inline = subprocess.run(
+        [POWERSHELL, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+         "-EncodedCommand", encoded],
+        capture_output=True, timeout=35, check=False, stdin=subprocess.DEVNULL,
+        env={**os.environ, "HOME": str(tmp_path / "home"), **env},
+        creationflags=subprocess.CREATE_NO_WINDOW,
+    )
+    frame = re.search(rb"(?m)^PADIEM_B64=([A-Za-z0-9+/=]*)\r?$", inline.stdout)
+    assert frame is not None, (inline.stdout, inline.stderr)
+    inline_stdout, _inline_stderr = read_system_shell_streams(base64.b64decode(frame[1]))
+
+    long_command = "#" + "가" * 50_000 + "\n" + probe
+    long = run_reference(tmp_path, shell="bash", command=long_command, cwd=tmp_path, env=env)
+    if long.returncode == 127 and not shutil.which("git.exe"):
+        pytest.skip("Git for Windows is unavailable")
+    assert long.returncode == 0, (long.stdout, long.stderr)
+
+    expected = inline_stdout.replace(b"\r\n", b"\n")
+    assert long.stdout.replace(b"\r\n", b"\n") == expected
+    lines = expected.decode("utf-8").splitlines()
+    assert lines[0].startswith("PATH=") and "/usr/bin" in lines[0]
+    assert lines[-2:] == ["PROBE_ENV=shared-9124", "PROFILE_MARK=loaded"]
+    assert len(lines) == 6 and all(lines[1:4])
+
+
+@pytest.mark.skipif(not POWERSHELL, reason="Windows PowerShell required")
+def test_a_login_profile_that_reads_stdin_does_not_hold_the_reference(tmp_path):
+    """A profile blocking on stdin gets EOF from the closed child pipe."""
+    home = tmp_path / "home"
+    home.mkdir(exist_ok=True)
+    (home / ".bash_profile").write_text("read -r ignored || true\n", encoding="utf-8")
+    result = run_reference(
+        tmp_path, shell="bash", command="echo finished", cwd=tmp_path,
+    )
+    if result.returncode == 127 and not shutil.which("git.exe"):
+        pytest.skip("Git for Windows is unavailable")
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stdout.strip() == b"finished"
 
 
 @pytest.mark.skipif(not POWERSHELL, reason="Windows PowerShell required")
