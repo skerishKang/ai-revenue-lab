@@ -32,6 +32,7 @@ def test_family_roster_hash_and_original_color_values():
 def test_exact_remaining_selector_property_and_role_ownership():
     rules = parse_rules(sheet("sidebar-section-polish.css"))
     rules += parse_rules(sheet("sidebar-unified.css"))
+    rules += parse_rules(sheet("sidebar-section-controls.css"))
     actual = [(selector, prop, val)
               for rule in rules for selector in rule.selectors
               for prop, val in rule.declarations.items() if "var(--sidebar-section-polish-" in val]

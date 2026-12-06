@@ -194,6 +194,8 @@ html[data-theme="padiem-glass"] .brand-row {
   min-width: 0;
   justify-content: center;
 }
+.sidebar #projectsSection.is-collapsed :is(#projectsList, #projectsEmpty),
+.sidebar #historySection.is-collapsed :is(#historyList, #historyEmpty),
 .sidebar-restore-button,
 .sidebar-account[hidden],
 .sidebar-account[data-account-state="pending"][data-account-hint="signed_in"] #loginPending,

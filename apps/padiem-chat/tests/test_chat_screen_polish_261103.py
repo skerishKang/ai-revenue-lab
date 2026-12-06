@@ -597,7 +597,7 @@ def test_small_control_floors_are_raised() -> None:
     # document. The rule that paints is the one read here.
     assert not find_rules_with_selector(polish, ".sidebar .section-add-button")
     add_button = find_rules_with_selector(
-        rules_for_sheet("sidebar-section-polish.css"),
+        rules_for_sheet("sidebar-section-controls.css"),
         "html body .app-shell .sidebar #projectsSection #projectCreateButton")
     assert [(declaration(rule, "width"), declaration(rule, "height"))
             for rule in add_button if declaration(rule, "width") is not None] == [("28px", "28px")]

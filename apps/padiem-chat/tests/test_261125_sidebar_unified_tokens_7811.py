@@ -86,9 +86,12 @@ def test_c4_removes_the_row_caps_without_growing_important():
     }
     polish = parse_rules(sheet("sidebar-section-polish.css"))
     polish_important = sum("!important" in value for rule in polish for value in rule.declarations.values())
-    # Three create-button caps stay for bundle 5. The row border/display caps are gone.
-    assert polish_important == 3
-    assert len(important) + polish_important == 5
+    controls = parse_rules(sheet("sidebar-section-controls.css"))
+    controls_important = sum("!important" in value for rule in controls for value in rule.declarations.values())
+    # Bundle 5 removed all three create-button priority caps as well.
+    assert polish_important == 0
+    assert controls_important == 0
+    assert len(important) + polish_important + controls_important == 2
     unified = _rules()
     manage, = (rule.declarations for rule in unified
                if rule.selectors == ["html body .app-shell .sidebar .project-row > .project-manage"])

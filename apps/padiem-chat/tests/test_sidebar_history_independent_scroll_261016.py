@@ -17,6 +17,9 @@ def test_sidebar_stylesheets_load_once_and_keep_their_handlers():
         assert "sidebar-history-scroll.css" not in styles
         assert len(styles) == len(set(styles))
         assert styles.index("sidebar.css") < styles.index("sidebar-section-polish.css")
+        assert styles.count("sidebar-section-controls.css") == 1
+        assert styles.index("sidebar-unified.css") < styles.index("sidebar-section-controls.css")
+        assert styles.index("sidebar-section-controls.css") < styles.index("sidebar-section-polish.css")
     assert {"historySection", "historyList"}.issubset(markup["ids"])
     assert "sidebar-bottom" in markup["classes"]
     assert "historyList historyEmpty" in markup["aria_controls"]

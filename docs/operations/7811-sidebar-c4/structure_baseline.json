@@ -1,12 +1,12 @@
 {
-  "role": "C4 section-polish row, action cells and popup",
-  "base_sha": "78978c73112224d022572c06c050253dfaf3e9d5",
-  "merged_main_sha": "153b3abf43949951dbbc381ebfccdccf1a3648cb",
+  "role": "C4 section controls, headings and fold states",
+  "base_sha": "eeed49fcd8bb36f5c39da6c6dfe950281bd345ae",
+  "merged_main_sha": "624c6ef9ffc14650b415963aef12aeb06b53471d",
   "measurement": "tools/chat_structure_audit.py --json",
   "before": {
     "css_files": 104,
-    "css_rules": 4340,
-    "css_important": 86,
+    "css_rules": 4329,
+    "css_important": 84,
     "css_themed_rules": 694,
     "css_themed_important": 11,
     "css_color_literals": 379,
@@ -14,9 +14,9 @@
     "css_local_imports": 0
   },
   "after": {
-    "css_files": 104,
-    "css_rules": 4329,
-    "css_important": 84,
+    "css_files": 105,
+    "css_rules": 4325,
+    "css_important": 81,
     "css_themed_rules": 694,
     "css_themed_important": 11,
     "css_color_literals": 379,
@@ -30,8 +30,18 @@
         "declarations": 132
       },
       "after": {
-        "rules": 19,
-        "declarations": 82
+        "rules": 8,
+        "declarations": 29
+      }
+    },
+    "sidebar-section-controls.css": {
+      "before": {
+        "rules": 0,
+        "declarations": 0
+      },
+      "after": {
+        "rules": 7,
+        "declarations": 43
       }
     },
     "sidebar-unified.css": {
@@ -46,27 +56,32 @@
     }
   },
   "declaration_budget": {
-    "donor": 50,
-    "receivers": 8,
-    "retired_tokens": 2,
-    "total": 60
+    "donor": 53,
+    "receivers": 0,
+    "total": 53
   },
   "donor_rules_removed": 11,
-  "donor_declarations_moved": 46,
-  "donor_redundant_declarations_removed": 4,
-  "receiving_dead_rules_removed": 3,
-  "receiving_dead_declarations_removed": 3,
-  "declarations_reduced_across_two_sheets": 45,
-  "retired_row_wash_tokens": 2,
-  "removed_important": 2,
-  "important_remaining_in_two_sheets": 5,
+  "receiving_component_rules": 7,
+  "receiving_component_declarations": 43,
+  "shadowed_or_default_declarations_removed": 8,
+  "shared_declarations_reused": 2,
+  "declarations_reduced": 10,
+  "removed_important": 3,
+  "unified_rules_unchanged": 24,
+  "sidebar_rules_unchanged": 94,
+  "interaction_rules_unchanged": 39,
+  "new_static_links": 1,
+  "new_react_imports": 1,
   "asset_sha256": {
-    "apps/padiem-chat/static/sidebar-section-polish.css": "a4f5b7ffb9a4591bf184ff3369cb064ce84ca6005bc6aae0570702cc134702c0",
-    "apps/padiem-chat/static/sidebar-unified.css": "1a9380ad340ba2e648914cea46564563bb27d24642f010a1c3370ba1f4dd768d",
-    "apps/padiem-chat/static/padiem-tokens.css": "fe01ae8bca57fabed48df26638436b46742cce23d5d1515f2c51268a79463c6e"
+    "apps/padiem-chat/static/sidebar-section-controls.css": "6d0736c61ce0e3d36e17f1911f875f80eed7086bfeceda50a11bc20650641de9",
+    "apps/padiem-chat/static/sidebar-section-polish.css": "e4671a9741c68f3aa032c4f7f6cbe45681149347fd9eb92f122c7e23ac399530",
+    "apps/padiem-chat/static/sidebar.css": "17870cdb35ab361d5fc413d2067d62ad121a778f14b9d0af5950ca7b770da42b",
+    "apps/padiem-chat/static/interaction-polish.css": "756bb3922fcae335e0e2648032d00b364a7a2b4b456719dd775eee0f825b8f16",
+    "apps/padiem-chat/static/index.html": "8531235f0ddb630feaa28ba47bea68ed48d043b7cdc659028ce1f5c8e9a4bdd9",
+    "apps/padiem-chat-react/src/styles/operational.css": "8e00fc163f6d7425be5777bfa8c4c6cac21d60aa48b230bdce47bf0602122e36"
   },
   "main_drift_overlap": {
-    "added_main_commits": 2,
+    "added_main_commits": 3,
     "sidebar_css_or_pixel_contract_overlap": false,
     "decision": "Carry forward exact-CSS evidence and merge-forward without rebasing."
   },

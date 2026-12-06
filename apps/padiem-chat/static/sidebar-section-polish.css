@@ -16,51 +16,6 @@ html:not([data-glass-mode]) body .app-shell .sidebar .project-row:has(.project-i
 html body .app-shell .sidebar .history-row:has(.history-item[aria-current="page"]) {
   background: var(--sidebar-history-scroll-row-active-bg);
 }
-/* The section chevrons share the same header geometry. Expand = down;
- * collapsed = right. Project create (+) remains pinned to the far right. */
-html body .app-shell .sidebar :is(#projectsSection, #historySection) > .section-heading-row {
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 6px;
-  margin: 12px 10px 8px;
-  padding: 0;
-}
-html body .app-shell .sidebar :is(#projectsSection, #historySection) > .section-heading-row > h2 {
-  margin: 0;
-  padding: 0;
-}
-html body .app-shell .sidebar #projectCreateButton {
-  margin-left: auto;
-}
-
-.sidebar .sidebar-section-toggle > span {
-  width: 8px;
-  height: 8px;
-  border-right: 2px solid currentColor;
-  border-bottom: 2px solid currentColor;
-  transform: translateY(-2px) rotate(45deg);
-  transition: transform .12s ease;
-}
-
-.sidebar .sidebar-section-toggle:hover,
-.sidebar .sidebar-section-toggle:focus-visible {
-  background: var(--sidebar-section-polish-toggle-hover-bg);
-}
-.sidebar .sidebar-section-toggle:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
-/* State lives on each section; ajax rerenders only update the children, so
- * collapse never interferes with existing list/empty/auth state handling. */
-.sidebar #projectsSection.is-collapsed :is(#projectsList, #projectsEmpty),
-.sidebar #historySection.is-collapsed :is(#historyList, #historyEmpty) {
-  display: none;
-}
-@media (prefers-reduced-motion: reduce) {
-  .sidebar .sidebar-section-toggle > span { transition: none; }
-}
-
 /* Owner 2026-10-16: retain the original desktop 145px visual height on
  * every viewport. Grid may change its columns, but never card height.
  * The document-upload shell and its nested button use the same row height. */
@@ -93,49 +48,6 @@ html body .app-shell .sidebar .history-row .history-more svg {
   height: 19px;
   margin: 0;
   transform: none;
-}
-
-/* Project (+): inline action at the far right, without the raised tile. */
-html body .app-shell .sidebar #projectsSection #projectCreateButton {
-  display: grid;
-  place-items: center;
-  align-self: center;
-  flex: 0 0 28px;
-  margin: 0 0 0 auto;
-  padding: 0;
-  width: 28px;
-  min-width: 28px;
-  max-width: 28px;
-  height: 28px;
-  min-height: 28px;
-  border: 0 !important;
-  border-radius: 0;
-  color: inherit !important;
-  background: transparent !important;
-  box-shadow: none;
-  line-height: 1;
-}
-
-/* Expanded = minus (−), collapsed = right chevron (›). */
-html body .app-shell .sidebar .sidebar-section-toggle > span {
-  display: block;
-  box-sizing: border-box;
-  width: 12px;
-  height: 2px;
-  border: 0;
-  border-radius: 1px;
-  background: currentColor;
-  transform: none;
-}
-html body .app-shell .sidebar .recent-section.is-collapsed .sidebar-section-toggle > span {
-  width: 9px;
-  height: 9px;
-  border: 0;
-  border-top: 2px solid currentColor;
-  border-right: 2px solid currentColor;
-  border-radius: 0;
-  background: transparent;
-  transform: translateX(-2px) rotate(45deg);
 }
 
 /* 2026-10-16 owner screenshot: visually invisible backgrounds did not make

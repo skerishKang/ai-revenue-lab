@@ -56,8 +56,10 @@ def test_both_action_pairs_share_background_and_transparent_child_controls():
                  if row_selector in rule.selectors[0] and rule.declarations.get("border") == "0")
     assert controls.declarations["background"] == "transparent"
     assert controls.declarations["background-color"] == "transparent"
-    assert 'historySection.is-collapsed' in CSS
-    assert 'projectsSection.is-collapsed' in CSS
+    hidden, = (rule.declarations for rule in rules_for_sheet("sidebar.css")
+               if any("historySection.is-collapsed" in selector for selector in rule.selectors)
+               and any("projectsSection.is-collapsed" in selector for selector in rule.selectors))
+    assert hidden == {"display": "none"}
 
 
 def test_four_home_cards_equal_while_upload_button_remains_nested():
@@ -95,26 +97,60 @@ def test_owner_seamless_sidebar_cells_and_centered_secondary_controls():
     assert action["min-width"] == "44px"
     assert action["min-height"] == "44px"
 
-    # Bundle 6 keeps the SVG and create-button source contracts in this sheet.
+    # Bundle 6 keeps SVG/Glass filters here. The create contract is parsed in controls.
     assert ".project-row > .project-manage svg" in CSS
     assert ".history-row .history-more svg" in CSS
     assert "transform: none;" in CSS
-    assert "#projectsSection #projectCreateButton" in CSS
-    assert "width: 28px;" in CSS
-    assert "min-width: 28px;" in CSS
+    create_selector = "html body .app-shell .sidebar #projectsSection #projectCreateButton"
+    create, = (rule.declarations for rule in rules_for_sheet("sidebar-section-controls.css")
+               if rule.selectors == [create_selector])
+    assert create["display"] == "grid"
+    assert create["flex"] == "0 0 28px"
+    assert create["width"] == "28px"
+    assert create["min-width"] == "28px"
+    assert create["border"] == "0"
+    assert create["color"] == "inherit"
+    assert create["background"] == "transparent"
 
 
 def test_owner_expanded_minus_collapsed_chevron_icons_are_css_only():
     """ARIA and independent collapse handlers stay from the existing module."""
-    assert "Expanded = minus" in CSS
-    assert ".sidebar-section-toggle > span" in CSS
-    assert "width: 12px;" in CSS
-    assert "height: 2px;" in CSS
-    assert ".recent-section.is-collapsed .sidebar-section-toggle > span" in CSS
-    assert "border-top: 2px solid currentColor;" in CSS
-    assert "border-right: 2px solid currentColor;" in CSS
+    rules = rules_for_sheet("sidebar-section-controls.css")
+    expanded, = (rule.declarations for rule in rules
+                 if rule.selectors == ["html body .app-shell .sidebar .sidebar-section-toggle > span"])
+    assert expanded["display"] == "block"
+    assert expanded["width"] == "12px"
+    assert expanded["height"] == "2px"
+    assert expanded["background"] == "currentColor"
+    assert expanded["transition"] == "transform .12s ease"
+
+    collapsed, = (rule.declarations for rule in rules
+                  if rule.selectors == ["html body .app-shell .sidebar .recent-section.is-collapsed .sidebar-section-toggle > span"])
+    assert collapsed["border-top"] == "2px solid currentColor"
+    assert collapsed["border-right"] == "2px solid currentColor"
+    assert collapsed["background"] == "transparent"
+    assert collapsed["transform"] == "translateX(-2px) rotate(45deg)"
     assert "aria-expanded" in JS
     assert "localStorage" not in JS
+
+def test_section_heading_and_toggle_focus_keep_their_exact_values():
+    rules = rules_for_sheet("sidebar-section-controls.css")
+    heading, = (rule.declarations for rule in rules if rule.selectors == [
+        "html body .app-shell .sidebar :is(#projectsSection, #historySection) > .section-heading-row"
+    ])
+    assert heading == {
+        "display": "flex", "align-items": "center", "justify-content": "flex-start",
+        "gap": "6px", "margin": "12px 10px 8px", "padding": "0",
+    }
+    h2, = (rule.declarations for rule in rules if rule.selectors == [
+        "html body .app-shell .sidebar :is(#projectsSection, #historySection) > .section-heading-row > h2"
+    ])
+    assert h2 == {"margin": "0"}
+    focus, = (rule.declarations for rule in rules if rule.selectors == [
+        ".sidebar .sidebar-section-toggle:focus-visible"
+    ])
+    assert focus == {"outline": "2px solid var(--accent)", "outline-offset": "1px"}
+
 
 def test_project_and_history_title_do_not_blur_half_of_single_cell():
     """Owner screenshot regression: both halves must share one paint surface."""
