@@ -48,7 +48,9 @@ def _lines(kind, n, source_id=None):
 def test_the_lovetree_address_comes_from_one_constant():
     """정식 주소로 바꿀 때(`#169`) 고치는 곳은 LOVETREE_ADMIN 한 줄이다."""
     assert SITE_LINKS["lovetree"] == LOVETREE_ADMIN
-    assert SITE_LINKS["pc"].startswith(LOVETREE_ADMIN)
+    # 2026-12-06: PC는 Chat/Claw가 관리한다. PC 알림은 러브트리가 아니라 Chat
+    # 관리자 PC 페이지(#9494 이후 `#pc`)로 가야 하므로 옛 러브트리 고정을 바꿨다.
+    assert SITE_LINKS["pc"] == "https://chat.padiem.net/admin#pc"
     for kind, link in LOVETREE_BOARD.items():
         assert link.startswith(LOVETREE_ADMIN + "#board"), kind
 
