@@ -111,6 +111,9 @@
   <!-- #4890 follow-up: unified seamless rows, then independent collapse controls.
        Their shared title-only-blur reset stays ahead of interaction polish. -->
   <link rel="stylesheet" href="./sidebar-section-controls.css" />
+  <!-- #9556: 최근 대화 목록 스크롤 막대가 칸 폭을 줄이지 않게 하는 구역 확장
+       규칙. sidebar.css 뒤에 적재되어 기존 규칙을 이긴다. -->
+  <link rel="stylesheet" href="./sidebar-history-scroll.css" />
   <!-- The composer clearance that keeps the last turn/home card above the
        fixed input is a layout rule, so it is linked statically instead of
        being injected at runtime. A runtime-injected sheet applies only after
@@ -1544,6 +1547,7 @@
   <script src="./meeting-capture.js"></script>
   <script src="./sidebar-memory.js"></script>
   <script src="./sidebar-section-collapse.js"></script>
+  <script src="./sidebar-history-scrollbar.js"></script>
   <script src="./claw-home-choices.js"></script>
   <script src="./claw-connection-chips.js"></script>
   <script src="./claw-connection-guide.js"></script>

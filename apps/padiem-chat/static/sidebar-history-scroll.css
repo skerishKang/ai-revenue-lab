@@ -1,0 +1,36 @@
+/* #9556 — 최근 대화 목록의 스크롤 막대가 칸 폭을 줄이지 않게 한다.
+ *
+ * #historyList가 목록의 유일한 스크롤 통로(#3234)라서 클래식 스크롤 막대가
+ * 생기면 그 두께만큼 행이 위아래 칸(새 채팅·Claw·새 소식 등)보다 좁아졌다.
+ * 구역(#historySection)을 실측한 막대 두께만큼만 오른쪽으로 넓혀 막대가
+ * 사이드바 오른쪽 여백 위에 겹쳐 보이게 하고, 제목·안내 글은 원래 폭을
+ * 유지한다. 두께는 sidebar-history-scrollbar.js가 실측해
+ * --history-scrollbar-w로 넣는다(오버레이 막대·막대 없음은 0px라서
+ * 아래 규칙은 아무것도 옮기지 않는다).
+ *
+ * 구분선은 원래 구역의 border-top이었는데, 구역이 넓어지면 선도 함께
+ * 길어지므로 제목 행의 ::before로 옮겨 같은 위치·원래 폭에 그린다.
+ * 간격 수치는 옮기기 전과 같다(선 위 8px 여백, 선~제목 사이 7px+1px 선).
+ */
+html body .app-shell .sidebar #historySection:not([hidden]) {
+  margin-right: calc(-1 * var(--history-scrollbar-w, 0px));
+}
+html body .app-shell .sidebar #historySection:not([hidden]) > .section-heading-row {
+  position: relative;
+  margin-right: calc(10px + var(--history-scrollbar-w, 0px));
+  padding-top: 8px;
+}
+html body .app-shell .sidebar #historySection:not([hidden]) > .section-heading-row::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  /* 제목 행의 12px 위 마진만큼 올라가 구역 content 맨 위, 즉 옮기기 전
+     border-top의 y 위치에 선을 그린다. */
+  top: -12px;
+  border-top: var(--sidebar-history-scroll-section-edge);
+  pointer-events: none;
+}
+html body .app-shell .sidebar #historySection:not([hidden]) > :is(.history-action-status, .history-empty) {
+  margin-right: calc(10px + var(--history-scrollbar-w, 0px));
+}
