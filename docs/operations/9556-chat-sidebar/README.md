@@ -10,7 +10,7 @@
    글자 색·크기·24px 누름 영역 규칙은 그대로다.
 2. **최근 대화 칸 폭**: `#historyList`가 목록의 유일 스크롤 통로(#3234)라서
    클래식 스크롤 막대 두께만큼 행이 위아래 칸보다 좁아졌다. 새 시트
-   `sidebar-history-scroll.css`가 구역(#historySection)을 실측 두께
+   `sidebar-history-scroll-edge.css`가 구역(#historySection)을 실측 두께
    (`--history-scrollbar-w`)만큼 오른쪽으로 넓혀 막대가 사이드바 오른쪽 여백
    위에 겹쳐 보이게 하고, 제목·안내 글은 원래 폭을 유지한다. 구역의
    border-top(구분선)은 제목 행 `::before`로 옮겨 같은 위치·원래 폭에 그린다.

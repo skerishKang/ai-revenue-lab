@@ -707,7 +707,7 @@ html body .app-shell .sidebar .sidebar-bottom {
 }
 
 /* Owner-approved: one restrained separator between Projects and Recent only.
-   #9556: 선과 위 간격은 sidebar-history-scroll.css가 제목 행 ::before로
+   #9556: 선과 위 간격은 sidebar-history-scroll-edge.css가 제목 행 ::before로
    같은 위치·폭에 그린다 — 구역이 스크롤 막대 두께만큼 넓어져도 선 폭이
    함께 길어지지 않게 하기 위해서다. 여기는 아래 여백(8px)만 남긴다. */
 html body .app-shell .sidebar #historySection:not([hidden]) {
