@@ -1046,8 +1046,13 @@ def main(argv: list[str] | None = None) -> int:
         secret = load_secret(args.secret_file)
         from .user_helper_update_signal import announce_ready, update_requested
         from .user_helper_update_notice import windows_notice
+        from .user_helper_share_candidates import share_candidate_refresh
 
-        notice = windows_notice() if sys.platform == "win32" else lambda: None
+        # #7978: the existing 30-second notice tick also refreshes this user's
+        # share candidates; the read runs on its own daemon thread so a slow
+        # PowerShell never blocks the helper's pipe.
+        notice = (windows_notice(also=share_candidate_refresh(background=True))
+                  if sys.platform == "win32" else lambda: None)
 
         def ready_and_notice():
             announce_ready()
