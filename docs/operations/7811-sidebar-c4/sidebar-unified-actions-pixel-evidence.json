@@ -2,7 +2,7 @@
   "bundle": 7,
   "role": "C4 unified new-chat and search cells with hidden labels",
   "base_sha": "f10a09572ff6d29891ad4310257a8a3865bbbc68",
-  "merged_main_sha": "b4b85f22cc936b4559e5f345f3192a33e69bc0e7",
+  "merged_main_sha": "6a29f214da1fbfd277a4ad504d547eb845e1ccb2",
   "method": {
     "server": "two fixed local static trees",
     "browser": "Chromium with synthetic signed-in API responses",
@@ -18,7 +18,7 @@
     "noise_pixel_max": 0,
     "state_failures": 0,
     "computed_mismatches": 0,
-    "seconds": "pending_final_matrix",
+    "seconds": 3295.4,
     "themes": ["light", "dark", "padiem-glass", "cinematic", "padiem-home"],
     "viewports": ["1440x950", "768x900", "390x844"],
     "states": [
@@ -48,14 +48,23 @@
     "cases": 10,
     "raw_pixel_max": 0,
     "noise_pixel_max": 0,
-    "seconds": 123.4
+    "seconds": 139.5
   },
   "control": {
     "cases": 2,
     "combos": ["padiem-glass__768x900__new-chat-focus", "dark__390x844__search-disabled"],
     "raw_pixel_max": 0,
     "noise_pixel_max": 0,
-    "seconds": 24.8
+    "seconds": 31.2
+  },
+  "verification_rerun": {
+    "project_current_cases": 15,
+    "repeat_combos": ["padiem-glass__1440x950__action-focus", "padiem-glass__390x844__history-menu", "padiem-glass__768x900__new-chat-focus"],
+    "repeat_rounds_per_combo": 5,
+    "raw_pixel_max": 0,
+    "noise_pixel_max": 0,
+    "seconds": 498.0,
+    "flake_note": "직전 관찰된 62픽셀 차이는 조합이 기록되지 않아 같은 조합을 다시 돌릴 수 없었다. 전 210쌍이 0이었고, 흔들림이 보고된 글래스 포커스·히스토리 조합을 5회씩 반복해 모두 0임을 확인했다(허용 오차는 그대로)."
   },
   "tamper": {
     "combo": "dark__768x900__new-chat-focus",
@@ -74,7 +83,7 @@
     "duplicate_local_stylesheet_urls": 0
   },
   "main_drift_overlap": {
-    "added_main_commits": 8,
+    "added_main_commits": 23,
     "sidebar_css_or_pixel_contract_overlap": false,
     "decision": "Carry forward unrelated account-settings and runtime drift; validate the exact CSS revision against the pinned base."
   },
