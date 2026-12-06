@@ -272,12 +272,24 @@ function Write-UpdateLog($step,$code,$exception,$hresult,$facts) {
         Add-Content -LiteralPath $script:LogPath -Value $line
     } catch { $script:LogFailed = $true }
 }
+function Read-UpdateRecord($path, $name) {
+    # #9496: the install record and the pending journal are UTF-8 without a mark. Windows PowerShell 5.1 reads a file
+    # without a mark in the ANSI code page (cp949 on a Korean PC), which breaks Korean text in it (an account or share name)
+    # into a string that is no longer JSON, so the read names UTF-8. A record that cannot be read is told by one fixed word
+    # that says why: empty, not UTF-8 text, cut off, or not JSON.
+    $text = Get-Content -LiteralPath $path -Raw -Encoding UTF8
+    if ([string]::IsNullOrWhiteSpace($text)) { throw ($name + '_empty') }
+    if ($text.Contains([string][char]0xFFFD) -or $text.Contains([string][char]0)) { throw ($name + '_encoding') }
+    try { return ($text | ConvertFrom-Json) } catch { }
+    if ($text.TrimEnd().EndsWith('}')) { throw ($name + '_unreadable') }
+    throw ($name + '_truncated')
+}
 function Set-RunNote($code) {
     # A run that could not leave its log still leaves one fixed word in the install record, so the cause is not silent.
     try {
         if (-not (Test-Path -LiteralPath $script:Status)) { return }
         $word = if ([string]$code -cmatch '^[a-z_]{1,60}$') { [string]$code } else { 'unexpected' }
-        $record = Get-Content -LiteralPath $script:Status -Raw | ConvertFrom-Json
+        $record = Read-UpdateRecord $script:Status 'install_record'
         $record | Add-Member -NotePropertyName update_run_note -NotePropertyValue $word -Force
         Write-AtomicJson $script:Status $record
     } catch { }
@@ -292,7 +304,7 @@ function Set-RunFailure($step,$code) {
     if (-not (Test-Path -LiteralPath $script:Status)) { return }
     $stage = if ([string]$step -cmatch '^[a-z_]{1,24}$') { [string]$step } else { 'run' }
     $word = if ([string]$code -cmatch '^[a-z_]{1,60}$') { [string]$code } else { 'unexpected' }
-    $record = Get-Content -LiteralPath $script:Status -Raw | ConvertFrom-Json
+    $record = Read-UpdateRecord $script:Status 'install_record'
     $record | Add-Member -NotePropertyName update_result -NotePropertyValue 'run_failed' -Force
     $record | Add-Member -NotePropertyName update_failed_step -NotePropertyValue $stage -Force
     $record | Add-Member -NotePropertyName update_failed_error -NotePropertyValue $word -Force
@@ -362,7 +374,7 @@ function Read-UpdateStatus([switch]$Recover) {
     Assert-Locked (Split-Path $script:Exe)
     Assert-Locked $script:Exe
     Assert-Locked $script:Status
-    $s = Get-Content -LiteralPath $script:Status -Raw | ConvertFrom-Json
+    $s = Read-UpdateRecord $script:Status 'install_record'
     if ($s.status -ne 'installed' -or $s.sha256 -notmatch '^[a-fA-F0-9]{64}$' -or
         $s.device_id -notmatch '^[A-Za-z0-9_.$:@+\-]{1,256}$') { throw 'invalid_install_record' }
     if (-not $Recover -and (Get-UpdateDigest $script:Exe) -ne $s.sha256) { throw 'installed_digest_mismatch' }
@@ -790,7 +802,7 @@ function Invoke-HelperUpdate {
     try {
         $ready = New-UpdateEvent $script:ReadyName $sid -SignalByUser
         if (Test-Path -LiteralPath $script:Journal) {
-            $j = Get-Content -LiteralPath $script:Journal -Raw | ConvertFrom-Json
+            $j = Read-UpdateRecord $script:Journal 'update_journal'
             if($j.paired){
                 if(Test-PairedInstalled $j){
                     Set-Result $j.next 'pending'
@@ -1072,7 +1084,7 @@ def helper_update_script() -> str:
 # its SHA-256 is exactly UPDATER_SHA256 below. A different file, an unreachable host or a bad answer changes
 # nothing on the PC. Release order is fixed: upload the file, verify the served bytes, then deploy the server
 # that carries the new UPDATER_SHA256 (python pc_helper_update.py --emit <path> prints the bytes to upload).
-UPDATER_SHA256 = "dc7336512079a1ce1c2c919add7fb10944198e6a569c8a4fb1819e270a79b328"
+UPDATER_SHA256 = "e62124f57b4c33b86178638caa13e9866155333685648fca1e480d8dd278f9a1"
 UPDATER_DOWNLOAD_BASE = "https://downloads.padiem.net/pc-helper-updater/"
 _BOOTSTRAP_LIMIT_BYTES = 262144  # tier-limit-keep: 4 start part download size protection
 _BOOTSTRAP_TIMEOUT_MS = 30000  # tier-limit-keep: 4 start part download time protection
