@@ -91,5 +91,11 @@ sudo -u root /opt/padiem/chat-com2/venv/bin/python \
   --title "..." --detail "..." --feedback fb_<32hex> --apply
 ```
 
-성공한 실제 배포는 마지막에 "새 소식 쓸 차례" 안내 한 줄을 출력한다
-(`-DryRun` 과 검증 실패 시에는 출력하지 않는다).
+성공한 실제 배포는 검증을 통과한 뒤 마지막에 그 배포분 **새 소식 초안 후보**를
+파일로 남긴다. `deploy/chat-release/news_draft_candidates.py` 가 직전 배포
+SHA(마지막으로 성공한 배포 로그의 `SHA=` 줄, 없으면 `--prev-sha`)부터 이번 배포
+SHA 사이의 머지 PR 을 바뀐 경로로 나눠
+`deploy/chat-release/news_drafts/<날짜>-<sha8>.md` 에 쓰고, 만든 경로를
+`NEWS_DRAFT=` 로 출력한다. 게시는 하지 않는다. 이 단계가 실패하면
+`NEWS_DRAFT_SKIP=` 경고 한 줄만 남고 배포 결과와 종료 코드는 바뀌지 않는다
+(`-DryRun` 과 검증 실패 시에는 실행하지 않는다).
