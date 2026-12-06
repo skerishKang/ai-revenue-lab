@@ -25,6 +25,7 @@ import contextlib
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -91,6 +92,8 @@ class PcHelperReportStore:
         self._now = now or (lambda: datetime.now(timezone.utc))
         self._turns = {}
         self._next_prune = 0.0
+        #: #9124 step six: set only while the helper commands switch is on.
+        self.helper_commands = None
 
     def _path(self, dispatch_id, stream):
         return self.directory / ("%s.%s" % (dispatch_id, stream))
@@ -224,7 +227,14 @@ class PcHelperReportStore:
             kind = report["kind"]
             final = report.get("final")
             piece = _piece(dispatch_id, seq, digest, kind, report.get("data"), final)
-            return await self._accept(dispatch_id, seq, digest, kind, piece, final)
+            answer = await self._accept(dispatch_id, seq, digest, kind, piece, final)
+            if self.helper_commands is not None and answer.get("outcome") in ("accepted", "duplicate"):
+                # #9124 step six: a helper that is still reporting still holds its claim.
+                try:
+                    await self.helper_commands.renew(dispatch_id)
+                except Exception:
+                    logging.getLogger(__name__).warning("pc_helper_commands_renew=deferred")
+            return answer
 
     async def _accept(self, dispatch_id, seq, body_sha256, kind, piece, final):
         job = await self.db.prepare(
