@@ -122,7 +122,9 @@ def test_uncertain_provider_failure_never_auto_reclaims_claim(env):
 
 def test_parallel_isolate_memory_reset_still_single_paid_dispatch(env):
     _wire(env)
-    env.model.delay = .15
+    # Keep the duplicate provably in flight: a 0.15 s window can close on a
+    # loaded runner, and the turn then correctly replays instead of refusing.
+    env.model.delay = 5.0
     req = [{"role": "user", "content": "철근 첫 대화"}]
     import threading
     from concurrent.futures import ThreadPoolExecutor
