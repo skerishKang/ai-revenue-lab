@@ -23,14 +23,15 @@ function declaredVars() {
   return vars;
 }
 
-test('wrangler.toml declares the two password switches as the string true and not the confirmation mail', () => {
+test('wrangler.toml declares the two password switches and the confirmation mail switch as the string true', () => {
   const vars = declaredVars();
   assert.equal(vars[RECOVERY], 'true');
   assert.equal(vars[FIND], 'true');
   assert.equal(emailRecoveryEnabled(vars[RECOVERY]), true);
   assert.equal(emailRecoveryEnabled(vars[FIND]), true);
-  assert.deepEqual(Object.keys(vars).filter(name => /^PADIEM_AUTH_.*_ENABLED$/.test(name)).sort(), [RECOVERY, FIND].sort());
-  assert.equal(CONFIRMATION in vars, false);
+  assert.equal(vars[CONFIRMATION], 'true');
+  assert.equal(emailRecoveryEnabled(vars[CONFIRMATION]), true);
+  assert.deepEqual(Object.keys(vars).filter(name => /^PADIEM_AUTH_.*_ENABLED$/.test(name)).sort(), [RECOVERY, FIND, CONFIRMATION].sort());
 });
 
 test('the Worker entry opens the recovery path with the declared values and keeps everything else closed', async () => {
@@ -40,8 +41,10 @@ test('the Worker entry opens the recovery path with the declared values and keep
   assert.notEqual((await worker.fetch(new Request(ORIGIN + '/password/recovery'), env)).status, 404);
   // No switch: the path does not exist.
   assert.equal((await worker.fetch(new Request(ORIGIN + '/password/recovery'), {})).status, 404);
-  // The confirmation mail path stays closed with exactly these declared values.
+  // Without the confirmation switch the confirmation mail path stays closed.
   assert.equal((await worker.fetch(new Request(ORIGIN + '/email/confirm'), env)).status, 404);
+  // With the declared confirmation switch the path exists (it then refuses the missing token, not 404).
+  assert.notEqual((await worker.fetch(new Request(ORIGIN + '/email/confirm'), { ...env, [CONFIRMATION]: vars[CONFIRMATION] })).status, 404);
 });
 
 test('with the declared values the recovery page is served (200), without them it is 404', async () => {
@@ -56,6 +59,6 @@ test('with the declared values the recovery page is served (200), without them i
   assert.equal(on.status, 200);
   assert.match(await on.text(), /<h1>비밀번호 찾기<\/h1>/);
   assert.equal((await build(undefined, undefined).fetch(new Request(ORIGIN + '/password/recovery'))).status, 404);
-  // Only the confirmation switch missing is the intended state: that path is 404 while recovery is open.
+  // The confirmation path is independent of the recovery switches: not passed here, it stays 404.
   assert.equal((await build(vars[RECOVERY], vars[FIND]).fetch(new Request(ORIGIN + '/email/confirm'))).status, 404);
 });

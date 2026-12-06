@@ -44,10 +44,13 @@ PADIEM_CHAT_PASSWORD_RPC_ORIGIN = 'https://chat.padiem.net'
 
 # 공통 로그인 비밀번호 찾기(#7652 복구·#7679 찾기)를 켠다(#9378 E). 코드는 문자열 "true"
 # (공백·대소문자 무시)만 켜짐으로 읽는다(email-recovery.mjs 의 emailRecoveryEnabled).
-# 가입 확인 메일 스위치(PADIEM_AUTH_EMAIL_CONFIRMATION_ENABLED)는 여기에 두지 않는다.
 # 켜는 순서는 Chat 이 먼저다(docs/operations/PASSWORD_FIND_7679_20261114.md).
 PADIEM_AUTH_EMAIL_RECOVERY_ENABLED = "true"
 PADIEM_AUTH_PASSWORD_FIND_ENABLED = "true"
+
+# 가입 확인 메일(#9378 ①, #2150). Chat 쪽 스위치를 먼저 켠 뒤 여기를 켠다.
+# 기존 계정 확인 기록 일괄 처리와 PITR 북마크는 켜기 전에 끝냈다(docs/operations/EMAIL_CONFIRMATION_7679_20261114.md).
+PADIEM_AUTH_EMAIL_CONFIRMATION_ENABLED = "true"
 
 # Bindings are not inherited by Wrangler environments. Staging uses its own
 # authority and auth state; the top-level SQLite migration is inherited.
