@@ -83,7 +83,7 @@ function New-Frame([string]$folder) {
     return [pscustomobject]@{folder=$folder; index=[long]0; stamp=[IO.Directory]::GetLastWriteTimeUtc($folder).Ticks}
 }
 
-function Format-Page($state, $page, $next) {
+function Format-Page($state, $page, $next, [bool]$budgetStop = $false) {
     $more = [bool]$next
     if ($listing) {
         return [ordered]@{ok=$true; offset=$state.rows_sent; has_more=$more; truncated=$false;
@@ -91,13 +91,19 @@ function Format-Page($state, $page, $next) {
     }
     $status = 'completed'
     $reason = 'none'
-    if ($more) { $status = 'running'; $reason = $page.reason }
+    if ($budgetStop) { $status = 'truncated'; $reason = $page.reason }
+    elseif ($more) { $status = 'running'; $reason = $page.reason }
     elseif ([IO.File]::Exists($cancelFile)) { $status = 'cancelled'; $reason = 'cancelled' }
     elseif ($state.deferred + $page.deferred -gt 0) { $status = 'truncated'; $reason = 'content_deferred' }
+    # A member grade row stops the search at its own total (results, scanned or
+    # session time) with no resume cursor; the administrator row sends None for
+    # all three, so those fields never fire for a verified administrator.
     return [ordered]@{ok=$true; status=$status; truncation_reason=$reason;
         mode=$config.mode; query=$config.query; engine='bounded-stream'; office=$page.office;
         search_id=$state.session; next_cursor=$next; continuation_allowed=$more;
-        has_more=$more; truncated=($status -eq 'truncated'); scan_truncated=$false;
+        has_more=($more -or $budgetStop); truncated=($status -eq 'truncated');
+        scan_truncated=($reason -eq 'scan_total_limit');
+        time_truncated=($reason -eq 'session_time_limit');
         count=$page.rows.Count; entries=$page.rows.ToArray()}
 }
 
@@ -118,8 +124,24 @@ function Invoke-Page($state) {
     $bytes = 0
     $sliceMs = if ($null -ne $config.slice_ms) { [long]$config.slice_ms } else { 20000 }
     $clock = [Diagnostics.Stopwatch]::StartNew()
+    # A grade's whole-search budget (None for a verified administrator) is read
+    # from the same checkpoint as the page position, so a page later in the
+    # search still stops at the row's number instead of restarting it.
+    $budgetStop = $false
+    if ($null -ne $config.session_ms) {
+        try {
+            $startedAt = [datetime]::Parse([string]$state.started, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind)
+            if (([datetime]::UtcNow - $startedAt.ToUniversalTime()).TotalMilliseconds -ge [double]$config.session_ms) {
+                $page.reason = 'session_time_limit'
+                $budgetStop = $true
+            }
+        } catch { }
+    }
     try {
-        while ($state.root_index -lt $config.roots.Count -and -not [IO.File]::Exists($cancelFile)) {
+        while ($state.root_index -lt $config.roots.Count -and -not $budgetStop -and -not [IO.File]::Exists($cancelFile)) {
+            if ($null -ne $config.total_scan_cap -and [long]$state.scanned -ge [long]$config.total_scan_cap) {
+                $page.reason = 'scan_total_limit'; $budgetStop = $true; break
+            }
             $root = $config.roots[$state.root_index]
             $folder = Folder-Path $root.path
             $prefix = Folder-Prefix $folder
@@ -186,6 +208,13 @@ function Invoke-Page($state) {
             }
             $frame.index = [long]$frame.index + 1
             $scanned++
+            $state.scanned = [long]$state.scanned + 1
+            if ($null -ne $config.total_scan_cap -and [long]$state.scanned -ge [long]$config.total_scan_cap) {
+                $page.reason = 'scan_total_limit'; $budgetStop = $true; break
+            }
+            if ($null -ne $config.max_results -and [long]$state.rows_sent + $page.rows.Count -ge [long]$config.max_results) {
+                $page.reason = 'result_limit'; $budgetStop = $true; break
+            }
             if ($entry -is [IO.DirectoryInfo] -and ($attributes -band $noDescent) -eq 0 -and
                 (-not $listing -or $level -lt $maxDepth)) {
                 $stack.Add((New-Frame $entry.FullName))
@@ -195,12 +224,13 @@ function Invoke-Page($state) {
         foreach ($iterator in $iterators.Values) { $iterator.Dispose() }
     }
     $next = $null
-    if ($state.root_index -lt $config.roots.Count -and -not [IO.File]::Exists($cancelFile)) {
+    if ($state.root_index -lt $config.roots.Count -and -not $budgetStop -and -not [IO.File]::Exists($cancelFile)) {
         $next = 'walk_' + [guid]::NewGuid().ToString('N')
         $following = @{
             version=$checkpointVersion; binding=$config.binding; session=$state.session;
             root_index=$state.root_index; stack=$stack.ToArray(); page_size=$state.page_size;
-            rows_sent=$state.rows_sent + $page.rows.Count; deferred=$state.deferred + $page.deferred
+            rows_sent=$state.rows_sent + $page.rows.Count; deferred=$state.deferred + $page.deferred;
+            scanned=$state.scanned; started=$state.started
         }
         Save-Checkpoint (Join-Path $stateRoot ($next + '.json')) $following
         # #106: the session's own checkpoint follows the page, so a stop given
@@ -210,7 +240,7 @@ function Invoke-Page($state) {
             Save-Checkpoint (Join-Path $stateRoot ($state.session + '.json')) $following
         }
     }
-    return Format-Page $state $page $next
+    return Format-Page $state $page $next $budgetStop
 }
 
 try {
@@ -236,8 +266,17 @@ try {
         if ($null -eq $state) {
             if ($config.cursor) { Page-Error 'walk_cursor_unknown'; return }
             $state = [pscustomobject]@{version=$checkpointVersion; binding=$config.binding;
-                session=$currentId; root_index=0; stack=@(); page_size=$config.page_size; rows_sent=0; deferred=0}
+                session=$currentId; root_index=0; stack=@(); page_size=$config.page_size; rows_sent=0; deferred=0;
+                scanned=[long]0; started=[datetime]::UtcNow.ToString('o')}
             Save-Checkpoint $checkpoint $state
+        }
+        # A checkpoint written before the grade budget was carried still resumes:
+        # its whole-search counters start at zero and its session starts now.
+        if ($null -eq $state.scanned) {
+            $state | Add-Member -NotePropertyName scanned -NotePropertyValue ([long]0) -Force
+        }
+        if (-not $state.started) {
+            $state | Add-Member -NotePropertyName started -NotePropertyValue ([datetime]::UtcNow.ToString('o')) -Force
         }
         if ($state.version -ne $checkpointVersion -or $state.binding -cne $config.binding -or
             $state.session -cnotmatch '^walk_[0-9a-f]{32}$') {
@@ -259,7 +298,8 @@ try {
                 $following = @{
                     version=$checkpointVersion; binding=$config.binding; session=$resume;
                     root_index=$state.root_index; stack=$state.stack; page_size=$state.page_size;
-                    rows_sent=$state.rows_sent; deferred=$state.deferred
+                    rows_sent=$state.rows_sent; deferred=$state.deferred;
+                    scanned=$state.scanned; started=$state.started
                 }
                 Save-Checkpoint (Join-Path $stateRoot ($resume + '.json')) $following
             }

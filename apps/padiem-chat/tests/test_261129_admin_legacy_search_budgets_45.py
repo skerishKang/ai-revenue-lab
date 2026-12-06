@@ -88,11 +88,23 @@ def test_verified_grade_reaches_legacy_multi_root_command(monkeypatch, admin):
             "name", 2, PC_WALK_SLICE_MS,
         )
     else:
-        assert "$timeLimit=180" in command
-        assert "$maxOffice=8" in command
-        assert "$limit=50" in command
-        assert "$scan=2000" in command
-        assert "$prefix=[int64]16777216" in command
+        # A member or unknown grade's multi-root search is the same bounded
+        # walk: pages of 50 rows with next_cursor, and the grade row's totals
+        # (2,000 results / 50,000 scanned / 600 s) stop it instead of ours.
+        assert "function Invoke-Page" in command
+        assert "next_cursor=$next" in command
+        config = _walk_config(command)
+        assert (config["mode"], len(config["roots"])) == ("name", 2)
+        assert (config["max_results"], config["total_scan_cap"], config["session_ms"]) == (
+            MEMBER_LIMITS.search_max_results, MEMBER_LIMITS.search_total_scan_cap,
+            MEMBER_LIMITS.search_session_seconds * 1000,
+        )
+        assert config["content_max_bytes"] == MEMBER_LIMITS.search_max_content_file_bytes
+        # The one-shot legacy command's own clock, row, scan and parser bounds
+        # are no longer the vehicle for this grade.
+        assert "$timeLimit=180" not in command
+        assert "$maxOffice=8" not in command
+        assert "$limit=50" not in command
 
 
 def test_legacy_parser_count_and_clock_still_reject_invalid_values():
@@ -137,12 +149,17 @@ def test_multi_root_content_search_admin_streams_full_documents_and_resume():
     for member_limits in (MEMBER_LIMITS, limits_for_admin(False),
                           limits_for_admin(None), limits_for_admin("admin")):
         member = search_pc_page(payload={}, limits=member_limits, **args)
-        assert "$limit=50" in member
-        assert "$scan=2000" in member
-        assert "$maxOffice=8" in member
-        assert "$prefix=[int64]16777216" in member
-        with pytest.raises(ValueError, match="not available"):
-            search_pc_page(payload={"cursor": cursor}, limits=member_limits, **args)
+        assert "Find-DocumentMatch" in member and "next_cursor=$next" in member
+        member_config = _walk_config(member)
+        assert (member_config["max_results"], member_config["total_scan_cap"],
+                member_config["session_ms"]) == (
+            member_limits.search_max_results, member_limits.search_total_scan_cap,
+            member_limits.search_session_seconds * 1000,
+        )
+        assert member_config["content_max_bytes"] == member_limits.search_max_content_file_bytes
+        member_resume = search_pc_page(
+            payload={"cursor": cursor}, limits=member_limits, **args)
+        assert _walk_config(member_resume)["cursor"] == cursor
 
 
 def test_deep_listing_uses_admin_cursor_and_retains_member_depth():
