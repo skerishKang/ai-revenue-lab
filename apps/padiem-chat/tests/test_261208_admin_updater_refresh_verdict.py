@@ -110,7 +110,8 @@ def _wire(monkeypatch, calls, *, denial=None, allowed=True):
         assert uid == UID and device_id == PC
         return allowed
 
-    async def target(request, *, session, uid, link):
+    async def target(request, *, session, uid, link, owner_ref=None):
+        assert owner_ref == UID
         if denial is not None:
             return None, denial
         return {"node_ref": link["mesh_node_id"], "device_id": link["mesh_node_id"],

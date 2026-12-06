@@ -135,7 +135,7 @@ def _wire_success(monkeypatch, *, opened, dispatches, session):
         assert uid == ADMIN
         return device_id == PC
 
-    async def target(request, *, session, uid, link):
+    async def target(request, *, session, uid, link, owner_ref=None):
         assert uid == ADMIN and session is not None
         return {"node_ref": link["mesh_node_id"], "device_id": link["mesh_node_id"],
                 "link_id": link["link_id"]}, None
