@@ -315,13 +315,22 @@ async def _assign(actor, target, role, db):
 
 
 # ---- 화면 계약(정적 소스) ---------------------------------------------------
+# #8060: 원문 읽기는 _support가 맡고, 이 파일은 단언만 둔다.
 
-def _static(name):
-    return (ROOT / "static" / name).read_text(encoding="utf-8")
+from _support.admin_view_only_source import (  # noqa: E402
+    admin_html as _hub_html,
+    admin_js as _hub_js,
+    admin_models_html as _models_html,
+    admin_models_js as _models_js,
+    admin_ops_js as _ops_js,
+    admin_ops_news_js as _news_js,
+    admin_ops_scores_js as _scores_js,
+    admin_view_only_js as _view_only_js,
+)
 
 
 def test_both_admin_pages_load_the_view_only_module_and_stylesheet():
-    hub, models = _static("admin.html"), _static("admin-models.html")
+    hub, models = _hub_html(), _models_html()
     for page in (hub, models):
         assert "./admin-view-only.js" in page
         assert "./admin-view-only.css" in page
@@ -331,7 +340,7 @@ def test_both_admin_pages_load_the_view_only_module_and_stylesheet():
 
 
 def test_the_view_only_module_locks_write_controls_and_leaves_reads_alone():
-    source = _static("admin-view-only.js")
+    source = _view_only_js()
     # 읽기 단추(새로 읽기·필터 칩·새로고침)는 잠그지 않는다.
     selectors = source.split("LOCK_SELECTORS = Object.freeze([")[1].split("]")[0]
     assert ".ops-filter" not in selectors
@@ -344,13 +353,13 @@ def test_the_view_only_module_locks_write_controls_and_leaves_reads_alone():
 
 
 def test_the_hub_labels_the_view_only_role_and_hands_it_to_the_module():
-    source = _static("admin.js")
+    source = _hub_js()
     assert "VIEW_ONLY" in source
     assert "PadiemAdminViewOnly.setRole" in source
 
 
 def test_the_write_buttons_carry_the_marker_the_module_locks():
-    hub, models = _static("admin.html"), _static("admin-models.html")
+    hub, models = _hub_html(), _models_html()
     for marker in ("opsPcRolloutInitialize", "opsPcRolloutSave", "opsPcRolloutNext",
                    "opsPcRolloutPause", "opsPcRefreshPreview", "opsPcRefreshApply",
                    "opsScoreSubmit", "opsNewsSubmit"):
@@ -362,10 +371,9 @@ def test_the_write_buttons_carry_the_marker_the_module_locks():
         line = next(line for line in models.splitlines() if f'id="{marker}"' in line)
         assert 'data-admin-write="1"' in line, marker
     # 지우기·고치기(점수·새 소식)와 답글·메모 저장은 만들어질 때 표식이 붙는다.
-    for source, needle in ((_static("admin-ops-scores.js"), 'dataset.adminWrite'),
-                           (_static("admin-ops-news.js"), 'dataset.adminWrite'),
-                           (_static("admin-ops.js"), '"ops-reply-send"')):
-        assert needle in source
+    assert "dataset.adminWrite" in _scores_js()
+    assert "dataset.adminWrite" in _news_js()
+    assert '"ops-reply-send"' in _ops_js()
     # 로컬만 다루는 단추(입력 지우기·화면 이동)는 잠그지 않는다고 표시한다.
     for marker in ("providerResetBtn", "providerModelBtn", "modelResetBtn", "routeResetBtn"):
         line = next(line for line in models.splitlines() if f'id="{marker}"' in line)
