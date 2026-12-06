@@ -76,6 +76,34 @@ OWNER_AUTO_UPDATE_OFF = "owner_auto_update_off"
 #: Every other owner-authority refusal is an inconsistency the operator must
 #: see once per device and source, exactly as before this decision.
 OWNER_AUTHORITY_DENIED = "owner_authority_denied"
+#: 알림 사유 코드 → 한국어 한 줄. 코드는 영문 그대로 두고 문구만 옮긴다.
+#: 표에 없는 코드는 "알 수 없는 사유(<코드>)"로 남긴다 — 새 코드가 제목에서
+#: 조용히 사라지지 않게 한다. 제목의 80자 상한은 `valid_event`와 같은 값이다.
+REASON_LABELS = {
+    "receipt_timeout": "응답 없음(영수증 시간 초과)",
+    "precontact_refused": "보내기 전 거절",
+    "dispatch_unconfirmed": "전달 확인 안 됨",
+    "dispatch_failed": "PC 실행 실패",
+    "reservation_uncertain": "예약 상태 불확실",
+    "already_reserved": "이미 예약된 작업",
+    "receipt_unverified": "영수증 검증 실패",
+    "registration_failed": "등록 실패",
+    "updater_running": "업데이터 실행 중",
+    "digest_unverified": "파일 검증 실패",
+    "watcher_unregistered": "감시 작업 해제됨",
+    "status_missing": "상태 파일 없음",
+    "system_denied": "시스템 권한 거절",
+    "already_current": "이미 최신",
+    "observation_stale": "관찰 결과 오래됨",
+    "status_unknown": "상태 알 수 없음",
+    "release_unknown": "배포 버전 알 수 없음",
+    "source_changed": "원본이 바뀜",
+    "owner_ambiguous": "소유자 확인 불가",
+    "verified": "확인됨",
+}
+MAX_TITLE_CHARS = 80
+#: 표에 없는 코드를 제목에 실을 때 남기는 코드 길이 상한 — 80자 안에 넣는다.
+_MAX_UNKNOWN_CODE_CHARS = 48
 
 
 def _now():
@@ -259,13 +287,35 @@ class HostMaintenanceStore(MaintenanceAttemptStore):
                                                row["last_reason"]), now=_stamp(now))
 
 
+def _device_tail(device):
+    """알림·감사에 쓰는 PC 꼬리 — 기존 규칙대로 끝 6자리만 쓴다.
+
+    MeshCentral 기기 id의 알파벳은 base64의 '/'·'+' 자리에 '$'·'@'를 쓴다
+    (#5172). 그래서 그대로 자르면 제목 첫 글자가 '$' 같은 기호가 된다. 글자와
+    숫자만 남기고, 남는 글자가 없으면 해시 꼬리를 쓴다. 이메일·PC 이름·경로는
+    어느 경우에도 넣지 않는다.
+    """
+    if len(device) > 6:
+        tail = "".join(ch for ch in device[-6:] if ch.isascii() and ch.isalnum())
+        if tail:
+            return tail
+    return _key(device)[-6:]
+
+
+def maintenance_alert_title(device, reason):
+    """운영 알림 한 줄 — 끝 6자리와 한국어 사유. 80자·출력 가능 글자를 지킨다."""
+    code = reason if isinstance(reason, str) else str(reason)
+    label = REASON_LABELS.get(code) or "알 수 없는 사유(" + code[:_MAX_UNKNOWN_CODE_CHARS] + ")"
+    return ("PC 끝자리 " + _device_tail(device) + " · " + label)[:MAX_TITLE_CHARS]
+
+
 async def _notice(state, device, token, outcome, *, failure=True, lane=None):
     """Idempotent audit and existing #8105 outbox. No raw PC/user id or output.
 
     A self-heal attempt (#9496) is audited under its own action names and also records
     the lane, the pinned updater hash and the attempt number.
     """
-    target = device[-6:] if len(device) > 6 else _key(device)[-6:]
+    target = _device_tail(device)
     identity = _key(token, outcome)
     audit = await state.ops_audit_store.append(
         actor_user_id=ACTOR, action=(lane.prefix if lane else "helper_auto_") + outcome,
@@ -276,7 +326,7 @@ async def _notice(state, device, token, outcome, *, failure=True, lane=None):
     if failure:
         alert = await state.ops_alert_store.enqueue_event({
             "site": "pc", "kind": "pc_maintenance", "audience": "real",
-            "title": "PC " + target + ": " + outcome, "source_id": identity,
+            "title": maintenance_alert_title(device, outcome), "source_id": identity,
         })
         if alert:
             from .ops_alert_delivery import schedule_event_delivery

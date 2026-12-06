@@ -16,7 +16,10 @@ SITE_LINKS = {
     "lovetree": LOVETREE_ADMIN,
     # #8140: the local PC agent posts here over loopback. The ops-center link
     # is server-owned, never taken from the request.
-    "pc": LOVETREE_ADMIN + "#ops-inbox",
+    # PC is managed from Chat/Claw, so its alert must open Chat's admin PC page.
+    # #9494 split the admin hub into pages and the PC page is the #pc hash;
+    # the lovetree admin page has no PC view.
+    "pc": "https://chat.padiem.net/admin#pc",
     # #9378: the COM2 host reports its own server health. The inbox is Chat's
     # admin ops view; the link is server-owned like the others.
     "chat": "https://chat.padiem.net/admin#ops-inbox",
