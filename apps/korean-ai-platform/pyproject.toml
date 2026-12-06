@@ -51,4 +51,8 @@ filterwarnings = [
     # the resource types; product code performs no real network I/O in tests.
     "ignore:unclosed <socket.socket:ResourceWarning",
     "ignore:unclosed event loop:ResourceWarning",
+    # sqlite connections closed by finalization surface the same way as the
+    # socket/event-loop ignores above; the connection itself is closed, the
+    # warning fires only when GC finalizes it inside a later test.
+    "ignore:unclosed database:ResourceWarning",
 ]
