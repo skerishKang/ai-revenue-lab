@@ -1,0 +1,67 @@
+{
+  "bundle": 4,
+  "role": "C4 section-polish row, action cells and popup",
+  "base_sha": "78978c73112224d022572c06c050253dfaf3e9d5",
+  "merged_main_sha": "153b3abf43949951dbbc381ebfccdccf1a3648cb",
+  "method": {
+    "server": "two fixed local static trees",
+    "browser": "Chromium with synthetic signed-in API responses",
+    "external_requests": "aborted",
+    "history_rows": 26,
+    "require_raw_pixels": 0,
+    "require_noise_pixels": 0,
+    "require_equal_computed_markers": true
+  },
+  "state_matrix": {
+    "cases": 135,
+    "raw_pixel_max": 0,
+    "noise_pixel_max": 0,
+    "computed_mismatches": 0,
+    "themes": ["light", "dark", "padiem-glass", "cinematic", "padiem-home"],
+    "viewports": ["1440x950", "768x900", "390x844"],
+    "states": [
+      "drawer-closed",
+      "history",
+      "collapsed",
+      "history-scrolled",
+      "history-folded",
+      "history-menu",
+      "util",
+      "project-current",
+      "history-focus"
+    ],
+    "mobile_focus_state_rechecked": 10,
+    "scroll_assertions": "history list scrollTop > 0; mobile drawer opened in every relevant state"
+  },
+  "standard_home_login": {
+    "tool": "tools/chat_pixel_compare.py --only screen=home-login",
+    "cases": 10,
+    "raw_pixel_max": 0,
+    "noise_pixel_max": 0
+  },
+  "control": {
+    "cases": 2,
+    "combos": ["padiem-glass__768x900__history-scrolled", "dark__390x844__history-menu"],
+    "raw_pixel_max": 0,
+    "noise_pixel_max": 0
+  },
+  "tamper": {
+    "combo": "dark__768x900__project-current",
+    "token": "--sidebar-history-scroll-row-active-bg",
+    "mutation": "rgba(255,255,255,.12) to rgba(255,0,0,1)",
+    "raw_pixels": 10022,
+    "noise_pixels": 10020,
+    "computed_mismatch_detected": true
+  },
+  "harness_corrections": [
+    "The first mobile focus captures lost focus to the drawer accessibility initializer. Reapply target focus after that initialization; all 10 replacements passed with zero pixels.",
+    "The initially selected tamper tokens were hidden by the final row-state cascade. Mutate the visible selected-row role instead; 10,022 raw pixels changed."
+  ],
+  "capture_seconds_including_harness_diagnosis": 2185.9,
+  "asset_sha256": {
+    "apps/padiem-chat/static/sidebar-section-polish.css": "a4f5b7ffb9a4591bf184ff3369cb064ce84ca6005bc6aae0570702cc134702c0",
+    "apps/padiem-chat/static/sidebar-unified.css": "7992c2421cd131d2ece3520b5a4acd02d84ed0c47f5ff9c5e662ac06a6543713",
+    "apps/padiem-chat/static/padiem-tokens.css": "fe01ae8bca57fabed48df26638436b46742cce23d5d1515f2c51268a79463c6e"
+  },
+  "contrast_changes": "none found or made"
+}

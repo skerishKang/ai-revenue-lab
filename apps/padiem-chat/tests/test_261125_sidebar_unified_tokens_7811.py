@@ -1,10 +1,9 @@
 """Style contract for #7811 C2's sidebar-unified wash palette.
 
-The unified sidebar row and its action cells use one fixed neutral palette in
-all five themes. The six color declarations now name tokens: three new
-``--sidebar-unified-*`` washes owned by this sheet and three existing
-``:root``-only tokens reused as-is. Existing ``!important`` flags are kept
-unchanged; no new one is introduced.
+The unified sidebar action focus uses one fixed neutral palette in all five
+themes. C4 removed the two washes whose later row rules already owned every
+visible state, and moved the still-visible row border/display caps here without
+increasing the two sheets' combined ``!important`` count.
 
 This module reads the sheets through shared helpers without editing them, so
 the PR changes only this sheet's CSS, its token group and this test.
@@ -19,15 +18,12 @@ from _support.calendar_palette import root_token_families
 from css_rules import parse_rules
 
 SHEET_TOKENS = {
-    "--sidebar-unified-row-wash": "rgba(127,127,127,.09)",
-    "--sidebar-unified-hover-wash": "rgba(127,127,127,.18)",
     "--sidebar-unified-action-hover-wash": "rgba(127,127,127,.15)",
 }
 
 REUSED_TOKENS = {
     "--editorial-chip-edge": "rgba(255, 255, 255, .10)",
     "--control-wash-strong": "rgba(127, 127, 127, .14)",
-    "--b66-quote-faint-edge": "rgba(127,127,127,.22)",
 }
 
 THEMES = ("light", "dark", "cinematic", "padiem-home", "padiem-glass")
@@ -76,11 +72,34 @@ def test_sheet_reads_through_every_token_not_literals():
     assert unthemed == []
 
 
-def test_existing_important_count_is_unchanged_in_the_color_declarations():
-    rules = _rules()
-    important = sum(
-        1 for rule in rules for prop, value in rule.declarations.items()
+def test_c4_moves_the_row_caps_without_growing_important():
+    important = [
+        (rule.selectors, prop, value)
+        for rule in _rules() for prop, value in rule.declarations.items()
         if not prop.startswith("--") and "!important" in value
-    )
-    # #8340: 픽셀·계약 검증에서 차이가 나는 캡 2건만 남겼다.
-    assert important == 2, important
+    ]
+    assert len(important) == 4, important
+    owners = {(prop, value) for _, prop, value in important}
+    assert owners == {
+        ("box-shadow", "none !important"),
+        ("border", "0 !important"),
+        ("background", "transparent !important"),
+        ("display", "flex !important"),
+    }
+    polish = parse_rules(sheet("sidebar-section-polish.css"))
+    polish_important = sum("!important" in value for rule in polish for value in rule.declarations.values())
+    # The three create-button caps stay for bundle 5. Combined: 7 before and after.
+    assert len(important) + polish_important == 7
+
+
+def test_only_the_visible_keyboard_action_wash_token_remains():
+    families = root_token_families()
+    assert families["--sidebar-unified"] == set(SHEET_TOKENS)
+    focus = [
+        rule for rule in _rules()
+        if rule.selectors == [
+            "html body .app-shell .sidebar :is(.project-manage, .history-more):focus-visible"
+        ]
+    ]
+    assert len(focus) == 1
+    assert focus[0].declarations == {"background": "var(--sidebar-unified-action-hover-wash)"}

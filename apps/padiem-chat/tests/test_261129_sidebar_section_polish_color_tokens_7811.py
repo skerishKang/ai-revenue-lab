@@ -31,11 +31,19 @@ def test_family_roster_hash_and_original_color_values():
 
 def test_exact_remaining_selector_property_and_role_ownership():
     rules = parse_rules(sheet("sidebar-section-polish.css"))
+    rules += parse_rules(sheet("sidebar-unified.css"))
     actual = [(selector, prop, val)
               for rule in rules for selector in rule.selectors
               for prop, val in rule.declarations.items() if "var(--sidebar-section-polish-" in val]
     assert Counter(actual) == Counter(EXPECTED_CONSUMERS)
     assert len(actual) == len(EXPECTED_CONSUMERS)
+
+    row_selector = "html body .app-shell .sidebar :is(.project-row, .history-row)"
+    unified_row, = (rule for rule in parse_rules(sheet("sidebar-unified.css"))
+                    if rule.selectors == [row_selector])
+    assert unified_row.declarations["background"] == "var(--sidebar-section-polish-row-bg)"
+    assert all(rule.selectors != [row_selector]
+               for rule in parse_rules(sheet("sidebar-section-polish.css")))
 
 
 def test_no_remaining_unthemed_colors():

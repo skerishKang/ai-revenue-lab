@@ -16,24 +16,6 @@ html:not([data-glass-mode]) body .app-shell .sidebar .project-row:has(.project-i
 html body .app-shell .sidebar .history-row:has(.history-item[aria-current="page"]) {
   background: var(--sidebar-history-scroll-row-active-bg);
 }
-html body .app-shell .sidebar :is(.project-row, .history-row)
-  > :is(.project-item, .history-item, .project-manage, .history-actions),
-html body .app-shell .sidebar .history-row .history-actions > .history-more {
-  background: transparent;
-  background-color: transparent;
-  border-color: transparent;
-  box-shadow: none;
-}
-html body .app-shell .sidebar .history-row .history-actions {
-  position: relative;
-}
-/* Keep the contextual delete menu above the row without painting the 3-dot
- * trigger itself as a distinct permanently raised cell. */
-html body .app-shell .sidebar .history-row .history-actions-menu {
-  background: var(--sidebar);
-  z-index: 12;
-}
-
 /* The section chevrons share the same header geometry. Expand = down;
  * collapsed = right. Project create (+) remains pinned to the far right. */
 html body .app-shell .sidebar :is(#projectsSection, #historySection) > .section-heading-row {
@@ -96,55 +78,6 @@ html body .app-shell .sidebar #projectCreateButton {
 }
 /* No narrower viewport override: 145px is fixed, including mobile. */
 
-/* 2026-10-16 Owner UI: New Chat is the single-cell reference.
- * Each entire Project/Recent row paints ONE seamless surface; neither
- * the primary title nor its settings/ellipsis control paints another cell. */
-html body .app-shell .sidebar :is(.project-row, .history-row) {
-  box-sizing: border-box;
-  display: flex;
-  align-items: center;
-  gap: 0;
-  min-height: 46px;
-  padding: 0;
-  background: var(--sidebar-section-polish-row-bg);
-  border: 1px solid var(--line);
-  border-radius: 11px;
-}
-html body .app-shell .sidebar :is(.project-row, .history-row)
-  > :is(.project-item, .history-item, .project-manage, .history-actions),
-html body .app-shell .sidebar .history-row .history-actions > .history-more {
-  box-sizing: border-box;
-  align-self: center;
-  background: transparent;
-  background-color: transparent;
-  border: 0 !important;
-  outline-offset: -2px;
-  box-shadow: none;
-  transform: none;
-  margin: 0;
-}
-html body .app-shell .sidebar :is(.project-row, .history-row) > :is(.project-item, .history-item) {
-  flex: 1 1 0;
-  height: 44px;
-  min-height: 44px;
-  padding: 0 10px;
-}
-html body .app-shell .sidebar :is(.project-row, .history-row) > :is(.project-manage, .history-actions) {
-  flex: 0 0 44px;
-  min-width: 44px;
-  width: 44px;
-  height: 44px;
-  min-height: 44px;
-  padding: 0;
-  border-radius: 0 10px 10px 0;
-}
-html body .app-shell .sidebar .project-row > .project-manage {
-  display: flex !important;
-  align-items: center;
-  justify-content: center;
-  line-height: 1;
-  font-size: 0;
-}
 html body .app-shell .sidebar .project-row > .project-manage svg {
   display: block;
   flex: 0 0 19px;
@@ -154,30 +87,12 @@ html body .app-shell .sidebar .project-row > .project-manage svg {
   transform: none;
   vertical-align: middle;
 }
-html body .app-shell .sidebar .history-row .history-actions > .history-more {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 44px;
-  height: 44px;
-  min-height: 44px;
-  padding: 0;
-}
 html body .app-shell .sidebar .history-row .history-more svg {
   display: block;
   width: 19px;
   height: 19px;
   margin: 0;
   transform: none;
-}
-html body .app-shell .sidebar :is(.project-row, .history-row) > :is(.project-manage, .history-actions),
-html body .app-shell .sidebar .history-row .history-more {
-  color: inherit;
-}
-html body .app-shell .sidebar :is(.project-row, .history-row)
-  > :is(.project-item, .history-item, .project-manage, .history-actions):hover,
-html body .app-shell .sidebar .history-row .history-more:hover {
-  background: transparent;
 }
 
 /* Project (+): inline action at the far right, without the raised tile. */
