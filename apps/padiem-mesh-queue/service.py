@@ -389,6 +389,7 @@ def create_app(*, db_path: str | None = None, channel_secret: str,
             database, app.state.history_store, helper_jobs, app.state.pc_helper_report_store)
         app.state.history_store.helper_commands = helper_commands
         app.state.pc_helper_report_store.helper_commands = helper_commands
+        helper_jobs.release_console = True
         app.routes.append(Route(HELPER_FINALS_PATH, helper_finals, methods=["POST"]))
     app.state.pc_helper_command_store = helper_commands
     if background_jobs_directory is None:

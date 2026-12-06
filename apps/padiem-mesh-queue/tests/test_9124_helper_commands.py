@@ -120,7 +120,7 @@ class Loop:
         self.door = DirectDoorMiddleware(
             self.chat, port=DOOR_PORT, doors={DOOR_HOST: {CONNECT_PATH, PC_HELPER_JOBS_TAKE_PATH}})
         self.asked: list[str] = []
-        self.recorded = False
+        self.recorded: set[str] = set()
 
     # -- the wire ---------------------------------------------------------------
     async def _post(self, app, base, path, *, peer, headers, content):
@@ -136,15 +136,21 @@ class Loop:
                                 headers=headers or {}, content=content)
 
     # -- the helper, played with its #9480 key -------------------------------------
-    async def enrolled(self, *, owner=OWNER, node=NODE):
+    async def enrolled(self, *, owner=OWNER, node=NODE, managed=True):
         issued = await self.pairing.issue_code(user_id=owner, issued_at=self.now)
         await self.pairing.complete_claim_from_observation(
             agent_name=issued["install_tag"], mesh_node_id=node, now=self.now)
         wrap = X25519PrivateKey.generate()
-        return _unwrap(await self.front(REGISTER, json_body={
+        key = _unwrap(await self.front(REGISTER, json_body={
             "code": issued["code"], "install_token": issued["install_token"],
             "device_key_wrap_public": wrap.public_key().public_bytes_raw().hex(),
         }), wrap)
+        if managed:
+            # The administrator's managed mark: the direct path starts on managed PCs only.
+            self.queue_db.execute(
+                "UPDATE pc_device_links SET managed_at=? WHERE user_id=? AND mesh_node_id=?",
+                (STAMP, owner, node))
+        return key
 
     def _proof(self, key, text, nonce, sent_at):
         return {
@@ -192,11 +198,11 @@ class Loop:
     # -- Chat's side and the executor's -------------------------------------------
     async def stage(self, *, owner=OWNER, node=NODE, text=None, user_mode=True, read_only=False,
                     background=False, operation=None, run=RUN):
-        if owner == OWNER and not self.recorded:
+        if owner == OWNER and run not in self.recorded:
             # The run the result is written into; the queue itself trusts the forwarded owner.
-            await self.history.record_claw_run(owner, RUN, "test", "terminal", "Test", "running",
+            await self.history.record_claw_run(owner, run, "test", "terminal", "Test", "running",
                                                conversation_id=CONV)
-            self.recorded = True
+            self.recorded.add(run)
         tag = secrets.token_hex(8)
         row = await self.authority.create_oracle_mesh_dispatch(
             user_id=owner, run_id=run, command_id="cmd-" + tag, request_id="request-" + tag,
@@ -357,6 +363,46 @@ def test_a_pc_whose_helper_is_not_there_keeps_its_commands_on_the_executor(make_
         await loop.client.aclose()
 
     _run(run())
+
+
+def test_a_pc_that_is_not_managed_keeps_its_commands_on_the_executor(make_loop):
+    async def run():
+        loop = make_loop()
+        key = await loop.enrolled(managed=False)
+        await loop.take(key)
+        dispatch_id = await loop.stage()
+        assert loop.helper_row(dispatch_id) is None
+        assert await loop.take(key) is None
+        assert await loop.authority.claim_oracle_mesh_dispatch(
+            dispatch_id=dispatch_id, nonce_sha256=hashlib.sha256(b"executor").hexdigest())
+        await loop.client.aclose()
+
+    _run(run())
+
+
+def test_two_commands_for_one_pc_run_side_by_side_because_the_helper_holds_no_console(make_loop):
+    async def run():
+        loop = make_loop()
+        key = await loop.enrolled()
+        await loop.take(key)
+        first = await loop.stage()
+        second = await loop.stage(run="run_" + "6" * 32)
+        assert loop.helper_row(first)[0] == loop.helper_row(second)[0] == "assigned"
+        taken = {(await loop.take(key))["dispatch_id"], (await loop.take(key))["dispatch_id"]}
+        assert taken == {first, second}
+        assert [loop.helper_row(job)[0] for job in (first, second)] == ["leased", "leased"]
+        released = loop.queue_db.execute(
+            "SELECT COUNT(*) FROM queue_background_dispatch WHERE dispatch_id IN (?,?) "
+            "AND console_released=1 AND console_released_at IS NOT NULL", (first, second)).fetchone()[0]
+        assert released == 2
+        await loop.client.aclose()
+
+    _run(run())
+
+
+def test_without_the_commands_switch_a_take_keeps_the_console_rule(make_loop):
+    assert make_loop(commands=False).queue.state.pc_helper_job_store.release_console is False
+    assert make_loop().queue.state.pc_helper_job_store.release_console is True
 
 
 def test_another_accounts_command_for_the_same_pc_is_never_handed_to_this_helper(make_loop):
