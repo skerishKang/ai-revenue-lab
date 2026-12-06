@@ -28,10 +28,7 @@ jobs:
     # Preview is advisory: account-level Pages quotas must not block PRs.
     # The deploy verification and browser QA still run and retain their results.
     continue-on-error: true
-    # A fixture-only PR may opt out of the separate Pages deployment.
-    if: >-
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      !contains(github.event.pull_request.body, '[CF-Pages-Skip]')
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
