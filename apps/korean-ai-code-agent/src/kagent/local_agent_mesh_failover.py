@@ -237,6 +237,9 @@ class MeshFailoverController:
         minimum_connected_devices: int = 1,
         monitor_fault: bool = False,
         monitor_holds_restore: bool = False,
+        restore_hold: bool = False,
+        fault_hold: bool = False,
+        cancel_unapplied: bool = False,
     ) -> MeshFailoverDecision:
         """Evaluate the state machine once and return the decision.
 
@@ -271,8 +274,10 @@ class MeshFailoverController:
             raise ContractError("connected device count must be non-negative")
         if type(minimum_connected_devices) is not int or minimum_connected_devices < 1:
             raise ContractError("minimum connected count must be positive")
-        if type(monitor_fault) is not bool or type(monitor_holds_restore) is not bool:
-            raise ContractError("monitor inputs must be booleans")
+        for flag in (monitor_fault, monitor_holds_restore, restore_hold, fault_hold,
+                     cancel_unapplied):
+            if type(flag) is not bool:
+                raise ContractError("judgement inputs must be booleans")
         stale = self.heartbeat_is_stale(com2_heartbeat_age_seconds)
         # COM2 is only trusted when it says it is restored AND its
         # heartbeat is fresh. A stale heartbeat alone does not fail COM2
@@ -282,7 +287,9 @@ class MeshFailoverController:
         # The independent monitor only ever corroborates: a confirmed fault is one
         # more unusable observation, and a monitor that is not healthy holds the
         # failback. It cannot move the route by itself.
-        if monitor_fault or (monitor_holds_restore and self._route == ACTIVE_ORACLE):
+        if monitor_fault or (
+            (monitor_holds_restore or restore_hold) and self._route == ACTIVE_ORACLE
+        ):
             restored = False
 
         previous_route = self._route
@@ -294,13 +301,16 @@ class MeshFailoverController:
                 self._restore_streak = 0
             else:
                 self._restore_streak = 0
-                self._fault_streak = min(
-                    self._fault_streak + 1, self._fault_confirmations
-                )
-                if self._fault_streak >= self._fault_confirmations:
-                    self._route = ACTIVE_ORACLE
-                    if not ordered_handoff:
-                        self._epoch += 1
+                # An announced restart (or a heartbeat channel that is the only
+                # thing silent) holds the window where it stands.
+                if not fault_hold:
+                    self._fault_streak = min(
+                        self._fault_streak + 1, self._fault_confirmations
+                    )
+                    if self._fault_streak >= self._fault_confirmations:
+                        self._route = ACTIVE_ORACLE
+                        if not ordered_handoff:
+                            self._epoch += 1
         else:
             # The route is on Oracle. COM2 comes back only after it has
             # claimed it is restored for the whole restore window.
@@ -321,7 +331,11 @@ class MeshFailoverController:
 
         route_moved = self._route != previous_route
         if ordered_handoff and route_moved:
-            self._handoff_pending = True
+            # A route that was staged and never applied moved nothing: taking it
+            # back needs no fencing and no new epoch.
+            self._handoff_pending = not (
+                cancel_unapplied and self._route == ACTIVE_COM2
+            )
         owner, blocked = claim_owner(
             self._route,
             com2_device_connected=com2_device_connected,
@@ -685,8 +699,34 @@ class MeshFailoverSupervisor:
     minimum_connected_devices: int = 1
     #: Optional: the independent monitor's state file, read as a corroborating input.
     monitor_state_path: Optional[str] = None
+    #: Opt-in steadier judgement (PADIEM_MESH_FAILOVER_STABILITY) and its marker file.
+    stability: bool = False
+    maintenance_path: Optional[str] = None
     _last_events: tuple[str, ...] = field(default=(), init=False, repr=False)
     _monitor_verdict: Optional[str] = field(default=None, init=False, repr=False)
+    _stability_state: dict = field(default_factory=dict, init=False, repr=False)
+
+    def judgement_kwargs(self, restored: bool) -> dict[str, bool]:
+        """Every optional controller input for this pass; empty when all are off."""
+        monitor_fault, monitor_holds = self.monitor_flags()
+        kwargs = {"monitor_fault": monitor_fault, "monitor_holds_restore": monitor_holds}
+        if not self.stability:
+            return kwargs
+        from .local_agent_mesh_judgement import stability_inputs
+
+        try:
+            arrival = os.path.getmtime(self.heartbeat_path)
+        except OSError:
+            arrival = None
+        inputs, self._stability_state = stability_inputs(
+            previous=read_heartbeat(self.state_path), now=self.now(), restored=restored,
+            arrival=arrival, age=heartbeat_age_seconds(self.heartbeat_path, now=self.now()),
+            route=self.controller.route_target, monitor_verdict=self._monitor_verdict,
+            maintenance_path=self.maintenance_path, ordered=self.ordered_handoff,
+            stale_limit=self.controller._heartbeat_stale_seconds,
+        )
+        kwargs.update(inputs)
+        return kwargs
 
     def monitor_flags(self) -> tuple[bool, bool]:
         """(counts as a primary fault, holds the failback); inert without a path."""
@@ -766,14 +806,12 @@ class MeshFailoverSupervisor:
         com2_device_connected = self._com2_device_connected()
         oracle_device_connected = self._local_can_execute()
         age = heartbeat_age_seconds(self.heartbeat_path, now=self.now())
-        monitor_fault, monitor_holds_restore = self.monitor_flags()
         decision = self.controller.evaluate(
             com2_restored=com2_restored,
             com2_device_connected=com2_device_connected,
             oracle_device_connected=oracle_device_connected,
             com2_heartbeat_age_seconds=age,
-            monitor_fault=monitor_fault,
-            monitor_holds_restore=monitor_holds_restore,
+            **self.judgement_kwargs(com2_restored),
         )
         self._persist(
             decision,
@@ -851,12 +889,25 @@ class MeshFailoverSupervisor:
         payload["connection_route"] = route
         if self.monitor_state_path:
             payload["monitor_status"] = self._monitor_verdict
+        if self.stability:
+            payload.update(self._stability_state)
+            if EVENT_COM2_FAULT in decision.events:
+                payload["fault_history"] = [*payload.get("fault_history", []), stamp]
         if self.ordered_handoff:
             pending = self.controller.handoff_pending
             was_pending = previous.get("handoff_pending") is True
             same_route = previous.get("route_target") == decision.route_target
             same_epoch = previous.get("epoch") == decision.epoch
             payload["handoff_pending"] = pending
+            if self.stability:
+                payload["handoff_delivery_attempted"] = bool(
+                    pending and was_pending and same_route and same_epoch
+                    and previous.get("handoff_delivery_attempted") is True
+                )
+                payload["handoff_staged_at"] = (
+                    (previous.get("handoff_staged_at")
+                     if was_pending and same_route else stamp) if pending else None
+                )
             payload["handoff_route_acked"] = bool(
                 pending and was_pending and same_route and same_epoch
                 and previous.get("handoff_route_acked") is True
@@ -1100,6 +1151,8 @@ def main(environ: Optional[dict[str, str]] = None) -> int:
       MESH_FAILOVER_NOTIFY_COMMAND  optional delivery command (argv)
       MESH_FAILOVER_MONITOR_STATE_PATH optional: the independent monitor's state file,
                                     read as a corroborating input (never a trigger)
+      PADIEM_MESH_FAILOVER_STABILITY 1 enables the steadier fault judgement (off by default)
+      MESH_FAILOVER_MAINTENANCE_PATH optional marker file announcing a planned restart
       PADIEM_MESH_FAILOVER_ROUTE_DELIVERY 1 enables optional transport handoff (off by default)
       PADIEM_MESH_ROUTE_COMMAND    absolute path of approved forward-owner delivery executable
       ORACLE_MESH_MESHCTRL_JS       the OFFICIAL meshctrl client path
@@ -1213,6 +1266,7 @@ def main(environ: Optional[dict[str, str]] = None) -> int:
                 ),
             }
         from .local_agent_mesh_failover_wiring import configured_route_delivery
+        from .local_agent_mesh_judgement import stability_enabled
         from .local_agent_mesh_ordered_handoff import configured_fence_check
         route_delivery = configured_route_delivery(env)
         if route_delivery is not None and routes is None:
@@ -1234,6 +1288,8 @@ def main(environ: Optional[dict[str, str]] = None) -> int:
                 "MESH_FAILOVER_MIN_CONNECTED_DEVICES", 1
             ),
             monitor_state_path=env.get("MESH_FAILOVER_MONITOR_STATE_PATH", "").strip() or None,
+            stability=stability_enabled(env),
+            maintenance_path=env.get("MESH_FAILOVER_MAINTENANCE_PATH", "").strip() or None,
         )
     except (ContractError, ValueError) as exc:
         print(f"mesh-failover refused to start: {exc}", file=sys.stderr)
