@@ -1,0 +1,13 @@
+# #9422: runs the supervisor pass every minute (same cadence as the standby's
+# installed timer). STAGED ONLY: the installer neither enables nor starts it.
+[Unit]
+Description=PADIEM #9422 MeshCentral failover supervisor every minute
+
+[Timer]
+OnBootSec=120
+OnUnitActiveSec=60
+AccuracySec=1s
+Unit=padiem-mesh-failover.service
+
+[Install]
+WantedBy=timers.target

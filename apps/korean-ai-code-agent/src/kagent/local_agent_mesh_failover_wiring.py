@@ -41,8 +41,18 @@ def configured_claim_gate(
 
     The route must already point here and the supervisor must have observed
     a connected device. A past or regressed epoch never authorizes execution.
+
+    A host is either the standby (decision file) or the primary (lease file).
     """
-    if not _enabled(environ, WIRING_ENABLED):
+    from .local_agent_mesh_primary_lease import LEASE_ENABLED, primary_lease_gate
+
+    primary = _enabled(environ, LEASE_ENABLED)
+    standby = _enabled(environ, WIRING_ENABLED)
+    if primary and standby:
+        raise ContractError("a host is either the standby or the primary, never both")
+    if primary:
+        return primary_lease_gate(environ, clock=clock)
+    if not standby:
         return None
     ordered_delivery = _enabled(environ, ROUTE_ENABLED)
     target = str(environ.get("MESH_FAILOVER_LOCAL_TARGET", "")).strip()

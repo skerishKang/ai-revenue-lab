@@ -26,7 +26,39 @@ def configured_fence_check(
     Absence of an approved verifier NEVER means that a host is fenced. The
     verifier's exit status is its authoritative acknowledgement; no token,
     host or route arguments are passed on the command line.
+
+    PADIEM_MESH_FENCE_MODE=primary_lease adds the built-in proof from the
+    standby's own records (lease expiry for a takeover, the closed standby gate
+    for a failback). When an approved command is also configured, BOTH must agree.
     """
+    from .local_agent_mesh_primary_lease import (
+        FENCE_MODE, FENCE_MODE_PRIMARY_LEASE, lease_expiry_fence,
+    )
+
+    mode = str(environ.get(FENCE_MODE, "")).strip()
+    if mode not in ("", FENCE_MODE_PRIMARY_LEASE):
+        raise ContractError("fence mode must be empty or primary_lease")
+    external = _configured_command_fence(environ, runner=runner)
+    if mode != FENCE_MODE_PRIMARY_LEASE:
+        return external
+    state_path = str(environ.get("MESH_FAILOVER_STATE_PATH", "")).strip()
+    if not state_path:
+        raise ContractError("the primary lease fence needs the decision state path")
+    built_in = lease_expiry_fence(state_path)
+
+    def verify_lease(target: str, epoch: int) -> bool:
+        return built_in(target, epoch) and (
+            not str(environ.get(FENCE_COMMAND, "")).strip() or external(target, epoch)
+        )
+
+    return verify_lease
+
+
+def _configured_command_fence(
+    environ: Mapping[str, str],
+    *,
+    runner: Callable[..., Any] = subprocess.run,
+) -> Callable[[str, int], bool]:
     path = str(environ.get(FENCE_COMMAND, "")).strip()
     if not path:
         return lambda _target, _epoch: False
@@ -108,6 +140,7 @@ def run_ordered_handoff(supervisor: Any) -> Any:
         # Existing heartbeat verifies the requested target's presence only.
         com2_count = 1 if com2_connected else 0
     age = heartbeat_age_seconds(supervisor.heartbeat_path, now=supervisor.now())
+    monitor_fault, monitor_holds_restore = supervisor.monitor_flags()
 
     decision = controller.evaluate(
         com2_restored=com2_restored,
@@ -119,6 +152,8 @@ def run_ordered_handoff(supervisor: Any) -> Any:
         oracle_connected_count=oracle_count,
         com2_connected_count=com2_count,
         minimum_connected_devices=supervisor.minimum_connected_devices,
+        monitor_fault=monitor_fault,
+        monitor_holds_restore=monitor_holds_restore,
     )
     supervisor._persist(
         decision,

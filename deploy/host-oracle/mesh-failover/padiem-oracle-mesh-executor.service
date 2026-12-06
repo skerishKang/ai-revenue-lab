@@ -1,0 +1,27 @@
+# #9422: the standby executor behind its claim gate. STAGED ONLY.
+# With PADIEM_MESH_FAILOVER_WIRING=1 the executor claims nothing until the
+# supervisor's decision names this host, so it can stay running; that replaces
+# the wait wrapper, which hands over to an UNGATED executor and never waits again.
+# ExecStartPre refuses to start the unit with the gate off. The unit is not
+# enabled or started by the installer; starting it is a separately approved step.
+[Unit]
+Description=PADIEM #9422 standby MeshCentral executor (gated)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=@SERVICE_USER@
+Group=@SERVICE_GROUP@
+WorkingDirectory=@RELEASE_SRC@
+Environment=PYTHONPATH=@PYTHONPATH@
+Environment=PADIEM_MESH_FAILOVER_WIRING=1
+Environment=PADIEM_MESH_FAILOVER_ROUTE_DELIVERY=0
+Environment=MESH_FAILOVER_LOCAL_TARGET=oracle
+EnvironmentFile=@ENV_DIR@/executor.env
+ExecStartPre=/bin/sh -c 'test "$PADIEM_MESH_FAILOVER_WIRING" = 1 && test "$MESH_FAILOVER_LOCAL_TARGET" = oracle && test -n "$MESH_FAILOVER_STATE_PATH"'
+ExecStart=@VENV_PYTHON@ -m kagent.local_agent_oracle_mesh_executor
+Restart=on-failure
+RestartSec=10
+StandardOutput=append:@LOG_DIR@/executor.log
+StandardError=append:@LOG_DIR@/executor.log
