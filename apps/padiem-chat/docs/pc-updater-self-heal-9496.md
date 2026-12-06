@@ -147,7 +147,7 @@ PC를 재서 나온 값이 아니다. 서버의 정책 판정이다.
 - 대상은 설치 기록에 한글이 든 PC다. 한글 Windows 계정 이름이 가장 흔하다. 측정은 cp949(한국어 Windows)에서 했고 다른 코드 페이지는 측정하지 않았다.
 - 영수증 토큰은 잘린 파일과도 같다. 현장에서 파일을 읽기 전용으로 확인해야 한다(아래).
 
-### 고정 값 갱신 절차 (이번 변경에서는 하지 않는다)
+### 고정 값 갱신 절차 (아래 "처리 결과"에서 수행했다)
 
 `update.ps1`은 서버 고정 해시로 묶여 있어 고치는 일이 곧 고정 값을 바꾸는 일이다. 절차는 다음과 같다.
 
@@ -169,3 +169,13 @@ PC를 재서 나온 값이 아니다. 서버의 정책 판정이다.
       ' nonascii=' + @($b | Where-Object { $_ -gt 127 }).Count + ' nul=' + @($b | Where-Object { $_ -eq 0 }).Count
     try { $null = [Text.Encoding]::UTF8.GetString($b).TrimStart([char]0xFEFF) | ConvertFrom-Json; 'utf8_parse=ok' } catch { 'utf8_parse=fail' }
     try { $null = Get-Content -LiteralPath $f -Raw | ConvertFrom-Json; 'ansi_parse=ok' } catch { 'ansi_parse=fail' }
+
+### 처리 결과 (#9496 후속)
+
+위 절차를 수행했다. 고친 읽기, 옛 핀과 새 핀, 바뀐 고정 값은 다음과 같다.
+
+- 읽기: 설치 기록 세 곳(`Set-RunNote`, `Set-RunFailure`, `Read-UpdateStatus`)과 되돌림 저널을 `Read-UpdateRecord`로 바꿨다. 이 함수는 `-Encoding UTF8`로 읽고, 읽지 못하면 이유를 한 낱말로 말한다: `install_record_empty` / `_encoding`(UTF-8 글이 아님) / `_truncated` / `_unreadable`, 저널은 `update_journal_*`. 모양이 틀린 기록은 예전 낱말(`invalid_install_record`)을 그대로 쓴다. 정책 파일과 어긋남 기록은 ASCII뿐이라 그대로 두었다. 쓰는 쪽은 그대로 표식 없는 UTF-8이고, 표식 있는 옛 파일도 읽힌다.
+- 핀: `UPDATER_SHA256`이 `dc7336512079a1ce1c2c919add7fb10944198e6a569c8a4fb1819e270a79b328`에서 `e62124f57b4c33b86178638caa13e9866155333685648fca1e480d8dd278f9a1`로 바뀌었다(55,574바이트). 같은 값을 `install-padiem-pc.ps1` 블록(주소와 해시)이 쓰고, 고정 명령 신원 값(`test_8772_attempt_key`)은 다시 계산했다.
+- 원클릭 프로그램: 시드 입력(`pc_helper_update.py`)이 바뀌어 `build-connect-exe.ps1`로 다시 빌드했다(같은 소스를 두 번 빌드해 바이트가 같음을 확인). 나온 SEED와 SHA256만 `pc_pairing_connect_exe_asset.py`, 이 기록 문서, `test_connector_uninstall_261103`에 적었다.
+- 시험: 이 파일의 특성 시험과 `xfail(strict)`는 새 핀에서 뒤집혀 정리했고, 지금은 한글 기록을 읽는 시험이다. `apps/claw-connect/tests/test_9496_updater_korean_record.py`가 한글 계정 이름과 한글 공유 폴더 이름을 표식 있음, 없음으로 실제 5.1에서 읽고 다시 쓰는 것까지 확인한다.
+- 올릴 파일: `python apps/padiem-chat/app/pc_helper_update.py --emit <경로>`가 내는 바이트를 새 해시 주소에 올리고, 서빙되는 바이트를 확인한 뒤 서버를 배포한다. 옛 해시 객체는 지우지 않는다.
