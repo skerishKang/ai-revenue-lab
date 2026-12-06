@@ -10,7 +10,7 @@
 | 도우미 EXE 빌드 | `apps/claw-connect/build-windows-helper.ps1:24-26,63-105` (버전 판독, PyInstaller, SHA-256 빌드 영수증) | 새 CI 후보 작업은 자동; 실제 게시용 빌드는 별도 |
 | 문서 파서 EXE 빌드 | `apps/claw-connect/build-windows-document-parser.ps1:15-17,63-77` (동일 버전, `--version`, SHA-256) | 위와 동일 |
 | 한 버전의 manifest 조립 | `apps/claw-connect/assemble-windows-pc-helper-release.ps1:12-14,25-34,40-61` (영수증·버전 검증, 2 EXE 해시, `pc-helper-manifest.json`) | 후보는 자동, 운영 산출물은 별도 검증 |
-| 세 자산 게시 | `apps/claw-connect/release-windows-paired-helper.ps1:15-51,52-83,85-95` (`-Publish`에서만 R2 게시 및 내려받은 바이트 검증; URL·세 해시 영수증 반환) | **필수**: 운영자 승인, 게시 권한, 불변 버전 경로 확인 |
+| 세 자산 게시 | `apps/claw-connect/release-windows-paired-helper.ps1`와 게시 단계 `release-windows-paired-publish.ps1` (`-Publish`에서만 R2 게시, 업로드 뒤 공개 주소의 바이트 검증, 이미 올라간 파일 건너뛰기; URL·세 해시 영수증 반환) | **필수**: 운영자 승인, 게시 권한, 불변 버전 경로 확인 |
 | 호스트의 버전·해시 설정 | `apps/padiem-chat/app/local_cpython.py:463-476` (`_install_pc_helper_release_pins`) | **필수**: 네 환경변수 설정과 서버 재시작/배포 |
 | 서버의 버전 제안 | `apps/padiem-chat/app/pc_helper_version_routes.py:28-76` (`helper_manifest`, `pc_helper_version`), `pc_helper_pair_release.py:20-61` | 설정이 없거나 쌍 해시 중 하나만 있으면 거절 |
 | 단계별 대상 선정 | `apps/padiem-chat/app/pc_helper_rollout.py:52-123,146-157` (`effective_plan`, `offer`, `load_plan`, `device_offer`); `pc_helper_version_routes.py:79-109` (관리자 단계 변경) | **필수**: 이미 기록된 단계와 대상 확인·승인 |
@@ -33,7 +33,7 @@
 ## 배포 434: rc6 수동 이행 순서
 
 1. **버전 기준 고정**: 배포하려는 저장소 커밋과 `CONNECT_VERSION=0.3.0-rc6`을 확인한다. 새 CI의 Windows 묶음 빌드가 이 버전의 PR 또는 main 커밋에서 통과하고 세 산출물(`padiem-user-helper.exe`, `padiem-document-parser.exe`, `pc-helper-manifest.json`)을 보관했는지 확인한다. rc6가 이미 main에 있을 때 새 워크플로를 나중에 병합했다면 **main 대상 수동 workflow_dispatch**로 해당 버전을 빌드해야 한다.
-2. **사람이 게시 승인**: 게시 인증이 설정되어 있는지 값 없이 점검한다. 새 빈 출력 폴더에서 `apps/claw-connect/release-windows-paired-helper.ps1 -OutRoot <작업별 출력 위치> -Publish`를 검토 후 별도로 실행한다. 이 명령은 게시용 빌드를 다시 수행하며, 동일 버전 경로에 다른 바이트가 있으면 `immutable_release_conflict`로 중지한다. 실패를 덮어쓰기나 강제 재게시로 풀지 않는다.
+2. **사람이 게시 승인**: 게시 인증이 설정되어 있는지 값 없이 점검한다. 새 빈 출력 폴더에서 `apps/claw-connect/release-windows-paired-helper.ps1 -OutRoot <작업별 출력 위치> -Publish`를 검토 후 별도로 실행한다. 이 명령은 게시용 빌드를 다시 수행하며, 동일 버전 경로에 다른 바이트가 있으면 `immutable_release_conflict`로 중지한다. 실패를 덮어쓰기나 강제 재게시로 풀지 않는다. 같은 버전으로 다시 실행하면 이미 200으로 서빙되는 파일은 건너뛰고 나머지만 올린다. 업로드 직후 공개 주소는 몇 초 동안 404일 수 있어 5초 간격으로 최대 8회까지 다시 확인하며, 그래도 404이면 `paired_served_uploaded_but_not_visible`로 멈춘다(업로드는 됐고 공개 확인만 실패). 내려받은 해시가 다르면 재시도 없이 `paired_served_digest_mismatch`로 멈춘다.
 3. **게시된 내용 검증**: 반환 영수증의 `version`, `helper_url`, `helper_sha256`, `parser_sha256`, `manifest_sha256`을 검토한다. 실제 원격에서 받은 세 파일의 SHA-256이 manifest와 일치하고 버전 경로가 `pc-helper/0.3.0-rc6/`인지 확인한다.
 4. **서버 핀 변경 준비**: 아래 네 설정은 한 릴리스의 영수증에서 **함께** 설정한다. 기존 정상 버전의 4개 핀과 운영 승인 기록은 별도 안전한 장소에 보관한다. 민감한 값은 PR·로그·채팅에 출력하지 않는다.
    - `PC_USER_HELPER_INSTALL_URL` — rc6 도우미 EXE URL
