@@ -256,16 +256,21 @@ def _text_lines() -> list[str]:
         "  [void]$ufs.Seek($start,[IO.SeekOrigin]::Begin)",
         "  [void]$ufs.Read($buf,0,$want)",
         "  $ufs.Close()",
-        # A high surrogate is D800–DBFF. Check the raw code unit before the
-        # decoder can turn the split half into a replacement character.
+        # Check the raw code unit before the decoder can turn a split
+        # surrogate into a replacement character.
         "  $bigEndian=($bom -eq 2)",
-        "  $lastHighByte=if($bigEndian){$buf[$want-2]}else{$buf[$want-1]}",
-        "  if(($lastHighByte -band 0xFC) -eq 0xD8){ $want=$want-2 }",
+        "  $firstByte=[int]$buf[$want-2]",
+        "  $secondByte=[int]$buf[$want-1]",
+        "  $lastUnit=if($bigEndian){($firstByte -shl 8) -bor $secondByte}"
+        "else{($secondByte -shl 8) -bor $firstByte}",
+        "  if([char]::IsHighSurrogate([char]$lastUnit)){ $want=$want-2 }",
         "  if($want -eq 0){",
         "    '{\"ok\":false,\"error\":\"no_complete_character\",\"size_bytes\":' + $size + '}'",
         "    return",
         "  }",
-        "  $enc=[Text.UnicodeEncoding]::new($bigEndian,$false,$true)",
+        "  $enc=if($bigEndian){[Text.Encoding]::BigEndianUnicode}else{[Text.Encoding]::Unicode}",
+        "  $enc=$enc.Clone()",
+        "  $enc.DecoderFallback=[Text.DecoderFallback]::ExceptionFallback",
         "  try{ $text=$enc.GetString($buf,0,$want) }catch{",
         "    '{\"ok\":false,\"error\":\"encoding_unsupported\"}'",
         "    return",
