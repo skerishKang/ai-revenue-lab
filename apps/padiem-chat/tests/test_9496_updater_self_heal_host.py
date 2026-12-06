@@ -59,6 +59,7 @@ class Queue:
         self.managed_ids = []
         self.registration = {}
         self.asked = []
+        self.calls = {"scope": 0, "report": 0, "resolve": 0}
         self.report = True
         self.report_at = None  # None: a report that arrived just now
         self.online = True
@@ -73,9 +74,11 @@ class Queue:
         return [DEVICE]
 
     async def resolve_helper_rollout_device(self, **kw):
+        self.calls["resolve"] += 1
         return {"device_id": DEVICE, "managed": self.managed}
 
     async def device_scope(self, **kw):
+        self.calls["scope"] += 1
         return {"device_id": DEVICE, "account_refs": list(self.accounts)} if self.accounts else None
 
     async def links_for_owner(self, *, user_id):
@@ -91,6 +94,7 @@ class Queue:
         return {"device_id": DEVICE, "connected": self.online, "received_at": self.now.isoformat()}
 
     async def load_helper_ready(self, **kw):
+        self.calls["report"] += 1
         if not self.report:
             return None
         return {"device_id": DEVICE, "received_at": (self.report_at or self.now).isoformat(),
@@ -582,3 +586,106 @@ def test_an_unresolved_owner_session_is_looked_up_once_an_hour_not_every_round(r
     queue.now += RETRY_AFTER
     _rounds(app, store, queue, 1)
     assert flags["owner_calls"] > 2 and len(history.rows) == 1  # the dispatch re-reads the session itself
+
+
+def _lines(caplog, outcome):
+    return [r.getMessage() for r in caplog.records
+            if r.getMessage().startswith("pc_maintenance_candidate ") and "outcome=" + outcome + " " in r.getMessage() + " "]
+
+
+def _hourly_clock(monkeypatch, queue):
+    """The once-per-hour log throttle follows the rig's own clock."""
+    monkeypatch.setattr(host, "time", SimpleNamespace(monotonic=lambda: (queue.now - NOW).total_seconds()))
+
+
+def _reads(queue):
+    return sum(queue.calls.values())
+
+
+@pytest.mark.parametrize(("case", "outcome"), [
+    ("shared", "owner_ambiguous"), ("no_owner", "owner_missing"), ("no_link", "link_missing"),
+    ("auto_off", "owner_auto_update_off"), ("current", "already_current"), ("not_installed", "helper_not_installed"),
+    ("setting_missing", "owner_setting_missing"),
+])
+def test_a_verdict_that_stays_true_is_checked_once_an_hour_and_logged_once(rig, monkeypatch, caplog, case, outcome):
+    app, queue, history, flags, store, conn = rig
+    _hourly_clock(monkeypatch, queue)
+    if case == "shared":
+        queue.accounts = [UID, "usr_second"]
+    elif case == "no_owner":
+        queue.accounts = []
+    elif case == "no_link":
+        queue.links = []
+    elif case == "auto_off":
+        queue.preferences[UID][0]["auto_helper_update"] = 0
+    elif case == "current":
+        queue.state.update(updater_source_sha256=SOURCE_SHA256)
+    elif case == "not_installed":
+        queue.state.update(helper_status_present=False)
+    else:
+        queue.preferences = {}
+    _rounds(app, store, queue, 1)
+    first = _reads(queue)
+    assert first > 0 and len(_lines(caplog, outcome)) == 1
+    _rounds(app, store, queue, 40)  # forty more minutes of minute-long rounds
+    assert _reads(queue) == first and len(_lines(caplog, outcome)) == 1
+    assert not history.rows
+    queue.now += timedelta(minutes=30)  # past the hour: looked at, and said, once more
+    _rounds(app, store, queue, 1)
+    assert _reads(queue) > first and len(_lines(caplog, outcome)) == 2
+
+
+def test_a_held_pc_is_looked_at_again_after_the_hour_and_healed_when_the_verdict_changed(rig, monkeypatch):
+    app, queue, history, flags, store, conn = rig
+    _hourly_clock(monkeypatch, queue)
+    queue.accounts = [UID, "usr_second"]
+    _rounds(app, store, queue, 5)
+    assert not history.rows
+    queue.accounts = [UID]  # the second account unlinked the PC: nothing is retried before the hour is over
+    _rounds(app, store, queue, 5)
+    assert not history.rows
+    queue.now += timedelta(hours=1)
+    _rounds(app, store, queue, 1)
+    assert len(history.rows) == 1 and history.rows[0]["command_text"] == registration_command()
+
+
+def test_an_offline_pc_is_not_held_it_is_healed_on_the_round_after_it_returns(rig, monkeypatch, caplog):
+    app, queue, history, flags, store, conn = rig
+    _hourly_clock(monkeypatch, queue)
+    queue.online = False
+    _rounds(app, store, queue, 6)
+    assert queue.calls["scope"] >= 6 and not history.rows  # looked at on every round
+    assert len(_lines(caplog, "offline")) == 1  # but said once an hour
+    queue.online = True
+    _rounds(app, store, queue, 1)
+    assert len(history.rows) == 1
+
+
+def test_the_retry_wait_ends_at_the_moment_the_budget_allows_not_an_hour_after_the_last_look(rig, monkeypatch):
+    app, queue, history, flags, store, conn = rig
+    _hourly_clock(monkeypatch, queue)
+    flags["receipt"] = REFRESH_FAILED
+    _rounds(app, store, queue, 1)
+    history.done = True
+    _rounds(app, store, queue, 3)
+    settled = conn.execute("SELECT updated_at FROM pc_helper_auto_attempts").fetchone()[0]
+    assert len(history.rows) == 1
+    history.done = False
+    flags["receipt"] = REFRESH_UPDATED
+    queue.now = datetime.fromisoformat(settled.replace("Z", "+00:00")) + RETRY_AFTER - timedelta(seconds=1)
+    _rounds(app, store, queue, 1, step=timedelta(seconds=0))
+    assert len(history.rows) == 1
+    queue.now += timedelta(seconds=1)
+    _rounds(app, store, queue, 1)
+    assert len(history.rows) == 2
+
+
+def test_a_settled_attempt_returns_the_round_to_its_idle_cadence(rig):
+    app, queue, history, flags, store, conn = rig
+    flags["receipt"] = REFRESH_FAILED
+    _rounds(app, store, queue, 1)
+    assert asyncio.run(store.in_flight()) is True and asyncio.run(host.next_delay(store)) == host.INTERVAL
+    history.done = True
+    _rounds(app, store, queue, 3)
+    assert asyncio.run(store.in_flight()) is False
+    assert asyncio.run(host.next_delay(store)) == host.IDLE_INTERVAL

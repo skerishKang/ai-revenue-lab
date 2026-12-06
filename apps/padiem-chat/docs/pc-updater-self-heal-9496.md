@@ -97,9 +97,75 @@ PC를 재서 나온 값이 아니다. 서버의 정책 판정이다.
 
 자가 복구 라운드는 도우미 점검 스위치(`MESH_QUEUE_PC_PROBE`) 없이 자신의 스위치만으로 설치된다. 점검이 꺼져 있으면 관리 PC 유지보수는 쉬고(PC에 먼저 묻는 길이기 때문), 자가 복구만 돈다. 라운드 주기는 유휴 900초, 진행 중 60초다.
 
+### 보낼 수 없는 PC는 한 시간에 한 번만 본다
+
+공유 PC(연결 계정이 둘 이상), 소유자 없음, 연결 없음, 소유자가 자동 갱신을 끔, 이미 최신, 도우미 미설치, 재설치 필요, 시도 한도 소진, 재시도 간격 대기, 소유자 세션 없음은 몇 시간 동안 그대로인 판정이다. 이런 PC는 판정을 내린 때부터 한 시간(`RETRY_AFTER`) 동안 읽지 않고, 라운드 로그 한 줄도 그때만 남긴다. 판정이 바뀌면 줄이 바로 나온다. 연결 끊김과 일시적 거절(`offline`, `reservation_denied` 등)은 묶지 않아서, PC가 돌아오면 다음 라운드에 복구한다. 로그는 같은 판정이 반복되면 PC마다 한 시간에 한 줄이다. 묶음은 서버 프로세스 메모리에 있고, 재시작하면 한 번 더 읽는다.
+
 ## 4. 남은 한계
 
 - 보고가 작업 소유자를 읽지 않으므로, 고정 해시의 파일이 있고 작업이 다른 계정 소유인 PC는 서버가 결함으로 알아보지 못한다. 그런 PC는 저장된 보고가 "최신"이라 보내지 않는다. 보내기만 하면 명령이 바로잡는다. 후속으로 보고에 작업 소유자 사실을 더하려면 실행기·보고 검증·큐 저장 순서로 배포가 필요하다.
 - 승인된 폴더가 없는 연결도 대상이지만, 연결 계정이 둘 이상인 공유 PC는 소유자를 하나로 정할 수 없어 건너뛴다.
 - 도우미가 설치되지 않은 PC는 이 동작이 고칠 수 없다(`status_missing`). 신규 설치는 별도 스위치의 별도 동작이다.
 - 영수증이 없는 채 끝난 시도(응답 시간 초과)도 다시 보낸다. 명령이 같은 고정 파일과 작업을 확인하는 멱등 동작이기 때문이다.
+
+## 5. 운영 첫 실행에서 나온 결함: 설치 기록을 ANSI로 읽는 고정 업데이터
+
+운영에서 스위치를 켠 첫 실행에서 한 PC의 영수증이 실패했다. 서버 로그의 원인 토큰은 `unexpected_argumentexception_305_convertfromjson`이다.
+
+### 토큰의 뜻
+
+`<원인>_<줄번호>_<명령이름>`이다. `registration_command()`의 catch 블록이 예외 형식 이름(`ArgumentException`), 던진 줄(`InvocationInfo.ScriptLineNumber`), 그 줄의 명령(`ConvertFrom-Json`)으로 만든다. 고정 명령에는 `ConvertFrom-Json`도 둘째 줄도 없으므로 305번째 줄은 고정 명령이 받아 실행하는 `update.ps1`(서버 고정 해시 `UPDATER_SHA256`의 바이트) 안이다. 그 줄은 `Read-UpdateStatus` 안의 설치 기록 읽기다.
+
+    $s = Get-Content -LiteralPath $script:Status -Raw | ConvertFrom-Json
+
+### 원인
+
+- `-Encoding` 없이 읽는다. Windows PowerShell 5.1은 바이트 순서 표식이 없는 파일을 시스템 ANSI 코드 페이지(한국어 Windows는 cp949)로 읽는다.
+- `helper-status.json`을 쓰는 곳(설치 스크립트, 원클릭 프로그램, 파이썬 도우미, `update.ps1`의 `Write-AtomicJson`)은 모두 표식 없는 UTF-8로 쓰고, 한글을 그대로 둔다(`ConvertTo-Json`은 한글을 이스케이프하지 않는다). 계정 이름(`user`)이나 공유 폴더 이름에 한글이 있으면 cp949로 잘못 풀리면서 닫는 따옴표가 사라져 JSON이 깨지고 `ArgumentException`이 난다.
+- 같은 방식으로 읽는 곳이 더 있다. 설치 기록(`Set-RunNote`, `Set-RunFailure`, `Read-UpdateStatus`)과 되돌림 저널(설치 기록 사본을 담는다)이다. 정책 파일과 어긋남 기록은 ASCII뿐이라 영향이 없다.
+- 기존 시험은 실제 `powershell.exe`(5.1)를 썼지만 설치 기록 시험 값에 한글이 없었다. PowerShell 7은 UTF-8을 기본으로 읽으므로 7에서 시험했다면 통과한다.
+
+### 재현 (실제 Windows PowerShell 5.1, cp949)
+
+`tests/test_9496_updater_status_encoding.py`가 고정 `update.ps1`의 `Read-UpdateStatus`를 실제 catch 블록과 함께 돌린다.
+
+| 설치 기록 | 결과 |
+| --- | --- |
+| ASCII | 읽힘 |
+| 한글, 바이트 순서 표식 있음 | 읽힘 |
+| 한글, 표식 없음(모든 쓰는 곳의 형태) | `unexpected_argumentexception_305_convertfromjson` (운영 영수증과 같은 토큰) |
+| 잘린 JSON, NUL로 채워진 파일 | 같은 토큰(토큰만으로는 못 가른다) |
+| 빈 파일, 공백, `null` | `invalid_install_record_307_` |
+| 대소문자만 다른 중복 키 | `unexpected_invalidoperationexception_305_convertfromjson` |
+
+한글 음절 11,172개를 표식 없는 UTF-8 기록의 문자열 끝에 넣어 5.1로 읽으면 10,997개(98.4%)가 실패한다. 표식을 붙이거나 `-Encoding UTF8`로 읽으면 0개, PowerShell 7은 0개다. 305번째 줄에 `-Encoding UTF8`만 붙인 사본에서는 같은 기록이 읽힌다.
+
+### 영향 범위
+
+- 업데이터가 예약 주기마다 `Read-UpdateStatus`를 거치므로, 이런 PC는 스스로 갱신하지 못한다. 등록 시점(`Register-HelperUpdater`)에서도 같은 읽기로 실패한다.
+- 서버가 보는 상태 보고는 실행기의 JS가 읽어 문제가 없다. 그래서 서버에는 "도우미 설치됨, 낡은 버전"으로 보인다.
+- 대상은 설치 기록에 한글이 든 PC다. 한글 Windows 계정 이름이 가장 흔하다. 측정은 cp949(한국어 Windows)에서 했고 다른 코드 페이지는 측정하지 않았다.
+- 영수증 토큰은 잘린 파일과도 같다. 현장에서 파일을 읽기 전용으로 확인해야 한다(아래).
+
+### 고정 값 갱신 절차 (이번 변경에서는 하지 않는다)
+
+`update.ps1`은 서버 고정 해시로 묶여 있어 고치는 일이 곧 고정 값을 바꾸는 일이다. 절차는 다음과 같다.
+
+1. `pc_helper_update.py`의 스크립트에서 설치 기록과 되돌림 저널을 읽는 줄(`Set-RunNote`, `Set-RunFailure`, `Read-UpdateStatus`, 저널 읽기)에 `-Encoding UTF8`을 붙인다.
+2. 새 바이트의 SHA-256을 `UPDATER_SHA256`에 쓰고 `python pc_helper_update.py --emit <경로>`로 그 바이트를 낸다(핀이 낡으면 `UPDATER_PIN_STALE`로 거절한다).
+3. 기존 업데이터 릴리스 순서를 따른다. 새 해시 주소(`pc-helper-updater/<새 해시>/update.ps1`)에 올리고, 서빙되는 바이트를 확인한 다음에 새 핀이 든 서버를 배포한다. 옛 해시 객체는 지우지 않는다(이미 받은 설치 프로그램이 쓴다).
+4. 같은 핀을 담은 곳을 맞춘다. `scripts/pc_pairing/install-padiem-pc.ps1`의 `Register-PadiemHelperUpdater` 블록(주소와 해시), 고정 명령 신원 값 시험(`test_8772_attempt_key`의 `PINNED_IDENTITY`).
+5. `pc_helper_update.py`는 원클릭 프로그램 시드의 입력이다. 바이트가 바뀌면 `PC_PAIRING_CONNECT_EXE_SEED`가 어긋나므로 `scripts/pc_pairing/build-connect-exe.ps1`(`CONNECT_EXE_REPRODUCIBLE=1`)로 다시 빌드해 나온 SEED·SHA256·BYTES·PAYLOAD만 `pc_pairing_connect_exe_asset.py`와 `docs/operations/PC_CONNECT_EXE_20261028.md`에 기록한다(손으로 맞추지 않는다). 이미 내려받은 옛 프로그램은 옛 핀을 쓴다.
+6. 이 시험 파일의 특성 시험과 `xfail(strict)` 시험이 새 핀에서 뒤집힌다. 그때 표식과 특성 시험을 지운다. 한글 설치 기록을 읽는 시험을 `apps/claw-connect/tests`의 실제 5.1 시험에도 더한다.
+7. 기존 PC의 복구 경로: 자가 복구 명령이 새 핀의 `update.ps1`을 내려받아 등록한다(새 스크립트가 도므로 읽기가 성공한다). 이미 낡은 업데이터가 등록된 PC는 서버의 `PC_HELPER_UPDATER_SELF_REFRESH` 스위치가 켜져 있으면 다음 실행에서 스스로 새 파일로 바꾼다(그 읽기보다 먼저 일어난다). 새 핀은 시도 한도도 새로 받는다.
+
+### 현장 확인 (읽기 전용, 값은 출력하지 않는다)
+
+해당 PC에서 다음 값만 본다. 한글이 든 표식 없는 기록이면 `bom=False`, `nonascii`가 0보다 크고, `utf8_parse=ok`, `ansi_parse=fail`이다. `utf8_parse=fail`이면 파일이 잘렸거나 깨진 것이므로 다른 원인이다.
+
+    $f = Join-Path $env:ProgramData 'Padiem\helper-status.json'
+    $b = [IO.File]::ReadAllBytes($f)
+    'len=' + $b.Length + ' bom=' + (($b.Length -ge 3) -and $b[0] -eq 0xEF -and $b[1] -eq 0xBB -and $b[2] -eq 0xBF) +
+      ' nonascii=' + @($b | Where-Object { $_ -gt 127 }).Count + ' nul=' + @($b | Where-Object { $_ -eq 0 }).Count
+    try { $null = [Text.Encoding]::UTF8.GetString($b).TrimStart([char]0xFEFF) | ConvertFrom-Json; 'utf8_parse=ok' } catch { 'utf8_parse=fail' }
+    try { $null = Get-Content -LiteralPath $f -Raw | ConvertFrom-Json; 'ansi_parse=ok' } catch { 'ansi_parse=fail' }
