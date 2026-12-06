@@ -267,6 +267,7 @@ def _choose_link(
 
 async def _dispatch_target(
     request: Request, *, session: Any, uid: str, link: dict[str, Any],
+    owner_ref: str | None = None,
 ) -> tuple[dict[str, Any] | None, JSONResponse | None]:
     """The lane's own target for this account's link, proved to be the same PC.
 
@@ -277,7 +278,12 @@ async def _dispatch_target(
     """
 
     device = link.get("mesh_node_id")
-    if not is_pc_device_id(device) or not await _check_mesh_grant(request, session, device_id=device):
+    # #9531: a caller that already proved this exact owner may hand that proof on,
+    # so the owner-bound active link admits a PC the deployment ownership map does
+    # not name. Without it the check runs exactly as before.
+    granted = (await _check_mesh_grant(request, session, device_id=device, owner_ref=owner_ref)
+               if owner_ref is not None else await _check_mesh_grant(request, session, device_id=device))
+    if not is_pc_device_id(device) or not granted:
         return None, _error(403, "oracle_mesh_device_unverified")
     resolved, refusal = await _engine_pc_files_target(
         request, session=session, selected_device_id=device, user_id=uid,
