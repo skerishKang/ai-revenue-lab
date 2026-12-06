@@ -105,8 +105,19 @@ def test_single_divider_only_between_project_and_history_preserves_scroll():
     rules = css_media_view("sidebar.css")
     selector = "html body .app-shell .sidebar"
     edge = "var(--sidebar-history-scroll-section-edge)"
-    divider, = (rule for rule in rules[""] if rule.declarations.get("border-top") == edge)
-    assert divider.selectors == [f"{selector} #historySection:not([hidden])"]
+    # #9556: 구분선은 구역 border-top에서 제목 행 ::before로 옮겨졌다 —
+    # 구역이 스크롤 막대 두께만큼 넓어져도 선 폭이 함께 길어지지 않게 하기
+    # 위해서다. 옮긴 자리와 값은 새 시트 계약 시험이 함께 관찰한다.
+    assert not [
+        rule for rule in rules[""] if rule.declarations.get("border-top") == edge
+    ], "구역 border-top에는 구분선이 남으면 안 된다"
+    divider, = (
+        rule for rule in css_media_view("sidebar-history-scroll-edge.css")[""]
+        if rule.declarations.get("border-top") == edge
+    )
+    assert divider.selectors == [
+        f"{selector} #historySection:not([hidden]) > .section-heading-row::before"
+    ]
 
     mobile = {name: rule.declarations for rule in rules["(max-width: 920px)"] for name in rule.selectors}
     assert mobile[f"{selector} #historyList"]["overflow-y"] == "auto"
