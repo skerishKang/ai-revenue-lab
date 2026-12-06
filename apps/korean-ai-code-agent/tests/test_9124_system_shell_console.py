@@ -102,7 +102,7 @@ class _FixturePC:
             read_port=self, command_port=self, transport=self.transport, pending_dir=str(pending),
         )
 
-    def read_bytes(self, **kwargs):
+    def read_bytes(self, *, node_ref, file_path, timeout_seconds, max_bytes=None):
         raise AssertionError("file downloads are outside this console fixture")
 
     def run_command(self, *, node_ref, command, timeout_seconds=None,
