@@ -11,11 +11,13 @@ import json
 import shutil
 import subprocess
 import tempfile
+from codecs import BOM_UTF16_BE, BOM_UTF16_LE
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from padiem_ai_core.pc_chunk_result import pc_chunk_projection
 
 from app import oracle_mesh_read_return_routes as routes
 from app.claw_pc_read_command import (
@@ -134,12 +136,13 @@ def test_range_reads_require_the_range_operation():
     assert routes._pc_files_claim_op("read_chunk", "content") == "read_chunk"
 
 
-def _run(script: str, tmp_path: Path) -> dict:
+def _run(script: str, tmp_path: Path, *, timeout: float | None = None) -> dict:
     target = tmp_path / "read.ps1"
     target.write_text(script, encoding="utf-8-sig")
     run = subprocess.run(
         ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(target)],
         capture_output=True,
+        timeout=timeout,
     )
     assert run.returncode == 0, run.stderr.decode("utf-8", "replace")[:400]
     return json.loads(run.stdout.decode("utf-8"))
@@ -183,6 +186,57 @@ def test_byte_lookahead_only_finishes_a_character_in_the_requested_range(
                                         offset=offset, length=length), tmp_path)
     assert result["ok"] is True and result["text"] == expected
     assert result["next_offset"] == next_offset and result["eof"] is False
+
+
+@pytest.mark.skipif(not POWERSHELL, reason="writes and reads an actual Windows PowerShell file")
+@pytest.mark.parametrize("encoding,ps_encoding,bom", [
+    ("utf-16-le", "Unicode", BOM_UTF16_LE),
+    ("utf-16-be", "BigEndianUnicode", BOM_UTF16_BE),
+])
+def test_utf16_powershell_file_reads_to_eof_without_splitting_a_pair(
+    tmp_path, encoding, ps_encoding, bom,
+):
+    prefix = "가나다라마바사"
+    text = prefix + "\U0001f600" + "아자차카타파하\r\n끝"
+    encoded = base64.b64encode(text.encode("utf-8")).decode("ascii")
+    _run(
+        "$ErrorActionPreference='Stop'\n"
+        f"$text=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{encoded}'))\n"
+        "$text | Out-File -LiteralPath (Join-Path $PSScriptRoot 'sample.txt') "
+        f"-Encoding {ps_encoding} -NoNewline\n"
+        "'{}'",
+        tmp_path, timeout=30,
+    )
+    content = (tmp_path / "sample.txt").read_bytes()
+    assert content == bom + text.encode(encoding)
+    length = len((prefix + "\U0001f600").encode(encoding)) - len(bom)
+    assert length == 16  # The first requested range ends after the high surrogate.
+    offset = 0
+    chunks = []
+    for _ in content:
+        raw = _run(pc_read_chunk_command(root=tmp_path.as_posix(), relative="sample.txt",
+                                         offset=offset, length=length), tmp_path, timeout=30)
+        projected = pc_chunk_projection(json.dumps(raw), offset=offset, length=length)
+        assert raw["length_bytes"] == len(projected["text"].encode(encoding))
+        assert projected["encoding"] == encoding
+        assert projected["next_offset"] > offset
+        chunks.append(projected["text"])
+        offset = projected["next_offset"]
+        if projected["eof"]:
+            break
+    assert offset == len(content)
+    assert chunks[0] == prefix
+    assert chunks[1].startswith("\U0001f600")
+    assert "".join(chunks) == text
+
+    pair_start = len(bom) + len(prefix.encode(encoding))
+    too_short = _run(pc_read_chunk_command(root=tmp_path.as_posix(), relative="sample.txt",
+                                           offset=pair_start, length=len(bom)), tmp_path, timeout=30)
+    assert too_short["ok"] is False and too_short["error"] == "no_complete_character"
+    low_half = _run(pc_read_chunk_command(root=tmp_path.as_posix(), relative="sample.txt",
+                                          offset=pair_start + len(bom), length=length),
+                    tmp_path, timeout=30)
+    assert low_half == {"ok": False, "error": "encoding_unsupported"}
 
 
 @pytest.mark.skipif(not POWERSHELL, reason="the range script runs on the PC's PowerShell")

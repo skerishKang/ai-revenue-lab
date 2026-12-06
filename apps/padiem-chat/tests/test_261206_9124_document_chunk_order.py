@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import json
+from codecs import BOM_UTF16_LE
 
 import pytest
 
@@ -85,6 +86,51 @@ def test_character_boundary_at_the_start_of_a_named_offset_is_allowed():
     # 모델이 글자 중간 바이트를 가리키면 PC 는 최대 3바이트를 건너뛰고 시작한다.
     result = _project(_answer(offset=1, next_offset=12, length_bytes=11), offset=1)
     assert result["offset"] == 1 and result["next_offset"] == 12
+
+
+@pytest.mark.parametrize("encoding", [None, "utf-8"])
+def test_utf8_finishes_a_character_that_started_inside_the_range(encoding):
+    text = "x" * 9 + "\U0001f600"
+    result = _project(_answer(encoding=encoding, text=text, length_bytes=13, next_offset=13))
+    assert result["text"] == text
+    assert result["next_offset"] == 13
+
+
+@pytest.mark.parametrize("encoding", ["utf-16-le", "utf-16-be"])
+@pytest.mark.parametrize("offset", [0, 20])
+def test_utf16_ranges_count_in_the_declared_encoding(encoding, offset):
+    text = "가나다라마"
+    payload_bytes = len(text.encode(encoding))
+    next_offset = offset + payload_bytes + (len(BOM_UTF16_LE) if offset == 0 else 0)
+    result = _project(_answer(text=text, encoding=encoding, offset=offset,
+                              length_bytes=payload_bytes, next_offset=next_offset), offset=offset)
+    assert result["text"] == text
+    assert result["encoding"] == encoding
+    assert result["next_cursor"] == next_offset
+
+
+@pytest.mark.parametrize("overrides", [
+    {"length_bytes": 6},
+    {"length_bytes": 10},
+    {"next_offset": 8},
+    {"next_offset": 12},
+    {"offset": 0, "next_offset": 8},
+    {"offset": 3, "next_offset": 11},
+    {"eof": True},
+    {"text": "가나다라마바", "length_bytes": 12, "next_offset": 14},
+    {"text": "\ud800", "length_bytes": 2, "next_offset": 4},
+], ids=["short-declaration", "long-declaration", "overlap", "gap", "missing-bom",
+        "unaligned", "premature-eof", "request-overrun", "unpaired-surrogate"])
+def test_utf16_ranges_refuse_inconsistent_lengths_and_cursors(overrides):
+    fields = {"encoding": "utf-16-le", "text": "가나다라", "length_bytes": 8,
+              "offset": 2, "next_offset": 10}
+    fields.update(overrides)
+    assert _refused(_answer(**fields), offset=fields["offset"]) == "pc_chunk_output_invalid"
+
+
+@pytest.mark.parametrize("encoding", ["cp949", "utf-16", ["utf-16-le"]])
+def test_unknown_chunk_encodings_are_refused(encoding):
+    assert _refused(_answer(encoding=encoding)) == "pc_chunk_output_invalid"
 
 
 def test_document_character_chunk_counts_surrogate_pairs_as_two_units():
