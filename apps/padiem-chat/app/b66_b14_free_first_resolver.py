@@ -227,6 +227,18 @@ class B14FreeFirstQuoteModelResolver:
             raise B66ModelRouteError("selection_ambiguous")
         return eligible[0]
 
+    async def conversation_catalog(self) -> tuple | None:
+        """Read the current signed policy projection without caching it."""
+        if self._transport is None:
+            return None
+        registry = _parse_bounded_response(*await self._transport.get_json(_MODELS_PATH))
+        if "conversation_model_selection" not in registry:
+            return None
+        toggles, rosters = registry["conversation_model_selection"], registry.get("conversation_tier_rosters")
+        if not isinstance(toggles, dict) or not isinstance(rosters, dict):
+            raise B66ModelRouteError("selection_unavailable")
+        return self._registered_model_rows(registry), toggles, rosters
+
     async def list_registered_models(self) -> list[dict[str, Any]]:
         """Admin-only caller: full B14 registration view, NOT user eligibility.
 
@@ -235,12 +247,16 @@ class B14FreeFirstQuoteModelResolver:
         credential readiness or product/member permission. Never return URLs,
         upstream names, prices, credential names or secret values.
         """
-        from .central_model_control_routes import registered_model_visibility
-
         if self._transport is None:
             raise B66ModelRouteError("selection_unconfigured")
+        registry = _parse_bounded_response(*await self._transport.get_json(_MODELS_PATH))
+        return self._registered_model_rows(registry)
+
+    @staticmethod
+    def _registered_model_rows(registry: dict[str, Any]) -> list[dict[str, Any]]:
+        from .central_model_control_routes import registered_model_visibility
+
         try:
-            registry = _parse_bounded_response(*await self._transport.get_json(_MODELS_PATH))
             routes = _dict_rows(registry.get("registered_routes"))
             active_rows = _dict_rows(registry.get("catalog"))
             active: dict[str, dict[str, Any]] = {}
@@ -284,6 +300,8 @@ class B14FreeFirstQuoteModelResolver:
                     "b14_enabled": enabled, "owner_excluded": excluded,
                     "capabilities": sorted(set(caps)),
                     **registered_model_visibility(row),
+                    **({"conversation_policy": row["conversation_policy"]}
+                       if "conversation_policy" in row else {}),
                 })
             if set(active) - seen:
                 raise B66ModelRouteError("selection_unavailable")

@@ -453,6 +453,9 @@ class B14StreamingClient:
                             client.stream("POST", url, json=payload)
                         )
                     status_code = response.status_code
+                    if status_code == 422 and response.headers.get("x-b14-request-error") == "input_too_long":
+                        raise B14ExecutionError("input_too_long", "Conversation input is too long.",
+                                                upstream_status_code=status_code)
                     _raise_status_error(status_code)
                     content_type = response.headers.get("content-type", "").lower()
                     if not content_type.startswith("text/event-stream"):

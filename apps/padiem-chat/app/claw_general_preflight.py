@@ -26,6 +26,7 @@ from .claw_general_stage import (
     _claw_timed,
 )
 from .claw_general_conversation import _owner_claw_context
+from .conversation_model_options import prepare_conversation_turn
 from .member_grade_access import claw_execution_tier_denial
 from .model_policy import ADMIN_B14_MODEL_ID, resolve_claw_execution_grade
 from .drive_general_grounding import DriveGroundingError, drive_general_grounding
@@ -96,6 +97,14 @@ async def _claw_general_route_preflight(request: Request, data: dict, user_text:
     if conversation_error is not None:
         return conversation_error, None
 
+    refusal, conversation_plan = await prepare_conversation_turn(
+        request, current_user_id(request), data, user_text, conversation_id, route=claw_route,
+    )
+    if refusal is not None:
+        return refusal, None
+    if conversation_plan is not None:
+        central_route_model_id = conversation_plan.model_id
+
     # #3382/#3539: the canonical USER subject is resolved SERVER-SIDE before the
     # usage gate and before any P01/Engine dispatch, so a failed revalidation
     # never consumes quota and never reaches a provider.
@@ -157,6 +166,7 @@ async def _claw_general_route_preflight(request: Request, data: dict, user_text:
         "identity_tier_id": identity_tier_id,
         "claw_route": claw_route,
         "central_route_model_id": central_route_model_id,
+        "conversation_plan": conversation_plan,
         "conversation_id": conversation_id,
         "adapter": adapter,
         "has_identity_lane": has_identity_lane,

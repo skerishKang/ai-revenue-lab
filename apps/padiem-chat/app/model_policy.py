@@ -322,10 +322,11 @@ def resolve_tier_policy(
         # follows the shared Control Plane admin route (#5685 interim: the
         # Free Google route), never routes through any automatic selection, and carries the
         # transport profile that matches the resolved model.
+        model_id = _request_route_override("admin") or ADMIN_B14_MODEL_ID
         return ResolvedModelPolicy(
-            model_id=ADMIN_B14_MODEL_ID,
+            model_id=model_id,
             messages=out,
-            profile="free" if ADMIN_B14_MODEL_ID == FREE_B14_MODEL_ID else "high",
+            profile="free" if model_id == FREE_B14_MODEL_ID else "high",
         )
     label = TIER_ID_TO_LABEL.get(normalized)
     if label is None:

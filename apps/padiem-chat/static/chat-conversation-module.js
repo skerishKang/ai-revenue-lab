@@ -621,6 +621,12 @@
     return Object.freeze({ message: deps.uiT(entry.message), hint: deps.uiT(entry.hint) });
   }
   function clawGeneralFailure(code) {
+    if (code === "input_too_long") {
+      return { message: "보낼 수 있는 입력 길이를 넘었어요.", hint: "핵심만 남기거나 여러 메시지로 나눠 보내 주세요." };
+    }
+    if (code === "conversation_options_unavailable") {
+      return { message: "대화 옵션을 확인하지 못했어요.", hint: "잠시 후 다시 시도해 주세요." };
+    }
     const bounded = clawBoundedRefusalCopy(code);
     if (bounded) return bounded;
     return Object.freeze({

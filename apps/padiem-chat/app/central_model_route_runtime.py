@@ -259,7 +259,7 @@ async def resolve_chat_fallback_model_id(
 
 
 @asynccontextmanager
-async def chat_request_tier_context(request: Request, tier_id: str):
+async def chat_request_tier_context(request: Request, tier_id: str, *, model_id: str | None = None):
     """Resolve a centrally assigned Chat model, then bind the request tier.
 
     ``admin`` is a separate verified administrator lane and never a product
@@ -276,6 +276,10 @@ async def chat_request_tier_context(request: Request, tier_id: str):
     if not isinstance(tier_id, str):
         raise ModelPolicyError("unknown_product_tier", "지원하지 않는 AI 등급입니다.")
     normalized = tier_id.strip().lower()
+    if model_id is not None:
+        with request_tier_context(normalized, model_id=model_id):
+            yield normalized, model_id
+        return
     if normalized == "admin":
         with request_tier_context("admin"):
             yield ("admin", None)

@@ -48,6 +48,7 @@ class CatalogModel:
     thought_summary_enabled: bool = False
     visible_tiers: tuple[str, ...] | None = None
     default_candidate: bool = False
+    conversation_policy: dict | None = None
 
     @property
     def price_is_known(self) -> bool:

@@ -164,7 +164,7 @@ def _tool_channel():
 
 def _google_tool_body(
     *, messages, tools, tool_choice, temperature, max_tokens, model_parameters,
-    include_thoughts=False,
+    include_thoughts=False, depth_config=None,
 ):
     """Translate the already validated B14 declaration, without adding defaults.
 
@@ -321,6 +321,8 @@ def _google_tool_body(
         generation["thinkingConfig"] = {
             "thinkingLevel": str(model_parameters["reasoning_effort"]).upper()
         }
+    if depth_config:
+        generation["thinkingConfig"] = dict(depth_config)
     if include_thoughts:
         generation.setdefault("thinkingConfig", {})["includeThoughts"] = True
     if generation:
@@ -485,7 +487,7 @@ class NativeThoughtRejected(Exception):
 async def stream_google_tool_calls(*, model_id, upstream_model, spec, messages, tools,
                                    tool_choice=None, temperature=None, max_tokens=None,
                                    model_parameters=None, transport=None, include_thoughts=False,
-                                   policy_effort=None):
+                                   policy_effort=None, depth_config=None):
     """Google-only native wire for tool calls or enabled thought summaries.
 
     References: https://ai.google.dev/api/generate-content#method:-models.streamgeneratecontent
@@ -523,7 +525,7 @@ async def stream_google_tool_calls(*, model_id, upstream_model, spec, messages, 
         parameters["reasoning_effort"] = policy_effort
     body = _google_tool_body(messages=messages, tools=tools, tool_choice=tool_choice,
         temperature=temperature, max_tokens=max_tokens, model_parameters=parameters,
-        include_thoughts=include_thoughts)
+        include_thoughts=include_thoughts, depth_config=depth_config)
     await load_request_secret(spec.credential_binding_name)
     legacy_headers = plat._request_headers(spec, model_id=model_id)
     headers = {"Content-Type": "application/json", "x-goog-api-key": legacy_headers["Authorization"][7:]}

@@ -100,6 +100,7 @@ def _error_response(exc: PilotError, request_id: str) -> JSONResponse:
     code, status_code, message = public_stream_error(exc)
     return JSONResponse(
         status_code=status_code,
+        headers={"X-B14-Request-Error": code} if code == "input_too_long" else None,
         content={
             "error": {
                 "code": code,
@@ -1016,6 +1017,10 @@ async def pilot_stream_preview(request: Request, *, parsed_body: Any | None = No
                         )
                     )
                 )
+                from .conversation_policy import turn_depth
+
+                turn = body.get("business14", {}).get("conversation_options")
+                depth = turn_depth(selected_model, turn, selected_model=body["model"])
                 iterator = stream_platform_chat_completions(
                     model_id=selected_model,
                     upstream_model=upstream_model,
@@ -1024,6 +1029,7 @@ async def pilot_stream_preview(request: Request, *, parsed_body: Any | None = No
                     messages=body["messages"],
                     temperature=body.get("temperature"),
                     max_tokens=body.get("max_tokens"),
+                    **({"conversation_depth": depth, "conversation_turn": True} if turn is not None else {}),
                     **({"model_parameters": body["model_parameters"]}
                        if body.get("model_parameters") else {}),
                     **({"tools": body["tools"], "tool_choice": body.get("tool_choice")}
@@ -1096,7 +1102,7 @@ async def pilot_stream_preview(request: Request, *, parsed_body: Any | None = No
                                 finish_reason=next((event.finish_reason
                                                     for event in reversed(initial_events)
                                                     if event.finish_reason), None),
-                                dispatched=dispatched,
+                                dispatched=dispatched and exc.code != "input_too_long",
                                 protocol=getattr(exc, "wire_protocol", None) or _protocol_for(
                                     platform_provider_id, upstream_model, tools_declared=tools_declared),
                             )

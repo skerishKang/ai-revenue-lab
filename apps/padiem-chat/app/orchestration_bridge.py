@@ -7,6 +7,8 @@ server-side so browser input cannot alter the paused execution identity.
 
 from __future__ import annotations
 
+from padiem_ai_core.conversation_options import ConversationTurnOptions, input_too_long_message
+
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -371,6 +373,7 @@ def project_cancel_result(raw: Any) -> dict[str, Any]:
 # response, so provider text and route/stack fragments cannot project.
 _ENGINE_ERROR_CODE_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 _ENGINE_ERROR_MESSAGES: dict[str, str] = {
+    "input_too_long": input_too_long_message(),
     "upstream_auth_error": "AI 서비스 인증 확인에 실패했습니다. 잠시 후 다시 시도해 주세요.",
     "upstream_request_error": "현재 AI 모델이 요청을 처리할 수 없습니다. 잠시 후 다시 시도해 주세요.",
     "custom_provider_reasoning_rejected": "선택한 모델이 이 추론 강도를 받지 않았습니다. 추론 강도를 '기본'으로 바꾸거나 다른 모델을 선택해 주세요.",
@@ -444,6 +447,7 @@ class B62EngineOrchestrationBridge:
         pc_delegation: Mapping[str, Any] | None = None,
         pc_gateway: Mapping[str, Any] | None = None,
         timeout_seconds: float | None = None,
+        conversation_options: ConversationTurnOptions | None = None,
     ) -> dict[str, Any]:
         _safe_id("user_id", user_id)
         trace_id = f"b62_orch_{uuid.uuid4().hex[:24]}"
@@ -512,6 +516,11 @@ class B62EngineOrchestrationBridge:
                     status_code=500,
                 )
             request["execution_context"]["timeout_seconds"] = min(3600.0, max(1.0, bounded))
+        if conversation_options is not None and byok_selection is None:
+            transport_grade = "free" if conversation_options.grade == "admin" else conversation_options.grade
+            request["agent"]["model_policy"].update(
+                product_tier=transport_grade, conversation_options=conversation_options.to_dict(),
+            )
         if byok_selection is not None:
             request["agent"]["model_policy"].update(
                 user_credential_required=True, byok_selection=dict(byok_selection))
@@ -603,6 +612,7 @@ class B62EngineOrchestrationBridge:
         pc_delegation: Mapping[str, Any] | None = None,
         pc_gateway: Mapping[str, Any] | None = None,
         timeout_seconds: float | None = None,
+        conversation_options: ConversationTurnOptions | None = None,
     ) -> B62OrchestrationResult:
         engine_request = self.build_engine_request(
             user_id=user_id,
@@ -621,6 +631,7 @@ class B62EngineOrchestrationBridge:
             pc_delegation=pc_delegation,
             pc_gateway=pc_gateway,
             timeout_seconds=timeout_seconds,
+            **({"conversation_options": conversation_options} if conversation_options is not None else {}),
         )
         try:
             raw = await self._client.orchestrate(engine_request)
@@ -649,6 +660,7 @@ class B62EngineOrchestrationBridge:
         pc_delegation: Mapping[str, Any] | None = None,
         pc_gateway: Mapping[str, Any] | None = None,
         timeout_seconds: float | None = None,
+        conversation_options: ConversationTurnOptions | None = None,
     ):
         request = self.build_engine_request(
             user_id=user_id, messages=messages, skill=skill, model_id=model_id,
@@ -660,6 +672,7 @@ class B62EngineOrchestrationBridge:
             pc_gateway=pc_gateway,
             **({"byok_selection": byok_selection} if byok_selection is not None else {}),
             timeout_seconds=timeout_seconds,
+            **({"conversation_options": conversation_options} if conversation_options is not None else {}),
         )
         iterator = self._client.stream_orchestration(request, pc_progress=pc_tools is not None)
         try:

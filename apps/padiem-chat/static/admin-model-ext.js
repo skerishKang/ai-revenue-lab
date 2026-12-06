@@ -33,6 +33,7 @@
     provider_hosts_invalid: "허용 호스트를 쉼표로 구분해 주세요.",
     provider_id_invalid: "프로바이더 ID를 확인해 주세요.",
     provider_name_invalid: "프로바이더 표시 이름을 확인해 주세요.",
+    model_context_window_invalid: "공급자가 명시한 토큰 한도를 확인해 주세요.",
     model_display_name_invalid: "모델 표시 이름을 확인해 주세요.",
     model_visibility_invalid: "보일 등급을 하나 이상 선택해 주세요.",
     model_disabled: "꺼진 모델이나 프로바이더는 시험할 수 없습니다.",
@@ -56,6 +57,7 @@
     model_id_must_start_with_provider_id: "모델 ID는 '프로바이더/모델명' 형식이어야 합니다.",
     model_id_invalid: "모델 ID를 확인해 주세요.",
     model_source_must_be_https: "가격 근거 URL은 https:// 로 시작해야 합니다.",
+    conversation_policy_invalid: "생각 깊이의 기본값과 허용 범위, 입력 길이의 기본값과 최대를 확인해 주세요.",
     model_unexpected_fields: "입력 항목을 확인해 주세요.",
     b14_model_registry_unavailable: "모델 등록 정보를 읽지 못했습니다.",
     b14_model_registry_write_failed: "저장하지 못했습니다. 서버 로그를 확인해 주세요.",
@@ -78,6 +80,7 @@
     model_retire: "모델 퇴역",
     model_restore: "모델 복구",
     credential_write: "키 저장",
+    conversation_policy_update: "대화 옵션 저장",
     provider_register: "프로바이더 한 번에 등록",
   };
 
@@ -426,6 +429,7 @@
 
   function renderRegistry(data) {
     state.registry = data;
+    window.PadiemB14ConversationAdmin?.render(data);
     $("providerStatus").textContent = providerRows().length + "개 프로바이더";
     const slots = Array.isArray(data.slot_usage) ? data.slot_usage : [];
     const configured = slots.filter((slot) => slot.configured === true).length;
@@ -476,6 +480,14 @@
     await loadRegistry();
     window.dispatchEvent(new Event("padiem:b14-catalog-change"));
   }
+
+  window.PadiemB14ConversationAdminTransport = Object.freeze({
+    async save(change) {
+      await api("/model-apply", { conversation_policy: change });
+      await catalogChanged();
+    },
+    message: (error) => messageFor(error?.code || "unknown"),
+  });
 
   async function saveProvider() {
     const box = $("providerResult");
@@ -618,6 +630,7 @@
       display_name: $("modelDisplayNameInput").value.trim(),
       visible_tiers: tierFields().filter((field) => field.checked).map((field) => field.value),
       default_candidate: $("modelDefaultInput").checked,
+      ...($("modelContextWindow").value ? { context_window: $("modelContextWindow").valueAsNumber } : {}),
       enabled: $("modelEnabledInput").checked,
     };
   }
@@ -628,6 +641,7 @@
     $("modelProviderSelect").disabled = !!model;
     $("modelUpstreamInput").value = model?.upstream_model || "";
     $("modelDisplayNameInput").value = model?.display_name || "";
+    $("modelContextWindow").value = model?.context_window || "";
     $("modelEnabledInput").checked = model?.enabled !== false;
     $("modelDefaultInput").checked = model?.default_candidate === true;
     for (const field of tierFields()) field.checked = model?.visible_tiers?.includes(field.value) ?? false;
@@ -762,6 +776,7 @@
         const line = node("div", null, "ext-inline");
         line.append(node("span", ACTION_LABELS[entry.action] || entry.action, "provider-tag"));
         line.append(node("span", entry.model_id || entry.provider_id || entry.slot || "", "dim"));
+        if (entry.tier) line.append(node("span", gradeNames[entry.tier], "dim"));
         if (entry.slot && entry.provider_id) line.append(node("span", entry.slot, "dim"));
         if (entry.actor_id) line.append(node("span", entry.actor_id, "dim"));
         if (entry.at) line.append(node("time", entry.at, "dim"));

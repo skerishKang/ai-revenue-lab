@@ -37,7 +37,8 @@ from .documents import DocumentAttachment, build_documents_context, build_projec
 from .grounding import GroundedChatService, GroundingError, grounding_fallback_fields
 from .history import HISTORY_PREVIEW_SUFFIX, MAX_HISTORY_MESSAGE_CHARS, MAX_MODEL_CONTEXT_BYTES, HistoryContextIncomplete, HistoryForbidden, HistoryStore, PRODUCT_SCOPE_CHAT, build_project_context
 from .model_policy import model_supports, request_tier_context, resolve_request_model_policy, FREE_B14_MODEL_ID, FREE_FALLBACK_B14_MODEL_ID
-from .central_model_route_runtime import chat_request_tier_context
+from padiem_ai_core.conversation_options import conversation_turn_scope
+from .conversation_model_options import chat_conversation_route, prepare_conversation_turn
 from .final_dispatch_guard_wiring import apply_guard_to_client, create_guard_from_request
 from .member_grade_access import selected_admin_denial, selected_grade_denial
 from .connector_result_context import connector_result_context_chars, cut_connector_result
@@ -677,6 +678,11 @@ async def _api_chat_stream_intake(request: Request, timing: ChatStreamTiming):
             tier_denial = await selected_grade_denial(request, uid, raw["tier"])
             if tier_denial is not None:
                 return tier_denial, None
+    if custom is None:
+        refusal, plan = await prepare_conversation_turn(request, uid, raw, _last_user_text(messages), conversation_id)
+        if refusal is not None:
+            return refusal, None
+        request.state.conversation_model_plan = plan
     store: HistoryStore | None = getattr(request.app.state, "history_store", None)
     project_file_store: ProjectFileStore | None = request.app.state.project_file_store
     if browser_project_id is not None and uid is None:
@@ -1161,7 +1167,8 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
     skill_error, skill_use, reference_context = await maybe_chat_skill_context(request, raw, latest_user_text, reference_context)
     if skill_error is not None:
         return skill_error
-    async with chat_request_tier_context(request, raw.get("tier", "free")) as tier_binding:
+    plan = getattr(request.state, "conversation_model_plan", None)
+    async with chat_conversation_route(request, raw.get("tier", "free"), plan) as tier_binding:
         tier_id, route_model = tier_binding
         tier_id, route_model, policy, client, stream, latest_user = await _api_chat_stream_dispatch_prepare(request, timing, client, messages, uid, browser_project_id, google_connector_turn, skill, reference_context, tier_binding)
 
@@ -1171,7 +1178,7 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
             # no longer hold the browser's first byte hostage. The server-
             # resolved tier binding is re-bound for this response task because
             # identity and policy read the request tier at dispatch time.
-            with request_tier_context(tier_id, model_id=route_model):
+            with request_tier_context(tier_id, model_id=route_model), conversation_turn_scope(plan.wire if plan else None):
                 timing.mark("dispatch")
                 yield _public_sse("meta", {"stream": True})
                 timing.mark("flushed")
@@ -1528,6 +1535,11 @@ async def _api_chat_intake(request: Request):
             tier_denial = await selected_grade_denial(request, uid, raw["tier"])
             if tier_denial is not None:
                 return tier_denial, None
+    if custom is None:
+        refusal, plan = await prepare_conversation_turn(request, uid, raw, _last_user_text(messages), conversation_id)
+        if refusal is not None:
+            return refusal, None
+        request.state.conversation_model_plan = plan
     store: HistoryStore | None = getattr(request.app.state, "history_store", None)
     project_file_store: ProjectFileStore | None = request.app.state.project_file_store
     if browser_project_id is not None and uid is None:
@@ -1731,8 +1743,9 @@ async def api_chat(request: Request) -> JSONResponse:
                 result["conversation_id"] = saved_id
             return with_history_reference_header(JSONResponse(public_chat_result(result)), history_use)
 
+    plan = getattr(request.state, "conversation_model_plan", None)
     try:
-        async with chat_request_tier_context(request, raw.get("tier", "free")):
+        async with chat_conversation_route(request, raw.get("tier", "free"), plan):
             if tool_request is None:
                 auto_grounding: AutoGroundingService = request.app.state.auto_grounding
                 auto_decision = None if image_attachments or drive_context or identity_question else auto_grounding.decide(

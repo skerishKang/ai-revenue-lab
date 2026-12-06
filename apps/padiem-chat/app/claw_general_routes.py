@@ -536,6 +536,12 @@ async def claw_general_execute(request: Request) -> JSONResponse | Response:
     pc_files_device_id = catalog["pc_files_device_id"]
     pc_browser_device_id = catalog["pc_browser_device_id"]
     central_route_model_id = catalog["central_route_model_id"]
+    conversation_plan = route.get("conversation_plan")
+    turn_options = conversation_plan.wire if conversation_plan is not None else None
+    if turn_options is not None and central_route_model_id != conversation_plan.model_id:
+        from dataclasses import replace
+
+        turn_options = replace(turn_options, depth=None, input_chars=None, model_override=False)
 
     live_requested = (
         request.headers.get(CLAW_LIVE_REQUEST_HEADER, "").strip()
@@ -610,6 +616,8 @@ async def claw_general_execute(request: Request) -> JSONResponse | Response:
             live_args["pc_delegation"] = pc_delegation
         if central_route_model_id is not None:
             live_args["central_route_model_id"] = central_route_model_id
+        if turn_options is not None:
+            live_args["conversation_options"] = turn_options
         if combined_system_context is not None:
             live_args["additional_system_context"] = combined_system_context
         async def after_verified_live_completion(answer: str) -> str | None:
@@ -663,6 +671,8 @@ async def claw_general_execute(request: Request) -> JSONResponse | Response:
             dispatch_args["pc_delegation"] = pc_delegation
         if central_route_model_id is not None:
             dispatch_args["central_route_model_id"] = central_route_model_id
+        if turn_options is not None:
+            dispatch_args["conversation_options"] = turn_options
         if combined_system_context is not None:
             dispatch_args["additional_system_context"] = combined_system_context
         answer_started = time.perf_counter()

@@ -14,8 +14,10 @@
   <link rel="stylesheet" href="./admin-theme.css">
   <link rel="stylesheet" href="./credential-slots.css">
   <link rel="stylesheet" href="./admin-model-ext.css">
+  <link rel="stylesheet" href="./conversation-model-options.css">
   <script src="./admin-models.js" defer></script>
   <script src="./admin-model-ext.js" defer></script>
+  <script src="./admin-conversation-options.js" defer></script>
 </head>
 <body>
   <div class="shell">
@@ -49,6 +51,7 @@
           <button type="button" class="ext-tab" role="tab" id="tabProviders" aria-selected="false" aria-controls="extPageProviders" data-ext-tab="providers">프로바이더</button>
           <button type="button" class="ext-tab" role="tab" id="tabSlots" aria-selected="false" aria-controls="extPageSlots" data-ext-tab="slots">키 슬롯</button>
           <button type="button" class="ext-tab" role="tab" id="tabModels" aria-selected="false" aria-controls="extPageModels" data-ext-tab="models">모델 등록</button>
+          <button type="button" class="ext-tab" role="tab" id="tabConversationPolicy" aria-selected="false" aria-controls="extPageConversationPolicy" data-ext-tab="conversation">대화 옵션</button>
         </nav>
 
         <section class="panel ext-page" id="reauthPanel" hidden aria-labelledby="reauthHeading">
@@ -118,6 +121,7 @@
             <label for="modelProviderSelect">프로바이더<select id="modelProviderSelect"></select></label>
             <label for="modelUpstreamInput">모델 ID<input id="modelUpstreamInput" autocomplete="off" spellcheck="false" placeholder="fixture-model"></label>
             <label for="modelDisplayNameInput">표시 이름<input id="modelDisplayNameInput" autocomplete="off"></label>
+            <label>공급자 명시 입력 한도 (토큰)<input id="modelContextWindow" type="number" min="1" step="1" placeholder="확인된 경우 입력"></label>
             <label class="ext-check" for="modelEnabledInput"><input type="checkbox" id="modelEnabledInput" checked>사용</label>
             <fieldset class="ext-grades">
               <legend>보일 등급</legend>
@@ -142,6 +146,47 @@
           <div class="ext-scroll"><table class="slot-table ext-table"><thead><tr><th>모델</th><th>프로바이더</th><th>등급</th><th>상태</th><th>관리</th></tr></thead><tbody id="modelAdminBody"><tr><td colspan="5" class="placeholder">불러오는 중입니다.</td></tr></tbody></table></div>
           <h3 class="ext-subhead">퇴역한 모델</h3>
           <div class="ext-scroll"><table class="slot-table ext-table"><thead><tr><th>모델 ID</th><th>관리</th></tr></thead><tbody id="retiredBody"><tr><td colspan="2" class="placeholder">불러오는 중입니다.</td></tr></tbody></table></div>
+        </section>
+
+        <section class="panel ext-page" id="extPageConversationPolicy" data-ext-page="conversation" hidden aria-labelledby="conversationPolicyTitle">
+          <div class="section-head"><h2 id="conversationPolicyTitle">등급별 대화 옵션</h2></div>
+          <div class="ext-form">
+            <label>등급<select id="conversationPolicyGrade"><option value="free">Free</option><option value="plus">Plus</option><option value="pro">Pro</option><option value="max">Max</option><option value="admin">관리자</option></select></label>
+            <label class="ext-check"><input type="checkbox" id="conversationPolicySelectModel">이 등급에 모델 선택 허용</label>
+          </div>
+          <div class="ext-actions"><button type="button" class="btn" id="conversationPolicySaveGrade" disabled>등급 옵션 저장</button></div>
+          <p class="route-note">등급 기본 모델은 모델·정책 탭의 등급별 실행 경로에서 지정합니다.</p>
+          <form id="conversationPolicyForm">
+            <div class="ext-form"><label>모델<select id="conversationPolicyModel"><option value="">등록된 모델 선택</option></select></label></div>
+            <div id="conversationPolicyDetails" hidden>
+              <div class="ext-form"><label class="ext-check"><input type="checkbox" id="conversationPolicySupported">생각 깊이 지원</label></div>
+              <div id="conversationPolicyDepthFields" hidden>
+                <div class="ext-form">
+                  <label>호환 방식<select id="conversationPolicyWire"></select></label>
+                  <label>생각 깊이 기본값<select id="conversationPolicyDepthDefault"></select></label>
+                  <fieldset class="ext-grades">
+                    <legend>사용자가 고를 수 있는 깊이</legend>
+                    <div class="ext-inline">
+                      <label class="ext-check"><input type="checkbox" data-policy-depth value="off">끔</label>
+                      <label class="ext-check"><input type="checkbox" data-policy-depth value="normal">보통</label>
+                      <label class="ext-check"><input type="checkbox" data-policy-depth value="deep">깊게</label>
+                    </div>
+                  </fieldset>
+                </div>
+                <div class="ext-form">
+                  <label hidden>보통 생각 토큰<input type="number" data-budget-for="normal" min="1" step="1"></label>
+                  <label hidden>깊게 생각 토큰<input type="number" data-budget-for="deep" min="1" step="1"></label>
+                </div>
+              </div>
+              <div class="ext-form" id="conversationPolicyLengthFields">
+                <label>입력 길이 기본값 (자)<input type="number" id="conversationPolicyInputDefault" min="1" step="1"></label>
+                <label>사용자 허용 최대 (자)<input type="number" id="conversationPolicyInputMax" min="1" step="1"></label>
+              </div>
+              <p class="route-note" id="conversationPolicyLimitNote"></p>
+              <div class="ext-actions"><button type="submit" class="btn primary" id="conversationPolicySave" disabled>모델 옵션 저장</button></div>
+            </div>
+          </form>
+          <p class="preview" id="conversationPolicyResult" role="status" hidden></p>
         </section>
 
         <section class="route-panel" aria-labelledby="flowTitle">

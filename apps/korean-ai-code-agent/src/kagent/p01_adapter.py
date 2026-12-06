@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from padiem_ai_core.conversation_options import ConversationTurnOptions
+
 import asyncio
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -339,6 +341,7 @@ def _agent_profile(
     *,
     selected_model_id: str | None = None,
     central_route_model_id: str | None = None,
+    conversation_options: ConversationTurnOptions | None = None,
     identity_tier_id: str | None = None,
 ) -> AgentProfile:
     """Return the conservative B54 product profile consumed by P01.
@@ -425,6 +428,7 @@ def _agent_profile(
         model_policy={
             "model": chosen_model, "max_retries": 0,
             "product_tier": product_tier.value.removeprefix("Padiem ").lower(),
+            **({"conversation_options": conversation_options.to_dict()} if conversation_options is not None else {}),
         },
         max_steps=1,
         output_contract={},
@@ -490,6 +494,7 @@ class P01RequestFactory:
         subject_id: str | None = None,
         selected_model_id: str | None = None,
         central_route_model_id: str | None = None,
+        conversation_options: ConversationTurnOptions | None = None,
         additional_system_context: str | None = None,
         pc_action_context: Sequence[Mapping[str, Any]] | None = None,
         pc_delegation: Mapping[str, Any] | None = None,
@@ -552,6 +557,7 @@ class P01RequestFactory:
                 product_tier or self._product_tier,
                 selected_model_id=selected_model_id,
                 central_route_model_id=central_route_model_id,
+                conversation_options=conversation_options,
                 identity_tier_id=identity_tier_id,
             ),
             messages=({"role": "user", "content": run.intent.task},),
@@ -910,6 +916,7 @@ class P01CoreOrchestrationAdapter:
         subject_id: str | None = None,
         selected_model_id: str | None = None,
         central_route_model_id: str | None = None,
+        conversation_options: ConversationTurnOptions | None = None,
         additional_system_context: str | None = None,
         pc_action_context: Sequence[Mapping[str, Any]] | None = None,
         pc_delegation: Mapping[str, Any] | None = None,
@@ -932,6 +939,7 @@ class P01CoreOrchestrationAdapter:
                 subject_id=subject_id,
                 selected_model_id=selected_model_id,
                 central_route_model_id=central_route_model_id,
+                conversation_options=conversation_options,
                 additional_system_context=additional_system_context,
                 pc_action_context=pc_action_context,
                 pc_delegation=pc_delegation,

@@ -620,8 +620,7 @@
         contextSnapshot.pcRunId = pcRunId;
         payload.pc_run_id = pcRunId;
       }
-      // #6828: grade-only Claw execution. No per-request model id is sent;
-      // the server resolves the grade route. BYOK remains a separate Chat lane.
+      if (!customSelection) window.PadiemConversationOptions?.addToRequest(payload, contextSnapshot);
 
       // #3539: the routing decision arrives as a submit-time snapshot. It is
       // NEVER re-derived from live shell state here, because showConversation()
@@ -753,6 +752,7 @@
       }
       return false;
     } finally {
+      window.PadiemConversationOptions?.afterTurn();
       if (deps.activeRequestController === controller) {
         deps.activeRequestController = null;
         deps.activeRequestArticle = null;

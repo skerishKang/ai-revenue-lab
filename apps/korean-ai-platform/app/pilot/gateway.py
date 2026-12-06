@@ -186,7 +186,7 @@ _ALLOWED_CHAT_FIELDS = frozenset({
 })
 _ALLOWED_B14_FIELDS = frozenset({
     "required_capabilities",
-    "max_retries", "product_tier",
+    "max_retries", "product_tier", "conversation_options",
 })
 # B4/B5 retirement grace (one release): the currently deployed callers (Chat
 # b14_client, Engine PC/Claw drivers and BYOK replay, B66 quote dispatch) still
@@ -395,6 +395,17 @@ def _validate_b14_options(raw: Any) -> dict:
             raise _InvalidBody("business14.product_tier must be a supported product tier")
         opts["product_tier"] = tier
 
+    if "conversation_options" in raw:
+        from padiem_ai_core.conversation_options import ConversationTurnOptions
+
+        try:
+            turn = ConversationTurnOptions.parse(raw["conversation_options"])
+        except ValueError:
+            raise _InvalidBody("Invalid conversation turn options") from None
+        if turn.grade != "admin" and turn.grade != tier:
+            raise _InvalidBody("Conversation grade does not match the product tier")
+        opts["conversation_options"] = turn
+
     rc = raw.get("required_capabilities")
     if rc is not None:
         if not isinstance(rc, list) or not all(isinstance(c, str) for c in rc):
@@ -456,6 +467,7 @@ def _registered_route_dicts() -> list[dict]:
             # models as auto-eligible for B66 or another product consumer.
             "owner_excluded": owner_excluded,
             "auto_eligible": is_public and is_free and not owner_excluded,
+            **({"conversation_policy": model.conversation_policy} if model.conversation_policy is not None else {}),
             **({"visible_tiers": list(model.visible_tiers),
                 "default_candidate": model.default_candidate} if model.visible_tiers is not None else {}),
         })
@@ -567,6 +579,16 @@ async def _pilot_health_detail(request: Request):
     })
 
 
+def _conversation_model_detail() -> dict:
+    from .model_registry_file import CONVERSATION_MODEL_SELECTION
+    from .tier_fallback import effective_tier_fallback
+
+    return {
+        "conversation_model_selection": dict(CONVERSATION_MODEL_SELECTION),
+        "conversation_tier_rosters": effective_tier_fallback(),
+    }
+
+
 async def _pilot_models_detail(request: Request):
     """List models available for pilot (multi-provider if configured)."""
     state = resolve_configuration()
@@ -579,6 +601,7 @@ async def _pilot_models_detail(request: Request):
             "mode": "multi-provider",
             "catalog": _catalog_summary_dicts(),
             "registered_routes": _registered_route_dicts(),
+            **_conversation_model_detail(),
             "model_groups": group_model_ids(),
             # #7450: identity-bearing grade routes, proven callers only. The
             # public /models projection below never copies this field.
@@ -608,6 +631,7 @@ async def _pilot_models_detail(request: Request):
             "mode": "single-provider",
             "catalog": _catalog_summary_dicts(),
             "registered_routes": _registered_route_dicts(),
+            **_conversation_model_detail(),
             "model_groups": group_model_ids(),
         })
 
@@ -616,6 +640,7 @@ async def _pilot_models_detail(request: Request):
         "configured": False,
         "catalog": _catalog_summary_dicts(),
         "registered_routes": _registered_route_dicts(),
+            **_conversation_model_detail(),
             "model_groups": group_model_ids(),
         # #7450: a host that serves from the private model registry (the
         # switch or its OVERRIDE) without the BYOK pilot JSON lands here, and
@@ -1073,6 +1098,10 @@ async def _handle_alpha_chat(
         require_tool_capability(candidates[0]["model_id"])
 
     async def _invoke_upstream_raw(current: dict[str, str]) -> dict[str, Any]:
+        from .conversation_policy import turn_depth
+
+        turn = b14_opts.get("conversation_options")
+        depth = turn_depth(current["model_id"], turn, selected_model=model_id)
         if decision.credential_source == "platform_secret":
             return await plat.call_platform_chat_completions(
                 model_id=current["model_id"],
@@ -1082,6 +1111,7 @@ async def _handle_alpha_chat(
                 messages=body["messages"],
                 temperature=body.get("temperature"),
                 max_tokens=body.get("max_tokens"),
+                **({"conversation_depth": depth, "conversation_turn": True} if turn is not None else {}),
                 **({"model_parameters": body["model_parameters"]}
                    if body.get("model_parameters") else {}),
                 # #5536: the tool declaration travels to the provider with the
@@ -1334,6 +1364,7 @@ async def _handle_alpha_chat(
             assert error is not None
 
             last_error = error
+            rejected_before_dispatch = error.code in {"input_too_long", "conversation_options_changed"}
             failed_evidence = {
                 "attempt": attempt_count,
                 "model_id": current["model_id"],
@@ -1345,6 +1376,8 @@ async def _handle_alpha_chat(
                 "retry_index": retry_index,
                 "actual_response_model": None,
             }
+            if rejected_before_dispatch:
+                failed_evidence["dispatched"] = False
             timeout_reason = getattr(error, "timeout_reason", None)
             if timeout_reason is not None:
                 failed_evidence["timeout_reason"] = timeout_reason
@@ -1355,6 +1388,7 @@ async def _handle_alpha_chat(
                         provider=current["provider"], model_id=current["model_id"],
                         upstream_model=current["upstream_model"], route_id=current["route_id"],
                         outcome="error", error_code=error.code, retry_index=retry_index,
+                        dispatched=not rejected_before_dispatch,
                         timeout_reason=getattr(error, "timeout_reason", None),
                         elapsed_ms=int((time.perf_counter() - attempt_started) * 1000),
                         protocol=_protocol_for(
