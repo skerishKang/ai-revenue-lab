@@ -77,7 +77,7 @@ def test_clean_rows_keep_secondary_actions_and_interactive_states():
         assert active["background"] == "var(--sidebar-history-scroll-row-active-bg)"
 
     controls = "html body .app-shell .sidebar :is(.project-row, .history-row) > :is(.project-item, .history-item, .project-manage, .history-actions)"
-    assert any(controls in rule.selectors and rule.declarations.get("border") == "0 !important"
+    assert any(controls in rule.selectors and rule.declarations.get("border") == "0"
                and rule.declarations.get("background") == "transparent"
                for rule in rules_for_sheet("sidebar-unified.css"))
 

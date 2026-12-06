@@ -72,24 +72,33 @@ def test_sheet_reads_through_every_token_not_literals():
     assert unthemed == []
 
 
-def test_c4_moves_the_row_caps_without_growing_important():
+def test_c4_removes_the_row_caps_without_growing_important():
     important = [
         (rule.selectors, prop, value)
         for rule in _rules() for prop, value in rule.declarations.items()
         if not prop.startswith("--") and "!important" in value
     ]
-    assert len(important) == 4, important
+    assert len(important) == 2, important
     owners = {(prop, value) for _, prop, value in important}
     assert owners == {
         ("box-shadow", "none !important"),
-        ("border", "0 !important"),
         ("background", "transparent !important"),
-        ("display", "flex !important"),
     }
     polish = parse_rules(sheet("sidebar-section-polish.css"))
     polish_important = sum("!important" in value for rule in polish for value in rule.declarations.values())
-    # The three create-button caps stay for bundle 5. Combined: 7 before and after.
-    assert len(important) + polish_important == 7
+    # Three create-button caps stay for bundle 5. The row border/display caps are gone.
+    assert polish_important == 3
+    assert len(important) + polish_important == 5
+    unified = _rules()
+    manage, = (rule.declarations for rule in unified
+               if rule.selectors == ["html body .app-shell .sidebar .project-row > .project-manage"])
+    common_selectors = [
+        "html body .app-shell .sidebar :is(.project-row, .history-row) > :is(.project-item, .history-item, .project-manage, .history-actions)",
+        "html body .app-shell .sidebar .history-row .history-actions > .history-more",
+    ]
+    common, = (rule.declarations for rule in unified if rule.selectors == common_selectors)
+    assert manage["display"] == "flex"
+    assert common["border"] == "0"
 
 
 def test_only_the_visible_keyboard_action_wash_token_remains():

@@ -16,7 +16,7 @@
   "after": {
     "css_files": 104,
     "css_rules": 4329,
-    "css_important": 86,
+    "css_important": 84,
     "css_themed_rules": 694,
     "css_themed_important": 11,
     "css_color_literals": 379,
@@ -58,11 +58,11 @@
   "receiving_dead_declarations_removed": 3,
   "declarations_reduced_across_two_sheets": 45,
   "retired_row_wash_tokens": 2,
-  "removed_important": 0,
-  "important_moved_without_growth": 2,
+  "removed_important": 2,
+  "important_remaining_in_two_sheets": 5,
   "asset_sha256": {
     "apps/padiem-chat/static/sidebar-section-polish.css": "a4f5b7ffb9a4591bf184ff3369cb064ce84ca6005bc6aae0570702cc134702c0",
-    "apps/padiem-chat/static/sidebar-unified.css": "7992c2421cd131d2ece3520b5a4acd02d84ed0c47f5ff9c5e662ac06a6543713",
+    "apps/padiem-chat/static/sidebar-unified.css": "1a9380ad340ba2e648914cea46564563bb27d24642f010a1c3370ba1f4dd768d",
     "apps/padiem-chat/static/padiem-tokens.css": "fe01ae8bca57fabed48df26638436b46742cce23d5d1515f2c51268a79463c6e"
   },
   "main_drift_overlap": {

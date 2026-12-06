@@ -13,7 +13,7 @@
     "require_equal_computed_markers": true
   },
   "state_matrix": {
-    "cases": 135,
+    "cases": 150,
     "raw_pixel_max": 0,
     "noise_pixel_max": 0,
     "computed_mismatches": 0,
@@ -28,7 +28,8 @@
       "history-menu",
       "util",
       "project-current",
-      "history-focus"
+      "history-focus",
+      "action-focus"
     ],
     "mobile_focus_state_rechecked": 10,
     "scroll_assertions": "history list scrollTop > 0; mobile drawer opened in every relevant state"
@@ -57,11 +58,20 @@
     "The first mobile focus captures lost focus to the drawer accessibility initializer. Reapply target focus after that initialization; all 10 replacements passed with zero pixels.",
     "The initially selected tamper tokens were hidden by the final row-state cascade. Mutate the visible selected-row role instead; 10,022 raw pixels changed."
   ],
-  "capture_seconds_including_harness_diagnosis": 2185.9,
+  "capture_seconds_including_harness_diagnosis": 4413.4,
   "asset_sha256": {
     "apps/padiem-chat/static/sidebar-section-polish.css": "a4f5b7ffb9a4591bf184ff3369cb064ce84ca6005bc6aae0570702cc134702c0",
-    "apps/padiem-chat/static/sidebar-unified.css": "7992c2421cd131d2ece3520b5a4acd02d84ed0c47f5ff9c5e662ac06a6543713",
+    "apps/padiem-chat/static/sidebar-unified.css": "1a9380ad340ba2e648914cea46564563bb27d24642f010a1c3370ba1f4dd768d",
     "apps/padiem-chat/static/padiem-tokens.css": "fe01ae8bca57fabed48df26638436b46742cce23d5d1515f2c51268a79463c6e"
   },
-  "contrast_changes": "none found or made"
+  "contrast_changes": "none found or made",
+  "important_removal_recheck": {
+    "cases": 5,
+    "state": "project-current",
+    "viewport": "1440x950",
+    "raw_pixel_max": 0,
+    "noise_pixel_max": 0,
+    "removed_important": 2,
+    "full_matrix_rerun_at_repaired_head": true
+  }
 }

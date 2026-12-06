@@ -53,7 +53,7 @@ def test_both_action_pairs_share_background_and_transparent_child_controls():
     assert row.declarations["background"] == "var(--sidebar-section-polish-row-bg)"
     assert '--sidebar-section-polish-row-bg: rgba(255, 255, 255, .10);' in sheet("padiem-tokens.css")
     controls, = (rule for rule in rules_for_sheet("sidebar-unified.css")
-                 if row_selector in rule.selectors[0] and rule.declarations.get("border") == "0 !important")
+                 if row_selector in rule.selectors[0] and rule.declarations.get("border") == "0")
     assert controls.declarations["background"] == "transparent"
     assert controls.declarations["background-color"] == "transparent"
     assert 'historySection.is-collapsed' in CSS
@@ -76,7 +76,7 @@ def test_owner_seamless_sidebar_cells_and_centered_secondary_controls():
     unified = rules_for_sheet("sidebar-unified.css")
     manage_selector = "html body .app-shell .sidebar .project-row > .project-manage"
     manage, = (rule.declarations for rule in unified if rule.selectors == [manage_selector])
-    assert manage["display"] == "flex !important"
+    assert manage["display"] == "flex"
     assert manage["align-items"] == "center"
     assert manage["justify-content"] == "center"
 
