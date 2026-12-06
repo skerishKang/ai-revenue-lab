@@ -90,6 +90,10 @@ def registration_command():
     Recheck SYSTEM, the install record and the source at execution time, so
     stale observations and concurrent/repeated requests cannot renew the task.
     The established registration function performs its own ACL/install checks.
+    The command is idempotent and reads back what it did: it prints ``skipped`` only
+    when the pinned file and a SYSTEM task are already there, and ``updated`` only
+    after the same two facts hold again; that receipt is the PC's own proof, which
+    the #9496 self-heal lane relies on instead of asking the PC for a report.
     """
     return (
         "& {$ErrorActionPreference='Stop';"
@@ -101,6 +105,10 @@ def registration_command():
         "if(-not(Test-Path -LiteralPath $status -PathType Leaf)){"
         "Write-Output 'PADIEM_HELPER_REFRESH:reinstall_required:status_missing';return};"
         r"try{$task=Get-ScheduledTask -TaskPath '\Padiem\' -TaskName PadiemUserHelperUpdater -ErrorAction SilentlyContinue;"
+        # #9496: a task that exists under another account is not the task this command keeps, so it counts as
+        # missing and is registered again as SYSTEM. The SID decides, never a name.
+        "if($task){$sys=$false;try{$sys=(New-Object Security.Principal.NTAccount([string]$task.Principal.UserId))"
+        ".Translate([Security.Principal.SecurityIdentifier]).Value -eq 'S-1-5-18'}catch{};if(-not $sys){$task=$null}};"
         "$same=(Test-Path -LiteralPath $scriptFile -PathType Leaf) -and "
         "((Get-FileHash -LiteralPath $scriptFile -Algorithm SHA256).Hash -eq '" + SOURCE_SHA256 + "');"
         "if($same -and $task){Write-Output 'PADIEM_HELPER_REFRESH:skipped:already_current';return};"

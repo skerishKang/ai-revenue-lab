@@ -776,11 +776,13 @@ def _install_local_host_state(
     queue_client = _install_pc_queue_stores(app)
     # #8359: only the Chat CPython host with its authenticated queue proxy
     # may run automatic maintenance. No Worker fallback or queue scheduler.
-    from .pc_helper_auto_update import auto_update_enabled
-    if host_flag and queue_client is not None and auto_update_enabled(os.environ):
+    from .pc_helper_auto_update import auto_update_enabled, self_heal_enabled
+    if (host_flag and queue_client is not None
+            and (auto_update_enabled(os.environ) or self_heal_enabled(os.environ))):
         from .pc_helper_maintenance_host import install_maintenance_timer
         from .local_bootstrap import pc_maintenance_lock
-        # With MESH_QUEUE_PC_PROBE off the installer logs one line and installs nothing.
+        # With MESH_QUEUE_PC_PROBE off only the #9496 self-heal round can run; with its switch
+        # off too the installer logs one line and installs nothing.
         install_maintenance_timer(app, env=os.environ, db=db,
                                   process_lock=pc_maintenance_lock(connection))
     # The same server-owned v2 loopback authority as the connector gateway.

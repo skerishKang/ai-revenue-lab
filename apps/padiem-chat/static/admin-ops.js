@@ -789,7 +789,8 @@
   }
 
   const refreshLabels = {refresh: "갱신 대상", updated: "갱신 완료", skipped: "건너뜀",
-    reinstall_required: "재설치 필요", install: "신규 설치 대상", failed: "실패", queued: "응답 대기 중"};
+    reinstall_required: "재설치 필요", install: "신규 설치 대상", failed: "실패", queued: "응답 대기 중",
+    pending: "자가 복구 대기"};
   const refreshReasons = {system_denied: "SYSTEM 권한 없음", status_missing: "상태 파일 없음",
     release_unknown: "설치 기록 없음",
     observation_stale: "상태 정보 오래됨", status_unknown: "상태 확인 불가",
@@ -798,13 +799,23 @@
     registration_failed: "등록 실패", updater_running: "실행 중", dispatch_unconfirmed: "명령 확인 불가",
     dispatch_refused: "명령 거부", receipt_unverified: "응답 검증 실패",
     watcher_missing: "감시기 없음", watcher_unregistered: "감시기 등록 실패",
-    watcher_python_missing: "감시기 미등록(Python 없음)"};
+    watcher_python_missing: "감시기 미등록(Python 없음)",
+    // #9496: PCs the self-heal lane keeps (no managed mark): why one waits, and why an attempt failed.
+    self_heal_pending: "다음 확인 대기", offline: "PC 연결 끊김", owner_auto_update_off: "소유자가 자동 갱신을 끔",
+    owner_missing: "소유 계정 없음", owner_ambiguous: "소유 계정이 여러 개", link_missing: "연결 정보 없음",
+    owner_setting_missing: "자동 갱신 설정 없음", owner_setting_invalid: "자동 갱신 설정 확인 불가",
+    owner_unresolved: "소유자 세션 확인 불가", scope_subject: "소유자 범위 불일치", target_mismatch: "대상 PC 불일치",
+    oracle_mesh_unconfigured: "원격 실행 준비 안 됨", reservation_denied: "동시 실행 한도", retry_waits: "재시도 간격 대기",
+    in_flight: "진행 중", receipt_timeout: "응답 시간 초과", precontact_refused: "보내기 전 거절",
+    attempts_exhausted: "재시도 한도 도달"};
+  const retryLabels = {scheduled: "다음 주기에 다시 시도", exhausted: "재시도 한도 도달"};
   function registrationLabel(row) {
     if (row?.reason === "system_denied") {
       return "자동 갱신 제외 · " + refreshReasons.system_denied;
     }
     const label = row && refreshLabels[row.action];
-    return label ? label + " · " + (refreshReasons[row.reason] || "원인 확인 불가") : "미확인";
+    const retry = row && retryLabels[row.retry];
+    return label ? label + " · " + (refreshReasons[row.reason] || "원인 확인 불가") + (retry ? " · " + retry : "") : "미확인";
   }
   const REFRESH_ERRORS = {
     canonical_session_required: "관리자 세션을 확인할 수 없습니다. 다시 로그인하세요.",

@@ -431,6 +431,7 @@ async def dispatch_oracle_mesh_command_intent(
     share_roots: list[str] | None = None,
     helper_update_control: bool = False,
     maintenance_before_write=None,
+    updater_self_heal: bool = False,
     shell_retry_fingerprint: str | None = None,
     file_retry_fingerprint: str | None = None,
     shell_input: bool = False,
@@ -536,11 +537,15 @@ async def dispatch_oracle_mesh_command_intent(
 
     from .pc_helper_update_routes import command_update_denial
     fixed_install = False
+    # #9496: the updater self-heal lane may run on a PC that is not a managed PC. It carries the
+    # fixed updater refresh and nothing else, and only together with its own re-check.
+    if updater_self_heal and (not callable(maintenance_before_write) or files_target is None):
+        return _error(403, "oracle_mesh_command_unverified")
     if maintenance_before_write is not None:
         from .pc_helper_registration import is_fixed_system_refresh_command
         from .pc_helper_install import is_fixed_system_install_command
         from .pc_helper_version_routes import helper_manifest
-        fixed_install = is_fixed_system_install_command(
+        fixed_install = not updater_self_heal and is_fixed_system_install_command(
             command, manifest=helper_manifest(request.app.state), user_mode=user_mode)
         if (not callable(maintenance_before_write) or trusted_owner is None
                 or user_mode is not False or background or read_only or helper_update_control

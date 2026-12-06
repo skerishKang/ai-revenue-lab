@@ -22,13 +22,14 @@ from .pc_helper_maintenance import (
     AttemptClaim, MaintenanceAttemptStore, PrecontactProof, admit_maintenance, attempt_key,
     maintenance_candidate,
 )
-from .pc_helper_auto_update import auto_update_enabled
+from .pc_helper_auto_update import auto_update_enabled, self_heal_enabled
 from .pc_probe_switch import pc_probe_enabled
 from .pc_helper_registration import (MAX_AGE, SOURCE_SHA256, command_finished, parse_receipt,
                                      parse_refresh_detail)
 from .pc_helper_install import parse_install_receipt
 from .pc_helper_rollout import load_plan
 from .pc_helper_version_routes import helper_manifest
+from .pc_updater_self_heal import lane_for
 from .pc_device_pairing_routes import _presence_view
 from .platform_admin_authority import platform_authority_for
 from .connector_account_subject import maintenance_owner_context
@@ -258,14 +259,18 @@ class HostMaintenanceStore(MaintenanceAttemptStore):
                                                row["last_reason"]), now=_stamp(now))
 
 
-async def _notice(state, device, token, outcome, *, failure=True):
-    """Idempotent audit and existing #8105 outbox. No raw PC/user id or output."""
+async def _notice(state, device, token, outcome, *, failure=True, lane=None):
+    """Idempotent audit and existing #8105 outbox. No raw PC/user id or output.
+
+    A self-heal attempt (#9496) is audited under its own action names and also records
+    the lane, the pinned updater hash and the attempt number.
+    """
     target = device[-6:] if len(device) > 6 else _key(device)[-6:]
     identity = _key(token, outcome)
     audit = await state.ops_audit_store.append(
-        actor_user_id=ACTOR, action="helper_auto_" + outcome,
+        actor_user_id=ACTOR, action=(lane.prefix if lane else "helper_auto_") + outcome,
         target_type="pc_maintenance", target_id=target,
-        detail={"outcome": outcome}, dedupe_key=identity)
+        detail={"outcome": outcome, **(lane.detail() if lane else {})}, dedupe_key=identity)
     if not audit:
         return False
     if failure:
@@ -596,6 +601,7 @@ async def _dispatch(request, env, store, claim, intent, target, session, resolve
     registration = dict(device_id=intent.device_id, sha256=intent.registration_sha256,
                         attempt_id=_key(intent.device_id, intent.source_sha256))
     write_started = False
+    lane = lane_for(intent.source_sha256)  # #9496: a self-heal attempt, told by its own attempt key
     try:
         if not await state.mesh_device_drive_store.reserve_updater_registration(
                 **registration, actor=intent.user_id, now=now):
@@ -608,11 +614,14 @@ async def _dispatch(request, env, store, claim, intent, target, session, resolve
                 or reserved.get("dispatch_id") is not None or reserved.get("reason") is not None):
             await store.finish(claim, "already_reserved", now=now)
             return
-        if not await _notice(state, intent.device_id, claim.token, "selected", failure=False):
+        if not await _notice(state, intent.device_id, claim.token, "selected", failure=False, lane=lane):
             raise ValueError("maintenance audit unavailable")
 
         async def recheck():
             nonlocal write_started
+            if lane is not None:
+                from .pc_updater_self_heal_host import self_heal_recheck
+                return await self_heal_recheck(request, env, intent, session, target)
             fresh = await _facts(request, intent.device_id, _now())
             if fresh is None or fresh["managed_links"][0]["user_id"] != intent.user_id:
                 return False
@@ -648,7 +657,8 @@ async def _dispatch(request, env, store, claim, intent, target, session, resolve
             request, command=intent.command, wire={"run_id": run, "device_id": intent.device_id,
                                                   "confirmed": True},
             trusted_owner=(session, intent.user_id, session.tenant_id), files_target=target,
-            user_mode=False, ttl_seconds=TTL, maintenance_before_write=before_write)
+            user_mode=False, ttl_seconds=TTL, maintenance_before_write=before_write,
+            **({"updater_self_heal": True} if lane is not None else {}))
         if result.status_code != 200:
             raise ValueError("maintenance dispatch refused")
         dispatch = json.loads(result.body)["dispatch"]
@@ -660,7 +670,7 @@ async def _dispatch(request, env, store, claim, intent, target, session, resolve
         try:
             await state.mesh_device_drive_store.record_updater_registration(
                 **registration, dispatch_id=dispatch["dispatch_id"])
-            await _notice(state, intent.device_id, claim.token, "dispatched", failure=False)
+            await _notice(state, intent.device_id, claim.token, "dispatched", failure=False, lane=lane)
         except Exception:
             logger.warning("pc_maintenance_registration_projection_failed")
     except Exception:
@@ -676,6 +686,7 @@ async def reconcile(app, store, now):
     await store.orphan_claims(state, now)
     for job in await store.active():
         claim = AttemptClaim(job["device_id"], job["source_sha256"], job["claim_token"])
+        lane = lane_for(job["source_sha256"])  # #9496: a self-heal attempt, told by its own attempt key
         try:
             if job["status"] == "terminal":
                 proof = PrecontactProof(job["proof"]) if job["proof"] else None
@@ -693,8 +704,10 @@ async def reconcile(app, store, now):
                     await state.mesh_device_drive_store.record_updater_registration(
                         device_id=job["device_id"], sha256=job["registration_sha256"],
                         attempt_id=_key(job["device_id"], job["source_sha256"]), reason=job["outcome"])
+                # A self-heal retry is not an incident; only a PC the lane cannot repair alerts.
+                failure = job["outcome"] != "verified" and (lane is None or lane.alerts(job["outcome"]))
                 if await _notice(state, job["device_id"], claim.token, job["outcome"],
-                                 failure=job["outcome"] != "verified"):
+                                 failure=failure, lane=lane):
                     await store.mark_notified(claim.token)
                 continue
             deadline = _time(job["deadline"])
@@ -708,7 +721,7 @@ async def reconcile(app, store, now):
             await state.mesh_device_drive_store.record_updater_registration(
                 device_id=job["device_id"], sha256=job["registration_sha256"],
                 attempt_id=_key(job["device_id"], job["source_sha256"]), dispatch_id=job["dispatch_id"])
-            await _notice(state, job["device_id"], claim.token, "dispatched", failure=False)
+            await _notice(state, job["device_id"], claim.token, "dispatched", failure=False, lane=lane)
             dispatched = await state.history_store.get_oracle_mesh_dispatch_for_owner(
                 user_id=job["owner_id"], dispatch_id=job["dispatch_id"])
             if not isinstance(dispatched, dict) or dispatched.get("run_id") != job["run_id"]:
@@ -727,6 +740,12 @@ async def reconcile(app, store, now):
                 logger.warning("pc_maintenance_receipt_failed action=%s reason=%s detail=%s",
                                job["action"], receipt["reason"], parse_refresh_detail(original) or "-")
                 await store.finish(claim, receipt["reason"], now=now)
+                continue
+            if lane is not None:
+                # The command read back the pinned file and the SYSTEM task on the PC itself before it
+                # printed this receipt, and nothing asks the PC for a report any more (#9496).
+                await store.mark_receipt(claim.token, now)
+                await store.finish(claim, "verified", now=now)
                 continue
             if job["receipt_at"] is None:
                 await store.mark_receipt(claim.token, now)
@@ -750,7 +769,15 @@ async def reconcile(app, store, now):
 
 
 async def maintenance_round(app, env, store):
-    if not auto_update_enabled(env):
+    """One round: reconcile every journal job, then the managed lane and the #9496 self-heal lane.
+
+    The managed lane asks PCs first, so it stays idle when the self-heal switch is the only
+    reason the round exists (the PC probe is off). The self-heal lane has its own switch and
+    sends its one fixed command without asking.
+    """
+    heal_on = self_heal_enabled(env)
+    managed_on = auto_update_enabled(env) and (pc_probe_enabled(env) or not heal_on)
+    if not (managed_on or heal_on):
         return
     now = _now()
     stamp = _stamp(now)
@@ -772,11 +799,18 @@ async def maintenance_round(app, env, store):
     devices = managed | {device for device in active if isinstance(device, str) and device}
     logger.warning("pc_maintenance_inventory round=%s total=%d managed=%d",
                    stamp, len(devices), len(managed))
+    heal = None
+    if heal_on:
+        from .pc_updater_self_heal_host import consider_unmanaged_device as heal
     for slot, device in enumerate(sorted(devices), 1):
         report = _diagnostic()
         try:
             if device not in managed:
                 report.update(managed="no", outcome="not_managed")
+                if heal is not None:
+                    await heal(app, env, store, device, report=report)
+            elif not managed_on:
+                report.update(managed="listed", outcome="managed_lane_off")
             else:
                 report["managed"] = "listed"
                 await consider_device(app, env, store, device, report=report)
@@ -832,13 +866,14 @@ async def maintenance_tick(app, env, store, process_lock):
 
 
 def maintenance_timer_wanted(env):
-    """The server's own update round runs only with both switches: it asks PCs first.
+    """The managed lane runs only with both switches: it asks PCs first.
 
-    The round picks a PC from the readiness the executor probes, and then sends that PC
-    an update command. With the PC probe off the PC's own updater is the only thing that
-    decides about an update, so this round is not installed at all.
+    The managed lane picks a PC from the readiness the executor probes, and then sends that
+    PC an update command. With the PC probe off the PC's own updater is the only thing that
+    decides about an update, so that lane is not run. The #9496 self-heal lane never asks a
+    PC; its own switch alone installs the round.
     """
-    return auto_update_enabled(env) and pc_probe_enabled(env)
+    return (auto_update_enabled(env) and pc_probe_enabled(env)) or self_heal_enabled(env)
 
 
 def install_maintenance_timer(app, *, env, db, process_lock):
@@ -861,6 +896,7 @@ def install_maintenance_timer(app, *, env, db, process_lock):
 
     async def start():
         nonlocal task
+        app.state.pc_maintenance_store = store  # the admin column reads the self-heal journal through it
         logger.warning("pc_maintenance_timer_started")
         task = asyncio.create_task(loop())
 

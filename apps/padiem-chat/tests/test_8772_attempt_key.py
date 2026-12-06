@@ -20,7 +20,9 @@ from app.pc_helper_registration import SOURCE_SHA256, command_identity, registra
 
 #: The same value on Windows Python 3.11 (zlib 1.2.12), Windows Python 3.13 (zlib 1.3.1)
 #: and Linux Python 3.12 (zlib 1.3) for the repository's refresh command.
-PINNED_IDENTITY = "691d3b93d5636505514ff9868bf9c6365c58287213d15852b7726c6c42bc541d"
+#: #9496: recomputed on purpose, once, when the fixed command gained the check that the existing
+#: updater task belongs to SYSTEM; it is again the same value on Python 3.11 and 3.13.
+PINNED_IDENTITY = "292dff98973fbdc252b4587efa36bcaa9fc5394bae29b695c7f99d9fd6a61783"
 DEVICE = "8772" + "x" * 60
 OTHER_DEVICE = "8772" + "y" * 60
 _TABLE = (
