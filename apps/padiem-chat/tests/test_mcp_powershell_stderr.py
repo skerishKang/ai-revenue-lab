@@ -132,6 +132,46 @@ def test_system_frame_preserves_both_raw_streams(execution_modules, tmp_path):
 
 
 @pytest.mark.parametrize("mode", ["system", "user"])
+def test_korean_cp949_listing_utf16_line_and_ps_error_mix(execution_modules, tmp_path, mode):
+    """One real command: CP949 Korean, a Korean file name, UTF-16LE and a CLIXML error.
+
+    The captured bytes still hold the CP949 text and the #< CLIXML marker; the
+    submitted text is readable Korean with no tag noise, and its digest is over
+    that text.
+    """
+    modules = execution_modules
+    name = "한글-파일.txt"
+    (tmp_path / name).write_text("fixture", encoding="utf-8")
+    narrow = "한글-CP949"
+    (tmp_path / "cp949.txt").write_bytes((narrow + "\r\n").encode("cp949"))
+    wide = "WSL-배포판"
+    command = (
+        "cmd.exe /d /s /c type cp949.txt; "
+        f"cmd.exe /d /s /c dir /b {name}; "
+        f"cmd.exe /d /u /s /c echo {wide}; "
+        "Write-Error ('한글-'+'오류'); exit 5"
+    )
+    if mode == "system":
+        dispatched, outcome = _system_frame(modules, command, tmp_path)
+        stdout, stderr = modules.unpack(outcome.body)
+        assert (narrow + "\r\n").encode("cp949") in stdout
+        assert (wide + "\r\n").encode("utf-16-le") in stdout
+        assert b"#< CLIXML" in stderr
+    else:
+        dispatched, outcome = None, _user_frame(modules, command, tmp_path)
+    dispatch = SimpleNamespace(kind="command", command_text=dispatched,
+                               dispatch_id="dispatch-fixture", nonce="nonce-fixture",
+                               node_ref="node-fixture")
+    result = modules.result(dispatch, outcome)
+    output = result["content_utf8"]
+    assert (result["termination"], result["exit_code"]) == ("exited", 5)
+    assert name in output and narrow in output and wide in output and "한글-오류" in output
+    assert "#< CLIXML" not in output and "<Objs" not in output
+    assert result["content_sha256"] == hashlib.sha256(output.encode("utf-8")).hexdigest()
+    assert result["content_bytes"] == len(output.encode("utf-8"))
+
+
+@pytest.mark.parametrize("mode", ["system", "user"])
 @pytest.mark.parametrize("shell", ["powershell", "cmd"])
 def test_native_processes_preserve_mixed_windows_output(execution_modules, tmp_path, mode, shell):
     modules = execution_modules

@@ -6,9 +6,13 @@ import base64
 import re
 from xml.etree import ElementTree
 
+from padiem_ai_core.output_store import PC_OUTPUT_PART_BYTES
 from padiem_ai_core.pc_shell_selection import PC_SHELL_STREAMS_PREFIX
 
 _HEADER = re.compile(rb"(?:\xef\xbb\xbf)?#< CLIXML\r?\n")
+# tier-limit-keep: 4 XML 파싱은 저장 출력 한 페이지까지만 (넘으면 원본 유지)
+MAX_CLIXML_BYTES = PC_OUTPUT_PART_BYTES
+_DECLARATION = re.compile(rb"<!\s*(?:DOCTYPE|ENTITY)", re.IGNORECASE)
 _NS = "{http://schemas.microsoft.com/powershell/2004/04}"
 _ROOT = re.compile(rb'<Objs(?:\s[^<>]*)?\sxmlns="http://schemas\.microsoft\.com/powershell/2004/04"[^<>]*>')
 _END = b"</Objs>"
@@ -16,6 +20,11 @@ _XML_ESCAPE = re.compile(r"_x([0-9a-fA-F]{4})_")
 
 
 def _clixml_messages(document: bytes) -> bytes | None:
+    # A document over one stored output page, or one that declares a DTD or an
+    # entity, is left as the original stderr bytes: parsing it is not worth the
+    # memory and entity expansion it would allow.
+    if len(document) > MAX_CLIXML_BYTES or _DECLARATION.search(document):
+        return None
     try:
         root = ElementTree.fromstring(document)
     except (ElementTree.ParseError, ValueError):
@@ -57,7 +66,12 @@ def render_powershell_stderr(stderr: bytes) -> bytes:
             close = stderr.find(_END, root.end(), limit)
             if close != -1:
                 end = close + len(_END)
-                messages = _clixml_messages(stderr[root.start():end])
+                # A declaration before the root is outside the slice handed to
+                # ElementTree; reject that region here as well.
+                messages = (
+                    None if _DECLARATION.search(stderr, head.end(), end)
+                    else _clixml_messages(stderr[root.start():end])
+                )
                 if messages is not None:
                     # Native stderr can surround the marker or precede the XML without a newline.
                     parts.extend((stderr[cursor:head.start()], stderr[head.end():root.start()], messages))

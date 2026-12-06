@@ -306,6 +306,8 @@ def _command_header(dispatch: dict[str, Any], wire: dict[str, Any]) -> list[str]
         lines.append("출력 인코딩: Windows UTF-16(" + encoding + ")을 UTF-8로 바꿔 표시")
     elif encoding == "cp949":
         lines.append("출력 인코딩: Windows CP949를 UTF-8로 바꿔 표시")
+    elif encoding == "utf-8-sig":
+        lines.append("출력 인코딩: UTF-8 BOM을 지우고 표시")
     elif encoding == "mixed":
         lines.append("출력 인코딩: 여러 인코딩이 섞인 출력을 UTF-8로 바꿔 표시")
     if wire.get("output_encoding_lossy") is True:

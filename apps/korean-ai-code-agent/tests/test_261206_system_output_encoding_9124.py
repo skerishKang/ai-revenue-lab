@@ -1,0 +1,194 @@
+"""#9124 10번 — SYSTEM 출력의 혼합 인코딩과 CLIXML을 사람이 읽게 만든다.
+
+The PC captures stdout and stderr as bytes. The bytes that travel on the
+result wire (one UTF-8 text, its digest and its byte count) are still the unit
+the store, the cursor and the hash use; this module only changes how the text
+is chosen and how PowerShell's tagged stderr is unwrapped.
+
+Covers a CP949 line, a UTF-16LE line, both in one output, clean UTF-8, a UTF-8
+BOM, one and several CLIXML documents, a broken document, a document over the
+parse bound, and a DTD/entity declaration that must not be expanded.
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import unittest
+from types import SimpleNamespace
+
+from padiem_ai_core.pc_shell_selection import PC_SHELL_STREAMS_PREFIX
+
+from kagent.local_agent_result_payload import result_payload
+from kagent.local_agent_shell_streams import (
+    MAX_CLIXML_BYTES,
+    read_system_shell_streams,
+    render_powershell_stderr,
+)
+
+POWERSHELL_DISPATCH = (
+    "$env:PADIEM_MCP_COMMAND_B64=AAAA;$env:PADIEM_MCP_SHELL='powershell';"
+    "$env:PADIEM_MCP_SHELL=$env:PADIEM_MCP_SHELL"
+)
+CLIXML_HEAD = (
+    '#< CLIXML\r\n<Objs Version="1.1.0.1" '
+    'xmlns="http://schemas.microsoft.com/powershell/2004/04">'
+)
+CLIXML_TAIL = "</Objs>"
+
+
+def escaped(text: str) -> str:
+    """A CLIXML record writes each UTF-16 code unit as _xHHHH_."""
+    return "".join(f"_x{ord(character):04X}_" for character in text)
+
+
+def clixml(*messages: str) -> bytes:
+    records = "".join(f'<S S="Error">{message}</S>' for message in messages)
+    return (CLIXML_HEAD + records + CLIXML_TAIL).encode("utf-8")
+
+
+def frame(stdout: bytes, stderr: bytes) -> bytes:
+    return (
+        PC_SHELL_STREAMS_PREFIX
+        + base64.b64encode(stdout).decode("ascii")
+        + ":"
+        + base64.b64encode(stderr).decode("ascii")
+    ).encode("ascii")
+
+
+def dispatch(command_text: str = POWERSHELL_DISPATCH):
+    return SimpleNamespace(
+        kind="command", command_text=command_text,
+        dispatch_id="dsp-9124-10", nonce="n" * 32, node_ref="node-fixture",
+    )
+
+
+def outcome(body: bytes, *, exit_code: int = 0):
+    return SimpleNamespace(termination="exited", exit_code=exit_code, body=body)
+
+
+def submitted(body: bytes, *, command_text: str = POWERSHELL_DISPATCH):
+    return result_payload(dispatch(command_text), outcome(body))
+
+
+class MixedCommandOutputTests(unittest.TestCase):
+    def test_cp949_korean_is_read(self):
+        payload = submitted("한글 파일.txt\r\n".encode("cp949"))
+        self.assertEqual(payload["content_utf8"], "한글 파일.txt\r\n")
+        self.assertEqual(payload["output_encoding"], "cp949")
+
+    def test_utf16le_korean_is_read(self):
+        payload = submitted("우분투\r\n".encode("utf-16-le"))
+        self.assertEqual(payload["content_utf8"], "우분투\r\n")
+        self.assertEqual(payload["output_encoding"], "utf-16-le")
+
+    def test_one_output_keeps_a_cp949_line_and_a_utf16le_line(self):
+        narrow = "디렉터리\r\n"
+        wide = "배포판\r\n"
+        body = narrow.encode("cp949") + wide.encode("utf-16-le")
+        payload = submitted(frame(body, b""))
+        self.assertEqual(payload["content_utf8"], narrow + wide)
+        self.assertEqual(payload["output_encoding"], "mixed")
+
+    def test_a_utf8_line_is_read_before_the_cp949_fallback(self):
+        # CP949 also decodes these UTF-8 bytes, to different letters, so only
+        # the strict UTF-8 attempt first keeps the text readable.
+        narrow = "café\r\n"
+        wide = "배포판\r\n"
+        body = narrow.encode("utf-8") + wide.encode("utf-16-le")
+        payload = submitted(frame(body, b""))
+        self.assertEqual(payload["content_utf8"], narrow + wide)
+
+    def test_clean_utf8_is_unchanged_and_keeps_its_digest(self):
+        body = "정상 UTF-8\r\n".encode("utf-8")
+        payload = submitted(body)
+        self.assertEqual(payload["content_utf8"], body.decode("utf-8"))
+        self.assertEqual(payload["content_sha256"], hashlib.sha256(body).hexdigest())
+        self.assertNotIn("output_encoding", payload)
+
+    def test_utf8_bom_names_the_encoding_and_is_not_displayed(self):
+        body = b"\xef\xbb\xbf" + "한글 BOM\r\n".encode("utf-8")
+        payload = submitted(body)
+        self.assertEqual(payload["content_utf8"], "한글 BOM\r\n")
+        self.assertEqual(payload["output_encoding"], "utf-8-sig")
+        self.assertNotIn("\ufeff", payload["content_utf8"])
+        expected = "한글 BOM\r\n".encode("utf-8")
+        self.assertEqual(payload["content_sha256"], hashlib.sha256(expected).hexdigest())
+        self.assertEqual(payload["content_bytes"], len(expected))
+
+    def test_undecodable_bytes_stay_visible_and_the_original_size_is_kept(self):
+        body = "한글\r\n".encode("cp949") + b"\xff\r\n"
+        payload = submitted(frame(body, b""), command_text=POWERSHELL_DISPATCH)
+        self.assertIs(payload["output_encoding_lossy"], True)
+        self.assertEqual(payload["output_original_bytes"], len(body))
+        self.assertEqual(
+            payload["content_sha256"],
+            hashlib.sha256(payload["content_utf8"].encode("utf-8")).hexdigest(),
+        )
+
+
+class ClixmlStderrTests(unittest.TestCase):
+    def test_one_error_record_is_unwrapped_and_native_bytes_survive(self):
+        stderr = b"native-before\r\n" + clixml(escaped("한글 오류") + "\r\n") + b"native-after\r\n"
+        self.assertEqual(
+            render_powershell_stderr(stderr),
+            "native-before\r\n한글 오류\nnative-after\r\n".encode("utf-8"),
+        )
+
+    def test_several_documents_are_each_unwrapped(self):
+        stderr = clixml("first\r\n") + clixml(escaped("둘째") + "\r\n")
+        self.assertEqual(render_powershell_stderr(stderr), "first\n둘째\n".encode("utf-8"))
+
+    def test_a_broken_document_is_left_byte_for_byte(self):
+        stderr = b"#< CLIXML\r\n" + CLIXML_HEAD.split("\r\n", 1)[1].encode("utf-8") + b'<S S="Error">cut'
+        self.assertEqual(render_powershell_stderr(stderr), stderr)
+
+    def test_a_document_over_the_parse_bound_is_left_byte_for_byte(self):
+        document = (
+            CLIXML_HEAD
+            + '<S S="Error">'
+            + "x" * MAX_CLIXML_BYTES
+            + "</S>"
+            + CLIXML_TAIL
+        ).encode("utf-8")
+        self.assertGreater(len(document), MAX_CLIXML_BYTES)
+        self.assertEqual(render_powershell_stderr(document), document)
+
+    def test_a_dtd_or_entity_declaration_is_never_expanded(self):
+        document = (
+            '#< CLIXML\r\n<!DOCTYPE Objs [<!ENTITY a "boom">]>'
+            '<Objs xmlns="http://schemas.microsoft.com/powershell/2004/04">'
+            '<S S="Error">&a;</S></Objs>'
+        ).encode("ascii")
+        self.assertEqual(render_powershell_stderr(document), document)
+
+    def test_the_error_text_reaches_the_result_without_the_marker(self):
+        stderr = clixml(escaped("한글 오류") + "\r\n")
+        payload = submitted(frame(b"stdout\r\n", stderr))
+        self.assertIn("한글 오류", payload["content_utf8"])
+        self.assertIn("stdout", payload["content_utf8"])
+        self.assertNotIn("#< CLIXML", payload["content_utf8"])
+        self.assertNotIn("<Objs", payload["content_utf8"])
+        self.assertEqual(
+            payload["content_sha256"],
+            hashlib.sha256(payload["content_utf8"].encode("utf-8")).hexdigest(),
+        )
+
+
+class RawBytePreservationTests(unittest.TestCase):
+    def test_the_captured_frame_is_unpacked_byte_for_byte(self):
+        stdout = "한글 파일.txt\r\n".encode("cp949")
+        stderr = b"native\r\n" + clixml(escaped("오류") + "\r\n")
+        self.assertEqual(read_system_shell_streams(frame(stdout, stderr) + b"\r\n"),
+                         (stdout, stderr))
+
+    def test_the_wire_digest_and_size_describe_the_submitted_utf8(self):
+        stdout = "한글\r\n".encode("cp949")
+        stderr = clixml("boom\r\n")
+        payload = submitted(frame(stdout, stderr))
+        sent = payload["content_utf8"].encode("utf-8")
+        self.assertEqual(payload["content_sha256"], hashlib.sha256(sent).hexdigest())
+        self.assertEqual(payload["content_bytes"], len(sent))
+
+
+if __name__ == "__main__":
+    unittest.main()
