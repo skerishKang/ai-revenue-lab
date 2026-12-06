@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+from codecs import BOM_UTF16_LE
 from typing import Any
 
 from .pc_document_selectors import (
@@ -75,9 +76,9 @@ def pc_chunk_projection(
 ) -> dict[str, Any]:
     """Bound one range answer to the rows a model may see.
 
-    The unit is bytes for a UTF-8 text file and characters for a document's
-    extracted text; a byte range may end up to three bytes past the requested
-    length so it never splits a character, and nothing larger is accepted.
+    Byte ranges count the source encoding. UTF-8 can finish a character
+    just past the requested end. UTF-16 cuts before a split surrogate pair.
+    Extracted document text uses UTF-16 code units for its cursor.
     """
     try:
         parsed = json.loads(output)
@@ -267,44 +268,49 @@ def pc_chunk_projection(
         or any(ord(ch) < 32 and ch not in text_controls for ch in text)
         or (partial is not None and not isinstance(partial, bool))
         or (text_chars is not None and (type(text_chars) is not int or text_chars < 0))
-        or (encoding is not None and encoding not in _RANGE_ENCODINGS)
+        or (encoding is not None
+            and (not isinstance(encoding, str) or encoding not in _RANGE_ENCODINGS))
     ):
         raise ToolHandlerError(
             "pc_chunk_output_invalid", "PC range answer shape is invalid",
         )
-    if unit == "bytes":
-        if next_offset > size or len(text.encode("utf-8")) > length + 3:
-            raise ToolHandlerError(
-                "pc_chunk_output_invalid", "PC range answer shape is invalid",
-            )
-    else:
-        if len(text) > length:
-            raise ToolHandlerError(
-                "pc_chunk_output_invalid", "PC range answer shape is invalid",
-            )
-    # #9124 17: 조각 공급은 순서대로 이어져야 한다 — 한 답은 자기 offset 부터
-    # next_offset 전까지의 원본을 하나도 빠뜨리지 않고, 겹쳐 보내지도 않는다.
-    # 빠진 구간(누락)과 되돌아온 구간(중복)은 모델이 읽지 못한 바이트를 넘긴
-    # 것과 같으므로 결과가 아니라 거부다. 허용되는 차이는 시작 정렬뿐이다:
-    # UTF-8 바이트 답은 임의 offset 의 앞 최대 3바이트(연속 바이트), UTF-16 답은
-    # BOM 자리 2바이트. eof 는 원본의 끝에서만 참일 수 있다.
+    if (unit == "bytes" and next_offset > size) or (unit == "chars" and len(text) > length):
+        raise ToolHandlerError(
+            "pc_chunk_output_invalid", "PC range answer shape is invalid",
+        )
     consumed = next_offset - start
     try:
-        if unit == "bytes" and encoding in _UTF16_ENCODINGS:
-            # UTF-16 답의 한 글자는 원본 2바이트이고, 첫 답은 BOM 2바이트를
-            # 건너뛰고 시작할 수 있다.
-            delivered, slack = len(text.encode("utf-16-le")), 2
-        elif unit == "bytes":
-            delivered, slack = len(text.encode("utf-8")), 3
+        if unit == "bytes":
+            delivered = len(text.encode(encoding or "utf-8"))
         else:
-            # 문서 추출 텍스트의 offset 은 UTF-16 코드 단위다. 대리 쌍을 두 단위로
-            # 세지 않으면 다음 조각의 offset 과 어긋난다.
-            delivered, slack = len(text.encode("utf-16-le")) // 2, 0
+            delivered = len(text.encode("utf-16-le")) // 2
     except UnicodeEncodeError as exc:
         raise ToolHandlerError(
             "pc_chunk_output_invalid", "PC range answer carries an unpaired surrogate",
         ) from exc
-    if not delivered <= consumed <= delivered + slack:
+    if unit == "bytes":
+        if encoding in _UTF16_ENCODINGS:
+            # The reader detects UTF-16 by its BOM. It skips the BOM at file
+            # start and reports only the text bytes in length_bytes.
+            code_unit_bytes = len(BOM_UTF16_LE)
+            payload_start = max(start, code_unit_bytes)
+            contiguous = start % code_unit_bytes == 0 and next_offset == payload_start + delivered
+            exceeds_request = delivered > length
+            expected_declared = delivered
+        else:
+            # UTF-8 may finish one sequence past the end of the request, or
+            # skip leading continuation bytes (or a BOM) at the start.
+            exceeds_request = len(text.encode("utf-8")) > length + 3
+            contiguous = delivered <= consumed <= delivered + 3
+            expected_declared = consumed
+        declared = parsed.get("length_bytes", expected_declared)
+        if exceeds_request or type(declared) is not int or declared != expected_declared:
+            raise ToolHandlerError(
+                "pc_chunk_output_invalid", "PC range answer shape is invalid",
+            )
+    else:
+        contiguous = consumed == delivered
+    if not contiguous:
         raise ToolHandlerError(
             "pc_chunk_output_invalid", "PC range answer skips or repeats its own range",
         )
