@@ -7,7 +7,7 @@ import { verifyClientAssertion } from './client-assertion.mjs';
 import { profileClaimAllowlist, verifiedProfile, verifiedIssuedProfile } from './profile-claims.mjs';
 import { AUTH_SKIN_ASSET_PREFIX, authSkinAsset, brandLoginPage, brandSignupCompletePage, brandSignupPage, brandUnderagePage, brandAgeConfirmPage, brandAgeNoticePage, AGE_CONFIRM_TEXT, AGE_CONFIRM_PLAIN_CSS, CHAT_GLASS_TOKENS, padiemAccountLine, resolveBrand, resolveLang, resolveTheme } from './skin.mjs';
 import { privacyPage, termsPage } from './shared-docs.mjs';
-import { PLAIN_SIGNUP_COMPLETE_CSS, signupCompleteBody, signupCompleteRefresh, signupCompleteText } from './signup-complete.mjs';
+import { PLAIN_SIGNUP_COMPLETE_CSS, SIGNUP_RESEND_CSS, signupCompleteBody, signupCompleteRefresh, signupCompleteText } from './signup-complete.mjs';
 import { addRecoveryLink, emailRecoveryEnabled as recoverySwitch, recoveryBody, recoveryPage, recoveryStrings, validRecoveryEmail, validRecoveryToken } from './email-recovery.mjs';
 import { EMAIL_CONFIRMATION_TTL_SECONDS, confirmationPage, confirmationStrings, confirmationTokenDigest, emailConfirmationRedirectFor, validConfirmationDigest, validConfirmationToken } from './email-confirmation.mjs';
 import { accountProposal, accountProvisioningMode, logProvisioningShadow, plainRpc, registerAccountProposal } from './account-provisioning.mjs';
@@ -265,10 +265,11 @@ const messagePage = (message, lang = 'ko') => page('안내', `<h1>안내</h1><p 
 const htmlPage = (status, body, extra = {}) => new Response(body, { status, headers: { ...headers, 'content-type': 'text/html; charset=utf-8', 'referrer-policy': 'no-referrer', ...extra } });
 // #7679: the one screen an email signup lands on before returning to the
 // service. A registered brand renders it inside its own skin.
-const signupCompletePage = ({ brand, theme, lang, email, continueHref, mailNotice = false }) => {
-  if (brand) return brandSignupCompletePage({ brand, theme, lang, email, continueHref, mailNotice });
+const signupCompletePage = ({ brand, theme, lang, email, continueHref, mailNotice = false, resend = '', resendStatus = '' }) => {
+  if (brand) return brandSignupCompletePage({ brand, theme, lang, email, continueHref, mailNotice, resend, resendStatus });
   const text = signupCompleteText(lang);
-  return page(text.title, signupCompleteBody({ text, action: text.action, email, href: continueHref, buttonClass: 'btn btn-primary', mailNotice }), lang, `${signupCompleteRefresh(continueHref)}<style>${PLAIN_SIGNUP_COMPLETE_CSS}</style>`);
+  const completeCss = `${PLAIN_SIGNUP_COMPLETE_CSS}${resend ? SIGNUP_RESEND_CSS : ''}`;
+  return page(text.title, signupCompleteBody({ text, action: text.action, email, href: continueHref, buttonClass: 'btn btn-primary', mailNotice, resend, resendStatus }), lang, `${signupCompleteRefresh(continueHref)}<style>${completeCss}</style>`);
 };
 const loginChoicePage = (googleHref, formAction, signupHref, lang = 'ko') => page('로그인', `<h1>PADIEM 로그인</h1><a class="btn" href="${esc(googleHref)}"><img class="g-logo" src="/assets/auth-skin/googleg-standard-color.svg" alt="" width="18" height="18">Google 계정으로 계속</a><div class="divider"><span>또는 이메일로</span></div><form method="post" action="${esc(formAction)}">${emailFields('')}<button class="btn btn-primary" type="submit">이메일로 로그인</button></form><a class="link" href="${esc(signupHref)}">이메일로 회원가입</a>`, lang);
 
@@ -443,17 +444,54 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
   const passwordPage = (status, body, lang, extra = {}) => htmlPage(status, recoveryEnabled ? addRecoveryLink(body, lang, findEnabled) : body, extra);
   // #7679: the optional confirmation mail after an email signup, on its own switch.
   const confirmEnabled = passwordRpcConfigured && recoverySwitch(emailConfirmationEnabled);
-  // Asks Chat to mail one link and keeps only the digest Chat reports for it.
-  // The registry admits the mail first (live account, not confirmed, budgets).
-  async function sendEmailConfirmation({ registry, fingerprint, epoch, email, userId, lang, source, current, redirectUri }) {
+  // The registry admits a mail first (live account, not confirmed, budgets).
+  // That local reservation is what the signup screen may promise; the network
+  // send stays deferred so a slow or failing Chat never delays a signup.
+  async function reserveEmailConfirmation({ registry, fingerprint, epoch, source, current }) {
     const sourceDigest = b64(new Uint8Array(await crypto.subtle.sign('HMAC', identityKey, encoder.encode(`padiem-auth:email-confirmation-source:v1\0${source || 'unknown'}`))));
-    if (await registry.reserveEmailConfirmation({ fingerprint, epoch, sourceDigest, now: current }) !== true) return;
+    return await registry.reserveEmailConfirmation({ fingerprint, epoch, sourceDigest, now: current }) === true;
+  }
+  // Asks Chat to mail the link and keeps only the digest Chat reports for it.
+  async function sendEmailConfirmation({ registry, fingerprint, epoch, email, userId, lang, current, redirectUri }) {
     const path = '/internal/email-confirmation/send';
     const body = encoder.encode(JSON.stringify({ email, lang: lang === 'en' ? 'en' : 'ko', product_user_id: userId }));
     const response = await fetcher(passwordRpcOrigin.replace(/\/+$/, '') + path, { method: 'POST', redirect: 'manual', headers: await passwordRpcHeaders(passwordRpcSecret, path, body, current), body });
     const data = response.status === 200 ? await response.json() : null;
-    if (data?.ok !== true || !validConfirmationDigest(data.token_digest)) return;
-    await registry.recordEmailConfirmationToken({ fingerprint, epoch, tokenDigest: data.token_digest, expires: current + EMAIL_CONFIRMATION_TTL_SECONDS, now: current, redirectUri });
+    if (data?.ok !== true || !validConfirmationDigest(data.token_digest)) return false;
+    return await registry.recordEmailConfirmationToken({ fingerprint, epoch, tokenDigest: data.token_digest, expires: current + EMAIL_CONFIRMATION_TTL_SECONDS, now: current, redirectUri }) === true;
+  }
+  // The resend form carries one opaque value back: the address and the signup
+  // facts travel encrypted, so the page source never holds the full address and
+  // the form cannot name another account. It expires with the mail it offers.
+  const RESEND_HANDLE_AAD = encoder.encode('padiem-auth:signup-confirmation-resend:v1');
+  async function confirmationResendHandle({ fingerprint, epoch, email, userId, lang, client, theme, continueHref, redirectUri, current }) {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const cipher = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: RESEND_HANDLE_AAD }, refreshKey,
+      encoder.encode(JSON.stringify({ v: 1, fingerprint, epoch, email, userId, lang, client, theme, continueHref, redirectUri, exp: current + EMAIL_CONFIRMATION_TTL_SECONDS })));
+    return `${b64(iv)}.${b64(new Uint8Array(cipher))}`;
+  }
+  async function readConfirmationResend(value, current) {
+    if (typeof value !== 'string' || value.length > 4096) return null;
+    const parts = value.split('.');
+    if (parts.length !== 2) return null;
+    let data;
+    try {
+      const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: un64(parts[0]), additionalData: RESEND_HANDLE_AAD }, refreshKey, un64(parts[1]));
+      data = JSON.parse(new TextDecoder().decode(plain));
+    } catch { return null; }
+    let secureHref = false;
+    try { secureHref = new URL(data?.continueHref).protocol === 'https:'; } catch { /* malformed */ }
+    if (!data || data.v !== 1 || !Number.isSafeInteger(data.exp) || data.exp <= current ||
+        typeof data.fingerprint !== 'string' || data.fingerprint.length > 100 ||
+        typeof data.epoch !== 'string' || !data.epoch || data.epoch.length > 64 ||
+        !validRecoveryEmail(data.email) ||
+        !/^usr_[A-Za-z0-9_-]{1,79}$/.test(data.userId ?? '') ||
+        !Object.hasOwn(clients, data.client ?? '') ||
+        !['ko', 'en'].includes(data.lang) ||
+        typeof data.theme !== 'string' || data.theme.length > 32 ||
+        typeof data.continueHref !== 'string' || !secureHref ||
+        !(data.redirectUri === null || (typeof data.redirectUri === 'string' && /^https:\/\//.test(data.redirectUri)))) return null;
+    return data;
   }
   const flushPendingChatDeletions = chatDeletionFlusher({ passwordRpcSecret, passwordRpcOrigin, fetcher, now });
   async function verifyClient(params, client, current) {
@@ -675,10 +713,16 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
     // A pre-#7818 account returns from resolveAccount before the confirmation
     // is written; putAccount is first-wins and never overwrites an older value.
     if (confirm) await registry.putAccount({ fingerprint, accountId: account.account_id, ageConfirmedAt: current, now: current });
+    let confirmationReserved = false;
     if (register && confirmEnabled) {
-      const mail = sendEmailConfirmation({ registry, fingerprint, epoch: credentialEpoch, email, userId, lang, source: request.headers.get('cf-connecting-ip'), current, redirectUri: emailConfirmationRedirectFor(clients[pending.client]) })
-        .catch(() => { console.error(JSON.stringify({ auth_stage: 'email_confirmation_unavailable' })); });
-      if (typeof defer === 'function') defer(mail); else await mail;
+      try {
+        confirmationReserved = await reserveEmailConfirmation({ registry, fingerprint, epoch: credentialEpoch, source: request.headers.get('cf-connecting-ip'), current });
+      } catch { console.error(JSON.stringify({ auth_stage: 'email_confirmation_unavailable' })); }
+      if (confirmationReserved) {
+        const mail = sendEmailConfirmation({ registry, fingerprint, epoch: credentialEpoch, email, userId, lang, current, redirectUri: emailConfirmationRedirectFor(clients[pending.client]) })
+          .catch(() => { console.error(JSON.stringify({ auth_stage: 'email_confirmation_unavailable' })); });
+        if (typeof defer === 'function') defer(mail); else await mail;
+      }
     }
     const codeSecret = random(), codeDigest = await digest(codeSecret);
     const fields = profileClaimAllowlist(clients[pending.client]);
@@ -700,7 +744,13 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
     target.searchParams.set('code', `${stateKey}.${codeSecret}`);
     target.searchParams.set('state', pending.service_state);
     const leave = { 'set-cookie': cookieHeader('', 0), 'referrer-policy': 'no-referrer' };
-    if (register) return htmlPage(200, signupCompletePage({ brand, theme, lang, email, continueHref: target.href, mailNotice: confirmEnabled }), leave);
+    if (register) {
+      const resend = confirmationReserved ? await confirmationResendHandle({
+        fingerprint, epoch: credentialEpoch, email, userId, lang, client: pending.client,
+        theme, continueHref: target.href, redirectUri: emailConfirmationRedirectFor(clients[pending.client]), current,
+      }) : '';
+      return htmlPage(200, signupCompletePage({ brand, theme, lang, email, continueHref: target.href, mailNotice: confirmationReserved, resend }), leave);
+    }
     return redirect(target.href, leave);
   }
 
@@ -796,6 +846,37 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
       try { confirmed = await stateFor('google-account-registry').completeEmailConfirmation({ tokenDigest: await confirmationTokenDigest(data.token), now: current }); }
       catch { return json(503, { ok: false, error: 'email_confirmation_unavailable', message: text.unavailable }); }
       return confirmed?.confirmed === true ? json(200, { ok: true, message: text.complete, ...(confirmed.redirect_uri ? { redirect_uri: confirmed.redirect_uri } : {}) }) : refused();
+    }
+    if (url.pathname === '/signup/confirmation/resend') {
+      if (!confirmEnabled) return json(404, { error: 'not_found' });
+      if (request.method !== 'POST') return json(404, { error: 'not_found' });
+      const contentLength = Number(request.headers.get('content-length') || '0');
+      if (contentLength > 4096) return json(400, { error: 'invalid_request' });
+      const lang = resolveLang(request.headers.get('accept-language'));
+      const form = new URLSearchParams(await request.text());
+      const handle = one(form, 'resend');
+      const context = await readConfirmationResend(handle, current);
+      if (!context) return htmlPage(400, messagePage(signupCompleteText(lang).resendExpired, lang));
+      // The same account, source and budget as the signup mail: a resend only
+      // repeats the reservation the signup already made, never bypasses it.
+      const registry = stateFor('google-account-registry');
+      let reserved = false;
+      try {
+        reserved = await reserveEmailConfirmation({ registry, fingerprint: context.fingerprint, epoch: context.epoch, source: request.headers.get('cf-connecting-ip'), current });
+      } catch { console.error(JSON.stringify({ auth_stage: 'email_confirmation_unavailable' })); }
+      let sent = false;
+      if (reserved) {
+        try {
+          sent = await sendEmailConfirmation({ registry, fingerprint: context.fingerprint, epoch: context.epoch, email: context.email, userId: context.userId, lang: context.lang, current, redirectUri: context.redirectUri });
+        } catch { console.error(JSON.stringify({ auth_stage: 'email_confirmation_unavailable' })); }
+      }
+      const brand = resolveBrand(context.client);
+      const theme = resolveTheme(brand, context.theme);
+      const text = signupCompleteText(context.lang);
+      return htmlPage(200, signupCompletePage({
+        brand, theme, lang: context.lang, email: context.email, continueHref: context.continueHref,
+        mailNotice: true, resend: handle, resendStatus: sent ? text.resent : text.resendUnavailable,
+      }));
     }
     const tokenTiming = url.pathname === '/token' && request.method === 'POST'
       ? { started: performance.now(), requestId: '', bodyParseMs: 0, clientAuthMs: 0, codeExchangeMs: 0, tokenSignMs: 0 }
