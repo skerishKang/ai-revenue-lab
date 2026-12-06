@@ -25,7 +25,7 @@ const hex = (value) => {
 const rgba = (value) => {
   const match = value.match(/rgba?\(([^)]+)\)/);
   const parts = match[1].split(',').map(part => Number(part.trim()));
-  return [...parts.slice(0, 3), parts[3] ?? 1];
+  return [parts[0], parts[1], parts[2], parts[3] ?? 1];
 };
 // Composite `top` over `bottom`, both possibly translucent.
 const over = (top, bottom) => {
