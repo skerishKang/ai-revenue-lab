@@ -356,13 +356,13 @@ def test_signed_dispatch_uses_the_verified_grade_for_multiple_roots_and_depth(mo
     if limits is MEMBER_LIMITS:
         assert "next_cursor=$next" in commands[0]
         config = _walk_config(commands[0])
-        assert (config["max_results"], config["total_scan_cap"], config["session_ms"]) == (
+        assert (config["max_results"], config["total_scan_cap"], config["session_s"]) == (
             MEMBER_LIMITS.search_max_results, MEMBER_LIMITS.search_total_scan_cap,
-            MEMBER_LIMITS.search_session_seconds * 1000,
+            MEMBER_LIMITS.search_session_seconds,
         )
     else:
         config = _walk_config(commands[0])
-        assert (config["max_results"], config["total_scan_cap"], config["session_ms"]) == (
+        assert (config["max_results"], config["total_scan_cap"], config["session_s"]) == (
             None, None, None,
         )
     response = asyncio.run(stage(op="list", path="a/", depth=4))

@@ -128,10 +128,10 @@ function Invoke-Page($state) {
     # from the same checkpoint as the page position, so a page later in the
     # search still stops at the row's number instead of restarting it.
     $budgetStop = $false
-    if ($null -ne $config.session_ms) {
+    if ($null -ne $config.session_s) {
         try {
             $startedAt = [datetime]::Parse([string]$state.started, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind)
-            if (([datetime]::UtcNow - $startedAt.ToUniversalTime()).TotalMilliseconds -ge [double]$config.session_ms) {
+            if (([datetime]::UtcNow - $startedAt.ToUniversalTime()).TotalSeconds -ge [double]$config.session_s) {
                 $page.reason = 'session_time_limit'
                 $budgetStop = $true
             }

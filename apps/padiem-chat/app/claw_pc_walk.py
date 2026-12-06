@@ -33,7 +33,7 @@ def pc_walk_command(
     registered_share_roots: list[str] | None = None,
     test_state_root: str | None = None, slice_ms: int = PC_WALK_SLICE_MS,
     parser_ready: bool = False, max_results: int | None = None,
-    total_scan_cap: int | None = None, session_time_ms: int | None = None,
+    total_scan_cap: int | None = None, session_seconds: int | None = None,
     content_max_bytes: int | None = None,
 ) -> str:
     """The roots and identities come from the signed server-side PC grant."""
@@ -48,7 +48,7 @@ def pc_walk_command(
     # A grade row's whole-search budget. None (the verified administrator row)
     # means our totals do not cut the search; the page still ends with
     # next_cursor, so an unbounded search is served in slices.
-    for value in (max_results, total_scan_cap, session_time_ms, content_max_bytes):
+    for value in (max_results, total_scan_cap, session_seconds, content_max_bytes):
         if value is not None and (type(value) is not int or value < 1):
             raise ValueError("invalid PC walk budget")
     shares = (
@@ -80,7 +80,7 @@ def pc_walk_command(
         "page_size": page_size, "cancel": cancel, "test_state_root": test_state_root,
         "slice_ms": slice_ms, "parser_ready": parser_ready,
         "max_results": max_results, "total_scan_cap": total_scan_cap,
-        "session_ms": session_time_ms, "content_max_bytes": content_max_bytes,
+        "session_s": session_seconds, "content_max_bytes": content_max_bytes,
     }
     setup = "$config=" + ps_utf8_literal(json.dumps(config)) + "|ConvertFrom-Json"
     snippets = []

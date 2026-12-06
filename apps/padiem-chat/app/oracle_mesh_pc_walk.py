@@ -29,7 +29,8 @@ def search_pc_page(
     # and 50-row page come from the walk checkpoint, and the grade row supplies
     # the whole-search totals (None for the administrator). A member's
     # single-root search keeps its established pager.
-    if ((len(pairs) > 1 or limits.legacy_search_max_results is None)
+    multiple = bool(pairs[1:])
+    if ((multiple or limits.legacy_search_max_results is None)
             and (cursor is None or WALK_CURSOR.fullmatch(cursor))):
         seconds = limits.search_session_seconds
         return pc_walk_command(
@@ -37,12 +38,12 @@ def search_pc_page(
             cursor=cursor, page_size=size, cancel=cancel, parser_ready=parser_ready,
             max_results=limits.search_max_results,
             total_scan_cap=limits.search_total_scan_cap,
-            session_time_ms=None if seconds is None else seconds * 1000,
+            session_seconds=seconds,
             content_max_bytes=limits.search_max_content_file_bytes,
         )
     if cursor is not None and WALK_CURSOR.fullmatch(cursor):
         raise ValueError("search page not available at this grade")
-    if len(pairs) != 1:
+    if multiple:
         # Every multi-root page is a walk page, so a remaining multi-root request
         # carries a cursor that cannot name one of these roots.
         raise ValueError("invalid search cursor")

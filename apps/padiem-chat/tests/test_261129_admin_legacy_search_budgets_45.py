@@ -95,9 +95,9 @@ def test_verified_grade_reaches_legacy_multi_root_command(monkeypatch, admin):
         assert "next_cursor=$next" in command
         config = _walk_config(command)
         assert (config["mode"], len(config["roots"])) == ("name", 2)
-        assert (config["max_results"], config["total_scan_cap"], config["session_ms"]) == (
+        assert (config["max_results"], config["total_scan_cap"], config["session_s"]) == (
             MEMBER_LIMITS.search_max_results, MEMBER_LIMITS.search_total_scan_cap,
-            MEMBER_LIMITS.search_session_seconds * 1000,
+            MEMBER_LIMITS.search_session_seconds,
         )
         assert config["content_max_bytes"] == MEMBER_LIMITS.search_max_content_file_bytes
         # The one-shot legacy command's own clock, row, scan and parser bounds
@@ -152,9 +152,9 @@ def test_multi_root_content_search_admin_streams_full_documents_and_resume():
         assert "Find-DocumentMatch" in member and "next_cursor=$next" in member
         member_config = _walk_config(member)
         assert (member_config["max_results"], member_config["total_scan_cap"],
-                member_config["session_ms"]) == (
+                member_config["session_s"]) == (
             member_limits.search_max_results, member_limits.search_total_scan_cap,
-            member_limits.search_session_seconds * 1000,
+            member_limits.search_session_seconds,
         )
         assert member_config["content_max_bytes"] == member_limits.search_max_content_file_bytes
         member_resume = search_pc_page(

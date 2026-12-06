@@ -28,7 +28,7 @@ WINDOWS = pytest.mark.skipif(not POWERSHELL, reason="Windows PowerShell required
 REPO = Path(__file__).resolve().parents[3]
 
 MEMBER_BUDGET = {
-    "max_results": 2_000, "total_scan_cap": 50_000, "session_time_ms": 600_000,
+    "max_results": 2_000, "total_scan_cap": 50_000, "session_seconds": 600,
 }
 
 
@@ -164,7 +164,7 @@ def test_member_session_budget_stops_the_next_page(tmp_path):
 @WINDOWS
 def test_administrator_budgets_are_absent_and_the_search_continues(tmp_path):
     roots, expected = _roots(tmp_path, 61, 5)
-    unlimited = {"max_results": None, "total_scan_cap": None, "session_time_ms": None}
+    unlimited = {"max_results": None, "total_scan_cap": None, "session_seconds": None}
     first = _run(tmp_path, roots, **unlimited)
     assert first["count"] == 50 and first["has_more"] is True
     rows, last = _finish(tmp_path, roots, first, **unlimited)
