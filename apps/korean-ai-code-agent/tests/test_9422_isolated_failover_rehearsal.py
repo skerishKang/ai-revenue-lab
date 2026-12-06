@@ -237,11 +237,7 @@ class Rehearsal(unittest.TestCase):
         return SimpleNamespace(returncode=0)
 
     def fence(self, target, epoch):
-        if target == "oracle":
-            return lease_expiry_fence(self.state, clock=self.clock)(target, epoch)
-        # Failback: the approved verifier proves the standby cannot claim any more.
-        gate = configured_claim_gate(self.standby_env, clock=self.clock)
-        return not gate()
+        return lease_expiry_fence(self.state, clock=self.clock)(target, epoch)
 
     def saved(self):
         return read_heartbeat(self.state)

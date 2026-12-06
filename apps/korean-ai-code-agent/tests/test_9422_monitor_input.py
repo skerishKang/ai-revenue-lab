@@ -172,5 +172,48 @@ class SupervisorTests(unittest.TestCase):
         self.assertEqual((decision.route_target, saved["monitor_status"]), ("com2", "healthy"))
 
 
+class EntryPointTests(unittest.TestCase):
+    def test_main_reads_the_monitor_path_and_records_the_verdict(self):
+        import time
+        from unittest.mock import patch
+
+        import kagent.local_agent_mesh_failover as entry
+
+        class Absent:
+            def __init__(self, **kwargs):
+                pass
+
+            def connected_device_ids(self):
+                return frozenset()
+
+            def is_connected(self, target):
+                return False
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            secret = root / "password"
+            secret.write_text("synthetic", encoding="utf-8")
+            beat = root / "beat.json"
+            beat.write_text(json.dumps({
+                "target": "com2", "executor_alive": True, "device_connected": True}),
+                encoding="utf-8")
+            monitor = root / "monitor.json"
+            monitor.write_text(json.dumps(monitor_state(checked=time.time())), encoding="utf-8")
+            env = {
+                "MESH_FAILOVER_HEARTBEAT_PATH": str(beat),
+                "MESH_FAILOVER_STATE_PATH": str(root / "state.json"),
+                "MESH_FAILOVER_EVENTS_PATH": str(root / "events.log"),
+                "MESH_FAILOVER_DEVICE_ID": "d", "MESH_FAILOVER_LOCAL_TARGET": "oracle",
+                "ORACLE_MESH_MESHCTRL_JS": "synthetic", "ORACLE_MESH_URL": "wss://x.invalid",
+                "ORACLE_MESH_LOGIN_USER": "synthetic", "ORACLE_MESH_PASSWORD_FILE": str(secret),
+            }
+            with patch.object(entry, "MeshCentralDevicePresence", Absent):
+                self.assertEqual(entry.main(env), 0)
+                self.assertNotIn("monitor_status", json.loads((root / "state.json").read_text("utf-8")))
+                self.assertEqual(entry.main({**env, "MESH_FAILOVER_MONITOR_STATE_PATH": str(monitor)}), 0)
+            saved = json.loads((root / "state.json").read_text(encoding="utf-8"))
+            self.assertEqual(saved["monitor_status"], "healthy")
+
+
 if __name__ == "__main__":
     unittest.main()

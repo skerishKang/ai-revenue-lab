@@ -27,9 +27,9 @@ def configured_fence_check(
     verifier's exit status is its authoritative acknowledgement; no token,
     host or route arguments are passed on the command line.
 
-    PADIEM_MESH_FENCE_MODE=primary_lease adds the built-in proof that the
-    primary's lease expired. It covers only the takeover direction and, when an
-    approved command is also configured, BOTH must agree.
+    PADIEM_MESH_FENCE_MODE=primary_lease adds the built-in proof from the
+    standby's own records (lease expiry for a takeover, the closed standby gate
+    for a failback). When an approved command is also configured, BOTH must agree.
     """
     from .local_agent_mesh_primary_lease import (
         FENCE_MODE, FENCE_MODE_PRIMARY_LEASE, lease_expiry_fence,
@@ -47,11 +47,9 @@ def configured_fence_check(
     built_in = lease_expiry_fence(state_path)
 
     def verify_lease(target: str, epoch: int) -> bool:
-        if target == "oracle":
-            return built_in(target, epoch) and (
-                not str(environ.get(FENCE_COMMAND, "")).strip() or external(target, epoch)
-            )
-        return external(target, epoch)
+        return built_in(target, epoch) and (
+            not str(environ.get(FENCE_COMMAND, "")).strip() or external(target, epoch)
+        )
 
     return verify_lease
 

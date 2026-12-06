@@ -8,6 +8,7 @@ from __future__ import annotations
 import io
 import json
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -225,10 +226,26 @@ class FenceProofTests(_Files):
         self.ledger_at(1000.0)
         self.assertFalse(self.verify([10_000.0])("oracle", 41))
 
-    def test_only_the_takeover_direction_is_proven(self):
-        self.write_decision(active_target=None, handoff_pending=True, route_target="com2")
-        self.ledger_at(1000.0)
-        self.assertFalse(self.verify([10_000.0])("com2", 41))
+    def test_failback_is_proven_only_by_a_fresh_decision_that_closes_the_standby(self):
+        stamp = 10_000.0
+        staged = {"active_target": None, "handoff_pending": True,
+                  "route_target": "com2", "ts": stamp}
+        self.write_decision(**staged)
+        self.assertTrue(self.verify([stamp + 30])("com2", 41))
+        for overrides in (
+            {"active_target": "oracle", "route_target": "oracle", "handoff_pending": False},
+            {"active_target": "oracle"},
+            {"handoff_pending": False},
+            {"route_target": "oracle"},
+            {"schema": "other"},
+            {"ts": stamp - 5000},
+            {"ts": stamp + 500},
+        ):
+            self.write_decision(**{**staged, **overrides})
+            self.assertFalse(self.verify([stamp + 30])("com2", 41), overrides)
+        self.write_decision(**staged)
+        self.assertFalse(self.verify([stamp + 30])("com2", 0))
+        self.assertFalse(self.verify([stamp + 30])("elsewhere", 41))
 
     def test_backwards_clock_and_tampered_ledger_fail_closed(self):
         self.write_decision(active_target=None, handoff_pending=True, route_target="oracle")
@@ -289,6 +306,10 @@ class WiringTests(_Files):
         alone = configured_fence_check(env)
         self.assertTrue(alone("oracle", 41))
         self.assertFalse(alone("com2", 41))
+        self.write_decision(active_target=None, handoff_pending=True,
+                            route_target="com2", ts=time.time())
+        self.assertTrue(alone("com2", 41))
+        self.write_decision(active_target=None, handoff_pending=True, route_target="oracle")
 
         class Result:
             def __init__(self, code):
@@ -308,8 +329,77 @@ class WiringTests(_Files):
         self.exit_code = 0
         self.assertTrue(both("oracle", 41))
         self.assertEqual(calls[-1][1], {"route_target": "oracle", "epoch": 41})
+        self.exit_code = 1
+        self.write_decision(active_target=None, handoff_pending=True,
+                            route_target="com2", ts=time.time())
+        self.assertFalse(both("com2", 41))
         self.exit_code = 0
         self.assertTrue(both("com2", 41))
+
+
+class ExecutorEntryTests(_Files):
+    def test_executor_main_hands_the_lease_gate_to_the_existing_factory(self):
+        from unittest.mock import patch
+
+        import kagent.local_agent_oracle_mesh_executor as entry
+
+        class StopAtFactory(Exception):
+            pass
+
+        captured = {}
+
+        def fake_factory(**kwargs):
+            captured.update(kwargs)
+            raise StopAtFactory()
+
+        env = {
+            "PADIEM_MESH_PRIMARY_LEASE": "1", "MESH_PRIMARY_LEASE_PATH": self.lease,
+            "ORACLE_MESH_PASSWORD_FILE": "synthetic",
+            "ORACLE_MESH_CHANNEL_SECRET_FILE": "synthetic",
+            "ORACLE_MESH_MESHCTRL_JS": "synthetic", "ORACLE_MESH_LOGIN_USER": "synthetic",
+            "ORACLE_MESH_CHAT_ORIGIN": "https://chat.example.test",
+        }
+        with (
+            patch.object(entry, "deployment_secret_password_provider",
+                         return_value=lambda: "not-a-secret"),
+            patch.object(entry, "_read_secret_file", return_value="synthetic-secret"),
+            patch.object(entry, "make_oracle_mesh_executor", side_effect=fake_factory),
+        ):
+            with self.assertRaises(StopAtFactory):
+                entry.main(env)
+        gate = captured["claim_gate"]
+        self.assertFalse(gate())
+        apply_grant(self.lease, {"schema": "padiem_mesh_primary_lease/v1", "holder": "com2",
+                                 "epoch": 41, "lease_seconds": 90})
+        self.assertTrue(gate())
+
+    def test_executor_without_any_switch_gets_no_gate(self):
+        from unittest.mock import patch
+
+        import kagent.local_agent_oracle_mesh_executor as entry
+
+        class StopAtFactory(Exception):
+            pass
+
+        captured = {}
+
+        def fake_factory(**kwargs):
+            captured.update(kwargs)
+            raise StopAtFactory()
+
+        env = {"ORACLE_MESH_PASSWORD_FILE": "synthetic",
+               "ORACLE_MESH_CHANNEL_SECRET_FILE": "synthetic",
+               "ORACLE_MESH_MESHCTRL_JS": "synthetic", "ORACLE_MESH_LOGIN_USER": "synthetic",
+               "ORACLE_MESH_CHAT_ORIGIN": "https://chat.example.test"}
+        with (
+            patch.object(entry, "deployment_secret_password_provider",
+                         return_value=lambda: "not-a-secret"),
+            patch.object(entry, "_read_secret_file", return_value="synthetic-secret"),
+            patch.object(entry, "make_oracle_mesh_executor", side_effect=fake_factory),
+        ):
+            with self.assertRaises(StopAtFactory):
+                entry.main(env)
+        self.assertIsNone(captured["claim_gate"])
 
 
 class CommandLineTests(_Files):

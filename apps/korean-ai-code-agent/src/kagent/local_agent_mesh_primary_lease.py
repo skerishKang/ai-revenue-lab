@@ -190,16 +190,34 @@ def primary_lease_gate(
 def lease_expiry_fence(
     state_path: str, *, clock: Callable[[], float] = time.time,
 ) -> Callable[[str, int], bool]:
-    """Standby side: the primary is fenced once its last lease has certainly expired.
+    """The previous owner is fenced, proven from the standby's own records.
 
-    Only the takeover direction is proven here; the failback direction needs the
-    separately approved verifier. No ledger means the lease was never in force,
-    which proves nothing.
+    Takeover (target is the standby): the primary is fenced once its last lease
+    has certainly expired and the decision no longer grants it another. No ledger
+    means the lease was never in force, which proves nothing.
+
+    Failback (target is the primary): the previous owner is the standby itself.
+    Its executor gate reads the same fresh decision, which must now show the
+    handoff pending with nobody entitled to claim. A claim already in flight is
+    refused at the gate's recheck after the poll, so nothing new can start there.
     """
     ledger_path = ledger_path_for(state_path)
 
     def verify(target: str, epoch: int) -> bool:
-        if target != ACTIVE_ORACLE or type(epoch) is not int or epoch < 1:
+        if type(epoch) is not int or epoch < 1:
+            return False
+        if target == ACTIVE_COM2:
+            decision = read_heartbeat(state_path)
+            stamp = decision.get("ts")
+            return (
+                decision.get("schema") == DECISION_SCHEMA
+                and decision.get("route_target") == ACTIVE_COM2
+                and decision.get("handoff_pending") is True
+                and decision.get("active_target") is None
+                and _number(stamp)
+                and 0 <= clock() - stamp <= DEFAULT_HEARTBEAT_STALE_SECONDS
+            )
+        if target != ACTIVE_ORACLE:
             return False
         if primary_may_hold(read_heartbeat(state_path)):
             return False
