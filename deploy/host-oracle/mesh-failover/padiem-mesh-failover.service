@@ -1,0 +1,22 @@
+# #9422: one supervisor pass. The timer repeats it every minute.
+# STAGED ONLY. Rendered by install_failover_units.sh; nothing here starts a unit.
+# The EnvironmentFile overrides the Environment lines below, so the two opt-in
+# switches stay 0 until the approved environment file sets them.
+[Unit]
+Description=PADIEM #9422 MeshCentral failover supervisor (one pass)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=@SERVICE_USER@
+Group=@SERVICE_GROUP@
+WorkingDirectory=@RELEASE_SRC@
+Environment=PYTHONPATH=@PYTHONPATH@
+Environment=PADIEM_MESH_FAILOVER_ROUTE_DELIVERY=0
+Environment=PADIEM_MESH_FAILOVER_WIRING=0
+EnvironmentFile=@ENV_DIR@/failover.env
+ExecStart=@VENV_PYTHON@ -m kagent.local_agent_mesh_failover
+TimeoutStartSec=120
+StandardOutput=append:@LOG_DIR@/supervisor.log
+StandardError=append:@LOG_DIR@/supervisor.log
