@@ -168,7 +168,9 @@ export function createStateService({ database = openStateDatabase(':memory:'), s
     if (['emailRecoveryCandidate', 'completeEmailRecovery'].includes(method) && !emailRecoveryEnabled(env.PADIEM_AUTH_EMAIL_RECOVERY_ENABLED)) {
       return Response.json({ error: 'not_found' }, { status: 404, headers: jsonHeaders });
     }
-    if (['passwordEmailConfirmed', 'reserveEmailConfirmation', 'recordEmailConfirmationToken', 'completeEmailConfirmation'].includes(method) && !emailRecoveryEnabled(env.PADIEM_AUTH_EMAIL_CONFIRMATION_ENABLED)) {
+    // #9475 follow-up: passwordEmailConfirmed only reads an already recorded
+    // confirmation and must answer regardless of the signup mail switch.
+    if (['reserveEmailConfirmation', 'recordEmailConfirmationToken', 'completeEmailConfirmation'].includes(method) && !emailRecoveryEnabled(env.PADIEM_AUTH_EMAIL_CONFIRMATION_ENABLED)) {
       return Response.json({ error: 'not_found' }, { status: 404, headers: jsonHeaders });
     }
     const payload = parsePayload(body);
