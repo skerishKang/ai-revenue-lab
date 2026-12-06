@@ -2,6 +2,7 @@
 import re
 
 from _support.claw_static import sheet
+from css_rules import rules_for_sheet
 from _support.sidebar_collapse import (
     app_source,
     chat_history_module_source,
@@ -46,13 +47,15 @@ def test_collapse_does_not_modify_auth_or_project_conversation_api_routes():
 
 
 def test_both_action_pairs_share_background_and_transparent_child_controls():
-    # #8340: the row wash no longer needs !important (no later rule sets it).
-    # #7811: 행 베일은 전용 토큰이 읽고, 값은 치환 전 리터럴 그대로다.
-    assert 'background: var(--sidebar-section-polish-row-bg);' in CSS
+    # C4: the token and transparent-child contract now have one parsed owner.
+    row_selector = "html body .app-shell .sidebar :is(.project-row, .history-row)"
+    row, = (rule for rule in rules_for_sheet("sidebar-unified.css") if rule.selectors == [row_selector])
+    assert row.declarations["background"] == "var(--sidebar-section-polish-row-bg)"
     assert '--sidebar-section-polish-row-bg: rgba(255, 255, 255, .10);' in sheet("padiem-tokens.css")
-    assert '.project-row, .history-row' in CSS
-    assert 'background: transparent !important;' in CSS
-    assert '.history-actions > .history-more' in CSS
+    controls, = (rule for rule in rules_for_sheet("sidebar-unified.css")
+                 if row_selector in rule.selectors[0] and rule.declarations.get("border") == "0")
+    assert controls.declarations["background"] == "transparent"
+    assert controls.declarations["background-color"] == "transparent"
     assert 'historySection.is-collapsed' in CSS
     assert 'projectsSection.is-collapsed' in CSS
 
@@ -70,19 +73,35 @@ def test_four_home_cards_equal_while_upload_button_remains_nested():
 
 def test_owner_seamless_sidebar_cells_and_centered_secondary_controls():
     """One visible row surface; gear/menu controls share its paint & center axis."""
-    assert "Owner UI: New Chat is the single-cell reference" in CSS
-    assert "background: transparent !important;" in CSS
-    assert "align-items: center;" in CSS
+    unified = rules_for_sheet("sidebar-unified.css")
+    manage_selector = "html body .app-shell .sidebar .project-row > .project-manage"
+    manage, = (rule.declarations for rule in unified if rule.selectors == [manage_selector])
+    assert manage["display"] == "flex"
+    assert manage["align-items"] == "center"
+    assert manage["justify-content"] == "center"
+
+    more_selector = "html body .app-shell .sidebar .history-actions > .history-more"
+    more, = (rule.declarations for rule in unified if rule.selectors == [more_selector])
+    assert more["display"] == "flex"
+    assert more["align-items"] == "center"
+    assert more["justify-content"] == "center"
+
+    action_selector = (
+        "html body .app-shell .sidebar :is(.project-row, .history-row) "
+        "> :is(.project-manage, .history-actions)"
+    )
+    action, = (rule.declarations for rule in unified if rule.selectors == [action_selector])
+    assert action["flex"] == "0 0 44px"
+    assert action["min-width"] == "44px"
+    assert action["min-height"] == "44px"
+
+    # Bundle 6 keeps the SVG and create-button source contracts in this sheet.
     assert ".project-row > .project-manage svg" in CSS
     assert ".history-row .history-more svg" in CSS
     assert "transform: none;" in CSS
     assert "#projectsSection #projectCreateButton" in CSS
-    assert "place-items: center;" in CSS
     assert "width: 28px;" in CSS
     assert "min-width: 28px;" in CSS
-    assert "flex: 0 0 44px;" in CSS  # minimum touch target
-    assert "min-width: 44px;" in CSS
-    assert "min-height: 44px;" in CSS
 
 
 def test_owner_expanded_minus_collapsed_chevron_icons_are_css_only():

@@ -10,7 +10,7 @@
 | 첫 묶음 허용 경로 | `apps/padiem-chat/static/{index.html,sidebar-utility.css,sidebar-util-expanded-scroll.css,sidebar.css,padiem-tokens.css}`, React의 `src/styles/operational.css`, 관련 로더·회귀 가드의 시트 참조, 이 계획과 검증 증거 |
 | 제외 | `styles.css`, 관리자·단독 페이지 시트, 서버·JS 동작·운영 배포, 두 번째 구현 |
 | 수락 조건 | 한 시트에서 최대 60개 선언 처리. 다섯 테마 두 폭의 해당 화면에서 원시·보정 픽셀 차이 각각 0, 대조쌍 0, 변경 규칙 변조 검출, 구조 래칫과 관련 시험·CI 통과 후 Ready |
-| 실행 상태 | 두 번째 묶음 #9477이 `0242ea3d`에 병합됐다. 세 번째 묶음은 그 화면을 기준으로 남은 기록 스크롤 시트를 흡수한다. |
+| 실행 상태 | 세 번째 묶음 #9487이 `8a6d398e`에 병합됐다. 네 번째 묶음은 행·동작 셀과 메뉴의 남은 최종값을 unified 시트로 옮겼다. |
 
 ## 로드 순서와 현재 규모
 
@@ -170,6 +170,14 @@ PR 1 검증은 공식 픽셀 조합과 강제 상태 조합을 사용한다. 데
 행 바탕·호버·선택은 `sidebar-section-polish.css`의 같은 대상에 뒤 시트의 최종값을 반영했다. 팝업 바탕은 `sidebar-unified.css`의 같은 선택자에 합쳤다. 행 안쪽 버튼의 투명 배경·테두리·그림자는 기존 규칙이 유지한다. 두 구분선의 서로 다른 여백을 보존하고, 받는 시트에서 값이 같은 숨김·호버·초점·링크 규칙을 6개 줄였다. 기존 94규칙의 상한을 지켰다.
 
 `sidebar-history-scroll.css`와 정적 HTML 링크, React import를 각각 하나 지웠다. 두 진입점 모두 `sidebar.css`를 한 번 로드한다. 이름과 값을 유지한 기록 역할 토큰 4개는 `--sidebar` 가족 지문에 포함했다. [구조 실측](structure_baseline.json) · [픽셀 결과](history-scroll-mobile-pixel-evidence.json) · [상태 캡처](history-scroll-mobile-state-evidence.png)
+
+### 네 번째 묶음 구현
+
+- [x] 프로젝트·기록 행의 46px 높이, 44px 제목·동작 셀, 프로젝트 관리 버튼과 기록 더보기의 최종 배치를 `sidebar-unified.css`로 옮겼다. 상대 위치와 팝업 배경·z-index도 같은 시트에 합쳤다.
+- [x] 제공 시트에서 11규칙·50선언을 처리했다. 46선언은 옮기고 가려진 4선언은 지웠다. unified에서 항상 가려지는 행 상태 2규칙과 상속 기본값인 SVG 색 규칙 1개, 사용하지 않는 행 색 토큰 2개도 제거했다. 두 시트의 선언 합계는 255에서 210으로 줄고 규칙 상한은 unified 24개를 유지한다.
+- [x] 옮긴 행 테두리·관리 버튼 표시의 `!important` 두 개는 실제 픽셀을 확인한 뒤 제거했다. unified 2, section-polish 5→3으로 두 시트 합계는 7→5, 전체는 86→84로 줄었다.
+- [x] 원문 위치만 보던 단언을 파싱한 선택자·정확한 값 단언으로 바꿨다. 두 시트의 소유권과 합계, 제거한 토큰 목록, 키보드 초점 역할을 별도로 확인한다.
+- [x] 5테마 × 1440·768·390폭 × 10상태 150쌍, 공식 홈 로그인 10쌍, 대조 2쌍의 원시·보정 픽셀 차이가 모두 0이다. 선택 행 역할 토큰 변조는 원시 10,022·보정 10,020픽셀 차이를 잡았다. [구조 실측](structure_baseline.json) · [픽셀 결과](section-polish-row-pixel-evidence.json)
 
 ## 계획 당시 아바타 대비
 

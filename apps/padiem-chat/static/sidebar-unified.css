@@ -69,23 +69,31 @@
 /* Projects and recent conversations: each pair of controls sits on one
  * common cell background with a single row hover/current state. */
 html body .app-shell .sidebar :is(.project-row, .history-row) {
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   gap: 0;
   width: 100%;
   min-width: 0;
-  min-height: 44px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  background: var(--sidebar-unified-row-wash);
+  min-height: 46px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--sidebar-section-polish-row-bg);
   position: relative;
 }
-html body .app-shell .sidebar :is(.project-row, .history-row):hover,
-html body .app-shell .sidebar :is(.project-row, .history-row):focus-within {
-  background: var(--sidebar-unified-hover-wash);
-}
-html body .app-shell .sidebar .project-row:has(.project-item[aria-current="true"]) {
-  background: var(--b66-quote-faint-edge);
+html body .app-shell .sidebar :is(.project-row, .history-row)
+  > :is(.project-item, .history-item, .project-manage, .history-actions),
+html body .app-shell .sidebar .history-row .history-actions > .history-more {
+  box-sizing: border-box;
+  align-self: center;
+  background: transparent;
+  background-color: transparent;
+  border: 0;
+  outline-offset: -2px;
+  box-shadow: none;
+  transform: none;
+  margin: 0;
 }
 html body .app-shell .sidebar :is(.project-row, .history-row) > :is(.project-item, .history-item) {
   flex: 1 1 0;
@@ -94,11 +102,7 @@ html body .app-shell .sidebar :is(.project-row, .history-row) > :is(.project-ite
   height: 44px;
   min-height: 44px;
   padding: 0 10px;
-  margin: 0;
-  border: 0;
   border-radius: 10px 0 0 10px;
-  background: transparent;
-  box-shadow: none;
   /* #7953: 유리 테마에서 상속이 어두운 본문 색을 가져와 목록 글자가
      바탕과 같은 색이 됐다. 사이드바 글자 토큰으로 고정한다 — 없는 테마는
      본문 토큰이 그 역할을 한다. */
@@ -114,17 +118,16 @@ html body .app-shell .sidebar :is(.project-row, .history-row) > :is(.project-man
   min-width: 44px;
   min-height: 44px;
   padding: 0;
-  margin: 0;
-  border: 0;
   border-radius: 0 10px 10px 0;
   background: transparent !important;
-  box-shadow: none;
   color: inherit;
 }
 html body .app-shell .sidebar .project-row > .project-manage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
   font-size: 0;
-  display: grid;
-  place-items: center;
 }
 html body .app-shell .sidebar .project-row > .project-manage svg {
   width: 19px;
@@ -133,21 +136,26 @@ html body .app-shell .sidebar .project-row > .project-manage svg {
   flex: 0 0 19px;
 }
 html body .app-shell .sidebar .history-actions > .history-more {
-  display: grid;
-  place-items: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   width: 44px;
   height: 44px;
+  min-height: 44px;
   padding: 0;
-  border: 0;
   border-radius: 0 10px 10px 0;
-  background: transparent;
-  box-shadow: none;
   color: inherit;
   cursor: pointer;
 }
-html body .app-shell .sidebar :is(.project-manage, .history-more):is(:hover, :focus-visible) {
+html body .app-shell .sidebar :is(.project-manage, .history-more):focus-visible {
   background: var(--sidebar-unified-action-hover-wash);
 }
+html body .app-shell .sidebar :is(.project-row, .history-row)
+  > :is(.project-item, .history-item, .project-manage, .history-actions):hover,
+html body .app-shell .sidebar .history-row .history-more:hover {
+  background: transparent;
+}
+html body .app-shell .sidebar .history-row .history-actions { position: relative; }
 html body .app-shell .sidebar .history-actions[open] { z-index: 10; }
 /* Original delete popup remains a distinct temporary menu, not a second
  * permanent cell; anchor it directly to the integrated right-hand icon. */
@@ -155,9 +163,7 @@ html body .app-shell .sidebar .history-actions-menu {
   right: 0;
   top: calc(100% + 4px);
   background: var(--sidebar);
-}
-html body .app-shell .sidebar :is(.project-row, .history-row) svg {
-  color: inherit;
+  z-index: 12;
 }
 /* Project and recent-section headings now share the same baseline.
  * Preserve each section's plus-button and existing rendering. */
