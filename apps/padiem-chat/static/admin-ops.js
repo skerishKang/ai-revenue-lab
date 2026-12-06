@@ -42,7 +42,8 @@
     filter: "all", source: "all", cursors: { chat: null, site: null },
     inboxItems: [], busy: false,
     membersQuery: "", membersCursor: null, membersBusy: false,
-    memberDetailId: "", auditLoaded: false,
+    memberDetailId: "", membersLoaded: false, opsWired: false,
+    pcWired: false, expanded: new Set(),
   };
 
   function node(tag, value, className) {
@@ -97,6 +98,8 @@
       tab.setAttribute("aria-selected", on ? "true" : "false");
       pane.hidden = !on;
     }
+    /* #9494: 회원 탭은 열 때 처음 한 번만 읽는다(운영센터 진입만으로는 0건). */
+    if (name === "members" && !state.membersLoaded) void loadMembers(true);
     /* #8035 ③: 점수·일지 탭은 자기 모듈이 배선·읽기를 맡는다(#7216). */
     if ((name === "scores" || name === "journal") && window.PadiemOpsScores) {
       window.PadiemOpsScores.activate();
@@ -107,15 +110,15 @@
   }
 
   function applyHash() {
+    /* #9494: 탭 해시는 운영센터 페이지가 열린 뒤에만 반영한다. */
+    if (!state.opsWired || $("adminContent").hidden) return;
     const known = [INBOX_HASH, MEMBERS_HASH, JOURNAL_HASH, SCORES_HASH, NEWS_HASH];
     if (known.includes(location.hash)) {
       const panel = $("opsCenterPanel");
-      if (panel && !$("adminContent").hidden) {
-        panel.scrollIntoView({ block: "start" });
-      }
+      if (panel) panel.scrollIntoView({ block: "start" });
     }
     if (location.hash === MEMBERS_HASH) {
-      void loadMembers(true);
+      selectTab("members");
     } else if (location.hash === JOURNAL_HASH) {
       selectTab("journal");
     } else if (location.hash === SCORES_HASH) {
@@ -156,15 +159,36 @@
     return select;
   }
 
+  // #9494: 받은함은 기본으로 목록만 — 메모·답글 입력칸은 펼쳤을 때만 보인다.
+  function detailParts(item) {
+    const open = state.expanded.has(item.id);
+    const detail = node("div", null, "ops-row-detail");
+    detail.hidden = !open;
+    const toggle = node("button", open ? "접기" : "펼치기", "ops-row-toggle");
+    toggle.type = "button";
+    toggle.setAttribute("aria-expanded", open ? "true" : "false");
+    toggle.setAttribute("aria-label", "메모·답글 입력칸 펼치기");
+    toggle.addEventListener("click", () => {
+      const next = detail.hidden;
+      detail.hidden = !next;
+      if (next) state.expanded.add(item.id);
+      else state.expanded.delete(item.id);
+      toggle.setAttribute("aria-expanded", next ? "true" : "false");
+      toggle.textContent = next ? "접기" : "펼치기";
+    });
+    return { detail, toggle };
+  }
+
   function paintSiteRow(item) {
     const li = node("li", null, "ops-row");
     li.dataset.feedbackId = item.id;
     li.dataset.status = item.status;
+    const { detail, toggle } = detailParts(item);
 
     const head = node("div", null, "ops-row-head");
     head.append(node("span", fmtDate(item.created_at), "ops-row-date"));
     head.append(node("span", "사이트 · " + siteName(item.site), "ops-chip"));
-    head.append(statusSelect(item, changeSiteStatus));
+    head.append(statusSelect(item, changeSiteStatus), toggle);
     li.append(head);
 
     li.append(node("p", item.body, "ops-row-body"));
@@ -201,10 +225,11 @@
     save.type = "button";
     save.addEventListener("click", () => { void saveSiteMemo(item.id, input, li); });
     form.append(input, save);
-    li.append(form);
+    detail.append(form);
     if (item.external_feedback_id != null) {
-      li.append(replyForm(item));
+      detail.append(replyForm(item));
     }
+    li.append(detail);
     return li;
   }
 
@@ -231,6 +256,7 @@
     const li = node("li", null, "ops-row");
     li.dataset.feedbackId = item.id;
     li.dataset.status = item.status;
+    const { detail, toggle } = detailParts(item);
 
     const head = node("div", null, "ops-row-head");
     head.append(node("span", fmtDate(item.created_at), "ops-row-date"));
@@ -254,7 +280,7 @@
     }
     select.dataset.previous = item.status;
     select.addEventListener("change", () => { void changeStatus(item.id, select); });
-    head.append(select);
+    head.append(select, toggle);
     li.append(head);
 
     li.append(node("p", item.body, "ops-row-body"));
@@ -289,7 +315,8 @@
       void toggleAiTester(item.id, !item.is_ai_tester, li);
     });
     form.append(input, send, tester);
-    li.append(form);
+    detail.append(form);
+    li.append(detail);
     return li;
   }
 
@@ -479,7 +506,10 @@
           (failed.body?.error?.code || failed.status) + ").");
         return;
       }
-      if (reset) state.inboxItems = [];
+      if (reset) {
+        state.inboxItems = [];
+        state.expanded.clear();
+      }
       for (const entry of results) {
         for (const item of entry.body.feedback || []) {
           if (!state.inboxItems.some((old) => old.id === item.id)) {
@@ -618,6 +648,7 @@
       if (reset) list.replaceChildren();
       for (const member of body.members || []) list.append(memberRow(member));
       state.membersCursor = body.next_cursor || null;
+      state.membersLoaded = true;
       $("opsMembersMore").hidden = !state.membersCursor;
       if (!(body.members || []).length) {
         list.append(node("li", "해당 회원이 없습니다.", "ops-row"));
@@ -703,56 +734,6 @@
       void loadMembers(true);
     });
     $("opsMembersMore").addEventListener("click", () => { void loadMembers(false); });
-    void loadMembers(true);
-  }
-
-  /* ---- the small audit table -------------------------------------------- */
-
-  const ACTION_LABELS = Object.freeze({
-    feedback_status: "의견 상태 변경", feedback_reply: "의견 답글",
-    feedback_ai_tester: "AI 테스터 표시 변경", member_detail_view: "회원 상세 열람",
-    round_score_view: "회차 점수 열람", round_score_create: "회차 점수 입력",
-    round_score_update: "회차 점수 수정", round_score_hide: "회차 점수 숨김",
-    ops_alert_view: "알림 상태 열람", ops_alert_dispatch: "알림 다시 보내기",
-    news_view: "새 소식 열람", news_create: "새 소식 작성", news_update: "새 소식 수정",
-  });
-
-  function auditRow(row) {
-    const tr = document.createElement("tr");
-    tr.append(
-      node("td", fmtDate(row.created_at), "ops-audit-cell"),
-      node("td", row.actor_label || "확인 불가", "ops-audit-cell"),
-      node("td", ACTION_LABELS[row.action] || row.action, "ops-audit-cell"),
-      node("td", row.target_type === "member"
-        ? (row.target_id.slice(0, 10) + "…")
-        : row.target_id, "ops-audit-cell")
-    );
-    return tr;
-  }
-
-  async function loadAudit() {
-    setStatus("opsAuditStatus", "");
-    try {
-      const { status: code, body } = await call("/api/admin/ops-audit");
-      const tbody = $("opsAuditBody");
-      if (code !== 200 || body?.ok !== true) {
-        tbody.replaceChildren();
-        setStatus("opsAuditStatus", "감사 기록을 열 수 없습니다(" +
-          (body?.error?.code || code) + ").");
-        return;
-      }
-      tbody.replaceChildren();
-      for (const row of body.audit || []) tbody.append(auditRow(row));
-      if (!(body.audit || []).length) {
-        const tr = document.createElement("tr");
-        const td = node("td", "아직 기록이 없습니다.", "ops-audit-cell");
-        td.colSpan = 4;
-        tr.append(td);
-        tbody.append(tr);
-      }
-    } catch (_) {
-      setStatus("opsAuditStatus", "감사 기록을 불러오는 중 연결이 끊겼습니다.");
-    }
   }
 
   /* ---- PC release observations (#8192) ---------------------------------- */
@@ -927,11 +908,13 @@
     }
   }
 
-  /* ---- gate wiring ------------------------------------------------------- */
+  /* ---- page wiring ------------------------------------------------------- */
+  /* #9494: 각 페이지는 열 때 자기 데이터만 읽는다(개요·다른 페이지 0건). */
 
-  function wire() {
+  function wireOps() {
     wireInbox();
     wireMembers();
+    selectTab("inbox");
     $("opsTabInbox").addEventListener("click", () => {
       selectTab("inbox");
       if (location.hash !== INBOX_HASH) location.hash = INBOX_HASH;
@@ -942,7 +925,6 @@
       if (location.hash !== MEMBERS_HASH) location.hash = MEMBERS_HASH;
       $("opsCenterPanel").scrollIntoView({ block: "start" });
     });
-    $("opsAuditReload").addEventListener("click", () => { void loadAudit(); });
     for (const [key, tabId, , hash] of [
       ["journal", "opsTabJournal", "", JOURNAL_HASH],
       ["scores", "opsTabScores", "", SCORES_HASH],
@@ -956,33 +938,52 @@
         $("opsCenterPanel").scrollIntoView({ block: "start" });
       });
     }
+  }
+
+  function wirePc() {
     $("opsPcRefreshPreview")?.addEventListener("click", () => { void refreshUpdaters(true); });
     $("opsPcRefreshApply")?.addEventListener("click", () => { void refreshUpdaters(false); });
-    const pcReload = $("opsPcVersionsReload");
-    if (pcReload) {
-      pcReload.addEventListener("click", () => { void loadPcVersions(); });
-      void loadPcVersions();
+    $("opsPcVersionsReload")?.addEventListener("click", () => { void loadPcVersions(); });
+  }
+
+  function openPage(page) {
+    if ($("adminContent").hidden) return;
+    if (page === "ops") {
+      if (!state.opsWired) {
+        state.opsWired = true;
+        wireOps();
+      }
+      applyHash();
+    } else if (page === "pc") {
+      if (!state.pcWired) {
+        state.pcWired = true;
+        wirePc();
+        void loadPcVersions();
+      }
+    } else if (page === "alerts") {
+      /* #8105: 알림 상태판은 자기 모듈이 배선·읽기를 맡는다(#7216). */
+      if (window.PadiemOpsAlerts) window.PadiemOpsAlerts.activate();
+    } else if (page === "audit") {
+      /* #9494: 감사 표는 자기 모듈(admin-ops-audit.js)이 배선·읽기를 맡는다. */
+      if (window.PadiemOpsAudit) window.PadiemOpsAudit.activate();
     }
-    void loadAudit();
-    /* #8105: 알림 상태판은 자기 모듈이 배선·읽기를 맡는다(#7216). */
-    if (window.PadiemOpsAlerts) window.PadiemOpsAlerts.activate();
+  }
+
+  if (window.PadiemOpsAudit) {
+    window.PadiemOpsAudit.bind({ node, call, setStatus, fmtDate });
   }
 
   const content = $("adminContent");
   const observer = new MutationObserver(() => {
     if (content.hidden) return;
-    if (!state.wired) {
-      state.wired = true;
-      wire();
-      selectTab("inbox");
-    }
-    applyHash();
+    openPage(window.PadiemAdminPages ? window.PadiemAdminPages.current() : "overview");
   });
   observer.observe(content, { attributes: true, attributeFilter: ["hidden"] });
   if (!content.hidden) {
-    state.wired = true;
-    wire();
-    selectTab("inbox");
+    openPage(window.PadiemAdminPages ? window.PadiemAdminPages.current() : "overview");
+  }
+  if (window.PadiemAdminPages) {
+    window.PadiemAdminPages.onShow((page) => openPage(page));
   }
   window.addEventListener("hashchange", applyHash);
 })();

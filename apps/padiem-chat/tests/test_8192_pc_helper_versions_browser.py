@@ -69,7 +69,7 @@ def test_admin_table_displays_versions_and_guest_does_not_request_it():
                     intercept.fulfill(content_type="application/json", body=json.dumps(data))
 
                 page.route(ORIGIN + "/**", route)
-                page.goto(ORIGIN + "/admin.html", wait_until="domcontentloaded")
+                page.goto(ORIGIN + "/admin.html#pc", wait_until="domcontentloaded")
                 if admin:
                     page.wait_for_selector("#opsPcVersionsBody tr")
                     rows = page.locator("#opsPcVersionsBody tr")
@@ -142,7 +142,7 @@ def test_refresh_failure_surfaces_server_reason_and_base_version():
                 intercept.fulfill(status=status, content_type="application/json", body=json.dumps(data))
 
             page.route(ORIGIN + "/**", route)
-            page.goto(ORIGIN + "/admin.html", wait_until="domcontentloaded")
+            page.goto(ORIGIN + "/admin.html#pc", wait_until="domcontentloaded")
             page.wait_for_function("() => !document.getElementById('opsPcVersionsReload').disabled")
             page.click("#opsPcRefreshPreview")
             page.wait_for_function(

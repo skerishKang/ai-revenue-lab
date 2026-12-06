@@ -1,0 +1,59 @@
+/* #9494 — 관리자 주제 페이지 셸: 새 시트에 둔다(래칫: 기존 시트 규칙 수 불변).
+   색은 기존 토큰(var(--ink)·var(--ops-*))만 읽는다 — 새 색 리터럴 0,
+   !important 없음. */
+.admin-page{display:grid;gap:0;min-width:0}
+.admin-page[hidden]{display:none}
+.page-heading{margin:0 0 14px;font-size:17px;letter-spacing:-.02em;color:var(--ink)}
+/* 모바일 .side-nav{display:flex}가 [hidden]을 이기지 않도록 게이트 숨김을 지킨다. */
+#adminNav[hidden]{display:none}
+.ops-row-toggle{appearance:none;border:1px solid var(--ops-line);background:var(--ops-field,var(--ops-panel-bg));color:var(--ops-text);border-radius:8px;padding:5px 9px;font-size:10px;font-weight:700;cursor:pointer}
+.ops-row-toggle:hover{border-color:var(--focus-ring)}
+.ops-row-detail{display:grid;gap:7px}
+.ops-row-detail[hidden]{display:none}
+/* #9494 캡처 점검: 기존 보조 글자 토큰이 4.5:1 아래로 내려가던 자리를, 새 색
+   리터럴 없이 기본 글자 토큰으로 올린다. 유리(padiem-glass·핀) 테마는 사이드
+   바가 어두운 유리라 원래의 밝은 글자를 그대로 두고, 네 Chat 테마에서만
+   기본 글자 토큰으로 바꾼다. 테마 규칙과 같은 특정성으로 두고 로드 순서로 이긴다. */
+html:is([data-theme="light"],[data-theme="dark"],[data-theme="cinematic"],[data-theme="padiem-home"]) .side .brand,
+html:is([data-theme="light"],[data-theme="dark"],[data-theme="cinematic"],[data-theme="padiem-home"]) .side-nav .nav-link:not(.selected),
+html:is([data-theme="light"],[data-theme="dark"],[data-theme="cinematic"],[data-theme="padiem-home"]) .side-caption,
+html:is([data-theme="light"],[data-theme="dark"],[data-theme="cinematic"],[data-theme="padiem-home"]) #roleCaption,
+html:is([data-theme="light"],[data-theme="dark"],[data-theme="cinematic"],[data-theme="padiem-home"]) .preview-pill{color:var(--ink)}
+html .shell .intro p,
+html .shell .gate-panel p,
+html .shell .caption-note,
+html .shell .tiny-status,
+html .shell .policy-list,
+html .shell .small-count,
+html .shell .hub-card small,
+html .shell .hub-card-tag,
+html .shell .capability-value.no,
+html .ops-status,
+html .ops-row-date,
+html .ops-row-news,
+html .ops-reply,
+html .ops-tab,
+html .ops-filter,
+html .ops-news-meta,
+html .ops-news-detail,
+html .ops-alert-config,
+html .ops-audit-table th,
+html .ops-alert-table th,
+html .ops-journal-table th{color:var(--ink)}
+html .shell .policy-list a,
+html .shell .hub-arrow{color:var(--ink)}
+/* 유리 머리줄의 반투명 배지는 어떤 글자색으로도 4.5:1에 못 미친다 —
+   기본 옅은 배지 바탕으로 되돌려 어두운 글자를 쓴다(새 색 리터럴 없음). */
+html:not([data-theme]) .preview-pill,
+html[data-theme="padiem-glass"] .preview-pill{background:var(--admin-models-preview-pill-bg);color:var(--ink)}
+html .btn.primary.gate-button{background:var(--brand);border-color:var(--brand)}
+/* 좁은 폭에서 넓은 표는 페이지가 아니라 패널 안에서 가로로 넘긴다. */
+#pcPanel{overflow-x:auto}
+@media (max-width:650px){
+  /* 폰 폭: 메뉴가 한 줄 띠가 되어도 다섯 페이지로 이동할 수 있게 가로로 넘긴다. */
+  .side-nav{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+  .side-nav::-webkit-scrollbar{display:none}
+  .side-nav .nav-link{flex:0 0 auto;white-space:nowrap}
+  /* 기존 모바일 규칙은 첫 링크를 숨긴다. 개요로 가는 길은 남긴다. */
+  .side-nav .nav-link:first-child{display:flex}
+}

@@ -184,7 +184,7 @@ def test_the_administrator_enters_edits_and_hides_a_round_from_the_screen():
             page = browser.new_context(viewport={'width': 1440, 'height': 950}).new_page()
             errors: list[str] = []
             page.on('pageerror', lambda exc: errors.append(str(exc)))
-            page.goto(f'http://127.0.0.1:{server.server_port}/' + _admin_page(),
+            page.goto(f'http://127.0.0.1:{server.server_port}/' + _admin_page() + '#ops',
                       wait_until='domcontentloaded', timeout=30000)
             page.wait_for_selector('#opsCenterPanel', timeout=15000)
             page.click('#opsTabScores')
