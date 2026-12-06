@@ -267,7 +267,6 @@ def _choose_link(
 
 async def _dispatch_target(
     request: Request, *, session: Any, uid: str, link: dict[str, Any],
-    owner_ref: str | None = None,
 ) -> tuple[dict[str, Any] | None, JSONResponse | None]:
     """The lane's own target for this account's link, proved to be the same PC.
 
@@ -278,8 +277,7 @@ async def _dispatch_target(
     """
 
     device = link.get("mesh_node_id")
-    if not is_pc_device_id(device) or not await _check_mesh_grant(
-            request, session, device_id=device, owner_ref=owner_ref):
+    if not is_pc_device_id(device) or not await _check_mesh_grant(request, session, device_id=device):
         return None, _error(403, "oracle_mesh_device_unverified")
     resolved, refusal = await _engine_pc_files_target(
         request, session=session, selected_device_id=device, user_id=uid,

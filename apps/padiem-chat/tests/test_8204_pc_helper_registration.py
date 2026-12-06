@@ -82,7 +82,7 @@ def test_dry_run_no_writes_and_permission_and_one_dispatch(monkeypatch):
 
             async def workspace(req, uid, session): return "workspace"
             async def allowed(req, *, uid, device_id): return uid == OTHER and device_id != DEVICES[3]
-            async def target(req, *, session, uid, link, owner_ref=None):
+            async def target(req, *, session, uid, link):
                 return {"node_ref": link["mesh_node_id"]}, None
             async def stage(req, **kwargs): calls.append("stage"); return ("run", "conv")
             async def dispatch(req, **kwargs):

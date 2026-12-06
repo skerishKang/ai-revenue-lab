@@ -91,11 +91,7 @@ async def _execute(request, *, owner, device, link, plan, now):
     store = state.mesh_device_drive_store
     if link is None or not await _pc_system_mode_allowed(request, uid=uid, device_id=device):
         return {"action": "failed", "reason": "system_denied"}
-    # #9531: the administrator's own active link is the proof this lane already
-    # established for the canonical owner, so the grant check is asked with that
-    # owner instead of requiring a separate connector owner scope.
-    target, denial = await _dispatch_target(
-        request, session=session, uid=uid, link=link, owner_ref=uid)
+    target, denial = await _dispatch_target(request, session=session, uid=uid, link=link)
     if denial is not None:
         return {"action": "failed", "reason": "dispatch_denied"}
     # A release/device UNIQUE key prevents multiple dispatches, including when
