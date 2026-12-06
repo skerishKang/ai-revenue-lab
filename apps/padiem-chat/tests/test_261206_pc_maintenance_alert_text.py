@@ -17,7 +17,7 @@ import pytest
 
 from app import pc_helper_maintenance_host as host
 from app.ops_alert_delivery import alert_message
-from app.ops_notify_event import SITE_LINKS, valid_event
+from app.ops_notify_event import SITE_LINKS, clip_title, title_fits, valid_event
 
 CHAT_ADMIN_PC = "https://chat.padiem.net/admin#pc"
 LOVETREE_ADMIN = "https://lovetree-4-0.pages.dev/admin.html"
@@ -88,8 +88,17 @@ def test_a_code_without_a_label_says_so_and_keeps_the_code():
 
 def test_an_unknown_code_is_bounded_to_the_title_limit():
     title = host.maintenance_alert_title(DEVICE, "x" * 200)
-    assert len(title) <= 80
+    # 상한은 접수 계약 한 곳에만 있고, 긴 코드는 제목 전체가 그 안에서 잘린다.
+    assert title.startswith("PC 끝자리 D62t1 · 알 수 없는 사유(")
+    assert len(title) == 80 and len(title) == len(clip_title(title))
     assert valid_event(_event(title))
+
+
+def test_the_contract_has_one_title_authority():
+    # 숫자를 복사하지 않고 같은 판단을 쓴다 — 81자는 거절되고 80자는 통과한다.
+    assert title_fits("가" * 80) and not title_fits("가" * 81)
+    assert clip_title("가" * 81) == "가" * 80
+    assert valid_event(_event(clip_title("가" * 81)))
 
 
 @pytest.mark.parametrize("device", [

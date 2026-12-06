@@ -64,6 +64,23 @@ def authorized(site, presented):
     )
 
 
+def title_fits(title):
+    """접수 계약이 허용하는 제목인가 — 제목 상한을 판단하는 유일한 곳이다.
+
+    알림 문구 쪽(`pc_helper_maintenance_host`)도 이 판단을 그대로 가져다 쓴다.
+    숫자를 복사해 두지 않는다.
+    """
+    return 0 < len(title) <= 80
+
+
+def clip_title(title):
+    """계약 상한에 맞는 가장 긴 앞부분 — 새 숫자 없이 `title_fits`만 쓴다."""
+    title = "" if title is None else str(title)
+    while title and not title_fits(title):
+        title = title.removesuffix(title[-1])  # 마지막 글자를 하나씩 덜어 낸다
+    return title
+
+
 def valid_event(data):
     if set(data) != FIELDS or any(type(value) is not str for value in data.values()):
         return False
@@ -78,7 +95,7 @@ def valid_event(data):
              or data["site"] in ("chat", "lovetree"))
         and (data["site"] != "chat" or data["kind"] in SERVER_HEALTH_KINDS)
         and data["audience"] in ("real", "ai")
-        and 0 < len(title) <= 80
+        and title_fits(title)
         and bool(title.strip())
         and all(ch.isprintable() for ch in title)
         and SOURCE_ID.fullmatch(data["source_id"]) is not None

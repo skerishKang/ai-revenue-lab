@@ -18,6 +18,7 @@ from starlette.requests import Request
 
 from .d1_rows import rows_from_result
 from .lifespan_hooks import lifespan_hooks
+from .ops_notify_event import clip_title
 from .pc_helper_maintenance import (
     AttemptClaim, MaintenanceAttemptStore, PrecontactProof, admit_maintenance, attempt_key,
     maintenance_candidate,
@@ -101,10 +102,6 @@ REASON_LABELS = {
     "owner_ambiguous": "소유자 확인 불가",
     "verified": "확인됨",
 }
-#: 알림 접수 계약(`ops_notify_event.valid_event`)의 제목 80자 상한과 같은 값이다.
-MAX_TITLE_CHARS = 80  # tier-limit-keep: 3 ops notify ingress title cap, not a member grade
-#: 표에 없는 코드를 제목에 실을 때 남기는 코드 길이 상한 — 80자 안에 넣는다.
-_MAX_UNKNOWN_CODE_CHARS = 48  # tier-limit-keep: 3 keeps an unknown code inside that ingress cap
 
 
 def _now():
@@ -304,10 +301,14 @@ def _device_tail(device):
 
 
 def maintenance_alert_title(device, reason):
-    """운영 알림 한 줄 — 끝 6자리와 한국어 사유. 80자·출력 가능 글자를 지킨다."""
+    """운영 알림 한 줄 — 끝 6자리와 한국어 사유.
+
+    제목 상한은 여기에 두지 않는다. 접수 계약(`ops_notify_event.clip_title`)이
+    정하는 한 곳만 쓰므로, 표에 없는 긴 코드도 계약 안에서 잘린다.
+    """
     code = reason if isinstance(reason, str) else str(reason)
-    label = REASON_LABELS.get(code) or "알 수 없는 사유(" + code[:_MAX_UNKNOWN_CODE_CHARS] + ")"
-    return ("PC 끝자리 " + _device_tail(device) + " · " + label)[:MAX_TITLE_CHARS]
+    label = REASON_LABELS.get(code) or "알 수 없는 사유(" + code + ")"
+    return clip_title("PC 끝자리 " + _device_tail(device) + " · " + label)
 
 
 async def _notice(state, device, token, outcome, *, failure=True, lane=None):
