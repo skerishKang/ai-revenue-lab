@@ -1,0 +1,48 @@
+/* #9556 — 모델 고르기 칩과 팝오버.
+ *
+ * 입력창 위 따로 떴던 "모델" 라벨·기본 드롭다운 칸은 없어지고, 같은 칸이
+ * 등급 칩 옆 칩(#conversationModelTrigger)의 팝오버(#conversationModelPanel)
+ * 안으로 들어간다. 폰(620px 이하)에서는 칩을 하나만 둔다 —
+ * conversation-model-options.js가 모델 고르기 칸을 등급 패널
+ * (#modePresentationPanel)로 옮겨 한 메뉴에서 등급·모델·생각 깊이를 고르게
+ * 한다. 칩 모양(data-mode-control)과 팝오버 판 모양은 등급 칩·등급 패널이
+ * 쓰는 같은 규칙·토큰을 이어 받는다 — 여기서 다시 그리지 않는다.
+ * 칩의 줄 순서만 여기서 정한다: voice-composer.css가 파일 단추 1, 등급 칩 2를
+ * 이미 정해 두어 모델 칩은 그 뒤(3)에 붙는다. */
+#composerForm .composer-tools .conversation-model-trigger {
+  order: 3;
+}
+.conversation-model-panel {
+  position: absolute;
+  z-index: 110;
+  right: auto;
+  bottom: calc(100% + 12px);
+  left: 0;
+  width: min(340px, calc(100vw - 48px));
+  max-height: min(72vh, 640px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: 14px 16px 16px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: var(--mode-presentation-panel-shadow, var(--shadow));
+  backdrop-filter: blur(20px);
+}
+.conversation-model-panel[hidden] {
+  display: none;
+}
+.conversation-model-panel-title {
+  margin: 0 0 10px;
+  font-size: 15px;
+  font-weight: 700;
+}
+.conversation-model-panel .conversation-options {
+  margin-block: 0;
+}
+.conversation-model-trigger span[aria-hidden] {
+  font-size: 12px;
+  line-height: 1;
+}

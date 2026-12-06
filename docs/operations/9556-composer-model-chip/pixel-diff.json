@@ -1,0 +1,597 @@
+{
+ "cinematic-1440-expanded.png": {
+  "total": 198296,
+  "composer": 198296,
+  "outside_composer": 0,
+  "outside_bbox": [
+   370,
+   617,
+   1321,
+   853
+  ],
+  "composer_bbox": [
+   370,
+   617,
+   1321,
+   853
+  ]
+ },
+ "cinematic-1440-folded.png": {
+  "total": 198296,
+  "composer": 198296,
+  "outside_composer": 0,
+  "outside_bbox": [
+   370,
+   617,
+   1321,
+   853
+  ],
+  "composer_bbox": [
+   370,
+   617,
+   1321,
+   853
+  ]
+ },
+ "cinematic-390-expanded.png": {
+  "total": 79738,
+  "composer": 79738,
+  "outside_composer": 0,
+  "outside_bbox": [
+   0,
+   560,
+   389,
+   811
+  ],
+  "composer_bbox": [
+   0,
+   560,
+   389,
+   811
+  ]
+ },
+ "cinematic-390-folded.png": {
+  "total": 79738,
+  "composer": 79738,
+  "outside_composer": 0,
+  "outside_bbox": [
+   0,
+   560,
+   389,
+   811
+  ],
+  "composer_bbox": [
+   0,
+   560,
+   389,
+   811
+  ]
+ },
+ "cinematic-390-tierpanel.png": {
+  "total": 76043,
+  "composer": 76043,
+  "outside_composer": 0,
+  "outside_bbox": [
+   0,
+   462,
+   389,
+   811
+  ],
+  "composer_bbox": [
+   0,
+   462,
+   389,
+   811
+  ]
+ },
+ "cinematic-768-expanded.png": {
+  "total": 165194,
+  "composer": 165194,
+  "outside_composer": 0,
+  "outside_bbox": [
+   0,
+   617,
+   767,
+   853
+  ],
+  "composer_bbox": [
+   0,
+   617,
+   767,
+   853
+  ]
+ },
+ "cinematic-768-folded.png": {
+  "total": 165194,
+  "composer": 165194,
+  "outside_composer": 0,
+  "outside_bbox": [
+   0,
+   617,
+   767,
+   853
+  ],
+  "composer_bbox": [
+   0,
+   617,
+   767,
+   853
+  ]
+ },
+ "dark-1440-expanded.png": {
+  "total": 104275,
+  "composer": 104275,
+  "outside_composer": 0,
+  "outside_bbox": [
+   380,
+   628,
+   1311,
+   852
+  ],
+  "composer_bbox": [
+   380,
+   628,
+   1311,
+   852
+  ]
+ },
+ "dark-1440-folded.png": {
+  "total": 104275,
+  "composer": 104275,
+  "outside_composer": 0,
+  "outside_bbox": [
+   380,
+   628,
+   1311,
+   852
+  ],
+  "composer_bbox": [
+   380,
+   628,
+   1311,
+   852
+  ]
+ },
+ "dark-390-expanded.png": {
+  "total": 43000,
+  "composer": 43000,
+  "outside_composer": 0,
+  "outside_bbox": [
+   0,
+   571,
+   389,
+   795
+  ],
+  "composer_bbox": [
+   0,
+   571,
+   389,
+   795
+  ]
+ },
+ "dark-390-folded.png": {
+  "total": 43000,
+  "composer": 43000,
+  "outside_composer": 0,
+  "outside_bbox": [
+   0,
+   571,
+   389,
+   795
+  ],
+  "composer_bbox": [
+   0,
+   571,
+   389,
+   795
+  ]
+ },
+ "dark-390-tierpanel.png": {
+  "total": 61803,
+  "composer": 61803,
+  "outside_composer": 0,
+  "outside_bbox": [
+   0,
+   499,
+   389,
+   795
+  ],
+  "composer_bbox": [
+   0,
+   499,
+   389,
+   795
+  ]
+ },
+ "dark-768-expanded.png": {
+  "total": 88177,
+  "composer": 88177,
+  "outside_composer": 0,
+  "outside_bbox": [
+   0,
+   628,
+   767,
+   853
+  ],
+  "composer_bbox": [
+   0,
+   628,
+   767,
+   853
+  ]
+ },
+ "dark-768-folded.png": {
+  "total": 88177,
+  "composer": 88177,
+  "outside_composer": 0,
+  "outside_bbox": [
+   0,
+   628,
+   767,
+   853
+  ],
+  "composer_bbox": [
+   0,
+   628,
+   767,
+   853
+  ]
+ },
+ "light-1440-expanded.png": {
+  "total": 125400,
+  "composer": 125400,
+  "outside_composer": 0,
+  "outside_bbox": [
+   352,
+   612,
+   1339,
+   844
+  ],
+  "composer_bbox": [
+   352,
+   612,
+   1339,
+   844
+  ]
+ },
+ "light-1440-folded.png": {
+  "total": 125419,
+  "composer": 125400,
+  "outside_composer": 19,
+  "outside_bbox": [
+   352,
+   612,
+   1339,
+   844
+  ],
+  "composer_bbox": [
+   352,
+   612,
+   1339,
+   844
+  ]
+ },
+ "light-390-expanded.png": {
+  "total": 49542,
+  "composer": 49542,
+  "outside_composer": 0,
+  "outside_bbox": [
+   0,
+   555,
+   389,
+   786
+  ],
+  "composer_bbox": [
+   0,
+   555,
+   389,
+   786
+  ]
+ },
+ "light-390-folded.png": {
+  "total": 49542,
+  "composer": 49542,
+  "outside_composer": 0,
+  "outside_bbox": [
+   0,
+   555,
+   389,
+   786
+  ],
+  "composer_bbox": [
+   0,
+   555,
+   389,
+   786
+  ]
+ },
+ "light-390-tierpanel.png": {
+  "total": 29084,
+  "composer": 29084,
+  "outside_composer": 0,
+  "outside_bbox": [
+   0,
+   500,
+   389,
+   786
+  ],
+  "composer_bbox": [
+   0,
+   500,
+   389,
+   786
+  ]
+ },
+ "light-768-expanded.png": {
+  "total": 96219,
+  "composer": 96219,
+  "outside_composer": 0,
+  "outside_bbox": [
+   0,
+   612,
+   767,
+   841
+  ],
+  "composer_bbox": [
+   0,
+   612,
+   767,
+   841
+  ]
+ },
+ "light-768-folded.png": {
+  "total": 96219,
+  "composer": 96219,
+  "outside_composer": 0,
+  "outside_bbox": [
+   0,
+   612,
+   767,
+   841
+  ],
+  "composer_bbox": [
+   0,
+   612,
+   767,
+   841
+  ]
+ },
+ "padiem-glass-1440-expanded.png": {
+  "total": 153204,
+  "composer": 152887,
+  "outside_composer": 317,
+  "outside_bbox": [
+   264,
+   622,
+   980,
+   875
+  ],
+  "composer_bbox": [
+   264,
+   622,
+   980,
+   875
+  ]
+ },
+ "padiem-glass-1440-folded.png": {
+  "total": 153204,
+  "composer": 152887,
+  "outside_composer": 317,
+  "outside_bbox": [
+   264,
+   622,
+   980,
+   875
+  ],
+  "composer_bbox": [
+   264,
+   622,
+   980,
+   875
+  ]
+ },
+ "padiem-glass-390-expanded.png": {
+  "total": 50217,
+  "composer": 50217,
+  "outside_composer": 0,
+  "outside_bbox": [
+   0,
+   599,
+   389,
+   830
+  ],
+  "composer_bbox": [
+   0,
+   599,
+   389,
+   830
+  ]
+ },
+ "padiem-glass-390-folded.png": {
+  "total": 50217,
+  "composer": 50217,
+  "outside_composer": 0,
+  "outside_bbox": [
+   0,
+   599,
+   389,
+   830
+  ],
+  "composer_bbox": [
+   0,
+   599,
+   389,
+   830
+  ]
+ },
+ "padiem-glass-390-tierpanel.png": {
+  "total": 36911,
+  "composer": 36911,
+  "outside_composer": 0,
+  "outside_bbox": [
+   0,
+   506,
+   389,
+   838
+  ],
+  "composer_bbox": [
+   0,
+   506,
+   389,
+   838
+  ]
+ },
+ "padiem-glass-768-expanded.png": {
+  "total": 117456,
+  "composer": 117456,
+  "outside_composer": 0,
+  "outside_bbox": [
+   0,
+   638,
+   767,
+   889
+  ],
+  "composer_bbox": [
+   0,
+   638,
+   767,
+   889
+  ]
+ },
+ "padiem-glass-768-folded.png": {
+  "total": 117456,
+  "composer": 117456,
+  "outside_composer": 0,
+  "outside_bbox": [
+   0,
+   638,
+   767,
+   889
+  ],
+  "composer_bbox": [
+   0,
+   638,
+   767,
+   889
+  ]
+ },
+ "padiem-home-1440-expanded.png": {
+  "total": 212078,
+  "composer": 212078,
+  "outside_composer": 0,
+  "outside_bbox": [
+   352,
+   612,
+   1339,
+   856
+  ],
+  "composer_bbox": [
+   352,
+   612,
+   1339,
+   856
+  ]
+ },
+ "padiem-home-1440-folded.png": {
+  "total": 212078,
+  "composer": 212078,
+  "outside_composer": 0,
+  "outside_bbox": [
+   352,
+   612,
+   1339,
+   856
+  ],
+  "composer_bbox": [
+   352,
+   612,
+   1339,
+   856
+  ]
+ },
+ "padiem-home-390-expanded.png": {
+  "total": 82647,
+  "composer": 82647,
+  "outside_composer": 0,
+  "outside_bbox": [
+   0,
+   555,
+   389,
+   800
+  ],
+  "composer_bbox": [
+   0,
+   555,
+   389,
+   800
+  ]
+ },
+ "padiem-home-390-folded.png": {
+  "total": 82647,
+  "composer": 82647,
+  "outside_composer": 0,
+  "outside_bbox": [
+   0,
+   555,
+   389,
+   800
+  ],
+  "composer_bbox": [
+   0,
+   555,
+   389,
+   800
+  ]
+ },
+ "padiem-home-390-tierpanel.png": {
+  "total": 74642,
+  "composer": 74642,
+  "outside_composer": 0,
+  "outside_bbox": [
+   0,
+   462,
+   389,
+   800
+  ],
+  "composer_bbox": [
+   0,
+   462,
+   389,
+   800
+  ]
+ },
+ "padiem-home-768-expanded.png": {
+  "total": 169251,
+  "composer": 169251,
+  "outside_composer": 0,
+  "outside_bbox": [
+   0,
+   612,
+   767,
+   856
+  ],
+  "composer_bbox": [
+   0,
+   612,
+   767,
+   856
+  ]
+ },
+ "padiem-home-768-folded.png": {
+  "total": 169251,
+  "composer": 169251,
+  "outside_composer": 0,
+  "outside_bbox": [
+   0,
+   612,
+   767,
+   856
+  ],
+  "composer_bbox": [
+   0,
+   612,
+   767,
+   856
+  ]
+ }
+}

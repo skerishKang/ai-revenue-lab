@@ -134,6 +134,10 @@
   <link rel="stylesheet" href="./panel-cells-8001.css" />
   <link rel="stylesheet" href="./active-title-shimmer.css" />
   <link rel="stylesheet" href="./conversation-model-options.css">
+  <!-- #9556: 모델 고르기 칩·팝오버. conversation-model-options.css 뒤에
+       적재되어 모델 칸의 기존 규칙을 이기고, attachments.css의 칩 슬롯
+       숨김을 튼다. -->
+  <link rel="stylesheet" href="./conversation-model-chip.css">
 </head>
 <body>
   <div class="app-shell" data-state="home" data-page-id="home" data-layout-variant="conversation">
@@ -1287,21 +1291,34 @@
           <p class="claw-model-choice" hidden><span data-locale-key="tier">AI 등급</span>
             <small id="clawVerifiedModelHint" role="status" aria-live="polite"></small>
           </p>
-          <div class="conversation-options" id="conversationModelOptions" hidden>
-            <div class="conversation-option-fields">
-              <label hidden>모델<select id="conversationModel"></select></label>
-              <label hidden>생각 깊이<select id="conversationDepth"></select></label>
-              <label hidden>입력 길이 (자)<input type="number" id="conversationInputLength" step="1" aria-describedby="conversationInputRange"><small id="conversationInputRange"></small></label>
-            </div>
-            <p id="conversationOptionsNotice" role="status" hidden>답이 느리고 사용량이 더 들어요.</p>
-            <p id="conversationOptionsStatus" role="status" hidden></p>
-          </div>
           <label for="messageInput" class="sr-only" data-locale-key="message-input-label">메시지 입력</label>
           <textarea id="messageInput" rows="1" data-locale-placeholder="input" placeholder="무엇이든 물어보세요" autocomplete="off"></textarea>
           <p id="composerInlineHint" class="composer-inline-hint" role="status" aria-live="polite" aria-atomic="true" hidden></p>
           <div class="composer-actions">
             <div class="composer-tools">
               <button class="model-pill composer-tier-trigger" type="button" data-locale-aria-label="tier" aria-label="AI 등급" data-locale-title="model-select-tooltip" data-padiem-tooltip="모델 선택"><span>Padiem Plus</span></button>
+              <!-- #9556: 모델 고르기는 입력창 위 따로가 아니라 등급 칩 옆 칩의
+                   팝오버 안에서 한다. 누르면 열리는 메뉴에 모델·생각 깊이·입력
+                   길이가 있다. data-mode-control은 등급 칩과 같은 칩 모양을
+                   그대로 쓰기 위한 것(모양 규칙을 새로 그리지 않는다)이고,
+                   동작 배선은 conversation-model-options.js가 이 칩에 따로
+                   붙는다. 폰(620px 이하)에서는 칩을 하나만 둔다 —
+                   conversation-model-options.js가 이 칩을 숨기고 모델 고르기
+                   칸을 등급 패널(#modePresentationPanel)로 옮겨 한 메뉴에서
+                   등급·모델·생각 깊이를 고르게 한다. -->
+              <button class="model-pill conversation-model-trigger" id="conversationModelTrigger" type="button" data-mode-control="true" aria-haspopup="dialog" aria-expanded="false" aria-controls="conversationModelPanel" data-locale-aria-label="conversation-model-trigger" aria-label="모델과 생각 깊이" data-locale-title="conversation-model-trigger" data-padiem-tooltip="모델과 생각 깊이" hidden><span id="conversationModelTriggerLabel"></span><span aria-hidden="true">▾</span></button>
+              <div class="conversation-model-panel" id="conversationModelPanel" role="dialog" aria-modal="false" aria-labelledby="conversationModelPanelTitle" hidden>
+                <p class="conversation-model-panel-title" id="conversationModelPanelTitle" data-locale-key="conversation-model-panel-title">모델 · 생각 깊이 · 입력 길이</p>
+                <div class="conversation-options" id="conversationModelOptions" hidden>
+                  <div class="conversation-option-fields">
+                    <label>모델<select id="conversationModel"></select></label>
+                    <label>생각 깊이<select id="conversationDepth"></select></label>
+                    <label>입력 길이 (자)<input type="number" id="conversationInputLength" step="1" aria-describedby="conversationInputRange"><small id="conversationInputRange"></small></label>
+                  </div>
+                  <p id="conversationOptionsNotice" role="status" hidden>답이 느리고 사용량이 더 들어요.</p>
+                  <p id="conversationOptionsStatus" role="status" hidden></p>
+                </div>
+              </div>
               <input id="attachmentFileInput" type="file" multiple hidden />
               <button type="button" class="tool-button" id="attachmentButton" data-padiem-tooltip="파일 붙이기" aria-label="파일 붙이기"><span aria-hidden="true">＋</span><span>파일</span></button>
             </div>

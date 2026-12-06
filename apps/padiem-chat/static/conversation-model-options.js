@@ -10,6 +10,15 @@
   const length = $("conversationInputLength");
   const notice = $("conversationOptionsNotice");
   const error = $("conversationOptionsStatus");
+  // #9556: 모델 고르기 칩과 팝오버. 등급 칩 옆에 같은 칩 모양으로 붙고,
+  // 누르면 열린 메뉴 안에서 모델·생각 깊이·입력 길이를 고른다.
+  const trigger = $("conversationModelTrigger");
+  const triggerLabel = $("conversationModelTriggerLabel");
+  const panel = $("conversationModelPanel");
+  // 폰(620px 이하)은 자리가 좁아 칩을 하나만 둔다: 모델 고르기 칸을 등급
+  // 패널(#modePresentationPanel)로 옮겨 한 메뉴에서 등급·모델·생각 깊이를
+  // 고르게 한다. 자리는 옮길 뿐 저장 방식·서버 API는 그대로다.
+  const phone = window.matchMedia("(max-width: 620px)");
   const currentId = () => window.PadiemChatConversationState?.getConversationId?.() || null;
   const currentTier = () => window.PadiemTierSelection?.get?.() || "free";
   const custom = () => Boolean(window.PadiemCustomSelection?.get?.());
@@ -35,10 +44,81 @@
     control.disabled = hidden;
   }
 
+  function place() {
+    if (!panel) return;
+    const tierPanel = document.getElementById("modePresentationPanel");
+    if (phone.matches && tierPanel) {
+      if (root.parentElement !== tierPanel) {
+        // 등급 목록 바로 뒤에 붙여 한 메뉴 위쪽에서 등급·모델·생각 깊이가
+        // 함께 보이게 한다(맨 뒤에 붙으면 스크롤을 넘겨야 한다).
+        const list = tierPanel.querySelector(".mode-option-list");
+        if (list) list.after(root); else tierPanel.appendChild(root);
+      }
+    } else if (root.parentElement !== panel) {
+      panel.appendChild(root);
+    }
+    if (trigger) trigger.hidden = Boolean(phone.matches) || root.hidden;
+  }
+
+  function syncTrigger() {
+    if (!trigger || !triggerLabel) return;
+    const policy = selectedPolicy();
+    const chosen = selection?.model
+      ? data?.models?.find((row) => row.ref === selection.model)
+      : data?.models?.[0];
+    const name = chosen ? chosen.label : (policy ? policy.label : "");
+    triggerLabel.textContent = name;
+    trigger.hidden = Boolean(phone.matches) || root.hidden;
+  }
+
+  function closePanel({ restoreFocus = false } = {}) {
+    if (!panel || panel.hidden) return;
+    panel.hidden = true;
+    if (trigger) trigger.setAttribute("aria-expanded", "false");
+    if (restoreFocus) trigger.focus();
+  }
+
+  function openPanel() {
+    if (!panel || root.hidden) return;
+    place();
+    panel.hidden = false;
+    if (trigger) trigger.setAttribute("aria-expanded", "true");
+    const first = panel.querySelector("select:not(:disabled), input:not(:disabled)");
+    if (first) first.focus();
+  }
+
+  if (trigger && panel) {
+    trigger.addEventListener("click", () => {
+      if (panel.hidden) openPanel(); else closePanel({ restoreFocus: true });
+    });
+    trigger.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") closePanel({ restoreFocus: true });
+    });
+    panel.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closePanel({ restoreFocus: true });
+      }
+    });
+    document.addEventListener("pointerdown", (event) => {
+      if (!panel || panel.hidden) return;
+      if (panel.contains(event.target) || trigger.contains(event.target)) return;
+      closePanel();
+    });
+    if (typeof phone.addEventListener === "function") {
+      phone.addEventListener("change", () => {
+        place();
+        closePanel();
+        display();
+      });
+    }
+  }
+
   function display() {
     const policy = selectedPolicy();
     if (!policy || custom()) {
       root.hidden = true;
+      place();
       return;
     }
     model.replaceChildren(...data.models.map((item, index) =>
@@ -56,7 +136,10 @@
     setHidden(depth, policy.depth_choices.length < 2);
     setHidden(length, policy.input_default === null || policy.input_max <= policy.input_default);
     root.hidden = model.disabled && depth.disabled && length.disabled && error.hidden;
+    if (root.hidden) closePanel();
     updateNotice();
+    syncTrigger();
+    place();
   }
 
   function updateNotice() {
