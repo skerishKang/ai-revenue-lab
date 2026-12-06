@@ -192,9 +192,9 @@ export function authSkinAsset(name) {
 
 const ageConfirmStyle = ({ checkLine, checkOn, checkInk, focus }) => `.check.age-screen,.padiem-check.age-screen{min-height:44px;align-items:center}#ageConfirm{appearance:none;-webkit-appearance:none;position:relative;flex:0 0 auto;width:20px;height:20px;margin:1px 0 0;padding:0;border:1.5px solid ${checkLine};border-radius:5px;background:transparent;cursor:pointer}#ageConfirm:checked{background:${checkOn};border-color:${checkOn}}#ageConfirm:checked::after{content:"";position:absolute;left:5px;top:1px;width:5px;height:9px;border:solid ${checkInk};border-width:0 2px 2px 0;transform:rotate(43deg)}#ageConfirm:focus-visible{outline:2px solid ${focus};outline-offset:2px}`;
 
-export const AGE_CONFIRM_CHAT_CSS = ageConfirmStyle({ checkLine: 'var(--input-border-strong)', checkOn: 'var(--accent)', checkInk: 'var(--accent-ink)', focus: 'var(--accent)' });
+export const AGE_CONFIRM_CHAT_CSS = ageConfirmStyle({ checkLine: 'var(--input-border)', checkOn: 'var(--primary-bg)', checkInk: 'var(--primary-ink)', focus: 'var(--primary-focus)' });
 export const AGE_CONFIRM_LOVETREE_CSS = ageConfirmStyle({ checkLine: 'var(--lt-muted)', checkOn: 'var(--lt-primary)', checkInk: 'var(--lt-primary-ink)', focus: 'var(--lt-gold)' });
-export const AGE_CONFIRM_PLAIN_CSS = ageConfirmStyle({ checkLine: 'var(--input-line)', checkOn: 'var(--primary)', checkInk: '#ffffff', focus: 'var(--primary)' });
+export const AGE_CONFIRM_PLAIN_CSS = ageConfirmStyle({ checkLine: 'var(--input-border)', checkOn: 'var(--primary-bg)', checkInk: 'var(--primary-ink)', focus: 'var(--primary-focus)' });
 
 export const AUTH_SKIN_CSS = `
 @font-face{font-family:'Gowun Batang';font-style:normal;font-weight:700;font-display:swap;src:url('/assets/auth-skin/fonts/GowunBatang-Bold.latin.woff2') format('woff2')}
@@ -262,50 +262,91 @@ export const AUTH_SKIN_CARD_IMAGES = Object.freeze([
   ['o4', '/assets/auth-skin/card-2.webp'],
 ]);
 
-// PADIEM Chat skin (b62): the same stage/card/button structure as LoveTree but
-// with the approved Chat tokens and no orbit photos. Light is the default;
-// `dark` is selected through the cosmetic theme value. The fonts match the
-// Chat app (Pretendard, Noto Sans KR, Inter) and the Google button reuses the
-// official G mark already bundled as an auth-skin asset.
+// #9504: the Chat-style surface tokens, taken value-for-value from the Chat
+// client's own sheets (apps/padiem-chat/static). Each line names the token it
+// copies; nothing here is an invented colour. Shared by the brand Chat skin,
+// the brandless plain screens and the mail confirmation/recovery screens so a
+// client-less visitor sees the same surface as a Chat one.
+export const CHAT_GLASS_TOKENS = `
+--ui:Pretendard,'Noto Sans KR',Inter,ui-sans-serif,system-ui,-apple-system,'Segoe UI',sans-serif;
+--bg:#aeb6bf;
+--stage:linear-gradient(180deg,rgba(26,34,42,.20),rgba(255,255,255,.05) 38%,rgba(29,38,47,.20)),radial-gradient(circle at 18% 22%,rgba(255,255,255,.38),transparent 34%),radial-gradient(circle at 76% 62%,rgba(105,156,189,.24),transparent 38%),linear-gradient(135deg,#88939d 0%,#b8c1c8 36%,#d5d9dc 58%,#909aa4 100%);
+--text:#17202a;
+--muted:#44515d;
+--panel-bg:linear-gradient(160deg,rgba(246,249,251,.76),rgba(216,224,229,.56));
+--panel-border:rgba(255,255,255,.66);
+--panel-shadow:0 30px 90px rgba(17,25,33,.24),inset 0 1px 0 rgba(255,255,255,.62);
+--panel-blur:blur(34px) saturate(112%);
+--primary-bg:#355977;
+--primary-border:#294b64;
+--primary-hover-bg:#2e4d67;
+--primary-ink:#ffffff;
+--primary-focus:#6a9abc;
+--focus-ring:rgba(121,188,231,.42);
+--input-border:#56616b;
+--input-fill:rgba(249,251,252,.94);
+--placeholder-ink:#56616b;
+--error-ink:#5f2929;
+--error-edge:rgba(126,48,48,.24);
+--error-canvas:linear-gradient(155deg,rgba(255,249,249,.96),rgba(246,229,229,.90));
+--success-ink:#14532d;
+--success-edge:rgba(20,83,45,.28);
+--success-canvas:rgba(247,251,249,.92);
+--wash:rgba(255,255,255,.62);
+--veil-line:rgba(255,255,255,.38);
+--radius-input:12px;
+--google-fill:#ffffff;
+--google-stroke:#747775;
+--google-font:#1f1f1f;
+color-scheme:light`;
+
+// PADIEM Chat skin (b62): the Chat app's own default first-screen look — the
+// padiem-glass atmosphere, its glass login panel and the navy primary button
+// token (#7162 representative decision). #9504: this replaces the earlier
+// flat grey card with the purple accent; every value now comes from Chat's
+// token sheets via CHAT_GLASS_TOKENS. Light is the default; `dark` keeps
+// riding lt_theme with the Chat dark tokens.
 export const AUTH_CHAT_SKIN_CSS = `
 @font-face{font-family:'Roboto';font-style:normal;font-weight:500;font-display:swap;src:url('/assets/auth-skin/fonts/Roboto-Medium.latin.woff2') format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
 @font-face{font-family:'Roboto';font-style:normal;font-weight:500;font-display:swap;src:url('/assets/auth-skin/fonts/Roboto-Medium.latin-ext.woff2') format('woff2');unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF}
-:root{--ui:Pretendard,'Noto Sans KR',Inter,ui-sans-serif,system-ui,-apple-system,sans-serif;--bg:#f8f8fb;--panel:#ffffff;--text:#19191d;--muted:#6f7079;--accent:#6557e8;--accent-ink:#ffffff;--line:#e6e6eb;--input-border:#d4d4da;--input-border-strong:#747775;--shadow:0 24px 80px rgba(20,20,40,.18);--google-fill:#ffffff;--google-stroke:#747775;--google-font:#1f1f1f;--error:#f26d6d;color-scheme:light}
-body.dark{--bg:#10151c;--panel:#1a232d;--text:#edf4fa;--muted:#b4c2d0;--accent:#9bcdf0;--accent-ink:#0d1520;--line:#2d3a47;--input-border:#425263;--input-border-strong:#8ab4d6;--shadow:0 24px 80px rgba(0,0,0,.52);--google-fill:#131314;--google-stroke:#8e918f;--google-font:#e3e3e3;--error:#f26d6d;color-scheme:dark}
-*{box-sizing:border-box}html,body{min-height:100%}body{margin:0;min-height:100dvh;background:var(--bg);color:var(--text);font-family:var(--ui);-webkit-font-smoothing:antialiased}a{color:inherit}button,input{font:inherit}button,a,input{-webkit-tap-highlight-color:transparent}:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
-.stage{position:relative;display:grid;place-items:center;min-height:100dvh;padding:48px 24px;background:var(--bg)}
-.brand{position:absolute;z-index:3;left:30px;top:26px;display:inline-flex;align-items:baseline;gap:7px;min-height:44px;margin:0;color:var(--text);font-size:11px;font-weight:700;letter-spacing:.22em}
-.auth-card{position:relative;z-index:2;width:min(440px,100%);padding:36px;border:1px solid var(--line);border-radius:22px;background:var(--panel);color:var(--text);box-shadow:var(--shadow)}
+:root{${CHAT_GLASS_TOKENS}}
+body.dark{--bg:#10151c;--stage:none;--panel-bg:#1a232d;--panel-border:#405365;--panel-shadow:0 10px 28px rgba(0,0,0,.28);--panel-blur:none;--text:#edf4fa;--muted:#b4c2d0;--primary-bg:#a2d5f5;--primary-border:#a2d5f5;--primary-hover-bg:#b7e0f7;--primary-ink:#132637;--primary-focus:#8ab4d6;--focus-ring:rgba(159,192,221,.32);--input-border:rgba(255,255,255,.45);--input-fill:rgba(255,255,255,.04);--placeholder-ink:#8ab4d6;--error-ink:#ff9d9d;--error-edge:rgba(255,157,157,.30);--error-canvas:rgba(58,35,35,.55);--success-ink:#a6d9b8;--success-edge:rgba(166,217,184,.30);--success-canvas:rgba(20,83,45,.28);--wash:rgba(255,255,255,.06);--veil-line:#2d3a47;--google-fill:#131314;--google-stroke:#8e918f;--google-font:#e3e3e3;color-scheme:dark}
+*{box-sizing:border-box}html,body{min-height:100%}body{margin:0;min-height:100dvh;background-color:var(--bg);background-image:var(--stage);color:var(--text);font-family:var(--ui);-webkit-font-smoothing:antialiased}a{color:inherit}button,input{font:inherit}button,a,input{-webkit-tap-highlight-color:transparent}:focus-visible{outline:2px solid var(--primary-focus);outline-offset:3px}
+.stage{position:relative;display:grid;place-items:center;min-height:100dvh;padding:48px 24px}
+.brand{position:absolute;z-index:3;left:30px;top:26px;display:inline-flex;align-items:center;gap:8px;min-height:44px;margin:0;padding:0 14px;border:1px solid var(--veil-line);border-radius:999px;background:var(--wash);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);color:var(--text);font-size:11px;font-weight:700;letter-spacing:.14em}
+.brand-mark{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;width:22px;height:22px;border:1px solid rgba(255,255,255,.48);border-radius:7px;background:rgba(73,84,94,.52);box-shadow:0 10px 26px rgba(17,25,33,.12),inset 0 1px 0 rgba(255,255,255,.16);color:#ffffff;font-size:12px;font-weight:700;letter-spacing:0}
+.auth-card{position:relative;z-index:2;width:min(440px,100%);padding:24px;border:1px solid var(--panel-border);border-radius:18px;background:var(--panel-bg);color:var(--text);box-shadow:var(--panel-shadow);backdrop-filter:var(--panel-blur);-webkit-backdrop-filter:var(--panel-blur)}
 .eyebrow{margin:0 0 8px;color:var(--muted);font-size:10px;font-weight:700;letter-spacing:.2em}
 h1{margin:0 0 24px;font-family:var(--ui);font-size:25px;line-height:1.3;letter-spacing:-.02em;font-weight:700}
-.btn{display:flex;align-items:center;justify-content:center;gap:9px;width:100%;min-height:44px;padding:0 18px;border:1px solid transparent;border-radius:12px;font-family:var(--ui);font-size:15px;font-weight:600;line-height:1.2;text-align:center;text-decoration:none;cursor:pointer}
-.btn.primary{background:var(--accent);color:var(--accent-ink)}
-.btn.primary:hover{filter:brightness(1.03)}
+.btn{display:flex;align-items:center;justify-content:center;gap:9px;width:100%;min-height:44px;padding:0 16px;border:1px solid transparent;border-radius:12px;font-family:var(--ui);font-size:15px;font-weight:650;line-height:1.2;text-align:center;text-decoration:none;cursor:pointer}
+.btn.primary{background:var(--primary-bg);border-color:var(--primary-border);color:var(--primary-ink)}
+.btn.primary:hover{background:var(--primary-hover-bg)}
 .btn.google{background:var(--google-fill);color:var(--google-font);border:1px solid var(--google-stroke);font-family:'Roboto',var(--ui);font-weight:500;font-size:14px;line-height:20px}
 .btn.google:hover{filter:brightness(1.06)}
 .btn.google .g-logo{display:block;flex:0 0 auto;width:18px;height:18px}
 .divider{display:flex;align-items:center;gap:12px;margin:20px 0 4px;color:var(--muted);font-size:11px;letter-spacing:.04em}
-.divider::before,.divider::after{content:'';flex:1;height:1px;background:var(--line)}
+.divider::before,.divider::after{content:'';flex:1;height:1px;background:var(--veil-line)}
 .field{display:grid;gap:7px;margin-top:14px;color:var(--text);font-size:12px;font-weight:600}
 .field small{color:var(--muted);font-size:11px;font-weight:400}
-.field input{width:100%;height:48px;padding:0 14px;border:1px solid var(--input-border);border-radius:12px;background:var(--panel);color:var(--text);font-size:15px;font-weight:400}
-.field input::placeholder{color:var(--muted);opacity:.8}
-.field input:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 18%,transparent)}
-.error{min-height:18px;margin:12px 0 0;color:var(--error);font-size:12px;line-height:1.5}
+.field input{width:100%;height:48px;padding:0 14px;border:1px solid var(--input-border);border-radius:12px;background:var(--input-fill);color:var(--text);font-size:15px;font-weight:400}
+.field input::placeholder{color:var(--placeholder-ink);opacity:1}
+.field input:focus{outline:none;border-color:var(--primary-focus);box-shadow:0 0 0 3px var(--focus-ring)}
+.error{min-height:18px;margin:12px 0 0;padding:10px 12px;border:1px solid var(--error-edge);border-radius:12px;background:var(--error-canvas);color:var(--error-ink);font-size:12px;line-height:1.5}
+.error:empty{display:none}
 .submit{margin-top:14px}
 .alt-link{display:flex;align-items:center;justify-content:center;min-height:44px;margin-top:12px;color:var(--text);font-size:13px;text-decoration:underline;text-underline-offset:4px}
-.foot{position:absolute;z-index:2;bottom:18px;left:50%;transform:translateX(-50%);margin:0;color:var(--muted);font-size:11px;letter-spacing:.04em;white-space:nowrap}
+.foot{position:absolute;z-index:2;bottom:18px;left:50%;transform:translateX(-50%);margin:0;padding:6px 14px;border:1px solid var(--veil-line);border-radius:999px;background:var(--wash);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);color:var(--muted);font-size:11px;letter-spacing:.04em;white-space:nowrap}
 .check{display:flex;gap:10px;align-items:flex-start;margin-top:14px;font-size:13px;line-height:1.5;cursor:pointer}
-.check input{flex:0 0 auto;width:18px;height:18px;margin:2px 0 0;accent-color:var(--accent)}
+.check input{flex:0 0 auto;width:18px;height:18px;margin:2px 0 0;accent-color:var(--primary-bg)}
 button.alt-link{width:100%;border:0;background:none;padding:0;cursor:pointer}
 .btn.primary:disabled{opacity:.55;cursor:not-allowed}
 .doc-links{display:flex;justify-content:center;gap:10px;margin:18px 0 0;font-size:12px;color:var(--muted)}
 .doc-links a{text-underline-offset:3px}
 .notice{margin:0 0 8px;font-size:15px;line-height:1.7}
-@media (max-width:680px){.stage{padding:72px 16px 30px;place-items:start center}.brand{left:18px;top:16px}.auth-card{width:100%;padding:25px 22px;border-radius:18px}.auth-card h1{margin-bottom:18px}.foot{position:static;transform:none;margin-top:20px;text-align:center;white-space:normal}.divider{margin-top:16px}}
+@media (max-width:680px){.stage{padding:72px 16px 30px;place-items:start center}.brand{left:18px;top:16px}.auth-card{width:100%;padding:22px 20px}.auth-card h1{margin-bottom:18px}.foot{position:static;transform:none;margin-top:20px;text-align:center;white-space:normal}.divider{margin-top:16px}}
 `;
 
-export const AUTH_CHAT_COMPLETE_CSS = '.auth-card h1{margin-bottom:12px}.done-lead{margin:0 0 6px;color:var(--muted);font-size:14px;line-height:1.6}.done-email{margin:0 0 24px;font-size:17px;font-weight:600;line-height:1.4;overflow-wrap:anywhere}.done-note{margin:14px 0 0;color:var(--muted);font-size:12px;line-height:1.5;text-align:center}';
+export const AUTH_CHAT_COMPLETE_CSS = '.auth-card h1{margin-bottom:12px}.done-lead{margin:0 0 6px;color:var(--muted);font-size:14px;line-height:1.6}.done-email{margin:0 0 24px;font-size:17px;font-weight:600;line-height:1.4;overflow-wrap:anywhere}.done-mail{margin:0 0 20px;padding:10px 12px;border:1px solid var(--success-edge);border-radius:12px;background:var(--success-canvas);color:var(--success-ink);font-size:13px;line-height:1.6;text-align:center}.done-note{margin:14px 0 0;color:var(--muted);font-size:12px;line-height:1.5;text-align:center}';
 
 const shell = ({ brand, headingId, title, lang, theme, body, head = '' }) => {
   const css = brand.skin === 'chat' ? AUTH_CHAT_SKIN_CSS : AUTH_SKIN_CSS;
@@ -313,7 +354,10 @@ const shell = ({ brand, headingId, title, lang, theme, body, head = '' }) => {
     ? ''
     : AUTH_SKIN_CARD_IMAGES.map(([cls, src]) => `<img class="orbit ${cls}" src="${esc(src)}" alt="" width="240" height="316">`).join('');
   const suffix = brand.wordmarkSuffix ? `<small>${esc(brand.wordmarkSuffix)}</small>` : '';
-  return `<!doctype html><html lang="${esc(lang)}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><meta name="referrer" content="no-referrer"><style>${css}</style>${head}</head><body class="${esc(theme)}"><div class="stage">${images}<p class="brand"><span>${esc(brand.wordmark)}</span>${suffix}</p><main class="auth-card" aria-labelledby="${esc(headingId)}">${body}</main><p class="foot">${esc(padiemAccountLine(lang))}</p></div></body></html>`;
+  // #9504: the Chat skin carries the small rounded brand mark the Chat app's
+  // own header shows; the LoveTree skin keeps its exact bytes.
+  const mark = brand.skin === 'chat' ? '<span class="brand-mark" aria-hidden="true">P</span>' : '';
+  return `<!doctype html><html lang="${esc(lang)}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><meta name="referrer" content="no-referrer"><style>${css}</style>${head}</head><body class="${esc(theme)}"><div class="stage">${images}<p class="brand">${mark}<span>${esc(brand.wordmark)}</span>${suffix}</p><main class="auth-card" aria-labelledby="${esc(headingId)}">${body}</main><p class="foot">${esc(padiemAccountLine(lang))}</p></div></body></html>`;
 };
 
 const hiddenTheme = (theme) => `<input type="hidden" name="lt_theme" value="${esc(theme)}">`;
@@ -397,12 +441,36 @@ export function brandUnderagePage({ brand, theme, lang, signupHref }) {
 
 // Rules for the signup confirmation screen only (#7679). They travel in that
 // page's own style element so the login and signup screens keep their bytes.
-export const AUTH_SKIN_COMPLETE_CSS = '.auth-card h1{margin-bottom:12px}.done-lead{margin:0 0 6px;color:var(--lt-muted);font-size:14px;line-height:1.6}.done-email{margin:0 0 24px;font-size:17px;font-weight:600;line-height:1.4;overflow-wrap:anywhere}.done-note{margin:14px 0 0;color:var(--lt-muted);font-size:12px;line-height:1.5;text-align:center}';
+export const AUTH_SKIN_COMPLETE_CSS = '.auth-card h1{margin-bottom:12px}.done-lead{margin:0 0 6px;color:var(--lt-muted);font-size:14px;line-height:1.6}.done-email{margin:0 0 24px;font-size:17px;font-weight:600;line-height:1.4;overflow-wrap:anywhere}.done-mail{margin:0 0 20px;padding:10px 12px;border:1px solid var(--lt-line);border-radius:12px;background:rgba(255,255,255,.06);color:var(--lt-pearl);font-size:13px;line-height:1.6;text-align:center}.done-note{margin:14px 0 0;color:var(--lt-muted);font-size:12px;line-height:1.5;text-align:center}';
 
-export function brandSignupCompletePage({ brand, theme, lang, email, continueHref }) {
+// #9504: the shared surface for the screens that never know a client — the
+// email confirmation link, the password recovery pages. Same tokens, same
+// glass panel and the same navy primary button as the Chat brand skin; only
+// the simpler markup around them differs.
+export const CHAT_GLASS_PAGE_CSS = `
+:root{${CHAT_GLASS_TOKENS}}
+*{box-sizing:border-box}html,body{min-height:100%}
+body{margin:0;min-height:100dvh;display:flex;align-items:center;justify-content:center;padding:24px;background-color:var(--bg);background-image:var(--stage);background-attachment:fixed;background-size:cover;background-position:center;color:var(--text);font-family:var(--ui);-webkit-font-smoothing:antialiased}
+main{width:100%;max-width:400px;padding:24px;border:1px solid var(--panel-border);border-radius:18px;background:var(--panel-bg);color:var(--text);box-shadow:var(--panel-shadow);backdrop-filter:var(--panel-blur);-webkit-backdrop-filter:var(--panel-blur)}
+h1{margin:0 0 16px;font-size:25px;line-height:1.3;letter-spacing:-.02em;font-weight:700}
+p{margin:0 0 14px;font-size:15px;line-height:1.7;word-break:keep-all;color:var(--text)}
+button{display:flex;align-items:center;justify-content:center;width:100%;min-height:44px;margin:14px 0 0;padding:0 16px;border:1px solid var(--primary-border);border-radius:12px;background:var(--primary-bg);color:var(--primary-ink);font-family:var(--ui);font-size:15px;font-weight:650;cursor:pointer}
+button:hover{background:var(--primary-hover-bg)}
+button:disabled{opacity:.55;cursor:not-allowed}
+input{width:100%;box-sizing:border-box;padding:11px 14px;border:1px solid var(--input-border);border-radius:12px;background:var(--input-fill);color:var(--text);font-size:15px}
+input:focus{outline:none;border-color:var(--primary-focus);box-shadow:0 0 0 3px var(--focus-ring)}
+label{display:block;margin:12px 0 4px;font-size:12px;font-weight:600;color:var(--muted)}
+#result{display:none;margin:14px 0 0;padding:10px 12px;border-radius:12px;font-size:14px;line-height:1.6;word-break:keep-all}
+#result.ok{display:block;border:1px solid var(--success-edge);background:var(--success-canvas);color:var(--success-ink)}
+#result.error{display:block;border:1px solid var(--error-edge);background:var(--error-canvas);color:var(--error-ink)}
+.hint{font-size:13px;color:var(--muted)}
+@media (max-width:680px){body{align-items:flex-start}main{margin:16px 12px;max-width:none}}
+`;
+
+export function brandSignupCompletePage({ brand, theme, lang, email, continueHref, mailNotice = false }) {
   const s = brand.strings[lang] || brand.strings.ko;
   const text = signupCompleteText(lang);
-  const body = `<p class="eyebrow">${esc(s.eyebrow)}</p>${signupCompleteBody({ text, action: s.completeAction, email, href: continueHref, buttonClass: 'btn primary', headingId: 'signup-complete-title' })}`;
+  const body = `<p class="eyebrow">${esc(s.eyebrow)}</p>${signupCompleteBody({ text, action: s.completeAction, email, href: continueHref, buttonClass: 'btn primary', headingId: 'signup-complete-title', mailNotice })}`;
   const completeCss = brand.skin === 'chat' ? AUTH_CHAT_COMPLETE_CSS : AUTH_SKIN_COMPLETE_CSS;
   return shell({ brand, headingId: 'signup-complete-title', title: `${text.title} · ${brand.wordmark}`, lang, theme, body, head: `${signupCompleteRefresh(continueHref)}<style>${completeCss}</style>` });
 }
