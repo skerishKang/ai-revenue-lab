@@ -139,7 +139,7 @@ _SENSITIVE_ERRORS = frozenset({
 })
 _SENSITIVE_PATHS = {PROBE_PATH, CREDENTIAL_WRITE_PATH, PROVIDER_REGISTER_PATH}
 _AUDIT_FIELDS = {"at", "actor_id", "action", "result", "model_id", "provider_id", "slot",
-                 "slot_number", "enabled", "visible_tiers", "default_candidate", "changed_fields"}
+                 "slot_number", "enabled", "visible_tiers", "default_candidate", "changed_fields", "tier"}
 
 
 def _safe_probe(raw: Any) -> dict:

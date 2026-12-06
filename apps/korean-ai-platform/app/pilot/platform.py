@@ -23,6 +23,8 @@ contract applies to both.
 
 from __future__ import annotations
 
+from .conversation_policy import ConversationInputTooLong, WireDepth
+
 from contextlib import aclosing
 from dataclasses import replace
 
@@ -678,7 +680,7 @@ def _model_context_window(model_id: str) -> int | None:
 
 
 def _messages_for_model(
-    messages: list[dict[str, Any]], model_id: str
+    messages: list[dict[str, Any]], model_id: str, *, preserve_input: bool = False,
 ) -> list[dict[str, Any]]:
     """Trim one attempt's input to the model's registered context window.
 
@@ -703,6 +705,8 @@ def _messages_for_model(
     over = estimate_input_tokens(trimmed) - budget
     if over <= 0:
         return trimmed
+    if preserve_input:
+        raise ConversationInputTooLong()
     for index, message in enumerate(trimmed):
         content = message.get("content")
         if message.get("role") != "system" or not isinstance(content, str):
@@ -726,6 +730,8 @@ async def call_platform_chat_completions(
     temperature: float | None = None,
     max_tokens: int | None = None,
     model_parameters: dict[str, Any] | None = None,
+    conversation_depth: WireDepth | None = None,
+    conversation_turn: bool = False,
     # #5536: the model-native tool channel. The declaration travels with the
     # request, and the tool choice selects how the model may use it.
     tools: list[dict[str, Any]] | None = None,
@@ -739,7 +745,7 @@ async def call_platform_chat_completions(
     upstream calls. Live mode applies the Provider spec's credential contract:
     server-owned secret or explicitly keyless.
     """
-    messages = _messages_for_model(messages, model_id)
+    messages = _messages_for_model(messages, model_id, preserve_input=conversation_turn)
     spec = _require_spec(platform_provider_id)
     # #6838: the platform path decides reasoning from the registry alone; a
     # caller's value never reaches this lane. BYOK passes it through instead.
@@ -749,7 +755,7 @@ async def call_platform_chat_completions(
     )
 
     model_parameters = strip_reasoning(model_parameters)
-    reasoning_effort = reasoning_effort_for_model(model_id)
+    reasoning_effort = reasoning_effort_for_model(model_id) if conversation_depth is None else None
 
     provider_mode = _provider_mode()
 
@@ -813,7 +819,11 @@ async def call_platform_chat_completions(
         except UnsupportedModelParameter as exc:
             raise InvalidRequest(str(exc)) from exc
 
-    if reasoning_effort is not None:
+    if conversation_depth is not None:
+        body.update(conversation_depth.compatible())
+        effort = conversation_depth.effort or (conversation_depth.level or "").lower()
+        note_sent_reasoning(model_id, effort if effort and effort != "none" else None)
+    elif reasoning_effort is not None:
         body[REASONING_FIELD] = reasoning_effort
         note_sent_reasoning(model_id, reasoning_effort)
 
@@ -1019,6 +1029,8 @@ async def stream_platform_chat_completions(
     temperature: float | None = None,
     max_tokens: int | None = None,
     model_parameters: dict[str, Any] | None = None,
+    conversation_depth: WireDepth | None = None,
+    conversation_turn: bool = False,
     tools: list[dict[str, Any]] | None = None,
     tool_choice: Any = None,
     transport: httpx.AsyncBaseTransport | None = None,
@@ -1032,7 +1044,7 @@ async def stream_platform_chat_completions(
     """
     import os
 
-    messages = _messages_for_model(messages, model_id)
+    messages = _messages_for_model(messages, model_id, preserve_input=conversation_turn)
     spec = _require_spec(platform_provider_id)
     # #6838: the platform path decides reasoning from the registry alone; a
     # caller's value never reaches this lane. BYOK passes it through instead.
@@ -1043,11 +1055,17 @@ async def stream_platform_chat_completions(
     )
 
     model_parameters = strip_reasoning(model_parameters)
-    reasoning_effort = reasoning_effort_for_model(model_id)
+    reasoning_effort = reasoning_effort_for_model(model_id) if conversation_depth is None else None
     # thought-summary stream: the Owner's per-model switch decides whether the
     # stream is asked to include thinking summaries at all. An unsupported
     # model keeps today's exact wire.
-    thought_summary_enabled = thought_summary_enabled_for_model(model_id)
+    thought_summary_enabled = thought_summary_enabled_for_model(model_id) and (
+        conversation_depth is None or (
+            conversation_depth.effort not in (None, "none")
+            or conversation_depth.level is not None
+            or bool(conversation_depth.budget)
+        )
+    )
 
     if tools and platform_provider_id != "opencode-go":
         from .google_provider import require_stream_tool_support
@@ -1118,6 +1136,7 @@ async def stream_platform_chat_completions(
             model_parameters=tool_model_parameters or None, transport=transport,
             include_thoughts=request_thoughts,
             policy_effort=reasoning_effort if request_thoughts else None,
+            **({"depth_config": conversation_depth.native()} if conversation_depth is not None else {}),
         )
         saw_first_byte = False
         try:
@@ -1191,7 +1210,11 @@ async def stream_platform_chat_completions(
         except UnsupportedModelParameter as exc:
             raise InvalidRequest(str(exc)) from exc
 
-    if reasoning_effort is not None:
+    if conversation_depth is not None:
+        body.update(conversation_depth.compatible())
+        effort = conversation_depth.effort or (conversation_depth.level or "").lower()
+        note_sent_reasoning(model_id, effort if effort and effort != "none" else None)
+    elif reasoning_effort is not None:
         body[REASONING_FIELD] = reasoning_effort
         note_sent_reasoning(model_id, reasoning_effort)
 

@@ -40,6 +40,7 @@ from .claw_desktop_intent import (
 )
 
 import asyncio
+from dataclasses import replace
 import inspect
 import json
 import time
@@ -536,6 +537,10 @@ async def claw_general_execute(request: Request) -> JSONResponse | Response:
     pc_files_device_id = catalog["pc_files_device_id"]
     pc_browser_device_id = catalog["pc_browser_device_id"]
     central_route_model_id = catalog["central_route_model_id"]
+    conversation_plan = route.get("conversation_plan")
+    turn_options = conversation_plan.wire if conversation_plan is not None else None
+    if turn_options is not None and central_route_model_id != conversation_plan.model_id:
+        turn_options = replace(turn_options, depth=None, input_chars=None, model_override=False)
 
     live_requested = (
         request.headers.get(CLAW_LIVE_REQUEST_HEADER, "").strip()
@@ -587,31 +592,34 @@ async def claw_general_execute(request: Request) -> JSONResponse | Response:
     pc_delegation = context["pc_delegation"]
     await record_used_skill(request, skill_use, run.run_id, user_text)
 
+    dispatch_args = {"product_tier": product_tier, "subject_id": subject_id,
+                 "identity_tier_id": identity_tier_id}
+    if initial_pc_capture:
+        dispatch_args["desktop_capture"] = True
+        dispatch_args["desktop_device_id"] = desktop_device_id
+    if initial_pc_drive_query:
+        dispatch_args["pc_drive_query"] = True
+        if desktop_device_id is not None:
+            # Carries the SAME server-verified target the context named;
+            # the Engine forwards it to the signed Mesh dispatch.
+            dispatch_args["desktop_device_id"] = desktop_device_id
+    if pc_files_requested:
+        dispatch_args["pc_files_query"] = True
+        dispatch_args["pc_files_device_id"] = pc_files_device_id
+    if pc_browser_requested:
+        dispatch_args["pc_browser_query"] = True
+        dispatch_args["pc_browser_device_id"] = pc_browser_device_id
+    if initial_pc_drive_query or pc_files_requested or pc_browser_requested:
+        dispatch_args["pc_action_context"] = pc_action_context
+        dispatch_args["pc_delegation"] = pc_delegation
+    if central_route_model_id is not None:
+        dispatch_args["central_route_model_id"] = central_route_model_id
+    if turn_options is not None:
+        dispatch_args["conversation_options"] = turn_options
+    if combined_system_context is not None:
+        dispatch_args["additional_system_context"] = combined_system_context
+
     if live_requested:
-        live_args = {"product_tier": product_tier, "subject_id": subject_id,
-                     "identity_tier_id": identity_tier_id}
-        if initial_pc_capture:
-            live_args["desktop_capture"] = True
-            live_args["desktop_device_id"] = desktop_device_id
-        if initial_pc_drive_query:
-            live_args["pc_drive_query"] = True
-            if desktop_device_id is not None:
-                # Carries the SAME server-verified target the context named;
-                # the Engine forwards it to the signed Mesh dispatch.
-                live_args["desktop_device_id"] = desktop_device_id
-        if pc_files_requested:
-            live_args["pc_files_query"] = True
-            live_args["pc_files_device_id"] = pc_files_device_id
-        if pc_browser_requested:
-            live_args["pc_browser_query"] = True
-            live_args["pc_browser_device_id"] = pc_browser_device_id
-        if initial_pc_drive_query or pc_files_requested or pc_browser_requested:
-            live_args["pc_action_context"] = pc_action_context
-            live_args["pc_delegation"] = pc_delegation
-        if central_route_model_id is not None:
-            live_args["central_route_model_id"] = central_route_model_id
-        if combined_system_context is not None:
-            live_args["additional_system_context"] = combined_system_context
         async def after_verified_live_completion(answer: str) -> str | None:
             # Runs after validated terminal P01 completion, never on pause,
             # failure, disconnect or an unverified/empty answer.
@@ -638,33 +646,11 @@ async def claw_general_execute(request: Request) -> JSONResponse | Response:
                 await _settle_staged_run_status(request, run.run_id, "cancelled")
 
         return with_history_reference_header(live_skill_response(
-            adapter, run, live_args, after_verified_live_completion,
+            adapter, run, dispatch_args, after_verified_live_completion,
             after_live_terminal_without_answer, search_sources, skill_use,
         ), history_use)
 
     try:
-        dispatch_args = {"product_tier": product_tier, "subject_id": subject_id,
-                         "identity_tier_id": identity_tier_id}
-        if initial_pc_capture:
-            dispatch_args["desktop_capture"] = True
-            dispatch_args["desktop_device_id"] = desktop_device_id
-        if initial_pc_drive_query:
-            dispatch_args["pc_drive_query"] = True
-            if desktop_device_id is not None:
-                dispatch_args["desktop_device_id"] = desktop_device_id
-        if pc_files_requested:
-            dispatch_args["pc_files_query"] = True
-            dispatch_args["pc_files_device_id"] = pc_files_device_id
-        if pc_browser_requested:
-            dispatch_args["pc_browser_query"] = True
-            dispatch_args["pc_browser_device_id"] = pc_browser_device_id
-        if initial_pc_drive_query or pc_files_requested or pc_browser_requested:
-            dispatch_args["pc_action_context"] = pc_action_context
-            dispatch_args["pc_delegation"] = pc_delegation
-        if central_route_model_id is not None:
-            dispatch_args["central_route_model_id"] = central_route_model_id
-        if combined_system_context is not None:
-            dispatch_args["additional_system_context"] = combined_system_context
         answer_started = time.perf_counter()
         outcome = await adapter.execute(run, **dispatch_args)
         _claw_stage(CLAW_STAGE_ANSWER, answer_started)

@@ -23,6 +23,10 @@ from .b14_client import (
     _chat_product_identity_instruction,
 )
 from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
+from .conversation_model_options import (
+    fallback_turn_options, prepare_conversation_turn, turn_dispatch_kwargs,
+)
+from padiem_ai_core.conversation_bounds import conversation_turn_scope
 from .central_model_route_runtime import (
     chat_request_tier_context,
     resolve_chat_fallback_model_id,
@@ -460,12 +464,13 @@ async def _answer_orchestration_intake(
                 tier_denial = await selected_grade_denial(request, uid, raw["tier"])
                 if tier_denial is not None:
                     return tier_denial, {}
-            async with chat_request_tier_context(request, raw["tier"]):
+        refusal, plan = await prepare_conversation_turn(request, uid, raw, _latest_user(messages), conversation_id)
+        if refusal is not None:
+            return refusal, {}
+        request.state.conversation_model_plan = plan
+        if "tier" in raw or plan is not None:
+            async with chat_request_tier_context(request, raw.get("tier", "free")):
                 policy = resolve_request_model_policy(messages)
-                # #5347: the Chat stream route composes the product identity while
-                # the server-verified tier context is bound. The Engine lane has no
-                # B14 product default, so the same render is sampled here and
-                # carried on the Engine wire.
                 product_identity = _chat_product_identity_instruction()
         else:
             policy = resolve_model_policy(messages)
@@ -572,6 +577,7 @@ async def _answer_orchestration_direct(
                 additional_system_context=answer_context,
                 product_identity=product_identity,
                 timeout_seconds=answer_budget_seconds,
+                **turn_dispatch_kwargs(request),
             ),
             timeout=answer_budget_seconds,
         )
@@ -811,6 +817,7 @@ async def _answer_orchestration(request: Request, timing: OrchestrationTiming) -
             pc_tools=pc_context["pc_tools"], subject_id=pc_context["subject_id"],
             session_id=pc_run_id, additional_system_context=answer_context,
             product_identity=product_identity,
+            **turn_dispatch_kwargs(request),
             **({"pc_action_context": action_context} if action_context is not None else {}),
             **({"pc_delegation": pc_delegation} if pc_delegation is not None else {}),
         )
@@ -858,6 +865,7 @@ async def _answer_orchestration(request: Request, timing: OrchestrationTiming) -
             user_text=user_text, conversation_id=conversation_id,
             additional_system_context=answer_context, product_identity=product_identity,
             timeout_seconds=answer_budget_seconds,
+            **turn_dispatch_kwargs(request),
         )
 
         async def completed_stream(result):
@@ -1265,7 +1273,7 @@ async def _model_first_json(
                     502,
                 )
             normalized_tier, policy, tools = next_candidate
-            with request_tier_context(normalized_tier, model_id=policy.model_id):
+            with request_tier_context(normalized_tier, model_id=policy.model_id), conversation_turn_scope(fallback_turn_options(request)):
                 await _consume_json_stream(policy, tools)
     except Exception as exc:
         return _model_first_error_response(exc)
@@ -1463,7 +1471,7 @@ async def _model_first_ndjson(
             if thought_emitted:
                 yield line({"type": "thought_reset"})
             normalized_tier, policy, tools = next_candidate
-            with request_tier_context(normalized_tier, model_id=policy.model_id):
+            with request_tier_context(normalized_tier, model_id=policy.model_id), conversation_turn_scope(fallback_turn_options(request)):
                 async for chunk in _iter_ndjson_attempt(policy, tools):
                     yield chunk
 

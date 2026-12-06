@@ -76,6 +76,7 @@ _MODEL_POLICY_FIELDS = frozenset(
         # #3977: explicitly requested provider-native overrides. Absent means
         # no such field is sent; there is no synthesized value in this layer.
         "model_parameters",
+        "conversation_options",
     }
 )
 
@@ -268,7 +269,11 @@ def _normalize_model_policy(
     ):
         raise ValueError("model_policy.max_retries must be an integer or None")
 
+    from .conversation_bounds import ConversationTurnOptions
+
+    options = policy.get("conversation_options")
     routing = B14RoutingOptions(
+        conversation_options=ConversationTurnOptions.parse(options) if options is not None else None,
         required_capabilities=(
             agent.required_capabilities if agent.required_capabilities else None
         ),
@@ -314,7 +319,7 @@ def _error_class_for_b14(code: str) -> ErrorClass:
         "upstream_response_too_large",
     }:
         return ErrorClass.PROVIDER_BAD_RESPONSE
-    if code in {"upstream_request_error", "custom_provider_reasoning_rejected"}:
+    if code in {"upstream_request_error", "custom_provider_reasoning_rejected", "input_too_long"}:
         return ErrorClass.INPUT_ERROR
     return ErrorClass.INTERNAL_ERROR
 
@@ -325,6 +330,7 @@ def _safe_message_for_b14(code: str) -> str:
         "upstream_rate_limited": "Model execution is temporarily rate limited.",
         "upstream_auth_error": "Model execution authorization failed.",
         "upstream_request_error": "Model execution request was rejected.",
+        "input_too_long": "Conversation input is too long.",
         "custom_provider_reasoning_rejected": "Model execution rejected the reasoning effort.",
         "upstream_server_error": "Model execution service failed.",
         "upstream_unavailable": "Model execution service is unavailable.",

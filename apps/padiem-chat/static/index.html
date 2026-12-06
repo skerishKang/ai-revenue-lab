@@ -133,6 +133,7 @@
   <link rel="stylesheet" href="./padiem-settings.css" />
   <link rel="stylesheet" href="./panel-cells-8001.css" />
   <link rel="stylesheet" href="./active-title-shimmer.css" />
+  <link rel="stylesheet" href="./conversation-model-options.css">
 </head>
 <body>
   <div class="app-shell" data-state="home" data-page-id="home" data-layout-variant="conversation">
@@ -1286,6 +1287,15 @@
           <p class="claw-model-choice" hidden><span data-locale-key="tier">AI 등급</span>
             <small id="clawVerifiedModelHint" role="status" aria-live="polite"></small>
           </p>
+          <div class="conversation-options" id="conversationModelOptions" hidden>
+            <div class="conversation-option-fields">
+              <label hidden>모델<select id="conversationModel"></select></label>
+              <label hidden>생각 깊이<select id="conversationDepth"></select></label>
+              <label hidden>입력 길이 (자)<input type="number" id="conversationInputLength" step="1" aria-describedby="conversationInputRange"><small id="conversationInputRange"></small></label>
+            </div>
+            <p id="conversationOptionsNotice" role="status" hidden>답이 느리고 사용량이 더 들어요.</p>
+            <p id="conversationOptionsStatus" role="status" hidden></p>
+          </div>
           <label for="messageInput" class="sr-only" data-locale-key="message-input-label">메시지 입력</label>
           <textarea id="messageInput" rows="1" data-locale-placeholder="input" placeholder="무엇이든 물어보세요" autocomplete="off"></textarea>
           <p id="composerInlineHint" class="composer-inline-hint" role="status" aria-live="polite" aria-atomic="true" hidden></p>
@@ -1444,6 +1454,7 @@
   <script src="./chat-pc-result-recovery.js"></script>
   <script src="./pc-scope-notice.js"></script>
   <script src="./conversation-state.js"></script>
+  <script src="./conversation-model-options.js"></script>
   <script src="./shared-conversation-scroll.js"></script>
   <script src="./shared-answer-copy.js"></script>
   <script src="./shared-tooltip.js"></script>

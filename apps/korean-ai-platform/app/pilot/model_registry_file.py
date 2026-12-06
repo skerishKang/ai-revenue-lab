@@ -14,6 +14,7 @@ import re
 import tempfile
 from pathlib import Path
 from .reasoning_policy import normalize_policy
+from .conversation_policy import validate_model_policies, validate_selection
 from .platform_secrets import (
     CredentialSource, PlatformProviderSpec, register_platform_provider
 )
@@ -151,6 +152,7 @@ def _empty_catalog() -> None:
     from .catalog import CATALOG_BY_ID, CATALOG_MODELS
     CATALOG_BY_ID.clear()
     CATALOG_MODELS.clear()
+    CONVERSATION_MODEL_SELECTION.clear()
 
 
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$")
@@ -167,7 +169,8 @@ _REQUIRED_PROVIDER_KEYS = {
 }
 _OPTIONAL_PROVIDER_KEYS = {"extra_headers", "display_name", "wire_format"}
 _REQUIRED_ROOT_KEYS = {"schema_version", "comment", "providers", "models", "groups"}
-_OPTIONAL_ROOT_KEYS = {"retired_models"}
+_OPTIONAL_ROOT_KEYS = {"retired_models", "conversation_model_selection"}
+CONVERSATION_MODEL_SELECTION: dict[str, bool] = {}
 _HEADER_NAME = re.compile(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]{1,64}$")
 _HEADER_VALUE = re.compile(r"^[\x20-\x7e]{0,512}$")
 _RESERVED_HEADERS = frozenset({
@@ -266,7 +269,7 @@ def merge_overlay(base: dict, overlay: dict) -> dict:
     merged = json.loads(json.dumps(base))
     if not overlay:
         return merged
-    unknown = set(overlay) - {"schema_version", "providers", "models", "retired_models"}
+    unknown = set(overlay) - {"schema_version", "providers", "models", "retired_models", "conversation_model_selection"}
     if unknown:
         raise ModelRegistryError("overlay: unexpected keys")
     if "schema_version" in overlay and overlay["schema_version"] != 1:
@@ -276,6 +279,10 @@ def merge_overlay(base: dict, overlay: dict) -> dict:
     if not isinstance(providers, dict):
         raise ModelRegistryError("overlay: providers must be a mapping")
     merged["providers"].update(json.loads(json.dumps(providers)))
+    if "conversation_model_selection" in overlay:
+        selection = overlay["conversation_model_selection"]
+        validate_selection(selection)
+        merged["conversation_model_selection"] = {**merged.get("conversation_model_selection", {}), **selection}
 
     models = overlay.get("models", [])
     if not isinstance(models, list):
@@ -387,7 +394,7 @@ def write_overlay(update: dict, path: Path | None = None) -> dict:
     The effective document is validated before the overlay file is replaced, so
     a rejected edit never becomes the thing the next boot reads.
     """
-    if not isinstance(update, dict) or set(update) - {"providers", "models", "retired_models"}:
+    if not isinstance(update, dict) or set(update) - {"providers", "models", "retired_models", "conversation_model_selection"}:
         raise ModelRegistryError("overlay: invalid update")
     current = read_overlay(path)
     merged_overlay = {
@@ -397,6 +404,12 @@ def write_overlay(update: dict, path: Path | None = None) -> dict:
         "retired_models": list(current.get("retired_models") or []),
     }
     merged_overlay["providers"].update(json.loads(json.dumps(update.get("providers") or {})))
+    selection = current.get("conversation_model_selection", {})
+    selection_update = update.get("conversation_model_selection", {})
+    validate_selection(selection)
+    validate_selection(selection_update)
+    if selection or selection_update:
+        merged_overlay["conversation_model_selection"] = {**selection, **selection_update}
     rows = {row.get("id"): row for row in merged_overlay["models"] if isinstance(row, dict)}
     order = [row.get("id") for row in merged_overlay["models"] if isinstance(row, dict)]
     for row in update.get("models") or []:
@@ -595,6 +608,10 @@ def validate_registry(data: dict) -> dict:
     root_keys = set(data)
     if not _REQUIRED_ROOT_KEYS <= root_keys or root_keys - _REQUIRED_ROOT_KEYS - _OPTIONAL_ROOT_KEYS:
         raise ModelRegistryError("root: unexpected/missing keys")
+    try:
+        validate_selection(data.get("conversation_model_selection", {}))
+    except ValueError as exc:
+        raise ModelRegistryError("invalid conversation model selection") from exc
     if data["schema_version"] != 1 or not isinstance(data["comment"],str):
         raise ModelRegistryError("unsupported B14 registry schema")
     if not isinstance(data["providers"],dict) or not data["providers"]:
@@ -644,7 +661,7 @@ def validate_registry(data: dict) -> dict:
         # #6858: the Owner overlay carries the per-model reasoning block on an
         # otherwise exact row. Everything outside {expected, +reasoning} stays a
         # hard error, and the block itself must normalise or the boot aborts.
-        if not expected <= keys or keys - expected - {"reasoning", "visible_tiers", "default_candidate"}:
+        if not expected <= keys or keys - expected - {"reasoning", "visible_tiers", "default_candidate", "conversation_policy"}:
             raise ModelRegistryError("model: unexpected/missing keys")
         validate_model_visibility(m)
         if "reasoning" in m:
@@ -671,6 +688,10 @@ def validate_registry(data: dict) -> dict:
             raise ModelRegistryError("unknown model capability: " + unknown[0])
         if not isinstance(m["context_window"],int) or m["context_window"]<0 or isinstance(m["context_window"],bool):
             raise ModelRegistryError("invalid context window")
+        try:
+            validate_model_policies(m, data["providers"][m["provider_id"]])
+        except ValueError as exc:
+            raise ModelRegistryError("invalid conversation model policy") from exc
         for field in ("input_price_usd_per_1m","output_price_usd_per_1m"):
             val=m[field]
             if val is not None and (isinstance(val,bool) or not isinstance(val,(float,int)) or val<0):
@@ -785,10 +806,13 @@ def install_models(data:dict|None=None) -> None:
             thought_summary_enabled=thought_summary,
             visible_tiers=tuple(raw["visible_tiers"]) if "visible_tiers" in raw else None,
             default_candidate=raw.get("default_candidate", False),
+            conversation_policy=raw.get("conversation_policy"),
             sort_order=index,enabled=(raw["enabled"] and data["providers"][raw["provider_id"]]["enabled"]),
         ))
     CATALOG_BY_ID.clear()
     CATALOG_MODELS.clear()
+    CONVERSATION_MODEL_SELECTION.clear()
+    CONVERSATION_MODEL_SELECTION.update(data.get("conversation_model_selection", {}))
     for spec in specs:
         register_platform_provider(spec)
     for model in parsed:

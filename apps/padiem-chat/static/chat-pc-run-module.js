@@ -247,7 +247,10 @@
         // released here too; it must not stay on a turn that has already answered.
         window.PadiemChatLifecycle?.applyRuntimeLabel?.(article, "", "status");
         deps.conversationState.setProduct?.(product);
-        if (result.conversationId) deps.conversationState.setConversationId(result.conversationId, product);
+        if (result.conversationId) {
+          window.PadiemConversationOptions?.saveForNewConversation(result.conversationId, contextSnapshot);
+          deps.conversationState.setConversationId(result.conversationId, product);
+        }
         deps.conversationState.commitAssistant(outboundMessages, result.answer);
         deps.conversationState.setProduct?.(deps.conversationProduct);
         PadiemChatLifecycle.set(article, deps.MESSAGE_LIFECYCLE.COMPLETED);
@@ -286,6 +289,7 @@
           return false;
         }
         if (first.conversationId) {
+          window.PadiemConversationOptions?.saveForNewConversation(first.conversationId, contextSnapshot);
           deps.conversationState.setConversationId(first.conversationId, contextSnapshot.product);
         }
         PadiemChatLifecycle.set(article, deps.MESSAGE_LIFECYCLE.STREAMING);

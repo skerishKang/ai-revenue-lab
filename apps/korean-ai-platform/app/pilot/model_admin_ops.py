@@ -18,8 +18,11 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route, Router
 
-from app.pilot.model_audit_pages import InvalidAuditCursor, read_audit_page
+from padiem_ai_core.conversation_bounds import CONVERSATION_GRADES, model_input_budget, model_selection_enabled
+
+from app.pilot.conversation_policy import input_char_ceiling, supported_depth_wires, validate_model_policies
 from app.pilot.model_admin_probe import CHAT_COMPLETIONS, check_connection, probe_outcome
+from app.pilot.model_audit_pages import InvalidAuditCursor, read_audit_page
 from app.pilot.reasoning_policy import normalize_policy
 from app.pilot.service_proof import service_proof_denial
 
@@ -258,7 +261,7 @@ def _draft_model(raw: Any, registry: dict) -> tuple[dict | None, str, bool]:
     if not isinstance(raw, dict) or not ({"visible_tiers", "default_candidate"} & raw.keys()):
         model, reason = _clean_model(raw)
         return model, reason, False
-    if not _DRAFT_REQUIRED <= raw.keys() or raw.keys() - _DRAFT_REQUIRED - {"id"}:
+    if not _DRAFT_REQUIRED <= raw.keys() or raw.keys() - _DRAFT_REQUIRED - {"id", "context_window"}:
         return None, "model_unexpected_fields", True
     provider_id, upstream_id = raw["provider_id"], raw["upstream_model"]
     if not isinstance(provider_id, str) or not isinstance(upstream_id, str):
@@ -282,7 +285,9 @@ def _draft_model(raw: Any, registry: dict) -> tuple[dict | None, str, bool]:
         }
     else:
         base = {key: value for key, value in previous.items()
-                if key not in {"reasoning", "visible_tiers", "default_candidate"}}
+                if key not in {"reasoning", "visible_tiers", "default_candidate", "conversation_policy"}}
+    if "context_window" in raw:
+        base["context_window"] = raw["context_window"]
     model, reason = _clean_model({**base, **simple_fields}, allow_unknown_context=True)
     if model is None:
         return None, reason, True
@@ -330,7 +335,19 @@ async def _registry_payload() -> dict[str, Any]:
             {"provider_id": provider_id, **{k: v for k, v in entry.items() if k != "extra_headers"}}
             for provider_id, entry in sorted(data["providers"].items())
         ],
-        "models": data["models"],
+        "models": [
+            {**row, "depth_wires": list(supported_depth_wires(
+                row["provider_id"], data["providers"][row["provider_id"]].get("wire_format"),
+            )), "input_ceilings": {
+                grade: input_char_ceiling(model_input_budget(row["context_window"]), grade)
+                for grade in CONVERSATION_GRADES
+            }}
+            for row in data["models"]
+        ],
+        "conversation_model_selection": {
+            grade: model_selection_enabled(data.get("conversation_model_selection", {}), grade)
+            for grade in CONVERSATION_GRADES
+        },
         "retired_models": sorted(data.get("retired_models") or []),
         "groups": data["groups"],
         "slot_usage": [
@@ -488,6 +505,50 @@ def _install(effective: dict[str, Any]) -> None:
     _registry().install_models(effective)
 
 
+def _apply_conversation_policy(payload: dict, registry: dict):
+    """The signed registration endpoint also edits policy on an installed model."""
+    change = payload.get("conversation_policy")
+    invalid = _error("conversation_policy_invalid", "등급·모델의 허용 범위와 기본값을 확인해 주세요.", status=400)
+    if (
+        set(payload) != {"conversation_policy", "actor_id"} or not isinstance(change, dict)
+        or change.get("tier") not in CONVERSATION_GRADES
+    ):
+        return invalid
+    tier = change["tier"]
+    update: dict[str, Any]
+    audit: dict[str, Any] = {
+        "action": "conversation_policy_update", "actor_id": _actor(payload), "tier": tier,
+    }
+    if set(change) == {"tier", "select_model"} and type(change["select_model"]) is bool:
+        update = {"conversation_model_selection": {tier: change["select_model"]}}
+        audit.update(changed_fields=["select_model"], enabled=change["select_model"])
+    elif set(change) == {"tier", "model_id", "policy"}:
+        model = _find_model(registry, change["model_id"])
+        if model is None:
+            return _error("model_not_registered", "등록된 모델이 아닙니다.", status=404)
+        previous = model.get("conversation_policy", {})
+        policy = change["policy"]
+        candidate = {**model, "conversation_policy": {**previous, tier: policy}}
+        try:
+            validate_model_policies(candidate, registry["providers"][model["provider_id"]])
+        except ValueError:
+            return invalid
+        update = {"models": [candidate]}
+        audit.update(model_id=model["id"], changed_fields=[
+            field for field, value in sorted(policy.items())
+            if field not in previous.get(tier, {}) or previous[tier][field] != value
+        ])
+    else:
+        return invalid
+    try:
+        _append_audit({**audit, "result": "requested"})
+        effective = _registry().write_overlay(update)
+        _install(effective)
+    except Exception:
+        return _error("b14_model_registry_write_failed", "대화 설정을 저장하지 못했습니다.", status=503)
+    return _ok({"tier": tier})
+
+
 async def model_ops_model_apply(request: Request):
     guard = await _guard(request)
     if guard is not None:
@@ -501,6 +562,8 @@ async def model_ops_model_apply(request: Request):
             registry = registry_file.read_registry()
         except Exception:
             return _error("b14_model_registry_unavailable", "모델 등록 정보를 읽지 못했습니다.", status=503)
+        if "conversation_policy" in payload:
+            return _apply_conversation_policy(payload, registry)
         toggle_only = "model" not in payload and "model_id" in payload
         if toggle_only:
             if set(payload) - {"model_id", "enabled", "actor_id"} or type(payload.get("enabled")) is not bool:
@@ -543,6 +606,8 @@ async def model_ops_model_apply(request: Request):
         if existing is not None and not compact and "visible_tiers" in existing:
             write_row = {**write_row, "visible_tiers": existing["visible_tiers"],
                          "default_candidate": existing["default_candidate"]}
+        if existing is not None and "conversation_policy" in existing:
+            write_row = {**write_row, "conversation_policy": existing["conversation_policy"]}
         update: dict[str, Any] = {"models": [write_row]}
         if "provider" in payload:
             update["providers"] = {model_row["provider_id"]: effective_provider}
@@ -829,7 +894,7 @@ async def model_ops_audit(request: Request):
         return _error("invalid_audit_cursor", "감사 기록의 다음 위치가 올바르지 않습니다.", status=400)
     # Historic audit lines included key length and tail. Project only operation metadata.
     safe_fields = {"at", "actor_id", "action", "result", "model_id", "provider_id",
-                   "slot", "slot_number", "enabled", "visible_tiers", "default_candidate", "changed_fields"}
+                   "slot", "slot_number", "enabled", "visible_tiers", "default_candidate", "changed_fields", "tier"}
     return _ok({"entries": [{key: val for key, val in row.items() if key in safe_fields}
                             for row in entries], "next_cursor": cursor})
 

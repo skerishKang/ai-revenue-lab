@@ -16,6 +16,7 @@
     // when the user navigated to the other product while it was in flight.
     deps.conversationState.setProduct?.(contextSnapshot.product);
     deps.conversationState.commitAssistant(outboundMessages, data.answer);
+    window.PadiemConversationOptions?.saveForNewConversation(data.conversation_id, contextSnapshot);
     if (typeof data.conversation_id === "string") deps.conversationState.setConversationId(data.conversation_id);
     deps.conversationState.setProduct?.(deps.conversationProduct);
     if (!signal?.aborted) window.PadiemChatPcSessionModule?.render?.(data, sessionScope);
@@ -47,6 +48,7 @@
     // when the user navigated to the other product while it was in flight.
     deps.conversationState.setProduct?.(contextSnapshot.product);
     deps.conversationState.commitAssistant(outboundMessages, answer);
+    window.PadiemConversationOptions?.saveForNewConversation(data.conversation_id, contextSnapshot);
     if (typeof data.conversation_id === "string") deps.conversationState.setConversationId(data.conversation_id);
     deps.conversationState.setProduct?.(deps.conversationProduct);
     // #4469: render the terminal sources the backend already validated and sent
@@ -450,6 +452,7 @@
             && typeof data.run_id === "string"
             && typeof data.conversation_id === "string") {
           const pendingConversationId = data.conversation_id;
+          window.PadiemConversationOptions?.saveForNewConversation(pendingConversationId, contextSnapshot);
           deps.conversationState.setConversationId(pendingConversationId, contextSnapshot.product);
           PadiemChatLifecycle.set(article, deps.MESSAGE_LIFECYCLE.STREAMING);
           void deps.waitForAcceptedPcRun(article, data, outboundMessages, signal, contextSnapshot.product)
@@ -620,8 +623,7 @@
         contextSnapshot.pcRunId = pcRunId;
         payload.pc_run_id = pcRunId;
       }
-      // #6828: grade-only Claw execution. No per-request model id is sent;
-      // the server resolves the grade route. BYOK remains a separate Chat lane.
+      window.PadiemConversationOptions?.addToRequest(payload, contextSnapshot);
 
       // #3539: the routing decision arrives as a submit-time snapshot. It is
       // NEVER re-derived from live shell state here, because showConversation()
@@ -753,6 +755,7 @@
       }
       return false;
     } finally {
+      window.PadiemConversationOptions?.afterTurn();
       if (deps.activeRequestController === controller) {
         deps.activeRequestController = null;
         deps.activeRequestArticle = null;

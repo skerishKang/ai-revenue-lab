@@ -23,6 +23,7 @@ from .mcp_gateway_transport import MCP_GATEWAY_PATH, mcp_gateway_endpoint
 from .mcp_oauth import mcp_oauth_routes
 
 from .chat_routes import api_chat, api_chat_stream
+from .conversation_model_options import PATH as CONVERSATION_OPTIONS_PATH, conversation_options_endpoint
 
 from .byok_routes import (
     byok_detect, byok_register,
@@ -75,6 +76,7 @@ def register_chat_routes(routes: list) -> None:
         ),
         Route("/api/chat/stream", api_chat_stream, methods=["POST"]),
         Route("/api/chat", api_chat, methods=["POST"]),
+        Route(CONVERSATION_OPTIONS_PATH, conversation_options_endpoint, methods=["GET", "PUT"]),
         Route("/api/byok/detect", byok_detect, methods=["POST"]),
         Route("/api/byok/register", byok_register, methods=["POST"]),
         Route("/api/files/ticket", file_upload_ticket, methods=["POST"]),

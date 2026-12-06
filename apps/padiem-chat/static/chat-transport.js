@@ -87,6 +87,10 @@
         }
       case "input_schema_rejected":
         return "보낸 내용을 확인할 수 없습니다. 내용을 확인한 뒤 다시 시도해 주세요.";
+      case "input_too_long":
+        return "보낼 수 있는 입력 길이를 넘었어요. 핵심만 남기거나 여러 메시지로 나눠 보내 주세요.";
+      case "conversation_options_unavailable":
+        return "대화 옵션을 확인하지 못했어요. 잠시 후 다시 시도해 주세요.";
       case "orchestration_not_applicable":
         // The lane handed the turn back (connector-tool routing) or the
         // fallback could not finish. The user copy stays one general retry

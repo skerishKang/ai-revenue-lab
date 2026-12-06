@@ -1429,6 +1429,16 @@
  },
  {
   "type": "Route",
+  "path": "/api/chat/conversation-options",
+  "methods": [
+   "GET",
+   "HEAD",
+   "PUT"
+  ],
+  "endpoint": "conversation_options_endpoint"
+ },
+ {
+  "type": "Route",
   "path": "/api/byok/detect",
   "methods": [
    "POST"

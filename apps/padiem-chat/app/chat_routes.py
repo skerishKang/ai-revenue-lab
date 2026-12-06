@@ -37,7 +37,9 @@ from .documents import DocumentAttachment, build_documents_context, build_projec
 from .grounding import GroundedChatService, GroundingError, grounding_fallback_fields
 from .history import HISTORY_PREVIEW_SUFFIX, MAX_HISTORY_MESSAGE_CHARS, MAX_MODEL_CONTEXT_BYTES, HistoryContextIncomplete, HistoryForbidden, HistoryStore, PRODUCT_SCOPE_CHAT, build_project_context
 from .model_policy import model_supports, request_tier_context, resolve_request_model_policy, FREE_B14_MODEL_ID, FREE_FALLBACK_B14_MODEL_ID
+from padiem_ai_core.conversation_bounds import conversation_turn_scope
 from .central_model_route_runtime import chat_request_tier_context
+from .conversation_model_options import prepare_conversation_turn, turn_options_for_request
 from .final_dispatch_guard_wiring import apply_guard_to_client, create_guard_from_request
 from .member_grade_access import selected_admin_denial, selected_grade_denial
 from .connector_result_context import connector_result_context_chars, cut_connector_result
@@ -677,6 +679,11 @@ async def _api_chat_stream_intake(request: Request, timing: ChatStreamTiming):
             tier_denial = await selected_grade_denial(request, uid, raw["tier"])
             if tier_denial is not None:
                 return tier_denial, None
+    if custom is None:
+        refusal, plan = await prepare_conversation_turn(request, uid, raw, _last_user_text(messages), conversation_id)
+        if refusal is not None:
+            return refusal, None
+        request.state.conversation_model_plan = plan
     store: HistoryStore | None = getattr(request.app.state, "history_store", None)
     project_file_store: ProjectFileStore | None = request.app.state.project_file_store
     if browser_project_id is not None and uid is None:
@@ -1171,7 +1178,7 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
             # no longer hold the browser's first byte hostage. The server-
             # resolved tier binding is re-bound for this response task because
             # identity and policy read the request tier at dispatch time.
-            with request_tier_context(tier_id, model_id=route_model):
+            with request_tier_context(tier_id, model_id=route_model), conversation_turn_scope(turn_options_for_request(request)):
                 timing.mark("dispatch")
                 yield _public_sse("meta", {"stream": True})
                 timing.mark("flushed")
@@ -1528,6 +1535,11 @@ async def _api_chat_intake(request: Request):
             tier_denial = await selected_grade_denial(request, uid, raw["tier"])
             if tier_denial is not None:
                 return tier_denial, None
+    if custom is None:
+        refusal, plan = await prepare_conversation_turn(request, uid, raw, _last_user_text(messages), conversation_id)
+        if refusal is not None:
+            return refusal, None
+        request.state.conversation_model_plan = plan
     store: HistoryStore | None = getattr(request.app.state, "history_store", None)
     project_file_store: ProjectFileStore | None = request.app.state.project_file_store
     if browser_project_id is not None and uid is None:

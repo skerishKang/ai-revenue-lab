@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from .conversation_bounds import ConversationTurnOptions
+
 from dataclasses import dataclass, field
 import json
 import math
@@ -266,20 +268,20 @@ def _safe_reason_codes(value: Any) -> tuple[str, ...]:
     return tuple(result)
 
 
+def _b14_error_code(raw: bytes) -> Any:
+    try:
+        data = json.loads(raw)
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    error = data.get("error") if isinstance(data, Mapping) else None
+    return error.get("code") if isinstance(error, Mapping) else None
+
+
 def _b14_reasoning_rejection_code(raw: bytes) -> str | None:
     # A BYOK reasoning choice the model refused is answered with one
     # enumerated code, so the engine can relay an actionable error instead
     # of a generic 400 (#6838).
-    try:
-        data = json.loads(bytes(raw).decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        return None
-    if not isinstance(data, Mapping):
-        return None
-    error = data.get("error")
-    if not isinstance(error, Mapping):
-        return None
-    code = error.get("code")
+    code = _b14_error_code(raw)
     return code if code == "custom_provider_reasoning_rejected" else None
 
 def _b14_rate_limit_diagnostic(raw: bytes) -> str | None:
@@ -353,8 +355,11 @@ class B14RoutingOptions:
     # pins a single provider call per dispatch (#3382 one-shot contract).
     max_retries: int | None = None
     product_tier: str | None = None  # server-selected PADIEM grade, never model alias
+    conversation_options: ConversationTurnOptions | None = None
 
     def __post_init__(self) -> None:
+        if self.conversation_options is not None and not isinstance(self.conversation_options, ConversationTurnOptions):
+            raise ValueError("conversation_options must be validated turn options")
         if self.product_tier is not None and self.product_tier not in ("free", "plus", "pro", "max"):
             raise ValueError("product_tier must be free, plus, pro or max")
 
@@ -379,6 +384,8 @@ class B14RoutingOptions:
             out["max_retries"] = self.max_retries
         if self.product_tier is not None:
             out["product_tier"] = self.product_tier
+        if self.conversation_options is not None:
+            out["conversation_options"] = self.conversation_options.to_dict()
         return out
 
 
@@ -748,6 +755,9 @@ class B14ExecutionClient:
                 diagnostic_class=_b14_rate_limit_diagnostic(raw),
             )
         if 400 <= status_code < 500:
+            if status_code == 422 and _b14_error_code(raw) == "input_too_long":
+                raise B14ExecutionError("input_too_long", "Conversation input is too long.",
+                                        upstream_status_code=status_code)
             reasoning_rejection = _b14_reasoning_rejection_code(raw)
             if reasoning_rejection is not None:
                 raise B14ExecutionError(

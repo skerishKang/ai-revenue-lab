@@ -1,0 +1,196 @@
+"""Owner policy, request admission and existing conversation rows, using fixtures only."""
+from __future__ import annotations
+
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from starlette.testclient import TestClient
+
+from padiem_ai_core.conversation_bounds import current_turn_options
+from padiem_control_plane.model_tier_routes import TierRoute, TierRouteSnapshot
+
+from app.auth import SESSION_COOKIE, create_session_token
+from app.config import Settings
+from app.history import D1HistoryStore
+from app.main import create_app
+from app.model_policy import current_request_route_model
+
+from _support.b66_conversation_isolation import D1Sqlite, OWNER, OTHER_OWNER, setup_database
+
+ORIGIN = "https://chat.test"
+OPTIONS = "/api/chat/conversation-options"
+PRIMARY = "fixture/first"
+SECOND = "fixture/second"
+CID = "chat_" + "c" * 32
+
+
+def _policy(**change):
+    return {"depth_supported": True, "depth_default": "normal",
+            "allowed_depths": ["off", "normal", "deep"],
+            "input_default": 80, "input_max": 140, **change}
+
+
+class Catalog:
+    def __init__(self):
+        self.rows = {
+            model_id: {
+                "model_id": model_id, "name": label, "visible_tiers": ["max", "free"],
+                "b14_enabled": True, "owner_excluded": False,
+                "conversation_policy": {"free": _policy(), "max": _policy(), "admin": _policy()},
+            }
+            for model_id, label in [(PRIMARY, "시험 모델 하나"), (SECOND, "시험 모델 둘")]
+        }
+        self.toggles = {}
+
+    async def conversation_catalog(self):
+        return list(self.rows.values()), self.toggles, {}
+
+
+class Routes:
+    async def snapshot(self, workspace_id):
+        return TierRouteSnapshot(workspace_id, 1, tuple(
+            TierRoute("chat", tier, PRIMARY, SECOND, True) for tier in ("FREE", "MAX")
+        ))
+
+
+class Reply:
+    def __init__(self):
+        self.calls = []
+
+    async def complete(self, messages, **_kwargs):
+        self.calls.append((current_request_route_model(), current_turn_options(), messages[-1]["content"]))
+        return {"answer": "시험 답변"}
+
+
+@pytest.fixture
+def scene(monkeypatch):
+    from app import conversation_model_options as options
+    from app import member_grade_access
+
+    monkeypatch.setattr(member_grade_access, "_PC_TOOL_LIMITS_CACHE", {})
+
+    async def admin(*, user_id):
+        return user_id == OWNER
+
+    db = setup_database()
+    migration = Path(__file__).resolve().parents[1] / "migrations/159_conversation_model_options.sql"
+    db.executescript(migration.read_text(encoding="utf-8"))
+    db.execute(
+        "INSERT INTO conversations(id,user_id,title,created_at,updated_at,product_scope) "
+        "VALUES (?,?,?,?,?,?)", (CID, OTHER_OWNER, "시험 대화", "2026-12-06", "2026-12-06", "b62-chat"),
+    )
+    settings = Settings.from_values(
+        runtime_mode="mock", auth_mode="password", public_base_url=ORIGIN,
+        session_secret="test-conversation-session-signing-key",
+    )
+    app = create_app(settings=settings, history_store=D1HistoryStore(D1Sqlite(db)))
+    app.state.central_model_route_store = Routes()
+    app.state.central_model_admin_authorizer = SimpleNamespace(is_global_model_admin=admin)
+    app.state.b14_model_choice_resolver = Catalog()
+    app.state.b14_client = Reply()
+    monkeypatch.setattr(options, "ADMIN_B14_MODEL_ID", PRIMARY)
+    async def verified(user_id):
+        return user_id == OWNER
+    app.state.b66_member_admin_store = SimpleNamespace(is_google_admin=verified)
+    with TestClient(app, base_url=ORIGIN) as client:
+        client.cookies.set(SESSION_COOKIE, create_session_token(settings, OTHER_OWNER, canonical_session_id="session_fixture_member"))
+        yield client, app.state, settings
+    db.close()
+
+
+def _chat(client, text, selection=None, *, tier="max", route="/api/chat"):
+    payload = {"tier": tier, "messages": [{"role": "user", "content": text}]}
+    if selection is not None:
+        payload["conversation_options"] = selection
+    return client.post(route, json=payload, headers={"Origin": ORIGIN})
+
+
+def test_app_enforces_server_range_before_provider(scene):
+    client, state, _settings = scene
+    state.b14_model_choice_resolver.rows[PRIMARY]["conversation_policy"]["max"] = _policy(
+        allowed_depths=["normal"],
+    )
+    # Model refs, role and the length the user claims never grant authority.
+    outside = {"depth": "deep", "input_chars": 999, "administrator": True}
+    assert _chat(client, "현재도 보통으로 요청합니다.", outside).status_code == 200
+    model_id, options, text = state.b14_client.calls[-1]
+    assert model_id == PRIMARY and text == "현재도 보통으로 요청합니다."
+    assert options.depth is None and options.input_chars is None and not options.administrator
+    over = _chat(client, "가" * 81, outside)
+    assert over.status_code == 422 and over.json()["error"]["code"] == "input_too_long"
+    assert "80자" in over.text and "나눠 보내" in over.text
+    assert len(state.b14_client.calls) == 1
+
+
+def test_allowed_values_dispatch_the_exact_turn_and_new_thread_uses_defaults(scene):
+    client, state, _settings = scene
+    view = client.get(OPTIONS, params={"tier": "max"}).json()
+    first, second = view["models"]
+    assert first["label"] == "시험 모델 하나" and second["label"] == "시험 모델 둘"
+    text = "가" * 119 + "끝"
+    assert _chat(client, text, {"model": second["ref"], "depth": "deep", "input_chars": 120}).status_code == 200
+    model_id, options, sent_text = state.b14_client.calls[-1]
+    assert (model_id, options.depth, options.input_chars, sent_text) == (SECOND, "deep", 120, text)
+    assert _chat(client, "새 대화", {}).status_code == 200
+    assert state.b14_client.calls[-1][0] == PRIMARY
+    assert state.b14_client.calls[-1][1].depth is None
+
+
+def test_grade_switch_and_owner_scoped_saved_choices_reset(scene):
+    client, state, settings = scene
+    assert len(client.get(OPTIONS, params={"tier": "free"}).json()["models"]) == 1
+    catalog = state.b14_model_choice_resolver
+    catalog.toggles["free"] = True
+    free_view = client.get(OPTIONS, params={"tier": "free"})
+    assert len(free_view.json()["models"]) == 2 and "시험 모델" not in free_view.text
+    assert PRIMARY not in free_view.text and SECOND not in free_view.text
+
+    query = {"tier": "max", "conversation_id": CID}
+    view = client.get(OPTIONS, params=query)
+    assert view.status_code == 200, view.text
+    ref = view.json()["models"][1]["ref"]
+    selection = {"model": ref, "depth": "deep", "input_chars": 130}
+    write = client.put(OPTIONS, params=query, json=selection, headers={"Origin": ORIGIN})
+    assert write.status_code == 200, write.text
+    assert client.get(OPTIONS, params=query).json()["selection"]["depth"] == "deep"
+    assert client.get(OPTIONS, params={"tier": "max"}).json()["selection"]["depth"] is None
+
+    settings_row = catalog.rows[SECOND]["conversation_policy"]
+    settings_row["max"] = _policy(allowed_depths=["normal"], input_max=100)
+    narrowed = client.get(OPTIONS, params=query).json()
+    assert narrowed["selection"] == {"tier": "max", "model": ref, "basis": narrowed["models"][1]["basis"],
+                                      "depth": None, "input_chars": None}
+    assert narrowed["models"][1]["depth_choices"] == ["normal"]
+
+    catalog.rows[SECOND]["b14_enabled"] = False
+    disabled = client.get(OPTIONS, params=query).json()
+    assert len(disabled["models"]) == 1 and disabled["selection"]["model"] is None
+    assert client.put(OPTIONS, params=query, json=selection, headers={"Origin": "https://foreign.invalid"}).status_code == 403
+    client.cookies.set(SESSION_COOKIE, create_session_token(settings, OWNER, canonical_session_id="session_fixture_admin"))
+    assert client.get(OPTIONS, params=query).status_code == 404
+
+
+def test_admin_uses_the_model_limit_without_a_member_length_cap(scene):
+    client, state, settings = scene
+    reply = _chat(client, "x" * 400, tier="admin")
+    assert reply.status_code == 403
+    client.cookies.set(SESSION_COOKIE, create_session_token(settings, OWNER, canonical_session_id="session_fixture_admin"))
+    assert _chat(client, "x" * 8500, {"input_chars": 85}, tier="admin").status_code == 200
+    sent = state.b14_client.calls[-1]
+    assert sent[1].administrator and sent[1].input_chars is None and len(sent[2]) == 8500
+    assert _chat(client, "x" * 8500, tier="max").status_code == 200
+    assert state.b14_client.calls[-1][1].administrator
+
+
+def test_stream_and_engine_intake_reject_before_dispatch(scene):
+    client, state, _settings = scene
+    from app.orchestration_bridge import B62EngineOrchestrationBridge
+    from app.orchestration_routes import install_orchestration_routes
+
+    install_orchestration_routes(client.app, B62EngineOrchestrationBridge(client=object(), store=object()))
+    for route in ("/api/chat/stream", "/api/orchestration", "/api/claw/general"):
+        response = _chat(client, "가" * 81, {"input_chars": 5000}, route=route)
+        assert response.status_code == 422, (route, response.text)
+        assert response.json()["error"]["code"] == "input_too_long"
+    assert not state.b14_client.calls

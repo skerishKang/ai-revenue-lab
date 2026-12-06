@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from padiem_ai_core.conversation_bounds import current_turn_options, input_too_long_message
+
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
@@ -237,6 +239,8 @@ def _chat_error(
     *,
     upstream_class: str | None = None,
 ) -> ChatRuntimeError:
+    if code == "input_too_long":
+        return ChatRuntimeError(422, code, input_too_long_message())
     if code == "upstream_timeout":
         return ChatRuntimeError(
             504,
@@ -387,6 +391,9 @@ def _agent_profile(
 
     if product_identity == PADIEM_IDENTITY_INSTRUCTION:
         product_identity = _chat_product_identity_instruction()
+    turn_options = current_turn_options()
+    if turn_options is not None and product_tier is None:
+        product_tier = "free" if turn_options.grade == "admin" else turn_options.grade
     skill_instruction = skill.system_instruction
     if product_identity is not None and skill_instruction:
         system_instruction = f"{product_identity} {skill_instruction}"
@@ -404,6 +411,7 @@ def _agent_profile(
         required_capabilities=required_capabilities,
         model_policy={
             "model": model,
+            **({"conversation_options": turn_options.to_dict()} if turn_options is not None else {}),
             # Keep unchosen sampling absent: B14 honours provider native defaults.
             # B14 offers no external fallback knob at all now: a manual route
             # never substitutes another catalog model, and the owner-pinned
