@@ -18,6 +18,9 @@ AUTO_UPDATE_SWITCH = "PADIEM_PC_HELPER_AUTO_UPDATE_ENABLED"
 #: #8359 F6: the fresh install of a missing helper opens after the refresh has
 #: been proven end to end, so it has a switch of its own behind the first one.
 AUTO_INSTALL_SWITCH = "PADIEM_PC_HELPER_AUTO_INSTALL_ENABLED"
+#: #9496: the one fixed SYSTEM action the server may take on any connected PC, managed or not
+#: (see pc_updater_self_heal). Its own switch, independent of the two above; off unless set.
+SELF_HEAL_SWITCH = "PADIEM_PC_UPDATER_SELF_HEAL_ENABLED"
 MAX_FAILURES = 2
 
 
@@ -29,6 +32,10 @@ def _switch_on(env: Any, name: str) -> bool:
 
 def auto_update_enabled(env: Any) -> bool:
     return _switch_on(env, AUTO_UPDATE_SWITCH)
+
+
+def self_heal_enabled(env: Any) -> bool:
+    return _switch_on(env, SELF_HEAL_SWITCH)
 
 
 def auto_install_enabled(env: Any) -> bool:

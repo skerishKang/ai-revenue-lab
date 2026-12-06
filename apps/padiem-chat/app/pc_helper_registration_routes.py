@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import uuid
 
 from starlette.responses import JSONResponse
@@ -50,6 +51,13 @@ async def registration_view(request, *, device, row, now, allowed=None):
     if allowed is None:
         allowed = await _pc_system_mode_allowed(request, uid=current_user_id(request), device_id=device)
     plan = plan_registration(row, system_allowed=allowed, now=now)
+    if plan["reason"] == "system_denied":
+        # Not a managed PC: the manual and managed lanes never act on it. Only the #9496 self-heal
+        # lane does, and while its switch is off the column keeps saying the PC is left out.
+        from .pc_updater_self_heal import self_heal_view
+
+        healed = await self_heal_view(request, device=device, row=row, env=os.environ)
+        return plan if healed is None else healed
     if plan["action"] in ("reinstall_required", "install"):
         # No refresh receipt can exist for a PC that has nothing to refresh; an
         # install (#8359 F6) is reported as the plan and never executed here.

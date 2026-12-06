@@ -61,7 +61,7 @@
     ko: {
       title: "이 컴퓨터를 연결할게요",
       desc: "처음 한 번만 작은 프로그램을 설치해요.",
-      updateIncluded: "자동 업데이트 포함(설정에서 끌 수 있음)",
+      updateIncluded: "PC 연결 프로그램과 도우미의 자동 갱신 포함(설정에서 끌 수 있음)",
       install: "설치하고 연결하기",
       installing: "설치 파일을 준비하고 있습니다.",
       running: "받은 파일을 눌러 주세요 → [예]를 누르면 끝나요",
@@ -95,7 +95,7 @@
     en: {
       title: "Let's connect this computer",
       desc: "A small install runs once, the first time only.",
-      updateIncluded: "Automatic updates included (can be turned off in settings)",
+      updateIncluded: "Automatic updates of the PC connection program and its helper included (can be turned off in settings)",
       install: "Install and connect",
       installing: "Preparing the install file.",
       running: "Open the downloaded file → choose Yes, and you're done",

@@ -28,7 +28,7 @@
 3. **게시 자체는 여전히 의도적으로 수동**이다. `release-windows-paired-helper.ps1`은 `-Publish`가 없으면 R2에 올리지 않는다. 새 CI 산출물의 해시를 실제 게시용 빌드와 무조건 같다고 가정하지 말고, 게시된 바이트를 운영용 영수증과 각각 대조한다.
 4. 서버는 `CONNECT_VERSION`을 읽어 자동으로 URL을 변경하지 않는다. 아래 네 환경변수 중 한 값이라도 이전 버전을 가리키면 새 버전 제안이 나오지 않거나 manifest가 거절된다. **환경변수 이름과 설정됨/비어 있음 상태만** 배포 기록에 남긴다.
 5. 예약 갱신의 사용자 허용은 별도이다. PC의 `AutoUpdate`가 꺼져 있으면 `update_available_version` 알림만 표시되고 사용자가 그 버전을 허용해야 갱신된다. 사용자 허용이 켜져 있어도 예약 주기는 기동·로그온·6시간이므로 **서버 배포 1시간 안에 자동 갱신 완료를 보장하지 않는다**.
-6. 서버가 관리 대상을 찾아 즉시 유지보수를 시도하려면 `PADIEM_PC_HELPER_AUTO_UPDATE_ENABLED`, `MESH_QUEUE_PC_PROBE`, 관리 대상 표시, 단일 연결 소유자, 관리자 승인, 실제 소유자 세션과 동의, 롤아웃 단계가 모두 맞아야 한다. 신규 설치에는 `PADIEM_PC_HELPER_AUTO_INSTALL_ENABLED`도 필요하다. 기존 도우미의 정상 `rc5 → rc6`은 주로 PC의 고정 예약 갱신 경로를 따른다. **`pc_maintenance_candidate=already_current`는 최신 rc6 설치 증명이 아니라 고정 업데이터 유지보수 후보가 없다는 뜻일 수 있다.**
+6. 서버가 관리 대상을 찾아 즉시 유지보수를 시도하려면 `PADIEM_PC_HELPER_AUTO_UPDATE_ENABLED`, `MESH_QUEUE_PC_PROBE`, 관리 대상 표시, 단일 연결 소유자, 관리자 승인, 실제 소유자 세션과 동의, 롤아웃 단계가 모두 맞아야 한다. 신규 설치에는 `PADIEM_PC_HELPER_AUTO_INSTALL_ENABLED`도 필요하다. 관리 표시가 없는 PC의 업데이터 자가 복구는 이 스위치들과 독립인 `PADIEM_PC_UPDATER_SELF_HEAL_ENABLED`(기본 꺼짐)로 켠다. 설명과 켜기 전 확인은 `apps/padiem-chat/docs/pc-updater-self-heal-9496.md`. 기존 도우미의 정상 `rc5 → rc6`은 주로 PC의 고정 예약 갱신 경로를 따른다. **`pc_maintenance_candidate=already_current`는 최신 rc6 설치 증명이 아니라 고정 업데이터 유지보수 후보가 없다는 뜻일 수 있다.**
 
 ## 배포 434: rc6 수동 이행 순서
 
