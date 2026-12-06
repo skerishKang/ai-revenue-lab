@@ -59,6 +59,7 @@ from .local_agent_mesh_silent_window import (
 )
 from . import local_agent_mesh_command_phases as phases
 from .local_agent_mesh_silent_release import reap_deferred, relay_phase, silent_fields, stop_or_defer
+from .local_agent_mesh_console_progress import console_progress_tap
 from .local_agent_mesh_user_heartbeat import (
     HELPER_HEARTBEAT, runcommand_heartbeat_bootstrap, staged_file_invocation,
 )
@@ -743,7 +744,7 @@ def parse_sweep_reply(raw: bytes) -> dict[str, Any] | None:
 
 def _wrap(command: str, dispatch_id: str | None = None, host_tag: str | None = None,
           split_markers: bool = False, envelope_tag: str | None = None,
-          pid_token: str | None = None) -> str:
+          pid_token: str | None = None, progress: bool = False) -> str:
     """Run one command on the PC and bring its output back as ASCII Base64.
 
     Three rules carry it:
@@ -767,6 +768,7 @@ def _wrap(command: str, dispatch_id: str | None = None, host_tag: str | None = N
     or never returns a transcript at all. ``$LASTEXITCODE`` is PowerShell's
     record of the last native command, so the sentinel reports the real remote
     exit code, and a cmdlet-only pipeline still leaves it empty rather than 0.
+
 
     With a dispatch id the wrapped script also leaves, and removes, that
     dispatch's marker file - see ``cancel_kill_command``. The marker is three
@@ -818,8 +820,8 @@ def _wrap(command: str, dispatch_id: str | None = None, host_tag: str | None = N
         )
     return (
         "[Console]::OutputEncoding=[Text.Encoding]::UTF8;"
-        " $__padiem=$null;" + ("" if pid_token is None else " " + pid_handshake_statement(pid_token)) + marks +
-        " try { $__padiem=(& { " + command + " } 2>&1 | Out-String)"
+        " $__padiem=$null;" + console_progress_tap(progress)[0] + ("" if pid_token is None else " " + pid_handshake_statement(pid_token)) + marks +
+        " try { $__padiem=(& { " + command + " } 2>&1" + console_progress_tap(progress)[1] + ")"
         " } catch { $__padiem=($_ | Out-String) };" + clears +
         # #7646: the body is over, and the limit is what makes the job's destruction
         # destructive. A command that ran to completion is not a stop, so the wrapper
@@ -1256,6 +1258,7 @@ class MeshCentralCliCommandPort:
         silent_cap_seconds: float | None = None,
         reap_idle_on_timeout: bool = True,
         stage_oversize: bool = False,
+        console_progress: bool = False,
     ) -> MeshCentralCommandOutcome:
         phase = relay_phase(phase_observer)  # never alters execution; fields reach observers taking them
 
@@ -1318,7 +1321,7 @@ class MeshCentralCliCommandPort:
         else:
             wrapped = _wrap(
                 body, checked_dispatch, self._host_tag,
-                envelope_tag=envelope_tag, pid_token=pid_token,
+                envelope_tag=envelope_tag, pid_token=pid_token, progress=bool(console_progress),
             )
         wrapped = console_script_terminator(wrapped)
         # The NUL the C execve boundary appends is counted, so a refusal here
