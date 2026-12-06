@@ -12,6 +12,7 @@ on:
       - '.github/scripts/padiem_auth_update_key_guard.py'
       - '.github/scripts/padiem_auth_update_served.py'
       - '.github/scripts/padiem_auth_update_rollback_check.py'
+      - '.github/scripts/padiem_auth_post_update_login.py'
       - '.github/tests/test_padiem_auth_binding_check.py'
       # #7346: the update preflight/workflow contracts read this binding file.
       - 'apps/padiem-auth/wrangler.toml'
@@ -21,6 +22,7 @@ on:
       - '.github/tests/test_padiem_auth_update_key_guard.py'
       - '.github/tests/test_padiem_auth_update_rollback_check.py'
       - '.github/tests/test_padiem_auth_update_workflow.py'
+      - '.github/tests/test_padiem_auth_post_update_login_9499.py'
       - '.github/binding_baselines/padiem-auth.json'
   workflow_dispatch:
     inputs:
@@ -52,7 +54,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: python .github/tests/test_padiem_auth_binding_check.py && python .github/tests/test_padiem_auth_post_update_guard.py && python .github/tests/test_padiem_auth_client_delta.py && python .github/tests/test_padiem_auth_update_preflight.py && python .github/tests/test_padiem_auth_update_rollback_check.py && python .github/tests/test_padiem_auth_update_workflow.py && python .github/tests/test_padiem_auth_update_key_guard.py
+      - run: python .github/tests/test_padiem_auth_binding_check.py && python .github/tests/test_padiem_auth_post_update_guard.py && python .github/tests/test_padiem_auth_client_delta.py && python .github/tests/test_padiem_auth_update_preflight.py && python .github/tests/test_padiem_auth_update_rollback_check.py && python .github/tests/test_padiem_auth_update_workflow.py && python .github/tests/test_padiem_auth_update_key_guard.py && python .github/tests/test_padiem_auth_post_update_login_9499.py
   gate:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
@@ -179,3 +181,32 @@ jobs:
             fi
             exit 1
           fi
+      # #9499: the 2026-12-06 update passed every synthetic test and the binding
+      # baseline, yet no email/password login could finish. The binding proof
+      # cannot see that, so an update ends with one real QA login through the
+      # same bounded common path the Chat deploy smokes use. A failure rolls the
+      # pre-update version back immediately and leaves the gate red; readonly
+      # and rollback skip this step (a rollback target already passed before).
+      # No credential, cookie or answer text is ever printed. The allow list
+      # defaults to the QA identity itself; pinning the dedicated
+      # PADIEM_AUTH_QA_LOGIN_ALLOW secret tightens it so a swapped username
+      # fails closed instead of dialing.
+      - name: Real QA login smoke, automatic rollback on failure
+        if: inputs.mode == 'update'
+        env:
+          QA_SMOKE_USERNAME: ${{ secrets.QA_SMOKE_USERNAME }}
+          QA_SMOKE_PASSWORD: ${{ secrets.QA_SMOKE_PASSWORD }}
+          PADIEM_AUTH_QA_LOGIN_ALLOW: ${{ secrets.PADIEM_AUTH_QA_LOGIN_ALLOW || secrets.QA_SMOKE_USERNAME }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if python .github/scripts/padiem_auth_post_update_login.py; then
+            echo 'AUTH_POST_UPDATE_LOGIN_ROLLBACK=NONE'
+            exit 0
+          fi
+          echo "AUTH_POST_UPDATE_LOGIN_ROLLBACK=STARTED version=$CURRENT_VERSION"
+          npx --no-install wrangler rollback "$CURRENT_VERSION" --name padiem-auth --message 'login smoke failed, automatic rollback'
+          echo "AUTH_POST_UPDATE_LOGIN_ROLLBACK=DONE version=$CURRENT_VERSION"
+          exit 1
