@@ -309,6 +309,7 @@ async def _record_outcome(request, store, audit, outcome):
                           duration_ms=metadata.get("duration_ms"),
                           output_bytes=metadata.get("output_bytes"),
                           output_truncated=metadata.get("output_truncated"),
+                          created_dirs_count=metadata.get("created_dirs_count"),
                           job_receipt_id=job_receipt)
     except Exception:
         # An execution may already have happened: preserve its truthful result,

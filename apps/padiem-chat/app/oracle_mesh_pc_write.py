@@ -54,7 +54,7 @@ def _pc_write_backup_fragments(*, relative: str, recurse: bool = False) -> tuple
 def _pc_write_input_statements(
     *, op: str, target: str, backup_dir: str, content_b64: str | None = None,
     old_text_b64: str | None = None, new_text_b64: str | None = None,
-    destination: str | None = None,
+    destination: str | None = None, allow_create_parents: bool = False,
 ) -> list[str]:
     """입력 검증 단계: 초기 문장과 관찰 대상을 같은 순서로 만든다."""
     statements = [
@@ -69,6 +69,13 @@ def _pc_write_input_statements(
         "$stamp = (Get-Date -Format 'yyyyMMddHHmmss') + '-' + "
         "([Guid]::NewGuid().ToString('N')).Substring(0,8)",
     ]
+    if allow_create_parents:
+        # #9124-13: the folders this step creates, top-down and root-relative.
+        # Only a verified administrator's write carries this list.
+        statements.extend([
+            "$createdDirs = New-Object System.Collections.Generic.List[string]",
+            "$rolledBack = $false",
+        ])
     if content_b64 is not None:
         # The verifier pins the hash of these same request bytes.
         statements.append("$payload = [Convert]::FromBase64String(" + ps_literal(content_b64) + ")")
@@ -147,25 +154,50 @@ def _pc_write_scope_guard(statements: list[str], *, root: str, nested_links: boo
 
 def _pc_write_missing_parent(*, allow_create_parents: bool) -> str:
     if not allow_create_parents:
-        return " $reason = 'path_invalid'; throw 'padiem parent missing'"
+        # #9124-13: a member keeps the old failure, with one clear reason the
+        # caller can turn into "부모 폴더가 없습니다."
+        return " $reason = 'parent_missing'; throw 'padiem parent missing'"
     # The existing scope guard runs first. Walk only beneath its approved
     # root, checking attributes on existing and newly created directories.
     # GetAttributes also sees reparse points whose targets are missing.
+    # #9124-13: every created folder is remembered top-down (root-relative)
+    # so the account line can report it and a failed write can undo only it.
     return (
         " $parent = [IO.Path]::GetDirectoryName($full);"
         " if (-not $parent.StartsWith($guardRoot, [StringComparison]::OrdinalIgnoreCase)"
         " -or -not (Test-Path -LiteralPath $guardRoot -PathType Container))"
         " { throw 'padiem parent outside root' };"
-        " $walk = $guardRoot;"
+        " $walk = $guardRoot; $relPath = '';"
         r" foreach ($folder in ($parent.Substring($guardRoot.Length) -split '\\')) {"
+        " if (-not $folder) { continue };"
         " $walk = [IO.Path]::Combine($walk, $folder);"
+        " if ($relPath) { $relPath = $relPath + '/' + $folder } else { $relPath = $folder };"
+        " $exists = Test-Path -LiteralPath $walk;"
+        " if (-not $exists) {"
         " try { $attrs = [IO.File]::GetAttributes($walk) }"
         " catch [IO.FileNotFoundException] {"
         " [void][IO.Directory]::CreateDirectory($walk);"
-        " $attrs = [IO.File]::GetAttributes($walk) };"
+        " $createdDirs.Add($relPath);"
+        " $attrs = [IO.File]::GetAttributes($walk) }"
+        " } else { $attrs = [IO.File]::GetAttributes($walk) };"
         " if (($attrs -band [IO.FileAttributes]::ReparsePoint) -or"
         " -not ($attrs -band [IO.FileAttributes]::Directory))"
         " { throw 'padiem unsafe parent' } }"
+    )
+
+
+def _pc_write_rollback(*, allow_create_parents: bool) -> str:
+    """#9124-13: undo only the folders this step created, last one first."""
+    if not allow_create_parents:
+        return ""
+    return (
+        " ; if ($createdDirs.Count -gt 0) {"
+        " $rolledBack = $true;"
+        " if ($temp -and (Test-Path -LiteralPath $temp -ErrorAction SilentlyContinue)) {"
+        " Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue };"
+        " for ($i = $createdDirs.Count - 1; $i -ge 0; $i -= 1) {"
+        " try { [IO.Directory]::Delete(($guardRoot + ($createdDirs[$i] -replace '/', '\\')), $false) }"
+        " catch {} } }"
     )
 
 
@@ -174,6 +206,7 @@ def _pc_write_operation_body(
     target_missing: str, allow_create_parents: bool,
 ) -> str:
     """분기 단계: 덮어쓰기·추가·편집·폴더·이동·삭제 중 하나를 고른다."""
+    rollback = _pc_write_rollback(allow_create_parents=allow_create_parents)
     if op == "write":
         missing_parent = _pc_write_missing_parent(allow_create_parents=allow_create_parents)
     if op == "write" and append:
@@ -203,7 +236,9 @@ def _pc_write_operation_body(
             " Move-Item -LiteralPath $temp -Destination $target -Force;"
             " $bytes = $payload.Length;"
             " $ok = $true; $reason = $null }"
-            " catch { if ($reason -eq 'failed') { $reason = 'path_invalid' } }"
+            " catch { if ($reason -eq 'failed') { $reason = 'path_invalid' }"
+            + rollback +
+            " }"
         )
     elif op == "write":
         body = (
@@ -218,7 +253,9 @@ def _pc_write_operation_body(
             " Move-Item -LiteralPath $temp -Destination $target -Force;"
             " $bytes = $payload.Length;"
             " $ok = $true; $reason = $null }"
-            " catch { if ($reason -eq 'failed') { $reason = 'path_invalid' } }"
+            " catch { if ($reason -eq 'failed') { $reason = 'path_invalid' }"
+            + rollback +
+            " }"
         )
     elif op == "edit":
         from .oracle_mesh_pc_edit import pc_edit_operation_body
@@ -272,7 +309,7 @@ def _pc_write_operation_body(
 
 def _pc_write_record_statements(
     statements: list[str], *, body: str, link_refusal: str, append: bool, edit: bool,
-    delete: bool = False,
+    delete: bool = False, allow_create_parents: bool = False,
 ) -> None:
     """기록·응답 단계: 거절 문장, 검증, 계정 줄을 같은 순서로 붙인다."""
     # A refused step changes nothing and still answers with one account line:
@@ -344,6 +381,13 @@ def _pc_write_record_statements(
         "$account = [ordered]@{ok=$ok; op=$op; reason=$reason; target=$target; "
         "backup=$backup; bytes=$bytes; verification=$verification}"
     )
+    if allow_create_parents:
+        # #9124-13: the account reports what this step created, top-down,
+        # root-relative. No path leaves this lane beyond that list.
+        statements.append(
+            "if ($op -eq 'write') { $account['created_dirs'] = @($createdDirs);"
+            " $account['rolled_back'] = [bool]$rolledBack }"
+        )
     if delete:
         statements.append("$account['kind'] = $kind")
     if edit:
@@ -409,6 +453,7 @@ def _pc_write_command(
         old_text_b64=old_text_b64,
         new_text_b64=new_text_b64,
         destination=destination,
+        allow_create_parents=allow_create_parents and op == "write",
     )
     if allow_create_parents and op == "write":
         # The command guard compares against Windows' GetFullPath result.
@@ -424,6 +469,6 @@ def _pc_write_command(
     )
     _pc_write_record_statements(
         statements, body=body, link_refusal=link_refusal, append=append, edit=op == "edit",
-        delete=op == "delete",
+        delete=op == "delete", allow_create_parents=allow_create_parents and op == "write",
     )
     return "; ".join(statements)

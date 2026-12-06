@@ -1294,8 +1294,12 @@ async def pc_file_exchange_result(request: Request) -> JSONResponse:
         if account is not None:
             # The PC's own line is the answer: what it wrote, where, and where the
             # original now sits. A write the PC refused stays refused, not rewritten.
-            return _response({"ok": account.get("ok") is True, "state": "ready",
-                              "dispatch_id": dispatch_id, "saved": account})
+            saved = {"ok": account.get("ok") is True, "state": "ready",
+                     "dispatch_id": dispatch_id, "saved": account}
+            if account.get("reason") == "parent_missing":
+                # #9124-13: one clear sentence for a member write with no parent.
+                saved["answer"] = "부모 폴더가 없습니다."
+            return _response(saved)
         command_text = str(dispatch.get("command_text") or "")
         if _FOUND_MARK in command_text:
             rows = _found_items(text)

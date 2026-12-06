@@ -1,7 +1,8 @@
 """Verify terminal file mutations before returning any edit preview to MCP."""
 
 from padiem_ai_core.pc_action_verification import (
-    FILE_MUTATION_OPERATIONS, mutation_observation, valid_mutation_job, verify_pc_action,
+    FILE_MUTATION_OPERATIONS, created_dirs_from_account, mutation_observation,
+    valid_mutation_job, verify_pc_action,
 )
 
 
@@ -60,5 +61,16 @@ async def read_mcp_file_mutation_result(request, *, uid, dispatch, private):
         return unavailable
     status = {"verified": "completed", "failed": "failed"}.get(verification["status"], "unavailable")
     answer = {"completed": "실제 파일 결과를 검증했습니다.", "failed": "파일 변경 검증에 실패했습니다."}
-    return {**unavailable, "status": status, "answer": answer.get(status, unavailable["answer"]),
+    # #9124-13: a verified admin write reports the folders it made and the
+    # count goes to the audit metadata; a member's missing parent has one
+    # clear sentence. Paths stay root-relative, never absolute.
+    created_dirs = created_dirs_from_account(account)
+    extra = {}
+    if created_dirs:
+        extra.update({"created_dirs": created_dirs,
+                      "audit": {"created_dirs_count": len(created_dirs)}})
+    text = answer.get(status, unavailable["answer"])
+    if verification.get("reason") == "parent_missing":
+        text = "부모 폴더가 없습니다."
+    return {**unavailable, **extra, "status": status, "answer": text,
             "action_verification": verification, "output": observed["output"]}
