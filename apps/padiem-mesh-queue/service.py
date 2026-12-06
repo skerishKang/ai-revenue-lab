@@ -99,6 +99,7 @@ from pc_shell_input_store import PcShellInputStore, SHELL_INPUT_METHODS
 from pc_page_store import PcPageStore, PAGE_METHODS
 from pc_search_cursor_store import PcSearchCursorStore, SEARCH_CURSOR_CLEANUP_METHODS, SEARCH_CURSOR_METHODS
 from pc_helper_report_store import PcHelperReportStore, HELPER_REPORT_METHODS
+from pc_helper_door_store import HELPER_DOOR_METHODS, PcHelperDoorStore
 from helper_inbox_routes import (
     HELPER_INBOX_OUTPUT_PATH, HELPER_INBOX_PATH, helper_inbox, helper_inbox_output,
 )
@@ -201,6 +202,8 @@ def store_resolvers():
         table[name] = by_holder("pc_search_cursor_store")
     for name in HELPER_REPORT_METHODS:
         table[name] = by_holder("pc_helper_report_store")
+    for name in HELPER_DOOR_METHODS:
+        table[name] = by_holder("pc_helper_door_store")
     for name in DESKTOP_TEXT_METHODS:
         table[name] = by_holder("desktop_text_store")
     return table
@@ -232,15 +235,16 @@ def create_app(*, db_path: str | None = None, channel_secret: str,
                public_base_url: str | None = None, helper_report: bool = False,
                cancel_poll: bool = False,
                helper_report_job_bytes: int | None = None,
-               pc_device_keys: bool = False) -> Starlette:
+               pc_device_keys: bool = False, pc_helper_door: bool = False) -> Starlette:
     """Assemble the queue app on the real route functions, with the store on SQLite."""
 
     if not isinstance(channel_secret, str) or not 16 <= len(channel_secret) <= 256:
         raise ValueError("the deployment channel secret is required")
     if type(mcp_pc_session_enabled) is not bool:
         raise ValueError("PADIEM_MCP_PC_SESSION_ENABLED must be true or false")
-    if type(helper_report) is not bool or type(cancel_poll) is not bool or type(pc_device_keys) is not bool:
-        raise ValueError("the helper report, cancel poll and device key switches must be true or false")
+    if (type(helper_report) is not bool or type(cancel_poll) is not bool
+            or type(pc_device_keys) is not bool or type(pc_helper_door) is not bool):
+        raise ValueError("the helper report, cancel poll, device key and helper door switches must be true or false")
     door_base = public_base_url.rstrip("/") if isinstance(public_base_url, str) else ""
     if (helper_report or cancel_poll) and public_report_url(door_base) is None:
         # A PC would be handed an address: refuse to start on one that is not ours to name.
@@ -340,6 +344,13 @@ def create_app(*, db_path: str | None = None, channel_secret: str,
         from pc_device_key_store import PcDeviceKeyStore
 
         device_keys = PcDeviceKeyStore(database)
+    # #9124 step four: the helper's own door answers only on top of the device keys.
+    helper_door = None
+    if pc_helper_door and device_keys is None:
+        print("pc_helper_door=off reason=device_keys_off", flush=True)
+    elif pc_helper_door:
+        helper_door = PcHelperDoorStore(device_keys)
+    app.state.pc_helper_door_store = helper_door
     app.state.pc_helper_report_store = PcHelperReportStore(
         pathlib.Path(output_root) / "helper-reports", db=database, enabled=helper_report,
         job_bytes=helper_report_job_bytes, device_keys=device_keys)
@@ -509,6 +520,7 @@ def app_from_environment() -> Starlette:
         helper_report=switch("MESH_QUEUE_HELPER_REPORT"),
         cancel_poll=switch("MESH_QUEUE_CANCEL_POLL"),
         pc_device_keys=switch("MESH_QUEUE_PC_DEVICE_KEYS"),
+        pc_helper_door=switch("MESH_QUEUE_PC_HELPER_DOOR"),
         helper_report_job_bytes=int(job_guard) if job_guard else None,
     )
     start_liveness_watchdog(app.state.queue_database)

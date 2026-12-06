@@ -162,6 +162,8 @@ QUEUE_DESKTOP_TEXT_METHODS = frozenset({"deposit_desktop_text", "take_desktop_te
 _QUEUE_SHELL_INPUT_METHODS = frozenset({"deposit_shell_input", "take_shell_input", "discard_shell_input"})
 #: #9124: one signed report from a PC helper, handed to the inbox beside the dispatch rows.
 _QUEUE_HELPER_REPORT_METHODS = frozenset({"accept_helper_report", "read_helper_shell_page"})
+#: #9124: a helper knocking at its own door with its device key, answered by the queue.
+_QUEUE_HELPER_DOOR_METHODS = frozenset({"connect_pc_helper"})
 QUEUE_PC_OUTPUT_METHODS = frozenset({
     "begin_pc_output", "append_pc_output", "append_pc_output_parts", "finish_pc_output",
     "read_pc_output", "search_pc_output",
@@ -372,7 +374,7 @@ class QueueStoreClient:
             QUEUE_DISPATCH_METHODS | QUEUE_PAIRING_METHODS | QUEUE_PRESENCE_METHODS
             | QUEUE_DRIVE_METHODS | QUEUE_PC_OUTPUT_METHODS | QUEUE_DESKTOP_TEXT_METHODS
             | _QUEUE_SHELL_INPUT_METHODS | QUEUE_CONTEXT_MARK_METHODS
-            | _QUEUE_HELPER_REPORT_METHODS
+            | _QUEUE_HELPER_REPORT_METHODS | _QUEUE_HELPER_DOOR_METHODS
         ) else "other"
 
         def record(outcome, reason, exception="none", transport_phase="none"):
