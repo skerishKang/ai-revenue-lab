@@ -36,6 +36,7 @@ from app.oracle_mesh_contract import ORACLE_MESH_CHANNEL_HEADER, ORACLE_MESH_REA
 from app.oracle_mesh_helper_report import oracle_mesh_helper_report  # noqa: E402
 from app.pc_device_pairing_routes import pc_pairing_claim  # noqa: E402
 from app.queue_store_proxy import QueueBackedPairingStore, QueueStoreClient  # noqa: E402
+from padiem_ai_core.pc_device_identity import is_pc_device_id  # noqa: E402
 
 REGISTER = "/api/pc/pairings/claim"
 REPORT = "/api/claw/connector/mesh-reads/helper-report"
@@ -56,7 +57,8 @@ def _unwrap(response, recipient):
     assert response.status_code == 201
     assert "no-store" in response.headers["Cache-Control"]
     body = response.json()
-    assert set(body) == {"ok", "device_key"} and body["ok"] is True
+    assert set(body) == {"ok", "device_key", "node"} and body["ok"] is True
+    assert is_pc_device_id(body["node"])
     envelope = body["device_key"]
     assert set(envelope) == {"version", "ephemeral_public", "nonce", "ciphertext"}
     assert envelope["version"] == "1"
@@ -245,6 +247,24 @@ def test_sealed_issuance_waits_for_trusted_pairing_and_logs_store_only_hash(make
         assert not leaked, "credential material leaked outside the sealed issuance"
 
     _run(run())
+
+
+def test_the_issued_key_names_the_pc_it_belongs_to_as_its_link_stores_it(make_lane):
+    async def run():
+        lane = make_lane()
+        for node in (NODE, "node//second-" + secrets.token_hex(4)):
+            issued = await lane.code()
+            await lane.observe(issued, node)
+            wrap = X25519PrivateKey.generate()
+            response = await lane.register(issued, wrap)
+            _unwrap(response, wrap)
+            stored = lane.db.execute(
+                "SELECT mesh_node_id FROM pc_device_links WHERE user_id=? AND mesh_node_id=?",
+                (OWNER, node)).fetchone()
+            assert response.json()["node"] == stored[0] == node
+        await lane.client.aclose()
+
+    asyncio.run(asyncio.wait_for(run(), timeout=30))
 
 
 def test_registration_cannot_mix_code_token_or_supply_a_target(make_lane):

@@ -550,7 +550,7 @@ sys.exit(0 if code == "none" else 1)
             capture_output=True, text=True, encoding="utf-8", errors="replace", env=self.env, check=False,
         )
 
-    def _run_apply(self) -> subprocess.CompletedProcess[str]:
+    def _run_apply(self, *, timeout: float | None = None) -> subprocess.CompletedProcess[str]:
         env = {
             **self.env,
             "OPS_CHECKOUT": self.ops.as_posix(),
@@ -570,6 +570,7 @@ sys.exit(0 if code == "none" else 1)
             [BASH_BIN, "-c", APPLY_WRAPPER, "bash",
              (self.ops / "deploy/host-com2/deploy_from_main.sh").as_posix(), self.second],
             capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, check=False,
+            timeout=timeout,
         )
 
     def _calls(self) -> list[str]:
@@ -1577,6 +1578,95 @@ class StartupLadderTest(DeployHarness):
         self.assertIn("COM2_DEPLOY_MAINPID_B14_GONE", result.stdout)
         self.assertIn("COM2_DEPLOY_PORT_B14_RELEASED", result.stdout)
         self.assertIn("b14:PASS", result.stdout)
+
+
+class MeshMaintenanceTest(DeployHarness):
+    def setUp(self) -> None:
+        super().setUp()
+        self.state.mkdir(exist_ok=True)
+        marker = self.state / "mesh-maintenance"
+        marker.write_text("""#!/usr/bin/env bash
+set -euo pipefail
+printf 'maintenance %s\\n' "$*" >> "$FAKE_LOG"
+case "$1" in
+  begin)
+    [[ $2 == max && $3 == deploy && $4 == --operation-id ]]
+    printf '%s\\n' "$5" > "$FAKE_ROOT/marker-owner"
+    if [[ "${FAKE_MAINTENANCE_CASE:-ok}" == failed ]]; then
+      echo 'private connection diagnostic' >&2
+      exit 1
+    fi ;;
+  end)
+    [[ $2 == --operation-id && $(cat "$FAKE_ROOT/marker-owner") == "$3" ]]
+    printf 'ended\\n' > "$FAKE_ROOT/marker-owner" ;;
+  *) exit 2 ;;
+esac
+""", encoding="utf-8")
+        marker.chmod(0o755)
+
+    def check_order(self, *, after_start: bool) -> None:
+        calls = self._calls()
+        commands = [line for line in calls if line.startswith("maintenance ")]
+        self.assertEqual(len(commands), 2, calls)
+        begin, end = commands
+        self.assertTrue(begin.startswith("maintenance begin max deploy --operation-id "))
+        self.assertEqual(end, "maintenance end --operation-id " + begin.split()[-1])
+        stop = calls.index("systemctl stop padiem-chat-com2.service")
+        self.assertLess(calls.index(begin), stop, calls)
+        self.assertLess(stop, calls.index(end), calls)
+        if after_start:
+            last_start = max(i for i, line in enumerate(calls)
+                             if line == "systemctl start padiem-chat-com2.service")
+            self.assertLess(last_start, calls.index(end), calls)
+            self.assertTrue((self.fakes / "calls_chat").is_file())
+        self.assertEqual((self.fakes / "marker-owner").read_text(encoding="utf-8").strip(), "ended")
+
+    def test_begins_before_restart_and_ends_after_success(self) -> None:
+        result = self._run_apply(timeout=120)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.check_order(after_start=True)
+        self.assertNotIn("MESH_MAINTENANCE=WARN", result.stdout)
+
+    def test_ends_after_rollback_when_the_deploy_fails(self) -> None:
+        self.env["FAKE_AI_CODE"] = "qa_login_refused"
+        self.env["FAKE_AI_MODE"] = "required"
+        self.env["QA_DEPLOY_USERNAME"] = "qa-fixture"
+        self.env["QA_DEPLOY_PASSWORD"] = "qa-fixture"
+        result = self._run_apply(timeout=120)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("chat:ROLLBACK", result.stdout)
+        self.check_order(after_start=True)
+
+    def test_connection_failure_warns_once_and_still_cleans_up(self) -> None:
+        self.env["FAKE_MAINTENANCE_CASE"] = "failed"
+        result = self._run_apply(timeout=120)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.check_order(after_start=True)
+        self.assertEqual(result.stdout.splitlines().count("COM2_DEPLOY_MESH_MAINTENANCE=WARN"), 1)
+        self.assertNotIn("private connection diagnostic", result.stdout + result.stderr)
+
+    def test_exit_trap_ends_an_interrupted_deploy(self) -> None:
+        # Use the real entry point and its traps with a fake deploy leg.
+        script = """source "$1"
+run_deploy() {
+  resolved=$1
+  begin_deploy_maintenance
+  printf '%s\\n' 'systemctl stop padiem-chat-com2.service' >> "$FAKE_LOG"
+  kill -TERM "$BASHPID"
+}
+main "$2" --ops-checkout "$3"
+"""
+        result = subprocess.run(
+            [BASH_BIN, "-c", script, "bash", SCRIPT.as_posix(), self.second, self.ops.as_posix()],
+            capture_output=True, text=True, encoding="utf-8", timeout=120, env={
+                **self.env,
+                "PADIEM_COM2_STATE_DIR": self.state.as_posix(),
+                "PADIEM_COM2_DEPLOY_REEXEC": "1",
+                "PADIEM_COM2_DEPLOY_REEXEC_COPY": (self.state / "unused-copy").as_posix(),
+            },
+        )
+        self.assertEqual(result.returncode, 143, result.stdout)
+        self.check_order(after_start=False)
 
 
 class MeshQueueScenarioTest(DeployHarness):

@@ -1,0 +1,163 @@
+"""The server half of a PC helper running commands itself (#9124, step six).
+
+Step six of the helper's direct connection: key (#9480) -> door (#9520) -> job table (#9533) ->
+commands. This is the queue's part of the commands and nothing on a PC: which new commands are
+handed to the helper, how the helper's own reports keep its claim alive, and how a finished
+job's result reaches the one result route there is. Taking, running and reporting on the PC is
+the helper's part and comes separately.
+
+* Off unless MESH_QUEUE_PC_HELPER_COMMANDS=on, and only on top of the job table (#9533) and the
+  report inbox (#9292). Off, no command is assigned, no report renews anything and the finals
+  route does not exist.
+* Which commands. A new user-mode write command whose text is the helper's own pipe request
+  (``{"shell": powershell|cmd|bash, "command", "cwd", "timeout_seconds", "distro"}``), run in the
+  foreground or as a background shell job, for an account link whose helper asked its jobs door
+  within one claim lease, on a PC an administrator marked managed. Member PCs follow once the
+  managed PCs have been measured (owner decision, #9124); until then the managed mark is the gate. Everything else - a read, a session operation, a large input passed by
+  reference, a SYSTEM command, a PC whose helper is not there - stays with the Mesh executor
+  exactly as today. A read may be offered again once its lease is over, and the inbox keeps one
+  sequence per job, so until attempts can be told apart there only writes (one attempt, #7562)
+  are handed over.
+* Assignment runs inside the savepoint that stages the command, so no executor poll can claim it
+  in between, and it is #9533's own conditional INSERT. Any failure leaves the command with the
+  executor.
+* Renewal. A report the inbox accepted for the attempt that holds the claim moves that claim on
+  by one lease, through the same renew the executor's renew route uses.
+* Result. Once the inbox holds a whole final for the attempt that holds the claim, the finals
+  route hands it, with that attempt's nonce and the dispatch's node, to the Mesh executor over
+  the channel secret, one job per call. The executor submits it through the existing result
+  route like any other result: a result still has exactly one way in. A job handed out is not
+  handed out again within one lease, so a result the route keeps refusing is asked about once a
+  lease, not every round.
+"""
+
+from __future__ import annotations
+
+import base64
+from datetime import datetime, timezone
+import hashlib
+import json
+
+from padiem_ai_core.pc_gateway import is_pc_shell_job_operation
+
+from app.history_constants import ORACLE_MESH_CLAIM_LEASE_SECONDS
+from pc_helper_job_store import attempt_nonce
+from pc_helper_report_store import _RECORDED
+
+HELPER_SHELLS = frozenset({"powershell", "cmd", "bash"})
+_MATERIAL = frozenset({"shell", "command", "cwd", "timeout_seconds", "distro"})
+_STREAMS = ("stdout", "stderr")
+
+_LINK = """
+    SELECT l.link_id FROM pc_device_links AS l JOIN pc_device_keys AS k ON k.link_id=l.link_id
+    WHERE l.user_id=? AND l.mesh_node_id=? AND l.state='active' AND l.paused_at IS NULL
+      AND l.device_keys_disabled=0 AND l.managed_at IS NOT NULL
+"""
+
+#: The helper attempt that holds the claim right now, if this dispatch is one.
+_CURRENT = """
+    SELECT h.nonce_sha256 FROM queue_helper_jobs AS h
+    JOIN oracle_mesh_dispatch AS d ON d.dispatch_id=h.dispatch_id
+    WHERE h.dispatch_id=? AND h.state='leased' AND d.state='pending'
+      AND d.nonce_sha256=h.nonce_sha256
+"""
+
+#: Whole finals of the attempt that holds (or last held) the claim, result not recorded yet.
+_FINALS = """
+    SELECT d.dispatch_id, d.node_ref, h.attempt, h.link_id, i.final_json,
+           i.stdout_bytes, i.stderr_bytes
+    FROM queue_helper_report_inbox AS i
+    JOIN oracle_mesh_dispatch AS d ON d.dispatch_id=i.dispatch_id
+    JOIN queue_helper_jobs AS h ON h.dispatch_id=d.dispatch_id AND h.nonce_sha256=d.nonce_sha256
+    WHERE i.final_json IS NOT NULL AND i.refused IS NULL AND NOT """ + _RECORDED % "d.dispatch_id" + """
+    ORDER BY i.last_at, d.dispatch_id
+"""
+
+
+def direct_command(arguments, job_operation) -> bool:
+    """Whether a staged command is one the helper runs itself (see the module text)."""
+    if (arguments.get("kind") != "command" or arguments.get("user_mode") is not True
+            or arguments.get("read_only") is True):
+        return False
+    if job_operation is not None and not is_pc_shell_job_operation(job_operation):
+        return False
+    try:
+        material = json.loads(arguments.get("command_text") or "")
+    except (TypeError, ValueError):
+        return False
+    return (type(material) is dict and set(material) == _MATERIAL
+            and material["shell"] in HELPER_SHELLS
+            and isinstance(material["command"], str) and bool(material["command"]))
+
+
+class PcHelperCommandStore:
+    def __init__(self, db, history, jobs, reports, *, now=None):
+        self.db = db
+        self.history = history
+        self.jobs = jobs
+        self.reports = reports
+        self._now = now or (lambda: datetime.now(timezone.utc))
+        self._offered: dict[str, int] = {}
+
+    async def offer(self, row, arguments, job_operation) -> bool:
+        """Hand one freshly staged command to its PC's helper when it qualifies; else leave it."""
+        if row.get("nonce_sha256") is not None or not direct_command(arguments, job_operation):
+            return False
+        link = await self.db.prepare(_LINK).bind(
+            arguments.get("user_id"), arguments.get("node_ref")).first()
+        if link is None or not self.jobs.present(link["link_id"]):
+            return False
+        answer = await self.jobs.assign_pc_helper_job(dispatch_id=row["dispatch_id"])
+        return answer.get("outcome") == "assigned"
+
+    async def renew(self, dispatch_id) -> str | None:
+        """Move the current helper attempt's claim on by one lease; None when there is none."""
+        current = await self.db.prepare(_CURRENT).bind(dispatch_id).first()
+        if current is None:
+            return None
+        until = await self.history.renew_oracle_mesh_claim(
+            dispatch_id=dispatch_id, nonce_sha256=current["nonce_sha256"])
+        if until is None:
+            return None
+        await self.db.prepare(
+            "UPDATE queue_helper_jobs SET lease_until=? "
+            "WHERE dispatch_id=? AND state='leased' AND nonce_sha256=?"
+        ).bind(until, dispatch_id, current["nonce_sha256"]).run()
+        return until
+
+    async def _stream(self, dispatch_id, stream, size):
+        pieces, offset = [], 0
+        while offset < size:
+            block = await self.reports.read_helper_output(
+                dispatch_id=dispatch_id, stream=stream, offset=offset)
+            if not block:
+                return None
+            pieces.append(block)
+            offset += len(block)
+        data = b"".join(pieces)
+        return data if len(data) == size else None
+
+    async def next_final(self):
+        """The oldest whole final not handed out within one lease, or None."""
+        epoch = int(self._now().timestamp())
+        self._offered = {job: at for job, at in self._offered.items()
+                         if at > epoch - ORACLE_MESH_CLAIM_LEASE_SECONDS}
+        for row in await self.db.prepare(_FINALS).all():
+            dispatch_id = row["dispatch_id"]
+            if dispatch_id in self._offered:
+                continue
+            final = json.loads(row["final_json"])
+            job = {"dispatch_id": dispatch_id,
+                   "nonce": attempt_nonce(dispatch_id, row["attempt"], row["link_id"]),
+                   "node_ref": row["node_ref"], "status": final["status"],
+                   "exit_code": final["exit_code"]}
+            for stream in _STREAMS:
+                data = await self._stream(dispatch_id, stream, row[stream + "_bytes"])
+                if data is None or hashlib.sha256(data).hexdigest() != final[stream + "_sha256"]:
+                    break
+                job[stream + "_b64"] = base64.b64encode(data).decode("ascii")
+                job[stream + "_sha256"] = final[stream + "_sha256"]
+            else:
+                self._offered[dispatch_id] = epoch
+                return job
+        return None

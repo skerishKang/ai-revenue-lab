@@ -1,21 +1,4 @@
-"""Owner model console write surface.
-
-Every route here reuses the existing global-model-administrator authority and
-relays one bounded request to B14 over the caller-proof lane. The browser never
-talks to B14 and never holds a Provider key; B14 is the only process that reads
-or writes a credential slot file.
-
-Two extra rules apply to the whole surface:
-
-* **A key value is write-only.** The credential route requires a login minted
-  inside the last five minutes, and the response is scrubbed to the fields the
-  screen needs (slot, length, last four, target, backup flag).
-* **Nothing is inferred to be a success.** A transport failure is a closed 5xx
-  code and a refused write keeps its own code; neither becomes an empty result.
-
-The registry is read here as well, so the model and Provider tabs can render
-what B14 actually installed instead of a browser-side copy that could drift.
-"""
+"""Authorized browser relay for the private B14 catalog and write-only slots."""
 
 from __future__ import annotations
 
@@ -28,6 +11,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from .auth import SESSION_COOKIE, decode_session_claims
+from .auth_routes import current_user_id
 from .b14_model_ops_source import (
     AUDIT_PATH,
     CREDENTIAL_WRITE_PATH,
@@ -35,6 +19,7 @@ from .b14_model_ops_source import (
     MODEL_APPLY_PATH,
     MODEL_RETIRE_PATH,
     PROBE_PATH,
+    PROVIDER_REGISTER_PATH,
     PROVIDER_APPLY_PATH,
     REGISTRY_PATH,
     ModelOpsUnavailable,
@@ -52,10 +37,8 @@ CREDENTIAL_WRITE_ROUTE = "/api/admin/model-admin/credential-write"
 AUDIT_ROUTE = "/api/admin/model-admin/audit"
 
 REAUTH_WINDOW_SECONDS = 300
-MAX_RESPONSE_KEYS = 20000
 MAX_RESPONSE_DEPTH = 8
 MAX_RESPONSE_STRING = 4096
-MAX_MESSAGE_LENGTH = 200
 _MAX_REASONING_CHOICES = 32  # tier-limit-keep: 1 bounded non-secret enum
 _MAX_REASONING_CHOICE_CHARS = 64  # tier-limit-keep: 1 bounded non-secret enum
 _SAFE_STATUSES = frozenset({200, 400, 404, 409, 413, 503})
@@ -99,15 +82,11 @@ def _scrub(value: Any, *, depth: int = 0, path: tuple[str | int, ...] = ()) -> A
             raise _ScrubError("string too long")
         return value
     if isinstance(value, list):
-        if len(value) > MAX_RESPONSE_KEYS:
-            raise _ScrubError("list too long")
         return [
             _scrub(item, depth=depth + 1, path=(*path, index))
             for index, item in enumerate(value)
         ]
     if isinstance(value, dict):
-        if len(value) > MAX_RESPONSE_KEYS:
-            raise _ScrubError("mapping too long")
         clean: dict[str, Any] = {}
         for name, item in value.items():
             if not isinstance(name, str):
@@ -139,7 +118,96 @@ def _scrub(value: Any, *, depth: int = 0, path: tuple[str | int, ...] = ()) -> A
     raise _ScrubError("unsupported type")
 
 
-def _relay_payload(status: int, payload: Any) -> JSONResponse:
+_PROBE_FAILURES = frozenset({"authentication_failed", "model_not_found", "timeout", "address_error"})
+_SENSITIVE_ERRORS = frozenset({
+    "b14_model_registry_unavailable", "b14_service_proof_required", "b14_service_proof_unconfigured",
+    "credential_backup_failed", "credential_target_too_large", "credential_value_invalid",
+    "credential_value_placeholder", "credential_write_failed", "credential_write_store_managed",
+    "credential_write_unconfigured", "model_admin_body_invalid", "model_admin_body_too_large",
+    "model_id_invalid", "model_disabled", "model_is_retired", "model_not_registered",
+    "model_display_name_invalid", "model_visibility_invalid", "model_unexpected_fields",
+    "model_audit_failed", "model_provider_mismatch", "model_provider_invalid",
+    "model_id_must_start_with_provider_id", "model_upstream_invalid", "model_capabilities_invalid",
+    "model_provider_name_invalid", "model_enabled_invalid", "model_context_window_invalid",
+    "model_price_invalid", "model_provenance_invalid", "model_source_must_be_https",
+    "provider_binding_must_be_empty", "provider_binding_not_a_governed_slot",
+    "provider_credential_source_invalid", "provider_enabled_invalid", "provider_format_unsupported",
+    "provider_headers_invalid", "provider_hosts_invalid", "provider_id_invalid", "provider_invalid",
+    "provider_name_invalid", "provider_not_registered", "provider_origin_invalid",
+    "provider_register_unknown_field", "provider_save_failed", "provider_unknown_field",
+    "slot_not_governed", "test_model_invalid",
+})
+_SENSITIVE_PATHS = {PROBE_PATH, CREDENTIAL_WRITE_PATH, PROVIDER_REGISTER_PATH}
+_AUDIT_FIELDS = {"at", "actor_id", "action", "result", "model_id", "provider_id", "slot",
+                 "slot_number", "enabled", "visible_tiers", "default_candidate", "changed_fields"}
+
+
+def _safe_probe(raw: Any) -> dict:
+    if not isinstance(raw, dict):
+        raise _ScrubError("invalid probe")
+    status, elapsed = raw.get("status"), raw.get("latency_ms")
+    if status not in ("PASS", "BLOCKED") or type(elapsed) is not int or elapsed < 0:
+        raise _ScrubError("invalid probe result")
+    result = {"status": status, "latency_ms": elapsed}
+    if status == "BLOCKED":
+        reason = raw.get("reason")
+        if not isinstance(reason, str) or reason not in _PROBE_FAILURES:
+            raise _ScrubError("invalid probe classification")
+        result["reason"] = reason
+    return result
+
+
+def _safe_slot_write(raw: dict) -> dict:
+    number, slot = raw.get("slot_number"), raw.get("slot")
+    if (type(number) is not int or number < 1 or slot != f"PADIEM_B14_CREDENTIAL_{number:02d}"
+            or raw.get("configured") is not True):
+        raise _ScrubError("invalid slot status")
+    return {"slot_number": number, "slot": slot, "configured": True}
+
+
+def _safe_result(path: str, raw: dict) -> dict:
+    if path == CREDENTIAL_WRITE_PATH:
+        return {"ok": True, **_safe_slot_write(raw)}
+    if path == PROBE_PATH:
+        registered = raw.get("registered")
+        if type(registered) is not bool:
+            raise _ScrubError("invalid registration status")
+        result = {"ok": True, "probe": _safe_probe(raw.get("probe")), "registered": registered}
+        if "probe_id" in raw:
+            ticket = raw["probe_id"]
+            lifetime = raw.get("expires_in")
+            if (not isinstance(ticket, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", ticket)
+                    or type(lifetime) is not int or lifetime <= 0 or registered
+                    or result["probe"]["status"] != "PASS"):
+                raise _ScrubError("invalid probe receipt")
+            result.update(probe_id=ticket, expires_in=lifetime)
+        return result
+    if path == PROVIDER_REGISTER_PATH:
+        registered = raw.get("registered")
+        provider_id = raw.get("provider_id")
+        if type(registered) is not bool or not isinstance(provider_id, str):
+            raise _ScrubError("invalid provider registration")
+        result = {"ok": True, "registered": registered, "provider_id": provider_id,
+                  "test": _safe_probe(raw.get("test"))}
+        if registered:
+            if result["test"]["status"] != "PASS":
+                raise _ScrubError("unverified provider")
+            result.update(_safe_slot_write(raw))
+        return result
+    if path == AUDIT_PATH and isinstance(raw.get("entries"), list):
+        return {**raw, "entries": [
+            {key: value for key, value in row.items() if key in _AUDIT_FIELDS}
+            for row in raw["entries"] if isinstance(row, dict)
+        ]}
+    if path == REGISTRY_PATH and isinstance(raw.get("slot_usage"), list):
+        return {**raw, "slot_usage": [
+            {key: value for key, value in row.items() if key in {"slot_number", "providers", "configured"}}
+            for row in raw["slot_usage"] if isinstance(row, dict)
+        ]}
+    return raw
+
+
+def _relay_payload(status: int, payload: Any, *, path: str) -> JSONResponse:
     if status not in _SAFE_STATUSES:
         return _relay_error(502, "b14_model_ops_invalid_response")
     if not isinstance(payload, dict):
@@ -148,19 +216,16 @@ def _relay_payload(status: int, payload: Any) -> JSONResponse:
         if payload.get("ok") is not True:
             return _relay_error(502, "b14_model_ops_invalid_response")
         try:
-            body = _scrub(payload)
+            body = _safe_result(path, _scrub(payload))
         except _ScrubError:
             return _relay_error(502, "b14_model_ops_invalid_response")
         return JSONResponse(body, status_code=200, headers=_NO_STORE)
     error = payload.get("error")
     code = error.get("code") if isinstance(error, dict) else None
-    message = error.get("message") if isinstance(error, dict) else None
-    if not isinstance(code, str) or _CODE.fullmatch(code) is None:
+    if (not isinstance(code, str) or _CODE.fullmatch(code) is None
+            or (path in _SENSITIVE_PATHS and code not in _SENSITIVE_ERRORS)):
         return _relay_error(502, "b14_model_ops_invalid_response")
-    body: dict[str, Any] = {"ok": False, "error": {"code": code}}
-    if isinstance(message, str) and 0 < len(message) <= MAX_MESSAGE_LENGTH:
-        body["error"]["message"] = message
-    return JSONResponse(body, status_code=status, headers=_NO_STORE)
+    return _relay_error(status, code)
 
 
 def _recent_login(request: Request) -> bool:
@@ -205,7 +270,7 @@ async def _dispatch(
             return _error(400, "request_body_invalid")
         if not isinstance(decoded, dict):
             return _error(400, "request_body_invalid")
-        payload = decoded
+        payload = {**decoded, "actor_id": current_user_id(request)}
 
     before = request.query_params.get("before") if path == AUDIT_PATH else None
     cursor = {"before": before} if before is not None else {}
@@ -218,7 +283,7 @@ async def _dispatch(
         return _error(http_status, code)
     except Exception:
         return _error(502, "b14_model_ops_unavailable")
-    return _relay_payload(status, response)
+    return _relay_payload(status, response, path=path)
 
 
 async def model_admin_registry(request: Request):

@@ -49,8 +49,9 @@ PC_HELPER_CONNECT_PATH = CONNECT_PATH
 BODY_BYTES = 1024  # tier-limit-keep: 6 read before any proof; the body is one node identity
 
 __all__ = [
-    "BODY_BYTES", "HELPER_DOOR_ENV", "PC_HELPER_CONNECT_PATH", "helper_door_requested",
-    "install_pc_helper_door", "pc_helper_connect",
+    "BODY_BYTES", "HELPER_DOOR_ENV", "PC_HELPER_CONNECT_PATH", "bounded_body", "door_proof",
+    "helper_door_requested", "install_pc_helper_door", "node_of_body", "pc_helper_connect",
+    "waiting_answer",
 ]
 
 
@@ -72,7 +73,7 @@ def install_pc_helper_door(app: Any, env: Any = None) -> bool:
     return True
 
 
-def _proof(request: Request) -> dict[str, str] | None:
+def door_proof(request: Request) -> dict[str, str] | None:
     names = (REPORT_PUBLIC_HEADER, REPORT_TIME_HEADER, REPORT_NONCE_HEADER, CONNECT_PROOF_HEADER)
     if any(len(request.headers.getlist(name)) != 1 for name in names):
         return None
@@ -83,7 +84,7 @@ def _proof(request: Request) -> dict[str, str] | None:
             "source_sha256": source_digest(request)}
 
 
-async def _bounded_body(request: Request) -> bytes | None:
+async def bounded_body(request: Request) -> bytes | None:
     declared = request.headers.get("content-length")
     if declared is not None and (not declared.isdecimal() or int(declared) > BODY_BYTES):
         return None
@@ -96,7 +97,7 @@ async def _bounded_body(request: Request) -> bytes | None:
     return b"".join(pieces)
 
 
-def _node(raw: bytes) -> str | None:
+def node_of_body(raw: bytes) -> str | None:
     try:
         body = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, ValueError):
@@ -107,15 +108,23 @@ def _node(raw: bytes) -> str | None:
     return node if is_pc_device_id(node) else None
 
 
+def waiting_answer(outcome: dict) -> JSONResponse | None:
+    """The answer for a PC or a source that has to wait, or None when the outcome is not that."""
+    if outcome.get("outcome") not in ("throttled", "limited"):
+        return None
+    response = _error(429, "pc_helper_door_throttled")
+    retry = outcome.get("retry_after")
+    response.headers["Retry-After"] = str(retry if type(retry) is int and retry > 0 else 1)
+    return response
+
+
 def _answer(outcome: Any) -> JSONResponse:
     if not isinstance(outcome, dict):
         return _error(503, "pc_helper_door_unavailable")
+    waiting = waiting_answer(outcome)
+    if waiting is not None:
+        return waiting
     word = outcome.get("outcome")
-    if word in ("throttled", "limited"):
-        response = _error(429, "pc_helper_door_throttled")
-        retry = outcome.get("retry_after")
-        response.headers["Retry-After"] = str(retry if type(retry) is int and retry > 0 else 1)
-        return response
     pc, moment = outcome.get("pc"), outcome.get("server_time")
     if (word == "connected" and isinstance(pc, str) and pc and type(moment) is int
             and moment > 0):
@@ -129,16 +138,16 @@ async def pc_helper_connect(request: Request) -> JSONResponse:
             or door_host(request.scope) is None):
         return _error(404, "not_found")
     call = getattr(getattr(request.app.state, "queue_client", None), "call", None)
-    proof = _proof(request)
+    proof = door_proof(request)
     if not callable(call) or proof is None or not hex_32_bytes(proof["public"]):
         return _error(404, "not_found")
     try:
-        raw = await _bounded_body(request)
+        raw = await bounded_body(request)
     except Exception:
         return _error(400, "pc_helper_door_invalid")
     if raw is None:
         return _error(413, "pc_helper_door_too_large")
-    node = _node(raw)
+    node = node_of_body(raw)
     if node is None:
         return _error(404, "not_found")
     try:

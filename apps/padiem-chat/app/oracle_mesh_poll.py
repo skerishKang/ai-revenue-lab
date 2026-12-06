@@ -277,6 +277,8 @@ async def _oracle_mesh_read_poll_answer(request: Request) -> JSONResponse:
                 "cancel_poll_url": public_base.rstrip("/") + ORACLE_MESH_READ_CANCEL_POLL_PATH,
                 "cancel_token": mesh_source.cancel_check_token(pending["dispatch_id"]),
             }
+    detached = pending.get("shell_detached")
+    system_detached = detached is True and not user_mode
     return _response({
         "ok": True,
         "dispatch": {
@@ -313,8 +315,11 @@ async def _oracle_mesh_read_poll_answer(request: Request) -> JSONResponse:
             **({"share_roots": share_roots} if share_roots else {}),
             **({"background": True, "owner_ref": pending["user_id"]}
                if pending.get("background") is True else {}),
-            **({"shell_detached": pending["shell_detached"]}
-               if type(pending.get("shell_detached")) is bool else {}),
+            # A pre-upgrade executor only knows the user-mode detach protocol.
+            # Keep SYSTEM on its synchronous path until the executor understands
+            # the scoped receipt and enforces the lease on the PC.
+            **({"shell_detached": detached and user_mode} if type(detached) is bool else {}),
+            **({"system_shell_detached": True} if system_detached else {}),
             # #9124 item 11 part 2: the one page of a running detached job the executor reads.
             **({"page": pending["page"]} if isinstance(pending.get("page"), dict) else {}),
             "user_mode": user_mode,

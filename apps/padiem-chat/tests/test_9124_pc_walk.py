@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import os
+import re
 from collections import Counter
 from pathlib import Path
 import shutil
@@ -25,6 +27,14 @@ from _support.pc_paired_parser_fixture import make_bundle, rewrite_test_script
 POWERSHELL = shutil.which("powershell.exe")
 WINDOWS = pytest.mark.skipif(not POWERSHELL, reason="Windows PowerShell required")
 REPO = Path(__file__).resolve().parents[3]
+_WALK_CONFIG = re.compile(
+    r"\$config=\[Text\.Encoding\]::UTF8\.GetString\(\[Convert\]::FromBase64String\('([^']+)'\)\)")
+
+
+def _walk_config(command: str) -> dict:
+    match = _WALK_CONFIG.search(command)
+    assert match is not None, "a walk page carries its own config"
+    return json.loads(base64.b64decode(match.group(1)).decode("utf-8"))
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -338,13 +348,23 @@ def test_signed_dispatch_uses_the_verified_grade_for_multiple_roots_and_depth(mo
 
     response = asyncio.run(stage(op="search", path=".", query="needle", search_mode="content"))
     assert response.status_code == 200
-    if limits is ADMIN_LIMITS:
-        assert "function Invoke-Page" in commands[0]
-        assert "function Find-DocumentMatch" in commands[0]
-        assert "$timeLimit=180" not in commands[0]
+    # The multi-root search is the bounded walk for both grades; the member row
+    # adds its own totals and the administrator row sends None for them.
+    assert "function Invoke-Page" in commands[0]
+    assert "function Find-DocumentMatch" in commands[0]
+    assert "$timeLimit=180" not in commands[0]
+    if limits is MEMBER_LIMITS:
+        assert "next_cursor=$next" in commands[0]
+        config = _walk_config(commands[0])
+        assert (config["max_results"], config["total_scan_cap"], config["session_s"]) == (
+            MEMBER_LIMITS.search_max_results, MEMBER_LIMITS.search_total_scan_cap,
+            MEMBER_LIMITS.search_session_seconds,
+        )
     else:
-        for bound in ("$timeLimit=180", "$limit=50", "$scan=2000", "$maxOffice=8", "$prefix=[int64]16777216"):
-            assert bound in commands[0]
+        config = _walk_config(commands[0])
+        assert (config["max_results"], config["total_scan_cap"], config["session_s"]) == (
+            None, None, None,
+        )
     response = asyncio.run(stage(op="list", path="a/", depth=4))
     assert response.status_code == (200 if limits is ADMIN_LIMITS else 422), response.body
     if limits is ADMIN_LIMITS:

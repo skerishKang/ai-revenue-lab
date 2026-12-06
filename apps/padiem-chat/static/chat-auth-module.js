@@ -4,6 +4,19 @@
 // one-line forwarders.
 (() => {
   "use strict";
+  // #9482: the three account entries stay visible in a persona-key session but
+  // must not open a dialog or send a request. Both the boolean gate here and
+  // the server refusal read the same session fact.
+  const ACCOUNT_ACTION_BUTTON_IDS = ["passwordChangeOpen", "accountDeleteOpen", "accountSharedDeleteOpen"];
+  function setAccountActionsDisabled(disabled) {
+    for (const id of ACCOUNT_ACTION_BUTTON_IDS) {
+      const button = document.getElementById(id);
+      if (!button) continue;
+      button.disabled = disabled;
+      button.setAttribute("aria-disabled", disabled ? "true" : "false");
+    }
+  }
+
   window.PadiemChatAuthModule = {
     create(deps) {
       const SESSION_PRESENTATION = {
@@ -90,18 +103,21 @@
       deps.advancedAccountSection.hidden = !authenticated;
     }
     // #9482: a persona-key session (an AI honorary member) is signed in, but the
-    // refuses the password change and both deletion routes. The account tab keeps
-    // only the one-line notice there; the gate below is presentation, never
-    // authority (the routes answer 403 persona_key_session_forbidden).
+    // server refuses the password change and both deletion routes. The entries
+    // stay on the account tab, disabled, with one quiet line under them. This is
+    // presentation, never authority (the routes answer 403
+    // persona_key_session_forbidden).
     const keySession = authenticated && deps.authState.persona_key_session === true;
     if (deps.accountPasswordActions) {
-      deps.accountPasswordActions.hidden = !(authenticated && !keySession && deps.authState.account_method === "password");
+      deps.accountPasswordActions.hidden = !(authenticated
+        && (keySession || deps.authState.account_method === "password"));
     }
     // The deletion entry follows the account section itself (every signed-in
     // account); the confirm block always resets when the auth state moves.
     if (deps.accountDeleteActions) {
-      deps.accountDeleteActions.hidden = !(authenticated && !keySession);
+      deps.accountDeleteActions.hidden = !authenticated;
     }
+    setAccountActionsDisabled(keySession);
     const accountPersonaKeyNotice = document.getElementById("accountPersonaKeyNotice");
     if (accountPersonaKeyNotice) accountPersonaKeyNotice.hidden = !keySession;
     if (deps.accountDeleteConfirm) {

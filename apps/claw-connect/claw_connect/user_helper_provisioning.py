@@ -71,8 +71,15 @@ Runner = Callable[..., Any]
 
 
 def _default_run(argv: Sequence[str], **kwargs: Any) -> Any:
+    # Bytes, not text: the share read sets PowerShell's own output encoding to
+    # UTF-8, and a Windows locale decode (cp949) would break a Korean share name.
+    # Registration only looks at the exit code, so bytes are enough there too.
+    # The user helper is windowed; a bare PowerShell child would create a console
+    # window every notice tick, so the read is given none.
+    if sys.platform == "win32":
+        kwargs.setdefault("creationflags", getattr(subprocess, "CREATE_NO_WINDOW", 0))
     return subprocess.run(
-        list(argv), capture_output=True, text=True, timeout=30, **kwargs,
+        list(argv), capture_output=True, text=False, timeout=30, **kwargs,
     )
 
 
@@ -549,6 +556,12 @@ SHARE_CANDIDATES_MAX = 8  # tier-limit-keep: 3 the server takes at most eight sh
 #: credential; a session with nothing mapped prints nothing.
 SHARE_CANDIDATES_SCRIPT = (
     "$ErrorActionPreference = 'SilentlyContinue';"
+    # #7978: Windows PowerShell 5.1 writes a redirected stream in the OEM code
+    # page (cp949 on a Korean machine). UTF-8 here and in the Python decode keeps
+    # a Korean share name byte-for-byte; without it the name is mojibake or the
+    # read fails. $OutputEncoding is set too, for a pipeline into a native tool.
+    "[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false);"
+    "$OutputEncoding = [Console]::OutputEncoding;"
     "$b = [char]92;"
     "@(Get-PSDrive -PSProvider FileSystem |"
     " Where-Object { $_.DisplayRoot -and $_.DisplayRoot.StartsWith([string]$b + $b) } |"
@@ -596,9 +609,12 @@ def read_share_candidates(run: Runner, powershell: str) -> list[str]:
         return []
     if getattr(completed, "returncode", 1) != 0:
         return []
+    stdout = getattr(completed, "stdout", "") or ""
+    if isinstance(stdout, (bytes, bytearray)):
+        stdout = bytes(stdout).decode("utf-8", "replace")
     candidates: list[str] = []
     seen: set[str] = set()
-    for line in str(getattr(completed, "stdout", "") or "").splitlines():
+    for line in str(stdout).splitlines():
         entry = _share_candidate(line)
         if entry is None:
             continue

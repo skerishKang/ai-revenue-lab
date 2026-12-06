@@ -1,29 +1,4 @@
-"""Owner write surface for the B14 model catalog and credential slots.
-
-The Owner console never touches a host file and never holds a Provider key. It
-asks B14 to do the work over the same server-to-server proof lane the read-only
-credential board uses, and B14 is the only process that sees a slot file.
-
-Three rules shape this module:
-
-* **The shipped registry is never edited.** Every Owner change is written to the
-  overlay ``b14_models.overrides.json`` next to the base file, then the merged
-  document is validated and reinstalled into the running adapter. A rejected
-  edit therefore never becomes the document the next boot reads.
-* **A model is registered only after it passed a live probe.** ``model-apply``
-  requires a probe receipt bound to the exact row and minted within the last ten
-  minutes. A retired identity, a failed probe or an edited-after-probe row is
-  refused.
-* **A key value never leaves this module.** A write is validated, written to the
-  configured EnvironmentFile (with a private backup of the previous file), and
-  mirrored into the process environment so the next request uses it. The audit
-  entry and the response carry only a length and the last four characters.
-
-Credential writes are impossible where the deployment keeps keys in Cloudflare
-Secrets Store: there is no writable source of truth for them, and pretending
-otherwise would silently split the key the Owner thinks he replaced from the one
-B14 spends. That deployment reports a closed refusal code instead.
-"""
+"""Signed B14 administrator operations over the private registry overlay and key slots."""
 
 from __future__ import annotations
 
@@ -37,12 +12,14 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route, Router
 
 from app.pilot.model_audit_pages import InvalidAuditCursor, read_audit_page
+from app.pilot.model_admin_probe import CHAT_COMPLETIONS, check_connection, probe_outcome
 from app.pilot.reasoning_policy import normalize_policy
 from app.pilot.service_proof import service_proof_denial
 
@@ -59,7 +36,7 @@ PROBE_RECEIPT_TTL_SECONDS = 600
 
 _SLOT_BINDING = re.compile(r"\APADIEM_B14_CREDENTIAL_(0[1-9]|[1-9]\d*)\Z")  # tier-limit-keep: 1 strict slot token format
 _IDENTIFIER = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}\Z")
-_ORIGIN = re.compile(r"\Ahttps://[A-Za-z0-9.-]{1,253}(?::\d{1,5})?\Z")
+_ORIGIN = re.compile(r"\Ahttps://[A-Za-z0-9.-]{1,253}(?::\d{1,5})?(?:/[A-Za-z0-9._~/-]*)?\Z")
 _HOST = re.compile(r"\A[A-Za-z0-9.-]{1,253}\Z")
 _KEY_VALUE = re.compile(r"\A[A-Za-z0-9._~+/=:!@%^&*()\[\]{}<>?,-]{8,4096}\Z")
 _AUDIT_FILE = "model_admin_audit.jsonl"
@@ -165,7 +142,7 @@ def _clean_provider(raw: Any) -> tuple[dict[str, Any] | None, str]:
     if not isinstance(raw, dict):
         return None, "provider_invalid"
     allowed = {"provider_id", "base_origin", "allowed_hosts", "credential_source",
-               "credential_binding_name", "enabled", "extra_headers"}
+               "credential_binding_name", "enabled", "extra_headers", "wire_format", "display_name"}
     if set(raw) - allowed:
         return None, "provider_unknown_field"
     provider_id = raw.get("provider_id")
@@ -174,16 +151,32 @@ def _clean_provider(raw: Any) -> tuple[dict[str, Any] | None, str]:
     source = raw.get("credential_source")
     binding = raw.get("credential_binding_name", "")
     enabled = raw.get("enabled", True)
-    headers = raw.get("extra_headers") or {}
+    headers = raw.get("extra_headers", {})
+    display_name = raw.get("display_name", provider_id)
+    wire_format = raw.get("wire_format", CHAT_COMPLETIONS)
     if not isinstance(provider_id, str) or _IDENTIFIER.fullmatch(provider_id) is None:
         return None, "provider_id_invalid"
     if not isinstance(origin, str) or _ORIGIN.fullmatch(origin) is None:
         return None, "provider_origin_invalid"
+    origin = origin.rstrip("/")
+    parsed = urlsplit(origin)
+    try:
+        port = parsed.port
+    except ValueError:
+        return None, "provider_origin_invalid"
+    if port == 0:
+        return None, "provider_origin_invalid"
+    if "allowed_hosts" not in raw:
+        hosts = [parsed.hostname]
     if not isinstance(hosts, list) or not 1 <= len(hosts) <= 16:
         return None, "provider_hosts_invalid"
     if any(not isinstance(h, str) or _HOST.fullmatch(h) is None for h in hosts):
         return None, "provider_hosts_invalid"
-    if source not in {"platform_secret", "none"}:
+    if wire_format != CHAT_COMPLETIONS:
+        return None, "provider_format_unsupported"
+    if not isinstance(display_name, str) or not display_name.strip() or not display_name.isprintable():
+        return None, "provider_name_invalid"
+    if not isinstance(source, str) or source not in {"platform_secret", "none"}:
         return None, "provider_credential_source_invalid"
     if type(enabled) is not bool:
         return None, "provider_enabled_invalid"
@@ -192,7 +185,7 @@ def _clean_provider(raw: Any) -> tuple[dict[str, Any] | None, str]:
     if source == "platform_secret":
         if _slot_number(binding) is None:
             return None, "provider_binding_not_a_governed_slot"
-    elif binding not in {"", None}:
+    elif binding not in ("", None):
         return None, "provider_binding_must_be_empty"
     row: dict[str, Any] = {
         "base_origin": origin,
@@ -201,12 +194,16 @@ def _clean_provider(raw: Any) -> tuple[dict[str, Any] | None, str]:
         "credential_binding_name": "" if source == "none" else binding,
         "enabled": enabled,
     }
-    if headers:
+    if "wire_format" in raw:
+        row["wire_format"] = wire_format
+    if "display_name" in raw:
+        row["display_name"] = display_name.strip()
+    if "extra_headers" in raw:
         row["extra_headers"] = headers
     return {"provider_id": provider_id, "row": row}, ""
 
 
-def _clean_model(raw: Any) -> tuple[dict[str, Any] | None, str]:
+def _clean_model(raw: Any, *, allow_unknown_context: bool = False) -> tuple[dict[str, Any] | None, str]:
     if not isinstance(raw, dict):
         return None, "model_invalid"
     required = {"id", "provider_id", "upstream_model", "display_name", "provider_name",
@@ -228,12 +225,13 @@ def _clean_model(raw: Any) -> tuple[dict[str, Any] | None, str]:
         return None, "model_provider_name_invalid"
     capabilities = raw["capabilities"]
     if (not isinstance(capabilities, list) or not capabilities
-            or len(set(capabilities)) != len(capabilities)
-            or not all(isinstance(c, str) for c in capabilities)):
+            or not all(isinstance(c, str) for c in capabilities)
+            or len(set(capabilities)) != len(capabilities)):
         return None, "model_capabilities_invalid"
     if type(raw["enabled"]) is not bool:
         return None, "model_enabled_invalid"
-    if type(raw["context_window"]) is not int or raw["context_window"] <= 0:
+    context = raw["context_window"]
+    if type(context) is not int or context < 0 or (context == 0 and not allow_unknown_context):
         return None, "model_context_window_invalid"
     for field in ("input_price_usd_per_1m", "output_price_usd_per_1m"):
         value = raw[field]
@@ -245,6 +243,61 @@ def _clean_model(raw: Any) -> tuple[dict[str, Any] | None, str]:
     if not raw["source"].startswith("https://"):
         return None, "model_source_must_be_https"
     return json.loads(json.dumps(raw)), ""
+
+
+_DRAFT_REQUIRED = {"provider_id", "upstream_model", "display_name", "visible_tiers",
+                   "default_candidate", "enabled"}
+
+
+def _find_model(registry: dict, model_id: Any) -> dict | None:
+    return next((row for row in registry["models"] if row["id"] == model_id), None)
+
+
+def _draft_model(raw: Any, registry: dict) -> tuple[dict | None, str, bool]:
+    """Expand the short form without inventing price or context evidence."""
+    if not isinstance(raw, dict) or not ({"visible_tiers", "default_candidate"} & raw.keys()):
+        model, reason = _clean_model(raw)
+        return model, reason, False
+    if not _DRAFT_REQUIRED <= raw.keys() or raw.keys() - _DRAFT_REQUIRED - {"id"}:
+        return None, "model_unexpected_fields", True
+    provider_id, upstream_id = raw["provider_id"], raw["upstream_model"]
+    if not isinstance(provider_id, str) or not isinstance(upstream_id, str):
+        return None, "model_id_invalid", True
+    model_id = raw.get("id", provider_id + "/" + upstream_id)
+    previous = _find_model(registry, model_id)
+    provider = registry["providers"].get(provider_id)
+    if provider is None:
+        return None, "provider_not_registered", True
+    if "id" in raw and previous is None:
+        return None, "model_not_registered", True
+    simple_fields = {key: raw[key] for key in ("provider_id", "upstream_model", "display_name", "enabled")}
+    if not isinstance(simple_fields["display_name"], str) or not simple_fields["display_name"].isprintable():
+        return None, "model_display_name_invalid", True
+    if previous is None:
+        base = {
+            "id": model_id, "provider_name": provider.get("display_name", provider_id),
+            "capabilities": ["chat"], "context_window": 0,
+            "input_price_usd_per_1m": None, "output_price_usd_per_1m": None,
+            "source": provider["base_origin"], "source_checked_at": _now().split("T")[0],
+        }
+    else:
+        base = {key: value for key, value in previous.items()
+                if key not in {"reasoning", "visible_tiers", "default_candidate"}}
+    model, reason = _clean_model({**base, **simple_fields}, allow_unknown_context=True)
+    if model is None:
+        return None, reason, True
+    model.update(visible_tiers=raw["visible_tiers"], default_candidate=raw["default_candidate"])
+    try:
+        _registry().validate_model_visibility(model)
+    except ValueError:
+        return None, "model_visibility_invalid", True
+    return model, "", True
+
+
+def _actor(payload: dict) -> str:
+    actor = payload.get("actor_id")
+    # The relay derives this from the verified session and signs the body.
+    return actor if isinstance(actor, str) and _IDENTIFIER.fullmatch(actor) else "service"
 
 
 async def _guard(request: Request) -> JSONResponse | None:
@@ -265,8 +318,8 @@ def _providers_by_slot(providers: dict[str, Any]) -> dict[int, int]:
     return counts
 
 
-def _registry_payload() -> dict[str, Any]:
-    from app.pilot.credential_slots_admin import governed_slot_numbers
+async def _registry_payload() -> dict[str, Any]:
+    from app.pilot.credential_slots_admin import _credential, governed_slot_numbers
 
     registry_file = _registry()
     data = registry_file.read_registry()
@@ -274,14 +327,15 @@ def _registry_payload() -> dict[str, Any]:
     return {
         "schema_version": data["schema_version"],
         "providers": [
-            {"provider_id": provider_id, **entry}
+            {"provider_id": provider_id, **{k: v for k, v in entry.items() if k != "extra_headers"}}
             for provider_id, entry in sorted(data["providers"].items())
         ],
         "models": data["models"],
         "retired_models": sorted(data.get("retired_models") or []),
         "groups": data["groups"],
         "slot_usage": [
-            {"slot_number": number, "providers": slots.get(number, 0)}
+            {"slot_number": number, "providers": slots.get(number, 0),
+             "configured": (await _credential(_slot_binding(number)))["configured"]}
             for number in governed_slot_numbers()
         ],
         "overlay": registry_file.overlay_state(),
@@ -293,179 +347,53 @@ async def model_ops_registry(request: Request):
     if guard is not None:
         return guard
     try:
-        return _ok(_registry_payload())
+        return _ok(await _registry_payload())
     except Exception:
         return _error("b14_model_registry_unavailable", "모델 등록 정보를 읽지 못했습니다.", status=503)
 
 
-async def _probe_provider_row(
-    provider_id: str, provider_row: dict[str, Any] | None,
-) -> tuple[Any, callable, str]:
-    """Return (spec, restore, refusal) for the Provider the probe must spend.
-
-    A Provider that only exists in the pending row is registered for the probe
-    and removed again, so a failed probe leaves no trace in the running app.
-    """
-    from app.pilot.platform_secrets import (
-        CredentialSource, PlatformProviderSpec, get_platform_provider,
-        register_platform_provider, unregister_platform_provider,
+async def _probe(model: dict, provider: dict) -> dict:
+    from app.pilot.platform import (
+        _request_headers, _require_free_candidate_excluded, _require_owner_allowed_live_model,
     )
+    from app.pilot.errors import PilotNotConfigured
+    from app.pilot.platform_secrets import CredentialSource, PlatformProviderSpec
+    from app.pilot.worker_env import load_request_secret
 
-    if provider_row is None:
-        registry_file = _registry()
-        entry = registry_file.read_registry()["providers"].get(provider_id)
-        if entry is None:
-            return None, (lambda: None), "provider_not_registered"
-        previous = get_platform_provider(provider_id)
-        try:
-            spec = PlatformProviderSpec(
-                provider_id=provider_id,
-                credential_source=CredentialSource(entry["credential_source"]),
-                credential_binding_name=entry["credential_binding_name"],
-                base_origin=entry["base_origin"],
-                allowed_hosts=tuple(entry["allowed_hosts"]),
-                enabled=entry["enabled"],
-                extra_headers=tuple(entry.get("extra_headers", {}).items()),
-            )
-            register_platform_provider(spec)
-        except (TypeError, ValueError, KeyError):
-            return None, (lambda: None), "provider_invalid"
-
-        def restore() -> None:
-            if previous is not None:
-                register_platform_provider(previous)
-            else:
-                unregister_platform_provider(provider_id)
-
-        return spec, restore, ""
-
-    try:
-        spec = PlatformProviderSpec(
-            provider_id=provider_id,
-            credential_source=CredentialSource(provider_row["credential_source"]),
-            credential_binding_name=provider_row["credential_binding_name"],
-            base_origin=provider_row["base_origin"],
-            allowed_hosts=tuple(provider_row["allowed_hosts"]),
-            enabled=True,
-            extra_headers=tuple((provider_row.get("extra_headers") or {}).items()),
-        )
-        previous = get_platform_provider(provider_id)
-        register_platform_provider(spec)
-    except (TypeError, ValueError, KeyError):
-        return None, (lambda: None), "provider_invalid"
-
-    def restore() -> None:
-        if previous is not None:
-            register_platform_provider(previous)
-        else:
-            unregister_platform_provider(provider_id)
-
-    return spec, restore, ""
-
-
-async def _probe(model_row: dict[str, Any], provider_row: dict[str, Any] | None) -> dict[str, Any]:
-    from app.pilot import platform
-    from app.pilot.platform_secrets import CredentialSource, resolve_secret
-
-    model_id = model_row["id"]
-    provider_id = model_row["provider_id"]
-    upstream = model_row["upstream_model"]
-    provider_name = model_row["provider_name"]
-    spec, restore, refusal = await _probe_provider_row(provider_id, provider_row)
-    if refusal:
-        return {"status": "BLOCKED", "stage": "provider", "reason": refusal}
-    previous_mode = os.environ.get("B14_PROVIDER_MODE")
-    os.environ["B14_PROVIDER_MODE"] = "live"
+    provider_id = model["provider_id"]
     started = time.monotonic()
     try:
-        if spec is not None and spec.credential_source == CredentialSource.PLATFORM_SECRET:
-            from app.pilot.worker_env import load_request_secret
-
-            await load_request_secret(spec.credential_binding_name)
-            if not resolve_secret(spec):
-                return {"status": "BLOCKED", "stage": "credential", "reason": "credential_missing"}
-        try:
-            response = await platform.call_platform_chat_completions(
-                model_id=model_id,
-                upstream_model=upstream,
-                provider=provider_name,
-                platform_provider_id=provider_id,
-                messages=[{"role": "user", "content": "한국어로 '통과'라고만 답하세요."}],
-                max_tokens=_MAX_PROBE_TOKENS,
-            )
-        except Exception as exc:
-            code = getattr(exc, "code", None)
-            return {
-                "status": "BLOCKED", "stage": "completed",
-                "reason": code if isinstance(code, str) and code else type(exc).__name__,
-            }
-        completed_ms = int((time.monotonic() - started) * 1000)
-        answer = _first_text(response)
-        if not answer.strip():
-            return {"status": "BLOCKED", "stage": "completed", "reason": "empty_answer"}
-        korean = bool(re.search(r"[가-힣]", answer))
-        if not korean:
-            return {"status": "BLOCKED", "stage": "completed", "reason": "not_korean"}
-        stream_started = time.monotonic()
-        first_token: int | None = None
-        pieces: list[str] = []
-        saw_done = False
-        try:
-            async for event in platform.stream_platform_chat_completions(
-                model_id=model_id,
-                upstream_model=upstream,
-                provider=provider_name,
-                platform_provider_id=provider_id,
-                messages=[{"role": "user", "content": "한국어로 '통과'라고만 답하세요."}],
-                max_tokens=_MAX_PROBE_TOKENS,
-            ):
-                if getattr(event, "delta_content", None):
-                    if first_token is None:
-                        first_token = int((time.monotonic() - stream_started) * 1000)
-                    pieces.append(event.delta_content)
-                if getattr(event, "done", False):
-                    saw_done = True
-        except Exception as exc:
-            code = getattr(exc, "code", None)
-            return {
-                "status": "BLOCKED", "stage": "streaming",
-                "reason": code if isinstance(code, str) and code else type(exc).__name__,
-            }
-        stream_ms = int((time.monotonic() - stream_started) * 1000)
-        if not "".join(pieces).strip():
-            return {"status": "BLOCKED", "stage": "streaming", "reason": "empty_stream"}
-        if not saw_done:
-            return {"status": "BLOCKED", "stage": "streaming", "reason": "stream_not_done"}
-        return {
-            "status": "PASS",
-            "stage": "complete",
-            "checks": {"response": True, "korean": True, "streaming": True, "stream_done": True},
-            "latency_ms": {"completed": completed_ms, "first_token": first_token,
-                           "stream_total": stream_ms},
-            "sample": answer.strip()[:80],
-        }
-    finally:
-        if previous_mode is None:
-            os.environ.pop("B14_PROVIDER_MODE", None)
-        else:
-            os.environ["B14_PROVIDER_MODE"] = previous_mode
-        restore()
-
-
-def _first_text(response: dict[str, Any]) -> str:
-    choices = response.get("choices")
-    if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
-        return ""
-    message = choices[0].get("message")
-    content = message.get("content") if isinstance(message, dict) else None
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        return "".join(
-            part.get("text", "") for part in content
-            if isinstance(part, dict) and isinstance(part.get("text"), str)
+        _require_free_candidate_excluded(model["id"], model["upstream_model"], provider_id)
+        _require_owner_allowed_live_model(model["id"], model["upstream_model"], provider_id)
+        spec = PlatformProviderSpec(
+            provider_id=provider_id,
+            credential_source=CredentialSource(provider["credential_source"]),
+            credential_binding_name=provider["credential_binding_name"],
+            base_origin=provider["base_origin"],
+            allowed_hosts=tuple(provider["allowed_hosts"]),
+            extra_headers=tuple(_registry()._validated_headers(provider.get("extra_headers")).items()),
         )
-    return ""
+    except Exception:
+        return probe_outcome(started, "address_error")
+    try:
+        await load_request_secret(spec.credential_binding_name)
+        headers = _request_headers(spec, model_id=model["id"])
+    except PilotNotConfigured:
+        return probe_outcome(started, "authentication_failed")
+    return await check_connection(
+        spec.base_origin, headers, model["upstream_model"], max_tokens=_MAX_PROBE_TOKENS,
+    )
+
+
+def _probe_provider(payload: dict, model: dict, registry: dict) -> tuple[dict | None, str]:
+    if "provider" not in payload:
+        return registry["providers"].get(model["provider_id"]), ""
+    cleaned, reason = _clean_provider(payload["provider"])
+    if cleaned is None:
+        return None, reason
+    if model["provider_id"] != cleaned["provider_id"]:
+        return None, "model_provider_mismatch"
+    return cleaned["row"], ""
 
 
 def _prune_receipts(now: float) -> None:
@@ -480,36 +408,49 @@ async def model_ops_probe(request: Request):
     payload, invalid = await _json_body(request)
     if invalid is not None:
         return invalid
-    model_row, reason = _clean_model(payload.get("model"))
-    if model_row is None:
-        return _error(reason, "모델 정보를 확인해 주세요.", status=400)
-    registry_file = _registry()
     try:
-        registry = registry_file.read_registry()
+        registry = _registry().read_registry()
     except Exception:
         return _error("b14_model_registry_unavailable", "모델 등록 정보를 읽지 못했습니다.", status=503)
-    if model_row["id"] in (registry.get("retired_models") or []):
-        return _error("model_is_retired", "퇴역한 모델 ID는 다시 등록할 수 없습니다.", status=409)
 
-    provider_row: dict[str, Any] | None = None
-    raw_provider = payload.get("provider")
-    if raw_provider is not None:
-        cleaned, reason = _clean_provider(raw_provider)
-        if cleaned is None:
-            return _error(reason, "공급자 정보를 확인해 주세요.", status=400)
-        provider_row = cleaned["row"]
-        if model_row["provider_id"] != cleaned["provider_id"]:
-            return _error("model_provider_mismatch", "모델과 공급자 ID가 다릅니다.", status=400)
-    elif model_row["provider_id"] not in registry["providers"]:
+    registered_only = "model" not in payload
+    if registered_only:
+        model_row = _find_model(registry, payload.get("model_id"))
+        if model_row is None:
+            return _error("model_not_registered", "등록된 모델이 아닙니다.", status=404)
+    else:
+        model_row, reason, _ = _draft_model(payload["model"], registry)
+        if model_row is None:
+            return _error(reason, "모델 정보를 확인해 주세요.", status=400)
+    if model_row["id"] in registry.get("retired_models", []):
+        return _error("model_is_retired", "퇴역한 모델은 호출할 수 없습니다.", status=409)
+    previous = _find_model(registry, model_row["id"])
+    current_provider = registry["providers"].get(model_row["provider_id"])
+    if (not model_row["enabled"] or (previous is not None and not previous["enabled"])
+            or (current_provider is not None and not current_provider["enabled"])):
+        return _error("model_disabled", "꺼진 모델 또는 프로바이더는 호출할 수 없습니다.", status=409)
+    if registered_only and "provider" in payload:
+        return _error("provider_unknown_field", "등록된 연결 정보만 시험할 수 있습니다.", status=400)
+    provider, reason = _probe_provider(payload, model_row, registry)
+    if reason:
+        return _error(reason, "공급자 정보를 확인해 주세요.", status=400)
+    if provider is None:
         return _error("provider_not_registered", "공급자를 먼저 등록해 주세요.", status=409)
+    if not provider["enabled"]:
+        return _error("model_disabled", "꺼진 모델 또는 프로바이더는 호출할 수 없습니다.", status=409)
 
-    result = await _probe(model_row, provider_row)
-    if result.get("status") != "PASS":
+    result = await _probe(model_row, provider)
+    passed = result["status"] == "PASS"
+    try:
         _append_audit({
-            "action": "model_probe", "result": "blocked",
-            "model_id": model_row["id"], "reason": result.get("reason", ""),
+            "action": "model_probe", "actor_id": _actor(payload),
+            "result": "pass" if passed else "blocked", "model_id": model_row["id"],
+            **({"reason": result["reason"]} if not passed else {}),
         })
-        return _ok({"probe": result, "registered": False})
+    except OSError:
+        return _error("model_audit_failed", "시험 기록을 저장하지 못했습니다.", status=503)
+    if not passed or registered_only:
+        return _ok({"probe": result, "registered": registered_only})
 
     token = secrets.token_urlsafe(24)
     now = time.time()
@@ -519,17 +460,14 @@ async def model_ops_probe(request: Request):
             "expires": now + PROBE_RECEIPT_TTL_SECONDS,
             "fingerprint": _fingerprint(model_row),
             "model_id": model_row["id"],
-            "provider_fingerprint": _fingerprint(provider_row) if provider_row else None,
+            "provider_fingerprint": _fingerprint(provider),
+            "actor_id": _actor(payload),
         }
-    _append_audit({
-        "action": "model_probe", "result": "pass", "model_id": model_row["id"],
-    })
     return _ok({"probe": result, "registered": False, "probe_id": token,
                 "expires_in": PROBE_RECEIPT_TTL_SECONDS})
 
 
-def _consume_receipt(token: Any, model_row: dict[str, Any],
-                     provider_row: dict[str, Any] | None) -> str:
+def _consume_receipt(token: Any, model_row: dict, provider: dict, actor_id: str) -> str:
     if not isinstance(token, str) or not token:
         return "model_probe_required"
     now = time.time()
@@ -540,8 +478,7 @@ def _consume_receipt(token: Any, model_row: dict[str, Any],
             return "model_probe_required"
         if row["fingerprint"] != _fingerprint(model_row):
             return "model_probe_stale"
-        expected = _fingerprint(provider_row) if provider_row else None
-        if row["provider_fingerprint"] != expected:
+        if row["provider_fingerprint"] != _fingerprint(provider) or row["actor_id"] != actor_id:
             return "model_probe_stale"
         _RECEIPTS.pop(token, None)
     return ""
@@ -558,55 +495,66 @@ async def model_ops_model_apply(request: Request):
     payload, invalid = await _json_body(request)
     if invalid is not None:
         return invalid
-    model_row, reason = _clean_model(payload.get("model"))
-    if model_row is None:
-        return _error(reason, "모델 정보를 확인해 주세요.", status=400)
-    provider_row: dict[str, Any] | None = None
-    raw_provider = payload.get("provider")
-    if raw_provider is not None:
-        cleaned, reason = _clean_provider(raw_provider)
-        if cleaned is None:
-            return _error(reason, "공급자 정보를 확인해 주세요.", status=400)
-        provider_row = cleaned["row"]
-        if model_row["provider_id"] != cleaned["provider_id"]:
-            return _error("model_provider_mismatch", "모델과 공급자 ID가 다릅니다.", status=400)
-
-    reason = _consume_receipt(payload.get("probe_id"), model_row, provider_row)
-    if reason:
-        message = (
-            "모델 점검을 먼저 통과해야 등록할 수 있습니다."
-            if reason == "model_probe_required"
-            else "점검 후 모델 정보가 바뀌었습니다. 다시 점검해 주세요."
-        )
-        return _error(reason, message, status=409)
-
     registry_file = _registry()
     with _write_lock:
         try:
             registry = registry_file.read_registry()
         except Exception:
             return _error("b14_model_registry_unavailable", "모델 등록 정보를 읽지 못했습니다.", status=503)
-        if model_row["id"] in (registry.get("retired_models") or []):
+        toggle_only = "model" not in payload and "model_id" in payload
+        if toggle_only:
+            if set(payload) - {"model_id", "enabled", "actor_id"} or type(payload.get("enabled")) is not bool:
+                return _error("model_enabled_invalid", "모델 사용 상태를 확인해 주세요.", status=400)
+            previous = _find_model(registry, payload["model_id"])
+            if previous is None:
+                return _error("model_not_registered", "등록된 모델이 아닙니다.", status=404)
+            model_row, compact = {**previous, "enabled": payload["enabled"]}, True
+        else:
+            model_row, reason, compact = _draft_model(payload.get("model"), registry)
+            if model_row is None:
+                return _error(reason, "모델 정보를 확인해 주세요.", status=400)
+        if model_row["id"] in registry.get("retired_models", []):
             return _error("model_is_retired", "퇴역한 모델 ID는 다시 등록할 수 없습니다.", status=409)
-        write_row = model_row
-        existing = next(
-            (row for row in registry["models"] if row.get("id") == model_row["id"]), None
+        effective_provider, reason = _probe_provider(payload, model_row, registry)
+        if reason:
+            return _error(reason, "공급자 정보를 확인해 주세요.", status=400)
+        if effective_provider is None:
+            return _error("provider_not_registered", "공급자를 먼저 등록해 주세요.", status=409)
+        existing = _find_model(registry, model_row["id"])
+        if compact and existing is not None and not (toggle_only or "id" in payload["model"]):
+            return _error("model_already_registered", "등록된 모델은 목록에서 수정해 주세요.", status=409)
+        metadata_only = (
+            compact and existing is not None and "provider" not in payload
+            and existing["provider_id"] == model_row["provider_id"]
+            and existing["upstream_model"] == model_row["upstream_model"]
         )
-        if existing is not None and "reasoning" in existing and "reasoning" not in model_row:
-            # The console submits only the writable fields and the overlay
-            # replaces a model row whole, so carry the stored block forward
-            # instead of letting a re-save drop it. A client-supplied block is
-            # still refused by _clean_model, and this copy is re-validated here.
-            block = json.loads(json.dumps(existing["reasoning"]))
+        if not metadata_only or "probe_id" in payload:
+            reason = _consume_receipt(payload.get("probe_id"), model_row, effective_provider, _actor(payload))
+            if reason:
+                return _error(reason, "같은 모델과 연결 정보로 시험 호출을 먼저 통과해 주세요.", status=409)
+        write_row = model_row
+        if existing is not None and "reasoning" in existing:
+            block = existing["reasoning"]
             try:
                 normalize_policy(block)
             except ValueError:
                 return _error("model_row_invalid", "모델 정보를 확인해 주세요.", status=400)
             write_row = {**model_row, "reasoning": block}
+        if existing is not None and not compact and "visible_tiers" in existing:
+            write_row = {**write_row, "visible_tiers": existing["visible_tiers"],
+                         "default_candidate": existing["default_candidate"]}
         update: dict[str, Any] = {"models": [write_row]}
-        if provider_row is not None:
-            update["providers"] = {model_row["provider_id"]: provider_row}
+        if "provider" in payload:
+            update["providers"] = {model_row["provider_id"]: effective_provider}
+        audit = {
+            "action": "model_update" if existing else "model_register", "actor_id": _actor(payload),
+            "model_id": model_row["id"], "provider_id": model_row["provider_id"],
+            "enabled": model_row["enabled"], "visible_tiers": write_row.get("visible_tiers"),
+            "default_candidate": write_row.get("default_candidate"),
+            "changed_fields": sorted(key for key in write_row if not existing or existing.get(key) != write_row[key]),
+        }
         try:
+            _append_audit({**audit, "result": "requested"})
             effective = registry_file.write_overlay(update)
             _install(effective)
         except Exception as exc:
@@ -614,10 +562,6 @@ async def model_ops_model_apply(request: Request):
                 return _error("model_row_invalid", "모델 정보를 확인해 주세요.", status=400)
             return _error("b14_model_registry_write_failed",
                           "모델을 저장하지 못했습니다.", status=503)
-        _append_audit({
-            "action": "model_register", "result": "pass", "model_id": model_row["id"],
-            "provider_id": model_row["provider_id"],
-        })
     return _ok({"model": model_row, "model_count": len(effective["models"])})
 
 
@@ -654,6 +598,10 @@ async def model_ops_model_retire(request: Request):
             retired = [x for x in retired if x != model_id]
         update = {"retired_models": retired}
         try:
+            _append_audit({
+                "action": "model_retire" if retire else "model_restore",
+                "actor_id": _actor(payload), "result": "requested", "model_id": model_id,
+            })
             effective = registry_file.write_overlay(update)
             _install(effective)
         except Exception as exc:
@@ -661,10 +609,6 @@ async def model_ops_model_retire(request: Request):
                 return _error("model_row_invalid", "모델 정보를 확인해 주세요.", status=400)
             return _error("b14_model_registry_write_failed",
                           "모델 상태를 저장하지 못했습니다.", status=503)
-        _append_audit({
-            "action": "model_retire" if retire else "model_restore",
-            "result": "pass", "model_id": model_id,
-        })
     return _ok({"model_id": model_id, "retired": retire,
                 "model_count": len(effective["models"])})
 
@@ -688,8 +632,17 @@ async def model_ops_provider_apply(request: Request):
             registry = registry_file.read_registry()
         except Exception:
             return _error("b14_model_registry_unavailable", "모델 등록 정보를 읽지 못했습니다.", status=503)
-        number = _slot_number(row.get("credential_binding_name"))
+        existing = registry["providers"].get(provider_id, {})
+        if existing.get("base_origin") == row["base_origin"] and "allowed_hosts" not in payload["provider"]:
+            row["allowed_hosts"] = existing["allowed_hosts"]
+        row = {**existing, **row}
         try:
+            _append_audit({
+                "action": "provider_save", "actor_id": _actor(payload), "result": "requested",
+                "provider_id": provider_id, "slot": row["credential_binding_name"],
+                "enabled": row["enabled"],
+                "changed_fields": sorted(key for key in row if existing.get(key) != row[key]),
+            })
             effective = registry_file.write_overlay({"providers": {provider_id: row}})
             _install(effective)
         except Exception as exc:
@@ -697,10 +650,6 @@ async def model_ops_provider_apply(request: Request):
                 return _error("provider_invalid", "공급자 정보를 확인해 주세요.", status=400)
             return _error("b14_model_registry_write_failed",
                           "공급자를 저장하지 못했습니다.", status=503)
-        _append_audit({
-            "action": "provider_save", "result": "pass", "provider_id": provider_id,
-            "slot_number": number,
-        })
     return _ok({
         "provider_id": provider_id,
         "provider_count": len(effective["providers"]),
@@ -722,7 +671,7 @@ def _write_target() -> tuple[Path | None, str]:
 def _private_copy(source: Path) -> Path | None:
     if not source.is_file():
         return None
-    target = source.with_name(source.name + ".bak." + str(int(time.time())))
+    target = source.with_name(source.name + ".bak." + str(time.time_ns()))
     try:
         data = source.read_bytes()
         if len(data) > _MAX_ENV_FILE_BYTES:
@@ -806,7 +755,7 @@ def _slot_write_refusal(binding: str) -> JSONResponse | None:
     return None
 
 
-def _write_slot(number: int, value: str) -> tuple[dict[str, Any] | None, JSONResponse | None]:
+def _write_slot(number: int, value: str, *, actor_id: str) -> tuple[dict[str, Any] | None, JSONResponse | None]:
     """Write one validated value into slot number; answer metadata, never the value."""
     binding = _slot_binding(number)
     refusal = _slot_write_refusal(binding)
@@ -816,8 +765,6 @@ def _write_slot(number: int, value: str) -> tuple[dict[str, Any] | None, JSONRes
     # The env file holds every binding; the secret directory holds one file per
     # binding. Writing the directory itself would be a no-op at best.
     target = location if kind == "env_file" else location / binding
-    last4 = value[-4:]
-    length = len(value)
     with _write_lock:
         try:
             backup = _private_copy(target)
@@ -835,31 +782,15 @@ def _write_slot(number: int, value: str) -> tuple[dict[str, Any] | None, JSONRes
             else:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 text = value + "\n"
+            _append_audit({"action": "credential_write", "actor_id": actor_id,
+                           "result": "requested", "slot": binding})
             _write_private(target, text)
         except OSError:
             return None, _error("credential_write_failed", "키를 저장하지 못했습니다.", status=503)
         # The running process must spend the new value on its next request, not
         # the value it read at boot. The durable file is for the next boot.
         os.environ[binding] = value
-        try:
-            _append_audit({
-                "action": "credential_write", "result": "pass",
-                "slot_number": number, "slot": binding,
-                "last4": last4, "length": length, "target": kind,
-                "backup": bool(backup),
-            })
-        except OSError:
-            return None, _error("credential_audit_failed",
-                                "감사 기록을 남기지 못했습니다. 키는 저장되었습니다.", status=503)
-    return {
-        "slot_number": number,
-        "slot": binding,
-        "configured": True,
-        "length": length,
-        "last4": last4,
-        "target": kind,
-        "backup_kept": bool(backup),
-    }, None
+    return {"slot_number": number, "slot": binding, "configured": True}, None
 
 
 async def model_ops_credential_write(request: Request):
@@ -869,6 +800,8 @@ async def model_ops_credential_write(request: Request):
     payload, invalid = await _json_body(request)
     if invalid is not None:
         return invalid
+    if set(payload) - {"slot_number", "value", "actor_id"}:
+        return _error("model_admin_body_invalid", "요청 항목을 확인해 주세요.", status=400)
     number = payload.get("slot_number")
     value = payload.get("value")
     if type(number) is not int or number < 1:
@@ -880,7 +813,7 @@ async def model_ops_credential_write(request: Request):
 
     if looks_like_placeholder(value):
         return _error("credential_value_placeholder", "예시 값은 저장할 수 없습니다.", status=400)
-    written, refusal = _write_slot(number, value)
+    written, refusal = _write_slot(number, value, actor_id=_actor(payload))
     if refusal is not None:
         return refusal
     return _ok(written)
@@ -894,7 +827,11 @@ async def model_ops_audit(request: Request):
         entries, cursor = read_audit_page(_overlay_audit_path(), request.query_params.get("before"))
     except InvalidAuditCursor:
         return _error("invalid_audit_cursor", "감사 기록의 다음 위치가 올바르지 않습니다.", status=400)
-    return _ok({"entries": entries, "next_cursor": cursor})
+    # Historic audit lines included key length and tail. Project only operation metadata.
+    safe_fields = {"at", "actor_id", "action", "result", "model_id", "provider_id",
+                   "slot", "slot_number", "enabled", "visible_tiers", "default_candidate", "changed_fields"}
+    return _ok({"entries": [{key: val for key, val in row.items() if key in safe_fields}
+                            for row in entries], "next_cursor": cursor})
 
 
 router = Router(

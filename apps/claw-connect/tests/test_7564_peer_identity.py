@@ -450,7 +450,7 @@ def test_runtime_configuration_cannot_supply_the_peer_verifier(monkeypatch):
     monkeypatch.setattr(service.sys, "platform", "win32")
     monkeypatch.setattr(update_signal, "announce_ready", lambda: events.append("ready"))
     monkeypatch.setattr(user_helper_update_notice, "windows_notice",
-                        lambda: lambda: events.append("notice"))
+                        lambda **_: lambda: events.append("notice"))
     monkeypatch.setattr(service, "load_secret", lambda path: SECRET)
     monkeypatch.setattr(service, "serve_pipe",
                         lambda **kwargs: calls.append(kwargs) or service.ServeStats())

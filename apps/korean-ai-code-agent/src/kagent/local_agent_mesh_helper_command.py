@@ -32,13 +32,19 @@ import json
 import re
 from typing import Any, Callable, Iterable, Optional
 
-from padiem_ai_core.pc_helper_ready import HelperReadyError, validate_helper_ready
+from padiem_ai_core.pc_helper_ready import (
+    HelperReadyError, validate_helper_ready, validate_share_candidates,
+)
 
 from .local_agent_mesh_console_minute import console_exchange
 
 HELPER_MARKER = "PADIEM_HELPER_READY="
 #: The second line of the answer: what the helper's status file and the updater's script and task say.
 HELPER_FILES_MARKER = "PADIEM_HELPER_FILES="
+#: #7978: the user helper's own share-candidate file, read beside the status file.
+#: It is the one file the signed-in user can write (the status record is read
+#: only for that account), so the user session refreshes it on its existing tick.
+SHARE_CANDIDATES_MARKER = "PADIEM_SHARE_CANDIDATES="
 #: The status file is a few hundred bytes and the updater script some tens of kilobytes; a larger file is
 #: not this file, and is left unread (the same bounds the file transfer used).
 STATUS_FILE_MAX_BYTES = 8192  # tier-limit-keep: 4 a status record of a few hundred bytes, with room
@@ -87,6 +93,17 @@ HELPER_COMMAND_SCRIPT = (
     " $i = New-Object IO.FileInfo $x; if ($i.Exists -and $i.Length -gt 0) { $f.updater_task_present = $true } } };"
     "$json = ConvertTo-Json -InputObject $f -Compress;"
     "Write-Output ('" + HELPER_FILES_MARKER + "' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($json)));"
+    # #7978: the user-owned share-candidate file. The mapping itself is read in
+    # the signed-in user's session by the helper; this command only carries the
+    # resulting file. The path is the loaded user hive's own LOCALAPPDATA, never
+    # the SYSTEM account's, and a profile without the file is skipped so a
+    # service profile ahead of the active one cannot hide it.
+    # A test may point at a temp file; production never sets this variable.
+    "$sharePath = [string]$env:PADIEM_SHARE_CANDIDATES_FILE;"
+    "if (-not $sharePath) { foreach ($h in @(Get-ChildItem Registry::HKEY_USERS -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -match '^S-1-5-21-' })) { try { $lad = (Get-ItemProperty -Path ($h.PSPath + '\\Volatile Environment') -Name LOCALAPPDATA -ErrorAction Stop).LOCALAPPDATA; $p = $lad + '\\Padiem\\share-candidates.json'; if ($lad -and (Test-Path -LiteralPath $p -PathType Leaf)) { $sharePath = $p; break } } catch { } } };"
+    "$share = $null;"
+    "if ($sharePath) { $fs = $null; try { $fs = [IO.File]::Open($sharePath, " + _OPEN_SHARED + "); if ($fs.Length -le " + str(STATUS_FILE_MAX_BYTES) + ") { $sb = New-Object byte[] ([int]$fs.Length); if ($fs.Read($sb, 0, $sb.Length) -eq $sb.Length) { $share = [Convert]::ToBase64String($sb) } } } catch { } finally { if ($fs) { $fs.Dispose() } } };"
+    "Write-Output ('" + SHARE_CANDIDATES_MARKER + "' + [string]$share);"
 )
 
 
@@ -138,29 +155,72 @@ def parse_helper_files(raw: Any) -> Optional[dict[str, Any]]:
     return None
 
 
+def parse_share_candidates(raw: Any) -> Optional[list[str]]:
+    """The share units the user session wrote, or None when this answer has none.
+
+    The file is the user's own record; a value it carries is still validated by
+    the one wire grammar before it is allowed into a report. Anything malformed
+    costs the share list only, never the rest of the readiness answer.
+    """
+    if not isinstance(raw, (bytes, bytearray)):
+        return None
+    for line in bytes(raw).decode("utf-8", errors="replace").splitlines():
+        line = line.strip()
+        if not line.startswith(SHARE_CANDIDATES_MARKER):
+            continue
+        encoded = line[len(SHARE_CANDIDATES_MARKER):].strip()
+        if not encoded:
+            return None
+        try:
+            value = json.loads(base64.b64decode(encoded, validate=True))
+        except (ValueError, TypeError, binascii.Error):
+            return None
+        entries = value.get("share_candidates") if isinstance(value, dict) else value
+        if not isinstance(entries, list):
+            return None
+        try:
+            validate_share_candidates(entries)
+        except HelperReadyError:
+            return None
+        return entries
+    return None
+
+
 def helper_observation(raw: Any) -> Optional[dict[str, Any]]:
     """One command's whole answer as one readiness observation, or None when it is not this report.
 
     The status file is read by the same rules as before (``_file_state``); the command's own four facts
     are laid over it. An answer with no file half (or a broken one) is the four facts alone.
+    The share units ride beside the status facts and are validated by the reader
+    (``_console_states``) with the same grammar the wire uses; this function
+    deliberately returns the raw observation so a canonical value is never
+    validated twice (the wire carries strings, not canonical objects).
     """
     flags = parse_helper_output(raw)
     files = parse_helper_files(raw) if flags is not None else None
     if flags is None or files is None:
         return flags
-    from .local_agent_mesh_helper_ready import _file_state
+    from .local_agent_mesh_helper_ready import _file_state, _wire_share_candidates
 
     state: dict[str, Any] = dict(flags)
     if files["status"] is not None:
         state = {**_file_state(files["status"])[0], **{key: flags[key] for key in _FLAGS}}
+        # _file_state hands back the wire's canonical entries; the observation
+        # is a wire-shaped record, so put the old record's list back in strings.
+        previous = _wire_share_candidates(state.get("share_candidates"))
+        if previous:
+            state["share_candidates"] = previous
+        else:
+            state.pop("share_candidates", None)
     if files["updater_source_sha256"] is not None:
         state.update(updater_source_present=True, updater_source_sha256=files["updater_source_sha256"])
     if files["updater_task_present"] is True:
         state["updater_task_present"] = True
-    try:
-        return validate_helper_ready(state)
-    except HelperReadyError:
-        return flags
+    shares = parse_share_candidates(raw)
+    # The user session's fresh file wins over a stale value in the status record.
+    if shares:
+        state["share_candidates"] = shares
+    return state
 
 
 class MeshHelperCommandSource:
@@ -212,5 +272,5 @@ def run_helper_command(executor: Any, node_ref: str) -> Optional[bytes]:
 
 
 __all__ = ["HELPER_COMMAND_SCRIPT", "HELPER_COMMAND_SECONDS", "HELPER_FILES_MARKER", "HELPER_MARKER",
-           "MeshHelperCommandSource", "helper_observation", "parse_helper_files", "parse_helper_output",
-           "run_helper_command"]
+           "SHARE_CANDIDATES_MARKER", "MeshHelperCommandSource", "helper_observation",
+           "parse_helper_files", "parse_helper_output", "parse_share_candidates", "run_helper_command"]

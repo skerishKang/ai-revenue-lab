@@ -22,6 +22,7 @@ import json
 import logging
 import re
 from typing import Any
+from padiem_ai_core.pc_device_identity import is_pc_device_id
 from padiem_ai_core.powershell_literal import ps_literal
 
 from starlette.requests import Request
@@ -1407,10 +1408,12 @@ async def _register_device_key(request: Request, store: Any, body: dict[str, Any
         return _error(503, "pc_pairing_unavailable")
     outcome = result.get("outcome")
     if outcome == "issued":
-        envelope = result.get("device_key")
-        if not valid_key_envelope(envelope):
+        envelope, node = result.get("device_key"), result.get("node")
+        if not valid_key_envelope(envelope) or not is_pc_device_id(node):
             return _error(503, "pc_pairing_unavailable")
-        return _json({"ok": True, "device_key": envelope}, 201)
+        # The PC the key belongs to, as its link stores it (#9124): the helper signs it into
+        # every connect and take body, where the queue compares it letter for letter.
+        return _json({"ok": True, "device_key": envelope, "node": node}, 201)
     if outcome == "pending":
         return _error(409, "pc_device_key_pending")
     if outcome == "throttled":

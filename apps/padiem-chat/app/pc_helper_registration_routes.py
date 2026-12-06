@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import uuid
 
 from starlette.responses import JSONResponse
 from .auth_routes import current_user_id
 from .central_model_control_routes import _central_admin
-from .claw_connector_enrollment_routes import _verified_owner_request
+from .connector_account_subject import maintenance_owner_context
 from .mcp_gateway_execution import _pc_system_mode_allowed
 from .mcp_gateway_shell import _read_original
 from .pc_device_pairing_routes import _body, _now
@@ -18,6 +19,17 @@ from .pc_helper_registration import (RETRYABLE_FAILURES, SOURCE_SHA256, command_
 from .oracle_mesh_read_return_routes import _dispatch_workspace_id, dispatch_oracle_mesh_command_intent
 
 PATH = "/api/admin/ops-pc-versions/refresh-updaters"
+_LOG = logging.getLogger(__name__)
+
+
+def _denial_code(denial):
+    """The closed error code a refusal carries, never a device or account value."""
+    try:
+        body = json.loads(denial.body)
+        code = (body.get("error") or {}).get("code") if isinstance(body, dict) else None
+    except Exception:
+        code = None
+    return code if isinstance(code, str) and code else "dispatch_denied"
 
 
 def _response(body, status=200):
@@ -77,14 +89,31 @@ async def registration_view(request, *, device, row, now, allowed=None):
 
 
 async def _execute(request, *, owner, device, link, plan, now):
+    """Carry out the plan's own verdict; never turn a dispatch problem into an install verdict.
+
+    The PC's state was decided once, by ``plan_registration``, and the preview shows that
+    same verdict. A refusal that belongs to this attempt (the PC is no longer managed, or
+    the Mesh target cannot be proved) is a failure with its own reason: the helper and the
+    updater are still there, so reporting ``reinstall_required`` here would contradict the
+    preview and tell the operator to reinstall a PC whose only defect is an old pinned
+    updater source.
+    """
     state = request.app.state
     session, uid, workspace = owner
     store = state.mesh_device_drive_store
     if link is None or not await _pc_system_mode_allowed(request, uid=uid, device_id=device):
-        return {"action": "reinstall_required", "reason": "system_denied"}
-    target, denial = await _dispatch_target(request, session=session, uid=uid, link=link)
+        return {"action": "failed", "reason": "system_denied"}
+    # The canonical owner behind this write was proved by maintenance_owner_context;
+    # hand that proof to the target check so a link-only managed PC (one the
+    # deployment ownership map does not name) is not refused as unverified.
+    target, denial = await _dispatch_target(
+        request, session=session, uid=uid, link=link, owner_ref=uid)
     if denial is not None:
-        return {"action": "reinstall_required", "reason": "system_denied"}
+        # #9550: the exact refusal (403 target/verification, 503 directory) is what an
+        # operator needs; the log keeps only the status and the closed code.
+        _LOG.warning("pc_updater_dispatch_denied status=%s code=%s",
+                     getattr(denial, "status_code", None), _denial_code(denial))
+        return {"action": "failed", "reason": "dispatch_denied"}
     # A release/device UNIQUE key prevents multiple dispatches, including when
     # a browser retries the POST. An ambiguous dispatch is never retried blindly.
     attempt = uuid.uuid4().hex
@@ -105,7 +134,7 @@ async def _execute(request, *, owner, device, link, plan, now):
             raise ValueError("run refused")
         if not await _pc_system_mode_allowed(request, uid=uid, device_id=device):
             await store.record_updater_registration(**args, reason="system_denied")
-            return {"action": "reinstall_required", "reason": "system_denied"}
+            return {"action": "failed", "reason": "system_denied"}
         result = await dispatch_oracle_mesh_command_intent(
             request, command=registration_command(),
             wire={"run_id": run[0], "device_id": device, "confirmed": True},
@@ -126,29 +155,7 @@ async def _execute(request, *, owner, device, link, plan, now):
         return {"action": "failed", "reason": "dispatch_unconfirmed"}
 
 
-async def admin_refresh_updaters(request):
-    denial = await _central_admin(request)
-    if denial is not None:
-        return denial
-    body = await _body(request)
-    if (not isinstance(body, dict) or type(body.get("dry_run")) is not bool
-            or set(body) != ({"dry_run"} if body.get("dry_run") else {"dry_run", "source_sha256"})):
-        return _response({"error": "invalid_refresh"}, 400)
-    dry = body["dry_run"]
-    if not dry and body["source_sha256"] != SOURCE_SHA256:
-        return _response({"error": "release_changed"}, 409)
-    uid = current_user_id(request)
-    # Preview projects exactly the same read-only facts as the admin versions
-    # GET. The canonical owner/CSRF dependency is needed for creating a run,
-    # not for an already-authorized administrator to inspect the plan.
-    session = workspace = None
-    if not dry:
-        session, denial = await _verified_owner_request(request)
-        if denial is not None:
-            return denial
-        workspace = await _dispatch_workspace_id(request, uid, session)
-        if not workspace:
-            return _response({"error": "canonical_session_required"}, 401)
+async def _refresh_rows(request, *, uid, dry, owner):
     pairing, store = request.app.state.pc_device_pairing_store, request.app.state.mesh_device_drive_store
     now = _now()
     try:
@@ -164,9 +171,41 @@ async def admin_refresh_updaters(request):
             row = await store.load_helper_ready(device_id=device, include_versions=True)
             plan = await registration_view(request, device=device, row=row, now=now, allowed=allowed)
             if not dry and plan["action"] == "refresh":
-                plan = await _execute(request, owner=(session, uid, workspace), device=device,
+                plan = await _execute(request, owner=owner, device=device,
                                       link=links.get(device), plan=plan, now=now)
             rows.append({"device_id": device, **plan})
         return _response({"ok": True, "dry_run": dry, "source_sha256": SOURCE_SHA256, "devices": rows})
     except Exception:
         return _response({"error": "refresh_unavailable"}, 503)
+
+
+async def admin_refresh_updaters(request):
+    denial = await _central_admin(request)
+    if denial is not None:
+        return denial
+    body = await _body(request)
+    if (not isinstance(body, dict) or type(body.get("dry_run")) is not bool
+            or set(body) != ({"dry_run"} if body.get("dry_run") else {"dry_run", "source_sha256"})):
+        return _response({"error": "invalid_refresh"}, 400)
+    dry = body["dry_run"]
+    if not dry and body["source_sha256"] != SOURCE_SHA256:
+        return _response({"error": "release_changed"}, 409)
+    uid = current_user_id(request)
+    # Preview projects exactly the same read-only facts as the admin versions
+    # GET, so it needs no owner session at all. Creating a run and a dispatch
+    # does, but that owner is the administrator's own server-known paired PC
+    # owner: the maintenance lane's existing context resolves the current B54
+    # session and active membership behind the signed Chat cookie. The Broker
+    # enrollment port (and its browser CSRF check) is not required here; the
+    # browser CSRF guard is the app-wide exact-origin check every administrator
+    # write already passes through.
+    if dry:
+        return await _refresh_rows(request, uid=uid, dry=True, owner=None)
+    try:
+        async with maintenance_owner_context(request.app, uid) as session:
+            workspace = await _dispatch_workspace_id(request, uid, session)
+            if not workspace:
+                return _response({"error": "canonical_session_required"}, 401)
+            return await _refresh_rows(request, uid=uid, dry=False, owner=(session, uid, workspace))
+    except ValueError:
+        return _response({"error": "canonical_session_required"}, 401)

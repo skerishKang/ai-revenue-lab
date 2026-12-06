@@ -33,9 +33,12 @@ above that are backed by an explicit announcement or by the monitor.
 from __future__ import annotations
 
 import json
+import math
 import os
+import re
 import sys
 import time
+from contextlib import contextmanager
 from typing import Any, Mapping, Optional
 
 from .contracts import ContractError
@@ -43,6 +46,8 @@ from .contracts import ContractError
 STABILITY_ENABLED = "PADIEM_MESH_FAILOVER_STABILITY"
 MAINTENANCE_PATH = "MESH_FAILOVER_MAINTENANCE_PATH"
 MAINTENANCE_SCHEMA = "padiem_mesh_maintenance/v1"
+MAINTENANCE_BEGIN_EVENT = "MAINTENANCE_BEGIN"
+MAINTENANCE_END_EVENT = "MAINTENANCE_END"
 
 # A beat arrives about every 68 seconds; more than this between two arrivals is a missed run.
 MISSED_BEAT_SECONDS = 110  # tier-limit-keep: 2 a missed beat is the only sign of a crash loop the freshness limit cannot see
@@ -111,21 +116,27 @@ def last_miss_time(history: list[float], now: float) -> Optional[float]:
     return found
 
 
+def maintenance_bounds(marker: Mapping[str, Any]) -> Optional[tuple[float, float]]:
+    """Read the valid interval from a live or recorded marker."""
+    begin, until = marker.get("begin"), marker.get("until")
+    if (marker.get("schema") != MAINTENANCE_SCHEMA or not _number(begin)
+            or not _number(until) or not -math.inf < begin < until < math.inf):
+        return None
+    return begin, min(until, begin + MAINTENANCE_CAP_SECONDS)
+
+
 def maintenance_active(path: Optional[str], now: float) -> bool:
     """A valid announced restart: begun, unexpired and never longer than the cap."""
     if not path:
         return False
     from .local_agent_mesh_failover import read_heartbeat
 
-    marker = read_heartbeat(path)
-    begin, until = marker.get("begin"), marker.get("until")
-    if (marker.get("schema") != MAINTENANCE_SCHEMA or not _number(begin)
-            or not _number(until) or until <= begin):
-        return False
-    return begin <= now <= min(until, begin + MAINTENANCE_CAP_SECONDS)
+    bounds = maintenance_bounds(read_heartbeat(path))
+    return bounds is not None and bounds[0] <= now <= bounds[1]
 
 
-def begin_maintenance(path: str, minutes: int, reason: str, *, now: Optional[float] = None) -> dict:
+def begin_maintenance(path: str, minutes: int, reason: str, *, now: Optional[float] = None,
+                      operation_id: Optional[str] = None) -> dict:
     if not isinstance(path, str) or not path.strip():
         raise ContractError("the maintenance marker path is required")
     if type(minutes) is not int or not 1 <= minutes <= MAINTENANCE_CAP_SECONDS // 60:
@@ -135,6 +146,8 @@ def begin_maintenance(path: str, minutes: int, reason: str, *, now: Optional[flo
     stamp = time.time() if now is None else now
     marker = {"schema": MAINTENANCE_SCHEMA, "begin": stamp,
               "until": stamp + minutes * 60, "reason": reason}
+    if operation_id is not None:
+        marker["operation_id"] = operation_id
     directory = os.path.dirname(path)
     if directory:
         os.makedirs(directory, exist_ok=True)
@@ -153,6 +166,24 @@ def end_maintenance(path: str) -> None:
         os.remove(path)
     except FileNotFoundError:
         pass
+
+
+@contextmanager
+def _maintenance_lock(path: str):
+    """Serialize CLI updates to the marker and its history."""
+    directory = os.path.dirname(path)
+    if directory:
+        os.makedirs(directory, exist_ok=True)
+    with open(path + ".lock", "a+b") as lock:
+        if os.name == "nt":
+            import msvcrt
+
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        yield
 
 
 def stability_inputs(
@@ -229,18 +260,53 @@ def main(argv: Optional[list[str]] = None, environ: Optional[Mapping[str, str]] 
     args = list(sys.argv[1:] if argv is None else argv)
     env = os.environ if environ is None else environ
     path = str(env.get(MAINTENANCE_PATH, "")).strip()
+    events_path = str(env.get("MESH_FAILOVER_EVENTS_PATH", "")).strip()
+    operation_id = None
     try:
-        if len(args) == 3 and args[0] == "begin":
-            result = begin_maintenance(path, int(args[1]), args[2])
-        elif args == ["end"]:
-            end_maintenance(path)
-            result = {"ended": True}
-        elif args == ["status"]:
+        if "--operation-id" in args:
+            flag = args.index("--operation-id")
+            (operation_id,) = args[flag + 1:]
+            args = args[:flag]
+            if not re.fullmatch(r"[A-Za-z0-9_-]+", operation_id) or not events_path:
+                raise ContractError("a valid operation ID and events log are required")
+        if args == ["status"] and operation_id is None:
             result = {"active": maintenance_active(path, time.time())}
         else:
-            raise ContractError("usage: begin MINUTES deploy|restart | end | status")
-    except (ContractError, ValueError) as exc:
-        print(f"maintenance refused: {exc}", file=sys.stderr)
+            if not path:
+                raise ContractError("the maintenance marker path is required")
+            from .local_agent_mesh_failover import events_file_notifier, read_heartbeat
+
+            notify = events_file_notifier(events_path) if events_path else None
+            with _maintenance_lock(path):
+                previous = read_heartbeat(path)
+                stamp = time.time()
+                if len(args) == 3 and args[0] == "begin":
+                    minutes = MAINTENANCE_CAP_SECONDS // 60 if args[1] == "max" else int(args[1])
+                    if operation_id is not None and previous.get("operation_id") == operation_id:
+                        result = previous
+                    else:
+                        if maintenance_active(path, stamp):
+                            raise ContractError("maintenance already active")
+                        result = begin_maintenance(path, minutes, args[2], now=stamp,
+                                                   operation_id=operation_id)
+                        if notify is not None:
+                            try:
+                                notify(MAINTENANCE_BEGIN_EVENT, json.dumps(result))
+                            except OSError:
+                                end_maintenance(path)
+                                raise
+                elif args == ["end"]:
+                    if operation_id is None or previous.get("operation_id") == operation_id:
+                        end_maintenance(path)
+                        if notify is not None and maintenance_bounds(previous) is not None:
+                            notify(MAINTENANCE_END_EVENT, json.dumps({
+                                "begin": previous["begin"], "ended_at": stamp,
+                            }))
+                    result = {"ended": True}
+                else:
+                    raise ContractError("usage: begin MINUTES|max deploy|restart | end | status")
+    except (ContractError, ValueError, OSError, OverflowError):
+        print("maintenance command failed", file=sys.stderr)
         return 2
     print(json.dumps(result, sort_keys=True))
     return 0

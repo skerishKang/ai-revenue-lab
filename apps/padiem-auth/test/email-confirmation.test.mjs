@@ -278,6 +278,8 @@ for (const confirm of [false, true]) test(`persona-key adoption binds the login 
   await f.enter('signup', 'new@example.invalid');
   const adopted = await f.app.fetch(personaConfirmation(f, productUserId));
   assert.equal(adopted.status, 200);
+  const adoptedBody = await adopted.clone().text();
+  assert.ok(!adoptedBody.includes('done-mail') && !adoptedBody.includes('확인 메일을 보냈어요.'), 'persona-key adoption never renders the signup mail notice');
   assert.deepEqual(await adopted.json(), { ok: true, updated: 1 });
   const { fingerprint } = f.registry.sql.exec('SELECT fingerprint FROM google_accounts').toArray()[0];
   assert.equal(f.registry.passwordCredentialEpoch({ fingerprint }), EPOCH);

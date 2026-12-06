@@ -39,6 +39,7 @@ from app.pc_device_key_wire import (  # noqa: E402
 )
 from app.pc_device_pairing_routes import pc_pairing_claim  # noqa: E402
 from app.pc_helper_door import install_pc_helper_door  # noqa: E402
+from app.pc_helper_jobs import PC_HELPER_JOBS_TAKE_PATH, install_pc_helper_jobs  # noqa: E402
 from app.queue_store_proxy import QueueBackedPairingStore, QueueStoreClient, QueueUnavailable  # noqa: E402
 from test_9124_pc_device_keys import _unwrap  # noqa: E402
 
@@ -62,7 +63,8 @@ def _run(coro):
 
 
 class Gate:
-    def __init__(self, tmp_path, db, *, device_keys=True, queue_door=True, chat_door=True):
+    def __init__(self, tmp_path, db, *, device_keys=True, queue_door=True, chat_door=True,
+                 queue_jobs=False, chat_jobs=False):
         self.db = db
         self.now = datetime(2026, 12, 6, 1, 0, tzinfo=timezone.utc)
         self.channel = secrets.token_hex(32)
@@ -70,6 +72,7 @@ class Gate:
         self.queue = create_app(
             connection=db, legacy_map_lane=False, channel_secret=self.channel,
             service_secret=service_proof, pc_device_keys=device_keys, pc_helper_door=queue_door,
+            pc_helper_jobs=queue_jobs,
             helper_report=True, public_base_url="https://chat.invalid",
             background_jobs_directory=str(tmp_path / "background-jobs"),
             output_directory=str(tmp_path / "outputs"),
@@ -97,8 +100,12 @@ class Gate:
         self.chat.state.pc_device_pairing_store = self.pairing
         if chat_door:
             install_pc_helper_door(self.chat, SWITCH_ON)
-        self.door = DirectDoorMiddleware(
-            self.chat, port=DOOR_PORT, doors={DOOR_HOST: {CONNECT_PATH}})
+        if chat_jobs:
+            install_pc_helper_jobs(self.chat, {**SWITCH_ON, "MESH_QUEUE_PC_HELPER_JOBS": "on"})
+        paths = {CONNECT_PATH} | (
+            {PC_HELPER_JOBS_TAKE_PATH} if getattr(self.chat.state, "pc_helper_jobs_enabled", False)
+            else set())
+        self.door = DirectDoorMiddleware(self.chat, port=DOOR_PORT, doors={DOOR_HOST: paths})
 
     # -- transport ---------------------------------------------------------
     async def post_door(self, headers, content, *, peer="127.0.0.1", forwarded="203.0.113.7",

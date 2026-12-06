@@ -60,6 +60,7 @@ class DirectDoorTunnelExample(unittest.TestCase):
                             "/api/mcp/", "/api/mcp/extra", "/x/api/mcp",
                             "/api/account/mcp/tokens", "/internal/store",
                             "/api/pc/helper/connect/extra", "/api/pc/helper", "/api/pc/pairings/claim",
+                            "/api/pc/helper/jobs/take/extra", "/api/pc/helper/jobs", "/api/pc/helper/jobs/give",
                             "/api/claw/connector/mesh-reads/helper-report"):
                 self.assertIsNone(pattern.search(refused), refused)
 

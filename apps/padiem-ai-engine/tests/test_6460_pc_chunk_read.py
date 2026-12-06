@@ -128,8 +128,13 @@ async def test_the_length_defaults_to_the_server_setting(monkeypatch):
     monkeypatch.setenv("PADIEM_ENGINE_PC_CHUNK_BYTES", "8192")
     assert pc_chunk_bytes() == 8192
     captured: list[dict] = []
+    # #9124 17: the answer has to be self-consistent — one 8,192-byte page of
+    # text ending where next_offset says it ends. The assertion below is about
+    # the request length, not about how much text the PC returned.
     _install_wire(
-        monkeypatch, [chunk_answer(next_offset=8192, size=20000)], captured=captured,
+        monkeypatch,
+        [chunk_answer(text="x" * 8192, next_offset=8192, size=20000)],
+        captured=captured,
     )
     await _chunk_handler()({"path": "big.txt", "offset": 0})
     assert captured[0]["length"] == 8192

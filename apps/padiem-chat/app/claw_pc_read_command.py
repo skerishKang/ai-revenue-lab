@@ -4,10 +4,9 @@ A file is never sent whole. The model asks for a byte range of a text file or a
 character range of an already-extracted document, and this module builds the
 one PowerShell script that answers it:
 
-* text files are read as UTF-8 and cut on a character boundary, so the answer
-  never ends inside a multi-byte Korean character; ``next_offset`` is the
-  first byte of the next chunk, and repeating the same request after an
-  interruption returns exactly the same range;
+* text files are read as UTF-8 or BOM-marked UTF-16 and cut on a character
+  boundary. ``next_offset`` is the first byte of the next chunk. Repeating
+  the same request after an interruption returns exactly the same range;
 * office/PDF/HWPX files use the fixed verified helper-release parser EXE
   when the server has a fresh exact paired-release report from this PC. Older
   or unpaired PCs keep the existing isolated Python child. Both use the
@@ -257,10 +256,24 @@ def _text_lines() -> list[str]:
         "  [void]$ufs.Seek($start,[IO.SeekOrigin]::Begin)",
         "  [void]$ufs.Read($buf,0,$want)",
         "  $ufs.Close()",
-        "  $enc=if($bom -eq -2){[Text.Encoding]::Unicode}else{[Text.Encoding]::BigEndianUnicode}",
-        "  $text=$enc.GetString($buf,0,$want)",
-        "  if($text.Length -gt 0 -and [char]::IsHighSurrogate($text[$text.Length-1])){",
-        "    $text=$text.Substring(0,$text.Length-1); $want=$want-2",
+        # Check the raw code unit before the decoder can turn a split
+        # surrogate into a replacement character.
+        "  $bigEndian=($bom -eq 2)",
+        "  $firstByte=[int]$buf[$want-2]",
+        "  $secondByte=[int]$buf[$want-1]",
+        "  $lastUnit=if($bigEndian){($firstByte -shl 8) -bor $secondByte}"
+        "else{($secondByte -shl 8) -bor $firstByte}",
+        "  if([char]::IsHighSurrogate([char]$lastUnit)){ $want=$want-2 }",
+        "  if($want -eq 0){",
+        "    '{\"ok\":false,\"error\":\"no_complete_character\",\"size_bytes\":' + $size + '}'",
+        "    return",
+        "  }",
+        "  $enc=if($bigEndian){[Text.Encoding]::BigEndianUnicode}else{[Text.Encoding]::Unicode}",
+        "  $enc=$enc.Clone()",
+        "  $enc.DecoderFallback=[Text.DecoderFallback]::ExceptionFallback",
+        "  try{ $text=$enc.GetString($buf,0,$want) }catch{",
+        "    '{\"ok\":false,\"error\":\"encoding_unsupported\"}'",
+        "    return",
         "  }",
         "  $next=[int64]($start+$want)",
         "  $eof=($next -ge $size)",
@@ -269,7 +282,7 @@ def _text_lines() -> list[str]:
         "    return",
         "  }",
         "  [ordered]@{ok=$true;unit='bytes';"
-        "encoding=$(if($bom -eq -2){'utf-16-le'}else{'utf-16-be'});"
+        "encoding=$(if($bigEndian){'utf-16-be'}else{'utf-16-le'});"
         "size_bytes=$size;offset=$offset;length_bytes=$want;next_offset=$next;eof=$eof;text=$text}"
         " | ConvertTo-Json -Compress -Depth 4",
         "  return",

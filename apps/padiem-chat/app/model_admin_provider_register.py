@@ -44,12 +44,12 @@ async def _company(request: Request, payload: dict[str, Any]) -> JSONResponse:
         return _error(503, "b14_model_ops_unconfigured")
     try:
         with use_source_limits(_catalog_limits(request)):
-            status, response = await call(PROVIDER_REGISTER_PATH, payload)
+            status, response = await call(PROVIDER_REGISTER_PATH, {**payload, "actor_id": current_user_id(request)})
     except ModelOpsUnavailable as exc:
         return _error(503 if exc.code.endswith("unconfigured") else 502, exc.code)
     except Exception:
         return _error(502, "b14_model_ops_unavailable")
-    return _relay_payload(status, response)
+    return _relay_payload(status, response, path=PROVIDER_REGISTER_PATH)
 
 
 async def _personal(request: Request, payload: dict[str, Any]) -> JSONResponse:
@@ -102,7 +102,7 @@ async def model_admin_provider_register(request: Request) -> JSONResponse:
     if not isinstance(payload, dict):
         return _error(400, "request_body_invalid")
     scope = payload.pop("scope", None)
-    if scope not in SCOPES:
+    if not isinstance(scope, str) or scope not in SCOPES:
         return _error(400, "register_scope_required")
     if scope == "personal":
         return await _personal(request, payload)

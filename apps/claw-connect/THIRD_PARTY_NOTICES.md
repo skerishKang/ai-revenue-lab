@@ -29,3 +29,14 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## Helper 0.4 key signing (#9124)
+
+From helper 0.4 the user helper EXE is built with the following packages, pinned in
+`requirements-pc-document-parser-build.txt`, to sign with its per-PC Ed25519 key and to open its
+key envelope. Each keeps its own license, published with its source:
+
+- cryptography 50.0.2 — Apache License 2.0 or BSD 3-Clause License, at your option —
+  https://github.com/pyca/cryptography
+- cffi 2.1.1 — MIT License — https://github.com/python-cffi/cffi
+- pycparser 3.12 — BSD 3-Clause License — https://github.com/eliben/pycparser

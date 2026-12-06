@@ -6,6 +6,7 @@ param([Parameter(Mandatory=$true)][string]$OutRoot,[switch]$Publish,
       [string]$BaseUrl='https://downloads.padiem.net')
 $ErrorActionPreference='Stop'
 $Here=$PSScriptRoot
+. (Join-Path $Here 'release-windows-paired-publish.ps1')
 $OutRoot=[IO.Path]::GetFullPath($OutRoot)
 New-Item -ItemType Directory -Force -Path $OutRoot | Out-Null
 $HelperRoot=Join-Path $OutRoot 'helper'
@@ -54,33 +55,8 @@ if($Publish){
        $Bucket -cne 'padiem-pc-helper-releases'){throw 'unreviewed_release_target'}
     $wrangler=Get-Command wrangler.cmd -ErrorAction SilentlyContinue
     if(-not $wrangler){throw 'wrangler_unavailable'}
-    foreach($Name in $Artifacts){
-        $url="$BaseUrl/$Prefix$Name"
-        $tmp=Join-Path $OutRoot ('served-'+$Name)
-        $existing=$false
-        try {
-            $response=Invoke-WebRequest -Uri $url -UseBasicParsing -PassThru -OutFile $tmp -MaximumRedirection 0 -TimeoutSec 30
-            $existing=$response.StatusCode -eq 200
-        } catch {
-            $status=$_.Exception.Response.StatusCode.value__
-            if($status -ne 404){throw 'release_existing_digest_unavailable'}
-        }
-        if($existing){
-            if((Get-FileHash $tmp -Algorithm SHA256).Hash.ToLowerInvariant() -cne $shaSet[$Name]){
-                throw 'immutable_release_conflict'
-            }
-        } else {
-            $fileArgs=@('r2','object','put',"$Bucket/$Prefix$Name",'--file',(Join-Path $Bundle $Name),
-                        '--content-type','application/octet-stream','--remote')
-            & $wrangler.Source @fileArgs
-            if($LASTEXITCODE -ne 0){throw 'paired_publish_failed'}
-            Invoke-WebRequest -Uri $url -UseBasicParsing -OutFile $tmp -MaximumRedirection 0 -TimeoutSec 30|Out-Null
-            if((Get-FileHash $tmp -Algorithm SHA256).Hash.ToLowerInvariant() -cne $shaSet[$Name]){
-                throw 'paired_served_digest_mismatch'
-            }
-        }
-        if(Test-Path $tmp){Remove-Item -LiteralPath $tmp -Force}
-    }
+    Publish-PairedArtifacts -BaseUrl $BaseUrl -Bucket $Bucket -Prefix $Prefix -Artifacts $Artifacts `
+        -Bundle $Bundle -ShaSet $shaSet -Wrangler $wrangler -OutRoot $OutRoot
 }
 [ordered]@{
     ok=$true

@@ -148,6 +148,36 @@ def test_a_reported_share_is_a_candidate_until_the_owner_approves_it(tmp_path):
         db.close()
 
 
+def test_an_approved_share_is_never_removed_or_duplicated_by_a_later_report(tmp_path):
+    store, db = _pairing_store(tmp_path)
+    try:
+        link = _claim(store, "{tag} [C] MACHINE")
+        both = validate_share_candidates(["Z:=\\\\fileserver\\sharename", "\\\\fileserver\\other"])
+        assert asyncio.run(store.seed_reported_share_candidates(
+            device_id=NODE, candidates=both, moment=_stamp())) == 1
+        public = _public_link(store, link["link_id"])
+        ref = next(row["root_ref"] for row in public["share_candidates"] if row["path"] == SHARE)
+        asyncio.run(store.approve_share_candidate(
+            user_id=OWNER, link_id=link["link_id"], root_ref=ref, now=_now()))
+        live = asyncio.run(store.link_for(user_id=OWNER, mesh_node_id=NODE))
+        assert SHARE in {root["path"] for root in live["roots"] if root["state"] == "active"}
+
+        # A later report that omits the approved share adds nothing and removes nothing.
+        assert asyncio.run(store.seed_reported_share_candidates(
+            device_id=NODE, candidates=validate_share_candidates([OTHER_SHARE]),
+            moment=_stamp())) == 0
+        live = asyncio.run(store.link_for(user_id=OWNER, mesh_node_id=NODE))
+        assert SHARE in {root["path"] for root in live["roots"] if root["state"] == "active"}
+        # The same report again is a duplicate, not a second share record.
+        asyncio.run(store.seed_reported_share_candidates(
+            device_id=NODE, candidates=both, moment=_stamp()))
+        live = asyncio.run(store.link_for(user_id=OWNER, mesh_node_id=NODE))
+        assert [root["path"] for root in live["roots"]].count(SHARE) == 1
+        assert SHARE in {root["path"] for root in live["roots"] if root["state"] == "active"}
+    finally:
+        db.close()
+
+
 def test_a_paused_link_takes_no_new_candidates(tmp_path):
     store, db = _pairing_store(tmp_path)
     try:

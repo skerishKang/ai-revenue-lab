@@ -443,7 +443,7 @@ def _b64(value: str) -> str:
     return base64.b64encode(value.encode("utf-8")).decode("ascii")
 
 
-def build_pc_shell_command(arguments: Mapping, *, output_shell: str | None = None) -> str:
+def build_pc_shell_command(arguments: Mapping, *, output_shell: str | None = None, capture_progress=False) -> str:
     """Encode command material into a static PowerShell dispatcher command.
 
     The command remains a parameter to the common Claw executor. Long-running
@@ -459,6 +459,15 @@ def build_pc_shell_command(arguments: Mapping, *, output_shell: str | None = Non
     bare ``bash.exe`` hunt picks ``C:\\Windows\\System32\x08ash.exe`` (WSL)
     first, which measured as a failed run on COM1 (#7266 manual check). No
     hit means the same ``shell_unavailable`` exit 127, with no PATH fallback.
+
+    #9530 — cmd and bash receive the command in a temp file, not as a native
+    argument. Windows PowerShell 5.1 quotes that argument without escaping
+    embedded quotes, and the receiving shell parses the command line again,
+    so ``\n`` lost its backslash and quoted commands were truncated. The
+    reference path already writes a file; both paths now run the same bytes
+    (bash ``--login <file>``, cmd ``/q /d /s /c <file>``) and close the
+    child's stdin so a login profile cannot wait on it. This is generated
+    PowerShell text, not PC executor code: no executor release is needed.
     """
     if not _command_material(arguments) or (output_shell is not None and output_shell not in PC_SHELL_SHELLS):
         raise ValueError("Invalid MCP PC shell arguments")
@@ -500,9 +509,11 @@ $ErrorActionPreference='Continue';$ProgressPreference='SilentlyContinue'
 try{[Console]::OutputEncoding=[Text.Encoding]::UTF8}catch{}
 function _padiem_bash_ok($p){if(-not $p){return $false};$p=([string]$p).Replace('/','\');if(-not (Test-Path -LiteralPath $p -PathType Leaf)){return $false};if($p -imatch [regex]::Escape('\windows\system32\')){return $false};if((Split-Path $p -Leaf) -ieq 'wsl.exe'){return $false};return $true}
 $c=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:PADIEM_MCP_COMMAND_B64))
-try{$cands=$env:PADIEM_MCP_SHELL_CANDIDATES;if($cands){$file=$null;foreach($k in 'HKLM:\SOFTWARE\GitForWindows','HKLM:\SOFTWARE\WOW6432Node\GitForWindows','HKCU:\SOFTWARE\GitForWindows'){$ip=(Get-ItemProperty -Path $k -ErrorAction SilentlyContinue).InstallPath;if($ip){$p=Join-Path $ip 'bin\bash.exe';if(_padiem_bash_ok $p){$file=$p;break}}};if(-not $file){$g=Get-Command git.exe -ErrorAction SilentlyContinue;if($g){$d=Split-Path $g.Source;foreach($rel in '..\bin\bash.exe','..\..\bin\bash.exe'){$p=[IO.Path]::GetFullPath((Join-Path $d $rel));if(_padiem_bash_ok $p){$file=$p;break}}}};if(-not $file){foreach($cand in $cands.Split(';')){$p=[Environment]::ExpandEnvironmentVariables($cand);if(_padiem_bash_ok $p){$file=$p;break}}};if(-not $file){[Console]::Error.WriteLine('shell_unavailable');exit 127}}else{$file=$env:PADIEM_MCP_SHELL_FILE;if(-not(Get-Command $file -ErrorAction SilentlyContinue)){[Console]::Error.WriteLine('shell_unavailable');exit 127}};$args=@($env:PADIEM_MCP_SHELL_ARGS.Split(' '))
-$args+=$c;& $file @args;$code=0;if($null -ne $LASTEXITCODE){$code=[int]$LASTEXITCODE};exit $code
-}catch{[Console]::Error.WriteLine($_.Exception.Message);exit 1}
+try{$cands=$env:PADIEM_MCP_SHELL_CANDIDATES;if($cands){$file=$null;foreach($k in 'HKLM:\SOFTWARE\GitForWindows','HKLM:\SOFTWARE\WOW6432Node\GitForWindows','HKCU:\SOFTWARE\GitForWindows'){$ip=(Get-ItemProperty -Path $k -ErrorAction SilentlyContinue).InstallPath;if($ip){$p=Join-Path $ip 'bin\bash.exe';if(_padiem_bash_ok $p){$file=$p;break}}};if(-not $file){$g=Get-Command git.exe -ErrorAction SilentlyContinue;if($g){$d=Split-Path $g.Source;foreach($rel in '..\bin\bash.exe','..\..\bin\bash.exe'){$p=[IO.Path]::GetFullPath((Join-Path $d $rel));if(_padiem_bash_ok $p){$file=$p;break}}}};if(-not $file){foreach($cand in $cands.Split(';')){$p=[Environment]::ExpandEnvironmentVariables($cand);if(_padiem_bash_ok $p){$file=$p;break}}};if(-not $file){[Console]::Error.WriteLine('shell_unavailable');exit 127}}else{$file=$env:PADIEM_MCP_SHELL_FILE;if(-not(Get-Command $file -ErrorAction SilentlyContinue)){[Console]::Error.WriteLine('shell_unavailable');exit 127}}
+$tmp=[IO.Path]::GetTempPath()+[IO.Path]::GetRandomFileName()
+if($cands){[IO.File]::WriteAllText($tmp,$c);$args=@('--login',$tmp)}else{$tmp+='.cmd';[IO.File]::WriteAllText($tmp,('@chcp 65001>nul'+[Environment]::NewLine+$c));$args=@('/q','/d','/s','/c',$tmp)}
+& $file @args;$code=0;if($null -ne $LASTEXITCODE){$code=[int]$LASTEXITCODE};exit $code
+}catch{[Console]::Error.WriteLine($_.Exception.Message);exit 1}finally{if($tmp){Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue}}
 '@
 """
     # The mesh console carries one ASCII record. Preserve both child streams
@@ -517,10 +528,12 @@ $args+=$c;& $file @args;$code=0;if($null -ne $LASTEXITCODE){$code=[int]$LASTEXIT
   $start.CreateNoWindow=$true
   $start.RedirectStandardOutput=$true
   $start.RedirectStandardError=$true
+  if($env:PADIEM_MCP_SHELL_ENC -ne '1'){$start.RedirectStandardInput=$true}
   $out=New-Object IO.MemoryStream
   $err=New-Object IO.MemoryStream
   $process=[Diagnostics.Process]::Start($start)
   try {
+    if($env:PADIEM_MCP_SHELL_ENC -ne '1'){try{$process.StandardInput.Close()}catch{}}
     $copyOut=$process.StandardOutput.BaseStream.CopyToAsync($out)
     $copyErr=$process.StandardError.BaseStream.CopyToAsync($err)
     $process.WaitForExit()
@@ -538,6 +551,10 @@ $args+=$c;& $file @args;$code=0;if($null -ne $LASTEXITCODE){$code=[int]$LASTEXIT
   exit $code
 } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }
 """.replace("@@STREAMS@@", PC_SHELL_STREAMS_PREFIX)
+    if capture_progress:
+        from .pc_system_shell_progress import with_stdout_progress
+
+        script = with_stdout_progress(script)
     script_b64 = base64.b64encode(script.strip().encode("utf-16-le")).decode("ascii")
     # PowerShell command text is fixed, and user values are base64 data only.
     # The executor runs this command inside its own PowerShell envelope and
@@ -1275,7 +1292,7 @@ async def execute_pc_shell_start(request, *, uid, workspace_id, device_id, run_i
         )
     else:
         command = (build_pc_shell_user_material(arguments) if user_mode
-                   else build_pc_shell_command(arguments))
+                   else build_pc_shell_command(arguments, capture_progress=detach_console))
     keyed = "retry_key" in arguments
     response = await _dispatch_command(
         request, command=command, run_id=run_id, device_id=device_id,
@@ -1310,10 +1327,8 @@ async def execute_pc_shell_start(request, *, uid, workspace_id, device_id, run_i
 
 
 def _pc_shell_detaches_console(mode) -> bool:
-    """A user-mode one-shot shell runs detached: the PC holds its console only for
-    the launch and each status exchange, so other commands are not held behind it.
-    System mode keeps the console for its whole run (unchanged)."""
-    return mode == "user"
+    """One-shot shells give the console back between execution and status exchanges."""
+    return mode in (None, "user", "system")
 
 
 async def execute_pc_shell(request, *, uid, subject_id, workspace_id, device_id,

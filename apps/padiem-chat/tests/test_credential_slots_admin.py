@@ -219,8 +219,7 @@ def test_success_shape_and_ledger():
     assert body["generated_at"] == "2026-11-02T09:00:00+00:00"
     first = body["slots"][0]
     assert first["configured"] is True
-    assert first["length"] == len(AGNES_KEY)
-    assert first["last4"] == AGNES_KEY[-4:]
+    assert {"length", "last4"}.isdisjoint(first)
     assert first["file_modified_source"] == "secret_file"
     assert first["last_success_at"] == "2026-11-02T08:30:00+09:00"
     assert first["recent_error_codes"] == [{"code": "provider_timeout", "count": 2}]
@@ -244,7 +243,7 @@ def test_allowlist_strips_extra_fields_from_upstream():
     assert set(body) == {"ok", "slots", "ledger", "registry", "generated_at"}
     assert set(body["slots"][0]) == {
         "slot", "slot_number", "provider_ids", "configured", "state",
-        "state_detail", "length", "last4", "file_modified_at",
+        "state_detail", "file_modified_at",
         "file_modified_source", "last_success_at", "recent_error_codes",
     }
     assert "key_value" not in response.text
@@ -262,7 +261,7 @@ def test_key_values_never_appear_in_the_response(secret, caplog):
         assert needle not in text
     for record in caplog.records:
         assert secret not in record.getMessage()
-    assert secret[-4:] in text
+    assert secret[-4:] not in text and secret[-4:] not in caplog.text
 
 
 def test_invalid_state_row_rejects_the_whole_board():

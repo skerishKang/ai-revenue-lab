@@ -1,5 +1,6 @@
 """The post-deploy operator action uses the same managed-owner command authority."""
 import asyncio
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -73,10 +74,15 @@ def test_dry_run_no_writes_and_permission_and_one_dispatch(monkeypatch):
                     assert user_id == OTHER
                     return [{"link_id": str(i), "mesh_node_id": device} for i, device in enumerate(DEVICES)]
             calls = []
-            async def canonical(req): return SimpleNamespace(tenant_id="tenant"), None
+
+            @asynccontextmanager
+            async def owner(app, uid):
+                assert uid == OTHER
+                yield SimpleNamespace(session_id="session-fixture", tenant_id="tenant")
+
             async def workspace(req, uid, session): return "workspace"
             async def allowed(req, *, uid, device_id): return uid == OTHER and device_id != DEVICES[3]
-            async def target(req, *, session, uid, link):
+            async def target(req, *, session, uid, link, owner_ref=None):
                 return {"node_ref": link["mesh_node_id"]}, None
             async def stage(req, **kwargs): calls.append("stage"); return ("run", "conv")
             async def dispatch(req, **kwargs):
@@ -93,7 +99,7 @@ def test_dry_run_no_writes_and_permission_and_one_dispatch(monkeypatch):
                 async def get_claw_run(self, uid, run_id): return {"run_id": run_id}
             history = History()
             async def original(*args, **kwargs): return "PADIEM_HELPER_REFRESH:updated:registered"
-            monkeypatch.setattr(routes, "_verified_owner_request", canonical)
+            monkeypatch.setattr(routes, "maintenance_owner_context", owner)
             monkeypatch.setattr(routes, "_dispatch_workspace_id", workspace)
             monkeypatch.setattr(routes, "_pc_system_mode_allowed", allowed)
             monkeypatch.setattr(routes, "_dispatch_target", target)
@@ -112,15 +118,19 @@ def test_dry_run_no_writes_and_permission_and_one_dispatch(monkeypatch):
             assert (await call(OTHER, {"dry_run": False, "source_sha256": OLD})).status_code == 409
             assert (await call(OTHER, {"dry_run": True, "command": "anything"})).status_code == 400
             count = lambda: db.execute("SELECT COUNT(*) FROM pc_helper_registration").fetchone()[0]
-            # A read-only preview works even with no enrollment/CSRF
-            # composition, but an actual dispatch still fails closed.
-            async def missing_dependency(req):
-                return None, JSONResponse({"error": "enrollment_server_dependency_unavailable"}, status_code=503)
-            monkeypatch.setattr(routes, "_verified_owner_request", missing_dependency)
+            # #9528: the preview needs no owner session; the write uses the
+            # server-known paired owner, so a request app without the Broker
+            # enrollment CSRF port fails only when that owner is unresolved.
+            @asynccontextmanager
+            async def no_owner(app, uid):
+                raise ValueError("maintenance_owner_unresolved")
+                yield  # pragma: no cover
+            monkeypatch.setattr(routes, "maintenance_owner_context", no_owner)
             assert (await call(OTHER, {"dry_run": True})).status_code == 200
-            assert (await call(OTHER, {"dry_run": False, "source_sha256": SOURCE_SHA256})).status_code == 503
+            refused = await call(OTHER, {"dry_run": False, "source_sha256": SOURCE_SHA256})
+            assert refused.status_code == 401 and payload(refused)["error"] == "canonical_session_required"
             assert not calls and count() == 0
-            monkeypatch.setattr(routes, "_verified_owner_request", canonical)
+            monkeypatch.setattr(routes, "maintenance_owner_context", owner)
 
             dry = payload(await call(OTHER, {"dry_run": True}))
             # #8359 F6: a missing helper plans "install"; the operator button never runs it.

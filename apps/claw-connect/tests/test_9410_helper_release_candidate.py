@@ -47,10 +47,12 @@ class HelperReleaseCandidateContract(unittest.TestCase):
 
     def test_paired_release_stays_manual_and_checks_served_digest(self):
         script = (CONNECT / "release-windows-paired-helper.ps1").read_text(encoding="utf-8")
+        publish = (CONNECT / "release-windows-paired-publish.ps1").read_text(encoding="utf-8")
         self.assertIn("[switch]$Publish", script)
         self.assertIn("if($Publish)", script)
-        self.assertIn("immutable_release_conflict", script)
-        self.assertIn("paired_served_digest_mismatch", script)
+        self.assertIn("release-windows-paired-publish.ps1", script)
+        self.assertIn("immutable_release_conflict", publish)
+        self.assertIn("paired_served_digest_mismatch", publish)
         self.assertIn("production_config_changed=$false", script)
 
     def test_server_offer_uses_configured_digest_not_source_version(self):

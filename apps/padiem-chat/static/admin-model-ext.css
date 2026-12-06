@@ -7,13 +7,14 @@
 .ext-tab[aria-selected="true"]{background:var(--surface);color:var(--admin-model-ext-tab-selected-text);box-shadow:var(--admin-model-ext-tab-selected-shadow)}
 .ext-tab:focus-visible{outline:var(--admin-model-ext-tab-focus-ring);outline-offset:2px}
 .ext-page{margin-bottom:16px}
-.ext-page[hidden]{display:none}
+.ext-page[hidden],.work-grid[hidden],.intro[hidden],#modeBadge[hidden]{display:none}
 .ext-subhead{margin:22px 0 10px;font-size:12px;color:var(--admin-model-ext-subhead-text)}
 .ext-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin-top:14px}
 .ext-form label{display:grid;gap:6px;font-size:11px;font-weight:650;color:var(--admin-model-ext-form-label-text);min-width:0}
 .ext-form input,.ext-form select{height:38px;border:var(--admin-model-ext-field-edge);background:var(--admin-model-ext-field-bg);border-radius:var(--radius-sm);padding:0 11px;font-size:12px;color:var(--admin-model-ext-field-text);min-width:0;width:100%}
 .ext-form input:focus,.ext-form select:focus{outline:0;border-color:var(--admin-model-ext-field-focus-edge);box-shadow:var(--admin-model-ext-field-focus-shadow)}
 .ext-form input[type="checkbox"]{width:16px;height:16px}
+.ext-grades{margin:0;padding:0;border:0;min-width:0;grid-column:1/-1}
 .ext-form label.ext-check{display:flex;align-items:center;gap:8px;align-self:end;height:38px;padding:0 2px}
 .ext-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
 .ext-actions .btn{margin-top:0;width:auto;padding:11px 16px}
@@ -30,5 +31,4 @@
 .ext-value{display:block;margin-top:6px;font-size:10px;color:var(--admin-model-ext-value-text)}
 @media (max-width:720px){
   .ext-form{grid-template-columns:1fr}
-  .ext-tabs{overflow-x:auto;flex-wrap:nowrap}
 }

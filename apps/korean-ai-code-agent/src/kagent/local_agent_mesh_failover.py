@@ -705,6 +705,7 @@ class MeshFailoverSupervisor:
     _last_events: tuple[str, ...] = field(default=(), init=False, repr=False)
     _monitor_verdict: Optional[str] = field(default=None, init=False, repr=False)
     _stability_state: dict = field(default_factory=dict, init=False, repr=False)
+    _decision_ts: float = field(default=0.0, init=False, repr=False)
 
     def judgement_kwargs(self, restored: bool) -> dict[str, bool]:
         """Every optional controller input for this pass; empty when all are off."""
@@ -794,6 +795,16 @@ class MeshFailoverSupervisor:
             from .local_agent_mesh_ordered_handoff import run_ordered_handoff
             return run_ordered_handoff(self)
         return self._run_legacy_once()
+
+    def log_line(self, decision: MeshFailoverDecision) -> str:
+        return (
+            "MESH_FAILOVER_DECISION "
+            f"active={decision.active_target} epoch={decision.epoch} "
+            f"changed={decision.changed} events={','.join(decision.events) or '-'} "
+            f"ts={self._decision_ts} stability={int(self.stability)} "
+            f"maintenance={int(self._stability_state.get('maintenance_hold') is True)} "
+            f"reason={decision.reason}"
+        )
 
     def _run_legacy_once(self) -> MeshFailoverDecision:
         """Preserve the original disabled-by-default controller contract.
@@ -933,6 +944,7 @@ class MeshFailoverSupervisor:
             json.dump(payload, handle, ensure_ascii=False, indent=2, sort_keys=True)
             handle.write("\n")
         os.replace(temporary, self.state_path)
+        self._decision_ts = stamp
 
     def _emit(self, event: str, decision: MeshFailoverDecision) -> None:
         if self.notifier is None:
@@ -1106,7 +1118,7 @@ def command_notifier(
                 )
         except (OSError, subprocess.SubprocessError) as exc:
             print(
-                f"mesh-failover delivery errored event={event} {exc}",
+                f"mesh-failover delivery errored event={event} error={type(exc).__name__}",
                 file=sys.stderr,
             )
 
@@ -1300,12 +1312,7 @@ def main(environ: Optional[dict[str, str]] = None) -> int:
     except Exception as exc:  # the decision loop never dies on one bad pass
         print(f"mesh-failover pass failed: {exc}", file=sys.stderr)
         return 1
-    print(
-        "MESH_FAILOVER_DECISION "
-        f"active={decision.active_target} epoch={decision.epoch} "
-        f"changed={decision.changed} events={','.join(decision.events) or '-'} "
-        f"reason={decision.reason}"
-    )
+    print(supervisor.log_line(decision))
     return 0
 
 

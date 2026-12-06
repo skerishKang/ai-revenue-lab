@@ -1042,12 +1042,23 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--secret-file", default=None)
     parser.add_argument("--max-requests", type=int, default=None)
     args = parser.parse_args(argv)
+    direct = None
     try:
         secret = load_secret(args.secret_file)
+        # #9124 step six: helper 0.4's direct path, switched on only by the settings file an
+        # administrator writes beside the secret. No new argument: without the file nothing starts.
+        from .helper_direct_settings import start_direct_path
+
+        direct = start_direct_path(secret_file=args.secret_file, secret=secret)
         from .user_helper_update_signal import announce_ready, update_requested
         from .user_helper_update_notice import windows_notice
+        from .user_helper_share_candidates import share_candidate_refresh
 
-        notice = windows_notice() if sys.platform == "win32" else lambda: None
+        # #7978: the existing 30-second notice tick also refreshes this user's
+        # share candidates; the read runs on its own daemon thread so a slow
+        # PowerShell never blocks the helper's pipe.
+        notice = (windows_notice(also=share_candidate_refresh(background=True))
+                  if sys.platform == "win32" else lambda: None)
 
         def ready_and_notice():
             announce_ready()
@@ -1063,6 +1074,9 @@ def main(argv: list[str] | None = None) -> int:
         detail = f" {refused.detail}" if refused.detail else ""
         print(f"refused:{refused.code}{detail}", file=sys.stderr)
         return 2
+    finally:
+        if direct is not None:
+            direct.stop()
     if stats.last_error:
         print(f"refused:{stats.last_error}", file=sys.stderr)
         return 2

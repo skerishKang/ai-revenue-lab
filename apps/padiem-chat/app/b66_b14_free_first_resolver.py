@@ -235,6 +235,8 @@ class B14FreeFirstQuoteModelResolver:
         credential readiness or product/member permission. Never return URLs,
         upstream names, prices, credential names or secret values.
         """
+        from .central_model_control_routes import registered_model_visibility
+
         if self._transport is None:
             raise B66ModelRouteError("selection_unconfigured")
         try:
@@ -281,6 +283,7 @@ class B14FreeFirstQuoteModelResolver:
                     "model_id": mid, "name": name, "provider_id": pid,
                     "b14_enabled": enabled, "owner_excluded": excluded,
                     "capabilities": sorted(set(caps)),
+                    **registered_model_visibility(row),
                 })
             if set(active) - seen:
                 raise B66ModelRouteError("selection_unavailable")

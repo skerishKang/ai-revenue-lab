@@ -81,16 +81,19 @@ def reports(posted):
 
 # -- the command opens files so that nobody is kept from replacing them --------------------------
 
-def test_the_command_opens_its_two_files_so_that_others_may_write_rename_and_delete_them():
+def test_the_command_opens_its_three_files_so_that_others_may_write_rename_and_delete_them():
     script = HELPER_COMMAND_SCRIPT
     opens = script.split("[IO.File]::Open(")[1:]
-    assert len(opens) == 2
+    assert len(opens) == 3
     assert "helper-status.json" in opens[0] and "update.ps1" in opens[1]
+    # #7978: the user session's own share list is the third read, by the same rule.
+    assert "$sharePath" in opens[2]
     for call in opens:
         # Read access; others keep read, write and delete (rename and replace need delete).
         assert call.split(");", 1)[0].endswith("'Open', 'Read', 'ReadWrite,Delete'")
     # Whatever was opened is closed in a finally, in the same statement that opened it.
     assert script.count("finally { if ($s) { $s.Dispose() } }") == 1
+    assert script.count("finally { if ($fs) { $fs.Dispose() } }") == 1
     assert script.count("finally { if ($h) { $h.Dispose() }; if ($s) { $s.Dispose() } }") == 1
     lowered = script.lower()
     # No other way of reading a file's content: each of these opens it so that it cannot be replaced.
@@ -377,7 +380,12 @@ windows_only = pytest.mark.skipif(sys.platform != "win32" or _SHELL is None,
 def run_real(tmp_path, data):
     script = tmp_path / "helper.ps1"
     script.write_text(HELPER_COMMAND_SCRIPT, encoding="utf-8")
-    env = dict(os.environ, ProgramData=str(data))
+    # Windows environment names are case-insensitive; a dict that keeps the
+    # runner's PROGRAMDATA beside a new ProgramData can give the child the
+    # runner's folder. Replace the entry rather than adding a second spelling.
+    env = {key: value for key, value in os.environ.items()
+           if key.casefold() != "programdata"}
+    env["ProgramData"] = str(data)
     done = subprocess.run([_SHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
                           capture_output=True, timeout=120, check=False, env=env)
     return done.stdout

@@ -14,8 +14,8 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 from app.pc_device_key_wire import (
-    CONNECT_SIGNATURE_DOMAIN, KEY_WRAP_CONTEXT, connect_message, hex_32_bytes, report_message,
-    valid_report_proof,
+    CONNECT_SIGNATURE_DOMAIN, JOBS_SIGNATURE_DOMAIN, KEY_WRAP_CONTEXT, connect_message,
+    hex_32_bytes, jobs_message, report_message, valid_report_proof,
 )
 from app.pc_device_pairing_store import _hash, _mesh_node_id, _stamp, tag_from_agent_name
 
@@ -182,7 +182,13 @@ class PcDeviceKeyStore:
         written, _ = await self.db.batch([insert, consumed])
         if not written["results"]:
             return {"outcome": "unknown"}
-        return {"outcome": "issued", "device_key": sealed}
+        # #9124 (owner decision): the issuance names the PC the key belongs to, exactly as the
+        # link stores it, so the helper's connect and take bodies match the link letter for letter.
+        link = await self.db.prepare(
+            "SELECT mesh_node_id FROM pc_device_links WHERE link_id=?"
+        ).bind(written["results"][0]["link_id"]).first()
+        return {"outcome": "issued", "device_key": sealed,
+                "node": link["mesh_node_id"] if link is not None else None}
 
     async def authorize_report(self, *, dispatch_id, seq, body_sha256, device_proof):
         """Consume one signed report nonce within the active link and dispatch scope."""
@@ -234,7 +240,18 @@ class PcDeviceKeyStore:
         return {"outcome": "verified"}
 
     async def authorize_connect(self, *, node, body_sha256, device_proof):
-        """Consume one signed connect nonce for the link of exactly this PC.
+        return await self._authorize_door(
+            CONNECT_SIGNATURE_DOMAIN, connect_message,
+            node=node, body_sha256=body_sha256, device_proof=device_proof)
+
+    async def authorize_take(self, *, node, body_sha256, device_proof):
+        """The jobs door (#9124 step five): the connect door's check under its own domain."""
+        return await self._authorize_door(
+            JOBS_SIGNATURE_DOMAIN, jobs_message,
+            node=node, body_sha256=body_sha256, device_proof=device_proof)
+
+    async def _authorize_door(self, domain, message, *, node, body_sha256, device_proof):
+        """Consume one signed door nonce for the link of exactly this PC.
 
         The helper door (#9124) reuses the report door's checks: the same signature
         verification, the same two-minute freshness and single-use nonce table, the same
@@ -259,11 +276,11 @@ class PcDeviceKeyStore:
         epoch = int(self._now().timestamp())
         if abs(epoch - int(sent_at)) > REPORT_SKEW_SECONDS:
             return {"outcome": "unknown", "reason": "stale_time"}
-        if not _valid_signature(public, signature, connect_message(sent_at, nonce, body_sha256)):
+        if not _valid_signature(public, signature, message(sent_at, nonce, body_sha256)):
             return {"outcome": "unknown", "reason": "bad_signature"}
 
         fingerprint = hashlib.sha256(bytes.fromhex(public)).hexdigest()
-        nonce_sha256 = _hash(CONNECT_SIGNATURE_DOMAIN + fingerprint + nonce)
+        nonce_sha256 = _hash(domain + fingerprint + nonce)
         cleanup = self.db.prepare(
             "DELETE FROM pc_device_key_nonces WHERE expires_at<?"
         ).bind(epoch)
