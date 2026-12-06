@@ -11,26 +11,29 @@ the same bytes and produce the same streams.
 from __future__ import annotations
 
 import base64
+import hashlib
+import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from threading import Thread
 
 import pytest
 
 from app.mcp_gateway_shell import build_pc_shell_command
+from app.oracle_mesh_shell_input import shell_input_script
 
 REPO = Path(__file__).resolve().parents[3]
 POWERSHELL = shutil.which("powershell.exe")
-
-sys.path.insert(0, str(REPO / "apps" / "padiem-chat" / "tests"))
-from test_pc_shell_input_reference import run_reference  # noqa: E402
+PORT = 13_081  # Chat's documented 8080 + 5001; the reference fixture uses 13080.
+CLAIM = {"dispatch_id": "fixture-9530"}
 
 sys.path.insert(0, str(REPO / "apps" / "korean-ai-code-agent" / "src"))
 from kagent.local_agent_meshcentral_command_port import _wrap  # noqa: E402
-from kagent.local_agent_shell_streams import read_system_shell_streams  # noqa: E402
 from kagent.local_agent_shell_streams import read_system_shell_streams  # noqa: E402
 
 BASH = "\n".join([
@@ -80,6 +83,49 @@ def _inline(tmp_path, shell, command):
     return out, err
 
 
+def _reference(tmp_path, shell, command, cwd):
+    """Run the long path exactly as the PC does, without importing a test."""
+    home = tmp_path / "home"
+    home.mkdir(exist_ok=True)
+    env = {**os.environ, "HOME": str(home)}
+    raw = json.dumps({"shell": shell, "command": command, "cwd": str(cwd)},
+                     ensure_ascii=False).encode("utf-8")
+    digest = hashlib.sha256(raw).hexdigest()
+    observed = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            observed.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def log_message(self, *_):
+            pass
+
+    with HTTPServer(("127.0.0.1", PORT), Handler) as server:
+        server.timeout = 15
+        thread = Thread(target=server.handle_request, daemon=True)
+        thread.start()
+        path = tmp_path / "reference-launcher.ps1"
+        script = shell_input_script(f"http://127.0.0.1:{PORT}/shell-input", CLAIM, digest)
+        assert command not in script
+        path.write_text(script, encoding="utf-8-sig")
+        try:
+            result = subprocess.run(
+                [POWERSHELL, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                 "-File", str(path)],
+                capture_output=True, timeout=25, check=False, env=env,
+                stdin=subprocess.DEVNULL,
+            )
+        finally:
+            thread.join(timeout=16)
+    assert not thread.is_alive() and observed == [CLAIM]
+    return result
+
+
 def _normalized(value):
     return (value or b"").replace(b"\r\n", b"\n")
 
@@ -90,7 +136,7 @@ def test_short_and_reference_paths_produce_the_same_streams(tmp_path, shell):
     (tmp_path / "home").mkdir(exist_ok=True)
     command = COMMANDS[shell]
     out, err = _inline(tmp_path, shell, command)
-    long = run_reference(tmp_path, shell=shell, command=command, cwd=tmp_path)
+    long = _reference(tmp_path, shell, command, tmp_path)
     if shell == "bash" and long.returncode == 127 and not shutil.which("git.exe"):
         pytest.skip("Git for Windows is unavailable")
     assert out, (out, err)
