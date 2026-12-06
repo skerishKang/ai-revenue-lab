@@ -13,11 +13,12 @@ from app.direct_door import DOOR_LISTENING_ENV, DirectDoorMiddleware
 from app.local_cpython import build_app
 from app.mcp_connector_address import CONNECTOR_BASE_ENV, ConnectorAddress
 from app.pc_helper_door import PC_HELPER_CONNECT_PATH, pc_helper_connect
+from app.pc_helper_jobs import PC_HELPER_JOBS_TAKE_PATH, pc_helper_take
 
 CONNECTOR = "https://mcp.padiem.test"
 CONNECTOR_HOST = "mcp.padiem.test"
 SECRET = "queue-service-secret-0123456789"
-SWITCHES = ("MESH_QUEUE_PC_DEVICE_KEYS", "MESH_QUEUE_PC_HELPER_DOOR")
+SWITCHES = ("MESH_QUEUE_PC_DEVICE_KEYS", "MESH_QUEUE_PC_HELPER_DOOR", "MESH_QUEUE_PC_HELPER_JOBS")
 
 
 @pytest.fixture()
@@ -39,8 +40,8 @@ def host(tmp_path, monkeypatch):
     for name in (*SWITCHES, DOOR_LISTENING_ENV, CONNECTOR_BASE_ENV, "PC_QUEUE_SERVICE_SECRET"):
         monkeypatch.delenv(name, raising=False)
 
-    def build(*, keys=None, door=None, listening=True, connector=True):
-        for name, value in zip(SWITCHES, (keys, door)):
+    def build(*, keys=None, door=None, jobs=None, listening=True, connector=True):
+        for name, value in zip(SWITCHES, (keys, door, jobs)):
             if value is not None:
                 monkeypatch.setenv(name, value)
         if listening:
@@ -105,3 +106,45 @@ def test_without_an_opened_door_the_route_exists_but_no_host_names_the_path(host
 def test_an_open_door_without_a_connector_host_names_nothing_even_with_the_helper_door_on(host):
     app = host(keys="on", door="on", connector=False)
     assert _doors(app) == {}
+
+
+def _take_routes(app):
+    return [route for route in app.router.routes if getattr(route, "path", None) == PC_HELPER_JOBS_TAKE_PATH]
+
+
+@pytest.mark.parametrize("keys,door,jobs", [
+    ("on", "on", None), ("on", "on", "off"), ("on", "on", "ON-ish"), ("on", "on", ""),
+    ("on", None, None), (None, None, None),
+])
+def test_the_jobs_door_is_not_assembled_unless_its_own_switch_says_on(host, keys, door, jobs, capsys):
+    app = host(keys=keys, door=door, jobs=jobs)
+    assert _take_routes(app) == [] and not hasattr(app.state, "pc_helper_jobs_enabled")
+    door_paths = ConnectorAddress(CONNECTOR, True).paths()
+    expected = door_paths | {PC_HELPER_CONNECT_PATH} if (keys, door) == ("on", "on") else door_paths
+    assert _doors(app) == {CONNECTOR_HOST: expected}
+    assert "pc_helper_jobs" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("keys,door", [("on", None), ("on", "off"), (None, "on"), (None, None)])
+def test_the_jobs_switch_without_the_helper_door_says_so_and_stays_shut(host, keys, door, capsys):
+    app = host(keys=keys, door=door, jobs="on")
+    assert _take_routes(app) == [] and not hasattr(app.state, "pc_helper_jobs_enabled")
+    assert PC_HELPER_JOBS_TAKE_PATH not in _doors(app).get(CONNECTOR_HOST, ())
+    assert "pc_helper_jobs=off reason=helper_door_off" in capsys.readouterr().out
+
+
+def test_all_three_switches_on_open_the_take_route_and_name_both_paths_on_the_direct_door(host):
+    app = host(keys="on", door="on", jobs="on")
+    (route,) = _take_routes(app)
+    assert route.methods == {"POST"} and route.endpoint is pc_helper_take
+    assert app.state.pc_helper_jobs_enabled is True and app.state.pc_helper_door_enabled is True
+    assert _doors(app) == {CONNECTOR_HOST: ConnectorAddress(CONNECTOR, True).paths() | {
+        PC_HELPER_CONNECT_PATH, PC_HELPER_JOBS_TAKE_PATH}}
+
+
+def test_without_an_opened_door_the_take_route_exists_but_no_host_names_the_path(host):
+    app = host(keys="on", door="on", jobs="on", listening=False)
+    assert len(_take_routes(app)) == 1
+    assert [item for item in app.user_middleware if item.cls is DirectDoorMiddleware] == []
+    answer = TestClient(app).post(PC_HELPER_JOBS_TAKE_PATH, content=b"{}")
+    assert (answer.status_code, answer.json()) == (404, {"ok": False, "error": {"code": "not_found"}})

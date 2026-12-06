@@ -19,6 +19,9 @@ KEY_WRAP_CONTEXT = b"padiem-pc-device-key-wrap:v1"
 CONNECT_PATH = "/api/pc/helper/connect"
 CONNECT_SIGNATURE_DOMAIN = "padiem-pc-device-connect:v1"
 CONNECT_PROOF_HEADER = "X-Padiem-Device-Proof"
+#: Step five: taking the PC's jobs signs its own domain and path, never the connect's or a report's.
+JOBS_TAKE_PATH = "/api/pc/helper/jobs/take"
+JOBS_SIGNATURE_DOMAIN = "padiem-pc-device-jobs:v1"
 
 _HEX_24 = re.compile(r"[0-9a-f]{24}")
 _HEX_32 = re.compile(r"[0-9a-f]{32}")
@@ -63,6 +66,13 @@ def connect_message(sent_at: str, nonce: str, body_sha256: str) -> bytes:
     """What a helper signs to connect: its own domain and path, never a report's."""
     return "\n".join((
         CONNECT_SIGNATURE_DOMAIN, "POST", CONNECT_PATH, sent_at, nonce, body_sha256,
+    )).encode("ascii")
+
+
+def jobs_message(sent_at: str, nonce: str, body_sha256: str) -> bytes:
+    """What a helper signs to take its jobs: its own domain and path."""
+    return "\n".join((
+        JOBS_SIGNATURE_DOMAIN, "POST", JOBS_TAKE_PATH, sent_at, nonce, body_sha256,
     )).encode("ascii")
 
 
