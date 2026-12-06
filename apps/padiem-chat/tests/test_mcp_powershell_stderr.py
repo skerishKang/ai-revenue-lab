@@ -203,3 +203,76 @@ def test_native_processes_preserve_mixed_windows_output(execution_modules, tmp_p
     assert result["output_encoding"] == "mixed"
     assert "output_encoding_lossy" not in result
     assert result["content_sha256"] == hashlib.sha256((narrow + wide).encode("utf-8")).hexdigest()
+
+
+def test_running_system_page_is_the_same_utf8_prefix_as_the_mixed_final_output(execution_modules, tmp_path, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    import time
+
+    from kagent import local_agent_meshcentral_detached as detached
+    from kagent.local_agent_meshcentral_command_port import _file_dispatch_console_script, parse_transcript
+    from kagent.local_agent_meshcentral_system_shell import SystemShellLease
+    from padiem_ai_core.pc_detached_page import parse_detached_output_page
+
+    modules = execution_modules
+    release = tmp_path / "complete"
+    profile = "[Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)"
+    monkeypatch.setattr(detached, "_FILES", detached._FILES.replace(profile, "'" + str(tmp_path).replace("'", "''") + "'"))
+    command = (
+        "Write-Output '한글 진행'; while(-not (Test-Path -LiteralPath 'complete'))"
+        "{Start-Sleep -Milliseconds 50}; "
+        "[Console]::OutputEncoding=[Text.Encoding]::GetEncoding(949); "
+        "[Console]::WriteLine('한글 CP949'); [Console]::OutputEncoding=[Text.Encoding]::UTF8; "
+        "Write-Error '한글 오류'; exit 29"
+    )
+    script = build_pc_shell_command({"command": command, "cwd": str(tmp_path)}, capture_progress=True)
+    job = SimpleNamespace(
+        kind="command", command_text=script, dispatch_id="dsp_" + "b" * 32,
+        nonce="2" * 32, node_ref="node//fixture", device_id="node//fixture", owner_ref="owner-fixture",
+    )
+    expiry = datetime.now(timezone.utc) + timedelta(minutes=1)
+    lease = SystemShellLease(job, lambda _: (200, {"claimed_until": expiry.isoformat()}), interval=20, retry=5)
+    assert lease.refresh()
+    tag = detached.detached_envelope_tag(job.dispatch_id, job.nonce)
+
+    def run_pc(name, ps, tag=None):
+        path = tmp_path / (name + ".ps1")
+        path.write_text(ps, encoding="utf-8-sig")
+        reply = _windows_call([POWERSHELL, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                               "-File", str(path)], cwd=tmp_path)
+        return parse_transcript(reply.stdout, tag)
+
+    carrier = "dsp_" + "c" * 32
+    carrier_tag = carrier + ":" + "3" * 32
+    launch = detached.detached_launch_script(script, job.dispatch_id, envelope_tag=tag, system_lease=lease)
+    initial = _file_dispatch_console_script(launch, carrier, None, envelope_tag=carrier_tag)
+    assert run_pc("launch", initial, carrier_tag)[2].startswith(b"PADIEM_DETACHED:")
+    try:
+        live = tmp_path / ("Padiem-Shell-" + job.dispatch_id) / "running.bin"
+        until = time.monotonic() + detached.STATUS_EXCHANGE_TIMEOUT_SECONDS
+        while not (live.exists() and live.stat().st_size):
+            assert time.monotonic() < until, "stdout did not appear while the system shell was running"
+            time.sleep(0.05)
+        page = detached.detached_output_page_script(job.dispatch_id, 0)
+        observed = run_pc("page", modules.wrap(page))[2]
+        prefix, committed = parse_detached_output_page(observed, 0)
+        assert prefix == "한글 진행\r\n".encode() and committed == len(prefix)
+        assert not release.exists()
+    finally:
+        release.touch()
+
+    probe = modules.wrap(detached.detached_status_script(job.dispatch_id, system_lease=lease))
+    until = time.monotonic() + detached.STATUS_EXCHANGE_TIMEOUT_SECONDS
+    while True:
+        state, _, frame = run_pc("probe", probe)[2].partition(b"\n")
+        if state.rstrip(b"\r") == b"PADIEM_DETACHED:finished":
+            break
+        assert time.monotonic() < until
+    termination, code, body = parse_transcript(frame, tag)
+    output = modules.result(job, modules.outcome(termination=termination, exit_code=code, body=body))
+    stdout, stderr = modules.unpack(body)
+    assert "한글 CP949".encode("cp949") in stdout and stderr
+    assert output["termination"] == "exited" and output["exit_code"] == 29
+    assert output["content_utf8"].encode().startswith(prefix)
+    assert "한글 CP949" in output["content_utf8"] and "한글 오류" in output["content_utf8"]
+    assert "#< CLIXML" not in output["content_utf8"]

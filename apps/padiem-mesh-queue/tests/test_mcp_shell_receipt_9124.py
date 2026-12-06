@@ -397,7 +397,8 @@ def test_verified_detach_admits_three_short_shells_and_keeps_the_original_result
             assert accepted["status"] == "queued"
             background = await _claim(queue)
             assert background["dispatch_id"] == accepted["job_id"]
-            assert background["shell_detached"] is True
+            assert background["shell_detached"] is (mode == "user")
+            assert background.get("system_shell_detached", False) is (mode == "system")
 
             jobs = []
             for index in range(3):
@@ -418,21 +419,16 @@ def test_verified_detach_admits_three_short_shells_and_keeps_the_original_result
 
             for index, job_id in enumerate(jobs):
                 short = await _claim(queue)
-                # A user-mode one-shot is detached by default (it hands the console on when
-                # released); a system one keeps the console for its whole run.
                 assert short["dispatch_id"] == job_id and short["shell_detached"] is (mode == "user")
+                assert short.get("system_shell_detached", False) is (mode == "system")
                 assert await _claim(queue) is None
                 released_short = await _release_shell_console(queue, short)
-                if mode == "user":
-                    assert released_short.status_code == 200
-                    stamped = system.queue_db.execute(
-                        "SELECT console_released_at FROM queue_background_dispatch WHERE dispatch_id=?",
-                        (job_id,),
-                    ).fetchone()
-                    assert stamped is not None and stamped[0]
-                else:
-                    assert released_short.status_code == 409
-                    assert await _claim(queue) is None
+                assert released_short.status_code == 200 and released_short.json()["console_released"] is True
+                stamped = system.queue_db.execute(
+                    "SELECT console_released_at FROM queue_background_dispatch WHERE dispatch_id=?",
+                    (job_id,),
+                ).fetchone()
+                assert stamped is not None and stamped[0]
                 output = "short fixture " + str(index)
                 await _settle(system, short, output)
                 answer = await _call(chat, token, "pc_shell_read", {"job_id": job_id}, 10 + index)
@@ -446,6 +442,53 @@ def test_verified_detach_admits_three_short_shells_and_keeps_the_original_result
             assert final["termination"] == "exited"
             # The one read of the running job staged one page request, and nothing else is handed out.
             assert await _claim_pages_only(queue) <= 1
+
+    asyncio.run(run())
+
+
+def test_system_shell_claim_survives_queue_restart_and_an_expired_claim_cannot_release(receipt_system):
+    system = receipt_system
+
+    async def run():
+        token = (await system.chat.state.mcp_gateway_store.issue_token(
+            user_id=OWNER, device_id=DEVICE, name="System shell fixture",
+        ))["token"]
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=system.chat), base_url="https://chat.invalid") as chat:
+            accepted = await _call(chat, token, "pc_shell", {"command": COMMAND, "mode": "system"}, 1)
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=system.queue), base_url="https://queue.invalid") as queue:
+                claim = await _claim(queue)
+                assert claim["dispatch_id"] == accepted["job_id"]
+                assert claim["owner_ref"] == OWNER and claim["device_id"] == DEVICE
+                assert claim["system_shell_detached"] is True and claim["shell_detached"] is False
+                assert (await _release_shell_console(queue, claim)).status_code == 200
+            system.restart_queue()
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=system.queue), base_url="https://queue.invalid") as queue:
+                current = await _release_shell_console(queue, claim)
+                assert current.status_code == 200 and current.json()["console_released"] is True
+                assert await _claim(queue) is None
+                await _settle(system, claim, EXPECTED_OUTPUT, exit_code=19)
+                done = await _call(chat, token, "pc_shell_read", {"job_id": accepted["job_id"]}, 2)
+                assert (done["output"], done["exit_code"]) == (EXPECTED_OUTPUT, 19)
+
+                queued = await _call(chat, token, "pc_shell", {"command": COMMAND, "mode": "system"}, 3)
+                expired = await _claim(queue)
+                assert expired["dispatch_id"] == queued["job_id"]
+                system.queue_db.execute(
+                    "UPDATE oracle_mesh_dispatch SET claimed_until=created_at WHERE dispatch_id=?",
+                    (expired["dispatch_id"],),
+                )
+                ordinary = await queue.post(
+                    ORACLE_MESH_READ_RENEW_PATH, headers={mesh.ORACLE_MESH_CHANNEL_HEADER: CHANNEL_PROOF},
+                    json={key: expired[key] for key in ("dispatch_id", "nonce")},
+                )
+                assert ordinary.status_code == 409
+                assert (await _release_shell_console(queue, expired)).status_code == 409
+                row = system.queue_db.execute(
+                    "SELECT console_released, console_released_at FROM queue_background_dispatch WHERE dispatch_id=?",
+                    (expired["dispatch_id"],),
+                ).fetchone()
+                assert tuple(row) == (0, None)
+                assert await _claim(queue) is None
 
     asyncio.run(run())
 
@@ -503,7 +546,8 @@ def test_large_shell_input_survives_queue_restart_and_executes_once(receipt_syst
                 transport=httpx.ASGITransport(app=system.queue), base_url="https://queue.invalid",
             ) as executor:
                 claim = await _claim(executor)
-            assert claim["dispatch_id"] == job_id and claim["shell_detached"] is True
+            assert claim["dispatch_id"] == job_id and claim["shell_detached"] is (mode == "user")
+            assert claim.get("system_shell_detached", False) is (mode == "system")
             transport = claim["command_text"]
             launcher = (json.loads(transport)["command"] if mode == "user" else
                         base64.b64decode(transport.split("'", 2)[1]).decode("utf-8"))

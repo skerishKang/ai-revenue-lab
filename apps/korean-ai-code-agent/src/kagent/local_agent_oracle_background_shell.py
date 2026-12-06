@@ -32,7 +32,7 @@ class _Stacked:
         return self._open.pop().__exit__(*exc)
 
 
-def run_dispatch_command(executor, dispatch, *, renew_path, **options):
+def run_dispatch_command(executor, dispatch, *, renew_path, reconnect=False, **options):
     user_mode = getattr(dispatch, "user_mode", False) is True  # for the console minute line only
     if getattr(dispatch, "shell_detached", None) is not True:
         def one_turn(turn_options):
@@ -45,12 +45,22 @@ def run_dispatch_command(executor, dispatch, *, renew_path, **options):
     from .local_agent_mesh_concurrency import detached_console_turn
     from .local_agent_meshcentral_detached import run_detached_shell
 
+    proof = {"dispatch_id": dispatch.dispatch_id, "nonce": dispatch.nonce}
+    lease = None
+    if getattr(dispatch, "system_shell_detached", False):
+        from .local_agent_meshcentral_system_shell import SystemShellLease
+        from .local_agent_oracle_mesh_executor import RENEW_INTERVAL_SECONDS, RENEW_RETRY_SECONDS
+
+        lease = SystemShellLease(
+            dispatch, lambda fields: executor._post(renew_path, {**proof, **fields}),
+            interval=RENEW_INTERVAL_SECONDS, retry=RENEW_RETRY_SECONDS,
+        )
+
     def release_console():
+        if lease is not None:
+            return lease.refresh(console_released=True)
         try:
-            status, body = executor._post(renew_path, {
-                "dispatch_id": dispatch.dispatch_id, "nonce": dispatch.nonce,
-                "console_released": True,
-            })
+            status, body = executor._post(renew_path, {**proof, "console_released": True})
         except Exception:
             return False
         return status == 200 and isinstance(body, dict) and body.get("console_released") is True
@@ -68,11 +78,18 @@ def run_dispatch_command(executor, dispatch, *, renew_path, **options):
         cancel_probe=options["cancel_probe"], phase_observer=options["phase_observer"],
         keep_dispatch_ids=tuple(dict.fromkeys((carrier_id, dispatch.dispatch_id, *executor.active_dispatch_ids()))),
         user_mode=user_mode,
+        **({"system_lease": lease, "reconnect": reconnect} if lease is not None else {}),
     )
 
 
-def run_background_with_console(executor, dispatch, *, cancel_probe):
-    renewer = executor.start_lease_renewal(dispatch)
+def run_background_with_console(executor, dispatch, *, cancel_probe, reconnect=False):
+    system_detached = getattr(dispatch, "system_shell_detached", False) is True
+    if reconnect and (not system_detached or dispatch.shell_detached is not True
+                      or dispatch.user_mode or not dispatch.background or dispatch.kind != "command"):
+        return {"termination": "no_reply", "exit_code": None, "body": b""}
+    # The SYSTEM job's status exchange carries the accepted lease to the PC.
+    # An independent renewer would keep the queue alive even if that delivery stopped.
+    renewer = None if system_detached else executor.start_lease_renewal(dispatch)
     # A detached shell locks for individual console exchanges. Short MCP shells
     # serialize their whole exchange. Other user commands retain their helper
     # and session locking behavior.
@@ -86,11 +103,13 @@ def run_background_with_console(executor, dispatch, *, cancel_probe):
             acquired = lock.acquire(timeout=0.2)
             if not acquired and (cancel_probe() or executor._cancel_probe(dispatch)()):
                 return {"termination": "cancelled", "exit_code": None, "body": b""}
-        if cancel_probe() or executor._cancel_probe(dispatch)():
+        if not reconnect and (cancel_probe() or executor._cancel_probe(dispatch)()):
             return {"termination": "cancelled", "exit_code": None, "body": b""}
         executor._mark_active(dispatch)
         if dispatch.kind == "command":
-            outcome = executor._execute_command(dispatch, additional_cancel_probe=cancel_probe)
+            outcome = executor._execute_command(
+                dispatch, additional_cancel_probe=cancel_probe, **({"reconnect": True} if reconnect else {}),
+            )
         else:
             outcome = executor._execute_read(dispatch)
         result = {"termination": outcome.termination, "exit_code": outcome.exit_code, "body": outcome.body}

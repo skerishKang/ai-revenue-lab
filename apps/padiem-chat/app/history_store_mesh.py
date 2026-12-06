@@ -431,8 +431,9 @@ class MeshDispatchStore(StoreCore):
         until = _iso(moment + timedelta(seconds=ORACLE_MESH_CLAIM_LEASE_SECONDS))
         written = await self._run(
             "UPDATE oracle_mesh_dispatch SET claimed_until=? "
-            "WHERE dispatch_id=? AND state=? AND nonce_sha256=?",
-            until, dispatch_id, "pending", nonce_sha256,
+            "WHERE dispatch_id=? AND state=? AND nonce_sha256=? "
+            "AND (claimed_until IS NULL OR claimed_until>?)",
+            until, dispatch_id, "pending", nonce_sha256, _iso(moment),
         )
         return until if _changed_rows(written) == 1 else None
 
