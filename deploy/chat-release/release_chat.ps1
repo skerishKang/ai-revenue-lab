@@ -961,6 +961,7 @@ else {
     Write-Info "systemd unit $unitName started; polling the journal (max $($Script:PollMaxRounds)x$($Script:PollSeconds)s)"
     $summaryLine = $null
     $inactiveRounds = 0
+    $maintenanceWarned = $false
     for ($round = 0; $round -lt $Script:PollMaxRounds; $round++) {
         Start-Sleep -Seconds $Script:PollSeconds
         $journal = Get-Com2Journal $unitName
@@ -969,6 +970,10 @@ else {
             # only this round; the next round starts a fresh bounded ssh.
             Write-Info "poll round $($round + 1)/$($Script:PollMaxRounds): journal read timed out or failed; dropping this round"
             continue
+        }
+        if (-not $maintenanceWarned -and $journal -match '(?m)^COM2_DEPLOY_MESH_MAINTENANCE=WARN\s*$') {
+            Write-Warning "감독기 표식 명령에 실패했습니다. 배포 상태 확인을 계속합니다."
+            $maintenanceWarned = $true
         }
         $match = [regex]::Match($journal, "COM2_DEPLOY_SUMMARY=(.+)")
         if ($match.Success) { $summaryLine = $match.Groups[1].Value.Trim(); break }
