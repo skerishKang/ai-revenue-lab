@@ -17,7 +17,7 @@
     "css_files": 105,
     "css_rules": 4326,
     "css_important": 80,
-    "css_themed_rules": 693,
+    "css_themed_rules": 694,
     "css_themed_important": 11,
     "css_color_literals": 379,
     "css_color_literals_unthemed": 4,
@@ -62,7 +62,7 @@
   "inherited_glass_icon_color_removed": 1,
   "removed_important": 0,
   "asset_sha256": {
-    "apps/padiem-chat/static/sidebar.css": "961c71f390f7d154fa96bce71f2bec6e511a02f867e09381d2017b5776262b93",
+    "apps/padiem-chat/static/sidebar.css": "ca4c712a6d86057bbd1ead92255e9979024e691e3b35002ed911adc94f5dd7d8",
     "apps/padiem-chat/static/sidebar-unified.css": "0405b8a25b69d298a0ccef5f16c0efb9ff65cacf1571bb5a328b6c26f7cee8c6"
   },
   "main_drift_overlap": {

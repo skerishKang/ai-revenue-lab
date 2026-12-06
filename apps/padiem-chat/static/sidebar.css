@@ -372,7 +372,8 @@ html body .app-shell .sidebar .sidebar-actions-row.sidebar-unified-row > :is(#ne
 .sidebar-collapse-button:hover,
 .sidebar-restore-button:hover,
 .sidebar-account .profile-menu-logout:hover,
-.sidebar-account .profile-menu :is(.settings-button, .side-item, .home-link, .profile-menu-logout):is(:hover, :focus-visible) {
+.sidebar-account .profile-menu :is(.settings-button, .side-item, .home-link, .profile-menu-logout):is(:hover, :focus-visible),
+html[data-theme="padiem-glass"] .sidebar-account .profile-menu :is(.settings-button, .side-item, .home-link, .profile-menu-logout):is(:hover, :focus-visible) {
   background: var(--accent-soft);
 }
 /* #7953 대표 결정(11-18 08:38): 약관 줄은 계정 메뉴 밖, 계정 단추 바로 아래

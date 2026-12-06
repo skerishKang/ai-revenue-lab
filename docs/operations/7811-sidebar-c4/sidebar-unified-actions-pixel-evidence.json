@@ -18,7 +18,7 @@
     "noise_pixel_max": 0,
     "state_failures": 0,
     "computed_mismatches": 0,
-    "seconds": 2687.3,
+    "seconds": "pending_final_matrix",
     "themes": ["light", "dark", "padiem-glass", "cinematic", "padiem-home"],
     "viewports": ["1440x950", "768x900", "390x844"],
     "states": [
@@ -79,7 +79,7 @@
     "decision": "Carry forward unrelated account-settings and runtime drift; validate the exact CSS revision against the pinned base."
   },
   "asset_sha256": {
-    "apps/padiem-chat/static/sidebar.css": "961c71f390f7d154fa96bce71f2bec6e511a02f867e09381d2017b5776262b93",
+    "apps/padiem-chat/static/sidebar.css": "ca4c712a6d86057bbd1ead92255e9979024e691e3b35002ed911adc94f5dd7d8",
     "apps/padiem-chat/static/sidebar-unified.css": "0405b8a25b69d298a0ccef5f16c0efb9ff65cacf1571bb5a328b6c26f7cee8c6"
   },
   "contrast_changes": "none found or made"
