@@ -108,6 +108,9 @@ const live = {
   accountPasswordActions: makeElement("accountPasswordActions"),
   accountDeleteActions: makeElement("accountDeleteActions"),
   accountPersonaKeyNotice: makeElement("accountPersonaKeyNotice"),
+  passwordChangeOpen: makeElement("passwordChangeOpen"),
+  accountDeleteOpen: makeElement("accountDeleteOpen"),
+  accountSharedDeleteOpen: makeElement("accountSharedDeleteOpen"),
   accountDeleteButton: makeElement("accountDeleteButton"),
   accountDeleteConfirm: makeElement("accountDeleteConfirm"),
   accountDeleteConfirmEmail: makeElement("accountDeleteConfirmEmail"),
@@ -500,8 +503,9 @@ function surfaces() {
   }
   // 골든 스냅샷(observations())의 키 집합은 그대로 둔다. 이 관찰은 별도 모드로만
   // 출력해 #8699 회귀 시험이 쓴다.
-  // #9482: persona-key session → the three account entries are hidden and one
-  // notice line shows. The branch reads the boolean only, never the key id.
+  // #9482: persona-key session → the three account entries stay visible but are
+  // disabled, one notice line shows, and a click opens nothing. The branch reads
+  // the boolean only, never the key id.
   if (process.argv[5] === "persona-key") {
     const answer = (extra) => ({ ready: true, authenticated: true,
       user: { name: "Kim", email: "member@example.com" },
@@ -512,17 +516,45 @@ function surfaces() {
       deleteActionsHidden: live.accountDeleteActions.hidden,
       noticeHidden: live.accountPersonaKeyNotice.hidden,
       accountSectionHidden: live.advancedAccountSection.hidden,
+      passwordDisabled: live.passwordChangeOpen.disabled,
+      passwordAriaDisabled: live.passwordChangeOpen.getAttribute("aria-disabled"),
+      deleteDisabled: live.accountDeleteOpen.disabled,
+      deleteAriaDisabled: live.accountDeleteOpen.getAttribute("aria-disabled"),
+      sharedDeleteDisabled: live.accountSharedDeleteOpen.disabled,
+      sharedDeleteAriaDisabled: live.accountSharedDeleteOpen.getAttribute("aria-disabled"),
     });
+    const clicks = () => {
+      live.fetchCalls = [];
+      live.passwordChangeDialog.open = false;
+      live.passwordChangeDialog.shown = 0;
+      live.accountDeleteConfirm.hidden = true;
+      live.accountSharedDeleteConfirm.hidden = true;
+      live.passwordChangeOpen.click();
+      const passwordDialogShown = live.passwordChangeDialog.shown;
+      live.accountDeleteOpen.click();
+      const deleteConfirmShown = !live.accountDeleteConfirm.hidden;
+      live.accountSharedDeleteOpen.click();
+      const sharedConfirmShown = !live.accountSharedDeleteConfirm.hidden;
+      return { passwordDialogShown, deleteConfirmShown, sharedConfirmShown,
+        calls: live.fetchCalls.length };
+    };
+    // Real clicks need the account module's own wiring (app.js calls this once).
+    api.wireAccountControls();
     api.applyAuthState(answer({}));
     const ordinary = read();
-    api.applyAuthState(answer({ persona_key_session: true }));
-    const key = read();
-    api.applyAuthState(answer({ persona_key_session: true, persona_key_id: "pkey_synthetic" }));
-    const keyWithId = read();
+    const ordinaryClicks = clicks();
+    // A guest keeps the entries hidden; the stale notice never shows.
     api.applyAuthState({ ready: true, authenticated: false, user: null,
       persona_key_session: true, methods: { password: true, google: false } });
     const guest = read();
     api.applyAuthState(answer({ persona_key_session: true }));
+    const key = read();
+    const keyClicks = clicks();
+    api.applyAuthState(answer({ persona_key_session: true, persona_key_id: "pkey_synthetic" }));
+    const keyWithId = read();
+    // A stale projection (ordinary) still gets the same one line when the
+    // server refuses the request.
+    api.applyAuthState(answer({}));
     const refused403 = async () => ({ ok: false, status: 403,
       json: async () => ({ error: { code: "persona_key_session_forbidden",
         message: "raw server copy" } }) });
@@ -545,8 +577,8 @@ function surfaces() {
     live.accountSharedDeleteButton.disabled = false;
     await api.submitAccountDelete(true);
     const sharedError = { text: live.accountSharedDeleteError.textContent };
-    process.stdout.write(JSON.stringify({ ordinary, key, keyWithId, guest,
-      changeError, deleteError, sharedError }));
+    process.stdout.write(JSON.stringify({ ordinary, ordinaryClicks, key, keyClicks,
+      keyWithId, guest, changeError, deleteError, sharedError }));
   } else if (process.argv[5] === "status-flight") {
     const signedInAnswer = { ready: true, authenticated: true,
       user: { name: "Kim", email: "member@example.com" },
