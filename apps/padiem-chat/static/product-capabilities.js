@@ -1846,6 +1846,7 @@
     const activeLabel = custom ? custom.option : copy[selectedTier];
     const label = modePill.querySelector("span:last-child");
     if (window.PadiemTierLabelGate) window.PadiemTierLabelGate.draw(label, modePill, copy, activeLabel); // #9500 확인 전 중립 자리 표시·폭 예약
+    else { if (label) label.textContent = activeLabel; modePill.setAttribute("aria-label", `${copy.label}: ${activeLabel}`); }
     modePill.dataset.modelSelection = custom ? "custom" : selectedTier;
     const title = modePanel.querySelector("[data-mode-title]");
     const description = modePanel.querySelector("[data-mode-description]");

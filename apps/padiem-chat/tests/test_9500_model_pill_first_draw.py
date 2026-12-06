@@ -259,7 +259,11 @@ function boot(fixture) {
   vm.createContext(sandbox);
   // The gate module ships before product-capabilities.js on the page and the
   // module reads it off window, so the harness loads them in the same order.
-  vm.runInContext(fs.readFileSync(GATE, "utf8"), sandbox, { filename: "tier-label-gate.js" });
+  // fixture.gate === false loads product-capabilities alone, to prove the
+  // module keeps today's drawing when the gate module is missing.
+  if (fixture.gate !== false) {
+    vm.runInContext(fs.readFileSync(GATE, "utf8"), sandbox, { filename: "tier-label-gate.js" });
+  }
   vm.runInContext(fs.readFileSync(CAPABILITIES, "utf8"), sandbox, { filename: "product-capabilities.js" });
 
   return {
@@ -376,6 +380,20 @@ def runner():
 
     yield run
     shutil.rmtree(directory, ignore_errors=True)
+
+
+def test_the_pill_still_draws_the_real_tier_without_the_gate_module(runner):
+    """A page that loads product-capabilities alone (the gate module missing or
+    not yet arrived) keeps today's drawing: the label and the aria-label both
+    update to the account's real tier once the answers settle."""
+    out = runner(
+        {"accounts": {"account-a": None}, "member_grade": "max",
+         "admin_mode": "admin", "gate": False},
+        "immediate",
+    )
+    assert out["final_label"] == KO_LABEL["admin"], out
+    assert out["final_tier"] == "admin"
+    assert out["final_aria"] == f"{ARIA_LABEL}: {KO_LABEL['admin']}", out
 
 
 def test_the_first_draw_names_no_tier_while_the_answers_are_pending(runner):
