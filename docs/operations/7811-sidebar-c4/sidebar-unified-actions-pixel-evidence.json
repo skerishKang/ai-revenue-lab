@@ -2,7 +2,7 @@
   "bundle": 7,
   "role": "C4 unified new-chat and search cells with hidden labels",
   "base_sha": "f10a09572ff6d29891ad4310257a8a3865bbbc68",
-  "merged_main_sha": "549c4b412f9573918183624a55a51ada78d53a3e",
+  "merged_main_sha": "b4b85f22cc936b4559e5f345f3192a33e69bc0e7",
   "method": {
     "server": "two fixed local static trees",
     "browser": "Chromium with synthetic signed-in API responses",
@@ -18,7 +18,7 @@
     "noise_pixel_max": 0,
     "state_failures": 0,
     "computed_mismatches": 0,
-    "seconds": 2932.5,
+    "seconds": 2687.3,
     "themes": ["light", "dark", "padiem-glass", "cinematic", "padiem-home"],
     "viewports": ["1440x950", "768x900", "390x844"],
     "states": [
@@ -48,14 +48,14 @@
     "cases": 10,
     "raw_pixel_max": 0,
     "noise_pixel_max": 0,
-    "seconds": 157.2
+    "seconds": 123.4
   },
   "control": {
     "cases": 2,
     "combos": ["padiem-glass__768x900__new-chat-focus", "dark__390x844__search-disabled"],
     "raw_pixel_max": 0,
     "noise_pixel_max": 0,
-    "seconds": 38.7
+    "seconds": 24.8
   },
   "tamper": {
     "combo": "dark__768x900__new-chat-focus",
@@ -64,7 +64,7 @@
     "raw_pixels": 9720,
     "noise_pixels": 9716,
     "computed_mismatch_detected": true,
-    "seconds": 33.2
+    "seconds": 23.9
   },
   "stylesheet_load": {
     "new_static_links_or_react_imports": 0,
@@ -74,12 +74,12 @@
     "duplicate_local_stylesheet_urls": 0
   },
   "main_drift_overlap": {
-    "added_main_commits": 5,
+    "added_main_commits": 8,
     "sidebar_css_or_pixel_contract_overlap": false,
     "decision": "Carry forward unrelated account-settings and runtime drift; validate the exact CSS revision against the pinned base."
   },
   "asset_sha256": {
-    "apps/padiem-chat/static/sidebar.css": "7cd0c0027fb94ee5861be7466d0115c4a330d5a28f59d7f2c87943e8df55e8bb",
+    "apps/padiem-chat/static/sidebar.css": "961c71f390f7d154fa96bce71f2bec6e511a02f867e09381d2017b5776262b93",
     "apps/padiem-chat/static/sidebar-unified.css": "0405b8a25b69d298a0ccef5f16c0efb9ff65cacf1571bb5a328b6c26f7cee8c6"
   },
   "contrast_changes": "none found or made"

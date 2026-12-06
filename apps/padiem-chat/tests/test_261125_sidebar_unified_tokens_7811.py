@@ -79,17 +79,14 @@ def test_c4_removes_the_row_caps_without_growing_important():
         for rule in _rules() for prop, value in rule.declarations.items()
         if not prop.startswith("--") and "!important" in value
     ]
-    assert len(important) == 2, important
+    assert len(important) == 1, important
     owners = {(prop, value) for _, prop, value in important}
-    assert owners == {
-        ("box-shadow", "none !important"),
-        ("background", "transparent !important"),
-    }
+    assert owners == {("background", "transparent !important")}
     controls = parse_rules(sheet("sidebar-section-controls.css"))
     controls_important = sum("!important" in value for rule in controls for value in rule.declarations.values())
     # Bundles 5 and 6 removed the create and remaining polish priority caps.
     assert controls_important == 0
-    assert len(important) + controls_important == 2
+    assert len(important) + controls_important == 1
     unified = _rules()
     manage, = (rule.declarations for rule in unified
                if rule.selectors == ["html body .app-shell .sidebar .project-row > .project-manage"])

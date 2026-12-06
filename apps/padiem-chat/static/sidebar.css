@@ -169,7 +169,7 @@ html[data-theme="padiem-glass"] .brand-row {
   background: var(--editorial-chip-edge);
   overflow: hidden;
 }
-.sidebar .sidebar-actions-row.sidebar-unified-row > :is(.new-chat, .sidebar-search-item) {
+html body .app-shell .sidebar .sidebar-actions-row.sidebar-unified-row > :is(#newChatButton, #sidebarSearchButton) {
   min-width: 0;
   min-height: 44px;
   margin: 0;
@@ -177,7 +177,7 @@ html[data-theme="padiem-glass"] .brand-row {
   border: 0;
   border-radius: 0;
   background: transparent;
-  box-shadow: none !important;
+  box-shadow: none;
   color: inherit;
 }
 .sidebar .sidebar-actions-row.sidebar-unified-row > .new-chat {

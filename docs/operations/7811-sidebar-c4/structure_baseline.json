@@ -1,7 +1,7 @@
 {
   "role": "C4 unified new-chat and search cells with hidden labels",
   "base_sha": "f10a09572ff6d29891ad4310257a8a3865bbbc68",
-  "merged_main_sha": "549c4b412f9573918183624a55a51ada78d53a3e",
+  "merged_main_sha": "b4b85f22cc936b4559e5f345f3192a33e69bc0e7",
   "measurement": "tools/chat_structure_audit.py --json and detached base audit",
   "before": {
     "css_files": 105,
@@ -16,7 +16,7 @@
   "after": {
     "css_files": 105,
     "css_rules": 4326,
-    "css_important": 81,
+    "css_important": 80,
     "css_themed_rules": 693,
     "css_themed_important": 11,
     "css_color_literals": 379,
@@ -62,11 +62,11 @@
   "inherited_glass_icon_color_removed": 1,
   "removed_important": 0,
   "asset_sha256": {
-    "apps/padiem-chat/static/sidebar.css": "7cd0c0027fb94ee5861be7466d0115c4a330d5a28f59d7f2c87943e8df55e8bb",
+    "apps/padiem-chat/static/sidebar.css": "961c71f390f7d154fa96bce71f2bec6e511a02f867e09381d2017b5776262b93",
     "apps/padiem-chat/static/sidebar-unified.css": "0405b8a25b69d298a0ccef5f16c0efb9ff65cacf1571bb5a328b6c26f7cee8c6"
   },
   "main_drift_overlap": {
-    "added_main_commits": 5,
+    "added_main_commits": 8,
     "sidebar_css_or_pixel_contract_overlap": false,
     "decision": "Carry forward unrelated account-settings and runtime drift; validate the exact CSS revision against the pinned base."
   },
@@ -132,7 +132,7 @@
     "declarations_reduced": 16,
     "stylesheet_overlap_targets_resolved": 2,
     "deleted_sheets": 0,
-    "removed_important": 0,
+"removed_important": 1,
     "css_sha256": {
       "sidebar.css": "c1bd6ef3d9e10e01ba93700615594437865ce300945aa50992cda5e99f878eb2",
       "sidebar-history-scroll.css": "928cbf7b1e3ac232e22fb4da5954b4aff884c7efdf2b18d31e1a75f26a14f889"

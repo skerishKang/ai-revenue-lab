@@ -35,11 +35,11 @@ def test_one_visual_row_has_two_distinct_keyboard_actions():
     assert outer["gap"] == "0"
     assert outer["min-height"] == "44px"
     assert outer["background"] == "var(--editorial-chip-edge)"
-    common_selector = f"{outer_selector} > :is(.new-chat, .sidebar-search-item)"
+    common_selector = "html body .app-shell .sidebar .sidebar-actions-row.sidebar-unified-row > :is(#newChatButton, #sidebarSearchButton)"
     common, = (rule.declarations for rule in rules if rule.selectors == [common_selector])
     assert common["min-height"] == "44px"
     assert common["background"] == "transparent"
-    assert common["box-shadow"] == "none !important"
+    assert common["box-shadow"] == "none"
     assert common["color"] == "inherit"
     search_selector = f"{outer_selector} > .sidebar-search-item"
     search, = (rule.declarations for rule in rules if rule.selectors == [search_selector])
