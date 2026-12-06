@@ -12,7 +12,8 @@ the helper's part and comes separately.
 * Which commands. A new user-mode write command whose text is the helper's own pipe request
   (``{"shell": powershell|cmd|bash, "command", "cwd", "timeout_seconds", "distro"}``), run in the
   foreground or as a background shell job, for an account link whose helper asked its jobs door
-  within one claim lease. Everything else - a read, a session operation, a large input passed by
+  within one claim lease, on a PC an administrator marked managed. Member PCs follow once the
+  managed PCs have been measured (owner decision, #9124); until then the managed mark is the gate. Everything else - a read, a session operation, a large input passed by
   reference, a SYSTEM command, a PC whose helper is not there - stays with the Mesh executor
   exactly as today. A read may be offered again once its lease is over, and the inbox keeps one
   sequence per job, so until attempts can be told apart there only writes (one attempt, #7562)
@@ -50,7 +51,7 @@ _STREAMS = ("stdout", "stderr")
 _LINK = """
     SELECT l.link_id FROM pc_device_links AS l JOIN pc_device_keys AS k ON k.link_id=l.link_id
     WHERE l.user_id=? AND l.mesh_node_id=? AND l.state='active' AND l.paused_at IS NULL
-      AND l.device_keys_disabled=0
+      AND l.device_keys_disabled=0 AND l.managed_at IS NOT NULL
 """
 
 #: The helper attempt that holds the claim right now, if this dispatch is one.

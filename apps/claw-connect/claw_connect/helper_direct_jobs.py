@@ -1,0 +1,514 @@
+"""#9124 step six - helper 0.4 takes its own PC's jobs, runs them itself and reports them.
+
+This is the helper's half of the commands (the queue's half is #9542): take a job at the jobs
+door (#9533), run it in this user session with the helper's own runner, and report it piece by
+piece to the report inbox (#9292) under the per-PC key (#9480). The Mesh console is not used.
+
+* Off unless the settings file is there (``helper_direct_settings``) and the per-PC key file is
+  usable. Off, nothing is imported, read or started beyond looking for that file.
+* Nothing new is invented. The take is signed under the jobs door's context and the reports
+  under the report inbox's context, with a fresh nonce and the door's time on every request.
+  The wire names are copies of the server's; a parity test holds them equal.
+* Gated by the connect door. The helper first knocks (#9520, ``helper_door_client``) with that
+  client's quiet pacing; only a connected helper asks for jobs. A refused take goes back to
+  knocking.
+* Several jobs at once. A job never holds the console, so the helper runs as many as this PC
+  has processors, never more than its own connection workers (``MAX_CONNECTION_THREADS``), and
+  writes how many it runs to a small status file a measurement on one managed PC can read.
+* Pacing from the door's own numbers: while idle it asks again after half of its first wait, so
+  it stays inside the one-lease window in which the queue counts it as present; a taken job is
+  followed by another ask at once while there is room. Reports renew the job's lease every third
+  of the lease the take answer named, and a report that did not get through is sent again, same
+  sequence and body, new nonce, after the same interval.
+* Quiet. One short line per change; never a key, a signature, a nonce, a command, its output or
+  a whole PC identity.
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import logging
+import os
+import re
+import secrets
+import threading
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable
+
+from .helper_door_client import (
+    CONNECTED, FIRST_WAIT, PROOF_HEADER, PUBLIC_KEY_HEADER, NONCE_HEADER, TIME_HEADER,
+    DoorAnswer, HelperDoorClient, Post,
+)
+
+_LOG = logging.getLogger(__name__)
+
+#: #9533 and #9292 wire names (``app.pc_device_key_wire``, ``app.oracle_mesh_helper_report``), copied
+#: for the EXE; a parity test holds them equal.
+JOBS_TAKE_PATH = "/api/pc/helper/jobs/take"
+JOBS_SIGNATURE_DOMAIN = "padiem-pc-device-jobs:v1"
+REPORT_PATH = "/api/claw/connector/mesh-reads/helper-report"
+REPORT_SIGNATURE_DOMAIN = "padiem-pc-device-report:v1"
+DISPATCH_HEADER = "X-Padiem-Report-Dispatch"
+SEQ_HEADER = "X-Padiem-Report-Seq"
+REPORT_PROOF_HEADER = "X-Padiem-Report-Proof"
+REPORT_PIECE_BYTES = 256 * 1024  # tier-limit-keep: 3 one output piece, the inbox's own value; longer output is more pieces, never a cut
+HELPER_SHELLS = frozenset({"powershell", "cmd", "bash"})
+STATUS_NAME = "helper-direct-status.json"
+
+#: While idle, ask again after half of the first wait: inside the one lease in which the queue
+#: counts this helper as present (#9542), and far inside the jobs door's budget (#9533).
+IDLE_TAKE = FIRST_WAIT / 2
+_DISPATCH = re.compile(r"dsp_[0-9a-f]{32}")
+_MATERIAL = frozenset({"shell", "command", "cwd", "timeout_seconds", "distro"})
+_JOB_FIELDS = frozenset({"dispatch_id", "attempt", "lease_until", "kind", "command_text",
+                         "operation", "read_only", "expires_at"})
+
+
+def jobs_message(sent_at: str, nonce: str, body_sha256: str) -> bytes:
+    return "\n".join((JOBS_SIGNATURE_DOMAIN, "POST", JOBS_TAKE_PATH, sent_at, nonce,
+                      body_sha256)).encode("ascii")
+
+
+def report_message(dispatch_id: str, seq: int, sent_at: str, nonce: str, body_sha256: str) -> bytes:
+    return "\n".join((REPORT_SIGNATURE_DOMAIN, "POST", REPORT_PATH, dispatch_id, str(seq),
+                      sent_at, nonce, body_sha256)).encode("ascii")
+
+
+def _json(body: bytes) -> Any:
+    try:
+        return json.loads(body.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return None
+
+
+def _epoch(text: Any) -> int | None:
+    try:
+        return int(datetime.fromisoformat(str(text).replace("Z", "+00:00")).timestamp())
+    except (TypeError, ValueError):
+        return None
+
+
+class JobsDoor:
+    """The two signed requests of the direct path: take a job, report a piece of one."""
+
+    def __init__(self, *, door: HelperDoorClient, key: Any, take_post: Post, report_post: Post) -> None:
+        self.door = door
+        self._key = key
+        self._take_post = take_post
+        self._report_post = report_post
+
+    def _headers(self, message: Callable[[str, str], bytes]) -> dict[str, str]:
+        sent_at, nonce = str(self.door.now()), secrets.token_hex(16)
+        return {PUBLIC_KEY_HEADER: self._key.public_hex, TIME_HEADER: sent_at, NONCE_HEADER: nonce,
+                "proof": self._key.sign(message(sent_at, nonce)).hex(),
+                "Content-Type": "application/json"}
+
+    def take(self) -> tuple[str, dict | None, int | None]:
+        """("job", job, None), ("empty", None, None) or a refusal word with an optional wait."""
+        body = json.dumps({"node": self._key.node}, separators=(",", ":")).encode("utf-8")
+        digest = hashlib.sha256(body).hexdigest()
+        headers = self._headers(lambda sent_at, nonce: jobs_message(sent_at, nonce, digest))
+        headers[PROOF_HEADER] = headers.pop("proof")
+        try:
+            answer = self._take_post(JOBS_TAKE_PATH, headers, body)
+        except Exception:
+            return "unreachable", None, None
+        if not isinstance(answer, DoorAnswer):
+            return "unreachable", None, None
+        payload = _json(answer.body)
+        server_time = payload.get("server_time") if type(payload) is dict else None
+        self.door.learn(answer, server_time)
+        if answer.status == 429:
+            retry = answer.headers.get("retry-after", "")
+            return "throttled", None, int(retry) if retry.isdecimal() and int(retry) > 0 else None
+        if answer.status >= 500:
+            return "unreachable", None, None
+        if answer.status != 200 or type(payload) is not dict or payload.get("ok") is not True:
+            return "refused", None, None
+        job = payload.get("job")
+        if job is None:
+            return "empty", None, None
+        if type(job) is not dict or set(job) != _JOB_FIELDS:
+            return "refused", None, None
+        return "job", job, None
+
+    def report(self, dispatch_id: str, seq: int, body: bytes) -> tuple[str, int | None, int | None]:
+        """One signed report: (outcome, next_seq, retry_after)."""
+        digest = hashlib.sha256(body).hexdigest()
+        headers = self._headers(
+            lambda sent_at, nonce: report_message(dispatch_id, seq, sent_at, nonce, digest))
+        headers[REPORT_PROOF_HEADER] = headers.pop("proof")
+        headers[DISPATCH_HEADER], headers[SEQ_HEADER] = dispatch_id, str(seq)
+        try:
+            answer = self._report_post(REPORT_PATH, headers, body)
+        except Exception:
+            return "unreachable", None, None
+        if not isinstance(answer, DoorAnswer):
+            return "unreachable", None, None
+        self.door.learn(answer)
+        payload = _json(answer.body)
+        payload = payload if type(payload) is dict else {}
+        next_seq = payload.get("next_seq") if type(payload.get("next_seq")) is int else None
+        if answer.status == 200 and payload.get("released") is True:
+            return "released", None, None
+        if answer.status == 200 and payload.get("received") in ("accepted", "duplicate"):
+            return "accepted", next_seq, None
+        if answer.status == 429:
+            retry = answer.headers.get("retry-after", "")
+            return "throttled", None, int(retry) if retry.isdecimal() and int(retry) > 0 else None
+        if answer.status >= 500:
+            return "unreachable", None, None
+        code = (payload.get("error") or {}).get("code") if type(payload.get("error")) is dict else None
+        if code == "helper_report_out_of_order" and next_seq is not None:
+            return "out_of_order", next_seq, None
+        return "stop", None, None
+
+
+def build_request(job: dict, secret: bytes):
+    """The helper's own pipe request for one job, signed with the helper's own secret."""
+    from .user_session_helper import parse_request, request_nonce
+
+    if (not isinstance(job.get("dispatch_id"), str) or not _DISPATCH.fullmatch(job["dispatch_id"])
+            or job.get("kind") != "command" or job.get("read_only") is not False):
+        return None
+    try:
+        material = json.loads(job.get("command_text") or "")
+    except (TypeError, ValueError):
+        return None
+    if type(material) is not dict or set(material) != _MATERIAL or material["shell"] not in HELPER_SHELLS:
+        return None
+    payload = {"request_id": "req_" + job["dispatch_id"][4:], "nonce": "",
+               "shell": material["shell"], "cwd": material["cwd"], "command": material["command"],
+               "timeout_seconds": material["timeout_seconds"], "distro": material["distro"]}
+    try:
+        provisional = parse_request(payload)
+        return parse_request({**payload, "nonce": request_nonce(secret, provisional)})
+    except Exception:
+        return None
+
+
+class JobRun:
+    """One taken job: run it, and report every piece of it in order until it is let go."""
+
+    def __init__(self, job: dict, *, jobs: JobsDoor, execute: Callable, request: Any,
+                 wait: Callable[[float], bool], clock: Callable[[], int]) -> None:
+        self.dispatch_id = job["dispatch_id"]
+        self.stop = threading.Event()
+        self._jobs = jobs
+        self._execute = execute
+        self._request = request
+        self._wait = wait
+        self._clock = clock
+        now = clock()
+        lease = job["lease_until"] - now if type(job.get("lease_until")) is int else 0
+        #: Renew (and retry) every third of the lease the take answer named.
+        self.every = lease / 3 if lease > 0 else FIRST_WAIT / 3
+        self._expires = _epoch(job.get("expires_at"))
+        self._bodies: list[bytes] = []
+        self._queue: list[bytes] = []
+        self._ready = threading.Condition()
+        self._sizes = {"stdout": 0, "stderr": 0}
+        self._digests = {"stdout": hashlib.sha256(), "stderr": hashlib.sha256()}
+        self._finished = False
+
+    # -- the sink the runner writes frames to -----------------------------------------
+    def _push(self, report: dict) -> None:
+        with self._ready:
+            self._queue.append(json.dumps(report, separators=(",", ":")).encode("utf-8"))
+            self._ready.notify_all()
+
+    def _output(self, stream: str, data: bytes) -> None:
+        self._sizes[stream] += len(data)
+        self._digests[stream].update(data)
+        for start in range(0, len(data), REPORT_PIECE_BYTES):
+            piece = data[start:start + REPORT_PIECE_BYTES]
+            self._push({"kind": stream, "data": base64.b64encode(piece).decode("ascii")})
+
+    def _finish(self, status: str, exit_code: Any) -> None:
+        if self._finished:
+            return
+        self._finished = True
+        if status == "ok" and type(exit_code) is not int:
+            status = "error"
+        self._push({"kind": "final", "status": status,
+                    "exit_code": exit_code if type(exit_code) is int else None,
+                    "stdout_bytes": self._sizes["stdout"],
+                    "stdout_sha256": self._digests["stdout"].hexdigest(),
+                    "stderr_bytes": self._sizes["stderr"],
+                    "stderr_sha256": self._digests["stderr"].hexdigest()})
+
+    def send(self, frame: dict) -> bool:
+        status = frame.get("status")
+        if status == "started":
+            self._push({"kind": "started"})
+        elif status in ("stdout", "stderr"):
+            data = base64.b64decode(frame.get("data_b64") or "")
+            if data:
+                self._output(status, data)
+        elif status in ("ok", "cancelled"):
+            self._finish(status, frame.get("exit_code"))
+        elif status == "error":
+            reason = base64.b64decode(frame.get("stderr_b64") or "")
+            if reason:
+                self._output("stderr", reason)
+            self._finish("error", frame.get("exit_code"))
+        return True
+
+    # -- the run ------------------------------------------------------------------------
+    def run(self) -> str:
+        """Run and report; the word says how the job ended for this helper."""
+        runner = threading.Thread(target=self._run_child, name="padiem-helper-job", daemon=True)
+        runner.start()
+        try:
+            return self._report_all()
+        finally:
+            self.stop.set()
+            runner.join()
+
+    def _run_child(self) -> None:
+        try:
+            self._execute(self._request, self)
+        except Exception:
+            self.send({"status": "error", "exit_code": None})
+        self._finish("error", None)
+
+    def _next_body(self) -> bytes | None:
+        with self._ready:
+            if not self._queue:
+                self._ready.wait(self.every)
+            if self._queue:
+                return self._queue.pop(0)
+        return None
+
+    def _report_all(self) -> str:
+        final_seq = None
+        while True:
+            if final_seq is None:
+                body = self._next_body()
+                if body is None:
+                    # Nothing new to say this third of a lease: say it is still running.
+                    body = json.dumps({"kind": "running"}, separators=(",", ":")).encode("utf-8")
+                self._bodies.append(body)
+                seq = len(self._bodies)
+                if json.loads(body)["kind"] == "final":
+                    final_seq = seq
+            else:
+                if self._expires is not None and self._clock() > self._expires:
+                    return "expired"
+                if self._wait(self.every):
+                    return "stopped"
+                seq = final_seq
+            word = self._deliver(seq)
+            if word == "released":
+                return "released"
+            if word != "accepted":
+                return word
+
+    def _deliver(self, seq: int) -> str:
+        """Send one sequence until the inbox took it, resending earlier ones it asks for."""
+        while True:
+            outcome, next_seq, retry = self._jobs.report(self.dispatch_id, seq, self._bodies[seq - 1])
+            if outcome in ("accepted", "released"):
+                return outcome
+            if outcome == "out_of_order" and next_seq is not None and 1 <= next_seq < seq:
+                if self._deliver(next_seq) not in ("accepted",):
+                    return "stop"
+                continue
+            if outcome in ("unreachable", "throttled"):
+                pause = max(self.every, retry or 0)
+                if self._wait(pause):
+                    return "stopped"
+                continue
+            return "refused" if outcome == "stop" else outcome
+
+
+class DirectHelper:
+    """Knock, then take and run jobs side by side, as many as this PC has processors."""
+
+    def __init__(self, *, door: HelperDoorClient, jobs: JobsDoor, secret: bytes, limit: int,
+                 execute: Callable, status_path: Path | None = None,
+                 job_wait: Callable[[float], bool] | None = None) -> None:
+        self.door = door
+        self.jobs = jobs
+        self._secret = secret
+        if type(limit) is not int or limit < 1:
+            raise ValueError("the direct path runs at least one job at a time")
+        self.limit = limit
+        self._execute = execute
+        self._status_path = status_path
+        self._job_wait = job_wait
+        self._runs: dict[str, JobRun] = {}
+        self._lock = threading.Lock()
+        self._status_lock = threading.Lock()
+        self._status_stale = False
+        self._room = threading.Event()
+        self._room.set()
+        self.taken = 0
+        self.finished = 0
+
+    def running(self) -> int:
+        with self._lock:
+            return len(self._runs)
+
+    def _write_status(self) -> None:
+        if self._status_path is None:
+            return
+        # One writer at a time, and the counts read inside the same turn: the file never goes
+        # back to an older picture than the one before it.
+        with self._status_lock:
+            with self._lock:
+                status = {"limit": self.limit, "running": len(self._runs), "taken": self.taken,
+                          "finished": self.finished,
+                          "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+            try:
+                self._status_path.parent.mkdir(parents=True, exist_ok=True)
+                pending = self._status_path.with_name(self._status_path.name + ".new")
+                pending.write_text(json.dumps(status, sort_keys=True) + "\n", encoding="utf-8")
+                os.replace(pending, self._status_path)
+                self._status_stale = False
+            except OSError:
+                # Somebody may be reading it right now; the next quiet round writes it again.
+                self._status_stale = True
+
+    def _start(self, job: dict, stop: threading.Event) -> None:
+        dispatch_id = job.get("dispatch_id")
+        with self._lock:
+            if dispatch_id in self._runs:
+                return
+        request = build_request(job, self._secret)
+        run = JobRun(job, jobs=self.jobs, execute=self._execute if request is not None else _refuse,
+                     request=request, wait=self._job_wait or stop.wait, clock=self.door.now)
+        with self._lock:
+            self._runs[run.dispatch_id] = run
+            self.taken += 1
+            if len(self._runs) >= self.limit:
+                self._room.clear()
+        self._write_status()
+
+        def work() -> None:
+            try:
+                word = run.run()
+            finally:
+                with self._lock:
+                    self._runs.pop(run.dispatch_id, None)
+                    self.finished += 1
+                    self._room.set()
+                self._write_status()
+            if word not in ("released",):
+                _LOG.info("helper_direct job_end=%s", word)
+
+        threading.Thread(target=work, name="padiem-helper-job-report", daemon=True).start()
+
+    def run(self, stop: threading.Event, *, wait: Callable[[float], bool] | None = None) -> None:
+        pause_for = wait or stop.wait
+        connected = False
+        self._write_status()
+        while not stop.is_set():
+            if not connected:
+                knock = self.door.knock()
+                pause = self.door.next_wait(knock)
+                self.door._note(knock, pause)
+                connected = knock.outcome == CONNECTED
+                if not connected and pause_for(pause):
+                    break
+                continue
+            if not self._room.is_set():
+                self._room.wait(IDLE_TAKE)
+                continue
+            outcome, job, retry = self.jobs.take()
+            if outcome == "job":
+                self._start(job, stop)
+                continue
+            if outcome == "empty":
+                if self._status_stale:
+                    self._write_status()
+                if pause_for(IDLE_TAKE):
+                    break
+                continue
+            connected = False
+            _LOG.info("helper_direct state=waiting reason=take_%s", outcome)
+            if outcome == "throttled" and retry and pause_for(retry):
+                break
+        with self._lock:
+            runs = list(self._runs.values())
+        for run in runs:
+            run.stop.set()
+
+
+def _refuse(request: Any, sink: JobRun) -> None:
+    """A job this helper cannot run ends at once, as an error, instead of waiting out its lease."""
+    sink.send({"status": "started"})
+    sink.send({"status": "error", "exit_code": None,
+               "stderr_b64": base64.b64encode(b"this helper does not run this job").decode("ascii")})
+
+
+def _serve(request: Any, sink: JobRun) -> None:
+    from .user_helper_service import _serve_streaming
+
+    _serve_streaming(None, request, attachment=sink)
+
+
+def processor_limit() -> int:
+    """As many jobs as this PC has processors, never more than the helper's own workers."""
+    from .user_helper_service import MAX_CONNECTION_THREADS
+
+    count = os.cpu_count() or 1
+    return count if count < MAX_CONNECTION_THREADS else MAX_CONNECTION_THREADS
+
+
+class DirectHandle:
+    def __init__(self, helper: DirectHelper, thread: threading.Thread, stop: threading.Event) -> None:
+        self.helper = helper
+        self._thread = thread
+        self._stop = stop
+
+    def stop(self) -> None:
+        from .enrollment_http import DEFAULT_TIMEOUT_SECONDS
+
+        self._stop.set()
+        self._thread.join(DEFAULT_TIMEOUT_SECONDS)
+
+
+def status_path() -> Path | None:
+    local = os.environ.get("LOCALAPPDATA", "")
+    return Path(local) / "Padiem" / STATUS_NAME if local else None
+
+
+def start_direct_helper(*, secret_file: str | None, secret: bytes, read_settings: Callable | None = None,
+                        load_key: Callable | None = None, post_factory: Callable | None = None,
+                        execute: Callable = _serve, limit: int | None = None) -> DirectHandle | None:
+    """Start the direct path when its settings file is there and the key is usable; else nothing."""
+    if not secret_file:
+        return None
+    from .helper_direct_settings import DirectSettingsRefused, read_direct_settings
+
+    try:
+        settings = (read_settings or read_direct_settings)(Path(secret_file).parent)
+    except DirectSettingsRefused as refused:
+        _LOG.info("helper_direct state=off reason=%s", refused.code)
+        return None
+    if settings is None:
+        return None
+    from .helper_device_key import DeviceKeyRefused, load_device_key
+    from .helper_door_client import https_post
+
+    try:
+        key = (load_key or load_device_key)(None)
+    except DeviceKeyRefused as refused:
+        _LOG.info("helper_direct state=off reason=%s", refused.code)
+        return None
+    make_post = post_factory or https_post
+    door_post = make_post(settings.door_host)
+    door = HelperDoorClient(key=key, post=door_post)
+    jobs = JobsDoor(door=door, key=key, take_post=door_post, report_post=make_post(settings.report_host))
+    helper = DirectHelper(door=door, jobs=jobs, secret=secret,
+                          limit=processor_limit() if limit is None else limit,
+                          execute=execute, status_path=status_path())
+    stop = threading.Event()
+    thread = threading.Thread(target=helper.run, args=(stop,), name="padiem-helper-direct", daemon=True)
+    thread.start()
+    _LOG.info("helper_direct state=on limit=%d", helper.limit)
+    return DirectHandle(helper, thread, stop)

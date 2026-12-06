@@ -157,6 +157,16 @@ class HelperDoorClient:
     def _now(self) -> int:
         return int(self._clock()) + self._offset
 
+    def now(self) -> int:
+        """Unix seconds on the door's clock: this PC's clock plus what the door taught it."""
+        return self._now()
+
+    def learn(self, answer: DoorAnswer, server_time: Any = None) -> None:
+        """Take the door's time from another answer on the same host (the jobs door, step six)."""
+        self._learn_clock(answer)
+        if type(server_time) is int and server_time > 0:
+            self._offset = server_time - int(self._clock())
+
     def request(self) -> tuple[dict[str, str], bytes]:
         """One freshly signed request: new time, new nonce, the key's own PC."""
         body = json.dumps({"node": self._key.node}, separators=(",", ":")).encode("utf-8")

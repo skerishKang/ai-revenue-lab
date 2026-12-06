@@ -125,6 +125,10 @@ class PcHelperJobStore:
         self.door = door
         #: When each link's helper last asked this door, verified and within budget (step six).
         self._asked: dict[str, int] = {}
+        #: Step six: a job the helper runs itself never holds the PC's console, so its take marks
+        #: the console released and another command for the same PC may run beside it. Set only
+        #: while the helper commands switch is on; off, the one-command-per-console rule stands.
+        self.release_console = False
 
     def present(self, link_id) -> bool:
         """Whether this link's helper asked its jobs door within one claim lease."""
@@ -223,6 +227,11 @@ class PcHelperJobStore:
                     ).bind(attempt, digest, lease, _now_iso(), dispatch_id, link_id,
                            row["attempt"]).run()
                     kept = _changed_rows(written) == 1
+                if kept and self.release_console:
+                    await self.db.prepare(
+                        "UPDATE queue_background_dispatch SET console_released=1, "
+                        "console_released_at=COALESCE(console_released_at, ?) WHERE dispatch_id=?"
+                    ).bind(_now_iso(), dispatch_id).run()
                 if kept:
                     connection.execute("RELEASE SAVEPOINT queue_helper_take")
                     return await self._job(dispatch_id, attempt, lease)

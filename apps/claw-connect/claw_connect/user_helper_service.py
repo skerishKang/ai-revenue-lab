@@ -1042,8 +1042,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--secret-file", default=None)
     parser.add_argument("--max-requests", type=int, default=None)
     args = parser.parse_args(argv)
+    direct = None
     try:
         secret = load_secret(args.secret_file)
+        # #9124 step six: helper 0.4's direct path, switched on only by the settings file an
+        # administrator writes beside the secret. No new argument: without the file nothing starts.
+        from .helper_direct_settings import start_direct_path
+
+        direct = start_direct_path(secret_file=args.secret_file, secret=secret)
         from .user_helper_update_signal import announce_ready, update_requested
         from .user_helper_update_notice import windows_notice
         from .user_helper_share_candidates import share_candidate_refresh
@@ -1068,6 +1074,9 @@ def main(argv: list[str] | None = None) -> int:
         detail = f" {refused.detail}" if refused.detail else ""
         print(f"refused:{refused.code}{detail}", file=sys.stderr)
         return 2
+    finally:
+        if direct is not None:
+            direct.stop()
     if stats.last_error:
         print(f"refused:{stats.last_error}", file=sys.stderr)
         return 2
