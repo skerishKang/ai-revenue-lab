@@ -131,6 +131,8 @@ PC_WRITE_ACCOUNT_PREFIX = "PADIEM_PC_ACCOUNT="
 #: The closed reason namespace one change may report. Anything else is the
 #: generic failure, so a PC-side message never becomes part of a refusal code.
 PC_WRITE_REASONS = frozenset({"backup_failed", "target_exists", "path_invalid", "failed",
+                               # #9124-13: a member's write whose parent folder is absent.
+                               "parent_missing",
                                # #7065: the ways a find-and-replace refuses: the text
                                # was not there, it was there more than once, or the
                                # file is not UTF-8 at all (a cp949/ANSI file would
@@ -618,6 +620,8 @@ _PC_REFUSAL_HINTS = {
         "그림을 줄이거나 작은 캡처로 다시 시도하세요. "
         "실행 결과를 추정하거나 같은 작업을 재전송하지 마세요."
     ),
+    # #9124-13: one sentence for a member's write with no parent folder.
+    "pc_write_parent_missing": "부모 폴더가 없습니다.",
     # #8037: the share command's own 20 s bound closed it. The network share
     # could not be reached; this is not a path-rule violation.
     "pc_share_unavailable": (

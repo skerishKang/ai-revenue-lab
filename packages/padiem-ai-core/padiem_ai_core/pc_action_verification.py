@@ -89,6 +89,11 @@ def verify_pc_action(*, operation: str, path: str, extra: Mapping[str, str],
         return finish("unavailable", "evidence_missing")
     if account.get("op") != operation or type(account.get("ok")) is not bool:
         return finish("unavailable", "evidence_invalid")
+    # #9124-13: a member's write with a missing parent has its own closed
+    # reason, so the caller can say "부모 폴더가 없습니다." exactly.
+    if operation == "write" and account.get("ok") is False \
+            and account.get("reason") == "parent_missing":
+        return finish("failed", "parent_missing")
     # The PC's exact refusal must never be projected as a completed edit.
     if operation == "edit" and account.get("ok") is False:
         refused = account.get("reason")
@@ -248,6 +253,31 @@ def verify_pc_action(*, operation: str, path: str, extra: Mapping[str, str],
     return finish("verified", "postconditions_match")
 
 
+def created_dirs_from_account(account) -> list[str]:
+    """#9124-13: the folders a verified admin write reported creating.
+
+    The PC builds these names itself (root-relative, top-down). They are still
+    untrusted output: keep only plain relative segments so neither a drive
+    path nor an absolute/UNC path can cross into a tool result or an audit
+    count label.
+    """
+    raw = account.get("created_dirs") if isinstance(account, Mapping) else None
+    if not isinstance(raw, list):
+        return []
+    dirs = []
+    for value in raw[:64]:  # tier-limit-keep: 1 bound untrusted PC output
+        if not isinstance(value, str) or not value or len(value) > 1024:  # tier-limit-keep: 1 bound one folder name
+            continue
+        if any(ord(ch) < 32 for ch in value) or ":" in value:
+            continue
+        text = value.replace("\\", "/")
+        parts = text.split("/")
+        if text.startswith("/") or any(part in ("", ".", "..") for part in parts):
+            continue
+        dirs.append("/".join(parts))
+    return dirs
+
+
 def mutation_observation(*, verification: Mapping[str, Any], account=None, final=None, dispatch_id=None):
     """Normal tool data, never a tool error/refusal or an automatic retry."""
     import json
@@ -258,16 +288,35 @@ def mutation_observation(*, verification: Mapping[str, Any], account=None, final
     data = {"ok": verified, "op": verification["operation"], "target": account.get("target"),
             "backup": account.get("backup"), "bytes": account.get("bytes"),
             "action_verification": dict(verification)}
+    # #9124-13: only a verified administrator write creates folders, so only
+    # that account carries the list. The count goes to the audit metadata;
+    # the paths stay root-relative and bounded.
+    created_dirs = created_dirs_from_account(account)
+    if created_dirs:
+        data["created_dirs"] = created_dirs
+    if account.get("rolled_back") is True:
+        data["rolled_back"] = True
+    if verification.get("reason") == "parent_missing":
+        data["answer"] = "부모 폴더가 없습니다."
     # Only a verified edit may expose the bounded, two-sided preview to the
     # caller. It is tool output, never a new audit argument or trace entry.
     preview_keys = ("line_start", "line_end", "before_context", "after_context",
                     "replacement_count", "truncated", "newline_converted", "backup")
     if verified and verification["operation"] == "edit":
         data.update({key: account[key] for key in preview_keys if key in account})
+    extra = {}
+    if created_dirs:
+        extra.update({"created_dirs": created_dirs,
+                      "audit": {"created_dirs_count": len(created_dirs)}})
+    if account.get("rolled_back") is True:
+        extra["rolled_back"] = True
+    if verification.get("reason") == "parent_missing":
+        extra["answer"] = "부모 폴더가 없습니다."
     output = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
     return {"ok": verified, "dispatch_id": dispatch_id, "output": output, "content": output,
             **({key: data[key] for key in preview_keys if key in data}
                if verified and verification["operation"] == "edit" else {}),
+            **extra,
             "content_bytes": len(output.encode("utf-8")), "execution_confirmed": verified,
             "action_verification": dict(verification), "termination": final.get("termination"),
             "exit_code": final.get("exit_code"), "result_sha256": final.get("result_sha256"),

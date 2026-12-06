@@ -1,12 +1,12 @@
 [
   {
     "case": "정상_쓰기",
-    "sha256": "e445672af50165bb213fda2501d762d3e6b5c9e9f3c9eb8869c15f004d7ae4f8",
+    "sha256": "f365998462d2761162ff715c7e22f7f7fd6be49853ac7056a41fb849d0272128",
     "reasons": [
       "failed",
       "이 위치는 바로가기 폴더를 거쳐서 바꿀 수 없습니다.",
       "backup_failed",
-      "path_invalid",
+      "parent_missing",
       "path_invalid"
     ],
     "stages": [
@@ -24,12 +24,12 @@
   },
   {
     "case": "범위_밖_쓰기",
-    "sha256": "ca540d1c18ce8e09644c6d3f81b0246951a1a3e26630ef413927e1d4fef0b353",
+    "sha256": "6eb0d750410a76d0ee68506efcb9d9acbcedda5da8f6f23ee52592a770a36a5e",
     "reasons": [
       "failed",
       "이 위치는 바로가기 폴더를 거쳐서 바꿀 수 없습니다.",
       "backup_failed",
-      "path_invalid",
+      "parent_missing",
       "path_invalid"
     ],
     "stages": [
@@ -107,14 +107,14 @@
   },
   {
     "case": "덧붙이기_쓰기",
-    "sha256": "63d2e5625391f26c5c82c9508369cbd94721898492de28cd7e0496f93a1ac73d",
+    "sha256": "72dc6a59eae721e7f94ce173bf5bfad1e03cb630a2467aa96d9f68696477deda",
     "reasons": [
       "failed",
       "이 위치는 바로가기 폴더를 거쳐서 바꿀 수 없습니다.",
       "backup_failed",
       "edit_encoding_unsupported",
       "edit_encoding_unsupported",
-      "path_invalid",
+      "parent_missing",
       "path_invalid"
     ],
     "stages": [

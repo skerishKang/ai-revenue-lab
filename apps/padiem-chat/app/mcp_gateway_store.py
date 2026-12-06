@@ -539,14 +539,15 @@ class D1McpGatewayStore:
                     output_bytes: int | None = None,
                     output_truncated: bool | None = None,
                     job_receipt_id: str | None = None,
-                    command_bytes: int | None = None) -> str:
+                    command_bytes: int | None = None,
+                    created_dirs_count: int | None = None) -> str:
         """Record metadata, never credential material or file contents/results."""
         if not isinstance(status, str) or not re.fullmatch(r"[a-z_]{1,64}", status):
             raise McpGatewayStoreError("Invalid audit status")
         if exit_code is not None and (
                 not isinstance(exit_code, int) or isinstance(exit_code, bool)):
             raise McpGatewayStoreError("Invalid audit metadata")
-        for value in (duration_ms, output_bytes, command_bytes):
+        for value in (duration_ms, output_bytes, command_bytes, created_dirs_count):
             if value is not None and (
                     not isinstance(value, int) or isinstance(value, bool) or value < 0):
                 raise McpGatewayStoreError("Invalid audit metadata")
@@ -572,24 +573,32 @@ class D1McpGatewayStore:
         )
         insert = "INSERT INTO padiem_mcp_audit (" + columns
         placeholders = "?,?,?,?,?,?,?,?,?,?,?,?,?,?"
-        if command_bytes is None:
-            await self._run(insert + ") VALUES (" + placeholders + ")", *values)
-        else:
+        # Migrations 103 and 158 add optional columns. An older database (the
+        # queue schema stops at 102) still keeps the audit record; a missing
+        # column must never block PC execution. Try the richest shape first.
+        optional = [(name, value) for name, value in (
+            ("command_bytes", command_bytes),
+            ("created_dirs_count", created_dirs_count),
+        ) if value is not None]
+        while True:
             try:
                 await self._run(
-                    insert + ",command_bytes) VALUES (" + placeholders + ",?)",
-                    *values, command_bytes,
+                    insert + "".join("," + name for name, _ in optional)
+                    + ") VALUES (" + placeholders + ",?" * len(optional) + ")",
+                    *values, *(value for _, value in optional),
                 )
+                break
             except Exception as exc:
                 text = str(exc).lower()
-                if ("no such column" not in text
-                        and "has no column named" not in text):
-                    raise
-                # Migration 103 adds command_bytes. An older database (the
-                # queue schema stops at 102) still keeps the audit record;
-                # a missing length column must never block PC execution.
-                await self._run(
-                    insert + ") VALUES (" + placeholders + ")", *values)
+                missing = next((name for name, _ in optional if name in text), None)
+                if missing is None and optional and (
+                        "no such column" in text or "has no column named" in text):
+                    missing = optional[-1][0]
+                if missing is not None:
+                    optional = [(name, value) for name, value in optional
+                                if name != missing]
+                    continue
+                raise
         return event_id
 
     async def owns_job_receipt(self, *, identity: dict, job_id: str) -> bool:
