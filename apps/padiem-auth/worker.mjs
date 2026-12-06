@@ -1641,7 +1641,10 @@ export class AuthStateObject extends AuthState {
     const action = new URL(request.url).pathname.slice(1);
     if (request.method !== 'POST' || !AUTH_STATE_METHODS.has(action)) return json(404, { error: 'not_found' });
     if (['emailRecoveryCandidate', 'completeEmailRecovery'].includes(action) && !recoverySwitch(this.env.PADIEM_AUTH_EMAIL_RECOVERY_ENABLED)) return json(404, { error: 'not_found' });
-    if (['passwordEmailConfirmed', 'reserveEmailConfirmation', 'recordEmailConfirmationToken', 'completeEmailConfirmation'].includes(action) && !recoverySwitch(this.env.PADIEM_AUTH_EMAIL_CONFIRMATION_ENABLED)) return json(404, { error: 'not_found' });
+    // #9475 follow-up: passwordEmailConfirmed only reads an already recorded
+    // confirmation, so login must reach it even while the signup mail switch
+    // is off. The mail-writing methods stay behind the switch.
+    if (['reserveEmailConfirmation', 'recordEmailConfirmationToken', 'completeEmailConfirmation'].includes(action) && !recoverySwitch(this.env.PADIEM_AUTH_EMAIL_CONFIRMATION_ENABLED)) return json(404, { error: 'not_found' });
     try {
       this._ensureSchemaFor(action);
       return json(200, { value: (await this[action](await request.json())) ?? null });

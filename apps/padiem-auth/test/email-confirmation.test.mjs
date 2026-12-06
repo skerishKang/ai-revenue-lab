@@ -153,9 +153,12 @@ test('switch off: no mail or page, while a recorded confirmation still verifies 
     assert.equal((await f.app.fetch(request())).status, 404);
     assert.equal((await worker.fetch(request(), {})).status, 404);
   }
-  for (const method of ['passwordEmailConfirmed', 'reserveEmailConfirmation', 'recordEmailConfirmationToken', 'completeEmailConfirmation']) {
+  for (const method of ['reserveEmailConfirmation', 'recordEmailConfirmationToken', 'completeEmailConfirmation']) {
     assert.equal((await f.registry.fetch(new Request('https://internal/' + method, { method: 'POST', body: '{}' }))).status, 404);
   }
+  // #9475 follow-up: the read-only lookup answers regardless of the switch —
+  // a login ends in it — while the mail-writing methods stay behind the switch.
+  assert.equal((await f.registry.fetch(new Request('https://internal/passwordEmailConfirmed', { method: 'POST', body: '{}' }))).status, 200);
   // Both persona adoption and PITR adoption remain readable when mail delivery
   // is off. adoption_id is nullable for these directly recorded decisions.
   f.registry.sql.exec('INSERT INTO email_confirmations SELECT fingerprint,?,?,NULL FROM google_accounts', EPOCH, 1000);
