@@ -77,14 +77,23 @@ async def registration_view(request, *, device, row, now, allowed=None):
 
 
 async def _execute(request, *, owner, device, link, plan, now):
+    """Carry out the plan's own verdict; never turn a dispatch problem into an install verdict.
+
+    The PC's state was decided once, by ``plan_registration``, and the preview shows that
+    same verdict. A refusal that belongs to this attempt (the PC is no longer managed, or
+    the Mesh target cannot be proved) is a failure with its own reason: the helper and the
+    updater are still there, so reporting ``reinstall_required`` here would contradict the
+    preview and tell the operator to reinstall a PC whose only defect is an old pinned
+    updater source.
+    """
     state = request.app.state
     session, uid, workspace = owner
     store = state.mesh_device_drive_store
     if link is None or not await _pc_system_mode_allowed(request, uid=uid, device_id=device):
-        return {"action": "reinstall_required", "reason": "system_denied"}
+        return {"action": "failed", "reason": "system_denied"}
     target, denial = await _dispatch_target(request, session=session, uid=uid, link=link)
     if denial is not None:
-        return {"action": "reinstall_required", "reason": "system_denied"}
+        return {"action": "failed", "reason": "dispatch_denied"}
     # A release/device UNIQUE key prevents multiple dispatches, including when
     # a browser retries the POST. An ambiguous dispatch is never retried blindly.
     attempt = uuid.uuid4().hex
@@ -105,7 +114,7 @@ async def _execute(request, *, owner, device, link, plan, now):
             raise ValueError("run refused")
         if not await _pc_system_mode_allowed(request, uid=uid, device_id=device):
             await store.record_updater_registration(**args, reason="system_denied")
-            return {"action": "reinstall_required", "reason": "system_denied"}
+            return {"action": "failed", "reason": "system_denied"}
         result = await dispatch_oracle_mesh_command_intent(
             request, command=registration_command(),
             wire={"run_id": run[0], "device_id": device, "confirmed": True},
