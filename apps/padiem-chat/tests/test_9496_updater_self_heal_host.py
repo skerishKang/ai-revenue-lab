@@ -355,10 +355,11 @@ def test_the_general_system_policy_still_refuses_the_same_pc_while_self_heal_is_
     assert asyncio.run(execution._pc_system_mode_allowed(request, uid=UID, device_id=DEVICE)) is False
     monkeypatch.setattr(registration_routes, "_pc_system_mode_allowed", execution._pc_system_mode_allowed)
     # ... and the manual refresh route still answers system_denied without dispatching anything.
+    # #9531 후속: 실행 단계의 거절은 설치 판정이 아니라 실패다(화면은 이유를 그대로 적는다).
     verdict = asyncio.run(registration_routes._execute(
         request, owner=(None, UID, TENANT), device=DEVICE, link=dict(LINK),
         plan={"action": "refresh", "reason": "source_changed"}, now=NOW))
-    assert verdict == {"action": "reinstall_required", "reason": "system_denied"}
+    assert verdict == {"action": "failed", "reason": "system_denied"}
     _rounds(app, store, queue, 1)  # self-heal runs for this PC, through its own narrow gate
     assert len(history.rows) == 1 and history.rows[0]["command_text"] == registration_command()
 
