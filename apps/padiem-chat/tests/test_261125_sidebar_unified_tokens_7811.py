@@ -43,7 +43,8 @@ def _facts():
 
 
 def _rules():
-    return parse_rules(sheet("sidebar-unified.css"))
+    return (parse_rules(sheet("sidebar-unified.css"))
+            + parse_rules(sheet("sidebar.css")))
 
 
 def test_token_group_has_its_own_family_marker():
