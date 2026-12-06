@@ -129,7 +129,7 @@ def test_touch_targets_and_focus_ring_are_not_shrunk() -> None:
     rules = parse_rules(UTILITY_CSS)
     login = _find(
         rules,
-        lambda rule: rule.selectors == [".sidebar-account .login-button"],
+        lambda rule: ".sidebar-account .login-button" in rule.selectors,
         "로그인 단추",
     )
     assert _value(login, "min-height") == "44px"

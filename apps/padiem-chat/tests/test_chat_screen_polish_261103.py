@@ -589,7 +589,7 @@ def test_small_control_floors_are_raised() -> None:
     assert not find_rules_with_selector(polish, ".composer-pc-status-face")
     search_selector = (
         ".sidebar .sidebar-actions-row.sidebar-unified-row > .sidebar-search-item:disabled")
-    search = find_rules_with_selector(rules_for_sheet("sidebar-unified.css"), search_selector)
+    search = find_rules_with_selector(rules_for_sheet("sidebar.css"), search_selector)
     assert [declaration(rule, "opacity") for rule in search] == [".78"]
     assert not find_rules_with_selector(polish, search_selector)
     # The project "+" was never painted by the polish sheet's 32px rule: the

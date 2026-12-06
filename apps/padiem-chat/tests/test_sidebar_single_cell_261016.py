@@ -29,8 +29,36 @@ def test_one_visual_row_has_two_distinct_keyboard_actions():
     assert 'class="visually-hidden" data-locale-key="search"' in region
     # The group announcement names both actions it now contains.
     assert 'aria-label="새 채팅, 대화 검색"' in region
-    assert re.search(r"sidebar-unified-row\s*\{[^}]*gap:\s*0", CSS)
-    assert ".sidebar-actions-row.sidebar-unified-row > .sidebar-search-item" in CSS
+    rules = rules_for_sheet("sidebar.css")
+    outer_selector = ".sidebar .sidebar-actions-row.sidebar-unified-row"
+    outer, = (rule.declarations for rule in rules if rule.selectors == [outer_selector])
+    assert outer["gap"] == "0"
+    assert outer["min-height"] == "44px"
+    assert outer["background"] == "var(--editorial-chip-edge)"
+    common_selector = f"{outer_selector} > :is(.new-chat, .sidebar-search-item)"
+    common, = (rule.declarations for rule in rules if rule.selectors == [common_selector])
+    assert common["min-height"] == "44px"
+    assert common["background"] == "transparent"
+    assert common["box-shadow"] == "none !important"
+    assert common["color"] == "inherit"
+    search_selector = f"{outer_selector} > .sidebar-search-item"
+    search, = (rule.declarations for rule in rules if rule.selectors == [search_selector])
+    assert search["display"] == "grid"
+    assert search["flex"] == "0 0 44px"
+    assert search["width"] == "44px"
+    assert search["min-width"] == "44px"
+    assert search["max-width"] == "44px"
+    assert search["padding"] == "0"
+    disabled, = (rule.declarations for rule in rules
+                 if rule.selectors == [f"{search_selector}:disabled"])
+    assert disabled == {"opacity": ".78"}
+    visually_hidden, = (rule.declarations for rule in rules
+                        if rule.selectors == [".sidebar .visually-hidden"])
+    assert visually_hidden == {
+        "position": "absolute", "height": "1px", "width": "1px", "margin": "-1px",
+        "padding": "0", "border": "0", "overflow": "hidden",
+        "clip-path": "inset(50%)", "white-space": "nowrap",
+    }
 
 
 def test_search_reuses_the_signed_in_canonical_conversation_endpoint():

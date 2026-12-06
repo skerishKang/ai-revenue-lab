@@ -37,7 +37,8 @@ html[data-theme="padiem-glass"] .sidebar-bottom-divider {
 .sidebar-bottom .home-link,
 .sidebar-bottom .settings-button,
 .sidebar-bottom .side-item,
-.sidebar-bottom-tools .side-item {
+.sidebar-bottom-tools .side-item,
+.sidebar-account .profile-menu-logout {
   width: 100%;
   min-height: var(--sidebar-control-height);
   display: flex;
@@ -51,6 +52,7 @@ html[data-theme="padiem-glass"] .sidebar-bottom-divider {
   color: var(--text);
   font-weight: 650;
   text-align: left;
+  cursor: pointer;
 }
 .sidebar-bottom .home-link:hover,
 .sidebar-bottom .settings-button:hover,
@@ -69,15 +71,6 @@ html[data-theme="padiem-glass"] .sidebar-bottom-divider {
 }
 .sidebar-bottom .side-item[aria-current="page"] {
   border-color: var(--accent-strong);
-}
-.sidebar-account {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: var(--sidebar-control-height);
-  padding: 0 var(--sidebar-control-inset);
-  border: 1px solid transparent;
-  border-radius: var(--sidebar-control-radius);
 }
 .account-avatar {
   width: 30px;
@@ -102,11 +95,6 @@ html[data-theme="padiem-glass"] .sidebar-bottom-divider {
   font-size: 13px;
   font-weight: 650;
   color: var(--text);
-}
-.sidebar-bottom .login-button {
-  margin-left: 0;
-  min-height: 44px;
-  flex-shrink: 0;
 }
 .sidebar-account[data-account-state="guest"] .account-name {
   color: var(--muted);
@@ -141,15 +129,6 @@ html[data-theme="padiem-glass"] .sidebar-bottom-divider {
   background: color-mix(in srgb, var(--text) 10%, transparent);
 }
 
-@media (max-width: 640px) {
-  .sidebar-account {
-    min-height: 52px;
-  }
-  .sidebar-bottom .login-button {
-    min-width: 88px;
-  }
-}
-
 /* #4416: explicit desktop collapse/restore; mobile remains its existing drawer.
  * No client storage, authentication changes, or hidden permission affordances. */
 .sidebar-collapse-button,
@@ -179,20 +158,65 @@ html[data-theme="padiem-glass"] .brand-row {
 /* New Chat and conversation Search share the second sidebar row.
  * The search controller enables the button only when the signed-in user's
  * server-reported conversation-history capability is ready. */
-.sidebar-actions-row {
+.sidebar .sidebar-actions-row.sidebar-unified-row {
   display: flex;
   align-items: stretch;
-  gap: 8px;
+  gap: 0;
+  min-height: 44px;
   min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--editorial-chip-edge);
+  overflow: hidden;
 }
-.sidebar-actions-row .new-chat {
-  flex: 1 1 auto;
+.sidebar .sidebar-actions-row.sidebar-unified-row > :is(.new-chat, .sidebar-search-item) {
   min-width: 0;
+  min-height: 44px;
+  margin: 0;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none !important;
+  color: inherit;
 }
-.sidebar-actions-row .sidebar-search-item {
-  flex: 0 1 auto;
-  min-width: 0;
-  justify-content: center;
+.sidebar .sidebar-actions-row.sidebar-unified-row > .new-chat {
+  flex: 1 1 0;
+  display: flex;
+  justify-content: flex-start;
+  gap: 10px;
+  text-align: left;
+}
+.sidebar .sidebar-actions-row.sidebar-unified-row > .sidebar-search-item {
+  flex: 0 0 44px;
+  width: 44px;
+  min-width: 44px;
+  max-width: 44px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+}
+.sidebar .sidebar-actions-row.sidebar-unified-row > .sidebar-search-item > .side-icon {
+  display: block;
+  width: auto;
+}
+.sidebar .sidebar-actions-row.sidebar-unified-row > :is(.new-chat, .sidebar-search-item):not(:disabled):hover,
+.sidebar .sidebar-actions-row.sidebar-unified-row > :is(.new-chat, .sidebar-search-item).is-active {
+  background: var(--control-wash-strong);
+}
+.sidebar .sidebar-actions-row.sidebar-unified-row > .sidebar-search-item:disabled {
+  opacity: .78;
+}
+.sidebar .visually-hidden {
+  position: absolute;
+  height: 1px;
+  width: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 .sidebar #projectsSection.is-collapsed :is(#projectsList, #projectsEmpty),
 .sidebar #historySection.is-collapsed :is(#historyList, #historyEmpty),
@@ -220,6 +244,7 @@ html[data-theme="padiem-glass"] .brand-row {
   width: 100%;
   min-width: 0;
 }
+.sidebar-bottom .login-button,
 .sidebar-account .login-button {
   margin-left: 0;
   flex: 0 0 auto;
@@ -283,8 +308,23 @@ html[data-theme="padiem-glass"] .brand-row {
   position: relative;
   display: grid;
   grid-template-columns: 36px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
   column-gap: 8px;
+  min-height: var(--sidebar-control-height);
+  padding: 0 var(--sidebar-control-inset);
+  border: 1px solid transparent;
+  border-radius: var(--sidebar-control-radius);
 }
+@media (max-width: 640px) {
+  .sidebar-account {
+    min-height: 52px;
+  }
+  .sidebar-bottom .login-button {
+    min-width: 88px;
+  }
+}
+
 /* #7780: 프로필 메뉴는 프로필 행 위로 열리는 겹침 메뉴다. */
 .sidebar-account .profile-menu {
   position: absolute;
@@ -305,22 +345,6 @@ html[data-theme="padiem-glass"] .brand-row {
   border: none;
   border-top: 1px solid var(--input-border-strong);
   margin: 2px 0;
-}
-.sidebar-account .profile-menu-logout {
-  width: 100%;
-  min-height: 44px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 0 12px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--panel);
-  color: var(--text);
-  font: inherit;
-  font-weight: 650;
-  text-align: left;
-  cursor: pointer;
 }
 /* 메뉴 항목은 글자 크기·굵기·아이콘 크기를 한 가지로 맞춘다. */
 .sidebar-account .profile-menu .settings-button,
@@ -397,14 +421,6 @@ html[data-theme="padiem-glass"] .sidebar-account .profile-menu .profile-menu-log
   background: transparent;
   color: #17212a;
   border-color: transparent;
-}
-html[data-theme="padiem-glass"] .sidebar-account .profile-menu :is(.settings-button, .side-item, .home-link, .profile-menu-logout):is(:hover, :focus-visible) {
-  background: var(--accent-soft);
-}
-/* Glass 밝은 표면에서는 흰 아이콘이 묻힌다. 메뉴 글자색을 이어받는다. */
-html[data-theme="padiem-glass"] .sidebar-account .profile-menu .side-icon,
-html[data-theme="padiem-glass"] .sidebar-account .profile-menu .home-link-mark {
-  color: inherit;
 }
 /* #7780 게스트: 이름 자리에 로그인 버튼 + 작은 메뉴 버튼. */
 .sidebar-account .profile-guest-menu-button {
