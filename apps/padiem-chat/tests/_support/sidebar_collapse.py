@@ -18,10 +18,6 @@ def sidebar_section_collapse_js() -> str:
     return (_STATIC / "sidebar-section-collapse.js").read_text(encoding="utf-8")
 
 
-def sidebar_section_polish_css() -> str:
-    return (_STATIC / "sidebar-section-polish.css").read_text(encoding="utf-8")
-
-
 def app_source() -> str:
     return (_STATIC / "app.js").read_text(encoding="utf-8")
 

@@ -21,7 +21,9 @@ EXPECTED_CONSUMERS = [
 
 def test_family_roster_hash_and_original_color_values():
     groups = root_token_families()
-    assert groups["--sidebar-section-polish"] == set(EXPECTED_TOKENS)
+    legacy_roles = {name for name in groups["--sidebar"]
+                    if name.startswith("--sidebar-section-polish-")}
+    assert legacy_roles == set(EXPECTED_TOKENS)
     roots = root_declarations()
     for name, value in EXPECTED_TOKENS.items():
         assert roots.get(name) == value, (name, value)
@@ -30,8 +32,7 @@ def test_family_roster_hash_and_original_color_values():
 
 
 def test_exact_remaining_selector_property_and_role_ownership():
-    rules = parse_rules(sheet("sidebar-section-polish.css"))
-    rules += parse_rules(sheet("sidebar-unified.css"))
+    rules = parse_rules(sheet("sidebar-unified.css"))
     rules += parse_rules(sheet("sidebar-section-controls.css"))
     actual = [(selector, prop, val)
               for rule in rules for selector in rule.selectors
@@ -43,12 +44,13 @@ def test_exact_remaining_selector_property_and_role_ownership():
     unified_row, = (rule for rule in parse_rules(sheet("sidebar-unified.css"))
                     if rule.selectors == [row_selector])
     assert unified_row.declarations["background"] == "var(--sidebar-section-polish-row-bg)"
-    assert all(rule.selectors != [row_selector]
-               for rule in parse_rules(sheet("sidebar-section-polish.css")))
+    assert sum(rule.selectors == [row_selector]
+               for rule in parse_rules(sheet("sidebar-unified.css"))) == 1
 
 
 def test_no_remaining_unthemed_colors():
-    rules = parse_rules(sheet("sidebar-section-polish.css"))
+    rules = parse_rules(sheet("sidebar-unified.css"))
+    rules += parse_rules(sheet("sidebar-section-controls.css"))
     raw = re.compile(r"#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(", re.I)
     for rule in rules:
         for prop, val in rule.declarations.items():

@@ -185,7 +185,9 @@ html[data-theme="padiem-glass"] body .app-shell .sidebar .history-row:has(.histo
    (아래 초기화 규칙이 위 셀 규칙보다 명시도가 높아 이긴다), 안쪽 토글(가입)이나
    로그인·▾ 단추(게스트·만료)가 유리 칸을 이어 받는다. 겉 상자를 함께 칠하면
    테두리·바탕이 두 겹으로 겹쳐 보였다 — 나머지 네 테마와 같은 한 겹 모양. */
-html[data-theme="padiem-glass"] .sidebar-bottom .sidebar-account {
+html[data-theme="padiem-glass"] .sidebar-bottom .sidebar-account,
+html[data-theme="padiem-glass"] body .app-shell .sidebar
+  :is(.project-row > .project-item, .history-row > .history-item) {
   background: transparent;
   border-color: transparent;
   box-shadow: none;

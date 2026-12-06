@@ -10,7 +10,7 @@
 | 첫 묶음 허용 경로 | `apps/padiem-chat/static/{index.html,sidebar-utility.css,sidebar-util-expanded-scroll.css,sidebar.css,padiem-tokens.css}`, React의 `src/styles/operational.css`, 관련 로더·회귀 가드의 시트 참조, 이 계획과 검증 증거 |
 | 제외 | `styles.css`, 관리자·단독 페이지 시트, 서버·JS 동작·운영 배포, 두 번째 구현 |
 | 수락 조건 | 한 시트에서 최대 60개 선언 처리. 다섯 테마 두 폭의 해당 화면에서 원시·보정 픽셀 차이 각각 0, 대조쌍 0, 변경 규칙 변조 검출, 구조 래칫과 관련 시험·CI 통과 후 Ready |
-| 실행 상태 | 네 번째 묶음 #9497이 `eeed49fc`에 병합됐다. 다섯 번째 묶음은 섹션 제목·추가·접기·초점 규칙을 같은 로드 자리의 제어 부품 시트로 옮겼다. |
+| 실행 상태 | 다섯 번째 묶음 #9509가 `72902bed6`에 병합됐다. 여섯 번째 묶음은 남은 행 상태·아이콘·Glass 필터와 홈 카드 규칙을 부품 시트에 흡수하고 빈 polish 시트를 퇴역시켰다. |
 
 ## 로드 순서와 현재 규모
 
@@ -185,6 +185,14 @@ PR 1 검증은 공식 픽셀 조합과 강제 상태 조합을 사용한다. 데
 - [x] 제공 section-polish에서 처리한 53선언 중 초기 chevron의 숨은 5개, 제목 기본 padding, 덮인 margin, 전역 box-sizing, 공용 선언으로 대체한 2개를 제외했다. 최종 규칙 값은 유지하고 `!important` 3개는 실제 픽셀을 확인한 뒤 제거했다(전체 84→81).
 - [x] 접힘 `display: none`은 sidebar의 기존 그룹에, reduced-motion `transition: none`은 interaction-polish의 기존 그룹에 합쳐 규칙·선언을 새로 만들지 않았다. unified 24, sidebar 94, interaction 39규칙을 그대로 유지한다.
 - [x] 원문 단언을 선택자별 크기·색·초점·아이콘·HTML/React 로드 순서 단언으로 바꿨다. 5테마 × 3폭 × 11상태 165쌍, 공식 홈 로그인 10쌍, 대조 2쌍 모두 원시·보정 픽셀 차이 0이다. 토글 역할 토큰 변조는 원시 1,884·보정 1,882픽셀 차이를 잡았다. [구조 실측](structure_baseline.json) · [픽셀 결과](section-controls-pixel-evidence.json)
+
+### 여섯 번째 묶음 구현
+
+- [x] 비Glass 행 기본·호버·선택, 프로젝트 관리와 기록 더보기 SVG는 `sidebar-unified.css`로, Glass 제목 필터는 기존 `padiem-glass.css`의 같은 필터 해제 규칙으로 옮겼다. 홈 카드 145px 및 자식 높이 6선언은 `padiem-first-use.css`로 옮겼다. 제공 8규칙·29선언을 모두 처리하고 빈 시트와 HTML 링크·React import·CI 경로를 제거했다.
+- [x] 뒤 section-controls가 덮는 제목 선언 3개를 제거했다. 기록 메뉴의 right/top은 history 공용 선언을 재사용하고 background/z-index도 그 규칙에 합쳤다. 부모 position 및 open z-index는 전체 비교의 차이 검출 후 원래 선택자와 값 그대로 복원했다. first-use의 같은 display:none 4규칙은 1규칙으로 묶었다.
+- [x] 정리 결과 unified 24규칙·133선언·테마 규칙 0, first-use 13규칙·28선언, history 87규칙·383선언, padiem-glass 69규칙·213선언이다. 전체는 106→105시트, 4,343→4,334규칙이며 `!important`는 81개로 변화가 없다. 구조 래칫·허용 목록·파일 크기 상한은 늘리지 않았다.
+- [x] 행 상태·SVG·Glass 필터·홈 카드·기록 메뉴의 원문 단언을 선택자별 정확한 값으로 옮기고 HTML/React 고유 로드와 순서를 고정했다. 토큰 이름과 값은 유지하면서 퇴역 시트의 4개 토큰을 sidebar 가족의 정확한 지문에 합류시켰다. React CI가 first-use 변경도 수집하도록 두 트리거 경로를 갱신했다.
+- [x] 5테마 × 1440·768·390폭 × 11상태 165쌍, 공식 홈 로그인 10쌍, 대조 2쌍 모두 원시·보정·계산값 차이 0이다. 선택 행 역할 토큰 변조는 원시 10,022·보정 10,020픽셀 차이를 잡았다. [구조 실측](structure_baseline.json) · [픽셀 결과](section-polish-pixel-evidence.json)
 
 ## 계획 당시 아바타 대비
 

@@ -10,11 +10,10 @@ Owner decision (2026-10-20) covered three surfaces in one change:
 3. Every hover hint uses the shared PADIEM chip tooltip instead of the
    browser's own popup.
 
-The sidebar single-cell design (#4890/#4894/#4897) is guarded here because the
-`sidebar-section-polish.css` link was dropped from index.html by #5219 while
-that commit added the composer clearance sheet. Without the link the glass
-`.recent-item` blur stayed on the title half of every project/conversation
-row, so the approved single cell split into two boxes.
+The sidebar single-cell design (#4890/#4894/#4897) is guarded here because its
+stylesheet link was dropped from index.html by #5219 while that commit added the
+composer clearance sheet. Without the title-only-blur reset, the approved single
+cell split into two boxes. Its exact contract now lives in sidebar-unified.css.
 
 These are focused static checks. They do not start a server, call a model or
 touch auth, and they do not replace the browser verification.
@@ -24,6 +23,7 @@ import re
 
 # #8060: shipped reads live in _support; the markup and CSS checks stay.
 from _support import chat_ui_message_sidebar_source as sheets
+from css_rules import rules_for_sheet
 
 HTML = sheets.sheet("index.html")
 APP = sheets.sheet("app.js")
@@ -37,19 +37,21 @@ TOKENS_CSS = sheets.sheet("padiem-tokens.css")  # #7187 반경 스케일(261115)
 
 
 def test_sidebar_single_cell_sheet_is_linked_and_cascades_last():
-    """#5219 dropped this link. The approved single-cell design needs it back."""
-    assert 'href="./sidebar-section-polish.css"' in HTML
-    assert 'href="./sidebar-section-polish.css"' in HTML
-    assert HTML.index('href="./sidebar-section-polish.css"') > HTML.index(
+    """The unified component owns the approved single-cell design after the frame."""
+    assert HTML.count('href="./sidebar-unified.css"') == 1
+    assert 'href="./sidebar-section-polish.css"' not in HTML
+    assert HTML.index('href="./sidebar-unified.css"') > HTML.index(
         'href="./shared-six-panel-frame.css"'
     )
-    # The sheet still carries the title-only-blur reset that keeps one cell.
-    assert re.search(
-        r"project-row > \.project-item, \.history-row > \.history-item\) \{[^}]*"
-        r"backdrop-filter: none;",
-        sheets.sheet("sidebar-section-polish.css"),
-        re.S,
+    # The component still carries the exact title-only-blur reset that keeps one cell.
+    glass_selector = (
+        'html[data-theme="padiem-glass"] body .app-shell .sidebar '
+        ':is(.project-row > .project-item, .history-row > .history-item)'
     )
+    glass_filter, = (rule.declarations for rule in rules_for_sheet("padiem-glass.css")
+                     if glass_selector in rule.selectors)
+    assert glass_filter["-webkit-backdrop-filter"] == "none"
+    assert glass_filter["backdrop-filter"] == "none"
 
 
 def test_user_avatar_uses_the_account_initial_and_keeps_name_first():

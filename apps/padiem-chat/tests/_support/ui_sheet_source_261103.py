@@ -41,10 +41,6 @@ def first_use_css() -> str:
     return read("padiem-first-use.css")
 
 
-def sidebar_section_polish_css() -> str:
-    return read("sidebar-section-polish.css")
-
-
 def settings_css() -> str:
     return read("padiem-settings.css")
 

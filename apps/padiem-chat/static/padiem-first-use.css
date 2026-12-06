@@ -5,27 +5,15 @@
  * controls are progressively disclosed when their runtime state becomes ready.
  */
 
-/* Do not make model/routing concepts part of the ordinary first-use chrome. */
+/* Do not repeat routing controls, redundant prompts, unavailable features or
+ * the home history section in the ordinary first-use chrome. */
 .model-pill,
 .sidebar-footer,
-.route-details {
-  display: none;
-}
-
-/* The headline and composer already communicate the product promise. */
-.empty-copy {
-  display: none;
-}
-
-/* Hide unavailable features instead of advertising multiple "coming soon" paths. */
+.route-details,
+.empty-copy,
 .side-nav .side-item:disabled,
 .starter:disabled,
-.composer-tools .tool-button:disabled {
-  display: none;
-}
-
-/* The home surface already has starter cards. Do not repeat the same prompt
- * choices in the sidebar until a conversation is active. */
+.composer-tools .tool-button:disabled,
 .app-shell[data-state="home"] .recent-section[aria-labelledby="recentTitle"] {
   display: none;
 }
@@ -45,6 +33,21 @@
 }
 .starter-grid .starter strong { font-size: 13px; }
 .starter-grid .starter small { font-size: 12px; line-height: 1.45; }
+
+/* Retain the original desktop 145px card height on every viewport, including
+ * the document-upload shell and its nested button. */
+.app-shell[data-state="home"] .starter-grid {
+  grid-auto-rows: 145px;
+  align-items: stretch;
+}
+.app-shell[data-state="home"] .starter-grid > .starter,
+.app-shell[data-state="home"] .starter-grid > .document-starter-shell,
+.app-shell[data-state="home"] .starter-grid .document-starter-shell > .starter {
+  box-sizing: border-box;
+  height: 100%;
+  min-height: 0;
+  max-height: none;
+}
 
 
 /* #5634: the greeting plus the four entry cards sit in the upper part of the
