@@ -84,6 +84,33 @@ def test_the_wire_keeps_share_names_and_refuses_everything_else():
             validate_share_candidates(bad)
 
 
+def test_the_stored_shape_passes_the_wire_again_unchanged():
+    """The door validates the wire once and the store re-validates what that
+    produced; the canonical dict must be accepted exactly as the string was."""
+    canonical = validate_share_candidates(["Z:=\\\\fileserver\\\\sharename",
+                                           "\\\\fileserver\\\\other"])
+    assert validate_share_candidates(canonical) == canonical
+    state = validate_helper_ready({
+        "task_present": True, "install_dir_present": True, "pipe_open": True,
+        "interactive_session": True, "helper_build": None,
+        "share_candidates": ["Z:=\\\\fileserver\\\\sharename"],
+    })
+    again = validate_helper_ready({
+        "task_present": True, "install_dir_present": True, "pipe_open": True,
+        "interactive_session": True, "helper_build": None,
+        "share_candidates": state["share_candidates"],
+    })
+    assert again == state
+    # A dict that is not the canonical shape, or whose label names another share,
+    # is still refused.
+    for bad in ({"path": SHARE, "mapped_drive": "Z:"},
+                {"path": SHARE, "mapped_drive": "Z:", "label": "other"},
+                {"path": "C:/work", "mapped_drive": None, "label": "work"},
+                {"path": SHARE, "mapped_drive": 5, "label": "sharename"}):
+        with pytest.raises(HelperReadyError):
+            validate_share_candidates([bad])
+
+
 def test_a_readiness_report_carries_share_units_without_free_text():
     state = validate_helper_ready({
         "task_present": True, "install_dir_present": True, "pipe_open": True,
