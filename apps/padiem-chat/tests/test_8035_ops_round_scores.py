@@ -13,6 +13,7 @@ import asyncio
 import json
 import secrets
 import threading
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import quote
@@ -46,7 +47,10 @@ SETTINGS = Settings(auth_mode='password', public_base_url=BASE,
                     session_secret=secrets.token_urlsafe(32))
 STATIC = Path(__file__).resolve().parents[1] / 'static'
 PERSONA = 'AI 정호'
-DAY = '2026-11-19'
+# #9562: 회차일을 저널 집계(지금−30일 창)와 같은 UTC 시계로 만든다.
+# 고정 날짜였던 '2026-11-19'는 날짜가 지나면 창 밖으로 밀려나 리허설(+14일)에서
+# 회차가 집계에서 사라졌다. 2일 전으로 두어 미래 시계에서도 창 안에 남는다.
+DAY = (datetime.now(timezone.utc) - timedelta(days=2)).strftime("%Y-%m-%d")
 
 
 def _stores():
