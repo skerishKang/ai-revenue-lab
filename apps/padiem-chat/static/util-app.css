@@ -20,21 +20,10 @@
     height: auto;
     min-height: 0;
     max-height: var(--padiem-six-panel-height);
-    /* #9407-3: below 1440px the work card (quote actions) wraps its buttons in
-       the narrow lane that reserves the portrait. Give the card up to 70px more,
-       fading to 0 at 1440px, so it grows only into the portrait box's own
-       56px tuck plus a small margin; the portrait declarations are untouched
-       and the art stays painted. */
-    /* #9407: the prior expression already stays >= 580px from 1190px up.
-       Below 1190px, raise the minimum to 580px so quote actions stay short;
-       the original viewport clearance remains the outer bound. */
-    min-width: min(
-      max(580px,
-        calc(var(--padiem-six-panel-width) + clamp(0px, calc((1440px - 100vw) * .28), 70px))),
-      calc(100vw - var(--workspace-rail, 252px) - var(--padiem-six-panel-left, 24px) - 24px));
-    /* Below 1190px, 1px offsets portrait overlap rounding (<= 40%).
-       At 1190px and above the translation is exactly zero. */
-    translate: clamp(-1px, calc(100vw - 1190px), 0px) 0;
+    /* #9566: #9407의 자체 폭 보정(min-width·translate)은 공통 틀 폭 한 가지
+       원칙과 상충해서 지웠다. 작업판 폭은 shared-six-panel-frame.css의
+       --padiem-six-panel-width 하나만 따른다. 인용 동작 줄바꿈은 도구 화면
+       머리·여백 PR에서 다룬다. */
   }
 }
 
