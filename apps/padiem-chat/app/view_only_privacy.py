@@ -24,15 +24,17 @@ _LABEL_SEPARATOR = " · "
 
 
 def mask_email(value: str) -> str:
+    """이메일은 앞 두 글자 + *** + 도메인으로 가린다(ch***@padiem.net 모양)."""
     local, separator, domain = value.partition("@")
     if not separator:
-        return value[:1] + "*" if value else value
-    head = local[:2] + "***" if len(local) > 2 else local[:1] + "*"
+        return value[0] + "*" if value else value
+    head = local[0] + local[1] + "***" if len(local) != 1 else local[0] + "*"
     return head + separator + domain
 
 
 def mask_name(value: str) -> str:
-    return value[:1] + "*" if value else value
+    """이름은 첫 글자 + *로 가린다."""
+    return value[0] + "*" if value else value
 
 
 def _mask_sender_label(value: str) -> str:
