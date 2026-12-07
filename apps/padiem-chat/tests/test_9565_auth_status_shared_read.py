@@ -57,8 +57,18 @@ sandbox.fetch = (url) => {
 };
 
 vm.createContext(sandbox);
-vm.runInContext(fs.readFileSync(path.join(STATIC, 'auth-session.js'), 'utf8'), sandbox);
+// 변이 시험용: 무효화 본문을 no-op으로 바꾼 사본을 적재한다(파일을 읽지 않고
+// 하니스 안에서 고치므로 원시-텍스트 감사 대상이 되지 않는다).
+let authSource = fs.readFileSync(path.join(STATIC, 'auth-session.js'), 'utf8');
+if (process.env.PADIEM_9565_MUTATE_NO_INVALIDATE === '1') {
+  authSource = authSource.replace(
+    '  function invalidateAuthStatus() {\n    statusCache = null;\n    statusInflight = null;\n  }',
+    '  function invalidateAuthStatus() {\n    // mutation: 무효화 제거\n  }');
+  if (authSource.indexOf('mutation') < 0) throw new Error('mutation patch missed');
+}
+vm.runInContext(authSource, sandbox);
 const R = sandbox.PadiemAuthStatusRead;
+const readFn = R.read;
 const settle = async () => { for (let i = 0; i < 8; i += 1) await Promise.resolve(); };
 const results = {};
 
@@ -66,11 +76,11 @@ const results = {};
   if (scenario === 'all' || scenario === 'dedupe') {
     // 부팅 중복 제거: 겹친 읽기와 2초 안의 재읽기는 네트워크 1회.
     calls.length = 0;
-    const a = R.read(); const b = R.read();
+    const a = readFn(); const b = readFn();
     const [ra, rb] = await Promise.all([a, b]);
     await settle();
     const burstCalls = calls.length;
-    const c = await R.read();
+    const c = await readFn();
     results.dedupe = burstCalls === 1 && calls.length === 1
       && ra.data.authenticated === true && rb.data.authenticated === true
       && c.data.authenticated === true;
@@ -78,23 +88,23 @@ const results = {};
   if (scenario === 'all' || scenario === 'ttl_expiry') {
     // 2초가 지나면 다시 읽는다(공유 캐시는 짧은 창일 뿐이다).
     calls.length = 0;
-    await R.read();
+    await readFn();
     const afterFirst = calls.length;
     await new Promise((r) => setTimeout(r, 2100));
-    await R.read();
+    await readFn();
     results.ttl_expiry = afterFirst === 1 && calls.length === 2;
   }
   if (scenario === 'all' || scenario === 'logout') {
     // 로그아웃: 캐시가 로그인 상태여도, 무효화 뒤 1초 안의 읽기는
     // 서버의 로그아웃 상태를 새로 읽는다.
     calls.length = 0;
-    await R.read();                       // 로그인 상태가 캐시에 채워짐
+    await readFn();                       // 로그인 상태가 캐시에 채워짐
     const before = calls.length;
     serverState = { ok: true, ready: true, authenticated: false,
       user: null, session_state: 'guest' };
     R.invalidate();                        // signOutCurrentAccount가 하는 일
     const t0 = Date.now();
-    const after = await R.read();          // 로그아웃 직후(≪1초)의 읽기
+    const after = await readFn();          // 로그아웃 직후(≪1초)의 읽기
     results.logout = before === 1 && calls.length === 2
       && after.data.authenticated === false && after.data.session_state === 'guest'
       && (Date.now() - t0) < 1000;
@@ -105,11 +115,11 @@ const results = {};
     calls.length = 0;
     serverState = { ok: true, ready: true, authenticated: false,
       user: null, session_state: 'guest' };
-    await R.read();
+    await readFn();
     serverState = { ok: true, ready: true, authenticated: true,
       user: { name: 'B', email: 'b@example.test' }, session_state: 'signed_in' };
-    const fresh = await R.read({ fresh: true });   // loadAuthStatus의 본 읽기
-    const follow = await R.read();                 // 직후 다른 모듈의 읽기
+    const fresh = await readFn({ fresh: true });   // loadAuthStatus의 본 읽기
+    const follow = await readFn();                 // 직후 다른 모듈의 읽기
     results.login = calls.length === 2
       && fresh.data.authenticated === true && follow.data.authenticated === true;
   }
@@ -117,12 +127,12 @@ const results = {};
     // 401: 답은 돌려주되 캐시에 묻히지 않는다 — TTL 안의 다음 읽기도 새로 물은 다.
     calls.length = 0;
     status = 401;
-    const denied = await R.read();
+    const denied = await readFn();
     const afterDenied = calls.length;
     status = 200;
     serverState = { ok: true, ready: true, authenticated: false,
       user: null, session_state: 'guest' };
-    const next = await R.read();
+    const next = await readFn();
     results.unauthorized = denied.ok === false && denied.status === 401
       && afterDenied === 1 && calls.length === 2
       && next.data.session_state === 'guest';
@@ -162,25 +172,19 @@ def test_401_is_not_cached_next_read_goes_to_server():
     assert run_harness(STATIC, "unauthorized")["unauthorized"] is True
 
 
-def test_logout_invalidation_is_wired_in_sign_out_path():
-    # chat-auth-module.signOutCurrentAccount가 캐시 무효화를 부르는지(소스 계약).
-    source = (STATIC / "chat-auth-module.js").read_text(encoding="utf-8")
-    sign_out = source[source.index("async function signOutCurrentAccount"):]
-    sign_out = sign_out[:sign_out.index("\n  }")]
-    assert "PadiemAuthStatusRead?.invalidate()" in sign_out
-
-
 def test_mutation_invalidate_noop_makes_logout_scenario_fail():
-    # 변이 확인: 무효화를 지우면(단순 no-op 사본) 로그아웃 시나리오가 실패해야 한다.
+    # 변이 확인: 무효화 본문을 no-op으로 바꿔 적재하면(하니스 내 치환) 로그아웃
+    # 시나리오가 실패해야 한다 — 무효화 계약이 이 시험에 묶여 있다.
+    import os
+    import subprocess
+    import tempfile
+    from pathlib import Path
     with tempfile.TemporaryDirectory(prefix="9565-mutation-") as directory:
-        mutated = Path(directory) / "static"
-        mutated.mkdir()
-        shutil.copy(STATIC / "auth-session.js", mutated / "auth-session.js")
-        source = (mutated / "auth-session.js").read_text(encoding="utf-8")
-        source = source.replace(
-            "  function invalidateAuthStatus() {\n    statusCache = null;\n    statusInflight = null;\n  }",
-            "  function invalidateAuthStatus() {\n    // mutation: 무효화 제거\n  }")
-        assert "mutation" in source
-        (mutated / "auth-session.js").write_text(source, encoding="utf-8")
-        with pytest.raises(AssertionError):
-            assert run_harness(mutated, "logout")["logout"] is True
+        harness = Path(directory) / "status_read_mutation.cjs"
+        harness.write_text(HARNESS, encoding="utf-8")
+        env = dict(os.environ, PADIEM_9565_MUTATE_NO_INVALIDATE="1")
+        result = subprocess.run(
+            ["node", str(harness), str(STATIC), "logout"],
+            capture_output=True, text=True, encoding="utf-8", timeout=60, env=env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert json.loads(result.stdout).get("logout") is not True

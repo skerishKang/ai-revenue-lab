@@ -575,6 +575,22 @@
     loginButton.title = copy.loginTitle;
   }
 
+  function accountPresentationMatchesTrustedState() {
+    if (!loginButton || !accountContainer) return true;
+    const state = sessionStateForPresentation();
+    const available = auth.loaded && auth.ready && state !== "unavailable";
+    const shared = sessionPresentation(state);
+    if (accountContainer.hidden !== shared.accountHidden || loginButton.hidden !== shared.loginHidden) return false;
+    if (!available) {
+      if (!accountName) return true;
+      return accountName.hidden && accountName.textContent.trim() === "";
+    }
+    if (loginButton.textContent.trim() !== expectedAccountActionText()) return false;
+    if (accountContainer.dataset.accountState !== state) return false;
+    if (accountName && (accountName.hidden || accountName.textContent.trim() !== expectedAccountNameText())) return false;
+    return true;
+  }
+
   function syncAccountVisibility() {
     const authAvailable = auth.loaded && auth.ready && auth.sessionState !== "unavailable";
     const projectsAvailable = deployment.loaded
@@ -2079,13 +2095,9 @@
   }
 
   async function readAuthStatusOnce() {
-    // #9565 PR1: 상태 읽기는 PadiemAuthStatusRead(auth-session.js) 하나로 모아
-    // 부팅 중복 요청을 없앤다. auth-session 없이 단독 적재되는 하니스를 위해
-    // 이 모듈의 원래 읽기도 그대로 남겨 둔다.
+    // #9565 PR1: 상태 읽기는 PadiemAuthStatusRead(auth-session.js)로 모은다(단독 하니스용 원래 읽기도 유지).
     const read = window.PadiemAuthStatusRead;
-    if (read) {
-      return read.read();
-    }
+    if (read) return read.read(); // auth-session.js 공용 읽기(단독 하니스용 원래 읽기 유지)
     const response = await nativeFetch("/api/auth/status", {
       headers: { "Accept": "application/json" },
       cache: "no-store",
