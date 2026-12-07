@@ -128,16 +128,21 @@ async def admin_persona_keys_issue(request):
         return _error(exc.code, exc.status)
     except Exception:
         return _error("persona_key_unavailable", 503)
-    try:
-        confirmation = await confirm_persona_key_email(request.app.state, row["account_id"])
-    except PersonaEmailConfirmationError:
+    confirmation = None
+    # #9475 후속: 구글 정준 행의 이메일은 이미 구글 로그인에서 서버가 확인했다.
+    # 확정 계약은 비밀번호 자격 시대를 묶으므로 이 한 경우에서만 요구하지 않고,
+    # 이메일 가입(비밀번호) 행과 공용 로그인 행은 지금처럼 확인을 요구한다.
+    if not await store.is_canonical_google_account(row["account_id"]):
         try:
-            await store.revoke(row["id"])  # fail closed: no key without the auth decision
-        except Exception:
-            return _error("persona_key_rollback_failed", 503)
-        return _error("persona_email_confirmation_failed", 503)
+            confirmation = await confirm_persona_key_email(request.app.state, row["account_id"])
+        except PersonaEmailConfirmationError:
+            try:
+                await store.revoke(row["id"])  # fail closed: no key without the auth decision
+            except Exception:
+                return _error("persona_key_rollback_failed", 503)
+            return _error("persona_email_confirmation_failed", 503)
     return _json({"ok": True, "key": key, "persona_key": row,
-                  "email_confirmation_updated": confirmation["updated"]})
+                  "email_confirmation_updated": confirmation["updated"] if confirmation else None})
 
 
 async def admin_persona_keys_list(request):
