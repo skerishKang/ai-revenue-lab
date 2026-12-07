@@ -86,6 +86,7 @@
     get historyEmpty() { return historyEmpty; },
     get historyList() { return historyList; },
     get historySection() { return historySection; },
+    get runsSection() { return runsSection; },
     get inFlight() { return inFlight; },
     set inFlight(value) { inFlight = value; },
     get input() { return input; },
@@ -431,6 +432,7 @@
   // product-capabilities.js rehomes fallback avatars before the account name.
   // A separate accessible button overlays those text/visual nodes instead.
   const historySection = document.getElementById("historySection");
+  const runsSection = document.getElementById("runsSection");
   const historyList = document.getElementById("historyList");
   const historyActionStatus = document.getElementById("historyActionStatus");
   const historyEmpty = document.getElementById("historyEmpty");

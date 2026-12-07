@@ -196,6 +196,7 @@
       deps.accountName.textContent = name || deps.uiT("signed-in");
       deps.accountName.hidden = false;
       deps.historySection.hidden = false;
+      if (deps.runsSection) deps.runsSection.hidden = false;
       if (deps.projectsBadge) deps.projectsBadge.textContent = deps.uiT("checking");
       return;
     }
@@ -214,6 +215,7 @@
     // section heading and the empty-state notes render without a fetch.
     deps.historyList.replaceChildren();
     deps.historySection.hidden = false;
+    if (deps.runsSection) deps.runsSection.hidden = false;
     deps.historyEmpty.hidden = false;
     if (deps.historyActionStatus) {
       deps.historyActionStatus.hidden = true;

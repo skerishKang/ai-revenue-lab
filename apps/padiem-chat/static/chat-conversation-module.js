@@ -155,7 +155,7 @@
       // Switching from Claw to ordinary Chat must not carry the Claw
       // execution-history disclosure into a customer conversation.
       // Do not erase the server-owned history, only reset this view.
-      for (const id of ["clawRunHistoryDisclosure", "clawRunHistory",
+      for (const id of ["clawRunHistory",
                         "clawApprovedDisclosure", "clawApprovedMemory"]) {
         const node = document.getElementById(id);
         if (!node) continue;
@@ -163,7 +163,7 @@
         if (node.tagName === "DETAILS") node.open = false;
       }
     } else if (restoreSaved && typeof document.getElementById === "function") {
-      for (const id of ["clawRunHistoryDisclosure", "clawApprovedDisclosure"]) {
+      for (const id of ["clawApprovedDisclosure"]) {
         const node = document.getElementById(id);
         if (node && node.tagName === "DETAILS") node.open = false;
       }
@@ -500,7 +500,7 @@
     deps.emptyState.hidden = false;
     deps.shell.dataset.state = "home";
     if (typeof document.getElementById === "function") {
-      for (const id of ["clawRunHistoryDisclosure", "clawRunHistory",
+      for (const id of ["clawRunHistory",
                         "clawApprovedDisclosure", "clawApprovedMemory", "clawMemoryReview"]) {
         const node = document.getElementById(id);
         if (!node) continue;
@@ -668,10 +668,6 @@
         deps.openClawWorkspace(); // refresh is handled by existing owner-scoped history UI
         const history = document.getElementById("clawRunHistory");
         if (!history || history.hidden) return;
-        // #4488 Phase A: the panel is progressive disclosure; open it so the
-        // navigation target is actually visible and focusable.
-        const historyDisclosure = document.getElementById("clawRunHistoryDisclosure");
-        if (historyDisclosure) historyDisclosure.open = true;
         history.scrollIntoView?.({ block: "start", behavior: "smooth" });
         history.querySelector?.("#clawRunHistoryRefresh")?.focus?.();
       });

@@ -35,7 +35,7 @@ function makeElement(id) {
   };
 }
 const nodes = {};
-for (const id of ["clawRunHistoryDisclosure", "clawRunHistory",
+for (const id of ["clawRunHistory",
                   "clawApprovedDisclosure", "clawApprovedMemory"]) {
   const node = makeElement(id);
   node.hidden = false;
@@ -83,8 +83,7 @@ process.stdout.write(JSON.stringify({
   switchedTo: live.switchedTo,
   product: live.conversationProduct,
   hidden: Object.keys(nodes).map((id) => nodes[id].hidden),
-  detailsClosed: [nodes.clawRunHistoryDisclosure.open === false,
-                  nodes.clawApprovedDisclosure.open === false],
+  detailsClosed: [nodes.clawApprovedDisclosure.open === false],
   runsDestroyed: nodes.clawRunHistory.destroyed,
   thread: conversationPanel.dataset.continuousThread || null,
   emptyHidden: live.emptyState.hidden,
@@ -108,14 +107,15 @@ def _run_show_chat() -> dict:
 
 
 def test_show_chat_resets_stale_claw_disclosures_without_destroying_runs():
-    # Chat으로 전환하는 showConversation 실행이 패널 4개를 정확히 숨기고 DETAILS를
-    # 닫으며, 서버 소유 실행 기록(replaceChildren)을 지우지 않는다.
+    # Chat으로 전환하는 showConversation 실행이 패널 3개를 정확히 숨기고 남은
+    # DETAILS를 닫으며, 서버 소유 실행 기록(replaceChildren)을 지우지 않는다.
+    # #9564 2차: run-history disclosure row removed; the panel remains.
     payload = _run_show_chat()
     assert payload["state"] == "chat"
     assert payload["switchedTo"] == "chat"
     assert payload["product"] == "chat"
-    assert payload["hidden"] == [True, True, True, True]
-    assert payload["detailsClosed"] == [True, True]
+    assert payload["hidden"] == [True, True, True]
+    assert payload["detailsClosed"] == [True]
     assert payload["runsDestroyed"] == 0
     assert payload["thread"] is None
     assert payload["emptyHidden"] is True
@@ -129,7 +129,7 @@ def test_claw_disclosures_are_css_hidden_outside_claw_state():
                       for sel in rule.selectors)]
     assert len(outside) == 1
     assert set(is_list_items(outside[0].selectors[0])) == {
-        "#clawRunHistoryDisclosure", "#clawApprovedDisclosure",
+        "#clawApprovedDisclosure",
         "#clawRunHistory", "#clawApprovedMemory",
     }
     assert outside[0].declarations["--claw-disclosure-display"] == "none"
@@ -159,7 +159,7 @@ def test_7459_chat_state_never_reexposes_claw_panels():
               ' ~ .conversation .empty-state[hidden] ~ ')
     assert len(active[0].selectors) == 2
     for target, expected in (
-        (":is(", {"#clawRunHistoryDisclosure", "#clawApprovedDisclosure", "#clawMemoryReview"}),
+        (":is(", {"#clawApprovedDisclosure", "#clawMemoryReview"}),
         ("details :is(", {"#clawRunHistory", "#clawApprovedMemory"}),
     ):
         (selector,) = [sel for sel in active[0].selectors if sel.startswith(prefix + target)]

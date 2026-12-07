@@ -165,12 +165,35 @@ class SidebarWholeRowToggle9564(unittest.TestCase):
             self.assertEqual(folded["footerMarginTop"], "0px")   # 빈 공간 마진 제거
             # 접힌 구역 아래 끝과 다음 도구 모음 위 끝 사이의 틈은 도구 모음
             # 자체 여백(padding-top+border)뿐이다 — 빈 공간이 끼지 않는다.
-            self.assertEqual(folded["gapFolded"],
-                             folded["toolsPadTop"] + folded["toolsBorderTop"], folded)
+            # #9564 2차: "최근 작업" 구역(제목 줄 44px + 위 margin 12px)이
+            # 최근 대화 아래에 있어, 틈은 도구 여백 + 새 구역 높이만큼이다.
+            gap_now = page.evaluate("""() => {
+              const runs = document.getElementById('runsSection');
+              const tools = document.querySelector('.sidebar-bottom-tools');
+              if (!runs || !tools) return null;
+              const runsR = runs.getBoundingClientRect();
+              const firstTool = tools.querySelector('.side-item:not([hidden])');
+              const toolR = firstTool ? firstTool.getBoundingClientRect() : null;
+              return {
+                runsH: Math.round(runsR.height * 10) / 10,
+                betweenRunsAndTools: toolR ? Math.round((toolR.y - runsR.bottom) * 10) / 10 : null,
+                toolsPadTop: parseFloat(getComputedStyle(tools).paddingTop),
+                toolsBorderTop: parseFloat(getComputedStyle(tools).borderTopWidth),
+              };
+            }""")
+            self.assertEqual(abs(gap_now["betweenRunsAndTools"]
+                                 - (gap_now["toolsPadTop"] + gap_now["toolsBorderTop"])) < 1.5, True, gap_now)
+            self.assertGreaterEqual(gap_now["runsH"], 44, gap_now)
             page.locator("#historyToggleButton").click()
             page.wait_for_timeout(600)
             opened = page.evaluate(GEO_JS)
-            self.assertNotEqual(opened["footerMarginTop"], "0px")  # 펼치면 원래 배치
+            # #9564 2차: "최근 작업"이 접혀 있으면 footer 마진은 그대로다
+            # (두 구역 모두 접혔을 때만 빈 공간이 사라진다). 둘 다 펼치면 원래 배치.
+            self.assertEqual(opened["footerMarginTop"], "0px")
+            page.locator("#runsToggleButton").click()
+            page.wait_for_timeout(600)
+            opened_both = page.evaluate(GEO_JS)
+            self.assertNotEqual(opened_both["footerMarginTop"], "0px")  # 둘 다 펼치면 원래 배치
             # 목록은 그 구역 안에서 스크롤한다: #historyList가 스크롤 통로다.
             scroll = page.evaluate("""() => {
               const list = document.getElementById('historyList');
@@ -284,8 +307,23 @@ class SidebarWholeRowToggle9564(unittest.TestCase):
                     # 너비별로 틈이 달라진다(모바일 서랍은 도구 모음 위 여백이
                     # 따로 있다). 계약은 틈이 도구 모음 자체 여백을 넘지 않는 것:
                     # 접힘 빈 공간(margin-top:auto 몫)이 틈에 끼지 않는다.
-                    self.assertLessEqual(m["gapFolded"],
-                                         m["toolsPadTop"] + m["toolsBorderTop"] + 12, (label, m))
+                    # #9564 2차: 틈에는 "최근 작업" 구역 높이가 포함된다.
+                    runs_gap = page.evaluate("""() => {
+                      const runs = document.getElementById('runsSection');
+                      const tools = document.querySelector('.sidebar-bottom-tools');
+                      if (!runs || !tools) return null;
+                      const runsR = runs.getBoundingClientRect();
+                      const firstTool = tools.querySelector('.side-item:not([hidden])');
+                      const toolR = firstTool ? firstTool.getBoundingClientRect() : null;
+                      return {
+                        betweenRunsAndTools: toolR ? Math.round((toolR.y - runsR.bottom) * 10) / 10 : null,
+                        toolsPadTop: parseFloat(getComputedStyle(tools).paddingTop),
+                        toolsBorderTop: parseFloat(getComputedStyle(tools).borderTopWidth),
+                      };
+                    }""")
+                    self.assertLessEqual(runs_gap["betweenRunsAndTools"],
+                                         runs_gap["toolsPadTop"] + runs_gap["toolsBorderTop"] + 12,
+                                         (label, runs_gap))
                     self.assertGreaterEqual(m["btnBox"]["h"], 44, (label, m))
                 finally:
                     ctx.close()

@@ -277,6 +277,7 @@ html body .app-shell .sidebar :is(.project-manage, .history-more):focus-visible 
 }
 .sidebar #projectsSection.is-collapsed :is(#projectsList, #projectsEmpty),
 .sidebar #historySection.is-collapsed :is(#historyList, #historyEmpty),
+.sidebar #runsSection.is-collapsed :is(#runsList, #runsEmpty),
 .sidebar-restore-button,
 .sidebar-account[hidden],
 .sidebar-account[data-account-state="pending"][data-account-hint="signed_in"] #loginPending,

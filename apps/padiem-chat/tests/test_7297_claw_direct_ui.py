@@ -51,7 +51,8 @@ def test_show_conversation_iterates_panel_id_array_not_comma_expression() -> Non
     body = CONV_JS[start:end]
 
     # Must use an array literal [...], never the parenthesized comma operator (...)
-    assert 'for (const id of ["clawRunHistoryDisclosure", "clawRunHistory",' in body
+    # #9564 2차: the run-history disclosure row is gone; the panel id stays.
+    assert 'for (const id of ["clawRunHistory",' in body
     assert 'for (const id of ("clawRunHistoryDisclosure"' not in body
 
 
@@ -215,21 +216,18 @@ assert.deepEqual(
   // R5 B5: the conversation module looks up its own attachment/hint nodes in
   // create(); showConversation itself still looks up exactly the 4 panels.
   ["attachmentTray", "attachmentChipList", "composerInlineHint",
-   "clawRunHistoryDisclosure", "clawRunHistory", "clawApprovedDisclosure", "clawApprovedMemory"],
-  "showConversation must look up the exact 4 panel IDs, never single characters",
+   "clawRunHistory", "clawApprovedDisclosure", "clawApprovedMemory"],
+  "showConversation must look up the exact 3 panel IDs, never single characters",
 );
-for (const id of ["clawRunHistoryDisclosure", "clawRunHistory", "clawApprovedDisclosure", "clawApprovedMemory"]) {
+for (const id of ["clawRunHistory", "clawApprovedDisclosure", "clawApprovedMemory"]) {
   assert.equal(nodesById[id].hidden, true, `${id} must be hidden after switching to Chat`);
 }
-assert.equal(nodesById.clawRunHistoryDisclosure.open, false, "clawRunHistoryDisclosure must close on switch");
 assert.equal(nodesById.clawApprovedDisclosure.open, false, "clawApprovedDisclosure must close on switch");
 
 // Re-open disclosures in Claw and switch between saved Claw threads -> disclosures close
-nodesById.clawRunHistoryDisclosure.open = true;
 nodesById.clawApprovedDisclosure.open = true;
 convLive.shell.dataset.state = "claw";
 convApi.showConversation({ preserveClaw: true, restoreSaved: true });
-assert.equal(nodesById.clawRunHistoryDisclosure.open, false, "clawRunHistoryDisclosure closes on saved switch");
 assert.equal(nodesById.clawApprovedDisclosure.open, false, "clawApprovedDisclosure closes on saved switch");
 
 // --- 2. Image attachment in Claw + Run history default filter & toggle ---

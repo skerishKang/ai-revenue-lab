@@ -531,7 +531,6 @@ html[data-theme="padiem-glass"] body .app-shell[data-state="claw"] .claw-workspa
  * never render in Chat, Home or any of the six shared product panels.
  * Claw execution and memory state remain server-owned and unchanged. */
 .app-shell:not([data-state="claw"]) :is(
-  #clawRunHistoryDisclosure,
   #clawRunHistory,
   #clawApprovedDisclosure,
   #clawApprovedMemory
@@ -542,7 +541,6 @@ html[data-theme="padiem-glass"] body .app-shell[data-state="claw"] .claw-workspa
  * (이전에는 chat 상태에서 empty-state가 숨겨지면 display:block으로 되살렸다.)
  * Claw 일반 화면에서만 아래 규칙이 적용된다. */
 .app-shell[data-state="claw"] .claw-workspace[data-view="general"] ~ .conversation .empty-state[hidden] ~ :is(
-  #clawRunHistoryDisclosure,
   #clawApprovedDisclosure,
   #clawMemoryReview
 ):not([hidden]),

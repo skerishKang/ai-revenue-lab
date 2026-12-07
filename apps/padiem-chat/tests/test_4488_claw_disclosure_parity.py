@@ -56,7 +56,7 @@ def test_memory_detail_opens_its_disclosure_like_run_history_focus() -> None:
 
 def test_both_disclosures_stay_outside_the_approval_surface() -> None:
     html = sheets.index_html()
-    for did in ("clawApprovedDisclosure", "clawRunHistoryDisclosure"):
+    for did in ("clawApprovedDisclosure",):
         start = html.index(f'id="{did}"')
         end = html.index("</details>", start)
         assert "clawApprovalActions" not in html[start:end]

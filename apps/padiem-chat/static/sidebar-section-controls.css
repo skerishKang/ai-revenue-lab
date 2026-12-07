@@ -13,7 +13,7 @@
  *   stack (margin-top:auto on .sidebar-footer is removed while folded, so
  *   새 소식·의견 보내기·사용 안내 sit directly under the folded row; the account
  *   stack stays pinned by .sidebar-bottom's own margin-top:auto). */
-html body .app-shell .sidebar :is(#projectsSection, #historySection) > .section-heading-row {
+html body .app-shell .sidebar :is(#projectsSection, #historySection, #runsSection) > .section-heading-row {
   display: flex;
   align-items: center;
   justify-content: flex-start;
@@ -21,8 +21,8 @@ html body .app-shell .sidebar :is(#projectsSection, #historySection) > .section-
   margin: 12px 10px 8px;
   padding: 0;
 }
-html body .app-shell .sidebar :is(#projectsSection, #historySection) > .section-heading-row > h2,
-html body .app-shell .sidebar :is(#projectsSection, #historySection) > .section-heading-row .sidebar-section-toggle-label {
+html body .app-shell .sidebar :is(#projectsSection, #historySection, #runsSection) > .section-heading-row > h2,
+html body .app-shell .sidebar :is(#projectsSection, #historySection, #runsSection) > .section-heading-row .sidebar-section-toggle-label {
   margin: 0;
   color: var(--muted);
   font-size: 12px;
@@ -85,7 +85,50 @@ html body .app-shell .claw-disclosure[open] > .claw-disclosure-summary .sidebar-
 /* 접힘 A안(#9564): 접힌 최근 대화 아래 빈 공간을 없앤다.
  * .sidebar-footer의 margin-top:auto(styles.css)가 아래 도구 모음을 맨 아래로
  * 밀어 빈 공간을 만들므로, 접혔을 때만 그 마진을 거둔다. 펼치면 지금처럼
- * 목록이 이 구역을 채우고 목록 안에서 스크롤한다. */
-html body .app-shell .sidebar:has(> #historySection.is-collapsed:not([hidden])) .sidebar-footer {
+ * 목록이 이 구역을 채우고 목록 안에서 스크롤한다.
+ * #9564 2차: recent work sits between recent chats and the footer, so the
+ * same rule covers it — both folded leaves the tools directly attached. */
+html body .app-shell .sidebar:has(> #historySection.is-collapsed:not([hidden])) .sidebar-footer,
+html body .app-shell .sidebar:has(> #runsSection.is-collapsed:not([hidden])) .sidebar-footer {
   margin-top: 0;
+}
+
+/* #9564 2차: sidebar recent-work rows — one line, name left, status right.
+ * Scrolls inside its own zone; the row keeps the section heading visible. */
+html body .app-shell .sidebar #runsList {
+  max-height: 240px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-width: thin;
+}
+.sidebar .sidebar-run-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  margin: 0;
+  padding: 6px 10px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+.sidebar button.sidebar-run-row {
+  cursor: pointer;
+}
+.sidebar .sidebar-run-row-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sidebar .sidebar-run-row-status {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
 }

@@ -1,4 +1,5 @@
 /* #4890 follow-up: presentation-only collapse for Projects and Recent Chats.
+ * #9564 2차: Recent Work joins the same remembered-fold rule (separate key).
  * No changes to server state, conversation/project handlers, or their contents.
  * Projects: the boolean is runtime-only and refresh defaults to expanded.
  * Recent chats (2026-12-02): the list starts folded and is read from the server only when
@@ -11,15 +12,17 @@
   const groups = [
     ["projectsSection", "projectsToggleButton", "projects"],
     ["historySection", "historyToggleButton", "history"],
+    ["runsSection", "runsToggleButton", "runs"],
   ];
+  const remembered = (kind) => kind === "history" || kind === "runs";
   const korean = () => (doc.documentElement.lang || "ko").toLowerCase().startsWith("ko");
   function setup(sectionId, buttonId, kind) {
     const section = doc.getElementById(sectionId);
     const button = doc.getElementById(buttonId);
     if (!section || !button) return;
-    // Recent chats start folded unless this browser remembers the person opened them.
+    // Recent chats/work start folded unless this browser remembers the person opened them.
     const memory = root && root.PadiemSidebarMemory;
-    let collapsed = kind === "history"
+    let collapsed = remembered(kind)
       ? !(memory && typeof memory.read === "function" && memory.read(kind) === true)
       : false;
     function announce() {
@@ -34,7 +37,9 @@
       button.setAttribute("aria-expanded", collapsed ? "false" : "true");
       const name = kind === "projects"
         ? (korean() ? "프로젝트" : "Projects")
-        : (korean() ? "최근 대화" : "Recent conversations");
+        : kind === "runs"
+          ? (korean() ? "최근 작업" : "Recent work")
+          : (korean() ? "최근 대화" : "Recent conversations");
       const action = collapsed
         ? (korean() ? "펼치기" : "Expand")
         : (korean() ? "접기" : "Collapse");
@@ -48,12 +53,12 @@
         section.querySelectorAll(".history-actions[open]").forEach((node) => { node.open = false; });
       }
       apply();
-      if (kind === "history" && memory && typeof memory.write === "function") memory.write(kind, !collapsed);
-      if (kind === "history") announce();
+      if (remembered(kind) && memory && typeof memory.write === "function") memory.write(kind, !collapsed);
+      if (remembered(kind)) announce();
     });
     apply();
     // A remembered "opened" starts the list the same way a click does.
-    if (kind === "history" && !collapsed) announce();
+    if (remembered(kind) && !collapsed) announce();
   }
   groups.forEach(([sectionId, buttonId, kind]) => setup(sectionId, buttonId, kind));
 })(typeof window !== "undefined" ? window : null, typeof document !== "undefined" ? document : null);

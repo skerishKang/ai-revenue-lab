@@ -192,6 +192,13 @@
         <p class="history-action-status" id="historyActionStatus" role="status" aria-live="polite" hidden></p>
         <p class="history-empty" id="historyEmpty" data-locale-key="history-empty" hidden>저장된 대화가 없습니다.</p>
       </section>
+      <section class="recent-section is-collapsed" id="runsSection" aria-labelledby="runsTitle" hidden>
+        <div class="section-heading-row">
+          <button class="sidebar-section-toggle" id="runsToggleButton" type="button" aria-controls="runsList runsEmpty" aria-expanded="false" aria-label="최근 작업 펼치기" title="최근 작업 펼치기"><span class="sidebar-disclosure-icon" aria-hidden="true"></span><span class="sidebar-section-toggle-label" id="runsTitle" data-locale-key="sidebar-runs-title">최근 작업</span></button>
+        </div>
+        <div id="runsList"></div>
+        <p class="history-empty" id="runsEmpty" data-locale-key="sidebar-runs-empty" hidden>아직 작업 기록이 없어요</p>
+      </section>
       <div class="sidebar-footer"><span class="preview-dot" aria-hidden="true"></span><span data-locale-key="footer">편하게 질문해 보세요</span> <a href="./third-party-licenses.html">오픈소스 고지</a></div>
       <div class="sidebar-bottom-tools">
         <button class="side-item" id="newsButton" type="button" aria-haspopup="dialog" aria-controls="newsDialog" aria-expanded="false" hidden><span class="side-icon" aria-hidden="true">✦</span><span data-locale-key="news-entry">새 소식</span><span class="news-dot" id="newsDot" aria-hidden="true" hidden></span><span class="visually-hidden" id="newsDotText" role="status" aria-live="polite" hidden></span></button>
@@ -1175,8 +1182,6 @@
           <p class="claw-approved-empty" id="clawApprovedEmpty" data-locale-key="claw-approved-empty" hidden>허락된 메모리가 없습니다.</p>
         </section>
         </details>
-        <details class="claw-disclosure" id="clawRunHistoryDisclosure" hidden>
-          <summary class="claw-disclosure-summary"><span class="claw-disclosure-caret sidebar-disclosure-icon" aria-hidden="true"></span><span class="claw-disclosure-label" data-locale-key="claw-runs-title">최근 작업 기록</span></summary>
         <section class="claw-run-history" id="clawRunHistory" aria-labelledby="clawRunHistoryTitle" hidden>
           <header class="claw-run-history-header">
             <div class="claw-workspace-identity">
@@ -1193,7 +1198,6 @@
           <button type="button" class="claw-refresh-button claw-run-history-expand" id="clawRunHistoryExpand" data-locale-key="claw-runs-show-up-to-30" hidden>이전 작업 기록 더 보기 (최대 30건)</button>
           <p class="claw-run-history-empty" id="clawRunHistoryEmpty" data-locale-key="claw-runs-empty" hidden>최근 작업 기록이 없습니다.</p>
         </section>
-        </details>
         <section class="claw-quote-compare" id="clawQuoteCompare" aria-labelledby="clawQuoteCompareTitle" hidden>
           <header class="claw-run-history-header">
             <div class="claw-workspace-identity">

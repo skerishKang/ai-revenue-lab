@@ -50,7 +50,7 @@ def test_retry_and_elapsed_status_keep_original_contract_and_one_hint():
 
 def test_one_disclosure_caret_and_1440_action_line():
     html = sheet("index.html")
-    assert html.count('class="claw-disclosure-summary"') == 2
+    assert html.count('class="claw-disclosure-summary"') == 1
     assert 'style="list-style: none"' not in html
     summaries = find_rules_with_selector(
         parse_rules(sheet("claw-workspace.css")),
