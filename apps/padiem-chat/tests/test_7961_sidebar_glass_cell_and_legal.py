@@ -90,9 +90,9 @@ def test_glass_history_row_reuses_the_upper_menu_cell_declaration() -> None:
 
 def test_glass_row_text_keeps_the_sidebar_white_token() -> None:
     """행 글자는 사이드바 글자 토큰을 그대로 이어받는다(유리 테마 흰색)."""
-    unified_rules = parse_rules(UNIFIED_CSS)
+    sidebar_rules = parse_rules(UTILITY_CSS)
     row_item = _only(
-        unified_rules,
+        sidebar_rules,
         lambda rule: any(
             ":is(.project-row, .history-row) > :is(.project-item, .history-item)" in s
             for s in rule.selectors
@@ -100,6 +100,11 @@ def test_glass_row_text_keeps_the_sidebar_white_token() -> None:
         "행 글자 규칙",
     )
     assert _value(row_item, "color") == "var(--sidebar-text, var(--text))"
+    assert _value(row_item, "height") == "44px"
+    assert _value(row_item, "min-height") == "44px"
+    assert _value(row_item, "padding") == "0 10px"
+    assert _value(row_item, "overflow") == "hidden"
+    assert _value(row_item, "text-overflow") == "ellipsis"
     token_rules = parse_rules(TOKENS_CSS)
     glass = _only(
         token_rules, lambda rule: rule.selectors == ['html[data-theme="padiem-glass"]'], "유리 토큰"

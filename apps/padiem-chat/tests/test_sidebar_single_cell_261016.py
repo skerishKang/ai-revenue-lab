@@ -84,8 +84,20 @@ def test_project_and_recent_history_keep_accessible_secondary_actions():
         "row.append(button, actions)",
     ):
         assert needle in APP
-    assert ".project-row, .history-row" in CSS
-    assert "background: transparent !important" in CSS
+    row_selector = "html body .app-shell .sidebar :is(.project-row, .history-row)"
+    row, = (rule.declarations for rule in rules_for_sheet("sidebar-unified.css")
+            if rule.selectors == [row_selector])
+    assert row["display"] == "flex"
+    assert row["min-height"] == "46px"
+    action_selector = f"{row_selector} > :is(.project-manage, .history-actions)"
+    action, = (rule.declarations for rule in rules_for_sheet("sidebar.css")
+               if rule.selectors == [action_selector])
+    assert action["background"] == "transparent !important"
+    assert action["flex"] == "0 0 44px"
+    assert action["width"] == "44px"
+    assert action["height"] == "44px"
+    assert action["min-width"] == "44px"
+    assert action["min-height"] == "44px"
 
 
 def test_css_loaded_last_and_both_section_headings_start_on_same_axis():

@@ -1,6 +1,6 @@
 /* #9556 — 최근 대화 목록 스크롤 막대 두께 실측(표시 전용).
  *
- * sidebar-history-scroll-edge.css가 --history-scrollbar-w만큼 #historySection을
+ * sidebar.css가 --history-scrollbar-w만큼 #historySection을
  * 오른쪽으로 넓혀 막대가 사이드바 여백 위에 겹쳐 보이게 한다. 이 모듈은
  * 그 두께를 실측해 변수로 넣는 일만 한다: 클래식 막대는 offsetWidth와
  * clientWidth의 차이, 오버레이 막대·막대 없음은 0이다. 서버 상태·저장·

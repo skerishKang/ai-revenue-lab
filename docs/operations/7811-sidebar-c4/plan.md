@@ -10,7 +10,7 @@
 | 첫 묶음 허용 경로 | `apps/padiem-chat/static/{index.html,sidebar-utility.css,sidebar-util-expanded-scroll.css,sidebar.css,padiem-tokens.css}`, React의 `src/styles/operational.css`, 관련 로더·회귀 가드의 시트 참조, 이 계획과 검증 증거 |
 | 제외 | `styles.css`, 관리자·단독 페이지 시트, 서버·JS 동작·운영 배포, 두 번째 구현 |
 | 수락 조건 | 한 시트에서 최대 60개 선언 처리. 다섯 테마 두 폭의 해당 화면에서 원시·보정 픽셀 차이 각각 0, 대조쌍 0, 변경 규칙 변조 검출, 구조 래칫과 관련 시험·CI 통과 후 Ready |
-| 실행 상태 | 여섯 번째 묶음 #9519가 `f10a09572`에 병합됐다. 일곱 번째 묶음은 새 채팅·검색 셀과 숨김 라벨을 sidebar에 흡수하고 같은 셀의 하위 그림자 우선순위를 유지한다. |
+| 실행 상태 | 일곱 번째 묶음 #9535가 `396f8494`에 병합됐다. 여덟 번째 묶음은 프로젝트·기록 제목과 동작 셀을 sidebar에 흡수하고 #9558의 스크롤 경계 시트를 같은 시트로 통합한다. |
 
 ## 로드 순서와 현재 규모
 
@@ -135,12 +135,14 @@
 | 5 | `sidebar-section-polish.css` | 53 | 섹션 제목·프로젝트 추가·접기를 합치고 초점 하한을 옮긴다. 추가 버튼 페인트의 우선순위를 해소한다. | 더하기 버튼과 제목, 초점 링, 펼침 표식 |
 | 6 | `sidebar-section-polish.css` | 29 | 남은 아이콘·더보기·Glass 필터를 합친다. 홈 카드 145px 규칙은 `padiem-first-use.css`로 옮기고 빈 링크를 지운다. | 모바일 홈 카드, 블러, 더보기 |
 | 7 | `sidebar-unified.css` | 43 | 새 채팅+검색 셀과 숨김 라벨을 합친다. 하위 셀 그림자의 우선순위를 해소한다. | 비활성 검색, 키보드, 셀 그림자 |
-| 8 | `sidebar-unified.css` | 42 | 프로젝트·기록 행과 하위 버튼을 합쳐 section-polish 겹침 21개를 제거한다. | 행 상태, 44px 동작 영역, 관리 셀 배경 |
+| 8 | `sidebar-unified.css` + `sidebar-history-scroll-edge.css` (#9558) | 42 + 12 | 프로젝트·기록 행과 하위 버튼을 합치고 스크롤 막대 구역 확장·제목 구분선 규칙도 sidebar로 옮긴다. 빈 경계 시트와 링크를 지운다. | 행 상태, 44px 동작 영역, 관리 셀 배경, 스크롤 막대 두께별 칸 폭 |
 | 9 | `sidebar-unified.css` | 37 | 아이콘·메뉴 앵커·섹션 토글과 초점 표시를 합친다. section-polish 4개와 history-scroll 3개 겹침, 빈 링크를 지운다. | 더보기·메뉴 위치·포커스·섹션 제목 |
 | 10 | `history.css` | 57 | 계정·기록 행·삭제·분류·도구 그룹을 합친다. | 로그인 상태, 기록 행과 접힘 |
 | 11 | `history.css` | 55 | 스켈레톤·실패·재시도와 메뉴 동작을 옮긴다. 키프레임 2선언을 포함하고 스켈레톤 우선순위 3개를 해소한다. | reduced motion과 실제 스켈레톤·실패 표시 |
 | 12 | `history.css` | 51 | 기록 편집과 남은 메뉴를 합친다. 비사이드바 220선언은 같은 위치의 `chat-dialogs.css`에 남긴다. | 이름 편집, 검색·인증·프로젝트 backdrop |
 | 13 | `sidebar.css`의 기존 utility 부분 | ≤60 | Glass 전용 배치를 기존 테마 배치 시트로 보낸다. 테마별 계정 메뉴 페인트를 역할 토큰으로 연결하고 남은 접근성 하한을 옮긴다. | 데스크톱 접기, Glass 메뉴, 키보드와 계정 상태 |
+
+최근 작은 시트의 배정은 PR 1의 `sidebar-util-expanded-scroll.css`(#9420)와 PR 8의 `sidebar-history-scroll-edge.css`(#9558)다. `conversation-model-chip.css`(#9561)는 입력창의 모델 선택 칩이므로 **C4 밖**이며, 이 계획의 어떤 단계에서도 옮기거나 고치지 않는다.
 
 `sidebar.css`는 같은 역할의 색 토큰을 읽는다. Glass 전용 배치는 기존 테마 배치 시트에, 글자·터치·초점 하한은 이유와 함께 `accessibility-floor.css`에 둔다. 여섯 시트의 기존 `!important` 10개는 행 페인트·스켈레톤·표시의 경쟁 규칙을 합쳐 해소한다. 아바타 대비 수리에서 확정한 팔레트는 C4의 기준 화면으로 포함한다.
 

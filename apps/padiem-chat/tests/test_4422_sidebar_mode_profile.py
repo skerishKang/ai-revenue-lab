@@ -54,8 +54,13 @@ def test_profile_reuses_existing_login_settings_contract():
     assert has("app", 'profileToggle.setAttribute("aria-expanded", "false")')
     assert has("profile_menu", "lastToggle.focus()")
     assert lacks("app", "profileToggle.append(accountAvatar, accountName)")
-    assert has_selector(".sidebar-account > .account-avatar")
-    assert has_selector(".sidebar-account > .account-name")
+    assert css_value(".sidebar-account .account-avatar", "grid-column") == "1"
+    assert css_value(".sidebar-account .account-avatar", "grid-row") == "1"
+    assert css_value(".sidebar-account .account-avatar", "width") == "36px"
+    assert css_value(".sidebar-account .account-avatar", "pointer-events") == "none"
+    assert css_value(".sidebar-account .account-name", "grid-column") == "2"
+    assert css_value(".sidebar-account .account-name", "grid-row") == "1"
+    assert css_value(".sidebar-account .account-name", "pointer-events") == "none"
     assert has("app", "accountContainer?.prepend(profileToggle)")
     assert lacks("app", "insertBefore(profileToggle, accountAvatar)")
     assert has("capability", "accountContainer.insertBefore(accountAvatar, accountName)")

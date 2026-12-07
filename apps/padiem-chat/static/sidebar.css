@@ -6,12 +6,6 @@
  * click timeouts). The column now scrolls and the list sections keep their
  * natural height, so every row control stays inside the scrollport and reachable.
  * styles.css stays byte-frozen; the sidebar stack rules live here. */
-.sidebar {
-  overflow-y: auto;
-}
-.recent-section {
-  flex: 0 0 auto;
-}
 .sidebar-bottom,
 .sidebar-bottom-tools {
   display: grid;
@@ -50,8 +44,10 @@ html[data-theme="padiem-glass"] .sidebar-bottom-divider {
   /* 어두운 테마에서 흰 표면+밝은 글씨가 되지 않도록 표면 토큰을 쓴다. */
   background: var(--panel);
   color: var(--text);
+  font-size: 13px;
   font-weight: 650;
   text-align: left;
+  margin-left: 0;
   cursor: pointer;
 }
 .sidebar-bottom .home-link:hover,
@@ -59,15 +55,6 @@ html[data-theme="padiem-glass"] .sidebar-bottom-divider {
 .sidebar-bottom .side-item:hover,
 .sidebar-bottom-tools .side-item:hover {
   background: var(--editorial-typing-dot);
-}
-.sidebar-bottom .settings-button {
-  cursor: pointer;
-  margin-left: 0;
-}
-.sidebar-bottom .side-item,
-.sidebar-bottom-tools .side-item {
-  font-size: 13px;
-  cursor: pointer;
 }
 .sidebar-bottom .side-item[aria-current="page"] {
   border-color: var(--accent-strong);
@@ -89,6 +76,11 @@ html[data-theme="padiem-glass"] .sidebar-bottom-divider {
 .sidebar-account .account-name {
   flex: 1 1 0;
   min-width: 0;
+  grid-column: 2;
+  grid-row: 1;
+  margin-left: calc(var(--sidebar-control-inset) + 8px);
+  pointer-events: none;
+  z-index: 2;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -218,6 +210,68 @@ html body .app-shell .sidebar .sidebar-actions-row.sidebar-unified-row > :is(#ne
   clip-path: inset(50%);
   white-space: nowrap;
 }
+/* #7811 C4 8/13: project/history title and action cells share the row paint. */
+html body .app-shell .sidebar :is(.project-row, .history-row)
+  > :is(.project-item, .history-item, .project-manage, .history-actions),
+html body .app-shell .sidebar .history-row .history-actions > .history-more {
+  box-sizing: border-box;
+  align-self: center;
+  background: transparent;
+  background-color: transparent;
+  border: 0;
+  outline-offset: -2px;
+  box-shadow: none;
+  transform: none;
+  margin: 0;
+}
+html body .app-shell .sidebar :is(.project-row, .history-row) > :is(.project-item, .history-item) {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+  height: 44px;
+  min-height: 44px;
+  padding: 0 10px;
+  border-radius: 10px 0 0 10px;
+  /* #7953: 유리 테마에서 상속이 어두운 본문 색을 가져와 목록 글자가
+     바탕과 같은 색이 됐다. 사이드바 글자 토큰으로 고정한다 — 없는 테마는
+     본문 토큰이 그 역할을 한다. */
+  color: var(--sidebar-text, var(--text));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+html body .app-shell .sidebar :is(.project-row, .history-row) > :is(.project-manage, .history-actions) {
+  flex: 0 0 44px;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border-radius: 0 10px 10px 0;
+  background: transparent !important;
+  color: inherit;
+}
+html body .app-shell .sidebar .project-row > .project-manage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  font-size: 0;
+}
+html body .app-shell .sidebar .history-actions > .history-more {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  min-height: 44px;
+  padding: 0;
+  border-radius: 0 10px 10px 0;
+  color: inherit;
+}
+html body .app-shell .sidebar :is(.project-manage, .history-more):focus-visible {
+  background: var(--sidebar-unified-action-hover-wash);
+}
 .sidebar #projectsSection.is-collapsed :is(#projectsList, #projectsEmpty),
 .sidebar #historySection.is-collapsed :is(#historyList, #historyEmpty),
 .sidebar-restore-button,
@@ -231,18 +285,6 @@ html body .app-shell .sidebar .sidebar-actions-row.sidebar-unified-row > :is(#ne
 .sidebar-account[data-account-state="guest"] .account-profile-toggle,
 .sidebar-account[data-account-state="expired"] .account-profile-toggle {
   display: none;
-}
-.sidebar-account .account-avatar {
-  width: 36px;
-  height: 36px;
-  flex: 0 0 36px;
-  border-radius: var(--radius-circle);
-  font-size: 15px;
-  background: var(--accent-soft);
-}
-.sidebar-account {
-  width: 100%;
-  min-width: 0;
 }
 .sidebar-bottom .login-button,
 .sidebar-account .login-button {
@@ -306,6 +348,8 @@ html body .app-shell .sidebar .sidebar-actions-row.sidebar-unified-row > :is(#ne
  * and settings controls stay visible and keep all their original authority. */
 .sidebar-account {
   position: relative;
+  width: 100%;
+  min-width: 0;
   display: grid;
   grid-template-columns: 36px minmax(0, 1fr) auto;
   align-items: center;
@@ -470,6 +514,9 @@ html[data-theme="padiem-glass"] .sidebar-account .profile-menu .profile-menu-log
 .sidebar-account .account-profile-toggle {
   min-width: 0;
   width: 100%;
+  grid-column: 1 / 3;
+  grid-row: 1;
+  z-index: 1;
   min-height: 44px;
   border: 1px solid transparent;
   border-radius: 11px;
@@ -541,25 +588,6 @@ html[data-theme="padiem-glass"] .sidebar-account .profile-menu .profile-menu-log
 /* Keep the original account DOM contract: capability projection may insert an
  * avatar before accountName, so both remain direct accountContainer children.
  * An accessible overlay covers the avatar/name, not the login/logout action. */
-.sidebar-account > .account-profile-toggle {
-  grid-column: 1 / 3;
-  grid-row: 1;
-  z-index: 1;
-}
-.sidebar-account > .account-avatar {
-  grid-column: 1;
-  grid-row: 1;
-  margin-left: var(--sidebar-control-inset);
-  pointer-events: none;
-  z-index: 2;
-}
-.sidebar-account > .account-name {
-  grid-column: 2;
-  grid-row: 1;
-  margin-left: calc(var(--sidebar-control-inset) + 8px);
-  pointer-events: none;
-  z-index: 2;
-}
 .sidebar-account > .login-button {
   grid-column: 3;
   grid-row: 1;
@@ -585,9 +613,20 @@ a.side-item:focus-visible {
 
 /* The account state selects a palette; this rule paints the avatar face. */
 .sidebar-account .account-avatar {
+  width: 36px;
+  height: 36px;
+  flex: 0 0 36px;
+  grid-column: 1;
+  grid-row: 1;
+  margin-left: var(--sidebar-control-inset);
+  border-radius: var(--radius-circle);
+  font-size: 15px;
+  background: var(--accent-soft);
   color: var(--sidebar-avatar-ink);
   background-color: var(--sidebar-avatar-fill);
   border-color: var(--sidebar-utility-avatar-edge);
+  pointer-events: none;
+  z-index: 2;
 }
 html body .app-shell .sidebar .sidebar-bottom {
   z-index: 8;
@@ -707,11 +746,30 @@ html body .app-shell .sidebar .sidebar-bottom {
 }
 
 /* Owner-approved: one restrained separator between Projects and Recent only.
-   #9556: 선과 위 간격은 sidebar-history-scroll-edge.css가 제목 행 ::before로
-   같은 위치·폭에 그린다 — 구역이 스크롤 막대 두께만큼 넓어져도 선 폭이
-   함께 길어지지 않게 하기 위해서다. 여기는 아래 여백(8px)만 남긴다. */
+   #9556: 제목 행 ::before가 원래 구역 border-top과 같은 위치·폭에 선을 그린다.
+   실측한 막대 두께만큼 구역을 넓혀도 선·제목·안내 글의 폭은 유지한다. */
 html body .app-shell .sidebar #historySection:not([hidden]) {
   margin-top: 8px;
+  margin-right: calc(-1 * var(--history-scrollbar-w, 0px));
+}
+html body .app-shell .sidebar #historySection:not([hidden]) > .section-heading-row {
+  position: relative;
+  margin-right: calc(10px + var(--history-scrollbar-w, 0px));
+  padding-top: 8px;
+}
+html body .app-shell .sidebar #historySection:not([hidden]) > .section-heading-row::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  /* 제목 행의 12px 위 마진만큼 올라가 구역 content 맨 위, 즉 옮기기 전
+     border-top의 y 위치에 선을 그린다. */
+  top: -12px;
+  border-top: var(--sidebar-history-scroll-section-edge);
+  pointer-events: none;
+}
+html body .app-shell .sidebar #historySection:not([hidden]) > :is(.history-action-status, .history-empty) {
+  margin-right: calc(10px + var(--history-scrollbar-w, 0px));
 }
 /* #8873: on tall desktop viewports the workspace list keeps the full tool stack
    visible (no internal clip) while the util submenu is collapsed. Once the
