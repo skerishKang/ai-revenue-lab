@@ -166,6 +166,17 @@ def test_composer_options_are_conversation_scoped_and_hidden_if_fixed(width):
         page.route("**/*", fixture.route)
         page.goto(ORIGIN + "/")
         controls = page.locator("#conversationModelOptions")
+        # #9556: 모델 고르기는 칩 팝오버 안에 있다. 넓은 화면에서는 모델 칩을,
+        # 폰(620px 이하)에서는 칩이 하나뿐이므로 등급 칩을 누른다. 칩 글자가
+        # 채워진 뒤(첫 display 이후) 누른다 — 그 전에는 팝오버가 아직 비어 있다.
+        page.wait_for_function(
+            "() => (document.getElementById('conversationModelTriggerLabel')||{})"
+            ".textContent !== ''")
+        trigger = page.locator("#conversationModelTrigger")
+        if trigger.is_visible():
+            trigger.click()
+        else:
+            page.locator(".composer-tier-trigger").click()
         expect(controls).to_be_visible()
         model = controls.locator("#conversationModel")
         depth = controls.locator("#conversationDepth")
@@ -201,6 +212,10 @@ def test_failed_draft_does_not_save_options_to_the_next_opened_thread():
         page = browser.new_page(viewport={"width": 1440, "height": 900}, service_workers="block")
         page.route("**/*", fixture.route)
         page.goto(ORIGIN + "/")
+        page.wait_for_function(
+            "() => (document.getElementById('conversationModelTriggerLabel')||{})"
+            ".textContent !== ''")
+        page.locator("#conversationModelTrigger").click()  # #9556: 칩 팝오버 안에서 고른다
         depth = page.locator("#conversationDepth")
         expect(depth).to_be_visible()
         depth.select_option("deep")

@@ -400,7 +400,7 @@ async def _capture_glass_preview(page: Page, *, variant: str) -> dict[str, Any]:
     # First-use composer controls must remain visibly discoverable on the bright
     # Glass surface. DOM visibility alone is insufficient: the old regression
     # rendered the tier trigger as near-white text on near-white glass.
-    tier_trigger = page.locator(".composer .model-pill[data-mode-control='true']")
+    tier_trigger = page.locator(".composer .model-pill.composer-tier-trigger[data-mode-control='true']")
     await tier_trigger.wait_for(state="visible", timeout=5_000)
     tier_color = await tier_trigger.evaluate("el => getComputedStyle(el).color")
     if tier_color != "rgb(37, 51, 62)":

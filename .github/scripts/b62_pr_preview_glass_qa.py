@@ -114,7 +114,7 @@ async def main() -> None:
         report["idle"] = await shell_state(page)
         await page.screenshot(path=str(OUT_DIR / "preview-female-idle.png"), full_page=False)
 
-        tier = page.locator(".composer .model-pill[data-mode-control='true']")
+        tier = page.locator(".composer .model-pill.composer-tier-trigger[data-mode-control='true']")
         await tier.wait_for(state="visible", timeout=5_000)
 
         attachment = page.locator("#attachmentButton")
