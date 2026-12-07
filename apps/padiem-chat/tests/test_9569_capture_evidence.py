@@ -15,8 +15,7 @@ import pytest
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import sync_playwright
 
-from test_9569_single_chip_member_menu import ORIGIN, make_route, STATIC
-from test_9569_single_chip_member_menu import serve_asset as _serve  # noqa: F401
+from _support.single_chip_9569 import ORIGIN, make_route, STATIC
 
 THEMES = ("light", "dark", "cinematic", "padiem-home", "padiem-glass")
 

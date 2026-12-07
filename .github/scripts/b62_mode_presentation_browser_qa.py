@@ -125,7 +125,7 @@ async def _exercise(page: Page, *, name: str, custom_methods: list[str]) -> dict
     pill = page.locator(".model-pill")
     await pill.wait_for(state="visible")
     await page.wait_for_function(
-        "() => document.querySelector('.model-pill span:last-child')?.textContent === 'Padiem Free'"
+        "() => document.querySelector('.model-pill span:first-child')?.textContent === 'Padiem Free'"
     )
 
     if await pill.get_attribute("role") != "button":
@@ -261,7 +261,7 @@ async def _exercise(page: Page, *, name: str, custom_methods: list[str]) -> dict
     # #5824: without a registered key the lane is not taken yet — the simple
     # key form takes over and the pill keeps the previous lane.
     await page.wait_for_function("() => document.activeElement?.id === 'modeAutoByokKey'")
-    pill_text = (await page.locator(".model-pill span:last-child").inner_text()).strip()
+    pill_text = (await page.locator(".model-pill span:first-child").inner_text()).strip()
     if pill_text == "Padiem Custom":
         raise AssertionError(f"unregistered PADIEM Custom must not take the lane at {name}")
 
@@ -348,7 +348,7 @@ async def _english_probe() -> dict[str, Any]:
             await page.goto(f"{BASE_URL}/?theme=light&lang=en", wait_until="domcontentloaded", timeout=30_000)
             await page.locator("#messageInput").wait_for(state="visible")
             await page.wait_for_function(
-                "() => document.querySelector('.model-pill span:last-child')?.textContent === 'Padiem Free'"
+                "() => document.querySelector('.model-pill span:first-child')?.textContent === 'Padiem Free'"
             )
             await page.locator(".model-pill").click()
             panel = page.locator("#modePresentationPanel")

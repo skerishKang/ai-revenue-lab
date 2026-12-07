@@ -496,24 +496,14 @@ html[data-theme="padiem-glass"] .settings-close {
   }
 
 /* from padiem-chat-ui-polish.css */
-  .settings-dialog .settings-account-email {
+  .settings-dialog .settings-account-email,
+  .settings-dialog .settings-account-grade {
     margin: 0 0 14px;
     color: var(--muted);
     font-size: 14px;
     line-height: 1.5;
     overflow-wrap: anywhere;
     user-select: text;
-  }
-
-  .settings-dialog .settings-account-grade {
-    margin: 0 0 14px;
-    color: var(--text);
-    font-size: 14px;
-    line-height: 1.5;
-  }
-
-  .settings-dialog .settings-account-grade[hidden] {
-    display: none;
   }
 
 /* from padiem-chat-ui-polish.css */
