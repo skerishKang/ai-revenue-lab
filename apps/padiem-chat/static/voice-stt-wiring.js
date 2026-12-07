@@ -631,14 +631,12 @@
     // #4979: account verification follows lifecycle events, not an idle timer.
     // Sequence fencing prevents a late response from an old login from
     // overwriting the newest account identity.
-    // #9565 PR1: 부팅 때 초기 호출과 인증 이벤트 호출이 1.5초 안에 겹치면 같은 읽기를
-    // 나눠 쓴다(부팅 voice/identity 2회 → 1회). 그 기간이 지난 뒤의 진짜 변화는 바로 읽는다.
-    let lastVerifySettledAt = 0;
-    let lastVerifyAnswer = Promise.resolve("");
+    // #9565 PR1: 부팅 때 초기 호출과 인증 이벤트 호출은 부팅 idle 큐에서 같은 때에
+    // 풀리므로, 진행 중인 읽기(identityInflight) 하나를 나눠 쓰고 네트워크는 1회다.
+    // 이벤트가 읽기 끝난 뒤 오면 그대로 새로 읽는다(계약: 이벤트는 항상 새 판정).
     function verifyIdentity() {
       if (stopped) return Promise.resolve("");
       if (identityInflight) return identityInflight;
-      if (Date.now() - lastVerifySettledAt < 1500) return lastVerifyAnswer; // tier-limit-keep: 2 중복 방지 — 부팅 중 겹치는 신원 읽기를 1.5초 창에서 하나로 합침
       const sequence = ++identityRefreshSeq;
       const pending = refreshIdentity().then(function (key) {
         if (stopped || sequence !== identityRefreshSeq) return "";
@@ -647,8 +645,6 @@
       });
       const shared = pending.finally(function () {
         if (identityInflight === shared) identityInflight = null;
-        lastVerifySettledAt = Date.now();
-        lastVerifyAnswer = pending;
       });
       identityInflight = shared;
       return shared;
@@ -672,7 +668,6 @@
         lastSignedIn = next;
         identityInflight = null;
         identityRefreshSeq += 1;
-        lastVerifySettledAt = 0;
       }
       // #9565 PR1: 부팅 중(첫 그리기 전)의 인증 이벤트 읽기는 첫 화면 뒤로 미룬다.
       // 실제 로그인·로그아웃 변화는 그리기 뒤에 일어나므로 곧장 읽힌다.

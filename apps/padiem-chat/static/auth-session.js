@@ -116,7 +116,15 @@
   }
 
   window.PadiemAuthStatusRead = Object.freeze({ read: readAuthStatus });
-  window.PadiemBootIdle = Object.freeze({ run: runAfterBootPaint });
+  window.PadiemBootIdle = Object.freeze({
+    run: runAfterBootPaint,
+    // 시험 하니스·bfcache 복귀처럼 기다리지 않고 미뤄둔 읽기를 지금 드레인해야
+    // 할 때 쓴다. paint 대기를 건너뛰고 대기열을 즉시 비운다.
+    flush() {
+      bootPainted = true;
+      while (bootQueue.length) bootQueue.shift()();
+    },
+  });
 
   window.PadiemAuthSession = Object.freeze({
     get: () => session,

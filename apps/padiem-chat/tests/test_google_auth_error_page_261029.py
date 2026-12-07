@@ -99,7 +99,8 @@ def test_the_browser_asks_once_more_before_it_presents_signed_out():
     # guest answer is never retried.
     #7216 R5 step 4: this contract moved into chat-auth-module.js.
     app_js = _read("app.js") + _read("chat-auth-module.js")
-    assert "async function fetchAuthStatusOnce()" in app_js
+    # #9565 PR1: 상태 읽기는 PadiemAuthStatusRead 하나로 모은다(옵션 인자로 fresh를 구분).
+    assert "async function fetchAuthStatusOnce(options)" in app_js
     assert "for (let attempt = 0; attempt < 2; attempt += 1)" in app_js
     capabilities = _read("product-capabilities.js")
     assert "async function readAuthStatusWithRetry()" in capabilities

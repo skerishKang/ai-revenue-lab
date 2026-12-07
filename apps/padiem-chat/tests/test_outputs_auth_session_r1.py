@@ -50,6 +50,7 @@ const detail=title=>({ok:true,status:200,json:async()=>({output:{id:title,title,
 const text=node=>[node.textContent,...node.children.map(text)].join(' ');
 login('owner-a@example.test');
 vm.runInContext(fs.readFileSync(process.argv[2]+'/outputs.js','utf8'),sandbox);
+sandbox.PadiemBootIdle.flush(); // #9565 PR1: 미뤄진 부팅 읽기를 즉시 드레인(하니스는 load 이벤트가 없다)
 (async()=>{
  const checks={};
  pending[0].resolve(list('OWNER_A')); await flush();
@@ -65,25 +66,31 @@ vm.runInContext(fs.readFileSync(process.argv[2]+'/outputs.js','utf8'),sandbox);
  checks.no_auth_observer=observers.length===1 && observers[0].node===nodes.messageList;
  row.click();
  login('owner-b@example.test');
+ sandbox.PadiemBootIdle.flush(); // #9565 PR1
  checks.switch_clear=nodes.outputsList.children.length===0 && pending.length===3;
  pending[1].resolve(detail('STALE_A_DETAIL')); await flush();
  checks.stale_detail=!nodes.savedOutputDialog.open;
  pending[2].resolve(list('OWNER_B')); await flush();
  checks.switch_fresh=text(nodes.outputsList).includes('OWNER_B') && !text(nodes.outputsList).includes('OWNER_A');
  login('owner-c@example.test');
+ sandbox.PadiemBootIdle.flush(); // #9565 PR1
  login('owner-d@example.test');
+ sandbox.PadiemBootIdle.flush(); // #9565 PR1
  pending[4].resolve(list('OWNER_D','cursor-next')); await flush();
  pending[3].resolve(list('STALE_C')); await flush();
  checks.stale_list=text(nodes.outputsList).includes('OWNER_D') && !text(nodes.outputsList).includes('STALE_C');
  nodes.outputsList.children.find(n=>n.id==='outputsMore').click();
  login('owner-e@example.test');
+ sandbox.PadiemBootIdle.flush(); // #9565 PR1
  pending[5].resolve(list('STALE_D_PAGE')); await flush();
  checks.stale_page=nodes.outputsList.children.length===0;
  login(null);
+ sandbox.PadiemBootIdle.flush(); // #9565 PR1
  pending[6].resolve(list('STALE_E')); await flush();
  sandbox.dispatchEvent({type:'padiem:localechange'});
  checks.logout=nodes.outputsList.children.length===0 && !nodes.savedOutputDialog.open && nodes.outputsNavButton.disabled;
  login('owner-f@example.test');
+ sandbox.PadiemBootIdle.flush(); // #9565 PR1
  pending[7].resolve(list('OWNER_F')); await flush();
  checks.relogin=pending.length===8 && text(nodes.outputsList).includes('OWNER_F');
  nodes.outputsList.children[0].click();
