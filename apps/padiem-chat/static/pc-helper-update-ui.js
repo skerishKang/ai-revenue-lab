@@ -108,8 +108,10 @@
     }
   }
   function reset() { epoch++; busy = false; rows = []; note = ""; render(); void refresh(true); }
+  // #9565 PR1: 부팅 첫 읽기는 첫 화면 뒤로. PC 연결 화면을 열면 열기 이벤트가 즉시 refresh한다.
+  const deferBoot = window.PadiemBootIdle || { run: (fn) => fn() };
   for (const event of ["padiem:auth-state", "padiem:auth-changed", "padiem:account-changed"]) {
-    window.addEventListener(event, reset);
+    window.addEventListener(event, () => deferBoot.run(reset));
   }
   window.addEventListener("focus", () => { void refresh(true); });
   document.addEventListener("visibilitychange", () => {
@@ -119,5 +121,5 @@
     if (visiblePcCard()) void refresh(true);
   });
   setInterval(() => { if (visiblePcCard()) void refresh(); }, 300000);
-  reset();
+  deferBoot.run(reset);
 })();

@@ -202,12 +202,15 @@
     const start = () => {
       void refresh(host);
     };
+    // #9565 PR1: 부팅 첫 읽기는 첫 화면 뒤로. 바탕화면 앱에서 돌아올 때의
+    // visibilitychange는 즉시 읽는다(그때 상태가 바뀌는 때이므로).
+    const deferBoot = host.PadiemBootIdle || { run: (fn) => fn() };
     if (host.document.readyState === "loading") {
-      host.document.addEventListener("DOMContentLoaded", start);
+      host.document.addEventListener("DOMContentLoaded", () => deferBoot.run(start));
     } else {
-      start();
+      deferBoot.run(start);
     }
-    host.addEventListener("padiem:auth-state", start);
+    host.addEventListener("padiem:auth-state", () => deferBoot.run(start));
     // Coming back from the desktop app is exactly when the affordance state
     // may have changed. An event, not a timer.
     host.document.addEventListener("visibilitychange", () => {

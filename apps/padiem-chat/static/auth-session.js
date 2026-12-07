@@ -64,6 +64,60 @@
   }
 
   applyPendingHint();
+
+  // #9565 PR1: /api/auth/status 한 번 읽기를 여러 모듈이 나눠 쓴다. 겹쳐 불린
+  // 읽기는 네트워크 요청 하나를 공유하고, 답이 오면 2초까지는 같은 답을 다시 쓴다.
+  // 로그아웃·갱신 뒤처럼 지금 서버에 물어야 하는 읽기는 fresh로 강제로 새로 물은 다음
+  // 그 답을 캐시에 다시 채운다(뒤따르는 모듈의 재조회를 1회로 모은다).
+  const STATUS_READ_TTL_MS = 2000;
+  let statusInflight = null;
+  let statusCache = null;
+  async function readAuthStatus(options) {
+    const fresh = !!(options && options.fresh);
+    if (!fresh && statusInflight) return statusInflight;
+    if (!fresh && statusCache && Date.now() - statusCache.at < STATUS_READ_TTL_MS) return statusCache.answer;
+    const request = (async () => {
+      const response = await window.fetch("/api/auth/status", {
+        headers: { "Accept": "application/json" }, cache: "no-store",
+      });
+      const data = await response.json().catch(() => null);
+      return { ok: response.ok, status: response.status, data };
+    })();
+    statusInflight = request;
+    let answer;
+    try {
+      answer = await request;
+      statusCache = { at: Date.now(), answer };
+    } finally {
+      if (statusInflight === request) statusInflight = null;
+    }
+    return answer;
+  }
+
+  // #9565 PR1: 첫 화면 뒤로 미루는 부팅 읽기 도우미. 첫 그리기가 끝나기 전의 부팅
+  // 읽기는 idle(최대 1.5초)까지 미루고, 그리기가 끝난 뒤의 호출은 곧장 실행한다.
+  // 사용자가 그 기능을 직접 여는 경로는 이 도우미를 거치지 않으므로 즉시 부른다.
+  let bootPainted = false;
+  const bootQueue = [];
+  function runAfterBootPaint(fn) {
+    const go = () => { try { fn(); } catch (_) { /* 읽기 실패 처리는 각 모듈 몫 */ } };
+    if (bootPainted) { go(); return; }
+    bootQueue.push(go);
+    if (bootQueue.length > 1) return;
+    const start = () => {
+      if (bootPainted) return;
+      bootPainted = true;
+      const drain = () => { while (bootQueue.length) bootQueue.shift()(); };
+      if (typeof window.requestIdleCallback === "function") window.requestIdleCallback(drain, { timeout: 1500 });
+      else setTimeout(drain, 350);
+    };
+    if (document.readyState === "complete") start();
+    else window.addEventListener("load", start, { once: true, passive: true });
+  }
+
+  window.PadiemAuthStatusRead = Object.freeze({ read: readAuthStatus });
+  window.PadiemBootIdle = Object.freeze({ run: runAfterBootPaint });
+
   window.PadiemAuthSession = Object.freeze({
     get: () => session,
     update,

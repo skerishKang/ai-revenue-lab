@@ -236,7 +236,7 @@
         // still cold, so ask once more before projecting any session shape.
         // Nothing is applied while the retry is in flight: the neutral
         // "pending" presentation stays on screen.
-        data = await fetchAuthStatusOnce();
+        data = await fetchAuthStatusOnce({ fresh: true });
         // The server reports a display-only hint; cookies remain HttpOnly.
         if (data.shared_login_enabled === true && data.ready === true && !data.authenticated &&
             (data.session_state === "guest" || data.session_state === "expired") && data.shared_session_present === true) {
@@ -250,7 +250,7 @@
           try {
             const renewed = await fetch("/auth/shared/refresh", { method: "POST", headers: { "Accept": "application/json" }, cache: "no-store" });
             if (renewed.ok) {
-              data = await fetchAuthStatusOnce();
+              data = await fetchAuthStatusOnce({ fresh: true });
             }
           } catch (_) { /* keep the definitive guest status; never mask it as unreachable */ }
         }
@@ -369,11 +369,19 @@
   }
 
 
-  async function fetchAuthStatusOnce() {
-    const response = await fetch("/api/auth/status", { headers: { "Accept": "application/json" }, cache: "no-store" });
-    const data = await response.json().catch(() => null);
-    if (!response.ok || !data) throw new Error("auth status unavailable");
-    return data;
+  async function fetchAuthStatusOnce(options) {
+    // #9565 PR1: 상태 읽기는 PadiemAuthStatusRead 하나로 모은다(중복 요청 제거).
+    // loadAuthStatus의 본 읽기는 fresh로 네트워크에 물어 캐시를 새로 채운다.
+    const read = window.PadiemAuthStatusRead;
+    const answer = read
+      ? await read.read(options)
+      : await (async () => {
+          const response = await fetch("/api/auth/status", { headers: { "Accept": "application/json" }, cache: "no-store" });
+          const data = await response.json().catch(() => null);
+          return { ok: response.ok, status: response.status, data };
+        })();
+    if (!answer.ok || !answer.data) throw new Error("auth status unavailable");
+    return answer.data;
   }
 
   function scheduleSharedRefresh() {
