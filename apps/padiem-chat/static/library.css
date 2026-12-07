@@ -20,7 +20,6 @@
   gap: 14px;
   box-sizing: border-box;
   width: 100%;
-  max-width: 960px;
   margin: 0 auto;
   padding: 28px clamp(18px, 4vw, 44px) 40px;
 }

@@ -2,6 +2,14 @@
  * Home and active Chat/Claw conversations occupy the same panel box.
  * This is presentational only: view ownership, backend, auth and approvals stay.
  */
+/* #9566: 공통 틀 폭 토큰의 기본값(유리 테마가 아닌 나머지 테마). 값은 대화 판이
+ * 쓰는 식과 같다(padiem-editorial.css .conversation). 유리 테마는 바로 아래
+ * 유리 블록이 같은 토큰을 자기 값으로 덮어쓴다. 도구 화면(캘린더·자동화·
+ * 라이브러리·유틸·회의·설정)은 자체 960px 폭 규칙 없이 이 한 토큰을 쓴다. */
+body .app-shell {
+  --padiem-six-panel-width: min(var(--workspace-width, 1000px), calc(100% - 64px));
+}
+
 html[data-theme="padiem-glass"] body .app-shell {
   --padiem-six-panel-left: clamp(48px, 4vw, 72px);
   /* #5661: the content lane caps at 960px. The 1200px cap let the panel and
@@ -31,6 +39,27 @@ html[data-theme="padiem-glass"] body .app-shell {
    * was re-measured: 620px holds the split inside 1 : 2 at both #5634 windows
    * (0.45 at 1440x900, 0.56 at 820x1180). */
   --padiem-first-screen-inset: max(12px, calc((100dvh - 620px) / 3));
+}
+
+/* #9566: 좁은 창에서도 도구 화면 작업판은 대화 판과 같은 폭 식을 쓴다
+ * (padiem-rich.css의 대화 판 좁은 창 규칙과 같은 값). 캘린더의 유리 좁은
+ * 창 규칙은 calendar.css 안에서 같은 값으로 맞춘다. */
+@media (max-width: 920px) {
+  body .app-shell :is(
+    .calendar-view, .connectors-view, .library-view,
+    .automation-view, .meeting-view, .util-view, .settings-advanced-view
+  ) {
+    width: min(760px, calc(100% - 30px));
+    margin: 0 auto;
+  }
+}
+@media (max-width: 640px) {
+  body .app-shell :is(
+    .calendar-view, .connectors-view, .library-view,
+    .automation-view, .meeting-view, .util-view, .settings-advanced-view
+  ) {
+    width: calc(100% - 26px);
+  }
 }
 
 /* The first screen is one surface. A page opts into it with the layout variant
@@ -70,6 +99,17 @@ html[data-theme="padiem-glass"] body .app-shell {
   }
 }
 @media (min-width: 921px) {
+  /* #9566: 도구 화면 작업판은 이 한 규칙의 폭을 쓴다. 유리 테마는 아래 유리
+   * 규칙(같은 요소, 더 강한 선택자)이 폭과 왼쪽 여백을 이어받는다. */
+  body .app-shell :is(
+    .calendar-view, .connectors-view, .library-view,
+    .automation-view, .meeting-view, .util-view, .settings-advanced-view
+  ) {
+    box-sizing: border-box;
+    width: var(--padiem-six-panel-width);
+    min-width: 0;
+    margin: 0 auto;
+  }
   html[data-theme="padiem-glass"] body .app-shell :is(
     .conversation, .calendar-view, .connectors-view,
     .library-view, .automation-view, .meeting-view, .util-view,
@@ -78,7 +118,6 @@ html[data-theme="padiem-glass"] body .app-shell {
     box-sizing: border-box;
     width: var(--padiem-six-panel-width);
     min-width: 0;
-    max-width: none;
     --padiem-six-panel-margin: 16px 0 16px var(--padiem-six-panel-left);
     margin: var(--padiem-six-panel-margin);
     border: 1px solid var(--shared-six-panel-frame-edge);
