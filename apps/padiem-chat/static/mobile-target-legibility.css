@@ -32,7 +32,11 @@
     min-height: 44px;
   }
 
-  .sidebar .sidebar-section-toggle,
+  /* #9564: the section toggle is the whole row now; only its 44px floor applies. */
+  .section-heading-row > .sidebar-section-toggle {
+    min-height: 44px;
+  }
+
   .sidebar .section-add-button,
   .sidebar-collapse-button,
   .sidebar-restore-button,

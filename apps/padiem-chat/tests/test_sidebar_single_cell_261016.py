@@ -104,8 +104,10 @@ def test_css_loaded_last_and_both_section_headings_start_on_same_axis():
         "display": "flex", "align-items": "center", "justify-content": "flex-start",
         "gap": "6px", "margin": "12px 10px 8px", "padding": "0",
     }
+    # #9564: the h2 became the button label span; the cell axis contract is unchanged.
     h2, = (rule.declarations for rule in rules if rule.selectors == [
-        "html body .app-shell .sidebar :is(#projectsSection, #historySection) > .section-heading-row > h2"
+        "html body .app-shell .sidebar :is(#projectsSection, #historySection) > .section-heading-row > h2",
+        "html body .app-shell .sidebar :is(#projectsSection, #historySection) > .section-heading-row .sidebar-section-toggle-label",
     ])
     assert h2 == {"margin": "0"}
     assert "#workspaceNav" not in CSS
