@@ -533,7 +533,7 @@ const convPanel = makeElement("conversationPanel");
 live.messageList.closest = () => convPanel;
 function freshClawPanels() {
   const panels = {};
-  for (const id of ["clawRunHistoryDisclosure", "clawRunHistory",
+  for (const id of ["clawRunHistory",
                     "clawApprovedDisclosure", "clawApprovedMemory", "clawMemoryReview"]) {
     const node = makeElement(id);
     node.hidden = false;
@@ -560,10 +560,10 @@ results.showLanding = {
   state: live.shell.dataset.state,
   switched: live.switchTo,
   nav: live.navActive,
-  panelsHidden: ["clawRunHistoryDisclosure", "clawRunHistory",
+  panelsHidden: ["clawRunHistory",
                  "clawApprovedDisclosure", "clawApprovedMemory"]
     .map((id) => domRegistry[id].hidden),
-  detailsClosed: ["clawRunHistoryDisclosure", "clawApprovedDisclosure"]
+  detailsClosed: ["clawApprovedDisclosure"]
     .map((id) => domRegistry[id].open === false),
   runsDestroyed: domRegistry.clawRunHistory.destroyed,
 };
@@ -602,7 +602,7 @@ results.showRestored = {
   listHidden: live.messageList.hidden,
   state: live.shell.dataset.state,
   switched: live.switchTo,
-  detailsClosed: ["clawRunHistoryDisclosure", "clawApprovedDisclosure"]
+  detailsClosed: ["clawApprovedDisclosure"]
     .map((id) => domRegistry[id].open === false),
 };
 
@@ -615,10 +615,10 @@ results.showChatSwitch = {
   state: live.shell.dataset.state,
   switched: live.switchTo,
   product: live.conversationProduct,
-  panelsHidden: ["clawRunHistoryDisclosure", "clawRunHistory",
+  panelsHidden: ["clawRunHistory",
                  "clawApprovedDisclosure", "clawApprovedMemory"]
     .map((id) => panels[id].hidden),
-  detailsClosed: ["clawRunHistoryDisclosure", "clawApprovedDisclosure"]
+  detailsClosed: ["clawApprovedDisclosure"]
     .map((id) => panels[id].open === false),
   runsDestroyed: panels.clawRunHistory.destroyed,
 };
@@ -807,7 +807,7 @@ results.resetView = {
   artifactsCleared: live.artifactsCleared,
   emptyHidden: live.emptyState.hidden,
   state: live.shell.dataset.state,
-  clawPanelsHidden: ["clawRunHistoryDisclosure", "clawRunHistory",
+  clawPanelsHidden: ["clawRunHistory",
                      "clawApprovedDisclosure", "clawApprovedMemory", "clawMemoryReview"]
     .map((id) => (domRegistry[id] || makeElement("missing")).hidden),
   motionReset: motionResets.length,
@@ -997,8 +997,8 @@ def test_show_conversation_keeps_the_first_turn_landing(observed: dict) -> None:
     assert landing["state"] == "chat"
     assert landing["switched"] == "chat"
     assert landing["nav"] is True
-    assert landing["panelsHidden"] == [True, True, True, True]
-    assert landing["detailsClosed"] == [True, True]
+    assert landing["panelsHidden"] == [True, True, True]
+    assert landing["detailsClosed"] == [True]
     assert landing["runsDestroyed"] == 0
     assert observed["showContinuing"] == {"thread": "true", "emptyHidden": False, "listHidden": False}
     assert observed["showUsedSurface"] == {"thread": None, "emptyHidden": True, "listHidden": False}
@@ -1012,15 +1012,15 @@ def test_show_conversation_reopens_saved_and_resets_stale_claw_disclosures(obser
     assert restored["listHidden"] is False
     assert restored["state"] == "claw"
     assert restored["switched"] is None
-    assert restored["detailsClosed"] == [True, True]
+    assert restored["detailsClosed"] == [True]
     # Claw -> Chat 전환은 패널 4개를 숨기고 DETAILS를 닫지만 서버 소유 기록은
     # 지우지 않는다(replaceChildren 호출 0).
     switched = observed["showChatSwitch"]
     assert switched["state"] == "chat"
     assert switched["switched"] == "chat"
     assert switched["product"] == "chat"
-    assert switched["panelsHidden"] == [True, True, True, True]
-    assert switched["detailsClosed"] == [True, True]
+    assert switched["panelsHidden"] == [True, True, True]
+    assert switched["detailsClosed"] == [True]
     assert switched["runsDestroyed"] == 0
 
 
@@ -1106,7 +1106,7 @@ def test_reset_conversation_view_clears_the_shared_surface(observed: dict) -> No
     assert reset["artifactsCleared"] is True
     assert reset["emptyHidden"] is False
     assert reset["state"] == "home"
-    assert reset["clawPanelsHidden"] == [True, True, True, True, True]
+    assert reset["clawPanelsHidden"] == [True, True, True, True]
     assert reset["motionReset"] == 1
     assert reset["recoveryCleared"] is True
     assert reset["waitCleared"] is True

@@ -107,9 +107,9 @@ function matches(node, sel) {
 const results = {};
 const byId = {};
 function node(id, tag) { const e = makeElement(tag); e.id = id; byId[id] = e; return e; }
-for (const id of ["clawRunHistoryDisclosure", "clawRunHistory", "clawApprovedDisclosure",
+for (const id of ["clawRunHistory", "clawApprovedDisclosure",
                   "clawApprovedMemory", "clawMemoryReview"]) node(id, "div");
-byId.clawRunHistoryDisclosure.tagName = "DETAILS";
+// #9564: run-history disclosure node removed from shipped HTML.
 byId.clawApprovedDisclosure.tagName = "DETAILS";
 
 const convLive = {
@@ -498,9 +498,9 @@ const sessionResults = {};
   for (const id of ["clawAutomation", "clawAutomationList", "clawWorkspace", "clawRunHistory",
                     "clawRunHistoryList", "clawRunHistoryError", "clawApprovedMemory",
                     "clawApprovedDisclosure", "clawApprovedList", "clawApprovedError",
-                    "clawApprovalActions", "clawRunHistoryDisclosure"]) make(id, "div");
+                    "clawApprovalActions"]) make(id, "div");
   ids.clawApprovedDisclosure.tagName = "DETAILS";
-  ids.clawRunHistoryDisclosure.tagName = "DETAILS";
+  // #9564: no disclosure node to tag.
   ids.clawWorkspace.dataset.view = "automation";
 
   const calls = { recovery: [], wait: 0, notes: [], pdfRevokes: 0 };

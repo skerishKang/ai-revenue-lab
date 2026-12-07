@@ -322,7 +322,7 @@
             : null;
           const knownRunStates = ["completed", "waiting_approval", "failed", "cancelled"];
           const row = document.createElement(sessionConversationId ? "button" : "div");
-          row.className = "sidebar-run-row";
+          row.className = sessionConversationId ? "sidebar-run-row sidebar-section-toggle" : "sidebar-run-row";
           if (sessionConversationId) row.type = "button";
           if (knownRunStates.includes(run.status)) row.dataset.runState = run.status;
           const name = document.createElement("span");

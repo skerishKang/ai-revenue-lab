@@ -710,7 +710,8 @@ html body .app-shell .sidebar .sidebar-bottom {
     overflow-y: auto;
     overflow-x: hidden;
   }
-  html body .app-shell .sidebar #historySection:not([hidden]) {
+  html body .app-shell .sidebar #historySection:not([hidden]),
+  html body .app-shell .sidebar #runsSection:not([hidden]):not(.is-collapsed) {
     flex: 1 1 0;
     display: flex;
     flex-direction: column;
@@ -722,10 +723,13 @@ html body .app-shell .sidebar .sidebar-bottom {
     overflow: hidden;
   }
   html body .app-shell .sidebar #historySection.is-collapsed:not([hidden]),
-  html body .app-shell .sidebar #historySection > .section-heading-row {
+  html body .app-shell .sidebar #runsSection.is-collapsed:not([hidden]),
+  html body .app-shell .sidebar #historySection > .section-heading-row,
+  html body .app-shell .sidebar #runsSection > .section-heading-row {
     flex: 0 0 auto;
   }
-  html body .app-shell .sidebar #historyList {
+  html body .app-shell .sidebar #historyList,
+  html body .app-shell .sidebar #runsList {
     flex: 1 1 auto;
     min-height: 0;
     overflow-x: hidden;
@@ -764,7 +768,8 @@ html body .app-shell .sidebar .sidebar-bottom {
     min-height: 0;
     overflow: visible;
   }
-  html body .app-shell .sidebar #historyList {
+  html body .app-shell .sidebar #historyList,
+  html body .app-shell .sidebar #runsList {
     min-height: 0;
     max-height: min(44dvh, 360px);
     overflow-x: hidden;
@@ -784,13 +789,14 @@ html body .app-shell .sidebar .sidebar-bottom {
    #9556: 제목 행 ::before가 원래 구역 border-top과 같은 위치·폭에 선을 그린다.
    실측한 막대 두께만큼 구역을 넓혀도 선·제목·안내 글의 폭은 유지한다. */
 html body .app-shell .sidebar #historySection:not([hidden]) {
-  margin-top: 8px;
+  margin-top: 0;
   margin-right: calc(-1 * var(--history-scrollbar-w, 0px));
 }
-html body .app-shell .sidebar #historySection:not([hidden]) > .section-heading-row {
+html body .app-shell .sidebar #historySection:not([hidden]) > .section-heading-row,
+html body .app-shell .sidebar #runsSection:not([hidden]) > .section-heading-row {
   position: relative;
   margin-right: calc(10px + var(--history-scrollbar-w, 0px));
-  padding-top: 8px;
+  padding-top: 0;
 }
 html body .app-shell .sidebar #historySection:not([hidden]) > .section-heading-row::before {
   content: "";

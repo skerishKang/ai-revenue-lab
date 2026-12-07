@@ -21,7 +21,7 @@ const listeners = {};
 const byId = {};
 const ids = ['clawAutomation','clawAutomationList','clawWorkspace','clawRunHistory',
   'clawRunHistoryList','clawRunHistoryError','clawApprovedMemory','clawApprovedDisclosure',
-  'clawApprovedList','clawApprovedError','clawApprovalActions','clawRunHistoryDisclosure'];
+  'clawApprovedList','clawApprovedError','clawApprovalActions'];
 for (const id of ids) byId[id] = {hidden:false, open:true, children:['PRIVATE'], textContent:'PRIVATE',
   dataset:{view:'automation',state:'error'}, replaceChildren(){this.children=[];},
   removeAttribute(name){delete this.dataset[name.replace(/^data-/, '')];}};
@@ -67,7 +67,7 @@ assert.equal(calls.wait,2);assert.equal(calls.pdf,2);
 assert.deepEqual(calls.recovery,[{syncControls:true},{syncControls:true}]);
 for(const id of ['clawAutomationList','clawRunHistoryList','clawApprovedList','clawApprovalActions'])
   assert.equal(byId[id].children.length,0,id);
-for(const id of ['clawAutomation','clawRunHistory','clawApprovedMemory','clawApprovedDisclosure','clawApprovalActions','clawRunHistoryDisclosure'])
+for(const id of ['clawAutomation','clawRunHistory','clawApprovedMemory','clawApprovedDisclosure','clawApprovalActions'])
   assert.equal(byId[id].hidden,true,id);
 assert.equal(byId.clawApprovedDisclosure.open,false);
 for(const id of ['clawRunHistoryError','clawApprovedError']){

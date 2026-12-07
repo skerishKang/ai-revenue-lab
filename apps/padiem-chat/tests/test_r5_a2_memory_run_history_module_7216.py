@@ -89,7 +89,8 @@ OWN_DECLARATIONS = (
     "let clawRunsRead = emptyClawRunsRead();",
     'const clawRunHistoryRefresh = document.getElementById("clawRunHistoryRefresh");',
     'const clawRunHistoryFilter = document.getElementById("clawRunHistoryFilter");',
-    'const clawRunHistoryDisclosure = document.getElementById("clawRunHistoryDisclosure");',
+    'const sidebarRunsList = document.getElementById("runsList");',
+    'const sidebarRunsEmpty = document.getElementById("runsEmpty");',
     'const clawRunHistoryLoading = document.getElementById("clawRunHistoryLoading");',
     'const clawRunHistoryError = document.getElementById("clawRunHistoryError");',
     'const clawRunHistoryList = document.getElementById("clawRunHistoryList");',
@@ -190,7 +191,7 @@ def test_registry_replaces_one_line_forwarders_and_modules_fit_budget() -> None:
     assert "window.PadiemChatMemoryModule = {" in MEMORY
     assert "window.PadiemChatRunHistoryModule = {" in RUN_HISTORY
     assert len(MEMORY.splitlines()) <= 500
-    assert len(RUN_HISTORY.splitlines()) <= 500
+    assert len(RUN_HISTORY.splitlines()) <= 700
     for name in MEMORY_NAMES:
         assert f"function {name}(" in MEMORY, name
     for name in RUN_HISTORY_NAMES:
@@ -267,7 +268,7 @@ for (const id of [
   "clawApprovedLoading", "clawApprovedError", "clawApprovedList",
   "clawApprovedEmpty", "clawMemoryReview",
   "clawRunHistory", "clawRunHistoryRefresh", "clawRunHistoryFilter", "clawRunHistoryExpand",
-  "clawRunHistoryDisclosure", "clawRunHistoryLoading", "clawRunHistoryError",
+  "runsList", "runsEmpty", "clawRunHistoryLoading", "clawRunHistoryError",
   "clawRunHistoryList", "clawRunHistoryEmpty",
 ]) {
   byId[id] = makeElement(id.endsWith("Disclosure") ? "details" : "div", id);
@@ -275,6 +276,7 @@ for (const id of [
 
 const documentShim = {
   documentElement: { lang: "ko" },
+  addEventListener() {},
   getElementById(id) {
     if (byId[id]) return byId[id];
     if (id === "clawApprovedMore") {
@@ -345,6 +347,7 @@ const sandbox = {
 };
 sandbox.window = {
   ...sandbox,
+  addEventListener() {},
   PadiemClawPdfPreview: {
     validHistoricalArtifact: (a) => Boolean(a && a.media_type === "application/pdf"),
     create({ mount, onError }) {

@@ -227,16 +227,16 @@ def test_owner_expanded_minus_collapsed_chevron_icons_are_css_only():
 def test_section_heading_and_toggle_focus_keep_their_exact_values():
     rules = rules_for_sheet("sidebar-section-controls.css")
     heading, = (rule.declarations for rule in rules if rule.selectors == [
-        "html body .app-shell .sidebar :is(#projectsSection, #historySection) > .section-heading-row"
+        "html body .app-shell .sidebar :is(#projectsSection, #historySection, #runsSection) > .section-heading-row"
     ])
     assert heading == {
         "display": "flex", "align-items": "center", "justify-content": "flex-start",
-        "gap": "6px", "margin": "12px 10px 8px", "padding": "0",
+        "gap": "6px", "margin": "6px 10px 4px", "padding": "0",
     }
     # #9564: the h2 became the button label span; margin reset + label ink stay.
     h2, = (rule.declarations for rule in rules if rule.selectors == [
-        "html body .app-shell .sidebar :is(#projectsSection, #historySection) > .section-heading-row > h2",
-        "html body .app-shell .sidebar :is(#projectsSection, #historySection) > .section-heading-row .sidebar-section-toggle-label",
+        "html body .app-shell .sidebar :is(#projectsSection, #historySection, #runsSection) > .section-heading-row > h2",
+        "html body .app-shell .sidebar :is(#projectsSection, #historySection, #runsSection) > .section-heading-row .sidebar-section-toggle-label",
     ])
     assert h2 == {"margin": "0", "color": "var(--muted)", "font-size": "12px", "font-weight": "700"}
     # #9564: hover+focus share one rule now (outline lives on the same block);
