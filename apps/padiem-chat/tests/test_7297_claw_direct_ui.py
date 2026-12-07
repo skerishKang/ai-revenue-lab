@@ -301,12 +301,18 @@ assert.equal(nodesById.clawApprovedDisclosure.open, false, "clawApprovedDisclosu
   // Default filter (tools & PC only): only run_pc_cmd and run_web_search appear
   histRunApi.syncClawRunHistoryVisibility();
   await new Promise((r) => setImmediate(r));
-  assert.equal(histLive.clawRunHistory.hidden, false, "run history is visible in active Chat state");
+  assert.equal(histLive.clawRunHistory.hidden, true, "run history panel stays hidden on the first screen (#9564)");
   assert.deepEqual(
     histLive.clawRunHistoryList.children.map((c) => c.dataset.runId),
     ["run_pc_cmd", "run_web_search"],
     "default filter must show only tool/PC turns",
   );
+
+  // Targeted run reveals the center panel (first-screen load stays hidden).
+  histLive.pendingClawRunFocusId = "run_pc_cmd";
+  histRunApi.syncClawRunHistoryVisibility();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(histLive.clawRunHistory.hidden, false, "targeted run reveals the center panel");
 
   // Toggle filter to include general conversation turns -> all 4 runs appear
   histCtx.window.__padiemClawRunHistoryIncludeGeneral = true;

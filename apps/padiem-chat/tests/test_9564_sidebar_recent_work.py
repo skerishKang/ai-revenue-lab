@@ -251,6 +251,29 @@ class SidebarRecentWork9564(unittest.TestCase):
         finally:
             ctx.close()
 
+    def test_center_panel_hidden_on_first_screen_and_revealed_for_targeted_run(self):
+        ctx, page = self.open()
+        try:
+            page.locator("#clawNavButton").click()
+            page.wait_for_timeout(700)
+            before = page.evaluate("""() => ({
+              hidden: document.getElementById('clawRunHistory').hidden,
+              cards: document.querySelectorAll('#clawRunHistoryList .claw-run-card').length,
+            })""")
+            self.assertTrue(before["hidden"], before)
+            self.assertGreater(before["cards"], 0, before)  # cards still render for actions
+            page.evaluate("""() => window.dispatchEvent(new CustomEvent('padiem:calendar-open-link',
+              { detail: { kind: 'run', targetId: 'r01' } }))""")
+            page.wait_for_timeout(700)
+            after = page.evaluate("""() => ({
+              hidden: document.getElementById('clawRunHistory').hidden,
+              focused: document.activeElement?.dataset?.runId || null,
+            })""")
+            self.assertFalse(after["hidden"], after)
+            self.assertEqual(after["focused"], "r01", after)
+        finally:
+            ctx.close()
+
     def test_empty_state_line_when_no_runs(self):
         ctx, page = self.open(runs={"ok": True, "runs": []})
         try:

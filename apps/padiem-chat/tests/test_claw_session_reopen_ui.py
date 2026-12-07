@@ -241,8 +241,9 @@ def test_browser_never_mints_a_conversation_id() -> None:
 
 def test_session_action_reuses_open_saved_conversation() -> None:
     app = _app_source()
-    # One call site, through the existing owner, keyed by the projected handle.
-    assert app.count("openSavedConversation(sessionConversationId);") == 1
+    # Two call sites (run card + sidebar run row), both through the existing
+    # owner and keyed by the projected handle; no new route or store.
+    assert app.count("openSavedConversation(sessionConversationId);") == 2
     assert definition_count("openSavedConversation") == 1
     assert app.count('clawT("claw-runs-open-session")') == 1
     assert (
@@ -300,7 +301,9 @@ def test_session_action_stays_b54_static_slice_safe() -> None:
     assert card_block.count("deps.downloadClawArtifact(artifact.document_id") == 1
     assert "validHistoricalArtifact?.(artifact)" in card_block
     assert "viewer?.setHistorical?.(artifact)" in card_block
-    assert "openSavedConversation(sessionConversationId)" not in card_block
+    # The card block now also contains the sidebar row renderer, which reuses
+    # the same owner-scoped open; it adds no fetch/route of its own.
+    assert card_block.count("openSavedConversation(sessionConversationId)") == 1
     assert "fetch(" not in card_block and "/api/" not in card_block
     assert "window.open(" not in card_block and "innerHTML" not in card_block
 

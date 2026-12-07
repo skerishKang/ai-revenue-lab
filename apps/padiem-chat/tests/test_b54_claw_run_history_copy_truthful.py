@@ -375,7 +375,9 @@ function texts(root) { return walk(root).map((el) => String(el.textContent || ""
   byId.clawNavButton.click();
   await tick(60);
   if (shell.dataset.state !== "claw") fail("CLAW_WORKSPACE_OPEN");
-  if (byId.clawRunHistory.hidden !== false) fail("RUN_HISTORY_VISIBLE");
+  // #9564 pre-merge: center panel stays hidden on the first screen; cards are
+  // still rendered into the hidden panel for download/preview actions.
+  if (byId.clawRunHistory.hidden !== true) fail("RUN_HISTORY_HIDDEN_ON_FIRST_SCREEN");
 
   // The tagline is resolved the way the shipped locale module resolves it, for
   // each language the owner can switch to.

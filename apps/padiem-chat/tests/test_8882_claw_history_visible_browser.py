@@ -69,16 +69,21 @@ def test_six_general_runs_are_visible_and_filter_remains_reversible(browser,site
         page.wait_for_function("()=>document.querySelector('.app-shell')?.dataset.state==='claw'",
                                timeout=15000)
         page.wait_for_function("""() => {
-          const d=document.getElementById('clawRunHistoryDisclosure');
-          return !d.hidden && getComputedStyle(d).display!=='none'
-              && !!document.getElementById('clawRunHistoryList')?.children?.length;
+          return !!document.getElementById('clawRunHistoryList')?.children?.length;
         }""",timeout=15000)
-        page.evaluate("document.getElementById('clawRunHistoryDisclosure').open=true")
-        assert page.locator("#clawRunHistoryDisclosure").is_visible()
+        # #9564 pre-merge: the center panel stays hidden on the Claw first
+        # screen; cards still render into it for download/preview actions.
+        assert page.locator("#clawRunHistory").is_hidden()
         assert page.locator("#clawRunHistoryList .claw-run-card").count()==6
         assert page.locator("#clawRunHistoryEmpty").is_hidden()
         assert page.locator("#clawRunHistoryFilter").get_attribute("aria-pressed")=="true"
         assert page.locator("#clawRunHistoryFilter").get_attribute("data-run-filter")=="all"
+        # Targeted run (first fixture run) reveals the center panel; card
+        # actions (filter/download) remain reachable there.
+        page.evaluate("window.dispatchEvent(new CustomEvent('padiem:calendar-open-link',{detail:{kind:'run',targetId:'fixture-general-0'}}))")
+        page.wait_for_function("()=>document.getElementById('clawRunHistory').hidden===false",timeout=15000)
+        assert page.locator("#clawRunHistory").is_visible()
+        assert page.locator("#clawRunHistoryList .claw-run-card").count()==6
         # An explicit tools-only selection can still be made and reversed.
         page.locator("#clawRunHistoryFilter").click()
         page.wait_for_function("""() => {

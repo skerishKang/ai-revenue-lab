@@ -152,7 +152,8 @@ def test_single_flight_and_visibility_guards_are_present() -> None:
     assert "if (deps.clawRunHistoryInFlight) return;" in app
     # Unguarded fetch is only reachable through the single-flight wrapper.
     assert app.count("await fetchClawRunHistory(options);") == 1
-    assert 'const show = deps.authState.authenticated === true' in app
+    assert 'const inSurface = deps.authState.authenticated === true' in app
+    assert 'const show = inSurface && clawRunHistoryRevealRequested;' in app
     # The removed inbox must not survive as a run-history visibility gate.
     assert 'clawWorkspace?.dataset.view !== "inbox"' not in app
 
@@ -475,9 +476,11 @@ function collectText(root) {
   if (!checks.RUN_HISTORY_NOT_FETCHED_OUTSIDE_CLAW) fail("RUN_HISTORY_NOT_FETCHED_OUTSIDE_CLAW");
 
   // 2) Opening the Claw workspace fetches the owner-scoped route exactly once.
+  // #9564 pre-merge: the center panel stays hidden on the first screen
+  // (sidebar zone owns the list); the fetch still happens once.
   byId.clawNavButton.click();
   await tick(50);
-  checks.RUN_HISTORY_FETCHED_ON_CLAW_OPEN = runCalls() === 1 && byId.clawRunHistory.hidden === false;
+  checks.RUN_HISTORY_FETCHED_ON_CLAW_OPEN = runCalls() === 1 && byId.clawRunHistory.hidden === true;
   if (!checks.RUN_HISTORY_FETCHED_ON_CLAW_OPEN) fail("RUN_HISTORY_FETCHED_ON_CLAW_OPEN");
 
   // 3) The rendered card shows the run summary and its artifact filename.
@@ -493,7 +496,16 @@ function collectText(root) {
     text.indexOf("user_id") >= 0 || text.indexOf("workspace_id") >= 0 || text.indexOf("tenant_id") >= 0 ? 0 : 1;
   if (checks.SENSITIVE_FIELD_DOM_PROJECTION !== 1) fail("SENSITIVE_FIELD_DOM_PROJECTION");
 
-  // 5) Two rapid refreshes collapse into one in-flight request (single flight).
+  // 5) A targeted run reveals the center panel so card actions stay reachable.
+  // #9564 pre-merge: plain open keeps it hidden; the calendar run link is the
+  // real reveal path, so drive it the same way the app does.
+  sandbox.dispatchEvent(new CustomEvent("padiem:calendar-open-link", { detail: { kind: "run", targetId: "run_1" } }));
+  await tick(50);
+  checks.RUN_HISTORY_PANEL_REVEALED_FOR_CARD =
+    byId.clawRunHistory.hidden === false;
+  if (!checks.RUN_HISTORY_PANEL_REVEALED_FOR_CARD) fail("RUN_HISTORY_PANEL_REVEALED_FOR_CARD");
+
+  // 6) Two rapid refreshes collapse into one in-flight request (single flight).
   const before = runCalls();
   byId.clawRunHistoryRefresh.click();
   byId.clawRunHistoryRefresh.click();

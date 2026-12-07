@@ -37,6 +37,13 @@
       let clawRunHistoryLeftSurface = false;
       let clawRunHistoryVisibilityEpoch = 0;
       let clawRunHistoryFilterExplicit = false;
+      // #9564 pre-merge check: the Claw first screen no longer carries the
+      // run-history panel in the middle (it moved to the sidebar zone). The
+      // panel stays in the DOM for the card actions (download / approval /
+      // preview), but it is only revealed when a specific run is targeted
+      // (notification / calendar run link), signalled by pendingClawRunFocusId.
+      let clawRunHistoryRevealRequested = false;
+      let clawRunHistoryWasVisible = false;
 
       // A write that changes a run's status makes every answer in the window
       // stale, so the next read asks the server again.
@@ -388,6 +395,12 @@
         if (!deps.clawRunHistory) return;
         const focusRunId = deps.pendingClawRunFocusId;
         deps.pendingClawRunFocusId = "";
+        // A targeted run (notification / calendar link) is the one entry that
+        // reveals the center panel; a plain first-screen load leaves it hidden
+        // and only feeds the sidebar zone.
+        if (focusRunId) clawRunHistoryRevealRequested = true;
+        const panelReveal = Boolean(focusRunId) || clawRunHistoryRevealRequested;
+        if (panelReveal) deps.clawRunHistory.hidden = false;
         const visibilityEpoch = clawRunHistoryVisibilityEpoch;
         setClawRunHistoryStatus("");
         if (clawRunHistoryLoading) clawRunHistoryLoading.hidden = false;
@@ -435,6 +448,7 @@
             // Empty history must not leave an empty list container visible.
             if (clawRunHistoryEmpty) clawRunHistoryEmpty.hidden = false;
             renderSidebarRuns(visibleRuns);
+            if (!panelReveal) deps.clawRunHistory.hidden = true;
             return;
           }
           if (clawRunHistoryList) clawRunHistoryList.hidden = false;
@@ -455,12 +469,14 @@
             }
           }
           renderSidebarRuns(visibleRuns);
+          if (!panelReveal) deps.clawRunHistory.hidden = true;
         } catch (error) {
           if (visibilityEpoch !== clawRunHistoryVisibilityEpoch ||
               deps.authState.authenticated !== true || deps.clawRunHistory.hidden) return;
           if (clawRunHistoryLoading) clawRunHistoryLoading.hidden = true;
           if (deps.clawRunHistoryExpand) deps.clawRunHistoryExpand.hidden = true;
           setClawRunHistoryStatus(deps.safeLocalUiMessage(error, deps.clawT("claw-runs-error")), error?.code);
+          if (!panelReveal) deps.clawRunHistory.hidden = true;
         }
       }
       async function loadClawRunHistory(options) {
@@ -475,15 +491,32 @@
       function syncClawRunHistoryVisibility() {
         if (!deps.clawRunHistory) return;
         // Owner-authenticated surface only.
-        const wasVisible = deps.clawRunHistory.hidden === false;
-        const show = deps.authState.authenticated === true
+        const wasVisible = clawRunHistoryWasVisible || deps.clawRunHistory.hidden === false;
+        const inSurface = deps.authState.authenticated === true
           && (deps.shell.dataset.state === "claw" || deps.shell.dataset.state === "chat");
+        // #9564 pre-merge check: on the Claw first screen the center panel
+        // stays hidden (sidebar zone owns the list now). It is revealed only
+        // for a targeted run, keeping download/approval/preview reachable.
+        const show = inSurface && clawRunHistoryRevealRequested;
         deps.clawRunHistory.hidden = !show;
+        clawRunHistoryWasVisible = show;
         if (show) {
           // A returning workspace asks for current data, never an older owner.
           const returning = clawRunHistoryLeftSurface;
           clawRunHistoryLeftSurface = false;
+          deps.clawRunHistory.hidden = false;
           loadClawRunHistory(returning ? { force: true } : undefined);
+        } else if (inSurface) {
+          // First screen: keep the panel hidden but still refresh the data the
+          // sidebar zone renders from (fetch guards on panel.hidden, so unhide
+          // only for the read, then re-hide once cards are drawn).
+          const returning = clawRunHistoryLeftSurface;
+          clawRunHistoryLeftSurface = false;
+          deps.clawRunHistory.hidden = false;
+          loadClawRunHistory(returning ? { force: true } : undefined)
+            .finally(() => {
+              if (!clawRunHistoryRevealRequested) deps.clawRunHistory.hidden = true;
+            });
         }
         else {
           if (wasVisible) clawRunHistoryLeftSurface = true;
@@ -541,8 +574,10 @@
         }
         if (deps.clawRunHistoryExpand) {
           deps.clawRunHistoryExpand.addEventListener("click", () => {
+            // A hidden first-screen panel has no reachable expand control;
+            // reaching this handler means the panel was revealed.
             if (deps.clawRunHistoryInFlight || (deps.clawRunHistoryLimit !== 10 && deps.clawRunHistoryExpand.hidden) ||
-                deps.authState.authenticated !== true || deps.clawRunHistory.hidden) return;
+                deps.authState.authenticated !== true) return;
             if (deps.clawRunHistoryLimit === 10) {
               deps.clawRunHistoryLimit = 30;
             } else {
