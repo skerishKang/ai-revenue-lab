@@ -638,7 +638,7 @@
     function verifyIdentity() {
       if (stopped) return Promise.resolve("");
       if (identityInflight) return identityInflight;
-      if (Date.now() - lastVerifySettledAt < 1500) return lastVerifyAnswer;
+      if (Date.now() - lastVerifySettledAt < 1500) return lastVerifyAnswer; // tier-limit-keep: 2 중복 방지 — 부팅 중 겹치는 신원 읽기를 1.5초 창에서 하나로 합침
       const sequence = ++identityRefreshSeq;
       const pending = refreshIdentity().then(function (key) {
         if (stopped || sequence !== identityRefreshSeq) return "";

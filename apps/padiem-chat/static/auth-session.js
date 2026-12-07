@@ -69,7 +69,7 @@
   // 읽기는 네트워크 요청 하나를 공유하고, 답이 오면 2초까지는 같은 답을 다시 쓴다.
   // 로그아웃·갱신 뒤처럼 지금 서버에 물어야 하는 읽기는 fresh로 강제로 새로 물은 다음
   // 그 답을 캐시에 다시 채운다(뒤따르는 모듈의 재조회를 1회로 모은다).
-  const STATUS_READ_TTL_MS = 2000;
+  const STATUS_READ_TTL_MS = 2000; // tier-limit-keep: 2 중복 방지 — 같은 세션 상태 재조회를 2초까지 하나의 읽기로 나눠 쓰는 창
   let statusInflight = null;
   let statusCache = null;
   async function readAuthStatus(options) {
@@ -108,8 +108,8 @@
       if (bootPainted) return;
       bootPainted = true;
       const drain = () => { while (bootQueue.length) bootQueue.shift()(); };
-      if (typeof window.requestIdleCallback === "function") window.requestIdleCallback(drain, { timeout: 1500 });
-      else setTimeout(drain, 350);
+      if (typeof window.requestIdleCallback === "function") window.requestIdleCallback(drain, { timeout: 1500 }); // tier-limit-keep: 2 중복 방지 — 미룬 부팅 읽기가 1.5초 안에는 반드시 도는 상한
+      else setTimeout(drain, 350); // tier-limit-keep: 2 중복 방지 — requestIdleCallback이 없는 환경의 같은 역할 대기
     };
     if (document.readyState === "complete") start();
     else window.addEventListener("load", start, { once: true, passive: true });
