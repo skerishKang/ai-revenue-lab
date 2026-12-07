@@ -72,6 +72,13 @@
   const STATUS_READ_TTL_MS = 2000; // tier-limit-keep: 2 중복 방지 — 같은 세션 상태 재조회를 2초까지 하나의 읽기로 나눠 쓰는 창
   let statusInflight = null;
   let statusCache = null;
+  // #9565 PR1: 로그인·로그아웃·계정 전환 같은 세션 쓰기의 순간에는 캐시를 버린다.
+  // 그 직후의 읽기(1초 이내라도)는 반드시 서버에 새로 물어 로그인/로그아웃 상태를
+  // 정확히 반영한다. 부트urst 때의 겹친 읽기 공유는 여전히 inflight로 처리된다.
+  function invalidateAuthStatus() {
+    statusCache = null;
+    statusInflight = null;
+  }
   async function readAuthStatus(options) {
     const fresh = !!(options && options.fresh);
     if (!fresh && statusInflight) return statusInflight;
@@ -87,7 +94,9 @@
     let answer;
     try {
       answer = await request;
-      statusCache = { at: Date.now(), answer };
+      // 401(만료·거절)은 답으로 돌려주되 캐시에 묶어 두지 않는다: 다음 읽기는
+      // TTL 안이라도 서버에 다시 물어 만료 뒤의 상태를 정확히 반영한다.
+      statusCache = answer.status === 401 ? null : { at: Date.now(), answer };
     } finally {
       if (statusInflight === request) statusInflight = null;
     }
@@ -115,7 +124,7 @@
     else window.addEventListener("load", start, { once: true, passive: true });
   }
 
-  window.PadiemAuthStatusRead = Object.freeze({ read: readAuthStatus });
+  window.PadiemAuthStatusRead = Object.freeze({ read: readAuthStatus, invalidate: invalidateAuthStatus });
   window.PadiemBootIdle = Object.freeze({
     run: runAfterBootPaint,
     // 시험 하니스·bfcache 복귀처럼 기다리지 않고 미뤄둔 읽기를 지금 드레인해야

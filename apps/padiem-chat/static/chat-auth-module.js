@@ -304,6 +304,9 @@
   }
   async function signOutCurrentAccount() {
     let revocationNote = "";
+    // #9565 PR1: 로그아웃 쓰기의 순간에 상태 공유 캐시를 버린다. 로그아웃 직후
+    // 1초 안의 읽기라도 로그아웃 상태를 새로 읽어야 한다.
+    window.PadiemAuthStatusRead?.invalidate();
     try {
       if (deps.authState.shared_login_enabled === true && deps.authState.shared_session_present === true) {
         const sharedLogout = await fetch("/auth/shared/logout", { method: "POST", headers: { "Accept": "application/json" }, cache: "no-store" });
