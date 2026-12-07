@@ -85,7 +85,7 @@ def test_project_and_recent_history_keep_accessible_secondary_actions():
     ):
         assert needle in APP
     row_selector = "html body .app-shell .sidebar :is(.project-row, .history-row)"
-    row, = (rule.declarations for rule in rules_for_sheet("sidebar-unified.css")
+    row, = (rule.declarations for rule in rules_for_sheet("sidebar.css")
             if rule.selectors == [row_selector])
     assert row["display"] == "flex"
     assert row["min-height"] == "46px"
@@ -103,11 +103,10 @@ def test_project_and_recent_history_keep_accessible_secondary_actions():
 
 def test_css_loaded_last_and_both_section_headings_start_on_same_axis():
     assert 'src="./conversation-search.js"' in HTML
-    assert HTML.index('href="./sidebar-unified.css"') > HTML.index(
-        'href="./shared-six-panel-frame.css"'
-    )
+    assert 'href="./sidebar-unified.css"' not in HTML
+    assert HTML.count('href="./sidebar.css"') == 1
     assert HTML.index('href="./sidebar-section-controls.css"') > HTML.index(
-        'href="./sidebar-unified.css"'
+        'href="./sidebar.css"'
     )
     rules = rules_for_sheet("sidebar-section-controls.css")
     heading, = (rule.declarations for rule in rules if rule.selectors == [
@@ -123,6 +122,12 @@ def test_css_loaded_last_and_both_section_headings_start_on_same_axis():
         "html body .app-shell .sidebar :is(#projectsSection, #historySection) > .section-heading-row .sidebar-section-toggle-label",
     ])
     assert h2 == {"margin": "0", "color": "var(--muted)", "font-size": "12px", "font-weight": "700"}
-    assert "#workspaceNav" not in CSS
-    assert "calendarNavButton" not in CSS
-    assert "connectorsNavButton" not in CSS
+    sidebar_rules = rules_for_sheet("sidebar.css")
+    sidebar_selectors = " ".join(s for rule in sidebar_rules for s in rule.selectors)
+    assert "calendarNavButton" not in sidebar_selectors
+    assert "connectorsNavButton" not in sidebar_selectors
+    expanded_nav, = (rule.declarations for rule in sidebar_rules
+                     if rule.selectors == [
+                         "html body .app-shell .sidebar:has(#utilSubmenu:not([hidden])) #workspaceNav"
+                     ])
+    assert expanded_nav == {"flex": "0 0 auto", "min-height": "0", "max-height": "none", "overflow": "visible"}

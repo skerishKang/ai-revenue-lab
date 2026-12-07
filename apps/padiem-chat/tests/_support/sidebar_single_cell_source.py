@@ -13,7 +13,7 @@ def html() -> str:
 
 
 def css() -> str:
-    return claw_static.sheet("sidebar-unified.css")
+    return claw_static.sheet("sidebar.css")
 
 
 def app() -> str:

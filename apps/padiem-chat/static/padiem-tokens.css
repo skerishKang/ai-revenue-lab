@@ -86,7 +86,7 @@
   --themes-c3-empty-copy-ink: var(--muted);
   --themes-c3-page-background: var(--bg);
   /* #8210: 왼쪽 메뉴의 칸 규격 — 여백·모서리·높이를 한 곳에서 정한다. */
-  /* #7811 token-family --sidebar sha256=5fac2d2c2fcc8e810b3bc28c327c4b140a00ef3825eefa9269f6adc60aee2a5e */
+  /* #7811 token-family --sidebar sha256=008923ac36deb7a793cbf6a6548a6913959d70d4cf10eac39deec9f0d06aac3c */
   --sidebar-utility-avatar-ink: #17324a;
   --sidebar-utility-avatar-edge: #52677a;
   --sidebar-utility-expired-ink: #7f1d1d;
@@ -991,7 +991,6 @@
   --mcp-consent-capability-wash: rgba(47, 93, 80, 0.07);
   --mcp-consent-scope-edge: #d8d8e0;
 
-  /* #7811 token-family --sidebar-unified sha256=674c0adebe31dee6b569e99beb8362520e762500f56b8615e3244a2da939a550 */
   /* #7811 C2 sidebar-unified(261125): 동작 칸의 키보드 초점 씻김.
      여전히 칠해지는 마지막 전용 색만 보존하고, 뒤 행 상태가 대체한 두 토큰은
      #7811 C4에서 제거한다. 다섯 테마에서 같은 값이므로 :root에만 둔다. */

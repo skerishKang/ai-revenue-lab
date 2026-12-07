@@ -85,7 +85,14 @@ def test_profile_reuses_existing_login_settings_contract():
     assert has("settings", "deps.closeProfilePanel();")
     assert has("app", "settingsModule().wireSettingsDialog();")
     assert has("app", "closeProfilePanel(true)")
-    assert css_value(".sidebar-account .account-profile-toggle", "min-height") == "44px"
+    assert css_value(".sidebar-account .account-profile-toggle", "min-height") == "var(--sidebar-control-height)"
+    assert css_value(".sidebar-account .account-profile-toggle", "border-radius") == "var(--sidebar-control-radius)"
+    assert css_value(".sidebar-account .account-profile-toggle", "padding") == "0 var(--sidebar-control-inset)"
+    assert css_value(".sidebar-account .account-profile-toggle", "margin") == "0"
+    assert css_value(".sidebar-account .profile-guest-menu-button", "display") == "inline-flex"
+    assert css_value('.sidebar-account[data-account-state="signed_in"] .profile-guest-menu-button', "display") == "none"
+    assert css_value('.sidebar-account[data-account-state="pending"] .profile-guest-menu-button', "display") == "none"
+    assert css_value('.sidebar-account[data-account-state="unreachable"] .profile-guest-menu-button', "display") == "none"
     assert css_value(".sidebar-account .account-profile-settings", "min-height") == "44px"
     for fragment in ("fetch(", "innerHTML", "localStorage"):
         assert section_lacks(
