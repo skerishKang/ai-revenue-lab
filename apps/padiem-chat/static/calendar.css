@@ -25,7 +25,10 @@
   gap: 14px;
   padding: 28px clamp(18px, 4vw, 44px) 40px;
   margin: 0 auto;
-  width: 100%;
+  /* #9566: 자체 960px 폭 규칙을 지우고 공통 틀 폭 토큰을 읽는다(유리가 아닌
+     테마의 기본값은 대화 판과 같은 식). 좁은 창 값은 shared-six-panel-frame.css
+     의 좁은 창 규칙이 이긴다. */
+  width: var(--padiem-six-panel-width, min(var(--workspace-width, 1000px), calc(100% - 64px)));
   box-sizing: border-box;
 }
 
@@ -661,16 +664,11 @@ html[data-theme="padiem-glass"] body .app-shell[data-state="calendar"] .calendar
 @media (max-width: 720px) {
  html[data-theme="padiem-glass"] body .app-shell[data-state="calendar"] .calendar-view {
    margin: 10px auto 26px;
-   width: min(760px, calc(100% - 30px));
+   /* #9566: 대화 판의 640px 이하 값(100% - 26px)과 맞춘다(24px→26px). */
+   width: calc(100% - 26px);
    min-height: calc(100vh - 88px);
    padding: 18px 12px 28px;
    border-radius: var(--radius-lg);
- }
-}
-/* #9566: 640px 이하에서는 대화 판과 같은 폭 식(100% - 26px)으로 맞춘다. */
-@media (max-width: 640px) {
- html[data-theme="padiem-glass"] body .app-shell[data-state="calendar"] .calendar-view {
-   width: calc(100% - 26px);
  }
 }
 .calendar-visual {

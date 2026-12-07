@@ -19,7 +19,8 @@
   flex-direction: column;
   gap: 14px;
   box-sizing: border-box;
-  width: 100%;
+  /* #9566: 자체 960px 폭 규칙을 지우고 공통 틀 폭 토큰을 읽는다. */
+  width: var(--padiem-six-panel-width, min(var(--workspace-width, 1000px), calc(100% - 64px)));
   margin: 0 auto;
   padding: 28px clamp(18px, 4vw, 44px) 40px;
 }
