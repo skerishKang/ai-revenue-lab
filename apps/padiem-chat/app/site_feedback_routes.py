@@ -19,6 +19,7 @@ from .site_feedback_store import (ACCOUNT_NAME_CHARS, BODY_CHARS, EXTERNAL_CATEG
                                  INGEST_EVENTS, SITE_FEEDBACK_ID, SITE_KEYS, STATUSES)
 from .lovetree_ops_outbox import (CHAT_STATUS_TO_EXTERNAL, outbox_state,
                                   reply_config, schedule_dispatch)
+from .view_only_privacy import view_only_masked
 
 SITE_ORIGINS = {
     'miraen-home': ('https://councillor-prototype-v2.pages.dev',),
@@ -432,9 +433,11 @@ async def admin_site_feedback(request):
         else:
             item['outbox'] = []
         items.append(item)
-    return _response({'ok': True, 'feedback': items,
+    # #9555: 보기 전용 세션의 받은함은 보낸 사람 이름(외부 계정 이름·표시)을
+    # 가려 내보낸다. 의견 본문은 디자인에 필요하므로 그대로 둔다.
+    return _response(view_only_masked(request, {'ok': True, 'feedback': items,
                       'next_cursor': next_cursor,
-                      'sites': sorted(sites) if role == 'site' else sorted(SITE_KEYS)})
+                      'sites': sorted(sites) if role == 'site' else sorted(SITE_KEYS)}))
 
 
 async def admin_site_feedback_status(request):

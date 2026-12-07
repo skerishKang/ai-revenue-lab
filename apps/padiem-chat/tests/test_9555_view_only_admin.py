@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 import sqlite3
 from pathlib import Path
@@ -108,12 +109,22 @@ class _StaticSlotSource:
         }
 
 
+# #9555: 관리자 화면의 쓰기 표면 접두 목록. /admin-models 화면이 부르는 쓰기
+# API(모델 저장·등록, 등급 정책, 프로바이더 등록·시험 호출, 키 슬롯, 대화
+# 옵션, 실행 경로)는 전부 /api/admin/* 아래에 있다. 새 관리자 쓰기 표면이 이
+# 접두 밖에 생기면 여기에 접두를 넣고 그 경로를 _central_admin 가드로 막는다.
+# 화면이 부르는 유일한 접두 밖 POST는 /api/auth/password/login(재인증)이며,
+# 이는 인증 엔드포인트로 관리자 쓰기가 아니고 보기 전용 계정의 로그인도
+# 열려 있어야 하므로 목록에 넣지 않는다.
+ADMIN_WRITE_PREFIXES = ("/api/admin/",)
+
+
 def _admin_routes(app) -> list[tuple[str, str]]:
     """The live route table, not a frozen list: a new admin write path joins here."""
     rows = set()
     for route in app.routes:
         path = getattr(route, "path", "")
-        if not path.startswith("/api/admin/"):
+        if not path.startswith(ADMIN_WRITE_PREFIXES):
             continue
         for method in getattr(route, "methods", None) or set():
             if method in {"HEAD", "OPTIONS"}:
@@ -154,8 +165,8 @@ def _code(response) -> str | None:
         return None
 
 
-def test_every_admin_write_route_refuses_the_view_only_role_and_only_it():
-    app, _ = _app(_seed_db())
+def _refuse_every_admin_write(app) -> list[tuple[str, str]]:
+    """전수 단언: 살아 있는 라우트 표의 쓰기를 보기 전용 세션으로 모두 치른다."""
     writes = [(m, p) for m, p in _admin_routes(app) if m != "GET"]
     # 목록이 비면 이 시험은 아무 것도 증명하지 못한다: 최소 개수를 고정한다.
     assert len(writes) >= 20, writes
@@ -168,9 +179,33 @@ def test_every_admin_write_route_refuses_the_view_only_role_and_only_it():
         super_response = _ask(app, method, path, SUPER, body={})
         assert super_response.status_code != 403, (method, path, _code(super_response))
         refused.append((method, path))
+    return refused
+
+
+def test_every_admin_write_route_refuses_the_view_only_role_and_only_it():
+    app, _ = _app(_seed_db())
+    _refuse_every_admin_write(app)
     # 역할 변경 쓰기도 거절되며, 코드는 전용 것이다.
     codes = {_code(_ask(app, "POST", "/api/admin/roles", VIEW, body={}))}
     assert "role_management_forbidden" in codes
+
+
+def test_the_exhaustive_refusal_fails_when_a_guard_stops_refusing(monkeypatch):
+    """변이 시험: 가드가 거절을 멈추면 전수 단언이 반드시 실패한다.
+
+    가드가 모두를 관리자로 통과시키는 변이를 하나 넣어 보고, 전수 단언이
+    AssertionError로 실패하는 것을 확인한다. 그래야 새 쓰기 경로나 가드 빠짐이
+    이 시험 묶음을 조용히 통과하지 않는다고 말할 수 있다.
+    """
+    app, _ = _app(_seed_db())
+    authority = app.state.central_model_admin_authorizer
+
+    async def everyone_passes(*, user_id):
+        return True
+
+    monkeypatch.setattr(type(authority), "is_global_model_admin", everyone_passes)
+    with pytest.raises(AssertionError):
+        _refuse_every_admin_write(app)
 
 
 def test_view_only_reads_open_and_match_the_super_admin_status():
@@ -266,6 +301,136 @@ def test_the_stored_role_survives_the_widened_check_and_the_audit_keeps_old_name
         "SELECT previous_role FROM platform_admin_role_audit "
         "ORDER BY id DESC LIMIT 1").fetchone()
     assert audit[0] == "ADMIN"
+
+
+# ---- 보기 전용 읽기의 개인정보 가림 ------------------------------------------
+# #9555: 보기 전용 세션의 응답은 회원의 이메일·이름을 서버에서 가린다.
+# 총관리자 응답은 원본 그대로다. 의견 본문은 디자인에 필요하므로 그대로 둔다.
+
+
+def _give_member_identity(db, *, email="member@example.test", name="김보기"):
+    db.execute("UPDATE users SET email=?, display_name=? WHERE id=?",
+               (email, name, MEMBER))
+
+
+def test_view_only_member_list_masks_identity_and_the_super_admin_sees_it_as_is():
+    db = _seed_db()
+    _give_member_identity(db)
+    app, _ = _app(db)
+    view = _ask(app, "GET", "/api/admin/members", VIEW)
+    assert view.status_code == 200
+    row = next(m for m in view.json()["members"] if m["id"] == MEMBER)
+    assert row["email"] == "me***@example.test"
+    assert row["display_name"] == "김*"
+    super_response = _ask(app, "GET", "/api/admin/members", SUPER)
+    assert super_response.status_code == 200
+    row = next(m for m in super_response.json()["members"] if m["id"] == MEMBER)
+    assert row["email"] == "member@example.test"
+    assert row["display_name"] == "김보기"
+
+
+def test_view_only_member_detail_masks_identity_and_the_super_admin_sees_it_as_is():
+    db = _seed_db()
+    _give_member_identity(db, email="sender@example.test", name="이의견")
+    app, _ = _app(db)
+    view = _ask(app, "GET", f"/api/admin/members/{MEMBER}", VIEW)
+    assert view.status_code == 200
+    member = view.json()["member"]
+    assert member["email"] == "se***@example.test"
+    assert member["display_name"] == "이*"
+    super_response = _ask(app, "GET", f"/api/admin/members/{MEMBER}", SUPER)
+    assert super_response.json()["member"]["email"] == "sender@example.test"
+    assert super_response.json()["member"]["display_name"] == "이의견"
+
+
+def _seed_feedback(db):
+    _give_member_identity(db, email="sender@example.test", name="이의견")
+    db.execute("UPDATE users SET ai_tester=1 WHERE id=?", (MEMBER,))
+    db.execute(
+        "INSERT INTO product_feedback (id, user_id, body, screen_json, status,"
+        " created_day, created_at, updated_at) VALUES (?,'" + MEMBER + "',?,?,?,?,?,?)",
+        ("fb_" + "ab" * 16, "의견 본문입니다", None, "new", "2026-12-07",
+         "2026-12-07T00:00:00Z", "2026-12-07T00:00:00Z"))
+
+
+def test_view_only_feedback_inbox_masks_the_sender_and_keeps_the_body():
+    db = _seed_db()
+    _seed_feedback(db)
+    app, _ = _app(db)
+    view = _ask(app, "GET", "/api/admin/feedback", VIEW)
+    assert view.status_code == 200
+    item = view.json()["feedback"][0]
+    assert item["body"] == "의견 본문입니다"
+    assert item["sender_email"] == "se***@example.test"
+    assert item["sender_display"] == "이*"
+    super_response = _ask(app, "GET", "/api/admin/feedback", SUPER)
+    assert super_response.status_code == 200
+    item = super_response.json()["feedback"][0]
+    assert item["body"] == "의견 본문입니다"
+    assert item["sender_email"] == "sender@example.test"
+    assert item["sender_display"] == "이의견"
+
+
+def _seed_site_feedback(db):
+    db.execute(
+        "INSERT INTO site_feedback (id, site, body, status, created_day, created_at,"
+        " updated_at, external_is_ai_customer, external_account_name)"
+        " VALUES (?,?,?,?,?,?,?,?,?)",
+        ("sf_" + "cd" * 16, "lovetree", "사이트 의견입니다", "new", "2026-12-07",
+         "2026-12-07T00:00:00Z", "2026-12-07T00:00:00Z", 1, "러브유저"))
+
+
+def test_view_only_site_feedback_masks_the_sender_label_and_keeps_the_body():
+    db = _seed_db()
+    _seed_site_feedback(db)
+    app, _ = _app(db)
+    view = _ask(app, "GET", "/api/admin/site-feedback", VIEW)
+    assert view.status_code == 200
+    item = view.json()["feedback"][0]
+    assert item["body"] == "사이트 의견입니다"
+    assert item["sender_label"] == "러* · AI 고객"
+    assert item["external_account_name"] == "러*"
+    super_response = _ask(app, "GET", "/api/admin/site-feedback", SUPER)
+    assert super_response.status_code == 200
+    item = super_response.json()["feedback"][0]
+    assert item["body"] == "사이트 의견입니다"
+    assert item["sender_label"] == "러브유저 · AI 고객"
+    assert item["external_account_name"] == "러브유저"
+
+
+def test_view_only_ops_audit_masks_the_actor_label_and_keeps_the_id():
+    db = _seed_db()
+    db.execute("UPDATE users SET display_name='박감사' WHERE id=?", (MEMBER,))
+    db.execute(
+        "INSERT INTO ops_audit_log (id, actor_user_id, action, target_type,"
+        " target_id, detail_json, created_at) VALUES (?,?,?,?,?,?,?)",
+        ("aud_" + "ef" * 16, MEMBER, "member_detail_view", "member", MEMBER,
+         "{}", "2026-12-07T00:00:00Z"))
+    app, _ = _app(db)
+    view = _ask(app, "GET", "/api/admin/ops-audit", VIEW)
+    assert view.status_code == 200
+    row = view.json()["audit"][0]
+    assert row["actor_label"] == "박*"
+    assert row["actor_user_id"] == MEMBER
+    super_response = _ask(app, "GET", "/api/admin/ops-audit", SUPER)
+    assert super_response.status_code == 200
+    row = super_response.json()["audit"][0]
+    assert row["actor_label"] == "박감사"
+    assert row["actor_user_id"] == MEMBER
+
+
+def test_the_admin_key_list_never_carries_a_plaintext_key():
+    db, _store = _persona_key_db()
+    app, _ = _app(db)
+    response = _ask(app, "GET", "/api/admin/persona-keys", VIEW)
+    assert response.status_code == 200
+    body = response.json()
+    text = json.dumps(body, ensure_ascii=False)
+    # 평문 키는 어떤 필드로도 나가지 않는다. 목록은 프리픽스만 실는다.
+    assert KEY not in text
+    row = body["persona_keys"][0]
+    assert row["key_prefix"]
+    assert "key" not in row
 
 
 # ---- 키 세션 경계 -----------------------------------------------------------
