@@ -11,6 +11,7 @@ from starlette.responses import JSONResponse
 from .auth_routes import auth_ready, current_user_id
 from .central_model_control_routes import _central_admin
 from .ops_member_store import MemberMissing, OpsMemberUnavailable
+from .view_only_privacy import view_only_masked
 
 _NO_STORE = {'Cache-Control': 'private, no-store, max-age=0', 'Pragma': 'no-cache',
              'X-Content-Type-Options': 'nosniff'}
@@ -53,7 +54,8 @@ async def admin_members(request):
         return _error('ops_member_invalid_request', 400)
     except OpsMemberUnavailable:
         return _error('ops_member_unavailable', 503)
-    return _response({'ok': True, 'members': members, 'next_cursor': next_cursor})
+    return _response(view_only_masked(
+        request, {'ok': True, 'members': members, 'next_cursor': next_cursor}))
 
 
 async def admin_member_detail(request):
@@ -76,7 +78,7 @@ async def admin_member_detail(request):
         # Opening a member's detail is a read an audit row must remember.
         await audit.append(actor_user_id=actor, action='member_detail_view',
                            target_type='member', target_id=user_id)
-    return _response({'ok': True, 'member': member})
+    return _response(view_only_masked(request, {'ok': True, 'member': member}))
 
 
 async def admin_ops_audit(request):
@@ -103,7 +105,9 @@ async def admin_ops_audit(request):
             except Exception:
                 label = None
         row['actor_label'] = label or '확인 불가'
-    return _response({'ok': True, 'audit': rows})
+    # #9555: 보기 전용 세션의 감사 기록은 행위자의 이메일·이름을 가려 내보낸다.
+    # 사용자 식별자는 화면 연결에 쓰이므로 그대로 둔다.
+    return _response(view_only_masked(request, {'ok': True, 'audit': rows}))
 
 
 def register_ops_member_routes(routes: list) -> None:

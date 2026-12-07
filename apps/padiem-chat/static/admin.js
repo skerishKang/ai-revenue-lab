@@ -5,7 +5,12 @@
   const B66_ADMIN_ORIGIN = String(
     (window.PADIEM_ADMIN_CONFIG || {}).b66AdminOrigin || ""
   ).replace(/\/+$/, "");
-  const ROLE_LABELS = Object.freeze({ SUPER_ADMIN: "SUPER_ADMIN · 총괄 관리자", ADMIN: "ADMIN · 관리자" });
+  const ROLE_LABELS = Object.freeze({
+    SUPER_ADMIN: "SUPER_ADMIN · 총괄 관리자",
+    ADMIN: "ADMIN · 관리자",
+    // #9555 0단계: 디자인 작업용 보기 전용 관리자. 화면은 열리고 쓰기는 서버가 막는다.
+    VIEW_ONLY: "VIEW_ONLY · 보기 전용 관리자",
+  });
   const CAPABILITY_ROWS = Object.freeze([
     ["admin_hub", "총관리자 허브"],
     ["role_management", "관리자 역할 지정·해제 (SUPER_ADMIN 전용)"],
@@ -159,6 +164,8 @@
         : {};
       const role = typeof data.role === "string" ? data.role : null;
       setRole(role);
+      // #9555 0단계: 보기 전용 역할이면 화면의 쓰기 단추를 비활성으로 바꾼다.
+      if (window.PadiemAdminViewOnly) window.PadiemAdminViewOnly.setRole(role);
       if (data.authenticated !== true || !role) {
         showGate(capabilities, data.authenticated === true);
         return;

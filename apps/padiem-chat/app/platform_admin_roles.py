@@ -21,7 +21,14 @@ from .history import _password_user_id, _row_to_dict, _user_id
 
 ROLE_ADMIN = "ADMIN"
 ROLE_SUPER_ADMIN = "SUPER_ADMIN"
-ROLES = frozenset((ROLE_ADMIN, ROLE_SUPER_ADMIN))
+# #9555 0단계: 디자인 작업용 보기 전용 관리자. 관리자 화면의 읽기는 열고
+# 쓰기는 문(_central_admin)에서 메서드로 막는다. 키 로그인과 키 발급은
+# 이 역할에서만 열리고, ADMIN·SUPER_ADMIN은 기존처럼 막힌다.
+ROLE_VIEW_ONLY = "VIEW_ONLY"
+ROLES = frozenset((ROLE_ADMIN, ROLE_SUPER_ADMIN, ROLE_VIEW_ONLY))
+# 저장·실행·삭제를 할 수 있는 온전한 관리자 역할. 키 발급·로그인 금지와
+# B66 플랫폼 정책 권한은 이 둘에만 묻는다.
+POWER_ROLES = frozenset((ROLE_ADMIN, ROLE_SUPER_ADMIN))
 _UID = re.compile(r"usr_[0-9a-f]{32}\Z")
 
 

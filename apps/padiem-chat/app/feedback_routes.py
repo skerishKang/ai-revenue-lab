@@ -13,6 +13,7 @@ from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
 from .central_model_control_routes import _central_admin
 from .feedback_store import BODY_CHARS, FEEDBACK_ID, STATUSES, FeedbackDailyLimit, FeedbackOwnerMissing
 from .same_origin_guard import expected_browser_origins
+from .view_only_privacy import view_only_masked
 
 _NO_STORE = {'Cache-Control': 'private, no-store, max-age=0', 'Pragma': 'no-cache',
              'X-Content-Type-Options': 'nosniff'}
@@ -238,8 +239,12 @@ async def admin_feedback(request):
             await audit.append(actor_user_id=actor, action='feedback_inbox_view',
                                target_type='feedback', target_id='all',
                                detail={'status': status, 'count': len(items)})
-        return _response({'ok': True, 'feedback': items,
-                          'next_cursor': next_cursor, 'limits': _limits(request)})
+        # #9555: 보기 전용 세션의 받은함은 보낸 사람의 이메일·이름을 가려
+        # 내보낸다. 의견 본문은 디자인에 필요하므로 그대로 둔다.
+        return _response(view_only_masked(
+            request,
+            {'ok': True, 'feedback': items,
+             'next_cursor': next_cursor, 'limits': _limits(request)}))
     except Exception:
         return _error('feedback_unavailable', 503)
 

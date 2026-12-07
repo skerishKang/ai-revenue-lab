@@ -16,6 +16,7 @@
   const PROVIDER_MESSAGES = {
     authentication_required: "로그인이 필요합니다. 총관리자 계정으로 다시 로그인해 주세요.",
     global_model_admin_forbidden: "대표(owner) 계정만 사용할 수 있습니다.",
+    view_only_admin_forbidden: "보기 전용 계정은 저장할 수 없습니다.",
     central_admin_not_configured: "관리자 권한 확인이 구성되지 않았습니다.",
     central_admin_authority_unavailable: "관리자 권한을 확인하지 못했습니다. 잠시 뒤 다시 시도해 주세요.",
     b14_model_ops_unconfigured: "B14 연결이 구성되지 않아 저장할 수 없습니다.",

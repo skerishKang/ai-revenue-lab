@@ -15,6 +15,13 @@ from typing import Any
 
 from .d1_rows import rows_from_result
 
+# #9555 0단계: 키 차수는 온전한 관리자(ADMIN·SUPER_ADMIN)에게만 닫혀 있다. 저장된
+# 보기 전용 관리자는 키 로그인·발급·세션 유지를 그대로 쓴다(디자인 작업용 계정이
+# 이 역할로 키 로그인해 관리자 화면에 들어온다). 이 조각을 쓰는 모든 질의가 하나의
+# 뜻을 공유한다: 역할 행이 있어도 온전한 관리자 역할이 아니면 막지 않는다.
+_NO_POWER_ROLE = ("NOT EXISTS (SELECT 1 FROM platform_admin_roles a "
+                  "WHERE a.user_id={ref} AND a.role IN ('ADMIN', 'SUPER_ADMIN'))")
+
 KEY_RE = re.compile(r"pak_[A-Za-z0-9_-]{43}\Z")
 KEY_ID_RE = re.compile(r"pkey_[0-9a-f]{32}\Z")
 ACCOUNT_RE = re.compile(r"usr_[0-9a-f]{32}\Z")
@@ -72,16 +79,16 @@ class PersonaKeyStore:
 
     async def is_ai_customer(self, user_id: str) -> bool:
         rows = await self._rows(
-            "SELECT ai_tester FROM users WHERE id=? AND NOT EXISTS "
-            "(SELECT 1 FROM platform_admin_roles a WHERE a.user_id=users.id)", user_id)
+            "SELECT ai_tester FROM users WHERE id=? AND "
+            + _NO_POWER_ROLE.format(ref="users.id"), user_id)
         return bool(rows) and rows[0].get("ai_tester") == 1
 
     async def has_key_for_ai_customer(self, user_id: str) -> bool:
         """Whether persona access applies, including accounts with only revoked keys."""
         rows = await self._rows(
             "SELECT 1 FROM users u JOIN persona_keys k ON k.user_id=u.id "
-            "WHERE u.id=? AND u.ai_tester=1 AND NOT EXISTS "
-            "(SELECT 1 FROM platform_admin_roles a WHERE a.user_id=u.id) LIMIT 1", user_id)
+            "WHERE u.id=? AND u.ai_tester=1 AND " + _NO_POWER_ROLE.format(ref="u.id")
+            + " LIMIT 1", user_id)
         return bool(rows)
 
     async def live_persona_key_identity(self, user_id: str) -> dict | None:
@@ -89,8 +96,7 @@ class PersonaKeyStore:
         rows = await self._rows(
             "SELECT u.id, u.email, c.created_at AS credential_epoch FROM users u "
             "LEFT JOIN password_credentials c ON c.user_id=u.id "
-            "WHERE u.id=? AND u.ai_tester=1 AND NOT EXISTS "
-            "(SELECT 1 FROM platform_admin_roles a WHERE a.user_id=u.id) AND EXISTS "
+            "WHERE u.id=? AND u.ai_tester=1 AND " + _NO_POWER_ROLE.format(ref="u.id") + " AND EXISTS "
             "(SELECT 1 FROM persona_keys k WHERE k.user_id=u.id AND k.revoked_at IS NULL) "
             "LIMIT 1", user_id)
         return rows[0] if rows else None
@@ -114,16 +120,15 @@ class PersonaKeyStore:
     async def find_live_by_key(self, key: str) -> dict | None:
         """The live key row for this raw key, only while the account is still an AI customer."""
         rows = await self._rows(
-            _SELECT + " WHERE k.key_hash=? AND k.revoked_at IS NULL AND NOT EXISTS "
-            "(SELECT 1 FROM platform_admin_roles a WHERE a.user_id=k.user_id)", hash_key(key))
+            _SELECT + " WHERE k.key_hash=? AND k.revoked_at IS NULL AND "
+        + _NO_POWER_ROLE.format(ref="k.user_id"), hash_key(key))
         if not rows or rows[0].get("ai_tester") != 1:
             return None
         return rows[0]
 
     async def is_revoked(self, key_id: str) -> bool:
         rows = await self._rows(
-            _SELECT + " WHERE k.id=? AND NOT EXISTS "
-            "(SELECT 1 FROM platform_admin_roles a WHERE a.user_id=k.user_id)", key_id)
+            _SELECT + " WHERE k.id=? AND " + _NO_POWER_ROLE.format(ref="k.user_id"), key_id)
         return not rows or rows[0].get("ai_tester") != 1 or bool(rows[0].get("revoked_at"))
 
     async def touch(self, key_id: str) -> None:
