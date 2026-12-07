@@ -61,6 +61,9 @@ def test_profile_reuses_existing_login_settings_contract():
     assert css_value(".sidebar-account .account-name", "grid-column") == "2"
     assert css_value(".sidebar-account .account-name", "grid-row") == "1"
     assert css_value(".sidebar-account .account-name", "pointer-events") == "none"
+    assert css_value(".sidebar-account .login-button", "grid-column") == "3"
+    assert css_value(".sidebar-account .login-button", "grid-row") == "1"
+    assert css_value(".sidebar-account .login-button", "z-index") == "3"
     assert has("app", "accountContainer?.prepend(profileToggle)")
     assert lacks("app", "insertBefore(profileToggle, accountAvatar)")
     assert has("capability", "accountContainer.insertBefore(accountAvatar, accountName)")

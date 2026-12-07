@@ -80,9 +80,10 @@
     "apps/padiem-chat/static/sidebar-history-scroll-edge.css": null
   },
   "main_drift_overlap": {
-    "added_main_commits": 0,
+    "added_main_commits": 1,
+    "observed_main_sha": "836921336763c6e18e8cb5484f754b78f6862675",
     "sidebar_css_or_pixel_contract_overlap": false,
-    "decision": "Validate the exact CSS revision against the pinned base."
+    "decision": "Carry forward unrelated admin authority and admin-page drift; validate the exact CSS revision against the pinned base."
   },
   "second_slice_snapshot": {
     "role": "C4 desktop history scroll, first half",
