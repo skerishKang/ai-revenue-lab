@@ -14,9 +14,10 @@ import pytest
 from _support.glass_browser_9407 import AUTH, calendar_browser, calendar_site
 
 
-@pytest.mark.parametrize("width,minimum", ((1100, 580), (1190, 570), (1440, 620), (1920, 900)))
+@pytest.mark.parametrize("width", (1100, 1190, 1440, 1920))
 def test_glass_quote_work_card_fits_actions_beside_visible_portrait(
-        calendar_browser, calendar_site, width, minimum):
+        calendar_browser, calendar_site, width):
+    """Glass quote card width equals the shared tool-frame width (2026-12-07 17:41 decision)."""
     page = calendar_browser.new_page(viewport={"width": width, "height": 900})
     page.route("**/api/auth/status", lambda route: route.fulfill(
         status=200, content_type="application/json", body=json.dumps(AUTH)))
@@ -24,6 +25,11 @@ def test_glass_quote_work_card_fits_actions_beside_visible_portrait(
         page.goto(calendar_site + "?theme=padiem-glass", wait_until="domcontentloaded")
         page.evaluate("document.getElementById('utilNavButton').click()")
         page.locator("#utilView").wait_for(state="visible")
+        # 2026-12-07 17:41 representative decision (#9407 last): the quote
+        # screen keeps the shared tool-frame width; it does not widen to
+        # 580px at 1100px. Measure the frame on the first screen first.
+        frame_width = page.evaluate(
+            "() => document.getElementById('utilView').getBoundingClientRect().width")
         page.locator("#utilAppRoot .util-card").filter(has_text="견적서").click()
         page.locator("#utilView .util-result-actions button").first.wait_for(timeout=15000)
         measurements = page.evaluate("""() => {
@@ -47,7 +53,9 @@ def test_glass_quote_work_card_fits_actions_beside_visible_portrait(
                   shellOpacity:parseFloat(s.opacity),shellWidth:shellBox.width,
                   actionCount:actions.length,refineLines:lines('대화로 다듬기'),clawLines:lines('클로에서 이어서 작업하기')};
         }""")
-        assert measurements["cardWidth"] >= minimum, measurements
+        # The quote card takes the shared frame width at this viewport —
+        # the same width the first screen measured moments ago.
+        assert abs(measurements["cardWidth"] - frame_width) <= 1, (measurements, frame_width)
         assert measurements["cardRight"] <= width - 12, measurements
         assert measurements["pageScroll"] <= 1, measurements
         # The portrait stays painted: it is neither hidden nor shrunk away, and
@@ -56,9 +64,8 @@ def test_glass_quote_work_card_fits_actions_beside_visible_portrait(
         assert measurements["artWidth"] >= 250, measurements
         assert measurements["shellOpacity"] > 0 and measurements["shellWidth"] > 0, measurements
         covered = measurements["cardRight"] - measurements["artLeft"]
-        # #9407 follow-up: at 1100px the 580px action card intentionally
-        # covers up to 40% of the painted portrait, rather than wrapping the
-        # refine/continue buttons. All earlier widths retain the 30% ceiling.
+        # #9407 follow-up: at 1100px the shared-frame card covers up to 40%
+        # of the painted portrait. All earlier widths retain the 30% ceiling.
         maximum_portrait_cover = 0.4 if width == 1100 else 0.3
         assert covered <= maximum_portrait_cover * measurements["artWidth"], measurements
         assert measurements["refineLines"] is not None, measurements
