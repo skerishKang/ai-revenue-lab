@@ -49,6 +49,7 @@ from . import sqlite_settings as sqlite_policy
 from .d1_sqlite import SqliteD1
 from .dispatch_quota import DispatchAwareB14Client, _refund_active_reservation
 from .padiem_super_admin_bootstrap import resolve_super_admin_bootstrap
+from .platform_admin_roles import D1PlatformAdminRoleStore
 from .push_http_transport import build_host_push_transport
 from .grounding import GroundedChatService
 from .history import D1HistoryStore
@@ -1213,6 +1214,11 @@ def build_app(*, outbound_http_client: httpx.AsyncClient | None = None):
         claw_push_vapid_subject=os.getenv("PADIEM_PUSH_VAPID_SUBJECT"),
         claw_push_transport=build_host_push_transport(),
         voice_stt_transport=voice_stt_transport,
+        # #9560 후속: 이 호스트가 유일한 역할 표 저장소다. 연결하지 않으면
+        # 관리자 역할 지정·해제가 store=None에서 AttributeError로 죽고 경로가
+        # 그것을 503 admin_role_store_unavailable로 삼킨다(저장된 역할 전체가
+        # 이 호스트에서 안 읽히는 같은 결함의 다른 얼굴이다).
+        platform_admin_role_store=D1PlatformAdminRoleStore(db),
     )
 
     from .connector_workspace_truth import CloudflareGoogleOAuthWorkspaceTruth

@@ -33,6 +33,12 @@ html[data-theme="padiem-glass"] body .app-shell {
   --padiem-first-screen-inset: max(12px, calc((100dvh - 620px) / 3));
 }
 
+/* #9566: 좁은 창 도구 작업판도 대화 판과 같은 폭(padiem-rich.css의 두 단계
+   값을 clamp 한 줄로). 캘린더 유리 좁은 창 값은 calendar.css에서 맞춤. */
+@media (max-width: 920px) {
+  body .app-shell :is(.calendar-view, .connectors-view, .library-view, .automation-view, .meeting-view, .util-view, .settings-advanced-view) { width: min(760px, calc(100% - clamp(26px, 26px + (100vw - 640px) * 4 / 280, 30px))); }
+}
+
 /* The first screen is one surface. A page opts into it with the layout variant
  * the shell publishes from the page contract in app.js (`conversation`), so the
  * hero container, its layout model and its origin are declared here once and a
@@ -78,7 +84,6 @@ html[data-theme="padiem-glass"] body .app-shell {
     box-sizing: border-box;
     width: var(--padiem-six-panel-width);
     min-width: 0;
-    max-width: none;
     --padiem-six-panel-margin: 16px 0 16px var(--padiem-six-panel-left);
     margin: var(--padiem-six-panel-margin);
     border: 1px solid var(--shared-six-panel-frame-edge);
@@ -200,12 +205,6 @@ html[data-theme="padiem-glass"] body .sidebar :is(.project-manage, .history-dele
 html[data-theme="padiem-glass"] body .sidebar .history-delete:is(:hover, :focus-visible) {
   background: rgba(126,41,48,.72);
 }
-@media (max-width: 920px) {
-  /* Native responsive sizing is preserved; only scrollbar/icon fixes apply. */
-  html body .app-shell .sidebar { scrollbar-gutter: stable; }
-}
-
-
 /* CENTRAL_FIRST_SCREEN_CONTINUITY_20261015
  * A Chat send reuses the same DOM, but old active-only rules had
  * padding 88->44px and composer height 161->222px. Keep first screen

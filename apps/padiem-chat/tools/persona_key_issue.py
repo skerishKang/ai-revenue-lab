@@ -87,21 +87,27 @@ async def run_issue(store, audit, *, account, out, apply=False, label="", admin_
                                            label=label, admin_authority=admin_authority)
     except PersonaKeyError as exc:
         raise ToolError(exc.code.upper()) from None
-    try:
-        confirmation = await confirm_persona_key_email(auth_state, account)
-    except Exception:
+    confirmation = None
+    # #9475 후속: 구글 정준 행은 이메일을 이미 서버가 확인했으므로 확정 RPC가
+    # 필요 없다(계약이 비밀번호 자격 시대를 묶는다). 다른 행은 지금처럼 확인하고
+    # 실패면 즉시 폐기한다.
+    if not await store.is_canonical_google_account(account):
         try:
-            await store.revoke(row["id"])  # auth failed: no usable key may survive
+            confirmation = await confirm_persona_key_email(auth_state, account)
         except Exception:
-            raise ToolError("PERSONA_KEY_ROLLBACK_FAILED") from None
-        raise ToolError("PERSONA_EMAIL_CONFIRMATION_FAILED") from None
+            try:
+                await store.revoke(row["id"])  # auth failed: no usable key may survive
+            except Exception:
+                raise ToolError("PERSONA_KEY_ROLLBACK_FAILED") from None
+            raise ToolError("PERSONA_EMAIL_CONFIRMATION_FAILED") from None
     try:
         write_key_file(path, key, row["id"])
     except Exception:
         await store.revoke(row["id"])      # a key nobody holds must not stay live
         raise ToolError("OUT_WRITE_FAILED") from None
     return [f"persona_key={row['id']}", *lines,
-            f"email_confirmation_updated={confirmation['updated']}", "ok=true"]
+            (f"email_confirmation_updated={confirmation['updated']}" if confirmation
+             else "email_confirmation_updated=not_required"), "ok=true"]
 
 
 def main(argv: list[str] | None = None) -> int:
