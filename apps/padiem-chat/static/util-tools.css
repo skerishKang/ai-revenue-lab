@@ -340,16 +340,15 @@ textarea.util-input {
 .util-result-output strong { font-weight: 750; }
 
 .util-result-actions {
-  display: grid;
-  grid-template-columns: minmax(0, 0.6fr) minmax(0, 0.9fr) minmax(0, 1.1fr) minmax(0, 1.4fr);
+  display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
 .util-result-button {
   min-height: 44px;
-  min-width: 0;
-  width: 100%;
-  padding: 0 8px;
+  padding: 0 12px;
+  white-space: nowrap;
   border: 1px solid var(--line);
   border-radius: var(--radius-pill);
   background: var(--panel);
