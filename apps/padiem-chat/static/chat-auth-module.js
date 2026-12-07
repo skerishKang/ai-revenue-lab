@@ -97,6 +97,17 @@
       deps.settingsAccountEmail.textContent = accountEmail;
       deps.settingsAccountEmail.hidden = !accountEmail;
     }
+    // #9569: 프로필·설정에 내 등급을 보인다. 등급은 입력창에서 바꾸지 않으며
+    // 서버가 확인한 member_grade만 표시한다(선택 등급이 아님).
+    const gradeEl = document.getElementById("settingsAccountGrade");
+    const gradeNameEl = document.getElementById("settingsAccountGradeName");
+    if (gradeEl && gradeNameEl) {
+      const gradeNames = { free: "Padiem Free", plus: "Padiem Plus", pro: "Padiem Pro", max: "Padiem Max", admin: "관리자" };
+      const grade = authenticated && typeof deps.authState.member_grade === "string"
+        ? deps.authState.member_grade.trim().toLowerCase() : "";
+      gradeNameEl.textContent = gradeNames[grade] || "";
+      gradeEl.hidden = !gradeNameEl.textContent;
+    }
     // The advanced settings page carries the same account entries; its data
     // export section stays outside this gate so guests can export too.
     if (deps.advancedAccountSection) {

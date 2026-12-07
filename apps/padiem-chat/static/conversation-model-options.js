@@ -1,4 +1,9 @@
-/* Per-conversation preferences for the shared Chat and Claw composer. */
+/* Per-conversation preferences for the shared Chat and Claw composer.
+ * #9569: 입력창 칩은 등급 칩 하나뿐이다. 등급 패널(#modePresentationPanel)
+ * 맨 위에 내 등급 표시(고르는 것 아님)가 있고 생각 깊이를 고른다. 회원
+ * 메뉴에는 모델 고르기와 입력 길이가 들어가지 않고, 서버도 회원 세션에
+ * 모델 이름·참조를 보내지 않는다(show_models). 관리자 세션의 같은 메뉴에
+ * "모델 고르기 >"와 입력 길이가 더 있다. 대화별 저장 방식은 그대로다. */
 (() => {
   "use strict";
 
@@ -10,19 +15,15 @@
   const length = $("conversationInputLength");
   const notice = $("conversationOptionsNotice");
   const error = $("conversationOptionsStatus");
-  // #9556: 모델 고르기 칩과 팝오버. 등급 칩 옆에 같은 칩 모양으로 붙고,
-  // 누르면 열린 메뉴 안에서 모델·생각 깊이·입력 길이를 고른다.
-  const trigger = $("conversationModelTrigger");
-  const triggerLabel = $("conversationModelTriggerLabel");
-  const panel = $("conversationModelPanel");
-  // 폰(620px 이하)은 자리가 좁아 칩을 하나만 둔다: 모델 고르기 칸을 등급
-  // 패널(#modePresentationPanel)로 옮겨 한 메뉴에서 등급·모델·생각 깊이를
-  // 고르게 한다. 자리는 옮길 뿐 저장 방식·서버 API는 그대로다.
-  const phone = window.matchMedia("(max-width: 620px)");
+  const modelField = root.querySelector("[data-conversation-model-field]");
+  const lengthField = root.querySelector("[data-conversation-length-field]");
+  const chipDepth = $("conversationChipDepth");
+  const tierPill = document.querySelector(".composer-tier-trigger");
+  const depthLabels = { off: "끔", normal: "보통", deep: "깊게" };
+  const gradeNames = { free: "Padiem Free", plus: "Padiem Plus", pro: "Padiem Pro", max: "Padiem Max", admin: "관리자" };
   const currentId = () => window.PadiemChatConversationState?.getConversationId?.() || null;
   const currentTier = () => window.PadiemTierSelection?.get?.() || "free";
   const custom = () => Boolean(window.PadiemCustomSelection?.get?.());
-  const labels = { off: "끔", normal: "보통", deep: "깊게" };
   let data;
   let selection;
   let fetchGeneration = 0;
@@ -36,116 +37,107 @@
   }
 
   function selectedPolicy() {
-    return data?.models?.find((row) => row.ref && row.ref === selection?.model) || data?.models?.[0];
+    return data?.models?.find((row) => row.ref && selection?.model && row.ref === selection.model)
+      || data?.models?.[0];
+  }
+
+  function showModels() {
+    return data?.show_models === true;
+  }
+
+  function depthName(value) {
+    return depthLabels[value] || "";
+  }
+
+  function syncChip() {
+    if (!chipDepth) return;
+    const policy = selectedPolicy();
+    const value = depth.value || selection?.depth || policy?.depth_default || "";
+    const name = depthName(value);
+    chipDepth.textContent = name;
+    chipDepth.hidden = !name;
+    if (tierPill) {
+      const grade = currentTier();
+      const label = gradeNames[grade] || grade;
+      tierPill.setAttribute("aria-label", name ? `${label} · ${name}` : label);
+    }
   }
 
   function setHidden(control, hidden) {
-    control.closest("label").hidden = hidden;
+    const label = control.closest("label");
+    if (label) label.hidden = hidden;
     control.disabled = hidden;
   }
 
   function place() {
-    if (!panel) return;
     const tierPanel = document.getElementById("modePresentationPanel");
-    if (phone.matches && tierPanel) {
-      if (root.parentElement !== tierPanel) {
-        // 등급 목록 바로 뒤에 붙여 한 메뉴 위쪽에서 등급·모델·생각 깊이가
-        // 함께 보이게 한다(맨 뒤에 붙으면 스크롤을 넘겨야 한다).
-        const list = tierPanel.querySelector(".mode-option-list");
-        if (list) list.after(root); else tierPanel.appendChild(root);
-      }
-    } else if (root.parentElement !== panel) {
-      panel.appendChild(root);
+    if (tierPanel && root.parentElement !== tierPanel) {
+      const list = tierPanel.querySelector(".mode-option-list");
+      if (list) list.after(root); else tierPanel.appendChild(root);
     }
-    if (trigger) trigger.hidden = Boolean(phone.matches) || root.hidden;
   }
 
-  function syncTrigger() {
-    if (!trigger || !triggerLabel) return;
-    const policy = selectedPolicy();
-    const chosen = selection?.model
-      ? data?.models?.find((row) => row.ref === selection.model)
-      : data?.models?.[0];
-    const name = chosen ? chosen.label : (policy ? policy.label : "");
-    triggerLabel.textContent = name;
-    trigger.hidden = Boolean(phone.matches) || root.hidden;
-  }
-
-  function closePanel({ restoreFocus = false } = {}) {
-    if (!panel || panel.hidden) return;
-    panel.hidden = true;
-    if (trigger) trigger.setAttribute("aria-expanded", "false");
-    if (restoreFocus) trigger.focus();
-  }
-
-  function openPanel() {
-    if (!panel || root.hidden) return;
-    place();
-    panel.hidden = false;
-    if (trigger) trigger.setAttribute("aria-expanded", "true");
-    const first = panel.querySelector("select:not(:disabled), input:not(:disabled)");
-    if (first) first.focus();
-  }
-
-  if (trigger && panel) {
-    trigger.addEventListener("click", () => {
-      if (panel.hidden) openPanel(); else closePanel({ restoreFocus: true });
-    });
-    trigger.addEventListener("keydown", (event) => {
-      if (event.key === "Escape") closePanel({ restoreFocus: true });
-    });
-    panel.addEventListener("keydown", (event) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        closePanel({ restoreFocus: true });
-      }
-    });
-    document.addEventListener("pointerdown", (event) => {
-      if (!panel || panel.hidden) return;
-      if (panel.contains(event.target) || trigger.contains(event.target)) return;
-      closePanel();
-    });
-    if (typeof phone.addEventListener === "function") {
-      phone.addEventListener("change", () => {
-        place();
-        closePanel();
-        display();
-      });
+  function syncGradeBanner() {
+    const panel = document.getElementById("modePresentationPanel");
+    if (!panel) return;
+    let banner = panel.querySelector("[data-my-grade]");
+    if (!banner) {
+      banner = document.createElement("div");
+      banner.className = "mode-my-grade";
+      banner.dataset.myGrade = "true";
+      banner.setAttribute("role", "note");
+      panel.prepend(banner);
     }
+    const grade = currentTier();
+    const name = gradeNames[grade] || grade;
+    const text = grade === "admin" ? "관리자 등급이에요." : `${name} 등급이에요. 복잡한 작업과 일상 업무에 맞춰 자동으로 골라요.`;
+    banner.textContent = text;
   }
 
   function display() {
     const policy = selectedPolicy();
+    syncGradeBanner();
     if (!policy || custom()) {
       root.hidden = true;
       place();
+      syncChip();
       return;
     }
-    model.replaceChildren(...data.models.map((item, index) =>
-      new Option(index === 0 ? item.label + " (등급 기본)" : item.label, index === 0 ? "" : item.ref)));
-    model.value = data.models[0].ref === selection?.model ? "" : selection?.model || "";
-    depth.replaceChildren(...policy.depth_choices.map((choice) => new Option(labels[choice], choice)));
+    const adminMenu = showModels();
+    // 모델 고르기와 입력 길이는 관리자 메뉴에서만 보인다. 회원 세션은
+    // 서버가 이름·참조·길이 범위를 보내지 않으므로 칸 자체가 없다.
+    if (modelField) modelField.hidden = !adminMenu;
+    if (lengthField) lengthField.hidden = !adminMenu;
+    if (adminMenu) {
+      model.replaceChildren(...data.models.map((item, index) =>
+        new Option(index === 0 ? item.label + " (등급 기본)" : item.label, index === 0 ? "" : item.ref)));
+      model.value = data.models[0].ref === selection?.model ? "" : selection?.model || "";
+      length.min = policy.input_default ?? "";
+      length.max = policy.input_max ?? "";
+      length.value = selection?.input_chars ?? policy.input_default ?? "";
+      $("conversationInputRange").textContent = policy.input_max === null ? ""
+        : policy.input_default?.toLocaleString("ko-KR") + "–" + policy.input_max?.toLocaleString("ko-KR") + "자";
+      setHidden(model, data.models.length < 2);
+      setHidden(length, policy.input_default === null || policy.input_max <= policy.input_default);
+    } else {
+      model.disabled = true;
+      length.disabled = true;
+    }
+    depth.replaceChildren(...policy.depth_choices.map((choice) => new Option(depthLabels[choice], choice)));
     depth.value = selection?.depth || policy.depth_default || "";
-    length.min = policy.input_default ?? "";
-    length.max = policy.input_max ?? "";
-    length.value = selection?.input_chars ?? policy.input_default ?? "";
-    $("conversationInputRange").textContent = policy.input_max === null ? ""
-      : policy.input_default?.toLocaleString("ko-KR") + "–" + policy.input_max?.toLocaleString("ko-KR") + "자";
-
-    setHidden(model, data.models.length < 2);
-    setHidden(depth, policy.depth_choices.length < 2);
-    setHidden(length, policy.input_default === null || policy.input_max <= policy.input_default);
-    root.hidden = model.disabled && depth.disabled && length.disabled && error.hidden;
-    if (root.hidden) closePanel();
+    setHidden(depth, policy.depth_choices.length < 2 && !adminMenu);
+    root.hidden = depth.disabled && error.hidden && (!adminMenu || (model.disabled && length.disabled));
     updateNotice();
-    syncTrigger();
+    syncChip();
     place();
   }
 
   function updateNotice() {
     const policy = selectedPolicy();
-    notice.hidden = (!policy || depth.disabled || depth.value !== "deep" || policy.depth_default === "deep")
-      && (length.disabled || length.valueAsNumber <= policy?.input_default);
+    if (!policy) { notice.hidden = true; return; }
+    const deepNotice = !depth.disabled && depth.value === "deep" && policy.depth_default !== "deep";
+    const lengthNotice = showModels() && !length.disabled && length.valueAsNumber > policy.input_default;
+    notice.hidden = !deepNotice && !lengthNotice;
   }
 
   async function refresh({ preserveDraft = false } = {}) {
@@ -207,10 +199,12 @@
     persist(currentId(), selection);
   }
 
-  model.addEventListener("change", () => {
-    const policy = data.models.find((row) => row.ref === model.value) || data.models[0];
-    change({ model: model.value || null, basis: policy.basis, depth: null, input_chars: null });
-  });
+  if (model) {
+    model.addEventListener("change", () => {
+      const policy = data.models.find((row) => row.ref === model.value) || data.models[0];
+      change({ model: model.value || null, basis: policy.basis, depth: null, input_chars: null });
+    });
+  }
   depth.addEventListener("change", () => change({ depth: depth.value || null }));
   length.addEventListener("input", updateNotice);
   length.addEventListener("change", () => {
@@ -239,6 +233,7 @@
     void refresh({ preserveDraft: true });
   });
   window.addEventListener("focus", () => void refresh({ preserveDraft: true }));
+  window.addEventListener("padiem:gradechange", syncGradeBanner);
 
   window.PadiemConversationOptions = Object.freeze({
     addToRequest(payload, contextSnapshot) {

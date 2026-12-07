@@ -80,11 +80,12 @@ class Composer:
         self.grade = "max"
 
     def options(self, tier):
-        rows = [{"ref": "fixture-ref-a", "basis": "fixture-basis-a", "label": "시험 모델 하나",
+        # #9569: 회원 세션은 모델 이름·참조·입력 길이를 받지 않는다.
+        rows = [{"ref": None, "basis": "fixture-basis-a", "label": None,
                  "depth_default": "normal", "depth_choices": ["normal"] if self.fixed else ["off", "normal", "deep"],
-                 "input_default": 800, "input_max": 800 if self.fixed else 2400}]
+                 "input_default": None, "input_max": None}]
         if not self.fixed:
-            rows.append({**rows[0], "ref": "fixture-ref-b", "basis": "fixture-basis-b", "label": "시험 모델 둘"})
+            rows.append({**rows[0], "basis": "fixture-basis-b"})
         return rows
 
     def route(self, route):
@@ -104,7 +105,9 @@ class Composer:
             if route.request.method == "PUT":
                 self.saves[cid] = route.request.post_data_json
             selection = defaults if self.fixed else {**defaults, **self.saves.get(cid, {})}
-            return route.fulfill(json={"tier": tier, "models": self.options(tier), "selection": selection})
+            return route.fulfill(json={"tier": tier, "models": self.options(tier),
+                "administrator": False, "show_models": False, "grade_label": "Max",
+                "selection": selection})
         if path == "/api/chat/stream":
             self.sent.append(route.request.post_data_json)
             if self.refuse:
@@ -166,27 +169,21 @@ def test_composer_options_are_conversation_scoped_and_hidden_if_fixed(width):
         page.route("**/*", fixture.route)
         page.goto(ORIGIN + "/")
         controls = page.locator("#conversationModelOptions")
-        # #9556: 모델 고르기는 칩 팝오버 안에 있다. 넓은 화면에서는 모델 칩을,
-        # 폰(620px 이하)에서는 칩이 하나뿐이므로 등급 칩을 누른다. 칩 글자가
-        # 채워진 뒤(첫 display 이후) 누른다 — 그 전에는 팝오버가 아직 비어 있다.
+        # #9569: 칩은 하나다. 등급 칩을 누르면 등급 패널이 열리고, 회원 메뉴에는
+        # 생각 깊이만 있다(모델 고르기·입력 길이는 보이지 않는다). 칩의 생각
+        # 깊이 글자가 채워진 뒤(첫 display 이후) 누른다.
         page.wait_for_function(
-            "() => (document.getElementById('conversationModelTriggerLabel')||{})"
+            "() => (document.getElementById('conversationChipDepth')||{})"
             ".textContent !== ''")
-        trigger = page.locator("#conversationModelTrigger")
-        if trigger.is_visible():
-            trigger.click()
-        else:
-            page.locator(".composer-tier-trigger").click()
+        page.locator(".composer-tier-trigger").click()
         expect(controls).to_be_visible()
-        model = controls.locator("#conversationModel")
+        expect(controls.locator("#conversationModel")).to_be_hidden()
+        expect(controls.locator("#conversationInputLength")).to_be_hidden()
         depth = controls.locator("#conversationDepth")
-        length = controls.locator("#conversationInputLength")
-        model.select_option("fixture-ref-b")
         depth.select_option("deep")
-        length.fill("1600")
-        length.press("Tab")
         expect(controls.get_by_text("답이 느리고 사용량이 더 들어요.")).to_be_visible()
-        page.locator("#messageInput").fill("시험 대화에만 모델과 입력 길이를 적용해 주세요.")
+        page.keyboard.press("Escape")  # 메뉴를 닫고 입력창으로 돌아간다
+        page.locator("#messageInput").fill("시험 대화에만 생각 깊이를 적용해 주세요.")
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         page.locator("#sendButton").click()
         expect(page.get_by_text("시험 답변", exact=True)).to_be_visible()
@@ -213,9 +210,9 @@ def test_failed_draft_does_not_save_options_to_the_next_opened_thread():
         page.route("**/*", fixture.route)
         page.goto(ORIGIN + "/")
         page.wait_for_function(
-            "() => (document.getElementById('conversationModelTriggerLabel')||{})"
+            "() => (document.getElementById('conversationChipDepth')||{})"
             ".textContent !== ''")
-        page.locator("#conversationModelTrigger").click()  # #9556: 칩 팝오버 안에서 고른다
+        page.locator(".composer-tier-trigger").click()  # #9569: 칩 하나로 연다
         depth = page.locator("#conversationDepth")
         expect(depth).to_be_visible()
         depth.select_option("deep")

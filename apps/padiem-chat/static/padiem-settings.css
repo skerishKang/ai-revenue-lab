@@ -505,6 +505,17 @@ html[data-theme="padiem-glass"] .settings-close {
     user-select: text;
   }
 
+  .settings-dialog .settings-account-grade {
+    margin: 0 0 14px;
+    color: var(--text);
+    font-size: 14px;
+    line-height: 1.5;
+  }
+
+  .settings-dialog .settings-account-grade[hidden] {
+    display: none;
+  }
+
 /* from padiem-chat-ui-polish.css */
   #settingsDialog .settings-action-secondary {
     min-height: 44px;

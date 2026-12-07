@@ -1844,7 +1844,10 @@
     const copy = currentModeCopy();
     const custom = customSelection ? customCopy() : null;
     const activeLabel = custom ? custom.option : copy[selectedTier];
-    const label = modePill.querySelector("span:last-child");
+    // #9569: 칩은 "등급 · 생각 깊이" 하나다. 등급 이름 스팬은 칩의 첫 스팬이고
+    // 생각 깊이 스팬(#conversationChipDepth)은 conversation-model-options.js가
+    // 채운다 — 여기서는 등급 이름만 그린다.
+    const label = modePill.querySelector("span:first-child");
     if (window.PadiemTierLabelGate) window.PadiemTierLabelGate.draw(label, modePill, copy, activeLabel); // #9500 확인 전 중립 자리 표시·폭 예약
     else { if (label) label.textContent = activeLabel; modePill.setAttribute("aria-label", `${copy.label}: ${activeLabel}`); }
     modePill.dataset.modelSelection = custom ? "custom" : selectedTier;
@@ -1899,12 +1902,15 @@
       });
       void refreshCustomStatus();
     }
+    // #9569: 회원 메뉴의 첫 항목은 내 등급 표시(고르는 것 아님), 다음은
+    // 생각 깊이 선택이다. 등급 목록은 더 이상 클릭 대상이 아니다.
+    const list = modePanel.querySelector(".mode-option-list");
+    if (list) list.hidden = true;
     modePanel.hidden = false;
     modePill.setAttribute("aria-expanded", "true");
-    const active = customSelection && customOption
-      ? customOption
-      : modePanel.querySelector(`[data-mode-value="${selectedTier}"]`);
-    if (active) active.focus();
+    const depth = modePanel.querySelector("#conversationDepth");
+    if (depth && !depth.disabled) depth.focus();
+    else if (customSelection && customOption) customOption.focus();
   }
 
   function syncAdminOption() {
@@ -2074,6 +2080,18 @@
       if (event.key === "Escape") {
         event.preventDefault();
         closeModePanel({ restoreFocus: true });
+      }
+      // #9569: 메뉴 키보드 이동 — 위/아래로 초점 가능한 항목을 오간다.
+      if (event.key === "ArrowDown" || event.key === "ArrowUp" || event.key === "Home" || event.key === "End") {
+        const items = [...modePanel.querySelectorAll("select:not(:disabled), input:not(:disabled), button:not(:disabled), a[href], [tabindex='0']")]
+          .filter((el) => !el.hidden && el.offsetParent !== null);
+        if (!items.length) return;
+        const index = items.indexOf(document.activeElement);
+        event.preventDefault();
+        if (event.key === "Home") items[0].focus();
+        else if (event.key === "End") items[items.length - 1].focus();
+        else if (event.key === "ArrowDown") items[(index + 1) % items.length].focus();
+        else items[(index - 1 + items.length) % items.length].focus();
       }
     });
     document.addEventListener("pointerdown", (event) => {
