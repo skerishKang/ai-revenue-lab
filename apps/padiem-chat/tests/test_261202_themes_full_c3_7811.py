@@ -72,9 +72,9 @@ def test_eyebrow_glow_and_background_preserve_original_paint() -> None:
         'html:is([data-theme="light"],[data-theme="dark"],'
         '[data-theme="cinematic"],[data-theme="padiem-home"]) .eyebrow::before'
     )
-    # #9566: 머리표 점 색은 테마 --accent 대신 공통 브랜드 색 토큰을 읽는다.
+    # #9566: 머리표 점 색은 다섯 테마 공용 accent(남색 계열로 값 통일).
     assert declarations(selector) == {
-        "background": "var(--padiem-brand-bright)",
+        "background": "var(--accent)",
         "box-shadow": f"var({role})",
     }
     expected = (
@@ -109,10 +109,11 @@ def test_dark_and_cinematic_brand_ink_keeps_exact_original_palette() -> None:
 
 
 def test_bright_eyebrow_and_chat_targets_share_original_roles() -> None:
-    bright = 'html:is([data-theme="light"],[data-theme="padiem-home"])'
-    # #9566: 머리표 글자도 공통 브랜드 색 토큰(밝은 바탕 기본값 #2f6f99).
+    # #9566: 네 테마 머리표 글자가 한 규칙으로 모였다(공용 accent 강조 글자).
+    bright = ('html:is([data-theme="light"],[data-theme="dark"],'
+              '[data-theme="cinematic"],[data-theme="padiem-home"])')
     assert declarations(bright + ' .eyebrow') == {
-        "color": "var(--padiem-brand-text)",
+        "color": "var(--accent-strong)",
         "letter-spacing": ".14em",
     }
     assert not sheets.rules_with_selector(SHEET, ".assistant-meta")

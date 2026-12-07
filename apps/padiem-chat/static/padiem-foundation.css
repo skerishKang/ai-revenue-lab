@@ -131,29 +131,21 @@ a:focus-visible {
   letter-spacing: .02em;
 }
 
+/* #9566: 로고 P 마크와 아바타가 같이 읽는 이 블록의 색 값을 공용 accent로
+   바꿨다(다섯 테마 같은 남색 채움·흰 글자). 아바타는 각 테마 규칙이 자기
+   모양으로 다시 칠하므로(색 잉크 포함) 화면이 그대로다. 마크 전용 규칙은
+   지난 판에서 더했던 것이라 지웠다(규칙 수 −1). */
 .brand-mark,
 .assistant-avatar {
   position: relative;
   overflow: hidden;
   border: 1px solid var(--foundation-mark-edge);
-  color: var(--chat-avatar-ink, var(--foundation-strong-text));
-  background:
-    linear-gradient(145deg, var(--foundation-hairline), var(--foundation-subtle-wash)),
-    var(--foundation-mark-base);
+  color: var(--accent-contrast);
+  background: var(--accent);
   box-shadow:
     inset 0 1px 0 var(--foundation-hairline),
     0 10px 24px var(--foundation-mark-shadow);
   backdrop-filter: blur(12px);
-}
-
-/* #9566: 로고 P 마크는 다섯 테마에서 같은 모양(이 파일의 유리 마크 형태)과
-   같은 브랜드 색 토큰을 쓴다. 채팅 아바타(.assistant-avatar)는 회사 표시가
-   아니므로 테마별 모양을 그대로 둔다. */
-.brand-mark {
-  color: var(--padiem-brand-on);
-  background: var(--padiem-brand);
-  border-color: var(--padiem-brand-edge);
-  box-shadow: var(--padiem-brand-shadow);
 }
 
 .brand-mark::after,

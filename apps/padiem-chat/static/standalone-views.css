@@ -48,7 +48,7 @@
    pages the same way the calendar/library/claw entries already do. */
 #connectorsNavButton[aria-current="page"],
 #automationNavButton[aria-current="page"] {
-  border-color: var(--padiem-brand);
+  border-color: var(--accent-strong);
   background: var(--standalone-nav-bg);
 }
 
@@ -56,8 +56,8 @@
 html[data-theme="padiem-glass"] #connectorsNavButton[aria-current="page"],
 html[data-theme="padiem-glass"] #automationNavButton[aria-current="page"] {
   color: rgba(255, 255, 255, 0.96);
-  border-color: color-mix(in srgb, var(--padiem-brand-bright) 38%, transparent);
-  background: color-mix(in srgb, var(--padiem-brand-bright) 30%, transparent);
+  border-color: rgba(121, 188, 231, 0.38);
+  background: rgba(121, 188, 231, 0.3);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
 }
 
@@ -124,8 +124,8 @@ html[data-theme="padiem-glass"] body .app-shell:is(
   font-weight: 600;
   letter-spacing: 0.16em;
   opacity: 1;
-  /* #9566: 머리표 글자는 공통 브랜드 색 토큰(유리 판은 밝은 바탕). */
-  color: var(--padiem-brand-text);
+  /* #9566: 머리표 글자는 공용 accent(유리 판은 밝은 바탕). */
+  color: var(--accent);
 }
 html[data-theme="padiem-glass"] body .app-shell:is(
   [data-state="claw"], [data-state="connectors"], [data-state="automation"],
@@ -138,9 +138,9 @@ html[data-theme="padiem-glass"] body .app-shell:is(
   width: 6px;
   height: 6px;
   border-radius: var(--radius-circle);
-  /* #9566: 머리표 점도 공통 브랜드 색 토큰. */
-  background: var(--padiem-brand-bright);
-  box-shadow: 0 0 12px color-mix(in srgb, var(--padiem-brand-bright) 32%, transparent);
+  /* #9566: 머리표 점도 공용 accent. */
+  background: var(--accent);
+  box-shadow: 0 0 12px color-mix(in srgb, var(--accent) 32%, transparent);
 }
 
 /* #8954-12: standalone connector cards use the active theme's normal card

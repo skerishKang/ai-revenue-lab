@@ -200,9 +200,6 @@ html[data-theme="cinematic"] .login-button {
   background: rgba(10,16,26,.7); border-color: var(--film-edge); color: rgba(215,235,250,.86);
   backdrop-filter: blur(14px);
 }
-/* #9566: 머리표 글자는 공통 브랜드 색 짝 토큰(어두운 바탕용 밝은 톤). */
-html[data-theme="cinematic"] .eyebrow { color: var(--padiem-brand-text); }
-
 html[data-theme="cinematic"] .preview-dot { box-shadow: 0 0 14px rgba(136,201,255,.66); }
 html[data-theme="cinematic"] .empty-state h1 { color: #fff; text-shadow: 0 16px 36px rgba(0,0,0,.5), 0 0 32px var(--film-blue-glow); letter-spacing: -.04em; }
 
@@ -260,8 +257,11 @@ html[data-theme="padiem-home"] .model-pill,
 html[data-theme="padiem-home"] .login-button {
   background: var(--themes-home-glass-fill-soft); border-color: var(--line); color: #2a3446;
 }
-html:is([data-theme="light"],[data-theme="padiem-home"]) .eyebrow { color: var(--padiem-brand-text); letter-spacing: .14em; }
-html:is([data-theme="light"],[data-theme="dark"],[data-theme="cinematic"],[data-theme="padiem-home"]) .eyebrow::before { background: var(--padiem-brand-bright); box-shadow: var(--themes-c3-eyebrow-glow); }
+/* #9566: 네 테마 머리표 글자는 공용 accent 강조 글자 하나(--accent-strong:
+   밝은 바탕 #26587e·어두운 바탕 #79bce7, 둘 다 4.5:1 이상). 다크는 이 한 규칙으로
+   대비 수리 묶음(!important) 대신 공용 값을 읽는다. */
+html:is([data-theme="light"],[data-theme="dark"],[data-theme="cinematic"],[data-theme="padiem-home"]) .eyebrow { color: var(--accent-strong); letter-spacing: .14em; }
+html:is([data-theme="light"],[data-theme="dark"],[data-theme="cinematic"],[data-theme="padiem-home"]) .eyebrow::before { background: var(--accent); box-shadow: var(--themes-c3-eyebrow-glow); }
 html[data-theme="padiem-home"] .empty-state h1 { color: var(--text-deep-ink); text-shadow: 0 6px 18px var(--themes-home-ink-hairline); }
 html:is([data-theme="light"],[data-theme="dark"],[data-theme="cinematic"],[data-theme="padiem-home"]) .empty-copy { color: var(--themes-c3-empty-copy-ink); }
 html[data-theme="padiem-home"] .starter {

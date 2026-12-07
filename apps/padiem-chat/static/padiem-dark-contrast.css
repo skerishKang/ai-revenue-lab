@@ -14,14 +14,11 @@ html[data-theme="dark"] body .app-shell :is(.side-item,.recent-item,.new-chat,.s
    to later component declarations when this priority is removed (measured
    2,185 changed pixels on the dark conversation). Move the competing component
    declarations to this role token in a separate base-sheet round first. */
-/* #9566: 머리표(.eyebrow)는 공통 브랜드 색 짝 토큰을 쓰므로 이 대비 수리
-   묶음에서 빼고 아래에서 토큰으로 지정한다(밝기 #79bce7은 어두운 판 위
-   8.5:1로 기준을 넘는다). */
+/* #9566: 머리표(.eyebrow)는 공용 accent 강조 글자(--accent-strong, 다크에서
+   밝은 톤 #79bce7 — 어두운 판 위 8.5:1)를 쓰므로 이 대비 수리 묶음에서
+   빼고 padiem-themes.css의 머리표 규칙이 맡는다. */
 html[data-theme="dark"] body .app-shell :is(.recent-section h2,.section-heading-row h2,.sidebar-footer,.sidebar-bottom small,.assistant-meta,.empty-copy,.composer-note) {
   color: var(--dark-contrast-sidebar-footer-base-ink) !important;
-}
-html[data-theme="dark"] body .app-shell .eyebrow {
-  color: var(--padiem-brand-text);
 }
 html[data-theme="dark"] body .app-shell .topbar { background: var(--dark-contrast-topbar-base-surface); border-color: var(--dark-contrast-topbar-base-edge); }
 html[data-theme="dark"] body .app-shell :is(.brand,.empty-state h1,.assistant-content,.claw-workspace-title) { color: var(--dark-contrast-assistant-base-ink); }

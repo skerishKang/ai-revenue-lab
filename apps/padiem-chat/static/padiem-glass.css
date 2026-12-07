@@ -246,8 +246,8 @@ html[data-theme="padiem-glass"] .empty-state h1 { color: var(--glass-heading-ink
 html[data-theme="padiem-glass"] .empty-copy { color: var(--glass-secondary-copy-ink); }
 /* The copy carries its own capitalisation now (owner: "Padiem Chat"), so the
  * hero no longer forces uppercase. Page eyebrows keep the literal brand strings. */
-html[data-theme="padiem-glass"] .eyebrow { color: var(--padiem-brand-text); letter-spacing: .16em; text-transform: none; }
-html[data-theme="padiem-glass"] .eyebrow::before { background: var(--padiem-brand-bright); box-shadow: 0 0 12px color-mix(in srgb, var(--padiem-brand-bright) 32%, transparent); }
+html[data-theme="padiem-glass"] .eyebrow { color: var(--accent-strong); letter-spacing: .16em; text-transform: none; }
+html[data-theme="padiem-glass"] .eyebrow::before { background: var(--accent); box-shadow: 0 0 12px color-mix(in srgb, var(--accent) 32%, transparent); }
 
 html[data-theme="padiem-glass"] .starter {
   background: linear-gradient(155deg, rgba(248, 250, 251, .56), rgba(228, 234, 238, .32));

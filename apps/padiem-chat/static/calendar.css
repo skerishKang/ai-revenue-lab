@@ -554,8 +554,8 @@ html[data-theme="padiem-glass"] .sidebar {
 
 #calendarNavButton[aria-current="page"] {
   font-weight: 700;
-  color: var(--padiem-brand-text);
-  border: 1px solid var(--padiem-brand);
+  color: var(--accent-strong);
+  border: 1px solid var(--accent-strong);
   background: var(--calendar-nav-current-bg);
 }
 
@@ -563,8 +563,8 @@ html[data-theme="padiem-glass"] .sidebar {
    강조색(테두리·배치)은 공통 브랜드 토큰에서 섞어 쓴다. */
 html[data-theme="padiem-glass"] #calendarNavButton[aria-current="page"] {
   color: rgba(255, 255, 255, .96);
-  border-color: color-mix(in srgb, var(--padiem-brand-bright) 38%, transparent);
-  background: color-mix(in srgb, var(--padiem-brand-bright) 30%, transparent);
+  border-color: rgba(121, 188, 231, 0.38);
+  background: rgba(121, 188, 231, 0.3);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .14);
 }
 

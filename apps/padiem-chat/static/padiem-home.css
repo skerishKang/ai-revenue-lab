@@ -38,9 +38,9 @@
   display: grid;
   place-items: center;
   border-radius: var(--radius-sm);
-  /* #9566: 로고 마크 색은 다섯 테마 공통 브랜드 토큰. */
-  background: var(--padiem-brand);
-  color: var(--padiem-brand-on);
+  /* #9566: 로고 마크 색은 다섯 테마 공용 accent. */
+  background: var(--accent);
+  color: var(--accent-contrast);
   font-weight: 700;
 }
 .padiem-home-brand-name { font-weight: 700; letter-spacing: .06em; }

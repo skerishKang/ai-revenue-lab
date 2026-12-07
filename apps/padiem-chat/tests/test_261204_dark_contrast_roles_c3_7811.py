@@ -201,11 +201,13 @@ def test_both_important_declarations_survive_the_token_migration():
 
 def test_the_sheet_totals_are_pinned():
     rules = _rules()
-    # #9566: .eyebrow가 !important 묶음에서 빠지고 브랜드 토큰 규칙 하나가
-    # 추가되어 규칙 34→35, 선언 67→68이다(!important는 그대로 2).
-    assert len(rules) == 35
+    # #9566: .eyebrow가 !important 묶음에서 빠지고 어두운 머리표 글자는
+    # padiem-themes.css의 머리표 규칙(--accent-strong)이 맡는다 — 이 시트는
+    # 규칙 수를 34로 되돌렸고(!important는 그대로 2), 선언은 묶음에서
+    # .eyebrow 선택자만 뺐다(67 그대로).
+    assert len(rules) == 34
     declarations = sum(len(sheets.decl_map(rule)) for rule in rules)
-    assert declarations == 68
+    assert declarations == 67
     important = sum(
         1 for rule in rules
         for value in sheets.decl_map(rule).values() if "!important" in value)

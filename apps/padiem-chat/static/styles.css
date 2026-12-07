@@ -192,7 +192,7 @@ button:disabled { opacity: .55; cursor: not-allowed; }
 .empty-state { text-align: center; }
 .eyebrow {
   margin: 0 0 10px;
-  color: var(--padiem-brand-text);
+  color: var(--accent);
   font-size: 12px;
   font-weight: 800;
   letter-spacing: .13em;

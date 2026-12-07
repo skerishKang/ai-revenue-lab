@@ -153,4 +153,7 @@ def test_deep_ink_roles_survive_the_removed_dead_selector() -> None:
         if rule.media is not None or any("data-theme" in s for s in rule.selectors):
             assert "--swatch-deep-ink" not in rule.declarations, rule.selectors
     home = next(r for r in rules if 'html[data-theme="padiem-home"]' in r.selectors)
-    assert home.declarations.get("--accent-strong") == "#2a5fa8"
+    # #9566: padiem-home도 다섯 테마 공용 값(--accent-strong #26587e)을 명시한다
+    # (foundation :root의 자체 기본값과 같은 이름을 분리하기 위한 고정).
+    assert home.declarations.get("--accent-strong") == "#26587e"
+    assert root.declarations.get("--accent-strong") == "#26587e"

@@ -133,22 +133,33 @@ class TestCardAccentTokens(unittest.TestCase):
     def test_the_token_file_defines_the_family_per_theme(self) -> None:
         text = TOKENS.read_text(encoding="utf-8")
         root = text[text.index(":root {"): text.index("\n}", text.index(":root {"))]
-        self.assertIn("--accent: #6557e8;", root)
+        # #9566: 다섯 테마가 같이 쓰는 남색 계열 값(:root 기본값, 유리 보내기
+        # 단추 남색 계열에서 온 값). 토큰 이름은 그대로 두고 값만 바꿨다.
+        self.assertIn("--accent: #2f6f99;", root)
         self.assertIn("--accent-contrast: #ffffff;", root)
-        self.assertIn("--accent-soft: #efedff;", root)
-        self.assertIn("--accent-strong: #5546d6;", root)
+        self.assertIn("--accent-soft: rgba(121, 188, 231, .16);", root)
+        self.assertIn("--accent-strong: #26587e;", root)
         self.assertIn("--card-border: #e3e3e9;", root)
         blocks = _theme_blocks(text)
         self.assertEqual(set(blocks),
                          {"light", "dark", "cinematic", "padiem-home", "padiem-glass"})
+        # #9566: 밝은 바탕 테마(light·padiem-home·padiem-glass)는 :root와 같은
+        # 통일 값을 명시한다(padiem-foundation.css :root의 자체 기본값이 같은
+        # 이름을 정의하므로 테마 블록에서 같은 값으로 고정 — 값은 다섯 테마 동일).
+        for theme in ("light", "padiem-home", "padiem-glass"):
+            self.assertIn("--accent: #2f6f99;", blocks[theme], theme)
+            self.assertIn("--accent-contrast: #ffffff;", blocks[theme], theme)
+            self.assertIn("--accent-soft: rgba(121, 188, 231, .16);", blocks[theme], theme)
+            self.assertIn("--accent-strong: #26587e;", blocks[theme], theme)
+        # #9566: 어두운 바탕 테마(dark·cinematic)는 채움을 공용 값으로 맞추고,
+        # 강조 글자(--accent-strong)만 밝은 톤 #79bce7로 조정해 남긴다(어두운
+        # 판 위 #2f6f99 글자가 4.5:1에 못 미쳐서다 — 기존 대비 토큰의 값 조정).
+        for theme in ("dark", "cinematic"):
+            self.assertIn("--accent: #2f6f99;", blocks[theme], theme)
+            self.assertIn("--accent-contrast: #ffffff;", blocks[theme], theme)
+            self.assertIn("--accent-soft: rgba(121, 188, 231, .16);", blocks[theme], theme)
+            self.assertIn("--accent-strong: #79bce7;", blocks[theme], theme)
         for theme in blocks:
-            self.assertIn(f"--accent: {ACCENT_VALUES[theme]};", blocks[theme], theme)
-            self.assertIn(f"--accent-contrast: {ACCENT_CONTRAST_VALUES[theme]};",
-                          blocks[theme], theme)
-            self.assertIn(f"--accent-soft: {ACCENT_SOFT_VALUES[theme]};",
-                          blocks[theme], theme)
-            self.assertIn(f"--accent-strong: {ACCENT_STRONG_VALUES[theme]};",
-                          blocks[theme], theme)
             self.assertIn(f"--card-border: {CARD_BORDER_VALUES[theme]};",
                           blocks[theme], theme)
 
@@ -245,9 +256,10 @@ class TestCardAccentTokens(unittest.TestCase):
         capability = (STATIC / "capability-nav.css").read_text(encoding="utf-8")
         self.assertIn("background: var(--accent-soft);", capability)
         themes = (STATIC / "padiem-themes.css").read_text(encoding="utf-8")
-        # #9566: 머리표 글자·점은 테마 --accent 대신 공통 브랜드 색 토큰을 읽는다.
-        self.assertIn(".eyebrow { color: var(--padiem-brand-text);", themes)
-        self.assertIn(".eyebrow::before { background: var(--padiem-brand-bright);", themes)
+        # #9566: 머리표 글자·점은 다섯 테마 공용 accent(남색 계열로 값 통일)를
+        # 읽는다 — 토큰 이름은 그대로 두고 값만 바꿨다.
+        self.assertIn(".eyebrow { color: var(--accent-strong);", themes)
+        self.assertIn(".eyebrow::before { background: var(--accent);", themes)
 
     def test_the_foundation_surface_keeps_its_own_palette(self) -> None:
         """제외 근거: padiem-foundation.css는 채팅 5테마 체계 밖의 별개 화면.
