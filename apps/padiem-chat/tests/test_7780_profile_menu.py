@@ -84,13 +84,38 @@ def test_dividers_and_chevron_use_existing_tokens_only() -> None:
 
 
 def test_menu_items_share_size_weight_and_icon_size() -> None:
-    block = pm.CSS.split("/* 메뉴 항목은 글자 크기·굵기·아이콘 크기를 한 가지로 맞춘다. */", 1)[1].split(".sidebar-account .profile-menu-logout:hover", 1)[0]
-    for sel in (".profile-menu .settings-button", ".profile-menu .side-item", ".profile-menu .home-link", ".profile-menu .profile-menu-logout"):
-        assert sel in block
-    assert block.count("font-size: 14px") == 1
-    assert block.count("font-weight: 650") == 1
-    assert "font-size: 16px" in block
-    assert "width: 22px" in block
+    # #7811 C4 9/13: the four menu items moved into sidebar.css with the rest of
+    # the unified sheet. Assert the parsed declarations instead of splitting the
+    # source text on a comment banner that the move itself rewrote.
+    row_selectors = (
+        ".sidebar-account .profile-menu .settings-button",
+        ".sidebar-account .profile-menu .side-item",
+        ".sidebar-account .profile-menu .home-link",
+        ".sidebar-account .profile-menu .profile-menu-logout",
+    )
+    rows = [
+        rule for rule in rules_for_sheet("sidebar.css")
+        if rule_selector_list_contains(rule, *row_selectors)
+    ]
+    assert len(rows) == 1, rows
+    row = rows[0]
+    assert declaration(row, "font-size") == "14px"
+    assert declaration(row, "font-weight") == "650"
+    assert declaration(row, "background") == "transparent"
+    assert declaration(row, "border-color") == "transparent"
+    icons = [
+        rule for rule in rules_for_sheet("sidebar.css")
+        if rule_selector_list_contains(
+            rule,
+            ".sidebar-account .profile-menu .side-icon",
+            ".sidebar-account .profile-menu .home-link-mark",
+            ".sidebar-account .profile-guest-menu-button > span",
+        )
+    ]
+    assert len(icons) == 1, icons
+    icon = icons[0]
+    assert declaration(icon, "font-size") == "16px"
+    assert declaration(icon, "width") == "22px"
     # 설정·로그아웃 아이콘도 같은 아이콘 칸을 쓴다.
     assert '<span class="side-icon" aria-hidden="true">⚙</span>' in pm.HTML
     assert '<span class="side-icon" aria-hidden="true">→</span>' in pm.HTML
