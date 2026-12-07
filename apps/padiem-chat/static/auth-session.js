@@ -103,7 +103,7 @@
     const go = () => { try { fn(); } catch (_) { /* 읽기 실패 처리는 각 모듈 몫 */ } };
     if (bootPainted) { go(); return; }
     bootQueue.push(go);
-    if (bootQueue.length > 1) return;
+    if (bootQueue.length > 1) return; // tier-limit-keep: 2 중복 방지 — 첫 예약만 시작을 걸고 같은 창의 추가 예약은 기존 배수를 재사용
     const start = () => {
       if (bootPainted) return;
       bootPainted = true;
