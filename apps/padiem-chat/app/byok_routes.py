@@ -472,9 +472,9 @@ async def custom_credential_verify(request: Request):
             "provider": provider,
             "endpoint": endpoint,
             "endpoint_is_default": endpoint == spec.base_origin,
-            "key_first4": api_key[:4],
+            "key_first4": api_key[:4],  # tier-limit-keep: 1 edge-only hint
             "key_last4": api_key[-4:],
-            "key_masked": mask_custom_key(api_key[:4], api_key[-4:]),
+            "key_masked": mask_custom_key(api_key[:4], api_key[-4:]),  # tier-limit-keep: 1 edge-only mask
             "models_count": len(models),
         },
         headers=HEADERS,

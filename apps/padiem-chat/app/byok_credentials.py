@@ -390,7 +390,7 @@ class D1CustomProviderCredentialStore:
         ]
         if supports_first4:
             columns.append("key_first4")
-            values.append(key[:4])
+            values.append(key[:4])  # tier-limit-keep: 1 display only 4 edge chars, never the full key
             updates.append("key_first4=excluded.key_first4")
         if supports_endpoint:
             columns.append("endpoint")
@@ -408,10 +408,10 @@ class D1CustomProviderCredentialStore:
         )
         return {
             "provider": provider_id,
-            "key_first4": key[:4] if supports_first4 else None,
+            "key_first4": key[:4] if supports_first4 else None,  # tier-limit-keep: 1 edge-only hint
             "key_last4": key[-4:],
             "key_masked": mask_custom_key(
-                key[:4] if supports_first4 else None, key[-4:]
+                key[:4] if supports_first4 else None, key[-4:]  # tier-limit-keep: 1 edge-only mask
             ),
             "endpoint": effective_endpoint,
             "endpoint_is_default": effective_endpoint == spec.base_origin,
