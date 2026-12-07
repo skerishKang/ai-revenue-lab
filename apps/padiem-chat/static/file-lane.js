@@ -89,9 +89,12 @@
   // Refresh the picker only after the current product authentication changed.
   // A missing/unconfigured lane cannot advertise a binary parser it does not have.
   window.addEventListener?.("padiem:auth-state", () => {
-    void available().then((ready) => {
-      window.PadiemAttachmentCapabilities?.setFileLaneSupport?.(ready);
-      window.dispatchEvent(new CustomEvent("padiem:file-lane-capability"));
+    // #9565 PR1: 부팅 첫 capability 읽기는 첫 화면 뒤로. 파일을 고르는 순간 available()이 즉시 부른다.
+    (window.PadiemBootIdle || { run: (fn) => fn() }).run(() => {
+      void available().then((ready) => {
+        window.PadiemAttachmentCapabilities?.setFileLaneSupport?.(ready);
+        window.dispatchEvent(new CustomEvent("padiem:file-lane-capability"));
+      });
     });
   });
   window.PadiemFileLane = Object.freeze({AUTO_BYTES, shouldUse, isBinary, available, pending, upload});

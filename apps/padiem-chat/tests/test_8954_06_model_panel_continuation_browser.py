@@ -1,4 +1,8 @@
-"""#8954-6: tier chooser advertises scrolling and glass background is opaque."""
+"""#8954-6: 칩 메뉴(등급·생각 깊이)가 스크롤을 알리고 유리 배경이 불투명한지 본다.
+
+#9569: 회원 패널은 짧다. 넘침 단언은 관리자 세션(등급 목록이 보이는 패널)에서
+그대로 강제하고, 회원 패널이 짧다는 것은 따로 단언한다.
+"""
 from __future__ import annotations
 
 import http.server
@@ -74,11 +78,45 @@ def test_tier_panel_signals_scroll_and_last_action_can_be_reached(browser, url, 
             backgroundImage:s.backgroundImage,lastText:last?.textContent?.trim(),lastTop:last?.getBoundingClientRect().top};
         }""")
         assert state["top"] >= 0 and state["bottom"] <= 844, (width, theme, state)
+        # 회원 패널은 짧다(#9569): 등급 목록이 숨는다. 넘침량은 아래 관리자
+        # 패널의 넘침보다 작아야 한다(비교는 관리자 상태 측정 뒤에 한다).
+        assert panel.locator(".mode-option-list").is_hidden(), state
+        assert panel.locator("[data-my-grade]").is_visible(), state
+        member_overflow = state["scrollHeight"] - state["clientHeight"]
+        if theme == "padiem-glass":
+            assert re.fullmatch(r"rgb\([^)]*\)|rgba\([^)]*, 1\)", state["background"]), state
+            # A translucent frosted gradient over an opaque color still fully masks the page.
+            assert "linear-gradient" in state["backgroundImage"], state
+
+        # 넘침 단언은 관리자 세션의 긴 패널에서 그대로 강제한다.
+        page.route("**/api/b66/admin/me", lambda route: route.fulfill(
+            status=200, content_type="application/json",
+            body=json.dumps({"ok": True, "admin": True, "state": "admin"})))
+        page.reload(wait_until="domcontentloaded")
+        page.wait_for_timeout(1000)
+        page.locator(".model-pill").click(timeout=5000)
+        panel = page.locator(".mode-presentation-panel:visible")
+        assert panel.count() == 1
+        # 등급 행을 모두 보이게 해 관리자 패널을 반드시 넘치게 만든다.
+        panel.evaluate("""el => {
+          el.querySelectorAll('.mode-option-list [data-mode-value]').forEach(b => {
+            b.hidden = false; b.removeAttribute('hidden'); b.style.display = '';
+          });
+          const list = el.querySelector('.mode-option-list');
+          if (list) list.hidden = false;
+        }""")
+        state = panel.evaluate("""el => {const s=getComputedStyle(el), r=el.getBoundingClientRect();
+          const actions=[...el.querySelectorAll('button')].filter(b => b.getBoundingClientRect().height>0);
+          const last=actions[actions.length-1];
+          return {top:r.top,bottom:r.bottom,scrollHeight:el.scrollHeight,clientHeight:el.clientHeight,
+            boxShadow:s.boxShadow,scrollbarWidth:s.scrollbarWidth,background:s.backgroundColor,
+            backgroundImage:s.backgroundImage,lastText:last?.textContent?.trim(),lastTop:last?.getBoundingClientRect().top};
+        }""")
+        assert state["top"] >= 0 and state["bottom"] <= 844, (width, theme, state)
         assert state["scrollHeight"] > state["clientHeight"] + 100, state
         assert "inset" in state["boxShadow"], (width, theme, state)
         if theme == "padiem-glass":
             assert re.fullmatch(r"rgb\([^)]*\)|rgba\([^)]*, 1\)", state["background"]), state
-            # A translucent frosted gradient over an opaque color still fully masks the page.
             assert "linear-gradient" in state["backgroundImage"], state
         assert state["lastTop"] > state["bottom"], state
         # Reach the bottom action with native scrolling, never dispatch a synthetic click.
@@ -90,5 +128,8 @@ def test_tier_panel_signals_scroll_and_last_action_can_be_reached(browser, url, 
         }""")
         assert after["scrollTop"] > 0, after
         assert after["lastTop"] >= 0 and after["lastBottom"] <= after["bottom"] + 1, after
+        # 회원 패널이 관리자 패널보다 짧다(등급 목록이 숨은 효과).
+        assert member_overflow < state["scrollHeight"] - state["clientHeight"], (
+            member_overflow, state)
     finally:
         page.close()
