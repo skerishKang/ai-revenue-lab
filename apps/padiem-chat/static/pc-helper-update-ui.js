@@ -121,5 +121,7 @@
     if (visiblePcCard()) void refresh(true);
   });
   setInterval(() => { if (visiblePcCard()) void refresh(); }, 300000);
-  deferBoot.run(reset);
+  // #9565 PR1: 시작 시의 reset은 게스트 게이트 때문에 미로그인 상태에서 읽기를 건너뛴다.
+  // 미루지 않는다(미루면 로그인 판정 뒤에 두 번 읽게 된다).
+  reset();
 })();
