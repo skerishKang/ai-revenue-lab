@@ -106,7 +106,7 @@ def test_consumers_load_tokens_first() -> None:
 
 
 def test_sidebar_sheets_stay_out_of_this_change() -> None:
-    for sheet in ("padiem-glass.css", "sidebar-unified.css", "sidebar.css"):
+    for sheet in ("padiem-glass.css", "sidebar.css"):
         text = read_static(sheet)
         assert "--surface-veil-ghost" not in text, sheet
         assert "--inset-veil-ghost" not in text, sheet

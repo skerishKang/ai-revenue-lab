@@ -13,7 +13,7 @@ Owner decision (2026-10-20) covered three surfaces in one change:
 The sidebar single-cell design (#4890/#4894/#4897) is guarded here because its
 stylesheet link was dropped from index.html by #5219 while that commit added the
 composer clearance sheet. Without the title-only-blur reset, the approved single
-cell split into two boxes. Its exact contract now lives in sidebar-unified.css.
+cell split into two boxes. Its exact contract now lives in sidebar.css.
 
 These are focused static checks. They do not start a server, call a model or
 touch auth, and they do not replace the browser verification.
@@ -37,11 +37,12 @@ TOKENS_CSS = sheets.sheet("padiem-tokens.css")  # #7187 반경 스케일(261115)
 
 
 def test_sidebar_single_cell_sheet_is_linked_and_cascades_last():
-    """The unified component owns the approved single-cell design after the frame."""
-    assert HTML.count('href="./sidebar-unified.css"') == 1
+    """Sidebar owns the approved single-cell design; the unified sheet is retired."""
+    assert 'href="./sidebar-unified.css"' not in HTML
+    assert HTML.count('href="./sidebar.css"') == 1
     assert 'href="./sidebar-section-polish.css"' not in HTML
-    assert HTML.index('href="./sidebar-unified.css"') > HTML.index(
-        'href="./shared-six-panel-frame.css"'
+    assert HTML.index('href="./sidebar-section-controls.css"') > HTML.index(
+        'href="./sidebar.css"'
     )
     # The component still carries the exact title-only-blur reset that keeps one cell.
     glass_selector = (

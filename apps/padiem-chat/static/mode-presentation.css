@@ -20,11 +20,8 @@
 /* Glass home is a bright composer surface. The generic Glass model-pill rule
  * paints near-white text for the dark topbar, so explicitly re-skin the
  * composer tier trigger where it actually lives. */
-/* #9556: 모델 고르기 칩도 등급 칩과 같은 유리 표면을 쓴다 — 값을 재그리지
-   않고 이 규칙에 함께 적어 둔다(계약 시험은 var(--mode-presentation-)
-   소비자만 고정하므로 안전하다). */
-html[data-theme="padiem-glass"] .composer .model-pill[data-mode-control="true"],
-html[data-theme="padiem-glass"] .composer .conversation-model-trigger {
+/* #9569: 칩은 등급 칩 하나다 — 유리 표면은 그 칩에만 적용된다. */
+html[data-theme="padiem-glass"] .composer .model-pill[data-mode-control="true"] {
   border-color: rgba(45, 69, 87, .18);
   background: rgba(255, 255, 255, .62);
   color: #25333e;
@@ -35,21 +32,18 @@ html[data-theme="padiem-glass"] .composer .conversation-model-trigger {
   -webkit-backdrop-filter: blur(16px) saturate(106%);
 }
 
-html[data-theme="padiem-glass"] .composer .model-pill[data-mode-control="true"]:hover,
-html[data-theme="padiem-glass"] .composer .conversation-model-trigger:hover {
+html[data-theme="padiem-glass"] .composer .model-pill[data-mode-control="true"]:hover {
   border-color: rgba(45, 69, 87, .28);
   background: rgba(255, 255, 255, .84);
   color: var(--text-panel-ink);
 }
 
-.model-pill[data-mode-control="true"]:focus-visible,
-.conversation-model-trigger:focus-visible {
+.model-pill[data-mode-control="true"]:focus-visible {
   outline: 2px solid currentColor;
   outline-offset: 3px;
 }
 
-html[data-theme="padiem-glass"] .composer .model-pill[data-mode-control="true"]:focus-visible,
-html[data-theme="padiem-glass"] .composer .conversation-model-trigger:focus-visible {
+html[data-theme="padiem-glass"] .composer .model-pill[data-mode-control="true"]:focus-visible {
   color: var(--text-panel-ink);
 }
 

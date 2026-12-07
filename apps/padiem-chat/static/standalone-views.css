@@ -52,6 +52,7 @@
   background: var(--standalone-nav-bg);
 }
 
+/* #9566: calendar.css의 유리 강조 칸과 같은 근거(흰 글자 유지·토큰 혼합). */
 html[data-theme="padiem-glass"] #connectorsNavButton[aria-current="page"],
 html[data-theme="padiem-glass"] #automationNavButton[aria-current="page"] {
   color: rgba(255, 255, 255, 0.96);
@@ -123,7 +124,8 @@ html[data-theme="padiem-glass"] body .app-shell:is(
   font-weight: 600;
   letter-spacing: 0.16em;
   opacity: 1;
-  color: #334a5b;
+  /* #9566: 머리표 글자는 다섯 테마 공용 accent-strong(밝은 바탕 어두운 톤). */
+  color: var(--accent-strong);
 }
 html[data-theme="padiem-glass"] body .app-shell:is(
   [data-state="claw"], [data-state="connectors"], [data-state="automation"],
@@ -136,8 +138,9 @@ html[data-theme="padiem-glass"] body .app-shell:is(
   width: 6px;
   height: 6px;
   border-radius: var(--radius-circle);
-  background: rgba(121, 188, 231, 0.95);
-  box-shadow: 0 0 12px rgba(121, 188, 231, 0.32);
+  /* #9566: 머리표 점도 공용 accent. */
+  background: var(--accent);
+  box-shadow: 0 0 12px color-mix(in srgb, var(--accent) 32%, transparent);
 }
 
 /* #8954-12: standalone connector cards use the active theme's normal card

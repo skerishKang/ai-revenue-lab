@@ -72,6 +72,7 @@ def test_eyebrow_glow_and_background_preserve_original_paint() -> None:
         'html:is([data-theme="light"],[data-theme="dark"],'
         '[data-theme="cinematic"],[data-theme="padiem-home"]) .eyebrow::before'
     )
+    # #9566: 머리표 점 색은 다섯 테마 공용 accent(남색 계열로 값 통일).
     assert declarations(selector) == {
         "background": "var(--accent)",
         "box-shadow": f"var({role})",
@@ -108,9 +109,11 @@ def test_dark_and_cinematic_brand_ink_keeps_exact_original_palette() -> None:
 
 
 def test_bright_eyebrow_and_chat_targets_share_original_roles() -> None:
-    bright = 'html:is([data-theme="light"],[data-theme="padiem-home"])'
+    # #9566: 네 테마 머리표 글자가 한 규칙으로 모였다(공용 accent 강조 글자).
+    bright = ('html:is([data-theme="light"],[data-theme="dark"],'
+              '[data-theme="cinematic"],[data-theme="padiem-home"])')
     assert declarations(bright + ' .eyebrow') == {
-        "color": "var(--accent)",
+        "color": "var(--accent-strong)",
         "letter-spacing": ".14em",
     }
     assert not sheets.rules_with_selector(SHEET, ".assistant-meta")
@@ -132,9 +135,10 @@ def test_bright_eyebrow_and_chat_targets_share_original_roles() -> None:
     assert role_value(":root", "--themes-message-stripe") == (
         "linear-gradient(to bottom, rgba(101,87,232,.18), rgba(0,0,0,.04), transparent)"
     )
+    # #9566: 로고 마크는 공통 브랜드 규칙으로 통일되어 이 ::after 끔 규칙은
+    # 아바타만 남는다(마크의 ::after 광� wireType은 다섯 테마에서 같이 켜진다).
     assert declarations(
-        'html:is([data-theme="light"],[data-theme="dark"]) '
-        ':is(.brand-mark,.assistant-avatar)::after'
+        'html:is([data-theme="light"],[data-theme="dark"]) .assistant-avatar::after'
     ) == {"display": "none"}
     for theme in ("light", "padiem-home"):
         assert not sheets.rules_with_selector(

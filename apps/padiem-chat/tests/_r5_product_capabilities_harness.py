@@ -178,7 +178,10 @@ const modePill = makeElement("button");
 modePill.className = "model-pill composer-tier-trigger";
 const pillIcon = makeElement("span");
 const pillLabel = makeElement("span");
-modePill.append(pillIcon, pillLabel);
+// #9569: 실제 칩은 [등급 이름][생각 깊이][▾] 순서다. 등급 이름은 첫 스팬.
+const pillDepth = makeElement("span");
+const pillCaret = makeElement("span");
+modePill.append(pillLabel, pillDepth, pillCaret);
 const modeHost = makeElement("div");
 modeHost.className = "composer-tools";
 const accountContainer = makeElement("div");

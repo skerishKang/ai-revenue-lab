@@ -192,15 +192,19 @@ def test_settings_theme_controls_differ_between_dark_and_cinematic():
     assert declared["color"] == "var(--accent-strong)"
     assert "!important" not in " ".join(declared.values())
 
+    # #9566: 다섯 테마 accent 통일로 dark·cinematic의 선택 칩도 같은 공용 값을
+    # 읽는다 — 채움 #2f6f99, 그 위 글자는 어두운 판용 밝은 톤 #79bce7(두 테마가
+    # 같은 값), 눌림 바탕은 공용 rgba(121,188,231,.16). 두 어두운 테마의 구별은
+    # accent가 아니라 표면·배경 토큰이 담당한다.
     dark = _token_block("dark")
     cinematic = _token_block("cinematic")
-    assert _token(dark, "--accent-soft") == "rgba(159,192,221,.08)"
-    assert _token(dark, "--accent-strong") == "#d1ebfb"
-    assert _token(cinematic, "--accent-soft") == "rgba(136,201,255,.10)"
-    assert _token(cinematic, "--accent-strong") == "#d7ebfa"
-    assert _token(dark, "--accent-strong") != _token(cinematic, "--accent-strong")
+    for block in (dark, cinematic):
+        assert _token(block, "--accent") == "#2f6f99"
+        assert _token(block, "--accent-soft") == "rgba(121, 188, 231, .16)"
+        assert _token(block, "--accent-strong") == "#79bce7"
+    assert _token(dark, "--accent-strong") == _token(cinematic, "--accent-strong")
     for theme in ("light", "padiem-home", "padiem-glass"):
-        assert _token(_token_block(theme), "--accent-strong") not in ("#d1ebfb", "#d7ebfa")
+        assert _token(_token_block(theme), "--accent-strong") == "#26587e"
     for theme in ("dark", "cinematic"):
         assert f'html[data-theme="{theme}"] .theme-option[aria-pressed="true"]' not in SETTINGS_CSS
 

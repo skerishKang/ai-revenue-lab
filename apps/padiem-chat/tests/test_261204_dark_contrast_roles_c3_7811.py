@@ -52,7 +52,7 @@ ACTION_HOVER = ACTION + ":hover"
 CLOSE = 'html[data-theme="dark"] body .app-shell .settings-dialog .settings-close'
 MUTED_COPY = (
     'html[data-theme="dark"] body .app-shell :is(.recent-section h2,'
-    '.section-heading-row h2,.sidebar-footer,.sidebar-bottom small,.eyebrow,'
+    '.section-heading-row h2,.sidebar-footer,.sidebar-bottom small,'
     '.assistant-meta,.empty-copy,.composer-note)')
 INHERIT_EARLY = (
     'html[data-theme="dark"] body .app-shell '
@@ -201,6 +201,10 @@ def test_both_important_declarations_survive_the_token_migration():
 
 def test_the_sheet_totals_are_pinned():
     rules = _rules()
+    # #9566: .eyebrow가 !important 묶음에서 빠지고 어두운 머리표 글자는
+    # padiem-themes.css의 머리표 규칙(--accent-strong)이 맡는다 — 이 시트는
+    # 규칙 수를 34로 되돌렸고(!important는 그대로 2), 선언은 묶음에서
+    # .eyebrow 선택자만 뺐다(67 그대로).
     assert len(rules) == 34
     declarations = sum(len(sheets.decl_map(rule)) for rule in rules)
     assert declarations == 67

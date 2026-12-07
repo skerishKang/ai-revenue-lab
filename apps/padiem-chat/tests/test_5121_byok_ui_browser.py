@@ -76,8 +76,9 @@ HARNESS = """<!doctype html>
   <main class="composer">
     <div class="composer-tools">
       <button type="button" class="model-pill">
-        <span class="status-spark" aria-hidden="true">S</span>
         <span>Padiem Free</span>
+        <span class="conversation-chip-depth" id="conversationChipDepth"></span>
+        <span aria-hidden="true">▾</span>
       </button>
     </div>
   </main>
@@ -375,7 +376,7 @@ def test_first_open_shows_one_input_one_button_and_no_errors(browser, static_ser
     try:
         _open_picker(page)
         _assert_panel_inside_viewport(page, 1280, 900)
-        expect(page.locator("[data-mode-title]")).to_have_text("모델 선택")
+        expect(page.locator("[data-mode-title]")).to_have_text("등급 · 생각 깊이")
         expect(page.locator("#modeCustomTitle")).to_have_text("내 API 키")
         expect(page.locator(".mode-custom-heading")).not_to_contain_text("(Padiem Custom)")
         assert page.locator(
@@ -444,7 +445,8 @@ def test_desktop_register_replace_delete_and_selection(browser, static_server) -
         custom_option = page.locator('[data-mode-value="custom"]')
         custom_option.click()
         expect(page.locator(".mode-presentation-panel")).to_be_hidden()
-        assert page.locator(".model-pill").inner_text().strip().endswith("Padiem Custom")
+        # #9569: 칩은 "등급 · 생각 깊이 ▾" 모양이라 등급 이름은 첫 스팬에 있다.
+        assert page.locator(".model-pill span").first.inner_text().strip() == "Padiem Custom"
         assert page.locator(".model-pill").get_attribute("data-model-selection") == "custom"
         selection = page.evaluate("() => window.PadiemCustomSelection.get()")
         assert selection == {"provider": PROVIDER, "model": MODEL, "reasoning_effort": None}

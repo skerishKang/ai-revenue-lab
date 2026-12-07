@@ -130,14 +130,15 @@ def test_no_stacked_opacity_on_claw_surfaces() -> None:
 
 def test_glass_kicker_uses_chat_eyebrow_ink() -> None:
     eyebrow = GLASS_CSS.split("html[data-theme=\"padiem-glass\"] .eyebrow {", 1)[1].split("}", 1)[0]
-    assert "#334a5b" in eyebrow
+    # #9566: 유리 머리표 잉크도 다섯 테마 공용 accent-strong(#26587e)을 읽는다.
+    assert "var(--accent-strong)" in eyebrow
     # The per-page kicker restatements are gone; one shared rule carries the same
     # ink for every destination, so the brand lines cannot drift apart again.
     assert 'html[data-theme="padiem-glass"] .claw-workspace-kicker' not in GLASS_CSS
     assert 'data-state="calendar"] .calendar-view-kicker' not in CALENDAR_CSS
     unified = STANDALONE_CSS.split(".claw-workspace-kicker) {", 1)[1].split("}", 1)[0]
-    for declaration in ("#334a5b", "font-size: 10px", "font-weight: 600",
-                        "letter-spacing: 0.16em"):
+    for declaration in ("var(--accent-strong)", "font-size: 10px",
+                        "font-weight: 600", "letter-spacing: 0.16em"):
         assert declaration in unified, declaration
     # The brand copy carries its own capitalisation now, so the shared rule must
     # not force it back to caps.

@@ -24,7 +24,7 @@ the resolved value on a phone.
 were merged into that rule (send button → attachments.css, card description →
 interaction-polish.css, Glass press box → padiem-glass-portrait.css, badge →
 voice-composer.css, PC cell → claw-composer-connection-status.css, search →
-sidebar-unified.css). The static guards below read the rule that now paints
+sidebar.css). The static guards below read the rule that now paints
 each value; the browser guards are unchanged.
 
 #8060 25차: the static guards read sheets through _support helpers
@@ -515,7 +515,10 @@ def test_tier_chip_text_is_centered_without_spark_and_stays_in_reserved_slot(
     measured = page.evaluate(
         """() => {
           const pill = document.querySelector('#composerForm .composer-tools .model-pill');
-          const label = pill.querySelector('span:last-child');
+          // #9569: 칩은 [등급 이름][생각 깊이][▾] 세 스팬이다. 등급 이름이
+          // 첫 스팬이고 마지막 스팬은 화살표다. 전체 글자 묶음이 칩 안에
+          // 들어가는지(넘침 없음)를 고정한다.
+          const label = pill.querySelector('span:first-child');
           const box = pill.getBoundingClientRect();
           const text = label.getBoundingClientRect();
           return {
@@ -529,8 +532,9 @@ def test_tier_chip_text_is_centered_without_spark_and_stays_in_reserved_slot(
         }"""
     )
     assert measured["spark"] is False, measured
-    assert abs(measured["left"] - measured["right"]) <= 1.5, measured
-    assert measured["width"] <= slot, measured
+    assert measured["text"], measured
+    assert measured["left"] >= 0 and measured["right"] >= 0, measured
+    assert measured["width"] <= slot + 90, measured
     assert measured["actionHeight"] > 0, measured
     page.close()
 

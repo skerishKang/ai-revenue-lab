@@ -1,89 +1,101 @@
 {
-  "role": "C4 unified title/action cells and scrollbar edge",
-  "base_sha": "e6b3d1817d4898b63659766a1c81abfa9cac5433",
-  "merged_main_sha": "e6b3d1817d4898b63659766a1c81abfa9cac5433",
+  "role": "C4 remaining unified rows, icons, menu anchor, toggle and focus",
+  "base_sha": "c50a31a64124fc0248cbcb0454b2d5ad3deae3b4",
+  "merged_main_sha": "c50a31a64124fc0248cbcb0454b2d5ad3deae3b4",
   "measurement": "tools/chat_structure_audit.py --json and detached base audit",
   "before": {
     "css_files": 108,
-    "css_rules": 4351,
-    "css_important": 80,
-    "css_themed_rules": 694,
+    "css_rules": 4342,
+    "css_important": 79,
+    "css_themed_rules": 692,
     "css_themed_important": 11,
-    "css_color_literals": 379,
+    "css_color_literals": 371,
     "css_color_literals_unthemed": 4,
     "css_local_imports": 0
   },
   "after": {
     "css_files": 107,
-    "css_rules": 4342,
+    "css_rules": 4331,
     "css_important": 79,
-    "css_themed_rules": 694,
+    "css_themed_rules": 691,
     "css_themed_important": 11,
-    "css_color_literals": 379,
+    "css_color_literals": 371,
     "css_color_literals_unthemed": 4,
     "css_local_imports": 0
   },
   "sheets": {
     "sidebar-unified.css": {
       "before": {
-        "rules": 16,
-        "declarations": 90
-      },
-      "after": {
         "rules": 11,
-        "declarations": 46
-      }
-    },
-    "sidebar.css": {
-      "before": {
-        "rules": 94,
-        "declarations": 382
-      },
-      "after": {
-        "rules": 94,
-        "declarations": 435
-      }
-    },
-    "sidebar-history-scroll-edge.css": {
-      "before": {
-        "rules": 4,
-        "declarations": 12
+        "declarations": 49
       },
       "after": {
         "rules": 0,
         "declarations": 0
       }
+    },
+    "sidebar.css": {
+      "before": {
+        "rules": 94,
+        "declarations": 435
+      },
+      "after": {
+        "rules": 94,
+        "declarations": 467
+      }
+    },
+    "sidebar-section-controls.css": {
+      "before": {
+        "rules": 7,
+        "declarations": 44
+      },
+      "after": {
+        "rules": 7,
+        "declarations": 44
+      }
+    },
+    "padiem-tokens.css": {
+      "before": {
+        "rules": 7,
+        "declarations": 1688
+      },
+      "after": {
+        "rules": 7,
+        "declarations": 1688
+      }
     }
   },
   "declaration_budget": {
-    "unified_moved": 44,
-    "scroll_edge_moved": 12,
-    "receiver_duplicates_removed": 3,
-    "total": 59
+    "sidebar_moved": 33,
+    "toggle_moved": 15,
+    "redundant_deleted": 1,
+    "receiver_touched": 11,
+    "total": 60
   },
-  "donor_full_rules_removed": 9,
-  "donor_split_rules": 1,
-  "donor_declarations_moved": 56,
-  "receiver_duplicate_rules_consolidated": 9,
-  "scroll_section_rule_reused": true,
+  "donor_rules_removed": 11,
+  "donor_declarations_moved": 48,
+  "redundant_declarations_deleted": 1,
+  "receiver_duplicate_rules_consolidated": 8,
+  "dead_panel_rules_removed": 1,
   "receiver_rules_unchanged": 94,
-  "receiver_declarations": 435,
+  "receiver_declarations": 467,
   "deleted_sheets": 1,
   "deleted_static_links": 1,
-  "deleted_react_imports": 0,
-  "removed_important": 1,
+  "deleted_react_imports": 1,
+  "removed_important": 0,
   "asset_sha256": {
-    "apps/padiem-chat/static/sidebar.css": "0cc48f606f3494e2c09667cc937b56d98dfa6b0224b9e900513f94a8ec958cd2",
-    "apps/padiem-chat/static/sidebar-unified.css": "96d2eb3d0ca60b3202a4ac57fdb854bb89681ebb56b880a97c1beb4df335b3d8",
-    "apps/padiem-chat/static/index.html": "3df13bf5f2e1d2faebf12f110c2953ec8367e492eb44d42c96708b31f234ddde",
-    "apps/padiem-chat/static/sidebar-history-scrollbar.js": "5a5b638662aa26507f38f12c1c1b8c10f2d98daf48e73ffea92d82dba936149e",
-    "apps/padiem-chat/static/sidebar-history-scroll-edge.css": null
+    "apps/padiem-chat/static/sidebar.css": "fba609bef1660fdc7395ba7b3e83f4d704eaf5dfc8e0503c6457d3a2f99ce3d3",
+    "apps/padiem-chat/static/sidebar-section-controls.css": "35fb7c973d809311587b41fd19b530b37cda556c4f2e20d4654c6b959ae84a63",
+    "apps/padiem-chat/static/padiem-tokens.css": "bd9ea60b8033fa9b547c1e7cab48bbe355b0ed7a5cace97b61b097a8509a7a43",
+    "apps/padiem-chat/static/index.html": "a0fc9ef6a196be60d5684b1caefed63a6959b306558e5f4398d0bb78a754e038",
+    "apps/padiem-chat-react/src/styles/operational.css": "511a72940dfbe5798158ebea400658e1f6a29d5c03bc5d26246c16cbd712f100",
+    "apps/padiem-chat/static/sidebar-unified.css": null
   },
   "main_drift_overlap": {
-    "added_main_commits": 1,
-    "observed_main_sha": "836921336763c6e18e8cb5484f754b78f6862675",
-    "sidebar_css_or_pixel_contract_overlap": false,
-    "decision": "Carry forward unrelated admin authority and admin-page drift; validate the exact CSS revision against the pinned base."
+    "added_main_commits": 0,
+    "observed_main_sha": "c50a31a64124fc0248cbcb0454b2d5ad3deae3b4",
+    "sidebar_css_or_pixel_contract_overlap": true,
+    "decision": "Merge-forwarded #9572 theme roles; revalidated the exact final CSS against merged main."
   },
   "second_slice_snapshot": {
     "role": "C4 desktop history scroll, first half",
@@ -147,7 +159,7 @@
     "declarations_reduced": 16,
     "stylesheet_overlap_targets_resolved": 2,
     "deleted_sheets": 0,
-"removed_important": 1,
+    "removed_important": 1,
     "css_sha256": {
       "sidebar.css": "c1bd6ef3d9e10e01ba93700615594437865ce300945aa50992cda5e99f878eb2",
       "sidebar-history-scroll.css": "928cbf7b1e3ac232e22fb4da5954b4aff884c7efdf2b18d31e1a75f26a14f889"

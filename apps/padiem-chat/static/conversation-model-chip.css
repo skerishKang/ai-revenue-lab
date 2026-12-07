@@ -1,100 +1,52 @@
-/* #9556 — 모델 고르기 칩·팝오버.
+/* #9569 — 입력창 칩 하나(등급·생각 깊이)와 그 메뉴.
  *
- * 입력창 위 따로 떠 있던 "모델" 라벨·기본 드롭다운 칸은 없어지고, 같은 요소가
- * 등급 칩 옆 칩의 팝오버(#conversationModelPanel) 안에서 쓰인다. 폰(620px
- * 이하)에서는 칩을 하나만 둔다 — conversation-model-options.js가 모델 고르기
- * 칸을 등급 패널(#modePresentationPanel)의 등급 목록 바로 뒤로 옮겨 한
- * 메뉴에서 등급·모델·생각 깊이를 고르게 한다.
- *
- * 칩 모양은 등급 칩(.model-pill[data-mode-control="true"],
- * mode-presentation.css)이 쓰는 같은 토큰으로 여기서 그린다. 등급 칩의
- * 클래스·data 속성을 빌리지 않는 이유: QA·locale 배선이 그 이름으로 칩 한
- * 개를 가정한다. 그래스 표면만 예외적으로 mode-presentation.css의 등급 칩
- * 유리 규칙에 이 칩을 함께 적어 둔다(값 재그리기 금지 원칙).
- * 칩의 줄 순서는 voice-composer.css의 파일 단추 1·등급 칩 2 뒤인 3이다. */
-#composerForm .composer-tools .conversation-model-trigger {
-  order: 3;
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  min-height: 40px;
-  padding: 0 12px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-pill);
-  appearance: none;
-  background: var(--mode-presentation-pill-bg);
-  color: var(--text);
-  cursor: pointer;
-  font-size: 14px;
-  font-weight: 650;
-  white-space: nowrap;
-}
-.conversation-model-trigger span[aria-hidden] {
-  font-size: 12px;
-  line-height: 1;
+ * 칩은 등급 칩(.model-pill.composer-tier-trigger, mode-presentation.css)이
+ * 이미 그린다. 이 시트는 두 가지만 더한다: 칩 안 생각 깊이 스팬의 폭 다듬기와
+ * 등급 패널(#modePresentationPanel)이 모든 폭에서 칩 메뉴로 쓰인다는 점 —
+ * 패널 위치·크기 토큰은 mode-presentation.css가 소유한다. 휴대폰에서는 같은
+ * 패널이 아래 시트처럼 화면 아래에서 열린다(위치는 토큰으로만).
+ * 새 색 리터럴을 쓰지 않고 !important를 쓰지 않는다. */
+.conversation-chip-depth {
+  color: var(--muted);
+  font-weight: 550;
 }
 
-/* 모바일 바닥(44px 누름 영역·14px 글자)은 mobile-target-legibility.css가
-   등급 칩에 두는 바닥과 같은 수치다. */
-@media (max-width: 920px) {
-  .conversation-model-trigger {
-    min-width: 44px;
-    min-height: 44px;
-  }
-  .conversation-model-trigger span {
-    font-size: 14px;
-  }
-  /* 등급 칩의 폭 상한(148px)과 같은 상한. 등급 칩의 !important를 재사용하지
-     않고 이 칩에는 경쟁 규칙이 없어 그냥 이긴다. */
-  #composerForm .composer-tools .conversation-model-trigger {
-    max-width: 148px;
-    flex: 0 0 auto;
-    padding-left: 8px;
-    padding-right: 8px;
-  }
-  .conversation-model-trigger > span:first-child {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-}
-@media (max-width: 720px) {
-  .conversation-model-trigger {
-    min-height: 44px;
-    padding-left: 10px;
-    padding-right: 10px;
-  }
-}
-
-/* 팝오버 판은 등급 패널(mode-presentation-panel)과 같은 토큰을 쓴다. */
-.conversation-model-panel {
-  position: absolute;
-  z-index: 110;
-  right: auto;
-  bottom: calc(100% + 12px);
-  left: 0;
-  width: min(340px, calc(100vw - 48px));
-  max-height: min(72vh, 640px);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  -webkit-overflow-scrolling: touch;
-  padding: 14px 16px 16px;
-  border: 1px solid var(--line);
-  border-radius: 18px;
-  background: var(--panel);
-  color: var(--text);
-  box-shadow: var(--mode-presentation-panel-shadow, var(--shadow));
-  backdrop-filter: blur(20px);
-}
-.conversation-model-panel[hidden] {
+.conversation-chip-depth[hidden] {
   display: none;
 }
-.conversation-model-panel-title {
-  margin: 0 0 10px;
-  font-size: 15px;
-  font-weight: 700;
+
+.mode-my-grade {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface-veil-strong);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.45;
 }
-.conversation-model-panel .conversation-options {
-  margin-block: 0;
+
+/* complications: thinking depth select inside the member menu */
+.mode-presentation-panel .conversation-options {
+  margin-block: 0 8px;
+}
+
+.mode-presentation-panel .conversation-options[hidden] {
+  display: none;
+}
+
+/* 폰(390)에서는 메뉴가 아래에서 올라오는 시트다. 패널은 입력창 도구에
+   붙어 있어(absolute) 화면 아래에 닿지 않는다 — fixed로 화면 바닥에 고정한다.
+   mode-presentation.css는 JS가 뒤에 붙이므로 선택자를 한 단계 무겁게 적어
+   같은 가중치 싸움 없이 이기게 한다(!important 없음). */
+@media (max-width: 620px) {
+  .tier-control-host .mode-presentation-panel {
+    position: fixed;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    width: auto;
+    max-height: min(62dvh, 520px);
+    border-radius: 18px 18px 0 0;
+  }
 }

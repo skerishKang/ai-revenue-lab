@@ -32,7 +32,7 @@ def test_family_roster_hash_and_original_color_values():
 
 
 def test_exact_remaining_selector_property_and_role_ownership():
-    rules = parse_rules(sheet("sidebar-unified.css"))
+    rules = parse_rules(sheet("sidebar.css"))
     rules += parse_rules(sheet("sidebar-section-controls.css"))
     actual = [(selector, prop, val)
               for rule in rules for selector in rule.selectors
@@ -41,15 +41,15 @@ def test_exact_remaining_selector_property_and_role_ownership():
     assert len(actual) == len(EXPECTED_CONSUMERS)
 
     row_selector = "html body .app-shell .sidebar :is(.project-row, .history-row)"
-    unified_row, = (rule for rule in parse_rules(sheet("sidebar-unified.css"))
+    unified_row, = (rule for rule in parse_rules(sheet("sidebar.css"))
                     if rule.selectors == [row_selector])
     assert unified_row.declarations["background"] == "var(--sidebar-section-polish-row-bg)"
     assert sum(rule.selectors == [row_selector]
-               for rule in parse_rules(sheet("sidebar-unified.css"))) == 1
+               for rule in parse_rules(sheet("sidebar.css"))) == 1
 
 
 def test_no_remaining_unthemed_colors():
-    rules = parse_rules(sheet("sidebar-unified.css"))
+    rules = parse_rules(sheet("sidebar.css"))
     rules += parse_rules(sheet("sidebar-section-controls.css"))
     raw = re.compile(r"#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(", re.I)
     for rule in rules:

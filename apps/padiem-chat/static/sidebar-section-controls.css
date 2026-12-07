@@ -29,7 +29,7 @@ html body .app-shell .sidebar :is(#projectsSection, #historySection, #runsSectio
   font-weight: 700;
 }
 /* The whole row is the press target: label + icon, at least 44px tall.
- * #9564: layout values live in sidebar-unified.css (base rule, edited in place);
+ * #9564: layout values live in sidebar.css (base rule);
  * here only the heading-row placement and this override sheet signposting stay. */
 .sidebar .sidebar-section-toggle:hover,
 .sidebar .sidebar-section-toggle:focus-visible {

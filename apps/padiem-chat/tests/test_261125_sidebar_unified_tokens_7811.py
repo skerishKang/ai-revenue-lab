@@ -43,13 +43,12 @@ def _facts():
 
 
 def _rules():
-    return (parse_rules(sheet("sidebar-unified.css"))
-            + parse_rules(sheet("sidebar.css")))
+    return parse_rules(sheet("sidebar.css"))
 
 
 def test_token_group_has_its_own_family_marker():
     families = root_token_families()
-    assert set(SHEET_TOKENS) <= families["--sidebar-unified"]
+    assert set(SHEET_TOKENS) <= families["--sidebar"]
 
 
 def test_all_tokens_hold_the_pre_change_literals_and_are_theme_invariant():
@@ -82,7 +81,7 @@ def test_c4_removes_the_row_caps_without_growing_important():
     assert important == []
     controls = parse_rules(sheet("sidebar-section-controls.css"))
     controls_important = sum("!important" in value for rule in controls for value in rule.declarations.values())
-    # Bundles 5 through 8 removed every priority cap from this component family.
+    # Bundles 5 through 9 removed every priority cap from this component family.
     assert controls_important == 0
     assert len(important) + controls_important == 0
     unified = _rules()
@@ -99,7 +98,8 @@ def test_c4_removes_the_row_caps_without_growing_important():
 
 def test_only_the_visible_keyboard_action_wash_token_remains():
     families = root_token_families()
-    assert families["--sidebar-unified"] == set(SHEET_TOKENS)
+    assert set(SHEET_TOKENS) <= families["--sidebar"]
+    assert "--sidebar-unified" not in families
     focus = [
         rule for rule in _rules()
         if rule.selectors == [
