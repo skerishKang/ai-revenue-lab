@@ -15,6 +15,7 @@ EXPECTED_TOKENS = {
 
 EXPECTED_CONSUMERS = [
     ("sidebar.css", "html body .app-shell .sidebar #historyList", "scrollbar-color", "var(--sidebar-history-scroll-scrollbar)"),
+    ("sidebar.css", "html body .app-shell .sidebar #runsList", "scrollbar-color", "var(--sidebar-history-scroll-scrollbar)"),
     ("sidebar.css", "html:not([data-glass-mode]) body .app-shell .sidebar :is(.project-row, .history-row):is(:hover, :focus-within)", "background", "var(--sidebar-history-scroll-row-hover-bg)"),
     ("sidebar.css", 'html:not([data-glass-mode]) body .app-shell .sidebar .project-row:has(.project-item[aria-current="true"])', "background", "var(--sidebar-history-scroll-row-active-bg)"),
     ("sidebar.css", 'html body .app-shell .sidebar .history-row:has(.history-item[aria-current="page"])', "background", "var(--sidebar-history-scroll-row-active-bg)"),

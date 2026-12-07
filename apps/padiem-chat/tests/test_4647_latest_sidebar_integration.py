@@ -111,7 +111,7 @@ def test_single_divider_only_between_project_and_history_preserves_scroll():
     pseudo_selector = f"{section_selector} > .section-heading-row::before"
     section, = (rule for rule in rules[""] if rule.selectors == [section_selector])
     assert "border-top" not in section.declarations
-    assert section.declarations["margin-top"] == "8px"
+    assert section.declarations["margin-top"] == "0"
     assert section.declarations["margin-right"] == "calc(-1 * var(--history-scrollbar-w, 0px))"
     divider, = (rule for rule in rules[""] if rule.selectors == [pseudo_selector])
     assert divider.declarations["border-top"] == edge
