@@ -17,12 +17,13 @@ from starlette.testclient import TestClient
 
 from _support import account_selection as account_harness
 from _support.account_selection import BASE, seed_db, session
+from app.byok_client import CustomProviderClient
 from app.byok_credentials import D1CustomProviderCredentialStore
 from app.history import D1HistoryStore
 from app.main import create_app
 from app.project_files import D1ProjectFileStore
 from app.saved_outputs import D1SavedOutputStore
-from test_5002_byok_product_e2e import FakeAuthenticatedCipher
+from test_5002_byok_product_e2e import FakeAuthenticatedCipher, ProviderRecorder
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -93,6 +94,10 @@ def isolation_app(db):
             key_secret="c" * 48,
             session_secret="s" * 48,
             cipher=FakeAuthenticatedCipher(),
+        ),
+        # 저장 전 검증도 반드시 가짜 제공자로만 본다. 기본 실제 클라이언트를 쓰지 않는다.
+        custom_provider_client=CustomProviderClient(
+            transport=ProviderRecorder().transport
         ),
     )
     app.state.history_store = D1HistoryStore(db)

@@ -251,10 +251,10 @@ async def test_database_stores_only_the_sealed_blob_and_last4():
 @pytest.mark.asyncio
 async def test_provider_auth_error_never_echoes_the_key():
     app, _d1, _history, _store, recorder = build_app()
-    recorder._handler = lambda request: httpx.Response(
-        401, json={"error": {"message": "bad key " + CUSTOM_KEY}})
     await request(app, "PUT", CREDENTIAL_PATH, uid=OWNER,
                   json_body={"provider": MODELS_PROVIDER, "api_key": CUSTOM_KEY})
+    recorder._handler = lambda request: httpx.Response(
+        401, json={"error": {"message": "bad key " + CUSTOM_KEY}})
     answer = await request(app, "GET", "/api/chat/custom/models?provider=" + MODELS_PROVIDER,
                            uid=OWNER)
     assert answer.status_code == 502
@@ -297,6 +297,7 @@ async def test_other_account_conversation_never_uses_owners_key():
     app, _d1, _history, _store, recorder = build_app()
     await request(app, "PUT", CREDENTIAL_PATH, uid=OWNER,
                   json_body={"provider": PROVIDER_ID, "api_key": CUSTOM_KEY})
+    recorder.requests.clear()  # 저장 전 검증은 준비 호출, 대화 호출만 본다.
     answer = await request(app, "POST", "/api/chat", uid=OTHER, json_body={
         "messages": [{"role": "user", "content": "안녕"}],
         "custom": {"provider": PROVIDER_ID, "model": "opencode-go/beam-free"}})
@@ -392,11 +393,15 @@ async def test_call_time_revalidation_blocks_a_rebounded_endpoint():
     """등록 때 공개였어도 호출 시점 DNS 답이 내부로 돌면 502로 거부한다
     (60초 캐시를 우회하는 재검증 — 리바인딩 창의 완화 계약)."""
     app, _d1, _history, _store, recorder = build_app()
-    client = custom_client(recorder.transport, FakeResolver(answers=("127.0.0.1",)))
-    app.state.custom_provider_client = client
+    public_client = custom_client(recorder.transport, FakeResolver(answers=("93.184.216.34",)))
+    app.state.custom_provider_client = public_client
     await request(app, "PUT", CREDENTIAL_PATH, uid=OWNER,
                   json_body={"provider": MODELS_PROVIDER, "api_key": CUSTOM_KEY,
                              "endpoint": "https://api.deepseek.com/v1"})
+    # 등록 뒤 DNS가 내부로 바뀐다. 저장 전 검증은 공개 주소에서만 허용된 상태다.
+    client = custom_client(recorder.transport, FakeResolver(answers=("127.0.0.1",)))
+    app.state.custom_provider_client = client
+    recorder.requests.clear()
     answer = await request(app, "GET", "/api/chat/custom/models?provider=" + MODELS_PROVIDER,
                            uid=OWNER)
     assert answer.status_code == 502
@@ -407,12 +412,13 @@ async def test_call_time_revalidation_blocks_a_rebounded_endpoint():
 @pytest.mark.asyncio
 async def test_provider_redirect_is_blocked_without_following():
     app, _d1, _history, _store, recorder = build_app()
-    recorder._handler = lambda request: httpx.Response(
-        307, headers={"Location": "https://169.254.169.254/latest/meta-data/"})
     client = custom_client(recorder.transport, FakeResolver(answers=("93.184.216.34",)))
     app.state.custom_provider_client = client
     await request(app, "PUT", CREDENTIAL_PATH, uid=OWNER,
                   json_body={"provider": MODELS_PROVIDER, "api_key": CUSTOM_KEY})
+    recorder._handler = lambda request: httpx.Response(
+        307, headers={"Location": "https://169.254.169.254/latest/meta-data/"})
+    recorder.requests.clear()
     answer = await request(app, "GET", "/api/chat/custom/models?provider=" + MODELS_PROVIDER,
                            uid=OWNER)
     assert answer.status_code == 502
