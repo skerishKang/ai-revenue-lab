@@ -25,7 +25,8 @@ html[data-theme="light"] body::after {
 html[data-theme="light"] .app-shell::before { display: none; }
 
 html[data-theme="light"] .brand { color: var(--text); letter-spacing: -.02em; font-weight: 750; }
-html[data-theme="light"] .brand-mark,
+/* #9566: 로고 마크는 공통 브랜드 토큰(padiem-foundation.css)을 쓰므로
+   테마 덮개에서 로고를 빼고 아바타만 남긴다. */
 html[data-theme="light"] .assistant-avatar {
   background: var(--themes-light-avatar-fill);
   border: none;
@@ -40,6 +41,19 @@ html[data-theme="light"] .topbar {
   background: var(--topbar-bg);
   border-bottom: 1px solid var(--line);
   backdrop-filter: blur(18px);
+}
+/* #9566: 라이트 테마 921px 이상에서 머리의 내용 없는 띠(재단 78px)와 그
+   아래 구분선을 없앤다. 띠 자리는 작업판 위 여백으로 흡수되고, 사이드바
+   접기 복원 단추가 살아 있어야 하므로 요소 자체는 남긴다. 모바일(920px
+   이하)의 머리(메뉴 단추)는 그대로 둔다. */
+@media (min-width: 921px) {
+  html[data-theme="light"] .topbar {
+    background: transparent;
+    border-bottom: 0;
+    box-shadow: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
 }
 html[data-theme="light"] .model-pill,
 html[data-theme="light"] .login-button {
@@ -108,14 +122,13 @@ html[data-theme="dark"] .sidebar {
   backdrop-filter: none;
 }
 
-html[data-theme="dark"] .brand-mark,
 html[data-theme="dark"] .assistant-avatar {
   background: var(--utility-surface);
   border-color: var(--utility-edge);
   box-shadow: none;
   backdrop-filter: none;
 }
-html:is([data-theme="light"],[data-theme="dark"]) :is(.brand-mark,.assistant-avatar)::after { display: none; }
+html:is([data-theme="light"],[data-theme="dark"]) .assistant-avatar::after { display: none; }
 html[data-theme="dark"] .new-chat {
   background: var(--themes-dark-chip-fill); border-color: var(--utility-edge); color: rgba(255,255,255,.88);
   box-shadow: none;
@@ -133,7 +146,6 @@ html[data-theme="dark"] .login-button {
   box-shadow: none;
   backdrop-filter: none;
 }
-html[data-theme="dark"] .eyebrow { color: rgba(255,255,255,.62); }
 
 html[data-theme="dark"] .preview-dot { background: var(--accent); box-shadow: none; }
 html[data-theme="dark"] .empty-state h1 { color: #f6f7f8; text-shadow: none; }
@@ -168,7 +180,6 @@ html[data-theme="cinematic"] .sidebar {
   box-shadow: 22px 0 70px rgba(0,0,0,.28), inset -1px 0 0 rgba(136,201,255,.14), 10px 0 48px rgba(91,166,230,.08);
 }
 html:is([data-theme="dark"],[data-theme="cinematic"]) .brand { color: var(--themes-c3-brand-ink); letter-spacing: -.02em; white-space: nowrap; }
-html[data-theme="cinematic"] .brand-mark,
 html[data-theme="cinematic"] .assistant-avatar {
   background: linear-gradient(145deg, rgba(210,235,255,.14), var(--surface-veil-panel)), rgba(8,12,20,.78);
   border-color: var(--film-edge);
@@ -189,8 +200,6 @@ html[data-theme="cinematic"] .login-button {
   background: rgba(10,16,26,.7); border-color: var(--film-edge); color: rgba(215,235,250,.86);
   backdrop-filter: blur(14px);
 }
-html[data-theme="cinematic"] .eyebrow { color: rgba(214,235,250,.92); }
-
 html[data-theme="cinematic"] .preview-dot { box-shadow: 0 0 14px rgba(136,201,255,.66); }
 html[data-theme="cinematic"] .empty-state h1 { color: #fff; text-shadow: 0 16px 36px rgba(0,0,0,.5), 0 0 32px var(--film-blue-glow); letter-spacing: -.04em; }
 
@@ -222,14 +231,14 @@ html[data-theme="padiem-home"] .sidebar {
   --ws-control-muted-text: var(--text);
 }
 html[data-theme="padiem-home"] .brand { color: var(--text-deep-ink); letter-spacing: .02em; font-weight: 600; }
-html[data-theme="padiem-home"] .brand-mark,
+/* #9566: 로고 마크는 공통 브랜드 토큰을 쓰므로 테마 덮개에서 로고를 빼고
+   아바타만 남긴다. */
 html[data-theme="padiem-home"] .assistant-avatar {
   background: var(--themes-home-glass-fill);
   border: 1px solid var(--line);
   color: var(--text-deep-ink);
   box-shadow: 0 6px 18px var(--themes-home-ink-hairline);
 }
-html[data-theme="padiem-home"] .brand-mark::after,
 html[data-theme="padiem-home"] .assistant-avatar::after {
   background: rgba(90,160,230,.28);
 }
@@ -248,7 +257,10 @@ html[data-theme="padiem-home"] .model-pill,
 html[data-theme="padiem-home"] .login-button {
   background: var(--themes-home-glass-fill-soft); border-color: var(--line); color: #2a3446;
 }
-html:is([data-theme="light"],[data-theme="padiem-home"]) .eyebrow { color: var(--accent); letter-spacing: .14em; }
+/* #9566: 네 테마 머리표 글자는 공용 accent 강조 글자 하나(--accent-strong:
+   밝은 바탕 #26587e·어두운 바탕 #79bce7, 둘 다 4.5:1 이상). 다크는 이 한 규칙으로
+   대비 수리 묶음(!important) 대신 공용 값을 읽는다. */
+html:is([data-theme="light"],[data-theme="dark"],[data-theme="cinematic"],[data-theme="padiem-home"]) .eyebrow { color: var(--accent-strong); letter-spacing: .14em; }
 html:is([data-theme="light"],[data-theme="dark"],[data-theme="cinematic"],[data-theme="padiem-home"]) .eyebrow::before { background: var(--accent); box-shadow: var(--themes-c3-eyebrow-glow); }
 html[data-theme="padiem-home"] .empty-state h1 { color: var(--text-deep-ink); text-shadow: 0 6px 18px var(--themes-home-ink-hairline); }
 html:is([data-theme="light"],[data-theme="dark"],[data-theme="cinematic"],[data-theme="padiem-home"]) .empty-copy { color: var(--themes-c3-empty-copy-ink); }

@@ -157,10 +157,19 @@
      --accent-contrast는 styles.css :root에 없는 이름이라 여기가 유일한
      기본 정의다. --card-border는 원래 padiem-themes.css light 블록의 값. */
   /* #7811 token-family --accent sha256=7ec7d63d43c5016d42aced59e0a4fabcf4778b0552e7b63aea85b256680d4da9 */
-  --accent: #6557e8;
+  /* #9566 브랜드 색 통일: 로고 P 마크·머리표('● Padiem Chat')·선택된 메뉴가
+     쓰는 accent 계열을 다섯 테마에서 같은 남색 계열 값으로 맞춘다. 값은 유리
+     테마 보내기 단추의 남색 계열(--accent-strong #2f6f99)에서 왔다. 새 토큰
+     이름은 만들지 않았고 기존 --accent 네 이름의 값만 바꿨다. 흰 글자를
+     #2f6f99 채움 위에 놓으면 5.4:1, #2f6f99 글자를 밝은 판 위에 놓으면
+     5.4:1, 밝은 톤 #79bce7 글자를 어두운 판 위에 놓으면 8.5:1이다.
+     dark·cinematic은 어두운 바탕 위 브랜드 글자(선택 메뉴·머리표) 대비 때문에
+     --accent-strong만 밝은 톤 #79bce7로 조정해 남긴다(기존 대비 토큰의 값
+     조정이지 새 토큰이 아니다). */
+  --accent: #2f6f99;
   --accent-contrast: #ffffff;
-  --accent-soft: #efedff;
-  --accent-strong: #5546d6;
+  --accent-soft: rgba(121, 188, 231, .16);
+  --accent-strong: #26587e;
   /* #7811 token-family --card sha256=271957d3280c59cd1bbd89cabf715f3fcf85bc8df21eaf788f48f62e2e8ba7b4 */
   --card-border: #e3e3e9;
 
@@ -452,7 +461,7 @@
   /* #7811 C2: foundation 바탕·크롬의 남은 리터럴을 쓰임새 토큰으로 옮긴다.
      :root 팔레트 정의(--bg·--panel·--accent 등)는 그대로 두고, 실제로 칠하는
      선언만 토큰을 읽는다. 값은 치환 전 리터럴 그대로다. */
-  /* #7811 token-family --foundation sha256=0aa1bdaf07b382688d189d8e140e4997bae536dc2a2fcf3ae55f9eb0b1315704 */
+  /* #7811 token-family --foundation sha256=e29a4a27dafa164714f98b6994b5fe361cfdeec273c0b968a884a3ad4edd5a33 */
   --foundation-subtle-wash: rgba(255, 255, 255, .045);
   --foundation-body-stop-1: #08090b;
   --foundation-body-stop-2: #0b0c0e;
@@ -472,7 +481,6 @@
   --foundation-sidebar-shadow: rgba(0, 0, 0, .16);
   --foundation-strong-text: #fff;
   --foundation-mark-edge: rgba(255, 255, 255, .18);
-  --foundation-mark-base: rgba(10, 11, 13, .72);
   --foundation-mark-shadow: rgba(0, 0, 0, .22);
   --foundation-control-edge: rgba(255, 255, 255, .17);
   --foundation-control-wash: rgba(255, 255, 255, .075);
@@ -702,7 +710,9 @@
      화면에서 더) kicker 2.6~3.2:1, 설명 문구 3.9:1이었다. 기본값은 지금 읽는
      토큰 그대로라 나머지 테마의 계산값을 바꾸지 않고, padiem-home 블록에서만
      더 짙은 기존 잉크로 덮는다. */
-  --standalone-kicker-text: var(--accent);
+  /* #9566: 머리표('● Padiem Chat') 글자는 테마 --accent 대신 공통 브랜드
+     색 토큰을 읽는다. */
+  --standalone-kicker-text: var(--accent-strong);
   --standalone-tagline-text: var(--muted);
 
   /* #7811 C2 meeting-capture(261125): fixed panel fallback colors. */
@@ -1482,6 +1492,13 @@
 /* light는 기본값과 같아 :root가 대신하지만, 테마 시트와 같은 모양으로
    명시 블록을 둔다(테마별 값은 이 파일 안에서만 정의된다). */
 html[data-theme="light"] {
+  /* #9566: 다섯 테마 공용 accent 값(padiem-foundation.css :root의 자체
+     기본값이 이 이름을 정의하므로 테마 블록에서 같은 값으로 고정한다 —
+     덮어쓰기가 아니라 다섯 테마 같은 값의 명시다). */
+  --accent: #2f6f99;
+  --accent-contrast: #ffffff;
+  --accent-soft: rgba(121, 188, 231, .16);
+  --accent-strong: #26587e;
   /* #7811 C3: message, answer and result card roles. */
   --surfaces-message-bubble-fill: var(--user-bubble-bg);
   --surfaces-message-bubble-ink: var(--user-bubble-text);
@@ -1553,10 +1570,8 @@ html[data-theme="light"] {
   --line: #e3e3e9;
   --input-border-strong: #767e8a;
   --focus-ring: rgba(101, 87, 232, .24);
-  --accent: #6557e8;
-  --accent-contrast: #ffffff;
-  --accent-soft: #efedff;
-  --accent-strong: #5546d6;
+  /* #9566: 라이트 accent 덮어쓰기는 지웠다 — :root의 남색 계열 값을 그대로
+     받는다(다섯 테마 같은 값). */
   --card-border: #e3e3e9;
   /* #7187 R3 5차: padiem-themes.css light 블록의 표면·의미 색·타이포·반경을
      이쪽으로 옮겼다. 값은 그대로다. */
@@ -1711,11 +1726,14 @@ html[data-theme="dark"] {
   /* --accent·--accent-strong·--card-border는 padiem-dark-contrast.css가
      덮어쓰던 실제 값이다(그 시트의 테마 수준 정의는 이쪽으로 옮김).
      --accent-contrast·--accent-soft는 padiem-themes.css dark 블록의 값. */
-  --accent: #9bcdf0;
+  /* #9566: 값만 조정 — 채움은 다섯 테마 공용 남색(#2f6f99, 흰 글자 5.4:1),
+     강조 글자는 밝은 톤 #79bce7(어두운 판 위 8.5:1). 기존 #9bcdf0 채움 위
+     어두운 글자는 보내기 단추의 통일된 남색과 어긋나서 함께 맞췄다. */
+  --accent: #2f6f99;
   --sidebar-avatar-signed-in-ink: var(--accent);
-  --accent-contrast: #131417;
-  --accent-soft: rgba(159,192,221,.08);
-  --accent-strong: #d1ebfb;
+  --accent-contrast: #ffffff;
+  --accent-soft: rgba(121, 188, 231, .16);
+  --accent-strong: #79bce7;
   --card-border: #455b70;
   /* 연결 카드 대비 수리(261124): 밝은 카드 판 위 잉크(기존 토큰 재사용). */
   --connector-card-ink: var(--text-panel-ink);
@@ -1828,11 +1846,12 @@ html[data-theme="cinematic"] {
   --line: rgba(255,255,255,.14);
   --input-border-strong: rgba(255,255,255,.45);
   --focus-ring: rgba(136,201,255,.70);
-  --accent: #88c9ff;
+  /* #9566: 다크 블록과 같은 근거의 값 조정(채움 공용 남색·강조 글자 밝은 톤). */
+  --accent: #2f6f99;
   --sidebar-avatar-signed-in-ink: var(--accent);
-  --accent-contrast: #04070d;
-  --accent-soft: rgba(136,201,255,.10);
-  --accent-strong: #d7ebfa;
+  --accent-contrast: #ffffff;
+  --accent-soft: rgba(121, 188, 231, .16);
+  --accent-strong: #79bce7;
   --card-border: rgba(136,201,255,.16);
   /* 연결 카드 대비 수리(261124): 밝은 카드 판 위 잉크(기존 토큰 재사용). */
   --connector-card-ink: var(--text-panel-ink);
@@ -1921,6 +1940,13 @@ html[data-theme="cinematic"] {
 }
 
 html[data-theme="padiem-home"] {
+  /* #9566: 다섯 테마 공용 accent 값(padiem-foundation.css :root의 자체
+     기본값이 이 이름을 정의하므로 테마 블록에서 같은 값으로 고정한다 —
+     덮어쓰기가 아니라 다섯 테마 같은 값의 명시다). */
+  --accent: #2f6f99;
+  --accent-contrast: #ffffff;
+  --accent-soft: rgba(121, 188, 231, .16);
+  --accent-strong: #26587e;
   /* #7811 C3: message, answer and result card roles. */
   --surfaces-message-bubble-fill: var(--user-bubble-bg);
   --surfaces-message-bubble-ink: var(--user-bubble-text);
@@ -2006,10 +2032,8 @@ html[data-theme="padiem-home"] {
   --line: rgba(26,34,48,.12);
   --input-border-strong: #767e8a;
   --focus-ring: rgba(58,123,213,.28);
-  --accent: #3a7bd5;
-  --accent-contrast: #0b0f14;
-  --accent-soft: rgba(58,123,213,.10);
-  --accent-strong: #2a5fa8;
+  /* #9566: padiem-home accent 덮어쓰기는 지웠다 — :root의 남색 계열 값을
+     받는다(밝은 바탕 테마). */
   --card-border: rgba(26,34,48,.10);
   /* #7187 R3 5차: padiem-themes.css padiem-home 블록의 값(그대로). */
   --bg: #e6e9ee;
@@ -2042,7 +2066,6 @@ html[data-theme="padiem-home"] {
   --muted: #5a6578;
   --hero-sub-color: #4c5a6b;
   /* 독립 화면 공통 머리 대비 수리(261124): 이 테마의 기존 잉크를 재사용한다. */
-  --standalone-kicker-text: var(--text);
   --standalone-tagline-text: var(--hero-sub-color);
   --code-header-text: rgba(255, 255, 255, .8);
   --code-header-button-text: rgba(255, 255, 255, .8);
@@ -2093,6 +2116,13 @@ html[data-theme="padiem-home"] {
 }
 
 html[data-theme="padiem-glass"] {
+  /* #9566: 다섯 테마 공용 accent 값(padiem-foundation.css :root의 자체
+     기본값이 이 이름을 정의하므로 테마 블록에서 같은 값으로 고정한다 —
+     덮어쓰기가 아니라 다섯 테마 같은 값의 명시다). */
+  --accent: #2f6f99;
+  --accent-contrast: #ffffff;
+  --accent-soft: rgba(121, 188, 231, .16);
+  --accent-strong: #26587e;
   /* #8024: bright panels reuse existing tokens; no new numeric values. */
   --surface-panel-deep: var(--panel);
   --surface-panel-solid: var(--panel);
@@ -2141,10 +2171,8 @@ html[data-theme="padiem-glass"] {
   --line: rgba(255, 255, 255, .38);
   --input-border-strong: #56616b;
   --focus-ring: rgba(121, 188, 231, .42);
-  --accent: #79bce7;
-  --accent-contrast: #17202a;
-  --accent-soft: rgba(121, 188, 231, .16);
-  --accent-strong: #2f6f99;
+  /* #9566: 유리 accent 덮어쓰기는 지웠다 — :root의 남색 계열 값을 받는다
+     (보내기 단추도 다섯 테마에서 같은 남색 채움·흰 글자가 된다). */
   --card-border: rgba(255, 255, 255, .42);
   /* #7811 C2: glass 대화상자 딤. history.css .auth-dialog::backdrop이 읽던
      값으로, :root의 .38 대신 이 테마에서는 이 값을 칠한다. */
