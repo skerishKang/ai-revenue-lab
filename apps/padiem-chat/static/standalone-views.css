@@ -124,8 +124,8 @@ html[data-theme="padiem-glass"] body .app-shell:is(
   font-weight: 600;
   letter-spacing: 0.16em;
   opacity: 1;
-  /* #9566: 머리표 글자는 공용 accent(유리 판은 밝은 바탕). */
-  color: var(--accent);
+  /* #9566: 머리표 글자는 다섯 테마 공용 accent-strong(밝은 바탕 어두운 톤). */
+  color: var(--accent-strong);
 }
 html[data-theme="padiem-glass"] body .app-shell:is(
   [data-state="claw"], [data-state="connectors"], [data-state="automation"],

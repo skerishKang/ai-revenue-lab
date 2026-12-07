@@ -21,7 +21,8 @@ from _support import theme_sheets as sheets
 SHEET = "padiem-glass.css"
 TOKENS = "padiem-tokens.css"
 GLASS = 'html[data-theme="padiem-glass"]'
-BASELINE = "2e25101de3561fb3786f07b2cb24866cfe5c715679fa838781f5e86e5ba92ff6"
+# #9566: 유리 머리표 잉크가 공용 accent-strong을 읽게 되어 복원 직렬화가 바뀌었다.
+BASELINE = "6cc87fdfcbe89752ed4e8b0a536c96601dd9a97da7e78875a2a47c58eeb9f6bd"
 
 NEW_ROLES = {
     "--glass-content-ink": ("#17212a", 8),
