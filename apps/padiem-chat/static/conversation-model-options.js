@@ -260,6 +260,7 @@
     afterTurn() {
       void refresh({ preserveDraft: true });
     },
+    syncBanner: syncGradeBanner,
   });
   void refresh();
 })();

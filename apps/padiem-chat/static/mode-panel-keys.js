@@ -3,6 +3,7 @@
   "use strict";
   function open(panel, pill, customOption) {
     if (!panel || !pill) return;
+    window.PadiemConversationOptions?.syncBanner?.();
     const list = panel.querySelector(".mode-option-list");
     if (list) list.hidden = true;
     panel.hidden = false;
