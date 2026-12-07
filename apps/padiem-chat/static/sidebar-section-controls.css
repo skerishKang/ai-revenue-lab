@@ -15,8 +15,6 @@ html body .app-shell .sidebar :is(#projectsSection, #historySection) > .section-
 .sidebar .sidebar-section-toggle:hover,
 .sidebar .sidebar-section-toggle:focus-visible {
   background: var(--sidebar-section-polish-toggle-hover-bg);
-}
-.sidebar .sidebar-section-toggle:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
@@ -62,4 +60,20 @@ html body .app-shell .sidebar .recent-section.is-collapsed .sidebar-section-togg
   border-radius: 0;
   background: transparent;
   transform: translateX(-2px) rotate(45deg);
+}
+
+/* #7811 C4: the sidebar section control is owned by this component sheet. */
+.sidebar .sidebar-section-toggle {
+  display: grid;
+  place-items: center;
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: inherit;
+  opacity: .88;
+  cursor: pointer;
 }

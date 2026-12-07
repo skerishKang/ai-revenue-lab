@@ -7,7 +7,7 @@
  *   4. Glass answer-action press box → padiem-glass-portrait.css
  *   7. "지원 형식" badge floor        → voice-composer.css
  *      PC status cell floor          → claw-composer-connection-status.css
- *      dim search entry              → sidebar-unified.css
+ *      dim search entry              → sidebar.css
  * What is left are the four rules that cannot move yet. Each one says what it
  * is waiting for. The sheet is loaded AFTER the theme and interaction sheets
  * but BEFORE mobile-target-legibility.css, so the phone press floor (44px)

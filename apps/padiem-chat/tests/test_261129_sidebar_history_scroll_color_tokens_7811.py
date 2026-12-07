@@ -15,9 +15,9 @@ EXPECTED_TOKENS = {
 
 EXPECTED_CONSUMERS = [
     ("sidebar.css", "html body .app-shell .sidebar #historyList", "scrollbar-color", "var(--sidebar-history-scroll-scrollbar)"),
-    ("sidebar-unified.css", "html:not([data-glass-mode]) body .app-shell .sidebar :is(.project-row, .history-row):is(:hover, :focus-within)", "background", "var(--sidebar-history-scroll-row-hover-bg)"),
-    ("sidebar-unified.css", 'html:not([data-glass-mode]) body .app-shell .sidebar .project-row:has(.project-item[aria-current="true"])', "background", "var(--sidebar-history-scroll-row-active-bg)"),
-    ("sidebar-unified.css", 'html body .app-shell .sidebar .history-row:has(.history-item[aria-current="page"])', "background", "var(--sidebar-history-scroll-row-active-bg)"),
+    ("sidebar.css", "html:not([data-glass-mode]) body .app-shell .sidebar :is(.project-row, .history-row):is(:hover, :focus-within)", "background", "var(--sidebar-history-scroll-row-hover-bg)"),
+    ("sidebar.css", 'html:not([data-glass-mode]) body .app-shell .sidebar .project-row:has(.project-item[aria-current="true"])', "background", "var(--sidebar-history-scroll-row-active-bg)"),
+    ("sidebar.css", 'html body .app-shell .sidebar .history-row:has(.history-item[aria-current="page"])', "background", "var(--sidebar-history-scroll-row-active-bg)"),
     # #7811 C4 8/13: #9556의 제목 행 ::before 선과 스크롤 막대 보정 규칙은
     # sidebar.css의 같은 선택자·같은 토큰 소비자로 통합됐다.
     ("sidebar.css", "html body .app-shell .sidebar #historySection:not([hidden]) > .section-heading-row::before", "border-top", "var(--sidebar-history-scroll-section-edge)"),
@@ -39,7 +39,7 @@ def test_exact_original_selector_property_and_role_ownership():
     token_values = {f"var({name})" for name in EXPECTED_TOKENS}
     actual = [
         (name, selector, prop, value)
-        for name in ("sidebar.css", "sidebar-unified.css")
+        for name in ("sidebar.css",)
         for rule in parse_rules(sheet(name))
         for selector in rule.selectors
         for prop, value in rule.declarations.items()
@@ -52,7 +52,7 @@ def test_exact_original_selector_property_and_role_ownership():
 def test_no_remaining_unthemed_colors():
     rules = [
         rule
-        for name in ("sidebar.css", "sidebar-unified.css")
+        for name in ("sidebar.css",)
         for rule in parse_rules(sheet(name))
     ]
     raw = re.compile(r"#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(", re.I)

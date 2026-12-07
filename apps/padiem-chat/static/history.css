@@ -489,7 +489,7 @@ html[data-theme="padiem-glass"] .auth-panel {
 /* #6119: the recent list is loading, never blank — gray rows while the read
    is in flight, and one honest failure row with its retry button when the
    read produced no answer. Keep the skeleton visible through the row paint in
-   sidebar-unified.css. The shimmer uses the sidebar row-state alphas. */
+   sidebar.css. The shimmer uses the sidebar row-state alphas. */
 html body .app-shell .sidebar .history-row.history-skeleton {
   min-height: 44px;
   margin: 2px 0;

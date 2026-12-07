@@ -32,7 +32,6 @@ ROW_BASE = (
 ROW_HOVER = ROW_BASE + ":is(:hover, :focus-within)"
 CELL_SELECTOR = 'html[data-theme="padiem-glass"] .recent-item'
 CELL_HOVER_SELECTOR = 'html[data-theme="padiem-glass"] .recent-item:hover'
-UNIFIED_CSS = claw_static.sheet("sidebar-unified.css")
 
 
 def _only(rules: list, predicate, label: str):
@@ -179,7 +178,10 @@ def test_dark_theme_leaves_account_menu_cells_unpainted() -> None:
     menu_cell = _only(
         parse_rules(UTILITY_CSS),
         lambda rule: rule.selectors == [
-            ".sidebar-account .profile-menu :is(.settings-button, .side-item, .home-link, .profile-menu-logout)"
+            ".sidebar-account .profile-menu .settings-button",
+            ".sidebar-account .profile-menu .side-item",
+            ".sidebar-account .profile-menu .home-link",
+            ".sidebar-account .profile-menu .profile-menu-logout",
         ],
         "계정 메뉴 칸",
     )
@@ -208,7 +210,14 @@ def test_legal_links_share_the_upper_menu_text_token() -> None:
 def test_account_and_legal_share_one_footer_at_each_width() -> None:
     selector = ["html body .app-shell .sidebar .sidebar-bottom"]
     footer_rules = [rule for rule in parse_rules(UTILITY_CSS) if rule.selectors == selector]
-    bottom = _only(footer_rules, lambda rule: rule.media is None, "공통 하단 바탕")
+    bottom = _only(
+        parse_rules(UTILITY_CSS),
+        lambda rule: rule.media is None and rule.selectors == [
+            ".sidebar-bottom", ".sidebar-bottom-tools"
+        ],
+        "공통 하단 바탕",
+    )
+    assert _value(bottom, "z-index") == "8"
     assert "position" not in bottom.declarations
     assert "bottom" not in bottom.declarations
     for condition, position, offset in (

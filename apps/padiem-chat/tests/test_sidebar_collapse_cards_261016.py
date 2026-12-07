@@ -50,7 +50,7 @@ def test_collapse_does_not_modify_auth_or_project_conversation_api_routes():
 def test_both_action_pairs_share_background_and_transparent_child_controls():
     # C4: the token and transparent-child contract now have one parsed owner.
     row_selector = "html body .app-shell .sidebar :is(.project-row, .history-row)"
-    row, = (rule for rule in rules_for_sheet("sidebar-unified.css") if rule.selectors == [row_selector])
+    row, = (rule for rule in rules_for_sheet("sidebar.css") if rule.selectors == [row_selector])
     assert row.declarations["background"] == "var(--sidebar-section-polish-row-bg)"
     assert '--sidebar-section-polish-row-bg: rgba(255, 255, 255, .10);' in sheet("padiem-tokens.css")
     controls, = (rule for rule in rules_for_sheet("sidebar.css")
@@ -162,7 +162,6 @@ def test_home_card_height_guard_rejects_a_narrow_media_override():
 def test_owner_seamless_sidebar_cells_and_centered_secondary_controls():
     """One visible row surface; gear/menu controls share its paint & center axis."""
     cells = rules_for_sheet("sidebar.css")
-    unified = rules_for_sheet("sidebar-unified.css")
     manage_selector = "html body .app-shell .sidebar .project-row > .project-manage"
     manage, = (rule.declarations for rule in cells if rule.selectors == [manage_selector])
     assert manage["display"] == "flex"
@@ -184,10 +183,10 @@ def test_owner_seamless_sidebar_cells_and_centered_secondary_controls():
     assert action["min-width"] == "44px"
     assert action["min-height"] == "44px"
 
-    # Bundle 6 keeps exact per-selector SVG contracts in unified.
+    # Bundle 9 keeps exact per-selector SVG contracts in sidebar.
     manage_svg = f"{manage_selector} svg"
     more_svg = "html body .app-shell .sidebar .history-row .history-more svg"
-    common_svg, = (rule.declarations for rule in unified
+    common_svg, = (rule.declarations for rule in cells
                    if rule.selectors == [manage_svg, more_svg])
     assert common_svg == {
         "display": "block", "flex": "0 0 19px", "width": "19px", "height": "19px",
@@ -239,9 +238,23 @@ def test_section_heading_and_toggle_focus_keep_their_exact_values():
     ])
     assert h2 == {"margin": "0"}
     focus, = (rule.declarations for rule in rules if rule.selectors == [
-        ".sidebar .sidebar-section-toggle:focus-visible"
+        ".sidebar .sidebar-section-toggle:hover",
+        ".sidebar .sidebar-section-toggle:focus-visible",
     ])
-    assert focus == {"outline": "2px solid var(--accent)", "outline-offset": "1px"}
+    assert focus == {
+        "background": "var(--sidebar-section-polish-toggle-hover-bg)",
+        "outline": "2px solid var(--accent)", "outline-offset": "1px",
+    }
+    toggle, = (rule.declarations for rule in rules if rule.selectors == [
+        ".sidebar .sidebar-section-toggle"
+    ])
+    assert toggle == {
+        "display": "grid", "place-items": "center", "flex": "0 0 28px",
+        "width": "28px", "height": "28px", "min-width": "28px",
+        "border": "0", "border-radius": "var(--radius-xs)",
+        "background": "transparent", "color": "inherit",
+        "opacity": ".88", "cursor": "pointer",
+    }
 
 
 def test_project_and_history_title_do_not_blur_half_of_single_cell():
