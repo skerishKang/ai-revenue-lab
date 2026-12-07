@@ -159,7 +159,7 @@ async def _exercise(page: Page, *, name: str, custom_methods: list[str]) -> dict
     tier_list = panel.locator(".mode-option-list")
     if await tier_list.get_attribute("hidden") is None and not await tier_list.is_hidden():
         raise AssertionError(f"tier list must stay hidden in the member menu at {name}")
-    if "Padiem Free" not in (await panel.locator("[data-my-grade]").inner_text()):
+    if expected_grade_label not in (await panel.locator("[data-my-grade]").inner_text()):
         raise AssertionError(f"my-grade banner missing at {name}")
 
     custom_section = panel.locator("section.mode-custom-section")
