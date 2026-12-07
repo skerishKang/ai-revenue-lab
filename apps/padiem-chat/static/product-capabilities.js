@@ -2101,14 +2101,8 @@
   async function readAuthStatusOnce() {
     // #9565 PR1: 상태 읽기는 PadiemAuthStatusRead로 모아 부팅 중복 요청을 없앤다.
     const read = window.PadiemAuthStatusRead;
-    if (read) {
-      const answer = await read.read();
-      return { ok: answer.ok, data: answer.data };
-    }
-    const response = await nativeFetch("/api/auth/status", {
-      headers: { "Accept": "application/json" },
-      cache: "no-store",
-    });
+    if (read) return read.read();
+    const response = await nativeFetch("/api/auth/status", { headers: { "Accept": "application/json" }, cache: "no-store" });
     const data = await response.json().catch(() => null);
     return { ok: response.ok, data };
   }
