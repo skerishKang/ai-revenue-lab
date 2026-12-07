@@ -67,7 +67,24 @@ def share_candidate(value: Any) -> dict[str, Any] | None:
     scope is judged on the share, not on the letter. Anything that is not a
     share unit - a bare server, a relative path, a folder outside a share - is
     ``None``. No credential, user name or file path has a shape here.
+
+    The canonical dict this function returns is accepted too, unchanged: the door
+    validates the wire once and the store re-validates the very dict the first
+    validation produced, so a report that passed the door must pass the store as
+    well. A canonical dict refused here cost every report that carried share
+    units a 503 and kept the PC's row stale (261202 운영).
     """
+    if isinstance(value, dict):
+        if set(value) != {"path", "mapped_drive", "label"}:
+            return None
+        mapped, label, path = value["mapped_drive"], value["label"], value["path"]
+        if not isinstance(path, str) or (mapped is not None and not isinstance(mapped, str)):
+            return None
+        rebuilt = share_candidate(path if not isinstance(mapped, str) or not mapped
+                                  else f"{mapped}={path}")
+        if rebuilt is None or rebuilt.get("label") != label:
+            return None
+        return rebuilt
     if not isinstance(value, str):
         return None
     text = value.strip()

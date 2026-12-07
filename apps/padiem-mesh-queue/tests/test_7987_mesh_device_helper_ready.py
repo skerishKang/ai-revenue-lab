@@ -42,6 +42,7 @@ TABLE = "mesh_device_helper_ready"
 BOB = "usr_" + "b" * 32
 READY = {"task_present": True, "install_dir_present": True, "pipe_open": True,
          "interactive_session": True, "helper_build": "9f2acb5916c0"}
+SHARE = "//fileserver/sharename"
 MISSING = {"task_present": False, "install_dir_present": False, "pipe_open": False,
            "interactive_session": True, "helper_build": None}
 UNKNOWN = dict.fromkeys(READY)
@@ -166,6 +167,31 @@ def test_report_is_stored_and_chat_reads_it_through_the_queue_proxy():
         # Readiness never touches the drive snapshot or any filesystem root.
         assert db.execute("SELECT count(*) FROM mesh_device_drives").fetchone()[0] == 0
         assert db.execute("SELECT roots_json FROM pc_device_links").fetchone()[0] == "[]"
+    asyncio.run(run())
+
+
+def test_a_report_carrying_share_units_is_stored_and_read_back_the_same():
+    """261202 운영: the door validated the wire once, then the store re-validated
+    the canonical dict that validation produced - and the dict was refused, so
+    every report that carried share units answered 503 and the PC's row went
+    stale. The report must survive the second look unchanged."""
+    wired = {**READY, "share_candidates": ["Z:=\\\\fileserver\\\\sharename"]}
+
+    async def run():
+        app, db = app_and_db()
+        link(db)
+        answer = await report(app, wired)
+        assert answer.status_code == 200
+        row = await chat_side(app).load_helper_ready(device_id=DEVICE)
+        assert row["state"] == {**READY,
+                                "share_candidates": [{"path": SHARE, "mapped_drive": "Z:",
+                                                      "label": "sharename"}]}
+        # A later report without the list is stored as it is.
+        again = await report(app, READY)
+        assert again.status_code == 200
+        assert (await chat_side(app).load_helper_ready(device_id=DEVICE))["state"] == READY
+        db.close()
+
     asyncio.run(run())
 
 
