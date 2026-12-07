@@ -19,8 +19,12 @@
   const lengthField = root.querySelector("[data-conversation-length-field]");
   const chipDepth = $("conversationChipDepth");
   const tierPill = document.querySelector(".composer-tier-trigger");
+  const english = () => document.documentElement.lang === "en";
   const depthLabels = { off: "끔", normal: "보통", deep: "깊게" };
-  const gradeNames = { free: "Padiem Free", plus: "Padiem Plus", pro: "Padiem Pro", max: "Padiem Max", admin: "관리자" };
+  const gradeNames = {
+    ko: { free: "Padiem Free", plus: "Padiem Plus", pro: "Padiem Pro", max: "Padiem Max", admin: "관리자" },
+    en: { free: "Padiem Free", plus: "Padiem Plus", pro: "Padiem Pro", max: "Padiem Max", admin: "Padiem Admin" },
+  };
   const currentId = () => window.PadiemChatConversationState?.getConversationId?.() || null;
   const currentTier = () => window.PadiemTierSelection?.get?.() || "free";
   const custom = () => Boolean(window.PadiemCustomSelection?.get?.());
@@ -58,7 +62,7 @@
     chipDepth.hidden = !name;
     if (tierPill) {
       const grade = currentTier();
-      const label = gradeNames[grade] || grade;
+      const label = gradeNames[english() ? "en" : "ko"][grade] || grade;
       tierPill.setAttribute("aria-label", name ? `${label} · ${name}` : label);
     }
   }
@@ -89,8 +93,11 @@
       panel.prepend(banner);
     }
     const grade = currentTier();
-    const name = gradeNames[grade] || grade;
-    const text = grade === "admin" ? "관리자 등급이에요." : `${name} 등급이에요. 복잡한 작업과 일상 업무에 맞춰 자동으로 골라요.`;
+    const names = gradeNames[english() ? "en" : "ko"];
+    const name = names[grade] || grade;
+    const text = english()
+      ? grade === "admin" ? "Administrator grade." : `${name} grade. Tuned for complex tasks and everyday work.`
+      : grade === "admin" ? "관리자 등급이에요." : `${name} 등급이에요. 복잡한 작업과 일상 업무에 맞춰 자동으로 골라요.`;
     banner.textContent = text;
   }
 
