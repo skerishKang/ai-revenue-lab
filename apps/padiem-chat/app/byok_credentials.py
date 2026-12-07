@@ -26,6 +26,7 @@ from padiem_control_plane.cloudflare_aes_gcm import CloudflareAesGcmPort
 from .model_request_tier import current_model_limits
 from .byok_endpoint import CustomEndpointError, normalize_custom_endpoint
 
+BYOK_MASK_VISIBLE_CHARS = 4  # tier-limit-keep: 1 보안 — 화면 가림 글자 수, 사용량 한도 아님
 MIN_CUSTOM_KEY_CHARS = 16
 MAX_CUSTOM_KEY_CHARS = 512
 
@@ -383,14 +384,14 @@ class D1CustomProviderCredentialStore:
         sealed = base64.b64encode(iv + ciphertext).decode("ascii")
         supports_first4 = await self._has_first4_column()
         columns = ["user_id", "provider_id", "key_last4", "sealed_credential"]
-        values: list[Any] = [user_id, provider_id, key[-4:], sealed]
+        values: list[Any] = [user_id, provider_id, key[-BYOK_MASK_VISIBLE_CHARS:], sealed]
         updates = [
             "key_last4=excluded.key_last4",
             "sealed_credential=excluded.sealed_credential",
         ]
         if supports_first4:
             columns.append("key_first4")
-            values.append(key[:4])  # tier-limit-keep: 1 display only 4 edge chars, never the full key
+            values.append(key[:BYOK_MASK_VISIBLE_CHARS])
             updates.append("key_first4=excluded.key_first4")
         if supports_endpoint:
             columns.append("endpoint")
@@ -408,10 +409,11 @@ class D1CustomProviderCredentialStore:
         )
         return {
             "provider": provider_id,
-            "key_first4": key[:4] if supports_first4 else None,  # tier-limit-keep: 1 edge-only hint
-            "key_last4": key[-4:],
+            "key_first4": key[:BYOK_MASK_VISIBLE_CHARS] if supports_first4 else None,
+            "key_last4": key[-BYOK_MASK_VISIBLE_CHARS:],
             "key_masked": mask_custom_key(
-                key[:4] if supports_first4 else None, key[-4:]  # tier-limit-keep: 1 edge-only mask
+                key[:BYOK_MASK_VISIBLE_CHARS] if supports_first4 else None,
+                key[-BYOK_MASK_VISIBLE_CHARS:],
             ),
             "endpoint": effective_endpoint,
             "endpoint_is_default": effective_endpoint == spec.base_origin,

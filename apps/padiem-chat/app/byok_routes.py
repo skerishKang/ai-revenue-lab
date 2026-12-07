@@ -17,6 +17,7 @@ from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
 from .byok_audit import record_credential_event
 from .byok_client import CustomProviderError, request_custom_client
 from .byok_credentials import (
+    BYOK_MASK_VISIBLE_CHARS,
     CUSTOM_PROVIDERS,
     CustomEndpointStorageUnavailable,
     mask_custom_key,
@@ -472,9 +473,12 @@ async def custom_credential_verify(request: Request):
             "provider": provider,
             "endpoint": endpoint,
             "endpoint_is_default": endpoint == spec.base_origin,
-            "key_first4": api_key[:4],  # tier-limit-keep: 1 edge-only hint
-            "key_last4": api_key[-4:],
-            "key_masked": mask_custom_key(api_key[:4], api_key[-4:]),  # tier-limit-keep: 1 edge-only mask
+            "key_first4": api_key[:BYOK_MASK_VISIBLE_CHARS],
+            "key_last4": api_key[-BYOK_MASK_VISIBLE_CHARS:],
+            "key_masked": mask_custom_key(
+                api_key[:BYOK_MASK_VISIBLE_CHARS],
+                api_key[-BYOK_MASK_VISIBLE_CHARS:],
+            ),
             "models_count": len(models),
         },
         headers=HEADERS,
