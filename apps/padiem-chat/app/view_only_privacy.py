@@ -18,6 +18,8 @@ _EMAIL_KEYS = frozenset({"email", "sender_email"})
 _NAME_KEYS = frozenset(
     {"display_name", "sender_display", "external_account_name", "actor_label"}
 )
+MASK_VISIBLE_EMAIL_CHARS = 2  # tier-limit-keep: 1 보안 — 화면 가림 글자 수, 사용량 한도 아님
+MASK_VISIBLE_NAME_CHARS = 1  # tier-limit-keep: 1 보안 — 화면 가림 글자 수, 사용량 한도 아님
 _SENDER_LABEL_KEY = "sender_label"
 _KEEP_LABELS = frozenset({"익명", "AI 고객", "사람 고객"})
 _LABEL_SEPARATOR = " · "
@@ -27,14 +29,18 @@ def mask_email(value: str) -> str:
     """이메일은 앞 두 글자 + *** + 도메인으로 가린다(ch***@padiem.net 모양)."""
     local, separator, domain = value.partition("@")
     if not separator:
-        return value[0] + "*" if value else value
-    head = local[0] + local[1] + "***" if len(local) != 1 else local[0] + "*"
+        return value[:MASK_VISIBLE_NAME_CHARS] + "*" if value else value
+    head = (
+        local[:MASK_VISIBLE_EMAIL_CHARS] + "***"
+        if len(local) > MASK_VISIBLE_EMAIL_CHARS
+        else local[:MASK_VISIBLE_NAME_CHARS] + "*"
+    )
     return head + separator + domain
 
 
 def mask_name(value: str) -> str:
     """이름은 첫 글자 + *로 가린다."""
-    return value[0] + "*" if value else value
+    return value[:MASK_VISIBLE_NAME_CHARS] + "*" if value else value
 
 
 def _mask_sender_label(value: str) -> str:
