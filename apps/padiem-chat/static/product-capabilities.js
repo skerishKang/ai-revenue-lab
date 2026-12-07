@@ -62,13 +62,13 @@
   const TIER_COPY = Object.freeze({
     ko: Object.freeze({
       label: "AI 등급",
-      title: "모델 선택",
-      description: "등급이 높을수록 더 고급 모델을 사용할 수 있습니다.",
+      title: "등급 · 생각 깊이",
+      description: "등급은 계정에서 정해지며 여기서 바꾸지 않습니다.",
       truth: "더 높은 등급의 모델을 사용하려면 업그레이드가 필요합니다.",
       available: "사용 가능",
       unavailable: "사용 불가",
       upgrade: "업그레이드",
-      adminNote: "관리자 전용 모델로 호출합니다.",
+      adminNote: "관리자 등급입니다.",
       free: "Padiem Free",
       plus: "Padiem Plus",
       pro: "Padiem Pro",
@@ -77,13 +77,13 @@
     }),
     en: Object.freeze({
       label: "AI tier",
-      title: "Choose model",
-      description: "Higher tiers unlock more advanced models.",
+      title: "Grade · reasoning",
+      description: "Your grade is set by your account and does not change here.",
       truth: "Upgrade is required to use higher-tier models.",
       available: "Available",
       unavailable: "Unavailable",
       upgrade: "Upgrade",
-      adminNote: "Calls the admin-only model.",
+      adminNote: "Administrator grade.",
       free: "Padiem Free",
       plus: "Padiem Plus",
       pro: "Padiem Pro",
@@ -1844,7 +1844,7 @@
     const copy = currentModeCopy();
     const custom = customSelection ? customCopy() : null;
     const activeLabel = custom ? custom.option : copy[selectedTier];
-    const label = modePill.querySelector("span:last-child");
+    const label = modePill.querySelector("span:first-child");
     if (window.PadiemTierLabelGate) window.PadiemTierLabelGate.draw(label, modePill, copy, activeLabel); // #9500 확인 전 중립 자리 표시·폭 예약
     else { if (label) label.textContent = activeLabel; modePill.setAttribute("aria-label", `${copy.label}: ${activeLabel}`); }
     modePill.dataset.modelSelection = custom ? "custom" : selectedTier;
@@ -1899,12 +1899,9 @@
       });
       void refreshCustomStatus();
     }
+    window.PadiemModePanelKeys?.open?.(modePanel, modePill, customSelection ? customOption : null);
     modePanel.hidden = false;
     modePill.setAttribute("aria-expanded", "true");
-    const active = customSelection && customOption
-      ? customOption
-      : modePanel.querySelector(`[data-mode-value="${selectedTier}"]`);
-    if (active) active.focus();
   }
 
   function syncAdminOption() {
@@ -2076,6 +2073,7 @@
         closeModePanel({ restoreFocus: true });
       }
     });
+    window.PadiemModePanelKeys?.wire?.(modePanel, modePill);
     document.addEventListener("pointerdown", (event) => {
       if (!modePanel || modePanel.hidden) return;
       if (modePanel.contains(event.target) || modePill.contains(event.target)) return;

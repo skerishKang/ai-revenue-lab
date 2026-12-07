@@ -125,16 +125,32 @@ def test_app_enforces_server_range_before_provider(scene):
 
 def test_allowed_values_dispatch_the_exact_turn_and_new_thread_uses_defaults(scene):
     client, state, _settings = scene
+    # #9569: 회원(max) 세션에는 실제 모델 이름 없이 등급만 간다. 모델 고르기와
+    # 입력 길이는 보이지 않고, 허용된 생각 깊이만 서버 규칙으로 적용된다.
     view = client.get(OPTIONS, params={"tier": "max"}).json()
     first, second = view["models"]
-    assert first["label"] == "시험 모델 하나" and second["label"] == "시험 모델 둘"
+    assert first["label"] is None and second["label"] is None
+    assert first["ref"] is None and second["ref"] is None
+    assert view["show_models"] is False and view["administrator"] is False
+    assert "시험 모델" not in client.get(OPTIONS, params={"tier": "max"}).text
     text = "가" * 119 + "끝"
-    assert _chat(client, text, {"model": second["ref"], "depth": "deep", "input_chars": 120}).status_code == 200
+    assert _chat(client, text, {"depth": "deep", "input_chars": 120}).status_code == 200
     model_id, options, sent_text = state.b14_client.calls[-1]
-    assert (model_id, options.depth, options.input_chars, sent_text) == (SECOND, "deep", 120, text)
+    assert (model_id, options.depth, options.input_chars, sent_text) == (PRIMARY, "deep", 120, text)
     assert _chat(client, "새 대화", {}).status_code == 200
     assert state.b14_client.calls[-1][0] == PRIMARY
     assert state.b14_client.calls[-1][1].depth is None
+    # 관리자 세션만 원본 모델 이름·모델 고르기를 받는다.
+    _, _, settings = client, state, scene[2]
+    client.cookies.set(SESSION_COOKIE, create_session_token(settings, OWNER, canonical_session_id="session_fixture_admin"))
+    admin_view = client.get(OPTIONS, params={"tier": "max"}).json()
+    assert [row["label"] for row in admin_view["models"]] == ["시험 모델 하나", "시험 모델 둘"]
+    assert admin_view["show_models"] is True and admin_view["models"][1]["ref"]
+    assert _chat(client, text, {"model": admin_view["models"][1]["ref"], "depth": "deep", "input_chars": 120}).status_code == 200
+    model_id, options, sent_text = state.b14_client.calls[-1]
+    # 관리자는 입력 길이에 회원 상한이 걸리지 않으므로(input_length 규칙) 120은
+    # 기본값과 같아져 None으로 정리된다. 모델 선택과 깊이는 그대로 적용된다.
+    assert (model_id, options.depth, options.input_chars, sent_text) == (SECOND, "deep", None, text)
 
 
 def test_grade_switch_and_owner_scoped_saved_choices_reset(scene):
@@ -149,8 +165,10 @@ def test_grade_switch_and_owner_scoped_saved_choices_reset(scene):
     query = {"tier": "max", "conversation_id": CID}
     view = client.get(OPTIONS, params=query)
     assert view.status_code == 200, view.text
-    ref = view.json()["models"][1]["ref"]
-    selection = {"model": ref, "depth": "deep", "input_chars": 130}
+    # #9569: 회원 세션은 모델 참조를 받지 못하므로 저장되는 선택도 모델 없이
+    # 생각 깊이만이다. 관리자 세션에서만 모델 참조가 오간다.
+    assert view.json()["models"][1]["ref"] is None
+    selection = {"depth": "deep"}
     write = client.put(OPTIONS, params=query, json=selection, headers={"Origin": ORIGIN})
     assert write.status_code == 200, write.text
     assert client.get(OPTIONS, params=query).json()["selection"]["depth"] == "deep"
@@ -159,8 +177,9 @@ def test_grade_switch_and_owner_scoped_saved_choices_reset(scene):
     settings_row = catalog.rows[SECOND]["conversation_policy"]
     settings_row["max"] = _policy(allowed_depths=["normal"], input_max=100)
     narrowed = client.get(OPTIONS, params=query).json()
-    assert narrowed["selection"] == {"tier": "max", "model": ref, "basis": narrowed["models"][1]["basis"],
-                                      "depth": None, "input_chars": None}
+    # #9569: 회원 선택은 기본 모델(첫 행) 기준으로 정규화되므로, 둘째 모델의
+    # 정책이 좁아지더라도 첫 행 깊이는 그대로다. 좁힘은 둘째 행 선택지에 보인다.
+    assert narrowed["selection"]["depth"] == "deep"
     assert narrowed["models"][1]["depth_choices"] == ["normal"]
 
     catalog.rows[SECOND]["b14_enabled"] = False
@@ -169,6 +188,15 @@ def test_grade_switch_and_owner_scoped_saved_choices_reset(scene):
     assert client.put(OPTIONS, params=query, json=selection, headers={"Origin": "https://foreign.invalid"}).status_code == 403
     client.cookies.set(SESSION_COOKIE, create_session_token(settings, OWNER, canonical_session_id="session_fixture_admin"))
     assert client.get(OPTIONS, params=query).status_code == 404
+    # 관리자 세션은 원본 모델 이름을 받는다. 둘째 모델은 비활성화된 상태라
+    # 목록에 하나만 남고, 그 이름·참조가 그대로 간다. 모델이 하나뿐이라
+    # choose_model이 꺼지면 이름도 비어 있는 기존 계약을 따른다.
+    catalog.rows[SECOND]["b14_enabled"] = True
+    admin_view = client.get(OPTIONS, params={"tier": "max"})
+    assert admin_view.status_code == 200, admin_view.text
+    admin_models = admin_view.json()["models"]
+    assert [row["label"] for row in admin_models] == ["시험 모델 하나", "시험 모델 둘"]
+    assert admin_view.json()["show_models"] is True and admin_models[0]["ref"]
 
 
 def test_admin_uses_the_model_limit_without_a_member_length_cap(scene):

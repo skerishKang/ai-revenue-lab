@@ -1,12 +1,12 @@
-"""#9556 — 모델 고르기 자리 계약: 등급 칩 옆 칩의 팝오버, 폰 한 칩.
+"""#9556 — 모델 고르기 자리 계약. #9569 대표 결정으로 갱신됨.
 
-1. 넓은 화면: 입력창 위 따로 뜬 "모델" 라벨·드롭다운은 없고, 입력창 아래 줄
-   "Padiem Max" 등급 칩 바로 옆에 같은 칩 모양의 [모델 이름 ▾] 칩이 있다.
-   누르면 열리는 메뉴(팝오버) 안에서 모델·생각 깊이·입력 길이를 고른다.
-2. 폰(620px 이하): 칩은 등급 하나뿐이다. 등급 칩을 누르면 열리는 한 메뉴에서
-   등급·모델·생각 깊이를 함께 고른다(모델 고르기 칸이 등급 패널로 옮겨진다).
+1. 입력창 칩은 하나다. 옛 모델 칩(#conversationModelTrigger)은 없고, 등급 칩
+   하나가 "등급 · 생각 깊이"를 보인다. 누르면 열리는 메뉴(등급 패널) 맨 위에
+   내 등급 표시가 있고 생각 깊이를 고른다.
+2. 폰(620px 이하)도 같은 칩 하나이며 메뉴는 아래 시트다.
 3. 저장 방식(대화별 저장)과 서버 API는 그대로다 — #9346 브라우저 시험이
-   대화별 저장·초과 거절을 그대로 검증한다.
+   대화별 저장·초과 거절을 그대로 검증한다. 상세 계약은
+   test_9569_single_chip_member_menu.py가 고정한다.
 """
 
 from __future__ import annotations
@@ -26,12 +26,12 @@ from playwright.sync_api import sync_playwright
 ORIGIN = "https://chat.test"
 STATIC = Path(__file__).resolve().parents[1] / "static"
 MODELS = [
-    {"ref": "fixture-ref-a", "basis": "fixture-basis-a", "label": "시험 모델 하나",
+    {"ref": None, "basis": "fixture-basis-a", "label": None,
      "depth_default": "normal", "depth_choices": ["off", "normal", "deep"],
-     "input_default": 800, "input_max": 2400},
-    {"ref": "fixture-ref-b", "basis": "fixture-basis-b", "label": "시험 모델 둘",
+     "input_default": None, "input_max": None},
+    {"ref": None, "basis": "fixture-basis-b", "label": None,
      "depth_default": "normal", "depth_choices": ["off", "normal", "deep"],
-     "input_default": 800, "input_max": 2400},
+     "input_default": None, "input_max": None},
 ]
 
 
@@ -58,6 +58,7 @@ def route_handler(route):
     if path == "/api/chat/conversation-options":
         tier = query["tier"][0]
         return route.fulfill(json={"tier": tier, "models": MODELS,
+            "administrator": False, "show_models": False, "grade_label": "Max",
             "selection": {"tier": tier, "model": None, "basis": "fixture-basis-a",
                           "depth": None, "input_chars": None}})
     if path == "/api/admin/models/me":
@@ -77,9 +78,9 @@ def route_handler(route):
 
 
 CHIP_STATE = """() => {
-  const chip = document.getElementById('conversationModelTrigger');
+  const old = document.getElementById('conversationModelTrigger');
   const tier = document.querySelector('#composerForm .composer-tier-trigger');
-  const panel = document.getElementById('conversationModelPanel');
+  const panel = document.getElementById('modePresentationPanel');
   const root = document.getElementById('conversationModelOptions');
   const box = el => { if (!el) return null; const b = el.getBoundingClientRect();
     return {x: Math.round(b.x * 10) / 10, y: Math.round(b.y * 10) / 10,
@@ -88,10 +89,11 @@ CHIP_STATE = """() => {
     ? [...root.querySelectorAll('label')].filter(l => !l.hidden).map(l => l.firstChild?.textContent?.trim())
     : null;
   return {
-    chipHidden: chip ? chip.hidden : null, chip: box(chip), tier: box(tier),
-    chipText: chip ? chip.textContent.trim() : null,
-    expanded: chip ? chip.getAttribute('aria-expanded') : null,
-    haspopup: chip ? chip.getAttribute('aria-haspopup') : null,
+    oldChipExists: !!old, tier: box(tier),
+    tierText: tier ? tier.textContent.trim().replace(/\\s+/g, ' ') : null,
+    depthText: (document.getElementById('conversationChipDepth')||{}).textContent || null,
+    expanded: tier ? tier.getAttribute('aria-expanded') : null,
+    haspopup: tier ? tier.getAttribute('aria-haspopup') : null,
     panelHidden: panel ? panel.hidden : null,
     rootHost: root ? root.parentElement.id : null,
     visibleLabels: labels,
@@ -134,78 +136,53 @@ class ComposerModelChip(unittest.TestCase):
         page.on("pageerror", lambda err: self.fail(f"page error: {err}"))
         page.route("**/*", route_handler)
         page.goto(f"{ORIGIN}/", wait_until="domcontentloaded")
-        # 부트 동안 등급 복원· capabilitychange가 모델 칸을 잠깐 숨겼다 되살린다.
-        # 넓은 화면은 칩이 보이는 상태까지, 폰은 칸이 등급 패널로 옮겨지고
-        # 글자가 채워진 상태까지 기다린다.
-        if width > 620:
-            page.wait_for_function(
-                "() => { const c = document.getElementById('conversationModelTrigger');"
-                " return c && !c.hidden; }", timeout=15000)
-        else:
-            page.wait_for_function(
-                "() => { const r = document.getElementById('conversationModelOptions');"
-                " return r && r.parentElement.id === 'modePresentationPanel' &&"
-                " (document.getElementById('conversationModelTriggerLabel')||{})"
-                ".textContent !== ''; }", timeout=15000)
+        # 부트 동안 등급 복원이 끝날 때까지 칩의 생각 깊이 글자가 비어 있다.
+        page.wait_for_function(
+            "() => { const d = document.getElementById('conversationChipDepth');"
+            " return d && d.textContent !== ''; }", timeout=15000)
         return ctx, page
 
-    def test_desktop_chip_sits_next_to_the_tier_chip_and_opens_the_menu(self):
+    def test_desktop_single_chip_shows_grade_and_depth_and_opens_the_menu(self):
         ctx, page = self.open(1440, 900)
         try:
-            page.wait_for_function(
-                "() => { const c = document.getElementById('conversationModelTrigger');"
-                " return c && !c.hidden; }", timeout=15000)
             m = page.evaluate(CHIP_STATE)
-            self.assertFalse(m["chipHidden"], m)
-            # 등급 칩 바로 오른쪽, 같은 줄, 같은 높이(칩 모양).
-            self.assertAlmostEqual(m["chip"]["x"], m["tier"]["x"] + m["tier"]["w"] + 6, delta=2, msg=m)
-            self.assertEqual(m["chip"]["y"], m["tier"]["y"], m)
-            self.assertEqual(m["chip"]["h"], m["tier"]["h"], m)
+            self.assertFalse(m["oldChipExists"], m)
+            self.assertIn("Padiem Max", m["tierText"], m)
+            self.assertEqual(m["depthText"], "보통", m)
             self.assertEqual(m["haspopup"], "dialog", m)
             self.assertEqual(m["expanded"], "false", m)
-            self.assertEqual(m["rootHost"], "conversationModelPanel", m)
-            page.locator("#conversationModelTrigger").click()
-            page.wait_for_function("() => !document.getElementById('conversationModelPanel').hidden")
+            self.assertEqual(m["rootHost"], "modePresentationPanel", m)
+            page.locator(".composer-tier-trigger").click()
+            page.wait_for_function("() => !document.getElementById('modePresentationPanel').hidden")
             m = page.evaluate(CHIP_STATE)
             self.assertFalse(m["panelHidden"], m)
             self.assertEqual(m["expanded"], "true", m)
-            self.assertEqual(m["visibleLabels"], ["모델", "생각 깊이", "입력 길이 (자)"], m)
-            # 메뉴 안에서 고른다: 선택이 그대로 팝오버의 select에 반영된다.
-            page.locator("#conversationModel").select_option("fixture-ref-b")
-            self.assertEqual(
-                page.locator("#conversationModelTriggerLabel").text_content(), "시험 모델 둘")
-            # Esc로 닫힌다.
+            self.assertEqual(m["visibleLabels"], ["생각 깊이"], m)
+            page.locator("#conversationDepth").select_option("deep")
+            self.assertEqual(page.evaluate(CHIP_STATE)["depthText"], "깊게")
             page.keyboard.press("Escape")
             self.assertTrue(page.evaluate(CHIP_STATE)["panelHidden"])
-            # 바깥 누르면 닫힌다(열린 팝오버가 입력창 위를 덮으므로 화면 오른쪽
-            # 메시지 영역을 누른다).
-            page.locator("#conversationModelTrigger").click()
-            page.wait_for_function("() => !document.getElementById('conversationModelPanel').hidden")
+            page.locator(".composer-tier-trigger").click()
+            page.wait_for_function("() => !document.getElementById('modePresentationPanel').hidden")
             page.mouse.click(1100, 300)
             self.assertTrue(page.evaluate(CHIP_STATE)["panelHidden"])
         finally:
             ctx.close()
 
-    def test_phone_keeps_one_chip_and_merges_the_menu_into_the_tier_panel(self):
+    def test_phone_one_chip_bottom_sheet_menu(self):
         ctx, page = self.open(390, 844)
         try:
             m = page.evaluate(CHIP_STATE)
-            self.assertTrue(m["chipHidden"], m)  # 칩을 하나만 둔다
+            self.assertFalse(m["oldChipExists"], m)
             self.assertEqual(m["rootHost"], "modePresentationPanel", m)
             page.locator(".composer-tier-trigger").click()
             page.wait_for_function("() => !document.getElementById('modePresentationPanel').hidden")
             m = page.evaluate(CHIP_STATE)
-            # 등급 패널(폰에서는 이것이 유일한 메뉴)이 열려 있고 그 안에서
-            # 모델·생각 깊이도 보인다.
             self.assertTrue(page.evaluate(
                 "() => !document.getElementById('modePresentationPanel').hidden"), m)
             self.assertFalse(page.evaluate(
                 "() => document.getElementById('conversationModelOptions').hidden"), m)
-            self.assertEqual(m["visibleLabels"], ["모델", "생각 깊이", "입력 길이 (자)"], m)
-            # 한 메뉴에서 등급도 고른다.
-            self.assertTrue(page.evaluate(
-                "() => !!document.querySelector('#modePresentationPanel [data-mode-value=\"max\"]')"), m)
-            # 좁은 자리에서 화면이 넘치지 않는다.
+            self.assertEqual(m["visibleLabels"], ["생각 깊이"], m)
             self.assertTrue(page.evaluate(
                 "document.documentElement.scrollWidth <= window.innerWidth"), m)
         finally:
@@ -214,7 +191,6 @@ class ComposerModelChip(unittest.TestCase):
     def test_the_standalone_block_above_the_input_is_gone(self):
         ctx, page = self.open(1440, 900)
         try:
-            # 모델 고르기 칸은 입력창 위가 아니라 팝오버 안에 있다.
             self.assertTrue(page.evaluate("""() => {
               const input = document.getElementById('messageInput');
               const form = document.getElementById('composerForm');
@@ -225,7 +201,7 @@ class ComposerModelChip(unittest.TestCase):
                 return b.height > 0 && b.bottom <= composerTop + 1 &&
                   el.querySelector && el.querySelector('#conversationModel');
               });
-              return before.length === 0 && root.parentElement.id === 'conversationModelPanel';
+              return before.length === 0 && root.parentElement.id === 'modePresentationPanel';
             }"""))
         finally:
             ctx.close()

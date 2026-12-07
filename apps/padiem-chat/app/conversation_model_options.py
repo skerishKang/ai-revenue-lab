@@ -78,8 +78,14 @@ class GradeOptions:
     choose_model: bool
     secret: str = field(repr=False, compare=False)
 
+    def show_models(self) -> bool:
+        # #9569 대표 결정: 실제 모델 이름(등록 모델 표시 이름 포함)은
+        # 관리자 세션에서만 나간다. 회원 등급으로 모델 선택이 허용된
+        # 등급(max)이라도 이름은 숨긴다 — 등급 이름만 보인다.
+        return self.administrator or self.grade == "admin"
+
     def references(self) -> dict[str, str]:
-        if not self.choose_model:
+        if not self.choose_model or not self.show_models():
             return {}
         return {_opaque_ref(self.secret, self.grade, model_id): model_id for model_id in self.models}
 
@@ -122,6 +128,19 @@ class GradeOptions:
             policy = self.policy(model_id)
             input_default = input_length(policy, None, administrator=self.administrator)
             input_max = input_length(policy, policy.get("input_max"), administrator=self.administrator)
+            # #9569: 회원 세션에는 등급 이름만 보내고 모델 목록·입력 길이를
+            # 싣지 않는다. 생각 깊이 기본값·선택지는 등급별 서버 규칙 그대로.
+            if not self.show_models():
+                options.append({
+                    "ref": None,
+                    "label": None,
+                    "basis": self.basis(model_id),
+                    "depth_default": thinking_depth(policy, None),
+                    "depth_choices": policy.get("allowed_depths", []) if policy.get("depth_supported") else [],
+                    "input_default": None,
+                    "input_max": None,
+                })
+                continue
             label = row["name"] if self.grade in ("max", "admin") else f"Padiem {_GRADE_LABELS[self.grade]} {index}"
             options.append({
                 "ref": _opaque_ref(self.secret, self.grade, model_id) if self.choose_model else None,
@@ -132,7 +151,9 @@ class GradeOptions:
                 "input_default": input_default,
                 "input_max": input_max,
             })
-        return {"tier": self.grade, "models": options, "selection": selected}
+        return {"tier": self.grade, "models": options, "selection": selected,
+                "administrator": self.administrator, "show_models": self.show_models(),
+                "grade_label": _GRADE_LABELS.get(self.grade, self.grade)}
 
     def plan(self, raw: Any, user_text: str) -> ConversationPlan:
         model_id, selection = self.selection(raw)
