@@ -116,8 +116,9 @@ def test_the_harness_flow_passes_every_check():
     # plus the CTO's expired-card shape: no green downloaded line, only 다시 받기
     # of the install buttons, and both back after a fresh file is downloaded —
     # plus #8898's row-level 다시 연결 on exactly the offline row, reusing the
-    # one connect flow.
-    assert output.count("PC_PAIRING_CARD_CHECK") == 53
+    # one connect flow — plus #9563's row-level approval button, its consent
+    # note, and the opened-folder line with its own close action.
+    assert output.count("PC_PAIRING_CARD_CHECK") == 54
     assert "FAIL" not in output
 
 

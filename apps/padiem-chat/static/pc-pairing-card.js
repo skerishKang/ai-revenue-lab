@@ -475,7 +475,9 @@
     nameCancel.type = "button";
     editor.append(nameField, nameSave, nameCancel);
     row.append(identity, state, menu, editor);
-    window.PadiemPcShareApproval?.mount(row, link, actions.shareApproved);
+    // #9563 (2): the opened folders render under the PC line with their own
+    // close action, which reuses the existing owner-scoped revoke endpoint.
+    window.PadiemPcShareApproval?.mount(row, link, actions.shareApproved, actions.revokeRoot);
 
     toggle.addEventListener("click", () => {
       const opening = panel.hidden;
@@ -717,7 +719,10 @@
     }
 
     const actions = {
-      async shareApproved() { await load(true); say(true, t.approved); },
+      // #9563 (3): the read-out confirmation lives in the PC row now (the
+      // share row's own live region), so the card-level green line stays
+      // empty instead of repeating the same sentence above the list.
+      async shareApproved() { await load(true); },
       async connect() {
         stopPoll();
         closeMenus();
