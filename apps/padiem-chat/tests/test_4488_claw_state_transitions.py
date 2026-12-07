@@ -184,7 +184,8 @@ def test_the_memory_disclosure_is_a_native_keyboard_disclosure() -> None:
     summary = html.index("<summary", start)
     assert html.index("</details>", summary) > summary
     # The caret is decorative and must not be announced.
-    assert 'class="claw-disclosure-caret" aria-hidden="true"' in html
+    # #9564: the caret is the shared CSS-drawn disclosure icon (no glyph text).
+    assert 'class="claw-disclosure-caret sidebar-disclosure-icon" aria-hidden="true"' in html
     # The disclosure must not contain the approval decision surface.
     end = html.index("</details>", start)
     assert "clawApprovalActions" not in html[start:end]

@@ -32,11 +32,10 @@
     min-height: 44px;
   }
 
-  /* #9564: the section toggle is the whole row now; only its 44px floor applies. */
-  .section-heading-row > .sidebar-section-toggle {
-    min-height: 44px;
-  }
-
+  /* #9564: the section toggle is the whole row now; only its 44px floor applies.
+     It joins the existing press-floor group below (same declarations) so the
+     phone floor keeps one rule for the row toggle and the small controls. */
+  .section-heading-row > .sidebar-section-toggle,
   .sidebar .section-add-button,
   .sidebar-collapse-button,
   .sidebar-restore-button,

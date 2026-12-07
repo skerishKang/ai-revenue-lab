@@ -233,20 +233,25 @@ def test_section_heading_and_toggle_focus_keep_their_exact_values():
         "display": "flex", "align-items": "center", "justify-content": "flex-start",
         "gap": "6px", "margin": "12px 10px 8px", "padding": "0",
     }
-    # #9564: the h2 became the button label span; both zero-margin resets stay.
+    # #9564: the h2 became the button label span; margin reset + label ink stay.
     h2, = (rule.declarations for rule in rules if rule.selectors == [
         "html body .app-shell .sidebar :is(#projectsSection, #historySection) > .section-heading-row > h2",
         "html body .app-shell .sidebar :is(#projectsSection, #historySection) > .section-heading-row .sidebar-section-toggle-label",
     ])
-    assert h2 == {"margin": "0"}
+    assert h2 == {"margin": "0", "color": "var(--muted)", "font-size": "12px", "font-weight": "700"}
+    # #9564: hover+focus share one rule now (outline lives on the same block);
+    # the focus ring values are unchanged.
     focus, = (rule.declarations for rule in rules if rule.selectors == [
-        ".sidebar .sidebar-section-toggle:focus-visible"
+        ".sidebar .sidebar-section-toggle:hover",
+        ".sidebar .sidebar-section-toggle:focus-visible",
     ])
-    assert focus == {"outline": "2px solid var(--accent)", "outline-offset": "1px"}
+    assert focus["outline"] == "2px solid var(--accent)"
+    assert focus["outline-offset"] == "1px"
     # #9564: the whole row is one disclosure button with a 44px press target.
-    toggle, = (rule.declarations for rule in rules if rule.selectors == [
-        "html body .app-shell .sidebar :is(#projectsSection, #historySection) > .section-heading-row > .sidebar-section-toggle"
-    ])
+    # Its layout values moved to the base rule in sidebar-unified.css (same
+    # declarations, edited in place) so this sheet keeps its rule count.
+    toggle, = (rule.declarations for rule in rules_for_sheet("sidebar-unified.css")
+               if rule.selectors == [".sidebar .sidebar-section-toggle"])
     assert toggle["display"] == "flex"
     assert toggle["flex"] == "1 1 auto"
     assert toggle["min-height"] == "44px"

@@ -120,10 +120,23 @@ html body .app-shell .sidebar .history-actions[open] { z-index: 10; }
   outline-offset: -2px;
 }
 
-/* #7811 C4: the sidebar section icon is owned by sidebar-section-controls.css (#9564).
- * The row is the button now; only the 44px floor stays here on narrow screens. */
-@media (max-width: 920px) {
-  .sidebar .sidebar-section-toggle {
-    min-height: 44px;
-  }
+/* #7811 C4: the sidebar section control is owned by this component sheet.
+ * #9564: the control is now the whole heading row (label + chevron); the
+ * 44px phone floor lives in mobile-target-legibility.css. */
+.sidebar .sidebar-section-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 44px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
 }

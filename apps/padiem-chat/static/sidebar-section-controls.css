@@ -24,35 +24,16 @@ html body .app-shell .sidebar :is(#projectsSection, #historySection) > .section-
 html body .app-shell .sidebar :is(#projectsSection, #historySection) > .section-heading-row > h2,
 html body .app-shell .sidebar :is(#projectsSection, #historySection) > .section-heading-row .sidebar-section-toggle-label {
   margin: 0;
-}
-/* The whole row is the press target: label + icon, at least 44px tall. */
-html body .app-shell .sidebar :is(#projectsSection, #historySection) > .section-heading-row > .sidebar-section-toggle {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex: 1 1 auto;
-  min-width: 0;
-  min-height: 44px;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-xs);
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-html body .app-shell .sidebar :is(#projectsSection, #historySection) > .section-heading-row > .sidebar-section-toggle .sidebar-section-toggle-label {
   color: var(--muted);
   font-size: 12px;
   font-weight: 700;
 }
+/* The whole row is the press target: label + icon, at least 44px tall.
+ * #9564: layout values live in sidebar-unified.css (base rule, edited in place);
+ * here only the heading-row placement and this override sheet signposting stay. */
 .sidebar .sidebar-section-toggle:hover,
 .sidebar .sidebar-section-toggle:focus-visible {
   background: var(--sidebar-section-polish-toggle-hover-bg);
-}
-.sidebar .sidebar-section-toggle:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
