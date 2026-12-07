@@ -61,18 +61,23 @@ html body .app-shell .sidebar .history-actions[open] { z-index: 10; }
   outline-offset: -2px;
 }
 
-/* #7811 C4: the sidebar section control is owned by this component sheet. */
+/* #7811 C4: the sidebar section control is owned by this component sheet.
+ * #9564: the control is now the whole heading row (label + chevron); the
+ * 44px phone floor lives in mobile-target-legibility.css. */
 .sidebar .sidebar-section-toggle {
-  display: grid;
-  place-items: center;
-  flex: 0 0 28px;
-  width: 28px;
-  height: 28px;
-  min-width: 28px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 44px;
+  margin: 0;
+  padding: 0;
   border: 0;
   border-radius: var(--radius-xs);
   background: transparent;
   color: inherit;
-  opacity: .88;
+  font: inherit;
+  text-align: left;
   cursor: pointer;
 }

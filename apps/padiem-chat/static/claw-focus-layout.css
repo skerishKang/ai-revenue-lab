@@ -526,12 +526,7 @@ html[data-theme="padiem-glass"] .app-shell[data-state="claw"] .claw-disclosure-s
 }
 html[data-theme="padiem-glass"] .app-shell[data-state="claw"] .claw-disclosure-caret {
   flex: 0 0 auto;
-  font-size: 11px;
   color: var(--claw-focus-accent);
-  transition: transform .18s ease;
-}
-html[data-theme="padiem-glass"] .app-shell[data-state="claw"] .claw-disclosure[open] > .claw-disclosure-summary .claw-disclosure-caret {
-  transform: rotate(90deg);
 }
 html[data-theme="padiem-glass"] .app-shell[data-state="claw"] .claw-disclosure-summary:focus-visible {
   outline: 3px solid #72a3c5;

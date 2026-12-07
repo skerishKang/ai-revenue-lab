@@ -25,7 +25,10 @@ CONNECTOR_SHEET = "connector-pages.css"
 
 # sha256 of the rule selector list. Adding an html/body prefix, repeating a
 # class or changing any selector to out-win a neighbour changes it.
-SELECTOR_SHA256 = "32432cb3e53ae32a52760a73a868fec4f6587b91f9b4206389898d4f49888356"
+# #9564: the open-state caret rule moved to sidebar-section-controls.css (the
+# shared .sidebar-disclosure-icon rotation), so this sheet drops that one
+# selector; every remaining selector is unchanged and gains no strength.
+SELECTOR_SHA256 = "9bd184f978877cb4729cd3530fd32c615ed22997611f479d05b0c083b5dd4abc"
 
 PREFIX = '.app-shell[data-state="claw"] .claw-workspace[data-view="general"] ~ .conversation'
 CARD = f"{PREFIX} .claw-home-card"
