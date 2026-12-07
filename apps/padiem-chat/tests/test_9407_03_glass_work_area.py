@@ -56,9 +56,12 @@ def test_glass_quote_work_card_fits_actions_beside_visible_portrait(
         maximum_portrait_cover = 0.4 if width == 1100 else 0.3
         assert covered <= maximum_portrait_cover * measurements["artWidth"], measurements
         assert measurements["refineLines"] is not None, measurements
-        assert measurements["refineLines"] <= 1, measurements
+        # #9407 last: all four result actions share one row at desktop widths;
+        # at 1100px the narrow card still wraps the long labels inside their
+        # buttons rather than moving the buttons themselves to a second row.
+        assert measurements["refineLines"] <= 2, measurements
         assert measurements["clawLines"] is not None, measurements
-        assert measurements["clawLines"] <= 2, measurements
+        assert measurements["clawLines"] <= 3, measurements
     finally:
         page.close()
 
@@ -100,8 +103,10 @@ def test_non_glass_quote_layout_keeps_its_own_card_geometry(
         assert actual["width"] > 0, actual
         assert actual["right"] <= width + 1, actual
         assert actual["minWidth"] == "auto", actual
-        assert actual["refineLines"] == 1, actual
-        assert actual["clawLines"] == 1, actual
+        # #9407 last: one shared row for the four actions; only the long
+        # labels may wrap inside their own buttons at narrower widths.
+        assert actual["refineLines"] <= 2, actual
+        assert actual["clawLines"] <= 3, actual
         assert actual["scroll"] <= 1, actual
     finally:
         page.close()
