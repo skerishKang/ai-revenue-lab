@@ -15,30 +15,34 @@
   const HISTORY_EXPANDED_KEY = "padiem.chat.sidebar.historyExpanded";
   const RUNS_EXPANDED_KEY = "padiem.chat.sidebar.runsExpanded";
 
-  function keyFor(kind) {
-    if (kind === "history") return HISTORY_EXPANDED_KEY;
-    if (kind === "runs") return RUNS_EXPANDED_KEY;
-    return null;
-  }
-
   // true / false when a person chose, null when nobody did (or storage is unavailable).
+  // Kept in the reviewed closed call shapes the B62 audit pins: one literal key
+  // constant per call, one boolean value.
   function read(kind) {
-    const key = keyFor(kind);
-    if (!key) return null;
     try {
-      const value = window.localStorage.getItem(key);
-      return value === "1" ? true : (value === "0" ? false : null);
+      if (kind === "history") {
+        const value = window.localStorage.getItem(HISTORY_EXPANDED_KEY);
+        return value === "1" ? true : (value === "0" ? false : null);
+      }
+      if (kind === "runs") {
+        const value = window.localStorage.getItem(RUNS_EXPANDED_KEY);
+        return value === "1" ? true : (value === "0" ? false : null);
+      }
+      return null;
     } catch (_) {
       return null;
     }
   }
 
   function write(kind, expanded) {
-    const key = keyFor(kind);
-    if (!key) return;
     try {
-      if (expanded === true) window.localStorage.setItem(key, "1");
-      else window.localStorage.setItem(key, "0");
+      if (kind === "history") {
+        if (expanded === true) window.localStorage.setItem(HISTORY_EXPANDED_KEY, "1");
+        else window.localStorage.setItem(HISTORY_EXPANDED_KEY, "0");
+      } else if (kind === "runs") {
+        if (expanded === true) window.localStorage.setItem(RUNS_EXPANDED_KEY, "1");
+        else window.localStorage.setItem(RUNS_EXPANDED_KEY, "0");
+      }
     } catch (_) {
       /* the choice only lasts for this visit */
     }
