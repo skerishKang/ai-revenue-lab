@@ -269,7 +269,14 @@ class AccountMenuAndLegalContract(unittest.TestCase):
                         label = f"{width}x{height} {theme}"
                         self.assertLessEqual(rect["legalBottom"], rect["innerHeight"], f"{label}: {rect}")
                         self.assertLessEqual(rect["accountBottom"], rect["innerHeight"], f"{label}: {rect}")
-                        self.assertEqual(rect["backgroundAlpha"], 1, f"{label}: {rect}")
+                        # #9556 대표 결정: 데스크톱(921px 이상)의 하단 칸은 흐름
+                        # 안에 있어 사이드바 바탕을 다시 칠하지 않는다(약관 줄만
+                        # 다른 덩어리로 보이던 원인). 서랍(920px 이하)은 아래로
+                        # 고정된 칸 뒤로 목록이 흐르므로 거기서만 불투명해야 한다.
+                        if width > 920:
+                            self.assertEqual(rect["backgroundAlpha"], 0, f"{label}: {rect}")
+                        else:
+                            self.assertEqual(rect["backgroundAlpha"], 1, f"{label}: {rect}")
                         self.assertEqual(
                             rect["pinnedChildren"], ["sidebar-account", "sidebar-legal"],
                             f"{label}: 고정 영역에 도구 단추가 들어갔다",

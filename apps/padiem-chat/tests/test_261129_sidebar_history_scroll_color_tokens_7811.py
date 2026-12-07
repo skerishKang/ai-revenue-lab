@@ -18,7 +18,10 @@ EXPECTED_CONSUMERS = [
     ("sidebar-unified.css", "html:not([data-glass-mode]) body .app-shell .sidebar :is(.project-row, .history-row):is(:hover, :focus-within)", "background", "var(--sidebar-history-scroll-row-hover-bg)"),
     ("sidebar-unified.css", 'html:not([data-glass-mode]) body .app-shell .sidebar .project-row:has(.project-item[aria-current="true"])', "background", "var(--sidebar-history-scroll-row-active-bg)"),
     ("sidebar-unified.css", 'html body .app-shell .sidebar .history-row:has(.history-item[aria-current="page"])', "background", "var(--sidebar-history-scroll-row-active-bg)"),
-    ("sidebar.css", "html body .app-shell .sidebar #historySection:not([hidden])", "border-top", "var(--sidebar-history-scroll-section-edge)"),
+    # #9556: 구분선은 구역 border-top에서 제목 행 ::before로 옮겨졌다.
+    # 같은 토큰 소비자이며, 구역이 스크롤 막대 두께만큼 넓어져도 선 폭이
+    # 함께 길어지지 않게 하기 위해서다.
+    ("sidebar-history-scroll-edge.css", "html body .app-shell .sidebar #historySection:not([hidden]) > .section-heading-row::before", "border-top", "var(--sidebar-history-scroll-section-edge)"),
 ]
 
 
@@ -37,7 +40,7 @@ def test_exact_original_selector_property_and_role_ownership():
     token_values = {f"var({name})" for name in EXPECTED_TOKENS}
     actual = [
         (name, selector, prop, value)
-        for name in ("sidebar.css", "sidebar-unified.css")
+        for name in ("sidebar.css", "sidebar-unified.css", "sidebar-history-scroll-edge.css")
         for rule in parse_rules(sheet(name))
         for selector in rule.selectors
         for prop, value in rule.declarations.items()
@@ -50,7 +53,7 @@ def test_exact_original_selector_property_and_role_ownership():
 def test_no_remaining_unthemed_colors():
     rules = [
         rule
-        for name in ("sidebar.css", "sidebar-unified.css")
+        for name in ("sidebar.css", "sidebar-unified.css", "sidebar-history-scroll-edge.css")
         for rule in parse_rules(sheet(name))
     ]
     raw = re.compile(r"#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(", re.I)

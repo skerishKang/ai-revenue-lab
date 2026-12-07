@@ -1,0 +1,1127 @@
+{
+ "padiem-glass-1440:folded": {
+  "topCell": {
+   "x": 14,
+   "w": 213
+  },
+  "bottomCell": {
+   "x": 14,
+   "w": 213
+  },
+  "historyRow": null,
+  "historyList": {
+   "w": null,
+   "scrollbar": 0,
+   "gutter": "auto",
+   "overflowY": "auto"
+  },
+  "legal": {
+   "x": 18,
+   "w": 205,
+   "bg": "rgba(0, 0, 0, 0)",
+   "parentBg": "rgb(174, 182, 191)"
+  },
+  "sidebarBg": "rgba(0, 0, 0, 0)",
+  "historyExpanded": "false",
+  "composerOptions": {
+   "x": 336.6,
+   "w": 567.6
+  },
+  "tierChip": {
+   "x": 386.6,
+   "w": 109
+  },
+  "modelChip": null,
+  "modelChipHidden": null,
+  "scrollWidthOk": true
+ },
+ "padiem-glass-1440:expanded": {
+  "topCell": {
+   "x": 14,
+   "w": 213
+  },
+  "bottomCell": {
+   "x": 14,
+   "w": 213
+  },
+  "historyRow": {
+   "x": 14,
+   "w": 213
+  },
+  "historyList": {
+   "w": 213,
+   "scrollbar": 0,
+   "gutter": "auto",
+   "overflowY": "auto"
+  },
+  "legal": {
+   "x": 18,
+   "w": 205,
+   "bg": "rgba(0, 0, 0, 0)",
+   "parentBg": "rgb(174, 182, 191)"
+  },
+  "sidebarBg": "rgba(0, 0, 0, 0)",
+  "historyExpanded": "true",
+  "composerOptions": {
+   "x": 336.6,
+   "w": 567.6
+  },
+  "tierChip": {
+   "x": 386.6,
+   "w": 109
+  },
+  "modelChip": null,
+  "modelChipHidden": null,
+  "scrollWidthOk": true
+ },
+ "padiem-glass-768:folded": {
+  "topCell": {
+   "x": -250,
+   "w": 225
+  },
+  "bottomCell": {
+   "x": -250,
+   "w": 225
+  },
+  "historyRow": null,
+  "historyList": {
+   "w": null,
+   "scrollbar": 0,
+   "gutter": "auto",
+   "overflowY": "auto"
+  },
+  "legal": {
+   "x": -246,
+   "w": 217,
+   "bg": "rgba(0, 0, 0, 0)",
+   "parentBg": "rgb(174, 182, 191)"
+  },
+  "sidebarBg": "rgba(0, 0, 0, 0)",
+  "historyExpanded": "false",
+  "composerOptions": {
+   "x": 26,
+   "w": 716
+  },
+  "tierChip": {
+   "x": 76,
+   "w": 123
+  },
+  "modelChip": null,
+  "modelChipHidden": null,
+  "scrollWidthOk": true
+ },
+ "padiem-glass-768:expanded": {
+  "topCell": {
+   "x": -250,
+   "w": 225
+  },
+  "bottomCell": {
+   "x": -250,
+   "w": 225
+  },
+  "historyRow": {
+   "x": -250,
+   "w": 225
+  },
+  "historyList": {
+   "w": 225,
+   "scrollbar": 0,
+   "gutter": "auto",
+   "overflowY": "auto"
+  },
+  "legal": {
+   "x": -246,
+   "w": 217,
+   "bg": "rgba(0, 0, 0, 0)",
+   "parentBg": "rgb(174, 182, 191)"
+  },
+  "sidebarBg": "rgba(0, 0, 0, 0)",
+  "historyExpanded": "true",
+  "composerOptions": {
+   "x": 26,
+   "w": 716
+  },
+  "tierChip": {
+   "x": 76,
+   "w": 123
+  },
+  "modelChip": null,
+  "modelChipHidden": null,
+  "scrollWidthOk": true
+ },
+ "padiem-glass-390:folded": {
+  "topCell": {
+   "x": -250,
+   "w": 225
+  },
+  "bottomCell": {
+   "x": -250,
+   "w": 225
+  },
+  "historyRow": null,
+  "historyList": {
+   "w": null,
+   "scrollbar": 0,
+   "gutter": "auto",
+   "overflowY": "auto"
+  },
+  "legal": {
+   "x": -246,
+   "w": 217,
+   "bg": "rgba(0, 0, 0, 0)",
+   "parentBg": "rgb(174, 182, 191)"
+  },
+  "sidebarBg": "rgba(0, 0, 0, 0)",
+  "historyExpanded": "false",
+  "composerOptions": {
+   "x": 23,
+   "w": 344
+  },
+  "tierChip": {
+   "x": 73,
+   "w": 123
+  },
+  "modelChip": null,
+  "modelChipHidden": null,
+  "scrollWidthOk": true
+ },
+ "padiem-glass-390:expanded": {
+  "topCell": {
+   "x": -250,
+   "w": 225
+  },
+  "bottomCell": {
+   "x": -250,
+   "w": 225
+  },
+  "historyRow": {
+   "x": -250,
+   "w": 225
+  },
+  "historyList": {
+   "w": 225,
+   "scrollbar": 0,
+   "gutter": "auto",
+   "overflowY": "auto"
+  },
+  "legal": {
+   "x": -246,
+   "w": 217,
+   "bg": "rgba(0, 0, 0, 0)",
+   "parentBg": "rgb(174, 182, 191)"
+  },
+  "sidebarBg": "rgba(0, 0, 0, 0)",
+  "historyExpanded": "true",
+  "composerOptions": {
+   "x": 23,
+   "w": 344
+  },
+  "tierChip": {
+   "x": 73,
+   "w": 123
+  },
+  "modelChip": null,
+  "modelChipHidden": null,
+  "scrollWidthOk": true
+ },
+ "light-1440:folded": {
+  "topCell": {
+   "x": 14,
+   "w": 213
+  },
+  "bottomCell": {
+   "x": 14,
+   "w": 213
+  },
+  "historyRow": null,
+  "historyList": {
+   "w": null,
+   "scrollbar": 0,
+   "gutter": "auto",
+   "overflowY": "auto"
+  },
+  "legal": {
+   "x": 18,
+   "w": 205,
+   "bg": "rgba(0, 0, 0, 0)",
+   "parentBg": "rgb(241, 241, 245)"
+  },
+  "sidebarBg": "rgba(0, 0, 0, 0)",
+  "historyExpanded": "false",
+  "composerOptions": {
+   "x": 428,
+   "w": 836
+  },
+  "tierChip": {
+   "x": 478,
+   "w": 109
+  },
+  "modelChip": null,
+  "modelChipHidden": null,
+  "scrollWidthOk": true
+ },
+ "light-1440:expanded": {
+  "topCell": {
+   "x": 14,
+   "w": 213
+  },
+  "bottomCell": {
+   "x": 14,
+   "w": 213
+  },
+  "historyRow": {
+   "x": 14,
+   "w": 213
+  },
+  "historyList": {
+   "w": 213,
+   "scrollbar": 0,
+   "gutter": "auto",
+   "overflowY": "auto"
+  },
+  "legal": {
+   "x": 18,
+   "w": 205,
+   "bg": "rgba(0, 0, 0, 0)",
+   "parentBg": "rgb(241, 241, 245)"
+  },
+  "sidebarBg": "rgba(0, 0, 0, 0)",
+  "historyExpanded": "true",
+  "composerOptions": {
+   "x": 428,
+   "w": 836
+  },
+  "tierChip": {
+   "x": 478,
+   "w": 109
+  },
+  "modelChip": null,
+  "modelChipHidden": null,
+  "scrollWidthOk": true
+ },
+ "light-768:folded": {
+  "topCell": {
+   "x": -250,
+   "w": 225
+  },
+  "bottomCell": {
+   "x": -250,
+   "w": 225
+  },
+  "historyRow": null,
+  "historyList": {
+   "w": null,
+   "scrollbar": 0,
+   "gutter": "auto",
+   "overflowY": "auto"
+  },
+  "legal": {
+   "x": -246,
+   "w": 217,
+   "bg": "rgba(0, 0, 0, 0)",
+   "parentBg": "rgb(241, 241, 245)"
+  },
+  "sidebarBg": "rgba(0, 0, 0, 0)",
+  "historyExpanded": "false",
+  "composerOptions": {
+   "x": 26,
+   "w": 716
+  },
+  "tierChip": {
+   "x": 76,
+   "w": 123
+  },
+  "modelChip": null,
+  "modelChipHidden": null,
+  "scrollWidthOk": true
+ },
+ "light-768:expanded": {
+  "topCell": {
+   "x": -250,
+   "w": 225
+  },
+  "bottomCell": {
+   "x": -250,
+   "w": 225
+  },
+  "historyRow": {
+   "x": -250,
+   "w": 225
+  },
+  "historyList": {
+   "w": 225,
+   "scrollbar": 0,
+   "gutter": "auto",
+   "overflowY": "auto"
+  },
+  "legal": {
+   "x": -246,
+   "w": 217,
+   "bg": "rgba(0, 0, 0, 0)",
+   "parentBg": "rgb(241, 241, 245)"
+  },
+  "sidebarBg": "rgba(0, 0, 0, 0)",
+  "historyExpanded": "true",
+  "composerOptions": {
+   "x": 26,
+   "w": 716
+  },
+  "tierChip": {
+   "x": 76,
+   "w": 123
+  },
+  "modelChip": null,
+  "modelChipHidden": null,
+  "scrollWidthOk": true
+ },
+ "light-390:folded": {
+  "topCell": {
+   "x": -250,
+   "w": 225
+  },
+  "bottomCell": {
+   "x": -250,
+   "w": 225
+  },
+  "historyRow": null,
+  "historyList": {
+   "w": null,
+   "scrollbar": 0,
+   "gutter": "auto",
+   "overflowY": "auto"
+  },
+  "legal": {
+   "x": -246,
+   "w": 217,
+   "bg": "rgba(0, 0, 0, 0)",
+   "parentBg": "rgb(241, 241, 245)"
+  },
+  "sidebarBg": "rgba(0, 0, 0, 0)",
+  "historyExpanded": "false",
+  "composerOptions": {
+   "x": 23,
+   "w": 344
+  },
+  "tierChip": {
+   "x": 73,
+   "w": 123
+  },
+  "modelChip": null,
+  "modelChipHidden": null,
+  "scrollWidthOk": true
+ },
+ "light-390:expanded": {
+  "topCell": {
+   "x": -250,
+   "w": 225
+  },
+  "bottomCell": {
+   "x": -250,
+   "w": 225
+  },
+  "historyRow": {
+   "x": -250,
+   "w": 225
+  },
+  "historyList": {
+   "w": 225,
+   "scrollbar": 0,
+   "gutter": "auto",
+   "overflowY": "auto"
+  },
+  "legal": {
+   "x": -246,
+   "w": 217,
+   "bg": "rgba(0, 0, 0, 0)",
+   "parentBg": "rgb(241, 241, 245)"
+  },
+  "sidebarBg": "rgba(0, 0, 0, 0)",
+  "historyExpanded": "true",
+  "composerOptions": {
+   "x": 23,
+   "w": 344
+  },
+  "tierChip": {
+   "x": 73,
+   "w": 123
+  },
+  "modelChip": null,
+  "modelChipHidden": null,
+  "scrollWidthOk": true
+ },
+ "dark-1440:folded": {
+  "topCell": {
+   "x": 14,
+   "w": 213
+  },
+  "bottomCell": {
+   "x": 14,
+   "w": 213
+  },
+  "historyRow": null,
+  "historyList": {
+   "w": null,
+   "scrollbar": 0,
+   "gutter": "auto",
+   "overflowY": "auto"
+  },
+  "legal": {
+   "x": 18,
+   "w": 205,
+   "bg": "rgba(0, 0, 0, 0)",
+   "parentBg": "rgb(14, 20, 27)"
+  },
+  "sidebarBg": "rgb(16, 27, 38)",
+  "historyExpanded": "false",
+  "composerOptions": {
+   "x": 428,
+   "w": 836
+  },
+  "tierChip": {
+   "x": 478,
+   "w": 109
+  },
+  "modelChip": null,
+  "modelChipHidden": null,
+  "scrollWidthOk": true
+ },
+ "dark-1440:expanded": {
+  "topCell": {
+   "x": 14,
+   "w": 213
+  },
+  "bottomCell": {
+   "x": 14,
+   "w": 213
+  },
+  "historyRow": {
+   "x": 14,
+   "w": 213
+  },
+  "historyList": {
+   "w": 213,
+   "scrollbar": 0,
+   "gutter": "auto",
+   "overflowY": "auto"
+  },
+  "legal": {
+   "x": 18,
+   "w": 205,
+   "bg": "rgba(0, 0, 0, 0)",
+   "parentBg": "rgb(14, 20, 27)"
+  },
+  "sidebarBg": "rgb(16, 27, 38)",
+  "historyExpanded": "true",
+  "composerOptions": {
+   "x": 428,
+   "w": 836
+  },
+  "tierChip": {
+   "x": 478,
+   "w": 109
+  },
+  "modelChip": null,
+  "modelChipHidden": null,
+  "scrollWidthOk": true
+ },
+ "dark-768:folded": {
+  "topCell": {
+   "x": -250,
+   "w": 225
+  },
+  "bottomCell": {
+   "x": -250,
+   "w": 225
+  },
+  "historyRow": null,
+  "historyList": {
+   "w": null,
+   "scrollbar": 0,
+   "gutter": "auto",
+   "overflowY": "auto"
+  },
+  "legal": {
+   "x": -246,
+   "w": 217,
+   "bg": "rgba(0, 0, 0, 0)",
+   "parentBg": "rgb(14, 20, 27)"
+  },
+  "sidebarBg": "rgb(16, 27, 38)",
+  "historyExpanded": "false",
+  "composerOptions": {
+   "x": 26,
+   "w": 716
+  },
+  "tierChip": {
+   "x": 76,
+   "w": 123
+  },
+  "modelChip": null,
+  "modelChipHidden": null,
+  "scrollWidthOk": true
+ },
+ "dark-768:expanded": {
+  "topCell": {
+   "x": -250,
+   "w": 225
+  },
+  "bottomCell": {
+   "x": -250,
+   "w": 225
+  },
+  "historyRow": {
+   "x": -250,
+   "w": 225
+  },
+  "historyList": {
+   "w": 225,
+   "scrollbar": 0,
+   "gutter": "auto",
+   "overflowY": "auto"
+  },
+  "legal": {
+   "x": -246,
+   "w": 217,
+   "bg": "rgba(0, 0, 0, 0)",
+   "parentBg": "rgb(14, 20, 27)"
+  },
+  "sidebarBg": "rgb(16, 27, 38)",
+  "historyExpanded": "true",
+  "composerOptions": {
+   "x": 26,
+   "w": 716
+  },
+  "tierChip": {
+   "x": 76,
+   "w": 123
+  },
+  "modelChip": null,
+  "modelChipHidden": null,
+  "scrollWidthOk": true
+ },
+ "dark-390:folded": {
+  "topCell": {
+   "x": -250,
+   "w": 225
+  },
+  "bottomCell": {
+   "x": -250,
+   "w": 225
+  },
+  "historyRow": null,
+  "historyList": {
+   "w": null,
+   "scrollbar": 0,
+   "gutter": "auto",
+   "overflowY": "auto"
+  },
+  "legal": {
+   "x": -246,
+   "w": 217,
+   "bg": "rgba(0, 0, 0, 0)",
+   "parentBg": "rgb(14, 20, 27)"
+  },
+  "sidebarBg": "rgb(16, 27, 38)",
+  "historyExpanded": "false",
+  "composerOptions": {
+   "x": 23,
+   "w": 344
+  },
+  "tierChip": {
+   "x": 73,
+   "w": 123
+  },
+  "modelChip": null,
+  "modelChipHidden": null,
+  "scrollWidthOk": true
+ },
+ "dark-390:expanded": {
+  "topCell": {
+   "x": -250,
+   "w": 225
+  },
+  "bottomCell": {
+   "x": -250,
+   "w": 225
+  },
+  "historyRow": {
+   "x": -250,
+   "w": 225
+  },
+  "historyList": {
+   "w": 225,
+   "scrollbar": 0,
+   "gutter": "auto",
+   "overflowY": "auto"
+  },
+  "legal": {
+   "x": -246,
+   "w": 217,
+   "bg": "rgba(0, 0, 0, 0)",
+   "parentBg": "rgb(14, 20, 27)"
+  },
+  "sidebarBg": "rgb(16, 27, 38)",
+  "historyExpanded": "true",
+  "composerOptions": {
+   "x": 23,
+   "w": 344
+  },
+  "tierChip": {
+   "x": 73,
+   "w": 123
+  },
+  "modelChip": null,
+  "modelChipHidden": null,
+  "scrollWidthOk": true
+ },
+ "cinematic-1440:folded": {
+  "topCell": {
+   "x": 14,
+   "w": 213
+  },
+  "bottomCell": {
+   "x": 14,
+   "w": 213
+  },
+  "historyRow": null,
+  "historyList": {
+   "w": null,
+   "scrollbar": 0,
+   "gutter": "auto",
+   "overflowY": "auto"
+  },
+  "legal": {
+   "x": 18,
+   "w": 205,
+   "bg": "rgba(0, 0, 0, 0)",
+   "parentBg": "rgb(10, 14, 22)"
+  },
+  "sidebarBg": "rgba(4, 7, 12, 0.9)",
+  "historyExpanded": "false",
+  "composerOptions": {
+   "x": 428,
+   "w": 836
+  },
+  "tierChip": {
+   "x": 478,
+   "w": 109
+  },
+  "modelChip": null,
+  "modelChipHidden": null,
+  "scrollWidthOk": true
+ },
+ "cinematic-1440:expanded": {
+  "topCell": {
+   "x": 14,
+   "w": 213
+  },
+  "bottomCell": {
+   "x": 14,
+   "w": 213
+  },
+  "historyRow": {
+   "x": 14,
+   "w": 213
+  },
+  "historyList": {
+   "w": 213,
+   "scrollbar": 0,
+   "gutter": "auto",
+   "overflowY": "auto"
+  },
+  "legal": {
+   "x": 18,
+   "w": 205,
+   "bg": "rgba(0, 0, 0, 0)",
+   "parentBg": "rgb(10, 14, 22)"
+  },
+  "sidebarBg": "rgba(4, 7, 12, 0.9)",
+  "historyExpanded": "true",
+  "composerOptions": {
+   "x": 428,
+   "w": 836
+  },
+  "tierChip": {
+   "x": 478,
+   "w": 109
+  },
+  "modelChip": null,
+  "modelChipHidden": null,
+  "scrollWidthOk": true
+ },
+ "cinematic-768:folded": {
+  "topCell": {
+   "x": -250,
+   "w": 225
+  },
+  "bottomCell": {
+   "x": -250,
+   "w": 225
+  },
+  "historyRow": null,
+  "historyList": {
+   "w": null,
+   "scrollbar": 0,
+   "gutter": "auto",
+   "overflowY": "auto"
+  },
+  "legal": {
+   "x": -246,
+   "w": 217,
+   "bg": "rgba(0, 0, 0, 0)",
+   "parentBg": "rgb(10, 14, 22)"
+  },
+  "sidebarBg": "rgba(4, 7, 12, 0.9)",
+  "historyExpanded": "false",
+  "composerOptions": {
+   "x": 26,
+   "w": 716
+  },
+  "tierChip": {
+   "x": 76,
+   "w": 123
+  },
+  "modelChip": null,
+  "modelChipHidden": null,
+  "scrollWidthOk": true
+ },
+ "cinematic-768:expanded": {
+  "topCell": {
+   "x": -250,
+   "w": 225
+  },
+  "bottomCell": {
+   "x": -250,
+   "w": 225
+  },
+  "historyRow": {
+   "x": -250,
+   "w": 225
+  },
+  "historyList": {
+   "w": 225,
+   "scrollbar": 0,
+   "gutter": "auto",
+   "overflowY": "auto"
+  },
+  "legal": {
+   "x": -246,
+   "w": 217,
+   "bg": "rgba(0, 0, 0, 0)",
+   "parentBg": "rgb(10, 14, 22)"
+  },
+  "sidebarBg": "rgba(4, 7, 12, 0.9)",
+  "historyExpanded": "true",
+  "composerOptions": {
+   "x": 26,
+   "w": 716
+  },
+  "tierChip": {
+   "x": 76,
+   "w": 123
+  },
+  "modelChip": null,
+  "modelChipHidden": null,
+  "scrollWidthOk": true
+ },
+ "cinematic-390:folded": {
+  "topCell": {
+   "x": -250,
+   "w": 225
+  },
+  "bottomCell": {
+   "x": -250,
+   "w": 225
+  },
+  "historyRow": null,
+  "historyList": {
+   "w": null,
+   "scrollbar": 0,
+   "gutter": "auto",
+   "overflowY": "auto"
+  },
+  "legal": {
+   "x": -246,
+   "w": 217,
+   "bg": "rgba(0, 0, 0, 0)",
+   "parentBg": "rgb(10, 14, 22)"
+  },
+  "sidebarBg": "rgba(4, 7, 12, 0.9)",
+  "historyExpanded": "false",
+  "composerOptions": {
+   "x": 23,
+   "w": 344
+  },
+  "tierChip": {
+   "x": 73,
+   "w": 123
+  },
+  "modelChip": null,
+  "modelChipHidden": null,
+  "scrollWidthOk": true
+ },
+ "cinematic-390:expanded": {
+  "topCell": {
+   "x": -250,
+   "w": 225
+  },
+  "bottomCell": {
+   "x": -250,
+   "w": 225
+  },
+  "historyRow": {
+   "x": -250,
+   "w": 225
+  },
+  "historyList": {
+   "w": 225,
+   "scrollbar": 0,
+   "gutter": "auto",
+   "overflowY": "auto"
+  },
+  "legal": {
+   "x": -246,
+   "w": 217,
+   "bg": "rgba(0, 0, 0, 0)",
+   "parentBg": "rgb(10, 14, 22)"
+  },
+  "sidebarBg": "rgba(4, 7, 12, 0.9)",
+  "historyExpanded": "true",
+  "composerOptions": {
+   "x": 23,
+   "w": 344
+  },
+  "tierChip": {
+   "x": 73,
+   "w": 123
+  },
+  "modelChip": null,
+  "modelChipHidden": null,
+  "scrollWidthOk": true
+ },
+ "padiem-home-1440:folded": {
+  "topCell": {
+   "x": 14,
+   "w": 213
+  },
+  "bottomCell": {
+   "x": 14,
+   "w": 213
+  },
+  "historyRow": null,
+  "historyList": {
+   "w": null,
+   "scrollbar": 0,
+   "gutter": "auto",
+   "overflowY": "auto"
+  },
+  "legal": {
+   "x": 18,
+   "w": 205,
+   "bg": "rgba(0, 0, 0, 0)",
+   "parentBg": "rgb(242, 244, 247)"
+  },
+  "sidebarBg": "rgba(0, 0, 0, 0)",
+  "historyExpanded": "false",
+  "composerOptions": {
+   "x": 428,
+   "w": 836
+  },
+  "tierChip": {
+   "x": 478,
+   "w": 109
+  },
+  "modelChip": null,
+  "modelChipHidden": null,
+  "scrollWidthOk": true
+ },
+ "padiem-home-1440:expanded": {
+  "topCell": {
+   "x": 14,
+   "w": 213
+  },
+  "bottomCell": {
+   "x": 14,
+   "w": 213
+  },
+  "historyRow": {
+   "x": 14,
+   "w": 213
+  },
+  "historyList": {
+   "w": 213,
+   "scrollbar": 0,
+   "gutter": "auto",
+   "overflowY": "auto"
+  },
+  "legal": {
+   "x": 18,
+   "w": 205,
+   "bg": "rgba(0, 0, 0, 0)",
+   "parentBg": "rgb(242, 244, 247)"
+  },
+  "sidebarBg": "rgba(0, 0, 0, 0)",
+  "historyExpanded": "true",
+  "composerOptions": {
+   "x": 428,
+   "w": 836
+  },
+  "tierChip": {
+   "x": 478,
+   "w": 109
+  },
+  "modelChip": null,
+  "modelChipHidden": null,
+  "scrollWidthOk": true
+ },
+ "padiem-home-768:folded": {
+  "topCell": {
+   "x": -250,
+   "w": 225
+  },
+  "bottomCell": {
+   "x": -250,
+   "w": 225
+  },
+  "historyRow": null,
+  "historyList": {
+   "w": null,
+   "scrollbar": 0,
+   "gutter": "auto",
+   "overflowY": "auto"
+  },
+  "legal": {
+   "x": -246,
+   "w": 217,
+   "bg": "rgba(0, 0, 0, 0)",
+   "parentBg": "rgb(242, 244, 247)"
+  },
+  "sidebarBg": "rgba(0, 0, 0, 0)",
+  "historyExpanded": "false",
+  "composerOptions": {
+   "x": 26,
+   "w": 716
+  },
+  "tierChip": {
+   "x": 76,
+   "w": 123
+  },
+  "modelChip": null,
+  "modelChipHidden": null,
+  "scrollWidthOk": true
+ },
+ "padiem-home-768:expanded": {
+  "topCell": {
+   "x": -250,
+   "w": 225
+  },
+  "bottomCell": {
+   "x": -250,
+   "w": 225
+  },
+  "historyRow": {
+   "x": -250,
+   "w": 225
+  },
+  "historyList": {
+   "w": 225,
+   "scrollbar": 0,
+   "gutter": "auto",
+   "overflowY": "auto"
+  },
+  "legal": {
+   "x": -246,
+   "w": 217,
+   "bg": "rgba(0, 0, 0, 0)",
+   "parentBg": "rgb(242, 244, 247)"
+  },
+  "sidebarBg": "rgba(0, 0, 0, 0)",
+  "historyExpanded": "true",
+  "composerOptions": {
+   "x": 26,
+   "w": 716
+  },
+  "tierChip": {
+   "x": 76,
+   "w": 123
+  },
+  "modelChip": null,
+  "modelChipHidden": null,
+  "scrollWidthOk": true
+ },
+ "padiem-home-390:folded": {
+  "topCell": {
+   "x": -250,
+   "w": 225
+  },
+  "bottomCell": {
+   "x": -250,
+   "w": 225
+  },
+  "historyRow": null,
+  "historyList": {
+   "w": null,
+   "scrollbar": 0,
+   "gutter": "auto",
+   "overflowY": "auto"
+  },
+  "legal": {
+   "x": -246,
+   "w": 217,
+   "bg": "rgba(0, 0, 0, 0)",
+   "parentBg": "rgb(242, 244, 247)"
+  },
+  "sidebarBg": "rgba(0, 0, 0, 0)",
+  "historyExpanded": "false",
+  "composerOptions": {
+   "x": 23,
+   "w": 344
+  },
+  "tierChip": {
+   "x": 73,
+   "w": 123
+  },
+  "modelChip": null,
+  "modelChipHidden": null,
+  "scrollWidthOk": true
+ },
+ "padiem-home-390:expanded": {
+  "topCell": {
+   "x": -250,
+   "w": 225
+  },
+  "bottomCell": {
+   "x": -250,
+   "w": 225
+  },
+  "historyRow": {
+   "x": -250,
+   "w": 225
+  },
+  "historyList": {
+   "w": 225,
+   "scrollbar": 0,
+   "gutter": "auto",
+   "overflowY": "auto"
+  },
+  "legal": {
+   "x": -246,
+   "w": 217,
+   "bg": "rgba(0, 0, 0, 0)",
+   "parentBg": "rgb(242, 244, 247)"
+  },
+  "sidebarBg": "rgba(0, 0, 0, 0)",
+  "historyExpanded": "true",
+  "composerOptions": {
+   "x": 23,
+   "w": 344
+  },
+  "tierChip": {
+   "x": 73,
+   "w": 123
+  },
+  "modelChip": null,
+  "modelChipHidden": null,
+  "scrollWidthOk": true
+ }
+}

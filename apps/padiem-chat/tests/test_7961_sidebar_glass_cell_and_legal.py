@@ -213,9 +213,18 @@ def test_account_and_legal_share_one_footer_at_each_width() -> None:
         layout = _only(footer_rules, lambda rule: rule.media == condition, condition)
         assert _value(layout, "position") == position
         assert _value(layout, "bottom") == offset
-    assert _value(bottom, "background-color") == "var(--sidebar-solid)"
-    assert _value(bottom, "background-image") == "inherit"
+        if condition == "not all and (min-width: 921px)":
+            # #9556: 서랍에서만 다시 칠한다(아래로 고정된 칸 뒤로 목록이 흐른다).
+            assert _value(layout, "background-color") == "var(--sidebar-solid)"
+            assert _value(layout, "background-image") == "inherit"
+        else:
+            assert "background-color" not in layout.declarations
+            assert "background-image" not in layout.declarations
     assert _value(bottom, "border-top") == "1px solid var(--line)"
+    # #9556: 데스크톱 하단은 사이드바 바탕을 다시 칠하지 않는다 — 다시 칠하면
+    # 계정 단추 아래 약관 줄만 다른 덩어리로 보였다.
+    assert "background-color" not in bottom.declarations
+    assert "background-image" not in bottom.declarations
     narrow = _only(footer_rules, lambda rule: rule.media == "(max-width: 920px)", "모바일 하단")
     assert "position" not in narrow.declarations
     assert "bottom" not in narrow.declarations

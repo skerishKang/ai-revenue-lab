@@ -591,8 +591,6 @@ a.side-item:focus-visible {
 }
 html body .app-shell .sidebar .sidebar-bottom {
   z-index: 8;
-  background-color: var(--sidebar-solid);
-  background-image: inherit;
   border-top: 1px solid var(--line);
 }
 
@@ -601,6 +599,12 @@ html body .app-shell .sidebar .sidebar-bottom {
   html body .app-shell .sidebar .sidebar-bottom {
     position: sticky;
     bottom: 0;
+    /* #9556: 서랍에서는 아래로 고정된 이 칸 뒤로 목록이 흐른다. 그래서
+       여기만 사이드바 바탕을 다시 칠해 아래로 흐르는 행을 가린다. 데스크톱
+       (921px 이상)은 흐름 안에 있어 다시 칠하지 않는다 — 다시 칠하면
+       계정 단추 아래 약관 줄만 사이드바 바탕과 다른 덩어리로 보였다. */
+    background-color: var(--sidebar-solid);
+    background-image: inherit;
   }
 }
 
@@ -702,11 +706,12 @@ html body .app-shell .sidebar .sidebar-bottom {
   }
 }
 
-/* Owner-approved: one restrained separator between Projects and Recent only. */
+/* Owner-approved: one restrained separator between Projects and Recent only.
+   #9556: 선과 위 간격은 sidebar-history-scroll-edge.css가 제목 행 ::before로
+   같은 위치·폭에 그린다 — 구역이 스크롤 막대 두께만큼 넓어져도 선 폭이
+   함께 길어지지 않게 하기 위해서다. 여기는 아래 여백(8px)만 남긴다. */
 html body .app-shell .sidebar #historySection:not([hidden]) {
-  border-top: var(--sidebar-history-scroll-section-edge);
   margin-top: 8px;
-  padding-top: 7px;
 }
 /* #8873: on tall desktop viewports the workspace list keeps the full tool stack
    visible (no internal clip) while the util submenu is collapsed. Once the
