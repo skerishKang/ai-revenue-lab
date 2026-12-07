@@ -746,10 +746,6 @@
     return read.data;
   }
 
-  async function refreshAccountSelection(epoch) {
-    return commitAccountSelection(await fetchAccountSelection(epoch));
-  }
-
   function tierSelectionReady() {
     // The restore for the current auth generation has settled. A request that
     // waits for this never leaves with a tier that was not verified yet.
@@ -2097,6 +2093,9 @@
   }
 
   async function readAuthStatusOnce() {
+    // #9565 PR1: 상태 읽기는 PadiemAuthStatusRead(auth-session.js)로 모은다(단독 하니스용 원래 읽기도 유지).
+    const read = window.PadiemAuthStatusRead;
+    if (read) return read.read(); // auth-session.js 공용 읽기(단독 하니스용 원래 읽기 유지)
     const response = await nativeFetch("/api/auth/status", {
       headers: { "Accept": "application/json" },
       cache: "no-store",

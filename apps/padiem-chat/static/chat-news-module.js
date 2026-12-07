@@ -312,7 +312,10 @@
     if (wasOpen && nodes.dialog.open) { nodes.dialog.removeAttribute("open"); }
     state.open = false;
     paint();
-    if (next) void refreshUnread();
+    if (next) {
+      // #9565 PR1: 부팅 첫 읽기는 첫 화면 뒤로. 새 소식을 바로 열면 open()이 load한다.
+      (window.PadiemBootIdle || { run: (fn) => fn() }).run(() => void refreshUnread());
+    }
   }
   function init() {
     const ids = { button: "newsButton", dot: "newsDot", dotText: "newsDotText", dialog: "newsDialog",

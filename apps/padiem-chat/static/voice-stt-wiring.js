@@ -631,6 +631,9 @@
     // #4979: account verification follows lifecycle events, not an idle timer.
     // Sequence fencing prevents a late response from an old login from
     // overwriting the newest account identity.
+    // #9565 PR1: 부팅 때 초기 호출과 인증 이벤트 호출은 부팅 idle 큐에서 같은 때에
+    // 풀리므로, 진행 중인 읽기(identityInflight) 하나를 나눠 쓰고 네트워크는 1회다.
+    // 이벤트가 읽기 끝난 뒤 오면 그대로 새로 읽는다(계약: 이벤트는 항상 새 판정).
     function verifyIdentity() {
       if (stopped) return Promise.resolve("");
       if (identityInflight) return identityInflight;
@@ -666,7 +669,9 @@
         identityInflight = null;
         identityRefreshSeq += 1;
       }
-      verifyIdentity();
+      // #9565 PR1: 부팅 중(첫 그리기 전)의 인증 이벤트 읽기는 첫 화면 뒤로 미룬다.
+      // 실제 로그인·로그아웃 변화는 그리기 뒤에 일어나므로 곧장 읽힌다.
+      (win.PadiemBootIdle || { run: function (fn) { fn(); } }).run(verifyIdentity);
     };
     for (const eventName of ["padiem:auth-state", "padiem:auth-changed", "padiem:account-changed"]) {
       listen(win, eventName, onAuthChange);
@@ -677,7 +682,9 @@
     listen(doc, "visibilitychange", function () {
       if (!doc.hidden) verifyIdentity();
     });
-    verifyIdentity();
+    // #9565 PR1: 부팅 첫 읽기도 첫 화면 뒤로 미룬다. 마이크를 바로 쓰면 그 경로가
+    // verifyIdentity를 다시 부르고, 미룬 읽기와 1.5초 안이면 같은 읽기를 재사용한다.
+    (win.PadiemBootIdle || { run: function (fn) { fn(); } }).run(verifyIdentity);
 
     return {
       factory: factory,

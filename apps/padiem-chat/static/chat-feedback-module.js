@@ -527,7 +527,13 @@
     const next = owner();
     if (next === state.owner) return;
     state.owner = next; reset();
-    if (next) { void load(); void checkAdmin(); }
+    if (next) {
+      // #9565 PR1: 부팅 첫 읽기(내 의견·관리자 판정)는 첫 화면 뒤로. 의견 화면을
+      // 바로 열면 show()가 필요한 읽기를 즉시 부른다.
+      const deferBoot = window.PadiemBootIdle || { run: (fn) => fn() };
+      deferBoot.run(() => void load());
+      deferBoot.run(() => void checkAdmin());
+    }
   }
   function init() {
     const ids = { entry: "feedbackButton", dialog: "feedbackDialog", body: "feedbackBody", consent: "feedbackConsent", form: "feedbackForm",

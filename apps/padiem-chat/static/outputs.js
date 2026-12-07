@@ -739,7 +739,10 @@
     outputsLoadingMore = false;
     outputsNextCursor = null;
     disableOutputs();
-    if (next.authenticated) void loadOutputs();
+    if (next.authenticated) {
+      // #9565 PR1: 부팅 첫 읽기는 첫 화면 뒤로. 출력 화면을 바로 열면 열기 경로가 loadOutputs를 부른다.
+      (window.PadiemBootIdle || { run: (fn) => fn() }).run(() => void loadOutputs());
+    }
   }
 
   window.addEventListener("padiem:auth-state", applyOutputsSession);

@@ -14,11 +14,9 @@ and counts every /api request over the same observation the issue uses
 (page load + 10s, plus the pageshow/focus surface invites the product
 listeners would fire on).
 
-/api/auth/status stays twice by design: the composer (app.js) and the tier
-restore (product-capabilities.js) each read it once, in parallel, because
-their projections differ (member grade, history readiness) and the tier
-restore must not wait for the composer's own retry sequence (#5554). Every
-other owner-scoped list is exactly once.
+/api/auth/status stays once by design (#9565 PR1): the composer's read and
+the tier restore's read share one PadiemAuthStatusRead request instead of
+each fetching its own. Every other owner-scoped list is exactly once.
 
 #8090: /api/admin/session went back to one read. admin-entry.js and chat-
 feedback-module.js now join the shared read in admin-session-shared.js (one
@@ -136,8 +134,9 @@ class FirstScreenRequestBudget(unittest.TestCase):
                              f"custom credential reads: {counts}")
             self.assertEqual(counts.get("/api/b66/admin/me", 0), 1,
                              f"admin presence reads: {counts}")
-            # composer + tier restore: one read each, in parallel (see docstring)
-            self.assertEqual(counts.get("/api/auth/status", 0), 2,
+            # #9565 PR1: composer + tier restore share one status read
+            # (PadiemAuthStatusRead). Each projection still gets the answer.
+            self.assertEqual(counts.get("/api/auth/status", 0), 1,
                              f"auth/status reads: {counts}")
         self.run_page(checks)
 
