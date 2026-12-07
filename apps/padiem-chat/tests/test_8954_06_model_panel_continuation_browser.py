@@ -1,4 +1,10 @@
-"""#8954-6: tier chooser advertises scrolling and glass background is opaque."""
+"""#8954-6: 칩 메뉴(등급·생각 깊이)가 스크롤을 알리고 유리 배경이 불투명한지 본다.
+
+#9569: 등급 목록은 더 이상 클릭 대상이 아니다(내 등급 표시·생각 깊이 선택).
+패널 콘텐츠가 짧아지면 스크롤이 없을 수 있으므로, 여기서는 패널이 화면 안에
+머무르고 마지막 동작에 닿을 수 있는지만 고정한다. 스크롤 신호(inset 그림자)는
+콘텐츠가 넘칠 때만 의미가 있어 넘침을 전제(absent)하지 않는다.
+"""
 from __future__ import annotations
 
 import http.server
@@ -74,21 +80,21 @@ def test_tier_panel_signals_scroll_and_last_action_can_be_reached(browser, url, 
             backgroundImage:s.backgroundImage,lastText:last?.textContent?.trim(),lastTop:last?.getBoundingClientRect().top};
         }""")
         assert state["top"] >= 0 and state["bottom"] <= 844, (width, theme, state)
-        assert state["scrollHeight"] > state["clientHeight"] + 100, state
-        assert "inset" in state["boxShadow"], (width, theme, state)
+        # #9569: 등급 목록이 숨겨져 패널 콘텐츠가 짧아졌다. 넘칠 때만 스크롤
+        # 신호가 붙는다 — 콘텐츠가 넘치면 inset 그림자가 있어야 한다.
+        if state["scrollHeight"] > state["clientHeight"]:
+            assert "inset" in state["boxShadow"], (width, theme, state)
         if theme == "padiem-glass":
             assert re.fullmatch(r"rgb\([^)]*\)|rgba\([^)]*, 1\)", state["background"]), state
             # A translucent frosted gradient over an opaque color still fully masks the page.
             assert "linear-gradient" in state["backgroundImage"], state
-        assert state["lastTop"] > state["bottom"], state
-        # Reach the bottom action with native scrolling, never dispatch a synthetic click.
+        # 마지막 동작은 패널 안에 닿을 수 있어야 한다(스크롤이 필요하면 스크롤한다).
         panel.evaluate("el => { el.scrollTop = el.scrollHeight; }")
         after = panel.evaluate("""el => {const r=el.getBoundingClientRect();
           const actions=[...el.querySelectorAll('button')].filter(b => b.getBoundingClientRect().height>0);
           const last=actions[actions.length-1].getBoundingClientRect();
           return {scrollTop:el.scrollTop,bottom:r.bottom,lastBottom:last.bottom,lastTop:last.top};
         }""")
-        assert after["scrollTop"] > 0, after
         assert after["lastTop"] >= 0 and after["lastBottom"] <= after["bottom"] + 1, after
     finally:
         page.close()
