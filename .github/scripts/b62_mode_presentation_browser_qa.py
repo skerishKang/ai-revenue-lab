@@ -250,9 +250,9 @@ async def _exercise(page: Page, *, name: str, custom_methods: list[str]) -> dict
     if await custom_form.locator(".mode-custom-delete").is_visible():
         raise AssertionError(f"PADIEM Custom delete must stay hidden without a key at {name}")
 
-    free = panel.locator('[data-mode-value="free"]')
-    if await free.get_attribute("aria-pressed") != "true":
-        raise AssertionError(f"Free must be the default selected tier at {name}")
+    selected = panel.locator(f'[data-mode-value="{MEMBER_GRADE}"]')
+    if await selected.get_attribute("aria-pressed") != "true":
+        raise AssertionError(f"{MEMBER_GRADE} must be the default selected tier at {name}")
     for locked in ("pro", "max"):
         # 등급 행은 숨겨진 DOM 상태만 확인한다(화면 글자가 아님).
         state_text = (await panel.evaluate(
@@ -286,9 +286,9 @@ async def _exercise(page: Page, *, name: str, custom_methods: list[str]) -> dict
     await pill.focus()
     await page.keyboard.press("Enter")
     await panel.wait_for(state="visible")
-    free = panel.locator('[data-mode-value="free"]')
-    if await free.get_attribute("aria-pressed") != "true":
-        raise AssertionError(f"Free selection must remain active at {name}")
+    selected = panel.locator(f'[data-mode-value="{MEMBER_GRADE}"]')
+    if await selected.get_attribute("aria-pressed") != "true":
+        raise AssertionError(f"{MEMBER_GRADE} selection must remain active at {name}")
 
     await page.keyboard.press("Escape")
     if not await panel.is_hidden():
@@ -301,8 +301,8 @@ async def _exercise(page: Page, *, name: str, custom_methods: list[str]) -> dict
     if not custom_methods or any(method != "GET" for method in custom_methods):
         raise AssertionError(f"PADIEM Custom QA saw non-read credential traffic at {name}: {custom_methods!r}")
     return {
-        "default_tier": "free",
-        "selected_tier": "free",
+        "default_tier": MEMBER_GRADE,
+        "selected_tier": MEMBER_GRADE,
         "tier_rows": list(TIER_VALUES),
         "tier_rows_visible": False,
         "custom_section": "separate",
