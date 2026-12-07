@@ -694,10 +694,10 @@
 /* ── Sidebar active state: Chat vs Claw unmistakable ──────────────────── */
 #newChatButton[aria-current="page"],
 #clawNavButton[aria-current="page"] {
-  box-shadow: inset 3px 0 0 var(--accent);
+  box-shadow: inset 3px 0 0 var(--padiem-brand);
 }
 #clawNavButton[aria-current="page"] {
-  background: var(--accent-soft);
+  background: var(--padiem-brand-soft);
   border-color: var(--line);
 }
 

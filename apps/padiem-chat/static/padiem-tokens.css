@@ -161,6 +161,23 @@
   --accent-contrast: #ffffff;
   --accent-soft: #efedff;
   --accent-strong: #5546d6;
+  /* #9566 브랜드 표시 토큰: 로고 P 마크·머리표('● Padiem Chat')·선택된 메뉴가
+     다섯 테마(light·dark·padiem-glass·cinematic·padiem-home)에서 같이 쓰는
+     남색 계열 브랜드 색 한 묶음. 값은 유리 테마의 보내기 단추 남색 계열에서
+     왔다(--accent-strong #2f6f99와 그 밝은 톤 --accent #79bce7). 테마 블록은
+     이 이름들을 덮지 않는다. 예외는 어두운 바탕 위 브랜드 글자
+     --padiem-brand-text 하나뿐이다. dark·cinematic·padiem-home 블록에서 같은
+     색상 계열(--padiem-brand-bright)의 밝기만 조정한 값으로 덮는다. 이유:
+     #2f6f99 글자를 어두운 판 위에 놓으면 글자 대비가 4.5:1에 못 미쳐서다.
+     흰 글자 #ffffff를 #2f6f99 채움 위에 놓으면 5.4:1, #2f6f99 글자를 밝은 판
+     위에 놓으면 5.4:1로 기준을 넘는다. */
+  --padiem-brand: #2f6f99;
+  --padiem-brand-bright: #79bce7;
+  --padiem-brand-on: #ffffff;
+  --padiem-brand-text: #2f6f99;
+  --padiem-brand-soft: rgba(121, 188, 231, .16);
+  --padiem-brand-edge: rgba(255, 255, 255, .30);
+  --padiem-brand-shadow: 0 10px 26px rgba(17, 25, 33, .12), inset 0 1px 0 rgba(255, 255, 255, .18);
   /* #7811 token-family --card sha256=271957d3280c59cd1bbd89cabf715f3fcf85bc8df21eaf788f48f62e2e8ba7b4 */
   --card-border: #e3e3e9;
 
@@ -702,7 +719,9 @@
      화면에서 더) kicker 2.6~3.2:1, 설명 문구 3.9:1이었다. 기본값은 지금 읽는
      토큰 그대로라 나머지 테마의 계산값을 바꾸지 않고, padiem-home 블록에서만
      더 짙은 기존 잉크로 덮는다. */
-  --standalone-kicker-text: var(--accent);
+  /* #9566: 머리표('● Padiem Chat') 글자는 테마 --accent 대신 공통 브랜드
+     색 토큰을 읽는다. */
+  --standalone-kicker-text: var(--padiem-brand-text);
   --standalone-tagline-text: var(--muted);
 
   /* #7811 C2 meeting-capture(261125): fixed panel fallback colors. */
@@ -1630,6 +1649,10 @@ html[data-theme="light"] {
 }
 
 html[data-theme="dark"] {
+  /* #9566: 어두운 바탕 위 브랜드 글자 짝 토큰. #2f6f99는 어두운 판 위에서
+     대비가 부족해 같은 색상 계열의 밝은 톤(--padiem-brand-bright)만 가져왔다.
+     dark 블록과 같은 이유. */
+  --padiem-brand-text: #79bce7;
   /* #7811 C3: message, answer and result card roles. */
   --surfaces-message-bubble-fill: var(--user-bubble-bg);
   --surfaces-message-bubble-shadow: none;
@@ -1801,6 +1824,10 @@ html[data-theme="dark"] {
 }
 
 html[data-theme="cinematic"] {
+  /* #9566: 어두운 바탕 위 브랜드 글자 짝 토큰. #2f6f99는 어두운 판 위에서
+     대비가 부족해 같은 색상 계열의 밝은 톤(--padiem-brand-bright)만 가져왔다.
+     dark 블록과 같은 이유. */
+  --padiem-brand-text: #79bce7;
   /* #7811 C3: message, answer and result card roles. */
   --surfaces-message-bubble-fill: var(--user-bubble-bg);
   --surfaces-message-bubble-ink: var(--user-bubble-text);
@@ -1922,6 +1949,12 @@ html[data-theme="cinematic"] {
 }
 
 html[data-theme="padiem-home"] {
+  /* #9566: 어두운 바탕 위 브랜드 글자 짝 토큰. #2f6f99는 어두운 판 위에서
+     대비가 부족해 같은 색상 계열의 밝은 톤(--padiem-brand-bright)만 가져왔다.
+     padiem-home 머리가 놓이는 바탕은 어두우므로 dark·cinematic과 같은
+     밝은 짝 토큰을 쓴다(기존 --standalone-kicker-text: var(--text) 덮개는
+     브랜드 토큰으로 통일하며 지웠다). */
+  --padiem-brand-text: #79bce7;
   /* #7811 C3: message, answer and result card roles. */
   --surfaces-message-bubble-fill: var(--user-bubble-bg);
   --surfaces-message-bubble-ink: var(--user-bubble-text);
@@ -2043,7 +2076,6 @@ html[data-theme="padiem-home"] {
   --muted: #5a6578;
   --hero-sub-color: #4c5a6b;
   /* 독립 화면 공통 머리 대비 수리(261124): 이 테마의 기존 잉크를 재사용한다. */
-  --standalone-kicker-text: var(--text);
   --standalone-tagline-text: var(--hero-sub-color);
   --code-header-text: rgba(255, 255, 255, .8);
   --code-header-button-text: rgba(255, 255, 255, .8);

@@ -52,7 +52,7 @@ ACTION_HOVER = ACTION + ":hover"
 CLOSE = 'html[data-theme="dark"] body .app-shell .settings-dialog .settings-close'
 MUTED_COPY = (
     'html[data-theme="dark"] body .app-shell :is(.recent-section h2,'
-    '.section-heading-row h2,.sidebar-footer,.sidebar-bottom small,.eyebrow,'
+    '.section-heading-row h2,.sidebar-footer,.sidebar-bottom small,'
     '.assistant-meta,.empty-copy,.composer-note)')
 INHERIT_EARLY = (
     'html[data-theme="dark"] body .app-shell '
@@ -201,9 +201,11 @@ def test_both_important_declarations_survive_the_token_migration():
 
 def test_the_sheet_totals_are_pinned():
     rules = _rules()
-    assert len(rules) == 34
+    # #9566: .eyebrow가 !important 묶음에서 빠지고 브랜드 토큰 규칙 하나가
+    # 추가되어 규칙 34→35, 선언 67→68이다(!important는 그대로 2).
+    assert len(rules) == 35
     declarations = sum(len(sheets.decl_map(rule)) for rule in rules)
-    assert declarations == 67
+    assert declarations == 68
     important = sum(
         1 for rule in rules
         for value in sheets.decl_map(rule).values() if "!important" in value)

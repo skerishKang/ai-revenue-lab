@@ -245,8 +245,9 @@ class TestCardAccentTokens(unittest.TestCase):
         capability = (STATIC / "capability-nav.css").read_text(encoding="utf-8")
         self.assertIn("background: var(--accent-soft);", capability)
         themes = (STATIC / "padiem-themes.css").read_text(encoding="utf-8")
-        self.assertIn(".eyebrow { color: var(--accent);", themes)
-        self.assertIn(".eyebrow::before { background: var(--accent);", themes)
+        # #9566: 머리표 글자·점은 테마 --accent 대신 공통 브랜드 색 토큰을 읽는다.
+        self.assertIn(".eyebrow { color: var(--padiem-brand-text);", themes)
+        self.assertIn(".eyebrow::before { background: var(--padiem-brand-bright);", themes)
 
     def test_the_foundation_surface_keeps_its_own_palette(self) -> None:
         """제외 근거: padiem-foundation.css는 채팅 5테마 체계 밖의 별개 화면.

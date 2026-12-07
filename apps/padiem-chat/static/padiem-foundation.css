@@ -146,6 +146,16 @@ a:focus-visible {
   backdrop-filter: blur(12px);
 }
 
+/* #9566: 로고 P 마크는 다섯 테마에서 같은 모양(이 파일의 유리 마크 형태)과
+   같은 브랜드 색 토큰을 쓴다. 채팅 아바타(.assistant-avatar)는 회사 표시가
+   아니므로 테마별 모양을 그대로 둔다. */
+.brand-mark {
+  color: var(--padiem-brand-on);
+  background: var(--padiem-brand);
+  border-color: var(--padiem-brand-edge);
+  box-shadow: var(--padiem-brand-shadow);
+}
+
 .brand-mark::after,
 .assistant-avatar::after {
   content: "";

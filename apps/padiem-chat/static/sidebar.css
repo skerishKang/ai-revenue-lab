@@ -70,7 +70,7 @@ html[data-theme="padiem-glass"] .sidebar-bottom-divider {
   cursor: pointer;
 }
 .sidebar-bottom .side-item[aria-current="page"] {
-  border-color: var(--accent-strong);
+  border-color: var(--padiem-brand);
 }
 .account-avatar {
   width: 30px;

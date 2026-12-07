@@ -84,7 +84,8 @@ def test_the_declarations_consume_the_right_role() -> None:
 
 def test_home_avatar_and_result_cards_keep_the_original_deep_ink() -> None:
     shared_avatar = (
-        'html[data-theme="padiem-home"] .brand-mark,\n'
+        # #9566: 로고 마크는 공통 브랜드 규칙으로 통일되어 테마 덮개는 아바타만
+        # 남긴다. 색 잉크(--text-deep-ink)는 아바타가 그대로 읽는다.
         'html[data-theme="padiem-home"] .assistant-avatar'
     )
     assert rule_declarations("padiem-themes.css", shared_avatar)["color"] == "var(--text-deep-ink)"
