@@ -348,6 +348,7 @@ async def test_shared_logout_route_invalidates_before_reporting_success(caches):
         return 'synthetic-assertion'
     flow = object.__new__(SharedLoginFlow)
     flow.public_base_url = 'https://chat.example.invalid'
+    flow.allowed_origins = (flow.public_base_url,)
     flow.client_id, flow.clock, flow.auth = 'b62', first.clock, auth
     flow.revoke_session, flow._assertion = revoke, assertion
     req = request(second, extra_cookie='; '+ACCESS_COOKIE+'=synthetic-one; '+REFRESH_COOKIE+'=synthetic-refresh')
@@ -368,6 +369,7 @@ async def test_shared_logout_old_auth_port_discards_configured_cache(caches, has
     await first.get_or_load('legacy', UID, SID, load)
     flow = object.__new__(SharedLoginFlow)
     flow.public_base_url = 'https://chat.example.invalid'
+    flow.allowed_origins = (flow.public_base_url,)
     # The old injected auth protocol has no invalidation method.
     if has_auth_port:
         flow.auth = SimpleNamespace(user_id=lambda *_: UID)

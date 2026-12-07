@@ -713,7 +713,11 @@ class SharedLoginFlow(ComparisonFlow):
 
     async def logout(self, request):
         headers = {'cache-control': 'no-store'}
-        if request.headers.get('origin') != self.public_base_url:
+        # #9582: this route must accept every reviewed host of this app, the
+        # same set refresh() admits through origin_allowed. Comparing against
+        # public_base_url alone refused the parallel pages.dev entry's own
+        # sign-out (403 invalid_origin) while its other mutations passed.
+        if not self.origin_allowed(request):
             return JSONResponse({'error': 'invalid_origin'}, status_code=403, headers=headers)
         # End the legacy canonical session this browser also holds. A failure
         # never blocks the local sign-out below (design §7 (5)), and it is no
