@@ -31,6 +31,7 @@ from .byok_routes import (
     custom_credential_save,
     custom_credential_status,
     custom_credential_test,
+    custom_credential_verify,
     custom_provider_models,
 )
 
@@ -94,6 +95,8 @@ def register_chat_routes(routes: list) -> None:
         # #5121 PADIEM Custom (BYOK) multi-provider routes: the customer key
         # lane, separate from the B14 managed model routes.
         Route("/api/chat/custom/credential/test", custom_credential_test, methods=["GET"]),
+        # #9346 BYOK 1단계: 저장 전 검증(가벼운 호출 1건). 키는 저장하지 않는다.
+        Route("/api/chat/custom/credential/verify", custom_credential_verify, methods=["POST"]),
         Route("/api/chat/custom/models", custom_provider_models, methods=["GET"]),
         # #5222 account-scoped last selected AI tier. One signed-in account owns
         # one stored preference; the browser never names the account.

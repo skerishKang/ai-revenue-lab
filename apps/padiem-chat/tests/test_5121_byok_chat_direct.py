@@ -311,7 +311,9 @@ async def test_store_seals_rotates_and_isolates_owner_keys():
     assert status == [
         {
             "provider": PROVIDER_ID,
+            "key_first4": None,
             "key_last4": ROTATED_KEY[-4:],
+            "key_masked": f"…{ROTATED_KEY[-4:]}",
             "endpoint": "https://opencode.ai/inference/go/v1",
             "endpoint_is_default": True,
             "created_at": 100,
@@ -351,7 +353,9 @@ async def test_credential_routes_are_session_scoped_and_metadata_only():
     assert body["credential"]["key_last4"] == CUSTOM_KEY[-4:]
     assert set(body["credential"]) == {
         "provider",
+        "key_first4",
         "key_last4",
+        "key_masked",
         "endpoint",
         "endpoint_is_default",
         "updated_at",

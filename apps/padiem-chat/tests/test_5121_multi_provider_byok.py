@@ -754,7 +754,9 @@ async def test_custom_endpoint_is_stored_reported_and_decrypted():
     assert status == [
         {
             "provider": "openai",
+            "key_first4": None,
             "key_last4": API_KEY[-4:],
+            "key_masked": f"…{API_KEY[-4:]}",
             "endpoint": endpoint,
             "endpoint_is_default": False,
             "created_at": status[0]["created_at"],
