@@ -7,10 +7,12 @@ the credential flow itself must not depend on the audit sink being present.
 from __future__ import annotations
 
 import time
+from datetime import datetime, timezone
 from typing import Any
 
 ACTIONS = frozenset({"register", "delete", "verify"})
 RESULTS = frozenset({"success", "failure"})
+BYOK_AUDIT_RETENTION_DAYS = 90  # tier-limit-keep: 1 decided BYOK audit period, not usage quota
 
 
 async def record_credential_event(
@@ -28,6 +30,13 @@ async def record_credential_event(
     if action not in ACTIONS or result not in RESULTS:
         raise ValueError("unsupported BYOK credential audit vocabulary")
     try:
+        stamp = time.time() if now is None else now
+        created_at = (
+            datetime.fromtimestamp(stamp, timezone.utc)
+            .replace(microsecond=0)
+            .isoformat()
+            .replace("+00:00", "Z")
+        )
         await db.prepare(
             "INSERT INTO chat_custom_credential_events "
             "(user_id,provider_id,action,result,created_at) VALUES(?,?,?,?,?)"
@@ -36,7 +45,7 @@ async def record_credential_event(
             provider_id,
             action,
             result,
-            int(time.time() if now is None else now),
+            created_at,
         ).run()
     except Exception:
         return False

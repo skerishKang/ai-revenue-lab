@@ -138,6 +138,7 @@ def build_chat_app(*, d1=None, recorder=None, resolver=None):
     app.state.b14_catalog_source = None
     app.state.central_model_policy_store = None
     app.state.usage_gate_enforced = False
+    app.state.test_provider_recorder = recorder
     return app, d1, history, credential_store, recorder, b14
 
 
@@ -145,10 +146,15 @@ async def save_provider_key(app, provider, api_key=API_KEY, *, uid=OWNER, endpoi
     body = {"provider": provider, "api_key": api_key}
     if endpoint is not None:
         body["endpoint"] = endpoint
+    recorder = getattr(app.state, "test_provider_recorder", None)
+    first_probe_index = len(recorder.requests) if recorder is not None else None
     response = await request(
         app, "PUT", "/api/chat/custom/credential", uid=uid, json_body=body
     )
     assert response.status_code == 200, response.text
+    # #9346: 저장 전 검증만 빼고 이전 대화 호출은 삭제하지 않는다.
+    if recorder is not None:
+        del recorder.requests[first_probe_index:]
     return response
 
 
@@ -186,6 +192,8 @@ def named(event: str, payload) -> str:
 
 def openai_json_handler(model: str = OPENAI_MODEL):
     def handler(_request):
+        if _request.method == "GET" and _request.url.path.endswith("/models"):
+            return httpx.Response(200, json={"data": [{"id": model}]})
         return httpx.Response(
             200,
             json={
@@ -207,6 +215,8 @@ def openai_stream_handler(
     *, model: str = OPENAI_MODEL, finish: bool = True, done: bool = True
 ):
     def handler(_request):
+        if _request.method == "GET" and _request.url.path.endswith("/models"):
+            return httpx.Response(200, json={"data": [{"id": model}]})
         final = {
             "model": model,
             "choices": [{"delta": {}, "finish_reason": "stop" if finish else None}],
@@ -225,6 +235,8 @@ def openai_stream_handler(
 
 
 def anthropic_handler(_request):
+    if _request.method == "GET" and _request.url.path.endswith("/models"):
+        return httpx.Response(200, json={"data": [{"id": ANTHROPIC_MODEL}]})
     body = json.loads(_request.content)
     text = (
         json.dumps(QUOTE_CANDIDATE, ensure_ascii=False)
@@ -1134,8 +1146,10 @@ async def test_anthropic_errors_are_mapped_without_vendor_leak(
     recorder = ProviderRecorder(
         lambda _request: httpx.Response(status, json={"error": "vendor secret detail"})
     )
-    app, *_ = build_chat_app(recorder=recorder)
-    await save_provider_key(app, "anthropic")
+    app, _, _, credential_store, *_ = build_chat_app(recorder=recorder)
+    # 이 계약은 저장 아닌 대화 오류를 본다. 실패만 주는 업스트림이므로
+    # #9346 저장 검증과 별개로 봉인된 키를 준비한다.
+    await credential_store.save(user_id=OWNER, provider_id="anthropic", api_key=API_KEY)
 
     response = await request(
         app,
@@ -1229,6 +1243,7 @@ async def test_claw_and_b66_use_a_non_opencode_provider_without_b14():
 
     custom = custom_selection("anthropic", ANTHROPIC_MODEL)
     harness = Harness(recorder=ProviderRecorder(anthropic_handler))
+    harness.app.state.test_provider_recorder = harness.recorder
     await save_provider_key(harness.app, "anthropic")
 
     claw = await request(

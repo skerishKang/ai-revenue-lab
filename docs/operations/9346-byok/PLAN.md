@@ -71,14 +71,25 @@
   저장하는 경로는 키를 받는 도구에서 타지 않게 한다.
 - 1단계에서는 이 가로채기 지점의 후보와 위험만 기록하고 코드는 바꾸지 않는다.
 
-## 대표 결정이 필요한 항목(구현하지 않음)
-1. 전문가 경로 `PUT /api/chat/custom/credential`도 저장 전 검증을 의무화할지.
-   현재 계약은 검증 없이 저장하는 고급 입력이고, 1단계는 이를 바꾸지 않는다.
-   의무화하면 기존 고급 입력의 오프라인 저장 사용성이 달라진다.
-2. 앞 4자리를 노출하는 범위. 일부 공급자는 접두사만으로 공급자가 드러나므로
-   `key_first4` 표시를 접두사 길이에 맞출지 여부.
-3. 예전 행(앞 4자리 없음)을 다음 읽기 때 봉인에서 복구해 채울지. 이번에는
-   봉인을 푸는 읽기를 늘리지 않기 위해 다음 저장 때만 채운다.
-4. 감사 표 보관 기간. 이번에는 보존 정책을 새로 정하지 않고 행만 쌓는다.
-5. 검증 실패를 같은 키로 몇 번까지 허용할지. 현재는 기존 시험 호출 제한과
-   같은 제한만 탄다.
+## 대표 결정(반영 완료)
+1. 전문가 경로 `PUT /api/chat/custom/credential`도 공급자 검증 뒤에만 저장한다.
+   저장 행은 가벼운 호출 성공 후에만 쓰고, 검증 불가 공급자는 명확한
+   `custom_key_verification_unsupported` 오류로 거절한다.
+2. 앞 4자리·뒤 4자리 표시를 유지한다. 자릿수는
+   `BYOK_MASK_VISIBLE_CHARS = 4` 상수 하나로 모은다.
+3. 예전 행의 앞 4자리를 봉인 해제로 채우지 않는다. 목록은 봉인을 풀지 않고
+   기존 NULL을 그대로 보여 주고, 다음 저장 때만 채운다.
+4. 감사 행은 90일 보관한다. 기존 `retention_purge`의 명시 대상 목록과
+   배치 정리에 `chat_custom_credential_events`를 올리고, 생성 시각은 같은
+   UTC ISO 문자열 계약으로 저장한다. 감사의 보관 일수는
+   `BYOK_AUDIT_RETENTION_DAYS = 90` 상수 하나로 둔다.
+5. 검증 호출은 사용자당 1시간 10회까지 허용하고, 11번째는 잠시 거절한다.
+   기존 `PROBE_LIMIT_PER_HOUR = 10` / `PROBE_WINDOW_SECONDS = 3600`
+   상수 경로를 그대로 쓴다. 등급표에는 넣지 않는다.
+
+## 결정별 계약 시험
+- `test_decision_advanced_put_verifies_before_save_or_fails_clearly`
+- `test_decision_mask_exposes_exactly_four_edges`
+- `test_decision_old_row_is_never_backfilled_by_decrypting`
+- `test_decision_byok_audit_expires_after_ninety_days`
+- `test_decision_verification_limit_is_separate_owner_budget`

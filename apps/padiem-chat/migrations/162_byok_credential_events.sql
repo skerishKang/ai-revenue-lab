@@ -9,7 +9,7 @@ CREATE TABLE IF NOT EXISTS chat_custom_credential_events (
  provider_id TEXT NOT NULL,
  action TEXT NOT NULL CHECK (action IN ('register', 'delete', 'verify')),
  result TEXT NOT NULL CHECK (result IN ('success', 'failure')),
- created_at INTEGER NOT NULL
+ created_at TEXT NOT NULL
 );
 
 CREATE INDEX IF NOT EXISTS chat_custom_credential_events_owner_time

@@ -198,6 +198,22 @@ async def custom_credential_save(request: Request):
         )
     except CustomEndpointError as exc:
         return _error(exc.code, str(exc), 422)
+    # 대표 결정: 전문가 PUT도 공급자가 키를 받아들인 뒤에만 저장한다.
+    client = await request_custom_client(request, uid)
+    if client is None:
+        return _unavailable()
+    try:
+        await _probe_candidate_key(client, spec, api_key, endpoint)
+    except CustomProviderError as exc:
+        await _audit(request, uid, provider, "register", "failure")
+        return _provider_error(exc)
+    except Exception:
+        await _audit(request, uid, provider, "register", "failure")
+        return _error(
+            "custom_connection_test_failed",
+            "PADIEM Custom 연결을 확인하지 못했습니다.",
+            502,
+        )
     try:
         credential = await store.save(
             user_id=uid,
@@ -407,6 +423,19 @@ async def custom_credential_test(request: Request):
     )
 
 
+async def _probe_candidate_key(client, spec, api_key: str, endpoint: str):
+    """#9346: one bounded provider check; a failure cannot reach storage."""
+    if spec.models_path is None and not spec.models:
+        raise CustomProviderError(
+            422,
+            "custom_key_verification_unsupported",
+            "이 공급사는 저장 전 키 검증을 지원하지 않습니다.",
+        )
+    from .byok_client import _probe_byok
+
+    return await _probe_byok(client, spec, api_key, endpoint)
+
+
 async def custom_credential_verify(request: Request):
     """#9346: one lightweight upstream check for a candidate key, never a save.
 
@@ -451,10 +480,8 @@ async def custom_credential_verify(request: Request):
         )
     except CustomEndpointError as exc:
         return _error(exc.code, str(exc), 422)
-    from .byok_client import _probe_byok
-
     try:
-        models = await _probe_byok(client, spec, api_key, endpoint)
+        models = await _probe_candidate_key(client, spec, api_key, endpoint)
     except CustomProviderError as exc:
         await _audit(request, uid, provider, "verify", "failure")
         return _provider_error(exc)
