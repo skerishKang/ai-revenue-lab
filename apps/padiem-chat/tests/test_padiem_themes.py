@@ -145,10 +145,11 @@ def test_padiem_home_distinct_from_light():
 
 
 def test_light_preserves_violet_and_cinematic_preserves_blue_gold():
-    # Light must use violet #6557e8, Cinematic/Dark must use blue #88c9ff and
-    # gold #efc984 — read as each theme block's own token values.
-    assert sheets.token_value("light", "--accent") == "#6557e8"
-    assert sheets.token_value("cinematic", "--accent") == "#88c9ff"
+    # #9566: 다섯 테마의 accent 채움이 같은 남색(#2f6f99)으로 통일됐다 —
+    # 라이트의 보라 #6557e8은 이 통일에서 걷혔다. 시네마틱의 금색 #efc984는
+    # 브랜드 색이 아니라 그대로 둔다.
+    for theme in ("light", "dark", "cinematic", "padiem-home", "padiem-glass"):
+        assert sheets.token_value(theme, "--accent") == "#2f6f99"
     assert sheets.token_value("cinematic", "--gold") == "#efc984"
 
 
@@ -207,7 +208,9 @@ def test_bright_theme_chat_state_regression():
         "var(--editorial-chat-avatar-shadow)"
     )
     assert sheets.rule_declarations("padiem-foundation.css", ".brand-mark,\n.assistant-avatar")["color"] == (
-        "var(--chat-avatar-ink, var(--foundation-strong-text))"
+        # #9566: 마크·아바타가 같이 읽는 색은 공용 accent 채움 위 흰 글자.
+        # 아바타는 각 테마 규칙이 자기 잉크를 다시 정의한다(light·dark·cinematic).
+        "var(--accent-contrast)"
     )
 
     # #7811 C3: the bright chat-state fade behind the composer and the note
@@ -241,7 +244,7 @@ def test_bright_theme_chat_state_regression():
     assert len(dark) == 1
     assert " ".join(dark[0].selector.split()) == (
         'html[data-theme="dark"] body .app-shell :is(.recent-section h2,'
-        '.section-heading-row h2,.sidebar-footer,.sidebar-bottom small,.eyebrow,'
+        '.section-heading-row h2,.sidebar-footer,.sidebar-bottom small,'
         '.assistant-meta,.empty-copy,.composer-note)')
     # #7811 C3: the dark note colour now lives in a dark-only role token, so
     # the bright themes cannot pick it up. The rule still reads it with the

@@ -89,8 +89,6 @@
 @import "../../../padiem-chat/static/voice-ui.css";
 /* 39 — shared six panel frame */
 @import "../../../padiem-chat/static/shared-six-panel-frame.css";
-/* 40 — sidebar unified row */
-@import "../../../padiem-chat/static/sidebar-unified.css";
 /* 41 — dark mode contrast */
 @import "../../../padiem-chat/static/padiem-dark-contrast.css";
 /* 42 — sidebar section controls and unified single-cell rows (#4890/#4894/#4897) */

@@ -141,7 +141,7 @@ def test_consumers_load_tokens_first() -> None:
 
 
 def test_sidebar_sheets_and_glass_sheet_stay_out() -> None:
-    for sheet in ("padiem-glass.css", "sidebar-unified.css", "sidebar.css"):
+    for sheet in ("padiem-glass.css", "sidebar.css"):
         text = read_static(sheet)
         for name in ROOT_TOKENS:
             assert name not in text, (sheet, name)

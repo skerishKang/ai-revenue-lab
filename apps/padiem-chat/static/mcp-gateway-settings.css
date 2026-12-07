@@ -78,7 +78,7 @@
 .mcp-gateway-client-meta-item { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
 .mcp-gateway-client-count { font-weight: 620; color: var(--text); }
 .mcp-gateway-client-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.mcp-gateway-client-more { font: inherit; font-size: 13px; color: var(--accent); background: none; border: none; padding: 0; cursor: pointer; }
+.mcp-gateway-client-more { font: inherit; font-size: 13px; color: var(--accent-strong); background: none; border: none; padding: 0; cursor: pointer; }
 .mcp-gateway-client-more[aria-expanded="true"] { text-decoration: underline; }
 .mcp-gateway-client-detail { width: 100%; grid-column: 1 / -1; }
 .mcp-gateway-client-detail > summary { list-style: none; cursor: pointer; padding: 6px 0; font-size: 13px; color: var(--text-secondary, var(--text)); }

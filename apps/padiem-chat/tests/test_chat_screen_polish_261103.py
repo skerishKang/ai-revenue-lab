@@ -24,7 +24,7 @@ the resolved value on a phone.
 were merged into that rule (send button → attachments.css, card description →
 interaction-polish.css, Glass press box → padiem-glass-portrait.css, badge →
 voice-composer.css, PC cell → claw-composer-connection-status.css, search →
-sidebar-unified.css). The static guards below read the rule that now paints
+sidebar.css). The static guards below read the rule that now paints
 each value; the browser guards are unchanged.
 
 #8060 25차: the static guards read sheets through _support helpers

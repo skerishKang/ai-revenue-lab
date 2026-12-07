@@ -280,6 +280,8 @@ def test_the_note_colour_outside_the_chat_state_is_painted_by_a_later_sheet():
 
     # Dark is still painted by the dark contrast sheet, whose selector beats
     # the common role consumer by specificity while keeping the same value.
+    # #9566: .eyebrow는 공통 브랜드 색 짝 토큰 규칙으로 옮겨졌다(밝기 #79bce7은
+    # 어두운 판 위 8.5:1). !important 묶음은 나머지 담백 글자만 담는다.
     dark = [
         rule for rule in sheets.rules("padiem-dark-contrast.css")
         if "color" in sheets.decl_map(rule)
@@ -288,7 +290,7 @@ def test_the_note_colour_outside_the_chat_state_is_painted_by_a_later_sheet():
     assert len(dark) == 1
     assert _norm(dark[0].selector) == (
         'html[data-theme="dark"] body .app-shell :is(.recent-section h2,'
-        '.section-heading-row h2,.sidebar-footer,.sidebar-bottom small,.eyebrow,'
+        '.section-heading-row h2,.sidebar-footer,.sidebar-bottom small,'
         '.assistant-meta,.empty-copy,.composer-note)')
     # #7811 C3: the dark note colour moved into a dark-block role token. The
     # retained !important still outranks the shared role consumer, and the

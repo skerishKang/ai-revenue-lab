@@ -7,6 +7,7 @@
   background: var(--standalone-nav-bg);
 }
 
+/* #9566: calendar.css의 유리 강조 칸과 같은 근거(흰 글자 유지·토큰 혼합). */
 html[data-theme="padiem-glass"] #meetingNavButton[aria-current="page"] {
   color: rgba(255, 255, 255, 0.96);
   border-color: rgba(121, 188, 231, 0.38);

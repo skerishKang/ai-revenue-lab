@@ -14,7 +14,10 @@ html[data-theme="dark"] body .app-shell :is(.side-item,.recent-item,.new-chat,.s
    to later component declarations when this priority is removed (measured
    2,185 changed pixels on the dark conversation). Move the competing component
    declarations to this role token in a separate base-sheet round first. */
-html[data-theme="dark"] body .app-shell :is(.recent-section h2,.section-heading-row h2,.sidebar-footer,.sidebar-bottom small,.eyebrow,.assistant-meta,.empty-copy,.composer-note) {
+/* #9566: 머리표(.eyebrow)는 공용 accent 강조 글자(--accent-strong, 다크에서
+   밝은 톤 #79bce7 — 어두운 판 위 8.5:1)를 쓰므로 이 대비 수리 묶음에서
+   빼고 padiem-themes.css의 머리표 규칙이 맡는다. */
+html[data-theme="dark"] body .app-shell :is(.recent-section h2,.section-heading-row h2,.sidebar-footer,.sidebar-bottom small,.assistant-meta,.empty-copy,.composer-note) {
   color: var(--dark-contrast-sidebar-footer-base-ink) !important;
 }
 html[data-theme="dark"] body .app-shell .topbar { background: var(--dark-contrast-topbar-base-surface); border-color: var(--dark-contrast-topbar-base-edge); }

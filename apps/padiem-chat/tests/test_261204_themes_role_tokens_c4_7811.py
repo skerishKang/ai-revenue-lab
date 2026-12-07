@@ -97,4 +97,5 @@ def test_the_sheet_keeps_its_rule_count():
     for target in (".demo-label", ".message-bubble", ".source-card", ".rich-block", ".output-card",
                    ".assistant-content", ".assistant-meta", ".answer-action", ".reference-note"):
         assert not sheets.rules_with_selector(SHEET, target), target
-    assert len(sheets.rules(SHEET)) == 69
+    # #9566: 네 테마 머리표 규칙을 하나로 묶으면서 규칙이 69 → 68로 줄었다.
+    assert len(sheets.rules(SHEET)) == 68

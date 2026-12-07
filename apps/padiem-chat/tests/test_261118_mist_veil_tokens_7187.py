@@ -138,7 +138,7 @@ def test_consumers_load_tokens_first() -> None:
 
 
 def test_sidebar_sheets_and_glass_sheet_stay_out() -> None:
-    for sheet in ("padiem-glass.css", "sidebar-unified.css", "sidebar.css"):
+    for sheet in ("padiem-glass.css", "sidebar.css"):
         text = read_static(sheet)
         for name in ROOT_TOKENS:
             assert name not in text, (sheet, name)
@@ -147,8 +147,8 @@ def test_sidebar_sheets_and_glass_sheet_stay_out() -> None:
 def test_mist_role_survives_the_removed_dead_selector() -> None:
     # #7811 C6: the settings-sheet mist border could never win against the
     # ID-specificity .settings-choice rule. Its role keeps the exact original
-    # value, no theme block redefines it, and the painted glass chip reads
-    # --accent-strong from the glass block.
+    # value, no theme block redefines it, and the painted glass chip reads the
+    # unified --accent-strong (#26587e, #9566).
     settings = read_static("padiem-settings.css")
     assert "var(--line-veil-mist)" not in settings
     assert 'html[data-theme="padiem-glass"] .theme-option[aria-pressed="true"]' not in settings
@@ -159,4 +159,4 @@ def test_mist_role_survives_the_removed_dead_selector() -> None:
         if rule.media is not None or any("data-theme" in s for s in rule.selectors):
             assert "--line-veil-mist" not in rule.declarations, rule.selectors
     glass = next(r for r in rules if 'html[data-theme="padiem-glass"]' in r.selectors)
-    assert glass.declarations.get("--accent-strong") == "#2f6f99"
+    assert glass.declarations.get("--accent-strong") == "#26587e"

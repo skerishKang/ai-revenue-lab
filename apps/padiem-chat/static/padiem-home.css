@@ -38,6 +38,8 @@
   display: grid;
   place-items: center;
   border-radius: var(--radius-sm);
+  /* #9566: 로고 마크 색은 다섯 테마 공용 accent — home은 채움을 공용으로,
+     글자는 자체 --home-on-accent(값 #ffffff로 공용과 같다)를 읽는다. */
   background: var(--accent);
   color: var(--home-on-accent);
   font-weight: 700;
