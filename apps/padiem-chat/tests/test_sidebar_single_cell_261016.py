@@ -92,7 +92,8 @@ def test_project_and_recent_history_keep_accessible_secondary_actions():
     action_selector = f"{row_selector} > :is(.project-manage, .history-actions)"
     action, = (rule.declarations for rule in rules_for_sheet("sidebar.css")
                if rule.selectors == [action_selector])
-    assert action["background"] == "transparent !important"
+    assert action["background"] == "transparent"
+    assert "!important" not in action["background"]
     assert action["flex"] == "0 0 44px"
     assert action["width"] == "44px"
     assert action["height"] == "44px"

@@ -16,7 +16,7 @@
   "after": {
     "css_files": 107,
     "css_rules": 4342,
-    "css_important": 80,
+    "css_important": 79,
     "css_themed_rules": 694,
     "css_themed_important": 11,
     "css_color_literals": 379,
@@ -41,7 +41,7 @@
       },
       "after": {
         "rules": 94,
-        "declarations": 434
+        "declarations": 435
       }
     },
     "sidebar-history-scroll-edge.css": {
@@ -58,8 +58,8 @@
   "declaration_budget": {
     "unified_moved": 44,
     "scroll_edge_moved": 12,
-    "receiver_duplicates_removed": 4,
-    "total": 60
+    "receiver_duplicates_removed": 3,
+    "total": 59
   },
   "donor_full_rules_removed": 9,
   "donor_split_rules": 1,
@@ -67,13 +67,13 @@
   "receiver_duplicate_rules_consolidated": 9,
   "scroll_section_rule_reused": true,
   "receiver_rules_unchanged": 94,
-  "receiver_declarations": 434,
+  "receiver_declarations": 435,
   "deleted_sheets": 1,
   "deleted_static_links": 1,
   "deleted_react_imports": 0,
-  "removed_important": 0,
+  "removed_important": 1,
   "asset_sha256": {
-    "apps/padiem-chat/static/sidebar.css": "7f0550508a838ff0b583671b22c413001c3f9138f5f073834281eb19308c2e7a",
+    "apps/padiem-chat/static/sidebar.css": "0cc48f606f3494e2c09667cc937b56d98dfa6b0224b9e900513f94a8ec958cd2",
     "apps/padiem-chat/static/sidebar-unified.css": "96d2eb3d0ca60b3202a4ac57fdb854bb89681ebb56b880a97c1beb4df335b3d8",
     "apps/padiem-chat/static/index.html": "3df13bf5f2e1d2faebf12f110c2953ec8367e492eb44d42c96708b31f234ddde",
     "apps/padiem-chat/static/sidebar-history-scrollbar.js": "5a5b638662aa26507f38f12c1c1b8c10f2d98daf48e73ffea92d82dba936149e",

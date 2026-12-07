@@ -6,6 +6,9 @@
  * click timeouts). The column now scrolls and the list sections keep their
  * natural height, so every row control stays inside the scrollport and reachable.
  * styles.css stays byte-frozen; the sidebar stack rules live here. */
+.recent-section {
+  flex: 0 0 auto;
+}
 .sidebar-bottom,
 .sidebar-bottom-tools {
   display: grid;
@@ -248,7 +251,7 @@ html body .app-shell .sidebar :is(.project-row, .history-row) > :is(.project-man
   min-height: 44px;
   padding: 0;
   border-radius: 0 10px 10px 0;
-  background: transparent !important;
+  background: transparent;
   color: inherit;
 }
 html body .app-shell .sidebar .project-row > .project-manage {
@@ -286,9 +289,11 @@ html body .app-shell .sidebar :is(.project-manage, .history-more):focus-visible 
 .sidebar-account[data-account-state="expired"] .account-profile-toggle {
   display: none;
 }
-.sidebar-bottom .login-button,
 .sidebar-account .login-button {
   margin-left: 0;
+  grid-column: 3;
+  grid-row: 1;
+  z-index: 3;
   flex: 0 0 auto;
   font-size: 12px;
   padding: 0 10px;
@@ -588,11 +593,6 @@ html[data-theme="padiem-glass"] .sidebar-account .profile-menu .profile-menu-log
 /* Keep the original account DOM contract: capability projection may insert an
  * avatar before accountName, so both remain direct accountContainer children.
  * An accessible overlay covers the avatar/name, not the login/logout action. */
-.sidebar-account > .login-button {
-  grid-column: 3;
-  grid-row: 1;
-  z-index: 3;
-}
 /* #4647: Chat/New Chat and Claw share one nonshrinking sidebar group. */
 html body .app-shell .sidebar .sidebar-chat-claw-group {
   display: flex;
