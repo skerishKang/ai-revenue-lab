@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import re
+import textwrap
 
 from starlette.requests import Request
 from starlette.responses import JSONResponse
@@ -35,6 +36,20 @@ _NO_STORE = {
 }
 _UID = re.compile(r"usr_[0-9a-f]{32}\Z")
 _BODY_LIMIT = 1024
+
+
+def _log_store_failure(exc: Exception) -> None:
+    """#9560 후속: 역할 저장소 장애의 원인을 저널에 남긴다.
+
+    503 응답만으로는 원인을 알 수 없어 운영이 멈춘다. 예외 종류와 메시지 앞부분만
+    남긴다 — 계정 값·역할 값·요청 본문은 여기에 없다.
+    """
+    print(
+        "admin_role_store_failure cause=%s message=%s"
+        % (type(exc).__name__,
+           textwrap.shorten(" ".join(str(exc).split()), width=160, placeholder="…")),
+        flush=True,
+    )
 
 
 def _error(status: int, code: str) -> JSONResponse:
@@ -87,7 +102,8 @@ async def platform_admin_session(request: Request) -> JSONResponse:
         role = await authority.role_for(user_id)
         b66_customer = await authority.is_b66_customer_admin(user_id)
         b66_platform = await authority.is_b66_platform_admin(user_id)
-    except Exception:
+    except Exception as exc:
+        _log_store_failure(exc)
         return _error(503, "admin_role_store_unavailable")
     # #7690 stage 2: per-site feedback administration is an independent
     # designation read from the canonical D1, never derived from the role.
@@ -129,7 +145,8 @@ async def _require_super_admin(
         return None, _error(401, "authentication_required")
     try:
         allowed = await platform_authority_for(request).is_super_admin(user_id=user_id)
-    except Exception:
+    except Exception as exc:
+        _log_store_failure(exc)
         return None, _error(503, "admin_role_store_unavailable")
     if allowed is not True:
         return None, _error(403, "role_management_forbidden")
@@ -171,7 +188,8 @@ async def platform_admin_role_assign(request: Request) -> JSONResponse:
         return _error(404, "canonical_user_not_found")
     except AdminRoleActorMissing:
         return _error(403, "role_management_forbidden")
-    except Exception:
+    except Exception as exc:
+        _log_store_failure(exc)
         return _error(503, "admin_role_store_unavailable")
     return JSONResponse(
         {"ok": True, "assignment": assignment.public_dict()}, headers=_NO_STORE
@@ -194,7 +212,8 @@ async def platform_admin_role_revoke(request: Request) -> JSONResponse:
         await invalidate_auth_cache(request, user_id=target)
     except AdminRoleActorMissing:
         return _error(403, "role_management_forbidden")
-    except Exception:
+    except Exception as exc:
+        _log_store_failure(exc)
         return _error(503, "admin_role_store_unavailable")
     return JSONResponse(
         {"ok": True, "revocation": revocation.public_dict()}, headers=_NO_STORE
