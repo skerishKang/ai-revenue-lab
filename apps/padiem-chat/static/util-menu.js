@@ -59,8 +59,6 @@
       if (!utilSubmenu) return;
       utilSubmenu.hidden = !open;
       utilNav.setAttribute("aria-expanded", open ? "true" : "false");
-      const chevron = utilNav.querySelector(".side-chevron");
-      if (chevron) chevron.textContent = open ? "⌄" : "›";
     }
 
     function markActiveUtilSubmenuItem(key) {

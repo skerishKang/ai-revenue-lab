@@ -1,6 +1,18 @@
 /* #4890: section headings, create action and independent fold controls.
  * Same load position and final values as the former section-polish rules.
- * The two section controls share a backdrop; only their states change it. */
+ * The two section controls share a backdrop; only their states change it.
+ *
+ * #9564 1차: the whole heading row is one disclosure button.
+ * - The button carries the label and the shared chevron (.sidebar-disclosure-icon),
+ *   fills the row, and keeps a 44px press target with a visible focus ring.
+ * - Projects keeps its separate (+) create button outside the toggle.
+ * - One shared disclosure icon: a chevron that rotates between the two states
+ *   (› collapsed, ⌄ expanded). The sidebar sections and the Claw disclosures
+ *   use the same glyph and the same rotation rule.
+ * - #historySection folded: the flex column gives the freed height to the tool
+ *   stack (margin-top:auto on .sidebar-footer is removed while folded, so
+ *   새 소식·의견 보내기·사용 안내 sit directly under the folded row; the account
+ *   stack stays pinned by .sidebar-bottom's own margin-top:auto). */
 html body .app-shell .sidebar :is(#projectsSection, #historySection) > .section-heading-row {
   display: flex;
   align-items: center;
@@ -9,9 +21,16 @@ html body .app-shell .sidebar :is(#projectsSection, #historySection) > .section-
   margin: 12px 10px 8px;
   padding: 0;
 }
-html body .app-shell .sidebar :is(#projectsSection, #historySection) > .section-heading-row > h2 {
+html body .app-shell .sidebar :is(#projectsSection, #historySection) > .section-heading-row > h2,
+html body .app-shell .sidebar :is(#projectsSection, #historySection) > .section-heading-row .sidebar-section-toggle-label {
   margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
 }
+/* The whole row is the press target: label + icon, at least 44px tall.
+ * #9564: layout values live in sidebar.css (base rule);
+ * here only the heading-row placement and this override sheet signposting stay. */
 .sidebar .sidebar-section-toggle:hover,
 .sidebar .sidebar-section-toggle:focus-visible {
   background: var(--sidebar-section-polish-toggle-hover-bg);
@@ -40,40 +59,34 @@ html body .app-shell .sidebar #projectsSection #projectCreateButton {
   line-height: 1;
 }
 
-/* Expanded = minus (−), collapsed = right chevron (›). */
-html body .app-shell .sidebar .sidebar-section-toggle > span {
-  display: block;
-  width: 12px;
-  height: 2px;
-  border: 0;
-  border-radius: 1px;
-  background: currentColor;
-  transform: none;
-  transition: transform .12s ease;
-}
-html body .app-shell .sidebar .recent-section.is-collapsed .sidebar-section-toggle > span {
+/* #9564 shared disclosure icon: one chevron glyph, rotated by state.
+ * Collapsed = right-pointing, expanded = down-pointing. Used by the sidebar
+ * sections, the util submenu chevron and the Claw disclosures. */
+.sidebar .sidebar-disclosure-icon {
+  display: inline-block;
+  flex: 0 0 auto;
   width: 9px;
   height: 9px;
+  margin-left: 2px;
   border: 0;
   border-top: 2px solid currentColor;
   border-right: 2px solid currentColor;
   border-radius: 0;
   background: transparent;
-  transform: translateX(-2px) rotate(45deg);
+  transform: rotate(45deg);
+  transition: transform .12s ease;
+}
+html body .app-shell .sidebar .sidebar-section-toggle[aria-expanded="true"] .sidebar-disclosure-icon,
+html body .app-shell .sidebar #utilNavButton[aria-expanded="true"] .sidebar-disclosure-icon,
+html body .app-shell .claw-disclosure[open] > .claw-disclosure-summary .sidebar-disclosure-icon {
+  transform: rotate(135deg);
 }
 
-/* #7811 C4: the sidebar section control is owned by this component sheet. */
-.sidebar .sidebar-section-toggle {
-  display: grid;
-  place-items: center;
-  flex: 0 0 28px;
-  width: 28px;
-  height: 28px;
-  min-width: 28px;
-  border: 0;
-  border-radius: var(--radius-xs);
-  background: transparent;
-  color: inherit;
-  opacity: .88;
-  cursor: pointer;
+/* 접힘 A안(#9564): 접힌 최근 대화 아래 빈 공간을 없앤다.
+ * .sidebar-footer의 margin-top:auto(styles.css)가 아래 도구 모음을 맨 아래로
+ * 밀어 빈 공간을 만들므로, 접혔을 때만 그 마진을 거둔다. 펼치면 지금처럼
+ * 목록이 이 구역을 채우고 목록 안에서 스크롤한다. */
+html body .app-shell .sidebar:has(> #historySection.is-collapsed:not([hidden])) .sidebar-footer {
+  margin-top: 0;
 }
+

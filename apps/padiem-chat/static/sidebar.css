@@ -9,13 +9,14 @@
 .recent-section {
   flex: 0 0 auto;
 }
-.sidebar-bottom,
+html body .app-shell .sidebar .sidebar-bottom,
 .sidebar-bottom-tools {
   display: grid;
   gap: 8px;
   padding-top: 20px;
   border-top: 1px solid var(--line);
   flex: 0 0 auto;
+  z-index: 8;
 }
 /* #7780: 바깥 3개(새 소식·의견 보내기·사용 안내)와 프로필 행 사이의 구분선.
    옅은 선 토큰 대신 입력 테두리 강한 토큰으로 다섯 테마에서 보이게 한다.
@@ -316,6 +317,24 @@ html body .app-shell .sidebar .history-actions[open] { z-index: 10; }
 .sidebar :is(.project-row, .history-row) :is(button, summary):focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
+}
+/* #9564: the section toggle is the whole heading row (label + chevron). */
+.sidebar .sidebar-section-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 44px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
 }
 .sidebar #projectsSection.is-collapsed :is(#projectsList, #projectsEmpty),
 .sidebar #historySection.is-collapsed :is(#historyList, #historyEmpty),
@@ -652,10 +671,6 @@ html body .app-shell .sidebar .sidebar-chat-claw-group {
   border-color: var(--sidebar-utility-avatar-edge);
   pointer-events: none;
   z-index: 2;
-}
-html body .app-shell .sidebar .sidebar-bottom {
-  z-index: 8;
-  border-top: 1px solid var(--line);
 }
 /* The drawer footer stays sticky. On desktop it stays in sidebar flex flow. */
 @media not all and (min-width: 921px) {

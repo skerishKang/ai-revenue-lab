@@ -37,7 +37,8 @@ def test_sidebar_util_entry_is_a_disclosure_driven_by_the_manifest() -> None:
     assert 'id="utilNavGroup"' in html
     assert 'aria-controls="utilSubmenu"' in html
     assert 'id="utilNavButton"' in html and 'aria-expanded="false"' in html
-    assert 'class="side-chevron" aria-hidden="true">›<' in html
+    # #9564: the shared CSS-drawn disclosure chevron replaces the ›/⌄ glyphs.
+    assert 'class="side-chevron sidebar-disclosure-icon" aria-hidden="true"></span>' in html
     assert 'id="utilSubmenu" hidden' in html
     manifest = util_manifest_js()
     for key, label in SUBMENU:
@@ -63,7 +64,9 @@ def test_util_menu_js_renders_submenu_from_manifest_and_routes_in_app() -> None:
     assert "markActiveUtilSubmenuItem" in js
     assert "setUtilSubmenuOpen" in js
     assert 'setAttribute("aria-expanded", open ? "true" : "false")' in js
-    assert '"⌄"' in js and '"›"' in js
+    # #9564: the chevron is CSS-drawn; the JS no longer swaps glyphs.
+    assert '"⌄"' not in js and '"›"' not in js
+    assert "side-chevron" not in js
     assert "utilSubmenuItems.forEach" in js
     assert 'attributeFilter: ["aria-current"]' in js
     assert 'classList.contains("sidebar-open")' in js

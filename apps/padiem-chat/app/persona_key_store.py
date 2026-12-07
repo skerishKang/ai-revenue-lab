@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from .d1_rows import rows_from_result
+from .history_ids import _user_id
 
 # #9555 0단계: 키 차수는 온전한 관리자(ADMIN·SUPER_ADMIN)에게만 닫혀 있다. 저장된
 # 보기 전용 관리자는 키 로그인·발급·세션 유지를 그대로 쓴다(디자인 작업용 계정이
@@ -82,6 +83,26 @@ class PersonaKeyStore:
             "SELECT ai_tester FROM users WHERE id=? AND "
             + _NO_POWER_ROLE.format(ref="users.id"), user_id)
         return bool(rows) and rows[0].get("ai_tester") == 1
+
+    async def is_canonical_google_account(self, user_id: str) -> bool:
+        """#9475 후속: 이메일이 이미 서버가 확인한 구글 정준 행인지.
+
+        확정 계약은 비밀번호 자격 시대(credential_epoch·지문)를 묶는다. 구글
+        정준 행(주제 해시가 곧 id)은 로그인 때 구글이 이메일을 확인했으므로
+        그 계약을 요구할 수 없다. 이메일 가입(비밀번호) 행과 주제를 증명하지
+        못하는 공용 로그인 행은 여전히 확정을 요구한다 — 요구를 건너뛰는 예외는
+        이 한 경우뿐이다.
+        """
+        rows = await self._rows(
+            "SELECT auth_provider, provider_subject FROM users WHERE id=?", user_id)
+        if not rows:
+            return False
+        if rows[0].get("auth_provider") != "google":
+            return False
+        subject = rows[0].get("provider_subject")
+        if not isinstance(subject, str) or not subject or subject.startswith("password:"):
+            return False
+        return _user_id(subject) == user_id
 
     async def has_key_for_ai_customer(self, user_id: str) -> bool:
         """Whether persona access applies, including accounts with only revoked keys."""

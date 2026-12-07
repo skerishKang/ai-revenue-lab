@@ -205,22 +205,22 @@ def test_owner_seamless_sidebar_cells_and_centered_secondary_controls():
 
 
 def test_owner_expanded_minus_collapsed_chevron_icons_are_css_only():
-    """ARIA and independent collapse handlers stay from the existing module."""
+    """#9564: one shared disclosure chevron; expanded rotates it down."""
     rules = rules_for_sheet("sidebar-section-controls.css")
-    expanded, = (rule.declarations for rule in rules
-                 if rule.selectors == ["html body .app-shell .sidebar .sidebar-section-toggle > span"])
-    assert expanded["display"] == "block"
-    assert expanded["width"] == "12px"
-    assert expanded["height"] == "2px"
-    assert expanded["background"] == "currentColor"
-    assert expanded["transition"] == "transform .12s ease"
-
-    collapsed, = (rule.declarations for rule in rules
-                  if rule.selectors == ["html body .app-shell .sidebar .recent-section.is-collapsed .sidebar-section-toggle > span"])
-    assert collapsed["border-top"] == "2px solid currentColor"
-    assert collapsed["border-right"] == "2px solid currentColor"
-    assert collapsed["background"] == "transparent"
-    assert collapsed["transform"] == "translateX(-2px) rotate(45deg)"
+    base, = (rule.declarations for rule in rules
+             if rule.selectors == [".sidebar .sidebar-disclosure-icon"])
+    assert base["display"] == "inline-block"
+    assert base["width"] == "9px"
+    assert base["height"] == "9px"
+    assert base["border-top"] == "2px solid currentColor"
+    assert base["border-right"] == "2px solid currentColor"
+    assert base["background"] == "transparent"
+    assert base["transform"] == "rotate(45deg)"
+    assert base["transition"] == "transform .12s ease"
+    open_rule, = (rule.declarations for rule in rules
+                  if any('.sidebar-section-toggle[aria-expanded="true"]' in selector
+                         for selector in rule.selectors))
+    assert open_rule["transform"] == "rotate(135deg)"
     assert "aria-expanded" in JS
     assert "localStorage" not in JS
 
@@ -233,10 +233,14 @@ def test_section_heading_and_toggle_focus_keep_their_exact_values():
         "display": "flex", "align-items": "center", "justify-content": "flex-start",
         "gap": "6px", "margin": "12px 10px 8px", "padding": "0",
     }
+    # #9564: the h2 became the button label span; margin reset + label ink stay.
     h2, = (rule.declarations for rule in rules if rule.selectors == [
-        "html body .app-shell .sidebar :is(#projectsSection, #historySection) > .section-heading-row > h2"
+        "html body .app-shell .sidebar :is(#projectsSection, #historySection) > .section-heading-row > h2",
+        "html body .app-shell .sidebar :is(#projectsSection, #historySection) > .section-heading-row .sidebar-section-toggle-label",
     ])
-    assert h2 == {"margin": "0"}
+    assert h2 == {"margin": "0", "color": "var(--muted)", "font-size": "12px", "font-weight": "700"}
+    # #9564: hover+focus share one rule now (outline lives on the same block);
+    # the focus ring values are unchanged.
     focus, = (rule.declarations for rule in rules if rule.selectors == [
         ".sidebar .sidebar-section-toggle:hover",
         ".sidebar .sidebar-section-toggle:focus-visible",
@@ -245,15 +249,17 @@ def test_section_heading_and_toggle_focus_keep_their_exact_values():
         "background": "var(--sidebar-section-polish-toggle-hover-bg)",
         "outline": "2px solid var(--accent)", "outline-offset": "1px",
     }
-    toggle, = (rule.declarations for rule in rules if rule.selectors == [
-        ".sidebar .sidebar-section-toggle"
-    ])
+    # #9564: the whole row is one disclosure button with a 44px press target.
+    # Its layout values live in the sidebar.css base rule after C4 9/13.
+    toggle, = (rule.declarations for rule in rules_for_sheet("sidebar.css")
+               if rule.selectors == [".sidebar .sidebar-section-toggle"])
     assert toggle == {
-        "display": "grid", "place-items": "center", "flex": "0 0 28px",
-        "width": "28px", "height": "28px", "min-width": "28px",
-        "border": "0", "border-radius": "var(--radius-xs)",
-        "background": "transparent", "color": "inherit",
-        "opacity": ".88", "cursor": "pointer",
+        "display": "flex", "align-items": "center", "gap": "6px",
+        "flex": "1 1 auto", "min-width": "0", "min-height": "44px",
+        "margin": "0", "padding": "0", "border": "0",
+        "border-radius": "var(--radius-xs)", "background": "transparent",
+        "color": "inherit", "font": "inherit", "text-align": "left",
+        "cursor": "pointer",
     }
 
 

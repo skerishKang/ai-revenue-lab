@@ -210,7 +210,13 @@ def test_legal_links_share_the_upper_menu_text_token() -> None:
 def test_account_and_legal_share_one_footer_at_each_width() -> None:
     selector = ["html body .app-shell .sidebar .sidebar-bottom"]
     footer_rules = [rule for rule in parse_rules(UTILITY_CSS) if rule.selectors == selector]
-    bottom = _only(footer_rules, lambda rule: rule.media is None, "공통 하단 바탕")
+    bottom = _only(
+        parse_rules(UTILITY_CSS),
+        lambda rule: rule.media is None and rule.selectors == [
+            selector[0], ".sidebar-bottom-tools"
+        ],
+        "공통 하단 바탕",
+    )
     assert _value(bottom, "z-index") == "8"
     assert "position" not in bottom.declarations
     assert "bottom" not in bottom.declarations
