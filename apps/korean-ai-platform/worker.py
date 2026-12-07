@@ -72,6 +72,13 @@ _FIXED_ENV_KEYS = frozenset({
     # Deployment-owned server-to-server caller proof for the platform-credential
     # execution lanes. The value lives only in Cloudflare Secrets Store.
     "PADIEM_B14_SERVICE_PROOF_SECRET",
+    # #9586: lovetree 전용 앱/실행 설정. 키 값은 비공개 저장소에만 둔다.
+    "PADIEM_LOVETREE_SCOUT_CLIENT_KEY",
+    "PADIEM_LOVETREE_SCOUT_API_KEY",
+    "PADIEM_LOVETREE_SCOUT_COMPLETION_URL",
+    "PADIEM_LOVETREE_SCOUT_FREE_MODEL",
+    "PADIEM_LOVETREE_SCOUT_FREE_FALLBACK_MODEL",
+    "PADIEM_LOVETREE_SCOUT_STORE_PATH",
 })
 _ENV_KEYS = _FIXED_ENV_KEYS | credential_binding_names()
 

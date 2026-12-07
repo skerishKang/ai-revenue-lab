@@ -1,0 +1,325 @@
+"""#9586 lovetree scout_draft: validate public input and draft-only output.
+
+There is deliberately no save/edit method. The cache is a draft reuse store,
+not authority for writing back to lovetree. The prompt contains only public
+video metadata, the caller's tag candidate catalog and locale. Request ids,
+account identifiers, descriptions, chapters and credentials never enter it.
+"""
+from __future__ import annotations
+
+import asyncio
+import copy
+import json
+import math
+import re
+import time
+from dataclasses import dataclass
+from typing import Any, Protocol
+
+SCOUT_RESPONSE_DEADLINE_SECONDS = 8.0  # tier-limit-keep: 3 caller response deadline, background calculation continues
+SCOUT_MAX_BACKGROUND_JOBS = 4  # tier-limit-keep: 3 서버 보호용 동시 실행 수, 사용량 한도 아님
+SCOUT_TITLE_MAX_CHARS = 80  # tier-limit-keep: 3 agreed lovetree input contract, not a usage grade
+SCOUT_TAG_CANDIDATE_LIMIT = 50  # tier-limit-keep: 3 agreed request catalog bound
+SCOUT_NEW_SUGGESTION_LIMIT = 3  # tier-limit-keep: 3 agreed response bound
+SCOUT_EMOTION_LIMIT = 2  # tier-limit-keep: 3 agreed response bound
+SCOUT_MAX_CONTEXT_CHARS = 200  # tier-limit-keep: 1 public metadata bound, not usage
+SCOUT_TAG_TYPES = frozenset({"singer", "song", "stage"})
+SCOUT_STATUSES = frozenset({"ok", "partial", "unavailable"})
+_TAG_KEY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,95}$")
+_LOCALE = re.compile(r"^[a-z]{2}(?:-[A-Za-z0-9]{2,8})?$")
+_REQUEST_FIELDS = frozenset({
+    "video", "tag_candidates", "tag_catalog_version", "emotion_choices", "locale",
+})
+_VIDEO_FIELDS = frozenset({"id", "title", "channel"})
+_TAG_FIELDS = frozenset({"key", "type", "label"})
+
+
+class ScoutRequestError(ValueError):
+    """A malformed caller request; never includes submitted content."""
+
+
+class ScoutModelUnavailable(RuntimeError):
+    """Both free-model attempts failed or no safe route was configured."""
+
+
+class ScoutCache(Protocol):
+    async def get(self, key: tuple[str, str, str]) -> dict[str, Any] | None: ...
+    async def put(self, key: tuple[str, str, str], draft: dict[str, Any]) -> None: ...
+
+
+class ScoutLedger(Protocol):
+    async def record(self, *, outcome: str, elapsed_ms: int) -> None: ...
+
+
+class InMemoryScoutCache:
+    def __init__(self):
+        self.values: dict[tuple[str, str, str], dict[str, Any]] = {}
+
+    async def get(self, key):
+        value = self.values.get(key)
+        return copy.deepcopy(value) if value is not None else None
+
+    async def put(self, key, draft):
+        self.values[key] = copy.deepcopy(draft)
+
+
+class InMemoryScoutLedger:
+    def __init__(self):
+        self.rows: list[dict[str, Any]] = []
+
+    async def record(self, *, outcome: str, elapsed_ms: int):
+        self.rows.append({
+            "app_id": "lovetree", "task": "scout_draft", "outcome": outcome,
+            "elapsed_ms": elapsed_ms,
+        })
+
+
+def _text(value: Any, *, maximum: int = SCOUT_MAX_CONTEXT_CHARS) -> str:
+    if not isinstance(value, str):
+        return ""
+    value = value.strip()
+    return value[:maximum] if len(value) > maximum else value
+
+
+def validate_scout_input(value: Any) -> dict[str, Any]:
+    if not isinstance(value, dict) or set(value) != _REQUEST_FIELDS:
+        raise ScoutRequestError("scout_draft request fields are invalid")
+    video = value["video"]
+    if not isinstance(video, dict) or set(video) != _VIDEO_FIELDS:
+        raise ScoutRequestError("scout video fields are invalid")
+    video_id, title, channel = (_text(video[name]) for name in ("id", "title", "channel"))
+    if not video_id or not title or not channel:
+        raise ScoutRequestError("scout video identity is required")
+    candidates = value["tag_candidates"]
+    if not isinstance(candidates, list) or len(candidates) > SCOUT_TAG_CANDIDATE_LIMIT:
+        raise ScoutRequestError("scout tag candidate list is invalid")
+    normalized_tags = []
+    seen = set()
+    for row in candidates:
+        if not isinstance(row, dict) or set(row) != _TAG_FIELDS:
+            raise ScoutRequestError("scout candidate fields are invalid")
+        key = row["key"]
+        label = _text(row["label"])
+        if (not isinstance(key, str) or not _TAG_KEY.fullmatch(key) or key in seen
+                or row["type"] not in SCOUT_TAG_TYPES or not label):
+            raise ScoutRequestError("scout candidate entry is invalid")
+        seen.add(key)
+        normalized_tags.append({"key": key, "type": row["type"], "label": label})
+    version = _text(value["tag_catalog_version"])
+    locale = value["locale"]
+    if not version or not isinstance(locale, str) or not _LOCALE.fullmatch(locale):
+        raise ScoutRequestError("scout catalog version or locale is invalid")
+    choices = value["emotion_choices"]
+    if not isinstance(choices, list) or not choices:
+        raise ScoutRequestError("scout emotion choices are invalid")
+    normalized_choices = []
+    for choice in choices:
+        choice = _text(choice)
+        if not choice or choice in normalized_choices:
+            raise ScoutRequestError("scout emotion choices are invalid")
+        normalized_choices.append(choice)
+    return {
+        "video": {"id": video_id, "title": title, "channel": channel},
+        "tag_candidates": normalized_tags,
+        "tag_catalog_version": version,
+        "emotion_choices": normalized_choices,
+        "locale": locale,
+    }
+
+
+def public_scout_context(request: dict[str, Any]) -> dict[str, Any]:
+    """The complete personal-data-free prompt payload; do not add keys ad hoc."""
+    return {
+        "video": {"title": request["video"]["title"], "channel": request["video"]["channel"]},
+        "tag_candidates": request["tag_candidates"],
+        "emotion_choices": request["emotion_choices"],
+        "locale": request["locale"],
+    }
+
+
+def render_public_prompt(request: dict[str, Any]) -> tuple[str, str]:
+    return (
+        "Return only a JSON object with title, tags, new_tag_suggestions and emotions. "
+        "Each tag has key and confidence (high, medium or low). Use only supplied tag keys. "
+        "Suggest at most three new tags and at most two supplied emotions. Draft only.",
+        json.dumps(public_scout_context(request), ensure_ascii=False, separators=(",", ":")),
+    )
+
+
+def _empty_draft() -> dict[str, Any]:
+    return {"title": "", "tags": [], "new_tag_suggestions": [], "emotions": [],
+            "status": "unavailable"}
+
+
+def _confidence(value: Any) -> str | None:
+    if isinstance(value, str) and value in {"high", "medium", "low"}:
+        return value
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        if not math.isfinite(value):
+            return None
+        return "high" if value >= 0.8 else "medium" if value >= 0.5 else "low"
+    return None
+
+
+def validate_model_draft(raw: Any, request: dict[str, Any]) -> dict[str, Any]:
+    """Reconstruct the reply allowlist; arbitrary model keys never survive."""
+    result = {"title": "", "tags": [], "new_tag_suggestions": [], "emotions": [],
+              "status": "partial"}
+    if not isinstance(raw, dict):
+        return _empty_draft()
+    candidate_keys = {row["key"] for row in request["tag_candidates"]}
+    completed = True
+    title = raw.get("title")
+    if isinstance(title, str) and title.strip() and len(title.strip()) <= SCOUT_TITLE_MAX_CHARS:
+        cleaned = title.strip()
+        result["title"] = cleaned
+    elif isinstance(title, str) and title.strip():
+        # A degraded title is still useful, but not a fully valid reply.
+        result["title"] = title.strip()[:SCOUT_TITLE_MAX_CHARS]
+        completed = False
+    else:
+        # A title-only degraded draft is better than pretending generation succeeded.
+        result["title"] = request["video"]["title"][:SCOUT_TITLE_MAX_CHARS]
+        completed = False
+    keys = raw.get("tags")
+    if not isinstance(keys, list):
+        completed = False
+        keys = []
+    seen = set()
+    for entry in keys:
+        key = entry.get("key") if isinstance(entry, dict) else None
+        if not isinstance(key, str) or key not in candidate_keys or key in seen:
+            completed = False
+            continue
+        seen.add(key)
+        confidence = entry.get("confidence", entry.get("confidence_score"))
+        normalized_confidence = _confidence(confidence)
+        if normalized_confidence is None:
+            completed = False
+            continue
+        result["tags"].append({"key": key, "confidence": normalized_confidence})
+    suggestions = raw.get("new_tag_suggestions")
+    if not isinstance(suggestions, list):
+        completed = False
+        suggestions = []
+    for suggestion in suggestions:
+        label = suggestion.get("label") if isinstance(suggestion, dict) else suggestion
+        if isinstance(label, str) and label.strip() and len(label.strip()) <= SCOUT_TITLE_MAX_CHARS:
+            result["new_tag_suggestions"].append(label.strip())
+        else:
+            completed = False
+    if len(result["new_tag_suggestions"]) > SCOUT_NEW_SUGGESTION_LIMIT:
+        completed = False
+        result["new_tag_suggestions"] = result["new_tag_suggestions"][:SCOUT_NEW_SUGGESTION_LIMIT]
+    emotions = raw.get("emotions")
+    if not isinstance(emotions, list):
+        completed = False
+        emotions = []
+    for emotion in emotions:
+        if emotion in request["emotion_choices"] and emotion not in result["emotions"]:
+            result["emotions"].append(emotion)
+        else:
+            completed = False
+    if len(result["emotions"]) > SCOUT_EMOTION_LIMIT:
+        completed = False
+        result["emotions"] = result["emotions"][:SCOUT_EMOTION_LIMIT]
+    result["status"] = "ok" if completed else "partial"
+    return result
+
+
+def model_response_text(response: Any) -> str:
+    """Extract only message text from the supplied OpenAI-compatible response."""
+    choices = response.get("choices") if isinstance(response, dict) else None
+    if not isinstance(choices, list) or not choices:
+        raise ScoutModelUnavailable()
+    message = choices[0].get("message") if isinstance(choices[0], dict) else None
+    content = message.get("content") if isinstance(message, dict) else None
+    if isinstance(content, list):
+        content = "".join(part.get("text", "") for part in content if isinstance(part, dict))
+    if isinstance(content, dict):
+        content = content.get("text")
+    if not isinstance(content, str) or not content.strip():
+        raise ScoutModelUnavailable()
+    return content.strip()
+
+
+@dataclass(frozen=True)
+class ScoutModel:
+    """A provider-neutral two-attempt facade; model ids stay out of the code."""
+
+    complete: Any
+
+    async def generate(self, request: dict[str, Any]) -> dict[str, Any]:
+        system, user = render_public_prompt(request)
+        text = await self.complete(system=system, user=user)
+        try:
+            raw = json.loads(text)
+        except (json.JSONDecodeError, TypeError):
+            return _empty_draft()
+        return validate_model_draft(raw, request)
+
+
+class ScoutDraftService:
+    def __init__(self, model: Any, cache: ScoutCache, ledger: ScoutLedger,
+                 *, deadline_seconds: float = SCOUT_RESPONSE_DEADLINE_SECONDS,
+                 max_background_jobs: int = SCOUT_MAX_BACKGROUND_JOBS,
+                 clock=time.perf_counter):
+        self.model = model
+        self.cache = cache
+        self.ledger = ledger
+        self.deadline_seconds = deadline_seconds
+        if max_background_jobs < 1:
+            raise ValueError("scout background job cap must be positive")
+        self.max_background_jobs = max_background_jobs
+        self.clock = clock
+        self._inflight: dict[tuple[str, str, str], asyncio.Task] = {}
+        self._lock = asyncio.Lock()
+
+    async def draft(self, incoming: Any) -> dict[str, Any]:
+        started = self.clock()
+        outcome = "unavailable"
+        try:
+            request = validate_scout_input(incoming)
+            key = (request["video"]["id"], request["tag_catalog_version"], request["locale"])
+            reusable = await self.cache.get(key)
+            if reusable is not None:
+                outcome = reusable["status"]
+                return reusable
+            async with self._lock:
+                task = self._inflight.get(key)
+                if task is None:
+                    if len(self._inflight) >= self.max_background_jobs:
+                        return _empty_draft()
+                    task = asyncio.create_task(self._calculate_and_reuse(request, key))
+                    self._inflight[key] = task
+            try:
+                answer = await asyncio.wait_for(asyncio.shield(task), self.deadline_seconds)
+                outcome = answer["status"]
+                return answer
+            except TimeoutError:
+                # The shielded shared task still stores after this early reply.
+                return _empty_draft()
+        finally:
+            elapsed = max(0, int((self.clock() - started) * 1000))
+            await self.ledger.record(outcome=outcome, elapsed_ms=elapsed)
+
+    async def _calculate_and_reuse(self, request, key):
+        try:
+            try:
+                answer = await self.model.generate(request)
+            except Exception:
+                answer = _empty_draft()
+            if answer["status"] in {"ok", "partial"}:
+                await self.cache.put(key, answer)
+            return answer
+        finally:
+            async with self._lock:
+                if self._inflight.get(key) is asyncio.current_task():
+                    self._inflight.pop(key, None)
+
+
+def validate_service_state(app_state: Any) -> ScoutDraftService:
+    service = getattr(app_state, "scout_draft_service", None)
+    if not isinstance(service, ScoutDraftService):
+        raise RuntimeError("scout_draft service is not configured")
+    return service
