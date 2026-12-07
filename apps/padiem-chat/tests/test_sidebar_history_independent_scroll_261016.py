@@ -15,6 +15,7 @@ def test_sidebar_stylesheets_load_once_and_keep_their_handlers():
     for styles in (markup["stylesheets"], markup["react_stylesheets"]):
         assert styles.count("sidebar.css") == 1
         assert "sidebar-history-scroll.css" not in styles
+        assert "sidebar-history-scroll-edge.css" not in styles
         assert len(styles) == len(set(styles))
         assert styles.index("sidebar.css") < styles.index("sidebar-unified.css")
         assert "sidebar-section-polish.css" not in styles
@@ -81,9 +82,12 @@ def test_clean_rows_keep_secondary_actions_and_interactive_states():
         assert active["background"] == "var(--sidebar-history-scroll-row-active-bg)"
 
     controls = "html body .app-shell .sidebar :is(.project-row, .history-row) > :is(.project-item, .history-item, .project-manage, .history-actions)"
-    assert any(controls in rule.selectors and rule.declarations.get("border") == "0"
-               and rule.declarations.get("background") == "transparent"
-               for rule in rules_for_sheet("sidebar-unified.css"))
+    common, = (rule.declarations for rule in rules_for_sheet("sidebar.css")
+               if controls in rule.selectors and rule.declarations.get("border") == "0")
+    assert common["background"] == "transparent"
+    assert common["background-color"] == "transparent"
+    assert common["box-shadow"] == "none"
+    assert common["margin"] == "0"
     parent_actions = "html body .app-shell .sidebar .history-row .history-actions"
     open_actions = "html body .app-shell .sidebar .history-actions[open]"
     positioned, = (rule.declarations for rule in rules_for_sheet("sidebar-unified.css")

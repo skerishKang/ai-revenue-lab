@@ -105,19 +105,18 @@ def test_single_divider_only_between_project_and_history_preserves_scroll():
     rules = css_media_view("sidebar.css")
     selector = "html body .app-shell .sidebar"
     edge = "var(--sidebar-history-scroll-section-edge)"
-    # #9556: 구분선은 구역 border-top에서 제목 행 ::before로 옮겨졌다 —
-    # 구역이 스크롤 막대 두께만큼 넓어져도 선 폭이 함께 길어지지 않게 하기
-    # 위해서다. 옮긴 자리와 값은 새 시트 계약 시험이 함께 관찰한다.
-    assert not [
-        rule for rule in rules[""] if rule.declarations.get("border-top") == edge
-    ], "구역 border-top에는 구분선이 남으면 안 된다"
-    divider, = (
-        rule for rule in css_media_view("sidebar-history-scroll-edge.css")[""]
-        if rule.declarations.get("border-top") == edge
-    )
-    assert divider.selectors == [
-        f"{selector} #historySection:not([hidden]) > .section-heading-row::before"
-    ]
+    # 구역 자체에는 선이 없고 제목 ::before에만 정확한 토큰이 있다.
+    # 8/13 통합 뒤에도 두 소유권과 시트 퇴역을 함께 고정한다.
+    section_selector = f"{selector} #historySection:not([hidden])"
+    pseudo_selector = f"{section_selector} > .section-heading-row::before"
+    section, = (rule for rule in rules[""] if rule.selectors == [section_selector])
+    assert "border-top" not in section.declarations
+    assert section.declarations["margin-top"] == "8px"
+    assert section.declarations["margin-right"] == "calc(-1 * var(--history-scrollbar-w, 0px))"
+    divider, = (rule for rule in rules[""] if rule.selectors == [pseudo_selector])
+    assert divider.declarations["border-top"] == edge
+    assert divider.declarations["top"] == "-12px"
+    assert divider.declarations["pointer-events"] == "none"
 
     mobile = {name: rule.declarations for rule in rules["(max-width: 920px)"] for name in rule.selectors}
     assert mobile[f"{selector} #historyList"]["overflow-y"] == "auto"

@@ -53,7 +53,7 @@ def test_both_action_pairs_share_background_and_transparent_child_controls():
     row, = (rule for rule in rules_for_sheet("sidebar-unified.css") if rule.selectors == [row_selector])
     assert row.declarations["background"] == "var(--sidebar-section-polish-row-bg)"
     assert '--sidebar-section-polish-row-bg: rgba(255, 255, 255, .10);' in sheet("padiem-tokens.css")
-    controls, = (rule for rule in rules_for_sheet("sidebar-unified.css")
+    controls, = (rule for rule in rules_for_sheet("sidebar.css")
                  if row_selector in rule.selectors[0] and rule.declarations.get("border") == "0")
     assert controls.declarations["background"] == "transparent"
     assert controls.declarations["background-color"] == "transparent"
@@ -161,15 +161,16 @@ def test_home_card_height_guard_rejects_a_narrow_media_override():
 
 def test_owner_seamless_sidebar_cells_and_centered_secondary_controls():
     """One visible row surface; gear/menu controls share its paint & center axis."""
+    cells = rules_for_sheet("sidebar.css")
     unified = rules_for_sheet("sidebar-unified.css")
     manage_selector = "html body .app-shell .sidebar .project-row > .project-manage"
-    manage, = (rule.declarations for rule in unified if rule.selectors == [manage_selector])
+    manage, = (rule.declarations for rule in cells if rule.selectors == [manage_selector])
     assert manage["display"] == "flex"
     assert manage["align-items"] == "center"
     assert manage["justify-content"] == "center"
 
     more_selector = "html body .app-shell .sidebar .history-actions > .history-more"
-    more, = (rule.declarations for rule in unified if rule.selectors == [more_selector])
+    more, = (rule.declarations for rule in cells if rule.selectors == [more_selector])
     assert more["display"] == "flex"
     assert more["align-items"] == "center"
     assert more["justify-content"] == "center"
@@ -178,7 +179,7 @@ def test_owner_seamless_sidebar_cells_and_centered_secondary_controls():
         "html body .app-shell .sidebar :is(.project-row, .history-row) "
         "> :is(.project-manage, .history-actions)"
     )
-    action, = (rule.declarations for rule in unified if rule.selectors == [action_selector])
+    action, = (rule.declarations for rule in cells if rule.selectors == [action_selector])
     assert action["flex"] == "0 0 44px"
     assert action["min-width"] == "44px"
     assert action["min-height"] == "44px"
