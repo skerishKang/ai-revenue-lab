@@ -22,7 +22,8 @@
   display: grid;
   place-items: center;
   background: var(--answer-actions-avatar-wash);
-  color: var(--accent);
+  /* #9572: 아바타 첫 글자는 공용 accent-strong(어두운 판 4.5:1 충족). */
+  color: var(--accent-strong);
   border: 1px solid var(--answer-actions-avatar-edge);
   font-family: var(--font-label, "SUIT Variable", system-ui, sans-serif);
   font-size: 13px;

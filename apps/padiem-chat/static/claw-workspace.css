@@ -131,7 +131,8 @@
   font-size: 12px;
   font-weight: 800;
   letter-spacing: 0.13em;
-  color: var(--accent);
+  /* #9572: 머리표 글자는 공용 accent-strong(어두운 판에서 #79bce7 8.5:1). */
+  color: var(--accent-strong);
 }
 .claw-workspace-title {
   margin: 0;
