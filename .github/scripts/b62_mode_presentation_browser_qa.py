@@ -67,6 +67,20 @@ async def _stub_member_session(page: Page) -> list[str]:
             ),
         )
 
+    async def model_selection(route: Route) -> None:
+        await route.fulfill(
+            status=200,
+            content_type="application/json; charset=utf-8",
+            body=json.dumps(
+                {
+                    "ok": True,
+                    "selection": {"tier": MEMBER_GRADE},
+                    "restorable_tier": MEMBER_GRADE,
+                },
+                ensure_ascii=False,
+            ),
+        )
+
     custom_methods: list[str] = []
 
     async def custom_credential(route: Route) -> None:
@@ -78,6 +92,7 @@ async def _stub_member_session(page: Page) -> list[str]:
         )
 
     await page.route("**/api/auth/status", auth_status)
+    await page.route("**/api/account/model-selection", model_selection)
     await page.route("**/api/chat/custom/credential", custom_credential)
     return custom_methods
 
@@ -344,8 +359,10 @@ async def _english_probe() -> dict[str, Any]:
             await _stub_member_session(page)
             await page.goto(f"{BASE_URL}/?theme=light&lang=en", wait_until="domcontentloaded", timeout=30_000)
             await page.locator("#messageInput").wait_for(state="visible")
+            expected_grade_label = "Padiem Plus" if MEMBER_GRADE == "plus" else "Padiem Free"
             await page.wait_for_function(
-                "() => document.querySelector('.model-pill span:first-child')?.textContent === 'Padiem Free'"
+                "expected => document.querySelector('.model-pill span:first-child')?.textContent === expected",
+                arg=expected_grade_label,
             )
             await page.locator(".model-pill").click()
             panel = page.locator("#modePresentationPanel")
@@ -355,7 +372,7 @@ async def _english_probe() -> dict[str, Any]:
                 raise AssertionError("English tier rows must stay in the DOM")
             if await panel.locator('[data-mode-value="pro"]:visible').count() != 0:
                 raise AssertionError("English tier rows must not be visible controls")
-            if "Padiem Free" not in (await panel.locator("[data-my-grade]").inner_text()):
+            if expected_grade_label not in (await panel.locator("[data-my-grade]").inner_text()):
                 raise AssertionError("English my-grade banner missing")
             custom_section = panel.locator("section.mode-custom-section")
             custom_option = custom_section.locator('[data-mode-value="custom"]')
