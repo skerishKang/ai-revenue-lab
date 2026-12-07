@@ -26,6 +26,7 @@ from padiem_control_plane.cloudflare_aes_gcm import CloudflareAesGcmPort
 from .model_request_tier import current_model_limits
 from .byok_endpoint import CustomEndpointError, normalize_custom_endpoint
 
+BYOK_MASK_VISIBLE_CHARS = 4  # tier-limit-keep: 1 보안 — 화면 가림 글자 수, 사용량 한도 아님
 MIN_CUSTOM_KEY_CHARS = 16
 MAX_CUSTOM_KEY_CHARS = 512
 
@@ -37,6 +38,13 @@ LEGACY_CUSTOM_KEY_PURPOSE = b"padiem-chat-custom-provider-key-aes-gcm-v1"
 MIN_KEY_SECRET_CHARS = 32
 
 _MODEL_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]*$")
+
+
+def mask_custom_key(first4: str | None, last4: str | None) -> str:
+    """#9346: the browser never needs more than the edge characters."""
+    if not last4:
+        return ""
+    return f"{first4}…{last4}" if first4 else f"…{last4}"
 
 
 class CustomProviderSelectionError(ValueError):
@@ -279,6 +287,7 @@ class D1CustomProviderCredentialStore:
         self._decryption_keys = tuple(unique)
         self.cipher = cipher if cipher is not None else CloudflareAesGcmPort()
         self._endpoint_column: bool | None = None
+        self._first4_column: bool | None = None
 
     @staticmethod
     def _legacy_aad(user_id: str, provider_id: str) -> bytes:
@@ -310,6 +319,21 @@ class D1CustomProviderCredentialStore:
             except Exception:
                 self._endpoint_column = False
         return self._endpoint_column
+
+    async def _has_first4_column(self) -> bool:
+        # #9346: additive masked-hint column, discovered like the endpoint one
+        # so a database that has not taken migration 161 still reads/writes.
+        if self._first4_column is None:
+            try:
+                rows = await self.db.prepare(
+                    "PRAGMA table_info(chat_custom_provider_credentials)"
+                ).all()
+                self._first4_column = any(
+                    (_row(row) or {}).get("name") == "key_first4" for row in rows or []
+                )
+            except Exception:
+                self._first4_column = False
+        return self._first4_column
 
     async def _first(self, sql: str, *values: Any) -> dict[str, Any] | None:
         return _row(await self.db.prepare(sql).bind(*values).first())
@@ -358,43 +382,39 @@ class D1CustomProviderCredentialStore:
             additional_data=aad,
         )
         sealed = base64.b64encode(iv + ciphertext).decode("ascii")
+        supports_first4 = await self._has_first4_column()
+        columns = ["user_id", "provider_id", "key_last4", "sealed_credential"]
+        values: list[Any] = [user_id, provider_id, key[-BYOK_MASK_VISIBLE_CHARS:], sealed]
+        updates = [
+            "key_last4=excluded.key_last4",
+            "sealed_credential=excluded.sealed_credential",
+        ]
+        if supports_first4:
+            columns.append("key_first4")
+            values.append(key[:BYOK_MASK_VISIBLE_CHARS])
+            updates.append("key_first4=excluded.key_first4")
         if supports_endpoint:
-            await self._run(
-                """INSERT INTO chat_custom_provider_credentials
-                    (user_id,provider_id,key_last4,sealed_credential,endpoint,created_at,updated_at)
-                    VALUES(?,?,?,?,?,?,?)
-                    ON CONFLICT(user_id,provider_id) DO UPDATE SET
-                    key_last4=excluded.key_last4,
-                    sealed_credential=excluded.sealed_credential,
-                    endpoint=excluded.endpoint,
-                    updated_at=excluded.updated_at""",
-                user_id,
-                provider_id,
-                key[-4:],
-                sealed,
-                effective_endpoint,
-                timestamp,
-                timestamp,
-            )
-        else:
-            await self._run(
-                """INSERT INTO chat_custom_provider_credentials
-                    (user_id,provider_id,key_last4,sealed_credential,created_at,updated_at)
-                    VALUES(?,?,?,?,?,?)
-                    ON CONFLICT(user_id,provider_id) DO UPDATE SET
-                    key_last4=excluded.key_last4,
-                    sealed_credential=excluded.sealed_credential,
-                    updated_at=excluded.updated_at""",
-                user_id,
-                provider_id,
-                key[-4:],
-                sealed,
-                timestamp,
-                timestamp,
-            )
+            columns.append("endpoint")
+            values.append(effective_endpoint)
+            updates.append("endpoint=excluded.endpoint")
+        columns.extend(["created_at", "updated_at"])
+        values.extend([timestamp, timestamp])
+        updates.append("updated_at=excluded.updated_at")
+        placeholders = ",".join("?" for _ in columns)
+        await self._run(
+            f"INSERT INTO chat_custom_provider_credentials ({','.join(columns)}) "
+            f"VALUES({placeholders}) ON CONFLICT(user_id,provider_id) DO UPDATE SET "
+            + ",".join(updates),
+            *values,
+        )
         return {
             "provider": provider_id,
-            "key_last4": key[-4:],
+            "key_first4": key[:BYOK_MASK_VISIBLE_CHARS] if supports_first4 else None,
+            "key_last4": key[-BYOK_MASK_VISIBLE_CHARS:],
+            "key_masked": mask_custom_key(
+                key[:BYOK_MASK_VISIBLE_CHARS] if supports_first4 else None,
+                key[-BYOK_MASK_VISIBLE_CHARS:],
+            ),
             "endpoint": effective_endpoint,
             "endpoint_is_default": effective_endpoint == spec.base_origin,
             "updated_at": timestamp,
@@ -563,9 +583,12 @@ class D1CustomProviderCredentialStore:
         if not isinstance(user_id, str) or not user_id:
             return []
         supports_endpoint = await self._has_endpoint_column()
+        supports_first4 = await self._has_first4_column()
         columns = "provider_id,key_last4,created_at,updated_at"
         if supports_endpoint:
             columns += ",endpoint"
+        if supports_first4:
+            columns += ",key_first4"
         rows = await self.db.prepare(
             f"SELECT {columns} FROM chat_custom_provider_credentials "
             "WHERE user_id=? ORDER BY provider_id"
@@ -589,7 +612,14 @@ class D1CustomProviderCredentialStore:
             result.append(
                 {
                     "provider": row["provider_id"],
+                    "key_first4": (row.get("key_first4") or None)
+                    if supports_first4
+                    else None,
                     "key_last4": row["key_last4"],
+                    "key_masked": mask_custom_key(
+                        (row.get("key_first4") or None) if supports_first4 else None,
+                        row["key_last4"],
+                    ),
                     "endpoint": endpoint,
                     "endpoint_is_default": endpoint == spec.base_origin,
                     "created_at": int(row["created_at"]),

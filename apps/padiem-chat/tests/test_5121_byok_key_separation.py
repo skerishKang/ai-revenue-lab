@@ -574,7 +574,9 @@ async def test_overwrite_and_delete_remain_owner_scoped():
     )
     assert rotated == {
         "provider": PROVIDER_ID,
+        "key_first4": None,
         "key_last4": ROTATED_KEY[-4:],
+        "key_masked": f"…{ROTATED_KEY[-4:]}",
         "endpoint": "https://opencode.ai/inference/go/v1",
         "endpoint_is_default": True,
         "updated_at": 200,

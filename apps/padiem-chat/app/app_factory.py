@@ -336,6 +336,7 @@ from .byok_routes import (
     custom_credential_save,
     custom_credential_status,
     custom_credential_test,
+    custom_credential_verify,
     custom_provider_models,
 )
 from .connector_ticket_routes import google_connector_ticket

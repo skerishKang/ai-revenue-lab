@@ -14,10 +14,13 @@ from starlette.responses import JSONResponse
 
 from .auth_routes import auth_ready, current_user_id
 from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
+from .byok_audit import record_credential_event
 from .byok_client import CustomProviderError, request_custom_client
 from .byok_credentials import (
+    BYOK_MASK_VISIBLE_CHARS,
     CUSTOM_PROVIDERS,
     CustomEndpointStorageUnavailable,
+    mask_custom_key,
     validate_custom_api_key,
 )
 from .byok_endpoint import CustomEndpointError, normalize_custom_endpoint
@@ -66,6 +69,18 @@ async def _owner(request: Request) -> str | None:
 
 def _store(request: Request):
     return getattr(request.app.state, "custom_credential_store", None)
+
+
+async def _audit(request: Request, uid: str, provider: str, action: str, result: str):
+    """#9346: only register/delete/verify + success/failure, never key material."""
+    store = _store(request)
+    db = getattr(store, "db", None)
+    if db is None:
+        history = getattr(request.app.state, "history_store", None)
+        db = getattr(history, "db", None)
+    await record_credential_event(
+        db, user_id=uid, provider_id=provider, action=action, result=result
+    )
 
 
 def _provider_options() -> list[dict[str, object]]:
@@ -183,6 +198,22 @@ async def custom_credential_save(request: Request):
         )
     except CustomEndpointError as exc:
         return _error(exc.code, str(exc), 422)
+    # 대표 결정: 전문가 PUT도 공급자가 키를 받아들인 뒤에만 저장한다.
+    client = await request_custom_client(request, uid)
+    if client is None:
+        return _unavailable()
+    try:
+        await _probe_candidate_key(client, spec, api_key, endpoint)
+    except CustomProviderError as exc:
+        await _audit(request, uid, provider, "register", "failure")
+        return _provider_error(exc)
+    except Exception:
+        await _audit(request, uid, provider, "register", "failure")
+        return _error(
+            "custom_connection_test_failed",
+            "PADIEM Custom 연결을 확인하지 못했습니다.",
+            502,
+        )
     try:
         credential = await store.save(
             user_id=uid,
@@ -191,19 +222,23 @@ async def custom_credential_save(request: Request):
             endpoint=endpoint,
         )
     except CustomEndpointStorageUnavailable:
+        await _audit(request, uid, provider, "register", "failure")
         return _error(
             "custom_endpoint_storage_unavailable",
             "사용자 지정 API 엔드포인트를 저장할 준비가 되지 않았습니다.",
             503,
         )
     except CustomEndpointError as exc:
+        await _audit(request, uid, provider, "register", "failure")
         return _error(exc.code, str(exc), 422)
     except Exception:
+        await _audit(request, uid, provider, "register", "failure")
         return _error(
             "custom_credential_save_failed",
             "PADIEM Custom 자격증명을 저장하지 못했습니다.",
             503,
         )
+    await _audit(request, uid, provider, "register", "success")
     return JSONResponse({"ok": True, "credential": credential}, headers=HEADERS)
 
 
@@ -236,11 +271,13 @@ async def custom_credential_delete(request: Request):
     try:
         deleted = await store.delete(uid, provider)
     except Exception:
+        await _audit(request, uid, provider, "delete", "failure")
         return _error(
             "custom_credential_delete_failed",
             "PADIEM Custom 자격증명을 삭제하지 못했습니다.",
             503,
         )
+    await _audit(request, uid, provider, "delete", "success")
     return JSONResponse(
         {"ok": True, "deleted": bool(deleted), "provider": provider},
         headers=HEADERS,
@@ -386,6 +423,95 @@ async def custom_credential_test(request: Request):
     )
 
 
+async def _probe_candidate_key(client, spec, api_key: str, endpoint: str):
+    """#9346: one bounded provider check; a failure cannot reach storage."""
+    if spec.models_path is None and not spec.models:
+        raise CustomProviderError(
+            422,
+            "custom_key_verification_unsupported",
+            "이 공급사는 저장 전 키 검증을 지원하지 않습니다.",
+        )
+    from .byok_client import _probe_byok
+
+    return await _probe_byok(client, spec, api_key, endpoint)
+
+
+async def custom_credential_verify(request: Request):
+    """#9346: one lightweight upstream check for a candidate key, never a save.
+
+    The response carries only masked edges of the key. Failure messages reuse
+    the existing sanitized provider-error vocabulary, which never embeds the
+    key or the upstream body.
+    """
+    uid = await _owner(request)
+    if not uid:
+        return _error("authentication_required", "로그인이 필요합니다.", 401)
+    limited = await _enforce_probe_limit(request, uid)
+    if limited is not None:
+        return limited
+    client = await request_custom_client(request, uid)
+    if client is None:
+        return _unavailable()
+    if request.query_params:
+        return _error(
+            "custom_credential_request_invalid", "요청 형식이 올바르지 않습니다.", 400
+        )
+    raw = await _read_json_object(request)
+    if isinstance(raw, JSONResponse):
+        return raw
+    if set(raw) not in ({"provider", "api_key"}, {"provider", "api_key", "endpoint"}):
+        return _error(
+            "custom_credential_request_invalid", "요청 형식이 올바르지 않습니다.", 422
+        )
+    provider = raw.get("provider")
+    spec = CUSTOM_PROVIDERS.get(provider) if isinstance(provider, str) else None
+    if spec is None:
+        return _error(
+            "custom_provider_unsupported", "지원하지 않는 PADIEM Custom 공급사입니다.", 422
+        )
+    try:
+        api_key = validate_custom_api_key(raw.get("api_key"))
+    except ValueError as exc:
+        return _error("custom_key_invalid", str(exc), 422)
+    try:
+        endpoint = normalize_custom_endpoint(
+            raw.get("endpoint") if "endpoint" in raw else None,
+            default_endpoint=spec.base_origin,
+        )
+    except CustomEndpointError as exc:
+        return _error(exc.code, str(exc), 422)
+    try:
+        models = await _probe_candidate_key(client, spec, api_key, endpoint)
+    except CustomProviderError as exc:
+        await _audit(request, uid, provider, "verify", "failure")
+        return _provider_error(exc)
+    except Exception:
+        await _audit(request, uid, provider, "verify", "failure")
+        return _error(
+            "custom_connection_test_failed",
+            "PADIEM Custom 연결을 확인하지 못했습니다.",
+            502,
+        )
+    await _audit(request, uid, provider, "verify", "success")
+    return JSONResponse(
+        {
+            "ok": True,
+            "verified": True,
+            "provider": provider,
+            "endpoint": endpoint,
+            "endpoint_is_default": endpoint == spec.base_origin,
+            "key_first4": api_key[:BYOK_MASK_VISIBLE_CHARS],
+            "key_last4": api_key[-BYOK_MASK_VISIBLE_CHARS:],
+            "key_masked": mask_custom_key(
+                api_key[:BYOK_MASK_VISIBLE_CHARS],
+                api_key[-BYOK_MASK_VISIBLE_CHARS:],
+            ),
+            "models_count": len(models),
+        },
+        headers=HEADERS,
+    )
+
+
 async def _detect_request(request, *, register=False):
     uid = await _owner(request)
     if not uid:
@@ -415,6 +541,8 @@ async def _detect_request(request, *, register=False):
     if not register:
         return JSONResponse(result, headers=HEADERS)
     if not result["verified"]:
+        if register and isinstance(result.get("provider"), str) and result["provider"]:
+            await _audit(request, uid, result["provider"], "register", "failure")
         return JSONResponse({"ok": False, **result}, status_code=422, headers=HEADERS)
     provider = result["provider"]
     model = raw.get("model", result["models"][0])
@@ -424,7 +552,9 @@ async def _detect_request(request, *, register=False):
         credential = await store.save(user_id=uid, provider_id=provider,
                                        api_key=key, endpoint=result["endpoint"])
     except Exception:
+        await _audit(request, uid, provider, "register", "failure")
         return _error("custom_credential_save_failed", "키를 저장하지 못했습니다. 고급 입력을 이용해 주세요.", 503)
+    await _audit(request, uid, provider, "register", "success")
     return JSONResponse({"ok": True, "credential": credential,
         "selection": {"provider": provider, "model": model}, **result}, headers=HEADERS)
 

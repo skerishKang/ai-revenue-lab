@@ -233,6 +233,8 @@ _OVERRIDES = {
     ("pc_device_links", "state"): "active",
     ("pc_helper_maintenance_jobs", "claim_token"): lambda user: "claim:" + user,
     ("pc_helper_maintenance_jobs", "action"): "refresh",
+    ("chat_custom_credential_events", "action"): "register",
+    ("chat_custom_credential_events", "result"): "success",
     ("pc_helper_maintenance_jobs", "status"): "queued",
     ("password_reset_audit", "event"): "requested",
     ("padiem_mcp_approvals", "arguments_json"): "{}",

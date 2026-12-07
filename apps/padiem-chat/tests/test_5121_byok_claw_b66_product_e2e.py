@@ -250,6 +250,7 @@ class Harness:
         self.app.state.b66_quote_model_resolver = self.resolver
         self.app.state.central_model_policy_store = self.policy
         self.app.state.usage_gate_enforced = False
+        self.app.state.test_provider_recorder = self.recorder
         reset_dialogue_idempotency()
 
     @property
@@ -267,11 +268,16 @@ def custom() -> dict[str, str]:
 
 
 async def save_key(app, uid: str, api_key: str):
+    recorder = getattr(app.state, "test_provider_recorder", None)
+    first_probe_index = len(recorder.requests) if recorder is not None else None
     response = await request(
         app, "PUT", "/api/chat/custom/credential", uid=uid,
         json_body={"provider": PROVIDER_ID, "api_key": api_key},
     )
     assert response.status_code == 200, response.text
+    # #9346: 저장 전 검증만 빼고 기존 제품 호출 기록은 삭제하지 않는다.
+    if recorder is not None:
+        del recorder.requests[first_probe_index:]
     return response
 
 
@@ -795,7 +801,10 @@ async def test_provider_failures_keep_each_product_side_effect_free(
     )
     harness = Harness(recorder=recorder)
     saved_skill_id = await seed_saved_skill(harness.skill_store, OWNER)
-    await save_key(harness.app, OWNER, CUSTOM_KEY)
+    # 대화 실패를 보는 시험이므로 #9346 저장 전 검증과 별개로 키를 준비한다.
+    await harness.credential_store.save(
+        user_id=OWNER, provider_id=PROVIDER_ID, api_key=CUSTOM_KEY
+    )
 
     claw = await request(
         harness.app, "POST", "/api/claw/general", uid=OWNER,

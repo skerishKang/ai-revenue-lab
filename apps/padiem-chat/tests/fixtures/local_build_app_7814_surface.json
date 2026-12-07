@@ -1181,6 +1181,12 @@
    ]
   ],
   [
+   "/api/chat/custom/credential/verify",
+   [
+    "POST"
+   ]
+  ],
+  [
    "/api/chat/custom/models",
    [
     "GET",

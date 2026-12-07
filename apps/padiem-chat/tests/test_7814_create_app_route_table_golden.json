@@ -1525,6 +1525,14 @@
  },
  {
   "type": "Route",
+  "path": "/api/chat/custom/credential/verify",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "custom_credential_verify"
+ },
+ {
+  "type": "Route",
   "path": "/api/chat/custom/models",
   "methods": [
    "GET",

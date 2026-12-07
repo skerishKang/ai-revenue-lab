@@ -226,6 +226,7 @@ def build_app(recorder=None):
     app.state.b14_catalog_source = None
     app.state.central_model_policy_store = None
     app.state.usage_gate_enforced = False
+    app.state.test_provider_recorder = recorder
     return app, d1, history, credential_store, recorder
 
 async def request(app, method, path, *, uid=None, json_body=None, headers=None):
@@ -255,9 +256,14 @@ def sse_events(text: str):
     return events
 
 async def save_key(app, uid, api_key):
+    recorder = getattr(app.state, "test_provider_recorder", None)
+    first_probe_index = len(recorder.requests) if recorder is not None else None
     response = await request(
         app, "PUT", "/api/chat/custom/credential", uid=uid,
         json_body={"provider": PROVIDER_ID, "api_key": api_key},
     )
     assert response.status_code == 200, response.text
+    # #9346: 저장 전 검증만 빼고 이전 대화 호출은 삭제하지 않는다.
+    if recorder is not None:
+        del recorder.requests[first_probe_index:]
     return response
