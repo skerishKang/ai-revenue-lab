@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 SCOUT_RESPONSE_DEADLINE_SECONDS = 8.0  # tier-limit-keep: 3 caller response deadline, background calculation continues
+SCOUT_MAX_BACKGROUND_JOBS = 4  # tier-limit-keep: 3 서버 보호용 동시 실행 수, 사용량 한도 아님
 SCOUT_TITLE_MAX_CHARS = 80  # tier-limit-keep: 3 agreed lovetree input contract, not a usage grade
 SCOUT_TAG_CANDIDATE_LIMIT = 50  # tier-limit-keep: 3 agreed request catalog bound
 SCOUT_NEW_SUGGESTION_LIMIT = 3  # tier-limit-keep: 3 agreed response bound
@@ -261,11 +262,15 @@ class ScoutModel:
 class ScoutDraftService:
     def __init__(self, model: Any, cache: ScoutCache, ledger: ScoutLedger,
                  *, deadline_seconds: float = SCOUT_RESPONSE_DEADLINE_SECONDS,
+                 max_background_jobs: int = SCOUT_MAX_BACKGROUND_JOBS,
                  clock=time.perf_counter):
         self.model = model
         self.cache = cache
         self.ledger = ledger
         self.deadline_seconds = deadline_seconds
+        if max_background_jobs < 1:
+            raise ValueError("scout background job cap must be positive")
+        self.max_background_jobs = max_background_jobs
         self.clock = clock
         self._inflight: dict[tuple[str, str, str], asyncio.Task] = {}
         self._lock = asyncio.Lock()
@@ -283,6 +288,8 @@ class ScoutDraftService:
             async with self._lock:
                 task = self._inflight.get(key)
                 if task is None:
+                    if len(self._inflight) >= self.max_background_jobs:
+                        return _empty_draft()
                     task = asyncio.create_task(self._calculate_and_reuse(request, key))
                     self._inflight[key] = task
             try:
@@ -306,7 +313,9 @@ class ScoutDraftService:
                 await self.cache.put(key, answer)
             return answer
         finally:
-            self._inflight.pop(key, None)
+            async with self._lock:
+                if self._inflight.get(key) is asyncio.current_task():
+                    self._inflight.pop(key, None)
 
 
 def validate_service_state(app_state: Any) -> ScoutDraftService:

@@ -243,3 +243,101 @@ async def test_dedicated_sql_store_reuses_draft_and_separates_calls(tmp_path):
         row[0] for row in store.conn.execute("SELECT name FROM sqlite_master")
     }
     store.close()
+
+
+@pytest.mark.asyncio
+async def test_concurrent_same_cache_key_shares_one_background_calculation():
+    started = asyncio.Event()
+    release = asyncio.Event()
+    calls = 0
+
+    async def held_complete(*, system, user):
+        nonlocal calls
+        calls += 1
+        started.set()
+        await release.wait()
+        return json.dumps(GOOD)
+
+    service = ScoutDraftService(
+        ScoutModel(held_complete), InMemoryScoutCache(), InMemoryScoutLedger(),
+        deadline_seconds=0.05,
+    )
+    tasks = [asyncio.create_task(service.draft(REQUEST)) for _ in range(5)]
+    await asyncio.wait_for(started.wait(), timeout=1)
+    release.set()
+    results = await asyncio.gather(*tasks)
+    assert calls == 1
+    assert [result["status"] for result in results] == ["ok"] * 5
+    assert service._inflight == {}
+
+
+@pytest.mark.asyncio
+async def test_background_cap_rejects_immediately_then_recovers_after_completion():
+    hold = asyncio.Event()
+    calls = []
+
+    async def held_complete(*, system, user):
+        calls.append(1)
+        await hold.wait()
+        return json.dumps(GOOD)
+
+    service = ScoutDraftService(
+        ScoutModel(held_complete), InMemoryScoutCache(), InMemoryScoutLedger(),
+        deadline_seconds=0.05, max_background_jobs=2,
+    )
+    first = req(video={**REQUEST["video"], "id": "video-001"})
+    second = req(video={**REQUEST["video"], "id": "video-002"})
+    third = req(video={**REQUEST["video"], "id": "video-003"})
+    tasks = [
+        asyncio.create_task(service.draft(first)),
+        asyncio.create_task(service.draft(second)),
+    ]
+    await asyncio.sleep(0.02)
+    rejected = await service.draft(third)
+    assert rejected["status"] == "unavailable"
+    assert len(calls) == 2
+    assert third["video"]["id"] not in {key[0] for key in service._inflight}
+    hold.set()
+    completed = await asyncio.gather(*tasks)
+    assert [result["status"] for result in completed] == ["ok", "ok"]
+    assert service._inflight == {}
+    again = await service.draft(third)
+    assert again["status"] == "ok"
+    assert len(calls) == 3
+
+
+@pytest.mark.asyncio
+async def test_disabling_key_sharing_is_caught(monkeypatch):
+    async def generate(self, request):
+        system, user = contract.render_public_prompt(request)
+        text = await self.complete(system=system, user=user)
+        return contract.validate_model_draft(json.loads(text), request)
+
+    monkeypatch.setattr(ScoutModel, "generate", generate)
+    started = asyncio.Event()
+    release = asyncio.Event()
+    calls = 0
+
+    async def held_complete(*, system, user):
+        nonlocal calls
+        calls += 1
+        started.set()
+        await release.wait()
+        return json.dumps(GOOD)
+
+    service = ScoutDraftService(
+        ScoutModel(held_complete), InMemoryScoutCache(), InMemoryScoutLedger(),
+        deadline_seconds=0.05,
+    )
+    # 변이: 진행 중 표를 읽지 못하게 해 같은 열쇠도 매번 새 계산을 시작시킨다.
+    class _NoShare(dict):
+        def get(self, key, default=None):
+            return default
+
+    service._inflight = _NoShare()
+    tasks = [asyncio.create_task(service.draft(REQUEST)) for _ in range(3)]
+    await asyncio.wait_for(started.wait(), timeout=1)
+    release.set()
+    await asyncio.gather(*tasks)
+    with pytest.raises(AssertionError):
+        assert calls == 1
