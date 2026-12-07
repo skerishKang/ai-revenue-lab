@@ -166,22 +166,27 @@ def test_project_form_text_clears_aa_on_the_panel_in_every_theme() -> None:
 
 
 def test_header_inks_default_to_the_theme_tokens() -> None:
-    """기본값은 지금 읽는 테마 토큰 — padiem-home 말고는 계산값이 전과 같다."""
+    """#9566: kicker 잉크는 공용 accent-strong(#26587e, 어두운 바탕용 밝은 톤
+    #79bce7)을 읽는다 — 다섯 테마 통일에 따른 값 조정이고, 태그라인은 전과
+    같다."""
     root = source.root_declarations()
-    assert root.get(KICKER_INK) == "var(--accent)"
+    assert root.get(KICKER_INK) == "var(--accent-strong)"
     assert root.get(TAGLINE_INK) == "var(--muted)"
     for theme in THEMES:
         if theme == HEADER_THEME:
             continue
         themed = source.theme_declarations(theme)
         assert KICKER_INK not in themed and TAGLINE_INK not in themed, theme
-        assert source.resolve(theme, f"var({KICKER_INK})") == source.resolve(theme, "var(--accent)"), theme
+        assert source.resolve(theme, f"var({KICKER_INK})") == source.resolve(theme, "var(--accent-strong)"), theme
         assert source.resolve(theme, f"var({TAGLINE_INK})") == source.resolve(theme, "var(--muted)"), theme
 
 
 def test_padiem_home_points_the_header_at_its_darker_inks() -> None:
+    # #9566: padiem-home도 통일값을 따른다 — kicker는 :root의 accent-strong
+    # (#26587e)을 그대로 읽고, 태그라인만 자체 어두운 잉크 토큰을 유지한다.
     themed = source.theme_declarations(HEADER_THEME)
-    assert themed.get(KICKER_INK) == "var(--text)"
+    assert KICKER_INK not in themed
+    assert source.resolve(HEADER_THEME, f"var({KICKER_INK})") == (38, 88, 126, 1.0)  # #26587e
     assert themed.get(TAGLINE_INK) == "var(--hero-sub-color)"
 
 

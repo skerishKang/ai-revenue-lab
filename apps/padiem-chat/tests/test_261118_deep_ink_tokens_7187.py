@@ -84,7 +84,8 @@ def test_the_declarations_consume_the_right_role() -> None:
 
 def test_home_avatar_and_result_cards_keep_the_original_deep_ink() -> None:
     shared_avatar = (
-        'html[data-theme="padiem-home"] .brand-mark,\n'
+        # #9566: 로고 마크는 공통 브랜드 규칙으로 통일되어 테마 덮개는 아바타만
+        # 남긴다. 색 잉크(--text-deep-ink)는 아바타가 그대로 읽는다.
         'html[data-theme="padiem-home"] .assistant-avatar'
     )
     assert rule_declarations("padiem-themes.css", shared_avatar)["color"] == "var(--text-deep-ink)"
@@ -152,4 +153,7 @@ def test_deep_ink_roles_survive_the_removed_dead_selector() -> None:
         if rule.media is not None or any("data-theme" in s for s in rule.selectors):
             assert "--swatch-deep-ink" not in rule.declarations, rule.selectors
     home = next(r for r in rules if 'html[data-theme="padiem-home"]' in r.selectors)
-    assert home.declarations.get("--accent-strong") == "#2a5fa8"
+    # #9566: padiem-home도 다섯 테마 공용 값(--accent-strong #26587e)을 명시한다
+    # (foundation :root의 자체 기본값과 같은 이름을 분리하기 위한 고정).
+    assert home.declarations.get("--accent-strong") == "#26587e"
+    assert root.declarations.get("--accent-strong") == "#26587e"

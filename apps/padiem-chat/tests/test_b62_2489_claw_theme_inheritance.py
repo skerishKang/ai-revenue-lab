@@ -8,12 +8,14 @@ from _support.claw_theme_inheritance import (
     facts,
 )
 
+# #9566: accent 채움이 다섯 테마에서 같은 남색(#2f6f99)이 되어 그 위 글자도
+# 흰 하나로 통일됐다.
 EXPECTED_ACCENT_CONTRAST = {
     "light": "#ffffff",
-    "dark": "#131417",
-    "cinematic": "#04070d",
-    "padiem-home": "#0b0f14",
-    "padiem-glass": "#17202a",
+    "dark": "#ffffff",
+    "cinematic": "#ffffff",
+    "padiem-home": "#ffffff",
+    "padiem-glass": "#ffffff",
 }
 
 
