@@ -147,25 +147,29 @@ function Get-NormalizedFolder([string]$Path) {
     return [IO.Path]::GetFullPath($Path).TrimEnd('\', '/')
 }
 
-function Test-DeployFolder([string]$RepoRoot, [string]$Expected, [bool]$HasDirtyTree) {
+function Test-DeployFolder([string]$RepoRoot, [string]$Expected, [bool]$HasDirtyTree, [bool]$StatusUnknown) {
     # #9590: the designated deploy folder comes from the PADIEM_CHAT_DEPLOY_FOLDER
     # environment variable (never a local path baked into this public script).
     # A real run (not -DryRun) stops at the start when the variable is missing,
-    # when this script's repo root differs from it, or when the deploy folder's
-    # working tree carries uncommitted changes. Returns "" (ok) or a fail token.
+    # when this script's repo root differs from it, when the deploy folder's
+    # tracked working tree carries uncommitted changes (untracked files never
+    # count: the release ships a pinned SHA, so they cannot affect it), or
+    # when git status itself failed (unknown state must not pass silently).
+    # Returns "" (ok) or a fail token.
     if (-not $Expected) { return "deploy_folder_unset" }
     if ((Get-NormalizedFolder $RepoRoot) -ne (Get-NormalizedFolder $Expected)) {
         return "deploy_folder_mismatch"
     }
+    if ($StatusUnknown) { return "deploy_folder_status_unknown" }
     if ($HasDirtyTree) { return "deploy_folder_dirty" }
     return ""
 }
 
-function Assert-DeployFolder([string]$RepoRoot, [string]$Expected, [bool]$IsDryRun, [bool]$HasDirtyTree) {
-    $reason = Test-DeployFolder $RepoRoot $Expected $HasDirtyTree
+function Assert-DeployFolder([string]$RepoRoot, [string]$Expected, [bool]$IsDryRun, [bool]$HasDirtyTree, [bool]$StatusUnknown) {
+    $reason = Test-DeployFolder $RepoRoot $Expected $HasDirtyTree $StatusUnknown
     $expectedText = if ($Expected) { [IO.Path]::GetFullPath($Expected) } else { "(unset)" }
     if ($reason) {
-        Write-Host "RELEASE_ABORT=deploy_folder reason=$reason repo=$RepoRoot expected=$expectedText dry_run=$IsDryRun dirty=$HasDirtyTree"
+        Write-Host "RELEASE_ABORT=deploy_folder reason=$reason repo=$RepoRoot expected=$expectedText dry_run=$IsDryRun dirty=$HasDirtyTree status_unknown=$StatusUnknown"
         if ($IsDryRun) {
             Write-Host "STEP0_WARN: deploy folder check failed (reason=$reason, expected=$expectedText, actual=$RepoRoot); dry-run continues (CI)"
             return
@@ -173,14 +177,35 @@ function Assert-DeployFolder([string]$RepoRoot, [string]$Expected, [bool]$IsDryR
         if ($reason -eq "deploy_folder_unset") {
             throw "STEP0_FAIL: PADIEM_CHAT_DEPLOY_FOLDER is not set; set it to the designated deploy folder and run from there (actual $RepoRoot)"
         }
+        if ($reason -eq "deploy_folder_status_unknown") {
+            throw "STEP0_FAIL: git status failed in deploy folder $RepoRoot; refusing to release from an unknown tree state (fix git, then rerun)"
+        }
         if ($reason -eq "deploy_folder_dirty") {
-            throw "STEP0_FAIL: deploy folder $RepoRoot has uncommitted changes; commit or stash them before a real release"
+            throw "STEP0_FAIL: deploy folder $RepoRoot has uncommitted tracked changes; commit or stash them before a real release"
         }
         throw "STEP0_FAIL: run from the designated deploy folder (expected $expectedText, actual $RepoRoot); set PADIEM_CHAT_DEPLOY_FOLDER to name it"
     }
     if ($IsDryRun) {
         Write-Host "STEP0_WARN: deploy folder ok (expected=$expectedText, actual=$RepoRoot); dry-run continues"
     }
+}
+
+function Test-TrackedTreeDirty([string]$RepoRoot) {
+    # Returns "dirty", "clean", or "unknown". Only tracked changes count
+    # (--untracked-files=no): the release is pinned by SHA, so files git does
+    # not manage cannot affect the shipped result. A failed git status (exit
+    # != 0 or an exception) is "unknown" — never silently clean.
+    try {
+        $savedPreference = $ErrorActionPreference
+        $ErrorActionPreference = "Continue"
+        try {
+            $statusOut = & git -C $RepoRoot status --porcelain --untracked-files=no 2>$null
+            $statusCode = $LASTEXITCODE
+        } finally { $ErrorActionPreference = $savedPreference }
+        if ($statusCode -ne 0) { return "unknown" }
+        if ($statusOut) { return "dirty" }
+        return "clean"
+    } catch { return "unknown" }
 }
 
 # The asset stamper (deploy/chat-release/stamp_index_html.mjs) versions the
@@ -195,12 +220,10 @@ $Script:DeployFolder = [Environment]::GetEnvironmentVariable("PADIEM_CHAT_DEPLOY
 if (-not $Script:DeployFolder) {
     $Script:DeployFolder = [Environment]::GetEnvironmentVariable("PADIEM_CHAT_DEPLOY_FOLDER", "User")
 }
-$Script:DeployTreeDirty = $false
-try {
-    $statusOut = & git -C $Script:RepoRoot status --porcelain 2>$null
-    if ($LASTEXITCODE -eq 0 -and $statusOut) { $Script:DeployTreeDirty = $true }
-} catch { $Script:DeployTreeDirty = $false }
-Assert-DeployFolder $Script:RepoRoot $Script:DeployFolder ([bool]$DryRun) $Script:DeployTreeDirty
+$Script:DeployTreeState = Test-TrackedTreeDirty $Script:RepoRoot
+$Script:DeployTreeDirty = ($Script:DeployTreeState -eq "dirty")
+$Script:DeployStatusUnknown = ($Script:DeployTreeState -eq "unknown")
+Assert-DeployFolder $Script:RepoRoot $Script:DeployFolder ([bool]$DryRun) $Script:DeployTreeDirty $Script:DeployStatusUnknown
 
 $Script:Summary = New-Object System.Collections.Generic.List[string]
 

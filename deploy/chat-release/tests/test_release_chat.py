@@ -185,7 +185,10 @@ class ReleaseScriptStaticContract(unittest.TestCase):
         mismatched, or the tree is dirty — never deep in 2b."""
         self.assertIn("function Test-DeployFolder", self.text)
         self.assertIn("function Assert-DeployFolder", self.text)
-        self.assertIn("Assert-DeployFolder $Script:RepoRoot $Script:DeployFolder ([bool]$DryRun) $Script:DeployTreeDirty", self.text)
+        self.assertIn("Assert-DeployFolder $Script:RepoRoot $Script:DeployFolder ([bool]$DryRun) $Script:DeployTreeDirty $Script:DeployStatusUnknown", self.text)
+        self.assertIn("function Test-TrackedTreeDirty", self.text)
+        self.assertIn("status --porcelain --untracked-files=no", self.text)
+        self.assertIn("deploy_folder_status_unknown", self.text)
         self.assertIn("RELEASE_ABORT=deploy_folder", self.text)
         self.assertIn("STEP0_FAIL", self.text)
         self.assertIn("PADIEM_CHAT_DEPLOY_FOLDER", self.text)
@@ -213,20 +216,22 @@ class ReleaseScriptStaticContract(unittest.TestCase):
         repo_dir = str(REPO)
         other_dir = str(REPO.parent / "some-other-folder")
         code = fns + r"""
-function Probe($repo, $expected, $dry, $dirty) {{
+function Probe($repo, $expected, $dry, $dirty, $unknown) {{
     try {{
-        Assert-DeployFolder $repo $expected $dry $dirty
+        Assert-DeployFolder $repo $expected $dry $dirty $unknown
         Write-Output "PROCEED"
     }} catch {{
         Write-Output ("STOP:" + $_.Exception.Message)
     }}
 }}
-Probe '{repo}' '{other}' $false $false
-Probe '{repo}' '' $false $false
-Probe '{repo}' '{repo}' $false $false
-Probe '{repo}' '{other}' $true $false
-Probe '{repo}' '{repo}' $false $true
-Probe '{repo}' '{repo}' $true $true
+Probe '{repo}' '{other}' $false $false $false
+Probe '{repo}' '' $false $false $false
+Probe '{repo}' '{repo}' $false $false $false
+Probe '{repo}' '{other}' $true $false $false
+Probe '{repo}' '{repo}' $false $true $false
+Probe '{repo}' '{repo}' $true $true $false
+Probe '{repo}' '{repo}' $false $false $true
+Probe '{repo}' '{repo}' $true $false $true
 """.format(repo=repo_dir.replace("'", "''"), other=other_dir.replace("'", "''"))
         probe.write_text(code, encoding="utf-8")
         script_arg = str(probe) if Path(exe).name.lower().startswith("powershell") else probe.as_posix()
@@ -243,11 +248,99 @@ Probe '{repo}' '{repo}' $true $true
         self.assertIn("RELEASE_ABORT=deploy_folder reason=deploy_folder_mismatch", out)
         self.assertIn("RELEASE_ABORT=deploy_folder reason=deploy_folder_unset", out)
         self.assertIn("RELEASE_ABORT=deploy_folder reason=deploy_folder_dirty", out)
+        self.assertIn("RELEASE_ABORT=deploy_folder reason=deploy_folder_status_unknown", out)
+        self.assertIn("STEP0_FAIL: git status failed in deploy folder", out)
         self.assertIn("STEP0_FAIL: run from the designated deploy folder", out)
         self.assertIn("STEP0_FAIL: PADIEM_CHAT_DEPLOY_FOLDER is not set", out)
         self.assertIn("STEP0_FAIL: deploy folder", out)
         self.assertIn("STEP0_WARN: deploy folder check failed", out)
         self.assertGreaterEqual(len(proceed), 1, out)
+
+    @unittest.skipIf(_powershell_exe() is None, "no PowerShell runtime on this runner")
+    def test_tracked_tree_dirty_ignores_untracked_files(self):
+        """#9593 follow-up: only tracked changes stop a real release. An
+        untracked-only tree proceeds, a modified tracked file stops, and a
+        failed git status stops a real release but only warns on dry-run."""
+        exe = _powershell_exe()
+        fns = "\n".join([
+            _extract_function_text("Get-NormalizedFolder"),
+            _extract_function_text("Test-DeployFolder"),
+            _extract_function_text("Assert-DeployFolder"),
+            _extract_function_text("Test-TrackedTreeDirty"),
+        ])
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            repo.mkdir()
+            def git(*args):
+                subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, timeout=30)
+            git("init", "-q")
+            git("config", "user.name", "test")
+            git("config", "user.email", "test@invalid.example")
+            (repo / "tracked.txt").write_text("one\n", encoding="utf-8")
+            git("add", ".")
+            git("commit", "-qm", "base")
+
+            def probe(state_code):
+                probe_path = Path(tmp) / "probe2.ps1"
+                body = fns + r"""
+$repo = '{repo}'
+$state = Test-TrackedTreeDirty $repo
+Write-Output ("STATE=" + $state)
+$unknown = ($state -eq "unknown")
+$dirty = ($state -eq "dirty")
+try {{ Assert-DeployFolder $repo $repo $false $dirty $unknown; Write-Output "REAL_PROCEED" }} catch {{ Write-Output ("REAL_STOP:" + $_.Exception.Message) }}
+try {{ Assert-DeployFolder $repo $repo $true $dirty $unknown; Write-Output "DRY_PROCEED" }} catch {{ Write-Output ("DRY_STOP:" + $_.Exception.Message) }}
+""".format(repo=str(repo).replace("'", "''"))
+                probe_path.write_text(body, encoding="utf-8")
+                script_arg = str(probe_path) if Path(exe).name.lower().startswith("powershell") else probe_path.as_posix()
+                result = subprocess.run(
+                    [exe, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script_arg],
+                    capture_output=True, text=True, timeout=120,
+                )
+                return (result.stdout or "") + (result.stderr or "")
+
+            # (a) untracked-only tree proceeds.
+            (repo / "untracked.txt").write_text("u\n", encoding="utf-8")
+            (repo / "drafts").mkdir()
+            (repo / "drafts" / "note.md").write_text("n\n", encoding="utf-8")
+            out = probe(None)
+            self.assertIn("STATE=clean", out, out)
+            self.assertIn("REAL_PROCEED", out, out)
+
+            # (b) a modified tracked file stops a real release.
+            (repo / "tracked.txt").write_text("two\n", encoding="utf-8")
+            out = probe(None)
+            self.assertIn("STATE=dirty", out, out)
+            self.assertIn("REAL_STOP:", out, out)
+            self.assertIn("deploy folder", out, out)
+            self.assertIn("DRY_PROCEED", out, out)
+            git("checkout", "--", ".")
+
+            # (c) git status failure (not a repo) stops a real release but
+            # only warns on dry-run.
+            not_repo = Path(tmp) / "notrepo"
+            not_repo.mkdir()
+            probe_path = Path(tmp) / "probe3.ps1"
+            body = fns + r"""
+$repo = '{repo}'
+$state = Test-TrackedTreeDirty $repo
+Write-Output ("STATE=" + $state)
+$unknown = ($state -eq "unknown")
+$dirty = ($state -eq "dirty")
+try {{ Assert-DeployFolder $repo $repo $false $dirty $unknown; Write-Output "REAL_PROCEED" }} catch {{ Write-Output ("REAL_STOP:" + $_.Exception.Message) }}
+try {{ Assert-DeployFolder $repo $repo $true $dirty $unknown; Write-Output "DRY_PROCEED" }} catch {{ Write-Output ("DRY_STOP:" + $_.Exception.Message) }}
+""".format(repo=str(not_repo).replace("'", "''"))
+            probe_path.write_text(body, encoding="utf-8")
+            script_arg = str(probe_path) if Path(exe).name.lower().startswith("powershell") else probe_path.as_posix()
+            result = subprocess.run(
+                [exe, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script_arg],
+                capture_output=True, text=True, timeout=120,
+            )
+            out = (result.stdout or "") + (result.stderr or "")
+            self.assertIn("STATE=unknown", out, out)
+            self.assertIn("REAL_STOP:", out, out)
+            self.assertIn("git status failed", out, out)
+            self.assertIn("DRY_PROCEED", out, out)
 
     def test_docs_point_screen_deploys_at_the_release_script(self):
         agents = (REPO / "AGENTS.md").read_text(encoding="utf-8")
