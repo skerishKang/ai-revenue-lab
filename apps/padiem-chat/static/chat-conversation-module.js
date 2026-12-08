@@ -586,9 +586,10 @@
     const paragraph = document.createElement("p");
     // #9615: the turn-status footer is machine-readable only. A stored answer
     // never shows it on reopen.
-    paragraph.textContent = window.PadiemChatLifecycle?.stripTurnStatusFooter
-      ? window.PadiemChatLifecycle.stripTurnStatusFooter(text)
-      : text;
+    if (window.PadiemChatLifecycle?.stripTurnStatusFooter) {
+      text = window.PadiemChatLifecycle.stripTurnStatusFooter(text);
+    }
+    paragraph.textContent = text;
     content.appendChild(paragraph);
     PadiemChatLifecycle.set(article, deps.MESSAGE_LIFECYCLE.COMPLETED);
   }

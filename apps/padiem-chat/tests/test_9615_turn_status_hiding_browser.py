@@ -3,7 +3,8 @@
 The [turn-status: …] line the model writes at the end of an answer never
 reaches the rendered surface — not while streaming, not on reopen of a
 stored conversation. The browser proves the shipped modules behave this
-way; the parser contract is pinned in test_9615_harness_tool_rules.py.
+way; the parser and the server-side store-write contract are pinned in
+test_9615_harness_tool_rules.py.
 """
 from __future__ import annotations
 
@@ -137,18 +138,3 @@ def test_stored_answer_reopen_never_shows_the_turn_status_line(browser_page) -> 
     assert "[turn-status:" not in result["stripped"], result
     assert "[turn-status:" not in result["visibleText"], result
     assert "남은 일: 없음" in result["visibleText"], result
-
-
-def test_server_side_stripping_is_pinned_in_the_shipped_route() -> None:
-    """The stored conversation body keeps the footer off the user-visible side."""
-
-    route_source = (ROOT / "app" / "chat_routes.py").read_text(encoding="utf-8")
-    assert "strip_turn_status_footer" in route_source
-    # The store write uses the stripped answer, not the raw stream text.
-    assert 'answer = strip_turn_status_footer("".join(answer_parts))' in route_source
-    # The lifecycle module owns the hiding helpers the browser tests use.
-    lifecycle = (ROOT / "static" / "message-lifecycle.js").read_text(encoding="utf-8")
-    assert "stripTurnStatusFooter" in lifecycle
-    assert "showStreamText" in lifecycle
-    # The done frame keeps the state as its own fields (no visible copy).
-    assert "turn_status_fields" in route_source

@@ -8,6 +8,7 @@ are marked and capped.
 from __future__ import annotations
 
 import sys
+from pathlib import Path
 
 sys.path.insert(0, ".")
 
@@ -21,6 +22,7 @@ from app.harness_tool_rules import (
     make_auto_continuation_message,
     parse_turn_status,
     strip_turn_status_footer,
+    turn_status_fields,
 )
 
 
@@ -129,6 +131,28 @@ def test_strip_turn_status_footer_removes_only_the_footer_line():
     assert strip_turn_status_footer("표기 없음") == "표기 없음"
     assert strip_turn_status_footer("") == ""
     assert strip_turn_status_footer(None) == ""
+
+
+def test_turn_status_fields_carry_only_the_machine_state():
+    fields = turn_status_fields(
+        "한 것: 수정\n남은 일: 없음\n[turn-status: in-progress] next: 출력 확인"
+    )
+    assert fields == {"turn_status": "in_progress", "turn_status_detail": "next: 출력 확인"}
+    assert turn_status_fields("답변입니다") == {}
+
+
+def test_route_stores_stripped_answer_and_done_frame_carries_fields():
+    """Server-side contract of the shipped streaming route (source pin).
+
+    The store write must persist the footer-free answer and the done frame
+    must carry the state as its own fields, so the footer stays
+    machine-readable only even for clients that never render it.
+    """
+    route_source = (Path(__file__).resolve().parents[1] / "app" / "chat_routes.py").read_text(
+        encoding="utf-8"
+    )
+    assert 'answer = strip_turn_status_footer("".join(answer_parts))' in route_source
+    assert '**turn_status_fields("".join(answer_parts))' in route_source
 
 
 def test_fake_model_error_then_one_retry_then_handover():

@@ -47,13 +47,13 @@
     // #9615: the turn-status footer is machine-readable only. The stored
     // answer keeps it off the visible surface; the done frame carries the
     // state as its own fields.
-    const visibleAnswer = window.PadiemChatLifecycle?.stripTurnStatusFooter
-      ? window.PadiemChatLifecycle.stripTurnStatusFooter(answer)
-      : answer;
+    if (window.PadiemChatLifecycle?.stripTurnStatusFooter) {
+      answer = window.PadiemChatLifecycle.stripTurnStatusFooter(answer);
+    }
     // Chat/Claw separation: the completion belongs to the product that submitted it, even
     // when the user navigated to the other product while it was in flight.
     deps.conversationState.setProduct?.(contextSnapshot.product);
-    deps.conversationState.commitAssistant(outboundMessages, visibleAnswer);
+    deps.conversationState.commitAssistant(outboundMessages, answer);
     window.PadiemConversationOptions?.saveForNewConversation(data.conversation_id, contextSnapshot);
     if (typeof data.conversation_id === "string") deps.conversationState.setConversationId(data.conversation_id);
     deps.conversationState.setProduct?.(deps.conversationProduct);
