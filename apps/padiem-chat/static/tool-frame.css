@@ -1,0 +1,272 @@
+/* #9566 PR0 — 도구 화면 공통 틀 (순수 추가, 아직 어느 화면에도 적용하지 않음).
+ *
+ * 규칙 출처: #9566 본문과 대표 결정 댓글(2026-12-08). 도구 화면의 머리글·탭·
+ * 주요 단추·빈 상태·창 틀을 한 파일에 모았다. 화면별 적용은 후속 PR에서 한다.
+ *
+ * 이 시트는 토큰만 읽는다. 테마별 선택자를 두지 않고 색 리터럴과
+ * !important를 쓰지 않는다. 테마가 바꾸는 것은 바탕·카드·글자 대비뿐이며
+ * 브랜드 채움은 다섯 테마가 같은 var(--accent)를 읽는다.
+ */
+
+/* 작업판: Claw와 같은 폭 규칙을 읽는다(F1). */
+.tool-view {
+  box-sizing: border-box;
+  width: var(--padiem-six-panel-width, min(var(--workspace-width, 1000px), calc(100% - 64px)));
+  margin: 0 auto;
+  padding: 28px clamp(18px, 4vw, 44px) 40px;
+}
+
+/* 머리글(F2): 머리표·제목·설명 한 줄·주요 단추 자리. 높이는 88px로 고정한다. */
+.tool-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  min-height: 88px;
+}
+.tool-head-text { min-width: 0; }
+.tool-kicker {
+  margin: 0 0 4px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: .08em;
+  color: var(--accent-strong);
+}
+.tool-title {
+  margin: 0;
+  font-size: 26px;
+  line-height: 1.3;
+  font-weight: 750;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tool-desc {
+  margin: 4px 0 0;
+  font-size: 14px;
+  line-height: 20px;
+  min-height: 20px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tool-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  padding-top: 26px;
+}
+
+/* 단추(F4): 주요 단추는 브랜드 색 채움, 비활성은 연한 채움. */
+.tool-primary {
+  min-height: 44px;
+  padding: 9px 18px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: var(--accent-contrast);
+  font-weight: 700;
+  font-size: 14.5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  justify-content: center;
+}
+.tool-primary:disabled,
+.tool-primary[aria-disabled="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent-soft);
+  color: var(--accent-strong);
+  opacity: .62;
+  font-weight: 600;
+}
+.tool-secondary {
+  min-height: 44px;
+  padding: 9px 16px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--card-bg);
+  color: var(--text);
+  font-size: 14.5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  justify-content: center;
+}
+.tool-secondary:disabled { opacity: .55; color: var(--muted); }
+.tool-icon-button {
+  width: 44px;
+  height: 44px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--card-bg);
+  color: var(--text);
+  font-size: 17px;
+}
+.tool-ghost-button {
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font-size: 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.tool-primary:focus-visible,
+.tool-secondary:focus-visible,
+.tool-icon-button:focus-visible,
+.tool-ghost-button:focus-visible,
+.tool-tab:focus-visible,
+.tool-chip:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* 탭(F3): 보기 전환은 밑줄 탭, 필터는 칩으로 구분한다. */
+.tool-tabs {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  border-bottom: 1px solid var(--line);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.tool-tabs::-webkit-scrollbar { display: none; }
+.tool-tab {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 15px;
+  font-weight: 600;
+  padding: 0 14px;
+  min-height: 44px;
+  white-space: nowrap;
+  position: relative;
+  flex: none;
+}
+.tool-tab::after {
+  content: "";
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: -1px;
+  height: 2px;
+  background: transparent;
+}
+.tool-tab[aria-selected="true"] { color: var(--accent-strong); }
+.tool-tab[aria-selected="true"]::after { background: var(--accent); }
+.tool-chips {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 2px 0;
+  scrollbar-width: none;
+}
+.tool-chips::-webkit-scrollbar { display: none; }
+.tool-chip {
+  flex: none;
+  min-height: 36px;
+  padding: 7px 14px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line);
+  background: var(--card-bg);
+  color: var(--text);
+  font-size: 13.5px;
+}
+.tool-chip[aria-selected="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-contrast);
+  font-weight: 700;
+}
+
+/* 빈 상태(F5). */
+.tool-empty {
+  border: 1px dashed var(--input-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--standalone-card-soft-bg);
+  padding: 28px 20px;
+  text-align: center;
+  color: var(--muted);
+}
+.tool-empty-title {
+  display: block;
+  color: var(--text);
+  font-weight: 700;
+  font-size: 15px;
+  margin-bottom: 6px;
+}
+
+/* 창(F6): 작은 창 620px, 큰 창은 .is-large 760px. 내용은 몸통 안에서 스크롤한다. */
+.tool-dialog {
+  box-sizing: border-box;
+  position: relative;
+  width: min(620px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: var(--shadow);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.tool-dialog.is-large { width: min(760px, calc(100vw - 32px)); }
+.tool-dialog::backdrop { background: var(--dialog-dim); }
+.tool-dialog-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 22px 24px 0;
+}
+.tool-dialog-title { margin: 0; font-size: 19px; line-height: 1.35; }
+.tool-dialog-desc { margin: 4px 0 0; font-size: 13.5px; color: var(--muted); }
+.tool-dialog-body {
+  padding: 16px 24px 8px;
+  overflow-y: auto;
+  min-height: 0;
+  flex: 1 1 auto;
+}
+.tool-dialog-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 14px 24px 22px;
+  border-top: 1px solid var(--line);
+}
+
+/* 좁은 화면(390): 머리글은 한 줄로 줄이고, 창은 전체 높이 시트가 된다. */
+@media (max-width: 920px) {
+  .tool-view {
+    width: min(760px, calc(100% - 26px));
+    padding: 20px clamp(18px, 4vw, 44px) 40px;
+  }
+  .tool-head { min-height: 0; }
+  .tool-kicker { display: none; }
+  .tool-title { font-size: 21px; }
+  .tool-desc { white-space: normal; overflow: visible; text-overflow: clip; }
+  .tool-head-actions { padding-top: 8px; }
+  .tool-dialog {
+    width: 100vw;
+    max-width: none;
+    height: 100dvh;
+    max-height: none;
+    margin: 0;
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+    border-bottom: 0;
+  }
+  .tool-dialog.is-large { width: 100vw; }
+}
