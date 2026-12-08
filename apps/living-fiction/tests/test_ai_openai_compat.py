@@ -17,6 +17,27 @@ class _TestResponse(BaseModel):
     number: int = Field(ge=0)
 
 
+@pytest.fixture(autouse=True)
+def _public_dns_answers(monkeypatch):
+    # 호스트 검증은 실제 DNS 답에 기대지 않는다. 이름 질의에는 전역 IP 답을
+    # 돌려주고, IP 리터럴과 localhost는 실제 해석에 맡긴다. 응답을 바꾸는
+    # 시험은 자기 monkeypatch가 이 픽스처 위에 얹혀 그대로 동작한다.
+    import ipaddress
+    import socket as _socket
+
+    original_getaddrinfo = _socket.getaddrinfo
+
+    def fake_getaddrinfo(host, *args, **kwargs):
+        if isinstance(host, str) and host and host != "localhost":
+            try:
+                ipaddress.ip_address(host)
+            except ValueError:
+                return [original_getaddrinfo("8.8.8.8", *args, **kwargs)[0]]
+        return original_getaddrinfo(host, *args, **kwargs)
+
+    monkeypatch.setattr(_socket, "getaddrinfo", fake_getaddrinfo)
+
+
 # ── config / factory tests ───────────────────────────────────────────────
 
 
