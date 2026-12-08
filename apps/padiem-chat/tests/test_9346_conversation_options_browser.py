@@ -247,3 +247,50 @@ def test_depth_without_choices_still_shows_its_current_value():
         expect(depth).to_be_visible()
         expect(depth).to_have_value("normal")
         expect(depth.locator("option:checked")).to_have_text("보통")
+
+
+class NoDepthComposer(Composer):
+    def options(self, tier):
+        return [{"ref": None, "basis": "fixture-basis-a", "label": None,
+                 "depth_default": None, "depth_choices": [],
+                 "input_default": None, "input_max": None}]
+
+
+def test_depth_unsupported_model_shows_guidance_not_an_empty_select():
+    fixture = NoDepthComposer()
+    with sync_playwright() as playwright, playwright.chromium.launch(headless=True) as browser:
+        page = browser.new_page(viewport={"width": 1440, "height": 900}, service_workers="block")
+        page.route("**/*", fixture.route)
+        page.goto(ORIGIN + "/")
+        page.wait_for_timeout(2500)
+        page.locator(".composer-tier-trigger").click()
+        expect(page.locator("#conversationDepthUnsupported")).to_be_visible()
+        expect(page.locator("#conversationDepthUnsupported")).to_contain_text("생각 깊이")
+        expect(page.locator("#conversationDepth")).to_be_hidden()
+
+
+class AdminProbeComposer(Composer):
+    def route(self, route):
+        if urlsplit(route.request.url).path == "/api/b66/admin/me":
+            return route.fulfill(json={"ok": True, "state": "admin", "admin": True})
+        return super().route(route)
+
+
+def test_administrator_chip_banner_and_truth():
+    fixture = AdminProbeComposer()
+    with sync_playwright() as playwright, playwright.chromium.launch(headless=True) as browser:
+        page = browser.new_page(viewport={"width": 1440, "height": 900}, service_workers="block")
+        page.route("**/*", fixture.route)
+        page.goto(ORIGIN + "/")
+        page.wait_for_function(
+            "() => document.querySelector('.composer-tier-trigger span:first-child')"
+            "?.textContent === '관리자'", timeout=15000)
+        page.locator(".composer-tier-trigger").click()
+        banner = page.locator("[data-my-grade]")
+        expect(banner).to_contain_text("관리자예요")
+        expect(banner).not_to_contain_text("Max 등급이에요")
+        assert page.evaluate("document.querySelector('[data-mode-truth]')?.hidden === true") is True
+        page.evaluate("window.PadiemTierSelection.set('free')")
+        page.wait_for_function(
+            "() => document.querySelector('.composer-tier-trigger span:first-child')"
+            "?.textContent === '관리자 → Free'", timeout=15000)

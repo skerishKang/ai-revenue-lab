@@ -59,9 +59,8 @@
       ? deps.authState.member_grade.trim().toLowerCase() : "";
     const english = document.documentElement.lang === "en";
     const administrator = window.PadiemTierSelection?.isAdministrator?.() === true;
-    const shortGrade = grade ? grade.charAt(0).toUpperCase() + grade.slice(1) : "";
-    gradeNameEl.textContent = administrator && grade && grade !== "admin"
-      ? `${english ? "Admin" : "관리자"} · ${shortGrade}`
+    gradeNameEl.textContent = administrator
+      ? (english ? "Admin" : "관리자")
       : (gradeNames[grade] || "");
     gradeEl.hidden = !gradeNameEl.textContent;
   }

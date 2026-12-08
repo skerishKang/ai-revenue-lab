@@ -23,7 +23,7 @@
   const depthLabels = { off: "끔", normal: "보통", deep: "깊게" };
   const gradeNames = {
     ko: { free: "Padiem Free", plus: "Padiem Plus", pro: "Padiem Pro", max: "Padiem Max", admin: "관리자" },
-    en: { free: "Padiem Free", plus: "Padiem Plus", pro: "Padiem Pro", max: "Padiem Max", admin: "Padiem Admin" },
+    en: { free: "Padiem Free", plus: "Padiem Plus", pro: "Padiem Pro", max: "Padiem Max", admin: "Admin" },
   };
   const currentId = () => window.PadiemChatConversationState?.getConversationId?.() || null;
   const currentTier = () => window.PadiemTierSelection?.get?.() || "free";
@@ -74,7 +74,7 @@
       const label = gradeNames[english() ? "en" : "ko"][selectedTier] || "";
       if (selectedTier === "admin" || window.PadiemTierSelection?.isAdministrator?.() !== true) return label;
       const short = { free: "Free", plus: "Plus", pro: "Pro", max: "Max" }[selectedTier] || selectedTier;
-      return `${english() ? "Admin" : "관리자"} · ${short}`;
+      return short === "Max" ? (english() ? "Admin" : "관리자") : `${english() ? "Admin" : "관리자"} → ${short}`;
     },
   });
 
@@ -108,7 +108,7 @@
     if (!link) {
       link = document.createElement("button");
       link.type = "button";
-      link.className = "mode-custom-action";
+      link.className = "mode-custom-action mode-byok-settings-link";
       link.id = "modeByokSettingsLink";
       link.dataset.byokSettingsLink = "true";
       link.addEventListener("click", openByokSettings);
@@ -149,9 +149,12 @@
     const grade = currentTier();
     const names = gradeNames[english() ? "en" : "ko"];
     const name = names[grade] || grade;
-    const text = english()
-      ? grade === "admin" ? "Administrator grade." : `${name} grade. Tuned for complex tasks and everyday work.`
-      : grade === "admin" ? "관리자 등급이에요." : `${name} 등급이에요. 복잡한 작업과 일상 업무에 맞춰 자동으로 골라요.`;
+    const administrator = window.PadiemTierSelection?.isAdministrator?.() === true;
+    const text = administrator
+      ? (english() ? "Administrator. You can choose any registered model and thinking depth." : "관리자예요. 등록된 모든 모델과 생각 깊이를 고를 수 있어요.")
+      : english()
+        ? `${name} grade. Tuned for complex tasks and everyday work.`
+        : `${name} 등급이에요. 복잡한 작업과 일상 업무에 맞춰 자동으로 골라요.`;
     banner.textContent = text;
   }
 
@@ -194,7 +197,14 @@
     const synthesizedDepth = wantedDepth !== "" && !choices.includes(wantedDepth);
     setHidden(depth, depth.options.length === 0
       || (choices.length < 2 && !adminMenu && !synthesizedDepth));
-    root.hidden = depth.disabled && error.hidden && (!adminMenu || (model.disabled && length.disabled));
+    const depthUnsupported = $("conversationDepthUnsupported");
+    if (depthUnsupported) {
+      depthUnsupported.hidden = depth.options.length !== 0;
+      depthUnsupported.textContent = english()
+        ? "This model does not support thinking depth control."
+        : "이 모델은 생각 깊이를 고를 수 없어요.";
+    }
+    root.hidden = depth.disabled && error.hidden && (!adminMenu || (model.disabled && length.disabled)) && depth.options.length !== 0;
     updateNotice();
     syncChip();
     place();
@@ -302,6 +312,7 @@
   });
   window.addEventListener("focus", () => void refresh({ preserveDraft: true }));
   window.addEventListener("padiem:gradechange", syncGradeBanner);
+  window.addEventListener("padiem:admin-presence", syncGradeBanner);
   if (typeof window.addEventListener === "function") {
     window.addEventListener("padiem:open-byok-settings", openByokSettings);
   }
