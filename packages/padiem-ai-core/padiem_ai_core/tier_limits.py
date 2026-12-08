@@ -159,7 +159,7 @@ MEMBER_LIMITS = TierLimits(
     saved_output_list=100,
 
     provider_first_byte_seconds=15.0, provider_attempt_seconds=40.0,
-    provider_idle_seconds=20.0, provider_chain_seconds=55.0,
+    provider_idle_seconds=30.0, provider_chain_seconds=55.0,
     provider_write_seconds=120.0, provider_pool_seconds=60.0,
     scan_read_seconds=120.0, scan_first_byte_seconds=60.0,
     ledger_page_rows=200, ledger_default_page_rows=50, model_audit_page_rows=50,

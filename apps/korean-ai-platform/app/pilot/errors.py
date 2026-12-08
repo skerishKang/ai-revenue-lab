@@ -149,9 +149,16 @@ class UpstreamTimeout(PilotError):
         self, timeout_reason: str | None = None, *,
         timeout_phase: str | None = None,
     ) -> None:
-        if timeout_reason not in (None, "first_byte", "attempt_total", "chain_budget"):
+        if timeout_reason not in (
+            None, "first_byte", "attempt_total", "chain_budget", "stream_idle",
+        ):
             raise ValueError("unknown provider timeout reason")
-        self.timeout_reason = timeout_reason
+        # #9632: an idle stall is journal-visible as ProviderAttemptTimeout
+        # reason="stream_idle", but the ledger CHECK (migration 0004) keeps
+        # the attempt_total vocabulary, so the recorded reason stays mapped.
+        self.timeout_reason = (
+            "attempt_total" if timeout_reason == "stream_idle" else timeout_reason
+        )
         # #6724: which transport phase expired (connect/read/write/pool). The
         # reason stays the bounded vocabulary above; the phase only decides
         # whether the failure happened before the provider had the request,
