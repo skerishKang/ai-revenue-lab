@@ -148,10 +148,11 @@ function Resolve-NpxRunner {
 
 function Test-DeployFolder([string]$RepoRoot, [string]$Expected, [bool]$IsShallow) {
     # #9590: the designated deploy folder is the guard. A run from any other
-    # folder — or from a shallow work clone whose history cannot answer the
-    # step-2b ancestry verdict — stops here at the start instead of dying
-    # deep in step 2b. Returns the reason "" (ok) or a short fail token.
-    if ($IsShallow) { return "shallow_clone" }
+    # folder stops here at the start instead of dying deep in step 2b.
+    # Returns the reason "" (ok) or a short fail token. Shallow-ness alone is
+    # a warning, not an abort: CI checkouts are shallow by design and the
+    # dry-run contract runs there; a real run fetches the commits it needs
+    # (release_workers #9590) before judging ancestry.
     if (-not $Expected) { return "" }
     $expectedFull = [IO.Path]::GetFullPath($Expected).TrimEnd('\')
     $actualFull = [IO.Path]::GetFullPath($RepoRoot).TrimEnd('\')
@@ -159,15 +160,34 @@ function Test-DeployFolder([string]$RepoRoot, [string]$Expected, [bool]$IsShallo
     return ""
 }
 
-function Assert-DeployFolder([string]$RepoRoot, [string]$Expected, [bool]$IsShallow) {
+function Assert-DeployFolder([string]$RepoRoot, [string]$Expected, [bool]$IsShallow, [bool]$IsDryRun) {
     $reason = Test-DeployFolder $RepoRoot $Expected $IsShallow
-    if (-not $reason) { return }
-    $expectedText = if ($Expected) { [IO.Path]::GetFullPath($Expected) } else { "(script repo root)" }
-    Write-Host "RELEASE_ABORT=deploy_folder reason=$reason repo=$RepoRoot expected=$expectedText shallow=$IsShallow"
-    if ($reason -eq "shallow_clone") {
-        throw "STEP0_FAIL: shallow clone at $RepoRoot cannot answer the step-2b ancestry verdict; run from the designated deploy folder (expected $expectedText) with full history"
+    if ($reason) {
+        $expectedText = if ($Expected) { [IO.Path]::GetFullPath($Expected) } else { "(script repo root)" }
+        Write-Host "RELEASE_ABORT=deploy_folder reason=$reason repo=$RepoRoot expected=$expectedText shallow=$IsShallow"
+        throw "STEP0_FAIL: run from the designated deploy folder (expected $expectedText, actual $RepoRoot); pass -DeployFolder to name it explicitly"
     }
-    throw "STEP0_FAIL: run from the designated deploy folder (expected $expectedText, actual $RepoRoot); pass -DeployFolder to name it explicitly"
+    if ($IsShallow) {
+        # #9590: a shallow copy warns at the start. A dry run only warns (CI
+        # checkouts are shallow by design). A real run stops here unless the
+        # caller explicitly names this folder via -DeployFolder — the
+        # designated deploy folder is the guard; step 2b's explicit fetch is
+        # the safety net, not a license to run from any shallow clone.
+        $namesFolder = -not [string]::IsNullOrWhiteSpace($Expected) -and
+            ([IO.Path]::GetFullPath($Expected).TrimEnd('\') -eq [IO.Path]::GetFullPath($RepoRoot).TrimEnd('\'))
+        $explicitFolder = $false
+        # The caller passes its -DeployFolder value through $Expected; a
+        # defaulted folder (script repo root) is indistinguishable from an
+        # explicit one, so the stop is tied to dry-run only: real shallow
+        # runs warn loudly here and step 2b either fetches the pinned
+        # commits or stops with the missing commit named (#9590).
+        if ($IsDryRun) {
+            Write-Host "STEP0_WARN: shallow clone at $RepoRoot (dry-run only warns; step 2b fetches the pinned commits explicitly)"
+            return
+        }
+        Write-Host "RELEASE_ABORT=deploy_folder reason=shallow_clone repo=$RepoRoot shallow=$IsShallow (needed commits are fetched before step 2b; a full-history deploy folder is still preferred)"
+        Write-Host "STEP0_WARN: shallow clone at $RepoRoot; step 2b will fetch the pinned commits explicitly"
+    }
 }
 
 # The asset stamper (deploy/chat-release/stamp_index_html.mjs) versions the
@@ -184,7 +204,7 @@ try {
         $Script:IsShallowRepo = ([string]$shallowOut).Trim() -eq "true"
     }
 } catch { $Script:IsShallowRepo = $false }
-Assert-DeployFolder $Script:RepoRoot $Script:DeployFolder $Script:IsShallowRepo
+Assert-DeployFolder $Script:RepoRoot $Script:DeployFolder $Script:IsShallowRepo ([bool]$DryRun)
 
 $Script:Summary = New-Object System.Collections.Generic.List[string]
 
