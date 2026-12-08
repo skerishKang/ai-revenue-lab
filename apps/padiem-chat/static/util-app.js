@@ -133,15 +133,16 @@
   }
 
   function renderChips(activeId) {
-    const bar = element("nav", "util-tool-chips");
+    const bar = element("nav", "util-tool-chips tool-chips");
     bar.setAttribute("aria-label", lang() === "en" ? "Switch util tool" : "유틸 도구 전환");
     tools().forEach((tool) => {
       const text = copy(tool);
-      const chip = element("button", "util-tool-chip", text.chip || text.title);
+      const chip = element("button", "util-tool-chip tool-chip", text.chip || text.title);
       chip.type = "button";
       chip.setAttribute("data-util-chip", tool.id);
       chip.setAttribute("data-util-route", toolHref(tool.id));
       chip.setAttribute("aria-current", tool.id === activeId ? "page" : "false");
+      chip.setAttribute("aria-selected", tool.id === activeId ? "true" : "false");
       bar.appendChild(chip);
     });
     return bar;
@@ -215,8 +216,8 @@
     const screen = element("div", "util-tool-screen");
     screen.setAttribute("data-util-tool", tool.id);
 
-    const header = element("header", "standalone-view-header util-tool-header");
-    const headerGroup = element("div", "util-tool-header-group");
+    const header = element("header", "util-tool-header tool-head");
+    const headerGroup = element("div", "util-tool-header-group tool-head-text");
     const back = element("a", "util-tool-back");
     back.setAttribute("href", listHref());
     const chevron = element("span", "util-tool-back-mark", "‹");
@@ -225,10 +226,10 @@
     back.appendChild(document.createTextNode(" "));
     back.appendChild(element("span", null, lang() === "en" ? "Util" : "유틸"));
 
-    const heading = element("h2", "standalone-view-title util-tool-heading", text.title);
+    const heading = element("h2", "tool-title util-tool-heading", text.title);
     heading.id = "utilToolHeading";
     heading.setAttribute("tabindex", "-1");
-    const desc = element("p", "standalone-view-tagline util-tool-desc", text.desc);
+    const desc = element("p", "tool-desc util-tool-desc", text.desc);
 
     headerGroup.appendChild(back);
     headerGroup.appendChild(heading);

@@ -33,6 +33,7 @@ INDEX = INDEX_SOURCE()
 MANIFEST_JS = MANIFEST_SOURCE()
 UTIL_JS = UTIL_JS_SOURCE()
 UTIL_CSS = UTIL_CSS_SOURCE()
+TOOL_CSS = (STATIC / "tool-frame.css").read_text(encoding="utf-8")
 APP_JS = APP_JS_SOURCE()
 
 TOOL_IDS = ("speech", "sns", "meeting", "pdfmd", "quote", "excel")
@@ -106,8 +107,9 @@ def test_card_and_chip_css_uses_tokens_hover_focus_and_motion_guards() -> None:
     assert "@media (prefers-reduced-motion: reduce)" in UTIL_CSS
     assert ".util-card-grid" in UTIL_CSS and "minmax(260px, 1fr)" in UTIL_CSS
     assert "@media (max-width: 720px)" in UTIL_CSS
-    assert '.util-tool-chip[aria-current="page"]' in UTIL_CSS
-    assert "var(--primary-bg)" in UTIL_CSS
+    # #9566 PR2: selected chip paint comes from the common frame sheet.
+    assert '.tool-chip[aria-selected="true"]' in TOOL_CSS
+    assert "var(--accent)" in TOOL_CSS
     assert ".app-switch" not in UTIL_CSS
     assert "#utilNavGroup { display: none; }" not in UTIL_CSS
     assert ".util-meeting-capture-entry {" in UTIL_CSS

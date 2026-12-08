@@ -11,10 +11,15 @@ def test_pdf_conversion_strings_are_unchanged():
 
 def test_ascii_labels_inherit_original_theme_font():
     rules = parse_rules(sheet("util-app.css"))
-    for selector in (".util-card-title", ".util-tool-heading", ".util-tool-chip"):
+    for selector in (".util-card-title", ".util-tool-chip"):
         matches = find_rules_with_selector(rules, selector)
         assert matches, selector
         assert all(declaration(rule, "font-family") is None for rule in matches), selector
+    # #9566 PR2: the tool heading paint now comes from the common frame sheet.
+    frame_rules = parse_rules(sheet("tool-frame.css"))
+    title_matches = find_rules_with_selector(frame_rules, ".tool-title")
+    assert title_matches
+    assert all(declaration(rule, "font-family") is None for rule in title_matches)
 
 
 def test_text_labels_remain_plain_dom_text_and_arrow_uses_css_fallback():

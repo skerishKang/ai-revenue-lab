@@ -64,6 +64,7 @@
 .tool-primary {
   min-height: 44px;
   padding: 9px 18px;
+  cursor: pointer;
   border-radius: var(--radius-sm);
   border: 1px solid var(--accent);
   background: var(--accent);
@@ -259,6 +260,7 @@
   .tool-title { font-size: 21px; }
   .tool-desc { white-space: normal; overflow: visible; text-overflow: clip; }
   .tool-head-actions { padding-top: 8px; }
+  .tool-chip { min-height: 40px; }
   .tool-dialog {
     width: 100vw;
     max-width: none;

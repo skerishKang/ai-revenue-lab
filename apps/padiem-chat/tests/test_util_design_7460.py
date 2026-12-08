@@ -31,6 +31,7 @@ from _support.util_design_source import (  # noqa: E402
     index_has_class,
     index_ids,
     index_script_attrs,
+    tool_frame_rules,
     util_app_rules,
     util_tools_rules,
 )
@@ -85,10 +86,11 @@ def test_layout_css_pins_pc_two_columns_phone_stacked_and_standalone_heading() -
     phone_form = [r for r in tool_rules if r.media == "(max-width: 920px)" and ".util-tool-form" in r.selectors]
     assert phone_form and declaration(phone_form[0], "grid-template-columns") == "1fr"
 
-    active_chip = find_rules_with_selector(app_rules, '.util-tool-chip[aria-current="page"]')
-    assert active_chip and declaration(active_chip[0], "background") == "var(--primary-bg)"
+    # #9566 PR2: the active chip paint comes from the common frame sheet.
+    active_chip = find_rules_with_selector(tool_frame_rules(), '.tool-chip[aria-selected="true"]')
+    assert active_chip and declaration(active_chip[0], "background") == "var(--accent)"
     # #7811: the active chip shares the Util action ink; pin the original white.
-    assert declaration(active_chip[0], "color") == "var(--util-tools-on-accent)"
+    assert declaration(active_chip[0], "color") == "var(--accent-contrast)"
     assert root_declarations()["--util-tools-on-accent"] == "#fff"
 
 
@@ -438,9 +440,10 @@ def test_tool_screen_header_chips_collapsed_details_panes_and_legacy_routes() ->
     assert out["firstScreenHeaderVisible"] is True
     assert out["speechHeaderHidden"] is True
     assert out["speechBackText"] == "‹ 유틸"
-    assert "standalone-view-title" in out["speechHeadingClasses"]
+    # #9566 PR2: heading/desc classes moved to the common frame sheet.
+    assert "tool-title" in out["speechHeadingClasses"]
     assert out["speechHeadingText"] == "축사·인사말"
-    assert "standalone-view-tagline" in out["speechDescClasses"]
+    assert "tool-desc" in out["speechDescClasses"]
     assert out["speechActiveChips"] == ["speech"]
     assert out["speechMoreCollapsed"] is True
     assert out["speechPanes"] == [True, True]

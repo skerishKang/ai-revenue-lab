@@ -372,7 +372,7 @@
     goalField.appendChild(goal);
     form.appendChild(goalField);
 
-    const submit = element("button", "util-generate", t("submit"));
+    const submit = element("button", "util-generate tool-primary", t("submit"));
     submit.type = "submit";
     form.appendChild(submit);
 

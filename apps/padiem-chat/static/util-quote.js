@@ -322,7 +322,7 @@
     form.appendChild(labelledField(t("senderLabel"), sender));
 
     const actions = element("div", "util-form-actions");
-    const primary = element("button", "util-generate", t("generate"));
+    const primary = element("button", "util-generate tool-primary", t("generate"));
     primary.type = "submit";
     primary.id = "utilQuoteGenerate";
     actions.appendChild(primary);

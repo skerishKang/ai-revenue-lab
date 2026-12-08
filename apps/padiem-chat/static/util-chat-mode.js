@@ -241,7 +241,7 @@
 
     const readyActions = el("div", "util-chat-ready-actions");
     readyActions.hidden = true;
-    const generateNowBtn = el("button", "util-generate util-chat-generate-now", tx("generateNow"));
+    const generateNowBtn = el("button", "util-generate tool-primary util-chat-generate-now", tx("generateNow"));
     generateNowBtn.type = "button";
     generateNowBtn.setAttribute("data-util-chat-generate", "");
     readyActions.appendChild(generateNowBtn);
@@ -280,7 +280,7 @@
     }
     const statusText = el("span", "util-chat-hint");
     statusText.hidden = true;
-    const sendBtn = el("button", "util-generate util-chat-send", tx("send"));
+    const sendBtn = el("button", "util-generate tool-primary util-chat-send", tx("send"));
     sendBtn.type = "submit";
     sendBtn.setAttribute("data-util-chat-send", "");
     composerRow.appendChild(statusText);

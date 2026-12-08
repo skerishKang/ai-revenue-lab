@@ -148,7 +148,7 @@ def test_the_error_copy_is_the_chat_table_not_a_status_token() -> None:
 def test_the_screen_has_one_primary_button_and_a_result_area() -> None:
     tools = js_view("util-tools.js")
     element_calls = {args for callee, args in tools["call_args"] if callee.endswith("element")}
-    assert sum(1 for args in element_calls if args.startswith('"button", "util-generate"')) == 1
+    assert sum(1 for args in element_calls if args.startswith('"button", "util-generate tool-primary"')) == 1
     assert '"button", "util-result-button", t("copy")' in element_calls
     assert '"button", "util-result-button util-result-generate", t("regenerate")' in element_calls
     assert ("setStatus", 't("required"), "error"') in tools["call_args"]
@@ -162,11 +162,14 @@ def test_the_screen_has_one_primary_button_and_a_result_area() -> None:
 def test_the_sheet_uses_tokens_only() -> None:
     css = css_facts("util-tools.css")
     rules = css["rules"]
-    generate = [r for r in rules if any(s == ".util-generate" for s in r.selectors)]
-    assert generate and declaration(generate[0], "background") == "var(--primary-bg)"
-    assert declaration(generate[0], "color") == "var(--util-tools-on-accent)"
-    focus = find_rules_with_selector(rules, ".util-generate:focus-visible")
-    assert focus and declaration(focus[0], "outline") == "3px solid var(--primary-focus)"
+    # #9566 PR2: the generate button paint moved to the common frame sheet
+    # (.tool-primary); the local .util-generate paint rules are gone.
+    frame = css_facts("tool-frame.css")
+    primary = find_rules_with_selector(frame["rules"], ".tool-primary")
+    assert primary and declaration(primary[0], "background") == "var(--accent)"
+    assert declaration(primary[0], "color") == "var(--accent-contrast)"
+    focus = find_rules_with_selector(frame["rules"], ".tool-primary:focus-visible")
+    assert focus and declaration(focus[0], "outline") == "2px solid var(--focus-ring)"
     field_rules = find_rules_with_selector(rules, ".util-input")
     assert field_rules and declaration(field_rules[0], "border") == "1px solid var(--input-border-strong)"
     for fallback in ("var(--line,", "var(--focus-ring,", "var(--input-border-strong,"):
