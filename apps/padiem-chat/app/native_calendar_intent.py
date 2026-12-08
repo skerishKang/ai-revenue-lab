@@ -142,10 +142,15 @@ def parse_native_calendar_intent(text: str, *, timezone_name: str | None = None)
                     "args": {}, "question": "시작 시간을 알려주세요."}
         # title: strip scheduling and date phrases crudely
         title = text
-        for phrase in ("일정 등록해줘.", "일정 등록해줘", "등록해줘.", "등록해줘", "추가해줘", "잡아줘", "다음 주 월요일", "다음 주", "이번 주", "내일", "모레", "오늘"):
+        for phrase in ("일정 등록해줘.", "일정 등록해줘", "등록해줘.", "등록해줘", "추가해줘", "잡아줘"):
             title = title.replace(phrase, "")
-        title = re.sub(r"\d{1,2}시(?:\s*\d{1,2}분)?", "", title)
+        # Date/time words go together with the particle that hangs off them
+        # ("3시에", "내일에" must not leave a bare "에" in the title, #9629).
+        title = re.sub(r"(다음 주 월요일|다음 주|이번 주|내일|모레|오늘)(?:에는|에|부터|까지|에서)?(?=\s|$)", " ", title)
+        title = re.sub(r"\d{1,2}:\d{2}(?:\s*(?:에는|에|부터|까지|에서))?", " ", title)
+        title = re.sub(r"\d{1,2}시(?:\s*\d{1,2}분)?\s*(?:에는|에|부터|까지|에서)?", " ", title)
         title = re.sub(r"오전|오후", "", title)
+        title = re.sub(r"\s*(?:에는|에|부터|까지|에서)\s*(?=[가-힣])", " ", title)
         title = re.sub(r"\s+", " ", title).strip(" .")
         if not title:
             return {"version": "native-calendar-tool.v1", "op": "clarify",
