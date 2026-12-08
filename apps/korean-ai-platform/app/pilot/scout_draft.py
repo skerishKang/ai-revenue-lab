@@ -187,7 +187,7 @@ def extract_first_json_object(text: Any) -> str | None:
                 continue
             depth -= 1
             if depth == 0 and start >= 0:
-                return text[start:idx + 1]
+                return text[start:idx] + "}"
     return None
 
 
