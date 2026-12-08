@@ -73,15 +73,17 @@ def test_meeting_transcript_height_is_capped_for_the_first_screen() -> None:
 
 def test_util_header_joins_the_shared_page_title_contract() -> None:
     html = sheets.sheet("index.html")
-    header = html[html.index('class="util-header"') : html.index("</header>", html.index('class="util-header"'))]
+    header = html[html.index('class="util-header tool-head"') : html.index("</header>", html.index('class="util-header tool-head"'))]
     # #7172: the page heading is the UTIL first screen; the one tool's name
     # (PDF → Markdown) belongs to its card below, and comes back when the
     # tool itself is open.
-    assert 'class="standalone-view-kicker" id="utilKicker"' in header and "Padiem Util" in header
+    # #9566 PR1: header classes moved to the common frame (tool-kicker /
+    # tool-title / tool-desc); ids and locale keys stay.
+    assert 'class="tool-kicker" id="utilKicker"' in header and "Padiem Util" in header
     assert "PDF → Markdown" not in header
-    assert 'class="standalone-view-title"' in header
+    assert 'class="tool-title"' in header
     assert 'data-locale-key="util-title"' in header and ">유틸</h2>" in header
-    assert 'class="standalone-view-tagline" id="utilTagline"' in header
+    assert 'class="tool-desc" id="utilTagline"' in header
     assert "자주 쓰는 문서·홍보 도구 모음" in header
     STANDALONE_CSS = sheets.sheet("standalone-views.css")
     title_list = STANDALONE_CSS[STANDALONE_CSS.index(".app-shell:is([data-state=\"meeting\"],") : STANDALONE_CSS.index("font-weight: 770")]
@@ -124,5 +126,8 @@ def test_the_primary_action_matches_the_chat_claw_send_color() -> None:
     assert declaration(focus, "outline") == "3px solid var(--primary-focus)"
     # The glass-only copy is gone; one rule carries the decision.
     assert 'html[data-theme="padiem-glass"] .pdfmd-btn-primary' not in strip_comments(UTIL_CSS)
-    h2_rule = UTIL_CSS[UTIL_CSS.index(".util-header h2") : UTIL_CSS.index(".util-header .standalone-view-tagline")]
-    assert "font-size" not in h2_rule
+    # #9566 PR1: util list header typography and spacing come from the common
+    # frame sheet now, so the local h2/tagline spacing rules are gone.
+    assert ".util-header h2" not in UTIL_CSS
+    assert ".util-header .standalone-view-tagline" not in UTIL_CSS
+    assert ".tool-title" in sheets.sheet("tool-frame.css")
