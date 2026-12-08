@@ -79,6 +79,8 @@ _FIXED_ENV_KEYS = frozenset({
     "PADIEM_LOVETREE_SCOUT_FREE_MODEL",
     "PADIEM_LOVETREE_SCOUT_FREE_FALLBACK_MODEL",
     "PADIEM_LOVETREE_SCOUT_STORE_PATH",
+    # #9622: capture 대화 창구의 공통 일일 한도(앱 키·공유 장부 binding은 재사용).
+    "PADIEM_LOVETREE_ASSISTANT_DAILY_LIMIT",
 })
 _ENV_KEYS = _FIXED_ENV_KEYS | credential_binding_names()
 
@@ -93,6 +95,9 @@ _SECURITY_HEADERS = {
 def _apply_security_headers(response: Any) -> Any:
     """Apply the production response policy to ASGI and Worker responses."""
     for name, value in _SECURITY_HEADERS.items():
+        if name == "Cache-Control" and response.headers.get("content-type", "").startswith("text/event-stream"):
+            # SSE routes require their explicit proxy-safe no-transform policy.
+            continue
         response.headers[name] = value
     return response
 
@@ -246,6 +251,7 @@ def _apply_env_once(overrides: dict[str, str]) -> None:
         "BUSINESS14_ATTEMPT_TIMEOUT_SECONDS",
         "BUSINESS14_STREAM_IDLE_TIMEOUT_SECONDS",
         "BUSINESS14_CHAIN_BUDGET_SECONDS",
+        "PADIEM_LOVETREE_ASSISTANT_DAILY_LIMIT",
     }
     for _env_key, _value in overrides.items():
         if _env_key in _NON_SECRET_ENV_KEYS:

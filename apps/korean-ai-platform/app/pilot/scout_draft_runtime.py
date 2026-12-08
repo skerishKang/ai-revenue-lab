@@ -43,7 +43,7 @@ SCOUT_STORE_PATH_ENV = "PADIEM_LOVETREE_SCOUT_STORE_PATH"
 SCOUT_FIRST_BYTE_ENV = "PADIEM_LOVETREE_SCOUT_FIRST_BYTE_SECONDS"
 SCOUT_ATTEMPT_ENV = "PADIEM_LOVETREE_SCOUT_ATTEMPT_SECONDS"
 SCOUT_BUDGET_ENV = "PADIEM_LOVETREE_SCOUT_BUDGET_SECONDS"
-SCOUT_MAX_OUTPUT_TOKENS = 800  # tier-limit-keep: 3 bounded draft response sized so the draft JSON is not cut off, not a member grade
+SCOUT_MAX_OUTPUT_TOKENS = 1500  # tier-limit-keep: 3 bounded draft response sized so the draft JSON is not cut off even when a fieldless reply reasons by default, not a member grade
 DEFAULT_SCOUT_BUDGET_SECONDS = 40.0  # tier-limit-keep: 3 caller wait budget with progress shown
 
 # Providers whose chat-completions gateway is documented to accept
@@ -464,11 +464,14 @@ class FormalFreeScoutClient:
             primary.platform_provider_id if primary is not None else ""
         )
         # A scout draft is a short bounded JSON reply: never ask for deep
-        # reasoning on this path. Depth off sends effort "none" on the
-        # compatible wire (the same off mapping the chat depth policy
-        # uses); an endpoint that rejects the field by name is retried
-        # once without it by the platform lane, which is the prompt-only
-        # fallback. The chat depth behaviour itself is unchanged.
+        # reasoning on this path. The effort value "none" was rejected with
+        # HTTP 400 by several free ranks in production (#9586 second
+        # correction), and no smaller effort value is verified for those
+        # endpoints, so the scout sends no reasoning field at all: an empty
+        # depth suppresses the registry default on the platform lane while
+        # putting nothing on the wire. A fieldless reply may still reason
+        # by the provider default; the raised output bound keeps its JSON
+        # intact. The chat depth behaviour itself is unchanged.
         call_kwargs: dict[str, Any] = {
             "model_id": current["model_id"],
             "upstream_model": current["upstream_model"],
@@ -476,7 +479,7 @@ class FormalFreeScoutClient:
             "platform_provider_id": provider_id,
             "messages": messages,
             "max_tokens": SCOUT_MAX_OUTPUT_TOKENS,
-            "conversation_depth": WireDepth(effort="none"),
+            "conversation_depth": WireDepth(),
         }
         response_format = _scout_response_format(provider_id)
         if response_format is not None:
