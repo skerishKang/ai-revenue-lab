@@ -343,3 +343,19 @@ def test_queue_uses_the_executor_work_directory_for_receipt_deletion(tmp_path, m
     app = _app(output_directory=str(tmp_path / "pc-outputs"),
                background_jobs_directory=None)
     assert app.state.pc_device_pairing_store.background_jobs_directory == work_dir / "background-jobs"
+
+
+def test_read_path_calls_leave_a_line_even_when_request_log_is_off(capsys):
+    """#9588: the read lane's steps are visible queue-side without switching
+    the door log on for every call; other names stay silent under off."""
+    app = _app()
+    read = _call(app, {"method": "link_for", "arguments": {
+        "user_id": "usr_" + "a" * 32, "mesh_node_id": "device-1"}})
+    assert read.status_code == 200
+    read_out = capsys.readouterr().out
+    assert "MESH_QUEUE_REQUEST" in read_out and "rpc=link_for" in read_out
+    listed = _call(app, {"method": "list_links", "arguments": {
+        "user_id": "usr_" + "a" * 32}})
+    assert listed.status_code == 200
+    out = capsys.readouterr().out
+    assert "rpc=list_links" not in out
