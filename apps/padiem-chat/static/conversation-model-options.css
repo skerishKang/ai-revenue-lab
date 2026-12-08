@@ -7,16 +7,16 @@
 }
 .conversation-option-fields {
   display: flex;
-  flex-wrap: wrap;
   align-items: end;
   gap: 6px 12px;
 }
 .conversation-option-fields label {
   display: grid;
-  gap: 2px;
+  gap: 4px;
   min-inline-size: 0;
   max-inline-size: 100%;
   font-size: .75rem;
+  color: var(--muted);
 }
 .conversation-option-fields select,
 .conversation-option-fields input {
@@ -26,7 +26,7 @@
   border: 1px solid currentColor;
   border-radius: .35rem;
   background: transparent;
-  color: inherit;
+  color: var(--text);
   font: inherit;
 }
 .conversation-option-fields option {
@@ -39,6 +39,7 @@
 .conversation-options p {
   margin: 0;
   font-size: .75rem;
+  color: var(--muted);
 }
 .conversation-options[hidden],
 .conversation-option-fields label[hidden] {

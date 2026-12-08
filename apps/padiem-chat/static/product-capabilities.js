@@ -56,7 +56,7 @@
   function tierStatus(tier) {
     // System failure: auth loaded but not ready → unavailable for all.
     if (auth.loaded && !auth.ready) return "unavailable";
-    return availableTiers().includes(tier) ? "available" : "upgrade";
+    const member = availableTiers().includes(tier) ? "available" : "upgrade"; return window.PadiemAdminTierSelect?.status?.(tier, member) ?? member;
   }
 
   const TIER_COPY = Object.freeze({
@@ -637,6 +637,7 @@
       commitTier(tier, { force: true });
       return true;
     }
+    if (window.PadiemAdminTierSelect?.mayPick?.(tier)) { commitTier(tier, { force: true }); return true; }
     if (!availableTiers().includes(tier)) return false;
     commitTier(tier, { force: true });
     return true;
@@ -1845,11 +1846,9 @@
     if (window.PadiemTierLabelGate) window.PadiemTierLabelGate.draw(label, modePill, copy, activeLabel); // #9500 확인 전 중립 자리 표시·폭 예약
     else { if (label) label.textContent = activeLabel; modePill.setAttribute("aria-label", `${copy.label}: ${activeLabel}`); }
     modePill.dataset.modelSelection = custom ? "custom" : selectedTier;
-    const title = modePanel.querySelector("[data-mode-title]");
-    const description = modePanel.querySelector("[data-mode-description]");
-    const truth = modePanel.querySelector("[data-mode-truth]");
-    if (title) title.textContent = copy.title;
-    if (description) description.textContent = copy.description;
+    const title = modePanel.querySelector("[data-mode-title]"), description = modePanel.querySelector("[data-mode-description]"), truth = modePanel.querySelector("[data-mode-truth]");
+    if (window.PadiemAdminTierSelect) window.PadiemAdminTierSelect.syncHeading(modePanel, copy.title, copy.description);
+    else { if (title) title.textContent = copy.title; if (description) description.textContent = copy.description; }
     if (truth) {
       truth.hidden = adminAvailable && adminVerified;
       truth.textContent = truth.hidden ? "" : (selectedTier === "admin" ? copy.adminNote : copy.truth);

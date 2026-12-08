@@ -1,7 +1,8 @@
-"""#8954-6: 칩 메뉴(등급·생각 깊이)가 스크롤을 알리고 유리 배경이 불투명한지 본다.
+"""#8954-6: 칩 메뉴(등급·모델·생각 깊이)가 스크롤을 알리고 유리 배경이 불투명한지 본다.
 
-#9569: 회원 패널은 짧다. 넘침 단언은 관리자 세션(등급 목록이 보이는 패널)에서
-그대로 강제하고, 회원 패널이 짧다는 것은 따로 단언한다.
+#9569에서는 회원 패널이 등급 목록을 숨겼지만, #9601 후속으로 등급 목록이
+다시 보인다. 넘침 단언은 관리자 세션(커스텀 구역까지 붙은 긴 패널)에서
+그대로 강제하고, 회원 패널이 그보다 짧다는 것은 따로 단언한다.
 """
 from __future__ import annotations
 
@@ -78,7 +79,7 @@ def test_tier_panel_signals_scroll_and_last_action_can_be_reached(browser, url, 
             backgroundImage:s.backgroundImage,lastText:last?.textContent?.trim(),lastTop:last?.getBoundingClientRect().top};
         }""")
         assert state["top"] >= 0 and state["bottom"] <= 844, (width, theme, state)
-        # 회원 패널은 짧다(#9569): 등급 목록이 숨는다. 넘침량은 아래 관리자
+        # 회원 패널은 짧다(#9569 그대로): 등급 목록이 숨는다. 넘침량은 아래 관리자
         # 패널의 넘침보다 작아야 한다(비교는 관리자 상태 측정 뒤에 한다).
         assert panel.locator(".mode-option-list").is_hidden(), state
         assert panel.locator("[data-my-grade]").is_visible(), state
@@ -97,13 +98,15 @@ def test_tier_panel_signals_scroll_and_last_action_can_be_reached(browser, url, 
         page.locator(".model-pill").click(timeout=5000)
         panel = page.locator(".mode-presentation-panel:visible")
         assert panel.count() == 1
-        # 등급 행을 모두 보이게 해 관리자 패널을 반드시 넘치게 만든다.
+        # 등급 목록은 이미 보인다(#9601 후속). 넘침 단언은 패널 상한을 좁혀
+        # 같은 긴 내용으로 계속 강제한다(등급 행 강제 펼침은 그대로 둔다).
         panel.evaluate("""el => {
           el.querySelectorAll('.mode-option-list [data-mode-value]').forEach(b => {
             b.hidden = false; b.removeAttribute('hidden'); b.style.display = '';
           });
           const list = el.querySelector('.mode-option-list');
           if (list) list.hidden = false;
+          el.style.maxHeight = '300px';
         }""")
         state = panel.evaluate("""el => {const s=getComputedStyle(el), r=el.getBoundingClientRect();
           const actions=[...el.querySelectorAll('button')].filter(b => b.getBoundingClientRect().height>0);
@@ -128,7 +131,7 @@ def test_tier_panel_signals_scroll_and_last_action_can_be_reached(browser, url, 
         }""")
         assert after["scrollTop"] > 0, after
         assert after["lastTop"] >= 0 and after["lastBottom"] <= after["bottom"] + 1, after
-        # 회원 패널이 관리자 패널보다 짧다(등급 목록이 숨은 효과).
+        # 회원 패널이 관리자 패널보다 짧다(관리자 행·커스텀 구역이 더 붙은 효과).
         assert member_overflow < state["scrollHeight"] - state["clientHeight"], (
             member_overflow, state)
     finally:
