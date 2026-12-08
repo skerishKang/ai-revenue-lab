@@ -247,7 +247,7 @@ function makeHarness(waitOutcome) {
     restore = shipped[shipped.index("async function openSavedConversation("):]
     restore = restore[:restore.index("\n  }")]
     call = restore.index("void deps.resumeUnfinishedPcRun(data.conversation.id);")
-    assert restore.index("data.conversation.messages.forEach") < call
+    assert restore.index("historyItems.forEach") < call
     assert call < restore.index("window.__padiemConversationMotion?.resume?.()")
 
 

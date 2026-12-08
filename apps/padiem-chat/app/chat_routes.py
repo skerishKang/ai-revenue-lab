@@ -1186,14 +1186,13 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                 timing.mark("flushed")
                 answer_parts: list[str] = []
 
-                async def _save_failed(code: str, *, started: bool):
-                    # #9632 후속: 실패 턴도 저장해 새로고침 뒤에도 남긴다.
+                async def _fail(code: str, *, started: bool, message=None):
+                    # #9632 후속: 실패 턴도 저장하고 프레임 페이로드를 만든다.
                     frame_code, copy, use_copy = failure_copy_for(code, started=started)
-                    saved_id = await save_failed_exchange(
-                        store, uid, conversation_id, latest_user, copy,
-                        project_id=effective_project_id,
-                    )
-                    return frame_code, copy, use_copy, saved_id
+                    saved = await save_failed_exchange(store, uid, conversation_id, latest_user, copy, project_id=effective_project_id)
+                    payload = {"error": {"code": frame_code, "message": copy if use_copy or message is None else message}}
+                    if saved: payload["conversation_id"] = saved
+                    return payload
                 try:
                     first_visible = None
                     tool_call = None
@@ -1204,13 +1203,8 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                                 event = await anext(stream)
                             except StopAsyncIteration:
                                 timing.set_outcome("error")
-                                frame_code, copy, _use_copy, _saved = await _save_failed(
-                                    "empty_upstream_answer", started=first_byte_marked,
-                                )
-                                yield _public_sse(
-                                    "error",
-                                    {"error": {"code": frame_code, "message": copy}, **({"conversation_id": _saved} if _saved else {})},
-                                )
+                                yield _public_sse("error", await _fail("empty_upstream_answer", started=first_byte_marked))
+
                                 return
                             candidate = getattr(event, "tool_call", None)
                             if candidate is not None:
@@ -1235,20 +1229,13 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                                 break
                             if event.done:
                                 timing.set_outcome("error")
-                                frame_code, copy, _use_copy, _saved = await _save_failed(
-                                    "empty_upstream_answer", started=first_byte_marked,
-                                )
-                                yield _public_sse(
-                                    "error",
-                                    {"error": {"code": frame_code, "message": copy}, **({"conversation_id": _saved} if _saved else {})},
-                                )
+                                yield _public_sse("error", await _fail("empty_upstream_answer", started=first_byte_marked))
+
                                 return
                     except ChatRuntimeError as exc:
                         timing.set_outcome("error")
-                        frame_code, copy, use_copy, _saved = await _save_failed(
-                            exc.code, started=first_byte_marked,
-                        )
-                        yield _public_sse("error", {"error": {"code": frame_code, "message": copy if use_copy else exc.user_message}, **({"conversation_id": _saved} if _saved else {})})
+                        yield _public_sse("error", await _fail(exc.code, started=first_byte_marked, message=exc.user_message))
+
                         return
                     except asyncio.CancelledError:
                         timing.set_outcome("cancelled")
@@ -1257,11 +1244,8 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                         # Same safe boundary the pre-TTFB JSON contract had for
                         # an unexpected dispatch-stage failure.
                         timing.set_outcome("error")
-                        _fc, _cp, _uc, _saved = await _save_failed("upstream_route_error", started=False)
-                        yield _public_sse(
-                            "error",
-                            {"error": {"code": "upstream_route_error", "message": "답변을 불러오지 못했습니다. 다시 시도해 주세요."}, **({"conversation_id": _saved} if _saved else {})},
-                        )
+                        yield _public_sse("error", await _fail("upstream_route_error", started=False, message="답변을 불러오지 못했습니다. 다시 시도해 주세요."))
+
                         return
                     if tool_call is not None:
                         # The model asked for a PC tool instead of an answer.
@@ -1441,30 +1425,19 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                             yield _public_sse("done", done_payload)
                             return
 
-                    _fc, _cp, _uc, _saved = await _save_failed("malformed_upstream", started=True)
-                    yield _public_sse(
-                        "error",
-                        {"error": {"code": "malformed_upstream", "message": "AI 응답 형식을 확인할 수 없습니다. 다시 시도해 주세요."}, **({"conversation_id": _saved} if _saved else {})},
-                    )
+                    yield _public_sse("error", await _fail("malformed_upstream", started=True, message="AI 응답 형식을 확인할 수 없습니다. 다시 시도해 주세요."))
+
                 except ChatRuntimeError as exc:
                     timing.set_outcome("error")
-                    frame_code, copy, use_copy, _saved = await _save_failed(
-                        exc.code, started=True,
-                    )
-                    yield _public_sse(
-                        "error",
-                        {"error": {"code": frame_code, "message": copy if use_copy else exc.user_message}, **({"conversation_id": _saved} if _saved else {})},
-                    )
+                    yield _public_sse("error", await _fail(exc.code, started=True, message=exc.user_message))
+
                 except asyncio.CancelledError:
                     timing.set_outcome("cancelled")
                     raise
                 except Exception:
                     timing.set_outcome("error")
-                    _fc, _cp, _uc, _saved = await _save_failed("stream_error", started=True)
-                    yield _public_sse(
-                        "error",
-                        {"error": {"code": "stream_error", "message": "스트리밍 답변을 계속하지 못했습니다. 다시 시도해 주세요."}, **({"conversation_id": _saved} if _saved else {})},
-                    )
+                    yield _public_sse("error", await _fail("stream_error", started=True, message="스트리밍 답변을 계속하지 못했습니다. 다시 시도해 주세요."))
+
                 finally:
                     await _close_stream(stream)
                     timing.emit()

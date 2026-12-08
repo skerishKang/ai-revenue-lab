@@ -8,7 +8,9 @@
 """
 from __future__ import annotations
 
-from .history_constants import PRODUCT_SCOPE_CHAT
+from .history_constants import PRODUCT_SCOPE_CHAT, _require_product_scope
+from .history_ids import validate_conversation_id
+from .history_text import _bounded_text, _now_iso
 
 COPY_STALLED = "모델 응답이 멈췄습니다. 다시 시도해 주세요."
 COPY_LATE = "응답이 늦어 답변을 만들지 못했습니다. 다시 시도해 주세요."
@@ -73,6 +75,66 @@ async def save_failed_exchange(
         return None
 
 
+async def _replace_failed_last(
+    store, uid, conversation_id, user_text, answer, *, project_id=None,
+) -> bool:
+    """#9632 후속: 마지막 교환이 실패 문구면 그 답변 자리를 성공 답변으로 바꾼다.
+
+    스토어에 메서드를 늘리지 않고 기존 원시 연산만으로 교체한다(#7809).
+    소유권·스코프·프로젝트가 어긋나거나 마지막 교환이 실패 턴이 아니면
+    아무것도 바꾸지 않고 False를 돌려준다.
+    """
+    scope = _require_product_scope(PRODUCT_SCOPE_CHAT)
+    cid = validate_conversation_id(conversation_id)
+    if cid is None or not isinstance(uid, str) or not uid:
+        return False
+    owned = await store._first(
+        "SELECT project_id FROM conversations WHERE id=? AND user_id=? AND product_scope=? "
+        "AND deleted_at IS NULL",
+        cid, uid, scope,
+    )
+    if not owned:
+        return False
+    stored_project = str(owned.get("project_id")) if owned.get("project_id") is not None else None
+    if stored_project != project_id:
+        return False
+    message_chars = await store._history_message_limit(uid, scope)
+    try:
+        user_content = _bounded_text(user_text, "user_text", max_chars=message_chars)
+        assistant_content = _bounded_text(
+            answer, "assistant_text", max_chars=message_chars,
+        )
+    except Exception:
+        return False
+    rows = await store._all(
+        "SELECT id, role, content FROM messages WHERE conversation_id=? "
+        "ORDER BY sequence_number DESC LIMIT 2",
+        cid,
+    )
+    if len(rows) != 2:
+        return False
+    last, previous = rows[0], rows[1]
+    if str(last.get("role", "")) != "assistant" or str(previous.get("role", "")) != "user":
+        return False
+    if str(last.get("content", "")) not in FAILED_CONTENTS:
+        return False
+    if str(previous.get("content", "")) != user_content:
+        return False
+    answer_id = str(last.get("id", ""))
+    await store._put_full_message(
+        cid, answer_id, answer.strip(), preview_limit=message_chars,
+    )
+    await store._run(
+        "UPDATE messages SET content=? WHERE id=? AND conversation_id=?",
+        assistant_content, answer_id, cid,
+    )
+    await store._run(
+        "UPDATE conversations SET updated_at=? WHERE id=? AND user_id=?",
+        _now_iso(), cid, uid,
+    )
+    return True
+
+
 async def save_success_exchange(
     store, uid, conversation_id, user_text, answer, *, project_id=None,
 ) -> str | None:
@@ -81,13 +143,10 @@ async def save_success_exchange(
     실패 턴 교체가 소유권 등에서 맞지 않으면 종전처럼 새 교환으로 저장한다
     (소유권 오류는 기존 계약대로 호출자에게 올린다).
     """
-    replace = getattr(store, "replace_failed_last_assistant", None)
-    if conversation_id and callable(replace):
+    if conversation_id:
         try:
-            replaced = await replace(
-                uid, conversation_id, user_text, answer,
-                project_id=project_id, product_scope=PRODUCT_SCOPE_CHAT,
-                failed_contents=FAILED_CONTENTS,
+            replaced = await _replace_failed_last(
+                store, uid, conversation_id, user_text, answer, project_id=project_id,
             )
         except Exception:
             replaced = False
