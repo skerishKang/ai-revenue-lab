@@ -517,6 +517,67 @@ class ConversationStore(StoreCore):
             raise
         return cid
 
+    async def replace_failed_last_assistant(
+        self, user_id: str, conversation_id: str, user_text: str, assistant_text: str,
+        project_id: str | None = None, *, product_scope: str,
+        failed_contents: tuple[str, ...],
+    ) -> bool:
+        """#9632 후속: 마지막 교환이 실패 문구면 그 답변 자리를 성공 답변으로 바꾼다.
+
+        소유권·스코프·프로젝트가 어긋나거나 마지막 교환이 실패 턴이 아니면
+        아무것도 바꾸지 않고 False를 돌려준다. 호출자는 종전대로 새 교환을
+        저장하므로 기존 계약(소유권 오류 포함)은 그대로 유지된다.
+        """
+        scope = _require_product_scope(product_scope)
+        cid = validate_conversation_id(conversation_id)
+        if cid is None or not isinstance(user_id, str) or not user_id:
+            return False
+        owned = await self._first(
+            "SELECT project_id FROM conversations WHERE id=? AND user_id=? AND product_scope=? "
+            "AND deleted_at IS NULL",
+            cid, user_id, scope,
+        )
+        if not owned:
+            return False
+        stored_project = str(owned.get("project_id")) if owned.get("project_id") is not None else None
+        if stored_project != project_id:
+            return False
+        message_chars = await self._history_message_limit(user_id, scope)
+        try:
+            user_content = _bounded_text(user_text, "user_text", max_chars=message_chars)
+            assistant_content = _bounded_text(
+                assistant_text, "assistant_text", max_chars=message_chars,
+            )
+        except Exception:
+            return False
+        rows = await self._all(
+            "SELECT id, role, content FROM messages WHERE conversation_id=? "
+            "ORDER BY sequence_number DESC LIMIT 2",
+            cid,
+        )
+        if len(rows) != 2:
+            return False
+        last, previous = rows[0], rows[1]
+        if str(last.get("role", "")) != "assistant" or str(previous.get("role", "")) != "user":
+            return False
+        if str(last.get("content", "")) not in failed_contents:
+            return False
+        if str(previous.get("content", "")) != user_content:
+            return False
+        answer_id = str(last.get("id", ""))
+        await self._put_full_message(
+            cid, answer_id, assistant_text.strip(), preview_limit=message_chars,
+        )
+        await self._run(
+            "UPDATE messages SET content=? WHERE id=? AND conversation_id=?",
+            assistant_content, answer_id, cid,
+        )
+        await self._run(
+            "UPDATE conversations SET updated_at=? WHERE id=? AND user_id=?",
+            _now_iso(), cid, user_id,
+        )
+        return True
+
     async def verify_owner_conversation_artifacts(
         self, user_id: str, conversation_id: str,
     ) -> bool:

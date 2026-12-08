@@ -568,8 +568,17 @@
     PadiemChatLifecycle.set(article, deps.MESSAGE_LIFECYCLE.STREAMING);
     return article;
   }
-  function renderStoredAssistant(text, stored) {
+  function renderStoredAssistant(text, stored, retry = null) {
     const article = addAssistantShell(deps.uiT("stored-conversation"), "status");
+    // #9632 후속: 실패로 저장된 턴은 실패 상태와 다시 시도 버튼으로 보인다.
+    if (stored && stored.failed === true && retry && Array.isArray(retry.messages)) {
+      const content = article.querySelector(".assistant-content");
+      content.appendChild(buildRetryBox(
+        text, article, retry.messages, null, null, retry.context || {}, false,
+      ));
+      PadiemChatLifecycle.set(article, deps.MESSAGE_LIFECYCLE.FAILED);
+      return article;
+    }
     // 11-03 audit: the chip named what it is without saying why it is there.
     // The hint rides the shared tooltip, so a hover, a keyboard focus and a
     // tap all read the same one line.
