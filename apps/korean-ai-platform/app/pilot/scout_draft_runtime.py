@@ -27,6 +27,7 @@ import threading
 import time
 from typing import Any
 
+from .conversation_policy import WireDepth
 from .scout_draft import (
     SCOUT_ATTEMPT_SECONDS,
     SCOUT_FIRST_BYTE_SECONDS,
@@ -105,15 +106,20 @@ def _error_fields(exc: BaseException) -> tuple[str, str | None, str | None, int 
     return error_type, error_code, error_reason, http_status
 
 
+def _valid_count(value: Any) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) \
+        and value >= 0 else None
+
+
 def _bad_json_shape(text: str, candidate: str | None,
-                    finish_reason: Any, completion_tokens: Any) -> dict[str, Any]:
+                    finish_reason: Any, completion_tokens: Any,
+                    reasoning_tokens: Any = None) -> dict[str, Any]:
     """Shape-only summary of an unreadable reply; never any of its content."""
     first = next((ch for ch in text if not ch.isspace()), "")
     safe_finish = _safe_token(finish_reason)
     if safe_finish is None:
         safe_finish = "none" if finish_reason is None else "other"
-    tokens = completion_tokens if isinstance(completion_tokens, int) \
-        and not isinstance(completion_tokens, bool) else None
+    tokens = _valid_count(completion_tokens)
     return {
         "chars": len(text),
         "starts_with_brace": first == "{",
@@ -121,6 +127,7 @@ def _bad_json_shape(text: str, candidate: str | None,
         "has_balanced_object": candidate is not None,
         "finish_reason": safe_finish,
         "completion_tokens": tokens,
+        "reasoning_tokens": _valid_count(reasoning_tokens),
         "truncated": safe_finish == "length"
             or (tokens is not None and tokens >= SCOUT_MAX_OUTPUT_TOKENS),
     }
@@ -343,6 +350,7 @@ class FormalFreeScoutClient:
             candidate: str | None = None
             finish_reason: Any = None
             completion_tokens: Any = None
+            reasoning_tokens: Any = None
             error_type: str | None = None
             error_code: str | None = None
             error_reason: str | None = None
@@ -354,6 +362,7 @@ class FormalFreeScoutClient:
                 )
                 finish_reason = meta.get("finish_reason")
                 completion_tokens = meta.get("completion_tokens")
+                reasoning_tokens = meta.get("reasoning_tokens")
                 candidate = extract_first_json_object(text)
                 if candidate is None:
                     outcome = "bad_json" if text.strip() else "empty"
@@ -398,7 +407,9 @@ class FormalFreeScoutClient:
                 attempt["http_status"] = http_status
             shape: dict[str, Any] | None = None
             if outcome == "bad_json":
-                shape = _bad_json_shape(text, candidate, finish_reason, completion_tokens)
+                shape = _bad_json_shape(
+                    text, candidate, finish_reason, completion_tokens, reasoning_tokens,
+                )
                 attempt.update(shape)
             self.last_attempts.append(attempt)
             logger.warning(
@@ -412,12 +423,14 @@ class FormalFreeScoutClient:
                 logger.warning(
                     "scout_bad_json_shape rank=%d chars=%d starts_with_brace=%s "
                     "has_code_fence=%s has_balanced_object=%s finish_reason=%s "
-                    "completion_tokens=%s truncated=%s",
+                    "completion_tokens=%s reasoning_tokens=%s truncated=%s",
                     rank, shape["chars"], shape["starts_with_brace"],
                     shape["has_code_fence"], shape["has_balanced_object"],
                     shape["finish_reason"],
                     shape["completion_tokens"]
                     if shape["completion_tokens"] is not None else "none",
+                    shape["reasoning_tokens"]
+                    if shape["reasoning_tokens"] is not None else "none",
                     shape["truncated"],
                 )
             if propagate:
@@ -441,8 +454,8 @@ class FormalFreeScoutClient:
         """Collect one rank's streamed text with a first-token bound.
 
         Returns ``(text, first_token_ms, meta)`` where meta carries the
-        last finish_reason and completion_tokens seen (shape evidence
-        only). Raises ``_FirstByteTimeout`` when no content arrives inside
+        last finish_reason, completion_tokens and reasoning_tokens seen
+        (shape evidence only). Raises ``_FirstByteTimeout`` when no content arrives inside
         the bound, ``_NoDoneMarker`` when the stream ends without a done
         event, and lets provider errors propagate as ``error`` at the
         caller. The stream is closed on every exit path.
@@ -450,6 +463,12 @@ class FormalFreeScoutClient:
         provider_id = current.get("platform_provider_id") or (
             primary.platform_provider_id if primary is not None else ""
         )
+        # A scout draft is a short bounded JSON reply: never ask for deep
+        # reasoning on this path. Depth off sends effort "none" on the
+        # compatible wire (the same off mapping the chat depth policy
+        # uses); an endpoint that rejects the field by name is retried
+        # once without it by the platform lane, which is the prompt-only
+        # fallback. The chat depth behaviour itself is unchanged.
         call_kwargs: dict[str, Any] = {
             "model_id": current["model_id"],
             "upstream_model": current["upstream_model"],
@@ -457,6 +476,7 @@ class FormalFreeScoutClient:
             "platform_provider_id": provider_id,
             "messages": messages,
             "max_tokens": SCOUT_MAX_OUTPUT_TOKENS,
+            "conversation_depth": WireDepth(effort="none"),
         }
         response_format = _scout_response_format(provider_id)
         if response_format is not None:
@@ -469,6 +489,7 @@ class FormalFreeScoutClient:
         saw_done = False
         finish_reason: Any = None
         completion_tokens: Any = None
+        reasoning_tokens: Any = None
         iterator = stream.__aiter__()
         try:
             while True:
@@ -499,6 +520,9 @@ class FormalFreeScoutClient:
                 event_tokens = getattr(usage, "completion_tokens", None) if usage is not None else None
                 if isinstance(event_tokens, int) and not isinstance(event_tokens, bool):
                     completion_tokens = event_tokens
+                event_reasoning = getattr(usage, "reasoning_tokens", None) if usage is not None else None
+                if isinstance(event_reasoning, int) and not isinstance(event_reasoning, bool):
+                    reasoning_tokens = event_reasoning
                 delta = getattr(event, "delta_content", None)
                 if isinstance(delta, str) and delta:
                     if first_token_at is None:
@@ -525,6 +549,7 @@ class FormalFreeScoutClient:
         return "".join(parts).strip(), first_token_at, {
             "finish_reason": finish_reason,
             "completion_tokens": completion_tokens,
+            "reasoning_tokens": reasoning_tokens,
         }
 
 
