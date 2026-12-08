@@ -76,7 +76,11 @@ SSE 응답 헤더는 다음과 같습니다.
 
 ## 설정 이름
 
-- `PADIEM_LOVETREE_ASSISTANT_STORE_PATH`: 전용 SQLite 저장소 경로
+- 기존 `B14_CALL_LEDGER_D1`: 모든 isolate가 공유하는 한도·장부 저장소. 새 binding은
+  만들지 않고, 요청 범위의 기존 binding을 작업마다 다시 찾습니다. 로컬은 기존
+  `B14_CALL_LEDGER_PATH`의 `SqliteLedger`를 그대로 씁니다.
+- `migrations/0008_lovetree_assistant.sql`: 두 전용 테이블은 기존 D1 provision
+  gate 또는 로컬 startup migration으로만 만듭니다. 요청 중 DDL은 실행하지 않습니다.
 - `PADIEM_LOVETREE_ASSISTANT_DAILY_LIMIT`: 해시 id·UTC 날짜 기준 일일 횟수.
   모든 회원이 같은 값을 쓰며 기본값은 20입니다. 공급자 실패를 포함해 공급자 호출을
   시작한 요청은 한 번 소비하고, 한도를 넘어 거부된 요청은 사용량을 더하지 않습니다.
@@ -89,7 +93,8 @@ SSE 응답 헤더는 다음과 같습니다.
 `lovetree_assistant_calls`에는 앱 id, 작업 이름, 기록 시간, 걸린 시간, 답한 순위,
 status, 응답 글자 수만 저장합니다. 요청·대화·메모·프롬프트·모델 응답 본문은 저장하지
 않습니다. 사용자 사용량은 별도 `lovetree_assistant_usage`의 해시 id·날짜·횟수에만
-둡니다. 저장소 경로가 없으면 프로세스 내 임시 저장소를 사용합니다.
+둡니다. 공유 저장소가 없으면 isolate별 임시 한도로 대체하지 않고 공급자 호출 전
+`unavailable`로 닫습니다.
 
 ## 시험
 

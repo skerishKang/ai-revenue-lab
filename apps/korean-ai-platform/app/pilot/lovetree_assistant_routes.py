@@ -12,7 +12,6 @@ from starlette.responses import JSONResponse, StreamingResponse
 from starlette.routing import Route, Router
 
 from .lovetree_assistant import (
-    InMemoryLovetreeLedger,
     LovetreeAssistantModel,
     LovetreeAssistantService,
     LovetreeRequestError,
@@ -20,9 +19,8 @@ from .lovetree_assistant import (
 )
 from .lovetree_assistant_runtime import (
     LOVETREE_CLIENT_KEY_ENV,
-    LOVETREE_STORE_PATH_ENV,
+    D1LovetreeStore,
     FormalFreeLovetreeClient,
-    SqliteLovetreeStore,
     daily_limit_setting,
 )
 
@@ -67,7 +65,7 @@ async def _read_json(request: Request) -> Any:
             raise LovetreeRequestError("request too large")
     try:
         return json.loads(payload.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
         raise LovetreeRequestError("request is not JSON") from None
 
 
@@ -103,8 +101,9 @@ def _service(request: Request) -> LovetreeAssistantService:
     service = getattr(request.app.state, "lovetree_assistant_service", None)
     if service is None:
         model_client = FormalFreeLovetreeClient()
-        store_path = os.environ.get(LOVETREE_STORE_PATH_ENV, "").strip()
-        ledger = SqliteLovetreeStore(store_path) if store_path else InMemoryLovetreeLedger()
+        # The existing request-scoped D1 binding is shared across isolates.
+        # Missing storage fails closed inside reserve without provider spend.
+        ledger = D1LovetreeStore()
         service = LovetreeAssistantService(
             LovetreeAssistantModel(model_client.complete, rank_source=model_client),
             ledger,

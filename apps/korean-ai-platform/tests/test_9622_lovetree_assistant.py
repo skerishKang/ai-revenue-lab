@@ -12,6 +12,7 @@ import pytest
 from starlette.testclient import TestClient
 
 from app.factory import create_app
+from app.local_runtime import SqliteLedger
 from app.pilot import lovetree_assistant as contract
 from app.pilot import lovetree_assistant_routes as routes
 from app.pilot import lovetree_assistant_runtime as runtime
@@ -24,8 +25,8 @@ from app.pilot.lovetree_assistant import (
     validate_lovetree_input,
 )
 from app.pilot.lovetree_assistant_runtime import (
+    D1LovetreeStore,
     FormalFreeLovetreeClient,
-    SqliteLovetreeStore,
 )
 from app.pilot.router_core import RouteDecision
 from app.pilot.scout_draft_runtime import SCOUT_CLIENT_KEY_ENV
@@ -307,6 +308,93 @@ def test_all_ranks_stop_at_overall_budget(monkeypatch):
     assert all(row["outcome"] == "timeout" for row in client.last_attempts)
 
 
+def test_overall_budget_includes_route_preparation(monkeypatch):
+    install_rank_walk(monkeypatch)
+    import app.pilot.platform_secrets as platform_secrets
+
+    async def slow_prepare(*args, **kwargs):
+        await asyncio.sleep(0.1)
+
+    monkeypatch.setattr(platform_secrets, "ensure_route_secrets", slow_prepare)
+    calls = []
+
+    def fake_call(**kwargs):
+        calls.append(1)
+        return _ok_stream(json.dumps(GOOD))
+
+    client = FormalFreeLovetreeClient(caller=fake_call, budget_seconds=0.01)
+    started = time.perf_counter()
+
+    async def run():
+        with pytest.raises(contract.LovetreeModelUnavailable):
+            await client.complete(system="system", user="{}")
+
+    asyncio.run(run())
+    assert time.perf_counter() - started < 0.2
+    assert calls == []
+
+
+def test_overall_budget_includes_a_stalled_stream_close(monkeypatch):
+    install_rank_walk(monkeypatch)
+    from app.pilot.stream_types import StreamEvent
+
+    class StalledCloseStream:
+        def __aiter__(self):
+            async def gen():
+                yield StreamEvent(delta_content=json.dumps(GOOD, ensure_ascii=False))
+                yield StreamEvent(done=True)
+
+            return gen()
+
+        async def aclose(self):
+            await asyncio.sleep(5)
+
+    def close_stalls(**kwargs):
+        return StalledCloseStream()
+
+    client = FormalFreeLovetreeClient(caller=close_stalls, budget_seconds=0.02)
+    started = time.perf_counter()
+
+    async def run():
+        try:
+            await client.complete(system="system", user="{}")
+        except contract.LovetreeModelUnavailable:
+            pass
+
+    asyncio.run(run())
+    assert time.perf_counter() - started < 0.2
+
+
+def test_concurrent_requests_keep_their_own_rank_and_attempts(monkeypatch):
+    install_rank_walk(monkeypatch)
+
+    def fake_call(**kwargs):
+        marker = "A" if '"content":"A"' in kwargs["messages"][-1]["content"] else "B"
+        is_first = kwargs["model_id"] == "free-primary-placeholder"
+        return _ok_stream(
+            json.dumps(GOOD, ensure_ascii=False), delay=0.03 if marker == "A" and is_first else 0,
+        )
+
+    client = FormalFreeLovetreeClient(
+        caller=fake_call, first_byte_seconds=0.005, attempt_seconds=0.2, budget_seconds=0.3,
+    )
+    model_a = LovetreeAssistantModel(client.complete, rank_source=client)
+    model_b = LovetreeAssistantModel(client.complete, rank_source=client)
+    request_a = copy.deepcopy(REQUEST)
+    request_b = copy.deepcopy(REQUEST)
+    request_a["messages"][0]["content"] = "A"
+    request_b["messages"][0]["content"] = "B"
+
+    async def run():
+        await asyncio.gather(model_a.generate(request_a), model_b.generate(request_b))
+
+    asyncio.run(run())
+    assert model_a.last_rank == 2
+    assert model_b.last_rank == 1
+    assert [row["outcome"] for row in model_a.last_attempts] == ["timeout", "success"]
+    assert [row["outcome"] for row in model_b.last_attempts] == ["success"]
+
+
 def test_daily_limit_is_read_from_one_common_setting(monkeypatch):
     monkeypatch.setenv(runtime.LOVETREE_DAILY_LIMIT_ENV, "7")
     assert runtime.daily_limit_setting() == 7
@@ -360,9 +448,15 @@ def test_ledger_has_only_metadata_and_neither_request_nor_response_content(monke
         assert marker not in serialized
 
 
-def test_sqlite_store_separates_calls_usage_and_never_adds_content_columns(tmp_path):
+def _local_d1(path: Path):
+    binding = SqliteLedger(path)
+    binding.apply_migrations()
+    return binding, D1LovetreeStore(binding)
+
+
+def test_shared_d1_store_separates_calls_usage_and_never_adds_content_columns(tmp_path):
     path = tmp_path / "assistant.sqlite3"
-    store = SqliteLovetreeStore(str(path))
+    binding, store = _local_d1(path)
     fake = FakeModel(GOOD)
     model = LovetreeAssistantModel(fake.complete, rank_source=fake)
     service = LovetreeAssistantService(model, store, daily_limit=1, day_factory=lambda: "2026-12-09")
@@ -371,26 +465,62 @@ def test_sqlite_store_separates_calls_usage_and_never_adds_content_columns(tmp_p
         await service.assist(REQUEST)
 
     asyncio.run(run())
-    columns = {row[1] for row in store.conn.execute("PRAGMA table_info(lovetree_assistant_calls)")}
+    connection = binding.connect()
+    columns = {row[1] for row in connection.execute("PRAGMA table_info(lovetree_assistant_calls)")}
     assert columns == {"id", "app_id", "task", "elapsed_ms", "rank", "status", "char_count", "recorded_at"}
-    row = store.conn.execute(
+    row = connection.execute(
         "SELECT app_id,task,status,rank,char_count FROM lovetree_assistant_calls"
     ).fetchone()
     assert tuple(row) == ("lovetree", "lovetree_assistant", "ok", 1, len(GOOD["text"]))
-    assert store.conn.execute("SELECT calls FROM lovetree_assistant_usage").fetchone()[0] == 1
+    assert connection.execute("SELECT calls FROM lovetree_assistant_usage").fetchone()[0] == 1
     raw = path.read_bytes()
     for marker in (b"memo-9622", b"message-9622", b"answer-9622"):
         assert marker not in raw
-    store.close()
+    binding.close()
 
 
 @pytest.mark.asyncio
 async def test_daily_usage_resets_on_a_new_utc_day(tmp_path):
-    store = SqliteLovetreeStore(str(tmp_path / "usage.sqlite3"))
+    binding, store = _local_d1(tmp_path / "usage.sqlite3")
     assert await store.reserve(user_hash=USER_HASH, day="2026-12-09", limit=1)
     assert not await store.reserve(user_hash=USER_HASH, day="2026-12-09", limit=1)
     assert await store.reserve(user_hash=USER_HASH, day="2026-12-10", limit=1)
-    store.close()
+    binding.close()
+
+
+@pytest.mark.asyncio
+async def test_shared_sqlite_daily_reserve_is_atomic_across_connections(tmp_path):
+    path = tmp_path / "shared-usage.sqlite3"
+    seed = SqliteLedger(path)
+    seed.apply_migrations()
+    seed.close()
+    bindings = [SqliteLedger(path) for _ in range(6)]
+    stores = [D1LovetreeStore(binding) for binding in bindings]
+    allowed = await asyncio.gather(*(
+        store.reserve(user_hash=USER_HASH, day="2026-12-09", limit=3) for store in stores
+    ))
+    assert sum(allowed) == 3
+    for binding in bindings:
+        assert binding.connect().execute("SELECT calls FROM lovetree_assistant_usage").fetchone()[0] == 3
+        binding.close()
+
+
+@pytest.mark.asyncio
+async def test_d1_binding_is_resolved_per_request_scope(tmp_path):
+    from types import SimpleNamespace
+    from app.pilot.call_ledger_store import bind_ledger_env, reset_ledger_env
+
+    binding = SqliteLedger(tmp_path / "request-scope.sqlite3")
+    binding.apply_migrations()
+    token = bind_ledger_env(SimpleNamespace(B14_CALL_LEDGER_D1=binding))
+    store = D1LovetreeStore()
+    try:
+        assert await store.reserve(user_hash=USER_HASH, day="2026-12-09", limit=1)
+    finally:
+        reset_ledger_env(token)
+    with pytest.raises(RuntimeError):
+        await store.reserve(user_hash=USER_HASH, day="2026-12-10", limit=1)
+    binding.close()
 
 
 @pytest.mark.parametrize("mode", ["tree_tidy", "intro"])
@@ -445,6 +575,19 @@ def test_invalid_capture_bounds_and_hash_are_rejected():
     assert len(validate_lovetree_input(REQUEST)["messages"]) == 2
 
 
+def test_excessively_nested_json_is_a_bounded_400_not_a_server_error(monkeypatch):
+    client, fake, _ = make_client(monkeypatch)
+    depth = 2000
+    payload = '{"a":' * depth + "null" + "}" * depth
+    response = client.post(
+        "/api/pilot/v1/tasks/lovetree_assistant",
+        content=payload.encode("utf-8"),
+        headers={**AUTH, "content-type": "application/json"},
+    )
+    assert response.status_code == 400
+    assert fake.calls == []
+
+
 def test_unknown_tree_id_is_discarded_by_real_route_and_mutation_is_caught(monkeypatch):
     unknown = copy.deepcopy(GOOD)
     unknown["proposals"]["tree_id"] = "tree-not-in-request"
@@ -488,6 +631,31 @@ def test_heartbeat_is_sse_comment_while_provider_is_pending(monkeypatch):
     assert heartbeat >= 1
     assert events[-1][0] == "complete"
     assert events[-1][1]["status"] == "ok"
+
+
+@pytest.mark.parametrize("failure", ["record", "reserve"])
+@pytest.mark.parametrize("response_format", ["sse", "json"])
+def test_ledger_failures_do_not_break_terminal_events_or_spend_without_quota(
+    monkeypatch, response_format, failure,
+):
+    class FailingLedger(InMemoryLovetreeLedger):
+        async def reserve(self, **kwargs):
+            if failure == "reserve":
+                raise RuntimeError("usage store unavailable")
+            return await super().reserve(**kwargs)
+
+        async def record(self, **kwargs):
+            raise RuntimeError("ledger write unavailable")
+
+    monkeypatch.setenv(SCOUT_CLIENT_KEY_ENV, FAKE_SECRET)
+    app = create_app()
+    fake = FakeModel(GOOD)
+    model = LovetreeAssistantModel(fake.complete, rank_source=fake)
+    app.state.lovetree_assistant_service = LovetreeAssistantService(model, FailingLedger())
+    response = post(TestClient(app), response_format=response_format)
+    complete = complete_for(response)
+    assert complete["status"] == ("unavailable" if failure == "reserve" else "ok")
+    assert len(fake.calls) == (0 if failure == "reserve" else 1)
 
 
 @pytest.mark.parametrize("response_format", ["sse", "json"])
@@ -543,6 +711,14 @@ def test_route_fails_closed_without_shared_app_key(monkeypatch):
     )
     assert response.status_code == 503
     assert response.json()["error"]["code"] == "lovetree_client_key_unconfigured"
+
+
+def test_default_service_without_shared_usage_binding_is_unavailable_before_provider_call(monkeypatch):
+    monkeypatch.setenv(SCOUT_CLIENT_KEY_ENV, FAKE_SECRET)
+    response = post(TestClient(create_app()), response_format="json")
+    assert response.status_code == 200
+    assert response.json()["status"] == "unavailable"
+    assert response.json()["rank"] is None
 
 
 def test_local_and_worker_policy_keep_sse_cache_header():

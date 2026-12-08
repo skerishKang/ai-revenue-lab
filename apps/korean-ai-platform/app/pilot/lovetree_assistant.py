@@ -8,6 +8,7 @@ out of both the ledger and the usage key.
 from __future__ import annotations
 
 import json
+import logging
 import math
 import re
 import time
@@ -51,6 +52,7 @@ _DRAFT_FIELDS = frozenset({"title", "tags", "memo", "tree_id"})
 _MESSAGE_FIELDS = frozenset({"role", "content"})
 _TREE_FIELDS = frozenset({"id", "name", "tags", "moment_count"})
 _PROPOSAL_FIELDS = frozenset({"title", "tags", "memo", "tree_id"})
+logger = logging.getLogger("korean-ai-platform.pilot.lovetree-assistant")
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$")
 _USER_HASH = re.compile(r"^[A-Fa-f0-9]{32,128}$")
 _PRIVATE_KEY_PARTS = frozenset({
@@ -109,17 +111,19 @@ def reject_private_fields(value: Any) -> None:
     Field allowlists below provide a second boundary. This explicit recursive
     guard also applies if a future context object gains free-form metadata.
     """
-    if isinstance(value, dict):
-        for key, child in value.items():
-            part = _key_part(key)
-            if part in _PRIVATE_KEY_PARTS or any(
-                part.endswith(f"_{private}") for private in _PRIVATE_KEY_PARTS
-            ):
-                raise LovetreeRequestError("personal data fields are not accepted")
-            reject_private_fields(child)
-    elif isinstance(value, list):
-        for child in value:
-            reject_private_fields(child)
+    pending = [value]
+    while pending:
+        current = pending.pop()
+        if isinstance(current, dict):
+            for key, child in current.items():
+                part = _key_part(key)
+                if part in _PRIVATE_KEY_PARTS or any(
+                    part.endswith(f"_{private}") for private in _PRIVATE_KEY_PARTS
+                ):
+                    raise LovetreeRequestError("personal data fields are not accepted")
+                pending.append(child)
+        elif isinstance(current, list):
+            pending.extend(current)
 
 
 def _required_text(value: Any, *, maximum: int, field: str) -> str:
@@ -343,6 +347,16 @@ def validate_model_answer(raw: Any, request: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+class RankedAssistantText(str):
+    """A JSON string carrying request-local rank evidence to the model facade."""
+
+    def __new__(cls, value: str, *, rank: int, attempts: list[dict[str, Any]]):
+        instance = super().__new__(cls, value)
+        instance.rank = rank
+        instance.attempts = [dict(row) for row in attempts]
+        return instance
+
+
 class LovetreeAssistantModel:
     def __init__(self, complete, *, rank_source: Any | None = None):
         self.complete = complete
@@ -352,10 +366,14 @@ class LovetreeAssistantModel:
 
     async def generate(self, request: dict[str, Any]) -> dict[str, Any]:
         system, user = render_assistant_prompt(request)
+        text = None
         try:
             text = await self.complete(system=system, user=user)
         finally:
-            if self.rank_source is not None:
+            if hasattr(text, "attempts"):
+                self.last_rank = getattr(text, "rank", None)
+                self.last_attempts = [dict(row) for row in getattr(text, "attempts", [])]
+            elif self.rank_source is not None:
                 self.last_rank = getattr(self.rank_source, "last_rank", None)
                 self.last_attempts = list(getattr(self.rank_source, "last_attempts", []))
         candidate = extract_first_json_object(text)
@@ -391,16 +409,22 @@ class LovetreeAssistantService:
         text = ""
         try:
             request = validate_lovetree_input(incoming)
-            allowed = await self.ledger.reserve(
-                user_hash=request["user_hash"], day=self.day_factory(), limit=self.daily_limit,
-            )
-            if not allowed:
-                answer = _limited_answer()
+            try:
+                allowed = await self.ledger.reserve(
+                    user_hash=request["user_hash"], day=self.day_factory(), limit=self.daily_limit,
+                )
+            except Exception:
+                # Quota storage failures must fail closed before provider spend.
+                logger.warning("lovetree_assistant_usage_unavailable")
+                answer = _unavailable_answer()
             else:
-                try:
-                    answer = await self.model.generate(request)
-                except Exception:
-                    answer = _unavailable_answer()
+                if not allowed:
+                    answer = _limited_answer()
+                else:
+                    try:
+                        answer = await self.model.generate(request)
+                    except Exception:
+                        answer = _unavailable_answer()
             status = answer["status"]
             text = answer["text"]
             if status in {"ok", "partial"}:
@@ -413,12 +437,17 @@ class LovetreeAssistantService:
                 "proposals": answer["proposals"],
             }
         finally:
-            await self.ledger.record(
-                status=status,
-                elapsed_ms=max(0, int((self.clock() - started) * _MILLISECONDS_PER_SECOND)),  # tier-limit-keep: 3 nonnegative duration
-                rank=rank,
-                char_count=len(text),
-            )
+            try:
+                await self.ledger.record(
+                    status=status,
+                    elapsed_ms=max(0, int((self.clock() - started) * _MILLISECONDS_PER_SECOND)),  # tier-limit-keep: 3 nonnegative duration
+                    rank=rank,
+                    char_count=len(text),
+                )
+            except Exception:
+                # A completed answer must not turn into a broken SSE/500 merely
+                # because operational accounting is temporarily unavailable.
+                logger.warning("lovetree_assistant_ledger_write_failed")
 
 
 def validate_service_state(app_state: Any) -> LovetreeAssistantService:

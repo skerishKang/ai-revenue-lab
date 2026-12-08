@@ -10,11 +10,10 @@ import asyncio
 import json
 import logging
 import os
-import sqlite3
-import threading
 import time
 from typing import Any
 
+from .call_ledger_store import _maybe_await, ledger_binding
 from .scout_draft_runtime import SCOUT_CLIENT_KEY_ENV
 from .lovetree_assistant import (
     LOVETREE_ATTEMPT_SECONDS,
@@ -22,13 +21,13 @@ from .lovetree_assistant import (
     LOVETREE_DAILY_LIMIT_DEFAULT,
     LOVETREE_FIRST_BYTE_SECONDS,
     LovetreeModelUnavailable,
+    RankedAssistantText,
     extract_first_json_object,
 )
 
 logger = logging.getLogger("korean-ai-platform.pilot.lovetree-assistant")
 
 LOVETREE_CLIENT_KEY_ENV = SCOUT_CLIENT_KEY_ENV
-LOVETREE_STORE_PATH_ENV = "PADIEM_LOVETREE_ASSISTANT_STORE_PATH"
 LOVETREE_DAILY_LIMIT_ENV = "PADIEM_LOVETREE_ASSISTANT_DAILY_LIMIT"
 LOVETREE_MAX_OUTPUT_TOKENS = 700  # tier-limit-keep: 3 short prose plus optional field proposals
 
@@ -44,56 +43,42 @@ def daily_limit_setting() -> int:
     return value if value > 0 else LOVETREE_DAILY_LIMIT_DEFAULT
 
 
-class SqliteLovetreeStore:
-    """Dedicated usage and call tables; neither table stores conversation text."""
+class D1LovetreeStore:
+    """Request-scoped D1 access; injected bindings are used by local tests only.
 
-    def __init__(self, path: str):
-        self.conn = sqlite3.connect(path, check_same_thread=False)
-        self.conn.row_factory = sqlite3.Row
-        self._sql_lock = threading.RLock()
-        with self.conn:
-            self.conn.execute(
-                "CREATE TABLE IF NOT EXISTS lovetree_assistant_calls ("
-                "id INTEGER PRIMARY KEY AUTOINCREMENT, app_id TEXT NOT NULL, "
-                "task TEXT NOT NULL, elapsed_ms INTEGER NOT NULL, rank INTEGER, "
-                "status TEXT NOT NULL, char_count INTEGER NOT NULL, "
-                "recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)"
-            )
-            self.conn.execute(
-                "CREATE TABLE IF NOT EXISTS lovetree_assistant_usage ("
-                "user_hash TEXT NOT NULL, day TEXT NOT NULL, calls INTEGER NOT NULL, "
-                "PRIMARY KEY (user_hash, day))"
-            )
+    The production binding is resolved for each operation so one Worker request
+    can never leak its D1 handle into another. Committed migrations, not request
+    handlers, own both table definitions.
+    """
+
+    def __init__(self, binding: Any | None = None):
+        self._injected_binding = binding
+
+    def _binding(self) -> Any:
+        binding = self._injected_binding or ledger_binding()
+        if binding is None or not callable(getattr(binding, "prepare", None)):
+            raise RuntimeError("lovetree shared usage storage is unavailable")
+        return binding
 
     async def reserve(self, *, user_hash: str, day: str, limit: int) -> bool:
-        with self._sql_lock, self.conn:
-            row = self.conn.execute(
-                "SELECT calls FROM lovetree_assistant_usage WHERE user_hash=? AND day=?",
-                (user_hash, day),
-            ).fetchone()
-            used = int(row["calls"]) if row else 0
-            if used >= limit:
-                return False
-            self.conn.execute(
-                "INSERT INTO lovetree_assistant_usage (user_hash,day,calls) VALUES(?,?,1) "
-                "ON CONFLICT(user_hash,day) DO UPDATE SET calls=calls+1",
-                (user_hash, day),
-            )
-            return True
+        statement = self._binding().prepare(
+            "INSERT INTO lovetree_assistant_usage (user_hash,day,calls) VALUES(?,?,1) "
+            "ON CONFLICT(user_hash,day) DO UPDATE SET calls=lovetree_assistant_usage.calls+1 "
+            "WHERE lovetree_assistant_usage.calls < ? RETURNING calls"
+        ).bind(user_hash, day, limit)
+        row = await _maybe_await(statement.first())
+        # One conditional UPSERT is the quota authority across isolates and
+        # local processes; no SELECT/check-then-act window exists.
+        return row is not None
 
     async def record(self, *, status: str, elapsed_ms: int, rank: int | None,
                      char_count: int):
-        with self._sql_lock, self.conn:
-            self.conn.execute(
-                "INSERT INTO lovetree_assistant_calls "
-                "(app_id,task,elapsed_ms,rank,status,char_count) "
-                "VALUES('lovetree','lovetree_assistant',?,?,?,?)",
-                (elapsed_ms, rank, status, char_count),
-            )
-
-    def close(self):
-        with self._sql_lock:
-            self.conn.close()
+        statement = self._binding().prepare(
+            "INSERT INTO lovetree_assistant_calls "
+            "(app_id,task,elapsed_ms,rank,status,char_count) "
+            "VALUES('lovetree','lovetree_assistant',?,?,?,?)"
+        ).bind(elapsed_ms, rank, status, char_count)
+        await _maybe_await(statement.run())
 
 
 def _assistant_shape_ok(parsed: Any) -> bool:
@@ -123,8 +108,28 @@ class FormalFreeLovetreeClient:
         self.budget_seconds = budget_seconds if budget_seconds is not None else LOVETREE_BUDGET_SECONDS
 
     async def complete(self, *, system: str, user: str) -> str:
+        attempts: list[dict[str, Any]] = []
         self.last_rank = None
         self.last_attempts = []
+        deadline = time.perf_counter() + self.budget_seconds
+        work = asyncio.create_task(self._complete_within(system, user, deadline, attempts))
+        try:
+            # Unlike wait_for, asyncio.wait returns at the hard boundary even if
+            # third-party preparation/cleanup mishandles cancellation. cleanup
+            # itself is also bounded below, so normal completion is prompt.
+            done, _ = await asyncio.wait({work}, timeout=self.budget_seconds)
+            if work not in done:
+                work.cancel()
+                work.add_done_callback(_consume_task_outcome)
+                raise LovetreeModelUnavailable()
+            return work.result()
+        finally:
+            # Only whole request-local snapshots leave this method. Concurrent
+            # calls never append into one another's attempt list.
+            self.last_attempts = [dict(row) for row in attempts]
+
+    async def _complete_within(self, system: str, user: str, walk_deadline: float,
+                               attempts: list[dict[str, Any]]) -> str:
         if self.caller is not None:
             call = self.caller
         else:
@@ -154,8 +159,6 @@ class FormalFreeLovetreeClient:
             {"role": "system", "content": system},
             {"role": "user", "content": user},
         ]
-        walk_started = time.perf_counter()
-        walk_deadline = walk_started + self.budget_seconds
         for rank, current in enumerate(candidates, start=1):
             if time.perf_counter() >= walk_deadline:
                 break
@@ -188,7 +191,7 @@ class FormalFreeLovetreeClient:
             except Exception:
                 outcome = "error"
             elapsed_value = int((time.perf_counter() - attempt_started) * 1000)
-            self.last_attempts.append({
+            attempts.append({
                 "rank": rank,
                 "outcome": outcome,
                 "first_token_ms": first_token,
@@ -200,7 +203,7 @@ class FormalFreeLovetreeClient:
             )
             if outcome == "success":
                 self.last_rank = rank
-                return text
+                return RankedAssistantText(text, rank=rank, attempts=attempts)
         raise LovetreeModelUnavailable()
 
     async def _stream_rank(self, call, current, primary, messages,
@@ -245,10 +248,17 @@ class FormalFreeLovetreeClient:
         finally:
             closer = getattr(stream, "aclose", None)
             if closer is not None:
-                try:
-                    await closer()
-                except Exception:
-                    pass
+                close_task = asyncio.ensure_future(closer())
+                close_left = max(0.0, walk_deadline - time.perf_counter())
+                done, _ = await asyncio.wait({close_task}, timeout=close_left)
+                if close_task not in done:
+                    close_task.cancel()
+                    close_task.add_done_callback(_consume_task_outcome)
+                else:
+                    try:
+                        close_task.result()
+                    except Exception:
+                        pass
         if first_token_at is None:
             # A done marker with no content is an empty provider answer.
             if saw_done:
@@ -257,6 +267,12 @@ class FormalFreeLovetreeClient:
         if not saw_done:
             raise _NoDoneMarker()
         return "".join(parts).strip(), first_token_at
+
+
+def _consume_task_outcome(task: asyncio.Task) -> None:
+    """Mark a cancelled preparation/cleanup task as observed without waiting."""
+    if not task.cancelled():
+        task.exception()
 
 
 class _RankTimeout(RuntimeError):
