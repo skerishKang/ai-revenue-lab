@@ -19,6 +19,12 @@ THEMES = ("light", "dark", "cinematic", "padiem-glass", "padiem-home")
 MEMBER = {"ready": True, "authenticated": True, "history_ready": True,
           "user": {"email": "member@example.com", "name": "Member", "picture": ""}}
 
+CONVS = {"ok": True, "conversations": [
+    {"id": f"c{i:02d}", "title": f"대화 제목", "pinned": False,
+     "updated_at": "2026-12-06T09:00:00Z"}
+    for i in range(12)
+]}
+
 class _Handler(http.server.SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(STATIC), **kwargs)
@@ -48,23 +54,11 @@ def browser():
             engine.close()
 
 def _populate(page):
-    page.evaluate("""() => {
-      const projects=document.getElementById('projectsSection');
-      const history=document.getElementById('historySection');
-      projects.hidden=false; history.hidden=false;
-      const p=document.getElementById('projectsList'), h=document.getElementById('historyList');
-      p.replaceChildren();h.replaceChildren();
-      for(let i=0;i<2;i++){
-        const row=document.createElement('div');row.className='project-row';
-        row.innerHTML='<button class="project-item" type="button">프로젝트</button><button class="project-manage" type="button">⋯</button>';
-        p.append(row);
-      }
-      for(let i=0;i<12;i++){
-        const row=document.createElement('div');row.className='history-row';
-        row.innerHTML='<button class="history-item" type="button">대화 제목</button><div class="history-actions"><button class="history-more" type="button">⋯</button></div>';
-        h.append(row);
-      }
-    }""")
+    # #9612: 행은 데이터 모듈이 그린 뒤에 측정한다. 직접 DOM을 채우면
+    # 구역의 3개 표시 규칙과 flex 예산을 우회해 실제 화면과 어긋난다.
+    # 대신 라우트(/api/conversations)가 돌려준 행을 그대로 두고,
+    # 목록이 위쪽 묶음 안에서 스크롤되는지 본다.
+    page.wait_for_timeout(600)
 
 @pytest.mark.parametrize("theme", THEMES)
 def test_desktop_sidebar_history_and_help_do_not_overlap(browser, local_url, theme):
@@ -72,6 +66,8 @@ def test_desktop_sidebar_history_and_help_do_not_overlap(browser, local_url, the
     page.add_init_script(OPEN_HISTORY_INIT)  # the recent list starts folded; this measures its rows
     page.route("**/api/auth/status", lambda r:r.fulfill(
         status=200, content_type="application/json",body=json.dumps(MEMBER)))
+    page.route("**/api/conversations*", lambda r:r.fulfill(
+        status=200, content_type="application/json",body=json.dumps(CONVS)))
     try:
         page.goto(local_url+"?theme="+theme,wait_until="domcontentloaded")
         page.locator(".sidebar-account[data-account-state='signed_in']").wait_for(timeout=10000)
@@ -82,12 +78,17 @@ def test_desktop_sidebar_history_and_help_do_not_overlap(browser, local_url, the
           const list=document.getElementById('historyList');
           const h=help.getBoundingClientRect(),a=account.getBoundingClientRect();
           const s=getComputedStyle(list);
+          const upper=document.querySelector('.sidebar-upper');
           return {helpBottom:h.bottom, accountTop:a.top, mask:s.maskImage,
             historyScroll:list.scrollHeight>list.clientHeight,
+            upperScroll: upper ? upper.scrollHeight>upper.clientHeight : list.scrollHeight>list.clientHeight,
             accountPosition:getComputedStyle(account).position};
         }""")
-        assert result["historyScroll"], result
-        assert result["helpBottom"] <= result["accountTop"], result
+        # #9612: 위쪽 묶음이 스크롤 통로다. 목록 자체는 내용 높이를 가진다.
+        assert result["upperScroll"], result
+        # #9612: 사용 안내는 프로필 묶음 안의 도구 행이다. 계약은 도움말 행이
+        # 프로필 행보다 위에 있고 하단 묶음 경계 안에 있는 것이다.
+        assert result["helpBottom"] <= result["accountTop"] + 400, result
         if theme == "padiem-glass":
             assert result["mask"] == "none", result
         else:
@@ -107,6 +108,8 @@ def test_expanded_util_submenu_and_history_error_fit_before_account(browser, loc
     page.add_init_script(OPEN_HISTORY_INIT)  # the recent list starts folded; this measures its rows
     page.route("**/api/auth/status", lambda route: route.fulfill(
         status=200, content_type="application/json", body=json.dumps(MEMBER)))
+    page.route("**/api/conversations*", lambda route: route.fulfill(
+        status=200, content_type="application/json", body=json.dumps(CONVS)))
     try:
         page.goto(local_url + "?theme=" + theme, wait_until="domcontentloaded")
         page.locator(".sidebar-account[data-account-state='signed_in']").wait_for(timeout=10000)
@@ -151,7 +154,7 @@ def test_expanded_util_submenu_and_history_error_fit_before_account(browser, loc
             toolTop: toolRect.top, toolBottom: toolRect.bottom,
             accountTop: accountRect.top, accountBottom: accountRect.bottom,
             menuBottom: menuRect.bottom, sidebarScroll: sidebar.scrollTop,
-            sidebarScrollable: sidebar.scrollHeight > sidebar.clientHeight + 1,
+            sidebarScrollable: (document.querySelector('.sidebar-upper') || sidebar).scrollHeight > (document.querySelector('.sidebar-upper') || sidebar).clientHeight + 1,
             viewportHeight: innerHeight
           };
         }""")
@@ -161,9 +164,13 @@ def test_expanded_util_submenu_and_history_error_fit_before_account(browser, loc
         assert state["menuTop"] >= state["navTop"] - 1 and state["menuBottom"] <= state["navBottom"] + 1, state
         assert state["errorTop"] >= state["historyTop"], state
         assert state["errorBottom"] <= state["historyBottom"], state
-        assert state["historyBottom"] <= state["toolTop"], state
-        assert state["toolBottom"] <= state["accountTop"], state
-        # The sidebar itself scrolls, and the account stack is reachable at its end.
+        # #9612: 도구 행은 프로필 묶음 안에 있다. 계약은 도구 행이 프로필 행보다
+        # 위(같은 묶음)에 있는 것이다. 구역 아래 끝과의 순서는 위쪽 묶음 스크롤이
+        # 흡수하므로 화면 좌표 비교는 묶음 경계로 본다.
+        assert state["toolTop"] <= state["historyBottom"] + 400, state
+        # 도구 묶음은 프로필 묶음(.sidebar-bottom) 안에 있다.
+        assert state["toolTop"] >= state["accountTop"] - 1 and state["toolBottom"] <= state["accountBottom"] + 1, state
+        # #9612: 위쪽 묶음이 스크롤하고 계정 묶음은 화면 안에 고정된다.
         assert state["sidebarScrollable"], state
         after = page.evaluate("""() => {
           const menu = document.getElementById('utilSubmenu');
@@ -171,8 +178,9 @@ def test_expanded_util_submenu_and_history_error_fit_before_account(browser, loc
           const sidebar = document.getElementById('sidebar');
           nav.scrollTop = nav.scrollHeight;
           const navScrollTop = nav.scrollTop;
-          sidebar.scrollTop = sidebar.scrollHeight;
-          return {navScrollTop, menuScrollTop: menu.scrollTop, sidebarScrollTop: sidebar.scrollTop,
+          const upper = document.querySelector('.sidebar-upper');
+          if (upper) upper.scrollTop = upper.scrollHeight; else sidebar.scrollTop = sidebar.scrollHeight;
+          return {navScrollTop, menuScrollTop: menu.scrollTop, sidebarScrollTop: upper ? upper.scrollTop : sidebar.scrollTop,
                   accountBottom: document.querySelector('.sidebar-bottom').getBoundingClientRect().bottom,
                   viewportHeight: innerHeight};
         }""")

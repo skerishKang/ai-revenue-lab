@@ -461,7 +461,7 @@
   /* #7811 C2: foundation 바탕·크롬의 남은 리터럴을 쓰임새 토큰으로 옮긴다.
      :root 팔레트 정의(--bg·--panel·--accent 등)는 그대로 두고, 실제로 칠하는
      선언만 토큰을 읽는다. 값은 치환 전 리터럴 그대로다. */
-  /* #7811 token-family --foundation sha256=e29a4a27dafa164714f98b6994b5fe361cfdeec273c0b968a884a3ad4edd5a33 */
+  /* #7811 token-family --foundation sha256=0aa1bdaf07b382688d189d8e140e4997bae536dc2a2fcf3ae55f9eb0b1315704 */
   --foundation-subtle-wash: rgba(255, 255, 255, .045);
   --foundation-body-stop-1: #08090b;
   --foundation-body-stop-2: #0b0c0e;
@@ -480,6 +480,7 @@
   --foundation-sidebar-base: rgba(6, 7, 9, .86);
   --foundation-sidebar-shadow: rgba(0, 0, 0, .16);
   --foundation-strong-text: #fff;
+  --foundation-mark-base: rgba(10, 11, 13, .72);
   --foundation-mark-edge: rgba(255, 255, 255, .18);
   --foundation-mark-shadow: rgba(0, 0, 0, .22);
   --foundation-control-edge: rgba(255, 255, 255, .17);
@@ -1596,6 +1597,7 @@ html[data-theme="light"] {
   --sidebar-text: #19191d;
   --sidebar-solid: #f1f1f5;
   --sidebar-menu-text: #19191d;
+  --sidebar-section-title-ink: #19191d;
   --text: #19191d;
   /* #9183: five-theme readable answer-source ink; values are intentional design changes. */
   --rich-source-number: #252a35;
@@ -1772,6 +1774,7 @@ html[data-theme="dark"] {
   --sidebar: #0e141b;
   --sidebar-solid: #0e141b;
   --sidebar-menu-text: #e5f0f9;
+  --sidebar-section-title-ink: #e5f0f9;
   --text: #edf4fa;
   /* #9183: five-theme readable answer-source ink; values are intentional design changes. */
   --rich-source-number: #e5f2ff;
@@ -1877,6 +1880,7 @@ html[data-theme="cinematic"] {
   --sidebar: rgba(6,9,15,.88);
   --sidebar-solid: #0a0e16;
   --sidebar-menu-text: rgba(242, 246, 251, .72);
+  --sidebar-section-title-ink: rgba(242, 246, 251, .72);
   --text: #f7f8fa;
   /* #9183: five-theme readable answer-source ink; values are intentional design changes. */
   --rich-source-number: #e6effa;
@@ -2056,6 +2060,7 @@ html[data-theme="padiem-home"] {
   --sidebar: rgba(255,255,255,.62);
   --sidebar-solid: #f2f4f7;
   --sidebar-menu-text: #1a2230;
+  --sidebar-section-title-ink: #1a2230;
   --text: #1a2230;
   /* #9183: five-theme readable answer-source ink; values are intentional design changes. */
   --rich-source-number: #25344b;
@@ -2209,6 +2214,7 @@ html[data-theme="padiem-glass"] {
   --sidebar-solid: #aeb6bf;
   --sidebar-avatar-signed-in-fill: var(--sidebar-solid);
   --sidebar-menu-text: var(--text-veil-strong);
+  --sidebar-section-title-ink: var(--text-veil-strong);
   /* #7953: 사이드바 유리 셀(위 메뉴·대화 행 공용). padiem-glass.css의 기존
      셀 칠을 그대로 옮겼다 — 행 규칙이 같은 값을 var로 재사용해 색 리터럴
      수를 늘리지 않는다. */

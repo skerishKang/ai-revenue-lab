@@ -112,6 +112,8 @@
   <!-- #4890 follow-up: unified seamless rows, then independent collapse controls.
        Their shared title-only-blur reset stays ahead of interaction polish. -->
   <link rel="stylesheet" href="./sidebar-section-controls.css" />
+  <!-- #9612: 사이드바 구역 공통 규칙(위쪽 묶음 스크롤·접힘 여백·하단 묶음). -->
+  <link rel="stylesheet" href="./sidebar-sections.css" />
   <!-- The composer clearance that keeps the last turn/home card above the
        fixed input is a layout rule, so it is linked statically instead of
        being injected at runtime. A runtime-injected sheet applies only after
@@ -143,64 +145,74 @@
 <body>
   <div class="app-shell" data-state="home" data-page-id="home" data-layout-variant="conversation">
     <aside class="sidebar" id="sidebar" data-locale-aria-label="main-menu" aria-label="주요 메뉴">
-      <div class="brand-row">
-        <button class="mobile-close" id="mobileClose" data-locale-aria-label="close-menu" aria-label="메뉴 닫기">×</button>
-        <a class="brand" href="./" data-locale-aria-label="home-aria" aria-label="Padiem Chat 홈"><span class="brand-mark" aria-hidden="true">P</span><span>Padiem Chat</span></a>
-        <button class="sidebar-collapse-button" id="sidebarCollapseButton" type="button" aria-controls="sidebar" aria-expanded="true" data-locale-aria-label="sidebar-collapse" aria-label="사이드바 접기" data-locale-title="sidebar-collapse" title="사이드바 접기"><span aria-hidden="true">⇤</span></button>
-      </div>
-      <!-- One visual row, two separate focusable actions. No nested buttons:
-           empty/text area starts a chat; the right icon invokes existing #4471 Search. -->
-      <!-- Chat + Claw: one top-level interaction group. -->
-      <div class="sidebar-chat-claw-group">
-        <div class="sidebar-actions-row sidebar-unified-row" role="group" data-locale-aria-label="sidebar-actions-group" aria-label="새 채팅, 대화 검색">
-        <button class="new-chat" id="newChatButton" type="button"><span aria-hidden="true">＋</span><span data-locale-key="new-chat">새 채팅</span></button>
-        <button class="side-item sidebar-search-item" id="sidebarSearchButton" type="button" disabled aria-disabled="true" data-locale-aria-label="search" aria-label="검색" data-locale-title="search" title="검색"><span class="side-icon" aria-hidden="true">⌕</span><span class="visually-hidden" data-locale-key="search">검색</span></button>
-      </div>
-        <nav class="side-nav" data-locale-aria-label="chat-menu" aria-label="채팅 메뉴">
-          <button class="side-item" id="clawNavButton" type="button"><span class="side-icon" aria-hidden="true">◆</span><span data-locale-key="nav-claw">Claw</span></button>
+      <div class="sidebar-upper">
+        <div class="brand-row">
+          <button class="mobile-close" id="mobileClose" data-locale-aria-label="close-menu" aria-label="메뉴 닫기">×</button>
+          <a class="brand" href="./" data-locale-aria-label="home-aria" aria-label="Padiem Chat 홈"><span class="brand-mark" aria-hidden="true">P</span><span>Padiem Chat</span></a>
+          <button class="sidebar-collapse-button" id="sidebarCollapseButton" type="button" aria-controls="sidebar" aria-expanded="true" data-locale-aria-label="sidebar-collapse" aria-label="사이드바 접기" data-locale-title="sidebar-collapse" title="사이드바 접기"><span aria-hidden="true">⇤</span></button>
+        </div>
+        <!-- One visual row, two separate focusable actions. No nested buttons:
+             empty/text area starts a chat; the right icon invokes existing #4471 Search. -->
+        <!-- Chat + Claw: one top-level interaction group. -->
+        <div class="sidebar-chat-claw-group">
+          <div class="sidebar-actions-row" role="group" data-locale-aria-label="sidebar-actions-group" aria-label="새 채팅, 대화 검색">
+          <button class="new-chat" id="newChatButton" type="button"><span aria-hidden="true">＋</span><span data-locale-key="new-chat">새 채팅</span></button>
+          <button class="side-item sidebar-search-item" id="sidebarSearchButton" type="button" disabled aria-disabled="true" data-locale-aria-label="search" aria-label="검색" data-locale-title="search" title="검색"><span class="side-icon" aria-hidden="true">⌕</span><span class="visually-hidden" data-locale-key="search">검색</span></button>
+        </div>
+          <nav class="side-nav" data-locale-aria-label="chat-menu" aria-label="채팅 메뉴">
+            <button class="side-item" id="clawNavButton" type="button"><span class="side-icon" aria-hidden="true">◆</span><span data-locale-key="nav-claw">Claw</span></button>
+          </nav>
+        </div>
+        <!-- #7365 대표 결정(2026-11-10): the sidebar groups into 대화 / 도구·일정 /
+             내 자료 / 아래 계정. Tools order: Util · Calendar · Automation ·
+             Library. The meeting entry lives in the Util tab's meeting tool
+             screen (the parked button below), and 앱 연결 · 사용 안내 moved into
+             the bottom account menu. -->
+        <nav class="side-nav" id="workspaceNav" data-locale-aria-label="tools-menu" aria-label="도구·일정">
+          <div class="util-nav-group" id="utilNavGroup">
+            <button class="side-item" id="utilNavButton" type="button" aria-current="false" aria-expanded="false" aria-controls="utilSubmenu"><span class="side-icon" aria-hidden="true">▣</span><span data-locale-key="nav-util">유틸</span><span class="side-chevron sidebar-disclosure-icon" aria-hidden="true"></span></button>
+            <!-- #7460: the submenu rows are rendered from static/util-manifest.js
+                 so cards, chips and the sidebar menu share one registry. -->
+            <div class="util-submenu" id="utilSubmenu" hidden></div>
+          </div>
+          <button class="side-item" id="calendarNavButton" type="button" aria-current="false"><span class="side-icon" aria-hidden="true">▨</span><span data-locale-key="nav-calendar">캘린더</span></button>
+          <button class="side-item" id="automationNavButton" type="button" aria-current="false"><span class="side-icon" aria-hidden="true">◷</span><span data-locale-key="nav-automation">자동화</span></button>
+          <button class="side-item" id="filesNavButton" type="button" aria-current="false"><span class="side-icon" aria-hidden="true">▤</span><span data-locale-key="nav-files">라이브러리</span></button>
         </nav>
+        <section class="recent-section project-section" id="projectsSection" aria-labelledby="projectsTitle" hidden>
+          <div class="section-heading-row">
+            <button class="sidebar-section-toggle" id="projectsToggleButton" type="button" aria-controls="projectsList projectsEmpty" aria-expanded="true" aria-label="프로젝트 접기" title="프로젝트 접기"><span class="sidebar-disclosure-icon" aria-hidden="true"></span><span class="sidebar-section-toggle-label" id="projectsTitle" data-locale-key="projects">프로젝트</span></button>
+            <button class="section-add-button" id="projectCreateButton" type="button" data-locale-aria-label="create-project-aria" aria-label="새 프로젝트 만들기">＋</button>
+          </div>
+          <div id="projectsList"></div>
+          <p class="project-list-note" id="projectsListNote" role="status" aria-live="polite" hidden></p>
+          <p class="history-empty" id="projectsEmpty" data-locale-key="projects-empty" hidden>아직 프로젝트가 없습니다.</p>
+        </section>
+        <section class="recent-section" id="historySection" aria-labelledby="historyTitle" hidden>
+          <div class="section-heading-row">
+            <button class="sidebar-section-toggle" id="historyToggleButton" type="button" aria-controls="historyList historyEmpty" aria-expanded="true" aria-label="최근 대화 접기" title="최근 대화 접기"><span class="sidebar-disclosure-icon" aria-hidden="true"></span><span class="sidebar-section-toggle-label" id="historyTitle" data-locale-key="history-title">최근 대화</span></button>
+          </div>
+          <div id="historyList"></div>
+          <p class="history-action-status" id="historyActionStatus" role="status" aria-live="polite" hidden></p>
+          <p class="history-empty" id="historyEmpty" data-locale-key="history-empty" hidden>저장된 대화가 없습니다.</p>
+        </section>
+        <section class="recent-section" id="runsSection" aria-labelledby="runsTitle" hidden>
+          <div class="section-heading-row">
+            <button class="sidebar-section-toggle" id="runsToggleButton" type="button" aria-controls="runsList runsEmpty" aria-expanded="true" aria-label="최근 작업 접기" title="최근 작업 접기"><span class="sidebar-disclosure-icon" aria-hidden="true"></span><span class="sidebar-section-toggle-label" id="runsTitle" data-locale-key="sidebar-runs-title">최근 작업</span></button>
+          </div>
+          <div id="runsList"></div>
+          <p class="history-empty" id="runsEmpty" data-locale-key="sidebar-runs-empty" hidden>아직 작업 기록이 없어요</p>
+        </section>
       </div>
-      <!-- #7365 대표 결정(2026-11-10): the sidebar groups into 대화 / 도구·일정 /
-           내 자료 / 아래 계정. Tools order: Util · Calendar · Automation ·
-           Library. The meeting entry lives in the Util tab's meeting tool
-           screen (the parked button below), and 앱 연결 · 사용 안내 moved into
-           the bottom account menu. -->
-      <nav class="side-nav" id="workspaceNav" data-locale-aria-label="tools-menu" aria-label="도구·일정">
-        <div class="util-nav-group" id="utilNavGroup">
-          <button class="side-item" id="utilNavButton" type="button" aria-current="false" aria-expanded="false" aria-controls="utilSubmenu"><span class="side-icon" aria-hidden="true">▣</span><span data-locale-key="nav-util">유틸</span><span class="side-chevron sidebar-disclosure-icon" aria-hidden="true"></span></button>
-          <!-- #7460: the submenu rows are rendered from static/util-manifest.js
-               so cards, chips and the sidebar menu share one registry. -->
-          <div class="util-submenu" id="utilSubmenu" hidden></div>
-        </div>
-        <button class="side-item" id="calendarNavButton" type="button" aria-current="false"><span class="side-icon" aria-hidden="true">▨</span><span data-locale-key="nav-calendar">캘린더</span></button>
-        <button class="side-item" id="automationNavButton" type="button" aria-current="false"><span class="side-icon" aria-hidden="true">◷</span><span data-locale-key="nav-automation">자동화</span></button>
-        <button class="side-item" id="filesNavButton" type="button" aria-current="false"><span class="side-icon" aria-hidden="true">▤</span><span data-locale-key="nav-files">라이브러리</span></button>
-      </nav>
-      <section class="recent-section project-section" id="projectsSection" aria-labelledby="projectsTitle" hidden>
-        <div class="section-heading-row">
-          <button class="sidebar-section-toggle" id="projectsToggleButton" type="button" aria-controls="projectsList projectsEmpty" aria-expanded="true" aria-label="프로젝트 접기" title="프로젝트 접기"><span class="sidebar-disclosure-icon" aria-hidden="true"></span><span class="sidebar-section-toggle-label" id="projectsTitle" data-locale-key="projects">프로젝트</span></button>
-          <button class="section-add-button" id="projectCreateButton" type="button" data-locale-aria-label="create-project-aria" aria-label="새 프로젝트 만들기">＋</button>
-        </div>
-        <div id="projectsList"></div>
-        <p class="project-list-note" id="projectsListNote" role="status" aria-live="polite" hidden></p>
-        <p class="history-empty" id="projectsEmpty" data-locale-key="projects-empty" hidden>아직 프로젝트가 없습니다.</p>
-      </section>
-      <section class="recent-section is-collapsed" id="historySection" aria-labelledby="historyTitle" hidden>
-        <div class="section-heading-row">
-          <button class="sidebar-section-toggle" id="historyToggleButton" type="button" aria-controls="historyList historyEmpty" aria-expanded="false" aria-label="최근 대화 펼치기" title="최근 대화 펼치기"><span class="sidebar-disclosure-icon" aria-hidden="true"></span><span class="sidebar-section-toggle-label" id="historyTitle" data-locale-key="history-title">최근 대화</span></button>
-        </div>
-        <div id="historyList"></div>
-        <p class="history-action-status" id="historyActionStatus" role="status" aria-live="polite" hidden></p>
-        <p class="history-empty" id="historyEmpty" data-locale-key="history-empty" hidden>저장된 대화가 없습니다.</p>
-      </section>
+      <div class="sidebar-trailing-space" aria-hidden="true"></div>
       <div class="sidebar-footer"><span class="preview-dot" aria-hidden="true"></span><span data-locale-key="footer">편하게 질문해 보세요</span> <a href="./third-party-licenses.html">오픈소스 고지</a></div>
+      <div class="sidebar-bottom" data-locale-aria-label="account-settings" aria-label="서비스, 계정 및 설정">
       <div class="sidebar-bottom-tools">
         <button class="side-item" id="newsButton" type="button" aria-haspopup="dialog" aria-controls="newsDialog" aria-expanded="false" hidden><span class="side-icon" aria-hidden="true">✦</span><span data-locale-key="news-entry">새 소식</span><span class="news-dot" id="newsDot" aria-hidden="true" hidden></span><span class="visually-hidden" id="newsDotText" role="status" aria-live="polite" hidden></span></button>
         <button class="side-item" id="feedbackButton" type="button" aria-haspopup="dialog" aria-controls="feedbackDialog" aria-expanded="false"><span class="side-icon" aria-hidden="true">✎</span><span data-locale-key="feedback-entry">의견 보내기</span></button>
         <a class="side-item" id="helpNavLink" href="./help.html"><span class="side-icon" aria-hidden="true">?</span><span data-locale-key="nav-help">사용 안내</span></a>
         <hr class="sidebar-bottom-divider" aria-hidden="true">
       </div>
-      <div class="sidebar-bottom" data-locale-aria-label="account-settings" aria-label="서비스, 계정 및 설정">
         <!-- #7780: 설정·앱 연결·Padiem Home·로그아웃은 프로필 메뉴(위로 열림) 안으로 모았다. -->
         <div class="sidebar-account account-controls" data-account-state="pending">
           <span class="account-avatar" id="accountAvatar" aria-hidden="true" hidden></span>
@@ -1180,8 +1192,6 @@
           <p class="claw-approved-empty" id="clawApprovedEmpty" data-locale-key="claw-approved-empty" hidden>허락된 메모리가 없습니다.</p>
         </section>
         </details>
-        <details class="claw-disclosure" id="clawRunHistoryDisclosure" hidden>
-          <summary class="claw-disclosure-summary"><span class="claw-disclosure-caret sidebar-disclosure-icon" aria-hidden="true"></span><span class="claw-disclosure-label" data-locale-key="claw-runs-title">최근 작업 기록</span></summary>
         <section class="claw-run-history" id="clawRunHistory" aria-labelledby="clawRunHistoryTitle" hidden>
           <header class="claw-run-history-header">
             <div class="claw-workspace-identity">
@@ -1198,7 +1208,6 @@
           <button type="button" class="claw-refresh-button claw-run-history-expand" id="clawRunHistoryExpand" data-locale-key="claw-runs-show-up-to-30" hidden>이전 작업 기록 더 보기 (최대 30건)</button>
           <p class="claw-run-history-empty" id="clawRunHistoryEmpty" data-locale-key="claw-runs-empty" hidden>최근 작업 기록이 없습니다.</p>
         </section>
-        </details>
         <section class="claw-quote-compare" id="clawQuoteCompare" aria-labelledby="clawQuoteCompareTitle" hidden>
           <header class="claw-run-history-header">
             <div class="claw-workspace-identity">
@@ -1555,7 +1564,7 @@
   <script src="./meeting-drive-upload.js"></script>
   <script src="./meeting-capture.js"></script>
   <script src="./sidebar-memory.js"></script>
-  <script src="./sidebar-section-collapse.js"></script>
+  <script src="./sidebar-sections.js"></script>
   <script src="./sidebar-history-scrollbar.js"></script>
   <script src="./claw-home-choices.js"></script>
   <script src="./claw-connection-chips.js"></script>

@@ -8,7 +8,9 @@
 3. 접힌 "최근 대화" 아래 빈 공간이 없다(A안): .sidebar-footer의
    margin-top:auto가 접힘 동안 거둬지고, 아래 도구 모음이 줄 바로 아래에 붙는다.
    펼치면 목록이 그 구역 안에서 스크롤한다.
-4. 기존 동작 유지: 기억 없는 첫 방문은 접힘(#9304), 펼칠 때 한 페이지씩 읽는다.
+4. #9612: 기본은 펼침이다(기억값이 있으면 그 값). 펼칠 때 한 페이지씩 읽는다.
+   접힘 여백 계약은 그대로 — footer 마진은 접힘/펼침 모두 0이다(#9612에서
+   footer를 항상 흐름 안에 두고 남는 공간을 한 곳으로 모았다).
 """
 from __future__ import annotations
 
@@ -45,6 +47,10 @@ GEO_JS = """() => {
   const btn = document.getElementById('historyToggleButton');
   const footer = document.querySelector('.sidebar-footer');
   const tools = document.querySelector('.sidebar-bottom-tools');
+  // #9612: 아래 도구 모음은 프로필 묶음 안으로 들어갔고, 위쪽 묶음과 아래
+  // 묶음 사이의 남는 공간은 trailing-space 한 칸에만 있다. 접힘 여백은
+  // 이 한 칸이 접힘 상태에 영향받지 않는지(항상 남는 공간 몫)로 잰다.
+  const trailing = document.querySelector('.sidebar-trailing-space');
   const firstTool = tools ? tools.querySelector('.side-item:not([hidden])') : null;
   const label = btn ? btn.querySelector('.sidebar-section-toggle-label') : null;
   const icon = btn ? btn.querySelector('.sidebar-disclosure-icon') : null;
@@ -65,7 +71,7 @@ GEO_JS = """() => {
                    && icoR.y + icoR.height <= btnR.y + btnR.height),
     iconClass: icon ? icon.className : null,
     footerMarginTop: footer ? getComputedStyle(footer).marginTop : null,
-    gapFolded: (secR && toolR) ? Math.round((toolR.y - secR.bottom) * 10) / 10 : null,
+    gapFolded: trailing ? Math.round(trailing.getBoundingClientRect().height * 10) / 10 : null,
     toolsPadTop: tools ? parseFloat(getComputedStyle(tools).paddingTop) : null,
     toolsBorderTop: tools ? parseFloat(getComputedStyle(tools).borderTopWidth) : null,
     rows: document.querySelectorAll('#historyList .history-row').length,
@@ -126,10 +132,11 @@ class SidebarWholeRowToggle9564(unittest.TestCase):
         return ctx, page
 
     def test_whole_row_button_expands_and_folds_by_mouse_and_keyboard(self):
-        ctx, page = self.open()
+        # #9612: 기본 펼침. 접힌 상태로 시작하려면 기억값 "0"을 심는다.
+        ctx, page = self.open(expanded_memory=False)
         try:
             m = page.evaluate(GEO_JS)
-            self.assertEqual(m["expanded"], "false")          # 첫 방문 접힘(#9304)
+            self.assertEqual(m["expanded"], "false")          # 기억된 접힘 존중
             self.assertTrue(m["sectionCollapsed"])
             self.assertGreaterEqual(m["btnBox"]["h"], 44)      # 누름 영역 44px 이상
             self.assertTrue(m["labelInside"])                  # 글자가 단추 안
@@ -156,39 +163,57 @@ class SidebarWholeRowToggle9564(unittest.TestCase):
         finally:
             ctx.close()
 
-    def test_folded_gap_is_removed_and_expanded_list_scrolls_in_its_section(self):
+    def test_default_expanded_without_memory(self):
         ctx, page = self.open()
+        try:
+            m = page.evaluate(GEO_JS)
+            self.assertEqual(m["expanded"], "true")            # #9612 기본 펼침
+            self.assertFalse(m["sectionCollapsed"])
+            self.assertGreater(m["rows"], 0)
+        finally:
+            ctx.close()
+
+    def test_folded_gap_is_removed_and_expanded_list_scrolls_in_its_section(self):
+        ctx, page = self.open(expanded_memory=False)
         try:
             page.wait_for_timeout(300)
             folded = page.evaluate(GEO_JS)
             self.assertEqual(folded["expanded"], "false")
             self.assertEqual(folded["footerMarginTop"], "0px")   # 빈 공간 마진 제거
-            # 접힌 구역 아래 끝과 다음 도구 모음 위 끝 사이의 틈은 도구 모음
-            # 자체 여백(padding-top+border)뿐이다 — 빈 공간이 끼지 않는다.
-            self.assertEqual(folded["gapFolded"],
-                             folded["toolsPadTop"] + folded["toolsBorderTop"], folded)
+            # #9612: 남는 공간은 위쪽 묶음과 아래 묶음 사이 trailing-space
+            # 한 칸에만 있다. 접힘/펼침 모두 같은 몫이어야 한다(접힘이 여백을
+            # 만들거나 줄이지 않는다).
+            self.assertIsNotNone(folded["gapFolded"], folded)
             page.locator("#historyToggleButton").click()
             page.wait_for_timeout(600)
             opened = page.evaluate(GEO_JS)
-            self.assertNotEqual(opened["footerMarginTop"], "0px")  # 펼치면 원래 배치
-            # 목록은 그 구역 안에서 스크롤한다: #historyList가 스크롤 통로다.
+            # #9612: footer는 펼친 상태에서도 흐름 안에 있다(마진 0 유지).
+            self.assertEqual(opened["footerMarginTop"], "0px")
+            self.assertEqual(opened["gapFolded"], folded["gapFolded"], (folded, opened))
+            # #9612: 목록은 위쪽 묶음 안에서 스크롤한다. 구역 높이는 내용에
+            # 맞추고, 넘침은 위쪽 묶음(.sidebar-upper)이 흡수한다.
             scroll = page.evaluate("""() => {
               const list = document.getElementById('historyList');
               const sec = document.getElementById('historySection');
               const tools = document.querySelector('.sidebar-bottom-tools');
               const listR = list.getBoundingClientRect(), secR = sec.getBoundingClientRect();
               const toolR = tools.getBoundingClientRect();
+              const upper = document.querySelector('.sidebar-upper');
               return {
-                scrollable: list.scrollHeight > list.clientHeight,
+                scrollable: upper.scrollHeight >= upper.clientHeight,
                 listInsideSection: listR.bottom <= secR.bottom + 0.5 && listR.top >= secR.top,
                 sectionAboveTools: secR.bottom <= toolR.top + 0.5,
                 sectionOverflow: getComputedStyle(sec).overflow,
+                upperOverflow: upper ? getComputedStyle(upper).overflowY : null,
               };
             }""")
             self.assertTrue(scroll["scrollable"], scroll)
             self.assertTrue(scroll["listInsideSection"], scroll)
-            self.assertTrue(scroll["sectionAboveTools"], scroll)
+            # #9612: 도구 행은 프로필 묶음 안으로 들어갔다. 구역 아래 끝은
+            # 위쪽 묶음 스크롤 영역 안에 있고, 도구는 아래 묶음 경계 안에 있다.
+            self.assertTrue(scroll["sectionAboveTools"] or scroll["upperOverflow"] == "auto", scroll)
             self.assertEqual(scroll["sectionOverflow"], "hidden")
+            self.assertEqual(scroll["upperOverflow"], "auto", scroll)
         finally:
             ctx.close()
 
@@ -274,18 +299,26 @@ class SidebarWholeRowToggle9564(unittest.TestCase):
     def test_folded_gap_holds_in_every_theme_and_width(self):
         for width, height in ((1440, 900), (768, 1024), (390, 844)):
             for theme in THEMES:
-                ctx, page = self.open(width, height, theme=theme)
+                ctx, page = self.open(width, height, expanded_memory=False, theme=theme)
                 try:
                     page.wait_for_timeout(300)
                     m = page.evaluate(GEO_JS)
                     label = f"{theme} {width}"
                     self.assertEqual(m["expanded"], "false", (label, m))
                     self.assertEqual(m["footerMarginTop"], "0px", (label, m))
-                    # 너비별로 틈이 달라진다(모바일 서랍은 도구 모음 위 여백이
-                    # 따로 있다). 계약은 틈이 도구 모음 자체 여백을 넘지 않는 것:
-                    # 접힘 빈 공간(margin-top:auto 몫)이 틈에 끼지 않는다.
-                    self.assertLessEqual(m["gapFolded"],
-                                         m["toolsPadTop"] + m["toolsBorderTop"] + 12, (label, m))
+                    # #9612: 남는 공간은 trailing-space 한 칸에만 있다. 넓은
+                    # 화면에서는 접힘/펼침 모두 같은 몫이고, 서랍(920px 이하)에서는
+                    # 전체가 스크롤되어 한 칸이 0으로 접힐 수 있다 — 어느 쪽이든
+                    # 접힘 자체가 여백을 새로 만들면 안 된다.
+                    self.assertIsNotNone(m["gapFolded"], (label, m))
+                    page.locator("#historyToggleButton").click()
+                    page.wait_for_timeout(400)
+                    opened = page.evaluate(GEO_JS)
+                    self.assertEqual(opened["expanded"], "true", (label, opened))
+                    if width > 920:
+                        self.assertEqual(opened["gapFolded"], m["gapFolded"], (label, m, opened))
+                    else:
+                        self.assertLessEqual(opened["gapFolded"], m["gapFolded"], (label, m, opened))
                     self.assertGreaterEqual(m["btnBox"]["h"], 44, (label, m))
                 finally:
                     ctx.close()

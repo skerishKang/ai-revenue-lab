@@ -25,7 +25,6 @@
       // #7812 R5 B3: the run-history panel's own nodes and visibility bookkeeping.
       // They moved here with their six consumers, so the panel, its error/empty
       // states and its read generation sit in one module (rule (a)).
-      const clawRunHistoryDisclosure = document.getElementById("clawRunHistoryDisclosure");
       const clawRunHistoryLoading = document.getElementById("clawRunHistoryLoading");
       const clawRunHistoryError = document.getElementById("clawRunHistoryError");
       const clawRunHistoryList = document.getElementById("clawRunHistoryList");
@@ -35,6 +34,11 @@
       let clawRunHistoryLeftSurface = false;
       let clawRunHistoryVisibilityEpoch = 0;
       let clawRunHistoryFilterExplicit = false;
+      // #9612: the center panel stays hidden on the first screen (the sidebar
+      // zone owns the list now) and is revealed only for a targeted run.
+      let clawRunHistoryRevealRequested = false;
+      let clawRunHistoryWasVisible = false;
+      let sidebarRunsInFlight = false;
 
       // A write that changes a run's status makes every answer in the window
       // stale, so the next read asks the server again.
@@ -319,11 +323,83 @@
         if (code === "unauthorized" || status === 401) return deps.clawT("claw-error-auth-needed");
         return deps.clawT("claw-runs-error");
       }
+      // #9612: sidebar recent-work rows. One line: work name + status.
+      // Activation follows the card's session reopen when a validated session
+      // handle exists; without one the row stays a plain status line.
+      function renderSidebarRuns(visibleRuns) {
+        const list = document.getElementById("runsList");
+        const empty = document.getElementById("runsEmpty");
+        if (!list) return;
+        list.replaceChildren();
+        if (!visibleRuns || visibleRuns.length === 0) {
+          if (empty) empty.hidden = false;
+          return;
+        }
+        if (empty) empty.hidden = true;
+        for (const run of visibleRuns) {
+          const sessionConversationId = run.session
+            && typeof run.session.conversation_id === "string" && run.session.conversation_id
+            ? run.session.conversation_id
+            : null;
+          const knownRunStates = ["completed", "waiting_approval", "failed", "cancelled"];
+          const row = document.createElement(sessionConversationId ? "button" : "div");
+          row.className = "sidebar-run-row";
+          if (sessionConversationId) row.type = "button";
+          if (knownRunStates.includes(run.status)) row.dataset.runState = run.status;
+          const name = document.createElement("span");
+          name.className = "sidebar-run-row-name";
+          name.textContent = typeof run.title === "string" ? run.title : "";
+          const badge = document.createElement("span");
+          badge.className = "sidebar-run-row-status";
+          badge.textContent = clawRunStatusLabel(run.status);
+          row.append(name, badge);
+          if (sessionConversationId) {
+            row.addEventListener("click", () => {
+              deps.openSavedConversation(sessionConversationId);
+            });
+          }
+          list.appendChild(row);
+        }
+      }
+
+      // #9612: the sidebar zone reads the same owner-scoped route on its own
+      // when it opens. A folded zone sends no request: this runs only from
+      // the expand announcement or the auth-state signal while expanded.
+      async function loadSidebarRuns() {
+        const list = document.getElementById("runsList");
+        const section = document.getElementById("runsSection");
+        // #9612: a folded zone sends no request — the same rule as recent chats.
+        if (section && section.classList.contains("is-collapsed")) return;
+        if (!list || sidebarRunsInFlight) return;
+        if (deps.authState.authenticated !== true) return;
+        sidebarRunsInFlight = true;
+        const epoch = deps.authViewEpoch;
+        try {
+          const { response, data } = await readClawRuns(deps.clawRunHistoryLimit, epoch, undefined);
+          if (deps.authViewEpoch !== epoch || deps.authState.authenticated !== true) return;
+          if (!response.ok || !data || data.ok !== true || !Array.isArray(data.runs)) {
+            renderSidebarRuns([]);
+            return;
+          }
+          const runs = data.runs.filter((run) => run && typeof run.run_id === "string");
+          renderSidebarRuns(runs);
+        } catch (_) {
+          renderSidebarRuns([]);
+        } finally {
+          sidebarRunsInFlight = false;
+        }
+      }
+
       // Unguarded fetch: callers hold the single-flight flag while awaiting this.
       async function fetchClawRunHistory(options) {
         if (!deps.clawRunHistory) return;
         const focusRunId = deps.pendingClawRunFocusId;
         deps.pendingClawRunFocusId = "";
+        // A targeted run (notification / calendar link) is the one entry that
+        // reveals the center panel; a plain first-screen load leaves it hidden
+        // and only feeds the sidebar zone.
+        if (focusRunId) clawRunHistoryRevealRequested = true;
+        const panelReveal = Boolean(focusRunId) || clawRunHistoryRevealRequested;
         const visibilityEpoch = clawRunHistoryVisibilityEpoch;
         setClawRunHistoryStatus("");
         if (clawRunHistoryLoading) clawRunHistoryLoading.hidden = false;
@@ -338,7 +414,7 @@
           // A response begun before logout/workspace departure is not a license
           // to paint old owner file cards into a newer authenticated session.
           if (visibilityEpoch !== clawRunHistoryVisibilityEpoch ||
-              deps.authState.authenticated !== true || deps.clawRunHistory.hidden) return;
+              deps.authState.authenticated !== true) return;
           if (!response.ok || !data || data.ok !== true || !Array.isArray(data.runs)) {
             throw deps.mappedUiError(clawRunHistoryErrorMessage(data, response), data);
           }
@@ -370,6 +446,8 @@
           if (visibleRuns.length === 0) {
             // Empty history must not leave an empty list container visible.
             if (clawRunHistoryEmpty) clawRunHistoryEmpty.hidden = false;
+            renderSidebarRuns(visibleRuns);
+            if (!panelReveal) deps.clawRunHistory.hidden = true;
             return;
           }
           if (clawRunHistoryList) clawRunHistoryList.hidden = false;
@@ -381,11 +459,11 @@
           visibleRuns.forEach((run) => {
             clawRunHistoryList?.appendChild(renderClawRunCard(run));
           });
+          renderSidebarRuns(visibleRuns);
+          if (!panelReveal) deps.clawRunHistory.hidden = true;
           if (focusRunId && clawRunHistoryList) {
             const target = Array.from(clawRunHistoryList.children).find((card) => card.dataset && card.dataset.runId === focusRunId);
             if (target) {
-              // #4488 Phase A: open the disclosure before focusing a specific run.
-              if (clawRunHistoryDisclosure) clawRunHistoryDisclosure.open = true;
               target.setAttribute("tabindex", "-1");
               target.focus?.();
               target.scrollIntoView?.();
@@ -393,10 +471,11 @@
           }
         } catch (error) {
           if (visibilityEpoch !== clawRunHistoryVisibilityEpoch ||
-              deps.authState.authenticated !== true || deps.clawRunHistory.hidden) return;
+              deps.authState.authenticated !== true) return;
           if (clawRunHistoryLoading) clawRunHistoryLoading.hidden = true;
           if (deps.clawRunHistoryExpand) deps.clawRunHistoryExpand.hidden = true;
           setClawRunHistoryStatus(deps.safeLocalUiMessage(error, deps.clawT("claw-runs-error")), error?.code);
+          if (!panelReveal) deps.clawRunHistory.hidden = true;
         }
       }
       async function loadClawRunHistory(options) {
@@ -411,16 +490,29 @@
       function syncClawRunHistoryVisibility() {
         if (!deps.clawRunHistory) return;
         // Owner-authenticated surface only.
-        const wasVisible = deps.clawRunHistory.hidden === false;
-        const show = deps.authState.authenticated === true
+        const wasVisible = clawRunHistoryWasVisible || deps.clawRunHistory.hidden === false;
+        const inSurface = deps.authState.authenticated === true
           && (deps.shell.dataset.state === "claw" || deps.shell.dataset.state === "chat");
+        // #9612: on the Claw first screen the center panel stays hidden (the
+        // sidebar recent-work zone owns the list). It is revealed only for a
+        // targeted run, keeping download/approval/preview reachable.
+        const show = inSurface && clawRunHistoryRevealRequested;
         deps.clawRunHistory.hidden = !show;
-        if (clawRunHistoryDisclosure) clawRunHistoryDisclosure.hidden = !show;
+        clawRunHistoryWasVisible = show;
         if (show) {
           // A returning workspace asks for current data, never an older owner.
           const returning = clawRunHistoryLeftSurface;
           clawRunHistoryLeftSurface = false;
           loadClawRunHistory(returning ? { force: true } : undefined);
+        }
+        else if (inSurface) {
+          // First screen: the center panel stays hidden. Data for the sidebar
+          // zone is read only when the zone is expanded (the announce above),
+          // so a folded zone sends no request at all. A targeted run still
+          // reveals the panel through the show branch.
+          const returning = clawRunHistoryLeftSurface;
+          clawRunHistoryLeftSurface = false;
+          void returning;
         }
         else {
           if (wasVisible) clawRunHistoryLeftSurface = true;
@@ -433,8 +525,35 @@
         }
       }
 
+      // #9612: the sidebar recent-work zone is read when it opens (same rule
+      // as recent chats), reusing the same owner-scoped runs read.
+      function wireSidebarRunsListener() {
+        document.addEventListener("padiem:sidebar-section", (event) => {
+          const detail = event && event.detail;
+          if (!detail || detail.kind !== "runs" || detail.expanded !== true) return;
+          if (deps.authState.authenticated !== true) return;
+          void loadSidebarRuns();
+        });
+        window.addEventListener("padiem:auth-state", () => {
+          if (deps.authState.authenticated !== true) return;
+          const toggle = document.getElementById("runsToggleButton");
+          if (toggle && toggle.getAttribute("aria-expanded") === "true") void loadSidebarRuns();
+        });
+        // #9612: history가 펼친 상태로 시작하면 announce가 이 리스너보다 먼저
+        // 도착할 수 있다. 기억값 접힘인데 인증 신호만으로 읽지 않는다 —
+        // loadSidebarRuns의 접힘 검사가 막지만, 여기서도 펼침 상태를 본다.
+      }
+
       // R5 A2 (rule (b)): registered from app.js at the original listener block.
       function wireRunHistoryListeners() {
+        wireSidebarRunsListener();
+        // An expanded-by-default zone loads through the announcement above;
+        // if this wiring runs after that announcement, ask once directly.
+        const runsToggle = document.getElementById("runsToggleButton");
+        if (runsToggle && runsToggle.getAttribute("aria-expanded") === "true"
+            && deps.authState.authenticated === true) {
+          void loadSidebarRuns();
+        }
         if (clawRunHistoryFilter) {
           clawRunHistoryFilter.addEventListener("click", () => {
             clawRunHistoryFilterExplicit = true;

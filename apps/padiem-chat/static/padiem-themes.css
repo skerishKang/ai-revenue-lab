@@ -27,6 +27,7 @@ html[data-theme="light"] .app-shell::before { display: none; }
 html[data-theme="light"] .brand { color: var(--text); letter-spacing: -.02em; font-weight: 750; }
 /* #9566: 로고 마크는 공통 브랜드 토큰(padiem-foundation.css)을 쓰므로
    테마 덮개에서 로고를 빼고 아바타만 남긴다. */
+html[data-theme="light"] .brand-mark,
 html[data-theme="light"] .assistant-avatar {
   background: var(--themes-light-avatar-fill);
   border: none;
@@ -122,13 +123,14 @@ html[data-theme="dark"] .sidebar {
   backdrop-filter: none;
 }
 
+html[data-theme="dark"] .brand-mark,
 html[data-theme="dark"] .assistant-avatar {
   background: var(--utility-surface);
   border-color: var(--utility-edge);
   box-shadow: none;
   backdrop-filter: none;
 }
-html:is([data-theme="light"],[data-theme="dark"]) .assistant-avatar::after { display: none; }
+html:is([data-theme="light"],[data-theme="dark"]) :is(.brand-mark,.assistant-avatar)::after { display: none; }
 html[data-theme="dark"] .new-chat {
   background: var(--themes-dark-chip-fill); border-color: var(--utility-edge); color: rgba(255,255,255,.88);
   box-shadow: none;
@@ -180,6 +182,7 @@ html[data-theme="cinematic"] .sidebar {
   box-shadow: 22px 0 70px rgba(0,0,0,.28), inset -1px 0 0 rgba(136,201,255,.14), 10px 0 48px rgba(91,166,230,.08);
 }
 html:is([data-theme="dark"],[data-theme="cinematic"]) .brand { color: var(--themes-c3-brand-ink); letter-spacing: -.02em; white-space: nowrap; }
+html[data-theme="cinematic"] .brand-mark,
 html[data-theme="cinematic"] .assistant-avatar {
   background: linear-gradient(145deg, rgba(210,235,255,.14), var(--surface-veil-panel)), rgba(8,12,20,.78);
   border-color: var(--film-edge);
@@ -233,12 +236,14 @@ html[data-theme="padiem-home"] .sidebar {
 html[data-theme="padiem-home"] .brand { color: var(--text-deep-ink); letter-spacing: .02em; font-weight: 600; }
 /* #9566: 로고 마크는 공통 브랜드 토큰을 쓰므로 테마 덮개에서 로고를 빼고
    아바타만 남긴다. */
+html[data-theme="padiem-home"] .brand-mark,
 html[data-theme="padiem-home"] .assistant-avatar {
   background: var(--themes-home-glass-fill);
   border: 1px solid var(--line);
   color: var(--text-deep-ink);
   box-shadow: 0 6px 18px var(--themes-home-ink-hairline);
 }
+html[data-theme="padiem-home"] .brand-mark::after,
 html[data-theme="padiem-home"] .assistant-avatar::after {
   background: rgba(90,160,230,.28);
 }

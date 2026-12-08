@@ -13,7 +13,7 @@
  *   stack (margin-top:auto on .sidebar-footer is removed while folded, so
  *   새 소식·의견 보내기·사용 안내 sit directly under the folded row; the account
  *   stack stays pinned by .sidebar-bottom's own margin-top:auto). */
-html body .app-shell .sidebar :is(#projectsSection, #historySection) > .section-heading-row {
+html body .app-shell .sidebar :is(#projectsSection, #historySection, #runsSection) > .section-heading-row {
   display: flex;
   align-items: center;
   justify-content: flex-start;
@@ -21,10 +21,10 @@ html body .app-shell .sidebar :is(#projectsSection, #historySection) > .section-
   margin: 12px 10px 8px;
   padding: 0;
 }
-html body .app-shell .sidebar :is(#projectsSection, #historySection) > .section-heading-row > h2,
-html body .app-shell .sidebar :is(#projectsSection, #historySection) > .section-heading-row .sidebar-section-toggle-label {
+html body .app-shell .sidebar :is(#projectsSection, #historySection, #runsSection) > .section-heading-row > h2,
+html body .app-shell .sidebar :is(#projectsSection, #historySection, #runsSection) > .section-heading-row .sidebar-section-toggle-label {
   margin: 0;
-  color: var(--muted);
+  color: var(--sidebar-section-title-ink);
   font-size: 12px;
   font-weight: 700;
 }

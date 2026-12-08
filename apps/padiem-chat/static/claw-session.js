@@ -44,9 +44,6 @@
         approvalActions.replaceChildren();
         approvalActions.hidden = true;
       }
-      // #4488 Phase A: the disclosure wrapper must not outlive the session.
-      const runHistoryDisclosure = document.getElementById("clawRunHistoryDisclosure");
-      if (runHistoryDisclosure) runHistoryDisclosure.hidden = true;
       if (runHistoryList) runHistoryList.replaceChildren();
       if (runHistoryError) {
         runHistoryError.hidden = true;

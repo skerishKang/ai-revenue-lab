@@ -98,6 +98,7 @@ const live = {
   shell: { dataset: {} },
   projects: [],
   historySection: makeElement("historySection"),
+  runsSection: makeElement("runsSection"),
   historyList: makeElement("historyList"),
   historyEmpty: makeElement("historyEmpty"),
   historyActionStatus: makeElement("historyActionStatus"),

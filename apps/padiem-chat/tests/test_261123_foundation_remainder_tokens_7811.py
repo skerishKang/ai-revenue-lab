@@ -31,6 +31,8 @@ ROOT_TOKENS = {
     "--foundation-sidebar-base": "rgba(6, 7, 9, .86)",
     "--foundation-sidebar-shadow": "rgba(0, 0, 0, .16)",
     "--foundation-strong-text": "#fff",
+    # #9612: 로고 마크 배경이 원래 그라데이션으로 돌아오며 마크 바탕 토큰을 다시 쓴다.
+    "--foundation-mark-base": "rgba(10, 11, 13, .72)",
     "--foundation-mark-edge": "rgba(255, 255, 255, .18)",
     "--foundation-mark-shadow": "rgba(0, 0, 0, .22)",
     "--foundation-control-edge": "rgba(255, 255, 255, .17)",
@@ -58,8 +60,7 @@ def _norm(text: str) -> str:
 def test_root_tokens_hold_the_pre_change_literals() -> None:
     roots = [r for r in TOKEN_RULES if r.selectors == [":root"] and r.media is None]
     assert len(roots) == 1
-    # #9566: --foundation-mark-base는 유일 소비자(마크 배경 그라데이션)가
-    # 공용 accent 배경으로 바뀌면서 사라졌다 — 목록에서도 뺀다.
+    # #9612: 로고 마크 배경이 원래 그라데이션으로 돌아와 --foundation-mark-base를 다시 쓴다.
     for name, literal in ROOT_TOKENS.items():
         assert _norm(declaration(roots[0], name)) == _norm(literal), name
 
