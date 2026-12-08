@@ -1,0 +1,419 @@
+"""#9622 lovetree_assistant capture contract and bounded, content-free accounting.
+
+The service never saves a moment or edits a tree. It returns prose separately
+from field proposals so the caller can apply proposals only after user review.
+The ledger stores operational metadata only; message and capture content stay
+out of both the ledger and the usage key.
+"""
+from __future__ import annotations
+
+import json
+import math
+import re
+import time
+from datetime import datetime, timezone
+from typing import Any, Protocol
+from urllib.parse import urlsplit
+
+from .scout_draft import (
+    SCOUT_ATTEMPT_SECONDS,
+    SCOUT_FIRST_BYTE_SECONDS,
+    SCOUT_RESPONSE_DEADLINE_SECONDS,
+    extract_first_json_object,
+)
+
+LOVETREE_FIRST_BYTE_SECONDS = SCOUT_FIRST_BYTE_SECONDS
+LOVETREE_ATTEMPT_SECONDS = SCOUT_ATTEMPT_SECONDS
+LOVETREE_BUDGET_SECONDS = SCOUT_RESPONSE_DEADLINE_SECONDS
+LOVETREE_MESSAGE_TURN_LIMIT = 8
+LOVETREE_MESSAGE_MAX_CHARS = 2000
+LOVETREE_TREE_LIMIT = 20
+LOVETREE_TREE_TAG_LIMIT = 5
+LOVETREE_DAILY_LIMIT_DEFAULT = 20
+LOVETREE_ANSWER_MAX_CHARS = 1200
+LOVETREE_TITLE_MAX_CHARS = 80
+LOVETREE_TAG_LIMIT = 10
+LOVETREE_TAG_MAX_CHARS = 50
+LOVETREE_MEMO_MAX_CHARS = 2000
+LOVETREE_STATUSES = frozenset({"ok", "partial", "unavailable", "limited"})
+_REQUEST_FIELDS = frozenset({"mode", "capture", "messages", "user_hash"})
+_CAPTURE_FIELDS = frozenset({"video", "draft", "trees"})
+_VIDEO_FIELDS = frozenset({"url", "id", "title", "channel", "start_seconds", "end_seconds"})
+_DRAFT_FIELDS = frozenset({"title", "tags", "memo", "tree_id"})
+_MESSAGE_FIELDS = frozenset({"role", "content"})
+_TREE_FIELDS = frozenset({"id", "name", "tags", "moment_count"})
+_PROPOSAL_FIELDS = frozenset({"title", "tags", "memo", "tree_id"})
+_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$")
+_USER_HASH = re.compile(r"^[A-Fa-f0-9]{32,128}$")
+_PRIVATE_KEY_PARTS = frozenset({
+    "email", "e_mail", "phone", "address", "birth", "birthdate", "password",
+    "secret", "credential", "contact", "profile", "recipient", "other_person",
+    "other_user", "friend", "friends", "family", "owner_name", "real_name",
+})
+
+
+class LovetreeRequestError(ValueError):
+    """A malformed or privacy-crossing request; submitted content is not echoed."""
+
+
+class LovetreeModelUnavailable(RuntimeError):
+    """No free-grade rank produced a usable assistant reply."""
+
+
+class LovetreeLedger(Protocol):
+    async def reserve(self, *, user_hash: str, day: str, limit: int) -> bool: ...
+    async def record(self, *, status: str, elapsed_ms: int, rank: int | None,
+                     char_count: int) -> None: ...
+
+
+class InMemoryLovetreeLedger:
+    def __init__(self):
+        self.rows: list[dict[str, Any]] = []
+        self.usage: dict[tuple[str, str], int] = {}
+
+    async def reserve(self, *, user_hash: str, day: str, limit: int) -> bool:
+        key = (user_hash, day)
+        used = self.usage.get(key, 0)
+        if used >= limit:
+            return False
+        self.usage[key] = used + 1
+        return True
+
+    async def record(self, *, status: str, elapsed_ms: int, rank: int | None,
+                     char_count: int):
+        self.rows.append({
+            "app_id": "lovetree",
+            "task": "lovetree_assistant",
+            "elapsed_ms": elapsed_ms,
+            "rank": rank,
+            "status": status,
+            "char_count": char_count,
+        })
+
+
+def _key_part(value: Any) -> str:
+    return value.strip().lower().replace("-", "_").replace(" ", "_") if isinstance(value, str) else ""
+
+
+def reject_private_fields(value: Any) -> None:
+    """Reject personal/third-party data fields at any nesting depth.
+
+    Field allowlists below provide a second boundary. This explicit recursive
+    guard also applies if a future context object gains free-form metadata.
+    """
+    if isinstance(value, dict):
+        for key, child in value.items():
+            part = _key_part(key)
+            if part in _PRIVATE_KEY_PARTS or any(
+                part.endswith(f"_{private}") for private in _PRIVATE_KEY_PARTS
+            ):
+                raise LovetreeRequestError("personal data fields are not accepted")
+            reject_private_fields(child)
+    elif isinstance(value, list):
+        for child in value:
+            reject_private_fields(child)
+
+
+def _required_text(value: Any, *, maximum: int, field: str) -> str:
+    if not isinstance(value, str) or not value.strip() or len(value.strip()) > maximum:
+        raise LovetreeRequestError(f"{field} is invalid")
+    return value.strip()
+
+
+def _bounded_text(value: Any, *, maximum: int, field: str) -> str:
+    if not isinstance(value, str) or len(value) > maximum:
+        raise LovetreeRequestError(f"{field} is invalid")
+    return value.strip()
+
+
+def _seconds(value: Any, *, field: str) -> int | float:
+    if (isinstance(value, bool) or not isinstance(value, (int, float))
+            or not math.isfinite(value) or value < 0):
+        raise LovetreeRequestError(f"{field} is invalid")
+    return value
+
+
+def _string_list(value: Any, *, limit: int, maximum: int, field: str) -> list[str]:
+    if not isinstance(value, list) or len(value) > limit:
+        raise LovetreeRequestError(f"{field} is invalid")
+    result: list[str] = []
+    for item in value:
+        cleaned = _required_text(item, maximum=maximum, field=field)
+        if cleaned in result:
+            raise LovetreeRequestError(f"{field} has duplicates")
+        result.append(cleaned)
+    return result
+
+
+def validate_lovetree_input(value: Any) -> dict[str, Any]:
+    reject_private_fields(value)
+    if not isinstance(value, dict) or set(value) != _REQUEST_FIELDS:
+        raise LovetreeRequestError("lovetree_assistant request fields are invalid")
+    if value["mode"] != "capture":
+        # Phase 1 deliberately rejects tree_tidy and intro rather than silently
+        # treating them as capture.
+        raise LovetreeRequestError("only capture mode is available")
+    user_hash = value["user_hash"]
+    if not isinstance(user_hash, str) or not _USER_HASH.fullmatch(user_hash):
+        raise LovetreeRequestError("a hashed user id is required")
+    capture = value["capture"]
+    if not isinstance(capture, dict) or set(capture) != _CAPTURE_FIELDS:
+        raise LovetreeRequestError("capture fields are invalid")
+    video = capture["video"]
+    if not isinstance(video, dict) or set(video) != _VIDEO_FIELDS:
+        raise LovetreeRequestError("capture video fields are invalid")
+    url = _required_text(video["url"], maximum=2048, field="video url")
+    parsed_url = urlsplit(url)
+    if parsed_url.scheme not in {"http", "https"} or not parsed_url.netloc:
+        raise LovetreeRequestError("video url is invalid")
+    normalized_video = {
+        "url": url,
+        "id": _required_text(video["id"], maximum=200, field="video id"),
+        "title": _required_text(video["title"], maximum=200, field="video title"),
+        "channel": _required_text(video["channel"], maximum=200, field="video channel"),
+        "start_seconds": _seconds(video["start_seconds"], field="video start"),
+        "end_seconds": _seconds(video["end_seconds"], field="video end"),
+    }
+    if normalized_video["end_seconds"] < normalized_video["start_seconds"]:
+        raise LovetreeRequestError("video range is invalid")
+    draft = capture["draft"]
+    if not isinstance(draft, dict) or set(draft) != _DRAFT_FIELDS:
+        raise LovetreeRequestError("capture draft fields are invalid")
+    tree_id = draft["tree_id"]
+    if tree_id is not None and not isinstance(tree_id, str):
+        raise LovetreeRequestError("draft tree id is invalid")
+    normalized_draft = {
+        "title": _bounded_text(draft["title"], maximum=LOVETREE_TITLE_MAX_CHARS, field="draft title"),
+        "tags": _string_list(draft["tags"], limit=50, maximum=100, field="draft tags"),
+        "memo": _bounded_text(draft["memo"], maximum=4000, field="draft memo"),
+        "tree_id": tree_id.strip() if isinstance(tree_id, str) and tree_id.strip() else None,
+    }
+    if normalized_draft["tree_id"] is not None and not _ID.fullmatch(normalized_draft["tree_id"]):
+        raise LovetreeRequestError("draft tree id is invalid")
+    trees = capture["trees"]
+    if not isinstance(trees, list) or len(trees) > LOVETREE_TREE_LIMIT:
+        raise LovetreeRequestError("tree summary list is invalid")
+    normalized_trees: list[dict[str, Any]] = []
+    seen_trees: set[str] = set()
+    for tree in trees:
+        if not isinstance(tree, dict) or set(tree) != _TREE_FIELDS:
+            raise LovetreeRequestError("tree summary fields are invalid")
+        summary_id = tree["id"]
+        if not isinstance(summary_id, str) or not _ID.fullmatch(summary_id) or summary_id in seen_trees:
+            raise LovetreeRequestError("tree summary id is invalid")
+        if (isinstance(tree["moment_count"], bool) or not isinstance(tree["moment_count"], int)
+                or not 0 <= tree["moment_count"] <= 1_000_000):
+            raise LovetreeRequestError("tree moment count is invalid")
+        seen_trees.add(summary_id)
+        normalized_trees.append({
+            "id": summary_id,
+            "name": _required_text(tree["name"], maximum=200, field="tree name"),
+            "tags": _string_list(tree["tags"], limit=LOVETREE_TREE_TAG_LIMIT,
+                                 maximum=100, field="tree tags"),
+            "moment_count": tree["moment_count"],
+        })
+    messages = value["messages"]
+    if not isinstance(messages, list) or len(messages) > LOVETREE_MESSAGE_TURN_LIMIT:
+        raise LovetreeRequestError("message turn limit is invalid")
+    normalized_messages: list[dict[str, str]] = []
+    for message in messages:
+        if not isinstance(message, dict) or set(message) != _MESSAGE_FIELDS:
+            raise LovetreeRequestError("message fields are invalid")
+        if message["role"] not in {"user", "assistant"}:
+            raise LovetreeRequestError("message role is invalid")
+        normalized_messages.append({
+            "role": message["role"],
+            "content": _required_text(message["content"], maximum=LOVETREE_MESSAGE_MAX_CHARS,
+                                      field="message content"),
+        })
+    return {
+        "mode": "capture",
+        "capture": {
+            "video": normalized_video,
+            "draft": normalized_draft,
+            "trees": normalized_trees,
+        },
+        "messages": normalized_messages,
+        "user_hash": user_hash.lower(),
+    }
+
+
+def assistant_prompt_context(request: dict[str, Any]) -> dict[str, Any]:
+    """The complete model context; the usage hash is deliberately excluded."""
+    return {
+        "mode": request["mode"],
+        "capture": request["capture"],
+        "messages": request["messages"],
+    }
+
+
+def render_assistant_prompt(request: dict[str, Any]) -> tuple[str, str]:
+    return (
+        "러브트리 capture 대화 도우미로 답하세요. 반드시 JSON 객체 하나만 반환하고 "
+        "앞뒤 설명이나 코드 묶음을 붙이지 마세요. 형식은 "
+        '{"text":"한국어 3~5문장","proposals":{"title":"선택","tags":["선택"],'
+        '"memo":"선택","tree_id":"선택"}} 입니다. text와 proposals는 독립적이며, '
+        "사용자가 검토하기 전에는 어떤 칸도 저장하지 않습니다. proposals의 tree_id는 "
+        "요청에 있는 trees의 id 중 하나만 고르고 확신이 없으면 생략하세요. 개인정보나 "
+        "다른 사람의 자료를 추측하지 말고, 주어진 capture 맥락 안에서 짧게 답하세요.",
+        json.dumps(assistant_prompt_context(request), ensure_ascii=False, separators=(",", ":")),
+    )
+
+
+def _unavailable_answer() -> dict[str, Any]:
+    return {
+        "text": "지금은 답변을 만들 수 없습니다. 잠시 후 다시 시도해 주세요.",
+        "status": "unavailable",
+        "proposals": {},
+    }
+
+
+def _limited_answer() -> dict[str, Any]:
+    return {"text": "오늘은 여기까지예요.", "status": "limited", "proposals": {}}
+
+
+def validate_model_answer(raw: Any, request: dict[str, Any]) -> dict[str, Any]:
+    """Rebuild prose and proposals through an allowlist; never echo model extras."""
+    if not isinstance(raw, dict):
+        return _unavailable_answer()
+    text = raw.get("text")
+    if not isinstance(text, str) or not text.strip():
+        return _unavailable_answer()
+    completed = True
+    text = text.strip()
+    if len(text) > LOVETREE_ANSWER_MAX_CHARS:
+        text = text[:LOVETREE_ANSWER_MAX_CHARS]
+        completed = False
+    supplied = raw.get("proposals")
+    if not isinstance(supplied, dict):
+        return {"text": text, "status": "partial", "proposals": {}}
+    if set(supplied) - _PROPOSAL_FIELDS:
+        completed = False
+    proposals: dict[str, Any] = {}
+    title = supplied.get("title")
+    if title is not None:
+        if isinstance(title, str) and title.strip() and len(title.strip()) <= LOVETREE_TITLE_MAX_CHARS:
+            proposals["title"] = title.strip()
+        else:
+            completed = False
+    tags = supplied.get("tags")
+    if tags is not None:
+        if not isinstance(tags, list):
+            completed = False
+        else:
+            cleaned_tags: list[str] = []
+            for tag in tags:
+                if (not isinstance(tag, str) or not tag.strip()
+                        or len(tag.strip()) > LOVETREE_TAG_MAX_CHARS or tag.strip() in cleaned_tags):
+                    completed = False
+                    continue
+                cleaned_tags.append(tag.strip())
+            if len(cleaned_tags) > LOVETREE_TAG_LIMIT:
+                cleaned_tags = cleaned_tags[:LOVETREE_TAG_LIMIT]
+                completed = False
+            proposals["tags"] = cleaned_tags
+    memo = supplied.get("memo")
+    if memo is not None:
+        if isinstance(memo, str) and len(memo.strip()) <= LOVETREE_MEMO_MAX_CHARS:
+            if memo.strip():
+                proposals["memo"] = memo.strip()
+        else:
+            completed = False
+    candidate_tree = supplied.get("tree_id")
+    if candidate_tree is not None:
+        allowed_trees = {tree["id"] for tree in request["capture"]["trees"]}
+        if isinstance(candidate_tree, str) and candidate_tree in allowed_trees:
+            proposals["tree_id"] = candidate_tree
+        else:
+            # Unknown tree authority is discarded, never repaired by guessing.
+            completed = False
+    return {
+        "text": text,
+        "status": "ok" if completed else "partial",
+        "proposals": proposals,
+    }
+
+
+class LovetreeAssistantModel:
+    def __init__(self, complete, *, rank_source: Any | None = None):
+        self.complete = complete
+        self.rank_source = rank_source
+        self.last_rank: int | None = None
+        self.last_attempts: list[dict[str, Any]] = []
+
+    async def generate(self, request: dict[str, Any]) -> dict[str, Any]:
+        system, user = render_assistant_prompt(request)
+        try:
+            text = await self.complete(system=system, user=user)
+        finally:
+            if self.rank_source is not None:
+                self.last_rank = getattr(self.rank_source, "last_rank", None)
+                self.last_attempts = list(getattr(self.rank_source, "last_attempts", []))
+        candidate = extract_first_json_object(text)
+        if candidate is None:
+            return _unavailable_answer()
+        try:
+            raw = json.loads(candidate)
+        except (json.JSONDecodeError, TypeError):
+            return _unavailable_answer()
+        return validate_model_answer(raw, request)
+
+
+def _utc_day() -> str:
+    return datetime.now(timezone.utc).date().isoformat()
+
+
+class LovetreeAssistantService:
+    def __init__(self, model: Any, ledger: LovetreeLedger, *,
+                 daily_limit: int = LOVETREE_DAILY_LIMIT_DEFAULT,
+                 clock=time.perf_counter, day_factory=_utc_day):
+        if isinstance(daily_limit, bool) or not isinstance(daily_limit, int) or daily_limit < 1:
+            raise ValueError("lovetree daily limit must be positive")
+        self.model = model
+        self.ledger = ledger
+        self.daily_limit = daily_limit
+        self.clock = clock
+        self.day_factory = day_factory
+
+    async def assist(self, incoming: Any) -> dict[str, Any]:
+        started = self.clock()
+        status = "unavailable"
+        rank: int | None = None
+        text = ""
+        try:
+            request = validate_lovetree_input(incoming)
+            allowed = await self.ledger.reserve(
+                user_hash=request["user_hash"], day=self.day_factory(), limit=self.daily_limit,
+            )
+            if not allowed:
+                answer = _limited_answer()
+            else:
+                try:
+                    answer = await self.model.generate(request)
+                except Exception:
+                    answer = _unavailable_answer()
+            status = answer["status"]
+            text = answer["text"]
+            if status in {"ok", "partial"}:
+                rank = getattr(self.model, "last_rank", None)
+            return {
+                "text": text,
+                "status": status,
+                "rank": rank,
+                "elapsed_ms": max(0, int((self.clock() - started) * 1000)),
+                "proposals": answer["proposals"],
+            }
+        finally:
+            await self.ledger.record(
+                status=status,
+                elapsed_ms=max(0, int((self.clock() - started) * 1000)),
+                rank=rank,
+                char_count=len(text),
+            )
+
+
+def validate_service_state(app_state: Any) -> LovetreeAssistantService:
+    service = getattr(app_state, "lovetree_assistant_service", None)
+    if not isinstance(service, LovetreeAssistantService):
+        raise RuntimeError("lovetree_assistant service is not configured")
+    return service

@@ -1,0 +1,140 @@
+"""#9622 POST-only lovetree_assistant SSE and one-shot JSON windows."""
+from __future__ import annotations
+
+import asyncio
+import hmac
+import json
+import os
+from typing import Any
+
+from starlette.requests import Request
+from starlette.responses import JSONResponse, StreamingResponse
+from starlette.routing import Route, Router
+
+from .lovetree_assistant import (
+    InMemoryLovetreeLedger,
+    LovetreeAssistantModel,
+    LovetreeAssistantService,
+    LovetreeRequestError,
+    validate_lovetree_input,
+)
+from .lovetree_assistant_runtime import (
+    LOVETREE_CLIENT_KEY_ENV,
+    LOVETREE_STORE_PATH_ENV,
+    FormalFreeLovetreeClient,
+    SqliteLovetreeStore,
+    daily_limit_setting,
+)
+
+LOVETREE_ASSISTANT_PATH = "/v1/tasks/lovetree_assistant"
+LOVETREE_APP_ID_HEADER = "x-padiem-app-id"
+LOVETREE_APP_KEY_HEADER = "x-padiem-app-key"
+LOVETREE_REQUEST_BODY_MAX_BYTES = 65536  # tier-limit-keep: 1 bounded capture context
+LOVETREE_HEARTBEAT_SECONDS = 12.0  # tier-limit-keep: 1 agreed 10--15 second connection keepalive
+LOVETREE_TEXT_CHUNK_CHARS = 24
+_JSON_HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
+_SSE_HEADERS = {
+    "Cache-Control": "no-cache, no-transform",
+    "X-Accel-Buffering": "no",
+    "Connection": "keep-alive",
+    "X-Content-Type-Options": "nosniff",
+}
+
+
+def _error(code: str, message: str, status: int) -> JSONResponse:
+    return JSONResponse({"error": {"code": code, "message": message}},
+                        status_code=status, headers=_JSON_HEADERS)
+
+
+async def _secret(binding_name: str) -> str:
+    from .worker_env import load_request_secret, scoped_secret
+
+    await load_request_secret(binding_name)
+    scoped = scoped_secret(binding_name)
+    if scoped is not None:
+        return scoped
+    return os.environ.get(binding_name, "")
+
+
+async def _read_json(request: Request) -> Any:
+    length = request.headers.get("content-length")
+    if length and length.isdigit() and int(length) > LOVETREE_REQUEST_BODY_MAX_BYTES:
+        raise LovetreeRequestError("request too large")
+    payload = bytearray()
+    async for chunk in request.stream():
+        payload.extend(chunk)
+        if len(payload) > LOVETREE_REQUEST_BODY_MAX_BYTES:
+            raise LovetreeRequestError("request too large")
+    try:
+        return json.loads(payload.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise LovetreeRequestError("request is not JSON") from None
+
+
+def _sse(event: str, payload: dict[str, Any]) -> str:
+    data = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    return f"event: {event}\ndata: {data}\n\n"
+
+
+async def _stream_answer(service: LovetreeAssistantService, body: dict[str, Any]):
+    """Keep the connection alive while the one shared rank walk is pending."""
+    task = asyncio.create_task(service.assist(body))
+    try:
+        while True:
+            done, _ = await asyncio.wait({task}, timeout=LOVETREE_HEARTBEAT_SECONDS)
+            if task in done:
+                break
+            yield ": ping\n\n"
+        answer = await task
+    finally:
+        if not task.done():
+            task.cancel()
+    for offset in range(0, len(answer["text"]), LOVETREE_TEXT_CHUNK_CHARS):
+        yield _sse("delta", {"delta": answer["text"][offset:offset + LOVETREE_TEXT_CHUNK_CHARS]})
+    yield _sse("complete", {
+        "status": answer["status"],
+        "rank": answer["rank"],
+        "elapsed_ms": answer["elapsed_ms"],
+        "proposals": answer["proposals"],
+    })
+
+
+def _service(request: Request) -> LovetreeAssistantService:
+    service = getattr(request.app.state, "lovetree_assistant_service", None)
+    if service is None:
+        model_client = FormalFreeLovetreeClient()
+        store_path = os.environ.get(LOVETREE_STORE_PATH_ENV, "").strip()
+        ledger = SqliteLovetreeStore(store_path) if store_path else InMemoryLovetreeLedger()
+        service = LovetreeAssistantService(
+            LovetreeAssistantModel(model_client.complete, rank_source=model_client),
+            ledger,
+            daily_limit=daily_limit_setting(),
+        )
+        request.app.state.lovetree_assistant_service = service
+    return service
+
+
+async def lovetree_assistant(request: Request):
+    secret = await _secret(LOVETREE_CLIENT_KEY_ENV)
+    if not secret:
+        return _error("lovetree_client_key_unconfigured", "러브트리 대화 창구를 사용할 수 없습니다.", 503)
+    app_id = request.headers.get(LOVETREE_APP_ID_HEADER, "")
+    presented = request.headers.get(LOVETREE_APP_KEY_HEADER, "")
+    if app_id != "lovetree" or not hmac.compare_digest(presented, secret):
+        return _error("lovetree_app_unauthorized", "앱 인증이 필요합니다.", 401)
+    try:
+        body = validate_lovetree_input(await _read_json(request))
+    except LovetreeRequestError:
+        return _error("lovetree_request_invalid", "입력 형식이 올바르지 않습니다.", 400)
+    service = _service(request)
+    if request.query_params.get("format") == "json":
+        answer = await service.assist(body)
+        return JSONResponse(answer, headers=_JSON_HEADERS)
+    return StreamingResponse(
+        _stream_answer(service, body),
+        media_type="text/event-stream",
+        headers=_SSE_HEADERS,
+    )
+
+
+router = Router([Route(LOVETREE_ASSISTANT_PATH, lovetree_assistant, methods=["POST"])])
