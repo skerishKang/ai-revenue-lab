@@ -1389,6 +1389,16 @@ async def stream_platform_chat_completions(
         )
         raise UpstreamServerError() from exc
 
+    if not saw_done and spec.stream_done_on_finish and last_finish_reason == "stop":
+        # This upstream closes the stream after the finish chunk and never
+        # sends the sentinel; the Provider row opted into accepting that end.
+        # The empty-answer rule stays exactly as for a "[DONE]"-terminated
+        # stream: finishing without answer text is not a success.
+        if not saw_text:
+            raise UpstreamEmptyAnswer(last_finish_reason, streamed=True)
+        yield StreamEvent(done=True, finish_reason=last_finish_reason)
+        return
+
     if not saw_done:
         raise malformed("missing_done", provider=platform_provider_id, model=model_id, path="stream")
 

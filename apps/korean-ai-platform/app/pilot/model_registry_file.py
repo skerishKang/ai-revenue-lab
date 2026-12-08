@@ -167,7 +167,7 @@ _REQUIRED_PROVIDER_KEYS = {
     "base_origin", "allowed_hosts", "credential_source",
     "credential_binding_name", "enabled",
 }
-_OPTIONAL_PROVIDER_KEYS = {"extra_headers", "display_name", "wire_format"}
+_OPTIONAL_PROVIDER_KEYS = {"extra_headers", "display_name", "wire_format", "stream_done_on_finish"}
 _REQUIRED_ROOT_KEYS = {"schema_version", "comment", "providers", "models", "groups"}
 _OPTIONAL_ROOT_KEYS = {"retired_models", "conversation_model_selection"}
 CONVERSATION_MODEL_SELECTION: dict[str, bool] = {}
@@ -629,6 +629,8 @@ def validate_registry(data: dict) -> dict:
         _validated_headers(entry.get("extra_headers"))
         if "wire_format" in entry and entry["wire_format"] != CHAT_COMPLETIONS:
             raise ModelRegistryError("unsupported configurable provider format")
+        if "stream_done_on_finish" in entry and type(entry["stream_done_on_finish"]) is not bool:
+            raise ModelRegistryError("invalid provider stream completion option")
         if "display_name" in entry and (
             not isinstance(entry["display_name"], str) or not entry["display_name"].strip()
             or not entry["display_name"].isprintable()
@@ -786,6 +788,7 @@ def install_models(data:dict|None=None) -> None:
             allowed_hosts=tuple(raw["allowed_hosts"]),
             enabled=raw["enabled"],
             extra_headers=tuple(raw.get("extra_headers", {}).items()),
+            stream_done_on_finish=bool(raw.get("stream_done_on_finish", False)),
         ))
     for index, raw in enumerate(data["models"]):
         # #6838/#6890: the reasoning block reaches the catalog here. Before
