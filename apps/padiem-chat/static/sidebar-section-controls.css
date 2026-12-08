@@ -18,7 +18,7 @@ html body .app-shell .sidebar :is(#projectsSection, #historySection, #runsSectio
   align-items: center;
   justify-content: flex-start;
   gap: 6px;
-  margin: 6px 10px 4px;
+  margin: 12px 10px 8px;
   padding: 0;
 }
 html body .app-shell .sidebar :is(#projectsSection, #historySection, #runsSection) > .section-heading-row > h2,
@@ -87,15 +87,47 @@ html body .app-shell .claw-disclosure[open] > .claw-disclosure-summary .sidebar-
  * 밀어 빈 공간을 만들므로, 접혔을 때만 그 마진을 거둔다. 펼치면 지금처럼
  * 목록이 이 구역을 채우고 목록 안에서 스크롤한다.
  * #9564 2차: recent work sits between recent chats and the footer, so the
- * same rule covers it — both folded leaves the tools directly attached.
- * Its heading row is tighter than the other zones (no 12px top margin, 4px
- * below) so adding the zone does not push the pinned account/legal stack
- * past short viewports. */
+ * same rule covers it — both folded leaves the tools directly attached. */
 html body .app-shell .sidebar:has(> #historySection.is-collapsed:not([hidden])) .sidebar-footer,
-html body .app-shell .sidebar:has(> #runsSection.is-collapsed:not([hidden])) .sidebar-footer,
-html body .app-shell .sidebar:has(> #runsSection.is-collapsed:not([hidden])) :is(.sidebar-bottom-tools, .sidebar-bottom) {
+html body .app-shell .sidebar:has(> #runsSection.is-collapsed:not([hidden])) .sidebar-footer {
   margin-top: 0;
-  padding-top: 0;
 }
 /* #9564 2차: sidebar recent-work rows — one line, name left, status right.
  * Scrolls inside its own zone; the row keeps the section heading visible. */
+html body .app-shell .sidebar #runsList {
+  max-height: 240px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-width: thin;
+}
+.sidebar .sidebar-run-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  margin: 0;
+  padding: 6px 10px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+.sidebar button.sidebar-run-row {
+  cursor: pointer;
+}
+.sidebar .sidebar-run-row-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sidebar .sidebar-run-row-status {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+}

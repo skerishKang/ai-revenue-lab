@@ -114,7 +114,7 @@ def test_css_loaded_last_and_both_section_headings_start_on_same_axis():
     ])
     assert heading == {
         "display": "flex", "align-items": "center", "justify-content": "flex-start",
-        "gap": "6px", "margin": "6px 10px 4px", "padding": "0",
+        "gap": "6px", "margin": "12px 10px 8px", "padding": "0",
     }
     # #9564: the h2 became the button label span; the cell axis contract is unchanged.
     h2, = (rule.declarations for rule in rules if rule.selectors == [

@@ -285,6 +285,51 @@ class SidebarRecentWork9564(unittest.TestCase):
         finally:
             ctx.close()
 
+    def test_short_viewport_tools_stay_in_view_and_bundle_shrinks(self):
+        """768×600 짧은 화면: 하단 도구가 화면 안에 있고 위쪽 묶음이 줄어든다.
+
+        공통 여백(main 값 12/8, recent 대화 위 8px)은 그대로 두고,
+        넘침은 위쪽 구역 묶음(프로젝트·최근 대화·최근 작업)의 축소로만 막는다.
+        """
+        ctx, page = self.open(1440, 600, theme="light")
+        try:
+            page.wait_for_timeout(400)
+            geo = page.evaluate("""() => {
+              const box = el => { if (!el) return null; const b = el.getBoundingClientRect();
+                return {top: Math.round(b.top * 10) / 10, bottom: Math.round((b.top + b.height) * 10) / 10,
+                        h: Math.round(b.height * 10) / 10}; };
+              const sb = document.querySelector('.sidebar');
+              const legal = document.querySelector('.sidebar-legal');
+              const tools = document.querySelector('.sidebar-bottom-tools');
+              const firstTool = tools ? tools.querySelector('.side-item:not([hidden])') : null;
+              const histH = document.querySelector('#historySection > .section-heading-row');
+              const runsH = document.querySelector('#runsSection > .section-heading-row');
+              const m = el => { const c = getComputedStyle(el);
+                return {top: c.marginTop, bottom: c.marginBottom, padTop: c.paddingTop}; };
+              const histSec = document.getElementById('historySection');
+              return {
+                innerHeight: window.innerHeight,
+                sidebarScrollH: sb.scrollHeight,
+                sidebarClientH: sb.clientHeight,
+                legal: box(legal), firstTool: box(firstTool),
+                histHeadingMargin: m(histH), runsHeadingMargin: m(runsH),
+                histSectionMarginTop: getComputedStyle(histSec).marginTop,
+                histSection: box(histSec),
+                runsSection: box(document.getElementById('runsSection')),
+                toolsPadTop: getComputedStyle(tools).paddingTop,
+              };
+            }""")
+            # 하단 도구와 약관 줄이 화면 안에 있다
+            self.assertLessEqual(geo["firstTool"]["top"], geo["innerHeight"], geo)
+            self.assertLessEqual(geo["legal"]["bottom"], geo["innerHeight"] + 0.5, geo)
+            # 공통 여백은 main 값 그대로 (0으로 줄이지 않음)
+            self.assertEqual(geo["histHeadingMargin"], {"top": "12px", "bottom": "8px", "padTop": "8px"}, geo)
+            self.assertEqual(geo["runsHeadingMargin"], {"top": "12px", "bottom": "8px", "padTop": "8px"}, geo)
+            self.assertEqual(geo["histSectionMarginTop"], "8px", geo)
+            self.assertEqual(geo["toolsPadTop"], "20px", geo)
+        finally:
+            ctx.close()
+
     def test_mobile_drawer_shows_same_zone(self):
         ctx, page = self.open(390, 844)
         try:

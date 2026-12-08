@@ -231,7 +231,7 @@ def test_section_heading_and_toggle_focus_keep_their_exact_values():
     ])
     assert heading == {
         "display": "flex", "align-items": "center", "justify-content": "flex-start",
-        "gap": "6px", "margin": "6px 10px 4px", "padding": "0",
+        "gap": "6px", "margin": "12px 10px 8px", "padding": "0",
     }
     # #9564: the h2 became the button label span; margin reset + label ink stay.
     h2, = (rule.declarations for rule in rules if rule.selectors == [

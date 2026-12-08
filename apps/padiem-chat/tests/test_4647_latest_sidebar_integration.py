@@ -16,6 +16,10 @@ from app import worker_config
 
 
 def _desktop_rules():
+    # #9579 redo: the short-viewport block is nested inside the desktop
+    # block, so its media is the joined condition. Base desktop rules still
+    # come from the plain desktop bucket; the nested bucket is read
+    # separately by the spill test.
     return css_media_view("sidebar.css")["(min-width: 921px)"]
 
 
@@ -25,7 +29,10 @@ def _declarations_for(fragment: str) -> dict[str, str]:
         if any(fragment in selector for selector in rule.selectors)
     ]
     assert rules, fragment
-    return dict(rules[0].declarations)
+    merged: dict[str, str] = {}
+    for rule in rules:
+        merged.update(rule.declarations)
+    return merged
 
 
 def test_owner_exact_menu_order_reuses_existing_chat_claw_search_buttons():
@@ -111,7 +118,7 @@ def test_single_divider_only_between_project_and_history_preserves_scroll():
     pseudo_selector = f"{section_selector} > .section-heading-row::before"
     section, = (rule for rule in rules[""] if rule.selectors == [section_selector])
     assert "border-top" not in section.declarations
-    assert section.declarations["margin-top"] == "0"
+    assert section.declarations["margin-top"] == "8px"
     assert section.declarations["margin-right"] == "calc(-1 * var(--history-scrollbar-w, 0px))"
     divider, = (rule for rule in rules[""] if rule.selectors == [pseudo_selector])
     assert divider.declarations["border-top"] == edge
@@ -119,8 +126,8 @@ def test_single_divider_only_between_project_and_history_preserves_scroll():
     assert divider.declarations["pointer-events"] == "none"
 
     mobile = {name: rule.declarations for rule in rules["(max-width: 920px)"] for name in rule.selectors}
-    assert mobile[f"{selector} #historyList"]["overflow-y"] == "auto"
-    assert mobile[f"{selector} #historyList"]["max-height"] == "min(44dvh, 360px)"
+    assert mobile[f"{selector} :is(#historyList, #runsList)"]["overflow-y"] == "auto"
+    assert mobile[f"{selector} :is(#historyList, #runsList)"]["max-height"] == "min(44dvh, 360px)"
     assert mobile[f"{selector} .sidebar-bottom"]["margin-top"] == "0"
     assert _declarations_for(".sidebar-bottom")["margin-top"] == "auto"
 
@@ -144,10 +151,17 @@ def test_desktop_history_section_can_never_spill_under_the_pinned_account_stack(
     ]
     assert sidebar_rules
     assert dict(sidebar_rules[0].declarations).get("overflow-y") == "auto"
+    # #9579 redo: short desktop viewports pin the bottom stack sticky inside
+    # the column scrollport; the base desktop rule keeps it in flow.
     footer = _declarations_for(".sidebar-bottom")
     assert {key: footer[key] for key in ("position", "bottom", "margin-top")} == {
         "position": "static", "bottom": "auto", "margin-top": "auto"
     }
+    short = css_media_view("sidebar.css")["(min-width: 921px) and (max-height: 800px)"]
+    pinned = {name: rule.declarations for rule in short for name in rule.selectors}
+    assert pinned["html body .app-shell .sidebar :is(.sidebar-bottom-tools, .sidebar-bottom)"][
+        "position"] == "sticky"
+    assert pinned["html body .app-shell .sidebar .sidebar-bottom"]["margin-top"] == "0"
 
 
 def test_history_list_remains_the_single_desktop_conversation_scrollport():

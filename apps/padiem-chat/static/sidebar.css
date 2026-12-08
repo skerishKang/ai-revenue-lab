@@ -702,6 +702,15 @@ html body .app-shell .sidebar .sidebar-bottom {
   html body .app-shell .sidebar > :not(#historySection) {
     flex-shrink: 0;
   }
+  html body .app-shell .sidebar > :is(#projectsSection, #historySection, #runsSection):not([hidden]) {
+    flex-shrink: 1;
+    min-height: 0;
+  }
+  /* #9579 redo: the column never scrolls as a whole. On short desktop
+     viewports the upper zone bundle (projects, recent chats, recent work)
+     is the only scrollport; the bottom tools and account stack stay pinned
+     instead of being pushed past the viewport. The bundle scrolls as a
+     whole, so list rows keep their natural height. */
   html body .app-shell .sidebar :is(#projectsSection, #workspaceNav) {
     flex: 0 1 auto;
     min-height: 90px;
@@ -710,8 +719,7 @@ html body .app-shell .sidebar .sidebar-bottom {
     overflow-y: auto;
     overflow-x: hidden;
   }
-  html body .app-shell .sidebar #historySection:not([hidden]),
-  html body .app-shell .sidebar #runsSection:not([hidden]):not(.is-collapsed) {
+  html body .app-shell .sidebar :is(#historySection:not([hidden]), #runsSection:not([hidden]):not(.is-collapsed)) {
     flex: 1 1 0;
     display: flex;
     flex-direction: column;
@@ -722,14 +730,11 @@ html body .app-shell .sidebar .sidebar-bottom {
        #historyList below stays the single scrollport for the conversation list. */
     overflow: hidden;
   }
-  html body .app-shell .sidebar #historySection.is-collapsed:not([hidden]),
-  html body .app-shell .sidebar #runsSection.is-collapsed:not([hidden]),
-  html body .app-shell .sidebar #historySection > .section-heading-row,
-  html body .app-shell .sidebar #runsSection > .section-heading-row {
+  html body .app-shell .sidebar :is(#historySection, #runsSection).is-collapsed:not([hidden]),
+  html body .app-shell .sidebar :is(#historySection, #runsSection) > .section-heading-row {
     flex: 0 0 auto;
   }
-  html body .app-shell .sidebar #historyList,
-  html body .app-shell .sidebar #runsList {
+  html body .app-shell .sidebar :is(#historyList, #runsList) {
     flex: 1 1 auto;
     min-height: 0;
     overflow-x: hidden;
@@ -742,6 +747,28 @@ html body .app-shell .sidebar .sidebar-bottom {
     /* Fade only the last few pixels; glass disables this mask to preserve backdrop contrast. */
     -webkit-mask-image: var(--sidebar-history-edge-mask, linear-gradient(to bottom, black calc(100% - 8px), transparent));
     mask-image: var(--sidebar-history-edge-mask, linear-gradient(to bottom, black calc(100% - 8px), transparent));
+  }
+  /* #9579 redo: short desktop viewports — the upper zone bundle scrolls as
+     one inside the column scrollport while the bottom tools and account
+     stack stay pinned. Both list sections keep natural height (capped
+     lists), so rows stay readable instead of crushing to a sliver. */
+  @media (max-height: 800px) {
+    html body .app-shell .sidebar > :is(#projectsSection, #historySection, #runsSection):not([hidden]) {
+      flex: 0 0 auto;
+      min-height: 0;
+    }
+    html body .app-shell .sidebar :is(#historyList, #runsList) {
+      flex: 0 0 auto;
+      max-height: min(44dvh, 360px);
+    }
+    html body .app-shell .sidebar :is(.sidebar-bottom-tools, .sidebar-bottom) {
+      position: sticky;
+      bottom: 0;
+      flex-shrink: 0;
+    }
+    html body .app-shell .sidebar .sidebar-bottom {
+      margin-top: 0;
+    }
   }
   html body .app-shell .sidebar .sidebar-bottom {
     flex: 0 0 auto;
@@ -768,8 +795,7 @@ html body .app-shell .sidebar .sidebar-bottom {
     min-height: 0;
     overflow: visible;
   }
-  html body .app-shell .sidebar #historyList,
-  html body .app-shell .sidebar #runsList {
+  html body .app-shell .sidebar :is(#historyList, #runsList) {
     min-height: 0;
     max-height: min(44dvh, 360px);
     overflow-x: hidden;
@@ -789,14 +815,13 @@ html body .app-shell .sidebar .sidebar-bottom {
    #9556: 제목 행 ::before가 원래 구역 border-top과 같은 위치·폭에 선을 그린다.
    실측한 막대 두께만큼 구역을 넓혀도 선·제목·안내 글의 폭은 유지한다. */
 html body .app-shell .sidebar #historySection:not([hidden]) {
-  margin-top: 0;
+  margin-top: 8px;
   margin-right: calc(-1 * var(--history-scrollbar-w, 0px));
 }
-html body .app-shell .sidebar #historySection:not([hidden]) > .section-heading-row,
-html body .app-shell .sidebar #runsSection:not([hidden]) > .section-heading-row {
+html body .app-shell .sidebar :is(#historySection, #runsSection):not([hidden]) > .section-heading-row {
   position: relative;
   margin-right: calc(10px + var(--history-scrollbar-w, 0px));
-  padding-top: 0;
+  padding-top: 8px;
 }
 html body .app-shell .sidebar #historySection:not([hidden]) > .section-heading-row::before {
   content: "";
