@@ -12,7 +12,7 @@
   "use strict";
 
   function administrator() {
-    return window.PadiemTierSelection?.adminLane?.() === true;
+    return window.PadiemTierSelection?.isAdministrator?.() === true;
   }
 
   function status(tier, memberStatus) {

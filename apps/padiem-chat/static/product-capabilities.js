@@ -2295,7 +2295,6 @@
       return true;
     },
     available: () => availableTiers(), isAdministrator: () => adminAvailable && adminVerified,
-    adminLane: () => adminAvailable && adminVerified,
     open: openModePanel,
     close: () => closeModePanel({ restoreFocus: true }),
     ready: tierSelectionReady,
