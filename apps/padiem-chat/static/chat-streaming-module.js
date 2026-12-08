@@ -420,6 +420,13 @@
             showVerifiedClawRecovery(verifiedClawRecovery.state());
             return true;
           }
+          // #9632 후속: 실패로 저장된 턴의 대화 ID를 이어받아 재시도가 같은
+          // 대화에 닿는다(새 대화가 생기지 않는다).
+          if (data && typeof data.conversation_id === "string" && data.conversation_id) {
+            contextSnapshot.conversationId = data.conversation_id;
+            deps.conversationState.setConversationId?.(data.conversation_id, contextSnapshot.product);
+            window.PadiemConversationOptions?.saveForNewConversation?.(data.conversation_id, contextSnapshot);
+          }
           const clawFailure = clawGeneralRequest
             ? deps.clawGeneralFailure(data && data.error ? data.error.code : "")
             : null;

@@ -196,8 +196,13 @@
     if (!box) return;
     const heading = box.querySelector("strong");
     const body = box.querySelector("p");
-    if (heading) heading.textContent = copy("답이 늦었습니다.", "The response timed out.");
-    if (body) body.textContent = copy(
+    // #9632 후속: 서버가 원인별 고정 문구로 구분한 멈춤 표시는 덮어쓰지 않는다.
+    const bodyText = body ? body.textContent || "" : "";
+    const stalled = bodyText.startsWith("모델 응답이 멈췄습니다");
+    if (heading) heading.textContent = stalled
+      ? copy("모델 응답이 멈췄습니다.", "The response stalled.")
+      : copy("답이 늦었습니다.", "The response timed out.");
+    if (body && !stalled) body.textContent = copy(
       "정해진 시간 안에 답이 완료되지 않았습니다. 다시 시도할 수 있습니다.",
       "The response did not finish in time. You can try again."
     );
