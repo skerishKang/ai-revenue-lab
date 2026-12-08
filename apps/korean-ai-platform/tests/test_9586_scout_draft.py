@@ -822,18 +822,23 @@ def _patch_free_route(monkeypatch, decision):
     monkeypatch.setattr(tier_fallback, "effective_tier_default", lambda: decision.selected_model)
 
 
-def _typed_stream(text, *, finish_reason=None, completion_tokens=None):
+def _typed_stream(text, *, finish_reason=None, completion_tokens=None, reasoning_tokens=None):
     from app.pilot.stream_types import StreamEvent, StreamUsage
+
+    usage = None
+    if completion_tokens is not None or reasoning_tokens is not None:
+        usage = StreamUsage(
+            prompt_tokens=1,
+            completion_tokens=completion_tokens,
+            reasoning_tokens=reasoning_tokens,
+            total_tokens=completion_tokens + 1 if completion_tokens is not None else None,
+        )
 
     async def gen():
         yield StreamEvent(
             delta_content=text,
             finish_reason=finish_reason,
-            usage=StreamUsage(
-                prompt_tokens=1,
-                completion_tokens=completion_tokens,
-                total_tokens=completion_tokens + 1,
-            ) if completion_tokens is not None else None,
+            usage=usage,
         )
         yield StreamEvent(done=True, finish_reason=finish_reason)
 
@@ -970,7 +975,7 @@ async def test_bad_json_shape_log_has_shape_only_and_truncation_guess(monkeypatc
         calls.append(kwargs["model_id"])
         if len(calls) == 1:
             return _typed_stream('{"title":"x"', finish_reason="length",
-                                 completion_tokens=800)
+                                 completion_tokens=826, reasoning_tokens=819)
         if len(calls) == 2:
             return _typed_stream(prose)
         return _ok_stream(json.dumps(GOOD, ensure_ascii=False))
@@ -987,13 +992,17 @@ async def test_bad_json_shape_log_has_shape_only_and_truncation_guess(monkeypatc
     assert first["has_code_fence"] is False
     assert first["has_balanced_object"] is False
     assert first["finish_reason"] == "length"
-    assert first["completion_tokens"] == 800
+    assert first["completion_tokens"] == 826
+    assert first["reasoning_tokens"] == 819
     assert first["truncated"] is True
     second = client.last_attempts[1]
     assert second["starts_with_brace"] is False
+    assert second["reasoning_tokens"] is None
     assert second["truncated"] is False
     assert caplog.text.count("scout_bad_json_shape rank=") == 2
     assert "finish_reason=length" in caplog.text
+    assert "reasoning_tokens=819" in caplog.text
+    assert "reasoning_tokens=none" in caplog.text
     assert "truncated=True" in caplog.text
     assert "BODY_SENTINEL_DO_NOT_LOG" not in caplog.text
 
@@ -1264,4 +1273,97 @@ async def test_ledger_snapshot_mutation_is_caught(monkeypatch):
     assert client.last_rank == 2
     with pytest.raises(AssertionError):
         assert ledger.rows[0]["rank"] == 2
+
+
+# --- #9586 follow-up: scout depth off, chat depth unchanged, reasoning tokens ---
+
+
+@pytest.mark.asyncio
+async def test_scout_call_passes_depth_off_to_the_platform_lane(monkeypatch):
+    from app.pilot.conversation_policy import WireDepth
+
+    _patch_free_route(monkeypatch, _decision_with_provider("fake-provider"))
+    seen = []
+
+    def fake_call(**kwargs):
+        seen.append(kwargs)
+        return _ok_stream(json.dumps(GOOD, ensure_ascii=False))
+
+    client = FormalFreeScoutClient(caller=fake_call)
+    await client.complete(system="draft", user="{}")
+    assert seen[0]["conversation_depth"] == WireDepth(effort="none")
+    assert seen[0]["conversation_depth"].effort == "none"
+
+
+def _capturing_handler(store):
+    def handler(request):
+        store.append(json.loads(request.content))
+        return httpx.Response(200, content=_PLAT_SSE_OK,
+                              headers={"content-type": "text/event-stream"})
+    return handler
+
+
+def test_scout_depth_off_sends_none_while_chat_path_keeps_policy_default(monkeypatch):
+    """같은 모델 정책(high)이라도 스카우트는 끔(none)을, 깊이 없는 호출은
+    정책 기본값(high)을 그대로 보낸다. Chat 경로의 기본값은 바뀌지 않는다."""
+    from app.pilot import reasoning_policy as policy
+    from app.pilot.conversation_policy import WireDepth
+
+    monkeypatch.setattr(policy, "reasoning_effort_for_model", lambda model_id: "high")
+    scout_bodies: list[dict] = []
+    asyncio.run(_collect_plat(_plat_stream(
+        _plat_wire(monkeypatch, _capturing_handler(scout_bodies)),
+        conversation_depth=WireDepth(effort="none"),
+    )))
+    assert scout_bodies[0]["reasoning_effort"] == "none"
+    assert scout_bodies[0]["reasoning_effort"] != "high"
+
+    chat_bodies: list[dict] = []
+    asyncio.run(_collect_plat(_plat_stream(
+        _plat_wire(monkeypatch, _capturing_handler(chat_bodies)),
+    )))
+    assert chat_bodies[0]["reasoning_effort"] == "high"
+
+
+def test_depth_off_effort_rejected_by_name_retries_once_without_it(monkeypatch, caplog):
+    from app.pilot.conversation_policy import WireDepth
+
+    bodies: list[dict] = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        bodies.append(body)
+        if "reasoning_effort" in body:
+            return httpx.Response(
+                400, content=b'{"error":"reasoning_effort is not supported"}',
+                headers={"content-type": "application/json"},
+            )
+        return httpx.Response(200, content=_PLAT_SSE_OK,
+                              headers={"content-type": "text/event-stream"})
+
+    with caplog.at_level(logging.WARNING):
+        events = asyncio.run(_collect_plat(_plat_stream(
+            _plat_wire(monkeypatch, handler),
+            conversation_depth=WireDepth(effort="none"),
+        )))
+    assert len(bodies) == 2
+    assert bodies[0]["reasoning_effort"] == "none"
+    assert "reasoning_effort" not in bodies[1]
+    assert any(event.delta_content == "ok" for event in events)
+    assert "reasoning_effort_rejected" in caplog.text
+
+
+def test_usage_parser_reads_top_level_and_details_reasoning_tokens():
+    from app.pilot.stream_types import _usage_from_payload
+
+    top = _usage_from_payload({"completion_tokens": 826, "reasoning_tokens": 819})
+    assert top is not None and top.reasoning_tokens == 819
+    both = _usage_from_payload({
+        "completion_tokens": 826,
+        "reasoning_tokens": 819,
+        "completion_tokens_details": {"reasoning_tokens": 700},
+    })
+    assert both is not None and both.reasoning_tokens == 700
+    plain = _usage_from_payload({"completion_tokens": 10})
+    assert plain is not None and plain.reasoning_tokens is None
 

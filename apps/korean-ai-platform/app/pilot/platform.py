@@ -1240,8 +1240,10 @@ async def stream_platform_chat_completions(
         except UnsupportedModelParameter as exc:
             raise InvalidRequest(str(exc)) from exc
 
+    depth_effort_sent = False
     if conversation_depth is not None:
         body.update(conversation_depth.compatible())
+        depth_effort_sent = conversation_depth.effort is not None
         effort = conversation_depth.effort or (conversation_depth.level or "").lower()
         note_sent_reasoning(model_id, effort if effort and effort != "none" else None)
     elif reasoning_effort is not None:
@@ -1283,8 +1285,10 @@ async def stream_platform_chat_completions(
                         client, "POST", chat_url, headers=headers, json=body,
                     )
             # #6838: the same one-shot retry for the reasoning option, after the
-            # usage option had its own chance on this attempt.
-            if not native_thought_fallback and reasoning_effort is not None and 400 <= response.status_code < 500:
+            # usage option had its own chance on this attempt. An effort sent
+            # through the depth wire (for example depth off) takes the same
+            # retry: the field is dropped once, nothing else is re-sent.
+            if not native_thought_fallback and (reasoning_effort is not None or depth_effort_sent) and 400 <= response.status_code < 500:
                 if rejected_body is None:
                     rejected_body = await _read_bounded_body(
                         response, started_at=request_started,
