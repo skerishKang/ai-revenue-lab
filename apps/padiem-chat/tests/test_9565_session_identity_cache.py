@@ -41,9 +41,11 @@ def run(coro):
 @pytest.fixture(autouse=True)
 def _clean_shared():
     SHARED_CACHE.invalidate()
+    mga.invalidate_pc_tool_limits()
     generation.reset_default_store()
     yield
     SHARED_CACHE.invalidate()
+    mga.invalidate_pc_tool_limits()
     generation.reset_default_store()
 
 
@@ -394,3 +396,249 @@ def test_is_model_admin_is_memoized_per_request_only(monkeypatch):
     other = make_request(store)
     assert run(platform_model_authority.is_model_admin(other, UID)) is False
     assert calls == [UID, UID]
+
+
+# ── 실제 라우트를 타는 시험 (#9565 검토) ────────────────────────────────────
+# 아래 시험들은 무효화 함수를 직접 부르지 않고 실제 라우트(역할 삭제·로그아웃·
+# 등급 변경)를 거쳐 캐시가 비워지는지를 본다.
+
+
+def _app_request(app, cookies):
+    return SimpleNamespace(app=app, cookies=cookies, state=SimpleNamespace())
+
+
+def test_role_revoke_route_drops_cached_admin_limits():
+    from padiem_ai_core.pc_tool_limits import limits_for_admin
+
+    from test_5483_admin_model_entitlement import (
+        AUTH_STATUS,
+        build_app,
+        client_for,
+        cookies as session_cookies,
+        grant_admin_role,
+        seed_db,
+    )
+
+    db, ids = seed_db()
+    run(grant_admin_role(db, ids))
+    app = build_app(db)
+    admin_id = ids["admin"]
+
+    async def scenario():
+        async with client_for(app) as client:
+            status = await client.get(AUTH_STATUS, cookies=session_cookies(app, admin_id))
+            assert status.json()["member_grade"] == "max"
+            before = await mga.verified_pc_tool_limits(
+                _app_request(app, session_cookies(app, admin_id)), admin_id)
+            assert before == limits_for_admin(True)
+            revoked = await client.delete(
+                f"/api/admin/roles/{admin_id}",
+                cookies=session_cookies(app, ids["operator"]),
+            )
+            assert revoked.status_code == 200
+            after = await mga.verified_pc_tool_limits(
+                _app_request(app, session_cookies(app, admin_id)), admin_id)
+            assert after == limits_for_admin(False)
+            status_after = await client.get(
+                AUTH_STATUS, cookies=session_cookies(app, admin_id))
+            assert status_after.json()["member_grade"] == "free"
+
+    run(scenario())
+
+
+def test_logout_route_drops_cached_grade_and_admin_limits(monkeypatch):
+    from padiem_ai_core.pc_tool_limits import limits_for_admin
+
+    from test_5483_admin_model_entitlement import (
+        AUTH_STATUS,
+        build_app,
+        client_for,
+        cookies as session_cookies,
+        grant_admin_role,
+        seed_db,
+    )
+
+    db, ids = seed_db()
+    run(grant_admin_role(db, ids))
+    app = build_app(db)
+    admin_id = ids["admin"]
+    token = session_cookies(app, admin_id)[SESSION_COOKIE]
+    original_is_model_admin = mga.is_model_admin
+    admin_calls = []
+
+    async def counting_is_model_admin(request, user_id):
+        admin_calls.append(user_id)
+        return await original_is_model_admin(request, user_id)
+
+    async def scenario():
+        async with client_for(app) as client:
+            status = await client.get(AUTH_STATUS, cookies={SESSION_COOKIE: token})
+            assert status.json()["member_grade"] == "max"
+            assert await mga.verified_pc_tool_limits(
+                _app_request(app, {SESSION_COOKIE: token}), admin_id) == limits_for_admin(True)
+            monkeypatch.setattr(mga, "is_model_admin", counting_is_model_admin)
+            logout = await client.post("/api/auth/logout", cookies={SESSION_COOKIE: token})
+            assert logout.status_code == 200
+            # 이 조립에는 정규 권위가 묶이지 않아 가드가 꺼져 있으므로 상태 응답이
+            # 아니라, 같은 세션 재료의 다음 호출이 다시 해석하는지를 본다.
+            # 역할 자체는 남아 있어 등급 값은 그대로지만, 캐시가 비워졌다면
+            # 관리자 확인을 다시 부른다.
+            fresh = _app_request(app, {SESSION_COOKIE: token})
+            setattr(fresh.state, SESSION_VERDICT_STATE_KEY,
+                    SessionVerdict(authenticated=True, user_id=admin_id,
+                                   canonical_session_id="session_test_a"))
+            assert await mga.verified_member_grade(fresh, admin_id) == "max"
+            assert admin_calls == [admin_id]
+            assert await mga.verified_pc_tool_limits(fresh, admin_id) == limits_for_admin(True)
+            assert admin_calls == [admin_id, admin_id]
+
+    run(scenario())
+
+
+def test_grade_change_route_drops_cached_grade():
+    from test_5483_admin_model_entitlement import (
+        AUTH_STATUS,
+        build_app,
+        client_for,
+        cookies as session_cookies,
+        seed_db,
+    )
+
+    db, ids = seed_db()
+    app = build_app(db)
+    plus_id = ids["plus"]
+
+    async def scenario():
+        async with client_for(app) as client:
+            status = await client.get(AUTH_STATUS, cookies=session_cookies(app, plus_id))
+            assert status.json()["member_grade"] == "plus"
+            revision = db.conn.execute(
+                "SELECT revision FROM b66_memberships WHERE user_id=?", (plus_id,)
+            ).fetchone()[0]
+            changed = await client.patch(
+                f"/api/b66/admin/members/{plus_id}",
+                headers={"Origin": "https://chat.padiem.test",
+                         "Content-Type": "application/json"},
+                cookies=session_cookies(app, ids["operator"]),
+                json={"status": "approved", "tier": "FREE",
+                      "expected_revision": revision},
+            )
+            assert changed.status_code == 200, changed.text
+            after = await client.get(AUTH_STATUS, cookies=session_cookies(app, plus_id))
+            assert after.json()["member_grade"] == "free"
+            # 계정 비활성화(정지)도 같은 자리에서 즉시 반영된다.
+            revision = db.conn.execute(
+                "SELECT revision FROM b66_memberships WHERE user_id=?", (plus_id,)
+            ).fetchone()[0]
+            suspended = await client.patch(
+                f"/api/b66/admin/members/{plus_id}",
+                headers={"Origin": "https://chat.padiem.test",
+                         "Content-Type": "application/json"},
+                cookies=session_cookies(app, ids["operator"]),
+                json={"status": "suspended", "tier": "PLUS",
+                      "expected_revision": revision},
+            )
+            assert suspended.status_code == 200, suspended.text
+            suspended_status = await client.get(
+                AUTH_STATUS, cookies=session_cookies(app, plus_id))
+            assert suspended_status.json()["member_grade"] == "free"
+
+    run(scenario())
+
+
+class FailingGenerationStore:
+    """세대 표 읽기 실패 대역. 실패해 있으면 읽을 때마다 예외를 올린다."""
+
+    def __init__(self):
+        self.values = {}
+        self.fail = False
+
+    async def read(self, scope):
+        if self.fail:
+            raise RuntimeError("generation store unavailable")
+        return self.values.get(scope)
+
+    async def bump(self, scope):
+        self.values[scope] = self.values.get(scope, 0) + 1
+        return True
+
+
+def test_generation_failure_bypasses_session_identity_cache(caplog):
+    import logging
+
+    fake_store = FailingGenerationStore()
+    generation.set_default_store(fake_store)
+    clock = FakeClock()
+    cache = SessionIdentityCache(clock=clock)
+    calls = 0
+    grades = iter(["pro", "plus", "free"])
+
+    async def loader():
+        nonlocal calls
+        calls += 1
+        return next(grades)
+
+    req = make_request(MemberStore())
+
+    async def load():
+        return await cache.get_or_load(request=req, session_material="sid-1",
+                                       user_id=UID, loader=loader)
+
+    assert run(load()) == "pro"
+    assert run(load()) == "pro"
+    assert calls == 1
+    fake_store.fail = True
+    with caplog.at_level(logging.WARNING, logger="app.session_identity_cache"):
+        assert run(load()) == "plus"
+    assert calls == 2
+    assert "generation read failed" in caplog.text
+    # 실패가 계속되면 매번 새로 읽고, 기존 항목을 쓰지 않는다.
+    assert run(load()) == "free"
+    assert calls == 3
+
+
+def test_store_role_revoke_drops_cached_admin_limits():
+    # 라우트를 거치지 않고 저장소를 직접 거둬도 제한 캐시가 즉시 내려간다.
+    from padiem_ai_core.pc_tool_limits import limits_for_admin
+
+    from app.platform_admin_roles import D1PlatformAdminRoleStore
+    from test_5483_admin_model_entitlement import build_app, grant_admin_role, seed_db
+
+    db, ids = seed_db()
+    run(grant_admin_role(db, ids))
+    app = build_app(db)
+    admin_id = ids["admin"]
+    req = _app_request(app, {})
+
+    async def scenario():
+        assert await mga.verified_pc_tool_limits(req, admin_id) == limits_for_admin(True)
+        await D1PlatformAdminRoleStore(db).revoke(
+            actor_user_id=ids["operator"], target_user_id=admin_id)
+        # 새 HTTP 요청(새 요청 객체)으로 다시 본다.
+        assert await mga.verified_pc_tool_limits(
+            _app_request(app, {}), admin_id) == limits_for_admin(False)
+
+    run(scenario())
+
+
+def test_generation_failure_bypasses_pc_tool_limits(monkeypatch):
+    fake_store = FailingGenerationStore()
+    generation.set_default_store(fake_store)
+    state = {"admin": True, "calls": 0}
+
+    async def fake_is_model_admin(request, user_id):
+        state["calls"] += 1
+        return state["admin"]
+
+    monkeypatch.setattr(mga, "is_model_admin", fake_is_model_admin)
+    from padiem_ai_core.pc_tool_limits import limits_for_admin
+
+    req = make_request(MemberStore())
+    first = run(mga.verified_pc_tool_limits(req, UID))
+    assert first == limits_for_admin(True)
+    assert run(mga.verified_pc_tool_limits(req, UID)) == limits_for_admin(True)
+    assert state["calls"] == 1
+    fake_store.fail = True
+    state["admin"] = False
+    assert run(mga.verified_pc_tool_limits(req, UID)) == limits_for_admin(False)
+    assert state["calls"] == 2

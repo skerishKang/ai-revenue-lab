@@ -1,15 +1,19 @@
 from __future__ import annotations
 
+import logging
 import time
 
 from starlette.responses import JSONResponse
 
+from . import worker_cache_generation as _generation
 from .model_policy import ClawExecutionGrade
 from .model_policy import bind_verified_member_grade
 from .platform_model_authority import is_model_admin
 from .session_identity_cache import cache_for_request as _identity_cache_for_request
 from .session_identity_cache import session_material_for
 from .session_identity_cache import ttl_seconds as _identity_cache_ttl_seconds
+
+_log = logging.getLogger(__name__)
 
 GRADES = ("free", "plus", "pro", "max")
 
@@ -18,27 +22,60 @@ GRADES = ("free", "plus", "pro", "max")
 #: (#21), so its per-request admin lookup must not repeat for every poll or
 #: result call. A failed or unknown determination is never stored, so the next
 #: request asks again; a real answer (admin or member) is reused for the TTL.
+#: #9565 검토: entries also carry the shared generation stamp and are dropped
+#: by invalidate_pc_tool_limits on logout, role/grade changes and account
+#: deactivation, so a demotion does not keep admin limits for the TTL.
 PC_TOOL_LIMITS_CACHE_SECONDS = 60.0
-_PC_TOOL_LIMITS_CACHE: dict[str, tuple[float, object]] = {}
+_PC_TOOL_LIMITS_CACHE: dict[str, tuple[float, object, int | None]] = {}
 _PC_TOOL_LIMITS_CACHE_MAX = 1024
 
 
-def _cached_pc_tool_limits(user_id: str, now: float):
+def _cached_pc_tool_limits(user_id: str, now: float, generation_stamp, generation_ok: bool):
     entry = _PC_TOOL_LIMITS_CACHE.get(user_id)
     if entry is None:
         return None
+    if not generation_ok:
+        return None
     if 0.0 <= now - entry[0] < PC_TOOL_LIMITS_CACHE_SECONDS:
+        if _generation.is_stale(entry[2], generation_stamp) or (
+                entry[2] is None and isinstance(generation_stamp, int)):
+            _PC_TOOL_LIMITS_CACHE.pop(user_id, None)
+            return None
         return entry[1]
     _PC_TOOL_LIMITS_CACHE.pop(user_id, None)
     return None
 
 
-def _remember_pc_tool_limits(user_id: str, limits, now: float) -> None:
+def _remember_pc_tool_limits(user_id: str, limits, now: float, generation_stamp=None) -> None:
     if len(_PC_TOOL_LIMITS_CACHE) >= _PC_TOOL_LIMITS_CACHE_MAX:
-        for key, (stamp, _limits) in list(_PC_TOOL_LIMITS_CACHE.items()):
+        for key, (stamp, _limits, _gen) in list(_PC_TOOL_LIMITS_CACHE.items()):
             if not 0.0 <= now - stamp < PC_TOOL_LIMITS_CACHE_SECONDS:
                 _PC_TOOL_LIMITS_CACHE.pop(key, None)
-    _PC_TOOL_LIMITS_CACHE[user_id] = (now, limits)
+    _PC_TOOL_LIMITS_CACHE[user_id] = (now, limits, generation_stamp)
+
+
+def invalidate_pc_tool_limits(user_id: str | None = None) -> None:
+    """관리자 제한 캐시를 즉시 비운다. 사용자 미지정 시 전부 비운다."""
+
+    if user_id is None:
+        _PC_TOOL_LIMITS_CACHE.clear()
+        return
+    _PC_TOOL_LIMITS_CACHE.pop(user_id, None)
+
+
+async def _pc_generation(request):
+    """(정상 여부, 지금 세대). 조회 실패면 정상이 아니라고 답해 캐시를 쓰지 않는다."""
+
+    store = _generation.store_for_request(request)
+    if store is None:
+        return True, None
+    try:
+        return True, await _generation.read_current_strict(
+            store, _generation.IDENTITY_AUTH_SESSION)
+    except Exception:  # noqa: BLE001 - 세대 조회 실패 시 닫힌 쪽으로 간다
+        _log.warning("pc tool limits generation read failed; resolving fresh",
+                     exc_info=True)
+        return False, None
 
 
 def _known_grade(access):
@@ -64,8 +101,10 @@ async def verified_pc_tool_limits(request, user_id):
 
     key = user_id if isinstance(user_id, str) and user_id else None
     now = time.monotonic()
+    generation_ok, generation_stamp = (True, None)
     if key is not None:
-        cached = _cached_pc_tool_limits(key, now)
+        generation_ok, generation_stamp = await _pc_generation(request)
+        cached = _cached_pc_tool_limits(key, now, generation_stamp, generation_ok)
         if cached is not None:
             return cached
     try:
@@ -77,8 +116,8 @@ async def verified_pc_tool_limits(request, user_id):
         # never remembered, so the next request re-checks.
         return limits_for_admin(False)
     limits = limits_for_admin(admin is True)
-    if key is not None:
-        _remember_pc_tool_limits(key, limits, now)
+    if key is not None and generation_ok:
+        _remember_pc_tool_limits(key, limits, now, generation_stamp)
     return limits
 
 

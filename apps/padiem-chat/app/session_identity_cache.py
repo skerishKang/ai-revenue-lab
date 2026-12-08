@@ -21,12 +21,15 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import logging
 import os
 import time
 import weakref
 from typing import Any, Awaitable, Callable
 
 from . import worker_cache_generation as generation
+
+_log = logging.getLogger(__name__)
 
 _ENV = "PADIEM_CHAT_IDENTITY_CACHE_SECONDS"
 _DEFAULT_TTL_SECONDS = 5.0  # tier-limit-keep: 2 등급 해석 캐시 기본 보관 시간
@@ -99,6 +102,9 @@ async def invalidate_for_target_change(db: Any, user_id: str) -> None:
     """
 
     invalidate_everywhere(user_id=user_id)
+    from .member_grade_access import invalidate_pc_tool_limits
+
+    invalidate_pc_tool_limits(user_id)
     try:
         await generation.D1WorkerCacheGenerationStore(db).bump(_SCOPE)
     except Exception:  # noqa: BLE001 - 신호 실패가 변경 자체를 되돌리지 않는다
@@ -126,12 +132,19 @@ class SessionIdentityCache:
         ttl = ttl_seconds()
         if ttl <= 0:
             return await loader()
+        store = generation.store_for_request(request)
+        try:
+            current = (await generation.read_current_strict(store, _SCOPE)
+                       if store is not None else None)
+        except Exception:  # noqa: BLE001 - 세대 조회 실패 시 닫힌 쪽으로 간다
+            _log.warning(
+                "session identity generation read failed; resolving fresh",
+                exc_info=True)
+            return await loader()
         key = "grade:" + _hash_key(session_material)
         now = self._clock()
         entry = self._entries.get(key)
         if entry is not None and entry[0] > now and entry[2] == user_id:
-            current = await generation.read_current(
-                generation.store_for_request(request), _SCOPE)
             if generation.is_stale(entry[3], current) or (
                     entry[3] is None and isinstance(current, int)):
                 # 다른 워커가 무효화했다: 낡은 답을 버리고 다시 해석한다.
@@ -142,8 +155,7 @@ class SessionIdentityCache:
             self._entries.pop(key, None)
         task = self._inflight.get(key)
         if task is None:
-            stamp = await generation.read_current(
-                generation.store_for_request(request), _SCOPE)
+            stamp = current
             epoch = self._epoch
             task = asyncio.create_task(
                 self._load(key, user_id, loader, epoch, ttl, stamp))
@@ -210,6 +222,9 @@ async def invalidate_session_identity(
 
     cache = cache_for_request(request) if request is not None else SHARED_CACHE
     cache.invalidate(user_id=user_id, session_id=session_id)
+    from .member_grade_access import invalidate_pc_tool_limits
+
+    invalidate_pc_tool_limits(user_id)
     if share:
         store = (generation.store_for_request(request)
                  if request is not None else generation.current_request_store())

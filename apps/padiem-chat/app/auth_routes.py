@@ -1200,6 +1200,16 @@ async def _revoke_canonical_session(request: Request) -> str | None:
         # #8097: a deployment without the canonical authority has no canonical
         # sessions at all. There is nothing to revoke, so logout clears the
         # local cookie and succeeds — with or without a sid in the cookie.
+        # #9565 검토: 로컬 캐시(등급·관리자 제한)는 권위 유무와 관계없이 여기서 비운다.
+        if claims is not None:
+            try:
+                from .auth_validation_cache import invalidate_auth_cache
+
+                await invalidate_auth_cache(
+                    request, user_id=claims.user_id,
+                    session_id=canonical_session_id)
+            except Exception:  # noqa: BLE001 - 쿠키 정리 자체는 실패로 만들지 않는다
+                pass
         return None
     revoke = getattr(authority, "revoke_auth_session", None)
     if not callable(revoke):

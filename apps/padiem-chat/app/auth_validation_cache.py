@@ -95,6 +95,9 @@ async def invalidate_auth_cache(request: Any, *, user_id: str,
     # #9565 2단계: 등급 판정의 짧은 캐시도 같은 사건으로 즉시 버린다.
     # 세대 번호 올리기는 아래 bump_soon이 이미 맡으므로 여기서는 로컬 삭제만 한다.
     _session_identity_cache_for(request).invalidate(user_id=user_id, session_id=session_id)
+    # #9565 검토: 60초 관리자 제한 캐시도 같은 사건으로 즉시 버린다.
+    from .member_grade_access import invalidate_pc_tool_limits
+    invalidate_pc_tool_limits(user_id)
 
     # The wrapped per-turn identity reads (chat owner, PC owner scope) share
     # the same invalidation events: logout, deletion, permission change and
