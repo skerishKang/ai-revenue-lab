@@ -9,6 +9,7 @@ from .model_policy import bind_verified_member_grade
 from .platform_model_authority import is_model_admin
 from .session_identity_cache import cache_for_request as _identity_cache_for_request
 from .session_identity_cache import session_material_for
+from .session_identity_cache import ttl_seconds as _identity_cache_ttl_seconds
 
 GRADES = ("free", "plus", "pro", "max")
 
@@ -81,22 +82,74 @@ async def verified_pc_tool_limits(request, user_id):
     return limits
 
 
+async def _grade_fingerprint(request, user_id):
+    """판정 입력 중 로컬에서 싸게 다시 읽는 부분의 지문(등급 기록·역할·구글 관리자).
+
+    원격 권위(중앙 관리자 확인)는 읽지 않는다. 그쪽 변경은 무효화 통로와 저장소
+    변경 자리가 세대 번호로 알리고, 이 지문은 같은 DB를 직접 바꾸는 변경까지
+    다음 조회에서 보이게 한다. 읽기에 실패하면 매번 다른 표식을 돌려줘
+    캐시가 서지 않게 한다.
+    """
+
+    unreadable = object()
+    store = getattr(request.app.state, "b66_member_admin_store", None)
+    tier_part = None
+    read = getattr(store, "runtime_access", None) if store is not None else None
+    if callable(read):
+        try:
+            access = await read(user_id)
+            tier_part = (str(access.get("status")), str(access.get("tier"))) \
+                if isinstance(access, dict) else None
+        except Exception:  # noqa: BLE001
+            tier_part = unreadable
+    try:
+        from .platform_admin_authority import platform_authority_for
+
+        role_part = await platform_authority_for(request).stored_role_for(user_id)
+    except Exception:  # noqa: BLE001
+        role_part = unreadable
+    google_part = None
+    verify = getattr(store, "is_google_admin", None) if store is not None else None
+    if callable(verify):
+        try:
+            google_part = await verify(user_id) is True
+        except Exception:  # noqa: BLE001
+            google_part = unreadable
+    return (tier_part, role_part, google_part)
+
+
 async def verified_member_grade(request, user_id, access=None):
     """등급 판정. 같은 세션의 짧은 캐시가 있으면 재사용하고 없으면 새로 해석한다.
 
     호출자가 이미 증명한 ``access``를 넘긴 경로나 세션 재료가 없는 호출은
-    캐시를 쓰지 않고 그대로 해석한다(#9565 2단계).
+    캐시를 쓰지 않고 그대로 해석한다(#9565 2단계). 캐시 적중이어도 판정 입력의
+    지문이 바뀌었으면 다시 해석한다.
     """
 
-    if access is None:
+    if access is None and _identity_cache_ttl_seconds() > 0:
         material = session_material_for(request)
         if material and isinstance(user_id, str) and user_id:
-            grade = await _identity_cache_for_request(request).get_or_load(
+            cache = _identity_cache_for_request(request)
+            fingerprint = await _grade_fingerprint(request, user_id)
+
+            async def loader():
+                grade = await _resolve_member_grade_uncached(request, user_id, None)
+                return (grade, fingerprint)
+
+            grade, cached_fingerprint = await cache.get_or_load(
                 request=request,
                 session_material=material,
                 user_id=user_id,
-                loader=lambda: _resolve_member_grade_uncached(request, user_id, None),
+                loader=loader,
             )
+            if cached_fingerprint != fingerprint:
+                cache.pop(material)
+                grade, _ = await cache.get_or_load(
+                    request=request,
+                    session_material=material,
+                    user_id=user_id,
+                    loader=loader,
+                )
             bind_verified_member_grade(grade)
             return grade
     return await _resolve_member_grade_uncached(request, user_id, access)

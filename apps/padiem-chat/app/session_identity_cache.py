@@ -121,8 +121,8 @@ class SessionIdentityCache:
         request: Any,
         session_material: str,
         user_id: str,
-        loader: Callable[[], Awaitable[str]],
-    ) -> str:
+        loader: Callable[[], Awaitable[Any]],
+    ) -> Any:
         ttl = ttl_seconds()
         if ttl <= 0:
             return await loader()
@@ -159,11 +159,14 @@ class SessionIdentityCache:
         return await asyncio.shield(task)
 
     async def _load(self, key: str, user_id: str, loader, epoch: int,
-                    ttl: float, stamp: int | None) -> str:
-        grade = await loader()
-        if self._epoch == epoch and isinstance(grade, str) and grade:
-            self._entries[key] = (self._clock() + ttl, grade, user_id, stamp)
-        return grade
+                    ttl: float, stamp: int | None) -> Any:
+        value = await loader()
+        if self._epoch == epoch and value is not None:
+            self._entries[key] = (self._clock() + ttl, value, user_id, stamp)
+        return value
+
+    def pop(self, session_material: str) -> None:
+        self._entries.pop("grade:" + _hash_key(session_material), None)
 
     def invalidate(self, *, user_id: str | None = None,
                    session_id: str | None = None) -> None:

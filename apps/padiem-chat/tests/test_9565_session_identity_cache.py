@@ -97,17 +97,18 @@ class FakeGenerationStore:
 def test_same_session_resolves_grade_once_across_requests():
     store = MemberStore()
     assert grade_of(make_request(store)) == "pro"
-    # 같은 세션(새 요청 객체)이면 등급 기록을 다시 읽지 않는다.
+    calls_after_first = len(store.calls)
+    # 같은 세션이면 다시 해석하지 않고 지문 확인 읽기만 한다.
     assert grade_of(make_request(store)) == "pro"
-    assert store.calls == [UID]
+    assert len(store.calls) == calls_after_first + 1
     # 다른 세션 토큰은 다른 항목이라 다시 해석한다.
     assert grade_of(make_request(store, OTHER_TOKEN)) == "pro"
-    assert store.calls == [UID, UID]
+    assert len(store.calls) == calls_after_first + 3
     # 세션 재료가 없으면 캐시를 쓰지 않는다.
     bare = make_request(store, token=None)
     assert grade_of(bare) == "pro"
     assert grade_of(bare) == "pro"
-    assert store.calls == [UID, UID, UID, UID]
+    assert len(store.calls) == calls_after_first + 5
 
 
 def test_session_material_prefers_canonical_session_and_stores_only_hash():
@@ -139,10 +140,12 @@ def test_grade_change_is_seen_immediately_after_invalidation():
     store = MemberStore()
     req = make_request(store)
     assert grade_of(req) == "pro"
+    calls_after_first = len(store.calls)
     store.grade = "PLUS"
     run(invalidate_auth_cache(req, user_id=UID))
     assert grade_of(req) == "plus"
-    assert store.calls == [UID, UID]
+    # 무효화 뒤 재해석: 지문 읽기 1회 + 해석 읽기 1회.
+    assert len(store.calls) == calls_after_first + 2
 
 
 def test_role_demotion_drops_cached_max_grade():
@@ -177,6 +180,66 @@ def test_persona_key_revoke_drops_cached_grade():
     response = run(admin_persona_keys_revoke(admin_req))
     assert response.status_code == 200
     assert grade_of(victim) == "free"
+
+
+class FakeCentralAuthorizer:
+    """중앙 관리자 권위 대역. 판정을 뒤집으면 로컬 지문은 그대로라 무효화가 필요하다."""
+
+    def __init__(self, admin=True):
+        self.admin = admin
+        self.calls = 0
+
+    async def is_global_model_admin(self, *, user_id):
+        self.calls += 1
+        return self.admin
+
+
+def request_with_authorizer(store, authorizer, token=TOKEN):
+    req = make_request(store, token)
+    req.app.state.central_model_admin_authorizer = authorizer
+    return req
+
+
+def test_logout_invalidation_drops_cached_admin_grade():
+    authorizer = FakeCentralAuthorizer(True)
+    store = MemberStore(grade="FREE")
+    req = request_with_authorizer(store, authorizer)
+    assert grade_of(req) == "max"
+    authorizer.admin = False
+    run(invalidate_auth_cache(req, user_id=UID, session_id="sid-1"))
+    # 다음 HTTP 요청(새 요청 객체)에서 다시 해석하고 낡은 max를 쓰지 않는다.
+    assert grade_of(request_with_authorizer(store, authorizer)) == "free"
+
+
+def test_demotion_via_authority_flip_is_seen_after_invalidation():
+    authorizer = FakeCentralAuthorizer(True)
+    store = MemberStore(grade="FREE")
+    req = request_with_authorizer(store, authorizer)
+    assert grade_of(req) == "max"
+    authorizer.admin = False
+    run(invalidate_auth_cache(req, user_id=UID))
+    fresh = request_with_authorizer(store, authorizer)
+    assert grade_of(fresh) == "free"
+    denied = run(selected_grade_denial(fresh, UID, "max"))
+    assert denied.status_code == 403
+
+
+def test_persona_revoke_drops_cached_admin_grade():
+    victim_authorizer = FakeCentralAuthorizer(True)
+    store = MemberStore(grade="FREE")
+    victim = request_with_authorizer(store, victim_authorizer)
+    assert grade_of(victim) == "max"
+    victim_authorizer.admin = False
+
+    admin_authorizer = FakeCentralAuthorizer(True)
+    admin_req = request_with_authorizer(store, admin_authorizer, token="admin-token")
+    setattr(admin_req.state, SESSION_VERDICT_STATE_KEY,
+            SessionVerdict(authenticated=True, user_id=ADMIN_UID))
+    admin_req.app.state.persona_key_store = FakePersonaStore()
+    admin_req.path_params = {"key_id": KEY_ID}
+    response = run(admin_persona_keys_revoke(admin_req))
+    assert response.status_code == 200
+    assert grade_of(request_with_authorizer(store, victim_authorizer)) == "free"
 
 
 def test_cache_entry_expires_after_ttl(monkeypatch):
