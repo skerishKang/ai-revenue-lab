@@ -29,8 +29,8 @@ from typing import Any, Awaitable, Callable
 from . import worker_cache_generation as generation
 
 _ENV = "PADIEM_CHAT_IDENTITY_CACHE_SECONDS"
-_DEFAULT_TTL_SECONDS = 5.0
-_MAX_TTL_SECONDS = 60.0
+_DEFAULT_TTL_SECONDS = 5.0  # tier-limit-keep: 2 등급 해석 캐시 기본 보관 시간
+_MAX_TTL_SECONDS = 60.0  # tier-limit-keep: 2 등급 해석 캐시 상한
 _SCOPE = generation.IDENTITY_AUTH_SESSION
 
 
