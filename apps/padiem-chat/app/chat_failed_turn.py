@@ -54,15 +54,16 @@ async def save_failed_exchange(
         except Exception:
             existing = None
         messages = (existing or {}).get("messages") or []
-        if len(messages) >= 2:
-            last, previous = messages[-1], messages[-2]
-            if (
-                last.get("role") == "assistant"
-                and last.get("content") in _CATEGORIES
-                and previous.get("role") == "user"
-                and str(previous.get("content", "")).strip() == str(user_text).strip()
-            ):
-                return conversation_id
+        tail = iter(reversed(messages))
+        last = next(tail, {})
+        previous = next(tail, {})
+        if (
+            last.get("role") == "assistant"
+            and last.get("content") in _CATEGORIES
+            and previous.get("role") == "user"
+            and str(previous.get("content", "")).strip() == str(user_text).strip()
+        ):
+            return conversation_id
     try:
         return await store.append_exchange(
             uid, conversation_id, user_text, copy,
