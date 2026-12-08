@@ -10,9 +10,9 @@ answering rank number — never a model identity.
 Each rank is called on the streaming path: a rank whose first token does
 not arrive within the first-byte bound advances at once, an empty or
 JSON-unreadable reply advances once, and the whole walk stays inside the
-overall budget (default 6 s, ahead of the caller's 8 s cut). Per-attempt
-rank/outcome/first-token/elapsed rows go to the ledger and one warning
-line per attempt goes to the B14 log; model/provider names never appear.
+overall budget (default 40 s; the caller waits and shows progress).
+Per-attempt rank/outcome/first-token/elapsed rows go to the ledger and
+one warning line per attempt goes to the B14 log; names never appear.
 """
 from __future__ import annotations
 
@@ -26,16 +26,23 @@ import threading
 import time
 from typing import Any
 
-from .scout_draft import SCOUT_FIRST_BYTE_SECONDS, ScoutModelUnavailable, model_response_text
+from .scout_draft import (
+    SCOUT_ATTEMPT_SECONDS,
+    SCOUT_FIRST_BYTE_SECONDS,
+    ScoutModelUnavailable,
+    extract_first_json_object,
+    model_response_text,
+)
 
 logger = logging.getLogger("korean-ai-platform.pilot.scout")
 
 SCOUT_CLIENT_KEY_ENV = "PADIEM_LOVETREE_SCOUT_CLIENT_KEY"
 SCOUT_STORE_PATH_ENV = "PADIEM_LOVETREE_SCOUT_STORE_PATH"
 SCOUT_FIRST_BYTE_ENV = "PADIEM_LOVETREE_SCOUT_FIRST_BYTE_SECONDS"
+SCOUT_ATTEMPT_ENV = "PADIEM_LOVETREE_SCOUT_ATTEMPT_SECONDS"
 SCOUT_BUDGET_ENV = "PADIEM_LOVETREE_SCOUT_BUDGET_SECONDS"
 SCOUT_MAX_OUTPUT_TOKENS = 260  # tier-limit-keep: 3 bounded draft response, not a member grade
-DEFAULT_SCOUT_BUDGET_SECONDS = 6.0  # tier-limit-keep: 3 caller wait budget ahead of the 8s cut
+DEFAULT_SCOUT_BUDGET_SECONDS = 40.0  # tier-limit-keep: 3 caller wait budget with progress shown
 
 
 def _setting_seconds(name: str, default: float) -> float:
@@ -128,6 +135,21 @@ class SqliteScoutStore:
             self.conn.close()
 
 
+def _scout_shape_ok(parsed: Any) -> bool:
+    """Minimal draft shape check shared with the validator's allowlist."""
+    if not isinstance(parsed, dict):
+        return False
+    if not isinstance(parsed.get("title"), str) or not parsed.get("title", "").strip():
+        return False
+    if not isinstance(parsed.get("tags"), list):
+        return False
+    if not isinstance(parsed.get("new_tag_suggestions"), list):
+        return False
+    if not isinstance(parsed.get("emotions"), list):
+        return False
+    return True
+
+
 class FormalFreeScoutClient:
     """Walk the registry free roster through the formal streaming path.
 
@@ -141,6 +163,7 @@ class FormalFreeScoutClient:
 
     def __init__(self, *, caller=None, transport=None,
                  first_byte_seconds: float | None = None,
+                 attempt_seconds: float | None = None,
                  budget_seconds: float | None = None):
         self.caller = caller
         self.transport = transport
@@ -149,6 +172,10 @@ class FormalFreeScoutClient:
         self.first_byte_seconds = (
             first_byte_seconds if first_byte_seconds is not None
             else _setting_seconds(SCOUT_FIRST_BYTE_ENV, SCOUT_FIRST_BYTE_SECONDS)
+        )
+        self.attempt_seconds = (
+            attempt_seconds if attempt_seconds is not None
+            else _setting_seconds(SCOUT_ATTEMPT_ENV, SCOUT_ATTEMPT_SECONDS)
         )
         self.budget_seconds = (
             budget_seconds if budget_seconds is not None
@@ -207,12 +234,20 @@ class FormalFreeScoutClient:
                 )
                 first_token = text[1]
                 text = text[0]
-                outcome = "success" if text.strip() else "empty"
-                if outcome == "success":
+                candidate = extract_first_json_object(text)
+                if candidate is None:
+                    outcome = "bad_json" if text.strip() else "empty"
+                else:
                     try:
-                        json.loads(text)
+                        parsed = json.loads(candidate)
                     except (json.JSONDecodeError, TypeError):
                         outcome = "bad_json"
+                    else:
+                        if _scout_shape_ok(parsed):
+                            outcome = "success"
+                            text = candidate
+                        else:
+                            outcome = "bad_json"
             except _FirstByteTimeout:
                 outcome = "timeout"
             except _NoDoneMarker:
@@ -263,8 +298,11 @@ class FormalFreeScoutClient:
         saw_done = False
         iterator = stream.__aiter__()
         while True:
+            attempt_left = self.attempt_seconds - (time.perf_counter() - attempt_started)
+            if attempt_left <= 0:
+                raise _FirstByteTimeout()
             if first_token_at is None:
-                wait = min(self.first_byte_seconds, remaining_budget)
+                wait = min(self.first_byte_seconds, remaining_budget, attempt_left)
                 try:
                     event = await asyncio.wait_for(iterator.__anext__(), timeout=wait)
                 except StopAsyncIteration:
@@ -273,9 +311,13 @@ class FormalFreeScoutClient:
                     raise _FirstByteTimeout() from None
             else:
                 try:
-                    event = await iterator.__anext__()
+                    event = await asyncio.wait_for(
+                        iterator.__anext__(), timeout=min(attempt_left, remaining_budget),
+                    )
                 except StopAsyncIteration:
                     break
+                except (asyncio.TimeoutError, TimeoutError):
+                    raise _FirstByteTimeout() from None
             delta = getattr(event, "delta_content", None)
             if isinstance(delta, str) and delta:
                 if first_token_at is None:

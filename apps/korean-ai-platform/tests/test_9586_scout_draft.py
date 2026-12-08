@@ -662,7 +662,7 @@ async def test_empty_reply_advances_immediately(monkeypatch):
     import app.pilot.router_core as router_core
     monkeypatch.setattr(router_core, "resolve_manual_route", fake_resolve)
     monkeypatch.setattr(tier_fallback, "effective_tier_default", lambda: "free-primary-placeholder")
-    client = FormalFreeScoutClient(caller=fake_call, first_byte_seconds=2.5, budget_seconds=6.0)
+    client = FormalFreeScoutClient(caller=fake_call, first_byte_seconds=10.0, budget_seconds=40.0)
     text = await client.complete(system="draft", user="{}")
     assert json.loads(text)["title"] == GOOD["title"]
     assert client.last_rank == 2
@@ -715,4 +715,54 @@ def test_scout_uses_streaming_not_completed_lane():
     assert "stream_platform_chat_completions" in src
     assert "call_platform_chat_completions" not in src
     assert "final_completed_attempt" not in src
+
+
+def test_extract_json_from_fenced_and_prose():
+    good = json.dumps(GOOD, ensure_ascii=False)
+    fence = chr(96) * 3
+    assert contract.extract_first_json_object(fence + 'json' + chr(10) + good + chr(10) + fence) == good
+    assert contract.extract_first_json_object('Here is the draft: ' + good + ' thanks') == good
+    assert contract.extract_first_json_object('no object here') is None
+    assert contract.extract_first_json_object('{"title": "a{b}c", "x": {"y": 1}} tail') == '{"title": "a{b}c", "x": {"y": 1}}'
+
+
+@pytest.mark.asyncio
+async def test_fenced_json_reply_is_accepted(monkeypatch):
+    calls = []
+    def fake_call(**kwargs):
+        calls.append(kwargs['model_id'])
+        fenced = chr(96)*3 + 'json' + chr(10) + json.dumps(GOOD, ensure_ascii=False) + chr(10) + chr(96)*3
+        return _ok_stream(fenced)
+    def fake_resolve(model_id, product_tier="free"):
+        return _decision("free-primary-placeholder", ["free-fallback-placeholder"])
+    monkeypatch.setattr(scout_runtime, "resolve_manual_route", fake_resolve, raising=False)
+    import app.pilot.router_core as router_core
+    monkeypatch.setattr(router_core, "resolve_manual_route", fake_resolve)
+    monkeypatch.setattr(tier_fallback, "effective_tier_default", lambda: "free-primary-placeholder")
+    client = FormalFreeScoutClient(caller=fake_call)
+    text = await client.complete(system="draft", user="{}")
+    assert json.loads(text)["title"] == GOOD["title"]
+    assert client.last_rank == 1
+    assert client.last_attempts[0]["outcome"] == "success"
+
+
+@pytest.mark.asyncio
+async def test_schema_wrong_json_is_rejected(monkeypatch):
+    calls = []
+    def fake_call(**kwargs):
+        calls.append(kwargs['model_id'])
+        if len(calls) == 1:
+            return _ok_stream(json.dumps({"wrong": True}))
+        return _ok_stream(json.dumps(GOOD, ensure_ascii=False))
+    def fake_resolve(model_id, product_tier="free"):
+        return _decision("free-primary-placeholder", ["free-fallback-placeholder"])
+    monkeypatch.setattr(scout_runtime, "resolve_manual_route", fake_resolve, raising=False)
+    import app.pilot.router_core as router_core
+    monkeypatch.setattr(router_core, "resolve_manual_route", fake_resolve)
+    monkeypatch.setattr(tier_fallback, "effective_tier_default", lambda: "free-primary-placeholder")
+    client = FormalFreeScoutClient(caller=fake_call)
+    text = await client.complete(system="draft", user="{}")
+    # first rank bad_json advances; second rank succeeds
+    assert json.loads(text)["title"] == GOOD["title"]
+    assert client.last_attempts[0]["outcome"] == "bad_json"
 
