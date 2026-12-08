@@ -99,7 +99,7 @@ class SingleChipMemberMenu(unittest.TestCase):
             page.wait_for_function("() => !document.getElementById('modePresentationPanel').hidden")
             m = page.evaluate(CHIP_STATE)
             self.assertFalse(m["panelHidden"], m)
-            self.assertTrue(m["listHidden"], m)
+            self.assertFalse(m["listHidden"], m)
             self.assertIn("Padiem Max", m["gradeBanner"] or "", m)
             self.assertEqual(m["visibleLabels"], ["생각 깊이"], m)
             for name in REAL_MODEL_NAMES:

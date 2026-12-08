@@ -4,8 +4,10 @@
   function open(panel, pill, customOption) {
     if (!panel || !pill) return;
     window.PadiemConversationOptions?.syncBanner?.();
+    // #9601 follow-up: the grade list stays visible so the chosen grade is
+    // seen in the popover (members see their own ladder, administrators all).
     const list = panel.querySelector(".mode-option-list");
-    if (list) list.hidden = true;
+    if (list) list.hidden = false;
     panel.hidden = false;
     pill.setAttribute("aria-expanded", "true");
     const depth = panel.querySelector("#conversationDepth");

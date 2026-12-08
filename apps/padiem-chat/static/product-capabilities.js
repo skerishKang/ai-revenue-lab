@@ -56,13 +56,16 @@
   function tierStatus(tier) {
     // System failure: auth loaded but not ready → unavailable for all.
     if (auth.loaded && !auth.ready) return "unavailable";
+    // #9601 follow-up: a verified administrator may pick every grade to
+    // check lower-grade behavior. The server re-checks on save and on use.
+    if (adminAvailable && adminVerified) return "available";
     return availableTiers().includes(tier) ? "available" : "upgrade";
   }
 
   const TIER_COPY = Object.freeze({
     ko: Object.freeze({
       label: "AI 등급",
-      title: "등급 · 생각 깊이",
+      title: "등급 · 모델 · 생각 깊이",
       description: "등급은 계정에서 정해지며 여기서 바꾸지 않습니다.",
       truth: "더 높은 등급의 모델을 사용하려면 업그레이드가 필요합니다.",
       available: "사용 가능",
@@ -77,7 +80,7 @@
     }),
     en: Object.freeze({
       label: "AI tier",
-      title: "Grade · reasoning",
+      title: "Grade · model · reasoning",
       description: "Your grade is set by your account and does not change here.",
       truth: "Upgrade is required to use higher-tier models.",
       available: "Available",
@@ -634,6 +637,12 @@
   function selectTier(tier) {
     if (tier === "admin") {
       if (!adminAvailable) return false;
+      commitTier(tier, { force: true });
+      return true;
+    }
+    // #9601 follow-up: only a server-verified administrator may pick a
+    // grade above their member grade. Everyone else keeps the ceiling.
+    if (adminAvailable && adminVerified) {
       commitTier(tier, { force: true });
       return true;
     }
@@ -1849,7 +1858,11 @@
     const description = modePanel.querySelector("[data-mode-description]");
     const truth = modePanel.querySelector("[data-mode-truth]");
     if (title) title.textContent = copy.title;
-    if (description) description.textContent = copy.description;
+    // #9601 follow-up: administrators pick the grade here; members keep the
+    // account-fixed wording.
+    if (description) description.textContent = (adminAvailable && adminVerified)
+      ? (document.documentElement.lang === "en" ? "Choose a grade to check." : "점검할 등급을 고르세요.")
+      : copy.description;
     if (truth) {
       truth.hidden = adminAvailable && adminVerified;
       truth.textContent = truth.hidden ? "" : (selectedTier === "admin" ? copy.adminNote : copy.truth);
