@@ -294,3 +294,47 @@ def test_administrator_chip_banner_and_truth():
         page.wait_for_function(
             "() => document.querySelector('.composer-tier-trigger span:first-child')"
             "?.textContent === '관리자 → Free'", timeout=15000)
+
+
+def test_administrator_popover_shows_grade_picker_and_two_line_banner():
+    # #9601 follow-up: administrators pick the grade in the popover; the
+    # banner is administrator-only in two lines; model/depth sit under the
+    # grade list; the BYOK entry is one link-style action at the bottom.
+    fixture = AdminProbeComposer()
+    with sync_playwright() as playwright, playwright.chromium.launch(headless=True) as browser:
+        page = browser.new_page(viewport={"width": 1440, "height": 900}, service_workers="block")
+        page.route("**/*", fixture.route)
+        page.goto(ORIGIN + "/")
+        page.wait_for_function(
+            "() => document.querySelector('.composer-tier-trigger span:first-child')"
+            "?.textContent === '관리자'", timeout=15000)
+        page.locator(".composer-tier-trigger").click()
+        expect(page.locator("[data-mode-title]")).to_have_text("등급 · 모델 · 생각 깊이")
+        expect(page.locator("[data-mode-description]")).to_have_text("점검할 등급을 고르세요.")
+        banner = page.locator("[data-my-grade]")
+        expect(banner).to_contain_text("관리자예요.")
+        expect(banner).to_contain_text("등록된 모든 모델과 생각 깊이를 고를 수 있어요.")
+        assert page.evaluate(
+            "() => document.querySelector('[data-my-grade]').innerText.split('\\n')") == [
+                "관리자예요.", "등록된 모든 모델과 생각 깊이를 고를 수 있어요."]
+        grade_list = page.locator(".mode-option-list")
+        expect(grade_list).to_be_visible()
+        for value in ("admin", "max", "pro", "plus", "free"):
+            option = page.locator(f'[data-mode-value="{value}"]')
+            expect(option).to_be_visible()
+            expect(option).to_be_enabled()
+        assert page.evaluate(
+            "() => { const list = document.querySelector('.mode-option-list');"
+            " const root = document.getElementById('conversationModelOptions');"
+            " return list.nextElementSibling === root; }") is True
+        link = page.locator("#modeByokSettingsLink")
+        expect(link).to_have_text("내 API 키(BYOK) 설정 →")
+        assert page.evaluate(
+            "() => { const el = document.getElementById('modeByokSettingsLink');"
+            " const cs = getComputedStyle(el);"
+            " return cs.backgroundColor === 'rgba(0, 0, 0, 0)' && cs.borderTopWidth === '0px'; }") is True
+        # Picking a lower grade keeps the administrator lane label.
+        page.locator('[data-mode-value="pro"]').click()
+        page.wait_for_function(
+            "() => document.querySelector('.composer-tier-trigger span:first-child')"
+            "?.textContent === '관리자 → Pro'", timeout=15000)

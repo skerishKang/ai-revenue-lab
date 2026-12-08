@@ -351,10 +351,39 @@
     return true;
   }
 
+  // #9615: the turn-status footer is machine-readable only. It must never
+  // reach the rendered answer, during streaming or on reopen. The English
+  // wire form is canonical; the Korean form stays readable for older text.
+  const TURN_STATUS_LINE = /^\s*\[(?:턴상태\s*:\s*(?:완료|진행중|확인필요)|turn-status\s*:\s*(?:complete|in-progress|needs-confirmation))\]/i;
+
+  function stripTurnStatusFooter(text) {
+    if (typeof text !== "string") return "";
+    const lines = text.split("\n");
+    for (let index = lines.length - 1; index >= 0; index--) {
+      if (!lines[index].trim()) continue;
+      if (TURN_STATUS_LINE.test(lines[index])) lines.splice(index, 1);
+      break;
+    }
+    return lines.join("\n").replace(/\s+$/, "");
+  }
+
   function appendStreamDelta(textNode, delta) {
     if (!textNode || typeof textNode.appendData !== "function" || typeof delta !== "string") return false;
     textNode.appendData(delta);
     return true;
+  }
+
+  // The view keeps the footer hidden; the full answer travels in the done
+  // frame's answer text the server assembles. The visible node is what the
+  // reader sees, so it is authoritative for display and carries no footer.
+  function showStreamText(textNode, text) {
+    if (!textNode || typeof text !== "string") return false;
+    const visible = stripTurnStatusFooter(text);
+    if (typeof textNode.replaceData === "function") {
+      textNode.replaceData(0, textNode.length || 0, visible);
+      return true;
+    }
+    return false;
   }
 
   function recordQueueLine(article, line) {
@@ -449,6 +478,8 @@
     recordTaskEvent,
     recordProgressFrame,
     appendStreamDelta,
+    stripTurnStatusFooter,
+    showStreamText,
     setTaskHint,
     recordQueueLine,
     recordPcProgress,

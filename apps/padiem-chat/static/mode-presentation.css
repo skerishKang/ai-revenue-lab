@@ -90,6 +90,9 @@ html[data-theme="padiem-glass"] .composer .model-pill[data-mode-control="true"]:
 .mode-presentation-truth,
 .mode-byok-settings-link {
   margin-top: 14px;
+  padding: 0;
+  border: 0;
+  background: transparent;
   font-size: 12px;
   line-height: 1.45;
   color: var(--muted);

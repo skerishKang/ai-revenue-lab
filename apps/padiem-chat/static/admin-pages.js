@@ -17,6 +17,14 @@
     "#pc": "pc",
     "#audit": "audit",
   });
+  // #9555 PR1: 페이지 머리의 제목·설명·경로. 페이지 본문은 바꾸지 않는다.
+  const FRAME_TITLES = Object.freeze({
+    overview: ["개요", "이 계정으로 열 수 있는 관리 화면과 세션 권한을 봅니다."],
+    ops: ["운영센터", "받은 의견과 회원·사용 일지·점수·새 소식을 한곳에서 봅니다."],
+    alerts: ["알림 채널", "새 의견과 사용 일지가 들어오면 설정된 채널로 짧게 알립니다."],
+    pc: ["PC", "관리 PC 계약과 도우미 버전·단계적 배포를 봅니다."],
+    audit: ["감사 기록", "운영 변경과 회원 상세 열람이 누가·언제·무엇을로 남습니다."],
+  });
   const listeners = [];
   let current = "overview";
 
@@ -35,6 +43,11 @@
       link.classList.toggle("selected", on);
       if (on) link.setAttribute("aria-current", "page");
       else link.removeAttribute("aria-current");
+    }
+    const frame = FRAME_TITLES[current];
+    if (frame) {
+      for (const el of document.querySelectorAll("[data-frame-title]")) el.textContent = frame[0];
+      for (const el of document.querySelectorAll("[data-frame-desc]")) el.textContent = frame[1];
     }
     for (const listener of listeners) {
       try { listener(current); } catch (_) {}

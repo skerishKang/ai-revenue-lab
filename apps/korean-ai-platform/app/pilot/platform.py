@@ -282,6 +282,22 @@ def _log_tokenharbor_rejection(
     )
 
 
+def _rejects_response_format(error_body: bytes | str | None) -> bool:
+    """One retry signal: a rejection that names the response_format field.
+
+    Only the field name is inspected, exactly like the stream_options and
+    reasoning_effort safety paths below: the endpoint did not understand
+    the request shape, so the same attempt is retried once without it.
+    """
+    if isinstance(error_body, bytes):
+        text = error_body.decode("utf-8", "replace")
+    elif isinstance(error_body, str):
+        text = error_body
+    else:
+        return False
+    return "response_format" in text.lower()
+
+
 def _raise_upstream_error(
     status: int, provider_id: str = "", body_text: str = "", *, model_id: str = "unknown"
 ) -> None:
@@ -1028,6 +1044,7 @@ async def stream_platform_chat_completions(
     messages: list[dict[str, str]],
     temperature: float | None = None,
     max_tokens: int | None = None,
+    response_format: dict[str, Any] | None = None,
     model_parameters: dict[str, Any] | None = None,
     conversation_depth: WireDepth | None = None,
     conversation_turn: bool = False,
@@ -1198,6 +1215,19 @@ async def stream_platform_chat_completions(
     # explicit limit; None intentionally delegates to the provider/model default.
     if max_tokens is not None:
         body["max_tokens"] = int(max_tokens)
+    # Scout JSON mode (#9586): only the exact json_object shape is sent,
+    # and only on this compatible wire — the native branches above return
+    # before this body exists, so the field never reaches those wires.
+    # Callers decide per provider (documented support only); this lane
+    # stays prompt-only whenever the field is absent.
+    response_format_sent = False
+    if response_format is not None:
+        if response_format != {"type": "json_object"}:
+            from .errors import InvalidRequest
+
+            raise InvalidRequest("response_format must be exactly json_object on this lane.")
+        body["response_format"] = {"type": "json_object"}
+        response_format_sent = True
     # Re-validate direct adapter calls too. A caller must not bypass the
     # exact-model vendor API allow-list by skipping the gateway.
     if model_parameters:
@@ -1210,8 +1240,10 @@ async def stream_platform_chat_completions(
         except UnsupportedModelParameter as exc:
             raise InvalidRequest(str(exc)) from exc
 
+    depth_effort_sent = False
     if conversation_depth is not None:
         body.update(conversation_depth.compatible())
+        depth_effort_sent = conversation_depth.effort is not None
         effort = conversation_depth.effort or (conversation_depth.level or "").lower()
         note_sent_reasoning(model_id, effort if effort and effort != "none" else None)
     elif reasoning_effort is not None:
@@ -1253,18 +1285,44 @@ async def stream_platform_chat_completions(
                         client, "POST", chat_url, headers=headers, json=body,
                     )
             # #6838: the same one-shot retry for the reasoning option, after the
-            # usage option had its own chance on this attempt.
-            if not native_thought_fallback and reasoning_effort is not None and 400 <= response.status_code < 500:
+            # usage option had its own chance on this attempt. An effort sent
+            # through the depth wire (for example depth off) takes the same
+            # retry: the field is dropped once, nothing else is re-sent.
+            # #9586 second correction: several endpoints answer 400 for the
+            # effort value without naming the field. When the field was sent,
+            # a 400 therefore also retries once without it; an unnamed 429 or
+            # auth refusal still does not. The dropped flags below make a
+            # second reasoning retry on this call impossible.
+            if not native_thought_fallback and (reasoning_effort is not None or depth_effort_sent) and 400 <= response.status_code < 500:
                 if rejected_body is None:
                     rejected_body = await _read_bounded_body(
                         response, started_at=request_started,
                     )
-                if rejects_reasoning_effort(rejected_body):
+                if response.status_code == 400 or rejects_reasoning_effort(rejected_body):
                     logger.warning("reasoning_effort_rejected")
                     await response.aclose()
                     body.pop(REASONING_FIELD, None)
                     reasoning_effort = None
+                    depth_effort_sent = False
                     note_sent_reasoning(model_id, None)
+                    rejected_body = None
+                    response, request_started = await send_provider_request(
+                        client, "POST", chat_url, headers=headers, json=body,
+                    )
+            # #9586: the same one-shot retry for the JSON-mode field — an
+            # endpoint that rejects response_format by name is retried once
+            # without it, so the attempt keeps the prompt-only JSON request
+            # instead of losing the rank to a stricter endpoint.
+            if not native_thought_fallback and response_format_sent and 400 <= response.status_code < 500:
+                if rejected_body is None:
+                    rejected_body = await _read_bounded_body(
+                        response, started_at=request_started,
+                    )
+                if _rejects_response_format(rejected_body):
+                    logger.warning("response_format_rejected")
+                    await response.aclose()
+                    body.pop("response_format", None)
+                    response_format_sent = False
                     rejected_body = None
                     response, request_started = await send_provider_request(
                         client, "POST", chat_url, headers=headers, json=body,
