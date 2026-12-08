@@ -1,7 +1,11 @@
-"""#9586 scout_draft wiring: a dedicated app cache/ledger and free-model client.
+"""#9586 scout_draft wiring: a dedicated app cache/ledger over the formal B14 path.
 
-Only configuration values select a provider/model. No model is named here. The
-ledger shares neither the Chat/Claw call aggregate nor a member-grade quota.
+The registry's free-grade order is the scout route order: the primary model
+is tried first, then each fallback in declared order, each once. Provider
+credentials resolve through the registry bindings on the formal platform
+path, never through scout-only settings. The ledger shares neither the
+Chat/Claw call aggregate nor a member-grade quota, and records only the
+answering rank number — never a model identity.
 """
 from __future__ import annotations
 
@@ -9,19 +13,11 @@ import json
 import sqlite3
 import threading
 
-import httpx
-
-from .scout_draft import ScoutModelUnavailable
+from .scout_draft import ScoutModelUnavailable, model_response_text
 
 SCOUT_CLIENT_KEY_ENV = "PADIEM_LOVETREE_SCOUT_CLIENT_KEY"
-SCOUT_API_KEY_ENV = "PADIEM_LOVETREE_SCOUT_API_KEY"
-SCOUT_COMPLETION_URL_ENV = "PADIEM_LOVETREE_SCOUT_COMPLETION_URL"
-SCOUT_FREE_MODEL_ENV = "PADIEM_LOVETREE_SCOUT_FREE_MODEL"
-SCOUT_FREE_FALLBACK_MODEL_ENV = "PADIEM_LOVETREE_SCOUT_FREE_FALLBACK_MODEL"
 SCOUT_STORE_PATH_ENV = "PADIEM_LOVETREE_SCOUT_STORE_PATH"
 SCOUT_MAX_OUTPUT_TOKENS = 400  # tier-limit-keep: 3 bounded draft response, not a member grade
-SCOUT_PROVIDER_TIMEOUT_SECONDS = 20.0  # tier-limit-keep: 3 background calculation cap, not the 8s caller wait
-_SCOUT_CONGESTION = frozenset({408, 429, 500, 502, 503, 504})
 
 
 class SqliteScoutStore:
@@ -41,6 +37,7 @@ class SqliteScoutStore:
                 "CREATE TABLE IF NOT EXISTS lovetree_scout_calls ("
                 "id INTEGER PRIMARY KEY AUTOINCREMENT, app_id TEXT NOT NULL, "
                 "task TEXT NOT NULL, outcome TEXT NOT NULL, elapsed_ms INTEGER NOT NULL, "
+                "rank INTEGER, "
                 "recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)"
             )
 
@@ -63,11 +60,11 @@ class SqliteScoutStore:
             )
             self.conn.commit()
 
-    async def record(self, *, outcome: str, elapsed_ms: int):
+    async def record(self, *, outcome: str, elapsed_ms: int, rank: int | None = None):
         with self._sql_lock:
             self.conn.execute(
-                "INSERT INTO lovetree_scout_calls (app_id,task,outcome,elapsed_ms) "
-                "VALUES('lovetree','scout_draft',?,?)", (outcome, elapsed_ms)
+                "INSERT INTO lovetree_scout_calls (app_id,task,outcome,elapsed_ms,rank) "
+                "VALUES('lovetree','scout_draft',?,?,?)", (outcome, elapsed_ms, rank)
             )
             self.conn.commit()
 
@@ -76,51 +73,62 @@ class SqliteScoutStore:
             self.conn.close()
 
 
-class FreeModelScoutClient:
-    """Use the configured free route, then exactly one different free route."""
+class FormalFreeScoutClient:
+    """Walk the registry free roster through the formal platform path.
 
-    def __init__(self, *, completion_url: str, api_key: str, models: tuple[str, ...], transport=None):
-        self.completion_url = completion_url.strip()
-        self.api_key = api_key
-        self.models = models
+    Each candidate resolves with ``resolve_manual_route`` (credential check
+    included) and completes with ``call_platform_chat_completions``, which
+    resolves the provider secret through its registry binding. A failed
+    candidate advances to the next rank; the answering rank is recorded.
+    """
+
+    def __init__(self, *, caller=None, transport=None):
+        self.caller = caller
         self.transport = transport
+        self.last_rank: int | None = None
 
     async def complete(self, *, system: str, user: str) -> str:
-        if (not self.completion_url.startswith("https://") or not self.models
-                or not self.api_key):
-            raise ScoutModelUnavailable()
-        seen = set()
-        for model_id in self.models:
-            if not isinstance(model_id, str) or not model_id.strip() or model_id in seen:
-                continue
-            seen.add(model_id)
-            payload = {
-                "model": model_id,
-                "messages": [
-                    {"role": "system", "content": system},
-                    {"role": "user", "content": user},
-                ],
-                "max_tokens": SCOUT_MAX_OUTPUT_TOKENS,
-            }
-            try:
-                timeout = httpx.Timeout(SCOUT_PROVIDER_TIMEOUT_SECONDS)
-                options = {"timeout": timeout, "follow_redirects": False}
-                if self.transport is not None:
-                    options["transport"] = self.transport
-                async with httpx.AsyncClient(**options) as client:
-                    response = await client.post(
-                        self.completion_url,
-                        headers={"Authorization": f"Bearer {self.api_key}",
-                                 "Content-Type": "application/json"},
-                        json=payload,
-                    )
-                    if response.status_code in _SCOUT_CONGESTION:
-                        continue
-                    if response.status_code < 200 or response.status_code >= 300:
-                        break
-                    from .scout_draft import model_response_text
+        if self.caller is not None:
+            call = self.caller
+        else:
+            from .platform import call_platform_chat_completions
+            call = call_platform_chat_completions
+        from .router_core import resolve_manual_route
 
-                    return model_response_text(response.json())
-            except (httpx.HTTPError, ValueError):
+        primary = None
+        from .tier_fallback import effective_tier_default
+        primary_id = effective_tier_default()
+        if primary_id:
+            primary = resolve_manual_route(primary_id, product_tier="free")
+        candidates: list[dict[str, str]] = []
+        if primary is not None:
+            candidates.append({
+                "model_id": primary.selected_model,
+                "upstream_model": primary.selected_upstream_model,
+                "provider": primary.selected_provider,
+                "platform_provider_id": primary.platform_provider_id,
+            })
+            candidates.extend(primary.eligible_fallback)
+        if not candidates:
+            raise ScoutModelUnavailable()
+        messages = [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ]
+        for rank, current in enumerate(candidates, start=1):
+            try:
+                response = await call(
+                    model_id=current["model_id"],
+                    upstream_model=current["upstream_model"],
+                    provider=current["provider"],
+                    platform_provider_id=current.get("platform_provider_id") or primary.platform_provider_id,
+                    messages=messages,
+                    max_tokens=SCOUT_MAX_OUTPUT_TOKENS,
+                    transport=self.transport,
+                )
+                text = model_response_text(response)
+            except Exception:
                 continue
+            self.last_rank = rank
+            return text
         raise ScoutModelUnavailable()

@@ -18,13 +18,9 @@ from .scout_draft import (
     ScoutRequestError,
 )
 from .scout_draft_runtime import (
-    SCOUT_API_KEY_ENV,
     SCOUT_CLIENT_KEY_ENV,
-    SCOUT_COMPLETION_URL_ENV,
-    SCOUT_FREE_FALLBACK_MODEL_ENV,
-    SCOUT_FREE_MODEL_ENV,
     SCOUT_STORE_PATH_ENV,
-    FreeModelScoutClient,
+    FormalFreeScoutClient,
     SqliteScoutStore,
 )
 
@@ -86,20 +82,7 @@ async def scout_draft(request: Request) -> JSONResponse:
         return _error("scout_request_invalid", "입력 형식이 올바르지 않습니다.", 422)
     service = getattr(request.app.state, "scout_draft_service", None)
     if service is None:
-        api_key = await _secret(SCOUT_API_KEY_ENV)
-        models = tuple(
-            dict.fromkeys(
-                value for value in (
-                    _text_setting(SCOUT_FREE_MODEL_ENV),
-                    _text_setting(SCOUT_FREE_FALLBACK_MODEL_ENV),
-                ) if value
-            )
-        )
-        model_client = FreeModelScoutClient(
-            completion_url=_text_setting(SCOUT_COMPLETION_URL_ENV),
-            api_key=api_key,
-            models=models,
-        )
+        model_client = FormalFreeScoutClient()
         store_path = _text_setting(SCOUT_STORE_PATH_ENV).strip()
         if store_path:
             cache = ledger = SqliteScoutStore(store_path)
