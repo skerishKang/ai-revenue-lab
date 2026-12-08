@@ -41,8 +41,13 @@ def test_all_three_admin_pages_share_one_left_menu():
         assert html.count("<span>서비스 홈</span>") == 1, label
         assert "<span>총관리자</span>" not in html, label
         # href는 페이지 이동이 같은 틀을 가리킨다(허브 해시 + 모델·키 파일).
-        for href in ("#overview", "#ops", "#alerts", "#pc", "#audit"):
+        # 모델 화면의 개요는 해시가 아니라 허브 진입 링크(href="./admin")를 쓴다.
+        hashes = ("#ops", "#alerts", "#pc", "#audit") if label == "models" else \
+            ("#overview", "#ops", "#alerts", "#pc", "#audit")
+        for href in hashes:
             assert f'href="./admin{href}"' in html or f'href="{href}"' in html, (label, href)
+        if label == "models":
+            assert 'href="./admin"' in html, label
         assert 'href="./admin-models' in html, label
         assert 'href="./credential-slots.html"' in html, label
         assert 'id="modeBadge"' in html or 'id="roleCaption"' in html, label
