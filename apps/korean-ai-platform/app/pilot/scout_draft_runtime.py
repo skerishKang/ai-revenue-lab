@@ -6,18 +6,47 @@ credentials resolve through the registry bindings on the formal platform
 path, never through scout-only settings. The ledger shares neither the
 Chat/Claw call aggregate nor a member-grade quota, and records only the
 answering rank number — never a model identity.
+
+Each rank is called on the streaming path: a rank whose first token does
+not arrive within the first-byte bound advances at once, an empty or
+JSON-unreadable reply advances once, and the whole walk stays inside the
+overall budget (default 6 s, ahead of the caller's 8 s cut). Per-attempt
+rank/outcome/first-token/elapsed rows go to the ledger and one warning
+line per attempt goes to the B14 log; model/provider names never appear.
 """
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
+import math
+import os
 import sqlite3
 import threading
+import time
+from typing import Any
 
-from .scout_draft import ScoutModelUnavailable, model_response_text
+from .scout_draft import SCOUT_FIRST_BYTE_SECONDS, ScoutModelUnavailable, model_response_text
+
+logger = logging.getLogger("korean-ai-platform.pilot.scout")
 
 SCOUT_CLIENT_KEY_ENV = "PADIEM_LOVETREE_SCOUT_CLIENT_KEY"
 SCOUT_STORE_PATH_ENV = "PADIEM_LOVETREE_SCOUT_STORE_PATH"
-SCOUT_MAX_OUTPUT_TOKENS = 400  # tier-limit-keep: 3 bounded draft response, not a member grade
+SCOUT_FIRST_BYTE_ENV = "PADIEM_LOVETREE_SCOUT_FIRST_BYTE_SECONDS"
+SCOUT_BUDGET_ENV = "PADIEM_LOVETREE_SCOUT_BUDGET_SECONDS"
+SCOUT_MAX_OUTPUT_TOKENS = 260  # tier-limit-keep: 3 bounded draft response, not a member grade
+DEFAULT_SCOUT_BUDGET_SECONDS = 6.0
+
+
+def _setting_seconds(name: str, default: float) -> float:
+    raw = os.environ.get(name)
+    if raw is None or not str(raw).strip():
+        return default
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return default
+    return value if math.isfinite(value) and value > 0 else default
 
 
 class SqliteScoutStore:
@@ -38,8 +67,19 @@ class SqliteScoutStore:
                 "id INTEGER PRIMARY KEY AUTOINCREMENT, app_id TEXT NOT NULL, "
                 "task TEXT NOT NULL, outcome TEXT NOT NULL, elapsed_ms INTEGER NOT NULL, "
                 "rank INTEGER, "
+                "attempt_rank INTEGER, attempt_outcome TEXT, "
+                "first_token_ms INTEGER, attempt_elapsed_ms INTEGER, "
                 "recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)"
             )
+            cols = {row[1] for row in self.conn.execute("PRAGMA table_info(lovetree_scout_calls)")}
+            for name, decl in (
+                ("attempt_rank", "INTEGER"),
+                ("attempt_outcome", "TEXT"),
+                ("first_token_ms", "INTEGER"),
+                ("attempt_elapsed_ms", "INTEGER"),
+            ):
+                if name not in cols:
+                    self.conn.execute(f"ALTER TABLE lovetree_scout_calls ADD COLUMN {name} {decl}")
 
     async def get(self, key):
         with self._sql_lock:
@@ -60,12 +100,27 @@ class SqliteScoutStore:
             )
             self.conn.commit()
 
-    async def record(self, *, outcome: str, elapsed_ms: int, rank: int | None = None):
+    async def record(self, *, outcome: str, elapsed_ms: int, rank: int | None = None,
+                     attempts: list[dict[str, Any]] | None = None):
         with self._sql_lock:
-            self.conn.execute(
-                "INSERT INTO lovetree_scout_calls (app_id,task,outcome,elapsed_ms,rank) "
-                "VALUES('lovetree','scout_draft',?,?,?)", (outcome, elapsed_ms, rank)
-            )
+            if attempts:
+                for attempt in attempts:
+                    self.conn.execute(
+                        "INSERT INTO lovetree_scout_calls "
+                        "(app_id,task,outcome,elapsed_ms,rank,attempt_rank,attempt_outcome,"
+                        "first_token_ms,attempt_elapsed_ms) "
+                        "VALUES('lovetree','scout_draft',?,?,?,?,?,?,?,?)",
+                        (
+                            outcome, elapsed_ms, rank,
+                            attempt.get("rank"), attempt.get("outcome"),
+                            attempt.get("first_token_ms"), attempt.get("elapsed_ms"),
+                        ),
+                    )
+            else:
+                self.conn.execute(
+                    "INSERT INTO lovetree_scout_calls (app_id,task,outcome,elapsed_ms,rank) "
+                    "VALUES('lovetree','scout_draft',?,?,?)", (outcome, elapsed_ms, rank)
+                )
             self.conn.commit()
 
     def close(self):
@@ -74,25 +129,38 @@ class SqliteScoutStore:
 
 
 class FormalFreeScoutClient:
-    """Walk the registry free roster through the formal platform path.
+    """Walk the registry free roster through the formal streaming path.
 
     Each candidate resolves with ``resolve_manual_route`` (credential check
-    included) and completes with ``call_platform_chat_completions``, which
-    resolves the provider secret through its registry binding. A failed
-    candidate advances to the next rank; the answering rank is recorded.
+    included) and streams with ``stream_platform_chat_completions``. A rank
+    whose first token misses the first-byte bound, an empty reply, a reply
+    without a done marker, or a non-JSON reply advances to the next rank at
+    once; the whole walk stays inside the overall budget. Rank numbers and
+    outcomes only — never a model or provider identity — are recorded.
     """
 
-    def __init__(self, *, caller=None, transport=None):
+    def __init__(self, *, caller=None, transport=None,
+                 first_byte_seconds: float | None = None,
+                 budget_seconds: float | None = None):
         self.caller = caller
         self.transport = transport
         self.last_rank: int | None = None
+        self.last_attempts: list[dict[str, Any]] = []
+        self.first_byte_seconds = (
+            first_byte_seconds if first_byte_seconds is not None
+            else _setting_seconds(SCOUT_FIRST_BYTE_ENV, SCOUT_FIRST_BYTE_SECONDS)
+        )
+        self.budget_seconds = (
+            budget_seconds if budget_seconds is not None
+            else _setting_seconds(SCOUT_BUDGET_ENV, DEFAULT_SCOUT_BUDGET_SECONDS)
+        )
 
     async def complete(self, *, system: str, user: str) -> str:
         if self.caller is not None:
             call = self.caller
         else:
-            from .platform import call_platform_chat_completions
-            call = call_platform_chat_completions
+            from .platform import stream_platform_chat_completions
+            call = stream_platform_chat_completions
         from .router_core import resolve_manual_route
 
         primary = None
@@ -122,20 +190,119 @@ class FormalFreeScoutClient:
             {"role": "system", "content": system},
             {"role": "user", "content": user},
         ]
+        self.last_attempts = []
+        walk_started = time.perf_counter()
         for rank, current in enumerate(candidates, start=1):
+            remaining_budget = self.budget_seconds - (time.perf_counter() - walk_started)
+            if remaining_budget <= 0:
+                break
+            attempt_started = time.perf_counter()
+            first_token_ms: int | None = None
+            outcome = "error"
+            text = ""
             try:
-                response = await call(
-                    model_id=current["model_id"],
-                    upstream_model=current["upstream_model"],
-                    provider=current["provider"],
-                    platform_provider_id=current.get("platform_provider_id") or primary.platform_provider_id,
-                    messages=messages,
-                    max_tokens=SCOUT_MAX_OUTPUT_TOKENS,
-                    transport=self.transport,
+                text = await self._stream_rank(
+                    call, current, primary, messages, attempt_started, remaining_budget,
                 )
-                text = model_response_text(response)
+                first_token_ms = text[1]
+                text = text[0]
+                outcome = "success" if text.strip() else "empty"
+                if outcome == "success":
+                    try:
+                        json.loads(text)
+                    except (json.JSONDecodeError, TypeError):
+                        outcome = "bad_json"
+            except _FirstByteTimeout:
+                outcome = "timeout"
+            except _NoDoneMarker:
+                outcome = "empty"
             except Exception:
-                continue
-            self.last_rank = rank
-            return text
+                outcome = "error"
+            elapsed_ms = int((time.perf_counter() - attempt_started) * 1000)
+            attempt = {
+                "rank": rank,
+                "outcome": outcome,
+                "first_token_ms": first_token_ms,
+                "elapsed_ms": elapsed_ms,
+            }
+            self.last_attempts.append(attempt)
+            logger.warning(
+                "scout_attempt rank=%d outcome=%s first_token_ms=%s elapsed_ms=%d",
+                rank, outcome, first_token_ms, elapsed_ms,
+            )
+            if outcome == "success":
+                self.last_rank = rank
+                return text
+            # Empty, missing-done and non-JSON replies advance exactly once
+            # to the next rank (the loop continues); errors and timeouts
+            # advance the same way. No rank is ever retried.
+            continue
         raise ScoutModelUnavailable()
+
+    async def _stream_rank(self, call, current, primary, messages,
+                           attempt_started: float, remaining_budget: float):
+        """Collect one rank's streamed text with a first-token bound.
+
+        Returns ``(text, first_token_ms)``. Raises ``_FirstByteTimeout``
+        when no content arrives inside the bound, ``_NoDoneMarker`` when
+        the stream ends without a done event, and lets provider errors
+        propagate as ``error`` at the caller.
+        """
+        stream = call(
+            model_id=current["model_id"],
+            upstream_model=current["upstream_model"],
+            provider=current["provider"],
+            platform_provider_id=current.get("platform_provider_id") or primary.platform_provider_id,
+            messages=messages,
+            max_tokens=SCOUT_MAX_OUTPUT_TOKENS,
+            transport=self.transport,
+        )
+        parts: list[str] = []
+        first_token_ms: int | None = None
+        saw_done = False
+        iterator = stream.__aiter__()
+        while True:
+            if first_token_ms is None:
+                wait = min(self.first_byte_seconds, remaining_budget)
+                try:
+                    event = await asyncio.wait_for(iterator.__anext__(), timeout=wait)
+                except StopAsyncIteration:
+                    break
+                except (asyncio.TimeoutError, TimeoutError):
+                    raise _FirstByteTimeout() from None
+            else:
+                try:
+                    event = await iterator.__anext__()
+                except StopAsyncIteration:
+                    break
+            delta = getattr(event, "delta_content", None)
+            if isinstance(delta, str) and delta:
+                if first_token_ms is None:
+                    first_token_ms = int((time.perf_counter() - attempt_started) * 1000)
+                parts.append(delta)
+            if getattr(event, "done", False):
+                saw_done = True
+                break
+        closer = getattr(stream, "aclose", None)
+        if closer is not None:
+            try:
+                await closer()
+            except Exception:
+                pass
+        if first_token_ms is None:
+            # A done marker with no content is an empty reply, not a
+            # first-byte timeout: the provider answered, just with nothing.
+            if saw_done:
+                raise _NoDoneMarker()
+            raise _FirstByteTimeout()
+        if not saw_done:
+            raise _NoDoneMarker()
+        return "".join(parts).strip(), first_token_ms
+
+
+class _FirstByteTimeout(RuntimeError):
+    pass
+
+
+class _NoDoneMarker(RuntimeError):
+    pass
