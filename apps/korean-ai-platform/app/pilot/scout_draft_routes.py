@@ -31,9 +31,16 @@ SCOUT_REQUEST_BODY_MAX_BYTES = 32768  # tier-limit-keep: 1 request/secret probin
 _HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
 
 
-def _error(code: str, message: str, status: int) -> JSONResponse:
-    return JSONResponse({"error": {"code": code, "message": message}},
-                        status_code=status, headers=_HEADERS)
+def _error(code: str, message: str, status: int,
+           details: dict[str, str] | None = None) -> JSONResponse:
+    error: dict[str, Any] = {"code": code, "message": message}
+    if details is not None:
+        error["details"] = details
+    return JSONResponse({"error": error}, status_code=status, headers=_HEADERS)
+
+
+def _request_details(exc: ScoutRequestError) -> dict[str, str]:
+    return {"field": exc.field, "reason": exc.reason}
 
 
 async def _secret(binding_name: str) -> str:
@@ -56,12 +63,12 @@ def _text_setting(binding_name: str) -> str:
 async def _read_json(request: Request) -> Any:
     length = request.headers.get("content-length")
     if length and length.isdigit() and int(length) > SCOUT_REQUEST_BODY_MAX_BYTES:
-        raise ScoutRequestError("request too large")
+        raise ScoutRequestError("request too large", reason="too_many")
     payload = bytearray()
     async for chunk in request.stream():
         payload.extend(chunk)
         if len(payload) > SCOUT_REQUEST_BODY_MAX_BYTES:
-            raise ScoutRequestError("request too large")
+            raise ScoutRequestError("request too large", reason="too_many")
     try:
         return json.loads(payload.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError):
@@ -78,8 +85,9 @@ async def scout_draft(request: Request) -> JSONResponse:
         return _error("scout_app_unauthorized", "앱 인증이 필요합니다.", 401)
     try:
         body = await _read_json(request)
-    except ScoutRequestError:
-        return _error("scout_request_invalid", "입력 형식이 올바르지 않습니다.", 422)
+    except ScoutRequestError as exc:
+        return _error("scout_request_invalid", "입력 형식이 올바르지 않습니다.", 422,
+                      details=_request_details(exc))
     service = getattr(request.app.state, "scout_draft_service", None)
     if service is None:
         model_client = FormalFreeScoutClient()
@@ -92,8 +100,9 @@ async def scout_draft(request: Request) -> JSONResponse:
         request.app.state.scout_draft_service = service
     try:
         answer = await service.draft(body)
-    except ScoutRequestError:
-        return _error("scout_request_invalid", "입력 형식이 올바르지 않습니다.", 422)
+    except ScoutRequestError as exc:
+        return _error("scout_request_invalid", "입력 형식이 올바르지 않습니다.", 422,
+                      details=_request_details(exc))
     except Exception:
         return _error("scout_draft_unavailable", "스카우트 초안을 만들 수 없습니다.", 503)
     return JSONResponse(answer, headers=_HEADERS)

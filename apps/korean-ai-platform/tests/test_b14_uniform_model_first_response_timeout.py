@@ -85,10 +85,10 @@ def _adapter_cases() -> list[tuple[str, str, str]]:
 
 @pytest.mark.parametrize("model_id", [None, *[row["id"] for row in model_rows()]])
 def test_uniform_wait_all_model_ids(model_id):
-    assert CONNECT_SECONDS == 15.0 and READ_SECONDS == 20.0
+    assert CONNECT_SECONDS == 15.0 and READ_SECONDS == 30.0
     timeout = build_provider_http_timeout(model_id)
     assert (timeout.connect, timeout.read, timeout.write, timeout.pool) == (
-        15.0, 20.0, WRITE_SECONDS, POOL_SECONDS
+        15.0, 30.0, WRITE_SECONDS, POOL_SECONDS
     )
 
 
@@ -137,4 +137,4 @@ async def test_completed_and_stream_adapter_transport_no_early_cut(
     else:
         result = await plat.call_platform_chat_completions(**arguments)
         assert result["choices"][0]["message"]["content"] == "OK"
-    assert observed == [(15.0, 20.0, 120.0, 60.0)]
+    assert observed == [(15.0, 30.0, 120.0, 60.0)]

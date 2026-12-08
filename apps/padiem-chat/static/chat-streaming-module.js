@@ -425,6 +425,13 @@
             showVerifiedClawRecovery(verifiedClawRecovery.state());
             return true;
           }
+          // #9632 후속: 실패로 저장된 턴의 대화 ID를 이어받아 재시도가 같은
+          // 대화에 닿는다(새 대화가 생기지 않는다).
+          if (data && typeof data.conversation_id === "string" && data.conversation_id) {
+            contextSnapshot.conversationId = data.conversation_id;
+            deps.conversationState.setConversationId?.(data.conversation_id, contextSnapshot.product);
+            window.PadiemConversationOptions?.saveForNewConversation?.(data.conversation_id, contextSnapshot);
+          }
           const clawFailure = clawGeneralRequest
             ? deps.clawGeneralFailure(data && data.error ? data.error.code : "")
             : null;
@@ -729,6 +736,23 @@
       } else if (error && error.code === "chat_pc_b54_session_expired") {
         deps.setNote(error.message || deps.uiT("claw-b54-session-expired"), "error");
         deps.openAuthDialog();
+      }
+      // #9632: the model this turn resolved to is no longer served (the saved
+      // tier points at a model the registry dropped, after the server's own
+      // next-candidate retry). Clear the saved tier back to this account's
+      // grade default and resend the turn exactly once; never for the custom
+      // lane, whose provider/model choice is the customer's own key binding.
+      if (error && error.code === "model_unavailable" && !explicitRetry
+          && !window.PadiemCustomSelection?.get?.()) {
+        const tierSelection = window.PadiemTierSelection;
+        const availableTiers = tierSelection?.available?.() || [];
+        const defaultTier = tierSelection?.isAdministrator?.()
+          ? "admin" : (availableTiers[availableTiers.length - 1] || "free");
+        tierSelection?.set?.(defaultTier);
+        deps.setNote(deps.uiT("model-unavailable-retrying"), "status");
+        deps.inFlight = false;
+        article?.remove?.();
+        return requestAnswer(outboundMessages, skill, attachment, contextSnapshot, clawGeneralRequest, true);
       }
       // An explicit retry replays the failed turn with that turn's own run
       // handle. When the server accepts it, reading the inherited handle back

@@ -29,6 +29,7 @@ from .byok_client import CustomProviderError, complete_request_custom
 from .byok_credentials import CustomProviderSelectionError
 from .chat_pc_note import PC_TOOLS_ABSENT_NOTE, PC_TOOLS_CONNECTED_NOTE, PC_TOOLS_PRESENT_NOTE, pc_note_applies, pc_turn_note
 from .harness_tool_rules import strip_turn_status_footer, turn_status_fields
+from .chat_failed_turn import failure_copy_for, save_failed_exchange, save_success_exchange
 from .chat_stream_timing import ChatStreamTiming
 from .account_skill_search import maybe_chat_skill_context, with_skill_header
 from .history_reference import maybe_history_reference, with_history_reference_header
@@ -1184,6 +1185,14 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                 yield _public_sse("meta", {"stream": True})
                 timing.mark("flushed")
                 answer_parts: list[str] = []
+
+                async def _fail(code: str, *, started: bool, message=None):
+                    # #9632 후속: 실패 턴도 저장하고 프레임 페이로드를 만든다.
+                    frame_code, copy, use_copy = failure_copy_for(code, started=started)
+                    saved = await save_failed_exchange(store, uid, conversation_id, latest_user, copy, project_id=effective_project_id)
+                    payload = {"error": {"code": frame_code, "message": copy if use_copy or message is None else message}}
+                    if saved: payload["conversation_id"] = saved
+                    return payload
                 try:
                     first_visible = None
                     tool_call = None
@@ -1194,10 +1203,8 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                                 event = await anext(stream)
                             except StopAsyncIteration:
                                 timing.set_outcome("error")
-                                yield _public_sse(
-                                    "error",
-                                    {"error": {"code": "empty_upstream_answer", "message": "AI가 표시할 답변을 만들지 못했습니다. 다시 시도해 주세요."}},
-                                )
+                                yield _public_sse("error", await _fail("empty_upstream_answer", started=first_byte_marked))
+
                                 return
                             candidate = getattr(event, "tool_call", None)
                             if candidate is not None:
@@ -1222,14 +1229,13 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                                 break
                             if event.done:
                                 timing.set_outcome("error")
-                                yield _public_sse(
-                                    "error",
-                                    {"error": {"code": "empty_upstream_answer", "message": "AI가 표시할 답변을 만들지 못했습니다. 다시 시도해 주세요."}},
-                                )
+                                yield _public_sse("error", await _fail("empty_upstream_answer", started=first_byte_marked))
+
                                 return
                     except ChatRuntimeError as exc:
                         timing.set_outcome("error")
-                        yield _public_sse("error", {"error": {"code": exc.code, "message": exc.user_message}})
+                        yield _public_sse("error", await _fail(exc.code, started=first_byte_marked, message=exc.user_message))
+
                         return
                     except asyncio.CancelledError:
                         timing.set_outcome("cancelled")
@@ -1238,10 +1244,8 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                         # Same safe boundary the pre-TTFB JSON contract had for
                         # an unexpected dispatch-stage failure.
                         timing.set_outcome("error")
-                        yield _public_sse(
-                            "error",
-                            {"error": {"code": "upstream_route_error", "message": "답변을 불러오지 못했습니다. 다시 시도해 주세요."}},
-                        )
+                        yield _public_sse("error", await _fail("upstream_route_error", started=False, message="답변을 불러오지 못했습니다. 다시 시도해 주세요."))
+
                         return
                     if tool_call is not None:
                         # The model asked for a PC tool instead of an answer.
@@ -1392,17 +1396,12 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                             if uid is not None and store is not None and latest_user:
                                 answer = strip_turn_status_footer("".join(answer_parts))
                                 try:
-                                    if effective_project_id is None:
-                                        saved_id = await store.append_exchange(uid, conversation_id, latest_user, answer, product_scope=PRODUCT_SCOPE_CHAT)
-                                    else:
-                                        saved_id = await store.append_exchange(
-                                            uid,
-                                            conversation_id,
-                                            latest_user,
-                                            answer,
-                                            project_id=effective_project_id,
-                                            product_scope=PRODUCT_SCOPE_CHAT,
-                                        )
+                                    # #9632 후속: 방금 실패로 저장된 턴의 답변 자리를
+                                    # 성공 답변으로 바꾼다(질문 중복 방지).
+                                    saved_id = await save_success_exchange(
+                                        store, uid, conversation_id, latest_user, answer,
+                                        project_id=effective_project_id,
+                                    )
                                 except HistoryForbidden:
                                     yield _public_sse(
                                         "error",
@@ -1426,25 +1425,19 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                             yield _public_sse("done", done_payload)
                             return
 
-                    yield _public_sse(
-                        "error",
-                        {"error": {"code": "malformed_upstream", "message": "AI 응답 형식을 확인할 수 없습니다. 다시 시도해 주세요."}},
-                    )
+                    yield _public_sse("error", await _fail("malformed_upstream", started=True, message="AI 응답 형식을 확인할 수 없습니다. 다시 시도해 주세요."))
+
                 except ChatRuntimeError as exc:
                     timing.set_outcome("error")
-                    yield _public_sse(
-                        "error",
-                        {"error": {"code": exc.code, "message": exc.user_message}},
-                    )
+                    yield _public_sse("error", await _fail(exc.code, started=True, message=exc.user_message))
+
                 except asyncio.CancelledError:
                     timing.set_outcome("cancelled")
                     raise
                 except Exception:
                     timing.set_outcome("error")
-                    yield _public_sse(
-                        "error",
-                        {"error": {"code": "stream_error", "message": "스트리밍 답변을 계속하지 못했습니다. 다시 시도해 주세요."}},
-                    )
+                    yield _public_sse("error", await _fail("stream_error", started=True, message="스트리밍 답변을 계속하지 못했습니다. 다시 시도해 주세요."))
+
                 finally:
                     await _close_stream(stream)
                     timing.emit()

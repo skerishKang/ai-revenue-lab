@@ -173,10 +173,32 @@ def test_pc_shell_read_tells_a_waiting_job_from_a_running_one(status_env):
     assert waiting["status"] == "queued" and waiting["queue_position"] == 1
     assert waiting["queued_seconds"] == 30 and [item["kind"] for item in waiting["ahead"]] == ["shell"]
     assert "앞에 1건" in waiting["answer"] and "실행 중" not in waiting["answer"]
+    # #9588: 30 seconds unclaimed is past the delayed bound.
+    assert waiting["code"] == "pc_job_waiting_delayed"
+    assert waiting["retryable"] is True and waiting["wait_seconds"] == 30
+    assert "아직 시작되지 않았습니다" in waiting["answer"]
     assert waiting["_job_receipt"] == _id(3) and waiting["job_id"] == _id(3)
     running = _snapshot(history, _id(1))
     assert running["status"] == "running" and running["queue_position"] == 0
     assert running["queued_seconds"] == 10 and running["answer"].startswith("PC에서 실행 중입니다.")
+
+
+def test_a_short_wait_is_not_reported_as_delayed(status_env):
+    status_env[_id(6)] = {"run_id": RUN, "state": "pending", "claimed": False}
+    line = [_entry(6, waited=5)]
+    result = _snapshot(_Line(_answer(line)), _id(6))
+    assert result["status"] == "queued" and "code" not in result
+    assert "5초째 기다리는 중입니다" in result["answer"]
+
+
+def test_a_long_wait_is_delayed_even_when_the_line_cannot_say(status_env):
+    status_env[_id(9)] = {"run_id": RUN, "state": "pending", "claimed": False,
+                          "created_at": _at(3600)}
+    result = _snapshot(_Line(error=RuntimeError("down")), _id(9))
+    assert result["status"] == "queued"
+    assert result["code"] == "pc_job_waiting_delayed"
+    assert result["retryable"] is True and result["wait_seconds"] > 15
+    assert "아직 시작되지 않았습니다" in result["answer"]
 
 
 def test_a_failing_queue_never_fails_the_status(status_env):

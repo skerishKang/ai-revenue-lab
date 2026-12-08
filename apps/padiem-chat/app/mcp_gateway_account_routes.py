@@ -60,7 +60,14 @@ async def _paired_device(request, owner_id, device_id):
         raise McpGatewayUnavailable("PC pairing unavailable")
     # Existing authority excludes revoked/paused links and supplies only active
     # roots. This is re-read on every bearer request, not cached at issuance.
-    return await pairing.link_for(user_id=owner_id, mesh_node_id=device_id)
+    # #9588: this read rides the queue door on the MCP auth path, so one
+    # transient door stall failed the whole pc_shell_read with 503 before the
+    # read was even dispatched. Retry the read-only check exactly once; a
+    # second failure still fails closed through the caller.
+    try:
+        return await pairing.link_for(user_id=owner_id, mesh_node_id=device_id)
+    except Exception:
+        return await pairing.link_for(user_id=owner_id, mesh_node_id=device_id)
 
 
 async def authenticate_mcp_request(request) -> dict | None:
