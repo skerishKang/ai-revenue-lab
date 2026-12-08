@@ -220,16 +220,25 @@ jobs:
     name: B62 static UI contract pytest
     needs: registry-ci-plan
     if: ${{ github.event_name != 'push' && needs.registry-ci-plan.outputs.lane != 'model_registration_only' && needs.registry-ci-plan.outputs.ui_contract != '' }}
-    runs-on: ubuntu-latest
+    # #9581: attempt 1 of a same-repository PR runs on the CGI runners; a
+    # rerun (attempt 2, e.g. after cancelling a queued run while they are
+    # offline) and every other event stay on the hosted image below.
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.run_attempt == 1 && fromJSON('["self-hosted","Linux","X64","padiem-com2-ci","cgi"]') || (github.event_name == 'pull_request' && 'ubuntu-24.04' || 'ubuntu-latest') }}
     timeout-minutes: 20
     defaults:
       run:
         working-directory: apps/padiem-chat
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: ${{ runner.environment != 'self-hosted' }}
+      - *materialize-full-checkout
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
       - name: Install uv
         uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
         with:
@@ -238,6 +247,63 @@ jobs:
           cache-dependency-glob: apps/padiem-chat/uv.lock
       - name: Locked B62 test dependencies
         run: uv sync --locked --extra dev
+      - &prepare-self-hosted-tools
+        name: Prepare self-hosted Chromium and pwsh
+        if: runner.environment == 'self-hosted'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The self-hosted runner PATH carries Windows interop entries
+          # (/mnt/...). Linux tests must discover tools as on the hosted
+          # image: no powershell.exe, but a real pwsh and chromium.
+          clean_path=$(printf '%s' "$PATH" | tr ':' '\n' | grep -v '^/mnt/' | paste -sd: -)
+          extra_path=""
+          if ! command -v chromium >/dev/null 2>&1 \
+            && ! command -v chromium-browser >/dev/null 2>&1 \
+            && ! command -v google-chrome >/dev/null 2>&1; then
+            browser=$(find "$HOME/.cache/ms-playwright" -maxdepth 3 -type f -name chrome 2>/dev/null | sort -V | tail -n 1 || true)
+            if [ -z "$browser" ]; then
+              browser=$(find "$HOME/.cache/ms-playwright" -maxdepth 3 -type f -name chrome-headless-shell 2>/dev/null | sort -V | tail -n 1 || true)
+            fi
+            test -n "$browser"
+            missing=$(ldd "$browser" | grep 'not found' || true)
+            if [ -n "$missing" ]; then
+              printf 'Chromium missing system libraries:\n%s\n' "$missing" >&2
+              exit 1
+            fi
+            bindir="$RUNNER_TEMP/b62-self-hosted-bin"
+            mkdir -p "$bindir"
+            ln -s "$browser" "$bindir/chromium"
+            extra_path="$bindir"
+            echo "PADIEM_TEST_CHROMIUM=$bindir/chromium" >> "$GITHUB_ENV"
+            "$bindir/chromium" --version
+          fi
+          if ! command -v pwsh >/dev/null 2>&1; then
+            pwsh_archive="$RUNNER_TEMP/powershell-7.4.6-linux-x64.tar.gz"
+            pwsh_dir="$RUNNER_TEMP/b62-pwsh-7.4.6"
+            curl -fsSL -o "$pwsh_archive" \
+              "https://github.com/PowerShell/PowerShell/releases/download/v7.4.6/powershell-7.4.6-linux-x64.tar.gz"
+            printf '%s  %s\n' "6f6015203c47806c5cc444c19d8ed019695e610fbd948154264bf9ca8e157561" "$pwsh_archive" | sha256sum -c -
+            mkdir -p "$pwsh_dir"
+            tar -xzf "$pwsh_archive" -C "$pwsh_dir"
+            chmod +x "$pwsh_dir/pwsh"
+            extra_path="${extra_path:+$extra_path:}$pwsh_dir"
+            "$pwsh_dir/pwsh" --version
+          fi
+          if [ -n "$extra_path" ]; then
+            printf '%s\n' "$extra_path" | tr ':' '\n' >> "$GITHUB_PATH"
+          fi
+          {
+            echo "PATH=$clean_path"
+            echo "B62_SELF_HOSTED_PATH_CLEANED=1"
+          } >> "$GITHUB_ENV"
+          export PATH="${extra_path:+$extra_path:}$clean_path"
+          command -v chromium
+          command -v pwsh
+          if command -v powershell.exe >/dev/null 2>&1; then
+            echo 'powershell.exe must not be discoverable on the cleaned PATH' >&2
+            exit 1
+          fi
       - name: Run every pytest module that reads static (fail closed)
         env:
           UI_CONTRACT_MODULES: ${{ needs.registry-ci-plan.outputs.ui_contract }}
