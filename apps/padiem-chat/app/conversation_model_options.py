@@ -4,7 +4,9 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import os
 from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import Any
 
 from starlette.responses import JSONResponse
@@ -52,6 +54,30 @@ def _response(code: str, message: str, status: int) -> JSONResponse:
     return JSONResponse({"error": {"code": code, "message": message}}, status_code=status, headers=_NO_STORE)
 
 
+def _max_model_allowlist(request) -> tuple[str, ...] | None:
+    """The operator-curated Max selection list from private ops config.
+
+    The path comes from settings or the environment; the file itself is
+    host-side configuration and never ships in the repository. Absent or
+    unreadable config answers None and the caller falls back to the grade
+    roster, so the pre-existing selection set is the initial value.
+    """
+    settings = getattr(request.app.state, "settings", None)
+    path = getattr(settings, "model_allowlist_path", None) or os.environ.get(
+        "PADIEM_CHAT_MODEL_ALLOWLIST_PATH"
+    )
+    if not path:
+        return None
+    try:
+        data = json.loads(Path(str(path)).read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    raw = data.get("max") if isinstance(data, dict) else data
+    if not isinstance(raw, list) or not all(isinstance(item, str) and item for item in raw):
+        return None
+    return tuple(dict.fromkeys(raw))
+
+
 def options_unavailable() -> JSONResponse:
     return _response("conversation_options_unavailable", "대화 옵션을 확인하지 못했어요. 잠시 후 다시 시도해 주세요.", 503)
 
@@ -85,7 +111,9 @@ class GradeOptions:
         return self.administrator or self.grade == "admin"
 
     def references(self) -> dict[str, str]:
-        if not self.choose_model or not self.show_models():
+        # Opaque refs are safe to accept back even when model names stay
+        # hidden: show_models only governs label visibility, not selection.
+        if not self.choose_model:
             return {}
         return {_opaque_ref(self.secret, self.grade, model_id): model_id for model_id in self.models}
 
@@ -176,6 +204,13 @@ async def load_grade_options(request, user_id: str, grade: str, route=None) -> G
             # existing grade route during a staggered rollout.
             return None
         models, toggles, rosters = catalog
+        verified_admin = await is_model_admin(request, user_id) is True
+        if verified_admin:
+            # A verified administrator's conversations always use the
+            # administrator grade order; a stored member-tier selection
+            # never downgrades them. The member grade remains the display
+            # ceiling only (status payload), never the routing grade here.
+            grade = "admin"
         if grade == "admin":
             default_model, fallback = ADMIN_B14_MODEL_ID, None
         else:
@@ -183,7 +218,7 @@ async def load_grade_options(request, user_id: str, grade: str, route=None) -> G
             if not route.ok:
                 raise OptionsUnavailable
             default_model, fallback = route.model_id, route.fallback_model_id
-        administrator = grade == "admin" or await is_model_admin(request, user_id) is True
+        administrator = grade == "admin" or verified_admin
         blocks = await _blocked_models_from_store(
             getattr(request.app.state, "central_model_policy_store", None),
             "chat", "MAX" if grade == "admin" else grade.upper(),
@@ -197,12 +232,26 @@ async def load_grade_options(request, user_id: str, grade: str, route=None) -> G
         if default_model not in active:
             raise OptionsUnavailable
         eligible = {default_model: active[default_model]}
-        if model_selection_enabled(toggles, grade):
-            for model_id, row in active.items():
-                tiers = row.get("visible_tiers")
-                visible = grade in tiers if tiers is not None else model_id in rosters.get(grade, ())
-                if visible:
-                    eligible[model_id] = row
+        if verified_admin:
+            # A verified administrator may select every registered model;
+            # blocked and excluded rows never enter the active set above.
+            eligible.update(active)
+        elif model_selection_enabled(toggles, grade):
+            # Max selection is bounded by the operator allowlist, kept apart
+            # from the grade roster. With no private config the current
+            # roster visibility stands as the initial allowlist. Other
+            # grades expand only when their operator toggle is on.
+            allowed = _max_model_allowlist(request) if grade == "max" else None
+            if allowed is not None:
+                for model_id in allowed:
+                    if model_id in active:
+                        eligible[model_id] = active[model_id]
+            else:
+                for model_id, row in active.items():
+                    tiers = row.get("visible_tiers")
+                    visible = grade in tiers if tiers is not None else model_id in rosters.get(grade, ())
+                    if visible:
+                        eligible[model_id] = row
         secret = request.app.state.settings.session_secret
         if not isinstance(secret, str) or not secret:
             raise OptionsUnavailable
@@ -256,6 +305,10 @@ async def prepare_conversation_turn(
             except Exception:
                 return options_unavailable(), None
     supplied = raw["conversation_options"] if "conversation_options" in raw else saved
+    if "conversation_options" in raw and isinstance(supplied, dict):
+        supplied_ref = supplied.get("model")
+        if isinstance(supplied_ref, str) and supplied_ref and supplied_ref not in options.references():
+            return _response("model_not_selectable", "이 계정에서 고를 수 없는 모델입니다.", 403), None
     plan = options.plan(supplied, user_text)
     limit = _limit_for_turn(options, plan)
     if limit is not None and plan.wire.text_length > limit:
@@ -301,6 +354,8 @@ async def conversation_options_endpoint(request) -> JSONResponse:
             raw = json.loads(await read_bounded_request_body(request, max_bytes=MAX_REQUEST_BYTES))
             if not isinstance(raw, dict) or set(raw) - {"tier", "model", "basis", "depth", "input_chars"}:
                 return _response("invalid_request", "대화 옵션 형식을 확인해 주세요.", 422)
+            if isinstance(raw.get("model"), str) and raw["model"] and raw["model"] not in options.references():
+                return _response("model_not_selectable", "이 계정에서 고를 수 없는 모델입니다.", 403)
             _, normalized = options.selection(raw)
             store = request.app.state.history_store
             if not (callable(getattr(store, "read_conversation_options", None))
