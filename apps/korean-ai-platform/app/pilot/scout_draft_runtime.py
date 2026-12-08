@@ -35,7 +35,7 @@ SCOUT_STORE_PATH_ENV = "PADIEM_LOVETREE_SCOUT_STORE_PATH"
 SCOUT_FIRST_BYTE_ENV = "PADIEM_LOVETREE_SCOUT_FIRST_BYTE_SECONDS"
 SCOUT_BUDGET_ENV = "PADIEM_LOVETREE_SCOUT_BUDGET_SECONDS"
 SCOUT_MAX_OUTPUT_TOKENS = 260  # tier-limit-keep: 3 bounded draft response, not a member grade
-DEFAULT_SCOUT_BUDGET_SECONDS = 6.0
+DEFAULT_SCOUT_BUDGET_SECONDS = 6.0  # tier-limit-keep: 3 caller wait budget ahead of the 8s cut
 
 
 def _setting_seconds(name: str, default: float) -> float:
