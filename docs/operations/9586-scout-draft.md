@@ -16,6 +16,14 @@
 - 응답이 8초를 넘으면 `unavailable`을 먼저 돌려주고, 같은 열쇠
   `(video.id, tag_catalog_version, locale)`의 계산은 앞에서도 저장합니다.
   다음 요청은 저장된 초안을 바로 돌려줍니다.
+- 입력 형식 오류(422 `scout_request_invalid`)의 `error.details`에
+  `{"field": ..., "reason": ...}`를 함께 돌려줍니다. `field`는 칸 이름(예:
+  `tag_candidates[0].type`), `reason`은 고정 코드(예: `bad_type`,
+  `bad_key`, `missing_field`, `unknown_field`, `duplicate_key`,
+  `empty_label`, `too_many`, `not_a_list`, `empty`, `duplicate`)입니다.
+  보낸 값 자체는 응답에 넣지 않습니다. 예를 들어 한글 `type`(가수)을
+  보내면 `{"field": "tag_candidates[0].type", "reason": "bad_type"}`가
+  옵니다.
 
 ## 설정 이름
 비밀값은 코드·문서에 넣지 않습니다. 배포측 비밀 저장소에 아래 이름으로 두세요.
