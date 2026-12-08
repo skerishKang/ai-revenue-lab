@@ -282,6 +282,22 @@ def _log_tokenharbor_rejection(
     )
 
 
+def _rejects_response_format(error_body: bytes | str | None) -> bool:
+    """One retry signal: a rejection that names the response_format field.
+
+    Only the field name is inspected, exactly like the stream_options and
+    reasoning_effort safety paths below: the endpoint did not understand
+    the request shape, so the same attempt is retried once without it.
+    """
+    if isinstance(error_body, bytes):
+        text = error_body.decode("utf-8", "replace")
+    elif isinstance(error_body, str):
+        text = error_body
+    else:
+        return False
+    return "response_format" in text.lower()
+
+
 def _raise_upstream_error(
     status: int, provider_id: str = "", body_text: str = "", *, model_id: str = "unknown"
 ) -> None:
@@ -1028,6 +1044,7 @@ async def stream_platform_chat_completions(
     messages: list[dict[str, str]],
     temperature: float | None = None,
     max_tokens: int | None = None,
+    response_format: dict[str, Any] | None = None,
     model_parameters: dict[str, Any] | None = None,
     conversation_depth: WireDepth | None = None,
     conversation_turn: bool = False,
@@ -1198,6 +1215,19 @@ async def stream_platform_chat_completions(
     # explicit limit; None intentionally delegates to the provider/model default.
     if max_tokens is not None:
         body["max_tokens"] = int(max_tokens)
+    # Scout JSON mode (#9586): only the exact json_object shape is sent,
+    # and only on this compatible wire — the native branches above return
+    # before this body exists, so the field never reaches those wires.
+    # Callers decide per provider (documented support only); this lane
+    # stays prompt-only whenever the field is absent.
+    response_format_sent = False
+    if response_format is not None:
+        if response_format != {"type": "json_object"}:
+            from .errors import InvalidRequest
+
+            raise InvalidRequest("response_format must be exactly json_object on this lane.")
+        body["response_format"] = {"type": "json_object"}
+        response_format_sent = True
     # Re-validate direct adapter calls too. A caller must not bypass the
     # exact-model vendor API allow-list by skipping the gateway.
     if model_parameters:
@@ -1265,6 +1295,24 @@ async def stream_platform_chat_completions(
                     body.pop(REASONING_FIELD, None)
                     reasoning_effort = None
                     note_sent_reasoning(model_id, None)
+                    rejected_body = None
+                    response, request_started = await send_provider_request(
+                        client, "POST", chat_url, headers=headers, json=body,
+                    )
+            # #9586: the same one-shot retry for the JSON-mode field — an
+            # endpoint that rejects response_format by name is retried once
+            # without it, so the attempt keeps the prompt-only JSON request
+            # instead of losing the rank to a stricter endpoint.
+            if not native_thought_fallback and response_format_sent and 400 <= response.status_code < 500:
+                if rejected_body is None:
+                    rejected_body = await _read_bounded_body(
+                        response, started_at=request_started,
+                    )
+                if _rejects_response_format(rejected_body):
+                    logger.warning("response_format_rejected")
+                    await response.aclose()
+                    body.pop("response_format", None)
+                    response_format_sent = False
                     rejected_body = None
                     response, request_started = await send_provider_request(
                         client, "POST", chat_url, headers=headers, json=body,

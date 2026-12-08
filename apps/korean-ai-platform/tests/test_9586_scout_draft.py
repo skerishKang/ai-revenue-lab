@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 
 import httpx
 import pytest
@@ -765,4 +766,502 @@ async def test_schema_wrong_json_is_rejected(monkeypatch):
     # first rank bad_json advances; second rank succeeds
     assert json.loads(text)["title"] == GOOD["title"]
     assert client.last_attempts[0]["outcome"] == "bad_json"
+
+
+# --- #9586 follow-up: failure-cause logs, bad-JSON shape, ledger wiring ---
+
+
+class _FakeUpstreamError(Exception):
+    """Structured upstream error; its message must never reach the log."""
+
+    def __init__(self):
+        super().__init__("PROVIDER_BODY_SENTINEL must-not-log")
+        self.code = "upstream_rate_limited"
+        self.upstream_status = 429
+        self.status_code = 502
+
+
+def _decision_with_provider(provider_id, primary_id="free-primary-placeholder", fallback_ids=()):
+    return RouteDecision(
+        route_mode="manual",
+        selected_provider="fake-provider",
+        selected_model=primary_id,
+        selected_upstream_model=f"up-{primary_id}",
+        selected_route_id=f"platform:{primary_id}",
+        reason_codes=["manual_selection"],
+        fallback_allowed=bool(fallback_ids),
+        eligible_fallback=[
+            {
+                "model_id": fid,
+                "upstream_model": f"up-{fid}",
+                "provider": "fake-provider",
+                "platform_provider_id": provider_id,
+                "route_id": f"platform:{fid}",
+                "reason": "owner_selected_tier_fallback",
+            }
+            for fid in fallback_ids
+        ],
+        excluded_candidates=[],
+        credential_available=True,
+        credential_status="key_available",
+        evidence_status="resolved_not_called",
+        request_id="b14req_fake",
+        provider_mode="live",
+        credential_source="platform_secret",
+        platform_provider_id=provider_id,
+    )
+
+
+def _patch_free_route(monkeypatch, decision):
+    def fake_resolve(model_id, product_tier="free"):
+        return decision
+
+    monkeypatch.setattr(scout_runtime, "resolve_manual_route", fake_resolve, raising=False)
+    import app.pilot.router_core as router_core
+    monkeypatch.setattr(router_core, "resolve_manual_route", fake_resolve)
+    monkeypatch.setattr(tier_fallback, "effective_tier_default", lambda: decision.selected_model)
+
+
+def _typed_stream(text, *, finish_reason=None, completion_tokens=None):
+    from app.pilot.stream_types import StreamEvent, StreamUsage
+
+    async def gen():
+        yield StreamEvent(
+            delta_content=text,
+            finish_reason=finish_reason,
+            usage=StreamUsage(
+                prompt_tokens=1,
+                completion_tokens=completion_tokens,
+                total_tokens=completion_tokens + 1,
+            ) if completion_tokens is not None else None,
+        )
+        yield StreamEvent(done=True, finish_reason=finish_reason)
+
+    return gen()
+
+
+@pytest.mark.asyncio
+async def test_attempt_failures_log_error_kind_status_elapsed_without_body(monkeypatch, caplog):
+    from app.pilot.errors import UpstreamTimeout
+
+    _patch_free_route(monkeypatch, _decision_with_provider(
+        "fake-provider", fallback_ids=["free-fallback-1", "free-fallback-2"]))
+    calls = []
+
+    def fake_call(**kwargs):
+        calls.append(kwargs["model_id"])
+        if len(calls) == 1:
+            raise _FakeUpstreamError()
+        if len(calls) == 2:
+            raise UpstreamTimeout(timeout_reason="first_byte", timeout_phase="read")
+        return _ok_stream(json.dumps(GOOD, ensure_ascii=False))
+
+    client = FormalFreeScoutClient(caller=fake_call)
+    with caplog.at_level(logging.WARNING):
+        text = await client.complete(system="draft", user="{}")
+    assert json.loads(text)["title"] == GOOD["title"]
+    assert client.last_rank == 3
+    first, second = client.last_attempts[0], client.last_attempts[1]
+    assert first["outcome"] == "error"
+    assert first["error_type"] == "_FakeUpstreamError"
+    assert first["error_code"] == "upstream_rate_limited"
+    assert first["http_status"] == 429
+    assert first["elapsed_ms"] >= 0
+    assert second["error_type"] == "UpstreamTimeout"
+    assert second["error_code"] == "upstream_timeout"
+    assert second["error_reason"] == "first_byte"
+    assert second["http_status"] == 504
+    assert "scout_attempt rank=1 outcome=error" in caplog.text
+    assert "error_type=_FakeUpstreamError" in caplog.text
+    assert "http_status=429" in caplog.text
+    assert "error_code=upstream_timeout" in caplog.text
+    assert "http_status=504" in caplog.text
+    assert "PROVIDER_BODY_SENTINEL" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_every_failure_path_leaves_a_warning_line(monkeypatch, caplog):
+    _patch_free_route(monkeypatch, _decision_with_provider(
+        "fake-provider", fallback_ids=["free-fallback-1"]))
+
+    def always_fail(**kwargs):
+        raise RuntimeError("busy-secret-sentinel")
+
+    client = FormalFreeScoutClient(caller=always_fail)
+    with caplog.at_level(logging.WARNING):
+        with pytest.raises(contract.ScoutModelUnavailable):
+            await client.complete(system="draft", user="{}")
+    assert caplog.text.count("scout_attempt rank=") == 2
+    assert "scout_route_failed outcome=unavailable" in caplog.text
+    assert "busy-secret-sentinel" not in caplog.text
+    assert client.last_rank is None
+    assert [a["outcome"] for a in client.last_attempts] == ["error", "error"]
+
+
+@pytest.mark.asyncio
+async def test_route_resolution_failure_logs_and_becomes_unavailable(monkeypatch, caplog):
+    import app.pilot.router_core as router_core
+
+    def failing_resolve(model_id, product_tier="free"):
+        raise RuntimeError("resolve-secret-sentinel")
+
+    monkeypatch.setattr(router_core, "resolve_manual_route", failing_resolve)
+    monkeypatch.setattr(tier_fallback, "effective_tier_default",
+                        lambda: "free-primary-placeholder")
+
+    def fake_call(**kwargs):
+        raise AssertionError("provider call must not happen")
+
+    client = FormalFreeScoutClient(caller=fake_call)
+    with caplog.at_level(logging.WARNING):
+        with pytest.raises(contract.ScoutModelUnavailable):
+            await client.complete(system="draft", user="{}")
+    assert "scout_route_failed outcome=error error_type=RuntimeError" in caplog.text
+    assert "resolve-secret-sentinel" not in caplog.text
+    assert client.last_attempts == []
+
+
+@pytest.mark.asyncio
+async def test_no_candidate_logs_route_failure(monkeypatch, caplog):
+    monkeypatch.setattr(tier_fallback, "effective_tier_default", lambda: "")
+
+    def fake_call(**kwargs):
+        raise AssertionError("provider call must not happen")
+
+    client = FormalFreeScoutClient(caller=fake_call)
+    with caplog.at_level(logging.WARNING):
+        with pytest.raises(contract.ScoutModelUnavailable):
+            await client.complete(system="draft", user="{}")
+    assert "scout_route_failed outcome=no_candidate" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_cancelled_attempt_logs_before_propagating(monkeypatch, caplog):
+    _patch_free_route(monkeypatch, _decision_with_provider("fake-provider"))
+    started = asyncio.Event()
+
+    def hanging_call(**kwargs):
+        async def gen():
+            started.set()
+            await asyncio.sleep(30)
+            yield  # pragma: no cover - cancelled long before this
+
+        return gen()
+
+    client = FormalFreeScoutClient(caller=hanging_call)
+    task = asyncio.create_task(client.complete(system="draft", user="{}"))
+    await asyncio.wait_for(started.wait(), timeout=2)
+    with caplog.at_level(logging.WARNING):
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    assert "scout_attempt rank=1 outcome=error" in caplog.text
+    assert "error_type=CancelledError" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_bad_json_shape_log_has_shape_only_and_truncation_guess(monkeypatch, caplog):
+    _patch_free_route(monkeypatch, _decision_with_provider(
+        "fake-provider", fallback_ids=["free-fallback-1", "free-fallback-2"]))
+    calls = []
+    prose = "BODY_SENTINEL_DO_NOT_LOG prose without any object"
+
+    def fake_call(**kwargs):
+        calls.append(kwargs["model_id"])
+        if len(calls) == 1:
+            return _typed_stream('{"title":"x"', finish_reason="length",
+                                 completion_tokens=800)
+        if len(calls) == 2:
+            return _typed_stream(prose)
+        return _ok_stream(json.dumps(GOOD, ensure_ascii=False))
+
+    client = FormalFreeScoutClient(caller=fake_call)
+    with caplog.at_level(logging.WARNING):
+        text = await client.complete(system="draft", user="{}")
+    assert json.loads(text)["title"] == GOOD["title"]
+    assert client.last_rank == 3
+    first = client.last_attempts[0]
+    assert first["outcome"] == "bad_json"
+    assert first["chars"] == len('{"title":"x"')
+    assert first["starts_with_brace"] is True
+    assert first["has_code_fence"] is False
+    assert first["has_balanced_object"] is False
+    assert first["finish_reason"] == "length"
+    assert first["completion_tokens"] == 800
+    assert first["truncated"] is True
+    second = client.last_attempts[1]
+    assert second["starts_with_brace"] is False
+    assert second["truncated"] is False
+    assert caplog.text.count("scout_bad_json_shape rank=") == 2
+    assert "finish_reason=length" in caplog.text
+    assert "truncated=True" in caplog.text
+    assert "BODY_SENTINEL_DO_NOT_LOG" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_truncated_json_is_bad_json_and_complete_json_passes(monkeypatch):
+    _patch_free_route(monkeypatch, _decision_with_provider(
+        "fake-provider", fallback_ids=["free-fallback-1"]))
+    full = json.dumps(GOOD, ensure_ascii=False)
+    calls = []
+
+    def fake_call(**kwargs):
+        calls.append(kwargs["model_id"])
+        if len(calls) == 1:
+            return _typed_stream(full[:40], finish_reason="length")
+        return _ok_stream(full)
+
+    client = FormalFreeScoutClient(caller=fake_call)
+    text = await client.complete(system="draft", user="{}")
+    assert json.loads(text)["title"] == GOOD["title"]
+    assert client.last_attempts[0]["outcome"] == "bad_json"
+    assert client.last_attempts[0]["truncated"] is True
+    assert client.last_attempts[1]["outcome"] == "success"
+    assert client.last_rank == 2
+
+
+@pytest.mark.asyncio
+async def test_sqlite_ledger_attempt_columns_and_rank_are_filled(tmp_path, monkeypatch):
+    from app.pilot.errors import UpstreamTimeout
+
+    _patch_free_route(monkeypatch, _decision_with_provider(
+        "fake-provider", fallback_ids=["free-fallback-1"]))
+    calls = []
+
+    def fake_call(**kwargs):
+        calls.append(kwargs["model_id"])
+        if len(calls) == 1:
+            raise UpstreamTimeout(timeout_reason="first_byte", timeout_phase="read")
+        return _ok_stream(json.dumps(GOOD, ensure_ascii=False))
+
+    store = SqliteScoutStore(str(tmp_path / "lovetree.sqlite3"))
+    try:
+        client = FormalFreeScoutClient(caller=fake_call)
+        service = ScoutDraftService(ScoutModel(client.complete), store, store)
+        answer = await service.draft(REQUEST)
+        assert answer["status"] == "ok"
+        rows = store.conn.execute(
+            "SELECT outcome,rank,attempt_rank,attempt_outcome,first_token_ms,"
+            "attempt_elapsed_ms FROM lovetree_scout_calls ORDER BY id"
+        ).fetchall()
+        assert len(rows) == 2
+        assert tuple(rows[0])[:4] == ("ok", 2, 1, "error")
+        assert rows[0][4] is None
+        assert rows[0][5] is not None and rows[0][5] >= 0
+        assert tuple(rows[1])[:4] == ("ok", 2, 2, "success")
+        assert rows[1][4] is not None and rows[1][4] >= 0
+        assert rows[1][5] is not None and rows[1][5] >= 0
+    finally:
+        store.close()
+
+
+@pytest.mark.asyncio
+async def test_inmemory_ledger_rank_and_attempts_are_filled(monkeypatch):
+    _patch_free_route(monkeypatch, _decision_with_provider(
+        "fake-provider", fallback_ids=["free-fallback-1"]))
+    calls = []
+
+    def fake_call(**kwargs):
+        calls.append(kwargs["model_id"])
+        if len(calls) == 1:
+            raise RuntimeError("busy")
+        return _ok_stream(json.dumps(GOOD, ensure_ascii=False))
+
+    cache, ledger = InMemoryScoutCache(), InMemoryScoutLedger()
+    client = FormalFreeScoutClient(caller=fake_call)
+    service = ScoutDraftService(ScoutModel(client.complete), cache, ledger)
+    answer = await service.draft(REQUEST)
+    assert answer["status"] == "ok"
+    assert len(ledger.rows) == 1
+    row = ledger.rows[0]
+    assert row["rank"] == 2
+    assert [a["rank"] for a in row["attempts"]] == [1, 2]
+    assert [a["outcome"] for a in row["attempts"]] == ["error", "success"]
+
+
+def test_scout_max_output_tokens_raised_to_800():
+    assert scout_runtime.SCOUT_MAX_OUTPUT_TOKENS == 800
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider_id,json_mode", [
+    ("tokenrouter", True),
+    ("openrouter", True),
+    ("kilo", True),
+    ("google", False),
+    ("sophea", False),
+    ("some-other-provider", False),
+])
+async def test_json_mode_sent_only_to_documented_providers(monkeypatch, provider_id, json_mode):
+    _patch_free_route(monkeypatch, _decision_with_provider(provider_id))
+    seen = []
+
+    def fake_call(**kwargs):
+        seen.append(kwargs)
+        return _ok_stream(json.dumps(GOOD, ensure_ascii=False))
+
+    client = FormalFreeScoutClient(caller=fake_call)
+    text = await client.complete(system="draft", user="{}")
+    assert json.loads(text)["title"] == GOOD["title"]
+    assert seen[0]["max_tokens"] == 800
+    if json_mode:
+        assert seen[0]["response_format"] == {"type": "json_object"}
+    else:
+        assert "response_format" not in seen[0]
+    assert client.last_rank == 1
+
+
+# --- platform wire: json_object field, omission, and rejection retry ---
+
+_PLAT_SSE_OK = (
+    b'data: {"id":"r1","model":"m",'
+    b'"choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":null}]}\n\n'
+    b'data: [DONE]\n\n'
+)
+
+
+class _PlatSpec:
+    base_origin = "https://upstream.invalid"
+    credential_binding_name = "TEST_CREDENTIAL_BINDING"
+
+
+async def _plat_no_secret(name: str | None = None) -> None:
+    return None
+
+
+def _plat_wire(monkeypatch, handler):
+    from app.pilot import platform as plat
+
+    monkeypatch.setattr(plat, "_require_spec", lambda provider_id: _PlatSpec())
+    monkeypatch.setattr(plat, "_provider_mode", lambda: "live")
+    monkeypatch.setattr(plat, "_require_owner_allowed_live_model", lambda *a, **k: None)
+    monkeypatch.setattr(
+        plat, "_request_headers",
+        lambda spec, model_id=None: {"Content-Type": "application/json"},
+    )
+    monkeypatch.setattr("app.pilot.worker_env.load_request_secret", _plat_no_secret)
+    return httpx.MockTransport(handler)
+
+
+def _plat_stream(transport, **extra):
+    from app.pilot import platform as plat
+
+    return plat.stream_platform_chat_completions(
+        model_id="test-model",
+        upstream_model="test-upstream",
+        provider="test-provider",
+        platform_provider_id="test-route",
+        messages=[{"role": "user", "content": "hi"}],
+        transport=transport,
+        **extra,
+    )
+
+
+async def _collect_plat(agen):
+    collected = []
+    async for event in agen:
+        collected.append(event)
+    return collected
+
+
+def test_platform_stream_sends_json_object_when_requested(monkeypatch):
+    bodies = []
+
+    def handler(request):
+        bodies.append(json.loads(request.content))
+        return httpx.Response(200, content=_PLAT_SSE_OK,
+                              headers={"content-type": "text/event-stream"})
+
+    events = asyncio.run(_collect_plat(_plat_stream(
+        _plat_wire(monkeypatch, handler),
+        response_format={"type": "json_object"},
+    )))
+    assert bodies[0]["response_format"] == {"type": "json_object"}
+    assert any(event.delta_content == "ok" for event in events)
+
+
+def test_platform_stream_omits_field_when_not_requested(monkeypatch):
+    bodies = []
+
+    def handler(request):
+        bodies.append(json.loads(request.content))
+        return httpx.Response(200, content=_PLAT_SSE_OK,
+                              headers={"content-type": "text/event-stream"})
+
+    asyncio.run(_collect_plat(_plat_stream(_plat_wire(monkeypatch, handler))))
+    assert "response_format" not in bodies[0]
+
+
+def test_platform_stream_retries_without_field_when_endpoint_rejects_it(monkeypatch, caplog):
+    bodies = []
+
+    def handler(request):
+        bodies.append(json.loads(request.content))
+        if len(bodies) == 1:
+            return httpx.Response(
+                400, content=b'{"error":"Unsupported parameter: response_format"}',
+                headers={"content-type": "application/json"},
+            )
+        return httpx.Response(200, content=_PLAT_SSE_OK,
+                              headers={"content-type": "text/event-stream"})
+
+    with caplog.at_level(logging.WARNING):
+        events = asyncio.run(_collect_plat(_plat_stream(
+            _plat_wire(monkeypatch, handler),
+            response_format={"type": "json_object"},
+        )))
+    assert len(bodies) == 2
+    assert bodies[0]["response_format"] == {"type": "json_object"}
+    assert "response_format" not in bodies[1]
+    assert any(event.delta_content == "ok" for event in events)
+    assert "response_format_rejected" in caplog.text
+
+
+def test_platform_stream_rejects_non_json_object_format_before_network(monkeypatch):
+    from app.pilot.errors import InvalidRequest
+
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        return httpx.Response(200, content=_PLAT_SSE_OK,
+                              headers={"content-type": "text/event-stream"})
+
+    with pytest.raises(InvalidRequest):
+        asyncio.run(_collect_plat(_plat_stream(
+            _plat_wire(monkeypatch, handler),
+            response_format={"type": "json_schema"},
+        )))
+    assert calls == []
+
+
+@pytest.mark.asyncio
+async def test_ledger_snapshot_mutation_is_caught(monkeypatch):
+    """변이: ScoutModel.generate가 클라이언트의 순위·시도를 스냅샷하지 않으면
+    장부 배선 시험(rank == 2)이 실패해야 한다."""
+    async def generate_no_snapshot(self, request):
+        system, user = contract.render_public_prompt(request)
+        text = await self.complete(system=system, user=user)
+        candidate = contract.extract_first_json_object(text)
+        return contract.validate_model_draft(json.loads(candidate), request)
+
+    monkeypatch.setattr(ScoutModel, "generate", generate_no_snapshot)
+    _patch_free_route(monkeypatch, _decision_with_provider(
+        "fake-provider", fallback_ids=["free-fallback-1"]))
+    calls = []
+
+    def fake_call(**kwargs):
+        calls.append(kwargs["model_id"])
+        if len(calls) == 1:
+            raise RuntimeError("busy")
+        return _ok_stream(json.dumps(GOOD, ensure_ascii=False))
+
+    cache, ledger = InMemoryScoutCache(), InMemoryScoutLedger()
+    client = FormalFreeScoutClient(caller=fake_call)
+    service = ScoutDraftService(ScoutModel(client.complete), cache, ledger)
+    answer = await service.draft(REQUEST)
+    assert answer["status"] == "ok"
+    assert client.last_rank == 2
+    with pytest.raises(AssertionError):
+        assert ledger.rows[0]["rank"] == 2
 
