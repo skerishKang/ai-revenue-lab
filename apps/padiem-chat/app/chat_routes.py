@@ -28,6 +28,7 @@ from .b14_client import B14Client, ChatRuntimeError
 from .byok_client import CustomProviderError, complete_request_custom
 from .byok_credentials import CustomProviderSelectionError
 from .chat_pc_note import PC_TOOLS_ABSENT_NOTE, PC_TOOLS_CONNECTED_NOTE, PC_TOOLS_PRESENT_NOTE, pc_note_applies, pc_turn_note
+from .harness_tool_rules import strip_turn_status_footer, turn_status_fields
 from .chat_stream_timing import ChatStreamTiming
 from .account_skill_search import maybe_chat_skill_context, with_skill_header
 from .history_reference import maybe_history_reference, with_history_reference_header
@@ -1375,7 +1376,7 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                             answer_parts.append(event.delta_content)
                             yield _public_sse("delta", {"delta": event.delta_content})
                         if event.done:
-                            done_payload: dict[str, Any] = {"done": True}
+                            done_payload: dict[str, Any] = {"done": True, **turn_status_fields("".join(answer_parts))}
                             done_payload.update(grounding_notice)
                             if auto_plan is not None and auto_plan.prepared is not None:
                                 done_payload["answer_status"] = "answered_with_evidence"
@@ -1389,7 +1390,7 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                                     for i, src in enumerate(drive_sources, 1)
                                 ]
                             if uid is not None and store is not None and latest_user:
-                                answer = "".join(answer_parts)
+                                answer = strip_turn_status_footer("".join(answer_parts))
                                 try:
                                     if effective_project_id is None:
                                         saved_id = await store.append_exchange(uid, conversation_id, latest_user, answer, product_scope=PRODUCT_SCOPE_CHAT)
