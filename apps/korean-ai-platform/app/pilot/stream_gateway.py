@@ -96,7 +96,7 @@ _STREAM_PREVIEW_PATH = "/v1/chat/completions/stream-preview"
 #: text can still fall back to the next candidate. Past this many buffered
 #: thought characters the attempt commits and streams as before; the cap
 #: bounds how long a thinking-only attempt can delay the response.
-_PRE_VISIBLE_THOUGHT_CHAR_LIMIT = 8192
+_PRE_VISIBLE_THOUGHT_CHAR_LIMIT = 8192  # tier-limit-keep: 3 buffered pre-answer thought cap, not a usage grade
 
 
 def _request_id() -> str:
@@ -1077,9 +1077,7 @@ async def pilot_stream_preview(request: Request, *, parsed_body: Any | None = No
                                     or (isinstance(event.delta_thought, str)
                                         and bool(event.delta_thought.strip()))
                                 ):
-                                    priming_ttft_ms = int(
-                                        (time.perf_counter() - attempt_started) * 1000
-                                    )
+                                    priming_ttft_ms = int((time.perf_counter() - attempt_started) * 1000)  # tier-limit-keep: 3 second-to-millisecond conversion of the buffered first visible byte, not a bound
                                 if event.done or event.tool_call is not None or (
                                     isinstance(event.delta_content, str)
                                     and bool(event.delta_content.strip())
