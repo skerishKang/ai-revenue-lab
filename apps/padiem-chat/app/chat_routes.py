@@ -28,6 +28,7 @@ from .b14_client import B14Client, ChatRuntimeError
 from .byok_client import CustomProviderError, complete_request_custom
 from .byok_credentials import CustomProviderSelectionError
 from .chat_pc_note import PC_TOOLS_ABSENT_NOTE, PC_TOOLS_CONNECTED_NOTE, PC_TOOLS_PRESENT_NOTE, pc_note_applies, pc_turn_note
+from .harness_tool_rules import parse_turn_status
 from .chat_stream_timing import ChatStreamTiming
 from .account_skill_search import maybe_chat_skill_context, with_skill_header
 from .history_reference import maybe_history_reference, with_history_reference_header
@@ -1376,6 +1377,12 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                             yield _public_sse("delta", {"delta": event.delta_content})
                         if event.done:
                             done_payload: dict[str, Any] = {"done": True}
+                            # #9615: the turn-end status footer, machine-readable on
+                            # the done frame. The next change reads it for display.
+                            _turn_status = parse_turn_status("".join(answer_parts))
+                            done_payload["turn_status"] = _turn_status["status"]
+                            if _turn_status["detail"]:
+                                done_payload["turn_status_detail"] = _turn_status["detail"]
                             done_payload.update(grounding_notice)
                             if auto_plan is not None and auto_plan.prepared is not None:
                                 done_payload["answer_status"] = "answered_with_evidence"

@@ -41,6 +41,7 @@ from padiem_ai_core.dispatch_preinstruction import (
 )
 
 from .attachments import ImageAttachment
+from .harness_tool_rules import HARNESS_TOOL_RULES
 from .request_telemetry import emit_stage_event
 from .config import Settings
 from .model_policy import ModelPolicyError, current_request_tier_id, model_supports, resolve_request_model_policy
@@ -459,6 +460,10 @@ def _execution_request(
     # the browser sent it; the model's own registered context window, applied
     # where the registry is read (B14 dispatch), is the only bound.
     context = _trusted_dispatch_context(additional_system_context, dispatch_sample)
+    # #9615: a turn that carries tools also carries the tool-use rules. A turn
+    # without tools keeps its previous context bytes exactly.
+    if tools:
+        context = f"{context}\n\n{HARNESS_TOOL_RULES}" if context else HARNESS_TOOL_RULES
     return ExecutionRequest(
         agent=_agent_profile(
             skill=skill,
