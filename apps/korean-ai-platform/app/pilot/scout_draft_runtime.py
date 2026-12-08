@@ -54,7 +54,7 @@ DEFAULT_SCOUT_BUDGET_SECONDS = 40.0  # tier-limit-keep: 3 caller wait budget wit
 SCOUT_JSON_MODE_PROVIDER_IDS = frozenset({"tokenrouter", "openrouter", "kilo"})
 SCOUT_RESPONSE_FORMAT_JSON_OBJECT = {"type": "json_object"}
 
-_SAFE_TOKEN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+_SAFE_TOKEN = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$")
 
 
 def _safe_token(value: Any) -> str | None:
@@ -205,7 +205,7 @@ class SqliteScoutStore:
                         "INSERT INTO lovetree_scout_calls "
                         "(app_id,task,outcome,elapsed_ms,rank,attempt_rank,attempt_outcome,"
                         "first_token_ms,attempt_elapsed_ms) "
-                        "VALUES('lovetree','scout_draft',?,?,?,?,?,?,?,?)",
+                        "VALUES('lovetree','scout_draft',?,?,?,?,?,?,?)",
                         (
                             outcome, elapsed_ms, rank,
                             attempt.get("rank"), attempt.get("outcome"),
