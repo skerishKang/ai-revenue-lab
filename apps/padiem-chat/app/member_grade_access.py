@@ -7,6 +7,8 @@ from starlette.responses import JSONResponse
 from .model_policy import ClawExecutionGrade
 from .model_policy import bind_verified_member_grade
 from .platform_model_authority import is_model_admin
+from .session_identity_cache import cache_for_request as _identity_cache_for_request
+from .session_identity_cache import session_material_for
 
 GRADES = ("free", "plus", "pro", "max")
 
@@ -80,6 +82,27 @@ async def verified_pc_tool_limits(request, user_id):
 
 
 async def verified_member_grade(request, user_id, access=None):
+    """등급 판정. 같은 세션의 짧은 캐시가 있으면 재사용하고 없으면 새로 해석한다.
+
+    호출자가 이미 증명한 ``access``를 넘긴 경로나 세션 재료가 없는 호출은
+    캐시를 쓰지 않고 그대로 해석한다(#9565 2단계).
+    """
+
+    if access is None:
+        material = session_material_for(request)
+        if material and isinstance(user_id, str) and user_id:
+            grade = await _identity_cache_for_request(request).get_or_load(
+                request=request,
+                session_material=material,
+                user_id=user_id,
+                loader=lambda: _resolve_member_grade_uncached(request, user_id, None),
+            )
+            bind_verified_member_grade(grade)
+            return grade
+    return await _resolve_member_grade_uncached(request, user_id, access)
+
+
+async def _resolve_member_grade_uncached(request, user_id, access=None):
     # Reuse the authenticated account's existing server-side member record.
     # Missing/unreadable membership evidence never grants a paid tier.
     # The Google-verified owner has the maximum model grade independently
