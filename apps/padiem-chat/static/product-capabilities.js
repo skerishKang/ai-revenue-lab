@@ -56,10 +56,7 @@
   function tierStatus(tier) {
     // System failure: auth loaded but not ready → unavailable for all.
     if (auth.loaded && !auth.ready) return "unavailable";
-    // #9601 follow-up: a verified administrator may pick every grade to
-    // check lower-grade behavior. The server re-checks on save and on use.
-    if (adminAvailable && adminVerified) return "available";
-    return availableTiers().includes(tier) ? "available" : "upgrade";
+    const member = availableTiers().includes(tier) ? "available" : "upgrade"; return window.PadiemAdminTierSelect?.status?.(tier, member) ?? member;
   }
 
   const TIER_COPY = Object.freeze({
@@ -640,12 +637,7 @@
       commitTier(tier, { force: true });
       return true;
     }
-    // #9601 follow-up: only a server-verified administrator may pick a
-    // grade above their member grade. Everyone else keeps the ceiling.
-    if (adminAvailable && adminVerified) {
-      commitTier(tier, { force: true });
-      return true;
-    }
+    if (window.PadiemAdminTierSelect?.mayPick?.(tier)) { commitTier(tier, { force: true }); return true; }
     if (!availableTiers().includes(tier)) return false;
     commitTier(tier, { force: true });
     return true;
@@ -1854,18 +1846,9 @@
     if (window.PadiemTierLabelGate) window.PadiemTierLabelGate.draw(label, modePill, copy, activeLabel); // #9500 확인 전 중립 자리 표시·폭 예약
     else { if (label) label.textContent = activeLabel; modePill.setAttribute("aria-label", `${copy.label}: ${activeLabel}`); }
     modePill.dataset.modelSelection = custom ? "custom" : selectedTier;
-    const title = modePanel.querySelector("[data-mode-title]");
-    const description = modePanel.querySelector("[data-mode-description]");
-    const truth = modePanel.querySelector("[data-mode-truth]");
-    // #9601 follow-up (보정): only administrators get the model title;
-    // members keep the original grade title (they do not pick a model).
-    if (title) title.textContent = (adminAvailable && adminVerified)
-      ? (document.documentElement.lang === "en" ? "Grade · model · reasoning" : "등급 · 모델 · 생각 깊이")
-      : copy.title;
-    // Administrators pick the grade here; members keep the account-fixed wording.
-    if (description) description.textContent = (adminAvailable && adminVerified)
-      ? (document.documentElement.lang === "en" ? "Choose a grade to check." : "점검할 등급을 고르세요.")
-      : copy.description;
+    const title = modePanel.querySelector("[data-mode-title]"), description = modePanel.querySelector("[data-mode-description]"), truth = modePanel.querySelector("[data-mode-truth]");
+    if (window.PadiemAdminTierSelect) window.PadiemAdminTierSelect.syncHeading(modePanel, copy.title, copy.description);
+    else { if (title) title.textContent = copy.title; if (description) description.textContent = copy.description; }
     if (truth) {
       truth.hidden = adminAvailable && adminVerified;
       truth.textContent = truth.hidden ? "" : (selectedTier === "admin" ? copy.adminNote : copy.truth);
@@ -2312,6 +2295,7 @@
       return true;
     },
     available: () => availableTiers(), isAdministrator: () => adminAvailable && adminVerified,
+    adminLane: () => adminAvailable && adminVerified,
     open: openModePanel,
     close: () => closeModePanel({ restoreFocus: true }),
     ready: tierSelectionReady,
