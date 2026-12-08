@@ -18,11 +18,15 @@ from app.pilot.scout_draft import (
     public_scout_context,
     validate_model_draft,
 )
+import app.pilot.scout_draft_runtime as scout_runtime
+import app.pilot.tier_fallback as tier_fallback
+from app.local_runtime import SCOUT_CLIENT_KEY_BINDING, credential_binding_names
 from app.pilot.scout_draft_runtime import (
-    FreeModelScoutClient,
     SCOUT_STORE_PATH_ENV,
+    FormalFreeScoutClient,
     SqliteScoutStore,
 )
+from app.pilot.router_core import RouteDecision
 
 REQUEST = {
     "video": {"id": "video-public-001", "title": "공개 영상 제목", "channel": "공개 채널"},
@@ -140,7 +144,8 @@ async def test_ledger_is_lovetree_scout_only_with_duration_and_no_user_quota():
     assert row["task"] == "scout_draft"
     assert row["outcome"] == "ok"
     assert row["elapsed_ms"] >= 0
-    assert set(row) == {"app_id", "task", "outcome", "elapsed_ms"}
+    assert row["rank"] is None
+    assert set(row) == {"app_id", "task", "outcome", "elapsed_ms", "rank"}
 
 
 @pytest.mark.asyncio
@@ -181,28 +186,84 @@ async def test_format_validation_off_mutation_is_caught(monkeypatch):
         assert mutated["tags"][0]["key"] in {row["key"] for row in REQUEST["tag_candidates"]}
 
 
+def _decision(primary_id, fallback_ids):
+    """A resolved free route: primary plus its eligible fallbacks (fake ids)."""
+    return RouteDecision(
+        route_mode="manual",
+        selected_provider="fake-provider",
+        selected_model=primary_id,
+        selected_upstream_model=f"up-{primary_id}",
+        selected_route_id=f"platform:{primary_id}",
+        reason_codes=["manual_selection"],
+        fallback_allowed=bool(fallback_ids),
+        eligible_fallback=[
+            {
+                "model_id": fid,
+                "upstream_model": f"up-{fid}",
+                "provider": "fake-provider",
+                "platform_provider_id": "fake-provider",
+                "route_id": f"platform:{fid}",
+                "reason": "owner_selected_tier_fallback",
+            }
+            for fid in fallback_ids
+        ],
+        excluded_candidates=[],
+        credential_available=True,
+        credential_status="key_available",
+        evidence_status="resolved_not_called",
+        request_id="b14req_fake",
+        provider_mode="live",
+        credential_source="platform_secret",
+        platform_provider_id="fake-provider",
+    )
+
+
 @pytest.mark.asyncio
-async def test_congested_free_route_falls_back_exactly_once():
+async def test_primary_failure_advances_to_second_rank(monkeypatch):
     calls = []
 
-    def transport(request):
-        model = json.loads(request.content)["model"]
-        calls.append(model)
+    async def fake_call(**kwargs):
+        calls.append(kwargs["model_id"])
         if len(calls) == 1:
-            return httpx.Response(503, json={"error": "busy"})
-        return httpx.Response(200, json={
-            "choices": [{"message": {"content": json.dumps(GOOD, ensure_ascii=False)}}]
-        })
+            raise RuntimeError("busy")
+        return {"choices": [{"message": {"content": json.dumps(GOOD, ensure_ascii=False)}}]}
 
-    client = FreeModelScoutClient(
-        completion_url="https://free-upstream.example.test/v1/chat/completions",
-        api_key="fake-only-never-live",
-        models=("free-primary-placeholder", "free-fallback-placeholder"),
-        transport=httpx.MockTransport(transport),
-    )
+    def fake_resolve(model_id, product_tier="free"):
+        return _decision("free-primary-placeholder", ["free-fallback-placeholder"])
+
+    monkeypatch.setattr(scout_runtime, "resolve_manual_route", fake_resolve, raising=False)
+    import app.pilot.router_core as router_core
+    monkeypatch.setattr(router_core, "resolve_manual_route", fake_resolve)
+    monkeypatch.setattr(tier_fallback, "effective_tier_default", lambda: "free-primary-placeholder")
+
+    client = FormalFreeScoutClient(caller=fake_call)
     text = await client.complete(system="draft", user="{}")
     assert json.loads(text)["title"] == GOOD["title"]
     assert calls == ["free-primary-placeholder", "free-fallback-placeholder"]
+    assert client.last_rank == 2
+
+
+@pytest.mark.asyncio
+async def test_registry_reorder_moves_scout(monkeypatch):
+    import app.pilot.router_core as router_core
+
+    seen = []
+
+    async def fake_call(**kwargs):
+        seen.append(kwargs["model_id"])
+        return {"choices": [{"message": {"content": json.dumps(GOOD, ensure_ascii=False)}}]}
+
+    def fake_resolve(model_id, product_tier="free"):
+        primary, *rest = ("swapped-placeholder", "original-placeholder")
+        return _decision(model_id, rest)
+
+    monkeypatch.setattr(router_core, "resolve_manual_route", fake_resolve)
+    monkeypatch.setattr(tier_fallback, "effective_tier_default", lambda: "swapped-placeholder")
+
+    client = FormalFreeScoutClient(caller=fake_call)
+    await client.complete(system="draft", user="{}")
+    assert seen == ["swapped-placeholder"]
+    assert client.last_rank == 1
 
 
 def test_route_requires_dedicated_lovetree_app_key(monkeypatch):
@@ -237,8 +298,8 @@ async def test_dedicated_sql_store_reuses_draft_and_separates_calls(tmp_path):
     answer = await service.draft(REQUEST)
     assert answer["status"] == "ok"
     assert store.conn.execute("SELECT COUNT(*) FROM lovetree_scout_cache").fetchone()[0] == 1
-    row = store.conn.execute("SELECT app_id,task,outcome FROM lovetree_scout_calls").fetchone()
-    assert tuple(row) == ("lovetree", "scout_draft", "ok")
+    row = store.conn.execute("SELECT app_id,task,outcome,rank FROM lovetree_scout_calls").fetchone()
+    assert tuple(row) == ("lovetree", "scout_draft", "ok", None)
     assert "padiem_mcp_audit" not in {
         row[0] for row in store.conn.execute("SELECT name FROM sqlite_master")
     }
@@ -341,3 +402,25 @@ async def test_disabling_key_sharing_is_caught(monkeypatch):
     await asyncio.gather(*tasks)
     with pytest.raises(AssertionError):
         assert calls == 1
+
+
+def test_scout_client_key_binding_is_registered():
+    assert SCOUT_CLIENT_KEY_BINDING in credential_binding_names()
+
+
+def test_binding_removal_is_caught(monkeypatch):
+    import app.local_runtime as local_runtime
+
+    monkeypatch.setattr(local_runtime, "SCOUT_CLIENT_KEY_BINDING", "PADIEM_UNUSED_BINDING_XYZ")
+    assert "PADIEM_LOVETREE_SCOUT_CLIENT_KEY" not in credential_binding_names()
+
+
+def test_route_closed_without_client_key(monkeypatch):
+    monkeypatch.delenv("PADIEM_LOVETREE_SCOUT_CLIENT_KEY", raising=False)
+    app = create_app()
+    answer = TestClient(app).post(
+        "/api/pilot/v1/tasks/scout_draft", json=REQUEST,
+        headers={"x-padiem-app-id": "lovetree", "x-padiem-app-key": FAKE_SECRET},
+    )
+    assert answer.status_code == 503
+    assert answer.json()["error"]["code"] == "scout_client_key_unconfigured"

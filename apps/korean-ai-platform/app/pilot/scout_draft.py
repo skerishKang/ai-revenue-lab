@@ -39,7 +39,7 @@ class ScoutRequestError(ValueError):
 
 
 class ScoutModelUnavailable(RuntimeError):
-    """Both free-model attempts failed or no safe route was configured."""
+    """Every free-grade attempt failed or no safe route was configured."""
 
 
 class ScoutCache(Protocol):
@@ -48,7 +48,7 @@ class ScoutCache(Protocol):
 
 
 class ScoutLedger(Protocol):
-    async def record(self, *, outcome: str, elapsed_ms: int) -> None: ...
+    async def record(self, *, outcome: str, elapsed_ms: int, rank: int | None = None) -> None: ...
 
 
 class InMemoryScoutCache:
@@ -67,10 +67,10 @@ class InMemoryScoutLedger:
     def __init__(self):
         self.rows: list[dict[str, Any]] = []
 
-    async def record(self, *, outcome: str, elapsed_ms: int):
+    async def record(self, *, outcome: str, elapsed_ms: int, rank: int | None = None):
         self.rows.append({
             "app_id": "lovetree", "task": "scout_draft", "outcome": outcome,
-            "elapsed_ms": elapsed_ms,
+            "elapsed_ms": elapsed_ms, "rank": rank,
         })
 
 
@@ -245,9 +245,10 @@ def model_response_text(response: Any) -> str:
 
 @dataclass(frozen=True)
 class ScoutModel:
-    """A provider-neutral two-attempt facade; model ids stay out of the code."""
+    """A provider-neutral facade over the formal B14 model path; ids stay out."""
 
     complete: Any
+    last_rank: int | None = None
 
     async def generate(self, request: dict[str, Any]) -> dict[str, Any]:
         system, user = render_public_prompt(request)
@@ -278,6 +279,7 @@ class ScoutDraftService:
     async def draft(self, incoming: Any) -> dict[str, Any]:
         started = self.clock()
         outcome = "unavailable"
+        rank: int | None = None
         try:
             request = validate_scout_input(incoming)
             key = (request["video"]["id"], request["tag_catalog_version"], request["locale"])
@@ -295,13 +297,14 @@ class ScoutDraftService:
             try:
                 answer = await asyncio.wait_for(asyncio.shield(task), self.deadline_seconds)
                 outcome = answer["status"]
+                rank = getattr(self.model, "last_rank", None)
                 return answer
             except TimeoutError:
                 # The shielded shared task still stores after this early reply.
                 return _empty_draft()
         finally:
             elapsed = max(0, int((self.clock() - started) * 1000))
-            await self.ledger.record(outcome=outcome, elapsed_ms=elapsed)
+            await self.ledger.record(outcome=outcome, elapsed_ms=elapsed, rank=rank)
 
     async def _calculate_and_reuse(self, request, key):
         try:

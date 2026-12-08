@@ -58,6 +58,7 @@ DEFAULT_PORT = 8789
 SERVICE_PROOF_BINDING = "PADIEM_B14_SERVICE_PROOF_SECRET"
 OBSERVABILITY_BINDING = "PADIEM_GRAFANA_OTLP_TOKEN"
 SENSENOVA_BINDING = "PADIEM_SENSENOVA_API_KEY"
+SCOUT_CLIENT_KEY_BINDING = "PADIEM_LOVETREE_SCOUT_CLIENT_KEY"
 
 # Cloudflare binding identifier shape. Anything else is not a binding name and
 # must not be turned into a credential handle by attribute probing.
@@ -177,7 +178,7 @@ def credential_binding_names() -> tuple[str, ...]:
         if spec.credential_source == CredentialSource.PLATFORM_SECRET
         and spec.credential_binding_name
     )
-    names.update({SERVICE_PROOF_BINDING, OBSERVABILITY_BINDING, SENSENOVA_BINDING})
+    names.update({SERVICE_PROOF_BINDING, OBSERVABILITY_BINDING, SENSENOVA_BINDING, SCOUT_CLIENT_KEY_BINDING})
     return tuple(sorted(names))
 
 
