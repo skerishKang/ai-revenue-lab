@@ -70,6 +70,13 @@ def _as_admin(monkeypatch, value: bool) -> None:
     monkeypatch.setattr(options, "is_model_admin", fake_admin)
 
 
+def _as_member_grade(monkeypatch, grade: str) -> None:
+    async def fake_grade(request, user_id, access=None):
+        return grade
+
+    monkeypatch.setattr(options, "verified_member_grade", fake_grade)
+
+
 def _load(request, grade: str, uid: str = "user-1"):
     return asyncio.run(options.load_grade_options(request, uid, grade, route=ROUTE))
 
@@ -93,7 +100,7 @@ def _prepare(request, grade: str, ref=None, uid: str = "user-1", basis=None):
 def test_administrator_role_selects_every_registered_model(monkeypatch):
     _as_admin(monkeypatch, True)
     monkeypatch.setattr(options, "ADMIN_B14_MODEL_ID", PRIMARY)
-    loaded = _load(_request(), "max")
+    loaded = _load(_request(), "admin")
     assert set(loaded.models) == set(ALL_MODELS)
     refusal, plan = _prepare(_request(), "admin", _ref_for(loaded, FOURTH), basis=loaded.basis(FOURTH))
     assert refusal is None
@@ -102,6 +109,7 @@ def test_administrator_role_selects_every_registered_model(monkeypatch):
 
 def test_max_member_is_bounded_by_the_private_allowlist(monkeypatch, tmp_path):
     _as_admin(monkeypatch, False)
+    _as_member_grade(monkeypatch, "max")
     allow = tmp_path / "allowlist.json"
     allow.write_text(json.dumps({"max": [THIRD]}), encoding="utf-8")
     monkeypatch.setenv("PADIEM_CHAT_MODEL_ALLOWLIST_PATH", str(allow))
@@ -118,6 +126,7 @@ def test_max_member_is_bounded_by_the_private_allowlist(monkeypatch, tmp_path):
 
 def test_max_without_private_config_uses_the_roster(monkeypatch):
     _as_admin(monkeypatch, False)
+    _as_member_grade(monkeypatch, "max")
     monkeypatch.delenv("PADIEM_CHAT_MODEL_ALLOWLIST_PATH", raising=False)
     loaded = _load(_request(), "max")
     assert set(loaded.models) == {PRIMARY, SECOND}
@@ -130,6 +139,7 @@ def test_max_without_private_config_uses_the_roster(monkeypatch):
 @pytest.mark.parametrize("grade", ["free", "plus", "pro"])
 def test_lower_member_grades_cannot_select(monkeypatch, grade):
     _as_admin(monkeypatch, False)
+    _as_member_grade(monkeypatch, grade)
     monkeypatch.delenv("PADIEM_CHAT_MODEL_ALLOWLIST_PATH", raising=False)
     loaded = _load(_request(), grade)
     assert set(loaded.models) == {PRIMARY}
@@ -142,17 +152,38 @@ def test_lower_member_grades_cannot_select(monkeypatch, grade):
     assert plan.model_id == PRIMARY
 
 
-def test_verified_administrator_max_request_uses_admin_grade(monkeypatch):
+def test_verified_administrator_explicit_grade_is_honored(monkeypatch):
     _as_admin(monkeypatch, True)
     monkeypatch.setattr(options, "ADMIN_B14_MODEL_ID", PRIMARY)
-    loaded = _load(_request(), "max")
-    assert loaded.grade == "admin"
-    assert loaded.default_model == PRIMARY
-    assert set(loaded.models) == set(ALL_MODELS)
+    refusal, plan = _prepare(_request(), "free")
+    assert refusal is None
+    assert plan.wire.grade == "free"
+    assert plan.model_id == PRIMARY
     refusal, plan = _prepare(_request(), "max")
     assert refusal is None
+    assert plan.wire.grade == "max"
+
+
+def test_verified_administrator_without_selection_uses_admin_grade(monkeypatch):
+    _as_admin(monkeypatch, True)
+    monkeypatch.setattr(options, "ADMIN_B14_MODEL_ID", PRIMARY)
+    loaded = _load(_request(), "admin")
+    assert loaded.grade == "admin"
+    assert set(loaded.models) == set(ALL_MODELS)
+    refusal, plan = asyncio.run(
+        options.prepare_conversation_turn(_request(), "user-1", {}, "안녕하세요", None, route=ROUTE)
+    )
+    assert refusal is None
     assert plan.wire.grade == "admin"
-    assert plan.model_id == PRIMARY
+
+
+def test_member_naming_a_different_grade_is_refused(monkeypatch):
+    _as_admin(monkeypatch, False)
+    _as_member_grade(monkeypatch, "free")
+    refusal, plan = _prepare(_request(), "max")
+    assert plan is None
+    assert refusal.status_code == 403
+    assert json.loads(refusal.body)["error"]["code"] == "grade_not_selectable"
 
 
 def test_verified_administrator_stale_max_ref_is_refused(monkeypatch):

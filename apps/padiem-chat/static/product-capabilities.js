@@ -1851,7 +1851,8 @@
     if (title) title.textContent = copy.title;
     if (description) description.textContent = copy.description;
     if (truth) {
-      truth.textContent = selectedTier === "admin" ? copy.adminNote : copy.truth;
+      truth.hidden = adminAvailable && adminVerified;
+      truth.textContent = truth.hidden ? "" : (selectedTier === "admin" ? copy.adminNote : copy.truth);
     }
     modePanel.querySelectorAll("[data-mode-value]").forEach((button) => {
       const tier = button.dataset.modeValue;

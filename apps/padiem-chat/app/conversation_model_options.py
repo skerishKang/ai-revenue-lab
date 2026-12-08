@@ -12,6 +12,7 @@ from typing import Any
 from starlette.responses import JSONResponse
 
 from padiem_ai_core.conversation_bounds import (
+    CONVERSATION_GRADES,
     ConversationTurnOptions,
     input_length,
     input_too_long_message,
@@ -25,7 +26,7 @@ from .central_model_route_runtime import _blocked_models_from_store, resolve_cha
 from .history_constants import PRODUCT_SCOPE_CHAT
 from .history_ids import validate_conversation_id
 from .history_store_conversations import read_conversation_options, save_conversation_options
-from .member_grade_access import selected_admin_denial, selected_grade_denial
+from .member_grade_access import selected_admin_denial, selected_grade_denial, verified_member_grade
 from .b14_model_ops_source import MAX_REQUEST_BYTES
 from .model_policy import ADMIN_B14_MODEL_ID
 from .platform_model_authority import is_model_admin
@@ -93,6 +94,21 @@ def _missing_conversation() -> JSONResponse:
 def _opaque_ref(secret: str, grade: str, model_id: str) -> str:
     payload = f"padiem-chat/conversation-model/v1\n{grade}\n{model_id}"
     return hmac.new(secret.encode(), payload.encode(), hashlib.sha256).hexdigest()
+
+
+async def _resolve_effective_grade(request, uid: str | None, requested) -> str | JSONResponse:
+    # A verified administrator may explicitly select any grade; without a
+    # selection the administrator grade stands. Members are pinned to their
+    # verified member grade: naming a different grade is refused outright,
+    # never silently re-routed to another grade's order.
+    if await is_model_admin(request, uid) is True:
+        chosen = str(requested or "").strip().lower()
+        return chosen if chosen in CONVERSATION_GRADES else "admin"
+    allowed = await verified_member_grade(request, uid)
+    chosen = str(requested or "").strip().lower()
+    if chosen and chosen != allowed:
+        return _response("grade_not_selectable", "등급은 계정 등급으로 고정됩니다.", 403)
+    return allowed
 
 
 @dataclass(frozen=True)
@@ -205,12 +221,6 @@ async def load_grade_options(request, user_id: str, grade: str, route=None) -> G
             return None
         models, toggles, rosters = catalog
         verified_admin = await is_model_admin(request, user_id) is True
-        if verified_admin:
-            # A verified administrator's conversations always use the
-            # administrator grade order; a stored member-tier selection
-            # never downgrades them. The member grade remains the display
-            # ceiling only (status payload), never the routing grade here.
-            grade = "admin"
         if grade == "admin":
             default_model, fallback = ADMIN_B14_MODEL_ID, None
         else:
@@ -232,8 +242,8 @@ async def load_grade_options(request, user_id: str, grade: str, route=None) -> G
         if default_model not in active:
             raise OptionsUnavailable
         eligible = {default_model: active[default_model]}
-        if verified_admin:
-            # A verified administrator may select every registered model;
+        if verified_admin and grade == "admin":
+            # At the administrator grade every registered model is selectable;
             # blocked and excluded rows never enter the active set above.
             eligible.update(active)
         elif model_selection_enabled(toggles, grade):
@@ -284,7 +294,10 @@ async def prepare_conversation_turn(
 ) -> tuple[JSONResponse | None, ConversationPlan | None]:
     if uid is None or raw.get("custom") is not None:
         return None, None
-    grade = str(raw.get("tier", "free")).strip().lower()
+    resolved = await _resolve_effective_grade(request, uid, raw.get("tier"))
+    if isinstance(resolved, JSONResponse):
+        return resolved, None
+    grade = resolved
     try:
         options = await load_grade_options(request, uid, grade, route)
         if options is None:
@@ -339,6 +352,7 @@ async def conversation_options_endpoint(request) -> JSONResponse:
     denial = await selected_admin_denial(request, uid) if grade == "admin" else await selected_grade_denial(request, uid, grade)
     if denial is not None:
         return denial
+    # Grade designation is enforced where it routes a turn (prepare_conversation_turn).
     try:
         cid = validate_conversation_id(request.query_params.get("conversation_id"))
     except ValueError:
