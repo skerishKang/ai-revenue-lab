@@ -217,14 +217,19 @@ def test_no_permission_hides_the_menu_and_the_role_status():
             _guest_stub(guest)
             guest.goto(server.base, wait_until="domcontentloaded", timeout=30000)
             guest.wait_for_selector("#gatePanel:not([hidden])", timeout=15000)
+            # #9555 PR1: 옛 roleBadge(머리띠 칩)는 없다. 권한 표시는 왼쪽 아래
+            # roleCaption 하나로 옮겼다. 게스트에서는 그 표시도 숨는다.
             hidden = guest.evaluate(
                 "() => ({nav: document.getElementById('adminNav').hidden,"
                 " badge: document.getElementById('roleBadge'),"
                 " caption: document.getElementById('roleCaption').hidden,"
+                " captionVisible: (() => { const e = document.getElementById('roleCaption');"
+                " return !!(e && !e.hidden && e.offsetParent !== null); })(),"
                 " navDisplay: getComputedStyle(document.getElementById('adminNav')).display,"
                 " content: document.getElementById('adminContent').hidden,"
                 " body: document.getElementById('contentBody').hidden})")
             assert hidden == {"nav": True, "badge": None, "caption": True,
+                              "captionVisible": False,
                               "navDisplay": "none", "content": True,
                               "body": False}, hidden
             admin = browser.new_page(viewport={"width": 1440, "height": 900})
@@ -236,8 +241,13 @@ def test_no_permission_hides_the_menu_and_the_role_status():
             shown = admin.evaluate(
                 "() => ({nav: document.getElementById('adminNav').hidden,"
                 " badge: document.getElementById('roleBadge'),"
-                " caption: document.getElementById('roleCaption').hidden})")
-            assert shown == {"nav": False, "badge": None, "caption": False}, shown
+                " caption: document.getElementById('roleCaption').hidden,"
+                " captionVisible: (() => { const e = document.getElementById('roleCaption');"
+                " return !!(e && !e.hidden && e.offsetParent !== null); })(),"
+                " captionText: document.getElementById('roleCaption').textContent})")
+            assert shown == {"nav": False, "badge": None, "caption": False,
+                             "captionVisible": True,
+                             "captionText": "ADMIN · 관리자"}, shown
             browser.close()
     finally:
         server.shutdown()

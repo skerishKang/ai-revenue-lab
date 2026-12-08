@@ -212,7 +212,18 @@ def test_glass_tone_matches_chat_palette_without_changing_admin_behavior(width):
               const side = getComputedStyle(document.querySelector('.side'));
               const panel = getComputedStyle(document.querySelector('.panel'));
               const headerEl = document.querySelector('.header');
-              const header = headerEl ? getComputedStyle(headerEl) : null;
+              const frameTitle = () => {
+                const el = document.querySelector('[data-frame-title]');
+                return el ? el.textContent.trim() : null;
+              };
+              const frameDesc = () => {
+                const el = document.querySelector('[data-frame-desc]');
+                return el ? el.textContent.trim() : null;
+              };
+              const breadcrumb = () => {
+                const el = document.querySelector('.page-breadcrumb');
+                return el ? el.textContent.trim().replace(/\\s+/g, ' ') : null;
+              };
               return {
                 glassBg: root.getPropertyValue('--bg').trim(),
                 mutedAccent: root.getPropertyValue('--brand').trim(),
@@ -220,7 +231,10 @@ def test_glass_tone_matches_chat_palette_without_changing_admin_behavior(width):
                 sideColor: side.backgroundColor,
                 panel: panel.backgroundImage,
                 backdrop: panel.backdropFilter,
-                header: header ? header.backgroundColor : null,
+                header: headerEl ? getComputedStyle(headerEl).backgroundColor : null,
+                frameTitle: frameTitle(),
+                frameDesc: frameDesc(),
+                breadcrumb: breadcrumb(),
                 overflow: document.documentElement.scrollWidth > innerWidth
               };
             }""")
@@ -232,8 +246,12 @@ def test_glass_tone_matches_chat_palette_without_changing_admin_behavior(width):
                 assert rgb(values["side"]) == SIDE_GRADIENT_RGB
             assert rgb(values["panel"]) == PANEL_RGB
             assert blur_px(values["backdrop"]) is not None
-            # #9555 PR1: 회색 머리띠를 없앤다. 유리 톤은 사이드바·패널이 계속 고정한다.
-            assert values["header"] is None or rgb(values["header"]) == HEADER_RGB
+            # #9555 PR1: 회색 머리띠(.header)는 없다. 대신 새 머리(경로·제목·설명)가 있다.
+            # 유리 톤은 사이드바·패널이 계속 고정한다.
+            assert values["header"] is None
+            assert values["frameTitle"] == "모델 관리"
+            assert values["frameDesc"] == "모델을 고르고, 변경할 제품을 선택하세요."
+            assert values["breadcrumb"] == "관리자 화면 > 모델 관리"
             assert values["overflow"] is False
             assert [request["method"] for request in seen] == ["GET", "GET", "GET"]
             assert not page.locator("#previewResult").is_visible()
