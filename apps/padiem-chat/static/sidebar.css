@@ -716,22 +716,17 @@ html body .app-shell .sidebar .sidebar-bottom {
     overflow-x: hidden;
   }
   html body .app-shell .sidebar :is(#historySection:not([hidden]), #runsSection:not([hidden]):not(.is-collapsed)) {
-    flex: 1 1 0;
+    flex: 1 1 auto;
     display: flex;
     flex-direction: column;
-    /* The list owns scrolling, the heading remains visible, and pinned tools fit. */
+    /* The list owns scrolling, the heading remains visible, and pinned tools fit.
+       #9579 redo: basis auto (not 0) keeps the folded column at main height
+       even with the new zone; the 120px floor stays the spill guard. */
     min-height: 120px;
     /* Must never be `visible`. Rows that escape this box are painted below
        .sidebar-bottom and then intercept every pointer event aimed at the row.
        #historyList below stays the single scrollport for the conversation list. */
     overflow: hidden;
-  }
-  /* #9579 redo: with the new zone present the two list sections share the
-     grown column; this keeps the folded column exactly main-height while
-     the folded zone still occupies its own line below recent chats. */
-  html body .app-shell .sidebar :is(#historySection:not([hidden]), #runsSection:not([hidden]):not(.is-collapsed)) {
-    flex-basis: auto;
-    min-height: 0;
   }
   html body .app-shell .sidebar :is(#historySection, #runsSection).is-collapsed:not([hidden]),
   html body .app-shell .sidebar :is(#historySection, #runsSection) > .section-heading-row {
