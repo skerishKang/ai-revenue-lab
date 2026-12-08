@@ -1036,16 +1036,18 @@ async def _job_snapshot(request, *, identity, subject_id, job_id, offset, length
     private = await _authorize_job(request, identity=identity, job_id=job_id,
                                    require_receipt=require_receipt, allow_read=require_receipt)
     if private is None:
-        return {"status": "not_found", "code": "pc_job_not_found", "job_id": job_id,
-                "output": "", "output_ref": None, "offset": offset,
-                "bytes_returned": 0, "next_offset": offset, "committed_bytes": 0,
+        # 남의 작업과 없는 작업은 구분해 알리지 않는다. 상태 모양만 항상 갖추고
+        # 거부 문구는 기존 계약 그대로 둔다.
+        return {"status": "denied", "code": "pc_job_not_found", "job_id": job_id,
+                "output_ref": None, "offset": offset,
+                "bytes_returned": 0, "next_offset": offset, "committed_bytes": 0,  # tier-limit-keep: 3 fixed empty read schema, not a usage limit
                 "eof": True, "retryable": False,
-                "answer": "이 작업을 찾을 수 없습니다."}
+                "answer": "이 작업을 확인할 수 없습니다."}
     dispatch = await _dispatch_row(request, uid=identity["user_id"], dispatch_id=job_id)
     if not isinstance(dispatch, dict) or dispatch.get("run_id") != private.get("run_id"):
         return {"status": "unavailable", "code": "pc_job_status_unavailable", "job_id": job_id,
                 "output": "", "output_ref": None, "offset": offset,
-                "bytes_returned": 0, "next_offset": offset, "committed_bytes": 0,
+                "bytes_returned": 0, "next_offset": offset, "committed_bytes": 0,  # tier-limit-keep: 3 fixed empty read schema, not a usage limit
                 "eof": False, "retryable": True,
                 "answer": "PC 작업 상태를 확인하지 못했습니다. 잠시 뒤 같은 job_id로 다시 읽어주세요."}
     if stored_only and not (

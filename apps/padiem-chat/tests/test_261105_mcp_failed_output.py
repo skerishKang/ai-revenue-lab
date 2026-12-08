@@ -132,9 +132,9 @@ def test_unknown_job_stays_denied(monkeypatch):
         identity=_identity(), subject_id=SUBJECT,
         arguments={"job_id": "dsp_" + "9" * 32},
     ))
-    assert result["status"] == "not_found"
+    assert result["status"] == "denied"
     assert result["code"] == "pc_job_not_found"
-    assert result["output"] == ""
+    assert "output" not in result
     assert result != {}
 
 
