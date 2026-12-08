@@ -109,30 +109,9 @@
   letter-spacing: -.01em;
 }
 
+/* #9615 2차: 턴 끝 상태 칩은 기존 current 칩 모양을 함께 씁니다. */
 .capability-current,
-.capability-preview-badge {
-  display: inline-flex;
-  align-items: center;
-  min-height: 28px;
-  padding: 4px 9px;
-  border-radius: var(--radius-pill);
-  font-size: 11px;
-  font-weight: 750;
-}
-
-.capability-current {
-  background: var(--capability-soft);
-  color: var(--accent-strong);
-}
-
-/* An emptied status pill must disappear entirely: inline-flex would otherwise
- * keep rendering it as a stray ellipse between the heading and the clock. */
-.capability-current[hidden] {
-  display: none;
-}
-
-/* #9615 2차: turn-end state chip. The footer text itself never renders; only
- * the parsed state (and its one-line detail) from the done frame appears. */
+.capability-preview-badge,
 .capability-turn-state {
   display: inline-flex;
   align-items: center;
@@ -141,13 +120,18 @@
   border-radius: var(--radius-pill);
   font-size: 11px;
   font-weight: 750;
+}
+
+.capability-current,
+.capability-turn-state {
   background: var(--capability-soft);
   color: var(--accent-strong);
 }
 
-.capability-turn-state[data-turn-status="needs_confirmation"],
-.capability-turn-state[data-turn-status="unknown"] {
-  color: var(--danger);
+/* An emptied status pill must disappear entirely: inline-flex would otherwise
+ * keep rendering it as a stray ellipse between the heading and the clock. */
+.capability-current[hidden] {
+  display: none;
 }
 
 /* #5573 §7: the elapsed clock is secondary to the stage, so it stays quiet and
@@ -215,6 +199,8 @@
   color: var(--text);
 }
 
+.capability-turn-state[data-turn-status="needs_confirmation"],
+.capability-turn-state[data-turn-status="unknown"],
 .capability-stage[data-state="failed"] {
   color: var(--danger);
 }
