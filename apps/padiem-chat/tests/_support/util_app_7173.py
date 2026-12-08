@@ -26,5 +26,9 @@ def util_app_css() -> str:
     return (_STATIC / "util-app.css").read_text(encoding="utf-8")
 
 
+def tool_frame_css() -> str:
+    return (_STATIC / "tool-frame.css").read_text(encoding="utf-8")
+
+
 def app_js() -> str:
     return (_STATIC / "app.js").read_text(encoding="utf-8")

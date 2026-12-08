@@ -260,7 +260,6 @@
   .tool-title { font-size: 21px; }
   .tool-desc { white-space: normal; overflow: visible; text-overflow: clip; }
   .tool-head-actions { padding-top: 8px; }
-  .tool-chip { min-height: 40px; }
   .tool-dialog {
     width: 100vw;
     max-width: none;

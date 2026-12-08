@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 from _support.util_app_7173 import (
     app_js as APP_JS_SOURCE,
     index_html as INDEX_SOURCE,
+    tool_frame_css as TOOL_FRAME_SOURCE,
     util_app_css as UTIL_CSS_SOURCE,
     util_app_js as UTIL_JS_SOURCE,
     util_manifest_js as MANIFEST_SOURCE,
@@ -33,7 +34,7 @@ INDEX = INDEX_SOURCE()
 MANIFEST_JS = MANIFEST_SOURCE()
 UTIL_JS = UTIL_JS_SOURCE()
 UTIL_CSS = UTIL_CSS_SOURCE()
-TOOL_CSS = (STATIC / "tool-frame.css").read_text(encoding="utf-8")
+TOOL_CSS = TOOL_FRAME_SOURCE()
 APP_JS = APP_JS_SOURCE()
 
 TOOL_IDS = ("speech", "sns", "meeting", "pdfmd", "quote", "excel")
