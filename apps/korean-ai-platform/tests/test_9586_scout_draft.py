@@ -1088,8 +1088,8 @@ async def test_inmemory_ledger_rank_and_attempts_are_filled(monkeypatch):
     assert [a["outcome"] for a in row["attempts"]] == ["error", "success"]
 
 
-def test_scout_max_output_tokens_raised_to_800():
-    assert scout_runtime.SCOUT_MAX_OUTPUT_TOKENS == 800
+def test_scout_max_output_tokens_raised_to_1500():
+    assert scout_runtime.SCOUT_MAX_OUTPUT_TOKENS == 1500
 
 
 @pytest.mark.asyncio
@@ -1112,7 +1112,7 @@ async def test_json_mode_sent_only_to_documented_providers(monkeypatch, provider
     client = FormalFreeScoutClient(caller=fake_call)
     text = await client.complete(system="draft", user="{}")
     assert json.loads(text)["title"] == GOOD["title"]
-    assert seen[0]["max_tokens"] == 800
+    assert seen[0]["max_tokens"] == 1500
     if json_mode:
         assert seen[0]["response_format"] == {"type": "json_object"}
     else:
@@ -1279,7 +1279,7 @@ async def test_ledger_snapshot_mutation_is_caught(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_scout_call_passes_depth_off_to_the_platform_lane(monkeypatch):
+async def test_scout_call_sends_no_reasoning_field_to_the_platform_lane(monkeypatch):
     from app.pilot.conversation_policy import WireDepth
 
     _patch_free_route(monkeypatch, _decision_with_provider("fake-provider"))
@@ -1291,8 +1291,10 @@ async def test_scout_call_passes_depth_off_to_the_platform_lane(monkeypatch):
 
     client = FormalFreeScoutClient(caller=fake_call)
     await client.complete(system="draft", user="{}")
-    assert seen[0]["conversation_depth"] == WireDepth(effort="none")
-    assert seen[0]["conversation_depth"].effort == "none"
+    assert seen[0]["conversation_depth"] == WireDepth()
+    assert seen[0]["conversation_depth"].effort is None
+    assert seen[0]["conversation_depth"].level is None
+    assert seen[0]["conversation_depth"].budget is None
 
 
 def _capturing_handler(store):
@@ -1303,9 +1305,10 @@ def _capturing_handler(store):
     return handler
 
 
-def test_scout_depth_off_sends_none_while_chat_path_keeps_policy_default(monkeypatch):
-    """같은 모델 정책(high)이라도 스카우트는 끔(none)을, 깊이 없는 호출은
-    정책 기본값(high)을 그대로 보낸다. Chat 경로의 기본값은 바뀌지 않는다."""
+def test_scout_sends_no_reasoning_field_while_chat_path_keeps_policy_default(monkeypatch):
+    """같은 모델 정책(high)이라도 스카우트는 추론 필드를 보내지 않고, 깊이
+    없는 호출은 정책 기본값(high)을 그대로 보낸다. Chat 경로의 기본값은
+    바뀌지 않는다."""
     from app.pilot import reasoning_policy as policy
     from app.pilot.conversation_policy import WireDepth
 
@@ -1313,10 +1316,10 @@ def test_scout_depth_off_sends_none_while_chat_path_keeps_policy_default(monkeyp
     scout_bodies: list[dict] = []
     asyncio.run(_collect_plat(_plat_stream(
         _plat_wire(monkeypatch, _capturing_handler(scout_bodies)),
-        conversation_depth=WireDepth(effort="none"),
+        conversation_depth=WireDepth(),
     )))
-    assert scout_bodies[0]["reasoning_effort"] == "none"
-    assert scout_bodies[0]["reasoning_effort"] != "high"
+    assert "reasoning_effort" not in scout_bodies[0]
+    assert "extra_body" not in scout_bodies[0]
 
     chat_bodies: list[dict] = []
     asyncio.run(_collect_plat(_plat_stream(
@@ -1366,4 +1369,83 @@ def test_usage_parser_reads_top_level_and_details_reasoning_tokens():
     assert both is not None and both.reasoning_tokens == 700
     plain = _usage_from_payload({"completion_tokens": 10})
     assert plain is not None and plain.reasoning_tokens is None
+
+
+def test_unnamed_400_with_reasoning_field_retried_once_without_it(monkeypatch, caplog):
+    from app.pilot.conversation_policy import WireDepth
+
+    bodies: list[dict] = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        bodies.append(body)
+        if "reasoning_effort" in body:
+            return httpx.Response(
+                400, content=b'{"error":"invalid request"}',
+                headers={"content-type": "application/json"},
+            )
+        return httpx.Response(200, content=_PLAT_SSE_OK,
+                              headers={"content-type": "text/event-stream"})
+
+    with caplog.at_level(logging.WARNING):
+        events = asyncio.run(_collect_plat(_plat_stream(
+            _plat_wire(monkeypatch, handler),
+            conversation_depth=WireDepth(effort="none"),
+        )))
+    assert len(bodies) == 2
+    assert bodies[0]["reasoning_effort"] == "none"
+    assert "reasoning_effort" not in bodies[1]
+    assert any(event.delta_content == "ok" for event in events)
+    assert "reasoning_effort_rejected" in caplog.text
+
+
+def test_unnamed_400_retry_happens_only_once(monkeypatch):
+    from app.pilot.conversation_policy import WireDepth
+    from app.pilot.errors import PilotError
+
+    bodies: list[dict] = []
+
+    def handler(request):
+        bodies.append(json.loads(request.content))
+        return httpx.Response(
+            400, content=b'{"error":"invalid request"}',
+            headers={"content-type": "application/json"},
+        )
+
+    with pytest.raises(PilotError):
+        asyncio.run(_collect_plat(_plat_stream(
+            _plat_wire(monkeypatch, handler),
+            conversation_depth=WireDepth(effort="none"),
+        )))
+    assert len(bodies) == 2
+    assert "reasoning_effort" in bodies[0]
+    assert "reasoning_effort" not in bodies[1]
+
+
+def test_unnamed_429_with_reasoning_field_is_not_retried(monkeypatch):
+    from app.pilot.conversation_policy import WireDepth
+    from app.pilot.errors import PilotError
+
+    bodies: list[dict] = []
+
+    def handler(request):
+        bodies.append(json.loads(request.content))
+        return httpx.Response(
+            429, content=b'{"error":"busy"}',
+            headers={"content-type": "application/json"},
+        )
+
+    with pytest.raises(PilotError):
+        asyncio.run(_collect_plat(_plat_stream(
+            _plat_wire(monkeypatch, handler),
+            conversation_depth=WireDepth(effort="none"),
+        )))
+    assert len(bodies) == 1
+
+
+def test_bad_json_truncation_boundary_follows_raised_limit():
+    below = scout_runtime._bad_json_shape('{"title":"x"', None, "stop", 1499)
+    at_limit = scout_runtime._bad_json_shape('{"title":"x"', None, "stop", 1500)
+    assert below["truncated"] is False
+    assert at_limit["truncated"] is True
 
