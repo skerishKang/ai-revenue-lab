@@ -16,8 +16,9 @@ import time
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-SCOUT_RESPONSE_DEADLINE_SECONDS = 6.0  # tier-limit-keep: 3 caller response deadline, background calculation continues
-SCOUT_FIRST_BYTE_SECONDS = 2.5  # tier-limit-keep: 3 per-rank first-token bound before advancing
+SCOUT_RESPONSE_DEADLINE_SECONDS = 40.0  # tier-limit-keep: 3 caller response deadline, background calculation continues
+SCOUT_FIRST_BYTE_SECONDS = 10.0  # tier-limit-keep: 3 per-rank first-token bound before advancing
+SCOUT_ATTEMPT_SECONDS = 25.0  # tier-limit-keep: 3 per-rank total bound before advancing
 SCOUT_MAX_BACKGROUND_JOBS = 4  # tier-limit-keep: 3 서버 보호용 동시 실행 수, 사용량 한도 아님
 SCOUT_TITLE_MAX_CHARS = 80  # tier-limit-keep: 3 agreed lovetree input contract, not a usage grade
 SCOUT_TAG_CANDIDATE_LIMIT = 50  # tier-limit-keep: 3 agreed request catalog bound
@@ -145,10 +146,49 @@ def render_public_prompt(request: dict[str, Any]) -> tuple[str, str]:
     return (
         "Return only a JSON object with title, tags, new_tag_suggestions and emotions. "
         "No explanation before or after the JSON. "
+        'Example: {"title":"...","tags":[{"key":"...","confidence":"high"}],'
+        '"new_tag_suggestions":["..."],"emotions":["..."]}. '
         "Each tag has key and confidence (high, medium or low). Use only supplied tag keys. "
         "Suggest at most three new tags and at most two supplied emotions. Draft only.",
         json.dumps(public_scout_context(request), ensure_ascii=False, separators=(",", ":")),
     )
+
+
+def extract_first_json_object(text: Any) -> str | None:
+    """First complete JSON object in a reply, unwrapping code fences.
+
+    Providers may wrap the draft in explanatory prose or a fenced code
+    block. The first balanced ``{...}`` span is returned verbatim so the
+    schema validator decides; prose without an object yields None.
+    """
+    if not isinstance(text, str):
+        return None
+    depth = 0
+    start = -1
+    in_string = False
+    escaped = False
+    for idx, ch in enumerate(text):
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+            continue
+        if ch == '"':
+            in_string = True
+        elif ch == "{":
+            if depth == 0:
+                start = idx
+            depth += 1
+        elif ch == "}":
+            if depth == 0:
+                continue
+            depth -= 1
+            if depth == 0 and start >= 0:
+                return text[start:idx] + "}"
+    return None
 
 
 def _empty_draft() -> dict[str, Any]:
@@ -259,8 +299,11 @@ class ScoutModel:
     async def generate(self, request: dict[str, Any]) -> dict[str, Any]:
         system, user = render_public_prompt(request)
         text = await self.complete(system=system, user=user)
+        candidate = extract_first_json_object(text)
+        if candidate is None:
+            return _empty_draft()
         try:
-            raw = json.loads(text)
+            raw = json.loads(candidate)
         except (json.JSONDecodeError, TypeError):
             return _empty_draft()
         return validate_model_draft(raw, request)
