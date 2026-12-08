@@ -438,7 +438,7 @@ def test_invalid_capture_bounds_and_hash_are_rejected():
     too_many_tree_tags["capture"]["trees"][0]["tags"] = ["a", "b", "c", "d", "e", "f"]
     for body in (
         bad_messages, long_message, too_many_trees, too_many_tree_tags,
-        req(user_hash="person@example.invalid"),
+        req(user_hash="not-a-hash"),
     ):
         with pytest.raises(LovetreeRequestError):
             validate_lovetree_input(body)
