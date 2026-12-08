@@ -50,7 +50,7 @@
   }
 
   function depthName(value) {
-    return depthLabels[value] || "";
+    return depthLabels[value] || value || "";
   }
 
   function syncChip() {
@@ -130,9 +130,14 @@
       model.disabled = true;
       length.disabled = true;
     }
-    depth.replaceChildren(...policy.depth_choices.map((choice) => new Option(depthLabels[choice], choice)));
-    depth.value = selection?.depth || policy.depth_default || "";
-    setHidden(depth, policy.depth_choices.length < 2 && !adminMenu);
+    const choices = policy.depth_choices || [];
+    depth.replaceChildren(...choices.map((choice) => new Option(depthLabels[choice] || choice, choice)));
+    const wantedDepth = selection?.depth || policy.depth_default || choices[0] || "";
+    if (wantedDepth && !choices.includes(wantedDepth)) {
+      depth.appendChild(new Option(depthLabels[wantedDepth] || wantedDepth, wantedDepth));
+    }
+    depth.value = wantedDepth;
+    setHidden(depth, depth.options.length === 0);
     root.hidden = depth.disabled && error.hidden && (!adminMenu || (model.disabled && length.disabled));
     updateNotice();
     syncChip();

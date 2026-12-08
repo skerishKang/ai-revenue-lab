@@ -69,6 +69,8 @@
       unavailable: "사용 불가",
       upgrade: "업그레이드",
       adminNote: "관리자 등급입니다.",
+      adminRole: "관리자",
+      byokSettingsLink: "내 API 키는 설정에서 등록",
       free: "Padiem Free",
       plus: "Padiem Plus",
       pro: "Padiem Pro",
@@ -84,6 +86,8 @@
       unavailable: "Unavailable",
       upgrade: "Upgrade",
       adminNote: "Administrator grade.",
+      adminRole: "Admin",
+      byokSettingsLink: "Register your API key in Settings",
       free: "Padiem Free",
       plus: "Padiem Plus",
       pro: "Padiem Pro",
@@ -1237,9 +1241,12 @@
   }
 
   function openCustomCredentials() {
-    openModePanel();
-    if (!auth.authenticated) return false;
+    if (!auth.authenticated) {
+      openModePanel();
+      return false;
+    }
     customFocusPending = true;
+    openByokSettings();
     syncCustomSection();
     return true;
   }
@@ -1570,6 +1577,7 @@
     heading.className = "mode-custom-heading";
     const title = document.createElement("strong");
     title.id = "modeCustomTitle";
+    title.tabIndex = -1;
     title.textContent = copy.heading;
     const description = document.createElement("small");
     description.textContent = copy.description;
@@ -1840,9 +1848,14 @@
     const copy = currentModeCopy();
     const custom = customSelection ? customCopy() : null;
     const activeLabel = custom ? custom.option : copy[selectedTier];
+    const shortTier = { free: "Free", plus: "Plus", pro: "Pro", max: "Max" }[selectedTier] || selectedTier;
+    const pillLabel = (!custom && adminAvailable && adminVerified && selectedTier !== "admin")
+      ? `${copy.adminRole} · ${shortTier}` : activeLabel;
     const label = modePill.querySelector("span:first-child");
-    if (window.PadiemTierLabelGate) window.PadiemTierLabelGate.draw(label, modePill, copy, activeLabel); // #9500 확인 전 중립 자리 표시·폭 예약
-    else { if (label) label.textContent = activeLabel; modePill.setAttribute("aria-label", `${copy.label}: ${activeLabel}`); }
+    if (window.PadiemTierLabelGate) window.PadiemTierLabelGate.draw(label, modePill, copy, pillLabel); // #9500 확인 전 중립 자리 표시·폭 예약
+    else { if (label) label.textContent = pillLabel; modePill.setAttribute("aria-label", `${copy.label}: ${pillLabel}`); }
+    const byokLink = modePanel.querySelector("[data-byok-settings-link]");
+    if (byokLink) byokLink.textContent = copy.byokSettingsLink;
     modePill.dataset.modelSelection = custom ? "custom" : selectedTier;
     const title = modePanel.querySelector("[data-mode-title]");
     const description = modePanel.querySelector("[data-mode-description]");
@@ -1982,6 +1995,7 @@
     if (ticket !== authEpoch) return adminAvailable;
     adminAvailable = state === "admin";
     adminVerified = state === "admin" || state === "not_admin";
+    window.dispatchEvent(new CustomEvent("padiem:admin-presence", { detail: { admin: adminAvailable && adminVerified } }));
     adminProbeAt = Date.now();
     if (!adminAvailable && selectedTier === "admin") {
       // The administrator lane is not executable right now. The account's
@@ -2004,6 +2018,18 @@
       if (!auth.authenticated) return;
       void refreshAuth({ force: true });
     }, ADMIN_PROBE_RETRY_MS);
+  }
+
+  function openByokSettings() {
+    closeModePanel({ restoreFocus: false });
+    const dialog = document.getElementById("settingsDialog");
+    if (dialog && !dialog.open) {
+      if (typeof dialog.showModal === "function") dialog.showModal();
+      else dialog.setAttribute("open", "");
+    }
+    const section = document.getElementById("byokSettingsSection");
+    if (section) section.scrollIntoView({ block: "start" });
+    document.getElementById("modeCustomTitle")?.focus({ preventScroll: true });
   }
 
   function toggleModePanel() {
@@ -2045,9 +2071,20 @@
     const truth = document.createElement("p");
     truth.className = "mode-presentation-truth";
     truth.dataset.modeTruth = "true";
-    // PADIEM Custom is a customer-owned key lane, visually separated from the
-    // PADIEM-provided tiers and intentionally absent from TIER_LIST.
-    modePanel.append(header, list, truth, createCustomSection());
+    // The BYOK key form lives in the settings window's own-key section; this
+    // panel keeps one quiet link to it. PADIEM Custom stays a customer-owned
+    // key lane, visually separated from the PADIEM-provided tiers.
+    const byokLink = document.createElement("button");
+    byokLink.type = "button";
+    byokLink.className = "mode-byok-settings-link";
+    byokLink.id = "modeByokSettingsLink";
+    byokLink.dataset.byokSettingsLink = "true";
+    byokLink.addEventListener("click", openByokSettings);
+    modePanel.append(header, list, truth, byokLink);
+    const customSection = createCustomSection();
+    const byokHost = document.getElementById("byokSettingsHost");
+    if (byokHost) byokHost.appendChild(customSection);
+    else modePanel.appendChild(customSection);
     syncCustomSection();
     syncAdminOption();
     // One common Chat/Claw tier picker. The composer keeps exactly the Chat
@@ -2294,6 +2331,7 @@
       return true;
     },
     available: () => availableTiers(),
+    isAdministrator: () => adminAvailable && adminVerified,
     open: openModePanel,
     close: () => closeModePanel({ restoreFocus: true }),
     ready: tierSelectionReady,
