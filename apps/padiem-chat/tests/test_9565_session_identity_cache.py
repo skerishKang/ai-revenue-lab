@@ -410,7 +410,7 @@ def _app_request(app, cookies):
 def test_role_revoke_route_drops_cached_admin_limits():
     from padiem_ai_core.pc_tool_limits import limits_for_admin
 
-    from test_5483_admin_model_entitlement import (
+    from _support.admin_entitlement import (
         AUTH_STATUS,
         build_app,
         client_for,
@@ -449,7 +449,7 @@ def test_role_revoke_route_drops_cached_admin_limits():
 def test_logout_route_drops_cached_grade_and_admin_limits(monkeypatch):
     from padiem_ai_core.pc_tool_limits import limits_for_admin
 
-    from test_5483_admin_model_entitlement import (
+    from _support.admin_entitlement import (
         AUTH_STATUS,
         build_app,
         client_for,
@@ -496,7 +496,7 @@ def test_logout_route_drops_cached_grade_and_admin_limits(monkeypatch):
 
 
 def test_grade_change_route_drops_cached_grade():
-    from test_5483_admin_model_entitlement import (
+    from _support.admin_entitlement import (
         AUTH_STATUS,
         build_app,
         client_for,
@@ -602,7 +602,7 @@ def test_store_role_revoke_drops_cached_admin_limits():
     from padiem_ai_core.pc_tool_limits import limits_for_admin
 
     from app.platform_admin_roles import D1PlatformAdminRoleStore
-    from test_5483_admin_model_entitlement import build_app, grant_admin_role, seed_db
+    from _support.admin_entitlement import build_app, grant_admin_role, seed_db
 
     db, ids = seed_db()
     run(grant_admin_role(db, ids))
