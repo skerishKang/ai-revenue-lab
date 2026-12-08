@@ -365,6 +365,14 @@
             <div><p data-locale-key="settings-kicker">Padiem Chat</p><h2 id="settingsTitle" data-locale-key="settings">설정</h2></div>
             <button class="settings-close" id="settingsCloseButton" type="submit" value="cancel" data-locale-aria-label="settings-close" aria-label="설정 닫기">×</button>
           </div>
+          <section class="settings-section" id="accountSettingsSection" aria-labelledby="accountSettingsTitle" hidden>
+            <h3 id="accountSettingsTitle" data-locale-key="account-section">계정</h3>
+            <p class="settings-account-email" id="settingsAccountEmail" hidden></p>
+            <p class="settings-account-grade" id="settingsAccountGrade" hidden>내 등급: <span id="settingsAccountGradeName"></span></p>
+            <div class="settings-actions">
+              <button class="settings-action settings-action-secondary" id="settingsLogoutButton" type="button" data-locale-key="logout">로그아웃</button>
+            </div>
+          </section>
           <section class="settings-section" aria-labelledby="appearanceTitle">
             <h3 id="appearanceTitle" data-locale-key="appearance">화면</h3>
             <div class="theme-picker" role="group" data-locale-aria-label="theme-picker" aria-label="테마 선택" id="themePicker">
@@ -402,13 +410,8 @@
             </div>
             <p class="claw-push-status" id="memorySuggestionSettingsNote" aria-live="polite"></p>
           </section>
-          <section class="settings-section" id="accountSettingsSection" aria-labelledby="accountSettingsTitle" hidden>
-            <h3 id="accountSettingsTitle" data-locale-key="account-section">계정</h3>
-            <p class="settings-account-email" id="settingsAccountEmail" hidden></p>
-            <p class="settings-account-grade" id="settingsAccountGrade" hidden>내 등급: <span id="settingsAccountGradeName"></span></p>
-            <div class="settings-actions">
-              <button class="settings-action settings-action-secondary" id="settingsLogoutButton" type="button" data-locale-key="logout">로그아웃</button>
-            </div>
+          <section class="settings-section" id="byokSettingsSection" aria-labelledby="modeCustomTitle">
+            <div id="byokSettingsHost"></div>
           </section>
           <section class="settings-section" aria-labelledby="adminSettingsTitle" id="adminSettingsSection" hidden>
             <h3 id="adminSettingsTitle" data-locale-key="admin-settings-title">관리자</h3>

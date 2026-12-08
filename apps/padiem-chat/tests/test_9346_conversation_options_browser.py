@@ -224,3 +224,26 @@ def test_failed_draft_does_not_save_options_to_the_next_opened_thread():
         page.evaluate(f"window.PadiemChatConversationState.setConversationId('{CID}')")
         expect(depth).to_have_value("normal")
         assert CID not in fixture.saves
+
+
+class EmptyChoicesComposer(Composer):
+    def options(self, tier):
+        return [{"ref": None, "basis": "fixture-basis-a", "label": None,
+                 "depth_default": "normal", "depth_choices": [],
+                 "input_default": None, "input_max": None}]
+
+
+def test_depth_without_choices_still_shows_its_current_value():
+    fixture = EmptyChoicesComposer()
+    with sync_playwright() as playwright, playwright.chromium.launch(headless=True) as browser:
+        page = browser.new_page(viewport={"width": 1440, "height": 900}, service_workers="block")
+        page.route("**/*", fixture.route)
+        page.goto(ORIGIN + "/")
+        page.wait_for_function(
+            "() => (document.getElementById('conversationChipDepth')||{})"
+            ".textContent !== ''")
+        page.locator(".composer-tier-trigger").click()
+        depth = page.locator("#conversationDepth")
+        expect(depth).to_be_visible()
+        expect(depth).to_have_value("normal")
+        expect(depth.locator("option:checked")).to_have_text("보통")

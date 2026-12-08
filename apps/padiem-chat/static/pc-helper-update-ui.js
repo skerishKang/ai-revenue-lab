@@ -6,9 +6,14 @@
   const card = document.getElementById("accountSettingsSection");
   if (!banner || !card) return;
   const settings = document.createElement("section");
-  settings.className = "pc-helper-update-settings";
+  settings.className = "pc-helper-update-settings settings-section";
   settings.hidden = true;
-  card.append(settings);
+  const panel = card.closest(".settings-panel");
+  const insertBefore = panel?.querySelector("#adminSettingsSection")
+    || panel?.querySelector(".settings-advanced-entry");
+  if (panel && insertBefore) panel.insertBefore(settings, insertBefore);
+  else if (panel) panel.appendChild(settings);
+  else card.append(settings);
   let epoch = 0, busy = false, rows = [], note = "";
   const authed = () => window.PadiemAuthGate?.authenticated() === true;
   function visiblePcCard() {

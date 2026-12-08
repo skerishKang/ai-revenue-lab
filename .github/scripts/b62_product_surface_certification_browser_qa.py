@@ -260,7 +260,7 @@ async def _exercise_view(page: Page, *, theme: str, viewport_name: str, query: s
     tier_values = await tiers.evaluate_all("els => els.map(el => el.dataset.modeValue)")
     if tier_values != list(TIER_VALUES):
         raise AssertionError(f"PADIEM tier matrix changed at {label}: {tier_values!r}")
-    custom_section = panel.locator("section.mode-custom-section")
+    custom_section = page.locator("#byokSettingsSection section.mode-custom-section")
     custom_option = custom_section.locator('[data-mode-value="custom"]')
     if await custom_section.count() != 1 or await custom_option.count() != 1:
         raise AssertionError(f"PADIEM Custom must be one independent section at {label}")
@@ -269,20 +269,8 @@ async def _exercise_view(page: Page, *, theme: str, viewport_name: str, query: s
     option_values = await panel.locator("[data-mode-value]").evaluate_all(
         "els => els.map(el => el.dataset.modeValue)"
     )
-    if sorted(option_values) != sorted(tuple(TIER_VALUES) + ("custom",)):
+    if sorted(option_values) != sorted(TIER_VALUES):
         raise AssertionError(f"unexpected model-card rows at {label}: {option_values!r}")
-    if not await custom_option.is_disabled():
-        raise AssertionError(f"PADIEM Custom must require sign-in for a guest at {label}")
-    custom_state = (await custom_option.locator(".mode-option-state").inner_text()).strip()
-    if "로그인 필요" not in custom_state:
-        raise AssertionError(f"PADIEM Custom sign-in state missing at {label}: {custom_state!r}")
-    if await custom_section.locator(".mode-custom-credential").is_visible():
-        raise AssertionError(f"PADIEM Custom key form must stay hidden for a guest at {label}")
-    custom_guest_note = custom_section.locator(".mode-custom-guest-note")
-    if not await custom_guest_note.is_visible():
-        raise AssertionError(f"PADIEM Custom guest note missing at {label}")
-    if "로그인 후 Padiem Custom" not in (await custom_guest_note.inner_text()).strip():
-        raise AssertionError(f"PADIEM Custom guest truth missing at {label}")
     free = panel.locator('[data-mode-value="free"]')
     if await free.is_disabled():
         raise AssertionError(f"Free must be selectable at {label}")
@@ -298,7 +286,25 @@ async def _exercise_view(page: Page, *, theme: str, viewport_name: str, query: s
         state_text = (await row.locator(".mode-option-state").inner_text()).strip()
         if "업그레이드" not in state_text:
             raise AssertionError(f"{locked} must show 업그레이드 for a signed-out visitor at {label}: {state_text!r}")
+    byok_link = panel.locator("#modeByokSettingsLink")
+    if await byok_link.count() != 1 or not await byok_link.is_visible():
+        raise AssertionError(f"PADIEM Custom settings link missing at {label}")
+    await byok_link.click()
+    await page.locator("#byokSettingsSection").wait_for(state="visible")
+    if not await custom_option.is_disabled():
+        raise AssertionError(f"PADIEM Custom must require sign-in for a guest at {label}")
+    custom_state = (await custom_option.locator(".mode-option-state").inner_text()).strip()
+    if "로그인 필요" not in custom_state:
+        raise AssertionError(f"PADIEM Custom sign-in state missing at {label}: {custom_state!r}")
+    if await custom_section.locator(".mode-custom-credential").is_visible():
+        raise AssertionError(f"PADIEM Custom key form must stay hidden for a guest at {label}")
+    custom_guest_note = custom_section.locator(".mode-custom-guest-note")
+    if not await custom_guest_note.is_visible():
+        raise AssertionError(f"PADIEM Custom guest note missing at {label}")
+    if "로그인 후 Padiem Custom" not in (await custom_guest_note.inner_text()).strip():
+        raise AssertionError(f"PADIEM Custom guest truth missing at {label}")
     await page.keyboard.press("Escape")
+    await page.locator("#settingsDialog").wait_for(state="hidden")
     if not await panel.is_hidden():
         raise AssertionError(f"tier panel did not close at {label}")
 

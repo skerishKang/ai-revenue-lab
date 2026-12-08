@@ -49,6 +49,26 @@
     if (deps.loginButton.textContent !== text) deps.loginButton.textContent = text;
     if (deps.loginButton.getAttribute("title") !== title) deps.loginButton.setAttribute("title", title);
   }
+  function renderAccountGrade() {
+    const gradeEl = document.getElementById("settingsAccountGrade");
+    const gradeNameEl = document.getElementById("settingsAccountGradeName");
+    if (!gradeEl || !gradeNameEl) return;
+    const authenticated = deps.authState && deps.authState.authenticated === true;
+    const gradeNames = { free: "Padiem Free", plus: "Padiem Plus", pro: "Padiem Pro", max: "Padiem Max", admin: "관리자" };
+    const grade = authenticated && typeof deps.authState.member_grade === "string"
+      ? deps.authState.member_grade.trim().toLowerCase() : "";
+    const english = document.documentElement.lang === "en";
+    const administrator = window.PadiemTierSelection?.isAdministrator?.() === true;
+    const shortGrade = grade ? grade.charAt(0).toUpperCase() + grade.slice(1) : "";
+    gradeNameEl.textContent = administrator && grade && grade !== "admin"
+      ? `${english ? "Admin" : "관리자"} · ${shortGrade}`
+      : (gradeNames[grade] || "");
+    gradeEl.hidden = !gradeNameEl.textContent;
+  }
+  if (typeof window.addEventListener === "function") {
+    window.addEventListener("padiem:admin-presence", renderAccountGrade);
+  }
+
   function applyAuthState(data) {
     deps.authViewEpoch += 1;
     deps.authState = data && typeof data === "object" ? data : { ready: false, authenticated: false, user: null, history_ready: false, project_files_ready: false };
@@ -98,16 +118,9 @@
       deps.settingsAccountEmail.hidden = !accountEmail;
     }
     // #9569: 프로필·설정에 내 등급을 보인다. 등급은 입력창에서 바꾸지 않으며
-    // 서버가 확인한 member_grade만 표시한다(선택 등급이 아님).
-    const gradeEl = document.getElementById("settingsAccountGrade");
-    const gradeNameEl = document.getElementById("settingsAccountGradeName");
-    if (gradeEl && gradeNameEl) {
-      const gradeNames = { free: "Padiem Free", plus: "Padiem Plus", pro: "Padiem Pro", max: "Padiem Max", admin: "관리자" };
-      const grade = authenticated && typeof deps.authState.member_grade === "string"
-        ? deps.authState.member_grade.trim().toLowerCase() : "";
-      gradeNameEl.textContent = gradeNames[grade] || "";
-      gradeEl.hidden = !gradeNameEl.textContent;
-    }
+    // 서버가 확인한 member_grade만 표시한다(선택 등급이 아님). 관리자 역할이
+    // 서버로 증명되면 역할과 등급을 함께 보인다.
+    renderAccountGrade();
     // The advanced settings page carries the same account entries; its data
     // export section stays outside this gate so guests can export too.
     if (deps.advancedAccountSection) {

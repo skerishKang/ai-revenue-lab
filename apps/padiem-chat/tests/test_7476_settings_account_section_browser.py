@@ -141,3 +141,64 @@ def test_signed_out_hides_the_whole_account_section(browser, server) -> None:
         assert state["emailHidden"] is True, state
     finally:
         page.close()
+
+
+@requires_browser
+def test_settings_open_account_first_with_byok_in_settings(browser, server) -> None:
+    page = _open_settings(browser, server, MEMBER, {"width": 1280, "height": 800})
+    try:
+        state = page.evaluate(
+            """() => {
+              const dialog = document.getElementById('settingsDialog');
+              const sections = [...dialog.querySelectorAll(':scope section')];
+              const names = sections.map(s => s.id
+                || (s.querySelector('h3')?.textContent || '').trim()
+                || s.className);
+              const byok = document.getElementById('byokSettingsSection');
+              return {
+                names,
+                byokHasCustomTitle: !!byok?.querySelector('#modeCustomTitle'),
+                byokHasCustomForm: !!byok?.querySelector('.mode-custom-credential'),
+              };
+            }"""
+        )
+        assert state["names"][0] == "accountSettingsSection", state
+        assert state["names"][1:7] == [
+            "화면", "언어", "clawPushSetting", "accountSkillAutoReferenceSection",
+            "memorySuggestionSettingsSection", "byokSettingsSection",
+        ], state
+        auto_at = state["names"].index("pc-helper-update-settings settings-section")
+        admin_at = state["names"].index("adminSettingsSection")
+        byok_at = state["names"].index("byokSettingsSection")
+        assert byok_at < auto_at < admin_at, state
+        assert state["byokHasCustomTitle"] is True, state
+        assert state["byokHasCustomForm"] is True, state
+    finally:
+        page.close()
+
+
+@requires_browser
+def test_popover_byok_link_opens_settings_at_the_byok_section(browser, server) -> None:
+    page = _open_settings(browser, server, MEMBER, {"width": 1280, "height": 800})
+    try:
+        page.evaluate("document.getElementById('settingsDialog')?.close()")
+        page.wait_for_timeout(300)
+        page.locator(".composer-tier-trigger").click()
+        page.wait_for_timeout(1200)
+        link = page.locator("#modeByokSettingsLink")
+        assert link.is_visible(), "BYOK settings link must show in the popover"
+        assert "설정에서 등록" in link.inner_text()
+        link.click()
+        page.wait_for_timeout(600)
+        state = page.evaluate(
+            """() => ({
+              dialogOpen: document.getElementById('settingsDialog')?.open === true,
+              byokVisible: !!document.querySelector('#byokSettingsSection .mode-custom-section'),
+              focusedId: document.activeElement?.id || '',
+            })"""
+        )
+        assert state["dialogOpen"] is True, state
+        assert state["byokVisible"] is True, state
+        assert state["focusedId"] == "modeCustomTitle", state
+    finally:
+        page.close()
