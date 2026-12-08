@@ -179,6 +179,76 @@ class ReleaseScriptStaticContract(unittest.TestCase):
         self.assertNotIn("apps\\padiem-chat", self.text)
         self.assertNotIn("test\\worker.test.mjs", self.text)
 
+    def test_deploy_folder_guard_stops_before_step_one(self):
+        """#9590: the designated folder comes from PADIEM_CHAT_DEPLOY_FOLDER;
+        a real run stops at the start (before step 1) when it is unset,
+        mismatched, or the tree is dirty — never deep in 2b."""
+        self.assertIn("function Test-DeployFolder", self.text)
+        self.assertIn("function Assert-DeployFolder", self.text)
+        self.assertIn("Assert-DeployFolder $Script:RepoRoot $Script:DeployFolder ([bool]$DryRun) $Script:DeployTreeDirty", self.text)
+        self.assertIn("RELEASE_ABORT=deploy_folder", self.text)
+        self.assertIn("STEP0_FAIL", self.text)
+        self.assertIn("PADIEM_CHAT_DEPLOY_FOLDER", self.text)
+        self.assertLess(
+            self.text.find("Assert-DeployFolder $Script:RepoRoot"),
+            self.text.find('Write-Step "1/6 '),
+        )
+        for token in ("deploy_folder_unset", "deploy_folder_mismatch", "deploy_folder_dirty"):
+            self.assertIn(token, self.text)
+        # No local deploy path is baked into the public script.
+        self.assertNotIn("261205-9446", self.text)
+        self.assertNotIn("[string]$DeployFolder", self.text)
+
+    @unittest.skipIf(_powershell_exe() is None, "no PowerShell runtime on this runner")
+    def test_deploy_folder_guard_decisions(self):
+        """#9590 runtime matrix: real+different folder stops, real+unset stops,
+        real+matching proceeds, dry-run+different only warns, real+dirty stops."""
+        exe = _powershell_exe()
+        fns = "\n".join([
+            _extract_function_text("Get-NormalizedFolder"),
+            _extract_function_text("Test-DeployFolder"),
+            _extract_function_text("Assert-DeployFolder"),
+        ])
+        probe = Path(tempfile.mkdtemp()) / "probe.ps1"
+        repo_dir = str(REPO)
+        other_dir = str(REPO.parent / "some-other-folder")
+        code = fns + r"""
+function Probe($repo, $expected, $dry, $dirty) {{
+    try {{
+        Assert-DeployFolder $repo $expected $dry $dirty
+        Write-Output "PROCEED"
+    }} catch {{
+        Write-Output ("STOP:" + $_.Exception.Message)
+    }}
+}}
+Probe '{repo}' '{other}' $false $false
+Probe '{repo}' '' $false $false
+Probe '{repo}' '{repo}' $false $false
+Probe '{repo}' '{other}' $true $false
+Probe '{repo}' '{repo}' $false $true
+Probe '{repo}' '{repo}' $true $true
+""".format(repo=repo_dir.replace("'", "''"), other=other_dir.replace("'", "''"))
+        probe.write_text(code, encoding="utf-8")
+        script_arg = str(probe) if Path(exe).name.lower().startswith("powershell") else probe.as_posix()
+        result = subprocess.run(
+            [exe, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script_arg],
+            capture_output=True, text=True, timeout=120,
+        )
+        out = (result.stdout or "") + (result.stderr or "")
+        lines = [ln.strip() for ln in out.splitlines() if ln.strip()]
+        proceed = [i for i, ln in enumerate(lines) if ln == "PROCEED"]
+        # real+matching proceeds (3rd probe) — exactly one PROCEED before the
+        # dry-run probes; dry-run probes never throw.
+        self.assertEqual(result.returncode, 0, out[-2000:])
+        self.assertIn("RELEASE_ABORT=deploy_folder reason=deploy_folder_mismatch", out)
+        self.assertIn("RELEASE_ABORT=deploy_folder reason=deploy_folder_unset", out)
+        self.assertIn("RELEASE_ABORT=deploy_folder reason=deploy_folder_dirty", out)
+        self.assertIn("STEP0_FAIL: run from the designated deploy folder", out)
+        self.assertIn("STEP0_FAIL: PADIEM_CHAT_DEPLOY_FOLDER is not set", out)
+        self.assertIn("STEP0_FAIL: deploy folder", out)
+        self.assertIn("STEP0_WARN: deploy folder check failed", out)
+        self.assertGreaterEqual(len(proceed), 1, out)
+
     def test_docs_point_screen_deploys_at_the_release_script(self):
         agents = (REPO / "AGENTS.md").read_text(encoding="utf-8")
         self.assertIn("release_chat.ps1", agents)

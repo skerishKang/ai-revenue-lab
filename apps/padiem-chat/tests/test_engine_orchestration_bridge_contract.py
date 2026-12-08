@@ -15,6 +15,7 @@ from app.orchestration_bridge import (
     B62EngineOrchestrationBridge,
     B62OrchestrationError,
     OrchestrationSnapshot,
+    _engine_error,
     project_public_orchestration,
 )
 from app.orchestration_routes import parse_approval_intent, parse_cancel_intent
@@ -741,6 +742,64 @@ async def test_real_engine_error_and_malformed_fixture_cross_client_bridge_and_s
     assert "PRIVATE_DO_NOT_LEAK" not in text
     assert "event: done" not in text and "event: delta" not in text
     assert calls and len(calls) == 1 and closed == [True] and completions == []
+
+
+# #9585: the Engine->Chat boundary must carry the provider's own 503/429/timeout
+# fact as a safe congestion code, and must never invent one from a generic code.
+@pytest.mark.parametrize(
+    "engine_code,upstream_status,expected_code",
+    (
+        ("upstream_server_error", 503, "provider_server_error"),
+        ("upstream_rate_limited", 429, "upstream_busy"),
+        ("upstream_timeout", 504, "upstream_timeout"),
+        ("upstream_timeout", None, "upstream_timeout"),
+    ),
+)
+def test_provider_congestion_fact_crosses_the_bridge_as_a_safe_code(
+    engine_code, upstream_status, expected_code,
+) -> None:
+    metadata = (
+        {"upstream_status_code": upstream_status}
+        if upstream_status is not None
+        else None
+    )
+    exc = PadiemAiEngineClientError(
+        engine_code, "raw engine detail", status=429, metadata=metadata,
+    )
+    bridged = _engine_error(exc)
+    assert bridged.code == expected_code
+    assert "raw engine detail" not in bridged.user_message
+
+
+@pytest.mark.parametrize(
+    "engine_code,upstream_status,expected_code",
+    (
+        # No provider status proof: the raw safe code stands (FAIL downstream).
+        ("upstream_server_error", None, "upstream_server_error"),
+        ("upstream_rate_limited", None, "upstream_rate_limited"),
+        # A disagreeing status never upgrades a generic code to congestion.
+        ("upstream_server_error", 400, "upstream_server_error"),
+        ("upstream_unavailable", 503, "upstream_unavailable"),
+        ("upstream_auth_error", 503, "upstream_auth_error"),
+        ("upstream_request_error", 503, "upstream_request_error"),
+        ("malformed_upstream", 503, "malformed_upstream"),
+        ("empty_upstream_answer", 503, "empty_upstream_answer"),
+    ),
+)
+def test_non_congestion_engine_codes_never_become_congestion_aliases(
+    engine_code, upstream_status, expected_code,
+) -> None:
+    metadata = (
+        {"upstream_status_code": upstream_status}
+        if upstream_status is not None
+        else None
+    )
+    exc = PadiemAiEngineClientError(
+        engine_code, "raw engine detail", status=429, metadata=metadata,
+    )
+    bridged = _engine_error(exc)
+    assert bridged.code == expected_code
+    assert bridged.code not in {"provider_server_error", "upstream_busy", "provider_rate_limited"}
 
 
 async def test_pc_relay_generic_failure_names_class_and_record_kind_without_payload():

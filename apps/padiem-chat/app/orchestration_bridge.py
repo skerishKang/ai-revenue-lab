@@ -394,13 +394,49 @@ _UNKNOWN_ENGINE_ERROR_MESSAGE = "AI 작업을 처리하지 못했습니다. 다�
 # Chat itself has to stop waiting inside the answer budget.
 ENGINE_TIMEOUT_MESSAGE = _ENGINE_ERROR_MESSAGES["upstream_timeout"]
 
+#: #9585: Engine codes that prove the provider itself answered 429/503 or timed
+#: out (Core ``upstream_*`` fact), normalized to the Chat-safe names the deploy
+#: checks degrade on. The generic ``upstream_error`` / transport
+#: ``upstream_unavailable`` / unknown codes never enter this map, so they stay
+#: FAIL. ``upstream_busy`` is the Chat-side busy copy for rate limiting; the
+#: Engine's ``upstream_rate_limited`` normalizes to it here.
+_PROVIDER_CONGESTION_MAP: dict[str, str] = {
+    "upstream_server_error": "provider_server_error",
+    "upstream_rate_limited": "upstream_busy",
+}
+_PROVIDER_CONGESTION_MESSAGES: dict[str, str] = {
+    "provider_server_error": _ENGINE_ERROR_MESSAGES["upstream_server_error"],
+    "upstream_busy": "AI 사용량이 잠시 많습니다. 잠시 후 다시 시도해 주세요.",
+    "upstream_timeout": ENGINE_TIMEOUT_MESSAGE,
+}
+
 
 def _engine_error(exc: PadiemAiEngineClientError) -> B62OrchestrationError:
-    code = exc.code if isinstance(exc.code, str) and _ENGINE_ERROR_CODE_RE.match(exc.code) else "unknown_error"
+    raw_code = exc.code if isinstance(exc.code, str) and _ENGINE_ERROR_CODE_RE.match(exc.code) else "unknown_error"
     status = exc.status if isinstance(exc.status, int) and 400 <= exc.status <= 599 else 502
+    # #9585: carry the provider-congestion fact across the Engine->Chat
+    # boundary as a safe code. ``metadata.upstream_status_code`` is the
+    # provider's own HTTP status when present and must agree (503/429/504);
+    # disagreements fail closed to the raw safe code (still FAIL downstream),
+    # never to a congestion name.
+    metadata = getattr(exc, "metadata", None)
+    upstream_status = metadata.get("upstream_status_code") if isinstance(metadata, Mapping) else None
+    if raw_code in _PROVIDER_CONGESTION_MAP and type(upstream_status) is int and upstream_status in {429, 503, 504}:
+        code = _PROVIDER_CONGESTION_MAP[raw_code]
+        return B62OrchestrationError(
+            code,
+            _PROVIDER_CONGESTION_MESSAGES[code],
+            status_code=status,
+        )
+    if raw_code == "upstream_timeout":
+        return B62OrchestrationError(
+            "upstream_timeout",
+            ENGINE_TIMEOUT_MESSAGE,
+            status_code=status,
+        )
     return B62OrchestrationError(
-        code,
-        _ENGINE_ERROR_MESSAGES.get(code, _UNKNOWN_ENGINE_ERROR_MESSAGE),
+        raw_code,
+        _ENGINE_ERROR_MESSAGES.get(raw_code, _UNKNOWN_ENGINE_ERROR_MESSAGE),
         status_code=status,
     )
 

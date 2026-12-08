@@ -142,10 +142,65 @@ function Resolve-NpxRunner {
     throw "RELEASE_OS_FAIL: no usable npx.cmd on PATH for the front and pages steps; refusing to run with a re-parsing npx shim"
 }
 
+function Get-NormalizedFolder([string]$Path) {
+    if (-not $Path) { return "" }
+    return [IO.Path]::GetFullPath($Path).TrimEnd('\', '/')
+}
+
+function Test-DeployFolder([string]$RepoRoot, [string]$Expected, [bool]$HasDirtyTree) {
+    # #9590: the designated deploy folder comes from the PADIEM_CHAT_DEPLOY_FOLDER
+    # environment variable (never a local path baked into this public script).
+    # A real run (not -DryRun) stops at the start when the variable is missing,
+    # when this script's repo root differs from it, or when the deploy folder's
+    # working tree carries uncommitted changes. Returns "" (ok) or a fail token.
+    if (-not $Expected) { return "deploy_folder_unset" }
+    if ((Get-NormalizedFolder $RepoRoot) -ne (Get-NormalizedFolder $Expected)) {
+        return "deploy_folder_mismatch"
+    }
+    if ($HasDirtyTree) { return "deploy_folder_dirty" }
+    return ""
+}
+
+function Assert-DeployFolder([string]$RepoRoot, [string]$Expected, [bool]$IsDryRun, [bool]$HasDirtyTree) {
+    $reason = Test-DeployFolder $RepoRoot $Expected $HasDirtyTree
+    $expectedText = if ($Expected) { [IO.Path]::GetFullPath($Expected) } else { "(unset)" }
+    if ($reason) {
+        Write-Host "RELEASE_ABORT=deploy_folder reason=$reason repo=$RepoRoot expected=$expectedText dry_run=$IsDryRun dirty=$HasDirtyTree"
+        if ($IsDryRun) {
+            Write-Host "STEP0_WARN: deploy folder check failed (reason=$reason, expected=$expectedText, actual=$RepoRoot); dry-run continues (CI)"
+            return
+        }
+        if ($reason -eq "deploy_folder_unset") {
+            throw "STEP0_FAIL: PADIEM_CHAT_DEPLOY_FOLDER is not set; set it to the designated deploy folder and run from there (actual $RepoRoot)"
+        }
+        if ($reason -eq "deploy_folder_dirty") {
+            throw "STEP0_FAIL: deploy folder $RepoRoot has uncommitted changes; commit or stash them before a real release"
+        }
+        throw "STEP0_FAIL: run from the designated deploy folder (expected $expectedText, actual $RepoRoot); set PADIEM_CHAT_DEPLOY_FOLDER to name it"
+    }
+    if ($IsDryRun) {
+        Write-Host "STEP0_WARN: deploy folder ok (expected=$expectedText, actual=$RepoRoot); dry-run continues"
+    }
+}
+
 # The asset stamper (deploy/chat-release/stamp_index_html.mjs) versions the
 # deploy COPY of index.html; the repository file is never modified here.
 $Script:Stamper = Join-Path $PSScriptRoot "stamp_index_html.mjs"
 $Script:RepoRoot = (Resolve-Path (Join-Path (Join-Path $PSScriptRoot "..") "..")).Path
+# #9590: the designated deploy folder is read from the operator's environment
+# (PADIEM_CHAT_DEPLOY_FOLDER), never baked into this public script. A real run
+# stops at the start when it is unset, mismatched, or dirty; a dry run only
+# warns (CI checkouts are shallow by design and carry no such variable).
+$Script:DeployFolder = [Environment]::GetEnvironmentVariable("PADIEM_CHAT_DEPLOY_FOLDER", "Process")
+if (-not $Script:DeployFolder) {
+    $Script:DeployFolder = [Environment]::GetEnvironmentVariable("PADIEM_CHAT_DEPLOY_FOLDER", "User")
+}
+$Script:DeployTreeDirty = $false
+try {
+    $statusOut = & git -C $Script:RepoRoot status --porcelain 2>$null
+    if ($LASTEXITCODE -eq 0 -and $statusOut) { $Script:DeployTreeDirty = $true }
+} catch { $Script:DeployTreeDirty = $false }
+Assert-DeployFolder $Script:RepoRoot $Script:DeployFolder ([bool]$DryRun) $Script:DeployTreeDirty
 
 $Script:Summary = New-Object System.Collections.Generic.List[string]
 

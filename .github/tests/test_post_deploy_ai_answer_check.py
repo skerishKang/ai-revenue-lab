@@ -228,8 +228,25 @@ def test_other_provider_delay_codes_share_the_degraded_path(monkeypatch):
 
 
 @pytest.mark.parametrize("code", [
+    "upstream_server_error", "upstream_rate_limited", "upstream_busy",
+    "provider_rate_limited",
+])
+def test_provider_congestion_codes_degrade_like_the_existing_delays(monkeypatch, code):
+    """#9585: B14's own 503/429/timeout fact, normalized at the Chat boundary,
+    degrades (bounded retries, then DEGRADED) — never FAIL."""
+    sleeps = []
+    fake, calls = _fake_once([code])
+    monkeypatch.setattr(check, "_check_once", fake)
+    monkeypatch.setattr(check.time, "sleep", sleeps.append)
+    assert check.check("https://chat.padiem.net") == ("DEGRADED", code)
+    assert len(calls) == check.TRANSPORT_ATTEMPTS
+    assert sleeps == [check.DELAY_RETRY_SECONDS] * (check.TRANSPORT_ATTEMPTS - 1)
+
+
+@pytest.mark.parametrize("code", [
     "no_safe_error_code", "empty_answer", "entitlement_unavailable",
     "qa_login_refused", "ai_check_unavailable", "unexpected_http_json_shape",
+    "upstream_error", "upstream_unavailable", "unauthorized", "invalid_request",
 ])
 def test_other_error_codes_still_fail_on_the_first_attempt(monkeypatch, code):
     """Only the named delay classes get a retry; every other code keeps FAIL."""

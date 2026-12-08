@@ -310,8 +310,16 @@ def _chat_error(
 
 
 def _translate_execution_error(exc: ExecutionRuntimeError) -> ChatRuntimeError:
-    """Translate the product-neutral Core runtime error into B62 Korean UX copy."""
+    """Translate the product-neutral Core runtime error into B62 Korean UX copy.
 
+    #9585: the provider-congestion fact must survive this hop as a safe code.
+    ``upstream_server_error`` already maps to ``provider_server_error`` and
+    ``upstream_rate_limited`` to ``upstream_busy`` in ``_chat_error``; the
+    Engine path (metadata ``upstream_status_code`` 503/429/504) reaches the
+    same names via ``orchestration_bridge._engine_error``. Generic transport
+    (``upstream_unavailable``), malformed/empty, auth/request errors and
+    unknown codes keep their FAIL names — never a congestion alias.
+    """
     return _chat_error(exc.code, upstream_class=exc.diagnostic_class)
 
 

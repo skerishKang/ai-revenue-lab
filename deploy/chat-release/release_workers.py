@@ -210,9 +210,50 @@ def json_object(output, label):
     return value
 
 
+def _commit_present(repo: Path, sha: str) -> bool:
+    try:
+        output = subprocess.run(
+            ["git", "cat-file", "-e", f"{sha}^{{commit}}"],
+            cwd=repo, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            timeout=COMMAND_TIMEOUT, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return output.returncode == 0
+
+
+def _fetch_missing_commits(repo: Path, worker: Worker, deployed: str, target: str) -> None:
+    """#9590: a shallow/partial deploy copy may lack the target or baseline
+    commit. Fetch each missing one explicitly (``git fetch origin <sha>``)
+    before the ancestry verdict; a commit still absent afterwards fails with
+    its role named. The verdict itself is never loosened."""
+    missing = []
+    for role, sha in (("target", target), ("baseline", deployed)):
+        if _commit_present(repo, sha):
+            continue
+        try:
+            run(["git", "fetch", "--no-tags", "origin", sha],
+                f"{worker.name}: fetch {role} commit {sha}", cwd=repo)
+        except ReleaseError:
+            # A failed fetch (no origin, unreachable, unknown SHA) leaves the
+            # commit missing; the role-named failure below reports it instead
+            # of the raw fetch exit.
+            pass
+        if _commit_present(repo, sha):
+            continue
+        missing.append(role)
+    if missing:
+        roles = "+".join(missing)
+        shas = " ".join(sha for role, sha in (("target", target), ("baseline", deployed)) if role in missing)
+        raise ReleaseError(
+            f"{worker.name}: commit missing after fetch ({roles}: {shas})"
+        )
+
+
 def changed_paths(repo: Path, worker: Worker, deployed: str, target: str) -> list[str]:
+    _fetch_missing_commits(repo, worker, deployed, target)
     run(["git", "merge-base", "--is-ancestor", deployed, target],
-        f"{worker.name}: baseline commit missing or outside target history", cwd=repo)
+        f"{worker.name}: baseline {deployed} is not an ancestor of target {target}", cwd=repo)
     diff = run(["git", "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only", "-z",
                 deployed, target, "--", *worker.paths],
                f"{worker.name}: compare release inputs", cwd=repo)

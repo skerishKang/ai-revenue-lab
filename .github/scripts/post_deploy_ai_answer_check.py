@@ -45,14 +45,27 @@ MAX_ATTEMPTS = 3
 TRANSPORT_ATTEMPTS = MAX_ATTEMPTS  # kept as the public name for this bound
 TRANSPORT_RETRY_SECONDS = 10.0
 
-#: 11-24 (#8629): provider-side delays seen on the same deploy window. Both are
+#: 11-24 (#8629): provider-side delays seen on the same deploy window. All are
 #: the provider's own timeout/over-budget names, not an answer-lane defect; the
 #: identical request passes seconds later on a healthy provider. A persistent
 #: delay is reported as DEGRADED instead of FAIL so a deploy does not depend on
 #: the provider's latency. Other codes — authentication, format, our own
 #: answer defects, the generic no_safe_error_code sanitizer fallback — keep
 #: failing on the first attempt.
-DELAY_CODES = frozenset({"upstream_timeout", "provider_server_error"})
+#: #9585: the Chat boundary must carry the provider's own 429/503/timeout fact
+#: as a safe code (see ``provider_congestion_code``) instead of collapsing it
+#: to ``no_safe_error_code`` / ``upstream_error``; only these normalized codes
+#: degrade. ``upstream_error`` (generic), ``upstream_unavailable`` (transport),
+#: our own 4xx, serialization failures, empty answers and
+#: ``no_safe_error_code`` stay FAIL.
+DELAY_CODES = frozenset({
+    "upstream_timeout",
+    "provider_server_error",
+    "upstream_server_error",
+    "upstream_rate_limited",
+    "upstream_busy",
+    "provider_rate_limited",
+})
 DELAY_RETRY_SECONDS = 5.0
 
 

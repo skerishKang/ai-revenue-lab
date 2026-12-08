@@ -82,3 +82,41 @@ def test_unknown_codes_still_fall_through_to_generic_safe_copy():
     assert error.status_code == 502
     assert error.code == "upstream_error"
     assert error.user_message == GENERIC_MESSAGE
+
+
+# #9585: the normalized congestion names the deploy checks degrade on. The
+# provider's own 503/429/timeout fact must reach the Chat boundary under a
+# safe code instead of collapsing to upstream_error / no_safe_error_code.
+CONGESTION_CODES = {
+    "upstream_server_error": "provider_server_error",
+    "upstream_rate_limited": "upstream_busy",
+    "upstream_timeout": "upstream_timeout",
+}
+
+
+@pytest.mark.parametrize("core_code,expected", CONGESTION_CODES.items())
+def test_provider_congestion_fact_survives_as_a_safe_code(core_code, expected):
+    error = _chat_error(core_code)
+    assert error.code == expected
+    assert error.code in {
+        "provider_server_error", "upstream_busy", "upstream_timeout",
+        "upstream_server_error", "upstream_rate_limited", "provider_rate_limited",
+    }
+    assert error.code != "upstream_error"
+
+
+@pytest.mark.parametrize(
+    "core_code,expected",
+    (
+        ("upstream_unavailable", "upstream_unavailable"),
+        ("upstream_auth_error", "provider_auth_error"),
+        ("upstream_request_error", "provider_route_error"),
+        ("malformed_upstream", "malformed_upstream"),
+        ("empty_upstream_answer", "malformed_upstream"),
+        ("some_unseen_code", "upstream_error"),
+    ),
+)
+def test_non_congestion_codes_never_become_congestion_aliases(core_code, expected):
+    error = _chat_error(core_code)
+    assert error.code == expected
+    assert error.code not in CONGESTION_CODES.values()

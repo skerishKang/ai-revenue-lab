@@ -112,8 +112,61 @@ class BundleInputs(unittest.TestCase):
             for worker, paths in expected.items():
                 self.assertEqual(set(release.changed_paths(repo, worker, base, target)), paths)
                 self.assertEqual(release.changed_paths(repo, worker, target, target), [])
-            with self.assertRaisesRegex(release.ReleaseError, "outside target history"):
+            with self.assertRaisesRegex(release.ReleaseError, "is not an ancestor of target"):
                 release.changed_paths(repo, release.STT, target, base)
+
+    def test_missing_commits_are_fetched_before_the_ancestry_verdict(self):
+        """#9590: a partial deploy copy fetches the target/baseline it lacks,
+        then judges ancestry strictly — absent-after-fetch still stops."""
+        def git(repo, *args):
+            return subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True,
+                                  text=True, timeout=20).stdout.strip()
+
+        with tempfile.TemporaryDirectory() as temp:
+            origin = Path(temp) / "origin"
+            work = Path(temp) / "clone"
+            origin.mkdir()
+            git(origin, "init", "-q")
+            git(origin, "config", "user.name", "test")
+            git(origin, "config", "user.email", "test@invalid.example")
+            (origin / "apps/padiem-voice-stt").mkdir(parents=True)
+            (origin / "apps/padiem-voice-stt/worker.py").write_text("old\n", encoding="utf-8")
+            git(origin, "add", ".")
+            git(origin, "commit", "-qm", "base")
+            base = git(origin, "rev-parse", "HEAD")
+            (origin / "apps/padiem-voice-stt/worker.py").write_text("new\n", encoding="utf-8")
+            git(origin, "add", "-A")
+            git(origin, "commit", "-qm", "candidate")
+            target = git(origin, "rev-parse", "HEAD")
+
+            subprocess.run(["git", "clone", "-q", "--no-checkout", "--filter=blob:none",
+                            str(origin), str(work)], check=True, capture_output=True, timeout=60)
+            # The partial clone lacks at least the target object before fetch.
+            self.assertEqual(release.changed_paths(work, release.STT, base, target),
+                             ["apps/padiem-voice-stt/worker.py"])
+            # Reversed ancestry still stops (no loosening).
+            with self.assertRaisesRegex(release.ReleaseError, "is not an ancestor of target"):
+                release.changed_paths(work, release.STT, target, base)
+
+    def test_a_commit_that_cannot_be_fetched_names_its_role(self):
+        bogus = "f" * 40
+        with tempfile.TemporaryDirectory() as temp:
+            repo = Path(temp)
+            subprocess.run(["git", "init", "-q"], cwd=repo, check=True, capture_output=True, timeout=20)
+            subprocess.run(["git", "config", "user.name", "test"], cwd=repo, check=True, capture_output=True, timeout=20)
+            subprocess.run(["git", "config", "user.email", "test@invalid.example"], cwd=repo, check=True, capture_output=True, timeout=20)
+            (repo / "x.txt").write_text("x\n", encoding="utf-8")
+            subprocess.run(["git", "add", "."], cwd=repo, check=True, capture_output=True, timeout=20)
+            subprocess.run(["git", "commit", "-qm", "base"], cwd=repo, check=True, capture_output=True, timeout=20)
+            head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, check=True,
+                                  capture_output=True, text=True, timeout=20).stdout.strip()
+            # No origin at all: the missing baseline is named with its SHA
+            # (the present target is not blamed).
+            with self.assertRaisesRegex(release.ReleaseError, r"baseline: " + bogus):
+                release.changed_paths(repo, release.STT, bogus, head)
+            # A missing target (baseline present) names the target role.
+            with self.assertRaisesRegex(release.ReleaseError, r"target: " + bogus):
+                release.changed_paths(repo, release.STT, head, bogus)
 
 
 class WorkerProvenance(unittest.TestCase):
