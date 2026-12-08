@@ -475,7 +475,7 @@
     nameCancel.type = "button";
     editor.append(nameField, nameSave, nameCancel);
     row.append(identity, state, menu, editor);
-    window.PadiemPcShareApproval?.mount(row, link, actions.shareApproved);
+    window.PadiemPcShareApproval?.mount(row, link, actions.shareApproved, actions.revokeRoot);
 
     toggle.addEventListener("click", () => {
       const opening = panel.hidden;
@@ -717,7 +717,7 @@
     }
 
     const actions = {
-      async shareApproved() { await load(true); say(true, t.approved); },
+      async shareApproved() { await load(true); },
       async connect() {
         stopPoll();
         closeMenus();

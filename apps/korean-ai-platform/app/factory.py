@@ -149,6 +149,8 @@ def create_app() -> Starlette:
     # route itself is off unless the deployment opens B14_SCAN_READ_ENABLED.
     from app.pilot.scan_read_routes import router as scan_read_router
 
+    # #9586: lovetree 전용 초안 창구. 저장·수정 API는 추가하지 않는다.
+    from app.pilot.scout_draft_routes import router as scout_draft_router
     from app.pilot.ui import router as pilot_ui_router
     from starlette.routing import Route as StarletteRoute
 
@@ -162,6 +164,7 @@ def create_app() -> Starlette:
         *model_admin_ops_router.routes,
         *provider_register_router.routes,
         *scan_read_router.routes,
+        *scout_draft_router.routes,
     ]:
         new_route = StarletteRoute(
             path="/api/pilot" + route.path,

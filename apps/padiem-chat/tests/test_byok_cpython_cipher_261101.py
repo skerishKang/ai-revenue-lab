@@ -73,6 +73,15 @@ def test_com2_host_registers_byok_with_real_cipher(tmp_path, monkeypatch):
     for key, value in env.items():
         monkeypatch.setenv(key, value)
     app = build_app()
+    # #9346: 저장 전 검증도 실제 밼으로 나가지 않게 mock upstream을 명시한다.
+    import httpx
+    from app.byok_client import CustomProviderClient
+
+    app.state.custom_provider_client = CustomProviderClient(
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(200, json={"data": []})
+        )
+    )
     app.state.identity_shadow_store = None
     assert isinstance(app.state.custom_credential_store.cipher, CPythonAesGcmPort)
     origin = env["PADIEM_CHAT_PUBLIC_BASE_URL"]

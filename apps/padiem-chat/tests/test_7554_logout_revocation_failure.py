@@ -183,6 +183,40 @@ async def test_shared_logout_refuses_when_the_legacy_session_could_not_be_ended(
     assert _closed_lines(capsys.readouterr().out)
 
 
+PAGES_BASE = "https://padiem-chat.pages.dev"
+UNREVIEWED_BASE = "https://evil.example.test"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("origin, expected", [
+    (PUBLIC_BASE, 200),
+    (PAGES_BASE, 200),
+    (UNREVIEWED_BASE, 403),
+])
+async def test_shared_logout_accepts_every_reviewed_host_only(sqlite_workers, origin, expected):
+    # #9582: the parallel pages.dev entry is a reviewed host of this app, so
+    # its own sign-out must pass; an unreviewed origin is still refused.
+    verifier = _verifier(sqlite_workers)
+    app, settings = _build_guarded_app(
+        local_verify=True, cache=sqlite_workers.cache1, verifier=verifier, authority=None,
+    )
+    flow = _shared_flow(sqlite_workers, remote_fails=False)
+    flow.allowed_origins = (PUBLIC_BASE, PAGES_BASE)
+    flow.auth = SimpleNamespace(verifier=verifier)
+    app.router.routes.extend(flow.login_routes())
+    cookie = create_session_token(settings, USER_ID, canonical_session_id=LEGACY)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=PUBLIC_BASE) as client:
+        out = await client.post("/auth/shared/logout", headers={
+            "Origin": origin,
+            "Cookie": f"{SESSION_COOKIE}={cookie}; {REFRESH_COOKIE}={'O' * 43}.{'S' * 43}.{'R' * 43}",
+        })
+    assert out.status_code == expected
+    if expected == 200:
+        assert out.json() == {"ok": True}
+    else:
+        assert out.json() == {"error": "invalid_origin"}
+
+
 @pytest.mark.asyncio
 async def test_shared_logout_without_a_canonical_authority_has_nothing_to_end(sqlite_workers):
     verifier = _verifier(sqlite_workers)

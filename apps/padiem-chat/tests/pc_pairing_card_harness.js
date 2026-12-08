@@ -190,6 +190,12 @@ const NODE_ID = "node/meshdomain/mesh-pc-09";
 // validates and the admin screen shows. The check compares rendered copy, not
 // source text.
 const SHARE_CONSENT = "이 공유 폴더 안만 열린다";
+// #9563: the button is the action, the consent sentence stays the server
+// contract and renders as the small note beside the button.
+const SHARE_OPEN_LABEL = "이 폴더 열기";
+const SHARE_NOTE = "이 공유 폴더 안만 열립니다";
+const SHARE_OPENED_LABEL = "열린 폴더";
+const SHARE_CLOSE_LABEL = "닫기";
 const SHARE_ROOT_REF = "pcroot_1111111111111111";
 const SHARE_LABEL = "공유 이름";
 const SHARE_PATH = "//fileserver/sharename";
@@ -545,7 +551,9 @@ async function main() {
   check("the owner card shows a reported share and the consent action",
     ownerShareRows.length === 1 && ownerApproveButtons.length === 1
     && ownerShareRows[0].allText().includes(SHARE_LABEL)
-    && ownerApproveButtons[0].textContent === SHARE_CONSENT,
+    && ownerApproveButtons[0].textContent === SHARE_OPEN_LABEL
+    && ownerShareRows[0].allText().includes(SHARE_NOTE)
+    && String(ownerApproveButtons[0].attrs["aria-label"] || "").includes(SHARE_NOTE),
     JSON.stringify(ownerShareRows.map((n) => n.allText())));
   check("the script lane stays one disclosure away",
     shown.ids().some((n) => (n.className || "") === "pc-pairing-alternate")
@@ -755,6 +763,24 @@ async function main() {
     approved === true && shared.card.allText().includes("집 PC")
     && !shared.card.ids().some((n) => (n.className || "") === "pc-pairing-share-approve"),
     shared.card.allText());
+  // #9563 (2)(3): the approved folder stays on the card under its PC with its
+  // own close action, and the row itself carries the read-out confirmation.
+  const openedRow = shared.card.ids().find(
+    (n) => (n.className || "") === "pc-pairing-shares-opened");
+  const openedChip = shared.card.ids().find(
+    (n) => (n.className || "") === "pc-pairing-share-opened");
+  const rowNotice = shared.card.ids().find(
+    (n) => (n.className || "") === "pc-pairing-share-notice");
+  const openedClose = shared.card.ids().find(
+    (n) => (n.className || "") === "pc-pairing-share-close");
+  check("after approval the opened folder stays visible with its own close action",
+    Boolean(openedRow) && openedRow.allText().includes(SHARE_OPENED_LABEL)
+    && Boolean(openedChip) && openedChip.allText().includes(SHARE_LABEL)
+    && Boolean(openedClose) && openedClose.textContent === SHARE_CLOSE_LABEL
+    && Boolean(rowNotice) && rowNotice.attrs["role"] === "status"
+    && rowNotice.attrs["aria-live"] === "polite"
+    && shared.card.allText().includes("사용할 폴더에 추가했습니다."),
+    JSON.stringify((openedRow || {allText: () => ""}).allText()));
 
   // A guest page never asks the pairing API at all.
   const guest = makeDom({

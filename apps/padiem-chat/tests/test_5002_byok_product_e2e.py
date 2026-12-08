@@ -378,8 +378,10 @@ async def test_provider_failures_leave_no_conversation_and_no_vendor_leak(
     recorder = ProviderRecorder(
         lambda request: httpx.Response(provider_status, json={"error": "vendor-detail"})
     )
-    app, d1, _, _, _ = build_app(recorder=recorder)
-    await save_key(app, OWNER, CUSTOM_KEY)
+    app, d1, _, store, _ = build_app(recorder=recorder)
+    # 이 시험은 저장이 아니라 대화 실패를 본다. 실패만 주는 업스트림에서
+    # #9346 저장 전 검증을 따로 통과시키지 않고 봉인 저장소를 준비한다.
+    await store.save(user_id=OWNER, provider_id=PROVIDER_ID, api_key=CUSTOM_KEY)
 
     response = await request(
         app, "POST", "/api/chat", uid=OWNER, json_body=chat_payload(content="공급사 오류")

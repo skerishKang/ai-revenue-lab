@@ -296,6 +296,8 @@ EXPECTED_ROOT_SUBMODULE_IMPORTS = {
     ("apps/padiem-chat/tests/test_9099_util_quote_and_export_limits.py", "tier_limits"),
     # #9299 added this direct submodule import; pc_gateway.py is a real module of the package.
     ("apps/padiem-chat/tests/test_9124_connector_direct_door.py", "pc_gateway"),
+    # #9346 decision proof that the BYOK probe allowance is not a tier limit.
+    ("apps/padiem-chat/tests/test_9346_byok_key_lifecycle.py", "tier_limits"),
     ("apps/padiem-chat/tests/test_claw_runs_read_cost_261202.py", "pc_tool_limits"),
     # #9379 (ops 102): the copy-parts test replaces output_store._sync_directory to count each
     # folder sync; output_store.py is a real module of the package.

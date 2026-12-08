@@ -103,6 +103,7 @@ presence까지 Chat batch에서 처리하고, COM2는 큐 DB를 먼저 정리한
 | claw_github_connections | 046 | FK CASCADE 선언, 명시 삭제 |
 | platform_admin_roles | 052 | FK CASCADE 선언, 명시 삭제(관리자는 애초에 경로가 거부) |
 | chat_custom_provider_credentials | 053 | FK CASCADE 선언, 명시 삭제 — BYOK 키 행 |
+| chat_custom_credential_events | 162 | 명시 삭제 — BYOK 등록·삭제·검증 성공/실패만 남기는 감사 행. 키 원문·봉투 없음 |
 | byok_call_usage | 124 | BYOK 호출 사용 기록, 소유자 범위 명시 삭제 — 키 값·대화 내용 없음 |
 | byok_probe_windows | 125 | BYOK 키 확인 상한 창, 소유자 범위 명시 삭제 — 키 값·일부 없음 |
 | ai_tester_intro | 126 | AI 명예회원 소개(나이대·하는 일·기기), 소유자 범위 명시 삭제 — 사람 계정은 행 없음 |

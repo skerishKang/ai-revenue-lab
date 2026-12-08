@@ -10,6 +10,7 @@ legal drafts lane; summarized in ``docs/operations/RETENTION_ENFORCE_20261103.md
   after a withdrawal, so it must outlive the withdrawal by the decided year and
   no longer. It holds only a user-id hash and a timestamp.
 * ``padiem_mcp_audit`` — 90 days (service logs / audit records).
+* ``chat_custom_credential_events`` — 90 days (BYOK register/delete/verify outcomes only).
 
 Deliberately absent, and the reason each stays absent:
 
@@ -45,6 +46,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from .local_cron import _entry_mode
+from .byok_audit import BYOK_AUDIT_RETENTION_DAYS
 
 STATUS_PREFIX = "CHAT_RETENTION_PURGE="
 
@@ -77,6 +79,9 @@ class RetentionTarget:
 RETENTION_TARGETS: tuple[RetentionTarget, ...] = (
     RetentionTarget("account_deletion_audit", "deleted_at", 365),
     RetentionTarget("padiem_mcp_audit", "created_at", 90),
+    RetentionTarget(
+        "chat_custom_credential_events", "created_at", BYOK_AUDIT_RETENTION_DAYS
+    ),
 )
 
 

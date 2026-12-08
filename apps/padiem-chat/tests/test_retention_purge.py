@@ -199,6 +199,7 @@ def test_the_decided_periods_are_declared_once():
     assert periods == {
         "account_deletion_audit": 365,
         "padiem_mcp_audit": 90,
+        "chat_custom_credential_events": 90,
     }
     assert DEFAULT_BATCH == 1000
 
@@ -229,7 +230,9 @@ def test_the_status_line_names_tables_and_counts_only(tmp_path):
     )
     assert status.startswith(STATUS_PREFIX + "ok ")
     detail = json.loads(status.split("detail=", 1)[1])
-    assert set(detail) == {"account_deletion_audit", "padiem_mcp_audit"}
+    assert set(detail) == {
+        "account_deletion_audit", "padiem_mcp_audit", "chat_custom_credential_events"
+    }
     assert all(value == 0 for value in detail.values())
     assert "hash-" not in status
 
