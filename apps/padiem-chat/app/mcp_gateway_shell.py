@@ -1018,7 +1018,7 @@ async def _settle_job_run(request, *, uid, run_id, state) -> None:
 # more. The claim normally lands within a second of intake; past the bound
 # the read names the delay instead of letting the caller wait on a running
 # assumption. Status stays "queued"; the code carries the distinction.
-PC_JOB_WAIT_DELAYED_SECONDS = 15
+PC_JOB_WAIT_DELAYED_SECONDS = 15  # tier-limit-keep: 3 receiving-side read window; an unclaimed job past this bound is labelled delayed instead of running
 
 
 def _dispatch_age_seconds(dispatch, *, now=None) -> int | None:
