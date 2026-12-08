@@ -73,22 +73,44 @@ def test_desktop_sidebar_history_and_help_do_not_overlap(browser, local_url, the
         page.locator(".sidebar-account[data-account-state='signed_in']").wait_for(timeout=10000)
         _populate(page)
         result=page.evaluate("""() => {
-          const help=document.getElementById('helpNavLink');
           const account=document.querySelector('.sidebar-bottom');
           const list=document.getElementById('historyList');
-          const h=help.getBoundingClientRect(),a=account.getBoundingClientRect();
-          const s=getComputedStyle(list);
           const upper=document.querySelector('.sidebar-upper');
-          return {helpBottom:h.bottom, accountTop:a.top, mask:s.maskImage,
+          const s=getComputedStyle(list);
+          const item = id => { const el=document.getElementById(id); const r=el.getBoundingClientRect();
+            return {top:r.top, bottom:r.bottom}; };
+          const a=account.getBoundingClientRect();
+          const toolIds=['newsButton','feedbackButton','helpNavLink'];
+          const items={};
+          for (const id of toolIds) items[id]=item(id);
+          return {mask:s.maskImage,
             historyScroll:list.scrollHeight>list.clientHeight,
             upperScroll: upper ? upper.scrollHeight>upper.clientHeight : list.scrollHeight>list.clientHeight,
-            accountPosition:getComputedStyle(account).position};
+            accountPosition:getComputedStyle(account).position,
+            bundle:{top:a.top, bottom:a.bottom}, items,
+            upperBounds: upper ? {top:upper.getBoundingClientRect().top, bottom:upper.getBoundingClientRect().bottom} : null,
+            viewport: innerHeight};
         }""")
         # #9612: 위쪽 묶음이 스크롤 통로다. 목록 자체는 내용 높이를 가진다.
         assert result["upperScroll"], result
-        # #9612: 사용 안내는 프로필 묶음 안의 도구 행이다. 계약은 도움말 행이
-        # 프로필 행보다 위에 있고 하단 묶음 경계 안에 있는 것이다.
-        assert result["helpBottom"] <= result["accountTop"] + 400, result
+        # #9612: 세 항목은 계정 묶음 안에 있다(위끝 >= 묶음 위끝-1, 아래끝 <= 계정 행 위끝+1).
+        # 원래 단언(helpBottom <= accountTop)은 사용 안내가 묶음 밖 도구 행이던
+        # 시절의 배치라 지금 구조에서는 성립하지 않는다.
+        b=result["bundle"]
+        profTop = None
+        for _id, _r in result["items"].items():
+            assert _r["top"] >= b["top"] - 1, result
+        acc = page.evaluate("""() => {
+          const el=document.querySelector('.sidebar-account');
+          const r=el.getBoundingClientRect();
+          return {top:r.top, bottom:r.bottom};
+        }""")
+        for _id, _r in result["items"].items():
+            assert _r["bottom"] <= acc["top"] + 1, result
+        # 위쪽 구역 묶음은 아래 묶음 위끝과 겹치지 않는다.
+        assert result["upperBounds"]["bottom"] <= b["top"] + 1, result
+        # 짧은 화면에서는 아래 묶음이 화면 안에 있다.
+        assert b["bottom"] <= result["viewport"] + 1, result
         if theme == "padiem-glass":
             assert result["mask"] == "none", result
         else:
@@ -164,12 +186,28 @@ def test_expanded_util_submenu_and_history_error_fit_before_account(browser, loc
         assert state["menuTop"] >= state["navTop"] - 1 and state["menuBottom"] <= state["navBottom"] + 1, state
         assert state["errorTop"] >= state["historyTop"], state
         assert state["errorBottom"] <= state["historyBottom"], state
-        # #9612: 도구 행은 프로필 묶음 안에 있다. 계약은 도구 행이 프로필 행보다
-        # 위(같은 묶음)에 있는 것이다. 구역 아래 끝과의 순서는 위쪽 묶음 스크롤이
-        # 흡수하므로 화면 좌표 비교는 묶음 경계로 본다.
-        assert state["toolTop"] <= state["historyBottom"] + 400, state
-        # 도구 묶음은 프로필 묶음(.sidebar-bottom) 안에 있다.
-        assert state["toolTop"] >= state["accountTop"] - 1 and state["toolBottom"] <= state["accountBottom"] + 1, state
+        # #9612: 세 항목은 계정 묶음 안에 있다. 원래 단언
+        # (historyBottom <= toolTop)은 도구 행이 구역 아래 별도 묶음에 있던
+        # 시절의 배치라 지금 구조에서는 성립하지 않는다.
+        data = page.evaluate("""() => {
+          const account=document.querySelector('.sidebar-bottom');
+          const prof=document.querySelector('.sidebar-account');
+          const upper=document.querySelector('.sidebar-upper');
+          const a=account.getBoundingClientRect(), pr=prof.getBoundingClientRect();
+          const items={};
+          for (const id of ['newsButton','feedbackButton','helpNavLink']) {
+            const r=document.getElementById(id).getBoundingClientRect();
+            items[id]={top:r.top, bottom:r.bottom};
+          }
+          return {bundle:{top:a.top, bottom:a.bottom}, profTop:pr.top,
+                  upperBottom: upper ? upper.getBoundingClientRect().bottom : null, items,
+                  viewport: innerHeight};
+        }""")
+        for _id, _r in data["items"].items():
+            assert _r["top"] >= data["bundle"]["top"] - 1, data
+            assert _r["bottom"] <= data["profTop"] + 1, data
+        assert data["upperBottom"] <= data["bundle"]["top"] + 1, data
+        assert data["bundle"]["bottom"] <= data["viewport"] + 1, data
         # #9612: 위쪽 묶음이 스크롤하고 계정 묶음은 화면 안에 고정된다.
         assert state["sidebarScrollable"], state
         after = page.evaluate("""() => {

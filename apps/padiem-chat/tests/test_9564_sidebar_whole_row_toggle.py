@@ -209,8 +209,10 @@ class SidebarWholeRowToggle9564(unittest.TestCase):
             }""")
             self.assertTrue(scroll["scrollable"], scroll)
             self.assertTrue(scroll["listInsideSection"], scroll)
-            # #9612: 도구 행은 프로필 묶음 안으로 들어갔다. 구역 아래 끝은
-            # 위쪽 묶음 스크롤 영역 안에 있고, 도구는 아래 묶음 경계 안에 있다.
+            # #9612: 구역 아래 끝은 위쪽 묶음의 스크롤 영역 안에 있고(내용이
+            # 묶음 아래로 넘쳐도 묶음 안에서 스크롤된다), 도구는 프로필 묶음
+            # 경계 안에 있다. 원래 단언(sectionAboveTools)은 도구가 구역 아래
+            # 별도 묶음에 있던 시절의 배치라 지금 구조에서는 성립하지 않는다.
             self.assertTrue(scroll["sectionAboveTools"] or scroll["upperOverflow"] == "auto", scroll)
             self.assertEqual(scroll["sectionOverflow"], "hidden")
             self.assertEqual(scroll["upperOverflow"], "auto", scroll)
