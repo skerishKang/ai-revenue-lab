@@ -95,7 +95,7 @@ def test_administrator_role_selects_every_registered_model(monkeypatch):
     monkeypatch.setattr(options, "ADMIN_B14_MODEL_ID", PRIMARY)
     loaded = _load(_request(), "max")
     assert set(loaded.models) == set(ALL_MODELS)
-    refusal, plan = _prepare(_request(), "max", _ref_for(loaded, FOURTH), basis=loaded.basis(FOURTH))
+    refusal, plan = _prepare(_request(), "admin", _ref_for(loaded, FOURTH), basis=loaded.basis(FOURTH))
     assert refusal is None
     assert plan.model_id == FOURTH
 
@@ -140,3 +140,27 @@ def test_lower_member_grades_cannot_select(monkeypatch, grade):
     refusal, plan = _prepare(_request(), grade)
     assert refusal is None
     assert plan.model_id == PRIMARY
+
+
+def test_verified_administrator_max_request_uses_admin_grade(monkeypatch):
+    _as_admin(monkeypatch, True)
+    monkeypatch.setattr(options, "ADMIN_B14_MODEL_ID", PRIMARY)
+    loaded = _load(_request(), "max")
+    assert loaded.grade == "admin"
+    assert loaded.default_model == PRIMARY
+    assert set(loaded.models) == set(ALL_MODELS)
+    refusal, plan = _prepare(_request(), "max")
+    assert refusal is None
+    assert plan.wire.grade == "admin"
+    assert plan.model_id == PRIMARY
+
+
+def test_verified_administrator_stale_max_ref_is_refused(monkeypatch):
+    _as_admin(monkeypatch, True)
+    monkeypatch.setattr(options, "ADMIN_B14_MODEL_ID", PRIMARY)
+    # A stale member-grade ref supplied with the turn is outside the
+    # administrator scope: refused, never silently routed to a member order.
+    refusal, plan = _prepare(_request(), "max", "stale-max-ref")
+    assert plan is None
+    assert refusal.status_code == 403
+    assert json.loads(refusal.body)["error"]["code"] == "model_not_selectable"

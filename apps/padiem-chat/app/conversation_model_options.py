@@ -204,6 +204,13 @@ async def load_grade_options(request, user_id: str, grade: str, route=None) -> G
             # existing grade route during a staggered rollout.
             return None
         models, toggles, rosters = catalog
+        verified_admin = await is_model_admin(request, user_id) is True
+        if verified_admin:
+            # A verified administrator's conversations always use the
+            # administrator grade order; a stored member-tier selection
+            # never downgrades them. The member grade remains the display
+            # ceiling only (status payload), never the routing grade here.
+            grade = "admin"
         if grade == "admin":
             default_model, fallback = ADMIN_B14_MODEL_ID, None
         else:
@@ -211,7 +218,6 @@ async def load_grade_options(request, user_id: str, grade: str, route=None) -> G
             if not route.ok:
                 raise OptionsUnavailable
             default_model, fallback = route.model_id, route.fallback_model_id
-        verified_admin = await is_model_admin(request, user_id) is True
         administrator = grade == "admin" or verified_admin
         blocks = await _blocked_models_from_store(
             getattr(request.app.state, "central_model_policy_store", None),

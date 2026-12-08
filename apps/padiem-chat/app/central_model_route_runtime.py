@@ -279,9 +279,12 @@ async def chat_request_tier_context(request: Request, tier_id: str):
         raise ModelPolicyError("unknown_product_tier", "지원하지 않는 AI 등급입니다.")
     normalized = tier_id.strip().lower()
     plan = getattr(getattr(request, "state", None), "conversation_model_plan", None)
-    if plan is not None and plan.wire.grade == normalized:
-        with conversation_turn_scope(plan.wire), request_tier_context(normalized, model_id=plan.model_id):
-            yield normalized, plan.model_id
+    # A server-built plan also applies when its grade is the administrator
+    # grade: verified administrators always route on that grade order even
+    # when the client payload named a member tier (stored preference).
+    if plan is not None and (plan.wire.grade == normalized or plan.wire.grade == "admin"):
+        with conversation_turn_scope(plan.wire), request_tier_context(plan.wire.grade, model_id=plan.model_id):
+            yield plan.wire.grade, plan.model_id
         return
     if normalized == "admin":
         with request_tier_context("admin"):
