@@ -162,7 +162,7 @@ async def _exercise(page: Page, *, name: str, custom_methods: list[str]) -> dict
     if expected_grade_label not in (await panel.locator("[data-my-grade]").inner_text()):
         raise AssertionError(f"my-grade banner missing at {name}")
 
-    custom_section = panel.locator("section.mode-custom-section")
+    custom_section = page.locator("#byokSettingsSection section.mode-custom-section")
     if await custom_section.count() != 1:
         raise AssertionError(f"PADIEM Custom must be one independent section at {name}")
     custom_option = custom_section.locator('[data-mode-value="custom"]')
@@ -173,11 +173,34 @@ async def _exercise(page: Page, *, name: str, custom_methods: list[str]) -> dict
     option_values = await panel.locator("[data-mode-value]").evaluate_all(
         "els => els.map(el => el.dataset.modeValue)"
     )
-    if sorted(option_values) != sorted(tuple(TIER_VALUES) + ("custom",)):
+    if sorted(option_values) != sorted(TIER_VALUES):
         raise AssertionError(f"unexpected model-card rows at {name}: {option_values!r}")
     # 등급 행은 DOM에만 있고 화면·클릭 대상이 아니다(#9569).
     if await panel.locator('[data-mode-value="plus"]:visible').count() != 0:
         raise AssertionError(f"tier rows must not be visible controls at {name}")
+
+    selected = panel.locator(f'[data-mode-value="{MEMBER_GRADE}"]')
+    if await selected.get_attribute("aria-pressed") != "true":
+        raise AssertionError(f"{MEMBER_GRADE} must be the default selected tier at {name}")
+    for locked in ("pro", "max"):
+        # 등급 행은 숨겨진 DOM 상태만 확인한다(화면 글자가 아님).
+        state_text = (await panel.evaluate(
+            f"() => document.querySelector('[data-mode-value=\"{locked}\"] .mode-option-state')?.textContent?.trim() || ''"
+        )).strip()
+        if "업그레이드" not in state_text:
+            raise AssertionError(f"{locked} must keep its upgrade state at {name}: {state_text!r}")
+
+    truth = (await panel.locator("[data-mode-truth]").inner_text()).strip()
+    if "더 높은 등급의 모델을 사용하려면 업그레이드가 필요합니다." not in truth:
+        raise AssertionError(f"server-authority truth copy missing at {name}: {truth!r}")
+
+    byok_link = panel.locator("#modeByokSettingsLink")
+    if await byok_link.count() != 1 or not await byok_link.is_visible():
+        raise AssertionError(f"BYOK settings link missing at {name}")
+    await byok_link.click()
+    await page.locator("#byokSettingsSection").wait_for(state="visible")
+    if not await page.locator("#settingsDialog").is_visible():
+        raise AssertionError(f"BYOK settings link must open settings at {name}")
 
     await _wait_custom_state(page, name=name, expected="키 필요")
     custom_title = (await custom_option.locator("strong").inner_text()).strip()
@@ -253,25 +276,13 @@ async def _exercise(page: Page, *, name: str, custom_methods: list[str]) -> dict
     selected = panel.locator(f'[data-mode-value="{MEMBER_GRADE}"]')
     if await selected.get_attribute("aria-pressed") != "true":
         raise AssertionError(f"{MEMBER_GRADE} must be the default selected tier at {name}")
-    for locked in ("pro", "max"):
-        # 등급 행은 숨겨진 DOM 상태만 확인한다(화면 글자가 아님).
-        state_text = (await panel.evaluate(
-            f"() => document.querySelector('[data-mode-value=\"{locked}\"] .mode-option-state')?.textContent?.trim() || ''"
-        )).strip()
-        if "업그레이드" not in state_text:
-            raise AssertionError(f"{locked} must keep its upgrade state at {name}: {state_text!r}")
-
-    truth = (await panel.locator("[data-mode-truth]").inner_text()).strip()
-    if "더 높은 등급의 모델을 사용하려면 업그레이드가 필요합니다." not in truth:
-        raise AssertionError(f"server-authority truth copy missing at {name}: {truth!r}")
-
     pill_box = await pill.bounding_box()
     if not pill_box or pill_box["height"] < 40:
         raise AssertionError(f"tier pill target too small at {name}: {pill_box}")
 
     await custom_option.click()
-    if not await panel.is_visible():
-        raise AssertionError(f"key-required PADIEM Custom must keep the panel open at {name}")
+    if not await page.locator("#settingsDialog").is_visible():
+        raise AssertionError(f"key-required PADIEM Custom must keep settings open at {name}")
     # #5824: without a registered key the lane is not taken yet — the simple
     # key form takes over and the pill keeps the previous lane.
     await page.wait_for_function("() => document.activeElement?.id === 'modeAutoByokKey'")
@@ -374,17 +385,6 @@ async def _english_probe() -> dict[str, Any]:
                 raise AssertionError("English tier rows must not be visible controls")
             if expected_grade_label not in (await panel.locator("[data-my-grade]").inner_text()):
                 raise AssertionError("English my-grade banner missing")
-            custom_section = panel.locator("section.mode-custom-section")
-            custom_option = custom_section.locator('[data-mode-value="custom"]')
-            if await custom_section.count() != 1 or await custom_option.count() != 1:
-                raise AssertionError("English panel must keep PADIEM Custom in one separate section")
-            await _wait_custom_state(page, name="english", expected="Key required")
-            custom_state = (await custom_option.locator(".mode-option-state").inner_text()).strip()
-            if custom_state != "Key required":
-                raise AssertionError(f"English PADIEM Custom state missing: {custom_state!r}")
-            custom_heading = (await panel.locator("#modeCustomTitle").inner_text()).strip()
-            if custom_heading != "My API key":
-                raise AssertionError(f"English PADIEM Custom heading missing: {custom_heading!r}")
             pro_state = (await panel.evaluate(
                 "() => document.querySelector('[data-mode-value=\"pro\"] .mode-option-state')?.textContent?.trim() || ''"
             )).strip()
@@ -393,6 +393,22 @@ async def _english_probe() -> dict[str, Any]:
             truth = (await panel.locator("[data-mode-truth]").inner_text()).strip()
             if "Upgrade is required to use higher-tier models." not in truth:
                 raise AssertionError(f"English tier truth copy missing: {truth!r}")
+            custom_section = page.locator("#byokSettingsSection section.mode-custom-section")
+            custom_option = custom_section.locator('[data-mode-value="custom"]')
+            if await custom_section.count() != 1 or await custom_option.count() != 1:
+                raise AssertionError("English settings must keep PADIEM Custom in one separate section")
+            byok_link = panel.locator("#modeByokSettingsLink")
+            if await byok_link.count() != 1:
+                raise AssertionError("English BYOK settings link missing")
+            await byok_link.click()
+            await page.locator("#byokSettingsSection").wait_for(state="visible")
+            await _wait_custom_state(page, name="english", expected="Key required")
+            custom_state = (await custom_option.locator(".mode-option-state").inner_text()).strip()
+            if custom_state != "Key required":
+                raise AssertionError(f"English PADIEM Custom state missing: {custom_state!r}")
+            custom_heading = (await page.locator("#modeCustomTitle").inner_text()).strip()
+            if custom_heading != "My API key":
+                raise AssertionError(f"English PADIEM Custom heading missing: {custom_heading!r}")
             return {"locale": "en", "default_tier": "free", "status": "PASS"}
         finally:
             await browser.close()

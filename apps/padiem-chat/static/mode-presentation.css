@@ -275,19 +275,6 @@ html[data-theme="padiem-glass"] .mode-option-state {
   border-top: 1px solid var(--line);
 }
 
-.mode-byok-settings-link {
-  justify-self: start;
-  margin-top: 10px;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--muted);
-  font: inherit;
-  font-size: 12px;
-  text-decoration: underline;
-  cursor: pointer;
-}
-
 .mode-custom-heading {
   display: grid;
   gap: 3px;

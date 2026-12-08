@@ -2076,7 +2076,7 @@
     // key lane, visually separated from the PADIEM-provided tiers.
     const byokLink = document.createElement("button");
     byokLink.type = "button";
-    byokLink.className = "mode-byok-settings-link";
+    byokLink.className = "mode-custom-action";
     byokLink.id = "modeByokSettingsLink";
     byokLink.dataset.byokSettingsLink = "true";
     byokLink.addEventListener("click", openByokSettings);

@@ -137,7 +137,9 @@
       depth.appendChild(new Option(depthLabels[wantedDepth] || wantedDepth, wantedDepth));
     }
     depth.value = wantedDepth;
-    setHidden(depth, depth.options.length === 0);
+    const synthesizedDepth = wantedDepth !== "" && !choices.includes(wantedDepth);
+    setHidden(depth, depth.options.length === 0
+      || (choices.length < 2 && !adminMenu && !synthesizedDepth));
     root.hidden = depth.disabled && error.hidden && (!adminMenu || (model.disabled && length.disabled));
     updateNotice();
     syncChip();
