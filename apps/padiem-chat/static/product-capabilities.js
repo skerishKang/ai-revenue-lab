@@ -56,7 +56,7 @@
   function tierStatus(tier) {
     // System failure: auth loaded but not ready → unavailable for all.
     if (auth.loaded && !auth.ready) return "unavailable";
-    return availableTiers().includes(tier) ? "available" : "upgrade";
+    const member = availableTiers().includes(tier) ? "available" : "upgrade"; return window.PadiemAdminTierSelect?.status?.(tier, member) ?? member;
   }
 
   const TIER_COPY = Object.freeze({
@@ -637,6 +637,7 @@
       commitTier(tier, { force: true });
       return true;
     }
+    if (window.PadiemAdminTierSelect?.mayPick?.(tier)) { commitTier(tier, { force: true }); return true; }
     if (!availableTiers().includes(tier)) return false;
     commitTier(tier, { force: true });
     return true;
@@ -1054,7 +1055,7 @@
     if (customRetryButton) {
       customRetryButton.hidden = !(auth.authenticated && state === "unavailable");
     }
-    if (customFocusPending && !controlsDisabled && modePanel && !modePanel.hidden) {
+    if (customFocusPending && !controlsDisabled && modePanel && (!modePanel.hidden || document.getElementById("settingsDialog")?.open)) {
       customFocusPending = false;
       const target = customAdvanced && !customAdvanced.open ? autoKeyInput
         : customModelInput && !customModelInput.hidden && !model ? customModelInput : autoKeyInput;
@@ -1237,9 +1238,8 @@
   }
 
   function openCustomCredentials() {
-    openModePanel();
-    if (!auth.authenticated) return false;
-    customFocusPending = true;
+    if (!auth.authenticated) { openModePanel(); return false; }
+    customFocusPending = true; window.dispatchEvent(new CustomEvent("padiem:open-byok-settings"));
     syncCustomSection();
     return true;
   }
@@ -1570,6 +1570,7 @@
     heading.className = "mode-custom-heading";
     const title = document.createElement("strong");
     title.id = "modeCustomTitle";
+    title.tabIndex = -1;
     title.textContent = copy.heading;
     const description = document.createElement("small");
     description.textContent = copy.description;
@@ -1839,18 +1840,18 @@
     syncAdminOption();
     const copy = currentModeCopy();
     const custom = customSelection ? customCopy() : null;
-    const activeLabel = custom ? custom.option : copy[selectedTier];
+    const activeLabel = custom ? custom.option
+      : (window.PadiemTierPillLabel?.compose(selectedTier) || copy[selectedTier]);
     const label = modePill.querySelector("span:first-child");
     if (window.PadiemTierLabelGate) window.PadiemTierLabelGate.draw(label, modePill, copy, activeLabel); // #9500 확인 전 중립 자리 표시·폭 예약
     else { if (label) label.textContent = activeLabel; modePill.setAttribute("aria-label", `${copy.label}: ${activeLabel}`); }
     modePill.dataset.modelSelection = custom ? "custom" : selectedTier;
-    const title = modePanel.querySelector("[data-mode-title]");
-    const description = modePanel.querySelector("[data-mode-description]");
-    const truth = modePanel.querySelector("[data-mode-truth]");
-    if (title) title.textContent = copy.title;
-    if (description) description.textContent = copy.description;
+    const title = modePanel.querySelector("[data-mode-title]"), description = modePanel.querySelector("[data-mode-description]"), truth = modePanel.querySelector("[data-mode-truth]");
+    if (window.PadiemAdminTierSelect) window.PadiemAdminTierSelect.syncHeading(modePanel, copy.title, copy.description);
+    else { if (title) title.textContent = copy.title; if (description) description.textContent = copy.description; }
     if (truth) {
-      truth.textContent = selectedTier === "admin" ? copy.adminNote : copy.truth;
+      truth.hidden = adminAvailable && adminVerified;
+      truth.textContent = truth.hidden ? "" : (selectedTier === "admin" ? copy.adminNote : copy.truth);
     }
     modePanel.querySelectorAll("[data-mode-value]").forEach((button) => {
       const tier = button.dataset.modeValue;
@@ -1981,7 +1982,7 @@
     }
     if (ticket !== authEpoch) return adminAvailable;
     adminAvailable = state === "admin";
-    adminVerified = state === "admin" || state === "not_admin";
+    adminVerified = state === "admin" || state === "not_admin"; window.dispatchEvent(new CustomEvent("padiem:admin-presence", { detail: { admin: adminAvailable && adminVerified } }));
     adminProbeAt = Date.now();
     if (!adminAvailable && selectedTier === "admin") {
       // The administrator lane is not executable right now. The account's
@@ -2293,7 +2294,7 @@
       void persistAccountSelection(value);
       return true;
     },
-    available: () => availableTiers(),
+    available: () => availableTiers(), isAdministrator: () => adminAvailable && adminVerified,
     open: openModePanel,
     close: () => closeModePanel({ restoreFocus: true }),
     ready: tierSelectionReady,

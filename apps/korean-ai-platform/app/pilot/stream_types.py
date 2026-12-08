@@ -161,6 +161,10 @@ def _usage_from_payload(raw: Any, *, provider="unknown", model="unknown", path="
         values[name] = value
     details = raw.get("completion_tokens_details")
     reasoning = details.get("reasoning_tokens") if isinstance(details, dict) else None
+    if reasoning is None:
+        # Some gateways report the reasoning count at the top level of the
+        # usage object instead of inside completion_tokens_details.
+        reasoning = raw.get("reasoning_tokens")
     if reasoning is not None and (
         isinstance(reasoning, bool) or not isinstance(reasoning, int) or reasoning < 0
     ):

@@ -16,7 +16,9 @@ import time
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-SCOUT_RESPONSE_DEADLINE_SECONDS = 8.0  # tier-limit-keep: 3 caller response deadline, background calculation continues
+SCOUT_RESPONSE_DEADLINE_SECONDS = 40.0  # tier-limit-keep: 3 caller response deadline, background calculation continues
+SCOUT_FIRST_BYTE_SECONDS = 10.0  # tier-limit-keep: 3 per-rank first-token bound before advancing
+SCOUT_ATTEMPT_SECONDS = 25.0  # tier-limit-keep: 3 per-rank total bound before advancing
 SCOUT_MAX_BACKGROUND_JOBS = 4  # tier-limit-keep: 3 서버 보호용 동시 실행 수, 사용량 한도 아님
 SCOUT_TITLE_MAX_CHARS = 80  # tier-limit-keep: 3 agreed lovetree input contract, not a usage grade
 SCOUT_TAG_CANDIDATE_LIMIT = 50  # tier-limit-keep: 3 agreed request catalog bound
@@ -48,7 +50,8 @@ class ScoutCache(Protocol):
 
 
 class ScoutLedger(Protocol):
-    async def record(self, *, outcome: str, elapsed_ms: int, rank: int | None = None) -> None: ...
+    async def record(self, *, outcome: str, elapsed_ms: int, rank: int | None = None,
+                     attempts: list[dict[str, Any]] | None = None) -> None: ...
 
 
 class InMemoryScoutCache:
@@ -67,10 +70,12 @@ class InMemoryScoutLedger:
     def __init__(self):
         self.rows: list[dict[str, Any]] = []
 
-    async def record(self, *, outcome: str, elapsed_ms: int, rank: int | None = None):
+    async def record(self, *, outcome: str, elapsed_ms: int, rank: int | None = None,
+                     attempts: list[dict[str, Any]] | None = None):
         self.rows.append({
             "app_id": "lovetree", "task": "scout_draft", "outcome": outcome,
             "elapsed_ms": elapsed_ms, "rank": rank,
+            "attempts": [dict(a) for a in attempts] if attempts else [],
         })
 
 
@@ -140,10 +145,50 @@ def public_scout_context(request: dict[str, Any]) -> dict[str, Any]:
 def render_public_prompt(request: dict[str, Any]) -> tuple[str, str]:
     return (
         "Return only a JSON object with title, tags, new_tag_suggestions and emotions. "
+        "No explanation before or after the JSON. "
+        'Example: {"title":"...","tags":[{"key":"...","confidence":"high"}],'
+        '"new_tag_suggestions":["..."],"emotions":["..."]}. '
         "Each tag has key and confidence (high, medium or low). Use only supplied tag keys. "
         "Suggest at most three new tags and at most two supplied emotions. Draft only.",
         json.dumps(public_scout_context(request), ensure_ascii=False, separators=(",", ":")),
     )
+
+
+def extract_first_json_object(text: Any) -> str | None:
+    """First complete JSON object in a reply, unwrapping code fences.
+
+    Providers may wrap the draft in explanatory prose or a fenced code
+    block. The first balanced ``{...}`` span is returned verbatim so the
+    schema validator decides; prose without an object yields None.
+    """
+    if not isinstance(text, str):
+        return None
+    depth = 0
+    start = -1
+    in_string = False
+    escaped = False
+    for idx, ch in enumerate(text):
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+            continue
+        if ch == '"':
+            in_string = True
+        elif ch == "{":
+            if depth == 0:
+                start = idx
+            depth += 1
+        elif ch == "}":
+            if depth == 0:
+                continue
+            depth -= 1
+            if depth == 0 and start >= 0:
+                return text[start:idx] + "}"
+    return None
 
 
 def _empty_draft() -> dict[str, Any]:
@@ -243,18 +288,35 @@ def model_response_text(response: Any) -> str:
     return content.strip()
 
 
-@dataclass(frozen=True)
+@dataclass
 class ScoutModel:
     """A provider-neutral facade over the formal B14 model path; ids stay out."""
 
     complete: Any
     last_rank: int | None = None
+    last_attempts: list[dict[str, Any]] | None = None
 
     async def generate(self, request: dict[str, Any]) -> dict[str, Any]:
         system, user = render_public_prompt(request)
-        text = await self.complete(system=system, user=user)
+        self.last_rank = None
+        self.last_attempts = None
         try:
-            raw = json.loads(text)
+            text = await self.complete(system=system, user=user)
+        finally:
+            # The formal client records the answering rank and per-attempt
+            # outcomes on itself; copy that snapshot onto this model so the
+            # service ledger reads real values instead of the defaults
+            # (previously the rank/attempt columns always stayed blank).
+            owner = getattr(self.complete, "__self__", None)
+            if owner is not None:
+                self.last_rank = getattr(owner, "last_rank", None)
+                attempts = getattr(owner, "last_attempts", None)
+                self.last_attempts = [dict(a) for a in attempts] if attempts else attempts
+        candidate = extract_first_json_object(text)
+        if candidate is None:
+            return _empty_draft()
+        try:
+            raw = json.loads(candidate)
         except (json.JSONDecodeError, TypeError):
             return _empty_draft()
         return validate_model_draft(raw, request)
@@ -280,6 +342,7 @@ class ScoutDraftService:
         started = self.clock()
         outcome = "unavailable"
         rank: int | None = None
+        attempts_snapshot: list[dict[str, Any]] | None = None
         try:
             request = validate_scout_input(incoming)
             key = (request["video"]["id"], request["tag_catalog_version"], request["locale"])
@@ -295,16 +358,22 @@ class ScoutDraftService:
                     task = asyncio.create_task(self._calculate_and_reuse(request, key))
                     self._inflight[key] = task
             try:
-                answer = await asyncio.wait_for(asyncio.shield(task), self.deadline_seconds)
+                answer, rank, attempts_snapshot = await asyncio.wait_for(
+                    asyncio.shield(task), self.deadline_seconds,
+                )
                 outcome = answer["status"]
-                rank = getattr(self.model, "last_rank", None)
                 return answer
             except TimeoutError:
-                # The shielded shared task still stores after this early reply.
+                # The shielded shared task still stores after this early reply;
+                # record whatever attempts the model has completed so far.
+                rank = getattr(self.model, "last_rank", None)
+                current = getattr(self.model, "last_attempts", None)
+                attempts_snapshot = [dict(a) for a in current] if current else None
                 return _empty_draft()
         finally:
             elapsed = max(0, int((self.clock() - started) * 1000))
-            await self.ledger.record(outcome=outcome, elapsed_ms=elapsed, rank=rank)
+            await self.ledger.record(outcome=outcome, elapsed_ms=elapsed, rank=rank,
+                                     attempts=attempts_snapshot)
 
     async def _calculate_and_reuse(self, request, key):
         try:
@@ -312,9 +381,14 @@ class ScoutDraftService:
                 answer = await self.model.generate(request)
             except Exception:
                 answer = _empty_draft()
+            # Snapshot the model's rank/attempts for this calculation now,
+            # before cache work or another request can overwrite them.
+            rank = getattr(self.model, "last_rank", None)
+            current = getattr(self.model, "last_attempts", None)
+            attempts_snapshot = [dict(a) for a in current] if current else None
             if answer["status"] in {"ok", "partial"}:
                 await self.cache.put(key, answer)
-            return answer
+            return answer, rank, attempts_snapshot
         finally:
             async with self._lock:
                 if self._inflight.get(key) is asyncio.current_task():

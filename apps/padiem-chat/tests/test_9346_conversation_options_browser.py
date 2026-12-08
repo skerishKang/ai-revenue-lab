@@ -224,3 +224,117 @@ def test_failed_draft_does_not_save_options_to_the_next_opened_thread():
         page.evaluate(f"window.PadiemChatConversationState.setConversationId('{CID}')")
         expect(depth).to_have_value("normal")
         assert CID not in fixture.saves
+
+
+class EmptyChoicesComposer(Composer):
+    def options(self, tier):
+        return [{"ref": None, "basis": "fixture-basis-a", "label": None,
+                 "depth_default": "normal", "depth_choices": [],
+                 "input_default": None, "input_max": None}]
+
+
+def test_depth_without_choices_still_shows_its_current_value():
+    fixture = EmptyChoicesComposer()
+    with sync_playwright() as playwright, playwright.chromium.launch(headless=True) as browser:
+        page = browser.new_page(viewport={"width": 1440, "height": 900}, service_workers="block")
+        page.route("**/*", fixture.route)
+        page.goto(ORIGIN + "/")
+        page.wait_for_function(
+            "() => (document.getElementById('conversationChipDepth')||{})"
+            ".textContent !== ''")
+        page.locator(".composer-tier-trigger").click()
+        depth = page.locator("#conversationDepth")
+        expect(depth).to_be_visible()
+        expect(depth).to_have_value("normal")
+        expect(depth.locator("option:checked")).to_have_text("보통")
+
+
+class NoDepthComposer(Composer):
+    def options(self, tier):
+        return [{"ref": None, "basis": "fixture-basis-a", "label": None,
+                 "depth_default": None, "depth_choices": [],
+                 "input_default": None, "input_max": None}]
+
+
+def test_depth_unsupported_model_shows_guidance_not_an_empty_select():
+    fixture = NoDepthComposer()
+    with sync_playwright() as playwright, playwright.chromium.launch(headless=True) as browser:
+        page = browser.new_page(viewport={"width": 1440, "height": 900}, service_workers="block")
+        page.route("**/*", fixture.route)
+        page.goto(ORIGIN + "/")
+        page.wait_for_timeout(2500)
+        page.locator(".composer-tier-trigger").click()
+        expect(page.locator("#conversationDepthUnsupported")).to_be_visible()
+        expect(page.locator("#conversationDepthUnsupported")).to_contain_text("생각 깊이")
+        expect(page.locator("#conversationDepth")).to_be_hidden()
+
+
+class AdminProbeComposer(Composer):
+    def route(self, route):
+        if urlsplit(route.request.url).path == "/api/b66/admin/me":
+            return route.fulfill(json={"ok": True, "state": "admin", "admin": True})
+        return super().route(route)
+
+
+def test_administrator_chip_banner_and_truth():
+    fixture = AdminProbeComposer()
+    with sync_playwright() as playwright, playwright.chromium.launch(headless=True) as browser:
+        page = browser.new_page(viewport={"width": 1440, "height": 900}, service_workers="block")
+        page.route("**/*", fixture.route)
+        page.goto(ORIGIN + "/")
+        page.wait_for_function(
+            "() => document.querySelector('.composer-tier-trigger span:first-child')"
+            "?.textContent === '관리자'", timeout=15000)
+        page.locator(".composer-tier-trigger").click()
+        banner = page.locator("[data-my-grade]")
+        expect(banner).to_contain_text("관리자예요")
+        expect(banner).not_to_contain_text("Max 등급이에요")
+        assert page.evaluate("document.querySelector('[data-mode-truth]')?.hidden === true") is True
+        page.evaluate("window.PadiemTierSelection.set('free')")
+        page.wait_for_function(
+            "() => document.querySelector('.composer-tier-trigger span:first-child')"
+            "?.textContent === '관리자 → Free'", timeout=15000)
+
+
+def test_administrator_popover_shows_grade_picker_and_two_line_banner():
+    # #9601 follow-up: administrators pick the grade in the popover; the
+    # banner is administrator-only in two lines; model/depth sit under the
+    # grade list; the BYOK entry is one link-style action at the bottom.
+    fixture = AdminProbeComposer()
+    with sync_playwright() as playwright, playwright.chromium.launch(headless=True) as browser:
+        page = browser.new_page(viewport={"width": 1440, "height": 900}, service_workers="block")
+        page.route("**/*", fixture.route)
+        page.goto(ORIGIN + "/")
+        page.wait_for_function(
+            "() => document.querySelector('.composer-tier-trigger span:first-child')"
+            "?.textContent === '관리자'", timeout=15000)
+        page.locator(".composer-tier-trigger").click()
+        expect(page.locator("[data-mode-title]")).to_have_text("등급 · 모델 · 생각 깊이")
+        expect(page.locator("[data-mode-description]")).to_have_text("점검할 등급을 고르세요.")
+        banner = page.locator("[data-my-grade]")
+        expect(banner).to_contain_text("관리자예요.")
+        expect(banner).to_contain_text("등록된 모든 모델과 생각 깊이를 고를 수 있어요.")
+        assert page.evaluate(
+            "() => document.querySelector('[data-my-grade]').innerText.split('\\n')") == [
+                "관리자예요.", "등록된 모든 모델과 생각 깊이를 고를 수 있어요."]
+        grade_list = page.locator(".mode-option-list")
+        expect(grade_list).to_be_visible()
+        for value in ("admin", "max", "pro", "plus", "free"):
+            option = page.locator(f'[data-mode-value="{value}"]')
+            expect(option).to_be_visible()
+            expect(option).to_be_enabled()
+        assert page.evaluate(
+            "() => { const list = document.querySelector('.mode-option-list');"
+            " const root = document.getElementById('conversationModelOptions');"
+            " return list.nextElementSibling === root; }") is True
+        link = page.locator("#modeByokSettingsLink")
+        expect(link).to_have_text("내 API 키(BYOK) 설정 →")
+        assert page.evaluate(
+            "() => { const el = document.getElementById('modeByokSettingsLink');"
+            " const cs = getComputedStyle(el);"
+            " return cs.backgroundColor === 'rgba(0, 0, 0, 0)' && cs.borderTopWidth === '0px'; }") is True
+        # Picking a lower grade keeps the administrator lane label.
+        page.locator('[data-mode-value="pro"]').click()
+        page.wait_for_function(
+            "() => document.querySelector('.composer-tier-trigger span:first-child')"
+            "?.textContent === '관리자 → Pro'", timeout=15000)

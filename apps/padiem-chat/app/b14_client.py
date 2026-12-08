@@ -41,6 +41,7 @@ from padiem_ai_core.dispatch_preinstruction import (
 )
 
 from .attachments import ImageAttachment
+from .harness_tool_rules import HARNESS_TOOL_RULES
 from .request_telemetry import emit_stage_event
 from .config import Settings
 from .model_policy import ModelPolicyError, current_request_tier_id, model_supports, resolve_request_model_policy
@@ -205,6 +206,66 @@ class ChatRuntimeError(Exception):
 
     def __str__(self) -> str:
         return self.user_message
+
+
+def _visible_assistant_text(content: Any) -> str | None:
+    """Project one stored assistant answer to the text the customer saw.
+
+    Thought/reasoning and evidence fragments are presentation or internal data,
+    not answer text. Unknown structures therefore have no visible projection;
+    they are never stringified into the next provider prompt.
+    """
+    if content is None:
+        return None
+    if isinstance(content, str):
+        return content if content.strip() else None
+    if isinstance(content, Mapping) and set(content) == {"parts"}:
+        content = content["parts"]
+    if not isinstance(content, (list, tuple)):
+        return None
+    pieces: list[str] = []
+    for part in content:
+        if isinstance(part, str):
+            if part.strip():
+                pieces.append(part)
+            continue
+        if (
+            isinstance(part, Mapping)
+            and part.get("type", "text") in {"text", "output_text"}
+            and isinstance(part.get("text"), str)
+            and part["text"].strip()
+        ):
+            pieces.append(part["text"])
+    visible = "".join(pieces)
+    return visible if visible.strip() else None
+
+
+def _messages_for_b14(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Keep B14 text history textual while preserving native tool-call turns."""
+    normalized: list[dict[str, Any]] = []
+    for message in messages:
+        if not isinstance(message, Mapping):
+            normalized.append(message)
+            continue
+        item = dict(message)
+        if item.get("role") != "assistant":
+            normalized.append(item)
+            continue
+        visible = _visible_assistant_text(item.get("content"))
+        if visible is None and not item.get("tool_calls"):
+            # A thought-only reply has no visible answer to continue. Omit that
+            # assistant entry rather than inventing empty content or replaying
+            # hidden provider structures on the second turn.
+            continue
+        item = {
+            key: value
+            for key, value in item.items()
+            if key in {"role", "tool_calls", "signature"}
+        }
+        if visible is not None:
+            item["content"] = visible
+        normalized.append(item)
+    return normalized
 
 
 def _messages_with_attachment(
@@ -459,6 +520,10 @@ def _execution_request(
     # the browser sent it; the model's own registered context window, applied
     # where the registry is read (B14 dispatch), is the only bound.
     context = _trusted_dispatch_context(additional_system_context, dispatch_sample)
+    # #9615: a turn that carries tools also carries the tool-use rules. A turn
+    # without tools keeps its previous context bytes exactly.
+    if tools:
+        context = f"{context}\n\n{HARNESS_TOOL_RULES}" if context else HARNESS_TOOL_RULES
     return ExecutionRequest(
         agent=_agent_profile(
             skill=skill,
@@ -470,7 +535,7 @@ def _execution_request(
             product_tier=product_tier,
             tier_stream_fallback=tier_stream_fallback,
         ),
-        messages=messages,
+        messages=_messages_for_b14(messages),
         additional_system_context=context,
         # #5573: an absent declaration keeps the request exactly as before.
         **({"tools": tools} if tools else {}),
@@ -496,7 +561,7 @@ def _multimodal_execution_request(
             required_capabilities=("chat", "image"),
             product_identity=product_identity,
         ),
-        messages=messages,
+        messages=_messages_for_b14(messages),
         additional_system_context=context,
     )
 

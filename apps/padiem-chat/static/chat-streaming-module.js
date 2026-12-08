@@ -44,6 +44,12 @@
     // A chip that already carries a real status (a Claw P01 stage, a skill
     // title) is kept, and a failure keeps its own status.
     window.PadiemChatLifecycle?.releasePreparingRuntimeLabel?.(article);
+    // #9615: the turn-status footer is machine-readable only. The stored
+    // answer keeps it off the visible surface; the done frame carries the
+    // state as its own fields.
+    if (window.PadiemChatLifecycle?.stripTurnStatusFooter) {
+      answer = window.PadiemChatLifecycle.stripTurnStatusFooter(answer);
+    }
     // Chat/Claw separation: the completion belongs to the product that submitted it, even
     // when the user navigated to the other product while it was in flight.
     deps.conversationState.setProduct?.(contextSnapshot.product);
@@ -391,7 +397,12 @@
             window.PadiemChatLifecycle?.recordTaskEvent?.(article, "answer_started");
           }
           answer += data.delta;
-          if (!window.PadiemChatLifecycle?.appendStreamDelta?.(answerTextNode, data.delta)) {
+          // #9615: the turn-status footer never reaches the visible answer.
+          // The text node keeps the full stream for the done frame; the view
+          // is re-rendered without the footer while it appears.
+          if (window.PadiemChatLifecycle?.showStreamText?.(answerTextNode, answer)) {
+            // the view already carries the footer-free text
+          } else if (!window.PadiemChatLifecycle?.appendStreamDelta?.(answerTextNode, data.delta)) {
             answerTextNode.appendData(data.delta);
           }
           if (typeof streamScrollIntent === "boolean") {

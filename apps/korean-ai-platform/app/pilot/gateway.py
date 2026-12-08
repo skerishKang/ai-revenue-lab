@@ -1248,10 +1248,15 @@ async def _handle_alpha_chat(
             attempt_timeout = min(timeout_policy.attempt_seconds, remaining)
             chain_is_limiting_attempt = remaining <= timeout_policy.attempt_seconds
             try:
-                # #7156: the last candidate has no fallback after it, so its
-                # completed answer is not cut at the streaming first-byte bound.
+                # #9591 (b): this is the completed (non-streaming) lane — the
+                # whole answer is the first byte, so the streaming first-byte
+                # cut only discards slow-but-healthy generations and walks
+                # every candidate into a 504. Every attempt therefore waits
+                # up to its attempt budget; connection/5xx failures still
+                # advance to the next candidate at once (error handling
+                # below), and the chain budget still bounds the whole walk.
                 async with asyncio.timeout(attempt_timeout):
-                    with final_completed_attempt(idx == len(candidates) - 1):
+                    with final_completed_attempt(True):
                         response_data = await _invoke_upstream(current)
             except TimeoutError as exc:
                 # Provider helpers mark first-byte/stream-idle timeouts. The

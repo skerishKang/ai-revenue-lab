@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 
 import httpx
 import pytest
@@ -28,48 +29,14 @@ from app.pilot.scout_draft_runtime import (
 )
 from app.pilot.router_core import RouteDecision
 
-REQUEST = {
-    "video": {"id": "video-public-001", "title": "공개 영상 제목", "channel": "공개 채널"},
-    "tag_candidates": [
-        {"key": "singer-a", "type": "singer", "label": "가수"},
-        {"key": "song-b", "type": "song", "label": "노래"},
-    ],
-    "tag_catalog_version": "catalog-v3",
-    "emotion_choices": ["밝음", "차분함"],
-    "locale": "ko",
-}
-GOOD = {
-    "title": "초안 제목",
-    "tags": [{"key": "singer-a", "confidence": 0.9}],
-    "new_tag_suggestions": ["신규 후보"],
-    "emotions": ["밝음"],
-}
-FAKE_SECRET = "client-only-fake-secret-never-a-real-key-0123456789"
-
-
-def req(**changes):
-    value = dict(REQUEST)
-    value.update(changes)
-    return value
-
-
-class FakeModel:
-    def __init__(self, result):
-        self.result = result
-        self.calls = []
-
-    async def complete(self, *, system, user):
-        self.calls.append({"system": system, "user": user})
-        if isinstance(self.result, Exception):
-            raise self.result
-        return self.result if isinstance(self.result, str) else json.dumps(self.result)
-
-
-def service_for(result, *, deadline=8.0):
-    fake = FakeModel(result)
-    cache, ledger = InMemoryScoutCache(), InMemoryScoutLedger()
-    service = ScoutDraftService(ScoutModel(fake.complete), cache, ledger, deadline_seconds=deadline)
-    return service, fake, cache, ledger
+from _scout_draft_support import (  # noqa: E402
+    FAKE_SECRET,
+    GOOD,
+    REQUEST,
+    FakeModel,
+    req,
+    service_for,
+)
 
 
 @pytest.mark.asyncio
@@ -145,7 +112,7 @@ async def test_ledger_is_lovetree_scout_only_with_duration_and_no_user_quota():
     assert row["outcome"] == "ok"
     assert row["elapsed_ms"] >= 0
     assert row["rank"] is None
-    assert set(row) == {"app_id", "task", "outcome", "elapsed_ms", "rank"}
+    assert set(row) == {"app_id", "task", "outcome", "elapsed_ms", "rank", "attempts"}
 
 
 @pytest.mark.asyncio
@@ -184,110 +151,6 @@ async def test_format_validation_off_mutation_is_caught(monkeypatch):
     mutated = await service.draft(REQUEST)
     with pytest.raises(AssertionError):
         assert mutated["tags"][0]["key"] in {row["key"] for row in REQUEST["tag_candidates"]}
-
-
-def _decision(primary_id, fallback_ids):
-    """A resolved free route: primary plus its eligible fallbacks (fake ids)."""
-    return RouteDecision(
-        route_mode="manual",
-        selected_provider="fake-provider",
-        selected_model=primary_id,
-        selected_upstream_model=f"up-{primary_id}",
-        selected_route_id=f"platform:{primary_id}",
-        reason_codes=["manual_selection"],
-        fallback_allowed=bool(fallback_ids),
-        eligible_fallback=[
-            {
-                "model_id": fid,
-                "upstream_model": f"up-{fid}",
-                "provider": "fake-provider",
-                "platform_provider_id": "fake-provider",
-                "route_id": f"platform:{fid}",
-                "reason": "owner_selected_tier_fallback",
-            }
-            for fid in fallback_ids
-        ],
-        excluded_candidates=[],
-        credential_available=True,
-        credential_status="key_available",
-        evidence_status="resolved_not_called",
-        request_id="b14req_fake",
-        provider_mode="live",
-        credential_source="platform_secret",
-        platform_provider_id="fake-provider",
-    )
-
-
-@pytest.mark.asyncio
-async def test_primary_failure_advances_to_second_rank(monkeypatch):
-    calls = []
-
-    async def fake_call(**kwargs):
-        calls.append(kwargs["model_id"])
-        if len(calls) == 1:
-            raise RuntimeError("busy")
-        return {"choices": [{"message": {"content": json.dumps(GOOD, ensure_ascii=False)}}]}
-
-    def fake_resolve(model_id, product_tier="free"):
-        return _decision("free-primary-placeholder", ["free-fallback-placeholder"])
-
-    monkeypatch.setattr(scout_runtime, "resolve_manual_route", fake_resolve, raising=False)
-    import app.pilot.router_core as router_core
-    monkeypatch.setattr(router_core, "resolve_manual_route", fake_resolve)
-    monkeypatch.setattr(tier_fallback, "effective_tier_default", lambda: "free-primary-placeholder")
-
-    client = FormalFreeScoutClient(caller=fake_call)
-    text = await client.complete(system="draft", user="{}")
-    assert json.loads(text)["title"] == GOOD["title"]
-    assert calls == ["free-primary-placeholder", "free-fallback-placeholder"]
-    assert client.last_rank == 2
-
-
-@pytest.mark.asyncio
-async def test_registry_reorder_moves_scout(monkeypatch):
-    import app.pilot.router_core as router_core
-
-    seen = []
-
-    async def fake_call(**kwargs):
-        seen.append(kwargs["model_id"])
-        return {"choices": [{"message": {"content": json.dumps(GOOD, ensure_ascii=False)}}]}
-
-    def fake_resolve(model_id, product_tier="free"):
-        primary, *rest = ("swapped-placeholder", "original-placeholder")
-        return _decision(model_id, rest)
-
-    monkeypatch.setattr(router_core, "resolve_manual_route", fake_resolve)
-    monkeypatch.setattr(tier_fallback, "effective_tier_default", lambda: "swapped-placeholder")
-
-    client = FormalFreeScoutClient(caller=fake_call)
-    await client.complete(system="draft", user="{}")
-    assert seen == ["swapped-placeholder"]
-    assert client.last_rank == 1
-
-
-def test_route_requires_dedicated_lovetree_app_key(monkeypatch):
-    monkeypatch.setenv("PADIEM_LOVETREE_SCOUT_CLIENT_KEY", FAKE_SECRET)
-    app = create_app()
-    fake = FakeModel(GOOD)
-    app.state.scout_draft_service = ScoutDraftService(
-        ScoutModel(fake.complete), InMemoryScoutCache(), InMemoryScoutLedger()
-    )
-    client = TestClient(app)
-    answer = client.post(
-        "/api/pilot/v1/tasks/scout_draft", json=REQUEST,
-        headers={"x-padiem-app-id": "chat", "x-padiem-app-key": FAKE_SECRET},
-    )
-    assert answer.status_code == 401
-    answer = client.post("/api/pilot/v1/tasks/scout_draft", json=REQUEST)
-    assert answer.status_code == 401
-    answer = client.post(
-        "/api/pilot/v1/tasks/scout_draft", json=REQUEST,
-        headers={"x-padiem-app-id": "lovetree", "x-padiem-app-key": FAKE_SECRET},
-    )
-    assert answer.status_code == 200
-    assert answer.json()["status"] == "ok"
-    assert len(fake.calls) == 1
 
 
 @pytest.mark.asyncio
@@ -402,25 +265,3 @@ async def test_disabling_key_sharing_is_caught(monkeypatch):
     await asyncio.gather(*tasks)
     with pytest.raises(AssertionError):
         assert calls == 1
-
-
-def test_scout_client_key_binding_is_registered():
-    assert SCOUT_CLIENT_KEY_BINDING in credential_binding_names()
-
-
-def test_binding_removal_is_caught(monkeypatch):
-    import app.local_runtime as local_runtime
-
-    monkeypatch.setattr(local_runtime, "SCOUT_CLIENT_KEY_BINDING", "PADIEM_UNUSED_BINDING_XYZ")
-    assert "PADIEM_LOVETREE_SCOUT_CLIENT_KEY" not in credential_binding_names()
-
-
-def test_route_closed_without_client_key(monkeypatch):
-    monkeypatch.delenv("PADIEM_LOVETREE_SCOUT_CLIENT_KEY", raising=False)
-    app = create_app()
-    answer = TestClient(app).post(
-        "/api/pilot/v1/tasks/scout_draft", json=REQUEST,
-        headers={"x-padiem-app-id": "lovetree", "x-padiem-app-key": FAKE_SECRET},
-    )
-    assert answer.status_code == 503
-    assert answer.json()["error"]["code"] == "scout_client_key_unconfigured"

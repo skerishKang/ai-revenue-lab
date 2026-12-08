@@ -23,7 +23,7 @@
   const depthLabels = { off: "끔", normal: "보통", deep: "깊게" };
   const gradeNames = {
     ko: { free: "Padiem Free", plus: "Padiem Plus", pro: "Padiem Pro", max: "Padiem Max", admin: "관리자" },
-    en: { free: "Padiem Free", plus: "Padiem Plus", pro: "Padiem Pro", max: "Padiem Max", admin: "Padiem Admin" },
+    en: { free: "Padiem Free", plus: "Padiem Plus", pro: "Padiem Pro", max: "Padiem Max", admin: "Admin" },
   };
   const currentId = () => window.PadiemChatConversationState?.getConversationId?.() || null;
   const currentTier = () => window.PadiemTierSelection?.get?.() || "free";
@@ -50,7 +50,7 @@
   }
 
   function depthName(value) {
-    return depthLabels[value] || "";
+    return depthLabels[value] || value || "";
   }
 
   function syncChip() {
@@ -67,18 +67,78 @@
     }
   }
 
+  // Pill label composition shared with product-capabilities: a verified
+  // administrator on a member tier reads role + short grade, never grade alone.
+  window.PadiemTierPillLabel = Object.freeze({
+    compose(selectedTier) {
+      const label = gradeNames[english() ? "en" : "ko"][selectedTier] || "";
+      if (selectedTier === "admin" || window.PadiemTierSelection?.isAdministrator?.() !== true) return label;
+      const short = { free: "Free", plus: "Plus", pro: "Pro", max: "Max" }[selectedTier] || selectedTier;
+      return short === "Max" ? (english() ? "Admin" : "관리자") : `${english() ? "Admin" : "관리자"} → ${short}`;
+    },
+  });
+
   function setHidden(control, hidden) {
     const label = control.closest("label");
     if (label) label.hidden = hidden;
     control.disabled = hidden;
   }
 
+  function openByokSettings() {
+    window.PadiemTierSelection?.close?.();
+    const dialog = document.getElementById("settingsDialog");
+    if (dialog && !dialog.open) {
+      if (typeof dialog.showModal === "function") dialog.showModal();
+      else dialog.setAttribute("open", "");
+    }
+    const section = document.getElementById("byokSettingsSection");
+    if (section) section.scrollIntoView({ block: "start" });
+    document.getElementById("modeCustomTitle")?.focus({ preventScroll: true });
+  }
+
+  // The BYOK form lives in the settings window; the popover keeps one link.
+  let byokObserver = null;
+  function placeByokSection() {
+    const host = document.getElementById("byokSettingsHost");
+    const section = document.querySelector("section.mode-custom-section");
+    if (host && section && section.parentElement !== host) host.appendChild(section);
+    const panel = document.getElementById("modePresentationPanel");
+    if (!panel) return;
+    let link = panel.querySelector("#modeByokSettingsLink");
+    if (!link) {
+      link = document.createElement("button");
+      link.type = "button";
+      link.className = "mode-byok-settings-link";
+      link.style.color = "var(--accent-strong)";
+      link.id = "modeByokSettingsLink";
+      link.dataset.byokSettingsLink = "true";
+      link.addEventListener("click", openByokSettings);
+      const truth = panel.querySelector("[data-mode-truth]");
+      if (truth) truth.after(link); else panel.appendChild(link);
+    }
+    link.textContent = english() ? "My API key (BYOK) in Settings →" : "내 API 키(BYOK) 설정 →";
+    if (host && section && section.parentElement === host && panel.querySelector("#modeByokSettingsLink")) {
+      byokObserver?.disconnect();
+    }
+  }
+
+  if (typeof MutationObserver === "function" && document.body) {
+    byokObserver = new MutationObserver(() => placeByokSection());
+    byokObserver.observe(document.body, { childList: true, subtree: true });
+  }
+
   function place() {
     const tierPanel = document.getElementById("modePresentationPanel");
-    if (tierPanel && root.parentElement !== tierPanel) {
+    if (tierPanel) {
+      // #9601 follow-up: options sit right under the grade list (title →
+      // grade → model/depth → notice), never above the list.
       const list = tierPanel.querySelector(".mode-option-list");
-      if (list) list.after(root); else tierPanel.appendChild(root);
+      if (list) {
+        if (root.parentElement !== tierPanel) list.after(root);
+        else if (list.nextElementSibling !== root) list.after(root);
+      } else if (root.parentElement !== tierPanel) tierPanel.appendChild(root);
     }
+    placeByokSection();
   }
 
   function syncGradeBanner() {
@@ -95,9 +155,22 @@
     const grade = currentTier();
     const names = gradeNames[english() ? "en" : "ko"];
     const name = names[grade] || grade;
+    const administrator = window.PadiemTierSelection?.isAdministrator?.() === true;
+    // #9601 follow-up: administrators are shown as administrators only (never
+    // a member grade), in two lines. Members keep the grade wording.
+    if (administrator) {
+      banner.replaceChildren(
+        document.createTextNode(english() ? "Administrator." : "관리자예요."),
+        document.createElement("br"),
+        document.createTextNode(english()
+          ? "You can choose any registered model and thinking depth."
+          : "등록된 모든 모델과 생각 깊이를 고를 수 있어요."),
+      );
+      return;
+    }
     const text = english()
-      ? grade === "admin" ? "Administrator grade." : `${name} grade. Tuned for complex tasks and everyday work.`
-      : grade === "admin" ? "관리자 등급이에요." : `${name} 등급이에요. 복잡한 작업과 일상 업무에 맞춰 자동으로 골라요.`;
+      ? `${name} grade. Tuned for complex tasks and everyday work.`
+      : `${name} 등급이에요. 복잡한 작업과 일상 업무에 맞춰 자동으로 골라요.`;
     banner.textContent = text;
   }
 
@@ -130,10 +203,24 @@
       model.disabled = true;
       length.disabled = true;
     }
-    depth.replaceChildren(...policy.depth_choices.map((choice) => new Option(depthLabels[choice], choice)));
-    depth.value = selection?.depth || policy.depth_default || "";
-    setHidden(depth, policy.depth_choices.length < 2 && !adminMenu);
-    root.hidden = depth.disabled && error.hidden && (!adminMenu || (model.disabled && length.disabled));
+    const choices = policy.depth_choices || [];
+    depth.replaceChildren(...choices.map((choice) => new Option(depthLabels[choice] || choice, choice)));
+    const wantedDepth = selection?.depth || policy.depth_default || choices[0] || "";
+    if (wantedDepth && !choices.includes(wantedDepth)) {
+      depth.appendChild(new Option(depthLabels[wantedDepth] || wantedDepth, wantedDepth));
+    }
+    depth.value = wantedDepth;
+    const synthesizedDepth = wantedDepth !== "" && !choices.includes(wantedDepth);
+    setHidden(depth, depth.options.length === 0
+      || (choices.length < 2 && !adminMenu && !synthesizedDepth));
+    const depthUnsupported = $("conversationDepthUnsupported");
+    if (depthUnsupported) {
+      depthUnsupported.hidden = depth.options.length !== 0;
+      depthUnsupported.textContent = english()
+        ? "This model does not support thinking depth control."
+        : "이 모델은 생각 깊이를 고를 수 없어요.";
+    }
+    root.hidden = depth.disabled && error.hidden && (!adminMenu || (model.disabled && length.disabled)) && depth.options.length !== 0;
     updateNotice();
     syncChip();
     place();
@@ -241,6 +328,10 @@
   });
   window.addEventListener("focus", () => void refresh({ preserveDraft: true }));
   window.addEventListener("padiem:gradechange", syncGradeBanner);
+  window.addEventListener("padiem:admin-presence", syncGradeBanner);
+  if (typeof window.addEventListener === "function") {
+    window.addEventListener("padiem:open-byok-settings", openByokSettings);
+  }
 
   window.PadiemConversationOptions = Object.freeze({
     addToRequest(payload, contextSnapshot) {

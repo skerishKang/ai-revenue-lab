@@ -53,6 +53,18 @@ def _parse_date(text: str, tz_name: str) -> tuple[date | None, str]:
             return base + timedelta(days=idx), text
     return None, text
 
+_WEEKDAYS = ("월", "화", "수", "목", "금", "토", "일")
+
+
+def _has_date_expression(text: str) -> bool:
+    """True when the text carries a date expression (counted as a calendar object)."""
+    if any(p in text for p in ("오늘", "내일", "모레", "이번 주", "다음 주", "this week", "next week", "today", "tomorrow")):
+        return True
+    if re.search(r"\d{4}-\d{2}-\d{2}", text) or re.search(r"\d{1,2}월\s*\d{1,2}일", text):
+        return True
+    return any(w + "요일" in text for w in _WEEKDAYS)
+
+
 def _time_bounds(text: str) -> tuple[str | None, str | None]:
     hour = None
     minute = "00"
@@ -83,7 +95,11 @@ def parse_native_calendar_intent(text: str, *, timezone_name: str | None = None)
         "원고", "초안", "bullet", "항목으로", "작성", "만들어 주",
         "만들어줘", "생성해 주", "생성해줘", "생성해 주세요",
     ))
-    has_calendar_noun = any(w in text for w in ("일정", "스케줄", "약속"))
+    # #9613: an action word alone ("검색·삭제·추가·수정") never routes a turn
+    # to the calendar flow. A calendar object (일정·약속·회의·캘린더·날짜/시각
+    # 표현) must be present alongside it, otherwise the turn stays general.
+    has_calendar_noun = any(w in text for w in ("일정", "스케줄", "약속", "캘린더"))
+    has_calendar_object = has_calendar_noun or _has_date_expression(text) or _time_bounds(text)[0] is not None or "회의" in text
     has_create_verb = any(w in text for w in ("등록", "추가", "잡아"))
     has_read_verb = any(w in text for w in ("보여", "조회", "알려", "확인"))
     # Writing/summarization intent overrides incidental calendar vocabulary
@@ -92,6 +108,10 @@ def parse_native_calendar_intent(text: str, *, timezone_name: str | None = None)
         if not (has_calendar_noun and has_read_verb):
             return answer
     if is_writing and not has_calendar_noun:
+        return answer
+    # #9613: ambiguous action-only text stays general; only a calendar object
+    # alongside the action word opens the calendar flow.
+    if not has_calendar_object:
         return answer
     if not (has_calendar_noun or has_create_verb or "생성" in text):
         return answer

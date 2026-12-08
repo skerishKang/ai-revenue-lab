@@ -48,6 +48,7 @@ class PcOutputStore:
         self.deleted_directory = self.directory / "deleted-accounts"
         self.lock_directory = self.directory / ".account-locks"
         self._last_cleanup = 0.0
+        self._receipt_tasks = set()
 
     @staticmethod
     def _account_hash(user_id):
@@ -261,29 +262,70 @@ class PcOutputStore:
         owner = self._owner(user_id, subject_id, run_id, device_id)
         if not isinstance(upload_id, str) or not _ID.fullmatch(upload_id):
             raise ValueError("invalid upload reference")
-        return await asyncio.to_thread(
+        ref, directory, meta = await asyncio.to_thread(
             self._account_io, user_id, self._finish, user_id, owner, upload_id)
+        if directory is not None:
+            self._schedule_finish_receipts(user_id, owner, directory, meta, ref)
+        return ref
 
     def _finish(self, user_id, owner, upload_id):
         directory = self._directory(owner, user_id=user_id)
         receipt = directory / (upload_id + ".done")
         ref = self._completed_ref(receipt, owner)
         if ref is not None:
-            return ref
+            return ref, None, None
         path = directory / (upload_id + ".part")
         checkpoint = path.with_suffix(".json")
         meta = json.loads(checkpoint.read_text(encoding="utf-8"))
         if self._committed_offset(path, meta, owner) != meta["size"]:
             raise ValueError("upload integrity mismatch")
-        # The stable handle also resolves a verified file whose receipt was
-        # interrupted after the rename. No second output file is created.
-        ref = self.store.commit_staged(path, handle=upload_id, owner=owner,
-                                       source=meta["source"], size=meta["size"], sha256=meta["sha256"])
-        write_output_state(directory / (meta["cache_key"] + ".ref"), ref)
-        write_output_state(receipt, ref)
-        path.unlink(missing_ok=True)
-        checkpoint.unlink(missing_ok=True)
-        return ref
+        # Verification, atomic publication and its directory sync stay before
+        # the answer. Only recoverable metadata and receipt work moves behind it.
+        timings = {}
+        started = time.perf_counter()
+        try:
+            ref = self.store.commit_staged(
+                path, handle=upload_id, owner=owner, source=meta["source"],
+                size=meta["size"], sha256=meta["sha256"], defer_metadata=True, timings=timings)
+        except Exception as exc:
+            timings["commit_staged_ms"] = (time.perf_counter() - started) * 1000.0
+            self._log_finish("error", timings, exception=type(exc).__name__)
+            raise
+        timings["commit_staged_ms"] = (time.perf_counter() - started) * 1000.0
+        self._log_finish("ok", timings)
+        return ref, directory, meta
+
+    @staticmethod
+    def _log_finish(outcome, timings, *, exception="none"):
+        """Only durations and safe fixed names: never output, paths or arguments."""
+        print("pc_output_finish outcome=%s verification_ms=%d commit_staged_ms=%d "
+              "fsync_ms=%d receipt_ms=0 deferred=1 exception=%s" % (
+                  outcome, round(timings.get("verification_ms", 0.0)),
+                  round(timings.get("commit_staged_ms", 0.0)),
+                  round(timings.get("fsync_ms", 0.0)), exception), flush=True)
+
+    def _schedule_finish_receipts(self, user_id, owner, directory, meta, ref):
+        """Keep deferred receipt work alive without delaying the usable result."""
+        task = asyncio.create_task(asyncio.to_thread(
+            self._account_io, user_id, self._write_finish_receipts, owner, directory, meta, ref))
+        self._receipt_tasks.add(task)
+        task.add_done_callback(self._receipt_tasks.discard)
+
+    def _write_finish_receipts(self, owner, directory, meta, ref):
+        started = time.perf_counter()
+        try:
+            self.store.write_metadata(ref["handle"], owner=owner, source=meta["source"])
+            write_output_state(directory / (meta["cache_key"] + ".ref"), ref)
+            write_output_state(directory / (ref["handle"] + ".done"), ref)
+            directory.joinpath(ref["handle"] + ".part").unlink(missing_ok=True)
+            directory.joinpath(ref["handle"] + ".json").unlink(missing_ok=True)
+        except Exception as exc:
+            print("pc_output_finish_receipt outcome=error receipt_ms=%d exception=%s" % (
+                round((time.perf_counter() - started) * 1000.0),
+                type(exc).__name__), flush=True)
+            return
+        print("pc_output_finish_receipt outcome=ok receipt_ms=%d exception=none" % (
+            round((time.perf_counter() - started) * 1000.0)), flush=True)
 
     async def read_pc_output(self, *, user_id, subject_id, run_id, device_id,
                              handle, offset, length):

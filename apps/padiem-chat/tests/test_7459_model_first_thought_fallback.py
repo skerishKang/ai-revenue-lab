@@ -115,7 +115,13 @@ def _run_request(req):
 
 def _setup_tier_and_auth(monkeypatch, *, fallback_id=FALLBACK_MODEL):
     import app.chat_pc_drive as drive
+    import app.conversation_model_options as conv_options
     import app.pc_work_context as pc_ctx
+
+    async def _member_grade_is_max(request, uid, access=None):
+        return "max"
+
+    monkeypatch.setattr(conv_options, "verified_member_grade", _member_grade_is_max)
 
     monkeypatch.setattr(routes, "_bridge", lambda r: SimpleNamespace(ready=True))
     monkeypatch.setattr(routes, "auth_ready", lambda r: True)

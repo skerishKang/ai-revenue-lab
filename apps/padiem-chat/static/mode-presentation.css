@@ -87,7 +87,12 @@ html[data-theme="padiem-glass"] .composer .model-pill[data-mode-control="true"]:
 
 .mode-presentation-header small,
 .mode-option small,
-.mode-presentation-truth {
+.mode-presentation-truth,
+.mode-byok-settings-link {
+  margin-top: 14px;
+  padding: 0;
+  border: 0;
+  background: transparent;
   font-size: 12px;
   line-height: 1.45;
   color: var(--muted);
@@ -397,12 +402,6 @@ html[data-theme="padiem-glass"] .mode-option-state {
   cursor: pointer;
 }
 
-.mode-custom-save {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: var(--mode-presentation-save-ink);
-}
-
 .mode-custom-action:disabled {
   cursor: not-allowed;
   opacity: .62;
@@ -468,12 +467,6 @@ html[data-theme="padiem-glass"] .mode-custom-retry {
   border-color: rgba(42, 55, 66, .16);
   background: rgba(255, 255, 255, .82);
   color: var(--text-panel-ink);
-}
-
-html[data-theme="padiem-glass"] .mode-custom-save {
-  border-color: #3f7fa8;
-  background: #3f7fa8;
-  color: #fff;
 }
 
 @media (max-width: 720px) {

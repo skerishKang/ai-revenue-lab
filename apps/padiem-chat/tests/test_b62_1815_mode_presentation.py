@@ -66,7 +66,7 @@ def test_plus_is_default_and_selection_is_shared_by_chat_and_claw() -> None:
     guest = run_capabilities_scenario("mode_tiers_guest")
     assert guest["tierGet"] == "free"
     member = run_capabilities_scenario("mode_tiers")
-    assert member["tierSelectionKeys"] == ["get", "set", "available", "open", "close", "ready"]
+    assert member["tierSelectionKeys"] == ["get", "set", "available", "isAdministrator", "open", "close", "ready"]
     # 요청 payload 객체의 선언 순서와 항목을 파싱 값으로 확인한다.
     assert list(streaming_payload_entries().items()) == [
         ("messages", "outboundMessages"),

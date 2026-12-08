@@ -162,15 +162,11 @@ def test_restart_after_verified_rename_recovers_same_output_handle(tmp_path, mon
         upload = await store.begin_pc_output(**OWNER, **meta)
         upload_id = upload["upload_id"]
         await _append(store, upload_id, 0, original)
-        write_state = output_fs.write_output_state
-
-        def lose_receipt(path, record):
-            if path.suffix == ".ref":
-                raise OSError("fixture interrupted after rename")
-            write_state(path, record)
+        def stop_before_deferred_receipts(*args):
+            raise OSError("fixture interrupted after rename")
 
         with monkeypatch.context() as patch:
-            patch.setattr(output_fs, "write_output_state", lose_receipt)
+            patch.setattr(store, "_schedule_finish_receipts", stop_before_deferred_receipts)
             with pytest.raises(OSError, match="after rename"):
                 await store.finish_pc_output(**OWNER, upload_id=upload_id)
         assert not list(tmp_path.glob("uploads/*/*.part"))
@@ -183,6 +179,7 @@ def test_restart_after_verified_rename_recovers_same_output_handle(tmp_path, mon
         ref = await store.finish_pc_output(**OWNER, upload_id=upload_id)
         assert ref["handle"] == upload_id and ref["head"].encode("utf-8") == original
         assert await store.finish_pc_output(**OWNER, upload_id=upload_id) == ref
+        await asyncio.gather(*list(store._receipt_tasks))
         assert await store.begin_pc_output(**OWNER, **meta) == {"output_ref": ref}
         assert len(list(tmp_path.glob("outputs/*/*.bin"))) == 1
 
@@ -244,5 +241,67 @@ def test_legacy_upload_without_offset_can_still_finish(tmp_path):
         assert await _append(store, legacy_id, 4, data[4:]) == {"offset": len(data)}
         ref = await store.finish_pc_output(**OWNER, upload_id=legacy_id)
         assert ref["size"] == len(data) and ref["head"].encode("utf-8") == data
+
+    asyncio.run(asyncio.wait_for(transfer(), timeout=10))
+
+
+def test_result_body_is_durable_before_deferred_receipts_and_stage_times_are_logged(
+        tmp_path, monkeypatch, capsys):
+    async def transfer():
+        original = b"result body that must survive before receipts"
+        store = PcOutputStore(tmp_path)
+        upload = await store.begin_pc_output(**OWNER, **_metadata(original))
+        await _append(store, upload["upload_id"], 0, original)
+        schedule = store._schedule_finish_receipts
+        deferred = []
+        monkeypatch.setattr(store, "_schedule_finish_receipts", lambda *args: deferred.append(args))
+        ref = await store.finish_pc_output(**OWNER, upload_id=upload["upload_id"])
+        # Do not drain here: the answer itself must already expose the exact body.
+        assert await store.read_pc_output(
+            **OWNER, handle=ref["handle"], offset=0, length=len(original)) == {
+                "handle": ref["handle"], "length": len(original), "content": original.decode(),
+                "offset": 0, "bytes_returned": len(original), "next_offset": len(original),
+                "committed_bytes": len(original), "eof": True}
+        assert not list(tmp_path.glob("uploads/*/*.done"))
+        assert len(deferred) == 1
+        schedule(*deferred[0])
+        await asyncio.gather(*list(store._receipt_tasks))
+        await asyncio.sleep(0)
+        lines = capsys.readouterr().out.splitlines()
+        foreground = next(line for line in lines if line.startswith("pc_output_finish "))
+        receipt = next(line for line in lines if line.startswith("pc_output_finish_receipt "))
+        for field in ("verification_ms=", "commit_staged_ms=", "fsync_ms=", "receipt_ms="):
+            assert field in foreground
+        assert "deferred=1" in foreground and "outcome=ok" in foreground
+        assert "outcome=ok" in receipt and "receipt_ms=" in receipt
+        assert original.decode() not in "\n".join(lines)
+
+    asyncio.run(asyncio.wait_for(transfer(), timeout=10))
+
+
+def test_deferred_receipt_failure_never_removes_the_result(tmp_path, monkeypatch, capsys):
+    async def transfer():
+        original = b"readable despite receipt failure"
+        store = PcOutputStore(tmp_path)
+        upload = await store.begin_pc_output(**OWNER, **_metadata(original))
+        await _append(store, upload["upload_id"], 0, original)
+        real_state = output_fs.write_output_state
+
+        def lose_ref(path, record):
+            if path.suffix == ".ref":
+                raise OSError("fixture deferred receipt failure")
+            return real_state(path, record)
+
+        monkeypatch.setattr(output_fs, "write_output_state", lose_ref)
+        ref = await store.finish_pc_output(**OWNER, upload_id=upload["upload_id"])
+        restarted = PcOutputStore(tmp_path)
+        assert restarted.store.read_bytes(
+            ref["handle"], owner=restarted._owner(**OWNER), offset=0, length=len(original)) == original
+        await asyncio.gather(*list(store._receipt_tasks))
+        await asyncio.sleep(0)
+        log = capsys.readouterr().out
+        assert "pc_output_finish_receipt outcome=error" in log
+        assert "exception=OSError" in log
+        assert original.decode() not in log
 
     asyncio.run(asyncio.wait_for(transfer(), timeout=10))
