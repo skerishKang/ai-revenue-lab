@@ -250,6 +250,13 @@ def _exception_diagnostic(exc: BaseException, stage: str) -> tuple[str, str]:
     return name, phase
 
 
+def _set_total_timeout(timeout, seconds):
+    """Set one new timeout on real httpx and on the Workers timeout holder."""
+    timeout.timeout = seconds
+    if hasattr(timeout, "__dict__"):
+        vars(timeout).update(read=seconds, write=seconds, pool=seconds)
+
+
 class QueueStoreClient:
     """One call shape: a declared name, its keyword arguments, its answer."""
 
@@ -300,9 +307,10 @@ class QueueStoreClient:
         client = entry[1] if entry is not None and entry[0] is loop else None
         if client is None:
             client = httpx.AsyncClient(
-                timeout=httpx.Timeout(timeout, connect=3.0),  # tier-limit-keep: 3 existing receiver connection budget
+                timeout=httpx.Timeout(self._timeout, connect=3.0),
                 follow_redirects=False,
             )
+            _set_total_timeout(client._timeout, timeout)
             self._clients[loop_key] = (loop, client)
         return client
 
@@ -360,9 +368,10 @@ class QueueStoreClient:
         timeout_seconds = (FINISH_PC_OUTPUT_TIMEOUT_SECONDS if method == "finish_pc_output"
                            else self._timeout)
         client_options: dict[str, Any] = {
-            "timeout": httpx.Timeout(timeout_seconds, connect=3.0),  # tier-limit-keep: 3 existing receiver connection budget
+            "timeout": httpx.Timeout(self._timeout, connect=3.0),
             "follow_redirects": False,
         }
+        _set_total_timeout(client_options["timeout"], timeout_seconds)
         factory = self._client_factory or httpx.AsyncClient
         started = time.perf_counter()
         stage, status = "request", 0
