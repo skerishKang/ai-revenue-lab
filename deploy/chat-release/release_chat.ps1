@@ -75,11 +75,7 @@ param(
     [string]$LogPath = "",
     # Release anyway when a recent release log has no terminal marker
     # (another release may be in progress). A dry-run only warns.
-    [switch]$Force,
-    # #9590: the designated deploy folder. A run outside it (or from a shallow
-    # work clone) stops at the start with a warning instead of dying deep in
-    # step 2b. Empty: the script's own repo root ($PSScriptRoot\..\..).
-    [string]$DeployFolder = ""
+    [switch]$Force
 )
 
 $ErrorActionPreference = "Stop"
@@ -146,47 +142,44 @@ function Resolve-NpxRunner {
     throw "RELEASE_OS_FAIL: no usable npx.cmd on PATH for the front and pages steps; refusing to run with a re-parsing npx shim"
 }
 
-function Test-DeployFolder([string]$RepoRoot, [string]$Expected, [bool]$IsShallow) {
-    # #9590: the designated deploy folder is the guard. A run from any other
-    # folder stops here at the start instead of dying deep in step 2b.
-    # Returns the reason "" (ok) or a short fail token. Shallow-ness alone is
-    # a warning, not an abort: CI checkouts are shallow by design and the
-    # dry-run contract runs there; a real run fetches the commits it needs
-    # (release_workers #9590) before judging ancestry.
-    if (-not $Expected) { return "" }
-    $expectedFull = [IO.Path]::GetFullPath($Expected).TrimEnd('\')
-    $actualFull = [IO.Path]::GetFullPath($RepoRoot).TrimEnd('\')
-    if ($actualFull -ne $expectedFull) { return "deploy_folder_mismatch" }
+function Get-NormalizedFolder([string]$Path) {
+    if (-not $Path) { return "" }
+    return [IO.Path]::GetFullPath($Path).TrimEnd('\', '/')
+}
+
+function Test-DeployFolder([string]$RepoRoot, [string]$Expected, [bool]$HasDirtyTree) {
+    # #9590: the designated deploy folder comes from the PADIEM_CHAT_DEPLOY_FOLDER
+    # environment variable (never a local path baked into this public script).
+    # A real run (not -DryRun) stops at the start when the variable is missing,
+    # when this script's repo root differs from it, or when the deploy folder's
+    # working tree carries uncommitted changes. Returns "" (ok) or a fail token.
+    if (-not $Expected) { return "deploy_folder_unset" }
+    if ((Get-NormalizedFolder $RepoRoot) -ne (Get-NormalizedFolder $Expected)) {
+        return "deploy_folder_mismatch"
+    }
+    if ($HasDirtyTree) { return "deploy_folder_dirty" }
     return ""
 }
 
-function Assert-DeployFolder([string]$RepoRoot, [string]$Expected, [bool]$IsShallow, [bool]$IsDryRun) {
-    $reason = Test-DeployFolder $RepoRoot $Expected $IsShallow
+function Assert-DeployFolder([string]$RepoRoot, [string]$Expected, [bool]$IsDryRun, [bool]$HasDirtyTree) {
+    $reason = Test-DeployFolder $RepoRoot $Expected $HasDirtyTree
+    $expectedText = if ($Expected) { [IO.Path]::GetFullPath($Expected) } else { "(unset)" }
     if ($reason) {
-        $expectedText = if ($Expected) { [IO.Path]::GetFullPath($Expected) } else { "(script repo root)" }
-        Write-Host "RELEASE_ABORT=deploy_folder reason=$reason repo=$RepoRoot expected=$expectedText shallow=$IsShallow"
-        throw "STEP0_FAIL: run from the designated deploy folder (expected $expectedText, actual $RepoRoot); pass -DeployFolder to name it explicitly"
-    }
-    if ($IsShallow) {
-        # #9590: a shallow copy warns at the start. A dry run only warns (CI
-        # checkouts are shallow by design). A real run stops here unless the
-        # caller explicitly names this folder via -DeployFolder — the
-        # designated deploy folder is the guard; step 2b's explicit fetch is
-        # the safety net, not a license to run from any shallow clone.
-        $namesFolder = -not [string]::IsNullOrWhiteSpace($Expected) -and
-            ([IO.Path]::GetFullPath($Expected).TrimEnd('\') -eq [IO.Path]::GetFullPath($RepoRoot).TrimEnd('\'))
-        $explicitFolder = $false
-        # The caller passes its -DeployFolder value through $Expected; a
-        # defaulted folder (script repo root) is indistinguishable from an
-        # explicit one, so the stop is tied to dry-run only: real shallow
-        # runs warn loudly here and step 2b either fetches the pinned
-        # commits or stops with the missing commit named (#9590).
+        Write-Host "RELEASE_ABORT=deploy_folder reason=$reason repo=$RepoRoot expected=$expectedText dry_run=$IsDryRun dirty=$HasDirtyTree"
         if ($IsDryRun) {
-            Write-Host "STEP0_WARN: shallow clone at $RepoRoot (dry-run only warns; step 2b fetches the pinned commits explicitly)"
+            Write-Host "STEP0_WARN: deploy folder check failed (reason=$reason, expected=$expectedText, actual=$RepoRoot); dry-run continues (CI)"
             return
         }
-        Write-Host "RELEASE_ABORT=deploy_folder reason=shallow_clone repo=$RepoRoot shallow=$IsShallow (needed commits are fetched before step 2b; a full-history deploy folder is still preferred)"
-        Write-Host "STEP0_WARN: shallow clone at $RepoRoot; step 2b will fetch the pinned commits explicitly"
+        if ($reason -eq "deploy_folder_unset") {
+            throw "STEP0_FAIL: PADIEM_CHAT_DEPLOY_FOLDER is not set; set it to the designated deploy folder and run from there (actual $RepoRoot)"
+        }
+        if ($reason -eq "deploy_folder_dirty") {
+            throw "STEP0_FAIL: deploy folder $RepoRoot has uncommitted changes; commit or stash them before a real release"
+        }
+        throw "STEP0_FAIL: run from the designated deploy folder (expected $expectedText, actual $RepoRoot); set PADIEM_CHAT_DEPLOY_FOLDER to name it"
+    }
+    if ($IsDryRun) {
+        Write-Host "STEP0_WARN: deploy folder ok (expected=$expectedText, actual=$RepoRoot); dry-run continues"
     }
 }
 
@@ -194,17 +187,20 @@ function Assert-DeployFolder([string]$RepoRoot, [string]$Expected, [bool]$IsShal
 # deploy COPY of index.html; the repository file is never modified here.
 $Script:Stamper = Join-Path $PSScriptRoot "stamp_index_html.mjs"
 $Script:RepoRoot = (Resolve-Path (Join-Path (Join-Path $PSScriptRoot "..") "..")).Path
-# #9590: resolve the designated folder BEFORE step 1 and fail fast there.
-$Script:DeployFolder = if ($DeployFolder) { $DeployFolder } else { $Script:RepoRoot }
-$Script:IsShallowRepo = $false
+# #9590: the designated deploy folder is read from the operator's environment
+# (PADIEM_CHAT_DEPLOY_FOLDER), never baked into this public script. A real run
+# stops at the start when it is unset, mismatched, or dirty; a dry run only
+# warns (CI checkouts are shallow by design and carry no such variable).
+$Script:DeployFolder = [Environment]::GetEnvironmentVariable("PADIEM_CHAT_DEPLOY_FOLDER", "Process")
+if (-not $Script:DeployFolder) {
+    $Script:DeployFolder = [Environment]::GetEnvironmentVariable("PADIEM_CHAT_DEPLOY_FOLDER", "User")
+}
+$Script:DeployTreeDirty = $false
 try {
-    & git -C $Script:RepoRoot rev-parse --is-shallow-repository 2>$null | Out-Null
-    if ($LASTEXITCODE -eq 0) {
-        $shallowOut = & git -C $Script:RepoRoot rev-parse --is-shallow-repository 2>$null
-        $Script:IsShallowRepo = ([string]$shallowOut).Trim() -eq "true"
-    }
-} catch { $Script:IsShallowRepo = $false }
-Assert-DeployFolder $Script:RepoRoot $Script:DeployFolder $Script:IsShallowRepo ([bool]$DryRun)
+    $statusOut = & git -C $Script:RepoRoot status --porcelain 2>$null
+    if ($LASTEXITCODE -eq 0 -and $statusOut) { $Script:DeployTreeDirty = $true }
+} catch { $Script:DeployTreeDirty = $false }
+Assert-DeployFolder $Script:RepoRoot $Script:DeployFolder ([bool]$DryRun) $Script:DeployTreeDirty
 
 $Script:Summary = New-Object System.Collections.Generic.List[string]
 
