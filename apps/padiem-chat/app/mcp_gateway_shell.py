@@ -1014,6 +1014,30 @@ async def _settle_job_run(request, *, uid, run_id, state) -> None:
         return
 
 
+# #9588: a job nobody has claimed after this long is not "about to run" any
+# more. The claim normally lands within a second of intake; past the bound
+# the read names the delay instead of letting the caller wait on a running
+# assumption. Status stays "queued"; the code carries the distinction.
+PC_JOB_WAIT_DELAYED_SECONDS = 15
+
+
+def _dispatch_age_seconds(dispatch, *, now=None) -> int | None:
+    """Age of a dispatch row from its own created_at; None when it cannot say."""
+    from datetime import datetime, timezone
+
+    raw = dispatch.get("created_at")
+    if not isinstance(raw, str) or not raw:
+        return None
+    try:
+        created = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=timezone.utc)
+    current = now or datetime.now(timezone.utc)
+    return max(0, int((current - created).total_seconds()))
+
+
 PAGE_RUNNING_ANSWER = ("PC 작업이 실행 중입니다. 아직 PC에서 새 출력이 도착하지 않았습니다. "
                          "같은 offset으로 pc_shell_read를 다시 부르면 이어서 읽습니다.")
 PAGE_READ_ANSWER = ("PC 작업이 실행 중입니다. 출력의 이 범위를 읽었습니다. "
@@ -1128,6 +1152,19 @@ async def _job_snapshot(request, *, identity, subject_id, job_id, offset, length
         fields = await pc_line_fields(
             getattr(request.app.state, "history_store", None), user_id=identity["user_id"],
             device_id=identity["device_id"], dispatch_id=job_id, status=state)
+        if state == "queued":
+            waited = fields.get("queued_seconds")
+            if not isinstance(waited, int):
+                waited = _dispatch_age_seconds(dispatch)
+            if isinstance(waited, int) and waited > PC_JOB_WAIT_DELAYED_SECONDS:
+                answer = f"PC 작업이 아직 시작되지 않았습니다. {waited}초째 대기 중입니다."
+                ahead = fields.get("queue_position")
+                if isinstance(ahead, int):
+                    answer += f" 앞에 {ahead}건이 있습니다." if ahead else " 다음 차례입니다."
+                answer += (" 실행 주체가 아직 작업을 가져가지 않았습니다. "
+                           "잠시 뒤 같은 job_id로 다시 읽어주세요.")
+                return {**result, **fields, "code": "pc_job_waiting_delayed",
+                        "retryable": True, "wait_seconds": waited, "answer": answer}
         return {**result, **fields, "answer": wait_answer(state, fields)}
     from .mcp_file_mutation_result import read_mcp_file_mutation_result
     mutation = await read_mcp_file_mutation_result(
