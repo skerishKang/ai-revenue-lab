@@ -307,7 +307,7 @@ def test_ui_is_independent_and_does_not_hide_a_mutating_submit():
     html = claw_static.sheet("admin-models.html")
     js = claw_static.sheet("admin-models.js")
     css = claw_static.sheet("admin-models.css")
-    assert "모델과 사용 위치" in html
+    assert "모델 관리" in html
     # 화면 통제의 실제 id는 파싱 속성 맵에서 확인한다.
     ids = {attrs.get("id") for _tag, attrs in tags_for_page("admin-models.html")
            if attrs.get("id")}
