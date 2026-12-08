@@ -248,10 +248,9 @@ async def test_scout_late_first_byte_succeeds_within_deadline(monkeypatch):
 
     seen = []
 
-    async def late_call(**kwargs):
+    def late_call(**kwargs):
         seen.append(first_byte_bound_is_attempt_total())
-        await asyncio.sleep(0.02)
-        return {"choices": [{"message": {"content": json.dumps(GOOD, ensure_ascii=False)}}]}
+        return _ok_stream(json.dumps(GOOD, ensure_ascii=False), delay=0.02)
 
     def fake_resolve(model_id, product_tier="free"):
         return _decision("free-primary-placeholder", ["free-fallback-placeholder"])
@@ -277,11 +276,11 @@ async def test_scout_fast_error_advances_immediately(monkeypatch):
     """A fast failure on the first rank advances at once to the next rank."""
     calls = []
 
-    async def fake_call(**kwargs):
+    def fake_call(**kwargs):
         calls.append(kwargs["model_id"])
         if len(calls) == 1:
             raise RuntimeError("busy")
-        return {"choices": [{"message": {"content": json.dumps(GOOD, ensure_ascii=False)}}]}
+        return _ok_stream(json.dumps(GOOD, ensure_ascii=False))
 
     def fake_resolve(model_id, product_tier="free"):
         return _decision("free-primary-placeholder", ["free-fallback-placeholder"])
