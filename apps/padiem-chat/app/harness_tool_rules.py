@@ -83,6 +83,18 @@ _EN_STATUS = {
 }
 
 
+def turn_status_fields(answer: Any) -> dict[str, Any]:
+    """Done-frame fields for the turn-end status (empty when unknown)."""
+
+    parsed = parse_turn_status(answer)
+    if not parsed["found"]:
+        return {}
+    fields: dict[str, Any] = {"turn_status": parsed["status"]}
+    if parsed["detail"]:
+        fields["turn_status_detail"] = parsed["detail"]
+    return fields
+
+
 def parse_turn_status(answer: Any) -> dict[str, Any]:
     """Read the turn-end status footer from a finished answer.
 
@@ -173,4 +185,5 @@ __all__ = [
     "is_auto_continuation_message",
     "make_auto_continuation_message",
     "parse_turn_status",
+    "turn_status_fields",
 ]
