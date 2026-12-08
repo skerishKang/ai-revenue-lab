@@ -20,32 +20,39 @@ from app.harness_tool_rules import (
     is_auto_continuation_message,
     make_auto_continuation_message,
     parse_turn_status,
+    strip_turn_status_footer,
 )
 
 
 def test_rules_cover_verify_report_recover_shell_plan_handover():
     for needle in (
-        "마지막 수정 뒤 확인",
-        "확인 못 함",
-        "오류를 안 냈다",
-        "최종 보고",
-        "완료 / 진행 중",
-        "확인 필요",
-        "다른 방법",
-        "한 번에 한 가지",
-        "전용 도구",
-        "할 일 목록",
-        "한도",
-        "[턴상태: 완료]",
-        "[turn-status: complete]",
+        "Verify after the last edit",
+        "not verified",
+        "the tool reported no error",
+        "final report (done / verified / remaining)",
+        "complete / in progress (next step) / needs confirmation",
+        "a different approach once",
+        "One shell step at a time",
         "pc_read",
         "pc_write",
         "pc_edit",
         "pc_search",
-        "셸",
-        "종료 코드",
+        "list the steps first",
+        "handover note",
+        "[turn-status: complete]",
+        "[turn-status: in-progress]",
+        "[turn-status: needs-confirmation]",
+        "exit code",
     ):
         assert needle in HARNESS_TOOL_RULES, needle
+
+
+def test_rules_are_one_language_and_wire_status_is_english_only():
+    # The rules travel as one English set; the Korean status form stays
+    # readable only for older answers, never in the instruction.
+    assert "[도구 사용 규칙]" not in HARNESS_TOOL_RULES
+    assert "[턴상태:" not in HARNESS_TOOL_RULES
+    assert "[turn-status: complete]" in HARNESS_TOOL_RULES
 
 
 def test_rules_travel_only_on_tool_bearing_turns():
@@ -67,8 +74,8 @@ def test_rules_travel_only_on_tool_bearing_turns():
 
     plain = build(())
     with_tools = build((ToolDefinition(name="pc_read", description="파일 읽기"),))
-    assert "마지막 수정 뒤 확인" not in (plain.additional_system_context or "")
-    assert "마지막 수정 뒤 확인" in (with_tools.additional_system_context or "")
+    assert "Verify after the last edit" not in (plain.additional_system_context or "")
+    assert "Verify after the last edit" in (with_tools.additional_system_context or "")
     assert "제품 맥락" in (with_tools.additional_system_context or "")
 
 
@@ -107,6 +114,23 @@ def test_auto_continuation_is_marked_capped_and_distinct_from_user():
     assert MAX_AUTO_CONTINUATIONS == 3
 
 
+def test_strip_turn_status_footer_removes_only_the_footer_line():
+    # The machine-readable footer never reaches the visible answer or the
+    # stored conversation body.
+    answer = "한 것: 수정\n확인 결과: 다시 읽음\n남은 일: 없음\n[turn-status: complete]"
+    assert strip_turn_status_footer(answer) == "한 것: 수정\n확인 결과: 다시 읽음\n남은 일: 없음"
+    # The Korean form stays readable for older answers.
+    ko = "답변입니다\n[턴상태: 진행중] 다음 단계: 출력 확인"
+    assert strip_turn_status_footer(ko) == "답변입니다"
+    # A footer-looking line in the middle is real content and stays.
+    mid = "[turn-status: complete]\n뒤에 본문이 더 있습니다"
+    assert strip_turn_status_footer(mid) == mid
+    # No footer: the answer is unchanged apart from trailing whitespace.
+    assert strip_turn_status_footer("표기 없음") == "표기 없음"
+    assert strip_turn_status_footer("") == ""
+    assert strip_turn_status_footer(None) == ""
+
+
 def test_fake_model_error_then_one_retry_then_handover():
     """A scripted fake model: error, one different retry, then a handover report.
 
@@ -133,7 +157,7 @@ def test_fake_model_error_then_one_retry_then_handover():
         "한 것: 첫 방법 실패, 다른 방법도 실패\n"
         "막힌 곳: 실행 결과 확인 불가\n"
         "남은 일: 사람이 확인 후 계속\n"
-        "[턴상태: 확인필요] 무엇을: 실행 권한 확인"
+        "[turn-status: needs-confirmation] what: 실행 권한 확인"
     )
     parsed = parse_turn_status(answer)
     assert parsed["status"] == "needs_confirmation"

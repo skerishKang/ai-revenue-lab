@@ -584,7 +584,11 @@
     if (storedAt) article.dataset.completedAt = storedAt;
     const content = article.querySelector(".assistant-content");
     const paragraph = document.createElement("p");
-    paragraph.textContent = text;
+    // #9615: the turn-status footer is machine-readable only. A stored answer
+    // never shows it on reopen.
+    paragraph.textContent = window.PadiemChatLifecycle?.stripTurnStatusFooter
+      ? window.PadiemChatLifecycle.stripTurnStatusFooter(text)
+      : text;
     content.appendChild(paragraph);
     PadiemChatLifecycle.set(article, deps.MESSAGE_LIFECYCLE.COMPLETED);
   }
