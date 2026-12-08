@@ -8,11 +8,14 @@ classification, retry-free contract, timeout and secret header are untouched.
 from __future__ import annotations
 
 import asyncio
+import json
+from types import SimpleNamespace
 
 import httpx
+import pytest
 
 import app.queue_store_proxy as proxy_module
-from app.queue_store_proxy import QueueStoreClient
+from app.queue_store_proxy import QueueForwardingHistoryStore, QueueStoreClient, QueueUnavailable
 
 SECRET = "queue-service-secret-0123456789abcdef"
 ORIGIN = "http://127.0.0.1:8830"
@@ -129,3 +132,71 @@ def test_a_refused_call_still_raises_the_same_bounded_error(monkeypatch):
     else:                                        # pragma: no cover - asserted above
         raise AssertionError("a 503 must stay QueueUnavailable")
     asyncio.run(client.aclose())
+
+
+def test_only_finish_output_uses_the_twenty_second_client(monkeypatch):
+    recorder = _Recorder()
+    monkeypatch.setattr(proxy_module.httpx, "AsyncClient", recorder.factory())
+    client = _client()
+
+    async def calls():
+        await client.call("load", node_id="n1")
+        await client.call("finish_pc_output", upload_id="a" * 64)
+        await client.call("load", node_id="n2")
+
+    asyncio.run(calls())
+    assert proxy_module.QUEUE_TIMEOUT_SECONDS == 8.0
+    assert proxy_module.FINISH_PC_OUTPUT_TIMEOUT_SECONDS == 20.0
+    assert len(recorder.built) == 2, "only the finish timeout gets another pooled client"
+    assert recorder.built[0].timeout == httpx.Timeout(8.0, connect=3.0)
+    assert recorder.built[1].timeout == httpx.Timeout(20.0, connect=3.0)
+    asyncio.run(client.aclose())
+
+
+def test_twelve_second_finish_returns_once_twenty_one_preserves_and_other_calls_stay_short(
+        monkeypatch):
+    """Scale 8/12/20/21 seconds to milliseconds so the boundary runs quickly."""
+    monkeypatch.setattr(proxy_module, "FINISH_PC_OUTPUT_TIMEOUT_SECONDS", 0.020)
+    owner = dict(user_id="fixture-user", subject_id="fixture-subject",
+                 run_id="fixture-run", device_id="fixture-device")
+    upload_id = "a" * 64
+    ref = {"handle": upload_id, "size": 0, "head": "", "tail": "", "truncated": False}
+
+    def make_client(delays):
+        def factory(**options):
+            timeout = options["timeout"].read
+
+            async def respond(request):
+                payload = json.loads((await request.aread()).decode("utf-8"))
+                method = payload["method"]
+                delay = delays.get(method, 0.0)
+                if delay:
+                    await asyncio.sleep(delay)
+                    if delay > timeout:
+                        raise httpx.ReadTimeout("fixture queue read timeout")
+                result = ({"upload_id": upload_id, "offset": 0} if method == "begin_pc_output"
+                          else ref if method == "finish_pc_output" else {"value": 1})
+                return httpx.Response(200, json={"ok": True, "result": result})
+
+            return httpx.AsyncClient(transport=httpx.MockTransport(respond), **options)
+
+        return QueueStoreClient(
+            origin=ORIGIN, service_secret=SECRET, allow_loopback_http=True,
+            timeout_seconds=0.008, client_factory=factory)
+
+    async def exercise():
+        history = QueueForwardingHistoryStore(
+            SimpleNamespace(), make_client({"finish_pc_output": 0.012}))
+        assert await history.store_pc_output_parts(
+            **owner, parts_at=lambda offset: (), size=0, sha256="0" * 64) == ref
+
+        history = QueueForwardingHistoryStore(
+            SimpleNamespace(), make_client({"finish_pc_output": 0.021}))
+        assert await history.store_pc_output_parts(
+            **owner, parts_at=lambda offset: (), size=0, sha256="0" * 64) == {
+                "pending": True, "offset": 0, "size": 0, "upload_id": upload_id}
+
+        with pytest.raises(QueueUnavailable):
+            await make_client({"load": 0.012}).call("load", node_id="ordinary")
+
+    asyncio.run(asyncio.wait_for(exercise(), timeout=2))

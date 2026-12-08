@@ -57,6 +57,8 @@ QUEUE_BACKEND_D1 = "d1"
 QUEUE_BACKEND_COM2 = "com2"
 MAX_SECRET_CHARS = 256
 QUEUE_TIMEOUT_SECONDS = 8.0
+# 마무리 대기 — 사용자가 결과를 한 번에 받도록, 커넥터 앱 30초 끊김보다 짧게
+FINISH_PC_OUTPUT_TIMEOUT_SECONDS = 20.0  # tier-limit-keep: 3 receiving connector's 30-second window; wait budget only
 #: The Workers Python runtime stamps outbound fetches with `Python-urllib/3.12`,
 #: and the Cloudflare edge bot rule answers that UA with 403 error 1010 before
 #: the request reaches the queue. Every queue call names itself instead.
@@ -278,16 +280,17 @@ class QueueStoreClient:
         # for the identity lane). One client per event loop is kept instead: a
         # cron tick runs its own loop, so the client is keyed by loop rather
         # than cached globally. An injected factory keeps its per-call shape.
-        self._clients: dict[int, tuple[asyncio.AbstractEventLoop, Any]] = {}
+        self._clients: dict[tuple[int, float], tuple[asyncio.AbstractEventLoop, Any]] = {}
         # #261202: whether this queue reports waiting marks on its answers, and who to tell.
         self.context_marks_supported = False
         self._on_context_pending: Callable[[int], None] | None = None
         self._on_connection_change: Callable[[], None] | None = None
 
-    def _loop_client(self) -> Any:
-        """The pooled queue client for the running event loop."""
+    def _loop_client(self, timeout_seconds: float | None = None) -> Any:
+        """Pool each loop's ordinary and finish-output clients separately."""
         loop = asyncio.get_running_loop()
-        loop_key = id(loop)
+        timeout = self._timeout if timeout_seconds is None else timeout_seconds
+        loop_key = (id(loop), timeout)
         # id(loop) is reused once a finished loop is collected: drop clients of
         # closed loops and check the owner, so a later loop never gets a client
         # bound to a dead loop (and entries do not pile up per cron tick).
@@ -297,7 +300,7 @@ class QueueStoreClient:
         client = entry[1] if entry is not None and entry[0] is loop else None
         if client is None:
             client = httpx.AsyncClient(
-                timeout=httpx.Timeout(self._timeout, connect=3.0),
+                timeout=httpx.Timeout(timeout, connect=3.0),
                 follow_redirects=False,
             )
             self._clients[loop_key] = (loop, client)
@@ -354,8 +357,10 @@ class QueueStoreClient:
             # sent: half a call is worse than no call.
             raise QueueUnavailable("the queue call cannot be encoded")
         del probe
+        timeout_seconds = (FINISH_PC_OUTPUT_TIMEOUT_SECONDS if method == "finish_pc_output"
+                           else self._timeout)
         client_options: dict[str, Any] = {
-            "timeout": httpx.Timeout(self._timeout, connect=3.0),
+            "timeout": httpx.Timeout(timeout_seconds, connect=3.0),
             "follow_redirects": False,
         }
         factory = self._client_factory or httpx.AsyncClient
@@ -390,7 +395,7 @@ class QueueStoreClient:
                 async with factory(**client_options) as injected_client:
                     yield injected_client
                 return
-            yield self._loop_client()
+            yield self._loop_client(timeout_seconds)
 
         try:
             async with client_scope() as client:
