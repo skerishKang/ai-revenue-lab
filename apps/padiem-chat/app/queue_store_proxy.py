@@ -692,7 +692,12 @@ class QueueForwardingHistoryStore:
             offset = end
         if offset != size:
             raise QueueUnavailable("incomplete output source")
-        return await self._client.call("finish_pc_output", **owner, upload_id=upload_id)
+        try:
+            return await self._client.call("finish_pc_output", **owner, upload_id=upload_id)
+        except QueueUnavailable:
+            # 마감 호출이 시간 안에 닿지 않아도 이미 큐에 남긴 바이트는 버리지 않는다.
+            # 같은 시작 요청으로 이어서 마저 올릴 수 있게 보존 위치를 돌려준다.
+            return {"pending": True, "offset": offset, "size": size, "upload_id": upload_id}
 
     async def _append_output_parts(self, owner, upload_id, offset, parts, per_call):
         """Commit consecutive parts from ``offset``; answers the parts per call to go on with."""

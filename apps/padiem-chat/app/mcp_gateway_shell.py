@@ -751,6 +751,8 @@ def _status(dispatch: Mapping) -> str:
         return "running" if dispatch.get("claimed") is True or dispatch.get("state") == "received" else "queued"
     if dispatch.get("state") == "done":
         return "completed"
+    if dispatch.get("state") == "finishing":
+        return "finishing"
     if dispatch.get("termination") == "cancelled":
         return "cancelled"
     if turn_ended(dispatch):
@@ -910,6 +912,8 @@ async def _output_reference(request, *, identity, subject_id, dispatch, private,
     except Exception as exc:
         _log_store_failure("pc_output_unavailable", exc, started)
         return None
+    if isinstance(ref, dict) and ref.get("pending") is True:
+        return {"pending": True}
     if (not isinstance(ref, dict) or not _OUTPUT_HANDLE.fullmatch(str(ref.get("handle", "")))
             or type(ref.get("size")) is not int or ref["size"] < 0):
         return None
@@ -1032,10 +1036,20 @@ async def _job_snapshot(request, *, identity, subject_id, job_id, offset, length
     private = await _authorize_job(request, identity=identity, job_id=job_id,
                                    require_receipt=require_receipt, allow_read=require_receipt)
     if private is None:
-        return {"status": "denied", "answer": "이 작업을 확인할 수 없습니다."}
+        # 남의 작업과 없는 작업은 구분해 알리지 않는다. 상태 모양만 항상 갖추고
+        # 거부 문구는 기존 계약 그대로 둔다.
+        return {"status": "denied", "code": "pc_job_not_found", "job_id": job_id,
+                "output_ref": None, "offset": offset,
+                "bytes_returned": 0, "next_offset": offset, "committed_bytes": 0,  # tier-limit-keep: 3 fixed empty read schema, not a usage limit
+                "eof": True, "retryable": False,
+                "answer": "이 작업을 확인할 수 없습니다."}
     dispatch = await _dispatch_row(request, uid=identity["user_id"], dispatch_id=job_id)
     if not isinstance(dispatch, dict) or dispatch.get("run_id") != private.get("run_id"):
-        return {"status": "unavailable", "answer": "PC 작업 상태를 확인하지 못했습니다."}
+        return {"status": "unavailable", "code": "pc_job_status_unavailable", "job_id": job_id,
+                "output": "", "output_ref": None, "offset": offset,
+                "bytes_returned": 0, "next_offset": offset, "committed_bytes": 0,  # tier-limit-keep: 3 fixed empty read schema, not a usage limit
+                "eof": False, "retryable": True,
+                "answer": "PC 작업 상태를 확인하지 못했습니다. 잠시 뒤 같은 job_id로 다시 읽어주세요."}
     if stored_only and not (
             private.get("kind") == "command"
             and isinstance(private.get("job_operation"), dict)
@@ -1087,6 +1101,15 @@ async def _job_snapshot(request, *, identity, subject_id, job_id, offset, length
         await _settle_job_run(request, uid=identity["user_id"], run_id=dispatch["run_id"], state=state)
     if state == "skipped":
         return {**result, "code": SKIPPED_TURN_ENDED, "answer": SKIPPED_TURN_ENDED_ANSWER}
+    if state == "finishing":
+        return {
+            **result,
+            "code": PC_OUTPUT_STAGING,
+            "output_ref": None,
+            "retryable": True,
+            "next": "출력을 큐에 마무리하는 중입니다. 같은 job_id로 pc_shell_read를 다시 부르면 이어서 읽습니다.",
+            "answer": "PC 작업은 끝났지만 출력 마무리가 끝나지 않았습니다. 잠시 뒤 같은 job_id로 다시 읽어주세요.",
+        }
     if state in {"queued", "running"}:
         if stored_only and is_detached_shell_operation(private.get("job_operation")):
             page = await read_reported_shell_page(
@@ -1156,6 +1179,18 @@ async def _job_snapshot(request, *, identity, subject_id, job_id, offset, length
         return {**result, **page}
     ref = await _output_reference(request, identity=identity, subject_id=subject_id,
                                   dispatch=dispatch, private=private, run=run)
+    if isinstance(ref, dict) and ref.get("pending") is True:
+        return {
+            **result,
+            "status": "finishing",
+            "code": PC_OUTPUT_STAGING,
+            "job_id": job_id,
+            "output": "",
+            "output_ref": None,
+            "retryable": True,
+            "next": "출력을 큐에 마무리하는 중입니다. 같은 job_id로 pc_shell_read를 다시 부르면 이어서 읽습니다.",
+            "answer": "PC 작업은 끝났지만 출력 마무리가 끝나지 않았습니다. 잠시 뒤 같은 job_id로 다시 읽어주세요.",
+        }
     if ref is None:
         if dispatch.get("termination") == "cancelled":
             return {**result, "output_ref": None}
@@ -1371,7 +1406,15 @@ async def execute_pc_shell(request, *, uid, subject_id, workspace_id, device_id,
 
 
 def _pc_shell_read_needs_wait(result, *, offset, stored_only=False):
-    """Only a pending job without new output should wait for an update."""
+    """Only a pending job without new output should wait for an update.
+
+    ``finishing`` is an explicit state rather than ``running`` under the hood:
+    a later poll of the same job either finds the stored output or still says
+    it is finishing, and never returns an empty object.
+    """
+    if result.get("status") == "finishing":
+        return (not result.get("output") and not result.get("bytes_returned")
+                and (stored_only or (result.get("committed_bytes") or 0) <= offset))
     return (result.get("status") in {"queued", "running"}
             and result.get("code") != PC_OUTPUT_STAGING
             and not result.get("output")

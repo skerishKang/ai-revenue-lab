@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 
+import pytest
 from types import SimpleNamespace
 
 from app import mcp_gateway_shell as shell
@@ -132,3 +133,65 @@ def test_unknown_job_stays_denied(monkeypatch):
         arguments={"job_id": "dsp_" + "9" * 32},
     ))
     assert result["status"] == "denied"
+    assert result["code"] == "pc_job_not_found"
+    assert "output" not in result
+    assert result != {}
+
+
+def test_finish_timeout_preserves_output_and_next_read_returns_it(monkeypatch):
+    """마무리 호출이 느려도 이미 맡긴 출력은 다음 읽기에서 사라지지 않는다."""
+    history = CommonHistory()
+    history.state, history.exit_code, history.termination = "done", 0, "exited"
+    calls = {"total": 0}
+
+    async def flaky_writer(**kwargs):
+        calls["total"] += 1
+        history.output = kwargs["content"]
+        if calls["total"] < 2:
+            return {"pending": True, "offset": len(kwargs["content"].encode("utf-8")),
+                    "size": len(kwargs["content"].encode("utf-8"))}
+        return await CommonHistory.store_pc_output(history, **kwargs)
+
+    history.store_pc_output = flaky_writer
+    monkeypatch.setattr(shell, "PC_SHELL_READ_LONG_POLL_SECONDS", 0.01)
+    result = _read(history, monkeypatch, history.output)
+    assert result["status"] == "finishing"
+    assert result["code"] == "pc_output_staging"
+    assert result["retryable"] is True
+    assert result["output"] == ""
+    assert result["output_ref"] is None
+    assert result != {}
+
+    result = _read(history, monkeypatch, history.output)
+    assert result["status"] == "completed"
+    assert result["output"] == history.output
+    assert result["output_ref"] is not None
+
+
+def test_output_preservation_can_be_disabled_and_is_caught(monkeypatch):
+    """보존 완충을 끄는 변이는 같은 읽기가 빈 터미널로 무너지는 것을 잡는다."""
+    history = CommonHistory()
+    history.state, history.exit_code, history.termination = "done", 0, "exited"
+
+    async def broken_writer(**kwargs):
+        return {"pending": True, "offset": 5, "size": 5}
+
+    history.store_pc_output = broken_writer
+    monkeypatch.setattr(shell, "_output_reference", lambda *args, **kwargs: _none(None))
+    result = _read(history, monkeypatch, "hello")
+    with pytest.raises(AssertionError):
+        assert result["status"] == "finishing" and result["output"] == "" and result["code"] == "pc_output_staging"
+
+
+def test_finishing_state_is_reported_and_retried(monkeypatch):
+    history = CommonHistory()
+    history.state = "finishing"
+    monkeypatch.setattr(shell, "PC_SHELL_READ_LONG_POLL_SECONDS", 0.01)
+    result = _read(history, monkeypatch, None)
+    assert result["status"] == "finishing"
+    assert result["code"] == "pc_output_staging"
+    assert result["retryable"] is True
+    assert result["answer"]
+    assert result["output"] == ""
+    assert result["output_ref"] is None
+    assert result != {}
