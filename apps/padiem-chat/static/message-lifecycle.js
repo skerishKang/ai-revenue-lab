@@ -393,7 +393,7 @@
   function renderTurnStateChip(article, fields) {
     if (!article || typeof article.querySelector !== "function") return false;
     const status = fields && typeof fields.turn_status === "string" && TURN_STATE_CATALOG[fields.turn_status] ? fields.turn_status : "unknown";
-    const detail = fields && typeof fields.turn_status_detail === "string" ? fields.turn_status_detail.trim().slice(0, 500) : "";
+    const detail = fields && typeof fields.turn_status_detail === "string" ? fields.turn_status_detail.trim().slice(0, 500) : ""; // tier-limit-keep: 3 칩 한 줄 상세 표시 절단
     let chip = article.querySelector("[data-turn-status-chip]");
     if (!chip) {
       const card = statusCardElement(article);
