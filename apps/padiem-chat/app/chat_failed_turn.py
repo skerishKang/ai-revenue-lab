@@ -67,6 +67,11 @@ async def save_failed_exchange(
         ):
             return conversation_id
     try:
+        if project_id is None:
+            return await store.append_exchange(
+                uid, conversation_id, user_text, copy,
+                product_scope=PRODUCT_SCOPE_CHAT,
+            )
         return await store.append_exchange(
             uid, conversation_id, user_text, copy,
             project_id=project_id, product_scope=PRODUCT_SCOPE_CHAT,
@@ -152,6 +157,11 @@ async def save_success_exchange(
             replaced = False
         if replaced:
             return conversation_id
+    if project_id is None:
+        return await store.append_exchange(
+            uid, conversation_id, user_text, answer,
+            product_scope=PRODUCT_SCOPE_CHAT,
+        )
     return await store.append_exchange(
         uid, conversation_id, user_text, answer,
         project_id=project_id, product_scope=PRODUCT_SCOPE_CHAT,
