@@ -80,11 +80,19 @@ def build_app():
         cipher=FakeAuthenticatedCipher(),
     )
     recorder = ProviderRecorder()
+    # 기본 엔드포인트가 아닌 주소는 저장 전 검증에서 DNS 답을 확인한다.
+    # 확인자를 주지 않으면 실제 DNS-over-HTTPS 접속이 섞여, +14일 리허설
+    # 시계에서는 외부 인증서 만료로 검증이 실패한다. 이 시험은
+    # 모의 대역 전용이므로 공개 주소 답만 주는 모의 확인자를 고정한다.
+    # FakeResolver는 아래에 정의되며 호출 시점에 이미 로드돼 있다.
     app = create_app(
         settings(),
         history_store=history,
         custom_credential_store=credential_store,
-        custom_provider_client=CustomProviderClient(transport=recorder.transport),
+        custom_provider_client=CustomProviderClient(
+            transport=recorder.transport,
+            endpoint_resolver=FakeResolver(answers=("93.184.216.34",)),
+        ),
     )
     app.state.b14_client = B14Probe()
     app.state.b14_catalog_source = None

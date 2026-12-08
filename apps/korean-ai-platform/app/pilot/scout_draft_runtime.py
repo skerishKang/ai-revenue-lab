@@ -99,6 +99,13 @@ class FormalFreeScoutClient:
         from .tier_fallback import effective_tier_default
         primary_id = effective_tier_default()
         if primary_id:
+            # The router's credential guard is synchronous: the free
+            # candidates' secrets must be loaded into the request scope
+            # first, exactly as the gateway does before routing. Without
+            # this the primary resolves as credential-missing even when
+            # the binding is configured on the host.
+            from .platform_secrets import ensure_route_secrets
+            await ensure_route_secrets(primary_id, product_tier="free")
             primary = resolve_manual_route(primary_id, product_tier="free")
         candidates: list[dict[str, str]] = []
         if primary is not None:

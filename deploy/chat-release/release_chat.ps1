@@ -186,7 +186,7 @@ function Assert-DeployFolder([string]$RepoRoot, [string]$Expected, [bool]$IsDryR
         throw "STEP0_FAIL: run from the designated deploy folder (expected $expectedText, actual $RepoRoot); set PADIEM_CHAT_DEPLOY_FOLDER to name it"
     }
     if ($IsDryRun) {
-        Write-Host "STEP0_WARN: deploy folder ok (expected=$expectedText, actual=$RepoRoot); dry-run continues"
+        Write-Host "STEP0_OK: deploy folder ok (expected=$expectedText, actual=$RepoRoot); dry-run continues"
     }
 }
 
@@ -250,6 +250,16 @@ function Write-NewsDraftCandidates([string]$RepoRoot, [string]$Sha, [string]$Rel
     # #7847 4번: 성공한 배포 뒤 그 배포분 '새 소식' 초안 후보를 파일로 남긴다.
     # 게시(운영 DB 쓰기)는 하지 않는다. 이 단계는 배포 결과에 영향을 주지
     # 않는다: 무엇이 실패해도 경고 한 줄만 남기고 돌아온다(종료 코드 그대로).
+    # 초안 폴더는 환경 변수 PADIEM_CHAT_NEWS_DRAFT_DIR (프로세스 → 사용자 범위)에서
+    # 읽는다. 없으면 저장소 안에 쓰지 않고 건너뛰며 배포는 계속한다.
+    $draftDir = [Environment]::GetEnvironmentVariable("PADIEM_CHAT_NEWS_DRAFT_DIR", "Process")
+    if (-not $draftDir) {
+        $draftDir = [Environment]::GetEnvironmentVariable("PADIEM_CHAT_NEWS_DRAFT_DIR", "User")
+    }
+    if (-not $draftDir) {
+        Write-Info "news_draft_skipped reason=dir_unset (PADIEM_CHAT_NEWS_DRAFT_DIR not set; candidate draft not written; the release result is unchanged)"
+        return
+    }
     $candidateScript = Join-Path $PSScriptRoot "news_draft_candidates.py"
     if (-not (Test-Path -LiteralPath $candidateScript -PathType Leaf)) {
         Write-Info "NEWS_DRAFT_SKIP: candidate script missing (candidate draft not written; the release result is unchanged)"
@@ -260,7 +270,7 @@ function Write-NewsDraftCandidates([string]$RepoRoot, [string]$Sha, [string]$Rel
     try {
         # Windows PowerShell turns a redirected native stderr into an ErrorRecord
         # under Stop, so this call is judged by the exit code alone.
-        $output = (& python $candidateScript --repo $RepoRoot --sha $Sha --release-log $ReleaseLogPath 2>&1 | Out-String).Trim()
+        $output = (& python $candidateScript --repo $RepoRoot --sha $Sha --release-log $ReleaseLogPath --out-dir $draftDir 2>&1 | Out-String).Trim()
         $exit = $LASTEXITCODE
     }
     catch {

@@ -227,6 +227,7 @@ function Probe($repo, $expected, $dry, $dirty, $unknown) {{
 Probe '{repo}' '{other}' $false $false $false
 Probe '{repo}' '' $false $false $false
 Probe '{repo}' '{repo}' $false $false $false
+Probe '{repo}' '{repo}' $true $false $false
 Probe '{repo}' '{other}' $true $false $false
 Probe '{repo}' '{repo}' $false $true $false
 Probe '{repo}' '{repo}' $true $true $false
@@ -254,6 +255,8 @@ Probe '{repo}' '{repo}' $true $false $true
         self.assertIn("STEP0_FAIL: PADIEM_CHAT_DEPLOY_FOLDER is not set", out)
         self.assertIn("STEP0_FAIL: deploy folder", out)
         self.assertIn("STEP0_WARN: deploy folder check failed", out)
+        self.assertIn("STEP0_OK: deploy folder ok", out)
+        self.assertNotIn("STEP0_WARN: deploy folder ok", out)
         self.assertGreaterEqual(len(proceed), 1, out)
 
     @unittest.skipIf(_powershell_exe() is None, "no PowerShell runtime on this runner")

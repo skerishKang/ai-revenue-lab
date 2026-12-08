@@ -24,7 +24,7 @@ from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
 from .central_model_route_runtime import _blocked_models_from_store, resolve_chat_tier_route
 from .history_constants import PRODUCT_SCOPE_CHAT
 from .history_ids import validate_conversation_id
-from .history_store_conversations import ConversationStore, read_conversation_options, save_conversation_options
+from .history_store_conversations import read_conversation_options, save_conversation_options
 from .member_grade_access import selected_admin_denial, selected_grade_denial
 from .b14_model_ops_source import MAX_REQUEST_BYTES
 from .model_policy import ADMIN_B14_MODEL_ID
@@ -265,7 +265,9 @@ async def _stored_choice(request, uid: str, cid: str | None) -> dict:
     if cid is None:
         return {}
     store = request.app.state.history_store
-    if not isinstance(store, ConversationStore):
+    # #9559: 클래스 일치 검사는 COM2 queue 래퍼 저장소를 막는다. 읽는 공개
+    # 메서드가 있는지가 계약이며, 래퍼는 그 이름으로 안쪽 저장소에 닿는다.
+    if not callable(getattr(store, "read_conversation_options", None)):
         return {}
     value = await read_conversation_options(store, uid, cid, product_scope=PRODUCT_SCOPE_CHAT)
     if value is None:
@@ -356,7 +358,8 @@ async def conversation_options_endpoint(request) -> JSONResponse:
                 return _response("model_not_selectable", "이 계정에서 고를 수 없는 모델입니다.", 403)
             _, normalized = options.selection(raw)
             store = request.app.state.history_store
-            if not isinstance(store, ConversationStore):
+            if not (callable(getattr(store, "read_conversation_options", None))
+                    and callable(getattr(store, "save_conversation_options", None))):
                 return options_unavailable()
             changed = await save_conversation_options(
                 store, uid, cid, normalized, product_scope=PRODUCT_SCOPE_CHAT,
