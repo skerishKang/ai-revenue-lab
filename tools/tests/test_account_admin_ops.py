@@ -15,6 +15,7 @@ from app.history import _user_id
 
 MIG_TIER = ROOT / "apps" / "padiem-chat" / "migrations" / "037_b66_admin_memberships.sql"
 MIG_ROLE = ROOT / "apps" / "padiem-chat" / "migrations" / "052_platform_admin_roles.sql"
+ACTOR = _user_id("ops-tool-actor")
 
 
 @pytest.fixture()
@@ -34,6 +35,10 @@ def seeded_db(tmp_path):
     db.conn.execute(
         "INSERT INTO users VALUES (?,?,?,?,?,?,?,?)",
         (member, "google", "ops-test-subject", "operator@example.test", "Operator", "", "2026-10-01T00:00:00Z", "2026-10-01T00:00:00Z"),
+    )
+    db.conn.execute(
+        "INSERT INTO users VALUES (?,?,?,?,?,?,?,?)",
+        (ACTOR, "google", "ops-tool-actor", "", "Actor", "", "2026-10-01T00:00:00Z", "2026-10-01T00:00:00Z"),
     )
     db.conn.executescript(MIG_TIER.read_text(encoding="utf-8"))
     db.conn.executescript(MIG_ROLE.read_text(encoding="utf-8"))
@@ -83,6 +88,20 @@ def role_of(path, member):
             return None
         row = db.conn.execute("SELECT role FROM platform_admin_roles WHERE user_id=?", (member,)).fetchone()
         return row["role"] if row else None
+    finally:
+        db.conn.close()
+
+
+def role_audit_rows(path, member):
+    db = ops.SqliteD1(path)
+    try:
+        granted = db.conn.execute(
+            "SELECT granted_by FROM platform_admin_roles WHERE user_id=?", (member,)
+        ).fetchone()
+        audits = [dict(row) for row in db.conn.execute(
+            "SELECT actor_user_id,target_user_id,current_role FROM platform_admin_role_audit "
+            "WHERE target_user_id=?", (member,))]
+        return (granted["granted_by"] if granted else None), audits
     finally:
         db.conn.close()
 
@@ -146,13 +165,20 @@ def test_assign_role_goes_through_app_function(seeded_db, monkeypatch):
         return await real_assign(self, actor_user_id=actor_user_id, target_user_id=target_user_id, role=role)
 
     monkeypatch.setattr(roles_mod.D1PlatformAdminRoleStore, "assign", spy)
-    rc = ops.main(["--db", str(path), "assign-role", "--member", member, "--role", "ADMIN", "--reason", "test grant", "--apply"])
+    rc = ops.main(["--db", str(path), "assign-role", "--member", member, "--role", "ADMIN", "--actor", ACTOR, "--reason", "test grant", "--apply"])
     assert rc == 0
-    assert seen == {"actor": member, "target": member, "role": "ADMIN"}
+    assert ACTOR != member
+    assert seen == {"actor": ACTOR, "target": member, "role": "ADMIN"}
     assert role_of(path, member) == "ADMIN"
+    granted_by, app_audits = role_audit_rows(path, member)
+    assert granted_by == ACTOR
+    assert len(app_audits) == 1
+    assert app_audits[0]["actor_user_id"] == ACTOR
+    assert app_audits[0]["target_user_id"] == member
     rows = ops_audit_rows(path)
     assert len(rows) == 1
     assert rows[0]["action"] == "assign-role"
+    assert rows[0]["actor"] == "ops-tool"
 
 
 def test_audit_call_removal_is_caught(seeded_db, monkeypatch):
@@ -173,3 +199,45 @@ def test_mask_email():
     assert ops.mask_email("operator@example.test") == "op***@example.test"
     assert ops.mask_email("ab@x.test") == "ab***@x.test"
     assert ops.mask_email("not-an-email") == "***"
+
+
+def _audit_failure(*args, **kwargs):
+    raise RuntimeError("injected ops audit failure")
+
+
+def test_ops_audit_failure_rolls_back_tier_and_app_audit(seeded_db, monkeypatch):
+    path, member = seeded_db
+    before = tier_of(path, member)
+    monkeypatch.setattr(ops, "record_ops_audit", _audit_failure)
+    with pytest.raises(RuntimeError, match="injected ops audit failure"):
+        ops.main(["--db", str(path), "set-tier", "--member", member,
+                  "--tier", "pro", "--reason", "must roll back", "--apply"])
+    assert tier_of(path, member) == before
+    assert audit_count(path) == 0
+    assert ops_audit_rows(path) == []
+
+
+def test_ops_audit_failure_rolls_back_role_and_app_audit(seeded_db, monkeypatch):
+    path, member = seeded_db
+    assert role_of(path, member) is None
+    monkeypatch.setattr(ops, "record_ops_audit", _audit_failure)
+    with pytest.raises(RuntimeError, match="injected ops audit failure"):
+        ops.main(["--db", str(path), "assign-role", "--member", member,
+                  "--role", "ADMIN", "--actor", ACTOR,
+                  "--reason", "must roll back", "--apply"])
+    assert role_of(path, member) is None
+    assert role_audit_rows(path, member) == (None, [])
+    assert ops_audit_rows(path) == []
+
+
+def test_assign_role_apply_requires_a_different_actor(seeded_db):
+    path, member = seeded_db
+    for actor in (None, member):
+        arguments = ["--db", str(path), "assign-role", "--member", member,
+                     "--role", "ADMIN", "--reason", "actor required", "--apply"]
+        if actor is not None:
+            arguments.extend(["--actor", actor])
+        assert ops.main(arguments) == 2
+    assert role_of(path, member) is None
+    assert role_audit_rows(path, member) == (None, [])
+    assert ops_audit_rows(path) == []

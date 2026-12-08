@@ -17,7 +17,7 @@ stored in this repository. Emails are masked in output; secrets never print.
 Usage:
     python tools/account_admin_ops.py set-tier --member <usr_id> --tier plus --reason "..."
     python tools/account_admin_ops.py set-tier --member <usr_id> --tier plus --reason "..." --apply
-    python tools/account_admin_ops.py assign-role --member <usr_id> --role ADMIN --reason "..." [--apply]
+    python tools/account_admin_ops.py assign-role --member <usr_id> --role ADMIN --actor <usr_id> --reason "..." [--apply]
 """
 from __future__ import annotations
 
@@ -92,7 +92,7 @@ class SqliteD1:
         return _Statement(self, sql)
 
     async def batch(self, statements):
-        with self.conn:
+        def execute_batch():
             results = []
             for statement in statements:
                 cursor = self.conn.execute(statement.sql, statement.params)
@@ -103,6 +103,12 @@ class SqliteD1:
                 ))
             return results
 
+        # An outer ops transaction keeps the app change and its reason together.
+        if self.conn.in_transaction:
+            return execute_batch()
+        with self.conn:
+            return execute_batch()
+
 
 def ensure_ops_audit(conn: sqlite3.Connection) -> None:
     conn.execute(
@@ -112,7 +118,6 @@ def ensure_ops_audit(conn: sqlite3.Connection) -> None:
         "target_user_id TEXT NOT NULL, detail TEXT NOT NULL, "
         "reason TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)"
     )
-    conn.commit()
 
 
 def record_ops_audit(db: SqliteD1, *, action: str, target: str, detail: str, reason: str) -> None:
@@ -122,7 +127,20 @@ def record_ops_audit(db: SqliteD1, *, action: str, target: str, detail: str, rea
         "VALUES (?, ?, ?, ?, ?)",
         (ACTOR_MARKER, action, target, detail, reason),
     )
-    db.conn.commit()
+
+
+async def _apply_with_ops_audit(db, *, action, target, detail, reason, operation):
+    """Apply the app change and its reason in one SQLite transaction."""
+    db.conn.execute("BEGIN IMMEDIATE")
+    try:
+        result = await operation()
+        record_ops_audit(db, action=action, target=target, detail=detail, reason=reason)
+        db.conn.commit()
+    except BaseException:
+        if db.conn.in_transaction:
+            db.conn.rollback()
+        raise
+    return result
 
 
 def member_email(db: SqliteD1, user_id: str) -> str:
@@ -152,14 +170,17 @@ async def run_set_tier(args) -> int:
             print(f"[dry-run] set-tier member={args.member} email={email} {detail}")
             print("[dry-run] no changes written; re-run with --apply to apply")
             return 0
-        result = await store.set_access(
-            actor_id=_ops_actor_id(),
-            user_id=args.member,
-            status=str(before["status"]),
-            tier=tier,
-            expected_revision=int(before["revision"]),
+        result = await _apply_with_ops_audit(
+            db, action="set-tier", target=args.member, detail=detail,
+            reason=args.reason.strip(),
+            operation=lambda: store.set_access(
+                actor_id=_ops_actor_id(),
+                user_id=args.member,
+                status=str(before["status"]),
+                tier=tier,
+                expected_revision=int(before["revision"]),
+            ),
         )
-        record_ops_audit(db, action="set-tier", target=args.member, detail=detail, reason=args.reason.strip())
         print(f"[applied] set-tier member={args.member} email={email} {detail} revision={result['revision']}")
         return 0
     finally:
@@ -192,6 +213,9 @@ async def run_assign_role(args) -> int:
     if not _UID.fullmatch(args.member):
         print("error: --member must be a canonical usr_ id", file=sys.stderr)
         return 2
+    if args.apply and (not _UID.fullmatch(args.actor or "") or args.actor == args.member):
+        print("error: --apply requires a different canonical --actor usr_ id", file=sys.stderr)
+        return 2
     _, D1PlatformAdminRoleStore = load_app()
     db = SqliteD1(resolve_db_path(args.db))
     try:
@@ -206,12 +230,15 @@ async def run_assign_role(args) -> int:
             print(f"[dry-run] assign-role member={args.member} email={email} {detail}")
             print("[dry-run] no changes written; re-run with --apply to apply")
             return 0
-        assignment = await store.assign(
-            actor_user_id=args.member,
-            target_user_id=args.member,
-            role=args.role,
+        assignment = await _apply_with_ops_audit(
+            db, action="assign-role", target=args.member, detail=detail,
+            reason=args.reason.strip(),
+            operation=lambda: store.assign(
+                actor_user_id=args.actor,
+                target_user_id=args.member,
+                role=args.role,
+            ),
         )
-        record_ops_audit(db, action="assign-role", target=args.member, detail=detail, reason=args.reason.strip())
         print(f"[applied] assign-role member={args.member} email={email} {detail} updated_at={assignment.updated_at}")
         return 0
     finally:
@@ -237,6 +264,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_role = sub.add_parser("assign-role")
     p_role.add_argument("--member", required=True)
     p_role.add_argument("--role", required=True, choices=ROLE_CHOICES)
+    p_role.add_argument("--actor", default=None,
+                        help="canonical operator usr_ id, required and different from --member with --apply")
     p_role.add_argument("--reason", required=True)
     p_role.add_argument("--apply", action="store_true")
     p_role.add_argument("--db", dest="sub_db", default=None)
