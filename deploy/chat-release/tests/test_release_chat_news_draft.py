@@ -34,7 +34,7 @@ def _function(text: str, name: str) -> str:
     return body[:end]
 
 
-def _driver(tmp: Path, code: str) -> tuple[int, str]:
+def _driver(tmp: Path, code: str, env: dict[str, str] | None = None) -> tuple[int, str]:
     text = SCRIPT.read_text(encoding="utf-8")
     driver = tmp / "driver.ps1"
     driver.write_text(
@@ -48,9 +48,15 @@ def _driver(tmp: Path, code: str) -> tuple[int, str]:
     if not exe:
         raise unittest.SkipTest("PowerShell is not available")
     script_arg = str(driver) if Path(exe).name.lower().startswith("powershell") else driver.as_posix()
+    import os
+    run_env = dict(os.environ)
+    run_env.pop("PADIEM_CHAT_NEWS_DRAFT_DIR", None)
+    if env:
+        run_env.update(env)
     result = subprocess.run(
         [exe, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script_arg],
         capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
+        env=run_env,
     )
     return result.returncode, (result.stdout or "") + (result.stderr or "")
 
@@ -102,6 +108,19 @@ class NewsDraftStepRuntimeContracts(unittest.TestCase):
         "Write-NewsDraftCandidates -RepoRoot \"R\" -Sha \"a\" -ReleaseLogPath \"L\"\n"
         "Write-Host \"AFTER_CALL\"\n"
     )
+    # Reports a draft path inside the --out-dir it was called with (the real
+    # candidate script's contract); the wrapper surfaces it as NEWS_DRAFT=.
+    SUCCESS_CODE = (
+        "function global:python {\n"
+        "    param([Parameter(ValueFromRemainingArguments=$true)][string[]]$Rest)\n"
+        "    $idx = [array]::IndexOf($Rest, '--out-dir')\n"
+        "    if ($idx -lt 0) { Write-Output 'news_draft=skipped reason=no_out_dir'; $global:LASTEXITCODE = 9; return }\n"
+        "    Write-Output ('draft=' + $Rest[$idx + 1] + '/draft.md')\n"
+        "    $global:LASTEXITCODE = 0\n"
+        "}\n"
+        "Write-NewsDraftCandidates -RepoRoot \"R\" -Sha \"a\" -ReleaseLogPath \"L\"\n"
+        "Write-Host \"AFTER_CALL\"\n"
+    )
 
     def _prepare(self, tmp: Path, with_script: bool = True) -> None:
         if with_script:
@@ -114,25 +133,55 @@ class NewsDraftStepRuntimeContracts(unittest.TestCase):
             code, output = _driver(tmp, self.FAILURE_CODE)
             self.assertEqual(code, 0, output)
             self.assertIn("AFTER_CALL", output)
-            self.assertIn("NEWS_DRAFT_SKIP: synthetic_failure", output)
-            self.assertNotIn("NEWS_DRAFT=", output)
+            self.assertIn("news_draft_skipped reason=dir_unset", output)
+            self.assertNotIn("synthetic_failure", output)
 
     def test_missing_script_only_warns(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             tmp = Path(tmpdir)
+            drafts = tmp / "drafts"
             code, output = _driver(
                 tmp,
                 "Write-NewsDraftCandidates -RepoRoot \"R\" -Sha \"a\" -ReleaseLogPath \"L\"\n"
                 "Write-Host \"AFTER_CALL\"\n",
+                env={"PADIEM_CHAT_NEWS_DRAFT_DIR": str(drafts)},
             )
             self.assertEqual(code, 0, output)
             self.assertIn("AFTER_CALL", output)
             self.assertIn("NEWS_DRAFT_SKIP:", output)
 
+    def test_unset_draft_dir_skips_without_writing(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            self._prepare(tmp)
+            code, output = _driver(tmp, self.SUCCESS_CODE)
+            self.assertEqual(code, 0, output)
+            self.assertIn("AFTER_CALL", output)
+            self.assertIn("news_draft_skipped reason=dir_unset", output)
+            self.assertNotIn("no_out_dir", output)
+            self.assertNotIn("NEWS_DRAFT=", output)
+            self.assertFalse((tmp / "deploy/chat-release/news_drafts").exists())
+
+    def test_draft_dir_env_is_passed_through(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            self._prepare(tmp)
+            drafts = tmp / "outside-drafts"
+            code, output = _driver(
+                tmp, self.SUCCESS_CODE,
+                env={"PADIEM_CHAT_NEWS_DRAFT_DIR": str(drafts)},
+            )
+            self.assertEqual(code, 0, output)
+            self.assertIn("AFTER_CALL", output)
+            self.assertIn("NEWS_DRAFT=" + str(drafts) + "/draft.md", output)
+            self.assertNotIn("news_draft_skipped", output)
+            self.assertNotIn("no_out_dir", output)
+
     def test_written_path_is_printed(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             tmp = Path(tmpdir)
             self._prepare(tmp)
+            drafts = tmp / "outside-drafts"
             code, output = _driver(
                 tmp,
                 "function global:python {\n"
@@ -141,6 +190,7 @@ class NewsDraftStepRuntimeContracts(unittest.TestCase):
                 "    $global:LASTEXITCODE = 0\n"
                 "}\n"
                 "Write-NewsDraftCandidates -RepoRoot \"R\" -Sha \"a\" -ReleaseLogPath \"L\"\n",
+                env={"PADIEM_CHAT_NEWS_DRAFT_DIR": str(drafts)},
             )
             self.assertEqual(code, 0, output)
             self.assertIn("NEWS_DRAFT=/tmp/2026-12-06-abcdef12.md", output)
