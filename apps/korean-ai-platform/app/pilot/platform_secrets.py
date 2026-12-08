@@ -56,6 +56,11 @@ class PlatformProviderSpec:
     # Static, non-secret request headers declared by the registry row. The auth
     # header is built by the adapter and can never be replaced from here.
     extra_headers: tuple[tuple[str, str], ...] = ()
+    # Some upstreams close the stream after the finish chunk without ever
+    # sending the "[DONE]" sentinel. When this row opts in, a finish_reason
+    # of "stop" followed by connection close counts as complete instead.
+    # Every other stream keeps requiring the sentinel.
+    stream_done_on_finish: bool = False
 
     def __post_init__(self) -> None:
         if not self.provider_id:
@@ -70,6 +75,8 @@ class PlatformProviderSpec:
         _validate_origin(self.base_origin, self.allowed_hosts)
         if not self.allowed_hosts:
             raise ValueError("platform providers must declare allowed_hosts")
+        if not isinstance(self.stream_done_on_finish, bool):
+            raise ValueError("stream_done_on_finish must be a boolean")
         for pair in self.extra_headers:
             if (
                 not isinstance(pair, tuple)
