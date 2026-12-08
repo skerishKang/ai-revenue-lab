@@ -424,3 +424,118 @@ def test_route_closed_without_client_key(monkeypatch):
     )
     assert answer.status_code == 503
     assert answer.json()["error"]["code"] == "scout_client_key_unconfigured"
+
+
+# --- #9586c: real route + credential preparation (no faked router) ---
+
+import os as _os
+
+_FAKE_FREE_SECRET = "synthetic-free-secret-value-9586"
+_FAKE_FALLBACK_SECRET = "synthetic-fallback-secret-value-9586"
+
+
+def _real_free_bindings():
+    from app.pilot.model_registry_file import read_registry
+    from app.pilot.tier_fallback import effective_tier_default, effective_tier_fallback
+
+    document = read_registry()
+    primary_id = effective_tier_default()
+    assert primary_id, "fixture document must declare a free primary"
+    fallbacks = list(effective_tier_fallback().get("free", ()))
+    assert fallbacks, "fixture document must declare free fallbacks"
+
+    def binding_of(model_id):
+        row = next(m for m in document["models"] if m["id"] == model_id)
+        return document["providers"][row["provider_id"]]["credential_binding_name"]
+
+    return primary_id, binding_of(primary_id), fallbacks[0], binding_of(fallbacks[0])
+
+
+@pytest.fixture()
+def real_request_scope(tmp_path, monkeypatch):
+    """Bind the fixture free bindings to fake secret files under tmp_path.
+
+    Uses the real LocalEnv shape: collect handles from binding names, bind
+    them as the request scope, and let ensure_route_secrets load them.
+    Secret values are synthetic and never leave the temp directory.
+    """
+    from types import SimpleNamespace
+
+    from app.local_runtime import LocalEnv
+    from app.pilot.worker_env import bind_request_env, collect_request_bindings, reset_request_env
+
+    primary_id, primary_binding, fallback_id, fallback_binding = _real_free_bindings()
+    secret_dir = tmp_path / "secrets"
+    secret_dir.mkdir()
+    for binding, value in ((primary_binding, _FAKE_FREE_SECRET), (fallback_binding, _FAKE_FALLBACK_SECRET)):
+        path = secret_dir / binding
+        path.write_text(value, encoding="utf-8")
+    monkeypatch.setenv("B14_SECRET_DIR", str(secret_dir))
+    for binding in (primary_binding, fallback_binding):
+        monkeypatch.delenv(binding, raising=False)
+
+    env = LocalEnv((primary_binding, fallback_binding), None)
+    handles = collect_request_bindings(env, (primary_binding, fallback_binding))
+    assert set(handles) == {primary_binding, fallback_binding}
+    token = bind_request_env(handles, host_files=True)
+    try:
+        yield {
+            "primary_id": primary_id,
+            "primary_binding": primary_binding,
+            "fallback_id": fallback_id,
+            "fallback_binding": fallback_binding,
+            "secret_dir": secret_dir,
+        }
+    finally:
+        reset_request_env(token)
+
+
+@pytest.mark.asyncio
+async def test_real_route_answers_primary_when_secrets_prepared(real_request_scope):
+    calls = []
+
+    async def fake_call(**kwargs):
+        calls.append(kwargs["model_id"])
+        return {"choices": [{"message": {"content": json.dumps(GOOD, ensure_ascii=False)}}]}
+
+    client = FormalFreeScoutClient(caller=fake_call)
+    text = await client.complete(system="draft", user="{}")
+    assert json.loads(text)["title"] == GOOD["title"]
+    assert calls == [real_request_scope["primary_id"]]
+    assert client.last_rank == 1
+
+
+@pytest.mark.asyncio
+async def test_real_route_falls_to_second_when_primary_call_fails(real_request_scope):
+    calls = []
+
+    async def fake_call(**kwargs):
+        calls.append(kwargs["model_id"])
+        if len(calls) == 1:
+            raise RuntimeError("busy")
+        return {"choices": [{"message": {"content": json.dumps(GOOD, ensure_ascii=False)}}]}
+
+    client = FormalFreeScoutClient(caller=fake_call)
+    text = await client.complete(system="draft", user="{}")
+    assert json.loads(text)["title"] == GOOD["title"]
+    assert calls == [real_request_scope["primary_id"], real_request_scope["fallback_id"]]
+    assert client.last_rank == 2
+
+
+@pytest.mark.asyncio
+async def test_without_preparation_real_route_refuses(real_request_scope, monkeypatch):
+    """Mutation: drop the ensure_route_secrets call and the real route must refuse."""
+    from app.pilot import scout_draft_runtime as runtime
+
+    async def _noop(*args, **kwargs):
+        return None
+
+    import app.pilot.platform_secrets as platform_secrets
+    monkeypatch.setattr(platform_secrets, "ensure_route_secrets", _noop)
+
+    async def fake_call(**kwargs):
+        raise AssertionError("provider call must not happen without preparation")
+
+    client = FormalFreeScoutClient(caller=fake_call)
+    with pytest.raises(Exception):
+        await client.complete(system="draft", user="{}")
