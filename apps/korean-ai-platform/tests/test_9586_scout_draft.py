@@ -470,6 +470,10 @@ def real_request_scope(tmp_path, monkeypatch):
     for binding, value in ((primary_binding, _FAKE_FREE_SECRET), (fallback_binding, _FAKE_FALLBACK_SECRET)):
         path = secret_dir / binding
         path.write_text(value, encoding="utf-8")
+        try:
+            path.chmod(0o600)
+        except OSError:
+            pass
     monkeypatch.setenv("B14_SECRET_DIR", str(secret_dir))
     for binding in (primary_binding, fallback_binding):
         monkeypatch.delenv(binding, raising=False)
