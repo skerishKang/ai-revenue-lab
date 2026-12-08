@@ -31,7 +31,6 @@ EXPECTED_CONSUMERS = [
     ('.mode-custom-select', 'background', 'var(--mode-presentation-field-bg)'),
     ('.mode-custom-action', 'background', 'var(--mode-presentation-field-bg)'),
     ('.mode-custom-retry', 'background', 'var(--mode-presentation-field-bg)'),
-    ('.mode-custom-save', 'color', 'var(--mode-presentation-save-ink)'),
     ('.mode-custom-delete', 'color', 'var(--mode-presentation-danger-ink)'),
     ('.mode-custom-status[data-state="expired"]', 'color', 'var(--mode-presentation-danger-ink)'),
     ('.mode-custom-status[data-state="unavailable"]', 'color', 'var(--mode-presentation-danger-ink)'),

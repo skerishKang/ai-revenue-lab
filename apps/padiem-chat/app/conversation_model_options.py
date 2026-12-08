@@ -106,7 +106,8 @@ async def _resolve_effective_grade(request, uid: str | None, requested) -> str |
         return chosen if chosen in CONVERSATION_GRADES else "admin"
     allowed = await verified_member_grade(request, uid)
     chosen = str(requested or "").strip().lower()
-    if chosen and chosen != allowed:
+    member_rank = {"free": 0, "plus": 1, "pro": 2, "max": 3}
+    if chosen in member_rank and member_rank[chosen] > member_rank.get(allowed, 0):
         return _response("grade_not_selectable", "등급은 계정 등급으로 고정됩니다.", 403)
     return allowed
 
