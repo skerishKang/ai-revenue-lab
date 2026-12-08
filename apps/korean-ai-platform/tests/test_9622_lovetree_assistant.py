@@ -378,21 +378,22 @@ def test_concurrent_requests_keep_their_own_rank_and_attempts(monkeypatch):
     client = FormalFreeLovetreeClient(
         caller=fake_call, first_byte_seconds=0.005, attempt_seconds=0.2, budget_seconds=0.3,
     )
-    model_a = LovetreeAssistantModel(client.complete, rank_source=client)
-    model_b = LovetreeAssistantModel(client.complete, rank_source=client)
+    model = LovetreeAssistantModel(client.complete, rank_source=client)
+    ledger = InMemoryLovetreeLedger()
+    service = LovetreeAssistantService(model, ledger)
     request_a = copy.deepcopy(REQUEST)
     request_b = copy.deepcopy(REQUEST)
     request_a["messages"][0]["content"] = "A"
     request_b["messages"][0]["content"] = "B"
 
     async def run():
-        await asyncio.gather(model_a.generate(request_a), model_b.generate(request_b))
+        return await asyncio.gather(service.assist(request_a), service.assist(request_b))
 
-    asyncio.run(run())
-    assert model_a.last_rank == 2
-    assert model_b.last_rank == 1
-    assert [row["outcome"] for row in model_a.last_attempts] == ["timeout", "success"]
-    assert [row["outcome"] for row in model_b.last_attempts] == ["success"]
+    answer_a, answer_b = asyncio.run(run())
+    assert answer_a["rank"] == 2
+    assert answer_b["rank"] == 1
+    assert "A" not in answer_b["text"] and "B" not in answer_a["text"]
+    assert sorted(row["rank"] for row in ledger.rows) == [1, 2]
 
 
 def test_daily_limit_is_read_from_one_common_setting(monkeypatch):

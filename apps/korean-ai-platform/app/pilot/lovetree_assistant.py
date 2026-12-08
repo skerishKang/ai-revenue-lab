@@ -383,7 +383,12 @@ class LovetreeAssistantModel:
             raw = json.loads(candidate)
         except (json.JSONDecodeError, TypeError):
             return _unavailable_answer()
-        return validate_model_answer(raw, request)
+        answer = validate_model_answer(raw, request)
+        # Keep execution evidence on this invocation's result. The model facade
+        # is a singleton, so reading its mutable last_rank later would race.
+        answer["_rank"] = self.last_rank
+        answer["_attempts"] = [dict(row) for row in self.last_attempts]
+        return answer
 
 
 def _utc_day() -> str:
@@ -428,7 +433,7 @@ class LovetreeAssistantService:
             status = answer["status"]
             text = answer["text"]
             if status in {"ok", "partial"}:
-                rank = getattr(self.model, "last_rank", None)
+                rank = answer.get("_rank")
             return {
                 "text": text,
                 "status": status,
