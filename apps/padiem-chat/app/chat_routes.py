@@ -798,7 +798,7 @@ async def _api_chat_stream_custom(request, timing, custom, uid, store, conversat
             return _custom_selection_unsupported(exc)
         except CustomProviderError as exc:
             return _custom_error_response(exc)
-        custom_answer = custom_result["answer"]
+        custom_answer = strip_turn_status_footer(custom_result["answer"]); custom_turn_fields = turn_status_fields(custom_result["answer"])
         custom_user = next((m["content"] for m in reversed(messages) if m["role"] == "user"), None)
 
         async def custom_body_iterator():
@@ -830,7 +830,7 @@ async def _api_chat_stream_custom(request, timing, custom, uid, store, conversat
                     if effective_project_id is not None:
                         custom_done["project_id"] = effective_project_id
                 from .claw_general_run_history import project_completed_chat_turn as _p7297; await _p7297(request, user_text=custom_user, answer=custom_answer, conversation_id=saved_id)
-            yield _public_sse("done", custom_done)
+            yield _public_sse("done", {**custom_done, **custom_turn_fields})
 
         async def custom_timing_iterator():
             try:
@@ -975,7 +975,7 @@ async def _api_chat_stream_calendar(request, timing, uid, messages, conversation
         if needs_native_calendar and native_result is None:
             return JSONResponse({"error": {"code": "calendar_unavailable", "message": "native calendar unavailable"}}, status_code=503), None, None
         if native_result is not None:
-            answer = str(native_result.get("answer", ""))
+            answer = strip_turn_status_footer(str(native_result.get("answer", ""))); native_turn_fields = turn_status_fields(str(native_result.get("answer", "")))
             async def native_body_iterator():
                 yield _public_sse("delta", {"delta": answer})
                 if uid is not None and store is not None and latest_user_text:
@@ -983,12 +983,12 @@ async def _api_chat_stream_calendar(request, timing, uid, messages, conversation
                         saved_id = await store.append_exchange(uid, conversation_id, latest_user_text, answer, product_scope=PRODUCT_SCOPE_CHAT)
                     except Exception:
                         saved_id = None
-                    done_payload = {"done": True}
+                    done_payload = {"done": True, **native_turn_fields}
                     if saved_id is not None:
                         done_payload["conversation_id"] = saved_id
                     yield _public_sse("done", done_payload)
                     return
-                yield _public_sse("done", {"done": True})
+                yield _public_sse("done", {"done": True, **native_turn_fields})
             async def native_timing_iterator():
                 try:
                     async for chunk in native_body_iterator():
@@ -1627,6 +1627,7 @@ async def api_chat(request: Request) -> JSONResponse:
         except CustomProviderError as exc:
             return _custom_error_response(exc)
         result, saved_id = {"answer": custom_result["answer"]}, None
+        result.update(turn_status_fields(result["answer"])); result["answer"] = strip_turn_status_footer(result["answer"])
         latest_user = next((m["content"] for m in reversed(messages) if m["role"] == "user"), None)
         if latest_user:
             try:
@@ -1730,12 +1731,12 @@ async def api_chat(request: Request) -> JSONResponse:
             return JSONResponse({"error": {"code": "calendar_unavailable", "message": "native calendar unavailable"}}, status_code=503)
         if native_result is not None:
             answer = native_result.get("answer", "")
-            result = {"answer": answer}
+            result = {"answer": strip_turn_status_footer(str(answer)), **turn_status_fields(str(answer))}
             if native_result.get("native_calendar") is not None:
                 result["native_calendar"] = native_result["native_calendar"]
             if uid is not None and store is not None and latest_user_text:
                 try:
-                    saved_id = await store.append_exchange(uid, conversation_id, latest_user_text, answer, product_scope=PRODUCT_SCOPE_CHAT)
+                    saved_id = await store.append_exchange(uid, conversation_id, latest_user_text, result["answer"], product_scope=PRODUCT_SCOPE_CHAT)
                 except Exception:
                     saved_id = None
             else:
@@ -1819,6 +1820,7 @@ async def api_chat(request: Request) -> JSONResponse:
     if project_files_used:
         result["project_files_used"] = project_files_used
 
+    result.update(turn_status_fields(result["answer"])); result["answer"] = strip_turn_status_footer(result["answer"])
     if uid is not None and store is not None:
         latest_user = next((item["content"] for item in reversed(messages) if item["role"] == "user"), None)
         if latest_user:

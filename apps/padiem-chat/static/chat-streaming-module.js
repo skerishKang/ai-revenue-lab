@@ -50,6 +50,11 @@
     if (window.PadiemChatLifecycle?.stripTurnStatusFooter) {
       answer = window.PadiemChatLifecycle.stripTurnStatusFooter(answer);
     }
+    // #9615 2차: show the parsed turn state on the surface. The done frame
+    // carries turn_status / turn_status_detail as its own fields; the footer
+    // text itself never renders. An unknown state (no final report) still
+    // gets an honest chip instead of silence.
+    window.PadiemChatLifecycle?.renderTurnStateChip?.(article, data);
     // Chat/Claw separation: the completion belongs to the product that submitted it, even
     // when the user navigated to the other product while it was in flight.
     deps.conversationState.setProduct?.(contextSnapshot.product);

@@ -195,3 +195,31 @@ def test_fake_model_error_then_one_retry_then_handover():
         make_auto_continuation_message("이어가기"),
     ]
     assert auto_continuation_allowed(thread) is False
+
+
+def test_public_projection_carries_turn_status_but_not_footer_text():
+    """#9615 2차: 완료 경로도 상태 필드를 싣고 본문에는 푸터를 남기지 않는다."""
+    from app.public_chat import public_chat_result
+
+    answer = "한 것: 수정\n확인 결과: 다시 읽음\n[turn-status: complete]"
+    fields = turn_status_fields(answer)
+    internal = {"answer": strip_turn_status_footer(answer), **fields}
+    public = public_chat_result(internal)
+    assert public["turn_status"] == "complete"
+    assert "[turn-status:" not in public["answer"]
+    in_progress = turn_status_fields("작업 중\n[turn-status: in-progress] next: 출력 확인")
+    public2 = public_chat_result({"answer": "작업 중", **in_progress})
+    assert public2["turn_status"] == "in_progress"
+    assert public2["turn_status_detail"] == "next: 출력 확인"
+
+
+def test_completed_paths_pin_stripped_store_and_fields():
+    """#9615 2차 보정: 완료(비스트림) 경로도 저장 본문에 푸터를 남기지 않는다."""
+    route_source = (Path(__file__).resolve().parents[1] / "app" / "chat_routes.py").read_text(
+        encoding="utf-8"
+    )
+    # 메인·커스텀 완료 경로는 답을 벗긴 뒤 상태 필드를 싣는다.
+    pin = 'result.update(turn_status_fields(result["answer"])); result["answer"] = strip_turn_status_footer(result["answer"])'
+    assert route_source.count(pin) == 2
+    # 캘린더 완료 경로는 벗긴 result["answer"]를 저장한다(원본 answer 아님).
+    assert 'store.append_exchange(uid, conversation_id, latest_user_text, result["answer"], product_scope=PRODUCT_SCOPE_CHAT)' in route_source

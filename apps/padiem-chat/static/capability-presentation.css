@@ -131,6 +131,25 @@
   display: none;
 }
 
+/* #9615 2차: turn-end state chip. The footer text itself never renders; only
+ * the parsed state (and its one-line detail) from the done frame appears. */
+.capability-turn-state {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 4px 9px;
+  border-radius: var(--radius-pill);
+  font-size: 11px;
+  font-weight: 750;
+  background: var(--capability-soft);
+  color: var(--accent-strong);
+}
+
+.capability-turn-state[data-turn-status="needs_confirmation"],
+.capability-turn-state[data-turn-status="unknown"] {
+  color: var(--danger);
+}
+
 /* #5573 §7: the elapsed clock is secondary to the stage, so it stays quiet and
  * keeps a fixed digit width while it ticks. */
 .capability-elapsed {
