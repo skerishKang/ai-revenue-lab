@@ -300,7 +300,7 @@ class QueueStoreClient:
         client = entry[1] if entry is not None and entry[0] is loop else None
         if client is None:
             client = httpx.AsyncClient(
-                timeout=httpx.Timeout(timeout, connect=3.0),
+                timeout=httpx.Timeout(timeout, connect=3.0),  # tier-limit-keep: 3 existing receiver connection budget
                 follow_redirects=False,
             )
             self._clients[loop_key] = (loop, client)
@@ -360,7 +360,7 @@ class QueueStoreClient:
         timeout_seconds = (FINISH_PC_OUTPUT_TIMEOUT_SECONDS if method == "finish_pc_output"
                            else self._timeout)
         client_options: dict[str, Any] = {
-            "timeout": httpx.Timeout(timeout_seconds, connect=3.0),
+            "timeout": httpx.Timeout(timeout_seconds, connect=3.0),  # tier-limit-keep: 3 existing receiver connection budget
             "follow_redirects": False,
         }
         factory = self._client_factory or httpx.AsyncClient
