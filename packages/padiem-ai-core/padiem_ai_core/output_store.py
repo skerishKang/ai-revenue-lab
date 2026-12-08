@@ -213,21 +213,33 @@ class OutputStore:
                 "tail": tail, "truncated": truncated}
 
     def commit_staged(self, staged: Path, *, handle: str, owner: str, source: str,
-                      size: int, sha256: str) -> dict:
-        """Verify a staged file in blocks, then adopt it on the same filesystem."""
+                      size: int, sha256: str, defer_metadata: bool = False,
+                      timings: dict | None = None) -> dict:
+        """Verify and durably publish the body before any deferred metadata."""
         self.cleanup()
         path = self._path(handle, owner)
         published = path.exists()
+        started = time.perf_counter()
         preview = _verified_file_preview(path if published else staged, size=size,
                                          sha256=sha256, preview_chars=self.preview_chars)
+        if timings is not None:
+            timings["verification_ms"] = (time.perf_counter() - started) * 1000.0
         if not published:
             path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             os.utime(staged, None)
             os.replace(staged, path)
+            started = time.perf_counter()
             _sync_directory(path.parent)
             _sync_directory(staged.parent)
-        write_output_state(path.with_suffix(".json"), {"source": source})
+            if timings is not None:
+                timings["fsync_ms"] = (time.perf_counter() - started) * 1000.0
+        if not defer_metadata:
+            self.write_metadata(handle, owner=owner, source=source)
         return {"handle": handle, **preview}
+
+    def write_metadata(self, handle: str, *, owner: str, source: str) -> None:
+        """Write publication metadata separately from the already durable body."""
+        write_output_state(self._path(handle, owner).with_suffix(".json"), {"source": source})
 
     def read_bytes(self, handle: str, *, owner: str, offset: int, length: int) -> bytes:
         """Read raw bytes in the caller's bounded window."""
