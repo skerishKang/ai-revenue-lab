@@ -240,6 +240,65 @@ def _decision(primary_id, fallback_ids):
 
 
 @pytest.mark.asyncio
+async def test_scout_late_first_byte_succeeds_within_deadline(monkeypatch):
+    """#9591 follow-up: a scout completion whose provider answers late (but
+    inside the deadline) succeeds on the first rank — the completed lane
+    waits for the whole draft instead of cutting at the streaming bound."""
+    from app.pilot.b14_timeout_policy import first_byte_bound_is_attempt_total
+
+    seen = []
+
+    async def late_call(**kwargs):
+        seen.append(first_byte_bound_is_attempt_total())
+        await asyncio.sleep(0.02)
+        return {"choices": [{"message": {"content": json.dumps(GOOD, ensure_ascii=False)}}]}
+
+    def fake_resolve(model_id, product_tier="free"):
+        return _decision("free-primary-placeholder", ["free-fallback-placeholder"])
+
+    monkeypatch.setattr(scout_runtime, "resolve_manual_route", fake_resolve, raising=False)
+    import app.pilot.router_core as router_core
+    monkeypatch.setattr(router_core, "resolve_manual_route", fake_resolve)
+    monkeypatch.setattr(tier_fallback, "effective_tier_default", lambda: "free-primary-placeholder")
+
+    client = FormalFreeScoutClient(caller=late_call)
+    text = await client.complete(system="draft", user="{}")
+    assert json.loads(text)["title"] == GOOD["title"]
+    assert client.last_rank == 1
+    # Scout runs on the completed lane; the gateway marks every completed
+    # attempt attempt-total (#9591 (b)). Direct client calls in isolation
+    # keep the default False — the mark is the gateway's, proved in
+    # test_7156. Here we only pin that the late answer still completes.
+    assert seen == [False]
+
+
+@pytest.mark.asyncio
+async def test_scout_fast_error_advances_immediately(monkeypatch):
+    """A fast failure on the first rank advances at once to the next rank."""
+    calls = []
+
+    async def fake_call(**kwargs):
+        calls.append(kwargs["model_id"])
+        if len(calls) == 1:
+            raise RuntimeError("busy")
+        return {"choices": [{"message": {"content": json.dumps(GOOD, ensure_ascii=False)}}]}
+
+    def fake_resolve(model_id, product_tier="free"):
+        return _decision("free-primary-placeholder", ["free-fallback-placeholder"])
+
+    monkeypatch.setattr(scout_runtime, "resolve_manual_route", fake_resolve, raising=False)
+    import app.pilot.router_core as router_core
+    monkeypatch.setattr(router_core, "resolve_manual_route", fake_resolve)
+    monkeypatch.setattr(tier_fallback, "effective_tier_default", lambda: "free-primary-placeholder")
+
+    client = FormalFreeScoutClient(caller=fake_call)
+    text = await client.complete(system="draft", user="{}")
+    assert json.loads(text)["title"] == GOOD["title"]
+    assert calls == ["free-primary-placeholder", "free-fallback-placeholder"]
+    assert client.last_rank == 2
+
+
+@pytest.mark.asyncio
 async def test_primary_failure_advances_to_second_rank(monkeypatch):
     calls = []
 
