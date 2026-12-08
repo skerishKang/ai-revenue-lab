@@ -106,7 +106,7 @@ def parse_turn_status(answer: Any) -> dict[str, Any]:
     else:
         status = _EN_STATUS[match.group(3).lower()]
         detail = (match.group(4) or "").strip()
-    return {"status": status, "detail": detail[:500], "found": True}
+    return {"status": status, "detail": detail[:500], "found": True}  # tier-limit-keep: 3 bound the footer detail echo
 
 
 # ── automatic continuation guard ─────────────────────────────────────────────
@@ -115,7 +115,7 @@ def parse_turn_status(answer: Any) -> dict[str, Any]:
 # loop cannot spin forever; every injected message is recorded with a system
 # marker so it never mixes with the person's own words.
 
-MAX_AUTO_CONTINUATIONS = 3
+MAX_AUTO_CONTINUATIONS = 3  # tier-limit-keep: 6 bound consecutive system continuations
 AUTO_CONTINUATION_MARKER = "[시스템 이어가기]"
 _AUTO_CONTINUATION_PREFIX = AUTO_CONTINUATION_MARKER
 
@@ -152,7 +152,7 @@ def auto_continuation_allowed(messages: Any) -> bool:
 def make_auto_continuation_message(note: str) -> dict[str, str]:
     """Build the single marked system message a continuation turn carries."""
 
-    clean = " ".join(str(note or "").split())[:500]
+    clean = " ".join(str(note or "").split())[:500]  # tier-limit-keep: 3 bound the injected note
     return {
         "role": "system",
         "content": f"{AUTO_CONTINUATION_MARKER} {clean}".strip(),
