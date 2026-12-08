@@ -67,10 +67,63 @@
     }
   }
 
+  // Pill label composition shared with product-capabilities: a verified
+  // administrator on a member tier reads role + short grade, never grade alone.
+  window.PadiemTierPillLabel = Object.freeze({
+    compose(selectedTier) {
+      const label = gradeNames[english() ? "en" : "ko"][selectedTier] || "";
+      if (selectedTier === "admin" || window.PadiemTierSelection?.isAdministrator?.() !== true) return label;
+      const short = { free: "Free", plus: "Plus", pro: "Pro", max: "Max" }[selectedTier] || selectedTier;
+      return `${english() ? "Admin" : "관리자"} · ${short}`;
+    },
+  });
+
   function setHidden(control, hidden) {
     const label = control.closest("label");
     if (label) label.hidden = hidden;
     control.disabled = hidden;
+  }
+
+  function openByokSettings() {
+    window.PadiemTierSelection?.close?.();
+    const dialog = document.getElementById("settingsDialog");
+    if (dialog && !dialog.open) {
+      if (typeof dialog.showModal === "function") dialog.showModal();
+      else dialog.setAttribute("open", "");
+    }
+    const section = document.getElementById("byokSettingsSection");
+    if (section) section.scrollIntoView({ block: "start" });
+    document.getElementById("modeCustomTitle")?.focus({ preventScroll: true });
+  }
+
+  // The BYOK form lives in the settings window; the popover keeps one link.
+  let byokObserver = null;
+  function placeByokSection() {
+    const host = document.getElementById("byokSettingsHost");
+    const section = document.querySelector("section.mode-custom-section");
+    if (host && section && section.parentElement !== host) host.appendChild(section);
+    const panel = document.getElementById("modePresentationPanel");
+    if (!panel) return;
+    let link = panel.querySelector("#modeByokSettingsLink");
+    if (!link) {
+      link = document.createElement("button");
+      link.type = "button";
+      link.className = "mode-custom-action";
+      link.id = "modeByokSettingsLink";
+      link.dataset.byokSettingsLink = "true";
+      link.addEventListener("click", openByokSettings);
+      const truth = panel.querySelector("[data-mode-truth]");
+      if (truth) truth.after(link); else panel.appendChild(link);
+    }
+    link.textContent = english() ? "Register your API key in Settings" : "내 API 키는 설정에서 등록";
+    if (host && section && section.parentElement === host && panel.querySelector("#modeByokSettingsLink")) {
+      byokObserver?.disconnect();
+    }
+  }
+
+  if (typeof MutationObserver === "function" && document.body) {
+    byokObserver = new MutationObserver(() => placeByokSection());
+    byokObserver.observe(document.body, { childList: true, subtree: true });
   }
 
   function place() {
@@ -79,6 +132,7 @@
       const list = tierPanel.querySelector(".mode-option-list");
       if (list) list.after(root); else tierPanel.appendChild(root);
     }
+    placeByokSection();
   }
 
   function syncGradeBanner() {
@@ -248,6 +302,9 @@
   });
   window.addEventListener("focus", () => void refresh({ preserveDraft: true }));
   window.addEventListener("padiem:gradechange", syncGradeBanner);
+  if (typeof window.addEventListener === "function") {
+    window.addEventListener("padiem:open-byok-settings", openByokSettings);
+  }
 
   window.PadiemConversationOptions = Object.freeze({
     addToRequest(payload, contextSnapshot) {
