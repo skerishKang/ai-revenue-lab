@@ -1,7 +1,7 @@
 {
   "mock_local": {
     "outcome": "ok",
-    "state_count": 151,
+    "state_count": 152,
     "state": [
       "_workspace_metadata_store",
       "account_data_db",
@@ -133,6 +133,7 @@
       "queue_client",
       "request_telemetry_enabled",
       "saved_output_store",
+      "session_identity_cache",
       "settings",
       "shared_login_flow",
       "site_feedback_admin_authorizer",
@@ -192,6 +193,7 @@
       "history_store",
       "account_data_db",
       "worker_cache_generation",
+      "session_identity_cache",
       "feedback_store",
       "ops_audit_store",
       "persona_key_store",
@@ -340,7 +342,7 @@
   },
   "b14_local": {
     "outcome": "ok",
-    "state_count": 154,
+    "state_count": 155,
     "state": [
       "_workspace_metadata_store",
       "account_data_db",
@@ -475,6 +477,7 @@
       "queue_client",
       "request_telemetry_enabled",
       "saved_output_store",
+      "session_identity_cache",
       "settings",
       "shared_login_flow",
       "site_feedback_admin_authorizer",
@@ -537,6 +540,7 @@
       "history_store",
       "account_data_db",
       "worker_cache_generation",
+      "session_identity_cache",
       "feedback_store",
       "ops_audit_store",
       "persona_key_store",
@@ -702,7 +706,7 @@
   },
   "host_gates_off": {
     "outcome": "ok",
-    "state_count": 153,
+    "state_count": 154,
     "state": [
       "_workspace_metadata_store",
       "account_data_db",
@@ -836,6 +840,7 @@
       "queue_client",
       "request_telemetry_enabled",
       "saved_output_store",
+      "session_identity_cache",
       "settings",
       "shared_login_flow",
       "site_feedback_admin_authorizer",
@@ -893,7 +898,7 @@
   },
   "edge_on": {
     "outcome": "ok",
-    "state_count": 153,
+    "state_count": 154,
     "state": [
       "_workspace_metadata_store",
       "account_data_db",
@@ -1027,6 +1032,7 @@
       "queue_client",
       "request_telemetry_enabled",
       "saved_output_store",
+      "session_identity_cache",
       "settings",
       "shared_login_flow",
       "site_feedback_admin_authorizer",
@@ -1081,7 +1087,7 @@
   },
   "connector_on": {
     "outcome": "ok",
-    "state_count": 153,
+    "state_count": 154,
     "state": [
       "_workspace_metadata_store",
       "account_data_db",
@@ -1215,6 +1221,7 @@
       "queue_client",
       "request_telemetry_enabled",
       "saved_output_store",
+      "session_identity_cache",
       "settings",
       "shared_login_flow",
       "site_feedback_admin_authorizer",
