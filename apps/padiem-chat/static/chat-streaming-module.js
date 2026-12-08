@@ -725,6 +725,23 @@
         deps.setNote(error.message || deps.uiT("claw-b54-session-expired"), "error");
         deps.openAuthDialog();
       }
+      // #9632: the model this turn resolved to is no longer served (the saved
+      // tier points at a model the registry dropped, after the server's own
+      // next-candidate retry). Clear the saved tier back to this account's
+      // grade default and resend the turn exactly once; never for the custom
+      // lane, whose provider/model choice is the customer's own key binding.
+      if (error && error.code === "model_unavailable" && !explicitRetry
+          && !window.PadiemCustomSelection?.get?.()) {
+        const tierSelection = window.PadiemTierSelection;
+        const availableTiers = tierSelection?.available?.() || [];
+        const defaultTier = tierSelection?.isAdministrator?.()
+          ? "admin" : (availableTiers[availableTiers.length - 1] || "free");
+        tierSelection?.set?.(defaultTier);
+        deps.setNote(deps.uiT("model-unavailable-retrying"), "status");
+        deps.inFlight = false;
+        article?.remove?.();
+        return requestAnswer(outboundMessages, skill, attachment, contextSnapshot, clawGeneralRequest, true);
+      }
       // An explicit retry replays the failed turn with that turn's own run
       // handle. When the server accepts it, reading the inherited handle back
       // reports it as still processing and never ends the retry turn; when the
