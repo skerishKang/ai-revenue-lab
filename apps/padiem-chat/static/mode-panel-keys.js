@@ -4,10 +4,11 @@
   function open(panel, pill, customOption) {
     if (!panel || !pill) return;
     window.PadiemConversationOptions?.syncBanner?.();
-    // #9601 follow-up: the grade list stays visible so the chosen grade is
-    // seen in the popover (members see their own ladder, administrators all).
+    // #9601 follow-up (보정): the grade list shows only for a verified
+    // administrator, who picks the grade here. Members keep the #9569
+    // hidden list; their grade stays account-fixed.
     const list = panel.querySelector(".mode-option-list");
-    if (list) list.hidden = false;
+    if (list) list.hidden = window.PadiemTierSelection?.isAdministrator?.() !== true;
     panel.hidden = false;
     pill.setAttribute("aria-expanded", "true");
     const depth = panel.querySelector("#conversationDepth");

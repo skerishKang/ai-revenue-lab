@@ -65,7 +65,7 @@
   const TIER_COPY = Object.freeze({
     ko: Object.freeze({
       label: "AI 등급",
-      title: "등급 · 모델 · 생각 깊이",
+      title: "등급 · 생각 깊이",
       description: "등급은 계정에서 정해지며 여기서 바꾸지 않습니다.",
       truth: "더 높은 등급의 모델을 사용하려면 업그레이드가 필요합니다.",
       available: "사용 가능",
@@ -80,7 +80,7 @@
     }),
     en: Object.freeze({
       label: "AI tier",
-      title: "Grade · model · reasoning",
+      title: "Grade · reasoning",
       description: "Your grade is set by your account and does not change here.",
       truth: "Upgrade is required to use higher-tier models.",
       available: "Available",
@@ -1857,9 +1857,12 @@
     const title = modePanel.querySelector("[data-mode-title]");
     const description = modePanel.querySelector("[data-mode-description]");
     const truth = modePanel.querySelector("[data-mode-truth]");
-    if (title) title.textContent = copy.title;
-    // #9601 follow-up: administrators pick the grade here; members keep the
-    // account-fixed wording.
+    // #9601 follow-up (보정): only administrators get the model title;
+    // members keep the original grade title (they do not pick a model).
+    if (title) title.textContent = (adminAvailable && adminVerified)
+      ? (document.documentElement.lang === "en" ? "Grade · model · reasoning" : "등급 · 모델 · 생각 깊이")
+      : copy.title;
+    // Administrators pick the grade here; members keep the account-fixed wording.
     if (description) description.textContent = (adminAvailable && adminVerified)
       ? (document.documentElement.lang === "en" ? "Choose a grade to check." : "점검할 등급을 고르세요.")
       : copy.description;

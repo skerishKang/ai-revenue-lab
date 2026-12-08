@@ -79,9 +79,9 @@ def test_tier_panel_signals_scroll_and_last_action_can_be_reached(browser, url, 
             backgroundImage:s.backgroundImage,lastText:last?.textContent?.trim(),lastTop:last?.getBoundingClientRect().top};
         }""")
         assert state["top"] >= 0 and state["bottom"] <= 844, (width, theme, state)
-        # #9601 후속: 등급 목록은 보인다(회원은 자기 등급 사다리만). 넘침량은
-        # 아래 관리자 패널의 넘침보다 작아야 한다(비교는 관리자 상태 측정 뒤에 한다).
-        assert panel.locator(".mode-option-list").is_visible(), state
+        # 회원 패널은 짧다(#9569 그대로): 등급 목록이 숨는다. 넘침량은 아래 관리자
+        # 패널의 넘침보다 작아야 한다(비교는 관리자 상태 측정 뒤에 한다).
+        assert panel.locator(".mode-option-list").is_hidden(), state
         assert panel.locator("[data-my-grade]").is_visible(), state
         member_overflow = state["scrollHeight"] - state["clientHeight"]
         if theme == "padiem-glass":

@@ -111,7 +111,7 @@ def _custom_section() -> str:
 def test_picker_title_and_byok_copy_match_the_owner_contract() -> None:
     # 패널 제목은 실제 렌더로 관찰한다(국어 화면 기준).
     member = run_capabilities_scenario("mode_tiers")
-    assert member["panelTitle"] == "등급 · 모델 · 생각 깊이"
+    assert member["panelTitle"] == "등급 · 생각 깊이"
     # 구조 계약(문구 표): BYOK 문구 표 자체는 데이터 계약이라 문자열로 남긴다.
     custom_copy = _custom_copy_block()
     assert 'heading: "내 API 키"' in custom_copy
