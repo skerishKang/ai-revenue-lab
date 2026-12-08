@@ -48,6 +48,10 @@
     "type": "NoneType"
   },
   {
+    "name": "session_identity_cache",
+    "type": "SessionIdentityCache"
+  },
+  {
     "name": "feedback_store",
     "type": "NoneType"
   },

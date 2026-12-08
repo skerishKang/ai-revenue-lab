@@ -52,6 +52,8 @@ TASK_COUNTS = {
     "lovetree_ops_outbox.py": 2,
     "ops_alert_delivery.py": 2,
     "pc_helper_maintenance_host.py": 1,
+    # #9565 판정: 등급 해석 단일 비행(single-flight) 태스크 1개. 완료 콜백으로 항목을 정리한다.
+    "session_identity_cache.py": 1,
     "worker_cache_generation.py": 1,
 }
 
