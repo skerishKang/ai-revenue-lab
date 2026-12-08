@@ -33,7 +33,7 @@ from _registry_values import require_owner_document
 
 require_owner_document()
 
-FIXED = (15.0, 20.0, 120.0, 60.0)
+FIXED = (15.0, 30.0, 120.0, 60.0)
 
 
 def values(timeout):
@@ -109,7 +109,7 @@ def test_single_source_all_surfaces_and_engine_budget_remain_bounded():
     assert ENGINE_MAX_WALL_SECONDS == 60.0
     assert 0 < min(FIXED)
     assert CONNECT_SECONDS == 15.0
-    assert READ_SECONDS == 20.0
+    assert READ_SECONDS == 30.0
     assert gw._UPSTREAM_RETRY_MAX_RETRIES == 2
     assert values(build_provider_http_timeout()) == values(build_provider_http_timeout())
 

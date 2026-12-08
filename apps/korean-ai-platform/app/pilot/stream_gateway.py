@@ -91,6 +91,13 @@ logger = logging.getLogger("korean-ai-platform.pilot.stream-preview")
 
 _STREAM_PREVIEW_PATH = "/v1/chat/completions/stream-preview"
 
+#: #9632: pre-answer thought fragments are buffered without committing the
+#: response to this attempt, so a stall after thinking but before any answer
+#: text can still fall back to the next candidate. Past this many buffered
+#: thought characters the attempt commits and streams as before; the cap
+#: bounds how long a thinking-only attempt can delay the response.
+_PRE_VISIBLE_THOUGHT_CHAR_LIMIT = 8192  # tier-limit-keep: 3 buffered pre-answer thought cap, not a usage grade
+
 
 def _request_id() -> str:
     return f"b14stream_{uuid.uuid4().hex[:12]}"
@@ -1060,11 +1067,14 @@ async def pilot_stream_preview(request: Request, *, parsed_body: Any | None = No
                 )
 
                 initial_events: list[StreamEvent] = []
+                thought_chars = 0
+                priming_ttft_ms: int | None = None
                 try:
                     # Buffer only pre-visible events. A recoverable provider failure
                     # before the first nonblank token may retry this same route once,
                     # then try the next owner-tier candidate. Once a visible token is
-                    # selected, this route is final.
+                    # selected, this route is final. #9632: thought fragments alone
+                    # do not select the route (see the cap below).
                     dispatched = True
                     try:
                         async with _first_token_attempt_scope(
@@ -1077,20 +1087,35 @@ async def pilot_stream_preview(request: Request, *, parsed_body: Any | None = No
                                 except StopAsyncIteration as exc:
                                     raise MalformedUpstreamResponse() from exc
                                 initial_events.append(event)
+                                # #9632: buffered thought is emitted only at
+                                # commit, so capture the first visible byte's
+                                # arrival here to keep ttft meaning what it
+                                # meant before buffering.
+                                if priming_ttft_ms is None and (
+                                    event.tool_call is not None
+                                    or (isinstance(event.delta_content, str)
+                                        and bool(event.delta_content.strip()))
+                                    or (isinstance(event.delta_thought, str)
+                                        and bool(event.delta_thought.strip()))
+                                ):
+                                    priming_ttft_ms = int((time.perf_counter() - attempt_started) * 1000)  # tier-limit-keep: 3 second-to-millisecond conversion of the buffered first visible byte, not a bound
                                 if event.done or event.tool_call is not None or (
                                     isinstance(event.delta_content, str)
                                     and bool(event.delta_content.strip())
                                 ):
                                     break
-                                # thought-summary stream: a thinking-summary
-                                # fragment is a first byte. Waiting for answer
-                                # text here would let the 15-second first-byte
-                                # timeout fire while the model is still thinking.
-                                if (
-                                    isinstance(event.delta_thought, str)
-                                    and bool(event.delta_thought.strip())
-                                ):
-                                    break
+                                # #9632: a thinking-summary fragment is a first
+                                # byte at the transport layer (the idle bound
+                                # applies from here), but it is not answer text.
+                                # Buffer it without committing: if this attempt
+                                # then stalls or fails, no answer text has been
+                                # sent yet, so the chain can still fall back.
+                                # Past the cap the attempt commits and the
+                                # buffered thought streams out as before.
+                                if isinstance(event.delta_thought, str) and event.delta_thought:
+                                    thought_chars += len(event.delta_thought)
+                                    if thought_chars >= _PRE_VISIBLE_THOUGHT_CHAR_LIMIT:
+                                        break
                     except TimeoutError as exc:
                         timeout_reason = (
                             "chain_budget" if chain_limits_attempt else "attempt_total"
@@ -1167,6 +1192,8 @@ async def pilot_stream_preview(request: Request, *, parsed_body: Any | None = No
                         break
                     raise
 
+                if ledger is not None and priming_ttft_ms is not None:
+                    ledger.ttft_ms = priming_ttft_ms
                 return StreamingResponse(
                     _stream_body(
                         iterator,

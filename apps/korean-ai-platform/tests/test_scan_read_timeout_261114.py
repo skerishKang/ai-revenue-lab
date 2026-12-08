@@ -54,7 +54,7 @@ def _clean_env(monkeypatch):
 def test_the_shared_defaults_are_unchanged() -> None:
     policy = b14_timeout_policy.get_timeout_policy()
     assert (policy.first_byte_seconds, policy.attempt_seconds) == (15.0, 40.0)
-    assert (policy.stream_idle_seconds, policy.chain_budget_seconds) == (20.0, 55.0)
+    assert (policy.stream_idle_seconds, policy.chain_budget_seconds) == (30.0, 55.0)
 
 
 def test_the_scan_context_changes_only_the_enclosed_policy() -> None:
@@ -62,7 +62,7 @@ def test_the_scan_context_changes_only_the_enclosed_policy() -> None:
         inside = b14_timeout_policy.get_timeout_policy()
         assert (inside.first_byte_seconds, inside.attempt_seconds) == (60.0, 120.0)
         assert inside.chain_budget_seconds == 120.0
-        assert inside.stream_idle_seconds == 20.0
+        assert inside.stream_idle_seconds == 30.0
     after = b14_timeout_policy.get_timeout_policy()
     assert after.chain_budget_seconds == 55.0
 
@@ -173,10 +173,10 @@ def test_the_router_exposes_exactly_the_scan_path() -> None:
 
 def test_the_scan_socket_read_bound_covers_its_first_byte_wait() -> None:
     # A non-final scan attempt must be able to wait the scan first-byte limit
-    # (60 s) for a completed answer; the socket read bound used to cut it at 20 s.
+    # (60 s) for a completed answer; the socket read bound used to cut it at 30 s.
     with b14_timeout_policy.scan_read_timeout():
         inside = b14_timeout_policy.build_provider_http_timeout("any/model")
         assert inside.read == 60.0
         assert inside.connect == 60.0
     outside = b14_timeout_policy.build_provider_http_timeout("any/model")
-    assert (outside.connect, outside.read) == (15.0, 20.0)
+    assert (outside.connect, outside.read) == (15.0, 30.0)

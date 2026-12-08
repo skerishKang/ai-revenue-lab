@@ -151,7 +151,9 @@ async def test_the_idle_limit_after_the_first_token_is_unchanged():
     with final_completed_attempt(True):
         with pytest.raises(ProviderAttemptTimeout) as raised:
             await _read([(0.0, b"data: first-token\n\n"), (0.5, b"data: late\n\n")])
-    assert raised.value.reason == "attempt_total"
+    # #9632: the idle bound fired, so the reason names it (the ledger maps
+    # stream_idle back to attempt_total; see UpstreamTimeout).
+    assert raised.value.reason == "stream_idle"
 
 
 # ---------------------------------------------------------- gateway level
