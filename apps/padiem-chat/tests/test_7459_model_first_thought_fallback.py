@@ -252,6 +252,35 @@ def test_7459_ndjson_and_json_retry_when_primary_ends_empty_after_thought(monkey
     assert json.loads(json_res.body)["answer"] == "JSON 폴백 답변"
 
 
+def test_9632_fallback_widens_to_static_grade_default_when_central_pair_is_gone(monkeypatch):
+    """#9632: both central candidates name the failed model -> static default.
+
+    A disabled (not-ok) resolution stays fail-closed: no widening.
+    """
+    removed = "gone/model-9632"
+    default_model = "static/default-9632"
+
+    async def _gone_pair(request, tier_id):
+        return SimpleNamespace(ok=True, model_id=removed, fallback_model_id=removed)
+
+    monkeypatch.setattr(route_runtime, "resolve_chat_tier_route", _gone_pair)
+    monkeypatch.setattr(
+        route_runtime, "_static_chat_route", lambda tier: (default_model, None),
+    )
+    req = SimpleNamespace()
+    assert asyncio.run(
+        route_runtime.resolve_chat_fallback_model_id(req, "max", failed_model_id=removed)
+    ) == default_model
+
+    async def _disabled(request, tier_id):
+        return SimpleNamespace(ok=False, model_id=None, fallback_model_id=None)
+
+    monkeypatch.setattr(route_runtime, "resolve_chat_tier_route", _disabled)
+    assert asyncio.run(
+        route_runtime.resolve_chat_fallback_model_id(req, "max", failed_model_id=removed)
+    ) is None
+
+
 def test_7459_never_retries_after_answer_delta_or_on_dispatch_guard_denial(monkeypatch):
     _setup_tier_and_auth(monkeypatch)
     monkeypatch.setattr(routes, "create_guard_from_request", lambda *a, **kw: asyncio.sleep(0))

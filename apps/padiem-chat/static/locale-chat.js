@@ -201,6 +201,7 @@
       "stream-done-duplicate": "AI 스트리밍 완료 신호가 중복되었습니다.",
       "stream-incomplete": "AI 스트리밍 답이 완료되지 않았습니다. 다시 시도해 주세요.",
       "answer-cancelled-note": "답변 만들기를 취소했습니다. 완성되지 않은 내용은 저장하거나 내보낼 수 없습니다.",
+      "model-unavailable-retrying": "선택한 AI 모델을 사용할 수 없어 기본 모델로 다시 시도하고 있습니다.",
     },
     en: {
       "orchestration-thought-summary-label": "Thought summary",
@@ -399,6 +400,7 @@
       "stream-done-duplicate": "The streaming completion signal was duplicated.",
       "stream-incomplete": "The streaming answer did not complete. Please try again.",
       "answer-cancelled-note": "Answer generation was cancelled. Incomplete content cannot be saved or exported.",
+      "model-unavailable-retrying": "The selected AI model is unavailable; retrying with the default model.",
     }
   };
 })();

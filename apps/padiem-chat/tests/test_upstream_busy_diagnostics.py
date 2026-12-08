@@ -62,6 +62,14 @@ def test_upstream_error_mappings_distinguish_rate_limiting_and_binding():
     assert generic_err.code == "upstream_error"
     assert generic_err.code != rate_limited.code
 
+    # 6. #9632: a model B14 no longer declares maps to a distinct 502
+    # model_unavailable (still >=500, so the model-first lane retries its
+    # next candidate; the browser keys its clear-and-retry-once on the code).
+    unsupported_err = _chat_error("unsupported_model")
+    assert unsupported_err.status_code == 502
+    assert unsupported_err.code == "model_unavailable"
+    assert unsupported_err.code != generic_err.code
+
 
 def test_translate_execution_error_from_padiem_ai_core():
     """Verify translation of product-neutral ExecutionRuntimeError into B62 ChatRuntimeError."""
