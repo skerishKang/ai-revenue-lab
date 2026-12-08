@@ -151,6 +151,8 @@ def create_app() -> Starlette:
 
     # #9586: lovetree 전용 초안 창구. 저장·수정 API는 추가하지 않는다.
     from app.pilot.scout_draft_routes import router as scout_draft_router
+    # #9622: capture 대화만 제공하고 칸 제안은 사용자 검토 뒤 호출자가 적용한다.
+    from app.pilot.lovetree_assistant_routes import router as lovetree_assistant_router
     from app.pilot.ui import router as pilot_ui_router
     from starlette.routing import Route as StarletteRoute
 
@@ -165,6 +167,7 @@ def create_app() -> Starlette:
         *provider_register_router.routes,
         *scan_read_router.routes,
         *scout_draft_router.routes,
+        *lovetree_assistant_router.routes,
     ]:
         new_route = StarletteRoute(
             path="/api/pilot" + route.path,
