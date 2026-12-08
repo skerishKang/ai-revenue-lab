@@ -31,7 +31,7 @@ LOVETREE_APP_ID_HEADER = "x-padiem-app-id"
 LOVETREE_APP_KEY_HEADER = "x-padiem-app-key"
 LOVETREE_REQUEST_BODY_MAX_BYTES = 65536  # tier-limit-keep: 1 bounded capture context
 LOVETREE_HEARTBEAT_SECONDS = 12.0  # tier-limit-keep: 1 agreed 10--15 second connection keepalive
-LOVETREE_TEXT_CHUNK_CHARS = 24
+LOVETREE_TEXT_CHUNK_CHARS = 24  # tier-limit-keep: 3 small caller text chunks
 _JSON_HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
 _SSE_HEADERS = {
     "Cache-Control": "no-cache, no-transform",

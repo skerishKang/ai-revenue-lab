@@ -25,16 +25,24 @@ from .scout_draft import (
 LOVETREE_FIRST_BYTE_SECONDS = SCOUT_FIRST_BYTE_SECONDS
 LOVETREE_ATTEMPT_SECONDS = SCOUT_ATTEMPT_SECONDS
 LOVETREE_BUDGET_SECONDS = SCOUT_RESPONSE_DEADLINE_SECONDS
-LOVETREE_MESSAGE_TURN_LIMIT = 8
-LOVETREE_MESSAGE_MAX_CHARS = 2000
-LOVETREE_TREE_LIMIT = 20
-LOVETREE_TREE_TAG_LIMIT = 5
-LOVETREE_DAILY_LIMIT_DEFAULT = 20
-LOVETREE_ANSWER_MAX_CHARS = 1200
-LOVETREE_TITLE_MAX_CHARS = 80
-LOVETREE_TAG_LIMIT = 10
-LOVETREE_TAG_MAX_CHARS = 50
-LOVETREE_MEMO_MAX_CHARS = 2000
+LOVETREE_MESSAGE_TURN_LIMIT = 8  # tier-limit-keep: 3 agreed caller context bound
+LOVETREE_MESSAGE_MAX_CHARS = 2000  # tier-limit-keep: 3 agreed per-turn bound
+LOVETREE_TREE_LIMIT = 20  # tier-limit-keep: 3 agreed summary count bound
+LOVETREE_TREE_TAG_LIMIT = 5  # tier-limit-keep: 3 agreed top-tag count bound
+LOVETREE_DAILY_LIMIT_DEFAULT = 20  # tier-limit-keep: 5 common free-member daily setting
+LOVETREE_ANSWER_MAX_CHARS = 1200  # tier-limit-keep: 3 short Korean answer bound
+LOVETREE_TITLE_MAX_CHARS = 80  # tier-limit-keep: 3 receiving draft-field bound
+LOVETREE_TAG_LIMIT = 10  # tier-limit-keep: 3 bounded optional proposal list
+LOVETREE_TAG_MAX_CHARS = 50  # tier-limit-keep: 3 receiving proposal-tag bound
+LOVETREE_MEMO_MAX_CHARS = 2000  # tier-limit-keep: 3 receiving memo-field bound
+LOVETREE_URL_MAX_CHARS = 2048  # tier-limit-keep: 3 receiving video-url bound
+LOVETREE_VIDEO_TEXT_MAX_CHARS = 200  # tier-limit-keep: 3 public video metadata bound
+LOVETREE_DRAFT_TAG_LIMIT = 50  # tier-limit-keep: 3 current draft context bound
+LOVETREE_CONTEXT_TAG_MAX_CHARS = 100  # tier-limit-keep: 3 caller tag-label bound
+LOVETREE_DRAFT_MEMO_MAX_CHARS = 4000  # tier-limit-keep: 3 current memo context bound
+LOVETREE_MOMENT_COUNT_MAX = 1_000_000  # tier-limit-keep: 3 receiving summary-number bound
+LOVETREE_TREE_NAME_MAX_CHARS = 200  # tier-limit-keep: 3 caller tree-summary bound
+_MILLISECONDS_PER_SECOND = 1000  # tier-limit-keep: 3 elapsed-ms ledger unit
 LOVETREE_STATUSES = frozenset({"ok", "partial", "unavailable", "limited"})
 _REQUEST_FIELDS = frozenset({"mode", "capture", "messages", "user_hash"})
 _CAPTURE_FIELDS = frozenset({"video", "draft", "trees"})
@@ -162,15 +170,15 @@ def validate_lovetree_input(value: Any) -> dict[str, Any]:
     video = capture["video"]
     if not isinstance(video, dict) or set(video) != _VIDEO_FIELDS:
         raise LovetreeRequestError("capture video fields are invalid")
-    url = _required_text(video["url"], maximum=2048, field="video url")
+    url = _required_text(video["url"], maximum=LOVETREE_URL_MAX_CHARS, field="video url")
     parsed_url = urlsplit(url)
     if parsed_url.scheme not in {"http", "https"} or not parsed_url.netloc:
         raise LovetreeRequestError("video url is invalid")
     normalized_video = {
         "url": url,
-        "id": _required_text(video["id"], maximum=200, field="video id"),
-        "title": _required_text(video["title"], maximum=200, field="video title"),
-        "channel": _required_text(video["channel"], maximum=200, field="video channel"),
+        "id": _required_text(video["id"], maximum=LOVETREE_VIDEO_TEXT_MAX_CHARS, field="video id"),
+        "title": _required_text(video["title"], maximum=LOVETREE_VIDEO_TEXT_MAX_CHARS, field="video title"),
+        "channel": _required_text(video["channel"], maximum=LOVETREE_VIDEO_TEXT_MAX_CHARS, field="video channel"),
         "start_seconds": _seconds(video["start_seconds"], field="video start"),
         "end_seconds": _seconds(video["end_seconds"], field="video end"),
     }
@@ -184,8 +192,9 @@ def validate_lovetree_input(value: Any) -> dict[str, Any]:
         raise LovetreeRequestError("draft tree id is invalid")
     normalized_draft = {
         "title": _bounded_text(draft["title"], maximum=LOVETREE_TITLE_MAX_CHARS, field="draft title"),
-        "tags": _string_list(draft["tags"], limit=50, maximum=100, field="draft tags"),
-        "memo": _bounded_text(draft["memo"], maximum=4000, field="draft memo"),
+        "tags": _string_list(draft["tags"], limit=LOVETREE_DRAFT_TAG_LIMIT,
+                             maximum=LOVETREE_CONTEXT_TAG_MAX_CHARS, field="draft tags"),
+        "memo": _bounded_text(draft["memo"], maximum=LOVETREE_DRAFT_MEMO_MAX_CHARS, field="draft memo"),
         "tree_id": tree_id.strip() if isinstance(tree_id, str) and tree_id.strip() else None,
     }
     if normalized_draft["tree_id"] is not None and not _ID.fullmatch(normalized_draft["tree_id"]):
@@ -202,14 +211,14 @@ def validate_lovetree_input(value: Any) -> dict[str, Any]:
         if not isinstance(summary_id, str) or not _ID.fullmatch(summary_id) or summary_id in seen_trees:
             raise LovetreeRequestError("tree summary id is invalid")
         if (isinstance(tree["moment_count"], bool) or not isinstance(tree["moment_count"], int)
-                or not 0 <= tree["moment_count"] <= 1_000_000):
+                or not 0 <= tree["moment_count"] <= LOVETREE_MOMENT_COUNT_MAX):
             raise LovetreeRequestError("tree moment count is invalid")
         seen_trees.add(summary_id)
         normalized_trees.append({
             "id": summary_id,
-            "name": _required_text(tree["name"], maximum=200, field="tree name"),
+            "name": _required_text(tree["name"], maximum=LOVETREE_TREE_NAME_MAX_CHARS, field="tree name"),
             "tags": _string_list(tree["tags"], limit=LOVETREE_TREE_TAG_LIMIT,
-                                 maximum=100, field="tree tags"),
+                                 maximum=LOVETREE_CONTEXT_TAG_MAX_CHARS, field="tree tags"),
             "moment_count": tree["moment_count"],
         })
     messages = value["messages"]
@@ -400,13 +409,13 @@ class LovetreeAssistantService:
                 "text": text,
                 "status": status,
                 "rank": rank,
-                "elapsed_ms": max(0, int((self.clock() - started) * 1000)),
+                "elapsed_ms": max(0, int((self.clock() - started) * _MILLISECONDS_PER_SECOND)),  # tier-limit-keep: 3 nonnegative duration
                 "proposals": answer["proposals"],
             }
         finally:
             await self.ledger.record(
                 status=status,
-                elapsed_ms=max(0, int((self.clock() - started) * 1000)),
+                elapsed_ms=max(0, int((self.clock() - started) * _MILLISECONDS_PER_SECOND)),  # tier-limit-keep: 3 nonnegative duration
                 rank=rank,
                 char_count=len(text),
             )

@@ -9,13 +9,13 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import math
 import os
 import sqlite3
 import threading
 import time
 from typing import Any
 
+from .scout_draft_runtime import SCOUT_CLIENT_KEY_ENV
 from .lovetree_assistant import (
     LOVETREE_ATTEMPT_SECONDS,
     LOVETREE_BUDGET_SECONDS,
@@ -27,21 +27,10 @@ from .lovetree_assistant import (
 
 logger = logging.getLogger("korean-ai-platform.pilot.lovetree-assistant")
 
-LOVETREE_CLIENT_KEY_ENV = "PADIEM_LOVETREE_ASSISTANT_CLIENT_KEY"
+LOVETREE_CLIENT_KEY_ENV = SCOUT_CLIENT_KEY_ENV
 LOVETREE_STORE_PATH_ENV = "PADIEM_LOVETREE_ASSISTANT_STORE_PATH"
 LOVETREE_DAILY_LIMIT_ENV = "PADIEM_LOVETREE_ASSISTANT_DAILY_LIMIT"
 LOVETREE_MAX_OUTPUT_TOKENS = 700  # tier-limit-keep: 3 short prose plus optional field proposals
-
-
-def _setting_seconds(name: str, default: float) -> float:
-    raw = os.environ.get(name)
-    if raw is None or not str(raw).strip():
-        return default
-    try:
-        value = float(raw)
-    except (TypeError, ValueError):
-        return default
-    return value if math.isfinite(value) and value > 0 else default
 
 
 def daily_limit_setting() -> int:

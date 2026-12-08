@@ -59,7 +59,6 @@ SERVICE_PROOF_BINDING = "PADIEM_B14_SERVICE_PROOF_SECRET"
 OBSERVABILITY_BINDING = "PADIEM_GRAFANA_OTLP_TOKEN"
 SENSENOVA_BINDING = "PADIEM_SENSENOVA_API_KEY"
 SCOUT_CLIENT_KEY_BINDING = "PADIEM_LOVETREE_SCOUT_CLIENT_KEY"
-LOVETREE_ASSISTANT_CLIENT_KEY_BINDING = "PADIEM_LOVETREE_ASSISTANT_CLIENT_KEY"
 
 # Cloudflare binding identifier shape. Anything else is not a binding name and
 # must not be turned into a credential handle by attribute probing.
@@ -184,7 +183,6 @@ def credential_binding_names() -> tuple[str, ...]:
         OBSERVABILITY_BINDING,
         SENSENOVA_BINDING,
         SCOUT_CLIENT_KEY_BINDING,
-        LOVETREE_ASSISTANT_CLIENT_KEY_BINDING,
     })
     return tuple(sorted(names))
 
@@ -430,6 +428,12 @@ def build_local_env() -> LocalEnv:
 
 def _apply_security_headers(headers: list[tuple[bytes, bytes]]) -> list[tuple[bytes, bytes]]:
     replaced = {name.lower() for name in SECURITY_HEADERS}
+    is_sse = any(
+        name.lower() == b"content-type" and value.lower().startswith(b"text/event-stream")
+        for name, value in headers
+    )
+    if is_sse:
+        replaced.discard(b"cache-control")
     kept = [(name, value) for name, value in headers if name.lower() not in replaced]
     for name, value in SECURITY_HEADERS.items():
         kept.append((name.encode("ascii"), value.encode("ascii")))

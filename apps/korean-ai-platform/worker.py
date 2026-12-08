@@ -79,8 +79,7 @@ _FIXED_ENV_KEYS = frozenset({
     "PADIEM_LOVETREE_SCOUT_FREE_MODEL",
     "PADIEM_LOVETREE_SCOUT_FREE_FALLBACK_MODEL",
     "PADIEM_LOVETREE_SCOUT_STORE_PATH",
-    # #9622: capture 대화 창구의 앱 인증·전용 장부·공통 일일 한도.
-    "PADIEM_LOVETREE_ASSISTANT_CLIENT_KEY",
+    # #9622: capture 대화 창구의 전용 장부·공통 일일 한도(앱 키는 scout와 공유).
     "PADIEM_LOVETREE_ASSISTANT_STORE_PATH",
     "PADIEM_LOVETREE_ASSISTANT_DAILY_LIMIT",
 })
@@ -253,6 +252,8 @@ def _apply_env_once(overrides: dict[str, str]) -> None:
         "BUSINESS14_ATTEMPT_TIMEOUT_SECONDS",
         "BUSINESS14_STREAM_IDLE_TIMEOUT_SECONDS",
         "BUSINESS14_CHAIN_BUDGET_SECONDS",
+        "PADIEM_LOVETREE_ASSISTANT_STORE_PATH",
+        "PADIEM_LOVETREE_ASSISTANT_DAILY_LIMIT",
     }
     for _env_key, _value in overrides.items():
         if _env_key in _NON_SECRET_ENV_KEYS:
