@@ -16,7 +16,8 @@ import time
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-SCOUT_RESPONSE_DEADLINE_SECONDS = 8.0  # tier-limit-keep: 3 caller response deadline, background calculation continues
+SCOUT_RESPONSE_DEADLINE_SECONDS = 6.0  # tier-limit-keep: 3 caller response deadline, background calculation continues
+SCOUT_FIRST_BYTE_SECONDS = 2.5  # tier-limit-keep: 3 per-rank first-token bound before advancing
 SCOUT_MAX_BACKGROUND_JOBS = 4  # tier-limit-keep: 3 서버 보호용 동시 실행 수, 사용량 한도 아님
 SCOUT_TITLE_MAX_CHARS = 80  # tier-limit-keep: 3 agreed lovetree input contract, not a usage grade
 SCOUT_TAG_CANDIDATE_LIMIT = 50  # tier-limit-keep: 3 agreed request catalog bound
@@ -48,7 +49,8 @@ class ScoutCache(Protocol):
 
 
 class ScoutLedger(Protocol):
-    async def record(self, *, outcome: str, elapsed_ms: int, rank: int | None = None) -> None: ...
+    async def record(self, *, outcome: str, elapsed_ms: int, rank: int | None = None,
+                     attempts: list[dict[str, Any]] | None = None) -> None: ...
 
 
 class InMemoryScoutCache:
@@ -67,10 +69,12 @@ class InMemoryScoutLedger:
     def __init__(self):
         self.rows: list[dict[str, Any]] = []
 
-    async def record(self, *, outcome: str, elapsed_ms: int, rank: int | None = None):
+    async def record(self, *, outcome: str, elapsed_ms: int, rank: int | None = None,
+                     attempts: list[dict[str, Any]] | None = None):
         self.rows.append({
             "app_id": "lovetree", "task": "scout_draft", "outcome": outcome,
             "elapsed_ms": elapsed_ms, "rank": rank,
+            "attempts": [dict(a) for a in attempts] if attempts else [],
         })
 
 
@@ -140,6 +144,7 @@ def public_scout_context(request: dict[str, Any]) -> dict[str, Any]:
 def render_public_prompt(request: dict[str, Any]) -> tuple[str, str]:
     return (
         "Return only a JSON object with title, tags, new_tag_suggestions and emotions. "
+        "No explanation before or after the JSON. "
         "Each tag has key and confidence (high, medium or low). Use only supplied tag keys. "
         "Suggest at most three new tags and at most two supplied emotions. Draft only.",
         json.dumps(public_scout_context(request), ensure_ascii=False, separators=(",", ":")),
@@ -243,12 +248,13 @@ def model_response_text(response: Any) -> str:
     return content.strip()
 
 
-@dataclass(frozen=True)
+@dataclass
 class ScoutModel:
     """A provider-neutral facade over the formal B14 model path; ids stay out."""
 
     complete: Any
     last_rank: int | None = None
+    last_attempts: list[dict[str, Any]] | None = None
 
     async def generate(self, request: dict[str, Any]) -> dict[str, Any]:
         system, user = render_public_prompt(request)
@@ -304,7 +310,8 @@ class ScoutDraftService:
                 return _empty_draft()
         finally:
             elapsed = max(0, int((self.clock() - started) * 1000))
-            await self.ledger.record(outcome=outcome, elapsed_ms=elapsed, rank=rank)
+            await self.ledger.record(outcome=outcome, elapsed_ms=elapsed, rank=rank,
+                                     attempts=getattr(self.model, "last_attempts", None))
 
     async def _calculate_and_reuse(self, request, key):
         try:

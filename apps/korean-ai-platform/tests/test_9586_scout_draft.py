@@ -46,6 +46,27 @@ GOOD = {
 }
 FAKE_SECRET = "client-only-fake-secret-never-a-real-key-0123456789"
 
+def _ok_stream(text: str, delay: float = 0.0):
+    """Async-generator stand-in for the streaming provider call."""
+    from app.pilot.stream_types import StreamEvent
+
+    async def gen():
+        if delay:
+            await asyncio.sleep(delay)
+        yield StreamEvent(delta_content=text)
+        yield StreamEvent(done=True)
+
+    return gen()
+
+
+def _empty_stream():
+    from app.pilot.stream_types import StreamEvent
+
+    async def gen():
+        yield StreamEvent(done=True)
+
+    return gen()
+
 
 def req(**changes):
     value = dict(REQUEST)
@@ -145,7 +166,7 @@ async def test_ledger_is_lovetree_scout_only_with_duration_and_no_user_quota():
     assert row["outcome"] == "ok"
     assert row["elapsed_ms"] >= 0
     assert row["rank"] is None
-    assert set(row) == {"app_id", "task", "outcome", "elapsed_ms", "rank"}
+    assert set(row) == {"app_id", "task", "outcome", "elapsed_ms", "rank", "attempts"}
 
 
 @pytest.mark.asyncio
@@ -227,10 +248,9 @@ async def test_scout_late_first_byte_succeeds_within_deadline(monkeypatch):
 
     seen = []
 
-    async def late_call(**kwargs):
+    def late_call(**kwargs):
         seen.append(first_byte_bound_is_attempt_total())
-        await asyncio.sleep(0.02)
-        return {"choices": [{"message": {"content": json.dumps(GOOD, ensure_ascii=False)}}]}
+        return _ok_stream(json.dumps(GOOD, ensure_ascii=False), delay=0.02)
 
     def fake_resolve(model_id, product_tier="free"):
         return _decision("free-primary-placeholder", ["free-fallback-placeholder"])
@@ -256,11 +276,11 @@ async def test_scout_fast_error_advances_immediately(monkeypatch):
     """A fast failure on the first rank advances at once to the next rank."""
     calls = []
 
-    async def fake_call(**kwargs):
+    def fake_call(**kwargs):
         calls.append(kwargs["model_id"])
         if len(calls) == 1:
             raise RuntimeError("busy")
-        return {"choices": [{"message": {"content": json.dumps(GOOD, ensure_ascii=False)}}]}
+        return _ok_stream(json.dumps(GOOD, ensure_ascii=False))
 
     def fake_resolve(model_id, product_tier="free"):
         return _decision("free-primary-placeholder", ["free-fallback-placeholder"])
@@ -281,11 +301,11 @@ async def test_scout_fast_error_advances_immediately(monkeypatch):
 async def test_primary_failure_advances_to_second_rank(monkeypatch):
     calls = []
 
-    async def fake_call(**kwargs):
+    def fake_call(**kwargs):
         calls.append(kwargs["model_id"])
         if len(calls) == 1:
             raise RuntimeError("busy")
-        return {"choices": [{"message": {"content": json.dumps(GOOD, ensure_ascii=False)}}]}
+        return _ok_stream(json.dumps(GOOD, ensure_ascii=False))
 
     def fake_resolve(model_id, product_tier="free"):
         return _decision("free-primary-placeholder", ["free-fallback-placeholder"])
@@ -300,6 +320,7 @@ async def test_primary_failure_advances_to_second_rank(monkeypatch):
     assert json.loads(text)["title"] == GOOD["title"]
     assert calls == ["free-primary-placeholder", "free-fallback-placeholder"]
     assert client.last_rank == 2
+    assert [a["outcome"] for a in client.last_attempts] == ["error", "success"]
 
 
 @pytest.mark.asyncio
@@ -308,9 +329,9 @@ async def test_registry_reorder_moves_scout(monkeypatch):
 
     seen = []
 
-    async def fake_call(**kwargs):
+    def fake_call(**kwargs):
         seen.append(kwargs["model_id"])
-        return {"choices": [{"message": {"content": json.dumps(GOOD, ensure_ascii=False)}}]}
+        return _ok_stream(json.dumps(GOOD, ensure_ascii=False))
 
     def fake_resolve(model_id, product_tier="free"):
         primary, *rest = ("swapped-placeholder", "original-placeholder")
@@ -557,9 +578,9 @@ def real_request_scope(tmp_path, monkeypatch):
 async def test_real_route_answers_primary_when_secrets_prepared(real_request_scope):
     calls = []
 
-    async def fake_call(**kwargs):
+    def fake_call(**kwargs):
         calls.append(kwargs["model_id"])
-        return {"choices": [{"message": {"content": json.dumps(GOOD, ensure_ascii=False)}}]}
+        return _ok_stream(json.dumps(GOOD, ensure_ascii=False))
 
     client = FormalFreeScoutClient(caller=fake_call)
     text = await client.complete(system="draft", user="{}")
@@ -572,11 +593,11 @@ async def test_real_route_answers_primary_when_secrets_prepared(real_request_sco
 async def test_real_route_falls_to_second_when_primary_call_fails(real_request_scope):
     calls = []
 
-    async def fake_call(**kwargs):
+    def fake_call(**kwargs):
         calls.append(kwargs["model_id"])
         if len(calls) == 1:
             raise RuntimeError("busy")
-        return {"choices": [{"message": {"content": json.dumps(GOOD, ensure_ascii=False)}}]}
+        return _ok_stream(json.dumps(GOOD, ensure_ascii=False))
 
     client = FormalFreeScoutClient(caller=fake_call)
     text = await client.complete(system="draft", user="{}")
@@ -596,9 +617,102 @@ async def test_without_preparation_real_route_refuses(real_request_scope, monkey
     import app.pilot.platform_secrets as platform_secrets
     monkeypatch.setattr(platform_secrets, "ensure_route_secrets", _noop)
 
-    async def fake_call(**kwargs):
+    def fake_call(**kwargs):
         raise AssertionError("provider call must not happen without preparation")
 
     client = FormalFreeScoutClient(caller=fake_call)
     with pytest.raises(Exception):
         await client.complete(system="draft", user="{}")
+
+
+@pytest.mark.asyncio
+async def test_first_byte_timeout_advances_to_second_rank(monkeypatch):
+    calls = []
+    def fake_call(**kwargs):
+        calls.append(kwargs['model_id'])
+        if len(calls) == 1:
+            return _ok_stream(json.dumps(GOOD, ensure_ascii=False), delay=5.0)
+        return _ok_stream(json.dumps(GOOD, ensure_ascii=False))
+    def fake_resolve(model_id, product_tier="free"):
+        return _decision("free-primary-placeholder", ["free-fallback-placeholder"])
+    monkeypatch.setattr(scout_runtime, "resolve_manual_route", fake_resolve, raising=False)
+    import app.pilot.router_core as router_core
+    monkeypatch.setattr(router_core, "resolve_manual_route", fake_resolve)
+    monkeypatch.setattr(tier_fallback, "effective_tier_default", lambda: "free-primary-placeholder")
+    client = FormalFreeScoutClient(caller=fake_call, first_byte_seconds=0.05, budget_seconds=6.0)
+    text = await client.complete(system="draft", user="{}")
+    assert json.loads(text)["title"] == GOOD["title"]
+    assert calls == ["free-primary-placeholder", "free-fallback-placeholder"]
+    assert client.last_rank == 2
+    assert client.last_attempts[0]["outcome"] == "timeout"
+    assert client.last_attempts[1]["outcome"] == "success"
+
+
+@pytest.mark.asyncio
+async def test_empty_reply_advances_immediately(monkeypatch):
+    calls = []
+    def fake_call(**kwargs):
+        calls.append(kwargs['model_id'])
+        if len(calls) == 1:
+            return _empty_stream()
+        return _ok_stream(json.dumps(GOOD, ensure_ascii=False))
+    def fake_resolve(model_id, product_tier="free"):
+        return _decision("free-primary-placeholder", ["free-fallback-placeholder"])
+    monkeypatch.setattr(scout_runtime, "resolve_manual_route", fake_resolve, raising=False)
+    import app.pilot.router_core as router_core
+    monkeypatch.setattr(router_core, "resolve_manual_route", fake_resolve)
+    monkeypatch.setattr(tier_fallback, "effective_tier_default", lambda: "free-primary-placeholder")
+    client = FormalFreeScoutClient(caller=fake_call, first_byte_seconds=2.5, budget_seconds=6.0)
+    text = await client.complete(system="draft", user="{}")
+    assert json.loads(text)["title"] == GOOD["title"]
+    assert client.last_rank == 2
+    assert client.last_attempts[0]["outcome"] == "empty"
+
+
+@pytest.mark.asyncio
+async def test_all_slow_ranks_exhaust_budget_as_unavailable(monkeypatch):
+    def fake_call(**kwargs):
+        return _ok_stream(json.dumps(GOOD, ensure_ascii=False), delay=5.0)
+    def fake_resolve(model_id, product_tier="free"):
+        return _decision("free-primary-placeholder", ["free-fallback-placeholder"])
+    monkeypatch.setattr(scout_runtime, "resolve_manual_route", fake_resolve, raising=False)
+    import app.pilot.router_core as router_core
+    monkeypatch.setattr(router_core, "resolve_manual_route", fake_resolve)
+    monkeypatch.setattr(tier_fallback, "effective_tier_default", lambda: "free-primary-placeholder")
+    client = FormalFreeScoutClient(caller=fake_call, first_byte_seconds=0.05, budget_seconds=0.2)
+    import time as _time
+    started = _time.time()
+    try:
+        await client.complete(system="draft", user="{}")
+        raise AssertionError("must be unavailable")
+    except contract.ScoutModelUnavailable:
+        pass
+    assert _time.time() - started < 2.0
+    assert [a["outcome"] for a in client.last_attempts] == ["timeout", "timeout"]
+    assert client.last_rank is None
+
+
+@pytest.mark.asyncio
+async def test_normal_first_rank_success_records_rank_one(monkeypatch):
+    def fake_call(**kwargs):
+        return _ok_stream(json.dumps(GOOD, ensure_ascii=False))
+    def fake_resolve(model_id, product_tier="free"):
+        return _decision("free-primary-placeholder", ["free-fallback-placeholder"])
+    monkeypatch.setattr(scout_runtime, "resolve_manual_route", fake_resolve, raising=False)
+    import app.pilot.router_core as router_core
+    monkeypatch.setattr(router_core, "resolve_manual_route", fake_resolve)
+    monkeypatch.setattr(tier_fallback, "effective_tier_default", lambda: "free-primary-placeholder")
+    client = FormalFreeScoutClient(caller=fake_call)
+    text = await client.complete(system="draft", user="{}")
+    assert json.loads(text)["title"] == GOOD["title"]
+    assert client.last_rank == 1
+    assert client.last_attempts == [{"rank": 1, "outcome": "success", "first_token_ms": client.last_attempts[0]["first_token_ms"], "elapsed_ms": client.last_attempts[0]["elapsed_ms"]}]
+
+
+def test_scout_uses_streaming_not_completed_lane():
+    import inspect
+    src = inspect.getsource(FormalFreeScoutClient.complete)
+    assert "stream_platform_chat_completions" in src
+    assert "call_platform_chat_completions" not in src
+    assert "final_completed_attempt" not in src
+
