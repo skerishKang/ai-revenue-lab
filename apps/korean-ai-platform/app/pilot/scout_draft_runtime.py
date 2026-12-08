@@ -197,14 +197,15 @@ class FormalFreeScoutClient:
             if remaining_budget <= 0:
                 break
             attempt_started = time.perf_counter()
-            first_token_ms: int | None = None
+            first_token_at: int | None = None
+            first_token: int | None = None
             outcome = "error"
             text = ""
             try:
                 text = await self._stream_rank(
                     call, current, primary, messages, attempt_started, remaining_budget,
                 )
-                first_token_ms = text[1]
+                first_token = text[1]
                 text = text[0]
                 outcome = "success" if text.strip() else "empty"
                 if outcome == "success":
@@ -218,17 +219,17 @@ class FormalFreeScoutClient:
                 outcome = "empty"
             except Exception:
                 outcome = "error"
-            elapsed_ms = int((time.perf_counter() - attempt_started) * 1000)
+            elapsed_value = int((time.perf_counter() - attempt_started) * 1000)
             attempt = {
                 "rank": rank,
                 "outcome": outcome,
-                "first_token_ms": first_token_ms,
-                "elapsed_ms": elapsed_ms,
+                "first_token_ms": first_token,
+                "elapsed_ms": elapsed_value,
             }
             self.last_attempts.append(attempt)
             logger.warning(
                 "scout_attempt rank=%d outcome=%s first_token_ms=%s elapsed_ms=%d",
-                rank, outcome, first_token_ms, elapsed_ms,
+                rank, outcome, first_token, elapsed_value,
             )
             if outcome == "success":
                 self.last_rank = rank
@@ -258,11 +259,11 @@ class FormalFreeScoutClient:
             transport=self.transport,
         )
         parts: list[str] = []
-        first_token_ms: int | None = None
+        first_token_at: int | None = None
         saw_done = False
         iterator = stream.__aiter__()
         while True:
-            if first_token_ms is None:
+            if first_token_at is None:
                 wait = min(self.first_byte_seconds, remaining_budget)
                 try:
                     event = await asyncio.wait_for(iterator.__anext__(), timeout=wait)
@@ -277,8 +278,8 @@ class FormalFreeScoutClient:
                     break
             delta = getattr(event, "delta_content", None)
             if isinstance(delta, str) and delta:
-                if first_token_ms is None:
-                    first_token_ms = int((time.perf_counter() - attempt_started) * 1000)
+                if first_token_at is None:
+                    first_token_at = int((time.perf_counter() - attempt_started) * 1000)
                 parts.append(delta)
             if getattr(event, "done", False):
                 saw_done = True
@@ -289,7 +290,7 @@ class FormalFreeScoutClient:
                 await closer()
             except Exception:
                 pass
-        if first_token_ms is None:
+        if first_token_at is None:
             # A done marker with no content is an empty reply, not a
             # first-byte timeout: the provider answered, just with nothing.
             if saw_done:
@@ -297,7 +298,7 @@ class FormalFreeScoutClient:
             raise _FirstByteTimeout()
         if not saw_done:
             raise _NoDoneMarker()
-        return "".join(parts).strip(), first_token_ms
+        return "".join(parts).strip(), first_token_at
 
 
 class _FirstByteTimeout(RuntimeError):
