@@ -74,6 +74,39 @@ def test_general_chat_still_none():
     assert _parse("안녕하세요")["op"] == "none"
 
 
+# ── #9613: an action word alone must not route a general request into the
+# calendar flow. Code/document asks that mention search/delete/add/edit stay
+# general; genuine calendar asks (object + action) keep the calendar flow.
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "검색·삭제 기능이 있는 파이썬 코드 100줄 써줘",
+        "검색 기능이 있는 파이썬 코드 써줘",
+        "삭제 기능이 있는 앱 코드 작성해줘",
+        "추가·수정 기능이 있는 문서 만들어줘",
+        "검색·삭제·추가·수정 기능 있는 코드",
+        "검색 삭제 추가 수정 코드",
+    ],
+)
+def test_action_word_only_prompts_stay_general(prompt):
+    assert _parse(prompt)["op"] == "none", prompt
+    assert nci.parse_native_calendar_intent(prompt, timezone_name=None)["op"] == "none", prompt
+
+
+@pytest.mark.parametrize(
+    "prompt, expected",
+    [
+        ("내일 3시 회의 잡아줘", "create_appointment"),
+        ("다음 주 금요일 일정 삭제해줘", "read"),
+        ("이번 주 일정 검색", "read"),
+        ("내일 회의 잡아줘", "clarify"),
+        ("캘린더에 일정 추가해줘", "clarify"),
+    ],
+)
+def test_real_calendar_prompts_keep_calendar_flow(prompt, expected):
+    assert _parse(prompt)["op"] == expected, prompt
+
+
 def test_reworded_meeting_prompts_are_not_calendar():
     variants = [
         "회의록 작성해줘",
