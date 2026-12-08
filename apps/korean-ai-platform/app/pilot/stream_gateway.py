@@ -430,11 +430,14 @@ async def _write_terminal_ledger(
 
     A request refused before its first event still consumed gateway work and
     may have made real provider attempts. Recording only the streamed cases
-    would leave every pre-token failure invisible.
+    would leave every pre-token failure invisible. #9632: a refusal before
+    any attempt (e.g. a requested model the catalog no longer declares) is
+    recorded too, with attempt_count 0 and the requested model id intact, so
+    a saved selection pointing at a removed model stays diagnosable.
     """
     from app.pilot.platform import _provider_mode
 
-    if ledger is None or _provider_mode() == "mock" or not ledger.attempts:
+    if ledger is None or _provider_mode() == "mock":
         return
     try:
         record = ledger.finish(
@@ -865,6 +868,24 @@ async def pilot_stream_preview(request: Request, *, parsed_body: Any | None = No
                 raw = await request.json()
             except (ValueError, UnicodeDecodeError):
                 return _invalid_json_response(request_id)
+
+        # #9632: open the ledger draft before validation, so a refusal here
+        # (a requested model the catalog no longer declares, invalid body)
+        # still leaves a terminal row naming the requested model. On the
+        # success path the draft below replaces this one wholesale (correct
+        # protocol, applied tier); this placeholder never reaches a stream.
+        try:
+            ledger = LedgerDraft(
+                log_id=new_log_id(), request_id=request_id, endpoint=request.url.path,
+                protocol="chat/completions", streaming=True,
+                requested_model_id=(
+                    raw.get("model") if isinstance(raw, dict)
+                    and isinstance(raw.get("model"), str) else None
+                ),
+                started_at=utc_now_iso(), origin=origin_from_headers(request.headers),
+            )
+        except Exception as ledger_exc:
+            skipped(request_id, ledger_exc)
 
         # Validate the exact manual ID before synchronous route admission.
         if isinstance(raw, dict) and isinstance(raw.get("model"), str):
