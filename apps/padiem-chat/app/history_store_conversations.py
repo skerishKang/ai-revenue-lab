@@ -669,39 +669,57 @@ class ConversationStore(StoreCore):
             user_id, cid, scope, limit,
         )
 
+    async def read_conversation_options(
+        self, user_id: str, conversation_id: str, *, product_scope: str,
+    ) -> dict | None:
+        # #9559: 공개 메서드로 둔다. COM2 queue 래퍼는 공개 이름만 안쪽
+        # 저장소로 넘기므로 _first를 직접 부르는 경로는 래퍼에서 닿지 않는다.
+        scope = _require_product_scope(product_scope)
+        try:
+            row = await self._first(
+                "SELECT model_options_json FROM conversations "
+                "WHERE id=? AND user_id=? AND product_scope=? AND deleted_at IS NULL",
+                conversation_id, user_id, scope,
+            )
+        except Exception as exc:
+            if "no such column: model_options_json" not in str(exc).lower():
+                raise
+            exists = await self.conversation_exists(user_id, conversation_id, product_scope=scope)
+            return {} if exists else None
+        if row is None:
+            return None
+        raw = json.loads(row["model_options_json"]) if row.get("model_options_json") else {}
+        return raw if isinstance(raw, dict) else {}
+
+    async def save_conversation_options(
+        self, user_id: str, conversation_id: str, options: dict, *, product_scope: str,
+        previous: dict | None = None,
+    ) -> bool:
+        scope = _require_product_scope(product_scope)
+        sql = (
+            "UPDATE conversations SET model_options_json=? "
+            "WHERE id=? AND user_id=? AND product_scope=? AND deleted_at IS NULL"
+        )
+        values: list[Any] = [json.dumps(options, separators=(",", ":")), conversation_id, user_id, scope]
+        if previous is not None:
+            sql += " AND model_options_json=?"
+            values.append(json.dumps(previous, separators=(",", ":")))
+        result = await self._run(sql, *values)
+        return _changed_rows(result) > 0
+
 
 async def read_conversation_options(
     store: ConversationStore, user_id: str, conversation_id: str, *, product_scope: str,
 ) -> dict | None:
-    scope = _require_product_scope(product_scope)
-    try:
-        row = await store._first(
-            "SELECT model_options_json FROM conversations "
-            "WHERE id=? AND user_id=? AND product_scope=? AND deleted_at IS NULL",
-            conversation_id, user_id, scope,
-        )
-    except Exception as exc:
-        if "no such column: model_options_json" not in str(exc).lower():
-            raise
-        exists = await store.conversation_exists(user_id, conversation_id, product_scope=scope)
-        return {} if exists else None
-    if row is None:
-        return None
-    raw = json.loads(row["model_options_json"]) if row.get("model_options_json") else {}
-    return raw if isinstance(raw, dict) else {}
+    # #9559: 공개 메서드로 맡긴다. 래퍼 저장소도 공개 이름으로 안쪽에 닿는다.
+    return await store.read_conversation_options(
+        user_id, conversation_id, product_scope=product_scope,
+    )
 
 async def save_conversation_options(
     store: ConversationStore, user_id: str, conversation_id: str, options: dict, *, product_scope: str,
     previous: dict | None = None,
 ) -> bool:
-    scope = _require_product_scope(product_scope)
-    sql = (
-        "UPDATE conversations SET model_options_json=? "
-        "WHERE id=? AND user_id=? AND product_scope=? AND deleted_at IS NULL"
+    return await store.save_conversation_options(
+        user_id, conversation_id, options, product_scope=product_scope, previous=previous,
     )
-    values: list[Any] = [json.dumps(options, separators=(",", ":")), conversation_id, user_id, scope]
-    if previous is not None:
-        sql += " AND model_options_json=?"
-        values.append(json.dumps(previous, separators=(",", ":")))
-    result = await store._run(sql, *values)
-    return _changed_rows(result) > 0
