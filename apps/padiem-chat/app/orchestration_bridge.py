@@ -509,6 +509,8 @@ class B62EngineOrchestrationBridge:
             system_instruction = f"{product_identity} {skill_instruction}"
         else:
             system_instruction = product_identity or skill_instruction
+        from .b14_client import _messages_for_b14
+
         request: dict[str, Any] = {
             "agent": {
                 "id": _safe_id("agent_id", agent_id),
@@ -523,7 +525,7 @@ class B62EngineOrchestrationBridge:
                 # caller's key, so it keeps its existing no-retry contract.
                 "model_policy": {"model": model_id, "max_retries": 0 if byok_selection is not None else 1},
             },
-            "messages": [dict(item) for item in messages],
+            "messages": _messages_for_b14(list(messages)),
             "trace_id": trace_id,
             "execution_context": {"trace_id": trace_id},
             "subject_id": subject_id if subject_id is not None else user_id,
