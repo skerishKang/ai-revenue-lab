@@ -29,7 +29,7 @@
       list: "runsList", empty: "runsEmpty", rows: ".sidebar-run-row",
       moreLabel: null },
   ];
-  var VISIBLE_LIMIT = 3;
+  var VISIBLE_LIMIT = 3;  // tier-limit-keep: 3 사이드바 구역 표시 개수(사용량 한도 아님)
   var expandedAll = {};
 
   function korean() {
@@ -89,7 +89,7 @@
     var saved = remembered && memory && typeof memory.read === "function"
       ? memory.read(zone.kind) : null;
     var collapsed = saved === false;
-    expandedAll[zone.kind] = false;
+    expandedAll[zone.kind] = false;  // tier-limit-keep: 3 표시 상태 기본값
 
     function apply() {
       section.classList.toggle("is-collapsed", collapsed);
