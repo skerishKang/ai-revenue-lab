@@ -219,12 +219,12 @@ def test_no_permission_hides_the_menu_and_the_role_status():
             guest.wait_for_selector("#gatePanel:not([hidden])", timeout=15000)
             hidden = guest.evaluate(
                 "() => ({nav: document.getElementById('adminNav').hidden,"
-                " badge: document.getElementById('roleBadge').hidden,"
+                " badge: document.getElementById('roleBadge'),"
                 " caption: document.getElementById('roleCaption').hidden,"
                 " navDisplay: getComputedStyle(document.getElementById('adminNav')).display,"
                 " content: document.getElementById('adminContent').hidden,"
                 " body: document.getElementById('contentBody').hidden})")
-            assert hidden == {"nav": True, "badge": True, "caption": True,
+            assert hidden == {"nav": True, "badge": None, "caption": True,
                               "navDisplay": "none", "content": True,
                               "body": False}, hidden
             admin = browser.new_page(viewport={"width": 1440, "height": 900})
@@ -235,8 +235,9 @@ def test_no_permission_hides_the_menu_and_the_role_status():
             admin.wait_for_selector("#adminNav:not([hidden])", timeout=15000)
             shown = admin.evaluate(
                 "() => ({nav: document.getElementById('adminNav').hidden,"
-                " badge: document.getElementById('roleBadge').hidden})")
-            assert shown == {"nav": False, "badge": False}, shown
+                " badge: document.getElementById('roleBadge'),"
+                " caption: document.getElementById('roleCaption').hidden})")
+            assert shown == {"nav": False, "badge": None, "caption": False}, shown
             browser.close()
     finally:
         server.shutdown()

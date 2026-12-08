@@ -74,7 +74,7 @@ def _mock(page, *, authorized=True, snapshot=None):
 
     def route_handler(route):
         path = urlparse(route.request.url).path
-        if path in ("/admin-models.html", "/admin-models.js", "/admin-models.css", "/padiem-tokens.css", "/admin-theme.css"):
+        if path in ("/admin-models.html", "/admin-models.js", "/admin-models.css", "/padiem-tokens.css", "/admin-theme.css", "/admin-frame.css", "/conversation-model-options.css", "/credential-slots.css", "/admin-model-ext.css", "/admin-view-only.css", "/admin-view-only.js", "/admin-model-ext.js", "/admin-conversation-options.js"):
             return route.fulfill(
                 status=200,
                 content_type=("text/html" if path.endswith(".html")
@@ -114,7 +114,7 @@ def test_compact_model_dashboard_preview_and_accessible_controls(width):
             page = browser.new_page(viewport={"width": width, "height": 910})
             seen = _mock(page)
             page.goto("https://chat.test/admin-models.html")
-            page.get_by_role("heading", name="모델과 사용 위치").wait_for()
+            page.get_by_role("heading", name="모델 관리").wait_for()
             page.get_by_text("미리보기 전용", exact=True).first.wait_for()
             assert page.locator("#modelCount").inner_text() == "2"
             assert page.locator("#sourceCount").inner_text() == "1 / 5 연결"
@@ -206,12 +206,13 @@ def test_glass_tone_matches_chat_palette_without_changing_admin_behavior(width):
             page = browser.new_page(viewport={"width": width, "height": 850})
             seen = _mock(page)
             page.goto("https://chat.test/admin-models.html")
-            page.get_by_role("heading", name="모델과 사용 위치").wait_for()
+            page.get_by_role("heading", name="모델 관리").wait_for()
             values = page.evaluate("""() => {
               const root = getComputedStyle(document.documentElement);
               const side = getComputedStyle(document.querySelector('.side'));
               const panel = getComputedStyle(document.querySelector('.panel'));
-              const header = getComputedStyle(document.querySelector('.header'));
+              const headerEl = document.querySelector('.header');
+              const header = headerEl ? getComputedStyle(headerEl) : null;
               return {
                 glassBg: root.getPropertyValue('--bg').trim(),
                 mutedAccent: root.getPropertyValue('--brand').trim(),
@@ -219,7 +220,7 @@ def test_glass_tone_matches_chat_palette_without_changing_admin_behavior(width):
                 sideColor: side.backgroundColor,
                 panel: panel.backgroundImage,
                 backdrop: panel.backdropFilter,
-                header: header.backgroundColor,
+                header: header ? header.backgroundColor : null,
                 overflow: document.documentElement.scrollWidth > innerWidth
               };
             }""")
@@ -231,7 +232,8 @@ def test_glass_tone_matches_chat_palette_without_changing_admin_behavior(width):
                 assert rgb(values["side"]) == SIDE_GRADIENT_RGB
             assert rgb(values["panel"]) == PANEL_RGB
             assert blur_px(values["backdrop"]) is not None
-            assert rgb(values["header"]) == HEADER_RGB
+            # #9555 PR1: 회색 머리띠를 없앤다. 유리 톤은 사이드바·패널이 계속 고정한다.
+            assert values["header"] is None or rgb(values["header"]) == HEADER_RGB
             assert values["overflow"] is False
             assert [request["method"] for request in seen] == ["GET", "GET", "GET"]
             assert not page.locator("#previewResult").is_visible()
@@ -248,14 +250,12 @@ def test_admin_brand_and_icons_match_chat_glass_without_ui_regressions(width):
             page = browser.new_page(viewport={"width": width, "height": 850})
             seen = _mock(page)
             page.goto("https://chat.test/admin-models.html")
-            page.get_by_role("heading", name="모델과 사용 위치").wait_for()
+            page.get_by_role("heading", name="모델 관리").wait_for()
             page.locator("#modelCount").get_attribute("id")
             assert page.locator(".brand-symbol").inner_text() == "P"
-            # 4 nav links, not the 3 this file was written against: #6682 (bbfb26f87,
-            # 2026-11-02) added the read-only 키 슬롯 상태 board with its own screen
-            # (credential-slots.html) and this same line-icon style, so the entry is
-            # an intentional admin destination rather than a stray control.
-            assert page.locator(".nav-link .nav-icon svg").count() == 4
+            # #9555 PR1: 한 메뉴. 모델 관리에 있어도 허브와 같은 왼쪽 메뉴를 쓴다
+            # (본체 7개 + 왼쪽 아래 서비스 홈 1개).
+            assert page.locator(".nav-link .nav-icon svg").count() == 8
             assert page.locator(".route-icon svg").count() == 3
             assert page.locator(".target-grid .product-icon").count() == 5
             assert page.locator("#helpBtn svg, #refreshBtn svg").count() == 2
