@@ -702,15 +702,11 @@ html body .app-shell .sidebar .sidebar-bottom {
   html body .app-shell .sidebar > :not(#historySection) {
     flex-shrink: 0;
   }
-  html body .app-shell .sidebar > :is(#projectsSection, #historySection, #runsSection):not([hidden]) {
-    flex-shrink: 1;
-    min-height: 0;
-  }
   /* #9579 redo: the column never scrolls as a whole. On short desktop
      viewports the upper zone bundle (projects, recent chats, recent work)
-     is the only scrollport; the bottom tools and account stack stay pinned
-     instead of being pushed past the viewport. The bundle scrolls as a
-     whole, so list rows keep their natural height. */
+     is the only scrollport (max-height block below); at ordinary heights
+     every zone keeps its main height. min-height stays with the later
+     rules below (projects 90px, list sections 120px). */
   html body .app-shell .sidebar :is(#projectsSection, #workspaceNav) {
     flex: 0 1 auto;
     min-height: 90px;
@@ -729,6 +725,13 @@ html body .app-shell .sidebar .sidebar-bottom {
        .sidebar-bottom and then intercept every pointer event aimed at the row.
        #historyList below stays the single scrollport for the conversation list. */
     overflow: hidden;
+  }
+  /* #9579 redo: with the new zone present the two list sections share the
+     grown column; this keeps the folded column exactly main-height while
+     the folded zone still occupies its own line below recent chats. */
+  html body .app-shell .sidebar :is(#historySection:not([hidden]), #runsSection:not([hidden]):not(.is-collapsed)) {
+    flex-basis: auto;
+    min-height: 0;
   }
   html body .app-shell .sidebar :is(#historySection, #runsSection).is-collapsed:not([hidden]),
   html body .app-shell .sidebar :is(#historySection, #runsSection) > .section-heading-row {
@@ -753,21 +756,20 @@ html body .app-shell .sidebar .sidebar-bottom {
      stack stay pinned. Both list sections keep natural height (capped
      lists), so rows stay readable instead of crushing to a sliver. */
   @media (max-height: 800px) {
-    html body .app-shell .sidebar > :is(#projectsSection, #historySection, #runsSection):not([hidden]) {
+    /* The sections must release their floor here: as direct children they
+       otherwise refuse to shrink and the stack spills past the viewport. */
+    html body .app-shell .sidebar > :is(#historySection:not([hidden]), #runsSection:not([hidden]):not(.is-collapsed)) {
       flex: 0 0 auto;
+      min-height: 0;
+    }
+    html body .app-shell .sidebar > #projectsSection:not([hidden]) {
+      flex-shrink: 1;
       min-height: 0;
     }
     html body .app-shell .sidebar :is(#historyList, #runsList) {
       flex: 0 0 auto;
+      min-height: 0;
       max-height: min(44dvh, 360px);
-    }
-    html body .app-shell .sidebar :is(.sidebar-bottom-tools, .sidebar-bottom) {
-      position: sticky;
-      bottom: 0;
-      flex-shrink: 0;
-    }
-    html body .app-shell .sidebar .sidebar-bottom {
-      margin-top: 0;
     }
   }
   html body .app-shell .sidebar .sidebar-bottom {
@@ -776,6 +778,18 @@ html body .app-shell .sidebar .sidebar-bottom {
     position: static;
     bottom: auto;
     /* Account stays in flex flow instead of covering the error row when lists expand. */
+  }
+  /* #9579 redo (after the base account rule): short desktop viewports pin
+     the bottom tools and account stack to the column bottom. */
+  @media (max-height: 800px) {
+    html body .app-shell .sidebar :is(.sidebar-bottom-tools, .sidebar-bottom) {
+      position: sticky;
+      bottom: 0;
+      flex-shrink: 0;
+    }
+    html body .app-shell .sidebar .sidebar-bottom {
+      margin-top: 0;
+    }
   }
 }
 
