@@ -75,7 +75,11 @@ param(
     [string]$LogPath = "",
     # Release anyway when a recent release log has no terminal marker
     # (another release may be in progress). A dry-run only warns.
-    [switch]$Force
+    [switch]$Force,
+    # #9590: the designated deploy folder. A run outside it (or from a shallow
+    # work clone) stops at the start with a warning instead of dying deep in
+    # step 2b. Empty: the script's own repo root ($PSScriptRoot\..\..).
+    [string]$DeployFolder = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -142,10 +146,45 @@ function Resolve-NpxRunner {
     throw "RELEASE_OS_FAIL: no usable npx.cmd on PATH for the front and pages steps; refusing to run with a re-parsing npx shim"
 }
 
+function Test-DeployFolder([string]$RepoRoot, [string]$Expected, [bool]$IsShallow) {
+    # #9590: the designated deploy folder is the guard. A run from any other
+    # folder — or from a shallow work clone whose history cannot answer the
+    # step-2b ancestry verdict — stops here at the start instead of dying
+    # deep in step 2b. Returns the reason "" (ok) or a short fail token.
+    if ($IsShallow) { return "shallow_clone" }
+    if (-not $Expected) { return "" }
+    $expectedFull = [IO.Path]::GetFullPath($Expected).TrimEnd('\')
+    $actualFull = [IO.Path]::GetFullPath($RepoRoot).TrimEnd('\')
+    if ($actualFull -ne $expectedFull) { return "deploy_folder_mismatch" }
+    return ""
+}
+
+function Assert-DeployFolder([string]$RepoRoot, [string]$Expected, [bool]$IsShallow) {
+    $reason = Test-DeployFolder $RepoRoot $Expected $IsShallow
+    if (-not $reason) { return }
+    $expectedText = if ($Expected) { [IO.Path]::GetFullPath($Expected) } else { "(script repo root)" }
+    Write-Host "RELEASE_ABORT=deploy_folder reason=$reason repo=$RepoRoot expected=$expectedText shallow=$IsShallow"
+    if ($reason -eq "shallow_clone") {
+        throw "STEP0_FAIL: shallow clone at $RepoRoot cannot answer the step-2b ancestry verdict; run from the designated deploy folder (expected $expectedText) with full history"
+    }
+    throw "STEP0_FAIL: run from the designated deploy folder (expected $expectedText, actual $RepoRoot); pass -DeployFolder to name it explicitly"
+}
+
 # The asset stamper (deploy/chat-release/stamp_index_html.mjs) versions the
 # deploy COPY of index.html; the repository file is never modified here.
 $Script:Stamper = Join-Path $PSScriptRoot "stamp_index_html.mjs"
 $Script:RepoRoot = (Resolve-Path (Join-Path (Join-Path $PSScriptRoot "..") "..")).Path
+# #9590: resolve the designated folder BEFORE step 1 and fail fast there.
+$Script:DeployFolder = if ($DeployFolder) { $DeployFolder } else { $Script:RepoRoot }
+$Script:IsShallowRepo = $false
+try {
+    & git -C $Script:RepoRoot rev-parse --is-shallow-repository 2>$null | Out-Null
+    if ($LASTEXITCODE -eq 0) {
+        $shallowOut = & git -C $Script:RepoRoot rev-parse --is-shallow-repository 2>$null
+        $Script:IsShallowRepo = ([string]$shallowOut).Trim() -eq "true"
+    }
+} catch { $Script:IsShallowRepo = $false }
+Assert-DeployFolder $Script:RepoRoot $Script:DeployFolder $Script:IsShallowRepo
 
 $Script:Summary = New-Object System.Collections.Generic.List[string]
 

@@ -1242,11 +1242,18 @@ class OrchestrationEngineService:
             return _service_error(exc.code, exc.safe_message, status_code=exc.status_code)
         if isinstance(exc, ExecutionRuntimeError):
             if _is_b14_model_error(exc):
+                # #9585: carry the provider's own HTTP status (503/429/504)
+                # in metadata so the Chat bridge can normalize the congestion
+                # fact instead of collapsing it to a generic code. The safe
+                # code itself is unchanged here.
+                metadata = exc.metadata.to_public_dict()
+                metadata["upstream_status_code"] = exc.upstream_status_code
                 return _service_error(
                     exc.code,
                     _B14_MODEL_ERROR_PUBLIC_MESSAGE,
                     status_code=_b14_model_error_status(exc),
                     retryable=exc.retryable,
+                    metadata=metadata,
                 )
             return _service_error("engine_internal_error", "Orchestration execution failed.", status_code=500)
         return None

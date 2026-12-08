@@ -19,10 +19,12 @@ error-code sanitising come from the existing long-context canary, so this step
 adds no new second, byte or count limit and no new credential. The answer text
 is never printed: a verdict line and a bounded error code only.
 
-Verdict contract (#5895 ④, CTO 2026-10-27):
+Verdict contract (#5895 ④, CTO 2026-10-27; #9585 narrowed):
   200, a non-empty answer and no error -> REAL_CHAT=PASS
-  provider-side 429 or 503             -> REAL_CHAT=PASS_PROVIDER_LIMIT (a pass)
+  provider congestion code (#9585)    -> REAL_CHAT=PASS_PROVIDER_LIMIT (a pass)
   anything else                        -> REAL_CHAT=FAIL and exit 1
+  A bare 429/503 status with a generic code (``upstream_error``,
+  ``no_safe_error_code`` …) is FAIL, not a provider-limit pass.
 A FAIL reddens the gate. No rollback is wired to this step in either gate, so a
 failed proof is seen instead of silently undone.
 """
@@ -76,15 +78,45 @@ def turn_payload() -> dict:
     return {"tier": GRADE, "messages": [{"role": "user", "content": PROMPT}]}
 
 
+# #9585: normalized provider-congestion codes. The Chat boundary maps the
+# provider's own 503/429/timeout fact to one of these safe codes (see
+# ``provider_congestion_code`` in post_deploy_ai_answer_check.py); only this
+# closed set may pass as PASS_PROVIDER_LIMIT on a non-200/200-with-error turn.
+# The generic ``upstream_error`` / ``upstream_unavailable`` /
+# ``no_safe_error_code``, our own 4xx, auth/serialization failures and empty
+# answers stay FAIL even when the HTTP status happens to be 429/503.
+PROVIDER_CONGESTION_CODES = frozenset({
+    "upstream_timeout",
+    "upstream_server_error",
+    "provider_server_error",
+    "upstream_rate_limited",
+    "upstream_busy",
+    "provider_rate_limited",
+})
+
+
+def is_provider_congestion_code(code: str) -> bool:
+    return code in PROVIDER_CONGESTION_CODES
+
+
 def decide(status: int, payload: Any) -> tuple[str, str]:
     """Return ``(verdict, safe code)``. Only a non-empty answer without an
-    error field passes; a provider-side limit passes as marked."""
+    error field passes; a provider-side limit passes as marked — but only
+    when the safe code is a normalized congestion code (#9585), never on the
+    HTTP status alone."""
     code = error_code(payload) if isinstance(payload, dict) else "unexpected_http_json_shape"
-    if status in PROVIDER_LIMIT_STATUSES:
+    congestion = is_provider_congestion_code(code)
+    if status in PROVIDER_LIMIT_STATUSES and congestion:
         return "PASS_PROVIDER_LIMIT", code
     if status != 200:
         return "FAIL", code
-    if not isinstance(payload, dict) or "error" in payload:
+    if not isinstance(payload, dict):
+        return "FAIL", code
+    if "error" in payload:
+        # A congestion code on a 200-with-error turn is still provider
+        # congestion, not our defect; every other error shape fails.
+        if congestion:
+            return "PASS_PROVIDER_LIMIT", code
         return "FAIL", code
     answer = payload.get("answer")
     if not isinstance(answer, str) or not answer.strip():

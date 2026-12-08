@@ -179,6 +179,20 @@ class ReleaseScriptStaticContract(unittest.TestCase):
         self.assertNotIn("apps\\padiem-chat", self.text)
         self.assertNotIn("test\\worker.test.mjs", self.text)
 
+    def test_deploy_folder_guard_stops_before_step_one(self):
+        """#9590: a run outside the designated deploy folder (or from a shallow
+        clone) warns and stops at the start, before step 1 — never deep in 2b."""
+        self.assertIn("function Test-DeployFolder", self.text)
+        self.assertIn("function Assert-DeployFolder", self.text)
+        self.assertIn("Assert-DeployFolder $Script:RepoRoot $Script:DeployFolder $Script:IsShallowRepo", self.text)
+        self.assertIn("RELEASE_ABORT=deploy_folder", self.text)
+        self.assertIn("STEP0_FAIL", self.text)
+        self.assertLess(
+            self.text.find("Assert-DeployFolder $Script:RepoRoot"),
+            self.text.find('Write-Step "1/6 '),
+        )
+        self.assertIn("[string]$DeployFolder", self.text)
+
     def test_docs_point_screen_deploys_at_the_release_script(self):
         agents = (REPO / "AGENTS.md").read_text(encoding="utf-8")
         self.assertIn("release_chat.ps1", agents)

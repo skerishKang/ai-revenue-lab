@@ -63,9 +63,39 @@ def test_an_error_field_on_a_200_fails() -> None:
 
 
 @pytest.mark.parametrize("limit", sorted(smoke.PROVIDER_LIMIT_STATUSES))
-def test_provider_side_limits_pass_with_a_marker(limit) -> None:
-    verdict, code = smoke.decide(limit, {"error": {"code": "rate_limited"}})
-    assert (verdict, code) == ("PASS_PROVIDER_LIMIT", "rate_limited")
+@pytest.mark.parametrize(
+    "congestion_code",
+    sorted(smoke.PROVIDER_CONGESTION_CODES),
+)
+def test_provider_side_limits_pass_with_a_marker(limit, congestion_code) -> None:
+    verdict, code = smoke.decide(limit, {"error": {"code": congestion_code}})
+    assert (verdict, code) == ("PASS_PROVIDER_LIMIT", congestion_code)
+
+
+@pytest.mark.parametrize("limit", sorted(smoke.PROVIDER_LIMIT_STATUSES))
+@pytest.mark.parametrize(
+    "generic_code",
+    ("upstream_error", "upstream_unavailable", "no_safe_error_code", "rate_limited", "boom"),
+)
+def test_a_bare_limit_status_without_a_congestion_code_still_fails(limit, generic_code) -> None:
+    """#9585: 429/503 alone is not evidence — the normalized congestion code is."""
+    verdict, code = smoke.decide(limit, {"error": {"code": generic_code}})
+    assert (verdict, code) == ("FAIL", generic_code)
+
+
+@pytest.mark.parametrize("congestion_code", sorted(smoke.PROVIDER_CONGESTION_CODES))
+def test_a_congestion_code_on_a_200_error_turn_passes_as_provider_limit(congestion_code) -> None:
+    verdict, code = smoke.decide(200, {"error": {"code": congestion_code}})
+    assert (verdict, code) == ("PASS_PROVIDER_LIMIT", congestion_code)
+
+
+@pytest.mark.parametrize(
+    "code",
+    ("upstream_error", "upstream_unavailable", "no_safe_error_code", "unauthorized", "invalid_request"),
+)
+def test_our_own_codes_on_a_200_error_turn_still_fail(code) -> None:
+    verdict, got = smoke.decide(200, {"error": {"code": code}})
+    assert (verdict, got) == ("FAIL", code)
 
 
 @pytest.mark.parametrize("status", (400, 401, 403, 404, 409, 413, 422, 500, 502, 504))
