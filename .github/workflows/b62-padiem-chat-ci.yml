@@ -538,10 +538,7 @@ jobs:
     name: B62 Chat full pytest (app change) ${{ matrix.shard }}/4
     needs: registry-ci-plan
     if: ${{ needs.registry-ci-plan.outputs.lane != 'model_registration_only' && needs.registry-ci-plan.outputs.scope != 'css_token_only' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && needs.registry-ci-plan.outputs.chat_source_changed == 'true')) }}
-    # #9581: attempt 1 of a same-repository PR runs on the CGI runners; a
-    # rerun (attempt 2, e.g. after cancelling a queued run while they are
-    # offline) and every other event stay on the hosted image below.
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.run_attempt == 1 && fromJSON('["self-hosted","Linux","X64","padiem-com2-ci","cgi"]') || (github.event_name == 'pull_request' && 'ubuntu-24.04' || 'ubuntu-latest') }}
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false
@@ -552,9 +549,6 @@ jobs:
         working-directory: apps/padiem-chat
     steps:
       - uses: actions/checkout@v4
-        with:
-          persist-credentials: ${{ runner.environment != 'self-hosted' }}
-      - *materialize-full-checkout
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -571,7 +565,6 @@ jobs:
         run: uv lock --check
       - name: Locked B62 test dependencies
         run: uv sync --locked --extra dev
-      - *prepare-self-hosted-tools
       - name: Chromium binary present (fail closed, no fixture skip)
         run: command -v chromium || command -v chromium-browser || command -v google-chrome
       - name: Prove shared Core import without PYTHONPATH
