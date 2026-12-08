@@ -26,6 +26,7 @@ from .central_model_route_runtime import _blocked_models_from_store, resolve_cha
 from .history_constants import PRODUCT_SCOPE_CHAT
 from .history_ids import validate_conversation_id
 from .history_store_conversations import read_conversation_options, save_conversation_options
+from . import member_grade_access
 from .member_grade_access import selected_admin_denial, selected_grade_denial, verified_member_grade
 from .b14_model_ops_source import MAX_REQUEST_BYTES
 from .model_policy import ADMIN_B14_MODEL_ID
@@ -106,8 +107,8 @@ async def _resolve_effective_grade(request, uid: str | None, requested) -> str |
         return chosen if chosen in CONVERSATION_GRADES else "admin"
     allowed = await verified_member_grade(request, uid)
     chosen = str(requested or "").strip().lower()
-    member_rank = {"free": 0, "plus": 1, "pro": 2, "max": 3}
-    if chosen in member_rank and member_rank[chosen] > member_rank.get(allowed, 0):
+    if chosen == "admin" or (chosen in member_grade_access.GRADES
+                             and member_grade_access.GRADES.index(chosen) > member_grade_access.GRADES.index(allowed)):
         return _response("grade_not_selectable", "등급은 계정 등급으로 고정됩니다.", 403)
     return allowed
 
