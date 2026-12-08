@@ -316,7 +316,7 @@ def _ok(upstream_model: str) -> dict:
     }
 
 
-def test_the_gateway_marks_only_the_last_candidate_of_a_fallback_chain(client, monkeypatch):
+def test_the_gateway_marks_every_completed_candidate_attempt_total(client, monkeypatch):
     from app.pilot import b14_runtime_config as rcfg
     from app.pilot import platform as plat
 
@@ -346,7 +346,12 @@ def test_the_gateway_marks_only_the_last_candidate_of_a_fallback_chain(client, m
 
     assert response.status_code == 200
     assert [model for model, _ in seen] == roster
-    assert [flag for _, flag in seen] == [False] * (len(roster) - 1) + [True]
+    # #9591 (b): every completed attempt waits up to the attempt budget —
+    # the whole answer is the first byte there, so the streaming cut only
+    # discards slow-but-healthy generations. Fast errors still advance at
+    # once (the fake above raises immediately and the walk still visits
+    # every candidate).
+    assert [flag for _, flag in seen] == [True] * len(roster)
     assert first_byte_bound_is_attempt_total() is False
 
 
