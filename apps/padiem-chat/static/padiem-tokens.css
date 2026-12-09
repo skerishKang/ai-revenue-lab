@@ -145,7 +145,7 @@
   /* #7811 token-family --input sha256=d0fcd24f26cef4fe69a74068e95c02708f2296d3ac390aad5e9e9565f9b25e1e */
   --input-border-strong: #767e8a;
   /* 포커스 링(밝은 기본값) */
-  /* #7811 token-family --focus sha256=723db22ce133b703d279d9b83ed87a2664cee9d56e36f8f5d4a1f630e9c5ccda */
+  /* #7811 token-family --focus sha256=28f52abff2b3a3e0338f8d0001fc642b3fed32eee05d525f8ead95a3cad010ad */
   --focus-ring: rgba(101, 87, 232, .24);
   /* #9627: 공통 틀 포커스 테두리 전용 불투명 값. 반투명 --focus-ring은
      그림자·글로우용으로 남기고, 테두리는 테마 배경 대비 3:1 이상을 주는
