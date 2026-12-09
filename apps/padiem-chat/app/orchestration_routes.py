@@ -1040,11 +1040,14 @@ async def _model_first_open_stream(
         getattr(request.app.state, "b14_catalog_source", None),
     )
     client = apply_guard_to_client(request.app.state.b14_client, guard)
-    # The orchestration route itself is surface-neutral; the declared
-    # Chat/Claw surface (validated at intake) is the ledger attribution.
+    # The orchestration route itself is surface-neutral; stamp the declared
+    # Chat/Claw surface (validated at intake) as the request attribution —
+    # the B14 client reads it from the telemetry context, so wrapped and
+    # substituted clients keep their existing call shape.
     from .request_contract import declared_product_surface
+    from .request_telemetry import set_current_product
 
-    surface = declared_product_surface(request=request)
+    set_current_product(declared_product_surface(request=request))
     if tools:
         return client.stream_text_auto(
             messages,
@@ -1052,10 +1055,9 @@ async def _model_first_open_stream(
             additional_system_context=context,
             tools=tools,
             tool_choice=tool_choice,
-            product=surface,
         )
     return client.stream_text_auto(
-        messages, skill=skill, additional_system_context=context, product=surface
+        messages, skill=skill, additional_system_context=context
     )
 
 

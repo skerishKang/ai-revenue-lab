@@ -36,7 +36,7 @@ MARKER_COMPLETION_TRANSPORT_WIRING = (
     b"timeout_seconds=self.settings.completed_timeout_seconds"
 )
 MARKER_STREAMING_CLIENT_PRESENT = b"B14StreamingClient("
-MARKER_STREAMING_USES_DEFAULT_CONFIG = b"self._config(),"
+MARKER_STREAMING_USES_DEFAULT_CONFIG = b"self._config(product=product),"
 
 COMPLETED_MARKER_KEYS = (
     "MARKER_COMPLETED_TIMEOUT_DEFAULT_600",
