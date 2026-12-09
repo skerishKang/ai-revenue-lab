@@ -64,6 +64,7 @@ from .harness_tool_rules import turn_status_fields
 from .pc_dispatch_wait_window import (
     PC_DISPATCH_NO_RESULT_CODE,
     PC_DISPATCH_WAIT_NONE,
+    last_dispatch_state,
     last_wait_reason,
     pending_run_id,
     result_still_pending,
@@ -1602,8 +1603,14 @@ async def _model_first_ndjson(
             pending = result_still_pending()
             if reason == PC_DISPATCH_NO_RESULT_CODE and not pending:
                 # The lane ended the window without a result: the tool did
-                # not complete, whatever the notice text says.
-                failed = progress.frame("tool_failed", tool_name=tool_call.name)
+                # not complete, whatever the notice text says. PR1.1 (나):
+                # no dispatch ever registered means the work never started,
+                # so the card row says so instead of blaming the PC.
+                failed = progress.frame(
+                    "tool_failed", tool_name=tool_call.name,
+                    label=("PC 작업을 시작하지 못했어요"
+                           if last_dispatch_state() == "none" else None),
+                )
                 if failed is not None:
                     yield line(failed)
                 yield line({"type": "delta", "text": answer})

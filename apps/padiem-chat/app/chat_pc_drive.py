@@ -1632,10 +1632,14 @@ async def _execute_chat_pc_files_lane(
             PC_RESULT_WAITING_TEXT,
             PC_RESULT_WINDOW_EXPIRED,
             dispatch_state,
+            note_dispatch_state,
             note_result_still_pending,
         )
 
         state = await dispatch_state(store, user_id=uid, run_id=lane_run_id)
+        # PR1.1 (나): the NDJSON lane pins its tool_failed card label from this
+        # same verdict, so the card and the notice copy above never disagree.
+        note_dispatch_state(state)
         if state == "pending":
             note_result_still_pending(lane_run_id)
             return PC_RESULT_WAITING_TEXT, staged_conversation_id

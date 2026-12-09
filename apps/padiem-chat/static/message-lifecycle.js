@@ -245,6 +245,7 @@
     state.stage = value.stage;
     state.elapsed = Math.max(state.elapsed, value.elapsed_ms);
     pcProgressByArticle.set(article, state);
+    window.PadiemStageTimeline?.notePcProgress?.(article, stageEnv(article));
     refreshTaskStatus(article);
     return true;
   }
@@ -701,7 +702,9 @@
     }
     const node = article && article.querySelector ? article.querySelector("[data-capability-terminal]") : null;
     if (!node) return;
-    const item = key && terminalCatalog[key];
+    // PR1.1 (다): a failed or timed-out turn already says so once in the
+    // answer copy and the turn chip; the card's red summary line repeated it.
+    const item = key && key !== "failed" && key !== "timed_out" ? terminalCatalog[key] : null;
     if (!item) {
       node.hidden = true;
       node.removeAttribute("data-state");

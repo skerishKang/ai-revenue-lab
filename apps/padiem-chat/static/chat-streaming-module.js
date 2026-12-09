@@ -588,13 +588,13 @@
         if (clawGeneralRequest) {
           const clawFailure = deps.clawGeneralFailure(error && error.code);
           deps.renderStreamError(article, clawFailure.message,
-            outboundMessages, skill, contextSnapshot, true, deps.MESSAGE_LIFECYCLE.FAILED, clawFailure);
+            outboundMessages, skill, contextSnapshot, true, deps.MESSAGE_LIFECYCLE.FAILED, clawFailure, "", true);
         } else {
           // Preserve the original standalone Chat catch path and its existing
           // rich-stream/browser contract. Only Claw uses bounded safe copy.
           deps.renderStreamError(article, error instanceof Error ? error.message : deps.uiT("stream-continue-failed"),
             outboundMessages, skill, contextSnapshot, false, deps.MESSAGE_LIFECYCLE.FAILED, null,
-            error && typeof error.code === "string" ? error.code : "");
+            error && typeof error.code === "string" ? error.code : "", true);
         }
         return false;
       }

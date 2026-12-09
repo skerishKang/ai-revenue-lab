@@ -289,20 +289,40 @@
     }
     PadiemChatLifecycle.set(article, deps.MESSAGE_LIFECYCLE.COMPLETED);
   }
-  function renderStreamError(article, message, retryMessages, retrySkill, retryContext, clawGeneralRequest = false, lifecycle = deps.MESSAGE_LIFECYCLE.FAILED, clawFailure = null, errorCode = "") {
+  function renderStreamError(article, message, retryMessages, retrySkill, retryContext, clawGeneralRequest = false, lifecycle = deps.MESSAGE_LIFECYCLE.FAILED, clawFailure = null, errorCode = "", connectionFailure = false) {
     const content = article.querySelector(".assistant-content");
     const typing = content.querySelector(".typing");
     if (typing) typing.remove();
-    const statusLabel = deps.failureStatusLabel(lifecycle);
-    article.querySelector("[data-runtime-label]").textContent = statusLabel;
-    // A failure is a real status: the chip stays visible with its own copy.
-    window.PadiemChatLifecycle?.applyRuntimeLabel?.(article, statusLabel, "status");
-    const box = deps.buildRetryBox(message, article, retryMessages, retrySkill, null, retryContext, clawGeneralRequest, undefined, clawFailure);
-    const codeNote = clawGeneralRequest ? null : deps.failureCodeNote(errorCode, statusLabel);
-    if (codeNote) box.appendChild(codeNote);
+    if (connectionFailure) {
+      const statusLabel = deps.failureStatusLabel(lifecycle);
+      article.querySelector("[data-runtime-label]").textContent = statusLabel;
+      // A failure is a real status: the chip stays visible with its own copy.
+      window.PadiemChatLifecycle?.applyRuntimeLabel?.(article, statusLabel, "status");
+    } else {
+      // PR1.1 (다): only a real connection failure wears the header label.
+      // A server-reported failure reads once in the answer copy and the turn
+      // chip, so the preparing pill is released instead of relabelled.
+      const marker = article.querySelector("[data-runtime-label]");
+      if (marker) marker.textContent = "";
+      window.PadiemChatLifecycle?.applyRuntimeLabel?.(article, "", "status");
+    }
+    const buttonOnly = !message && contentHasBodyText(content);
+    const box = deps.buildRetryBox(message, article, retryMessages, retrySkill, null, retryContext, clawGeneralRequest, undefined, clawFailure, buttonOnly);
     content.appendChild(box);
     PadiemChatLifecycle.set(article, lifecycle);
     deps.revealErrorState(article);
+  }
+  // PR1.1 (다): an answer copy already on screen (the server failure notice
+  // sent as the delta) is the one failure sentence. The error box then adds
+  // only its retry button; without a body it keeps its heading and message.
+  function contentHasBodyText(content) {
+    if (!content) return false;
+    return [...content.childNodes].some((node) => {
+      if (node.nodeType === 3) return (node.textContent || "").trim().length > 0;
+      if (node.nodeType !== 1) return false;
+      if (node.classList?.contains("error-box") || node.classList?.contains("typing")) return false;
+      return (node.textContent || "").trim().length > 0;
+    });
   }
   function clearAttachment() {
     for (const item of deps.selectedAttachments) {
@@ -656,7 +676,7 @@
       hint: deps.uiT("claw-general-check-runs"),
     });
   }
-  function buildRetryBox(message, article, retryMessages, retrySkill, retryAttachment, retryContext, clawGeneralRequest = false, actionLabel = deps.uiT("retry"), clawFailure = null) {
+  function buildRetryBox(message, article, retryMessages, retrySkill, retryAttachment, retryContext, clawGeneralRequest = false, actionLabel = deps.uiT("retry"), clawFailure = null, buttonOnly = false) {
     const box = document.createElement("div");
     box.className = "error-box";
     const strong = document.createElement("strong");
@@ -710,7 +730,10 @@
       const success = await deps.requestAnswer(retryMessages, retrySkill, retryAttachment, retryContext, clawGeneralRequest, true);
       if (success && deps.selectedAttachments === retryAttachment) deps.clearAttachment();
     }, { once: true });
-    box.append(strong, p, retry);
+    // PR1.1 (다): with the failure copy already in the body, the box is only
+    // the retry affordance; repeating the heading there said the same thing.
+    if (buttonOnly) box.append(retry);
+    else box.append(strong, p, retry);
     return box;
   }
   function revealErrorState(article) {
@@ -729,14 +752,16 @@
   }
   function renderError(article, message, retryMessages, retrySkill, retryAttachment, retryContext, clawGeneralRequest = false, lifecycle = deps.MESSAGE_LIFECYCLE.FAILED, clawFailure = null, errorCode = "") {
     const content = article.querySelector(".assistant-content");
-    content.replaceChildren();
+    // PR1.1 (다): same one-sentence rule as the stream path. This renderer
+    // serves transport failures, so its header label stays; the reference
+    // code note is gone from every box (the frame still carries the code).
+    const buttonOnly = !message && contentHasBodyText(content);
+    if (!buttonOnly) content.replaceChildren();
     const statusLabel = failureStatusLabel(lifecycle);
     article.querySelector("[data-runtime-label]").textContent = statusLabel;
     // A failure is a real status: the chip stays visible with its own copy.
     window.PadiemChatLifecycle?.applyRuntimeLabel?.(article, statusLabel, "status");
-    const box = buildRetryBox(message, article, retryMessages, retrySkill, retryAttachment, retryContext, clawGeneralRequest, undefined, clawFailure);
-    const codeNote = clawGeneralRequest ? null : failureCodeNote(errorCode, statusLabel);
-    if (codeNote) box.appendChild(codeNote);
+    const box = buildRetryBox(message, article, retryMessages, retrySkill, retryAttachment, retryContext, clawGeneralRequest, undefined, clawFailure, buttonOnly);
     content.appendChild(box);
     PadiemChatLifecycle.set(article, lifecycle);
     revealErrorState(article);

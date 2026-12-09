@@ -48,6 +48,14 @@ _PC_DISPATCH_WAIT_CODES = frozenset({
 _WAIT_REASON = contextvars.ContextVar(
     "pc_dispatch_wait_reason", default=PC_DISPATCH_WAIT_NONE,
 )
+# PR1.1 (나): the dispatch_state verdict of the most recent expired window in
+# this context. The NDJSON lane reads it to pin the tool_failed card label:
+# "none" (never registered) reads as work that never started; anything else
+# keeps the registered-PC failure wording. Fail-closed default is "pending".
+_DISPATCH_STATE = contextvars.ContextVar(
+    "pc_dispatch_expiry_state", default="pending",
+)
+_DISPATCH_STATES = frozenset({"none", "pending", "failed"})
 
 _Result = TypeVar("_Result")
 
@@ -57,6 +65,19 @@ def reset_wait_reason() -> None:
 
     _WAIT_REASON.set(PC_DISPATCH_WAIT_NONE)
     _RESULT_STILL_PENDING.set(None)
+    _DISPATCH_STATE.set("pending")
+
+
+def note_dispatch_state(state: str) -> None:
+    """Record one closed dispatch verdict; unknown words stay fail-closed."""
+
+    _DISPATCH_STATE.set(state if state in _DISPATCH_STATES else "pending")
+
+
+def last_dispatch_state() -> str:
+    """The verdict the most recent expired window in this context recorded."""
+
+    return _DISPATCH_STATE.get()
 
 
 def note_result_still_pending(run_id: str) -> None:
@@ -160,6 +181,8 @@ __all__ = [
     "PC_RESULT_WAITING_TEXT",
     "dispatch_state",
     "dispatched_or_uncertain",
+    "last_dispatch_state",
+    "note_dispatch_state",
     "note_result_still_pending",
     "pending_run_id",
     "result_still_pending",

@@ -760,9 +760,13 @@ api.renderStreamError(failed, "m1", ["r1"], "skill1", "ctx1");
 const clawFailed = makeArticle();
 clawFailed.nodes.content.querySelector = () => null;
 api.renderStreamError(clawFailed, "m2", ["r2"], null, "ctx2", true, "failed", { f: 1 }, "E-X");
+const connFailed = makeArticle();
+connFailed.nodes.content.querySelector = () => null;
+api.renderStreamError(connFailed, "m3", ["r3"], null, "ctx3", false, "failed", null, "E-X", true);
 results.renderStreamError = {
   typingRemoved: typing.removed,
   statusLabel: failed.nodes.label.textContent,
+  connectionStatusLabel: connFailed.nodes.label.textContent,
   boxAppended: failed.nodes.content.children.length,
   codeNoteAppended: retryBoxes[0].children
     .filter((node) => node.id === "codeNote").length,
@@ -1079,9 +1083,13 @@ def test_render_answer_renders_paragraph_notes_and_runtime_label(observed: dict)
 def test_render_stream_error_replaces_typing_with_retry_box(observed: dict) -> None:
     failure = observed["renderStreamError"]
     assert failure["typingRemoved"] == 1
-    assert failure["statusLabel"] == "status-failed"
+    # PR1.1 (다): a server-reported failure releases the header pill; only a
+    # real connection failure (last arg true) wears the status label.
+    assert failure["statusLabel"] == ""
+    assert failure["connectionStatusLabel"] == "status-failed"
     assert failure["boxAppended"] >= 1
-    assert failure["codeNoteAppended"] == 1
+    # PR1.1 (다): the reference code note no longer renders on the box.
+    assert failure["codeNoteAppended"] == 0
     assert failure["lifecycle"] == ["article", "failed"]
     assert failure["revealed"] is True
     assert failure["clawNoNote"] == 0
