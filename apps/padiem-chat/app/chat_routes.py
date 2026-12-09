@@ -28,7 +28,7 @@ from .b14_client import B14Client, ChatRuntimeError
 from .byok_client import CustomProviderError, complete_request_custom
 from .byok_credentials import CustomProviderSelectionError
 from .chat_pc_note import PC_TOOLS_ABSENT_NOTE, PC_TOOLS_CONNECTED_NOTE, PC_TOOLS_PRESENT_NOTE, pc_note_applies, pc_turn_note
-from .harness_tool_rules import MAX_AUTO_CONTINUATIONS, count_trailing_auto_continuations, make_auto_continuation_message, strip_turn_status_footer, turn_status_fields
+from .harness_tool_rules import MAX_AUTO_CONTINUATIONS, count_trailing_auto_continuations, fire_auto_continuation, make_auto_continuation_message, strip_turn_status_footer, turn_status_fields
 from .harness_stream_round import consume_first_visible
 from .chat_failed_turn import failure_copy_for, save_failed_exchange, save_success_exchange
 from .chat_stream_timing import ChatStreamTiming
@@ -37,6 +37,7 @@ from .history_reference import maybe_history_reference, with_history_reference_h
 from .config import Settings
 from .conversation_routes import _history_unavailable
 from .documents import DocumentAttachment, build_documents_context, build_project_files_context, combine_reference_context
+from .feature_usage import record_util_for_request
 from .grounding import GroundedChatService, GroundingError, grounding_fallback_fields
 from .history import HISTORY_PREVIEW_SUFFIX, MAX_HISTORY_MESSAGE_CHARS, MAX_MODEL_CONTEXT_BYTES, HistoryContextIncomplete, HistoryForbidden, HistoryStore, PRODUCT_SCOPE_CHAT, build_project_context
 from .model_policy import model_supports, request_tier_context, resolve_request_model_policy, FREE_B14_MODEL_ID, FREE_FALLBACK_B14_MODEL_ID
@@ -261,8 +262,6 @@ def _last_user_text(messages: Any) -> str:
 async def _no_connector_tools() -> tuple[Any, ...]:
     """A project turn is never offered a connector tool."""
     return ()
-
-
 
 
 def join_system_context(*parts: Any) -> str | None:
@@ -1168,6 +1167,7 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
     latest_user_text, identity_question, drive_context, drive_sources, pc_work_result, reference_context = preflight_values
     calendar_response, util_scope, google_connector_turn = await _api_chat_stream_calendar(request, timing, uid, messages, conversation_id, store, latest_user_text, raw, browser_project_id)
     if calendar_response is not None: return calendar_response
+    await record_util_for_request(request, util_scope)
     grounding_notice, auto_plan, reference_context, client = await _api_chat_stream_grounding(request, timing, messages, skill, reference_context, drive_context, identity_question, pc_work_result, util_scope, raw)
     skill_error, skill_use, reference_context = await maybe_chat_skill_context(request, raw, latest_user_text, reference_context)
     if skill_error is not None:
@@ -1255,11 +1255,8 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                             if event.done:
                                 round_text = "".join(answer_parts[round_start:])
                                 round_fields = turn_status_fields(round_text)
-                                if round_fields.get("turn_status") == "in_progress" and continuations_done < continuation_budget:
-                                    continuations_done += 1
-                                    answer_parts = [strip_turn_status_footer("".join(answer_parts)), "\n\n"]
-                                    round_messages.append({"role": "assistant", "content": strip_turn_status_footer(round_text)})
-                                    round_messages.append(make_auto_continuation_message(round_fields.get("turn_status_detail") or "이전 답변에서 멈춘 다음 단계를 이어서 진행하세요"))
+                                continuations_done, answer_parts, continuation_fired = await fire_auto_continuation(request, answer_parts, round_messages, round_text=round_text, round_fields=round_fields, continuations_done=continuations_done, may_continue=round_fields.get("turn_status") == "in_progress" and continuations_done < continuation_budget)
+                                if continuation_fired:
                                     yield _public_sse("continuation", {"auto_continuation_count": continuations_done, "turn_status": "in_progress"})
                                     yield _public_sse("delta", {"delta": "\n\n"})
                                     round_start = len(answer_parts)
@@ -1747,7 +1744,7 @@ async def api_chat(request: Request) -> JSONResponse:
             if saved_id is not None:
                 result["conversation_id"] = saved_id
             return with_history_reference_header(JSONResponse(public_chat_result(result)), history_use)
-
+    await record_util_for_request(request, util_scope)
     try:
         async with chat_request_tier_context(request, raw.get("tier", "free")):
             if tool_request is None:

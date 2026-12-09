@@ -49,7 +49,9 @@ SUBJECT_KEY_COLUMNS = {
     "account_ref", "account_id", "approved_by", "workspace_ref", "owner_subject",
 }
 #: Tables the batch handles outside the delete lists, plus the audit INSERT.
-SPECIAL_HANDLED = frozenset({"users", "account_deletion_audit"})
+#: feature_usage_daily(#9679)는 사용자 식별 칸이 없는 일간 숫자 집계 표라
+#: 삭제하지 않고 남긴다.
+SPECIAL_HANDLED = frozenset({"users", "account_deletion_audit", "feature_usage_daily"})
 
 
 # ---------------------------------------------------------------------------

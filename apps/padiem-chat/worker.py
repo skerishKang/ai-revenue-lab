@@ -111,6 +111,7 @@ from app.dispatch_quota import (
     DispatchAwareUsageCounterStore,
     _refund_active_reservation,
 )
+from app.feature_usage import recorder_for_db
 from app.grounding import GroundedChatService
 from app.history import D1HistoryStore
 from app.b66_signup_notifications import B66SignupNotifier
@@ -1568,6 +1569,7 @@ class Default(WorkerEntrypoint):
         worker_app.state.grounded_chat = GroundedChatService(
             worker_app.state.b14_client,
             worker_app.state.web_provider,
+            usage_recorder=recorder_for_db(db_binding),
         )
         worker_app.state.b14_service_bound = b14_binding is not None
         # The owner credential board reads B14 slot metadata over the same

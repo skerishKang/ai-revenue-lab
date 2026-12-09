@@ -11,6 +11,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from .feature_usage import AUTO_CONTINUATION, record_for_request
+
 HARNESS_RULES_VERSION = "padiem-harness-tool-rules.v1"
 
 # Short, explicit rules in one language only. The wire status form is the
@@ -173,6 +175,33 @@ def make_auto_continuation_message(note: str) -> dict[str, str]:
     }
 
 
+async def fire_auto_continuation(
+    request: Any,
+    answer_parts: list[str],
+    round_messages: list[dict[str, str]],
+    *,
+    round_text: str,
+    round_fields: dict[str, Any],
+    continuations_done: int,
+    may_continue: bool,
+) -> tuple[int, list[str], bool]:
+    """자동 이어가기를 한 번 발동한다(#9659, #9679 기록 포함).
+
+    호출부가 계산한 ``may_continue``가 참일 때만 횟수를 올리고 기록하며, 답
+    조각을 정리하고 메시지 두 개를 붙인다. 발동하면 (새 횟수, 새 답 조각,
+    True)을, 아니면 (원래 횟수, 원래 답 조각, False)을 돌려준다.
+    """
+
+    if not may_continue:
+        return continuations_done, answer_parts, False
+    continuations_done += 1
+    await record_for_request(request, AUTO_CONTINUATION)
+    answer_parts = [strip_turn_status_footer("".join(answer_parts)), "\n\n"]
+    round_messages.append({"role": "assistant", "content": strip_turn_status_footer(round_text)})
+    round_messages.append(make_auto_continuation_message(round_fields.get("turn_status_detail") or "이전 답변에서 멈춘 다음 단계를 이어서 진행하세요"))
+    return continuations_done, answer_parts, True
+
+
 __all__ = [
     "AUTO_CONTINUATION_MARKER",
     "HARNESS_RULES_VERSION",
@@ -184,6 +213,7 @@ __all__ = [
     "TURN_STATUS_VALUES",
     "auto_continuation_allowed",
     "count_trailing_auto_continuations",
+    "fire_auto_continuation",
     "is_auto_continuation_message",
     "make_auto_continuation_message",
     "parse_turn_status",

@@ -52,6 +52,7 @@ from typing import Any
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
+from .feature_usage import CLAW_RUN, record_for_request
 from .member_grade_access import claw_execution_tier_denial
 from .model_policy import ADMIN_B14_MODEL_ID, resolve_claw_execution_grade
 from types import SimpleNamespace
@@ -371,6 +372,7 @@ async def _claw_general_run_claim(
         # fail here, or it stays active (in-progress) until expiry and blocks the key.
         await fail_first_turn_grant(request, first_turn_context)
         return _error(422, "live_evidence_mode_unsupported", "실시간 상태와 감사 증거 요청은 동시에 사용할 수 없습니다."), None
+    await record_for_request(request, CLAW_RUN)
     return None, {
         "run": run,
         "evidence_requested": evidence_requested,

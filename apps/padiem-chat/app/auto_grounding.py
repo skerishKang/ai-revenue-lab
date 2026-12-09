@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Awaitable, Callable
 
 from padiem_ai_core.grounding_runtime import GroundingRuntimeError, PreparedGrounding
 from padiem_ai_core.search_decision import SearchDecision, SearchDisposition, decide_search
@@ -77,9 +78,13 @@ _DOCUMENT_UTIL_SCOPES = frozenset({"speech", "sns", "meeting"})
 class AutoGroundingService:
     """B62 consumer of Core-owned search decision and grounding contracts."""
 
-    def __init__(self, web_provider: WebProvider):
+    def __init__(
+        self,
+        web_provider: WebProvider,
+        usage_recorder: Callable[[str], Awaitable[None]] | None = None,
+    ):
         self._web_provider = web_provider
-        self._core_provider = _CoreWebProviderAdapter(web_provider)
+        self._core_provider = _CoreWebProviderAdapter(web_provider, usage_recorder)
         self._automatic_search_enabled = bool(
             getattr(web_provider, "_automatic_search_enabled", True)
         )
