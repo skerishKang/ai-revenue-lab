@@ -256,8 +256,19 @@ class GuardedServiceTransport:
         self._guard = guard
         self._inner = inner
 
-    async def post_json(self, url: str, payload: dict[str, Any]) -> tuple[int, bytes]:
+    async def post_json(
+        self,
+        url: str,
+        payload: dict[str, Any],
+        headers: Mapping[str, str] | None = None,
+    ) -> tuple[int, bytes]:
         await self._guard.verify_dispatch_payload(payload)
+        # Fixed-string attribution headers pass through untouched; the guard
+        # only ever denies on the payload, never rewrites the wire headers.
+        from .b14_client import _accepts_headers
+
+        if headers and _accepts_headers(getattr(self._inner, "post_json", None)):
+            return await self._inner.post_json(url, payload, headers=dict(headers))
         return await self._inner.post_json(url, payload)
 
 

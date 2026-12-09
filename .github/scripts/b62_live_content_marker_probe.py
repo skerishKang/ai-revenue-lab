@@ -135,7 +135,9 @@ COMPLETED_TIMEOUT_MARKERS: dict[str, bytes] = {
         b"timeout_seconds=self.settings.completed_timeout_seconds"
     ),
     "MARKER_STREAMING_CLIENT_PRESENT": b"B14StreamingClient(",
-    "MARKER_STREAMING_USES_DEFAULT_CONFIG": b"self._config(),",
+    # The streaming lane still builds on the shared default config; the
+    # attribution keyword rides along (admin metrics 1, 2026-12-09).
+    "MARKER_STREAMING_USES_DEFAULT_CONFIG": b"self._config(product=product),",
 }
 
 COMPLETED_TIMEOUT_MARKER_KEYS = tuple(COMPLETED_TIMEOUT_MARKERS)

@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
+import inspect
 import json
-from typing import Any, Protocol
+from typing import Any, Mapping, Protocol
 
 import httpx
 
@@ -24,7 +25,28 @@ class B14TransportResponse:
 
 
 class B14Transport(Protocol):
-    async def post_json(self, url: str, payload: dict[str, Any]) -> B14TransportResponse: ...
+    async def post_json(
+        self,
+        url: str,
+        payload: dict[str, Any],
+        headers: Mapping[str, str] | None = None,
+    ) -> B14TransportResponse: ...
+
+
+def _accepts_headers(post_json: Any) -> bool:
+    """True when a transport implementation can receive attribution headers.
+
+    Transports written before attribution forwarding keep their two-argument
+    shape and stay callable; only implementations that declare a third
+    parameter (or **kwargs) are handed the headers.
+    """
+    try:
+        parameters = list(inspect.signature(post_json).parameters.values())
+    except (TypeError, ValueError):
+        return False
+    return any(p.name == "headers" for p in parameters) or any(
+        p.kind == inspect.Parameter.VAR_KEYWORD for p in parameters
+    )
 
 
 class B14PostJSONTransport(httpx.AsyncBaseTransport):
@@ -45,6 +67,7 @@ class B14PostJSONTransport(httpx.AsyncBaseTransport):
         ):
             raise ValueError("timeout_seconds must be between 1 and 3600")
         self._transport = transport
+        self._accepts_headers = _accepts_headers(getattr(transport, "post_json", None))
         self._timeout_seconds = float(timeout_seconds)
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
@@ -56,9 +79,22 @@ class B14PostJSONTransport(httpx.AsyncBaseTransport):
         if not isinstance(payload, dict):
             raise httpx.TransportError("invalid Core request payload", request=request)
 
+        # Forward only the fixed attribution headers the execution client
+        # declared; nothing else from the HTTP request crosses this bridge.
+        attribution = {
+            name: request.headers[name]
+            for name in ("x-padiem-client-app", "x-padiem-product")
+            if request.headers.get(name)
+        }
         try:
+            if attribution and self._accepts_headers:
+                awaitable = self._transport.post_json(
+                    str(request.url), payload, headers=attribution
+                )
+            else:
+                awaitable = self._transport.post_json(str(request.url), payload)
             response = await asyncio.wait_for(
-                self._transport.post_json(str(request.url), payload),
+                awaitable,
                 timeout=self._timeout_seconds,
             )
         except TimeoutError as exc:

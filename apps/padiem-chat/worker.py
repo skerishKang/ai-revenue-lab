@@ -434,7 +434,12 @@ class CloudflareB14ServiceTransport:
             raise RuntimeError("bounded B14 model authority read unavailable") from None
         return status, body
 
-    async def post_json(self, url: str, payload: dict[str, Any]) -> tuple[int, bytes]:
+    async def post_json(
+        self,
+        url: str,
+        payload: dict[str, Any],
+        headers: dict[str, str] | None = None,
+    ) -> tuple[int, bytes]:
         trace_headers = {}
         try:
             from app.request_telemetry import current_request_id, is_safe_request_id
@@ -443,12 +448,20 @@ class CloudflareB14ServiceTransport:
                 trace_headers["X-Request-Id"] = value
         except ImportError:
             pass
+        # Fixed-string B14 ledger attribution only; nothing else from the
+        # caller crosses onto this wire.
+        attribution_headers = {
+            name: headers[name]
+            for name in ("x-padiem-client-app", "x-padiem-product")
+            if headers and headers.get(name)
+        }
         raw_body = json.dumps(payload, ensure_ascii=False)
         request = Request(
             url,
             method="POST",
             headers={
                 "Content-Type": "application/json",
+                **attribution_headers,
                 **trace_headers,
                 # B14 spends platform-owned Provider credentials on this lane.
                 # The proof binds this exact body to this deployment.
@@ -580,11 +593,19 @@ class CloudflareB14StreamingServiceTransport(httpx.AsyncBaseTransport):
                     trace_headers["X-Request-Id"] = value
             except ImportError:
                 pass
+            # Fixed-string B14 ledger attribution declared by the Core
+            # streaming client; nothing else crosses onto this wire.
+            attribution_headers = {
+                name: request.headers[name]
+                for name in ("x-padiem-client-app", "x-padiem-product")
+                if request.headers.get(name)
+            }
             service_request = Request(
                 str(request.url),
                 method="POST",
                 headers={
                     "Content-Type": "application/json",
+                    **attribution_headers,
                     **trace_headers,
                     # B14 spends platform-owned Provider credentials on this lane.
                     **service_proof_headers(
