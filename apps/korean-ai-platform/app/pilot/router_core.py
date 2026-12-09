@@ -225,15 +225,21 @@ def resolve_manual_route(
 
     route_id = f"platform:{cm.model_id}"
 
-    from .tier_fallback import effective_tier_default, effective_tier_fallback
-    tier_default = effective_tier_default()
-    owner_tier_pair = product_tier == "free" and bool(tier_default) and model_id == tier_default
+    from .tier_fallback import effective_tier_fallback, effective_tier_primaries
+    tier_primary = effective_tier_primaries().get(product_tier, "")
+    owner_tier_pair = bool(tier_primary) and model_id == tier_primary
     fallback_candidates: list[dict[str, str]] = []
     if owner_tier_pair:
         tier_rosters = effective_tier_fallback()
         if product_tier not in tier_rosters:
             raise NoSafeRoute(reason_code="invalid_product_tier", message="Unsupported product tier.", upstream_called=False)
         for candidate_id in tier_rosters[product_tier]:
+            # Paid rosters keep the primary at the head, and the selected
+            # model is already the first candidate: never repeat it as its
+            # own fallback. The filters below ban specific models in every
+            # grade, so paid candidates take the same filter as free ones.
+            if candidate_id == model_id:
+                continue
             target = get_catalog_by_id(candidate_id)
             if target is not None and target.enabled and not excluded_from_owner_customer_selection(target.model_id) and not free_candidate_excluded_from_execution(target.model_id) and _platform_secret_present(target):
                 fallback_candidates.append({
