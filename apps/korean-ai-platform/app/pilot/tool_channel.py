@@ -507,11 +507,12 @@ def require_stream_tool_wire(
 ) -> None:
     """Refuse a streaming tool request the routed adapter cannot carry.
 
-    Serving a tool call is a property of the provider wire, not of the channel:
-    the Google native lane and the OpenCode Go Responses lane each carry one,
-    and every other route must be refused before a credential is spent rather
-    than answered without the tool the caller asked for. Each adapter owns its
-    own refusal, so this only dispatches to the one that will serve the call.
+    Serving a tool call is a property of the provider wire, not of the channel.
+    The Google native lane and the OpenCode Go Responses lane carry one
+    natively; the OpenAI-compatible chat/completions wire carries one through
+    the platform stream collector (#9656). A route that declares no tools
+    capability is refused by the capability gate before a credential is spent
+    rather than answered without the tool the caller asked for.
     """
 
     if platform_provider_id is None:
@@ -524,9 +525,17 @@ def require_stream_tool_wire(
         from .opencode_go_wire import go_tool_wire
 
         if go_tool_wire(model_id) is None:
-            raise StreamNotSupported()
+            raise StreamNotSupported("tools_wire_go")
         return
 
-    from .google_provider import require_stream_tool_support
+    from .google_provider import GOOGLE_PROVIDER_ID, require_stream_tool_support
 
-    require_stream_tool_support(model_id, platform_provider_id)
+    if platform_provider_id == GOOGLE_PROVIDER_ID:
+        require_stream_tool_support(model_id, platform_provider_id)
+        return
+
+    # #9656: compatible chat/completions providers (Sugar/Kilo/OpenRouter and
+    # peers) assemble streamed tool_call deltas through the platform
+    # collector, so a tools-capable route serves the call there. A route
+    # without the capability still refuses before dispatch.
+    require_tool_capability(model_id)
