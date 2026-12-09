@@ -33,9 +33,37 @@ async def is_model_admin(request, user_id: str) -> bool:
     The union of the integrated platform administrator role and the existing
     verified operator account. Customer-data authority stays separate and is
     never derived from this result.
+
+    #9565 2단계: 같은 요청 안에서는 한 번만 판정해 메모한다. UI 제한과 등급
+    판정이 한 요청에서 같은 확인을 두 번 부르던 중복을 없앤다. 메모는 요청
+    객체에만 붙으므로 다음 요청에서는 다시 판정한다.
     """
     if not isinstance(user_id, str) or not user_id:
         return False
+    memo = _admin_memo_for(request)
+    if memo is not None and user_id in memo:
+        return memo[user_id]
+    result = await _is_model_admin_fresh(request, user_id)
+    if memo is not None:
+        memo[user_id] = result
+    return result
+
+
+def _admin_memo_for(request):
+    state = getattr(request, "state", None)
+    if state is None:
+        return None
+    memo = getattr(state, "_padiem_is_model_admin_memo", None)
+    if memo is None:
+        memo = {}
+        try:
+            setattr(state, "_padiem_is_model_admin_memo", memo)
+        except Exception:  # noqa: BLE001 - 메모를 못 붙이면 매번 새로 판정한다
+            return None
+    return memo if isinstance(memo, dict) else None
+
+
+async def _is_model_admin_fresh(request, user_id: str) -> bool:
     try:
         authority = platform_authority_for(request)
         if await authority.is_global_model_admin(user_id=user_id):

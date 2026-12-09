@@ -270,6 +270,8 @@ class D1B66MemberAdminStore:
         after = await self.access_for_user(user_id)
         if after is None or int(after["revision"]) != new_revision:
             raise MemberConflict()
+        from .session_identity_cache import invalidate_for_target_change
+        await invalidate_for_target_change(self.db, user_id)
         return {"status": status, "tier": tier, "revision": new_revision}
 
     async def undelivered_signups(self) -> int:

@@ -27,11 +27,14 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 from contextvars import ContextVar
 from typing import Any, Callable
 
 from .request_telemetry import current_app, current_request_id
+
+_log = logging.getLogger(__name__)
 
 #: identity 호출 캐시의 세션 답(authsession:, authsess:) 범위.
 IDENTITY_AUTH_SESSION = "identity_auth_session"
@@ -111,11 +114,34 @@ class D1WorkerCacheGenerationStore:
             row = await self._statement(
                 f"SELECT generation FROM {TABLE} WHERE scope = ?", scope
             ).first()
-        except Exception:  # noqa: BLE001 - a missing signal never fails a request
+        except Exception as exc:  # noqa: BLE001 - a missing signal never fails a request
             # No table (migration not applied), a locked database, a lost
             # connection: every failure means "no number", never an exception
-            # and never a dropped cache.
+            # and never a dropped cache. 표 없음은 설계된 상태라 조용히 넘기고,
+            # 그 밖의 실패는 운영 기록에 남긴다(#9565 검토).
+            if not is_missing_generation_table(exc):
+                _log.warning("worker cache generation read failed scope=%s", scope, exc_info=True)
             return None
+        value = row.get("generation") if isinstance(row, dict) else None
+        return value if type(value) is int and value >= 0 else None
+
+    async def read_strict(self, scope: str) -> int | None:
+        """번호를 엄격히 읽는다. 표가 없으면 ``None``, 그 밖의 실패는 예외를 올린다.
+
+        실패와 표 없음을 구분해야 하는 캐시는 이쪽을 쓴다: 실패 시 기존 항목을
+        쓰지 않는 쪽(닫힌 쪽)으로 가는 판단은 호출부 몫이다.
+        """
+
+        if not isinstance(scope, str) or not scope:
+            return None
+        try:
+            row = await self._statement(
+                f"SELECT generation FROM {TABLE} WHERE scope = ?", scope
+            ).first()
+        except Exception as exc:  # noqa: BLE001
+            if is_missing_generation_table(exc):
+                return None
+            raise
         value = row.get("generation") if isinstance(row, dict) else None
         return value if type(value) is int and value >= 0 else None
 
@@ -138,7 +164,9 @@ class D1WorkerCacheGenerationStore:
                 scope,
                 self._now_ms(),
             ).run()
-        except Exception:  # noqa: BLE001 - see the method docstring
+        except Exception as exc:  # noqa: BLE001 - see the method docstring
+            if not is_missing_generation_table(exc):
+                _log.warning("worker cache generation bump failed scope=%s", scope, exc_info=True)
             return None
         return True
 
@@ -209,6 +237,21 @@ async def read_current(store: Any, scope: str) -> int | None:
     values[scope] = value
     _READS.set((request_id, values))
     return value
+
+
+async def read_current_strict(store: Any, scope: str) -> int | None:
+    """지금 번호를 엄격히 읽는다. 실패는 예외로 올리고 표 없음은 ``None``이다.
+
+    저장소가 없으면 ``None``(신호 없음). 저장소에 ``read_strict``가 있으면 그것을,
+    없으면 ``read``를 쓰므로 실패 대역도 이 경로로 검증된다.
+    """
+
+    if store is None or not callable(getattr(store, "read", None)):
+        return None
+    strict = getattr(store, "read_strict", None)
+    if callable(strict):
+        return await strict(scope)
+    return await store.read(scope)
 
 
 def last_known(scope: str) -> int | None:
@@ -308,6 +351,7 @@ __all__ = [
     "last_known",
     "note_known",
     "read_current",
+    "read_current_strict",
     "reset_default_store",
     "set_default_store",
     "store_for_request",

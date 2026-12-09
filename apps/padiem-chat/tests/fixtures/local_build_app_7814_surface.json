@@ -2542,6 +2542,7 @@
   "queue_client",
   "request_telemetry_enabled",
   "saved_output_store",
+  "session_identity_cache",
   "settings",
   "shared_login_flow",
   "site_feedback_admin_authorizer",
