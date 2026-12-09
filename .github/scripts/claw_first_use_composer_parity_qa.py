@@ -91,7 +91,10 @@ with sync_playwright() as p:
   assert chat["eyebrow"] is not None and claw["eyebrow"] is not None,(width,"eyebrow",chat,claw)
   assert abs(chat["eyebrow"][0]-claw["eyebrow"][0])<=2,(width,"eyebrow",chat,claw)
   assert abs(chat["eyebrow"][2]-claw["eyebrow"][2])<=TOP_TOLERANCE[width]["eyebrow"],(width,"eyebrow-top",chat["eyebrow"],claw["eyebrow"])
-  assert claw["tools"]=="flex" and claw["entry"]=="none",(width,claw)
+  # #9658 (selection B): the manual-entry bar was removed from the Claw
+  # start screen entirely, so "no bar at all" ('missing') is the stronger
+  # form of the old display:none expectation. A visible bar still fails.
+  assert claw["tools"]=="flex" and claw["entry"] in ("none","missing"),(width,claw)
   assert claw["ownerStatus"] and chat["ownerStatus"],(width,"model-status",chat,claw)
   assert claw["fileTool"] and claw["modelPill"],(width,"shared-tools",claw)
   assert claw["cards"]==4 and claw["tracks"]==3,(width,claw)

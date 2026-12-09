@@ -1140,16 +1140,18 @@ async def _run_claw_intermediate(page: Page) -> dict[str, Any]:
         raise AssertionError("#clawManualForm must stay hidden until the manual workflow is explicitly entered")
 
     entry = page.locator("#clawManualEntryButton")
-    # First-use now shares Chat's clean composer. The legacy document shortcut
-    # remains available on the active general conversation, not on the hero.
+    # First-use now shares Chat's clean composer.
     first_use = page.locator("#emptyState")
     if await first_use.is_visible():
-        if await entry.is_visible():
-            raise AssertionError("manual workflow shortcut must not crowd first-use composer")
         await first_use.evaluate("(el) => { el.hidden = true; }")
-    if not await entry.is_visible():
-        raise AssertionError("manual workflow entry must remain available after first-use")
-    await entry.click()
+    # #9658 (selection B): the start-screen document button was removed. The
+    # manual workflow opens only through the utility quote tool's
+    # "continue in Claw" event (padiem:claw-manual-open); that path is proven
+    # end-to-end by test_9658_claw_start_browser. Here the same event must
+    # open the form, and the removed shortcut must not be visible.
+    if await entry.count() and await entry.is_visible():
+        raise AssertionError("manual workflow shortcut must not remain on the Claw start screen")
+    await page.evaluate("window.dispatchEvent(new CustomEvent('padiem:claw-manual-open'))")
     await page.wait_for_function(
         "() => document.querySelector('#clawWorkspace')?.dataset.view === 'manual'",
         timeout=5_000,

@@ -128,9 +128,11 @@ def test_claw_disclosures_are_css_hidden_outside_claw_state():
                if any(sel.startswith('.app-shell:not([data-state="claw"]) :is(')
                       for sel in rule.selectors)]
     assert len(outside) == 1
+    # #9658: run history and approved memory left the Claw start screen
+    # (Library / Settings respectively), so the conversation-scoped isolation
+    # rule covers the two disclosure wrappers that remain mounted there.
     assert set(is_list_items(outside[0].selectors[0])) == {
         "#clawRunHistoryDisclosure", "#clawApprovedDisclosure",
-        "#clawRunHistory", "#clawApprovedMemory",
     }
     assert outside[0].declarations["--claw-disclosure-display"] == "none"
     owners = rules_for_sheet("claw-workspace.css")
@@ -145,7 +147,10 @@ def test_claw_disclosures_are_css_hidden_outside_claw_state():
 
 def test_claw_owner_scoped_history_contract_survives():
     assert '/api/claw/runs?limit=' in RUN_HISTORY
-    assert 'deps.shell.dataset.state === "claw"' in MEM
+    # #9658: saved memory lives in Settings now; its visibility gate is the
+    # owner-authenticated settings surface, not the Claw shell state.
+    assert '#9658: saved memory lives in Settings now' in MEM
+    assert 'clawApprovedMemory.hidden = !show' in MEM
     assert 'deps.authState.authenticated === true' in MEM
 
 
@@ -158,9 +163,12 @@ def test_7459_chat_state_never_reexposes_claw_panels():
     prefix = ('.app-shell[data-state="claw"] .claw-workspace[data-view="general"]'
               ' ~ .conversation .empty-state[hidden] ~ ')
     assert len(active[0].selectors) == 2
+    # #9658: the inner run-history / approved-memory sections left the
+    # conversation empty-state entirely, so both selectors now name the
+    # disclosure wrappers that remain (details-wrapped disclosures included).
     for target, expected in (
         (":is(", {"#clawRunHistoryDisclosure", "#clawApprovedDisclosure", "#clawMemoryReview"}),
-        ("details :is(", {"#clawRunHistory", "#clawApprovedMemory"}),
+        ("details :is(", {"#clawRunHistoryDisclosure", "#clawApprovedDisclosure"}),
     ):
         (selector,) = [sel for sel in active[0].selectors if sel.startswith(prefix + target)]
         assert selector.endswith("):not([hidden])")
