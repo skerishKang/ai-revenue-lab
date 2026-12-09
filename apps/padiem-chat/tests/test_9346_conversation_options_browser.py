@@ -226,6 +226,41 @@ def test_failed_draft_does_not_save_options_to_the_next_opened_thread():
         assert CID not in fixture.saves
 
 
+class DeepDefaultComposer(Composer):
+    def options(self, tier):
+        return [{"ref": None, "basis": "fixture-basis-a", "label": None,
+                 "depth_default": "deep", "depth_choices": ["off", "normal", "deep"],
+                 "input_default": None, "input_max": None}]
+
+
+def test_untouched_new_chat_sends_the_displayed_deep_default():
+    # #9653: the GET selection still carries depth null for "default" in this
+    # fixture (the pre-fix server shape). The picker shows the default
+    # concretely, so an untouched send must carry that shown value itself,
+    # and the post-turn re-read must show the same value again.
+    fixture = DeepDefaultComposer()
+    with sync_playwright() as playwright, playwright.chromium.launch(headless=True) as browser:
+        page = browser.new_page(viewport={"width": 1440, "height": 900}, service_workers="block")
+        page.route("**/*", fixture.route)
+        page.goto(ORIGIN + "/")
+        page.wait_for_function(
+            "() => (document.getElementById('conversationChipDepth')||{})"
+            ".textContent !== ''", timeout=6000)
+        page.locator(".composer-tier-trigger").click()
+        depth = page.locator("#conversationDepth")
+        expect(depth).to_be_visible()
+        expect(depth).to_have_value("deep")
+        expect(page.locator("#conversationChipDepth")).to_have_text("깊게")
+        page.keyboard.press("Escape")
+        page.locator("#messageInput").fill("만지지 않고 그대로 보냅니다.")
+        page.locator("#sendButton").click()
+        expect(page.get_by_text("시험 답변", exact=True)).to_be_visible()
+        assert fixture.sent[-1]["conversation_options"]["depth"] == "deep"
+        page.wait_for_function("window.PadiemChatConversationState.getConversationId() !== null", timeout=6000)
+        expect(depth).to_have_value("deep")
+        expect(page.locator("#conversationChipDepth")).to_have_text("깊게")
+
+
 class EmptyChoicesComposer(Composer):
     def options(self, tier):
         return [{"ref": None, "basis": "fixture-basis-a", "label": None,

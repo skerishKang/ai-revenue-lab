@@ -372,6 +372,11 @@
       contextSnapshot.conversationOptionsDraft = null;
       if (!data?.models?.length || !selection || selection.tier !== payload.tier || payload.custom || custom()) return;
       if (contextSnapshot.conversationId !== currentId()) return;
+      // #9653: send the depth the picker shows, concretely. The selection
+      // may still carry a null-for-default depth (older stored value); the
+      // visible select value is what the user sees and what must be applied.
+      const shownDepth = depth?.value || "";
+      if (shownDepth) selection = { ...selection, depth: shownDepth };
       payload.conversation_options = { ...selection };
       if (!contextSnapshot.conversationId) contextSnapshot.conversationOptionsDraft = selection;
     },
