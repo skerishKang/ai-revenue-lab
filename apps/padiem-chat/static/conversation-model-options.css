@@ -1,4 +1,3 @@
-#extPageConversationPolicy [hidden] { display: none; }
 #extPageConversationPolicy .ext-form { margin-top: 10px; }
 .conversation-options {
   display: grid;
@@ -12,7 +11,7 @@
 }
 .conversation-option-fields label {
   display: grid;
-  flex: 0 1 auto;
+  flex: 0 0 auto;
   gap: 4px;
   min-inline-size: 0;
   max-inline-size: 100%;
@@ -25,13 +24,11 @@
   flex: 1 1 auto;
   min-inline-size: 0;
 }
-.conversation-option-fields label[data-conversation-depth-field] {
-  flex: 0 0 auto;
-}
 .conversation-option-fields select,
 .conversation-option-fields input {
   min-block-size: 32px;
   max-inline-size: 100%;
+  inline-size: 9ch;
   padding-inline: 6px;
   border: 1px solid currentColor;
   border-radius: .35rem;
@@ -50,15 +47,13 @@
   background: Canvas;
   color: CanvasText;
 }
-.conversation-option-fields input {
-  inline-size: 9ch;
-}
 .conversation-options p {
   margin: 0;
   font-size: .75rem;
   color: var(--muted);
 }
 .conversation-options[hidden],
-.conversation-option-fields label[hidden] {
+.conversation-option-fields label[hidden],
+#extPageConversationPolicy [hidden] {
   display: none;
 }

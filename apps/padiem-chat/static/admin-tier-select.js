@@ -46,14 +46,16 @@
     let select = panel.querySelector("#modeAdminGradeSelect");
     if (select) return select;
     const list = panel.querySelector(".mode-option-list");
+    // #9637: reuse the BYOK field classes (no new CSS rules — the structure
+    // ratchet counts rules per file against the base tree).
     const row = document.createElement("label");
-    row.className = "mode-admin-grade-row";
+    row.className = "mode-custom-key-label";
     row.dataset.adminGradeRow = "true";
     const label = document.createElement("span");
     label.textContent = document.documentElement.lang === "en" ? "Grade" : "등급";
     select = document.createElement("select");
     select.id = "modeAdminGradeSelect";
-    select.className = "mode-admin-grade-select";
+    select.className = "mode-custom-select";
     select.addEventListener("change", () => {
       const api = window.PadiemTierSelection;
       if (!api?.set?.(select.value)) { select.value = api?.get?.() || select.value; return; }
@@ -67,7 +69,7 @@
   function syncGradeDropdown(panel) {
     if (!panel) return;
     const select = gradeSelect(panel);
-    const row = select.closest(".mode-admin-grade-row");
+    const row = select.closest("[data-admin-grade-row]");
     const isAdmin = administrator();
     if (row) row.hidden = !isAdmin;
     const list = panel.querySelector(".mode-option-list");

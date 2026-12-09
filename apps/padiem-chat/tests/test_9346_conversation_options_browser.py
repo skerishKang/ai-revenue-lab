@@ -326,7 +326,7 @@ def test_administrator_popover_shows_grade_picker_and_two_line_banner():
             "() => [...document.querySelectorAll('#modeAdminGradeSelect option')]"
             ".map((o) => o.value)") == ["free", "plus", "pro", "max", "admin"]
         assert page.evaluate(
-            "() => document.querySelector('.mode-admin-grade-row')?.innerText.trim()").startswith("등급")
+            "() => document.querySelector('[data-admin-grade-row]')?.innerText.trim()").startswith("등급")
         assert page.evaluate(
             "() => { const list = document.querySelector('.mode-option-list');"
             " const root = document.getElementById('conversationModelOptions');"

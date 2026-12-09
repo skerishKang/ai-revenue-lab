@@ -122,7 +122,7 @@ def test_administrator_grade_dropdown_and_one_line_model_depth(width):
         # Grade: dropdown labelled "등급" only; the five cards are gone.
         expect(page.locator(".mode-option-list")).to_be_hidden()
         row_text = page.evaluate(
-            "() => document.querySelector('.mode-admin-grade-row')?.innerText || ''")
+            "() => document.querySelector('[data-admin-grade-row]')?.innerText || ''")
         assert row_text.strip().startswith("등급")
         values = page.evaluate(
             "() => [...document.querySelectorAll('#modeAdminGradeSelect option')].map((o) => o.value)")
