@@ -67,10 +67,9 @@ for (const [code, status, expected] of [
     }
     const box = content.children[0];
     assert.equal(box.message, expected);
-    assert.equal(box.children.length, 1);
-    assert.equal(box.children[0].tag, "small");
-    assert.equal(box.children[0].className, "error-code");
-    assert.equal(box.children[0].textContent, "참고 코드: " + code);
+    // PR1.1 (다): the reference code no longer renders on the box; the code
+    // still travels on the failure object above (failure.code) for support.
+    assert.equal(box.children.length, 0);
     assert.equal(article.state, "failed");
   }
 }
@@ -82,7 +81,7 @@ const content = {children: [], replaceChildren() {this.children = [];}, querySel
 const article = {querySelector: (selector) => selector === ".assistant-content" ? content : {}};
 render.renderError(article, encryptedError.message, [], null, null, null, false, "failed", null, encryptedError.code);
 assert.equal(content.children[0].message, encrypted);
-assert.equal(content.children[0].children[0].textContent, "참고 코드: invalid_request");
+assert.equal(content.children[0].children.length, 0); // PR1.1 (다): no code note
 assert.equal(PadiemChatTransport.streamErrorMessage({error: {code: "invalid_request", message: encrypted + " private details"}}, 422),
   "보낸 내용을 확인할 수 없습니다. 내용을 확인한 뒤 다시 시도해 주세요.");
 // Stream messages must use the closed mapping, even before the first token.
@@ -92,4 +91,4 @@ const streamEnd = streamMod.indexOf("\n  function cancelActiveStream(", streamSt
 const stream = streamMod.slice(streamStart, streamEnd);
 assert.ok(stream.includes(": deps.chatTransport.streamErrorMessage(data);"));
 assert.ok(!stream.includes("? data.error.message"));
-console.log("three error cases: sentence and separate reference verified");
+console.log("three error cases: sentence verified, reference code not rendered");

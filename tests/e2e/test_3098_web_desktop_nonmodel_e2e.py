@@ -819,13 +819,14 @@ def test_timeout_and_cancellation_terminate_bounded(tmp_path, make_e2e, no_netwo
     assert list(runtime.active_request_ids()) == []
 
 
-def test_chat_failure_notice_surfaces_the_bounded_orchestration_error_code(tmp_path) -> None:
-    """#5568: the Chat failure display adds exactly one bounded code line.
+def test_chat_failure_notice_does_not_surface_the_orchestration_error_code(tmp_path) -> None:
+    """PR1.1 (다): the Chat failure display shows no reference code.
 
-    The actual ``buildRetryBox`` / ``renderError`` / ``renderStreamError`` source
-    runs in a network-free DOM shim. The notice shows the server-owned code the
-    orchestration response carries; Claw keeps its existing presentation, and an
-    unexpected string is never echoed into the visible failure.
+    Supersedes the #5568 bounded-code-line contract: the actual
+    ``buildRetryBox`` / ``renderError`` / ``renderStreamError`` source runs in a
+    network-free DOM shim and the notice renders only the bounded Korean copy.
+    The code still travels on the failure object; Claw keeps its existing
+    presentation, and an unexpected string is never echoed either.
 
     index.html loads the ``chat-*-module.js`` files ahead of ``app.js``; the
     shared preload reads app.js with those modules prepended in the same order,
@@ -978,13 +979,15 @@ console.log(JSON.stringify({
     )
     result = json.loads(completed.stdout.strip())
 
+    # PR1.1 (다): no reference code renders on any Chat failure box. The
+    # transport-failure renderer (renderError) keeps its header label.
     assert result["chat"] == {
-        "code": "error-code-reference: upstream_auth_error",
+        "code": None,
         "runtime": "연결 오류",
         "lifecycle": "failed",
     }
-    assert result["timeout"] == "error-code-reference: upstream_timeout"
-    assert result["stream"] == "error-code-reference: upstream_server_error"
+    assert result["timeout"] is None
+    assert result["stream"] is None
     assert result["claw"] is None
     assert result["unsafe"] is None
     assert result["missing"] is None

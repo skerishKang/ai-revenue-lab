@@ -667,8 +667,11 @@ def test_ndjson_model_first_tool_sends_p01_progress_frames(monkeypatch):
     assert response.status_code == 200
     # #stage-card: fixed stage copy and one sequence across tool + answer.
     assert [frame["type"] for frame in frames] == ["meta", "progress", "progress", "progress", "delta", "done"]
+    # PR1.1 (나): tool selection reads as preparation; the executing wording
+    # only follows a real dispatch (pc_progress), which this lane has no
+    # mid-flight signal for, so completion replaces the preparing row.
     assert frames[1] == {
-        "type": "progress", "kind": "tool_started", "sequence": 1, "label": "PC 작업을 하는 중이에요",
+        "type": "progress", "kind": "tool_started", "sequence": 1, "label": "PC 작업을 준비하는 중이에요",
     }
     assert frames[2] == {
         "type": "progress", "kind": "tool_completed", "sequence": 2, "label": "PC 작업을 마쳤어요",

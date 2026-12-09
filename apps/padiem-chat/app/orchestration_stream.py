@@ -68,7 +68,10 @@ def _progress_label(kind: str, *, stage: str | None = None, tool_name: Any = Non
         if tool_id in _WEB_TOOL_IDS:
             return "웹 검색을 하는 중이에요"
         if tool_id in _PC_TOOL_IDS:
-            return "PC 작업을 하는 중이에요"
+            # PR1.1 (나): selection is not execution. The PC row stays in its
+            # preparing wording until a dispatch exists (pc_progress) or the
+            # tool completes, so a pre-dispatch failure never reads as PC work.
+            return "PC 작업을 준비하는 중이에요"
         return "도구를 사용하는 중이에요"
     if kind == "tool_completed":
         if tool_id in _WEB_TOOL_IDS:
@@ -104,6 +107,14 @@ def _progress_label(kind: str, *, stage: str | None = None, tool_name: Any = Non
     return "작업 중"
 
 
+# PR1.1 (나): the one label a caller may pin instead of the catalog default.
+# A PC window that ended before any dispatch existed must read as work that
+# never started, matching the notice copy the same lane sends as the delta.
+_PROGRESS_LABEL_OVERRIDES = {
+    "tool_failed": frozenset({"PC 작업을 시작하지 못했어요"}),
+}
+
+
 class ProgressFrameBuilder:
     """Project Engine progress records to a small, public-safe Chat frame."""
 
@@ -119,6 +130,7 @@ class ProgressFrameBuilder:
         stage: str | None = None,
         elapsed_ms: Any = None,
         tool_name: Any = None,
+        label: str | None = None,
     ) -> dict[str, Any] | None:
         if not isinstance(kind, str) or kind not in PROGRESS_KINDS:
             return None
@@ -127,12 +139,15 @@ class ProgressFrameBuilder:
                 return None
         elif stage is not None:
             return None
+        if label is not None and label not in _PROGRESS_LABEL_OVERRIDES.get(kind, frozenset()):
+            return None
         self._sequence += 1
         frame: dict[str, Any] = {
             "type": "progress",
             "kind": kind,
             "sequence": self._sequence,
-            "label": _progress_label(kind, stage=stage, tool_name=tool_name),
+            "label": label if label is not None
+            else _progress_label(kind, stage=stage, tool_name=tool_name),
         }
         if stage is not None:
             frame["stage"] = stage

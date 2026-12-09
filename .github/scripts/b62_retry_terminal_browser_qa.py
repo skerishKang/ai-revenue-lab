@@ -213,8 +213,13 @@ async def _retry_turn(page: Page) -> dict[str, Any] | None:
 
 
 async def _wait_error_card(page: Page, code: str, timeout: int = 5_000) -> None:
+    # PR1.1 (다): the failure card is identified by its box and retry button;
+    # the reference code no longer renders, so assert its absence instead.
+    await page.locator("#messageList .error-box .retry-button").wait_for(
+        state="visible", timeout=timeout,
+    )
     await page.wait_for_function(
-        "([code]) => Array.from(document.querySelectorAll('#messageList .error-code'))"
+        "([code]) => !Array.from(document.querySelectorAll('#messageList .error-code'))"
         ".some(node => node.textContent.includes(code))",
         arg=[code],
         timeout=timeout,
@@ -283,8 +288,9 @@ async def _run(page: Page, *, label: str, width: int, height: int, shape: str) -
     if shape == "http_refused":
         if REFUSED_COPY not in turn["text"]:
             raise AssertionError(f"refused retry did not keep the bounded failure copy: {turn!r}")
-        if REFUSED_CODE not in turn["text"]:
-            raise AssertionError(f"refused retry did not keep its reference code: {turn!r}")
+        # PR1.1 (다): the reference code no longer renders on the failure card.
+        if REFUSED_CODE in turn["text"]:
+            raise AssertionError(f"refused retry leaked its reference code: {turn!r}")
 
     # A terminal turn stops its clock: two readings must agree.
     await page.wait_for_timeout(2_000)

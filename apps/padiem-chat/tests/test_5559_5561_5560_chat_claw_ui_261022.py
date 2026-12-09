@@ -844,9 +844,11 @@ def test_engine_progress_ndjson_frames_render_in_status_order(browser, server):
         wire,
     )
     # #stage-card (PR1): fixed user copy instead of the short internal forms.
+    # PR1.1 (가): the PC completion replaces its started row in place, so the
+    # started wording no longer renders beside the finished one.
     assert rendered == [
         "질문을 확인하는 중이에요", "질문을 확인하는 중이에요", "웹 검색을 하는 중이에요",
-        "PC 작업을 하는 중이에요", "작업 중", "PC 작업을 마쳤어요",
+        "PC 작업을 마쳤어요", "작업 중",
     ]
     assert not errors, errors
     page.close()

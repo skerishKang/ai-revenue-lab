@@ -422,7 +422,9 @@ const renderEnd = conv.indexOf("\n  function clearAttachment(", renderStart);
       assert.equal(result,false); // no throw to requestAnswer's recovery catch
       assert.equal(state,"failed");
       assert.equal(typing.removed,true);
-      assert.equal(label,"연결 오류");
+      // PR1.1 (다): a server refusal frame is not a connection failure, so
+      // the header pill is released instead of relabelled "연결 오류".
+      assert.equal(label,"");
       assert.equal(rendered.textContent,"보낸 내용을 확인할 수 없습니다. 내용을 확인한 뒤 다시 시도해 주세요.");
       assert.equal(released,true);
       if (!wire.endsWith("eof")) assert.equal(cancelled,true);

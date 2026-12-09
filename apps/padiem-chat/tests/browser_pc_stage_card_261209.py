@@ -65,18 +65,20 @@ def _frames_for(case: str) -> bytes:
             ("delta", {"delta": "검색 결과입니다"}), done_ok,
         )
     if case == "pc":
+        # PR1.1 (나): selection is preparation; completion replaces the row.
         return _sse(
             meta,
-            _progress("tool_started", 1, "PC 작업을 하는 중이에요"),
+            _progress("tool_started", 1, "PC 작업을 준비하는 중이에요"),
             _progress("tool_completed", 2, "PC 작업을 마쳤어요"),
             _progress("answer_started", 3, "답변을 만드는 중이에요"),
             ("delta", {"delta": "D 드라이브 사용 가능"}), done_ok,
         )
     if case == "failed":
+        # PR1.1 (나): a window that ended before registration never started.
         return _sse(
             meta,
-            _progress("tool_started", 1, "PC 작업을 하는 중이에요"),
-            _progress("tool_failed", 2, "PC 작업을 하지 못했어요"),
+            _progress("tool_started", 1, "PC 작업을 준비하는 중이에요"),
+            _progress("tool_failed", 2, "PC 작업을 시작하지 못했어요"),
             ("delta", {"delta": SLOW_COPY}),
             ("done", {"done": True, "turn_status": "failed",
                       "error_code": ERROR_CODE,
@@ -206,12 +208,14 @@ class PcStageCard(unittest.TestCase):
             page.context.close()
 
     def test_web_and_pc_turns_keep_stage_order(self):
+        # PR1.1 (가): a completed stage replaces its started row, so one
+        # stage is one row; the started wording no longer remains beside it.
         expectations = {
             "web": ["요청을 전달했어요.", "요청을 접수했어요.",
-                    "웹 검색을 하는 중이에요", "웹 검색을 마쳤어요",
+                    "웹 검색을 마쳤어요",
                     "답변을 만드는 중이에요"],
             "pc": ["요청을 전달했어요.", "요청을 접수했어요.",
-                   "PC 작업을 하는 중이에요", "PC 작업을 마쳤어요",
+                   "PC 작업을 마쳤어요",
                    "답변을 만드는 중이에요"],
         }
         for case, rows in expectations.items():
@@ -235,14 +239,19 @@ class PcStageCard(unittest.TestCase):
                     page.wait_for_selector(".error-box .retry-button", timeout=15000)
                     card = self._card(page)
                     assert card["lifecycle"] == "failed", card
+                    # PR1.1 (가)(나): the failed frame replaces the preparing
+                    # row with the never-started wording; one PC row remains.
                     assert card["rows"] == [
                         "요청을 전달했어요.", "요청을 접수했어요.",
-                        "PC 작업을 하는 중이에요", "PC 작업을 하지 못했어요",
+                        "PC 작업을 시작하지 못했어요",
                     ], card
                     assert card["heading"] == "AI 작업 상태", card
                     assert card["chipState"] == "failed", card
                     assert SLOW_COPY in card["text"], card
                     assert "PC가 응답하지 않습니다" not in card["text"], card
+                    # PR1.1 (다): the internal reference code never renders.
+                    assert ERROR_CODE not in card["text"], card
+                    assert "참고 코드" not in card["text"], card
                     self._assert_clean_copy(card)
                     self._capture(page, f"failed-{width}")
                 finally:

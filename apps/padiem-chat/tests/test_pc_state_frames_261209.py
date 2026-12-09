@@ -116,13 +116,19 @@ def _delta_text(frames) -> str:
 async def test_no_dispatch_window_expiry_fails_tool_with_slow_copy(monkeypatch):
     async def execute(*args, **kwargs):
         window.note_wait_reason(CODE)
+        # PR1.1 (나): the lane verdict the real drive lane records before the
+        # notice copy is chosen; the card label pins from the same verdict.
+        window.note_dispatch_state("none")
         return window.PC_PRE_DISPATCH_WAIT_TEXT, CONVERSATION
 
     frames = await _frames(monkeypatch, execute)
 
     assert _progress_kinds(frames) == ["tool_started", "tool_failed"]
+    started_frame = next(f for f in frames if f.get("kind") == "tool_started")
+    assert started_frame["label"] == "PC 작업을 준비하는 중이에요"
     failed_frame = next(f for f in frames if f.get("kind") == "tool_failed")
-    assert failed_frame["label"] == "PC 작업을 하지 못했어요"
+    # PR1.1 (나): never registered reads as never started, matching the body.
+    assert failed_frame["label"] == "PC 작업을 시작하지 못했어요"
     assert _delta_text(frames) == window.PC_PRE_DISPATCH_WAIT_TEXT
     assert "PC가 응답하지 않습니다" not in _delta_text(frames)
     assert "PC가 켜져 있고" not in _delta_text(frames)
@@ -139,11 +145,16 @@ async def test_no_dispatch_window_expiry_fails_tool_with_slow_copy(monkeypatch):
 async def test_registered_dispatch_failure_uses_pc_copy_as_failed(monkeypatch):
     async def execute(*args, **kwargs):
         window.note_wait_reason(CODE)
+        window.note_dispatch_state("failed")
         return window.PC_DISPATCH_NO_RESULT_TEXT, CONVERSATION
 
     frames = await _frames(monkeypatch, execute)
 
     assert _progress_kinds(frames) == ["tool_started", "tool_failed"]
+    started_frame = next(f for f in frames if f.get("kind") == "tool_started")
+    assert started_frame["label"] == "PC 작업을 준비하는 중이에요"
+    failed_frame = next(f for f in frames if f.get("kind") == "tool_failed")
+    assert failed_frame["label"] == "PC 작업을 하지 못했어요"
     assert _delta_text(frames) == window.PC_DISPATCH_NO_RESULT_TEXT
     done = _done(frames)
     assert done["turn_status"] == "failed"
@@ -178,6 +189,9 @@ async def test_successful_tool_completes_with_complete_status(monkeypatch):
     frames = await _frames(monkeypatch, execute)
 
     assert _progress_kinds(frames) == ["tool_started", "tool_completed", "answer_started"]
+    labels = {f["kind"]: f["label"] for f in frames if f.get("type") == "progress"}
+    assert labels["tool_started"] == "PC 작업을 준비하는 중이에요"
+    assert labels["tool_completed"] == "PC 작업을 마쳤어요"
     assert _delta_text(frames) == "정상 PC 결과"
     done = _done(frames)
     assert done["turn_status"] == "complete"
@@ -289,6 +303,7 @@ async def test_lane_without_dispatch_answers_slow_copy_not_pc_copy():
     text, _saved = await _lane_text(store)
     assert text == window.PC_PRE_DISPATCH_WAIT_TEXT
     assert window.PC_DISPATCH_NO_RESULT_TEXT not in text
+    assert window.last_dispatch_state() == "none"
     assert len(store.records) == 1
     assert store.records[0]["content"] == window.PC_PRE_DISPATCH_WAIT_TEXT
     assert store.records[0]["status"] == "failed"
@@ -300,6 +315,7 @@ async def test_lane_failed_dispatch_answers_pc_copy():
     store = _Store(failed_dispatch=True)
     text, _saved = await _lane_text(store)
     assert text == window.PC_DISPATCH_NO_RESULT_TEXT
+    assert window.last_dispatch_state() == "failed"
     assert len(store.records) == 1
     assert store.records[0]["status"] == "failed"
     assert store.records[0]["summary"] == window.PC_RESULT_WINDOW_EXPIRED

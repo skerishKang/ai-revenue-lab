@@ -175,17 +175,16 @@ async def _run(page: Page, *, label: str, width: int, height: int) -> dict[str, 
     await _wait_text(page, "#messageList", PARTIAL)
     await _wait_text(page, "#messageList .error-box", "답변을 불러오지 못했습니다.")
     await _wait_text(page, "#messageList .error-box", ERROR_MESSAGE)
-    note = page.locator("#messageList .error-box .error-code")
-    await note.wait_for(state="visible")
-    assert (await note.inner_text()).strip() == "참고 코드: " + ERROR_CODE
+    # PR1.1 (다): the reference code no longer renders on the failure box,
+    # and a server error frame does not wear the connection-error pill.
+    assert await page.locator("#messageList .error-box .error-code").count() == 0
     box = page.locator("#messageList .error-box")
+    assert ERROR_CODE not in await box.inner_text()
     assert SERVER_MESSAGE not in await box.inner_text()
     assert all(ERROR_CODE not in text for text in await box.locator("p").all_inner_texts())
     await page.locator("#messageList .retry-button", has_text="다시 시도").wait_for(state="visible")
-    await page.wait_for_function(
-        "() => Array.from(document.querySelectorAll('#messageList [data-runtime-label]')).some(node => node.textContent.trim() === '연결 오류')",
-        timeout=5_000,
-    )
+    labels = await page.locator("#messageList [data-runtime-label]").all_inner_texts()
+    assert all(text.strip() != "연결 오류" for text in labels), labels
     if await page.locator("#messageInput").is_disabled():
         raise AssertionError("composer must be usable again after terminal stream error")
     if len(state.stream_posts) != 1:

@@ -315,7 +315,7 @@
           }
           if (result.gone === true) resolvedPcRuns.add(runId);
           if (article.isConnected && !signal.aborted) {
-            deps.renderStreamError(article, deps.uiT("stream-incomplete"), outboundMessages, skill, contextSnapshot, false);
+            deps.renderStreamError(article, deps.uiT("stream-incomplete"), outboundMessages, skill, contextSnapshot, false, deps.MESSAGE_LIFECYCLE.FAILED, null, "", true);
           }
         }).catch((error) => {
           if (error && error.name === "AbortError") return;
