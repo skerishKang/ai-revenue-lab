@@ -251,7 +251,8 @@ def _static_tool_definitions(*, shell_user_mode_enabled: bool = False,
                   pc_shell_properties(user_mode_enabled=shell_user_mode_enabled,
                                       max_wait_seconds=shell_wait_seconds), mutates=True, required=["command"]),
         _tool("pc_shell_start", "PC 명령 시작",
-                  "연결 PC에 명령을 접수하고 작업 ID를 곧바로 돌려줍니다. 같은 명령을 다시 요청할 때는 같은 retry_key를 사용하세요.",
+                  "연결 PC에 명령을 접수하고 작업 ID를 곧바로 돌려줍니다. 같은 명령을 다시 요청할 때는 같은 retry_key를 사용하세요. "
+                  "긴 명령은 몇 분 걸릴 수 있으며 결과가 running이면 안내된 간격으로 다시 읽어 확인하세요.",
                   start_properties, mutates=True, required=["command"]),
         _tool("pc_shell_read", "PC 명령 상태와 출력 읽기",
                   "Claw 작업 상태와 출력을 바이트 범위로 읽습니다. bytes_returned는 이번에 읽은 원본 바이트 수이고 "
@@ -259,7 +260,8 @@ def _static_tool_definitions(*, shell_user_mode_enabled: bool = False,
                   "읽습니다. eof가 참이면 확정된 출력을 끝까지 읽었습니다. "
                   "새 출력이 생기거나 작업이 끝날 때까지 최대 20초 기다렸다 답합니다. "
                   "긴 일반 명령은 wait_seconds를 주면 PC에 새 요청 없이 서버에 도착한 출력만 기다립니다. "
-                  "실시간 보고가 없으면 완료까지 빈 출력일 수 있습니다. 대화형 세션은 wait_ms를 사용하세요.",
+                  "실시간 보고가 없으면 완료까지 빈 출력일 수 있습니다. 대화형 세션은 wait_ms를 사용하세요. "
+                  "결과가 running이면 안내된 간격으로 다시 읽어 확인하세요. 긴 명령은 몇 분 걸릴 수 있습니다.",
                   read_properties, required=["job_id"]),
         _tool("pc_shell_stop", "PC 명령 중지",
                   "진행 중인 연결 PC 명령을 중지하도록 요청합니다.",
