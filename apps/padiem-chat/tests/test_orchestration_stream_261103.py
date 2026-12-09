@@ -106,8 +106,11 @@ def test_progress_projection_is_allowlisted_and_drops_private_engine_fields():
     ]
     frames = [frame for record in records if (frame := builder.from_engine_record(record))]
 
+    # #stage-card (PR1): retry/answer stages join the one builder sequence,
+    # and stage labels are the fixed user copy (no short internal forms).
     assert PROGRESS_EVENT_KINDS == {
         "run_started", "context_prepared", "plan_created", "tool_started", "tool_completed", "tool_failed",
+        "retry_started", "retry_completed", "answer_started",
     }
     assert PROGRESS_KINDS == PROGRESS_EVENT_KINDS | {"pc_progress", "heartbeat"}
     assert PC_PROGRESS_STAGES == {"accepted", "picked_up", "executing", "result"}
@@ -117,13 +120,13 @@ def test_progress_projection_is_allowlisted_and_drops_private_engine_fields():
         "tool_failed", "pc_progress", "heartbeat",
     ]
     assert frames[0] == {
-        "type": "progress", "kind": "run_started", "sequence": 1, "label": "질문 확인 중",
+        "type": "progress", "kind": "run_started", "sequence": 1, "label": "질문을 확인하는 중이에요",
     }
-    assert frames[3]["label"] == "웹 확인 중"
-    assert frames[4]["label"] == "PC 작업 완료"
-    assert frames[5]["label"] == "도구 작업 확인이 필요해요"
+    assert frames[3]["label"] == "웹 검색을 하는 중이에요"
+    assert frames[4]["label"] == "PC 작업을 마쳤어요"
+    assert frames[5]["label"] == "도구 작업을 하지 못했어요"
     assert frames[6] == {
-        "type": "progress", "kind": "pc_progress", "sequence": 7, "label": "PC 작업 중",
+        "type": "progress", "kind": "pc_progress", "sequence": 7, "label": "PC 작업을 하는 중이에요",
         "stage": "executing", "elapsed_ms": 1200,
     }
     assert all(set(frame) <= {"type", "kind", "stage", "sequence", "elapsed_ms", "label"} for frame in frames)
@@ -171,16 +174,17 @@ def test_ndjson_answer_forwards_sanitized_progress_before_deltas_and_done():
 
     assert [frame["type"] for frame in frames] == [
         "meta", "progress", "progress", "progress", "progress", "progress", "progress", "progress",
-        "progress", "delta", "done",
+        "progress", "progress", "delta", "done",
     ]
     progress = [frame for frame in frames if frame["type"] == "progress"]
     assert [frame["kind"] for frame in progress] == [
         "run_started", "context_prepared", "plan_created", "tool_started", "pc_progress", "pc_progress",
-        "heartbeat", "tool_completed",
+        "heartbeat", "tool_completed", "answer_started",
     ]
     assert [frame["label"] for frame in progress] == [
-        "질문 확인 중", "질문 확인 중", "답변 방향 확인", "웹 확인 중", "PC 요청 접수",
-        "PC 작업 중", "작업 중", "웹 확인 완료",
+        "질문을 확인하는 중이에요", "질문을 확인하는 중이에요", "답변 방향을 정리하는 중이에요",
+        "웹 검색을 하는 중이에요", "PC 요청을 받았어요",
+        "PC 작업을 하는 중이에요", "작업 중", "웹 검색을 마쳤어요", "답변을 만드는 중이에요",
     ]
     serialized = json.dumps(frames, ensure_ascii=False)
     for private_value in ("raw prompt", "private-run", "private-trace", "private-pc", "private-dispatch"):
@@ -195,7 +199,7 @@ def test_streamed_answer_is_meta_deltas_then_one_done_and_saves_once():
         {"result": _Result("안녕")},
     ])
     frames, timing = asyncio.run(_collect(bridge))
-    assert [frame["type"] for frame in frames] == ["meta", "delta", "delta", "done"]
+    assert [frame["type"] for frame in frames] == ["meta", "progress", "delta", "delta", "done"]
     assert [frame["text"] for frame in frames if frame["type"] == "delta"] == ["안", "녕"]
     assert frames[0]["stream"] is True
     assert frames[-1]["done"] is True
@@ -209,8 +213,8 @@ def test_streamed_answer_is_meta_deltas_then_one_done_and_saves_once():
 def test_unavailable_stream_falls_back_to_one_buffered_delta():
     bridge = _Bridge(fail=True, answer="한 덩어리")
     frames, _ = asyncio.run(_collect(bridge))
-    assert [frame["type"] for frame in frames] == ["meta", "delta", "done"]
-    assert frames[1]["text"] == "한 덩어리"
+    assert [frame["type"] for frame in frames] == ["meta", "progress", "delta", "done"]
+    assert frames[2]["text"] == "한 덩어리"
     assert bridge.buffered == 1
     assert bridge.saved == 1
 
@@ -218,8 +222,8 @@ def test_unavailable_stream_falls_back_to_one_buffered_delta():
 def test_engine_result_without_deltas_becomes_one_delta():
     bridge = _Bridge(records=[{"result": _Result("결과만")}])
     frames, _ = asyncio.run(_collect(bridge))
-    assert [frame["type"] for frame in frames] == ["meta", "delta", "done"]
-    assert frames[1]["text"] == "결과만"
+    assert [frame["type"] for frame in frames] == ["meta", "progress", "delta", "done"]
+    assert frames[2]["text"] == "결과만"
 
 
 def test_failure_after_first_delta_never_duplicates_the_answer():
@@ -230,7 +234,7 @@ def test_failure_after_first_delta_never_duplicates_the_answer():
 
     bridge = _Broken()
     frames, _ = asyncio.run(_collect(bridge))
-    assert [frame["type"] for frame in frames] == ["meta", "delta", "error"]
+    assert [frame["type"] for frame in frames] == ["meta", "progress", "delta", "error"]
     assert frames[-1]["code"] == "invalid_engine_stream"
     assert bridge.buffered == 0, "첫 delta 뒤에는 완성 응답으로 다시 보내지 않는다"
     assert bridge.saved == 0

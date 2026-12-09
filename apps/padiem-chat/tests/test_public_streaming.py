@@ -1005,13 +1005,19 @@ def test_public_route_returns_after_first_visible_token_and_consumer_close_close
         assert client.second_requested is False
 
         iterator = response.body_iterator
-        # TTFB: the meta frame flushes first; the delta follows on the next
-        # read, and the consumer close still closes the upstream transport.
+        # TTFB: the meta frame flushes first; the answer-started progress and
+        # the delta follow on the next reads, and the consumer close still
+        # closes the upstream transport. (#stage-card: server-issued stage.)
         meta_chunk = await asyncio.wait_for(anext(iterator), timeout=0.2)
         assert b"event: meta" in meta_chunk
-        first_chunk = await asyncio.wait_for(anext(iterator), timeout=0.2)
-        assert b"event: delta" in first_chunk
-        assert "첫 토큰".encode("utf-8") in first_chunk
+        # Chunks may coalesce on the wire; accumulate until the first delta.
+        wire = b""
+        while b"event: delta" not in wire:
+            wire += await asyncio.wait_for(anext(iterator), timeout=0.2)
+        assert b"event: progress" in wire
+        assert b"answer_started" in wire
+        assert wire.index(b"event: progress") < wire.index(b"event: delta")
+        assert "첫 토큰".encode("utf-8") in wire
         assert client.calls == 1
         assert client.second_requested is False
 

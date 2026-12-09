@@ -21,6 +21,7 @@
       "sse": [
         "event: meta\ndata: {\"stream\":true}\n\n",
         "event: thought\ndata: {\"text\":\"fake thought\"}\n\n",
+        "event: progress\ndata: {\"type\":\"progress\",\"kind\":\"answer_started\",\"sequence\":1,\"label\":\"답변을 만드는 중이에요\"}\n\n",
         "event: delta\ndata: {\"delta\":\"fake streamed answer\"}\n\n",
         "event: done\ndata: {\"done\":true,\"conversation_id\":\"chat_1fffffffffffffffffffffffffffffff\"}\n\n"
       ]
@@ -119,6 +120,7 @@
       "sse": [
         "event: meta\ndata: {\"stream\":true}\n\n",
         "event: thought\ndata: {\"text\":\"fake thought\"}\n\n",
+        "event: progress\ndata: {\"type\":\"progress\",\"kind\":\"answer_started\",\"sequence\":1,\"label\":\"답변을 만드는 중이에요\"}\n\n",
         "event: delta\ndata: {\"delta\":\"fake streamed answer\"}\n\n",
         "event: done\ndata: {\"done\":true,\"answer_status\":\"answered_with_evidence\",\"evidence\":[{\"id\":\"src-3of3\",\"title\":\"검색 근거 제목\",\"url\":\"https://example.test/source-3of3\",\"snippet\":\"검색 근거 요약\",\"retrieved_at\":\"2026-11-17T00:00:00Z\",\"source_type\":\"web\"}],\"tool\":{\"id\":\"web_search\",\"title\":\"웹 검색\"},\"conversation_id\":\"chat_1fffffffffffffffffffffffffffffff\"}\n\n"
       ]
@@ -217,6 +219,7 @@
       "sse": [
         "event: meta\ndata: {\"stream\":true}\n\n",
         "event: thought\ndata: {\"text\":\"fake thought\"}\n\n",
+        "event: progress\ndata: {\"type\":\"progress\",\"kind\":\"answer_started\",\"sequence\":1,\"label\":\"답변을 만드는 중이에요\"}\n\n",
         "event: delta\ndata: {\"delta\":\"fake streamed answer\"}\n\n",
         "event: done\ndata: {\"done\":true,\"notice\":\"웹 검색을 사용할 수 없어 근거 없이 답변합니다\",\"metadata\":{\"web_grounding_error\":\"web_grounding_unavailable\"},\"conversation_id\":\"chat_1fffffffffffffffffffffffffffffff\"}\n\n"
       ]
@@ -315,6 +318,7 @@
       "sse": [
         "event: meta\ndata: {\"stream\":true}\n\n",
         "event: thought\ndata: {\"text\":\"fake thought\"}\n\n",
+        "event: progress\ndata: {\"type\":\"progress\",\"kind\":\"answer_started\",\"sequence\":1,\"label\":\"답변을 만드는 중이에요\"}\n\n",
         "event: delta\ndata: {\"delta\":\"fake streamed answer\"}\n\n",
         "event: done\ndata: {\"done\":true,\"conversation_id\":\"chat_1fffffffffffffffffffffffffffffff\"}\n\n"
       ]

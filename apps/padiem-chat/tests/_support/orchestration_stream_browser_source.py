@@ -24,6 +24,10 @@ def lifecycle() -> str:
     return claw_static.sheet("message-lifecycle.js")
 
 
+def stage_timeline() -> str:
+    return claw_static.sheet("stage-timeline.js")
+
+
 def panel() -> str:
     return claw_static.sheet("thought-panel.js")
 

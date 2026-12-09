@@ -1425,6 +1425,15 @@ async def _model_first_ndjson(
     parts: list[str] = []
     thought_emitted = False
     first_token_marked = False
+    answer_started_emitted = False
+    progress = ProgressFrameBuilder()
+
+    def _answer_started_frame() -> dict[str, Any] | None:
+        nonlocal answer_started_emitted
+        if answer_started_emitted:
+            return None
+        answer_started_emitted = True
+        return progress.frame("answer_started")
 
     async def _iter_ndjson_attempt(active_policy: ResolvedModelPolicy, active_tools: tuple[Any, ...]):
         nonlocal tool_call, thought_emitted, first_token_marked
@@ -1466,6 +1475,9 @@ async def _model_first_ndjson(
                     first_token_marked = True
                     timing.mark("first_token")
                 parts.append(first.delta_content)
+                started = _answer_started_frame()
+                if started is not None:
+                    yield line(started)
                 yield line({"type": "delta", "text": first.delta_content})
             async for event in stream:
                 candidate_tool_call = getattr(event, "tool_call", None)
@@ -1480,6 +1492,9 @@ async def _model_first_ndjson(
                     yield line({"type": "thought", "text": getattr(event, "delta_thought", None)})
                 if event.delta_content:
                     parts.append(event.delta_content)
+                    started = _answer_started_frame()
+                    if started is not None:
+                        yield line(started)
                     yield line({"type": "delta", "text": event.delta_content})
                 if event.done:
                     break
@@ -1488,6 +1503,15 @@ async def _model_first_ndjson(
 
     try:
         yield line({"type": "meta", "stream": True})
+        if grounding_context or grounded_evidence:
+            # Grounding ran before this stream opened; show its stage pair at
+            # the head of the sequence instead of hiding it entirely.
+            web_started = progress.frame("tool_started", tool_name="web_search")
+            if web_started is not None:
+                yield line(web_started)
+            web_completed = progress.frame("tool_completed", tool_name="web_search")
+            if web_completed is not None:
+                yield line(web_completed)
         needs_fallback = False
         pending_exc: Exception | None = None
         try:
@@ -1514,9 +1538,15 @@ async def _model_first_ndjson(
             if thought_emitted:
                 yield line({"type": "thought_reset"})
             normalized_tier, policy, tools = next_candidate
+            retry_started = progress.frame("retry_started")
+            if retry_started is not None:
+                yield line(retry_started)
             with request_tier_context(normalized_tier, model_id=policy.model_id), conversation_turn_scope(fallback_turn_options(request)):
                 async for chunk in _iter_ndjson_attempt(policy, tools):
                     yield chunk
+            retry_completed = progress.frame("retry_completed")
+            if retry_completed is not None:
+                yield line(retry_completed)
 
         if tool_call is not None:
             timing.set_tool_called(1)
@@ -1528,7 +1558,6 @@ async def _model_first_ndjson(
             timing.set_path(PATH_TOOL)
             from .chat_pc_errors import ChatPCApprovalPause
 
-            progress = ProgressFrameBuilder()
             started = progress.frame("tool_started", tool_name=tool_call.name)
             if started is not None:
                 yield line(started)
@@ -1601,6 +1630,10 @@ async def _model_first_ndjson(
             completed = progress.frame("tool_completed", tool_name=tool_call.name)
             if completed is not None:
                 yield line(completed)
+            if not pending:
+                started_answer = _answer_started_frame()
+                if started_answer is not None:
+                    yield line(started_answer)
             yield line({"type": "delta", "text": answer})
             yield line(
                 {

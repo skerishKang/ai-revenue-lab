@@ -382,9 +382,14 @@ def test_route_sse_close_closes_the_b14_transport():
         # once the model's first token arrives.
         meta_chunk = await anext(iterator)
         assert b"event: meta" in meta_chunk
-        first_chunk = await anext(iterator)
-        assert b"event: delta" in first_chunk
-        assert "첫".encode("utf-8") in first_chunk
+        # #stage-card (PR1): the server-issued answer-started stage precedes
+        # the first delta on the wire. Chunks may coalesce; accumulate.
+        wire = b""
+        while b"event: delta" not in wire:
+            wire += await anext(iterator)
+        assert b"event: progress" in wire
+        assert wire.index(b"event: progress") < wire.index(b"event: delta")
+        assert "첫".encode("utf-8") in wire
         assert downstream.closed is False
 
         await iterator.aclose()

@@ -123,13 +123,14 @@ def test_a_second_request_is_refused_while_one_is_in_flight() -> None:
 # 스트림 이벤트 -> 화면 요소 · aria · locale 키
 # ---------------------------------------------------------------------------
 def test_delta_frames_append_text_and_mark_answer_started() -> None:
-    """답변 조각은 문단 텍스트로 누적되고 answer_started 단계가 기록된다."""
+    """답변 조각은 문단 텍스트로 누적된다. answer_started 단계는 클라이언트가
+    추측하지 않고 서버 진행 프레임이 발급한다(#stage-card PR1)."""
     observed = run_streaming_scenario("stream_deltas_and_done")
     article = observed["article"]
     assert article["text"] == "안녕하세요"
     assert article["answerStarted"] == "true"
     assert article["lifecycle"] == "completed"
-    assert "answer_started" in article["events"]
+    assert "answer_started" not in article["events"]
 
 
 def test_the_status_disclosure_opens_on_the_first_stream_frame() -> None:
