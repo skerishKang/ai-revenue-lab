@@ -875,7 +875,7 @@
 
     disclosure.appendChild(header);
 
-    if (Array.isArray(view.stages) && view.stages[1] !== undefined) {
+    if (Array.isArray(view.stages) && (view.preview || view.stages[1] !== undefined)) {
       const stageList = document.createElement("ol");
       stageList.className = "capability-stage-list";
       stageList.setAttribute("aria-label", text("작업 단계", "Task stages"));
