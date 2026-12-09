@@ -8,7 +8,8 @@
 3. 접힌 "최근 대화" 아래 빈 공간이 없다(A안): .sidebar-footer의
    margin-top:auto가 접힘 동안 거둬지고, 아래 도구 모음이 줄 바로 아래에 붙는다.
    펼치면 목록이 그 구역 안에서 스크롤한다.
-4. 기존 동작 유지: 기억 없는 첫 방문은 접힘(#9304), 펼칠 때 한 페이지씩 읽는다.
+4. 기존 동작 유지: 펼칠 때 한 페이지씩 읽는다. 단 첫 방문 기본값은 #9612 결정으로
+   펼침이다(#9304의 접힘 기본값을 바꿈). 접힘 기억은 그대로 복원한다.
 """
 from __future__ import annotations
 
@@ -65,6 +66,15 @@ GEO_JS = """() => {
                    && icoR.y + icoR.height <= btnR.y + btnR.height),
     iconClass: icon ? icon.className : null,
     footerMarginTop: footer ? getComputedStyle(footer).marginTop : null,
+    footerH: footer ? Math.round(footer.getBoundingClientRect().height * 10) / 10 : null,
+    trailingH: (() => { const t = document.querySelector('.sidebar-trailing-space');
+      return t ? Math.round(t.getBoundingClientRect().height * 10) / 10 : null; })(),
+    upperSlack: (() => { const u = document.querySelector('.sidebar-upper');
+      return (u && secR) ? Math.round((u.getBoundingClientRect().bottom - secR.bottom) * 10) / 10 : null; })(),
+    sidebarGap: (() => { const s = document.querySelector('#sidebar');
+      return s ? parseFloat(getComputedStyle(s).rowGap) : null; })(),
+    bottomPadTop: (() => { const bb = document.querySelector('.sidebar-bottom');
+      return bb ? parseFloat(getComputedStyle(bb).paddingTop) : null; })(),
     gapFolded: (secR && toolR) ? Math.round((toolR.y - secR.bottom) * 10) / 10 : null,
     toolsPadTop: tools ? parseFloat(getComputedStyle(tools).paddingTop) : null,
     toolsBorderTop: tools ? parseFloat(getComputedStyle(tools).borderTopWidth) : null,
@@ -129,30 +139,31 @@ class SidebarWholeRowToggle9564(unittest.TestCase):
         ctx, page = self.open()
         try:
             m = page.evaluate(GEO_JS)
-            self.assertEqual(m["expanded"], "false")          # 첫 방문 접힘(#9304)
-            self.assertTrue(m["sectionCollapsed"])
+            # #9612 결정: 첫 방문은 펼침이다(접힘 기본값 #9304를 바꿈).
+            self.assertEqual(m["expanded"], "true")
+            self.assertFalse(m["sectionCollapsed"])
             self.assertGreaterEqual(m["btnBox"]["h"], 44)      # 누름 영역 44px 이상
             self.assertTrue(m["labelInside"])                  # 글자가 단추 안
             self.assertTrue(m["iconInside"])                   # 아이콘이 단추 안
             self.assertIn("sidebar-disclosure-icon", m["iconClass"] or "")
-            # 줄 아무 곳(글자 위치)을 눌러도 펼친다.
+            self.assertGreater(m["rows"], 0)
+            # 줄 아무 곳(글자 위치)을 눌러도 접힌다.
             page.locator("#historyToggleButton .sidebar-section-toggle-label").click()
             page.wait_for_timeout(500)
             m = page.evaluate(GEO_JS)
-            self.assertEqual(m["expanded"], "true")
-            self.assertFalse(m["sectionCollapsed"])
-            self.assertGreater(m["rows"], 0)
-            # 키보드 Enter로 접는다.
+            self.assertEqual(m["expanded"], "false")
+            self.assertTrue(m["sectionCollapsed"])
+            # 키보드 Enter로 다시 펼친다.
             page.focus("#historyToggleButton")
             page.keyboard.press("Enter")
             page.wait_for_timeout(400)
             m = page.evaluate(GEO_JS)
-            self.assertEqual(m["expanded"], "false")
-            # 키보드 Space로 다시 펼친다.
+            self.assertEqual(m["expanded"], "true")
+            # 키보드 Space로 접는다.
             page.keyboard.press(" ")
             page.wait_for_timeout(400)
             m = page.evaluate(GEO_JS)
-            self.assertEqual(m["expanded"], "true")
+            self.assertEqual(m["expanded"], "false")
         finally:
             ctx.close()
 
@@ -160,32 +171,51 @@ class SidebarWholeRowToggle9564(unittest.TestCase):
         ctx, page = self.open()
         try:
             page.wait_for_timeout(300)
+            # #9612 결정: 기본 펼침이므로 먼저 접어 접힘 틈을 잰다.
+            page.locator("#historyToggleButton").click()
+            page.wait_for_timeout(400)
             folded = page.evaluate(GEO_JS)
             self.assertEqual(folded["expanded"], "false")
             self.assertEqual(folded["footerMarginTop"], "0px")   # 빈 공간 마진 제거
-            # 접힌 구역 아래 끝과 다음 도구 모음 위 끝 사이의 틈은 도구 모음
-            # 자체 여백(padding-top+border)뿐이다 — 빈 공간이 끼지 않는다.
-            self.assertEqual(folded["gapFolded"],
-                             folded["toolsPadTop"] + folded["toolsBorderTop"], folded)
+            # #9612: 접힘 틈은 위쪽 묶음 아래 여유 + 사이드바 간격 2곳 +
+            # 남는 공간(trailing) + 푸터 줄 + 묶음 위 여백 + 도구 모음 여백뿐이다.
+            # margin-top:auto로 생기던 빈 공간은 없다.
+            rest = (folded["upperSlack"] + 2 * folded["sidebarGap"] + folded["trailingH"]
+                    + folded["footerH"] + folded["bottomPadTop"]
+                    + folded["toolsPadTop"] + folded["toolsBorderTop"]
+                    + (folded["sidebarGap"] if folded["footerH"] > 0 else 0))
+            self.assertLessEqual(folded["gapFolded"], rest + 2, folded)
+            self.assertGreaterEqual(folded["gapFolded"], rest - 2, folded)
             page.locator("#historyToggleButton").click()
             page.wait_for_timeout(600)
             opened = page.evaluate(GEO_JS)
-            self.assertNotEqual(opened["footerMarginTop"], "0px")  # 펼치면 원래 배치
-            # 목록은 그 구역 안에서 스크롤한다: #historyList가 스크롤 통로다.
+            # #9612: 펼침에서도 빈 공간 마진은 없다(남는 공간은 묶음 사이 한 곳뿐).
+            self.assertEqual(opened["footerMarginTop"], "0px")
+            # 펼치면 최근 3개 + 더 보기만 보인다(#9612 표시 규칙).
+            # 스크롤 통로가 위쪽 묶음이므로 맨 아래까지 내린 뒤 잰다.
+            page.evaluate("""() => {
+              const upper = document.querySelector('.sidebar-upper');
+              if (upper) upper.scrollTop = upper.scrollHeight;
+            }""")
+            page.wait_for_timeout(250)
             scroll = page.evaluate("""() => {
               const list = document.getElementById('historyList');
               const sec = document.getElementById('historySection');
               const tools = document.querySelector('.sidebar-bottom-tools');
               const listR = list.getBoundingClientRect(), secR = sec.getBoundingClientRect();
               const toolR = tools.getBoundingClientRect();
+              const visible = [...list.querySelectorAll('.history-row:not(.history-skeleton)')]
+                .filter(el => !el.hidden && el.offsetParent !== null).length;
               return {
-                scrollable: list.scrollHeight > list.clientHeight,
+                visibleRows: visible,
+                morePresent: !!list.querySelector('.sidebar-sections-more-row'),
                 listInsideSection: listR.bottom <= secR.bottom + 0.5 && listR.top >= secR.top,
                 sectionAboveTools: secR.bottom <= toolR.top + 0.5,
                 sectionOverflow: getComputedStyle(sec).overflow,
               };
             }""")
-            self.assertTrue(scroll["scrollable"], scroll)
+            self.assertLessEqual(scroll["visibleRows"], 3, scroll)
+            self.assertTrue(scroll["morePresent"], scroll)
             self.assertTrue(scroll["listInsideSection"], scroll)
             self.assertTrue(scroll["sectionAboveTools"], scroll)
             self.assertEqual(scroll["sectionOverflow"], "hidden")
@@ -262,7 +292,11 @@ class SidebarWholeRowToggle9564(unittest.TestCase):
                 historyIcon: iconOf('#historyToggleButton .sidebar-disclosure-icon'),
               };
             }""")
-            for label in ("caret", "util", "section"):
+            # #9665: Claw 접힘 summary의 캐럿 스팬(.claw-disclosure-caret)은
+            # 제거됐다(기준 main에서도 없는 요소). 남은 공통 아이콘(유틸 셰브론·
+            # 구역 아이콘)만으로 같은 규칙이 유지되는지 본다.
+            self.assertIsNone(result["caret"])
+            for label in ("util", "section"):
                 self.assertIsNotNone(result[label], label)
                 self.assertIn("sidebar-disclosure-icon", result[label]["cls"], label)
                 self.assertEqual(result[label]["text"], "", label)  # 글자 기호가 아니다
@@ -277,15 +311,21 @@ class SidebarWholeRowToggle9564(unittest.TestCase):
                 ctx, page = self.open(width, height, theme=theme)
                 try:
                     page.wait_for_timeout(300)
+                    # #9612 결정: 기본 펼침이므로 접어서 잰다.
+                    page.locator("#historyToggleButton").click()
+                    page.wait_for_timeout(300)
                     m = page.evaluate(GEO_JS)
                     label = f"{theme} {width}"
                     self.assertEqual(m["expanded"], "false", (label, m))
                     self.assertEqual(m["footerMarginTop"], "0px", (label, m))
-                    # 너비별로 틈이 달라진다(모바일 서랍은 도구 모음 위 여백이
-                    # 따로 있다). 계약은 틈이 도구 모음 자체 여백을 넘지 않는 것:
-                    # 접힘 빈 공간(margin-top:auto 몫)이 틈에 끼지 않는다.
-                    self.assertLessEqual(m["gapFolded"],
-                                         m["toolsPadTop"] + m["toolsBorderTop"] + 12, (label, m))
+                    # #9612: 틈 = 묶음 아래 여유 + 간격 2곳 + trailing + 푸터 +
+                    # 묶음 위 여백 + 도구 여백뿐이다. 접힘 빈 공간은 없다.
+                    rest = (m["upperSlack"] + 2 * m["sidebarGap"] + m["trailingH"]
+                            + m["footerH"] + m["bottomPadTop"]
+                            + m["toolsPadTop"] + m["toolsBorderTop"]
+                            + (m["sidebarGap"] if m["footerH"] > 0 else 0))
+                    self.assertLessEqual(m["gapFolded"], rest + 2, (label, m))
+                    self.assertGreaterEqual(m["gapFolded"], rest - 2, (label, m))
                     self.assertGreaterEqual(m["btnBox"]["h"], 44, (label, m))
                 finally:
                     ctx.close()

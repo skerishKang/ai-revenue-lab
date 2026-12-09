@@ -21,10 +21,11 @@ APP = app_source() + chat_history_module_source() + project_module_source()  # R
 
 
 def test_project_and_recent_have_independent_explicit_collapse_controls():
-    # 2026-12-02: projects start open; the recent list starts folded and is read when opened.
+    # 2026-12-02부터 프로젝트는 펼침 시작. #9612 결정으로 최근 대화도 기본 펼침이며,
+    # 접힘 기억이 있으면 모듈이 복원한다(기억 없음 = 펼침).
     for section, button, target, expanded in (
         ("projectsSection", "projectsToggleButton", "projectsList projectsEmpty", "true"),
-        ("historySection", "historyToggleButton", "historyList historyEmpty", "false"),
+        ("historySection", "historyToggleButton", "historyList historyEmpty", "true"),
     ):
         assert f'id="{section}"' in HTML
         match = re.search(r'<button[^>]+id="' + button + r'"[^>]*>', HTML)
@@ -145,7 +146,8 @@ def test_four_home_cards_equal_while_upload_button_remains_nested():
     assert _home_card_sizing_facts() == HOME_CARD_SIZING_CONTRACT
     assert 'href="./padiem-first-use.css"' in HTML
     assert 'href="./sidebar-section-polish.css"' not in HTML
-    assert HTML.index('src="./sidebar-section-collapse.js"') > HTML.index('src="./app.js"')
+    # #9612: 접기 모듈 파일이 sidebar-sections.js로 통합됐다(적재 순서 계약은 그대로).
+    assert HTML.index('src="./sidebar-sections.js"') > HTML.index('src="./app.js"')
 
 
 def test_home_card_height_guard_rejects_a_narrow_media_override():
@@ -238,7 +240,8 @@ def test_section_heading_and_toggle_focus_keep_their_exact_values():
         "html body .app-shell .sidebar :is(#projectsSection, #historySection) > .section-heading-row > h2",
         "html body .app-shell .sidebar :is(#projectsSection, #historySection) > .section-heading-row .sidebar-section-toggle-label",
     ])
-    assert h2 == {"margin": "0", "color": "var(--muted)", "font-size": "12px", "font-weight": "700"}
+    # #9612: 제목 색은 대비 4.5:1 전용 토큰(--sidebar-section-title-ink).
+    assert h2 == {"margin": "0", "color": "var(--sidebar-section-title-ink)", "font-size": "12px", "font-weight": "700"}
     # #9564: hover+focus share one rule now (outline lives on the same block);
     # the focus ring values are unchanged.
     focus, = (rule.declarations for rule in rules if rule.selectors == [

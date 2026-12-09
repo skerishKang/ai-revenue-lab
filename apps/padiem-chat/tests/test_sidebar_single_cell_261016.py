@@ -17,7 +17,8 @@ SEARCH = sheets.search()
 
 
 def test_one_visual_row_has_two_distinct_keyboard_actions():
-    start = HTML.index('class="sidebar-actions-row sidebar-unified-row"')
+    # #9612 머리 복원: 통합 칸(sidebar-unified-row) 대신 독립 칸 행으로 둔다.
+    start = HTML.index('class="sidebar-actions-row"')
     end = HTML.index("</div>", start)
     region = HTML[start:end]
     # The notification bell left the sidebar with the inbox (PR2): the row
@@ -30,25 +31,18 @@ def test_one_visual_row_has_two_distinct_keyboard_actions():
     # The group announcement names both actions it now contains.
     assert 'aria-label="새 채팅, 대화 검색"' in region
     rules = rules_for_sheet("sidebar.css")
-    outer_selector = ".sidebar .sidebar-actions-row.sidebar-unified-row"
+    # #9612: 통합 칸 규칙을 독립 칸 행 규칙으로 교체(간격 8px, 새 채팅이 넓어진다).
+    outer_selector = ".sidebar .sidebar-actions-row"
     outer, = (rule.declarations for rule in rules if rule.selectors == [outer_selector])
-    assert outer["gap"] == "0"
-    assert outer["min-height"] == "44px"
-    assert outer["background"] == "var(--editorial-chip-edge)"
-    common_selector = "html body .app-shell .sidebar .sidebar-actions-row.sidebar-unified-row > :is(#newChatButton, #sidebarSearchButton)"
-    common, = (rule.declarations for rule in rules if rule.selectors == [common_selector])
-    assert common["min-height"] == "44px"
-    assert common["background"] == "transparent"
-    assert common["box-shadow"] == "none"
-    assert common["color"] == "inherit"
+    assert outer == {
+        "display": "flex", "align-items": "stretch", "gap": "8px", "min-width": "0",
+    }
+    new_chat, = (rule.declarations for rule in rules
+                 if rule.selectors == [f"{outer_selector} > .new-chat"])
+    assert new_chat == {"flex": "1 1 auto", "min-width": "0"}
     search_selector = f"{outer_selector} > .sidebar-search-item"
     search, = (rule.declarations for rule in rules if rule.selectors == [search_selector])
-    assert search["display"] == "grid"
-    assert search["flex"] == "0 0 44px"
-    assert search["width"] == "44px"
-    assert search["min-width"] == "44px"
-    assert search["max-width"] == "44px"
-    assert search["padding"] == "0"
+    assert search == {"flex": "0 1 auto", "min-width": "0", "justify-content": "center"}
     disabled, = (rule.declarations for rule in rules
                  if rule.selectors == [f"{search_selector}:disabled"])
     assert disabled == {"opacity": ".78"}
@@ -121,7 +115,8 @@ def test_css_loaded_last_and_both_section_headings_start_on_same_axis():
         "html body .app-shell .sidebar :is(#projectsSection, #historySection) > .section-heading-row > h2",
         "html body .app-shell .sidebar :is(#projectsSection, #historySection) > .section-heading-row .sidebar-section-toggle-label",
     ])
-    assert h2 == {"margin": "0", "color": "var(--muted)", "font-size": "12px", "font-weight": "700"}
+    # #9612: 제목 색은 --muted가 아니라 대비 4.5:1 전용 토큰을 쓴다.
+    assert h2 == {"margin": "0", "color": "var(--sidebar-section-title-ink)", "font-size": "12px", "font-weight": "700"}
     sidebar_rules = rules_for_sheet("sidebar.css")
     sidebar_selectors = " ".join(s for rule in sidebar_rules for s in rule.selectors)
     assert "calendarNavButton" not in sidebar_selectors

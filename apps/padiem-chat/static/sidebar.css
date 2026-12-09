@@ -138,56 +138,29 @@ html[data-theme="padiem-glass"] .brand-row {
 .brand-row .sidebar-collapse-button {
   margin-left: auto;
 }
-/* New Chat and conversation Search share the second sidebar row.
- * The search controller enables the button only when the signed-in user's
- * server-reported conversation-history capability is ready. */
-.sidebar .sidebar-actions-row.sidebar-unified-row {
+/* #9612 머리 복원: 새 채팅 칸은 통합 칸이 아니라 원래의 독립 칸으로 둔다.
+ * #4472 직후 값(행 안에 새 채팅 + 검색 아이콘, 간격 8px)을 되돌린다.
+ * 검색 단추의 가용성은 기존 대화 검색 모듈이 소유한다. */
+.sidebar .sidebar-actions-row {
   display: flex;
   align-items: stretch;
-  gap: 0;
-  min-height: 44px;
+  gap: 8px;
   min-width: 0;
-  border: 1px solid var(--line);
-  border-radius: 11px;
-  background: var(--editorial-chip-edge);
-  overflow: hidden;
 }
-html body .app-shell .sidebar .sidebar-actions-row.sidebar-unified-row > :is(#newChatButton, #sidebarSearchButton) {
+.sidebar .sidebar-actions-row > .new-chat {
+  flex: 1 1 auto;
   min-width: 0;
-  min-height: 44px;
-  margin: 0;
-  padding: 0 11px;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-  color: inherit;
 }
-.sidebar .sidebar-actions-row.sidebar-unified-row > .new-chat {
-  flex: 1 1 0;
-  display: flex;
-  justify-content: flex-start;
-  gap: 10px;
-  text-align: left;
+.sidebar .sidebar-actions-row > .sidebar-search-item {
+  flex: 0 1 auto;
+  min-width: 0;
+  justify-content: center;
 }
-.sidebar .sidebar-actions-row.sidebar-unified-row > .sidebar-search-item {
-  flex: 0 0 44px;
-  width: 44px;
-  min-width: 44px;
-  max-width: 44px;
-  display: grid;
-  place-items: center;
-  padding: 0;
-}
-.sidebar .sidebar-actions-row.sidebar-unified-row > .sidebar-search-item > .side-icon {
+.sidebar .sidebar-actions-row > .sidebar-search-item > .side-icon {
   display: block;
   width: auto;
 }
-.sidebar .sidebar-actions-row.sidebar-unified-row > :is(.new-chat, .sidebar-search-item):not(:disabled):hover,
-.sidebar .sidebar-actions-row.sidebar-unified-row > :is(.new-chat, .sidebar-search-item).is-active {
-  background: var(--control-wash-strong);
-}
-.sidebar .sidebar-actions-row.sidebar-unified-row > .sidebar-search-item:disabled {
+.sidebar .sidebar-actions-row > .sidebar-search-item:disabled {
   opacity: .78;
 }
 .sidebar .visually-hidden {
@@ -312,7 +285,7 @@ html body .app-shell .sidebar .history-actions > .history-more {
 }
 html body .app-shell .sidebar .history-actions[open] { z-index: 10; }
 /* Keep focused action elements accessible without changing the theme. */
-.sidebar .sidebar-unified-row :is(button):focus-visible,
+.sidebar .sidebar-actions-row :is(button):focus-visible,
 .sidebar :is(.project-row, .history-row) :is(button, summary):focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
@@ -335,7 +308,7 @@ html body .app-shell .sidebar .history-actions[open] { z-index: 10; }
   text-align: left;
   cursor: pointer;
 }
-.sidebar #projectsSection.is-collapsed :is(#projectsList, #projectsEmpty),
+.sidebar #projectsSection.is-collapsed :is(#projectsList, #projectsEmpty, #projectsListNote),
 .sidebar #historySection.is-collapsed :is(#historyList, #historyEmpty),
 .sidebar-restore-button,
 .sidebar-account[hidden],
@@ -694,11 +667,10 @@ html body .app-shell .sidebar .sidebar-bottom {
     min-height: 0;
     height: 100dvh;
     box-sizing: border-box;
-    /* Fit the pinned controls above the account stack before lists scroll. */
-    gap: 0;
-    padding-block: 4px;
   }
-  html body .app-shell .sidebar > :not(#historySection) {
+  /* #9612: 위쪽 묶음(.sidebar-upper)은 스크롤 통로라 축소 대상이다.
+   * 나머지 고정 칸(머리·메뉴·하단)은 축소하지 않는다. */
+  html body .app-shell .sidebar > :not(#historySection):not(.sidebar-upper) {
     flex-shrink: 0;
   }
   html body .app-shell .sidebar :is(#projectsSection, #workspaceNav) {

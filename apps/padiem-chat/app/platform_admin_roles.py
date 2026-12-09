@@ -175,6 +175,8 @@ class D1PlatformAdminRoleStore:
             ).bind(target_user_id, actor_user_id, previous, role, now),
         ]
         await self._db.batch(statements)
+        from .session_identity_cache import invalidate_for_target_change
+        await invalidate_for_target_change(self._db, target_user_id)
         return AdminRoleAssignment(target_user_id, role, previous, now)
 
     async def revoke(
@@ -197,6 +199,8 @@ class D1PlatformAdminRoleStore:
             ).bind(target_user_id, actor_user_id, previous, now),
         ]
         await self._db.batch(statements)
+        from .session_identity_cache import invalidate_for_target_change
+        await invalidate_for_target_change(self._db, target_user_id)
         return AdminRoleRevocation(
             target_user_id, True, previous, previous_updated or now
         )

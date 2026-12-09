@@ -80,7 +80,7 @@ def test_golden_fixture_is_the_pre_refactor_surface():
     # A truncated golden would make every comparison below vacuous.
     golden = surface_golden()
     assert len(golden["routes"]) == 362  # #9346 BYOK 저장 전 검증 route
-    assert len(golden["state"]) == 151
+    assert len(golden["state"]) == 152
 
 
 @pytest.mark.parametrize(
@@ -317,8 +317,8 @@ def _record_state_order(monkeypatch: pytest.MonkeyPatch) -> list:
 def test_state_order_golden_is_the_pre_refactor_order():
     golden = state_order_golden()
     # Re-assignment is part of the contract, so the raw list keeps duplicates.
-    assert len(golden["base"]["order"]) == 156
-    assert len(set(golden["base"]["order"])) == 151
+    assert len(golden["base"]["order"]) == 157
+    assert len(set(golden["base"]["order"])) == 152
     assert golden["base"]["order"] == golden["identity_on"]["order"]
 
 

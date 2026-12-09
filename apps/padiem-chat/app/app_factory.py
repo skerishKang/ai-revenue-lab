@@ -767,6 +767,10 @@ def install_core_state(
     app.state.worker_cache_generation = (
         D1WorkerCacheGenerationStore(d1_binding) if d1_binding is not None else None
     )
+    # #9565 2단계: 등급 판정의 세션별 짧은 캐시는 앱 단위로 둔다. 프로세스 공용으로
+    # 두면 앱이 갈릴 때(시험의 DB 교체 포함) 낡은 답이 남을 수 있다.
+    from .session_identity_cache import SessionIdentityCache
+    app.state.session_identity_cache = SessionIdentityCache()
     app.state.feedback_store = (feedback_store if feedback_store is not None else
                                 D1FeedbackStore(d1_binding) if d1_binding is not None else None)
     # #8035 ②: the operations audit trail (who·when·what) — written by the

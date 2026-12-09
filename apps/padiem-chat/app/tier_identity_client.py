@@ -117,6 +117,7 @@ class PadiemTierB14Client(B14Client):
         skill: TaskMode | None = None,
         additional_system_context: str | None = None,
         attachments: tuple[ImageAttachment, ...] = (),
+        product: str | None = None,
     ) -> dict[str, Any]:
         policy = resolve_request_model_policy(messages, require_executable=False)
         answer = None if attachments else tier_identity_answer(policy.messages, policy.model_id, policy.profile)
@@ -140,6 +141,7 @@ class PadiemTierB14Client(B14Client):
             skill=skill,
             additional_system_context=additional_system_context,
             attachments=attachments,
+            product=product,
         )
 
     async def stream_text_auto(
@@ -150,6 +152,7 @@ class PadiemTierB14Client(B14Client):
         additional_system_context: str | None = None,
         tools: tuple[Any, ...] = (),
         tool_choice: Any = None,
+        product: str | None = None,
     ) -> AsyncIterator[ChatStreamEvent]:
         policy = resolve_request_model_policy(messages, require_executable=False)
         answer = tier_identity_answer(policy.messages, policy.model_id, policy.profile)
@@ -170,6 +173,7 @@ class PadiemTierB14Client(B14Client):
             additional_system_context=additional_system_context,
             **({"tools": tools} if tools else {}),
             **({"tool_choice": tool_choice} if tool_choice is not None else {}),
+            **({"product": product} if product is not None else {}),
         )
         try:
             async for event in stream:
