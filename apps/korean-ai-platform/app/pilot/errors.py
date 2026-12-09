@@ -57,12 +57,15 @@ class UnsupportedModel(PilotError):
 
 
 class StreamNotSupported(PilotError):
-    def __init__(self) -> None:
+    def __init__(self, reason: str = "") -> None:
         super().__init__(
             code="stream_not_supported",
             message="스트리밍(stream=true)은 현재 Pilot에서 지원하지 않습니다. stream=false를 사용하십시오.",
             status_code=400,
         )
+        # #9656: which pre-start branch refused, for the server log only.
+        # The public code/message stay exactly as before.
+        self.stream_reason = reason
 
 
 class ToolsNotSupported(PilotError):
