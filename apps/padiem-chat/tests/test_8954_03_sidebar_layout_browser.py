@@ -78,15 +78,22 @@ def test_desktop_sidebar_history_and_help_do_not_overlap(browser, local_url, the
         _populate(page)
         result=page.evaluate("""() => {
           const help=document.getElementById('helpNavLink');
-          const account=document.querySelector('.sidebar-bottom');
+          // #9612: 사용 안내는 프로필 묶음(.sidebar-bottom) 안에 있고 프로필 행 위에 있다.
+          const account=document.querySelector('.sidebar-bottom .sidebar-account');
+          const bundle=document.querySelector('.sidebar-bottom');
           const list=document.getElementById('historyList');
           const h=help.getBoundingClientRect(),a=account.getBoundingClientRect();
           const s=getComputedStyle(list);
+          const visible=[...list.querySelectorAll(':scope > *')]
+            .filter(el=>!el.hidden&&el.offsetParent!==null).length;
           return {helpBottom:h.bottom, accountTop:a.top, mask:s.maskImage,
-            historyScroll:list.scrollHeight>list.clientHeight,
-            accountPosition:getComputedStyle(account).position};
+            visibleRows:visible,
+            helpInBundle: !!bundle && bundle.contains(help),
+            accountPosition:getComputedStyle(bundle).position};
         }""")
-        assert result["historyScroll"], result
+        # #9612 표시 규칙: 펼친 최근 대화는 최근 3개 + 더 보기 행만 보인다.
+        assert result["visibleRows"] <= 4, result
+        assert result["helpInBundle"], result
         assert result["helpBottom"] <= result["accountTop"], result
         if theme == "padiem-glass":
             assert result["mask"] == "none", result
@@ -127,13 +134,20 @@ def test_expanded_util_submenu_and_history_error_fit_before_account(browser, loc
           empty.textContent = '대화 목록을 불러오지 못했어요';
           empty.hidden = false;
         }""")
+        # #9612: 스크롤 통로가 위쪽 묶음이므로 맨 아래까지 내린 뒤 잰다.
+        page.evaluate("""() => {
+          const upper = document.querySelector('.sidebar-upper');
+          if (upper) upper.scrollTop = upper.scrollHeight;
+        }""")
+        page.wait_for_timeout(250)
         state = page.evaluate("""() => {
           const menu = document.getElementById('utilSubmenu');
           const history = document.getElementById('historySection');
           const error = document.getElementById('historyEmpty');
-          const account = document.querySelector('.sidebar-bottom');
+          // #9612: 프로필 행은 묶음 안 도구 모음 아래다. 스크롤 통로는 위쪽 묶음이다.
+          const account = document.querySelector('.sidebar-bottom .sidebar-account');
           const bottomTools = document.querySelector('.sidebar-bottom-tools');
-          const sidebar = document.getElementById('sidebar');
+          const sidebar = document.querySelector('.sidebar-upper');
           const menuRect = menu.getBoundingClientRect(), errorRect = error.getBoundingClientRect();
           const accountRect = account.getBoundingClientRect();
           const toolRect = bottomTools.getBoundingClientRect();
@@ -163,17 +177,17 @@ def test_expanded_util_submenu_and_history_error_fit_before_account(browser, loc
         assert state["errorBottom"] <= state["historyBottom"], state
         assert state["historyBottom"] <= state["toolTop"], state
         assert state["toolBottom"] <= state["accountTop"], state
-        # The sidebar itself scrolls, and the account stack is reachable at its end.
+        # #9612: 위쪽 묶음(.sidebar-upper)이 스크롤 통로이고, 프로필 행은 그 아래 묶음에 닿는다.
         assert state["sidebarScrollable"], state
         after = page.evaluate("""() => {
           const menu = document.getElementById('utilSubmenu');
           const nav = document.getElementById('workspaceNav');
-          const sidebar = document.getElementById('sidebar');
+          const sidebar = document.querySelector('.sidebar-upper');
           nav.scrollTop = nav.scrollHeight;
           const navScrollTop = nav.scrollTop;
           sidebar.scrollTop = sidebar.scrollHeight;
           return {navScrollTop, menuScrollTop: menu.scrollTop, sidebarScrollTop: sidebar.scrollTop,
-                  accountBottom: document.querySelector('.sidebar-bottom').getBoundingClientRect().bottom,
+                  accountBottom: document.querySelector('.sidebar-bottom .sidebar-account').getBoundingClientRect().bottom,
                   viewportHeight: innerHeight};
         }""")
         assert after["navScrollTop"] == 0 and after["menuScrollTop"] == 0, after

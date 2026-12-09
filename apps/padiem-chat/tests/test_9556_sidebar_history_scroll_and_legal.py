@@ -174,8 +174,9 @@ class SidebarLegalAndHistoryScroll(unittest.TestCase):
             finally:
                 ctx.close()
 
-    def test_history_starts_folded_without_memory_and_opens_with_memory(self):
-        for memory, expanded in ((None, "false"), (True, "true")):
+    def test_history_starts_expanded_without_memory_and_honors_memory(self):
+        # #9612 결정: 기억이 없으면 펼침으로 시작한다. 접힘 기억(False)은 복원한다.
+        for memory, expanded in ((None, "true"), (True, "true"), (False, "false")):
             ctx, page = self.open(1440, 900, expanded_memory=memory)
             try:
                 m = page.evaluate(GEOMETRY_JS)

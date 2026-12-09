@@ -38,7 +38,9 @@ def test_mode_hints_reuse_canonical_buttons_and_routes():
     assert css_value("#clawNavButton[data-mode-hint]::after", "content") == "attr(data-mode-hint)"
     ids = index_ids()
     assert "newChatButton" in ids and "clawNavButton" in ids
-    assert has_selector("html body .app-shell .sidebar .sidebar-actions-row.sidebar-unified-row > :is(#newChatButton, #sidebarSearchButton)")
+    # #9612 머리 복원: 통합 칸 대신 독립 칸 행(새 채팅 + 검색 아이콘) 규칙.
+    assert has_selector(".sidebar .sidebar-actions-row > .new-chat")
+    assert has_selector(".sidebar .sidebar-actions-row > .sidebar-search-item")
     # No extra focusable navigation entry or backend model/P01 invocation.
     assert section_lacks(
         "app", "const accountContainer", "const historySection", 'document.createElement("a")'

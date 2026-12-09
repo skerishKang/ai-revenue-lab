@@ -1,0 +1,179 @@
+/* #9612: 사이드바 구역 공통 규칙을 한 곳에 모은다.
+ * - 두 구역(프로젝트·최근 대화)은 같은 제목 줄 규칙을 쓴다.
+ * - 위쪽 묶음만 스크롤되고 아래 묶음은 화면 아래에 고정된다.
+ * - 접힌 구역 아래 여백은 없다(제목 줄만 남는다).
+ * - 남는 공간은 위쪽 묶음과 아래 묶음 사이 한 곳에만 둔다.
+ * 색은 전부 테마 토큰으로만 쓴다. !important는 쓰지 않는다. */
+
+/* ── 위쪽 묶음 스크롤, 아래 묶음 고정 ─────────────────────────────── */
+html body .app-shell .sidebar .sidebar-upper {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+@media (min-width: 921px) {
+  html body .app-shell .sidebar {
+    overflow: hidden;
+    height: 100dvh;
+    max-height: 100dvh;
+  }
+
+  html body .app-shell .sidebar .sidebar-bottom {
+    flex: 0 0 auto;
+  }
+
+  html body .app-shell .sidebar .sidebar-upper {
+    flex-shrink: 1;
+  }
+}
+
+/* 짧은 화면: 위쪽 묶음만 줄어 스크롤되고 아래 묶음은 화면에 남는다.
+ * sidebar.css의 내부 스크롤 예산(min-height)은 그대로 두되, 위쪽 묶음
+ * 자체가 flex 자식으로 줄어들 수 있게 한다. */
+html body .app-shell .sidebar .sidebar-upper {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+html body .app-shell .sidebar .sidebar-upper > :is(#projectsSection, #historySection) {
+  flex-shrink: 1;
+  min-height: 0;
+}
+
+html body .app-shell .sidebar .sidebar-upper {
+  flex-shrink: 1;
+}
+
+html body .app-shell .sidebar > .sidebar-upper {
+  flex-shrink: 1;
+}
+
+html body .app-shell .sidebar .sidebar-footer {
+  margin-top: 0;
+  flex: 0 0 auto;
+}
+
+html body .app-shell .sidebar .sidebar-bottom-tools {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+html body .app-shell .sidebar .sidebar-bottom-tools,
+html body .app-shell .sidebar .sidebar-bottom {
+  min-height: 0;
+}
+
+html body .app-shell .sidebar .sidebar-bottom {
+  display: flex;
+  flex-direction: column;
+}
+
+html body .app-shell .sidebar .sidebar-upper {
+  gap: 16px;
+}
+
+html body .app-shell .sidebar .sidebar-trailing-space {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* ── 접힌 구역: 제목 줄만 남는다 ─────────────────────────────────── */
+html body .app-shell .sidebar :is(#projectsSection, #historySection).is-collapsed {
+  flex: 0 0 auto;
+}
+
+/* 접힌 구역은 flex 자식 스크롤 예산에서 제외한다: 제목 줄만 남고
+ * 목록 영역의 최소 높이가 아래 묶음을 밀어내지 않는다.
+ * (펼친 구역의 내부 스크롤 예산 규칙은 그대로 둔다.) */
+html body .app-shell .sidebar :is(#projectsSection, #historySection).is-collapsed:not([hidden]) {
+  flex: 0 0 auto;
+  min-height: 0;
+  max-height: none;
+}
+
+html body .app-shell .sidebar :is(#projectsSection, #historySection):not(.is-collapsed):not([hidden]) {
+  flex: 0 0 auto;
+  min-height: 0;
+}
+
+/* ── 머리: 예전 배치(접기 단추는 새 채팅 옆 절대 위치) ─────────────── */
+@media (min-width: 921px) {
+  html body .app-shell .sidebar .sidebar-collapse-button {
+    position: absolute;
+    top: 84px;
+    right: 16px;
+  }
+
+  html body .app-shell .sidebar > .sidebar-upper .new-chat {
+    margin-right: 52px;
+  }
+}
+
+/* ── 더 보기 행: 두 구역 공통 ─────────────────────────────────────── */
+html body .app-shell .sidebar :is(.project-more-row, .history-more-row) {
+  display: flex;
+}
+
+html body .app-shell .sidebar :is(.project-more, .history-more-button) {
+  flex: 1 1 auto;
+  min-height: 44px;
+}
+
+/* ── 아래 묶음: 프로필 바로 위 작은 한 줄 항목들 ──────────────────── */
+html body .app-shell .sidebar .sidebar-bottom-tools {
+  gap: 2px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+html body .app-shell .sidebar .sidebar-bottom-tools .side-item {
+  min-height: 44px;
+  border-color: transparent;
+  background: transparent;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+html body .app-shell .sidebar .sidebar-bottom-divider {
+  margin-top: 6px;
+}
+
+/* 짧은 화면: 위쪽 묶음이 줄어들고 아래 묶음은 화면 안에 남는다. */
+@media (min-width: 921px) and (max-height: 700px) {
+  html body .app-shell .sidebar .sidebar-upper {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+  }
+
+  html body .app-shell .sidebar .sidebar-bottom {
+    flex: 0 0 auto;
+  }
+}
+/* 짧은 화면: 아래 묶음은 화면 아래에 절대 고정하고 위쪽 묶음만 스크롤한다. */
+@media (min-width: 921px) and (max-height: 700px) {
+  html body .app-shell .sidebar {
+    position: relative;
+  }
+
+  html body .app-shell .sidebar .sidebar-bottom {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    margin-top: 0;
+  }
+
+  html body .app-shell .sidebar .sidebar-upper {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    padding-bottom: 260px;
+  }
+}
