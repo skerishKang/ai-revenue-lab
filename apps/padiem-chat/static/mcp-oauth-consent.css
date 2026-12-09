@@ -63,7 +63,7 @@ h1 {
 .mcp-oauth-facts dt { font-size: 12px; color: var(--mcp-oauth-muted); }
 .mcp-oauth-facts dd { margin: 2px 0 0; font-size: 14px; word-break: break-all; }
 
-.mcp-oauth-capability {
+.mcp-oauth-capability, .mcp-oauth-connected {
   margin: 0 0 18px;
   padding: 14px 16px;
   border-left: 3px solid var(--mcp-oauth-accent);
