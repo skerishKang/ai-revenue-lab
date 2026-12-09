@@ -22,7 +22,9 @@ SHEET = "padiem-glass.css"
 TOKENS = "padiem-tokens.css"
 GLASS = 'html[data-theme="padiem-glass"]'
 # #9566: 유리 머리표 잉크가 공용 accent-strong을 읽게 되어 복원 직렬화가 바뀌었다.
-BASELINE = "6cc87fdfcbe89752ed4e8b0a536c96601dd9a97da7e78875a2a47c58eeb9f6bd"
+# #9612: 로고 마크가 유리 아바타 규칙에 다시 합쳐져(마크+아바타 한 규칙) 직렬화가 바뀌었다.
+# 선언 값은 그대로다 — 선택자 묶음만 바뀐다.
+BASELINE = "46caee099960e92e9cb72ec6e7145c42c46635430dd08ded18e0b4d2c13d4d4f"
 
 NEW_ROLES = {
     "--glass-content-ink": ("#17212a", 8),

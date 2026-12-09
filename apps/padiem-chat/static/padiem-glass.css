@@ -88,6 +88,7 @@ html[data-theme="padiem-glass"] .brand-row {
 html[data-theme="padiem-glass"] .brand { color: var(--glass-brand-white); letter-spacing: .02em; font-weight: 650; }
 /* #9566: 로고 마크는 공통 브랜드 토큰을 쓰므로 테마 덮개에서 로고를 빼고
    아바타만 남긴다. */
+html[data-theme="padiem-glass"] .brand-mark,
 html[data-theme="padiem-glass"] .assistant-avatar {
   background: rgba(239, 244, 247, .20);
   color: var(--glass-brand-white);

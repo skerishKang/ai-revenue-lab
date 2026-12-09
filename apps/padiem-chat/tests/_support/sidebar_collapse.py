@@ -15,7 +15,8 @@ def index_html() -> str:
 
 
 def sidebar_section_collapse_js() -> str:
-    return (_STATIC / "sidebar-section-collapse.js").read_text(encoding="utf-8")
+    # #9612: 접기 모듈이 sidebar-sections.js로 통합됐다(파일 이름만 변경).
+    return (_STATIC / "sidebar-sections.js").read_text(encoding="utf-8")
 
 
 def app_source() -> str:

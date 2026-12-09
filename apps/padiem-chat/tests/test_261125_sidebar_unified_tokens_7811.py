@@ -21,10 +21,9 @@ SHEET_TOKENS = {
     "--sidebar-unified-action-hover-wash": "rgba(127,127,127,.15)",
 }
 
-REUSED_TOKENS = {
-    "--editorial-chip-edge": "rgba(255, 255, 255, .10)",
-    "--control-wash-strong": "rgba(127, 127, 127, .14)",
-}
+# #9612: 통합 칸이 사라지면서 이 시트가 읽던 재사용 토큰(통합 칸 바탕·호버)이
+# 없어졌다. 토큰 정의는 그대로 두고(다른 시트 소유), 이 시트의 계약에서만 뺀다.
+REUSED_TOKENS = {}
 
 THEMES = ("light", "dark", "cinematic", "padiem-home", "padiem-glass")
 COLOR = re.compile(r"#[0-9a-fA-F]{3,8}(?![0-9a-fA-F])|rgba?\([^()]*\)", re.I)
