@@ -107,6 +107,32 @@ def test_real_calendar_prompts_keep_calendar_flow(prompt, expected):
     assert _parse(prompt)["op"] == expected, prompt
 
 
+# ── #9629: a particle hanging off the date/time words must not stay in the
+# extracted title ("3시에" must not leave a bare "에" in front of the title).
+@pytest.mark.parametrize(
+    "prompt, title",
+    [
+        ("내일 오후 3시에 회의 일정 추가해줘", "회의 일정"),
+        ("내일 오후 3시에는 회의 일정 추가해줘", "회의 일정"),
+        ("내일 오후 3시부터 회의 일정 추가해줘", "회의 일정"),
+        ("모레 오후 2시부터 회의 일정 추가해줘", "회의 일정"),
+        ("내일 오후 3시 30분에 회의 일정 추가해줘", "회의 일정"),
+        ("내일 오후 3:30에 회의 일정 추가해줘", "회의 일정"),
+        ("내일 오후 3:30부터 회의 일정 추가해줘", "회의 일정"),
+        ("내일에 오후 3시에 회의 일정 추가해줘", "회의 일정"),
+        ("오늘 오전 9시에 스터디 약속 잡아줘", "스터디 약속"),
+        ("내일 오후 3시 회의 일정 추가해줘", "회의 일정"),
+        ("내일 오전 9시 회의 일정 등록해줘", "회의"),
+        ("다음 주 월요일 오후 2시에 회의 일정 추가해줘", "회의 일정"),
+        ("내일 오후 3시에 팀 회의 일정 추가해줘", "팀 회의 일정"),
+    ],
+)
+def test_title_keeps_no_leftover_particle(prompt, title):
+    parsed = _parse(prompt)
+    assert parsed["op"] == "create_appointment", parsed
+    assert parsed["args"]["title"] == title, prompt
+
+
 def test_reworded_meeting_prompts_are_not_calendar():
     variants = [
         "회의록 작성해줘",
