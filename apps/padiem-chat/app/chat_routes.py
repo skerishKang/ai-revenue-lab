@@ -28,7 +28,7 @@ from .b14_client import B14Client, ChatRuntimeError
 from .byok_client import CustomProviderError, complete_request_custom
 from .byok_credentials import CustomProviderSelectionError
 from .chat_pc_note import PC_TOOLS_ABSENT_NOTE, PC_TOOLS_CONNECTED_NOTE, PC_TOOLS_PRESENT_NOTE, pc_note_applies, pc_turn_note
-from .harness_tool_rules import MAX_AUTO_CONTINUATIONS, count_trailing_auto_continuations, make_auto_continuation_message, strip_turn_status_footer, turn_status_fields
+from .harness_tool_rules import MAX_AUTO_CONTINUATIONS, count_trailing_auto_continuations, fire_auto_continuation, make_auto_continuation_message, strip_turn_status_footer, turn_status_fields
 from .harness_stream_round import consume_first_visible
 from .chat_failed_turn import failure_copy_for, save_failed_exchange, save_success_exchange
 from .chat_stream_timing import ChatStreamTiming
@@ -37,7 +37,7 @@ from .history_reference import maybe_history_reference, with_history_reference_h
 from .config import Settings
 from .conversation_routes import _history_unavailable
 from .documents import DocumentAttachment, build_documents_context, build_project_files_context, combine_reference_context
-from .feature_usage import AUTO_CONTINUATION, record_for_request, record_util_for_request
+from .feature_usage import record_util_for_request
 from .grounding import GroundedChatService, GroundingError, grounding_fallback_fields
 from .history import HISTORY_PREVIEW_SUFFIX, MAX_HISTORY_MESSAGE_CHARS, MAX_MODEL_CONTEXT_BYTES, HistoryContextIncomplete, HistoryForbidden, HistoryStore, PRODUCT_SCOPE_CHAT, build_project_context
 from .model_policy import model_supports, request_tier_context, resolve_request_model_policy, FREE_B14_MODEL_ID, FREE_FALLBACK_B14_MODEL_ID
@@ -1255,11 +1255,8 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                             if event.done:
                                 round_text = "".join(answer_parts[round_start:])
                                 round_fields = turn_status_fields(round_text)
-                                if round_fields.get("turn_status") == "in_progress" and continuations_done < continuation_budget:
-                                    continuations_done += 1; await record_for_request(request, AUTO_CONTINUATION)
-                                    answer_parts = [strip_turn_status_footer("".join(answer_parts)), "\n\n"]
-                                    round_messages.append({"role": "assistant", "content": strip_turn_status_footer(round_text)})
-                                    round_messages.append(make_auto_continuation_message(round_fields.get("turn_status_detail") or "이전 답변에서 멈춘 다음 단계를 이어서 진행하세요"))
+                                continuations_done, answer_parts, continuation_fired = await fire_auto_continuation(request, answer_parts, round_messages, round_text=round_text, round_fields=round_fields, continuations_done=continuations_done, may_continue=round_fields.get("turn_status") == "in_progress" and continuations_done < continuation_budget)
+                                if continuation_fired:
                                     yield _public_sse("continuation", {"auto_continuation_count": continuations_done, "turn_status": "in_progress"})
                                     yield _public_sse("delta", {"delta": "\n\n"})
                                     round_start = len(answer_parts)
@@ -1435,6 +1432,7 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                             tool_done["scope_notice"] = lane_scope_notice
                         yield _public_sse("done", tool_done)
                         return
+
 
                 except ChatRuntimeError as exc:
                     timing.set_outcome("error")

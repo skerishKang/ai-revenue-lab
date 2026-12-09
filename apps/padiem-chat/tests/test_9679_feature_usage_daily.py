@@ -25,6 +25,7 @@ from app.feature_usage import (
     recorder_for_db,
 )
 from app.grounding import _CoreWebProviderAdapter
+from app.harness_tool_rules import fire_auto_continuation
 from app.web_tools import WebRuntimeError, WebToolError
 
 from _support.account_isolation_sweep import ThreadSafeSqliteD1, apply_all_migrations
@@ -194,6 +195,37 @@ def test_record_util_for_request_only_records_declared_scope():
 
     run(scenario())
     assert counts_by_feature(db, kst_day()) == {"util_speech": 1}
+
+
+def test_fire_auto_continuation_records_and_appends_only_when_fired():
+    db = make_db()
+    request = SimpleNamespace(
+        app=SimpleNamespace(state=SimpleNamespace(account_data_db=db)))
+    answer_parts = ["답 조각 [turn-status: in-progress] next: 계속"]
+    round_messages = [{"role": "user", "content": "질문"}]
+
+    async def scenario():
+        done, parts, fired = await fire_auto_continuation(
+            request, answer_parts, round_messages,
+            round_text="답 조각 [turn-status: in-progress] next: 계속",
+            round_fields={"turn_status": "in_progress", "turn_status_detail": "다음 단계"},
+            continuations_done=0, may_continue=True)
+        assert done == 1
+        assert fired is True
+        assert parts[1] == "\n\n"
+        assert [m["role"] for m in round_messages] == ["user", "assistant", "system"]
+        # 발동하지 않는 경우: 횟수·조각·메시지·기록이 모두 그대로다.
+        done2, parts2, fired2 = await fire_auto_continuation(
+            request, parts, round_messages,
+            round_text="끝 [turn-status: complete]",
+            round_fields={"turn_status": "complete"},
+            continuations_done=done, may_continue=False)
+        assert (done2, fired2) == (1, False)
+        assert parts2 is parts
+        assert len(round_messages) == 3
+
+    run(scenario())
+    assert counts_by_feature(db, kst_day()) == {"auto_continuation": 1}
 
 
 def test_adapter_search_still_succeeds_when_recording_store_fails():
