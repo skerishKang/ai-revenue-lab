@@ -29,6 +29,17 @@
     return `${pad(Math.floor(total / 60))}:${pad(total % 60)}`;
   }
 
+  function completedHeadingText(article) {
+    const started = turnStartedAt.get(article);
+    let waited = started ? Math.max(0, Date.now() - started) : 0;
+    if (!started && article?.dataset) {
+      const stored = Number(article.dataset.turnElapsedMs);
+      if (Number.isSafeInteger(stored) && stored > 0) waited = stored;
+    }
+    const pair = window.PadiemStageTimeline?.completedHeading?.(waited);
+    return pair ? text(pair.ko, pair.en) : text("작업 완료", "Completed");
+  }
+
   function syncTurnClock(article) {
     if (!article || typeof article.querySelector !== "function") return;
     const card = statusCardElement(article);
@@ -56,6 +67,8 @@
     const timer = turnClockTimers.get(article);
     if (timer !== undefined && typeof clearInterval === "function") clearInterval(timer);
     turnClockTimers.delete(article);
+    const started = turnStartedAt.get(article);
+    if (started && article.dataset) article.dataset.turnElapsedMs = String(Math.max(0, Date.now() - started));
     turnStartedAt.delete(article);
   }
 
@@ -154,38 +167,12 @@
     Object.values(taskStatusCatalog).flatMap((item) => [item.ko, item.en])
   );
 
-  // The real steps of a turn. Each one is recorded only when it actually
-  // happened, so the card can never show a step that did not occur.
-  const taskEventCatalog = Object.freeze({
-    request_sent: Object.freeze({ ko: "요청을 전달했어요.", en: "Your request was sent." }),
-    request_accepted: Object.freeze({ ko: "요청을 접수했어요.", en: "Request accepted." }),
-    question_checked: Object.freeze({ ko: "질문을 확인했어요.", en: "Question checked." }),
-    reference_context: Object.freeze({ ko: "참고 정보를 확인했어요.", en: "Reference context checked." }),
-    planning: Object.freeze({ ko: "답 방향을 정리했어요.", en: "Response plan prepared." }),
-    tool_check: Object.freeze({ ko: "도구를 확인했어요.", en: "Tool availability checked." }),
-    tool_started: Object.freeze({ ko: "도구 작업을 시작했어요.", en: "Tool work started." }),
-    tool_completed: Object.freeze({ ko: "도구 작업을 마쳤어요.", en: "Tool work completed." }),
-    tool_failed: Object.freeze({ ko: "도구 작업을 확인해야 해요.", en: "Tool work needs attention." }),
-    pc_work: Object.freeze({ ko: "PC 작업을 진행했어요.", en: "PC work started." }),
-    answer_started: Object.freeze({ ko: "답변을 만들기 시작했어요.", en: "Started building the answer." }),
-    web_search: Object.freeze({ ko: "웹 검색을 사용했어요.", en: "Used web search." }),
-    deep_research: Object.freeze({ ko: "심층 리서치를 사용했어요.", en: "Used deep research." }),
-    evidence: Object.freeze({ ko: "출처와 근거를 확인했어요.", en: "Checked the sources and evidence." }),
-  });
-
-  const progressLabelCatalog = Object.freeze({
-    run_started: ["질문 확인 중"],
-    context_prepared: ["질문 확인 중"],
-    plan_created: ["답변 방향 확인"],
-    tool_started: ["웹 확인 중", "PC 작업 중", "도구 작업 중"],
-    tool_completed: ["웹 확인 완료", "PC 작업 완료", "도구 작업 완료"],
-    tool_failed: ["웹 확인이 필요해요", "PC 작업 확인이 필요해요", "도구 작업 확인이 필요해요"],
-    pc_progress: ["PC 요청 접수", "PC 작업 인계", "PC 작업 중", "PC 결과 확인 중"],
-    heartbeat: ["작업 중"],
-  });
-  const progressKindSet = new Set(Object.keys(progressLabelCatalog));
-  const progressStageSet = new Set(["accepted", "picked_up", "executing", "result"]);
+  // #stage-card (PR1, #7216 split): the stage catalogs and timeline recording
+  // live in stage-timeline.js; without it this module renders no stages.
   const TASK_TIMELINE_LIMIT = 32;
+  function stageCatalogs() {
+    return window.PadiemStageTimeline ?? { taskEventCatalog: {}, progressLabelCatalog: {} };
+  }
 
   function taskEvents(article) {
     const raw = article && article.dataset ? article.dataset.taskEvents : "";
@@ -193,7 +180,7 @@
     try {
       const parsed = JSON.parse(raw);
       if (!Array.isArray(parsed)) return [];
-      return parsed.filter((key) => typeof key === "string" && taskEventCatalog[key]);
+      return parsed.filter((key) => typeof key === "string" && stageCatalogs().taskEventCatalog[key]);
     } catch (_) {
       return [];
     }
@@ -206,11 +193,12 @@
     try {
       const parsed = JSON.parse(raw);
       if (!Array.isArray(parsed)) return fallback();
+      const catalogs = stageCatalogs();
       return parsed.filter((item) => {
-        if (item && item.type === "event") return typeof item.key === "string" && taskEventCatalog[item.key];
+        if (item && item.type === "event") return typeof item.key === "string" && catalogs.taskEventCatalog[item.key];
         if (item && item.type === "progress") {
           return typeof item.label === "string"
-            && Object.values(progressLabelCatalog).some((labels) => labels.includes(item.label))
+            && Object.values(catalogs.progressLabelCatalog).some((labels) => labels.includes(item.label))
             && Number.isSafeInteger(item.sequence) && item.sequence > 0;
         }
         return false;
@@ -303,52 +291,32 @@
     return Object.freeze({ state: item.state, label: text(item.ko, item.en) });
   }
 
+  function stageEnv(article) {
+    return {
+      events: () => taskEvents(article),
+      setEvents: (list) => { article.dataset.taskEvents = JSON.stringify(list); },
+      timeline: () => taskTimeline(article),
+      setTimeline: (list) => { article.dataset.taskTimeline = JSON.stringify(list); },
+      append: (entry) => recordTimelineEntry(article, entry),
+      refresh: () => refreshTaskStatus(article),
+      limit: TASK_TIMELINE_LIMIT,
+    };
+  }
+
   function taskStages(article) {
-    return taskTimeline(article).map((entry, index) => {
-      const label = entry.type === "progress"
-        ? entry.label
-        : text(taskEventCatalog[entry.key].ko, taskEventCatalog[entry.key].en);
-      return Object.freeze({
-        group: "agent",
-        state: "ready",
-        label,
-        sequence: index + 1,
-      });
-    });
+    return window.PadiemStageTimeline?.taskStages?.(taskTimeline(article), text) ?? [];
   }
 
   function recordTaskEvent(article, key) {
-    if (!article || !taskEventCatalog[key]) return;
-    const events = taskEvents(article);
-    if (!events.includes(key)) {
-      events.push(key);
-      recordTimelineEntry(article, { type: "event", key });
-    }
-    article.dataset.taskEvents = JSON.stringify(events);
-    refreshTaskStatus(article);
+    window.PadiemStageTimeline?.recordTaskEvent?.(article, key, stageEnv(article));
+  }
+
+  function clearTaskEvent(article, key) {
+    return window.PadiemStageTimeline?.clearTaskEvent?.(article, key, stageEnv(article)) ?? false;
   }
 
   function recordProgressFrame(article, value) {
-    if (!article || !value || typeof value !== "object" || Array.isArray(value)
-        || value.type !== "progress" || typeof value.kind !== "string" || !progressKindSet.has(value.kind)
-        || !Number.isSafeInteger(value.sequence) || value.sequence < 1
-        || typeof value.label !== "string") return false;
-    const keys = Object.keys(value);
-    if (keys.some((key) => !["type", "kind", "stage", "sequence", "elapsed_ms", "label"].includes(key))) return false;
-    if (Object.hasOwn(value, "elapsed_ms")
-        && (!Number.isSafeInteger(value.elapsed_ms) || value.elapsed_ms < 0)) return false;
-    if (value.kind === "pc_progress") {
-      if (typeof value.stage !== "string" || !progressStageSet.has(value.stage)) return false;
-    } else if (Object.hasOwn(value, "stage")) return false;
-    if (!progressLabelCatalog[value.kind].includes(value.label)) return false;
-    const timeline = taskTimeline(article);
-    const previous = timeline.filter((entry) => entry.type === "progress").at(-1);
-    if (previous && value.sequence <= previous.sequence) return false;
-    const safeEntry = { type: "progress", sequence: value.sequence, label: value.label };
-    if (value.kind === "pc_progress") safeEntry.stage = value.stage;
-    recordTimelineEntry(article, safeEntry);
-    refreshTaskStatus(article);
-    return true;
+    return window.PadiemStageTimeline?.recordProgressFrame?.(article, value, stageEnv(article)) ?? false;
   }
 
   // #9615: the turn-status footer is machine-readable only. It must never
@@ -499,6 +467,7 @@
     // card renders them; nothing else shows a second copy of the status.
     renderTaskStatus,
     recordTaskEvent,
+    clearTaskEvent,
     recordProgressFrame,
     appendStreamDelta,
     stripTurnStatusFooter,
@@ -723,9 +692,15 @@
   }
 
   function syncTerminalPresentation(article, state, fallbackTerminal = null) {
+    const key = Object.prototype.hasOwnProperty.call(terminalCatalog, state) ? state : fallbackTerminal;
+    if (key === "completed" && article && article.dataset.capabilityPreview !== "synthetic") {
+      const heading = article.querySelector(".capability-kit-header > strong");
+      if (heading) heading.textContent = completedHeadingText(article);
+      const disclosure = article.querySelector(".capability-kit-disclosure");
+      if (disclosure) disclosure.open = false;
+    }
     const node = article && article.querySelector ? article.querySelector("[data-capability-terminal]") : null;
     if (!node) return;
-    const key = Object.prototype.hasOwnProperty.call(terminalCatalog, state) ? state : fallbackTerminal;
     const item = key && terminalCatalog[key];
     if (!item) {
       node.hidden = true;
@@ -836,13 +811,18 @@
     // An approval needs the reader, and the synthetic preview is a UI
     // verification surface: both stay open. Every other turn starts closed
     // and keeps the reader's own choice.
-    if (wasOpen === null) disclosure.open = Boolean(view.approval) || view.preview;
+    const completedTerminal = !view.preview && view.terminal
+      && view.terminal.key === "completed";
+    if (completedTerminal) disclosure.open = false;
+    else if (wasOpen === null) disclosure.open = Boolean(view.approval) || view.preview;
     else disclosure.open = wasOpen;
 
     const header = document.createElement("summary");
     header.className = "capability-kit-header";
     const heading = document.createElement("strong");
-    heading.textContent = text("AI 작업 상태", "AI task status");
+    heading.textContent = completedTerminal
+      ? completedHeadingText(article)
+      : text("AI 작업 상태", "AI task status");
     const status = document.createElement("span");
     status.className = "capability-current";
     status.setAttribute("role", "status");
@@ -895,24 +875,39 @@
 
     disclosure.appendChild(header);
 
-    const stageList = document.createElement("ol");
-    stageList.className = "capability-stage-list";
-    stageList.setAttribute("aria-label", text("작업 단계", "Task stages"));
-    for (const stage of view.stages) {
-      const row = document.createElement("li");
-      row.className = "capability-stage";
-      row.dataset.capabilityGroup = stage.group;
-      row.dataset.state = stage.state;
-      const marker = document.createElement("span");
-      marker.className = "capability-stage-marker";
-      marker.setAttribute("aria-hidden", "true");
-      marker.textContent = "•";
-      const label = document.createElement("span");
-      label.textContent = stage.label;
-      row.append(marker, label);
-      stageList.appendChild(row);
+    if (Array.isArray(view.stages) && (view.preview || view.stages[1] !== undefined)) {
+      const stageList = document.createElement("ol");
+      stageList.className = "capability-stage-list";
+      stageList.setAttribute("aria-label", text("작업 단계", "Task stages"));
+      view.stages.forEach((stage, stageIndex) => {
+        const row = document.createElement("li");
+        row.className = "capability-stage";
+        row.dataset.capabilityGroup = stage.group;
+        const isActive = Boolean(view.live) && stageIndex === view.stages.length - 1;
+        row.dataset.state = isActive ? "active" : stage.state;
+        const marker = document.createElement("span");
+        marker.className = "capability-stage-marker";
+        if (isActive) marker.classList.add("padiem-activity-sweep");
+        marker.setAttribute("aria-hidden", "true");
+        marker.textContent = "•";
+        const label = document.createElement("span");
+        label.textContent = stage.label;
+        row.append(marker, label);
+        // tier-limit-keep: 3 단계 시간 표시 절단
+        if (Number.isSafeInteger(stage.durationMs) && stage.durationMs >= 1000) {
+          const seconds = Math.round(stage.durationMs / 1000);
+          const time = document.createElement("span");
+          time.className = "capability-elapsed";
+          time.style.marginLeft = "auto";
+          time.style.whiteSpace = "nowrap";
+          time.setAttribute("aria-hidden", "true");
+          time.textContent = text(`${seconds}초`, `${seconds}s`);
+          row.appendChild(time);
+        }
+        stageList.appendChild(row);
+      });
+      disclosure.appendChild(stageList);
     }
-    disclosure.appendChild(stageList);
 
     if (view.live) {
       // One sentence, no countdown and no promise about when it ends: past two

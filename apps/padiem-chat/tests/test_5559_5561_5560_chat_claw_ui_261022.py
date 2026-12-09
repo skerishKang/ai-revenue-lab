@@ -788,7 +788,9 @@ def test_the_turn_carries_the_status_card_from_the_first_moment(browser, server)
     # The badge does not show a second copy of the live status.
     assert state["badgeHidden"] is True, state
     assert state["status"] == "답변 준비 중", state
-    assert state["stages"] == 1, state
+    # #stage-card (PR1): the checklist renders only from two stages up; a
+    # single early stage stays in the header status line only.
+    assert state["stages"] == 0, state
     # The card starts closed: the reader opens the real steps on request.
     assert state["open"] is False, state
     assert not errors, errors
@@ -841,8 +843,10 @@ def test_engine_progress_ndjson_frames_render_in_status_order(browser, server):
         }""",
         wire,
     )
+    # #stage-card (PR1): fixed user copy instead of the short internal forms.
     assert rendered == [
-        "질문 확인 중", "질문 확인 중", "웹 확인 중", "PC 작업 중", "작업 중", "PC 작업 완료",
+        "질문을 확인하는 중이에요", "질문을 확인하는 중이에요", "웹 검색을 하는 중이에요",
+        "PC 작업을 하는 중이에요", "작업 중", "PC 작업을 마쳤어요",
     ]
     assert not errors, errors
     page.close()

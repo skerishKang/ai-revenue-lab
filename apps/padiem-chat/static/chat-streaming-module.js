@@ -174,10 +174,32 @@
       run_resumed: "question_checked",
       recovery_started: "tool_started",
       recovery_decided: "tool_check",
-      retry_started: "tool_started",
-      retry_completed: "tool_completed",
+      retry_started: "retry_started",
+      retry_completed: "retry_completed",
     });
     let streamStatusOpened = false;
+    // #stage-card: no first character for 15s is itself a stage the reader can
+    // see. Client-only, names no model or vendor, and disappears with the
+    // first delta, on done/error, and when the turn leaves streaming.
+    let delayTimer = null;
+    function armDelayNotice() {
+      disarmDelayNotice();
+      if (typeof setTimeout !== "function") return;
+      delayTimer = setTimeout(() => {
+        delayTimer = null;
+        if (article.isConnected && article.dataset.lifecycle === "streaming") {
+          const disclosure = article.querySelector(".capability-kit-disclosure");
+          if (disclosure) disclosure.open = true;
+          window.PadiemChatLifecycle?.recordTaskEvent?.(article, "delayed");
+        }
+      }, 15000);
+    }
+    function disarmDelayNotice() {
+      if (delayTimer && typeof clearTimeout === "function") clearTimeout(delayTimer);
+      delayTimer = null;
+      window.PadiemChatLifecycle?.clearTaskEvent?.(article, "delayed");
+    }
+    armDelayNotice();
     function revealStreamStatus() {
       if (streamStatusOpened) return;
       const disclosure = article.querySelector(".capability-kit-disclosure");
@@ -426,8 +448,8 @@
             content.appendChild(paragraph);
             // #5559: the first token is a real fact. The status moves from
             // "preparing" to "generating" and the step is recorded.
+            disarmDelayNotice();
             article.dataset.answerStarted = "true";
-            window.PadiemChatLifecycle?.recordTaskEvent?.(article, "answer_started");
           }
           answer += data.delta;
           // #9615: the turn-status footer never reaches the visible answer.
@@ -448,6 +470,7 @@
           return false;
         }
         if (frame.event === "error") {
+          disarmDelayNotice();
           if (clawGeneralRequest && verifiedClawRecovery && !verifiedClawRecovery.completionAllowed()) {
             terminalError = true;
             showVerifiedClawRecovery(verifiedClawRecovery.state());
@@ -496,6 +519,7 @@
         if (!data || data.done !== true || !paragraph || !answer) throw new Error(deps.uiT("stream-complete-invalid"));
         if (done) throw new Error(deps.uiT("stream-done-duplicate"));
         done = true;
+        disarmDelayNotice();
         window.PadiemChatThoughtPanel?.settle?.(
           article, deps.uiT("orchestration-thinking-done-label"),
         );

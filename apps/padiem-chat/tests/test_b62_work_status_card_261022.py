@@ -287,7 +287,9 @@ def test_the_terminal_state_clears_only_this_module_s_live_wording():
     assert 'current.classList?.remove?.("padiem-activity-sweep")' in setter, setter
     # The set is derived from the catalog, never hand-copied, so a live wording
     # added to the catalog is covered without a second list to forget.
-    seeds = source[source.index("  const LIVE_STATUS_TEXTS"):source.index("  // The real steps of a turn")]
+    # #stage-card (PR1): the catalog block after LIVE_STATUS_TEXTS moved to
+    # stage-timeline.js; the split comment is the same structural boundary.
+    seeds = source[source.index("  const LIVE_STATUS_TEXTS"):source.index("  // #stage-card (PR1, #7216 split): the stage catalogs and timeline recording")]
     assert "Object.values(taskStatusCatalog)" in seeds, seeds
 
 

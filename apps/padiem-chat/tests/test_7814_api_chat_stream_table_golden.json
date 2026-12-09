@@ -963,6 +963,7 @@
       "sse": [
         "event: meta\ndata: {\"stream\":true}\n\n",
         "event: thought\ndata: {\"text\":\"fake thought\"}\n\n",
+        "event: progress\ndata: {\"type\":\"progress\",\"kind\":\"answer_started\",\"sequence\":1,\"label\":\"답변을 만드는 중이에요\"}\n\n",
         "event: delta\ndata: {\"delta\":\"fake streamed answer\"}\n\n",
         "event: done\ndata: {\"done\":true,\"conversation_id\":\"chat_1fffffffffffffffffffffffffffffff\"}\n\n"
       ]
@@ -1055,6 +1056,7 @@
       "sse": [
         "event: meta\ndata: {\"stream\":true}\n\n",
         "event: thought\ndata: {\"text\":\"fake thought\"}\n\n",
+        "event: progress\ndata: {\"type\":\"progress\",\"kind\":\"answer_started\",\"sequence\":1,\"label\":\"답변을 만드는 중이에요\"}\n\n",
         "event: delta\ndata: {\"delta\":\"fake streamed answer\"}\n\n",
         "event: done\ndata: {\"done\":true,\"conversation_id\":\"chat_99999999999999999999999999999999\"}\n\n"
       ]
