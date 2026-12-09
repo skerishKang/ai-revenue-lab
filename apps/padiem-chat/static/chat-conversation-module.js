@@ -259,8 +259,13 @@
     // #5573: the live PC scope notice is its own line above the answer.
     window.PadiemChatPcScopeNotice?.render?.(content, window.PadiemChatPcScopeNotice?.value?.(result));
     const paragraph = document.createElement("p");
-    paragraph.textContent = result.answer;
+    // #9615 2차: 완료 경로도 화면 표면에 푸터를 남기지 않는다. 서버가
+    // turn_status 필드를 실어주면 상태 칩으로만 보인다.
+    paragraph.textContent = window.PadiemChatLifecycle?.stripTurnStatusFooter
+      ? window.PadiemChatLifecycle.stripTurnStatusFooter(result.answer)
+      : result.answer;
     content.appendChild(paragraph);
+    window.PadiemChatLifecycle?.renderTurnStateChip?.(article, result);
     if (Number.isInteger(result.project_files_used) && result.project_files_used > 0) {
       const used = document.createElement("small");
       used.className = "reference-note";
@@ -568,8 +573,17 @@
     PadiemChatLifecycle.set(article, deps.MESSAGE_LIFECYCLE.STREAMING);
     return article;
   }
-  function renderStoredAssistant(text, stored) {
+  function renderStoredAssistant(text, stored, retry = null) {
     const article = addAssistantShell(deps.uiT("stored-conversation"), "status");
+    // #9632 후속: 실패로 저장된 턴은 실패 상태와 다시 시도 버튼으로 보인다.
+    if (stored && stored.failed === true && retry && Array.isArray(retry.messages)) {
+      const content = article.querySelector(".assistant-content");
+      content.appendChild(buildRetryBox(
+        text, article, retry.messages, null, null, retry.context || {}, false,
+      ));
+      PadiemChatLifecycle.set(article, deps.MESSAGE_LIFECYCLE.FAILED);
+      return article;
+    }
     // 11-03 audit: the chip named what it is without saying why it is there.
     // The hint rides the shared tooltip, so a hover, a keyboard focus and a
     // tap all read the same one line.
@@ -584,6 +598,11 @@
     if (storedAt) article.dataset.completedAt = storedAt;
     const content = article.querySelector(".assistant-content");
     const paragraph = document.createElement("p");
+    // #9615: the turn-status footer is machine-readable only. A stored answer
+    // never shows it on reopen.
+    if (window.PadiemChatLifecycle?.stripTurnStatusFooter) {
+      text = window.PadiemChatLifecycle.stripTurnStatusFooter(text);
+    }
     paragraph.textContent = text;
     content.appendChild(paragraph);
     PadiemChatLifecycle.set(article, deps.MESSAGE_LIFECYCLE.COMPLETED);

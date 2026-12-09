@@ -41,6 +41,7 @@ from padiem_ai_core.dispatch_preinstruction import (
 )
 
 from .attachments import ImageAttachment
+from .harness_tool_rules import HARNESS_TOOL_RULES
 from .request_telemetry import emit_stage_event
 from .config import Settings
 from .model_policy import ModelPolicyError, current_request_tier_id, model_supports, resolve_request_model_policy
@@ -362,6 +363,17 @@ def _chat_error(
             "upstream_execution_failed",
             "답변을 불러오지 못했습니다. 다시 시도해 주세요.",
         )
+    if code == "unsupported_model":
+        # #9632: the resolved model is no longer declared by B14, so the
+        # request was refused before dispatch. Keep the 502 so the chat
+        # model-first lane still tries its next candidate; the distinct code
+        # is what the browser keys its clear-and-retry-once on when even the
+        # candidate is gone.
+        return ChatRuntimeError(
+            502,
+            "model_unavailable",
+            "선택한 AI 모델을 지금 사용할 수 없습니다. 기본 모델로 다시 시도해 주세요.",
+        )
     return ChatRuntimeError(
         502,
         "upstream_error",
@@ -519,6 +531,10 @@ def _execution_request(
     # the browser sent it; the model's own registered context window, applied
     # where the registry is read (B14 dispatch), is the only bound.
     context = _trusted_dispatch_context(additional_system_context, dispatch_sample)
+    # #9615: a turn that carries tools also carries the tool-use rules. A turn
+    # without tools keeps its previous context bytes exactly.
+    if tools:
+        context = f"{context}\n\n{HARNESS_TOOL_RULES}" if context else HARNESS_TOOL_RULES
     return ExecutionRequest(
         agent=_agent_profile(
             skill=skill,

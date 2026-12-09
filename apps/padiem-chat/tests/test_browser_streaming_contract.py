@@ -434,8 +434,13 @@ const renderEnd = conv.indexOf("\n  function clearAttachment(", renderStart);
        json:async()=>({ok:false,error:{code:"input_schema_rejected",message:"입력이 거부되었습니다."}})};
   await assert.rejects(PadiemChatTransport.requestStreaming({},null), error =>
     error.terminalRecord === true && error.code === "input_schema_rejected" && error.message === "보낸 내용을 확인할 수 없습니다. 내용을 확인한 뒤 다시 시도해 주세요.");
+  // #9632 후속: 늦음/멈춤/모델 없음은 원인별 고정 문구로 구분한다.
   assert.equal(PadiemChatTransport.streamErrorMessage({error:{code:"upstream_timeout"}}),
-    "답이 정해진 시간 안에 오지 않았습니다. 다시 시도해 주세요.");
+    "응답이 늦어 답변을 만들지 못했습니다. 다시 시도해 주세요.");
+  assert.equal(PadiemChatTransport.streamErrorMessage({error:{code:"upstream_timeout",message:"모델 응답이 멈췄습니다. 다시 시도해 주세요."}}),
+    "모델 응답이 멈췄습니다. 다시 시도해 주세요.");
+  assert.equal(PadiemChatTransport.streamErrorMessage({error:{code:"model_unavailable"}}),
+    "선택한 모델이 없어 등급 기본 모델로 바꿨습니다. 다시 시도해 주세요.");
   console.log("terminal error records displayed; pending recovery not entered");
 })().catch(error=>{console.error(error);process.exit(1);});
 '''

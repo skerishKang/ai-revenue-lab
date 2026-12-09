@@ -1,0 +1,39 @@
+/* #9555 PR1 — 관리자 공통 틀: 왼쪽 메뉴 하나, 페이지 머리 하나, 글자·단추 규격 하나.
+   색은 기존 Chat 토큰(var(--ink)·var(--line)·var(--accent) 등)만 읽는다 — 새 색
+   리터럴 0, 우선순위 강탈 없음. 본문 카드·목록·표 내용은 다음 PR에서 옮긴다. */
+.side-nav .nav-group-title{margin:14px 12px 7px;font-size:13px;font-weight:800;letter-spacing:.06em;color:var(--sub)}
+.side-nav .nav-group-title:first-child{margin-top:2px}
+.side-bottom .nav-link{margin-top:6px}
+.page-breadcrumb{margin:0 0 8px;font-size:13px;color:var(--muted)}
+.page-breadcrumb strong{color:var(--ink)}
+.intro [data-frame-desc]{color:var(--muted);font-size:15px;line-height:1.65;max-width:720px}
+.intro .header-actions{align-items:flex-start}
+.shell .content{font-size:15px;line-height:1.65}
+.shell .caption-note,.shell .route-note,.shell .ops-alert-config{font-size:13px;line-height:1.65}
+.shell .tiny-status,.shell .preview-pill{font-size:13px;line-height:1.5}
+.shell .ops-tab,.shell .ext-tab{min-height:44px;font-size:14px}
+.shell .ops-filter,.shell .slot-chip{min-height:40px;font-size:14px}
+.shell .ops-reload,.shell .ops-back,.shell .btn{min-height:44px;font-size:14px}
+.shell .icon-button{width:44px;height:44px}
+.shell .ops-search,.shell .input,.shell .ops-score-input,.shell .ops-news-input,.shell .ops-reply-input,
+.shell input[type="text"],.shell input[type="search"],.shell input[type="number"],.shell select,.shell textarea{min-height:44px;font-size:15px;line-height:1.5}
+.shell textarea{min-height:64px}
+.shell label{font-size:14px;line-height:1.5}
+.shell .field-label,.shell .ops-score-label,.shell .ops-news-field>span{font-size:14px}
+.shell table{font-size:14px;line-height:1.6}
+.shell table th{font-size:13px}
+.shell .ops-row-body,.shell .model-words strong{font-size:15px;line-height:1.65}
+.shell .ops-reply,.shell .ops-row-news{font-size:13px;line-height:1.65}
+.shell .ops-row-date,.shell .hub-card-tag,.shell .capability-value,.shell .route-step small{font-size:13px;line-height:1.5}
+.shell .preview-pill{padding:6px 12px}
+.shell .ops-row-toggle,.shell .ops-reply-send,.shell .ops-ai-toggle,.shell .ops-status-select{min-height:40px;font-size:14px}
+@media (max-width:650px){
+  .side-nav .nav-group-title{display:none}
+  .side{display:block;height:auto;padding:12px 14px}
+  .shell{display:block}
+  .side .side-nav{display:flex;flex-wrap:nowrap;max-width:100%;overflow-x:auto;scrollbar-width:none;margin-top:10px}
+  .side .side-nav::-webkit-scrollbar{display:none}
+  .side .side-nav .nav-link{flex:0 0 auto;white-space:nowrap}
+  .side .side-bottom{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:10px;border-top:1px solid var(--line);padding:10px 4px 0}
+  .side .side-bottom .preview-pill{justify-self:start}
+}

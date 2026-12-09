@@ -1166,8 +1166,9 @@ class TestResponseLimits:
     def test_timeout_bounds_configured(self):
         timeout = rcfg.build_http_timeout()
         # Same single source as the live B14 completed and SSE adapters.
+        # #9632: read bound is the stream idle limit (30 s, 12-09 결정).
         assert (timeout.connect, timeout.read, timeout.write, timeout.pool) == (
-            15.0, 20.0, 120.0, 60.0
+            15.0, 30.0, 120.0, 60.0
         )
 
 

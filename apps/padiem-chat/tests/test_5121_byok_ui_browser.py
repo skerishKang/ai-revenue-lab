@@ -376,7 +376,7 @@ def test_first_open_shows_one_input_one_button_and_no_errors(browser, static_ser
     try:
         _open_picker(page)
         _assert_panel_inside_viewport(page, 1280, 900)
-        expect(page.locator("[data-mode-title]")).to_have_text("등급 · 생각 깊이")
+        expect(page.locator("[data-mode-title]")).to_have_text("모델 · 생각 깊이")
         expect(page.locator("#modeCustomTitle")).to_have_text("내 API 키")
         expect(page.locator(".mode-custom-heading")).not_to_contain_text("(Padiem Custom)")
         assert page.locator(

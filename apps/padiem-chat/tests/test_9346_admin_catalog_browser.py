@@ -25,8 +25,13 @@ STATIC = {
     "/admin-theme.css": "text/css",
     "/credential-slots.css": "text/css",
     "/admin-model-ext.css": "text/css",
+    "/admin-frame.css": "text/css",
+    "/conversation-model-options.css": "text/css",
+    "/admin-view-only.css": "text/css",
     "/admin-models.js": "application/javascript",
     "/admin-model-ext.js": "application/javascript",
+    "/admin-view-only.js": "application/javascript",
+    "/admin-conversation-options.js": "application/javascript",
 }
 
 

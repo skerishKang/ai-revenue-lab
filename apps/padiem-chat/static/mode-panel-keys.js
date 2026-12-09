@@ -4,8 +4,14 @@
   function open(panel, pill, customOption) {
     if (!panel || !pill) return;
     window.PadiemConversationOptions?.syncBanner?.();
+    // #9601/#9637: members keep the #9569 hidden list (account-fixed grade).
+    // Administrators pick from the grade dropdown (#9637); the cards show
+    // only as a fallback when that dropdown is absent.
     const list = panel.querySelector(".mode-option-list");
-    if (list) list.hidden = true;
+    if (list) {
+      const admin = window.PadiemTierSelection?.isAdministrator?.() === true;
+      list.hidden = !(admin && !panel.querySelector("#modeAdminGradeSelect"));
+    }
     panel.hidden = false;
     pill.setAttribute("aria-expanded", "true");
     const depth = panel.querySelector("#conversationDepth");

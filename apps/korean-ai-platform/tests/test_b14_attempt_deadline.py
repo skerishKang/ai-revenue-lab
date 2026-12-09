@@ -56,7 +56,7 @@ def test_default_policy_and_environment_overrides(monkeypatch):
     defaults = get_timeout_policy()
     assert defaults.first_byte_seconds == DEFAULT_FIRST_BYTE_SECONDS == 15.0
     assert defaults.attempt_seconds == DEFAULT_ATTEMPT_SECONDS == 40.0
-    assert defaults.stream_idle_seconds == DEFAULT_STREAM_IDLE_SECONDS == 20.0
+    assert defaults.stream_idle_seconds == DEFAULT_STREAM_IDLE_SECONDS == 30.0
     assert defaults.chain_budget_seconds == DEFAULT_CHAIN_BUDGET_SECONDS == 55.0
 
     _set_policy(monkeypatch, first=1.5, attempt=4, idle=2, chain=5.5)
@@ -72,8 +72,9 @@ def test_default_policy_and_environment_overrides(monkeypatch):
     "pieces,policy,expected_reason",
     [
         ([(0.05, b"late")], (0.02, 0.20, 0.10, 0.30), "first_byte"),
+        # #9632: a post-first-byte stall is named for the bound that fired.
         ([(0.0, b"first"), (0.05, b"late")],
-         (0.10, 0.20, 0.02, 0.30), "attempt_total"),
+         (0.10, 0.20, 0.02, 0.30), "stream_idle"),
         ([(0.0, b"first"), (0.05, b"late")],
          (0.10, 0.02, 0.10, 0.30), "attempt_total"),
     ],

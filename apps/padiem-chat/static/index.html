@@ -1307,10 +1307,10 @@
               <button class="model-pill composer-tier-trigger" type="button" data-locale-aria-label="tier" aria-label="AI 등급" data-locale-title="model-select-tooltip" data-padiem-tooltip="모델 선택"><span>Padiem Plus</span><span class="conversation-chip-depth" id="conversationChipDepth">보통</span><span aria-hidden="true">▾</span></button>
               <div class="conversation-options" id="conversationModelOptions" hidden>
                 <div class="conversation-option-fields">
-                  <label data-conversation-model-field>모델<select id="conversationModel"></select></label>
-                  <label>생각 깊이<select id="conversationDepth"></select></label>
+                  <label data-conversation-model-field><span class="conversation-option-label">모델</span><select id="conversationModel"></select></label>
+                  <label data-conversation-depth-field><span class="conversation-option-label">생각 깊이</span><select id="conversationDepth"></select></label>
                   <p id="conversationDepthUnsupported" role="status" hidden></p>
-                  <label data-conversation-length-field>입력 길이 (자)<input type="number" id="conversationInputLength" step="1" aria-describedby="conversationInputRange"><small id="conversationInputRange"></small></label>
+                  <label data-conversation-length-field><span class="conversation-option-label">입력 길이 (자)</span><input type="number" id="conversationInputLength" step="1" aria-describedby="conversationInputRange"><small id="conversationInputRange"></small></label>
                 </div>
                 <p id="conversationOptionsNotice" role="status" hidden>답이 느리고 사용량이 더 들어요.</p>
                 <p id="conversationOptionsStatus" role="status" hidden></p>
@@ -1569,6 +1569,7 @@
   <!-- #9500: 등급 이름은 서버 확인 뒤에만 그린다 — 본 모듈보다 먼저 적재된다. -->
   <script src="./tier-label-gate.js"></script>
   <script src="./mode-panel-keys.js"></script>
+  <script src="./admin-tier-select.js"></script>
   <script src="./product-capabilities.js"></script>
   <!-- #5108: admin hub entry, revealed only by the server-attested session role. -->
   <script src="./admin-entry.js" defer></script>

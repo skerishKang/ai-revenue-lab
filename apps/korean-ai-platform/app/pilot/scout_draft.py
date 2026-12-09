@@ -16,8 +16,9 @@ import time
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-SCOUT_RESPONSE_DEADLINE_SECONDS = 6.0  # tier-limit-keep: 3 caller response deadline, background calculation continues
-SCOUT_FIRST_BYTE_SECONDS = 2.5  # tier-limit-keep: 3 per-rank first-token bound before advancing
+SCOUT_RESPONSE_DEADLINE_SECONDS = 40.0  # tier-limit-keep: 3 caller response deadline, background calculation continues
+SCOUT_FIRST_BYTE_SECONDS = 10.0  # tier-limit-keep: 3 per-rank first-token bound before advancing
+SCOUT_ATTEMPT_SECONDS = 25.0  # tier-limit-keep: 3 per-rank total bound before advancing
 SCOUT_MAX_BACKGROUND_JOBS = 4  # tier-limit-keep: 3 서버 보호용 동시 실행 수, 사용량 한도 아님
 SCOUT_TITLE_MAX_CHARS = 80  # tier-limit-keep: 3 agreed lovetree input contract, not a usage grade
 SCOUT_TAG_CANDIDATE_LIMIT = 50  # tier-limit-keep: 3 agreed request catalog bound
@@ -36,7 +37,17 @@ _TAG_FIELDS = frozenset({"key", "type", "label"})
 
 
 class ScoutRequestError(ValueError):
-    """A malformed caller request; never includes submitted content."""
+    """A malformed caller request; never includes submitted content.
+
+    ``field`` names where the input went wrong (for example
+    ``tag_candidates[2].type``) and ``reason`` is a short fixed code; both
+    are structural only - submitted values never appear in either.
+    """
+
+    def __init__(self, message: str, *, field: str = "", reason: str = "bad_type"):
+        super().__init__(message)
+        self.field = field
+        self.reason = reason
 
 
 class ScoutModelUnavailable(RuntimeError):
@@ -85,42 +96,97 @@ def _text(value: Any, *, maximum: int = SCOUT_MAX_CONTEXT_CHARS) -> str:
     return value[:maximum] if len(value) > maximum else value
 
 
+def _field_mismatch(value: Any, allowed: frozenset, *, prefix: str) -> tuple[str, str] | None:
+    """(field, reason) for an object-shape mismatch, naming no submitted keys.
+
+    ``prefix`` is the object path itself ("" at the root, "video" inside
+    video). A missing key is named; extra keys are reported against the
+    object path so caller-supplied names are never echoed back.
+    """
+    if not isinstance(value, dict):
+        return prefix, "bad_type"
+    missing = [name for name in sorted(allowed) if name not in value]
+    if missing:
+        named = missing[0]
+        return (f"{prefix}.{named}" if prefix else named), "missing_field"
+    if set(value) != allowed:
+        return prefix, "unknown_field"
+    return None
+
+
 def validate_scout_input(value: Any) -> dict[str, Any]:
-    if not isinstance(value, dict) or set(value) != _REQUEST_FIELDS:
-        raise ScoutRequestError("scout_draft request fields are invalid")
+    fields = _field_mismatch(value, _REQUEST_FIELDS, prefix="")
+    if fields is not None:
+        raise ScoutRequestError("scout_draft request fields are invalid",
+                                field=fields[0], reason=fields[1])
     video = value["video"]
-    if not isinstance(video, dict) or set(video) != _VIDEO_FIELDS:
-        raise ScoutRequestError("scout video fields are invalid")
+    fields = _field_mismatch(video, _VIDEO_FIELDS, prefix="video")
+    if fields is not None:
+        raise ScoutRequestError("scout video fields are invalid",
+                                field=fields[0], reason=fields[1])
     video_id, title, channel = (_text(video[name]) for name in ("id", "title", "channel"))
-    if not video_id or not title or not channel:
-        raise ScoutRequestError("scout video identity is required")
+    for name, text in (("id", video_id), ("title", title), ("channel", channel)):
+        if not text:
+            raise ScoutRequestError("scout video identity is required",
+                                    field=f"video.{name}", reason="empty")
     candidates = value["tag_candidates"]
-    if not isinstance(candidates, list) or len(candidates) > SCOUT_TAG_CANDIDATE_LIMIT:
-        raise ScoutRequestError("scout tag candidate list is invalid")
+    if not isinstance(candidates, list):
+        raise ScoutRequestError("scout tag candidate list is invalid",
+                                field="tag_candidates", reason="not_a_list")
+    if len(candidates) > SCOUT_TAG_CANDIDATE_LIMIT:
+        raise ScoutRequestError("scout tag candidate list is invalid",
+                                field="tag_candidates", reason="too_many")
     normalized_tags = []
     seen = set()
-    for row in candidates:
-        if not isinstance(row, dict) or set(row) != _TAG_FIELDS:
-            raise ScoutRequestError("scout candidate fields are invalid")
+    for index, row in enumerate(candidates):
+        base = f"tag_candidates[{index}]"
+        fields = _field_mismatch(row, _TAG_FIELDS, prefix=base)
+        if fields is not None:
+            raise ScoutRequestError("scout candidate fields are invalid",
+                                    field=fields[0], reason=fields[1])
         key = row["key"]
         label = _text(row["label"])
-        if (not isinstance(key, str) or not _TAG_KEY.fullmatch(key) or key in seen
-                or row["type"] not in SCOUT_TAG_TYPES or not label):
-            raise ScoutRequestError("scout candidate entry is invalid")
+        if not isinstance(key, str) or not _TAG_KEY.fullmatch(key):
+            raise ScoutRequestError("scout candidate entry is invalid",
+                                    field=f"{base}.key", reason="bad_key")
+        if key in seen:
+            raise ScoutRequestError("scout candidate entry is invalid",
+                                    field=f"{base}.key", reason="duplicate_key")
+        if row["type"] not in SCOUT_TAG_TYPES:
+            raise ScoutRequestError("scout candidate entry is invalid",
+                                    field=f"{base}.type", reason="bad_type")
+        if not label:
+            raise ScoutRequestError("scout candidate entry is invalid",
+                                    field=f"{base}.label", reason="empty_label")
         seen.add(key)
         normalized_tags.append({"key": key, "type": row["type"], "label": label})
     version = _text(value["tag_catalog_version"])
     locale = value["locale"]
-    if not version or not isinstance(locale, str) or not _LOCALE.fullmatch(locale):
-        raise ScoutRequestError("scout catalog version or locale is invalid")
+    if not version:
+        raise ScoutRequestError("scout catalog version or locale is invalid",
+                                field="tag_catalog_version", reason="empty")
+    if not isinstance(locale, str):
+        raise ScoutRequestError("scout catalog version or locale is invalid",
+                                field="locale", reason="bad_type")
+    if not _LOCALE.fullmatch(locale):
+        raise ScoutRequestError("scout catalog version or locale is invalid",
+                                field="locale", reason="bad_key")
     choices = value["emotion_choices"]
-    if not isinstance(choices, list) or not choices:
-        raise ScoutRequestError("scout emotion choices are invalid")
+    if not isinstance(choices, list):
+        raise ScoutRequestError("scout emotion choices are invalid",
+                                field="emotion_choices", reason="not_a_list")
+    if not choices:
+        raise ScoutRequestError("scout emotion choices are invalid",
+                                field="emotion_choices", reason="empty")
     normalized_choices = []
     for choice in choices:
         choice = _text(choice)
-        if not choice or choice in normalized_choices:
-            raise ScoutRequestError("scout emotion choices are invalid")
+        if not choice:
+            raise ScoutRequestError("scout emotion choices are invalid",
+                                    field="emotion_choices", reason="empty")
+        if choice in normalized_choices:
+            raise ScoutRequestError("scout emotion choices are invalid",
+                                    field="emotion_choices", reason="duplicate")
         normalized_choices.append(choice)
     return {
         "video": {"id": video_id, "title": title, "channel": channel},
@@ -145,10 +211,49 @@ def render_public_prompt(request: dict[str, Any]) -> tuple[str, str]:
     return (
         "Return only a JSON object with title, tags, new_tag_suggestions and emotions. "
         "No explanation before or after the JSON. "
+        'Example: {"title":"...","tags":[{"key":"...","confidence":"high"}],'
+        '"new_tag_suggestions":["..."],"emotions":["..."]}. '
         "Each tag has key and confidence (high, medium or low). Use only supplied tag keys. "
         "Suggest at most three new tags and at most two supplied emotions. Draft only.",
         json.dumps(public_scout_context(request), ensure_ascii=False, separators=(",", ":")),
     )
+
+
+def extract_first_json_object(text: Any) -> str | None:
+    """First complete JSON object in a reply, unwrapping code fences.
+
+    Providers may wrap the draft in explanatory prose or a fenced code
+    block. The first balanced ``{...}`` span is returned verbatim so the
+    schema validator decides; prose without an object yields None.
+    """
+    if not isinstance(text, str):
+        return None
+    depth = 0
+    start = -1
+    in_string = False
+    escaped = False
+    for idx, ch in enumerate(text):
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+            continue
+        if ch == '"':
+            in_string = True
+        elif ch == "{":
+            if depth == 0:
+                start = idx
+            depth += 1
+        elif ch == "}":
+            if depth == 0:
+                continue
+            depth -= 1
+            if depth == 0 and start >= 0:
+                return text[start:idx] + "}"
+    return None
 
 
 def _empty_draft() -> dict[str, Any]:
@@ -258,9 +363,25 @@ class ScoutModel:
 
     async def generate(self, request: dict[str, Any]) -> dict[str, Any]:
         system, user = render_public_prompt(request)
-        text = await self.complete(system=system, user=user)
+        self.last_rank = None
+        self.last_attempts = None
         try:
-            raw = json.loads(text)
+            text = await self.complete(system=system, user=user)
+        finally:
+            # The formal client records the answering rank and per-attempt
+            # outcomes on itself; copy that snapshot onto this model so the
+            # service ledger reads real values instead of the defaults
+            # (previously the rank/attempt columns always stayed blank).
+            owner = getattr(self.complete, "__self__", None)
+            if owner is not None:
+                self.last_rank = getattr(owner, "last_rank", None)
+                attempts = getattr(owner, "last_attempts", None)
+                self.last_attempts = [dict(a) for a in attempts] if attempts else attempts
+        candidate = extract_first_json_object(text)
+        if candidate is None:
+            return _empty_draft()
+        try:
+            raw = json.loads(candidate)
         except (json.JSONDecodeError, TypeError):
             return _empty_draft()
         return validate_model_draft(raw, request)
@@ -286,6 +407,7 @@ class ScoutDraftService:
         started = self.clock()
         outcome = "unavailable"
         rank: int | None = None
+        attempts_snapshot: list[dict[str, Any]] | None = None
         try:
             request = validate_scout_input(incoming)
             key = (request["video"]["id"], request["tag_catalog_version"], request["locale"])
@@ -301,17 +423,22 @@ class ScoutDraftService:
                     task = asyncio.create_task(self._calculate_and_reuse(request, key))
                     self._inflight[key] = task
             try:
-                answer = await asyncio.wait_for(asyncio.shield(task), self.deadline_seconds)
+                answer, rank, attempts_snapshot = await asyncio.wait_for(
+                    asyncio.shield(task), self.deadline_seconds,
+                )
                 outcome = answer["status"]
-                rank = getattr(self.model, "last_rank", None)
                 return answer
             except TimeoutError:
-                # The shielded shared task still stores after this early reply.
+                # The shielded shared task still stores after this early reply;
+                # record whatever attempts the model has completed so far.
+                rank = getattr(self.model, "last_rank", None)
+                current = getattr(self.model, "last_attempts", None)
+                attempts_snapshot = [dict(a) for a in current] if current else None
                 return _empty_draft()
         finally:
             elapsed = max(0, int((self.clock() - started) * 1000))
             await self.ledger.record(outcome=outcome, elapsed_ms=elapsed, rank=rank,
-                                     attempts=getattr(self.model, "last_attempts", None))
+                                     attempts=attempts_snapshot)
 
     async def _calculate_and_reuse(self, request, key):
         try:
@@ -319,9 +446,14 @@ class ScoutDraftService:
                 answer = await self.model.generate(request)
             except Exception:
                 answer = _empty_draft()
+            # Snapshot the model's rank/attempts for this calculation now,
+            # before cache work or another request can overwrite them.
+            rank = getattr(self.model, "last_rank", None)
+            current = getattr(self.model, "last_attempts", None)
+            attempts_snapshot = [dict(a) for a in current] if current else None
             if answer["status"] in {"ok", "partial"}:
                 await self.cache.put(key, answer)
-            return answer
+            return answer, rank, attempts_snapshot
         finally:
             async with self._lock:
                 if self._inflight.get(key) is asyncio.current_task():

@@ -44,6 +44,17 @@
     // A chip that already carries a real status (a Claw P01 stage, a skill
     // title) is kept, and a failure keeps its own status.
     window.PadiemChatLifecycle?.releasePreparingRuntimeLabel?.(article);
+    // #9615: the turn-status footer is machine-readable only. The stored
+    // answer keeps it off the visible surface; the done frame carries the
+    // state as its own fields.
+    if (window.PadiemChatLifecycle?.stripTurnStatusFooter) {
+      answer = window.PadiemChatLifecycle.stripTurnStatusFooter(answer);
+    }
+    // #9615 2차: show the parsed turn state on the surface. The done frame
+    // carries turn_status / turn_status_detail as its own fields; the footer
+    // text itself never renders. An unknown state (no final report) still
+    // gets an honest chip instead of silence.
+    window.PadiemChatLifecycle?.renderTurnStateChip?.(article, data);
     // Chat/Claw separation: the completion belongs to the product that submitted it, even
     // when the user navigated to the other product while it was in flight.
     deps.conversationState.setProduct?.(contextSnapshot.product);
@@ -344,6 +355,17 @@
           }
           return false;
         }
+        if (frame.event === "continuation") {
+          // #9615 3차: 서버가 이어가기 라운드로 넘어갈 때 누적 답에서 푸터를 벗기고 횟수를 보인다.
+          let continuationData = {};
+          try { continuationData = JSON.parse(frame.data || "{}"); } catch (_) { continuationData = {}; }
+          if (window.PadiemChatLifecycle?.stripTurnStatusFooter) {
+            answer = window.PadiemChatLifecycle.stripTurnStatusFooter(answer);
+          }
+          if (answerTextNode) window.PadiemChatLifecycle?.showStreamText?.(answerTextNode, answer);
+          window.PadiemChatLifecycle?.renderTurnStateChip?.(article, { turn_status: "in_progress", auto_continuation_count: continuationData.auto_continuation_count });
+          return false;
+        }
         if (!["delta", "done", "error"].includes(frame.event)) return false;
         let data;
         try {
@@ -391,7 +413,12 @@
             window.PadiemChatLifecycle?.recordTaskEvent?.(article, "answer_started");
           }
           answer += data.delta;
-          if (!window.PadiemChatLifecycle?.appendStreamDelta?.(answerTextNode, data.delta)) {
+          // #9615: the turn-status footer never reaches the visible answer.
+          // The text node keeps the full stream for the done frame; the view
+          // is re-rendered without the footer while it appears.
+          if (window.PadiemChatLifecycle?.showStreamText?.(answerTextNode, answer)) {
+            // the view already carries the footer-free text
+          } else if (!window.PadiemChatLifecycle?.appendStreamDelta?.(answerTextNode, data.delta)) {
             answerTextNode.appendData(data.delta);
           }
           if (typeof streamScrollIntent === "boolean") {
@@ -408,6 +435,13 @@
             terminalError = true;
             showVerifiedClawRecovery(verifiedClawRecovery.state());
             return true;
+          }
+          // #9632 후속: 실패로 저장된 턴의 대화 ID를 이어받아 재시도가 같은
+          // 대화에 닿는다(새 대화가 생기지 않는다).
+          if (data && typeof data.conversation_id === "string" && data.conversation_id) {
+            contextSnapshot.conversationId = data.conversation_id;
+            deps.conversationState.setConversationId?.(data.conversation_id, contextSnapshot.product);
+            window.PadiemConversationOptions?.saveForNewConversation?.(data.conversation_id, contextSnapshot);
           }
           const clawFailure = clawGeneralRequest
             ? deps.clawGeneralFailure(data && data.error ? data.error.code : "")
@@ -713,6 +747,23 @@
       } else if (error && error.code === "chat_pc_b54_session_expired") {
         deps.setNote(error.message || deps.uiT("claw-b54-session-expired"), "error");
         deps.openAuthDialog();
+      }
+      // #9632: the model this turn resolved to is no longer served (the saved
+      // tier points at a model the registry dropped, after the server's own
+      // next-candidate retry). Clear the saved tier back to this account's
+      // grade default and resend the turn exactly once; never for the custom
+      // lane, whose provider/model choice is the customer's own key binding.
+      if (error && error.code === "model_unavailable" && !explicitRetry
+          && !window.PadiemCustomSelection?.get?.()) {
+        const tierSelection = window.PadiemTierSelection;
+        const availableTiers = tierSelection?.available?.() || [];
+        const defaultTier = tierSelection?.isAdministrator?.()
+          ? "admin" : (availableTiers[availableTiers.length - 1] || "free");
+        tierSelection?.set?.(defaultTier);
+        deps.setNote(deps.uiT("model-unavailable-retrying"), "status");
+        deps.inFlight = false;
+        article?.remove?.();
+        return requestAnswer(outboundMessages, skill, attachment, contextSnapshot, clawGeneralRequest, true);
       }
       // An explicit retry replays the failed turn with that turn's own run
       // handle. When the server accepts it, reading the inherited handle back

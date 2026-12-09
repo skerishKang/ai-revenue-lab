@@ -155,6 +155,29 @@ LOG_REFUSALS = "refusals"
 LOG_ALL = "all"
 LOG_MODES = frozenset({LOG_OFF, LOG_REFUSALS, LOG_ALL})
 
+#: #9588: the read lane's steps always leave one line. A pc_shell_read walks
+#: pairing -> dispatch rows -> helper page -> stored output -> finish on this
+#: door; when the switch above is off (the deployment default) none of that
+#: arrival was visible queue-side, so a read that never arrived and a read the
+#: door itself stalled looked identical from Chat. These names print even
+#: under LOG_OFF; every other name keeps the switch's behaviour exactly.
+READ_PATH_METHODS = frozenset({
+    "link_for",
+    "get_pc_output_dispatch_for_owner",
+    "get_oracle_mesh_dispatch_for_owner",
+    "get_oracle_mesh_dispatch_pin",
+    "get_oracle_mesh_run_command",
+    "consume_oracle_mesh_dispatch",
+    "finish_oracle_mesh_dispatch",
+    "oracle_mesh_device_line",
+    "read_helper_shell_page",
+    "read_pc_output",
+    "begin_pc_output",
+    "append_pc_output",
+    "append_pc_output_parts",
+    "finish_pc_output",
+})
+
 
 def log_mode(value: Any) -> str:
     """The switch, read the way every other queue switch is read: unknown is `off`."""
@@ -176,7 +199,7 @@ def log_line(path: str, rpc: str, status: int, elapsed_ms: int, proof: str, run_
 
 __all__ = [
     "CONTEXT_MARK_METHODS", "DESKTOP_TEXT_METHODS", "DISPATCH_METHODS", "DRIVE_METHODS", "MOMENT_ARGUMENTS",
-    "INTERNAL_STORE_PATH", "PAIRING_METHODS",
+    "INTERNAL_STORE_PATH", "PAIRING_METHODS", "READ_PATH_METHODS",
     "PRESENCE_METHODS", "QUEUE_SERVICE_SECRET_HEADER", "STORE_FAILURE_CLASSES",
     "STORE_FAILURE_PREFIX", "TXN_RECOVERY_PREFIX", "make_internal_handler",
 ]
@@ -289,7 +312,8 @@ def make_internal_handler(*, state: Any, service_secret: str,
             candidate = request.headers.get("X-Padiem-PC-Dispatch-ID", "")
             if re.fullmatch(r"dsp_[0-9a-f]{32}", candidate):
                 dispatch_id = candidate
-        if mode != LOG_OFF and (mode == LOG_ALL or response.status_code >= 400):
+        if facts["rpc"] in READ_PATH_METHODS or (
+                mode != LOG_OFF and (mode == LOG_ALL or response.status_code >= 400)):
             print(log_line(INTERNAL_STORE_PATH, facts["rpc"], response.status_code,
                            int((time.monotonic() - started) * 1000), facts["proof"], run_hash, dispatch_id),
                   flush=True)

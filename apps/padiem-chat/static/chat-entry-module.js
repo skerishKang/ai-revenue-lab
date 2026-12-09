@@ -44,11 +44,24 @@
       deps.syncClawRunHistoryVisibility();
       deps.conversationArtifactContext?.show?.(data.conversation.id);
       if (isVerifiedClawThread) deps.clawArtifactShownFor = data.conversation.id;
-      data.conversation.messages.forEach((item) => {
-        if (!item || typeof item.content !== "string") return;
+      const historyItems = data.conversation.messages.filter(
+        (item) => item && typeof item.content === "string" && ["user", "assistant"].includes(item.role),
+      );
+      historyItems.forEach((item, index) => {
         if (item.role === "user") deps.addUserMessage(item.content, null, { restored: true });
-        if (item.role === "assistant") deps.renderStoredAssistant(item.content, item);
-        if (item.role === "user" || item.role === "assistant") deps.conversationState.appendMessage({ role: item.role, content: item.content }, targetProduct);
+        if (item.role === "assistant") {
+          // #9632 후속: 실패로 저장된 턴은 그 턴까지의 메시지로 한 번 다시 보낸다.
+          const retry = item.failed === true ? {
+            messages: historyItems.slice(0, index).map((entry) => ({ role: entry.role, content: entry.content })),
+            context: { product: targetProduct, conversationId: data.conversation.id, project: restoredProject },
+          } : null;
+          deps.renderStoredAssistant(item.content, item, retry);
+        }
+        // #9632 후속: 실패 안내 문구는 지난 답이 아니므로 모델 맥락에 넣지 않는다.
+        // 그 턴의 사용자 질문은 같은 세션 실패 때와 마찬가지로 유지한다.
+        if (!(item.role === "assistant" && item.failed === true)) {
+          deps.conversationState.appendMessage({ role: item.role, content: item.content }, targetProduct);
+        }
       });
       // #5895: keep showing a PC turn that is still running on the server, and
       // restore the thread once its stored answer lands.

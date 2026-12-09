@@ -70,7 +70,8 @@
   }
 
   function setRole(role) {
-    $("roleBadge").textContent = role ? ROLE_LABELS[role] || role : "관리자 아님";
+    const badge = $("roleBadge");
+    if (badge) badge.textContent = role ? ROLE_LABELS[role] || role : "관리자 아님";
     $("roleCaption").textContent = role ? ROLE_LABELS[role] : "관리자 권한 없음";
   }
 
@@ -153,7 +154,8 @@
       });
       if (!response.ok) {
         setNotice("관리자 권한을 확인할 수 없습니다. 잠시 후 다시 시도해 주세요.", "error");
-        $("roleBadge").textContent = "확인 실패";
+        const badge = $("roleBadge");
+        if (badge) badge.textContent = "확인 실패";
         $("roleCaption").textContent = "권한 확인 실패";
         showGate({}, false);
         return;
