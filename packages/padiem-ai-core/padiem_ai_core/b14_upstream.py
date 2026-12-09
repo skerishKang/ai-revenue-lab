@@ -234,8 +234,18 @@ class B14HttpsPostJson:
         self._transport = transport
         self._max_bytes = max_bytes
 
-    async def _send(self, method: str, url: str, body: bytes | None) -> tuple[int, bytes]:
-        request = httpx.Request(method, url, content=body if body is not None else b"")
+    async def _send(
+        self,
+        method: str,
+        url: str,
+        body: bytes | None,
+        headers: Mapping[str, str] | None = None,
+    ) -> tuple[int, bytes]:
+        request = httpx.Request(
+            method, url,
+            content=body if body is not None else b"",
+            headers=dict(headers) if headers else None,
+        )
         response = await self._transport.handle_async_request(request)
         try:
             payload = await response.aread()
@@ -245,9 +255,14 @@ class B14HttpsPostJson:
             raise RuntimeError("B14 upstream response exceeded the read bound")
         return int(response.status_code), bytes(payload)
 
-    async def post_json(self, url: str, payload: Mapping[str, object]) -> tuple[int, bytes]:
+    async def post_json(
+        self,
+        url: str,
+        payload: Mapping[str, object],
+        headers: Mapping[str, str] | None = None,
+    ) -> tuple[int, bytes]:
         body = json.dumps(dict(payload), ensure_ascii=False).encode("utf-8")
-        return await self._send("POST", url, body)
+        return await self._send("POST", url, body, headers=headers)
 
     async def get_json(self, path: str) -> tuple[int, bytes]:
         return await self._send("GET", self._transport.origin + path, None)
