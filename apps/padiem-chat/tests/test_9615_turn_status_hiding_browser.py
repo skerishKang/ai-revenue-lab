@@ -138,3 +138,68 @@ def test_stored_answer_reopen_never_shows_the_turn_status_line(browser_page) -> 
     assert "[turn-status:" not in result["stripped"], result
     assert "[turn-status:" not in result["visibleText"], result
     assert "남은 일: 없음" in result["visibleText"], result
+
+
+def test_done_state_chip_shows_state_without_footer_text(browser_page) -> None:
+    """#9615 2차: done 필드로 상태 칩을 그리고, 본문에는 푸터를 남기지 않는다."""
+    page = browser_page
+    _add_article(page)
+    result = page.evaluate("""() => {
+      const lifecycle = window.PadiemChatLifecycle;
+      if (!lifecycle || !lifecycle.renderTurnStateChip) return { skipped: true };
+      const article = document.querySelector('.assistant-message');
+      const content = article.querySelector('.assistant-content');
+      content.replaceChildren();
+      const paragraph = document.createElement('p');
+      paragraph.textContent = '한 것: 수정';
+      content.appendChild(paragraph);
+      const card = document.createElement('section');
+      card.className = 'capability-kit';
+      card.dataset.orchestrationUi = 'kit';
+      const header = document.createElement('div');
+      header.className = 'capability-kit-header';
+      card.appendChild(header);
+      article.querySelector('.assistant-body').prepend(card);
+      const ok = lifecycle.renderTurnStateChip(article, {
+        turn_status: 'in_progress', turn_status_detail: 'next: 출력 확인',
+      });
+      const chip = article.querySelector('[data-turn-status-chip]');
+      return {
+        skipped: false, ok,
+        state: chip ? chip.dataset.turnStatus : null,
+        text: chip ? chip.textContent : null,
+        bodyHasFooter: article.textContent.includes('[turn-status:'),
+      };
+    }""")
+    assert result["skipped"] is False, result
+    assert result["ok"] is True, result
+    assert result["state"] == "in_progress", result
+    assert "진행 중" in result["text"], result
+    assert "출력 확인" in result["text"], result
+    assert result["bodyHasFooter"] is False, result
+
+
+def test_unknown_state_chip_says_no_final_report(browser_page) -> None:
+    """#9615 2차: 보고가 없으면 '결과 보고 없음' 칩으로 정직하게 보인다."""
+    page = browser_page
+    _add_article(page)
+    result = page.evaluate("""() => {
+      const lifecycle = window.PadiemChatLifecycle;
+      if (!lifecycle || !lifecycle.renderTurnStateChip) return { skipped: true };
+      const article = document.querySelector('.assistant-message');
+      const card = document.createElement('section');
+      card.className = 'capability-kit';
+      card.dataset.orchestrationUi = 'kit';
+      const header = document.createElement('div');
+      header.className = 'capability-kit-header';
+      card.appendChild(header);
+      article.querySelector('.assistant-body').prepend(card);
+      const ok = lifecycle.renderTurnStateChip(article, {});
+      const chip = article.querySelector('[data-turn-status-chip]');
+      return { skipped: false, ok, state: chip ? chip.dataset.turnStatus : null,
+               text: chip ? chip.textContent : null };
+    }""")
+    assert result["skipped"] is False, result
+    assert result["ok"] is True, result
+    assert result["state"] == "unknown", result
+    assert "결과 보고 없음" in result["text"], result

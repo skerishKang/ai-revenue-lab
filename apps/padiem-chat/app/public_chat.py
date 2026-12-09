@@ -25,6 +25,8 @@ _PUBLIC_TOP_LEVEL_KEYS = frozenset(
         "project",
         "scope_notice",
         "memory_proposals",
+        "turn_status",
+        "turn_status_detail",
     }
 )
 

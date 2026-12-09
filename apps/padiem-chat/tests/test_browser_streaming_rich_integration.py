@@ -265,7 +265,9 @@ def test_stream_error_guard_and_completed_paths_remain_present() -> None:
     stream = stream_mod[stream_start:stream_end]
     assert "deps.renderStreamError(article, message" in stream
     assert "deps.renderStreamError(article, error instanceof Error" in stream
-    assert 'paragraph.textContent = result.answer;' in conv
+    # #9615 2차: 완료 경로도 푸터를 벗기고 상태 칩을 그립니다.
+    assert "window.PadiemChatLifecycle.stripTurnStatusFooter(result.answer)" in conv
+    assert "window.PadiemChatLifecycle?.renderTurnStateChip?.(article, result)" in conv
     assert 'paragraph.textContent = text;' in conv
 
 
