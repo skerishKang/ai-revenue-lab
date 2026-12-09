@@ -19,7 +19,11 @@ from app.pilot.tier_fallback import (
     effective_tier_fallback,
     effective_tier_primaries,
 )
-from _registry_values import require_owner_document, requires_owner_document
+from _registry_values import (
+    model_rows,
+    require_owner_document,
+    requires_owner_document,
+)
 
 # The subject is the owner's roster: which identity sits at each grade's head
 # and in what order. Only the owner's document declares one, so the module — and
@@ -117,10 +121,39 @@ def _primary_and_a_non_free_case() -> list[tuple[str, str]]:
         if grade != "free" and roster and len(roster) > 1:
             cases.append((roster[1], "max"))
             break
-    return [
+    cases = [
         case for case in cases
         if case[0] and case[0] != primaries.get(case[1])
     ]
+    if not cases:
+        # Every grade may share one primary and every paid roster may hold
+        # only that primary. A registered model that is no grade's primary,
+        # asked under Plus, is still a no-fallback case, so the list never
+        # collapses to nothing (the assertion below guards the remainder).
+        from app.pilot.catalog import get_catalog_by_id
+        from app.pilot.owner_model_exclusions import (
+            excluded_from_owner_customer_selection,
+            free_candidate_excluded_from_execution,
+        )
+
+        taken = set(primaries.values())
+        for row in model_rows():
+            model_id = row["id"]
+            if (
+                model_id not in taken
+                and row.get("enabled", True)
+                and get_catalog_by_id(model_id) is not None
+                and not excluded_from_owner_customer_selection(model_id)
+                and not free_candidate_excluded_from_execution(model_id)
+            ):
+                cases.append((model_id, "plus"))
+                break
+    return cases
+
+
+def test_non_free_case_list_keeps_at_least_one_case():
+    # An empty list would let the parametrized case below check nothing.
+    assert _primary_and_a_non_free_case()
 
 
 @pytest.mark.parametrize("model_id,tier", _primary_and_a_non_free_case())
