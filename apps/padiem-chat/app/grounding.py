@@ -18,7 +18,10 @@ from padiem_ai_core.grounding_runtime import (
 from padiem_ai_core.web_runtime import WebRuntimeError, web_search_tier_context
 from padiem_ai_core.tier_limits import ADMIN_LIMITS, MEMBER_LIMITS
 
+from typing import Awaitable, Callable
+
 from .b14_client import B14Client, ChatRuntimeError, MAX_ADDITIONAL_SYSTEM_CONTEXT_CHARS
+from .feature_usage import WEB_SEARCH_FAILED, WEB_SEARCH_OK
 from .model_policy import current_request_tier_id
 from .task_modes import TaskMode
 from .tool_presentations import ToolPresentationDescriptor
@@ -103,18 +106,37 @@ def _to_core_evidence(item: CoreEvidence) -> CoreEvidence:
 class _CoreWebProviderAdapter:
     """Translate the existing B62 WebProvider boundary into the shared Core protocol."""
 
-    def __init__(self, provider: WebProvider):
+    def __init__(
+        self,
+        provider: WebProvider,
+        usage_recorder: Callable[[str], Awaitable[None]] | None = None,
+    ):
         self._provider = provider
+        self._usage_recorder = usage_recorder
+
+    async def _record_usage(self, feature: str) -> None:
+        # #9679: 제공자 호출 결과만 숫자 표에 올린다. 기록 실패는 검색 결과에 닿지 않는다.
+        recorder = self._usage_recorder
+        if recorder is None:
+            return
+        try:
+            await recorder(feature)
+        except Exception:  # noqa: BLE001 - 기록 콜백 실패도 검색을 실패로 만들지 않는다
+            pass
 
     async def search(self, query: str, limit: int | None = MEMBER_LIMITS.web_search_results) -> list[CoreEvidence]:
         try:
             found = await self._provider.search(query, limit=limit)
         except WebToolError as exc:
+            await self._record_usage(WEB_SEARCH_FAILED)
             raise WebRuntimeError(exc.code, exc.user_message, exc.status_code) from exc
         except Exception as exc:
+            await self._record_usage(WEB_SEARCH_FAILED)
             raise WebRuntimeError("web_unavailable", "웹 검색을 사용할 수 없습니다.", 502) from exc  # tier-limit-keep: 3 HTTP 상태 코드(상한 아님)
         if not isinstance(found, (list, tuple)):
+            await self._record_usage(WEB_SEARCH_FAILED)
             raise WebRuntimeError("web_invalid_response", "웹 검색 응답 형식을 확인하지 못했습니다.", 502)
+        await self._record_usage(WEB_SEARCH_OK)
         return [_to_core_evidence(item) for item in found if isinstance(item, CoreEvidence)]
 
     async def fetch(self, url: str) -> CoreEvidence:
@@ -205,17 +227,24 @@ def _research_evidence_dict(item: CoreEvidence) -> dict[str, str | None]:
 
 
 class GroundedChatService:
-    def __init__(self, b14_client: B14Client, web_provider: WebProvider):
+    def __init__(
+        self,
+        b14_client: B14Client,
+        web_provider: WebProvider,
+        usage_recorder: Callable[[str], Awaitable[None]] | None = None,
+    ):
         self._b14_client = b14_client
         self._web_provider = web_provider
-        self._runtime = CoreGroundedResearchRuntime(_CoreWebProviderAdapter(web_provider))
+        self._usage_recorder = usage_recorder
+        self._runtime = CoreGroundedResearchRuntime(
+            _CoreWebProviderAdapter(web_provider, usage_recorder))
 
     def _request_search_runtime(self):
         # The Chat intake authorizes admin before binding this server-only tier.
         if current_request_tier_id() == "admin":
             return (
                 CoreGroundedResearchRuntime(
-                    _CoreWebProviderAdapter(self._web_provider),
+                    _CoreWebProviderAdapter(self._web_provider, self._usage_recorder),
                     policy=GroundingPolicy.for_tier_limits(ADMIN_LIMITS),
                 ), ADMIN_LIMITS, _ADMIN_RESEARCH_PLANNER_SKILL,
             )

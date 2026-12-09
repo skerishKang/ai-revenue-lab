@@ -33,6 +33,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
 
 from .auth_routes import auth_ready, current_user_id
+from .feature_usage import record_for_request, util_feature
 from .bounded_request_body import (
     RequestBodyTooLarge,
     open_bounded_spooled_request,
@@ -891,6 +892,7 @@ async def convert_item_run(request: Request):
             # A grade with no resolvable model keeps the existing conversion;
             # it never gets a model this code chose on its own.
             scan_model_id = None
+    await record_for_request(request, util_feature("pdfmd"))
     _RUNNING_ITEMS.add(item.id)
     task = asyncio.create_task(
         _run_conversion(

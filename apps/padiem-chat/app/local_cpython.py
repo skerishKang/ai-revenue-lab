@@ -51,6 +51,7 @@ from .dispatch_quota import DispatchAwareB14Client, _refund_active_reservation
 from .padiem_super_admin_bootstrap import resolve_super_admin_bootstrap
 from .platform_admin_roles import D1PlatformAdminRoleStore
 from .push_http_transport import build_host_push_transport
+from .feature_usage import recorder_for_db
 from .grounding import GroundedChatService
 from .history import D1HistoryStore
 from .local_r2 import ThreadedLocalDiskR2
@@ -849,6 +850,7 @@ def _install_local_b14_gate(
         app.state.grounded_chat = GroundedChatService(
             app.state.b14_client,
             app.state.web_provider,
+            usage_recorder=recorder_for_db(db),
         )
         # #4469: worker.py was the only entry point that composed the Claw
         # public web search switch, so after the 10-31 COM2 move the host read

@@ -170,6 +170,7 @@ from .auth_routes import (
     password_reset_request,
 )
 from .auto_grounding import AutoGroundingService
+from .feature_usage import recorder_for_db
 from .voice_stt_routes import IDENTITY_PATH as VOICE_IDENTITY_PATH
 from .voice_stt_routes import TRANSCRIBE_PATH as VOICE_TRANSCRIBE_PATH
 from .voice_stt_routes import LIVE_TOKEN_PATH as VOICE_LIVE_TOKEN_PATH
@@ -1115,8 +1116,12 @@ def install_auth_client_state(
         else B66QuoteConversationInterpreter(app.state.b14_client)
     )
     app.state.web_provider = create_web_provider(resolved, transport=web_transport)
-    app.state.grounded_chat = GroundedChatService(app.state.b14_client, app.state.web_provider)
-    app.state.auto_grounding = AutoGroundingService(app.state.web_provider)
+    # #9679: 검색 제공자 호출 결과를 같은 저장소의 일간 카운터에 숫자만 올린다.
+    usage_recorder = recorder_for_db(d1_binding)
+    app.state.grounded_chat = GroundedChatService(
+        app.state.b14_client, app.state.web_provider, usage_recorder=usage_recorder)
+    app.state.auto_grounding = AutoGroundingService(
+        app.state.web_provider, usage_recorder=usage_recorder)
 
 def install_workspace_claw_state(
     app,

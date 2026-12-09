@@ -480,6 +480,8 @@ async def _account_link_subjects(db, user_id: str) -> list[str]:
 #: absent here because its key is not ``users.id``: it is keyed by the
 #: common-login subject, and ``bookai_subjects`` below turns the account into
 #: that subject so the records are deleted with the account.
+#: feature_usage_daily(#9679)는 사용자 식별 칸이 없는 일간 숫자 집계 표라
+#: 이 삭제 목록에 넣지 않는다. 남기는 이유는 운영 문서 2.3절에 적었다.
 _USER_KEYED_TABLES: tuple[tuple[str, str], ...] = (
     # Children that only the parent row ties to the account.
     ("messages", "conversation_id IN (SELECT id FROM conversations WHERE user_id = ?)"),

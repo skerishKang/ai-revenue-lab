@@ -74,6 +74,7 @@ import uuid
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
+from .feature_usage import CLAW_RUN, record_for_request
 from .member_grade_access import claw_execution_tier_denial, verified_pc_tool_limits
 from padiem_ai_core.tier_limits import MEMBER_LIMITS, for_pc_limits
 from .pc_run_queue import run_queue_block
@@ -1151,6 +1152,7 @@ async def claw_manual_intake_execute(request: Request) -> JSONResponse:
 
     task_text = _build_execute_task(action, content_clean)
     run = create_claw_run("padiem-chat", task_text)
+    await record_for_request(request, CLAW_RUN)
 
     try:
         outcome = await adapter.execute(

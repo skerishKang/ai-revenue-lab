@@ -13,6 +13,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from .auth_routes import auth_ready, current_user_id
+from .feature_usage import record_for_request, util_feature
 from .claw_routes import claw_manual_intake_preview, _manual_sender_cap
 
 UTIL_QUOTE_PREVIEW_PATH = "/api/util/quote/preview"
@@ -26,4 +27,5 @@ async def util_quote_preview(request: Request) -> JSONResponse:
         )
     if request.headers.get("x-padiem-util-limits") == "quote":
         return JSONResponse({"sender_hint_chars": await _manual_sender_cap(request)})
+    await record_for_request(request, util_feature("quote"))
     return await claw_manual_intake_preview(request)

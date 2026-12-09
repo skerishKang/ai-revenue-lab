@@ -31,6 +31,7 @@ from padiem_ai_core.document_normalization import (
 from .auth_routes import auth_ready, current_user_id
 from .binary_documents import guidance_for_reason_code
 from .bounded_request_body import RequestBodyTooLarge, open_bounded_spooled_request
+from .feature_usage import record_for_request, util_feature
 from .member_grade_access import verified_member_grade, verified_pc_tool_limits
 from padiem_ai_core.tier_limits import for_pc_limits, MEMBER_LIMITS
 from itertools import count
@@ -172,6 +173,7 @@ async def util_excel_review(request: Request) -> JSONResponse:
         if not decision.allowed:
             return _quota_denied(decision)
 
+    await record_for_request(request, util_feature("excel"))
     sheets: list[dict] = []
     preview: dict | None = None
     try:
