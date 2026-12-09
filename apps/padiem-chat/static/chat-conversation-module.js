@@ -316,10 +316,8 @@
   // sent as the delta) is the one failure sentence. The error box then adds
   // only its retry button; without a body it keeps its heading and message.
   function contentHasBodyText(content) {
-    if (!content) return false;
+    if (!content || !content.childNodes) return false;
     return [...content.childNodes].some((node) => {
-      if (node.nodeType === 3) return (node.textContent || "").trim().length > 0;
-      if (node.nodeType !== 1) return false;
       if (node.classList?.contains("error-box") || node.classList?.contains("typing")) return false;
       return (node.textContent || "").trim().length > 0;
     });

@@ -92,6 +92,13 @@ async def _exercise(page: Page, *, name: str, page_errors: list[str]) -> dict[st
     }
     for fixture, state in terminal_fixtures.items():
         terminal = page.locator(f'[data-preview-fixture="{fixture}"] [data-capability-terminal]')
+        # PR1.1 (다): failed and timed-out turns no longer repeat their outcome
+        # in the card's terminal line; completed and cancelled keep theirs.
+        if state in {"failed", "timed_out"}:
+            await terminal.wait_for(state="hidden")
+            if not await terminal.evaluate("node => node.hidden"):
+                raise AssertionError(f"failed terminal line visible at {name}/{fixture}")
+            continue
         await terminal.wait_for(state="visible")
         if await terminal.get_attribute("data-state") != state:
             raise AssertionError(f"terminal state mismatch at {name}/{fixture}")
