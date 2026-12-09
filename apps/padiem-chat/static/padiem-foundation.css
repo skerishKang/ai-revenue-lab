@@ -132,8 +132,8 @@ a:focus-visible {
 }
 
 /* #9612: 로고 P 마크 색을 원래 값으로 되돌린다. 원래 foundation 블록은
-   마크와 아바타가 함께 읽었고, 테마 덮개가 마크를 테마별로 다시 칠했다.
-   아바타는 현행 테마별 모양을 그대로 둔다. */
+   마크와 아바타가 함께 읽었고, 테마 덮개가 둘을 테마별로 다시 칠했다.
+   아바타 바탕·색은 다섯 테마 덮개가 이미 다시 칠하므로 별도 규칙이 없다. */
 .brand-mark,
 .assistant-avatar {
   position: relative;
@@ -147,11 +147,6 @@ a:focus-visible {
     inset 0 1px 0 var(--foundation-hairline),
     0 10px 24px var(--foundation-mark-shadow);
   backdrop-filter: blur(12px);
-}
-
-.assistant-avatar {
-  color: var(--accent-contrast);
-  background: var(--accent);
 }
 
 .brand-mark::after,
