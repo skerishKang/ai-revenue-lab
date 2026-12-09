@@ -86,7 +86,8 @@ def test_markdown_is_rendered_and_the_copy_is_plain() -> None:
 
 
 def test_the_screen_has_one_primary_button_and_the_secondary_claw_action() -> None:
-    assert QUOTE_JS.count('element("button", "util-generate"') == 1
+    assert 'element("button", "util-generate tool-primary"' in QUOTE_JS
+    assert QUOTE_JS.count('element("button", "util-generate tool-primary"') == 1
     assert 'element("button", "util-result-button", t("copy"))' in QUOTE_JS
     assert 'element("button", "util-result-button util-result-generate", t("regenerate"))' in QUOTE_JS
     assert 'element("button", "util-result-button util-quote-claw", t("clawExecute"))' in QUOTE_JS

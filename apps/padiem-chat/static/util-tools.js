@@ -564,7 +564,7 @@
     buildFormFields(toolId, form, state);
 
     const actions = element("div", "util-form-actions");
-    const primary = element("button", "util-generate", generateLabel(toolId));
+    const primary = element("button", "util-generate tool-primary", generateLabel(toolId));
     primary.type = "submit";
     primary.id = "utilGenerate-" + toolId;
     actions.appendChild(primary);

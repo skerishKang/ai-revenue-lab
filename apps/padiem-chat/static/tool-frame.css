@@ -64,6 +64,7 @@
 .tool-primary {
   min-height: 44px;
   padding: 9px 18px;
+  cursor: pointer;
   border-radius: var(--radius-sm);
   border: 1px solid var(--accent);
   background: var(--accent);
@@ -127,7 +128,9 @@
 .tool-ghost-button:focus-visible,
 .tool-tab:focus-visible,
 .tool-chip:focus-visible {
-  outline: 2px solid var(--focus-ring);
+  /* #9627: 반투명 링은 배경 위에서 대비가 무너진다. 테마별 불투명
+     --focus-outline을 3px로 고정한다(padiem-tokens.css). */
+  outline: 3px solid var(--focus-outline);
   outline-offset: 2px;
 }
 
