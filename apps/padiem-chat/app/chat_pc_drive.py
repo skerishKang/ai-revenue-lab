@@ -37,6 +37,7 @@ from .auth_routes import auth_ready, current_user_id
 from .chat_pc_errors import ChatPCApprovalPause, ChatPCDriveError
 from .pc_dispatch_wait_window import PC_DISPATCH_NO_RESULT_TEXT, await_pc_dispatch
 from .connector_account_shadow import mode_connector_read
+from .harness_tool_rules import strip_turn_status_footer
 from .history import (
     HistoryForbidden,
     HistoryStore,
@@ -1292,7 +1293,7 @@ async def _save_pair(
 ) -> str | None:
     try:
         return await store.append_exchange(
-            uid, conversation_id, user_text, answer,
+            uid, conversation_id, user_text, strip_turn_status_footer(answer),
             product_scope=PRODUCT_SCOPE_CHAT,
         )
     except HistoryForbidden:
@@ -1728,6 +1729,7 @@ async def _append_lane_answer(
     has failed, so the work can never read as completed when it was not.
     """
     _ = request
+    content = strip_turn_status_footer(content)  # #9615 3차: 저장 본문에서 턴 상태 푸터 제거
     try:
         run_row = await store.get_claw_run(uid, run_id)
     except Exception:

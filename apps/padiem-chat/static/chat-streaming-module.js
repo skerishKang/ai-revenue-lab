@@ -355,6 +355,17 @@
           }
           return false;
         }
+        if (frame.event === "continuation") {
+          // #9615 3차: 서버가 이어가기 라운드로 넘어갈 때 누적 답에서 푸터를 벗기고 횟수를 보인다.
+          let continuationData = {};
+          try { continuationData = JSON.parse(frame.data || "{}"); } catch (_) { continuationData = {}; }
+          if (window.PadiemChatLifecycle?.stripTurnStatusFooter) {
+            answer = window.PadiemChatLifecycle.stripTurnStatusFooter(answer);
+          }
+          if (answerTextNode) window.PadiemChatLifecycle?.showStreamText?.(answerTextNode, answer);
+          window.PadiemChatLifecycle?.renderTurnStateChip?.(article, { turn_status: "in_progress", auto_continuation_count: continuationData.auto_continuation_count });
+          return false;
+        }
         if (!["delta", "done", "error"].includes(frame.event)) return false;
         let data;
         try {
