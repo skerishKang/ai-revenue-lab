@@ -80,12 +80,16 @@ def cache_configured_for_request(request: Any) -> bool:
 
 
 async def invalidate_auth_cache(request: Any, *, user_id: str,
-                                session_id: str | None = None) -> None:
+                                session_id: str | None = None,
+                                confirm_generation: bool = False) -> None:
     """버린 답을 이 프로세스 밖에도 알린다(#7543 5단계).
 
     아래 두 무효화 함수는 지금처럼 이 프로세스의 항목을 즉시 버린다. 같은 변화를
     다른 워커도 알 수 있게, 이어서 세대 번호를 올린다. 번호를 올리지 못해도(표가
     없거나 쓰기 실패) 이 함수의 동작은 바뀌지 않는다.
+    ``confirm_generation``이면 세대 번호를 태스크로 미루지 않고 지금 확정한다
+    (#9671 로그아웃 경로). 저장소 오류 때도 로컬 삭제는 그대로 남고 이 함수는
+    실패를 올리지 않는다.
     """
 
     from .identity_call_cache import CachedIdentityAuthority
@@ -93,7 +97,7 @@ async def invalidate_auth_cache(request: Any, *, user_id: str,
     from . import worker_cache_generation as generation
 
     # #9565 2단계: 등급 판정의 짧은 캐시도 같은 사건으로 즉시 버린다.
-    # 세대 번호 올리기는 아래 bump_soon이 이미 맡으므로 여기서는 로컬 삭제만 한다.
+    # 세대 번호 올리기는 아래 신호 올리기가 맡으므로 여기서는 로컬 삭제만 한다.
     _session_identity_cache_for(request).invalidate(user_id=user_id, session_id=session_id)
     # #9565 검토: 60초 관리자 제한 캐시도 같은 사건으로 즉시 버린다.
     from .member_grade_access import invalidate_pc_tool_limits
@@ -114,12 +118,14 @@ async def invalidate_auth_cache(request: Any, *, user_id: str,
         if session_id:
             authority.invalidate_session(session_id, share=False)
         on_bump = authority._restamp
-    generation.bump_soon(
-        generation.store_for_request(request),
-        (generation.IDENTITY_AUTH_SESSION, generation.IDENTITY_OWNER_SCOPE,
-         generation.IDENTITY_SUBJECT_MAPPING),
-        on_bump=on_bump,
-    )
+    scopes = (generation.IDENTITY_AUTH_SESSION, generation.IDENTITY_OWNER_SCOPE,
+              generation.IDENTITY_SUBJECT_MAPPING)
+    if confirm_generation:
+        await generation.bump_confirmed(
+            generation.store_for_request(request), scopes, on_bump=on_bump)
+    else:
+        generation.bump_soon(
+            generation.store_for_request(request), scopes, on_bump=on_bump)
     cache = cache_for_request(request)
     if cache is None:
         return

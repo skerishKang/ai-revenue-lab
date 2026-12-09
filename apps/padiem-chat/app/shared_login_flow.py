@@ -732,7 +732,8 @@ class SharedLoginFlow(ComparisonFlow):
         legacy_failed = False
         try:
             from .auth_routes import _revoke_canonical_session
-            legacy_code = await _revoke_canonical_session(request)
+            legacy_code = await _revoke_canonical_session(
+                request, confirm_generation=True)
             if revocation_outcome_failed(request, legacy_code):
                 legacy_failed = True
                 journal_logout_revocation_failure('shared_legacy', legacy_code)

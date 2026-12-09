@@ -642,3 +642,203 @@ def test_generation_failure_bypasses_pc_tool_limits(monkeypatch):
     state["admin"] = False
     assert run(mga.verified_pc_tool_limits(req, UID)) == limits_for_admin(False)
     assert state["calls"] == 2
+
+
+# #9671 시험 공백: 지문 불일치 단독 경로, 로드 중 무효화 경합, 같은 세션 재료의
+# 다른 사용자, 로그아웃·키 폐기 응답 전 세대 번호 확정.
+
+
+def test_fingerprint_mismatch_alone_reresolves_without_invalidation():
+    # 무효화도 세대 변화도 없이 판정 입력 지문만 바뀌어도 다시 해석한다.
+    store = MemberStore()
+    req = make_request(store)
+    assert grade_of(req) == "pro"
+    calls_after_first = len(store.calls)
+    store.grade = "PLUS"
+    assert grade_of(make_request(store)) == "plus"
+    # 지문 읽기 1회 + 재해석 읽기 1회
+    assert len(store.calls) == calls_after_first + 2
+    # 새 답이 캐시에 남았다: 다음 조회는 지문 읽기만 한다.
+    assert grade_of(make_request(store)) == "plus"
+    assert len(store.calls) == calls_after_first + 3
+
+
+def test_load_finishing_after_invalidation_does_not_refill_cache():
+    # 로드 중 무효화하면 늦게 끝난 로드가 캐시를 다시 채우지 않는다(epoch).
+    cache = SessionIdentityCache(clock=FakeClock())
+    req = make_request(MemberStore())
+    calls = 0
+
+    async def scenario():
+        nonlocal calls
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def loader():
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                started.set()
+                await asyncio.wait_for(release.wait(), timeout=5)
+            return "pro"
+
+        async def load():
+            return await cache.get_or_load(
+                request=req, session_material="sid-epoch", user_id=UID,
+                loader=loader)
+
+        pending = asyncio.create_task(load())
+        await asyncio.wait_for(started.wait(), timeout=5)
+        cache.invalidate(user_id=UID)
+        release.set()
+        assert await asyncio.wait_for(pending, timeout=5) == "pro"
+        assert cache._entries == {}
+        assert await load() == "pro"
+        assert calls == 2
+        assert await load() == "pro"
+        assert calls == 2
+
+    run(scenario())
+
+
+def test_same_session_material_for_other_user_is_not_served_from_cache():
+    # 같은 세션 재료에 다른 사용자 id가 붙으면 캐시 답을 쓰지 않고 버린다.
+    other_uid = "usr_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    cache = SessionIdentityCache(clock=FakeClock())
+    req = make_request(MemberStore())
+    calls = {"first": 0, "second": 0}
+
+    async def load_first():
+        calls["first"] += 1
+        return "pro"
+
+    async def load_second():
+        calls["second"] += 1
+        return "free"
+
+    async def scenario():
+        assert await cache.get_or_load(
+            request=req, session_material="sid-shared", user_id=UID,
+            loader=load_first) == "pro"
+        assert await cache.get_or_load(
+            request=req, session_material="sid-shared", user_id=other_uid,
+            loader=load_second) == "free"
+        assert calls == {"first": 1, "second": 1}
+        assert [entry[2] for entry in cache._entries.values()] == [other_uid]
+        # 원래 사용자도 남의 항목을 쓰지 않는다.
+        assert await cache.get_or_load(
+            request=req, session_material="sid-shared", user_id=UID,
+            loader=load_first) == "pro"
+        assert calls["first"] == 2
+
+    run(scenario())
+
+
+class GatedGenerationStore:
+    """세대 올리기를 시험이 여는 문에서 붙잡는 저장소(#9671 확정 시험용)."""
+
+    def __init__(self):
+        self.values = {}
+        self.bump_started = None
+        self.bump_gate = None
+
+    def arm(self):
+        self.bump_started = asyncio.Event()
+        self.bump_gate = asyncio.Event()
+
+    async def read(self, scope):
+        return self.values.get(scope)
+
+    async def bump(self, scope):
+        if self.bump_started is not None:
+            self.bump_started.set()
+            await asyncio.wait_for(self.bump_gate.wait(), timeout=5)
+        self.values[scope] = self.values.get(scope, 0) + 1
+        return True
+
+
+def test_persona_key_revoke_raises_generation_before_response_returns():
+    # 키 폐기 응답이 끝나기 전에 세대 번호가 올라가 있다.
+    fake_store = GatedGenerationStore()
+    generation.set_default_store(fake_store)
+    store = MemberStore()
+    admin_req = make_request(store, token="admin-token")
+    setattr(admin_req.state, SESSION_VERDICT_STATE_KEY,
+            SessionVerdict(authenticated=True, user_id=ADMIN_UID))
+    admin_req.app.state.central_model_admin_authorizer = SimpleNamespace(
+        is_global_model_admin=lambda user_id: True)
+    admin_req.app.state.persona_key_store = FakePersonaStore()
+    admin_req.path_params = {"key_id": KEY_ID}
+
+    async def scenario():
+        fake_store.arm()
+        pending = asyncio.create_task(admin_persona_keys_revoke(admin_req))
+        await asyncio.wait_for(fake_store.bump_started.wait(), timeout=5)
+        for _ in range(3):
+            await asyncio.sleep(0)
+        assert not pending.done()
+        fake_store.bump_gate.set()
+        response = await asyncio.wait_for(pending, timeout=5)
+        assert response.status_code == 200
+        assert fake_store.values[generation.IDENTITY_AUTH_SESSION] == 1
+
+    run(scenario())
+
+
+def test_logout_route_raises_generation_before_response_returns():
+    # 로그아웃 응답이 끝나기 전에 세대 번호가 올라가 있다.
+    from _support.admin_entitlement import (
+        build_app,
+        client_for,
+        cookies as session_cookies,
+        grant_admin_role,
+        seed_db,
+    )
+
+    db, ids = seed_db()
+    run(grant_admin_role(db, ids))
+    app = build_app(db)
+    # 앱 상태의 실제 저장소를 빼면 조회가 프로세스 기본 저장소(시험 대역)로 물러난다.
+    app.state.worker_cache_generation = None
+    admin_id = ids["admin"]
+    token = session_cookies(app, admin_id)[SESSION_COOKIE]
+    fake_store = GatedGenerationStore()
+    generation.set_default_store(fake_store)
+
+    async def scenario():
+        async with client_for(app) as client:
+            fake_store.arm()
+            pending = asyncio.create_task(
+                client.post("/api/auth/logout", cookies={SESSION_COOKIE: token}))
+            await asyncio.wait_for(fake_store.bump_started.wait(), timeout=5)
+            for _ in range(3):
+                await asyncio.sleep(0)
+            assert not pending.done()
+            fake_store.bump_gate.set()
+            logout = await asyncio.wait_for(pending, timeout=5)
+            assert logout.status_code == 200
+            assert fake_store.values.get(generation.IDENTITY_AUTH_SESSION, 0) >= 1
+
+    run(scenario())
+
+
+class ExplodingGenerationStore:
+    """읽기와 올리기가 모두 실패하는 세대 저장소."""
+
+    async def read(self, scope):
+        raise RuntimeError("generation store unavailable")
+
+    async def bump(self, scope):
+        raise RuntimeError("generation store unavailable")
+
+
+def test_confirmed_invalidation_survives_generation_store_failure():
+    # 세대 저장소 오류 때도 로컬 무효화는 즉시 일어나고 호출부는 실패하지 않는다.
+    store = MemberStore()
+    req = make_request(store)
+    assert grade_of(req) == "pro"
+    assert SHARED_CACHE._entries
+    generation.set_default_store(ExplodingGenerationStore())
+    run(invalidate_auth_cache(req, user_id=UID, session_id="sid-exploding",
+                              confirm_generation=True))
+    assert SHARED_CACHE._entries == {}

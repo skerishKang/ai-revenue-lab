@@ -1179,7 +1179,8 @@ async def password_login(request: Request) -> JSONResponse:
     )
 
 
-async def _revoke_canonical_session(request: Request) -> str | None:
+async def _revoke_canonical_session(
+        request: Request, *, confirm_generation: bool = False) -> str | None:
     """Revoke the canonical session behind this cookie.
 
     Returns ``None`` when the session is ended (or was already gone), or a
@@ -1207,7 +1208,8 @@ async def _revoke_canonical_session(request: Request) -> str | None:
 
                 await invalidate_auth_cache(
                     request, user_id=claims.user_id,
-                    session_id=canonical_session_id)
+                    session_id=canonical_session_id,
+                    confirm_generation=confirm_generation)
             except Exception:  # noqa: BLE001 - 쿠키 정리 자체는 실패로 만들지 않는다
                 pass
         return None
@@ -1229,7 +1231,8 @@ async def _revoke_canonical_session(request: Request) -> str | None:
     try:
         from .auth_validation_cache import invalidate_auth_cache
         await invalidate_auth_cache(request, user_id=claims.user_id,
-                                    session_id=canonical_session_id)
+                                    session_id=canonical_session_id,
+                                    confirm_generation=confirm_generation)
     except Exception:
         return "session_revocation_failed"
     # #6460: the cached connector scope was derived from the session this call
@@ -1642,7 +1645,8 @@ async def logout(request: Request) -> JSONResponse:
         )
         # #7554: the canonical revocation's answer is checked, not dropped.
         try:
-            revoke_failure = await _revoke_canonical_session(request)
+            revoke_failure = await _revoke_canonical_session(
+                request, confirm_generation=True)
         except Exception:
             revoke_failure = "session_revocation_failed"
         if sids:
@@ -1653,6 +1657,7 @@ async def logout(request: Request) -> JSONResponse:
                         request,
                         user_id=legacy_claims.user_id,
                         session_id=legacy_claims.canonical_session_id,
+                        confirm_generation=True,
                     )
             except Exception:
                 response = _auth_error(
@@ -1676,7 +1681,7 @@ async def logout(request: Request) -> JSONResponse:
         response.delete_cookie(SESSION_COOKIE, path="/", secure=True, httponly=True, samesite="lax")
         return response
 
-    failure = await _revoke_canonical_session(request)
+    failure = await _revoke_canonical_session(request, confirm_generation=True)
     if failure is not None:
         from .logout_revocation import journal_logout_revocation_failure
 
