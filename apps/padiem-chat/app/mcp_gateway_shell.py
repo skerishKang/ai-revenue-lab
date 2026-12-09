@@ -70,6 +70,7 @@ PC_SHELL_READ_DEFAULT_BYTES = 32_768
 PC_SHELL_RECEIPT_RESPONSE_SECONDS = 25  # tier-limit-keep: 3 receiving-side reply window; execution continues and is read with pc_shell_read
 PC_SHELL_INLINE_READ_SECONDS = 1.0
 PC_SHELL_READ_LONG_POLL_SECONDS = 20.0  # tier-limit-keep: 3 upstream response budget
+PC_SHELL_READ_RETRY_SECONDS = 10  # tier-limit-keep: 3 receiving-side re-read interval suggested while a job runs
 _UTF8_MAX_BYTES = 4  # tier-limit-keep: 4 the longest UTF-8 character; a window the store cut is short by at most 3 bytes
 PC_SHELL_READ_PROBE_SECONDS = 1.0  # tier-limit-keep: 2 avoid duplicate client checks
 #: One pc_shell_read reply is the MCP message the client receives: the whole JSON-RPC body.
@@ -1147,12 +1148,18 @@ async def _job_snapshot(request, *, identity, subject_id, job_id, offset, length
                 "next": "출력을 큐에 마무리하는 중입니다. 같은 job_id로 pc_shell_read를 다시 부르면 이어서 읽습니다.",
                 "answer": "PC 작업은 끝났지만 출력 마무리가 끝나지 않았습니다. 잠시 뒤 같은 job_id로 다시 읽어주세요.",
             }
+        running_fields = {"retryable": True,
+                          "next_check_after_seconds": PC_SHELL_READ_RETRY_SECONDS}
+        elapsed = _dispatch_age_seconds(dispatch)
+        if isinstance(elapsed, int):
+            running_fields["elapsed_seconds"] = elapsed
         if stored_only and is_detached_shell_operation(private.get("job_operation")):
             page = await read_reported_shell_page(
                 getattr(request.app.state, "history_store", None), user_id=identity["user_id"],
                 job_id=job_id, offset=offset, length=min(length, PAGE_MAX_BYTES))
             if page is not None:
-                return {**result, **page, "answer": PAGE_READ_ANSWER if page["bytes_returned"]
+                return {**result, **page, **running_fields,
+                        "answer": PAGE_READ_ANSWER if page["bytes_returned"]
                         else PAGE_RUNNING_ANSWER}
         if paged and is_detached_shell_operation(private.get("job_operation")):
             page = await read_running_job_page(
@@ -1160,7 +1167,7 @@ async def _job_snapshot(request, *, identity, subject_id, job_id, offset, length
                 job_id=job_id, offset=offset, length=min(length, PAGE_MAX_BYTES),
                 wait_seconds=PC_SHELL_READ_LONG_POLL_SECONDS)
             if page is not None:
-                return _running_page_result(result, state, page)
+                return {**_running_page_result(result, state, page), **running_fields}
         fields = await pc_line_fields(
             getattr(request.app.state, "history_store", None), user_id=identity["user_id"],
             device_id=identity["device_id"], dispatch_id=job_id, status=state)
@@ -1175,9 +1182,9 @@ async def _job_snapshot(request, *, identity, subject_id, job_id, offset, length
                     answer += f" 앞에 {ahead}건이 있습니다." if ahead else " 다음 차례입니다."
                 answer += (" 실행 주체가 아직 작업을 가져가지 않았습니다. "
                            "잠시 뒤 같은 job_id로 다시 읽어주세요.")
-                return {**result, **fields, "code": "pc_job_waiting_delayed",
+                return {**result, **fields, **running_fields, "code": "pc_job_waiting_delayed",
                         "retryable": True, "wait_seconds": waited, "answer": answer}
-        return {**result, **fields, "answer": wait_answer(state, fields)}
+        return {**result, **fields, **running_fields, "answer": wait_answer(state, fields)}
     from .mcp_file_mutation_result import read_mcp_file_mutation_result
     mutation = await read_mcp_file_mutation_result(
         request, uid=identity["user_id"], dispatch=dispatch, private=private,
