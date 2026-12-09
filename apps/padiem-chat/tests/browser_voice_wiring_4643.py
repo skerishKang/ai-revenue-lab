@@ -19,8 +19,22 @@ from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
+from urllib.parse import urlparse
+
 ROOT = Path(__file__).resolve().parents[1]
 STATIC = ROOT / "static"
+
+
+def _console_error_entry(text: str, location_url: str | None) -> str:
+    """Record the failing request path (query stripped) beside the console text."""
+    if location_url:
+        try:
+            path = urlparse(location_url).path
+        except ValueError:
+            path = ""
+        if path:
+            return f"{text} :: {path}"
+    return text
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -69,7 +83,8 @@ def run(port: int) -> dict:
         upload_prefixes: list[str] = []
         page.on(
             "console",
-            lambda msg: console_errors.append(msg.text) if msg.type == "error" else None,
+            lambda msg: console_errors.append(_console_error_entry(
+                msg.text, (msg.location or {}).get("url"))) if msg.type == "error" else None,
         )
         page.on("pageerror", lambda err: console_errors.append(str(err)))
 
