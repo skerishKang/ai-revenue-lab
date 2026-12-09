@@ -20,6 +20,8 @@
   const deny = document.getElementById("mcpOauthDeny");
   const status = document.getElementById("mcpOauthStatus");
   let info = null;
+  let switchSubmitting = false;
+  let decisionSubmitting = false;
 
   function text(key, variables) {
     if (window.__padiemLocale && typeof window.__padiemLocale.text === "function") {
@@ -31,7 +33,21 @@
   function showStatus(key) {
     if (!status) return;
     if (loading) loading.hidden = true;
+    status.classList.remove("mcp-oauth-connected");
+    status.classList.add("mcp-oauth-error");
     status.textContent = text(key);
+    status.hidden = false;
+    if (card) card.setAttribute("aria-busy", "false");
+  }
+
+  // 돌아갈 곳으로 넘긴 뒤에도 남는다: 그쪽이 늦거나 응답하지 않아도
+  // 연결이 끝났음을 바로 알리고 탭을 닫아도 된다고 말한다.
+  function showConnected() {
+    if (!status) return;
+    if (loading) loading.hidden = true;
+    status.classList.remove("mcp-oauth-error");
+    status.classList.add("mcp-oauth-connected");
+    status.textContent = text("mcp-oauth-connected");
     status.hidden = false;
     if (card) card.setAttribute("aria-busy", "false");
   }
@@ -50,7 +66,12 @@
   // 가드는 쿠키가 실린 변경 요청에 정확한 Origin과 JSON 본문을 요구하며 폼
   // 전송(x-www-form-urlencoded)은 415로 거절한다. 그래서 같은 출처 fetch로
   // JSON을 보내고, 끝나면 같은 OAuth 요청(next)으로 이동해 로그인 화면을 연다.
+  // 응답을 직접 따라가지 않는다(manual): 따라가면 로그인 시작 구간까지 fetch가
+  // 끌려가 늦어지고 되돌이 쿠키가 겹친다. 폐기 응답의 쿠키 정리가 끝난 뒤
+  // 화면 이동으로 같은 요청에 다시 닿으면 서버가 로그인 화면을 연다.
   function submitSwitchAccount(url) {
+    if (switchSubmitting) return;
+    switchSubmitting = true;
     const target = safeLoginUrl(url);
     let next = "/oauth/authorize";
     try {
@@ -62,6 +83,7 @@
       method: "POST",
       credentials: "same-origin",
       cache: "no-store",
+      redirect: "manual",
       headers: {"Content-Type": "application/json", Accept: "application/json"},
       body: "{}",
     }).catch(() => {}).finally(() => {
@@ -225,7 +247,9 @@
   }
 
   async function decide(decision) {
+    if (decisionSubmitting) return;
     if (decision === "approve" && (!pcSelect || !pcSelect.value)) return;
+    decisionSubmitting = true;
     approve.disabled = true;
     deny.disabled = true;
     if (status) status.hidden = true;
@@ -249,6 +273,7 @@
       }
     }
     syncScopeView();
+    let handedOff = false;
     try {
       const response = await fetch("/oauth/authorize", {
         method: "POST",
@@ -270,12 +295,19 @@
         showStatus("mcp-oauth-error");
         return;
       }
+      // 넘겼으면 끝난 것이다: 단추를 다시 켜지 않고 완료 안내를 남긴다.
+      // 돌아갈 곳이 늦거나 응답하지 않아도 안내는 그대로 보인다.
+      handedOff = true;
+      if (decision === "approve") showConnected();
       window.location.assign(result.redirect_url);
     } catch (_) {
       showStatus("mcp-oauth-error");
     } finally {
-      approve.disabled = false;
-      deny.disabled = false;
+      if (!handedOff) {
+        decisionSubmitting = false;
+        approve.disabled = false;
+        deny.disabled = false;
+      }
     }
   }
 

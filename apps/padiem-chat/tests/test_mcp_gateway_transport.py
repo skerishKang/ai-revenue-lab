@@ -407,6 +407,61 @@ def test_missing_metadata_and_unsupported_version_have_modern_errors(gateway):
     assert unsupported.json()["error"]["data"]["supported"] == [MODERN, LEGACY]
 
 
+def test_unknown_initialize_version_negotiates_a_supported_version(gateway, caplog):
+    # Standard negotiation (#9677): an unknown requested version is answered
+    # with a supported one instead of -32022; the client decides acceptance.
+    # Supported versions keep their existing flows (checked in the first test).
+    client_info = {"name": "negotiation-body-marker", "version": "1"}
+    legacy_params = {"capabilities": {}, "clientInfo": client_info}
+    with caplog.at_level(logging.INFO, logger="app.mcp_gateway_transport"):
+        unknown = post(
+            gateway, "initialize", version=None,
+            params={**legacy_params, "protocolVersion": "2025-06-18"},
+        )
+        assert unknown.status_code == 200
+        assert unknown.json()["result"]["protocolVersion"] == LEGACY
+        header_unknown = post(
+            gateway, "initialize", version="2099-01-01",
+            params={**legacy_params, "protocolVersion": "2099-01-01"},
+        )
+        assert header_unknown.status_code == 200
+        assert header_unknown.json()["result"]["protocolVersion"] == LEGACY
+        meta_unknown = post(
+            gateway, "initialize", version="2099-01-01",
+            params={
+                "_meta": {PREFIX + "protocolVersion": "2099-01-01", PREFIX + "clientCapabilities": {}},
+                **legacy_params, "protocolVersion": "2099-01-01",
+            },
+            headers={"Mcp-Method": "initialize"},
+        )
+        assert meta_unknown.status_code == 200
+        assert meta_unknown.json()["result"]["protocolVersion"] == MODERN
+        supported = post(
+            gateway, "initialize", version=None,
+            params={**legacy_params, "protocolVersion": LEGACY},
+        )
+        assert supported.status_code == 200
+        assert supported.json()["result"]["protocolVersion"] == LEGACY
+        assert "resultType" not in supported.json()["result"]
+    # One negotiation line per initialize, version strings only. The
+    # initialize dialect is answered with the legacy version (the existing
+    # contract in test_unsupported_newer_version_is_answered_with_a_supported_one);
+    # a per-request _meta client is answered with the latest supported one.
+    assert "requested=2025-06-18 negotiated=" + LEGACY in caplog.text
+    assert "requested=2099-01-01 negotiated=" + MODERN in caplog.text
+    assert "requested=" + LEGACY + " negotiated=" + LEGACY in caplog.text
+    assert TOKEN not in caplog.text
+    assert "negotiation-body-marker" not in caplog.text
+    # Headerless follow-up reads as the negotiated legacy-shape version.
+    follow_up = post(gateway, "tools/list", version=None, params={})
+    assert follow_up.status_code == 200
+    assert follow_up.json()["result"]["tools"]
+    assert "resultType" not in follow_up.json()["result"]
+    # Unknown versions outside initialize are still refused as before.
+    refused = post(gateway, "tools/list", version="2099-01-01", params={})
+    assert refused.status_code == 400 and refused.json()["error"]["code"] == -32022
+
+
 def test_notifications_never_execute_a_tool_and_unknown_methods_are_protocol_errors(gateway):
     notification = post(gateway, "notifications/initialized", version=LEGACY, notification=True)
     assert notification.status_code == 202 and notification.content == b""

@@ -338,6 +338,57 @@ async def test_pkce_code_reuse_and_redirect_uri_rejections(app_ctx):
 
 
 @pytest.mark.asyncio
+async def test_loopback_redirect_uri_may_vary_only_in_port(app_ctx):
+    # RFC 8252 §7.3 (#9677): a loopback redirect may change port only.
+    # Scheme, host, path and query stay exact; non-loopback stays exact too.
+    app, owner, _other, _store = app_ctx
+    async with client_for(app) as external, client_for(app) as owner_ui:
+        owner_ui.cookies.update(session(app, owner))
+        verifier, _ = _pkce()
+
+        async def authorize(client_id, redirect):
+            return await owner_ui.get("/oauth/authorize", params=_params(
+                client_id, verifier, redirect=redirect))
+
+        loopback = await _register(external, redirect="http://127.0.0.1:8765/callback")
+        page = await authorize(loopback["client_id"], "http://127.0.0.1:9999/callback")
+        assert page.status_code == 200
+        params = _params(loopback["client_id"], verifier,
+                         redirect="http://127.0.0.1:9999/callback")
+        approved = await _approve(owner_ui, params)
+        assert approved.status_code == 200, approved.text
+        assert approved.json()["redirect_url"].startswith(
+            "http://127.0.0.1:9999/callback?")
+        code, _ = _code_from(approved.json()["redirect_url"])
+        exchanged = await _exchange(
+            external, loopback["client_id"], code, verifier,
+            redirect="http://127.0.0.1:9999/callback")
+        assert exchanged.status_code == 200, exchanged.text
+        for redirect in (
+            "http://127.0.0.1:9999/other",
+            "http://localhost:9999/callback",
+            "http://127.0.0.1:9999/callback?x=1",
+            "https://127.0.0.1:9999/callback",
+        ):
+            refused = await authorize(loopback["client_id"], redirect)
+            assert refused.status_code == 400, redirect
+            assert refused.json()["error"] == "invalid_request"
+            assert refused.json()["error_description"] == "redirect_uri is not registered"
+        for registered_uri, variant in (
+            ("http://[::1]:8765/callback", "http://[::1]:9999/callback"),
+            ("http://localhost:8765/callback", "http://localhost:9999/callback"),
+        ):
+            client = await _register(external, redirect=registered_uri)
+            allowed = await authorize(client["client_id"], variant)
+            assert allowed.status_code == 200, variant
+        remote = await _register(external, redirect="https://client.example/callback")
+        refused = await authorize(remote["client_id"], "https://client.example:8443/callback")
+        assert refused.status_code == 400
+        allowed = await authorize(remote["client_id"], "https://client.example/callback")
+        assert allowed.status_code == 200
+
+
+@pytest.mark.asyncio
 async def test_confidential_client_secret_is_required(app_ctx):
     app, owner, _other, _store = app_ctx
     async with client_for(app) as external, client_for(app) as owner_ui:

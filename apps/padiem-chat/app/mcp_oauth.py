@@ -55,6 +55,7 @@ _NO_STORE = {
     "Referrer-Policy": "no-referrer",
     "X-Content-Type-Options": "nosniff",
 }
+_LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
 _PKCE_CHALLENGE = re.compile(r"[A-Za-z0-9_-]{43,128}\Z")
 _PKCE_VERIFIER = re.compile(r"[A-Za-z0-9._~-]{43,128}\Z")
 _CLIENT_ID = re.compile(r"mcpc_[0-9a-f]{32}\Z")
@@ -196,13 +197,53 @@ def _valid_redirect_uri(value):
         return False
     if parsed.scheme.lower() not in {"https", "http"} or not parsed.hostname:
         return False
-    if parsed.scheme.lower() == "http" and parsed.hostname not in {"localhost", "127.0.0.1", "::1"}:
+    if parsed.scheme.lower() == "http" and parsed.hostname not in _LOOPBACK_HOSTS:
         return False
     try:
         _ = parsed.port
     except ValueError:
         return False
     return True
+
+
+def _loopback_port_variant_matches(registered_uris, redirect_uri):
+    """RFC 8252 §7.3: a loopback redirect may vary only in port.
+
+    Scheme, host, path and query must stay exactly as registered; the
+    requested URI must itself be a valid loopback http URI. Non-loopback
+    and https URIs never take this path — they stay exact-match only.
+    """
+    if not _valid_redirect_uri(redirect_uri):
+        return False
+    requested = urlsplit(redirect_uri)
+    if requested.scheme.lower() != "http":
+        return False
+    requested_host = (requested.hostname or "").lower()
+    if requested_host not in _LOOPBACK_HOSTS:
+        return False
+    for registered in registered_uris:
+        if not isinstance(registered, str):
+            continue
+        try:
+            candidate = urlsplit(registered)
+        except ValueError:
+            continue
+        if (
+            candidate.scheme.lower() == "http"
+            and (candidate.hostname or "").lower() == requested_host
+            and candidate.path == requested.path
+            and candidate.query == requested.query
+        ):
+            return True
+    return False
+
+
+def _redirect_uri_registered(registered_uris, redirect_uri):
+    if not isinstance(redirect_uri, str):
+        return False
+    if redirect_uri in registered_uris:
+        return True
+    return _loopback_port_variant_matches(registered_uris, redirect_uri)
 
 
 def _normalize_scope(value):
@@ -287,7 +328,7 @@ async def _authorize_request(request, values):
     if values.get("response_type") != "code":
         return None, _oauth_error(400, "unsupported_response_type")
     redirect_uri = values.get("redirect_uri")
-    if not isinstance(redirect_uri, str) or redirect_uri not in client["redirect_uris"]:
+    if not _redirect_uri_registered(client["redirect_uris"], redirect_uri):
         return None, _oauth_error(400, "invalid_request", "redirect_uri is not registered")
     challenge = values.get("code_challenge")
     if (not isinstance(challenge, str) or not _PKCE_CHALLENGE.fullmatch(challenge)
