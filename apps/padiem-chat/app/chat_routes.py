@@ -28,7 +28,8 @@ from .b14_client import B14Client, ChatRuntimeError
 from .byok_client import CustomProviderError, complete_request_custom
 from .byok_credentials import CustomProviderSelectionError
 from .chat_pc_note import PC_TOOLS_ABSENT_NOTE, PC_TOOLS_CONNECTED_NOTE, PC_TOOLS_PRESENT_NOTE, pc_note_applies, pc_turn_note
-from .harness_tool_rules import strip_turn_status_footer, turn_status_fields
+from .harness_tool_rules import MAX_AUTO_CONTINUATIONS, count_trailing_auto_continuations, make_auto_continuation_message, strip_turn_status_footer, turn_status_fields
+from .harness_stream_round import consume_first_visible
 from .chat_failed_turn import failure_copy_for, save_failed_exchange, save_success_exchange
 from .chat_stream_timing import ChatStreamTiming
 from .account_skill_search import maybe_chat_skill_context, with_skill_header
@@ -483,17 +484,18 @@ async def _connector_tool_lane(
         )
         return
     timing.set_outcome("tool_lane")
-    done_payload: dict[str, Any] = {"done": True}
+    stored_answer = strip_turn_status_footer(answer)
+    done_payload: dict[str, Any] = {"done": True, **turn_status_fields(answer)}
     if uid is not None and store is not None and latest_user:
         try:
             saved_id = await store.append_exchange(
-                uid, conversation_id, latest_user, answer, product_scope=PRODUCT_SCOPE_CHAT,
+                uid, conversation_id, latest_user, stored_answer, product_scope=PRODUCT_SCOPE_CHAT,
             )
         except Exception:
             saved_id = None
         if saved_id is not None:
             done_payload["conversation_id"] = saved_id
-        from .claw_general_run_history import project_completed_chat_turn as _p7297; await _p7297(request, user_text=latest_user, answer=answer, conversation_id=saved_id, action="connector")  # #7297 공통 실행 기록 투영
+        from .claw_general_run_history import project_completed_chat_turn as _p7297; await _p7297(request, user_text=latest_user, answer=stored_answer, conversation_id=saved_id, action="connector")  # #7297 공통 실행 기록 투영
     yield _public_sse("done", done_payload)
 
 
@@ -1175,6 +1177,7 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
         tier_id, route_model, policy, client, stream, latest_user = await _api_chat_stream_dispatch_prepare(request, timing, client, messages, uid, browser_project_id, google_connector_turn, skill, reference_context, tier_binding)
 
         async def body_iterator():
+            nonlocal stream, client
             # The model dispatch runs here, after the response headers and the
             # accepted frame are already on the wire: a slow first token can
             # no longer hold the browser's first byte hostage. The server-
@@ -1194,58 +1197,113 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                     if saved: payload["conversation_id"] = saved
                     return payload
                 try:
-                    first_visible = None
-                    tool_call = None
+                    round_messages = list(messages)
+                    continuations_done = 0
+                    continuation_budget = MAX_AUTO_CONTINUATIONS - count_trailing_auto_continuations(messages)
                     first_byte_marked = False
-                    try:
-                        while True:
-                            try:
-                                event = await anext(stream)
-                            except StopAsyncIteration:
-                                timing.set_outcome("error")
-                                yield _public_sse("error", await _fail("empty_upstream_answer", started=first_byte_marked))
-
-                                return
-                            candidate = getattr(event, "tool_call", None)
-                            if candidate is not None:
-                                if getattr(event, "delta_thought", None):
-                                    if not first_byte_marked:
-                                        first_byte_marked = True
-                                        timing.mark("first_token")
-                                    yield _public_sse("thought", {"text": event.delta_thought})
-                                tool_call = candidate
-                                break
-                            if getattr(event, "delta_thought", None):
-                                # A thinking summary is the first visible byte;
-                                # it is shown beside the answer, never inside it.
-                                if not first_byte_marked:
-                                    first_byte_marked = True
-                                    timing.mark("first_token")
-                                yield _public_sse("thought", {"text": event.delta_thought})
+                    tool_call = None
+                    while True:
+                        held: dict[str, Any] = {}
+                        marks = {"first_byte_marked": first_byte_marked}
+                        async for _kind, _payload in consume_first_visible(stream, timing, held, marks):
+                            yield _public_sse(_kind, _payload)
+                        first_byte_marked = bool(marks["first_byte_marked"])
+                        if held.get("error") is not None:
+                            _exc = held["error"]
+                            timing.set_outcome("error")
+                            yield _public_sse("error", await _fail(_exc.code, started=first_byte_marked, message=_exc.user_message))
+                            return
+                        if held.get("generic_error"):
+                            timing.set_outcome("error")
+                            yield _public_sse("error", await _fail("upstream_route_error", started=False, message="답변을 불러오지 못했습니다. 다시 시도해 주세요."))
+                            return
+                        if held.get("empty"):
+                            timing.set_outcome("error")
+                            yield _public_sse("error", await _fail("empty_upstream_answer", started=first_byte_marked))
+                            return
+                        tool_call = held.get("tool_call")
+                        if tool_call is not None:
+                            break
+                        first_delta = held["first_delta"]
+                        answer_parts.append(first_delta)
+                        yield _public_sse("delta", {"delta": first_delta})
+                        round_start = len(answer_parts) - 1
+                        _continued = False
+                        async for item in _stream_with_keepalive(stream):
+                            if item is _KEEPALIVE_SENTINEL:
+                                yield SSE_KEEPALIVE
                                 continue
+                            event = item
+                            if getattr(event, "delta_thought", None):
+                                yield _public_sse("thought", {"text": event.delta_thought})
                             if event.delta_content:
-                                first_visible = event
-                                timing.mark("first_token")
-                                break
+                                answer_parts.append(event.delta_content)
+                                yield _public_sse("delta", {"delta": event.delta_content})
                             if event.done:
-                                timing.set_outcome("error")
-                                yield _public_sse("error", await _fail("empty_upstream_answer", started=first_byte_marked))
-
+                                round_text = "".join(answer_parts[round_start:])
+                                round_fields = turn_status_fields(round_text)
+                                if round_fields.get("turn_status") == "in_progress" and continuations_done < continuation_budget:
+                                    continuations_done += 1
+                                    answer_parts = [strip_turn_status_footer("".join(answer_parts)), "\n\n"]
+                                    round_messages.append({"role": "assistant", "content": strip_turn_status_footer(round_text)})
+                                    round_messages.append(make_auto_continuation_message(round_fields.get("turn_status_detail") or "이전 답변에서 멈춘 다음 단계를 이어서 진행하세요"))
+                                    yield _public_sse("continuation", {"auto_continuation_count": continuations_done, "turn_status": "in_progress"})
+                                    yield _public_sse("delta", {"delta": "\n\n"})
+                                    round_start = len(answer_parts)
+                                    await _close_stream(stream)
+                                    _, _, _, client, stream, _round_latest = await _api_chat_stream_dispatch_prepare(request, timing, client, round_messages, uid, browser_project_id, google_connector_turn, skill, reference_context, tier_binding)
+                                    _continued = True
+                                    break
+                                done_payload: dict[str, Any] = {"done": True, **turn_status_fields("".join(answer_parts))}
+                                if continuations_done:
+                                    done_payload["auto_continuation_count"] = continuations_done
+                                done_payload.update(grounding_notice)
+                                if auto_plan is not None and auto_plan.prepared is not None:
+                                    done_payload["answer_status"] = "answered_with_evidence"
+                                    done_payload["evidence"] = _public_evidence(auto_plan.prepared.evidence)
+                                    done_payload["tool"] = {"id": "web_search", "title": "웹 검색"}
+                                if drive_sources:
+                                    done_payload["answer_status"] = "answered_with_evidence"
+                                    done_payload["evidence"] = [
+                                        {"id": f"drive-{i}", "title": src["title"], "url": src["url"],
+                                         "retrieved_at": src["retrieved_at"], "source_type": "google_drive"}
+                                        for i, src in enumerate(drive_sources, 1)
+                                    ]
+                                if uid is not None and store is not None and latest_user:
+                                    answer = strip_turn_status_footer("".join(answer_parts))
+                                    try:
+                                        # #9632 후속: 방금 실패로 저장된 턴의 답변 자리를
+                                        # 성공 답변으로 바꾼다(질문 중복 방지).
+                                        saved_id = await save_success_exchange(
+                                            store, uid, conversation_id, latest_user, answer,
+                                            project_id=effective_project_id,
+                                        )
+                                    except HistoryForbidden:
+                                        yield _public_sse(
+                                            "error",
+                                            {"error": {"code": "conversation_not_found", "message": "대화를 찾을 수 없습니다."}},
+                                        )
+                                        return
+                                    except Exception:
+                                        saved_id = None
+                                    if saved_id is not None:
+                                        done_payload["conversation_id"] = saved_id
+                                        if effective_project_id is not None:
+                                            done_payload["project_id"] = effective_project_id
+                                            done_payload["project"] = (
+                                                {"id": project.id, "name": project.name}
+                                                if project is not None
+                                                else None
+                                            )
+                                    from .claw_general_run_history import project_completed_chat_turn as _p7297; await _p7297(request, user_text=latest_user, answer=answer, conversation_id=saved_id, action=("web_search" if done_payload.get("answer_status") == "answered_with_evidence" else "general"))  # #7297 공통 실행 기록 투영
+                                if project_files_used:
+                                    done_payload["project_files_used"] = project_files_used
+                                yield _public_sse("done", done_payload)
                                 return
-                    except ChatRuntimeError as exc:
-                        timing.set_outcome("error")
-                        yield _public_sse("error", await _fail(exc.code, started=first_byte_marked, message=exc.user_message))
 
-                        return
-                    except asyncio.CancelledError:
-                        timing.set_outcome("cancelled")
-                        raise
-                    except Exception:
-                        # Same safe boundary the pre-TTFB JSON contract had for
-                        # an unexpected dispatch-stage failure.
-                        timing.set_outcome("error")
-                        yield _public_sse("error", await _fail("upstream_route_error", started=False, message="답변을 불러오지 못했습니다. 다시 시도해 주세요."))
-
+                        if _continued:
+                            continue
+                        yield _public_sse("error", await _fail("malformed_upstream", started=True, message="AI 응답 형식을 확인할 수 없습니다. 다시 시도해 주세요."))
                         return
                     if tool_call is not None:
                         # The model asked for a PC tool instead of an answer.
@@ -1353,8 +1411,8 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                             request, run_id=raw.get("pc_run_id"),
                         )
                         timing.set_outcome("tool_lane")
-                        yield _public_sse("delta", {"delta": lane_answer})
-                        tool_done: dict[str, Any] = {"done": True}
+                        yield _public_sse("delta", {"delta": strip_turn_status_footer(lane_answer)})
+                        tool_done: dict[str, Any] = {"done": True, **turn_status_fields(lane_answer)}
                         if lane_conversation_id:
                             tool_done["conversation_id"] = lane_conversation_id
                         if lane_scope_notice:
@@ -1365,67 +1423,6 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                         yield _public_sse("done", tool_done)
                         return
 
-                    assert first_visible is not None and first_visible.delta_content
-                    first_delta = first_visible.delta_content
-                    answer_parts = [first_delta]
-                    yield _public_sse("delta", {"delta": first_delta})
-                    async for item in _stream_with_keepalive(stream):
-                        if item is _KEEPALIVE_SENTINEL:
-                            yield SSE_KEEPALIVE
-                            continue
-                        event = item
-                        if getattr(event, "delta_thought", None):
-                            yield _public_sse("thought", {"text": event.delta_thought})
-                        if event.delta_content:
-                            answer_parts.append(event.delta_content)
-                            yield _public_sse("delta", {"delta": event.delta_content})
-                        if event.done:
-                            done_payload: dict[str, Any] = {"done": True, **turn_status_fields("".join(answer_parts))}
-                            done_payload.update(grounding_notice)
-                            if auto_plan is not None and auto_plan.prepared is not None:
-                                done_payload["answer_status"] = "answered_with_evidence"
-                                done_payload["evidence"] = _public_evidence(auto_plan.prepared.evidence)
-                                done_payload["tool"] = {"id": "web_search", "title": "웹 검색"}
-                            if drive_sources:
-                                done_payload["answer_status"] = "answered_with_evidence"
-                                done_payload["evidence"] = [
-                                    {"id": f"drive-{i}", "title": src["title"], "url": src["url"],
-                                     "retrieved_at": src["retrieved_at"], "source_type": "google_drive"}
-                                    for i, src in enumerate(drive_sources, 1)
-                                ]
-                            if uid is not None and store is not None and latest_user:
-                                answer = strip_turn_status_footer("".join(answer_parts))
-                                try:
-                                    # #9632 후속: 방금 실패로 저장된 턴의 답변 자리를
-                                    # 성공 답변으로 바꾼다(질문 중복 방지).
-                                    saved_id = await save_success_exchange(
-                                        store, uid, conversation_id, latest_user, answer,
-                                        project_id=effective_project_id,
-                                    )
-                                except HistoryForbidden:
-                                    yield _public_sse(
-                                        "error",
-                                        {"error": {"code": "conversation_not_found", "message": "대화를 찾을 수 없습니다."}},
-                                    )
-                                    return
-                                except Exception:
-                                    saved_id = None
-                                if saved_id is not None:
-                                    done_payload["conversation_id"] = saved_id
-                                    if effective_project_id is not None:
-                                        done_payload["project_id"] = effective_project_id
-                                        done_payload["project"] = (
-                                            {"id": project.id, "name": project.name}
-                                            if project is not None
-                                            else None
-                                        )
-                                from .claw_general_run_history import project_completed_chat_turn as _p7297; await _p7297(request, user_text=latest_user, answer=answer, conversation_id=saved_id, action=("web_search" if done_payload.get("answer_status") == "answered_with_evidence" else "general"))  # #7297 공통 실행 기록 투영
-                            if project_files_used:
-                                done_payload["project_files_used"] = project_files_used
-                            yield _public_sse("done", done_payload)
-                            return
-
-                    yield _public_sse("error", await _fail("malformed_upstream", started=True, message="AI 응답 형식을 확인할 수 없습니다. 다시 시도해 주세요."))
 
                 except ChatRuntimeError as exc:
                     timing.set_outcome("error")
