@@ -17,10 +17,17 @@ import contextvars
 from collections.abc import Awaitable
 from typing import TypeVar
 
-#: The owner-facing failure notice. No English, tool name, or dispatch id: the
-#: user only needs to know which side to check and that trying again is safe.
+#: PC no-response notice. Only for a dispatch that was actually registered
+#: and then failed to answer: the PC side is the side to check. No English,
+#: tool name, or dispatch id.
 PC_DISPATCH_NO_RESULT_TEXT = (
     "PC가 응답하지 않습니다. PC가 켜져 있고 PADIEM 연결 프로그램이 실행 중인지 확인한 뒤 다시 시도해 주세요."
+)
+#: The window ended before any dispatch existed. The slow side was answer
+#: preparation, never the PC, so this copy must not ask for a PC check.
+PC_PRE_DISPATCH_WAIT_TEXT = (
+    "답변 준비가 늦어져 이번 요청은 완료하지 못했습니다. "
+    "PC 작업은 시작되지 않았습니다. 잠시 후 다시 시도해 주세요."
 )
 #: The closed reason word the timing line carries when the turn window ended
 #: first. Same shape as the #7857 append reasons: a lower-case word only.
@@ -71,37 +78,43 @@ def result_still_pending() -> bool:
     return pending_run_id() is not None
 
 
-async def dispatched_or_uncertain(store: object, *, user_id: str, run_id: str) -> bool:
-    """Fail closed against premature terminal failure.
+async def dispatch_state(store: object, *, user_id: str, run_id: str) -> str:
+    """One closed word for a window-expired turn: none / pending / failed.
 
-    Both owner-scoped queue lookups must be available and empty to establish no
-    dispatch. On a storage error or partial API, the run remains pending: it may
-    already have a verified receipt even when Chat has lost the response.
+    ``none`` needs both owner-scoped queue lookups available and empty.
+    ``failed`` means a dispatch was registered and failed. Everything
+    unreadable stays ``pending``: a storage error or partial API cannot prove
+    no dispatch, and the run may already have a verified receipt.
     """
 
     try:
         row = await store.get_claw_run(user_id, run_id)
     except Exception:
-        # A missing/failed owner read cannot prove no dispatch.
-        return True
+        return "pending"
     if isinstance(row, dict) and row.get("status") == "completed":
-        return True
+        return "pending"
     open_state = getattr(store, "get_oracle_mesh_run_open_state", None)
     receipt = getattr(store, "get_oracle_mesh_run_correlation", None)
     if not callable(open_state) or not callable(receipt):
-        return True
+        return "pending"
     try:
         state = await open_state(user_id=user_id, run_id=run_id)
         done = await receipt(user_id=user_id, run_id=run_id)
     except Exception:
-        return True
+        return "pending"
     if not isinstance(state, dict):
-        return True
-    return bool(
-        state.get("pending_dispatch_id")
-        or state.get("failed_dispatch_id")
-        or done
-    )
+        return "pending"
+    if state.get("pending_dispatch_id") or done:
+        return "pending"
+    if state.get("failed_dispatch_id"):
+        return "failed"
+    return "none"
+
+
+async def dispatched_or_uncertain(store: object, *, user_id: str, run_id: str) -> bool:
+    """Fail closed against premature terminal failure (see dispatch_state)."""
+
+    return await dispatch_state(store, user_id=user_id, run_id=run_id) != "none"
 
 
 def note_wait_reason(code: str) -> None:
@@ -142,8 +155,10 @@ __all__ = [
     "PC_DISPATCH_NO_RESULT_CODE",
     "PC_DISPATCH_NO_RESULT_TEXT",
     "PC_DISPATCH_WAIT_NONE",
+    "PC_PRE_DISPATCH_WAIT_TEXT",
     "PC_RESULT_WINDOW_EXPIRED",
     "PC_RESULT_WAITING_TEXT",
+    "dispatch_state",
     "dispatched_or_uncertain",
     "note_result_still_pending",
     "pending_run_id",

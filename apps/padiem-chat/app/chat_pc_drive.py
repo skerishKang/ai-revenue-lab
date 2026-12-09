@@ -1628,23 +1628,30 @@ async def _execute_chat_pc_files_lane(
         # result after this response returns. Do not write a terminal notice or
         # summary: either would trip the existing exact-result summary guard.
         from .pc_dispatch_wait_window import (
+            PC_PRE_DISPATCH_WAIT_TEXT,
             PC_RESULT_WAITING_TEXT,
             PC_RESULT_WINDOW_EXPIRED,
-            dispatched_or_uncertain,
+            dispatch_state,
             note_result_still_pending,
         )
 
-        if await dispatched_or_uncertain(store, user_id=uid, run_id=lane_run_id):
+        state = await dispatch_state(store, user_id=uid, run_id=lane_run_id)
+        if state == "pending":
             note_result_still_pending(lane_run_id)
             return PC_RESULT_WAITING_TEXT, staged_conversation_id
-        # No dispatch exists in either owner-scoped queue lookup. This is a
-        # no-dispatch window expiry, not a helper/PC execution error.
+        # Terminal window expiry. A failed dispatch was registered and the PC
+        # never answered; no dispatch at all means answer preparation ate the
+        # window before the PC lane started. The copy names only that fact.
+        notice_text = (
+            PC_DISPATCH_NO_RESULT_TEXT if state == "failed"
+            else PC_PRE_DISPATCH_WAIT_TEXT
+        )
         await _append_lane_notice(
             request, store, uid=uid, run_id=lane_run_id,
-            content=PC_DISPATCH_NO_RESULT_TEXT, status="failed",
+            content=notice_text, status="failed",
             summary=PC_RESULT_WINDOW_EXPIRED,
         )
-        return PC_DISPATCH_NO_RESULT_TEXT, staged_conversation_id
+        return notice_text, staged_conversation_id
     orchestration_payload = getattr(outcome, "orchestration", None)
     if (
         isinstance(orchestration_payload, Mapping)
