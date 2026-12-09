@@ -386,6 +386,27 @@
     return false;
   }
 
+  // #9615 2차: turn-end state chip. Footer text never renders; only the parsed
+  // state from the done frame shows. Unknown (no report) is honest.
+  const TURN_STATE_CATALOG = Object.freeze({ complete: Object.freeze({ ko: "완료", en: "Complete" }), in_progress: Object.freeze({ ko: "진행 중", en: "In progress" }), needs_confirmation: Object.freeze({ ko: "확인 필요", en: "Needs confirmation" }), unknown: Object.freeze({ ko: "결과 보고 없음", en: "No final report" }) });
+  function turnStateLabel(status) { const item = TURN_STATE_CATALOG[status] || TURN_STATE_CATALOG.unknown; return text(item.ko, item.en); }
+  function renderTurnStateChip(article, fields) {
+    if (!article || typeof article.querySelector !== "function") return false;
+    const status = fields && typeof fields.turn_status === "string" && TURN_STATE_CATALOG[fields.turn_status] ? fields.turn_status : "unknown";
+    const detail = fields && typeof fields.turn_status_detail === "string" ? fields.turn_status_detail.trim().slice(0, 500) : ""; // tier-limit-keep: 3 칩 한 줄 상세 표시 절단
+    let chip = article.querySelector("[data-turn-status-chip]");
+    if (!chip) {
+      const card = statusCardElement(article);
+      if (!card) return false;
+      chip = document.createElement("span"); chip.className = "capability-turn-state"; chip.dataset.turnStatusChip = "true";
+      (card.querySelector(".capability-kit-header") || card).appendChild(chip);
+    }
+    chip.dataset.turnStatus = status;
+    chip.textContent = detail ? turnStateLabel(status) + " · " + detail : turnStateLabel(status);
+    chip.setAttribute("aria-live", "polite");
+    return true;
+  }
+
   function recordQueueLine(article, line) {
     if (!article) return;
     if (line && typeof line.label === "string" && line.label) {
@@ -480,6 +501,8 @@
     appendStreamDelta,
     stripTurnStatusFooter,
     showStreamText,
+    renderTurnStateChip,
+    turnStateLabel,
     setTaskHint,
     recordQueueLine,
     recordPcProgress,
