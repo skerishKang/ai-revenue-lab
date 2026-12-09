@@ -88,7 +88,7 @@ def test_util_header_joins_the_shared_page_title_contract() -> None:
     STANDALONE_CSS = sheets.sheet("standalone-views.css")
     title_list = STANDALONE_CSS[STANDALONE_CSS.index(".app-shell:is([data-state=\"meeting\"],") : STANDALONE_CSS.index("font-weight: 770")]
     assert '[data-state="util"]' in title_list
-    kicker_list = STANDALONE_CSS[STANDALONE_CSS.index(":is(.standalone-view-kicker,.calendar-view-kicker") - 200 : STANDALONE_CSS.index(":is(.standalone-view-kicker,.calendar-view-kicker") + 60]
+    kicker_list = STANDALONE_CSS[STANDALONE_CSS.index(":is(.standalone-view-kicker,.library-kicker") - 200 : STANDALONE_CSS.index(":is(.standalone-view-kicker,.library-kicker") + 60]
     assert '[data-state="util"]' in kicker_list
     stack_list = STANDALONE_CSS[STANDALONE_CSS.index(".util-header > div") - 400 : STANDALONE_CSS.index(".util-header > div")]
     assert '[data-state="util"]' in stack_list

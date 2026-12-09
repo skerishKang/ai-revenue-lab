@@ -683,15 +683,15 @@
              exactly as before. -->
         <div id="meetingCaptureHost" hidden><button class="util-meeting-capture-entry" id="meetingNavButton" type="button" aria-controls="meetingView" aria-current="false"><span class="side-icon" aria-hidden="true">▥</span><span data-locale-key="nav-meeting">회의 정리 — 녹음·기록</span></button></div>
       </section>
-      <section class="calendar-view" id="calendarView" aria-labelledby="calendarViewTitle" hidden>
-        <header class="calendar-view-header">
-          <div>
-            <p class="calendar-view-kicker" data-locale-key="calendar-kicker">Padiem Calendar</p>
-            <h2 class="calendar-view-title" id="calendarViewTitle" data-locale-key="calendar-title">캘린더</h2>
+      <section class="calendar-view tool-view" id="calendarView" aria-labelledby="calendarViewTitle" hidden>
+        <header class="calendar-view-header tool-head">
+          <div class="tool-head-text">
+            <p class="tool-kicker" data-locale-key="calendar-kicker">Padiem Calendar</p>
+            <h2 class="tool-title" id="calendarViewTitle" data-locale-key="calendar-title">캘린더</h2>
           </div>
-          <button type="button" class="calendar-refresh-button" id="calendarRefresh" data-locale-aria-label="calendar-refresh-aria" aria-label="목록 새로고침">↻</button>
+          <button type="button" class="calendar-refresh-button tool-icon-button" id="calendarRefresh" data-locale-aria-label="calendar-refresh-aria" aria-label="목록 새로고침">↻</button>
         </header>
-        <p class="calendar-view-help" hidden data-locale-key="calendar-help">오늘 예정된 항목과 다가오는 항목을 보여줍니다. 업무 기록과 일정(예약)을 직접 만들 수 있고, 일정 수정·삭제는 아직 지원하지 않습니다.</p>
+        <p class="calendar-view-help tool-desc" hidden data-locale-key="calendar-help">오늘 예정된 항목과 다가오는 항목을 보여줍니다. 업무 기록과 일정(예약)을 직접 만들 수 있고, 일정 수정·삭제는 아직 지원하지 않습니다.</p>
         <details class="calendar-record" id="calendarRecord">
           <summary class="calendar-record-summary" data-locale-key="calendar-record-summary">업무 기록 추가</summary>
           <p class="calendar-record-hint" data-locale-key="calendar-record-hint">오늘 한 일을 간단히 남깁니다. AI 장기 기억으로 자동 저장되지 않습니다.</p>
@@ -709,7 +709,7 @@
               <textarea id="calendarRecordContent" name="content" rows="3" maxlength="4000"></textarea>
             </label>
             <div class="calendar-record-actions">
-              <button type="submit" class="calendar-record-submit" id="calendarRecordSubmit" data-locale-key="calendar-record-submit">기록 저장</button>
+              <button type="submit" class="calendar-record-submit tool-primary" id="calendarRecordSubmit" data-locale-key="calendar-record-submit">기록 저장</button>
             </div>
           </form>
           <p class="calendar-record-status" id="calendarRecordStatus" role="status" aria-live="polite" hidden></p>
@@ -761,18 +761,18 @@
               <textarea id="calendarAppointmentDescription" name="description" rows="3" maxlength="4000"></textarea>
             </label>
             <div class="calendar-record-actions">
-              <button type="submit" class="calendar-record-submit" id="calendarAppointmentSubmit" data-locale-key="calendar-appointment-submit">일정 저장</button>
+              <button type="submit" class="calendar-record-submit tool-primary" id="calendarAppointmentSubmit" data-locale-key="calendar-appointment-submit">일정 저장</button>
             </div>
           </form>
           <p class="calendar-appointment-note" data-locale-key="calendar-appointment-timezone-note">시간 지정 일정은 시간대를 직접 골라 주세요. 브라우저나 서버 시간대로 추측하지 않습니다.</p>
           <p class="calendar-record-status" id="calendarAppointmentStatus" role="status" aria-live="polite" hidden></p>
         </details>
-        <div class="calendar-tabs" id="calendarTabs" role="tablist" data-locale-aria-label="calendar-tabs-aria" aria-label="캘린더 보기 선택">
-          <button type="button" class="calendar-tab" id="calendarMonthTab" role="tab" data-calendar-tab="month" aria-selected="true" aria-controls="calendarPanel" data-locale-key="calendar-month">월</button>
-          <button type="button" class="calendar-tab" id="calendarWeekTab" role="tab" data-calendar-tab="week" aria-selected="false" aria-controls="calendarPanel" data-locale-key="calendar-week">주</button>
-          <button type="button" class="calendar-tab" id="calendarDayTab" role="tab" data-calendar-tab="day" aria-selected="false" aria-controls="calendarPanel" data-locale-key="calendar-day">일</button>
-          <button type="button" class="calendar-tab" id="calendarTodayTab" role="tab" data-calendar-tab="today" aria-selected="false" aria-controls="calendarPanel" data-locale-key="calendar-today">오늘</button>
-          <button type="button" class="calendar-tab" id="calendarUpcomingTab" role="tab" data-calendar-tab="upcoming" aria-selected="false" aria-controls="calendarPanel" data-locale-key="calendar-upcoming">예정</button>
+        <div class="calendar-tabs tool-tabs" id="calendarTabs" role="tablist" data-locale-aria-label="calendar-tabs-aria" aria-label="캘린더 보기 선택">
+          <button type="button" class="calendar-tab tool-tab" id="calendarMonthTab" role="tab" data-calendar-tab="month" aria-selected="true" aria-controls="calendarPanel" data-locale-key="calendar-month">월</button>
+          <button type="button" class="calendar-tab tool-tab" id="calendarWeekTab" role="tab" data-calendar-tab="week" aria-selected="false" aria-controls="calendarPanel" data-locale-key="calendar-week">주</button>
+          <button type="button" class="calendar-tab tool-tab" id="calendarDayTab" role="tab" data-calendar-tab="day" aria-selected="false" aria-controls="calendarPanel" data-locale-key="calendar-day">일</button>
+          <button type="button" class="calendar-tab tool-tab" id="calendarTodayTab" role="tab" data-calendar-tab="today" aria-selected="false" aria-controls="calendarPanel" data-locale-key="calendar-today">오늘</button>
+          <button type="button" class="calendar-tab tool-tab" id="calendarUpcomingTab" role="tab" data-calendar-tab="upcoming" aria-selected="false" aria-controls="calendarPanel" data-locale-key="calendar-upcoming">예정</button>
         </div>
         <div class="calendar-range-navigation" id="calendarRangeNavigation" hidden>
           <button type="button" class="calendar-range-button" id="calendarPreviousRange" data-locale-aria-label="calendar-previous-aria" aria-label="이전 기간">←</button>

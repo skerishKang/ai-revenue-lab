@@ -44,6 +44,10 @@ def _css() -> str:
     return re.sub(r"/\*.*?\*/", "", sheets.sheet("calendar.css"), flags=re.DOTALL)
 
 
+def _frame_css() -> str:
+    return re.sub(r"/\*.*?\*/", "", sheets.sheet("tool-frame.css"), flags=re.DOTALL)
+
+
 def _rule(css: str, header: str) -> str:
     match = re.search(header, css)
     assert match is not None, f"rule not found: {header}"
@@ -147,10 +151,15 @@ def test_the_disabled_state_contract_survives() -> None:
 
 
 def test_the_4515_floors_are_preserved() -> None:
+    # #9566 PR3: refresh/tab floors moved to the common frame sheet; the
+    # calendar sheet keeps only the one-character tab width floor.
     css = _css()
-    for header in (REFRESH, TAB):
-        body = _rule(css, header)
-        assert _declares(body, "min-width: 44px") and _declares(body, "min-height: 44px")
+    frame = _frame_css()
+    icon = _rule(frame, r"\.tool-icon-button\s*\{")
+    assert _declares(icon, "width: 44px") and _declares(icon, "height: 44px")
+    tool_tab = _rule(frame, r"\.tool-tab\s*\{")
+    assert _declares(tool_tab, "min-height: 44px")
+    assert _declares(_rule(_css(), TAB), "min-width: 44px")
     assert _declares(_rule(css, RECORD_FIELDS), "min-height: 44px")
     assert _declares(_rule(css, RECORD_SELECT), "min-height: 44px")
 

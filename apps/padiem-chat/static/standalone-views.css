@@ -115,7 +115,7 @@ html[data-theme="padiem-glass"] body .app-shell:is(
   /* #7366: the advanced-settings page is the same Glass page as the others;
    * without the state its kicker lost the shared dot and read as stray text. */
   [data-state="settings"]
-) :is(.standalone-view-kicker, .calendar-view-kicker, .library-kicker, .claw-workspace-kicker) {
+) :is(.standalone-view-kicker, .library-kicker, .claw-workspace-kicker) {
   display: inline-flex;
   align-items: center;
   gap: 9px;
@@ -131,7 +131,7 @@ html[data-theme="padiem-glass"] body .app-shell:is(
   [data-state="claw"], [data-state="connectors"], [data-state="automation"],
   [data-state="meeting"], [data-state="calendar"], [data-state="library"],
   [data-state="util"], [data-state="settings"]
-) :is(.standalone-view-kicker, .calendar-view-kicker, .library-kicker, .claw-workspace-kicker)::before {
+) :is(.standalone-view-kicker, .library-kicker, .claw-workspace-kicker)::before {
   content: "";
   display: inline-block;
   flex: 0 0 6px;
@@ -391,7 +391,6 @@ html[data-theme="padiem-glass"] body .app-shell:is(
  * Korean title land on the same offsets in every view. A per-view title override
  * re-splits that row, so none is kept. */
 .app-shell:is([data-state="meeting"],[data-state="automation"],[data-state="connectors"],[data-state="util"],[data-state="settings"]) .standalone-view-title,
-.app-shell[data-state="calendar"] .calendar-view-title,
 .app-shell[data-state="library"] .library-view h2 {
   font-size: clamp(26px, 4vw, 34px);
   font-weight: 770;
@@ -400,7 +399,7 @@ html[data-theme="padiem-glass"] body .app-shell:is(
   color: var(--text);
 }
 .app-shell:is([data-state="meeting"],[data-state="automation"],[data-state="connectors"],[data-state="calendar"],[data-state="library"],[data-state="util"],[data-state="settings"])
-:is(.standalone-view-kicker,.calendar-view-kicker,.library-kicker) {
+:is(.standalone-view-kicker,.library-kicker) {
   margin-bottom: 4px;
   font-size: 12px;
   font-weight: 800;

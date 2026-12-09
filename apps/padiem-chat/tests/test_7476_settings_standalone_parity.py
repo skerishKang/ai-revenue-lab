@@ -66,7 +66,7 @@ def test_settings_joins_the_shared_title_kicker_and_stack_rules() -> None:
     assert any('[data-state="settings"]' in _selector_text(rule) for rule in title_rules)
     assert "clamp(26px, 4vw, 34px)" == declaration(title_rules[0], "font-size")
 
-    kicker_rules = [rule for rule in _rule_mentioning(rules, ".calendar-view-kicker")
+    kicker_rules = [rule for rule in _rule_mentioning(rules, ".standalone-view-kicker")
                     if declaration(rule, "letter-spacing") == ".13em"]
     assert kicker_rules, "shared kicker rule not found"
     assert any('[data-state="settings"]' in _selector_text(rule) for rule in kicker_rules)
