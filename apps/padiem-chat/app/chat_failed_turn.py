@@ -27,6 +27,13 @@ _CATEGORIES: dict[str, str] = {
 FAILED_CONTENTS: tuple[str, ...] = tuple(_CATEGORIES)
 
 
+def category_for_copy(content: object) -> str | None:
+    """저장 문구가 실패 안내 문구면 그 원인 구분을 돌려준다."""
+    if not isinstance(content, str):
+        return None
+    return _CATEGORIES.get(content)
+
+
 def failure_copy_for(code: str, *, started: bool) -> tuple[str, str, bool]:
     """(프레임 오류 코드, 저장 문구, 저장 문구를 프레임 메시지로 쓸지)"""
     if code == "model_unavailable":

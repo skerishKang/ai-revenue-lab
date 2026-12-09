@@ -50,6 +50,11 @@
     if (window.PadiemChatLifecycle?.stripTurnStatusFooter) {
       answer = window.PadiemChatLifecycle.stripTurnStatusFooter(answer);
     }
+    // #9615 2차: show the parsed turn state on the surface. The done frame
+    // carries turn_status / turn_status_detail as its own fields; the footer
+    // text itself never renders. An unknown state (no final report) still
+    // gets an honest chip instead of silence.
+    window.PadiemChatLifecycle?.renderTurnStateChip?.(article, data);
     // Chat/Claw separation: the completion belongs to the product that submitted it, even
     // when the user navigated to the other product while it was in flight.
     deps.conversationState.setProduct?.(contextSnapshot.product);
@@ -348,6 +353,17 @@
           } catch (_) {
             // The answer does not depend on the card.
           }
+          return false;
+        }
+        if (frame.event === "continuation") {
+          // #9615 3차: 서버가 이어가기 라운드로 넘어갈 때 누적 답에서 푸터를 벗기고 횟수를 보인다.
+          let continuationData = {};
+          try { continuationData = JSON.parse(frame.data || "{}"); } catch (_) { continuationData = {}; }
+          if (window.PadiemChatLifecycle?.stripTurnStatusFooter) {
+            answer = window.PadiemChatLifecycle.stripTurnStatusFooter(answer);
+          }
+          if (answerTextNode) window.PadiemChatLifecycle?.showStreamText?.(answerTextNode, answer);
+          window.PadiemChatLifecycle?.renderTurnStateChip?.(article, { turn_status: "in_progress", auto_continuation_count: continuationData.auto_continuation_count });
           return false;
         }
         if (!["delta", "done", "error"].includes(frame.event)) return false;

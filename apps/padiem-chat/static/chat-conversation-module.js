@@ -261,8 +261,13 @@
     // #5573: the live PC scope notice is its own line above the answer.
     window.PadiemChatPcScopeNotice?.render?.(content, window.PadiemChatPcScopeNotice?.value?.(result));
     const paragraph = document.createElement("p");
-    paragraph.textContent = result.answer;
+    // #9615 2차: 완료 경로도 화면 표면에 푸터를 남기지 않는다. 서버가
+    // turn_status 필드를 실어주면 상태 칩으로만 보인다.
+    paragraph.textContent = window.PadiemChatLifecycle?.stripTurnStatusFooter
+      ? window.PadiemChatLifecycle.stripTurnStatusFooter(result.answer)
+      : result.answer;
     content.appendChild(paragraph);
+    window.PadiemChatLifecycle?.renderTurnStateChip?.(article, result);
     if (Number.isInteger(result.project_files_used) && result.project_files_used > 0) {
       const used = document.createElement("small");
       used.className = "reference-note";

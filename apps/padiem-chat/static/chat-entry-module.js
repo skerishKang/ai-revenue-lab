@@ -58,7 +58,11 @@
           } : null;
           deps.renderStoredAssistant(item.content, item, retry);
         }
-        deps.conversationState.appendMessage({ role: item.role, content: item.content }, targetProduct);
+        // #9632 후속: 실패 안내 문구는 지난 답이 아니므로 모델 맥락에 넣지 않는다.
+        // 그 턴의 사용자 질문은 같은 세션 실패 때와 마찬가지로 유지한다.
+        if (!(item.role === "assistant" && item.failed === true)) {
+          deps.conversationState.appendMessage({ role: item.role, content: item.content }, targetProduct);
+        }
       });
       // #5895: keep showing a PC turn that is still running on the server, and
       // restore the thread once its stored answer lands.
