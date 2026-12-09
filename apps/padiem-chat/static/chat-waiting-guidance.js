@@ -7,12 +7,9 @@
   // status, guidance stops for good and that status stays untouched.
   // It never shortens, delays or cuts the answer itself.
 
-  // tier-limit-keep: 1 #9652 guidance tick is a display cadence only.
-  const WAITING_GUIDANCE_TICK_MS = 250;
-  // tier-limit-keep: 2 #9652 phrase switch points are display timing only.
-  const WAITING_GUIDANCE_THINKING_AFTER_MS = 8000;
-  // tier-limit-keep: 2 #9652 phrase switch points are display timing only.
-  const WAITING_GUIDANCE_LONGER_AFTER_MS = 20000;
+  const WAITING_GUIDANCE_TICK_MS = 250; // tier-limit-keep: 2 중복 방지 — 같은 문구를 계속 다시 쓰는 것을 막는 표시 간격
+  const WAITING_GUIDANCE_THINKING_AFTER_MS = 8000; // tier-limit-keep: 3 받는 쪽 한계 — 화면 대기 구간이 바뀌는 표시 상한
+  const WAITING_GUIDANCE_LONGER_AFTER_MS = 20000; // tier-limit-keep: 3 받는 쪽 한계 — 화면 대기 구간이 바뀌는 표시 상한
 
   const active = new Map();
 
