@@ -1138,7 +1138,14 @@ async def stream_platform_chat_completions(
     # (503/500/timeout/malformed) while the native streamGenerateContent
     # adapter kept answering, so the product chat surface waited out three
     # failing candidates for an outage it could ride through.
-    if (platform_provider_id == "google" and (tools or thought_summary_enabled)) or native_plain_first:
+    # The native wire follows the registered model's platform, not the
+    # caller's provider label: a fixture spec may ride the Google wire under
+    # its own provider id (#9656 regression: label-keyed entry sent native
+    # frames down the compatible parser).
+    from .catalog import get_catalog_by_id as _catalog_by_id
+    _registered_model = _catalog_by_id(model_id)
+    _native_wire = _registered_model is not None and _registered_model.platform_provider_id == "google"
+    if (_native_wire and (tools or thought_summary_enabled)) or native_plain_first:
         from .google_provider import NativeThoughtRejected, stream_google_tool_calls
         # The tool wire receives the same decision as the plain wire.
         tool_model_parameters = dict(model_parameters or {})
