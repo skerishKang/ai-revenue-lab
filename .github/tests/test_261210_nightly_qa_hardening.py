@@ -122,13 +122,39 @@ def test_background_abort_paths_are_get_only_and_exact():
     assert not session._is_background_abort("GET", f"{base}/api/other", aborted)
 
 
-def test_background_abort_needs_a_nearby_navigation():
+def test_abort_excluded_only_after_same_path_succeeded_once():
     session = _load_session_module()
-    assert session._abort_tied_to_navigation(100.0, [100.5])
-    assert session._abort_tied_to_navigation(100.0, [99.0])
-    assert not session._abort_tied_to_navigation(100.0, [])
-    assert not session._abort_tied_to_navigation(100.0, [90.0])
-    assert not session._abort_tied_to_navigation(100.0, [110.0])
+    base = "http://127.0.0.1:8769"
+    url = f"{base}/api/chat/news/unread"
+    succeeded = set()
+    path = session._background_success_path("GET", url, 200)
+    assert path == "/api/chat/news/unread"
+    succeeded.add(path)
+    # 1) abort with no navigation tie, but the path answered 2xx once: excluded.
+    assert session._background_abort_excluded("/api/chat/news/unread", succeeded)
+    # 2) abort only, never succeeded: still counted as a failure.
+    assert not session._background_abort_excluded("/api/chat/news/unread", set())
+    # A different path's success does not cover this path.
+    assert not session._background_abort_excluded(
+        "/api/chat/news/unread", {"/api/chat/feedback"})
+
+
+def test_other_failures_are_never_background_candidates():
+    session = _load_session_module()
+    base = "http://127.0.0.1:8769"
+    # 3) ERR_FAILED aborts are real failures, never candidates.
+    assert not session._is_background_abort(
+        "GET", f"{base}/api/chat/news/unread", "net::ERR_FAILED")
+    # 4) a 500 answer is not a success and never marks the path healthy.
+    assert session._background_success_path(
+        "GET", f"{base}/api/chat/news/unread", 500) is None
+    assert session._background_success_path(
+        "GET", f"{base}/api/chat/news/unread", 404) is None
+    # 5) POST aborts stay failures even on a listed path.
+    assert not session._is_background_abort(
+        "POST", f"{base}/api/chat/feedback", "net::ERR_ABORTED")
+    assert session._background_success_path(
+        "POST", f"{base}/api/chat/feedback", 200) is None
 
 
 def test_voice_console_entry_keeps_text_and_adds_path_only():

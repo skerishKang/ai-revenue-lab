@@ -4,7 +4,6 @@ import argparse
 import asyncio
 import json
 import os
-import time
 from pathlib import Path
 from typing import Any, Awaitable
 from urllib.parse import urlparse
@@ -36,31 +35,42 @@ def _is_api_request(url: str) -> bool:
     return path == "/api" or path.startswith("/api/")
 
 
-# Background polls are re-issued on every load and poll cycle, so an abort
-# while the page unloads loses nothing: the next load simply refetches.
-# Only GET aborts on exactly these paths are deferred, and only when a
-# main-frame navigation follows the abort (see the case evaluation).
-# Real HTTP failures, POST aborts, and untied aborts still fail the case.
+# Background polls are re-issued on every load and poll cycle, so an
+# aborted poll loses nothing: the next cycle simply refetches. Only an
+# ERR_ABORTED GET on exactly these paths is an exclusion candidate, and
+# it is excluded only when the same case already saw that path answer
+# 2xx once (see the case evaluation). A path that never succeeded keeps
+# its aborts as failures, so a genuinely broken route stays visible.
+# Every exclusion prints one excluded_background_abort line.
 BACKGROUND_ABORT_PATHS = frozenset({"/api/chat/feedback", "/api/chat/news/unread"})
-BACKGROUND_ABORT_NAV_WINDOW_SECONDS = 2.0  # tier-limit-keep: 3 abort/navigation event ordering tolerance around page unload
 
 
-def _is_background_abort(method: str, url: str, failure: str) -> bool:
+def _background_abort_path(method: str, url: str, failure: str) -> str | None:
     if failure != "net::ERR_ABORTED" or method.upper() != "GET":
-        return False
+        return None
     try:
         path = urlparse(url).path
     except ValueError:
-        return False
-    return path in BACKGROUND_ABORT_PATHS
+        return None
+    return path if path in BACKGROUND_ABORT_PATHS else None
 
 
-def _abort_tied_to_navigation(aborted_at: float, navigation_times) -> bool:
-    return any(
-        -BACKGROUND_ABORT_NAV_WINDOW_SECONDS <= nav_at - aborted_at
-        <= BACKGROUND_ABORT_NAV_WINDOW_SECONDS
-        for nav_at in navigation_times
-    )
+def _is_background_abort(method: str, url: str, failure: str) -> bool:
+    return _background_abort_path(method, url, failure) is not None
+
+
+def _background_success_path(method: str, url: str, status: int) -> str | None:
+    if method.upper() != "GET" or not 200 <= status < 300:
+        return None
+    try:
+        path = urlparse(url).path
+    except ValueError:
+        return None
+    return path if path in BACKGROUND_ABORT_PATHS else None
+
+
+def _background_abort_excluded(path: str, succeeded_paths) -> bool:
+    return path in succeeded_paths
 
 
 # #5917/#5980 answered the whole PC pairing surface at the route layer because a
@@ -594,8 +604,8 @@ async def _run_case(theme: str, viewport_name: str, case: str) -> dict[str, Any]
     stubbed_hosts: set[str] = set()
     page_errors: list[str] = []
     request_failures: list[str] = []
-    background_aborts: list[tuple[float, str]] = []
-    navigation_times: list[float] = []
+    background_aborts: list[tuple[str, str]] = []
+    succeeded_background_paths: set[str] = set()
     # The case's assertions finish before teardown begins. An aborted request
     # seen after that point is the browser being closed, not a product failure.
     assertions_complete = False
@@ -615,11 +625,12 @@ async def _run_case(theme: str, viewport_name: str, case: str) -> dict[str, Any]
             failure = str(request.failure or "request failed")
             if "/auth/google/start" in request.url:
                 return
-            if _is_background_abort(request.method, request.url, failure):
-                # Deferred: counted only if no main-frame navigation ties
-                # the abort to a page unload (evaluated before the verdict).
+            abort_path = _background_abort_path(request.method, request.url, failure)
+            if abort_path is not None:
+                # Deferred: excluded only when this case already saw the
+                # path answer 2xx once (evaluated before the verdict).
                 background_aborts.append(
-                    (time.monotonic(), f"{request.method} {request.url} :: {failure}"))
+                    (abort_path, f"{request.method} {request.url} :: {failure}"))
                 return
             if failure != "net::ERR_ABORTED":
                 request_failures.append(f"{request.method} {request.url} :: {failure}")
@@ -635,11 +646,13 @@ async def _run_case(theme: str, viewport_name: str, case: str) -> dict[str, Any]
 
         page.on("requestfailed", _request_failed)
 
-        def _navigated(frame):
-            if frame.parent_frame is None:
-                navigation_times.append(time.monotonic())
+        def _response(response):
+            path = _background_success_path(
+                response.request.method, response.url, response.status)
+            if path is not None:
+                succeeded_background_paths.add(path)
 
-        page.on("framenavigated", _navigated)
+        page.on("response", _response)
 
         await _install_static_font_stubs(page, stubbed_hosts)
         await _install_pairing_read_override(page)
@@ -760,8 +773,10 @@ async def _run_case(theme: str, viewport_name: str, case: str) -> dict[str, Any]
             }
 
         await _assert_no_overflow(page, label)
-        for aborted_at, entry in background_aborts:
-            if not _abort_tied_to_navigation(aborted_at, navigation_times):
+        for path, entry in background_aborts:
+            if _background_abort_excluded(path, succeeded_background_paths):
+                print(f"excluded_background_abort: {path}", flush=True)
+            else:
                 request_failures.append(entry)
         if page_errors or request_failures:
             raise AssertionError(
