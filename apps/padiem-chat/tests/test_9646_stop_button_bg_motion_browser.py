@@ -4,8 +4,9 @@ The stop control must occupy the send button's box (same position and size,
 send hidden), with a centered square icon legible in every theme, keyboard
 focus kept, and the existing cancel behavior untouched. The Glass portrait
 background keeps moving by default, freezes when the user turns background
-motion off (persisted in this browser across reloads), and never moves
-while the OS reduced-motion setting is on, whatever the toggle says.
+motion off (persisted in the bgmotion URL parameter across reloads, like
+the other Glass appearance choices), and never moves while the OS
+reduced-motion setting is on, whatever the toggle says.
 """
 from __future__ import annotations
 
@@ -18,7 +19,6 @@ import pytest
 
 STATIC = Path(__file__).resolve().parents[1] / "static"
 THEMES = ("light", "dark", "cinematic", "padiem-home", "padiem-glass")
-MOTION_KEY = "padiem.chat.theme.backgroundMotion"
 
 
 @pytest.fixture(scope="module")
@@ -202,7 +202,7 @@ def test_background_motion_off_freezes_and_persists_after_reload(site):
             assert page.evaluate("() => document.documentElement.getAttribute('data-glass-bg-motion')") == "on"
             page.mouse.move(1440 - 80, 300)
             page.wait_for_function("window.__padiemGlassShell.progress() < 0.9", timeout=6000)
-            # Turn it off in Settings; the choice persists in this browser.
+            # Turn it off in Settings; the choice persists in the URL parameter.
             # The sidebar entry is not painted on this surface, so dispatch
             # the same click its handler listens for.
             page.locator("#settingsButton").evaluate("(b)=>b.click()")
@@ -212,7 +212,7 @@ def test_background_motion_off_freezes_and_persists_after_reload(site):
             assert page.locator("#glassBgMotionLabel").inner_text() == "배경 움직임"
             toggle.click()
             assert page.evaluate("() => document.documentElement.getAttribute('data-glass-bg-motion')") == "off"
-            assert page.evaluate("() => localStorage.getItem('padiem.chat.theme.backgroundMotion')") == "off"
+            assert "bgmotion=off" in page.url, page.url
             assert toggle.get_attribute("aria-checked") == "false"
             page.wait_for_timeout(900)  # let the settling transition finish
             page.mouse.move(120, 300)
@@ -251,10 +251,7 @@ def test_reduced_motion_freezes_background_even_when_setting_on(site):
         )
         page = context.new_page()
         try:
-            page.add_init_script(
-                "try { localStorage.setItem('padiem.chat.theme.backgroundMotion', 'on'); } catch (e) {}"
-            )
-            page.goto(site + "/?theme=padiem-glass", wait_until="domcontentloaded")
+            page.goto(site + "/?theme=padiem-glass&bgmotion=on", wait_until="domcontentloaded")
             page.wait_for_function("window.__padiemGlassShell && document.getElementById('glassBgMotionToggle')", timeout=10000)
             # The stored choice says on; the OS setting still wins.
             assert page.evaluate("() => document.documentElement.getAttribute('data-glass-bg-motion')") == "on"

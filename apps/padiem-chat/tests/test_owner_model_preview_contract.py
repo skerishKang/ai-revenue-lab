@@ -69,7 +69,8 @@ def test_layout_sheet_is_kept_because_composer_reservations_live_there():
     assert 'owner-model-preview.css' not in html
     assert not Path(sheets.static_path("owner-model-preview.css")).exists()
     assert "width: 116px" in css
-    assert ".send-button { flex: 0 0 44px;" in css
+    # #9646: the stop control shares the send containment rule on mobile.
+    assert ".send-button, .cancel-stream-button { flex: 0 0 44px;" in css
 
 
 def test_authenticated_claw_chooser_is_untouched_by_the_removal():

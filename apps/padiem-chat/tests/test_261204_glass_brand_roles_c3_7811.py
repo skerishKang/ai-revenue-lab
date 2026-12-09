@@ -28,7 +28,8 @@ THEME = "padiem-glass"
 ROLES = {
     "--glass-brand-ink": "#17202a",
     "--glass-brand-white": "#ffffff",
-    "--glass-brand-stop": "42px",
+    # #9646: the stop control now matches the 44px send button it replaces.
+    "--glass-brand-stop": "44px",
     "--glass-brand-avatar": "32px",
     "--glass-brand-blur": "blur(16px)",
 }
@@ -187,7 +188,8 @@ def test_the_sheet_totals_are_pinned():
     rules = _rules()
     assert len(rules) == 29
     declarations = sum(len(sheets.decl_map(rule)) for rule in rules)
-    assert declarations == 88
+    # #9646: the stop square is a block box (+3 declarations over the glyph).
+    assert declarations == 91
     important = sum(
         1 for rule in rules
         for value in sheets.decl_map(rule).values() if "!important" in value)

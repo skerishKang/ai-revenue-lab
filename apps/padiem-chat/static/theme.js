@@ -119,25 +119,29 @@
     syncGlassShellControl();
   }
 
-  /* #9646: background-motion choice. Persisted in this browser only, like
-   * the sidebar history choice; the OS reduced-motion setting still wins
-   * in updateGlassMotion and the shell layer regardless of this choice. */
-  var GLASS_BG_MOTION_KEY="padiem.chat.theme.backgroundMotion";
-  function readGlassBgMotionStored(){
-    try{return window.localStorage.getItem(GLASS_BG_MOTION_KEY)!=="off";}catch(e){return true;}
+  /* #9646: background-motion choice, persisted like the other Glass
+   * appearance choices (variant/mask/speed): the bgmotion URL parameter,
+   * absent meaning on. The OS reduced-motion setting still wins in
+   * updateGlassMotion and the shell layer regardless of this choice. */
+  function getUrlGlassBgMotion(){
+    try{
+      var v=new URLSearchParams(window.location.search).get("bgmotion");
+      if(v==="off") return false;
+      if(v==="on") return true;
+    }catch(e){}
+    return null;
   }
   function glassBgMotionOn(){
     var cur=document.documentElement.getAttribute("data-glass-bg-motion");
     if(cur==="off") return false;
     if(cur==="on") return true;
-    return readGlassBgMotionStored();
+    var url=getUrlGlassBgMotion();
+    return url===null?true:url;
   }
   function applyGlassBgMotion(on,persist){
     document.documentElement.setAttribute("data-glass-bg-motion",on?"on":"off");
     if(document.body) document.body.setAttribute("data-glass-bg-motion",on?"on":"off");
-    if(persist){
-      try{window.localStorage.setItem(GLASS_BG_MOTION_KEY,on?"on":"off");}catch(e){}
-    }
+    if(persist) setGlassUrlParam("bgmotion",on?null:"off");
     syncGlassShellControl();
     queueGlassMotion();
   }
