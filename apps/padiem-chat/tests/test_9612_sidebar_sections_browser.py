@@ -11,6 +11,7 @@
 4. 머리: 로고 색·크기, 새 채팅 칸 위 여백이 바뀐 커밋 이전 값이다.
 5. 짧은 화면(1440x600): 아래 묶음은 화면 안에 있고 위쪽 묶음만 스크롤된다.
 6. 최근 대화는 접힘 기억 시 첫 로딩에서 목록을 요청하지 않는다.
+7. 접기 단추와 검색 단추 사각형이 겹치지 않는다(5개 테마 × 1440·390).
 """
 from __future__ import annotations
 
@@ -295,6 +296,30 @@ class SidebarSections9612(unittest.TestCase):
                     self.assertGreaterEqual(head["gapLogoToNewChat"], 8, (theme, head))
             finally:
                 ctx.close()
+
+    def test_collapse_button_never_overlaps_search_button(self):
+        # #9612 보완: 접기 단추 절대 위치(#4417)는 #4472가 브랜드 줄 흐름으로 옮겼고
+        # 그 자리에 검색 단추가 있다. 두 사각형 교차 면적이 0이어야 한다.
+        for width, height in ((1440, 900), (390, 844)):
+            for theme in THEMES:
+                ctx, page, _seen = self.open(width, height, theme=theme)
+                try:
+                    rects = page.evaluate("""() => {
+                      const box = sel => {
+                        const el = document.querySelector(sel);
+                        if (!el) return null;
+                        const b = el.getBoundingClientRect();
+                        return {x: b.x, y: b.y, r: b.right, b: b.bottom};
+                      };
+                      const collapse = box('#sidebarCollapseButton');
+                      const search = box('#sidebarSearchButton');
+                      const w = Math.max(0, Math.min(collapse.r, search.r) - Math.max(collapse.x, search.x));
+                      const h = Math.max(0, Math.min(collapse.b, search.b) - Math.max(collapse.y, search.y));
+                      return {collapse, search, area: Math.round(w * h * 10) / 10};
+                    }""")
+                    self.assertEqual(rects["area"], 0, (width, theme, rects))
+                finally:
+                    ctx.close()
 
     def test_short_viewport_bottom_fixed_upper_scrolls(self):
         ctx, page, _seen = self.open(1440, 600, theme="light")
