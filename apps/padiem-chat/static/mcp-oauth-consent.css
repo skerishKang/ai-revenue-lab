@@ -117,6 +117,7 @@ h1 {
 }
 
 .mcp-oauth-error { color: var(--mcp-oauth-danger); font-size: 14px; line-height: 1.6; }
+.mcp-oauth-connected { color: var(--mcp-oauth-accent); font-size: 15px; line-height: 1.6; }
 [hidden][hidden] { display: none; }
 
 @media (max-width: 480px) {
