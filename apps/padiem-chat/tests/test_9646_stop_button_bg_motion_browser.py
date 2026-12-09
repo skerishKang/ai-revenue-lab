@@ -4,8 +4,8 @@ The stop control must occupy the send button's box (same position and size,
 send hidden), with a centered square icon legible in every theme, keyboard
 focus kept, and the existing cancel behavior untouched. The Glass portrait
 background keeps moving by default, freezes when the user turns background
-motion off (persisted in the bgmotion URL parameter across reloads, like
-the other Glass appearance choices), and never moves while the OS
+motion off (read order: bgmotion URL parameter, then the reviewed
+localStorage choice, then on), and never moves while the OS
 reduced-motion setting is on, whatever the toggle says.
 """
 from __future__ import annotations
@@ -265,5 +265,81 @@ def test_reduced_motion_freezes_background_even_when_setting_on(site):
             assert first == second, (first, second)
             assert first["progress"] == 1 and float(first["pointer"] or 0) == 0, first
             assert first["artX"] == "0px", first
+        finally:
+            browser.close()
+
+
+def test_background_motion_off_persists_without_url_param(site):
+    # ⑤: toggling off writes the reviewed storage key, so a fresh page
+    # opened without any bgmotion parameter still starts off.
+    sync_playwright = pytest.importorskip("playwright.sync_api").sync_playwright
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True)
+        page = browser.new_page(viewport={"width": 1440, "height": 900}, service_workers="block")
+        try:
+            page.goto(site + "/?theme=padiem-glass", wait_until="domcontentloaded")
+            page.wait_for_function("window.__padiemGlassShell && document.getElementById('glassBgMotionToggle')", timeout=10000)
+            page.locator("#settingsButton").evaluate("(b)=>b.click()")
+            toggle = page.locator("#glassBgMotionToggle")
+            toggle.wait_for(state="visible", timeout=6000)
+            toggle.click()
+            assert page.evaluate("() => localStorage.getItem('padiem.glass.bgMotion')") == "off"
+            page.goto(site + "/?theme=padiem-glass", wait_until="domcontentloaded")
+            page.wait_for_function("window.__padiemGlassShell && document.getElementById('glassBgMotionToggle')", timeout=10000)
+            assert "bgmotion=" not in page.url, page.url
+            assert page.evaluate("() => document.documentElement.getAttribute('data-glass-bg-motion')") == "off"
+            assert page.evaluate("() => window.__padiemTheme.getGlassBgMotion()") is False
+            page.locator("#settingsButton").evaluate("(b)=>b.click()")
+            assert page.locator("#glassBgMotionToggle").get_attribute("aria-checked") == "false"
+        finally:
+            browser.close()
+
+
+def test_background_motion_storage_blocked_works_as_on(site):
+    # ⑥: when storage access throws, reads and writes are guarded and the
+    # choice behaves as on, with the URL parameter still carrying toggles.
+    sync_playwright = pytest.importorskip("playwright.sync_api").sync_playwright
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True)
+        context = browser.new_context(viewport={"width": 1440, "height": 900}, service_workers="block")
+        page = context.new_page()
+        errors = []
+        page.on("pageerror", lambda exc: errors.append(str(exc)))
+        try:
+            page.add_init_script(
+                "Object.defineProperty(window, 'localStorage', {configurable: true,"
+                " get() { throw new Error('storage blocked'); }});"
+            )
+            page.goto(site + "/?theme=padiem-glass", wait_until="domcontentloaded")
+            page.wait_for_function("window.__padiemGlassShell && document.getElementById('glassBgMotionToggle')", timeout=10000)
+            assert page.evaluate("() => document.documentElement.getAttribute('data-glass-bg-motion')") == "on"
+            assert page.evaluate("() => window.__padiemTheme.getGlassBgMotion()") is True
+            page.locator("#settingsButton").evaluate("(b)=>b.click()")
+            toggle = page.locator("#glassBgMotionToggle")
+            toggle.wait_for(state="visible", timeout=6000)
+            toggle.click()
+            assert page.evaluate("() => document.documentElement.getAttribute('data-glass-bg-motion')") == "off"
+            assert "bgmotion=off" in page.url, page.url
+            assert not any("storage blocked" in message for message in errors), errors
+        finally:
+            browser.close()
+
+
+def test_url_bgmotion_on_beats_stored_off(site):
+    # ⑦: an explicit bgmotion=on beats a stored off, and reading it does
+    # not overwrite the stored choice.
+    sync_playwright = pytest.importorskip("playwright.sync_api").sync_playwright
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True)
+        page = browser.new_page(viewport={"width": 1440, "height": 900}, service_workers="block")
+        try:
+            page.add_init_script(
+                "try { localStorage.setItem('padiem.glass.bgMotion', 'off'); } catch (e) {}"
+            )
+            page.goto(site + "/?theme=padiem-glass&bgmotion=on", wait_until="domcontentloaded")
+            page.wait_for_function("window.__padiemGlassShell && document.getElementById('glassBgMotionToggle')", timeout=10000)
+            assert page.evaluate("() => document.documentElement.getAttribute('data-glass-bg-motion')") == "on"
+            assert page.evaluate("() => window.__padiemTheme.getGlassBgMotion()") is True
+            assert page.evaluate("() => localStorage.getItem('padiem.glass.bgMotion')") == "off"
         finally:
             browser.close()

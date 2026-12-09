@@ -119,10 +119,12 @@
     syncGlassShellControl();
   }
 
-  /* #9646: background-motion choice, persisted like the other Glass
-   * appearance choices (variant/mask/speed): the bgmotion URL parameter,
-   * absent meaning on. The OS reduced-motion setting still wins in
-   * updateGlassMotion and the shell layer regardless of this choice. */
+  /* #9646: background-motion choice. Read order: bgmotion URL parameter,
+   * then the reviewed browser-storage choice, then on. Persisted writes update
+   * both the URL parameter and storage under try/catch, so blocked storage
+   * keeps working through the URL parameter alone. The OS reduced-motion
+   * setting still wins in updateGlassMotion and the shell layer. */
+  var GLASS_BG_MOTION_KEY = "padiem.glass.bgMotion";
   function getUrlGlassBgMotion(){
     try{
       var v=new URLSearchParams(window.location.search).get("bgmotion");
@@ -131,17 +133,32 @@
     }catch(e){}
     return null;
   }
+  function readGlassBgMotionStored(){
+    try{
+      var v=window.localStorage.getItem(GLASS_BG_MOTION_KEY);
+      return v==="off"?false:(v==="on"?true:null);
+    }catch(e){return null;}
+  }
   function glassBgMotionOn(){
+    var url=getUrlGlassBgMotion();
+    if(url!==null) return url;
+    var stored=readGlassBgMotionStored();
+    if(stored!==null) return stored;
     var cur=document.documentElement.getAttribute("data-glass-bg-motion");
     if(cur==="off") return false;
     if(cur==="on") return true;
-    var url=getUrlGlassBgMotion();
-    return url===null?true:url;
+    return true;
   }
   function applyGlassBgMotion(on,persist){
     document.documentElement.setAttribute("data-glass-bg-motion",on?"on":"off");
     if(document.body) document.body.setAttribute("data-glass-bg-motion",on?"on":"off");
-    if(persist) setGlassUrlParam("bgmotion",on?null:"off");
+    if(persist){
+      setGlassUrlParam("bgmotion",on?null:"off");
+      try{
+        if(on) window.localStorage.setItem(GLASS_BG_MOTION_KEY,"on");
+        else window.localStorage.setItem(GLASS_BG_MOTION_KEY,"off");
+      }catch(e){}
+    }
     syncGlassShellControl();
     queueGlassMotion();
   }

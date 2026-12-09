@@ -42,7 +42,6 @@ def test_glass_variant_is_url_authoritative_without_browser_storage() -> None:
     assert 'get("glass")' in THEME_INIT
     assert 'data-glass-variant' in THEME_INIT
     for forbidden in [
-        "localStorage",
         "sessionStorage",
         "indexedDB",
         "document.cookie",
@@ -50,6 +49,19 @@ def test_glass_variant_is_url_authoritative_without_browser_storage() -> None:
     ]:
         assert forbidden not in THEME_JS
         assert forbidden not in THEME_INIT
+    # #9646: variant/mask/speed stay URL-only; the single reviewed storage
+    # use is the background-motion flag, pinned to one declaration and the
+    # closed get/set shapes the persistence audit allows.
+    for name in ("theme.js", "theme-init.js"):
+        text = Path(static_path(name)).read_text(encoding="utf-8")
+        assert text.count('var GLASS_BG_MOTION_KEY = "padiem.glass.bgMotion";') == 1
+        for line in text.splitlines():
+            if "localStorage" in line:
+                assert (
+                    "window.localStorage.getItem(GLASS_BG_MOTION_KEY)" in line
+                    or 'window.localStorage.setItem(GLASS_BG_MOTION_KEY,"on")' in line
+                    or 'window.localStorage.setItem(GLASS_BG_MOTION_KEY,"off")' in line
+                ), line
 
 
 def test_glass_reserves_right_portrait_zone_and_opaque_chat_surface() -> None:

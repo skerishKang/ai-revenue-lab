@@ -48,7 +48,12 @@ def test_html_contains_inline_theme_init_and_no_flash():
     assert 'get("theme")' in init or "get('theme')" in init
     assert '"padiem-glass"' in init
     assert 's="padiem-glass"' in init or "s='padiem-glass'" in init
-    assert "localStorage" not in init
+    # #9646: the one reviewed localStorage use is the background-motion flag:
+    # one key declaration and the closed getItem shape the audit pins.
+    assert init.count('var GLASS_BG_MOTION_KEY = "padiem.glass.bgMotion";') == 1
+    for line in init.splitlines():
+        if "localStorage" in line:
+            assert "window.localStorage.getItem(GLASS_BG_MOTION_KEY)" in line, line
     assert "sessionStorage" not in init
 
 
@@ -78,7 +83,15 @@ def test_theme_js_enumeration_and_persistence():
     # policy-compliant URL persistence (no forbidden storage)
     assert "URLSearchParams" in theme_js
     assert "history.replaceState" in theme_js
-    assert "localStorage" not in theme_js
+    # #9646: the one reviewed localStorage use is the background-motion flag.
+    assert theme_js.count('var GLASS_BG_MOTION_KEY = "padiem.glass.bgMotion";') == 1
+    for line in theme_js.splitlines():
+        if "localStorage" in line:
+            assert (
+                "window.localStorage.getItem(GLASS_BG_MOTION_KEY)" in line
+                or 'window.localStorage.setItem(GLASS_BG_MOTION_KEY,"on")' in line
+                or 'window.localStorage.setItem(GLASS_BG_MOTION_KEY,"off")' in line
+            ), line
     assert "sessionStorage" not in theme_js
     assert "indexedDB" not in theme_js
     assert "document.cookie" not in theme_js
@@ -158,9 +171,10 @@ def test_no_hardcoded_secrets_or_provider_calls():
     assert "B14" not in theme_js
     assert "innerHTML" not in theme_js
     assert "eval(" not in theme_js
-    # forbidden browser persistence must be absent from static JS
+    # forbidden browser persistence must be absent from static JS, apart from
+    # the one reviewed #9646 background-motion key pinned above.
     theme_init = sheets.theme_init_js()
-    for forbidden in ["localStorage", "sessionStorage", "indexedDB", "document.cookie",
+    for forbidden in ["sessionStorage", "indexedDB", "document.cookie",
                       "cookieStore", "serviceWorker", "CacheStorage"]:
         assert forbidden not in theme_js, f"forbidden {forbidden} in theme.js"
         assert forbidden not in theme_init, f"forbidden {forbidden} in theme-init.js"

@@ -139,8 +139,17 @@ def test_glass_reading_layer_is_loaded_after_existing_glass_layers() -> None:
 
 
 def test_no_new_persistence_or_product_authority() -> None:
-    for forbidden in ["localStorage", "sessionStorage", "indexedDB", "document.cookie", "cookieStore"]:
+    for forbidden in ["sessionStorage", "indexedDB", "document.cookie", "cookieStore"]:
         assert forbidden not in THEME
+    # #9646: the one reviewed localStorage use is the background-motion flag.
+    assert THEME.count('var GLASS_BG_MOTION_KEY = "padiem.glass.bgMotion";') == 1
+    for line in THEME.splitlines():
+        if "localStorage" in line:
+            assert (
+                "window.localStorage.getItem(GLASS_BG_MOTION_KEY)" in line
+                or 'window.localStorage.setItem(GLASS_BG_MOTION_KEY,"on")' in line
+                or 'window.localStorage.setItem(GLASS_BG_MOTION_KEY,"off")' in line
+            ), line
     assert "/api/" not in READING
     assert "provider" not in READING.lower()
     assert "model" not in READING.lower()

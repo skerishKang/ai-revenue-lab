@@ -70,6 +70,23 @@ SIDEBAR_MEMORY_USAGE = re.compile(
     r'|setItem\(\s*HISTORY_EXPANDED_KEY\s*,\s*"[01]"\s*\))'
 )
 
+# #9646 owner decision: the Glass background-motion choice is a user setting
+# that must survive opening a fresh tab or bookmark, which the bgmotion URL
+# parameter alone cannot do. It is a UI-state flag, not data: ONE key, TWO
+# reviewed files (the pre-paint reader and the control owner), ONE closed
+# value set ("on"/"off"), exact call shapes. Every read/write still sits in
+# try/catch so blocked storage falls back to the URL parameter. The other
+# Glass appearance choices (variant/mask/speed) keep URL-only persistence.
+BG_MOTION_FILES = {
+    "apps/padiem-chat/static/theme-init.js",
+    "apps/padiem-chat/static/theme.js",
+}
+BG_MOTION_DECLARATION = 'var GLASS_BG_MOTION_KEY = "padiem.glass.bgMotion";'
+BG_MOTION_USAGE = re.compile(
+    r'window\.localStorage\.(?:getItem\(\s*GLASS_BG_MOTION_KEY\s*\)'
+    r'|setItem\(\s*GLASS_BG_MOTION_KEY\s*,\s*"(?:on|off)"\s*\))'
+)
+
 
 def _line_slice(text: str, start: int) -> tuple[int, str]:
     line_start = text.rfind("\n", 0, start) + 1
@@ -106,6 +123,17 @@ def _is_reviewed_sidebar_memory(relative: str, text: str, start: int, declaratio
         return False
     _line_number, line = _line_slice(text, start)
     return bool(SIDEBAR_MEMORY_USAGE.search(line))
+
+
+def _is_reviewed_bg_motion(relative: str, text: str, start: int, declaration_count: int) -> bool:
+    """#9646: the one reviewed background-motion flag, one key, closed shapes."""
+
+    if relative not in BG_MOTION_FILES or declaration_count != 1:
+        return False
+    if BG_MOTION_DECLARATION not in text:
+        return False
+    _line_number, line = _line_slice(text, start)
+    return bool(BG_MOTION_USAGE.search(line))
 
 
 def _is_reviewed_push_client(relative: str, text: str, start: int, declaration_count: int) -> bool:
@@ -146,6 +174,7 @@ def main() -> None:
     push_client_allowances = 0
     auth_hint_allowances = 0
     sidebar_memory_allowances = 0
+    bg_motion_allowances = 0
 
     for path in files:
         relative = path.relative_to(ROOT).as_posix()
@@ -154,6 +183,7 @@ def main() -> None:
         push_declarations = text.count(PUSH_CLIENT_DECLARATION)
         hint_declarations = text.count(AUTH_HINT_DECLARATION)
         memory_declarations = text.count(SIDEBAR_MEMORY_DECLARATION)
+        bg_motion_declarations = text.count(BG_MOTION_DECLARATION)
 
         for name, pattern in FORBIDDEN.items():
             for match in pattern.finditer(text):
@@ -171,6 +201,11 @@ def main() -> None:
                     relative, text, match.start(), memory_declarations
                 ):
                     sidebar_memory_allowances += 1
+                    continue
+                if name == "localStorage" and _is_reviewed_bg_motion(
+                    relative, text, match.start(), bg_motion_declarations
+                ):
+                    bg_motion_allowances += 1
                     continue
                 if name == "serviceWorker" and _is_reviewed_push_client(
                     relative, text, match.start(), push_declarations
@@ -196,6 +231,8 @@ def main() -> None:
     print(f"auth_hint_scope={AUTH_HINT_FILE}:padiem.chat.auth.lastSignedIn=\"1\"")
     print(f"sidebar_memory_storage_lines={sidebar_memory_allowances}")
     print(f"sidebar_memory_scope={SIDEBAR_MEMORY_FILE}:padiem.chat.sidebar.historyExpanded=0|1")
+    print(f"bg_motion_storage_lines={bg_motion_allowances}")
+    print("bg_motion_scope=apps/padiem-chat/static/theme-init.js,apps/padiem-chat/static/theme.js:padiem.glass.bgMotion=on|off")
     print(f"web_push_service_worker_lines={push_client_allowances}")
     print(f"web_push_client_scope={PUSH_CLIENT_FILE}:{PUSH_CLIENT_DECLARATION}")
     print(f"web_push_service_worker={PUSH_SW_FILE}")
