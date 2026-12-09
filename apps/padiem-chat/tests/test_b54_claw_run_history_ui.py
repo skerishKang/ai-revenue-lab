@@ -10,7 +10,7 @@ Node harness that executes the REAL app.js against a minimal DOM shim with a
 recording fetch. The harness proves actual behavior:
 
 - RUN_HISTORY_NOT_FETCHED_OUTSIDE_CLAW=PASS
-- RUN_HISTORY_FETCHED_ON_CLAW_OPEN=PASS
+- RUN_HISTORY_FETCHED_ON_LIBRARY_OPEN=PASS
 - RUN_HISTORY_SINGLE_FLIGHT=PASS
 - RUN_CARD_RENDERS_SUMMARY_AND_ARTIFACT=PASS
 - RUN_HISTORY_EMPTY_STATE=PASS
@@ -208,8 +208,9 @@ def test_theme_roles_inherit_shared_tokens() -> None:
     assert 'html[data-theme="padiem-glass"]' not in block
     assert "min-height: 44px" in block
     assert "@media (max-width: 920px)" in block
-    # Hidden outside the Claw shell state, like every other Claw-only node.
-    assert '.app-shell:not([data-state="claw"]) .claw-run-history,' in css
+    # #9658: run history lives in the Library now, gated by its own hidden
+    # attribute + sync — no longer a Claw-only node.
+    assert '.app-shell:not([data-state="claw"]) .claw-run-history,' not in css
 
 
 def test_waiting_approval_ui_reuses_existing_owner_decision_endpoint() -> None:
@@ -474,11 +475,12 @@ function collectText(root) {
   checks.RUN_HISTORY_NOT_FETCHED_OUTSIDE_CLAW = runCalls() === 0 && byId.clawRunHistory.hidden === true;
   if (!checks.RUN_HISTORY_NOT_FETCHED_OUTSIDE_CLAW) fail("RUN_HISTORY_NOT_FETCHED_OUTSIDE_CLAW");
 
-  // 2) Opening the Claw workspace fetches the owner-scoped route exactly once.
-  byId.clawNavButton.click();
+  // 2) #9658: opening the Library fetches the owner-scoped route exactly once.
+  shell.dataset.state = "library";
+  sandbox.dispatchEvent(new CustomEvent("padiem:library-visibility", { detail: { open: true } }));
   await tick(50);
-  checks.RUN_HISTORY_FETCHED_ON_CLAW_OPEN = runCalls() === 1 && byId.clawRunHistory.hidden === false;
-  if (!checks.RUN_HISTORY_FETCHED_ON_CLAW_OPEN) fail("RUN_HISTORY_FETCHED_ON_CLAW_OPEN");
+  checks.RUN_HISTORY_FETCHED_ON_LIBRARY_OPEN = runCalls() === 1 && byId.clawRunHistory.hidden === false;
+  if (!checks.RUN_HISTORY_FETCHED_ON_LIBRARY_OPEN) fail("RUN_HISTORY_FETCHED_ON_LIBRARY_OPEN");
 
   // 3) The rendered card shows the run summary and its artifact filename.
   const text = collectText(byId.clawRunHistoryList);
@@ -517,8 +519,9 @@ function collectText(root) {
   checks.RUN_HISTORY_HIDDEN_IN_AUTOMATION_VIEW = byId.clawRunHistory.hidden === true && runCalls() === beforeInbox;
   if (!checks.RUN_HISTORY_HIDDEN_IN_AUTOMATION_VIEW) fail("RUN_HISTORY_HIDDEN_IN_AUTOMATION_VIEW");
 
-  // 8) Returning to the workspace shows the panel again and refetches.
-  byId.clawNavButton.click();
+  // 8) #9658: returning to the Library shows the panel again and refetches.
+  shell.dataset.state = "library";
+  sandbox.dispatchEvent(new CustomEvent("padiem:library-visibility", { detail: { open: true } }));
   await tick(50);
   if (runCalls() !== beforeInbox + 1) fail("RUN_HISTORY_REFETCH_ON_RETURN");
 
@@ -609,7 +612,9 @@ function collectText(root) {
   if (!checks.HARK_HISTORY_NO_DUPLICATE_EXPAND) fail("HARK_HISTORY_NO_DUPLICATE_EXPAND");
   byId.automationNavButton.click();
   await tick(50);
-  byId.clawNavButton.click();
+  // #9658: returning to the Library resets the view (limit back to 10).
+  shell.dataset.state = "library";
+  sandbox.dispatchEvent(new CustomEvent("padiem:library-visibility", { detail: { open: true } }));
   await tick(50);
   checks.HARK_HISTORY_SESSION_VIEW_RESET =
     byId.clawRunHistoryList.children.length===10
@@ -691,7 +696,7 @@ def test_behavioral_run_history_journey() -> None:
     checks = payload["checks"]
     for name in (
         "RUN_HISTORY_NOT_FETCHED_OUTSIDE_CLAW",
-        "RUN_HISTORY_FETCHED_ON_CLAW_OPEN",
+        "RUN_HISTORY_FETCHED_ON_LIBRARY_OPEN",
         "RUN_CARD_RENDERS_SUMMARY_AND_ARTIFACT",
         "RUN_STATUS_LOCALIZED",
         "RUN_HISTORY_SINGLE_FLIGHT",

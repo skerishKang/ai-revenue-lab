@@ -257,7 +257,7 @@ assert.equal(nodesById.clawApprovedDisclosure.open, false, "clawApprovedDisclosu
     pendingClawRunFocusId: "",
     authViewEpoch: 1,
     authState: { authenticated: true, history_ready: true },
-    shell: { dataset: { state: "chat" } },
+    shell: { dataset: { state: "library" } },
     uiT: (k) => k,
     clawT: (k) => k,
     failureCodeNote: () => null,
@@ -303,7 +303,7 @@ assert.equal(nodesById.clawApprovedDisclosure.open, false, "clawApprovedDisclosu
   // Default filter (tools & PC only): only run_pc_cmd and run_web_search appear
   histRunApi.syncClawRunHistoryVisibility();
   await new Promise((r) => setImmediate(r));
-  assert.equal(histLive.clawRunHistory.hidden, false, "run history is visible in active Chat state");
+  assert.equal(histLive.clawRunHistory.hidden, false, "run history is visible in the Library (#9658)");
   assert.deepEqual(
     histLive.clawRunHistoryList.children.map((c) => c.dataset.runId),
     ["run_pc_cmd", "run_web_search"],

@@ -446,13 +446,9 @@
 
       function syncApprovedMemoryVisibility() {
         if (!clawApprovedMemory) return;
-        // Owner-authenticated surface only: anonymous Phase A flow is unchanged.
-        const onLanding = deps.clawWorkspace?.dataset.view === "general"
-          && !deps.emptyState.hidden;
-        const inActiveChat = deps.shell.dataset.state === "chat" && deps.emptyState.hidden;
-        const show = deps.authState.authenticated === true
-          && (deps.shell.dataset.state === "claw" || inActiveChat)
-          && !onLanding;
+        // #9658: saved memory lives in Settings now (owner-authenticated
+        // surface only); the settings dialog itself gates when it is seen.
+        const show = deps.authState.authenticated === true;
         clawApprovedMemory.hidden = !show;
         if (clawApprovedDisclosure) clawApprovedDisclosure.hidden = !show;
         if (show) loadApprovedMemoryList();

@@ -297,8 +297,21 @@
           clawRetryButton.disabled = true;
           clawRetryButton.setAttribute("aria-disabled", "true");
         }
-        clawRetryHint.dataset.localeKey = "claw-error-check-runs";
-        clawRetryHint.textContent = deps.clawT("claw-error-check-runs");
+        // #9658: keep the duplicate-run guidance, and make the run-history
+        // phrase a link into the Library where the history now lives.
+        const runsLink = document.createElement("a");
+        runsLink.href = "#padiem-library";
+        runsLink.textContent = deps.clawT("claw-error-check-runs-link");
+        runsLink.addEventListener("click", (event) => {
+          event.preventDefault();
+          document.getElementById("filesNavButton")?.click();
+        });
+        clawRetryHint.dataset.localeKey = "";
+        clawRetryHint.replaceChildren(
+          document.createTextNode(deps.clawT("claw-error-check-runs-before")),
+          runsLink,
+          document.createTextNode(deps.clawT("claw-error-check-runs-after")),
+        );
         clawRetryHint.hidden = false;
         setClawButtonsBusy(deps.clawInFlight);
       }

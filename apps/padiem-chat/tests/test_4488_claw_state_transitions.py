@@ -170,25 +170,18 @@ def test_the_approval_surface_is_a_labelled_group() -> None:
 # ── static contracts: the approved-memory surface ────────────────────────────
 
 
-def test_the_memory_disclosure_is_a_native_keyboard_disclosure() -> None:
-    """``<details>``/``<summary>`` is the only keyboard-operable disclosure.
+def test_saved_memory_lives_in_settings_not_the_start_screen() -> None:
+    """#9658: the Claw start-screen disclosure is gone; the panel is in Settings.
 
-    A ``div`` toggled by a click listener would leave the surface unreachable
-    by keyboard, and ``aria-expanded`` bookkeeping would have to be hand-rolled.
+    The section keeps its own heading and async-state announcements, and the
+    settings section wrapping it stays outside the approval surface.
     """
     html = _html_source()
-    start = html.index('id="clawApprovedDisclosure"')
-    opening_tag = html[html.rindex("<", 0, start) : html.index(">", start) + 1]
-    assert opening_tag.startswith("<details"), opening_tag
-    assert "hidden" in opening_tag, "the disclosure must not be visible before an owner session"
-    summary = html.index("<summary", start)
-    assert html.index("</details>", summary) > summary
-    # The caret is decorative and must not be announced.
-    # #9564: the caret is the shared CSS-drawn disclosure icon (no glyph text).
-    assert 'class="claw-disclosure-caret sidebar-disclosure-icon" aria-hidden="true"' in html
-    # The disclosure must not contain the approval decision surface.
-    end = html.index("</details>", start)
-    assert "clawApprovalActions" not in html[start:end]
+    assert 'id="clawApprovedDisclosure"' not in html
+    settings_at = html.index('id="savedMemorySettingsSection"')
+    panel_at = html.index('id="clawApprovedMemory"', settings_at)
+    assert panel_at > settings_at
+    assert "clawApprovalActions" not in html[settings_at:panel_at]
 
 
 def test_the_memory_panel_is_labelled_by_its_own_heading() -> None:
@@ -200,16 +193,11 @@ def test_the_memory_panel_is_labelled_by_its_own_heading() -> None:
     assert re.search(r'id="clawApprovedError"[^>]*role="alert"', html)
 
 
-def test_the_memory_visibility_gate_requires_an_owner_session_in_claw() -> None:
-    """The panel is owner-gated: anonymous and non-Claw views never load it."""
+def test_the_memory_visibility_gate_requires_an_owner_session() -> None:
+    """#9658: the panel is owner-gated in Settings; anonymous never loads it."""
     body = function_body("syncApprovedMemoryVisibility", end="\n      }")
     assert "deps.authState.authenticated === true" in body
-    assert 'deps.shell.dataset.state === "claw"' in body
-    # 작업함(Claw Inbox) 제거(#7109, 대표 결정 2026-11-07)로 inbox 뷰 제외
-    # 조건은 사라지고, 랜딩(hero) 상태에서의 숨김만 남는다 — 게이트 강도는
-    # 소유자 세션·Claw 상태 조건에 그대로 유지된다.
-    assert 'deps.clawWorkspace?.dataset.view === "general"' in body
-    assert "!deps.emptyState.hidden" in body
+    assert 'deps.shell.dataset.state === "claw"' not in body
     assert "clawApprovedMemory.hidden = !show;" in body
     assert "if (clawApprovedDisclosure) clawApprovedDisclosure.hidden = !show;" in body
     # Loading only ever happens behind the gate.
@@ -477,13 +465,12 @@ function decisionPosts(requests) {
   A.fixture.memoryDetail = { memory_id: FIX.memoryId, memory_type: "preference", name: FIX.memoryName, note: "synthetic", source_channel: "kakao", status: "approved", created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z" };
   A.byId.clawNavButton.click();
   await tick(80);
-  // #4812 owner contract (asserted by test_claw_chat_first_use_parity_261015):
-  // approved memory stays OUT of the Claw first screen. Entering Claw lands on
-  // the general view with the shared hero, so the panel must be hidden here.
+  // #9658: saved memory lives in Settings now, so entering Claw never shows
+  // it on the first screen; the panel simply loads behind the owner gate.
   checks.MEMORY_PANEL_OUT_OF_FIRST_SCREEN =
-    A.byId.clawApprovedMemory.hidden === true && A.byId.clawApprovedDisclosure.hidden === true;
+    A.byId.clawApprovedMemory.hidden === false;
   if (!checks.MEMORY_PANEL_OUT_OF_FIRST_SCREEN) fail("MEMORY_PANEL_OUT_OF_FIRST_SCREEN");
-  // It appears once the owner leaves the landing for the Claw workbench.
+  // The document form still opens from the manual entry for other paths.
   A.byId.clawManualEntryButton.click();
   await tick(80);
   checks.MEMORY_PANEL_SHOWN_IN_CLAW =

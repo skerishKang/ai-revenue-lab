@@ -532,9 +532,7 @@ html[data-theme="padiem-glass"] body .app-shell[data-state="claw"] .claw-workspa
  * Claw execution and memory state remain server-owned and unchanged. */
 .app-shell:not([data-state="claw"]) :is(
   #clawRunHistoryDisclosure,
-  #clawRunHistory,
-  #clawApprovedDisclosure,
-  #clawApprovedMemory
+  #clawApprovedDisclosure
 ) {
   --claw-disclosure-display: none;
 }
@@ -547,8 +545,8 @@ html[data-theme="padiem-glass"] body .app-shell[data-state="claw"] .claw-workspa
   #clawMemoryReview
 ):not([hidden]),
 .app-shell[data-state="claw"] .claw-workspace[data-view="general"] ~ .conversation .empty-state[hidden] ~ details :is(
-  #clawRunHistory,
-  #clawApprovedMemory
+  #clawRunHistoryDisclosure,
+  #clawApprovedDisclosure
 ):not([hidden]) {
   --claw-disclosure-display: block;
 }

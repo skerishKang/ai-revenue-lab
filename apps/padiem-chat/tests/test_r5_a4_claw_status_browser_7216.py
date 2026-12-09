@@ -381,7 +381,7 @@ def test_claw_status_forwarders_execute_in_headless_chromium_with_zero_console_e
     assert result["retryReadyAfter"] == "claw-retry-ready"
     assert result["execDisabledAfterCooldown"] is False
     assert result["hintHidden"] is False
-    assert result["hintText"] == "claw-error-check-runs"
+    assert result["hintText"] == "claw-error-check-runs-beforeclaw-error-check-runs-linkclaw-error-check-runs-after"
     assert result["hintUncertainBefore"] is False
     assert result["hintUncertain"] is True
     assert result["retryBoxHiddenAfterHint"] is True

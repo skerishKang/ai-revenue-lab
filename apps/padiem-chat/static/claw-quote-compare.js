@@ -380,7 +380,6 @@
     const excelEntry = document.getElementById("clawExcelStartButton");
     const quoteEntry = document.getElementById("clawCompareStartButton");
     const quoteClose = document.getElementById("clawCompareCloseButton");
-    const documentEntry = document.getElementById("clawDocumentStartButton");
     const composerToggle = document.getElementById("clawMobileComposerToggle");
     const composerWrap = document.querySelector(".composer-wrap");
     const mobileMedia = window.matchMedia("(max-width: 600px)");
@@ -425,11 +424,6 @@
       compareRequested = false;
       syncVisibility();
       quoteEntry?.focus();
-    });
-    documentEntry?.addEventListener("click", () => {
-      compareRequested = false;
-      syncVisibility();
-      document.getElementById("clawManualEntryButton")?.click();
     });
     excelDetails?.addEventListener("toggle", () => {
       if (excelDetails.open) {

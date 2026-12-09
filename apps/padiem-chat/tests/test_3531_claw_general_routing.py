@@ -90,15 +90,17 @@ def test_claw_default_view_is_general_not_manual() -> None:
 
 
 def test_manual_workflow_is_explicitly_reachable_only() -> None:
-    # A visible entry control opens the manual view; nothing else does. It
-    # lives in the fixed composer wrap (always on screen), not in the
-    # workspace canvas, so geometry parity with Chat Home is preserved.
+    # #9658 minimal B: no entry control on the Claw start screen. The manual
+    # view opens only through the utility quote path's explicit event; the
+    # guarded nav wiring itself stays.
     facts = manual_entry_facts()
-    for key in (
-        "entry_bar_id", "entry_button_id", "locale_key", "bar_in_wrap",
-        "click_listener", "wire_call", "workspace_title",
-    ):
-        assert facts[key] is True
+    assert facts["entry_bar_id"] is False
+    assert facts["entry_button_id"] is False
+    assert facts["bar_in_wrap"] is False
+    assert facts["click_listener"] is True
+    assert facts["wire_call"] is True
+    assert facts["utility_event_listener"] is True
+    assert facts["workspace_title"] is True
 
 
 def test_general_view_hides_workspace_canvas() -> None:
@@ -106,7 +108,8 @@ def test_general_view_hides_workspace_canvas() -> None:
     # (like manual): any in-flow header above the thread would push the
     # conversation down. The entry bar carries explicit access instead.
     assert workspace_selector_has('.claw-workspace[data-view="general"]') is True
-    assert manual_entry_facts()["entry_bar_lookup_in_nav"] is True
+    # #9658: the entry bar is gone, so nav no longer syncs its visibility.
+    assert manual_entry_facts()["entry_bar_lookup_in_nav"] is False
 
 
 def test_manual_chrome_hidden_unless_manual_view() -> None:

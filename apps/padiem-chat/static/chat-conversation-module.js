@@ -130,6 +130,8 @@
     }
   }
   function showConversation({ preserveClaw = false, restoreSaved = false } = {}) {
+    // #9658: turns shown from here belong to the submitting lane's screen.
+    deps.conversationState?.setOwnerProduct?.(preserveClaw ? deps.PRODUCT_CLAW : deps.PRODUCT_CHAT);
     const conversationPanel = deps.messageList.closest(".conversation");
     // #2505: a Chat send moves to the Chat lane. The switch happens before the
     // landing rule is read, and it keeps the shared conversation.
