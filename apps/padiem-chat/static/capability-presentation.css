@@ -199,13 +199,6 @@
   color: var(--text);
 }
 
-/* Stage duration stays on one line at narrow widths: it never wraps and
- * never pushes the label onto a second line by itself. */
-.capability-stage-time {
-  margin-left: auto;
-  white-space: nowrap;
-}
-
 .capability-turn-state[data-turn-status="needs_confirmation"],
 .capability-turn-state[data-turn-status="unknown"],
 .capability-stage[data-state="failed"] {

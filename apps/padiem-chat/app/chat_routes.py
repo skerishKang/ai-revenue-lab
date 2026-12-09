@@ -1233,6 +1233,12 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                             break
                         first_delta = held["first_delta"]
                         answer_parts.append(first_delta)
+                        if not answer_progress_sent:
+                            answer_progress_sent = True
+                            yield _public_sse("progress", {
+                                "type": "progress", "kind": "answer_started",
+                                "sequence": 1, "label": "답변을 만드는 중이에요",
+                            })
                         yield _public_sse("delta", {"delta": first_delta})
                         round_start = len(answer_parts) - 1
                         _continued = False
