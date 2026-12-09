@@ -94,7 +94,6 @@ def test_glass_theme_preserves_url_authority_and_no_forbidden_storage() -> None:
     assert "history.replaceState" in source.js_members("theme.js")
     assert "URLSearchParams" in source.js_identifiers("theme-init.js")
     forbidden = [
-        "localStorage",
         "sessionStorage",
         "indexedDB",
         "document.cookie",
@@ -106,6 +105,16 @@ def test_glass_theme_preserves_url_authority_and_no_forbidden_storage() -> None:
         text = _js_text(name)
         for token in forbidden:
             assert token not in text
+        # #9646: the one reviewed localStorage use is the background-motion
+        # flag: one key declaration and the closed get/set shapes.
+        assert text.count('var GLASS_BG_MOTION_KEY = "padiem.glass.bgMotion";') == 1, name
+        for line in text.splitlines():
+            if "localStorage" in line:
+                assert (
+                    "window.localStorage.getItem(GLASS_BG_MOTION_KEY)" in line
+                    or 'window.localStorage.setItem(GLASS_BG_MOTION_KEY,"on")' in line
+                    or 'window.localStorage.setItem(GLASS_BG_MOTION_KEY,"off")' in line
+                ), (name, line)
     assert "location.reload" not in source.js_members("theme.js")
 
 
