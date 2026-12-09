@@ -62,8 +62,8 @@
   const TIER_COPY = Object.freeze({
     ko: Object.freeze({
       label: "AI 등급",
-      title: "등급 · 생각 깊이",
-      description: "등급은 계정에서 정해지며 여기서 바꾸지 않습니다.",
+      title: "모델 · 생각 깊이",
+      description: "",
       truth: "더 높은 등급의 모델을 사용하려면 업그레이드가 필요합니다.",
       available: "사용 가능",
       unavailable: "사용 불가",
@@ -77,8 +77,8 @@
     }),
     en: Object.freeze({
       label: "AI tier",
-      title: "Grade · reasoning",
-      description: "Your grade is set by your account and does not change here.",
+      title: "Model · reasoning",
+      description: "",
       truth: "Upgrade is required to use higher-tier models.",
       available: "Available",
       unavailable: "Unavailable",
@@ -131,7 +131,7 @@
   const CUSTOM_COPY = Object.freeze({
     ko: Object.freeze({
       heading: "내 API 키",
-      description: "내 키로 답변을 받아요. Padiem이 제공하는 모델과는 따로 골라 쓸 수 있어요.",
+      description: "Padiem이 제공하는 모델 대신 내 계정의 키로 답변을 받는 기능이에요. 넣는 키는 내가 쓰는 공급처의 API 키이고 요금은 내 키 계정에서 나가요. 키 원문은 저장 뒤 다시 보이지 않으며 서버에 암호화되어 보관돼요.",
       option: "Padiem Custom",
       optionHint: "내 키로 답변 받기",
       modelLabel: "모델",
@@ -140,7 +140,6 @@
       stateLogin: "로그인 필요",
       stateExpired: "세션 만료",
       stateUnavailable: "사용 불가",
-      stateLoading: "확인 중",
       keyLabel: "API 키",
       keyPlaceholder: "API 키를 입력하세요 (16자 이상)",
       keyHint: "키 원문은 저장 후 다시 표시되지 않으며, Padiem 서버에 암호화되어 보관됩니다.",
@@ -188,7 +187,7 @@
     }),
     en: Object.freeze({
       heading: "My API key",
-      description: "Get answers with your own key. Choose it separately from the models Padiem provides.",
+      description: "Get answers with your own account's key instead of the models Padiem provides. The key is your provider's API key and charges go to your own key account. The raw key is never shown again after saving and is stored encrypted on the server.",
       option: "Padiem Custom",
       optionHint: "Get answers with my key",
       modelLabel: "Model",
@@ -197,7 +196,6 @@
       stateLogin: "Sign-in required",
       stateExpired: "Session expired",
       stateUnavailable: "Unavailable",
-      stateLoading: "Checking",
       keyLabel: "API key",
       keyPlaceholder: "Enter your API key (16+ characters)",
       keyHint: "The raw key is shown once and never again; it is stored encrypted on the Padiem server.",
@@ -803,20 +801,37 @@
     return customModelSelect ? String(customModelSelect.value || "").trim() : customModelValue;
   }
 
+  // #9637: last server-confirmed BYOK state shows immediately; refreshes
+  // update it silently and failures keep it. No "checking" state is drawn.
+  let customLastState = null;
+  function customLastKnown() {
+    if (customLastState) return customLastState;
+    try {
+      const parts = String(window.localStorage.getItem("padiem:byok-state") || "").split("|");
+      if (parts[0] === (auth.ownerKey || "") && (parts[1] === "ready" || parts[1] === "key")) customLastState = parts[1];
+    } catch (_) { /* storage is an enhancement */ }
+    return customLastState;
+  }
+  function rememberCustomState(state) {
+    customLastState = state;
+    try { window.localStorage.setItem("padiem:byok-state", (auth.ownerKey || "") + "|" + state); } catch (_) { /* ignore */ }
+  }
+
   function customUsageState() {
     if (!auth.authenticated) {
       if (!auth.loaded || !auth.ready) return "unavailable";
       return auth.sessionState === "expired" ? "expired" : "login";
     }
-    if (customLoadState === "loading" || customLoadState === "idle") return "loading";
     if (customLoadState === "auth") return "expired";
-    if (customLoadState === "unavailable" || !customProvider()) return "unavailable";
-    return customCredential() ? "ready" : "key";
+    if (customLoadState === "ready") return customProvider() ? (customCredential() ? "ready" : "key") : "unavailable";
+    const known = customLastKnown();
+    if (known) return known;
+    return customLoadState === "unavailable" ? "unavailable" : "key";
   }
 
   function customIsSelectable() {
     const state = customUsageState();
-    return state === "ready" || state === "key";
+    return (state === "ready" || state === "key") && customLoadState !== "unavailable";
   }
 
   function errorMessage(data) {
@@ -838,7 +853,7 @@
     if (autoRegisterButton) autoRegisterButton.disabled = true;
     customProviders = [];
     customCredentials = [];
-    customLoadState = "idle";
+    customLoadState = "idle"; customLastState = null;
     customLoadError = "";
     customMutation = null;
     customSelection = null;
@@ -935,7 +950,7 @@
     if (customEndpointHintEl) customEndpointHintEl.textContent = copy.endpointHint;
     if (customRetryButton) customRetryButton.textContent = copy.retry;
     const state = customUsageState();
-    const selectable = state === "ready" || state === "key";
+    const selectable = (state === "ready" || state === "key") && customLoadState !== "unavailable";
     const credential = customCredential();
     // #5824: advanced fields follow an explicit user choice only.
     const provider = customProviderChosen ? customProvider() : null;
@@ -974,12 +989,8 @@
     }
     if (customOptionState) {
       const labels = {
-        ready: copy.stateReady,
-        key: copy.stateKey,
-        loading: copy.stateLoading,
-        login: copy.stateLogin,
-        expired: copy.stateExpired,
-        unavailable: copy.stateUnavailable,
+        ready: copy.stateReady, key: copy.stateKey, login: copy.stateLogin,
+        expired: copy.stateExpired, unavailable: copy.stateUnavailable,
       };
       customOptionState.textContent = labels[state] || copy.stateUnavailable;
       customOptionState.className = "mode-option-state mode-option-state--"
@@ -989,15 +1000,12 @@
     if (customPanel) customPanel.hidden = !auth.authenticated;
     if (customGuestNote) {
       customGuestNote.hidden = auth.authenticated;
-      customGuestNote.textContent = !auth.loaded || !auth.ready
-        ? copy.unavailable
+      customGuestNote.textContent = !auth.loaded || !auth.ready ? copy.unavailable
         : auth.sessionState === "expired" ? copy.authExpired : copy.loginNeeded;
     }
     if (customStatusEl) {
-      // #5824: before any action the screen shows no status line; a status
-      // line appears once a credential exists or the lane cannot be checked.
-      const statusText = state === "loading" ? copy.stateLoading
-        : state === "expired" ? copy.authExpired
+      // #5824/#9637: no status line before any action; never a checking line.
+      const statusText = state === "expired" ? copy.authExpired
         : state === "unavailable" ? (customLoadError || copy.unavailable)
         : credential ? copy.registered : "";
       customStatusEl.textContent = statusText;
@@ -1006,10 +1014,8 @@
     }
 
     const controlsDisabled = busy || !auth.authenticated
-      || state === "loading" || state === "unavailable" || state === "expired";
-    if (customProviderSelect) {
-      customProviderSelect.disabled = controlsDisabled || !customProviders.length;
-    }
+      || state === "unavailable" || state === "expired";
+    if (customProviderSelect) customProviderSelect.disabled = controlsDisabled || !customProviders.length;
     if (customModelSelect) {
       customModelSelect.disabled = controlsDisabled || !provider || !provider.models.length;
     }
@@ -1021,26 +1027,19 @@
       customModelListButton.hidden = !provider || !provider.supports_model_listing;
       customModelListButton.disabled = controlsDisabled || !credential
         || customModelState === "loading";
-      customModelListButton.textContent = customModelState === "loading"
-        ? copy.loadingModels : copy.loadModels;
+      customModelListButton.textContent = customModelState === "loading" ? copy.loadingModels : copy.loadModels;
     }
-    if (customEndpointLabelEl) {
-      customEndpointLabelEl.hidden = !provider || !provider.supports_custom_endpoint;
-    }
+    if (customEndpointLabelEl) customEndpointLabelEl.hidden = !provider || !provider.supports_custom_endpoint;
     if (customEndpointInput) {
       customEndpointInput.hidden = !provider || !provider.supports_custom_endpoint;
       customEndpointInput.disabled = controlsDisabled || !provider;
       customEndpointInput.placeholder = copy.endpointPlaceholder;
     }
-    if (customEndpointHintEl) {
-      customEndpointHintEl.hidden = !provider || !provider.supports_custom_endpoint;
-    }
+    if (customEndpointHintEl) customEndpointHintEl.hidden = !provider || !provider.supports_custom_endpoint;
     if (customTestButton) {
       customTestButton.hidden = !provider || !provider.supports_connection_test || !credential;
-      customTestButton.disabled = controlsDisabled || !credential
-        || customTestState === "testing";
-      customTestButton.textContent = customTestState === "testing"
-        ? copy.testing : copy.test;
+      customTestButton.disabled = controlsDisabled || !credential || customTestState === "testing";
+      customTestButton.textContent = customTestState === "testing" ? copy.testing : copy.test;
     }
     if (customDeleteButton) {
       customDeleteButton.textContent = busy && customMutation === "delete" ? copy.deleteBusy : copy.remove;
@@ -1053,7 +1052,7 @@
       customMessageEl.hidden = !customMessageText;
     }
     if (customRetryButton) {
-      customRetryButton.hidden = !(auth.authenticated && state === "unavailable");
+      customRetryButton.hidden = !(auth.authenticated && customLoadState === "unavailable");
     }
     if (customFocusPending && !controlsDisabled && modePanel && (!modePanel.hidden || document.getElementById("settingsDialog")?.open)) {
       customFocusPending = false;
@@ -1325,7 +1324,7 @@
           endpoint: typeof row.endpoint === "string" ? row.endpoint : "",
           endpoint_is_default: row.endpoint_is_default !== false,
         }));
-      customLoadState = customProviders.length ? "ready" : "unavailable";
+      customLoadState = customProviders.length ? "ready" : "unavailable"; if (customLoadState === "ready") rememberCustomState(customCredentials.length ? "ready" : "key");
       if (!customProviders.length) customLoadError = customCopy().unavailable;
       if (!customProviders.some((row) => row.provider === customProviderId)) {
         // #5824: no provider is selected by default. The advanced section
@@ -1838,6 +1837,7 @@
   function syncModeCopy() {
     if (!modePill || !modePanel) return;
     syncAdminOption();
+    window.PadiemAdminTierSelect?.syncGradeDropdown?.(modePanel);
     const copy = currentModeCopy();
     const custom = customSelection ? customCopy() : null;
     const activeLabel = custom ? custom.option
@@ -2307,7 +2307,7 @@
       : null),
     select: () => selectCustom(),
     open: openCustomCredentials,
-    refresh: refreshCustomStatus,
+    refresh: refreshCustomStatus, hasCredential: () => Boolean(customCredential()),
   });
 
   installModePresentation();

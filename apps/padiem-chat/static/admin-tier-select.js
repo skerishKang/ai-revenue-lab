@@ -5,8 +5,13 @@
  * re-checks on save and on use. Members never see the grade list (hidden by
  * mode-panel-keys) and keep their account-fixed grade and title. This module
  * owns only that administrator branch: product-capabilities.js asks it
- * whether a tier is usable and how the panel heading reads, so the branch
- * does not grow the capabilities file (#7216 cap).
+ * whether a tier is usable, how the panel heading reads, and (#9637) keeps
+ * the administrator grade dropdown in sync, so the branch does not grow the
+ * capabilities file (#7216 cap).
+ *
+ * #9637: the panel title is "모델 · 생각 깊이" for everyone and the old
+ * description sentence is gone. Administrators pick the grade from a
+ * full-width dropdown labelled only "등급" instead of the five cards.
  */
 (() => {
   "use strict";
@@ -24,23 +29,76 @@
     return tier === "admin" || administrator();
   }
 
-  function heading(baseTitle, baseDescription) {
-    if (!administrator()) return { title: baseTitle, description: baseDescription };
-    const english = document.documentElement.lang === "en";
-    return {
-      title: english ? "Grade · model · reasoning" : "등급 · 모델 · 생각 깊이",
-      description: english ? "Choose a grade to check." : "점검할 등급을 고르세요.",
-    };
+  function heading(baseTitle) {
+    return { title: baseTitle, description: "" };
   }
 
-  function syncHeading(panel, baseTitle, baseDescription) {
+  function syncHeading(panel, baseTitle) {
     if (!panel) return;
-    const { title, description } = heading(baseTitle, baseDescription);
+    const { title } = heading(baseTitle);
     const titleEl = panel.querySelector("[data-mode-title]");
     const descriptionEl = panel.querySelector("[data-mode-description]");
     if (titleEl) titleEl.textContent = title;
-    if (descriptionEl) descriptionEl.textContent = description;
+    if (descriptionEl) { descriptionEl.textContent = ""; descriptionEl.hidden = true; }
   }
 
-  window.PadiemAdminTierSelect = Object.freeze({ administrator, status, mayPick, heading, syncHeading });
+  function gradeSelect(panel) {
+    let select = panel.querySelector("#modeAdminGradeSelect");
+    if (select) return select;
+    const list = panel.querySelector(".mode-option-list");
+    const row = document.createElement("label");
+    row.className = "mode-admin-grade-row";
+    row.dataset.adminGradeRow = "true";
+    const label = document.createElement("span");
+    label.textContent = document.documentElement.lang === "en" ? "Grade" : "등급";
+    select = document.createElement("select");
+    select.id = "modeAdminGradeSelect";
+    select.className = "mode-admin-grade-select";
+    select.addEventListener("change", () => {
+      const api = window.PadiemTierSelection;
+      if (!api?.set?.(select.value)) { select.value = api?.get?.() || select.value; return; }
+      api.close?.();
+    });
+    row.append(label, select);
+    if (list) list.before(row); else panel.appendChild(row);
+    return select;
+  }
+
+  function syncGradeDropdown(panel) {
+    if (!panel) return;
+    const select = gradeSelect(panel);
+    const row = select.closest(".mode-admin-grade-row");
+    const isAdmin = administrator();
+    if (row) row.hidden = !isAdmin;
+    const list = panel.querySelector(".mode-option-list");
+    // The dropdown replaces the cards for administrators; members keep the
+    // #9569 hidden list and never see either control.
+    if (list) list.hidden = isAdmin ? true : list.hidden;
+    if (!isAdmin) return;
+    const cards = [...panel.querySelectorAll(".mode-option-list [data-mode-value]")];
+    const wanted = cards.map((card) => {
+      const name = card.querySelector("strong")?.textContent?.trim() || card.dataset.modeValue;
+      const state = card.dataset.modeStatus || "";
+      const mark = card.querySelector(".mode-option-state")?.textContent?.trim() || "";
+      return {
+        value: card.dataset.modeValue,
+        text: state === "available" || !mark ? name : `${name} · ${mark}`,
+        disabled: state === "unavailable",
+      };
+    });
+    const signature = wanted.map((row) => row.value + "|" + row.text + "|" + row.disabled).join(";");
+    if (select.dataset.signature !== signature) {
+      select.dataset.signature = signature;
+      select.replaceChildren(...wanted.map((row) => {
+        const option = document.createElement("option");
+        option.value = row.value;
+        option.textContent = row.text;
+        option.disabled = row.disabled;
+        return option;
+      }));
+    }
+    select.value = window.PadiemTierSelection?.get?.() || "";
+  }
+
+  window.PadiemAdminTierSelect = Object.freeze({ administrator, status, mayPick, heading, syncHeading, syncGradeDropdown });
 })();

@@ -187,7 +187,7 @@ def test_popover_byok_link_opens_settings_at_the_byok_section(browser, server) -
         page.wait_for_timeout(1200)
         link = page.locator("#modeByokSettingsLink")
         assert link.is_visible(), "BYOK settings link must show in the popover"
-        assert "설정에서 등록" in link.inner_text()
+        assert "설정에서 키 등록" in link.inner_text()
         link.click()
         page.wait_for_timeout(600)
         state = page.evaluate(

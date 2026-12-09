@@ -111,7 +111,7 @@ def _custom_section() -> str:
 def test_picker_title_and_byok_copy_match_the_owner_contract() -> None:
     # 패널 제목은 실제 렌더로 관찰한다(국어 화면 기준).
     member = run_capabilities_scenario("mode_tiers")
-    assert member["panelTitle"] == "등급 · 생각 깊이"
+    assert member["panelTitle"] == "모델 · 생각 깊이"
     # 구조 계약(문구 표): BYOK 문구 표 자체는 데이터 계약이라 문자열로 남긴다.
     custom_copy = _custom_copy_block()
     assert 'heading: "내 API 키"' in custom_copy
@@ -254,8 +254,13 @@ def test_customer_key_is_write_only_and_only_last_four_are_rendered() -> None:
     # 구조 계약(부재 금지): 키·쿠키·콘솔 저장과 마지막 4자 이상 렌더는
     # 소스에서만 증명할 수 있어 문자열로 남긴다.
     assert 'customInput' not in _capabilities()
-    for forbidden in ("localStorage", "sessionStorage", "document.cookie", "console."):
+    for forbidden in ("sessionStorage", "document.cookie", "console."):
         assert forbidden not in _capabilities(), forbidden
+    # #9637: the only browser storage use is the last confirmed BYOK state
+    # ("ready"/"key" for the signed-in owner) for the no-flicker first paint;
+    # no key material is ever stored client-side.
+    assert _capabilities().count("localStorage") == 2
+    assert '"padiem:byok-state"' in _capabilities()
     assert 'copy.credential + String(credential.key_last4' not in _capabilities()
     # #5824: the registered state is one line; no key material is rendered and
     # the first open (no credential yet) shows no status line at all — observed.

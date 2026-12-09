@@ -12,11 +12,21 @@
 }
 .conversation-option-fields label {
   display: grid;
+  flex: 0 1 auto;
   gap: 4px;
   min-inline-size: 0;
   max-inline-size: 100%;
   font-size: .75rem;
   color: var(--muted);
+}
+/* #9637: the model field shrinks (ellipsis) so model + depth stay on one
+   line inside the panel width. */
+.conversation-option-fields label[data-conversation-model-field] {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+}
+.conversation-option-fields label[data-conversation-depth-field] {
+  flex: 0 0 auto;
 }
 .conversation-option-fields select,
 .conversation-option-fields input {
@@ -28,6 +38,13 @@
   background: transparent;
   color: var(--text);
   font: inherit;
+}
+.conversation-option-fields select {
+  inline-size: 100%;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .conversation-option-fields option {
   background: Canvas;

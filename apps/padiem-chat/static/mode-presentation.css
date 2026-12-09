@@ -494,3 +494,38 @@ html[data-theme="padiem-glass"] .mode-custom-retry {
     min-height: 44px;
   }
 }
+
+/* #9637: administrator grade dropdown (full width, label "등급" only). */
+.mode-admin-grade-row {
+  display: grid;
+  gap: 4px;
+  margin-block: 0 8px;
+  font-size: .75rem;
+  color: var(--muted);
+}
+
+.mode-admin-grade-row[hidden] {
+  display: none;
+}
+
+.mode-admin-grade-select {
+  inline-size: 100%;
+  min-block-size: 32px;
+  padding-inline: 6px;
+  border: 1px solid currentColor;
+  border-radius: .35rem;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+}
+
+.mode-admin-grade-select option {
+  background: Canvas;
+  color: CanvasText;
+}
+
+@media (max-width: 720px) {
+  .mode-admin-grade-select {
+    min-height: 44px;
+  }
+}
