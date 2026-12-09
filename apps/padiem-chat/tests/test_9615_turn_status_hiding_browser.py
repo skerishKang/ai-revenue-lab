@@ -203,3 +203,38 @@ def test_unknown_state_chip_says_no_final_report(browser_page) -> None:
     assert result["ok"] is True, result
     assert result["state"] == "unknown", result
     assert "결과 보고 없음" in result["text"], result
+
+
+def test_done_state_chip_shows_continuation_count(browser_page) -> None:
+    """#9615 3차: 자동 이어가기 횟수가 칩에 보이고, 없으면 붙지 않는다."""
+    page = browser_page
+    _add_article(page)
+    result = page.evaluate("""() => {
+      const lifecycle = window.PadiemChatLifecycle;
+      if (!lifecycle || !lifecycle.renderTurnStateChip) return { skipped: true };
+      const article = document.querySelector('.assistant-message');
+      const card = document.createElement('section');
+      card.className = 'capability-kit';
+      card.dataset.orchestrationUi = 'kit';
+      const header = document.createElement('div');
+      header.className = 'capability-kit-header';
+      card.appendChild(header);
+      article.querySelector('.assistant-body').prepend(card);
+      const ok = lifecycle.renderTurnStateChip(article, {
+        turn_status: 'in_progress', turn_status_detail: 'next: 출력 확인',
+        auto_continuation_count: 2,
+      });
+      let chip = article.querySelector('[data-turn-status-chip]');
+      const withCount = chip ? chip.textContent : null;
+      lifecycle.renderTurnStateChip(article, { turn_status: 'complete' });
+      chip = article.querySelector('[data-turn-status-chip]');
+      return { skipped: false, ok, withCount,
+               withoutCount: chip ? chip.textContent : null,
+               state: chip ? chip.dataset.turnStatus : null };
+    }""")
+    assert result["skipped"] is False, result
+    assert result["ok"] is True, result
+    assert "진행 중" in result["withCount"], result
+    assert "이어가기 2회" in result["withCount"], result
+    assert "이어가기" not in result["withoutCount"], result
+    assert result["state"] == "complete", result

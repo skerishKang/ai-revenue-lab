@@ -139,11 +139,13 @@ def test_chat_stream_prep_helpers_are_called_in_order() -> None:
         ),
         key=lambda node: node.lineno,
     )
+    # #9615 3차: dispatch_prepare runs once at intake and once per continuation round.
     assert [node.func.id for node in helper_calls] == [
         "_api_chat_stream_intake", "_api_chat_stream_context",
         "_api_chat_stream_custom", "_api_chat_stream_preflight",
         "_api_chat_stream_calendar", "_api_chat_stream_grounding",
-        "_api_chat_stream_dispatch_prepare", "_api_chat_stream_response",
+        "_api_chat_stream_dispatch_prepare", "_api_chat_stream_dispatch_prepare",
+        "_api_chat_stream_response",
     ]
 
 
