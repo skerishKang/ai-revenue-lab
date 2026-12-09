@@ -25,28 +25,9 @@ jobs:
       actions: write
       contents: read
     steps:
+      - uses: actions/checkout@v4
       - name: Dispatch and watch the full browser QA lane set
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          previous=$(gh run list -w b62-browser-qa-unified.yml -L 1 \
-            --json databaseId -q '.[0].databaseId // 0')
-          gh workflow run b62-browser-qa-unified.yml
-          run_id=0
-          for _ in $(seq 1 60); do
-            latest=$(gh run list -w b62-browser-qa-unified.yml -L 1 \
-              --json databaseId -q '.[0].databaseId // 0')
-            if [ "$latest" != "0" ] && [ "$latest" != "$previous" ]; then
-              run_id=$latest
-              break
-            fi
-            sleep 10
-          done
-          if [ "$run_id" = "0" ]; then
-            echo "B62_NIGHTLY_BROWSER_QA_RUN=NOT_DISPATCHED" >&2
-            exit 1
-          fi
-          echo "B62_NIGHTLY_BROWSER_QA_RUN=$run_id"
-          gh run watch "$run_id" --exit-status
+        run: python3 .github/scripts/b62_nightly_dispatch.py
