@@ -299,19 +299,23 @@
         }
         // #9658: keep the duplicate-run guidance, and make the run-history
         // phrase a link into the Library where the history now lives.
-        const runsLink = document.createElement("a");
-        runsLink.href = "#padiem-library";
-        runsLink.textContent = deps.clawT("claw-error-check-runs-link");
-        runsLink.addEventListener("click", (event) => {
-          event.preventDefault();
-          document.getElementById("filesNavButton")?.click();
-        });
         clawRetryHint.dataset.localeKey = "";
-        clawRetryHint.replaceChildren(
-          document.createTextNode(deps.clawT("claw-error-check-runs-before")),
-          runsLink,
-          document.createTextNode(deps.clawT("claw-error-check-runs-after")),
-        );
+        if (typeof document.createTextNode === "function" && typeof clawRetryHint.replaceChildren === "function") {
+          const runsLink = document.createElement("a");
+          runsLink.href = "#padiem-library";
+          runsLink.textContent = deps.clawT("claw-error-check-runs-link");
+          runsLink.addEventListener("click", (event) => {
+            event.preventDefault();
+            document.getElementById("filesNavButton")?.click();
+          });
+          clawRetryHint.replaceChildren(
+            document.createTextNode(deps.clawT("claw-error-check-runs-before")),
+            runsLink,
+            document.createTextNode(deps.clawT("claw-error-check-runs-after")),
+          );
+        } else {
+          clawRetryHint.textContent = deps.clawT("claw-error-check-runs");
+        }
         clawRetryHint.hidden = false;
         setClawButtonsBusy(deps.clawInFlight);
       }
