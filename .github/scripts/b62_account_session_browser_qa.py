@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import json
 import os
+import time
 from pathlib import Path
 from typing import Any, Awaitable
 from urllib.parse import urlparse
@@ -33,6 +34,33 @@ def _is_api_request(url: str) -> bool:
     except ValueError:
         return False
     return path == "/api" or path.startswith("/api/")
+
+
+# Background polls are re-issued on every load and poll cycle, so an abort
+# while the page unloads loses nothing: the next load simply refetches.
+# Only GET aborts on exactly these paths are deferred, and only when a
+# main-frame navigation follows the abort (see the case evaluation).
+# Real HTTP failures, POST aborts, and untied aborts still fail the case.
+BACKGROUND_ABORT_PATHS = frozenset({"/api/chat/feedback", "/api/chat/news/unread"})
+BACKGROUND_ABORT_NAV_WINDOW_SECONDS = 2.0  # tier-limit-keep: 3 abort/navigation event ordering tolerance around page unload
+
+
+def _is_background_abort(method: str, url: str, failure: str) -> bool:
+    if failure != "net::ERR_ABORTED" or method.upper() != "GET":
+        return False
+    try:
+        path = urlparse(url).path
+    except ValueError:
+        return False
+    return path in BACKGROUND_ABORT_PATHS
+
+
+def _abort_tied_to_navigation(aborted_at: float, navigation_times) -> bool:
+    return any(
+        -BACKGROUND_ABORT_NAV_WINDOW_SECONDS <= nav_at - aborted_at
+        <= BACKGROUND_ABORT_NAV_WINDOW_SECONDS
+        for nav_at in navigation_times
+    )
 
 
 # #5917/#5980 answered the whole PC pairing surface at the route layer because a
@@ -566,6 +594,8 @@ async def _run_case(theme: str, viewport_name: str, case: str) -> dict[str, Any]
     stubbed_hosts: set[str] = set()
     page_errors: list[str] = []
     request_failures: list[str] = []
+    background_aborts: list[tuple[float, str]] = []
+    navigation_times: list[float] = []
     # The case's assertions finish before teardown begins. An aborted request
     # seen after that point is the browser being closed, not a product failure.
     assertions_complete = False
@@ -585,6 +615,12 @@ async def _run_case(theme: str, viewport_name: str, case: str) -> dict[str, Any]
             failure = str(request.failure or "request failed")
             if "/auth/google/start" in request.url:
                 return
+            if _is_background_abort(request.method, request.url, failure):
+                # Deferred: counted only if no main-frame navigation ties
+                # the abort to a page unload (evaluated before the verdict).
+                background_aborts.append(
+                    (time.monotonic(), f"{request.method} {request.url} :: {failure}"))
+                return
             if failure != "net::ERR_ABORTED":
                 request_failures.append(f"{request.method} {request.url} :: {failure}")
                 return
@@ -598,6 +634,12 @@ async def _run_case(theme: str, viewport_name: str, case: str) -> dict[str, Any]
             request_failures.append(f"{request.method} {request.url} :: {failure}")
 
         page.on("requestfailed", _request_failed)
+
+        def _navigated(frame):
+            if frame.parent_frame is None:
+                navigation_times.append(time.monotonic())
+
+        page.on("framenavigated", _navigated)
 
         await _install_static_font_stubs(page, stubbed_hosts)
         await _install_pairing_read_override(page)
@@ -718,6 +760,9 @@ async def _run_case(theme: str, viewport_name: str, case: str) -> dict[str, Any]
             }
 
         await _assert_no_overflow(page, label)
+        for aborted_at, entry in background_aborts:
+            if not _abort_tied_to_navigation(aborted_at, navigation_times):
+                request_failures.append(entry)
         if page_errors or request_failures:
             raise AssertionError(
                 f"browser errors at {label}: page_errors={page_errors}, request_failures={request_failures}"
