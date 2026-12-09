@@ -141,6 +141,39 @@ def _scout_response_format(platform_provider_id: Any) -> dict[str, str] | None:
     return None
 
 
+def free_rank_stream_kwargs(*, model_id: str, upstream_model: str, provider: str,
+                            platform_provider_id: str, messages: list[dict[str, Any]],
+                            max_tokens: int, transport: Any = None) -> dict[str, Any]:
+    """Streaming-call arguments shared by the free-rank JSON lanes.
+
+    Both lanes ask for a short bounded JSON reply and never ask for deep
+    reasoning on this path. The effort value "none" was rejected with
+    HTTP 400 by several free ranks in production (#9586 second
+    correction), and no smaller effort value is verified for those
+    endpoints, so no reasoning field is sent at all: an empty depth
+    suppresses the registry default on the platform lane while putting
+    nothing on the wire. A fieldless reply may still reason by the
+    provider default; the caller's raised output bound keeps its JSON
+    intact. Documented JSON-mode providers also get response_format;
+    every other provider keeps the prompt-only JSON instruction.
+    """
+    kwargs: dict[str, Any] = {
+        "model_id": model_id,
+        "upstream_model": upstream_model,
+        "provider": provider,
+        "platform_provider_id": platform_provider_id,
+        "messages": messages,
+        "max_tokens": max_tokens,
+        "conversation_depth": WireDepth(),
+    }
+    response_format = _scout_response_format(platform_provider_id)
+    if response_format is not None:
+        kwargs["response_format"] = response_format
+    if transport is not None:
+        kwargs["transport"] = transport
+    return kwargs
+
+
 def _setting_seconds(name: str, default: float) -> float:
     raw = os.environ.get(name)
     if raw is None or not str(raw).strip():
@@ -464,28 +497,17 @@ class FormalFreeScoutClient:
             primary.platform_provider_id if primary is not None else ""
         )
         # A scout draft is a short bounded JSON reply: never ask for deep
-        # reasoning on this path. The effort value "none" was rejected with
-        # HTTP 400 by several free ranks in production (#9586 second
-        # correction), and no smaller effort value is verified for those
-        # endpoints, so the scout sends no reasoning field at all: an empty
-        # depth suppresses the registry default on the platform lane while
-        # putting nothing on the wire. A fieldless reply may still reason
-        # by the provider default; the raised output bound keeps its JSON
-        # intact. The chat depth behaviour itself is unchanged.
-        call_kwargs: dict[str, Any] = {
-            "model_id": current["model_id"],
-            "upstream_model": current["upstream_model"],
-            "provider": current["provider"],
-            "platform_provider_id": provider_id,
-            "messages": messages,
-            "max_tokens": SCOUT_MAX_OUTPUT_TOKENS,
-            "conversation_depth": WireDepth(),
-        }
-        response_format = _scout_response_format(provider_id)
-        if response_format is not None:
-            call_kwargs["response_format"] = response_format
-        if self.transport is not None:
-            call_kwargs["transport"] = self.transport
+        # reasoning on this path (see free_rank_stream_kwargs). The chat
+        # depth behaviour itself is unchanged.
+        call_kwargs = free_rank_stream_kwargs(
+            model_id=current["model_id"],
+            upstream_model=current["upstream_model"],
+            provider=current["provider"],
+            platform_provider_id=provider_id,
+            messages=messages,
+            max_tokens=SCOUT_MAX_OUTPUT_TOKENS,
+            transport=self.transport,
+        )
         stream = call(**call_kwargs)
         parts: list[str] = []
         first_token_at: int | None = None
