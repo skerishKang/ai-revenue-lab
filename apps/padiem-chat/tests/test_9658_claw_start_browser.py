@@ -43,8 +43,10 @@ def serve_asset(route, path):
 
 
 class ClawStartFixture:
-    def __init__(self, execute_abort=False):
+    def __init__(self, execute_abort=False, authenticated=True):
         self.execute_abort = execute_abort
+        self.authenticated = authenticated
+        self.memory_requests = 0
         self.sent = []
 
     def route(self, route):
@@ -53,6 +55,10 @@ class ClawStartFixture:
         if url.netloc != urlsplit(ORIGIN).netloc:
             return route.abort()
         if path == "/api/auth/status":
+            if not self.authenticated:
+                return route.fulfill(json={"ok": True, "ready": True, "authenticated": False,
+                    "user": None, "member_grade": "free", "history_ready": False,
+                    "project_files_ready": False, "session_state": "guest"})
             return route.fulfill(json={"ok": True, "ready": True, "authenticated": True,
                 "user": {"name": "시험 계정", "email": "tester@example.test"},
                 "member_grade": "max", "history_ready": True,
@@ -79,6 +85,8 @@ class ClawStartFixture:
                 'event: delta\ndata: {"delta":"시험 답변"}\n\n'
                 'event: done\ndata: {"done":true,"conversation_id":"' + CID + '","answer":"시험 답변"}\n\n'
             ))
+        if path.startswith("/api/claw/memory"):
+            self.memory_requests += 1
         if path == "/api/claw/memory" and route.request.method == "GET":
             return route.fulfill(json={"ok": True, "memories": [
                 {"memory_id": "mem-1", "memory_type": "preference", "name": "선호도 메모",
@@ -202,6 +210,7 @@ def test_saved_memory_in_settings_and_run_history_in_library():
         expect(page.locator("#clawApprovedMemory")).to_be_visible()
         expect(page.locator("#clawApprovedMemoryTitle")).to_have_text("저장한 메모리")
         expect(page.locator("#clawApprovedList")).to_contain_text("선호도 메모")
+        assert fixture.memory_requests >= 1  # signed-in owner: the list loads
         assert page.evaluate(
             "() => document.getElementById('clawApprovedMemory')"
             ".closest('#savedMemorySettingsSection') !== null") is True
@@ -239,3 +248,22 @@ def test_failure_hint_links_to_library_run_history():
         page.wait_for_function(
             "() => document.querySelector('.app-shell')?.dataset.state === 'library'", timeout=15000)
         expect(page.locator("#libraryView")).to_be_visible()
+
+
+def test_guest_saved_memory_stays_hidden_without_any_memory_request():
+    # Pair of test_saved_memory_in_settings_and_run_history_in_library: a
+    # guest opening Settings sees no saved-memory panel and the page never
+    # requests the memory list or any memory detail.
+    fixture = ClawStartFixture(authenticated=False)
+    with sync_playwright() as playwright, playwright.chromium.launch(headless=True) as browser:
+        page = browser.new_page(viewport={"width": 1440, "height": 900}, service_workers="block")
+        page.route("**/*", fixture.route)
+        page.goto(ORIGIN + "/")
+        page.wait_for_function(
+            "() => document.querySelector('.app-shell')?.dataset.state === 'home'", timeout=15000)
+        page.evaluate("document.getElementById('settingsButton').click()")
+        expect(page.locator("#settingsDialog")).to_be_visible(timeout=15000)
+        expect(page.locator("#clawApprovedMemory")).to_be_hidden()
+        page.wait_for_timeout(1000)
+        assert page.evaluate("document.getElementById('clawApprovedMemory').hidden") is True
+        assert fixture.memory_requests == 0

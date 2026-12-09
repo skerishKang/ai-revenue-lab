@@ -465,17 +465,22 @@ function decisionPosts(requests) {
   A.fixture.memoryDetail = { memory_id: FIX.memoryId, memory_type: "preference", name: FIX.memoryName, note: "synthetic", source_channel: "kakao", status: "approved", created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z" };
   A.byId.clawNavButton.click();
   await tick(80);
-  // #9658: saved memory lives in Settings now, so entering Claw never shows
-  // it on the first screen; the panel simply loads behind the owner gate.
-  checks.MEMORY_PANEL_OUT_OF_FIRST_SCREEN =
+  // #9658: saved memory lives in Settings now. The panel is NOT on the Claw
+  // first screen (its node sits in the settings section — pinned by
+  // test_saved_memory_lives_in_settings_not_the_start_screen); here it only
+  // proves the panel loaded behind the owner gate (hidden === false).
+  checks.MEMORY_PANEL_ONLY_IN_SETTINGS =
     A.byId.clawApprovedMemory.hidden === false;
-  if (!checks.MEMORY_PANEL_OUT_OF_FIRST_SCREEN) fail("MEMORY_PANEL_OUT_OF_FIRST_SCREEN");
-  // The document form still opens from the manual entry for other paths.
+  if (!checks.MEMORY_PANEL_ONLY_IN_SETTINGS) fail("MEMORY_PANEL_ONLY_IN_SETTINGS");
+  // The document form still opens from the manual entry for other paths, and
+  // the settings panel stays loaded behind the gate.
   A.byId.clawManualEntryButton.click();
   await tick(80);
-  checks.MEMORY_PANEL_SHOWN_IN_CLAW =
-    A.byId.clawApprovedMemory.hidden === false && A.byId.clawApprovedDisclosure.hidden === false;
-  if (!checks.MEMORY_PANEL_SHOWN_IN_CLAW) fail("MEMORY_PANEL_SHOWN_IN_CLAW");
+  checks.MEMORY_PANEL_LOADED_AND_FORM_OPEN =
+    A.byId.clawApprovedMemory.hidden === false
+    && A.byId.clawApprovedDisclosure.hidden === false
+    && A.byId.clawManualForm.hidden === false;
+  if (!checks.MEMORY_PANEL_LOADED_AND_FORM_OPEN) fail("MEMORY_PANEL_LOADED_AND_FORM_OPEN");
   const memoryCards = A.byId.clawApprovedList.children.filter((c) => String(c.className).indexOf("claw-approved-card") >= 0);
   checks.MEMORY_LIST_RENDERED = memoryCards.length === 1;
   if (!checks.MEMORY_LIST_RENDERED) fail("MEMORY_LIST_RENDERED");
@@ -763,8 +768,8 @@ def test_behavioural_memory_state_transitions() -> None:
     assert payload.get("ok") is True, payload
     checks = payload["checks"]
     for name in (
-        "MEMORY_PANEL_OUT_OF_FIRST_SCREEN",
-        "MEMORY_PANEL_SHOWN_IN_CLAW",
+        "MEMORY_PANEL_ONLY_IN_SETTINGS",
+        "MEMORY_PANEL_LOADED_AND_FORM_OPEN",
         "MEMORY_LIST_RENDERED",
         "MEMORY_DISCLOSURE_CLOSED_BEFORE",
         "MEMORY_DETAIL_OPENS_DISCLOSURE",
