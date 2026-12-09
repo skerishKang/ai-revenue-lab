@@ -187,8 +187,11 @@ def test_the_calendar_hit_target_and_stacking_fixes_are_preserved() -> None:
     css = _css(CALENDAR_CSS)
     assert _declares(_rule(css, ".calendar-record-field input,"), "min-height: 44px")
     assert _declares(_rule(css, ".calendar-record-field select {"), "min-height: 44px")
-    assert _declares(_rule(css, ".calendar-refresh-button {"), "min-height: 44px")
-    assert _declares(_rule(css, ".calendar-tab {"), "min-height: 44px")
+    # #9566 PR3: refresh/tab floors live in the common frame sheet now.
+    frame = _css("tool-frame.css")
+    assert _declares(_rule(frame, ".tool-icon-button {"), "height: 44px")
+    assert _declares(_rule(frame, ".tool-tab {"), "min-height: 44px")
+    assert _declares(_rule(css, ".calendar-tab {"), "min-width: 44px")
     assert _declares(_rule(css, ".calendar-range-button {"), "min-height: 44px")
     assert _declares(_rule(css, ".calendar-record-submit {"), "min-height: 44px")
     # #4501: the decoration lift survives verbatim, and this slice adds no layers.
@@ -203,7 +206,7 @@ def test_the_calendar_hit_target_and_stacking_fixes_are_preserved() -> None:
 
 def test_the_automation_markup_still_owns_its_controls() -> None:
     html = index_html()
-    band = html[html.index('id="clawAutomation"') : html.index('<section class="calendar-view"')]
+    band = html[html.index('id="clawAutomation"') : html.index('<section class="calendar-view')]
     for selector in (
         "clawAutomationCreateToggle",
         "clawAutomationCreateForm",
@@ -226,7 +229,7 @@ def test_the_stored_setting_is_still_never_presented_as_live_execution() -> None
     # The floor must not drag the copy with it: the scheduler note and the
     # owner-gating wording are the #2833 hold, not decoration.
     html = index_html()
-    band = html[html.index('id="clawAutomation"') : html.index('<section class="calendar-view"')]
+    band = html[html.index('id="clawAutomation"') : html.index('<section class="calendar-view')]
     assert 'id="clawAutomationSchedulerNote"' in band
     assert "자동으로 작업하기 기능이 이미 켜졌다는" in band
     assert 'id="clawAutomation"' in html

@@ -337,7 +337,7 @@
      전수 동일) :root 하나로 충분하고 테마 블록에서 덮지 않는다 —
      --dialog-dim처럼 예외만 두는 것과 같은 취지다. 값은 치환 전 사용처
      리터럴 그대로다. */
-  /* #7811 token-family --calendar sha256=7bd1f8962c8345ebb08d6fd8966a5fb37fb15835b171eddf7e0cd17c63aace33 */
+  /* #7811 token-family --calendar sha256=0df150c5c04a7086c31d62b49d38c96781363598b2c98991939d1079a982beaf */
   --calendar-paper: #fff;
   --calendar-error-border: rgba(214, 108, 108, .38);
   --calendar-error-bg: rgba(214, 108, 108, .08);
@@ -350,6 +350,10 @@
   --calendar-submit-bg: rgba(121, 188, 231, .18);
   --calendar-nav-current-bg: rgba(121, 188, 231, .22);
   --calendar-focus-outline: #3c80ae;
+  /* 주요 단추(기록·일정 저장) 초점 전용. 상세 카드는 다섯 테마 모두 같은
+     밝은 고정 팔레트라 테마와 무관하게 이 값을 쓴다(실측은
+     test_9566_calendar_frame_computed.py). */
+  --calendar-submit-focus-outline: #2f6f99;
   --calendar-editor-outline: #396e92;
   --calendar-today-text: #24658f;
   --calendar-visual-border: rgba(149,173,192,.30);

@@ -23,13 +23,7 @@
   z-index: 2;
   flex-direction: column;
   gap: 14px;
-  padding: 28px clamp(18px, 4vw, 44px) 40px;
-  margin: 0 auto;
-  /* #9566: 자체 960px 폭 규칙을 지우고 공통 틀 폭 토큰을 읽는다(유리가 아닌
-     테마의 기본값은 대화 판과 같은 식). 좁은 창 값은 shared-six-panel-frame.css
-     의 좁은 창 규칙이 이긴다. */
-  width: var(--padiem-six-panel-width, min(var(--workspace-width, 1000px), calc(100% - 64px)));
-  box-sizing: border-box;
+  /* #9566 PR3: 폭·여백·안쪽 상자는 공통 틀 .tool-view가 공급한다. */
 }
 
 .app-shell[data-state="calendar"] .calendar-view {
@@ -72,90 +66,25 @@ html[data-theme="padiem-glass"] .sidebar {
 
 /* ── Header ──────────────────────────────────────────────────────────── */
 
-.calendar-view-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-}
+/* #9566 PR3: 머리글·머리표·제목은 공통 틀 .tool-head / .tool-kicker /
+   .tool-title이 공급한다. 오류 줄 배치 규칙(아래 #5023/#5028)은
+   .calendar-view-header 클래스를 계속 쓴다. */
 
-.calendar-view-kicker {
-  margin: 0 0 4px;
-  font-size: 11px;
-  letter-spacing: 0.08em;
-  opacity: 0.55;
-}
-
-.calendar-view-title {
-  margin: 0;
-  font-size: 22px;
-  font-weight: 600;
-}
-
-.calendar-refresh-button {
-  border: 1px solid var(--line);
-  background: var(--card-bg);
-  color: inherit;
-  border-radius: var(--radius-sm);
-  font: inherit;
-  font-size: 15px;
-  line-height: 1;
-  padding: 8px 12px;
-  cursor: pointer;
-  /* #4515: the ↻ glyph is 15px, so the shipped box measured 33px tall and 38px
-     wide — below the 44x44 CSS px touch-target minimum. Grow the hit area only;
-     the glyph keeps its size and the box stays centred on it. */
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 44px;
-  min-height: 44px;
-}
+/* #9566 PR3: 새로고침 단추는 공통 틀 .tool-icon-button(44px 상자)이 공급한다. */
 
 .calendar-refresh-button:hover {
   border-color: var(--accent-strong);
 }
 
-.calendar-view-help {
-  margin: 0;
-  font-size: 13px;
-  opacity: 0.7;
-}
+/* #9566 PR3: 도움 문구는 공통 틀 .tool-desc가 공급한다(표시는 기존대로 숨김). */
 
 /* ── Tabs ────────────────────────────────────────────────────────────── */
 
-.calendar-tabs {
-  display: flex;
-  gap: 6px;
-  border-bottom: 1px solid var(--line);
-}
-
+/* #9566 PR3: 탭 줄과 탭은 공통 틀 .tool-tabs / .tool-tab이 공급한다.
+   한 글자 탭(일/주/월)의 44px 너비 바닥(#4515)과 포인터 표식만 남긴다. */
 .calendar-tab {
-  border: none;
-  border-bottom: 2px solid transparent;
-  background: none;
-  color: inherit;
-  font: inherit;
-  font-size: 14px;
-  padding: 8px 14px;
-  cursor: pointer;
-  opacity: 0.7;
-  /* #4515: the tab measured 40.4px tall, and a one-character label (일/주/월)
-     collapsed to 32.25px wide. The 44px floor is a hit-area floor, not a type
-     change: the label keeps its 14px size and stays centred, and the 2px
-     selected underline still sits on the tablist's own bottom border. */
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   min-width: 44px;
-  min-height: 44px;
-}
-
-.calendar-tab[aria-selected="true"] {
-  border-bottom-color: var(--accent-strong);
-  color: var(--accent-strong);
-  font-weight: 700;
-  opacity: 1;
+  cursor: pointer;
 }
 
 .calendar-range-navigation {
@@ -527,6 +456,14 @@ html[data-theme="padiem-glass"] .sidebar {
   opacity: 0.6;
 }
 
+/* #9566 PR3: 캘린더 주요 단추(.tool-primary 병행) 초점. 상세 카드는 다섯
+   테마 모두 같은 밝은 고정 팔레트라 공통 틀 토큰 대신 캘린더 전용 토큰을
+   쓴다(대비 실측은 test_9566_calendar_frame_computed.py). */
+.app-shell[data-state="calendar"] .calendar-record-submit.tool-primary:focus-visible {
+  outline: 3px solid var(--calendar-submit-focus-outline);
+  outline-offset: 2px;
+}
+
 .calendar-record-status {
   margin: 10px 0 0;
   font-size: 12px;
@@ -569,19 +506,7 @@ html[data-theme="padiem-glass"] #calendarNavButton[aria-current="page"] {
 }
 
 @media (max-width: 720px) {
-  .calendar-view {
-    padding: 20px 16px 32px;
-  }
-
-  .calendar-tabs {
-    overflow-x: auto;
-  }
-
-  .calendar-tab {
-    flex: 0 0 auto;
-    padding-inline: 10px;
-  }
-
+  /* #9566 PR3: 좁은 화면 여백·탭 가로 스크롤·탭 크기는 공통 틀이 공급한다. */
   .calendar-range-label {
     min-width: 0;
     flex: 1 1 auto;
@@ -635,24 +560,7 @@ html[data-theme="padiem-glass"] body .app-shell[data-state="calendar"] .calendar
   color: #355d79;
   font-weight: 650;
 }
-html[data-theme="padiem-glass"] body .app-shell[data-state="calendar"] .calendar-tabs {
-  gap: 7px;
-  padding: 4px 0 9px;
-  border-bottom: 1px solid #d0dce5;
-}
-html[data-theme="padiem-glass"] body .app-shell[data-state="calendar"] .calendar-tab {
-  min-width: 49px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  padding: 8px 12px;
-  color: #586b7b;
-  opacity: 1;
-}
-html[data-theme="padiem-glass"] body .app-shell[data-state="calendar"] .calendar-tab[aria-selected="true"] {
-  border-color: #bfd5e4;
-  background: #e3edf5;
-  color: #315c7a;
-}
+/* #9566 PR3: 유리 테마 탭 상자 모양은 지운다 — 공통 틀 밑줄 탭으로 통일한다. */
 @media (min-width: 1440px) {
  html[data-theme="padiem-glass"] body .app-shell[data-state="calendar"] .calendar-view {
    width: min(1200px, calc(100vw - var(--workspace-rail, 252px) - clamp(48px, 4vw, 72px) - clamp(360px, 32vw, 560px) - 48px));
@@ -812,20 +720,38 @@ html[data-theme="padiem-glass"] body .app-shell[data-state="calendar"] .calendar
 }
 .app-shell[data-state="calendar"] .calendar-record.calendar-record--overlay {
   display: block;
-  position: absolute;
-  top: 175px;
-  left: 50%;
-  transform: translateX(-50%);
-  width: min(460px, calc(100% - 24px));
-  max-height: min(680px, calc(100vh - 190px));
+  /* #9566 PR3: 좁은 화면은 아래에서 올라오는 전폭 시트. 넓은 화면은 아래
+     @media (min-width: 1100px)에서 오른쪽 칸 고정으로 바뀐다. */
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  top: auto;
+  transform: none;
+  width: auto;
+  max-height: min(680px, calc(100dvh - 24px));
   min-height: 0;
   overflow-y: auto;
   z-index: 50;
   padding: 16px 18px;
   border: 1px solid var(--calendar-overlay-border);
-  border-radius: 18px;
+  border-bottom: 0;
+  border-radius: 18px 18px 0 0;
   background: var(--calendar-overlay-bg);
   box-shadow: var(--calendar-overlay-shadow);
+}
+@media (min-width: 1100px) {
+  .app-shell[data-state="calendar"] .calendar-record.calendar-record--overlay {
+    position: absolute;
+    left: auto;
+    right: clamp(18px, 4vw, 44px);
+    bottom: auto;
+    top: 175px;
+    width: min(460px, calc(100% - 48px));
+    max-height: min(680px, calc(100vh - 190px));
+    border-bottom: 1px solid var(--calendar-overlay-border);
+    border-radius: 18px;
+  }
 }
 .app-shell[data-state="calendar"] .calendar-record--overlay .calendar-record-hint { display: none; }
 .app-shell[data-state="calendar"] .calendar-editor-bar {
@@ -871,10 +797,6 @@ html[data-theme="padiem-glass"] body .app-shell[data-state="calendar"] .calendar
 .app-shell[data-state="calendar"] .calendar-day-hour:hover { background: var(--control-wash-hover); }
 .app-shell[data-state="calendar"] .calendar-error { margin: 8px 0; }
 @media (max-width:720px) {
-  .app-shell[data-state="calendar"] .calendar-record.calendar-record--overlay {
-    top: 100px;
-    max-height: calc(100vh - 140px);
-  }
   .app-shell[data-state="calendar"] .calendar-visual { height: clamp(300px,48vh,480px); min-height: 300px; }
 }
 
@@ -970,7 +892,7 @@ html[data-theme="padiem-glass"] body .app-shell[data-state="calendar"] .calendar
      shared column rule below cannot turn this row into a centred column. */
   row-gap: 0;
 }
-.app-shell[data-state="calendar"] .calendar-view-header > div > .calendar-view-kicker {
+.app-shell[data-state="calendar"] .calendar-view-header > div > .tool-kicker {
   flex-basis: 100%;
 }
 .app-shell[data-state="calendar"] .calendar-view-header > div > .calendar-error {

@@ -38,6 +38,16 @@ def _css() -> str:
     return re.sub(r"/\*.*?\*/", "", sheets.sheet("calendar.css"), flags=re.DOTALL)
 
 
+# #9566 PR3: refresh/tab geometry now lives in the common frame sheet.
+ICON = r"\.tool-icon-button\s*\{"
+TOOL_TAB = r"\.tool-tab\s*\{"
+TOOL_TAB_SELECTED_AFTER = r"\.tool-tab\[aria-selected=\"true\"\]::after\s*\{"
+
+
+def _frame_css() -> str:
+    return re.sub(r"/\*.*?\*/", "", sheets.sheet("tool-frame.css"), flags=re.DOTALL)
+
+
 def _rule(css: str, header: str) -> str:
     """Body of the first rule whose header matches `header` (a regex)."""
     match = re.search(header, css)
@@ -54,21 +64,24 @@ def _declares(body: str, declaration: str) -> bool:
 
 
 def test_refresh_control_meets_the_44px_floor() -> None:
-    body = _rule(_css(), REFRESH)
-    assert _declares(body, "min-height: 44px"), "the refresh hit area must be >=44px tall"
-    assert _declares(body, "min-width: 44px"), "the single-glyph refresh box must be >=44px wide"
+    # #9566 PR3: the refresh box is the frame icon button (fixed 44px box).
+    body = _rule(_frame_css(), ICON)
+    assert _declares(body, "height: 44px"), "the refresh hit area must be >=44px tall"
+    assert _declares(body, "width: 44px"), "the single-glyph refresh box must be >=44px wide"
     # The glyph must be centred inside the grown box, not pushed to a corner.
-    assert _declares(body, "display: inline-flex")
-    assert _declares(body, "align-items: center")
-    assert _declares(body, "justify-content: center")
+    assert _declares(body, "display: grid")
+    assert _declares(body, "place-items: center")
+    assert _declares(body, "font-size: 17px"), "the frame icon glyph size"
 
 
 def test_category_tabs_meet_the_44px_floor() -> None:
+    # #9566 PR3: height comes from the frame tab; the calendar sheet keeps
+    # only the one-character width floor.
+    frame_body = _rule(_frame_css(), TOOL_TAB)
+    assert _declares(frame_body, "min-height: 44px"), "tabs measured 40.4px tall"
+    assert _declares(frame_body, "font-size: 15px"), "the frame tab label size"
     body = _rule(_css(), TAB)
-    assert _declares(body, "min-height: 44px"), "tabs measured 40.4px tall"
     assert _declares(body, "min-width: 44px"), "one-character tabs (일/주/월) measured 32.25px wide"
-    assert _declares(body, "display: inline-flex")
-    assert _declares(body, "align-items: center")
 
 
 def test_record_inputs_meet_the_44px_floor() -> None:
@@ -88,8 +101,6 @@ def test_appointment_selects_meet_the_44px_floor() -> None:
 @pytest.mark.parametrize(
     ("header", "font_size"),
     [
-        (REFRESH, "font-size: 15px"),
-        (TAB, "font-size: 14px"),
         (RECORD_FIELDS, "font-size: 13px"),
     ],
 )
@@ -100,7 +111,7 @@ def test_the_floor_grows_the_hit_area_not_the_glyph(header: str, font_size: str)
     assert _declares(body, font_size), f"{header} must keep its shipped {font_size}"
 
 
-@pytest.mark.parametrize("header", [REFRESH, TAB, RECORD_FIELDS, RECORD_SELECT])
+@pytest.mark.parametrize("header", [TAB, RECORD_FIELDS, RECORD_SELECT])
 def test_no_fixed_height_or_scale_hack_caps_the_floor(header: str) -> None:
     body = _rule(_css(), header)
     # A fixed `height` would fight `min-height`, and a transform would fake a
@@ -113,20 +124,21 @@ def test_no_fixed_height_or_scale_hack_caps_the_floor(header: str) -> None:
 def test_the_shipped_padding_and_line_box_are_preserved() -> None:
     # The fix is additive: the original geometry stays and the floor is layered
     # on top, so nothing about the visual box changes except its minimum size.
-    assert _declares(_rule(_css(), REFRESH), "padding: 8px 12px")
-    assert _declares(_rule(_css(), REFRESH), "line-height: 1")
-    assert _declares(_rule(_css(), TAB), "padding: 8px 14px")
+    # #9566 PR3: tab padding is the frame tab's; the refresh box is fixed.
+    assert _declares(_rule(_frame_css(), TOOL_TAB), "padding: 0 14px")
     assert _declares(_rule(_css(), RECORD_FIELDS), "padding: 7px 10px")
 
 
 def test_tabs_keep_their_selected_underline_contract() -> None:
-    css = _css()
-    assert _declares(_rule(css, TAB), "border-bottom: 2px solid transparent")
-    selected = _rule(css, r'\.calendar-tab\[aria-selected="true"\]\s*\{')
-    assert "border-bottom-color:" in selected
+    # #9566 PR3: the selected underline is the frame tab's ::after bar.
+    frame = _frame_css()
+    selected = _rule(frame, TOOL_TAB_SELECTED_AFTER)
+    assert _declares(selected, "background: var(--accent)")
+    selected_color = _rule(frame, r'\.tool-tab\[aria-selected="true"\]\s*\{')
+    assert _declares(selected_color, "color: var(--accent-strong)")
     # The narrow-viewport strip must stay horizontally scrollable rather than
     # letting the wider tabs push the page sideways.
-    assert "overflow-x: auto" in css
+    assert "overflow-x: auto" in frame
 
 
 # --- boundaries this slice must respect --------------------------------------
