@@ -301,6 +301,7 @@
           let value;
           try { value = JSON.parse(frame.data); } catch (_) { return false; }
           if (window.PadiemChatLifecycle?.recordProgressFrame?.(article, value)) revealStreamStatus();
+          if (value.kind === "retry_started") window.PadiemWaitingGuidance?.noteRetry?.(article);
           return false;
         }
         if (frame.event === "thought_summary") {
@@ -449,6 +450,7 @@
             // #5559: the first token is a real fact. The status moves from
             // "preparing" to "generating" and the step is recorded.
             disarmDelayNotice();
+            window.PadiemWaitingGuidance?.stop?.(article);
             article.dataset.answerStarted = "true";
           }
           answer += data.delta;
@@ -471,6 +473,7 @@
         }
         if (frame.event === "error") {
           disarmDelayNotice();
+          window.PadiemWaitingGuidance?.stop?.(article);
           if (clawGeneralRequest && verifiedClawRecovery && !verifiedClawRecovery.completionAllowed()) {
             terminalError = true;
             showVerifiedClawRecovery(verifiedClawRecovery.state());
@@ -520,6 +523,7 @@
         if (done) throw new Error(deps.uiT("stream-done-duplicate"));
         done = true;
         disarmDelayNotice();
+        window.PadiemWaitingGuidance?.stop?.(article);
         window.PadiemChatThoughtPanel?.settle?.(
           article, deps.uiT("orchestration-thinking-done-label"),
         );
@@ -648,6 +652,7 @@
     window.PadiemChatLifecycle?.recordTaskEvent?.(article, "request_sent");
     window.PadiemChatLifecycle?.renderTaskStatus?.(article);
     deps.renderTyping(article);
+    window.PadiemWaitingGuidance?.start?.(article);
     try {
       // #5222: wait for the account's tier restore to settle before the tier
       // is read, so a request never leaves with a tier that was not verified
