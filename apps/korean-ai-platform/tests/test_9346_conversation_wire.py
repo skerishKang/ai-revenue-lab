@@ -162,3 +162,25 @@ async def test_second_compatibility_wire_reaches_fake_provider(
     )
     assert "reasoning_effort" not in calls[-1]
     assert calls[-1]["extra_body"]["google"]["thinking_config"] == expected
+
+
+def test_fallback_attempt_honors_requested_depth_when_its_row_allows_it(registry, secret_dir, monkeypatch):
+    # #9653: when the selected model fails and a fallback attempt serves the
+    # turn, the requested concrete depth still applies when the fallback
+    # attempt's grade row allows it; otherwise that row's default clamps it.
+    from dataclasses import replace
+    from app.pilot.catalog import CATALOG_BY_ID
+
+    model = CATALOG_BY_ID[MODEL]
+    fallback = "example-a/m2"
+    monkeypatch.setitem(CATALOG_BY_ID, fallback, replace(model, conversation_policy={
+        "max": _policy(depth_default="normal", allowed_depths=["normal", "deep"]),
+    }))
+    turn = ConversationTurnOptions("max", False, 20, "deep", None)
+    honored = turn_depth(fallback, turn, selected_model=MODEL)
+    assert honored is not None and honored.effort == "high"
+    monkeypatch.setitem(CATALOG_BY_ID, fallback, replace(model, conversation_policy={
+        "max": _policy(depth_default="normal", allowed_depths=["normal"]),
+    }))
+    clamped = turn_depth(fallback, turn, selected_model=MODEL)
+    assert clamped is not None and clamped.effort == "medium"
