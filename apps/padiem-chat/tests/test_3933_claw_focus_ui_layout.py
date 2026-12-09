@@ -96,7 +96,7 @@ def test_claw_only_selectors_keep_shared_first_use_portrait_and_workbench_separa
 def test_three_workflow_actions_and_grade_status_stay_functional():
     nodes = _nodes().by_id
     for id_ in ("clawExcelStartButton", "clawCompareStartButton",
-                "clawDocumentStartButton", "clawWebOfficeDetails",
+                "clawWebOfficeDetails",
                 "clawVerifiedModelHint", "messageInput", "sendButton",
                 "clawMobileComposerToggle", "clawManualForm", "clawRetryButton"):
         assert id_ in nodes, id_

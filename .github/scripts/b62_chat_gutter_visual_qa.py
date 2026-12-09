@@ -65,26 +65,21 @@ async def _open_claw(page: Page, *, width: int) -> bool:
             raise AssertionError(f"{selector} must stay visible on Claw general view")
     if await page.locator("#clawManualForm").is_visible():
         raise AssertionError("#clawManualForm must stay hidden on Claw general view")
-    # #4726 (b9ade4b9ed9) gave the first-use hero sole ownership of the general
-    # view: while the empty state is on screen the manual-document shortcut is
-    # suppressed by claw-focus-layout.css
-    #   .app-shell[data-state="claw"]:has(.claw-workspace[data-view="general"]
-    #       ~ .conversation .empty-state:not([hidden])) #clawManualEntryBar
-    # so it does not crowd Chat's clean composer. The shortcut must reappear the
-    # moment first use ends. Asserting unconditional visibility here would
-    # contradict the shipped design and the sibling visual suite
-    # (b62_browser_visual_qa.py, which already models both halves). Measured in
-    # mock runtime: first arrival bar=display:none h=0; after dismissing the hero
-    # bar=display:flex h=49 and the button is clickable.
+    # History: #4726 once suppressed the manual-entry bar under the first-use
+    # hero and re-showed it when the hero ended. #9658 (selection B) removed
+    # the start-screen shortcut entirely; the assertions below pin the new
+    # contract (absent here, opened only via the utility event later).
     entry = page.locator("#clawManualEntryButton")
     first_use = page.locator("#emptyState")
     on_arrival = await first_use.is_visible()
     if on_arrival:
-        if await entry.is_visible():
-            raise AssertionError("manual workflow shortcut must not crowd the Claw first-use composer")
         await first_use.evaluate("(el) => { el.hidden = true; }")
-    if not await entry.is_visible():
-        raise AssertionError("manual workflow entry must remain available on Claw general view after first use")
+    # #9658 (selection B): the start-screen document shortcut was removed
+    # outright. The manual workflow opens only through the utility quote
+    # tool's "continue in Claw" event (see the explicit-entry step below and
+    # test_9658_claw_start_browser); it must not be visible here any more.
+    if await entry.count() and await entry.is_visible():
+        raise AssertionError("manual workflow shortcut must not remain on the Claw general view")
     return on_arrival
     # The preceding Chat fixture is intentionally long and may leave the page
     # scrolled. Geometry parity must compare each surface from the same origin.
@@ -568,11 +563,13 @@ async def _capture(page: Page, *, name: str, width: int, height: int) -> dict[st
             f"{name} Claw placeholder does not fit the input box: {copy['scrollHeight']} > {copy['clientHeight']}"
         )
     # Explicit manual entry only: the document workflow — and its quote
-    # action selection — appears after the entry control is clicked, never
-    # by default. No workflow action may be pre-selected on entry.
+    # action selection — appears after the utility "continue in Claw" event
+    # (padiem:claw-manual-open, #9658 selection B), never by default and
+    # never from a start-screen button. No workflow action may be
+    # pre-selected on entry.
     if await page.locator("#clawQuoteCard").get_attribute("aria-pressed") != "false":
         raise AssertionError(f"{name} quote action must not be pre-selected before explicit selection")
-    await page.locator("#clawManualEntryButton").click()
+    await page.evaluate("window.dispatchEvent(new CustomEvent('padiem:claw-manual-open'))")
     await page.wait_for_function(
         "() => document.querySelector('#clawWorkspace')?.dataset.view === 'manual'",
         timeout=5_000,

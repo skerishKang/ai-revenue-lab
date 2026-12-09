@@ -162,6 +162,7 @@ def manual_entry_facts() -> dict:
         "wire_call": 'navModuleInstance.wireNavEntryListeners();' in app_js(),
         "workspace_title": "clawWorkspaceTitle" in ids,
         "entry_bar_lookup_in_nav": 'document.getElementById("clawManualEntryBar")' in nav_js(),
+        "utility_event_listener": 'window.addEventListener("padiem:claw-manual-open", () => openClawManual())' in nav_js(),
     }
 
 

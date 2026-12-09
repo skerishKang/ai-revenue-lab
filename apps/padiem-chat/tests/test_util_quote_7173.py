@@ -211,13 +211,16 @@ function fetchStub(url, init) {
   return okResponse(spec);
 }
 const listeners = {};
+const dispatched = [];
 const windowObj = {
   fetch: fetchStub,
   addEventListener: (type, fn) => { listeners[type] = fn; },
+  dispatchEvent: (event) => { dispatched.push(event && event.type); return true; },
+  CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init && init.detail; } },
   PadiemAuthSession: { get: () => authState },
   PadiemAnswerCopy: { copyText: (value) => { copies.push(value); return Promise.resolve(true); } },
 };
-const sandbox = { document: document, window: windowObj, console: console, setTimeout: () => 0, clearTimeout: () => {} };
+const sandbox = { document: document, window: windowObj, console: console, setTimeout: () => 0, clearTimeout: () => {}, CustomEvent: windowObj.CustomEvent };
 sandbox.globalThis = sandbox;
 vm.createContext(sandbox);
 vm.runInContext(markdownSource, sandbox, { filename: "util-tools-markdown.js" });
@@ -315,6 +318,7 @@ function tick() { return new Promise((resolve) => setImmediate(resolve)); }
 
   find(host, "[data-util-claw]").click();
   check("claw_secondary_navigates", calls.indexOf("claw-nav") >= 0 && calls.indexOf("claw-card") >= 0);
+  check("claw_secondary_dispatches_manual_open", dispatched.indexOf("padiem:claw-manual-open") >= 0);
 
   result.text = text(host);
   console.log(JSON.stringify(result));

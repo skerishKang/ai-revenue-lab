@@ -257,6 +257,9 @@
   function openClawQuote() {
     const nav = document.getElementById("clawNavButton");
     if (nav && typeof nav.click === "function") nav.click();
+    // #9658: the document form opens only through this utility path now;
+    // the nav module owns it (start-screen entry button removed).
+    window.dispatchEvent(new CustomEvent("padiem:claw-manual-open"));
     const card = document.getElementById("clawQuoteCard");
     if (card && typeof card.click === "function") card.click();
   }
