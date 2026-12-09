@@ -543,8 +543,9 @@ def _openai_compatible_messages(
 class _CompatibleToolCollector:
     """Assemble bounded function-call fragments on the compatible fallback."""
 
-    def __init__(self, tools, choice, model_id):
+    def __init__(self, tools, choice, model_id, provider="google"):
         self.model_id = model_id
+        self.provider = provider
         self.names = {tool["function"]["name"] for tool in tools}
         if choice == "none":
             self.names = set()
@@ -561,7 +562,7 @@ class _CompatibleToolCollector:
         )
 
         def fail(reason):
-            return malformed(reason, provider="google", model=self.model_id, path="stream")
+            return malformed(reason, provider=self.provider, model=self.model_id, path="stream")
 
         data = "\n".join(
             line[5:].lstrip(" ") for line in frame.decode("utf-8").splitlines()
@@ -1084,9 +1085,9 @@ async def stream_platform_chat_completions(
         )
     )
 
-    if tools and platform_provider_id != "opencode-go":
-        from .google_provider import require_stream_tool_support
-        require_stream_tool_support(model_id, platform_provider_id)
+    if tools:
+        from .tool_channel import require_stream_tool_wire
+        require_stream_tool_wire(model_id, platform_provider_id)
 
     provider_mode = _provider_mode()
 
@@ -1137,7 +1138,7 @@ async def stream_platform_chat_completions(
     # (503/500/timeout/malformed) while the native streamGenerateContent
     # adapter kept answering, so the product chat surface waited out three
     # failing candidates for an outage it could ride through.
-    if tools or native_plain_first or (platform_provider_id == "google" and thought_summary_enabled):
+    if (platform_provider_id == "google" and (tools or thought_summary_enabled)) or native_plain_first:
         from .google_provider import NativeThoughtRejected, stream_google_tool_calls
         # The tool wire receives the same decision as the plain wire.
         tool_model_parameters = dict(model_parameters or {})
@@ -1198,8 +1199,12 @@ async def stream_platform_chat_completions(
         if choice is not None:
             body["tool_choice"] = choice
     tool_collector = (
-        _CompatibleToolCollector(body["tools"], body.get("tool_choice"), model_id)
-        if native_thought_fallback and tools else None
+        _CompatibleToolCollector(
+            body["tools"], body.get("tool_choice"), model_id,
+            provider=platform_provider_id,
+        )
+        if tools and (native_thought_fallback or platform_provider_id != "google")
+        else None
     )
     # #6812 stage 2: ask this stream for its usage report. Without it a streamed
     # attempt stored an empty prompt_tokens in the ledger even though the call
