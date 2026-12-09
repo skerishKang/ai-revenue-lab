@@ -75,6 +75,9 @@
   align-items: center;
   gap: 7px;
   justify-content: center;
+  /* 주요 단추 전용 초점 색: 공통 초점 규칙의 var(--focus-outline)은
+     이 요소에서 주요 단추 토큰으로 풀린다(테마별 값은 padiem-tokens.css). */
+  --focus-outline: var(--tool-primary-focus-outline);
 }
 .tool-primary:disabled,
 .tool-primary[aria-disabled="true"] {
@@ -123,13 +126,16 @@
   gap: 6px;
 }
 .tool-primary:focus-visible,
+html body .tool-primary:focus-visible,
 .tool-secondary:focus-visible,
 .tool-icon-button:focus-visible,
 .tool-ghost-button:focus-visible,
 .tool-tab:focus-visible,
 .tool-chip:focus-visible {
   /* #9627: 반투명 링은 배경 위에서 대비가 무너진다. 테마별 불투명
-     --focus-outline을 3px로 고정한다(padiem-tokens.css). */
+     --focus-outline을 3px로 고정한다(padiem-tokens.css). 주요 단추는
+     전용 토큰을 읽으며 html body를 붙여 유리 테마의 일반 초점 색
+     덮어쓰기보다 비중을 높인다. */
   outline: 3px solid var(--focus-outline);
   outline-offset: 2px;
 }
