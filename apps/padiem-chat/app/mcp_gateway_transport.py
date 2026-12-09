@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import binascii
 import json
+import logging
 import re
 import time
 
@@ -46,6 +47,7 @@ LEGACY_PROTOCOL_VERSION = "2025-11-25"
 SUPPORTED_PROTOCOL_VERSIONS = (MODERN_PROTOCOL_VERSION, LEGACY_PROTOCOL_VERSION)
 _META_PREFIX = "io.modelcontextprotocol/"
 _SERVER_INFO = {"name": "padiem-pc-gateway", "version": "1.0.0"}
+_LOG = logging.getLogger(__name__)
 _NO_STORE = {"Cache-Control": "no-store, max-age=0", "Pragma": "no-cache"}
 _DEVICE = {"type": "string", "maxLength": 128,
            "description": PC_DEVICE_DESCRIPTION}
@@ -551,6 +553,40 @@ def _decode_name_header(value):
     return value
 
 
+def _requested_protocol_version(params, header_version):
+    """The version an initialize client asked for, from whichever field it used.
+
+    Returns ``(version, from_meta)``: per-request ``_meta`` clients speak the
+    modern dialect, initialize ``params`` (and header-only) clients the
+    legacy one.
+    """
+    meta = params.get("_meta") if isinstance(params, dict) else None
+    if isinstance(meta, dict):
+        meta_version = meta.get(_META_PREFIX + "protocolVersion")
+        if isinstance(meta_version, str) and meta_version:
+            return meta_version, True
+    param_version = params.get("protocolVersion") if isinstance(params, dict) else None
+    if isinstance(param_version, str) and param_version:
+        return param_version, False
+    if isinstance(header_version, str) and header_version:
+        return header_version, False
+    return None, False
+
+
+def _negotiated_protocol_version(requested, from_meta):
+    """The closest supported version in the client's own dialect."""
+    if requested in SUPPORTED_PROTOCOL_VERSIONS:
+        return requested
+    return MODERN_PROTOCOL_VERSION if from_meta else LEGACY_PROTOCOL_VERSION
+
+
+def _version_for_log(value):
+    """A requested version safe for one log line: version characters only."""
+    if isinstance(value, str) and re.fullmatch(r"[0-9A-Za-z][0-9A-Za-z.+\-]*", value):
+        return value
+    return "invalid"
+
+
 def _modern_validation(request, payload, params):
     request_id = payload.get("id")
     meta = params.get("_meta")
@@ -616,6 +652,26 @@ async def mcp_gateway_endpoint(request):
     header_version = request.headers.get("mcp-protocol-version")
     meta = params.get("_meta", {})
     modern = header_version == MODERN_PROTOCOL_VERSION or (isinstance(meta, dict) and _META_PREFIX + "protocolVersion" in meta)
+    if method == "initialize" and "id" in payload:
+        requested_version, requested_from_meta = _requested_protocol_version(params, header_version)
+        negotiated_version = _negotiated_protocol_version(requested_version, requested_from_meta)
+        # One line per initialize: the requested and negotiated version
+        # strings only — never tokens or request bodies.
+        _LOG.info(
+            "mcp_initialize_negotiated requested=%s negotiated=%s",
+            _version_for_log(requested_version), negotiated_version,
+        )
+        if requested_version is not None and requested_version not in SUPPORTED_PROTOCOL_VERSIONS:
+            # Standard negotiation: answer with a supported version instead
+            # of refusing. Whether to accept it is the client's decision.
+            # Supported versions keep the exact existing flows below.
+            meta_capabilities = meta.get(_META_PREFIX + "clientCapabilities") if isinstance(meta, dict) else None
+            if not (
+                (isinstance(params.get("capabilities"), dict) and isinstance(params.get("clientInfo"), dict))
+                or isinstance(meta_capabilities, dict)
+            ):
+                return _error(-32602, "Invalid initialize parameters", request_id)
+            return _result(request_id, {"protocolVersion": negotiated_version, "capabilities": {"tools": {}}, "serverInfo": _SERVER_INFO, "instructions": _INSTRUCTIONS}, negotiated_version)
     if modern and "id" in payload:
         invalid = _modern_validation(request, payload, params)
         if invalid is not None:
@@ -623,7 +679,10 @@ async def mcp_gateway_endpoint(request):
         version = MODERN_PROTOCOL_VERSION
     elif method == "initialize" and header_version in (None, LEGACY_PROTOCOL_VERSION):
         version = LEGACY_PROTOCOL_VERSION
-    elif header_version == LEGACY_PROTOCOL_VERSION:
+    elif header_version == LEGACY_PROTOCOL_VERSION or (header_version is None and not modern):
+        # No version header after initialize reads as the negotiated
+        # legacy-shape version. Stateless: no session names a negotiated
+        # modern version, and modern clients always send header + _meta.
         version = LEGACY_PROTOCOL_VERSION
     else:
         return _error(-32022, "Unsupported or missing protocol version", request_id, data={"supported": list(SUPPORTED_PROTOCOL_VERSIONS), "requested": header_version})
