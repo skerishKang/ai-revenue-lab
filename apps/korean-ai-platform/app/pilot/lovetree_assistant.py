@@ -46,6 +46,9 @@ LOVETREE_TREE_NAME_MAX_CHARS = 200  # tier-limit-keep: 3 caller tree-summary bou
 _MILLISECONDS_PER_SECOND = 1000  # tier-limit-keep: 3 elapsed-ms ledger unit
 LOVETREE_STATUSES = frozenset({"ok", "partial", "unavailable", "limited"})
 _REQUEST_FIELDS = frozenset({"mode", "capture", "messages", "user_hash"})
+_REQUEST_OPTIONAL_FIELDS = frozenset({"locale"})
+LOVETREE_LOCALES = frozenset({"ko", "en", "ja", "th"})
+_LOCALE_LANGUAGE_NAMES = {"ko": "한국어", "en": "영어", "ja": "일본어", "th": "태국어"}
 _CAPTURE_FIELDS = frozenset({"video", "draft", "trees"})
 _VIDEO_FIELDS = frozenset({"url", "id", "title", "channel", "start_seconds", "end_seconds"})
 _DRAFT_FIELDS = frozenset({"title", "tags", "memo", "tree_id"})
@@ -63,7 +66,17 @@ _PRIVATE_KEY_PARTS = frozenset({
 
 
 class LovetreeRequestError(ValueError):
-    """A malformed or privacy-crossing request; submitted content is not echoed."""
+    """A malformed or privacy-crossing request; submitted content is not echoed.
+
+    ``field``/``reason`` optionally name the offending field for the 400
+    details payload; submitted values are never echoed either way.
+    """
+
+    def __init__(self, message: str, *, field: str | None = None,
+                 reason: str | None = None):
+        super().__init__(message)
+        self.field = field
+        self.reason = reason
 
 
 class LovetreeModelUnavailable(RuntimeError):
@@ -159,8 +172,13 @@ def _string_list(value: Any, *, limit: int, maximum: int, field: str) -> list[st
 
 def validate_lovetree_input(value: Any) -> dict[str, Any]:
     reject_private_fields(value)
-    if not isinstance(value, dict) or set(value) != _REQUEST_FIELDS:
+    if not isinstance(value, dict) or not _REQUEST_FIELDS.issubset(value) \
+            or set(value) - (_REQUEST_FIELDS | _REQUEST_OPTIONAL_FIELDS):
         raise LovetreeRequestError("lovetree_assistant request fields are invalid")
+    locale = value.get("locale")
+    if "locale" in value and locale not in LOVETREE_LOCALES:
+        raise LovetreeRequestError(
+            "locale is invalid", field="locale", reason="invalid_value")
     if value["mode"] != "capture":
         # Phase 1 deliberately rejects tree_tidy and intro rather than silently
         # treating them as capture.
@@ -239,7 +257,7 @@ def validate_lovetree_input(value: Any) -> dict[str, Any]:
             "content": _required_text(message["content"], maximum=LOVETREE_MESSAGE_MAX_CHARS,
                                       field="message content"),
         })
-    return {
+    normalized: dict[str, Any] = {
         "mode": "capture",
         "capture": {
             "video": normalized_video,
@@ -249,26 +267,38 @@ def validate_lovetree_input(value: Any) -> dict[str, Any]:
         "messages": normalized_messages,
         "user_hash": user_hash.lower(),
     }
+    if "locale" in value:
+        normalized["locale"] = locale
+    return normalized
 
 
 def assistant_prompt_context(request: dict[str, Any]) -> dict[str, Any]:
     """The complete model context; the usage hash is deliberately excluded."""
-    return {
+    context: dict[str, Any] = {
         "mode": request["mode"],
         "capture": request["capture"],
         "messages": request["messages"],
     }
+    if request.get("locale") is not None:
+        context["locale"] = request["locale"]
+    return context
 
 
 def render_assistant_prompt(request: dict[str, Any]) -> tuple[str, str]:
-    return (
+    instruction = (
         "러브트리 capture 대화 도우미로 답하세요. 반드시 JSON 객체 하나만 반환하고 "
         "앞뒤 설명이나 코드 묶음을 붙이지 마세요. 형식은 "
         '{"text":"한국어 3~5문장","proposals":{"title":"선택","tags":["선택"],'
         '"memo":"선택","tree_id":"선택"}} 입니다. text와 proposals는 독립적이며, '
         "사용자가 검토하기 전에는 어떤 칸도 저장하지 않습니다. proposals의 tree_id는 "
         "요청에 있는 trees의 id 중 하나만 고르고 확신이 없으면 생략하세요. 개인정보나 "
-        "다른 사람의 자료를 추측하지 말고, 주어진 capture 맥락 안에서 짧게 답하세요.",
+        "다른 사람의 자료를 추측하지 말고, 주어진 capture 맥락 안에서 짧게 답하세요."
+    )
+    locale = request.get("locale")
+    if locale in _LOCALE_LANGUAGE_NAMES:
+        instruction += f" text는 {_LOCALE_LANGUAGE_NAMES[locale]}로 작성하세요."
+    return (
+        instruction,
         json.dumps(assistant_prompt_context(request), ensure_ascii=False, separators=(",", ":")),
     )
 

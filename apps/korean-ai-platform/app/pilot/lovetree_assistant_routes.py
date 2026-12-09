@@ -123,7 +123,16 @@ async def lovetree_assistant(request: Request):
         return _error("lovetree_app_unauthorized", "앱 인증이 필요합니다.", 401)
     try:
         body = validate_lovetree_input(await _read_json(request))
-    except LovetreeRequestError:
+    except LovetreeRequestError as exc:
+        if exc.field:
+            return JSONResponse(
+                {"error": {
+                    "code": "lovetree_request_invalid",
+                    "message": "입력 형식이 올바르지 않습니다.",
+                    "details": [{"field": exc.field, "reason": exc.reason or "invalid"}],
+                }},
+                status_code=400, headers=_JSON_HEADERS,
+            )
         return _error("lovetree_request_invalid", "입력 형식이 올바르지 않습니다.", 400)
     service = _service(request)
     if request.query_params.get("format") == "json":
