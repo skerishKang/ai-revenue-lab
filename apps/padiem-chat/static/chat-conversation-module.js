@@ -319,7 +319,7 @@
     if (!content || !content.childNodes) return false;
     return [...content.childNodes].some((node) => {
       if (node.classList?.contains("error-box") || node.classList?.contains("typing")) return false;
-      return (node.textContent || "").trim().length > 0;
+      return Boolean((node.textContent || "").trim());
     });
   }
   function clearAttachment() {
