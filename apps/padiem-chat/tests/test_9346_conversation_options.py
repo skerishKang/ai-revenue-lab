@@ -116,7 +116,9 @@ def test_app_enforces_server_range_before_provider(scene):
     assert _chat(client, "현재도 보통으로 요청합니다.", outside).status_code == 200
     model_id, options, text = state.b14_client.calls[-1]
     assert model_id == PRIMARY and text == "현재도 보통으로 요청합니다."
-    assert options.depth is None and options.input_chars is None and not options.administrator
+    # #9653: the clamped depth travels as the concrete grade default, not
+    # null-for-default, so received == applied == shown after re-read.
+    assert options.depth == "normal" and options.input_chars is None and not options.administrator
     over = _chat(client, "가" * 81, outside)
     assert over.status_code == 422 and over.json()["error"]["code"] == "input_too_long"
     assert "80자" in over.text and "나눠 보내" in over.text
@@ -139,7 +141,8 @@ def test_allowed_values_dispatch_the_exact_turn_and_new_thread_uses_defaults(sce
     assert (model_id, options.depth, options.input_chars, sent_text) == (PRIMARY, "deep", 120, text)
     assert _chat(client, "새 대화", {}).status_code == 200
     assert state.b14_client.calls[-1][0] == PRIMARY
-    assert state.b14_client.calls[-1][1].depth is None
+    # #9653: a new thread carries the concrete default depth on the wire.
+    assert state.b14_client.calls[-1][1].depth == "normal"
     # 관리자 세션만 원본 모델 이름·모델 고르기를 받는다.
     _, _, settings = client, state, scene[2]
     client.cookies.set(SESSION_COOKIE, create_session_token(settings, OWNER, canonical_session_id="session_fixture_admin"))
@@ -155,12 +158,21 @@ def test_allowed_values_dispatch_the_exact_turn_and_new_thread_uses_defaults(sce
 
 def test_grade_switch_and_owner_scoped_saved_choices_reset(scene):
     client, state, settings = scene
-    assert len(client.get(OPTIONS, params={"tier": "free"}).json()["models"]) == 1
+    # #9653: a member naming a lower tier gets the verified grade's policies
+    # (the grade the turn applies), so the picker cannot show another
+    # grade's depth default that the turn would discard or clamp silently.
+    member_free = client.get(OPTIONS, params={"tier": "free"})
+    assert member_free.json()["tier"] == "max"
+    assert len(member_free.json()["models"]) == 2 and "시험 모델" not in member_free.text
+    assert PRIMARY not in member_free.text and SECOND not in member_free.text
+    # Grade switching itself is an administrator choice; the free toggle
+    # still gates how many models that grade expands to.
     catalog = state.b14_model_choice_resolver
+    client.cookies.set(SESSION_COOKIE, create_session_token(settings, OWNER, canonical_session_id="session_fixture_admin"))
+    assert len(client.get(OPTIONS, params={"tier": "free"}).json()["models"]) == 1
     catalog.toggles["free"] = True
-    free_view = client.get(OPTIONS, params={"tier": "free"})
-    assert len(free_view.json()["models"]) == 2 and "시험 모델" not in free_view.text
-    assert PRIMARY not in free_view.text and SECOND not in free_view.text
+    assert len(client.get(OPTIONS, params={"tier": "free"}).json()["models"]) == 2
+    client.cookies.set(SESSION_COOKIE, create_session_token(settings, OTHER_OWNER, canonical_session_id="session_fixture_member"))
 
     query = {"tier": "max", "conversation_id": CID}
     view = client.get(OPTIONS, params=query)
@@ -172,7 +184,8 @@ def test_grade_switch_and_owner_scoped_saved_choices_reset(scene):
     write = client.put(OPTIONS, params=query, json=selection, headers={"Origin": ORIGIN})
     assert write.status_code == 200, write.text
     assert client.get(OPTIONS, params=query).json()["selection"]["depth"] == "deep"
-    assert client.get(OPTIONS, params={"tier": "max"}).json()["selection"]["depth"] is None
+    # #9653: the no-conversation selection carries the concrete default.
+    assert client.get(OPTIONS, params={"tier": "max"}).json()["selection"]["depth"] == "normal"
 
     settings_row = catalog.rows[SECOND]["conversation_policy"]
     settings_row["max"] = _policy(allowed_depths=["normal"], input_max=100)
