@@ -32,6 +32,7 @@
       deps.messageList.hidden = true;
       deps.conversationState.resetProduct?.(targetProduct);
       deps.conversationState.setProduct?.(targetProduct);
+      deps.conversationState?.setOwnerProduct?.(targetProduct);
       deps.conversationProduct = targetProduct;
       deps.conversationState.setConversationId(data.conversation.id, targetProduct);
       deps.activeProject = restoredProject;

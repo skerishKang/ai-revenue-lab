@@ -352,6 +352,7 @@
               // session authority; never build a second id here.
               if (typeof result.conversation_id === "string" && result.conversation_id) {
                 deps.conversationState.setConversationId(result.conversation_id, deps.PRODUCT_CLAW);
+                deps.conversationState?.setOwnerProduct?.(deps.PRODUCT_CLAW);
               }
               if (
                 result.status === "waiting_approval"

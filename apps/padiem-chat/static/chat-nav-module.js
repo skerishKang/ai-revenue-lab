@@ -121,11 +121,8 @@
         });
         const modeBar = document.getElementById("clawManualForm");
         if (modeBar) modeBar.hidden = !(page.pageId === "claw" && view === "manual");
-        // #3531: the explicit manual-entry control lives in the fixed composer
-        // wrap and shows only on the general Claw view — never by default
-        // elsewhere, never inside the manual form it opens.
-        const entryBar = document.getElementById("clawManualEntryBar");
-        if (entryBar) entryBar.hidden = !(page.pageId === "claw" && page.heroViews.includes(view));
+        // #9658 (minimal B): no manual-entry button on the Claw start screen;
+        // the document form opens only through the utility quote path.
         deps.syncComposerForClaw(state === "claw");
         const chatNav = document.getElementById("newChatButton");
         const clawNav = document.getElementById("clawNavButton");
@@ -147,18 +144,20 @@
         const automationNav = document.getElementById("automationNavButton");
         if (automationNav) automationNav.setAttribute("aria-current", state === "automation" ? "page" : "false");
           }
-      // #2505: Chat and Claw show the SAME conversation. Opening the other screen
-      // changes the lane the next submit belongs to, and keeps the transcript, the
-      // conversation id and the stored record exactly as they are — so a thread
-      // started on one screen continues on the other.
+      // #2505/#9658: Chat and Claw share ONE stored conversation, but each
+      // screen opens on its own start (empty) surface: entering the other
+      // screen hides the turns (kept intact, still in the sidebar record)
+      // and returning restores them. The lane still decides the next submit.
       function switchConversationProduct(nextProduct) {
         const target = nextProduct === deps.PRODUCT_CLAW ? deps.PRODUCT_CLAW : deps.PRODUCT_CHAT;
         if (deps.conversationProduct === target) return;
         deps.conversationState.setProduct?.(target);
         deps.conversationProduct = target;
         const hasTurns = deps.messageList.children.length > 0;
-        deps.messageList.hidden = !hasTurns;
-        deps.emptyState.hidden = hasTurns;
+        const owner = deps.conversationState?.getOwnerProduct?.() || null;
+        const ownTurns = hasTurns && (owner === null || owner === target);
+        deps.messageList.hidden = !ownTurns;
+        deps.emptyState.hidden = ownTurns;
         // The Claw artifact index belongs to the Claw conversation only.
         if (target === deps.PRODUCT_CLAW) {
           const clawConversationId = deps.conversationState.getConversationId(deps.PRODUCT_CLAW);
@@ -264,6 +263,9 @@
       });
       const clawManualEntryButton = document.getElementById("clawManualEntryButton");
       if (clawManualEntryButton) clawManualEntryButton.addEventListener("click", openClawManual);
+      // #9658: the utility quote tool's "continue in Claw" entry opens the
+      // document form (the start-screen button is gone in minimal B).
+      window.addEventListener("padiem:claw-manual-open", () => openClawManual());
       }
 
       return {

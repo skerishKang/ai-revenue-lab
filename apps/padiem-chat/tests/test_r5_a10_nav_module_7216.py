@@ -344,9 +344,12 @@ let clawArtifactShownFor = "";
 let automationDestinationReady = false;
 let authState = { authenticated: true };
 
+let ownerProduct = "chat";
 const conversationState = {
   setProduct: (p) => setProductCalls.push(p),
   getConversationId: (p) => productIds[p],
+  setOwnerProduct: (p) => { ownerProduct = p; },
+  getOwnerProduct: () => ownerProduct,
 };
 const conversationArtifactContext = {
   show: (id) => contextShows.push(id),
@@ -440,6 +443,7 @@ const reset = () => {
   emptyState.hidden = false;
   input.focused = false;
   conversationProduct = "chat";
+  ownerProduct = "chat";
   clawArtifactShownFor = "";
   pendingClawRunFocusId = "";
 };
@@ -506,7 +510,9 @@ assert.equal(shell.dataset.pageId, "home");
 assert.equal(shell.dataset.layoutVariant, "conversation");
 assert.deepEqual(syncComposerCalls, [false]);
 assert.equal(newChatButton.attrs["aria-current"], "page");
-assert.equal(clawManualEntryBar.hidden, true);
+// #9658: the manual entry bar is gone from the start screen; nav no longer
+// syncs its visibility, so the stub element stays untouched.
+assert.equal(clawManualEntryBar.hidden, false);
 assert.equal(windowStub.location.hash, ""); // 소유하지 않은 상태는 조각을 걷어냄
 
 // (g) setNavActive(util): 유틸 화면 강조 계약(사람 그림·유틸 화면 자체는 건드리지 않음).
@@ -524,20 +530,24 @@ assert.deepEqual(setProductCalls, []);
 assert.deepEqual(contextShows, []);
 assert.deepEqual(contextClears, []);
 
-// (i) switchConversationProduct: Chat → Claw, 대화와 artifact 인덱스를 유지한다.
+// (i) switchConversationProduct: Chat → Claw. #9658: the thread and its
+// artifact index stay, but the other lane's turns hide behind Claw's empty
+// start surface (owner is still chat).
 messageList.children.push({});
 mod.switchConversationProduct("claw");
 assert.deepEqual(setProductCalls, ["claw"]);
 assert.equal(conversationProduct, "claw");
-assert.equal(messageList.hidden, false);
-assert.equal(emptyState.hidden, true); // 턴이 있으므로 빈 상태는 숨겨진다(emptyState.hidden = hasTurns)
+assert.equal(messageList.hidden, true);
+assert.equal(emptyState.hidden, false); // 빈 Claw 시작 화면
 assert.equal(clawArtifactShownFor, "conv-claw-1");
 assert.deepEqual(contextShows, ["conv-claw-1"]);
 
-// (j) switchConversationProduct: Claw → Chat, artifact 인덱스를 내린다.
+// (j) switchConversationProduct: Claw → Chat, artifact 인덱스를 내리고 턴 복원.
 mod.switchConversationProduct("chat");
 assert.deepEqual(setProductCalls, ["claw", "chat"]);
 assert.equal(conversationProduct, "chat");
+assert.equal(messageList.hidden, false);
+assert.equal(emptyState.hidden, true);
 assert.equal(clawArtifactShownFor, "");
 assert.deepEqual(contextClears, [1]);
 

@@ -410,10 +410,11 @@
       }
       function syncClawRunHistoryVisibility() {
         if (!deps.clawRunHistory) return;
-        // Owner-authenticated surface only.
+        // #9658: run history lives in the Library now (owner-authenticated
+        // surface only); library visibility changes re-sync via its event.
         const wasVisible = deps.clawRunHistory.hidden === false;
         const show = deps.authState.authenticated === true
-          && (deps.shell.dataset.state === "claw" || deps.shell.dataset.state === "chat");
+          && deps.shell.dataset.state === "library";
         deps.clawRunHistory.hidden = !show;
         if (clawRunHistoryDisclosure) clawRunHistoryDisclosure.hidden = !show;
         if (show) {
@@ -435,6 +436,11 @@
 
       // R5 A2 (rule (b)): registered from app.js at the original listener block.
       function wireRunHistoryListeners() {
+        // #9658: the Library publishes its visibility changes; run history
+        // follows the shell state from there.
+        if (typeof window.addEventListener === "function") {
+          window.addEventListener("padiem:library-visibility", () => syncClawRunHistoryVisibility());
+        }
         if (clawRunHistoryFilter) {
           clawRunHistoryFilter.addEventListener("click", () => {
             clawRunHistoryFilterExplicit = true;

@@ -1,4 +1,4 @@
-"""#4488 final QA — approved-memory disclosure parity guards (CLAW2).
+"""#4488/#9658 — saved-memory and run-history surfaces (CLAW2).
 
 Two real-browser reproductions from exact main ``88f2ccc5``:
 
@@ -7,9 +7,10 @@ Two real-browser reproductions from exact main ``88f2ccc5``:
 2. Opening an approved-memory detail never opened its ``<details>`` wrapper,
    while the run-history focus path did — the detail must be visible.
 
-These guards bind the source contract (no browser needed): the logout cleanup
-block must hide+close+clear the approved-memory surface exactly like the
-run-history surface, and ``loadApprovedMemoryDetail`` must open the disclosure.
+#9658 superseded the wrappers themselves: both disclosures left the Claw
+start screen (saved memory now lives in Settings, run history in the
+Library). The logout cleanup and the detail-open guards stay bound here
+they still run against the relocated surfaces.
 """
 from __future__ import annotations
 
@@ -54,9 +55,13 @@ def test_memory_detail_opens_its_disclosure_like_run_history_focus() -> None:
     assert "clawApprovedDisclosure) clawApprovedDisclosure.open = true" in body
 
 
-def test_both_disclosures_stay_outside_the_approval_surface() -> None:
+def test_surfaces_live_outside_the_start_screen_and_approval_surface() -> None:
     html = sheets.index_html()
-    for did in ("clawApprovedDisclosure", "clawRunHistoryDisclosure"):
-        start = html.index(f'id="{did}"')
-        end = html.index("</details>", start)
-        assert "clawApprovalActions" not in html[start:end]
+    # #9658: neither disclosure wrapper is on the Claw start screen any more.
+    assert 'id="clawApprovedDisclosure"' not in html
+    assert 'id="clawRunHistoryDisclosure"' not in html
+    memory_at = html.index('id="savedMemorySettingsSection"')
+    runs_at = html.index('id="libraryView"')
+    assert 'id="clawApprovedMemory"' in html[memory_at:runs_at]
+    assert 'id="clawRunHistory"' in html[runs_at:]
+    assert "clawApprovalActions" not in html[memory_at:runs_at]

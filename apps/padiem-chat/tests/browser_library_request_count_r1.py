@@ -90,7 +90,10 @@ def _measure_requests_for_30_seconds(view):
 def test_library_open_request_count_stays_bounded_for_30_seconds():
     report = _measure_requests_for_30_seconds("library")
     assert report["window_total"] <= 15, report
-    assert report["window_total"] <= 1, report  # Step 1 settled Library baseline.
+    # #9658: run history moved into the Library, so its single open-fetch
+    # joins the baseline (project-files + runs, still no polling/repeats).
+    assert report["window_total"] <= 2, report
+    assert report["window_30s"].get("/api/claw/runs", 0) <= 1, report
     assert report["all_total"] <= 26, report
 
 

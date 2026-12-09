@@ -678,6 +678,10 @@ function cardWith(summary) {
   }
 
   // ── run history: exactly one session action, only on the valid projection ──
+  // #9658: run history renders in the Library now; open it there first.
+  shell.dataset.state = "library";
+  sandbox.dispatchEvent(new CustomEvent("padiem:library-visibility", { detail: { open: true } }));
+  await tick(60);
   const koOpen = COPY.ko["claw-runs-open-session"];
   const validCard = cardWith("valid summary");
   if (!validCard) fail("VALID_CARD_MISSING");

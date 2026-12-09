@@ -90,7 +90,8 @@ MOVED_MARKERS = (
     "clawUncertainKeys.has(clawExecuteWireKey(clawVisibleExecutePayload()))",
     "clawRetryTimer = setInterval(",
     "clawWaitTimer = setInterval(",
-    'clawRetryHint.dataset.localeKey = "claw-error-check-runs"',
+    'clawRetryHint.dataset.localeKey = ""',
+    'runsLink.href = "#padiem-library"',
     "return clawWaitAnnouncedStage > 0;",
     'const clawGenerateBtn = document.getElementById("clawGenerateBtn");',
     'const clawRetryCopy = document.getElementById("clawRetryCopy");',
@@ -233,9 +234,12 @@ const el = () => ({
   disabled: false,
   dataset: {},
   attrs: {},
+  children: [],
   classList: { toggle() {}, remove() {} },
   setAttribute(name, value) { this.attrs[name] = String(value); },
   removeAttribute(name) { delete this.attrs[name]; },
+  addEventListener() {},
+  replaceChildren(...nodes) { this.children = nodes; this.textContent = nodes.map((n) => n.textContent || "").join(""); },
 });
 
 const registry = new Map();
@@ -272,6 +276,8 @@ const ctx = vm.createContext({
   document: {
     documentElement: { lang: "ko" },
     getElementById: (id) => registry.get(id) || null,
+    createElement: (tag) => { const node = el(); node.tagName = String(tag).toUpperCase(); return node; },
+    createTextNode: (text) => ({ textContent: String(text) }),
   },
   setInterval: setIntervalFn,
   clearInterval: clearIntervalFn,
@@ -379,8 +385,8 @@ assert.equal(clawExecuteButton.disabled, false);
 clawLastDispatchKey = "dispatch-key";
 mod.showClawAmbiguousRecoveryHint();
 assert.equal(clawRetryHint.hidden, false);
-assert.equal(clawRetryHint.textContent, "claw-error-check-runs");
-assert.equal(clawRetryHint.dataset.localeKey, "claw-error-check-runs");
+assert.equal(clawRetryHint.textContent, "claw-error-check-runs-beforeclaw-error-check-runs-linkclaw-error-check-runs-after");
+assert.equal(clawRetryHint.dataset.localeKey, "");
 assert.equal(clawRetryBox.hidden, true);
 
 mod.beginClawWait();

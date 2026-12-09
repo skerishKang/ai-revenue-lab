@@ -90,8 +90,6 @@
  * whenever the shell is not in the Claw state. */
 .app-shell:not([data-state="claw"]) .claw-result,
 .app-shell:not([data-state="claw"]) .claw-memory-review,
-.app-shell:not([data-state="claw"]) .claw-approved-memory,
-.app-shell:not([data-state="claw"]) .claw-run-history,
 .app-shell:not([data-state="claw"]) .claw-request-echo,
 .app-shell:not([data-state="claw"]) .claw-retry,
 .app-shell:not([data-state="claw"]) .claw-wait,
