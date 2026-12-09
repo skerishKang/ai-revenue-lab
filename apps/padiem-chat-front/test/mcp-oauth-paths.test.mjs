@@ -21,6 +21,7 @@ const OAUTH_REQUESTS = [
   ["POST", "/oauth/register"],
   ["POST", "/oauth/token"],
   ["POST", "/oauth/revoke"],
+  ["POST", "/oauth/switch-account?next=%2Foauth%2Fauthorize%3Fresponse_type%3Dcode"],
   ["OPTIONS", "/oauth/token"],
 ];
 
