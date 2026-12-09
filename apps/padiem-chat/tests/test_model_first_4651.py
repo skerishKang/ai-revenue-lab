@@ -303,7 +303,8 @@ def test_hello_is_answered_directly_without_the_engine(monkeypatch, caplog):
     body = json.loads(response.body)
     assert body["answer"] == "안녕하세요"
     assert body["conversation_id"] == "chat_saved"
-    assert set(body) == {"orchestration", "answer", "decision_status", "conversation_id"}
+    assert set(body) == {"orchestration", "answer", "decision_status", "conversation_id", "turn_status"}
+    assert body["turn_status"] == "complete"
     assert "type" not in body
     assert bridge.started == [] and bridge.streamed == []
     assert len(b14.calls) == 1
@@ -666,8 +667,10 @@ def test_ndjson_model_first_tool_sends_p01_progress_frames(monkeypatch):
         "type": "progress", "kind": "tool_completed", "sequence": 2, "label": "PC 작업 완료",
     }
     assert all(set(frame) <= {"type", "kind", "sequence", "label", "stage", "elapsed_ms", "text", "done", "stream",
-                               "conversation_id", "message_id", "usage", "answer_status", "evidence", "tool"}
+                               "conversation_id", "message_id", "usage", "answer_status", "evidence", "tool",
+                               "turn_status"}
                for frame in frames)
+    assert frames[-1]["turn_status"] == "complete"
     assert "model-private-id" not in response.body.decode("utf-8")
     assert "workspace_private" not in response.body.decode("utf-8")
     assert len(sent) == 1 and sent[0]["selected_tool"] == "files"
