@@ -179,7 +179,8 @@ async def admin_persona_keys_revoke(request):
     # 세션 자체의 거부는 가드가 요청마다 폐기 상태를 다시 읽어 판정한다.
     from .session_identity_cache import invalidate_session_identity
     await invalidate_session_identity(
-        request, user_id=row.get("user_id") or row.get("account_id"), share=True)
+        request, user_id=row.get("user_id") or row.get("account_id"), share=True,
+        confirm_generation=True)
     audit = _audit(request)
     if audit is not None:
         await audit.append(actor_user_id=current_user_id(request), action="persona_key_revoke",

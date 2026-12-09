@@ -217,8 +217,13 @@ async def invalidate_session_identity(
     user_id: str | None = None,
     session_id: str | None = None,
     share: bool = False,
+    confirm_generation: bool = False,
 ) -> None:
-    """이 프로세스의 항목을 지우고, ``share``면 세대 번호를 올려 다른 워커에도 알린다."""
+    """이 프로세스의 항목을 지우고, ``share``면 세대 번호를 올려 다른 워커에도 알린다.
+
+    ``confirm_generation``이면 태스크로 미루지 않고 지금 확정한다(#9671 키 폐기
+    경로). 로컬 삭제는 어느 경우에도 이 함수 안에서 먼저 끝난다.
+    """
 
     cache = cache_for_request(request) if request is not None else SHARED_CACHE
     cache.invalidate(user_id=user_id, session_id=session_id)
@@ -228,4 +233,7 @@ async def invalidate_session_identity(
     if share:
         store = (generation.store_for_request(request)
                  if request is not None else generation.current_request_store())
-        generation.bump_soon(store, (_SCOPE,))
+        if confirm_generation:
+            await generation.bump_confirmed(store, (_SCOPE,))
+        else:
+            generation.bump_soon(store, (_SCOPE,))
