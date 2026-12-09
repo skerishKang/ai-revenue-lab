@@ -1135,6 +1135,18 @@ async def _job_snapshot(request, *, identity, subject_id, job_id, offset, length
             "answer": "PC 작업은 끝났지만 출력 마무리가 끝나지 않았습니다. 잠시 뒤 같은 job_id로 다시 읽어주세요.",
         }
     if state in {"queued", "running"}:
+        if dispatch.get("state") == "received" and private.get("kind") == "command":
+            # #9588: the result is claimed (bytes pinned) but delivery has not
+            # finished, so this is the finishing window, not a running job.
+            return {
+                **result,
+                "status": "finishing",
+                "code": PC_OUTPUT_STAGING,
+                "output_ref": None,
+                "retryable": True,
+                "next": "출력을 큐에 마무리하는 중입니다. 같은 job_id로 pc_shell_read를 다시 부르면 이어서 읽습니다.",
+                "answer": "PC 작업은 끝났지만 출력 마무리가 끝나지 않았습니다. 잠시 뒤 같은 job_id로 다시 읽어주세요.",
+            }
         if stored_only and is_detached_shell_operation(private.get("job_operation")):
             page = await read_reported_shell_page(
                 getattr(request.app.state, "history_store", None), user_id=identity["user_id"],
