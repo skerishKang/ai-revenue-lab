@@ -644,7 +644,7 @@ async def switch_account(request):
     from .auth_routes import _revoke_canonical_session
 
     try:
-        await _revoke_canonical_session(request)
+        await _revoke_canonical_session(request, confirm_generation=True)
     except Exception:
         pass
     response = RedirectResponse(target, status_code=302, headers=_NO_STORE)

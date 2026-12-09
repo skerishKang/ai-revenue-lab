@@ -195,3 +195,25 @@ def test_finishing_state_is_reported_and_retried(monkeypatch):
     assert result["output"] == ""
     assert result["output_ref"] is None
     assert result != {}
+
+
+def test_received_result_reads_as_finishing_until_delivery_lands(monkeypatch):
+    """#9588: 결과가 접수(received)됐지만 전달이 끝나지 않은 작업은 실행 중이 아니라 마무리 중으로 답한다."""
+    history = CommonHistory()
+    history.state, history.exit_code, history.termination = "received", 0, "exited"
+    history.output = "late output\r\n"
+    monkeypatch.setattr(shell, "PC_SHELL_READ_LONG_POLL_SECONDS", 0.01)
+    result = _read(history, monkeypatch, history.output)
+    assert result["status"] == "finishing"
+    assert result["code"] == "pc_output_staging"
+    assert result["retryable"] is True
+    assert result["output"] == ""
+    assert result["output_ref"] is None
+    assert result["exit_code"] == 0
+    assert result != {}
+
+    history.state = "done"
+    result = _read(history, monkeypatch, history.output)
+    assert result["status"] == "completed"
+    assert result["output"] == history.output
+    assert result["output_ref"] is not None
