@@ -13,12 +13,15 @@ from datetime import datetime, timezone
 
 import pytest
 
+from types import SimpleNamespace
+
 from app.feature_usage import (
     FEATURES,
     WEB_SEARCH_FAILED,
     WEB_SEARCH_OK,
     kst_day,
     record_feature_usage,
+    record_util_for_request,
     recorder_for_db,
 )
 from app.grounding import _CoreWebProviderAdapter
@@ -178,6 +181,19 @@ def test_adapter_records_provider_success_and_failure():
         WEB_SEARCH_FAILED: 2,
         WEB_SEARCH_OK: 1,
     }
+
+
+def test_record_util_for_request_only_records_declared_scope():
+    db = make_db()
+    request = SimpleNamespace(
+        app=SimpleNamespace(state=SimpleNamespace(account_data_db=db)))
+
+    async def scenario():
+        await record_util_for_request(request, "speech")
+        await record_util_for_request(request, None)
+
+    run(scenario())
+    assert counts_by_feature(db, kst_day()) == {"util_speech": 1}
 
 
 def test_adapter_search_still_succeeds_when_recording_store_fails():

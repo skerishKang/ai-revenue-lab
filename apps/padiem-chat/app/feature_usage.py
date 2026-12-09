@@ -88,3 +88,10 @@ async def record_for_request(request: Any, feature: str) -> None:
 
     state = getattr(getattr(request, "app", None), "state", None)
     await record_feature_usage(getattr(state, "account_data_db", None), feature)
+
+
+async def record_util_for_request(request: Any, util_scope: str | None) -> None:
+    """선언된 유틸 범위가 있을 때만 그 유틸 기록을 올린다."""
+
+    if util_scope is not None:
+        await record_for_request(request, util_feature(util_scope))
