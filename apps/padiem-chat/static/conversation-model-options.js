@@ -116,7 +116,11 @@
       const truth = panel.querySelector("[data-mode-truth]");
       if (truth) truth.after(link); else panel.appendChild(link);
     }
-    link.textContent = english() ? "My API key (BYOK) in Settings →" : "내 API 키(BYOK) 설정 →";
+    // #9637: without a saved key the popover shows only the settings line.
+    const hasKey = window.PadiemCustomSelection?.hasCredential?.() === true;
+    link.textContent = hasKey
+      ? (english() ? "My API key (BYOK) in Settings →" : "내 API 키(BYOK) 설정 →")
+      : (english() ? "Register your API key in Settings →" : "설정에서 키 등록 →");
     if (host && section && section.parentElement === host && panel.querySelector("#modeByokSettingsLink")) {
       byokObserver?.disconnect();
     }
@@ -189,8 +193,15 @@
     if (modelField) modelField.hidden = !adminMenu;
     if (lengthField) lengthField.hidden = !adminMenu;
     if (adminMenu) {
-      model.replaceChildren(...data.models.map((item, index) =>
-        new Option(index === 0 ? item.label + " (등급 기본)" : item.label, index === 0 ? "" : item.ref)));
+      model.replaceChildren(...data.models.map((item, index) => {
+        const fullLabel = index === 0 ? item.label + " (등급 기본)" : item.label;
+        const option = new Option(shortModelLabel(item.label, index === 0), index === 0 ? "" : item.ref);
+        option.dataset.fullLabel = fullLabel;
+        option.dataset.shortLabel = option.textContent;
+        option.title = fullLabel;
+        return option;
+      }));
+      syncModelTooltip();
       model.value = data.models[0].ref === selection?.model ? "" : selection?.model || "";
       length.min = policy.input_default ?? "";
       length.max = policy.input_max ?? "";
@@ -293,10 +304,32 @@
     persist(currentId(), selection);
   }
 
+  // #9637: closed select shows the short name (provider mark stays in the
+  // open list); the full name rides along as the select tooltip.
+  function shortModelLabel(label, isDefault) {
+    const base = String(label || "").replace(/\s*\([^)]*\)\s*$/, "").trim();
+    return isDefault ? `${base} (기본)` : base;
+  }
+  function setModelOptionsExpanded(expanded) {
+    [...model.options].forEach((option) => {
+      option.textContent = expanded
+        ? option.dataset.fullLabel || option.textContent
+        : option.dataset.shortLabel || option.textContent;
+    });
+  }
+  function syncModelTooltip() {
+    const selected = model.options[model.selectedIndex];
+    model.title = selected?.dataset.fullLabel || "";
+  }
+
   if (model) {
+    model.addEventListener("focus", () => setModelOptionsExpanded(true));
+    model.addEventListener("blur", () => setModelOptionsExpanded(false));
     model.addEventListener("change", () => {
+      setModelOptionsExpanded(false);
       const policy = data.models.find((row) => row.ref === model.value) || data.models[0];
       change({ model: model.value || null, basis: policy.basis, depth: null, input_chars: null });
+      syncModelTooltip();
     });
   }
   depth.addEventListener("change", () => change({ depth: depth.value || null }));
@@ -322,6 +355,7 @@
     void refresh();
   });
   window.addEventListener("padiem:capabilitychange", () => {
+    placeByokSection();
     if (custom() === customActive) return;
     customActive = custom();
     void refresh({ preserveDraft: true });

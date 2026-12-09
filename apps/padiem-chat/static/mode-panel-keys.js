@@ -4,11 +4,14 @@
   function open(panel, pill, customOption) {
     if (!panel || !pill) return;
     window.PadiemConversationOptions?.syncBanner?.();
-    // #9601 follow-up (보정): the grade list shows only for a verified
-    // administrator, who picks the grade here. Members keep the #9569
-    // hidden list; their grade stays account-fixed.
+    // #9601/#9637: members keep the #9569 hidden list (account-fixed grade).
+    // Administrators pick from the grade dropdown (#9637); the cards show
+    // only as a fallback when that dropdown is absent.
     const list = panel.querySelector(".mode-option-list");
-    if (list) list.hidden = window.PadiemTierSelection?.isAdministrator?.() !== true;
+    if (list) {
+      const admin = window.PadiemTierSelection?.isAdministrator?.() === true;
+      list.hidden = !(admin && !panel.querySelector("#modeAdminGradeSelect"));
+    }
     panel.hidden = false;
     pill.setAttribute("aria-expanded", "true");
     const depth = panel.querySelector("#conversationDepth");
