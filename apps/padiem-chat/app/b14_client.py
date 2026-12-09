@@ -831,7 +831,9 @@ class B14Client:
             dispatch_sample=self._dispatch_wall_clock(),
             tier_stream_fallback=True,
         )
-        inner_stream = self._stream_core(request, product=product)
+        inner_stream = self._stream_core(
+            request, **({"product": product} if product is not None else {})
+        )
         try:
             async for event in inner_stream:
                 yield event
@@ -908,7 +910,9 @@ class B14Client:
             tools=tools,
             tool_choice=tool_choice,
         )
-        inner_stream = self._stream_core(request, product=product)
+        inner_stream = self._stream_core(
+            request, **({"product": product} if product is not None else {})
+        )
         try:
             async for event in inner_stream:
                 yield event
