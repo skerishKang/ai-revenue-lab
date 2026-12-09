@@ -60,7 +60,9 @@ from .orchestration_bridge import (
 )
 from .chat_pc_drive import pc_task_intent
 from .orchestration_timing import OrchestrationTiming
+from .harness_tool_rules import turn_status_fields
 from .pc_dispatch_wait_window import (
+    PC_DISPATCH_NO_RESULT_CODE,
     PC_DISPATCH_WAIT_NONE,
     last_wait_reason,
     pending_run_id,
@@ -883,6 +885,9 @@ async def _answer_orchestration(request: Request, timing: OrchestrationTiming) -
             if grounded_evidence:
                 fields.update(answer_status="answered_with_evidence",
                               evidence=grounded_evidence, tool={"id": "web_search", "title": "웹 검색"})
+            fields.update(
+                turn_status_fields(result.answer) or {"turn_status": "complete"}
+            )
             return fields
 
         return StreamingResponse(
@@ -910,6 +915,11 @@ def _model_first_payload(
     saved_id: str | None,
     grounding_notice: dict[str, Any],
     grounded_evidence: list[dict[str, Any]],
+    *,
+    turn_status: str = "complete",
+    error_code: str | None = None,
+    pc_pending: bool = False,
+    run_id: str | None = None,
 ) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "orchestration": {
@@ -922,6 +932,13 @@ def _model_first_payload(
         "decision_status": None,
     }
     payload.update(grounding_notice)
+    payload["turn_status"] = turn_status
+    if error_code is not None:
+        payload["error_code"] = error_code
+    if pc_pending:
+        payload["pc_pending"] = True
+        if run_id is not None:
+            payload["run_id"] = run_id
     if grounded_evidence:
         payload.update(
             answer_status="answered_with_evidence",
@@ -937,8 +954,14 @@ def _model_first_done_fields(
     saved_id: str | None,
     grounding_notice: dict[str, Any],
     grounded_evidence: list[dict[str, Any]],
+    *,
+    turn_status: str = "complete",
+    error_code: str | None = None,
 ) -> dict[str, Any]:
     fields: dict[str, Any] = dict(grounding_notice)
+    fields["turn_status"] = turn_status
+    if error_code is not None:
+        fields["error_code"] = error_code
     if grounded_evidence:
         fields.update(
             answer_status="answered_with_evidence",
@@ -1329,9 +1352,18 @@ async def _model_first_json(
         answer, saved_id = outcome
         timing.mark("engine")
         timing.mark("save")
+        pending = result_still_pending()
+        lane_failed = reason == PC_DISPATCH_NO_RESULT_CODE and not pending
         return JSONResponse(
             _model_first_payload(
-                answer, saved_id, grounding_notice, grounded_evidence
+                answer, saved_id, grounding_notice, grounded_evidence,
+                turn_status=(
+                    "failed" if lane_failed
+                    else "in_progress" if pending else "complete"
+                ),
+                error_code=PC_DISPATCH_NO_RESULT_CODE if lane_failed else None,
+                pc_pending=pending,
+                run_id=pending_run_id() if pending else None,
             )
         )
 
@@ -1355,7 +1387,10 @@ async def _model_first_json(
     )
     timing.mark("save")
     return JSONResponse(
-        _model_first_payload(answer, saved_id, grounding_notice, grounded_evidence)
+        _model_first_payload(
+            answer, saved_id, grounding_notice, grounded_evidence,
+            turn_status=turn_status_fields(answer).get("turn_status", "complete"),
+        )
     )
 
 
@@ -1535,6 +1570,26 @@ async def _model_first_ndjson(
             answer, saved_id = outcome
             timing.mark("engine")
             timing.mark("save")
+            pending = result_still_pending()
+            if reason == PC_DISPATCH_NO_RESULT_CODE and not pending:
+                # The lane ended the window without a result: the tool did
+                # not complete, whatever the notice text says.
+                failed = progress.frame("tool_failed", tool_name=tool_call.name)
+                if failed is not None:
+                    yield line(failed)
+                yield line({"type": "delta", "text": answer})
+                yield line(
+                    {
+                        "type": "done",
+                        "done": True,
+                        **_model_first_done_fields(
+                            saved_id, grounding_notice, grounded_evidence,
+                            turn_status="failed",
+                            error_code=PC_DISPATCH_NO_RESULT_CODE,
+                        ),
+                    }
+                )
+                return
             completed = progress.frame("tool_completed", tool_name=tool_call.name)
             if completed is not None:
                 yield line(completed)
@@ -1544,9 +1599,10 @@ async def _model_first_ndjson(
                     "type": "done",
                     "done": True,
                     **({"pc_pending": True, "run_id": pending_run_id()}
-                       if result_still_pending() else {}),
+                       if pending else {}),
                     **_model_first_done_fields(
-                        saved_id, grounding_notice, grounded_evidence
+                        saved_id, grounding_notice, grounded_evidence,
+                        turn_status="in_progress" if pending else "complete",
                     ),
                 }
             )
@@ -1572,7 +1628,10 @@ async def _model_first_ndjson(
                 "type": "done",
                 "done": True,
                 **_model_first_done_fields(
-                    saved_id, grounding_notice, grounded_evidence
+                    saved_id, grounding_notice, grounded_evidence,
+                    turn_status=turn_status_fields(answer).get(
+                        "turn_status", "complete"
+                    ),
                 ),
             }
         )

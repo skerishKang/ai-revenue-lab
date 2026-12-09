@@ -12,6 +12,17 @@
     window.PadiemChatLifecycle?.startTurnClock?.(article);
     const data = await deps.chatTransport.requestCompleted(payload, signal);
     deps.renderAnswer(article, data);
+    if (data.turn_status === "failed") {
+      deps.renderStreamError(article, "", outboundMessages, null, contextSnapshot, false, deps.MESSAGE_LIFECYCLE.FAILED, null, typeof data.error_code === "string" ? data.error_code : "");
+    } else if (data.pc_pending === true
+        && typeof data.run_id === "string"
+        && typeof data.conversation_id === "string") {
+      PadiemChatLifecycle.set(article, deps.MESSAGE_LIFECYCLE.STREAMING);
+      void deps.waitForAcceptedPcRun(article, data, outboundMessages, signal, contextSnapshot.product)
+        .catch(() => { if (article.isConnected && !signal.aborted) {
+          PadiemChatLifecycle.set(article, deps.MESSAGE_LIFECYCLE.FAILED);
+        } });
+    }
     // Chat/Claw separation: the completion belongs to the product that submitted it, even
     // when the user navigated to the other product while it was in flight.
     deps.conversationState.setProduct?.(contextSnapshot.product);
@@ -39,7 +50,7 @@
     article.scrollIntoView({ block: "nearest", behavior: "smooth" });
     return true;
   }
-  function applyStreamDone(article, data, answer, outboundMessages, contextSnapshot) {
+  function applyStreamDone(article, data, answer, outboundMessages, contextSnapshot, skill = null, clawGeneralRequest = false) {
     // The answer is complete: the "answer preparing" chip is released here.
     // A chip that already carries a real status (a Claw P01 stage, a skill
     // title) is kept, and a failure keeps its own status.
@@ -115,7 +126,13 @@
     if (!article.dataset.completedAt) {
       article.dataset.completedAt = new Date().toISOString();
     }
-    PadiemChatLifecycle.set(article, deps.MESSAGE_LIFECYCLE.COMPLETED);
+    if (data.turn_status === "failed") {
+      // The done frame itself reports failure: settle as failed with the
+      // retry affordance, never as a completed answer.
+      deps.renderStreamError(article, "", outboundMessages, skill, contextSnapshot, clawGeneralRequest, deps.MESSAGE_LIFECYCLE.FAILED, null, typeof data.error_code === "string" ? data.error_code : "");
+    } else {
+      PadiemChatLifecycle.set(article, deps.MESSAGE_LIFECYCLE.COMPLETED);
+    }
     window.PadiemHistorySummary?.render?.(article, contextSnapshot.historyReferenceUsed);
     void window.PadiemMemorySuggestion?.afterTurn?.(article, data.conversation_id);
     article.scrollIntoView({ block: "nearest", behavior: "smooth" });
@@ -488,6 +505,7 @@
           const pendingConversationId = data.conversation_id;
           window.PadiemConversationOptions?.saveForNewConversation(pendingConversationId, contextSnapshot);
           deps.conversationState.setConversationId(pendingConversationId, contextSnapshot.product);
+          window.PadiemChatLifecycle?.renderTurnStateChip?.(article, data);
           PadiemChatLifecycle.set(article, deps.MESSAGE_LIFECYCLE.STREAMING);
           void deps.waitForAcceptedPcRun(article, data, outboundMessages, signal, contextSnapshot.product)
             .catch(() => { if (article.isConnected && !signal.aborted) {
@@ -495,7 +513,7 @@
             } });
           return true;
         }
-        deps.applyStreamDone(article, data, answer, outboundMessages, contextSnapshot);
+        deps.applyStreamDone(article, data, answer, outboundMessages, contextSnapshot, skill, clawGeneralRequest);
         if (clawGeneralRequest && !signal?.aborted) {
           const used = contextSnapshot.accountSkillUsed;
           if (used?.mode === "select") {
