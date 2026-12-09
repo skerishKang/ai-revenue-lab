@@ -130,9 +130,15 @@ function fetchStub(url, init) {
 
 const openerCalls = [];
 const listeners = {};
+const dispatched = [];
+class CustomEventStub {
+  constructor(type, init) { this.type = type; this.detail = init && init.detail; }
+}
 const windowObj = {
   fetch: fetchStub,
   addEventListener: (type, fn) => { (listeners[type] = listeners[type] || []).push(fn); },
+  dispatchEvent: (event) => { dispatched.push(event && event.type); return true; },
+  CustomEvent: CustomEventStub,
   PadiemAuthSession: { get: () => authState },
   PadiemAnswerCopy: { copyText: (value) => { windowObj.__copied = value; return Promise.resolve(scenario.copyResult !== false); } },
   // The settings seam stays wired exactly as before; both library paths must
@@ -148,7 +154,7 @@ const windowObj = {
 const sandbox = {
   document: documentObj, window: windowObj, console: console,
   setTimeout: (fn) => 0, clearTimeout: () => {},
-  URL: URLStub, Blob: Blob, fetch: fetchStub,
+  URL: URLStub, Blob: Blob, fetch: fetchStub, CustomEvent: CustomEventStub,
 };
 sandbox.globalThis = sandbox;
 vm.createContext(sandbox);

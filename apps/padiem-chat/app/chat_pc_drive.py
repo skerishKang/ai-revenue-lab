@@ -37,6 +37,7 @@ from .auth_routes import auth_ready, current_user_id
 from .chat_pc_errors import ChatPCApprovalPause, ChatPCDriveError
 from .pc_dispatch_wait_window import PC_DISPATCH_NO_RESULT_TEXT, await_pc_dispatch
 from .connector_account_shadow import mode_connector_read
+from .harness_tool_rules import strip_turn_status_footer
 from .history import (
     HistoryForbidden,
     HistoryStore,
@@ -1292,7 +1293,7 @@ async def _save_pair(
 ) -> str | None:
     try:
         return await store.append_exchange(
-            uid, conversation_id, user_text, answer,
+            uid, conversation_id, user_text, strip_turn_status_footer(answer),
             product_scope=PRODUCT_SCOPE_CHAT,
         )
     except HistoryForbidden:
@@ -1627,23 +1628,30 @@ async def _execute_chat_pc_files_lane(
         # result after this response returns. Do not write a terminal notice or
         # summary: either would trip the existing exact-result summary guard.
         from .pc_dispatch_wait_window import (
+            PC_PRE_DISPATCH_WAIT_TEXT,
             PC_RESULT_WAITING_TEXT,
             PC_RESULT_WINDOW_EXPIRED,
-            dispatched_or_uncertain,
+            dispatch_state,
             note_result_still_pending,
         )
 
-        if await dispatched_or_uncertain(store, user_id=uid, run_id=lane_run_id):
+        state = await dispatch_state(store, user_id=uid, run_id=lane_run_id)
+        if state == "pending":
             note_result_still_pending(lane_run_id)
             return PC_RESULT_WAITING_TEXT, staged_conversation_id
-        # No dispatch exists in either owner-scoped queue lookup. This is a
-        # no-dispatch window expiry, not a helper/PC execution error.
+        # Terminal window expiry. A failed dispatch was registered and the PC
+        # never answered; no dispatch at all means answer preparation ate the
+        # window before the PC lane started. The copy names only that fact.
+        notice_text = (
+            PC_DISPATCH_NO_RESULT_TEXT if state == "failed"
+            else PC_PRE_DISPATCH_WAIT_TEXT
+        )
         await _append_lane_notice(
             request, store, uid=uid, run_id=lane_run_id,
-            content=PC_DISPATCH_NO_RESULT_TEXT, status="failed",
+            content=notice_text, status="failed",
             summary=PC_RESULT_WINDOW_EXPIRED,
         )
-        return PC_DISPATCH_NO_RESULT_TEXT, staged_conversation_id
+        return notice_text, staged_conversation_id
     orchestration_payload = getattr(outcome, "orchestration", None)
     if (
         isinstance(orchestration_payload, Mapping)
@@ -1728,6 +1736,7 @@ async def _append_lane_answer(
     has failed, so the work can never read as completed when it was not.
     """
     _ = request
+    content = strip_turn_status_footer(content)  # #9615 3차: 저장 본문에서 턴 상태 푸터 제거
     try:
         run_row = await store.get_claw_run(uid, run_id)
     except Exception:

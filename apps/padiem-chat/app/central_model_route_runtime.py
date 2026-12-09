@@ -257,6 +257,13 @@ async def resolve_chat_fallback_model_id(
     for candidate in (resolution.model_id, resolution.fallback_model_id):
         if isinstance(candidate, str) and candidate and candidate != failed_model_id:
             return candidate
+    # #9632: both resolved candidates name the failed model (e.g. a central
+    # row still pinning a model the B14 registry no longer declares). Retry
+    # on the tier's current static default route instead of failing the
+    # turn. The fail-closed not-ok case above stays untouched.
+    for candidate in _static_chat_route(normalized):
+        if isinstance(candidate, str) and candidate and candidate != failed_model_id:
+            return candidate
     return None
 
 

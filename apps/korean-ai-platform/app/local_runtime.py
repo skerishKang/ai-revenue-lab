@@ -178,7 +178,12 @@ def credential_binding_names() -> tuple[str, ...]:
         if spec.credential_source == CredentialSource.PLATFORM_SECRET
         and spec.credential_binding_name
     )
-    names.update({SERVICE_PROOF_BINDING, OBSERVABILITY_BINDING, SENSENOVA_BINDING, SCOUT_CLIENT_KEY_BINDING})
+    names.update({
+        SERVICE_PROOF_BINDING,
+        OBSERVABILITY_BINDING,
+        SENSENOVA_BINDING,
+        SCOUT_CLIENT_KEY_BINDING,
+    })
     return tuple(sorted(names))
 
 
@@ -423,6 +428,12 @@ def build_local_env() -> LocalEnv:
 
 def _apply_security_headers(headers: list[tuple[bytes, bytes]]) -> list[tuple[bytes, bytes]]:
     replaced = {name.lower() for name in SECURITY_HEADERS}
+    is_sse = any(
+        name.lower() == b"content-type" and value.lower().startswith(b"text/event-stream")
+        for name, value in headers
+    )
+    if is_sse:
+        replaced.discard(b"cache-control")
     kept = [(name, value) for name, value in headers if name.lower() not in replaced]
     for name, value in SECURITY_HEADERS.items():
         kept.append((name.encode("ascii"), value.encode("ascii")))

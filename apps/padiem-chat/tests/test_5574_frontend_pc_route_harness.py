@@ -1161,7 +1161,7 @@ def test_general_turn_keeps_ordinary_route_without_pc_work(
         call = harness.b14.calls[0]
         assert call["messages"][-1]["content"] == GENERAL_5574_TEXT
         assert call["tools"] == (["query_drives", "files_list", "files", "browser"] if tools_declared else [])
-        assert step["events"] == ["meta", "delta", "delta", "done"]
+        assert step["events"] == ["meta", "progress", "delta", "delta", "done"]
 
 
 def test_followup_reuses_conversation_and_leaves_more_prior_turns_in_the_call() -> None:

@@ -47,6 +47,10 @@ def util_tools_rules():
     return parse_rules(sheet("util-tools.css"))
 
 
+def tool_frame_rules():
+    return parse_rules(sheet("tool-frame.css"))
+
+
 # --------------------------------------------------------------- app.js
 
 def chat_app_tokens() -> set[str]:

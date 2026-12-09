@@ -239,10 +239,13 @@ def test_account_and_legal_share_one_footer_at_each_width() -> None:
     assert _value(narrow, "margin-top") == "0"
 
 
-def test_utility_buttons_scroll_outside_the_pinned_area() -> None:
-    tools_start = HTML.index('class="sidebar-bottom-tools"')
-    pinned_start = HTML.index('class="sidebar-bottom"', tools_start)
-    tools = HTML[tools_start:pinned_start]
+def test_utility_buttons_sit_inside_the_profile_bundle() -> None:
+    # #9612: 도구 모음은 고정 칸 밖이 아니라 .sidebar-bottom(프로필 묶음) 안에 있고,
+    # 프로필 행보다 위에 온다. 묶음 안에서만 스크롤된다.
+    bottom_start = HTML.index('class="sidebar-bottom"')
+    tools_start = HTML.index('class="sidebar-bottom-tools"', bottom_start)
+    account_start = HTML.index('class="sidebar-account account-controls"', tools_start)
+    tools = HTML[tools_start:account_start]
     for button_id in ("newsButton", "feedbackButton", "helpNavLink"):
         assert f'id="{button_id}"' in tools
     assert "sidebar-account" not in tools

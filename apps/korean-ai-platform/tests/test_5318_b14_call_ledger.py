@@ -1694,14 +1694,15 @@ async def test_stream_enqueue_after_worker_reset_is_scheduled_on_ctx(monkeypatch
 _STREAM_PREVIEW = CHAT_PATH + "/stream-preview"
 def _tool_wire_model_id() -> str:
     """A served stream row that also carries the native tool wire."""
-    from app.pilot.tool_channel import require_stream_tool_wire
+    # #9656: require_stream_tool_wire now also passes compatible-wire rows,
+    # so selecting a native-wire row must key on the Google platform itself.
+    from app.pilot.catalog import get_catalog_by_id
 
     for row in model_rows():
         if not row.get("enabled", True) or "tools" not in row.get("capabilities", []):
             continue
-        try:
-            require_stream_tool_wire(row["id"])
-        except Exception:
+        model = get_catalog_by_id(row["id"])
+        if model is None or model.platform_provider_id != "google":
             continue
         return row["id"]
     return STREAM_MODEL_ID
@@ -1718,16 +1719,14 @@ def _native_tool_wire_present() -> bool:
     Read from the app's own gate: a row the stream tool channel refuses has no
     native tool wire behind it. The placeholder fixture refuses every row.
     """
-    from app.pilot.tool_channel import require_stream_tool_wire
+    from app.pilot.catalog import get_catalog_by_id
 
     for row in model_rows():
         if not row.get("enabled", True) or "tools" not in row.get("capabilities", []):
             continue
-        try:
-            require_stream_tool_wire(row["id"])
-        except Exception:
-            continue
-        return True
+        model = get_catalog_by_id(row["id"])
+        if model is not None and model.platform_provider_id == "google":
+            return True
     return False
 
 

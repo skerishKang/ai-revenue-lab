@@ -22,6 +22,19 @@
     return PRODUCT_IDS.includes(product) ? product : null;
   }
 
+  // #9658: the shared thread keeps the lane that owns its turns for display:
+  // opening the other screen shows that screen's empty start instead of the
+  // other lane's turns, and returning restores them. The thread itself (and
+  // its server record, #2505) stays shared.
+  let ownerProduct = null;
+  function setOwnerProduct(product) {
+    const id = known(product);
+    if (id) ownerProduct = id;
+  }
+  function getOwnerProduct() {
+    return ownerProduct;
+  }
+
   // The active product is the lane the next submit belongs to, not a thread.
   function setProduct(product) {
     const id = known(product);
@@ -39,6 +52,7 @@
     conversation.messages = [];
     conversation.conversationId = null;
     conversation.skill = "auto";
+    ownerProduct = null;
     notifyConversation(true);
   }
   function reset() {
@@ -90,6 +104,8 @@
     resetProduct,
     setProduct,
     getProduct,
+    setOwnerProduct,
+    getOwnerProduct,
     appendMessage,
     outboundWithUser,
     commitAssistant,

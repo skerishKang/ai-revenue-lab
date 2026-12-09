@@ -228,19 +228,25 @@ def _workspace_inner() -> str:
 
 
 def test_claw_surfaces_render_in_conversation_not_workspace() -> None:
-    # R2: request echo, result, memory review and approved memory read as part of
-    # the Chat thread — they live between the conversation and composer markers,
+    # R2: request echo, result and memory review read as part of the Chat
+    # thread — they live between the conversation and composer markers,
     # never inside the workspace canvas again.
+    # #9658 (selection B): approved memory moved out of the conversation into
+    # Settings as "저장한 메모리"; it must be gone from both surfaces and
+    # present inside the settings section instead.
     conv = _conversation_inner()
     ws = _workspace_inner()
     for marker in (
         'id="clawRequestEcho"',
         'id="clawResultArea"',
         'id="clawMemoryReview"',
-        'id="clawApprovedMemory"',
     ):
         assert marker in conv, marker
         assert marker not in ws, marker
+    assert 'id="clawApprovedMemory"' not in conv
+    assert 'id="clawApprovedMemory"' not in ws
+    settings = INDEX.split('id="savedMemorySettingsSection"', 1)[1]
+    assert 'id="clawApprovedMemory"' in settings.split("</section>", 1)[0]
 
 
 def test_claw_status_lives_in_mode_bar_not_conversation() -> None:

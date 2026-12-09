@@ -91,6 +91,13 @@ logger = logging.getLogger("korean-ai-platform.pilot.stream-preview")
 
 _STREAM_PREVIEW_PATH = "/v1/chat/completions/stream-preview"
 
+#: #9632: pre-answer thought fragments are buffered without committing the
+#: response to this attempt, so a stall after thinking but before any answer
+#: text can still fall back to the next candidate. Past this many buffered
+#: thought characters the attempt commits and streams as before; the cap
+#: bounds how long a thinking-only attempt can delay the response.
+_PRE_VISIBLE_THOUGHT_CHAR_LIMIT = 8192  # tier-limit-keep: 3 buffered pre-answer thought cap, not a usage grade
+
 
 def _request_id() -> str:
     return f"b14stream_{uuid.uuid4().hex[:12]}"
@@ -146,7 +153,12 @@ def _validate_preview_body(raw: Any) -> tuple[dict[str, Any], rcore.RouteDecisio
     # whose provider adapter actually carries one.
     if body.get("tools"):
         from .tool_channel import require_stream_tool_wire
-        require_stream_tool_wire(model_id)
+        try:
+            require_stream_tool_wire(model_id)
+        except StreamNotSupported as exc:
+            if not exc.stream_reason:
+                exc.stream_reason = "tools_wire"
+            raise
 
     # Slice 12 is deliberately text-only. The installed multimodal validator
     # may accept structured content for the canonical endpoint; preview
@@ -154,12 +166,11 @@ def _validate_preview_body(raw: Any) -> tuple[dict[str, Any], rcore.RouteDecisio
     # #4727: the tool channel's own turns are the one documented exception. An
     # assistant turn whose answer is a call carries no text, and the result of
     # that call is the turn the model reads before its final answer.
-    if any(
-        not isinstance(message.get("content"), str)
-        and not (message.get("role") == "assistant" and message.get("tool_calls"))
-        for message in body["messages"]
-    ):
-        raise StreamNotSupported()
+    for index, message in enumerate(body["messages"]):
+        if not isinstance(message.get("content"), str) and not (
+            message.get("role") == "assistant" and message.get("tool_calls")
+        ):
+            raise StreamNotSupported(f"content_shape[{index}].content")
 
     b14_opts = body.get("business14", {})
     decision = rcore.resolve_route(model_id, b14_opts)
@@ -171,11 +182,11 @@ def _validate_preview_body(raw: Any) -> tuple[dict[str, Any], rcore.RouteDecisio
         for code in decision.reason_codes
     )
     if decision.route_mode != "manual":
-        raise StreamNotSupported()
+        raise StreamNotSupported("route_not_manual")
     if decision.eligible_fallback and not owner_tier_fallback:
-        raise StreamNotSupported()
+        raise StreamNotSupported("fallback_eligible_not_owner")
     if decision.fallback_allowed and not owner_tier_fallback:
-        raise StreamNotSupported()
+        raise StreamNotSupported("fallback_allowed_not_owner")
     # #4317: there is no attempt budget to validate. The streaming lane walks
     # the candidates the declared product grade allows, in order.
 
@@ -430,11 +441,14 @@ async def _write_terminal_ledger(
 
     A request refused before its first event still consumed gateway work and
     may have made real provider attempts. Recording only the streamed cases
-    would leave every pre-token failure invisible.
+    would leave every pre-token failure invisible. #9632: a refusal before
+    any attempt (e.g. a requested model the catalog no longer declares) is
+    recorded too, with attempt_count 0 and the requested model id intact, so
+    a saved selection pointing at a removed model stays diagnosable.
     """
     from app.pilot.platform import _provider_mode
 
-    if ledger is None or _provider_mode() == "mock" or not ledger.attempts:
+    if ledger is None or _provider_mode() == "mock":
         return
     try:
         record = ledger.finish(
@@ -866,6 +880,24 @@ async def pilot_stream_preview(request: Request, *, parsed_body: Any | None = No
             except (ValueError, UnicodeDecodeError):
                 return _invalid_json_response(request_id)
 
+        # #9632: open the ledger draft before validation, so a refusal here
+        # (a requested model the catalog no longer declares, invalid body)
+        # still leaves a terminal row naming the requested model. On the
+        # success path the draft below replaces this one wholesale (correct
+        # protocol, applied tier); this placeholder never reaches a stream.
+        try:
+            ledger = LedgerDraft(
+                log_id=new_log_id(), request_id=request_id, endpoint=request.url.path,
+                protocol="chat/completions", streaming=True,
+                requested_model_id=(
+                    raw.get("model") if isinstance(raw, dict)
+                    and isinstance(raw.get("model"), str) else None
+                ),
+                started_at=utc_now_iso(), origin=origin_from_headers(request.headers),
+            )
+        except Exception as ledger_exc:
+            skipped(request_id, ledger_exc)
+
         # Validate the exact manual ID before synchronous route admission.
         if isinstance(raw, dict) and isinstance(raw.get("model"), str):
             from app.pilot.platform_secrets import ensure_route_secrets
@@ -1039,11 +1071,14 @@ async def pilot_stream_preview(request: Request, *, parsed_body: Any | None = No
                 )
 
                 initial_events: list[StreamEvent] = []
+                thought_chars = 0
+                priming_ttft_ms: int | None = None
                 try:
                     # Buffer only pre-visible events. A recoverable provider failure
                     # before the first nonblank token may retry this same route once,
                     # then try the next owner-tier candidate. Once a visible token is
-                    # selected, this route is final.
+                    # selected, this route is final. #9632: thought fragments alone
+                    # do not select the route (see the cap below).
                     dispatched = True
                     try:
                         async with _first_token_attempt_scope(
@@ -1056,20 +1091,35 @@ async def pilot_stream_preview(request: Request, *, parsed_body: Any | None = No
                                 except StopAsyncIteration as exc:
                                     raise MalformedUpstreamResponse() from exc
                                 initial_events.append(event)
+                                # #9632: buffered thought is emitted only at
+                                # commit, so capture the first visible byte's
+                                # arrival here to keep ttft meaning what it
+                                # meant before buffering.
+                                if priming_ttft_ms is None and (
+                                    event.tool_call is not None
+                                    or (isinstance(event.delta_content, str)
+                                        and bool(event.delta_content.strip()))
+                                    or (isinstance(event.delta_thought, str)
+                                        and bool(event.delta_thought.strip()))
+                                ):
+                                    priming_ttft_ms = int((time.perf_counter() - attempt_started) * 1000)  # tier-limit-keep: 3 second-to-millisecond conversion of the buffered first visible byte, not a bound
                                 if event.done or event.tool_call is not None or (
                                     isinstance(event.delta_content, str)
                                     and bool(event.delta_content.strip())
                                 ):
                                     break
-                                # thought-summary stream: a thinking-summary
-                                # fragment is a first byte. Waiting for answer
-                                # text here would let the 15-second first-byte
-                                # timeout fire while the model is still thinking.
-                                if (
-                                    isinstance(event.delta_thought, str)
-                                    and bool(event.delta_thought.strip())
-                                ):
-                                    break
+                                # #9632: a thinking-summary fragment is a first
+                                # byte at the transport layer (the idle bound
+                                # applies from here), but it is not answer text.
+                                # Buffer it without committing: if this attempt
+                                # then stalls or fails, no answer text has been
+                                # sent yet, so the chain can still fall back.
+                                # Past the cap the attempt commits and the
+                                # buffered thought streams out as before.
+                                if isinstance(event.delta_thought, str) and event.delta_thought:
+                                    thought_chars += len(event.delta_thought)
+                                    if thought_chars >= _PRE_VISIBLE_THOUGHT_CHAR_LIMIT:
+                                        break
                     except TimeoutError as exc:
                         timeout_reason = (
                             "chain_budget" if chain_limits_attempt else "attempt_total"
@@ -1146,6 +1196,8 @@ async def pilot_stream_preview(request: Request, *, parsed_body: Any | None = No
                         break
                     raise
 
+                if ledger is not None and priming_ttft_ms is not None:
+                    ledger.ttft_ms = priming_ttft_ms
                 return StreamingResponse(
                     _stream_body(
                         iterator,
@@ -1179,11 +1231,12 @@ async def pilot_stream_preview(request: Request, *, parsed_body: Any | None = No
             elapsed_ms=int((time.perf_counter() - handler_started) * 1000),
         )
         logger.warning(
-            "stream_preview_pre_start_error request_id=%s code=%s status=%d credential_reason=%s",
+            "stream_preview_pre_start_error request_id=%s code=%s status=%d credential_reason=%s stream_reason=%s",
             request_id,
             exc.code,
             exc.status_code,
             getattr(exc, "credential_reason", ""),
+            getattr(exc, "stream_reason", ""),
         )
         return _error_response(exc, request_id)
     except Exception:

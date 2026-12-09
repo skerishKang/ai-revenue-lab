@@ -154,7 +154,11 @@ class ProviderAttemptTimeout(TimeoutError):
     """A bounded upstream wait, classified without preserving vendor text."""
 
     def __init__(self, reason: str, *, phase: str | None = None) -> None:
-        if reason not in {"first_byte", "attempt_total"}:
+        # #9632: "stream_idle" names a post-first-byte stall of the idle bound
+        # itself, so the journal can tell it from the attempt-total wall. The
+        # ledger vocabulary stays {"first_byte", "attempt_total",
+        # "chain_budget"} (migration 0004 CHECK); UpstreamTimeout maps it.
+        if reason not in {"first_byte", "attempt_total", "stream_idle"}:
             raise ValueError("unknown provider timeout reason")
         self.reason = reason
         self.timeout_reason = reason
@@ -217,7 +221,13 @@ async def iter_provider_response_bytes(
             raise ProviderAttemptTimeout("attempt_total")
         if first_byte_seen:
             timeout_seconds = min(policy.stream_idle_seconds, attempt_remaining)
-            timeout_reason = "attempt_total"
+            # #9632: name the bound that actually fired. A stall shorter than
+            # the remaining attempt budget is the idle limit, not the wall.
+            timeout_reason = (
+                "stream_idle"
+                if policy.stream_idle_seconds <= attempt_remaining
+                else "attempt_total"
+            )
         elif final_completed:
             # The whole answer is the first byte; only the attempt budget bounds it.
             timeout_seconds = attempt_remaining
@@ -253,9 +263,10 @@ def build_provider_http_timeout(model_id: str | None = None) -> httpx.Timeout:
     # must not end that wait before the attempt budget does. Connect stays bound.
     # #5568: the socket read bound must not end the first-byte wait early. A
     # completed answer sends no byte until it is fully generated, so a read
-    # bound of stream_idle (20 s) cut the scan lane's 60 s first-byte wait at
-    # 20 s and handed the page to the next candidate. The read bound is now at
-    # least the first-byte limit in force; the shared defaults (15 s < 20 s)
+    # bound of stream_idle (30 s, #9632) cut the scan lane's 60 s first-byte
+    # wait at 30 s and handed the page to the next candidate. The read bound
+    # is now at least the first-byte limit in force; the shared defaults
+    # (15 s < 30 s)
     # and the final-attempt rule (#7156) come out unchanged.
     read_seconds = max(policy.stream_idle_seconds, effective_first_byte_seconds(policy))
     return httpx.Timeout(

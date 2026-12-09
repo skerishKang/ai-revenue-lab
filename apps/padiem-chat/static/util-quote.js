@@ -257,6 +257,9 @@
   function openClawQuote() {
     const nav = document.getElementById("clawNavButton");
     if (nav && typeof nav.click === "function") nav.click();
+    // #9658: the document form opens only through this utility path now;
+    // the nav module owns it (start-screen entry button removed).
+    window.dispatchEvent(new CustomEvent("padiem:claw-manual-open"));
     const card = document.getElementById("clawQuoteCard");
     if (card && typeof card.click === "function") card.click();
   }
@@ -322,7 +325,7 @@
     form.appendChild(labelledField(t("senderLabel"), sender));
 
     const actions = element("div", "util-form-actions");
-    const primary = element("button", "util-generate", t("generate"));
+    const primary = element("button", "util-generate tool-primary", t("generate"));
     primary.type = "submit";
     primary.id = "utilQuoteGenerate";
     actions.appendChild(primary);

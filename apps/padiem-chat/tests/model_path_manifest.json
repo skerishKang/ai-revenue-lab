@@ -44,6 +44,7 @@
     "test_7814_api_chat_stream_2of3_table.py": "MOCK",
     "test_7814_api_chat_stream_3of3_table.py": "MOCK",
     "test_9615_harness_tool_rules.py": "B14_MANAGED",
+"test_9615_all_paths_and_continuation.py": "B14_MANAGED",
     "test_admin_model_select_261018.py": "B14_MANAGED",
     "test_attachments.py": "B14_MANAGED",
     "test_auto_grounding.py": "B14_MANAGED",
@@ -86,6 +87,8 @@
     "test_thought_summary_stream_261105.py": "B14_MANAGED",
     "test_chat_connector_tool_turn.py": "B14_MANAGED",
     "test_7814_answer_orchestration_table.py": "B14_MANAGED",
-      "test_chat_connector_calendar_drive_e2e_261107.py": "B14_MANAGED"
+    "test_chat_connector_calendar_drive_e2e_261107.py": "B14_MANAGED",
+    "test_9632_failed_turn_save.py": "B14_MANAGED",
+    "test_261209_b14_client_app_headers.py": "B14_MANAGED"
   }
 }

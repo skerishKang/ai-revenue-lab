@@ -24,6 +24,8 @@
     const message = streamErrorMessage(data, status);
     const error = new Error(message);
     if (data && data.error && typeof data.error.code === "string") error.code = data.error.code;
+    // #9632 후속: 실패로 저장된 턴의 대화 ID를 실어 재시도가 같은 대화에 닿는다.
+    if (data && typeof data.conversation_id === "string") error.conversationId = data.conversation_id;
     if (status === 422 || (data && data.ok === false && data.error)) error.terminalRecord = true;
     // A refused submit POST is not a cut stream: the PC run handle is minted
     // before the request goes out, so when the HTTP response itself says no
@@ -55,7 +57,16 @@
         // session expired; the server's own message says the walk.
         return "로그인이 오래돼 PC 연결 확인이 필요합니다. 로그아웃 후 다시 로그인해 주세요.";
       case "upstream_timeout":
-        return "답이 정해진 시간 안에 오지 않았습니다. 다시 시도해 주세요.";
+        // #9632 후속: 서버가 원인별 고정 문구로 구분한다(멈춤/늦음). 고정
+        // 문구와 정확히 일치할 때만 로컬 문구로 바꾸고, 그 외에는 종전 문구.
+        if (data?.error?.message === "모델 응답이 멈췄습니다. 다시 시도해 주세요.") {
+          return "모델 응답이 멈췄습니다. 다시 시도해 주세요.";
+        }
+        return "응답이 늦어 답변을 만들지 못했습니다. 다시 시도해 주세요.";
+      case "empty_upstream_answer":
+        return "응답이 늦어 답변을 만들지 못했습니다. 다시 시도해 주세요.";
+      case "model_unavailable":
+        return "선택한 모델이 없어 등급 기본 모델로 바꿨습니다. 다시 시도해 주세요.";
       case "custom_credential_required":
         return "먼저 API 키를 등록해 주세요.";
       case "custom_key_invalid":

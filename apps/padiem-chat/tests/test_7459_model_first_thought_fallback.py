@@ -193,17 +193,25 @@ def test_7459_ndjson_retries_next_candidate_once_when_stream_fails_after_thought
     res = _run_request(req)
     frames = [json.loads(raw) for raw in res.body.splitlines() if raw.strip()]
 
+    # #stage-card (PR1): the fallback boundary is a retry stage, and the
+    # server issues answer_started before the first delta.
     assert [f["type"] for f in frames] == [
         "meta",
         "thought",
         "thought_reset",
+        "progress",
         "thought",
+        "progress",
         "delta",
+        "progress",
         "done",
     ]
+    assert frames[3]["kind"] == "retry_started"
+    assert frames[5]["kind"] == "answer_started"
+    assert frames[7]["kind"] == "retry_completed"
     assert frames[1]["text"] == "1차 후보가 생각 중입니다."
-    assert frames[3]["text"] == "2차 후보가 확인했습니다."
-    assert frames[4]["text"] == "정상 답변입니다."
+    assert frames[4]["text"] == "2차 후보가 확인했습니다."
+    assert frames[6]["text"] == "정상 답변입니다."
     assert [c["route_model"] for c in b14.calls] == [PRIMARY_MODEL, FALLBACK_MODEL]
     assert guarded_models == [PRIMARY_MODEL, FALLBACK_MODEL]
     assert req.app.state.history_store.saved == [("지금 연결됨?", "정상 답변입니다.")]
@@ -228,8 +236,10 @@ def test_7459_ndjson_and_json_retry_when_primary_ends_empty_after_thought(monkey
         )
     )
     frames = [json.loads(raw) for raw in stream_res.body.splitlines() if raw.strip()]
-    assert [f["type"] for f in frames] == ["meta", "thought", "thought_reset", "delta", "done"]
-    assert frames[3]["text"] == "폴백 답변"
+    assert [f["type"] for f in frames] == ["meta", "thought", "thought_reset", "progress", "progress", "delta", "progress", "done"]
+    assert frames[3]["kind"] == "retry_started"
+    assert frames[5]["text"] == "폴백 답변"
+    assert frames[6]["kind"] == "retry_completed"
 
     # JSON: 생각만 내보내고 실패한 경우
     b14_json = _SequentialB14(
@@ -250,6 +260,35 @@ def test_7459_ndjson_and_json_retry_when_primary_ends_empty_after_thought(monkey
     )
     assert json_res.status_code == 200
     assert json.loads(json_res.body)["answer"] == "JSON 폴백 답변"
+
+
+def test_9632_fallback_widens_to_static_grade_default_when_central_pair_is_gone(monkeypatch):
+    """#9632: both central candidates name the failed model -> static default.
+
+    A disabled (not-ok) resolution stays fail-closed: no widening.
+    """
+    removed = "gone/model-9632"
+    default_model = "static/default-9632"
+
+    async def _gone_pair(request, tier_id):
+        return SimpleNamespace(ok=True, model_id=removed, fallback_model_id=removed)
+
+    monkeypatch.setattr(route_runtime, "resolve_chat_tier_route", _gone_pair)
+    monkeypatch.setattr(
+        route_runtime, "_static_chat_route", lambda tier: (default_model, None),
+    )
+    req = SimpleNamespace()
+    assert asyncio.run(
+        route_runtime.resolve_chat_fallback_model_id(req, "max", failed_model_id=removed)
+    ) == default_model
+
+    async def _disabled(request, tier_id):
+        return SimpleNamespace(ok=False, model_id=None, fallback_model_id=None)
+
+    monkeypatch.setattr(route_runtime, "resolve_chat_tier_route", _disabled)
+    assert asyncio.run(
+        route_runtime.resolve_chat_fallback_model_id(req, "max", failed_model_id=removed)
+    ) is None
 
 
 def test_7459_never_retries_after_answer_delta_or_on_dispatch_guard_denial(monkeypatch):
@@ -274,7 +313,7 @@ def test_7459_never_retries_after_answer_delta_or_on_dispatch_guard_denial(monke
         )
     )
     partial_frames = [json.loads(raw) for raw in partial_res.body.splitlines() if raw.strip()]
-    assert [f["type"] for f in partial_frames] == ["meta", "delta", "error"]
+    assert [f["type"] for f in partial_frames] == ["meta", "progress", "delta", "error"]
     assert len(b14_partial.calls) == 1
 
     # 2) FinalDispatchDenied는 권한/정책 거부이므로 폴백 후보로 우회하지 않는다.

@@ -112,6 +112,8 @@
   <!-- #4890 follow-up: unified seamless rows, then independent collapse controls.
        Their shared title-only-blur reset stays ahead of interaction polish. -->
   <link rel="stylesheet" href="./sidebar-section-controls.css" />
+  <!-- #9612: 사이드바 구역 공통 규칙(위쪽 묶음 스크롤·접힘 여백·하단 묶음). -->
+  <link rel="stylesheet" href="./sidebar-sections.css" />
   <!-- The composer clearance that keeps the last turn/home card above the
        fixed input is a layout rule, so it is linked statically instead of
        being injected at runtime. A runtime-injected sheet applies only after
@@ -143,6 +145,8 @@
 <body>
   <div class="app-shell" data-state="home" data-page-id="home" data-layout-variant="conversation">
     <aside class="sidebar" id="sidebar" data-locale-aria-label="main-menu" aria-label="주요 메뉴">
+      <!-- #9612: 위쪽 묶음은 스크롤 통로이고, 고정 칸(머리·하단)은 스크롤 밖이다. -->
+      <div class="sidebar-upper">
       <div class="brand-row">
         <button class="mobile-close" id="mobileClose" data-locale-aria-label="close-menu" aria-label="메뉴 닫기">×</button>
         <a class="brand" href="./" data-locale-aria-label="home-aria" aria-label="Padiem Chat 홈"><span class="brand-mark" aria-hidden="true">P</span><span>Padiem Chat</span></a>
@@ -152,7 +156,7 @@
            empty/text area starts a chat; the right icon invokes existing #4471 Search. -->
       <!-- Chat + Claw: one top-level interaction group. -->
       <div class="sidebar-chat-claw-group">
-        <div class="sidebar-actions-row sidebar-unified-row" role="group" data-locale-aria-label="sidebar-actions-group" aria-label="새 채팅, 대화 검색">
+        <div class="sidebar-actions-row" role="group" data-locale-aria-label="sidebar-actions-group" aria-label="새 채팅, 대화 검색">
         <button class="new-chat" id="newChatButton" type="button"><span aria-hidden="true">＋</span><span data-locale-key="new-chat">새 채팅</span></button>
         <button class="side-item sidebar-search-item" id="sidebarSearchButton" type="button" disabled aria-disabled="true" data-locale-aria-label="search" aria-label="검색" data-locale-title="search" title="검색"><span class="side-icon" aria-hidden="true">⌕</span><span class="visually-hidden" data-locale-key="search">검색</span></button>
       </div>
@@ -185,22 +189,24 @@
         <p class="project-list-note" id="projectsListNote" role="status" aria-live="polite" hidden></p>
         <p class="history-empty" id="projectsEmpty" data-locale-key="projects-empty" hidden>아직 프로젝트가 없습니다.</p>
       </section>
-      <section class="recent-section is-collapsed" id="historySection" aria-labelledby="historyTitle" hidden>
+      <section class="recent-section" id="historySection" aria-labelledby="historyTitle" hidden>
         <div class="section-heading-row">
-          <button class="sidebar-section-toggle" id="historyToggleButton" type="button" aria-controls="historyList historyEmpty" aria-expanded="false" aria-label="최근 대화 펼치기" title="최근 대화 펼치기"><span class="sidebar-disclosure-icon" aria-hidden="true"></span><span class="sidebar-section-toggle-label" id="historyTitle" data-locale-key="history-title">최근 대화</span></button>
+          <button class="sidebar-section-toggle" id="historyToggleButton" type="button" aria-controls="historyList historyEmpty" aria-expanded="true" aria-label="최근 대화 접기" title="최근 대화 접기"><span class="sidebar-disclosure-icon" aria-hidden="true"></span><span class="sidebar-section-toggle-label" id="historyTitle" data-locale-key="history-title">최근 대화</span></button>
         </div>
         <div id="historyList"></div>
         <p class="history-action-status" id="historyActionStatus" role="status" aria-live="polite" hidden></p>
         <p class="history-empty" id="historyEmpty" data-locale-key="history-empty" hidden>저장된 대화가 없습니다.</p>
       </section>
+      </div>
+      <div class="sidebar-trailing-space" aria-hidden="true"></div>
       <div class="sidebar-footer"><span class="preview-dot" aria-hidden="true"></span><span data-locale-key="footer">편하게 질문해 보세요</span> <a href="./third-party-licenses.html">오픈소스 고지</a></div>
+      <div class="sidebar-bottom" data-locale-aria-label="account-settings" aria-label="서비스, 계정 및 설정">
       <div class="sidebar-bottom-tools">
         <button class="side-item" id="newsButton" type="button" aria-haspopup="dialog" aria-controls="newsDialog" aria-expanded="false" hidden><span class="side-icon" aria-hidden="true">✦</span><span data-locale-key="news-entry">새 소식</span><span class="news-dot" id="newsDot" aria-hidden="true" hidden></span><span class="visually-hidden" id="newsDotText" role="status" aria-live="polite" hidden></span></button>
         <button class="side-item" id="feedbackButton" type="button" aria-haspopup="dialog" aria-controls="feedbackDialog" aria-expanded="false"><span class="side-icon" aria-hidden="true">✎</span><span data-locale-key="feedback-entry">의견 보내기</span></button>
         <a class="side-item" id="helpNavLink" href="./help.html"><span class="side-icon" aria-hidden="true">?</span><span data-locale-key="nav-help">사용 안내</span></a>
         <hr class="sidebar-bottom-divider" aria-hidden="true">
       </div>
-      <div class="sidebar-bottom" data-locale-aria-label="account-settings" aria-label="서비스, 계정 및 설정">
         <!-- #7780: 설정·앱 연결·Padiem Home·로그아웃은 프로필 메뉴(위로 열림) 안으로 모았다. -->
         <div class="sidebar-account account-controls" data-account-state="pending">
           <span class="account-avatar" id="accountAvatar" aria-hidden="true" hidden></span>
@@ -409,6 +415,23 @@
               <button class="settings-switch" id="memorySuggestionSettingsToggle" type="button" role="switch" aria-checked="false" aria-labelledby="memorySuggestionSettingsTitle"><span class="settings-switch-track" aria-hidden="true"></span></button>
             </div>
             <p class="claw-push-status" id="memorySuggestionSettingsNote" aria-live="polite"></p>
+          </section>
+          <!-- #9658: 저장한 메모리 (was the Claw start-screen disclosure) -->
+          <section class="settings-section" id="savedMemorySettingsSection" aria-labelledby="clawApprovedMemoryTitle">
+        <section class="claw-approved-memory" id="clawApprovedMemory" aria-labelledby="clawApprovedMemoryTitle" hidden>
+          <header class="claw-approved-memory-header">
+            <div class="claw-workspace-identity">
+              <p class="claw-workspace-kicker" data-locale-key="claw-approved-kicker">Padiem Claw</p>
+              <h2 class="claw-workspace-title" id="clawApprovedMemoryTitle" data-locale-key="claw-approved-title">저장한 메모리</h2>
+            </div>
+            <button type="button" class="claw-refresh-button" id="clawApprovedRefresh" data-locale-aria-label="claw-approved-refresh-aria" aria-label="목록 새로고침">↻</button>
+          </header>
+          <p class="claw-workspace-tagline" data-locale-key="claw-approved-tagline">직접 저장을 허락한 메모리만 표시됩니다. 거절한 제안은 저장되지 않습니다.</p>
+          <div class="claw-approved-loading" id="clawApprovedLoading" data-locale-key="claw-approved-loading" role="status" aria-live="polite" hidden>불러오는 중…</div>
+          <p class="claw-approved-error" id="clawApprovedError" role="alert" hidden></p>
+          <div class="claw-approved-list" id="clawApprovedList" hidden></div>
+          <p class="claw-approved-empty" id="clawApprovedEmpty" data-locale-key="claw-approved-empty" hidden>저장한 메모리가 없습니다.</p>
+        </section>
           </section>
           <section class="settings-section" id="byokSettingsSection" aria-labelledby="modeCustomTitle">
             <div id="byokSettingsHost"></div>
@@ -981,6 +1004,23 @@
             <div id="accountSkillList" class="account-skill-library-list" role="list"></div>
           </section>
         </div>
+        <!-- #9658: 최근 작업 기록 (was the Claw start-screen disclosure) -->
+        <section class="claw-run-history" id="clawRunHistory" aria-labelledby="clawRunHistoryTitle" hidden>
+          <header class="claw-run-history-header">
+            <div class="claw-workspace-identity">
+              <p class="claw-workspace-kicker" data-locale-key="claw-runs-kicker">Padiem Claw</p>
+              <h2 class="claw-workspace-title" id="clawRunHistoryTitle" data-locale-key="claw-runs-title">최근 작업 기록</h2>
+            </div>
+            <button type="button" class="claw-refresh-button claw-run-history-filter" id="clawRunHistoryFilter" data-run-filter="tools" aria-pressed="false" data-locale-key="claw-runs-filter-tools">일반 대화 포함</button>
+            <button type="button" class="claw-refresh-button" id="clawRunHistoryRefresh" data-locale-aria-label="claw-runs-refresh-aria" aria-label="기록 새로고침">↻</button>
+          </header>
+          <p class="claw-workspace-tagline" data-locale-key="claw-runs-tagline">실제 작업 기록만 표시됩니다. 결과 요약을 확인하고 생성된 문서를 다시 다운로드할 수 있습니다.</p>
+          <div class="claw-run-history-loading" id="clawRunHistoryLoading" data-locale-key="claw-runs-loading" role="status" aria-live="polite" hidden>불러오는 중…</div>
+          <p class="claw-run-history-error" id="clawRunHistoryError" role="alert" hidden></p>
+          <div class="claw-run-history-list" id="clawRunHistoryList" hidden></div>
+          <button type="button" class="claw-refresh-button claw-run-history-expand" id="clawRunHistoryExpand" data-locale-key="claw-runs-show-up-to-30" hidden>이전 작업 기록 더 보기 (최대 30건)</button>
+          <p class="claw-run-history-empty" id="clawRunHistoryEmpty" data-locale-key="claw-runs-empty" hidden>최근 작업 기록이 없습니다.</p>
+        </section>
       </section>
       <section class="conversation" aria-live="polite">
         <div class="empty-state" id="emptyState">
@@ -1047,11 +1087,6 @@
               <strong>공급업체 견적 비교</strong>
               <span>두 곳 이상의 가격·납기·결제 조건을 비교합니다.</span>
               <small>비교 양식 열기 →</small>
-            </button>
-            <button type="button" class="claw-task-option" id="clawDocumentStartButton">
-              <strong>문서 초안 작성</strong>
-              <span>견적서·발주서·답장·요청사항을 대화로 정리합니다.</span>
-              <small>문서 작업 시작 →</small>
             </button>
           </div>
         </section>
@@ -1163,42 +1198,8 @@
           </article>
         </section>
         <section class="claw-memory-review" id="clawMemoryReview" data-locale-aria-label="claw-memory-review-aria" aria-label="메모리 저장 검토" hidden></section>
-        <details class="claw-disclosure" id="clawApprovedDisclosure" hidden>
-          <summary class="claw-disclosure-summary"><span class="claw-disclosure-caret sidebar-disclosure-icon" aria-hidden="true"></span><span class="claw-disclosure-label" data-locale-key="claw-approved-title">허락된 메모리</span></summary>
-        <section class="claw-approved-memory" id="clawApprovedMemory" aria-labelledby="clawApprovedMemoryTitle" hidden>
-          <header class="claw-approved-memory-header">
-            <div class="claw-workspace-identity">
-              <p class="claw-workspace-kicker" data-locale-key="claw-approved-kicker">Padiem Claw</p>
-              <h2 class="claw-workspace-title" id="clawApprovedMemoryTitle" data-locale-key="claw-approved-title">허락된 메모리</h2>
-            </div>
-            <button type="button" class="claw-refresh-button" id="clawApprovedRefresh" data-locale-aria-label="claw-approved-refresh-aria" aria-label="목록 새로고침">↻</button>
-          </header>
-          <p class="claw-workspace-tagline" data-locale-key="claw-approved-tagline">직접 저장을 허락한 메모리만 표시됩니다. 거절한 제안은 저장되지 않습니다.</p>
-          <div class="claw-approved-loading" id="clawApprovedLoading" data-locale-key="claw-approved-loading" role="status" aria-live="polite" hidden>불러오는 중…</div>
-          <p class="claw-approved-error" id="clawApprovedError" role="alert" hidden></p>
-          <div class="claw-approved-list" id="clawApprovedList" hidden></div>
-          <p class="claw-approved-empty" id="clawApprovedEmpty" data-locale-key="claw-approved-empty" hidden>허락된 메모리가 없습니다.</p>
-        </section>
-        </details>
-        <details class="claw-disclosure" id="clawRunHistoryDisclosure" hidden>
-          <summary class="claw-disclosure-summary"><span class="claw-disclosure-caret sidebar-disclosure-icon" aria-hidden="true"></span><span class="claw-disclosure-label" data-locale-key="claw-runs-title">최근 작업 기록</span></summary>
-        <section class="claw-run-history" id="clawRunHistory" aria-labelledby="clawRunHistoryTitle" hidden>
-          <header class="claw-run-history-header">
-            <div class="claw-workspace-identity">
-              <p class="claw-workspace-kicker" data-locale-key="claw-runs-kicker">Padiem Claw</p>
-              <h2 class="claw-workspace-title" id="clawRunHistoryTitle" data-locale-key="claw-runs-title">최근 작업 기록</h2>
-            </div>
-            <button type="button" class="claw-refresh-button claw-run-history-filter" id="clawRunHistoryFilter" data-run-filter="tools" aria-pressed="false" data-locale-key="claw-runs-filter-tools">일반 대화 포함</button>
-            <button type="button" class="claw-refresh-button" id="clawRunHistoryRefresh" data-locale-aria-label="claw-runs-refresh-aria" aria-label="기록 새로고침">↻</button>
-          </header>
-          <p class="claw-workspace-tagline" data-locale-key="claw-runs-tagline">실제 작업 기록만 표시됩니다. 결과 요약을 확인하고 생성된 문서를 다시 다운로드할 수 있습니다.</p>
-          <div class="claw-run-history-loading" id="clawRunHistoryLoading" data-locale-key="claw-runs-loading" role="status" aria-live="polite" hidden>불러오는 중…</div>
-          <p class="claw-run-history-error" id="clawRunHistoryError" role="alert" hidden></p>
-          <div class="claw-run-history-list" id="clawRunHistoryList" hidden></div>
-          <button type="button" class="claw-refresh-button claw-run-history-expand" id="clawRunHistoryExpand" data-locale-key="claw-runs-show-up-to-30" hidden>이전 작업 기록 더 보기 (최대 30건)</button>
-          <p class="claw-run-history-empty" id="clawRunHistoryEmpty" data-locale-key="claw-runs-empty" hidden>최근 작업 기록이 없습니다.</p>
-        </section>
-        </details>
+        <!-- #9658: 저장한 메모리와 최근 작업 기록은 Claw 시작 화면에서 빠졌다.
+             메모리는 설정에, 작업 기록은 라이브러리에 있다. -->
         <section class="claw-quote-compare" id="clawQuoteCompare" aria-labelledby="clawQuoteCompareTitle" hidden>
           <header class="claw-run-history-header">
             <div class="claw-workspace-identity">
@@ -1236,9 +1237,8 @@
             <button id="exitProjectButton" type="button" data-locale-key="project-exit">나가기</button>
           </div>
         </div>
-        <div class="claw-entry-bar" id="clawManualEntryBar" hidden>
-          <button type="button" class="claw-inbox-retry" id="clawManualEntryButton" data-locale-key="claw-manual-entry">문서 초안 작성</button>
-        </div>
+        <!-- #9658 minimal B: 문서 초안 작성 단추는 시작 화면에 두지 않는다.
+             수동 양식은 유틸의 클로에서 이어서 작업하기 경로로만 열린다. -->
         <form class="claw-mode-bar" id="clawManualForm" data-locale-aria-label="claw-form-aria" aria-label="수동 인입 양식" hidden>
           <div class="claw-mode-bar-row">
             <div class="claw-chips" role="group" aria-label="Claw 작업 선택">
@@ -1308,7 +1308,7 @@
               <div class="conversation-options" id="conversationModelOptions" hidden>
                 <div class="conversation-option-fields">
                   <label data-conversation-model-field><span class="conversation-option-label">모델</span><select id="conversationModel"></select></label>
-                  <label><span class="conversation-option-label">생각 깊이</span><select id="conversationDepth"></select></label>
+                  <label data-conversation-depth-field><span class="conversation-option-label">생각 깊이</span><select id="conversationDepth"></select></label>
                   <p id="conversationDepthUnsupported" role="status" hidden></p>
                   <label data-conversation-length-field><span class="conversation-option-label">입력 길이 (자)</span><input type="number" id="conversationInputLength" step="1" aria-describedby="conversationInputRange"><small id="conversationInputRange"></small></label>
                 </div>
@@ -1473,6 +1473,7 @@
   <script src="./shared-tooltip.js"></script>
   <script src="./shared-conversation-composer.js"></script>
   <script src="./claw-local-handoff.js"></script>
+  <script src="./stage-timeline.js"></script>
   <script src="./message-lifecycle.js"></script>
   <script src="./claw-run-event-projection.js"></script>
   <script src="./claw-recovery-truth.js"></script>
@@ -1556,7 +1557,7 @@
   <script src="./meeting-drive-upload.js"></script>
   <script src="./meeting-capture.js"></script>
   <script src="./sidebar-memory.js"></script>
-  <script src="./sidebar-section-collapse.js"></script>
+  <script src="./sidebar-sections.js"></script>
   <script src="./sidebar-history-scrollbar.js"></script>
   <script src="./claw-home-choices.js"></script>
   <script src="./claw-connection-chips.js"></script>

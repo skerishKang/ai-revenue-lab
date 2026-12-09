@@ -303,7 +303,8 @@ def test_hello_is_answered_directly_without_the_engine(monkeypatch, caplog):
     body = json.loads(response.body)
     assert body["answer"] == "안녕하세요"
     assert body["conversation_id"] == "chat_saved"
-    assert set(body) == {"orchestration", "answer", "decision_status", "conversation_id"}
+    assert set(body) == {"orchestration", "answer", "decision_status", "conversation_id", "turn_status"}
+    assert body["turn_status"] == "complete"
     assert "type" not in body
     assert bridge.started == [] and bridge.streamed == []
     assert len(b14.calls) == 1
@@ -617,7 +618,13 @@ def test_ndjson_direct_answer_streams_and_saves_once(monkeypatch):
         for chunk in response.body.splitlines()
         if chunk.strip()
     ]
-    assert [frame["type"] for frame in frames] == ["meta", "delta", "delta", "done"]
+    # #stage-card: the server now issues answer_started itself (one builder,
+    # one sequence) instead of the client guessing it at the first delta.
+    assert [frame["type"] for frame in frames] == ["meta", "progress", "delta", "delta", "done"]
+    assert frames[1] == {
+        "type": "progress", "kind": "answer_started", "sequence": 1,
+        "label": "답변을 만드는 중이에요",
+    }
     assert "".join(frame["text"] for frame in frames if frame["type"] == "delta") == "안녕하세요"
     assert frames[-1]["conversation_id"] == "chat_saved"
     assert len(request.app.state.history_store.appended) == 1
@@ -658,16 +665,23 @@ def test_ndjson_model_first_tool_sends_p01_progress_frames(monkeypatch):
     frames = [json.loads(line) for line in response.body.splitlines() if line.strip()]
 
     assert response.status_code == 200
-    assert [frame["type"] for frame in frames] == ["meta", "progress", "progress", "delta", "done"]
+    # #stage-card: fixed stage copy and one sequence across tool + answer.
+    assert [frame["type"] for frame in frames] == ["meta", "progress", "progress", "progress", "delta", "done"]
     assert frames[1] == {
-        "type": "progress", "kind": "tool_started", "sequence": 1, "label": "PC 작업 중",
+        "type": "progress", "kind": "tool_started", "sequence": 1, "label": "PC 작업을 하는 중이에요",
     }
     assert frames[2] == {
-        "type": "progress", "kind": "tool_completed", "sequence": 2, "label": "PC 작업 완료",
+        "type": "progress", "kind": "tool_completed", "sequence": 2, "label": "PC 작업을 마쳤어요",
+    }
+    assert frames[3] == {
+        "type": "progress", "kind": "answer_started", "sequence": 3,
+        "label": "답변을 만드는 중이에요",
     }
     assert all(set(frame) <= {"type", "kind", "sequence", "label", "stage", "elapsed_ms", "text", "done", "stream",
-                               "conversation_id", "message_id", "usage", "answer_status", "evidence", "tool"}
+                               "conversation_id", "message_id", "usage", "answer_status", "evidence", "tool",
+                               "turn_status"}
                for frame in frames)
+    assert frames[-1]["turn_status"] == "complete"
     assert "model-private-id" not in response.body.decode("utf-8")
     assert "workspace_private" not in response.body.decode("utf-8")
     assert len(sent) == 1 and sent[0]["selected_tool"] == "files"
@@ -728,7 +742,7 @@ def test_ndjson_model_first_keeps_thought_before_a_tool_call(monkeypatch, event_
 
     assert response.status_code == 200
     assert frame_types == ["meta", *("thought" for _ in expected_thought),
-                           "progress", "progress", "delta", "done"]
+                           "progress", "progress", "progress", "delta", "done"]
     assert [frame["text"] for frame in frames if frame["type"] == "thought"] == expected_thought
     assert frames[-2] == {"type": "delta", "text": "PC 작업 결과"}
     assert len(sent) == 1 and sent[0]["selected_tool"] == "files"

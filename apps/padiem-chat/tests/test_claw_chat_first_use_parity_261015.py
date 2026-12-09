@@ -60,10 +60,12 @@ def test_claw_dedicated_connectors_keep_real_buttons_inside_chat_card_geometry()
         assert HTML.count(label) == 3
 
 
-def test_approved_memory_stays_out_of_first_screen_without_deleting_owner_data():
+def test_saved_memory_lives_in_settings_without_deleting_owner_data():
     memory_mod = sheets.sheet("chat-memory-module.js")
-    assert 'const onLanding = deps.clawWorkspace?.dataset.view === "general"' in memory_mod
-    assert '&& !onLanding;' in memory_mod
+    # #9658: the landing gate is gone with the start-screen disclosure; the
+    # owner-session gate alone decides, and the list still loads behind it.
+    assert 'const onLanding' not in memory_mod
     assert 'loadApprovedMemoryList()' in memory_mod
     assert 'deps.syncApprovedMemoryVisibility()' in definition_source('openSavedConversation')
     assert 'id="clawApprovedMemory"' in HTML
+    assert HTML.index('id="savedMemorySettingsSection"') < HTML.index('id="clawApprovedMemory"')

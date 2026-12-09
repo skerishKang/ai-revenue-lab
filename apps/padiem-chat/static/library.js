@@ -342,6 +342,8 @@
     view.hidden = !active;
     navButton.setAttribute("aria-current", active ? "page" : "false");
     if (active) render();
+    // #9658: run history lives in this view now and follows its visibility.
+    window.dispatchEvent(new CustomEvent("padiem:library-visibility", { detail: { open: active } }));
   }
 
   function closeSidebar() {

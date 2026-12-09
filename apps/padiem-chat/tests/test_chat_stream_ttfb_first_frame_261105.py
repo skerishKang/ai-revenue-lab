@@ -200,7 +200,8 @@ def test_empty_upstream_stream_maps_to_an_instream_error_frame():
     body = collected.body
     error = json.loads(body.split("event: error\ndata: ", 1)[1].split("\n\n", 1)[0])["error"]
     assert error["code"] == "empty_upstream_answer"
-    assert "AI가 표시할 답변을 만들지 못했습니다" in error["message"]
+    # #9632 후속: 빈 답변은 늦음 문구로 구분한다.
+    assert "응답이 늦어 답변을 만들지 못했습니다" in error["message"]
 
 
 class _Collected:

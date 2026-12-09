@@ -37,7 +37,17 @@ _TAG_FIELDS = frozenset({"key", "type", "label"})
 
 
 class ScoutRequestError(ValueError):
-    """A malformed caller request; never includes submitted content."""
+    """A malformed caller request; never includes submitted content.
+
+    ``field`` names where the input went wrong (for example
+    ``tag_candidates[2].type``) and ``reason`` is a short fixed code; both
+    are structural only - submitted values never appear in either.
+    """
+
+    def __init__(self, message: str, *, field: str = "", reason: str = "bad_type"):
+        super().__init__(message)
+        self.field = field
+        self.reason = reason
 
 
 class ScoutModelUnavailable(RuntimeError):
@@ -86,42 +96,97 @@ def _text(value: Any, *, maximum: int = SCOUT_MAX_CONTEXT_CHARS) -> str:
     return value[:maximum] if len(value) > maximum else value
 
 
+def _field_mismatch(value: Any, allowed: frozenset, *, prefix: str) -> tuple[str, str] | None:
+    """(field, reason) for an object-shape mismatch, naming no submitted keys.
+
+    ``prefix`` is the object path itself ("" at the root, "video" inside
+    video). A missing key is named; extra keys are reported against the
+    object path so caller-supplied names are never echoed back.
+    """
+    if not isinstance(value, dict):
+        return prefix, "bad_type"
+    missing = [name for name in sorted(allowed) if name not in value]
+    if missing:
+        named = missing[0]
+        return (f"{prefix}.{named}" if prefix else named), "missing_field"
+    if set(value) != allowed:
+        return prefix, "unknown_field"
+    return None
+
+
 def validate_scout_input(value: Any) -> dict[str, Any]:
-    if not isinstance(value, dict) or set(value) != _REQUEST_FIELDS:
-        raise ScoutRequestError("scout_draft request fields are invalid")
+    fields = _field_mismatch(value, _REQUEST_FIELDS, prefix="")
+    if fields is not None:
+        raise ScoutRequestError("scout_draft request fields are invalid",
+                                field=fields[0], reason=fields[1])
     video = value["video"]
-    if not isinstance(video, dict) or set(video) != _VIDEO_FIELDS:
-        raise ScoutRequestError("scout video fields are invalid")
+    fields = _field_mismatch(video, _VIDEO_FIELDS, prefix="video")
+    if fields is not None:
+        raise ScoutRequestError("scout video fields are invalid",
+                                field=fields[0], reason=fields[1])
     video_id, title, channel = (_text(video[name]) for name in ("id", "title", "channel"))
-    if not video_id or not title or not channel:
-        raise ScoutRequestError("scout video identity is required")
+    for name, text in (("id", video_id), ("title", title), ("channel", channel)):
+        if not text:
+            raise ScoutRequestError("scout video identity is required",
+                                    field=f"video.{name}", reason="empty")
     candidates = value["tag_candidates"]
-    if not isinstance(candidates, list) or len(candidates) > SCOUT_TAG_CANDIDATE_LIMIT:
-        raise ScoutRequestError("scout tag candidate list is invalid")
+    if not isinstance(candidates, list):
+        raise ScoutRequestError("scout tag candidate list is invalid",
+                                field="tag_candidates", reason="not_a_list")
+    if len(candidates) > SCOUT_TAG_CANDIDATE_LIMIT:
+        raise ScoutRequestError("scout tag candidate list is invalid",
+                                field="tag_candidates", reason="too_many")
     normalized_tags = []
     seen = set()
-    for row in candidates:
-        if not isinstance(row, dict) or set(row) != _TAG_FIELDS:
-            raise ScoutRequestError("scout candidate fields are invalid")
+    for index, row in enumerate(candidates):
+        base = f"tag_candidates[{index}]"
+        fields = _field_mismatch(row, _TAG_FIELDS, prefix=base)
+        if fields is not None:
+            raise ScoutRequestError("scout candidate fields are invalid",
+                                    field=fields[0], reason=fields[1])
         key = row["key"]
         label = _text(row["label"])
-        if (not isinstance(key, str) or not _TAG_KEY.fullmatch(key) or key in seen
-                or row["type"] not in SCOUT_TAG_TYPES or not label):
-            raise ScoutRequestError("scout candidate entry is invalid")
+        if not isinstance(key, str) or not _TAG_KEY.fullmatch(key):
+            raise ScoutRequestError("scout candidate entry is invalid",
+                                    field=f"{base}.key", reason="bad_key")
+        if key in seen:
+            raise ScoutRequestError("scout candidate entry is invalid",
+                                    field=f"{base}.key", reason="duplicate_key")
+        if row["type"] not in SCOUT_TAG_TYPES:
+            raise ScoutRequestError("scout candidate entry is invalid",
+                                    field=f"{base}.type", reason="bad_type")
+        if not label:
+            raise ScoutRequestError("scout candidate entry is invalid",
+                                    field=f"{base}.label", reason="empty_label")
         seen.add(key)
         normalized_tags.append({"key": key, "type": row["type"], "label": label})
     version = _text(value["tag_catalog_version"])
     locale = value["locale"]
-    if not version or not isinstance(locale, str) or not _LOCALE.fullmatch(locale):
-        raise ScoutRequestError("scout catalog version or locale is invalid")
+    if not version:
+        raise ScoutRequestError("scout catalog version or locale is invalid",
+                                field="tag_catalog_version", reason="empty")
+    if not isinstance(locale, str):
+        raise ScoutRequestError("scout catalog version or locale is invalid",
+                                field="locale", reason="bad_type")
+    if not _LOCALE.fullmatch(locale):
+        raise ScoutRequestError("scout catalog version or locale is invalid",
+                                field="locale", reason="bad_key")
     choices = value["emotion_choices"]
-    if not isinstance(choices, list) or not choices:
-        raise ScoutRequestError("scout emotion choices are invalid")
+    if not isinstance(choices, list):
+        raise ScoutRequestError("scout emotion choices are invalid",
+                                field="emotion_choices", reason="not_a_list")
+    if not choices:
+        raise ScoutRequestError("scout emotion choices are invalid",
+                                field="emotion_choices", reason="empty")
     normalized_choices = []
     for choice in choices:
         choice = _text(choice)
-        if not choice or choice in normalized_choices:
-            raise ScoutRequestError("scout emotion choices are invalid")
+        if not choice:
+            raise ScoutRequestError("scout emotion choices are invalid",
+                                    field="emotion_choices", reason="empty")
+        if choice in normalized_choices:
+            raise ScoutRequestError("scout emotion choices are invalid",
+                                    field="emotion_choices", reason="duplicate")
         normalized_choices.append(choice)
     return {
         "video": {"id": video_id, "title": title, "channel": channel},

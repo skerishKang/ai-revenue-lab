@@ -597,7 +597,8 @@ async def test_helper_timeout_propagates_not_swallowed():
 
     with pytest.raises(ProviderAttemptTimeout) as raised:
         await plat._read_bounded_body(_Stalled())
-    assert raised.value.reason == "attempt_total"
+    # #9632: the stall lands after the first byte, inside the idle bound.
+    assert raised.value.reason == "stream_idle"
 
 
 @pytest.mark.asyncio

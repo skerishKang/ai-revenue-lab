@@ -57,12 +57,15 @@ class UnsupportedModel(PilotError):
 
 
 class StreamNotSupported(PilotError):
-    def __init__(self) -> None:
+    def __init__(self, reason: str = "") -> None:
         super().__init__(
             code="stream_not_supported",
             message="스트리밍(stream=true)은 현재 Pilot에서 지원하지 않습니다. stream=false를 사용하십시오.",
             status_code=400,
         )
+        # #9656: which pre-start branch refused, for the server log only.
+        # The public code/message stay exactly as before.
+        self.stream_reason = reason
 
 
 class ToolsNotSupported(PilotError):
@@ -149,9 +152,16 @@ class UpstreamTimeout(PilotError):
         self, timeout_reason: str | None = None, *,
         timeout_phase: str | None = None,
     ) -> None:
-        if timeout_reason not in (None, "first_byte", "attempt_total", "chain_budget"):
+        if timeout_reason not in (
+            None, "first_byte", "attempt_total", "chain_budget", "stream_idle",
+        ):
             raise ValueError("unknown provider timeout reason")
-        self.timeout_reason = timeout_reason
+        # #9632: an idle stall is journal-visible as ProviderAttemptTimeout
+        # reason="stream_idle", but the ledger CHECK (migration 0004) keeps
+        # the attempt_total vocabulary, so the recorded reason stays mapped.
+        self.timeout_reason = (
+            "attempt_total" if timeout_reason == "stream_idle" else timeout_reason
+        )
         # #6724: which transport phase expired (connect/read/write/pool). The
         # reason stays the bounded vocabulary above; the phase only decides
         # whether the failure happened before the provider had the request,

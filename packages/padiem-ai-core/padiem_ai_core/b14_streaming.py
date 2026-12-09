@@ -450,7 +450,12 @@ class B14StreamingClient:
                 async with AsyncExitStack() as stack:
                     async with asyncio.timeout(self._config.timeout_seconds):
                         response = await stack.enter_async_context(
-                            client.stream("POST", url, json=payload)
+                            client.stream(
+                                "POST",
+                                url,
+                                json=payload,
+                                headers=self._config.attribution_headers() or None,
+                            )
                         )
                     status_code = response.status_code
                     if status_code == 422 and response.headers.get("x-b14-request-error") == "input_too_long":

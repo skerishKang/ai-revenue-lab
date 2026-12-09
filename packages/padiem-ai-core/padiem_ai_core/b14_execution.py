@@ -5,6 +5,7 @@ from .conversation_bounds import ConversationTurnOptions
 from dataclasses import dataclass, field
 import json
 import math
+import re
 from types import MappingProxyType
 from typing import Any, Mapping, Sequence
 from urllib.parse import urlsplit, urlunsplit
@@ -300,6 +301,14 @@ def _b14_rate_limit_diagnostic(raw: bytes) -> str | None:
     return code if isinstance(code, str) and code in _B14_RATE_LIMIT_DIAGNOSTIC_CODES else None
 
 
+# Attribution vocabulary shared with B14's ledger reader
+# (``origin_from_headers``): a product outside this set would be recorded as
+# "unknown" there, so Core refuses it at construction instead of letting the
+# caller's attribution silently vanish. "unknown" itself is never sent.
+_B14_ATTRIBUTION_PRODUCTS = frozenset({"chat", "claw", "b66", "engine", "api"})
+_B14_CLIENT_APP_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+
+
 @dataclass(frozen=True, slots=True)
 class B14ExecutionConfig:
     base_url: str
@@ -307,8 +316,20 @@ class B14ExecutionConfig:
     timeout_seconds: float = 600.0  # model-response idle budget; no 45s global cap
     # RUNTIME_HARD_SAFETY_CEILING: response byte guard, independent of max_tokens.
     max_response_bytes: int = MAX_B14_RESPONSE_BYTES
+    # Fixed-string caller attribution for B14's call ledger. Both are
+    # optional: unset means no attribution headers, the exact pre-existing
+    # wire shape. They never carry user identity or request content.
+    client_app: str | None = None
+    product: str | None = None
 
     def __post_init__(self) -> None:
+        if self.client_app is not None and (
+            not isinstance(self.client_app, str)
+            or not _B14_CLIENT_APP_RE.fullmatch(self.client_app)
+        ):
+            raise ValueError("client_app must be a bounded attribution token")
+        if self.product is not None and self.product not in _B14_ATTRIBUTION_PRODUCTS:
+            raise ValueError("product must be one of chat, claw, b66, engine or api")
         object.__setattr__(self, "base_url", _normalize_base_url(self.base_url))
         if (
             isinstance(self.timeout_seconds, bool)
@@ -330,6 +351,15 @@ class B14ExecutionConfig:
     @property
     def chat_completions_url(self) -> str:
         return self.base_url + B14_CHAT_COMPLETIONS_PATH
+
+    def attribution_headers(self) -> dict[str, str]:
+        """The fixed-string ledger attribution headers, or {} when unset."""
+        headers: dict[str, str] = {}
+        if self.client_app is not None:
+            headers["x-padiem-client-app"] = self.client_app
+        if self.product is not None:
+            headers["x-padiem-product"] = self.product
+        return headers
 
     def to_public_dict(self) -> dict[str, Any]:
         return {
@@ -714,6 +744,7 @@ class B14ExecutionClient:
                 "POST",
                 self._config.chat_completions_url,
                 json=request.to_payload(),
+                headers=self._config.attribution_headers() or None,
             ) as response:
                 status_code = response.status_code
                 raw = bytearray()

@@ -100,6 +100,49 @@ async def test_bearer_cannot_borrow_session_or_other_account_pc_and_pause_revoke
 
 
 @pytest.mark.asyncio
+async def test_a_transient_pairing_read_failure_is_retried_once():
+    """#9588: one stalled pairing read must not fail the whole MCP call."""
+    db, owner, _other, store = setup()
+    app = account_app(db, owner, store)
+    token, _ = await issued(store, owner)
+    pairing = app.state.pc_device_pairing_store
+    original = pairing.link_for
+    calls = {"count": 0}
+
+    async def flaky(**kwargs):
+        calls["count"] += 1
+        if calls["count"] == 1:
+            raise RuntimeError("door stall")
+        return await original(**kwargs)
+
+    pairing.link_for = flaky
+    request = SimpleNamespace(app=app, headers={"authorization": "Bearer " + token["token"]})
+    principal = await authenticate_mcp_request(request)
+    assert principal is not None and principal["owner_id"] == owner
+    assert calls["count"] == 2
+
+
+@pytest.mark.asyncio
+async def test_a_pairing_read_that_keeps_failing_still_fails_closed():
+    db, owner, _other, store = setup()
+    app = account_app(db, owner, store)
+    token, _ = await issued(store, owner)
+    pairing = app.state.pc_device_pairing_store
+    calls = {"count": 0}
+
+    async def always_down(**_kwargs):
+        calls["count"] += 1
+        raise RuntimeError("door down")
+
+    pairing.link_for = always_down
+    request = SimpleNamespace(app=app, headers={"authorization": "Bearer " + token["token"]})
+    with pytest.raises(Exception) as raised:
+        await authenticate_mcp_request(request)
+    assert type(raised.value).__name__ == "McpGatewayUnavailable"
+    assert calls["count"] == 2
+
+
+@pytest.mark.asyncio
 async def test_approval_binds_exact_material_owner_token_device_and_consumes_once():
     db, owner, other, store = setup()
     _, identity = await issued(store, owner)

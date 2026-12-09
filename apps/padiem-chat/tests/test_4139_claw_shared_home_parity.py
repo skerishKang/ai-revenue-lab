@@ -149,7 +149,8 @@ def test_shared_portrait_and_existing_legacy_claw_workflows_stay_available():
     assert "clawRunHistory" in HTML
     assert "clawExcelStartButton" in HTML
     assert "clawCompareStartButton" in HTML
-    assert "clawDocumentStartButton" in HTML
+    # #9658 minimal B: the document start card is gone from the start screen.
+    assert "clawDocumentStartButton" not in HTML
     assert 'src="./claw-local-adapter.js"' in HTML
 
 

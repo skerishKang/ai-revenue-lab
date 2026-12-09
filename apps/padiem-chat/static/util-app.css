@@ -142,10 +142,6 @@
   max-width: none;
 }
 
-.util-tool-header-group {
-  gap: 2px;
-}
-
 .util-tool-back {
   display: inline-flex;
   align-items: center;
@@ -175,24 +171,7 @@
   border-radius: 6px;
 }
 
-.util-tool-heading {
-  margin: 0;
-}
-
-.util-tool-desc {
-  margin: 2px 0 0;
-}
-
 /* ── tool chip bar ──────────────────────────────────────────────────────── */
-.util-tool-chips {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  margin: 0;
-  padding: 0;
-}
-
 .util-tool-chip {
   display: inline-flex;
   align-items: center;
@@ -214,17 +193,6 @@
 .util-tool-chip:hover:not([aria-current="page"]) {
   border-color: var(--primary-focus);
   background: var(--control-wash-hover);
-}
-
-.util-tool-chip[aria-current="page"] {
-  background: var(--primary-bg);
-  border-color: var(--primary-border);
-  color: var(--util-tools-on-accent);
-}
-
-.util-tool-chip:focus-visible {
-  outline: 3px solid var(--primary-focus);
-  outline-offset: 2px;
 }
 
 /* ── tool body & PC left-input / right-result, Phone top / bottom ───────── */
@@ -323,10 +291,6 @@
   }
   .util-tool-back {
     min-height: 44px;
-  }
-  .util-tool-chip {
-    min-height: 40px;
-    padding: 0 12px;
   }
 }
 

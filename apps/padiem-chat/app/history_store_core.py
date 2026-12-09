@@ -12,6 +12,7 @@ import re
 from typing import Any
 
 from padiem_ai_core.tier_limits import ADMIN_LIMITS as TIER_ADMIN_LIMITS, MEMBER_LIMITS, for_pc_limits
+from .chat_failed_turn import category_for_copy
 from .history_constants import PRODUCT_SCOPE_CHAT
 
 from .history_constants import MAX_HISTORY_MESSAGE_CHARS, MAX_MODEL_CONTEXT_BYTES, _require_product_scope, strip_pc_session_confirmation_marker
@@ -260,6 +261,10 @@ class StoreCore:
         byte_total = 0
         for row in rows:
             if row.get("role") not in ("user", "assistant"):
+                continue
+            # #9632 후속: 실패 안내 문구는 지난 답이 아니다. 모델 맥락에서 빼고
+            # 그 턴의 사용자 질문은 그대로 남긴다.
+            if row.get("role") == "assistant" and category_for_copy(row.get("content")):
                 continue
             content = strip_pc_session_confirmation_marker(
                 await self._read_full_message(conversation_id, row))

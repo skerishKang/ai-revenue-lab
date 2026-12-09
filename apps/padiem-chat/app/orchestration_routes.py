@@ -60,7 +60,9 @@ from .orchestration_bridge import (
 )
 from .chat_pc_drive import pc_task_intent
 from .orchestration_timing import OrchestrationTiming
+from .harness_tool_rules import turn_status_fields
 from .pc_dispatch_wait_window import (
+    PC_DISPATCH_NO_RESULT_CODE,
     PC_DISPATCH_WAIT_NONE,
     last_wait_reason,
     pending_run_id,
@@ -883,6 +885,9 @@ async def _answer_orchestration(request: Request, timing: OrchestrationTiming) -
             if grounded_evidence:
                 fields.update(answer_status="answered_with_evidence",
                               evidence=grounded_evidence, tool={"id": "web_search", "title": "웹 검색"})
+            fields.update(
+                turn_status_fields(result.answer) or {"turn_status": "complete"}
+            )
             return fields
 
         return StreamingResponse(
@@ -910,6 +915,11 @@ def _model_first_payload(
     saved_id: str | None,
     grounding_notice: dict[str, Any],
     grounded_evidence: list[dict[str, Any]],
+    *,
+    turn_status: str = "complete",
+    error_code: str | None = None,
+    pc_pending: bool = False,
+    run_id: str | None = None,
 ) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "orchestration": {
@@ -922,6 +932,13 @@ def _model_first_payload(
         "decision_status": None,
     }
     payload.update(grounding_notice)
+    payload["turn_status"] = turn_status
+    if error_code is not None:
+        payload["error_code"] = error_code
+    if pc_pending:
+        payload["pc_pending"] = True
+        if run_id is not None:
+            payload["run_id"] = run_id
     if grounded_evidence:
         payload.update(
             answer_status="answered_with_evidence",
@@ -937,8 +954,14 @@ def _model_first_done_fields(
     saved_id: str | None,
     grounding_notice: dict[str, Any],
     grounded_evidence: list[dict[str, Any]],
+    *,
+    turn_status: str = "complete",
+    error_code: str | None = None,
 ) -> dict[str, Any]:
     fields: dict[str, Any] = dict(grounding_notice)
+    fields["turn_status"] = turn_status
+    if error_code is not None:
+        fields["error_code"] = error_code
     if grounded_evidence:
         fields.update(
             answer_status="answered_with_evidence",
@@ -1017,6 +1040,14 @@ async def _model_first_open_stream(
         getattr(request.app.state, "b14_catalog_source", None),
     )
     client = apply_guard_to_client(request.app.state.b14_client, guard)
+    # The orchestration route itself is surface-neutral; stamp the declared
+    # Chat/Claw surface (validated at intake) as the request attribution —
+    # the B14 client reads it from the telemetry context, so wrapped and
+    # substituted clients keep their existing call shape.
+    from .request_contract import declared_product_surface
+    from .request_telemetry import set_current_product
+
+    set_current_product(declared_product_surface(request=request))
     if tools:
         return client.stream_text_auto(
             messages,
@@ -1329,9 +1360,18 @@ async def _model_first_json(
         answer, saved_id = outcome
         timing.mark("engine")
         timing.mark("save")
+        pending = result_still_pending()
+        lane_failed = reason == PC_DISPATCH_NO_RESULT_CODE and not pending
         return JSONResponse(
             _model_first_payload(
-                answer, saved_id, grounding_notice, grounded_evidence
+                answer, saved_id, grounding_notice, grounded_evidence,
+                turn_status=(
+                    "failed" if lane_failed
+                    else "in_progress" if pending else "complete"
+                ),
+                error_code=PC_DISPATCH_NO_RESULT_CODE if lane_failed else None,
+                pc_pending=pending,
+                run_id=pending_run_id() if pending else None,
             )
         )
 
@@ -1355,7 +1395,10 @@ async def _model_first_json(
     )
     timing.mark("save")
     return JSONResponse(
-        _model_first_payload(answer, saved_id, grounding_notice, grounded_evidence)
+        _model_first_payload(
+            answer, saved_id, grounding_notice, grounded_evidence,
+            turn_status=turn_status_fields(answer).get("turn_status", "complete"),
+        )
     )
 
 
@@ -1382,6 +1425,15 @@ async def _model_first_ndjson(
     parts: list[str] = []
     thought_emitted = False
     first_token_marked = False
+    answer_started_emitted = False
+    progress = ProgressFrameBuilder()
+
+    def _answer_started_frame() -> dict[str, Any] | None:
+        nonlocal answer_started_emitted
+        if answer_started_emitted:
+            return None
+        answer_started_emitted = True
+        return progress.frame("answer_started")
 
     async def _iter_ndjson_attempt(active_policy: ResolvedModelPolicy, active_tools: tuple[Any, ...]):
         nonlocal tool_call, thought_emitted, first_token_marked
@@ -1423,6 +1475,9 @@ async def _model_first_ndjson(
                     first_token_marked = True
                     timing.mark("first_token")
                 parts.append(first.delta_content)
+                started = _answer_started_frame()
+                if started is not None:
+                    yield line(started)
                 yield line({"type": "delta", "text": first.delta_content})
             async for event in stream:
                 candidate_tool_call = getattr(event, "tool_call", None)
@@ -1437,6 +1492,9 @@ async def _model_first_ndjson(
                     yield line({"type": "thought", "text": getattr(event, "delta_thought", None)})
                 if event.delta_content:
                     parts.append(event.delta_content)
+                    started = _answer_started_frame()
+                    if started is not None:
+                        yield line(started)
                     yield line({"type": "delta", "text": event.delta_content})
                 if event.done:
                     break
@@ -1445,6 +1503,15 @@ async def _model_first_ndjson(
 
     try:
         yield line({"type": "meta", "stream": True})
+        if grounding_context or grounded_evidence:
+            # Grounding ran before this stream opened; show its stage pair at
+            # the head of the sequence instead of hiding it entirely.
+            web_started = progress.frame("tool_started", tool_name="web_search")
+            if web_started is not None:
+                yield line(web_started)
+            web_completed = progress.frame("tool_completed", tool_name="web_search")
+            if web_completed is not None:
+                yield line(web_completed)
         needs_fallback = False
         pending_exc: Exception | None = None
         try:
@@ -1471,9 +1538,15 @@ async def _model_first_ndjson(
             if thought_emitted:
                 yield line({"type": "thought_reset"})
             normalized_tier, policy, tools = next_candidate
+            retry_started = progress.frame("retry_started")
+            if retry_started is not None:
+                yield line(retry_started)
             with request_tier_context(normalized_tier, model_id=policy.model_id), conversation_turn_scope(fallback_turn_options(request)):
                 async for chunk in _iter_ndjson_attempt(policy, tools):
                     yield chunk
+            retry_completed = progress.frame("retry_completed")
+            if retry_completed is not None:
+                yield line(retry_completed)
 
         if tool_call is not None:
             timing.set_tool_called(1)
@@ -1485,7 +1558,6 @@ async def _model_first_ndjson(
             timing.set_path(PATH_TOOL)
             from .chat_pc_errors import ChatPCApprovalPause
 
-            progress = ProgressFrameBuilder()
             started = progress.frame("tool_started", tool_name=tool_call.name)
             if started is not None:
                 yield line(started)
@@ -1535,18 +1607,43 @@ async def _model_first_ndjson(
             answer, saved_id = outcome
             timing.mark("engine")
             timing.mark("save")
+            pending = result_still_pending()
+            if reason == PC_DISPATCH_NO_RESULT_CODE and not pending:
+                # The lane ended the window without a result: the tool did
+                # not complete, whatever the notice text says.
+                failed = progress.frame("tool_failed", tool_name=tool_call.name)
+                if failed is not None:
+                    yield line(failed)
+                yield line({"type": "delta", "text": answer})
+                yield line(
+                    {
+                        "type": "done",
+                        "done": True,
+                        **_model_first_done_fields(
+                            saved_id, grounding_notice, grounded_evidence,
+                            turn_status="failed",
+                            error_code=PC_DISPATCH_NO_RESULT_CODE,
+                        ),
+                    }
+                )
+                return
             completed = progress.frame("tool_completed", tool_name=tool_call.name)
             if completed is not None:
                 yield line(completed)
+            if not pending:
+                started_answer = _answer_started_frame()
+                if started_answer is not None:
+                    yield line(started_answer)
             yield line({"type": "delta", "text": answer})
             yield line(
                 {
                     "type": "done",
                     "done": True,
                     **({"pc_pending": True, "run_id": pending_run_id()}
-                       if result_still_pending() else {}),
+                       if pending else {}),
                     **_model_first_done_fields(
-                        saved_id, grounding_notice, grounded_evidence
+                        saved_id, grounding_notice, grounded_evidence,
+                        turn_status="in_progress" if pending else "complete",
                     ),
                 }
             )
@@ -1572,7 +1669,10 @@ async def _model_first_ndjson(
                 "type": "done",
                 "done": True,
                 **_model_first_done_fields(
-                    saved_id, grounding_notice, grounded_evidence
+                    saved_id, grounding_notice, grounded_evidence,
+                    turn_status=turn_status_fields(answer).get(
+                        "turn_status", "complete"
+                    ),
                 ),
             }
         )

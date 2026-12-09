@@ -207,29 +207,6 @@ textarea.util-input {
   justify-content: flex-end;
 }
 
-.util-generate {
-  min-height: 44px;
-  padding: 0 20px;
-  border: 1px solid var(--primary-border);
-  border-radius: var(--radius-pill);
-  background: var(--primary-bg);
-  color: var(--util-tools-on-accent);
-  font: inherit;
-  font-size: 14px;
-  font-weight: 700;
-  cursor: pointer;
-}
-
-.util-generate:hover:not(:disabled) {
-  background: var(--primary-hover-bg);
-  border-color: var(--primary-hover-border);
-}
-
-.util-generate:focus-visible {
-  outline: 3px solid var(--primary-focus);
-  outline-offset: 2px;
-}
-
 .util-generate:disabled {
   opacity: .6;
   cursor: progress;

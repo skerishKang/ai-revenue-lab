@@ -13,6 +13,7 @@ from padiem_ai_core.sensitive_redaction import redact_skill_text
 from padiem_ai_core.tier_limits import for_pc_limits
 
 from .auth_routes import auth_ready, current_user_id
+from .chat_failed_turn import category_for_copy
 from .claw_memory_suggestion_policy import _PRIVATE
 from .history import MAX_MODEL_CONTEXT_BYTES, PRODUCT_SCOPE_CHAT, validate_conversation_id
 from .history_constants import CONNECTOR_REQUEST_PREFIX
@@ -74,6 +75,10 @@ async def maybe_history_reference(request, raw, current_conversation_id, existin
             if not isinstance(content, str) or not content.strip():
                 continue
             if content.startswith(CONNECTOR_REQUEST_PREFIX) or HISTORY_PREVIEW_SUFFIX in content:
+                excerpt = True
+                continue
+            # #9632 후속: 실패 안내 문구는 지난 답이 아니다.
+            if row["role"] == "assistant" and category_for_copy(content):
                 excerpt = True
                 continue
             # Never copy a partly masked credential, identity or sensitive text.

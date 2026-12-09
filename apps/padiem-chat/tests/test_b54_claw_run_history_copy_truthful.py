@@ -372,9 +372,11 @@ function texts(root) { return walk(root).map((el) => String(el.textContent || ""
   const artifactGets = () => requests.filter((r) => r.url.indexOf("/api/claw/manual-intake/artifact/") === 0);
 
   await tick(40);
-  byId.clawNavButton.click();
+  // #9658: run history lives in the Library; open it there.
+  shell.dataset.state = "library";
+  shim.dispatchEvent(new CustomEvent("padiem:library-visibility", { detail: { open: true } }));
   await tick(60);
-  if (shell.dataset.state !== "claw") fail("CLAW_WORKSPACE_OPEN");
+  if (shell.dataset.state !== "library") fail("LIBRARY_OPEN");
   if (byId.clawRunHistory.hidden !== false) fail("RUN_HISTORY_VISIBLE");
 
   // The tagline is resolved the way the shipped locale module resolves it, for

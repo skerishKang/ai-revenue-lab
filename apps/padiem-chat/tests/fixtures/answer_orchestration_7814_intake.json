@@ -256,10 +256,11 @@
         "answer",
         "conversation_id",
         "decision_status",
-        "orchestration"
+        "orchestration",
+        "turn_status"
       ]
     ],
-    "body": "{\"orchestration\":{\"events\":[],\"approval_pause\":null,\"continuation_ref\":null,\"answer\":\"안녕하세요\"},\"answer\":\"안녕하세요\",\"decision_status\":null,\"conversation_id\":\"chat_saved\"}",
+    "body": "{\"orchestration\":{\"events\":[],\"approval_pause\":null,\"continuation_ref\":null,\"answer\":\"안녕하세요\"},\"answer\":\"안녕하세요\",\"decision_status\":null,\"turn_status\":\"complete\",\"conversation_id\":\"chat_saved\"}",
     "timing": {
       "fields": {
         "path": "model_first_direct",
@@ -301,10 +302,11 @@
         "answer",
         "conversation_id",
         "decision_status",
-        "orchestration"
+        "orchestration",
+        "turn_status"
       ]
     ],
-    "body": "{\"orchestration\":{\"events\":[],\"approval_pause\":null,\"continuation_ref\":null,\"answer\":\"PC 파일 결과\"},\"answer\":\"PC 파일 결과\",\"decision_status\":null,\"conversation_id\":\"chat_pc_saved\"}",
+    "body": "{\"orchestration\":{\"events\":[],\"approval_pause\":null,\"continuation_ref\":null,\"answer\":\"PC 파일 결과\"},\"answer\":\"PC 파일 결과\",\"decision_status\":null,\"turn_status\":\"complete\",\"conversation_id\":\"chat_pc_saved\"}",
     "timing": {
       "fields": {
         "path": "model_first_tool",
@@ -348,10 +350,12 @@
         "answer",
         "conversation_id",
         "decision_status",
-        "orchestration"
+        "error_code",
+        "orchestration",
+        "turn_status"
       ]
     ],
-    "body": "{\"orchestration\":{\"events\":[],\"approval_pause\":null,\"continuation_ref\":null,\"answer\":\"PC가 응답하지 않습니다. PC가 켜져 있고 PADIEM 연결 프로그램이 실행 중인지 확인한 뒤 다시 시도해 주세요.\"},\"answer\":\"PC가 응답하지 않습니다. PC가 켜져 있고 PADIEM 연결 프로그램이 실행 중인지 확인한 뒤 다시 시도해 주세요.\",\"decision_status\":null,\"conversation_id\":\"chat_pc_saved\"}",
+    "body": "{\"orchestration\":{\"events\":[],\"approval_pause\":null,\"continuation_ref\":null,\"answer\":\"PC가 응답하지 않습니다. PC가 켜져 있고 PADIEM 연결 프로그램이 실행 중인지 확인한 뒤 다시 시도해 주세요.\"},\"answer\":\"PC가 응답하지 않습니다. PC가 켜져 있고 PADIEM 연결 프로그램이 실행 중인지 확인한 뒤 다시 시도해 주세요.\",\"decision_status\":null,\"turn_status\":\"failed\",\"error_code\":\"pc_dispatch_no_result_in_window\",\"conversation_id\":\"chat_pc_saved\"}",
     "timing": {
       "fields": {
         "path": "model_first_tool",
