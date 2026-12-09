@@ -803,18 +803,10 @@
 
   // #9637: last server-confirmed BYOK state shows immediately; refreshes
   // update it silently and failures keep it. No "checking" state is drawn.
+  // Memory only: browser storage stays forbidden here (#7459/#1816).
   let customLastState = null;
-  function customLastKnown() {
-    if (customLastState) return customLastState;
-    try {
-      const parts = String(window.localStorage.getItem("padiem:byok-state") || "").split("|");
-      if (parts[0] === (auth.ownerKey || "") && (parts[1] === "ready" || parts[1] === "key")) customLastState = parts[1];
-    } catch (_) { /* storage is an enhancement */ }
-    return customLastState;
-  }
   function rememberCustomState(state) {
     customLastState = state;
-    try { window.localStorage.setItem("padiem:byok-state", (auth.ownerKey || "") + "|" + state); } catch (_) { /* ignore */ }
   }
 
   function customUsageState() {
@@ -824,8 +816,7 @@
     }
     if (customLoadState === "auth") return "expired";
     if (customLoadState === "ready") return customProvider() ? (customCredential() ? "ready" : "key") : "unavailable";
-    const known = customLastKnown();
-    if (known) return known;
+    if (customLastState) return customLastState;
     return customLoadState === "unavailable" ? "unavailable" : "key";
   }
 

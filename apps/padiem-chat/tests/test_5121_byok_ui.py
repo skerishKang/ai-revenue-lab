@@ -254,13 +254,8 @@ def test_customer_key_is_write_only_and_only_last_four_are_rendered() -> None:
     # 구조 계약(부재 금지): 키·쿠키·콘솔 저장과 마지막 4자 이상 렌더는
     # 소스에서만 증명할 수 있어 문자열로 남긴다.
     assert 'customInput' not in _capabilities()
-    for forbidden in ("sessionStorage", "document.cookie", "console."):
+    for forbidden in ("localStorage", "sessionStorage", "document.cookie", "console."):
         assert forbidden not in _capabilities(), forbidden
-    # #9637: the only browser storage use is the last confirmed BYOK state
-    # ("ready"/"key" for the signed-in owner) for the no-flicker first paint;
-    # no key material is ever stored client-side.
-    assert _capabilities().count("localStorage") == 2
-    assert '"padiem:byok-state"' in _capabilities()
     assert 'copy.credential + String(credential.key_last4' not in _capabilities()
     # #5824: the registered state is one line; no key material is rendered and
     # the first open (no credential yet) shows no status line at all — observed.

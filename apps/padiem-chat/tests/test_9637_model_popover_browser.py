@@ -213,9 +213,11 @@ def test_no_checking_text_and_last_state_shows_immediately():
         assert "확인 중" not in section_text
 
 
-def test_registered_state_never_flashes_key_needed_after_reload():
-    # First visit confirms "사용 가능"; on reload (slow read) the remembered
-    # state shows immediately — the chip never flashes "키 필요".
+def test_registered_state_stays_while_a_refresh_is_slow():
+    # The boot read confirms "사용 가능"; a later slow refresh (opening the
+    # popover re-reads) keeps showing it — no "키 필요" flash, no "확인 중".
+    # The remembered state is in-memory only (browser storage is forbidden
+    # in this file by the persistence audit and the #1816/#7459 contracts).
     fixture = PopoverFixture(credential=True)
     with sync_playwright() as playwright, playwright.chromium.launch(headless=True) as browser:
         page = browser.new_page(viewport={"width": 1440, "height": 900}, service_workers="block")
@@ -224,15 +226,12 @@ def test_registered_state_never_flashes_key_needed_after_reload():
         page.wait_for_function(
             "() => [...document.querySelectorAll('#byokSettingsSection .mode-option-state')]"
             ".some((el) => el.textContent === '사용 가능')", timeout=15000)
-        assert page.evaluate("localStorage.getItem('padiem:byok-state') || ''").endswith("|ready")
+        page.evaluate(SAMPLER)
         fixture.credential_delay = 1.5
-        page.add_init_script(SAMPLER)
-        page.reload()
-        page.wait_for_function(
-            "() => [...document.querySelectorAll('#byokSettingsSection .mode-option-state')]"
-            ".some((el) => el.textContent === '사용 가능')", timeout=15000)
-        page.wait_for_timeout(300)
+        page.locator(".composer-tier-trigger").click()  # opening re-reads BYOK state
+        page.wait_for_timeout(2500)
         samples = page.evaluate("window.__byokSamples")
         joined = "\n".join(samples)
         assert "확인 중" not in joined, samples
         assert "키 필요" not in joined, samples
+        assert "사용 가능" in joined, samples
