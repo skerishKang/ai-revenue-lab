@@ -1202,10 +1202,17 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                     continuation_budget = MAX_AUTO_CONTINUATIONS - count_trailing_auto_continuations(messages)
                     first_byte_marked = False
                     tool_call = None
+                    answer_progress_sent = False
                     while True:
                         held: dict[str, Any] = {}
                         marks = {"first_byte_marked": first_byte_marked}
                         async for _kind, _payload in consume_first_visible(stream, timing, held, marks):
+                            if _kind == "delta" and not answer_progress_sent:
+                                answer_progress_sent = True
+                                yield _public_sse("progress", {
+                                    "type": "progress", "kind": "answer_started",
+                                    "sequence": 1, "label": "답변을 만드는 중이에요",
+                                })
                             yield _public_sse(_kind, _payload)
                         first_byte_marked = bool(marks["first_byte_marked"])
                         if held.get("error") is not None:

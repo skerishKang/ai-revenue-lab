@@ -39,6 +39,9 @@ PROGRESS_EVENT_KINDS = frozenset({
     "tool_started",
     "tool_completed",
     "tool_failed",
+    "retry_started",
+    "retry_completed",
+    "answer_started",
 })
 PC_PROGRESS_STAGES = frozenset({"accepted", "picked_up", "executing", "result"})
 PROGRESS_KINDS = PROGRESS_EVENT_KINDS | {"pc_progress", "heartbeat"}
@@ -63,34 +66,40 @@ def _progress_label(kind: str, *, stage: str | None = None, tool_name: Any = Non
     tool_id = tool_name if isinstance(tool_name, str) else ""
     if kind == "tool_started":
         if tool_id in _WEB_TOOL_IDS:
-            return "웹 확인 중"
+            return "웹 검색을 하는 중이에요"
         if tool_id in _PC_TOOL_IDS:
-            return "PC 작업 중"
-        return "도구 작업 중"
+            return "PC 작업을 하는 중이에요"
+        return "도구를 사용하는 중이에요"
     if kind == "tool_completed":
         if tool_id in _WEB_TOOL_IDS:
-            return "웹 확인 완료"
+            return "웹 검색을 마쳤어요"
         if tool_id in _PC_TOOL_IDS:
-            return "PC 작업 완료"
-        return "도구 작업 완료"
+            return "PC 작업을 마쳤어요"
+        return "도구 사용을 마쳤어요"
     if kind == "tool_failed":
         if tool_id in _WEB_TOOL_IDS:
-            return "웹 확인이 필요해요"
+            return "웹 검색을 하지 못했어요"
         if tool_id in _PC_TOOL_IDS:
-            return "PC 작업 확인이 필요해요"
-        return "도구 작업 확인이 필요해요"
+            return "PC 작업을 하지 못했어요"
+        return "도구 작업을 하지 못했어요"
+    if kind == "retry_started":
+        return "다시 시도하는 중이에요"
+    if kind == "retry_completed":
+        return "다시 시도했어요"
+    if kind == "answer_started":
+        return "답변을 만드는 중이에요"
     if kind == "run_started":
-        return "질문 확인 중"
+        return "질문을 확인하는 중이에요"
     if kind == "context_prepared":
-        return "질문 확인 중"
+        return "질문을 확인하는 중이에요"
     if kind == "plan_created":
-        return "답변 방향 확인"
+        return "답변 방향을 정리하는 중이에요"
     if kind == "pc_progress":
         return {
-            "accepted": "PC 요청 접수",
-            "picked_up": "PC 작업 인계",
-            "executing": "PC 작업 중",
-            "result": "PC 결과 확인 중",
+            "accepted": "PC 요청을 받았어요",
+            "picked_up": "PC가 작업을 시작했어요",
+            "executing": "PC 작업을 하는 중이에요",
+            "result": "PC 결과를 확인했어요",
         }[stage or ""]
     return "작업 중"
 
@@ -266,6 +275,7 @@ async def ndjson_answer(
     deadline = time.monotonic() + timeout_seconds if timeout_seconds is not None else None
     text_seen = False
     first_byte_seen = False
+    answer_started = False
     result = None
     progress = ProgressFrameBuilder()
     try:
@@ -289,6 +299,11 @@ async def ndjson_answer(
                         if not first_byte_seen:
                             first_byte_seen = True
                             timing.mark("first_token")
+                        if not answer_started:
+                            answer_started = True
+                            started = progress.frame("answer_started")
+                            if started is not None:
+                                yield line(started)
                         text_seen = True
                         yield line({"type": "delta", "text": delta})
                     continue
@@ -359,6 +374,11 @@ async def ndjson_answer(
         if not text_seen:
             if not first_byte_seen:
                 timing.mark("first_token")
+            if not answer_started:
+                answer_started = True
+                started = progress.frame("answer_started")
+                if started is not None:
+                    yield line(started)
             yield line({"type": "delta", "text": answer})
         timing.mark("engine")
         fields = await on_completed(result)

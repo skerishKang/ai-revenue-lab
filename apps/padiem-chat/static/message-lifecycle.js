@@ -29,6 +29,19 @@
     return `${pad(Math.floor(total / 60))}:${pad(total % 60)}`;
   }
 
+  function completedHeadingText(article) {
+    const started = turnStartedAt.get(article);
+    let waited = started ? Math.max(0, Date.now() - started) : 0;
+    if (!started && article && article.dataset) {
+      const stored = Number(article.dataset.turnElapsedMs);
+      if (Number.isSafeInteger(stored) && stored > 0) waited = stored;
+    }
+    const seconds = Math.floor(waited / 1000);
+    const value = seconds < 60 ? `${seconds}초` : elapsedClockText(waited);
+    const english = seconds < 60 ? `${seconds}s` : elapsedClockText(waited);
+    return text(`작업 완료 · ${value}`, `Completed · ${english}`);
+  }
+
   function syncTurnClock(article) {
     if (!article || typeof article.querySelector !== "function") return;
     const card = statusCardElement(article);
@@ -56,6 +69,10 @@
     const timer = turnClockTimers.get(article);
     if (timer !== undefined && typeof clearInterval === "function") clearInterval(timer);
     turnClockTimers.delete(article);
+    const started = turnStartedAt.get(article);
+    if (started && article.dataset) {
+      article.dataset.turnElapsedMs = String(Math.max(0, Date.now() - started));
+    }
     turnStartedAt.delete(article);
   }
 
@@ -165,22 +182,28 @@
     tool_check: Object.freeze({ ko: "도구를 확인했어요.", en: "Tool availability checked." }),
     tool_started: Object.freeze({ ko: "도구 작업을 시작했어요.", en: "Tool work started." }),
     tool_completed: Object.freeze({ ko: "도구 작업을 마쳤어요.", en: "Tool work completed." }),
-    tool_failed: Object.freeze({ ko: "도구 작업을 확인해야 해요.", en: "Tool work needs attention." }),
+    tool_failed: Object.freeze({ ko: "도구 작업을 하지 못했어요.", en: "Tool work could not finish." }),
     pc_work: Object.freeze({ ko: "PC 작업을 진행했어요.", en: "PC work started." }),
     answer_started: Object.freeze({ ko: "답변을 만들기 시작했어요.", en: "Started building the answer." }),
-    web_search: Object.freeze({ ko: "웹 검색을 사용했어요.", en: "Used web search." }),
+    web_search: Object.freeze({ ko: "웹 검색을 마쳤어요.", en: "Web search finished." }),
     deep_research: Object.freeze({ ko: "심층 리서치를 사용했어요.", en: "Used deep research." }),
     evidence: Object.freeze({ ko: "출처와 근거를 확인했어요.", en: "Checked the sources and evidence." }),
+    retry_started: Object.freeze({ ko: "다시 시도하는 중이에요.", en: "Retrying." }),
+    retry_completed: Object.freeze({ ko: "다시 시도했어요.", en: "Retried." }),
+    delayed: Object.freeze({ ko: "응답이 평소보다 오래 걸리고 있어요", en: "This is taking longer than usual" }),
   });
 
   const progressLabelCatalog = Object.freeze({
-    run_started: ["질문 확인 중"],
-    context_prepared: ["질문 확인 중"],
-    plan_created: ["답변 방향 확인"],
-    tool_started: ["웹 확인 중", "PC 작업 중", "도구 작업 중"],
-    tool_completed: ["웹 확인 완료", "PC 작업 완료", "도구 작업 완료"],
-    tool_failed: ["웹 확인이 필요해요", "PC 작업 확인이 필요해요", "도구 작업 확인이 필요해요"],
-    pc_progress: ["PC 요청 접수", "PC 작업 인계", "PC 작업 중", "PC 결과 확인 중"],
+    run_started: ["질문을 확인하는 중이에요"],
+    context_prepared: ["질문을 확인하는 중이에요"],
+    plan_created: ["답변 방향을 정리하는 중이에요"],
+    tool_started: ["웹 검색을 하는 중이에요", "PC 작업을 하는 중이에요", "도구를 사용하는 중이에요"],
+    tool_completed: ["웹 검색을 마쳤어요", "PC 작업을 마쳤어요", "도구 사용을 마쳤어요"],
+    tool_failed: ["웹 검색을 하지 못했어요", "PC 작업을 하지 못했어요", "도구 작업을 하지 못했어요"],
+    retry_started: ["다시 시도하는 중이에요"],
+    retry_completed: ["다시 시도했어요"],
+    answer_started: ["답변을 만드는 중이에요"],
+    pc_progress: ["PC 요청을 받았어요", "PC가 작업을 시작했어요", "PC 작업을 하는 중이에요", "PC 결과를 확인했어요"],
     heartbeat: ["작업 중"],
   });
   const progressKindSet = new Set(Object.keys(progressLabelCatalog));
@@ -304,15 +327,43 @@
   }
 
   function taskStages(article) {
-    return taskTimeline(article).map((entry, index) => {
+    const entries = taskTimeline(article);
+    // The two client-synthesized lead lines always come first; every other
+    // entry keeps its arrival order, which the server's single sequence makes
+    // the causal order of the turn.
+    const leadRank = (entry) => entry.type === "event"
+      && (entry.key === "request_sent" || entry.key === "request_accepted") ? 0 : 1;
+    const ordered = entries
+      .map((entry, index) => ({ entry, index }))
+      .sort((a, b) => (leadRank(a.entry) - leadRank(b.entry)) || (a.index - b.index))
+      .map(({ entry }) => entry);
+    const startedAtByKind = new Map();
+    return ordered.map((entry, index) => {
       const label = entry.type === "progress"
         ? entry.label
         : text(taskEventCatalog[entry.key].ko, taskEventCatalog[entry.key].en);
+      let durationMs = null;
+      if (entry.type === "progress") {
+        if (entry.kind === "tool_started" || entry.kind === "retry_started") {
+          if (Number.isSafeInteger(entry.at)) startedAtByKind.set(entry.kind, entry.at);
+        } else if (entry.kind === "tool_completed" || entry.kind === "tool_failed"
+            || entry.kind === "retry_completed") {
+          const startKind = entry.kind === "retry_completed" ? "retry_started" : "tool_started";
+          const startedAt = startedAtByKind.get(startKind);
+          if (Number.isSafeInteger(entry.ms)) durationMs = entry.ms;
+          else if (Number.isSafeInteger(entry.at) && Number.isSafeInteger(startedAt)) {
+            durationMs = Math.max(0, entry.at - startedAt);
+          }
+        } else if (Number.isSafeInteger(entry.ms)) {
+          durationMs = entry.ms;
+        }
+      }
       return Object.freeze({
         group: "agent",
         state: "ready",
         label,
         sequence: index + 1,
+        durationMs,
       });
     });
   }
@@ -322,10 +373,21 @@
     const events = taskEvents(article);
     if (!events.includes(key)) {
       events.push(key);
-      recordTimelineEntry(article, { type: "event", key });
+      recordTimelineEntry(article, { type: "event", key, at: Date.now() });
     }
     article.dataset.taskEvents = JSON.stringify(events);
     refreshTaskStatus(article);
+  }
+
+  function clearTaskEvent(article, key) {
+    if (!article || !taskEventCatalog[key]) return false;
+    const events = taskEvents(article).filter((candidate) => candidate !== key);
+    article.dataset.taskEvents = JSON.stringify(events);
+    const timeline = taskTimeline(article)
+      .filter((entry) => !(entry.type === "event" && entry.key === key));
+    article.dataset.taskTimeline = JSON.stringify(timeline.slice(-TASK_TIMELINE_LIMIT));
+    refreshTaskStatus(article);
+    return true;
   }
 
   function recordProgressFrame(article, value) {
@@ -344,8 +406,9 @@
     const timeline = taskTimeline(article);
     const previous = timeline.filter((entry) => entry.type === "progress").at(-1);
     if (previous && value.sequence <= previous.sequence) return false;
-    const safeEntry = { type: "progress", sequence: value.sequence, label: value.label };
+    const safeEntry = { type: "progress", kind: value.kind, sequence: value.sequence, label: value.label, at: Date.now() };
     if (value.kind === "pc_progress") safeEntry.stage = value.stage;
+    if (Number.isSafeInteger(value.elapsed_ms)) safeEntry.ms = value.elapsed_ms;
     recordTimelineEntry(article, safeEntry);
     refreshTaskStatus(article);
     return true;
@@ -499,6 +562,7 @@
     // card renders them; nothing else shows a second copy of the status.
     renderTaskStatus,
     recordTaskEvent,
+    clearTaskEvent,
     recordProgressFrame,
     appendStreamDelta,
     stripTurnStatusFooter,
@@ -723,9 +787,15 @@
   }
 
   function syncTerminalPresentation(article, state, fallbackTerminal = null) {
+    const key = Object.prototype.hasOwnProperty.call(terminalCatalog, state) ? state : fallbackTerminal;
+    if (key === "completed" && article && article.dataset.capabilityPreview !== "synthetic") {
+      const heading = article.querySelector(".capability-kit-header > strong");
+      if (heading) heading.textContent = completedHeadingText(article);
+      const disclosure = article.querySelector(".capability-kit-disclosure");
+      if (disclosure) disclosure.open = false;
+    }
     const node = article && article.querySelector ? article.querySelector("[data-capability-terminal]") : null;
     if (!node) return;
-    const key = Object.prototype.hasOwnProperty.call(terminalCatalog, state) ? state : fallbackTerminal;
     const item = key && terminalCatalog[key];
     if (!item) {
       node.hidden = true;
@@ -836,13 +906,18 @@
     // An approval needs the reader, and the synthetic preview is a UI
     // verification surface: both stay open. Every other turn starts closed
     // and keeps the reader's own choice.
-    if (wasOpen === null) disclosure.open = Boolean(view.approval) || view.preview;
+    const completedTerminal = !view.preview && view.terminal
+      && view.terminal.key === "completed";
+    if (completedTerminal) disclosure.open = false;
+    else if (wasOpen === null) disclosure.open = Boolean(view.approval) || view.preview;
     else disclosure.open = wasOpen;
 
     const header = document.createElement("summary");
     header.className = "capability-kit-header";
     const heading = document.createElement("strong");
-    heading.textContent = text("AI 작업 상태", "AI task status");
+    heading.textContent = completedTerminal
+      ? completedHeadingText(article)
+      : text("AI 작업 상태", "AI task status");
     const status = document.createElement("span");
     status.className = "capability-current";
     status.setAttribute("role", "status");
@@ -895,24 +970,36 @@
 
     disclosure.appendChild(header);
 
-    const stageList = document.createElement("ol");
-    stageList.className = "capability-stage-list";
-    stageList.setAttribute("aria-label", text("작업 단계", "Task stages"));
-    for (const stage of view.stages) {
-      const row = document.createElement("li");
-      row.className = "capability-stage";
-      row.dataset.capabilityGroup = stage.group;
-      row.dataset.state = stage.state;
-      const marker = document.createElement("span");
-      marker.className = "capability-stage-marker";
-      marker.setAttribute("aria-hidden", "true");
-      marker.textContent = "•";
-      const label = document.createElement("span");
-      label.textContent = stage.label;
-      row.append(marker, label);
-      stageList.appendChild(row);
+    if (Array.isArray(view.stages) && view.stages.length >= 2) {
+      const stageList = document.createElement("ol");
+      stageList.className = "capability-stage-list";
+      stageList.setAttribute("aria-label", text("작업 단계", "Task stages"));
+      view.stages.forEach((stage, stageIndex) => {
+        const row = document.createElement("li");
+        row.className = "capability-stage";
+        row.dataset.capabilityGroup = stage.group;
+        const isActive = Boolean(view.live) && stageIndex === view.stages.length - 1;
+        row.dataset.state = isActive ? "active" : stage.state;
+        const marker = document.createElement("span");
+        marker.className = "capability-stage-marker";
+        if (isActive) marker.classList.add("padiem-activity-sweep");
+        marker.setAttribute("aria-hidden", "true");
+        marker.textContent = "•";
+        const label = document.createElement("span");
+        label.textContent = stage.label;
+        row.append(marker, label);
+        if (Number.isSafeInteger(stage.durationMs) && stage.durationMs >= 1000) {
+          const seconds = Math.round(stage.durationMs / 1000);
+          const time = document.createElement("span");
+          time.className = "capability-elapsed capability-stage-time";
+          time.setAttribute("aria-hidden", "true");
+          time.textContent = text(`${seconds}초`, `${seconds}s`);
+          row.appendChild(time);
+        }
+        stageList.appendChild(row);
+      });
+      disclosure.appendChild(stageList);
     }
-    disclosure.appendChild(stageList);
 
     if (view.live) {
       // One sentence, no countdown and no promise about when it ends: past two
