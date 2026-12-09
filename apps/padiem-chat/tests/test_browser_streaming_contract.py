@@ -354,8 +354,10 @@ def test_cancel_control_has_mobile_safe_target_and_accessibility_contract() -> N
     css = sheet("padiem-cinematic-chat.css")
     assert 'aria-label="답변 만들기 취소"' in html
     assert 'deps.cancelStreamButton.hidden = !deps.inFlight' in _conv_source()
-    assert 'min-width: 64px' in css
-    assert 'min-height: 42px' in css
+    # #9646: the stop control takes the send button's 44px slot instead of
+    # the old 64px text pill beside it.
+    assert 'min-width: 44px' in css
+    assert 'min-height: 44px' in css
 
 
 def test_terminal_error_records_render_before_first_token_without_pc_recovery() -> None:

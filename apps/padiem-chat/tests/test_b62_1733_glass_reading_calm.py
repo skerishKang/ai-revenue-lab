@@ -120,7 +120,9 @@ def test_mobile_reading_posture_is_calmer_and_overflow_is_not_hidden() -> None:
 def test_reduced_motion_remains_authoritative_in_js_and_css() -> None:
     assert 'prefersReducedMotion()' in THEME
     assert 'window.matchMedia("(prefers-reduced-motion: reduce)")' in THEME
-    reduced = THEME.split('if(prefersReducedMotion()){', 1)[1].split('var now=currentGlassTime();', 1)[0]
+    # #9646: the resting branch now also covers the user background-motion
+    # off choice; reduced motion remains authoritative inside the same branch.
+    reduced = THEME.split('if(prefersReducedMotion()||!glassBgMotionOn()){', 1)[1].split('var now=currentGlassTime();', 1)[0]
     assert 'root.style.setProperty("--glass-art-x","0px");' in reduced
     assert 'root.style.setProperty("--glass-art-y","0px");' in reduced
     assert 'resetGlassPointer();' in reduced
@@ -137,8 +139,17 @@ def test_glass_reading_layer_is_loaded_after_existing_glass_layers() -> None:
 
 
 def test_no_new_persistence_or_product_authority() -> None:
-    for forbidden in ["localStorage", "sessionStorage", "indexedDB", "document.cookie", "cookieStore"]:
+    for forbidden in ["sessionStorage", "indexedDB", "document.cookie", "cookieStore"]:
         assert forbidden not in THEME
+    # #9646: the one reviewed localStorage use is the background-motion flag.
+    assert THEME.count('var GLASS_BG_MOTION_KEY = "padiem.glass.bgMotion";') == 1
+    for line in THEME.splitlines():
+        if "localStorage" in line:
+            assert (
+                "window.localStorage.getItem(GLASS_BG_MOTION_KEY)" in line
+                or 'window.localStorage.setItem(GLASS_BG_MOTION_KEY,"on")' in line
+                or 'window.localStorage.setItem(GLASS_BG_MOTION_KEY,"off")' in line
+            ), line
     assert "/api/" not in READING
     assert "provider" not in READING.lower()
     assert "model" not in READING.lower()

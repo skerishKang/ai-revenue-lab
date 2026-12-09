@@ -7,7 +7,7 @@
    * line and was painted at the LEFT edge. The row is allowed to wrap and send
    * is pinned to the right end of whichever line it lands on. The missing-mic
    * reservation below still wins while the microphone is not mounted. */
-  .send-button { flex: 0 0 44px; align-self: flex-end; margin-left: auto; }
+  .send-button, .cancel-stream-button { flex: 0 0 44px; align-self: flex-end; margin-left: auto; }
 }
 
 /* B62 #5297 first screen: keep the tier pill's reserved slot so installing its

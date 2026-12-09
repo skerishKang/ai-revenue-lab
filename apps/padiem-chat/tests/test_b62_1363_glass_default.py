@@ -92,9 +92,18 @@ def test_os_color_scheme_does_not_override_bare_glass():
 
 
 def test_no_forbidden_storage():
-    for forbidden in ["localStorage", "sessionStorage", "indexedDB", "document.cookie", "cookieStore"]:
+    # #9646: localStorage appears only as the one reviewed background-motion
+    # flag (one key, closed get/set shapes the persistence audit pins);
+    # every other storage primitive stays forbidden in both files.
+    for forbidden in ["sessionStorage", "indexedDB", "document.cookie", "cookieStore"]:
         assert forbidden not in THEME["identifiers"] | THEME["member_chains"]
         assert forbidden not in INIT["identifiers"] | INIT["member_chains"]
+    assert ("GLASS_BG_MOTION_KEY", '"padiem.glass.bgMotion"') in THEME["assignments"]
+    assert ("GLASS_BG_MOTION_KEY", '"padiem.glass.bgMotion"') in INIT["assignments"]
+    assert "window.localStorage.getItem" in THEME["member_chains"]
+    assert "window.localStorage.setItem" in THEME["member_chains"]
+    assert "window.localStorage.getItem" in INIT["member_chains"]
+    assert "window.localStorage.setItem" not in INIT["member_chains"]
 
 
 def test_conversation_state_not_reset_on_theme_switch():

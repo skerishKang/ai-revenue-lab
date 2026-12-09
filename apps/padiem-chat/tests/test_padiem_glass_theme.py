@@ -94,7 +94,6 @@ def test_glass_theme_preserves_url_authority_and_no_forbidden_storage() -> None:
     assert "history.replaceState" in source.js_members("theme.js")
     assert "URLSearchParams" in source.js_identifiers("theme-init.js")
     forbidden = [
-        "localStorage",
         "sessionStorage",
         "indexedDB",
         "document.cookie",
@@ -106,6 +105,14 @@ def test_glass_theme_preserves_url_authority_and_no_forbidden_storage() -> None:
         text = _js_text(name)
         for token in forbidden:
             assert token not in text
+        # #9646: the one reviewed localStorage use is the background-motion
+        # flag: its key literal, identifier and closed get shape appear in
+        # both files, and only theme.js writes it.
+        assert "padiem.glass.bgMotion" in source.js_strings(name), name
+        assert "GLASS_BG_MOTION_KEY" in source.js_identifiers(name), name
+        assert "window.localStorage.getItem" in source.js_members(name), name
+    assert "window.localStorage.setItem" in source.js_members("theme.js")
+    assert "window.localStorage.setItem" not in source.js_members("theme-init.js")
     assert "location.reload" not in source.js_members("theme.js")
 
 

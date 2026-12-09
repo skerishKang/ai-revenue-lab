@@ -7,6 +7,9 @@ glass 블록 토큰으로 옮겼다. 남은 2선언은 var()를 품은 값(작�
 요소 위에서 유리 테마의 값을 정하는 유일한 소유자다.
 
 ``!important``는 원래 없었고 추가하지 않았다. 규칙 29·선언 88은 변하지 않았다.
+
+#9646에서 정지 아이콘을 글자에서 블록 상자로 바꾸고 보내기 숨김 규칙의
+범위를 넓혀 선언이 91개가 됐고 기준 해시를 갱신했다.
 """
 from __future__ import annotations
 
@@ -18,7 +21,7 @@ from _support import theme_sheets as sheets
 
 SHEET = "padiem-glass-brand-polish.css"
 THEMES = ("light", "dark", "cinematic", "padiem-home", "padiem-glass")
-BASELINE = "4fc1d6e12c53696bcfde58d947d28aba932940f08030917ef412e987899d32d3"
+BASELINE = "1f72335b3c392d86623d3eb052944835195d0a4e10eb4f281d1c789ea47f9bc9"
 
 #: 새 토큰 → 값(치환 전 리터럴 그대로).
 NEW_ROLES = {
@@ -122,7 +125,8 @@ def test_only_the_var_bearing_values_keep_literals() -> None:
 def test_sheet_totals_and_importants_are_pinned() -> None:
     rules = sheets.rules(SHEET)
     assert len(rules) == 29
-    assert sum(len(rule.decls) for rule in rules) == 88
+    # #9646: the stop square is a block box (+3 declarations over the glyph).
+    assert sum(len(rule.decls) for rule in rules) == 91
     assert not any(decl.important for rule in rules for decl in rule.decls)
     restored = [
         (
