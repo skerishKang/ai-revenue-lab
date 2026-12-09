@@ -153,7 +153,12 @@ def _validate_preview_body(raw: Any) -> tuple[dict[str, Any], rcore.RouteDecisio
     # whose provider adapter actually carries one.
     if body.get("tools"):
         from .tool_channel import require_stream_tool_wire
-        require_stream_tool_wire(model_id)
+        try:
+            require_stream_tool_wire(model_id)
+        except StreamNotSupported as exc:
+            if not exc.stream_reason:
+                exc.stream_reason = "tools_wire"
+            raise
 
     # Slice 12 is deliberately text-only. The installed multimodal validator
     # may accept structured content for the canonical endpoint; preview
@@ -161,12 +166,11 @@ def _validate_preview_body(raw: Any) -> tuple[dict[str, Any], rcore.RouteDecisio
     # #4727: the tool channel's own turns are the one documented exception. An
     # assistant turn whose answer is a call carries no text, and the result of
     # that call is the turn the model reads before its final answer.
-    if any(
-        not isinstance(message.get("content"), str)
-        and not (message.get("role") == "assistant" and message.get("tool_calls"))
-        for message in body["messages"]
-    ):
-        raise StreamNotSupported()
+    for index, message in enumerate(body["messages"]):
+        if not isinstance(message.get("content"), str) and not (
+            message.get("role") == "assistant" and message.get("tool_calls")
+        ):
+            raise StreamNotSupported(f"content_shape[{index}].content")
 
     b14_opts = body.get("business14", {})
     decision = rcore.resolve_route(model_id, b14_opts)
@@ -178,11 +182,11 @@ def _validate_preview_body(raw: Any) -> tuple[dict[str, Any], rcore.RouteDecisio
         for code in decision.reason_codes
     )
     if decision.route_mode != "manual":
-        raise StreamNotSupported()
+        raise StreamNotSupported("route_not_manual")
     if decision.eligible_fallback and not owner_tier_fallback:
-        raise StreamNotSupported()
+        raise StreamNotSupported("fallback_eligible_not_owner")
     if decision.fallback_allowed and not owner_tier_fallback:
-        raise StreamNotSupported()
+        raise StreamNotSupported("fallback_allowed_not_owner")
     # #4317: there is no attempt budget to validate. The streaming lane walks
     # the candidates the declared product grade allows, in order.
 
@@ -1227,11 +1231,12 @@ async def pilot_stream_preview(request: Request, *, parsed_body: Any | None = No
             elapsed_ms=int((time.perf_counter() - handler_started) * 1000),
         )
         logger.warning(
-            "stream_preview_pre_start_error request_id=%s code=%s status=%d credential_reason=%s",
+            "stream_preview_pre_start_error request_id=%s code=%s status=%d credential_reason=%s stream_reason=%s",
             request_id,
             exc.code,
             exc.status_code,
             getattr(exc, "credential_reason", ""),
+            getattr(exc, "stream_reason", ""),
         )
         return _error_response(exc, request_id)
     except Exception:

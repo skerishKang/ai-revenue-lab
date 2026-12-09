@@ -325,21 +325,24 @@ def _first_registered_model(declares_tools: bool) -> str:
     )
 
 
-def test_tools_non_google_still_refused_before_dispatch(monkeypatch):
+def test_tools_non_google_without_capability_refused_before_dispatch(monkeypatch):
     _native_live(monkeypatch)
     from app.pilot.catalog import get_catalog_by_id
-    # Any registered route whose platform provider is not the native wire.
-    off_native_wire = next(
+    # #9656: a non-native route that declares no tools capability still refuses
+    # before dispatch; a declaring one rides the compatible wire (covered by
+    # tests/test_9656_stream_compatible_tools.py).
+    no_capability = next(
         row["id"] for row in model_rows()
         if get_catalog_by_id(row["id"]) is not None
         and get_catalog_by_id(row["id"]).platform_provider_id != native_wire.GOOGLE_PROVIDER_ID
+        and "tools" not in (row.get("capabilities") or [])
     )
     calls = []
     response = _client(httpx.MockTransport(lambda req: calls.append(req))).post(
-        STREAM_URL, json=_payload(model=off_native_wire, tools=[PC_TOOL]),
+        STREAM_URL, json=_payload(model=no_capability, tools=[PC_TOOL]),
     )
     assert response.status_code == 400
-    assert response.json()["error"]["code"] == "stream_not_supported"
+    assert response.json()["error"]["code"] == "tools_not_supported"
     assert calls == []
 
 
