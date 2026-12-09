@@ -40,6 +40,7 @@ ROOT_TOKENS = {
     "--calendar-submit-bg": "rgba(121, 188, 231, .18)",
     "--calendar-nav-current-bg": "rgba(121, 188, 231, .22)",
     "--calendar-focus-outline": "#3c80ae",
+    "--calendar-submit-focus-outline": "#2f6f99",
     "--calendar-editor-outline": "#396e92",
     "--calendar-today-text": "#24658f",
     "--calendar-visual-border": "rgba(149,173,192,.30)",
@@ -81,6 +82,8 @@ CONSUMERS = {
     '.calendar-item[data-item-type="unknown"] .calendar-item-type': (
         "background", "var(--calendar-unknown-type-bg)"),
     ".calendar-record-submit": ("background", "var(--calendar-submit-bg)"),
+    '.app-shell[data-state="calendar"] .calendar-record-submit.tool-primary:focus-visible': (
+        "outline", "3px solid var(--calendar-submit-focus-outline)"),
     '#calendarNavButton[aria-current="page"]': (
         "background", "var(--calendar-nav-current-bg)"),
     ".calendar-visual": ("background", "var(--calendar-visual-bg)"),

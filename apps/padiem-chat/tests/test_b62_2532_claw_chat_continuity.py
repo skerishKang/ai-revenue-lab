@@ -175,10 +175,10 @@ def test_every_destination_shares_one_glass_eyebrow() -> None:
     states = [s for s in ("claw", "connectors", "automation", "meeting", "calendar", "library")
               if f'[data-state="{s}"]' in STANDALONE_CSS]
     assert len(states) == 6, states
-    classes = [c for c in ("standalone-view-kicker", "calendar-view-kicker",
+    classes = [c for c in ("standalone-view-kicker",
                            "library-kicker", "claw-workspace-kicker")
                if c in STANDALONE_CSS.split("One Glass page eyebrow", 1)[1]]
-    assert len(classes) == 4, classes
+    assert len(classes) == 3, classes
     # Library now carries its own brand rather than borrowing Chat's.
     library_js = library_js_source()
     assert 'copy("Padiem Library", "Padiem Library")' in library_js

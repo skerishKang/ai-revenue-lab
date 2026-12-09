@@ -223,10 +223,10 @@ html[data-theme="dark"] .auth-panel {
  * The MCP external-AI page's primary action joins the same navy fill. */
 html body :is(.claw-generate-button, .claw-retry-button:not(:disabled),
     .claw-result-action.is-prominent:not(:disabled), .claw-approval-approve,
-    .claw-memory-approve, .claw-qc-primary, .calendar-record-submit,
+    .claw-memory-approve, .claw-qc-primary, .calendar-record-submit:not(.tool-primary),
     .claw-inbox-primary, #meetingStart,
     .util-tool-open, .pdfmd-btn-primary,
-    .app-shell[data-state="calendar"] .calendar-record-submit,
+    .app-shell[data-state="calendar"] .calendar-record-submit:not(.tool-primary),
     .app-shell[data-state="meeting"] .meeting-controls #meetingStart,
     .mcp-ai-primary:not(:disabled)) {
   background: var(--primary-bg);
@@ -235,10 +235,10 @@ html body :is(.claw-generate-button, .claw-retry-button:not(:disabled),
 }
 html body :is(.claw-generate-button, .claw-retry-button:not(:disabled),
     .claw-result-action.is-prominent:not(:disabled), .claw-approval-approve,
-    .claw-memory-approve, .claw-qc-primary, .calendar-record-submit,
+    .claw-memory-approve, .claw-qc-primary, .calendar-record-submit:not(.tool-primary),
     .claw-inbox-primary, #meetingStart,
     .util-tool-open, .pdfmd-btn-primary,
-    .app-shell[data-state="calendar"] .calendar-record-submit,
+    .app-shell[data-state="calendar"] .calendar-record-submit:not(.tool-primary),
     .app-shell[data-state="meeting"] .meeting-controls #meetingStart,
     .mcp-ai-primary:not(:disabled)):not(:disabled):hover {
   background: var(--primary-hover-bg);
@@ -247,10 +247,10 @@ html body :is(.claw-generate-button, .claw-retry-button:not(:disabled),
 }
 html body :is(.claw-generate-button, .claw-retry-button:not(:disabled),
     .claw-result-action.is-prominent:not(:disabled), .claw-approval-approve,
-    .claw-memory-approve, .claw-qc-primary, .calendar-record-submit,
+    .claw-memory-approve, .claw-qc-primary, .calendar-record-submit:not(.tool-primary),
     .claw-inbox-primary, #meetingStart,
     .util-tool-open, .pdfmd-btn-primary,
-    .app-shell[data-state="calendar"] .calendar-record-submit,
+    .app-shell[data-state="calendar"] .calendar-record-submit:not(.tool-primary),
     .app-shell[data-state="meeting"] .meeting-controls #meetingStart,
     .mcp-ai-primary:not(:disabled)):focus-visible {
   outline: 3px solid var(--primary-focus);
